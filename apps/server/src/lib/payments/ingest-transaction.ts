@@ -174,34 +174,16 @@ export async function ingestTransaction(
 	);
 	if (existingByTxnId.length > 0) return "skipped";
 
-	// Tầng 2: cross-channel fingerprint dedup (Webhook trả id số nguyên, API v2 trả UUID)
+	// Tầng 2: cross-channel fingerprint (Webhook trả id số nguyên, API v2 trả UUID).
+	// Chỉ được kiểm tra bên trong batch ghi: SELECT riêng trước INSERT cho phép
+	// webhook và Đối soát chạy đồng thời cùng ghi một khoản tiền.
 	const referenceCode = input.referenceCode.trim();
 	const transactionDate = input.transactionDate.trim();
+	let sameTransfer: SQL | null = null;
 	if (referenceCode !== "" && transactionDate !== "") {
-		const existingByRef = await runRows<{ id: string }>(
-			db,
-			sql`SELECT id FROM payment_transaction
-				WHERE org_id = ${orgId}
-				  AND provider = ${provider}
-				  AND reference_code = ${referenceCode}
-				  AND amount = ${input.amount}
-				  AND transaction_date = ${transactionDate}
-				LIMIT 1`,
-		);
-		if (existingByRef.length > 0) return "skipped";
+		sameTransfer = sql`reference_code = ${referenceCode}`;
 	} else if (transactionDate !== "") {
-		const existingByFallback = await runRows<{ id: string }>(
-			db,
-			sql`SELECT id FROM payment_transaction
-				WHERE org_id = ${orgId}
-				  AND provider = ${provider}
-				  AND bank_account_xid = ${storedAccount}
-				  AND amount = ${input.amount}
-				  AND transaction_date = ${transactionDate}
-				  AND content = ${input.content}
-				LIMIT 1`,
-		);
-		if (existingByFallback.length > 0) return "skipped";
+		sameTransfer = sql`bank_account_xid = ${storedAccount} AND content = ${input.content}`;
 	}
 
 	// Match the code within that org only — a valid code of ANOTHER org never
@@ -215,14 +197,16 @@ export async function ingestTransaction(
 		invoiceId = own[0]?.id ?? null;
 	}
 
-	// Single atomic batch: insert (idempotent on provider+txn id) + recompute.
+	// Single atomic batch: insert (idempotent on provider+txn id), drop it again
+	// when the other channel already recorded the transfer, then recompute.
 	// Match status / reason / raw are evaluated by SQL CASE expressions inside
 	// the same INSERT — no read-modify-write window.
+	const rowId = crypto.randomUUID();
 	const statements: [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]] = [
 		db
 			.insert(paymentTransaction)
 			.values({
-				id: crypto.randomUUID(),
+				id: rowId,
 				orgId,
 				provider,
 				providerTxnId: input.transactionId,
@@ -249,13 +233,33 @@ export async function ingestTransaction(
 					ELSE '' END`,
 				raw: sql`CASE WHEN ${invoiceId} IS NULL THEN ${input.rawJson} ELSE '' END`,
 			})
-			.onConflictDoNothing(),
+			.onConflictDoNothing()
+			.returning({ id: paymentTransaction.id }),
 	];
+	if (sameTransfer) {
+		statements.push(
+			db
+				.delete(paymentTransaction)
+				.where(
+					sql`id = ${rowId} AND EXISTS (SELECT 1 FROM payment_transaction AS other
+						WHERE other.id != ${rowId}
+						  AND other.org_id = ${orgId}
+						  AND other.provider = ${provider}
+						  AND other.amount = ${input.amount}
+						  AND other.transaction_date = ${transactionDate}
+						  AND ${sameTransfer})`,
+				)
+				.returning({ id: paymentTransaction.id }),
+		);
+	}
 	if (invoiceId) {
 		statements.push(recomputeInvoiceStatement(db, orgId, invoiceId));
 	}
-	await db.batch(statements);
+	const results = (await db.batch(statements)) as unknown[][];
 
+	const inserted = results[0]?.length === 1;
+	const duplicate = sameTransfer !== null && (results[1]?.length ?? 0) > 0;
+	if (!inserted || duplicate) return "skipped";
 	return invoiceId ? "matched" : "unmatched";
 }
 

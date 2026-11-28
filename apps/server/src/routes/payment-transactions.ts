@@ -114,7 +114,9 @@ export function paymentTransactionRoutes(deps: { getDb(): Db }) {
 			);
 		}
 
-		await db.batch([
+		// The read above can be stale: only the UPDATE decides who claims the row,
+		// otherwise a second assign would move it and leave the first invoice credited.
+		const [claimed] = await db.batch([
 			db
 				.update(paymentTransaction)
 				.set({
@@ -123,9 +125,19 @@ export function paymentTransactionRoutes(deps: { getDb(): Db }) {
 					unmatchedReason: "",
 					raw: "",
 				})
-				.where(eq(paymentTransaction.id, tx.id)),
+				.where(
+					and(
+						eq(paymentTransaction.id, tx.id),
+						eq(paymentTransaction.orgId, ctx.orgId),
+						eq(paymentTransaction.matchStatus, "unmatched"),
+					),
+				)
+				.returning({ id: paymentTransaction.id }),
 			recomputeInvoiceStatement(db, ctx.orgId, target.id),
 		]);
+		if (claimed.length === 0) {
+			return c.json({ error: "transaction not found" }, 404);
+		}
 		return c.json({ ok: true });
 	});
 
