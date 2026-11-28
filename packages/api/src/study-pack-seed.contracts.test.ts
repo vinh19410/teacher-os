@@ -93,7 +93,7 @@ describe("study-packs seed contracts (#702, #814)", () => {
 		expect(listeningCount).toBe(28);
 	});
 
-	test("validates first-step-gt2.json pack, 62 deduplicated exercises, R2 audioKeys, and audio manifest (#814)", () => {
+	test("validates first-step-gt2.json pack, 73 exercises (48 reading + 25 listening), 14 unique R2 audioKeys, and audio manifest (#1075)", () => {
 		const bundle = loadBundle("first-step-gt2.json");
 		const manifestPath = resolve(
 			import.meta.dirname,
@@ -110,8 +110,8 @@ describe("study-packs seed contracts (#702, #814)", () => {
 		expect(bundle.pack.id).toBe("syspack-first-step-gt2");
 		expect(bundle.pack.level).toBe("IELTS First Step");
 		expect(bundle.pack.status).toBe("ready");
-		expect(bundle.exercises).toHaveLength(62);
-		expect(bundle.items).toHaveLength(62);
+		expect(bundle.exercises).toHaveLength(73);
+		expect(bundle.items).toHaveLength(73);
 
 		const parsedPack = studyPackCreateSchema.safeParse({
 			title: bundle.pack.title,
@@ -127,11 +127,12 @@ describe("study-packs seed contracts (#702, #814)", () => {
 		});
 		expect(parsedPack.success).toBe(true);
 		expect(bundle.items.map((item) => item.dayIndex)).toEqual(
-			Array.from({ length: 62 }, (_, i) => i + 1),
+			Array.from({ length: 73 }, (_, i) => i + 1),
 		);
 
 		const listeningKeys = new Map<string, string>();
 		const seenNotes = new Set<string>();
+		const seenStems = new Set<string>();
 		let readingCount = 0;
 
 		for (const rawExercise of bundle.exercises) {
@@ -151,7 +152,13 @@ describe("study-packs seed contracts (#702, #814)", () => {
 			const validationInput = { ...createPayload };
 			if (createPayload.skill === "listening") {
 				expect(typeof audioKey).toBe("string");
+				expect(audioKey).toMatch(
+					/^study-packs\/first-step-gt2\/parroto-[a-z0-9-]+\.mp3$/,
+				);
 				expect(isValidStudyPackAudioKey(audioKey)).toBe(true);
+				expect(
+					String(createPayload.transcript ?? "").trim().length,
+				).toBeGreaterThan(20);
 				listeningKeys.set(id, audioKey);
 				validationInput.audioUrl =
 					"https://listenaminute.com/a/placeholder.mp3";
@@ -172,6 +179,12 @@ describe("study-packs seed contracts (#702, #814)", () => {
 
 			for (const [qIndex, q] of parsedEx.data.questions.entries()) {
 				const stem = q.stem;
+				const normalizedStem = stem.trim().replace(/\s+/g, " ").toLowerCase();
+				expect(
+					seenStems.has(normalizedStem),
+					`${id} q[${qIndex}] duplicates stem "${stem}"`,
+				).toBe(false);
+				seenStems.add(normalizedStem);
 				expect(
 					stem,
 					`${id} q[${qIndex}] contains raw HTML/control markup`,
@@ -217,13 +230,22 @@ describe("study-packs seed contracts (#702, #814)", () => {
 			}
 		}
 
-		expect(readingCount).toBe(30);
-		expect(listeningKeys.size).toBe(32);
-		expect(manifest).toHaveLength(32);
+		expect(readingCount).toBe(48);
+		expect(listeningKeys.size).toBe(25);
+		expect(new Set(listeningKeys.values()).size).toBe(14);
+		expect(manifest).toHaveLength(25);
+		const youtubeByAudioKey = new Map<string, string>();
 		for (const entry of manifest) {
 			expect(listeningKeys.get(entry.exerciseId)).toBe(entry.audioKey);
 			expect(entry.youtubeId.length).toBeGreaterThan(5);
+			const existingYt = youtubeByAudioKey.get(entry.audioKey);
+			if (existingYt) {
+				expect(entry.youtubeId).toBe(existingYt);
+			} else {
+				youtubeByAudioKey.set(entry.audioKey, entry.youtubeId);
+			}
 		}
+		expect(youtubeByAudioKey.size).toBe(14);
 	});
 
 	test("isAllowedStudyPackAudioUrl rejects embedded credentials and non-default ports", () => {

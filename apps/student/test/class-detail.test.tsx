@@ -352,8 +352,13 @@ describe("ClassDetailView", () => {
 		expect(screen.queryByText("Reading Practice 1")).toBeNull();
 		const items = screen.getAllByRole("listitem");
 		expect(items.length).toBeGreaterThanOrEqual(1);
+		expect(
+			screen.getByRole("heading", { name: /^Lịch sắp tới · Có thể làm trước/ }),
+		).toBeTruthy();
 		expect(items[0]?.textContent).toContain("Study Pack Day 1");
-		expect(screen.getByText("Có thể làm trước")).toBeTruthy();
+		expect(items[0]?.textContent).not.toContain("Có thể làm trước");
+		expect(items[0]?.textContent).not.toContain("IELTS Daily Pack");
+		expect(screen.queryByTestId("study-pack-status-badge")).toBeNull();
 		expect(
 			screen.getByRole("link", { name: "Làm bài: Study Pack Day 1" }),
 		).toBeTruthy();
