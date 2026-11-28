@@ -1041,3 +1041,10 @@ gọi cùng endpoint phải 403 `ACCOUNT_NOT_ADMIN`.
 - **Vận hành token:** đăng xuất hoặc đặt lại mật khẩu không thu hồi token MCP, và giáo viên được chọn token không hết hạn. Khi nghi lộ token, thu hồi tại `/teacher/profile`; gỡ email khỏi `TEACHER_EMAILS` rồi deploy lại (biến này là Worker binding) cũng chặn token của email đó. Hướng dẫn kết nối: `docs/claude-desktop-mcp.md`.
 - **Sau deploy:** kiểm `/readyz` trả `200`, tạo thử một lịch Zoom và xem log có `ZOOM_INVALID_CONFIG` hay không (`ZOOM_HOST_USER`).
 - **Rollback:** chỉ thêm bảng mới; ưu tiên forward-fix, không `DROP` tay bảng đã ghi trong `d1_migrations`.
+
+## Gỡ mềm học viên khỏi lớp (migration 0101) — issue #1055/#1063
+
+- **Hình dạng migration:** `0101` thêm cột `enrollment.removed_at` và tạo lại unique index `enrollment_class_student_uq` thành partial index (`status != 'removed'`) để học viên đã gỡ có thể được ghi danh lại. Không sửa dữ liệu cũ. Nguồn sự thật là `packages/db/src/migrations/0101_flawless_magneto.sql`; quy tắc nghiệp vụ nằm ở `docs/project-overview-pdr.md`.
+- **Trước khi merge vào `main`:** export D1 (`wrangler d1 export … --remote`) hoặc ghi bookmark Time Travel.
+- **Sau deploy:** kiểm `/readyz` trả `200`.
+- **Rollback:** probe `/readyz` (`apps/server/src/routes/readiness.ts`) so khớp chính xác tổng số cột, nên không lùi riêng Worker về bản trước `0101` trên D1 đã migrate. Ưu tiên forward-fix; không `DROP COLUMN` hay đổi index bằng tay khi `d1_migrations` đã ghi nhận `0101`.
