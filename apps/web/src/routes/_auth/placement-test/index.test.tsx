@@ -212,6 +212,27 @@ describe("PlacementTestRoute (/placement-test)", () => {
 		return { fetchMock };
 	}
 
+	it("does not warn about unsaved changes until the teacher edits (#963)", async () => {
+		const add = vi.spyOn(window, "addEventListener");
+		renderEditor(makeStateResponse());
+		await waitFor(() => {
+			expect(screen.getByLabelText("Tiêu đề đoạn nghe 1")).toBeTruthy();
+		});
+		expect(screen.queryByText("Có thay đổi chưa lưu")).toBeNull();
+		expect(add.mock.calls.some((call) => call[0] === "beforeunload")).toBe(
+			false,
+		);
+
+		fireEvent.change(screen.getByLabelText("Tiêu đề đoạn nghe 1"), {
+			target: { value: "Đoạn đã sửa" },
+		});
+		expect(screen.getByText("Có thay đổi chưa lưu")).toBeTruthy();
+		expect(add.mock.calls.some((call) => call[0] === "beforeunload")).toBe(
+			true,
+		);
+		add.mockRestore();
+	});
+
 	it("hiển thị trạng thái rỗng với nút Nhập đề gốc và nhãn audio en-GB khi draft === null", async () => {
 		renderEditor(
 			makeStateResponse({

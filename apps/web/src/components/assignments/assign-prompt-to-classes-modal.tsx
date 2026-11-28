@@ -1,3 +1,4 @@
+import { parseSchedule } from "@teacher-os/api/format-schedule";
 import { parseStartDateStrict } from "@teacher-os/api/skeleton";
 import {
 	addDaysISO,
@@ -14,6 +15,7 @@ import {
 	TimeInput24h,
 } from "@/components/ui/date-picker-input";
 import { Modal } from "@/components/ui/modal";
+import { defaultDueChoice, nextSessionDue } from "@/lib/assignment-due-presets";
 import { cn } from "@/lib/cn";
 import { useData } from "@/lib/data-store";
 import type {
@@ -55,8 +57,10 @@ export function AssignPromptToClassesModal({
 	const todayVN = vietnamTodayISO(new Date(effectiveNowMs));
 
 	const [selectedClassIds, setSelectedClassIds] = useState<string[]>([]);
-	const [due, setDue] = useState<string>(() => addDaysISO(todayVN, 7));
-	const [dueTime, setDueTime] = useState<string>("21:00");
+	const [due, setDue] = useState<string>(() => defaultDueChoice(todayVN).date);
+	const [dueTime, setDueTime] = useState<string>(
+		() => defaultDueChoice(todayVN).time,
+	);
 	const [dueDateInvalid, setDueDateInvalid] = useState(false);
 	const [dueTimeInvalid, setDueTimeInvalid] = useState(false);
 	const [touched, setTouched] = useState({
@@ -86,8 +90,8 @@ export function AssignPromptToClassesModal({
 			const freshTodayVN = vietnamTodayISO(new Date(freshNowMs));
 			setValidationNowMs(freshNowMs);
 			setSelectedClassIds([]);
-			setDue(addDaysISO(freshTodayVN, 7));
-			setDueTime("21:00");
+			setDue(defaultDueChoice(freshTodayVN).date);
+			setDueTime(defaultDueChoice(freshTodayVN).time);
 			setDueDateInvalid(false);
 			setDueTimeInvalid(false);
 			setTouched({ class: false, date: false, time: false });
@@ -250,8 +254,29 @@ export function AssignPromptToClassesModal({
 		const freshTodayVN = vietnamTodayISO(new Date(freshNowMs));
 		setValidationNowMs(freshNowMs);
 		setDue(addDaysISO(freshTodayVN, daysOffset));
+		if (daysOffset === 0) setDueTime("23:59");
 		setDueDateInvalid(false);
-		setTouched((t) => ({ ...t, date: true }));
+		setDueTimeInvalid(false);
+		setTouched((t) => ({ ...t, date: true, time: true }));
+		setFormResetKey((k) => k + 1);
+	}
+
+	function applySessionEnd() {
+		const freshNowMs = Date.now();
+		const freshTodayVN = vietnamTodayISO(new Date(freshNowMs));
+		const schedules = classes
+			.filter((cls) => validSelectedIds.includes(cls.id))
+			.map((cls) => parseSchedule(cls.schedule))
+			.filter((schedule) => schedule !== null);
+		const next = nextSessionDue(schedules, freshTodayVN, freshNowMs);
+		if (!next) return;
+		setValidationNowMs(freshNowMs);
+		setDue(next.date);
+		setDueTime(next.time);
+		setDueDateInvalid(false);
+		setDueTimeInvalid(false);
+		setTouched((t) => ({ ...t, date: true, time: true }));
+		setFormResetKey((k) => k + 1);
 	}
 
 	async function handleRetrySync() {
@@ -640,6 +665,30 @@ export function AssignPromptToClassesModal({
 						onClick={() => applyQuickDate(0)}
 					>
 						Hôm nay
+					</Button>
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						disabled={
+							saving ||
+							nextSessionDue(
+								classes
+									.filter((cls) => validSelectedIds.includes(cls.id))
+									.map((cls) => parseSchedule(cls.schedule))
+									.filter((schedule) => schedule !== null),
+								todayVN,
+								effectiveNowMs,
+							) === null
+						}
+						title={
+							validSelectedIds.length === 0
+								? "Chọn lớp có lịch học để lấy giờ cuối buổi."
+								: undefined
+						}
+						onClick={applySessionEnd}
+					>
+						Cuối buổi
 					</Button>
 					<Button
 						type="button"

@@ -1,3 +1,4 @@
+import type { HTMLAttributes } from "react";
 import { cn } from "@/lib/cn";
 
 export interface ChipMultiOption<T extends string | number> {
@@ -5,7 +6,8 @@ export interface ChipMultiOption<T extends string | number> {
 	label: string;
 }
 
-export interface ChipMultiProps<T extends string | number> {
+export interface ChipMultiProps<T extends string | number>
+	extends Omit<HTMLAttributes<HTMLDivElement>, "onChange"> {
 	options: ChipMultiOption<T>[];
 	value: T[];
 	onChange: (next: T[]) => void;
@@ -25,6 +27,7 @@ export function ChipMulti<T extends string | number>({
 	onChange,
 	className,
 	disabled,
+	...rest
 }: ChipMultiProps<T>) {
 	function toggle(option: ChipMultiOption<T>) {
 		onChange(
@@ -35,7 +38,7 @@ export function ChipMulti<T extends string | number>({
 	}
 
 	return (
-		<div className={cn("flex flex-wrap gap-2", className)}>
+		<div {...rest} className={cn("flex flex-wrap gap-2", className)}>
 			{options.map((option) => {
 				const selected = value.includes(option.value);
 				return (

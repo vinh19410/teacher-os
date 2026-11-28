@@ -88,6 +88,17 @@ describe("AddClassModal", () => {
 		return { server, dialog };
 	}
 
+	it("flags every required field on an empty submit (#965)", async () => {
+		const { server, dialog } = await open();
+		fireEvent.click(within(dialog).getByRole("button", { name: "Tạo lớp" }));
+		const alerts = within(dialog).getAllByRole("alert");
+		const text = alerts.map((node) => node.textContent ?? "").join("\n");
+		expect(text).toContain("Vui lòng nhập tên lớp.");
+		expect(text).toContain("Chọn ít nhất một kỹ năng.");
+		expect(text).toContain("Chọn ít nhất một ngày học.");
+		expect(server.writes).toEqual([]);
+	});
+
 	it("starts tomorrow by default and never offers a past start date", async () => {
 		const { dialog } = await open();
 		const date = within(dialog).getByLabelText(

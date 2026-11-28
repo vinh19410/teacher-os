@@ -27,6 +27,8 @@ export interface StoredAssignmentDraft {
 	savedAt: number;
 	status: "draft" | "ready";
 	value: ComposerValue;
+	/** Giáo viên đã tự chọn band (không phải mặc định 7.0 chờ lớp). */
+	bandTouched?: boolean;
 }
 
 type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;

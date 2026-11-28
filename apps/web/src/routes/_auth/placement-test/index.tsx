@@ -268,6 +268,7 @@ export function PlacementTestRoute() {
 
 	const [activeTab, setActiveTab] = useState<SkillTabId>("listening");
 	const [localDraft, setLocalDraft] = useState<PlacementContent | null>(null);
+	const [draftTouched, setDraftTouched] = useState(false);
 	const [savedDraftJson, setSavedDraftJson] = useState<string | null>(null);
 	const [revision, setRevision] = useState(0);
 	const [publishedVersion, setPublishedVersion] = useState(0);
@@ -297,8 +298,17 @@ export function PlacementTestRoute() {
 		}
 	}, [query.error]);
 
+	const editDraft = useCallback(
+		(updater: Parameters<typeof setLocalDraft>[0]) => {
+			setDraftTouched(true);
+			setLocalDraft(updater);
+		},
+		[],
+	);
+
 	const applyServerState = useCallback(
 		(data: PlacementTeacherStateResponse) => {
+			setDraftTouched(false);
 			setLocalDraft(data.draft);
 			setSavedDraftJson(data.draft ? JSON.stringify(data.draft) : null);
 			setRevision(data.revision);
@@ -321,6 +331,7 @@ export function PlacementTestRoute() {
 		[localDraft],
 	);
 	const hasUnsavedChanges =
+		draftTouched &&
 		hydratedFromServer &&
 		localDraft !== null &&
 		currentDraftJson !== savedDraftJson;
@@ -380,6 +391,7 @@ export function PlacementTestRoute() {
 			const nextJson = JSON.stringify(contentToSave);
 			setRevision(res.revision);
 			setSavedDraftJson(nextJson);
+			setDraftTouched(false);
 			setServerDirty(res.dirty);
 			queryClient.setQueryData<PlacementTeacherStateResponse>(
 				placementTestQueryKey,
@@ -546,6 +558,7 @@ export function PlacementTestRoute() {
 			setSeedProgress("Đang lưu bản nháp...");
 			const saved = await saveDraft(revision, content);
 			setAudioMap(nextAudioMap);
+			setDraftTouched(false);
 			setLocalDraft(content);
 			setSavedDraftJson(JSON.stringify(content));
 			setRevision(saved.revision);
@@ -795,7 +808,7 @@ export function PlacementTestRoute() {
 					errorMessage={seedError}
 					onImportSeed={() => void handleImportSeed()}
 					onStartBlank={() => {
-						setLocalDraft(createBlankContent());
+						editDraft(createBlankContent());
 						setPublishIssues([]);
 					}}
 				/>
@@ -864,9 +877,7 @@ export function PlacementTestRoute() {
 										totalQuestions >= PLACEMENT_MAX_QUESTIONS
 									}
 									onClick={() =>
-										setLocalDraft((prev) =>
-											prev ? addListeningClip(prev) : prev,
-										)
+										editDraft((prev) => (prev ? addListeningClip(prev) : prev))
 									}
 								>
 									<Plus className="size-3.5" />
@@ -889,22 +900,22 @@ export function PlacementTestRoute() {
 										audioMap={audioMap}
 										issues={publishIssues}
 										onUpdateClip={(patch) =>
-											setLocalDraft((prev) =>
+											editDraft((prev) =>
 												prev ? updateListeningClip(prev, cIdx, patch) : prev,
 											)
 										}
 										onMoveUp={() =>
-											setLocalDraft((prev) =>
+											editDraft((prev) =>
 												prev ? moveListeningClip(prev, cIdx, cIdx - 1) : prev,
 											)
 										}
 										onMoveDown={() =>
-											setLocalDraft((prev) =>
+											editDraft((prev) =>
 												prev ? moveListeningClip(prev, cIdx, cIdx + 1) : prev,
 											)
 										}
 										onRemove={() =>
-											setLocalDraft((prev) =>
+											editDraft((prev) =>
 												prev ? removeListeningClip(prev, cIdx) : prev,
 											)
 										}
@@ -917,7 +928,7 @@ export function PlacementTestRoute() {
 													type: uploaded.type,
 												},
 											}));
-											setLocalDraft((prev) =>
+											editDraft((prev) =>
 												prev
 													? updateListeningClip(prev, cIdx, {
 															audioId: uploaded.audioId,
@@ -926,33 +937,33 @@ export function PlacementTestRoute() {
 											);
 										}}
 										onAddQuestion={(qType) =>
-											setLocalDraft((prev) =>
+											editDraft((prev) =>
 												prev ? addClipQuestion(prev, cIdx, qType) : prev,
 											)
 										}
 										onUpdateQuestion={(qIdx, patch) =>
-											setLocalDraft((prev) =>
+											editDraft((prev) =>
 												prev
 													? updateClipQuestion(prev, cIdx, qIdx, patch)
 													: prev,
 											)
 										}
 										onConvertQuestionType={(qIdx, nextType) =>
-											setLocalDraft((prev) =>
+											editDraft((prev) =>
 												prev
 													? convertClipQuestionType(prev, cIdx, qIdx, nextType)
 													: prev,
 											)
 										}
 										onMoveQuestion={(fromIdx, toIdx) =>
-											setLocalDraft((prev) =>
+											editDraft((prev) =>
 												prev
 													? moveClipQuestion(prev, cIdx, fromIdx, toIdx)
 													: prev,
 											)
 										}
 										onRemoveQuestion={(qIdx) =>
-											setLocalDraft((prev) =>
+											editDraft((prev) =>
 												prev ? removeClipQuestion(prev, cIdx, qIdx) : prev,
 											)
 										}
@@ -978,7 +989,7 @@ export function PlacementTestRoute() {
 									size="sm"
 									disabled={totalQuestions >= PLACEMENT_MAX_QUESTIONS}
 									onClick={() =>
-										setLocalDraft((prev) => (prev ? addVgQuestion(prev) : prev))
+										editDraft((prev) => (prev ? addVgQuestion(prev) : prev))
 									}
 								>
 									<Plus className="size-3.5" />
@@ -1001,22 +1012,22 @@ export function PlacementTestRoute() {
 										showKindSelector
 										issues={publishIssues}
 										onChange={(patch) =>
-											setLocalDraft((prev) =>
+											editDraft((prev) =>
 												prev ? updateVgQuestion(prev, qIdx, patch) : prev,
 											)
 										}
 										onMoveUp={() =>
-											setLocalDraft((prev) =>
+											editDraft((prev) =>
 												prev ? moveVgQuestion(prev, qIdx, qIdx - 1) : prev,
 											)
 										}
 										onMoveDown={() =>
-											setLocalDraft((prev) =>
+											editDraft((prev) =>
 												prev ? moveVgQuestion(prev, qIdx, qIdx + 1) : prev,
 											)
 										}
 										onRemove={() =>
-											setLocalDraft((prev) =>
+											editDraft((prev) =>
 												prev ? removeVgQuestion(prev, qIdx) : prev,
 											)
 										}
@@ -1046,9 +1057,7 @@ export function PlacementTestRoute() {
 										totalQuestions >= PLACEMENT_MAX_QUESTIONS
 									}
 									onClick={() =>
-										setLocalDraft((prev) =>
-											prev ? addReadingPassage(prev) : prev,
-										)
+										editDraft((prev) => (prev ? addReadingPassage(prev) : prev))
 									}
 								>
 									<Plus className="size-3.5" />
@@ -1070,46 +1079,46 @@ export function PlacementTestRoute() {
 										canRemove={localDraft.parts[2].passages.length > 1}
 										issues={publishIssues}
 										onUpdatePassage={(patch) =>
-											setLocalDraft((prev) =>
+											editDraft((prev) =>
 												prev ? updateReadingPassage(prev, pIdx, patch) : prev,
 											)
 										}
 										onMoveUp={() =>
-											setLocalDraft((prev) =>
+											editDraft((prev) =>
 												prev ? moveReadingPassage(prev, pIdx, pIdx - 1) : prev,
 											)
 										}
 										onMoveDown={() =>
-											setLocalDraft((prev) =>
+											editDraft((prev) =>
 												prev ? moveReadingPassage(prev, pIdx, pIdx + 1) : prev,
 											)
 										}
 										onRemove={() =>
-											setLocalDraft((prev) =>
+											editDraft((prev) =>
 												prev ? removeReadingPassage(prev, pIdx) : prev,
 											)
 										}
 										onAddQuestion={() =>
-											setLocalDraft((prev) =>
+											editDraft((prev) =>
 												prev ? addReadingQuestion(prev, pIdx) : prev,
 											)
 										}
 										onUpdateQuestion={(qIdx, patch) =>
-											setLocalDraft((prev) =>
+											editDraft((prev) =>
 												prev
 													? updateReadingQuestion(prev, pIdx, qIdx, patch)
 													: prev,
 											)
 										}
 										onMoveQuestion={(fromIdx, toIdx) =>
-											setLocalDraft((prev) =>
+											editDraft((prev) =>
 												prev
 													? moveReadingQuestion(prev, pIdx, fromIdx, toIdx)
 													: prev,
 											)
 										}
 										onRemoveQuestion={(qIdx) =>
-											setLocalDraft((prev) =>
+											editDraft((prev) =>
 												prev ? removeReadingQuestion(prev, pIdx, qIdx) : prev,
 											)
 										}
@@ -1124,7 +1133,7 @@ export function PlacementTestRoute() {
 							writing={localDraft.parts[3]}
 							issues={publishIssues}
 							onChange={(patch) =>
-								setLocalDraft((prev) =>
+								editDraft((prev) =>
 									prev ? updateWritingPart(prev, patch) : prev,
 								)
 							}
@@ -1137,20 +1146,20 @@ export function PlacementTestRoute() {
 							issues={publishIssues}
 							audioMap={audioMap}
 							onAddTask={() =>
-								setLocalDraft((prev) => (prev ? addSpeakingTask(prev) : prev))
+								editDraft((prev) => (prev ? addSpeakingTask(prev) : prev))
 							}
 							onUpdateTask={(tIdx, patch) =>
-								setLocalDraft((prev) =>
+								editDraft((prev) =>
 									prev ? updateSpeakingTask(prev, tIdx, patch) : prev,
 								)
 							}
 							onMoveTask={(fromIdx, toIdx) =>
-								setLocalDraft((prev) =>
+								editDraft((prev) =>
 									prev ? moveSpeakingTask(prev, fromIdx, toIdx) : prev,
 								)
 							}
 							onRemoveTask={(tIdx) =>
-								setLocalDraft((prev) =>
+								editDraft((prev) =>
 									prev ? removeSpeakingTask(prev, tIdx) : prev,
 								)
 							}
@@ -1163,7 +1172,7 @@ export function PlacementTestRoute() {
 										type: uploaded.type,
 									},
 								}));
-								setLocalDraft((prev) =>
+								editDraft((prev) =>
 									prev
 										? updateSpeakingTask(prev, tIdx, {
 												audioId: uploaded.audioId,
@@ -1172,7 +1181,7 @@ export function PlacementTestRoute() {
 								);
 							}}
 							onTaskAudioCleared={(tIdx) =>
-								setLocalDraft((prev) =>
+								editDraft((prev) =>
 									prev
 										? updateSpeakingTask(prev, tIdx, { audioId: null })
 										: prev,
@@ -1186,15 +1195,11 @@ export function PlacementTestRoute() {
 						totalQuestions={totalQuestions}
 						issues={publishIssues}
 						onUpdateBand={(bIdx, patch) =>
-							setLocalDraft((prev) =>
-								prev ? updateBand(prev, bIdx, patch) : prev,
-							)
+							editDraft((prev) => (prev ? updateBand(prev, bIdx, patch) : prev))
 						}
-						onAddBand={() =>
-							setLocalDraft((prev) => (prev ? addBand(prev) : prev))
-						}
+						onAddBand={() => editDraft((prev) => (prev ? addBand(prev) : prev))}
 						onRemoveBand={(bIdx) =>
-							setLocalDraft((prev) => (prev ? removeBand(prev, bIdx) : prev))
+							editDraft((prev) => (prev ? removeBand(prev, bIdx) : prev))
 						}
 					/>
 				</div>

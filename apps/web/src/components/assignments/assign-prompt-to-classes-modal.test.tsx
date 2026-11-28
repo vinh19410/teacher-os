@@ -226,7 +226,7 @@ describe("AssignPromptToClassesModal", () => {
 				payload: expect.objectContaining({
 					classId: "c1",
 					promptId: "ap-1",
-					dueTime: "21:00",
+					dueTime: "23:59",
 					note: "",
 					studentIds: ["st-1", "st-2"],
 					targetScope: "class",

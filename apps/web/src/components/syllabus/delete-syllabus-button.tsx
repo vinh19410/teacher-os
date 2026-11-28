@@ -29,9 +29,30 @@ export function DeleteSyllabusButton({
 				if (e.key === " " || e.key === "Enter") e.stopPropagation();
 			}}
 		>
-			<Button variant="danger" size="sm" onClick={() => setConfirmOpen(true)}>
+			<Button
+				variant={inUse > 0 ? "outline" : "danger"}
+				size="sm"
+				disabled={inUse > 0}
+				title={
+					inUse > 0
+						? `Đang dùng ${inUse} lớp — không xóa được template đang được lớp sử dụng.`
+						: undefined
+				}
+				aria-describedby={
+					inUse > 0 ? `syllabus-in-use-${syllabusId}` : undefined
+				}
+				onClick={() => {
+					if (inUse > 0) return;
+					setConfirmOpen(true);
+				}}
+			>
 				Xóa
 			</Button>
+			{inUse > 0 && (
+				<span id={`syllabus-in-use-${syllabusId}`} className="sr-only">
+					Đang dùng {inUse} lớp — không xóa được template đang được lớp sử dụng.
+				</span>
+			)}
 			<Modal
 				open={confirmOpen}
 				onClose={busy ? () => undefined : () => setConfirmOpen(false)}

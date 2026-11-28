@@ -206,6 +206,82 @@ describe("NewAssignmentRoute — Submit & Validation Feedback (#581)", () => {
 		);
 	});
 
+	it("shows success and drops the autosave draft when refresh only commits (#980)", async () => {
+		localStorage.setItem(
+			"assignment-draft",
+			JSON.stringify({
+				schemaVersion: 1,
+				savedAt: Date.now(),
+				status: "ready",
+				bandTouched: false,
+				value: {
+					skill: "grammar",
+					part: "g1",
+					type: "mcq",
+					title: "Bản nháp cũ",
+					band: "7.0",
+					source: "",
+					prompt: "",
+					passage: "",
+					intro: "",
+					transcript: "",
+					cueTopic: "",
+					cuePoints: "",
+					audioName: "",
+					imageUrl: "",
+					note: "",
+					optionBank: [],
+					items: [{ stem: "Q", answer: "", alts: "", opts: ["", "", "", ""] }],
+				},
+			}),
+		);
+		draftFixture.value = {
+			task: "task2",
+			genre: "discuss",
+			skill: "writing",
+			part: "task2",
+			type: "discuss",
+			title: "Cambridge 18 Essay",
+			band: "5.5",
+			source: "Cam 18",
+			prompt: "<p>Discuss both views and give your opinion.</p>",
+			passage: "",
+			intro: "",
+			transcript: "",
+			cueTopic: "",
+			cuePoints: "",
+			audioName: "",
+			imageUrl: "",
+			optionBank: [],
+			items: [],
+			note: "",
+			status: "ready",
+			writing: null,
+		};
+		submitFixture.run.mockResolvedValue({ kind: "committed" });
+		renderRoute();
+		fireEvent.click(screen.getByRole("button", { name: "Lưu vào ngân hàng" }));
+		expect(
+			await screen.findByRole("heading", { name: "Đã thêm vào ngân hàng" }),
+		).toBeTruthy();
+		expect(screen.getByText("5.5")).toBeTruthy();
+		expect(localStorage.getItem("assignment-draft")).toBeNull();
+	});
+
+	it("confirms cancel with the app dialog, not window.confirm (#964)", () => {
+		const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(false);
+		renderRoute();
+		fireEvent.change(screen.getByLabelText("Tiêu đề"), {
+			target: { value: "Bài đang soạn" },
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Hủy" }));
+		expect(confirmSpy).not.toHaveBeenCalled();
+		expect(
+			screen.getByRole("dialog", { name: "Hủy bài đang soạn?" }),
+		).toBeTruthy();
+		confirmSpy.mockRestore();
+	});
+
 	it("submits update-assignment-prompt with omitted writing when writing is unchanged in edit mode (#614)", async () => {
 		const samplePrompt = {
 			id: "prompt-reading-1",

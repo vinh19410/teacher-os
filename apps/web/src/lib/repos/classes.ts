@@ -7,6 +7,7 @@
  * command bus.
  */
 import type { KernelSnapshot } from "@teacher-os/api/contracts";
+import { vietnamTodayISO } from "@teacher-os/api/vietnam-date";
 import type { ClassGroup } from "@/lib/mock-data";
 
 /**
@@ -20,6 +21,11 @@ import type { ClassGroup } from "@/lib/mock-data";
  * lower-bound: interleaved 1:2 attendance (each student missing different
  * sessions) under-reports — an exact occurrence-union needs a date column on
  * lessons. The stored class column is no longer read.
+ *
+ * #973: `sessionsElapsed` counts sessions that already happened (date on or
+ * before today in Vietnam, or marked completed/absent), excluding holiday and
+ * cancelled rows. Attendance (`sessionsDone`) stays a separate number so a
+ * class card does not read 0/12 after the meetings have passed.
  */
 export function mapClasses(snapshot: KernelSnapshot): ClassGroup[] {
 	const activeRosterByClass = new Map<string, string[]>();
@@ -54,6 +60,29 @@ export function mapClasses(snapshot: KernelSnapshot): ClassGroup[] {
 		return Math.max(0, ...perEnrollment.values());
 	};
 
+	const todayVN = vietnamTodayISO();
+	const elapsedByClass = new Map<string, Map<string, number>>();
+	for (const row of snapshot.lessons) {
+		if (row.status === "holiday" || row.status === "cancelled") continue;
+		const occurred =
+			row.status === "completed" ||
+			row.status === "absent" ||
+			(row.date != null && row.date <= todayVN);
+		if (!occurred) continue;
+		const perEnrollment =
+			elapsedByClass.get(row.classId) ?? new Map<string, number>();
+		perEnrollment.set(
+			row.enrollmentId,
+			(perEnrollment.get(row.enrollmentId) ?? 0) + 1,
+		);
+		elapsedByClass.set(row.classId, perEnrollment);
+	}
+	const maxElapsed = (classId: string): number => {
+		const perEnrollment = elapsedByClass.get(classId);
+		if (!perEnrollment) return 0;
+		return Math.max(0, ...perEnrollment.values());
+	};
+
 	return snapshot.classes.map((row) => ({
 		id: row.id,
 		name: row.name,
@@ -66,6 +95,7 @@ export function mapClasses(snapshot: KernelSnapshot): ClassGroup[] {
 		invitedStudentIds: invitedRosterByClass.get(row.id) ?? [],
 		schedule: row.schedule,
 		sessionsDone: maxCompleted(row.id),
+		sessionsElapsed: maxElapsed(row.id),
 		sessionsTotal: row.sessionsTotal,
 		status: row.status === "paused" ? "paused" : "active",
 		startDate: row.startDate,

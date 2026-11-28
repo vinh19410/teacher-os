@@ -12,6 +12,17 @@ Quy ước khi cập nhật:
 
 ## 2026-11-28
 
+### Fixed
+- **Sửa một loạt lỗi giáo viên sau đợt kiểm thử tích hợp (`apps/web`):**
+  - Lưu đề vào ngân hàng hiện thẻ thành công cả khi snapshot chỉ `committed`, xóa bản nháp cục bộ và không cho autosave viết lại bản nháp sai band / thiếu đáp án (#980).
+  - Hạn giao bài mặc định là cuối ngày hôm nay, kèm lối chọn nhanh Hôm nay / Ngày mai / Cuối buổi / Một tuần (#983).
+  - Nút Hủy và xác nhận đổi kỹ năng/dạng đề dùng hộp thoại của ứng dụng, không còn `window.confirm` (#964).
+  - Trang bài test đầu vào chỉ cảnh báo chưa lưu sau khi giáo viên sửa nội dung (#963).
+  - Form tạo lớp gắn lỗi cạnh từng ô bắt buộc ngay từ lần gửi trống (#965).
+  - Nút Xóa giáo trình bị vô hiệu khi mẫu đang được lớp sử dụng (#971).
+  - Thẻ lớp tách «đã diễn ra» khỏi «đã điểm danh», và số bài nộp dùng cùng mẫu số `đã nộp / còn lại` (#973).
+  - Checkbox «Chọn tất cả» trong hộp thoại giao bài có vùng chạm cao hơn và bo góc 4px (#982).
+
 ### Changed
 - **Mở mục Từ vựng (`/student/practice/vocabulary`) trên PROD và giữ ẩn các đường dẫn tự luyện còn lại (`apps/student`, `AGENTS.md`, `docs/production-release-runbook.md`):** khi `VITE_STUDENT_PRACTICE_ENABLED !== "true"` (mặc định trên PROD), sidebar học viên hiển thị mục cấp 1 **Từ vựng** (`/practice/vocabulary`), `/practice` chuyển hướng về `/practice/vocabulary`, còn `/practice/$skill` (reading/listening/writing/speaking), `/history` và `/learn/quizzes/practice/$testId` trả về trang 404 (`NotFoundPage`) ngay tại `beforeLoad`; staging và E2E (`VITE_STUDENT_PRACTICE_ENABLED="true"`) giữ nguyên đầy đủ 5 kỹ năng + Lịch sử (#1054).
 
