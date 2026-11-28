@@ -335,6 +335,108 @@ describe("notification template builders (phase 3 #454)", () => {
 		expect(unsafeOriginEvents[0]?.textBody).not.toContain("javascript:");
 	});
 
+	test("classOpeningConfirmedEvents — sinh link /student/classes cho unified LMS và chặn origin tương đối hoặc không an toàn", () => {
+		for (const origin of [
+			"https://lms.msmy.io.vn/student",
+			"https://lms.msmy.io.vn/student///",
+		]) {
+			const events = classOpeningConfirmedEvents({
+				classId: "cls-prod",
+				className: "IELTS 6.5",
+				startDate: "2026-09-15",
+				scheduleRaw: "T3 & T5 · 19:00",
+				mode: "Online",
+				version: 1,
+				isUpdate: false,
+				teacherNote: "",
+				orgName: "Cô Mỹ",
+				studentOrigin: origin,
+				students: [{ id: "s-1", name: "An", hasEmail: true }],
+			});
+			const ev = events[0];
+			expect(ev?.htmlBody).toContain(
+				'href="https://lms.msmy.io.vn/student/classes"',
+			);
+			expect(ev?.htmlBody).toContain(
+				">https://lms.msmy.io.vn/student/classes</a>",
+			);
+			expect(ev?.textBody).toContain("https://lms.msmy.io.vn/student/classes");
+		}
+
+		const stagingEvents = classOpeningConfirmedEvents({
+			classId: "cls-staging",
+			className: "IELTS 6.5",
+			startDate: "2026-09-15",
+			scheduleRaw: "T3 & T5 · 19:00",
+			mode: "Online",
+			version: 1,
+			isUpdate: false,
+			teacherNote: "",
+			orgName: "Cô Mỹ",
+			studentOrigin: "https://lms.staging.teacheros.io.vn/student",
+			students: [{ id: "s-1", name: "An", hasEmail: true }],
+		});
+		expect(stagingEvents[0]?.htmlBody).toContain(
+			'href="https://lms.staging.teacheros.io.vn/student/classes"',
+		);
+
+		const legacyEvents = classOpeningConfirmedEvents({
+			classId: "cls-legacy",
+			className: "IELTS 6.5",
+			startDate: "2026-09-15",
+			scheduleRaw: "T3 & T5 · 19:00",
+			mode: "Online",
+			version: 1,
+			isUpdate: false,
+			teacherNote: "",
+			orgName: "Cô Mỹ",
+			studentOrigin: "https://student.teacheros.example///",
+			students: [{ id: "s-1", name: "An", hasEmail: true }],
+		});
+		expect(legacyEvents[0]?.htmlBody).toContain(
+			'href="https://student.teacheros.example/classes"',
+		);
+
+		for (const badOrigin of [
+			"/student",
+			"/",
+			"https://user:pass@lms.msmy.io.vn/student",
+			"https://lms.msmy.io.vn/student?foo=1",
+			"https://lms.msmy.io.vn/student?",
+			"https://lms.msmy.io.vn/student#top",
+			"https://lms.msmy.io.vn/student#",
+			"https://lms.msmy.io.vn/student\n",
+			"https://lms.msmy.io.vn/stu\ndent",
+			"https://lms.msmy.io.vn/stu dent",
+			"https://lms.msmy.io.vn/student\\@evil",
+			"https://lms.msmy.io.vn/student/../admin",
+			"https://lms.msmy.io.vn/student/.",
+			"https://lms.msmy.io.vn/teacher/%2e%2e/student",
+			"https://lms.msmy.io.vn/teacher",
+		]) {
+			const events = classOpeningConfirmedEvents({
+				classId: "cls-bad",
+				className: "IELTS 6.5",
+				startDate: "2026-09-15",
+				scheduleRaw: "T3 & T5 · 19:00",
+				mode: "Online",
+				version: 1,
+				isUpdate: false,
+				teacherNote: "",
+				orgName: "Cô Mỹ",
+				studentOrigin: badOrigin,
+				students: [{ id: "s-1", name: "An", hasEmail: true }],
+			});
+			expect(
+				events[0]?.htmlBody,
+				`expected ${JSON.stringify(badOrigin)} to omit CTA`,
+			).not.toContain("Mở cổng học viên");
+			expect(events[0]?.htmlBody).not.toContain("Nếu nút không hoạt động");
+			expect(events[0]?.htmlBody).not.toContain("/classes");
+			expect(events[0]?.textBody).not.toContain("/classes");
+		}
+	});
+
 	test("isOpeningStudentNotified — phân biệt chưa gửi, đã gửi in_app cần nâng cấp email, và đã gửi đủ", () => {
 		expect(isOpeningStudentNotified("an@example.com", undefined)).toBe(false);
 		expect(isOpeningStudentNotified("", undefined)).toBe(false);
