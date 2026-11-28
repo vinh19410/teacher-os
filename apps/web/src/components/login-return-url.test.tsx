@@ -20,7 +20,10 @@ const auth = vi.hoisted(() => ({
 	signUp: { email: vi.fn() },
 	getSession: vi.fn(),
 }));
-vi.mock("@/lib/auth-client", () => ({ authClient: auth }));
+vi.mock("@/lib/auth-client", () => ({
+	authClient: auth,
+	getServerUrl: (url: string) => url.replace(/\/$/, ""),
+}));
 
 import { Route as AuthRoute } from "@/routes/_auth/route";
 import { Route as LoginRoute } from "@/routes/login";
