@@ -4,6 +4,7 @@ import {
 	type NotificationEventGroup,
 	type NotificationEventType,
 } from "@teacher-os/api/contracts";
+import { hasControlChars } from "@teacher-os/api/email-html";
 import { renderSessionLinkEmail } from "@teacher-os/api/session-link-email";
 import {
 	formatViDateDisplay,
@@ -241,6 +242,46 @@ export function isOpeningStudentNotified(
 	return true;
 }
 
+function resolveClassOpeningPortalUrl(
+	studentOrigin?: string,
+): string | undefined {
+	const raw = studentOrigin ?? "";
+	if (hasControlChars(raw)) return undefined;
+	const trimmed = raw.trim();
+	if (
+		!trimmed ||
+		/\s/.test(trimmed) ||
+		trimmed.includes("\\") ||
+		trimmed.includes("?") ||
+		trimmed.includes("#") ||
+		/%2e/i.test(trimmed) ||
+		trimmed.split("/").some((seg) => seg === "." || seg === "..") ||
+		!/^https?:\/\//i.test(trimmed)
+	) {
+		return undefined;
+	}
+	try {
+		const parsed = new URL(trimmed);
+		if (
+			(parsed.protocol !== "https:" && parsed.protocol !== "http:") ||
+			parsed.hostname.length === 0 ||
+			parsed.username ||
+			parsed.password ||
+			parsed.search ||
+			parsed.hash
+		) {
+			return undefined;
+		}
+		const normalizedPath = parsed.pathname.replace(/\/+$/, "");
+		if (normalizedPath !== "" && normalizedPath !== "/student") {
+			return undefined;
+		}
+		return `${parsed.origin}${normalizedPath}/classes`;
+	} catch {
+		return undefined;
+	}
+}
+
 /**
  * Sự kiện thông báo chốt / cập nhật lịch khai giảng lớp học — sinh HTML và
  * plain-text thương hiệu riêng từng học viên, khóa chống trùng theo
@@ -262,11 +303,7 @@ export function classOpeningConfirmedEvents(input: {
 	studentOrigin?: string;
 	students: Array<{ id: string; name: string; hasEmail?: boolean }>;
 }): NotificationEvent[] {
-	const trimmedOrigin = input.studentOrigin?.trim() ?? "";
-	const normalizedOrigin = trimmedOrigin.replace(/\/+$/, "");
-	const portalUrl = normalizedOrigin
-		? `${normalizedOrigin}/classes`
-		: undefined;
+	const portalUrl = resolveClassOpeningPortalUrl(input.studentOrigin);
 
 	return input.students.map((s) => {
 		const channelSuffix = s.hasEmail === false ? ":in_app" : ":email";
