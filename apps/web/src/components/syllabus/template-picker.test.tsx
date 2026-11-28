@@ -76,7 +76,7 @@ describe("TemplatePicker", () => {
 	it("(a) danh sách rỗng: hiện thông báo và không render select", () => {
 		const html = render({ templates: [] });
 		expect(html).toContain(
-			"Chưa có template nào — tạo syllabus ở trang Syllabus trước.",
+			"Chưa có mẫu giáo trình — tạo ở trang Giáo trình trước.",
 		);
 		expect(html).not.toContain("<select");
 	});

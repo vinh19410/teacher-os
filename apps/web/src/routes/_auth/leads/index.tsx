@@ -114,6 +114,25 @@ function filtersToSearch(
 	};
 }
 
+const MISSING_LEAD_VALUE = "Chưa cung cấp";
+
+function courseLabel(row: LeadRow): string {
+	if (!row.course.trim()) return "";
+	return (
+		LEAD_COURSE_LABELS[row.course as keyof typeof LEAD_COURSE_LABELS] ??
+		row.course
+	);
+}
+
+function studyModeLabel(row: LeadRow): string {
+	if (!row.studyMode.trim()) return "";
+	return (
+		LEAD_STUDY_MODE_LABELS[
+			row.studyMode as keyof typeof LEAD_STUDY_MODE_LABELS
+		] ?? row.studyMode
+	);
+}
+
 function scheduleLabel(row: LeadRow): string {
 	const day = row.studyDays
 		? (LEAD_STUDY_DAY_LABELS[
@@ -241,6 +260,9 @@ function LeadsRoute() {
 	}, [query, statusFilter, navigate]);
 
 	const rows = data?.rows ?? [];
+	const showCourseColumn = rows.some((row) => courseLabel(row));
+	const showModeColumn = rows.some((row) => studyModeLabel(row));
+	const showScheduleColumn = rows.some((row) => scheduleLabel(row));
 	const total = data?.total ?? 0;
 	const pageCount = Math.max(1, Math.ceil(total / (data?.pageSize ?? 20)));
 
@@ -360,9 +382,9 @@ function LeadsRoute() {
 										"Thời gian gửi",
 										"Họ tên",
 										"SĐT Zalo",
-										"Khóa",
-										"Hình thức",
-										"Lịch mong muốn",
+										...(showCourseColumn ? ["Khóa"] : []),
+										...(showModeColumn ? ["Hình thức"] : []),
+										...(showScheduleColumn ? ["Lịch mong muốn"] : []),
 										"Trạng thái",
 									]}
 									emptyMessage="Chưa có đăng ký."
@@ -394,26 +416,36 @@ function LeadsRoute() {
 											>
 												{row.phone}
 											</a>,
-											<span key="course" className="whitespace-nowrap text-sm">
-												{row.course
-													? (LEAD_COURSE_LABELS[
-															row.course as keyof typeof LEAD_COURSE_LABELS
-														] ?? row.course)
-													: "—"}
-											</span>,
-											<span key="mode" className="whitespace-nowrap text-sm">
-												{row.studyMode
-													? (LEAD_STUDY_MODE_LABELS[
-															row.studyMode as keyof typeof LEAD_STUDY_MODE_LABELS
-														] ?? row.studyMode)
-													: "—"}
-											</span>,
-											<span
-												key="schedule"
-												className="whitespace-nowrap text-sm"
-											>
-												{scheduleLabel(row) || "—"}
-											</span>,
+											...(showCourseColumn
+												? [
+														<span
+															key="course"
+															className="whitespace-nowrap text-sm"
+														>
+															{courseLabel(row) || MISSING_LEAD_VALUE}
+														</span>,
+													]
+												: []),
+											...(showModeColumn
+												? [
+														<span
+															key="mode"
+															className="whitespace-nowrap text-sm"
+														>
+															{studyModeLabel(row) || MISSING_LEAD_VALUE}
+														</span>,
+													]
+												: []),
+											...(showScheduleColumn
+												? [
+														<span
+															key="schedule"
+															className="whitespace-nowrap text-sm"
+														>
+															{scheduleLabel(row) || MISSING_LEAD_VALUE}
+														</span>,
+													]
+												: []),
 											<div
 												key="status"
 												className="flex flex-wrap items-center gap-1.5 whitespace-nowrap"
@@ -549,20 +581,14 @@ function LeadDetailModal({
 					</Field>
 					<Field label="Ngày sinh">{row.birthDate || "—"}</Field>
 					<Field label="Khóa học">
-						{row.course
-							? (LEAD_COURSE_LABELS[
-									row.course as keyof typeof LEAD_COURSE_LABELS
-								] ?? row.course)
-							: "—"}
+						{courseLabel(row) || MISSING_LEAD_VALUE}
 					</Field>
 					<Field label="Hình thức lớp">
-						{row.studyMode
-							? (LEAD_STUDY_MODE_LABELS[
-									row.studyMode as keyof typeof LEAD_STUDY_MODE_LABELS
-								] ?? row.studyMode)
-							: "—"}
+						{studyModeLabel(row) || MISSING_LEAD_VALUE}
 					</Field>
-					<Field label="Lịch mong muốn">{scheduleLabel(row) || "—"}</Field>
+					<Field label="Lịch mong muốn">
+						{scheduleLabel(row) || MISSING_LEAD_VALUE}
+					</Field>
 					<Field label="Gửi lúc">{fmtWhen(row.createdAt)}</Field>
 					<Field label="Số lần gửi">
 						{row.submitCount > 1 ? `${row.submitCount} lần` : "1 lần"}

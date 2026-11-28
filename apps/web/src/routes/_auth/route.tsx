@@ -1,8 +1,15 @@
 import { createFileRoute, isRedirect, redirect } from "@tanstack/react-router";
 import { resolveUserRole, roleHomePath } from "@teacher-os/auth/role";
+import { env } from "@teacher-os/env/web";
 import { AppShell } from "@/components/layout/app-shell";
-import { type AuthSessionResult, authClient } from "@/lib/auth-client";
+import {
+	type AuthSessionResult,
+	authClient,
+	getServerUrl,
+} from "@/lib/auth-client";
 import { toTeacherReturnUrl } from "@/lib/kernel-load-state";
+import { getAppQueryClient } from "@/lib/query-client";
+import { kernelQueryOptions } from "@/lib/repos/kernel";
 
 export { toTeacherReturnUrl };
 
@@ -14,6 +21,14 @@ export const Route = createFileRoute("/_auth")({
 	component: AuthLayout,
 	beforeLoad: async ({ location, preload }) => {
 		const isPreload = Boolean(preload);
+		// #960: snapshot kernel không chờ get-session xong. Prefetch dùng chung
+		// cache `['kernel']` (staleTime Infinity) nên lần điều hướng sau không tải lại.
+		if (typeof window !== "undefined") {
+			const baseUrl = getServerUrl(env.VITE_SERVER_URL);
+			void getAppQueryClient()
+				.prefetchQuery(kernelQueryOptions(baseUrl))
+				.catch(() => undefined);
+		}
 		let session: AuthSessionResult;
 		try {
 			session = await (typeof authClient.getCachedSession === "function"

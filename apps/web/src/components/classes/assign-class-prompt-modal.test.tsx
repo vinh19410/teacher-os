@@ -908,7 +908,7 @@ describe("AssignClassPromptModal", () => {
 		);
 		expect(previewCard?.textContent).not.toContain("Band 7.0");
 		// Danh sách chọn đề phía giáo viên vẫn hiển thị Band
-		expect(screen.getByText(/Task 2 · 250 từ · Band 7\.0/)).toBeTruthy();
+		expect(screen.getByText(/Bài 2 · 250 từ · Band 7\.0/)).toBeTruthy();
 	});
 
 	it("chọn được buổi học để gắn bài tập và đồng bộ defaultSessionDate khi mở lại", async () => {

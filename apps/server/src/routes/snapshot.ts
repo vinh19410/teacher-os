@@ -287,6 +287,10 @@ export async function loadSnapshot(
 		classSessionMeetingRows,
 		bankMaterialLinkRows,
 		openingNotifRows,
+		// #960: header lượt giao và attempt đã nộp chạy cùng batch đọc đầu —
+		// không phụ thuộc kết quả các bảng kia. Target vẫn đọc SAU header (#208).
+		classAssignmentRows,
+		submittedAttemptRows,
 	] = await Promise.all([
 		db
 			.select()
@@ -520,43 +524,99 @@ export async function loadSnapshot(
 					eq(notificationRecord.refType, "class"),
 				),
 			),
+		// #977: leftJoin assignmentPrompt (không lọc libraryRef) với projection tường
+		// minh để tính hasGradableTask ngay cả khi prompt được materialize từ thư viện.
+		db
+			.select({
+				id: classAssignment.id,
+				classId: classAssignment.classId,
+				promptId: classAssignment.promptId,
+				title: classAssignment.title,
+				due: classAssignment.due,
+				dueAt: classAssignment.dueAt,
+				targetScope: classAssignment.targetScope,
+				note: classAssignment.note,
+				sessionDate: classAssignment.sessionDate,
+				createdAt: classAssignment.createdAt,
+				promptSkill: assignmentPrompt.skill,
+				promptWritingPart: assignmentPrompt.writingPart,
+			})
+			.from(classAssignment)
+			.leftJoin(
+				assignmentPrompt,
+				and(
+					eq(assignmentPrompt.id, classAssignment.promptId),
+					eq(assignmentPrompt.orgId, orgId),
+				),
+			)
+			.where(
+				and(
+					eq(classAssignment.orgId, orgId),
+					isNull(classAssignment.classStudyPackId),
+				),
+			)
+			.orderBy(desc(classAssignment.createdAt), desc(classAssignment.id)),
+		// Trạng thái chấm theo target: chỉ attempt đã nộp của LUỢT GIAO, không kéo
+		// essay/answers/questionsSnapshot về Node.js. Phase 10 (#378): attempt
+		// `mode='practice'` không gắn target và không được lọt bảng điểm lớp.
+		// #533: loại trừ bài bộ đề tự học (`isNull(classAssignment.classStudyPackId)`) ở tầng SQL.
+		// #977: chỉ đánh giá JSON1 trên kỹ năng tự chấm và đếm phần tử `type = 'object'`
+		// để khớp 100% `parseQuizQuestions` mà không đọc overflow page bài Writing/Speaking.
+		db
+			.select({
+				id: quizAttempt.id,
+				assignmentId: quizAttempt.assignmentId,
+				studentId: quizAttempt.studentId,
+				submittedAt: quizAttempt.submittedAt,
+				gradeScores: quizAttempt.gradeScores,
+				gradedAt: quizAttempt.gradedAt,
+				correctCount: quizAttempt.correctCount,
+				totalQuestions: sql<number>`CASE
+				WHEN ${inArray(assignmentPrompt.skill, [...AUTO_GRADABLE_SKILLS])} THEN
+					CASE
+						WHEN ${quizAttempt.questionsSnapshot} IN ('', '[]') THEN 0
+						WHEN json_valid(${quizAttempt.questionsSnapshot}) = 1 THEN
+							CASE
+								WHEN json_type(${quizAttempt.questionsSnapshot}) = 'array' THEN
+									(SELECT COUNT(*) FROM json_each(${quizAttempt.questionsSnapshot}) AS je WHERE je.type = 'object')
+								ELSE 0
+							END
+						ELSE 0
+					END
+				ELSE 0
+			END`
+					.mapWith(Number)
+					.as("total_questions"),
+			})
+			.from(quizAttempt)
+			.innerJoin(
+				classAssignment,
+				and(
+					eq(classAssignment.id, quizAttempt.assignmentId),
+					eq(classAssignment.orgId, orgId),
+					isNull(classAssignment.classStudyPackId),
+				),
+			)
+			.innerJoin(
+				assignmentPrompt,
+				and(
+					eq(assignmentPrompt.id, classAssignment.promptId),
+					eq(assignmentPrompt.orgId, orgId),
+				),
+			)
+			.where(
+				and(
+					eq(quizAttempt.orgId, orgId),
+					eq(quizAttempt.status, "submitted"),
+					eq(quizAttempt.mode, "assignment"),
+					notLike(quizAttempt.studentId, "demo-student:%"),
+				),
+			),
 	]);
 
 	// #208: headers BEFORE targets, strictly sequential — a write landing
 	// between the two reads can only orphan targets (dropped below), never
 	// emit a header with `targets: []` (red-team F10).
-	// #977: leftJoin assignmentPrompt (không lọc libraryRef) với projection tường
-	// minh để tính hasGradableTask ngay cả khi prompt được materialize từ thư viện.
-	const classAssignmentRows = await db
-		.select({
-			id: classAssignment.id,
-			classId: classAssignment.classId,
-			promptId: classAssignment.promptId,
-			title: classAssignment.title,
-			due: classAssignment.due,
-			dueAt: classAssignment.dueAt,
-			targetScope: classAssignment.targetScope,
-			note: classAssignment.note,
-			sessionDate: classAssignment.sessionDate,
-			createdAt: classAssignment.createdAt,
-			promptSkill: assignmentPrompt.skill,
-			promptWritingPart: assignmentPrompt.writingPart,
-		})
-		.from(classAssignment)
-		.leftJoin(
-			assignmentPrompt,
-			and(
-				eq(assignmentPrompt.id, classAssignment.promptId),
-				eq(assignmentPrompt.orgId, orgId),
-			),
-		)
-		.where(
-			and(
-				eq(classAssignment.orgId, orgId),
-				isNull(classAssignment.classStudyPackId),
-			),
-		)
-		.orderBy(desc(classAssignment.createdAt), desc(classAssignment.id));
 	const classAssignmentTargetRows = await db
 		.select({
 			id: classAssignmentTarget.id,
@@ -578,62 +638,6 @@ export async function loadSnapshot(
 			and(
 				eq(classAssignmentTarget.orgId, orgId),
 				notLike(classAssignmentTarget.studentId, "demo-student:%"),
-			),
-		);
-	// Trạng thái chấm theo target: chỉ attempt đã nộp của LUỢT GIAO, không kéo
-	// essay/answers/questionsSnapshot về Node.js. Phase 10 (#378): attempt
-	// `mode='practice'` không gắn target và không được lọt bảng điểm lớp.
-	// #533: loại trừ bài bộ đề tự học (`isNull(classAssignment.classStudyPackId)`) ở tầng SQL.
-	// #977: chỉ đánh giá JSON1 trên kỹ năng tự chấm và đếm phần tử `type = 'object'`
-	// để khớp 100% `parseQuizQuestions` mà không đọc overflow page bài Writing/Speaking.
-	const submittedAttemptRows = await db
-		.select({
-			id: quizAttempt.id,
-			assignmentId: quizAttempt.assignmentId,
-			studentId: quizAttempt.studentId,
-			submittedAt: quizAttempt.submittedAt,
-			gradeScores: quizAttempt.gradeScores,
-			gradedAt: quizAttempt.gradedAt,
-			correctCount: quizAttempt.correctCount,
-			totalQuestions: sql<number>`CASE
-				WHEN ${inArray(assignmentPrompt.skill, [...AUTO_GRADABLE_SKILLS])} THEN
-					CASE
-						WHEN ${quizAttempt.questionsSnapshot} IN ('', '[]') THEN 0
-						WHEN json_valid(${quizAttempt.questionsSnapshot}) = 1 THEN
-							CASE
-								WHEN json_type(${quizAttempt.questionsSnapshot}) = 'array' THEN
-									(SELECT COUNT(*) FROM json_each(${quizAttempt.questionsSnapshot}) AS je WHERE je.type = 'object')
-								ELSE 0
-							END
-						ELSE 0
-					END
-				ELSE 0
-			END`
-				.mapWith(Number)
-				.as("total_questions"),
-		})
-		.from(quizAttempt)
-		.innerJoin(
-			classAssignment,
-			and(
-				eq(classAssignment.id, quizAttempt.assignmentId),
-				eq(classAssignment.orgId, orgId),
-				isNull(classAssignment.classStudyPackId),
-			),
-		)
-		.innerJoin(
-			assignmentPrompt,
-			and(
-				eq(assignmentPrompt.id, classAssignment.promptId),
-				eq(assignmentPrompt.orgId, orgId),
-			),
-		)
-		.where(
-			and(
-				eq(quizAttempt.orgId, orgId),
-				eq(quizAttempt.status, "submitted"),
-				eq(quizAttempt.mode, "assignment"),
-				notLike(quizAttempt.studentId, "demo-student:%"),
 			),
 		);
 	const attemptByTarget = new Map(

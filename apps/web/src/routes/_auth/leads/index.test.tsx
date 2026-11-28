@@ -155,6 +155,33 @@ describe("màn /leads (#506 phase 4)", () => {
 		expect(table.getByText("Mới")).toBeTruthy();
 	});
 
+	it("ẩn cột trống và ghi Chưa cung cấp khi lead chưa có khóa, hình thức, lịch (#974)", async () => {
+		renderRoute(
+			seedResponse({
+				rows: [
+					row({
+						id: "lead-empty",
+						course: "",
+						studyMode: "",
+						studyDays: "",
+						timeSlot: "",
+					}),
+				],
+			}),
+		);
+		await screen.findByText("Nguyễn Thu Hà");
+		const table = within(screen.getByTestId("leads-table"));
+		expect(table.queryByRole("columnheader", { name: "Khóa" })).toBeNull();
+		expect(table.queryByRole("columnheader", { name: "Hình thức" })).toBeNull();
+		expect(
+			table.queryByRole("columnheader", { name: "Lịch mong muốn" }),
+		).toBeNull();
+
+		fireEvent.click(screen.getByText("Nguyễn Thu Hà"));
+		const dialog = await screen.findByRole("dialog");
+		expect(within(dialog).getAllByText("Chưa cung cấp")).toHaveLength(3);
+	});
+
 	it("badge đếm chip trạng thái lấy từ counts server", async () => {
 		renderRoute();
 		await screen.findByText("Nguyễn Thu Hà");

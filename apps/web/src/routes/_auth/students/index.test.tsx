@@ -103,9 +103,67 @@ describe("students list header and filters", () => {
 		);
 		renderWithKernel(<StudentsRoute />);
 		expect(await screen.findByText("3 học viên")).toBeTruthy();
+		expect(screen.getByText("1 cần chú ý (1 nợ học phí)")).toBeTruthy();
+		expect(screen.queryByText(/sắp hết gói/)).toBeNull();
+	});
+
+	it("does not warn about tuition debt when outstanding is 0 (#962)", async () => {
+		vi.unstubAllGlobals();
+		startKernelServer(
+			snapshotFixture({
+				students: [
+					studentRow({ id: "st-1", name: "Học viên Một" }),
+					studentRow({ id: "st-2", name: "Học viên Hai" }),
+				],
+				invoices: [
+					invoiceRow({
+						id: "inv-paid",
+						studentId: "st-1",
+						amount: 400000,
+						paidAmount: 400000,
+						status: "paid",
+					}),
+					invoiceRow({
+						id: "inv-settled",
+						studentId: "st-2",
+						amount: 200000,
+						paidAmount: 200000,
+						status: "unpaid",
+					}),
+				],
+			}),
+		);
+		renderWithKernel(<StudentsRoute />);
 		expect(
-			screen.getByText("1 cần chú ý (nợ học phí / sắp hết gói)"),
+			await screen.findByText("Không có học viên nợ học phí hoặc sắp hết gói"),
 		).toBeTruthy();
+	});
+
+	it("labels low remaining packages without calling them tuition debt (#962)", async () => {
+		vi.unstubAllGlobals();
+		startKernelServer(
+			snapshotFixture({
+				students: [studentRow({ id: "st-1", name: "Học viên Một" })],
+				packages: [
+					{
+						id: "pkg-1",
+						enrollmentId: null,
+						classId: null,
+						studentId: "st-1",
+						total: 4,
+						price: 0,
+						mode: "Online",
+						start: "",
+						expiry: "",
+						status: "active",
+						createdAt: "2026-01-01T00:00:00.000Z",
+					},
+				],
+			}),
+		);
+		renderWithKernel(<StudentsRoute />);
+		expect(await screen.findByText("1 cần chú ý (1 sắp hết gói)")).toBeTruthy();
+		expect(screen.queryByText(/nợ học phí/)).toBeNull();
 	});
 
 	it("filters with Vietnamese chips", async () => {

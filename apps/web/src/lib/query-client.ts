@@ -12,6 +12,14 @@ import { markRoleBlocked } from "@/lib/role-block";
  * background refetching — the `['kernel']` entry is refreshed only through
  * the command bus or an explicit retry.
  */
+let appQueryClient: QueryClient | null = null;
+
+/** QueryClient sống suốt phiên tab giáo viên — `main.tsx` và prefetch kernel dùng chung. */
+export function getAppQueryClient(): QueryClient {
+	appQueryClient ??= createKernelQueryClient();
+	return appQueryClient;
+}
+
 export function createKernelQueryClient(): QueryClient {
 	return new QueryClient({
 		defaultOptions: {

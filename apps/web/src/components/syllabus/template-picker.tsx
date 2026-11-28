@@ -15,7 +15,7 @@ export function TemplatePicker({
 	onChange,
 	allowEmpty = false,
 	emptyLabel = "— Lớp trống —",
-	label = "Template giáo trình",
+	label = "Mẫu giáo trình",
 	disabled = false,
 }: {
 	templates: readonly SyllabusTemplate[];
@@ -31,7 +31,7 @@ export function TemplatePicker({
 		return (
 			<Field label={label}>
 				<p className="text-muted-foreground text-sm">
-					Chưa có template nào — tạo syllabus ở trang Syllabus trước.
+					Chưa có mẫu giáo trình — tạo ở trang Giáo trình trước.
 				</p>
 			</Field>
 		);

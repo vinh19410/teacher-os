@@ -68,7 +68,7 @@ describe("NewAssignmentRoute (#218 v5)", () => {
 		expect(html).toContain("Reading");
 		expect(html).toContain("Listening");
 		expect(html).toContain("Speaking");
-		expect(html).toContain("Task 2 · 250 từ");
+		expect(html).toContain("Bài 2 · 250 từ");
 		expect(html).toContain("Discuss both views");
 		expect(html).toContain("Đặt tên đề rồi lưu vào ngân hàng.");
 		expect(html).toContain("Trạng thái");
@@ -1036,7 +1036,7 @@ describe("NewAssignmentRoute — edit mode via promptId (#614)", () => {
 
 		// Skill & part are static chips, not interactive ChipFilter options
 		expect(html).toContain("Writing Academic");
-		expect(html).toContain("Task 2 · 250 từ");
+		expect(html).toContain("Bài 2 · 250 từ");
 
 		// Clean up
 		searchFixture.current = {};

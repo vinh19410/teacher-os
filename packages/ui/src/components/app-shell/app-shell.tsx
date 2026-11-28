@@ -198,7 +198,7 @@ export function AppShell({
 					<button
 						ref={menuButtonRef}
 						type="button"
-						aria-label="Open navigation"
+						aria-label="Mở điều hướng"
 						aria-expanded={mobileOpen}
 						onClick={() => setMobileOpen(true)}
 						className="-ml-1 inline-flex size-8 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:hidden [&_svg]:size-4"

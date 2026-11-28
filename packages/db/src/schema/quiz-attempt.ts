@@ -96,6 +96,12 @@ export const quizAttempt = sqliteTable(
 				sql`${table.mode} = 'practice' and ${table.status} = 'in_progress' and ${table.testId} is not null`,
 			),
 		index("quiz_attempt_org_idx").on(table.orgId),
+		// Snapshot kernel lọc submitted + assignment theo org (#960).
+		index("quiz_attempt_org_status_mode_idx").on(
+			table.orgId,
+			table.status,
+			table.mode,
+		),
 		// History phase 11: bài tự luyện của một học viên theo thời gian nộp.
 		index("quiz_attempt_student_mode_idx").on(
 			table.orgId,

@@ -4,6 +4,10 @@ import { TemplatePicker } from "@/components/syllabus/template-picker";
 import { Button } from "@/components/ui/button";
 import { ChipMulti } from "@/components/ui/chip-multi";
 import { CurrencyInput } from "@/components/ui/currency-input";
+import {
+	DatePickerInput,
+	TimeInput24h,
+} from "@/components/ui/date-picker-input";
 import { Field, Input, Select } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
 import {
@@ -57,6 +61,9 @@ export function AddClassModal({
 	const [total, setTotal] = useState("12");
 	const [fee, setFee] = useState("");
 	const [startDate, setStartDate] = useState(getTomorrowDateInputValue);
+	const [startTimeInvalid, setStartTimeInvalid] = useState(false);
+	const [endTimeInvalid, setEndTimeInvalid] = useState(false);
+	const [startDateInvalid, setStartDateInvalid] = useState(false);
 	const minimumStartDate = getTomorrowDateInputValue();
 	const { saving, error, setError, notice, submitBlocked, run, reconcile } =
 		useKernelFormSubmit();
@@ -154,15 +161,17 @@ export function AddClassModal({
 			setError("Chọn ít nhất một ngày học.");
 			return;
 		}
-		if (!startTime || !endTime) {
-			setError("Nhập giờ bắt đầu và giờ kết thúc.");
+		if (!startTime || !endTime || startTimeInvalid || endTimeInvalid) {
+			setError(
+				"Nhập giờ bắt đầu và giờ kết thúc theo định dạng 24 giờ (HH:mm).",
+			);
 			return;
 		}
 		if (endTime <= startTime) {
 			setError("Giờ kết thúc phải sau giờ bắt đầu.");
 			return;
 		}
-		if (!isFutureDateInputValue(startDate)) {
+		if (startDateInvalid || !isFutureDateInputValue(startDate)) {
 			setError("Vui lòng chọn ngày bắt đầu sau hôm nay.");
 			return;
 		}
@@ -278,20 +287,22 @@ export function AddClassModal({
 				</Field>
 				<div className="grid grid-cols-2 gap-5 max-app:grid-cols-1">
 					<Field label="Giờ bắt đầu">
-						<Input
-							type="time"
+						<TimeInput24h
+							presets={[]}
 							value={startTime}
-							onChange={(e) => changeStart(e.target.value)}
+							onChange={changeStart}
+							onInvalidChange={setStartTimeInvalid}
 						/>
 					</Field>
 					<Field label="Giờ kết thúc">
-						<Input
-							type="time"
+						<TimeInput24h
+							presets={[]}
 							value={endTime}
-							onChange={(e) => {
+							onChange={(next) => {
 								setEndTouched(true);
-								setEndTime(e.target.value);
+								setEndTime(next);
 							}}
+							onInvalidChange={setEndTimeInvalid}
 						/>
 					</Field>
 				</div>
@@ -325,11 +336,11 @@ export function AddClassModal({
 					</Field>
 				</div>
 				<Field label="Ngày bắt đầu">
-					<Input
-						type="date"
+					<DatePickerInput
 						value={startDate}
-						min={minimumStartDate}
-						onChange={(e) => setStartDate(e.target.value)}
+						minDateISO={minimumStartDate}
+						onChange={setStartDate}
+						onInvalidChange={setStartDateInvalid}
 					/>
 				</Field>
 				<div className="flex flex-col gap-2 empty:hidden">

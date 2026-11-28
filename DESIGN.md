@@ -29,13 +29,13 @@ giấy trên nền trắng (shadcn neutral), hành động chính = mực đậm
   `--card` trắng + `rounded-xl border shadow-sm`, `--muted`/`--secondary`/`--accent`
   xám nhạt `0.97` (nền chìm: segmented, chip, hover), `--border` `0.922`, `--primary` = mực,
   `--primary-foreground` gần trắng. Dark: đảo theo bảng shadcn neutral (xem globals.css).
-- **Chữ phụ:** `--muted-foreground` light `0.525` — **lệch có chủ đích** so với design `0.556`
-  (đo 2.09:1 trên muted, trượt AA chữ thường); `0.525` đo 5.39:1 trên background,
-  4.94:1 trên muted.
+- **Chữ phụ:** `--muted-foreground` light `0.45` — **lệch có chủ đích** so với design `0.556`
+  (đo 2.09:1 trên muted, trượt AA chữ thường); `0.45` đo 7.44:1 trên background,
+  6.82:1 trên muted (#972, chữ phụ và nhãn thẻ nhỏ).
 - **Ranh giới input:** `--input` light `0.556` / dark `0.708` — **lệch có chủ đích** so với
   design (`0.922` ≈ 1.6:1) để đạt ≥3:1 (WCAG 1.4.11, DoD #6); đo 4.73:1 / 7.63:1.
 - **Trạng thái v2 (thay ngôn ngữ đơn sắc + cam của v1):** `--success` emerald (light
-  `0.508 0.118 165.612` = 5.37:1, dark `0.765 0.177 163.223`), `--warn` amber (5.05:1),
+  `0.42 0.12 165.6` ≈ 7.64:1 trên trắng để huy hiệu «Đã nộp» đọc được, dark `0.765 0.177 163.223`), `--warn` amber (5.05:1),
   `--danger`/quá hạn = `--destructive` đỏ (4.76:1). Chấm màu (dot) kèm nhãn chữ muted.
 - **Ngoại lệ chấm điểm (giữ nguyên từ v1):** `--verdict-correct` / `--verdict-wrong` **chỉ**
   cho màn soi bài/chấm quiz, luôn kèm icon ✓/✗. Contrast đo trên nền mới: correct 7.13

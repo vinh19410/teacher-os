@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { formatViDateDisplay } from "@teacher-os/api/vietnam-date";
 import {
 	cleanup,
 	fireEvent,
@@ -93,16 +94,16 @@ describe("AddClassModal", () => {
 		const date = within(dialog).getByLabelText(
 			"Ngày bắt đầu",
 		) as HTMLInputElement;
-		expect(date.type).toBe("date");
-		expect(date.value).toBe(getTomorrowDateInputValue());
-		expect(date.min).toBe(getTomorrowDateInputValue());
+		expect(date.type).toBe("text");
+		expect(date.value).toBe(formatViDateDisplay(getTomorrowDateInputValue()));
+		expect(date.placeholder).toBe("dd/mm/yyyy");
 	});
 
 	it("refuses a start date of today before writing", async () => {
 		const { server, dialog } = await open();
 		fillMinimum(dialog);
 		fireEvent.change(within(dialog).getByLabelText("Ngày bắt đầu"), {
-			target: { value: formatDateInputValue(new Date()) },
+			target: { value: formatViDateDisplay(formatDateInputValue(new Date())) },
 		});
 		fireEvent.click(within(dialog).getByRole("button", { name: "Tạo lớp" }));
 		expect((await within(dialog).findByRole("alert")).textContent).toBe(
@@ -116,7 +117,7 @@ describe("AddClassModal", () => {
 		fireEvent.change(within(dialog).getByLabelText(/Tên lớp/), {
 			target: { value: "Speaking sáng" },
 		});
-		fireEvent.change(within(dialog).getByLabelText("Template giáo trình"), {
+		fireEvent.change(within(dialog).getByLabelText("Mẫu giáo trình"), {
 			target: { value: "sy-t" },
 		});
 		fireEvent.click(within(dialog).getByRole("button", { name: "T2" }));
@@ -145,7 +146,7 @@ describe("AddClassModal", () => {
 		fireEvent.click(await screen.findByRole("button", { name: "open" }));
 		let dialog = screen.getByRole("dialog");
 		fillMinimum(dialog);
-		fireEvent.change(within(dialog).getByLabelText("Template giáo trình"), {
+		fireEvent.change(within(dialog).getByLabelText("Mẫu giáo trình"), {
 			target: { value: "sy-t" },
 		});
 		fireEvent.click(within(dialog).getByRole("button", { name: "Tạo lớp" }));
@@ -157,11 +158,8 @@ describe("AddClassModal", () => {
 			(within(dialog).getByLabelText(/Tên lớp/) as HTMLInputElement).value,
 		).toBe("");
 		expect(
-			(
-				within(dialog).getByLabelText(
-					"Template giáo trình",
-				) as HTMLSelectElement
-			).value,
+			(within(dialog).getByLabelText("Mẫu giáo trình") as HTMLSelectElement)
+				.value,
 		).toBe("");
 	});
 });

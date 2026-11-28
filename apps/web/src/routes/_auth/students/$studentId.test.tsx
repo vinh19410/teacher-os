@@ -169,6 +169,33 @@ describe("student detail", () => {
 		).toBeTruthy();
 		expect(screen.getByText(/0902000002/)).toBeTruthy();
 		expect(screen.queryByText("Học viên Một")).toBeNull();
+		expect(
+			(screen.getByRole("button", { name: "Nhắn Zalo" }) as HTMLButtonElement)
+				.disabled,
+		).toBe(false);
+	});
+
+	it("disables Nhắn Zalo when the student has no phone (#970)", async () => {
+		startKernelServer(
+			snapshotFixture({
+				students: [
+					studentRow({
+						id: "st-1",
+						name: "Học viên Một",
+						phone: "",
+						zalo: "",
+					}),
+				],
+			}),
+			notFoundPlacementHandler,
+		);
+		routerState.params = { studentId: "st-1" };
+		renderWithKernel(<StudentDetail />);
+		const button = (await screen.findByRole("button", {
+			name: "Nhắn Zalo — chưa có số điện thoại",
+		})) as HTMLButtonElement;
+		expect(button.disabled).toBe(true);
+		expect(screen.getByText("Chưa có SĐT")).toBeTruthy();
 	});
 
 	it("treats an unknown student id as not found", async () => {

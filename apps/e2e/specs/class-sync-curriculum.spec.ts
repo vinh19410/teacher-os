@@ -301,13 +301,13 @@ test("1. Giáo viên sync lại giáo trình sau khi template cập nhật, gi�
 	await expect(page.getByText("Đã đồng bộ với template gốc")).toBeVisible();
 	await expect(syncBtn).toBeDisabled();
 
-	// StatCard cập nhật sang 0/4 và 4 bài trong syllabus.
+	// StatCard cập nhật sang 0/4 và 4 bài trong giáo trình.
 	const doneCard = page.locator("div.rounded-xl", {
 		has: page.getByText("buổi đã học", { exact: true }),
 	});
 	await expect(doneCard.getByText("0/4", { exact: true })).toBeVisible();
 	const syCard = page.locator("div.rounded-xl", {
-		has: page.getByText("bài trong syllabus", { exact: true }),
+		has: page.getByText("bài trong giáo trình", { exact: true }),
 	});
 	await expect(syCard.getByText("4", { exact: true })).toBeVisible();
 
@@ -398,7 +398,7 @@ test("2. Lớp đã có học viên và lịch buổi thực tế giữ nguyên 
 	});
 	await expect(doneCard.getByText("0/3", { exact: true })).toBeVisible();
 	const syCard = page.locator("div.rounded-xl", {
-		has: page.getByText("bài trong syllabus", { exact: true }),
+		has: page.getByText("bài trong giáo trình", { exact: true }),
 	});
 	await expect(syCard.getByText("5", { exact: true })).toBeVisible();
 
@@ -482,7 +482,7 @@ test("3. Template gốc bị xóa cho phép chọn template thay thế và đồ
 	await page.setViewportSize({ width: 1280, height: 720 });
 
 	await dialog
-		.getByLabel("Template giáo trình")
+		.getByLabel("Mẫu giáo trình")
 		.selectOption({ label: `${tpl2Name} · 2 buổi` });
 	await dialog
 		.getByRole("button", { name: "Đồng bộ giáo trình", exact: true })
