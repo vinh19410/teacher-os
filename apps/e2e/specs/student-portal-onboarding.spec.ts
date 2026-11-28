@@ -318,6 +318,8 @@ test.describe("Student Portal Onboarding Wizard", () => {
 		await page.locator("#signup-name").fill(studentName);
 		await page.locator("#signup-email").fill(email);
 		await page.locator("#signup-password").fill("password-8chars");
+		await page.locator("#signup-confirm-password").fill("password-8chars");
+		await page.locator("#signup-accept-terms").check();
 		await page.locator("#panel-signup button[type='submit']").click();
 
 		// 2. Chờ màn xác thực
@@ -477,6 +479,8 @@ test.describe("Student Portal Onboarding Wizard", () => {
 		await page.locator("#signup-name").fill(studentName);
 		await page.locator("#signup-email").fill(email);
 		await page.locator("#signup-password").fill("password-8chars");
+		await page.locator("#signup-confirm-password").fill("password-8chars");
+		await page.locator("#signup-accept-terms").check();
 		await page.locator("#panel-signup button[type='submit']").click();
 
 		await expect(page.getByText("Email chưa được xác thực")).toBeVisible({

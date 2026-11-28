@@ -154,6 +154,18 @@ describe("wrong-role loader fallback suppresses StudentErrorView flash", () => {
 		expect(screen.getByText("Email chưa được xác thực")).toBeTruthy();
 	});
 
+	it("StudentOverviewPage shows the shell and a loading status while home data is pending", () => {
+		queryState.meQuery.isLoading = true;
+		queryState.overviewQuery.isLoading = true;
+
+		render(<StudentOverviewPage />);
+
+		expect(screen.getByTestId("student-shell")).toBeTruthy();
+		expect(screen.getByRole("status").textContent).toContain(
+			"Đang tải trang chủ…",
+		);
+	});
+
 	it("StudentOverviewPage renders Loader instead of StudentErrorView when meQuery fails with ACCOUNT_TEACHER_ROLE", () => {
 		queryState.meQuery.error = new HttpError(403, "Forbidden", {
 			code: ACCOUNT_ERROR_CODES.TEACHER_ON_STUDENT_PORTAL,

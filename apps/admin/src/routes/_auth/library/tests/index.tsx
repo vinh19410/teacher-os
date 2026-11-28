@@ -161,7 +161,7 @@ export function LibraryTestsRoute() {
 	return (
 		<section
 			aria-label="Thư viện đề"
-			className="mx-auto flex w-full max-w-5xl flex-col gap-5 p-6"
+			className="mx-auto flex w-full max-w-7xl flex-col gap-5 p-6"
 		>
 			<div className="flex flex-wrap items-center justify-between gap-3">
 				<div>
@@ -241,6 +241,18 @@ export function LibraryTestsRoute() {
 						? ""
 						: `Tìm thấy ${total} bộ đề.${isUpdating ? " Đang cập nhật…" : ""}`}
 			</p>
+
+			{query.isPending && (
+				<div
+					aria-hidden="true"
+					data-testid="library-tests-skeleton"
+					className="flex flex-col gap-2"
+				>
+					{["a", "b", "c", "d"].map((row) => (
+						<div key={row} className="h-10 animate-pulse rounded-md bg-muted" />
+					))}
+				</div>
+			)}
 
 			{query.isError && (
 				<div

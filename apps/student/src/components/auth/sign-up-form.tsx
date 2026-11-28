@@ -26,7 +26,9 @@ export function SignUpForm({
 		defaultValues: {
 			email: "",
 			password: "",
+			confirmPassword: "",
 			name: "",
+			acceptTerms: false,
 		},
 		onSubmit: async ({ value }) => {
 			onSubmittingChange?.(true);
@@ -161,6 +163,72 @@ export function SignUpForm({
 							errors={errors}
 							required
 						/>
+					);
+				}}
+			</form.Field>
+
+			<form.Field name="confirmPassword">
+				{(field) => {
+					const errors = fieldErrors(field.state.meta.errors);
+					return (
+						<AuthField
+							id="signup-confirm-password"
+							label="Nhập lại mật khẩu"
+							type="password"
+							autoComplete="new-password"
+							placeholder="Nhập lại mật khẩu"
+							passwordToggle
+							value={field.state.value}
+							onChange={(next) => {
+								resetFieldErrors(form, "confirmPassword");
+								field.handleChange(next);
+							}}
+							onBlur={field.handleBlur}
+							errors={errors}
+							required
+						/>
+					);
+				}}
+			</form.Field>
+
+			<form.Field name="acceptTerms">
+				{(field) => {
+					const errors = fieldErrors(field.state.meta.errors);
+					const invalid = errors.length > 0;
+					return (
+						<div className="grid gap-2">
+							<label
+								htmlFor="signup-accept-terms"
+								className="flex items-start gap-2 text-sm leading-snug"
+							>
+								<input
+									id="signup-accept-terms"
+									name="acceptTerms"
+									type="checkbox"
+									checked={field.state.value}
+									onChange={(event) => {
+										resetFieldErrors(form, "acceptTerms");
+										field.handleChange(event.target.checked);
+									}}
+									onBlur={field.handleBlur}
+									aria-invalid={invalid}
+									aria-describedby={
+										invalid ? "signup-accept-terms-error" : undefined
+									}
+									className="mt-0.5 size-4 shrink-0 rounded border border-input accent-primary"
+								/>
+								<span>Tôi đồng ý với điều khoản sử dụng.</span>
+							</label>
+							{invalid ? (
+								<p
+									id="signup-accept-terms-error"
+									role="alert"
+									className="text-destructive text-sm"
+								>
+									{errors[0]}
+								</p>
+							) : null}
+						</div>
 					);
 				}}
 			</form.Field>

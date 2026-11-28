@@ -299,6 +299,15 @@ describe("/login route", () => {
 			fireEvent.change(document.getElementById("signup-password") as Element, {
 				target: { value: "password123" },
 			});
+			fireEvent.change(
+				document.getElementById("signup-confirm-password") as Element,
+				{
+					target: { value: "password123" },
+				},
+			);
+			fireEvent.click(
+				document.getElementById("signup-accept-terms") as Element,
+			);
 			fireEvent.submit(document.getElementById("panel-signup") as Element);
 
 			await waitFor(() => {

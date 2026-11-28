@@ -668,6 +668,8 @@ try {
 	await studentPage.fill("#signup-name", "Phạm Bảo Ngọc");
 	await studentPage.fill("#signup-email", studentEmail);
 	await studentPage.fill("#signup-password", PASSWORD);
+	await studentPage.fill("#signup-confirm-password", PASSWORD);
+	await studentPage.locator("#signup-accept-terms").check();
 	const signUpTimeout = clampTimeoutMs(
 		SEED_DEADLINE,
 		30_000,

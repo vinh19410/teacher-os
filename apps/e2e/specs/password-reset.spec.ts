@@ -103,6 +103,8 @@ test.describe("Password reset via email", () => {
 		await page.locator("#signup-name").fill("Học Viên Reset");
 		await page.locator("#signup-email").fill(email);
 		await page.locator("#signup-password").fill(OLD_PASSWORD);
+		await page.locator("#signup-confirm-password").fill(OLD_PASSWORD);
+		await page.locator("#signup-accept-terms").check();
 		await page.locator("#panel-signup button[type='submit']").click();
 		await expect(page.getByText("Email chưa được xác thực")).toBeVisible({
 			timeout: 15_000,

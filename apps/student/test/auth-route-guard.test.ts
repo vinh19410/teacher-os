@@ -1,3 +1,4 @@
+import { WRONG_ROLE_NOTICE_STORAGE_KEY } from "@teacher-os/auth/wrong-role-notice";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -71,8 +72,20 @@ describe("toStudentReturnUrl", () => {
 });
 
 describe("_auth route beforeLoad role guard", () => {
+	const noticeStore = new Map<string, string>();
+
 	beforeEach(() => {
 		vi.clearAllMocks();
+		noticeStore.clear();
+		vi.stubGlobal("sessionStorage", {
+			getItem: (key: string) => noticeStore.get(key) ?? null,
+			setItem: (key: string, value: string) => {
+				noticeStore.set(key, value);
+			},
+			removeItem: (key: string) => {
+				noticeStore.delete(key);
+			},
+		});
 	});
 
 	it("redirects to root /login with /student returnUrl without signing out when session data is null", async () => {
@@ -154,6 +167,7 @@ describe("_auth route beforeLoad role guard", () => {
 		expect(mocks.syncStudentSessionUser).toHaveBeenCalledWith(null);
 		expect(mocks.clearSessionCache).toHaveBeenCalledTimes(1);
 		expect(mocks.signOut).not.toHaveBeenCalled();
+		expect(noticeStore.get(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe("1");
 	});
 
 	it("auto-redirects admin session to /admin without calling signOut", async () => {
@@ -177,6 +191,7 @@ describe("_auth route beforeLoad role guard", () => {
 		expect(mocks.syncStudentSessionUser).toHaveBeenCalledWith(null);
 		expect(mocks.clearSessionCache).toHaveBeenCalledTimes(1);
 		expect(mocks.signOut).not.toHaveBeenCalled();
+		expect(noticeStore.get(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe("1");
 	});
 
 	it("redirects session with missing role to /login (fail-closed) without calling signOut", async () => {
@@ -280,6 +295,7 @@ describe("_auth route beforeLoad role guard", () => {
 		expect(mocks.clearSessionCache).toHaveBeenCalledTimes(1);
 		expect(mocks.syncStudentSessionUser).not.toHaveBeenCalled();
 		expect(mocks.signOut).not.toHaveBeenCalled();
+		expect(noticeStore.has(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe(false);
 	});
 
 	it("returns valid student session on hover preload while running RAM-only user mismatch check instead of localStorage sync", async () => {

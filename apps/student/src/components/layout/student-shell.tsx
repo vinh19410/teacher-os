@@ -1,6 +1,8 @@
 import { useRouterState } from "@tanstack/react-router";
+import { WRONG_ROLE_NOTICE_STORAGE_KEY } from "@teacher-os/auth/wrong-role-notice";
 import { AppShell as Shell } from "@teacher-os/ui/components/app-shell/app-shell";
 import { ThemeToggle } from "@teacher-os/ui/components/theme-toggle";
+import { WrongRoleNotice } from "@teacher-os/ui/components/wrong-role-notice";
 import { GraduationCap } from "lucide-react";
 import type { ReactNode } from "react";
 import { AvatarMenuContent } from "@/components/layout/avatar-menu";
@@ -71,6 +73,7 @@ export function StudentShell({
 			}
 			dismissOnKeyChange={pathname}
 		>
+			<WrongRoleNotice storageKey={WRONG_ROLE_NOTICE_STORAGE_KEY} />
 			{children}
 		</Shell>
 	);

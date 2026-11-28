@@ -45,6 +45,8 @@ async function fillSignUp(page: Page) {
 	await page.locator("#signup-name").fill("Loud Failure");
 	await page.locator("#signup-email").fill("auth-fail-loudly@test.local");
 	await page.locator("#signup-password").fill("password-8chars");
+	await page.locator("#signup-confirm-password").fill("password-8chars");
+	await page.locator("#signup-accept-terms").check();
 }
 
 async function fillSignIn(page: Page) {

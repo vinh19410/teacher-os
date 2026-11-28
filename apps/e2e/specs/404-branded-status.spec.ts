@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 
 /**
  * Regression spec for branded 404 UI and HTTP 404 status:
- * 1. Non-existent pages at root (/this-page-does-not-exist-qc-test, /help, /about, /signup, /register, /payments)
+ * 1. Non-existent pages at root (/this-page-does-not-exist-qc-test, /help, /about, /payments)
  *    and under /teacher (/teacher/this-page-does-not-exist-qc-test) must render the branded 404 UI.
  * 2. HTTP status code must be 404 (never 200).
  * 3. Dotfiles (/.env, /.git) must return 404 plain text (never SPA HTML).
@@ -73,7 +73,7 @@ test.describe("Issue #113: Branded 404 UI and HTTP 404 status", () => {
 	});
 
 	// /payments gỡ theo #338 (panel dời về /profile) — xử lý như path lạ.
-	for (const path of ["/help", "/about", "/signup", "/register", "/payments"]) {
+	for (const path of ["/help", "/about", "/payments"]) {
 		test(`direct navigation to ${path} returns HTTP 404 and renders branded 404 UI`, async ({
 			page,
 		}) => {
@@ -110,6 +110,20 @@ test.describe("Issue #113: Branded 404 UI and HTTP 404 status", () => {
 			const body = await res.text();
 			expect(body).not.toContain("<!doctype html");
 			expect(body).toContain("Not Found");
+		}
+	});
+
+	test("signup aliases redirect to the register tab on /login", async ({
+		page,
+	}) => {
+		for (const path of ["/register", "/signup", "/auth/register"]) {
+			const response = await page.goto(path);
+			expect(response?.status(), path).toBe(200);
+			await expect(page).toHaveURL(/\/login\?tab=signup$/);
+			await expect(page.getByRole("tab", { name: "Đăng ký" })).toHaveAttribute(
+				"aria-selected",
+				"true",
+			);
 		}
 	});
 

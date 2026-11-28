@@ -28,22 +28,22 @@ export function TestTable({
 						<th scope="col" className="px-3 py-2 font-medium">
 							Tiêu đề
 						</th>
-						<th scope="col" className="px-3 py-2 font-medium">
+						<th scope="col" className="whitespace-nowrap px-3 py-2 font-medium">
 							Kỹ năng
 						</th>
-						<th scope="col" className="px-3 py-2 font-medium">
+						<th scope="col" className="whitespace-nowrap px-3 py-2 font-medium">
 							Bộ sưu tập / Nhóm
 						</th>
-						<th scope="col" className="px-3 py-2 font-medium">
+						<th scope="col" className="whitespace-nowrap px-3 py-2 font-medium">
 							Trạng thái
 						</th>
-						<th scope="col" className="px-3 py-2 font-medium">
+						<th scope="col" className="whitespace-nowrap px-3 py-2 font-medium">
 							Part / Câu
 						</th>
-						<th scope="col" className="px-3 py-2 font-medium">
+						<th scope="col" className="whitespace-nowrap px-3 py-2 font-medium">
 							Cập nhật
 						</th>
-						<th scope="col" className="px-3 py-2 font-medium">
+						<th scope="col" className="whitespace-nowrap px-3 py-2 font-medium">
 							<span className="sr-only">Thao tác</span>
 						</th>
 					</tr>
@@ -63,7 +63,7 @@ export function TestTable({
 									{item.title}
 								</Link>
 							</td>
-							<td className="px-3 py-2">
+							<td className="whitespace-nowrap px-3 py-2">
 								{SKILL_LABELS[item.skill as keyof typeof SKILL_LABELS] ??
 									item.skill}
 							</td>
@@ -76,21 +76,21 @@ export function TestTable({
 								<span
 									className={
 										item.status === "ready"
-											? "rounded-full bg-emerald-100 px-2 py-0.5 font-medium text-emerald-700 text-xs"
-											: "rounded-full bg-muted px-2 py-0.5 font-medium text-muted-foreground text-xs"
+											? "inline-flex whitespace-nowrap rounded-full bg-emerald-100 px-2 py-0.5 font-medium text-emerald-700 text-xs"
+											: "inline-flex whitespace-nowrap rounded-full bg-muted px-2 py-0.5 font-medium text-muted-foreground text-xs"
 									}
 								>
 									{STATUS_LABELS[item.status as keyof typeof STATUS_LABELS] ??
 										item.status}
 								</span>
 							</td>
-							<td className="px-3 py-2 tabular-nums">
+							<td className="whitespace-nowrap px-3 py-2 tabular-nums">
 								{item.partCount} part · {item.questionCount} câu
 							</td>
 							<td className="px-3 py-2 text-muted-foreground tabular-nums">
 								{fmtDateTime(item.updatedAt)}
 							</td>
-							<td className="px-3 py-2">
+							<td className="whitespace-nowrap px-3 py-2">
 								<div className="flex justify-end gap-2">
 									<Link
 										to="/library/tests/$testId"

@@ -338,6 +338,8 @@ test("#998: giáo viên cắt PDF sách gốc & giao bài theo buổi → học 
 		await studentPage.locator("#signup-name").fill(studentName);
 		await studentPage.locator("#signup-email").fill(studentEmail);
 		await studentPage.locator("#signup-password").fill(PASSWORD);
+		await studentPage.locator("#signup-confirm-password").fill(PASSWORD);
+		await studentPage.locator("#signup-accept-terms").check();
 		await studentPage.locator("#panel-signup button[type='submit']").click();
 		await expect(studentPage.getByText("Email chưa được xác thực")).toBeVisible(
 			{ timeout: 15_000 },

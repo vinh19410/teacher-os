@@ -61,6 +61,8 @@ async function signUpStudentOnPortal(
 	await page.locator("#signup-name").fill(opts.name);
 	await page.locator("#signup-email").fill(opts.email);
 	await page.locator("#signup-password").fill(password);
+	await page.locator("#signup-confirm-password").fill(password);
+	await page.locator("#signup-accept-terms").check();
 	await page.locator("#panel-signup button[type='submit']").click();
 	await expect(page.getByText("Email chưa được xác thực")).toBeVisible({
 		timeout: 15_000,

@@ -292,6 +292,8 @@ test("AC-003 nút Gửi lại và Gửi lại tất cả mục lỗi đặt lạ
 	await student.locator("#signup-name").fill(STUDENT_1);
 	await student.locator("#signup-email").fill(bounceEmail1);
 	await student.locator("#signup-password").fill(PASSWORD);
+	await student.locator("#signup-confirm-password").fill(PASSWORD);
+	await student.locator("#signup-accept-terms").check();
 	await student.locator("#panel-signup button[type='submit']").click();
 	await expect(student.getByText("Email chưa được xác thực")).toBeVisible();
 	await verifyStudentEmailFromMailLog(student, bounceEmail1);

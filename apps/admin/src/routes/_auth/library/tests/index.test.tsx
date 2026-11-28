@@ -143,6 +143,14 @@ describe("LibraryTestsRoute (phân trang phía server)", () => {
 		// Chỉ có đúng 1 vùng aria-live="polite" trên trang.
 		expect(container.querySelectorAll('[aria-live="polite"]')).toHaveLength(1);
 		expect(container.textContent).toContain("Reading Test 1");
+		const statusBadge = [...container.querySelectorAll("span")].find(
+			(el) => el.textContent === "Đã xuất bản",
+		);
+		expect(statusBadge?.className).toContain("whitespace-nowrap");
+		const collectionHeader = [...container.querySelectorAll("th")].find((el) =>
+			el.textContent?.includes("Bộ sưu tập / Nhóm"),
+		);
+		expect(collectionHeader?.className).toContain("whitespace-nowrap");
 		expect(container.textContent).toContain("Hiển thị 1–20 / 25 bộ đề");
 
 		// Chip count lấy từ counts server.
