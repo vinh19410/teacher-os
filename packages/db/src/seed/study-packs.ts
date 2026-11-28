@@ -48,8 +48,8 @@ export const MANAGED_ITEM_ID_PREFIXES = [
 
 export const EXPECTED_STUDY_PACK_COUNTS = {
 	pack: 2,
-	exercise: 131,
-	item: 131,
+	exercise: 142,
+	item: 142,
 } as const;
 
 export const DEFAULT_STUDY_PACK_DATA_DIR = resolve(

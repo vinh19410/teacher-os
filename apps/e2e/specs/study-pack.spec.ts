@@ -292,7 +292,10 @@ test("study pack end-to-end: create grammar & reading prompts -> build 2-day pac
 		.getByRole("listitem")
 		.filter({ hasText: READING_TITLE });
 	await expect(day2ClassRow).toBeVisible();
-	await expect(day2ClassRow).toContainText("Có thể làm trước");
+	await expect(day2ClassRow).not.toContainText("Có thể làm trước");
+	await expect(day2ClassRow.getByTestId("study-pack-status-badge")).toHaveCount(
+		0,
+	);
 	await expect(day2ClassRow).toContainText("Dự kiến:");
 
 	// 8. Student 1 completes and submits Day 1 Grammar quiz, then submits Day 2 early BEFORE available_at
@@ -680,9 +683,12 @@ test("built-in Course Foun/GT1 IELTS Foundation study pack: filter, detail page 
 		name: "Lịch sắp tới · Có thể làm trước",
 	});
 	await expect(upcomingGroup).toBeVisible();
-	await expect(upcomingGroup).toContainText("Ngày 2");
-	await expect(upcomingGroup).toContainText("Có thể làm trước");
+	await expect(upcomingGroup).toContainText("Buổi 2");
 	await expect(upcomingGroup).toContainText("Dự kiến:");
+	await expect(upcomingGroup).not.toContainText("Course Foun/GT1");
+	await expect(
+		upcomingGroup.getByTestId("study-pack-status-badge"),
+	).toHaveCount(0);
 
 	const potIssue = process.env.CAPTURE_POT_ISSUE?.trim();
 	const potViewports = [
@@ -691,7 +697,7 @@ test("built-in Course Foun/GT1 IELTS Foundation study pack: filter, detail page 
 		{ key: "mobile-375x812", width: 375, height: 812 },
 	] as const;
 
-	if (potIssue === "1026") {
+	if (potIssue === "1026" || potIssue === "1075") {
 		try {
 			for (const vp of potViewports) {
 				await studentPage.setViewportSize({

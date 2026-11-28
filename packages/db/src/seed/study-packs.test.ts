@@ -41,7 +41,7 @@ describe("study-packs seed pipeline (#702)", () => {
 		}
 	});
 
-	it("loads foun-gt1-discipline and first-step-gt2 bundles with 2 packs, 131 exercises, 131 items", () => {
+	it("loads foun-gt1-discipline and first-step-gt2 bundles with 2 packs, 142 exercises, 142 items", () => {
 		const data = loadStudyPackSeedData();
 		expect(data.packs).toHaveLength(EXPECTED_STUDY_PACK_COUNTS.pack);
 		expect(data.exercises).toHaveLength(EXPECTED_STUDY_PACK_COUNTS.exercise);
@@ -146,7 +146,7 @@ describe("study-packs seed pipeline (#702)", () => {
 				},
 			);
 			expect(stdout).toContain("already seeded and content-verified");
-			expect(stdout).toContain("pack 2/2, exercise 131/131, item 131/131");
+			expect(stdout).toContain("pack 2/2, exercise 142/142, item 142/142");
 		} finally {
 			client.close();
 		}

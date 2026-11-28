@@ -23,11 +23,10 @@ import {
 	deriveAssignmentStatus,
 } from "@/lib/assignment-status";
 import { cn } from "@/lib/cn";
-import { formatAssignmentSkillLabel } from "@/lib/student-overview-selectors";
 import { formatVietnamDateFromISO } from "@/lib/vietnam-display-date";
 
 interface StudyPackPresentation {
-	badgeLabel: string;
+	badgeLabel: string | null;
 	badgeClass: string;
 	scheduleLine: string | null;
 	derived: DerivedAssignmentStatus;
@@ -209,7 +208,7 @@ function deriveStudyPackPresentation(
 		STRICT_ISO_DATE_RE.test(expectedDateISO) &&
 		expectedDateISO > todayISO;
 	return {
-		badgeLabel: "Có thể làm trước",
+		badgeLabel: null,
 		badgeClass: "border-border bg-muted/50 text-muted-foreground",
 		scheduleLine: expectedDateISO
 			? `Dự kiến: ${formatExpectedDatePhrase(expectedDateISO, todayISO)}${dueTimeSuffix}`
@@ -261,14 +260,6 @@ function StudyPackAssignmentRow({
 	const detailId = `assignment-detail-${assignment.id}`;
 	const actionLabel = getActionLabel(isSubmitted, derived.status);
 
-	const metaParts = [
-		assignment.studyPackTitle?.trim() || null,
-		assignment.studyPackDayIndex != null
-			? `Ngày ${assignment.studyPackDayIndex}`
-			: null,
-		formatAssignmentSkillLabel(assignment.skill),
-	].filter((part): part is string => Boolean(part));
-
 	const rowSummaryContent = (
 		<>
 			<span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-md border border-border bg-muted/50 text-muted-foreground">
@@ -288,11 +279,6 @@ function StudyPackAssignmentRow({
 						</Badge>
 					)}
 				</span>
-				{metaParts.length > 0 && (
-					<span className="mt-0.5 block text-muted-foreground text-xs">
-						{metaParts.join(" · ")}
-					</span>
-				)}
 				{scheduleLine && (
 					<span className="mt-0.5 flex items-center gap-1 text-muted-foreground text-xs tabular-nums">
 						<Calendar aria-hidden="true" className="size-3 shrink-0" />
@@ -328,13 +314,15 @@ function StudyPackAssignmentRow({
 							Band {band.toFixed(1)}
 						</span>
 					)}
-					<Badge
-						variant="outline"
-						data-testid="study-pack-status-badge"
-						className={badgeClass}
-					>
-						{badgeLabel}
-					</Badge>
+					{badgeLabel != null && (
+						<Badge
+							variant="outline"
+							data-testid="study-pack-status-badge"
+							className={badgeClass}
+						>
+							{badgeLabel}
+						</Badge>
+					)}
 					{assignment.source === "class_assignment" && (
 						<Link
 							to="/learn/quizzes/$assignmentId"

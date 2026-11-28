@@ -85,9 +85,9 @@ describe("promote-study-packs staging -> prod pipeline", () => {
 				(p) => p.id === "syspack-first-step-gt2",
 			);
 			expect(gt2Audit).toBeDefined();
-			expect(gt2Audit?.itemCount).toBe(62);
-			expect(gt2Audit?.exerciseCount).toBe(62);
-			expect(gt2Audit?.audioKeys).toHaveLength(32);
+			expect(gt2Audit?.itemCount).toBe(73);
+			expect(gt2Audit?.exerciseCount).toBe(73);
+			expect(gt2Audit?.audioKeys).toHaveLength(14);
 			const report = formatStagingStudyPackAuditReport(audit, {
 				publicLogs: true,
 			});
@@ -99,8 +99,8 @@ describe("promote-study-packs staging -> prod pipeline", () => {
 			});
 			expect(selected.packs).toHaveLength(1);
 			expect(selected.packs[0]?.id).toBe("syspack-first-step-gt2");
-			expect(selected.exercises).toHaveLength(62);
-			expect(selected.items).toHaveLength(62);
+			expect(selected.exercises).toHaveLength(73);
+			expect(selected.items).toHaveLength(73);
 
 			// 3. Build plan against production (read-only)
 			const plan = await buildPromoteStudyPackPlan(selected, prodRunner);
@@ -111,18 +111,18 @@ describe("promote-study-packs staging -> prod pipeline", () => {
 				unchanged: 0,
 			});
 			expect(plan.diff.exercise).toEqual({
-				total: 62,
-				toInsert: 62,
+				total: 73,
+				toInsert: 73,
 				toUpdate: 0,
 				unchanged: 0,
 			});
 			expect(plan.diff.item).toEqual({
-				total: 62,
-				toInsert: 62,
+				total: 73,
+				toInsert: 73,
 				toUpdate: 0,
 				unchanged: 0,
 			});
-			expect(plan.audioTransfers).toHaveLength(32);
+			expect(plan.audioTransfers).toHaveLength(14);
 			expect(plan.preimage.packs).toHaveLength(0);
 			// Ensure every statement respects D1 bind limit (<= 90) and byte chunk bound
 			for (const stmt of plan.upsertStatements) {
@@ -142,8 +142,8 @@ describe("promote-study-packs staging -> prod pipeline", () => {
 			expect(verify.ok).toBe(true);
 			expect(verify.counts).toEqual({
 				pack: { expected: 1, actual: 1 },
-				exercise: { expected: 62, actual: 62 },
-				item: { expected: 62, actual: 62 },
+				exercise: { expected: 73, actual: 73 },
+				item: { expected: 73, actual: 73 },
 			});
 
 			// Verify live staging edit arrived on prod & Course Foun/GT1 was NOT migrated & Prod Custom Pack untouched
@@ -171,16 +171,16 @@ describe("promote-study-packs staging -> prod pipeline", () => {
 				unchanged: 1,
 			});
 			expect(rerunPlan.diff.exercise).toEqual({
-				total: 62,
+				total: 73,
 				toInsert: 0,
 				toUpdate: 0,
-				unchanged: 62,
+				unchanged: 73,
 			});
 			expect(rerunPlan.diff.item).toEqual({
-				total: 62,
+				total: 73,
 				toInsert: 0,
 				toUpdate: 0,
-				unchanged: 62,
+				unchanged: 73,
 			});
 
 			// 6. Test update + rollback SQL with '?' and quotes in values!
@@ -467,7 +467,7 @@ describe("promote-study-packs staging -> prod pipeline", () => {
 			{ writeStdout: (s) => (applyOut += s) },
 		);
 		expect(applyOut).toContain(
-			"Verify parity: ok=true, packs=1/1, exercises=62/62, items=62/62",
+			"Verify parity: ok=true, packs=1/1, exercises=73/73, items=73/73",
 		);
 		const preimageJson = JSON.parse(
 			readFileSync(`${dumpPrefix}-preimage.json`, "utf8"),
