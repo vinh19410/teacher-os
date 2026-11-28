@@ -200,6 +200,48 @@ describe("payment-transactions teacher routes (#320)", () => {
 		expect(res.status).toBe(404);
 	});
 
+	test("hai lệnh gán đồng thời chỉ cộng tiền vào một hóa đơn", async () => {
+		const invoiceIds = ["inv-race-1", "inv-race-2"];
+		await libsql.insert(invoice).values(
+			invoiceIds.map((id, i) => ({
+				id,
+				orgId,
+				studentId: "stu-1",
+				amount: 500000,
+				status: "unpaid" as const,
+				paymentCode: `TOSRACE000${i}`,
+				payToken: `tok-${id}-abc123def456ghi`,
+			})),
+		);
+		await libsql.insert(paymentTransaction).values({
+			id: "tx-race",
+			orgId,
+			providerTxnId: "pt-race",
+			amount: 150000,
+			content: "chuyen tien",
+			matchStatus: "unmatched",
+			unmatchedReason: "no_code",
+		});
+
+		const responses = await Promise.all(
+			invoiceIds.map((invoiceId) =>
+				api("POST", "/api/payment-transactions/tx-race/assign", { invoiceId }),
+			),
+		);
+
+		expect(responses.map((r) => r.status).sort()).toEqual([200, 404]);
+		const paid = await Promise.all(
+			invoiceIds.map(async (id) => {
+				const [row] = await libsql
+					.select()
+					.from(invoice)
+					.where(eq(invoice.id, id));
+				return row?.paidAmount ?? 0;
+			}),
+		);
+		expect(paid.sort()).toEqual([0, 150000]);
+	});
+
 	test("ignore flips only unmatched rows of this org", async () => {
 		const res = await api(
 			"POST",
