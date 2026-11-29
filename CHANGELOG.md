@@ -12,6 +12,9 @@ Quy ước khi cập nhật:
 
 ## 2026-11-29
 
+### Changed
+- **Tối ưu truy vấn cron nhắc link buổi học online bằng index `lesson_date_status_idx` (`packages/db`, `apps/server`, `docs/production-release-runbook.md`):** bổ sung composite index `lesson(date, status)` (migration cộng thêm `0103_lesson_date_status_idx.sql`) giúp `runSessionLinkReminderCron` chuyển từ quét toàn bảng (`SCAN lesson`) sang tìm theo index (`SEARCH lesson USING INDEX lesson_date_status_idx`) mỗi lượt 10 phút; `/readyz` tự động kiểm tra sự hiện diện của index mới (#1053).
+
 ### Fixed
 - **Sửa một loạt lỗi giáo viên sau đợt kiểm thử tích hợp (`apps/web`, `apps/e2e`):**
   - Lưu đề vào ngân hàng hiện thẻ thành công cả khi snapshot chỉ `committed`, kèm notice tải lại để đồng bộ cache cục bộ, xóa bản nháp và không cho autosave viết lại bản nháp sai band / thiếu đáp án (#980).
