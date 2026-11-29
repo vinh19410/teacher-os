@@ -13,6 +13,7 @@ import {
 	render,
 	screen,
 	waitFor,
+	within,
 } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -1457,6 +1458,7 @@ describe("PlacementSubmissionPanel — synced criterion colors & per-criterion c
 		fireEvent.change(taskComment, {
 			target: { value: "  Đủ ý chính, nên thêm ví dụ cụ thể.  " },
 		});
+		fireEvent.click(screen.getByTestId("speaking-grammar-add-comment"));
 		fireEvent.change(screen.getByTestId("speaking-grammar-comment"), {
 			target: { value: "  Cần luyện thì quá khứ.  " },
 		});
@@ -1519,12 +1521,14 @@ describe("PlacementSubmissionPanel — synced criterion colors & per-criterion c
 		renderPanel();
 		await screen.findByTestId("placement-ai-status");
 
+		fireEvent.click(screen.getByTestId("writing-coherence-add-comment"));
 		const writingCoherenceComment = screen.getByTestId(
 			"writing-coherence-comment",
 		) as HTMLTextAreaElement;
 		fireEvent.change(writingCoherenceComment, {
 			target: { value: "  Liên kết đoạn ổn.  " },
 		});
+		fireEvent.click(screen.getByTestId("speaking-fluency-add-comment"));
 		fireEvent.change(screen.getByTestId("speaking-fluency-comment"), {
 			target: { value: "Ghi chú speaking nháp" },
 		});
@@ -1564,5 +1568,580 @@ describe("PlacementSubmissionPanel — synced criterion colors & per-criterion c
 			grammar: "",
 		});
 		expect(sent.speakingCriterionComments).toBeNull();
+	});
+});
+
+describe("PlacementSubmissionPanel — Tổng quan kết quả (redesign #1081)", () => {
+	const ITEMS: PlacementSubmissionDetail["objective"]["items"] = [
+		{
+			id: "L01",
+			section: "listening",
+			type: "mcq",
+			level: "A1",
+			prompt: "q1",
+			expected: 0,
+			studentAnswer: 0,
+			correct: true,
+		},
+		{
+			id: "G01",
+			section: "vocab-grammar",
+			type: "mcq",
+			level: "A2",
+			prompt: "q2",
+			expected: 2,
+			studentAnswer: 1,
+			correct: false,
+		},
+		{
+			id: "R01",
+			section: "reading",
+			type: "gap",
+			level: "B1",
+			prompt: "q3",
+			expected: ["went"],
+			studentAnswer: null,
+			correct: false,
+		},
+	];
+
+	function stubObjective(
+		overrides: Partial<PlacementSubmissionDetail["objective"]> = {},
+	) {
+		stubFetch((url, method) =>
+			isGet(url, method)
+				? makeSub({ objective: { ...makeSub().objective, ...overrides } })
+				: undefined,
+		);
+	}
+
+	/** jsdom không đổi `open` khi bấm `<summary>`. */
+	function openAnswers() {
+		(
+			screen.getByTestId("placement-answers-details") as HTMLDetailsElement
+		).open = true;
+	}
+
+	it("Tổng quan kết quả: 6 tile + dòng trung bình 3 phần + chip CEFR", async () => {
+		stubObjective({
+			byLevel: [{ level: "A1", correct: 3, total: 5, pct: 60 }],
+		});
+		renderPanel();
+		const panel = await screen.findByTestId("placement-submission-panel");
+		expect(panel.textContent).toContain("Tổng quan kết quả");
+		expect(
+			within(screen.getByTestId("placement-overview-tiles")).getAllByTestId(
+				/^placement-tile-(?!bar)/,
+			),
+		).toHaveLength(6);
+		expect(
+			screen.getByTestId("placement-tile-listening").textContent,
+		).toContain("Listening");
+		expect(
+			screen.getByTestId("placement-tile-listening").textContent,
+		).toContain("80%");
+		expect(
+			screen.getByTestId("placement-tile-listening").textContent,
+		).toContain("8/10 câu đúng");
+		expect(
+			screen.getByTestId("placement-tile-vocab-grammar").textContent,
+		).toContain("Grammar & Vocab");
+		expect(
+			screen.getByTestId("placement-tile-vocab-grammar").textContent,
+		).toContain("60%");
+		expect(
+			screen.getByTestId("placement-tile-vocab-grammar").textContent,
+		).toContain("6/10 câu đúng");
+		expect(screen.getByTestId("placement-tile-reading").textContent).toContain(
+			"70%",
+		);
+		expect(screen.getByTestId("placement-tile-reading").textContent).toContain(
+			"7/10 câu đúng",
+		);
+		expect(screen.getByTestId("placement-tile-writing").textContent).toContain(
+			"—",
+		);
+		expect(screen.getByTestId("placement-tile-writing").textContent).toContain(
+			"Chưa chấm",
+		);
+		expect(screen.getByTestId("placement-tile-speaking").textContent).toContain(
+			"—",
+		);
+		expect(screen.getByTestId("placement-tile-speaking").textContent).toContain(
+			"Chưa chấm",
+		);
+		expect(
+			screen.getByTestId("placement-tile-speaking").textContent,
+		).not.toContain("Không tính điểm");
+		const cefrTile = screen.getByTestId("placement-tile-cefr");
+		expect(cefrTile.textContent).toContain("CEFR đề xuất");
+		expect(cefrTile.textContent).toContain("B1");
+		expect(cefrTile.textContent).toContain("Tổng 70%");
+		expect(cefrTile.className).toContain("border-primary");
+		const listeningBar = screen.getByTestId("placement-tile-bar-listening");
+		expect(listeningBar.getAttribute("style")).toContain("scaleX(0.8)");
+		expect(listeningBar.parentElement?.getAttribute("aria-hidden")).toBe(
+			"true",
+		);
+		expect(screen.getByTestId("placement-objective-average").textContent).toBe(
+			"Trung bình 3 phần tự chấm: 21/30 câu (70%)",
+		);
+		const levelList = screen.getByLabelText("Tỉ lệ đúng theo cấp độ CEFR");
+		expect(levelList.textContent).toContain("A1");
+		expect(levelList.textContent).toContain("3/5 · 60%");
+	});
+
+	it("Tile Writing/Speaking phản ánh band; dòng trung bình 3 phần không đổi theo điểm W/S", async () => {
+		stubObjective();
+		renderPanel();
+		await screen.findByTestId("placement-submission-panel");
+
+		setBandInput("writing-task-input", "6");
+		setBandInput("writing-coherence-input", "6.5");
+		setBandInput("writing-lexical-input", "6");
+		setBandInput("writing-grammar-input", "6.5");
+
+		expect(screen.getByTestId("placement-tile-writing").textContent).toContain(
+			"6.5",
+		);
+		expect(screen.getByTestId("placement-tile-writing").textContent).toContain(
+			"IELTS band",
+		);
+		expect(
+			screen.getByTestId("placement-tile-bar-writing").getAttribute("style"),
+		).toContain("scaleX(0.72)");
+		// Trung bình tất cả kỹ năng có điểm (80+60+70+72.2)/4 → 71%.
+		expect(screen.getByTestId("placement-tile-cefr").textContent).toContain(
+			"Tổng 71%",
+		);
+		// Dòng 3 phần tự chấm chỉ tính 21/30, không bị kéo theo điểm Writing.
+		expect(screen.getByTestId("placement-objective-average").textContent).toBe(
+			"Trung bình 3 phần tự chấm: 21/30 câu (70%)",
+		);
+
+		fireEvent.click(screen.getByTestId("toggle-speaking-grading"));
+		expect(screen.getByTestId("placement-tile-speaking").textContent).toContain(
+			"Không tính điểm",
+		);
+	});
+
+	it("Bảng đáp án: đếm câu sai, lọc Chỉ câu sai / Tất cả", async () => {
+		stubObjective({ items: ITEMS });
+		renderPanel();
+		await screen.findByTestId("placement-submission-panel");
+
+		expect(screen.getByTestId("placement-answers-summary").textContent).toBe(
+			"Xem chi tiết 3 câu hỏi & đáp án đã chọn",
+		);
+		expect(screen.getByTestId("placement-wrong-count").textContent).toBe(
+			"2 câu sai",
+		);
+
+		openAnswers();
+		const rows = screen.getAllByTestId("placement-answer-row");
+		expect(rows).toHaveLength(3);
+		const wrong = rows[1]?.querySelector(".text-verdict-wrong");
+		expect(wrong?.textContent).toBe("Sai");
+		expect(wrong?.querySelector("svg")).not.toBeNull();
+		expect(rows[0]?.querySelector(".text-verdict-correct")?.textContent).toBe(
+			"Đúng",
+		);
+		expect(rows[2]?.textContent).toContain("(bỏ trống)");
+
+		fireEvent.click(screen.getByRole("button", { name: "Chỉ câu sai" }));
+		const wrongRows = screen.getAllByTestId("placement-answer-row");
+		expect(wrongRows.map((row) => row.textContent).join("|")).toContain("G01");
+		expect(wrongRows.map((row) => row.textContent).join("|")).toContain("R01");
+		expect(wrongRows).toHaveLength(2);
+		expect(
+			screen
+				.getByRole("button", { name: "Chỉ câu sai" })
+				.getAttribute("aria-pressed"),
+		).toBe("true");
+		expect(
+			screen
+				.getByRole("button", { name: "Tất cả" })
+				.getAttribute("aria-pressed"),
+		).toBe("false");
+
+		fireEvent.click(screen.getByRole("button", { name: "Tất cả" }));
+		expect(screen.getAllByTestId("placement-answer-row")).toHaveLength(3);
+	});
+
+	it("Chip lọc có badge đếm aria-hidden", async () => {
+		stubObjective({ items: ITEMS });
+		renderPanel();
+		await screen.findByTestId("placement-submission-panel");
+
+		openAnswers();
+		const group = screen.getByRole("group", { name: "Lọc câu hỏi" });
+		const buttons = within(group).getAllByRole("button");
+		expect(buttons.map((button) => button.textContent)).toEqual([
+			"Tất cả3",
+			"Chỉ câu sai2",
+		]);
+		for (const badge of buttons.map((button) =>
+			button.querySelector("[aria-hidden='true']"),
+		)) {
+			expect(badge?.textContent).toMatch(/^\d+$/);
+		}
+	});
+});
+
+describe("PlacementSubmissionPanel — khối Writing/Speaking (redesign #1081)", () => {
+	async function renderReady() {
+		stubFetch((url, method) => (isGet(url, method) ? makeSub() : undefined));
+		renderPanel();
+		await screen.findByTestId("placement-submission-panel");
+	}
+
+	it("Heading khối kỹ năng: Phần 4 Writing / Phần 5 Speaking + số từ", async () => {
+		await renderReady();
+		expect(
+			screen.getByTestId("placement-writing-heading").textContent,
+		).toContain("Phần 4");
+		expect(
+			screen.getByTestId("placement-writing-heading").textContent,
+		).toContain("Writing");
+		expect(
+			screen.getByTestId("placement-speaking-heading").textContent,
+		).toContain("Phần 5");
+		expect(
+			screen.getByTestId("placement-speaking-heading").textContent,
+		).toContain("Speaking");
+		expect(screen.getByTestId("placement-writing-word-count").textContent).toBe(
+			"7 từ",
+		);
+	});
+
+	it("Header rubric đếm tiêu chí đã nhập", async () => {
+		await renderReady();
+		expect(
+			screen.getByTestId("placement-writing-rubric-filled").textContent,
+		).toBe("Đã nhập 0/4");
+		expect(
+			screen.getByTestId("placement-speaking-rubric-filled").textContent,
+		).toBe("Đã nhập 0/4");
+		setBandInput("writing-task-input", "6");
+		setBandInput("writing-coherence-input", "6.5");
+		expect(
+			screen.getByTestId("placement-writing-rubric-filled").textContent,
+		).toBe("Đã nhập 2/4");
+	});
+
+	it("Badge band Writing/Speaking", async () => {
+		await renderReady();
+		const badge = screen.getByTestId("placement-writing-band-badge");
+		expect(badge.textContent).toBe("Chưa chấm");
+		expect(badge.className).not.toContain("bg-primary");
+		expect(
+			screen.getByTestId("placement-speaking-band-badge").textContent,
+		).toBe("Chưa chấm");
+
+		setBandInput("writing-task-input", "6");
+		setBandInput("writing-coherence-input", "6.5");
+		setBandInput("writing-lexical-input", "6");
+		setBandInput("writing-grammar-input", "6.5");
+		expect(screen.getByTestId("placement-writing-band-badge").textContent).toBe(
+			"Band 6.5/9 • 72%",
+		);
+		expect(
+			screen.getByTestId("placement-writing-band-badge").className,
+		).toContain("bg-primary");
+
+		fireEvent.click(screen.getByTestId("toggle-speaking-grading"));
+		expect(
+			screen.getByTestId("placement-speaking-band-badge").textContent,
+		).toBe("Không tính");
+	});
+
+	it("Nhận xét tiêu chí ẩn sau nút Thêm nhận xét", async () => {
+		await renderReady();
+		expect(screen.queryByTestId("writing-task-comment")).toBeNull();
+		const addButton = screen.getByTestId("writing-task-add-comment");
+		expect(addButton.getAttribute("aria-expanded")).toBe("false");
+		expect(addButton.getAttribute("aria-controls")).toBe(
+			"writing-task-comment",
+		);
+		expect(addButton.textContent).toContain("Thêm nhận xét");
+
+		fireEvent.click(addButton);
+		const textarea = screen.getByTestId(
+			"writing-task-comment",
+		) as HTMLTextAreaElement;
+		expect(document.activeElement).toBe(textarea);
+		expect(screen.queryByTestId("writing-task-add-comment")).toBeNull();
+
+		fireEvent.change(textarea, { target: { value: "Đủ ý." } });
+		expect(screen.getByTestId("writing-task-comment")).toBeTruthy();
+
+		fireEvent.change(textarea, { target: { value: "" } });
+		expect(screen.getByTestId("writing-task-comment")).toBeTruthy();
+		fireEvent.blur(textarea);
+		// Đóng hoãn tới khi kết thúc cú click/phím để không nhảy layout giữa mousedown–mouseup.
+		expect(screen.getByTestId("writing-task-comment")).toBeTruthy();
+		fireEvent.pointerUp(document.body);
+		expect(screen.queryByTestId("writing-task-comment")).toBeNull();
+		expect(screen.getByTestId("writing-task-add-comment")).toBeTruthy();
+	});
+
+	it("Nhận xét đã lưu khác rỗng mở sẵn textarea; xóa chữ không tự thu gọn giữa lúc gõ", async () => {
+		stubFetch((url, method) =>
+			isGet(url, method)
+				? makeSub({
+						writingCriterionComments: {
+							task: "Đủ ý chính.",
+							coherence: "",
+							lexical: "",
+							grammar: "",
+						},
+					})
+				: undefined,
+		);
+		renderPanel();
+		await screen.findByTestId("placement-submission-panel");
+
+		const taskComment = screen.getByTestId(
+			"writing-task-comment",
+		) as HTMLTextAreaElement;
+		expect(taskComment.value).toBe("Đủ ý chính.");
+		expect(screen.queryByTestId("writing-task-add-comment")).toBeNull();
+		expect(screen.getByTestId("writing-coherence-add-comment")).toBeTruthy();
+
+		// focus thật (fireEvent.focus chỉ bắn sự kiện, không đổi document.activeElement).
+		taskComment.focus();
+		fireEvent.change(taskComment, { target: { value: "" } });
+		expect(screen.getByTestId("writing-task-comment")).toBe(taskComment);
+		expect(document.activeElement).toBe(taskComment);
+
+		fireEvent.blur(taskComment);
+		expect(screen.getByTestId("writing-task-comment")).toBe(taskComment);
+		fireEvent.keyDown(document.body, { key: "Tab" });
+		expect(screen.queryByTestId("writing-task-comment")).toBeNull();
+		expect(screen.getByTestId("writing-task-add-comment")).toBeTruthy();
+	});
+
+	it("Blur rồi focus lại trước pointerUp → hủy đóng, textarea vẫn còn", async () => {
+		await renderReady();
+		fireEvent.click(screen.getByTestId("writing-task-add-comment"));
+		const textarea = screen.getByTestId(
+			"writing-task-comment",
+		) as HTMLTextAreaElement;
+		fireEvent.blur(textarea);
+		fireEvent.focus(textarea);
+		fireEvent.pointerUp(document.body);
+		expect(screen.getByTestId("writing-task-comment")).toBe(textarea);
+		expect(screen.queryByTestId("writing-task-add-comment")).toBeNull();
+	});
+
+	it("Bỏ tính điểm Speaking hiện ghi chú và ẩn rubric", async () => {
+		await renderReady();
+		fireEvent.click(screen.getByTestId("toggle-speaking-grading"));
+		expect(
+			screen
+				.getByTestId("placement-speaking-off-note")
+				.textContent?.startsWith("Speaking không được tính vào kết quả."),
+		).toBe(true);
+		expect(screen.queryByTestId("speaking-fluency-input")).toBeNull();
+
+		fireEvent.click(screen.getByTestId("toggle-speaking-grading"));
+		expect(screen.queryByTestId("placement-speaking-off-note")).toBeNull();
+		expect(screen.getByTestId("speaking-fluency-input")).toBeTruthy();
+	});
+});
+
+describe("PlacementSubmissionPanel — kết quả, thanh hành động & vỏ (redesign #1081)", () => {
+	async function renderReady() {
+		stubFetch((url, method) => (isGet(url, method) ? makeSub() : undefined));
+		renderPanel();
+		await screen.findByTestId("placement-submission-panel");
+	}
+
+	function checklistTexts() {
+		return within(screen.getByTestId("placement-grading-checklist"))
+			.getAllByRole("listitem")
+			.map((item) => item.textContent);
+	}
+
+	async function selectCourse() {
+		const courseSelect = (await screen.findByTestId(
+			"placement-course-select",
+		)) as HTMLSelectElement;
+		await waitFor(() => expect(courseSelect.disabled).toBe(false));
+		fireEvent.change(courseSelect, { target: { value: "course-ielts-1" } });
+	}
+
+	function fillWritingRubric() {
+		setBandInput("writing-task-input", "6");
+		setBandInput("writing-coherence-input", "6.5");
+		setBandInput("writing-lexical-input", "6");
+		setBandInput("writing-grammar-input", "6.5");
+	}
+
+	it("Checklist tiến độ chấm", async () => {
+		await renderReady();
+		const checklist = screen.getByTestId("placement-grading-checklist");
+		expect(checklist.getAttribute("aria-label")).toBe("Tiến độ chấm");
+		expect(checklistTexts()).toEqual([
+			"Writing 0/4(chưa xong)",
+			"Speaking 0/4(chưa xong)",
+			"Khóa học(chưa xong)",
+		]);
+
+		fillWritingRubric();
+		expect(checklistTexts()[0]).toBe("Writing 4/4(đã xong)");
+		expect(
+			within(checklist)
+				.getAllByRole("listitem")[0]
+				?.querySelector("svg")
+				?.getAttribute("class"),
+		).toContain("text-success");
+
+		fireEvent.click(screen.getByTestId("toggle-speaking-grading"));
+		expect(checklistTexts()[1]).toBe("Speaking không tính(đã xong)");
+
+		await selectCourse();
+		expect(checklistTexts()[2]).toBe("Khóa học(đã xong)");
+	});
+
+	it("Chấm dirty trong checklist", async () => {
+		let server = makeSub();
+		stubFetch((url, method, body) => {
+			if (isGet(url, method)) return server;
+			if (url.endsWith("/placement-submission") && method === "PATCH") {
+				server = {
+					...server,
+					status: "graded",
+					gradedAt: "2026-11-15T10:00:00.000Z",
+					finalCourseId: (body as { courseId: string }).courseId,
+					writingRubric: (body as { writingRubric: unknown })
+						.writingRubric as PlacementSubmissionDetail["writingRubric"],
+					writingScore: (body as { writingScore: number }).writingScore,
+				};
+				return server;
+			}
+			return undefined;
+		});
+		renderPanel();
+		await screen.findByTestId("placement-submission-panel");
+		expect(checklistTexts().join("|")).not.toContain("Có thay đổi chưa lưu");
+
+		setBandInput("writing-task-input", "6");
+		expect(checklistTexts()).toContain("Có thay đổi chưa lưu");
+
+		fillWritingRubric();
+		fireEvent.click(screen.getByTestId("toggle-speaking-grading"));
+		await selectCourse();
+		fireEvent.click(screen.getByTestId("save-placement-grade-btn"));
+		await screen.findByTestId("placement-result-pdf");
+		await waitFor(() =>
+			expect(checklistTexts().join("|")).not.toContain("Có thay đổi chưa lưu"),
+		);
+	});
+
+	it("Lưu xong re-hydrate → nhận xét trống đang mở thu gọn về trạng thái canonical", async () => {
+		let server = makeSub();
+		stubFetch((url, method, body) => {
+			if (isGet(url, method)) return server;
+			if (url.endsWith("/placement-submission") && method === "PATCH") {
+				// body là JSON stub theo đúng shape PATCH mà panel gửi.
+				const patch = body as {
+					courseId: string;
+					writingRubric: PlacementSubmissionDetail["writingRubric"];
+					writingScore: number;
+				};
+				server = {
+					...server,
+					status: "graded",
+					gradedAt: "2026-11-15T10:00:00.000Z",
+					finalCourseId: patch.courseId,
+					writingRubric: patch.writingRubric,
+					writingScore: patch.writingScore,
+				};
+				return server;
+			}
+			return undefined;
+		});
+		renderPanel();
+		await screen.findByTestId("placement-submission-panel");
+
+		fillWritingRubric();
+		fireEvent.click(screen.getByTestId("toggle-speaking-grading"));
+		// Mở nhận xét trống (chưa gõ gì) rồi lưu: sau re-hydrate từ server (`""`),
+		// textarea phải đóng và nút Thêm nhận xét trở lại.
+		fireEvent.click(screen.getByTestId("writing-task-add-comment"));
+		expect(screen.getByTestId("writing-task-comment")).toBeTruthy();
+		await selectCourse();
+		fireEvent.click(screen.getByTestId("save-placement-grade-btn"));
+		await screen.findByTestId("placement-result-pdf");
+		await waitFor(() =>
+			expect(screen.queryByTestId("writing-task-comment")).toBeNull(),
+		);
+		expect(screen.getByTestId("writing-task-add-comment")).toBeTruthy();
+	});
+
+	it("Header: tiêu đề, chip version, pill trạng thái", async () => {
+		await renderReady();
+		expect(
+			screen.getByRole("heading", {
+				level: 4,
+				name: "Bài kiểm tra đầu vào 5 kỹ năng",
+			}),
+		).toBeTruthy();
+		expect(screen.getByTestId("placement-version-chip").textContent).toBe("v2");
+		const status = screen.getByTestId("placement-status");
+		expect(status.textContent).toBe("Chờ chấm W&S");
+		expect(status.querySelector(".bg-warn")).not.toBeNull();
+
+		cleanup();
+		stubFetch((url, method) =>
+			isGet(url, method)
+				? makeSub({ status: "graded", gradedAt: "2026-11-15T10:00:00.000Z" })
+				: undefined,
+		);
+		renderPanel();
+		await screen.findByTestId("placement-submission-panel");
+		const gradedStatus = screen.getByTestId("placement-status");
+		expect(gradedStatus.textContent).toBe("Đã chấm");
+		expect(gradedStatus.querySelector(".bg-success")).not.toBeNull();
+	});
+
+	it("Bộ đếm nhận xét", async () => {
+		await renderReady();
+		const count = screen.getByTestId("placement-feedback-count");
+		expect(count.textContent).toBe("0/2000");
+		expect(count.getAttribute("aria-hidden")).toBe("true");
+		fireEvent.change(screen.getByLabelText("Nhận xét bài kiểm tra đầu vào"), {
+			target: { value: "Nói khá trôi chảy." },
+		});
+		expect(screen.getByTestId("placement-feedback-count").textContent).toBe(
+			"18/2000",
+		);
+	});
+
+	it("Khối Kết quả & xếp lớp", async () => {
+		await renderReady();
+		expect(
+			screen.getByRole("heading", { name: "Kết quả & xếp lớp" }),
+		).toBeTruthy();
+		expect(screen.getByTestId("final-band-preview").textContent).toBe(
+			"B1 (70%)",
+		);
+		const feedback = screen.getByLabelText("Nhận xét bài kiểm tra đầu vào");
+		const helpId = feedback.getAttribute("aria-describedby") ?? "";
+		expect(helpId).not.toBe("");
+		expect(document.getElementById(helpId)?.textContent).toBe(
+			"Sẽ kèm vào tin nhắn Zalo và phiếu kết quả.",
+		);
+	});
+
+	it("Thanh hành động sticky", async () => {
+		await renderReady();
+		const bar = screen.getByTestId("placement-grading-action-bar");
+		expect(bar.className).toContain("sticky");
+		expect(bar.className).toContain("bottom-2");
+		expect(within(bar).getByTestId("copy-zalo-result-btn")).toBeTruthy();
+		expect(within(bar).getByTestId("save-placement-grade-btn")).toBeTruthy();
+		expect(within(bar).getByTestId("save-placement-grade-hint")).toBeTruthy();
 	});
 });

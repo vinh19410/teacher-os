@@ -883,7 +883,8 @@ test.describe
 					.locator("tr", { hasText: phone })
 					.filter({ hasText: "Chờ chấm W&S" });
 				await expect(targetRow).toBeVisible();
-				await targetRow.click();
+				// Bấm ô đầu (thời gian gửi): tâm dòng rơi vào link Zalo có stopPropagation.
+				await targetRow.locator("td").first().click();
 
 				const panel = teacherPage.getByTestId("placement-submission-panel");
 				await expect(panel).toBeVisible();

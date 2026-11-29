@@ -2,7 +2,11 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import { expect, type Page, test } from "@playwright/test";
-import { signUpViaApi, verifyStudentEmailFromMailLog } from "./helpers";
+import {
+	captureFullElement,
+	signUpViaApi,
+	verifyStudentEmailFromMailLog,
+} from "./helpers";
 import {
 	API_ORIGIN,
 	LMS_ORIGIN,
@@ -553,7 +557,7 @@ test.describe
 				).toBeVisible({ timeout: 20_000 });
 				await teacherPage.setViewportSize({ width: 1440, height: 900 });
 				const potIssue = process.env.CAPTURE_POT_ISSUE?.trim();
-				if (potIssue !== "863") {
+				if (!potIssue) {
 					await teacherPage.screenshot({
 						path: reportPath("748-web-student-grade-desktop-1440x900.png"),
 					});
@@ -565,6 +569,7 @@ test.describe
 				const STUDENT_SPEAKING_PRONUNCIATION_COMMENT =
 					"Phát âm rõ ràng, chỉ cần cải thiện trọng âm vài từ dài.";
 				await teacherPage.getByTestId("writing-task-input").fill("6.5");
+				await teacherPage.getByTestId("writing-task-add-comment").click();
 				await teacherPage
 					.getByTestId("writing-task-comment")
 					.fill(STUDENT_WRITING_TASK_COMMENT);
@@ -582,8 +587,52 @@ test.describe
 						.getByTestId("speaking-pronunciation-input")
 						.fill("6.5");
 					await teacherPage
+						.getByTestId("speaking-pronunciation-add-comment")
+						.click();
+					await teacherPage
 						.getByTestId("speaking-pronunciation-comment")
 						.fill(STUDENT_SPEAKING_PRONUNCIATION_COMMENT);
+				}
+				// #1081: POT redesign panel trên host /students/:id — chụp trọn panel 3 viewport ×
+				// light/dark + kiểm không tràn ngang (kể cả 320px).
+				if (potIssue === "1081") {
+					const panel = teacherPage.getByTestId("placement-submission-panel");
+					const hasHorizontalOverflow = () =>
+						teacherPage.evaluate(
+							() =>
+								document.documentElement.scrollWidth >
+								document.documentElement.clientWidth,
+						);
+					for (const vp of VIEWPORTS) {
+						await teacherPage.setViewportSize({
+							width: vp.width,
+							height: vp.height,
+						});
+						await teacherPage.evaluate(() =>
+							document.documentElement.classList.remove("dark"),
+						);
+						expect(await hasHorizontalOverflow()).toBe(false);
+						await captureFullElement(
+							teacherPage,
+							panel,
+							reportPath(`1081-student-grading-light-${vp.label}.png`),
+						);
+						await teacherPage.evaluate(() =>
+							document.documentElement.classList.add("dark"),
+						);
+						expect(await hasHorizontalOverflow()).toBe(false);
+						await captureFullElement(
+							teacherPage,
+							panel,
+							reportPath(`1081-student-grading-dark-${vp.label}.png`),
+						);
+					}
+					await teacherPage.setViewportSize({ width: 320, height: 812 });
+					await teacherPage.evaluate(() =>
+						document.documentElement.classList.remove("dark"),
+					);
+					expect(await hasHorizontalOverflow()).toBe(false);
+					await teacherPage.setViewportSize({ width: 1440, height: 900 });
 				}
 				await teacherPage
 					.getByTestId("placement-course-select")
