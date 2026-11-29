@@ -1,7 +1,4 @@
-import {
-	extractPaymentCode,
-	PAYMENT_CODE_RE,
-} from "@teacher-os/api/lib/payment-code";
+import { extractPaymentCode } from "@teacher-os/api/lib/payment-code";
 import { normalizeBankAccountNumber } from "@teacher-os/api/lib/vietnam-banks";
 import { matchesTkpVa } from "@teacher-os/api/lib/vietqr";
 import { paymentTransaction } from "@teacher-os/db/schema/payment-transaction";
@@ -58,12 +55,24 @@ function parsePastAccounts(raw: string | null | undefined): string[] {
 	}
 }
 
+export function resolveScannedPaymentCode(
+	paymentCode: string | null | undefined,
+	content: string,
+): string | null {
+	const normalizedCodeField = paymentCode?.trim() ?? "";
+	return (
+		(normalizedCodeField ? extractPaymentCode(normalizedCodeField) : null) ??
+		extractPaymentCode(content)
+	);
+}
+
 async function resolveOrgIdByAccount(
 	db: Db,
 	input: {
 		accountNumber: string;
 		subAccount: string;
 		content: string;
+		paymentCode: string | null;
 	},
 ): Promise<string | undefined> {
 	const accLower = input.accountNumber.toLowerCase();
@@ -79,6 +88,14 @@ async function resolveOrgIdByAccount(
 		db,
 		sql`SELECT org_id, account_number, va_code FROM org_bank_link WHERE status = 'linked' AND account_number != ''`,
 	);
+
+	const activeLinkedAccounts = new Set<string>();
+	for (const row of linkedRows) {
+		const normalized = normalizeBankAccountNumber(
+			row.account_number,
+		).toLowerCase();
+		if (normalized) activeLinkedAccounts.add(normalized);
+	}
 
 	// Ưu tiên org có cấu hình mã VA theo nội dung (TKP, VD: MMY): phải khớp cả STK gốc lẫn VA/TKPMMY
 	for (const row of linkedRows) {
@@ -111,6 +128,36 @@ async function resolveOrgIdByAccount(
 		}
 	}
 
+	// Fallback cho org dùng TKP VA khi phụ huynh tự gõ thiếu tiền tố TKP (subAccount rỗng):
+	// chỉ nhận nếu số tài khoản gốc khớp và mã thanh toán trùng một hóa đơn thuộc chính org đó.
+	if (subLower === "" && accLower !== "" && input.paymentCode) {
+		const vaOrgIds = new Set<string>();
+		for (const row of linkedRows) {
+			if (row.va_code.trim() === "") continue;
+			const normalized = normalizeBankAccountNumber(
+				row.account_number,
+			).toLowerCase();
+			if (normalized && normalized === accLower) {
+				vaOrgIds.add(row.org_id);
+			}
+		}
+		if (vaOrgIds.size > 0) {
+			const ownerRows = await runRows<{ org_id: string }>(
+				db,
+				sql`SELECT org_id FROM invoice WHERE payment_code = ${input.paymentCode} LIMIT 1`,
+			);
+			const ownerOrgId = ownerRows[0]?.org_id;
+			if (ownerOrgId && vaOrgIds.has(ownerOrgId)) {
+				return ownerOrgId;
+			}
+		}
+	}
+
+	const unclaimedCandidates = candidates.filter(
+		(acc) => !activeLinkedAccounts.has(acc),
+	);
+	if (unclaimedCandidates.length === 0) return undefined;
+
 	const pastRows = await runRows<{
 		org_id: string;
 		past_bank_account_xids: string;
@@ -120,7 +167,7 @@ async function resolveOrgIdByAccount(
 	);
 	for (const row of pastRows) {
 		const past = parsePastAccounts(row.past_bank_account_xids);
-		if (past.some((acc) => candidates.includes(acc))) {
+		if (past.some((acc) => unclaimedCandidates.includes(acc))) {
 			return row.org_id;
 		}
 	}
@@ -151,11 +198,10 @@ export async function ingestTransaction(
 	// nên giữ STK gốc ổn định cho fallback dedup khi referenceCode rỗng.
 	const storedAccount = normalizedAcc || normalizedSub;
 
-	const normalizedCodeField = input.paymentCode?.trim() ?? "";
-	const scannedCode =
-		(normalizedCodeField && PAYMENT_CODE_RE.test(normalizedCodeField)
-			? extractPaymentCode(normalizedCodeField)
-			: null) ?? extractPaymentCode(input.content);
+	const scannedCode = resolveScannedPaymentCode(
+		input.paymentCode,
+		input.content,
+	);
 	if (!scannedCode && !opts.saveNoCode) return "skipped";
 
 	const orgId =
@@ -164,6 +210,7 @@ export async function ingestTransaction(
 			accountNumber: normalizedAcc,
 			subAccount: normalizedSub,
 			content: input.content,
+			paymentCode: scannedCode,
 		}));
 	if (!orgId) return "skipped";
 
@@ -234,7 +281,10 @@ export async function ingestTransaction(
 				raw: sql`CASE WHEN ${invoiceId} IS NULL THEN ${input.rawJson} ELSE '' END`,
 			})
 			.onConflictDoNothing()
-			.returning({ id: paymentTransaction.id }),
+			.returning({
+				id: paymentTransaction.id,
+				matchStatus: paymentTransaction.matchStatus,
+			}),
 	];
 	if (sameTransfer) {
 		statements.push(
@@ -257,10 +307,12 @@ export async function ingestTransaction(
 	}
 	const results = (await db.batch(statements)) as unknown[][];
 
-	const inserted = results[0]?.length === 1;
+	const insertedRow = results[0]?.[0] as
+		| { id: string; matchStatus: string }
+		| undefined;
 	const duplicate = sameTransfer !== null && (results[1]?.length ?? 0) > 0;
-	if (!inserted || duplicate) return "skipped";
-	return invoiceId ? "matched" : "unmatched";
+	if (!insertedRow || duplicate) return "skipped";
+	return insertedRow.matchStatus === "matched" ? "matched" : "unmatched";
 }
 
 /** Map một giao dịch từ SePay API v2 sang IngestInput dùng chung logic với Webhook. */
