@@ -162,6 +162,50 @@ describe("AddClassModal", () => {
 				.value,
 		).toBe("");
 	});
+
+	it("rejects invalid date/time text and clears stale invalid flags on close/reopen or start-time change", async () => {
+		const server = startKernelServer(withTemplate());
+		renderWithKernel(<Reopenable />);
+		fireEvent.click(await screen.findByRole("button", { name: "open" }));
+		let dialog = screen.getByRole("dialog");
+		fillMinimum(dialog);
+
+		// Invalid endTime is rejected
+		fireEvent.change(within(dialog).getByLabelText("Giờ kết thúc"), {
+			target: { value: "99:99" },
+		});
+		fireEvent.click(within(dialog).getByRole("button", { name: "Tạo lớp" }));
+		expect((await within(dialog).findByRole("alert")).textContent).toBe(
+			"Nhập giờ bắt đầu và giờ kết thúc theo định dạng 24 giờ (HH:mm).",
+		);
+
+		// Changing startTime while endTime was not validly touched resets endTime & clears endTimeInvalid
+		fireEvent.change(within(dialog).getByLabelText("Giờ bắt đầu"), {
+			target: { value: "18:00" },
+		});
+		expect(
+			(within(dialog).getByLabelText("Giờ kết thúc") as HTMLInputElement).value,
+		).toBe("19:30");
+
+		// Invalid startDate, then close & reopen: stale invalid flag must clear
+		fireEvent.change(within(dialog).getByLabelText("Ngày bắt đầu"), {
+			target: { value: "31/02/2026" },
+		});
+		fireEvent.click(within(dialog).getByRole("button", { name: "Tạo lớp" }));
+		expect((await within(dialog).findByRole("alert")).textContent).toBe(
+			"Vui lòng chọn ngày bắt đầu sau hôm nay.",
+		);
+		fireEvent.click(within(dialog).getByRole("button", { name: "Hủy" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+		fireEvent.click(screen.getByRole("button", { name: "open" }));
+		dialog = screen.getByRole("dialog");
+		expect(
+			(within(dialog).getByLabelText("Ngày bắt đầu") as HTMLInputElement).value,
+		).toBe(formatViDateDisplay(getTomorrowDateInputValue()));
+		fireEvent.click(within(dialog).getByRole("button", { name: "Tạo lớp" }));
+		await waitFor(() => expect(server.writes).toHaveLength(1));
+	});
 });
 
 /** The modal stays mounted like on /classes; only `open` toggles. */

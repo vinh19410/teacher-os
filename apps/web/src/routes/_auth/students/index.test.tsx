@@ -177,6 +177,84 @@ describe("students list header and filters", () => {
 		).toEqual(["Tất cả", "Sắp hết buổi", "Nợ học phí", "Viết", "Nói"]);
 	});
 
+	it("filters by Nợ học phí and Sắp hết buổi chips using real invoice/package rules (#962)", async () => {
+		vi.unstubAllGlobals();
+		startKernelServer(
+			snapshotFixture({
+				students: [
+					studentRow({ id: "st-debt", name: "Học viên Nợ" }),
+					studentRow({ id: "st-overpaid", name: "Học viên Đủ Tiền" }),
+					studentRow({ id: "st-ending", name: "Học viên Sắp Hết" }),
+					studentRow({ id: "st-ok-pkg", name: "Học viên Đủ Buổi" }),
+				],
+				invoices: [
+					invoiceRow({
+						id: "inv-debt",
+						studentId: "st-debt",
+						amount: 500000,
+						paidAmount: 200000,
+						status: "unpaid",
+					}),
+					invoiceRow({
+						id: "inv-overpaid",
+						studentId: "st-overpaid",
+						amount: 500000,
+						paidAmount: 600000,
+						status: "unpaid",
+					}),
+					invoiceRow({
+						id: "inv-paid",
+						studentId: "st-ending",
+						amount: 500000,
+						paidAmount: 0,
+						status: "paid",
+					}),
+				],
+				packages: [
+					{
+						id: "pkg-ending",
+						enrollmentId: null,
+						classId: null,
+						studentId: "st-ending",
+						total: 4,
+						price: 0,
+						mode: "Online",
+						start: "",
+						expiry: "",
+						status: "active",
+						createdAt: "2026-01-01T00:00:00.000Z",
+					},
+					{
+						id: "pkg-ok",
+						enrollmentId: null,
+						classId: null,
+						studentId: "st-ok-pkg",
+						total: 8,
+						price: 0,
+						mode: "Online",
+						start: "",
+						expiry: "",
+						status: "active",
+						createdAt: "2026-01-01T00:00:00.000Z",
+					},
+				],
+			}),
+		);
+		renderWithKernel(<StudentsRoute />);
+		await screen.findByText("Học viên Nợ");
+
+		fireEvent.click(screen.getByRole("button", { name: "Nợ học phí" }));
+		expect(screen.getByText("Học viên Nợ")).toBeTruthy();
+		expect(screen.queryByText("Học viên Đủ Tiền")).toBeNull();
+		expect(screen.queryByText("Học viên Sắp Hết")).toBeNull();
+		expect(screen.queryByText("Học viên Đủ Buổi")).toBeNull();
+
+		fireEvent.click(screen.getByRole("button", { name: "Sắp hết buổi" }));
+		expect(screen.getByText("Học viên Sắp Hết")).toBeTruthy();
+		expect(screen.queryByText("Học viên Nợ")).toBeNull();
+		expect(screen.queryByText("Học viên Đủ Buổi")).toBeNull();
+	});
+
 	it("#716: hides org invite badges/buttons when student has email and portalLinked=false, while keeping Chưa liên kết Portal for empty email", async () => {
 		vi.unstubAllGlobals();
 		startKernelServer(

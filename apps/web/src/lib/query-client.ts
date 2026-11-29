@@ -20,6 +20,11 @@ export function getAppQueryClient(): QueryClient {
 	return appQueryClient;
 }
 
+export function resetAppQueryClientForTest(): void {
+	appQueryClient?.clear();
+	appQueryClient = null;
+}
+
 export function createKernelQueryClient(): QueryClient {
 	return new QueryClient({
 		defaultOptions: {

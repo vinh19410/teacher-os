@@ -18,6 +18,7 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 const auth = vi.hoisted(() => ({
 	signIn: { email: vi.fn(), social: vi.fn() },
 	signUp: { email: vi.fn() },
+	signOut: vi.fn(),
 	getSession: vi.fn(),
 }));
 vi.mock("@/lib/auth-client", () => ({
@@ -25,6 +26,16 @@ vi.mock("@/lib/auth-client", () => ({
 	getServerUrl: (url: string) => url.replace(/\/$/, ""),
 }));
 
+import {
+	getAppQueryClient,
+	resetAppQueryClientForTest,
+} from "@/lib/query-client";
+import { resetReauthForTests } from "@/lib/reauth";
+import {
+	kernelQueryKey,
+	resetSpeculativeKernelFetchForTest,
+} from "@/lib/repos/kernel";
+import { isRoleBlocked, resetRoleBlockedForTest } from "@/lib/role-block";
 import { Route as AuthRoute } from "@/routes/_auth/route";
 import { Route as LoginRoute } from "@/routes/login";
 import GoogleOAuthButton from "./google-oauth-button";
@@ -34,17 +45,46 @@ import SignUpForm from "./sign-up-form";
 const ORIGIN = "http://localhost:3000";
 let assign: ReturnType<typeof vi.fn>;
 
+function emptySnapshotPayload() {
+	return {
+		students: [],
+		classes: [],
+		syllabi: [],
+		enrollments: [],
+		packages: [],
+		lessons: [],
+		assignments: [],
+		assignmentPrompts: [],
+		classAssignments: [],
+		assignmentTests: [],
+		invoices: [],
+		reports: [],
+		notifs: [],
+		commentBank: [],
+		vocabDecks: [],
+	};
+}
+
 beforeEach(() => {
 	assign = vi.fn();
+	resetSpeculativeKernelFetchForTest();
+	resetAppQueryClientForTest();
+	resetReauthForTests();
+	resetRoleBlockedForTest();
 	vi.stubGlobal("location", { ...window.location, origin: ORIGIN, assign });
 	auth.signIn.email.mockResolvedValue({ error: null });
 	auth.signUp.email.mockResolvedValue({ error: null });
 	auth.signIn.social.mockResolvedValue({ error: null });
+	auth.signOut.mockResolvedValue({ error: null });
 	auth.getSession.mockResolvedValue({ data: { user: { id: "u-1" } } });
 });
 
 afterEach(() => {
 	cleanup();
+	resetSpeculativeKernelFetchForTest();
+	resetAppQueryClientForTest();
+	resetReauthForTests();
+	resetRoleBlockedForTest();
 	vi.unstubAllGlobals();
 	vi.clearAllMocks();
 });
@@ -147,12 +187,22 @@ describe("login URL", () => {
 describe("signed-out visit to a workspace page", () => {
 	const beforeLoad = (
 		AuthRoute as unknown as {
-			beforeLoad: (ctx: { location: unknown }) => Promise<unknown>;
+			beforeLoad: (ctx: {
+				location: unknown;
+				preload?: boolean;
+			}) => Promise<unknown>;
 		}
 	).beforeLoad;
 
-	it("goes to root /login carrying the /teacher-prefixed full current path as returnUrl", async () => {
+	it("goes to root /login carrying the /teacher-prefixed full current path as returnUrl without triggering reauth", async () => {
+		const fetchMock = vi.fn().mockResolvedValue(
+			new Response(JSON.stringify({ error: "Unauthorized" }), {
+				status: 401,
+			}),
+		);
+		vi.stubGlobal("fetch", fetchMock);
 		auth.getSession.mockResolvedValue({ data: null });
+
 		await expect(
 			beforeLoad({
 				location: {
@@ -165,13 +215,89 @@ describe("signed-out visit to a workspace page", () => {
 			href: "/login?returnUrl=%2Fteacher%2Fschedule%3Fweek%3D2026-10-12%23today",
 			reloadDocument: true,
 		});
+		// Let any queued microtasks flush so QueryCache/reauth side-effects would surface if leaked.
+		await Promise.resolve();
+		expect(auth.signOut).not.toHaveBeenCalled();
+		expect(assign).not.toHaveBeenCalled();
 	});
 
-	it("lets a signed-in teacher through with the session", async () => {
-		const session = { data: { user: { id: "u-1" } } };
+	it("redirects a student session to /student without calling signOut or blocking the document", async () => {
+		const fetchMock = vi.fn().mockResolvedValue(
+			new Response(JSON.stringify({ error: "ACCOUNT_STUDENT_ROLE" }), {
+				status: 403,
+			}),
+		);
+		vi.stubGlobal("fetch", fetchMock);
+		auth.getSession.mockResolvedValue({
+			data: { user: { id: "u-stu", role: "student" } },
+		});
+
+		await expect(
+			beforeLoad({ location: { href: "/dashboard" } }),
+		).rejects.toEqual({
+			href: "/student",
+			reloadDocument: true,
+		});
+		await Promise.resolve();
+		expect(isRoleBlocked()).toBe(false);
+		expect(auth.signOut).not.toHaveBeenCalled();
+		expect(assign).not.toHaveBeenCalled();
+	});
+
+	it("skips speculative kernel prefetch on hover preload", async () => {
+		const fetchMock = vi.fn();
+		vi.stubGlobal("fetch", fetchMock);
+		const session = { data: { user: { id: "u-1", role: "teacher" } } };
 		auth.getSession.mockResolvedValue(session);
+
+		await expect(
+			beforeLoad({ location: { href: "/dashboard" }, preload: true }),
+		).resolves.toEqual({ session });
+		expect(fetchMock).not.toHaveBeenCalled();
+	});
+
+	it("hands off the speculative kernel fetch to QueryClient once and caches ['kernel'] for a teacher", async () => {
+		const snapshot = emptySnapshotPayload();
+		const fetchMock = vi.fn().mockResolvedValue(
+			new Response(JSON.stringify(snapshot), {
+				status: 200,
+				headers: { "content-type": "application/json" },
+			}),
+		);
+		vi.stubGlobal("fetch", fetchMock);
+		const session = { data: { user: { id: "u-1", role: "teacher" } } };
+		auth.getSession.mockResolvedValue(session);
+
 		await expect(
 			beforeLoad({ location: { href: "/dashboard" } }),
 		).resolves.toEqual({ session });
+
+		await waitFor(() =>
+			expect(getAppQueryClient().getQueryData(kernelQueryKey)).toEqual(
+				snapshot,
+			),
+		);
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+
+		await beforeLoad({ location: { href: "/students" } });
+		expect(fetchMock).toHaveBeenCalledTimes(1);
+	});
+
+	it("marks role blocked when a stale teacher session fails /api/kernel with ACCOUNT_STUDENT_ROLE", async () => {
+		const fetchMock = vi.fn().mockResolvedValue(
+			new Response(JSON.stringify({ error: "ACCOUNT_STUDENT_ROLE" }), {
+				status: 403,
+				headers: { "content-type": "application/json" },
+			}),
+		);
+		vi.stubGlobal("fetch", fetchMock);
+		const session = { data: { user: { id: "u-1", role: "teacher" } } };
+		auth.getSession.mockResolvedValue(session);
+
+		await expect(
+			beforeLoad({ location: { href: "/dashboard" } }),
+		).resolves.toEqual({ session });
+
+		await waitFor(() => expect(isRoleBlocked()).toBe(true));
 	});
 });

@@ -299,21 +299,11 @@ export function packagesEndingSoon(
 	return students.filter(isPackageEndingSoon).length;
 }
 
-/**
- * Phần còn phải thu của một hóa đơn — cùng công thức `tuitionTotals`:
- * đã thu (`paid`) = 0; còn lại = amount − đã nhận, không âm khi thu dư.
- */
-export function invoiceOutstanding(
-	invoice: Pick<Invoice, "amount" | "paidAmount" | "status">,
-): number {
-	if (invoice.status === "paid") return 0;
-	return Math.max(0, invoice.amount - invoiceReceived(invoice));
-}
-
 export interface StudentAttentionSummary {
 	debtCount: number;
 	endingSoonCount: number;
 	attentionCount: number;
+	debtStudentIds: ReadonlySet<string>;
 	/** Dòng phụ trang Học viên. Không nhắc "nợ học phí" khi công nợ bằng 0. */
 	lead: string;
 }
@@ -330,15 +320,15 @@ export function summarizeStudentAttention(
 		"sid" | "amount" | "paidAmount" | "status"
 	>[],
 ): StudentAttentionSummary {
-	const debtIds = new Set<string>();
+	const debtStudentIds = new Set<string>();
 	for (const invoice of invoices) {
-		if (invoiceOutstanding(invoice) > 0) debtIds.add(invoice.sid);
+		if (invoiceRemaining(invoice) > 0) debtStudentIds.add(invoice.sid);
 	}
 	let debtCount = 0;
 	let endingSoonCount = 0;
 	let attentionCount = 0;
 	for (const student of students) {
-		const debt = debtIds.has(student.id);
+		const debt = debtStudentIds.has(student.id);
 		const endingSoon = isPackageEndingSoon(student);
 		if (debt) debtCount += 1;
 		if (endingSoon) endingSoonCount += 1;
@@ -351,7 +341,7 @@ export function summarizeStudentAttention(
 		parts.length === 0
 			? "Không có học viên nợ học phí hoặc sắp hết gói"
 			: `${attentionCount} cần chú ý (${parts.join(", ")})`;
-	return { debtCount, endingSoonCount, attentionCount, lead };
+	return { debtCount, endingSoonCount, attentionCount, debtStudentIds, lead };
 }
 
 /** Một dòng trong bảng học phí theo lớp của hồ sơ học viên (#347). */

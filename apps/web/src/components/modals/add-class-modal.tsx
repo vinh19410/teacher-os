@@ -11,6 +11,7 @@ import {
 import { Field, Input, Select } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
 import {
+	formatDateInputValue,
 	getTomorrowDateInputValue,
 	isFutureDateInputValue,
 } from "@/lib/date-input";
@@ -64,11 +65,15 @@ export function AddClassModal({
 	const [startTimeInvalid, setStartTimeInvalid] = useState(false);
 	const [endTimeInvalid, setEndTimeInvalid] = useState(false);
 	const [startDateInvalid, setStartDateInvalid] = useState(false);
+	const todayLocalISO = formatDateInputValue(new Date());
 	const minimumStartDate = getTomorrowDateInputValue();
 	const { saving, error, setError, notice, submitBlocked, run, reconcile } =
 		useKernelFormSubmit();
 
 	useEffect(() => {
+		setStartTimeInvalid(false);
+		setEndTimeInvalid(false);
+		setStartDateInvalid(false);
 		if (!open) return;
 		setStartDate((current) =>
 			isFutureDateInputValue(current) ? current : minimumStartDate,
@@ -124,12 +129,18 @@ export function AddClassModal({
 		setEndTouched(false);
 		setTotal("12");
 		setStartDate(getTomorrowDateInputValue());
+		setStartTimeInvalid(false);
+		setEndTimeInvalid(false);
+		setStartDateInvalid(false);
 		setFee("");
 	}
 
 	function changeStart(next: string) {
 		setStartTime(next);
-		if (!endTouched && next) setEndTime(addMinutes(next, SESSION_MINUTES));
+		if (!endTouched && next) {
+			setEndTime(addMinutes(next, SESSION_MINUTES));
+			setEndTimeInvalid(false);
+		}
 	}
 
 	function changeTemplateId(next: string) {
@@ -339,6 +350,7 @@ export function AddClassModal({
 					<DatePickerInput
 						value={startDate}
 						minDateISO={minimumStartDate}
+						todayISO={todayLocalISO}
 						onChange={setStartDate}
 						onInvalidChange={setStartDateInvalid}
 					/>

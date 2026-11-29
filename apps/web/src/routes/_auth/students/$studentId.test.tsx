@@ -198,6 +198,36 @@ describe("student detail", () => {
 		expect(screen.getByText("Chưa có SĐT")).toBeTruthy();
 	});
 
+	it("falls back to phone digits when student.zalo is non-numeric (#970)", async () => {
+		const openSpy = vi.fn();
+		vi.stubGlobal("open", openSpy);
+		startKernelServer(
+			snapshotFixture({
+				students: [
+					studentRow({
+						id: "st-1",
+						name: "Học viên Một",
+						phone: "0902 000 002",
+						zalo: "---",
+					}),
+				],
+			}),
+			notFoundPlacementHandler,
+		);
+		routerState.params = { studentId: "st-1" };
+		renderWithKernel(<StudentDetail />);
+		const button = (await screen.findByRole("button", {
+			name: "Nhắn Zalo",
+		})) as HTMLButtonElement;
+		expect(button.disabled).toBe(false);
+		fireEvent.click(button);
+		expect(openSpy).toHaveBeenCalledWith(
+			"https://zalo.me/0902000002",
+			"_blank",
+			"noopener,noreferrer",
+		);
+	});
+
 	it("treats an unknown student id as not found", async () => {
 		routerState.params = { studentId: "st-missing" };
 		vi.spyOn(console, "error").mockImplementation(() => {});

@@ -287,10 +287,9 @@ export async function loadSnapshot(
 		classSessionMeetingRows,
 		bankMaterialLinkRows,
 		openingNotifRows,
-		// #960: header lượt giao và attempt đã nộp chạy cùng batch đọc đầu —
-		// không phụ thuộc kết quả các bảng kia. Target vẫn đọc SAU header (#208).
+		// #960: header lượt giao chạy cùng batch đọc đầu — không phụ thuộc kết quả
+		// các bảng kia. Target và submittedAttemptRows đọc ở batch 2 SAU header (#208).
 		classAssignmentRows,
-		submittedAttemptRows,
 	] = await Promise.all([
 		db
 			.select()
@@ -556,6 +555,37 @@ export async function loadSnapshot(
 				),
 			)
 			.orderBy(desc(classAssignment.createdAt), desc(classAssignment.id)),
+	]);
+
+	// #208: headers BEFORE targets, strictly sequential — a write landing
+	// between the two reads can only orphan targets (dropped below), never
+	// emit a header with `targets: []` (red-team F10).
+	// Chạy target và submittedAttemptRows song song trong batch 2 (giữ nguyên
+	// 2 RTT và thu hẹp cửa sổ race khi học viên nộp bài giữa 2 lượt đọc).
+	const [classAssignmentTargetRows, submittedAttemptRows] = await Promise.all([
+		db
+			.select({
+				id: classAssignmentTarget.id,
+				orgId: classAssignmentTarget.orgId,
+				assignmentId: classAssignmentTarget.assignmentId,
+				studentId: classAssignmentTarget.studentId,
+				submittedAt: classAssignmentTarget.submittedAt,
+			})
+			.from(classAssignmentTarget)
+			.innerJoin(
+				classAssignment,
+				and(
+					eq(classAssignment.id, classAssignmentTarget.assignmentId),
+					eq(classAssignment.orgId, orgId),
+					isNull(classAssignment.classStudyPackId),
+				),
+			)
+			.where(
+				and(
+					eq(classAssignmentTarget.orgId, orgId),
+					notLike(classAssignmentTarget.studentId, "demo-student:%"),
+				),
+			),
 		// Trạng thái chấm theo target: chỉ attempt đã nộp của LUỢT GIAO, không kéo
 		// essay/answers/questionsSnapshot về Node.js. Phase 10 (#378): attempt
 		// `mode='practice'` không gắn target và không được lọt bảng điểm lớp.
@@ -613,33 +643,6 @@ export async function loadSnapshot(
 				),
 			),
 	]);
-
-	// #208: headers BEFORE targets, strictly sequential — a write landing
-	// between the two reads can only orphan targets (dropped below), never
-	// emit a header with `targets: []` (red-team F10).
-	const classAssignmentTargetRows = await db
-		.select({
-			id: classAssignmentTarget.id,
-			orgId: classAssignmentTarget.orgId,
-			assignmentId: classAssignmentTarget.assignmentId,
-			studentId: classAssignmentTarget.studentId,
-			submittedAt: classAssignmentTarget.submittedAt,
-		})
-		.from(classAssignmentTarget)
-		.innerJoin(
-			classAssignment,
-			and(
-				eq(classAssignment.id, classAssignmentTarget.assignmentId),
-				eq(classAssignment.orgId, orgId),
-				isNull(classAssignment.classStudyPackId),
-			),
-		)
-		.where(
-			and(
-				eq(classAssignmentTarget.orgId, orgId),
-				notLike(classAssignmentTarget.studentId, "demo-student:%"),
-			),
-		);
 	const attemptByTarget = new Map(
 		submittedAttemptRows.map((row) => [
 			`${row.assignmentId}:${row.studentId}`,

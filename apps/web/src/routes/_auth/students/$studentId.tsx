@@ -220,7 +220,9 @@ function StudentDetailRoute() {
 		throw notFound();
 	}
 
-	const zaloTarget = (student.zalo || student.phone).replace(/\D+/g, "");
+	const zaloDigits = (student.zalo ?? "").replace(/\D+/g, "");
+	const phoneDigits = (student.phone ?? "").replace(/\D+/g, "");
+	const zaloTarget = zaloDigits.length >= 9 ? zaloDigits : phoneDigits;
 	const canMessageZalo = zaloTarget.length >= 9;
 	const lessons = data.lessons.filter((l) => l.sid === studentId);
 	const invoices = data.invoices.filter((i) => i.sid === studentId);

@@ -117,32 +117,31 @@ function filtersToSearch(
 const MISSING_LEAD_VALUE = "Chưa cung cấp";
 
 function courseLabel(row: LeadRow): string {
-	if (!row.course.trim()) return "";
+	const course = row.course.trim();
+	if (!course) return "";
 	return (
-		LEAD_COURSE_LABELS[row.course as keyof typeof LEAD_COURSE_LABELS] ??
-		row.course
+		LEAD_COURSE_LABELS[course as keyof typeof LEAD_COURSE_LABELS] ?? course
 	);
 }
 
 function studyModeLabel(row: LeadRow): string {
-	if (!row.studyMode.trim()) return "";
+	const mode = row.studyMode.trim();
+	if (!mode) return "";
 	return (
-		LEAD_STUDY_MODE_LABELS[
-			row.studyMode as keyof typeof LEAD_STUDY_MODE_LABELS
-		] ?? row.studyMode
+		LEAD_STUDY_MODE_LABELS[mode as keyof typeof LEAD_STUDY_MODE_LABELS] ?? mode
 	);
 }
 
 function scheduleLabel(row: LeadRow): string {
-	const day = row.studyDays
-		? (LEAD_STUDY_DAY_LABELS[
-				row.studyDays as keyof typeof LEAD_STUDY_DAY_LABELS
-			] ?? row.studyDays)
+	const rawDay = row.studyDays.trim();
+	const rawSlot = row.timeSlot.trim();
+	const day = rawDay
+		? (LEAD_STUDY_DAY_LABELS[rawDay as keyof typeof LEAD_STUDY_DAY_LABELS] ??
+			rawDay)
 		: "";
-	const slot = row.timeSlot
-		? (LEAD_TIME_SLOT_LABELS[
-				row.timeSlot as keyof typeof LEAD_TIME_SLOT_LABELS
-			] ?? row.timeSlot)
+	const slot = rawSlot
+		? (LEAD_TIME_SLOT_LABELS[rawSlot as keyof typeof LEAD_TIME_SLOT_LABELS] ??
+			rawSlot)
 		: "";
 	return [day, slot].filter(Boolean).join(" · ");
 }

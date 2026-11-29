@@ -10,7 +10,7 @@ interface StatusTagProps {
 // ok = xanh thành công, warn = hổ phách, danger = đỏ, còn lại trung tính
 // dựa trên border/muted thay vì nền đặc.
 const TONE_CLASSES: Record<StatusTone, string> = {
-	ok: "border-transparent bg-success/15 text-success",
+	ok: "border-transparent bg-success/10 text-success",
 	warn: "border-transparent bg-warn/10 text-warn",
 	danger: "border-transparent bg-destructive text-white",
 	neutral: "border-border bg-transparent text-muted-foreground",

@@ -16,7 +16,6 @@ import { classMeta } from "@/lib/mock-data";
 import { classesByStudent } from "@/lib/repos/enrollments";
 import { useStudents } from "@/lib/repos/use-students";
 import {
-	invoiceOutstanding,
 	isPackageEndingSoon,
 	summarizeStudentAttention,
 } from "@/lib/tuition-from-kernel";
@@ -26,8 +25,6 @@ export const Route = createFileRoute("/_auth/students/")({
 
 const FILTERS = ["Tất cả", "Sắp hết buổi", "Nợ học phí", "Viết", "Nói"];
 const FILTER_TAGS: Record<string, string[]> = {
-	"Sắp hết buổi": ["sắp hết buổi"],
-	"Nợ học phí": ["nợ học phí"],
 	Viết: ["IELTS Writing", "Writing", "Viết"],
 	Nói: ["IELTS Speaking", "Speaking", "Nói"],
 };
@@ -39,15 +36,10 @@ export function StudentsRoute() {
 	const [filter, setFilter] = useState("Tất cả");
 	const [addModalOpen, setAddModalOpen] = useState(false);
 	const attention = summarizeStudentAttention(students, data.invoices);
-	const debtStudentIds = new Set(
-		data.invoices
-			.filter((invoice) => invoiceOutstanding(invoice) > 0)
-			.map((invoice) => invoice.sid),
-	);
 
 	const list = students.filter((s) => {
 		if (filter === "Tất cả") return true;
-		if (filter === "Nợ học phí") return debtStudentIds.has(s.id);
+		if (filter === "Nợ học phí") return attention.debtStudentIds.has(s.id);
 		if (filter === "Sắp hết buổi") return isPackageEndingSoon(s);
 		const tags = FILTER_TAGS[filter] ?? [filter];
 		return s.tags.some((t) => tags.includes(t));

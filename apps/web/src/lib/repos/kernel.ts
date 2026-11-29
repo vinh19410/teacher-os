@@ -776,11 +776,78 @@ export async function fetchKernelSnapshot(
  */
 export const kernelQueryKey = ["kernel"] as const;
 
+interface SpeculativeKernelSlot {
+	token: symbol;
+	baseUrl: string;
+	controller: AbortController;
+	promise: Promise<KernelSnapshot>;
+}
+
+let speculativeKernelSlot: SpeculativeKernelSlot | null = null;
+
+/**
+ * Start a raw `/api/kernel` fetch before `QueryCache` sees it, so unauthenticated
+ * or non-teacher `beforeLoad` exits can abort and discard it without firing
+ * `QueryCache.onError` (`reauth()` / `markRoleBlocked()`).
+ */
+export function startSpeculativeKernelFetch(baseUrl: string): symbol {
+	if (speculativeKernelSlot) {
+		speculativeKernelSlot.controller.abort();
+		speculativeKernelSlot = null;
+	}
+	const token = Symbol("speculative-kernel");
+	const controller = new AbortController();
+	const promise = fetchKernelSnapshot(baseUrl, controller.signal);
+	// Attach a no-op rejection observer so an early 401/403 never emits an
+	// unhandled rejection before `beforeLoad` settles and either discards or
+	// hands off the promise to TanStack Query.
+	void promise.catch(() => undefined);
+	speculativeKernelSlot = { token, baseUrl, controller, promise };
+	return token;
+}
+
+/** Abort and clear the speculative fetch only if `token` still owns the slot. */
+export function discardSpeculativeKernelFetch(token: symbol): void {
+	if (speculativeKernelSlot?.token !== token) return;
+	speculativeKernelSlot.controller.abort();
+	speculativeKernelSlot = null;
+}
+
+/**
+ * Hand off an in-flight/settled speculative fetch to TanStack Query once the
+ * caller confirms the session is an authorized teacher.
+ */
+export function consumeSpeculativeKernelFetch(
+	baseUrl: string,
+	signal?: AbortSignal,
+): Promise<KernelSnapshot> | null {
+	if (speculativeKernelSlot?.baseUrl !== baseUrl) return null;
+	const slot = speculativeKernelSlot;
+	speculativeKernelSlot = null;
+	if (!signal) return slot.promise;
+	if (signal.aborted) {
+		slot.controller.abort(signal.reason);
+		return slot.promise;
+	}
+	const onAbort = () => slot.controller.abort(signal.reason);
+	signal.addEventListener("abort", onAbort, { once: true });
+	return slot.promise.finally(() => {
+		signal.removeEventListener("abort", onAbort);
+	});
+}
+
+export function resetSpeculativeKernelFetchForTest(): void {
+	speculativeKernelSlot?.controller.abort();
+	speculativeKernelSlot = null;
+}
+
 /** Query options for the kernel snapshot: abort-aware GET with shape guard. */
 export function kernelQueryOptions(baseUrl: string) {
 	return queryOptions({
 		queryKey: kernelQueryKey,
-		queryFn: ({ signal }) => fetchKernelSnapshot(baseUrl, signal),
+		queryFn: ({ signal }) =>
+			consumeSpeculativeKernelFetch(baseUrl, signal) ??
+			fetchKernelSnapshot(baseUrl, signal),
 	});
 }
 
