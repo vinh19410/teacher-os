@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { createClient } from "@libsql/client";
+import { createClient, type InValue } from "@libsql/client";
 import type { Mailer } from "@teacher-os/auth/mail/mailer";
 import * as schema from "@teacher-os/db/schema/index";
 import {
@@ -805,5 +805,73 @@ describe("runSessionLinkReminderCron", () => {
 		}
 
 		expect(sentTo).toEqual(["binh@org2.vn"]);
+	});
+
+	test("uses lesson_date_status_idx index for the cron candidate query instead of scanning lesson", async () => {
+		await seedOrgWithOwner("org-1", "Org 1", "t@org1.vn");
+		await seedClass({ orgId: "org-1", classId: "cls-1", name: "Online 1" });
+		await seedStudent("org-1", "stu-1", "An", "an@org1.vn");
+		const enr1 = await seedEnrollment("org-1", "cls-1", "stu-1");
+		await seedLesson({
+			id: "les-match",
+			orgId: "org-1",
+			classId: "cls-1",
+			enrollmentId: enr1,
+			date: "2026-11-28",
+			time: "19:00",
+			status: "upcoming",
+			zoom: "https://zoom.us/j/123",
+		});
+		await seedLesson({
+			id: "les-old",
+			orgId: "org-1",
+			classId: "cls-1",
+			enrollmentId: enr1,
+			date: "2026-11-20",
+			time: "19:00",
+			status: "completed",
+			zoom: "https://zoom.us/j/123",
+		});
+
+		const captured: Array<{ query: string; params: unknown[] }> = [];
+		const loggedDb = drizzle(client, {
+			schema,
+			logger: {
+				logQuery(query, params) {
+					if (
+						/^\s*select\b/i.test(query) &&
+						/\bfrom\s+["'`]?lesson(?=["'`]|\s|$)/i.test(query)
+					) {
+						captured.push({ query, params });
+					}
+				},
+			},
+		});
+
+		await runSessionLinkReminderCron({
+			db: loggedDb as unknown as Db,
+			mailer: fakeMailer(),
+			now: () => vnDate("2026-11-28T17:00:00"),
+			retryDelaysMs: [0, 0],
+			sendIntervalMs: 0,
+		});
+
+		expect(captured).toHaveLength(1);
+		const [capturedQuery] = captured;
+		if (!capturedQuery) {
+			throw new Error("expected captured lesson candidate query");
+		}
+
+		const plan = await client.execute({
+			sql: `EXPLAIN QUERY PLAN ${capturedQuery.query}`,
+			args: capturedQuery.params as InValue[],
+		});
+		const details = plan.rows.map((r) => String(r.detail ?? ""));
+		expect(
+			details.some((d) =>
+				d.includes("SEARCH lesson USING INDEX lesson_date_status_idx"),
+			),
+		).toBe(true);
+		expect(details.some((d) => /\bSCAN lesson\b/.test(d))).toBe(false);
 	});
 });

@@ -76,5 +76,7 @@ export const lesson = sqliteTable(
 		index("lesson_org_idx").on(table.orgId),
 		index("lesson_enrollment_idx").on(table.enrollmentId, table.status),
 		index("lesson_class_date_idx").on(table.classId, table.date),
+		// Tối ưu truy vấn cron nhắc link buổi học lọc theo ngày [today, tomorrow] và trạng thái upcoming.
+		index("lesson_date_status_idx").on(table.date, table.status),
 	],
 );

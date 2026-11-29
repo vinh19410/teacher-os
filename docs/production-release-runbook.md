@@ -1048,3 +1048,10 @@ gọi cùng endpoint phải 403 `ACCOUNT_NOT_ADMIN`.
 - **Trước khi merge vào `main`:** export D1 (`wrangler d1 export … --remote`) hoặc ghi bookmark Time Travel.
 - **Sau deploy:** kiểm `/readyz` trả `200`.
 - **Rollback:** probe `/readyz` (`apps/server/src/routes/readiness.ts`) so khớp chính xác tổng số cột, nên không lùi riêng Worker về bản trước `0101` trên D1 đã migrate. Ưu tiên forward-fix; không `DROP COLUMN` hay đổi index bằng tay khi `d1_migrations` đã ghi nhận `0101`.
+
+## Index `lesson(date, status)` cho cron nhắc link buổi học (migration 0103) — issue #1053
+
+- **Hình dạng migration:** `0103_lesson_date_status_idx.sql` là migration **thuần cộng thêm (index-only)** — chỉ chạy ``CREATE INDEX `lesson_date_status_idx` ON `lesson` (`date`,`status`);`` (non-unique), không tạo/sửa bảng hay cột và không sửa dữ liệu cũ. Phục vụ truy vấn cron `runSessionLinkReminderCron` (`WHERE date IN (?, ?) AND status = 'upcoming'`) tránh quét toàn bảng `lesson` mỗi 10 phút.
+- **Trước khi merge vào `main`:** ghi lại bookmark **D1 Time Travel** hoặc export D1 (`wrangler d1 export … --remote`) trước khi promote.
+- **Sau deploy:** `/readyz` (`apps/server/src/routes/readiness.ts`) tự động đưa `lesson_date_status_idx` vào `REQUIRED_OBJECTS`, nên chỉ trả `200 {"ok":true}` sau khi `0103` áp thành công (trả `503 {"ok":false}` nếu Worker mới chạy trên D1 chưa có `0103`).
+- **Rollback:** khác với `0101` (thêm cột), `0103` không làm thay đổi `REQUIRED_COLUMN_TOTAL` và `PROBE_QUERY` chỉ lọc theo danh sách `REQUIRED_OBJECTS` của bundle đang chạy — nên lùi riêng Worker về bản ngay trước `0103` trên D1 đã migrate vẫn giữ `/readyz` trả `200 {"ok":true}`. **Tuyệt đối không** chạy `DROP INDEX lesson_date_status_idx` thủ công trên D1 khi rollback vì `d1_migrations` đã ghi nhận `0103_lesson_date_status_idx.sql` (lần deploy sau không chạy lại `0103` và `/readyz` sẽ fail `503`). Ưu tiên forward-fix.

@@ -1,7 +1,7 @@
 ---
 title: "perf(db): add lesson(date, status) index for session link reminder cron"
 description: "Add composite index lesson_date_status_idx on lesson(date, status) with additive migration 0103, TDD verification, and runbook/changelog updates for issue #1053."
-status: pending
+status: completed
 priority: P1
 effort: "2h"
 tags: [db, perf, migration, drizzle, cron]
@@ -50,12 +50,12 @@ Mode: `beta` (target `develop`, `--ship`, `--advice`)
 
 ## Success Criteria
 
-- [ ] `packages/db/src/schema/lesson.ts` declares `index("lesson_date_status_idx").on(table.date, table.status)`.
-- [ ] `packages/db/src/migrations/0103_lesson_date_status_idx.sql` contains only `CREATE INDEX \`lesson_date_status_idx\` ON \`lesson\` (\`date\`,\`status\`);` and passes `packages/infra/src/flat-migrations.test.ts`.
-- [ ] `EXPLAIN QUERY PLAN` on the captured `runSessionLinkReminderCron` query uses `SEARCH lesson USING INDEX lesson_date_status_idx` with no `SCAN lesson`.
-- [ ] `apps/server/src/readiness.test.ts` confirms `"lesson_date_status_idx"` is in `PROBE_QUERY` and dropping it returns `503 {"ok":false}`.
-- [ ] `docs/production-release-runbook.md` and `CHANGELOG.md` accurately document migration `0103` (without `package.json` version bump).
-- [ ] `VITEST_SKIP_SLOW=1 pnpm --filter server test`, `pnpm exec turbo run test:ledger --filter=server`, `pnpm --filter @teacher-os/db test`, `pnpm --filter @teacher-os/infra test`, `pnpm exec turbo run test --concurrency=2 --filter=!web --filter=!server`, `pnpm exec turbo run test --filter=web`, `pnpm test:ci-workflow && pnpm test:topology-drift && pnpm test:devserver-watchdog && pnpm test:design-compare && pnpm test:discord-changelog`, `pnpm exec biome check .`, `VITE_SERVER_URL=http://localhost:8000 pnpm check-types`, and `VITE_SERVER_URL=http://localhost:8000 pnpm build` all exit 0.
+- [x] `packages/db/src/schema/lesson.ts` declares `index("lesson_date_status_idx").on(table.date, table.status)`.
+- [x] `packages/db/src/migrations/0103_lesson_date_status_idx.sql` contains only `CREATE INDEX \`lesson_date_status_idx\` ON \`lesson\` (\`date\`,\`status\`);` and passes `packages/infra/src/flat-migrations.test.ts`.
+- [x] `EXPLAIN QUERY PLAN` on the captured `runSessionLinkReminderCron` query uses `SEARCH lesson USING INDEX lesson_date_status_idx` with no `SCAN lesson`.
+- [x] `apps/server/src/readiness.test.ts` confirms `"lesson_date_status_idx"` is in `PROBE_QUERY` and dropping it returns `503 {"ok":false}`.
+- [x] `docs/production-release-runbook.md` and `CHANGELOG.md` accurately document migration `0103` (without `package.json` version bump).
+- [x] `VITEST_SKIP_SLOW=1 pnpm --filter server test`, `pnpm exec turbo run test:ledger --filter=server`, `pnpm --filter @teacher-os/db test`, `pnpm --filter @teacher-os/infra test`, `pnpm exec turbo run test --concurrency=2 --filter=!web --filter=!server`, `pnpm exec turbo run test --filter=web`, `pnpm test:ci-workflow && pnpm test:topology-drift && pnpm test:devserver-watchdog && pnpm test:design-compare && pnpm test:discord-changelog`, `pnpm exec biome check .`, `VITE_SERVER_URL=http://localhost:8000 pnpm check-types`, and `VITE_SERVER_URL=http://localhost:8000 pnpm build` all exit 0.
 
 ## Red Team Review
 

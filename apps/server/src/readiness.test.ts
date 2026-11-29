@@ -90,6 +90,7 @@ describe("/readyz", () => {
 		const names = JSON.parse(String(params[0])) as string[];
 		expect(names).toContain("lesson");
 		expect(names).toContain("comment_bank_org_operation_uidx");
+		expect(names).toContain("lesson_date_status_idx");
 	});
 
 	test("GET / stays a plain liveness probe", async () => {
@@ -112,6 +113,14 @@ describe("/readyz", () => {
 		// report 200 on a database stuck before it.
 		const t = await createReadinessApp();
 		await t.db.run(sql`DROP INDEX comment_bank_org_operation_uidx`);
+		const res = await callReadyz(t.app);
+		expect(res.status).toBe(503);
+		expect(await res.text()).toBe('{"ok":false}');
+	});
+
+	test("session link reminder index absent (lesson_date_status_idx dropped) is not ready", async () => {
+		const t = await createReadinessApp();
+		await t.db.run(sql`DROP INDEX lesson_date_status_idx`);
 		const res = await callReadyz(t.app);
 		expect(res.status).toBe(503);
 		expect(await res.text()).toBe('{"ok":false}');
