@@ -57,12 +57,16 @@ export function AddClassModal({
 	const [total, setTotal] = useState("12");
 	const [fee, setFee] = useState("");
 	const [startDate, setStartDate] = useState(getTomorrowDateInputValue);
+	const [showFieldErrors, setShowFieldErrors] = useState(false);
 	const minimumStartDate = getTomorrowDateInputValue();
 	const { saving, error, setError, notice, submitBlocked, run, reconcile } =
 		useKernelFormSubmit();
 
 	useEffect(() => {
-		if (!open) return;
+		if (!open) {
+			setShowFieldErrors(false);
+			return;
+		}
 		setStartDate((current) =>
 			isFutureDateInputValue(current) ? current : minimumStartDate,
 		);
@@ -118,6 +122,55 @@ export function AddClassModal({
 		setTotal("12");
 		setStartDate(getTomorrowDateInputValue());
 		setFee("");
+		setShowFieldErrors(false);
+	}
+
+	function collectFieldErrors(): {
+		name?: string;
+		skills?: string;
+		days?: string;
+		time?: string;
+		startDate?: string;
+		total?: string;
+		fee?: string;
+	} {
+		const next: {
+			name?: string;
+			skills?: string;
+			days?: string;
+			time?: string;
+			startDate?: string;
+			total?: string;
+			fee?: string;
+		} = {};
+		if (!name.trim()) next.name = "Vui lòng nhập tên lớp.";
+		if (classType === "ielts" && skills.length === 0) {
+			next.skills = "Chọn ít nhất một kỹ năng.";
+		}
+		if (days.length === 0) next.days = "Chọn ít nhất một ngày học.";
+		if (!startTime || !endTime) {
+			next.time = "Nhập giờ bắt đầu và giờ kết thúc.";
+		} else if (endTime <= startTime) {
+			next.time = "Giờ kết thúc phải sau giờ bắt đầu.";
+		}
+		if (!isFutureDateInputValue(startDate)) {
+			next.startDate = "Vui lòng chọn ngày bắt đầu sau hôm nay.";
+		}
+		if (templateId.trim() !== "") {
+			const parsedTotal = Number.parseInt(total, 10);
+			if (
+				!Number.isInteger(parsedTotal) ||
+				parsedTotal < 1 ||
+				parsedTotal > 52
+			) {
+				next.total = "Tổng số buổi phải từ 1 đến 52.";
+			}
+		}
+		const parsedFee = parseVndAmount(fee);
+		if (fee.trim() !== "" && (parsedFee === null || parsedFee < 1)) {
+			next.fee = "Học phí phải là số nguyên dương.";
+		}
+		return next;
 	}
 
 	function changeStart(next: string) {
@@ -142,47 +195,17 @@ export function AddClassModal({
 	async function submit(e: FormEvent) {
 		e.preventDefault();
 		if (saving) return;
-		if (!name.trim()) {
-			setError("Vui lòng nhập tên lớp.");
+		const fieldErrors = collectFieldErrors();
+		if (Object.keys(fieldErrors).length > 0) {
+			setShowFieldErrors(true);
+			setError(undefined);
 			return;
 		}
-		if (classType === "ielts" && skills.length === 0) {
-			setError("Chọn ít nhất một kỹ năng.");
-			return;
-		}
-		if (days.length === 0) {
-			setError("Chọn ít nhất một ngày học.");
-			return;
-		}
-		if (!startTime || !endTime) {
-			setError("Nhập giờ bắt đầu và giờ kết thúc.");
-			return;
-		}
-		if (endTime <= startTime) {
-			setError("Giờ kết thúc phải sau giờ bắt đầu.");
-			return;
-		}
-		if (!isFutureDateInputValue(startDate)) {
-			setError("Vui lòng chọn ngày bắt đầu sau hôm nay.");
-			return;
-		}
+		setShowFieldErrors(false);
 		// Mirror of the server cap (classCreateSchema sessionsTotal 1..52).
-		// Issue #105: `parseInt || 12` silently coerced 0 → 12 — a strict
-		// parse now errors instead, matching the server's min(1).
-		const parsedTotal = Number.parseInt(total, 10);
-		if (!Number.isInteger(parsedTotal) || parsedTotal < 1) {
-			setError("Tổng số buổi phải từ 1 đến 52.");
-			return;
-		}
-		if (parsedTotal > 52) {
-			setError("Tổng số buổi tối đa là 52.");
-			return;
-		}
+		const parsedTotal =
+			templateId.trim() !== "" ? Number.parseInt(total, 10) : 12;
 		const parsedFee = parseVndAmount(fee);
-		if (fee.trim() !== "" && (parsedFee === null || parsedFee < 1)) {
-			setError("Học phí phải là số nguyên dương.");
-			return;
-		}
 		const result = await run({
 			type: "add-class",
 			payload: {
@@ -212,6 +235,8 @@ export function AddClassModal({
 		}
 	}
 
+	const visibleErrors = showFieldErrors ? collectFieldErrors() : {};
+
 	return (
 		<Modal
 			open={open}
@@ -219,7 +244,7 @@ export function AddClassModal({
 			title="Tạo lớp mới"
 		>
 			<form noValidate onSubmit={submit}>
-				<Field label="Tên lớp *">
+				<Field label="Tên lớp *" error={visibleErrors.name}>
 					<Input
 						value={name}
 						onChange={(e) => setName(e.target.value)}
@@ -257,7 +282,7 @@ export function AddClassModal({
 					</Field>
 				</div>
 				{classType === "ielts" && (
-					<Field label="Kỹ năng *">
+					<Field label="Kỹ năng *" error={visibleErrors.skills}>
 						<ChipMulti
 							options={SKILL_OPTIONS}
 							value={skills}
@@ -273,7 +298,7 @@ export function AddClassModal({
 					value={templateId}
 					onChange={changeTemplateId}
 				/>
-				<Field label="Ngày học *">
+				<Field label="Ngày học *" error={visibleErrors.days}>
 					<ChipMulti options={DAY_OPTIONS} value={days} onChange={setDays} />
 				</Field>
 				<div className="grid grid-cols-2 gap-5 max-app:grid-cols-1">
@@ -284,7 +309,7 @@ export function AddClassModal({
 							onChange={(e) => changeStart(e.target.value)}
 						/>
 					</Field>
-					<Field label="Giờ kết thúc">
+					<Field label="Giờ kết thúc" error={visibleErrors.time}>
 						<Input
 							type="time"
 							value={endTime}
@@ -300,7 +325,7 @@ export function AddClassModal({
 				)}
 				<div className="grid grid-cols-2 gap-5 max-app:grid-cols-1">
 					{templateId.trim() !== "" ? (
-						<Field label="Tổng số buổi">
+						<Field label="Tổng số buổi" error={visibleErrors.total}>
 							<Input
 								type="number"
 								min={1}
@@ -316,7 +341,7 @@ export function AddClassModal({
 							&amp; luyện tập" sau khi tạo lớp.
 						</p>
 					)}
-					<Field label="Học phí / học viên (VND)">
+					<Field label="Học phí / học viên (VND)" error={visibleErrors.fee}>
 						<CurrencyInput
 							placeholder="Không bắt buộc"
 							value={fee}
@@ -324,7 +349,7 @@ export function AddClassModal({
 						/>
 					</Field>
 				</div>
-				<Field label="Ngày bắt đầu">
+				<Field label="Ngày bắt đầu" error={visibleErrors.startDate}>
 					<Input
 						type="date"
 						value={startDate}

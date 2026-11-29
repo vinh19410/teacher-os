@@ -46,6 +46,11 @@ import { SectionLabel } from "@/components/ui/section-label";
 import { Tabs } from "@/components/ui/tabs";
 import { VocabDeckList } from "@/components/vocab/vocab-deck-list";
 import {
+	classSessionProgress,
+	classSubmissionStat,
+	isSubmissionTargetSubmitted,
+} from "@/lib/class-card-stats";
+import {
 	formatSessionDate,
 	resolveClassSessions,
 	sessionLessonInfo,
@@ -330,9 +335,13 @@ function ClassDetailRoute() {
 	const classLessons = data.lessons.filter((l) =>
 		cls.studentIds.includes(l.sid),
 	);
+	const sessionProgress = classSessionProgress(cls);
 	const pct =
 		cls.sessionsTotal > 0
-			? Math.round((cls.sessionsDone / cls.sessionsTotal) * 100)
+			? Math.min(
+					100,
+					Math.round((sessionProgress.elapsed / cls.sessionsTotal) * 100),
+				)
 			: 0;
 	const classAssignments = useMemo(() => {
 		return (data.classAssignments ?? []).filter((ca) => ca.classId === classId);
@@ -400,10 +409,15 @@ function ClassDetailRoute() {
 	const doneTargetsCount = useMemo(() => {
 		return classAssignments.reduce(
 			(acc, ca) =>
-				acc + ca.targets.filter((t) => t.submittedAt !== null).length,
+				acc + ca.targets.filter((t) => isSubmissionTargetSubmitted(t)).length,
 			0,
 		);
 	}, [classAssignments]);
+	const submissionStat = classSubmissionStat({
+		submitted: doneTargetsCount,
+		totalSlots: totalTargetsCount,
+		assignmentCount: classAssignments.length,
+	});
 	const openingRoster = useMemo<OpeningRosterEntry[]>(() => {
 		const seen = new Set<string>();
 		const entries: OpeningRosterEntry[] = [];
@@ -559,18 +573,18 @@ function ClassDetailRoute() {
 					sub={cls.startDate.trim() ? `Từ ${fmtDue(cls.startDate)}` : undefined}
 				/>
 				<StatCard
-					num={`${cls.sessionsDone}/${cls.sessionsTotal}`}
-					label="buổi đã học"
-					sub={`${pct}% giáo trình`}
+					num={`${sessionProgress.elapsed}/${cls.sessionsTotal}`}
+					label="buổi đã diễn ra"
+					sub={sessionProgress.detail ?? `${pct}% giáo trình`}
 				/>
 				<StatCard
 					num={sy ? String(sy.totalLessons) : "—"}
 					label="bài trong syllabus"
 				/>
 				<StatCard
-					num={String(totalTargetsCount - doneTargetsCount)}
-					label="bài chờ nộp"
-					sub={`Trên ${classAssignments.length} bài đã giao`}
+					num={submissionStat.num}
+					label={submissionStat.label}
+					sub={submissionStat.sub}
 				/>
 			</div>
 

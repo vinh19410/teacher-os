@@ -251,10 +251,10 @@ test("B: gán sau — lớp trống nhập từ template; nhập lần hai bằn
 	await expect(
 		page.getByRole("button", { name: "Sắp xếp buổi", exact: true }),
 	).toBeEnabled();
-	// #670: StatCard cập nhật sang 0/3 buổi đã học & 3 bài trong syllabus;
+	// #670, #973: StatCard cập nhật sang 0/3 buổi đã diễn ra & 3 bài trong syllabus;
 	// tab "Buổi học & luyện tập" chiếu ngay đủ 3 buổi dự kiến theo giáo trình.
 	const doneStatCard = page.locator("div.rounded-xl", {
-		has: page.getByText("buổi đã học", { exact: true }),
+		has: page.getByText("buổi đã diễn ra", { exact: true }),
 	});
 	await expect(doneStatCard.getByText("0/3", { exact: true })).toBeVisible();
 	const syllabusStatCard = page.locator("div.rounded-xl", {

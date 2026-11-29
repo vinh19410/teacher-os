@@ -77,6 +77,21 @@ describe("syllabus gallery", () => {
 			within(card("Template Speaking")).getByText("Đang dùng 0 lớp"),
 		).toBeTruthy();
 	});
+
+	it("disables delete while a template is in use (#971)", async () => {
+		renderWithKernel(<SyllabusRoute />);
+		await screen.findByText("Template Writing");
+		const usedDelete = within(card("Template Writing")).getByRole("button", {
+			name: "Xóa",
+		}) as HTMLButtonElement;
+		const freeDelete = within(card("Template Speaking")).getByRole("button", {
+			name: "Xóa",
+		}) as HTMLButtonElement;
+		expect(usedDelete.disabled).toBe(true);
+		expect(freeDelete.disabled).toBe(false);
+		fireEvent.click(usedDelete);
+		expect(screen.queryByRole("dialog")).toBeNull();
+	});
 });
 
 describe("create syllabus from the gallery", () => {

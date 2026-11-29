@@ -33,7 +33,7 @@ import type { ComposerValue } from "./prompt-composer";
 
 /**
  * Pure composer field transitions for `/assignments/new` (phase-01 FR5).
- * `new.tsx` owns the interaction (window.confirm is hoisted OUT of the
+ * `new.tsx` owns the interaction (the confirm dialog is hoisted OUT of the
  * setState updater — React StrictMode double-fires updaters, red-team #8);
  * this module owns the state math so it can be unit tested.
  */

@@ -305,6 +305,7 @@ function lessonRow(
 	day: number,
 	time: string,
 	status: string,
+	date: string | null = null,
 ): KernelSnapshot["lessons"][number] {
 	return {
 		id,
@@ -313,7 +314,7 @@ function lessonRow(
 		day,
 		time,
 		dur: 60,
-		date: null,
+		date,
 		type: "1:2",
 		status,
 		attendance: null,
@@ -423,6 +424,20 @@ describe("mapClasses sessionsDone derive — from real lesson rows (#56)", () =>
 			buildSnapshot({ "en-gen": Array<string>(12).fill("upcoming") }),
 		);
 		expect(classes.find((c) => c.id === "cl-gen")?.sessionsDone).toBe(0);
+		expect(classes.find((c) => c.id === "cl-gen")?.sessionsElapsed).toBe(0);
+	});
+
+	test("past meetings count as elapsed even when attendance is still open (#973)", () => {
+		const snapshot = buildSnapshot({
+			"en-gen": Array<string>(4).fill("upcoming"),
+		});
+		snapshot.lessons = snapshot.lessons.map((row, index) => ({
+			...row,
+			date: index < 3 ? `2020-01-0${index + 1}` : "2099-01-01",
+		}));
+		const classes = mapClasses(snapshot);
+		expect(classes.find((c) => c.id === "cl-gen")?.sessionsDone).toBe(0);
+		expect(classes.find((c) => c.id === "cl-gen")?.sessionsElapsed).toBe(3);
 	});
 
 	test("interleaved 1:2 attendance is a pinned lower-bound (max, not union)", () => {

@@ -40,6 +40,7 @@ import { KernelSubmitNotice } from "@/components/modals/kernel-submit-notice";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ChipFilter } from "@/components/ui/chip-filter";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { PageHead } from "@/components/ui/page-head";
 import {
 	ASSIGNMENT_DRAFT_SCHEMA_VERSION,
@@ -569,7 +570,6 @@ export function NewAssignmentRoute() {
 		? bandFromClassLevel(targetClass.level, targetClass.type)
 		: null;
 	const resolvedDefaultBand = classBand ?? DEFAULT_ASSIGNMENT_BAND;
-	const userChangedBandRef = useRef(false);
 	// Restore precedence (FR6): the destructive preview-draft take wins over
 	// the autosave banner — the teacher deliberately handed off to /preview.
 	const [rawRestored] = useState(() => takePreviewDraft());
@@ -581,6 +581,7 @@ export function NewAssignmentRoute() {
 	const [bannerDraft] = useState<StoredAssignmentDraft | null>(() =>
 		restored || promptId ? null : readAssignmentDraft(),
 	);
+	const userChangedBandRef = useRef(Boolean(bannerDraft?.bandTouched));
 	// Legacy adapter (plan decision 9): stored values may be plain text with
 	// \n — loading them raw into the editor would collapse the newlines and
 	// destroy them on the next save. normalizeLegacyRichText escapes and
@@ -680,14 +681,21 @@ export function NewAssignmentRoute() {
 	);
 	const [showErrors, setShowErrors] = useState(false);
 	const [saved, setSaved] = useState<SavedPrompt | null>(null);
+	const draftSuspendedRef = useRef(false);
+	const [pendingConfirm, setPendingConfirm] = useState<
+		| { kind: "discard" }
+		| { kind: "structural"; message: string; patch: Partial<ComposerValue> }
+		| null
+	>(null);
 	// Debounced autosave (FR6): skip the success card (the draft was cleared
 	// on purpose) and skip an untouched composer (an empty draft must never
-	// resurrect the restore banner).
+	// resurrect the restore banner). A restored draft keeps an explicit band
+	// the teacher chose; an untouched 7.0 still follows the class band (#980).
 	useEffect(() => {
 		if (isEditing) return;
 		if (!classBand) return;
 		if (userChangedBandRef.current) return;
-		if (restored || bannerDraft) return;
+		if (restored || bannerDraft?.bandTouched) return;
 		setValue((current) => {
 			if (
 				current.band === DEFAULT_ASSIGNMENT_BAND &&
@@ -700,14 +708,16 @@ export function NewAssignmentRoute() {
 	}, [classBand, restored, bannerDraft, isEditing]);
 
 	useEffect(() => {
-		if (saved || isEditing) return;
+		if (saved || isEditing || draftSuspendedRef.current) return;
 		if (!composerDraftHasContent(value)) return;
 		const timer = setTimeout(() => {
+			if (draftSuspendedRef.current) return;
 			saveAssignmentDraft({
 				schemaVersion: ASSIGNMENT_DRAFT_SCHEMA_VERSION,
 				savedAt: Date.now(),
 				status,
 				value,
+				bandTouched: userChangedBandRef.current,
 			});
 		}, 1000);
 		return () => clearTimeout(timer);
@@ -780,13 +790,12 @@ export function NewAssignmentRoute() {
 					: hasAuthoringContent(value)
 				: change !== null && hasPrimaryAuthoringContent(value);
 		if (change && losesContent) {
-			// title); a part/type change only wipes the type-specific fields.
 			const message =
 				change === "skill"
 					? "Đổi kỹ năng sẽ xóa toàn bộ nội dung đã soạn của đề hiện tại. Tiếp tục?"
 					: `Đổi ${STRUCTURAL_LABELS[change]} sẽ xóa câu hỏi, đáp án và câu lệnh đã soạn của dạng hiện tại. Tiếp tục?`;
-			const ok = window.confirm(message);
-			if (!ok) return;
+			setPendingConfirm({ kind: "structural", message, patch });
+			return;
 		}
 		setValue((current) => applyComposerFieldChange(current, patch));
 	}
@@ -804,6 +813,7 @@ export function NewAssignmentRoute() {
 	}
 	function resetAll() {
 		if (!isEditing) {
+			draftSuspendedRef.current = false;
 			clearAssignmentDraft();
 			userChangedBandRef.current = false;
 			setValue(freshComposer(resolvedDefaultBand));
@@ -853,6 +863,15 @@ export function NewAssignmentRoute() {
 		// (reconcile phải chứng minh đúng payload thật sự đã submit, #630).
 		if (submit.submitBlocked) return;
 		setShowErrors(true);
+		if (!isEditing && composerDraftHasContent(value)) {
+			saveAssignmentDraft({
+				schemaVersion: ASSIGNMENT_DRAFT_SCHEMA_VERSION,
+				savedAt: Date.now(),
+				status,
+				value,
+				bandTouched: userChangedBandRef.current,
+			});
+		}
 		const missing = missingRequirementsFor(value, status);
 		if (missing.length > 0) {
 			const firstWithField = missing.find((m) => m.fieldId);
@@ -988,14 +1007,21 @@ export function NewAssignmentRoute() {
 		// The write may be saved on refreshed/committed and may-or-may-not on
 		// outcome-unknown — the draft must not resurrect in any of those. A
 		// definite-failure (4xx) provably did NOT save: keep the draft.
-		if (
+		// Suspend autosave first so a timer already queued cannot rewrite a
+		// stale draft after the clear (#980).
+		const saveAccepted =
 			!isEditing &&
 			(result?.kind === "refreshed" ||
 				result?.kind === "committed" ||
-				result?.kind === "outcome-unknown")
-		)
+				result?.kind === "outcome-unknown");
+		if (saveAccepted) {
+			draftSuspendedRef.current = true;
 			clearAssignmentDraft();
-		if (result?.kind === "refreshed")
+		}
+		if (
+			result?.kind === "refreshed" ||
+			(!isEditing && result?.kind === "committed")
+		)
 			setSaved({
 				title: value.title.trim(),
 				status,
@@ -1011,9 +1037,15 @@ export function NewAssignmentRoute() {
 	async function handleReconcile() {
 		const applied = await submit.reconcile();
 		if (!applied) return;
+		if (saved) return;
 		if (!isEditing) {
+			draftSuspendedRef.current = true;
 			clearAssignmentDraft();
-			const row = data.assignmentPrompts.find(
+			const snapshot = queryClient?.getQueryData(kernelQueryKey) as
+				| KernelSnapshot
+				| undefined;
+			const prompts = snapshot?.assignmentPrompts ?? data.assignmentPrompts;
+			const row = prompts.find(
 				(prompt) =>
 					prompt.title === value.title.trim() && prompt.skill === value.skill,
 			);
@@ -1025,7 +1057,7 @@ export function NewAssignmentRoute() {
 			}
 			setSaved({
 				title: row.title,
-				status: row.status,
+				status: row.status === "ready" ? "ready" : "draft",
 				skill: row.skill ?? "writing",
 				part: row.part ?? row.task,
 				type: row.type ?? row.genre,
@@ -1141,11 +1173,21 @@ export function NewAssignmentRoute() {
 				</div>
 			)}
 			{saved ? (
-				<CreateSuccessCard
-					{...saved}
-					isEditing={isEditing}
-					onCreateAnother={resetAll}
-				/>
+				<>
+					{submit.notice && (
+						<KernelSubmitNotice
+							notice={submit.notice}
+							onReconcile={handleReconcile}
+							disabled={submit.saving}
+							className="mb-3 max-w-2xl"
+						/>
+					)}
+					<CreateSuccessCard
+						{...saved}
+						isEditing={isEditing}
+						onCreateAnother={resetAll}
+					/>
+				</>
 			) : (
 				<form onSubmit={handleSubmit} noValidate>
 					<PromptComposer
@@ -1242,11 +1284,17 @@ export function NewAssignmentRoute() {
 								<Button
 									type="button"
 									variant="secondary"
-									onClick={
-										isEditing
-											? () => navigate({ to: "/assignments" })
-											: resetAll
-									}
+									onClick={() => {
+										if (isEditing) {
+											navigate({ to: "/assignments" });
+											return;
+										}
+										if (composerDraftHasContent(value) || bannerOpen) {
+											setPendingConfirm({ kind: "discard" });
+											return;
+										}
+										resetAll();
+									}}
 									disabled={submit.saving}
 								>
 									Hủy
@@ -1265,6 +1313,36 @@ export function NewAssignmentRoute() {
 					</div>
 				</form>
 			)}
+			<ConfirmDialog
+				open={pendingConfirm !== null}
+				title={
+					pendingConfirm?.kind === "structural"
+						? "Đổi nội dung đã soạn?"
+						: "Hủy bài đang soạn?"
+				}
+				description={
+					pendingConfirm?.kind === "structural"
+						? pendingConfirm.message
+						: "Nội dung chưa lưu vào ngân hàng sẽ mất."
+				}
+				confirmLabel={
+					pendingConfirm?.kind === "structural" ? "Tiếp tục" : "Hủy bài"
+				}
+				tone={pendingConfirm?.kind === "discard" ? "danger" : "primary"}
+				onClose={() => setPendingConfirm(null)}
+				onConfirm={() => {
+					const pending = pendingConfirm;
+					setPendingConfirm(null);
+					if (!pending) return;
+					if (pending.kind === "discard") {
+						resetAll();
+						return;
+					}
+					setValue((current) =>
+						applyComposerFieldChange(current, pending.patch),
+					);
+				}}
+			/>
 		</div>
 	);
 }
