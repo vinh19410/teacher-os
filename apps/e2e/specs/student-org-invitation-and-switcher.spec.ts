@@ -137,6 +137,10 @@ test.describe("Single-Org Student Auto-Join & UI Cleanup (#716)", () => {
 			await studentPage.locator("#signup-name").fill(studentName);
 			await studentPage.locator("#signup-email").fill(studentEmail);
 			await studentPage.locator("#signup-password").fill("password-8chars");
+			await studentPage
+				.locator("#signup-confirm-password")
+				.fill("password-8chars");
+			await studentPage.locator("#signup-accept-terms").check();
 			await studentPage.locator("#panel-signup button[type='submit']").click();
 
 			await expect(
@@ -289,6 +293,10 @@ test.describe("Single-Org Student Auto-Join & UI Cleanup (#716)", () => {
 			await studentPage.locator("#signup-name").fill("Tên Tự Đăng Ký Khác");
 			await studentPage.locator("#signup-email").fill(studentEmail);
 			await studentPage.locator("#signup-password").fill("password-8chars");
+			await studentPage
+				.locator("#signup-confirm-password")
+				.fill("password-8chars");
+			await studentPage.locator("#signup-accept-terms").check();
 			await studentPage.locator("#panel-signup button[type='submit']").click();
 
 			await expect(

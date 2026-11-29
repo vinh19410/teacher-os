@@ -236,6 +236,8 @@ test.describe("Tuition bank transfer (#320)", () => {
 		await page.locator("#signup-name").fill("Học Viên QR");
 		await page.locator("#signup-email").fill(studentEmail);
 		await page.locator("#signup-password").fill(PASSWORD);
+		await page.locator("#signup-confirm-password").fill(PASSWORD);
+		await page.locator("#signup-accept-terms").check();
 		await page.locator("#panel-signup button[type='submit']").click();
 		await expect(page.getByText("Email chưa được xác thực")).toBeVisible({
 			timeout: 20_000,

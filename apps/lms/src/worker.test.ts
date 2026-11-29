@@ -458,6 +458,75 @@ describe("apps/lms worker fetch handler", () => {
 		expect(post404.headers.get("content-type")).toContain("text/plain");
 	});
 
+	it("redirects signup aliases to /login?tab=signup and preserves other query params", async () => {
+		const env = createMockEnv();
+		const cases = [
+			{
+				from: "https://lms.msmy.io.vn/register",
+				to: "https://lms.msmy.io.vn/login?tab=signup",
+			},
+			{
+				from: "https://lms.msmy.io.vn/signup/",
+				to: "https://lms.msmy.io.vn/login?tab=signup",
+			},
+			{
+				from: "https://lms.msmy.io.vn/auth/register?returnUrl=%2Fstudent",
+				to: "https://lms.msmy.io.vn/login?returnUrl=%2Fstudent&tab=signup",
+			},
+			{
+				from: "https://lms.staging.teacheros.io.vn/register?tab=signin",
+				to: "https://lms.staging.teacheros.io.vn/login?tab=signin",
+			},
+			{
+				from: "https://lms.msmy.io.vn/register?tab=",
+				to: "https://lms.msmy.io.vn/login?tab=signup",
+			},
+			{
+				from: "https://lms.msmy.io.vn/register?tab=unknown",
+				to: "https://lms.msmy.io.vn/login?tab=signup",
+			},
+		];
+		for (const { from, to } of cases) {
+			const res = await handleLmsRequest(
+				new Request(from, { headers: { Accept: "text/html" } }),
+				env,
+			);
+			expect(res.status, from).toBe(302);
+			expect(res.headers.get("location"), from).toBe(to);
+			expect(res.headers.get("cache-control"), from).toBe("no-store");
+		}
+		expect(env.ASSETS?.fetch).not.toHaveBeenCalled();
+
+		const post = await handleLmsRequest(
+			new Request("https://lms.msmy.io.vn/register", {
+				method: "POST",
+				headers: { Accept: "text/html" },
+			}),
+			env,
+		);
+		expect(post.status).toBe(404);
+	});
+
+	it("forwards /favicon.ico to ASSETS instead of the SPA 404 shell", async () => {
+		const env = createMockEnv(async (req) => {
+			const { pathname } = new URL(req.url);
+			if (pathname === "/favicon.ico") {
+				return new Response("icon-bytes", {
+					status: 200,
+					headers: { "Content-Type": "image/x-icon" },
+				});
+			}
+			return new Response("Not Found", { status: 404 });
+		});
+		const res = await handleLmsRequest(
+			new Request("https://lms.msmy.io.vn/favicon.ico"),
+			env,
+		);
+		expect(res.status).toBe(200);
+		expect(res.headers.get("content-type")).toContain("image/x-icon");
+		expect(await res.text()).toBe("icon-bytes");
+	});
+
 	it("includes runtime env.VITE_SERVER_URL origin in CSP media-src and connect-src across all portals", async () => {
 		const env: WorkerEnv = {
 			...createMockEnv(),

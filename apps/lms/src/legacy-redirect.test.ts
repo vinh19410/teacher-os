@@ -135,6 +135,18 @@ describe("resolveLegacyHostRedirect", () => {
 				to: "https://lms.msmy.io.vn/reset-password?token=abc",
 			},
 			{
+				from: "https://app.msmy.io.vn/register",
+				to: "https://lms.msmy.io.vn/register",
+			},
+			{
+				from: "https://app.msmy.io.vn/signup/",
+				to: "https://lms.msmy.io.vn/signup/",
+			},
+			{
+				from: "https://app.msmy.io.vn/auth/register",
+				to: "https://lms.msmy.io.vn/auth/register",
+			},
+			{
 				from: "https://app.msmy.io.vn/verify-email?verified=ok",
 				to: "https://lms.msmy.io.vn/verify-email?verified=ok",
 			},

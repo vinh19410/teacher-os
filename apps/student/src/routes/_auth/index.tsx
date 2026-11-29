@@ -81,7 +81,17 @@ export function StudentOverviewPage() {
 	const isLoading = meQuery.isLoading || overviewQuery.isLoading;
 
 	if (isLoading) {
-		return <Loader />;
+		return (
+			<StudentShell userEmail={sessionEmail} showWrongRoleNotice={false}>
+				<p role="status" className="text-muted-foreground text-sm">
+					Đang tải trang chủ…
+				</p>
+				<div aria-hidden="true" className="mt-4 grid gap-4">
+					<div className="h-24 animate-pulse rounded-xl bg-muted" />
+					<div className="h-40 animate-pulse rounded-xl bg-muted" />
+				</div>
+			</StudentShell>
+		);
 	}
 
 	if (meQuery.error) {

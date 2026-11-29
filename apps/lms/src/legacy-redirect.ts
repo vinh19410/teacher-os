@@ -5,6 +5,11 @@ const UNIFIED_AUTH_PATHS = new Set([
 	"/forgot-password",
 	"/reset-password",
 	"/verify-email",
+	// Alias đăng ký (#895) giữ ở gốc LMS để worker đổi sang /login?tab=signup,
+	// không bị prefix thành /teacher/register trên host legacy.
+	"/register",
+	"/signup",
+	"/auth/register",
 ]);
 
 const SW_PASSTHROUGH_PATHS = new Set(["/sw.js", "/registerSW.js"]);

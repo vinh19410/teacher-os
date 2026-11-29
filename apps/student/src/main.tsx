@@ -10,7 +10,8 @@ const router = createRouter({
 	routeTree,
 	basepath: "/student",
 	defaultPreload: "intent",
-	defaultPendingMs: 200,
+	defaultPendingMs: 100,
+	defaultPendingMinMs: 0,
 	defaultPendingComponent: () => <Loader />,
 	scrollRestoration: true,
 	defaultNotFoundComponent: NotFoundPage,
@@ -27,6 +28,8 @@ const rootElement = document.getElementById("app");
 if (!rootElement) {
 	throw new Error("Root element not found");
 }
+
+document.getElementById("boot-status")?.remove();
 
 if (!rootElement.innerHTML) {
 	const root = ReactDOM.createRoot(rootElement);
