@@ -5,7 +5,7 @@ import ReactDOM from "react-dom/client";
 
 import Loader from "./components/loader";
 import NotFoundPage from "./components/not-found";
-import { createKernelQueryClient } from "./lib/query-client";
+import { getAppQueryClient } from "./lib/query-client";
 import { routeTree } from "./routeTree.gen";
 
 const router = createRouter({
@@ -33,7 +33,7 @@ if (!rootElement) {
 }
 
 // Module scope: the QueryClient (and its cache) must survive re-renders.
-const queryClient = createKernelQueryClient();
+const queryClient = getAppQueryClient();
 
 document.getElementById("boot-status")?.remove();
 

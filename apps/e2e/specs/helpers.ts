@@ -366,7 +366,7 @@ export async function selectWritingTask2(
 	page: Page,
 	genre = "Discuss both views",
 ): Promise<void> {
-	await page.getByRole("button", { name: "Task 2 · 250 từ" }).first().click();
+	await page.getByRole("button", { name: "Bài 2 · 250 từ" }).first().click();
 	await page.getByRole("button", { name: genre }).click();
 }
 

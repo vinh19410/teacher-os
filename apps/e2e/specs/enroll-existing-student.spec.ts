@@ -218,7 +218,7 @@ test("class detail → picker enroll học viên có sẵn → roster + KPI tăn
 		unselectedSelector: 'button[aria-pressed="false"]',
 	});
 	await classDialog
-		.getByLabel("Template giáo trình")
+		.getByLabel("Mẫu giáo trình")
 		.selectOption({ label: templateLabel });
 	await expect(classDialog.getByLabel("Tổng số buổi")).toHaveValue("12");
 	await classDialog

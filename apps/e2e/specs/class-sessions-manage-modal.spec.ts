@@ -89,7 +89,7 @@ async function createClassFromTemplate(
 	// Template has 3 lessons + skill Writing: picking it fills skills and
 	// locks "Tổng số buổi" at 3.
 	await classDialog
-		.getByLabel("Template giáo trình")
+		.getByLabel("Mẫu giáo trình")
 		.selectOption({ label: `${templateName} · 3 buổi` });
 	await expect(classDialog.getByLabel("Tổng số buổi")).toHaveValue("3");
 	await classDialog.getByRole("button", { name: "T2", exact: true }).click();

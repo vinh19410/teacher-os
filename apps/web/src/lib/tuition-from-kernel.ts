@@ -271,16 +271,77 @@ export function rosterDebtByStudent(
 	return acc;
 }
 
+/** Ngưỡng "sắp hết gói" — cùng mốc warn của bảng gói buổi (≤4). */
+export const PACKAGE_ENDING_SOON_REMAINING = 4;
+
+/**
+ * Học viên có gói đang chạy và còn ≤4 buổi. Không có gói thì không tính.
+ */
+export function isPackageEndingSoon(
+	student: Pick<Student, "hasPackage" | "pkg">,
+): boolean {
+	return (
+		student.hasPackage &&
+		student.pkg.total > 0 &&
+		student.pkg.remaining <= PACKAGE_ENDING_SOON_REMAINING
+	);
+}
+
 /**
  * Students whose remaining sessions put them in a "Sắp hết" badge row of the
  * packages table: the table badges danger at ≤2 and warn at ≤4 with the same
  * label, so the KPI counts ≤4 to never contradict the table below it.
  * Students without a package (`hasPackage === false`) are never ending soon.
  */
-export function packagesEndingSoon(students: Student[]): number {
-	return students.filter(
-		(s) => s.hasPackage && s.pkg.total > 0 && s.pkg.remaining <= 4,
-	).length;
+export function packagesEndingSoon(
+	students: readonly Pick<Student, "hasPackage" | "pkg">[],
+): number {
+	return students.filter(isPackageEndingSoon).length;
+}
+
+export interface StudentAttentionSummary {
+	debtCount: number;
+	endingSoonCount: number;
+	attentionCount: number;
+	debtStudentIds: ReadonlySet<string>;
+	/** Dòng phụ trang Học viên. Không nhắc "nợ học phí" khi công nợ bằng 0. */
+	lead: string;
+}
+
+/**
+ * Bộ đếm «cần chú ý» trên /students (#962). Nợ học phí chỉ khi còn phải thu > 0
+ * (khớp Công nợ / Doanh thu), tách khỏi sắp hết gói. «Cần kiểm tra» trên bảng
+ * điều khiển là điểm danh và bài trễ — không phải bộ đếm tài chính này.
+ */
+export function summarizeStudentAttention(
+	students: readonly Pick<Student, "id" | "hasPackage" | "pkg">[],
+	invoices: readonly Pick<
+		Invoice,
+		"sid" | "amount" | "paidAmount" | "status"
+	>[],
+): StudentAttentionSummary {
+	const debtStudentIds = new Set<string>();
+	for (const invoice of invoices) {
+		if (invoiceRemaining(invoice) > 0) debtStudentIds.add(invoice.sid);
+	}
+	let debtCount = 0;
+	let endingSoonCount = 0;
+	let attentionCount = 0;
+	for (const student of students) {
+		const debt = debtStudentIds.has(student.id);
+		const endingSoon = isPackageEndingSoon(student);
+		if (debt) debtCount += 1;
+		if (endingSoon) endingSoonCount += 1;
+		if (debt || endingSoon) attentionCount += 1;
+	}
+	const parts: string[] = [];
+	if (debtCount > 0) parts.push(`${debtCount} nợ học phí`);
+	if (endingSoonCount > 0) parts.push(`${endingSoonCount} sắp hết gói`);
+	const lead =
+		parts.length === 0
+			? "Không có học viên nợ học phí hoặc sắp hết gói"
+			: `${attentionCount} cần chú ý (${parts.join(", ")})`;
+	return { debtCount, endingSoonCount, attentionCount, debtStudentIds, lead };
 }
 
 /** Một dòng trong bảng học phí theo lớp của hồ sơ học viên (#347). */

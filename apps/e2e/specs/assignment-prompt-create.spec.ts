@@ -514,7 +514,7 @@ test("type change with authored content confirms; same-skill keeps transcript (F
 	);
 
 	// First real change: teacher cancels via ConfirmDialog (#964) → nothing is wiped.
-	await page.getByRole("button", { name: "Multiple choice" }).click();
+	await page.getByRole("button", { name: "Trắc nghiệm" }).click();
 	const cancelDialog = page.getByRole("dialog", {
 		name: "Đổi nội dung đã soạn?",
 	});
@@ -529,7 +529,7 @@ test("type change with authored content confirms; same-skill keeps transcript (F
 
 	// Second change: teacher accepts via ConfirmDialog (#964) → type changes,
 	// transcript carries over within the same skill, answers reset.
-	await page.getByRole("button", { name: "Multiple choice" }).click();
+	await page.getByRole("button", { name: "Trắc nghiệm" }).click();
 	const confirmDialog = page.getByRole("dialog", {
 		name: "Đổi nội dung đã soạn?",
 	});

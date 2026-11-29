@@ -420,7 +420,7 @@ describe("class detail → Buổi học tab", () => {
 		expect(screen.queryByRole("button", { name: "+ Thêm buổi" })).toBeNull();
 		expect(addSessionBtns).toHaveLength(2);
 		expect(
-			screen.getByRole("button", { name: "Nhập buổi từ syllabus" }),
+			screen.getByRole("button", { name: "Nhập buổi từ giáo trình" }),
 		).toBeTruthy();
 
 		fireEvent.click(addSessionBtns[0]);
@@ -498,13 +498,13 @@ describe("class detail → Buổi học tab", () => {
 		renderWithKernel(<ClassDetail />);
 
 		fireEvent.click(
-			await screen.findByRole("button", { name: "Nhập buổi từ syllabus" }),
+			await screen.findByRole("button", { name: "Nhập buổi từ giáo trình" }),
 		);
 		const dialog = screen.getByRole("dialog", {
 			name: "Nhập giáo trình từ template",
 		});
 		const select = within(dialog).getByLabelText(
-			"Template giáo trình",
+			"Mẫu giáo trình",
 		) as HTMLSelectElement;
 		expect(
 			within(dialog).getByRole("option", { name: "Template A · 2 buổi" }),
@@ -528,7 +528,7 @@ describe("class detail → Buổi học tab", () => {
 		).toBeTruthy();
 		expect(screen.queryByText("Chưa có buổi học nào")).toBeNull();
 		expect(
-			screen.queryByRole("button", { name: "Nhập buổi từ syllabus" }),
+			screen.queryByRole("button", { name: "Nhập buổi từ giáo trình" }),
 		).toBeNull();
 		const rows = screen.getAllByTestId("session-row");
 		expect(rows).toHaveLength(2);
@@ -580,7 +580,7 @@ describe("class detail → Buổi học tab", () => {
 		expect(await screen.findByText("Task 1 Line Chart")).toBeTruthy();
 		expect(screen.getByRole("button", { name: "+ Thêm buổi" })).toBeTruthy();
 		expect(
-			screen.queryByRole("button", { name: "Nhập buổi từ syllabus" }),
+			screen.queryByRole("button", { name: "Nhập buổi từ giáo trình" }),
 		).toBeNull();
 		const adjustBtn = await screen.findByRole("button", { name: "Điều chỉnh" });
 		fireEvent.click(adjustBtn);
@@ -782,7 +782,7 @@ describe("class detail → Buổi học tab", () => {
 			screen.queryByRole("button", { name: "+ Thêm buổi học" }),
 		).toBeNull();
 		expect(
-			screen.queryByRole("button", { name: "Nhập buổi từ syllabus" }),
+			screen.queryByRole("button", { name: "Nhập buổi từ giáo trình" }),
 		).toBeNull();
 		expect(
 			screen.getByText(/Giáo trình của lớp hiện chưa có bài học nào/),
@@ -1775,7 +1775,7 @@ describe("class detail → sync class curriculum (#700)", () => {
 			name: "Đồng bộ giáo trình từ template khác",
 		});
 		expect(syncDialog.textContent).toContain(
-			"Chưa có template nào — tạo syllabus ở trang Syllabus trước.",
+			"Chưa có mẫu giáo trình — tạo ở trang Giáo trình trước.",
 		);
 		expect(
 			(
@@ -1943,7 +1943,7 @@ describe("class detail → pause and resume class status (#694)", () => {
 		expect(screen.getByRole("button", { name: "Sắp xếp buổi" })).toBeTruthy();
 	});
 
-	it("keeps Nhập buổi từ syllabus available when a paused class has no syllabus and zero sessions", async () => {
+	it("keeps Nhập buổi từ giáo trình available when a paused class has no syllabus and zero sessions", async () => {
 		startKernelServer(
 			snapshotFixture({
 				classes: [
@@ -1970,7 +1970,7 @@ describe("class detail → pause and resume class status (#694)", () => {
 		renderWithKernel(<ClassDetail />);
 
 		expect(
-			await screen.findByRole("button", { name: "Nhập buổi từ syllabus" }),
+			await screen.findByRole("button", { name: "Nhập buổi từ giáo trình" }),
 		).toBeTruthy();
 		expect(
 			screen.queryByRole("button", { name: "+ Thêm buổi học" }),

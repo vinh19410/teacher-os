@@ -361,7 +361,7 @@ describe("Practice catalog facets, filters, URL coercion, and debounce races (#8
 			"True / False / Not Given",
 		]);
 		// Only 1 band ("7.0") and band="" -> Band dropdown hidden
-		expect(screen.queryByLabelText("Band")).toBeNull();
+		expect(screen.queryByLabelText("Điểm band")).toBeNull();
 		// aria-live="polite" on results summary
 		expect(screen.getByText(/13 đề — trang 2/).getAttribute("aria-live")).toBe(
 			"polite",
@@ -404,10 +404,10 @@ describe("Practice catalog facets, filters, URL coercion, and debounce races (#8
 
 		const typeSelect = screen.getByLabelText("Dạng bài") as HTMLSelectElement;
 		expect(typeSelect.value).toBe("mcq");
-		const bandSelect = screen.getByLabelText("Band") as HTMLSelectElement;
+		const bandSelect = screen.getByLabelText("Điểm band") as HTMLSelectElement;
 		expect(bandSelect.value).toBe("6.0");
 		expect(Array.from(bandSelect.options).map((o) => o.text)).toEqual([
-			"Band",
+			"Điểm band",
 			"Band 6.0",
 			"Band 7.0",
 		]);

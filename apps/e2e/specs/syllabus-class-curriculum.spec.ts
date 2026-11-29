@@ -101,7 +101,7 @@ test("A: tạo lớp kèm template qua TemplatePicker — tab Giáo trình thấ
 		.fill(`E2E 394 Lớp ${stamp}`);
 	// TemplatePicker: chọn template, preview hiện số buổi + kỹ năng.
 	await dialog
-		.getByLabel("Template giáo trình")
+		.getByLabel("Mẫu giáo trình")
 		.selectOption({ label: `E2E 394 Template ${stamp} · 3 buổi` });
 	// Preview nằm trong vùng aria-live — scope để không đụng text của <option>.
 	const preview = dialog.locator('[aria-live="polite"]');
@@ -140,7 +140,7 @@ test("B: gán sau — lớp trống nhập từ template; nhập lần hai bằn
 		.fill(`E2E 394 Trống ${stamp}`);
 	// Không chọn template — "— Lớp trống —" là mặc định.
 	await expect(
-		dialog.getByLabel("Template giáo trình").locator("option", {
+		dialog.getByLabel("Mẫu giáo trình").locator("option", {
 			hasText: "— Lớp trống —",
 		}),
 	).toHaveCount(1);
@@ -166,7 +166,7 @@ test("B: gán sau — lớp trống nhập từ template; nhập lần hai bằn
 		page.getByRole("button", { name: "+ Thêm buổi học", exact: true }),
 	).toHaveCount(2);
 	const importBtn = page.getByRole("button", {
-		name: "Nhập buổi từ syllabus",
+		name: "Nhập buổi từ giáo trình",
 		exact: true,
 	});
 	await expect(importBtn).toBeEnabled();
@@ -241,9 +241,7 @@ test("B: gán sau — lớp trống nhập từ template; nhập lần hai bằn
 	const importDialog = page.getByRole("dialog", {
 		name: "Nhập giáo trình từ template",
 	});
-	await importDialog
-		.getByLabel("Template giáo trình")
-		.selectOption({ index: 0 });
+	await importDialog.getByLabel("Mẫu giáo trình").selectOption({ index: 0 });
 	await importDialog.getByRole("button", { name: "Nhập giáo trình" }).click();
 	await expect(importDialog).toBeHidden();
 
@@ -251,14 +249,14 @@ test("B: gán sau — lớp trống nhập từ template; nhập lần hai bằn
 	await expect(
 		page.getByRole("button", { name: "Sắp xếp buổi", exact: true }),
 	).toBeEnabled();
-	// #670, #973: StatCard cập nhật sang 0/3 buổi đã diễn ra & 3 bài trong syllabus;
+	// #670, #973: StatCard cập nhật sang 0/3 buổi đã diễn ra & 3 bài trong giáo trình;
 	// tab "Buổi học & luyện tập" chiếu ngay đủ 3 buổi dự kiến theo giáo trình.
 	const doneStatCard = page.locator("div.rounded-xl", {
 		has: page.getByText("buổi đã diễn ra", { exact: true }),
 	});
 	await expect(doneStatCard.getByText("0/3", { exact: true })).toBeVisible();
 	const syllabusStatCard = page.locator("div.rounded-xl", {
-		has: page.getByText("bài trong syllabus", { exact: true }),
+		has: page.getByText("bài trong giáo trình", { exact: true }),
 	});
 	await expect(syllabusStatCard.getByText("3", { exact: true })).toBeVisible();
 
@@ -270,7 +268,7 @@ test("B: gán sau — lớp trống nhập từ template; nhập lần hai bằn
 		page.getByRole("button", { name: "+ Thêm buổi", exact: true }),
 	).toHaveCount(0);
 	await expect(
-		page.getByRole("button", { name: "Nhập buổi từ syllabus", exact: true }),
+		page.getByRole("button", { name: "Nhập buổi từ giáo trình", exact: true }),
 	).toHaveCount(0);
 	const sessionRows = page.getByTestId("session-row");
 	await expect(sessionRows).toHaveCount(3);
@@ -345,7 +343,7 @@ test("C: sửa buổi trên bản copy không đổi template gốc", async ({ p
 		.getByPlaceholder("VD: IELTS Writing 7.0 — Nhóm tối")
 		.fill(`E2E 394 Copy Lớp ${stamp}`);
 	await dialog
-		.getByLabel("Template giáo trình")
+		.getByLabel("Mẫu giáo trình")
 		.selectOption({ label: `E2E 394 Copy ${stamp} · 3 buổi` });
 	await dialog.getByRole("button", { name: "T2", exact: true }).click();
 	await dialog.getByRole("button", { name: "Tạo lớp", exact: true }).click();
@@ -392,7 +390,7 @@ test("D: gỡ giáo trình — tab trở về trạng thái trống, template c�
 		.getByPlaceholder("VD: IELTS Writing 7.0 — Nhóm tối")
 		.fill(`E2E 394 Remove Lớp ${stamp}`);
 	await dialog
-		.getByLabel("Template giáo trình")
+		.getByLabel("Mẫu giáo trình")
 		.selectOption({ label: `E2E 394 Remove ${stamp} · 3 buổi` });
 	await dialog.getByRole("button", { name: "T2", exact: true }).click();
 	await dialog.getByRole("button", { name: "Tạo lớp", exact: true }).click();
@@ -539,7 +537,7 @@ test("F: nhập giáo trình vào lớp có buổi thủ công trùng ngày — 
 		name: "Nhập giáo trình từ template",
 	});
 	await importDialog
-		.getByLabel("Template giáo trình")
+		.getByLabel("Mẫu giáo trình")
 		.selectOption({ label: `${templateName} · 3 buổi` });
 	await importDialog
 		.getByRole("button", { name: "Nhập giáo trình", exact: true })

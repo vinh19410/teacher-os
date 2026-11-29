@@ -175,13 +175,13 @@ export function ClassSessionsSection({
 
 	if (isEmptyAttachedSyllabus || (sessions !== null && sessions.length === 0)) {
 		return (
-			<Section title="Sessions">
+			<Section title="Buổi học">
 				<div className="rounded-lg border border-border border-dashed p-8 text-center">
 					<p className="font-semibold text-sm">Chưa có buổi học nào</p>
 					<p className="mt-1 text-muted-foreground text-xs">
 						{syllabus
 							? "Giáo trình của lớp hiện chưa có bài học nào. Nhấn “Sắp xếp buổi” ở góc trên để thêm bài học."
-							: "Lớp chưa có giáo trình mẫu. Bạn có thể thêm buổi học thủ công hoặc nhập buổi từ syllabus để bắt đầu giảng dạy."}
+							: "Lớp chưa có giáo trình mẫu. Bạn có thể thêm buổi học thủ công hoặc nhập buổi từ giáo trình để bắt đầu giảng dạy."}
 					</p>
 					{!syllabus && (onAddSession || onImportSyllabus) && (
 						<div className="mt-4 flex flex-wrap justify-center gap-2">
@@ -192,7 +192,7 @@ export function ClassSessionsSection({
 							)}
 							{onImportSyllabus && (
 								<Button variant="outline" size="sm" onClick={onImportSyllabus}>
-									Nhập buổi từ syllabus
+									Nhập buổi từ giáo trình
 								</Button>
 							)}
 						</div>
@@ -203,7 +203,7 @@ export function ClassSessionsSection({
 	}
 	if (sessions === null) {
 		return (
-			<Section title="Sessions">
+			<Section title="Buổi học">
 				<div className="overflow-x-auto">
 					<DataTable
 						headers={["Ngày", "Giờ", "Chủ đề", "Trạng thái"]}
@@ -341,7 +341,7 @@ export function ClassSessionsSection({
 		<>
 			<Section
 				className="max-sm:[&>div:first-child]:flex-wrap"
-				title="Sessions"
+				title="Buổi học"
 				count={sessions.length}
 				action={
 					showAddSessionBtn || hasMissingZoom || showSliceBookBtn ? (

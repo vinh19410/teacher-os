@@ -579,7 +579,7 @@ function ClassDetailRoute() {
 				/>
 				<StatCard
 					num={sy ? String(sy.totalLessons) : "—"}
-					label="bài trong syllabus"
+					label="bài trong giáo trình"
 				/>
 				<StatCard
 					num={submissionStat.num}

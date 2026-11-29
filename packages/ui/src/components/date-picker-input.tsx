@@ -98,6 +98,8 @@ export function DatePickerInput({
 	const [internalInvalid, setInternalInvalid] = useState(false);
 	const [open, setOpen] = useState(false);
 	const lastEmittedIsoRef = useRef<string>(value);
+	const onInvalidChangeRef = useRef(onInvalidChange);
+	onInvalidChangeRef.current = onInvalidChange;
 
 	const resolveInitialYm = () => {
 		if (value && ISO_DATE_RE.test(value)) return value.slice(0, 7);
@@ -112,6 +114,7 @@ export function DatePickerInput({
 			lastEmittedIsoRef.current = value;
 			setDraftText(value ? formatViDateDisplay(value) : "");
 			setInternalInvalid(false);
+			onInvalidChangeRef.current?.(false);
 		}
 	}, [value]);
 
@@ -394,12 +397,15 @@ export function TimeInput24h({
 	const [draftText, setDraftText] = useState<string>(value);
 	const [internalInvalid, setInternalInvalid] = useState(false);
 	const lastEmittedTimeRef = useRef<string>(value);
+	const onInvalidChangeRef = useRef(onInvalidChange);
+	onInvalidChangeRef.current = onInvalidChange;
 
 	useEffect(() => {
 		if (value !== lastEmittedTimeRef.current) {
 			lastEmittedTimeRef.current = value;
 			setDraftText(value);
 			setInternalInvalid(false);
+			onInvalidChangeRef.current?.(false);
 		}
 	}, [value]);
 

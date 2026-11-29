@@ -102,7 +102,7 @@ test("bản copy của lớp không có nút import ghi đè (chỉ template)", 
 	// Auto-fill: template có skills=["Writing"] → chip tự bật, thỏa
 	// validation kỹ năng bắt buộc với lớp IELTS mà không cần bấm tay.
 	await classDialog
-		.getByLabel("Template giáo trình")
+		.getByLabel("Mẫu giáo trình")
 		.selectOption({ value: templateId });
 	// TemplatePicker (issue #394): kỹ năng render Tag trong vùng aria-live.
 	await expect(

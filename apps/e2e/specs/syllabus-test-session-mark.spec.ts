@@ -147,7 +147,7 @@ test("màn hình lớp không có select Loại; sửa buổi thi từ lớp gi�
 		.getByRole("button", { name: "Writing", exact: true })
 		.click();
 	await classDialog
-		.getByLabel("Template giáo trình")
+		.getByLabel("Mẫu giáo trình")
 		.selectOption({ value: templateId });
 	// TemplatePicker (issue #394): kỹ năng render dạng Tag trong vùng preview
 	// aria-live (nhãn "Kỹ năng giáo trình" cũ đã bỏ).

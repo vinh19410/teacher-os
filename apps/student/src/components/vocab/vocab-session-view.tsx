@@ -360,7 +360,8 @@ export function VocabSessionView({
 			<div className="flex items-center justify-between gap-4">
 				<div>
 					<p className="font-mono text-[11px] text-primary uppercase tracking-[0.2em]">
-						{isLearn ? "Học từ mới" : "Ôn tập SRS"} · {sessionData.deck.title}
+						{isLearn ? "Học từ mới" : "Ôn tập ngắt quãng"} ·{" "}
+						{sessionData.deck.title}
 					</p>
 					<p
 						data-testid="vocab-session-progress"

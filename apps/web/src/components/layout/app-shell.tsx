@@ -57,8 +57,8 @@ const ROUTE_CRUMBS: Record<string, string[]> = {
 	"/_auth/grading/$attemptId": ["Chấm bài"],
 	"/_auth/classes": ["Lớp học"],
 	"/_auth/classes/$classId": ["Lớp học"],
-	"/_auth/syllabus": ["Syllabus"],
-	"/_auth/syllabus/$syllabusId": ["Syllabus"],
+	"/_auth/syllabus": ["Giáo trình"],
+	"/_auth/syllabus/$syllabusId": ["Giáo trình"],
 	"/_auth/reports": ["Báo cáo phụ huynh"],
 	"/_auth/profile": ["Hồ sơ"],
 };
@@ -108,7 +108,7 @@ export function AppShell() {
 		badge: plan ? (
 			<span
 				data-testid="sidebar-user-plan"
-				className="ml-1 shrink-0 font-mono text-[10px] text-muted-foreground uppercase tracking-[0.08em]"
+				className="ml-1 shrink-0 font-mono text-foreground text-xs uppercase tracking-wide"
 			>
 				{plan}
 			</span>

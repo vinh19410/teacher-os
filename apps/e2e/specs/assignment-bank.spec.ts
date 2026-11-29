@@ -34,7 +34,7 @@ test("bank lists prompts with filters, search, and preview", async ({
 
 	await page.getByRole("button", { name: "Tạo đề khác" }).click();
 	await page.getByRole("button", { name: "Bản nháp" }).first().click();
-	await page.getByRole("button", { name: "Task 1 · 150 từ" }).first().click();
+	await page.getByRole("button", { name: "Bài 1 · 150 từ" }).first().click();
 	await page.getByLabel("Tiêu đề").fill("QC-208 Bank Chart Draft");
 	await fillRichEditor(
 		page,

@@ -151,7 +151,7 @@ describe("TEACHER_NAV v2", () => {
 			"Kinh doanh",
 		]);
 		// Accessible name e2e: /syllabus và /tuition giữ nhãn app đang có.
-		expect(ITEM_BY_HREF["/syllabus"]?.label).toBe("Syllabus");
+		expect(ITEM_BY_HREF["/syllabus"]?.label).toBe("Giáo trình");
 		expect(ITEM_BY_HREF["/tuition"]?.label).toBe("Doanh thu");
 		expect(ITEM_BY_HREF["/debts"]?.label).toBe("Công nợ");
 		expect(ITEM_BY_HREF["/dashboard"]?.label).toBe("Tổng quan");

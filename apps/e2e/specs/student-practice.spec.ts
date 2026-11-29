@@ -801,8 +801,8 @@ test.describe("Student practice catalog filters & facets (#884)", () => {
 				.locator("option")
 				.evaluateAll((opts) => opts.map((o) => (o as HTMLOptionElement).value)),
 		).toEqual(expectedCollections);
-		// Cả 15 đề đều mặc định band 7.0 -> không hiện dropdown Band chết 1 lựa chọn.
-		await expect(page.getByLabel("Band")).toHaveCount(0);
+		// Cả 15 đề đều mặc định band 7.0 -> không hiện dropdown Điểm band chết 1 lựa chọn.
+		await expect(page.getByLabel("Điểm band")).toHaveCount(0);
 
 		// Sang trang 2: dropdown Bộ đề giữ nguyên toàn bộ 4 nguồn.
 		await page.getByRole("button", { name: "Sau" }).click();

@@ -220,6 +220,10 @@ function StudentDetailRoute() {
 		throw notFound();
 	}
 
+	const zaloDigits = (student.zalo ?? "").replace(/\D+/g, "");
+	const phoneDigits = (student.phone ?? "").replace(/\D+/g, "");
+	const zaloTarget = zaloDigits.length >= 9 ? zaloDigits : phoneDigits;
+	const canMessageZalo = zaloTarget.length >= 9;
 	const lessons = data.lessons.filter((l) => l.sid === studentId);
 	const invoices = data.invoices.filter((i) => i.sid === studentId);
 	const assignments = studentAssignmentRows(data, studentId);
@@ -274,9 +278,25 @@ function StudentDetailRoute() {
 						<Button
 							variant="outline"
 							size="sm"
-							onClick={() =>
-								window.open(`https://zalo.me/${student.zalo}`, "_blank")
+							disabled={!canMessageZalo}
+							aria-label={
+								canMessageZalo
+									? "Nhắn Zalo"
+									: "Nhắn Zalo — chưa có số điện thoại"
 							}
+							title={
+								canMessageZalo
+									? "Nhắn Zalo"
+									: "Chưa có số điện thoại để nhắn Zalo"
+							}
+							onClick={() => {
+								if (!canMessageZalo) return;
+								window.open(
+									`https://zalo.me/${zaloTarget}`,
+									"_blank",
+									"noopener,noreferrer",
+								);
+							}}
 						>
 							Nhắn Zalo
 						</Button>
