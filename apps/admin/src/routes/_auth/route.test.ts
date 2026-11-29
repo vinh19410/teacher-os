@@ -1,7 +1,7 @@
 import { isRedirect } from "@tanstack/react-router";
 import { MAX_FALLBACK_AGE_MS } from "@teacher-os/auth/session-cache";
 import { WRONG_ROLE_NOTICE_STORAGE_KEY } from "@teacher-os/auth/wrong-role-notice";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HttpError } from "@/lib/query-client";
 
 const authMocks = vi.hoisted(() => {
@@ -128,6 +128,10 @@ describe("admin _auth route beforeLoad", () => {
 		authMocks.signOut.mockReset();
 		authMocks.apiJson.mockReset();
 		clearAdminGateCache();
+	});
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
 	});
 
 	it("redirects unauthenticated user to unified /login with /admin returnUrl", async () => {
@@ -264,6 +268,21 @@ describe("admin _auth route beforeLoad", () => {
 		});
 		expect(target).toBe("/login?returnUrl=%2Fadmin%2Flibrary%2Ftests");
 		expect(authMocks.clearSessionCache).not.toHaveBeenCalled();
+	});
+
+	it("does not mark wrong-role notice on hover preload redirect", async () => {
+		authMocks.getCachedSession.mockResolvedValueOnce({
+			data: {
+				user: { id: "u-teacher", email: "t@example.com", role: "teacher" },
+			},
+		});
+
+		const target = await expectRedirectHref("/library/tests", {
+			preload: true,
+		});
+		expect(target).toBe("/teacher");
+		expect(authMocks.clearSessionCache).toHaveBeenCalledTimes(1);
+		expect(noticeStore.has(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe(false);
 	});
 
 	it("falls back to getSession when getCachedSession is unavailable", async () => {

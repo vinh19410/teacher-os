@@ -477,6 +477,14 @@ describe("apps/lms worker fetch handler", () => {
 				from: "https://lms.staging.teacheros.io.vn/register?tab=signin",
 				to: "https://lms.staging.teacheros.io.vn/login?tab=signin",
 			},
+			{
+				from: "https://lms.msmy.io.vn/register?tab=",
+				to: "https://lms.msmy.io.vn/login?tab=signup",
+			},
+			{
+				from: "https://lms.msmy.io.vn/register?tab=unknown",
+				to: "https://lms.msmy.io.vn/login?tab=signup",
+			},
 		];
 		for (const { from, to } of cases) {
 			const res = await handleLmsRequest(

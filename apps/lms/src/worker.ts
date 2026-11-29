@@ -44,7 +44,8 @@ export function signupAliasLocation(url: URL): string | null {
 	if (!SIGNUP_ALIAS_PATHS.has(pathname)) return null;
 	const dest = new URL(url.href);
 	dest.pathname = "/login";
-	if (!dest.searchParams.has("tab")) {
+	const existingTab = dest.searchParams.get("tab");
+	if (existingTab !== "signin" && existingTab !== "signup") {
 		dest.searchParams.set("tab", "signup");
 	}
 	return dest.toString();

@@ -1,13 +1,15 @@
-import { beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import {
-	clearWrongRoleNotice,
 	markWrongRoleNotice,
-	peekWrongRoleNotice,
 	WRONG_ROLE_NOTICE_STORAGE_KEY,
 } from "./wrong-role-notice";
 
 describe("wrong-role notice flag", () => {
 	const store = new Map<string, string>();
+	const originalSessionStorage = Object.getOwnPropertyDescriptor(
+		globalThis,
+		"sessionStorage",
+	);
 
 	beforeEach(() => {
 		store.clear();
@@ -25,12 +27,22 @@ describe("wrong-role notice flag", () => {
 		});
 	});
 
-	test("mark then peek reads the flag and clear removes it", () => {
-		expect(peekWrongRoleNotice(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe(false);
+	afterEach(() => {
+		if (originalSessionStorage) {
+			Object.defineProperty(
+				globalThis,
+				"sessionStorage",
+				originalSessionStorage,
+			);
+		} else {
+			Reflect.deleteProperty(globalThis, "sessionStorage");
+		}
+	});
+
+	test("mark stores the flag under WRONG_ROLE_NOTICE_STORAGE_KEY", () => {
+		expect(store.has(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe(false);
 		markWrongRoleNotice();
-		expect(peekWrongRoleNotice(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe(true);
-		clearWrongRoleNotice(WRONG_ROLE_NOTICE_STORAGE_KEY);
-		expect(peekWrongRoleNotice(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe(false);
+		expect(store.get(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe("1");
 	});
 
 	test("storage failures are swallowed", () => {
@@ -49,9 +61,5 @@ describe("wrong-role notice flag", () => {
 			},
 		});
 		expect(() => markWrongRoleNotice()).not.toThrow();
-		expect(peekWrongRoleNotice(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe(false);
-		expect(() =>
-			clearWrongRoleNotice(WRONG_ROLE_NOTICE_STORAGE_KEY),
-		).not.toThrow();
 	});
 });

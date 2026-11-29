@@ -18,6 +18,7 @@ import {
 interface StudentShellProps {
 	userName?: string;
 	userEmail?: string;
+	showWrongRoleNotice?: boolean;
 	children: ReactNode;
 }
 
@@ -30,6 +31,7 @@ interface StudentShellProps {
 export function StudentShell({
 	userName,
 	userEmail,
+	showWrongRoleNotice = true,
 	children,
 }: StudentShellProps) {
 	const team = useStudentTeam();
@@ -73,7 +75,9 @@ export function StudentShell({
 			}
 			dismissOnKeyChange={pathname}
 		>
-			<WrongRoleNotice storageKey={WRONG_ROLE_NOTICE_STORAGE_KEY} />
+			{showWrongRoleNotice ? (
+				<WrongRoleNotice storageKey={WRONG_ROLE_NOTICE_STORAGE_KEY} />
+			) : null}
 			{children}
 		</Shell>
 	);

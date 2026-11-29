@@ -157,6 +157,7 @@ export function SignUpForm({
 							value={field.state.value}
 							onChange={(next) => {
 								resetFieldErrors(form, "password");
+								resetFieldErrors(form, "confirmPassword");
 								field.handleChange(next);
 							}}
 							onBlur={field.handleBlur}

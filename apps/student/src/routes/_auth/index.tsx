@@ -82,7 +82,7 @@ export function StudentOverviewPage() {
 
 	if (isLoading) {
 		return (
-			<StudentShell userEmail={sessionEmail}>
+			<StudentShell userEmail={sessionEmail} showWrongRoleNotice={false}>
 				<p role="status" className="text-muted-foreground text-sm">
 					Đang tải trang chủ…
 				</p>

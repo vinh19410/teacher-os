@@ -12,19 +12,3 @@ export function markWrongRoleNotice(): void {
 		// Private mode / non-browser: redirect vẫn đúng, chỉ thiếu banner.
 	}
 }
-
-export function peekWrongRoleNotice(storageKey: string): boolean {
-	try {
-		return sessionStorage.getItem(storageKey) === "1";
-	} catch {
-		return false;
-	}
-}
-
-export function clearWrongRoleNotice(storageKey: string): void {
-	try {
-		sessionStorage.removeItem(storageKey);
-	} catch {
-		// ignore
-	}
-}

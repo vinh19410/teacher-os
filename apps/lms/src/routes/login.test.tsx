@@ -449,5 +449,10 @@ describe("Unified /login route", () => {
 			document.querySelector("#signup-accept-terms-error")?.textContent,
 		).toContain("Vui lòng đồng ý với điều khoản sử dụng");
 		expect(authMock.signUpEmail).not.toHaveBeenCalled();
+
+		fireEvent.change(requireElement("#signup-password"), {
+			target: { value: "Password456!" },
+		});
+		expect(document.querySelector("#signup-confirm-password-error")).toBeNull();
 	});
 });

@@ -1,5 +1,5 @@
 import { WRONG_ROLE_NOTICE_STORAGE_KEY } from "@teacher-os/auth/wrong-role-notice";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { mockGetCachedSession, mockClearSessionCache, mockSignOut } = vi.hoisted(
 	() => ({
@@ -39,6 +39,10 @@ describe("_auth route beforeLoad guard", () => {
 				noticeStore.delete(key);
 			},
 		});
+	});
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
 	});
 
 	function callBeforeLoad(overrides: Partial<BeforeLoadContext>) {
@@ -286,5 +290,6 @@ describe("_auth route beforeLoad guard", () => {
 			},
 		});
 		expect(mockClearSessionCache).toHaveBeenCalledTimes(1);
+		expect(noticeStore.has(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe(false);
 	});
 });

@@ -87,7 +87,7 @@ export function TestTable({
 							<td className="whitespace-nowrap px-3 py-2 tabular-nums">
 								{item.partCount} part · {item.questionCount} câu
 							</td>
-							<td className="px-3 py-2 text-muted-foreground tabular-nums">
+							<td className="whitespace-nowrap px-3 py-2 text-muted-foreground tabular-nums">
 								{fmtDateTime(item.updatedAt)}
 							</td>
 							<td className="whitespace-nowrap px-3 py-2">

@@ -1,5 +1,5 @@
 import { WRONG_ROLE_NOTICE_STORAGE_KEY } from "@teacher-os/auth/wrong-role-notice";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
 	getCachedSession: vi.fn(),
@@ -86,6 +86,10 @@ describe("_auth route beforeLoad role guard", () => {
 				noticeStore.delete(key);
 			},
 		});
+	});
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
 	});
 
 	it("redirects to root /login with /student returnUrl without signing out when session data is null", async () => {
