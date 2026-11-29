@@ -275,7 +275,11 @@ export function PlacementErrorHighlighter({
 	};
 
 	return (
-		<div className="space-y-2" data-testid={`${skill}-error-highlighter`}>
+		<div
+			className="flex flex-col gap-3"
+			data-testid={`${skill}-error-highlighter`}
+		>
+			{hasText && <PlacementErrorLegend skill={skill} />}
 			{hasText ? (
 				<div
 					ref={textRef}
@@ -339,7 +343,17 @@ export function PlacementErrorHighlighter({
 
 			{hasText && (
 				<div className="flex flex-wrap items-center justify-between gap-2">
-					<PlacementErrorLegend skill={skill} />
+					<p
+						className="min-w-0 flex-1 text-muted-foreground text-xs"
+						aria-live="polite"
+					>
+						{reachedMax
+							? `Đã đủ ${PLACEMENT_ERRORS_MAX} lỗi — xoá bớt để thêm mới.`
+							: (selectionError ??
+								(selection
+									? `Đã chọn: “${selection.quote}”`
+									: `Bôi đen một đoạn trong ${skillLabel} rồi bấm “Thêm lỗi từ đoạn đã chọn”.`))}
+					</p>
 					<Button
 						variant="outline"
 						size="sm"
@@ -352,16 +366,6 @@ export function PlacementErrorHighlighter({
 						Thêm lỗi từ đoạn đã chọn
 					</Button>
 				</div>
-			)}
-			{hasText && (
-				<p className="text-muted-foreground text-xs" aria-live="polite">
-					{reachedMax
-						? `Đã đủ ${PLACEMENT_ERRORS_MAX} lỗi — xoá bớt để thêm mới.`
-						: (selectionError ??
-							(selection
-								? `Đã chọn: “${selection.quote}”`
-								: `Bôi đen một đoạn trong ${skillLabel} rồi bấm “Thêm lỗi từ đoạn đã chọn”.`))}
-				</p>
 			)}
 
 			{editor && (

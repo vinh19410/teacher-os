@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import { expect, type Page, test } from "@playwright/test";
-import { signUpViaApi } from "./helpers";
+import { captureFullElement, signUpViaApi } from "./helpers";
 import {
 	API_ORIGIN,
 	PROFILE_ORIGIN,
@@ -187,12 +187,23 @@ async function selectTextInHighlighter(page: Page, quote: string) {
 	}, quote);
 }
 
+/**
+ * Không tràn ngang ở document. Khi modal đang mở, overlay (`fixed inset-0 … overflow-y-auto`)
+ * là scroll container nên tràn ngang bên trong modal không đẩy được `scrollWidth` của
+ * document — kiểm thêm dialog và overlay của nó.
+ */
 async function expectNoHorizontalOverflow(page: Page, label: string) {
-	const overflow = await page.evaluate(
-		() =>
-			document.documentElement.scrollWidth >
-			document.documentElement.clientWidth,
-	);
+	const overflow = await page.evaluate(() => {
+		const doc = document.documentElement;
+		if (doc.scrollWidth > doc.clientWidth) return true;
+		const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+		const overlay = dialog?.parentElement ?? null;
+		return (
+			dialog !== null &&
+			(dialog.scrollWidth > dialog.clientWidth ||
+				(overlay !== null && overlay.scrollWidth > overlay.clientWidth))
+		);
+	});
 	expect(overflow, `không tràn ngang ở ${label}`).toBe(false);
 }
 
@@ -255,7 +266,13 @@ test.describe
 			await page.goto(`${TEACHER_BASE_URL}/leads`);
 			const table = page.getByTestId("leads-table");
 			await expect(table).toBeVisible();
-			await table.locator("tr", { hasText: phone }).click();
+			// Bấm ô đầu (thời gian gửi) thay vì tâm dòng: tâm dòng rơi vào link Zalo
+			// có stopPropagation nên không mở modal chi tiết.
+			await table
+				.locator("tr", { hasText: phone })
+				.locator("td")
+				.first()
+				.click();
 
 			const panel = page.getByTestId("placement-submission-panel");
 			await expect(panel).toBeVisible();
@@ -402,16 +419,22 @@ test.describe
 			const SPEAKING_PRONUNCIATION_COMMENT =
 				"Cần nhấn rõ âm cuối của danh từ số nhiều.";
 
+			// Nhận xét tiêu chí thu gọn sau nút "Thêm nhận xét" (#1081).
+			await page.getByTestId("writing-task-add-comment").click();
 			await page.getByTestId("writing-task-comment").fill(WRITING_TASK_COMMENT);
+			await page.getByTestId("writing-coherence-add-comment").click();
 			await page
 				.getByTestId("writing-coherence-comment")
 				.fill(WRITING_COHERENCE_COMMENT);
+			await page.getByTestId("writing-grammar-add-comment").click();
 			await page
 				.getByTestId("writing-grammar-comment")
 				.fill(WRITING_GRAMMAR_COMMENT);
+			await page.getByTestId("speaking-fluency-add-comment").click();
 			await page
 				.getByTestId("speaking-fluency-comment")
 				.fill(SPEAKING_FLUENCY_COMMENT);
+			await page.getByTestId("speaking-pronunciation-add-comment").click();
 			await page
 				.getByTestId("speaking-pronunciation-comment")
 				.fill(SPEAKING_PRONUNCIATION_COMMENT);
@@ -451,6 +474,8 @@ test.describe
 
 			// Chụp POT panel giáo viên (đủ 2 highlight + IELTS grading + màu slider + comment tiêu chí).
 			const potIssue = process.env.CAPTURE_POT_ISSUE?.trim();
+			// #1081: POT redesign panel — chụp trọn phần tử panel ở 3 viewport × light/dark.
+			const isRedesignPot = potIssue === "1081";
 			await writingHighlighter.scrollIntoViewIfNeeded();
 			for (const vp of VIEWPORTS) {
 				await page.setViewportSize({ width: vp.width, height: vp.height });
@@ -471,6 +496,25 @@ test.describe
 					await page.screenshot({
 						path: reportPath(`863-teacher-grading-dark-${vp.label}.png`),
 					});
+				} else if (isRedesignPot) {
+					await captureFullElement(
+						page,
+						panel,
+						reportPath(`1081-leads-grading-light-${vp.label}.png`),
+					);
+					await page.evaluate(() =>
+						document.documentElement.classList.add("dark"),
+					);
+					await expectNoHorizontalOverflow(page, `/leads dark ${vp.label}`);
+					await writingHighlighter.scrollIntoViewIfNeeded();
+					await captureFullElement(
+						page,
+						panel,
+						reportPath(`1081-leads-grading-dark-${vp.label}.png`),
+					);
+					await page.evaluate(() =>
+						document.documentElement.classList.remove("dark"),
+					);
 				} else {
 					await page.screenshot({
 						path: reportPath(`800-leads-grading-${vp.label}.png`),
@@ -485,7 +529,7 @@ test.describe
 			await expectNoHorizontalOverflow(page, "/leads reflow 320px");
 
 			await page.setViewportSize({ width: 1440, height: 900 });
-			if (potIssue !== "863") {
+			if (!potIssue) {
 				await page.evaluate(() =>
 					document.documentElement.classList.add("dark"),
 				);
@@ -497,6 +541,95 @@ test.describe
 					document.documentElement.classList.remove("dark"),
 				);
 			}
+			// Thanh hành động bám đáy scrollport khi cuộn giữa panel — chứng minh
+			// `position: sticky` hoạt động bên trong `@container`. Scrollport là
+			// overlay của modal (`fixed inset-0 … py-8`), nên đáy thanh = đáy
+			// overlay − padding-bottom overlay − 8px (`bottom-2`). Bound chặt ±2px:
+			// thanh không bám sẽ nằm dưới đáy scrollport (y lớn hơn nhiều). Chạy ở
+			// mọi lượt, không chỉ POT, để bắt hồi quy.
+			const actionBar = page.getByTestId("placement-grading-action-bar");
+			const expectStuckBar = async (label: string) => {
+				const stuckBar = (await actionBar.boundingBox()) as {
+					y: number;
+					height: number;
+				};
+				const expectedStuckBottom = await page.evaluate(() => {
+					let node = document.querySelector(
+						'[data-testid="placement-grading-action-bar"]',
+					)?.parentElement;
+					while (
+						node &&
+						!["auto", "scroll"].includes(getComputedStyle(node).overflowY)
+					) {
+						node = node.parentElement;
+					}
+					if (!node) return null;
+					return (
+						node.getBoundingClientRect().bottom -
+						Number.parseFloat(getComputedStyle(node).paddingBottom) -
+						8
+					);
+				});
+				expect(expectedStuckBottom).not.toBeNull();
+				expect(
+					Math.abs(stuckBar.y + stuckBar.height - (expectedStuckBottom ?? 0)),
+					`thanh hành động bám đáy scrollport (${label})`,
+				).toBeLessThanOrEqual(2);
+			};
+			// Control được cuộn vào view nhờ focus nằm trên thanh sticky
+			// (scroll-margin-bottom). Blur trước: Chromium không cuộn khi focus lại
+			// phần tử đang giữ focus; sau đó kéo control xuống sát đáy scrollport bằng
+			// `block: "end"` — phép cuộn tính theo scroll-margin-box giống focus/fragment,
+			// nên đáy control phải dừng trên đỉnh thanh. Thanh phải nằm trong viewport,
+			// nếu không phép so sánh vô nghĩa.
+			const expectFocusedControlAboveBar = async (label: string) => {
+				await page.evaluate(() =>
+					(document.activeElement as HTMLElement | null)?.blur(),
+				);
+				await panel.evaluate((el) => el.scrollIntoView({ block: "start" }));
+				const slider = page.locator("#speaking-pronunciation-slider");
+				await slider.focus();
+				const focusedBottom = await page.evaluate(
+					() => document.activeElement?.getBoundingClientRect().bottom ?? 0,
+				);
+				expect(
+					focusedBottom,
+					`control vừa focus được cuộn vào viewport (${label})`,
+				).toBeLessThanOrEqual(page.viewportSize()?.height ?? 0);
+				await slider.evaluate((el) => el.scrollIntoView({ block: "end" }));
+				const barAfterFocus = (await actionBar.boundingBox()) as {
+					y: number;
+					height: number;
+				};
+				expect(
+					barAfterFocus.y + barAfterFocus.height,
+					`thanh hành động trong viewport sau focus (${label})`,
+				).toBeLessThanOrEqual(page.viewportSize()?.height ?? 0);
+				const activeBottom = await page.evaluate(
+					() => document.activeElement?.getBoundingClientRect().bottom ?? 0,
+				);
+				expect(
+					activeBottom,
+					`control vừa focus nằm trên thanh sticky (${label})`,
+				).toBeLessThanOrEqual(barAfterFocus.y);
+			};
+			await page.evaluate(() =>
+				document.documentElement.classList.remove("dark"),
+			);
+			await writingHighlighter.scrollIntoViewIfNeeded();
+			await expectStuckBar("1440x900");
+			if (isRedesignPot) {
+				await page.screenshot({
+					path: reportPath("1081-leads-stickybar-desktop-1440x900.png"),
+				});
+			}
+			await expectFocusedControlAboveBar("1440x900");
+			// Ở 375px checklist và 2 nút xếp chồng → thanh cao hơn; `scroll-mb-64`
+			// phải vẫn đủ cho control focus không bị che.
+			await page.setViewportSize({ width: 375, height: 812 });
+			await expectStuckBar("375x812");
+			await expectFocusedControlAboveBar("375x812");
+			await page.setViewportSize({ width: 1440, height: 900 });
 
 			await writingHighlighter
 				.getByRole("button", { name: "Xoá lỗi 1" })
@@ -563,7 +696,15 @@ test.describe
 					page,
 					`/leads pdf-card light ${vp.label}`,
 				);
-				if (potIssue !== "863") {
+				if (isRedesignPot) {
+					if (vp.label === "desktop-1440x900") {
+						await captureFullElement(
+							page,
+							panel,
+							reportPath("1081-leads-graded-light-desktop-1440x900.png"),
+						);
+					}
+				} else if (potIssue !== "863") {
 					await pdfCard.scrollIntoViewIfNeeded();
 					await page.screenshot({
 						path: reportPath(`853-placement-pdf-panel-light-${vp.label}.png`),
@@ -576,7 +717,15 @@ test.describe
 					page,
 					`/leads pdf-card dark ${vp.label}`,
 				);
-				if (potIssue !== "863") {
+				if (isRedesignPot) {
+					if (vp.label === "desktop-1440x900") {
+						await captureFullElement(
+							page,
+							panel,
+							reportPath("1081-leads-graded-dark-desktop-1440x900.png"),
+						);
+					}
+				} else if (potIssue !== "863") {
 					await pdfCard.scrollIntoViewIfNeeded();
 					await page.screenshot({
 						path: reportPath(`853-placement-pdf-panel-dark-${vp.label}.png`),

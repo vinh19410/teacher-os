@@ -171,12 +171,23 @@ function correctAnswers() {
 	return { listening, vocabGrammar, reading };
 }
 
+/**
+ * Không tràn ngang ở document. Khi modal đang mở, overlay (`fixed inset-0 … overflow-y-auto`)
+ * là scroll container nên tràn ngang bên trong modal không đẩy được `scrollWidth` của
+ * document — kiểm thêm dialog và overlay của nó.
+ */
 async function expectNoHorizontalOverflow(page: Page, label: string) {
-	const overflow = await page.evaluate(
-		() =>
-			document.documentElement.scrollWidth >
-			document.documentElement.clientWidth,
-	);
+	const overflow = await page.evaluate(() => {
+		const doc = document.documentElement;
+		if (doc.scrollWidth > doc.clientWidth) return true;
+		const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+		const overlay = dialog?.parentElement ?? null;
+		return (
+			dialog !== null &&
+			(dialog.scrollWidth > dialog.clientWidth ||
+				(overlay !== null && overlay.scrollWidth > overlay.clientWidth))
+		);
+	});
 	expect(overflow, `không tràn ngang ở ${label}`).toBe(false);
 }
 
@@ -297,7 +308,12 @@ test.describe
 			await page.goto(`${TEACHER_BASE_URL}/leads`);
 			const table = page.getByTestId("leads-table");
 			await expect(table).toBeVisible();
-			await table.locator("tr", { hasText: phone }).click();
+			// Bấm ô đầu (thời gian gửi): tâm dòng rơi vào link Zalo có stopPropagation.
+			await table
+				.locator("tr", { hasText: phone })
+				.locator("td")
+				.first()
+				.click();
 
 			const panel = page.getByTestId("placement-submission-panel");
 			await expect(panel).toBeVisible();

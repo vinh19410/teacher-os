@@ -101,6 +101,24 @@ function selectSource(start: number, end: number) {
 }
 
 describe("PlacementErrorHighlighter", () => {
+	it("chú giải lỗi đứng trên khối bài viết (redesign #1081)", () => {
+		render(
+			<PlacementErrorHighlighter
+				skill="writing"
+				text={TEXT}
+				emptyText=""
+				errors={[]}
+				onChange={() => {}}
+			/>,
+		);
+		const legend = screen.getByLabelText("Chú giải loại lỗi");
+		const textBlock = screen.getByTestId("writing-highlight-text");
+		// Kết quả mô tả textBlock so với legend: FOLLOWING = textBlock đứng sau legend.
+		expect(
+			legend.compareDocumentPosition(textBlock) &
+				Node.DOCUMENT_POSITION_FOLLOWING,
+		).not.toBe(0);
+	});
 	it("tô lỗi Writing theo 4 tiêu chí IELTS tiếng Anh, kèm chú giải màu không lẫn Speaking/nhãn cũ", () => {
 		render(<Harness />);
 		const marks = screen.getAllByTestId("writing-error-mark");

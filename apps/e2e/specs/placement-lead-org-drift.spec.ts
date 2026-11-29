@@ -396,7 +396,12 @@ test.describe
 
 				// Mở modal/panel chi tiết bài nộp và chụp POT light + dark.
 				await teacherPage.setViewportSize({ width: 1440, height: 900 });
-				await table.locator("tr", { hasText: "Thí Sinh Drift E2E" }).click();
+				// Bấm ô đầu (thời gian gửi): tâm dòng rơi vào link Zalo có stopPropagation.
+				await table
+					.locator("tr", { hasText: "Thí Sinh Drift E2E" })
+					.locator("td")
+					.first()
+					.click();
 				const panel = teacherPage.getByTestId("placement-submission-panel");
 				await expect(panel).toBeVisible();
 				await expect(panel).toContainText(
