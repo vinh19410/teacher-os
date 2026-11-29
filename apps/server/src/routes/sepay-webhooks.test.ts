@@ -286,8 +286,91 @@ describe("SePay standard webhook (/webhooks/sepay)", () => {
 		expect(rowC?.paidAmount).toBe(600000);
 		expect(rowC?.status).toBe("paid");
 
-		// 4. Non-VA or other-VA transfer on same source account must NOT touch orgC
-		const before = (await libsql.select().from(paymentTransaction)).length;
+		// 4. Missing-TKP transfer with own invoice code (MSMY or TOS) or glued SEVQR/TKP matches orgC;
+		// already-paid own invoice logs invoice_paid; other-VA / no-code / unknown / foreign stay skipped.
+		await libsql.insert(invoice).values([
+			{
+				id: "inv-C2",
+				orgId: orgC,
+				studentId: "stu-C",
+				amount: 500000,
+				status: "unpaid",
+				paymentCode: "MSMY9A9B9C9D",
+				payToken: "tok-C2-abc123def456ghi",
+			},
+			{
+				id: "inv-C3",
+				orgId: orgC,
+				studentId: "stu-C",
+				amount: 250000,
+				status: "unpaid",
+				paymentCode: "TOS9D9C9B9A",
+				payToken: "tok-C3-abc123def456ghi",
+			},
+			{
+				id: "inv-C4",
+				orgId: orgC,
+				studentId: "stu-C",
+				amount: 150000,
+				status: "unpaid",
+				paymentCode: "TOS8E8F8G8H",
+				payToken: "tok-C4-abc123def456ghi",
+			},
+		]);
+
+		await postSigned(
+			payload({
+				id: 2006,
+				accountNumber: "5555666677",
+				subAccount: "",
+				content: "MSMY9A9B9C9D hoc phi",
+				transferAmount: 300000,
+				referenceCode: "FT-C6",
+			}),
+		);
+		await postSigned(
+			payload({
+				id: 2007,
+				accountNumber: "5555666677",
+				subAccount: "",
+				content: "SEVQRTKPMMYMSMY9A9B9C9D",
+				transferAmount: 200000,
+				referenceCode: "FT-C7",
+			}),
+		);
+		const rowC2 = await invoiceRow("inv-C2");
+		expect(rowC2?.paidAmount).toBe(500000);
+		expect(rowC2?.status).toBe("paid");
+
+		await postSigned(
+			payload({
+				id: 2008,
+				accountNumber: "5555666677",
+				subAccount: "",
+				content: "TKPMMYTOS9D9C9B9A",
+				transferAmount: 250000,
+				referenceCode: "FT-C8",
+			}),
+		);
+		const rowC3 = await invoiceRow("inv-C3");
+		expect(rowC3?.paidAmount).toBe(250000);
+		expect(rowC3?.status).toBe("paid");
+
+		await postSigned(
+			payload({
+				id: 2009,
+				accountNumber: "5555666677",
+				subAccount: "",
+				content: "TOS8E8F8G8H",
+				transferAmount: 150000,
+				referenceCode: "FT-C9",
+			}),
+		);
+		const rowC4 = await invoiceRow("inv-C4");
+		expect(rowC4?.paidAmount).toBe(150000);
+		expect(rowC4?.status).toBe("paid");
+
+		// Already-paid own invoice without TKP logs unmatched invoice_paid without over-crediting
 		await postSigned(
 			payload({
 				id: 2004,
@@ -298,6 +381,18 @@ describe("SePay standard webhook (/webhooks/sepay)", () => {
 				referenceCode: "FT-C4",
 			}),
 		);
+		const [paidRetryTx] = await libsql
+			.select()
+			.from(paymentTransaction)
+			.where(eq(paymentTransaction.providerTxnId, "2004"));
+		expect(paidRetryTx?.orgId).toBe(orgC);
+		expect(paidRetryTx?.matchStatus).toBe("unmatched");
+		expect(paidRetryTx?.unmatchedReason).toBe("invoice_paid");
+		rowC = await invoiceRow("inv-C1");
+		expect(rowC?.paidAmount).toBe(600000);
+
+		const beforeSkipped = (await libsql.select().from(paymentTransaction))
+			.length;
 		await postSigned(
 			payload({
 				id: 2005,
@@ -308,11 +403,175 @@ describe("SePay standard webhook (/webhooks/sepay)", () => {
 				referenceCode: "FT-C5",
 			}),
 		);
+		await postSigned(
+			payload({
+				id: 2010,
+				accountNumber: "5555666677",
+				subAccount: "OTHER",
+				content: "MSMY9A9B9C9D",
+				transferAmount: 100000,
+				referenceCode: "FT-C10",
+			}),
+		);
+		await postSigned(
+			payload({
+				id: 2011,
+				accountNumber: "5555666677",
+				subAccount: "",
+				content: "chuyen khoan ca nhan",
+				transferAmount: 100000,
+				referenceCode: "FT-C11",
+			}),
+		);
+		await postSigned(
+			payload({
+				id: 2012,
+				accountNumber: "5555666677",
+				subAccount: "",
+				content: "MSMYZZZZ9999",
+				transferAmount: 100000,
+				referenceCode: "FT-C12",
+			}),
+		);
+		await postSigned(
+			payload({
+				id: 2013,
+				accountNumber: "5555666677",
+				subAccount: "",
+				content: "TOS7K2M9QXA",
+				transferAmount: 100000,
+				referenceCode: "FT-C13",
+			}),
+		);
+		expect((await libsql.select().from(paymentTransaction)).length).toBe(
+			beforeSkipped,
+		);
+	});
+
+	test("two VA orgs sharing source account route no-TKP transfers strictly to the invoice owner org", async () => {
+		const orgD = crypto.randomUUID();
+		await client.execute({
+			sql: "INSERT INTO organization (id, name, created_at) VALUES (?, 'Academy D', 1000)",
+			args: [orgD],
+		});
+		await client.execute({
+			sql: "INSERT INTO student (id, org_id, name, phone, email, zalo, created_at) VALUES ('stu-D', ?, 'HV D', '0902', 'd@example.com', '', 1000)",
+			args: [orgD],
+		});
+		await libsql.insert(orgBankLink).values({
+			orgId: orgD,
+			status: "linked",
+			brandName: "MBBank",
+			bankBin: "970422",
+			bankCode: "MB",
+			accountNumber: "5555666677",
+			vaCode: "OTHER",
+			accountHolderName: "TEACHER D",
+			pastBankAccountXids: "[]",
+		});
+		await libsql.insert(invoice).values({
+			id: "inv-D1",
+			orgId: orgD,
+			studentId: "stu-D",
+			amount: 350000,
+			status: "unpaid",
+			paymentCode: "MSMYDDDD7777",
+			payToken: "tok-D1-abc123def456ghi",
+		});
+
+		const res = await postSigned(
+			payload({
+				id: 2014,
+				accountNumber: "5555666677",
+				subAccount: "",
+				content: "MSMYDDDD7777 hoc phi",
+				transferAmount: 350000,
+				referenceCode: "FT-D1",
+			}),
+		);
+		expect(res.status).toBe(200);
+
+		const rowD = await invoiceRow("inv-D1");
+		expect(rowD?.paidAmount).toBe(350000);
+		expect(rowD?.status).toBe("paid");
+		const [txD] = await libsql
+			.select()
+			.from(paymentTransaction)
+			.where(eq(paymentTransaction.providerTxnId, "2014"));
+		expect(txD?.orgId).toBe(orgD);
+	});
+
+	test("past_bank_account_xids ignores accounts actively linked by another org or the same org", async () => {
+		const orgOld = crypto.randomUUID();
+		const orgNew = crypto.randomUUID();
+		for (const [orgId, stuId, acc, vaCode, past] of [
+			[orgOld, "stu-Old", "0666555444", "", ["0777888999"]],
+			[orgNew, "stu-New", "0777888999", "NEWVA", []],
+		] as const) {
+			await client.execute({
+				sql: "INSERT INTO organization (id, name, created_at) VALUES (?, ?, 1000)",
+				args: [orgId, `Academy ${stuId}`],
+			});
+			await client.execute({
+				sql: "INSERT INTO student (id, org_id, name, phone, email, zalo, created_at) VALUES (?, ?, 'HV', '0903', ?, '', 1000)",
+				args: [stuId, orgId, `${stuId}@example.com`],
+			});
+			await libsql.insert(orgBankLink).values({
+				orgId,
+				status: "linked",
+				brandName: "MBBank",
+				bankBin: "970422",
+				bankCode: "MB",
+				accountNumber: acc,
+				vaCode,
+				accountHolderName: "TEACHER",
+				pastBankAccountXids: JSON.stringify(past),
+			});
+		}
+		await libsql.insert(invoice).values({
+			id: "inv-Old1",
+			orgId: orgOld,
+			studentId: "stu-Old",
+			amount: 200000,
+			status: "unpaid",
+			paymentCode: "MSMYOLD11111",
+			payToken: "tok-Old1-abc123def456ghi",
+		});
+
+		const before = (await libsql.select().from(paymentTransaction)).length;
+		await postSigned(
+			payload({
+				id: 2015,
+				accountNumber: "0777888999",
+				subAccount: "",
+				content: "MSMYOLD11111",
+				transferAmount: 200000,
+				referenceCode: "FT-OLD-1",
+			}),
+		);
 		expect((await libsql.select().from(paymentTransaction)).length).toBe(
 			before,
 		);
-		rowC = await invoiceRow("inv-C1");
-		expect(rowC?.paidAmount).toBe(600000);
+		expect((await invoiceRow("inv-Old1"))?.paidAmount).toBe(0);
+
+		// Same-org re-linked account with vaCode must not bypass VA filter via past_bank_account_xids
+		await libsql
+			.update(orgBankLink)
+			.set({ pastBankAccountXids: JSON.stringify(["5555666677"]) })
+			.where(eq(orgBankLink.orgId, orgC));
+		await postSigned(
+			payload({
+				id: 2016,
+				accountNumber: "5555666677",
+				subAccount: "",
+				content: "MSMYZZZZ8888",
+				transferAmount: 100000,
+				referenceCode: "FT-C16",
+			}),
+		);
+		expect((await libsql.select().from(paymentTransaction)).length).toBe(
+			before,
+		);
 	});
 
 	test("resolves old account from pastBankAccountXids after relink", async () => {

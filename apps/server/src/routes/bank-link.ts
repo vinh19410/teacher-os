@@ -12,17 +12,23 @@ import {
 	matchesTkpVa,
 	normalizeVaCode,
 } from "@teacher-os/api/lib/vietqr";
+import { invoice } from "@teacher-os/db/schema/invoice";
 import { orgBankLink } from "@teacher-os/db/schema/org-bank-link";
-import { and, eq, ne } from "drizzle-orm";
+import { and, eq, inArray, ne } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import type { z } from "zod";
 import type { Db, KernelCtx } from "../app";
 import {
 	clientTransactionToIngest,
 	ingestTransaction,
+	resolveScannedPaymentCode,
 } from "../lib/payments/ingest-transaction";
 import { requireFinanceRole } from "../lib/require-finance-role";
-import { type SepayContext, SepayError } from "../lib/sepay/sepay-client";
+import {
+	type SepayContext,
+	SepayError,
+	type SepayTransaction,
+} from "../lib/sepay/sepay-client";
 
 type Env = { Variables: { kernelCtx: KernelCtx } };
 type BankLinkContext = Context<Env>;
@@ -32,6 +38,31 @@ type OrgBankLinkRow = typeof orgBankLink.$inferSelect;
 export function maskAccount(accountNumber: string): string {
 	const tail = accountNumber.slice(-4);
 	return tail ? `•••${tail}` : "•••";
+}
+
+const INVOICE_CODE_QUERY_CHUNK = 50;
+
+async function findOwnInvoiceCodes(
+	db: Db,
+	orgId: string,
+	codes: string[],
+): Promise<Set<string>> {
+	const owned = new Set<string>();
+	if (codes.length === 0) return owned;
+	const unique = Array.from(new Set(codes));
+	for (let i = 0; i < unique.length; i += INVOICE_CODE_QUERY_CHUNK) {
+		const chunk = unique.slice(i, i + INVOICE_CODE_QUERY_CHUNK);
+		const rows = await db
+			.select({ paymentCode: invoice.paymentCode })
+			.from(invoice)
+			.where(
+				and(eq(invoice.orgId, orgId), inArray(invoice.paymentCode, chunk)),
+			);
+		for (const r of rows) {
+			if (r.paymentCode) owned.add(r.paymentCode);
+		}
+	}
+	return owned;
 }
 
 function parsePastAccounts(raw: string | null | undefined): string[] {
@@ -358,13 +389,31 @@ export function bankLinkRoutes(deps: {
 			row?.accountNumber ?? "",
 		).toLowerCase();
 		const currentVaCode = normalizeVaCode(row?.vaCode ?? "");
-		const pastAccounts = Array.from(
+		const rawPastAccounts = Array.from(
 			new Set(
 				parsePastAccounts(row?.pastBankAccountXids)
 					.map((acc) => normalizeBankAccountNumber(acc).toLowerCase())
 					.filter((acc) => Boolean(acc) && acc !== currentAcc),
 			),
 		);
+		let pastAccounts = rawPastAccounts;
+		if (rawPastAccounts.length > 0) {
+			const claimedRows = await db
+				.select({ accountNumber: orgBankLink.accountNumber })
+				.from(orgBankLink)
+				.where(
+					and(
+						eq(orgBankLink.status, "linked"),
+						ne(orgBankLink.orgId, ctx.orgId),
+					),
+				);
+			const claimedAccounts = new Set(
+				claimedRows
+					.map((r) => normalizeBankAccountNumber(r.accountNumber).toLowerCase())
+					.filter(Boolean),
+			);
+			pastAccounts = rawPastAccounts.filter((acc) => !claimedAccounts.has(acc));
+		}
 		if (!row || (!currentAcc && pastAccounts.length === 0)) {
 			return c.json({ scanned: 0, matched: 0, unmatched: 0 });
 		}
@@ -394,12 +443,45 @@ export function bankLinkRoutes(deps: {
 					page,
 					perPage: 100,
 				});
+				const fallbackCandidates = new Map<SepayTransaction, string>();
+				if (currentAcc !== "" && currentVaCode !== "") {
+					for (const tx of result.data) {
+						const acc = normalizeBankAccountNumber(
+							tx.accountNumber,
+						).toLowerCase();
+						const va = normalizeBankAccountNumber(tx.va).toLowerCase();
+						if (
+							acc === currentAcc &&
+							va === "" &&
+							!matchesTkpVa({
+								vaCode: currentVaCode,
+								subAccount: tx.va,
+								content: tx.transactionContent,
+							})
+						) {
+							const code = resolveScannedPaymentCode(
+								tx.code,
+								tx.transactionContent,
+							);
+							if (code) fallbackCandidates.set(tx, code);
+						}
+					}
+				}
+				const ownInvoiceCodes =
+					fallbackCandidates.size > 0
+						? await findOwnInvoiceCodes(
+								db,
+								ctx.orgId,
+								Array.from(fallbackCandidates.values()),
+							)
+						: new Set<string>();
+
 				for (const tx of result.data) {
 					const acc = normalizeBankAccountNumber(
 						tx.accountNumber,
 					).toLowerCase();
 					const va = normalizeBankAccountNumber(tx.va).toLowerCase();
-					const matchesCurrent =
+					const matchesCurrentByVa =
 						currentAcc !== "" &&
 						(currentVaCode !== ""
 							? acc === currentAcc &&
@@ -409,10 +491,18 @@ export function bankLinkRoutes(deps: {
 									content: tx.transactionContent,
 								})
 							: acc === currentAcc || (va !== "" && va === currentAcc));
+					const fallbackCode = fallbackCandidates.get(tx);
+					const matchesCurrentByOwnInvoiceCode =
+						fallbackCode !== undefined && ownInvoiceCodes.has(fallbackCode);
 					const matchesPast =
 						(acc !== "" && pastAccounts.includes(acc)) ||
 						(va !== "" && pastAccounts.includes(va));
-					if (!matchesCurrent && !matchesPast) continue;
+					if (
+						!matchesCurrentByVa &&
+						!matchesCurrentByOwnInvoiceCode &&
+						!matchesPast
+					)
+						continue;
 
 					scanned += 1;
 					const outcome = await ingestTransaction(
@@ -421,7 +511,7 @@ export function bankLinkRoutes(deps: {
 							...clientTransactionToIngest(tx),
 							orgId: ctx.orgId,
 						},
-						{ saveNoCode: true },
+						{ saveNoCode: !matchesCurrentByOwnInvoiceCode },
 					);
 					if (outcome === "matched") matched += 1;
 					else if (outcome === "unmatched") unmatched += 1;

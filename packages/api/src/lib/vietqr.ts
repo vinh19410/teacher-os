@@ -48,7 +48,7 @@ export function matchesTkpVa(input: {
 	if (!prefix) return true;
 	const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 	const contentRe = new RegExp(
-		`(?:^|[^A-Z0-9])${escaped}(?=$|[^A-Z0-9]|MSMY|TOS)`,
+		`(?:^|[^A-Z0-9])(?:SEVQR)?${escaped}(?=$|[^A-Z0-9]|(?:MSMY|TOS)[0-9A-HJKMNP-TV-Z]{8}(?=$|[^A-Z0-9]))`,
 		"i",
 	);
 	return contentRe.test(input.content ?? "");
