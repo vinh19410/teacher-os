@@ -107,7 +107,7 @@ test("writing task1 map is never image/pin-gated (skill-qualified)", async ({
 	await page.goto("/teacher/assignments/new");
 
 	await page.getByRole("button", { name: "Writing", exact: true }).click();
-	await page.getByRole("button", { name: "Task 1 · 150 từ" }).click();
+	await page.getByRole("button", { name: "Bài 1 · 150 từ" }).click();
 	await page.getByRole("button", { name: "Bản đồ" }).click();
 
 	await page.getByLabel("Tiêu đề").fill("QC-271 Writing Map");

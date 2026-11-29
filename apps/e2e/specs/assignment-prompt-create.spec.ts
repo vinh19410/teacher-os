@@ -516,7 +516,7 @@ test("type change with authored content confirms; same-skill keeps transcript (F
 	);
 
 	// First real change: teacher cancels → nothing is wiped.
-	await page.getByRole("button", { name: "Multiple choice" }).click();
+	await page.getByRole("button", { name: "Trắc nghiệm" }).click();
 	await expect.poll(() => confirms).toBe(1);
 	await expect(
 		page.getByLabel("Nội dung câu hỏi phía học viên").first(),
@@ -524,7 +524,7 @@ test("type change with authored content confirms; same-skill keeps transcript (F
 
 	// Second change: teacher accepts → type changes, transcript carries over
 	// within the same skill, answers reset.
-	await page.getByRole("button", { name: "Multiple choice" }).click();
+	await page.getByRole("button", { name: "Trắc nghiệm" }).click();
 	await expect.poll(() => confirms).toBe(2);
 	await expect(
 		page.getByRole("button", { name: "Câu 1: A" }).first(),
