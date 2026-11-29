@@ -357,7 +357,8 @@ test.describe("Student class card & class detail page", () => {
 			.getByRole("listitem")
 			.filter({ hasText: "Study Pack Ngày 3" });
 		await expect(day3Row).toBeVisible();
-		await expect(day3Row).toContainText("Có thể làm trước");
+		await expect(day3Row).not.toContainText("Có thể làm trước");
+		await expect(day3Row.getByTestId("study-pack-status-badge")).toHaveCount(0);
 		await day3Row
 			.getByRole("link", { name: "Làm bài: Study Pack Ngày 3" })
 			.click();

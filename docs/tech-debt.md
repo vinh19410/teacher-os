@@ -18,7 +18,6 @@ Bạn điền vào cột "Trả lời" hoặc trả lời trong chat, mình sẽ
 | # | Câu hỏi | Liên quan | Trả lời |
 |---|---------|-----------|---------|
 | Q1 | Có được nâng `better-auth` lên ≥1.7.7 ngay, trước khi làm #578 không? | TD-01 | Có, nâng ngay (2026-11-04) |
-| Q2 | Dự kiến bật SePay khi nào, hay chưa có kế hoạch? Câu trả lời này quyết định mức ưu tiên của TD-04. | TD-04 | |
 | Q3 | Có cần bật E2E trên CI cho PR vào `develop` hoặc staging không? Hiện `e2e.yml` đã chạy cho PR vào `main` và `deploy.yml` prod, còn PR vào `develop` và staging chưa chạy E2E. | TD-06 | |
 | Q4 | Mỗi tuần hoặc mỗi đợt release, bạn muốn dành bao nhiêu thời gian trả nợ (ví dụ 20%, hay một đợt riêng)? | TD-07, TD-08 | |
 | Q5 | Với repo nặng: chỉ dừng thêm file nặng từ nay, hay chấp nhận viết lại lịch sử git để giảm dung lượng? Viết lại lịch sử sẽ làm đổi hash và ảnh hưởng mọi clone. | TD-12 | |
@@ -42,7 +41,7 @@ Mức ưu tiên:
 | TD-01 | P0 | `better-auth` nằm trong dải advisory critical | Bảo mật | Đã nâng trên nhánh, chờ staging |
 | TD-02 | P1 | `dompurify` có advisory, nâng bản dễ | Bảo mật | Mở |
 | TD-03 | P1 | Một số secret không được redact trong cấu hình deploy | Bảo mật | Mở |
-| TD-04 | P1 | Lỗi SePay Bank Hub phải sửa trước khi bật (#329) | Thanh toán | Chờ Q2 |
+| TD-04 | P1 | Lỗi thanh toán SePay phải sửa trước khi bật (#329) | Thanh toán | Còn H6 |
 | TD-05 | P2 | Chưa thấy test IDOR cho media bài nộp | Test | Cần xác minh |
 | TD-06 | P2 | E2E trên CI chỉ chạy ở PR `main` và deploy prod | Quy trình | Chờ Q3 |
 | TD-07 | P2 | File nguồn quá lớn | Kiến trúc | Chờ Q4 |
@@ -85,18 +84,17 @@ SELECT provider_id, account_id, count(*) FROM account GROUP BY 1, 2 HAVING count
 
 ### TD-03: Secret không được redact trong cấu hình deploy
 
-- **Bằng chứng:** `packages/infra/alchemy.run.ts:222` dùng `Config.string` cho `RESEND_API_KEY`, và các secret `SEPAY_BANKHUB_*` đi theo cùng pattern, vì `redacted` không kết hợp được với `withDefault`. Nợ này đã được ghi từ release 0.0.7 (`plans/journals/2026-10-01-ship-release-0011-mail-env-deploy-fix.md`).
+- **Bằng chứng:** `packages/infra/alchemy.run.ts` dùng `Config.String(...).pipe(Config.withDefault(""))` cho `RESEND_API_KEY`, và các secret `SEPAY_WEBHOOK_SECRET`, `SEPAY_API_TOKEN` đi theo cùng pattern, vì `redacted` không kết hợp được với `withDefault`. Nợ này đã được ghi từ release 0.0.7 (`plans/journals/2026-10-01-ship-release-0011-mail-env-deploy-fix.md`).
 - **Hướng xử lý:** bỏ `withDefault` với secret, dùng `Config.redacted` kèm `Config.option` hoặc cách tương đương, rồi xử lý giá trị rỗng trong code. Cần kiểm tra phía Cloudflare để biết biến đang là secret hay plain text.
 
-### TD-04: Lỗi SePay Bank Hub phải sửa trước khi bật (#329)
+### TD-04: Lỗi thanh toán SePay phải sửa trước khi bật (#329)
 
-- **Trạng thái:** tính năng đang tắt, secret rỗng thì route trả 503 `BANKHUB_DISABLED`, nên chưa ảnh hưởng người dùng.
+- **Trạng thái:** release v0.0.32 bật SePay chuẩn ở production (environment `production` đã có `SEPAY_WEBHOOK_SECRET`). Để rỗng secret thì route trả 503 `SEPAY_DISABLED`. #329 được viết cho SePay Bank Hub; tích hợp đã chuyển sang SePay chuẩn (`my.sepay.vn`).
 - **Đã kiểm tra lại trong code hiện tại:**
-  - H1: `apps/web/src/components/modals/bank-hub-link-modal.tsx:133` gọi `finish()` ngay khi `linked`, nên modal huỷ liên kết tự đóng.
-  - H2: lệnh UPDATE ở `apps/server/src/routes/payment-transactions.ts:118-126` chỉ lọc theo `id`, không có điều kiện `matchStatus = 'unmatched'`, nên hai request đồng thời có thể gán một giao dịch cho hai hoá đơn.
-  - H5: `.github/workflows/` chưa có biến `SEPAY_BANKHUB_*`.
-- **Chưa kiểm tra lại:** H3, H4, H6 và các mục Medium. Xem chi tiết tại #329.
-- **Lưu ý:** đây là lỗi liên quan đến tiền, nên phải đóng toàn bộ #329 trước khi bật ở bất kỳ môi trường nào.
+  - H1, H3, H5: không còn áp dụng. Toàn bộ modal, webhook lifecycle và bước tạo company của Bank Hub đã bị gỡ, và `deploy.yml` / `deploy-staging.yml` đã truyền các biến `SEPAY_*`.
+  - H4: không còn áp dụng. `ingest-transaction.ts` không còn gọi API ngoài cho từng giao dịch.
+  - H2: đã sửa. Lệnh gán trong `apps/server/src/routes/payment-transactions.ts` chỉ nhận dòng còn `unmatched`, lệnh gán đồng thời thứ hai nhận 404.
+- **Còn lại:** H6 cần một giao dịch thật để đối chiếu field giữa webhook và API v2 (chống trùng dựa trên `referenceCode`, số tiền và `transactionDate`). Các mục Medium chưa kiểm tra lại, xem #329 và #1067.
 
 ### TD-05: Chưa thấy test IDOR cho media bài nộp
 

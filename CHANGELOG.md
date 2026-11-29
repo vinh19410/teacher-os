@@ -10,23 +10,33 @@ Quy ước khi cập nhật:
 
 ---
 
-## 2026-11-28
+## 2026-11-29
 
 ### Fixed
-- **Sửa một loạt lỗi giáo viên sau đợt kiểm thử tích hợp (`apps/web`):**
-  - Lưu đề vào ngân hàng hiện thẻ thành công cả khi snapshot chỉ `committed`, xóa bản nháp cục bộ và không cho autosave viết lại bản nháp sai band / thiếu đáp án (#980).
-  - Hạn giao bài mặc định là cuối ngày hôm nay, kèm lối chọn nhanh Hôm nay / Ngày mai / Cuối buổi / Một tuần (#983).
-  - Nút Hủy và xác nhận đổi kỹ năng/dạng đề dùng hộp thoại của ứng dụng, không còn `window.confirm` (#964).
-  - Trang bài test đầu vào chỉ cảnh báo chưa lưu sau khi giáo viên sửa nội dung (#963).
-  - Form tạo lớp gắn lỗi cạnh từng ô bắt buộc ngay từ lần gửi trống (#965).
-  - Nút Xóa giáo trình bị vô hiệu khi mẫu đang được lớp sử dụng (#971).
-  - Thẻ lớp tách «đã diễn ra» khỏi «đã điểm danh», và số bài nộp dùng cùng mẫu số `đã nộp / còn lại` (#973).
-  - Checkbox «Chọn tất cả» trong hộp thoại giao bài có vùng chạm cao hơn và bo góc 4px (#982).
+- **Sửa một loạt lỗi giáo viên sau đợt kiểm thử tích hợp (`apps/web`, `apps/e2e`):**
+  - Lưu đề vào ngân hàng hiện thẻ thành công cả khi snapshot chỉ `committed`, kèm notice tải lại để đồng bộ cache cục bộ, xóa bản nháp và không cho autosave viết lại bản nháp sai band / thiếu đáp án (#980).
+  - Hạn giao bài mặc định là cuối ngày hôm nay, kèm lối chọn nhanh Hôm nay / Ngày mai / Cuối buổi / Một tuần đồng bộ trên cả hộp thoại ngân hàng và hộp thoại lớp (#983).
+  - Nút Hủy và xác nhận đổi kỹ năng/dạng đề dùng hộp thoại của ứng dụng (`ConfirmDialog`), không còn `window.confirm` (#964).
+  - Trang bài test đầu vào tắt khóa `beforeunload` và chặn điều hướng của `useBlocker` khi chưa có thay đổi chưa lưu (#963).
+  - Form tạo lớp gắn lỗi cạnh từng ô bắt buộc ngay từ lần gửi trống và làm sạch thuộc tính ARIA trên `ChipMulti` (#965).
+  - Nút Xóa giáo trình bị vô hiệu kèm tooltip khi mẫu đang được lớp sử dụng (#971).
+  - Thẻ lớp tách «đã diễn ra» khỏi «đã điểm danh», đồng bộ thanh tiến độ ở trang chi tiết giáo trình, và số bài nộp dùng cùng mẫu số `đã nộp / còn lại` (#973).
+  - Tinh chỉnh checkbox «Chọn tất cả» trong hộp thoại giao bài: tăng vùng chạm và bo góc 4px (tiếp nối #982/#1041).
+
+## 2026-11-28
+
+### Added
+- **Giáo viên xoá học viên khỏi lớp từ tab `Học viên` (`packages/db`, `packages/api`, `apps/server`, `apps/web`, `apps/student`, `apps/e2e`):** học viên `invited` bị xoá hẳn; học viên `active` chuyển sang `removed` (cột `enrollment.removed_at`, unique index chỉ áp cho bản ghi chưa `removed` nên ghi danh lại được — migration `0101`). Buổi đã điểm danh hoặc có ghi chú, bài đã nộp, hóa đơn, lịch sử thanh toán và hồ sơ được giữ; buổi chưa điểm danh, bài làm dở, bài giao chưa nộp bị dọn và gói buổi học bị huỷ. Chỉ vai trò được quản lý trạng thái lớp mới thao tác được (`ta` nhận `403`), thao tác đồng thời trả `409` (#1055).
+- **Gửi link buổi học online trước 2 tiếng (`packages/api`, `apps/server`, `apps/web`, `packages/infra`):** email khai giảng của lớp `Online` báo trước việc này; cron `*/10` hiện có gửi email `session_link_reminder` kèm nút `Tham gia buổi học` khi còn tối đa 120 phút và buổi đã có link `https://`, chống gửi trùng theo lớp, ngày giờ và học viên (#1051).
 
 ### Changed
+- **Chuyển thu học phí tự động từ SePay Bank Hub sang SePay thường (`my.sepay.vn`) (`packages/db`, `packages/api`, `apps/server`, `apps/web`, `packages/infra`):** webhook `POST /webhooks/sepay` xác thực HMAC-SHA256, nút `Đối soát` dùng SePay API v2, mã thanh toán mới dạng `MSMY` + 8 ký tự (vẫn nhận mã `TOS...` cũ), hỗ trợ tài khoản ảo theo nội dung `TKP` (cột `org_bank_link.va_code`, migration `0100`). Giáo viên cấu hình tài khoản ngân hàng tại `/teacher/profile`; toàn bộ luồng và biến môi trường Bank Hub bị gỡ, thay bằng `SEPAY_WEBHOOK_SECRET`, `SEPAY_API_TOKEN`, `SEPAY_API_BASE_URL`. Chống ghi trùng giữa webhook và `Đối soát` được kiểm tra ngay trong batch ghi sổ, nên hai kênh chạy đồng thời không cộng một khoản chuyển hai lần; hai lệnh gán thủ công đồng thời cho cùng một giao dịch chỉ lệnh đầu thành công, lệnh sau nhận `404` (#1052, #329).
+- **Thiết kế lại email hóa đơn mới và email nhắc học phí (`packages/api`, `packages/auth`, `apps/server`):** hiển thị mã hóa đơn, học viên, lớp, số tiền cần thanh toán, hạn tiếng Việt, thẻ VietQR khi tổ chức đã liên kết ngân hàng, nút tới trang thanh toán công khai và link phụ về cổng học viên; log mailer che token `/pay/<token>` (#1058).
+- **Email khai giảng bỏ dòng `Trình độ` và thay `Thời lượng` bằng `Ngày kết thúc khóa học dự kiến` (`packages/api`, `apps/server`, `apps/web`):** áp dụng cho email HTML, bản chữ và khung xem trước trong hộp thoại xác nhận khai giảng (#1048).
 - **Mở mục Từ vựng (`/student/practice/vocabulary`) trên PROD và giữ ẩn các đường dẫn tự luyện còn lại (`apps/student`, `AGENTS.md`, `docs/production-release-runbook.md`):** khi `VITE_STUDENT_PRACTICE_ENABLED !== "true"` (mặc định trên PROD), sidebar học viên hiển thị mục cấp 1 **Từ vựng** (`/practice/vocabulary`), `/practice` chuyển hướng về `/practice/vocabulary`, còn `/practice/$skill` (reading/listening/writing/speaking), `/history` và `/learn/quizzes/practice/$testId` trả về trang 404 (`NotFoundPage`) ngay tại `beforeLoad`; staging và E2E (`VITE_STUDENT_PRACTICE_ENABLED="true"`) giữ nguyên đầy đủ 5 kỹ năng + Lịch sử (#1054).
 
 ### Fixed
+- **Đường dẫn cổng học viên trong email khai giảng và khung xem trước trỏ đủ `<origin>/student/classes` (`apps/web`, `apps/server`):** khung xem trước không còn hiện `/classes`; server chỉ nhận origin `http(s)` hợp lệ (#1066).
 - **Sửa lỗi hiển thị hóa đơn học phí học viên, ẩn tiêu đề QR khi chưa liên kết ngân hàng, bỏ nháy polling 5 giây và điều hướng thẳng thông báo hóa đơn (`packages/ui`, `apps/student`, `apps/server`, `apps/web`, `apps/e2e`):**
   - Chuẩn hóa các ô stat `"Còn lại"` / `hot` trong `apps/student` (`$invoiceId.tsx`, `tuition-list.tsx`, `stat-card.tsx`) về thẻ sáng chuẩn design v2 (`bg-card border shadow-sm`, giá trị `text-destructive` khi còn nợ > 0 và `text-foreground` khi `0đ`, hỗ trợ hóa đơn thu tay `status === "paid"` / `reason === "PAID"` / `amountDue <= 0`) để không còn tàng hình trên cả Light & Dark.
   - Cập nhật `PaymentQrPanel` (`packages/ui`) để ẩn heading `"Chuyển khoản theo QR dưới đây"` khi không có QR (`paid`, `nolink`, hoặc `payable: true` nhưng thiếu `bank` → fallback về `nolink`).
