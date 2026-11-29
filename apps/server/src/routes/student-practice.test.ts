@@ -626,6 +626,9 @@ describe("student practice (#378 phase 10)", () => {
 			const resumed = await studentGet(
 				"/api/student/practice/test-writ-1/quiz",
 			);
+			expect(resumed.headers.get("cache-control")).toBe("no-store");
+			expect(resumed.headers.get("vary")).toContain("Cookie");
+			expect(resumed.headers.get("vary")).toContain("x-student-org-id");
 			const resumedDetail = (await resumed.json()) as {
 				prompt: string;
 				part: string;

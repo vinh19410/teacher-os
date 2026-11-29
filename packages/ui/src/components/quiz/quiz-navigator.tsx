@@ -11,7 +11,7 @@ import {
 	VerdictIcon,
 } from "@teacher-os/ui/components/quiz/quiz-verdict";
 import { cn } from "@teacher-os/ui/lib/utils";
-import { useMemo, useRef } from "react";
+import { useMemo } from "react";
 
 const VERDICT_ARIA_LABELS: Record<QuizVerdict, string> = {
 	correct: "đúng",
@@ -67,8 +67,6 @@ export function QuizNavigator({
 				: null,
 		[writingProgress, writingWordCount, writingMinWords],
 	);
-	const writingAnnounceRef = useRef<string>("");
-	if (writingAnnounce !== null) writingAnnounceRef.current = writingAnnounce;
 
 	return (
 		<footer className="sticky bottom-0 z-20 max-h-[30svh] overflow-y-auto border-border border-t bg-background/95 backdrop-blur lg:max-h-none lg:overflow-visible">
@@ -90,7 +88,7 @@ export function QuizNavigator({
 						</span>
 					</div>
 					<span role="status" className="sr-only">
-						{writingAnnounceRef.current}
+						{writingAnnounce ?? ""}
 					</span>
 				</div>
 			)}

@@ -13,6 +13,7 @@ import {
 import { type QuizTakeSource, quizDetailQueryOptions } from "@/lib/repos/quiz";
 
 export const Route = createFileRoute("/_auth/learn/quizzes/practice/$testId")({
+	preloadStaleTime: 0,
 	beforeLoad: () => {
 		if (!PRACTICE_ROUTES_LIVE) {
 			throw notFound();
