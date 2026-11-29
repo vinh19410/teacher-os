@@ -29,6 +29,8 @@ CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... \
   pnpm --filter @teacher-os/db exec tsx scripts/sync-study-pack-audio.ts --stage staging --verify
 ```
 
+**Yêu cầu môi trường local khi tải từ YouTube:** Script truyền sẵn `--js-runtimes node --remote-components ejs:github` cho `yt-dlp`; máy chạy cần `yt-dlp` bản mới (`brew upgrade yt-dlp`), `ffmpeg` và Node 20+ (hoặc `deno`).
+
 ---
 
 ## 2. Promote có chọn lọc từ Staging lên Production (Thủ công sau khi Staging OK)
