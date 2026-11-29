@@ -3,7 +3,11 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import { expect, type Page, test } from "@playwright/test";
-import { captureFullElement, signUpViaApi } from "./helpers";
+import {
+	captureFullElement,
+	expectNoHorizontalOverflow,
+	signUpViaApi,
+} from "./helpers";
 import {
 	API_ORIGIN,
 	PROFILE_ORIGIN,
@@ -185,26 +189,6 @@ async function selectTextInHighlighter(page: Page, quote: string) {
 		}
 		throw new Error(`không thấy "${needle}" trong bài viết`);
 	}, quote);
-}
-
-/**
- * Không tràn ngang ở document. Khi modal đang mở, overlay (`fixed inset-0 … overflow-y-auto`)
- * là scroll container nên tràn ngang bên trong modal không đẩy được `scrollWidth` của
- * document — kiểm thêm dialog và overlay của nó.
- */
-async function expectNoHorizontalOverflow(page: Page, label: string) {
-	const overflow = await page.evaluate(() => {
-		const doc = document.documentElement;
-		if (doc.scrollWidth > doc.clientWidth) return true;
-		const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
-		const overlay = dialog?.parentElement ?? null;
-		return (
-			dialog !== null &&
-			(dialog.scrollWidth > dialog.clientWidth ||
-				(overlay !== null && overlay.scrollWidth > overlay.clientWidth))
-		);
-	});
-	expect(overflow, `không tràn ngang ở ${label}`).toBe(false);
 }
 
 test.describe
@@ -589,14 +573,6 @@ test.describe
 				await panel.evaluate((el) => el.scrollIntoView({ block: "start" }));
 				const slider = page.locator("#speaking-pronunciation-slider");
 				await slider.focus();
-				const focusedBottom = await page.evaluate(
-					() => document.activeElement?.getBoundingClientRect().bottom ?? 0,
-				);
-				expect(
-					focusedBottom,
-					`control vừa focus được cuộn vào viewport (${label})`,
-				).toBeLessThanOrEqual(page.viewportSize()?.height ?? 0);
-				await slider.evaluate((el) => el.scrollIntoView({ block: "end" }));
 				const barAfterFocus = (await actionBar.boundingBox()) as {
 					y: number;
 					height: number;
@@ -605,13 +581,28 @@ test.describe
 					barAfterFocus.y + barAfterFocus.height,
 					`thanh hành động trong viewport sau focus (${label})`,
 				).toBeLessThanOrEqual(page.viewportSize()?.height ?? 0);
-				const activeBottom = await page.evaluate(
+				const focusedBottom = await page.evaluate(
 					() => document.activeElement?.getBoundingClientRect().bottom ?? 0,
 				);
 				expect(
-					activeBottom,
+					focusedBottom,
+					`control vừa focus được cuộn vào viewport (${label})`,
+				).toBeLessThanOrEqual(page.viewportSize()?.height ?? 0);
+				expect(
+					focusedBottom,
 					`control vừa focus nằm trên thanh sticky (${label})`,
 				).toBeLessThanOrEqual(barAfterFocus.y);
+				await slider.evaluate((el) => el.scrollIntoView({ block: "end" }));
+				const barAfterScroll = (await actionBar.boundingBox()) as {
+					y: number;
+				};
+				const scrolledBottom = await page.evaluate(
+					() => document.activeElement?.getBoundingClientRect().bottom ?? 0,
+				);
+				expect(
+					scrolledBottom,
+					`control cuộn tới đáy scrollport nằm trên thanh sticky (${label})`,
+				).toBeLessThanOrEqual(barAfterScroll.y);
 			};
 			await page.evaluate(() =>
 				document.documentElement.classList.remove("dark"),
@@ -624,11 +615,14 @@ test.describe
 				});
 			}
 			await expectFocusedControlAboveBar("1440x900");
-			// Ở 375px checklist và 2 nút xếp chồng → thanh cao hơn; `scroll-mb-64`
-			// phải vẫn đủ cho control focus không bị che.
+			// Ở 375px checklist và 2 nút xếp chồng → thanh cao ≈190px, ở 320px ≈216px:
+			// cần scroll-margin ≥ 32 (padding overlay) + 8 (bottom-2) + chiều cao thanh.
 			await page.setViewportSize({ width: 375, height: 812 });
 			await expectStuckBar("375x812");
 			await expectFocusedControlAboveBar("375x812");
+			await page.setViewportSize({ width: 320, height: 568 });
+			await expectStuckBar("320x568");
+			await expectFocusedControlAboveBar("320x568");
 			await page.setViewportSize({ width: 1440, height: 900 });
 
 			await writingHighlighter

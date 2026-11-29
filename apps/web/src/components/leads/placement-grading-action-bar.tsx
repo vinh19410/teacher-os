@@ -50,7 +50,7 @@ export function PlacementGradingActionBar({
 	courseDone: boolean;
 	dirty: boolean;
 	canSave: boolean;
-	hint: string | null;
+	hint: string;
 	copiedZalo: boolean;
 	onCopyZalo: () => void;
 	saving: boolean;
@@ -112,16 +112,14 @@ export function PlacementGradingActionBar({
 						disabled={saving || !canSave}
 						aria-busy={saving}
 						onClick={onSave}
-						aria-describedby={
-							!canSave && hint ? "placement-save-hint" : undefined
-						}
+						aria-describedby={!canSave ? "placement-save-hint" : undefined}
 						data-testid="save-placement-grade-btn"
 					>
 						{saveLabel}
 					</Button>
 				</div>
 			</div>
-			{!canSave && hint && (
+			{!canSave && (
 				<p
 					id="placement-save-hint"
 					data-testid="save-placement-grade-hint"

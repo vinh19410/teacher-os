@@ -419,6 +419,26 @@ export async function captureFullElement(
 	}
 }
 
+/**
+ * Không tràn ngang ở document. Khi modal đang mở, overlay (`fixed inset-0 … overflow-y-auto`)
+ * là scroll container nên tràn ngang bên trong modal không đẩy được `scrollWidth` của
+ * document — kiểm thêm dialog và overlay của nó.
+ */
+export async function expectNoHorizontalOverflow(page: Page, label: string) {
+	const overflow = await page.evaluate(() => {
+		const doc = document.documentElement;
+		if (doc.scrollWidth > doc.clientWidth) return true;
+		const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+		const overlay = dialog?.parentElement ?? null;
+		return (
+			dialog !== null &&
+			(dialog.scrollWidth > dialog.clientWidth ||
+				(overlay !== null && overlay.scrollWidth > overlay.clientWidth))
+		);
+	});
+	expect(overflow, `không tràn ngang ở ${label}`).toBe(false);
+}
+
 /** Kích hoạt enrollment qua API seam (/api/enrollments/:id/accept).
  * Mang theo session cookie và Origin header. */
 export async function acceptEnrollment(

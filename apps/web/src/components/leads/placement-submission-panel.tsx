@@ -802,7 +802,7 @@ function PlacementSubmissionBody({
 		<section
 			data-testid="placement-submission-panel"
 			aria-label="Bài kiểm tra đầu vào"
-			className="@container flex flex-col gap-5 rounded-xl border border-border bg-card p-4 shadow-sm **:scroll-mb-64 min-[480px]:p-6"
+			className="@container flex flex-col gap-5 rounded-xl border border-border bg-card p-4 shadow-sm **:scroll-mb-80 min-[480px]:p-6"
 		>
 			<header className="flex flex-wrap items-start justify-between gap-3">
 				<div className="flex flex-col gap-1">
