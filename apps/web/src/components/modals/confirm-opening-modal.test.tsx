@@ -34,7 +34,9 @@ vi.mock("@/lib/reauth", () => ({ reauth: reauthMock }));
 import {
 	buildSuccessToast,
 	ConfirmOpeningModal,
+	DEFAULT_OPENING_PREVIEW_PORTAL_URL,
 	type OpeningRosterEntry,
+	resolveOpeningPreviewPortalUrl,
 } from "./confirm-opening-modal";
 
 const futureDate = addDaysISO(vietnamTodayISO(), 10);
@@ -198,6 +200,14 @@ describe("ConfirmOpeningModal", () => {
 		);
 		expect(initialSrcDoc).not.toContain("Trình độ");
 		expect(initialSrcDoc).not.toContain("Thời lượng");
+		expect(initialSrcDoc).toContain(
+			'href="http://localhost:3000/student/classes"',
+		);
+		expect(initialSrcDoc).toContain(
+			">http://localhost:3000/student/classes</a>",
+		);
+		expect(initialSrcDoc).not.toContain('href="/classes"');
+		expect(initialSrcDoc).not.toContain(">/classes</a>");
 		expect(dialog.textContent).toContain("Tổng số buổi");
 		expect(dialog.textContent).toContain("12 buổi");
 
@@ -1370,5 +1380,99 @@ describe("buildSuccessToast", () => {
 			message:
 				"Đã gửi thông báo trong cổng học viên cho 2 học viên chưa có email.",
 		});
+	});
+});
+
+describe("resolveOpeningPreviewPortalUrl", () => {
+	it("exposes production /student/classes fallback URL and appends /student/classes to clean origins", () => {
+		expect(DEFAULT_OPENING_PREVIEW_PORTAL_URL).toBe(
+			"https://lms.msmy.io.vn/student/classes",
+		);
+		expect(resolveOpeningPreviewPortalUrl("https://lms.msmy.io.vn")).toBe(
+			"https://lms.msmy.io.vn/student/classes",
+		);
+		expect(resolveOpeningPreviewPortalUrl("https://lms.msmy.io.vn/")).toBe(
+			"https://lms.msmy.io.vn/student/classes",
+		);
+		expect(
+			resolveOpeningPreviewPortalUrl("https://lms.staging.teacheros.io.vn"),
+		).toBe("https://lms.staging.teacheros.io.vn/student/classes");
+		expect(resolveOpeningPreviewPortalUrl("http://localhost:8001")).toBe(
+			"http://localhost:8001/student/classes",
+		);
+	});
+
+	it("falls back to production URL for opaque, relative, credentialed, path/query/hash, or control-char origins", () => {
+		for (const invalid of [
+			"",
+			"   ",
+			"null",
+			"/classes",
+			"file:///tmp",
+			"javascript:alert(1)",
+			"https://user:pass@lms.msmy.io.vn",
+			"https://lms.staging.teacheros.io.vn\n",
+			"https://lms.staging.teacheros.io.vn\r\n",
+			"https://lms.msmy.io.vn /foo",
+			"https://lms.staging.teacheros.io.vn/teacher",
+			"https://lms.staging.teacheros.io.vn/teacher/..",
+			"https://lms.staging.teacheros.io.vn/.",
+			"https://lms.staging.teacheros.io.vn/%2e%2e",
+			"https://lms.staging.teacheros.io.vn?x=1",
+			"https://lms.staging.teacheros.io.vn#top",
+			"https://lms.staging.teacheros.io.vn?",
+		]) {
+			expect(
+				resolveOpeningPreviewPortalUrl(invalid),
+				`expected ${JSON.stringify(invalid)} to fallback to DEFAULT_OPENING_PREVIEW_PORTAL_URL`,
+			).toBe(DEFAULT_OPENING_PREVIEW_PORTAL_URL);
+		}
+	});
+
+	it("renders explicit prod previewOrigin and falls back to prod URL when previewOrigin is invalid in ConfirmOpeningModal", () => {
+		const cls = makeClassGroup();
+		const roster = makeDefaultRoster().slice(0, 1);
+
+		const { rerender } = render(
+			<ConfirmOpeningModal
+				open
+				onClose={vi.fn()}
+				cls={cls}
+				hasRealSessions={false}
+				roster={roster}
+				previewOrigin="https://lms.msmy.io.vn"
+				onConfirmed={vi.fn(async () => undefined)}
+			/>,
+		);
+
+		const prodDoc =
+			screen
+				.getByTitle("Xem trước email thông báo khai giảng")
+				.getAttribute("srcdoc") ?? "";
+		expect(prodDoc).toContain('href="https://lms.msmy.io.vn/student/classes"');
+		expect(prodDoc).toContain(">https://lms.msmy.io.vn/student/classes</a>");
+
+		rerender(
+			<ConfirmOpeningModal
+				open
+				onClose={vi.fn()}
+				cls={cls}
+				hasRealSessions={false}
+				roster={roster}
+				previewOrigin="null"
+				onConfirmed={vi.fn(async () => undefined)}
+			/>,
+		);
+
+		const fallbackDoc =
+			screen
+				.getByTitle("Xem trước email thông báo khai giảng")
+				.getAttribute("srcdoc") ?? "";
+		expect(fallbackDoc).toContain(
+			'href="https://lms.msmy.io.vn/student/classes"',
+		);
+		expect(fallbackDoc).toContain(
+			">https://lms.msmy.io.vn/student/classes</a>",
+		);
 	});
 });

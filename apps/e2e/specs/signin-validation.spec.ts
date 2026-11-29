@@ -93,6 +93,8 @@ test("sign-up still enforces min 8 characters client-side (regression guard)", a
 	await page.locator("#signup-name").fill("Validation Guard");
 	await page.locator("#signup-email").fill("signup-guard@test.local");
 	await page.locator("#signup-password").fill("abc");
+	await page.locator("#signup-confirm-password").fill("abc");
+	await page.locator("#signup-accept-terms").check();
 	await page.locator("#panel-signup button[type='submit']").click();
 
 	await expect(page.locator("#signup-password-error")).toHaveText(

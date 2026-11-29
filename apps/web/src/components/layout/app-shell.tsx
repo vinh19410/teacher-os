@@ -4,8 +4,10 @@ import {
 	useRouteContext,
 	useRouterState,
 } from "@tanstack/react-router";
+import { WRONG_ROLE_NOTICE_STORAGE_KEY } from "@teacher-os/auth/wrong-role-notice";
 import { AppShell as Shell } from "@teacher-os/ui/components/app-shell/app-shell";
 import type { ShellUser } from "@teacher-os/ui/components/app-shell/user-footer";
+import { WrongRoleNotice } from "@teacher-os/ui/components/wrong-role-notice";
 import { GraduationCap, LogOut } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Avatar } from "@/components/ui/avatar";
@@ -199,6 +201,7 @@ function AppShellFrame({
 			onToggleCollapse={onToggleCollapse}
 			dismissOnKeyChange={pathname}
 		>
+			<WrongRoleNotice storageKey={WRONG_ROLE_NOTICE_STORAGE_KEY} />
 			<Outlet />
 		</Shell>
 	);

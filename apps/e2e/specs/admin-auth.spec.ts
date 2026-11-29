@@ -264,6 +264,8 @@ test("đăng ký công khai tại /login với email ngoài ADMIN_EMAILS chỉ n
 	await page.locator("#signup-name").fill("Stranger");
 	await page.locator("#signup-email").fill(strangerEmail);
 	await page.locator("#signup-password").fill(ADMIN_PASSWORD);
+	await page.locator("#signup-confirm-password").fill(ADMIN_PASSWORD);
+	await page.locator("#signup-accept-terms").check();
 	await page.locator("#panel-signup button[type='submit']").click();
 
 	// Email lạ chỉ được gán student và chuyển sang /student (không bao giờ thành admin).

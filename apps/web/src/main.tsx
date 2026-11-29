@@ -12,7 +12,8 @@ const router = createRouter({
 	routeTree,
 	basepath: "/teacher",
 	defaultPreload: "intent",
-	defaultPendingMs: 200,
+	defaultPendingMs: 100,
+	defaultPendingMinMs: 0,
 	scrollRestoration: true,
 	defaultPendingComponent: () => <Loader />,
 	defaultNotFoundComponent: NotFoundPage,
@@ -33,6 +34,8 @@ if (!rootElement) {
 
 // Module scope: the QueryClient (and its cache) must survive re-renders.
 const queryClient = getAppQueryClient();
+
+document.getElementById("boot-status")?.remove();
 
 if (!rootElement.innerHTML) {
 	const root = ReactDOM.createRoot(rootElement);

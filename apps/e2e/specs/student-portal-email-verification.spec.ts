@@ -40,6 +40,8 @@ test.describe("Student Portal Email Verification", () => {
 		await page.locator("#signup-name").fill(studentName);
 		await page.locator("#signup-email").fill(email);
 		await page.locator("#signup-password").fill("password-8chars");
+		await page.locator("#signup-confirm-password").fill("password-8chars");
+		await page.locator("#signup-accept-terms").check();
 
 		// 3. Submit tạo tài khoản
 		await page.locator("#panel-signup button[type='submit']").click();
@@ -92,6 +94,8 @@ test.describe("Student Portal Email Verification", () => {
 		await page.locator("#signup-name").fill(studentName);
 		await page.locator("#signup-email").fill(email);
 		await page.locator("#signup-password").fill("password-8chars");
+		await page.locator("#signup-confirm-password").fill("password-8chars");
+		await page.locator("#signup-accept-terms").check();
 		await page.locator("#panel-signup button[type='submit']").click();
 
 		// 2. Chờ màn chờ xác thực

@@ -201,6 +201,8 @@ test.beforeAll(async ({ browser }) => {
 	await page.locator("#signup-name").fill(studentName);
 	await page.locator("#signup-email").fill(studentEmail);
 	await page.locator("#signup-password").fill(PASSWORD);
+	await page.locator("#signup-confirm-password").fill(PASSWORD);
+	await page.locator("#signup-accept-terms").check();
 	await page.locator("#panel-signup button[type='submit']").click();
 	await expect(page.getByText("Email chưa được xác thực")).toBeVisible({
 		timeout: 15_000,
@@ -754,6 +756,8 @@ test.describe("Student practice catalog filters & facets (#884)", () => {
 		await page.locator("#signup-name").fill("Minh Anh Facets");
 		await page.locator("#signup-email").fill(facetsEmail);
 		await page.locator("#signup-password").fill(PASSWORD);
+		await page.locator("#signup-confirm-password").fill(PASSWORD);
+		await page.locator("#signup-accept-terms").check();
 		await page.locator("#panel-signup button[type='submit']").click();
 		await expect(page.getByText("Email chưa được xác thực")).toBeVisible({
 			timeout: 15_000,

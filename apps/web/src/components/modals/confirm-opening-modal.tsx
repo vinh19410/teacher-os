@@ -10,6 +10,7 @@ import {
 	type ClassOpeningSendMode,
 	RECORDING_ERROR_CODES,
 } from "@teacher-os/api/contracts";
+import { hasControlChars } from "@teacher-os/api/email-html";
 import {
 	formatViDateDisplay,
 	formatViWeekdayDate,
@@ -62,7 +63,55 @@ export interface ConfirmOpeningModalProps {
 	effectiveSessionsTotal?: number;
 	roster: OpeningRosterEntry[];
 	orgName?: string;
+	previewOrigin?: string;
 	onConfirmed: () => Promise<void>;
+}
+
+export const DEFAULT_OPENING_PREVIEW_PORTAL_URL =
+	"https://lms.msmy.io.vn/student/classes";
+
+/**
+ * Chuẩn hóa URL cổng học viên cho bản xem trước email khai giảng:
+ * lấy origin hiện tại trên trình duyệt (`<origin>/student/classes`) để khớp với
+ * môi trường đang mở (prod/staging), và fallback về URL production mặc định khi
+ * origin không hợp lệ hoặc không an toàn.
+ */
+export function resolveOpeningPreviewPortalUrl(rawOrigin?: string): string {
+	const raw =
+		rawOrigin ?? (typeof window !== "undefined" ? window.location.origin : "");
+	if (hasControlChars(raw)) {
+		return DEFAULT_OPENING_PREVIEW_PORTAL_URL;
+	}
+	const candidate = raw.trim();
+	if (
+		!candidate ||
+		/\s/.test(candidate) ||
+		candidate.includes("\\") ||
+		candidate.includes("?") ||
+		candidate.includes("#") ||
+		/%2e/i.test(candidate) ||
+		candidate.split("/").some((seg) => seg === "." || seg === "..") ||
+		!/^https?:\/\//i.test(candidate)
+	) {
+		return DEFAULT_OPENING_PREVIEW_PORTAL_URL;
+	}
+	try {
+		const parsed = new URL(candidate);
+		if (
+			(parsed.protocol === "https:" || parsed.protocol === "http:") &&
+			parsed.hostname.length > 0 &&
+			!parsed.username &&
+			!parsed.password &&
+			!parsed.search &&
+			!parsed.hash &&
+			(parsed.pathname === "/" || parsed.pathname === "")
+		) {
+			return `${parsed.origin}/student/classes`;
+		}
+	} catch {
+		// Origin không parse được -> dùng URL production mặc định.
+	}
+	return DEFAULT_OPENING_PREVIEW_PORTAL_URL;
 }
 
 const MAX_LISTED_MISSING_EMAIL = 5;
@@ -166,6 +215,7 @@ export function ConfirmOpeningModal({
 	effectiveSessionsTotal,
 	roster,
 	orgName,
+	previewOrigin,
 	onConfirmed,
 }: ConfirmOpeningModalProps) {
 	const formId = useId();
@@ -332,6 +382,8 @@ export function ConfirmOpeningModal({
 		resolvedSessionsTotal,
 	]);
 
+	const previewPortalUrl = resolveOpeningPreviewPortalUrl(previewOrigin);
+
 	const preview = useMemo(
 		() =>
 			renderClassOpeningEmail({
@@ -346,7 +398,7 @@ export function ConfirmOpeningModal({
 				orgName,
 				teacherNote: note,
 				isUpdate: effectiveSendMode === "all",
-				portalUrl: "/classes",
+				portalUrl: previewPortalUrl,
 			}),
 		[
 			cls.name,
@@ -359,6 +411,7 @@ export function ConfirmOpeningModal({
 			orgName,
 			note,
 			effectiveSendMode,
+			previewPortalUrl,
 		],
 	);
 

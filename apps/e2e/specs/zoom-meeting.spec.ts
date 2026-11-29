@@ -23,6 +23,8 @@ const VIEWPORTS = [
 	{ name: "mobile", width: 375, height: 812 },
 ] as const;
 const REPORT_DIR = resolve(process.cwd(), "../../plans/reports");
+/** Trần số lượt cron: mỗi lượt reup tối đa 2 buổi, đủ cho 40 buổi xếp trước. */
+const MAX_CRON_TICKS = 20;
 
 async function signUpStudentOnPortal(
 	page: Page,
@@ -34,6 +36,8 @@ async function signUpStudentOnPortal(
 	await page.locator("#signup-name").fill(opts.name);
 	await page.locator("#signup-email").fill(opts.email);
 	await page.locator("#signup-password").fill(password);
+	await page.locator("#signup-confirm-password").fill(password);
+	await page.locator("#signup-accept-terms").check();
 	await page.locator("#panel-signup button[type='submit']").click();
 	await expect(page.getByText("Email chưa được xác thực")).toBeVisible({
 		timeout: 15_000,
@@ -140,24 +144,38 @@ test.describe("Zoom meeting & R2 recording per session", () => {
 
 			const afterSessionISO = addDaysISO(todayISO, 2);
 			const syncAtIso = `${afterSessionISO}T05:00:00Z`;
-			const cronRes = await page.request.post(
-				`${API_ORIGIN}/__e2e/run-recording-cron`,
-				{ data: { nowIso: syncAtIso } },
-			);
-			expect(cronRes.status()).toBe(200);
-			const cronJson = (await cronRes.json()) as {
-				updated: number;
-				trashCalls: number;
+			// Cron chỉ reup vài buổi mỗi lượt trên toàn bộ local.db dùng chung, nên buổi
+			// Online do spec khác tạo có thể xếp trước: chạy tiếp tới lượt của buổi này.
+			const runCronThenFetchRange = async () => {
+				const cronRes = await page.request.post(
+					`${API_ORIGIN}/__e2e/run-recording-cron`,
+					{ data: { nowIso: syncAtIso } },
+				);
+				expect(cronRes.status()).toBe(200);
+				const cronJson = (await cronRes.json()) as {
+					updated: number;
+					trashCalls: number;
+				};
+				// Kiểm tra API stream Range 206 phía giáo viên + header bảo mật
+				const rangeRes = await page.request.get(
+					`${API_ORIGIN}/api/classes/${classId}/sessions/${tomorrowISO}/recording/video`,
+					{ headers: { Range: "bytes=0-31" } },
+				);
+				return { cronJson, rangeRes };
 			};
+			let { cronJson, rangeRes: teacherRangeRes } =
+				await runCronThenFetchRange();
+			for (
+				let tick = 1;
+				tick < MAX_CRON_TICKS && teacherRangeRes.status() === 404;
+				tick++
+			) {
+				({ cronJson, rangeRes: teacherRangeRes } =
+					await runCronThenFetchRange());
+			}
+			expect(teacherRangeRes.status()).toBe(206);
 			expect(cronJson.updated).toBeGreaterThanOrEqual(1);
 			expect(cronJson.trashCalls).toBeGreaterThanOrEqual(1);
-
-			// Kiểm tra API stream Range 206 phía giáo viên + header bảo mật
-			const teacherRangeRes = await page.request.get(
-				`${API_ORIGIN}/api/classes/${classId}/sessions/${tomorrowISO}/recording/video`,
-				{ headers: { Range: "bytes=0-31" } },
-			);
-			expect(teacherRangeRes.status()).toBe(206);
 			expect(teacherRangeRes.headers()["content-type"]).toContain("video/mp4");
 			expect(teacherRangeRes.headers()["content-disposition"]).toContain(
 				"inline",

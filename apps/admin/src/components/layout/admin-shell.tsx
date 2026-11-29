@@ -1,4 +1,6 @@
 import { Link, Outlet, useRouteContext } from "@tanstack/react-router";
+import { WRONG_ROLE_NOTICE_STORAGE_KEY } from "@teacher-os/auth/wrong-role-notice";
+import { WrongRoleNotice } from "@teacher-os/ui/components/wrong-role-notice";
 import { BookOpenText, LogOut } from "lucide-react";
 import { toast } from "sonner";
 import { authClient } from "@/lib/auth-client";
@@ -71,6 +73,10 @@ export function AdminShell() {
 					</button>
 				</header>
 				<main className="min-w-0 flex-1">
+					<WrongRoleNotice
+						storageKey={WRONG_ROLE_NOTICE_STORAGE_KEY}
+						className="mx-6 mt-6"
+					/>
 					<Outlet />
 				</main>
 			</div>

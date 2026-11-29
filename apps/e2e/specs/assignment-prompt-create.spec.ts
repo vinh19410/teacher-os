@@ -722,6 +722,10 @@ test("author answer explanation, preserve through preview and test-builder updat
 		await studentPage.locator("#signup-name").fill("Học viên 571");
 		await studentPage.locator("#signup-email").fill(studentEmail);
 		await studentPage.locator("#signup-password").fill("password-8chars");
+		await studentPage
+			.locator("#signup-confirm-password")
+			.fill("password-8chars");
+		await studentPage.locator("#signup-accept-terms").check();
 		await studentPage.locator("#panel-signup button[type='submit']").click();
 		await expect(studentPage.getByText("Email chưa được xác thực")).toBeVisible(
 			{ timeout: 15_000 },

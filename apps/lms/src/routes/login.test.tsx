@@ -139,6 +139,8 @@ describe("Unified /login route", () => {
 		expect(document.querySelector("#signup-name")).not.toBeNull();
 		expect(document.querySelector("#signup-email")).not.toBeNull();
 		expect(document.querySelector("#signup-password")).not.toBeNull();
+		expect(document.querySelector("#signup-confirm-password")).not.toBeNull();
+		expect(document.querySelector("#signup-accept-terms")).not.toBeNull();
 	});
 
 	it("auto-redirects already authenticated user to role home when blocked !== '1'", () => {
@@ -344,6 +346,10 @@ describe("Unified /login route", () => {
 		fireEvent.change(requireElement("#signup-password"), {
 			target: { value: "Password123!" },
 		});
+		fireEvent.change(requireElement("#signup-confirm-password"), {
+			target: { value: "Password123!" },
+		});
+		fireEvent.click(requireElement("#signup-accept-terms"));
 		fireEvent.submit(requireElement("#panel-signup"));
 
 		await waitFor(() => {
@@ -399,6 +405,10 @@ describe("Unified /login route", () => {
 		fireEvent.change(requireElement("#signup-password"), {
 			target: { value: "Password123!" },
 		});
+		fireEvent.change(requireElement("#signup-confirm-password"), {
+			target: { value: "Password123!" },
+		});
+		fireEvent.click(requireElement("#signup-accept-terms"));
 		fireEvent.submit(requireElement("#panel-signup"));
 
 		await waitFor(() => {
@@ -411,5 +421,38 @@ describe("Unified /login route", () => {
 			expect(authMock.getSession).toHaveBeenCalledTimes(1);
 			expect(navMock.redirectAssign).toHaveBeenCalledWith("/student");
 		});
+	});
+
+	it("blocks sign-up when the confirmation does not match or terms are unchecked", async () => {
+		routerState.search = { tab: "signup" };
+		render(<LoginPage />);
+		fireEvent.change(requireElement("#signup-name"), {
+			target: { value: "Nguyễn Minh Anh" },
+		});
+		fireEvent.change(requireElement("#signup-email"), {
+			target: { value: "student@example.com" },
+		});
+		fireEvent.change(requireElement("#signup-password"), {
+			target: { value: "Password123!" },
+		});
+		fireEvent.change(requireElement("#signup-confirm-password"), {
+			target: { value: "Password456!" },
+		});
+		fireEvent.submit(requireElement("#panel-signup"));
+
+		await waitFor(() => {
+			expect(
+				document.querySelector("#signup-confirm-password-error")?.textContent,
+			).toContain("Mật khẩu nhập lại chưa khớp");
+		});
+		expect(
+			document.querySelector("#signup-accept-terms-error")?.textContent,
+		).toContain("Vui lòng đồng ý với điều khoản sử dụng");
+		expect(authMock.signUpEmail).not.toHaveBeenCalled();
+
+		fireEvent.change(requireElement("#signup-password"), {
+			target: { value: "Password456!" },
+		});
+		expect(document.querySelector("#signup-confirm-password-error")).toBeNull();
 	});
 });

@@ -235,6 +235,10 @@ test.describe
 				await studentPage.locator("#signup-email").fill(email);
 				await studentPage.locator("#signup-password").fill("password-8chars");
 				await studentPage
+					.locator("#signup-confirm-password")
+					.fill("password-8chars");
+				await studentPage.locator("#signup-accept-terms").check();
+				await studentPage
 					.locator("#panel-signup button[type='submit']")
 					.click();
 
@@ -696,6 +700,10 @@ test.describe
 				await studentPage.locator("#signup-email").fill(email);
 				await studentPage.locator("#signup-password").fill("password-8chars");
 				await studentPage
+					.locator("#signup-confirm-password")
+					.fill("password-8chars");
+				await studentPage.locator("#signup-accept-terms").check();
+				await studentPage
 					.locator("#panel-signup button[type='submit']")
 					.click();
 				await expect(
@@ -861,6 +869,10 @@ test.describe
 					.fill("Học Viên Khôi Phục Speaking");
 				await studentPage.locator("#signup-email").fill(email);
 				await studentPage.locator("#signup-password").fill("password-8chars");
+				await studentPage
+					.locator("#signup-confirm-password")
+					.fill("password-8chars");
+				await studentPage.locator("#signup-accept-terms").check();
 				await studentPage
 					.locator("#panel-signup button[type='submit']")
 					.click();

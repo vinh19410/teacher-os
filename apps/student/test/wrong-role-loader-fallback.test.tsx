@@ -5,6 +5,7 @@ import {
 	ACCOUNT_ERROR_CODES,
 	STUDENT_ERROR_CODES,
 } from "@teacher-os/api/contracts";
+import { WRONG_ROLE_NOTICE_STORAGE_KEY } from "@teacher-os/auth/wrong-role-notice";
 import { cleanup, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -58,11 +59,30 @@ vi.mock("@tanstack/react-router", () => ({
 	useNavigate: () => vi.fn(),
 }));
 
-vi.mock("@/components/layout/student-shell", () => ({
-	StudentShell: ({ children }: { children: ReactNode }) => (
-		<div data-testid="student-shell">{children}</div>
-	),
-}));
+vi.mock("@/components/layout/student-shell", async () => {
+	const { WRONG_ROLE_NOTICE_STORAGE_KEY: storageKey } = await import(
+		"@teacher-os/auth/wrong-role-notice"
+	);
+	const { WrongRoleNotice } = await import(
+		"@teacher-os/ui/components/wrong-role-notice"
+	);
+	return {
+		StudentShell: ({
+			children,
+			showWrongRoleNotice = true,
+		}: {
+			children: ReactNode;
+			showWrongRoleNotice?: boolean;
+		}) => (
+			<div data-testid="student-shell">
+				{showWrongRoleNotice ? (
+					<WrongRoleNotice storageKey={storageKey} />
+				) : null}
+				{children}
+			</div>
+		),
+	};
+});
 
 vi.mock("@/lib/auth-client", () => ({
 	authClient: {
@@ -122,7 +142,10 @@ describe("wrong-role loader fallback suppresses StudentErrorView flash", () => {
 		};
 	});
 
-	afterEach(cleanup);
+	afterEach(() => {
+		cleanup();
+		sessionStorage.clear();
+	});
 
 	it("StudentPageGate renders Loader instead of StudentErrorView on ACCOUNT_TEACHER_ROLE", () => {
 		queryState.meQuery.error = new HttpError(403, "Forbidden", {
@@ -152,6 +175,71 @@ describe("wrong-role loader fallback suppresses StudentErrorView flash", () => {
 		);
 
 		expect(screen.getByText("Email chưa được xác thực")).toBeTruthy();
+	});
+
+	it("StudentOverviewPage shows the shell and a loading status while home data is pending", () => {
+		queryState.meQuery.isLoading = true;
+		queryState.overviewQuery.isLoading = true;
+
+		render(<StudentOverviewPage />);
+
+		expect(screen.getByTestId("student-shell")).toBeTruthy();
+		expect(screen.getByRole("status").textContent).toContain(
+			"Đang tải trang chủ…",
+		);
+	});
+
+	it("StudentOverviewPage preserves WrongRoleNotice across isLoading true -> loaded transition", () => {
+		sessionStorage.setItem(WRONG_ROLE_NOTICE_STORAGE_KEY, "1");
+		queryState.meQuery.isLoading = true;
+		queryState.overviewQuery.isLoading = true;
+
+		const qc = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		const { rerender } = render(
+			<QueryClientProvider client={qc}>
+				<StudentOverviewPage />
+			</QueryClientProvider>,
+		);
+
+		expect(screen.queryByTestId("wrong-role-notice")).toBeNull();
+		expect(sessionStorage.getItem(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe("1");
+
+		queryState.meQuery = {
+			isLoading: false,
+			error: null,
+			data: {
+				user: { id: "u-1", name: "Minh", email: "minh@test.local" },
+				student: {
+					id: "s-1",
+					orgId: "org-1",
+					name: "Minh",
+					email: "minh@test.local",
+					onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+				},
+			},
+		};
+		queryState.overviewQuery = {
+			isLoading: false,
+			error: null,
+			data: {
+				student: { id: "s-1", name: "Minh" },
+				classes: [],
+				assignments: [],
+			},
+		};
+
+		rerender(
+			<QueryClientProvider client={qc}>
+				<StudentOverviewPage />
+			</QueryClientProvider>,
+		);
+
+		expect(screen.getByTestId("wrong-role-notice").textContent).toContain(
+			"Đã chuyển về đúng cổng",
+		);
+		expect(sessionStorage.getItem(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBeNull();
 	});
 
 	it("StudentOverviewPage renders Loader instead of StudentErrorView when meQuery fails with ACCOUNT_TEACHER_ROLE", () => {

@@ -28,11 +28,12 @@ export async function signUpViaUi(
 		opts.email ??
 		`e2e-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@test.local`;
 	await page.goto("/login?tab=signup");
+	const password = opts.password ?? "password-8chars";
 	await page.locator("#signup-name").fill(opts.name ?? "E2E User");
 	await page.locator("#signup-email").fill(email);
-	await page
-		.locator("#signup-password")
-		.fill(opts.password ?? "password-8chars");
+	await page.locator("#signup-password").fill(password);
+	await page.locator("#signup-confirm-password").fill(password);
+	await page.locator("#signup-accept-terms").check();
 	await page.locator("#panel-signup button[type='submit']").click();
 	await expect(page).toHaveURL(
 		opts.expectedUrl ?? /\/(student|teacher|admin)/,

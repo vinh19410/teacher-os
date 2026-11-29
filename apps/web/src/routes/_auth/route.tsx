@@ -1,5 +1,6 @@
 import { createFileRoute, isRedirect, redirect } from "@tanstack/react-router";
 import { resolveUserRole, roleHomePath } from "@teacher-os/auth/role";
+import { markWrongRoleNotice } from "@teacher-os/auth/wrong-role-notice";
 import { env } from "@teacher-os/env/web";
 import { AppShell } from "@/components/layout/app-shell";
 import {
@@ -90,6 +91,7 @@ export const Route = createFileRoute("/_auth")({
 		if (role && resolveUserRole(role) !== "teacher") {
 			discardSpeculative();
 			authClient.clearSessionCache?.();
+			if (!isPreload) markWrongRoleNotice();
 			throw redirect({
 				href: roleHomePath(role),
 				reloadDocument: true,
