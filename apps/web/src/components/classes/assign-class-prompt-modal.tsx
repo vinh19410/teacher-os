@@ -1,9 +1,9 @@
 import { Link } from "@tanstack/react-router";
 import { ASSIGNMENT_IMAGE_SRC_PATTERN } from "@teacher-os/api/contracts";
+import { parseSchedule } from "@teacher-os/api/format-schedule";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
 import { parseStartDateStrict } from "@teacher-os/api/skeleton";
 import {
-	addDaysISO,
 	formatVietnamTimeHHMM,
 	formatViWeekdayDate,
 	parseTimeHHMM,
@@ -32,6 +32,7 @@ import {
 	fmtDue,
 	fmtDueDisplay,
 } from "@/components/assignments/assignment-status";
+import { DuePresetChips } from "@/components/assignments/due-preset-chips";
 import { StatusTag } from "@/components/assignments/status-tag";
 import { KernelSubmitNotice } from "@/components/modals/kernel-submit-notice";
 import { Avatar } from "@/components/ui/avatar";
@@ -45,6 +46,12 @@ import {
 import { inputCls } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
 import { Tag } from "@/components/ui/tag";
+import {
+	type DuePresetId,
+	defaultDueChoice,
+	dueChoiceForPreset,
+	nextSessionDue,
+} from "@/lib/assignment-due-presets";
 import { cn } from "@/lib/cn";
 import { useData } from "@/lib/data-store";
 import type { AssignmentPrompt, ClassGroup, Student } from "@/lib/mock-data";
@@ -143,8 +150,11 @@ export function AssignClassPromptModal({
 	const [searchQuery, setSearchQuery] = useState("");
 	const [skillFilter, setSkillFilter] = useState<"all" | SkillId>("all");
 	const [previewExpanded, setPreviewExpanded] = useState(false);
-	const [due, setDue] = useState<string>(() => addDaysISO(todayVN, 7));
-	const [dueTime, setDueTime] = useState<string>("23:59");
+	const [duePreset, setDuePreset] = useState<DuePresetId | null>("today");
+	const [due, setDue] = useState<string>(() => defaultDueChoice(todayVN).date);
+	const [dueTime, setDueTime] = useState<string>(
+		() => defaultDueChoice(todayVN).time,
+	);
 	const [dueDateInvalid, setDueDateInvalid] = useState(false);
 	const [dueTimeInvalid, setDueTimeInvalid] = useState(false);
 	const [dueTouched, setDueTouched] = useState(false);
@@ -176,8 +186,9 @@ export function AssignClassPromptModal({
 			setSearchQuery("");
 			setSkillFilter("all");
 			setPreviewExpanded(false);
-			setDue(addDaysISO(freshTodayVN, 7));
-			setDueTime("23:59");
+			setDuePreset("today");
+			setDue(defaultDueChoice(freshTodayVN).date);
+			setDueTime(defaultDueChoice(freshTodayVN).time);
 			setDueDateInvalid(false);
 			setDueTimeInvalid(false);
 			setDueTouched(false);
@@ -389,13 +400,36 @@ export function AssignClassPromptModal({
 	function handleDueChange(nextIso: string) {
 		if (!submit.submitBlocked && submit.error) submit.reset();
 		setDueTouched(true);
+		setDuePreset(null);
 		setValidationNowMs(Date.now());
 		setDue(nextIso);
+	}
+
+	function applyDuePreset(preset: DuePresetId) {
+		const freshNowMs = Date.now();
+		const freshTodayVN = vietnamTodayISO(new Date(freshNowMs));
+		const schedule = parseSchedule(classGroup.schedule);
+		const choice =
+			preset === "session"
+				? nextSessionDue(schedule ? [schedule] : [], freshTodayVN, freshNowMs)
+				: dueChoiceForPreset(preset, freshTodayVN);
+		if (!choice) return;
+		if (!submit.submitBlocked && submit.error) submit.reset();
+		setValidationNowMs(freshNowMs);
+		setDuePreset(preset);
+		setDue(choice.date);
+		setDueTime(choice.time);
+		setDueDateInvalid(false);
+		setDueTimeInvalid(false);
+		setDueTouched(true);
+		setDueTimeTouched(true);
+		setFormResetKey((k) => k + 1);
 	}
 
 	function handleDueTimeChange(nextTime: string) {
 		if (!submit.submitBlocked && submit.error) submit.reset();
 		setDueTimeTouched(true);
+		setDuePreset(null);
 		setValidationNowMs(Date.now());
 		setDueTime(nextTime);
 	}
@@ -482,6 +516,13 @@ export function AssignClassPromptModal({
 
 	const hasActivePromptFilter =
 		searchQuery.trim().length > 0 || skillFilter !== "all";
+	const classSchedule = parseSchedule(classGroup.schedule);
+	const sessionDueAvailable =
+		nextSessionDue(
+			classSchedule ? [classSchedule] : [],
+			todayVN,
+			effectiveNowMs,
+		) !== null;
 
 	return (
 		<Modal
@@ -736,8 +777,14 @@ export function AssignClassPromptModal({
 						2. Hạn nộp & học viên
 					</h4>
 
-					{/* Ngày & giờ hạn nộp (#572) */}
+					{/* Ngày & giờ hạn nộp (#572, #983) */}
 					<div className="flex flex-col gap-2">
+						<DuePresetChips
+							active={duePreset}
+							sessionAvailable={sessionDueAvailable}
+							disabled={submit.saving}
+							onSelect={applyDuePreset}
+						/>
 						<div className="grid grid-cols-1 gap-3 sm:grid-cols-[1fr_auto]">
 							<div className="flex flex-col gap-1.5">
 								<label
@@ -956,8 +1003,8 @@ export function AssignClassPromptModal({
 							</div>
 						) : (
 							<div className="overflow-hidden rounded-lg border border-border bg-card">
-								<div className="flex flex-wrap items-center justify-between gap-2 border-border border-b bg-muted/40 px-3 py-2.5">
-									<label className="flex cursor-pointer select-none items-center gap-3 font-medium text-foreground text-sm">
+								<div className="flex flex-wrap items-center justify-between gap-2 border-border border-b bg-muted/40 px-3">
+									<label className="flex min-h-11 flex-1 cursor-pointer select-none items-center gap-3 py-2.5 font-medium text-foreground text-sm">
 										<span className="relative inline-flex size-4 shrink-0 items-center justify-center">
 											<input
 												ref={selectAllRef}
@@ -966,7 +1013,7 @@ export function AssignClassPromptModal({
 												aria-checked={isPartiallySelected ? "mixed" : undefined}
 												onChange={handleToggleAllStudents}
 												className={cn(
-													"size-4 shrink-0 cursor-pointer appearance-none rounded-sm border outline-none transition-colors focus-visible:shadow-[var(--focus-ring)] forced-colors:appearance-auto",
+													"size-4 shrink-0 cursor-pointer appearance-none rounded-[4px] border outline-none transition-colors focus-visible:shadow-[var(--focus-ring)] forced-colors:appearance-auto",
 													allSelectableSelected || isPartiallySelected
 														? "border-primary bg-primary"
 														: "border-input bg-background dark:bg-input/30",
@@ -1018,7 +1065,7 @@ export function AssignClassPromptModal({
 															handleStudentToggle(s.id, e.target.checked)
 														}
 														className={cn(
-															"size-4 shrink-0 appearance-none rounded-sm border outline-none transition-colors focus-visible:shadow-[var(--focus-ring)] forced-colors:appearance-auto",
+															"size-4 shrink-0 appearance-none rounded-[4px] border outline-none transition-colors focus-visible:shadow-[var(--focus-ring)] forced-colors:appearance-auto",
 															isDisabled
 																? "cursor-not-allowed"
 																: "cursor-pointer",

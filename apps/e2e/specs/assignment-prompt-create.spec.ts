@@ -493,21 +493,19 @@ test("type change with authored content confirms; same-skill keeps transcript (F
 		.fill("Name of caller:");
 	await page.getByLabel("Đáp án chấm tự động").first().fill("Clarke");
 
-	let confirms = 0;
-	// First confirm is cancelled, the retry is accepted — both branches of
-	// the confirm gate get exercised (a type-based handler would always
-	// dismiss and leave the accept path untested, review #1).
+	let nativeDialogs = 0;
 	page.on("dialog", (dialog) => {
-		confirms += 1;
-		void (confirms === 2 ? dialog.accept() : dialog.dismiss());
+		nativeDialogs += 1;
+		void dialog.dismiss();
 	});
 
 	// Re-clicking the already-selected type chip must NOT confirm nor wipe
-	// (ChipFilter re-fire guard, #269). Wait out the async dialog event
-	// before counting — a sync assert can false-pass mid-race.
+	// (ChipFilter re-fire guard, #269).
 	await page.getByRole("button", { name: "Form completion" }).click();
 	await page.waitForTimeout(300);
-	await expect.poll(() => confirms).toBe(0);
+	await expect(
+		page.getByRole("dialog", { name: "Đổi nội dung đã soạn?" }),
+	).toHaveCount(0);
 	await expect(
 		page.getByLabel("Nội dung câu hỏi phía học viên").first(),
 	).toHaveValue("Name of caller:");
@@ -515,17 +513,32 @@ test("type change with authored content confirms; same-skill keeps transcript (F
 		"Clarke",
 	);
 
-	// First real change: teacher cancels → nothing is wiped.
+	// First real change: teacher cancels via ConfirmDialog (#964) → nothing is wiped.
 	await page.getByRole("button", { name: "Trắc nghiệm" }).click();
-	await expect.poll(() => confirms).toBe(1);
+	const cancelDialog = page.getByRole("dialog", {
+		name: "Đổi nội dung đã soạn?",
+	});
+	await expect(cancelDialog).toBeVisible();
+	await cancelDialog
+		.getByRole("button", { name: "Ở lại", exact: true })
+		.click();
+	await expect(cancelDialog).toBeHidden();
 	await expect(
 		page.getByLabel("Nội dung câu hỏi phía học viên").first(),
 	).toHaveValue("Name of caller:");
 
-	// Second change: teacher accepts → type changes, transcript carries over
-	// within the same skill, answers reset.
+	// Second change: teacher accepts via ConfirmDialog (#964) → type changes,
+	// transcript carries over within the same skill, answers reset.
 	await page.getByRole("button", { name: "Trắc nghiệm" }).click();
-	await expect.poll(() => confirms).toBe(2);
+	const confirmDialog = page.getByRole("dialog", {
+		name: "Đổi nội dung đã soạn?",
+	});
+	await expect(confirmDialog).toBeVisible();
+	await confirmDialog
+		.getByRole("button", { name: "Tiếp tục", exact: true })
+		.click();
+	await expect(confirmDialog).toBeHidden();
+	expect(nativeDialogs).toBe(0);
 	await expect(
 		page.getByRole("button", { name: "Câu 1: A" }).first(),
 	).toBeVisible();
@@ -556,15 +569,21 @@ test("skill change with authored content confirms and resets on accept (FR5)", a
 		.fill("The first statement describes the stepwells.");
 	await page.getByRole("button", { name: "Câu 1: TRUE" }).click();
 
-	let confirms = 0;
-	// Cancel first, accept on retry — see the FR5 type-change test above.
+	let nativeDialogs = 0;
 	page.on("dialog", (dialog) => {
-		confirms += 1;
-		void (confirms === 2 ? dialog.accept() : dialog.dismiss());
+		nativeDialogs += 1;
+		void dialog.dismiss();
 	});
 
 	await page.getByRole("button", { name: "Listening", exact: true }).click();
-	await expect.poll(() => confirms).toBe(1);
+	const cancelDialog = page.getByRole("dialog", {
+		name: "Đổi nội dung đã soạn?",
+	});
+	await expect(cancelDialog).toBeVisible();
+	await cancelDialog
+		.getByRole("button", { name: "Ở lại", exact: true })
+		.click();
+	await expect(cancelDialog).toBeHidden();
 	// Dismissed: authored content untouched.
 	await expect(page.getByLabel("Đoạn đọc")).toHaveText(/Stepwells/);
 	await expect(
@@ -572,7 +591,15 @@ test("skill change with authored content confirms and resets on accept (FR5)", a
 	).toHaveAttribute("aria-pressed", "true");
 
 	await page.getByRole("button", { name: "Listening", exact: true }).click();
-	await expect.poll(() => confirms).toBe(2);
+	const confirmDialog = page.getByRole("dialog", {
+		name: "Đổi nội dung đã soạn?",
+	});
+	await expect(confirmDialog).toBeVisible();
+	await confirmDialog
+		.getByRole("button", { name: "Tiếp tục", exact: true })
+		.click();
+	await expect(confirmDialog).toBeHidden();
+	expect(nativeDialogs).toBe(0);
 	// Accepted: reading fields are gone, fresh single listening row.
 	await expect(page.getByLabel("Đoạn đọc")).toHaveCount(0);
 	await expect(

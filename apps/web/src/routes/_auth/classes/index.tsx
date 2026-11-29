@@ -7,6 +7,7 @@ import { Card } from "@/components/ui/card";
 import { ChipFilter } from "@/components/ui/chip-filter";
 import { PageHead } from "@/components/ui/page-head";
 import { Progress } from "@/components/ui/progress";
+import { classSessionProgress } from "@/lib/class-card-stats";
 import { useData } from "@/lib/data-store";
 import { formatSchedule } from "@/lib/format-schedule";
 import { CLASS_TYPE_LABELS, classMeta } from "@/lib/mock-data";
@@ -127,9 +128,10 @@ export function ClassesRoute() {
 				<div className="grid gap-6 md:grid-cols-2">
 					{list.map((c, i) => {
 						const sy = curriculumByClassId.get(c.id) ?? null;
+						const progress = classSessionProgress(c);
 						const pct =
 							c.sessionsTotal > 0
-								? (c.sessionsDone / c.sessionsTotal) * 100
+								? (progress.elapsed / c.sessionsTotal) * 100
 								: 0;
 						return (
 							<button
@@ -164,7 +166,8 @@ export function ClassesRoute() {
 									<div className="mt-5">
 										<Progress value={pct} />
 										<div className="mt-1.5 text-muted-foreground text-xs">
-											Tiến độ {c.sessionsDone}/{c.sessionsTotal} buổi
+											{progress.headline}
+											{progress.detail ? ` · ${progress.detail}` : ""}
 										</div>
 									</div>
 								)}

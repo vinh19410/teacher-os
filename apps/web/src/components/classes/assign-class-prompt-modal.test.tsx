@@ -382,9 +382,12 @@ describe("AssignClassPromptModal", () => {
 			) as HTMLInputElement;
 
 			fireEvent.focus(dueInput);
-			fireEvent.change(dueInput, { target: { value: "06/11/2026" } });
+			// Default is already today (#983); change away and back so the
+			// picker emits onChange and the rest of the case stays on 06/11.
+			fireEvent.change(dueInput, { target: { value: "07/11/2026" } });
 			expect(mockSubmit.reset).toHaveBeenCalled();
 			mockSubmit.error = undefined;
+			fireEvent.change(dueInput, { target: { value: "06/11/2026" } });
 
 			fireEvent.focus(timeInput);
 			fireEvent.change(timeInput, { target: { value: "13:59" } });

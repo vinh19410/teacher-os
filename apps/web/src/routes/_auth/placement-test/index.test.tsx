@@ -19,13 +19,14 @@ const toastMock = vi.hoisted(() => ({
 	error: vi.fn(),
 }));
 const reauthMock = vi.hoisted(() => vi.fn());
+const useBlockerMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@tanstack/react-router", () => ({
 	createFileRoute: () => (options: Record<string, unknown>) => ({
 		...options,
 		options,
 	}),
-	useBlocker: () => {},
+	useBlocker: useBlockerMock,
 	useNavigate: () => vi.fn(),
 }));
 vi.mock("sonner", () => ({ toast: toastMock }));
@@ -175,6 +176,7 @@ describe("PlacementTestRoute (/placement-test)", () => {
 		toastMock.success.mockReset();
 		toastMock.error.mockReset();
 		reauthMock.mockReset();
+		useBlockerMock.mockReset();
 	});
 
 	afterEach(() => {
@@ -211,6 +213,50 @@ describe("PlacementTestRoute (/placement-test)", () => {
 		);
 		return { fetchMock };
 	}
+
+	it("does not warn about unsaved changes until the teacher edits (#963)", async () => {
+		const add = vi.spyOn(window, "addEventListener");
+		renderEditor(makeStateResponse());
+		await waitFor(() => {
+			expect(screen.getByLabelText("Tiêu đề đoạn nghe 1")).toBeTruthy();
+		});
+		expect(screen.queryByText("Có thay đổi chưa lưu")).toBeNull();
+		expect(add.mock.calls.some((call) => call[0] === "beforeunload")).toBe(
+			false,
+		);
+		expect(useBlockerMock).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				disabled: true,
+				enableBeforeUnload: false,
+			}),
+		);
+
+		fireEvent.change(screen.getByLabelText("Tiêu đề đoạn nghe 1"), {
+			target: { value: "Đoạn đã sửa" },
+		});
+		expect(screen.getByText("Có thay đổi chưa lưu")).toBeTruthy();
+		expect(add.mock.calls.some((call) => call[0] === "beforeunload")).toBe(
+			true,
+		);
+		expect(useBlockerMock).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				disabled: false,
+				enableBeforeUnload: false,
+			}),
+		);
+
+		fireEvent.change(screen.getByLabelText("Tiêu đề đoạn nghe 1"), {
+			target: { value: "Đoạn nghe 1" },
+		});
+		expect(screen.queryByText("Có thay đổi chưa lưu")).toBeNull();
+		expect(useBlockerMock).toHaveBeenLastCalledWith(
+			expect.objectContaining({
+				disabled: true,
+				enableBeforeUnload: false,
+			}),
+		);
+		add.mockRestore();
+	});
 
 	it("hiển thị trạng thái rỗng với nút Nhập đề gốc và nhãn audio en-GB khi draft === null", async () => {
 		renderEditor(

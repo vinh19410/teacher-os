@@ -27,6 +27,8 @@ export interface StoredAssignmentDraft {
 	savedAt: number;
 	status: "draft" | "ready";
 	value: ComposerValue;
+	/** Giáo viên đã tự chọn band (không phải mặc định 7.0 chờ lớp). */
+	bandTouched?: boolean;
 }
 
 type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -123,6 +125,8 @@ function draftShape(value: unknown): value is StoredAssignmentDraft {
 	if (typeof v.savedAt !== "number" || !Number.isFinite(v.savedAt))
 		return false;
 	if (v.status !== "draft" && v.status !== "ready") return false;
+	if (v.bandTouched !== undefined && typeof v.bandTouched !== "boolean")
+		return false;
 	return composerValueShape(v.value);
 }
 

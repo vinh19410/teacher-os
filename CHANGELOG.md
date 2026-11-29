@@ -10,6 +10,19 @@ Quy ước khi cập nhật:
 
 ---
 
+## 2026-11-29
+
+### Fixed
+- **Sửa một loạt lỗi giáo viên sau đợt kiểm thử tích hợp (`apps/web`, `apps/e2e`):**
+  - Lưu đề vào ngân hàng hiện thẻ thành công cả khi snapshot chỉ `committed`, kèm notice tải lại để đồng bộ cache cục bộ, xóa bản nháp và không cho autosave viết lại bản nháp sai band / thiếu đáp án (#980).
+  - Hạn giao bài mặc định là cuối ngày hôm nay, kèm lối chọn nhanh Hôm nay / Ngày mai / Cuối buổi / Một tuần đồng bộ trên cả hộp thoại ngân hàng và hộp thoại lớp (#983).
+  - Nút Hủy và xác nhận đổi kỹ năng/dạng đề dùng hộp thoại của ứng dụng (`ConfirmDialog`), không còn `window.confirm` (#964).
+  - Trang bài test đầu vào tắt khóa `beforeunload` và chặn điều hướng của `useBlocker` khi chưa có thay đổi chưa lưu (#963).
+  - Form tạo lớp gắn lỗi cạnh từng ô bắt buộc ngay từ lần gửi trống và làm sạch thuộc tính ARIA trên `ChipMulti` (#965).
+  - Nút Xóa giáo trình bị vô hiệu kèm tooltip khi mẫu đang được lớp sử dụng (#971).
+  - Thẻ lớp tách «đã diễn ra» khỏi «đã điểm danh», đồng bộ thanh tiến độ ở trang chi tiết giáo trình, và số bài nộp dùng cùng mẫu số `đã nộp / còn lại` (#973).
+  - Tinh chỉnh checkbox «Chọn tất cả» trong hộp thoại giao bài: tăng vùng chạm và bo góc 4px (tiếp nối #982/#1041).
+
 ## 2026-11-28
 
 ### Added

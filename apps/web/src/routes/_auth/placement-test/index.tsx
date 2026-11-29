@@ -327,6 +327,8 @@ export function PlacementTestRoute() {
 	const hasUnpublishedChanges = serverDirty || hasUnsavedChanges;
 
 	useBlocker({
+		disabled: !hasUnsavedChanges,
+		enableBeforeUnload: false,
 		shouldBlockFn: async () => {
 			if (!hasUnsavedChanges) return false;
 			return !window.confirm(

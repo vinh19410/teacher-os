@@ -159,18 +159,32 @@ test("create a ready diagram prompt with an https image URL", async ({
 
 	// Switching type away wipes the URL (red-team #5): a diagram URL must
 	// never ride along into another type's prompt. Composed content resets
-	// with it (long-standing type-change semantics). Phase-01 FR5 adds a
-	// confirm for type changes with authored content — the teacher accepts.
+	// with it (long-standing type-change semantics). Phase-01 FR5 + #964 uses
+	// the app ConfirmDialog — the teacher accepts.
+	let nativeDialogs = 0;
 	page.on("dialog", (dialog) => {
-		// Accept only the type-change confirm — an unexpected dialog must
-		// dismiss loudly, not get swallowed into a false pass.
-		void (dialog.message().includes("Đổi dạng đề")
-			? dialog.accept()
-			: dialog.dismiss());
+		nativeDialogs += 1;
+		void dialog.dismiss();
 	});
 	await page.getByRole("button", { name: "Note completion" }).first().click();
+	const confirmDialog = page.getByRole("dialog", {
+		name: "Đổi nội dung đã soạn?",
+	});
+	await expect(confirmDialog).toBeVisible();
+	await expect(confirmDialog).toContainText("Đổi dạng đề");
+	await confirmDialog
+		.getByRole("button", { name: "Tiếp tục", exact: true })
+		.click();
+	await expect(confirmDialog).toBeHidden();
+	expect(nativeDialogs).toBe(0);
 	await expect(page.getByLabel("Ảnh biểu đồ (URL)")).toHaveCount(0);
 	await page.getByRole("button", { name: "Diagram label completion" }).click();
+	await expect(confirmDialog).toBeVisible();
+	await confirmDialog
+		.getByRole("button", { name: "Tiếp tục", exact: true })
+		.click();
+	await expect(confirmDialog).toBeHidden();
+	expect(nativeDialogs).toBe(0);
 	await expect(page.getByLabel("Ảnh biểu đồ (URL)")).toHaveValue("");
 
 	// Re-compose and save ready.

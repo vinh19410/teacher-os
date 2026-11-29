@@ -28,6 +28,7 @@ import { PageHead } from "@/components/ui/page-head";
 import { Progress } from "@/components/ui/progress";
 import { SectionLabel } from "@/components/ui/section-label";
 import { Tag } from "@/components/ui/tag";
+import { classSessionProgress } from "@/lib/class-card-stats";
 import { cn } from "@/lib/cn";
 import { useData } from "@/lib/data-store";
 import { CLASS_TYPE_LABELS, type Syllabus } from "@/lib/mock-data";
@@ -363,9 +364,10 @@ function SyllabusDetail({
 						<DataTable
 							headers={["Lớp", "Sĩ số", "Tiến độ", "Trạng thái"]}
 							rows={assigned.map((c) => {
+								const progress = classSessionProgress(c);
 								const cpct =
 									c.sessionsTotal > 0
-										? (c.sessionsDone / c.sessionsTotal) * 100
+										? (progress.elapsed / c.sessionsTotal) * 100
 										: 0;
 								return {
 									onClick: () =>
