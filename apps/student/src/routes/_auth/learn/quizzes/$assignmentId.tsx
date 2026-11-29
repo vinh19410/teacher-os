@@ -13,11 +13,13 @@ import type { QuizTakeSource } from "@/lib/repos/quiz";
 import { quizDetailQueryOptions } from "@/lib/repos/quiz";
 
 export const Route = createFileRoute("/_auth/learn/quizzes/$assignmentId")({
+	preloadStaleTime: 0,
 	loader: async ({ params: { assignmentId } }) => {
 		const source: QuizTakeSource = { kind: "assignment", id: assignmentId };
-		const detail = await studentQueryClient.fetchQuery(
-			quizDetailQueryOptions(source),
-		);
+		const detail = await studentQueryClient.fetchQuery({
+			...quizDetailQueryOptions(source),
+			staleTime: 0,
+		});
 		// Đã nộp (tab khác / lượt vào trước) → thẳng summary, không vào take.
 		if (detail.attempt?.status === "submitted") {
 			// Mirror của attempt đã đóng là rác — xoá ngay kẻo tích tụ

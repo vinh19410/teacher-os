@@ -528,3 +528,272 @@ describe("QuizAttemptStore — dual store, dispose safety & remount (#574)", () 
 		expect(mirrorOf(h)).not.toBeNull();
 	});
 });
+
+describe("QuizAttemptStore — #1065 causal mirror v2 & safe reconciliation", () => {
+	const FULL_44_WORD_ESSAY =
+		"In my opinion, governments should invest heavily in public transportation because reliable buses and trains reduce traffic congestion, lower carbon emissions in crowded cities, and help commuters save money every single day while encouraging healthier urban lifestyles for all citizens across the country today.";
+
+	it("ignores stale legacy v1 shorter mirror on resume without overwriting server draft", async () => {
+		const attemptId = "att-v1-stale-1065";
+		const h = makeStore({
+			attemptId,
+			valueMax: 10000,
+			serverAnswers: { "0": FULL_44_WORD_ESSAY },
+			stored: {
+				[quizAttemptMirrorKey(attemptId)]: JSON.stringify({
+					t: 100,
+					answers: { "0": "In my " },
+				}),
+			},
+		});
+
+		expect(h.store.getAnswer(0)).toBe(FULL_44_WORD_ESSAY);
+		expect(h.store.getSnapshot().saveState).toBe("saved");
+		expect(h.store.isDirty()).toBe(false);
+		expect(mirrorOf(h)).toBeNull();
+
+		await vi.advanceTimersByTimeAsync(QUIZ_AUTOSAVE_DEBOUNCE_MS * 2);
+		expect(h.send).not.toHaveBeenCalled();
+	});
+
+	it("ignores stale v2 mirror whose base diverges from server draft and cleans up storage", async () => {
+		const attemptId = "att-v2-stale-1065";
+		const h = makeStore({
+			attemptId,
+			valueMax: 10000,
+			serverAnswers: { "0": FULL_44_WORD_ESSAY },
+			stored: {
+				[quizAttemptMirrorKey(attemptId)]: JSON.stringify({
+					v: 2,
+					t: 100,
+					answers: { "0": "In my " },
+					base: { "0": "" },
+				}),
+			},
+		});
+
+		expect(h.store.getAnswer(0)).toBe(FULL_44_WORD_ESSAY);
+		expect(h.store.getSnapshot().saveState).toBe("saved");
+		expect(mirrorOf(h)).toBeNull();
+
+		await vi.advanceTimersByTimeAsync(QUIZ_AUTOSAVE_DEBOUNCE_MS * 2);
+		expect(h.send).not.toHaveBeenCalled();
+	});
+
+	it("clears mirror immediately after 2xx save when no dirty keys remain, and keeps only still-dirty keys on partial failure", async () => {
+		const h1 = makeStore();
+		h1.store.setAnswer(0, "hello");
+		expect(mirrorOf(h1)).not.toBeNull();
+
+		await vi.advanceTimersByTimeAsync(QUIZ_AUTOSAVE_DEBOUNCE_MS);
+		expect(h1.store.getSnapshot().saveState).toBe("saved");
+		expect(mirrorOf(h1)).toBeNull();
+
+		// Partial failure: key 0 succeeds, key 1 fails 503 -> mirror keeps ONLY key 1
+		const h2 = makeStore({
+			send: (q) =>
+				q === 1 ? Promise.reject(statusError(503)) : Promise.resolve(),
+		});
+		h2.store.setAnswer(0, "A");
+		h2.store.setAnswer(1, "B");
+		await vi.advanceTimersByTimeAsync(QUIZ_AUTOSAVE_DEBOUNCE_MS);
+
+		const remaining = JSON.parse(mirrorOf(h2) ?? "{}") as {
+			v?: number;
+			answers?: Record<string, string>;
+			base?: Record<string, string>;
+		};
+		expect(remaining.v).toBe(2);
+		expect(remaining.answers).toEqual({ "1": "B" });
+		expect(remaining.base).toEqual({ "1": "" });
+	});
+
+	it("preserves intentional deletion/shortening on v2 mirror when base matches server", async () => {
+		const attemptId = "att-v2-intentional-delete";
+		const storage = memoryStorage();
+		const send1 = vi.fn(() => Promise.resolve());
+		const store1 = createQuizAttemptStore({
+			attemptId,
+			serverAnswers: { "0": FULL_44_WORD_ESSAY },
+			send: send1,
+			storage,
+			valueMax: 10000,
+		});
+
+		store1.setAnswer(0, "In my ");
+		const raw = storage.getItem(quizAttemptMirrorKey(attemptId));
+		expect(raw).not.toBeNull();
+		const parsed = JSON.parse(raw as string) as {
+			v: number;
+			answers: Record<string, string>;
+			base: Record<string, string>;
+		};
+		expect(parsed.v).toBe(2);
+		expect(parsed.answers).toEqual({ "0": "In my " });
+		expect(parsed.base).toEqual({ "0": FULL_44_WORD_ESSAY });
+
+		// Simulate reload before debounce fires
+		const send2 = vi.fn(() => Promise.resolve());
+		const store2 = createQuizAttemptStore({
+			attemptId,
+			serverAnswers: { "0": FULL_44_WORD_ESSAY },
+			send: send2,
+			storage,
+			valueMax: 10000,
+		});
+		expect(store2.getAnswer(0)).toBe("In my ");
+
+		await vi.advanceTimersByTimeAsync(QUIZ_AUTOSAVE_DEBOUNCE_MS);
+		expect(send2).toHaveBeenCalledTimes(1);
+		expect(send2).toHaveBeenCalledWith(0, "In my ", { keepalive: false });
+		expect(storage.getItem(quizAttemptMirrorKey(attemptId))).toBeNull();
+	});
+
+	it("recovers overlapping edit via unconfirmed sent lineage when first PATCH committed before reload", async () => {
+		const attemptId = "att-v2-sent-lineage";
+		const storage = memoryStorage();
+		const gate = deferred();
+		const store1 = createQuizAttemptStore({
+			attemptId,
+			serverAnswers: {},
+			send: () => gate.promise,
+			storage,
+			valueMax: 10000,
+		});
+
+		store1.setAnswer(0, "In my ");
+		await vi.advanceTimersByTimeAsync(QUIZ_AUTOSAVE_DEBOUNCE_MS);
+		// User keeps typing while "In my " PATCH is in-flight
+		store1.setAnswer(0, FULL_44_WORD_ESSAY);
+		const raw = JSON.parse(
+			storage.getItem(quizAttemptMirrorKey(attemptId)) ?? "{}",
+		) as {
+			v?: number;
+			answers?: Record<string, string>;
+			base?: Record<string, string>;
+			sent?: Record<string, string[]>;
+		};
+		expect(raw.v).toBe(2);
+		expect(raw.base).toEqual({ "0": "" });
+		expect(raw.sent?.["0"]).toContain("In my ");
+
+		// Simulate tab reload where server ALREADY committed "In my " before response arrived
+		const send2 = vi.fn(() => Promise.resolve());
+		const store2 = createQuizAttemptStore({
+			attemptId,
+			serverAnswers: { "0": "In my " },
+			send: send2,
+			storage,
+			valueMax: 10000,
+		});
+		expect(store2.getAnswer(0)).toBe(FULL_44_WORD_ESSAY);
+		const rebased = JSON.parse(
+			storage.getItem(quizAttemptMirrorKey(attemptId)) ?? "{}",
+		) as { base?: Record<string, string> };
+		expect(rebased.base).toEqual({ "0": "In my " });
+
+		await vi.advanceTimersByTimeAsync(QUIZ_AUTOSAVE_DEBOUNCE_MS);
+		expect(send2).toHaveBeenCalledWith(0, FULL_44_WORD_ESSAY, {
+			keepalive: false,
+		});
+		expect(storage.getItem(quizAttemptMirrorKey(attemptId))).toBeNull();
+	});
+
+	it("clean tab dispose() does not delete another tab's mirror", () => {
+		const attemptId = "att-clean-tab-dispose";
+		const storage = memoryStorage();
+		const cleanStore = createQuizAttemptStore({
+			attemptId,
+			serverAnswers: {},
+			send: () => Promise.resolve(),
+			storage,
+		});
+
+		const otherTabMirror = JSON.stringify({
+			v: 2,
+			t: 999,
+			answers: { "0": "Draft from tab 2" },
+			base: { "0": "" },
+		});
+		storage.setItem(quizAttemptMirrorKey(attemptId), otherTabMirror);
+
+		cleanStore.dispose();
+		expect(storage.getItem(quizAttemptMirrorKey(attemptId))).toBe(
+			otherTabMirror,
+		);
+	});
+
+	it("removes deterministic 400 value from unconfirmedSent while keeping transient 503 value", async () => {
+		const attemptId = "att-400-vs-503";
+		const storage = memoryStorage();
+		let statusToReturn = 400;
+		const store = createQuizAttemptStore({
+			attemptId,
+			serverAnswers: {},
+			send: () => Promise.reject(statusError(statusToReturn)),
+			storage,
+			valueMax: 10000,
+		});
+
+		store.setAnswer(0, "bad-payload");
+		await vi.advanceTimersByTimeAsync(QUIZ_AUTOSAVE_DEBOUNCE_MS);
+		// User types corrected text after deterministic 400
+		statusToReturn = 503;
+		store.setAnswer(0, "good-payload-503");
+		await vi.advanceTimersByTimeAsync(QUIZ_AUTOSAVE_DEBOUNCE_MS);
+		store.setAnswer(0, "good-payload-final");
+
+		const parsed = JSON.parse(
+			storage.getItem(quizAttemptMirrorKey(attemptId)) ?? "{}",
+		) as { sent?: Record<string, string[]> };
+		expect(parsed.sent?.["0"] ?? []).not.toContain("bad-payload");
+		expect(parsed.sent?.["0"] ?? []).toContain("good-payload-503");
+	});
+
+	it("preserves unconfirmedSent lineage across reconcile + partial prune + second reload and rejects whitespace keys", async () => {
+		const attemptId = "att-double-reload-sent";
+		const storage = memoryStorage({
+			[quizAttemptMirrorKey(attemptId)]: JSON.stringify({
+				v: 2,
+				t: 100,
+				answers: {
+					"0": FULL_44_WORD_ESSAY,
+					"1": "already-on-server",
+					"": "whitespace-key-garbage",
+				},
+				base: { "0": "", "1": "", "": "" },
+				sent: { "0": ["In my "] },
+			}),
+		});
+
+		// Reload #1: server has key 1 synced (causing key 1 + "" to be pruned) while "In my " for key 0 is still in-flight
+		const store1 = createQuizAttemptStore({
+			attemptId,
+			serverAnswers: { "1": "already-on-server" },
+			send: () => Promise.resolve(),
+			storage,
+			valueMax: 10000,
+		});
+		expect(store1.getAnswer(0)).toBe(FULL_44_WORD_ESSAY);
+		const afterFirstReload = JSON.parse(
+			storage.getItem(quizAttemptMirrorKey(attemptId)) ?? "{}",
+		) as { sent?: Record<string, string[]>; answers?: Record<string, string> };
+		expect(afterFirstReload.answers).toEqual({ "0": FULL_44_WORD_ESSAY });
+		expect(afterFirstReload.sent?.["0"]).toContain("In my ");
+
+		// Reload #2: "In my " has now landed on server -> store2 still recovers FULL_44_WORD_ESSAY
+		const send2 = vi.fn(() => Promise.resolve());
+		const store2 = createQuizAttemptStore({
+			attemptId,
+			serverAnswers: { "0": "In my ", "1": "already-on-server" },
+			send: send2,
+			storage,
+			valueMax: 10000,
+		});
+		expect(store2.getAnswer(0)).toBe(FULL_44_WORD_ESSAY);
+		await vi.advanceTimersByTimeAsync(QUIZ_AUTOSAVE_DEBOUNCE_MS);
+		expect(send2).toHaveBeenCalledWith(0, FULL_44_WORD_ESSAY, {
+			keepalive: false,
+		});
+	});
+});
