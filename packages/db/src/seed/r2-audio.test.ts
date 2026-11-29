@@ -1,4 +1,10 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -8,6 +14,7 @@ import {
 } from "../../scripts/promote-study-packs-prod";
 import { parseSyncAudioArgs } from "../../scripts/sync-study-pack-audio";
 import {
+	downloadYoutubeAudioMp3,
 	headR2Object,
 	resolveR2BucketName,
 	syncStudyPackAudioToR2,
@@ -733,5 +740,51 @@ describe("study-pack R2 audio sync & prod promote CLI (#814)", () => {
 		expect(stdout).not.toContain("super-secret-token-value");
 		expect(stdout).not.toContain(stagingDbId);
 		expect(stdout).not.toContain(prodDbId);
+	});
+
+	it("downloadYoutubeAudioMp3 passes --js-runtimes node and --remote-components ejs:github to yt-dlp", () => {
+		const dir = mkdtempSync(join(tmpdir(), "r2-audio-ytdlp-"));
+		tmpDirs.push(dir);
+		const argsFile = join(dir, "args.json");
+		const ytDlpBin = join(dir, "yt-dlp");
+		const outPath = join(dir, "sysex-first-step-gt2-b06.mp3");
+
+		writeFileSync(
+			ytDlpBin,
+			[
+				"#!/usr/bin/env node",
+				"const fs = require('node:fs');",
+				"const args = process.argv.slice(2);",
+				`fs.writeFileSync(${JSON.stringify(argsFile)}, JSON.stringify(args));`,
+				"const oIdx = args.indexOf('-o');",
+				"const target = args[oIdx + 1].replace('.%(ext)s', '.mp3');",
+				"fs.writeFileSync(target, Buffer.from([0xff, 0xfb, 0x10, 0xc4]));",
+			].join("\n"),
+		);
+		chmodSync(ytDlpBin, 0o755);
+
+		const bytes = downloadYoutubeAudioMp3({
+			youtubeId: "SSAWEDhszA8",
+			outPath,
+			ytDlpBin,
+		});
+
+		expect(Array.from(bytes)).toEqual([0xff, 0xfb, 0x10, 0xc4]);
+		expect(JSON.parse(readFileSync(argsFile, "utf8"))).toEqual([
+			"--js-runtimes",
+			"node",
+			"--remote-components",
+			"ejs:github",
+			"-f",
+			"140/bestaudio",
+			"-x",
+			"--audio-format",
+			"mp3",
+			"--audio-quality",
+			"5",
+			"-o",
+			join(dir, "sysex-first-step-gt2-b06.%(ext)s"),
+			"https://www.youtube.com/watch?v=SSAWEDhszA8",
+		]);
 	});
 });

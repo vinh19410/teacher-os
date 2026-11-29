@@ -248,6 +248,8 @@ export function downloadYoutubeAudioMp3(options: {
 		[
 			"--js-runtimes",
 			"node",
+			"--remote-components",
+			"ejs:github",
 			"-f",
 			"140/bestaudio",
 			"-x",
