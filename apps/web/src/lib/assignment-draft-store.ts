@@ -125,6 +125,8 @@ function draftShape(value: unknown): value is StoredAssignmentDraft {
 	if (typeof v.savedAt !== "number" || !Number.isFinite(v.savedAt))
 		return false;
 	if (v.status !== "draft" && v.status !== "ready") return false;
+	if (v.bandTouched !== undefined && typeof v.bandTouched !== "boolean")
+		return false;
 	return composerValueShape(v.value);
 }
 

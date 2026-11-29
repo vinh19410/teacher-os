@@ -7,13 +7,15 @@ export interface ChipMultiOption<T extends string | number> {
 }
 
 export interface ChipMultiProps<T extends string | number>
-	extends Omit<HTMLAttributes<HTMLDivElement>, "onChange"> {
+	extends Omit<HTMLAttributes<HTMLFieldSetElement>, "onChange"> {
 	options: ChipMultiOption<T>[];
 	value: T[];
 	onChange: (next: T[]) => void;
 	className?: string;
 	/** View-only: khóa toàn bộ chip, giữ giá trị hiển thị (aria-pressed nguyên vẹn). */
 	disabled?: boolean;
+	/** Ignored HTML prop injected by Field cloneElement; not valid on a fieldset. */
+	required?: boolean;
 }
 
 /**
@@ -27,6 +29,11 @@ export function ChipMulti<T extends string | number>({
 	onChange,
 	className,
 	disabled,
+	id,
+	required: _required,
+	"aria-required": _ariaRequired,
+	"aria-invalid": ariaInvalid,
+	"aria-labelledby": ariaLabelledBy,
 	...rest
 }: ChipMultiProps<T>) {
 	function toggle(option: ChipMultiOption<T>) {
@@ -38,7 +45,13 @@ export function ChipMulti<T extends string | number>({
 	}
 
 	return (
-		<div {...rest} className={cn("flex flex-wrap gap-2", className)}>
+		<fieldset
+			{...rest}
+			id={id}
+			aria-labelledby={ariaLabelledBy ?? (id ? `${id}-label` : undefined)}
+			data-invalid={ariaInvalid ? "true" : undefined}
+			className={cn("m-0 flex min-w-0 flex-wrap gap-2 border-0 p-0", className)}
+		>
 			{options.map((option) => {
 				const selected = value.includes(option.value);
 				return (
@@ -61,6 +74,6 @@ export function ChipMulti<T extends string | number>({
 					</button>
 				);
 			})}
-		</div>
+		</fieldset>
 	);
 }

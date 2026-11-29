@@ -338,7 +338,10 @@ function ClassDetailRoute() {
 	const sessionProgress = classSessionProgress(cls);
 	const pct =
 		cls.sessionsTotal > 0
-			? Math.round((sessionProgress.elapsed / cls.sessionsTotal) * 100)
+			? Math.min(
+					100,
+					Math.round((sessionProgress.elapsed / cls.sessionsTotal) * 100),
+				)
 			: 0;
 	const classAssignments = useMemo(() => {
 		return (data.classAssignments ?? []).filter((ca) => ca.classId === classId);

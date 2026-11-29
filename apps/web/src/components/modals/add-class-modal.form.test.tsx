@@ -97,6 +97,63 @@ describe("AddClassModal", () => {
 		expect(text).toContain("Chọn ít nhất một kỹ năng.");
 		expect(text).toContain("Chọn ít nhất một ngày học.");
 		expect(server.writes).toEqual([]);
+
+		// ChipMulti renders valid WAI-ARIA group without invalid div attributes.
+		const groups = within(dialog).getAllByRole("group");
+		for (const group of groups) {
+			expect(group.hasAttribute("required")).toBe(false);
+			expect(group.hasAttribute("aria-required")).toBe(false);
+			expect(group.hasAttribute("aria-invalid")).toBe(false);
+		}
+	});
+
+	it("ignores hidden total validation when switching back to manual class (#965)", async () => {
+		const server = startKernelServer(
+			snapshotFixture({
+				syllabi: [
+					syllabusRow({
+						id: "sy-empty",
+						name: "Empty Template",
+						skills: [],
+						modules: [],
+					}),
+				],
+			}),
+		);
+		renderWithKernel(<AddClassModal open onClose={() => {}} />);
+		const dialog = await screen.findByRole("dialog");
+		fillMinimum(dialog);
+		fireEvent.change(within(dialog).getByLabelText("Template giáo trình"), {
+			target: { value: "sy-empty" },
+		});
+		fireEvent.change(within(dialog).getByLabelText("Tổng số buổi"), {
+			target: { value: "0" },
+		});
+		fireEvent.change(within(dialog).getByLabelText("Template giáo trình"), {
+			target: { value: "" },
+		});
+		fireEvent.click(within(dialog).getByRole("button", { name: "Tạo lớp" }));
+		await waitFor(() => expect(server.writes).toHaveLength(1));
+		expect(server.writes[0].body).toMatchObject({
+			schedulingMode: "manual",
+			sessionsTotal: 12,
+		});
+	});
+
+	it("clears field errors when closed and reopened (#965)", async () => {
+		startKernelServer(withTemplate());
+		renderWithKernel(<Reopenable />);
+		fireEvent.click(await screen.findByRole("button", { name: "open" }));
+		let dialog = screen.getByRole("dialog");
+		fireEvent.click(within(dialog).getByRole("button", { name: "Tạo lớp" }));
+		expect(within(dialog).getAllByRole("alert").length).toBeGreaterThan(0);
+
+		fireEvent.click(within(dialog).getByRole("button", { name: "Hủy" }));
+		expect(screen.queryByRole("dialog")).toBeNull();
+
+		fireEvent.click(screen.getByRole("button", { name: "open" }));
+		dialog = screen.getByRole("dialog");
+		expect(within(dialog).queryAllByRole("alert")).toEqual([]);
 	});
 
 	it("starts tomorrow by default and never offers a past start date", async () => {

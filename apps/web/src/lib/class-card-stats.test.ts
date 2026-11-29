@@ -21,6 +21,17 @@ describe("class card stats (#973)", () => {
 		expect(progress.detail).toBeNull();
 	});
 
+	test("clamps elapsed to at least attended sessions", () => {
+		const progress = classSessionProgress({
+			sessionsDone: 3,
+			sessionsElapsed: 1,
+			sessionsTotal: 12,
+		});
+		expect(progress.elapsed).toBe(3);
+		expect(progress.headline).toBe("Đã diễn ra 3/12 buổi");
+		expect(progress.detail).toBeNull();
+	});
+
 	test("submission stat uses the same denominator as the assignment row", () => {
 		expect(
 			classSubmissionStat({

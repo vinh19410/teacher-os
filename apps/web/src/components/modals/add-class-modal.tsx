@@ -63,7 +63,10 @@ export function AddClassModal({
 		useKernelFormSubmit();
 
 	useEffect(() => {
-		if (!open) return;
+		if (!open) {
+			setShowFieldErrors(false);
+			return;
+		}
 		setStartDate((current) =>
 			isFutureDateInputValue(current) ? current : minimumStartDate,
 		);
@@ -153,9 +156,15 @@ export function AddClassModal({
 		if (!isFutureDateInputValue(startDate)) {
 			next.startDate = "Vui lòng chọn ngày bắt đầu sau hôm nay.";
 		}
-		const parsedTotal = Number.parseInt(total, 10);
-		if (!Number.isInteger(parsedTotal) || parsedTotal < 1 || parsedTotal > 52) {
-			next.total = "Tổng số buổi phải từ 1 đến 52.";
+		if (templateId.trim() !== "") {
+			const parsedTotal = Number.parseInt(total, 10);
+			if (
+				!Number.isInteger(parsedTotal) ||
+				parsedTotal < 1 ||
+				parsedTotal > 52
+			) {
+				next.total = "Tổng số buổi phải từ 1 đến 52.";
+			}
 		}
 		const parsedFee = parseVndAmount(fee);
 		if (fee.trim() !== "" && (parsedFee === null || parsedFee < 1)) {
@@ -194,7 +203,8 @@ export function AddClassModal({
 		}
 		setShowFieldErrors(false);
 		// Mirror of the server cap (classCreateSchema sessionsTotal 1..52).
-		const parsedTotal = Number.parseInt(total, 10);
+		const parsedTotal =
+			templateId.trim() !== "" ? Number.parseInt(total, 10) : 12;
 		const parsedFee = parseVndAmount(fee);
 		const result = await run({
 			type: "add-class",

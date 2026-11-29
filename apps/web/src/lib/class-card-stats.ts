@@ -19,7 +19,7 @@ export function classSessionProgress(input: {
 	detail: string | null;
 } {
 	const attended = input.sessionsDone;
-	const elapsed = input.sessionsElapsed ?? attended;
+	const elapsed = Math.max(attended, input.sessionsElapsed ?? attended);
 	const headline = `Đã diễn ra ${elapsed}/${input.sessionsTotal} buổi`;
 	const detail =
 		attended < elapsed ? `Đã điểm danh ${attended}/${elapsed}` : null;

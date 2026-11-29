@@ -1,7 +1,6 @@
 import { parseSchedule } from "@teacher-os/api/format-schedule";
 import { parseStartDateStrict } from "@teacher-os/api/skeleton";
 import {
-	addDaysISO,
 	formatVietnamTimeHHMM,
 	parseTimeHHMM,
 	vietnamDateTimeMs,
@@ -9,13 +8,19 @@ import {
 } from "@teacher-os/api/vietnam-date";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { DuePresetChips } from "@/components/assignments/due-preset-chips";
 import { Button } from "@/components/ui/button";
 import {
 	DatePickerInput,
 	TimeInput24h,
 } from "@/components/ui/date-picker-input";
 import { Modal } from "@/components/ui/modal";
-import { defaultDueChoice, nextSessionDue } from "@/lib/assignment-due-presets";
+import {
+	type DuePresetId,
+	defaultDueChoice,
+	dueChoiceForPreset,
+	nextSessionDue,
+} from "@/lib/assignment-due-presets";
 import { cn } from "@/lib/cn";
 import { useData } from "@/lib/data-store";
 import type {
@@ -57,6 +62,7 @@ export function AssignPromptToClassesModal({
 	const todayVN = vietnamTodayISO(new Date(effectiveNowMs));
 
 	const [selectedClassIds, setSelectedClassIds] = useState<string[]>([]);
+	const [duePreset, setDuePreset] = useState<DuePresetId | null>("today");
 	const [due, setDue] = useState<string>(() => defaultDueChoice(todayVN).date);
 	const [dueTime, setDueTime] = useState<string>(
 		() => defaultDueChoice(todayVN).time,
@@ -90,6 +96,7 @@ export function AssignPromptToClassesModal({
 			const freshTodayVN = vietnamTodayISO(new Date(freshNowMs));
 			setValidationNowMs(freshNowMs);
 			setSelectedClassIds([]);
+			setDuePreset("today");
 			setDue(defaultDueChoice(freshTodayVN).date);
 			setDueTime(defaultDueChoice(freshTodayVN).time);
 			setDueDateInvalid(false);
@@ -155,6 +162,21 @@ export function AssignPromptToClassesModal({
 	const validSelectedIds = useMemo(
 		() => selectedClassIds.filter((id) => enabledClassIdSet.has(id)),
 		[selectedClassIds, enabledClassIdSet],
+	);
+
+	const selectedClassSchedules = useMemo(
+		() =>
+			classes
+				.filter((cls) => validSelectedIds.includes(cls.id))
+				.map((cls) => parseSchedule(cls.schedule))
+				.filter((schedule) => schedule !== null),
+		[classes, validSelectedIds],
+	);
+
+	const sessionDueAvailable = useMemo(
+		() =>
+			nextSessionDue(selectedClassSchedules, todayVN, effectiveNowMs) !== null,
+		[selectedClassSchedules, todayVN, effectiveNowMs],
 	);
 
 	const dueValidDate =
@@ -249,30 +271,18 @@ export function AssignPromptToClassesModal({
 		});
 	}
 
-	function applyQuickDate(daysOffset: number) {
+	function applyDuePreset(preset: DuePresetId) {
 		const freshNowMs = Date.now();
 		const freshTodayVN = vietnamTodayISO(new Date(freshNowMs));
+		const choice =
+			preset === "session"
+				? nextSessionDue(selectedClassSchedules, freshTodayVN, freshNowMs)
+				: dueChoiceForPreset(preset, freshTodayVN);
+		if (!choice) return;
 		setValidationNowMs(freshNowMs);
-		setDue(addDaysISO(freshTodayVN, daysOffset));
-		if (daysOffset === 0) setDueTime("23:59");
-		setDueDateInvalid(false);
-		setDueTimeInvalid(false);
-		setTouched((t) => ({ ...t, date: true, time: true }));
-		setFormResetKey((k) => k + 1);
-	}
-
-	function applySessionEnd() {
-		const freshNowMs = Date.now();
-		const freshTodayVN = vietnamTodayISO(new Date(freshNowMs));
-		const schedules = classes
-			.filter((cls) => validSelectedIds.includes(cls.id))
-			.map((cls) => parseSchedule(cls.schedule))
-			.filter((schedule) => schedule !== null);
-		const next = nextSessionDue(schedules, freshTodayVN, freshNowMs);
-		if (!next) return;
-		setValidationNowMs(freshNowMs);
-		setDue(next.date);
-		setDueTime(next.time);
+		setDuePreset(preset);
+		setDue(choice.date);
+		setDueTime(choice.time);
 		setDueDateInvalid(false);
 		setDueTimeInvalid(false);
 		setTouched((t) => ({ ...t, date: true, time: true }));
@@ -607,6 +617,7 @@ export function AssignPromptToClassesModal({
 							aria-invalid={showDateErr}
 							onChange={(nextIso) => {
 								setValidationNowMs(Date.now());
+								setDuePreset(null);
 								setDue(nextIso);
 								setTouched((t) => ({ ...t, date: true }));
 							}}
@@ -637,6 +648,7 @@ export function AssignPromptToClassesModal({
 							aria-invalid={showTimeErr}
 							onChange={(nextTime) => {
 								setValidationNowMs(Date.now());
+								setDuePreset(null);
 								setDueTime(nextTime);
 								setTouched((t) => ({ ...t, time: true }));
 							}}
@@ -653,71 +665,12 @@ export function AssignPromptToClassesModal({
 				<p className="text-muted-foreground text-xs">
 					Ngày theo dd/mm/yyyy, giờ 24h (múi giờ Việt Nam).
 				</p>
-				<fieldset
-					aria-label="Chọn nhanh hạn nộp"
-					className="m-0 flex min-w-0 flex-wrap gap-2 border-0 p-0"
-				>
-					<Button
-						type="button"
-						variant="outline"
-						size="sm"
-						disabled={saving}
-						onClick={() => applyQuickDate(0)}
-					>
-						Hôm nay
-					</Button>
-					<Button
-						type="button"
-						variant="outline"
-						size="sm"
-						disabled={
-							saving ||
-							nextSessionDue(
-								classes
-									.filter((cls) => validSelectedIds.includes(cls.id))
-									.map((cls) => parseSchedule(cls.schedule))
-									.filter((schedule) => schedule !== null),
-								todayVN,
-								effectiveNowMs,
-							) === null
-						}
-						title={
-							validSelectedIds.length === 0
-								? "Chọn lớp có lịch học để lấy giờ cuối buổi."
-								: undefined
-						}
-						onClick={applySessionEnd}
-					>
-						Cuối buổi
-					</Button>
-					<Button
-						type="button"
-						variant="outline"
-						size="sm"
-						disabled={saving}
-						onClick={() => applyQuickDate(2)}
-					>
-						2 ngày nữa
-					</Button>
-					<Button
-						type="button"
-						variant="outline"
-						size="sm"
-						disabled={saving}
-						onClick={() => applyQuickDate(7)}
-					>
-						1 tuần
-					</Button>
-					<Button
-						type="button"
-						variant="outline"
-						size="sm"
-						disabled={saving}
-						onClick={() => applyQuickDate(14)}
-					>
-						2 tuần
-					</Button>
-				</fieldset>
+				<DuePresetChips
+					active={duePreset}
+					sessionAvailable={sessionDueAvailable}
+					disabled={saving}
+					onSelect={applyDuePreset}
+				/>
 			</div>
 		</Modal>
 	);

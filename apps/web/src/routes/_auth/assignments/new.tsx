@@ -570,7 +570,6 @@ export function NewAssignmentRoute() {
 		? bandFromClassLevel(targetClass.level, targetClass.type)
 		: null;
 	const resolvedDefaultBand = classBand ?? DEFAULT_ASSIGNMENT_BAND;
-	const userChangedBandRef = useRef(false);
 	// Restore precedence (FR6): the destructive preview-draft take wins over
 	// the autosave banner — the teacher deliberately handed off to /preview.
 	const [rawRestored] = useState(() => takePreviewDraft());
@@ -582,6 +581,7 @@ export function NewAssignmentRoute() {
 	const [bannerDraft] = useState<StoredAssignmentDraft | null>(() =>
 		restored || promptId ? null : readAssignmentDraft(),
 	);
+	const userChangedBandRef = useRef(Boolean(bannerDraft?.bandTouched));
 	// Legacy adapter (plan decision 9): stored values may be plain text with
 	// \n — loading them raw into the editor would collapse the newlines and
 	// destroy them on the next save. normalizeLegacyRichText escapes and
@@ -1018,7 +1018,10 @@ export function NewAssignmentRoute() {
 			draftSuspendedRef.current = true;
 			clearAssignmentDraft();
 		}
-		if (result?.kind === "refreshed" || result?.kind === "committed")
+		if (
+			result?.kind === "refreshed" ||
+			(!isEditing && result?.kind === "committed")
+		)
 			setSaved({
 				title: value.title.trim(),
 				status,
@@ -1034,9 +1037,15 @@ export function NewAssignmentRoute() {
 	async function handleReconcile() {
 		const applied = await submit.reconcile();
 		if (!applied) return;
+		if (saved) return;
 		if (!isEditing) {
+			draftSuspendedRef.current = true;
 			clearAssignmentDraft();
-			const row = data.assignmentPrompts.find(
+			const snapshot = queryClient?.getQueryData(kernelQueryKey) as
+				| KernelSnapshot
+				| undefined;
+			const prompts = snapshot?.assignmentPrompts ?? data.assignmentPrompts;
+			const row = prompts.find(
 				(prompt) =>
 					prompt.title === value.title.trim() && prompt.skill === value.skill,
 			);
@@ -1048,7 +1057,7 @@ export function NewAssignmentRoute() {
 			}
 			setSaved({
 				title: row.title,
-				status: row.status,
+				status: row.status === "ready" ? "ready" : "draft",
 				skill: row.skill ?? "writing",
 				part: row.part ?? row.task,
 				type: row.type ?? row.genre,
@@ -1164,11 +1173,21 @@ export function NewAssignmentRoute() {
 				</div>
 			)}
 			{saved ? (
-				<CreateSuccessCard
-					{...saved}
-					isEditing={isEditing}
-					onCreateAnother={resetAll}
-				/>
+				<>
+					{submit.notice && (
+						<KernelSubmitNotice
+							notice={submit.notice}
+							onReconcile={handleReconcile}
+							disabled={submit.saving}
+							className="mb-3 max-w-2xl"
+						/>
+					)}
+					<CreateSuccessCard
+						{...saved}
+						isEditing={isEditing}
+						onCreateAnother={resetAll}
+					/>
+				</>
 			) : (
 				<form onSubmit={handleSubmit} noValidate>
 					<PromptComposer

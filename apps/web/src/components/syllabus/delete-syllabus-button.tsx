@@ -14,6 +14,10 @@ export function DeleteSyllabusButton({
 }) {
 	const { run, isPending, busy } = useDirectKernelAction();
 	const [confirmOpen, setConfirmOpen] = useState(false);
+	const inUseMessage =
+		inUse > 0
+			? `Đang dùng ${inUse} lớp — không xóa được template đang được lớp sử dụng.`
+			: undefined;
 
 	return (
 		// Card là 1 link navigate (onClick + onKeyDown Enter/Space ở
@@ -29,28 +33,25 @@ export function DeleteSyllabusButton({
 				if (e.key === " " || e.key === "Enter") e.stopPropagation();
 			}}
 		>
-			<Button
-				variant={inUse > 0 ? "outline" : "danger"}
-				size="sm"
-				disabled={inUse > 0}
-				title={
-					inUse > 0
-						? `Đang dùng ${inUse} lớp — không xóa được template đang được lớp sử dụng.`
-						: undefined
-				}
-				aria-describedby={
-					inUse > 0 ? `syllabus-in-use-${syllabusId}` : undefined
-				}
-				onClick={() => {
-					if (inUse > 0) return;
-					setConfirmOpen(true);
-				}}
-			>
-				Xóa
-			</Button>
+			<span title={inUseMessage} className="inline-flex">
+				<Button
+					variant={inUse > 0 ? "outline" : "danger"}
+					size="sm"
+					disabled={inUse > 0}
+					aria-describedby={
+						inUse > 0 ? `syllabus-in-use-${syllabusId}` : undefined
+					}
+					onClick={() => {
+						if (inUse > 0) return;
+						setConfirmOpen(true);
+					}}
+				>
+					Xóa
+				</Button>
+			</span>
 			{inUse > 0 && (
 				<span id={`syllabus-in-use-${syllabusId}`} className="sr-only">
-					Đang dùng {inUse} lớp — không xóa được template đang được lớp sử dụng.
+					{inUseMessage}
 				</span>
 			)}
 			<Modal
