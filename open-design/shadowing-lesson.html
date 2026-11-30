@@ -394,7 +394,7 @@ main { max-width: 1240px; margin: 0 auto; padding: var(--s-6) var(--s-4) var(--s
         <button type="button" class="rec-btn" id="rec" data-state="idle" aria-label="Bắt đầu ghi âm">
           <svg class="od-icon" aria-hidden="true" id="rec-icon"><use href="#i-mic"/></svg>
         </button>
-        <p class="strong" id="rec-label">Nhấn để nói đuổi theo câu mẫu</p>
+        <p class="strong" id="rec-label">Nhấn để nói theo câu mẫu</p>
         <p class="muted sm" id="rec-hint">Nghe mẫu 1–2 lượt, rồi nói lại cả câu với cùng nhịp và ngữ điệu.</p>
         <p class="live muted" id="live" lang="en" aria-live="polite"></p>
         <div class="rec-actions od-cluster">
@@ -664,7 +664,7 @@ main { max-width: 1240px; margin: 0 auto; padding: var(--s-6) var(--s-4) var(--s
       r === "starting" ? "Đang bật micro…" :
       r === "recording" ? "Đang nghe bạn nói… nhấn để dừng" :
       r === "scoring" ? "Đang chấm…" :
-      p.attempts ? "Nhấn để nói lại" : "Nhấn để nói đuổi theo câu mẫu";
+      p.attempts ? "Nhấn để nói lại" : "Nhấn để nói theo câu mẫu";
     el.recHint.hidden = r !== "idle" || p.attempts > 0;
     el.playMine.disabled = !p.audioUrl || r !== "idle";
     el.typeToggle.setAttribute("aria-expanded", String(state.typedOpen));

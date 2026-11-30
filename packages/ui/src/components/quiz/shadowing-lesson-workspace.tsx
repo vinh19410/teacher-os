@@ -951,7 +951,7 @@ export function ShadowingLessonWorkspace({
 												? "Đang khởi tạo micro…"
 												: recPhase === "scoring"
 													? "Đang chấm điểm…"
-													: "Nhấn để nói đuổi theo câu mẫu"}
+													: "Nhấn để nói theo câu mẫu"}
 									</p>
 									{liveTranscript ? (
 										<p

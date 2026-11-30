@@ -86,6 +86,13 @@ function ControlledWorkspace({
 }
 
 describe("ShadowingLessonWorkspace", () => {
+	it("displays 'Nhấn để nói theo câu mẫu' as the idle microphone prompt label", () => {
+		render(<ControlledWorkspace />);
+
+		expect(screen.getByText("Nhấn để nói theo câu mẫu")).toBeTruthy();
+		expect(screen.queryByText("Nhấn để nói đuổi theo câu mẫu")).toBeNull();
+	});
+
 	it("renders sentence tokens, toggles Vietnamese translation, and hides translation toggle when absent", () => {
 		const { rerender } = render(<ControlledWorkspace />);
 
