@@ -35,8 +35,9 @@ import {
 	type StudentSessionDetailResponse,
 	type StudentZoomJoinError,
 	type StudentZoomJoinResponse,
-	studentOnboardingPayloadSchema,
+	studentOnboardingStructureSchema,
 	studentQuizGroupSchema,
+	validateOnboardingConsistency,
 } from "@teacher-os/api/contracts";
 import { essayToPlain } from "@teacher-os/api/lib/essay-plain";
 import {
@@ -2320,7 +2321,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 		} catch {
 			return c.json({ error: "invalid json" }, 400);
 		}
-		const parsed = studentOnboardingPayloadSchema.safeParse(raw);
+		const parsed = studentOnboardingStructureSchema.safeParse(raw);
 		if (!parsed.success) {
 			return c.json({ error: "invalid body" }, 400);
 		}
@@ -2334,6 +2335,35 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			dailyStudyHours,
 			entryScore,
 		} = parsed.data;
+		// Phân biệt omit (`undefined` → giữ nguyên điểm đã lưu) vs `""` (học viên xoá trắng trên UI).
+		const hasExplicitEntryScore = entryScore !== undefined;
+		const nextEntryScore = hasExplicitEntryScore
+			? entryScore.length > 0
+				? entryScore
+				: null
+			: undefined;
+		const effectiveEntryScore = hasExplicitEntryScore
+			? (nextEntryScore ?? null)
+			: (s.entryScore ?? null);
+		const consistencyIssues = validateOnboardingConsistency({
+			examInterest,
+			currentLevel,
+			targetScore,
+			entryScore: effectiveEntryScore,
+		});
+		if (consistencyIssues.length > 0) {
+			return c.json(
+				{
+					error:
+						consistencyIssues[0]?.message ??
+						"Thông tin onboarding chưa nhất quán.",
+					code: STUDENT_ERROR_CODES.ONBOARDING_CONTRADICTION,
+					issues: consistencyIssues,
+				},
+				400,
+			);
+		}
+
 		await db
 			.update(student)
 			.set({
@@ -2343,8 +2373,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 				learningGoals: JSON.stringify([...learningGoals]),
 				learningGoalsNote: learningGoalsNote?.length ? learningGoalsNote : null,
 				dailyStudyHours,
-				// Wizard điền sẵn giá trị hiện có; bỏ trống không xoá điểm đã lưu.
-				...(entryScore ? { entryScore } : {}),
+				...(hasExplicitEntryScore ? { entryScore: nextEntryScore } : {}),
 				onboardingCompletedAt: new Date(),
 			})
 			.where(eq(student.id, s.id));

@@ -1205,8 +1205,8 @@ describe("student portal server bridge & api (/api/student/*)", () => {
 		test("idempotent overwrite: successive POST updates answers and refreshes timestamp", async () => {
 			const payload2 = {
 				examInterest: "communication",
-				currentLevel: "advanced",
-				targetScore: "B2",
+				currentLevel: "upper-intermediate",
+				targetScore: "C1",
 				learningGoals: ["communication"],
 				learningGoalsNote: "Need fluent speaking for work",
 				dailyStudyHours: "3-plus",
@@ -1224,13 +1224,14 @@ describe("student portal server bridge & api (/api/student/*)", () => {
 			expect(res.status).toBe(200);
 			const body = (await res.json()) as StudentMe;
 			expect(body.student.examInterest).toBe("communication");
-			expect(body.student.currentLevel).toBe("advanced");
-			expect(body.student.targetScore).toBe("B2");
+			expect(body.student.currentLevel).toBe("upper-intermediate");
+			expect(body.student.targetScore).toBe("C1");
 			expect(body.student.learningGoals).toEqual(["communication"]);
 			expect(body.student.learningGoalsNote).toBe(
 				"Need fluent speaking for work",
 			);
 			expect(body.student.dailyStudyHours).toBe("3-plus");
+			expect(body.student.entryScore).toBe("B2");
 
 			// Assert DB row updated
 			const [row] = await libsql
@@ -1238,8 +1239,8 @@ describe("student portal server bridge & api (/api/student/*)", () => {
 				.from(schema.student)
 				.where(eq(schema.student.email, "newportal@test.local"));
 			expect(row?.examInterest).toBe("communication");
-			expect(row?.currentLevel).toBe("advanced");
-			expect(row?.targetScore).toBe("B2");
+			expect(row?.currentLevel).toBe("upper-intermediate");
+			expect(row?.targetScore).toBe("C1");
 			expect(row?.learningGoalsNote).toBe("Need fluent speaking for work");
 		});
 
@@ -1521,6 +1522,159 @@ describe("student portal server bridge & api (/api/student/*)", () => {
 			expect(me.student.learningGoals).toBeNull();
 			expect(me.student.dailyStudyHours).toBeNull();
 			expect(me.student.currentLevel).toBeNull();
+		});
+
+		test("rejects contradictory onboarding combinations (#898) with 400 STUDENT_ONBOARDING_CONTRADICTION and handles prefilled entryScore deletion safely", async () => {
+			const postOnboarding = (body: Record<string, unknown>) =>
+				app.request("/api/student/onboarding", {
+					method: "POST",
+					headers: {
+						"x-test-user": "provisioning-user",
+						Origin: "http://localhost:8003",
+						"Content-Type": "application/json",
+					},
+					body: JSON.stringify({
+						learningGoals: ["study-abroad"],
+						dailyStudyHours: "1-2",
+						...body,
+					}),
+				});
+
+			try {
+				await libsql
+					.update(schema.student)
+					.set({ entryScore: null })
+					.where(eq(schema.student.email, "newportal@test.local"));
+
+				// 1. Issue #898 exact reproduction: IELTS + beginner + entryScore "7" + targetScore "5.0"
+				const [beforeRow] = await libsql
+					.select()
+					.from(schema.student)
+					.where(eq(schema.student.email, "newportal@test.local"));
+				const reproRes = await postOnboarding({
+					examInterest: "ielts",
+					currentLevel: "beginner",
+					entryScore: "7",
+					targetScore: "5.0",
+				});
+				expect(reproRes.status).toBe(400);
+				const reproBody = (await reproRes.json()) as {
+					error: string;
+					code: string;
+					issues: Array<{ code: string; field: string; message: string }>;
+				};
+				expect(reproBody.code).toBe(
+					STUDENT_ERROR_CODES.ONBOARDING_CONTRADICTION,
+				);
+				expect(reproBody.issues.map((i) => i.code)).toEqual([
+					"LEVEL_ENTRY_SCORE_MISMATCH",
+					"TARGET_BELOW_ENTRY_SCORE",
+				]);
+				const [afterReproRow] = await libsql
+					.select()
+					.from(schema.student)
+					.where(eq(schema.student.email, "newportal@test.local"));
+				expect(afterReproRow?.targetScore).toBe(beforeRow?.targetScore);
+
+				// 2. IELTS advanced + targetScore "6.5" without entryScore
+				const levelTargetRes = await postOnboarding({
+					examInterest: "ielts",
+					currentLevel: "advanced",
+					targetScore: "6.5",
+				});
+				expect(levelTargetRes.status).toBe(400);
+				expect(((await levelTargetRes.json()) as { code: string }).code).toBe(
+					STUDENT_ERROR_CODES.ONBOARDING_CONTRADICTION,
+				);
+
+				// 3. Communication beginner + entryScore "B2" + targetScore "A2"
+				const commRes = await postOnboarding({
+					examInterest: "communication",
+					currentLevel: "beginner",
+					entryScore: "B2",
+					targetScore: "A2",
+				});
+				expect(commRes.status).toBe(400);
+				const commBody = (await commRes.json()) as {
+					code: string;
+					issues: Array<{ code: string }>;
+				};
+				expect(commBody.code).toBe(
+					STUDENT_ERROR_CODES.ONBOARDING_CONTRADICTION,
+				);
+				expect(commBody.issues.map((i) => i.code)).toEqual([
+					"LEVEL_ENTRY_SCORE_MISMATCH",
+					"TARGET_BELOW_ENTRY_SCORE",
+				]);
+
+				// 4. Communication advanced + entryScore "A2+" + targetScore "C1"
+				const commPlusRes = await postOnboarding({
+					examInterest: "communication",
+					currentLevel: "advanced",
+					entryScore: "A2+",
+					targetScore: "C1",
+				});
+				expect(commPlusRes.status).toBe(400);
+				expect(((await commPlusRes.json()) as { code: string }).code).toBe(
+					STUDENT_ERROR_CODES.ONBOARDING_CONTRADICTION,
+				);
+
+				// 5. Prefilled DB entryScore "7.0" + omitting entryScore with beginner + 5.0 must still block
+				await libsql
+					.update(schema.student)
+					.set({ entryScore: "7.0" })
+					.where(eq(schema.student.email, "newportal@test.local"));
+				const prefilledOmitRes = await postOnboarding({
+					examInterest: "ielts",
+					currentLevel: "beginner",
+					targetScore: "5.0",
+				});
+				expect(prefilledOmitRes.status).toBe(400);
+				expect(((await prefilledOmitRes.json()) as { code: string }).code).toBe(
+					STUDENT_ERROR_CODES.ONBOARDING_CONTRADICTION,
+				);
+
+				// 6. Explicit empty string entryScore clears DB entryScore to null and succeeds
+				const explicitClearRes = await postOnboarding({
+					examInterest: "ielts",
+					currentLevel: "beginner",
+					entryScore: "",
+					targetScore: "5.0",
+				});
+				expect(explicitClearRes.status).toBe(200);
+				const clearedBody = (await explicitClearRes.json()) as StudentMe;
+				expect(clearedBody.student.entryScore).toBeNull();
+
+				// 7. Boundary valid cases: unsure + 7.0 -> 7.0, advanced + 8.5 -> 8.0+, cross-scale B2 on IELTS
+				const unsureSameRes = await postOnboarding({
+					examInterest: "ielts",
+					currentLevel: "unsure",
+					entryScore: "7.0",
+					targetScore: "7.0",
+				});
+				expect(unsureSameRes.status).toBe(200);
+
+				const highBandPlusRes = await postOnboarding({
+					examInterest: "ielts",
+					currentLevel: "advanced",
+					entryScore: "8.5",
+					targetScore: "8.0+",
+				});
+				expect(highBandPlusRes.status).toBe(200);
+
+				const crossScaleRes = await postOnboarding({
+					examInterest: "ielts",
+					currentLevel: "intermediate",
+					entryScore: "B2",
+					targetScore: "6.5",
+				});
+				expect(crossScaleRes.status).toBe(200);
+			} finally {
+				await libsql
+					.update(schema.student)
+					.set({ entryScore: null })
+					.where(eq(schema.student.email, "newportal@test.local"));
+			}
 		});
 	});
 

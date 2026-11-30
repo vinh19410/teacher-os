@@ -6,9 +6,15 @@ import type {
 	StudentLessonMaterialView,
 	SyllabusBankMaterialRef,
 } from "./material-contracts";
+import {
+	CEFR_TARGET_LEVELS,
+	IELTS_TARGET_BANDS,
+	validateOnboardingConsistency,
+} from "./onboarding-consistency";
 import { isEmptyRichText, richTextField } from "./rich-text";
 
 export * from "./event-contracts";
+export * from "./onboarding-consistency";
 
 /**
  * Kernel API contracts — Wave 0.
@@ -2450,6 +2456,8 @@ export const STUDENT_ERROR_CODES = {
 	EMAIL_UNVERIFIED: "STUDENT_EMAIL_UNVERIFIED",
 	/** 403 khi x-student-org-id hoặc ?org= (trên GET/HEAD) khác rỗng nhưng không khớp hồ sơ nào của phiên (#675). */
 	ORG_MISMATCH: "STUDENT_ORG_MISMATCH",
+	/** 400 khi câu trả lời onboarding mâu thuẫn giữa trình độ hiện tại, điểm đầu vào và mục tiêu (#898). */
+	ONBOARDING_CONTRADICTION: "STUDENT_ONBOARDING_CONTRADICTION",
 } as const;
 export type StudentErrorCode =
 	(typeof STUDENT_ERROR_CODES)[keyof typeof STUDENT_ERROR_CODES];
@@ -2490,15 +2498,6 @@ export const STORED_EXAM_INTERESTS = [
 ] as const;
 export type StoredExamInterest = (typeof STORED_EXAM_INTERESTS)[number];
 
-export const IELTS_TARGET_BANDS = [
-	"5.0",
-	"5.5",
-	"6.0",
-	"6.5",
-	"7.0",
-	"7.5",
-	"8.0+",
-] as const;
 export const TOEIC_TARGET_SCORES = [
 	"450",
 	"550",
@@ -2507,8 +2506,6 @@ export const TOEIC_TARGET_SCORES = [
 	"850",
 	"990",
 ] as const;
-/** Mục tiêu cho hướng Giao Tiếp — thang CEFR. */
-export const CEFR_TARGET_LEVELS = ["A2", "B1", "B2", "C1", "C2"] as const;
 
 const TARGET_SCORE_OPTIONS: Record<StoredExamInterest, readonly string[]> = {
 	ielts: IELTS_TARGET_BANDS,
@@ -2567,8 +2564,8 @@ const onboardingPayloadBase = z.object({
 	dailyStudyHours: z.enum(DAILY_STUDY_HOUR_OPTIONS),
 	entryScore: entryScoreSchema,
 });
-export const studentOnboardingPayloadSchema = onboardingPayloadBase.superRefine(
-	(value, ctx) => {
+export const studentOnboardingStructureSchema =
+	onboardingPayloadBase.superRefine((value, ctx) => {
 		const allowed = getTargetScoreOptions(value.examInterest);
 		if (!allowed.includes(value.targetScore)) {
 			ctx.addIssue({
@@ -2577,8 +2574,17 @@ export const studentOnboardingPayloadSchema = onboardingPayloadBase.superRefine(
 				message: `targetScore must be one of ${allowed.join(", ")}`,
 			});
 		}
-	},
-);
+	});
+export const studentOnboardingPayloadSchema =
+	studentOnboardingStructureSchema.superRefine((value, ctx) => {
+		for (const issue of validateOnboardingConsistency(value)) {
+			ctx.addIssue({
+				code: "custom",
+				path: [issue.field],
+				message: issue.message,
+			});
+		}
+	});
 export type StudentOnboardingPayload = z.infer<
 	typeof studentOnboardingPayloadSchema
 >;

@@ -1,7 +1,16 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { StudentOnboardingPayload } from "@teacher-os/api/contracts";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+	STUDENT_ERROR_CODES,
+	type StudentOnboardingPayload,
+} from "@teacher-os/api/contracts";
+import {
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -22,9 +31,12 @@ import {
 	TargetScoreStep,
 } from "@/components/onboarding/onboarding-steps";
 import { OnboardingWizard } from "@/components/onboarding/onboarding-wizard";
+import { HttpError } from "@/lib/query-client";
+import { resolveOnboardingErrorMessage } from "@/lib/repos/student";
 
 afterEach(() => {
 	cleanup();
+	vi.restoreAllMocks();
 });
 describe("OnboardingStep Components", () => {
 	it("ExamInterestStep: renders questions and choices without skip button", () => {
@@ -374,5 +386,284 @@ describe("OnboardingStep Components", () => {
 		expect(hourUnselected.classList.contains("border-input")).toBe(true);
 		expect(hourUnselected.classList.contains("bg-transparent")).toBe(true);
 		unmountHours();
+	});
+
+	it("OnboardingWizard (#898): blocks beginner + entryScore 7 at Step 1 and disables lower targets at Step 2 with AA classes", () => {
+		const queryClient = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		render(
+			<QueryClientProvider client={queryClient}>
+				<OnboardingWizard onCompleted={vi.fn()} />
+			</QueryClientProvider>,
+		);
+
+		// Step 0: IELTS
+		fireEvent.click(screen.getByRole("button", { name: /IELTS/i }));
+		fireEvent.click(screen.getByRole("button", { name: "Tiếp tục" }));
+
+		// Step 1: Mới bắt đầu + entryScore "7" -> blocked
+		fireEvent.click(screen.getByRole("button", { name: /Mới bắt đầu/ }));
+		const entryInput = screen.getByLabelText("Điểm đầu vào (tùy chọn)");
+		fireEvent.change(entryInput, { target: { value: "7" } });
+
+		const alert = screen.getByRole("alert");
+		expect(alert.textContent).toContain("7.0");
+		expect(alert.textContent).toContain("7.0 trở lên");
+		expect(entryInput.getAttribute("aria-invalid")).toBe("true");
+		expect(
+			screen.getByRole<HTMLButtonElement>("button", { name: "Tiếp tục" })
+				.disabled,
+		).toBe(true);
+
+		// Fix Step 1 by choosing "7.0 trở lên"
+		fireEvent.click(screen.getByRole("button", { name: /7.0 trở lên/ }));
+		expect(screen.queryByRole("alert")).toBeNull();
+		const continueStep1 = screen.getByRole<HTMLButtonElement>("button", {
+			name: "Tiếp tục",
+		});
+		expect(continueStep1.disabled).toBe(false);
+		fireEvent.click(continueStep1);
+
+		// Step 2: Band 5.0..6.5 disabled without aria-pressed and without opacity-50
+		expect(
+			screen.getByText(
+				"Với điểm đầu vào 7.0, mục tiêu cần từ Band 7.0 trở lên.",
+			),
+		).toBeTruthy();
+		for (const label of ["Band 5.0", "Band 5.5", "Band 6.0", "Band 6.5"]) {
+			const btn = screen.getByRole<HTMLButtonElement>("button", {
+				name: label,
+			});
+			expect(btn.disabled).toBe(true);
+			expect(btn.getAttribute("aria-pressed")).toBeNull();
+			expect(btn.classList.contains("opacity-50")).toBe(false);
+			expect(btn.classList.contains("bg-muted")).toBe(true);
+			expect(btn.classList.contains("text-muted-foreground")).toBe(true);
+		}
+		const band70 = screen.getByRole<HTMLButtonElement>("button", {
+			name: "Band 7.0",
+		});
+		expect(band70.disabled).toBe(false);
+		expect(band70.getAttribute("aria-pressed")).toBe("false");
+		fireEvent.click(band70);
+		expect(
+			screen.getByRole<HTMLButtonElement>("button", { name: "Tiếp tục" })
+				.disabled,
+		).toBe(false);
+	});
+
+	it("OnboardingWizard: keeps stale target flagged with alert when user navigates back and raises level", () => {
+		const queryClient = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		render(
+			<QueryClientProvider client={queryClient}>
+				<OnboardingWizard onCompleted={vi.fn()} />
+			</QueryClientProvider>,
+		);
+
+		fireEvent.click(screen.getByRole("button", { name: /IELTS/i }));
+		fireEvent.click(screen.getByRole("button", { name: "Tiếp tục" }));
+
+		fireEvent.click(screen.getByRole("button", { name: /4.5 – 5.5/ }));
+		fireEvent.click(screen.getByRole("button", { name: "Tiếp tục" }));
+
+		fireEvent.click(screen.getByRole("button", { name: "Band 5.5" }));
+		fireEvent.click(screen.getByRole("button", { name: "Quay lại" }));
+
+		// Raise level to 7.0 trở lên + entryScore 7
+		fireEvent.click(screen.getByRole("button", { name: /7.0 trở lên/ }));
+		fireEvent.change(screen.getByLabelText("Điểm đầu vào (tùy chọn)"), {
+			target: { value: "7" },
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Tiếp tục" }));
+
+		const staleBand55 = screen.getByRole<HTMLButtonElement>("button", {
+			name: "Band 5.5",
+		});
+		expect(staleBand55.disabled).toBe(true);
+		expect(staleBand55.classList.contains("border-destructive")).toBe(true);
+		expect(staleBand55.classList.contains("bg-destructive-soft")).toBe(true);
+		expect(screen.getByRole("alert").textContent).toContain("Band 5.5");
+		expect(
+			screen.getByRole<HTMLButtonElement>("button", { name: "Tiếp tục" })
+				.disabled,
+		).toBe(true);
+
+		fireEvent.click(screen.getByRole("button", { name: "Band 7.0" }));
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(
+			screen.getByRole<HTMLButtonElement>("button", { name: "Tiếp tục" })
+				.disabled,
+		).toBe(false);
+	});
+
+	it("OnboardingWizard: sends explicit empty entryScore when student clears initialEntryScore", async () => {
+		const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			new Response(
+				JSON.stringify({
+					user: { name: "Học viên", email: "hv@test.local" },
+					student: {
+						id: "s-1",
+						name: "Học viên",
+						email: "hv@test.local",
+						orgId: "org-1",
+						examInterest: "ielts",
+						currentLevel: "beginner",
+						targetScore: "5.0",
+						entryScore: null,
+						learningGoals: ["study-abroad"],
+						learningGoalsNote: null,
+						dailyStudyHours: "1-2",
+						onboardingCompletedAt: "2026-11-30T00:00:00.000Z",
+					},
+				}),
+				{ status: 200, headers: { "Content-Type": "application/json" } },
+			),
+		);
+		const onCompleted = vi.fn();
+		const queryClient = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		render(
+			<QueryClientProvider client={queryClient}>
+				<OnboardingWizard
+					onCompleted={onCompleted}
+					initialEntryScore="7.0"
+					orgId="org-1"
+				/>
+			</QueryClientProvider>,
+		);
+
+		fireEvent.click(screen.getByRole("button", { name: /IELTS/i }));
+		fireEvent.click(screen.getByRole("button", { name: "Tiếp tục" }));
+
+		fireEvent.click(screen.getByRole("button", { name: /Mới bắt đầu/ }));
+		fireEvent.change(screen.getByLabelText("Điểm đầu vào (tùy chọn)"), {
+			target: { value: "" },
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Tiếp tục" }));
+
+		fireEvent.click(screen.getByRole("button", { name: "Band 5.0" }));
+		fireEvent.click(screen.getByRole("button", { name: "Tiếp tục" }));
+
+		fireEvent.click(screen.getByRole("button", { name: "Du học" }));
+		fireEvent.click(screen.getByRole("button", { name: "Tiếp tục" }));
+
+		fireEvent.click(screen.getByRole("button", { name: "1–2 giờ" }));
+		fireEvent.click(screen.getByRole("button", { name: "Tiếp tục" }));
+
+		fireEvent.click(screen.getByRole("button", { name: "Hoàn thành" }));
+		await waitFor(() => expect(onCompleted).toHaveBeenCalledTimes(1));
+
+		const requestInit = fetchSpy.mock.calls[0]?.[1];
+		const sentBody = JSON.parse(String(requestInit?.body ?? "{}")) as Record<
+			string,
+			unknown
+		>;
+		expect(sentBody.entryScore).toBe("");
+	});
+
+	it("OnboardingWizard: enforces Communication CEFR consistency and valid boundary cases", () => {
+		const queryClient = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		const { unmount } = render(
+			<QueryClientProvider client={queryClient}>
+				<OnboardingWizard onCompleted={vi.fn()} />
+			</QueryClientProvider>,
+		);
+
+		// Communication: Mới bắt đầu + B2 -> blocked; switch to B2 -> A2/B1 disabled
+		fireEvent.click(screen.getByRole("button", { name: /Giao Tiếp/i }));
+		fireEvent.click(screen.getByRole("button", { name: "Tiếp tục" }));
+
+		fireEvent.click(screen.getByRole("button", { name: /Mới bắt đầu/ }));
+		fireEvent.change(screen.getByLabelText("Điểm đầu vào (tùy chọn)"), {
+			target: { value: "B2" },
+		});
+		expect(screen.getByRole("alert").textContent).toContain("B2");
+		expect(
+			screen.getByRole<HTMLButtonElement>("button", { name: "Tiếp tục" })
+				.disabled,
+		).toBe(true);
+
+		fireEvent.click(
+			screen.getByRole("button", { name: /Trò chuyện trôi chảy, tự nhiên/i }),
+		);
+		expect(screen.queryByRole("alert")).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "Tiếp tục" }));
+
+		expect(
+			screen.getByRole<HTMLButtonElement>("button", { name: "A2" }).disabled,
+		).toBe(true);
+		expect(
+			screen.getByRole<HTMLButtonElement>("button", { name: "B1" }).disabled,
+		).toBe(true);
+		expect(
+			screen.getByRole<HTMLButtonElement>("button", { name: "B2" }).disabled,
+		).toBe(false);
+		unmount();
+
+		// Boundary valid cases on IELTS: unsure + 7.0, 8.5 -> 8.0+, cross-scale B2
+		render(
+			<QueryClientProvider client={queryClient}>
+				<OnboardingWizard onCompleted={vi.fn()} />
+			</QueryClientProvider>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /IELTS/i }));
+		fireEvent.click(screen.getByRole("button", { name: "Tiếp tục" }));
+
+		fireEvent.click(screen.getByRole("button", { name: /Chưa rõ/ }));
+		fireEvent.change(screen.getByLabelText("Điểm đầu vào (tùy chọn)"), {
+			target: { value: "8.5" },
+		});
+		expect(screen.queryByRole("alert")).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "Tiếp tục" }));
+		expect(
+			screen.getByRole<HTMLButtonElement>("button", { name: "Band 7.5" })
+				.disabled,
+		).toBe(true);
+		expect(
+			screen.getByRole<HTMLButtonElement>("button", { name: "Band 8.0+" })
+				.disabled,
+		).toBe(false);
+
+		fireEvent.click(screen.getByRole("button", { name: "Quay lại" }));
+		fireEvent.click(screen.getByRole("button", { name: /4.5 – 5.5/ }));
+		fireEvent.change(screen.getByLabelText("Điểm đầu vào (tùy chọn)"), {
+			target: { value: "B2" },
+		});
+		expect(screen.queryByRole("alert")).toBeNull();
+	});
+
+	it("resolveOnboardingErrorMessage maps contradiction, org mismatch, and generic errors safely", () => {
+		expect(
+			resolveOnboardingErrorMessage(
+				new HttpError(400, "Mâu thuẫn câu trả lời", {
+					code: STUDENT_ERROR_CODES.ONBOARDING_CONTRADICTION,
+				}),
+			),
+		).toBe("Mâu thuẫn câu trả lời");
+		expect(
+			resolveOnboardingErrorMessage(
+				new HttpError(400, "invalid body", { code: "invalid body" }),
+			),
+		).toBe("Không thể lưu thông tin. Vui lòng thử lại.");
+		expect(
+			resolveOnboardingErrorMessage(
+				new HttpError(500, "Internal Server Error"),
+			),
+		).toBe("Không thể lưu thông tin. Vui lòng thử lại.");
+		expect(
+			resolveOnboardingErrorMessage(
+				new HttpError(403, "Org mismatch", {
+					code: STUDENT_ERROR_CODES.ORG_MISMATCH,
+				}),
+			),
+		).toBe(
+			"Tổ chức học tập vừa thay đổi, vui lòng kiểm tra lại trước khi lưu.",
+		);
 	});
 });

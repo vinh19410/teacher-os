@@ -7,6 +7,10 @@ import type {
 	StudentScheduleLesson,
 } from "@teacher-os/api/contracts";
 import {
+	type ParsedIeltsBand,
+	parseIeltsBand,
+} from "@teacher-os/api/onboarding-consistency";
+import {
 	evaluateAssignmentDeadline,
 	formatVietnamTimeHHMM,
 	vietnamDateKeyOf,
@@ -32,11 +36,10 @@ import {
 } from "@/lib/assignment-status";
 import { VI_DAY_NAMES } from "@/lib/vietnam-display-date";
 
+export { type ParsedIeltsBand, parseIeltsBand };
+
 const STRICT_ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const STRICT_TIME_HHMM_RE = /^([01]\d|2[0-3]):([0-5]\d)$/;
-const NON_IELTS_SCALE_RE = /\b(toeic|cefr|a1|a2|b1|b2|c1|c2)\b/i;
-const IELTS_BAND_RE =
-	/^(?:(?:band|ielts)\s*)?(\d(?:\.\d)?)(\+)?(?:\s*(?:ielts|band))?$/i;
 
 const IELTS_SCALE_MIN = 4;
 const IELTS_SCALE_MAX = 9;
@@ -619,12 +622,6 @@ export function selectTodaySchedule(input: {
 
 // --- Goal Progress ---------------------------------------------------------
 
-export interface ParsedIeltsBand {
-	value: number;
-	isPlus: boolean;
-	display: string;
-}
-
 export interface GoalStatItem {
 	label: string;
 	value: string;
@@ -650,28 +647,6 @@ export interface StudentGoalSummary {
 	examLabel: string;
 	stats: GoalStatItem[];
 	ieltsScale: IeltsBandScale | null;
-}
-
-/**
- * Parse band IELTS hợp lệ trong `[0.0, 9.0]` bước `0.5` (`"6.5"`, `"8.0+"`,
- * `"Band 5.5"`, `"6.5 IELTS"`, `"IELTS 7.0"`). Từ chối mọi chuỗi TOEIC / CEFR / ngoài thang.
- */
-export function parseIeltsBand(
-	raw: string | null | undefined,
-): ParsedIeltsBand | null {
-	const trimmed = raw?.trim() ?? "";
-	if (!trimmed || NON_IELTS_SCALE_RE.test(trimmed)) return null;
-	const match = IELTS_BAND_RE.exec(trimmed);
-	if (!match) return null;
-	const value = Number.parseFloat(match[1] ?? "");
-	if (!Number.isFinite(value) || value < 0 || value > 9) return null;
-	if (Math.round(value * 2) !== value * 2) return null;
-	const isPlus = Boolean(match[2]);
-	return {
-		value,
-		isPlus,
-		display: `${value.toFixed(1)}${isPlus ? "+" : ""}`,
-	};
 }
 
 function clampIeltsPct(band: number): number {
