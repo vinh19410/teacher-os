@@ -79,6 +79,11 @@ import {
 	toEssayView,
 	toPlainAnnotation,
 } from "../lib/quiz-annotation";
+import type { QuizExplanationGenerator } from "../lib/quiz-explanation/generator";
+import {
+	type ExplanationPartSource,
+	resolveAttemptExplanations,
+} from "../lib/quiz-explanation/service";
 import { parseGradeScores, toQuizAttemptGrade } from "../lib/quiz-grade";
 import {
 	buildQuizReviewEvaluation,
@@ -86,7 +91,6 @@ import {
 } from "../lib/quiz-review";
 import { serveStudyPackAudio } from "../lib/study-pack-audio";
 import {
-	fillExplanationsFromCurrent,
 	parseQuizAnswers,
 	parseQuizOptionBank,
 	parseQuizQuestions,
@@ -534,6 +538,9 @@ export function gradingRoutes(deps: {
 	aiRetryDelaysMs?: number[];
 	/** Test đụng: hạ timeout AI cho nhanh. */
 	aiGradingTimeoutMs?: number;
+	/** Giải thích đáp án AI (chỉ đọc/poll từ cache ở màn giáo viên). */
+	getQuizExplanationGenerator?(): QuizExplanationGenerator | undefined;
+	quizExplanationRetryCooldownMs?: number;
 }) {
 	const routes = new Hono<Env>();
 
@@ -1153,7 +1160,7 @@ export function gradingRoutes(deps: {
 		let note = "";
 		let transcript = "";
 		let groups: ReturnType<typeof parseStudentQuizGroups> = [];
-		let currentQuestions: ReturnType<typeof parseQuizQuestions> = [];
+		let partSources: ExplanationPartSource[] = [];
 
 		if (practice) {
 			const [testRow] = await db
@@ -1177,6 +1184,8 @@ export function gradingRoutes(deps: {
 				.select({
 					part: assignmentTestPart.part,
 					promptId: assignmentPrompt.id,
+					libraryRef: assignmentPrompt.libraryRef,
+					promptTitle: assignmentPrompt.title,
 					type: assignmentPrompt.type,
 					band: assignmentPrompt.band,
 					level: assignmentPrompt.level,
@@ -1226,9 +1235,20 @@ export function gradingRoutes(deps: {
 			transcript = header?.transcript ?? "";
 			groups =
 				partRows.length === 1 ? parseStudentQuizGroups(header?.groups) : [];
-			currentQuestions = partRows.flatMap((row) =>
-				parseQuizQuestions(row.questions, row.promptId),
-			);
+			partSources = partRows.map((row) => ({
+				promptId: row.promptId,
+				libraryRef: row.libraryRef,
+				skill: testRow.skill,
+				part: row.part,
+				type: row.type,
+				title: row.promptTitle,
+				intro: row.intro,
+				passage: row.passage,
+				transcript: row.transcript,
+				optionBank: parseQuizOptionBank(row.optionBank),
+				groups: parseStudentQuizGroups(row.groups),
+				questions: parseQuizQuestions(row.questions, row.promptId),
+			}));
 		} else {
 			const [header] = await db
 				.select({
@@ -1238,6 +1258,8 @@ export function gradingRoutes(deps: {
 					due: classAssignment.due,
 					className: classTable.name,
 					promptId: assignmentPrompt.id,
+					libraryRef: assignmentPrompt.libraryRef,
+					promptTitle: assignmentPrompt.title,
 					skill: assignmentPrompt.skill,
 					part: assignmentPrompt.part,
 					type: assignmentPrompt.type,
@@ -1310,7 +1332,22 @@ export function gradingRoutes(deps: {
 			note = header.note ?? "";
 			transcript = header.transcript ?? "";
 			groups = parseStudentQuizGroups(header.groups);
-			currentQuestions = parseQuizQuestions(header.questions, header.promptId);
+			partSources = [
+				{
+					promptId: header.promptId,
+					libraryRef: header.libraryRef,
+					skill: header.skill,
+					part: header.part,
+					type: header.type,
+					title: header.promptTitle,
+					intro: header.intro,
+					passage: header.passage,
+					transcript: header.transcript,
+					optionBank,
+					groups,
+					questions: parseQuizQuestions(header.questions, header.promptId),
+				},
+			];
 		}
 
 		if (!isAutoGradableSkill(skill)) return { error: 400 };
@@ -1318,11 +1355,20 @@ export function gradingRoutes(deps: {
 			base.questionsSnapshot,
 			base.id,
 		);
-		const reviewQuestions = snapshotQuestions.some(
-			(question) => question.explanation,
-		)
-			? snapshotQuestions
-			: fillExplanationsFromCurrent(snapshotQuestions, currentQuestions);
+		const { questions: reviewQuestions, explanationStatus } =
+			await resolveAttemptExplanations(
+				{
+					getDb: deps.getDb,
+					getQuizExplanationGenerator: deps.getQuizExplanationGenerator,
+					runInBackground: deps.runInBackground,
+					retryCooldownMs: deps.quizExplanationRetryCooldownMs,
+				},
+				{
+					parts: partSources,
+					snapshotQuestions,
+					triggerIfMissing: false,
+				},
+			);
 		const answers = parseQuizAnswers(base.answers);
 		const evaluated = buildQuizReviewEvaluation({
 			questions: reviewQuestions,
@@ -1369,6 +1415,7 @@ export function gradingRoutes(deps: {
 			...(groups.length > 0 ? { groups } : {}),
 			...(transcript ? { transcript } : {}),
 			questions: evaluated.questions,
+			...(explanationStatus ? { explanationStatus } : {}),
 		});
 		return { submission: payload };
 	}
