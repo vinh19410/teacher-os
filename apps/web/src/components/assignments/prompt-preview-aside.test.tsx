@@ -286,3 +286,140 @@ describe("PromptPreviewAside — Xem trước CTA (#282)", () => {
 		expect(draftHtml).toContain("Bản nháp chỉ bạn nhìn thấy");
 	});
 });
+
+describe("PromptStudentPaper — mixed-type option bank", () => {
+	it("renders OptionBankList with letter labels when a child question is bankable", () => {
+		const html = renderToStaticMarkup(
+			<PromptStudentPaper
+				prompt={prompt({
+					part: "p3",
+					type: "ynng",
+					task: "p3",
+					genre: "ynng",
+					optionBank: ["Isambard Kingdom Brunel", "Charles Darwin"],
+					questions: [
+						{
+							stem: "27 The first boat",
+							opts: null,
+							answer: "SECRET_A",
+							alts: "",
+							type: "features",
+						},
+					],
+				})}
+			/>,
+		);
+		expect(html).toContain("Ngân hàng lựa chọn");
+		expect(html).toContain("Isambard Kingdom Brunel");
+		expect(html).toContain("Charles Darwin");
+		expect(html).toMatch(/A\s*<\/span>/);
+		expect(html).toMatch(/B\s*<\/span>/);
+		expect(html).not.toContain("Thiếu ngân hàng lựa chọn");
+		expect(html).not.toContain("SECRET_A");
+	});
+
+	it("renders OptionBankList with roman labels when child question is headings", () => {
+		const html = renderToStaticMarkup(
+			<PromptStudentPaper
+				prompt={prompt({
+					part: "p2",
+					type: "summary",
+					task: "p2",
+					genre: "summary",
+					optionBank: ["Heading one", "Heading two"],
+					questions: [
+						{
+							stem: "14 Paragraph A",
+							opts: null,
+							answer: "SECRET_i",
+							alts: "",
+							type: "headings",
+						},
+					],
+				})}
+			/>,
+		);
+		expect(html).toContain("Ngân hàng lựa chọn");
+		expect(html).toContain("Heading one");
+		expect(html).toContain("Heading two");
+		expect(html).toMatch(/i\s*<\/span>/);
+		expect(html).toMatch(/ii\s*<\/span>/);
+		expect(html).not.toContain("SECRET_i");
+	});
+
+	it("keeps intro fallback and warns when a mixed bankable prompt has an empty optionBank", () => {
+		const html = renderToStaticMarkup(
+			<PromptStudentPaper
+				prompt={prompt({
+					part: "p3",
+					type: "ynng",
+					task: "p3",
+					genre: "ynng",
+					optionBank: [],
+					questions: [
+						{
+							stem: "27 The first boat",
+							opts: null,
+							answer: "A",
+							alts: "",
+							type: "features",
+						},
+					],
+				})}
+			/>,
+		);
+		expect(html).toContain("Match each feature");
+		expect(html).toContain("Thiếu ngân hàng lựa chọn");
+	});
+
+	it("guards option bank by skill and non-bankable mixed child types", () => {
+		const grammarHtml = renderToStaticMarkup(
+			<PromptStudentPaper
+				prompt={prompt({
+					skill: "grammar",
+					part: "g1",
+					type: "mcq",
+					task: "g1",
+					genre: "mcq",
+					optionBank: ["Should not render"],
+					questions: [
+						{
+							stem: "Choose the correct form",
+							opts: ["A", "B"],
+							answer: "A",
+							alts: "",
+							type: "headings",
+						},
+					],
+				})}
+			/>,
+		);
+		expect(grammarHtml).not.toContain("Ngân hàng lựa chọn");
+		expect(grammarHtml).not.toContain("Thiếu ngân hàng lựa chọn");
+		expect(grammarHtml).not.toContain("Should not render");
+
+		const readingTableHtml = renderToStaticMarkup(
+			<PromptStudentPaper
+				prompt={prompt({
+					skill: "reading",
+					part: "p2",
+					type: "summary",
+					task: "p2",
+					genre: "summary",
+					optionBank: [],
+					questions: [
+						{
+							stem: "[table] r1 c1: Invention",
+							opts: null,
+							answer: "steam",
+							alts: "",
+							type: "tablecomp",
+						},
+					],
+				})}
+			/>,
+		);
+		expect(readingTableHtml).not.toContain("Ngân hàng lựa chọn");
+		expect(readingTableHtml).not.toContain("Thiếu ngân hàng lựa chọn");
+	});
+});
