@@ -493,6 +493,7 @@ export async function updateAssignmentPrompt(
 						? { explanation: q.explanation }
 						: {}),
 					...(q.answerSet ? { answerSet: q.answerSet } : {}),
+					...(q.translation ? { translation: q.translation } : {}),
 				})),
 			);
 		};

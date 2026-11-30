@@ -9,7 +9,14 @@ import {
 	buildQuizPartsFromGroups,
 	isAnsweredValue,
 } from "@teacher-os/api/lib/quiz-parts";
+import {
+	isShadowingQuiz,
+	parseShadowingProgress,
+	type ShadowingSentenceProgress,
+	serializeShadowingProgress,
+} from "@teacher-os/api/lib/shadowing";
 import { countWords } from "@teacher-os/api/lib/word-count";
+import { Button } from "@teacher-os/ui/components/button";
 import { QuizEssayFooter } from "@teacher-os/ui/components/quiz/quiz-essay-footer";
 import { QuizNavigator } from "@teacher-os/ui/components/quiz/quiz-navigator";
 import { QuizPaper } from "@teacher-os/ui/components/quiz/quiz-paper";
@@ -19,6 +26,8 @@ import {
 	QuizReadingSplitLayout,
 } from "@teacher-os/ui/components/quiz/quiz-reading-layout";
 import { QuizSpeakingFooter } from "@teacher-os/ui/components/quiz/quiz-speaking-footer";
+import { ShadowingLessonWorkspace } from "@teacher-os/ui/components/quiz/shadowing-lesson-workspace";
+import { ThemeToggle } from "@teacher-os/ui/components/theme-toggle";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import Loader from "@/components/loader";
@@ -155,6 +164,7 @@ export function resolveSubmitDialogCopy({
 	totalQuestions,
 	isWriting,
 	isSpeaking,
+	isShadowing = false,
 	hasHybridWriting,
 	essayGuardOpen,
 	essayEmpty,
@@ -165,12 +175,27 @@ export function resolveSubmitDialogCopy({
 	totalQuestions: number;
 	isWriting: boolean;
 	isSpeaking: boolean;
+	isShadowing?: boolean;
 	hasHybridWriting: boolean;
 	essayGuardOpen: boolean;
 	essayEmpty: boolean;
 	wordCount: number;
 	minWords: number | null;
 }): SubmitDialogCopy {
+	if (isShadowing) {
+		if (unansweredCount > 0) {
+			return {
+				title: "Bạn còn câu chưa luyện",
+				description: `Bạn còn ${unansweredCount} câu chưa luyện shadowing. Bạn có muốn nộp bài để lưu kết quả không? Sau khi nộp, bạn vẫn có thể nghe và luyện lại ở màn chi tiết.`,
+				tone: "danger",
+			};
+		}
+		return {
+			title: "Xác nhận nộp bài",
+			description: `Bạn đã luyện tất cả ${totalQuestions} câu shadowing. Sau khi nộp, bạn có thể xem tổng kết và luyện lại câu yếu.`,
+			tone: "default",
+		};
+	}
 	if (unansweredCount > 0 && essayGuardOpen) {
 		return {
 			title: "Còn câu chưa trả lời và bài viết chưa hoàn chỉnh",
@@ -323,6 +348,8 @@ export function QuizTakeView({
 	const sourceKey = `${sourceKind}:${sourceId}`;
 	const isWriting = detail?.skill === "writing";
 	const isSpeaking = detail?.skill === "speaking";
+	const isShadowing =
+		detail !== null && isShadowingQuiz(detail.questions, detail.type);
 	const hybridWriting = detail?.writing ?? null;
 	const hasHybridWriting = hybridWriting !== null;
 
@@ -388,9 +415,12 @@ export function QuizTakeView({
 			? gateLifecycleRef.current.hydratedEssay
 			: serverEssay;
 
-	const serverHasAnswers =
-		Object.keys(effectiveServerAnswers).length > 0 ||
-		(hasHybridWriting && effectiveServerEssay.trim().length > 0);
+	const serverHasAnswers = isShadowing
+		? Object.values(effectiveServerAnswers).some(
+				(raw) => parseShadowingProgress(raw) !== null,
+			)
+		: Object.keys(effectiveServerAnswers).length > 0 ||
+			(hasHybridWriting && effectiveServerEssay.trim().length > 0);
 	// Dialog resume chỉ khi vào lại attempt đang làm ĐÃ có answers trên server
 	// (Selfomy parity); phiên vừa bấm Bắt đầu từ gate/intro đi thẳng vào bài làm.
 	const needsResumeDialog =
@@ -491,12 +521,32 @@ export function QuizTakeView({
 			detail ? formatQuizDueText({ due: detail.due, dueAt: detail.dueAt }) : "",
 		[detail],
 	);
+	const shadowingSentences = useMemo(
+		() =>
+			isShadowing && detail
+				? detail.questions.map((question) => ({
+						stem: question.stem,
+						translation: question.translation,
+					}))
+				: [],
+		[detail, isShadowing],
+	);
+
 	// Trước khi store tồn tại (frame đầu sau start hoặc resume chưa confirm),
 	// UI đọc effectiveServerAnswers — string index vẫn tra cứu được theo key số ở runtime.
 	const answers = store ? snapshot.answers : effectiveServerAnswers;
-	const unansweredCount = allQuestions.filter(
-		({ q }) => !isAnsweredValue(answers[q]),
-	).length;
+	const shadowingProgressByIndex = useMemo(() => {
+		const map: Record<number, ShadowingSentenceProgress | undefined> = {};
+		if (!isShadowing) return map;
+		for (let i = 0; i < shadowingSentences.length; i += 1) {
+			const parsed = parseShadowingProgress(answers[i]);
+			if (parsed) map[i] = parsed;
+		}
+		return map;
+	}, [answers, isShadowing, shadowingSentences.length]);
+	const unansweredCount = isShadowing
+		? shadowingSentences.filter((_, i) => !shadowingProgressByIndex[i]).length
+		: allQuestions.filter(({ q }) => !isAnsweredValue(answers[q])).length;
 	// Đếm từ Writing (#304) hoặc phần Writing của bài gộp (#574).
 	const hybridEssayText = essayStore
 		? (essaySnapshot.answers[0] ?? "")
@@ -825,6 +875,8 @@ export function QuizTakeView({
 									Bài viết
 									{minWords !== null && ` · tối thiểu ${minWords} từ`}
 								</>
+							) : isShadowing ? (
+								<>{allQuestions.length} câu shadowing · nghe mẫu và nói đuổi</>
 							) : (
 								<>
 									{allQuestions.length} câu hỏi
@@ -860,6 +912,7 @@ export function QuizTakeView({
 		totalQuestions: allQuestions.length,
 		isWriting,
 		isSpeaking,
+		isShadowing,
 		hasHybridWriting,
 		essayGuardOpen,
 		essayEmpty,
@@ -912,6 +965,7 @@ export function QuizTakeView({
 						}
 					/>
 				) : null}
+				{isShadowing ? <ThemeToggle /> : null}
 			</QuizRuntimeHeader>
 			{authBanner && (
 				<div
@@ -933,7 +987,49 @@ export function QuizTakeView({
 					nộp bài bình thường.
 				</div>
 			)}
-			{splitPane ? (
+			{isShadowing ? (
+				<main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6">
+					<ShadowingLessonWorkspace
+						mode="take"
+						title={detail.title}
+						hideTitle
+						level={detail.level}
+						intro={detail.intro}
+						sentences={shadowingSentences}
+						progressByIndex={shadowingProgressByIndex}
+						onCommitProgress={(index, next) =>
+							handleAnswer(index, serializeShadowingProgress(next))
+						}
+						onResetProgress={() => {
+							for (let i = 0; i < shadowingSentences.length; i += 1) {
+								if (shadowingProgressByIndex[i] || answers[i]) {
+									handleAnswer(i, "");
+								}
+							}
+						}}
+						shortcutsDisabled={
+							needsResumeDialog ||
+							guardOpen ||
+							uploadBlocker.status === "blocked"
+						}
+						hasAudio={Boolean(detail.hasAudio)}
+						audioSrc={audioSrc}
+						audioLoading={audioLoading}
+						audioError={audioError ? "Không tải được audio toàn bài." : null}
+						onRetryAudio={retryAudio}
+						summaryActions={
+							<Button
+								type="button"
+								size="sm"
+								onClick={handleSubmitClick}
+								disabled={submitDisabled}
+							>
+								Nộp bài
+							</Button>
+						}
+					/>
+				</main>
+			) : splitPane ? (
 				<div className="flex min-h-0 flex-1 flex-col">
 					<QuizReadingSplitLayout
 						fillParent

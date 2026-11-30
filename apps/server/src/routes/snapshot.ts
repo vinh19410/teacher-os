@@ -206,6 +206,10 @@ export function parseQuestions(
 						record.answerSet.trim().length > 0
 							? { answerSet: record.answerSet.trim() }
 							: {}),
+						...(typeof record.translation === "string" &&
+						record.translation.trim().length > 0
+							? { translation: record.translation.trim() }
+							: {}),
 					},
 				];
 			}),
