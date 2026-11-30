@@ -180,7 +180,8 @@ test.describe("Student class card & class detail page", () => {
 
 		const card = page.getByTestId("class-card").filter({ hasText: className });
 		await expect(card).toContainText(teacherName);
-		await expect(card).toContainText(teacherEmail);
+		await expect(card).not.toContainText(teacherEmail);
+		await expect(card.locator('a[href^="mailto:"]')).toHaveCount(0);
 		await expect(card.getByRole("link", { name: className })).toHaveText(
 			className,
 		);
@@ -193,6 +194,99 @@ test.describe("Student class card & class detail page", () => {
 		await expect(
 			invitedCard.getByRole("button", { name: "Tham gia lớp" }),
 		).toBeVisible();
+
+		if (process.env.CAPTURE_POT === "1") {
+			const reportsDir = fileURLToPath(
+				new URL("../../../plans/reports/", import.meta.url),
+			);
+			const prefix = process.env.POT_PREFIX?.trim() || "class-card";
+
+			const dismissDialogIfOpen = async () => {
+				const dialog = page.locator('[role="dialog"]');
+				if ((await dialog.count()) > 0 && (await dialog.first().isVisible())) {
+					await page.keyboard.press("Escape");
+					await expect(dialog).toHaveCount(0);
+				}
+			};
+
+			// Desktop Light (1440×900)
+			await page.setViewportSize({ width: 1440, height: 900 });
+			await dismissDialogIfOpen();
+			await card.scrollIntoViewIfNeeded();
+			await page.waitForTimeout(150);
+			expect(
+				await page.evaluate(
+					() =>
+						document.documentElement.scrollWidth >
+						document.documentElement.clientWidth,
+				),
+			).toBe(false);
+			await page.screenshot({
+				path: `${reportsDir}${prefix}-student-class-card-desktop.png`,
+				fullPage: false,
+			});
+
+			// Bật Dark mode qua ThemeToggle & reload kiểm chứng localStorage.theme
+			const themeSwitch = page.getByRole("switch", { name: "Giao diện tối" });
+			await themeSwitch.click();
+			await expect(themeSwitch).toHaveAttribute("aria-checked", "true");
+			await page.reload();
+			await expect(
+				page.getByRole("heading", { name: "Lớp học của tôi" }),
+			).toBeVisible();
+			await dismissDialogIfOpen();
+			const darkState = await page.evaluate(() => ({
+				hasDarkClass: document.documentElement.classList.contains("dark"),
+				storedTheme: localStorage.getItem("theme"),
+			}));
+			expect(darkState).toEqual({ hasDarkClass: true, storedTheme: "dark" });
+			await card.scrollIntoViewIfNeeded();
+			await page.waitForTimeout(150);
+			await page.screenshot({
+				path: `${reportsDir}${prefix}-student-class-card-dark.png`,
+				fullPage: false,
+			});
+
+			// Tắt Dark mode trở lại Light cho ảnh Tablet & Mobile
+			await page.getByRole("switch", { name: "Giao diện tối" }).click();
+			await expect(
+				page.getByRole("switch", { name: "Giao diện tối" }),
+			).toHaveAttribute("aria-checked", "false");
+
+			for (const [w, h, suffix] of [
+				[768, 1024, "tablet"],
+				[375, 812, "mobile"],
+			] as const) {
+				await page.setViewportSize({ width: w, height: h });
+				await card.scrollIntoViewIfNeeded();
+				await page.waitForTimeout(150);
+				expect(
+					await page.evaluate(
+						() =>
+							document.documentElement.scrollWidth >
+							document.documentElement.clientWidth,
+					),
+				).toBe(false);
+				await page.screenshot({
+					path: `${reportsDir}${prefix}-student-class-card-${suffix}.png`,
+					fullPage: false,
+				});
+			}
+
+			// Kiểm chứng 320px reflow không tràn ngang
+			await page.setViewportSize({ width: 320, height: 812 });
+			await card.scrollIntoViewIfNeeded();
+			await page.waitForTimeout(150);
+			expect(
+				await page.evaluate(
+					() =>
+						document.documentElement.scrollWidth >
+						document.documentElement.clientWidth,
+				),
+			).toBe(false);
+
+			await page.setViewportSize({ width: 1440, height: 900 });
+		}
 
 		// Keyboard: Tab tới link của card rồi Enter mở trang lớp; bấm chuột vào
 		// vùng giáo viên (ngoài chữ tên lớp) cũng mở được — kiểm tra ở test sau.
@@ -212,8 +306,12 @@ test.describe("Student class card & class detail page", () => {
 		await expect(infoCard).toContainText("Online");
 		await expect(infoCard).toContainText("Giáo viên");
 		await expect(infoCard).toContainText(teacherName);
-		const mailtoLink = infoCard.getByRole("link", { name: teacherEmail });
-		await expect(mailtoLink).toHaveAttribute("href", `mailto:${teacherEmail}`);
+		await expect(infoCard).not.toContainText(teacherEmail);
+		await expect(infoCard.locator('a[href^="mailto:"]')).toHaveCount(0);
+		await expect(
+			page.getByRole("link", { name: "Nhắn giáo viên" }),
+		).toHaveCount(0);
+		await expect(page.locator('a[href^="mailto:"]')).toHaveCount(0);
 		await expect(infoCard).toContainText("Khai giảng");
 		await expect(infoCard).toContainText("Thứ Ba, 15/12/2026");
 		await expect(infoCard).not.toContainText("Khoá");
@@ -232,10 +330,13 @@ test.describe("Student class card & class detail page", () => {
 		await expect(sessionsRing).toContainText("1/4");
 		await expect(sessionsRing).toContainText("Buổi học");
 
-		// Keyboard Tab từ nút "Nhắn giáo viên" tới link mailto trong ClassInfoCard
-		await page.getByRole("link", { name: "Nhắn giáo viên" }).focus();
+		// Keyboard Tab từ link "Trang chủ" tới nút "Làm ngay" trong TodoBanner
+		await page.getByRole("link", { name: "Trang chủ", exact: true }).focus();
+		await expect(
+			page.getByRole("link", { name: "Trang chủ", exact: true }),
+		).toBeFocused();
 		await page.keyboard.press("Tab");
-		await expect(mailtoLink).toBeFocused();
+		await expect(page.getByRole("link", { name: "Làm ngay" })).toBeFocused();
 
 		if (process.env.CAPTURE_POT === "1") {
 			const reportsDir = fileURLToPath(
@@ -383,17 +484,17 @@ test.describe("Student class card & class detail page", () => {
 		page,
 	}) => {
 		await signIn(page);
-		// Lớp phủ của stretched link nằm trên email, nên click chuột thật vào
-		// toạ độ dòng email (ngoài chữ tên lớp) phải mở trang lớp.
-		const email = page
+		// Lớp phủ của stretched link nằm trên vùng tên giáo viên, nên click chuột thật vào
+		// toạ độ dòng tên giáo viên (ngoài chữ tên lớp) phải mở trang lớp.
+		const teacherLabel = page
 			.getByTestId("class-card")
 			.filter({ hasText: className })
-			.getByText(teacherEmail);
-		// Card v2 cao hơn (dòng lịch + bảng bài tập) — email có thể dưới fold,
+			.getByText(teacherName);
+		// Card v2 cao hơn (dòng lịch + bảng bài tập) — vùng giáo viên có thể dưới fold,
 		// mouse.click không tự scroll nên phải đưa vào view trước.
-		await email.scrollIntoViewIfNeeded();
-		const box = await email.boundingBox();
-		if (!box) throw new Error("teacher email row is not rendered");
+		await teacherLabel.scrollIntoViewIfNeeded();
+		const box = await teacherLabel.boundingBox();
+		if (!box) throw new Error("teacher name row is not rendered");
 		await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
 		await expect(page).toHaveURL(
 			`${STUDENT_BASE_URL}/classes/${fixture.classId}`,

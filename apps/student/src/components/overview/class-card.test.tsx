@@ -367,3 +367,12 @@ describe("ClassCard — communication vs IELTS class type", () => {
 		expect(screen.getByText("Điểm: 7")).toBeTruthy();
 	});
 });
+
+describe("ClassCard — teacher privacy", () => {
+	it("shows teacher name without rendering teacher email even if present in payload", () => {
+		render(<ClassCard cls={makeClass()} />);
+
+		expect(screen.getByText("Cô Lan")).toBeTruthy();
+		expect(screen.queryByText("lan@test.local")).toBeNull();
+	});
+});

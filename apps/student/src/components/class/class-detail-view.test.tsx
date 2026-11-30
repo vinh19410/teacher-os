@@ -136,6 +136,8 @@ describe("ClassDetailView — lớp tạm dừng (#694)", () => {
 		expect(within(infoCard).getByText("1:1")).toBeTruthy();
 		expect(within(infoCard).getByText("Giáo viên")).toBeTruthy();
 		expect(within(infoCard).getByText("Thầy Minh")).toBeTruthy();
+		expect(within(infoCard).queryByText("minh@test.local")).toBeNull();
+		expect(screen.queryByRole("link", { name: "Nhắn giáo viên" })).toBeNull();
 		expect(within(infoCard).getByText("Khai giảng")).toBeTruthy();
 		expect(within(infoCard).getByText("Chủ Nhật, 01/11/2026")).toBeTruthy();
 		expect(within(infoCard).queryByText("Khoá")).toBeNull();

@@ -11,7 +11,6 @@ import {
 	BookOpen,
 	CircleCheck,
 	ClipboardCheck,
-	MessageSquare,
 	Pin,
 	Target,
 } from "lucide-react";
@@ -218,8 +217,6 @@ export function ClassDetailView({
 	) => void;
 }) {
 	const cls = detail.class;
-	const teacher = cls.teacher;
-	const teacherEmail = teacher?.email.trim() ?? "";
 	const [localSearch, setLocalSearch] = useState<ClassDetailSearchState>({});
 	const effectiveSearch = searchState ?? localSearch;
 	const tab: ClassTabId = effectiveSearch.tab ?? "journey";
@@ -349,15 +346,6 @@ export function ClassDetailView({
 						{statusLabel}
 					</Badge>
 				</div>
-				{teacherEmail !== "" && (
-					<a
-						href={`mailto:${teacherEmail}`}
-						className={buttonVariants({ variant: "outline" })}
-					>
-						<MessageSquare aria-hidden="true" className="size-4" />
-						Nhắn giáo viên
-					</a>
-				)}
 			</header>
 
 			{isPaused && (

@@ -944,17 +944,19 @@ describe("student portal server bridge & api (/api/student/*)", () => {
 			});
 		});
 
-		test("overview attaches the org teacher to every class", async () => {
+		test("overview attaches the org teacher without exposing personal email", async () => {
 			const res = await app.request("/api/student/overview", {
 				headers: { "x-test-user": "google-verified" },
 			});
 			expect(res.status).toBe(200);
-			const overview = (await res.json()) as StudentOverview;
+			const rawText = await res.text();
+			expect(rawText).not.toContain("teacher@test.local");
+			const overview = JSON.parse(rawText) as StudentOverview;
 			expect(overview.classes.length).toBeGreaterThan(1);
 			for (const cls of overview.classes) {
 				expect(cls.teacher).toEqual({
 					name: "Teacher One",
-					email: "teacher@test.local",
+					email: "",
 					image: null,
 				});
 			}
@@ -970,12 +972,14 @@ describe("student portal server bridge & api (/api/student/*)", () => {
 			expect(overview.classes[0]?.teacher).toBeNull();
 		});
 
-		test("returns the class, the student's own lessons and the class assignments", async () => {
+		test("returns the class, the student's own lessons and the class assignments without exposing teacher email", async () => {
 			const res = await app.request("/api/student/classes/class-1", {
 				headers: { "x-test-user": "google-verified" },
 			});
 			expect(res.status).toBe(200);
-			const detail = (await res.json()) as StudentClassDetail;
+			const rawText = await res.text();
+			expect(rawText).not.toContain("teacher@test.local");
+			const detail = JSON.parse(rawText) as StudentClassDetail;
 			expect(detail.class).toMatchObject({
 				id: "class-1",
 				name: "IELTS Foundation",
@@ -988,7 +992,11 @@ describe("student portal server bridge & api (/api/student/*)", () => {
 					topic: "Writing Task 2",
 				},
 			});
-			expect(detail.class.teacher?.name).toBe("Teacher One");
+			expect(detail.class.teacher).toEqual({
+				name: "Teacher One",
+				email: "",
+				image: null,
+			});
 			expect(detail.lessons).toEqual([
 				{
 					id: "les-0",

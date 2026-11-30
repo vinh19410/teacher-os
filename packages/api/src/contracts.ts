@@ -2622,7 +2622,8 @@ export type StudentNextSession = z.infer<typeof studentNextSessionSchema>;
 /** Giáo viên phụ trách lớp = giáo viên sở hữu org (membership role 'teacher' sớm nhất). */
 export const studentTeacherSchema = z.object({
 	name: z.string(),
-	email: z.string(),
+	/** Không trả email đăng nhập cá nhân của giáo viên; `.catch("")` giữ tương thích ngược khi payload lược bớt hoặc truyền null. */
+	email: z.string().catch(""),
 	image: z.string().nullable().catch(null),
 });
 export type StudentTeacher = z.infer<typeof studentTeacherSchema>;
