@@ -1,9 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { resolvePostAuthRedirect } from "@teacher-os/auth/role";
 import { useEffect } from "react";
 import Loader from "@/components/loader";
 import { authClient, getSessionUserRole } from "@/lib/auth-client";
-import { redirectReplace } from "@/lib/navigation";
+import { redirectAfterAuth } from "@/lib/post-auth-redirect";
 
 export const Route = createFileRoute("/")({
 	validateSearch: (
@@ -29,7 +28,7 @@ function IndexRoute() {
 		if (isPending) return;
 		if (session?.user) {
 			const role = getSessionUserRole(session);
-			redirectReplace(resolvePostAuthRedirect(role, returnUrl));
+			redirectAfterAuth(role, returnUrl, "replace");
 			return;
 		}
 		void navigate({

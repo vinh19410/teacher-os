@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { WRONG_ROLE_NOTICE_STORAGE_KEY } from "@teacher-os/auth/wrong-role-notice";
 import { cleanup, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -40,12 +41,14 @@ const IndexPage = (IndexRoute as unknown as { component: () => ReactNode })
 
 beforeEach(() => {
 	resetRouterState();
+	sessionStorage.clear();
 	sessionMock.data = null;
 	sessionMock.isPending = false;
 });
 
 afterEach(() => {
 	cleanup();
+	sessionStorage.clear();
 	vi.clearAllMocks();
 });
 
@@ -77,25 +80,50 @@ describe("LMS root / auto-redirect", () => {
 		expect(navMock.redirectReplace).not.toHaveBeenCalled();
 	});
 
-	it("redirects authenticated teacher to /teacher or matching returnUrl and ignores foreign/open returnUrl", () => {
+	it("redirects authenticated teacher to /teacher or matching returnUrl and marks notice only for clean foreign portal returnUrl", () => {
 		sessionMock.data = { user: { id: "u1", role: "teacher" } };
 		routerState.search = { returnUrl: "/teacher/classes/c-1?tab=students" };
 		render(<IndexPage />);
 		expect(navMock.redirectReplace).toHaveBeenCalledWith(
 			"/teacher/classes/c-1?tab=students",
 		);
+		expect(sessionStorage.getItem(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBeNull();
 
 		cleanup();
 		vi.clearAllMocks();
+		sessionStorage.clear();
 		routerState.search = { returnUrl: "/student/classes/c-1" };
 		render(<IndexPage />);
 		expect(navMock.redirectReplace).toHaveBeenCalledWith("/teacher");
+		expect(sessionStorage.getItem(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe(
+			"student",
+		);
 
 		cleanup();
 		vi.clearAllMocks();
+		sessionStorage.clear();
 		routerState.search = { returnUrl: "https://evil.example/phish" };
 		render(<IndexPage />);
 		expect(navMock.redirectReplace).toHaveBeenCalledWith("/teacher");
+		expect(sessionStorage.getItem(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBeNull();
+
+		cleanup();
+		vi.clearAllMocks();
+		sessionStorage.clear();
+		routerState.search = { returnUrl: "/student/../teacher/classes" };
+		render(<IndexPage />);
+		expect(navMock.redirectReplace).toHaveBeenCalledWith("/teacher");
+		expect(sessionStorage.getItem(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBeNull();
+	});
+
+	it("marks teacher wrong-role notice when authenticated student hits / with foreign /teacher returnUrl", () => {
+		sessionMock.data = { user: { id: "u2", role: "student" } };
+		routerState.search = { returnUrl: "/teacher/dashboard" };
+		render(<IndexPage />);
+		expect(navMock.redirectReplace).toHaveBeenCalledWith("/student");
+		expect(sessionStorage.getItem(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe(
+			"teacher",
+		);
 	});
 
 	it("redirects authenticated student to /student and honors /student/* returnUrl", () => {

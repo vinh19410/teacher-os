@@ -1,5 +1,7 @@
 import { createFileRoute, Navigate, useNavigate } from "@tanstack/react-router";
 import { ACCOUNT_ERROR_CODES } from "@teacher-os/api/contracts";
+import { WRONG_ROLE_NOTICE_STORAGE_KEY } from "@teacher-os/auth/wrong-role-notice";
+import { WrongRoleNotice } from "@teacher-os/ui/components/wrong-role-notice";
 import { Loader } from "@/components/loader";
 import { OnboardingWizard } from "@/components/onboarding/onboarding-wizard";
 import { StudentErrorView } from "@/components/overview/student-error-view";
@@ -10,7 +12,7 @@ export const Route = createFileRoute("/_auth/onboarding")({
 	component: StudentOnboardingPage,
 });
 
-function StudentOnboardingPage() {
+export function StudentOnboardingPage() {
 	const navigate = useNavigate();
 	const { session } = Route.useRouteContext();
 	const sessionEmail = session?.data?.user?.email;
@@ -24,18 +26,27 @@ function StudentOnboardingPage() {
 			return <Loader />;
 		}
 		// User chưa verify vào thẳng /onboarding vẫn thấy màn chờ xác thực cũ
-		return <StudentErrorView code={code} userEmail={sessionEmail} />;
+		return (
+			<StudentErrorView
+				code={code}
+				userEmail={sessionEmail}
+				showWrongRoleNotice
+			/>
+		);
 	}
 	if (meQuery.data?.student.onboardingCompletedAt != null) {
 		return <Navigate to="/" />;
 	}
 	return (
-		<div className="flex min-h-screen items-center justify-center bg-background p-4 sm:p-6">
-			<OnboardingWizard
-				onCompleted={() => void navigate({ to: "/" })}
-				initialEntryScore={meQuery.data?.student.entryScore}
-				orgId={meQuery.data?.student.orgId}
-			/>
+		<div className="flex min-h-screen flex-col items-center justify-center bg-background p-4 sm:p-6">
+			<div className="w-full max-w-[560px]">
+				<WrongRoleNotice storageKey={WRONG_ROLE_NOTICE_STORAGE_KEY} />
+				<OnboardingWizard
+					onCompleted={() => void navigate({ to: "/" })}
+					initialEntryScore={meQuery.data?.student.entryScore}
+					orgId={meQuery.data?.student.orgId}
+				/>
+			</div>
 		</div>
 	);
 }

@@ -1,5 +1,4 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { resolvePostAuthRedirect } from "@teacher-os/auth/role";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { LmsAuthShell } from "@/components/auth/auth-shell";
@@ -15,7 +14,7 @@ import {
 	getSessionUserRole,
 } from "@/lib/auth-client";
 import { getLoginToastErrorMessage } from "@/lib/auth-error";
-import { redirectReplace } from "@/lib/navigation";
+import { redirectAfterAuth } from "@/lib/post-auth-redirect";
 
 export const Route = createFileRoute("/login")({
 	validateSearch: (
@@ -79,7 +78,7 @@ function LoginRoute() {
 		if (isPending || hasBlockedParam) return;
 		if (session?.user) {
 			const role = getSessionUserRole(session);
-			redirectReplace(resolvePostAuthRedirect(role, returnUrl));
+			redirectAfterAuth(role, returnUrl, "replace");
 		}
 	}, [isPending, hasBlockedParam, session, returnUrl]);
 

@@ -44,7 +44,7 @@ export const Route = createFileRoute("/_auth")({
 				syncStudentSessionUser(null);
 				// Hover preload không được ghi cờ — nếu không, lần vào cổng đúng
 				// sau đó sẽ hiện banner dù người dùng chưa bị chuyển hướng.
-				if (role) markWrongRoleNotice();
+				if (role) markWrongRoleNotice("student");
 			}
 			throw redirect({
 				href: role ? roleHomePath(role) : "/login",

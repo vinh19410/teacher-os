@@ -86,7 +86,7 @@ export const Route = createFileRoute("/_auth")({
 								if (freshRole && resolveUserRole(freshRole) !== "teacher") {
 									endRevalidation(true);
 									authClient.clearSessionCache?.();
-									markWrongRoleNotice();
+									markWrongRoleNotice("teacher");
 									if (typeof window !== "undefined") {
 										window.location.assign(roleHomePath(freshRole));
 									}
@@ -151,7 +151,7 @@ export const Route = createFileRoute("/_auth")({
 		if (role && resolveUserRole(role) !== "teacher") {
 			discardSpeculative();
 			authClient.clearSessionCache?.();
-			if (!isPreload) markWrongRoleNotice();
+			if (!isPreload) markWrongRoleNotice("teacher");
 			throw redirect({
 				href: roleHomePath(role),
 				reloadDocument: true,

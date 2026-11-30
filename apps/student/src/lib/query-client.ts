@@ -3,6 +3,7 @@ import {
 	ACCOUNT_ERROR_CODES,
 	STUDENT_ERROR_CODES,
 } from "@teacher-os/api/contracts";
+import { markWrongRoleNotice } from "@teacher-os/auth/wrong-role-notice";
 import { authClient } from "@/lib/auth-client";
 import {
 	ACTIVE_STUDENT_USER_KEY,
@@ -201,6 +202,7 @@ export function redirectToLoginForWrongRole(
 		return;
 	if (redirectingForWrongRole) return;
 	redirectingForWrongRole = true;
+	markWrongRoleNotice("student");
 	// Chuyển về root dispatcher `/` để tự điều hướng sang đúng cổng theo role
 	// (`/teacher`, `/student`, `/admin`, hoặc `/login` nếu đã đăng xuất) mà
 	// không phá phiên hiện tại.

@@ -106,6 +106,7 @@ vi.mock("@/lib/repos/student", () => ({
 	useStudentOverview: () => queryState.overviewQuery,
 	useStudentInvoices: () => ({ data: [], isError: false }),
 	useStudentSchedule: () => queryState.scheduleQuery,
+	useSubmitOnboarding: () => ({ mutateAsync: vi.fn(), isPending: false }),
 	useAcceptClassEnrollment: () => ({
 		mutate: vi.fn(),
 		isPending: false,
@@ -120,6 +121,7 @@ import { AttemptReviewError } from "@/components/quiz/attempt-review-error";
 import { QuizTakeError } from "@/components/quiz/quiz-take-view";
 import { HttpError } from "@/lib/query-client";
 import { StudentOverviewPage } from "@/routes/_auth/index";
+import { StudentOnboardingPage } from "@/routes/_auth/onboarding";
 
 describe("wrong-role loader fallback suppresses StudentErrorView flash", () => {
 	beforeEach(() => {
@@ -244,6 +246,145 @@ describe("wrong-role loader fallback suppresses StudentErrorView flash", () => {
 		// Khung không được dựng lại khi dữ liệu về, nếu không focus bàn phím và
 		// drawer mobile đang mở sẽ mất.
 		expect(screen.getByTestId("student-shell")).toBe(loadingShell);
+	});
+
+	it("StudentOverviewPage displays teacher-area permission message when 'teacher' notice is preserved across loading", () => {
+		sessionStorage.setItem(WRONG_ROLE_NOTICE_STORAGE_KEY, "teacher");
+		queryState.meQuery.isLoading = true;
+		queryState.overviewQuery.isLoading = true;
+
+		const qc = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		const { rerender } = render(
+			<QueryClientProvider client={qc}>
+				<StudentOverviewPage />
+			</QueryClientProvider>,
+		);
+
+		expect(screen.queryByTestId("wrong-role-notice")).toBeNull();
+		expect(sessionStorage.getItem(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe(
+			"teacher",
+		);
+
+		queryState.meQuery = {
+			isLoading: false,
+			error: null,
+			data: {
+				user: { id: "u-1", name: "Minh", email: "minh@test.local" },
+				student: {
+					id: "s-1",
+					orgId: "org-1",
+					name: "Minh",
+					email: "minh@test.local",
+					onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+				},
+			},
+		};
+		queryState.overviewQuery = {
+			isLoading: false,
+			error: null,
+			data: {
+				student: { id: "s-1", name: "Minh" },
+				classes: [],
+				assignments: [],
+			},
+		};
+
+		rerender(
+			<QueryClientProvider client={qc}>
+				<StudentOverviewPage />
+			</QueryClientProvider>,
+		);
+
+		expect(screen.getByTestId("wrong-role-notice").textContent).toContain(
+			"Tài khoản của bạn không có quyền truy cập khu vực giáo viên",
+		);
+		expect(sessionStorage.getItem(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBeNull();
+	});
+
+	it("StudentOverviewPage shows WrongRoleNotice once on un-shelled EMAIL_UNVERIFIED and does not double-render on shelled NOT_LINKED", () => {
+		sessionStorage.setItem(WRONG_ROLE_NOTICE_STORAGE_KEY, "teacher");
+		queryState.meQuery.error = new HttpError(403, "Email unverified", {
+			code: STUDENT_ERROR_CODES.EMAIL_UNVERIFIED,
+		});
+
+		render(<StudentOverviewPage />);
+
+		const unverifiedNotice = screen.getByTestId("wrong-role-notice");
+		expect(unverifiedNotice.textContent).toContain("khu vực giáo viên");
+		expect(sessionStorage.getItem(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBeNull();
+		cleanup();
+
+		sessionStorage.setItem(WRONG_ROLE_NOTICE_STORAGE_KEY, "teacher");
+		queryState.meQuery.error = new HttpError(403, "Not linked", {
+			code: STUDENT_ERROR_CODES.NOT_LINKED,
+		});
+
+		render(<StudentOverviewPage />);
+
+		expect(screen.getAllByTestId("wrong-role-notice")).toHaveLength(1);
+		expect(sessionStorage.getItem(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBeNull();
+	});
+
+	it("StudentOnboardingPage renders WrongRoleNotice for un-onboarded student without consuming it during loading or redirect", () => {
+		sessionStorage.setItem(WRONG_ROLE_NOTICE_STORAGE_KEY, "teacher");
+		queryState.meQuery = {
+			isLoading: true,
+			error: null,
+			data: undefined,
+		};
+
+		const { rerender } = render(<StudentOnboardingPage />);
+		expect(screen.queryByTestId("wrong-role-notice")).toBeNull();
+		expect(sessionStorage.getItem(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe(
+			"teacher",
+		);
+
+		queryState.meQuery = {
+			isLoading: false,
+			error: null,
+			data: {
+				user: { id: "u-1", name: "Minh", email: "minh@test.local" },
+				student: {
+					id: "s-1",
+					orgId: "org-1",
+					name: "Minh",
+					email: "minh@test.local",
+					onboardingCompletedAt: null,
+				},
+			},
+		};
+		rerender(<StudentOnboardingPage />);
+
+		expect(screen.getByTestId("wrong-role-notice").textContent).toContain(
+			"Tài khoản của bạn không có quyền truy cập khu vực giáo viên",
+		);
+		expect(sessionStorage.getItem(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBeNull();
+		cleanup();
+
+		sessionStorage.setItem(WRONG_ROLE_NOTICE_STORAGE_KEY, "teacher");
+		queryState.meQuery = {
+			isLoading: false,
+			error: null,
+			data: {
+				user: { id: "u-1", name: "Minh", email: "minh@test.local" },
+				student: {
+					id: "s-1",
+					orgId: "org-1",
+					name: "Minh",
+					email: "minh@test.local",
+					onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+				},
+			},
+		};
+		render(<StudentOnboardingPage />);
+		expect(screen.getByTestId("mock-navigate").getAttribute("data-to")).toBe(
+			"/",
+		);
+		expect(sessionStorage.getItem(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe(
+			"teacher",
+		);
 	});
 
 	it("StudentOverviewPage renders Loader instead of StudentErrorView when meQuery fails with ACCOUNT_TEACHER_ROLE", () => {

@@ -199,7 +199,7 @@ describe("_auth route beforeLoad guard", () => {
 		});
 		expect(mockClearSessionCache).toHaveBeenCalledTimes(1);
 		expect(mockSignOut).not.toHaveBeenCalled();
-		expect(noticeStore.get(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe("1");
+		expect(noticeStore.get(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe("teacher");
 	});
 
 	it("auto-redirects admin session to /admin without calling signOut", async () => {
@@ -229,6 +229,7 @@ describe("_auth route beforeLoad guard", () => {
 		});
 		expect(mockClearSessionCache).toHaveBeenCalledTimes(1);
 		expect(mockSignOut).not.toHaveBeenCalled();
+		expect(noticeStore.get(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe("teacher");
 	});
 
 	it("forwards allowStale: true on preload and avoids clearing cache on preload failure", async () => {
@@ -377,7 +378,7 @@ describe("_auth route beforeLoad guard", () => {
 			);
 			expect(mockSignOut).not.toHaveBeenCalled();
 			expect(mockClearSessionCache).toHaveBeenCalledTimes(1);
-			expect(noticeStore.has(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe(true);
+			expect(noticeStore.get(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe("teacher");
 			expect(assignSpy).toHaveBeenCalledWith("/student");
 
 			// Cross-account teacher -> clear cache & QueryClient + reload

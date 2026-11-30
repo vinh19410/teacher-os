@@ -2,6 +2,8 @@ import {
 	ACCOUNT_ERROR_CODES,
 	STUDENT_ERROR_CODES,
 } from "@teacher-os/api/contracts";
+import { WRONG_ROLE_NOTICE_STORAGE_KEY } from "@teacher-os/auth/wrong-role-notice";
+import { WrongRoleNotice } from "@teacher-os/ui/components/wrong-role-notice";
 import {
 	AlertCircle,
 	Check,
@@ -22,12 +24,14 @@ interface StudentErrorViewProps {
 	code?: string;
 	userEmail?: string;
 	teacherPortalUrl?: string;
+	showWrongRoleNotice?: boolean;
 }
 
 export function StudentErrorView({
 	code,
 	userEmail,
 	teacherPortalUrl: customTeacherPortalUrl,
+	showWrongRoleNotice = false,
 }: StudentErrorViewProps) {
 	const [resendStatus, setResendStatus] = useState<"idle" | "sending" | "sent">(
 		"idle",
@@ -126,7 +130,13 @@ export function StudentErrorView({
 	}
 
 	return (
-		<div className="flex min-h-[70svh] items-center justify-center p-4">
+		<div className="flex min-h-[70svh] flex-col items-center justify-center p-4">
+			{showWrongRoleNotice ? (
+				<WrongRoleNotice
+					storageKey={WRONG_ROLE_NOTICE_STORAGE_KEY}
+					className="w-full max-w-[480px]"
+				/>
+			) : null}
 			<div className="w-full max-w-[480px] rounded-xl border bg-card p-6 text-center shadow-sm sm:p-8">
 				<div className="mx-auto mb-4 flex size-14 items-center justify-center rounded-full bg-muted">
 					{icon}
