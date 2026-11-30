@@ -56,6 +56,15 @@ export const classSessionMeeting = sqliteTable(
 		recordingZoomTrashStatus: text("recording_zoom_trash_status")
 			.notNull()
 			.default("none"),
+		/** Tổng số lần đã thử đưa bản gốc Zoom vào Trash cho bản R2 hiện tại (tăng cả khi thành công lẫn thất bại). */
+		recordingZoomTrashAttempts: integer("recording_zoom_trash_attempts")
+			.notNull()
+			.default(0),
+		/** Thời điểm sớm nhất cron được thử lại Zoom Trash (`null` = không còn lịch cron retry). */
+		recordingZoomTrashNextRetryAt: integer(
+			"recording_zoom_trash_next_retry_at",
+			{ mode: "timestamp_ms" },
+		),
 		/** Số lần cron đã thử tải lại recording lên R2 (tối đa 3 lần trước fallback). */
 		recordingReupAttempts: integer("recording_reup_attempts")
 			.notNull()
@@ -94,6 +103,11 @@ export const classSessionMeeting = sqliteTable(
 		),
 		index("class_session_meeting_recording_expires_idx").on(
 			table.recordingExpiresAt,
+		),
+		index("class_session_meeting_trash_retry_idx").on(
+			table.recordingZoomTrashStatus,
+			table.recordingZoomTrashNextRetryAt,
+			table.recordingZoomTrashAttempts,
 		),
 	],
 );

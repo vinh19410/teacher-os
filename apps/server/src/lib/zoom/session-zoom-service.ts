@@ -28,6 +28,7 @@ import {
 	asc,
 	desc,
 	eq,
+	gt,
 	gte,
 	inArray,
 	isNotNull,
@@ -79,6 +80,10 @@ const MAX_CRON_SCAN_ROWS = 30;
 const CRON_MIN_AFTER_END_MS = 5 * 60_000;
 const CRON_MAX_AFTER_END_MS = 72 * 3600_000;
 const CRON_FAILED_RETRY_MS = 60 * 60_000;
+export const ZOOM_TRASH_BASE_RETRY_MS = 60 * 60_000;
+export const ZOOM_TRASH_MAX_RETRY_DELAY_MS = 24 * 60 * 60_000;
+export const ZOOM_TRASH_MAX_ATTEMPTS = 8;
+export const ZOOM_TRASH_MAX_RETRY_WINDOW_MS = 7 * 24 * 60 * 60_000;
 const REUP_LEASE_MS = 3 * 60_000;
 const MAX_CRON_REUP_ATTEMPTS = 3;
 const REUP_BACKOFF_MS = [60 * 60_000, 3 * 60 * 60_000] as const;
@@ -198,19 +203,156 @@ export async function deleteRecordingObjectBestEffort(
 	}
 }
 
+export type ZoomTrashErrorClassification =
+	| "permanent"
+	| "rate_limited"
+	| "transient";
+
+/**
+ * Phân loại lỗi Zoom Trash chỉ theo trường cấu trúc (`code`, `upstreamStatus`, `zoomCode`),
+ * tuyệt đối không dùng regex trên `err.message`.
+ */
+export function classifyZoomTrashError(
+	err: unknown,
+): ZoomTrashErrorClassification {
+	if (err instanceof ZoomIntegrationError) {
+		if (
+			err.code === ZOOM_ERROR_CODES.RATE_LIMITED ||
+			err.upstreamStatus === 429
+		) {
+			return "rate_limited";
+		}
+		if (
+			err.code === ZOOM_ERROR_CODES.NOT_CONFIGURED ||
+			err.code === ZOOM_ERROR_CODES.INVALID_CONFIG ||
+			err.upstreamStatus === 403 ||
+			err.zoomCode === 4711 ||
+			err.zoomCode === 104
+		) {
+			return "permanent";
+		}
+	}
+	return "transient";
+}
+
+function resolveTrashWindowAnchorMs(
+	recordingUploadedAt: Date | null | undefined,
+	recordingExpiresAt: Date | null | undefined,
+): number | null {
+	if (recordingUploadedAt) return recordingUploadedAt.getTime();
+	if (recordingExpiresAt) {
+		return recordingExpiresAt.getTime() - RECORDING_RETENTION_MS;
+	}
+	return null;
+}
+
+export function computeNextTrashRetryAt(input: {
+	classification: ZoomTrashErrorClassification;
+	nextAttempts: number;
+	nowMs: number;
+	recordingUploadedAt?: Date | null;
+	recordingExpiresAt?: Date | null;
+}): Date | null {
+	if (
+		input.classification === "permanent" ||
+		input.nextAttempts >= ZOOM_TRASH_MAX_ATTEMPTS
+	) {
+		return null;
+	}
+	const delayMs = Math.min(
+		ZOOM_TRASH_MAX_RETRY_DELAY_MS,
+		ZOOM_TRASH_BASE_RETRY_MS * 2 ** Math.max(0, input.nextAttempts - 1),
+	);
+	const rawNextMs = input.nowMs + delayMs;
+	const anchorMs = resolveTrashWindowAnchorMs(
+		input.recordingUploadedAt,
+		input.recordingExpiresAt,
+	);
+	if (
+		anchorMs !== null &&
+		rawNextMs >= anchorMs + ZOOM_TRASH_MAX_RETRY_WINDOW_MS
+	) {
+		return null;
+	}
+	return new Date(rawNextMs);
+}
+
+export function isTrashRetryDue(
+	row: {
+		zoomMeetingId: string | null;
+		recordingStorageKey: string | null;
+		recordingUploadedAt?: Date | null;
+		recordingExpiresAt?: Date | null;
+		recordingZoomTrashStatus: string;
+		recordingZoomTrashAttempts: number;
+		recordingZoomTrashNextRetryAt?: Date | null;
+		recordingSyncedAt?: Date | null;
+	},
+	nowMs: number,
+): boolean {
+	if (!row.zoomMeetingId || !row.recordingStorageKey) return false;
+	if (row.recordingExpiresAt && row.recordingExpiresAt.getTime() <= nowMs) {
+		return false;
+	}
+	if (row.recordingZoomTrashStatus === "pending") {
+		return true;
+	}
+	if (row.recordingZoomTrashStatus !== "failed") {
+		return false;
+	}
+	if (row.recordingZoomTrashAttempts >= ZOOM_TRASH_MAX_ATTEMPTS) {
+		return false;
+	}
+	const anchorMs = resolveTrashWindowAnchorMs(
+		row.recordingUploadedAt,
+		row.recordingExpiresAt,
+	);
+	if (anchorMs !== null && nowMs >= anchorMs + ZOOM_TRASH_MAX_RETRY_WINDOW_MS) {
+		return false;
+	}
+	if (row.recordingZoomTrashNextRetryAt) {
+		return row.recordingZoomTrashNextRetryAt.getTime() <= nowMs;
+	}
+	if (row.recordingZoomTrashAttempts === 0) {
+		return (
+			!row.recordingSyncedAt ||
+			nowMs - row.recordingSyncedAt.getTime() >= ZOOM_TRASH_BASE_RETRY_MS
+		);
+	}
+	return false;
+}
+
 async function tryTrashZoomRecording(
 	db: Db,
 	client: ZoomClient,
-	rowId: string,
-	zoomMeetingId: string,
-	expectedStorageKey: string,
-	now: Date,
-): Promise<"trashed" | "failed"> {
+	input: {
+		rowId: string;
+		targetId: string;
+		expectedStorageKey: string;
+		currentAttempts: number;
+		recordingUploadedAt: Date | null | undefined;
+		recordingExpiresAt: Date | null | undefined;
+		now: Date;
+	},
+): Promise<{ status: "trashed" | "failed"; rateLimited: boolean }> {
+	const {
+		rowId,
+		targetId,
+		expectedStorageKey,
+		currentAttempts,
+		recordingUploadedAt,
+		recordingExpiresAt,
+		now,
+	} = input;
+	const nowMs = now.getTime();
 	if (!client.trashRecording) {
-		await db
+		const nextAttempts = currentAttempts + 1;
+		const updated = await db
 			.update(classSessionMeeting)
 			.set({
 				recordingZoomTrashStatus: "failed",
+				recordingZoomTrashAttempts: nextAttempts,
+				recordingZoomTrashNextRetryAt: null,
 				recordingSyncedAt: now,
 			})
 			.where(
@@ -218,16 +360,35 @@ async function tryTrashZoomRecording(
 					eq(classSessionMeeting.id, rowId),
 					eq(classSessionMeeting.recordingStorageKey, expectedStorageKey),
 					ne(classSessionMeeting.recordingZoomTrashStatus, "trashed"),
+					eq(classSessionMeeting.recordingZoomTrashAttempts, currentAttempts),
 				),
-			);
-		return "failed";
+			)
+			.returning({ id: classSessionMeeting.id });
+		if (updated.length === 0) {
+			const [latest] = await db
+				.select({
+					recordingZoomTrashStatus:
+						classSessionMeeting.recordingZoomTrashStatus,
+				})
+				.from(classSessionMeeting)
+				.where(eq(classSessionMeeting.id, rowId))
+				.limit(1);
+			return {
+				status:
+					latest?.recordingZoomTrashStatus === "trashed" ? "trashed" : "failed",
+				rateLimited: false,
+			};
+		}
+		return { status: "failed", rateLimited: false };
 	}
 	try {
-		await client.trashRecording(zoomMeetingId);
+		await client.trashRecording(targetId);
 		await db
 			.update(classSessionMeeting)
 			.set({
 				recordingZoomTrashStatus: "trashed",
+				recordingZoomTrashAttempts: sql`${classSessionMeeting.recordingZoomTrashAttempts} + 1`,
+				recordingZoomTrashNextRetryAt: null,
 				recordingSyncedAt: now,
 			})
 			.where(
@@ -236,17 +397,35 @@ async function tryTrashZoomRecording(
 					eq(classSessionMeeting.recordingStorageKey, expectedStorageKey),
 				),
 			);
-		return "trashed";
+		return { status: "trashed", rateLimited: false };
 	} catch (err) {
+		const classification = classifyZoomTrashError(err);
+		const nextAttempts = currentAttempts + 1;
+		const nextRetryAt = computeNextTrashRetryAt({
+			classification,
+			nextAttempts,
+			nowMs,
+			recordingUploadedAt,
+			recordingExpiresAt,
+		});
+		const isZoomErr = err instanceof ZoomIntegrationError;
 		console.warn("[zoom] trashRecording failed", {
 			id: rowId,
-			zoomMeetingId,
-			err,
+			targetId,
+			classification,
+			code: isZoomErr ? err.code : undefined,
+			upstreamStatus: isZoomErr ? err.upstreamStatus : undefined,
+			zoomCode: isZoomErr ? err.zoomCode : undefined,
+			attempts: nextAttempts,
+			nextRetryAt: nextRetryAt?.toISOString() ?? null,
+			message: err instanceof Error ? err.message : String(err),
 		});
-		await db
+		const updated = await db
 			.update(classSessionMeeting)
 			.set({
 				recordingZoomTrashStatus: "failed",
+				recordingZoomTrashAttempts: nextAttempts,
+				recordingZoomTrashNextRetryAt: nextRetryAt,
 				recordingSyncedAt: now,
 			})
 			.where(
@@ -254,9 +433,29 @@ async function tryTrashZoomRecording(
 					eq(classSessionMeeting.id, rowId),
 					eq(classSessionMeeting.recordingStorageKey, expectedStorageKey),
 					ne(classSessionMeeting.recordingZoomTrashStatus, "trashed"),
+					eq(classSessionMeeting.recordingZoomTrashAttempts, currentAttempts),
 				),
-			);
-		return "failed";
+			)
+			.returning({ id: classSessionMeeting.id });
+		if (updated.length === 0) {
+			const [latest] = await db
+				.select({
+					recordingZoomTrashStatus:
+						classSessionMeeting.recordingZoomTrashStatus,
+				})
+				.from(classSessionMeeting)
+				.where(eq(classSessionMeeting.id, rowId))
+				.limit(1);
+			return {
+				status:
+					latest?.recordingZoomTrashStatus === "trashed" ? "trashed" : "failed",
+				rateLimited: classification === "rate_limited",
+			};
+		}
+		return {
+			status: "failed",
+			rateLimited: classification === "rate_limited",
+		};
 	}
 }
 
@@ -625,6 +824,9 @@ export async function ensureSessionMeeting(
 				joinUrl,
 				zoomMeetingId: meetingId,
 				recordingStatus: winnerHasRecording ? "ready" : "pending",
+				recordingZoomTrashStatus: sql`CASE WHEN ${classSessionMeeting.recordingZoomTrashStatus} = 'trashed' THEN 'trashed' ELSE 'none' END`,
+				recordingZoomTrashAttempts: sql`CASE WHEN ${classSessionMeeting.recordingZoomTrashStatus} = 'trashed' THEN ${classSessionMeeting.recordingZoomTrashAttempts} ELSE 0 END`,
+				recordingZoomTrashNextRetryAt: null,
 			})
 			.where(
 				and(
@@ -1109,6 +1311,7 @@ export async function syncZoomOnSessionEdit(
 				date: input.oldDateISO,
 			});
 			updatePatch.zoomMeetingId = null;
+			updatePatch.recordingZoomTrashNextRetryAt = null;
 			if (!hasStoredOrExpiredRecording) {
 				updatePatch.recordingStatus = meeting.recordingUrl ? "ready" : "none";
 			}
@@ -1205,6 +1408,7 @@ export async function syncZoomOnSessionCancelOrDelete(
 			.set({
 				zoomMeetingId: null,
 				joinUrl: "",
+				recordingZoomTrashNextRetryAt: null,
 				recordingStatus: sql`CASE WHEN ${classSessionMeeting.recordingStorageKey} IS NOT NULL OR ${classSessionMeeting.recordingStatus} = 'expired' THEN ${classSessionMeeting.recordingStatus} WHEN ${classSessionMeeting.recordingUrl} != '' THEN 'ready' ELSE 'none' END`,
 			})
 			.where(eq(classSessionMeeting.id, meeting.id));
@@ -1337,6 +1541,7 @@ export async function syncRecordingForOccurrence(
 		cachedClient?: ZoomClient;
 		trigger?: "manual" | "cron";
 		sessionEndMs?: number;
+		skipTrash?: boolean;
 	},
 ): Promise<SessionRecordingSyncResponse> {
 	const [meeting] = await deps.db
@@ -1372,15 +1577,21 @@ export async function syncRecordingForOccurrence(
 	// Đã lưu sẵn trên R2 và chưa hết hạn 90 ngày → trả ngay trạng thái R2, đồng thời thử dọn lại Zoom Trash nếu đang pending/failed.
 	if (meeting.recordingStorageKey && !oldKeyExpired) {
 		let trashStatus = normalizeTrashStatus(meeting.recordingZoomTrashStatus);
-		if (trashStatus === "pending" || trashStatus === "failed") {
-			trashStatus = await tryTrashZoomRecording(
-				deps.db,
-				client,
-				meeting.id,
-				meeting.recordingZoomMeetingUuid ?? meeting.zoomMeetingId,
-				meeting.recordingStorageKey,
-				now,
-			);
+		if (
+			!input.skipTrash &&
+			(trashStatus === "pending" || trashStatus === "failed")
+		) {
+			trashStatus = (
+				await tryTrashZoomRecording(deps.db, client, {
+					rowId: meeting.id,
+					targetId: meeting.recordingZoomMeetingUuid ?? meeting.zoomMeetingId,
+					expectedStorageKey: meeting.recordingStorageKey,
+					currentAttempts: meeting.recordingZoomTrashAttempts,
+					recordingUploadedAt: meeting.recordingUploadedAt,
+					recordingExpiresAt: meeting.recordingExpiresAt,
+					now,
+				})
+			).status;
 		}
 		const isPartialR2 = Boolean(meeting.recordingPartial);
 		return {
@@ -1448,6 +1659,8 @@ export async function syncRecordingForOccurrence(
 						recordingUploadedAt: null,
 						recordingExpiresAt: null,
 						recordingZoomTrashStatus: "none" as const,
+						recordingZoomTrashAttempts: 0,
+						recordingZoomTrashNextRetryAt: null,
 						recordingPartial: false,
 						recordingZoomMeetingUuid: null,
 						recordingReupLeaseUntil: null,
@@ -1457,6 +1670,7 @@ export async function syncRecordingForOccurrence(
 						recordingStatus: "failed" as const,
 						recordingError: REUP_EXHAUSTED_MESSAGE,
 						recordingSyncedAt: now,
+						recordingZoomTrashNextRetryAt: null,
 						recordingReupLeaseUntil: null,
 						recordingNextRetryAt: null,
 					};
@@ -1510,6 +1724,7 @@ export async function syncRecordingForOccurrence(
 					recordingUrl: "",
 					recordingPassword: null,
 					recordingError: null,
+					recordingZoomTrashNextRetryAt: null,
 					recordingPartial: false,
 					recordingZoomMeetingUuid: null,
 					recordingReupAttempts: 0,
@@ -1623,6 +1838,8 @@ export async function syncRecordingForOccurrence(
 				recordingUploadedAt: null,
 				recordingExpiresAt: null,
 				recordingZoomTrashStatus: "none",
+				recordingZoomTrashAttempts: 0,
+				recordingZoomTrashNextRetryAt: null,
 				recordingPartial: false,
 				recordingZoomMeetingUuid: null,
 				recordingReupLeaseUntil: null,
@@ -1785,6 +2002,8 @@ export async function syncRecordingForOccurrence(
 				recordingError: null,
 				recordingSyncedAt: commitNow,
 				recordingZoomTrashStatus: keepZoomOriginal ? "none" : "pending",
+				recordingZoomTrashAttempts: 0,
+				recordingZoomTrashNextRetryAt: null,
 			})
 			.where(expectedPostClaimState)
 			.returning({ id: classSessionMeeting.id });
@@ -1825,14 +2044,19 @@ export async function syncRecordingForOccurrence(
 	// Chỉ đưa bản gốc trên Zoom vào Trash SAU KHI R2 + D1 đã commit thành công.
 	const finalTrashStatus = keepZoomOriginal
 		? "none"
-		: await tryTrashZoomRecording(
-				deps.db,
-				client,
-				meeting.id,
-				rec.instanceUuid ?? meeting.zoomMeetingId,
-				storageKey,
-				commitNow,
-			);
+		: input.skipTrash
+			? "pending"
+			: (
+					await tryTrashZoomRecording(deps.db, client, {
+						rowId: meeting.id,
+						targetId: rec.instanceUuid ?? meeting.zoomMeetingId,
+						expectedStorageKey: storageKey,
+						currentAttempts: 0,
+						recordingUploadedAt: commitNow,
+						recordingExpiresAt: expiresAt,
+						now: commitNow,
+					})
+				).status;
 
 	return {
 		status: "ready",
@@ -1898,6 +2122,7 @@ export async function runRecordingExpiryCron(deps: {
 				recordingUrl: "",
 				recordingPassword: null,
 				recordingError: null,
+				recordingZoomTrashNextRetryAt: null,
 				recordingPartial: false,
 				recordingZoomMeetingUuid: null,
 				recordingReupAttempts: 0,
@@ -1969,47 +2194,87 @@ export async function runRecordingSyncCron(
 	};
 
 	let trashed = 0;
+	let trashRateLimitedThisTick = false;
+	const trashLegacyRetryCutoff = new Date(nowMs - ZOOM_TRASH_BASE_RETRY_MS);
+	const trashWindowCutoff = new Date(nowMs - ZOOM_TRASH_MAX_RETRY_WINDOW_MS);
+	const trashExpiresCutoff = new Date(
+		nowMs - ZOOM_TRASH_MAX_RETRY_WINDOW_MS + RECORDING_RETENTION_MS,
+	);
 	const retryCutoff = new Date(nowMs - CRON_FAILED_RETRY_MS);
 
-	// 1. Thử đưa lại bản gốc Zoom vào Trash cho các bản ghi đã lưu R2 nhưng trash còn pending/failed.
+	// 1. Thử đưa lại bản gốc Zoom vào Trash cho các bản ghi R2 còn hạn nhưng trash còn pending/failed (ưu tiên pending, có backoff & trần kép).
 	const trashCandidates = await deps.db
 		.select({
 			id: classSessionMeeting.id,
 			zoomMeetingId: classSessionMeeting.zoomMeetingId,
 			recordingZoomMeetingUuid: classSessionMeeting.recordingZoomMeetingUuid,
 			recordingStorageKey: classSessionMeeting.recordingStorageKey,
+			recordingUploadedAt: classSessionMeeting.recordingUploadedAt,
+			recordingExpiresAt: classSessionMeeting.recordingExpiresAt,
 			recordingZoomTrashStatus: classSessionMeeting.recordingZoomTrashStatus,
+			recordingZoomTrashAttempts:
+				classSessionMeeting.recordingZoomTrashAttempts,
+			recordingZoomTrashNextRetryAt:
+				classSessionMeeting.recordingZoomTrashNextRetryAt,
 			recordingSyncedAt: classSessionMeeting.recordingSyncedAt,
 		})
 		.from(classSessionMeeting)
 		.where(
 			and(
-				isNotNull(classSessionMeeting.recordingStorageKey),
+				liveR2RecordingSql(nowMs),
 				isNotNull(classSessionMeeting.zoomMeetingId),
 				or(
 					eq(classSessionMeeting.recordingZoomTrashStatus, "pending"),
 					and(
 						eq(classSessionMeeting.recordingZoomTrashStatus, "failed"),
+						lt(
+							classSessionMeeting.recordingZoomTrashAttempts,
+							ZOOM_TRASH_MAX_ATTEMPTS,
+						),
 						or(
-							isNull(classSessionMeeting.recordingSyncedAt),
-							lte(classSessionMeeting.recordingSyncedAt, retryCutoff),
+							and(
+								isNotNull(classSessionMeeting.recordingUploadedAt),
+								gt(classSessionMeeting.recordingUploadedAt, trashWindowCutoff),
+							),
+							and(
+								isNull(classSessionMeeting.recordingUploadedAt),
+								isNotNull(classSessionMeeting.recordingExpiresAt),
+								gt(classSessionMeeting.recordingExpiresAt, trashExpiresCutoff),
+							),
+							and(
+								isNull(classSessionMeeting.recordingUploadedAt),
+								isNull(classSessionMeeting.recordingExpiresAt),
+							),
+						),
+						or(
+							and(
+								isNotNull(classSessionMeeting.recordingZoomTrashNextRetryAt),
+								lte(classSessionMeeting.recordingZoomTrashNextRetryAt, now),
+							),
+							and(
+								isNull(classSessionMeeting.recordingZoomTrashNextRetryAt),
+								eq(classSessionMeeting.recordingZoomTrashAttempts, 0),
+								or(
+									isNull(classSessionMeeting.recordingSyncedAt),
+									lte(
+										classSessionMeeting.recordingSyncedAt,
+										trashLegacyRetryCutoff,
+									),
+								),
+							),
 						),
 					),
 				),
 			),
 		)
-		.orderBy(asc(classSessionMeeting.recordingSyncedAt))
+		.orderBy(
+			sql`CASE WHEN ${classSessionMeeting.recordingZoomTrashStatus} = 'pending' THEN 0 ELSE 1 END`,
+			sql`COALESCE(${classSessionMeeting.recordingZoomTrashNextRetryAt}, ${classSessionMeeting.recordingSyncedAt}, 0) ASC`,
+		)
 		.limit(MAX_CRON_TRASH_RETRY_PER_TICK);
 
-	const dueTrashCandidates = trashCandidates.filter(
-		(row) =>
-			Boolean(row.zoomMeetingId) &&
-			Boolean(row.recordingStorageKey) &&
-			!(
-				row.recordingZoomTrashStatus === "failed" &&
-				row.recordingSyncedAt &&
-				nowMs - row.recordingSyncedAt.getTime() < CRON_FAILED_RETRY_MS
-			),
+	const dueTrashCandidates = trashCandidates.filter((row) =>
+		isTrashRetryDue(row, nowMs),
 	);
 
 	if (dueTrashCandidates.length > 0) {
@@ -2018,15 +2283,20 @@ export async function runRecordingSyncCron(
 			for (const row of dueTrashCandidates) {
 				if (monotonicNow() - tickStartedMs >= tickBudgetMs) break;
 				if (!row.zoomMeetingId || !row.recordingStorageKey) continue;
-				const status = await tryTrashZoomRecording(
-					deps.db,
-					client,
-					row.id,
-					row.recordingZoomMeetingUuid ?? row.zoomMeetingId,
-					row.recordingStorageKey,
+				const res = await tryTrashZoomRecording(deps.db, client, {
+					rowId: row.id,
+					targetId: row.recordingZoomMeetingUuid ?? row.zoomMeetingId,
+					expectedStorageKey: row.recordingStorageKey,
+					currentAttempts: row.recordingZoomTrashAttempts,
+					recordingUploadedAt: row.recordingUploadedAt,
+					recordingExpiresAt: row.recordingExpiresAt,
 					now,
-				);
-				if (status === "trashed") trashed += 1;
+				});
+				if (res.status === "trashed") trashed += 1;
+				if (res.rateLimited) {
+					trashRateLimitedThisTick = true;
+					break;
+				}
 			}
 		}
 	}
@@ -2305,6 +2575,7 @@ export async function runRecordingSyncCron(
 				cachedClient: client,
 				trigger: "cron",
 				sessionEndMs: endMs,
+				...(trashRateLimitedThisTick ? { skipTrash: true } : {}),
 			});
 			if (res.status === "ready") {
 				updated += 1;
@@ -2427,6 +2698,8 @@ export async function updateSessionRecordingManual(
 				recordingUploadedAt: null,
 				recordingExpiresAt: null,
 				recordingZoomTrashStatus: "none",
+				recordingZoomTrashAttempts: 0,
+				recordingZoomTrashNextRetryAt: null,
 				recordingPartial: false,
 				recordingZoomMeetingUuid: null,
 				recordingReupAttempts: 0,

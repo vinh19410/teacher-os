@@ -860,4 +860,164 @@ describe("createZoomClient", () => {
 		await expect(reader.read()).rejects.toBeDefined();
 		expect(streamAbortedBySignal).toBe(true);
 	});
+
+	it("ZoomIntegrationError giữ upstreamStatus và zoomCode cho lỗi OAuth, API 403/4711/104/429/500 và download", async () => {
+		const tokenErrFn = mockFetch(
+			json({ code: 124, message: "Invalid client_id" }, 401),
+		);
+		await expect(
+			createZoomClient(cfg(), tokenErrFn).getRecording("1"),
+		).rejects.toMatchObject({
+			code: "ZOOM_API_ERROR",
+			status: 502,
+			upstreamStatus: 401,
+			zoomCode: 124,
+		});
+
+		const err403Fn = mockFetch(token(), json({ message: "Forbidden" }, 403));
+		await expect(
+			createZoomClient(cfg(), err403Fn).trashRecording("1"),
+		).rejects.toMatchObject({
+			code: "ZOOM_API_ERROR",
+			status: 502,
+			upstreamStatus: 403,
+		});
+
+		const err429Fn = mockFetch(
+			token(),
+			json({ code: 429, message: "Too many requests" }, 429),
+		);
+		await expect(
+			createZoomClient(cfg(), err429Fn).trashRecording("1"),
+		).rejects.toMatchObject({
+			code: "ZOOM_RATE_LIMITED",
+			status: 429,
+			upstreamStatus: 429,
+			zoomCode: 429,
+		});
+
+		const err500Fn = mockFetch(
+			token(),
+			json({ code: 5000, message: "Internal error" }, 500),
+		);
+		await expect(
+			createZoomClient(cfg(), err500Fn).trashRecording("1"),
+		).rejects.toMatchObject({
+			code: "ZOOM_API_ERROR",
+			status: 502,
+			upstreamStatus: 500,
+			zoomCode: 5000,
+		});
+
+		const err104Fn = mockFetch(
+			token("old"),
+			json(
+				{ code: 104, message: "Invalid access token, does not contain scopes" },
+				401,
+			),
+			token("new"),
+			json(
+				{ code: 104, message: "Invalid access token, does not contain scopes" },
+				401,
+			),
+		);
+		await expect(
+			createZoomClient(cfg(), err104Fn).trashRecording("1"),
+		).rejects.toMatchObject({
+			code: "ZOOM_API_ERROR",
+			status: 502,
+			upstreamStatus: 401,
+			zoomCode: 104,
+		});
+
+		const dlErrFn = mockFetch(
+			token(),
+			json(
+				{
+					code: 4711,
+					message: "Invalid access token, does not contain scopes",
+				},
+				403,
+			),
+		);
+		await expect(
+			createZoomClient(cfg(), dlErrFn).downloadRecordingFile(
+				"https://us06web.zoom.us/rec/download/1",
+			),
+		).rejects.toMatchObject({
+			code: "ZOOM_API_ERROR",
+			status: 502,
+			upstreamStatus: 403,
+			zoomCode: 4711,
+		});
+	});
+
+	it("4711 với token vừa lấy (fromCache=false) không retry; với token cached (fromCache=true) làm mới 1 lần kèm cooldown 60s và cập nhật fromCache sau 401", async () => {
+		// 1. Fresh token (fromCache: false) gặp 400/4711 -> không gọi lại token hay DELETE.
+		const freshFn = mockFetch(
+			token("fresh"),
+			json({ code: 4711, message: "Missing scope" }, 400),
+		);
+		await expect(
+			createZoomClient(cfg(), freshFn).trashRecording("1"),
+		).rejects.toMatchObject({
+			code: "ZOOM_API_ERROR",
+			upstreamStatus: 400,
+			zoomCode: 4711,
+		});
+		expect(freshFn).toHaveBeenCalledTimes(2);
+
+		// 2. Cached token (fromCache: true) gặp 400/4711 -> refresh 1 lần và thành công 204.
+		const cachedCfg = cfg();
+		const cachedOkFn = mockFetch(
+			token("stale"),
+			new Response(null, { status: 204 }),
+			json({ code: 4711, message: "Missing scope" }, 400),
+			token("refreshed"),
+			new Response(null, { status: 204 }),
+		);
+		const cachedClient = createZoomClient(cachedCfg, cachedOkFn);
+		await cachedClient.trashRecording("1");
+		await expect(cachedClient.trashRecording("2")).resolves.toBeUndefined();
+		expect(cachedOkFn).toHaveBeenCalledTimes(5);
+
+		// 3. Cached token gặp 4711, refresh xong vẫn 4711 -> dừng, và request kế tiếp trong cooldown 60s không thrash OAuth.
+		const persistCfg = cfg();
+		const persistFn = mockFetch(
+			token("t1"),
+			new Response(null, { status: 204 }),
+			json({ code: 4711, message: "Missing scope" }, 400),
+			token("t2"),
+			json({ code: 4711, message: "Missing scope" }, 400),
+			json({ code: 4711, message: "Missing scope" }, 400),
+		);
+		const persistClient = createZoomClient(persistCfg, persistFn);
+		await persistClient.trashRecording("1");
+		await expect(persistClient.trashRecording("2")).rejects.toMatchObject({
+			upstreamStatus: 400,
+			zoomCode: 4711,
+		});
+		// Lần gọi thứ 3 dùng token t2 từ cache trong cooldown 60s -> chỉ 1 fetch DELETE, 0 fetch /oauth/token.
+		await expect(persistClient.trashRecording("3")).rejects.toMatchObject({
+			upstreamStatus: 400,
+			zoomCode: 4711,
+		});
+		expect(persistFn).toHaveBeenCalledTimes(6);
+
+		// 4. 401 refresh rồi gặp 400/4711 -> fromCache đã về false nên không refresh lần nữa.
+		const after401Fn = mockFetch(
+			token("t-init"),
+			new Response(null, { status: 204 }),
+			new Response("expired", { status: 401 }),
+			token("t-fresh"),
+			json({ code: 4711, message: "Missing scope" }, 400),
+		);
+		const after401Client = createZoomClient(cfg(), after401Fn);
+		await after401Client.trashRecording("1");
+		await expect(after401Client.trashRecording("2")).rejects.toMatchObject({
+			upstreamStatus: 400,
+			zoomCode: 4711,
+		});
+		expect(after401Fn).toHaveBeenCalledTimes(5);
+	});
 });

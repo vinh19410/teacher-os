@@ -1031,6 +1031,7 @@ export function syllabusRoutes(deps: ZoomRouteDeps) {
 						.set({
 							zoomMeetingId: null,
 							joinUrl: "",
+							recordingZoomTrashNextRetryAt: null,
 							recordingStatus: sql`CASE WHEN ${classSessionMeeting.recordingStatus} = 'expired' THEN 'expired' ELSE 'ready' END`,
 						})
 						.where(
