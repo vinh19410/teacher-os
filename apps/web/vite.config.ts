@@ -4,6 +4,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
 import { type Connect, defineConfig, type Plugin } from "vite";
+import { resolvePreconnectOrigin } from "./src/lib/preconnect-origin";
 import {
 	isDotFilePath,
 	isStaticAssetPath,
@@ -106,6 +107,35 @@ function spa404Plugin(): Plugin {
 		},
 	};
 }
+function apiPreconnectPlugin(): Plugin {
+	let apiOrigin: string | null = null;
+	return {
+		name: "api-preconnect-link",
+		configResolved(config) {
+			apiOrigin = resolvePreconnectOrigin(config, process.env);
+		},
+		transformIndexHtml() {
+			if (!apiOrigin) return [];
+			return [
+				{
+					tag: "link",
+					attrs: {
+						rel: "preconnect",
+						href: apiOrigin,
+						crossorigin: "use-credentials",
+					},
+					injectTo: "head-prepend",
+				},
+				{
+					tag: "link",
+					attrs: { rel: "dns-prefetch", href: apiOrigin },
+					injectTo: "head-prepend",
+				},
+			];
+		},
+	};
+}
+
 const rootPkg = JSON.parse(
 	await fs.readFile(
 		path.resolve(import.meta.dirname, "../../package.json"),
@@ -126,10 +156,12 @@ export default defineConfig({
 		tsconfigPaths: true,
 	},
 	plugins: [
+		apiPreconnectPlugin(),
 		tailwindcss(),
 		tanstackRouter({
 			target: "react",
 			autoCodeSplitting: true,
+			routeFileIgnorePattern: "\\.test\\.tsx?$",
 		}),
 		react(),
 		spa404Plugin(),

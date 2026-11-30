@@ -72,6 +72,13 @@ const STATIC_ASSET_PREFIXES = [
 const STATIC_ASSET_EXT_REGEX =
 	/\.(?:js|mjs|cjs|css|png|jpg|jpeg|gif|webp|svg|ico|woff|woff2|ttf|eot|otf|json|webmanifest|map|txt|xml|wasm|mp3)$/i;
 
+/**
+ * Vite hashed build assets under `assets/` with an 8-char content hash and an
+ * immutable static asset extension (excludes `.html`, `.json`, `.txt`, etc.).
+ */
+const HASHED_BUILD_ASSET_REGEX =
+	/-[A-Za-z0-9_-]{8}\.(?:js|mjs|css|woff2?|ttf|eot|otf|svg|png|jpe?g|gif|webp|ico|wasm|mp3)$/i;
+
 const KNOWN_PUBLIC_ASSETS: Record<string, true> = {
 	"/sw.js": true,
 	"/registerSW.js": true,
@@ -147,6 +154,24 @@ export function isStaticAssetPath(pathname: string): boolean {
 	}
 
 	return STATIC_ASSET_EXT_REGEX.test(normalized);
+}
+
+/**
+ * Returns true only for Vite content-hashed build assets under an `assets/`
+ * prefix — safe for long-lived `immutable` and edge caching when status is 200.
+ */
+export function isHashedBuildAssetPath(pathname: string): boolean {
+	if (isDotFilePath(pathname)) {
+		return false;
+	}
+
+	const normalized = stripQueryAndHash(pathname);
+	if (!STATIC_ASSET_PREFIXES.some((prefix) => normalized.startsWith(prefix))) {
+		return false;
+	}
+
+	const fileName = normalized.split("/").pop() ?? "";
+	return HASHED_BUILD_ASSET_REGEX.test(fileName);
 }
 
 /**
