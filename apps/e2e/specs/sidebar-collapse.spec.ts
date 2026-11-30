@@ -8,7 +8,7 @@ import { API_ORIGIN, LMS_ORIGIN } from "./origins";
  * Collapsible sidebar e2e (issue #97, shell v2) — desktop toggle to a 64px
  * icon-rail, persistence via localStorage, and the mobile drawer invariant:
  * below 1024px the drawer must stay full-label regardless of the collapsed
- * pref. Drawer mở bằng nút `button[aria-label='Open navigation']` (shell v2).
+ * pref. Drawer mở bằng nút `button[aria-label='Mở điều hướng']` (shell v2).
  */
 
 const SIDEBAR_COLLAPSED_KEY = "teacher-os.sidebar.collapsed";
@@ -94,7 +94,7 @@ test("mobile <1024px với collapsed=true: drawer vẫn full-label 288px", async
 	await signUpViaApi(page);
 
 	// Shell v2: drawer ẩn dưới lg — phải mở bằng nút menu trước.
-	await page.locator("button[aria-label='Open navigation']").click();
+	await page.locator("button[aria-label='Mở điều hướng']").click();
 	const drawer = page.locator("aside.sidebar");
 	await expect(drawer).toBeVisible();
 
@@ -196,6 +196,10 @@ test("footer tên/email dài: không ló rìa trái hay nhận Tab ở <=768px v
 		});
 
 	// Desktop 1440×900: tên dài kích hoạt ellipsis, không đè nút Đăng xuất và không tràn khỏi aside.
+	// Chờ footer vẽ xong: measureFooterGeometry đọc DOM một lần, không tự chờ.
+	await expect(
+		page.locator("aside.sidebar").getByTestId("sidebar-user-email"),
+	).toBeVisible();
 	const desktop = await measureFooterGeometry();
 	expect(desktop).not.toBeNull();
 	expect(desktop?.nameScrollWidth).toBeGreaterThan(
@@ -216,7 +220,7 @@ test("footer tên/email dài: không ló rìa trái hay nhận Tab ở <=768px v
 
 	// Tablet 768×1024 & Mobile 375×812: kiểm tra trạng thái đóng, bỏ qua Tab, mở drawer, truncate và Escape.
 	const drawer = page.locator("aside.sidebar");
-	const menuBtn = page.locator("button[aria-label='Open navigation']");
+	const menuBtn = page.locator("button[aria-label='Mở điều hướng']");
 	for (const vp of [
 		{ width: 768, height: 1024 },
 		{ width: 375, height: 812 },
@@ -359,7 +363,7 @@ test("student mobile 375x812: mở AvatarMenuContent không đóng drawer, Đăn
 		});
 
 		await page.goto("/student/");
-		const menuBtn = page.locator("button[aria-label='Open navigation']");
+		const menuBtn = page.locator("button[aria-label='Mở điều hướng']");
 		const drawer = page.locator("aside.sidebar");
 		await expect(menuBtn).toBeVisible({ timeout: 30_000 });
 		await expect(drawer).toBeHidden();

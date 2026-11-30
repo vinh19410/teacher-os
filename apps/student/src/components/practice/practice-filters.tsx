@@ -213,7 +213,7 @@ export function PracticeFilters({
 			)}
 			{bands.length > 0 && onBandChange && (
 				<PracticeSelect
-					label="Band"
+					label="Điểm band"
 					value={bandValue}
 					options={bands}
 					onChange={onBandChange}

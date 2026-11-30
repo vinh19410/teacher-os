@@ -1261,6 +1261,67 @@ test("import-listening-staging.yml triggers only on manual workflow_dispatch, en
 	);
 });
 
+test("sync-study-pack-audio-staging.yml triggers only on manual workflow_dispatch, enforces staging gate, and shares staging concurrency", () => {
+	const raw = readFileSync(
+		join(repoRoot, ".github/workflows/sync-study-pack-audio-staging.yml"),
+		"utf8",
+	);
+	const code = stripComments(raw);
+
+	assert.doesNotMatch(
+		code,
+		/\bpush:/,
+		"sync-study-pack-audio-staging.yml must never trigger automatically on push",
+	);
+	assert.doesNotMatch(
+		code,
+		/\bpull_request:/,
+		"sync-study-pack-audio-staging.yml must never trigger on pull_request",
+	);
+	assert.match(
+		code,
+		/\bworkflow_dispatch:/,
+		"sync-study-pack-audio-staging.yml must trigger only on workflow_dispatch",
+	);
+	assertReadOnlyWorkflowPermissions(code, "sync-study-pack-audio-staging.yml");
+	assert.match(
+		code,
+		/group:\s*deploy-staging/,
+		"sync-study-pack-audio-staging.yml must share deploy-staging concurrency group",
+	);
+	assert.match(
+		code,
+		/cancel-in-progress:\s*false/,
+		"sync-study-pack-audio-staging.yml must never cancel in-progress runs",
+	);
+	assert.match(
+		code,
+		/environment:\s*staging/,
+		"sync-study-pack-audio-staging.yml must target staging environment only",
+	);
+	assert.match(
+		code,
+		/CONFIRM_STAGE/,
+		"sync-study-pack-audio-staging.yml must enforce confirm_stage gate for apply mode",
+	);
+	assert.doesNotMatch(
+		code,
+		/--allow-prod/,
+		"sync-study-pack-audio-staging.yml must never pass --allow-prod",
+	);
+	assert.doesNotMatch(
+		code,
+		/actions\/upload-artifact/,
+		"sync-study-pack-audio-staging.yml must never upload artifacts containing sensitive data",
+	);
+	const secretRefs = [...new Set(code.match(/secrets\.[A-Z_]+/g) ?? [])];
+	assert.deepEqual(
+		secretRefs.sort(),
+		["secrets.CLOUDFLARE_ACCOUNT_ID", "secrets.CLOUDFLARE_API_TOKEN"],
+		"sync-study-pack-audio-staging.yml may only reference the two Cloudflare environment secrets",
+	);
+});
+
 test("import-vocab-prod.yml triggers only on manual workflow_dispatch, enforces prod confirmation gate, and shares deploy concurrency", () => {
 	const raw = readFileSync(
 		join(repoRoot, ".github/workflows/import-vocab-prod.yml"),

@@ -94,7 +94,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
 		isError,
 		error,
 		refetch,
-	} = useQuery(kernelQueryOptions(baseUrl));
+	} = useQuery({
+		...kernelQueryOptions(baseUrl),
+		enabled: !roleBlocked,
+	});
 
 	const data = useMemo(
 		() => (snapshot ? mapKernelSnapshot(snapshot) : emptyKernelData),

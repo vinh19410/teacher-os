@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { WRONG_ROLE_NOTICE_STORAGE_KEY } from "@teacher-os/auth/wrong-role-notice";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { mockGetCachedSession, mockClearSessionCache, mockSignOut } = vi.hoisted(
 	() => ({
@@ -24,8 +25,24 @@ type BeforeLoadContext = Parameters<
 >[0];
 
 describe("_auth route beforeLoad guard", () => {
+	const noticeStore = new Map<string, string>();
+
 	beforeEach(() => {
 		vi.clearAllMocks();
+		noticeStore.clear();
+		vi.stubGlobal("sessionStorage", {
+			getItem: (key: string) => noticeStore.get(key) ?? null,
+			setItem: (key: string, value: string) => {
+				noticeStore.set(key, value);
+			},
+			removeItem: (key: string) => {
+				noticeStore.delete(key);
+			},
+		});
+	});
+
+	afterEach(() => {
+		vi.unstubAllGlobals();
 	});
 
 	function callBeforeLoad(overrides: Partial<BeforeLoadContext>) {
@@ -177,6 +194,7 @@ describe("_auth route beforeLoad guard", () => {
 		});
 		expect(mockClearSessionCache).toHaveBeenCalledTimes(1);
 		expect(mockSignOut).not.toHaveBeenCalled();
+		expect(noticeStore.get(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe("1");
 	});
 
 	it("auto-redirects admin session to /admin without calling signOut", async () => {
@@ -272,5 +290,6 @@ describe("_auth route beforeLoad guard", () => {
 			},
 		});
 		expect(mockClearSessionCache).toHaveBeenCalledTimes(1);
+		expect(noticeStore.has(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe(false);
 	});
 });

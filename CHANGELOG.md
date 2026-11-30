@@ -10,6 +10,37 @@ Quy ước khi cập nhật:
 
 ---
 
+## 2026-11-30
+
+### Fixed
+- **Trang chủ học viên giữ nguyên khung khi dữ liệu tải xong (`apps/student`, `apps/e2e`):** khung lúc đang tải và lúc có dữ liệu là một, nên focus bàn phím và drawer mobile đang mở không còn bị mất; kèm sửa spec footer sidebar đo DOM trước khi vẽ xong.
+
+## 2026-11-29
+
+### Changed
+- **Thiết kế lại panel chấm bài kiểm tra đầu vào (`apps/web`, `apps/e2e`, `DESIGN.md`):** modal chi tiết lead ở `/leads` và thẻ trên `/students/:id` có thẻ tổng quan 6 chỉ số, bảng đáp án lọc câu sai, khối Writing/Speaking hai cột với nhận xét tiêu chí thu gọn, khối `Kết quả & xếp lớp` và thanh thao tác bám đáy kèm checklist tiến độ; không đổi API hay DB (#1081).
+- **Thay nội dung bộ đề tự học `First Step/GT2` bằng 73 bài tự chấm và dọn thẻ bài tập học viên (`packages/db`, `packages/api`, `apps/student`, `.github`, `docs`):** 48 bài Reading và 25 bài Listening dùng chung 14 file audio trên R2; thẻ bài tập bỏ dòng thông tin phụ và badge `Có thể làm trước` ở nhóm sắp tới; thêm workflow chạy tay đồng bộ audio staging (#1075).
+- **Tối ưu truy vấn cron nhắc link buổi học online bằng index `lesson_date_status_idx` (`packages/db`, `apps/server`, `docs/production-release-runbook.md`):** bổ sung composite index `lesson(date, status)` (migration cộng thêm `0103_lesson_date_status_idx.sql`) giúp `runSessionLinkReminderCron` chuyển từ quét toàn bảng (`SCAN lesson`) sang tìm theo index (`SEARCH lesson USING INDEX lesson_date_status_idx`) mỗi lượt 10 phút; `/readyz` tự động kiểm tra sự hiện diện của index mới (#1053).
+
+### Fixed
+- **Học viên bấm `Tiếp tục` không còn bị bản nháp Writing cũ ghi đè bài đã lưu (`apps/student`, `packages/ui`, `apps/server`):** bản nháp cục bộ chỉ được dùng khi khớp giá trị server đã xác nhận và được xoá sau khi lưu thành công; route tải đề trả `Cache-Control: no-store`; footer bỏ mốc cũ (#1065).
+- **Cổng LMS báo rõ khi mở sai vai trò, nhận alias đăng ký và sửa bảng thư viện đề (`apps/lms`, `apps/student`, `apps/admin`, `apps/web`, `packages/auth`, `packages/ui`):** thêm màn hình chờ lúc tải; `/register`, `/signup`, `/auth/register` chuyển tới tab đăng ký; form đăng ký yêu cầu nhập lại mật khẩu và đồng ý điều khoản; thêm favicon (#891, #892, #893, #895, #896, #899).
+- **Sửa cảnh báo, locale, tương phản và tải trang đầu của khu vực giáo viên (`apps/web`, `packages/ui`, `apps/server`, `packages/db`):** chỉ nhắc `nợ học phí` khi còn phải thu và tách lý do `sắp hết gói`, nhãn và ô ngày giờ theo tiếng Việt, nút Zalo bị vô hiệu khi chưa có số, chữ phụ đậm hơn; trang tải snapshot song song với kiểm tra phiên và thêm index đọc (migration `0102`) (#960, #962, #968, #970, #972).
+- **Đồng bộ audio YouTube của bộ đề tự học giải được JS challenge (`packages/db`):** truyền `--remote-components ejs:github` cho `yt-dlp` (#1077).
+- **Sửa một loạt lỗi giáo viên sau đợt kiểm thử tích hợp (`apps/web`, `apps/e2e`):**
+  - Lưu đề vào ngân hàng hiện thẻ thành công cả khi snapshot chỉ `committed`, kèm notice tải lại để đồng bộ cache cục bộ, xóa bản nháp và không cho autosave viết lại bản nháp sai band / thiếu đáp án (#980).
+  - Hạn giao bài mặc định là cuối ngày hôm nay, kèm lối chọn nhanh Hôm nay / Ngày mai / Cuối buổi / Một tuần đồng bộ trên cả hộp thoại ngân hàng và hộp thoại lớp (#983).
+  - Nút Hủy và xác nhận đổi kỹ năng/dạng đề dùng hộp thoại của ứng dụng (`ConfirmDialog`), không còn `window.confirm` (#964).
+  - Trang bài test đầu vào tắt khóa `beforeunload` và chặn điều hướng của `useBlocker` khi chưa có thay đổi chưa lưu (#963).
+  - Form tạo lớp gắn lỗi cạnh từng ô bắt buộc ngay từ lần gửi trống và làm sạch thuộc tính ARIA trên `ChipMulti` (#965).
+  - Nút Xóa giáo trình bị vô hiệu kèm tooltip khi mẫu đang được lớp sử dụng (#971).
+  - Thẻ lớp tách «đã diễn ra» khỏi «đã điểm danh», đồng bộ thanh tiến độ ở trang chi tiết giáo trình, và số bài nộp dùng cùng mẫu số `đã nộp / còn lại` (#973).
+  - Tinh chỉnh checkbox «Chọn tất cả» trong hộp thoại giao bài: tăng vùng chạm và bo góc 4px (tiếp nối #982/#1041).
+- **Sửa xử lý chuyển khoản học phí SePay khi thiếu tiền tố `TKP<va>`, dính liền nội dung ngân hàng và cô lập STK cũ (`packages/api`, `apps/server`, `docs`):**
+  - Webhook (`POST /webhooks/sepay`) và nút `Đối soát` (`POST /api/bank-link/reconcile`) vẫn gạch nợ (hoặc ghi nhận `invoice_paid` vào hàng đợi chưa khớp nếu hóa đơn đã thu đủ) khi khoản chuyển vào đúng STK gốc kèm mã thanh toán của chính tổ chức dù phụ huynh gõ thiếu tiền tố `TKP<va>` (`subAccount`/`va` rỗng), trong khi vẫn lọc bỏ tiền cá nhân không mã, mã lạ, mã tổ chức khác hoặc giao dịch mang `subAccount` của VA khác.
+  - Hỗ trợ trích xuất mã `MSMY`/`TOS` khi ngân hàng dính liền (`SEVQRTKPMMYMSMY…`, `TKPMMYTOS…`, `SEVQRTKPMMYTOS…`, `SEVQRMSMY…`, `SEVQRTOS…`) và siết lookahead trong `matchesTkpVa` để tránh trùng với từ thường (`TOSHIBA123`).
+  - Bỏ qua STK cũ trong `past_bank_account_xids` nếu đã có tổ chức khác (hoặc chính tổ chức) liên kết active, đồng thời trả đúng `matchStatus` thực tế từ DB ở `ingestTransaction` (#1067).
+
 ## 2026-11-28
 
 ### Added

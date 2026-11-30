@@ -70,6 +70,7 @@ vi.mock("@/lib/use-kernel-form-submit", () => ({
 // Freeze "today" so the run-window fixtures stay deterministic — the modal
 // seeds startDate with tomorrow and clamps it forward.
 vi.mock("@/lib/date-input", () => ({
+	formatDateInputValue: () => "2026-10-05",
 	getTomorrowDateInputValue: () => "2026-10-06",
 	isFutureDateInputValue: (value: string) => value >= "2026-10-06",
 }));

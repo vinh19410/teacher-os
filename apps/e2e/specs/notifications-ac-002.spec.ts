@@ -207,6 +207,8 @@ test("AC-002 gửi email thất bại đủ 3 lần → Lỗi gửi (failed) kè
 	await student.locator("#signup-name").fill(STUDENT_BOUNCE);
 	await student.locator("#signup-email").fill(bounceEmail);
 	await student.locator("#signup-password").fill(PASSWORD);
+	await student.locator("#signup-confirm-password").fill(PASSWORD);
+	await student.locator("#signup-accept-terms").check();
 	await student.locator("#panel-signup button[type='submit']").click();
 	await expect(student.getByText("Email chưa được xác thực")).toBeVisible();
 	await verifyStudentEmailFromMailLog(student, bounceEmail);

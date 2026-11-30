@@ -26,7 +26,7 @@ import { PARENT_REPORTS_ENABLED } from "@/lib/features";
 
 /**
  * Nav giáo viên theo nhóm design v2 — nhãn tiếng Việt. Nhãn giữ nguyên tên
- * app đang có (accessible name e2e): /syllabus là "Syllabus", /tuition là
+ * app đang có (accessible name e2e): /syllabus là "Giáo trình", /tuition là
  * "Doanh thu". Mục "Chấm bài" dẫn tới hàng chờ chấm /grading (#383).
  */
 export const TEACHER_NAV: NavGroup[] = [
@@ -72,7 +72,7 @@ export const TEACHER_NAV: NavGroup[] = [
 			},
 			{
 				key: "syllabus",
-				label: "Syllabus",
+				label: "Giáo trình",
 				icon: BookMarked,
 				href: "/syllabus",
 			},

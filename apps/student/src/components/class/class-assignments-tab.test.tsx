@@ -175,7 +175,7 @@ describe("ClassAssignmentsTab (Bộ đề tự học)", () => {
 			}),
 		];
 
-		// Sáng 10:00 VN -> Day 2 là "Hôm nay", Day 1 là "Quá hạn", Day 3/4 là "Có thể làm trước"
+		// Sáng 10:00 VN -> Day 2 là "Hôm nay", Day 1 là "Quá hạn", Day 3/4 vào nhóm sắp tới (không hiện badge lặp)
 		const { rerender } = render(
 			<ClassAssignmentsTab
 				assignments={items}
@@ -205,6 +205,8 @@ describe("ClassAssignmentsTab (Bộ đề tự học)", () => {
 			within(todayRow).getByTestId("study-pack-status-badge").textContent,
 		).toBe("Hôm nay");
 		expect(todayRow.textContent).toContain("Dự kiến: Hôm nay (20/11)");
+		expect(todayRow.textContent).not.toContain("IELTS Foundation Daily");
+		expect(todayRow.textContent).not.toContain("· Ngày 2");
 
 		const upcomingRegion = screen.getByRole("region", {
 			name: "Lịch sắp tới · Có thể làm trước",
@@ -213,8 +215,12 @@ describe("ClassAssignmentsTab (Bộ đề tự học)", () => {
 			.getByText("Ngày 3 · Grammar Preview")
 			.closest("li") as HTMLElement;
 		expect(
-			within(tomorrowRow).getByTestId("study-pack-status-badge").textContent,
-		).toBe("Có thể làm trước");
+			within(tomorrowRow).queryByTestId("study-pack-status-badge"),
+		).toBeNull();
+		expect(tomorrowRow.textContent).not.toContain("Có thể làm trước");
+		expect(tomorrowRow.textContent).not.toContain("IELTS Foundation Daily");
+		expect(tomorrowRow.textContent).not.toContain("· Ngày 3");
+		expect(tomorrowRow.textContent).not.toContain("Reading");
 		expect(tomorrowRow.textContent).toContain("Dự kiến: Ngày mai (21/11)");
 		expect(tomorrowRow.textContent).not.toContain("Sắp đến hạn");
 		expect(tomorrowRow.textContent).not.toContain("Quá hạn");
@@ -244,6 +250,8 @@ describe("ClassAssignmentsTab (Bộ đề tự học)", () => {
 		expect(lateTodayRow.textContent).toContain(
 			"Dự kiến: Hôm nay (20/11) · quá hạn",
 		);
+		expect(lateTodayRow.textContent).not.toContain("IELTS Foundation Daily");
+		expect(lateTodayRow.textContent).not.toContain("· Ngày 2");
 
 		// Trạng thái 2: xong bài hôm nay & quá hạn, còn bài tương lai làm trước
 		rerender(
@@ -363,16 +371,20 @@ describe("ClassAssignmentsTab (Bộ đề tự học)", () => {
 			within(filterGroup).getByRole("button", { name: /Chưa làm/ }),
 		).toBeTruthy();
 
-		// Nhóm Đã nộp hiển thị " · Làm sớm" và nhãn "Bộ đề đã huỷ"
+		// Nhóm Đã nộp hiển thị " · Làm sớm", badge "Đã nộp" và nhãn "Bộ đề đã huỷ" (không hiện meta pack/ngày)
 		const submittedSection = screen.getByRole("region", { name: "Đã nộp" });
 		const earlyRow = within(submittedSection)
 			.getByText("Ngày 5 nộp sớm")
 			.closest("li") as HTMLElement;
+		expect(
+			within(earlyRow).getByTestId("study-pack-status-badge").textContent,
+		).toBe("Đã nộp");
 		expect(earlyRow.textContent).toContain("Làm sớm");
 		const cancelledRow = within(submittedSection)
 			.getByText("Bài thuộc pack đã huỷ")
 			.closest("li") as HTMLElement;
-		expect(cancelledRow.textContent).toContain("Pack cũ");
+		expect(cancelledRow.textContent).not.toContain("Pack cũ");
+		expect(cancelledRow.textContent).not.toContain("Ngày 2");
 		expect(cancelledRow.textContent).toContain("Bộ đề đã huỷ");
 
 		// Nhóm sắp tới sort chronological (23/11 trước 24/11 dù bài thiếu meta)
@@ -398,6 +410,9 @@ describe("ClassAssignmentsTab (Bộ đề tự học)", () => {
 		const ieltsRow = screen
 			.getByText("Writing có đủ 4 tiêu chí")
 			.closest("li") as HTMLElement;
+		expect(
+			within(ieltsRow).getByTestId("study-pack-status-badge").textContent,
+		).toBe("Điểm: 6.5");
 		fireEvent.click(within(ieltsRow).getByRole("button", { expanded: false }));
 		expect(ieltsRow.textContent).toContain("Task");
 		expect(ieltsRow.textContent).toContain("Coherence");
@@ -408,6 +423,9 @@ describe("ClassAssignmentsTab (Bộ đề tự học)", () => {
 		const noScoresRow = screen
 			.getByText("Speaking đã chấm không scores")
 			.closest("li") as HTMLElement;
+		expect(
+			within(noScoresRow).getByTestId("study-pack-status-badge").textContent,
+		).toBe("Đã chấm");
 		expect(noScoresRow.textContent).not.toContain("Làm sớm");
 		fireEvent.click(
 			within(noScoresRow).getByRole("button", { expanded: false }),

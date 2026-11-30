@@ -299,6 +299,15 @@ describe("/login route", () => {
 			fireEvent.change(document.getElementById("signup-password") as Element, {
 				target: { value: "password123" },
 			});
+			fireEvent.change(
+				document.getElementById("signup-confirm-password") as Element,
+				{
+					target: { value: "password123" },
+				},
+			);
+			fireEvent.click(
+				document.getElementById("signup-accept-terms") as Element,
+			);
 			fireEvent.submit(document.getElementById("panel-signup") as Element);
 
 			await waitFor(() => {
@@ -308,5 +317,41 @@ describe("/login route", () => {
 		} finally {
 			vi.unstubAllGlobals();
 		}
+	});
+
+	it("blocks sign-up when confirmation mismatches or terms are unchecked, and clears mismatch error on password edit", async () => {
+		render(<LoginPage />);
+		fireEvent.click(screen.getByRole("tab", { name: "Đăng ký" }));
+		fireEvent.change(document.getElementById("signup-name") as Element, {
+			target: { value: "Nguyen Van A" },
+		});
+		fireEvent.change(document.getElementById("signup-email") as Element, {
+			target: { value: "new@example.com" },
+		});
+		fireEvent.change(document.getElementById("signup-password") as Element, {
+			target: { value: "password123" },
+		});
+		fireEvent.change(
+			document.getElementById("signup-confirm-password") as Element,
+			{
+				target: { value: "password456" },
+			},
+		);
+		fireEvent.submit(document.getElementById("panel-signup") as Element);
+
+		await waitFor(() => {
+			expect(
+				document.getElementById("signup-confirm-password-error")?.textContent,
+			).toContain("Mật khẩu nhập lại chưa khớp");
+		});
+		expect(
+			document.getElementById("signup-accept-terms-error")?.textContent,
+		).toContain("Vui lòng đồng ý với điều khoản sử dụng");
+		expect(authState.signUpEmail).not.toHaveBeenCalled();
+
+		fireEvent.change(document.getElementById("signup-password") as Element, {
+			target: { value: "password456" },
+		});
+		expect(document.getElementById("signup-confirm-password-error")).toBeNull();
 	});
 });

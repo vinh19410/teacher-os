@@ -58,14 +58,14 @@ export function PromptPreviewAside({ prompt }: PromptPreviewAsideProps) {
 			</div>
 
 			<div className="mt-4 rounded-md bg-muted px-3 py-2.5 text-muted-foreground text-xs leading-relaxed">
-				Đề này chưa giao lớp. Giao cho học viên ở trang{" "}
+				Giao đề cho học viên từ ngân hàng bài tập hoặc trang{" "}
 				<Link
 					to="/classes"
 					className="font-medium text-foreground underline underline-offset-2 hover:text-primary"
 				>
 					Lớp học
 				</Link>
-				.
+				. Trạng thái đã giao nằm ở lịch sử giao, không suy từ tờ đề này.
 			</div>
 
 			<div className="mt-3 flex gap-2">

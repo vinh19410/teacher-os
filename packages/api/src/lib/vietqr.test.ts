@@ -55,6 +55,69 @@ describe("TKP VA helpers", () => {
 			matchesTkpVa({
 				vaCode: "MMY",
 				subAccount: "",
+				content: "SEVQRTKPMMYMSMY7K2M9QXA",
+			}),
+		).toBe(true);
+		expect(
+			matchesTkpVa({
+				vaCode: "MMY",
+				subAccount: "",
+				content: "SEVQRTKPMMY MSMY7K2M9QXA",
+			}),
+		).toBe(true);
+		expect(
+			matchesTkpVa({
+				vaCode: "MMY",
+				subAccount: "",
+				content: "TKPMMYTOS7K2M9QXA",
+			}),
+		).toBe(true);
+		expect(
+			matchesTkpVa({
+				vaCode: "MMY",
+				subAccount: "",
+				content: "SEVQRTKPMMYTOS7K2M9QXA",
+			}),
+		).toBe(true);
+		expect(
+			matchesTkpVa({
+				vaCode: "MMY",
+				subAccount: "",
+				content: "IBFT SEVQRTKPMMYMSMY7K2M9QXA",
+			}),
+		).toBe(true);
+		expect(
+			matchesTkpVa({
+				vaCode: "MMY",
+				subAccount: "",
+				content: "XSEVQRTKPMMYMSMY7K2M9QXA",
+			}),
+		).toBe(false);
+		expect(
+			matchesTkpVa({
+				vaCode: "MM",
+				subAccount: "",
+				content: "TKPMMTOSHIBA123",
+			}),
+		).toBe(false);
+		expect(
+			matchesTkpVa({
+				vaCode: "MM",
+				subAccount: "",
+				content: "TKPMMMSMY7K2M9QXA1",
+			}),
+		).toBe(false);
+		expect(
+			matchesTkpVa({
+				vaCode: "MMY",
+				subAccount: "",
+				content: "MSMY7K2M9QXA",
+			}),
+		).toBe(false);
+		expect(
+			matchesTkpVa({
+				vaCode: "MMY",
+				subAccount: "",
 				content: "tra tien an trua",
 			}),
 		).toBe(false);

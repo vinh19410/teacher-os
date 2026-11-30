@@ -97,9 +97,14 @@ test("class detail → assign prompt → verify list, bank tag, and reassign", a
 	await page.getByText(CLASS_NAME).click();
 	await expect(page).toHaveURL(/\/classes\/[a-zA-Z0-9_-]+$/);
 
-	// Initial stats: chưa có bài nào → "bài chờ nộp" = 0, sub "Trên 0 bài đã giao".
-	await expect(page.getByText("bài chờ nộp")).toBeVisible();
-	await expect(page.getByText("Trên 0 bài đã giao")).toBeVisible();
+	// Initial stats: chưa có bài nào → "đã nộp" = "—", sub "Chưa giao bài" (#973).
+	const submissionCard = page.locator("div.rounded-xl", {
+		has: page.getByText("đã nộp", { exact: true }),
+	});
+	await expect(submissionCard.getByText("—", { exact: true })).toBeVisible();
+	await expect(
+		submissionCard.getByText("Chưa giao bài", { exact: true }),
+	).toBeVisible();
 	await expect(page.getByText(/^Từ \d{2}\/\d{2}\/\d{4}$/)).toBeVisible();
 
 	// #391, #520: tab gộp "Buổi học & luyện tập" chứa accordion bài đã giao.

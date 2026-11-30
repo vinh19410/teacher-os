@@ -5,6 +5,7 @@ import {
 	roleHomePath,
 } from "@teacher-os/auth/role";
 import { MAX_FALLBACK_AGE_MS } from "@teacher-os/auth/session-cache";
+import { markWrongRoleNotice } from "@teacher-os/auth/wrong-role-notice";
 import { AdminShell } from "@/components/layout/admin-shell";
 import { type AdminMe, apiJson } from "@/lib/api";
 import {
@@ -108,6 +109,7 @@ export const Route = createFileRoute("/_auth")({
 		if (rawRole && resolveUserRole(rawRole) !== "admin") {
 			clearAdminGateCache();
 			authClient.clearSessionCache?.();
+			if (!isPreload) markWrongRoleNotice();
 			throw redirect({
 				href: roleHomePath(rawRole),
 				reloadDocument: true,

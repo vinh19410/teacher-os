@@ -2,7 +2,7 @@
 
 Tài liệu vận hành cho pipeline seed bộ đề tự học hệ thống:
 - `packages/db/seed-data/study-packs/foun-gt1-discipline.json` (**Course Foun/GT1** — 69 bài, audio external allowlist `listenaminute.com` / `lingua.com`)
-- `packages/db/seed-data/study-packs/first-step-gt2.json` (**First Step/GT2** — 62 bài từ `mini-ielts.com`, 30 Reading + 32 Listening lưu MP3 trên R2 `library-audio`)
+- `packages/db/seed-data/study-packs/first-step-gt2.json` (**First Step/GT2** — 73 bài: 48 Reading từ `practicewithnews.com` + 25 Listening từ `parroto.app`, dùng 14 file MP3 `parroto-<slug>.mp3` lưu trên R2 `library-audio`)
 
 ---
 
@@ -16,16 +16,20 @@ CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... \
 ```
 
 ### 1.2 R2 Audio (`library-audio` staging)
-Upload 32 file MP3 Listening của `first-step-gt2` lên R2 staging (đọc từ `--audio-dir` nếu đã có sẵn hoặc tự tải từ YouTube bằng `yt-dlp` + `ffmpeg` theo `first-step-gt2.audio-manifest.json`):
+Upload 14 file MP3 Listening (tương ứng 25 bài Listening dùng chung theo video YouTube) của `first-step-gt2` lên R2 staging (đọc từ `--audio-dir` nếu đã có sẵn hoặc tự tải từ YouTube bằng `yt-dlp` + `ffmpeg` theo `first-step-gt2.audio-manifest.json`):
+- **Qua GitHub Actions:** chạy manual workflow `.github/workflows/sync-study-pack-audio-staging.yml` (`mode=dry-run` để kiểm tra, `mode=apply` với `confirm_stage=staging` để tải MP3 & verify lên R2 staging).
+- **Hoặc chạy CLI ở local** (dùng fallback này nếu YouTube chặn IP datacenter của GitHub Actions):
 ```bash
 # Xem trước (không ghi):
 CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... \
   pnpm --filter @teacher-os/db exec tsx scripts/sync-study-pack-audio.ts --stage staging --dry-run
 
-# Thực thi upload & verify toàn bộ 32/32 file:
+# Thực thi upload & verify toàn bộ 14/14 file:
 CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... \
   pnpm --filter @teacher-os/db exec tsx scripts/sync-study-pack-audio.ts --stage staging --verify
 ```
+
+**Yêu cầu môi trường local khi tải từ YouTube:** Script truyền sẵn `--js-runtimes node --remote-components ejs:github` cho `yt-dlp`; máy chạy cần `yt-dlp` bản mới (`brew upgrade yt-dlp`), `ffmpeg` và Node 20+ (hoặc `deno`).
 
 ---
 
@@ -60,3 +64,4 @@ CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... \
 - Bộ đề hệ thống (`org_id IS NULL`) giữ nguyên `org_id = NULL` trên production để dùng chung trên `/assignments/packs` (#829).
 - Nếu cần chỉ định tường minh bucket hoặc D1 UUID, dùng `STAGING_R2_LIBRARY_AUDIO_BUCKET`, `PROD_R2_LIBRARY_AUDIO_BUCKET`, `STAGING_D1_DATABASE_ID`, `PROD_D1_DATABASE_ID`.
 - Có thể chạy lại lệnh Bước 3 nhiều lần an toàn (idempotent).
+- Promote chỉ upsert `library_exercise`; prompt mà tổ chức đã materialize khi giao bộ đề trước đó không được làm mới. Bộ đề thay nội dung nhưng giữ ID bài (như First Step/GT2) cần chạy query kiểm tra ở `docs/tech-debt.md` (TD-21) trên D1 production trước khi apply.

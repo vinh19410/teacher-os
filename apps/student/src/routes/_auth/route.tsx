@@ -1,5 +1,6 @@
 import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
 import { roleHomePath } from "@teacher-os/auth/role";
+import { markWrongRoleNotice } from "@teacher-os/auth/wrong-role-notice";
 import {
 	authClient,
 	getSessionUserRole,
@@ -41,6 +42,9 @@ export const Route = createFileRoute("/_auth")({
 			authClient.clearSessionCache?.();
 			if (!isPreload) {
 				syncStudentSessionUser(null);
+				// Hover preload không được ghi cờ — nếu không, lần vào cổng đúng
+				// sau đó sẽ hiện banner dù người dùng chưa bị chuyển hướng.
+				if (role) markWrongRoleNotice();
 			}
 			throw redirect({
 				href: role ? roleHomePath(role) : "/login",

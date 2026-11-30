@@ -1,4 +1,10 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	mkdtempSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -8,6 +14,7 @@ import {
 } from "../../scripts/promote-study-packs-prod";
 import { parseSyncAudioArgs } from "../../scripts/sync-study-pack-audio";
 import {
+	downloadYoutubeAudioMp3,
 	headR2Object,
 	resolveR2BucketName,
 	syncStudyPackAudioToR2,
@@ -381,6 +388,132 @@ describe("study-pack R2 audio sync & prod promote CLI (#814)", () => {
 		expect(res.verified).toBe(1);
 	});
 
+	it("deduplicates shared audioKey across multiple exercises and fails closed on conflicting manifest youtubeId", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "r2-dedup-audio-"));
+		tmpDirs.push(dir);
+		writeFileSync(
+			join(dir, "parroto-shared.mp3"),
+			new Uint8Array([0x49, 0x44, 0x33, 0x03]),
+		);
+		const manifestPath = join(dir, "manifest.json");
+		writeFileSync(
+			manifestPath,
+			JSON.stringify([
+				{
+					dayIndex: 2,
+					exerciseId: "sysex-first-step-gt2-b02",
+					audioKey: "study-packs/first-step-gt2/parroto-shared.mp3",
+					youtubeId: "abcDEF12345",
+					sourceUrl: "https://parroto.app/vi/lessons/shadowing/shared",
+				},
+				{
+					dayIndex: 14,
+					exerciseId: "sysex-first-step-gt2-b14",
+					audioKey: "study-packs/first-step-gt2/parroto-shared.mp3",
+					youtubeId: "abcDEF12345",
+					sourceUrl: "https://parroto.app/vi/lessons/dictation/shared",
+				},
+			]),
+		);
+
+		const uploadedKeys: string[] = [];
+		const mockFetch: typeof fetch = async (input, init) => {
+			const parsed = new URL(String(input));
+			const method = init?.method ?? "GET";
+			if (parsed.pathname.endsWith("/objects") && method === "GET") {
+				const prefix = parsed.searchParams.get("prefix") ?? "";
+				const found = uploadedKeys.filter((k) => k === prefix);
+				return new Response(
+					JSON.stringify({
+						success: true,
+						result: found.map((key) => ({ key, size: 4 })),
+					}),
+					{ status: 200 },
+				);
+			}
+			if (method === "PUT") {
+				const match = parsed.pathname.match(/\/objects\/(.+)$/);
+				if (match?.[1]) uploadedKeys.push(decodeURIComponent(match[1]));
+				return new Response(JSON.stringify({ success: true }), { status: 200 });
+			}
+			return new Response(null, { status: 404 });
+		};
+
+		const base = sampleSeedData();
+		const templateExercise = base.exercises[0];
+		if (!templateExercise) {
+			throw new Error("Expected template exercise in sampleSeedData()");
+		}
+		const sharedData: ParsedStudyPackSeedData = {
+			...base,
+			exercises: [
+				{
+					...templateExercise,
+					id: "sysex-first-step-gt2-b02",
+					audioKey: "study-packs/first-step-gt2/parroto-shared.mp3",
+				},
+				{
+					...templateExercise,
+					id: "sysex-first-step-gt2-b14",
+					audioKey: "study-packs/first-step-gt2/parroto-shared.mp3",
+				},
+			],
+		};
+
+		const res = await syncStudyPackAudioToR2({
+			accountId: "acc-1",
+			apiToken: "tok-1",
+			targetBucket: "staging-bucket",
+			audioDir: dir,
+			manifestPath,
+			data: sharedData,
+			verify: true,
+			fetchImpl: mockFetch,
+			writeStdout: () => {},
+		});
+		expect(res).toEqual({
+			total: 1,
+			existing: 0,
+			uploaded: 1,
+			missing: 0,
+			verified: 1,
+		});
+		expect(uploadedKeys).toEqual([
+			"study-packs/first-step-gt2/parroto-shared.mp3",
+		]);
+
+		writeFileSync(
+			manifestPath,
+			JSON.stringify([
+				{
+					dayIndex: 2,
+					exerciseId: "sysex-first-step-gt2-b02",
+					audioKey: "study-packs/first-step-gt2/parroto-shared.mp3",
+					youtubeId: "abcDEF12345",
+					sourceUrl: "https://parroto.app/vi/lessons/shadowing/shared",
+				},
+				{
+					dayIndex: 14,
+					exerciseId: "sysex-first-step-gt2-b14",
+					audioKey: "study-packs/first-step-gt2/parroto-shared.mp3",
+					youtubeId: "zzzXYZ98765",
+					sourceUrl: "https://parroto.app/vi/lessons/dictation/shared",
+				},
+			]),
+		);
+		await expect(
+			syncStudyPackAudioToR2({
+				accountId: "acc-1",
+				apiToken: "tok-1",
+				targetBucket: "staging-bucket",
+				manifestPath,
+				data: sharedData,
+				fetchImpl: mockFetch,
+				writeStdout: () => {},
+			}),
+		).rejects.toThrow("Conflicting youtubeId in audio manifest");
+	});
+
 	it("promote-study-packs-prod --d1 --mode dry-run inspects staging & prod R2/D1 without writing and redacts tokens", async () => {
 		const writes: string[] = [];
 		const stagingDbId = "11111111-1111-4111-8111-111111111111";
@@ -607,5 +740,51 @@ describe("study-pack R2 audio sync & prod promote CLI (#814)", () => {
 		expect(stdout).not.toContain("super-secret-token-value");
 		expect(stdout).not.toContain(stagingDbId);
 		expect(stdout).not.toContain(prodDbId);
+	});
+
+	it("downloadYoutubeAudioMp3 passes --js-runtimes node and --remote-components ejs:github to yt-dlp", () => {
+		const dir = mkdtempSync(join(tmpdir(), "r2-audio-ytdlp-"));
+		tmpDirs.push(dir);
+		const argsFile = join(dir, "args.json");
+		const ytDlpBin = join(dir, "yt-dlp");
+		const outPath = join(dir, "sysex-first-step-gt2-b06.mp3");
+
+		writeFileSync(
+			ytDlpBin,
+			[
+				"#!/usr/bin/env node",
+				"const fs = require('node:fs');",
+				"const args = process.argv.slice(2);",
+				`fs.writeFileSync(${JSON.stringify(argsFile)}, JSON.stringify(args));`,
+				"const oIdx = args.indexOf('-o');",
+				"const target = args[oIdx + 1].replace('.%(ext)s', '.mp3');",
+				"fs.writeFileSync(target, Buffer.from([0xff, 0xfb, 0x10, 0xc4]));",
+			].join("\n"),
+		);
+		chmodSync(ytDlpBin, 0o755);
+
+		const bytes = downloadYoutubeAudioMp3({
+			youtubeId: "SSAWEDhszA8",
+			outPath,
+			ytDlpBin,
+		});
+
+		expect(Array.from(bytes)).toEqual([0xff, 0xfb, 0x10, 0xc4]);
+		expect(JSON.parse(readFileSync(argsFile, "utf8"))).toEqual([
+			"--js-runtimes",
+			"node",
+			"--remote-components",
+			"ejs:github",
+			"-f",
+			"140/bestaudio",
+			"-x",
+			"--audio-format",
+			"mp3",
+			"--audio-quality",
+			"5",
+			"-o",
+			join(dir, "sysex-first-step-gt2-b06.%(ext)s"),
+			"https://www.youtube.com/watch?v=SSAWEDhszA8",
+		]);
 	});
 });

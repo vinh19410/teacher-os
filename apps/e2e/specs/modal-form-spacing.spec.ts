@@ -185,7 +185,7 @@ test("Modal 'Tạo lớp mới' TemplatePicker 'Lớp trống' không bị kho�
 			if (!form) return null;
 			const children = Array.from(form.children);
 			const templateIdx = children.findIndex((c) =>
-				c.textContent?.includes("Template giáo trình"),
+				c.textContent?.includes("Mẫu giáo trình"),
 			);
 			if (templateIdx === -1 || templateIdx >= children.length - 1) return null;
 			const templateEl = children[templateIdx];

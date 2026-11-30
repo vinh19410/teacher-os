@@ -270,6 +270,8 @@ test.describe("Unified LMS Domain E2E", () => {
 			await page.locator("#signup-name").fill("Học Viên Mới");
 			await page.locator("#signup-email").fill(studentEmail);
 			await page.locator("#signup-password").fill(DEFAULT_PASSWORD);
+			await page.locator("#signup-confirm-password").fill(DEFAULT_PASSWORD);
+			await page.locator("#signup-accept-terms").check();
 			await page.locator("#panel-signup button[type='submit']").click();
 
 			await expect(page).toHaveURL(new RegExp(`^${STUDENT_BASE_URL}`), {
@@ -289,6 +291,8 @@ test.describe("Unified LMS Domain E2E", () => {
 				await page.locator("#signup-name").fill("GV Allowlist");
 				await page.locator("#signup-email").fill(teacherEmail);
 				await page.locator("#signup-password").fill(DEFAULT_PASSWORD);
+				await page.locator("#signup-confirm-password").fill(DEFAULT_PASSWORD);
+				await page.locator("#signup-accept-terms").check();
 
 				const [signUpRes] = await Promise.all([
 					page.waitForResponse((r) =>
@@ -322,6 +326,8 @@ test.describe("Unified LMS Domain E2E", () => {
 				await page.locator("#signup-name").fill("E2E Admin");
 				await page.locator("#signup-email").fill(ADMIN_EMAIL);
 				await page.locator("#signup-password").fill(ADMIN_PASSWORD);
+				await page.locator("#signup-confirm-password").fill(ADMIN_PASSWORD);
+				await page.locator("#signup-accept-terms").check();
 
 				const [signUpRes] = await Promise.all([
 					page.waitForResponse((r) =>

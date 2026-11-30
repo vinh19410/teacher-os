@@ -201,6 +201,8 @@ test.beforeAll(async ({ browser }) => {
 	await page.locator("#signup-name").fill(studentName);
 	await page.locator("#signup-email").fill(studentEmail);
 	await page.locator("#signup-password").fill(PASSWORD);
+	await page.locator("#signup-confirm-password").fill(PASSWORD);
+	await page.locator("#signup-accept-terms").check();
 	await page.locator("#panel-signup button[type='submit']").click();
 	await expect(page.getByText("Email chưa được xác thực")).toBeVisible({
 		timeout: 15_000,
@@ -754,6 +756,8 @@ test.describe("Student practice catalog filters & facets (#884)", () => {
 		await page.locator("#signup-name").fill("Minh Anh Facets");
 		await page.locator("#signup-email").fill(facetsEmail);
 		await page.locator("#signup-password").fill(PASSWORD);
+		await page.locator("#signup-confirm-password").fill(PASSWORD);
+		await page.locator("#signup-accept-terms").check();
 		await page.locator("#panel-signup button[type='submit']").click();
 		await expect(page.getByText("Email chưa được xác thực")).toBeVisible({
 			timeout: 15_000,
@@ -797,8 +801,8 @@ test.describe("Student practice catalog filters & facets (#884)", () => {
 				.locator("option")
 				.evaluateAll((opts) => opts.map((o) => (o as HTMLOptionElement).value)),
 		).toEqual(expectedCollections);
-		// Cả 15 đề đều mặc định band 7.0 -> không hiện dropdown Band chết 1 lựa chọn.
-		await expect(page.getByLabel("Band")).toHaveCount(0);
+		// Cả 15 đề đều mặc định band 7.0 -> không hiện dropdown Điểm band chết 1 lựa chọn.
+		await expect(page.getByLabel("Điểm band")).toHaveCount(0);
 
 		// Sang trang 2: dropdown Bộ đề giữ nguyên toàn bộ 4 nguồn.
 		await page.getByRole("button", { name: "Sau" }).click();

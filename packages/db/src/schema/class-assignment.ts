@@ -46,6 +46,11 @@ export const classAssignment = sqliteTable(
 	},
 	(table) => [
 		index("class_assignment_org_idx").on(table.orgId),
+		// Snapshot lọc org + bài không thuộc bộ đề tự học (#960).
+		index("class_assignment_org_pack_idx").on(
+			table.orgId,
+			table.classStudyPackId,
+		),
 		index("class_assignment_class_idx").on(table.classId),
 		index("class_assignment_study_pack_idx").on(table.classStudyPackId),
 		index("class_assignment_class_session_idx").on(

@@ -37,7 +37,7 @@ test("create-class blocks end ≤ start and sessions 0 (issue #105)", async ({
 	await dialog.getByRole("button", { name: "Writing", exact: true }).click();
 	await dialog.getByRole("button", { name: "T2", exact: true }).click();
 	await dialog
-		.getByLabel("Template giáo trình")
+		.getByLabel("Mẫu giáo trình")
 		.selectOption({ label: templateLabel });
 	await expect(dialog.getByLabel("Tổng số buổi")).toHaveValue("12");
 	await expect(dialog.getByLabel("Tổng số buổi")).toBeEnabled();

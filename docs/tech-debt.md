@@ -58,6 +58,8 @@ Mức ưu tiên:
 | TD-18 | P3 | Vite 8 có thể crash native khi thiếu bộ nhớ | Dev tooling | Đã giảm nhẹ |
 | TD-19 | P2 | Nhiều nhánh tương thích dữ liệu legacy | Kiến trúc | Chờ Q10 |
 | TD-20 | P3 | Module dùng thật nhưng tên là `mock-data.ts` | Kiến trúc | Mở |
+| TD-21 | P1 | Prompt đã materialize không được làm mới khi nội dung `library_exercise` đổi mà giữ ID | Nghiệp vụ | Mở |
+| TD-22 | P2 | Workflow sync audio chạy `yt-dlp` không pin, kế thừa Cloudflare token | Bảo mật | Mở |
 
 ## Chi tiết
 
@@ -185,6 +187,23 @@ SELECT provider_id, account_id, count(*) FROM account GROUP BY 1, 2 HAVING count
 
 - **Bằng chứng:** `apps/web/src/lib/mock-data.ts` (328 dòng) được 75 file không phải test import, và phần đầu file khai báo type của domain.
 - **Tác động:** tên file gây hiểu nhầm là dữ liệu giả. Cần xem còn dữ liệu giả nào trong file không trước khi đổi tên.
+
+### TD-21: Prompt đã materialize không được làm mới khi nội dung `library_exercise` đổi mà giữ ID
+
+- `materializePrompts` (`apps/server/src/lib/study-pack-clone.ts`) chèn `assignment_prompt` bằng `.onConflictDoNothing()`, với unique index `assignment_prompt_org_library_ref_uq` trên `(org_id, library_ref)` (`packages/db/src/schema/assignment-prompt.ts`). Seed và promote (`packages/db/src/seed/study-packs.ts`, `promote-study-packs.ts`) chỉ upsert `library_exercise`, không đụng prompt đã materialize.
+- Khi giao lại bộ đề, `apps/server/src/lib/study-pack-assign.ts` lấy `title` từ `library_exercise` mới nhưng `promptId` vẫn trỏ về prompt cũ của tổ chức. Kết quả là tiêu đề mới đi với nội dung cũ.
+- Đang bị kích hoạt bởi First Step/GT2: bản 73 bài dùng lại cả 62 ID `sysex-first-step-gt2-*` cũ với nội dung khác (27 bài đổi cả kỹ năng). So `packages/db/seed-data/study-packs/first-step-gt2.json` với bản trước để kiểm.
+- Lượt giao và attempt đã có không bị ảnh hưởng vì giữ bản copy prompt và `questionsSnapshot`.
+- Bản 73 bài đã được apply lên prod ngày 2026-11-29 (run `46251962133`). Trước lượt đó pack cũ trên prod đã hiện dưới tên `IELTS Bridge` (62 bài, 1 lớp active); repo không ghi lại prompt đã materialize có được trỏ sang ID mới hay chưa.
+- Kiểm tra (đọc-only trên D1 prod): `SELECT org_id, COUNT(*) FROM assignment_prompt WHERE library_ref LIKE 'library_exercise:sysex-first-step-gt2-%' GROUP BY org_id;`. Có dòng được tạo trước lượt apply trên thì cần forward-fix trước khi giao lại bộ đề.
+- Hướng trả: refresh prompt có `library_ref` chưa được `class_assignment`/attempt nào tham chiếu, hoặc quy ước dùng ID mới khi thay nội dung bài. Chưa có test cho kịch bản giao lại sau khi đổi nội dung.
+
+### TD-22: Workflow sync audio chạy `yt-dlp` không pin, kế thừa Cloudflare token
+
+- `.github/workflows/sync-study-pack-audio-staging.yml` cài `yt-dlp[default]` bằng `pip install --upgrade` không pin phiên bản, và đặt `CLOUDFLARE_ACCOUNT_ID`/`CLOUDFLARE_API_TOKEN` của Environment `staging` cho cùng bước chạy.
+- `packages/db/src/seed/r2-audio.ts` gọi `spawnSync` với `--remote-components ejs:github` (tải JS từ GitHub rồi chạy bằng node) và không truyền `env`, nên process con thừa hưởng token.
+- Giảm nhẹ hiện có: chỉ chạy bằng `workflow_dispatch`, mặc định dry-run, apply phải gõ `staging`; argv dạng mảng nên không có shell injection.
+- Hướng trả: truyền `env` tối thiểu cho `spawnSync`, pin phiên bản `yt-dlp`, giới hạn token staging trong quyền R2 `library-audio`. Phạm vi quyền thật của token staging chưa được xác minh.
 
 ## Đã kiểm tra, không xếp vào nợ
 

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import { expect, type Page, test } from "@playwright/test";
-import { signUpViaApi } from "./helpers";
+import { expectNoHorizontalOverflow, signUpViaApi } from "./helpers";
 import {
 	API_ORIGIN,
 	PROFILE_ORIGIN,
@@ -171,15 +171,6 @@ function correctAnswers() {
 	return { listening, vocabGrammar, reading };
 }
 
-async function expectNoHorizontalOverflow(page: Page, label: string) {
-	const overflow = await page.evaluate(
-		() =>
-			document.documentElement.scrollWidth >
-			document.documentElement.clientWidth,
-	);
-	expect(overflow, `không tràn ngang ở ${label}`).toBe(false);
-}
-
 test.describe
 	.serial("Master data khóa học & chọn khóa đề xuất khi chấm bài đầu vào (#851)", () => {
 		test("quản trị /courses 2 cấp, chấm bài bắt buộc chọn khóa, đồng bộ kết quả và giữ lịch sử khi xóa khóa", async ({
@@ -297,7 +288,12 @@ test.describe
 			await page.goto(`${TEACHER_BASE_URL}/leads`);
 			const table = page.getByTestId("leads-table");
 			await expect(table).toBeVisible();
-			await table.locator("tr", { hasText: phone }).click();
+			// Bấm ô đầu (thời gian gửi): tâm dòng rơi vào link Zalo có stopPropagation.
+			await table
+				.locator("tr", { hasText: phone })
+				.locator("td")
+				.first()
+				.click();
 
 			const panel = page.getByTestId("placement-submission-panel");
 			await expect(panel).toBeVisible();

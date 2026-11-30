@@ -157,6 +157,10 @@ import {
 	resetServerClockForTests,
 	syncServerClock,
 } from "@/lib/attempt-format";
+import {
+	quizAttemptMirrorKey,
+	useQuizAttemptStore,
+} from "@/lib/quiz-attempt-store";
 
 describe("QuizTakeView — hybrid MCQ + Writing dual-store runtime (#574)", () => {
 	beforeEach(() => {
@@ -1619,5 +1623,98 @@ describe("QuizTakeView — submitDisabledReason & QuizResumeDialog explanation",
 		expect(document.getElementById(describedById ?? "")?.textContent).toBe(
 			"Phiên đăng nhập đã hết hạn — vui lòng đăng nhập lại.",
 		);
+	});
+
+	it("preserves full 44-word Writing draft when clicking Tiếp tục with a stale 'In my ' mirror in localStorage (#1065)", async () => {
+		const FULL_44_WORD_DRAFT =
+			"In my opinion, governments should invest heavily in public transportation because reliable buses and trains reduce traffic congestion, lower carbon emissions in crowded cities, and help commuters save money every single day while encouraging healthier urban lifestyles for all citizens across the country today.";
+		mockDetail = {
+			...mockDetail,
+			assignmentId: "ca-w-1065",
+			title: "[Integration test 2] Writing Task 2 mini 26/11",
+			skill: "writing",
+			part: "task2",
+			type: "discuss",
+			passage: "",
+			questions: [],
+			writing: undefined,
+			attempt: {
+				id: "att-writing-1065",
+				status: "in_progress",
+				answers: {},
+				essay: FULL_44_WORD_DRAFT,
+				media: null,
+			},
+		};
+		localStorage.setItem(
+			quizAttemptMirrorKey("att-writing-1065"),
+			JSON.stringify({ t: 100, answers: { "0": "In my " } }),
+		);
+
+		vi.useFakeTimers();
+		try {
+			const qc = new QueryClient({
+				defaultOptions: { queries: { retry: false } },
+			});
+			render(
+				<QueryClientProvider client={qc}>
+					<QuizTakeView
+						source={{ kind: "assignment", id: "ca-w-1065" }}
+						serverAnswers={{ "0": FULL_44_WORD_DRAFT }}
+					/>
+				</QueryClientProvider>,
+			);
+
+			const dialog = screen.getByRole("alertdialog", {
+				name: "Tiếp tục bài làm",
+			});
+			const textarea = screen.getByLabelText(
+				"Bài viết của bạn",
+			) as HTMLTextAreaElement;
+			expect(textarea.value).toBe(FULL_44_WORD_DRAFT);
+
+			fireEvent.click(within(dialog).getByRole("button", { name: "Tiếp tục" }));
+
+			expect(
+				screen.queryByRole("alertdialog", { name: "Tiếp tục bài làm" }),
+			).toBeNull();
+			expect(textarea.value).toBe(FULL_44_WORD_DRAFT);
+			expect(screen.getByTestId("essay-word-count").textContent).toBe("44");
+			expect(
+				localStorage.getItem(quizAttemptMirrorKey("att-writing-1065")),
+			).toBeNull();
+
+			await act(async () => {
+				await vi.advanceTimersByTimeAsync(1500);
+			});
+			expect(patchEssayMock).not.toHaveBeenCalled();
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("flushes pending answer to the old attemptId's sender when attemptId transitions to null or a new id", () => {
+		const calls: Array<{ id: string; q: number; value: string }> = [];
+		const activeStoreRef: {
+			current: ReturnType<typeof useQuizAttemptStore>;
+		} = { current: null };
+
+		function HookHarness({ attemptId }: { attemptId: string | null }) {
+			activeStoreRef.current = useQuizAttemptStore({
+				attemptId,
+				serverAnswers: {},
+				send: async (q, value) => {
+					calls.push({ id: attemptId ?? "", q, value });
+				},
+			});
+			return null;
+		}
+
+		const { rerender } = render(<HookHarness attemptId="att-old" />);
+		expect(activeStoreRef.current).not.toBeNull();
+		activeStoreRef.current?.setAnswer(0, "unsent-draft");
+
+		rerender(<HookHarness attemptId={null} />);
+		expect(calls).toEqual([{ id: "att-old", q: 0, value: "unsent-draft" }]);
 	});
 });

@@ -137,7 +137,7 @@ describe("Shared shell — nav group + aria-current", () => {
 describe("Shared shell — mobile drawer", () => {
 	function openDrawer() {
 		renderSharedShell();
-		fireEvent.click(screen.getByRole("button", { name: "Open navigation" }));
+		fireEvent.click(screen.getByRole("button", { name: "Mở điều hướng" }));
 		return screen.getByRole("complementary", { hidden: true });
 	}
 
@@ -151,7 +151,7 @@ describe("Shared shell — mobile drawer", () => {
 	it("closes on Escape and returns focus to the menu button", () => {
 		const drawer = openDrawer();
 		const menuButton = screen.getByRole("button", {
-			name: "Open navigation",
+			name: "Mở điều hướng",
 		});
 		fireEvent.keyDown(document, { key: "Escape" });
 		expect(drawer.classList.contains("-translate-x-full")).toBe(true);
@@ -161,7 +161,7 @@ describe("Shared shell — mobile drawer", () => {
 
 	it("closes on overlay click and on item select", () => {
 		const { onSelect } = renderSharedShell();
-		fireEvent.click(screen.getByRole("button", { name: "Open navigation" }));
+		fireEvent.click(screen.getByRole("button", { name: "Mở điều hướng" }));
 		const overlay = document.querySelector('div[role="presentation"]');
 		expect(overlay).not.toBeNull();
 		fireEvent.click(overlay as Element);
@@ -169,7 +169,7 @@ describe("Shared shell — mobile drawer", () => {
 		expect(drawer.classList.contains("-translate-x-full")).toBe(true);
 		expect(drawer.classList.contains("invisible")).toBe(true);
 
-		fireEvent.click(screen.getByRole("button", { name: "Open navigation" }));
+		fireEvent.click(screen.getByRole("button", { name: "Mở điều hướng" }));
 		fireEvent.click(screen.getByRole("link", { name: "Tổng quan" }));
 		expect(onSelect).toHaveBeenCalledWith("overview");
 		expect(drawer.classList.contains("-translate-x-full")).toBe(true);
@@ -189,7 +189,7 @@ describe("Shared shell — mobile drawer", () => {
 
 		const drawer = screen.getByRole("complementary", { hidden: true });
 		const menuButton = screen.getByRole("button", {
-			name: "Open navigation",
+			name: "Mở điều hướng",
 		});
 		const contentWrapper = menuButton.closest("header")?.parentElement;
 		if (!contentWrapper) throw new Error("contentWrapper không tồn tại");
@@ -289,7 +289,7 @@ describe("Shared shell — mobile drawer", () => {
 		renderSharedShell();
 		const drawer = screen.getByRole("complementary", { hidden: true });
 		const menuButton = screen.getByRole("button", {
-			name: "Open navigation",
+			name: "Mở điều hướng",
 		});
 		const contentWrapper = menuButton.closest("header")?.parentElement;
 		if (!contentWrapper) throw new Error("contentWrapper không tồn tại");
@@ -399,7 +399,7 @@ describe("Web AppShell v2", () => {
 		expect(screen.getByText("IELTS")).toBeTruthy();
 		expect(screen.getByText("Kinh doanh")).toBeTruthy();
 		// Nhãn app giữ nguyên (accessible name e2e — spec syllabus/tuition).
-		expect(screen.getByRole("link", { name: "Syllabus" })).toBeTruthy();
+		expect(screen.getByRole("link", { name: "Giáo trình" })).toBeTruthy();
 		expect(screen.getByRole("link", { name: "Doanh thu" })).toBeTruthy();
 	});
 

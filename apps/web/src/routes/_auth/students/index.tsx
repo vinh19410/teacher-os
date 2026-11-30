@@ -15,14 +15,16 @@ import { useData } from "@/lib/data-store";
 import { classMeta } from "@/lib/mock-data";
 import { classesByStudent } from "@/lib/repos/enrollments";
 import { useStudents } from "@/lib/repos/use-students";
+import {
+	isPackageEndingSoon,
+	summarizeStudentAttention,
+} from "@/lib/tuition-from-kernel";
 export const Route = createFileRoute("/_auth/students/")({
 	component: StudentsRoute,
 });
 
 const FILTERS = ["Tất cả", "Sắp hết buổi", "Nợ học phí", "Viết", "Nói"];
 const FILTER_TAGS: Record<string, string[]> = {
-	"Sắp hết buổi": ["sắp hết buổi"],
-	"Nợ học phí": ["nợ học phí"],
 	Viết: ["IELTS Writing", "Writing", "Viết"],
 	Nói: ["IELTS Speaking", "Speaking", "Nói"],
 };
@@ -33,30 +35,21 @@ export function StudentsRoute() {
 	const { data } = useData();
 	const [filter, setFilter] = useState("Tất cả");
 	const [addModalOpen, setAddModalOpen] = useState(false);
-	const unpaidStudentIds = new Set(
-		data.invoices.filter((i) => i.status !== "paid").map((i) => i.sid),
-	);
-	const attentionCount = students.filter(
-		(s) =>
-			s.tags.includes("nợ học phí") ||
-			s.tags.includes("sắp hết buổi") ||
-			(s.hasPackage && s.pkg.total > 0 && s.pkg.remaining <= 4) ||
-			unpaidStudentIds.has(s.id),
-	).length;
+	const attention = summarizeStudentAttention(students, data.invoices);
 
-	const list =
-		filter === "Tất cả"
-			? students
-			: students.filter((s) => {
-					const tags = FILTER_TAGS[filter] ?? [filter];
-					return s.tags.some((t) => tags.includes(t));
-				});
+	const list = students.filter((s) => {
+		if (filter === "Tất cả") return true;
+		if (filter === "Nợ học phí") return attention.debtStudentIds.has(s.id);
+		if (filter === "Sắp hết buổi") return isPackageEndingSoon(s);
+		const tags = FILTER_TAGS[filter] ?? [filter];
+		return s.tags.some((t) => tags.includes(t));
+	});
 	return (
 		<div>
 			<PageHead
 				kicker={`${students.length} học viên`}
 				title="Học viên"
-				lead={`${attentionCount} cần chú ý (nợ học phí / sắp hết gói)`}
+				lead={attention.lead}
 				action={
 					<Button variant="primary" onClick={() => setAddModalOpen(true)}>
 						<Plus className="h-4 w-4" />

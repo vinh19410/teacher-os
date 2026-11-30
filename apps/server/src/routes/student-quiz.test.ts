@@ -636,6 +636,9 @@ describe("student quiz take & review (/api/student/* quiz attempt domain)", () =
 			headers: OWNER,
 		});
 		expect(takeRes.status).toBe(200);
+		expect(takeRes.headers.get("cache-control")).toBe("no-store");
+		expect(takeRes.headers.get("vary")).toContain("Cookie");
+		expect(takeRes.headers.get("vary")).toContain("x-student-org-id");
 		const takeText = await takeRes.text();
 		const take = JSON.parse(takeText) as StudentQuizDetail;
 		expect(take.attempt?.id).toBe(attemptId);

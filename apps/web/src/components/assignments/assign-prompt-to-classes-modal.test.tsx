@@ -226,7 +226,7 @@ describe("AssignPromptToClassesModal", () => {
 				payload: expect.objectContaining({
 					classId: "c1",
 					promptId: "ap-1",
-					dueTime: "21:00",
+					dueTime: "23:59",
 					note: "",
 					studentIds: ["st-1", "st-2"],
 					targetScope: "class",
@@ -339,12 +339,59 @@ describe("AssignPromptToClassesModal", () => {
 			/>,
 		);
 
-		fireEvent.click(screen.getByRole("button", { name: "2 ngày nữa" }));
+		fireEvent.click(screen.getByRole("button", { name: "Ngày mai" }));
 		fireEvent.click(screen.getByRole("button", { name: "Giao đề" }));
 
 		await waitFor(() => {
 			expect(screen.getByText("Chọn ít nhất một lớp để giao đề.")).toBeTruthy();
 		});
 		expect(mockDispatch).not.toHaveBeenCalled();
+	});
+
+	test("applies shared due presets (Hôm nay, Ngày mai, Cuối buổi, Một tuần) (#983)", () => {
+		const scheduledClasses: ClassGroup[] = [
+			{
+				...classesFixture[0]!,
+				schedule: JSON.stringify({
+					days: [0, 1, 2, 3, 4, 5, 6],
+					start: "19:00",
+					end: "20:30",
+				}),
+			},
+		];
+		render(
+			<AssignPromptToClassesModal
+				open
+				prompt={promptFixture}
+				classes={scheduledClasses}
+				classAssignments={[]}
+				onClose={vi.fn()}
+				onAssigned={vi.fn()}
+			/>,
+		);
+
+		const sessionBtn = screen.getByRole("button", {
+			name: "Cuối buổi",
+		}) as HTMLButtonElement;
+		expect(sessionBtn.disabled).toBe(true);
+
+		fireEvent.click(screen.getAllByRole("checkbox")[0]!);
+		expect(sessionBtn.disabled).toBe(false);
+
+		const readTime = () =>
+			(screen.getByLabelText("Giờ hạn nộp") as HTMLInputElement).value;
+		expect(readTime()).toBe("23:59");
+
+		fireEvent.click(screen.getByRole("button", { name: "Ngày mai" }));
+		expect(readTime()).toBe("21:00");
+
+		fireEvent.click(sessionBtn);
+		expect(readTime()).toBe("20:30");
+
+		fireEvent.click(screen.getByRole("button", { name: "Một tuần" }));
+		expect(readTime()).toBe("21:00");
+
+		fireEvent.click(screen.getByRole("button", { name: "Hôm nay" }));
+		expect(readTime()).toBe("23:59");
 	});
 });

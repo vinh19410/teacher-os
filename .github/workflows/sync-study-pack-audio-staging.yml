@@ -1,0 +1,106 @@
+# Workflow đồng bộ file MP3 Listening của Study Pack (`first-step-gt2.audio-manifest.json`)
+# lên Cloudflare R2 bucket `library-audio` của môi trường staging.
+#
+# Ràng buộc an toàn (test gate: scripts/ci-workflow.test.mjs):
+# - Chỉ chạy bằng manual workflow_dispatch; không trigger tự động.
+# - Mặc định ở chế độ dry-run (chỉ đọc); chế độ apply bắt buộc gõ đúng "staging" vào confirm_stage.
+# - Chỉ nhắm GitHub Environment "staging" (chặn production ở cả workflow và CLI).
+# - Serialize với deploy qua cùng concurrency group deploy-staging.
+# - Quyền contents: read duy nhất ở cấp top-level; không upload artifact nhạy cảm.
+name: Sync Study Pack Audio Staging
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: "Target stage (bảo vệ an toàn: chỉ cho phép staging)"
+        type: choice
+        options:
+          - staging
+        default: staging
+        required: true
+      mode:
+        description: "Chế độ thực thi: dry-run (chỉ kiểm tra R2) hoặc apply (tải MP3 & upload/verify lên R2 staging)"
+        type: choice
+        options:
+          - dry-run
+          - apply
+        default: dry-run
+        required: true
+      confirm_stage:
+        description: "Gõ đúng chữ 'staging' để xác nhận khi chạy mode=apply"
+        type: string
+        required: false
+        default: ""
+      force:
+        description: "Ghi đè lại các file MP3 đã tồn tại trên R2 staging"
+        type: boolean
+        default: false
+        required: false
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync-study-pack-audio:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: staging
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-workspace
+
+      - name: Confirm safety gate for apply mode
+        env:
+          SYNC_MODE: ${{ inputs.mode }}
+          STAGE: ${{ inputs.stage }}
+          CONFIRM_STAGE: ${{ inputs.confirm_stage }}
+        run: |
+          set -euo pipefail
+          if [ "$STAGE" != "staging" ]; then
+            echo "::error::Chỉ hỗ trợ stage 'staging' (nhận được: '$STAGE')"
+            exit 1
+          fi
+          if [ "$SYNC_MODE" = "apply" ]; then
+            if [ "$CONFIRM_STAGE" != "staging" ]; then
+              echo "::error::Mode 'apply' bắt buộc phải gõ đúng chữ 'staging' trong confirm_stage (nhận được: '$CONFIRM_STAGE')"
+              exit 1
+            fi
+            echo "Đã xác nhận chính xác stage '$CONFIRM_STAGE'. Tiếp tục thực thi apply."
+          fi
+
+      - name: Install yt-dlp and verify ffmpeg
+        if: ${{ inputs.mode == 'apply' }}
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -version | head -n 1
+          python3 -m pip install --user --upgrade "yt-dlp[default]"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/yt-dlp" --version
+
+      - name: Sync study-pack MP3 audio to R2 staging
+        working-directory: packages/db
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          SYNC_MODE: ${{ inputs.mode }}
+          SYNC_FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          args=(--stage staging)
+          if [ "$SYNC_MODE" = "dry-run" ]; then
+            args+=(--dry-run)
+          else
+            args+=(--verify)
+          fi
+          if [ "${SYNC_FORCE:-false}" = "true" ]; then
+            args+=(--force)
+          fi
+          pnpm exec tsx scripts/sync-study-pack-audio.ts "${args[@]}"

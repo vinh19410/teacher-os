@@ -286,6 +286,8 @@ test("AC-001 thông báo email + in-app: hóa đơn, giao bài, đã xem, filter
 	await student.locator("#signup-name").fill(STUDENT_1);
 	await student.locator("#signup-email").fill(student1Email);
 	await student.locator("#signup-password").fill(PASSWORD);
+	await student.locator("#signup-confirm-password").fill(PASSWORD);
+	await student.locator("#signup-accept-terms").check();
 	await student.locator("#panel-signup button[type='submit']").click();
 	await expect(student.getByText("Email chưa được xác thực")).toBeVisible();
 	await verifyStudentEmailFromMailLog(student, student1Email);

@@ -1,10 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { formatCourseDisplayName } from "@teacher-os/api/course-contracts";
-import {
-	formatBand,
-	ieltsOverallBand,
-	isBandStep,
-} from "@teacher-os/api/lib/ielts-band";
+import { formatBand, ieltsOverallBand } from "@teacher-os/api/lib/ielts-band";
 import {
 	buildPlacementZaloText,
 	computePlacementFinal,
@@ -13,12 +9,9 @@ import {
 	isIeltsSpeakingRubric,
 	isIeltsWritingRubric,
 	locatePlacementErrors,
-	PLACEMENT_CRITERION_COMMENT_MAX,
 	PLACEMENT_SPEAKING_RUBRIC,
 	PLACEMENT_TEACHER_FEEDBACK_MAX,
 	PLACEMENT_WRITING_RUBRIC,
-	type PlacementErrorCategory,
-	type PlacementErrorSkill,
 	type PlacementSpeakingCriterionComments,
 	type PlacementSpeakingError,
 	type PlacementSubmissionDetail,
@@ -26,13 +19,11 @@ import {
 	type PlacementWritingCriterionComments,
 	type PlacementWritingError,
 } from "@teacher-os/api/placement-test-contracts";
-import { Check, Copy, FileDown, RefreshCw } from "lucide-react";
+import { FileDown, RefreshCw } from "lucide-react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { StatusTag } from "@/components/assignments/status-tag";
-import { BandSlider } from "@/components/grading/band-slider";
 import { Button } from "@/components/ui/button";
-import { inputCls, Select, Textarea } from "@/components/ui/field";
+import { Select, Textarea } from "@/components/ui/field";
 import { cn } from "@/lib/cn";
 import { isHttpError } from "@/lib/kernel-load-state";
 import { reauth } from "@/lib/reauth";
@@ -58,20 +49,16 @@ import {
 } from "@/lib/repos/student-placement";
 import { PlacementAiStatusBanner } from "./placement-ai-status-banner";
 import { PlacementErrorHighlighter } from "./placement-error-highlighter";
+import { normalizePlacementErrorsForSkill } from "./placement-error-utils";
+import { PlacementGradingActionBar } from "./placement-grading-action-bar";
 import {
-	normalizePlacementErrorsForSkill,
-	type PlacementErrorCategoryStyle,
-	placementErrorStyle,
-} from "./placement-error-utils";
+	IeltsSkillGradingSection,
+	PlacementBandBadge,
+} from "./placement-grading-fields";
+import { PlacementOverviewSection } from "./placement-overview-section";
 
 /** Chu kỳ poll khi AI đang phân tích lỗi (#730, #800). */
 export const PLACEMENT_AI_POLL_MS = 4000;
-
-const SECTION_LABELS = {
-	listening: "Listening",
-	"vocab-grammar": "G&V",
-	reading: "Reading",
-} as const;
 
 export type NullablePlacementWritingRubric = {
 	task: number | null;
@@ -98,24 +85,6 @@ function emptySpeakingRubric(): NullablePlacementSpeakingRubric {
 		grammar: null,
 		pronunciation: null,
 	};
-}
-
-function formatExpectedAnswer(expected: number | string[]): string {
-	if (typeof expected === "number") {
-		return ["A", "B", "C", "D"][expected] ?? String(expected);
-	}
-	return expected.join(" / ");
-}
-
-function formatStudentAnswer(
-	studentAnswer: number | string | null,
-	type: "mcq" | "gap",
-): string {
-	if (studentAnswer === null || studentAnswer === "") return "(bỏ trống)";
-	if (type === "mcq" && typeof studentAnswer === "number") {
-		return ["A", "B", "C", "D"][studentAnswer] ?? String(studentAnswer);
-	}
-	return String(studentAnswer);
 }
 
 function hydrateWritingCriterionComments(
@@ -265,224 +234,6 @@ const EMAIL_STATUS_TEXT = {
 	skipped: "Học viên không có email — hãy tải phiếu PDF gửi qua Zalo.",
 } as const;
 
-/**
- * Một trường nhập band IELTS (0–9, bước 0.5) kết hợp `<BandSlider>` và ô nhập số
- * đồng bộ hai chiều. Cho phép trống (`null`), commit giá trị hợp lệ ngay khi gõ
- * và chuẩn hóa/hoàn nguyên giá trị không hợp lệ khi blur.
- */
-function IeltsBandField({
-	label,
-	desc,
-	value,
-	onChange,
-	sliderId,
-	inputTestId,
-	fieldTestId,
-	criterionKey,
-	criterionStyle,
-	commentProps,
-	highlight = false,
-}: {
-	label: string;
-	desc?: string;
-	value: number | null;
-	onChange: (next: number | null) => void;
-	sliderId: string;
-	inputTestId: string;
-	fieldTestId?: string;
-	criterionKey?: string;
-	criterionStyle?: PlacementErrorCategoryStyle;
-	commentProps?: {
-		id: string;
-		testId: string;
-		value: string;
-		onChange: (next: string) => void;
-		maxLength: number;
-	};
-	highlight?: boolean;
-}) {
-	const [draft, setDraft] = useState(() =>
-		value === null ? "" : formatBand(value),
-	);
-	const focusedRef = useRef(false);
-
-	useEffect(() => {
-		if (!focusedRef.current) {
-			setDraft(value === null ? "" : formatBand(value));
-		}
-	}, [value]);
-
-	return (
-		<div
-			data-criterion-key={criterionKey}
-			data-testid={fieldTestId}
-			className={cn(
-				highlight
-					? "space-y-1.5 rounded-md border border-primary/30 bg-muted/50 px-3 py-2.5"
-					: "space-y-1.5 rounded-md border border-border bg-muted/30 px-3 py-2",
-				criterionStyle?.borderLeftCls,
-			)}
-		>
-			<div className="flex flex-wrap items-baseline justify-between gap-2">
-				<label
-					htmlFor={sliderId}
-					className="inline-flex items-center gap-1.5 font-medium text-foreground text-xs"
-				>
-					{criterionStyle && (
-						<span
-							aria-hidden="true"
-							className={cn(
-								"inline-block size-2.5 shrink-0 rounded-full",
-								criterionStyle.dotCls,
-							)}
-						/>
-					)}
-					<span>{label}</span>
-				</label>
-				{desc && <span className="text-muted-foreground text-xs">{desc}</span>}
-			</div>
-			<div className="flex items-center gap-3">
-				<div className="min-w-0 flex-1">
-					<BandSlider
-						id={sliderId}
-						value={value}
-						hideValue
-						className={criterionStyle?.sliderAccentCls}
-						onChange={(band) => onChange(band)}
-					/>
-				</div>
-				<input
-					type="number"
-					min={0}
-					max={9}
-					step={0.5}
-					placeholder="—"
-					aria-label={`${label} (điểm IELTS)`}
-					data-testid={inputTestId}
-					value={draft}
-					onFocus={() => {
-						focusedRef.current = true;
-					}}
-					onChange={(e) => {
-						const raw = e.target.value;
-						setDraft(raw);
-						if (raw.trim() === "") {
-							onChange(null);
-							return;
-						}
-						const parsed = Number(raw);
-						if (isBandStep(parsed)) {
-							onChange(parsed);
-						}
-					}}
-					onBlur={() => {
-						focusedRef.current = false;
-						const trimmed = draft.trim();
-						if (trimmed === "") {
-							setDraft("");
-							if (value !== null) onChange(null);
-							return;
-						}
-						const parsed = Number(trimmed);
-						if (!Number.isFinite(parsed)) {
-							setDraft(value === null ? "" : formatBand(value));
-							return;
-						}
-						const snapped =
-							Math.round(Math.min(9, Math.max(0, parsed)) * 2) / 2;
-						setDraft(formatBand(snapped));
-						if (snapped !== value) {
-							onChange(snapped);
-						}
-					}}
-					className={cn(
-						inputCls,
-						"w-20 shrink-0 text-right font-mono tabular-nums",
-					)}
-				/>
-			</div>
-			{commentProps && (
-				<Textarea
-					id={commentProps.id}
-					data-testid={commentProps.testId}
-					rows={2}
-					maxLength={commentProps.maxLength}
-					aria-label={`Nhận xét cho ${label}`}
-					placeholder={`Nhận xét cho ${label} (tuỳ chọn)…`}
-					value={commentProps.value}
-					onChange={(e) => commentProps.onChange(e.target.value)}
-					className="h-auto min-h-14 bg-background py-1.5 dark:bg-input/30"
-				/>
-			)}
-		</div>
-	);
-}
-
-/** Khối nhập 4 tiêu chí IELTS (kèm nhận xét tùy chọn) + điểm tổng IELTS cho Writing hoặc Speaking. */
-function IeltsSkillGradingSection({
-	skill,
-	criteria,
-	rubric,
-	criterionComments,
-	overall,
-	overallLabel,
-	onCriterionChange,
-	onCriterionCommentChange,
-	onOverallChange,
-}: {
-	skill: PlacementErrorSkill;
-	criteria: readonly {
-		readonly key: PlacementErrorCategory;
-		readonly label: string;
-		readonly desc: string;
-	}[];
-	rubric: Record<string, number | null>;
-	criterionComments: Record<string, string>;
-	overall: number | null;
-	overallLabel: string;
-	onCriterionChange: (key: string, next: number | null) => void;
-	onCriterionCommentChange: (key: string, next: string) => void;
-	onOverallChange: (next: number | null) => void;
-}) {
-	return (
-		<div className="space-y-1.5">
-			{criteria.map((item) => {
-				const style = placementErrorStyle(item.key, skill);
-				return (
-					<IeltsBandField
-						key={item.key}
-						label={item.label}
-						desc={item.desc}
-						value={rubric[item.key] ?? null}
-						sliderId={`${skill}-${item.key}-slider`}
-						inputTestId={`${skill}-${item.key}-input`}
-						fieldTestId={`${skill}-${item.key}-field`}
-						criterionKey={item.key}
-						criterionStyle={style}
-						commentProps={{
-							id: `${skill}-${item.key}-comment`,
-							testId: `${skill}-${item.key}-comment`,
-							value: criterionComments[item.key] ?? "",
-							onChange: (next) => onCriterionCommentChange(item.key, next),
-							maxLength: PLACEMENT_CRITERION_COMMENT_MAX,
-						}}
-						onChange={(next) => onCriterionChange(item.key, next)}
-					/>
-				);
-			})}
-			<IeltsBandField
-				label={overallLabel}
-				desc="Tự động tính khi đủ 4 tiêu chí · có thể chỉnh tay"
-				value={overall}
-				sliderId={`${skill}-overall-slider`}
-				inputTestId={`${skill}-overall-input`}
-				highlight
-				onChange={onOverallChange}
-			/>
-		</div>
-	);
-}
-
 export type PlacementSubmissionSubject =
 	| { kind: "lead"; id: string }
 	| { kind: "student"; id: string };
@@ -631,6 +382,9 @@ function PlacementSubmissionBody({
 	const [dirty, setDirty] = useState(false);
 	// Danh sách lỗi AI mới về khi form đang sửa → chờ giáo viên bấm "Áp dụng lỗi AI".
 	const [draftPending, setDraftPending] = useState(false);
+	// Tăng mỗi lần re-hydrate form → remount rubric để trạng thái mở/đóng nhận xét
+	// từng tiêu chí trở về canonical (mở chỉ khi có nội dung đã lưu).
+	const [formEpoch, setFormEpoch] = useState(0);
 	const touch = () => setDirty(true);
 
 	// Media playback qua Blob URL với credentials: "include" (hỗ trợ cross-origin web<->api dev/prod)
@@ -666,6 +420,7 @@ function PlacementSubmissionBody({
 		}
 		setDirty(false);
 		setDraftPending(false);
+		setFormEpoch((n) => n + 1);
 		const next = initialPlacementGrading(submission);
 		setWritingRubric(next.writingRubric);
 		setWritingScore(next.writingScore);
@@ -838,6 +593,13 @@ function PlacementSubmissionBody({
 			speakingRubric.grammar !== null &&
 			speakingRubric.pronunciation !== null &&
 			speakingScore !== null);
+
+	const writingFilled = Object.values(writingRubric).filter(
+		(band) => band !== null,
+	).length;
+	const speakingFilled = Object.values(speakingRubric).filter(
+		(band) => band !== null,
+	).length;
 
 	const activeCategories = coursesQuery.data?.categories ?? [];
 	const activeCourseDisplayById = new Map<string, string>();
@@ -1037,23 +799,42 @@ function PlacementSubmissionBody({
 		submission.speakingMediaMime?.toLowerCase().startsWith("video/") ?? false;
 
 	return (
-		<div
+		<section
 			data-testid="placement-submission-panel"
-			className="flex flex-col gap-4 rounded-lg border border-border bg-muted/20 p-4"
+			aria-label="Bài kiểm tra đầu vào"
+			className="@container flex flex-col gap-5 rounded-xl border border-border bg-card p-4 shadow-sm **:scroll-mb-80 min-[480px]:p-6"
 		>
-			<div className="flex flex-wrap items-center justify-between gap-2">
-				<div>
-					<h4 className="font-semibold text-foreground text-sm">
-						Bài kiểm tra đầu vào 5 kỹ năng (v{submission.testVersion})
-					</h4>
-					<p className="text-muted-foreground text-xs">
-						Chấm tự động 3 phần • giáo viên chấm Writing & Speaking
+			<header className="flex flex-wrap items-start justify-between gap-3">
+				<div className="flex flex-col gap-1">
+					<div className="flex flex-wrap items-center gap-2">
+						<h4 className="font-semibold text-base text-foreground tracking-tight">
+							Bài kiểm tra đầu vào 5 kỹ năng
+						</h4>
+						<span
+							data-testid="placement-version-chip"
+							className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-muted-foreground text-xs"
+						>
+							{`v${submission.testVersion}`}
+						</span>
+					</div>
+					<p className="text-muted-foreground text-sm">
+						Chấm tự động 3 phần • giáo viên chấm Writing &amp; Speaking
 					</p>
 				</div>
-				<StatusTag tone={submission.status === "graded" ? "ok" : "warn"}>
+				<span
+					data-testid="placement-status"
+					className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-border px-2.5 py-0.5 font-medium text-xs"
+				>
+					<span
+						aria-hidden="true"
+						className={cn(
+							"size-2 rounded-full",
+							submission.status === "graded" ? "bg-success" : "bg-warn",
+						)}
+					/>
 					{submission.status === "graded" ? "Đã chấm" : "Chờ chấm W&S"}
-				</StatusTag>
-			</div>
+				</span>
+			</header>
 
 			<PlacementAiStatusBanner
 				submission={submission}
@@ -1078,157 +859,116 @@ function PlacementSubmissionBody({
 				</div>
 			)}
 
-			{/* 3 điểm tự động */}
-			<div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-				<div className="rounded-md border border-border bg-background px-3 py-2">
-					<div className="text-muted-foreground text-xs">Listening</div>
-					<div className="font-semibold text-foreground text-sm tabular-nums">
-						{objective.listening.correct}/{objective.listening.total} (
-						{objective.listening.pct ?? 0}%)
-					</div>
-				</div>
-				<div className="rounded-md border border-border bg-background px-3 py-2">
-					<div className="text-muted-foreground text-xs">Grammar & Vocab</div>
-					<div className="font-semibold text-foreground text-sm tabular-nums">
-						{objective.vocabGrammar.correct}/{objective.vocabGrammar.total} (
-						{objective.vocabGrammar.pct ?? 0}%)
-					</div>
-				</div>
-				<div className="rounded-md border border-border bg-background px-3 py-2">
-					<div className="text-muted-foreground text-xs">Reading</div>
-					<div className="font-semibold text-foreground text-sm tabular-nums">
-						{objective.reading.correct}/{objective.reading.total} (
-						{objective.reading.pct ?? 0}%)
-					</div>
-				</div>
-				<div className="rounded-md border border-border bg-background px-3 py-2">
-					<div className="text-muted-foreground text-xs">Trung bình 3 phần</div>
-					<div className="font-semibold text-foreground text-sm tabular-nums">
-						{objective.totalCorrect}/{objective.totalQuestions} (
-						{objective.averagePct}%)
-					</div>
-				</div>
-			</div>
-
-			{/* Thống kê CEFR theo level */}
-			{objective.byLevel.length > 0 && (
-				<div className="flex flex-wrap gap-1.5">
-					{objective.byLevel.map((stat) => (
-						<span
-							key={stat.level}
-							className="inline-flex items-center gap-1 rounded-full border border-border bg-background px-2.5 py-0.5 text-xs tabular-nums"
-						>
-							<strong>{stat.level}</strong>
-							<span className="text-muted-foreground">
-								{stat.correct}/{stat.total} ({stat.pct}%)
-							</span>
-						</span>
-					))}
-				</div>
-			)}
-
-			{/* Chi tiết câu trả lời */}
-			<details className="rounded-md border border-border bg-background">
-				<summary className="cursor-pointer px-3 py-2 font-medium text-foreground text-xs hover:bg-muted/40">
-					Xem chi tiết {objective.items.length} câu hỏi & đáp án đã chọn
-				</summary>
-				<div className="max-h-64 overflow-auto border-border border-t">
-					<table className="w-full text-left text-xs">
-						<thead className="bg-muted/50 text-muted-foreground">
-							<tr>
-								<th className="px-2.5 py-1.5 font-medium">Câu</th>
-								<th className="px-2.5 py-1.5 font-medium">Phần</th>
-								<th className="px-2.5 py-1.5 font-medium">Mức</th>
-								<th className="px-2.5 py-1.5 font-medium">Học viên</th>
-								<th className="px-2.5 py-1.5 font-medium">Đáp án đúng</th>
-								<th className="px-2.5 py-1.5 font-medium">KQ</th>
-							</tr>
-						</thead>
-						<tbody>
-							{objective.items.map((item) => (
-								<tr key={item.id} className="border-border border-t">
-									<td className="px-2.5 py-1.5 font-mono">{item.id}</td>
-									<td className="px-2.5 py-1.5">
-										{SECTION_LABELS[item.section]}
-									</td>
-									<td className="px-2.5 py-1.5">{item.level}</td>
-									<td className="px-2.5 py-1.5 font-mono">
-										{formatStudentAnswer(item.studentAnswer, item.type)}
-									</td>
-									<td className="px-2.5 py-1.5 font-mono">
-										{formatExpectedAnswer(item.expected)}
-									</td>
-									<td className="px-2.5 py-1.5">
-										<span
-											className={
-												item.correct
-													? "font-medium text-emerald-700 dark:text-emerald-400"
-													: "font-medium text-destructive"
-											}
-										>
-											{item.correct ? "Đúng" : "Sai"}
-										</span>
-									</td>
-								</tr>
-							))}
-						</tbody>
-					</table>
-				</div>
-			</details>
+			{/* Tổng quan kết quả: 6 chỉ số + bảng đáp án có lọc câu sai */}
+			<PlacementOverviewSection
+				objective={objective}
+				writingScore={writingScore}
+				speakingScore={activeSpeakingScore}
+				includeSpeaking={includeSpeaking}
+				writingPct={previewFinal.writingPct}
+				speakingPct={previewFinal.speakingPct}
+				averagePct={previewFinal.averagePct}
+				objectiveAveragePct={objective.averagePct}
+				cefr={previewFinal.band.cefr}
+			/>
 
 			{/* Writing */}
-			<div className="space-y-2.5 rounded-md border border-border bg-background p-3">
+			<section
+				aria-labelledby="placement-writing-heading"
+				className="flex flex-col gap-4 rounded-xl border border-border bg-card p-4"
+			>
 				<div className="flex flex-wrap items-center justify-between gap-2">
-					<h5 className="font-semibold text-foreground text-xs uppercase tracking-wide">
-						Phần 4: Writing (
-						{writingScore !== null
-							? `Band ${formatBand(writingScore)}/9 • ${previewFinal.writingPct ?? 0}%`
-							: "Chưa chấm"}
-						)
-					</h5>
-					<span className="rounded bg-muted px-2 py-0.5 font-mono text-muted-foreground text-xs">
+					<div className="flex flex-wrap items-center gap-2">
+						<h5
+							id="placement-writing-heading"
+							data-testid="placement-writing-heading"
+							className="font-semibold text-base text-foreground tracking-tight"
+						>
+							<span className="mr-1.5 font-normal text-muted-foreground text-sm">
+								Phần 4
+							</span>
+							Writing
+						</h5>
+						<PlacementBandBadge
+							testId="placement-writing-band-badge"
+							done={writingScore !== null}
+						>
+							{writingScore !== null
+								? `Band ${formatBand(writingScore)}/9 • ${previewFinal.writingPct ?? 0}%`
+								: "Chưa chấm"}
+						</PlacementBandBadge>
+					</div>
+					<span
+						data-testid="placement-writing-word-count"
+						className="rounded-md bg-muted px-2 py-0.5 font-mono text-muted-foreground text-xs"
+					>
 						{submission.writingWordCount} từ
 					</span>
 				</div>
-				<PlacementErrorHighlighter
-					skill="writing"
-					text={submission.writingText}
-					emptyText="(Học viên không nhập bài viết)"
-					errors={writingErrors}
-					onChange={(next) => {
-						touch();
-						setWritingErrors(normalizePlacementErrorsForSkill(next, "writing"));
-					}}
-				/>
-				<IeltsSkillGradingSection
-					skill="writing"
-					criteria={PLACEMENT_WRITING_RUBRIC}
-					rubric={writingRubric}
-					criterionComments={writingCriterionComments}
-					overall={writingScore}
-					overallLabel="Điểm tổng Writing (IELTS Band)"
-					onCriterionChange={handleWritingCriterionChange}
-					onCriterionCommentChange={handleWritingCriterionCommentChange}
-					onOverallChange={(next) => {
-						touch();
-						setWritingScore(next);
-					}}
-				/>
-			</div>
+				<div className="grid @3xl:grid-cols-[minmax(0,1fr)_minmax(0,20rem)] @4xl:grid-cols-[minmax(0,1fr)_minmax(0,24rem)] grid-cols-1 gap-4">
+					<div className="flex min-w-0 flex-col gap-3">
+						<PlacementErrorHighlighter
+							skill="writing"
+							text={submission.writingText}
+							emptyText="(Học viên không nhập bài viết)"
+							errors={writingErrors}
+							onChange={(next) => {
+								touch();
+								setWritingErrors(
+									normalizePlacementErrorsForSkill(next, "writing"),
+								);
+							}}
+						/>
+					</div>
+					<div className="flex min-w-0 flex-col gap-2">
+						<IeltsSkillGradingSection
+							key={formEpoch}
+							skill="writing"
+							criteria={PLACEMENT_WRITING_RUBRIC}
+							rubric={writingRubric}
+							criterionComments={writingCriterionComments}
+							overall={writingScore}
+							overallLabel="Điểm tổng Writing (IELTS Band)"
+							onCriterionChange={handleWritingCriterionChange}
+							onCriterionCommentChange={handleWritingCriterionCommentChange}
+							onOverallChange={(next) => {
+								touch();
+								setWritingScore(next);
+							}}
+						/>
+					</div>
+				</div>
+			</section>
 
 			{/* Speaking */}
-			<div className="space-y-2.5 rounded-md border border-border bg-background p-3">
+			<section
+				aria-labelledby="placement-speaking-heading"
+				className="flex flex-col gap-4 rounded-xl border border-border bg-card p-4"
+			>
 				<div className="flex flex-wrap items-center justify-between gap-2">
-					<h5 className="font-semibold text-foreground text-xs uppercase tracking-wide">
-						Phần 5: Speaking (
-						{activeSpeakingScore !== null
-							? `Band ${formatBand(activeSpeakingScore)}/9 • ${previewFinal.speakingPct ?? 0}%`
-							: submission.speakingStatus === "skipped"
-								? "Học viên đã bỏ qua"
-								: "Chưa chấm"}
-						)
-					</h5>
-					<label className="inline-flex cursor-pointer items-center gap-1.5 text-muted-foreground text-xs">
+					<div className="flex flex-wrap items-center gap-2">
+						<h5
+							id="placement-speaking-heading"
+							data-testid="placement-speaking-heading"
+							className="font-semibold text-base text-foreground tracking-tight"
+						>
+							<span className="mr-1.5 font-normal text-muted-foreground text-sm">
+								Phần 5
+							</span>
+							Speaking
+						</h5>
+						<PlacementBandBadge
+							testId="placement-speaking-band-badge"
+							done={activeSpeakingScore !== null}
+						>
+							{activeSpeakingScore !== null
+								? `Band ${formatBand(activeSpeakingScore)}/9 • ${previewFinal.speakingPct ?? 0}%`
+								: includeSpeaking
+									? "Chưa chấm"
+									: "Không tính"}
+						</PlacementBandBadge>
+					</div>
+					<label className="inline-flex min-h-9 cursor-pointer items-center gap-2 rounded-md border border-input px-2.5 text-sm transition-colors duration-150 ease-[var(--ease-standard)] hover:bg-accent">
 						<input
 							type="checkbox"
 							checked={includeSpeaking}
@@ -1237,311 +977,358 @@ function PlacementSubmissionBody({
 								setIncludeSpeaking(e.target.checked);
 							}}
 							data-testid="toggle-speaking-grading"
-							className="size-3.5 accent-primary"
+							className="size-4 accent-primary"
 						/>
 						Tính điểm Speaking
 					</label>
 				</div>
 
-				{submission.speakingStatus === "uploaded" && (
-					<div className="space-y-2">
-						{mediaLoading && (
-							<p className="text-muted-foreground text-xs">
-								Đang tải file Speaking...
+				<div
+					className={cn(
+						"grid grid-cols-1 gap-4",
+						includeSpeaking &&
+							"@3xl:grid-cols-[minmax(0,1fr)_minmax(0,20rem)] @4xl:grid-cols-[minmax(0,1fr)_minmax(0,24rem)]",
+					)}
+				>
+					<div className="flex min-w-0 flex-col gap-3">
+						{submission.speakingStatus === "uploaded" && (
+							<div
+								data-testid="speaking-player-frame"
+								className="flex flex-col gap-2 rounded-lg border border-border bg-background px-3 py-2"
+							>
+								{mediaLoading && (
+									<p className="text-muted-foreground text-xs">
+										Đang tải file Speaking...
+									</p>
+								)}
+								{mediaError && (
+									<div className="flex items-center justify-between gap-2 rounded border border-destructive/40 bg-destructive/10 px-3 py-2 text-destructive text-xs">
+										<span>{mediaError}</span>
+										<Button
+											variant="outline"
+											size="sm"
+											onClick={() => setMediaRetryTick((n) => n + 1)}
+										>
+											<RefreshCw className="size-3.5" />
+											Thử lại
+										</Button>
+									</div>
+								)}
+								{mediaBlobUrl &&
+									(isVideo ? (
+										// biome-ignore lint/a11y/useMediaCaption: teacher review of raw learner speaking recording has no captions track
+										<video
+											controls
+											preload="metadata"
+											src={mediaBlobUrl}
+											data-testid="speaking-media-player"
+											className="max-h-64 w-full rounded border border-border bg-black"
+										/>
+									) : (
+										// biome-ignore lint/a11y/useMediaCaption: teacher review of raw learner speaking audio has no captions track
+										<audio
+											controls
+											preload="metadata"
+											src={mediaBlobUrl}
+											data-testid="speaking-media-player"
+											className="h-10 w-full"
+										/>
+									))}
+								{submission.speakingDurationSec !== null && (
+									<p className="text-muted-foreground text-xs tabular-nums">
+										Thời lượng ghi: {submission.speakingDurationSec} giây
+										{submission.speakingMediaMime
+											? ` · ${submission.speakingMediaMime}`
+											: ""}
+									</p>
+								)}
+							</div>
+						)}
+
+						{submission.speakingStatus !== "uploaded" && (
+							<p className="rounded border border-border bg-muted/40 px-3 py-2 text-muted-foreground text-xs">
+								{submission.speakingStatus === "skipped"
+									? "Học viên đã chọn bỏ qua phần Speaking khi nộp bài."
+									: submission.speakingStatus === "pending_upload"
+										? "File ghi âm Speaking chưa hoàn tất tải lên."
+										: "Không có file Speaking kèm theo."}
 							</p>
 						)}
-						{mediaError && (
-							<div className="flex items-center justify-between gap-2 rounded border border-destructive/40 bg-destructive/10 px-3 py-2 text-destructive text-xs">
-								<span>{mediaError}</span>
+
+						{includeSpeaking && hasSpeakingTranscriptArea && (
+							<div className="flex flex-col gap-1.5">
+								<div className="font-medium text-foreground text-xs">
+									Transcript bài nói (AI chuyển từ file ghi âm)
+								</div>
+								<PlacementErrorHighlighter
+									skill="speaking"
+									text={submission.speakingTranscript}
+									emptyText="Chưa có transcript — AI chưa chuyển bài nói thành văn bản."
+									errors={speakingErrors}
+									onChange={(next) => {
+										touch();
+										setSpeakingErrors(
+											normalizePlacementErrorsForSkill(next, "speaking"),
+										);
+									}}
+								/>
+							</div>
+						)}
+
+						{!includeSpeaking && (
+							<p
+								data-testid="placement-speaking-off-note"
+								className="rounded-md border border-border bg-muted/40 px-3 py-2 text-muted-foreground text-xs"
+							>
+								Speaking không được tính vào kết quả. Bật “Tính điểm Speaking”
+								để chấm 4 tiêu chí.
+							</p>
+						)}
+					</div>
+
+					{includeSpeaking && (
+						<div className="flex min-w-0 flex-col gap-2">
+							<IeltsSkillGradingSection
+								key={formEpoch}
+								skill="speaking"
+								criteria={PLACEMENT_SPEAKING_RUBRIC}
+								rubric={speakingRubric}
+								criterionComments={speakingCriterionComments}
+								overall={speakingScore}
+								overallLabel="Điểm tổng Speaking (IELTS Band)"
+								onCriterionChange={handleSpeakingCriterionChange}
+								onCriterionCommentChange={handleSpeakingCriterionCommentChange}
+								onOverallChange={(next) => {
+									touch();
+									setSpeakingScore(next);
+								}}
+							/>
+						</div>
+					)}
+				</div>
+			</section>
+
+			{/* Kết quả & xếp lớp */}
+			<section
+				aria-labelledby="placement-result-heading"
+				className="flex flex-col gap-4 rounded-xl border border-border bg-card p-4"
+			>
+				<h5
+					id="placement-result-heading"
+					className="font-semibold text-base text-foreground tracking-tight"
+				>
+					Kết quả &amp; xếp lớp
+				</h5>
+				<div className="grid @3xl:grid-cols-[minmax(0,16rem)_minmax(0,1fr)] grid-cols-1 gap-4">
+					<div className="flex flex-col gap-1 rounded-lg bg-muted px-4 py-3">
+						<span className="text-muted-foreground text-xs">
+							Kết quả xếp lớp đề xuất
+						</span>
+						<strong
+							data-testid="final-band-preview"
+							className="font-semibold text-2xl text-foreground tabular-nums tracking-tight"
+						>
+							{previewFinal.band.cefr} ({previewFinal.averagePct}%)
+						</strong>
+						<span
+							data-testid="selected-course-preview"
+							className={
+								selectedDisplayCourse
+									? "font-semibold text-foreground text-sm"
+									: "text-muted-foreground text-sm"
+							}
+						>
+							{selectedDisplayCourse ?? "Chưa chọn khóa đề xuất"}
+						</span>
+					</div>
+					<div className="flex min-w-0 flex-col gap-2">
+						<p
+							data-testid="placement-score-summary"
+							className="text-muted-foreground text-sm tabular-nums"
+						>
+							Writing{" "}
+							{writingScore !== null
+								? `Band ${formatBand(writingScore)}/9`
+								: "—"}{" "}
+							· Speaking{" "}
+							{activeSpeakingScore !== null
+								? `Band ${formatBand(activeSpeakingScore)}/9`
+								: "—"}{" "}
+							· Tổng {previewFinal.averagePct}% · CEFR {previewFinal.band.cefr}
+						</p>
+						{previewFinal.note && (
+							<p
+								data-testid="speaking-floor-note"
+								className="rounded-md border border-warn/60 bg-warn-soft px-3 py-2 text-foreground text-sm"
+							>
+								{previewFinal.note}
+							</p>
+						)}
+						{previewFinal.band.advice && (
+							<p className="text-foreground text-sm leading-relaxed">
+								<span className="text-muted-foreground">Lộ trình: </span>
+								{previewFinal.band.advice}
+							</p>
+						)}
+					</div>
+				</div>
+				<div className="grid @3xl:grid-cols-2 grid-cols-1 gap-4 border-border border-t pt-4">
+					<div className="flex flex-col gap-1.5">
+						<label
+							htmlFor="placement-course-select"
+							className="block font-medium text-foreground text-sm"
+						>
+							Khóa học đề xuất{" "}
+							<span aria-hidden="true" className="text-destructive">
+								*
+							</span>
+						</label>
+						<Select
+							id="placement-course-select"
+							data-testid="placement-course-select"
+							value={selectedCourseId}
+							disabled={coursesQuery.isPending}
+							required
+							aria-required="true"
+							onChange={(e) => {
+								touch();
+								setSelectedCourseId(e.target.value);
+							}}
+						>
+							<option value="">
+								{coursesQuery.isPending
+									? "Đang tải danh mục khóa học..."
+									: "-- Chọn khóa học đề xuất --"}
+							</option>
+							{activeCategories
+								.filter((cat) => cat.courses.length > 0)
+								.map((cat) => (
+									<optgroup key={cat.id} label={cat.name}>
+										{cat.courses.map((course) => (
+											<option key={course.id} value={course.id}>
+												{course.name}
+											</option>
+										))}
+									</optgroup>
+								))}
+							{savedHiddenCourse && (
+								<optgroup label="Khóa đã lưu (đã ẩn)">
+									<option value={savedHiddenCourse.id}>
+										{savedHiddenCourse.displayName} (đã ẩn)
+									</option>
+								</optgroup>
+							)}
+						</Select>
+						{coursesQuery.isError && (
+							<div
+								role="alert"
+								className="flex flex-wrap items-center justify-between gap-2 rounded border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-destructive text-xs"
+							>
+								<span>Không tải được danh mục khóa học.</span>
 								<Button
 									variant="outline"
 									size="sm"
-									onClick={() => setMediaRetryTick((n) => n + 1)}
+									onClick={() => void coursesQuery.refetch()}
 								>
 									<RefreshCw className="size-3.5" />
 									Thử lại
 								</Button>
 							</div>
 						)}
-						{mediaBlobUrl &&
-							(isVideo ? (
-								// biome-ignore lint/a11y/useMediaCaption: teacher review of raw learner speaking recording has no captions track
-								<video
-									controls
-									preload="metadata"
-									src={mediaBlobUrl}
-									data-testid="speaking-media-player"
-									className="max-h-64 w-full rounded border border-border bg-black"
-								/>
-							) : (
-								// biome-ignore lint/a11y/useMediaCaption: teacher review of raw learner speaking audio has no captions track
-								<audio
-									controls
-									preload="metadata"
-									src={mediaBlobUrl}
-									data-testid="speaking-media-player"
-									className="w-full"
-								/>
-							))}
-						{submission.speakingDurationSec !== null && (
-							<p className="text-muted-foreground text-xs tabular-nums">
-								Thời lượng ghi: {submission.speakingDurationSec} giây
-								{submission.speakingMediaMime
-									? ` · ${submission.speakingMediaMime}`
-									: ""}
-							</p>
-						)}
+						{!coursesQuery.isPending &&
+							!coursesQuery.isError &&
+							activeCourseDisplayById.size === 0 && (
+								<p className="text-muted-foreground text-xs">
+									Chưa có khóa học đang hoạt động. Vui lòng tạo hoặc hiện khóa
+									tại mục Khóa học.
+								</p>
+							)}
+						{submission.gradedAt !== null &&
+							submission.finalCourseId === null &&
+							submission.finalDisplayCourse && (
+								<p
+									data-testid="legacy-course-note"
+									className="text-muted-foreground text-xs"
+								>
+									Khóa đề xuất trước đó: {submission.finalDisplayCourse} — chọn
+									khóa từ danh mục hiện tại để cập nhật.
+								</p>
+							)}
 					</div>
-				)}
-
-				{submission.speakingStatus !== "uploaded" && (
-					<p className="rounded border border-border bg-muted/40 px-3 py-2 text-muted-foreground text-xs">
-						{submission.speakingStatus === "skipped"
-							? "Học viên đã chọn bỏ qua phần Speaking khi nộp bài."
-							: submission.speakingStatus === "pending_upload"
-								? "File ghi âm Speaking chưa hoàn tất tải lên."
-								: "Không có file Speaking kèm theo."}
-					</p>
-				)}
-
-				{includeSpeaking && hasSpeakingTranscriptArea && (
-					<div className="space-y-2">
-						<div className="font-medium text-foreground text-xs">
-							Transcript bài nói (AI chuyển từ file ghi âm)
+					<div className="flex flex-col gap-1.5">
+						<div className="flex items-center justify-between gap-2">
+							<label
+								htmlFor="placement-teacher-feedback"
+								className="font-medium text-foreground text-sm"
+							>
+								Nhận xét của Cô Mỹ gửi học viên
+							</label>
+							<span
+								data-testid="placement-feedback-count"
+								aria-hidden="true"
+								className="whitespace-nowrap font-mono text-muted-foreground text-xs tabular-nums"
+							>
+								{teacherFeedback.length}/{PLACEMENT_TEACHER_FEEDBACK_MAX}
+							</span>
 						</div>
-						<PlacementErrorHighlighter
-							skill="speaking"
-							text={submission.speakingTranscript}
-							emptyText="Chưa có transcript — AI chưa chuyển bài nói thành văn bản."
-							errors={speakingErrors}
-							onChange={(next) => {
+						<Textarea
+							id="placement-teacher-feedback"
+							rows={3}
+							maxLength={PLACEMENT_TEACHER_FEEDBACK_MAX}
+							aria-label="Nhận xét bài kiểm tra đầu vào"
+							aria-describedby="placement-feedback-help"
+							value={teacherFeedback}
+							onChange={(e) => {
 								touch();
-								setSpeakingErrors(
-									normalizePlacementErrorsForSkill(next, "speaking"),
-								);
+								setTeacherFeedback(e.target.value);
 							}}
+							placeholder="Điểm mạnh, lỗi cần khắc phục…"
+							className="h-auto min-h-0"
 						/>
-					</div>
-				)}
-
-				{includeSpeaking && (
-					<IeltsSkillGradingSection
-						skill="speaking"
-						criteria={PLACEMENT_SPEAKING_RUBRIC}
-						rubric={speakingRubric}
-						criterionComments={speakingCriterionComments}
-						overall={speakingScore}
-						overallLabel="Điểm tổng Speaking (IELTS Band)"
-						onCriterionChange={handleSpeakingCriterionChange}
-						onCriterionCommentChange={handleSpeakingCriterionCommentChange}
-						onOverallChange={(next) => {
-							touch();
-							setSpeakingScore(next);
-						}}
-					/>
-				)}
-			</div>
-
-			{/* Xem trước kết quả cuối cùng */}
-			<div className="space-y-2.5 rounded-md border border-border bg-background p-3">
-				<div className="flex flex-wrap items-baseline justify-between gap-2">
-					<div>
-						<span className="text-muted-foreground text-xs">
-							Kết quả xếp lớp đề xuất:{" "}
-						</span>
-						<strong
-							className="text-foreground text-sm"
-							data-testid="final-band-preview"
+						<p
+							id="placement-feedback-help"
+							className="text-muted-foreground text-xs"
 						>
-							{previewFinal.band.cefr} ({previewFinal.averagePct}%)
-						</strong>
+							Sẽ kèm vào tin nhắn Zalo và phiếu kết quả.
+						</p>
 					</div>
-					<span
-						data-testid="selected-course-preview"
-						className={
-							selectedDisplayCourse
-								? "font-medium text-foreground text-xs"
-								: "text-muted-foreground text-xs"
-						}
-					>
-						{selectedDisplayCourse ?? "Chưa chọn khóa đề xuất"}
-					</span>
 				</div>
-				<p
-					data-testid="placement-score-summary"
-					className="text-muted-foreground text-xs tabular-nums"
-				>
-					Writing{" "}
-					{writingScore !== null ? `Band ${formatBand(writingScore)}/9` : "—"} ·
-					Speaking{" "}
-					{activeSpeakingScore !== null
-						? `Band ${formatBand(activeSpeakingScore)}/9`
-						: "—"}{" "}
-					· Tổng {previewFinal.averagePct}% · CEFR {previewFinal.band.cefr}
-				</p>
-				{previewFinal.note && (
-					<p
-						data-testid="speaking-floor-note"
-						className="rounded border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-amber-900 text-xs dark:text-amber-200"
-					>
-						{previewFinal.note}
-					</p>
-				)}
-				{previewFinal.band.advice && (
-					<p className="text-muted-foreground text-xs">
-						Lộ trình: {previewFinal.band.advice}
-					</p>
-				)}
+			</section>
 
-				<div className="space-y-1.5 border-border border-t pt-2.5">
-					<label
-						htmlFor="placement-course-select"
-						className="block font-medium text-foreground text-xs"
-					>
-						Khóa học đề xuất{" "}
-						<span aria-hidden="true" className="text-destructive">
-							*
-						</span>
-					</label>
-					<Select
-						id="placement-course-select"
-						data-testid="placement-course-select"
-						value={selectedCourseId}
-						disabled={coursesQuery.isPending}
-						required
-						aria-required="true"
-						onChange={(e) => {
-							touch();
-							setSelectedCourseId(e.target.value);
-						}}
-					>
-						<option value="">
-							{coursesQuery.isPending
-								? "Đang tải danh mục khóa học..."
-								: "-- Chọn khóa học đề xuất --"}
-						</option>
-						{activeCategories
-							.filter((cat) => cat.courses.length > 0)
-							.map((cat) => (
-								<optgroup key={cat.id} label={cat.name}>
-									{cat.courses.map((course) => (
-										<option key={course.id} value={course.id}>
-											{course.name}
-										</option>
-									))}
-								</optgroup>
-							))}
-						{savedHiddenCourse && (
-							<optgroup label="Khóa đã lưu (đã ẩn)">
-								<option value={savedHiddenCourse.id}>
-									{savedHiddenCourse.displayName} (đã ẩn)
-								</option>
-							</optgroup>
-						)}
-					</Select>
-					{coursesQuery.isError && (
-						<div
-							role="alert"
-							className="flex flex-wrap items-center justify-between gap-2 rounded border border-destructive/40 bg-destructive/10 px-2.5 py-1.5 text-destructive text-xs"
-						>
-							<span>Không tải được danh mục khóa học.</span>
-							<Button
-								variant="outline"
-								size="sm"
-								onClick={() => void coursesQuery.refetch()}
-							>
-								<RefreshCw className="size-3.5" />
-								Thử lại
-							</Button>
-						</div>
-					)}
-					{!coursesQuery.isPending &&
-						!coursesQuery.isError &&
-						activeCourseDisplayById.size === 0 && (
-							<p className="text-muted-foreground text-xs">
-								Chưa có khóa học đang hoạt động. Vui lòng tạo hoặc hiện khóa tại
-								mục Khóa học.
-							</p>
-						)}
-					{submission.gradedAt !== null &&
-						submission.finalCourseId === null &&
-						submission.finalDisplayCourse && (
-							<p
-								data-testid="legacy-course-note"
-								className="text-muted-foreground text-xs"
-							>
-								Khóa đề xuất trước đó: {submission.finalDisplayCourse} — chọn
-								khóa từ danh mục hiện tại để cập nhật.
-							</p>
-						)}
-				</div>
-			</div>
-
-			{/* Nhận xét & nút lưu */}
-			<label className="block font-medium text-muted-foreground text-xs">
-				Nhận xét chi tiết của Cô Mỹ gửi học viên
-				<textarea
-					rows={2}
-					maxLength={PLACEMENT_TEACHER_FEEDBACK_MAX}
-					aria-label="Nhận xét bài kiểm tra đầu vào"
-					value={teacherFeedback}
-					onChange={(e) => {
-						touch();
-						setTeacherFeedback(e.target.value);
-					}}
-					placeholder="Ghi chú điểm mạnh, lỗi cần khắc phục (sẽ kèm vào tin nhắn Zalo)..."
-					className={`${inputCls} mt-1 w-full resize-y py-2`}
-				/>
-			</label>
-
-			<div className="space-y-1.5">
-				<div className="flex flex-wrap items-center justify-between gap-2">
-					<Button
-						variant="outline"
-						size="sm"
-						onClick={() => void handleCopyZalo()}
-						data-testid="copy-zalo-result-btn"
-					>
-						{copiedZalo ? (
-							<Check className="size-3.5" />
-						) : (
-							<Copy className="size-3.5" />
-						)}
-						{copiedZalo ? "Đã sao chép Zalo" : "Sao chép tin nhắn Zalo"}
-					</Button>
-					<Button
-						variant="primary"
-						size="sm"
-						disabled={gradeMutation.isPending || !canSave}
-						aria-busy={gradeMutation.isPending}
-						onClick={() => gradeMutation.mutate()}
-						data-testid="save-placement-grade-btn"
-					>
-						{gradeMutation.isPending
-							? "Đang chốt kết quả..."
-							: submission.gradedAt !== null
-								? "Cập nhật kết quả đã chốt"
-								: "Chốt kết quả & gửi học viên"}
-					</Button>
-				</div>
-				{!canSave && (
-					<p
-						data-testid="save-placement-grade-hint"
-						className="text-right text-muted-foreground text-xs"
-					>
-						{!hasCompleteWriting
-							? "Nhập đủ 4 tiêu chí và điểm tổng IELTS cho Writing để chốt kết quả."
-							: !hasCompleteSpeaking
-								? "Nhập đủ 4 tiêu chí và điểm tổng IELTS cho Speaking (hoặc bỏ chọn Tính điểm Speaking) để chốt kết quả."
-								: "Chọn khóa học đề xuất để chốt kết quả."}
-					</p>
-				)}
-			</div>
+			{/* Thanh hành động sticky: tiến độ chấm + chốt kết quả */}
+			<PlacementGradingActionBar
+				writingFilled={writingFilled}
+				writingDone={hasCompleteWriting}
+				speakingIncluded={includeSpeaking}
+				speakingFilled={speakingFilled}
+				speakingDone={hasCompleteSpeaking}
+				courseDone={hasSelectedCourse}
+				dirty={dirty}
+				canSave={canSave}
+				hint={
+					!hasCompleteWriting
+						? "Nhập đủ 4 tiêu chí và điểm tổng IELTS cho Writing để chốt kết quả."
+						: !hasCompleteSpeaking
+							? "Nhập đủ 4 tiêu chí và điểm tổng IELTS cho Speaking (hoặc bỏ chọn Tính điểm Speaking) để chốt kết quả."
+							: "Chọn khóa học đề xuất để chốt kết quả."
+				}
+				copiedZalo={copiedZalo}
+				onCopyZalo={() => void handleCopyZalo()}
+				saving={gradeMutation.isPending}
+				saveLabel={
+					gradeMutation.isPending
+						? "Đang chốt kết quả..."
+						: submission.gradedAt !== null
+							? "Cập nhật kết quả đã chốt"
+							: "Chốt kết quả & gửi học viên"
+				}
+				onSave={() => gradeMutation.mutate()}
+			/>
 
 			{submission.gradedAt !== null && (
 				<div
 					data-testid="placement-result-pdf"
-					className="space-y-2 rounded-md border border-border bg-background p-3 text-xs"
+					className="flex flex-col gap-2 rounded-xl border border-border bg-card p-4 text-xs"
 				>
 					<div className="flex flex-wrap items-center justify-between gap-2">
 						<div className="min-w-0 flex-1 basis-52 space-y-0.5">
@@ -1572,7 +1359,7 @@ function PlacementSubmissionBody({
 						<p
 							role="note"
 							data-testid="placement-pdf-dirty-warning"
-							className="rounded border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-amber-900 text-xs dark:text-amber-200"
+							className="rounded-md border border-warn/60 bg-warn-soft px-3 py-2 text-foreground text-xs"
 						>
 							Bạn có thay đổi chưa lưu — phiếu PDF sẽ xuất theo kết quả đã chốt
 							gần nhất. Bấm “Cập nhật kết quả đã chốt” để áp dụng thay đổi vào
@@ -1593,6 +1380,6 @@ function PlacementSubmissionBody({
 					)}
 				</div>
 			)}
-		</div>
+		</section>
 	);
 }

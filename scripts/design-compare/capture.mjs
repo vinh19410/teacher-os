@@ -468,7 +468,12 @@ async function runSteps(page, steps) {
 	for (const st of steps ?? []) {
 		if (st.openNav) {
 			// <lg: nav nằm trong drawer — mở hamburger (lg: nút ẩn, bỏ qua).
-			const burger = page.locator("button[aria-label='Open navigation']");
+			// Giữ cả nhãn gốc design-v2 ('Open navigation') và nhãn tiếng Việt app ('Mở điều hướng').
+			const burger = page
+				.locator(
+					"button[aria-label='Open navigation'], button[aria-label='Mở điều hướng']",
+				)
+				.first();
 			if (await burger.isVisible().catch(() => false)) {
 				await burger.click({ timeout: 10_000 });
 				await page.waitForTimeout(400);

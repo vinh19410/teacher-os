@@ -1,7 +1,12 @@
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { type Client, createClient } from "@libsql/client";
-import { type APIRequestContext, expect, type Page } from "@playwright/test";
+import {
+	type APIRequestContext,
+	expect,
+	type Locator,
+	type Page,
+} from "@playwright/test";
 import { ADMIN_BASE_URL, API_ORIGIN, LMS_ORIGIN, WEB_ORIGIN } from "./origins";
 
 const MAIL_LOG_PATH = fileURLToPath(
@@ -28,11 +33,12 @@ export async function signUpViaUi(
 		opts.email ??
 		`e2e-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@test.local`;
 	await page.goto("/login?tab=signup");
+	const password = opts.password ?? "password-8chars";
 	await page.locator("#signup-name").fill(opts.name ?? "E2E User");
 	await page.locator("#signup-email").fill(email);
-	await page
-		.locator("#signup-password")
-		.fill(opts.password ?? "password-8chars");
+	await page.locator("#signup-password").fill(password);
+	await page.locator("#signup-confirm-password").fill(password);
+	await page.locator("#signup-accept-terms").check();
 	await page.locator("#panel-signup button[type='submit']").click();
 	await expect(page).toHaveURL(
 		opts.expectedUrl ?? /\/(student|teacher|admin)/,
@@ -365,7 +371,7 @@ export async function selectWritingTask2(
 	page: Page,
 	genre = "Discuss both views",
 ): Promise<void> {
-	await page.getByRole("button", { name: "Task 2 · 250 từ" }).first().click();
+	await page.getByRole("button", { name: "Bài 2 · 250 từ" }).first().click();
 	await page.getByRole("button", { name: genre }).click();
 }
 
@@ -380,6 +386,57 @@ export async function expectReadySaveBlocked(page: Page): Promise<void> {
 		page.getByRole("heading", { name: "Đã thêm vào ngân hàng" }),
 	).toBeHidden();
 	await expect(page).toHaveURL(/\/assignments\/new$/);
+}
+
+/**
+ * Chụp trọn một phần tử cao hơn viewport nằm trong container cuộn (vd. panel
+ * trong modal `overflow-y-auto`): `locator.screenshot()` mặc định để phần ngoài
+ * scrollport bị clip thành trắng. Tạm nâng chiều cao viewport (giữ nguyên rộng
+ * để container query không đổi) tới chiều cao phần tử rồi trả về viewport cũ.
+ * Thanh sticky trong ảnh sẽ nằm ở vị trí tự nhiên cuối phần tử — muốn chứng minh
+ * thanh đang bám thì chụp riêng bằng `page.screenshot()` ở viewport thật.
+ */
+export async function captureFullElement(
+	page: Page,
+	locator: Locator,
+	path: string,
+): Promise<void> {
+	const box = await locator.boundingBox();
+	const viewport = page.viewportSize();
+	if (!box || !viewport) {
+		throw new Error("captureFullElement: element or viewport unavailable");
+	}
+	const fullHeight = Math.ceil(box.height) + 200;
+	if (fullHeight > 8000) {
+		throw new Error(`captureFullElement: element too tall (${fullHeight}px)`);
+	}
+	await page.setViewportSize({ width: viewport.width, height: fullHeight });
+	try {
+		await locator.scrollIntoViewIfNeeded();
+		await locator.screenshot({ path });
+	} finally {
+		await page.setViewportSize(viewport);
+	}
+}
+
+/**
+ * Không tràn ngang ở document. Khi modal đang mở, overlay (`fixed inset-0 … overflow-y-auto`)
+ * là scroll container nên tràn ngang bên trong modal không đẩy được `scrollWidth` của
+ * document — kiểm thêm dialog và overlay của nó.
+ */
+export async function expectNoHorizontalOverflow(page: Page, label: string) {
+	const overflow = await page.evaluate(() => {
+		const doc = document.documentElement;
+		if (doc.scrollWidth > doc.clientWidth) return true;
+		const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+		const overlay = dialog?.parentElement ?? null;
+		return (
+			dialog !== null &&
+			(dialog.scrollWidth > dialog.clientWidth ||
+				(overlay !== null && overlay.scrollWidth > overlay.clientWidth))
+		);
+	});
+	expect(overflow, `không tràn ngang ở ${label}`).toBe(false);
 }
 
 /** Kích hoạt enrollment qua API seam (/api/enrollments/:id/accept).

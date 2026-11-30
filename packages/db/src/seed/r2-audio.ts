@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { z } from "zod";
 import {
 	loadStudyPackSeedData,
@@ -36,12 +36,17 @@ export function loadStudyPackAudioManifest(
 export function collectRequiredAudioKeys(
 	data: ParsedStudyPackSeedData,
 ): Array<{ exerciseId: string; audioKey: string }> {
-	return data.exercises
-		.filter((ex) => ex.audioKey.trim().length > 0)
-		.map((ex) => ({
-			exerciseId: ex.id,
-			audioKey: ex.audioKey.trim(),
-		}));
+	const byKey = new Map<string, { exerciseId: string; audioKey: string }>();
+	for (const ex of data.exercises) {
+		const audioKey = ex.audioKey.trim();
+		if (audioKey.length > 0 && !byKey.has(audioKey)) {
+			byKey.set(audioKey, {
+				exerciseId: ex.id,
+				audioKey,
+			});
+		}
+	}
+	return [...byKey.values()];
 }
 
 function encodeR2ObjectPath(objectKey: string): string {
@@ -243,6 +248,8 @@ export function downloadYoutubeAudioMp3(options: {
 		[
 			"--js-runtimes",
 			"node",
+			"--remote-components",
+			"ejs:github",
 			"-f",
 			"140/bestaudio",
 			"-x",
@@ -291,9 +298,19 @@ export async function syncStudyPackAudioToR2(options: {
 	const data = options.data ?? loadStudyPackSeedData();
 	const required = collectRequiredAudioKeys(data);
 	const manifestByExId = new Map<string, StudyPackAudioManifestEntry>();
+	const manifestByAudioKey = new Map<string, StudyPackAudioManifestEntry>();
 	if (options.manifestPath && existsSync(options.manifestPath)) {
 		for (const entry of loadStudyPackAudioManifest(options.manifestPath)) {
 			manifestByExId.set(entry.exerciseId, entry);
+			const existingByKey = manifestByAudioKey.get(entry.audioKey);
+			if (existingByKey && existingByKey.youtubeId !== entry.youtubeId) {
+				throw new Error(
+					`Conflicting youtubeId in audio manifest for "${entry.audioKey}": "${existingByKey.youtubeId}" vs "${entry.youtubeId}".`,
+				);
+			}
+			if (!existingByKey) {
+				manifestByAudioKey.set(entry.audioKey, entry);
+			}
 		}
 	}
 
@@ -327,7 +344,17 @@ export async function syncStudyPackAudioToR2(options: {
 
 			let bytes: Uint8Array | null = null;
 			if (options.audioDir) {
-				const localPath = resolve(options.audioDir, `${item.exerciseId}.mp3`);
+				const byAudioFileName = resolve(
+					options.audioDir,
+					basename(item.audioKey),
+				);
+				const byExerciseId = resolve(
+					options.audioDir,
+					`${item.exerciseId}.mp3`,
+				);
+				const localPath = existsSync(byAudioFileName)
+					? byAudioFileName
+					: byExerciseId;
 				if (existsSync(localPath)) {
 					bytes = new Uint8Array(readFileSync(localPath));
 				}
@@ -342,7 +369,9 @@ export async function syncStudyPackAudioToR2(options: {
 				});
 			}
 			if (!bytes) {
-				const manifestEntry = manifestByExId.get(item.exerciseId);
+				const manifestEntry =
+					manifestByExId.get(item.exerciseId) ??
+					manifestByAudioKey.get(item.audioKey);
 				if (!manifestEntry) {
 					throw new Error(
 						`Missing audio source for "${item.audioKey}": not found in --audio-dir, source R2 bucket, or manifest.`,

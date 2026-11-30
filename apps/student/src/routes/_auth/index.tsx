@@ -79,75 +79,116 @@ export function StudentOverviewPage() {
 		!isOverviewWrongRole;
 	const placementStatusQuery = useStudentPlacementStatus(canFetchPlacement);
 	const isLoading = meQuery.isLoading || overviewQuery.isLoading;
+	const activeOrgId = useSyncExternalStore(
+		subscribeActiveStudentOrg,
+		getActiveStudentOrgId,
+		getActiveStudentOrgId,
+	);
+	const isOrgAligned =
+		!activeOrgId || meQuery.data?.student.orgId === activeOrgId;
+	const scheduleQuery = useStudentSchedule({
+		enabled:
+			isOrgAligned &&
+			meQuery.data?.student.onboardingCompletedAt != null &&
+			overviewQuery.data != null,
+		orgIdOverride: activeOrgId ?? meQuery.data?.student.orgId,
+	});
 
-	if (isLoading) {
-		return <Loader />;
-	}
-
-	if (meQuery.error) {
-		const err = meQuery.error;
-		const code = isHttpError(err) ? err.code : undefined;
-		if (code === ACCOUNT_ERROR_CODES.TEACHER_ON_STUDENT_PORTAL) {
-			return <Loader />;
+	if (!isLoading) {
+		if (meQuery.error) {
+			const err = meQuery.error;
+			const code = isHttpError(err) ? err.code : undefined;
+			if (code === ACCOUNT_ERROR_CODES.TEACHER_ON_STUDENT_PORTAL) {
+				return <Loader />;
+			}
+			if (code === STUDENT_ERROR_CODES.NOT_LINKED) {
+				return (
+					<StudentShell userEmail={sessionEmail}>
+						<StudentErrorView code={code} userEmail={sessionEmail} />
+					</StudentShell>
+				);
+			}
+			return <StudentErrorView code={code} userEmail={sessionEmail} />;
 		}
-		if (code === STUDENT_ERROR_CODES.NOT_LINKED) {
+
+		if (meQuery.data?.student.onboardingCompletedAt == null) {
+			return <Navigate to="/onboarding" />;
+		}
+
+		if (overviewQuery.error) {
+			const err = overviewQuery.error;
+			const code = isHttpError(err) ? err.code : undefined;
+			if (code === ACCOUNT_ERROR_CODES.TEACHER_ON_STUDENT_PORTAL) {
+				return <Loader />;
+			}
 			return (
-				<StudentShell userEmail={sessionEmail}>
-					<StudentErrorView code={code} userEmail={sessionEmail} />
+				<StudentShell
+					userName={meQuery.data?.student.name}
+					userEmail={sessionEmail ?? meQuery.data?.user.email}
+				>
+					<StudentErrorView
+						code={code}
+						userEmail={sessionEmail ?? meQuery.data?.user.email}
+					/>
 				</StudentShell>
 			);
 		}
-		return <StudentErrorView code={code} userEmail={sessionEmail} />;
-	}
-
-	if (meQuery.data?.student.onboardingCompletedAt == null) {
-		return <Navigate to="/onboarding" />;
-	}
-
-	if (overviewQuery.error) {
-		const err = overviewQuery.error;
-		const code = isHttpError(err) ? err.code : undefined;
-		if (code === ACCOUNT_ERROR_CODES.TEACHER_ON_STUDENT_PORTAL) {
-			return <Loader />;
-		}
-		return (
-			<StudentShell
-				userName={meQuery.data?.student.name}
-				userEmail={sessionEmail ?? meQuery.data?.user.email}
-			>
-				<StudentErrorView
-					code={code}
-					userEmail={sessionEmail ?? meQuery.data?.user.email}
-				/>
-			</StudentShell>
-		);
 	}
 
 	const me = meQuery.data;
 	const overview = overviewQuery.data;
+	const isScheduleWrongRole =
+		isHttpError(scheduleQuery.error) &&
+		scheduleQuery.error.code === ACCOUNT_ERROR_CODES.TEACHER_ON_STUDENT_PORTAL;
 
-	if (!me || !overview) {
+	if (!isLoading && (!me || !overview || isScheduleWrongRole)) {
 		return <Loader />;
 	}
 
+	// Một StudentShell chung cho lúc tải và lúc đã có dữ liệu: dựng lại khung sẽ
+	// làm mất focus bàn phím và đóng drawer mobile đang mở.
 	return (
-		<StudentOverviewContent
-			me={me}
-			overview={overview}
-			placementStatus={
-				placementStatusQuery.isError ? undefined : placementStatusQuery.data
-			}
-		/>
+		<StudentShell
+			userName={me?.student.name}
+			userEmail={me?.user.email ?? sessionEmail}
+			showWrongRoleNotice={!isLoading}
+		>
+			{isLoading || !me || !overview ? (
+				<>
+					<p role="status" className="text-muted-foreground text-sm">
+						Đang tải trang chủ…
+					</p>
+					<div aria-hidden="true" className="mt-4 grid gap-4">
+						<div className="h-24 animate-pulse rounded-xl bg-muted" />
+						<div className="h-40 animate-pulse rounded-xl bg-muted" />
+					</div>
+				</>
+			) : (
+				<StudentOverviewContent
+					me={me}
+					overview={overview}
+					isOrgAligned={isOrgAligned}
+					scheduleQuery={scheduleQuery}
+					placementStatus={
+						placementStatusQuery.isError ? undefined : placementStatusQuery.data
+					}
+				/>
+			)}
+		</StudentShell>
 	);
 }
 
 function StudentOverviewContent({
 	me,
 	overview,
+	isOrgAligned,
+	scheduleQuery,
 	placementStatus,
 }: {
 	me: StudentMe;
 	overview: StudentOverview;
+	isOrgAligned: boolean;
+	scheduleQuery: ReturnType<typeof useStudentSchedule>;
 	placementStatus: StudentPlacementStatusResponse | undefined;
 }) {
 	const navigate = useNavigate();
@@ -186,28 +227,8 @@ function StudentOverviewContent({
 		}
 	}, [queryClient, todayISO]);
 
-	const activeOrgId = useSyncExternalStore(
-		subscribeActiveStudentOrg,
-		getActiveStudentOrgId,
-		getActiveStudentOrgId,
-	);
-	const isOrgAligned = !activeOrgId || me.student.orgId === activeOrgId;
-	const effectiveOrgId = activeOrgId ?? me.student.orgId;
-
-	const scheduleQuery = useStudentSchedule({
-		enabled: isOrgAligned,
-		orgIdOverride: effectiveOrgId,
-	});
 	const vocabQuery = useVocabOverview();
 	const invoicesQuery = useStudentInvoices();
-
-	if (
-		scheduleQuery.error &&
-		isHttpError(scheduleQuery.error) &&
-		scheduleQuery.error.code === ACCOUNT_ERROR_CODES.TEACHER_ON_STUDENT_PORTAL
-	) {
-		return <Loader />;
-	}
 
 	const handleAcceptEnrollment = (enrollmentId: string) => {
 		acceptEnrollmentMutation.mutate(enrollmentId, {
@@ -264,7 +285,7 @@ function StudentOverviewContent({
 	};
 
 	return (
-		<StudentShell userName={me.student.name} userEmail={me.user.email}>
+		<>
 			<GreetingHeader
 				studentName={me.student.name}
 				dueSoonCount={nextTask.dueSoonCount}
@@ -365,7 +386,7 @@ function StudentOverviewContent({
 				<StudentVocabEntrySection className="mt-0" />
 				<TuitionSummaryCard summary={tuitionSummary} />
 			</div>
-		</StudentShell>
+		</>
 	);
 }
 

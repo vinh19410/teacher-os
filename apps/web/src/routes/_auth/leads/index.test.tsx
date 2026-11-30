@@ -155,6 +155,67 @@ describe("màn /leads (#506 phase 4)", () => {
 		expect(table.getByText("Mới")).toBeTruthy();
 	});
 
+	it("ẩn cột trống và ghi Chưa cung cấp khi lead chưa có khóa, hình thức, lịch (#974)", async () => {
+		renderRoute(
+			seedResponse({
+				rows: [
+					row({
+						id: "lead-empty",
+						course: "",
+						studyMode: "",
+						studyDays: "",
+						timeSlot: "",
+					}),
+				],
+			}),
+		);
+		await screen.findByText("Nguyễn Thu Hà");
+		const table = within(screen.getByTestId("leads-table"));
+		expect(table.queryByRole("columnheader", { name: "Khóa" })).toBeNull();
+		expect(table.queryByRole("columnheader", { name: "Hình thức" })).toBeNull();
+		expect(
+			table.queryByRole("columnheader", { name: "Lịch mong muốn" }),
+		).toBeNull();
+
+		fireEvent.click(screen.getByText("Nguyễn Thu Hà"));
+		const dialog = await screen.findByRole("dialog");
+		expect(within(dialog).getAllByText("Chưa cung cấp")).toHaveLength(3);
+	});
+
+	it("hiện Chưa cung cấp trên hàng thiếu ở cột còn hiện và bỏ qua khoảng trắng (#974)", async () => {
+		renderRoute(
+			seedResponse({
+				rows: [
+					row({
+						id: "lead-has-course",
+						name: "Học viên Có Khóa",
+						course: "ielts-foundation",
+						studyMode: "",
+						studyDays: "   ",
+						timeSlot: "",
+					}),
+					row({
+						id: "lead-no-course",
+						name: "Học viên Thiếu Khóa",
+						course: "  ",
+						studyMode: "",
+						studyDays: "",
+						timeSlot: "",
+					}),
+				],
+			}),
+		);
+		await screen.findByText("Học viên Có Khóa");
+		const table = within(screen.getByTestId("leads-table"));
+		expect(table.getByRole("columnheader", { name: "Khóa" })).toBeTruthy();
+		expect(table.queryByRole("columnheader", { name: "Hình thức" })).toBeNull();
+		expect(
+			table.queryByRole("columnheader", { name: "Lịch mong muốn" }),
+		).toBeNull();
+		expect(table.getByText("IELTS Foundation (0–3.0)")).toBeTruthy();
+		expect(table.getByText("Chưa cung cấp")).toBeTruthy();
+	});
+
 	it("badge đếm chip trạng thái lấy từ counts server", async () => {
 		renderRoute();
 		await screen.findByText("Nguyễn Thu Hà");

@@ -94,7 +94,7 @@ test("enroll học viên vào lớp → kích hoạt derive gói từ lớp, det
 		.click();
 	await classDialog.getByRole("button", { name: "T2", exact: true }).click();
 	await classDialog
-		.getByLabel("Template giáo trình")
+		.getByLabel("Mẫu giáo trình")
 		.selectOption({ label: templateLabel });
 	await expect(classDialog.getByLabel("Tổng số buổi")).toHaveValue("12");
 	await classDialog.getByLabel("Học phí / học viên (VND)").fill("500000");

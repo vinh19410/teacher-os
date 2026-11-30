@@ -859,7 +859,7 @@ Tuition transfer matching (#320) uses standard SePay (`my.sepay.vn`) instead of 
        - Staging: `https://api.staging.teacheros.io.vn/webhooks/sepay`
      - **Sự kiện:** `Tiền vào` (`Money in` / `In_only`).
      - **Content-Type:** `application/json`, bật **Tự động thử lại (Auto retry)**.
-     - **Điều kiện lọc:** chọn tài khoản ngân hàng nhận học phí (nếu dùng VA theo nội dung `TKP` như `MMY`, gắn VA tương ứng trên `my.sepay.vn`); khuyến nghị bật **Nhận diện mã thanh toán** tiền tố `MSMY` dài **8 ký tự sau tiền tố** (tổng 12 ký tự `MSMYxxxxxxxx`, gồm chữ + số, hoặc để trống để server tự trích `MSMY...` / legacy `TOS...` không phân biệt hoa thường, kể cả khi dính liền `TKPMMYMSMY...`).
+     - **Điều kiện lọc:** chọn tài khoản ngân hàng nhận học phí (nếu bật lọc theo VA trên `my.sepay.vn`, SePay sẽ không đẩy webhook với giao dịch thiếu `TKP<va>` — các giao dịch đó chỉ vào qua nút **Đối soát**; để webhook tự gạch nợ cả trường hợp phụ huynh gõ thiếu `TKP<va>`, gắn điều kiện lọc theo **tài khoản ngân hàng gốc** và để server tự lọc theo VA + mã hóa đơn của tổ chức); khuyến nghị bật **Nhận diện mã thanh toán** tiền tố `MSMY` dài **8 ký tự sau tiền tố** (tổng 12 ký tự `MSMYxxxxxxxx`, gồm chữ + số, hoặc để trống để server tự trích `MSMY...` / legacy `TOS...` không phân biệt hoa thường, kể cả khi dính liền `TKPMMYMSMY...`, `SEVQRTKPMMYMSMY...`, `TKPMMYTOS...`).
      - **Xác thực:** chọn **`HMAC-SHA256`** (`X-SePay-Signature` + `X-SePay-Timestamp`) và copy **Secret Key** ngay lúc tạo (chỉ hiện đầy đủ 1 lần).
    - *(Tùy chọn cho nút Đối soát)* Vào **Cấu hình công ty → API Access → + Thêm API** tạo **API Token** (64 ký tự).
 2. Đặt secret/var trên **GitHub Environment** của từng stage (`production` hoặc `staging`, tách riêng — không đặt ở mức Repository):
@@ -876,7 +876,7 @@ Tuition transfer matching (#320) uses standard SePay (`my.sepay.vn`) instead of 
 ### Lưu ý vận hành
 
 - SePay tự retry webhook tối đa 7 lần theo Fibonacci (~33 phút) khi gặp lỗi mạng, timeout hoặc HTTP khác 200/201; nếu quá 33 phút vẫn thất bại, có thể bấm **Replay** trên `my.sepay.vn` hoặc bấm nút **Đối soát** trên app (quét 7 ngày gần nhất qua `GET /v2/transactions`, chống trùng 2 tầng theo `provider_txn_id` và fingerprint `reference_code + amount + transaction_date`).
-- Khi giáo viên cấu hình **Mã VA theo nội dung** (`vaCode`, VD: `MMY`), cả webhook lẫn nút **Đối soát** đều lọc đúng các giao dịch có `subAccount`/`va` khớp `MMY` hoặc `TKPMMY` (fallback tìm `TKPMMY` trong nội dung nếu `subAccount` rỗng), giúp tiền chuyển cá nhân không qua VA vào cùng STK gốc không bị đẩy vào hàng đợi `unmatched`.
+- Khi giáo viên cấu hình **Mã VA theo nội dung** (`vaCode`, VD: `MMY`), cả webhook lẫn nút **Đối soát** ưu tiên khớp các giao dịch có `subAccount`/`va` khớp `MMY` hoặc `TKPMMY` (fallback tìm `(SEVQR)TKPMMY` trong nội dung nếu `subAccount` rỗng). Khi `subAccount`/`va` rỗng và thiếu tiền tố `TKP<va>` (do phụ huynh tự gõ nội dung), giao dịch vào đúng STK gốc vẫn được khớp/ghi nhận nếu mã thanh toán trùng một hóa đơn thuộc chính tổ chức đó (kể cả ghi nhận `invoice_paid` vào hàng đợi khi hóa đơn đã thu đủ), trong khi tiền cá nhân không mã, mã lạ, mã của tổ chức khác hoặc giao dịch mang `subAccount` thuộc VA khác vẫn bị lọc bỏ. Các STK cũ trong `past_bank_account_xids` đang được tổ chức khác (hoặc chính tổ chức) liên kết active cũng được bỏ qua để tránh ghi chéo sổ.
 - Nếu giáo viên dùng ngân hàng BIDV cá nhân/hộ KD, OCB, MSB hoặc KienLongBank mà không dùng VA TKP, nhập **số tài khoản ảo (VA)** vào ô **Số tài khoản** trên `/teacher/profile` và để trống **Mã VA theo nội dung**.
 
 ## Built-in vocabulary library (migration 0037) — issue #361
@@ -1048,3 +1048,17 @@ gọi cùng endpoint phải 403 `ACCOUNT_NOT_ADMIN`.
 - **Trước khi merge vào `main`:** export D1 (`wrangler d1 export … --remote`) hoặc ghi bookmark Time Travel.
 - **Sau deploy:** kiểm `/readyz` trả `200`.
 - **Rollback:** probe `/readyz` (`apps/server/src/routes/readiness.ts`) so khớp chính xác tổng số cột, nên không lùi riêng Worker về bản trước `0101` trên D1 đã migrate. Ưu tiên forward-fix; không `DROP COLUMN` hay đổi index bằng tay khi `d1_migrations` đã ghi nhận `0101`.
+
+## Index đọc trang giáo viên (migration 0102) — issue #1068
+
+- **Hình dạng migration:** `0102_teacher_page_read_indexes.sql` là migration **index-only**: tạo `class_assignment_org_pack_idx` trên `class_assignment(org_id, class_study_pack_id)` và `quiz_attempt_org_status_mode_idx` trên `quiz_attempt(org_id, status, mode)` (non-unique). Không tạo/sửa bảng hay cột, không sửa dữ liệu.
+- **Trước khi merge vào `main`:** export D1 (`wrangler d1 export … --remote`) hoặc ghi bookmark Time Travel.
+- **Sau deploy:** `/readyz` lấy tên index từ schema (`apps/server/src/routes/readiness.ts`), nên chỉ trả `200` sau khi `0102` áp xong.
+- **Rollback:** như `0103` bên dưới: không đổi số cột nên lùi riêng Worker vẫn giữ `/readyz` `200`; không `DROP INDEX` tay khi `d1_migrations` đã ghi nhận `0102`. Ưu tiên forward-fix.
+
+## Index `lesson(date, status)` cho cron nhắc link buổi học (migration 0103) — issue #1053
+
+- **Hình dạng migration:** `0103_lesson_date_status_idx.sql` là migration **thuần cộng thêm (index-only)** — chỉ chạy ``CREATE INDEX `lesson_date_status_idx` ON `lesson` (`date`,`status`);`` (non-unique), không tạo/sửa bảng hay cột và không sửa dữ liệu cũ. Phục vụ truy vấn cron `runSessionLinkReminderCron` (`WHERE date IN (?, ?) AND status = 'upcoming'`) tránh quét toàn bảng `lesson` mỗi 10 phút.
+- **Trước khi merge vào `main`:** ghi lại bookmark **D1 Time Travel** hoặc export D1 (`wrangler d1 export … --remote`) trước khi promote.
+- **Sau deploy:** `/readyz` (`apps/server/src/routes/readiness.ts`) tự động đưa `lesson_date_status_idx` vào `REQUIRED_OBJECTS`, nên chỉ trả `200 {"ok":true}` sau khi `0103` áp thành công (trả `503 {"ok":false}` nếu Worker mới chạy trên D1 chưa có `0103`).
+- **Rollback:** khác với `0101` (thêm cột), `0103` không làm thay đổi `REQUIRED_COLUMN_TOTAL` và `PROBE_QUERY` chỉ lọc theo danh sách `REQUIRED_OBJECTS` của bundle đang chạy — nên lùi riêng Worker về bản ngay trước `0103` trên D1 đã migrate vẫn giữ `/readyz` trả `200 {"ok":true}`. **Tuyệt đối không** chạy `DROP INDEX lesson_date_status_idx` thủ công trên D1 khi rollback vì `d1_migrations` đã ghi nhận `0103_lesson_date_status_idx.sql` (lần deploy sau không chạy lại `0103` và `/readyz` sẽ fail `503`). Ưu tiên forward-fix.

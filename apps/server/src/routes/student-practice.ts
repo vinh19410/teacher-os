@@ -767,6 +767,8 @@ export function studentPracticeRoutes(deps: PracticeRouteDeps) {
 			// chính sách guard với luồng assignment (parse fallback []).
 			return c.json({ error: "test not found" }, 404);
 		}
+		c.header("Cache-Control", "no-store");
+		c.header("Vary", "Cookie, x-student-org-id");
 		c.header("X-Server-Now", getNow().toISOString());
 		return c.json(verified);
 	});

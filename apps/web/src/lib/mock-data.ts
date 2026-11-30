@@ -214,6 +214,8 @@ export interface ClassGroup {
 	/** Raw string: JSON `{days,start,end}` (new) or legacy free text. */
 	schedule: string;
 	sessionsDone: number;
+	/** Buổi đã diễn ra (theo ngày hoặc đã điểm danh), tách khỏi `sessionsDone`. */
+	sessionsElapsed?: number;
 	sessionsTotal: number;
 	status: ClassStatus;
 	startDate: string;
@@ -270,7 +272,7 @@ export interface Syllabus {
 	modules: SyllabusModule[];
 }
 
-/** Template giáo trình dùng chung — `classId` chắc chắn null (issue #394). */
+/** Mẫu giáo trình dùng chung — `classId` chắc chắn null (issue #394). */
 export type SyllabusTemplate = Syllabus & { classId: null };
 
 /** Giáo trình của một lớp — bản copy với `classId` trỏ đúng lớp đó (issue #394). */

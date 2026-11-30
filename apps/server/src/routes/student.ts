@@ -2547,6 +2547,8 @@ export function studentRoutes(deps: StudentRouteDeps) {
 					}
 				: null,
 		};
+		c.header("Cache-Control", "no-store");
+		c.header("Vary", "Cookie, x-student-org-id");
 		c.header("X-Server-Now", getNow().toISOString());
 		return c.json(detail);
 	});

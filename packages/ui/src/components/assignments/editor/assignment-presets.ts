@@ -160,7 +160,7 @@ export const SKILLS: SkillPreset[] = [
 		parts: [
 			{
 				id: "task1",
-				label: "Task 1 · 150 từ",
+				label: "Bài 1 · 150 từ",
 				spec: "Academic · 150 từ · 20 phút",
 				help: "Mô tả biểu đồ, bảng, bản đồ hoặc quy trình. Ảnh biểu đồ chưa đính trong bản này.",
 				types: [
@@ -172,7 +172,7 @@ export const SKILLS: SkillPreset[] = [
 			},
 			{
 				id: "task2",
-				label: "Task 2 · 250 từ",
+				label: "Bài 2 · 250 từ",
 				spec: "Academic · 250 từ · 40 phút",
 				help: "Học viên thấy đúng đoạn văn này. Không cần đính ảnh cho Task 2.",
 				types: [
@@ -228,7 +228,7 @@ export const SKILLS: SkillPreset[] = [
 				qStart: 27,
 				types: [
 					{ id: "ynng", label: "Yes / No / NG" },
-					{ id: "mcq", label: "Multiple choice" },
+					{ id: "mcq", label: "Trắc nghiệm" },
 					{ id: "features", label: "Matching features" },
 					{ id: "flowchart", label: "Flow-chart completion" },
 				],
@@ -251,7 +251,7 @@ export const SKILLS: SkillPreset[] = [
 				qStart: 1,
 				types: [
 					{ id: "form", label: "Form completion" },
-					{ id: "mcq1", label: "Multiple choice" },
+					{ id: "mcq1", label: "Trắc nghiệm" },
 				],
 			},
 			{
@@ -269,10 +269,10 @@ export const SKILLS: SkillPreset[] = [
 				id: "s3",
 				label: "Section 3",
 				spec: "Section 3 · ~10 phút",
-				help: "Thảo luận học thuật. Multiple choice và flowchart hay gặp. Đáp án khóa để chấm tự động.",
+				help: "Thảo luận học thuật. Trắc nghiệm và lưu đồ hay gặp. Đáp án khóa để chấm tự động.",
 				qStart: 21,
 				types: [
-					{ id: "mcq3", label: "Multiple choice" },
+					{ id: "mcq3", label: "Trắc nghiệm" },
 					{ id: "flow", label: "Flow-chart" },
 				],
 			},
@@ -345,7 +345,7 @@ export const SKILLS: SkillPreset[] = [
 				help: "Bài tập ngữ pháp tự chấm. Câu điền từ dùng ____ để đánh dấu chỗ trống; câu viết lại có thể để nguyên câu gốc.",
 				qStart: 1,
 				types: [
-					{ id: "mcq", label: "Multiple choice" },
+					{ id: "mcq", label: "Trắc nghiệm" },
 					{ id: "gap", label: "Gap-fill" },
 					{ id: "transform", label: "Sentence transformation" },
 				],
@@ -367,7 +367,7 @@ export const SKILLS: SkillPreset[] = [
 				help: "Bài tập từ vựng tự chấm. Dạng nối từ khóa đáp án từ Ngân hàng lựa chọn A–H; câu điền từ dùng ____.",
 				qStart: 1,
 				types: [
-					{ id: "mcq", label: "Multiple choice" },
+					{ id: "mcq", label: "Trắc nghiệm" },
 					{ id: "match", label: "Matching" },
 					{ id: "gap", label: "Gap-fill" },
 				],

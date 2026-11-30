@@ -44,6 +44,7 @@ import { KernelSubmitNotice } from "@/components/modals/kernel-submit-notice";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ChipFilter } from "@/components/ui/chip-filter";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { SectionLabel } from "@/components/ui/section-label";
 import {
 	ASSIGNMENT_TEST_DRAFT_SCHEMA_VERSION,
@@ -282,22 +283,34 @@ export function TestBuilderShell({
 		setHeader((current) => ({ ...current, ...patch }));
 	}
 
-	function handleSkillChange(skill: string) {
-		const hasWork =
-			Object.values(assigned).some(Boolean) ||
-			Object.values(slotDrafts).some(Boolean);
-		if (
-			hasWork &&
-			!window.confirm(
-				"Đổi kỹ năng sẽ xóa các part đã gán và bản nháp slot của kỹ năng cũ. Tiếp tục?",
-			)
-		)
-			return;
+	const [pendingConfirm, setPendingConfirm] = useState<
+		| { kind: "skill"; skill: string; message: string }
+		| { kind: "type"; message: string; patch: Partial<ComposerValue> }
+		| null
+	>(null);
+
+	function applySkillChange(skill: string) {
 		setHeader((current) => ({ ...current, skill }));
 		setAssigned({});
 		setOverrides({});
 		setSlotDrafts({});
 		setComposer(null);
+	}
+
+	function handleSkillChange(skill: string) {
+		const hasWork =
+			Object.values(assigned).some(Boolean) ||
+			Object.values(slotDrafts).some(Boolean);
+		if (hasWork) {
+			setPendingConfirm({
+				kind: "skill",
+				skill,
+				message:
+					"Đổi kỹ năng sẽ xóa các part đã gán và bản nháp slot của kỹ năng cũ. Tiếp tục?",
+			});
+			return;
+		}
+		applySkillChange(skill);
 	}
 
 	async function persistParts(
@@ -428,10 +441,13 @@ export function TestBuilderShell({
 		// lockPart: skill/part không bao giờ đến từ UI; patch lạ bị bỏ.
 		if (change === "skill" || change === "part") return;
 		if (change === "type" && hasAuthoringContent(composer.value)) {
-			const ok = window.confirm(
-				"Đổi dạng đề sẽ xóa câu hỏi, đáp án và câu lệnh đã soạn của dạng hiện tại. Tiếp tục?",
-			);
-			if (!ok) return;
+			setPendingConfirm({
+				kind: "type",
+				message:
+					"Đổi dạng đề sẽ xóa câu hỏi, đáp án và câu lệnh đã soạn của dạng hiện tại. Tiếp tục?",
+				patch,
+			});
+			return;
 		}
 		const value = applyComposerFieldChange(composer.value, patch);
 		setComposer({ ...composer, value });
@@ -847,6 +863,31 @@ export function TestBuilderShell({
 					onPick={(promptId) => handleAssign(pickerSlot.part, promptId)}
 				/>
 			)}
+			<ConfirmDialog
+				open={pendingConfirm !== null}
+				title="Đổi nội dung đã soạn?"
+				description={pendingConfirm?.message ?? ""}
+				confirmLabel="Tiếp tục"
+				onClose={() => setPendingConfirm(null)}
+				onConfirm={() => {
+					const pending = pendingConfirm;
+					setPendingConfirm(null);
+					if (!pending) return;
+					if (pending.kind === "skill") {
+						applySkillChange(pending.skill);
+						return;
+					}
+					if (!composer) return;
+					const value = applyComposerFieldChange(composer.value, pending.patch);
+					setComposer({ ...composer, value });
+					if (composer.promptId === null) {
+						setSlotDrafts((current) => ({
+							...current,
+							[composer.part]: value,
+						}));
+					}
+				}}
+			/>
 		</div>
 	);
 }

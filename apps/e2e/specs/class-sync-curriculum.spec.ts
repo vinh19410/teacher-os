@@ -91,6 +91,17 @@ async function assertNoHorizontalOverflow(page: Page, includeDialog: boolean) {
 	expect(overflow).toBe(false);
 }
 
+function futureMondayISO(): string {
+	const now = new Date();
+	const vn = new Date(now.getTime() + 7 * 3600 * 1000);
+	const base = new Date(
+		Date.UTC(vn.getUTCFullYear(), vn.getUTCMonth(), vn.getUTCDate() + 14),
+	);
+	const delta = (8 - base.getUTCDay()) % 7;
+	base.setUTCDate(base.getUTCDate() + delta);
+	return base.toISOString().slice(0, 10);
+}
+
 test("1. Giáo viên sync lại giáo trình sau khi template cập nhật, giữ tiến độ và pass 3 viewport Light/Dark (#700)", async ({
 	page,
 }) => {
@@ -301,13 +312,13 @@ test("1. Giáo viên sync lại giáo trình sau khi template cập nhật, gi�
 	await expect(page.getByText("Đã đồng bộ với template gốc")).toBeVisible();
 	await expect(syncBtn).toBeDisabled();
 
-	// StatCard cập nhật sang 0/4 và 4 bài trong syllabus.
+	// StatCard cập nhật sang 0/4 và 4 bài trong giáo trình.
 	const doneCard = page.locator("div.rounded-xl", {
-		has: page.getByText("buổi đã học", { exact: true }),
+		has: page.getByText("buổi đã diễn ra", { exact: true }),
 	});
 	await expect(doneCard.getByText("0/4", { exact: true })).toBeVisible();
 	const syCard = page.locator("div.rounded-xl", {
-		has: page.getByText("bài trong syllabus", { exact: true }),
+		has: page.getByText("bài trong giáo trình", { exact: true }),
 	});
 	await expect(syCard.getByText("4", { exact: true })).toBeVisible();
 
@@ -347,7 +358,7 @@ test("2. Lớp đã có học viên và lịch buổi thực tế giữ nguyên 
 	const classId = await seedDatedClass(page, {
 		name: `E2E 700 Lớp Real ${stamp}`,
 		templateId: tpl.templateId,
-		startDate: "2026-11-16",
+		startDate: futureMondayISO(),
 		schedule: { days: [0], start: "19:00", end: "20:30" },
 		sessionsTotal: 3,
 		students: {
@@ -394,11 +405,11 @@ test("2. Lớp đã có học viên và lịch buổi thực tế giữ nguyên 
 	await expect(syncDialog).toBeHidden();
 
 	const doneCard = page.locator("div.rounded-xl", {
-		has: page.getByText("buổi đã học", { exact: true }),
+		has: page.getByText("buổi đã diễn ra", { exact: true }),
 	});
 	await expect(doneCard.getByText("0/3", { exact: true })).toBeVisible();
 	const syCard = page.locator("div.rounded-xl", {
-		has: page.getByText("bài trong syllabus", { exact: true }),
+		has: page.getByText("bài trong giáo trình", { exact: true }),
 	});
 	await expect(syCard.getByText("5", { exact: true })).toBeVisible();
 
@@ -482,7 +493,7 @@ test("3. Template gốc bị xóa cho phép chọn template thay thế và đồ
 	await page.setViewportSize({ width: 1280, height: 720 });
 
 	await dialog
-		.getByLabel("Template giáo trình")
+		.getByLabel("Mẫu giáo trình")
 		.selectOption({ label: `${tpl2Name} · 2 buổi` });
 	await dialog
 		.getByRole("button", { name: "Đồng bộ giáo trình", exact: true })

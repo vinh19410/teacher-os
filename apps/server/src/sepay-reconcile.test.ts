@@ -362,4 +362,212 @@ describe("SePay API v2 reconcile & cross-channel dedup (#320)", () => {
 		expect(inv?.paidAmount).toBe(400000);
 		expect(inv?.status).toBe("paid");
 	});
+
+	test("reconcile matches missing-TKP and glued transfers for own invoices while still filtering personal/unknown/foreign/other-VA credits", async () => {
+		await libsql
+			.update(orgBankLink)
+			.set({
+				vaCode: "MMY",
+				pastBankAccountXids: "[]",
+				lastReconciledAt: 0,
+			})
+			.where(eq(orgBankLink.orgId, orgId));
+
+		await client.execute(
+			"INSERT INTO organization (id, name, created_at) VALUES ('org-foreign', 'Foreign Academy', 1000)",
+		);
+		await client.execute(
+			"INSERT INTO student (id, org_id, name, phone, email, zalo, created_at) VALUES ('stu-foreign', 'org-foreign', 'HV Foreign', '0909', 'f@t.local', '', 1)",
+		);
+		await libsql.insert(invoice).values([
+			{
+				id: "inv-va-notkp",
+				orgId,
+				studentId: "stu-1",
+				amount: 300000,
+				status: "unpaid",
+				paymentCode: "MSMY8888BBBB",
+				payToken: "tok-va-notkp-123456",
+			},
+			{
+				id: "inv-va-tos",
+				orgId,
+				studentId: "stu-1",
+				amount: 250000,
+				status: "unpaid",
+				paymentCode: "TOS8888CCCC",
+				payToken: "tok-va-tos-1234567",
+			},
+			{
+				id: "inv-foreign-1",
+				orgId: "org-foreign",
+				studentId: "stu-foreign",
+				amount: 500000,
+				status: "unpaid",
+				paymentCode: "MSMYFFFF1111",
+				payToken: "tok-foreign-123456",
+			},
+		]);
+
+		pages = [
+			{
+				data: [
+					txV2({
+						id: "uuid-notkp-1",
+						accountNumber: "0123456789",
+						va: "",
+						amountIn: 100000,
+						transactionContent: "MSMY8888BBBB hoc phi",
+						referenceNumber: "FT-NOTKP-1",
+					}),
+					txV2({
+						id: "uuid-glued-1",
+						accountNumber: "0123456789",
+						va: "",
+						amountIn: 200000,
+						transactionContent: "SEVQRTKPMMYMSMY8888BBBB",
+						referenceNumber: "FT-GLUED-1",
+					}),
+					txV2({
+						id: "uuid-glued-tos",
+						accountNumber: "0123456789",
+						va: "",
+						amountIn: 250000,
+						transactionContent: "TKPMMYTOS8888CCCC",
+						referenceNumber: "FT-GLUED-TOS",
+					}),
+					txV2({
+						id: "uuid-notkp-paid",
+						accountNumber: "0123456789",
+						va: "",
+						amountIn: 150000,
+						transactionContent: "MSMY8888AAAA hoc phi",
+						referenceNumber: "FT-NOTKP-PAID",
+					}),
+					txV2({
+						id: "uuid-skip-nocode",
+						accountNumber: "0123456789",
+						va: "",
+						amountIn: 50000,
+						transactionContent: "chuyen khoan ca nhan",
+						referenceNumber: "FT-SKIP-NOCODE",
+					}),
+					txV2({
+						id: "uuid-skip-unknown",
+						accountNumber: "0123456789",
+						va: "",
+						amountIn: 50000,
+						transactionContent: "MSMYZZZZ9999",
+						referenceNumber: "FT-SKIP-UNKNOWN",
+					}),
+					txV2({
+						id: "uuid-skip-foreign",
+						accountNumber: "0123456789",
+						va: "",
+						amountIn: 50000,
+						transactionContent: "MSMYFFFF1111",
+						referenceNumber: "FT-SKIP-FOREIGN",
+					}),
+					txV2({
+						id: "uuid-skip-other-va",
+						accountNumber: "0123456789",
+						va: "OTHER",
+						amountIn: 50000,
+						transactionContent: "TKPOTHER MSMY8888BBBB",
+						referenceNumber: "FT-SKIP-OTHER-VA",
+					}),
+				],
+				hasMore: false,
+				currentPage: 1,
+				lastPage: 1,
+			},
+		];
+
+		const res = await api("/api/bank-link/reconcile", {});
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({
+			scanned: 4,
+			matched: 3,
+			unmatched: 1,
+		});
+
+		const [invNoTkp] = await libsql
+			.select()
+			.from(invoice)
+			.where(eq(invoice.id, "inv-va-notkp"));
+		expect(invNoTkp?.paidAmount).toBe(300000);
+		expect(invNoTkp?.status).toBe("paid");
+
+		const [invTos] = await libsql
+			.select()
+			.from(invoice)
+			.where(eq(invoice.id, "inv-va-tos"));
+		expect(invTos?.paidAmount).toBe(250000);
+		expect(invTos?.status).toBe("paid");
+
+		const [invPaid] = await libsql
+			.select()
+			.from(invoice)
+			.where(eq(invoice.id, "inv-va-2"));
+		expect(invPaid?.paidAmount).toBe(400000);
+
+		const [paidRetryRow] = await libsql
+			.select()
+			.from(paymentTransaction)
+			.where(eq(paymentTransaction.providerTxnId, "uuid-notkp-paid"));
+		expect(paidRetryRow?.matchStatus).toBe("unmatched");
+		expect(paidRetryRow?.unmatchedReason).toBe("invoice_paid");
+	});
+
+	test("reconcile skips pastBankAccountXids that are actively linked by another org", async () => {
+		await libsql.insert(orgBankLink).values({
+			orgId: "org-foreign",
+			status: "linked",
+			brandName: "MBBank",
+			bankBin: "970422",
+			bankCode: "MB",
+			accountNumber: "0888777666",
+			vaCode: "",
+			accountHolderName: "FOREIGN",
+			pastBankAccountXids: "[]",
+		});
+		await libsql
+			.update(orgBankLink)
+			.set({
+				pastBankAccountXids: JSON.stringify(["0888777666"]),
+				lastReconciledAt: 0,
+			})
+			.where(eq(orgBankLink.orgId, orgId));
+
+		pages = [
+			{
+				data: [
+					txV2({
+						id: "uuid-claimed-past",
+						accountNumber: "0888777666",
+						va: "",
+						amountIn: 500000,
+						transactionContent: "chuyen khoan",
+						referenceNumber: "FT-CLAIMED-PAST",
+					}),
+				],
+				hasMore: false,
+				currentPage: 1,
+				lastPage: 1,
+			},
+		];
+
+		const res = await api("/api/bank-link/reconcile", {});
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({
+			scanned: 0,
+			matched: 0,
+			unmatched: 0,
+		});
+		const rows = await libsql
+			.select()
+			.from(paymentTransaction)
+			.where(eq(paymentTransaction.providerTxnId, "uuid-claimed-past"));
+		expect(rows).toHaveLength(0);
+	});
 });

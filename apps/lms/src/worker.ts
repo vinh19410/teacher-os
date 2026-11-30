@@ -36,6 +36,33 @@ function permanentRedirect(location: string): Response {
 	});
 }
 
+const SIGNUP_ALIAS_PATHS = new Set(["/register", "/signup", "/auth/register"]);
+
+/** GET /register, /signup, /auth/register → /login?tab=signup (#895). */
+export function signupAliasLocation(url: URL): string | null {
+	const pathname = url.pathname.replace(/\/+$/, "") || "/";
+	if (!SIGNUP_ALIAS_PATHS.has(pathname)) return null;
+	const dest = new URL(url.href);
+	dest.pathname = "/login";
+	const existingTab = dest.searchParams.get("tab");
+	if (existingTab !== "signin" && existingTab !== "signup") {
+		dest.searchParams.set("tab", "signup");
+	}
+	return dest.toString();
+}
+
+function temporaryRedirect(location: string): Response {
+	return new Response(null, {
+		status: 302,
+		statusText: "Found",
+		headers: {
+			Location: location,
+			"Cache-Control": "no-store",
+			"Strict-Transport-Security": HSTS_HEADER_VALUE,
+		},
+	});
+}
+
 function plainTextNotFound(
 	request: Request,
 	env: WorkerEnv,
@@ -109,6 +136,14 @@ export async function handleLmsRequest(
 	const httpsRedirect = shouldRedirectToHttps(request);
 	if (httpsRedirect) {
 		return permanentRedirect(httpsRedirect);
+	}
+
+	// 0c. Alias đăng ký phổ biến → tab Đăng ký trên /login (#895).
+	if (request.method === "GET" || request.method === "HEAD") {
+		const signupAlias = signupAliasLocation(url);
+		if (signupAlias) {
+			return temporaryRedirect(signupAlias);
+		}
 	}
 
 	// 1. Block dotfiles and path traversal immediately

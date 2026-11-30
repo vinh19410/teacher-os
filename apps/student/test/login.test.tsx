@@ -145,6 +145,8 @@ describe("SignUpForm", () => {
 		expect(html).toContain('id="signup-name"');
 		expect(html).toContain('id="signup-email"');
 		expect(html).toContain('id="signup-password"');
+		expect(html).toContain('id="signup-confirm-password"');
+		expect(html).toContain('id="signup-accept-terms"');
 		const buttonMatch = html.match(/<button[^>]*>Tạo tài khoản<\/button>/);
 		expect(buttonMatch?.[0]).toBeDefined();
 		expect(buttonMatch?.[0]).not.toMatch(/\sdisabled=/);
