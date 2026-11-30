@@ -8,6 +8,7 @@ import {
 	type ClassType,
 	type KernelLessonRow,
 	type KernelSnapshot,
+	normalizeClassLevel,
 	type RecordingSource,
 } from "@teacher-os/api/contracts";
 import { sanitizeAnswerSetKeys } from "@teacher-os/api/lib/grade-quiz";
@@ -842,30 +843,35 @@ export async function loadSnapshot(
 			entryScore: row.entryScore ?? "",
 			portalLinked: row.onboardingCompletedAt != null,
 		})),
-		classes: classRows.map((row) => ({
-			id: row.id,
-			name: row.name,
-			level: row.level,
-			type: knownClassTypes.has(row.type) ? (row.type as ClassType) : "ielts",
-			skills: parseSkills(row.skills),
-			mode: row.mode,
-			syllabusId: row.syllabusId,
-			schedule: row.schedule,
-			sessionsTotal: row.sessionsTotal,
-			sessionsDone: row.sessionsDone,
-			status:
-				row.status === "paused" ? ("paused" as const) : ("active" as const),
-			startDate: row.startDate,
-			tuitionFee: row.tuitionFee ?? null,
-			schedulingMode: row.schedulingMode ?? "auto",
-			notes: row.notes,
-			openingConfirmedAt: row.openingConfirmedAt
-				? row.openingConfirmedAt.toISOString()
-				: null,
-			openingNote: row.openingNote ?? "",
-			openingAnnouncementVersion: row.openingAnnouncementVersion ?? 0,
-			openingNotifiedStudentIds: openingNotifiedByClass.get(row.id) ?? [],
-		})),
+		classes: classRows.map((row) => {
+			const type: ClassType = knownClassTypes.has(row.type)
+				? (row.type as ClassType)
+				: "ielts";
+			return {
+				id: row.id,
+				name: row.name,
+				level: normalizeClassLevel(type, row.level),
+				type,
+				skills: parseSkills(row.skills),
+				mode: row.mode,
+				syllabusId: row.syllabusId,
+				schedule: row.schedule,
+				sessionsTotal: row.sessionsTotal,
+				sessionsDone: row.sessionsDone,
+				status:
+					row.status === "paused" ? ("paused" as const) : ("active" as const),
+				startDate: row.startDate,
+				tuitionFee: row.tuitionFee ?? null,
+				schedulingMode: row.schedulingMode ?? "auto",
+				notes: row.notes,
+				openingConfirmedAt: row.openingConfirmedAt
+					? row.openingConfirmedAt.toISOString()
+					: null,
+				openingNote: row.openingNote ?? "",
+				openingAnnouncementVersion: row.openingAnnouncementVersion ?? 0,
+				openingNotifiedStudentIds: openingNotifiedByClass.get(row.id) ?? [],
+			};
+		}),
 		enrollments: enrollmentRows.map((row) => ({
 			id: row.id,
 			classId: row.classId,
@@ -887,18 +893,23 @@ export async function loadSnapshot(
 			status: row.status,
 			createdAt: row.createdAt.toISOString(),
 		})),
-		syllabi: syllabusRows.map((row) => ({
-			id: row.id,
-			name: row.name,
-			level: row.level,
-			type: knownClassTypes.has(row.type) ? (row.type as ClassType) : "ielts",
-			skills: parseSkills(row.skills),
-			description: row.description,
-			classId: row.classId,
-			sourceTemplateId: row.sourceTemplateId,
-			totalLessons: row.totalLessons,
-			modules: modulesBySyllabus.get(row.id) ?? [],
-		})),
+		syllabi: syllabusRows.map((row) => {
+			const type: ClassType = knownClassTypes.has(row.type)
+				? (row.type as ClassType)
+				: "ielts";
+			return {
+				id: row.id,
+				name: row.name,
+				level: normalizeClassLevel(type, row.level),
+				type,
+				skills: parseSkills(row.skills),
+				description: row.description,
+				classId: row.classId,
+				sourceTemplateId: row.sourceTemplateId,
+				totalLessons: row.totalLessons,
+				modules: modulesBySyllabus.get(row.id) ?? [],
+			};
+		}),
 		lessons: scheduledRows.map((row) => ({
 			id: row.id,
 			classId: row.classId,

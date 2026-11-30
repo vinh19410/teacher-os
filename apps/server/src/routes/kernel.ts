@@ -35,6 +35,7 @@ import {
 	lessonEditSchema,
 	lessonStatusForAttendance,
 	MAX_EMAIL_ATTEMPTS,
+	normalizeClassLevel,
 	occurrenceEditSchema,
 	RECORDING_ERROR_CODES,
 	resendStudentInviteSchema,
@@ -2662,7 +2663,7 @@ export function kernelRoutes(deps: {
 			id: classId,
 			orgId: ctx.orgId,
 			name: input.name,
-			level: input.level,
+			level: normalizeClassLevel(input.type, input.level),
 			type: input.type,
 			skills: JSON.stringify(input.skills),
 			mode: input.mode,
@@ -2993,13 +2994,15 @@ export function kernelRoutes(deps: {
 		const sessionsTotalChanged = nextSessionsTotal !== cls.sessionsTotal;
 		const touchesStructure = scheduleChanged || sessionsTotalChanged;
 
+		const normalizedLevel = normalizeClassLevel(input.type, input.level);
+
 		if (!touchesStructure && !startDateChanged) {
 			const updated = await db
 				.update(classTable)
 				.set({
 					name: input.name,
 					type: input.type,
-					level: input.level,
+					level: normalizedLevel,
 					skills: JSON.stringify(input.skills),
 					mode: input.mode,
 					tuitionFee: nextTuitionFee,
@@ -3023,7 +3026,7 @@ export function kernelRoutes(deps: {
 				classFieldPatch: {
 					name: input.name,
 					type: input.type,
-					level: input.level,
+					level: normalizedLevel,
 					skills: JSON.stringify(input.skills),
 					mode: input.mode,
 					tuitionFee: nextTuitionFee,
@@ -3140,7 +3143,7 @@ export function kernelRoutes(deps: {
 			.set({
 				name: input.name,
 				type: input.type,
-				level: input.level,
+				level: normalizedLevel,
 				skills: JSON.stringify(input.skills),
 				mode: input.mode,
 				tuitionFee: nextTuitionFee,

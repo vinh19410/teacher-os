@@ -1,5 +1,9 @@
 import { Link } from "@tanstack/react-router";
-import type { StudentAssignment } from "@teacher-os/api/contracts";
+import {
+	type ClassType,
+	classTypeUsesBand,
+	type StudentAssignment,
+} from "@teacher-os/api/contracts";
 import { hasGradableTask } from "@teacher-os/api/lib/ielts-band";
 import {
 	addDaysISO,
@@ -121,9 +125,13 @@ function deriveStudyPackPresentation(
 	assignment: StudentAssignment,
 	todayISO: string,
 	nowMs: number,
+	showBand: boolean,
 ): StudyPackPresentation {
 	const expectedDateISO = resolveAssignmentExpectedDateISO(assignment);
-	const derived = deriveAssignmentStatus(assignment, todayISO, nowMs);
+	const itemShowBand = showBand && classTypeUsesBand(assignment.classType);
+	const derived = deriveAssignmentStatus(assignment, todayISO, nowMs, {
+		hideBandScore: !itemShowBand,
+	});
 	const isSubmitted = Boolean(
 		assignment.submittedAt || assignment.gradedAt || assignment.scores,
 	);
@@ -242,17 +250,20 @@ const GROUP_META: Record<
 
 function StudyPackAssignmentRow({
 	item,
+	showBand,
 	expanded,
 	onToggleExpand,
 }: {
 	item: EnrichedStudyPackItem;
+	showBand: boolean;
 	expanded: boolean;
 	onToggleExpand: () => void;
 }) {
 	const { assignment, presentation } = item;
 	const { badgeLabel, badgeClass, scheduleLine, derived, isSubmitted } =
 		presentation;
-	const band = calculateIeltsBand(assignment.scores);
+	const itemShowBand = showBand && classTypeUsesBand(assignment.classType);
+	const band = itemShowBand ? calculateIeltsBand(assignment.scores) : null;
 	const canExpand =
 		assignment.scores != null ||
 		assignment.gradedAt != null ||
@@ -362,7 +373,7 @@ function StudyPackAssignmentRow({
 					id={detailId}
 					className="space-y-3 border-border/70 border-t bg-muted/20 px-4 py-3 text-sm"
 				>
-					{assignment.scores != null ? (
+					{itemShowBand && assignment.scores != null ? (
 						<div className="space-y-2">
 							<div className="flex items-center justify-between text-xs">
 								<span className="font-medium text-muted-foreground">
@@ -399,6 +410,11 @@ function StudyPackAssignmentRow({
 									))}
 							</div>
 						</div>
+					) : !itemShowBand &&
+						(assignment.gradedAt != null || assignment.scores != null) ? (
+						<p className="text-muted-foreground text-xs">
+							Giáo viên đã chốt trả bài. Mở “Nhận xét” để xem chi tiết.
+						</p>
 					) : assignment.gradedAt != null ? (
 						<p className="text-muted-foreground text-xs">
 							Giáo viên đã chốt trả bài. Mở “Nhận xét” để xem điểm và ghi chú
@@ -422,6 +438,7 @@ function StudyPackAssignmentRow({
 
 export interface ClassAssignmentsTabProps {
 	assignments: StudentAssignment[];
+	classType?: ClassType;
 	todayISO: string;
 	nowMs: number;
 	filter?: AssignmentTabFilter;
@@ -431,12 +448,14 @@ export interface ClassAssignmentsTabProps {
 
 export function ClassAssignmentsTab({
 	assignments,
+	classType,
 	todayISO,
 	nowMs,
 	filter,
 	onFilterChange,
 	onGoToJourney,
 }: ClassAssignmentsTabProps) {
+	const showBand = classTypeUsesBand(classType);
 	const [localFilter, setLocalFilter] = useState<AssignmentTabFilter>("all");
 	const [expandedIds, setExpandedIds] = useState<Set<string>>(() => new Set());
 	const [gradedOpen, setGradedOpen] = useState(false);
@@ -469,9 +488,14 @@ export function ClassAssignmentsTab({
 		return studyPackAssignments.map((assignment) => ({
 			assignment,
 			expectedDateISO: resolveAssignmentExpectedDateISO(assignment),
-			presentation: deriveStudyPackPresentation(assignment, todayISO, nowMs),
+			presentation: deriveStudyPackPresentation(
+				assignment,
+				todayISO,
+				nowMs,
+				showBand,
+			),
 		}));
-	}, [studyPackAssignments, todayISO, nowMs]);
+	}, [studyPackAssignments, todayISO, nowMs, showBand]);
 
 	const grouped = useMemo(() => {
 		const dueNowTodo: EnrichedStudyPackItem[] = [];
@@ -753,6 +777,7 @@ export function ClassAssignmentsTab({
 											<StudyPackAssignmentRow
 												key={item.assignment.id}
 												item={item}
+												showBand={showBand}
 												expanded={expandedIds.has(item.assignment.id)}
 												onToggleExpand={() => toggleExpand(item.assignment.id)}
 											/>

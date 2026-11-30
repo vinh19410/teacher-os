@@ -3,6 +3,7 @@ import { describe, expect, test } from "vitest";
 import {
 	isValidZoomJoinUrl,
 	orderStudentLessons,
+	toStudentClass,
 	toStudentClassLessonWithMeeting,
 } from "./student-class";
 
@@ -210,5 +211,34 @@ describe("toStudentClassLessonWithMeeting", () => {
 			zoom: "https://zoom.us/j/111",
 		});
 		expect(holiday.hasZoom).toBeUndefined();
+	});
+});
+
+describe("toStudentClass", () => {
+	test("ẩn level thành chuỗi rỗng cho lớp communication và giữ nguyên cho ielts", () => {
+		const baseClass = {
+			id: "cls-1",
+			name: "Giao tiếp sáng",
+			level: "Band 7.0",
+			mode: "Online",
+			schedule: '{"days":[0,2],"start":"19:00","end":"20:30"}',
+			sessionsDone: 1,
+			sessionsTotal: 12,
+			status: "active",
+			enrollmentId: "enr-1",
+			enrollmentStatus: "active",
+		};
+
+		const comm = toStudentClass(
+			{ ...baseClass, type: "communication" },
+			null,
+			null,
+		);
+		expect(comm.type).toBe("communication");
+		expect(comm.level).toBe("");
+
+		const ielts = toStudentClass({ ...baseClass, type: "ielts" }, null, null);
+		expect(ielts.type).toBe("ielts");
+		expect(ielts.level).toBe("Band 7.0");
 	});
 });

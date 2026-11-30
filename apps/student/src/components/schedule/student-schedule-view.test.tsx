@@ -66,6 +66,7 @@ const MOCK_CLASSES: StudentClass[] = [
 	{
 		id: "cls-1",
 		name: "IELTS 6.5A",
+		type: "ielts",
 		level: "IELTS 6.5",
 		mode: "1:1",
 		schedule: '{"days":[1,4],"start":"18:00","end":"19:30"}',
@@ -88,6 +89,7 @@ const MOCK_CLASSES: StudentClass[] = [
 	{
 		id: "cls-2",
 		name: "Writing Intensive",
+		type: "ielts",
 		level: "IELTS 7.0",
 		mode: "1:1",
 		schedule: '{"days":[0,3],"start":"09:00","end":"10:30"}',
@@ -862,5 +864,33 @@ describe("StudentScheduleView component", () => {
 		} finally {
 			clearActiveStudentOrgId();
 		}
+	});
+
+	it("16. Lớp giao tiếp ẩn dòng Trình độ ngay cả khi có level trong payload", () => {
+		const classesWithComm: StudentClass[] = [
+			MOCK_CLASSES[0],
+			{
+				...MOCK_CLASSES[1],
+				id: "cls-comm",
+				name: "Giao tiếp văn phòng",
+				type: "communication",
+				level: "IELTS 7.0",
+			},
+		];
+
+		render(
+			<StudentScheduleView
+				classes={classesWithComm}
+				lessons={MOCK_LESSONS}
+				now={FIXED_NOW}
+			/>,
+		);
+
+		const ieltsCard = screen.getByTestId("class-schedule-card-cls-1");
+		expect(ieltsCard.textContent).toContain("Trình độ: IELTS 6.5");
+
+		const commCard = screen.getByTestId("class-schedule-card-cls-comm");
+		expect(commCard.textContent).not.toContain("Trình độ:");
+		expect(commCard.textContent).not.toContain("IELTS 7.0");
 	});
 });

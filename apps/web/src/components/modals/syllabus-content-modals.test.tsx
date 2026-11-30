@@ -211,6 +211,26 @@ describe("AddSyllabusModal", () => {
 		}) as HTMLButtonElement;
 		expect(submitBtn.disabled).toBe(true);
 	});
+
+	it("hides Trình độ and submits empty level for communication syllabus while keeping level for IELTS", async () => {
+		const server = startKernelServer(syllabus());
+		renderWithKernel(<AddSyllabusModal open onClose={() => {}} />);
+		const dialog = await screen.findByRole("dialog");
+
+		expect(within(dialog).getByLabelText("Trình độ")).toBeTruthy();
+		fireEvent.click(within(dialog).getByRole("button", { name: "Giao tiếp" }));
+		expect(within(dialog).queryByLabelText("Trình độ")).toBeNull();
+
+		type(dialog, /Tên syllabus/, "Giao tiếp công sở");
+		fireEvent.click(within(dialog).getByRole("button", { name: "Tạo" }));
+		await waitFor(() => expect(server.writes).toHaveLength(1));
+		expect(server.writes[0].body).toMatchObject({
+			name: "Giao tiếp công sở",
+			type: "communication",
+			level: "",
+			skills: [],
+		});
+	});
 });
 
 describe("AddModuleModal", () => {

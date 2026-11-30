@@ -1,5 +1,8 @@
 import { Link } from "@tanstack/react-router";
-import { ASSIGNMENT_IMAGE_SRC_PATTERN } from "@teacher-os/api/contracts";
+import {
+	ASSIGNMENT_IMAGE_SRC_PATTERN,
+	classTypeUsesBand,
+} from "@teacher-os/api/contracts";
 import { parseSchedule } from "@teacher-os/api/format-schedule";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
 import { parseStartDateStrict } from "@teacher-os/api/skeleton";
@@ -122,6 +125,7 @@ export function AssignClassPromptModal({
 	onRequestAddStudent,
 }: AssignClassPromptModalProps) {
 	const { data, studentById } = useData();
+	const showBand = classTypeUsesBand(classGroup.type);
 	const submit = useKernelFormSubmit();
 	const resetSubmitRef = useRef(submit.reset);
 	resetSubmitRef.current = submit.reset;
@@ -697,7 +701,9 @@ export function AssignClassPromptModal({
 													{p.title}
 												</strong>
 												<span className="shrink-0 text-muted-foreground text-xs tabular-nums">
-													{part.label} · Band {p.band}
+													{showBand
+														? `${part.label} · Band ${p.band}`
+														: part.label}
 												</span>
 											</span>
 											<span className="mt-1.5 flex flex-wrap items-center gap-2 text-xs">

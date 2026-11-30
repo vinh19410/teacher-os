@@ -274,6 +274,41 @@ describe("AddClassModal", () => {
 		fireEvent.click(within(dialog).getByRole("button", { name: "Tạo lớp" }));
 		await waitFor(() => expect(server.writes).toHaveLength(1));
 	});
+
+	it("hides Trình độ for communication classes, preserves level across toggle back to IELTS, and submits empty level for communication", async () => {
+		const { server, dialog } = await open();
+		const levelSelect = within(dialog).getByLabelText(
+			"Trình độ",
+		) as HTMLSelectElement;
+		fireEvent.change(levelSelect, { target: { value: "Band 6.5" } });
+		expect(levelSelect.value).toBe("Band 6.5");
+
+		fireEvent.click(within(dialog).getByRole("button", { name: "Giao tiếp" }));
+		expect(within(dialog).queryByLabelText("Trình độ")).toBeNull();
+		expect(within(dialog).getByLabelText("Hình thức")).toBeTruthy();
+
+		// Toggling back to IELTS preserves the selected level.
+		fireEvent.click(within(dialog).getByRole("button", { name: "IELTS" }));
+		expect(
+			(within(dialog).getByLabelText("Trình độ") as HTMLSelectElement).value,
+		).toBe("Band 6.5");
+
+		// Switch to communication and submit -> level must be "".
+		fireEvent.click(within(dialog).getByRole("button", { name: "Giao tiếp" }));
+		fireEvent.change(within(dialog).getByLabelText(/Tên lớp/), {
+			target: { value: "Giao tiếp tối" },
+		});
+		fireEvent.click(within(dialog).getByRole("button", { name: "T2" }));
+		fireEvent.click(within(dialog).getByRole("button", { name: "Tạo lớp" }));
+
+		await waitFor(() => expect(server.writes).toHaveLength(1));
+		expect(server.writes[0].body).toMatchObject({
+			name: "Giao tiếp tối",
+			type: "communication",
+			level: "",
+			skills: [],
+		});
+	});
 });
 
 /** The modal stays mounted like on /classes; only `open` toggles. */

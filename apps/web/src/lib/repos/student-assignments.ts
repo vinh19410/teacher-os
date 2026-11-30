@@ -1,3 +1,4 @@
+import type { ClassType } from "@teacher-os/api/contracts";
 import { hasGradableTask } from "@teacher-os/api/lib/ielts-band";
 import {
 	hasValidGradedBand,
@@ -17,6 +18,8 @@ export interface StudentAssignmentRow {
 	typeLabel: string | null;
 	/** Tên lớp chứa bài giao; "" khi class không tra được hoặc là grading row. */
 	className: string;
+	/** Loại lớp chứa bài giao; null khi class không tra được hoặc là grading row. */
+	classType: ClassType | null;
 	/** Class row: ISO yyyy-mm-dd. Grading row có thể "" hoặc định dạng legacy
 	 * (vd "20/08") — bảng `assignment` không có contract ISO. */
 	due: string;
@@ -82,7 +85,9 @@ export function studentAssignmentRows(
 		const typeLabel = prompt?.skill
 			? (SKILL_LABELS.get(prompt.skill) ?? null)
 			: null;
-		const className = data.classes.find((c) => c.id === ca.classId)?.name ?? "";
+		const cls = data.classes.find((c) => c.id === ca.classId);
+		const className = cls?.name ?? "";
+		const classType = cls?.type ?? null;
 		const promptGradable =
 			typeof ca.hasGradableTask === "boolean"
 				? ca.hasGradableTask
@@ -109,6 +114,7 @@ export function studentAssignmentRows(
 				title: ca.title,
 				typeLabel,
 				className,
+				classType,
 				due: ca.due,
 				dueAt: ca.dueAt ?? null,
 				submittedAt: target.submittedAt,
@@ -135,6 +141,7 @@ export function studentAssignmentRows(
 			title: a.title,
 			typeLabel: a.type === "" ? null : a.type,
 			className: "",
+			classType: null,
 			due: a.due,
 			dueAt: null,
 			submittedAt: null,

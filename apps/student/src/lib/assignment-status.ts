@@ -1,6 +1,7 @@
-import type {
-	StudentAssignment,
-	StudentAssignmentScores,
+import {
+	classTypeUsesBand,
+	type StudentAssignment,
+	type StudentAssignmentScores,
 } from "@teacher-os/api/contracts";
 import { hasGradableTask } from "@teacher-os/api/lib/ielts-band";
 import {
@@ -120,9 +121,13 @@ export function deriveAssignmentStatus(
 	assignment: StudentAssignment,
 	todayISO?: string,
 	nowMs: number = Date.now(),
+	options?: { hideBandScore?: boolean },
 ): DerivedAssignmentStatus {
 	const resolvedTodayISO = todayISO ?? vietnamTodayISO(new Date(nowMs));
-	const bandScore = calculateIeltsBand(assignment.scores);
+	const hideBand =
+		options?.hideBandScore ?? !classTypeUsesBand(assignment.classType);
+	const rawBandScore = calculateIeltsBand(assignment.scores);
+	const bandScore = hideBand ? null : rawBandScore;
 	const deadline = evaluateAssignmentDeadline({
 		due: assignment.due,
 		dueAt: assignment.dueAt,
@@ -154,8 +159,8 @@ export function deriveAssignmentStatus(
 	}
 
 	// TOS-30 #478: giáo viên đã "Chốt trả bài" (graded_at có, scores chưa
-	// đủ band) — tuyệt đối KHÔNG rơi vào nhãn chờ chấm nữa.
-	if (assignment.gradedAt) {
+	// đủ band) hoặc lớp không dùng thang Band (communication) — không rơi vào chờ chấm.
+	if (assignment.gradedAt || (hideBand && rawBandScore != null)) {
 		return {
 			status: "graded",
 			statusLabel: isLate ? "Đã chấm · Nộp trễ" : "Đã chấm",

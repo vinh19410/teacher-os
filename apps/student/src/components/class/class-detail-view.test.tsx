@@ -55,6 +55,7 @@ function makeDetail(status: "active" | "paused"): StudentClassDetail {
 		class: {
 			id: "cls-1",
 			name: "IELTS Speaking",
+			type: "ielts",
 			level: "IELTS 6.5",
 			mode: "1:1",
 			schedule: '{"days":[1,4],"start":"19:00","end":"20:30"}',
@@ -555,5 +556,70 @@ describe("ClassDetailView — shared class materials tab", () => {
 		} finally {
 			vi.useRealTimers();
 		}
+	});
+
+	it("renders 3 RingStat cards without Band trung bình and hides Band in assignments tab for communication class", () => {
+		const base = makeDetail("active");
+		const commDetail: StudentClassDetail = {
+			...base,
+			class: {
+				...base.class,
+				name: "Giao tiếp Doanh nghiệp",
+				type: "communication",
+				level: "",
+			},
+			assignments: [
+				{
+					id: "sp-comm-graded",
+					source: "class_assignment",
+					classId: "cls-1",
+					className: "Giao tiếp Doanh nghiệp",
+					title: "Thuyết trình sản phẩm",
+					skill: "speaking",
+					due: "2026-11-20",
+					submittedAt: "2026-11-20T08:00:00Z",
+					gradedAt: "2026-11-20T09:00:00Z",
+					scores: { task: 7, coherence: 7, lexical: 7, grammar: 7 },
+					classStudyPackId: "csp-1",
+					studyPackTitle: "Daily Pack",
+					studyPackStatus: "active",
+					studyPackDayIndex: 1,
+					studyPackPosition: 0,
+				},
+			],
+		};
+
+		renderWithQueryClient(commDetail);
+
+		expect(screen.getByText("Buổi đã diễn ra")).toBeTruthy();
+		expect(screen.getByText("Chuyên cần")).toBeTruthy();
+		expect(screen.getByText("Bài tập", { selector: "div" })).toBeTruthy();
+		expect(screen.queryByText("Band trung bình")).toBeNull();
+
+		const ringGrid = screen.getByText("Buổi đã diễn ra").closest(".mb-8");
+		expect(ringGrid?.className).toContain("sm:grid-cols-3");
+		expect(ringGrid?.className).not.toContain("lg:grid-cols-4");
+
+		fireEvent.click(screen.getByTestId("class-tab-assignments"));
+		const filterGroup = screen.getByRole("group", { name: "Lọc bài tập" });
+		fireEvent.click(
+			within(filterGroup).getByRole("button", { name: /Đã chấm/ }),
+		);
+
+		expect(screen.getByText("Thuyết trình sản phẩm")).toBeTruthy();
+		expect(screen.getByTestId("study-pack-status-badge").textContent).toBe(
+			"Đã chấm",
+		);
+		expect(screen.queryByText(/Band\s*\d/)).toBeNull();
+		expect(screen.queryByText(/Điểm:/)).toBeNull();
+	});
+
+	it("keeps 4 RingStat cards including Band trung bình for IELTS class", () => {
+		const base = makeDetail("active");
+		renderWithQueryClient(base);
+
+		expect(screen.getByText("Band trung bình")).toBeTruthy();
+		const ringGrid = screen.getByText("Buổi đã diễn ra").closest(".mb-8");
+		expect(ringGrid?.className).toContain("lg:grid-cols-4");
 	});
 });

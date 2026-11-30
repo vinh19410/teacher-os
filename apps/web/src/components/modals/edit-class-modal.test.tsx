@@ -317,6 +317,7 @@ describe("EditClassModal", () => {
 		const dialog = await screen.findByRole("dialog");
 
 		fireEvent.click(within(dialog).getByRole("button", { name: "Giao tiếp" }));
+		expect(within(dialog).queryByLabelText("Trình độ")).toBeNull();
 
 		const writingBtn = within(dialog).getByRole("button", {
 			name: "Writing",
@@ -324,13 +325,15 @@ describe("EditClassModal", () => {
 		expect(writingBtn.getAttribute("aria-pressed")).toBe("false");
 		expect(writingBtn.disabled).toBe(true);
 
-		// Switching back to IELTS keeps skills cleared
+		// Switching back to IELTS restores Trình độ and re-enables skills while keeping them cleared
 		fireEvent.click(within(dialog).getByRole("button", { name: "IELTS" }));
+		expect(within(dialog).getByLabelText("Trình độ")).toBeTruthy();
 		expect(writingBtn.getAttribute("aria-pressed")).toBe("false");
 		expect(writingBtn.disabled).toBe(false);
 
-		// Switch back to communication and save
+		// Switch back to communication and save -> level normalized to ""
 		fireEvent.click(within(dialog).getByRole("button", { name: "Giao tiếp" }));
+		expect(within(dialog).queryByLabelText("Trình độ")).toBeNull();
 		fireEvent.click(
 			within(dialog).getByRole("button", { name: "Lưu thay đổi" }),
 		);
@@ -338,6 +341,46 @@ describe("EditClassModal", () => {
 		await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
 		expect(server.writes[0].body).toMatchObject({
 			type: "communication",
+			level: "",
+			skills: [],
+		});
+	});
+
+	it("hides Trình độ and keeps Kỹ năng disabled when editing an existing communication class with legacy level", async () => {
+		const commCls = makeClassGroup({
+			id: "cl-comm",
+			name: "Giao tiếp sáng",
+			type: "communication",
+			level: "Band 6.0",
+			skills: [],
+		});
+		const server = startKernelServer(snapshotFixture());
+		const onClose = vi.fn();
+		renderWithKernel(
+			<EditClassModal
+				open
+				onClose={onClose}
+				cls={commCls}
+				hasRealSessions={false}
+				existingClasses={[commCls]}
+			/>,
+		);
+		const dialog = await screen.findByRole("dialog");
+
+		expect(within(dialog).queryByLabelText("Trình độ")).toBeNull();
+		expect(within(dialog).getByLabelText("Hình thức")).toBeTruthy();
+		const writingBtn = within(dialog).getByRole("button", {
+			name: "Writing",
+		}) as HTMLButtonElement;
+		expect(writingBtn.disabled).toBe(true);
+
+		fireEvent.click(
+			within(dialog).getByRole("button", { name: "Lưu thay đổi" }),
+		);
+		await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+		expect(server.writes[0].body).toMatchObject({
+			type: "communication",
+			level: "",
 			skills: [],
 		});
 	});

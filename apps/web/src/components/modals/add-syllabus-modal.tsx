@@ -1,7 +1,9 @@
 import {
 	CLASS_TYPES,
 	type ClassType,
+	classTypeUsesBand,
 	IELTS_SKILLS,
+	normalizeClassLevel,
 } from "@teacher-os/api/contracts";
 import { type ChangeEvent, type FormEvent, useRef, useState } from "react";
 import { SyllabusImportPreview } from "@/components/syllabus/import-preview";
@@ -91,7 +93,7 @@ export function AddSyllabusModal({
 				id: "",
 				name: name.trim(),
 				type: classType,
-				level,
+				level: normalizeClassLevel(classType, level),
 				skills: classType === "ielts" ? skills : [],
 				description: description.trim(),
 				totalLessons: importResult?.ok
@@ -141,17 +143,19 @@ export function AddSyllabusModal({
 						}}
 					/>
 				</Field>
-				<div className="grid grid-cols-2 gap-5 max-app:grid-cols-1">
-					<Field label="Trình độ">
-						<Select value={level} onChange={(e) => setLevel(e.target.value)}>
-							<option>Band 5.5</option>
-							<option>Band 6.0</option>
-							<option>Band 6.5</option>
-							<option>Band 7.0</option>
-							<option>Band 7.5+</option>
-						</Select>
-					</Field>
-				</div>
+				{classTypeUsesBand(classType) && (
+					<div className="grid grid-cols-2 gap-5 max-app:grid-cols-1">
+						<Field label="Trình độ">
+							<Select value={level} onChange={(e) => setLevel(e.target.value)}>
+								<option>Band 5.5</option>
+								<option>Band 6.0</option>
+								<option>Band 6.5</option>
+								<option>Band 7.0</option>
+								<option>Band 7.5+</option>
+							</Select>
+						</Field>
+					</div>
+				)}
 				{classType === "ielts" && (
 					<Field label="Kỹ năng *">
 						<ChipMulti

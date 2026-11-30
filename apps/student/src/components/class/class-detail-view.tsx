@@ -1,7 +1,8 @@
 import { Link } from "@tanstack/react-router";
-import type {
-	StudentAssignment,
-	StudentClassDetail,
+import {
+	classTypeUsesBand,
+	type StudentAssignment,
+	type StudentClassDetail,
 } from "@teacher-os/api/contracts";
 import { buttonVariants } from "@teacher-os/ui/components/button";
 import {
@@ -314,6 +315,7 @@ export function ClassDetailView({
 	);
 
 	const stats = computeRingStats(detail);
+	const showBand = classTypeUsesBand(cls.type);
 	const statusLabel = CLASS_STATUS_LABEL[cls.status] ?? cls.status;
 	const isPaused = cls.status === "paused";
 
@@ -359,8 +361,15 @@ export function ClassDetailView({
 			<ClassInfoCard detail={detail} />
 
 			{/* Dải Ring số liệu (design StudentClassDetail): tiến độ vòng tròn
-			 * cho buổi học, chuyên cần, bài tập, band trung bình. */}
-			<div className="mb-8 grid grid-cols-2 gap-4 lg:grid-cols-4">
+			 * cho buổi học, chuyên cần, bài tập, band trung bình (chỉ lớp dùng Band). */}
+			<div
+				className={cn(
+					"mb-8 grid gap-4",
+					showBand
+						? "grid-cols-2 lg:grid-cols-4"
+						: "grid-cols-1 sm:grid-cols-3",
+				)}
+			>
 				<RingStat
 					icon={BookOpen}
 					value={stats.held}
@@ -385,16 +394,18 @@ export function ClassDetailView({
 					label="Bài tập"
 					sub="Đã hoàn thành"
 				/>
-				<RingStat
-					icon={Target}
-					value={stats.averageBand ?? 0}
-					max={9}
-					display={
-						stats.averageBand != null ? stats.averageBand.toFixed(1) : "—"
-					}
-					label="Band trung bình"
-					sub={`Trên ${stats.gradedCount} bài đã chấm`}
-				/>
+				{showBand && (
+					<RingStat
+						icon={Target}
+						value={stats.averageBand ?? 0}
+						max={9}
+						display={
+							stats.averageBand != null ? stats.averageBand.toFixed(1) : "—"
+						}
+						label="Band trung bình"
+						sub={`Trên ${stats.gradedCount} bài đã chấm`}
+					/>
+				)}
 			</div>
 
 			<Tabs
@@ -411,6 +422,7 @@ export function ClassDetailView({
 						<h2 className="sr-only">Buổi học</h2>
 						<ClassLessonList
 							classId={cls.id}
+							classType={cls.type}
 							isPaused={isPaused}
 							lessons={detail.lessons}
 							syllabus={detail.syllabus}
@@ -426,6 +438,7 @@ export function ClassDetailView({
 					<ClassAssignmentsTab
 						key={cls.id}
 						assignments={detail.assignments}
+						classType={cls.type}
 						todayISO={todayISO}
 						nowMs={now.getTime()}
 						filter={effectiveSearch.af ?? "all"}

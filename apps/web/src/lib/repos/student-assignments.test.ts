@@ -800,4 +800,56 @@ describe("studentAssignmentRows (#317)", () => {
 			gradable: false,
 		});
 	});
+
+	test("populates classType from owning class for class rows and null for grading/missing rows", () => {
+		const data = makeData({
+			classes: [
+				{
+					id: "c-ielts",
+					name: "IELTS 7.0",
+					type: "ielts",
+				} as SelectorData["classes"][number],
+				{
+					id: "c-comm",
+					name: "Giao tiếp B1",
+					type: "communication",
+				} as SelectorData["classes"][number],
+			],
+			classAssignments: [
+				classAssignment({
+					id: "ca-ielts",
+					classId: "c-ielts",
+					due: "2026-11-01",
+				}),
+				classAssignment({
+					id: "ca-comm",
+					classId: "c-comm",
+					due: "2026-11-02",
+				}),
+				classAssignment({
+					id: "ca-missing",
+					classId: "c-missing",
+					due: "2026-11-03",
+				}),
+			],
+			assignments: [
+				{
+					id: "leg-1",
+					sid: "s-1",
+					title: "Legacy",
+					type: "Task 2",
+					due: "2026-11-10",
+					status: "graded",
+					scores: null,
+				},
+			],
+		});
+
+		const rows = studentAssignmentRows(data, "s-1");
+		const byId = new Map(rows.map((r) => [r.id, r]));
+		expect(byId.get("ca-ielts")?.classType).toBe("ielts");
+		expect(byId.get("ca-comm")?.classType).toBe("communication");
+		expect(byId.get("ca-missing")?.classType).toBeNull();
+		expect(byId.get("leg-1")?.classType).toBeNull();
+	});
 });

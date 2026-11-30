@@ -4,6 +4,7 @@ import {
 	notFound,
 	useNavigate,
 } from "@tanstack/react-router";
+import { classTypeUsesBand } from "@teacher-os/api/contracts";
 import { formatBand } from "@teacher-os/api/lib/ielts-band";
 import {
 	formatObjectiveScore,
@@ -109,6 +110,7 @@ function assignmentRowCells(
 ) {
 	if (row.kind === "class") {
 		const graded = hasValidGradedBand(row);
+		const showBand = row.classType == null || classTypeUsesBand(row.classType);
 		const objective = normalizeObjectiveScore(
 			row.correctCount,
 			row.totalQuestions,
@@ -124,11 +126,11 @@ function assignmentRowCells(
 				? { label: "Đã nộp" as const, tone: "ok" as const }
 				: status;
 		const scoreCell =
-			graded && objective !== null ? (
+			graded && showBand && objective !== null ? (
 				<span className="font-semibold text-primary tabular-nums">
 					{`Band ${formatBand(row.band)} · ${formatObjectiveScore(objective)}`}
 				</span>
-			) : graded ? (
+			) : graded && showBand ? (
 				<span className="font-semibold text-primary tabular-nums">
 					{formatBand(row.band)}
 				</span>

@@ -1,5 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import {
+	type ClassType,
+	classTypeUsesBand,
 	RECORDING_RETENTION_DAYS,
 	type StudentAssignment,
 	type StudentClassLesson,
@@ -506,6 +508,7 @@ function assignmentStatusTone(status: string): string {
 
 function LessonDetailPanel({
 	classId,
+	classType,
 	lesson,
 	teachingIndex,
 	primaryTitle,
@@ -528,6 +531,7 @@ function LessonDetailPanel({
 	onOpenRecording,
 }: {
 	classId: string;
+	classType?: ClassType;
 	lesson: StudentClassLesson;
 	teachingIndex: number | null;
 	primaryTitle: string;
@@ -721,7 +725,16 @@ function LessonDetailPanel({
 							<p className={DETAIL_LABEL_CLASS}>Bài tập gắn buổi</p>
 							<div className="space-y-2">
 								{matchedAssignments.map((item) => {
-									const derived = deriveAssignmentStatus(item, todayISO, nowMs);
+									const derived = deriveAssignmentStatus(
+										item,
+										todayISO,
+										nowMs,
+										{
+											hideBandScore: !classTypeUsesBand(
+												item.classType ?? classType,
+											),
+										},
+									);
 									const isSubmitted = Boolean(
 										item.submittedAt || item.gradedAt || item.scores,
 									);
@@ -795,6 +808,7 @@ function LessonDetailPanel({
 
 function LessonRow({
 	classId,
+	classType,
 	entry,
 	isFirstInList,
 	isLastInList,
@@ -811,6 +825,7 @@ function LessonRow({
 	registerButtonRef,
 }: {
 	classId: string;
+	classType?: ClassType;
 	entry: IndexedLesson;
 	isFirstInList: boolean;
 	isLastInList: boolean;
@@ -1075,6 +1090,7 @@ function LessonRow({
 
 						<LessonDetailPanel
 							classId={classId}
+							classType={classType}
 							lesson={lesson}
 							teachingIndex={teachingIndex}
 							primaryTitle={primaryTitle}
@@ -1105,6 +1121,7 @@ function LessonRow({
 
 export function ClassLessonList({
 	classId,
+	classType,
 	isPaused = false,
 	lessons,
 	syllabus,
@@ -1116,6 +1133,7 @@ export function ClassLessonList({
 	onFilterChange,
 }: {
 	classId: string;
+	classType?: ClassType;
 	isPaused?: boolean;
 	lessons: StudentClassLesson[];
 	syllabus?: StudentClassSyllabusSummary | null;
@@ -1333,6 +1351,7 @@ export function ClassLessonList({
 				<LessonRow
 					key={entry.lesson.id}
 					classId={classId}
+					classType={classType}
 					entry={entry}
 					isFirstInList={idx === 0}
 					isLastInList={idx === items.length - 1}

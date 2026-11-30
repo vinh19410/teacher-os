@@ -1189,4 +1189,50 @@ describe("ClassAssignmentsTab (#208, #717)", () => {
 		expect(mcqBtn.getAttribute("aria-expanded")).toBe("false");
 		expect(writingBtn.getAttribute("aria-expanded")).toBe("true");
 	});
+
+	it("hides Band label in graded status tag for communication classes while keeping Xem / sửa điểm link", () => {
+		const commClass: ClassGroup = {
+			...testClass,
+			type: "communication",
+			level: "",
+			skills: [],
+		};
+		const gradedAssignment: ClassAssignment = {
+			id: "ca-comm-graded",
+			classId: commClass.id,
+			promptId: "p-writing",
+			title: "Bài nói giao tiếp",
+			due: "2030-01-05",
+			note: "",
+			createdAt: "2026-09-20T10:00:00.000Z",
+			targets: [
+				{
+					studentId: "st-1",
+					submittedAt: "2026-09-20T10:00:00.000Z",
+					attemptId: "att-comm-1",
+					gradedAt: "2026-09-21T10:00:00.000Z",
+					band: 6.5,
+				},
+			],
+		};
+		currentDataFixture = {
+			classAssignments: [gradedAssignment],
+			assignmentPrompts: testPrompts,
+			students: testStudents,
+		};
+
+		render(
+			<ClassAssignmentsTab
+				classGroup={commClass}
+				onOpenAssignModal={vi.fn()}
+				assignmentsFocus
+			/>,
+		);
+
+		expect(screen.getByText("Đã chấm")).toBeTruthy();
+		expect(screen.queryByText(/Band 6\.5/)).toBeNull();
+		expect(
+			screen.getByRole("link", { name: "Xem / sửa điểm" }).getAttribute("href"),
+		).toBe("/grading/att-comm-1?from=class");
+	});
 });

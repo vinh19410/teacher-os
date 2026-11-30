@@ -112,14 +112,16 @@ test.describe("edit class information (issue #693)", () => {
 		const dialog = page.getByRole("dialog", { name: "Chỉnh sửa lớp học" });
 		await expect(dialog).toBeVisible();
 
-		// Toggling to Giao tiếp clears & disables skills; switching back to IELTS re-enables them
+		// Toggling to Giao tiếp hides level & disables skills; switching back to IELTS restores both
 		await dialog
 			.getByRole("button", { name: "Giao tiếp", exact: true })
 			.click();
+		await expect(dialog.getByLabel("Trình độ")).toBeHidden();
 		await expect(
 			dialog.getByRole("button", { name: "Writing", exact: true }),
 		).toBeDisabled();
 		await dialog.getByRole("button", { name: "IELTS", exact: true }).click();
+		await expect(dialog.getByLabel("Trình độ")).toBeVisible();
 		await expect(
 			dialog.getByRole("button", { name: "Writing", exact: true }),
 		).toBeEnabled();
@@ -493,5 +495,45 @@ test.describe("edit class information (issue #693)", () => {
 		await page.evaluate(() =>
 			document.documentElement.classList.remove("dark"),
 		);
+	});
+
+	test("6. communication class hides band level on modals, class list, and target band column in roster", async ({
+		page,
+	}) => {
+		const stamp = Date.now();
+		const commName = `E2E Giao tiep ${stamp}`;
+
+		await signUpViaApi(page);
+		await page.goto("/teacher/classes");
+		await page.getByRole("button", { name: "+ Tạo lớp", exact: true }).click();
+
+		const dialog = page.getByRole("dialog", { name: "Tạo lớp mới" });
+		await expect(dialog).toBeVisible();
+		await expect(dialog.getByLabel("Trình độ")).toBeVisible();
+
+		await dialog
+			.getByRole("button", { name: "Giao tiếp", exact: true })
+			.click();
+		await expect(dialog.getByLabel("Trình độ")).toBeHidden();
+
+		await dialog.getByLabel("Tên lớp *").fill(commName);
+		await dialog.getByRole("button", { name: "T2", exact: true }).click();
+		await dialog.getByRole("button", { name: "Tạo lớp", exact: true }).click();
+		await expect(dialog).toBeHidden();
+
+		const card = page.getByRole("button", { name: new RegExp(commName) });
+		await expect(card).toBeVisible();
+		await expect(card).not.toContainText("Band");
+
+		await card.click();
+		await expect(page.getByRole("heading", { name: commName })).toBeVisible();
+
+		await page.getByRole("tab", { name: "Học viên", exact: true }).click();
+		await expect(
+			page.getByRole("columnheader", { name: "Học viên" }),
+		).toBeVisible();
+		await expect(
+			page.getByRole("columnheader", { name: "Band mục tiêu" }),
+		).toHaveCount(0);
 	});
 });

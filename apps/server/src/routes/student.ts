@@ -2,6 +2,7 @@ import {
 	ACCOUNT_ERROR_CODES,
 	type AssignmentQuestion,
 	CLASS_ERROR_CODES,
+	type ClassType,
 	CURRENT_LEVEL_OPTIONS,
 	DAILY_STUDY_HOUR_OPTIONS,
 	ENROLLMENT_ERROR_CODES,
@@ -9,6 +10,7 @@ import {
 	getTargetScoreOptions,
 	LEARNING_GOAL_OPTIONS,
 	type LearningGoalOption,
+	normalizeClassLevel,
 	QUIZ_ESSAY_BODY_MAX,
 	QUIZ_MEDIA_MAX_BYTES,
 	type QuizAttemptDetail,
@@ -1709,11 +1711,14 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			now,
 		);
 
+		const classType: ClassType =
+			row.type === "communication" ? "communication" : "ielts";
 		const response: StudentSessionDetailResponse = {
 			class: {
 				id: row.id,
 				name: row.name,
-				level: row.level,
+				type: classType,
+				level: normalizeClassLevel(classType, row.level),
 				mode: row.mode,
 				status: row.status === "paused" ? "paused" : "active",
 				teacher,

@@ -4,6 +4,7 @@ import {
 	notFound,
 	useNavigate,
 } from "@tanstack/react-router";
+import { classTypeUsesBand } from "@teacher-os/api/contracts";
 import { type ChangeEvent, useRef, useState } from "react";
 import { AddLessonModal } from "@/components/modals/add-lesson-modal";
 import { AddModuleModal } from "@/components/modals/add-module-modal";
@@ -155,7 +156,9 @@ function SyllabusDetail({
 						) : (
 							<Tag>{CLASS_TYPE_LABELS[sy.type]}</Tag>
 						)}
-						<Tag>{sy.level}</Tag>
+						{classTypeUsesBand(sy.type) && sy.level.trim() !== "" && (
+							<Tag>{sy.level}</Tag>
+						)}
 					</span>
 				}
 				title={sy.name}

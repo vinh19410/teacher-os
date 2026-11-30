@@ -7,6 +7,7 @@ import {
 	type StudentClassDetail,
 	type StudentMe,
 	type StudentOverview,
+	type StudentSessionDetailResponse,
 } from "@teacher-os/api/contracts";
 import { addDaysISO, vietnamTodayISO } from "@teacher-os/api/vietnam-date";
 import { createLogMailer } from "@teacher-os/auth/mail/mailer";
@@ -2248,6 +2249,124 @@ describe("student portal server bridge & api (/api/student/*)", () => {
 			expect(listAfter.find((s) => s.id === createdId)?.portalLinked).toBe(
 				true,
 			);
+		});
+
+		test("communication class hides level and assignment band scores across overview, class detail, and session detail", async () => {
+			await libsql.insert(schema.classTable).values({
+				id: "class-comm-1",
+				orgId: "org-1",
+				name: "Giao tiếp ứng dụng",
+				level: "Band 7.0",
+				type: "communication",
+				skills: "[]",
+				mode: "Online",
+				schedule: '{"days":[0],"start":"19:00","end":"20:30"}',
+				sessionsTotal: 8,
+				sessionsDone: 1,
+				status: "active",
+				startDate: "2026-10-05",
+			});
+			await libsql.insert(schema.enrollment).values({
+				id: "enr-comm-1",
+				orgId: "org-1",
+				classId: "class-comm-1",
+				studentId: "student-1",
+				status: "active",
+			});
+			await libsql.insert(schema.lesson).values({
+				id: "les-comm-1",
+				orgId: "org-1",
+				classId: "class-comm-1",
+				enrollmentId: "enr-comm-1",
+				day: 0,
+				time: "19:00",
+				dur: 90,
+				date: "2026-10-05",
+				status: "completed",
+				topic: "Small talk",
+			});
+			await libsql.insert(schema.assignmentPrompt).values({
+				id: "prompt-comm-1",
+				orgId: "org-1",
+				task: "task2",
+				genre: "",
+				skill: "writing",
+				part: "t2",
+				type: "essay",
+				title: "Prompt Giao tiếp",
+				prompt: "Write a dialogue",
+				status: "ready",
+			});
+			await libsql.insert(schema.classAssignment).values({
+				id: "ca-comm-1",
+				orgId: "org-1",
+				classId: "class-comm-1",
+				promptId: "prompt-comm-1",
+				title: "Bài tập Giao tiếp 1",
+				due: "2026-10-10",
+				sessionDate: "2026-10-05",
+			});
+			await libsql.insert(schema.classAssignmentTarget).values({
+				id: "cat-comm-1",
+				orgId: "org-1",
+				assignmentId: "ca-comm-1",
+				studentId: "student-1",
+				submittedAt: "2026-10-06T10:00:00.000Z",
+			});
+			const gradedAt = new Date("2026-10-07T10:00:00.000Z");
+			await libsql.insert(schema.quizAttempt).values({
+				id: "att-comm-1",
+				orgId: "org-1",
+				assignmentId: "ca-comm-1",
+				studentId: "student-1",
+				status: "submitted",
+				questionsSnapshot: "[]",
+				submittedAt: new Date("2026-10-06T10:00:00.000Z"),
+				gradeScores: { task: 7, coherence: 7, lexical: 6.5, grammar: 6.5 },
+				gradeFeedback: "Tốt",
+				gradedAt,
+			});
+
+			const overviewRes = await app.request("/api/student/overview", {
+				headers: { "x-test-user": "google-verified" },
+			});
+			expect(overviewRes.status).toBe(200);
+			const overview = (await overviewRes.json()) as StudentOverview;
+			const commClass = overview.classes.find((c) => c.id === "class-comm-1");
+			expect(commClass?.type).toBe("communication");
+			expect(commClass?.level).toBe("");
+			const commOverviewAssignment = overview.assignments.find(
+				(a) => a.id === "ca-comm-1",
+			);
+			expect(commOverviewAssignment?.classType).toBe("communication");
+			expect(commOverviewAssignment?.scores).toBeNull();
+			expect(commOverviewAssignment?.gradedAt).toBe(gradedAt.toISOString());
+
+			const detailRes = await app.request("/api/student/classes/class-comm-1", {
+				headers: { "x-test-user": "google-verified" },
+			});
+			expect(detailRes.status).toBe(200);
+			const detail = (await detailRes.json()) as StudentClassDetail;
+			expect(detail.class.type).toBe("communication");
+			expect(detail.class.level).toBe("");
+			const commDetailAssignment = detail.assignments.find(
+				(a) => a.id === "ca-comm-1",
+			);
+			expect(commDetailAssignment?.classType).toBe("communication");
+			expect(commDetailAssignment?.scores).toBeNull();
+			expect(commDetailAssignment?.gradedAt).toBe(gradedAt.toISOString());
+
+			const sessionRes = await app.request(
+				"/api/student/classes/class-comm-1/sessions/2026-10-05",
+				{ headers: { "x-test-user": "google-verified" } },
+			);
+			expect(sessionRes.status).toBe(200);
+			const sessionDetail =
+				(await sessionRes.json()) as StudentSessionDetailResponse;
+			expect(sessionDetail.class.type).toBe("communication");
+			expect(sessionDetail.class.level).toBe("");
+			expect(sessionDetail.assignments[0]?.classType).toBe("communication");
+			expect(sessionDetail.assignments[0]?.scores).toBeNull();
 		});
 	});
 });

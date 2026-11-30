@@ -432,14 +432,14 @@ describe("reducer", () => {
 		});
 	});
 
-	test("add-class communication row stores an empty skills array", () => {
+	test("add-class communication row stores empty skills and empty level", () => {
 		const before = cloneSeed();
 		const next = reducer(before, {
 			type: "add-class",
 			payload: {
 				name: "Giao tiếp mới",
 				type: "communication",
-				level: "",
+				level: "Band 6.5",
 				skills: [],
 				mode: "Online",
 				templateId: "",
@@ -450,8 +450,42 @@ describe("reducer", () => {
 		});
 		const added = next.classes[next.classes.length - 1];
 		expect(added.type).toBe("communication");
+		expect(added.level).toBe("");
 		expect(added.syllabusId).toBe("");
 		expect(added.skills).toEqual([]);
+	});
+
+	test("add-syllabus normalizes level to empty for communication and keeps trimmed level for ielts", () => {
+		const next = reducer(cloneSeed(), {
+			type: "add-syllabus",
+			payload: {
+				id: "sy-comm",
+				name: "Giao tiếp cơ bản",
+				level: "Band 7.0",
+				type: "communication",
+				skills: [],
+				description: "",
+				totalLessons: 8,
+			},
+		});
+		const created = next.syllabi.find((s) => s.id === "sy-comm");
+		expect(created?.level).toBe("");
+
+		const ieltsNext = reducer(next, {
+			type: "add-syllabus",
+			payload: {
+				id: "sy-ielts",
+				name: "IELTS",
+				level: "  Band 6.5  ",
+				type: "ielts",
+				skills: ["Writing"],
+				description: "",
+				totalLessons: 8,
+			},
+		});
+		expect(ieltsNext.syllabi.find((s) => s.id === "sy-ielts")?.level).toBe(
+			"Band 6.5",
+		);
 	});
 
 	test("update-class-notes changes only that class", () => {
@@ -515,6 +549,7 @@ describe("reducer", () => {
 			},
 		});
 		const afterPartial = partial.classes.find((c) => c.id === "c1");
+		expect(afterPartial?.level).toBe("");
 		expect(afterPartial?.skills).toEqual([]);
 		expect(afterPartial?.tuitionFee).toBe(4_500_000);
 		expect(afterPartial?.schedule).toBe(updated?.schedule);

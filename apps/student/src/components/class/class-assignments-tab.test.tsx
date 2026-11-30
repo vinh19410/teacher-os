@@ -432,4 +432,76 @@ describe("ClassAssignmentsTab (Bộ đề tự học)", () => {
 		);
 		expect(noScoresRow.textContent).toContain("Giáo viên đã chốt trả bài");
 	});
+
+	it("ẩn toàn bộ Band và tiêu chí IELTS khi classType là communication và giữ nguyên khi là ielts", () => {
+		const gradedItems: StudentAssignment[] = [
+			assignment({
+				id: "sp-graded-1",
+				title: "Luyện phản xạ giao tiếp",
+				skill: "speaking",
+				due: "2026-11-18",
+				submittedAt: "2026-11-18T10:00:00Z",
+				gradedAt: "2026-11-19T10:00:00Z",
+				scores: { task: 6.5, coherence: 6.5, lexical: 6.5, grammar: 6.5 },
+				studyPackDayIndex: 1,
+			}),
+		];
+
+		const { rerender } = render(
+			<ClassAssignmentsTab
+				assignments={gradedItems}
+				classType="communication"
+				todayISO={TODAY}
+				nowMs={NOW_MORNING_MS}
+			/>,
+		);
+
+		const filterGroup = screen.getByRole("group", { name: "Lọc bài tập" });
+		fireEvent.click(
+			within(filterGroup).getByRole("button", { name: /Đã chấm/ }),
+		);
+
+		const commRow = screen
+			.getByText("Luyện phản xạ giao tiếp")
+			.closest("li") as HTMLElement;
+		expect(
+			within(commRow).getByTestId("study-pack-status-badge").textContent,
+		).toBe("Đã chấm");
+		expect(commRow.textContent).not.toContain("Band 6.5");
+		expect(commRow.textContent).not.toContain("Điểm: 6.5");
+
+		fireEvent.click(within(commRow).getByRole("button", { expanded: false }));
+		expect(commRow.textContent).not.toContain("Điểm từng tiêu chí IELTS");
+		expect(commRow.textContent).not.toContain("Overall Band");
+		expect(commRow.textContent).not.toContain("Task");
+		expect(commRow.textContent).not.toContain("Coherence");
+		expect(commRow.textContent).not.toContain("Lexical");
+		expect(commRow.textContent).not.toContain("Grammar");
+		expect(commRow.textContent).toContain(
+			"Giáo viên đã chốt trả bài. Mở “Nhận xét” để xem chi tiết.",
+		);
+
+		rerender(
+			<ClassAssignmentsTab
+				assignments={gradedItems}
+				classType="ielts"
+				todayISO={TODAY}
+				nowMs={NOW_MORNING_MS}
+			/>,
+		);
+
+		const ieltsRow = screen
+			.getByText("Luyện phản xạ giao tiếp")
+			.closest("li") as HTMLElement;
+		expect(
+			within(ieltsRow).getByTestId("study-pack-status-badge").textContent,
+		).toBe("Điểm: 6.5");
+		expect(ieltsRow.textContent).toContain("Band 6.5");
+		expect(ieltsRow.textContent).toContain("Điểm từng tiêu chí IELTS");
+		expect(ieltsRow.textContent).toContain("Overall Band 6.5");
+		expect(ieltsRow.textContent).toContain("Task");
+		expect(ieltsRow.textContent).toContain("Coherence");
+		expect(ieltsRow.textContent).toContain("Lexical");
+		expect(ieltsRow.textContent).toContain("Grammar");
+	});
 });

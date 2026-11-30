@@ -88,6 +88,21 @@ export type EnrollStudent = z.infer<typeof enrollStudentSchema>;
 export const CLASS_TYPES = ["ielts", "communication"] as const;
 export type ClassType = (typeof CLASS_TYPES)[number];
 
+/** Trả về true nếu loại lớp/giáo trình dùng thang Band IELTS (lớp Giao tiếp không dùng Band). */
+export function classTypeUsesBand(
+	type: ClassType | string | null | undefined,
+): boolean {
+	return type !== "communication";
+}
+
+/** Chuẩn hóa level theo loại lớp/giáo trình: lớp Giao tiếp luôn lưu rỗng "". */
+export function normalizeClassLevel(
+	type: ClassType,
+	level: string | null | undefined,
+): string {
+	return classTypeUsesBand(type) ? (level ?? "").trim() : "";
+}
+
 export const IELTS_SKILLS = [
 	"Writing",
 	"Speaking",
@@ -2616,6 +2631,7 @@ export type StudentTeacher = z.infer<typeof studentTeacherSchema>;
 export const studentClassSchema = z.object({
 	id: z.string(),
 	name: z.string(),
+	type: z.enum(CLASS_TYPES).catch("ielts"),
 	level: z.string(),
 	mode: z.string(),
 	schedule: z.string(),
@@ -2680,6 +2696,8 @@ export const studentAssignmentSchema = z.object({
 	studyPackDayIndex: z.number().int().positive().nullable().optional(),
 	/** Thứ tự bài trong cùng ngày của bộ đề tự học (0-based). */
 	studyPackPosition: z.number().int().min(0).nullable().optional(),
+	/** Loại lớp chứa bài tập ("ielts" | "communication"); optional cho tương thích ngược. */
+	classType: z.enum(CLASS_TYPES).optional(),
 });
 export type StudentAssignment = z.infer<typeof studentAssignmentSchema>;
 
@@ -2831,6 +2849,7 @@ export const studentSessionDetailResponseSchema = z.object({
 	class: z.object({
 		id: z.string(),
 		name: z.string(),
+		type: z.enum(CLASS_TYPES).catch("ielts"),
 		level: z.string(),
 		mode: z.string(),
 		status: z.enum(CLASS_STATUSES).catch("active"),
