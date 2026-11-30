@@ -583,6 +583,16 @@ app.post("/__e2e/zoom-recording", async (c) => {
 				: null,
 		);
 	}
+	if ("hasMultipleSegments" in rec) {
+		fakeZoom.setHasMultipleSegments(rec.hasMultipleSegments === true);
+	}
+	if ("instanceUuid" in rec) {
+		fakeZoom.setInstanceUuid(
+			typeof rec.instanceUuid === "string" && rec.instanceUuid.length > 0
+				? rec.instanceUuid
+				: null,
+		);
+	}
 	return c.json({ ok: true, ...(ready !== undefined ? { ready } : {}) });
 });
 

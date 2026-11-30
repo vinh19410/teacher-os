@@ -56,6 +56,24 @@ export const classSessionMeeting = sqliteTable(
 		recordingZoomTrashStatus: text("recording_zoom_trash_status")
 			.notNull()
 			.default("none"),
+		/** Số lần cron đã thử tải lại recording lên R2 (tối đa 3 lần trước fallback). */
+		recordingReupAttempts: integer("recording_reup_attempts")
+			.notNull()
+			.default(0),
+		/** Mốc hết hạn lease tải MP4 (ms) để tránh hai worker/tick tải song song. */
+		recordingReupLeaseUntil: integer("recording_reup_lease_until", {
+			mode: "timestamp_ms",
+		}),
+		/** Thời điểm sớm nhất cron được thử lại (pending polling hoặc failed reup backoff). */
+		recordingNextRetryAt: integer("recording_next_retry_at", {
+			mode: "timestamp_ms",
+		}),
+		/** `true` khi buổi ghi nhiều đoạn: R2 chỉ lưu đoạn chính, bản gốc giữ trên Zoom. */
+		recordingPartial: integer("recording_partial", { mode: "boolean" })
+			.notNull()
+			.default(false),
+		/** UUID chính xác của instance Zoom đã đồng bộ để ghim Trash không xóa nhầm phiên mới. */
+		recordingZoomMeetingUuid: text("recording_zoom_meeting_uuid"),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),

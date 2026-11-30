@@ -451,7 +451,213 @@ test.describe("Zoom meeting & R2 recording per session", () => {
 				.catch(() => {});
 			await page.request
 				.post(`${API_ORIGIN}/__e2e/zoom-recording`, {
-					data: { ready: false, downloadError: null, trashError: null },
+					data: {
+						ready: false,
+						downloadError: null,
+						trashError: null,
+						hasMultipleSegments: false,
+						instanceUuid: null,
+					},
+				})
+				.catch(() => {});
+		}
+	});
+
+	test("buổi ghi nhiều đoạn do cron xử lý: giáo viên thấy badge Chỉ lưu đoạn chính + link bản gốc Zoom + mật khẩu, học viên chỉ xem video R2", async ({
+		page,
+		browser,
+	}) => {
+		const token = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+		const todayISO = vietnamTodayISO();
+		const tomorrowISO = addDaysISO(todayISO, 1);
+		const yesterdayISO = addDaysISO(todayISO, -1);
+
+		const teacherEmail = await signUpViaApi(page, {
+			name: "Cô Mỹ Multi-Seg",
+			email: `gv.zoom.multi.${token}@test.local`,
+		});
+		const studentEmail = `hv.zoom.multi.${token}@test.local`;
+		const stu = await seedStudent({
+			teacherEmail,
+			name: "Học Viên Hải Đăng",
+			email: studentEmail,
+			onboarded: true,
+		});
+
+		const clsRes = await page.request.post(`${API_ORIGIN}/api/classes`, {
+			headers: { origin: WEB_ORIGIN, "content-type": "application/json" },
+			data: {
+				name: `IELTS Multi-Seg (${token})`,
+				skills: ["Listening"],
+				mode: "Online",
+				schedulingMode: "manual",
+				schedule: { days: [0], start: "19:00", end: "20:30" },
+				startDate: yesterdayISO,
+			},
+		});
+		expect(clsRes.status()).toBe(201);
+		const { id: classId } = (await clsRes.json()) as { id: string };
+
+		const enrRes = await page.request.post(
+			`${API_ORIGIN}/api/classes/${classId}/enroll`,
+			{
+				headers: { origin: WEB_ORIGIN, "content-type": "application/json" },
+				data: { studentId: stu.id, activateNow: true },
+			},
+		);
+		expect(enrRes.status()).toBe(201);
+
+		const sessionRes = await page.request.post(
+			`${API_ORIGIN}/api/classes/${classId}/sessions`,
+			{
+				headers: { origin: WEB_ORIGIN, "content-type": "application/json" },
+				data: {
+					date: tomorrowISO,
+					time: "19:00",
+					dur: 90,
+					topic: "Multi-segment Session",
+					zoom: "",
+				},
+			},
+		);
+		expect(sessionRes.status()).toBe(201);
+
+		try {
+			const recToggle = await page.request.post(
+				`${API_ORIGIN}/__e2e/zoom-recording`,
+				{
+					data: {
+						ready: true,
+						downloadError: null,
+						trashError: null,
+						hasMultipleSegments: true,
+						instanceUuid: "/multiSeg/E2E+1==",
+					},
+				},
+			);
+			expect(recToggle.status()).toBe(200);
+
+			const afterSessionISO = addDaysISO(todayISO, 2);
+			const syncAtIso = `${afterSessionISO}T05:00:00Z`;
+			let teacherRangeRes = await page.request.get(
+				`${API_ORIGIN}/api/classes/${classId}/sessions/${tomorrowISO}/recording/video`,
+				{ headers: { Range: "bytes=0-31" } },
+			);
+			let lastCronJson = { updated: 0, trashed: 0 };
+			for (
+				let tick = 0;
+				tick < MAX_CRON_TICKS && teacherRangeRes.status() === 404;
+				tick++
+			) {
+				const cronRes = await page.request.post(
+					`${API_ORIGIN}/__e2e/run-recording-cron`,
+					{ data: { nowIso: syncAtIso } },
+				);
+				expect(cronRes.status()).toBe(200);
+				lastCronJson = (await cronRes.json()) as {
+					updated: number;
+					trashed: number;
+				};
+				teacherRangeRes = await page.request.get(
+					`${API_ORIGIN}/api/classes/${classId}/sessions/${tomorrowISO}/recording/video`,
+					{ headers: { Range: "bytes=0-31" } },
+				);
+			}
+			expect(teacherRangeRes.status()).toBe(206);
+			expect(lastCronJson.trashed).toBe(0);
+
+			// Giáo viên mở trang chi tiết lớp -> thấy badge Chỉ lưu đoạn chính, Bản gốc Zoom & mật khẩu trên hàng buổi học.
+			await page.goto(`/teacher/classes/${classId}`);
+			const sessionRow = page.getByTestId("session-row").first();
+			await expect(
+				sessionRow.getByText("Chỉ lưu đoạn chính", { exact: true }),
+			).toBeVisible();
+			await expect(
+				sessionRow.getByRole("link", { name: /Bản gốc Zoom/i }),
+			).toHaveAttribute("href", /^https:\/\/zoom\.us\/rec\/share\/fake-/);
+			await expect(sessionRow.getByText("rec123")).toBeVisible();
+
+			// Mở modal Điều chỉnh -> SessionZoomPanel hiện cảnh báo nhiều đoạn, nút Mở bản gốc trên Zoom & mật khẩu.
+			await sessionRow.getByRole("button", { name: "Điều chỉnh" }).click();
+			const dialog = page.getByRole("dialog");
+			await expect(
+				dialog.getByText("Chỉ lưu đoạn chính", { exact: true }),
+			).toBeVisible();
+			await expect(dialog.getByRole("note")).toContainText("nhiều đoạn");
+			await expect(
+				dialog.getByRole("link", { name: /Mở bản gốc trên Zoom/i }),
+			).toHaveAttribute("href", /^https:\/\/zoom\.us\/rec\/share\/fake-/);
+			await expect(dialog.getByText("rec123")).toBeVisible();
+
+			for (const vp of VIEWPORTS) {
+				await page.setViewportSize({ width: vp.width, height: vp.height });
+				await assertNoHorizontalOverflow(page);
+				if (CAPTURE_POT) {
+					mkdirSync(REPORT_DIR, { recursive: true });
+					await page.screenshot({
+						path: resolve(
+							REPORT_DIR,
+							`1016-teacher-partial-recording-${vp.name}.png`,
+						),
+					});
+				}
+			}
+			await page.setViewportSize({ width: 320, height: 812 });
+			await assertNoHorizontalOverflow(page);
+
+			if (CAPTURE_POT) {
+				await page.setViewportSize({ width: 1440, height: 900 });
+				await page.evaluate(() => {
+					document.documentElement.classList.add("dark");
+				});
+				await assertNoHorizontalOverflow(page);
+				await page.screenshot({
+					path: resolve(REPORT_DIR, "1016-teacher-partial-recording-dark.png"),
+				});
+				await page.evaluate(() => {
+					document.documentElement.classList.remove("dark");
+				});
+			}
+
+			// Học viên: KHÔNG thấy link bản gốc Zoom, mật khẩu hay cờ partial; chỉ phát video R2.
+			const studentCtx = await browser.newContext();
+			const studentPage = await studentCtx.newPage();
+			try {
+				await signUpStudentOnPortal(studentPage, {
+					name: "Học Viên Hải Đăng",
+					email: studentEmail,
+				});
+				const detailRes = await studentPage.request.get(
+					`${API_ORIGIN}/api/student/classes/${classId}`,
+					{ headers: { origin: STUDENT_ORIGIN } },
+				);
+				expect(detailRes.status()).toBe(200);
+				const detailRaw = await detailRes.text();
+				expect(detailRaw).not.toContain("zoom.us/rec/share");
+				expect(detailRaw).not.toContain("rec123");
+				expect(detailRaw).not.toContain("recordingPartial");
+
+				await studentPage.goto(`${STUDENT_BASE_URL}/classes/${classId}`);
+				await expect(
+					studentPage.getByRole("button", { name: /Xem recording/i }).first(),
+				).toBeVisible();
+				await expect(studentPage.getByText("Chỉ lưu đoạn chính")).toHaveCount(
+					0,
+				);
+				await expect(studentPage.getByText("rec123")).toHaveCount(0);
+			} finally {
+				await studentCtx.close();
+			}
+		} finally {
+			await page.request
+				.post(`${API_ORIGIN}/__e2e/zoom-recording`, {
+					data: {
+						ready: false,
+						downloadError: null,
+						trashError: null,
+						hasMultipleSegments: false,
+						instanceUuid: null,
+					},
 				})
 				.catch(() => {});
 		}

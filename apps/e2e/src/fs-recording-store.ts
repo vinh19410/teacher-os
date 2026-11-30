@@ -16,12 +16,13 @@ export function createFsRecordingStore(dir: string): RecordingStore {
 	const metaFor = (key: string) => `${pathFor(key)}.json`;
 
 	return {
-		async putStream(key, body, { contentType }) {
+		async putStream(key, body, { contentType, signal }) {
 			const filePath = pathFor(key);
 			try {
 				await pipeline(
 					Readable.fromWeb(body as unknown as NodeWebReadableStream),
 					createWriteStream(filePath),
+					...(signal ? [{ signal }] : []),
 				);
 			} catch (error) {
 				await rm(filePath, { force: true });
