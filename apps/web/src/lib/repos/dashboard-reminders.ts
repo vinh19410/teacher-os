@@ -42,13 +42,9 @@ export async function fetchDashboardReminders(
 	return dashboardRemindersResponseSchema.parse(await res.json());
 }
 
-export function dashboardRemindersQueryOptions(
-	baseUrl = getApiBaseUrl(),
-	kernelDataUpdatedAt = 0,
-	viewerRole = "unknown",
-) {
+export function dashboardRemindersQueryOptions(baseUrl = getApiBaseUrl()) {
 	return queryOptions({
-		queryKey: remindersQueryKey(kernelDataUpdatedAt, viewerRole),
+		queryKey: remindersBaseQueryKey,
 		queryFn: ({ signal }) => fetchDashboardReminders(baseUrl, signal),
 	});
 }

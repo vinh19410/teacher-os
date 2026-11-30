@@ -86,6 +86,46 @@ describe("DataProvider first load", () => {
 		expect(server.credentials[0]).toBe("include");
 	});
 
+	it("renders custom loadingFallback while initial kernel snapshot is pending (#960)", async () => {
+		let release!: () => void;
+		const blocker = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const fetchSpy = vi
+			.spyOn(globalThis, "fetch")
+			.mockImplementation(async () => {
+				await blocker;
+				return new Response(JSON.stringify(oneStudent()), {
+					status: 200,
+					headers: { "content-type": "application/json" },
+				});
+			});
+
+		try {
+			const { QueryClientProvider } = await import("@tanstack/react-query");
+			const { render } = await import("@testing-library/react");
+			const { DataProvider } = await import("./data-provider");
+			const { createKernelQueryClient } = await import("./query-client");
+			render(
+				<QueryClientProvider client={createKernelQueryClient()}>
+					<DataProvider
+						loadingFallback={<div data-testid="custom-fallback">Loading…</div>}
+					>
+						<Workspace />
+					</DataProvider>
+				</QueryClientProvider>,
+			);
+			expect(screen.getByTestId("custom-fallback")).toBeTruthy();
+			expect(screen.queryByRole("list", { name: "students" })).toBeNull();
+
+			release();
+			expect(await screen.findByText("Học viên Một")).toBeTruthy();
+			expect(screen.queryByTestId("custom-fallback")).toBeNull();
+		} finally {
+			fetchSpy.mockRestore();
+		}
+	});
+
 	it("shows an empty org as empty — no demo data", async () => {
 		startKernelServer(snapshotFixture());
 		renderWithKernel(<Workspace />);

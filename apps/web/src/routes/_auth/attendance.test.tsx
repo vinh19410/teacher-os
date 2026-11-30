@@ -24,7 +24,20 @@ vi.mock("@tanstack/react-router", async () =>
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));
 
-import { AttendanceRoute, validateAttendanceSearch } from "./attendance";
+import {
+	Route as AttendanceRouteDef,
+	validateAttendanceSearch,
+} from "./attendance";
+
+const AttendanceRoute =
+	(
+		AttendanceRouteDef as unknown as {
+			options?: { component?: React.ComponentType };
+			component?: React.ComponentType;
+		}
+	).options?.component ??
+	(AttendanceRouteDef as unknown as { component: React.ComponentType })
+		.component;
 
 // Thứ Tư giữa sáng giờ máy (2026-10-07).
 const WEDNESDAY = new Date("2026-10-07T03:00:00Z");

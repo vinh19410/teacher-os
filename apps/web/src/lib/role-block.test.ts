@@ -1,9 +1,11 @@
 import { ACCOUNT_ERROR_CODES } from "@teacher-os/api/contracts";
 import { beforeEach, describe, expect, test } from "vitest";
 import {
+	beginSessionRevalidation,
 	getRoleBlockReason,
 	isRoleBlocked,
 	markRoleBlocked,
+	markRoleBlockedFromRead,
 	resetRoleBlockedForTest,
 	subscribeRoleBlocked,
 } from "./role-block";
@@ -34,6 +36,25 @@ describe("role-block single-flight flag", () => {
 		expect(isRoleBlocked()).toBe(true);
 		expect(getRoleBlockReason()).toBe(
 			ACCOUNT_ERROR_CODES.TEACHER_EMAIL_UNVERIFIED,
+		);
+	});
+
+	test("defers markRoleBlockedFromRead while SWR session revalidation is active and supports suppressPending (#960)", () => {
+		const end1 = beginSessionRevalidation();
+		markRoleBlockedFromRead(ACCOUNT_ERROR_CODES.STUDENT_ON_TEACHER_APP);
+		expect(isRoleBlocked()).toBe(false);
+
+		end1({ suppressPending: true });
+		expect(isRoleBlocked()).toBe(false);
+
+		const end2 = beginSessionRevalidation();
+		markRoleBlockedFromRead(ACCOUNT_ERROR_CODES.STUDENT_ON_TEACHER_APP);
+		expect(isRoleBlocked()).toBe(false);
+
+		end2();
+		expect(isRoleBlocked()).toBe(true);
+		expect(getRoleBlockReason()).toBe(
+			ACCOUNT_ERROR_CODES.STUDENT_ON_TEACHER_APP,
 		);
 	});
 });
