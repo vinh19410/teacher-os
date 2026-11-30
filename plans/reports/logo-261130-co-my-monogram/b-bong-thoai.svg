@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="512" height="512"><title>Logo Cô Mỹ – phương án B, bong bóng thoại</title>
+  <path d="M18 6h28a12 12 0 0 1 12 12v20a12 12 0 0 1-12 12H24l-11 9 1-9.6A12 12 0 0 1 6 38V18A12 12 0 0 1 18 6z" fill="#18181B"/>
+  <path d="M20 39V20l12 12 12-12v19" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="54" cy="10" r="7" fill="#D23B2A" stroke="#fff" stroke-width="3"/>
+</svg>

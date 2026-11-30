@@ -7,8 +7,9 @@ import {
 import { WRONG_ROLE_NOTICE_STORAGE_KEY } from "@teacher-os/auth/wrong-role-notice";
 import { AppShell as Shell } from "@teacher-os/ui/components/app-shell/app-shell";
 import type { ShellUser } from "@teacher-os/ui/components/app-shell/user-footer";
+import { BrandMark } from "@teacher-os/ui/components/brand-mark";
 import { WrongRoleNotice } from "@teacher-os/ui/components/wrong-role-notice";
-import { GraduationCap, LogOut } from "lucide-react";
+import { LogOut } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Avatar } from "@/components/ui/avatar";
 import { authClient } from "@/lib/auth-client";
@@ -234,14 +235,7 @@ function AppShellFrame({
 			actions={<TopbarActions />}
 			linkComponent={TeacherShellLink}
 			navLabel="Điều hướng chính"
-			logo={
-				<span
-					aria-hidden="true"
-					className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground"
-				>
-					<GraduationCap className="size-4" />
-				</span>
-			}
+			logo={<BrandMark />}
 			footerSlot={
 				<div className={cn("px-2 pt-1", collapsed && "lg:sr-only")}>
 					<VersionBadge />
