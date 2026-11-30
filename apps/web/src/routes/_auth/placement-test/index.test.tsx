@@ -35,7 +35,17 @@ vi.mock("@/lib/use-finance-route-guard", () => ({
 	useFinanceRouteGuard: () => true,
 }));
 
-import { PlacementTestRoute } from "./index";
+import { Route as PlacementTestRouteDef } from "./index";
+
+const PlacementTestRoute =
+	(
+		PlacementTestRouteDef as unknown as {
+			options?: { component?: React.ComponentType };
+			component?: React.ComponentType;
+		}
+	).options?.component ??
+	(PlacementTestRouteDef as unknown as { component: React.ComponentType })
+		.component;
 
 const AUDIO_ID = "11111111-1111-4111-8111-111111111111";
 

@@ -87,7 +87,7 @@ function getHttpStatus(err: unknown): number | null {
 		: null;
 }
 
-export function StudyPackDetailRoute() {
+function StudyPackDetailRoute() {
 	const { packId } = useParams({ from: "/_auth/assignments/packs/$packId" });
 	const searchParams = useSearch({ from: "/_auth/assignments/packs/$packId" });
 	const navigate = useNavigate();

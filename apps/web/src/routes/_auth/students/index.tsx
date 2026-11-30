@@ -29,7 +29,7 @@ const FILTER_TAGS: Record<string, string[]> = {
 	Nói: ["IELTS Speaking", "Speaking", "Nói"],
 };
 
-export function StudentsRoute() {
+function StudentsRoute() {
 	const navigate = useNavigate();
 	const { students } = useStudents();
 	const { data } = useData();

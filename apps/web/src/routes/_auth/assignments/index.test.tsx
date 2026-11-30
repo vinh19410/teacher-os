@@ -158,7 +158,17 @@ vi.mock("@/lib/data-store", () => ({
 	}),
 }));
 
-import { AssignmentsRoute } from "./index";
+import { Route as AssignmentsRouteDef } from "./index";
+
+const AssignmentsRoute =
+	(
+		AssignmentsRouteDef as unknown as {
+			options?: { component?: React.ComponentType };
+			component?: React.ComponentType;
+		}
+	).options?.component ??
+	(AssignmentsRouteDef as unknown as { component: React.ComponentType })
+		.component;
 
 describe("AssignmentsRoute — redesign theo open-design/assignments.html", () => {
 	it("renders page head, 4 KPI tiles, toolbar, and split list", () => {

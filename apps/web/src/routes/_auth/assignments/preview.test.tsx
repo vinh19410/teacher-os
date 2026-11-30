@@ -46,7 +46,17 @@ vi.mock("@/lib/data-store", () => ({
 	useData: () => ({ data: { assignmentPrompts: bankPromptFixture } }),
 }));
 
-import { PreviewAssignmentRoute } from "./preview";
+import { Route as PreviewAssignmentRouteDef } from "./preview";
+
+const PreviewAssignmentRoute =
+	(
+		PreviewAssignmentRouteDef as unknown as {
+			options?: { component?: React.ComponentType };
+			component?: React.ComponentType;
+		}
+	).options?.component ??
+	(PreviewAssignmentRouteDef as unknown as { component: React.ComponentType })
+		.component;
 
 function stubStorageWith(json: string) {
 	const map = new Map<string, string>([[PREVIEW_DRAFT_KEY, json]]);

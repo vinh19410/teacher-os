@@ -58,7 +58,16 @@ vi.mock("@/lib/data-store", () => ({
 }));
 
 import { CreateReportModal } from "@/components/modals/create-report-modal";
-import { ReportsRoute, Route } from "./reports";
+import { Route } from "./reports";
+
+const ReportsRoute =
+	(
+		Route as unknown as {
+			options?: { component?: React.ComponentType };
+			component?: React.ComponentType;
+		}
+	).options?.component ??
+	(Route as unknown as { component: React.ComponentType }).component;
 
 describe("ReportsRoute Zalo OA channel state & empty state (Issue #172)", () => {
 	it("renders honest empty state with 'Chưa có báo cáo nào' and 'Zalo OA: Chưa kết nối' badge when 0 reports", () => {

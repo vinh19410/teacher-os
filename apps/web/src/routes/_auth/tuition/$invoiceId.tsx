@@ -90,7 +90,7 @@ function MetaRow({
 	);
 }
 
-export function InvoiceDetailRoute() {
+function InvoiceDetailRoute() {
 	const canAccessFinance = useFinanceRouteGuard();
 	if (!canAccessFinance) return null;
 	return <InvoiceDetailContent />;

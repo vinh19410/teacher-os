@@ -62,7 +62,17 @@ const classFixture = {
 // test body charged module transform time to the 5s test timeout, which
 // timed out under a busy parallel run.
 import { usePaidAmountWatch } from "@/components/modals/invoice-payment-modal";
-import { InvoiceDetailRoute } from "./$invoiceId";
+import { Route as InvoiceDetailRouteDef } from "./$invoiceId";
+
+const InvoiceDetailRoute =
+	(
+		InvoiceDetailRouteDef as unknown as {
+			options?: { component?: React.ComponentType };
+			component?: React.ComponentType;
+		}
+	).options?.component ??
+	(InvoiceDetailRouteDef as unknown as { component: React.ComponentType })
+		.component;
 
 function invoiceFixture(overrides?: Partial<Invoice>): Invoice {
 	return {
