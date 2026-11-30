@@ -86,7 +86,10 @@ export async function emitNotifications(
 		const deliverOptions: {
 			retryDelaysMs?: number[];
 			sendIntervalMs?: number;
-		} = {};
+			expectedEpochById: Map<string, number>;
+		} = {
+			expectedEpochById: new Map(enqueued.queuedEmailIds.map((id) => [id, 0])),
+		};
 		if (deps.retryDelaysMs) deliverOptions.retryDelaysMs = deps.retryDelaysMs;
 		if (sendIntervalMs > 0) deliverOptions.sendIntervalMs = sendIntervalMs;
 		const delivery = deliverNotifications(
@@ -94,7 +97,7 @@ export async function emitNotifications(
 			deps.mailer,
 			enqueued.queuedEmailIds,
 			deps.studentOrigin,
-			Object.keys(deliverOptions).length > 0 ? deliverOptions : undefined,
+			deliverOptions,
 		);
 		if (deps.runInBackground) {
 			deps.runInBackground(

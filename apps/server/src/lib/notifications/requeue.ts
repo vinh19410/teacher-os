@@ -65,12 +65,15 @@ export type RequeueSingleResult =
 			kind: "ok";
 			response: NotificationResendResponse;
 			requeuedIds: string[];
+			requeuedEpochs: Record<string, number>;
 	  };
 
 /**
  * Đặt lại 1 bản ghi `failed` của `orgId` về `queued` (`retry_count = 0`,
- * `last_error = null`, cập nhật `recipient_email` từ `student.email` hiện tại).
- * Không INSERT, không đổi `idempotency_key` hay `read_at` (TOS-23 D1, D2, D5).
+ * `last_error = null`, tăng nguyên tử `resend_epoch` lên 1 để tách khóa
+ * Resend Idempotency-Key cho đợt gửi lại mới, cập nhật `recipient_email` từ
+ * `student.email` hiện tại). Không INSERT, không đổi `idempotency_key` hay
+ * `read_at` (TOS-23 D1, D2, D5; #904).
  */
 export async function requeueSingleFailedNotification(
 	db: Db,
@@ -104,6 +107,7 @@ export async function requeueSingleFailedNotification(
 				remaining: 0,
 			},
 			requeuedIds: [],
+			requeuedEpochs: {},
 		};
 	}
 
@@ -112,6 +116,7 @@ export async function requeueSingleFailedNotification(
 		.set({
 			status: "queued",
 			retryCount: 0,
+			resendEpoch: sql`${notificationRecord.resendEpoch} + 1`,
 			lastError: null,
 			recipientEmail: sql`(SELECT trim(${student.email}) FROM ${student} WHERE ${student.id} = ${notificationRecord.studentId} AND ${student.orgId} = ${notificationRecord.orgId})`,
 			channels: sql`CASE WHEN ${notificationRecord.channels} = 'in_app' THEN 'email,in_app' WHEN ${notificationRecord.channels} = '' THEN 'email' ELSE ${notificationRecord.channels} END`,
@@ -124,7 +129,10 @@ export async function requeueSingleFailedNotification(
 				sql`EXISTS (SELECT 1 FROM ${student} WHERE ${student.id} = ${notificationRecord.studentId} AND ${student.orgId} = ${notificationRecord.orgId} AND length(trim(${student.email})) > 0)`,
 			),
 		)
-		.returning({ id: notificationRecord.id });
+		.returning({
+			id: notificationRecord.id,
+			resendEpoch: notificationRecord.resendEpoch,
+		});
 
 	if (updated.length === 0) {
 		return { kind: "not_failed" };
@@ -138,6 +146,9 @@ export async function requeueSingleFailedNotification(
 			remaining: 0,
 		},
 		requeuedIds: updated.map((r) => r.id),
+		requeuedEpochs: Object.fromEntries(
+			updated.map((r) => [r.id, r.resendEpoch]),
+		),
 	};
 }
 
@@ -159,6 +170,7 @@ export async function requeueFailedNotifications(
 ): Promise<{
 	response: NotificationResendResponse;
 	requeuedIds: string[];
+	requeuedEpochs: Record<string, number>;
 }> {
 	const limit = filter.limit ?? RESEND_BATCH_LIMIT;
 	const baseWhere = buildNotificationLogFilter(orgId, {
@@ -196,12 +208,14 @@ export async function requeueFailedNotifications(
 	const targetIds = eligibleRows.map((r) => r.id);
 
 	let requeuedIds: string[] = [];
+	let requeuedEpochs: Record<string, number> = {};
 	if (targetIds.length > 0) {
 		const updated = await db
 			.update(notificationRecord)
 			.set({
 				status: "queued",
 				retryCount: 0,
+				resendEpoch: sql`${notificationRecord.resendEpoch} + 1`,
 				lastError: null,
 				recipientEmail: sql`(SELECT trim(${student.email}) FROM ${student} WHERE ${student.id} = ${notificationRecord.studentId} AND ${student.orgId} = ${notificationRecord.orgId})`,
 				channels: sql`CASE WHEN ${notificationRecord.channels} = 'in_app' THEN 'email,in_app' WHEN ${notificationRecord.channels} = '' THEN 'email' ELSE ${notificationRecord.channels} END`,
@@ -214,8 +228,14 @@ export async function requeueFailedNotifications(
 					sql`EXISTS (SELECT 1 FROM ${student} WHERE ${student.id} = ${notificationRecord.studentId} AND ${student.orgId} = ${notificationRecord.orgId} AND length(trim(${student.email})) > 0)`,
 				),
 			)
-			.returning({ id: notificationRecord.id });
+			.returning({
+				id: notificationRecord.id,
+				resendEpoch: notificationRecord.resendEpoch,
+			});
 		requeuedIds = updated.map((r) => r.id);
+		requeuedEpochs = Object.fromEntries(
+			updated.map((r) => [r.id, r.resendEpoch]),
+		);
 	}
 
 	const remaining = Math.max(0, totalEligible - requeuedIds.length);
@@ -229,5 +249,6 @@ export async function requeueFailedNotifications(
 			remaining,
 		},
 		requeuedIds,
+		requeuedEpochs,
 	};
 }
