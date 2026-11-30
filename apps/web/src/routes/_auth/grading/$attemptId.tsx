@@ -153,6 +153,9 @@ function isVersionConflict(error: unknown): boolean {
 	);
 }
 
+const AUTO_EXPLANATION_POLL_INTERVAL_MS = 3_500;
+const AUTO_EXPLANATION_MAX_POLL_COUNT = 35;
+
 export function GradingRoute() {
 	const { attemptId } = Route.useParams();
 	const { from } = Route.useSearch();
@@ -160,13 +163,17 @@ export function GradingRoute() {
 		...submissionQueryOptions(attemptId),
 		// TOS-33 D3/D5: khi draft đang `ai_processing` (sau khi bấm "Thử chấm
 		// lại AI" hoặc vừa nộp), tự poll 1s/lần tới khi rời `ai_processing`.
+		// Với bài tự chấm, poll nhẹ tới khi giải thích AI hoàn tất.
 		refetchInterval: (query) => {
 			const current = query.state.data;
-			return current &&
-				!isAutoSubmission(current) &&
-				current.aiDraft?.status === "ai_processing"
-				? 1_000
-				: false;
+			if (!current) return false;
+			if (isAutoSubmission(current)) {
+				return current.explanationStatus === "generating" &&
+					query.state.dataUpdateCount <= AUTO_EXPLANATION_MAX_POLL_COUNT
+					? AUTO_EXPLANATION_POLL_INTERVAL_MS
+					: false;
+			}
+			return current.aiDraft?.status === "ai_processing" ? 1_000 : false;
 		},
 	});
 	const queryClient = useQueryClient();

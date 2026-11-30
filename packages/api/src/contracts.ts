@@ -3602,6 +3602,13 @@ export const quizAttemptSummarySchema = z
 	.strict();
 export type QuizAttemptSummary = z.infer<typeof quizAttemptSummarySchema>;
 
+export const QUIZ_EXPLANATION_STATUSES = [
+	"generating",
+	"ready",
+	"unavailable",
+] as const;
+export type QuizExplanationStatus = (typeof QUIZ_EXPLANATION_STATUSES)[number];
+
 /**
  * GET /api/student/attempts/:attemptId/detail — review đầy đủ: paper render
  * từ snapshot (stem/opts/pin) + key/alts/verdict/đáp án học viên per câu +
@@ -3615,6 +3622,7 @@ export const quizAttemptDetailSchema = quizAttemptSummarySchema
 		transcript: z.string().optional(),
 		hasAudio: z.boolean().optional(),
 		writing: studentWritingSectionSchema.optional(),
+		explanationStatus: z.enum(QUIZ_EXPLANATION_STATUSES).optional(),
 		questions: z.array(
 			studentQuizQuestionSchema
 				.extend({
@@ -3697,6 +3705,7 @@ export const teacherAutoSubmissionSchema = z
 		groups: z.array(studentQuizGroupSchema).optional(),
 		transcript: z.string().optional(),
 		questions: z.array(teacherAutoSubmissionQuestionSchema),
+		explanationStatus: z.enum(QUIZ_EXPLANATION_STATUSES).optional(),
 	})
 	.strict();
 export type TeacherAutoSubmission = z.infer<typeof teacherAutoSubmissionSchema>;

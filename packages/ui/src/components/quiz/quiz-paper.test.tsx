@@ -228,6 +228,68 @@ describe("QuizPaper — Wave 2A (mcq_many, extended banks, summary word bank, di
 		expect(html).toContain("Vì đoạn 1 nói rõ A và D.");
 	});
 
+	it("mcq_many reviewMode does not fallback note and renders pending indicator when explanationGenerating", () => {
+		const part: QuizPart = {
+			id: "part-1",
+			label: "Questions 1–2",
+			qStart: 1,
+			typeId: "mcq_many",
+			source: "group",
+			questions: [
+				{
+					q: 0,
+					number: 1,
+					stem: "Which TWO?",
+					opts: ["Opt A", "Opt B", "Opt C", "Opt D"],
+					pin: null,
+					type: "mcq_many",
+					answerSet: "set-r",
+				},
+				{
+					q: 1,
+					number: 2,
+					stem: "Which TWO?",
+					opts: ["Opt A", "Opt B", "Opt C", "Opt D"],
+					pin: null,
+					type: "mcq_many",
+					answerSet: "set-r",
+				},
+			],
+		};
+		const review: Record<number, QuizReviewInfo> = {
+			0: {
+				verdict: "correct",
+				key: "A",
+				alts: "",
+				answer: "A",
+				note: "Nguồn: https://mini-ielts.com/example",
+				explanationGenerating: true,
+			},
+			1: {
+				verdict: "wrong",
+				key: "D",
+				alts: "",
+				answer: "C",
+				note: "Nguồn: https://mini-ielts.com/example",
+				explanationGenerating: true,
+			},
+		};
+		const html = renderToStaticMarkup(
+			<QuizPaper
+				detail={baseDetail()}
+				parts={[part]}
+				answers={{ 0: "A", 1: "C" }}
+				onAnswer={vi.fn()}
+				currentQuestion={null}
+				mode="review"
+				review={review}
+			/>,
+		);
+		expect(html).not.toContain("mini-ielts.com");
+		expect(html).not.toContain('data-testid="quiz-review-explanation"');
+		expect(html).toContain('data-testid="quiz-review-explanation-pending"');
+	});
+
 	it("renders summary with > 8 word bank items (A–J) on grouped part", () => {
 		const wordBank = Array.from({ length: 10 }, (_, i) => `word-${i + 1}`);
 		const part: QuizPart = {

@@ -9,6 +9,7 @@ import { QuizNavigator } from "@teacher-os/ui/components/quiz/quiz-navigator";
 import { QuizPaper } from "@teacher-os/ui/components/quiz/quiz-paper";
 import { scrollToQuestion } from "@teacher-os/ui/components/quiz/quiz-question-item";
 import type { QuizReviewInfo } from "@teacher-os/ui/components/quiz/quiz-review-item";
+import { Loader2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { Card } from "@/components/ui/card";
 import { gradingAudioUrl } from "@/lib/repos/grading";
@@ -72,6 +73,7 @@ export function AutoSubmissionView({
 		[submission.questions],
 	);
 
+	const explanationGenerating = submission.explanationStatus === "generating";
 	const review = useMemo<Record<number, QuizReviewInfo>>(
 		() =>
 			Object.fromEntries(
@@ -87,11 +89,13 @@ export function AutoSubmissionView({
 						selectedMarkLabel: "Học viên chọn",
 						...(question.explanation
 							? { explanation: question.explanation }
-							: {}),
+							: explanationGenerating
+								? { explanationGenerating: true }
+								: {}),
 					},
 				]),
 			),
-		[submission.questions, submission.detail.note],
+		[explanationGenerating, submission.questions, submission.detail.note],
 	);
 
 	const verdicts = useMemo<Record<number, QuizVerdict>>(
@@ -111,6 +115,20 @@ export function AutoSubmissionView({
 			className="grid min-w-0 gap-6 lg:grid-cols-[minmax(0,1fr)_320px] lg:items-start"
 		>
 			<div className="order-2 flex min-w-0 flex-col gap-4 lg:order-1">
+				{explanationGenerating && (
+					<div
+						data-testid="quiz-explanation-generating"
+						role="status"
+						aria-live="polite"
+						className="flex items-center gap-2 rounded-lg border border-border bg-card px-3.5 py-2.5 text-muted-foreground text-sm"
+					>
+						<Loader2 className="size-4 shrink-0 animate-spin motion-reduce:animate-none" />
+						<span>
+							Đang tạo giải thích bằng AI cho đề này… Kết quả sẽ tự động hiển
+							thị sau vài giây.
+						</span>
+					</div>
+				)}
 				<Card className="min-w-0 overflow-hidden p-4 sm:p-6">
 					<QuizPaper
 						detail={submission.detail}

@@ -13,6 +13,7 @@ import {
 	isReadingSplitPane,
 	QuizReadingSplitLayout,
 } from "@teacher-os/ui/components/quiz/quiz-reading-layout";
+import { Loader2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import Loader from "@/components/loader";
 import { AttemptGradeCard } from "@/components/quiz/attempt-grade-card";
@@ -152,11 +153,13 @@ function AttemptDetailScreen({ attempt }: { attempt: QuizAttemptDetail }) {
 						alts: question.alts,
 						answer: question.answer,
 						note: attempt.note,
-						// #358: giải thích riêng của câu (chỉ có sau nộp) — review
-						// item ưu tiên field này, fallback note chung của đề.
+						// #358: giải thích riêng của câu (chỉ có sau nộp) — giáo viên soạn
+						// hoặc GPT-6 Luna sinh.
 						...(question.explanation
 							? { explanation: question.explanation }
-							: {}),
+							: attempt.explanationStatus === "generating"
+								? { explanationGenerating: true }
+								: {}),
 					},
 				]),
 			),
@@ -250,6 +253,21 @@ function AttemptDetailScreen({ attempt }: { attempt: QuizAttemptDetail }) {
 			)}
 		</section>
 	) : null;
+	const explanationBanner =
+		attempt.explanationStatus === "generating" ? (
+			<div
+				data-testid="quiz-explanation-generating"
+				role="status"
+				aria-live="polite"
+				className="mb-4 flex items-center gap-2 rounded-lg border border-border bg-card px-3.5 py-2.5 text-muted-foreground text-sm"
+			>
+				<Loader2 className="size-4 shrink-0 animate-spin motion-reduce:animate-none" />
+				<span>
+					Đang tạo giải thích bằng AI cho đề này… Kết quả sẽ tự động hiển thị
+					sau vài giây.
+				</span>
+			</div>
+		) : null;
 	return (
 		<div className="flex min-h-svh flex-col bg-muted/30">
 			<header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-border border-b bg-background/95 px-4 backdrop-blur">
@@ -277,6 +295,7 @@ function AttemptDetailScreen({ attempt }: { attempt: QuizAttemptDetail }) {
 					annotations={{ mode: "readonly", items: readingAnnotations }}
 				>
 					<div className="mx-auto w-full max-w-[720px]">
+						{explanationBanner}
 						<QuizPaper
 							detail={quizQuery.data}
 							parts={parts}
@@ -300,6 +319,7 @@ function AttemptDetailScreen({ attempt }: { attempt: QuizAttemptDetail }) {
 			) : (
 				<>
 					<main className="mx-auto w-full max-w-[720px] flex-1 px-4 py-6">
+						{explanationBanner}
 						<QuizPaper
 							detail={quizQuery.data}
 							parts={parts}

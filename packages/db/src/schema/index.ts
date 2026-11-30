@@ -29,6 +29,7 @@ export * from "./payment-transaction";
 export * from "./placement-test";
 export * from "./quiz-attempt";
 export * from "./quiz-attempt-annotation";
+export * from "./quiz-explanation-cache";
 export * from "./report";
 export * from "./session-package";
 export * from "./settings";

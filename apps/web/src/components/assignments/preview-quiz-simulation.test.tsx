@@ -145,11 +145,12 @@ describe("PreviewQuizSimulation — take view", () => {
 		expect(screen.getByTestId("attempt-wrong").textContent).toBe("1");
 		expect(screen.getByTestId("attempt-skipped").textContent).toBe("0");
 		expect(screen.getAllByTestId("quiz-review-item")).toHaveLength(2);
-		// Đáp án + thay thế + giải thích từ note đề.
+		// Đáp án + thay thế — không fallback note chung của đề vào Giải thích.
 		expect(document.body.innerHTML).toContain("Đáp án:");
 		expect(document.body.innerHTML).toContain("iron");
 		expect(document.body.innerHTML).toContain("thay thế");
-		expect(screen.getAllByText("Giải thích")).toHaveLength(2);
+		expect(screen.queryByTestId("quiz-review-explanation")).toBeNull();
+		expect(document.body.innerHTML).not.toContain("Đáp án đúng là iron");
 	});
 
 	it("mcq render radio pills; chọn đúng letter → correct", () => {

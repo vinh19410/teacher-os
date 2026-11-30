@@ -277,6 +277,17 @@ export const AWAITING_GRADE_POLL_INTERVAL_MS = 15_000;
 export const AWAITING_GRADE_MAX_POLL_COUNT = 40; // 40 * 15s = 10 phút poll liên tục khi tab mở
 export const AWAITING_GRADE_STALE_TIME_MS = 15_000;
 export const DEFAULT_ATTEMPT_STALE_TIME_MS = 60_000;
+export const EXPLANATION_POLL_INTERVAL_MS = 3_500;
+export const EXPLANATION_MAX_POLL_COUNT = 35; // ~2 phút poll nhẹ khi AI đang tạo giải thích
+
+/**
+ * Xác định bài nộp có đang chờ AI sinh giải thích câu hỏi ở nền hay không.
+ */
+export function isAttemptGeneratingExplanation(
+	attempt?: Pick<QuizAttemptDetail, "explanationStatus"> | null,
+): boolean {
+	return attempt?.explanationStatus === "generating";
+}
 
 /**
  * Xác định bài nộp có đang chờ giáo viên chấm điểm tay (Writing/Speaking/Hybrid) hay không (#618).
@@ -354,7 +365,31 @@ export function attemptDetailQueryOptions(attemptId: string) {
 	return {
 		queryKey: ["student", "attempt", attemptId, "detail"] as const,
 		queryFn: () => fetchAttemptDetail(attemptId),
-		...awaitingGradeQueryOptions<QuizAttemptDetail>(),
+		staleTime: (query: Query<QuizAttemptDetail>) => {
+			if (isAttemptGeneratingExplanation(query.state.data)) return 0;
+			return isAttemptAwaitingGrade(query.state.data)
+				? AWAITING_GRADE_STALE_TIME_MS
+				: DEFAULT_ATTEMPT_STALE_TIME_MS;
+		},
+		refetchInterval: (query: Query<QuizAttemptDetail>) => {
+			const data = query.state.data;
+			if (isAttemptGeneratingExplanation(data)) {
+				if (query.state.dataUpdateCount > EXPLANATION_MAX_POLL_COUNT) {
+					return false;
+				}
+				return EXPLANATION_POLL_INTERVAL_MS;
+			}
+			if (!isAttemptAwaitingGrade(data)) return false;
+			if (query.state.dataUpdateCount > AWAITING_GRADE_MAX_POLL_COUNT) {
+				return false;
+			}
+			return AWAITING_GRADE_POLL_INTERVAL_MS;
+		},
+		refetchOnWindowFocus: (query: Query<QuizAttemptDetail>) =>
+			isAttemptGeneratingExplanation(query.state.data) ||
+			isAttemptAwaitingGrade(query.state.data)
+				? ("always" as const)
+				: false,
 	};
 }
 

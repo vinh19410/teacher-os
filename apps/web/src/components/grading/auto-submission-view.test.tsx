@@ -201,4 +201,19 @@ describe("AutoSubmissionView (#978)", () => {
 		expect(screen.queryByTestId("quiz-audio-player")).toBeNull();
 		expect(screen.getByText(/track1\.mp3/)).toBeTruthy();
 	});
+
+	it("renders generating banner and pending indicator when explanationStatus is 'generating'", () => {
+		render(
+			<AutoSubmissionView
+				submission={makeAutoSubmission({ explanationStatus: "generating" })}
+			/>,
+		);
+
+		expect(screen.getByTestId("quiz-explanation-generating")).toBeTruthy();
+		expect(
+			screen.getAllByTestId("quiz-review-explanation-pending").length,
+		).toBe(2);
+		expect(screen.getByText("Yesterday requires simple past.")).toBeTruthy();
+		expect(screen.queryByText("Xem lại thì quá khứ đơn.")).toBeNull();
+	});
 });
