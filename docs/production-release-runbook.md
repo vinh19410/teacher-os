@@ -1049,6 +1049,13 @@ gọi cùng endpoint phải 403 `ACCOUNT_NOT_ADMIN`.
 - **Sau deploy:** kiểm `/readyz` trả `200`.
 - **Rollback:** probe `/readyz` (`apps/server/src/routes/readiness.ts`) so khớp chính xác tổng số cột, nên không lùi riêng Worker về bản trước `0101` trên D1 đã migrate. Ưu tiên forward-fix; không `DROP COLUMN` hay đổi index bằng tay khi `d1_migrations` đã ghi nhận `0101`.
 
+## Index đọc trang giáo viên (migration 0102) — issue #1068
+
+- **Hình dạng migration:** `0102_teacher_page_read_indexes.sql` là migration **index-only**: tạo `class_assignment_org_pack_idx` trên `class_assignment(org_id, class_study_pack_id)` và `quiz_attempt_org_status_mode_idx` trên `quiz_attempt(org_id, status, mode)` (non-unique). Không tạo/sửa bảng hay cột, không sửa dữ liệu.
+- **Trước khi merge vào `main`:** export D1 (`wrangler d1 export … --remote`) hoặc ghi bookmark Time Travel.
+- **Sau deploy:** `/readyz` lấy tên index từ schema (`apps/server/src/routes/readiness.ts`), nên chỉ trả `200` sau khi `0102` áp xong.
+- **Rollback:** như `0103` bên dưới: không đổi số cột nên lùi riêng Worker vẫn giữ `/readyz` `200`; không `DROP INDEX` tay khi `d1_migrations` đã ghi nhận `0102`. Ưu tiên forward-fix.
+
 ## Index `lesson(date, status)` cho cron nhắc link buổi học (migration 0103) — issue #1053
 
 - **Hình dạng migration:** `0103_lesson_date_status_idx.sql` là migration **thuần cộng thêm (index-only)** — chỉ chạy ``CREATE INDEX `lesson_date_status_idx` ON `lesson` (`date`,`status`);`` (non-unique), không tạo/sửa bảng hay cột và không sửa dữ liệu cũ. Phục vụ truy vấn cron `runSessionLinkReminderCron` (`WHERE date IN (?, ?) AND status = 'upcoming'`) tránh quét toàn bảng `lesson` mỗi 10 phút.

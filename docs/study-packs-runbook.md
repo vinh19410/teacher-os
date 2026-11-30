@@ -64,3 +64,4 @@ CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... \
 - Bộ đề hệ thống (`org_id IS NULL`) giữ nguyên `org_id = NULL` trên production để dùng chung trên `/assignments/packs` (#829).
 - Nếu cần chỉ định tường minh bucket hoặc D1 UUID, dùng `STAGING_R2_LIBRARY_AUDIO_BUCKET`, `PROD_R2_LIBRARY_AUDIO_BUCKET`, `STAGING_D1_DATABASE_ID`, `PROD_D1_DATABASE_ID`.
 - Có thể chạy lại lệnh Bước 3 nhiều lần an toàn (idempotent).
+- Promote chỉ upsert `library_exercise`; prompt mà tổ chức đã materialize khi giao bộ đề trước đó không được làm mới. Bộ đề thay nội dung nhưng giữ ID bài (như First Step/GT2) cần chạy query kiểm tra ở `docs/tech-debt.md` (TD-21) trên D1 production trước khi apply.
