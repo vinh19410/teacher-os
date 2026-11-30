@@ -1582,7 +1582,9 @@ describe("Force-overwrite manual sessions on curriculum import", () => {
 				recordingMimeType: "video/mp4",
 				recordingSizeBytes: 1024,
 				recordingExpiresAt: futureExpiry,
-				recordingZoomTrashStatus: "trashed",
+				recordingZoomTrashStatus: "failed",
+				recordingZoomTrashAttempts: 2,
+				recordingZoomTrashNextRetryAt: new Date(Date.now() + 3_600_000),
 			},
 			{
 				id: "csm-r2-expired",
@@ -1641,6 +1643,7 @@ describe("Force-overwrite manual sessions on curriculum import", () => {
 			recordingStatus: "ready",
 			recordingStorageKey: r2Key,
 			recordingExpiresAt: futureExpiry,
+			recordingZoomTrashNextRetryAt: null,
 		});
 		expect(byDate.get(otherWed)).toMatchObject({
 			zoomMeetingId: null,

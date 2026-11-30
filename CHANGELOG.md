@@ -13,6 +13,7 @@ Quy ước khi cập nhật:
 ## 2026-11-30
 
 ### Changed
+- **Giới hạn và thêm backoff khi retry Zoom Trash (`packages/db`, `apps/server`, `README.md`, `docs`):** phân loại lỗi Zoom Trash theo mã lỗi có cấu trúc (`upstreamStatus` / `zoomCode`) để dừng lịch cron tự động ngay ở lần đầu khi thiếu quyền (`403`/`4711`/`104`, có tự làm mới `tokenCache` 1 lần kèm cooldown 60s cho `4711` từ token cache cũ), áp dụng exponential backoff `1h -> 24h` tối đa `8` lần trong `7 ngày` cho lỗi tạm thời (`429`/`5xx`/mạng), ưu tiên dòng `pending` trước `failed`, ngắt vòng Trash khi gặp `429`, và giữ nút `Đồng bộ recording` thử lại thủ công sau khi cấp scope (migration cộng thêm `0106_zoom_trash_retry_backoff.sql`) (#1004).
 - **Cập nhật nhãn hướng dẫn ghi âm bài shadowing (`packages/ui`, `open-design`):** đổi nhãn nút micro ở trạng thái chờ từ `"Nhấn để nói đuổi theo câu mẫu"` sang `"Nhấn để nói theo câu mẫu"` (#1095).
 
 ### Fixed
