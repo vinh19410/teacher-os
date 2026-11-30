@@ -1,15 +1,18 @@
 import {
 	chunkDateMappings,
 	DATE_ONLY_REMAP_CHUNK,
+	evaluateClassScheduleEditability,
 	evaluateClassStartDateEditability,
 	LESSON_REMAP_CHUNK,
 	planUnstartedStartDateShift,
+	type ScheduleLockReason,
 	SHIFT_DATE_PREFIX,
 	type StartDateLockReason,
 } from "@teacher-os/api/class-start-date";
 import { planHolidayShift } from "@teacher-os/api/holiday-plan";
 import {
 	isoToLessonWeekday,
+	parseStoredSchedule,
 	scheduleDurationMinutes,
 } from "@teacher-os/api/skeleton";
 import { addDaysISO } from "@teacher-os/api/vietnam-date";
@@ -82,8 +85,8 @@ export interface ApplyClassStartDateChangeInput {
 	requireActiveStatus?: boolean;
 	/** Yêu cầu phiên bản thông báo khai giảng khớp CAS (cho confirm-opening). */
 	expectedOpeningVersion?: number;
-	/** Khi PATCH đồng thời sửa `schedule` hoặc `sessionsTotal`, buộc lớp phải 0 buổi thực tế. */
-	requireNoRealSessionsForOtherFields?: boolean;
+	/** Khi PATCH đồng thời sửa `sessionsTotal`, buộc lớp phải 0 buổi thực tế. */
+	requireNoRealSessionsForSessionsTotal?: boolean;
 	/** Đồng bộ `session_package.total` khi đổi `sessionsTotal` trên lớp 0 buổi. */
 	syncPackageTotal?: number;
 	/** Ràng buộc bổ sung ở caller cho PATCH (schedulingMode / syllabusId đọc trước). */
@@ -110,6 +113,7 @@ export type ApplyClassStartDateResult =
 				| "recording-locked"
 				| "conflict";
 			reason?: StartDateLockReason;
+			scheduleLockReason?: ScheduleLockReason;
 	  };
 
 interface PlannedNewShift {
@@ -400,7 +404,7 @@ export async function applyClassStartDateChange(
 		const [
 			curriculumCopy,
 			lessonRows,
-			csCountRows,
+			classSessionRows,
 			shifts,
 			cancels,
 			allHolidays,
@@ -424,7 +428,7 @@ export async function applyClassStartDateChange(
 				.from(lesson)
 				.where(and(eq(lesson.orgId, orgId), eq(lesson.classId, classId))),
 			db
-				.select({ count: sql<number>`count(*)` })
+				.select({ date: classSession.date })
 				.from(classSession)
 				.where(
 					and(eq(classSession.orgId, orgId), eq(classSession.classId, classId)),
@@ -471,7 +475,7 @@ export async function applyClassStartDateChange(
 		]);
 
 		const hasCurriculum = Boolean(curriculumCopy);
-		const classSessionCount = Number(csCountRows[0]?.count ?? 0);
+		const classSessionCount = classSessionRows.length;
 		const materialCount = Number(materialCountRows[0]?.count ?? 0);
 		const sessionLinkedAssignmentCount = Number(
 			sessionAssignmentCountRows[0]?.count ?? 0,
@@ -480,34 +484,68 @@ export async function applyClassStartDateChange(
 			!hasCurriculum &&
 			(cls.schedulingMode === "manual" || classSessionCount > 0);
 		const hasRealSessions = lessonRows.length > 0 || classSessionCount > 0;
+		const effectiveNewSchedule = input.nextSchedule ?? cls.schedule;
+		const isScheduleChanging = effectiveNewSchedule !== cls.schedule;
+		const isStartDateChanging = nextStartDate !== cls.startDate;
 
-		if (input.requireNoRealSessionsForOtherFields && hasRealSessions) {
+		if (input.requireNoRealSessionsForSessionsTotal && hasRealSessions) {
 			return { ok: false, error: "schedule-locked" };
 		}
 
-		const editability = evaluateClassStartDateEditability({
-			schedule: cls.schedule,
-			sessionsTotal: cls.sessionsTotal,
-			isManual,
-			lessons: lessonRows.map((row) => ({
-				date: row.date,
-				status: row.status,
-				enrollmentKey: row.enrollmentId,
-				attendance: row.attendance,
-				attendanceNote: row.attendanceNote,
-			})),
-			holidayCancelDates: cancels.map((c) => c.date),
-			holidayShifts: shifts,
-		});
-		if (!editability.editable) {
-			return {
-				ok: false,
-				error: "start-date-locked",
-				reason: editability.reason,
-			};
+		const lessonEditabilityInputs = lessonRows.map((row) => ({
+			date: row.date,
+			status: row.status,
+			enrollmentKey: row.enrollmentId,
+			attendance: row.attendance,
+			attendanceNote: row.attendanceNote,
+		}));
+		const cancelDateList = cancels.map((c) => c.date);
+
+		if (isScheduleChanging) {
+			const scheduleEditability = evaluateClassScheduleEditability({
+				startDate: cls.startDate,
+				todayVN,
+				schedule: cls.schedule,
+				sessionsTotal: cls.sessionsTotal,
+				isManual,
+				lessons: lessonEditabilityInputs,
+				classSessionDates: classSessionRows.map((r) => r.date),
+				holidayCancelDates: cancelDateList,
+				holidayShifts: shifts,
+			});
+			if (!scheduleEditability.editable) {
+				return {
+					ok: false,
+					error: "schedule-locked",
+					scheduleLockReason: scheduleEditability.reason,
+				};
+			}
 		}
 
-		if (lessonRows.length > 0 && !isManual && nextStartDate === "") {
+		if (isStartDateChanging || !isScheduleChanging) {
+			const editability = evaluateClassStartDateEditability({
+				schedule: cls.schedule,
+				sessionsTotal: cls.sessionsTotal,
+				isManual,
+				lessons: lessonEditabilityInputs,
+				holidayCancelDates: cancelDateList,
+				holidayShifts: shifts,
+			});
+			if (!editability.editable) {
+				return {
+					ok: false,
+					error: "start-date-locked",
+					reason: editability.reason,
+				};
+			}
+		}
+
+		if (
+			isStartDateChanging &&
+			lessonRows.length > 0 &&
+			!isManual &&
+			nextStartDate === ""
+		) {
 			return { ok: false, error: "empty-start-date" };
 		}
 
@@ -573,6 +611,11 @@ export async function applyClassStartDateChange(
 			hasLiveR2Recording(m, now),
 		).length;
 
+		const noSessionOnOrBeforeTodaySql =
+			isScheduleChanging && hasRealSessions
+				? sql` AND NOT EXISTS (SELECT 1 FROM ${classSession} WHERE ${classSession.orgId} = ${orgId} AND ${classSession.classId} = ${classId} AND ${classSession.date} <= ${todayVN}) AND NOT EXISTS (SELECT 1 FROM ${lesson} WHERE ${lesson.orgId} = ${orgId} AND ${lesson.classId} = ${classId} AND ${lesson.date} IS NOT NULL AND ${lesson.status} NOT IN ('holiday', 'cancelled') AND ${lesson.date} <= ${todayVN})`
+				: sql``;
+
 		const casGuardSql = sql`(
 			${classTable.startDate} = ${cls.startDate}
 			AND ${classTable.schedule} = ${cls.schedule}
@@ -598,7 +641,7 @@ export async function applyClassStartDateChange(
 					WHERE h.org_id = ${orgId} AND hc.class_id = ${classId}
 				)
 			) = ${allHolidays.length}
-			AND ${noStartedLessonsSql}
+			AND ${noStartedLessonsSql}${noSessionOnOrBeforeTodaySql}
 		)`;
 
 		const returningSelection = {
@@ -668,10 +711,30 @@ export async function applyClassStartDateChange(
 				};
 			}
 
+			const oldScheduleParsed = parseStoredSchedule(cls.schedule);
+			const newScheduleParsed =
+				plan.newScheduleParsed ?? parseStoredSchedule(effectiveNewSchedule);
+			const daysChanged =
+				oldScheduleParsed === null ||
+				newScheduleParsed === null ||
+				oldScheduleParsed.days.length !== newScheduleParsed.days.length ||
+				oldScheduleParsed.days.some(
+					(d, idx) => d !== newScheduleParsed.days[idx],
+				);
+			const isTimeOnlyMaterialized =
+				plan.mode === "materialized" &&
+				isScheduleChanging &&
+				!isStartDateChanging &&
+				!daysChanged &&
+				newScheduleParsed !== null;
+
 			// Statement 0b: khóa tập ngày `lesson.date` hiện có chống race `moveDate`
 			// (tách theo từng chunk 40 ngày thành câu UPDATE riêng để mỗi câu <= 46 binds
 			// trên D1 và không bị trần cứng số ngày khi lớp có nhiều kỳ nghỉ shift).
-			if (plan.mode === "materialized") {
+			if (
+				plan.mode === "materialized" &&
+				(!isTimeOnlyMaterialized || meetingRows.length > 0)
+			) {
 				const rowCountByDate = new Map<string, number>();
 				for (const row of lessonRows) {
 					if (!row.date) continue;
@@ -707,290 +770,352 @@ export async function applyClassStartDateChange(
 				);
 			}
 
-			// Tính trước kỳ nghỉ mới cho chế độ materialized
-			const newShifts: PlannedNewShift[] = [];
-			const newCancels: PlannedNewCancel[] = [];
-			if (
-				plan.mode === "materialized" &&
-				applicableHolidays.length > 0 &&
-				plan.newScheduleParsed
-			) {
-				const holidayPlanResult = computeMaterializedHolidayChanges({
-					classId,
-					className: input.classFieldPatch.name ?? cls.name,
-					effectiveNewSchedule,
-					newScheduleParsed: plan.newScheduleParsed,
-					newBaseDates: plan.newBaseDates,
-					applicableHolidays,
-					todayVN,
-				});
-				if (!holidayPlanResult.ok) {
-					return holidayPlanResult;
-				}
-				newShifts.push(...holidayPlanResult.newShifts);
-				newCancels.push(...holidayPlanResult.newCancels);
-			}
-
-			// Mô phỏng chính xác hành trình Zoom meeting & kiểm tra khóa ghi hình R2 TRƯỚC khi dựng/chạy batch
-			if (meetingRows.length > 0) {
-				const simResult = simulateZoomSyncPlan({
-					meetings: meetingRows,
-					now,
-					planMode: plan.mode,
-					unwindShiftsDesc: plan.unwindShiftsDesc,
-					mappings: plan.mappings,
-					surplusOldDates: plan.surplusOldDates,
-					newShifts,
-					newCancels,
-					lessonRows,
-					newScheduleParsed: plan.newScheduleParsed,
-					scheduleChanged: effectiveNewSchedule !== cls.schedule,
-				});
-				if (!simResult.ok) {
-					return simResult;
-				}
-				zoomSyncPlan = simResult.zoomSyncPlan;
-			}
-
-			// Step A (materialized): hoàn tác `cancels` TRƯỚC, rồi hoàn tác `shifts` theo thứ tự topological
-			if (
-				plan.mode === "materialized" &&
-				(cancels.length > 0 || plan.unwindShiftsDesc.length > 0)
-			) {
-				for (const cancel of cancels) {
-					statements.push(
-						db
-							.update(lesson)
-							.set({ status: "upcoming" })
-							.where(
-								and(
-									eq(lesson.orgId, orgId),
-									eq(lesson.classId, classId),
-									eq(lesson.date, cancel.date),
-									eq(lesson.status, "cancelled"),
-									sql`EXISTS (SELECT 1 FROM ${enrollment} e WHERE e.id = ${lesson.enrollmentId} AND e.status = 'active')`,
-								),
+			if (isTimeOnlyMaterialized && newScheduleParsed) {
+				const nextTime = newScheduleParsed.start;
+				const nextDur = scheduleDurationMinutes(newScheduleParsed);
+				statements.push(
+					db
+						.update(lesson)
+						.set({ time: nextTime, dur: nextDur })
+						.where(
+							and(
+								eq(lesson.orgId, orgId),
+								eq(lesson.classId, classId),
+								sql`EXISTS (SELECT 1 FROM ${enrollment} e WHERE e.id = ${lesson.enrollmentId} AND e.status = 'active')`,
 							),
-					);
-				}
+						),
+				);
 
-				for (const shift of plan.unwindShiftsDesc) {
-					if (materialCount > 0) {
-						statements.push(
-							...buildMaterialMovePair(
-								db,
-								orgId,
-								classId,
-								shift.makeupDate,
-								shift.originalDate,
-							),
-						);
+				if (meetingRows.length > 0) {
+					const cancelDateSet = new Set(cancels.map((c) => c.date));
+					const shiftOrigSet = new Set(shifts.map((s) => s.originalDate));
+					const topicByDate = new Map<string, string>();
+					for (const row of lessonRows) {
+						if (row.date && row.topic && !topicByDate.has(row.date)) {
+							topicByDate.set(row.date, row.topic);
+						}
 					}
-					if (meetingRows.length > 0) {
-						statements.push(
-							...buildMeetingMovePair(
-								db,
-								orgId,
-								classId,
-								shift.makeupDate,
-								shift.originalDate,
-								nowMs,
-							),
-						);
+					const movedMeetings: ZoomRescheduleMovedMeeting[] = [];
+					for (const m of meetingRows) {
+						if (!m.zoomMeetingId) continue;
+						if (cancelDateSet.has(m.date) || shiftOrigSet.has(m.date)) {
+							continue;
+						}
+						movedMeetings.push({
+							zoomMeetingId: m.zoomMeetingId,
+							newDateISO: m.date,
+							time: nextTime,
+							dur: nextDur,
+							topic: topicByDate.get(m.date) ?? "",
+						});
 					}
-					if (sessionLinkedAssignmentCount > 0) {
-						statements.push(
-							db
-								.update(classAssignment)
-								.set({ sessionDate: shift.originalDate })
-								.where(
-									and(
-										eq(classAssignment.orgId, orgId),
-										eq(classAssignment.classId, classId),
-										eq(classAssignment.sessionDate, shift.makeupDate),
-									),
-								),
-						);
+					zoomSyncPlan = {
+						movedMeetings,
+						deletedZoomMeetingIds: [],
+						deletedRecordingKeys: [],
+					};
+				}
+			} else {
+				// Tính trước kỳ nghỉ mới cho chế độ materialized
+				const newShifts: PlannedNewShift[] = [];
+				const newCancels: PlannedNewCancel[] = [];
+				if (
+					plan.mode === "materialized" &&
+					applicableHolidays.length > 0 &&
+					plan.newScheduleParsed
+				) {
+					const holidayPlanResult = computeMaterializedHolidayChanges({
+						classId,
+						className: input.classFieldPatch.name ?? cls.name,
+						effectiveNewSchedule,
+						newScheduleParsed: plan.newScheduleParsed,
+						newBaseDates: plan.newBaseDates,
+						applicableHolidays,
+						todayVN,
+					});
+					if (!holidayPlanResult.ok) {
+						return holidayPlanResult;
 					}
-					statements.push(
-						db
-							.delete(lesson)
-							.where(
-								and(
-									eq(lesson.orgId, orgId),
-									eq(lesson.classId, classId),
-									eq(lesson.date, shift.makeupDate),
-									eq(lesson.status, "upcoming"),
-									sql`EXISTS (SELECT 1 FROM ${enrollment} e WHERE e.id = ${lesson.enrollmentId} AND e.status = 'active')`,
-								),
-							),
-						db
-							.update(lesson)
-							.set({ status: "upcoming" })
-							.where(
-								and(
-									eq(lesson.orgId, orgId),
-									eq(lesson.classId, classId),
-									eq(lesson.date, shift.originalDate),
-									eq(lesson.status, "holiday"),
-									sql`EXISTS (SELECT 1 FROM ${enrollment} e WHERE e.id = ${lesson.enrollmentId} AND e.status = 'active')`,
-								),
-							),
-					);
+					newShifts.push(...holidayPlanResult.newShifts);
+					newCancels.push(...holidayPlanResult.newCancels);
 				}
 
-				if (shifts.length > 0) {
-					statements.push(
-						db
-							.delete(holidaySessionShift)
-							.where(
-								and(
-									eq(holidaySessionShift.orgId, orgId),
-									eq(holidaySessionShift.classId, classId),
-								),
-							),
-					);
-				}
-				if (cancels.length > 0) {
-					statements.push(
-						db
-							.delete(holidaySessionCancel)
-							.where(
-								and(
-									eq(holidaySessionCancel.orgId, orgId),
-									eq(holidaySessionCancel.classId, classId),
-								),
-							),
-					);
-				}
-			}
-
-			// Step B: dọn buổi dự kiến thừa (projected) + dời ngày hai pha collision-safe
-			if (
-				plan.mode === "projected" &&
-				plan.surplusOldDates.length > 0 &&
-				(meetingRows.length > 0 || sessionLinkedAssignmentCount > 0)
-			) {
-				for (const chunk of chunkDateMappings(
-					plan.surplusOldDates,
-					DATE_SET_GUARD_CHUNK,
-				)) {
-					if (meetingRows.length > 0) {
-						statements.push(
-							db
-								.update(classTable)
-								.set({
-									startDate: sql`CASE WHEN NOT EXISTS (SELECT 1 FROM ${classSessionMeeting} WHERE ${classSessionMeeting.orgId} = ${orgId} AND ${classSessionMeeting.classId} = ${classId} AND ${inArray(classSessionMeeting.date, chunk)} AND ${liveR2RecordingSql(nowMs)}) THEN ${nextStartDate} ELSE NULL END`,
-								})
-								.where(
-									and(eq(classTable.id, classId), eq(classTable.orgId, orgId)),
-								),
-							db
-								.delete(classSessionMeeting)
-								.where(
-									and(
-										eq(classSessionMeeting.orgId, orgId),
-										eq(classSessionMeeting.classId, classId),
-										inArray(classSessionMeeting.date, chunk),
-										nonLiveR2RecordingSql(nowMs),
-									),
-								),
-						);
+				// Mô phỏng chính xác hành trình Zoom meeting & kiểm tra khóa ghi hình R2 TRƯỚC khi dựng/chạy batch
+				if (meetingRows.length > 0) {
+					const simResult = simulateZoomSyncPlan({
+						meetings: meetingRows,
+						now,
+						planMode: plan.mode,
+						unwindShiftsDesc: plan.unwindShiftsDesc,
+						mappings: plan.mappings,
+						surplusOldDates: plan.surplusOldDates,
+						newShifts,
+						newCancels,
+						lessonRows,
+						newScheduleParsed: plan.newScheduleParsed,
+						scheduleChanged: isScheduleChanging,
+					});
+					if (!simResult.ok) {
+						return simResult;
 					}
-					if (sessionLinkedAssignmentCount > 0) {
-						statements.push(
-							db
-								.update(classAssignment)
-								.set({ sessionDate: null })
-								.where(
-									and(
-										eq(classAssignment.orgId, orgId),
-										eq(classAssignment.classId, classId),
-										inArray(classAssignment.sessionDate, chunk),
-									),
-								),
-						);
-					}
+					zoomSyncPlan = simResult.zoomSyncPlan;
 				}
-			}
 
-			if (plan.mappings.length > 0) {
-				if (plan.mode === "materialized") {
-					for (const chunk of chunkDateMappings(
-						plan.mappings,
-						LESSON_REMAP_CHUNK,
-					)) {
-						const dateCases = sql.join(
-							chunk.map(
-								(m) =>
-									sql`WHEN ${m.oldDate} THEN ${SHIFT_DATE_PREFIX + m.newDate}`,
-							),
-							sql` `,
-						);
-						const dayCases = sql.join(
-							chunk.map((m) => sql`WHEN ${m.oldDate} THEN ${m.newDay}`),
-							sql` `,
-						);
+				// Step A (materialized): hoàn tác `cancels` TRƯỚC, rồi hoàn tác `shifts` theo thứ tự topological
+				if (
+					plan.mode === "materialized" &&
+					(cancels.length > 0 || plan.unwindShiftsDesc.length > 0)
+				) {
+					for (const cancel of cancels) {
 						statements.push(
 							db
 								.update(lesson)
-								.set({
-									date: sql`CASE ${lesson.date} ${dateCases} ELSE ${lesson.date} END`,
-									day: sql`CASE ${lesson.date} ${dayCases} ELSE ${lesson.day} END`,
-								})
+								.set({ status: "upcoming" })
 								.where(
 									and(
 										eq(lesson.orgId, orgId),
 										eq(lesson.classId, classId),
-										inArray(
-											lesson.date,
-											chunk.map((m) => m.oldDate),
-										),
+										eq(lesson.date, cancel.date),
+										eq(lesson.status, "cancelled"),
 										sql`EXISTS (SELECT 1 FROM ${enrollment} e WHERE e.id = ${lesson.enrollmentId} AND e.status = 'active')`,
 									),
 								),
 						);
 					}
-				}
 
-				if (materialCount > 0) {
-					for (const chunk of chunkDateMappings(
-						plan.mappings,
-						DATE_ONLY_REMAP_CHUNK,
-					)) {
-						const dateCases = sql.join(
-							chunk.map(
-								(m) =>
-									sql`WHEN ${m.oldDate} THEN ${SHIFT_DATE_PREFIX + m.newDate}`,
-							),
-							sql` `,
-						);
+					for (const shift of plan.unwindShiftsDesc) {
+						if (materialCount > 0) {
+							statements.push(
+								...buildMaterialMovePair(
+									db,
+									orgId,
+									classId,
+									shift.makeupDate,
+									shift.originalDate,
+								),
+							);
+						}
+						if (meetingRows.length > 0) {
+							statements.push(
+								...buildMeetingMovePair(
+									db,
+									orgId,
+									classId,
+									shift.makeupDate,
+									shift.originalDate,
+									nowMs,
+								),
+							);
+						}
+						if (sessionLinkedAssignmentCount > 0) {
+							statements.push(
+								db
+									.update(classAssignment)
+									.set({ sessionDate: shift.originalDate })
+									.where(
+										and(
+											eq(classAssignment.orgId, orgId),
+											eq(classAssignment.classId, classId),
+											eq(classAssignment.sessionDate, shift.makeupDate),
+										),
+									),
+							);
+						}
 						statements.push(
 							db
-								.update(lessonMaterial)
-								.set({
-									date: sql`CASE ${lessonMaterial.date} ${dateCases} ELSE ${lessonMaterial.date} END`,
-								})
+								.delete(lesson)
 								.where(
 									and(
-										eq(lessonMaterial.orgId, orgId),
-										eq(lessonMaterial.classId, classId),
-										inArray(
-											lessonMaterial.date,
-											chunk.map((m) => m.oldDate),
-										),
+										eq(lesson.orgId, orgId),
+										eq(lesson.classId, classId),
+										eq(lesson.date, shift.makeupDate),
+										eq(lesson.status, "upcoming"),
+										sql`EXISTS (SELECT 1 FROM ${enrollment} e WHERE e.id = ${lesson.enrollmentId} AND e.status = 'active')`,
+									),
+								),
+							db
+								.update(lesson)
+								.set({ status: "upcoming" })
+								.where(
+									and(
+										eq(lesson.orgId, orgId),
+										eq(lesson.classId, classId),
+										eq(lesson.date, shift.originalDate),
+										eq(lesson.status, "holiday"),
+										sql`EXISTS (SELECT 1 FROM ${enrollment} e WHERE e.id = ${lesson.enrollmentId} AND e.status = 'active')`,
 									),
 								),
 						);
 					}
-					// Pass 1.5: dọn đụng PK ở ngày đích trùng materialId với dòng đang dời vào
-					statements.push(
-						db.delete(lessonMaterial).where(
-							and(
-								eq(lessonMaterial.orgId, orgId),
-								eq(lessonMaterial.classId, classId),
-								sql`substr(${lessonMaterial.date}, 1, ${SHIFT_PREFIX_LEN}) != ${SHIFT_DATE_PREFIX}`,
-								sql`EXISTS (
+
+					if (shifts.length > 0) {
+						statements.push(
+							db
+								.delete(holidaySessionShift)
+								.where(
+									and(
+										eq(holidaySessionShift.orgId, orgId),
+										eq(holidaySessionShift.classId, classId),
+									),
+								),
+						);
+					}
+					if (cancels.length > 0) {
+						statements.push(
+							db
+								.delete(holidaySessionCancel)
+								.where(
+									and(
+										eq(holidaySessionCancel.orgId, orgId),
+										eq(holidaySessionCancel.classId, classId),
+									),
+								),
+						);
+					}
+				}
+
+				// Step B: dọn buổi dự kiến thừa (projected) + dời ngày hai pha collision-safe
+				if (
+					plan.mode === "projected" &&
+					plan.surplusOldDates.length > 0 &&
+					(meetingRows.length > 0 || sessionLinkedAssignmentCount > 0)
+				) {
+					for (const chunk of chunkDateMappings(
+						plan.surplusOldDates,
+						DATE_SET_GUARD_CHUNK,
+					)) {
+						if (meetingRows.length > 0) {
+							statements.push(
+								db
+									.update(classTable)
+									.set({
+										startDate: sql`CASE WHEN NOT EXISTS (SELECT 1 FROM ${classSessionMeeting} WHERE ${classSessionMeeting.orgId} = ${orgId} AND ${classSessionMeeting.classId} = ${classId} AND ${inArray(classSessionMeeting.date, chunk)} AND ${liveR2RecordingSql(nowMs)}) THEN ${nextStartDate} ELSE NULL END`,
+									})
+									.where(
+										and(
+											eq(classTable.id, classId),
+											eq(classTable.orgId, orgId),
+										),
+									),
+								db
+									.delete(classSessionMeeting)
+									.where(
+										and(
+											eq(classSessionMeeting.orgId, orgId),
+											eq(classSessionMeeting.classId, classId),
+											inArray(classSessionMeeting.date, chunk),
+											nonLiveR2RecordingSql(nowMs),
+										),
+									),
+							);
+						}
+						if (sessionLinkedAssignmentCount > 0) {
+							statements.push(
+								db
+									.update(classAssignment)
+									.set({ sessionDate: null })
+									.where(
+										and(
+											eq(classAssignment.orgId, orgId),
+											eq(classAssignment.classId, classId),
+											inArray(classAssignment.sessionDate, chunk),
+										),
+									),
+							);
+						}
+					}
+				}
+
+				const hasDateMovements =
+					plan.mode === "materialized" ||
+					plan.surplusOldDates.length > 0 ||
+					plan.mappings.some((m) => m.oldDate !== m.newDate);
+
+				if (hasDateMovements && plan.mappings.length > 0) {
+					if (plan.mode === "materialized") {
+						const timeDurSet =
+							isScheduleChanging && plan.newScheduleParsed
+								? {
+										time: plan.newScheduleParsed.start,
+										dur: scheduleDurationMinutes(plan.newScheduleParsed),
+									}
+								: {};
+						for (const chunk of chunkDateMappings(
+							plan.mappings,
+							LESSON_REMAP_CHUNK,
+						)) {
+							const dateCases = sql.join(
+								chunk.map(
+									(m) =>
+										sql`WHEN ${m.oldDate} THEN ${SHIFT_DATE_PREFIX + m.newDate}`,
+								),
+								sql` `,
+							);
+							const dayCases = sql.join(
+								chunk.map((m) => sql`WHEN ${m.oldDate} THEN ${m.newDay}`),
+								sql` `,
+							);
+							statements.push(
+								db
+									.update(lesson)
+									.set({
+										date: sql`CASE ${lesson.date} ${dateCases} ELSE ${lesson.date} END`,
+										day: sql`CASE ${lesson.date} ${dayCases} ELSE ${lesson.day} END`,
+										...timeDurSet,
+									})
+									.where(
+										and(
+											eq(lesson.orgId, orgId),
+											eq(lesson.classId, classId),
+											inArray(
+												lesson.date,
+												chunk.map((m) => m.oldDate),
+											),
+											sql`EXISTS (SELECT 1 FROM ${enrollment} e WHERE e.id = ${lesson.enrollmentId} AND e.status = 'active')`,
+										),
+									),
+							);
+						}
+					}
+
+					if (materialCount > 0) {
+						for (const chunk of chunkDateMappings(
+							plan.mappings,
+							DATE_ONLY_REMAP_CHUNK,
+						)) {
+							const dateCases = sql.join(
+								chunk.map(
+									(m) =>
+										sql`WHEN ${m.oldDate} THEN ${SHIFT_DATE_PREFIX + m.newDate}`,
+								),
+								sql` `,
+							);
+							statements.push(
+								db
+									.update(lessonMaterial)
+									.set({
+										date: sql`CASE ${lessonMaterial.date} ${dateCases} ELSE ${lessonMaterial.date} END`,
+									})
+									.where(
+										and(
+											eq(lessonMaterial.orgId, orgId),
+											eq(lessonMaterial.classId, classId),
+											inArray(
+												lessonMaterial.date,
+												chunk.map((m) => m.oldDate),
+											),
+										),
+									),
+							);
+						}
+						// Pass 1.5: dọn đụng PK ở ngày đích trùng materialId với dòng đang dời vào
+						statements.push(
+							db.delete(lessonMaterial).where(
+								and(
+									eq(lessonMaterial.orgId, orgId),
+									eq(lessonMaterial.classId, classId),
+									sql`substr(${lessonMaterial.date}, 1, ${SHIFT_PREFIX_LEN}) != ${SHIFT_DATE_PREFIX}`,
+									sql`EXISTS (
 									SELECT 1 FROM ${lessonMaterial} src
 									WHERE src.org_id = ${lessonMaterial.orgId}
 										AND src.class_id = ${lessonMaterial.classId}
@@ -998,324 +1123,325 @@ export async function applyClassStartDateChange(
 										AND substr(src.date, ${SHIFT_SUBSTR_START}) = ${lessonMaterial.date}
 										AND src.material_id = ${lessonMaterial.materialId}
 								)`,
-							),
-						),
-					);
-				}
-
-				if (meetingRows.length > 0) {
-					for (const chunk of chunkDateMappings(
-						plan.mappings,
-						DATE_ONLY_REMAP_CHUNK,
-					)) {
-						const dateCases = sql.join(
-							chunk.map(
-								(m) =>
-									sql`WHEN ${m.oldDate} THEN ${SHIFT_DATE_PREFIX + m.newDate}`,
-							),
-							sql` `,
-						);
-						statements.push(
-							db
-								.update(classSessionMeeting)
-								.set({
-									date: sql`CASE ${classSessionMeeting.date} ${dateCases} ELSE ${classSessionMeeting.date} END`,
-								})
-								.where(
-									and(
-										eq(classSessionMeeting.orgId, orgId),
-										eq(classSessionMeeting.classId, classId),
-										inArray(
-											classSessionMeeting.date,
-											chunk.map((m) => m.oldDate),
-										),
-									),
 								),
+							),
 						);
 					}
-					// Pass 1.5: dọn meeting mồ côi ở đích trùng ngày với meeting đang dời vào
-					statements.push(
-						db.delete(classSessionMeeting).where(
-							and(
-								eq(classSessionMeeting.orgId, orgId),
-								eq(classSessionMeeting.classId, classId),
-								nonLiveR2RecordingSql(nowMs),
-								sql`substr(${classSessionMeeting.date}, 1, ${SHIFT_PREFIX_LEN}) != ${SHIFT_DATE_PREFIX}`,
-								sql`EXISTS (
+
+					if (meetingRows.length > 0) {
+						for (const chunk of chunkDateMappings(
+							plan.mappings,
+							DATE_ONLY_REMAP_CHUNK,
+						)) {
+							const dateCases = sql.join(
+								chunk.map(
+									(m) =>
+										sql`WHEN ${m.oldDate} THEN ${SHIFT_DATE_PREFIX + m.newDate}`,
+								),
+								sql` `,
+							);
+							statements.push(
+								db
+									.update(classSessionMeeting)
+									.set({
+										date: sql`CASE ${classSessionMeeting.date} ${dateCases} ELSE ${classSessionMeeting.date} END`,
+									})
+									.where(
+										and(
+											eq(classSessionMeeting.orgId, orgId),
+											eq(classSessionMeeting.classId, classId),
+											inArray(
+												classSessionMeeting.date,
+												chunk.map((m) => m.oldDate),
+											),
+										),
+									),
+							);
+						}
+						// Pass 1.5: dọn meeting mồ côi ở đích trùng ngày với meeting đang dời vào
+						statements.push(
+							db.delete(classSessionMeeting).where(
+								and(
+									eq(classSessionMeeting.orgId, orgId),
+									eq(classSessionMeeting.classId, classId),
+									nonLiveR2RecordingSql(nowMs),
+									sql`substr(${classSessionMeeting.date}, 1, ${SHIFT_PREFIX_LEN}) != ${SHIFT_DATE_PREFIX}`,
+									sql`EXISTS (
 									SELECT 1 FROM ${classSessionMeeting} src
 									WHERE src.org_id = ${classSessionMeeting.orgId}
 										AND src.class_id = ${classSessionMeeting.classId}
 										AND substr(src.date, 1, ${SHIFT_PREFIX_LEN}) = ${SHIFT_DATE_PREFIX}
 										AND substr(src.date, ${SHIFT_SUBSTR_START}) = ${classSessionMeeting.date}
 								)`,
-							),
-						),
-					);
-				}
-
-				if (sessionLinkedAssignmentCount > 0) {
-					for (const chunk of chunkDateMappings(
-						plan.mappings,
-						DATE_ONLY_REMAP_CHUNK,
-					)) {
-						const dateCases = sql.join(
-							chunk.map(
-								(m) =>
-									sql`WHEN ${m.oldDate} THEN ${SHIFT_DATE_PREFIX + m.newDate}`,
-							),
-							sql` `,
-						);
-						statements.push(
-							db
-								.update(classAssignment)
-								.set({
-									sessionDate: sql`CASE ${classAssignment.sessionDate} ${dateCases} ELSE ${classAssignment.sessionDate} END`,
-								})
-								.where(
-									and(
-										eq(classAssignment.orgId, orgId),
-										eq(classAssignment.classId, classId),
-										inArray(
-											classAssignment.sessionDate,
-											chunk.map((m) => m.oldDate),
-										),
-									),
 								),
+							),
 						);
 					}
-				}
 
-				// Pass 2: gỡ tiền tố tạm bằng `substr` chính xác (không dùng `LIKE`)
-				if (plan.mode === "materialized") {
-					statements.push(
-						db
-							.update(lesson)
-							.set({
-								date: sql`substr(${lesson.date}, ${SHIFT_SUBSTR_START})`,
-							})
-							.where(
-								and(
-									eq(lesson.orgId, orgId),
-									eq(lesson.classId, classId),
-									sql`substr(${lesson.date}, 1, ${SHIFT_PREFIX_LEN}) = ${SHIFT_DATE_PREFIX}`,
+					if (sessionLinkedAssignmentCount > 0) {
+						for (const chunk of chunkDateMappings(
+							plan.mappings,
+							DATE_ONLY_REMAP_CHUNK,
+						)) {
+							const dateCases = sql.join(
+								chunk.map(
+									(m) =>
+										sql`WHEN ${m.oldDate} THEN ${SHIFT_DATE_PREFIX + m.newDate}`,
 								),
-							),
-					);
-				}
-				if (materialCount > 0) {
-					statements.push(
-						db
-							.update(lessonMaterial)
-							.set({
-								date: sql`substr(${lessonMaterial.date}, ${SHIFT_SUBSTR_START})`,
-							})
-							.where(
-								and(
-									eq(lessonMaterial.orgId, orgId),
-									eq(lessonMaterial.classId, classId),
-									sql`substr(${lessonMaterial.date}, 1, ${SHIFT_PREFIX_LEN}) = ${SHIFT_DATE_PREFIX}`,
-								),
-							),
-					);
-				}
-				if (meetingRows.length > 0) {
-					statements.push(
-						db
-							.update(classSessionMeeting)
-							.set({
-								date: sql`substr(${classSessionMeeting.date}, ${SHIFT_SUBSTR_START})`,
-							})
-							.where(
-								and(
-									eq(classSessionMeeting.orgId, orgId),
-									eq(classSessionMeeting.classId, classId),
-									sql`substr(${classSessionMeeting.date}, 1, ${SHIFT_PREFIX_LEN}) = ${SHIFT_DATE_PREFIX}`,
-								),
-							),
-					);
-				}
-				if (sessionLinkedAssignmentCount > 0) {
-					statements.push(
-						db
-							.update(classAssignment)
-							.set({
-								sessionDate: sql`substr(${classAssignment.sessionDate}, ${SHIFT_SUBSTR_START})`,
-							})
-							.where(
-								and(
-									eq(classAssignment.orgId, orgId),
-									eq(classAssignment.classId, classId),
-									sql`substr(${classAssignment.sessionDate}, 1, ${SHIFT_PREFIX_LEN}) = ${SHIFT_DATE_PREFIX}`,
-								),
-							),
-					);
-				}
-			}
-
-			// Step C (materialized): tái áp kỳ nghỉ hiện hành lên tập ngày mới
-			if (plan.mode === "materialized") {
-				for (const shift of newShifts) {
-					const origGuard = sql`CASE WHEN EXISTS (SELECT 1 FROM ${classTable} WHERE ${classTable.id} = ${classId} AND ${classTable.orgId} = ${orgId}) AND EXISTS (SELECT 1 FROM ${organizationHoliday} WHERE ${organizationHoliday.id} = ${shift.holidayId} AND ${organizationHoliday.orgId} = ${orgId}) THEN ${shift.originalDate} ELSE NULL END`;
-					statements.push(
-						db.insert(holidaySessionShift).values({
-							id: crypto.randomUUID(),
-							orgId,
-							holidayId: shift.holidayId,
-							classId,
-							originalDate: origGuard,
-							makeupDate: shift.makeupDate,
-						}),
-						db
-							.update(lesson)
-							.set({ status: "holiday" })
-							.where(
-								and(
-									eq(lesson.orgId, orgId),
-									eq(lesson.classId, classId),
-									eq(lesson.date, shift.originalDate),
-									eq(lesson.status, "upcoming"),
-								),
-							),
-						db.insert(lesson).select(
-							db
-								.select({
-									id: sql<string>`'holmk-' || lower(hex(randomblob(12)))`.as(
-										"id",
-									),
-									orgId: lesson.orgId,
-									classId: lesson.classId,
-									enrollmentId: lesson.enrollmentId,
-									day: sql<number>`${shift.weekday}`.as("day"),
-									time: sql<string>`${shift.time}`.as("time"),
-									dur: sql<number>`${shift.dur}`.as("dur"),
-									date: sql<string>`${shift.makeupDate}`.as("date"),
-									type: lesson.type,
-									status: sql<string>`'upcoming'`.as("status"),
-									attendance: sql`null`.as("attendance"),
-									attendanceNote: sql`null`.as("attendance_note"),
-									topic: sql<string>`''`.as("topic"),
-									zoom: lesson.zoom,
-									createdAt:
-										sql`(cast(unixepoch('subsecond') * 1000 as integer))`.as(
-											"created_at",
+								sql` `,
+							);
+							statements.push(
+								db
+									.update(classAssignment)
+									.set({
+										sessionDate: sql`CASE ${classAssignment.sessionDate} ${dateCases} ELSE ${classAssignment.sessionDate} END`,
+									})
+									.where(
+										and(
+											eq(classAssignment.orgId, orgId),
+											eq(classAssignment.classId, classId),
+											inArray(
+												classAssignment.sessionDate,
+												chunk.map((m) => m.oldDate),
+											),
 										),
+									),
+							);
+						}
+					}
+
+					// Pass 2: gỡ tiền tố tạm bằng `substr` chính xác (không dùng `LIKE`)
+					if (plan.mode === "materialized") {
+						statements.push(
+							db
+								.update(lesson)
+								.set({
+									date: sql`substr(${lesson.date}, ${SHIFT_SUBSTR_START})`,
 								})
-								.from(lesson)
 								.where(
 									and(
 										eq(lesson.orgId, orgId),
 										eq(lesson.classId, classId),
-										eq(lesson.date, shift.originalDate),
-										eq(lesson.status, "holiday"),
+										sql`substr(${lesson.date}, 1, ${SHIFT_PREFIX_LEN}) = ${SHIFT_DATE_PREFIX}`,
 									),
 								),
-						),
-					);
+						);
+					}
 					if (materialCount > 0) {
 						statements.push(
-							...buildMaterialMovePair(
-								db,
-								orgId,
-								classId,
-								shift.originalDate,
-								shift.makeupDate,
-							),
+							db
+								.update(lessonMaterial)
+								.set({
+									date: sql`substr(${lessonMaterial.date}, ${SHIFT_SUBSTR_START})`,
+								})
+								.where(
+									and(
+										eq(lessonMaterial.orgId, orgId),
+										eq(lessonMaterial.classId, classId),
+										sql`substr(${lessonMaterial.date}, 1, ${SHIFT_PREFIX_LEN}) = ${SHIFT_DATE_PREFIX}`,
+									),
+								),
 						);
 					}
 					if (meetingRows.length > 0) {
 						statements.push(
-							...buildMeetingMovePair(
-								db,
-								orgId,
-								classId,
-								shift.originalDate,
-								shift.makeupDate,
-								nowMs,
-							),
+							db
+								.update(classSessionMeeting)
+								.set({
+									date: sql`substr(${classSessionMeeting.date}, ${SHIFT_SUBSTR_START})`,
+								})
+								.where(
+									and(
+										eq(classSessionMeeting.orgId, orgId),
+										eq(classSessionMeeting.classId, classId),
+										sql`substr(${classSessionMeeting.date}, 1, ${SHIFT_PREFIX_LEN}) = ${SHIFT_DATE_PREFIX}`,
+									),
+								),
 						);
 					}
 					if (sessionLinkedAssignmentCount > 0) {
 						statements.push(
 							db
 								.update(classAssignment)
-								.set({ sessionDate: shift.makeupDate })
+								.set({
+									sessionDate: sql`substr(${classAssignment.sessionDate}, ${SHIFT_SUBSTR_START})`,
+								})
 								.where(
 									and(
 										eq(classAssignment.orgId, orgId),
 										eq(classAssignment.classId, classId),
-										eq(classAssignment.sessionDate, shift.originalDate),
+										sql`substr(${classAssignment.sessionDate}, 1, ${SHIFT_PREFIX_LEN}) = ${SHIFT_DATE_PREFIX}`,
 									),
 								),
 						);
 					}
 				}
 
-				for (const cancel of newCancels) {
-					const cancelGuard = sql`CASE WHEN EXISTS (SELECT 1 FROM ${classTable} WHERE ${classTable.id} = ${classId} AND ${classTable.orgId} = ${orgId}) AND EXISTS (SELECT 1 FROM ${organizationHoliday} WHERE ${organizationHoliday.id} = ${cancel.holidayId} AND ${organizationHoliday.orgId} = ${orgId}) THEN ${cancel.date} ELSE NULL END`;
-					statements.push(
-						db.insert(holidaySessionCancel).values({
-							id: crypto.randomUUID(),
-							orgId,
-							holidayId: cancel.holidayId,
-							classId,
-							date: cancelGuard,
-						}),
-						db
-							.update(lesson)
-							.set({ status: "cancelled", zoom: "" })
-							.where(
-								and(
-									eq(lesson.orgId, orgId),
-									eq(lesson.classId, classId),
-									eq(lesson.date, cancel.date),
-									eq(lesson.status, "upcoming"),
+				// Step C (materialized): tái áp kỳ nghỉ hiện hành lên tập ngày mới
+				if (plan.mode === "materialized") {
+					for (const shift of newShifts) {
+						const origGuard = sql`CASE WHEN EXISTS (SELECT 1 FROM ${classTable} WHERE ${classTable.id} = ${classId} AND ${classTable.orgId} = ${orgId}) AND EXISTS (SELECT 1 FROM ${organizationHoliday} WHERE ${organizationHoliday.id} = ${shift.holidayId} AND ${organizationHoliday.orgId} = ${orgId}) THEN ${shift.originalDate} ELSE NULL END`;
+						statements.push(
+							db.insert(holidaySessionShift).values({
+								id: crypto.randomUUID(),
+								orgId,
+								holidayId: shift.holidayId,
+								classId,
+								originalDate: origGuard,
+								makeupDate: shift.makeupDate,
+							}),
+							db
+								.update(lesson)
+								.set({ status: "holiday" })
+								.where(
+									and(
+										eq(lesson.orgId, orgId),
+										eq(lesson.classId, classId),
+										eq(lesson.date, shift.originalDate),
+										eq(lesson.status, "upcoming"),
+									),
 								),
+							db.insert(lesson).select(
+								db
+									.select({
+										id: sql<string>`'holmk-' || lower(hex(randomblob(12)))`.as(
+											"id",
+										),
+										orgId: lesson.orgId,
+										classId: lesson.classId,
+										enrollmentId: lesson.enrollmentId,
+										day: sql<number>`${shift.weekday}`.as("day"),
+										time: sql<string>`${shift.time}`.as("time"),
+										dur: sql<number>`${shift.dur}`.as("dur"),
+										date: sql<string>`${shift.makeupDate}`.as("date"),
+										type: lesson.type,
+										status: sql<string>`'upcoming'`.as("status"),
+										attendance: sql`null`.as("attendance"),
+										attendanceNote: sql`null`.as("attendance_note"),
+										topic: sql<string>`''`.as("topic"),
+										zoom: lesson.zoom,
+										createdAt:
+											sql`(cast(unixepoch('subsecond') * 1000 as integer))`.as(
+												"created_at",
+											),
+									})
+									.from(lesson)
+									.where(
+										and(
+											eq(lesson.orgId, orgId),
+											eq(lesson.classId, classId),
+											eq(lesson.date, shift.originalDate),
+											eq(lesson.status, "holiday"),
+										),
+									),
 							),
-					);
+						);
+						if (materialCount > 0) {
+							statements.push(
+								...buildMaterialMovePair(
+									db,
+									orgId,
+									classId,
+									shift.originalDate,
+									shift.makeupDate,
+								),
+							);
+						}
+						if (meetingRows.length > 0) {
+							statements.push(
+								...buildMeetingMovePair(
+									db,
+									orgId,
+									classId,
+									shift.originalDate,
+									shift.makeupDate,
+									nowMs,
+								),
+							);
+						}
+						if (sessionLinkedAssignmentCount > 0) {
+							statements.push(
+								db
+									.update(classAssignment)
+									.set({ sessionDate: shift.makeupDate })
+									.where(
+										and(
+											eq(classAssignment.orgId, orgId),
+											eq(classAssignment.classId, classId),
+											eq(classAssignment.sessionDate, shift.originalDate),
+										),
+									),
+							);
+						}
+					}
+
+					for (const cancel of newCancels) {
+						const cancelGuard = sql`CASE WHEN EXISTS (SELECT 1 FROM ${classTable} WHERE ${classTable.id} = ${classId} AND ${classTable.orgId} = ${orgId}) AND EXISTS (SELECT 1 FROM ${organizationHoliday} WHERE ${organizationHoliday.id} = ${cancel.holidayId} AND ${organizationHoliday.orgId} = ${orgId}) THEN ${cancel.date} ELSE NULL END`;
+						statements.push(
+							db.insert(holidaySessionCancel).values({
+								id: crypto.randomUUID(),
+								orgId,
+								holidayId: cancel.holidayId,
+								classId,
+								date: cancelGuard,
+							}),
+							db
+								.update(lesson)
+								.set({ status: "cancelled", zoom: "" })
+								.where(
+									and(
+										eq(lesson.orgId, orgId),
+										eq(lesson.classId, classId),
+										eq(lesson.date, cancel.date),
+										eq(lesson.status, "upcoming"),
+									),
+								),
+						);
+						if (meetingRows.length > 0) {
+							statements.push(
+								db
+									.update(classSessionMeeting)
+									.set({
+										zoomMeetingId: null,
+										joinUrl: "",
+										recordingStatus: sql`CASE WHEN ${classSessionMeeting.recordingStorageKey} IS NOT NULL OR ${classSessionMeeting.recordingStatus} = 'expired' THEN ${classSessionMeeting.recordingStatus} WHEN ${classSessionMeeting.recordingUrl} != '' THEN 'ready' ELSE 'none' END`,
+									})
+									.where(
+										and(
+											eq(classSessionMeeting.orgId, orgId),
+											eq(classSessionMeeting.classId, classId),
+											eq(classSessionMeeting.date, cancel.date),
+										),
+									),
+							);
+						}
+					}
+
+					// Step D: đồng bộ lại `lesson.zoom` từ nguồn sự thật `class_session_meeting.join_url`
+					// cho các buổi `upcoming` (kể cả khi `join_url = ''` sau khi hủy/xóa Zoom ở buổi bù,
+					// tránh hồi sinh link cũ từ dòng `holiday`; buổi không có dòng `class_session_meeting`
+					// vẫn giữ nguyên link thủ công vì `EXISTS` trả false).
 					if (meetingRows.length > 0) {
 						statements.push(
 							db
-								.update(classSessionMeeting)
+								.update(lesson)
 								.set({
-									zoomMeetingId: null,
-									joinUrl: "",
-									recordingStatus: sql`CASE WHEN ${classSessionMeeting.recordingStorageKey} IS NOT NULL OR ${classSessionMeeting.recordingStatus} = 'expired' THEN ${classSessionMeeting.recordingStatus} WHEN ${classSessionMeeting.recordingUrl} != '' THEN 'ready' ELSE 'none' END`,
+									zoom: sql`COALESCE((SELECT m.join_url FROM ${classSessionMeeting} m WHERE m.org_id = ${lesson.orgId} AND m.class_id = ${lesson.classId} AND m.date = ${lesson.date} LIMIT 1), ${lesson.zoom})`,
 								})
 								.where(
 									and(
-										eq(classSessionMeeting.orgId, orgId),
-										eq(classSessionMeeting.classId, classId),
-										eq(classSessionMeeting.date, cancel.date),
+										eq(lesson.orgId, orgId),
+										eq(lesson.classId, classId),
+										eq(lesson.status, "upcoming"),
+										sql`EXISTS (SELECT 1 FROM ${classSessionMeeting} m WHERE m.org_id = ${lesson.orgId} AND m.class_id = ${lesson.classId} AND m.date = ${lesson.date} AND m.join_url != ${lesson.zoom})`,
 									),
 								),
 						);
 					}
 				}
 
-				// Step D: đồng bộ lại `lesson.zoom` từ nguồn sự thật `class_session_meeting.join_url`
-				// cho các buổi `upcoming` (kể cả khi `join_url = ''` sau khi hủy/xóa Zoom ở buổi bù,
-				// tránh hồi sinh link cũ từ dòng `holiday`; buổi không có dòng `class_session_meeting`
-				// vẫn giữ nguyên link thủ công vì `EXISTS` trả false).
-				if (meetingRows.length > 0) {
-					statements.push(
-						db
-							.update(lesson)
-							.set({
-								zoom: sql`COALESCE((SELECT m.join_url FROM ${classSessionMeeting} m WHERE m.org_id = ${lesson.orgId} AND m.class_id = ${lesson.classId} AND m.date = ${lesson.date} LIMIT 1), ${lesson.zoom})`,
-							})
-							.where(
-								and(
-									eq(lesson.orgId, orgId),
-									eq(lesson.classId, classId),
-									eq(lesson.status, "upcoming"),
-									sql`EXISTS (SELECT 1 FROM ${classSessionMeeting} m WHERE m.org_id = ${lesson.orgId} AND m.class_id = ${lesson.classId} AND m.date = ${lesson.date} AND m.join_url != ${lesson.zoom})`,
-								),
-							),
-					);
-				}
+				// Step D: `simulateZoomSyncPlan` đã chạy sớm ở trên trước khi dựng batch.
 			}
-
-			// Step D: `simulateZoomSyncPlan` đã chạy sớm ở trên trước khi dựng batch.
 		}
 
 		if (statements.length > MAX_BATCH_STATEMENTS) {
@@ -1366,7 +1492,7 @@ export async function applyClassStartDateChange(
 						.from(lesson)
 						.where(and(eq(lesson.orgId, orgId), eq(lesson.classId, classId))),
 					db
-						.select({ count: sql<number>`count(*)` })
+						.select({ date: classSession.date })
 						.from(classSession)
 						.where(
 							and(
@@ -1392,9 +1518,8 @@ export async function applyClassStartDateChange(
 			) {
 				return { ok: false, error: "opening-version-conflict" };
 			}
-			const hasRealAfter =
-				lessonAfter.length > 0 || Number(csAfter[0]?.count ?? 0) > 0;
-			if (input.requireNoRealSessionsForOtherFields && hasRealAfter) {
+			const hasRealAfter = lessonAfter.length > 0 || csAfter.length > 0;
+			if (input.requireNoRealSessionsForSessionsTotal && hasRealAfter) {
 				return { ok: false, error: "schedule-locked" };
 			}
 			const manualAfter = await isManualClass(
@@ -1404,18 +1529,44 @@ export async function applyClassStartDateChange(
 				latestCls.syllabusId,
 				latestCls.schedulingMode,
 			);
+			const lessonAfterInputs = lessonAfter.map((r) => ({
+				date: r.date,
+				status: r.status,
+				enrollmentKey: r.enrollmentId,
+				attendance: r.attendance,
+				attendanceNote: r.attendanceNote,
+			}));
+			const cancelDatesAfter = cancelsAfter.map((c) => c.date);
+			const effectiveNewScheduleAfter =
+				input.nextSchedule ?? latestCls.schedule;
+			const isScheduleChangingAfter =
+				effectiveNewScheduleAfter !== latestCls.schedule;
+			if (isScheduleChangingAfter) {
+				const schedEditabilityAfter = evaluateClassScheduleEditability({
+					startDate: latestCls.startDate,
+					todayVN,
+					schedule: latestCls.schedule,
+					sessionsTotal: latestCls.sessionsTotal,
+					isManual: manualAfter,
+					lessons: lessonAfterInputs,
+					classSessionDates: csAfter.map((r) => r.date),
+					holidayCancelDates: cancelDatesAfter,
+					holidayShifts: shiftsAfter,
+				});
+				if (!schedEditabilityAfter.editable) {
+					return {
+						ok: false,
+						error: "schedule-locked",
+						scheduleLockReason: schedEditabilityAfter.reason,
+					};
+				}
+			}
 			const editabilityAfter = evaluateClassStartDateEditability({
 				schedule: latestCls.schedule,
 				sessionsTotal: latestCls.sessionsTotal,
 				isManual: manualAfter,
-				lessons: lessonAfter.map((r) => ({
-					date: r.date,
-					status: r.status,
-					enrollmentKey: r.enrollmentId,
-					attendance: r.attendance,
-					attendanceNote: r.attendanceNote,
-				})),
-				holidayCancelDates: cancelsAfter.map((c) => c.date),
+				lessons: lessonAfterInputs,
+				holidayCancelDates: cancelDatesAfter,
 				holidayShifts: shiftsAfter,
 			});
 			if (!editabilityAfter.editable) {
@@ -1601,11 +1752,11 @@ function simulateZoomSyncPlan(input: {
 			recordingExpiresAt: m.recordingExpiresAt,
 			initialDate: m.date,
 			time:
-				input.planMode === "projected"
+				input.planMode === "projected" || input.scheduleChanged
 					? fallbackTime
 					: (lessonMeta?.time ?? fallbackTime),
 			dur:
-				input.planMode === "projected"
+				input.planMode === "projected" || input.scheduleChanged
 					? fallbackDur
 					: (lessonMeta?.dur ?? fallbackDur),
 			topic: lessonMeta?.topic ?? "",

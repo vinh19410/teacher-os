@@ -245,7 +245,7 @@ export const classStatusResponseSchema = z
 export type ClassStatusResponse = z.infer<typeof classStatusResponseSchema>;
 
 export const CLASS_ERROR_CODES = {
-	/** Lớp đã có buổi học thực tế (lesson hoặc class_session) — không được đổi lịch học trong tuần hoặc số buổi. */
+	/** Lớp đã đến ngày khai giảng thực tế, đã bắt đầu học, hoặc không thể sửa số buổi — không được đổi lịch học hoặc tổng số buổi. */
 	SCHEDULE_LOCKED: "CLASS_SCHEDULE_LOCKED",
 	/** Lớp đã bắt đầu học hoặc lịch không thể tự động tính lại — không được đổi ngày khai giảng. */
 	START_DATE_LOCKED: "CLASS_START_DATE_LOCKED",
@@ -269,7 +269,7 @@ function isValidIsoCalendarDate(value: string): boolean {
 	);
 }
 
-/** Cập nhật thông tin lớp học (#693); schedule/startDate/sessionsTotal chỉ đổi được khi chưa có buổi học thực tế. */
+/** Cập nhật thông tin lớp học (#693); `sessionsTotal` chỉ đổi khi 0 buổi thực tế; `schedule` và `startDate` tuân theo điều kiện chỉnh sửa trước khi lớp bắt đầu/khai giảng. */
 export const classUpdateSchema = z
 	.object({
 		name: z

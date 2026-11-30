@@ -2824,7 +2824,7 @@ export function kernelRoutes(deps: {
 		return c.json(
 			{
 				error:
-					"Lớp đã có buổi học thực tế nên không thể đổi lịch học hoặc số buổi.",
+					"Lớp đã đến ngày khai giảng hoặc đã có buổi học thực tế nên không thể đổi lịch học hoặc số buổi.",
 				code: CLASS_ERROR_CODES.SCHEDULE_LOCKED,
 			},
 			409,
@@ -2845,10 +2845,13 @@ export function kernelRoutes(deps: {
 	/**
 	 * Cập nhật thông tin lớp học (#693).
 	 * - Thông tin chung (`name`, `type`, `level`, `skills`, `mode`, `tuitionFee`) luôn sửa được.
-	 * - `schedule` và `sessionsTotal` chỉ sửa được khi lớp chưa có buổi học thực tế (`lesson` hoặc `class_session`),
+	 * - `sessionsTotal` chỉ sửa được khi lớp chưa có buổi học thực tế (`lesson` hoặc `class_session`),
 	 *   bảo vệ nguyên tử bằng `WHERE NOT EXISTS (...)` chống race với `activateEnrollment` / `POST /sessions`.
+	 * - `schedule` sửa được khi lớp chưa có buổi học thực tế HOẶC chưa đến ngày khai giảng thực tế
+	 *   (`todayVN < startDate`) và chưa có buổi nào bắt đầu/diễn ra, yêu cầu quyền quản lý lớp
+	 *   (`canManageClassStatusInKernel`) và đồng bộ nguyên tử qua `applyClassStartDateChange`.
 	 * - `startDate` sửa được khi lớp chưa bắt đầu (kể cả khi đã có học viên ghi danh hoặc buổi thủ công dự kiến),
-	 *   yêu cầu quyền quản lý lớp (`canManageClassStatus`) và đồng bộ nguyên tử qua `applyClassStartDateChange`.
+	 *   yêu cầu quyền quản lý lớp (`canManageClassStatusInKernel`) và đồng bộ nguyên tử qua `applyClassStartDateChange`.
 	 * - `syllabusId` và `schedulingMode` không thay đổi qua route này.
 	 */
 	kernel.patch("/classes/:id", async (c) => {
@@ -2954,7 +2957,10 @@ export function kernelRoutes(deps: {
 		const todayVN = vietnamTodayISO(now);
 		const startDateChanged = nextStartDate !== cls.startDate;
 
-		if (startDateChanged && !canManageClassStatusInKernel(ctx.role)) {
+		if (
+			(startDateChanged || scheduleChanged) &&
+			!canManageClassStatusInKernel(ctx.role)
+		) {
 			return c.json({ error: "forbidden", code: "FORBIDDEN" }, 403);
 		}
 
@@ -3003,7 +3009,7 @@ export function kernelRoutes(deps: {
 			return c.json({ ok: true });
 		}
 
-		if (startDateChanged) {
+		if (startDateChanged || scheduleChanged) {
 			const rescheduled = await applyClassStartDateChange({
 				db,
 				orgId: ctx.orgId,
@@ -3024,7 +3030,7 @@ export function kernelRoutes(deps: {
 				nextSchedule: scheduleChanged ? nextSchedule : undefined,
 				nextSessionsTotal: sessionsTotalChanged ? nextSessionsTotal : undefined,
 				requireActiveStatus: false,
-				requireNoRealSessionsForOtherFields: touchesStructure,
+				requireNoRealSessionsForSessionsTotal: sessionsTotalChanged,
 				syncPackageTotal: sessionsTotalChanged ? nextSessionsTotal : undefined,
 				expectedSchedulingMode: cls.schedulingMode,
 				expectedSyllabusId: cls.syllabusId,
@@ -3060,7 +3066,7 @@ export function kernelRoutes(deps: {
 						return c.json(
 							{
 								error:
-									"Buổi học đang có video ghi hình còn hạn lưu trữ nên chưa thể đổi ngày khai giảng.",
+									"Buổi học đang có video ghi hình còn hạn lưu trữ nên chưa thể đổi lịch học hoặc ngày khai giảng.",
 								code: RECORDING_ERROR_CODES.LOCKED,
 								reason: "recording-locked",
 							},

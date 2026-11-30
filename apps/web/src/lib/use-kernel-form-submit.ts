@@ -31,13 +31,13 @@ function lockFailureMessage(error: unknown): string {
 		case ASSIGNMENT_TEST_ERROR_CODES.PARTS_LOCKED:
 			return "Bộ đề đã có học viên làm bài nên không thể thay đổi hoặc gỡ part. Bạn vẫn có thể đổi tên, thời gian và trạng thái bộ đề. Muốn thay đổi đề, hãy tạo bộ đề mới.";
 		case CLASS_ERROR_CODES.SCHEDULE_LOCKED:
-			return "Lớp đã có buổi học thực tế nên không sửa được lịch học hoặc số buổi. Bạn vẫn có thể lưu các thay đổi khác.";
+			return "Lớp đã đến ngày khai giảng hoặc đã có buổi học thực tế nên không sửa được lịch học hoặc số buổi. Dữ liệu lớp đã được tải lại.";
 		case CLASS_ERROR_CODES.START_DATE_LOCKED:
 			return "Lớp đã bắt đầu học hoặc lịch không hỗ trợ dời tự động nên không sửa được ngày khai giảng. Dữ liệu lớp đã được tải lại.";
 		case CLASS_ERROR_CODES.CLASS_PAUSED:
 			return "Lớp đang tạm dừng — mở lại lớp để tiếp tục thao tác này.";
 		case RECORDING_ERROR_CODES.LOCKED:
-			return "Buổi học đang có video recording còn hạn lưu trữ nên chưa thể đổi ngày khai giảng. Dữ liệu lớp đã được tải lại.";
+			return "Buổi học đang có video recording còn hạn lưu trữ nên chưa thể đổi lịch học hoặc ngày khai giảng. Dữ liệu lớp đã được tải lại.";
 		default:
 			return GENERIC_FAILURE_MESSAGE;
 	}
@@ -94,6 +94,7 @@ export function useKernelFormSubmit(): KernelFormSubmitState {
 					setError(lockFailureMessage(result.error));
 					if (
 						httpErr?.code === CLASS_ERROR_CODES.CLASS_PAUSED ||
+						httpErr?.code === CLASS_ERROR_CODES.SCHEDULE_LOCKED ||
 						httpErr?.code === CLASS_ERROR_CODES.START_DATE_LOCKED ||
 						httpErr?.code === RECORDING_ERROR_CODES.LOCKED ||
 						httpErr?.code === ASSIGNMENT_PROMPT_ERROR_CODES.DELETE_NOT_DRAFT ||
