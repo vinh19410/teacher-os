@@ -14,6 +14,7 @@ import {
 	organizationHoliday,
 	organizationHolidayClass,
 } from "@teacher-os/db/schema/organization-holiday";
+import { quizAttempt } from "@teacher-os/db/schema/quiz-attempt";
 import { student } from "@teacher-os/db/schema/student";
 import {
 	libraryExercise,
@@ -630,5 +631,270 @@ describe("study-pack-assign (schedule, assign, cancel, backfill)", () => {
 			.from(classAssignment)
 			.where(eq(classAssignment.id, "ca_leaked_after_cancel"));
 		expect(remainingLeaked).toHaveLength(0);
+	});
+
+	test("reassigning an updated study pack pairs new titles with refreshed/superseded prompts while preserving existing class assignments and attempts (#1084)", async () => {
+		await db.insert(libraryExercise).values([
+			{
+				id: "sysex-gt2-reassign-d1",
+				skill: "reading",
+				part: "p3",
+				type: "mcq",
+				title: "Buổi 1 — Old Film Sound",
+				band: "5.5",
+				level: "IELTS First Step",
+				intro: "Old reading intro",
+				passage: "<p>Old film sound passage.</p>",
+				audioUrl: "",
+				audioKey: null,
+				transcript: "",
+				questions: JSON.stringify([
+					{
+						stem: "Old film Q1",
+						opts: ["A", "B"],
+						answer: "A",
+						alts: "",
+						type: "mcq",
+					},
+				]),
+				optionBank: "[]",
+				note: "Old note",
+				status: "ready",
+			},
+			{
+				id: "sysex-gt2-reassign-d2",
+				skill: "listening",
+				part: "s1",
+				type: "notes",
+				title: "Buổi 2 — Old Listening",
+				band: "5.5",
+				level: "IELTS First Step",
+				intro: "Old listening intro",
+				passage: "",
+				audioUrl: "",
+				audioKey: "study-packs/first-step-gt2/old-day2.mp3",
+				transcript: "Old transcript",
+				questions: JSON.stringify([
+					{
+						stem: "Old listen Q1 ____",
+						opts: null,
+						answer: "desk",
+						alts: "",
+						type: "notes",
+					},
+				]),
+				optionBank: "[]",
+				note: "",
+				status: "ready",
+			},
+		]);
+
+		await db.insert(studyPack).values({
+			id: "syspack-gt2-reassign",
+			orgId: null,
+			title: "First Step/GT2 — Reassign Regression",
+			description: "Reassign test pack",
+			level: "IELTS First Step",
+			status: "ready",
+		});
+		await db.insert(studyPackItem).values([
+			{
+				id: "spi-gt2-d1",
+				packId: "syspack-gt2-reassign",
+				dayIndex: 1,
+				position: 0,
+				sourceKind: "library_exercise",
+				sourceId: "sysex-gt2-reassign-d1",
+				note: "Day 1",
+			},
+			{
+				id: "spi-gt2-d2",
+				packId: "syspack-gt2-reassign",
+				dayIndex: 2,
+				position: 0,
+				sourceKind: "library_exercise",
+				sourceId: "sysex-gt2-reassign-d2",
+				note: "Day 2",
+			},
+		]);
+
+		// Assign v1 to cls-assign-1 on 2026-11-20 (Day 1 = 2026-11-20 06:00, Day 2 = 2026-11-21 06:00)
+		const firstAssign = await assignStudyPackToClass(db, {
+			orgId: "org-assign-1",
+			classId: "cls-assign-1",
+			packId: "syspack-gt2-reassign",
+			startDate: "2026-11-20",
+			releaseTime: "06:00",
+			dueTime: "17:00",
+			now: new Date(vietnamDateTimeMs("2026-11-20", "08:00")),
+		});
+		expect(firstAssign.ok).toBe(true);
+		if (!firstAssign.ok) return;
+
+		const [cls1Day1Assignment] = await db
+			.select()
+			.from(classAssignment)
+			.where(
+				eq(classAssignment.id, `ca_pk_${firstAssign.classPackId}_spi-gt2-d1`),
+			);
+		if (!cls1Day1Assignment) throw new Error("expected cls1Day1Assignment");
+		const oldDay1PromptId = cls1Day1Assignment.promptId;
+
+		const [cls1Day2Assignment] = await db
+			.select()
+			.from(classAssignment)
+			.where(
+				eq(classAssignment.id, `ca_pk_${firstAssign.classPackId}_spi-gt2-d2`),
+			);
+		if (!cls1Day2Assignment) throw new Error("expected cls1Day2Assignment");
+		const oldDay2PromptId = cls1Day2Assignment.promptId;
+
+		// Student takes Day 1 attempt, and Day 2 is cancelled before release (leaving Day 2 prompt unreferenced!)
+		await db.insert(quizAttempt).values({
+			id: "qa-gt2-cls1-d1",
+			orgId: "org-assign-1",
+			assignmentId: cls1Day1Assignment.id,
+			studentId: "stu-assign-1",
+			mode: "assignment",
+			status: "submitted",
+			questionsSnapshot: JSON.stringify([
+				{ stem: "Old film Q1", opts: ["A", "B"], answer: "A", alts: "" },
+			]),
+			answers: '{"0":"A"}',
+		});
+		await cancelClassStudyPack(
+			db,
+			"org-assign-1",
+			"cls-assign-1",
+			firstAssign.classPackId,
+			new Date(vietnamDateTimeMs("2026-11-20", "10:00")),
+		);
+
+		// Simulate promote: both exercises updated in place keeping exact same IDs, flipping skills & contents
+		await db
+			.update(libraryExercise)
+			.set({
+				skill: "listening",
+				part: "s1",
+				type: "mcq1",
+				title: "Buổi 1 — New Parroto Audio",
+				intro: "New listening intro",
+				passage: "",
+				audioKey: "study-packs/first-step-gt2/parroto-day1.mp3",
+				transcript: "New Day 1 transcript",
+				questions: JSON.stringify([
+					{
+						stem: "New Day 1 listen Q1",
+						opts: ["True", "False"],
+						answer: "A",
+						alts: "",
+						type: "mcq1",
+					},
+				]),
+				note: "Shadowing note",
+			})
+			.where(eq(libraryExercise.id, "sysex-gt2-reassign-d1"));
+
+		await db
+			.update(libraryExercise)
+			.set({
+				skill: "reading",
+				part: "p3",
+				type: "mcq",
+				title: "Buổi 2 — New News Reading",
+				intro: "New reading intro",
+				passage: "<p>New Day 2 news article.</p>",
+				audioKey: null,
+				transcript: "",
+				questions: JSON.stringify([
+					{
+						stem: "New Day 2 read Q1",
+						opts: ["One", "Two"],
+						answer: "B",
+						alts: "",
+						type: "mcq",
+					},
+				]),
+				note: "Reading note",
+			})
+			.where(eq(libraryExercise.id, "sysex-gt2-reassign-d2"));
+
+		// Assign the updated pack to cls-assign-other
+		const secondAssign = await assignStudyPackToClass(db, {
+			orgId: "org-assign-1",
+			classId: "cls-assign-other",
+			packId: "syspack-gt2-reassign",
+			startDate: "2026-11-22",
+			releaseTime: "06:00",
+			dueTime: "17:00",
+		});
+		expect(secondAssign.ok).toBe(true);
+		if (!secondAssign.ok) return;
+
+		// Verify cls-assign-other gets v2 titles, skills, and prompts
+		const cls2View = await loadClassStudyPacks(
+			db,
+			"org-assign-1",
+			"cls-assign-other",
+			new Date(vietnamDateTimeMs("2026-11-22", "10:00")),
+		);
+		expect(cls2View.packs).toHaveLength(1);
+		expect(
+			cls2View.packs[0]?.assignments.map((a) => ({
+				dayIndex: a.dayIndex,
+				title: a.title,
+				skill: a.skill,
+			})),
+		).toEqual([
+			{ dayIndex: 1, title: "Buổi 1 — New Parroto Audio", skill: "listening" },
+			{ dayIndex: 2, title: "Buổi 2 — New News Reading", skill: "reading" },
+		]);
+
+		const [cls2Day1Assignment] = await db
+			.select()
+			.from(classAssignment)
+			.where(
+				eq(classAssignment.id, `ca_pk_${secondAssign.classPackId}_spi-gt2-d1`),
+			);
+		const [cls2Day2Assignment] = await db
+			.select()
+			.from(classAssignment)
+			.where(
+				eq(classAssignment.id, `ca_pk_${secondAssign.classPackId}_spi-gt2-d2`),
+			);
+		expect(cls2Day1Assignment?.promptId).not.toBe(oldDay1PromptId);
+		expect(cls2Day2Assignment?.promptId).toBe(oldDay2PromptId);
+
+		const [cls2Day1Prompt] = await db
+			.select()
+			.from(assignmentPrompt)
+			.where(eq(assignmentPrompt.id, cls2Day1Assignment?.promptId ?? ""));
+		expect(cls2Day1Prompt?.title).toBe("Buổi 1 — New Parroto Audio");
+		expect(cls2Day1Prompt?.skill).toBe("listening");
+		expect(cls2Day1Prompt?.audioKey).toBe(
+			"study-packs/first-step-gt2/parroto-day1.mp3",
+		);
+		expect(cls2Day1Prompt?.audioName).toBe("parroto-day1.mp3");
+		expect(cls2Day1Prompt?.transcript).toBe("New Day 1 transcript");
+		expect(cls2Day1Prompt?.passage).toBe("");
+
+		const [cls2Day2Prompt] = await db
+			.select()
+			.from(assignmentPrompt)
+			.where(eq(assignmentPrompt.id, cls2Day2Assignment?.promptId ?? ""));
+		expect(cls2Day2Prompt?.title).toBe("Buổi 2 — New News Reading");
+		expect(cls2Day2Prompt?.skill).toBe("reading");
+		expect(cls2Day2Prompt?.passage).toBe("<p>New Day 2 news article.</p>");
+		expect(cls2Day2Prompt?.audioKey).toBeNull();
+		expect(cls2Day2Prompt?.audioName).toBe("");
+
+		// Verify cls-assign-1 Day 1 prompt & attempt remain untouched
+		const [cls1Day1Prompt] = await db
+			.select()
+			.from(assignmentPrompt)
+			.where(eq(assignmentPrompt.id, oldDay1PromptId));
+		expect(cls1Day1Prompt?.title).toBe("Buổi 1 — Old Film Sound");
+		expect(cls1Day1Prompt?.skill).toBe("reading");
+		expect(cls1Day1Prompt?.passage).toBe("<p>Old film sound passage.</p>");
 	});
 });
