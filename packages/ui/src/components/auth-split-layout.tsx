@@ -1,6 +1,6 @@
-import { GraduationCap } from "lucide-react";
 import type { ReactNode } from "react";
 import { cn } from "../lib/utils";
+import { BrandMark } from "./brand-mark";
 import { ThemeToggle } from "./theme-toggle";
 
 /** Quote hiển thị ở cột phải (pattern `Login` design v2). */
@@ -42,9 +42,7 @@ export function AuthSplitLayout({
 			<div className="flex flex-col gap-4 p-6 md:p-10">
 				<div className="flex items-center justify-between">
 					<div className="flex items-center gap-2 font-medium">
-						<span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground">
-							<GraduationCap aria-hidden="true" className="size-4" />
-						</span>
+						<BrandMark />
 						{brandLabel}
 					</div>
 					<ThemeToggle />
