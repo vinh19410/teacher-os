@@ -54,6 +54,7 @@ import {
 	shouldCompose,
 	spawnAsync,
 	verifyDesignV2Server,
+	waitForAppScreenReady,
 	waitForUrlMatch,
 } from "./harness-lib.mjs";
 
@@ -846,7 +847,10 @@ async function main() {
 									? tPage
 									: aPage;
 						await stepPage.goto(targetUrl, { waitUntil: "load" });
-						await settle(stepPage);
+						await waitForAppScreenReady(stepPage, {
+							auth: sc.auth,
+							origin: LMS,
+						});
 						// #403: màn khai báo nonMutating phải zero POST check-in —
 						// đo bằng máy thay vì tin rằng không có click lạc (ràng buộc
 						// cốt lõi của issue: 6 viewport phải cùng trạng thái seed).
