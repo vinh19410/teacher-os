@@ -205,6 +205,7 @@ describe("wrong-role loader fallback suppresses StudentErrorView flash", () => {
 
 		expect(screen.queryByTestId("wrong-role-notice")).toBeNull();
 		expect(sessionStorage.getItem(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe("1");
+		const loadingShell = screen.getByTestId("student-shell");
 
 		queryState.meQuery = {
 			isLoading: false,
@@ -240,6 +241,9 @@ describe("wrong-role loader fallback suppresses StudentErrorView flash", () => {
 			"Đã chuyển về đúng cổng",
 		);
 		expect(sessionStorage.getItem(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBeNull();
+		// Khung không được dựng lại khi dữ liệu về, nếu không focus bàn phím và
+		// drawer mobile đang mở sẽ mất.
+		expect(screen.getByTestId("student-shell")).toBe(loadingShell);
 	});
 
 	it("StudentOverviewPage renders Loader instead of StudentErrorView when meQuery fails with ACCOUNT_TEACHER_ROLE", () => {

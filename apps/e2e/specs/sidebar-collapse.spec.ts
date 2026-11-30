@@ -196,6 +196,10 @@ test("footer tên/email dài: không ló rìa trái hay nhận Tab ở <=768px v
 		});
 
 	// Desktop 1440×900: tên dài kích hoạt ellipsis, không đè nút Đăng xuất và không tràn khỏi aside.
+	// Chờ footer vẽ xong: measureFooterGeometry đọc DOM một lần, không tự chờ.
+	await expect(
+		page.locator("aside.sidebar").getByTestId("sidebar-user-email"),
+	).toBeVisible();
 	const desktop = await measureFooterGeometry();
 	expect(desktop).not.toBeNull();
 	expect(desktop?.nameScrollWidth).toBeGreaterThan(
