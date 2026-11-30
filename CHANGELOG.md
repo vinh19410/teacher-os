@@ -13,6 +13,7 @@ Quy ước khi cập nhật:
 ## 2026-11-30
 
 ### Fixed
+- **Lời chào trang chủ học viên hiển thị đầy đủ tên học viên (`apps/student`, `apps/e2e`):** `GreetingHeader` giữ nguyên tên hiển thị đã lưu qua `resolveStudentGreetingName` (chuẩn hoá khoảng trắng, fallback `me.user?.name` rồi `"bạn"` và xuống dòng an toàn trên màn hình hẹp) thay vì cắt lấy từ cuối cùng khiến tên như `"Grok Test Student"` bị rút thành `"Chào Student"` (#969).
 - **Trang chủ học viên giữ nguyên khung khi dữ liệu tải xong (`apps/student`, `apps/e2e`):** khung lúc đang tải và lúc có dữ liệu là một, nên focus bàn phím và drawer mobile đang mở không còn bị mất; kèm sửa spec footer sidebar đo DOM trước khi vẽ xong.
 
 ## 2026-11-29

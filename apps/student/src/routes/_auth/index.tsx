@@ -123,7 +123,11 @@ export function StudentOverviewPage() {
 			}
 			return (
 				<StudentShell
-					userName={meQuery.data?.student.name}
+					userName={
+						meQuery.data?.student.name.trim() ||
+						meQuery.data?.user?.name?.trim() ||
+						undefined
+					}
 					userEmail={sessionEmail ?? meQuery.data?.user.email}
 				>
 					<StudentErrorView
@@ -149,7 +153,7 @@ export function StudentOverviewPage() {
 	// làm mất focus bàn phím và đóng drawer mobile đang mở.
 	return (
 		<StudentShell
-			userName={me?.student.name}
+			userName={me?.student.name.trim() || me?.user?.name?.trim() || undefined}
 			userEmail={me?.user.email ?? sessionEmail}
 			showWrongRoleNotice={!isLoading}
 		>
@@ -288,6 +292,7 @@ function StudentOverviewContent({
 		<>
 			<GreetingHeader
 				studentName={me.student.name}
+				fallbackName={me.user?.name}
 				dueSoonCount={nextTask.dueSoonCount}
 				overdueCount={nextTask.overdueCount}
 				remainingSessionsToday={
