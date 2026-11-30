@@ -91,6 +91,11 @@ async function submitPracticeReading(page: Page): Promise<void> {
 		.first()
 		.click();
 	await page.getByRole("button", { name: "Nộp bài" }).click();
+	const confirmDialog = page.getByRole("alertdialog", {
+		name: "Xác nhận nộp bài",
+	});
+	await expect(confirmDialog).toBeVisible();
+	await confirmDialog.getByRole("button", { name: "Nộp bài" }).click();
 	await expect(page).toHaveURL(/\/learn\/quizzes\/attempt\//);
 }
 

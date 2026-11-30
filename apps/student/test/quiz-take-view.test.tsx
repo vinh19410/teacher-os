@@ -145,12 +145,16 @@ vi.mock("@/lib/repos/quiz", () => ({
 }));
 
 import { AttemptReviewError } from "@/components/quiz/attempt-review-error";
-import { QuizStartDialog } from "@/components/quiz/quiz-lifecycle-dialogs";
+import {
+	QuizDialog,
+	QuizStartDialog,
+} from "@/components/quiz/quiz-lifecycle-dialogs";
 import { QuizRuntimeHeader } from "@/components/quiz/quiz-runtime-header";
 import {
 	attemptSummaryHref,
 	QuizTakeError,
 	QuizTakeView,
+	resolveSubmitDialogCopy,
 	resolveSubmitDisabledReason,
 } from "@/components/quiz/quiz-take-view";
 import {
@@ -1716,5 +1720,657 @@ describe("QuizTakeView — submitDisabledReason & QuizResumeDialog explanation",
 
 		rerender(<HookHarness attemptId={null} />);
 		expect(calls).toEqual([{ id: "att-old", q: 0, value: "unsent-draft" }]);
+	});
+});
+
+describe("QuizTakeView — submit confirmation dialog (#981)", () => {
+	const originalResizeObserver = globalThis.ResizeObserver;
+
+	beforeAll(() => {
+		globalThis.ResizeObserver = class {
+			observe() {}
+			unobserve() {}
+			disconnect() {}
+		} as typeof ResizeObserver;
+	});
+
+	afterAll(() => {
+		globalThis.ResizeObserver = originalResizeObserver;
+	});
+
+	beforeEach(() => {
+		localStorage.clear();
+		patchAnswerMock.mockClear();
+		patchEssayMock.mockClear();
+		submitMock.mockReset().mockResolvedValue({
+			correctCount: 2,
+			totalCount: 2,
+			wrongCount: 0,
+			skippedCount: 0,
+		});
+		useQuizAudioStreamMock.mockClear();
+		navigateMock.mockClear();
+		toastErrorMock.mockClear();
+		startMutateMock.mockReset();
+		isHttpErrorMock.mockReset().mockReturnValue(false);
+		isStudentOrgMismatchErrorMock.mockReset().mockReturnValue(false);
+		mockQuizIsError = false;
+		mockQuizError = null;
+		mockStartIsPending = false;
+		Object.defineProperty(window, "location", {
+			configurable: true,
+			value: { assign: vi.fn(), href: "http://localhost:8003" },
+		});
+		mockDetail = {
+			assignmentId: "ca-981-1",
+			title: "Grammar quick check 26/11",
+			due: "2026-11-30",
+			skill: "grammar",
+			part: "tenses",
+			type: "mcq",
+			band: "6.5",
+			intro: "",
+			prompt: "",
+			passage: "",
+			cueTopic: "",
+			cuePoints: "",
+			audioName: "",
+			imageUrl: "",
+			optionBank: [],
+			questions: [
+				{
+					stem: "She ___ coffee every morning.",
+					opts: ["drink", "drinks", "drinking", "drank"],
+					type: "mcq",
+					pin: null,
+				},
+				{
+					stem: "They ___ home early.",
+					opts: ["go", "goes", "went", "gone"],
+					type: "mcq",
+					pin: null,
+				},
+			],
+			attempt: {
+				id: "att-981-1",
+				status: "in_progress",
+				answers: { "0": "B", "1": "A" },
+				essay: "",
+				media: null,
+			},
+		};
+	});
+
+	afterEach(() => {
+		cleanup();
+		vi.useRealTimers();
+	});
+
+	it("resolves all 8 submit dialog copy branches cleanly", () => {
+		const base = {
+			unansweredCount: 0,
+			totalQuestions: 5,
+			isWriting: false,
+			isSpeaking: false,
+			hasHybridWriting: false,
+			essayGuardOpen: false,
+			essayEmpty: false,
+			wordCount: 0,
+			minWords: null as number | null,
+		};
+
+		// 4 warning branches (tone: danger)
+		expect(
+			resolveSubmitDialogCopy({
+				...base,
+				unansweredCount: 2,
+				hasHybridWriting: true,
+				essayGuardOpen: true,
+				essayEmpty: true,
+				minWords: 250,
+			}),
+		).toEqual({
+			title: "Còn câu chưa trả lời và bài viết chưa hoàn chỉnh",
+			description:
+				"Bạn còn 2 câu trắc nghiệm chưa trả lời và phần Writing đang để trống. Bạn có muốn nộp bài ngay không?",
+			tone: "danger",
+		});
+
+		expect(
+			resolveSubmitDialogCopy({
+				...base,
+				unansweredCount: 1,
+				hasHybridWriting: true,
+				essayGuardOpen: true,
+				essayEmpty: false,
+				wordCount: 40,
+				minWords: 250,
+			}),
+		).toEqual({
+			title: "Còn câu chưa trả lời và bài viết chưa hoàn chỉnh",
+			description:
+				"Bạn còn 1 câu trắc nghiệm chưa trả lời và bài viết có 40/250 từ. Bạn có muốn nộp bài ngay không?",
+			tone: "danger",
+		});
+
+		expect(
+			resolveSubmitDialogCopy({
+				...base,
+				totalQuestions: 0,
+				isWriting: true,
+				essayGuardOpen: true,
+				essayEmpty: true,
+				minWords: 150,
+			}),
+		).toEqual({
+			title: "Bạn chưa viết bài",
+			description:
+				"Bài viết đang trống. Bạn có muốn nộp bài không? Sau khi nộp, bạn không thể sửa bài viết.",
+			tone: "danger",
+		});
+
+		expect(
+			resolveSubmitDialogCopy({
+				...base,
+				totalQuestions: 0,
+				isWriting: true,
+				essayGuardOpen: true,
+				essayEmpty: false,
+				wordCount: 80,
+				minWords: 150,
+			}),
+		).toEqual({
+			title: "Bài viết chưa đủ số từ",
+			description:
+				"Bài viết có 80/150 từ. Bài thi IELTS thiếu từ sẽ bị trừ điểm. Bạn có muốn nộp bài không? Sau khi nộp, bạn không thể sửa bài viết.",
+			tone: "danger",
+		});
+
+		expect(
+			resolveSubmitDialogCopy({
+				...base,
+				unansweredCount: 3,
+			}),
+		).toEqual({
+			title: "Bạn còn câu hỏi chưa làm",
+			description:
+				"Bạn còn 3 câu hỏi chưa làm. Bạn có muốn nộp bài không? Sau khi nộp, bạn không thể thay đổi đáp án.",
+			tone: "danger",
+		});
+
+		// 4 complete confirmation branches (tone: default)
+		expect(
+			resolveSubmitDialogCopy({
+				...base,
+				totalQuestions: 0,
+				isSpeaking: true,
+			}),
+		).toEqual({
+			title: "Xác nhận nộp bài",
+			description:
+				"File bài nói đã tải lên sẽ được gửi đi. Sau khi nộp, bạn không thể thay đổi bài nói. Bạn có muốn nộp bài không?",
+			tone: "default",
+		});
+
+		expect(
+			resolveSubmitDialogCopy({
+				...base,
+				totalQuestions: 0,
+				isWriting: true,
+				wordCount: 260,
+				minWords: 250,
+			}),
+		).toEqual({
+			title: "Xác nhận nộp bài",
+			description:
+				"Bài viết của bạn có 260 từ. Sau khi nộp, bạn không thể sửa bài viết. Bạn có muốn nộp bài không?",
+			tone: "default",
+		});
+
+		expect(
+			resolveSubmitDialogCopy({
+				...base,
+				totalQuestions: 0,
+				isWriting: true,
+				wordCount: 95,
+				minWords: null,
+			}),
+		).toEqual({
+			title: "Xác nhận nộp bài",
+			description:
+				"Bài viết của bạn có 95 từ. Sau khi nộp, bạn không thể sửa bài viết. Bạn có muốn nộp bài không?",
+			tone: "default",
+		});
+
+		expect(
+			resolveSubmitDialogCopy({
+				...base,
+				hasHybridWriting: true,
+				wordCount: 255,
+				minWords: 250,
+			}),
+		).toEqual({
+			title: "Xác nhận nộp bài",
+			description:
+				"Bạn đã hoàn thành 5 câu hỏi và bài viết (255 từ). Sau khi nộp, bạn không thể thay đổi bài làm. Bạn có muốn nộp bài không?",
+			tone: "default",
+		});
+
+		expect(
+			resolveSubmitDialogCopy({
+				...base,
+				totalQuestions: 0,
+				hasHybridWriting: true,
+				wordCount: 160,
+				minWords: 150,
+			}),
+		).toEqual({
+			title: "Xác nhận nộp bài",
+			description:
+				"Bài viết của bạn có 160 từ. Sau khi nộp, bạn không thể sửa bài viết. Bạn có muốn nộp bài không?",
+			tone: "default",
+		});
+
+		expect(resolveSubmitDialogCopy({ ...base })).toEqual({
+			title: "Xác nhận nộp bài",
+			description:
+				"Bạn đã trả lời tất cả 5 câu hỏi. Sau khi nộp, bạn không thể thay đổi đáp án. Bạn có muốn nộp bài không?",
+			tone: "default",
+		});
+
+		expect(
+			resolveSubmitDialogCopy({
+				...base,
+				totalQuestions: 0,
+			}),
+		).toEqual({
+			title: "Xác nhận nộp bài",
+			description:
+				"Sau khi nộp, bạn không thể thay đổi bài làm. Bạn có muốn nộp bài không?",
+			tone: "default",
+		});
+	});
+
+	it("opens confirmation on complete objective quiz, cancels via Quay lại or Escape restoring focus without submitting, and submits on confirm", async () => {
+		const qc = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		render(
+			<QueryClientProvider client={qc}>
+				<QuizTakeView
+					source={{ kind: "assignment", id: "ca-981-1" }}
+					serverAnswers={{ "0": "B", "1": "A" }}
+				/>
+			</QueryClientProvider>,
+		);
+
+		const resumeDialog = screen.getByRole("alertdialog", {
+			name: "Tiếp tục bài làm",
+		});
+		fireEvent.click(
+			within(resumeDialog).getByRole("button", { name: "Tiếp tục" }),
+		);
+
+		const headerSubmitBtn = screen.getByRole("button", { name: "Nộp bài" });
+		headerSubmitBtn.focus();
+		fireEvent.click(headerSubmitBtn);
+
+		const confirmDialog = await screen.findByRole("alertdialog", {
+			name: "Xác nhận nộp bài",
+		});
+		expect(confirmDialog.textContent).toContain(
+			"Bạn đã trả lời tất cả 2 câu hỏi.",
+		);
+		expect(submitMock).not.toHaveBeenCalled();
+
+		// Cancel via "Quay lại" -> closes and restores focus to header Nộp bài button
+		fireEvent.click(
+			within(confirmDialog).getByRole("button", { name: "Quay lại" }),
+		);
+		expect(
+			screen.queryByRole("alertdialog", { name: "Xác nhận nộp bài" }),
+		).toBeNull();
+		expect(document.activeElement).toBe(headerSubmitBtn);
+		expect(submitMock).not.toHaveBeenCalled();
+
+		// Reopen then cancel via Escape -> closes and restores focus to header Nộp bài button
+		fireEvent.click(headerSubmitBtn);
+		await screen.findByRole("alertdialog", { name: "Xác nhận nộp bài" });
+		fireEvent.keyDown(document, { key: "Escape" });
+		expect(
+			screen.queryByRole("alertdialog", { name: "Xác nhận nộp bài" }),
+		).toBeNull();
+		expect(document.activeElement).toBe(headerSubmitBtn);
+		expect(submitMock).not.toHaveBeenCalled();
+
+		// Reopen and confirm submit
+		fireEvent.click(headerSubmitBtn);
+		const dialogAgain = await screen.findByRole("alertdialog", {
+			name: "Xác nhận nộp bài",
+		});
+		fireEvent.click(
+			within(dialogAgain).getByRole("button", { name: "Nộp bài" }),
+		);
+		await waitFor(() => {
+			expect(submitMock).toHaveBeenCalledTimes(1);
+			expect(submitMock).toHaveBeenCalledWith("att-981-1");
+		});
+	});
+
+	it("opens confirmation for complete Writing (>=250 words) and complete Speaking before submitting", async () => {
+		const longEssay = Array.from({ length: 255 }, (_, i) => `word${i}`).join(
+			" ",
+		);
+		mockDetail = {
+			...mockDetail,
+			assignmentId: "ca-981-w",
+			skill: "writing",
+			part: "task2",
+			type: "discuss",
+			questions: [],
+			attempt: {
+				id: "att-981-w",
+				status: "in_progress",
+				answers: {},
+				essay: longEssay,
+				media: null,
+			},
+		};
+		const qc1 = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		render(
+			<QueryClientProvider client={qc1}>
+				<QuizTakeView
+					source={{ kind: "assignment", id: "ca-981-w" }}
+					serverAnswers={{ "0": longEssay }}
+				/>
+			</QueryClientProvider>,
+		);
+		fireEvent.click(
+			within(
+				screen.getByRole("alertdialog", { name: "Tiếp tục bài làm" }),
+			).getByRole("button", { name: "Tiếp tục" }),
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Nộp bài" }));
+		const writingDialog = await screen.findByRole("alertdialog", {
+			name: "Xác nhận nộp bài",
+		});
+		expect(writingDialog.textContent).toContain("Bài viết của bạn có 255 từ.");
+		expect(
+			within(writingDialog).getByRole("button", { name: "Nộp bài" }).className,
+		).not.toContain("bg-destructive");
+		expect(submitMock).not.toHaveBeenCalled();
+		cleanup();
+
+		mockDetail = {
+			...mockDetail,
+			assignmentId: "ca-981-s",
+			skill: "speaking",
+			part: "part2",
+			type: "cue",
+			questions: [],
+			attempt: {
+				id: "att-981-s",
+				status: "in_progress",
+				answers: {},
+				essay: "",
+				media: {
+					name: "very-long-speaking-filename-without-spaces-0123456789.mp3",
+					type: "audio/mpeg",
+					size: 2048,
+					uploadedAt: "2026-11-30T01:00:00.000Z",
+				},
+			},
+		};
+		const qc2 = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		render(
+			<QueryClientProvider client={qc2}>
+				<QuizTakeView
+					source={{ kind: "assignment", id: "ca-981-s" }}
+					serverAnswers={{}}
+				/>
+			</QueryClientProvider>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Nộp bài" }));
+		const speakingDialog = await screen.findByRole("alertdialog", {
+			name: "Xác nhận nộp bài",
+		});
+		expect(speakingDialog.textContent).toContain(
+			"File bài nói đã tải lên sẽ được gửi đi.",
+		);
+		expect(speakingDialog.textContent).not.toContain(
+			"very-long-speaking-filename",
+		);
+		expect(submitMock).not.toHaveBeenCalled();
+	});
+
+	it("blocks double-submit on rapid confirm clicks and allows retry after error", async () => {
+		let rejectSubmit!: (err: unknown) => void;
+		submitMock.mockImplementationOnce(
+			() =>
+				new Promise((_, reject) => {
+					rejectSubmit = reject;
+				}),
+		);
+		mockDetail = {
+			...mockDetail,
+			assignmentId: "",
+			attempt: {
+				id: "att-981-dbl",
+				status: "in_progress",
+				answers: {},
+				essay: "",
+				media: null,
+			},
+		};
+		const qc = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		render(
+			<QueryClientProvider client={qc}>
+				<QuizTakeView
+					source={{ kind: "practice", testId: "test-981-dbl" }}
+					serverAnswers={{}}
+				/>
+			</QueryClientProvider>,
+		);
+
+		// Answer both questions so it's complete
+		const q1 = screen
+			.getByRole("radiogroup", { name: "Câu 1" })
+			.querySelectorAll('input[type="radio"]');
+		const q2 = screen
+			.getByRole("radiogroup", { name: "Câu 2" })
+			.querySelectorAll('input[type="radio"]');
+		fireEvent.click(q1[0] as HTMLElement);
+		fireEvent.click(q2[0] as HTMLElement);
+
+		fireEvent.click(screen.getByRole("button", { name: "Nộp bài" }));
+		const dialog = await screen.findByRole("alertdialog", {
+			name: "Xác nhận nộp bài",
+		});
+		const confirmBtn = within(dialog).getByRole("button", { name: "Nộp bài" });
+		fireEvent.click(confirmBtn);
+		fireEvent.click(confirmBtn);
+
+		await waitFor(() => {
+			expect(submitMock).toHaveBeenCalledTimes(1);
+		});
+
+		await act(async () => {
+			rejectSubmit(new Error("network down"));
+		});
+
+		await waitFor(() => {
+			expect(toastErrorMock).toHaveBeenCalledWith(
+				"Không nộp được bài",
+				expect.anything(),
+			);
+		});
+
+		// Retry after failure works
+		fireEvent.click(screen.getByRole("button", { name: "Nộp bài" }));
+		const retryDialog = await screen.findByRole("alertdialog", {
+			name: "Xác nhận nộp bài",
+		});
+		fireEvent.click(
+			within(retryDialog).getByRole("button", { name: "Nộp bài" }),
+		);
+		await waitFor(() => {
+			expect(submitMock).toHaveBeenCalledTimes(2);
+		});
+	});
+
+	it("keeps confirm dialog open without stealing focus on soft timer expiry, closes on retake/attempt change, and auto-closes when submit becomes disabled", async () => {
+		vi.useFakeTimers();
+		const STARTED_AT = "2026-11-30T00:00:00.000Z";
+		vi.setSystemTime(Date.parse(STARTED_AT) + 599_000);
+		mockDetail = {
+			...mockDetail,
+			assignmentId: "",
+			timeLimitSeconds: 600,
+			attempt: {
+				id: "att-981-timer",
+				status: "in_progress",
+				answers: {},
+				essay: "",
+				media: null,
+				startedAt: STARTED_AT,
+			},
+		};
+		const qc = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		const { rerender } = render(
+			<QueryClientProvider client={qc}>
+				<QuizTakeView
+					source={{ kind: "practice", testId: "test-981-state" }}
+					serverAnswers={{}}
+				/>
+			</QueryClientProvider>,
+		);
+
+		fireEvent.click(screen.getByRole("button", { name: "Nộp bài" }));
+		const dialog = screen.getByRole("alertdialog", {
+			name: "Bạn còn câu hỏi chưa làm",
+		});
+		const cancelBtn = within(dialog).getByRole("button", { name: "Quay lại" });
+		cancelBtn.focus();
+		expect(document.activeElement).toBe(cancelBtn);
+
+		// Timer expires 00:01 -> 00:00 while dialog is open: stays open, keeps focus on cancelBtn
+		act(() => {
+			vi.advanceTimersByTime(1000);
+		});
+		expect(screen.getByTestId("quiz-time-expired-banner")).toBeTruthy();
+		expect(
+			screen.getByRole("alertdialog", { name: "Bạn còn câu hỏi chưa làm" }),
+		).toBeTruthy();
+		expect(document.activeElement).toBe(cancelBtn);
+
+		// Attempt transitions in_progress -> null -> new attempt: dialog must NOT leak to att-new
+		mockDetail = { ...mockDetail, attempt: null };
+		rerender(
+			<QueryClientProvider client={qc}>
+				<QuizTakeView
+					source={{ kind: "practice", testId: "test-981-state" }}
+					serverAnswers={{}}
+				/>
+			</QueryClientProvider>,
+		);
+		expect(screen.queryByRole("alertdialog")).toBeNull();
+
+		mockDetail = {
+			...mockDetail,
+			attempt: {
+				id: "att-981-new",
+				status: "in_progress",
+				answers: {},
+				essay: "",
+				media: null,
+				startedAt: new Date(Date.now()).toISOString(),
+			},
+		};
+		rerender(
+			<QueryClientProvider client={qc}>
+				<QuizTakeView
+					source={{ kind: "practice", testId: "test-981-state" }}
+					serverAnswers={{}}
+				/>
+			</QueryClientProvider>,
+		);
+		expect(screen.queryByRole("alertdialog")).toBeNull();
+
+		// Open dialog on new attempt, then attempt flips to submitted -> auto-closes
+		fireEvent.click(screen.getByRole("button", { name: "Nộp bài" }));
+		expect(
+			screen.getByRole("alertdialog", { name: "Bạn còn câu hỏi chưa làm" }),
+		).toBeTruthy();
+		mockDetail = {
+			...mockDetail,
+			attempt: {
+				id: "att-981-new",
+				status: "submitted",
+				answers: {},
+				essay: "",
+				media: null,
+			},
+		};
+		rerender(
+			<QueryClientProvider client={qc}>
+				<QuizTakeView
+					source={{ kind: "practice", testId: "test-981-state" }}
+					serverAnswers={{}}
+				/>
+			</QueryClientProvider>,
+		);
+		expect(screen.queryByRole("alertdialog")).toBeNull();
+	});
+
+	it("handles Escape from document.body, preserves focus across parent rerender, and ignores backdrop clicks in QuizDialog", () => {
+		const onCancel = vi.fn();
+		const { rerender } = render(
+			<QuizDialog
+				open
+				title="Xác nhận nộp bài"
+				description="Nội dung"
+				confirmLabel="Nộp bài"
+				cancelLabel="Quay lại"
+				onConfirm={() => undefined}
+				onCancel={onCancel}
+			/>,
+		);
+		const dialog = screen.getByRole("alertdialog", {
+			name: "Xác nhận nộp bài",
+		});
+		const cancelBtn = within(dialog).getByRole("button", { name: "Quay lại" });
+		cancelBtn.focus();
+		expect(document.activeElement).toBe(cancelBtn);
+
+		// Parent rerender with new text while open does not steal focus back to card
+		rerender(
+			<QuizDialog
+				open
+				title="Xác nhận nộp bài"
+				description="Nội dung cập nhật"
+				confirmLabel="Nộp bài"
+				cancelLabel="Quay lại"
+				onConfirm={() => undefined}
+				onCancel={onCancel}
+			/>,
+		);
+		expect(document.activeElement).toBe(cancelBtn);
+
+		// Backdrop click does NOT call onCancel
+		fireEvent.click(dialog.parentElement as HTMLElement);
+		expect(onCancel).not.toHaveBeenCalled();
+
+		// Even if focus falls back to document.body, Escape still triggers onCancel
+		cancelBtn.blur();
+		fireEvent.keyDown(document.body, { key: "Escape" });
+		expect(onCancel).toHaveBeenCalledTimes(1);
 	});
 });

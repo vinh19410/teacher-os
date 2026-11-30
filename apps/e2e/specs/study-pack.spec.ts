@@ -322,6 +322,11 @@ test("study pack end-to-end: create grammar & reading prompts -> build 2-day pac
 		"saved",
 	);
 	await studentPage.getByRole("button", { name: "Nộp bài" }).click();
+	const confirmDay1Dialog = studentPage.getByRole("alertdialog", {
+		name: "Xác nhận nộp bài",
+	});
+	await expect(confirmDay1Dialog).toBeVisible();
+	await confirmDay1Dialog.getByRole("button", { name: "Nộp bài" }).click();
 
 	await expect(studentPage).toHaveURL(/\/learn\/quizzes\/attempt\//);
 	await expect(studentPage.getByTestId("attempt-correct-count")).toHaveText(
@@ -350,6 +355,11 @@ test("study pack end-to-end: create grammar & reading prompts -> build 2-day pac
 		"saved",
 	);
 	await studentPage.getByRole("button", { name: "Nộp bài" }).click();
+	const confirmDay2Dialog = studentPage.getByRole("alertdialog", {
+		name: "Xác nhận nộp bài",
+	});
+	await expect(confirmDay2Dialog).toBeVisible();
+	await confirmDay2Dialog.getByRole("button", { name: "Nộp bài" }).click();
 	await expect(studentPage).toHaveURL(/\/learn\/quizzes\/attempt\//);
 	await expect(studentPage.getByTestId("attempt-correct-count")).toHaveText(
 		"1",
