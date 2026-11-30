@@ -754,13 +754,14 @@ describe("PATCH /api/classes/:id (Issue #693)", () => {
 		).toBe(todayVN);
 	});
 
-	test("5. locks schedule and sessionsTotal once real sessions exist (409 CLASS_SCHEDULE_LOCKED) and locks startDate once class has started (409 CLASS_START_DATE_LOCKED)", async () => {
+	test("5. locks sessionsTotal once real sessions exist, locks schedule on/after opening date or start, and locks startDate once class has started", async () => {
 		const t = await setupTestApp();
 		const teacher = await t.insertUser("Teacher Lock");
 		const startMonday = futureMondayISO(7);
 		const nextStart = addDaysISO(startMonday, 14);
+		const todayVN = vietnamTodayISO();
 
-		// (a) Auto class with materialized upcoming lessons: schedule and sessionsTotal stay locked (409 CLASS_SCHEDULE_LOCKED)
+		// (a) Auto class with materialized upcoming lessons: sessionsTotal stays locked (409 CLASS_SCHEDULE_LOCKED)
 		const autoClassId = await t.createAutoClass(teacher.token, {
 			name: "Locked Auto Class",
 			schedule: { days: [0, 2], start: "19:00", end: "20:30" },
@@ -786,15 +787,16 @@ describe("PATCH /api/classes/:id (Issue #693)", () => {
 		};
 
 		for (const attempt of [
+			{ ...baseAuto, sessionsTotal: 10 },
+			// Combining sessionsTotal + schedule or startDate still rejects atomically with CLASS_SCHEDULE_LOCKED
 			{
 				...baseAuto,
+				sessionsTotal: 10,
 				schedule: { days: [1, 3], start: "19:00", end: "20:30" },
 			},
-			{ ...baseAuto, sessionsTotal: 10 },
-			// Combining schedule + startDate still rejects atomically with CLASS_SCHEDULE_LOCKED
 			{
 				...baseAuto,
-				schedule: { days: [1, 3], start: "19:00", end: "20:30" },
+				sessionsTotal: 10,
 				startDate: nextStart,
 			},
 		]) {
@@ -808,7 +810,33 @@ describe("PATCH /api/classes/:id (Issue #693)", () => {
 			});
 		}
 
-		// Once any lesson has started (completed / absent / attendance / attendanceNote / manual cancelled), changing startDate returns 409 CLASS_START_DATE_LOCKED
+		// When startDate === todayVN (opening date reached), changing schedule returns 409 CLASS_SCHEDULE_LOCKED
+		await t.libsql
+			.update(schema.classTable)
+			.set({ startDate: todayVN })
+			.where(eq(schema.classTable.id, autoClassId));
+		const todayScheduleRes = await t.call(
+			teacher.token,
+			`/api/classes/${autoClassId}`,
+			{
+				method: "PATCH",
+				body: {
+					...baseAuto,
+					schedule: { days: [1, 3], start: "19:00", end: "20:30" },
+				},
+			},
+		);
+		expect(todayScheduleRes.status).toBe(409);
+		expect(await todayScheduleRes.json()).toMatchObject({
+			code: CLASS_ERROR_CODES.SCHEDULE_LOCKED,
+		});
+		await t.libsql
+			.update(schema.classTable)
+			.set({ startDate: startMonday })
+			.where(eq(schema.classTable.id, autoClassId));
+
+		// Once any lesson has started (completed / absent / attendance / attendanceNote / manual cancelled),
+		// both schedule and startDate lock (409 CLASS_SCHEDULE_LOCKED / CLASS_START_DATE_LOCKED)
 		const firstLessons = await t.libsql
 			.select()
 			.from(schema.lesson)
@@ -831,13 +859,33 @@ describe("PATCH /api/classes/:id (Issue #693)", () => {
 				.set(patch)
 				.where(eq(schema.lesson.id, firstLessonId));
 
-			const res = await t.call(teacher.token, `/api/classes/${autoClassId}`, {
-				method: "PATCH",
-				body: { ...baseAuto, startDate: nextStart },
-			});
-			expect(res.status).toBe(409);
-			expect(await res.json()).toMatchObject({
+			const startDateRes = await t.call(
+				teacher.token,
+				`/api/classes/${autoClassId}`,
+				{
+					method: "PATCH",
+					body: { ...baseAuto, startDate: nextStart },
+				},
+			);
+			expect(startDateRes.status).toBe(409);
+			expect(await startDateRes.json()).toMatchObject({
 				code: CLASS_ERROR_CODES.START_DATE_LOCKED,
+			});
+
+			const schedRes = await t.call(
+				teacher.token,
+				`/api/classes/${autoClassId}`,
+				{
+					method: "PATCH",
+					body: {
+						...baseAuto,
+						schedule: { days: [1, 3], start: "20:00", end: "21:30" },
+					},
+				},
+			);
+			expect(schedRes.status).toBe(409);
+			expect(await schedRes.json()).toMatchObject({
+				code: CLASS_ERROR_CODES.SCHEDULE_LOCKED,
 			});
 		}
 
@@ -850,7 +898,7 @@ describe("PATCH /api/classes/:id (Issue #693)", () => {
 			sessionsTotal: 6,
 		});
 
-		// (b) Manual class with class_session row: schedule & sessionsTotal stay locked (409 CLASS_SCHEDULE_LOCKED)
+		// (b) Manual class with class_session row: sessionsTotal stays locked (409 CLASS_SCHEDULE_LOCKED)
 		const manualClassId = await t.createAutoClass(teacher.token, {
 			name: "Locked Manual Class",
 			schedule: { days: [0], start: "18:00", end: "19:30" },
@@ -871,22 +919,43 @@ describe("PATCH /api/classes/:id (Issue #693)", () => {
 		);
 		expect(csRes.status).toBe(201);
 
-		for (const attempt of [
+		const manualSessionsTotalRes = await t.call(
+			teacher.token,
+			`/api/classes/${manualClassId}`,
 			{
-				...baseAuto,
-				schedule: { days: [1], start: "18:00", end: "19:30" },
-			},
-			{ ...baseAuto, sessionsTotal: 5 },
-		]) {
-			const res = await t.call(teacher.token, `/api/classes/${manualClassId}`, {
 				method: "PATCH",
-				body: attempt,
-			});
-			expect(res.status).toBe(409);
-			expect(await res.json()).toMatchObject({
-				code: CLASS_ERROR_CODES.SCHEDULE_LOCKED,
-			});
-		}
+				body: { ...baseAuto, sessionsTotal: 5 },
+			},
+		);
+		expect(manualSessionsTotalRes.status).toBe(409);
+		expect(await manualSessionsTotalRes.json()).toMatchObject({
+			code: CLASS_ERROR_CODES.SCHEDULE_LOCKED,
+		});
+
+		// Manual class on opening date (startDate === todayVN) locks schedule too
+		await t.libsql
+			.update(schema.classTable)
+			.set({ startDate: todayVN })
+			.where(eq(schema.classTable.id, manualClassId));
+		const manualTodaySchedRes = await t.call(
+			teacher.token,
+			`/api/classes/${manualClassId}`,
+			{
+				method: "PATCH",
+				body: {
+					...baseAuto,
+					schedule: { days: [1], start: "18:00", end: "19:30" },
+				},
+			},
+		);
+		expect(manualTodaySchedRes.status).toBe(409);
+		expect(await manualTodaySchedRes.json()).toMatchObject({
+			code: CLASS_ERROR_CODES.SCHEDULE_LOCKED,
+		});
+		await t.libsql
+			.update(schema.classTable)
+			.set({ startDate: startMonday })
+			.where(eq(schema.classTable.id, manualClassId));
 
 		snap = await t.kernel(teacher.token);
 		expect(snap.classes.find((c) => c.id === manualClassId)).toMatchObject({
@@ -2770,5 +2839,910 @@ describe("PATCH /api/classes/:id (Issue #693)", () => {
 		expect(cancelledRow?.recordingStorageKey).toBe(makeupSrcKey);
 		expect(cancelledRow?.recordingStatus).toBe("ready");
 		expect(cancelledRow?.zoomMeetingId).toBeNull();
+	});
+
+	test("17. allows editing time-only on opening-confirmed auto class before opening date, preserves holiday/topic/dates, syncs Zoom time+dur, and skips notifications", async () => {
+		let createdSeq = 0;
+		const updatedZoomCalls: Array<{
+			meetingId: string;
+			input: ZoomMeetingInput;
+		}> = [];
+		const mockZoom: ZoomClient = {
+			async createMeeting() {
+				createdSeq += 1;
+				return {
+					meetingId: `zm-t17-${createdSeq}`,
+					joinUrl: `https://zoom.us/j/t17-${createdSeq}`,
+				};
+			},
+			async updateMeeting(meetingId, input) {
+				updatedZoomCalls.push({ meetingId, input });
+			},
+			async deleteMeeting() {},
+			async getRecording() {
+				return { status: "missing" };
+			},
+		};
+
+		const t = await setupTestApp({ getZoomClient: () => mockZoom });
+		const teacher = await t.insertUser("Teacher Time Only");
+		const startMonday = futureMondayISO(14);
+		const wedSameWeek = addDaysISO(startMonday, 2);
+		const nextMon = addDaysISO(startMonday, 7);
+
+		const classId = await t.createAutoClass(teacher.token, {
+			name: "Confirmed Opening Time Edit",
+			mode: "Online",
+			schedule: { days: [0, 2], start: "19:00", end: "20:30" },
+			sessionsTotal: 2,
+			startDate: startMonday,
+		});
+		const orgId = await t.getOrgIdForUser(teacher.id);
+
+		const st1 = await t.call(teacher.token, "/api/students", {
+			body: {
+				name: "HV Time 1",
+				email: "hv-time-1@test.local",
+				classId,
+				activateNow: true,
+			},
+		});
+		expect(st1.status).toBe(201);
+
+		// Add a holiday shift (Mon -> nextMon) and a live R2 recording on wedSameWeek (time-only must NOT falsely trigger recording-locked!)
+		const holId = crypto.randomUUID();
+		await t.libsql.insert(schema.organizationHoliday).values({
+			id: holId,
+			orgId,
+			name: "Lễ test time-only",
+			fromDate: startMonday,
+			toDate: startMonday,
+			scope: "classes",
+			mode: "shift",
+			createdByUserId: teacher.id,
+		});
+		await t.libsql.insert(schema.organizationHolidayClass).values({
+			id: crypto.randomUUID(),
+			holidayId: holId,
+			classId,
+		});
+		const [enr1] = await t.libsql
+			.select({ id: schema.enrollment.id })
+			.from(schema.enrollment)
+			.where(eq(schema.enrollment.classId, classId));
+		await t.libsql
+			.update(schema.lesson)
+			.set({ status: "holiday" })
+			.where(
+				and(
+					eq(schema.lesson.classId, classId),
+					eq(schema.lesson.date, startMonday),
+				),
+			);
+		await t.libsql.insert(schema.lesson).values({
+			id: "holmk-t17",
+			orgId,
+			classId,
+			enrollmentId: enr1?.id ?? "",
+			day: 1,
+			time: "19:00",
+			dur: 90,
+			date: nextMon,
+			status: "upcoming",
+			topic: "Buổi bù giữ nguyên topic",
+			zoom: "https://zoom.us/j/makeup-t17",
+		});
+		await t.libsql.insert(schema.holidaySessionShift).values({
+			id: crypto.randomUUID(),
+			orgId,
+			holidayId: holId,
+			classId,
+			originalDate: startMonday,
+			makeupDate: nextMon,
+		});
+		await t.libsql
+			.update(schema.classSessionMeeting)
+			.set({
+				recordingStatus: "ready",
+				recordingStorageKey: `org/${classId}/${wedSameWeek}/live.mp4`,
+				recordingExpiresAt: new Date(Date.now() + 7 * 86_400_000),
+			})
+			.where(
+				and(
+					eq(schema.classSessionMeeting.classId, classId),
+					eq(schema.classSessionMeeting.date, wedSameWeek),
+				),
+			);
+		await t.libsql.insert(schema.classSessionMeeting).values({
+			id: "m-t17-makeup",
+			orgId,
+			classId,
+			date: nextMon,
+			zoomMeetingId: "zm-makeup-t17",
+			joinUrl: "https://zoom.us/j/makeup-t17",
+		});
+
+		// Confirm opening first (openingAnnouncementVersion = 1)
+		const confirmRes = await t.call(
+			teacher.token,
+			`/api/classes/${classId}/confirm-opening`,
+			{
+				body: { mode: "initial", note: "Chuẩn bị sách vở", expectedVersion: 0 },
+			},
+		);
+		expect(confirmRes.status).toBe(200);
+		const notifsBefore = await t.libsql
+			.select({ id: schema.notificationRecord.id })
+			.from(schema.notificationRecord)
+			.where(eq(schema.notificationRecord.refId, classId));
+
+		const beforeIds = new Set(
+			(
+				await t.libsql
+					.select({ id: schema.lesson.id })
+					.from(schema.lesson)
+					.where(eq(schema.lesson.classId, classId))
+			).map((r) => r.id),
+		);
+
+		updatedZoomCalls.length = 0;
+
+		// Edit ONLY time (20:00-21:15 -> 75 min), keeping days [2, 0] (unsorted vs [0, 2] to test normalization!)
+		const patchRes = await t.call(teacher.token, `/api/classes/${classId}`, {
+			method: "PATCH",
+			body: {
+				name: "Confirmed Opening Time Edit",
+				type: "ielts",
+				level: "Band 6.0",
+				skills: ["Writing", "Speaking"],
+				mode: "Online",
+				schedule: { days: [2, 0], start: "20:00", end: "21:15" },
+			},
+		});
+		expect(patchRes.status).toBe(200);
+
+		const snap = await t.kernel(teacher.token);
+		const clsSnap = snap.classes.find((c) => c.id === classId);
+		expect(clsSnap?.schedule).toBe(
+			JSON.stringify({ days: [0, 2], start: "20:00", end: "21:15" }),
+		);
+		expect(clsSnap?.openingAnnouncementVersion).toBe(1);
+
+		const lessonsAfter = await t.libsql
+			.select()
+			.from(schema.lesson)
+			.where(eq(schema.lesson.classId, classId));
+		expect(new Set(lessonsAfter.map((l) => l.id))).toEqual(beforeIds);
+		expect(lessonsAfter.every((l) => l.time === "20:00" && l.dur === 75)).toBe(
+			true,
+		);
+		const makeupRow = lessonsAfter.find((l) => l.id === "holmk-t17");
+		expect(makeupRow?.topic).toBe("Buổi bù giữ nguyên topic");
+		expect(makeupRow?.date).toBe(nextMon);
+
+		// Zoom meetings at active dates (wedSameWeek + nextMon) updated with 20:00 / 75 min; holiday originalDate skipped
+		expect(updatedZoomCalls.map((c) => c.input.dateISO).sort()).toEqual([
+			wedSameWeek,
+			nextMon,
+		]);
+		expect(
+			updatedZoomCalls.every(
+				(c) => c.input.time === "20:00" && c.input.durMinutes === 75,
+			),
+		).toBe(true);
+
+		// Silent edit: no extra notification emitted
+		const notifsAfter = await t.libsql
+			.select({ id: schema.notificationRecord.id })
+			.from(schema.notificationRecord)
+			.where(eq(schema.notificationRecord.refId, classId));
+		expect(notifsAfter).toHaveLength(notifsBefore.length);
+
+		// 2nd student enrolled afterward gets the updated 20:00 / 75 min schedule
+		const st2 = await t.call(teacher.token, "/api/students", {
+			body: {
+				name: "HV Time 2",
+				email: "hv-time-2@test.local",
+				classId,
+				activateNow: true,
+			},
+		});
+		expect(st2.status).toBe(201);
+		const allLessons = await t.libsql
+			.select()
+			.from(schema.lesson)
+			.where(eq(schema.lesson.classId, classId));
+		expect(allLessons.every((l) => l.time === "20:00" && l.dur === 75)).toBe(
+			true,
+		);
+	});
+
+	test("18. remaps weekdays, dates, times, materials, session-linked assignments, holidays, and Zoom when editing schedule weekdays (and combined startDate) before opening date", async () => {
+		let createdSeq = 0;
+		const updatedZoomCalls: Array<{
+			meetingId: string;
+			input: ZoomMeetingInput;
+		}> = [];
+		const mockZoom: ZoomClient = {
+			async createMeeting() {
+				createdSeq += 1;
+				return {
+					meetingId: `zm-t18-${createdSeq}`,
+					joinUrl: `https://zoom.us/j/t18-${createdSeq}`,
+				};
+			},
+			async updateMeeting(meetingId, input) {
+				updatedZoomCalls.push({ meetingId, input });
+			},
+			async deleteMeeting() {},
+			async getRecording() {
+				return { status: "missing" };
+			},
+		};
+
+		const t = await setupTestApp({ getZoomClient: () => mockZoom });
+		const teacher = await t.insertUser("Teacher Weekdays Edit");
+		const startMonday = futureMondayISO(14);
+		const wedSameWeek = addDaysISO(startMonday, 2);
+
+		const classId = await t.createAutoClass(teacher.token, {
+			name: "Confirmed Opening Weekdays Edit",
+			mode: "Online",
+			schedule: { days: [0, 2], start: "19:00", end: "20:30" },
+			sessionsTotal: 2,
+			startDate: startMonday,
+		});
+		const orgId = await t.getOrgIdForUser(teacher.id);
+
+		const st1 = await t.call(teacher.token, "/api/students", {
+			body: {
+				name: "HV Weekdays",
+				email: "hv-weekdays@test.local",
+				classId,
+				activateNow: true,
+			},
+		});
+		expect(st1.status).toBe(201);
+
+		const matId = crypto.randomUUID();
+		await t.libsql.insert(schema.material).values({
+			id: matId,
+			orgId,
+			title: "Slide Tuần 1",
+			kind: "link",
+			url: "https://example.com/t18",
+			createdBy: teacher.id,
+		});
+		await t.libsql.insert(schema.lessonMaterial).values({
+			orgId,
+			classId,
+			date: startMonday,
+			materialId: matId,
+			position: 0,
+		});
+		const promptId = crypto.randomUUID();
+		await t.libsql.insert(schema.assignmentPrompt).values({
+			id: promptId,
+			orgId,
+			task: "task2",
+			genre: "opinion",
+			prompt: "Discuss both views.",
+			title: "Bài tập buổi 1",
+			skill: "writing",
+			status: "ready",
+		});
+		await t.libsql.insert(schema.classAssignment).values({
+			id: crypto.randomUUID(),
+			orgId,
+			classId,
+			promptId,
+			title: "Bài tập buổi 1",
+			due: addDaysISO(startMonday, 21),
+			sessionDate: wedSameWeek,
+		});
+
+		// Confirm opening first
+		const confirmRes = await t.call(
+			teacher.token,
+			`/api/classes/${classId}/confirm-opening`,
+			{ body: { mode: "initial", expectedVersion: 0 } },
+		);
+		expect(confirmRes.status).toBe(200);
+
+		// Add a shift holiday on Tuesday (startMonday + 1) so switching to Tue/Thu [1, 3] triggers holiday re-apply at new time 18:30
+		const tueDate = addDaysISO(startMonday, 1);
+		const thuDate = addDaysISO(startMonday, 3);
+		const nextTue = addDaysISO(startMonday, 8);
+		await t.libsql.insert(schema.organizationHoliday).values({
+			id: crypto.randomUUID(),
+			orgId,
+			name: "Lễ Thứ Ba",
+			fromDate: tueDate,
+			toDate: tueDate,
+			scope: "org",
+			mode: "shift",
+			createdByUserId: teacher.id,
+		});
+
+		updatedZoomCalls.length = 0;
+
+		// Change weekdays [0, 2] -> [1, 3] and time 19:00-20:30 -> 18:30-20:00 (90 min)
+		const patchRes = await t.call(teacher.token, `/api/classes/${classId}`, {
+			method: "PATCH",
+			body: {
+				name: "Confirmed Opening Weekdays Edit",
+				type: "ielts",
+				level: "Band 6.0",
+				skills: ["Writing", "Speaking"],
+				mode: "Online",
+				schedule: { days: [1, 3], start: "18:30", end: "20:00" },
+			},
+		});
+		expect(patchRes.status).toBe(200);
+
+		const lessons = await t.libsql
+			.select()
+			.from(schema.lesson)
+			.where(eq(schema.lesson.classId, classId));
+		// Tuesday (tueDate) became holiday, makeup shifted to nextTue (since thuDate is already a session);
+		// all upcoming lessons carry time "18:30" and dur 90
+		expect(lessons.find((l) => l.date === tueDate)?.status).toBe("holiday");
+		const upcomingDates = lessons
+			.filter((l) => l.status === "upcoming")
+			.map((l) => l.date)
+			.sort();
+		expect(upcomingDates).toEqual([thuDate, nextTue]);
+		expect(
+			lessons
+				.filter((l) => l.status === "upcoming")
+				.every((l) => l.time === "18:30" && l.dur === 90),
+		).toBe(true);
+
+		const [movedMat] = await t.libsql
+			.select({ date: schema.lessonMaterial.date })
+			.from(schema.lessonMaterial)
+			.where(eq(schema.lessonMaterial.classId, classId));
+		expect(movedMat?.date).toBe(nextTue);
+
+		const [movedAssign] = await t.libsql
+			.select({ sessionDate: schema.classAssignment.sessionDate })
+			.from(schema.classAssignment)
+			.where(eq(schema.classAssignment.classId, classId));
+		expect(movedAssign?.sessionDate).toBe(thuDate);
+
+		expect(updatedZoomCalls.map((c) => c.input.dateISO).sort()).toEqual([
+			thuDate,
+			nextTue,
+		]);
+		expect(
+			updatedZoomCalls.every(
+				(c) => c.input.time === "18:30" && c.input.durMinutes === 90,
+			),
+		).toBe(true);
+
+		// Combined schedule + startDate edit
+		const laterStart = addDaysISO(startMonday, 14);
+		const laterSchedule = { days: [4, 6], start: "09:00", end: "10:30" };
+		updatedZoomCalls.length = 0;
+		const combinedRes = await t.call(teacher.token, `/api/classes/${classId}`, {
+			method: "PATCH",
+			body: {
+				name: "Confirmed Opening Weekdays Edit",
+				type: "ielts",
+				level: "Band 6.0",
+				skills: ["Writing", "Speaking"],
+				mode: "Online",
+				schedule: laterSchedule,
+				startDate: laterStart,
+			},
+		});
+		expect(combinedRes.status).toBe(200);
+		const combinedLessons = await t.libsql
+			.select()
+			.from(schema.lesson)
+			.where(eq(schema.lesson.classId, classId));
+		expect(combinedLessons.map((l) => l.date).sort()).toEqual(
+			expectedSkeletonDates(JSON.stringify(laterSchedule), laterStart, 2),
+		);
+		expect(
+			combinedLessons.every((l) => l.time === "09:00" && l.dur === 90),
+		).toBe(true);
+		expect(updatedZoomCalls.every((c) => c.input.time === "09:00")).toBe(true);
+	});
+
+	test("19. locks schedule at opening date or when an active lesson was moved onto todayVN, and unlocks after postponing startDate", async () => {
+		const t = await setupTestApp();
+		const teacher = await t.insertUser("Teacher Boundary Unlock");
+		const todayVN = vietnamTodayISO();
+		const nextWeek = futureMondayISO(14);
+
+		const classId = await t.createAutoClass(teacher.token, {
+			name: "Boundary Class",
+			schedule: { days: [0, 2], start: "19:00", end: "20:30" },
+			sessionsTotal: 2,
+			startDate: todayVN,
+		});
+		await t.call(teacher.token, "/api/students", {
+			body: {
+				name: "HV Boundary",
+				email: "hv-boundary@test.local",
+				classId,
+				activateNow: true,
+			},
+		});
+
+		const base = {
+			name: "Boundary Class",
+			type: "ielts",
+			level: "Band 6.0",
+			skills: ["Writing", "Speaking"],
+			mode: "Online",
+		};
+
+		// On opening date (startDate === todayVN) -> schedule edit rejected with 409 CLASS_SCHEDULE_LOCKED
+		const blockedAtToday = await t.call(
+			teacher.token,
+			`/api/classes/${classId}`,
+			{
+				method: "PATCH",
+				body: {
+					...base,
+					schedule: { days: [0, 2], start: "20:00", end: "21:30" },
+				},
+			},
+		);
+		expect(blockedAtToday.status).toBe(409);
+		expect(await blockedAtToday.json()).toMatchObject({
+			code: CLASS_ERROR_CODES.SCHEDULE_LOCKED,
+		});
+
+		// Postpone startDate to future (> todayVN) -> schedule edit now succeeds (200)
+		const postponeRes = await t.call(teacher.token, `/api/classes/${classId}`, {
+			method: "PATCH",
+			body: { ...base, startDate: nextWeek },
+		});
+		expect(postponeRes.status).toBe(200);
+
+		const unlockedRes = await t.call(teacher.token, `/api/classes/${classId}`, {
+			method: "PATCH",
+			body: {
+				...base,
+				schedule: { days: [0, 2], start: "20:00", end: "21:30" },
+			},
+		});
+		expect(unlockedRes.status).toBe(200);
+
+		// Move a lesson back onto todayVN while startDate > todayVN -> schedule edit locks again (409)
+		const [oneLesson] = await t.libsql
+			.select({ id: schema.lesson.id })
+			.from(schema.lesson)
+			.where(eq(schema.lesson.classId, classId))
+			.limit(1);
+		await t.libsql
+			.update(schema.lesson)
+			.set({ date: todayVN })
+			.where(eq(schema.lesson.id, oneLesson?.id ?? ""));
+
+		const blockedBySessionToday = await t.call(
+			teacher.token,
+			`/api/classes/${classId}`,
+			{
+				method: "PATCH",
+				body: {
+					...base,
+					schedule: { days: [0, 2], start: "21:00", end: "22:30" },
+				},
+			},
+		);
+		expect(blockedBySessionToday.status).toBe(409);
+		expect(await blockedBySessionToday.json()).toMatchObject({
+			code: CLASS_ERROR_CODES.SCHEDULE_LOCKED,
+		});
+	});
+
+	test("20. updates schedule metadata on unstarted manual class before opening date without modifying manual sessions or calling Zoom", async () => {
+		const updatedZoomCalls: Array<{ meetingId: string }> = [];
+		const mockZoom: ZoomClient = {
+			async createMeeting() {
+				return { meetingId: "zm-m", joinUrl: "https://zoom.us/j/m" };
+			},
+			async updateMeeting(meetingId) {
+				updatedZoomCalls.push({ meetingId });
+			},
+			async deleteMeeting() {},
+			async getRecording() {
+				return { status: "missing" };
+			},
+		};
+
+		const t = await setupTestApp({ getZoomClient: () => mockZoom });
+		const teacher = await t.insertUser("Teacher Manual Schedule");
+		const startMonday = futureMondayISO(10);
+		const sessionDate = addDaysISO(startMonday, 1);
+
+		const manualId = await t.createAutoClass(teacher.token, {
+			name: "Manual Before Opening",
+			schedule: { days: [0, 2], start: "19:00", end: "20:30" },
+			startDate: startMonday,
+			schedulingMode: "manual",
+		});
+
+		const csRes = await t.call(
+			teacher.token,
+			`/api/classes/${manualId}/sessions`,
+			{
+				body: {
+					date: sessionDate,
+					time: "18:15",
+					dur: 75,
+					topic: "Manual Session 1",
+				},
+			},
+		);
+		expect(csRes.status).toBe(201);
+		const stRes = await t.call(teacher.token, "/api/students", {
+			body: {
+				name: "HV Manual Sched",
+				email: "hv-manual-sched@test.local",
+				classId: manualId,
+				activateNow: true,
+			},
+		});
+		expect(stRes.status).toBe(201);
+
+		const patchRes = await t.call(teacher.token, `/api/classes/${manualId}`, {
+			method: "PATCH",
+			body: {
+				name: "Manual Before Opening",
+				type: "ielts",
+				level: "Band 6.0",
+				skills: ["Writing", "Speaking"],
+				mode: "Online",
+				schedule: { days: [1, 3], start: "20:00", end: "21:30" },
+			},
+		});
+		expect(patchRes.status).toBe(200);
+
+		const snap = await t.kernel(teacher.token);
+		expect(snap.classes.find((c) => c.id === manualId)?.schedule).toBe(
+			JSON.stringify({ days: [1, 3], start: "20:00", end: "21:30" }),
+		);
+		const csRows = await t.libsql
+			.select()
+			.from(schema.classSession)
+			.where(eq(schema.classSession.classId, manualId));
+		expect(csRows).toHaveLength(1);
+		expect(csRows[0]?.date).toBe(sessionDate);
+		expect(csRows[0]?.time).toBe("18:15");
+		expect(csRows[0]?.dur).toBe(75);
+		const lessonRows = await t.libsql
+			.select()
+			.from(schema.lesson)
+			.where(eq(schema.lesson.classId, manualId));
+		expect(lessonRows).toHaveLength(1);
+		expect(lessonRows[0]?.date).toBe(sessionDate);
+		expect(lessonRows[0]?.time).toBe("18:15");
+		expect(updatedZoomCalls).toHaveLength(0);
+
+		// A manual class_session on todayVN locks schedule even when startDate > todayVN
+		await t.libsql
+			.update(schema.classSession)
+			.set({ date: vietnamTodayISO() })
+			.where(eq(schema.classSession.classId, manualId));
+		const blockedRes = await t.call(teacher.token, `/api/classes/${manualId}`, {
+			method: "PATCH",
+			body: {
+				name: "Manual Before Opening",
+				type: "ielts",
+				level: "Band 6.0",
+				skills: ["Writing", "Speaking"],
+				mode: "Online",
+				schedule: { days: [4], start: "20:00", end: "21:30" },
+			},
+		});
+		expect(blockedRes.status).toBe(409);
+		expect(await blockedRes.json()).toMatchObject({
+			code: CLASS_ERROR_CODES.SCHEDULE_LOCKED,
+		});
+	});
+
+	test("21. forbids TA role from changing schedule on PATCH /api/classes/:id (403 FORBIDDEN)", async () => {
+		const t = await setupTestApp();
+		const teacher = await t.insertUser("Teacher TA Schedule Gate");
+		const startMonday = futureMondayISO(10);
+
+		const classId = await t.createAutoClass(teacher.token, {
+			name: "TA Schedule Gate Class",
+			schedule: { days: [0, 2], start: "19:00", end: "20:30" },
+			sessionsTotal: 2,
+			startDate: startMonday,
+		});
+		const ta = await t.addTaToTeacherOrg(teacher.id);
+
+		const taRes = await t.call(ta.token, `/api/classes/${classId}`, {
+			method: "PATCH",
+			body: {
+				name: "TA Schedule Gate Class",
+				type: "ielts",
+				level: "Band 6.0",
+				skills: ["Writing", "Speaking"],
+				mode: "Online",
+				schedule: { days: [1, 3], start: "20:00", end: "21:30" },
+			},
+		});
+		expect(taRes.status).toBe(403);
+		expect(await taRes.json()).toMatchObject({ code: "FORBIDDEN" });
+	});
+
+	test("22. handles 52-session weekday + time change with holiday shift, materials, and Zoom while keeping every SQL statement <= 100 bound parameters", async () => {
+		const t = await setupTestApp();
+		const teacher = await t.insertUser("Teacher 52 Schedule Edit");
+		const startMonday = futureMondayISO(10);
+		const oldSchedule = { days: [0, 2], start: "19:00", end: "20:30" };
+		const newSchedule = { days: [1, 3], start: "20:00", end: "21:30" };
+
+		const classId = await t.createAutoClass(teacher.token, {
+			name: "52 Sessions Schedule Edit",
+			schedule: oldSchedule,
+			sessionsTotal: 52,
+			startDate: startMonday,
+		});
+		const orgId = await t.getOrgIdForUser(teacher.id);
+		await t.call(teacher.token, "/api/students", {
+			body: {
+				name: "HV 52 Sched",
+				email: "hv-52-sched@test.local",
+				classId,
+				activateNow: true,
+			},
+		});
+
+		const initialDates = expectedSkeletonDates(
+			JSON.stringify(oldSchedule),
+			startMonday,
+			52,
+		);
+		const matId = crypto.randomUUID();
+		await t.libsql.insert(schema.material).values({
+			id: matId,
+			orgId,
+			title: "Tài liệu 52 buổi sched",
+			kind: "link",
+			url: "https://example.com/52-sched",
+			createdBy: teacher.id,
+		});
+		for (const d of initialDates) {
+			await t.libsql.insert(schema.lessonMaterial).values({
+				orgId,
+				classId,
+				date: d,
+				materialId: matId,
+				position: 0,
+			});
+			await t.libsql.insert(schema.classSessionMeeting).values({
+				id: crypto.randomUUID(),
+				orgId,
+				classId,
+				date: d,
+				joinUrl: `https://zoom.us/j/${d}`,
+			});
+		}
+
+		const tueHoliday = addDaysISO(startMonday, 1);
+		await t.libsql.insert(schema.organizationHoliday).values({
+			id: crypto.randomUUID(),
+			orgId,
+			name: "Lễ 52 buổi",
+			fromDate: tueHoliday,
+			toDate: tueHoliday,
+			scope: "org",
+			mode: "shift",
+			createdByUserId: teacher.id,
+		});
+
+		t.resetMaxBoundParams();
+		const res = await t.call(teacher.token, `/api/classes/${classId}`, {
+			method: "PATCH",
+			body: {
+				name: "52 Sessions Schedule Edit",
+				type: "ielts",
+				level: "Band 6.0",
+				skills: ["Writing", "Speaking"],
+				mode: "Online",
+				schedule: newSchedule,
+			},
+		});
+		expect(res.status).toBe(200);
+		expect(t.getMaxBoundParams()).toBeGreaterThan(0);
+		expect(t.getMaxBoundParams()).toBeLessThanOrEqual(100);
+
+		const shiftedTail = expectedSkeletonDates(
+			JSON.stringify(newSchedule),
+			startMonday,
+			53,
+		);
+		const expectedUpcoming = shiftedTail.filter((d) => d !== tueHoliday);
+		const lessonsAfter = await t.libsql
+			.select({
+				date: schema.lesson.date,
+				status: schema.lesson.status,
+				time: schema.lesson.time,
+				dur: schema.lesson.dur,
+			})
+			.from(schema.lesson)
+			.where(eq(schema.lesson.classId, classId));
+		const upcomingAfter = lessonsAfter.filter((l) => l.status === "upcoming");
+		expect(lessonsAfter.find((l) => l.date === tueHoliday)?.status).toBe(
+			"holiday",
+		);
+		expect(upcomingAfter.map((l) => l.date).sort()).toEqual(expectedUpcoming);
+		expect(upcomingAfter.every((l) => l.time === "20:00" && l.dur === 90)).toBe(
+			true,
+		);
+	});
+
+	test("23. keeps all enrollments aligned under concurrent schedule PATCH and enrollment activation before opening date", async () => {
+		const t = await setupTestApp();
+		const teacher = await t.insertUser("Teacher Concurrent Sched");
+		const startMonday = futureMondayISO(10);
+
+		const classId = await t.createAutoClass(teacher.token, {
+			name: "Concurrent Sched Class",
+			schedule: { days: [0, 2], start: "19:00", end: "20:30" },
+			sessionsTotal: 2,
+			startDate: startMonday,
+		});
+		await t.call(teacher.token, "/api/students", {
+			body: {
+				name: "HV Conc 1",
+				email: "hv-conc-1@test.local",
+				classId,
+				activateNow: true,
+			},
+		});
+		const st2Res = await t.call(teacher.token, "/api/students", {
+			body: {
+				name: "HV Conc 2",
+				email: "hv-conc-2@test.local",
+				classId,
+				activateNow: false,
+			},
+		});
+		const { enrollmentId: enr2 } = (await st2Res.json()) as {
+			enrollmentId: string;
+		};
+
+		const newSchedule = { days: [1, 3], start: "20:00", end: "21:30" };
+		const [patchRes, acceptRes] = await Promise.all([
+			t.call(teacher.token, `/api/classes/${classId}`, {
+				method: "PATCH",
+				body: {
+					name: "Concurrent Sched Class",
+					type: "ielts",
+					level: "Band 6.0",
+					skills: ["Writing", "Speaking"],
+					mode: "Online",
+					schedule: newSchedule,
+				},
+			}),
+			t.call(teacher.token, `/api/enrollments/${enr2}/accept`, {
+				method: "POST",
+				body: {},
+			}),
+		]);
+		expect(patchRes.status).toBe(200);
+		expect(acceptRes.status).toBe(200);
+
+		const expectedDates = expectedSkeletonDates(
+			JSON.stringify(newSchedule),
+			startMonday,
+			2,
+		);
+		const lessons = await t.libsql
+			.select()
+			.from(schema.lesson)
+			.where(eq(schema.lesson.classId, classId));
+		expect(lessons).toHaveLength(4);
+		expect(lessons.every((l) => l.time === "20:00")).toBe(true);
+		const byEnr = new Map<string, string[]>();
+		for (const row of lessons) {
+			const arr = byEnr.get(row.enrollmentId) ?? [];
+			arr.push(row.date ?? "");
+			byEnr.set(row.enrollmentId, arr);
+		}
+		for (const dates of byEnr.values()) {
+			expect(dates.sort()).toEqual(expectedDates);
+		}
+	});
+
+	test("24. syncs auto-provisioned Zoom meetings on 0-lesson Online class when only schedule changes", async () => {
+		let createdSeq = 0;
+		const updatedZoomCalls: Array<{
+			meetingId: string;
+			input: ZoomMeetingInput;
+		}> = [];
+		const mockZoom: ZoomClient = {
+			async createMeeting() {
+				createdSeq += 1;
+				return {
+					meetingId: `zm-t24-${createdSeq}`,
+					joinUrl: `https://zoom.us/j/t24-${createdSeq}`,
+				};
+			},
+			async updateMeeting(meetingId, input) {
+				updatedZoomCalls.push({ meetingId, input });
+			},
+			async deleteMeeting() {},
+			async getRecording() {
+				return { status: "missing" };
+			},
+		};
+
+		const t = await setupTestApp({ getZoomClient: () => mockZoom });
+		const teacher = await t.insertUser("Teacher Zero Schedule Zoom");
+		const startMonday = futureMondayISO(10);
+
+		const classId = await t.createAutoClass(teacher.token, {
+			name: "Zero Lesson Schedule Only Zoom",
+			mode: "Online",
+			schedule: { days: [0, 2], start: "19:00", end: "20:30" },
+			sessionsTotal: 3,
+			startDate: startMonday,
+		});
+
+		// Time-only change on 0-lesson class (dates unchanged, time/dur changed)
+		updatedZoomCalls.length = 0;
+		const timeOnlyRes = await t.call(teacher.token, `/api/classes/${classId}`, {
+			method: "PATCH",
+			body: {
+				name: "Zero Lesson Schedule Only Zoom",
+				type: "ielts",
+				level: "Band 6.0",
+				skills: ["Writing", "Speaking"],
+				mode: "Online",
+				schedule: { days: [0, 2], start: "20:00", end: "21:00" },
+			},
+		});
+		expect(timeOnlyRes.status).toBe(200);
+		expect(updatedZoomCalls).toHaveLength(3);
+		expect(
+			updatedZoomCalls.every(
+				(c) => c.input.time === "20:00" && c.input.durMinutes === 60,
+			),
+		).toBe(true);
+
+		// Weekday + time change on 0-lesson class
+		updatedZoomCalls.length = 0;
+		const nextSchedule = { days: [1, 3], start: "18:00", end: "19:30" };
+		const weekdayRes = await t.call(teacher.token, `/api/classes/${classId}`, {
+			method: "PATCH",
+			body: {
+				name: "Zero Lesson Schedule Only Zoom",
+				type: "ielts",
+				level: "Band 6.0",
+				skills: ["Writing", "Speaking"],
+				mode: "Online",
+				schedule: nextSchedule,
+			},
+		});
+		expect(weekdayRes.status).toBe(200);
+		const expectedDates = expectedSkeletonDates(
+			JSON.stringify(nextSchedule),
+			startMonday,
+			3,
+		);
+		const meetings = await t.libsql
+			.select({ date: schema.classSessionMeeting.date })
+			.from(schema.classSessionMeeting)
+			.where(eq(schema.classSessionMeeting.classId, classId));
+		expect(meetings.map((m) => m.date).sort()).toEqual(expectedDates);
+		expect(updatedZoomCalls.map((c) => c.input.dateISO).sort()).toEqual(
+			expectedDates,
+		);
+		expect(
+			updatedZoomCalls.every(
+				(c) => c.input.time === "18:00" && c.input.durMinutes === 90,
+			),
+		).toBe(true);
 	});
 });

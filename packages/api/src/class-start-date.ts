@@ -14,8 +14,9 @@ import {
 export const SHIFT_DATE_PREFIX = "__shift__:";
 
 /**
- * Trần số cặp ngày mỗi câu `UPDATE lesson` (`CASE date` + `CASE day` + `IN`):
- * 18 × 5 + 2 = 92 <= 100 bound parameters của Cloudflare D1.
+ * Trần số cặp ngày mỗi câu `UPDATE lesson` (`CASE date` + `CASE day` + `IN`,
+ * kèm tối đa 2 bind cho `time`/`dur` khi đổi lịch học):
+ * 18 × 5 + 4 = 94 <= 100 bound parameters của Cloudflare D1.
  */
 export const LESSON_REMAP_CHUNK = 18;
 
@@ -32,6 +33,8 @@ export type StartDateLockReason =
 	| "class-started"
 	| "legacy-undated"
 	| "invalid-schedule";
+
+export type ScheduleLockReason = StartDateLockReason | "opening-date-reached";
 
 export interface HolidayShiftPair {
 	originalDate: string;
@@ -50,6 +53,10 @@ export interface ClassStartDateLessonInput {
 export type ClassStartDateEditability =
 	| { editable: true; reason: null }
 	| { editable: false; reason: StartDateLockReason };
+
+export type ClassScheduleEditability =
+	| { editable: true; reason: null }
+	| { editable: false; reason: ScheduleLockReason };
 
 export interface DateMapping {
 	oldDate: string;
@@ -289,6 +296,71 @@ export function evaluateClassStartDateEditability(input: {
 	return { editable: true, reason: null };
 }
 
+/**
+ * Nguồn chân lý dùng chung cho server và web: quyết định lớp có thể đổi
+ * `schedule` (thứ trong tuần & giờ học) hay không.
+ *
+ * - Lớp chưa có buổi học thực tế nào (`lessons.length === 0` và không có `class_session`)
+ *   luôn cho phép sửa tự do.
+ * - Lớp đã có buổi thực tế chỉ cho phép sửa khi:
+ *   1. Lớp chưa bắt đầu học (vượt qua `evaluateClassStartDateEditability`),
+ *   2. `startDate` hợp lệ và `todayVN < startDate` (chưa đến ngày khai giảng thực tế),
+ *   3. Không có dòng `lesson` đang hoạt động (`status !== "holiday" && status !== "cancelled"`)
+ *      hoặc dòng `class_session` nào có ngày `<= todayVN`.
+ */
+export function evaluateClassScheduleEditability(input: {
+	startDate: string;
+	todayVN: string;
+	schedule: string;
+	sessionsTotal: number;
+	isManual: boolean;
+	lessons: ReadonlyArray<ClassStartDateLessonInput>;
+	classSessionDates?: ReadonlyArray<string>;
+	holidayCancelDates?: ReadonlySet<string> | ReadonlyArray<string>;
+	holidayShifts?: ReadonlyArray<HolidayShiftPair>;
+}): ClassScheduleEditability {
+	const classSessionDates = input.classSessionDates ?? [];
+	if (input.lessons.length === 0 && classSessionDates.length === 0) {
+		return { editable: true, reason: null };
+	}
+
+	const startEditability = evaluateClassStartDateEditability({
+		schedule: input.schedule,
+		sessionsTotal: input.sessionsTotal,
+		isManual: input.isManual,
+		lessons: input.lessons,
+		holidayCancelDates: input.holidayCancelDates,
+		holidayShifts: input.holidayShifts,
+	});
+	if (!startEditability.editable) {
+		return startEditability;
+	}
+
+	const startISO = parseStartDateStrict(input.startDate.trim());
+	if (!startISO || startISO <= input.todayVN) {
+		return { editable: false, reason: "opening-date-reached" };
+	}
+
+	for (const row of input.lessons) {
+		if (
+			row.date &&
+			row.status !== "holiday" &&
+			row.status !== "cancelled" &&
+			row.date <= input.todayVN
+		) {
+			return { editable: false, reason: "class-started" };
+		}
+	}
+
+	for (const sessionDate of classSessionDates) {
+		if (sessionDate.trim() !== "" && sessionDate <= input.todayVN) {
+			return { editable: false, reason: "class-started" };
+		}
+	}
+
+	return { editable: true, reason: null };
+}
+
 export type StartDateShiftPlanResult<TShift extends HolidayShiftPair> =
 	| {
 			ok: true;
@@ -303,12 +375,13 @@ export type StartDateShiftPlanResult<TShift extends HolidayShiftPair> =
 	| { ok: false; reason: "invalid-schedule" | "invalid-start-date" };
 
 /**
- * Lập kế hoạch ánh xạ ngày 1-1 cho lớp `auto`:
+ * Lập kế hoạch ánh xạ ngày 1-1 cho lớp `auto` khi đổi `startDate` hoặc `schedule`:
  * - `projected` (0 dòng `lesson`): ánh xạ các ngày dự kiến cũ sang lịch mới để dời/dọn
  *   Zoom meetings hoặc tài liệu gắn trước; hỗ trợ đổi đồng thời `schedule`,
  *   `sessionsTotal`, hoặc xóa rỗng `newStartDate: ""`.
  * - `materialized` (đã có `lesson`): hoàn tác `existingShifts` theo thứ tự topological,
- *   xác minh số ngày gốc khớp `newSessionsTotal`, rồi tạo song ánh 1-1 sang `skeletonOf`.
+ *   xác minh số ngày gốc khớp `newSessionsTotal`, rồi tạo song ánh 1-1 sang `skeletonOf`
+ *   theo `newSchedule` và `newStartDate` (kèm `newScheduleParsed` để cập nhật `time`/`dur`).
  */
 export function planUnstartedStartDateShift<
 	TShift extends HolidayShiftPair,
