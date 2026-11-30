@@ -1063,12 +1063,49 @@ gọi cùng endpoint phải 403 `ACCOUNT_NOT_ADMIN`.
 - **Sau deploy:** `/readyz` (`apps/server/src/routes/readiness.ts`) tự động đưa `lesson_date_status_idx` vào `REQUIRED_OBJECTS`, nên chỉ trả `200 {"ok":true}` sau khi `0103` áp thành công (trả `503 {"ok":false}` nếu Worker mới chạy trên D1 chưa có `0103`).
 - **Rollback:** khác với `0101` (thêm cột), `0103` không làm thay đổi `REQUIRED_COLUMN_TOTAL` và `PROBE_QUERY` chỉ lọc theo danh sách `REQUIRED_OBJECTS` của bundle đang chạy — nên lùi riêng Worker về bản ngay trước `0103` trên D1 đã migrate vẫn giữ `/readyz` trả `200 {"ok":true}`. **Tuyệt đối không** chạy `DROP INDEX lesson_date_status_idx` thủ công trên D1 khi rollback vì `d1_migrations` đã ghi nhận `0103_lesson_date_status_idx.sql` (lần deploy sau không chạy lại `0103` và `/readyz` sẽ fail `503`). Ưu tiên forward-fix.
 
+## Cache giải thích AI sau nộp bài (migration 0104) — PR #1097
+
+- **Hình dạng migration:** `0104_quiz_explanation_cache.sql` là migration **thuần cộng thêm**: chỉ tạo bảng mới `quiz_explanation_cache` cùng unique index `quiz_explanation_cache_scope_hash_uq` và index `quiz_explanation_cache_status_idx`. Không sửa bảng hay dữ liệu cũ.
+- **Trước khi merge vào `main`:** ghi bookmark **D1 Time Travel** hoặc export D1 (`wrangler d1 export … --remote`). Đọc thêm mục "Giải thích AI tự bật trên production" bên dưới.
+- **Sau deploy:** `/readyz` (`apps/server/src/routes/readiness.ts`) lấy danh sách bảng/index và tổng số cột từ schema của bundle, nên Worker mới chỉ trả `200` sau khi `0104` áp xong.
+- **Rollback:** Worker cũ không khai báo bảng này nên `0104` một mình không làm `/readyz` của Worker cũ đổi kết quả (các migration cùng đợt `0105`, `0106`, `0108` thì có). Không `DROP TABLE` tay khi `d1_migrations` đã ghi nhận `0104`; ưu tiên forward-fix.
+
+## Giải thích AI tự bật trên production — PR #1097
+
+- **Điều kiện bật:** `createQuizExplanationGenerator` (`apps/server/src/lib/quiz-explanation/openai-generator.ts`) trả generator khi `OPENAI_API_KEY` khác rỗng, không có cờ bật/tắt riêng. `deploy.yml` đã truyền secret `OPENAI_API_KEY` của environment `production` (cùng secret dùng cho chấm nháp AI bài test đầu vào), nên tính năng bật ngay khi deploy nếu secret đó tồn tại. Model lấy từ `vars.OPENAI_EXPLANATION_MODEL`; để trống thì dùng `DEFAULT_OPENAI_EXPLANATION_MODEL` trong cùng file.
+- **Phạm vi chi phí:** giải thích được sinh khi học viên mở màn xem lại bài tự chấm mà part đó chưa có cache, kể cả bài nộp trước release, nên sẽ có một đợt chi phí ban đầu. Các giới hạn còn thiếu ghi ở `docs/tech-debt.md` (TD-23).
+- **Trước khi merge vào `main`:** xác nhận secret `OPENAI_API_KEY` của `production` còn hợp lệ và dùng được model đã chọn; đặt trần chi tiêu (usage limit) cho project OpenAI.
+- **Tắt khẩn cấp:** hiện chỉ có cách gỡ `OPENAI_API_KEY` rồi deploy lại; việc này tắt luôn chấm nháp AI bài test đầu vào.
+- **Sau deploy:** kiểm `/readyz` trả `200 {"ok":true}`; chạy workflow `audit-1084.yml` với `stage=prod` (xem TD-21 trong `docs/tech-debt.md`); theo dõi log Worker `server` có tiền tố `[quiz-explanation]` (`start failed`, `poll failed`, `background task crashed` trong `apps/server/src/lib/quiz-explanation/service.ts`) và chi phí trên dashboard OpenAI trong 24 giờ đầu.
+
 ## Giới hạn runtime reup Zoom, buổi nhiều đoạn & ghim UUID Trash (migration 0105) — issue #1016
 
 - **Hình dạng migration:** `0105_zoom_recording_reup_lease_partial_uuid.sql` là migration **thuần cộng thêm (additive-only)** trên bảng `class_session_meeting` — chỉ chạy 5 lệnh `ALTER TABLE ADD`: `recording_reup_attempts` (`DEFAULT 0 NOT NULL`), `recording_reup_lease_until`, `recording_next_retry_at`, `recording_partial` (`DEFAULT false NOT NULL`), và `recording_zoom_meeting_uuid`. Không rebuild bảng, không tạo index, không sửa/xoá dữ liệu cũ. Nguồn sự thật là `packages/db/src/migrations/0105_zoom_recording_reup_lease_partial_uuid.sql`.
 - **Trước khi merge vào `main`:** ghi lại bookmark **D1 Time Travel** hoặc export D1 (`wrangler d1 export … --remote`) trước khi promote; xác nhận granular scope `cloud_recording:delete:meeting_recording:admin` đã bật trên app Server-to-Server OAuth Zoom để Trash hoạt động đúng khi chạy cron.
 - **Sau deploy:** `/readyz` (`apps/server/src/routes/readiness.ts`) cộng thêm 5 cột vào `REQUIRED_COLUMN_TOTAL`, nên chỉ trả `200 {"ok":true}` sau khi `0105` áp thành công.
 - **Rollback:** Không lùi riêng Worker về bản trước `0105` trên D1 đã migrate vì `/readyz` so khớp chính xác tổng số cột sẽ trả `503` (trừ khi thực sự cần cứu khẩn cấp). **Tuyệt đối không** `ALTER TABLE DROP COLUMN` thủ công khi `d1_migrations` đã ghi nhận `0105`; ưu tiên forward-fix.
+
+## Backoff và trần thử lại Trash recording Zoom (migration 0106) — issue #1004
+
+- **Hình dạng migration:** `0106_zoom_trash_retry_backoff.sql` là migration **thuần cộng thêm** trên `class_session_meeting`: thêm `recording_zoom_trash_attempts` (`DEFAULT 0 NOT NULL`), `recording_zoom_trash_next_retry_at`, và index `class_session_meeting_trash_retry_idx`. Không sửa dữ liệu cũ.
+- **Trước khi merge vào `main`:** ghi bookmark **D1 Time Travel** hoặc export D1 (`wrangler d1 export … --remote`).
+- **Sau deploy:** `/readyz` (`apps/server/src/routes/readiness.ts`) cộng thêm 2 cột vào `REQUIRED_COLUMN_TOTAL` và thêm index mới vào `REQUIRED_OBJECTS`, nên chỉ trả `200 {"ok":true}` sau khi `0106` áp xong. Theo dõi log cron của Worker `server` để thấy lượt Trash retry và reup chạy xong trong giới hạn của mỗi lượt.
+- **Rollback:** như `0105`: không lùi riêng Worker về bản trước `0106` trên D1 đã migrate (`/readyz` trả `503` vì tổng số cột lệch); không `DROP COLUMN`/`DROP INDEX` tay khi `d1_migrations` đã ghi nhận `0106`. Ưu tiên forward-fix.
+
+## Xoá trình độ của lớp và giáo trình Giao tiếp (migration 0107) — issue #1102
+
+- **Hình dạng migration:** `0107_clear_communication_class_syllabus_level.sql` chỉ có hai lệnh `UPDATE` đặt `level = ''` cho các dòng `class` và `syllabus` có `type = 'communication'` và `level <> ''`. Không đổi schema; dòng loại khác giữ nguyên. Chạy lại không đổi kết quả (`apps/server/src/communication-class-level-migration.test.ts`).
+- **Mất dữ liệu, không lùi được:** giá trị `level` cũ của các dòng này bị ghi đè và repo không giữ bản sao. Cách duy nhất để lấy lại là bản backup D1 có từ trước khi `0107` chạy.
+- **Trước khi merge vào `main` (bắt buộc):** ghi bookmark **D1 Time Travel** (`wrangler d1 time-travel info <prod-d1-name>`) hoặc export D1 (`wrangler d1 export … --remote`). Ghi lại số dòng bị ảnh hưởng bằng truy vấn chỉ đọc, không select nội dung:
+
+  ```bash
+  wrangler d1 execute <prod-d1-name> --remote --command \
+    "SELECT 'class' AS tbl, COUNT(*) AS n FROM class WHERE type = 'communication' AND level <> '' UNION ALL SELECT 'syllabus', COUNT(*) FROM syllabus WHERE type = 'communication' AND level <> '';"
+  ```
+
+- **Trong lúc rolling deploy:** Worker cũ còn có thể ghi lại `level` cho lớp Giao tiếp. Code mới chuẩn hoá qua `normalizeClassLevel` (`packages/api/src/contracts.ts`), trả rỗng cho loại lớp không dùng Band, nên lần ghi tiếp theo tự xoá lại.
+- **Sau deploy:** chạy lại truy vấn trên; kết quả mong đợi là `0` cho cả hai bảng.
+- **Rollback:** không đổi schema nên lùi riêng Worker không làm `/readyz` thay đổi vì `0107` (các migration thêm cột cùng đợt vẫn chặn việc lùi riêng Worker). Không có câu `UPDATE` ngược nào khôi phục được giá trị cũ; nếu cần lấy lại thì khôi phục từ bookmark Time Travel hoặc bản export, cân nhắc dữ liệu ghi sau thời điểm đó. Không sửa tay `d1_migrations`.
 
 ## Tách khóa Idempotency-Key Resend theo đợt gửi lại thông báo (migration 0108) — issue #904
 
