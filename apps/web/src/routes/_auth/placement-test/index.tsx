@@ -258,7 +258,7 @@ function scrollIssueIntoView(path: string) {
 	}
 }
 
-export function PlacementTestRoute() {
+function PlacementTestRoute() {
 	const canAccessFinance = useFinanceRouteGuard();
 	const queryClient = useQueryClient();
 	const query = useQuery({

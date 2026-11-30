@@ -21,7 +21,16 @@ vi.mock("@tanstack/react-router", async () =>
 	(await import("@/test/router-mock")).routerMock(),
 );
 
-import { SyllabusRoute } from "./index";
+import { Route as SyllabusRouteDef } from "./index";
+
+const SyllabusRoute =
+	(
+		SyllabusRouteDef as unknown as {
+			options?: { component?: React.ComponentType };
+			component?: React.ComponentType;
+		}
+	).options?.component ??
+	(SyllabusRouteDef as unknown as { component: React.ComponentType }).component;
 
 beforeEach(() => {
 	resetRouterState();

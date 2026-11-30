@@ -56,6 +56,7 @@ import {
 	quizMediaExtensionMatches,
 	sanitizeMediaFileName,
 } from "@teacher-os/api/lib/quiz-media";
+import { isShadowingQuiz } from "@teacher-os/api/lib/shadowing";
 import {
 	isLessonMaterialCategory,
 	isMaterialKind,
@@ -385,6 +386,10 @@ export function parseQuizQuestions(
 						...(typeof record.answerSet === "string" &&
 						record.answerSet.trim().length > 0
 							? { answerSet: record.answerSet.trim() }
+							: {}),
+						...(typeof record.translation === "string" &&
+						record.translation.trim().length > 0
+							? { translation: record.translation.trim() }
 							: {}),
 					},
 				];
@@ -2537,6 +2542,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 				type: effectiveTypes[index] ?? prompt.type,
 				pin: question.pin ?? null,
 				...(question.answerSet ? { answerSet: question.answerSet } : {}),
+				...(question.translation ? { translation: question.translation } : {}),
 			})),
 			...(promptGroups.length > 0 ? { groups: promptGroups } : {}),
 			...(prompt.writingPart !== null
@@ -3646,6 +3652,9 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			skill,
 			media: skill === "speaking" ? toQuizAttemptMedia(attempt) : null,
 		};
+		if (isShadowingQuiz(questions, gradingPromptType)) {
+			summary.type = "shadowing";
+		}
 		// Tự luyện (phase 10): CHỈ thêm cặp key khi là attempt practice —
 		// bundle cũ (strict) không vỡ với attempt assignment.
 		if (attempt.mode === "practice") {
@@ -3745,6 +3754,12 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			essay: detailEssayView ? detailEssayView.text : null,
 			skill,
 			media: skill === "speaking" ? toQuizAttemptMedia(attempt) : null,
+			...(isShadowingQuiz(
+				questions,
+				attempt.mode === "practice" ? undefined : promptType,
+			)
+				? { type: "shadowing" }
+				: {}),
 			...(hasAudio ? { hasAudio: true } : {}),
 			...(transcript ? { transcript } : {}),
 			...(writing ? { writing } : {}),
@@ -3761,6 +3776,9 @@ export function studentRoutes(deps: StudentRouteDeps) {
 					type: effectiveTypes[index] ?? detailPromptType,
 					pin: question.pin ?? null,
 					...(question.answerSet ? { answerSet: question.answerSet } : {}),
+					...(question.translation
+						? { translation: question.translation }
+						: {}),
 					key: question.answer,
 					alts: question.alts,
 					verdict: grade.verdicts[index] ?? "skipped",

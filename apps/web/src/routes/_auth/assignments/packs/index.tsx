@@ -43,7 +43,7 @@ export const Route = createFileRoute("/_auth/assignments/packs/")({
 const ALL_FILTER_LABEL = "Tất cả";
 const SCOPE_OPTIONS = ["Tất cả", "Trung tâm", "Hệ thống"] as const;
 
-export function StudyPacksRoute() {
+function StudyPacksRoute() {
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const searchParams = useSearch({ from: "/_auth/assignments/packs/" });

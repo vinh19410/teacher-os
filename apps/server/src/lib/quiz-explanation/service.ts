@@ -4,6 +4,7 @@ import type {
 	StudentQuizGroup,
 } from "@teacher-os/api/contracts";
 import { isAutoGradableSkill } from "@teacher-os/api/lib/ielts-band";
+import { isShadowingQuiz } from "@teacher-os/api/lib/shadowing";
 import { htmlToPlainText, isEmptyRichText } from "@teacher-os/api/rich-text";
 import { quizExplanationCache } from "@teacher-os/db/schema/index";
 import { and, eq, isNull } from "drizzle-orm";
@@ -86,14 +87,24 @@ export function resolveExplanationScopeKey(
  * Kiểm tra điều kiện gọi AI:
  * - Có ít nhất 1 câu chưa có giải thích thủ công.
  * - Thuộc 4 kỹ năng tự chấm (`reading`, `listening`, `grammar`, `vocabulary`).
+ * - Không áp dụng cho bài luyện nói đuổi (`shadowing`) vì không phải trắc nghiệm đáp án đúng/sai.
  * - Với `listening`, bắt buộc phải có `transcript` thực (không bịa chứng cứ từ audio).
  */
 export function isPartEligibleForAiExplanation(
-	part: Pick<ExplanationPartSource, "skill" | "transcript">,
+	part: Pick<ExplanationPartSource, "skill" | "transcript"> & {
+		type?: string;
+		questions?: ReadonlyArray<{ type?: string | null }>;
+	},
 	missingIndices: readonly number[],
 ): boolean {
 	if (missingIndices.length === 0) return false;
 	if (!isAutoGradableSkill(part.skill)) return false;
+	if (
+		part.type === "shadowing" ||
+		(part.questions && isShadowingQuiz(part.questions, part.type))
+	) {
+		return false;
+	}
 	if (part.skill === "listening") {
 		return htmlToPlainText(part.transcript).trim().length > 0;
 	}

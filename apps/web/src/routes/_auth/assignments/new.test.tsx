@@ -48,16 +48,24 @@ vi.mock("@/lib/data-store", () => ({
 	useData: () => dataFixture,
 }));
 
-import type { ComposerValue } from "@/components/assignments/prompt-composer";
-import type { PreviewDraft } from "@/lib/assignment-preview-draft";
 import {
 	actionCopyFor,
 	missingRequirementsFor,
-	NewAssignmentPage,
-	NewAssignmentRoute,
 	previewDraftFrom,
-	Route,
-} from "./new";
+} from "@/components/assignments/new-assignment-helpers";
+import type { ComposerValue } from "@/components/assignments/prompt-composer";
+import type { PreviewDraft } from "@/lib/assignment-preview-draft";
+import { Route } from "./new";
+
+const NewAssignmentPage =
+	(
+		Route as unknown as {
+			options?: { component?: React.ComponentType };
+			component?: React.ComponentType;
+		}
+	).options?.component ??
+	(Route as unknown as { component: React.ComponentType }).component;
+const NewAssignmentRoute = NewAssignmentPage;
 
 describe("NewAssignmentRoute (#218 v5)", () => {
 	it("renders design v5 structure with 4 skills and a blank form", () => {

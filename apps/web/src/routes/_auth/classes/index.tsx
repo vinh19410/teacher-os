@@ -53,7 +53,7 @@ const MODE_MAP: Record<string, string> = {
 // Contract #170: list pages keep their localized Vietnamese labels.
 const SYLLABUS_LABEL = "Giáo trình";
 
-export function ClassesRoute() {
+function ClassesRoute() {
 	const navigate = useNavigate();
 	const searchParams = Route.useSearch();
 	const { classes } = useClasses();

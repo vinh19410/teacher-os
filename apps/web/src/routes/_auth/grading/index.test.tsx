@@ -72,8 +72,27 @@ vi.mock("@tanstack/react-router", () => ({
 	},
 }));
 
-import { GradingRoute } from "./$attemptId";
-import { GradingQueueRoute, validateGradingSearch } from "./index";
+import { Route as GradingRouteDef } from "./$attemptId";
+import { Route as GradingQueueRouteDef, validateGradingSearch } from "./index";
+
+const GradingRoute =
+	(
+		GradingRouteDef as unknown as {
+			options?: { component?: React.ComponentType };
+			component?: React.ComponentType;
+		}
+	).options?.component ??
+	(GradingRouteDef as unknown as { component: React.ComponentType }).component;
+
+const GradingQueueRoute =
+	(
+		GradingQueueRouteDef as unknown as {
+			options?: { component?: React.ComponentType };
+			component?: React.ComponentType;
+		}
+	).options?.component ??
+	(GradingQueueRouteDef as unknown as { component: React.ComponentType })
+		.component;
 
 const QUEUE_ITEMS: GradingQueueItemV2[] = [
 	{

@@ -25,6 +25,7 @@ import type {
 } from "./mock-data";
 import { reauth } from "./reauth";
 import { attendanceBaseQueryKey } from "./repos/daily-attendance";
+import { remindersBaseQueryKey } from "./repos/dashboard-reminders";
 import {
 	createKernelCommandBus,
 	type KernelCommandBus,
@@ -75,7 +76,13 @@ interface DataStore {
 
 const DataContext = createContext<DataStore | null>(null);
 
-export function DataProvider({ children }: { children: ReactNode }) {
+export function DataProvider({
+	children,
+	loadingFallback = null,
+}: {
+	children: ReactNode;
+	loadingFallback?: ReactNode;
+}) {
 	const baseUrl = getServerUrl(env.VITE_SERVER_URL);
 	const queryClient = useQueryClient();
 	const busRef = useRef<KernelCommandBus | null>(null);
@@ -119,11 +126,16 @@ export function DataProvider({ children }: { children: ReactNode }) {
 					{ queryKey: kernelQueryKey, exact: true, type: "all" },
 					{ throwOnError: true },
 				);
-				// Keep exact: true on kernelQueryKey so remindersQueryKey stays synced
-				// to kernelDataUpdatedAt, while marking cached daily & overdue attendance stale.
-				await queryClient.invalidateQueries({
-					queryKey: attendanceBaseQueryKey,
-				});
+				// Invalidate cached daily & overdue attendance and dashboard reminders
+				// so cross-route navigations never surface stale counts (#960).
+				await Promise.all([
+					queryClient.invalidateQueries({
+						queryKey: attendanceBaseQueryKey,
+					}),
+					queryClient.invalidateQueries({
+						queryKey: remindersBaseQueryKey,
+					}),
+				]);
 			},
 			// A dead session mid-write/mid-refresh bounces to login (phase-4);
 			// the discriminated result still tells the caller what landed.
@@ -203,7 +215,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
 		return <KernelLoadError failure={failure} onRetry={() => void refetch()} />;
 	}
 	if (isPending || !snapshot) {
-		return null;
+		return <>{loadingFallback}</>;
 	}
 
 	return <DataContext.Provider value={store}>{children}</DataContext.Provider>;

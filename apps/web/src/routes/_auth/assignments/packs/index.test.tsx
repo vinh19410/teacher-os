@@ -39,7 +39,17 @@ vi.mock("@/lib/data-store", () => ({
 	useData: () => mockStore,
 }));
 
-import { StudyPacksRoute } from "./index";
+import { Route as StudyPacksRouteDef } from "./index";
+
+const StudyPacksRoute =
+	(
+		StudyPacksRouteDef as unknown as {
+			options?: { component?: React.ComponentType };
+			component?: React.ComponentType;
+		}
+	).options?.component ??
+	(StudyPacksRouteDef as unknown as { component: React.ComponentType })
+		.component;
 
 function renderPacksRoute() {
 	const client = new QueryClient({

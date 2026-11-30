@@ -17,7 +17,16 @@ vi.mock("@tanstack/react-router", async () =>
 	(await import("@/test/router-mock")).routerMock(),
 );
 
-import { ClassesRoute, validateClassesSearch } from "./index";
+import { Route as ClassesRouteDef, validateClassesSearch } from "./index";
+
+const ClassesRoute =
+	(
+		ClassesRouteDef as unknown as {
+			options?: { component?: React.ComponentType };
+			component?: React.ComponentType;
+		}
+	).options?.component ??
+	(ClassesRouteDef as unknown as { component: React.ComponentType }).component;
 
 beforeEach(() => {
 	resetRouterState();

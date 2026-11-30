@@ -90,12 +90,12 @@ function lessonWeekdayOf(iso: string): number {
  * chỉ lớp `active`, ghi danh `active`, dòng `lesson.status = "upcoming"`.
  * Khử trùng `scope.classIds` trước khi chia lô 50 để tránh trần D1 và trùng dòng.
  */
-async function queryUpcomingAttendanceRows(
+function buildUpcomingAttendanceQueries(
 	db: Db,
 	orgId: string,
 	scope: ReminderScope,
 	datePredicate: SQL | undefined,
-): Promise<UpcomingAttendanceRow[]> {
+) {
 	const selectCols = {
 		lessonId: lesson.id,
 		classId: lesson.classId,
@@ -140,16 +140,31 @@ async function queryUpcomingAttendanceRows(
 	if (scope.kind === "assigned") {
 		const uniqueClassIds = [...new Set(scope.classIds)];
 		if (uniqueClassIds.length === 0) return [];
-		const chunks: UpcomingAttendanceRow[][] = [];
+		const queries: ReturnType<typeof runQuery>[] = [];
 		for (let i = 0; i < uniqueClassIds.length; i += D1_IN_ARRAY_CHUNK) {
-			chunks.push(
-				await runQuery(uniqueClassIds.slice(i, i + D1_IN_ARRAY_CHUNK)),
-			);
+			queries.push(runQuery(uniqueClassIds.slice(i, i + D1_IN_ARRAY_CHUNK)));
 		}
-		return chunks.flat();
+		return queries;
 	}
 
-	return runQuery();
+	return [runQuery()];
+}
+
+async function queryUpcomingAttendanceRows(
+	db: Db,
+	orgId: string,
+	scope: ReminderScope,
+	datePredicate: SQL | undefined,
+): Promise<UpcomingAttendanceRow[]> {
+	const [first, ...rest] = buildUpcomingAttendanceQueries(
+		db,
+		orgId,
+		scope,
+		datePredicate,
+	);
+	if (!first) return [];
+	const chunks = await db.batch([first, ...rest]);
+	return chunks.flat();
 }
 
 /**
@@ -243,12 +258,151 @@ export async function computeReminders(
 		lte(lesson.date, today),
 	);
 	const legacyToday = and(isNull(lesson.date), eq(lesson.day, todayWeekday));
-	const attendanceRows = await queryUpcomingAttendanceRows(
+	const attendanceQueries = buildUpcomingAttendanceQueries(
 		db,
 		orgId,
 		scope,
 		or(datedUpToToday, legacyToday),
 	);
+
+	const overdueCutoff = new Date(now.getTime() - OVERDUE_GRADING_MS);
+	const buildAssignmentOverdueQuery = (classSlice?: readonly string[]) =>
+		db
+			.select({
+				skill: assignmentPrompt.skill,
+				writingPart: assignmentPrompt.writingPart,
+			})
+			.from(quizAttempt)
+			.innerJoin(
+				classAssignment,
+				and(
+					eq(classAssignment.id, quizAttempt.assignmentId),
+					eq(classAssignment.orgId, orgId),
+				),
+			)
+			.innerJoin(
+				assignmentPrompt,
+				and(
+					eq(assignmentPrompt.id, classAssignment.promptId),
+					eq(assignmentPrompt.orgId, orgId),
+				),
+			)
+			.where(
+				and(
+					eq(quizAttempt.orgId, orgId),
+					eq(quizAttempt.status, "submitted"),
+					eq(quizAttempt.mode, "assignment"),
+					or(
+						inArray(assignmentPrompt.skill, ["writing", "speaking"]),
+						isNotNull(assignmentPrompt.writingPart),
+					),
+					isNull(quizAttempt.gradeScores),
+					lt(quizAttempt.submittedAt, overdueCutoff),
+					accessibleAssignmentFilter(now),
+					classSlice
+						? inArray(classAssignment.classId, [...classSlice])
+						: undefined,
+				),
+			);
+
+	const assignmentQueries: ReturnType<typeof buildAssignmentOverdueQuery>[] =
+		[];
+	if (scope.kind === "assigned") {
+		const uniqueClassIds = [...new Set(scope.classIds)];
+		for (let i = 0; i < uniqueClassIds.length; i += D1_IN_ARRAY_CHUNK) {
+			assignmentQueries.push(
+				buildAssignmentOverdueQuery(
+					uniqueClassIds.slice(i, i + D1_IN_ARRAY_CHUNK),
+				),
+			);
+		}
+	} else {
+		assignmentQueries.push(buildAssignmentOverdueQuery());
+	}
+
+	// Practice không gắn lớp — scope assigned không tính nhánh này.
+	const practiceQuery =
+		scope.kind === "assigned"
+			? null
+			: db
+					.select({ skill: assignmentTest.skill })
+					.from(quizAttempt)
+					.innerJoin(
+						assignmentTest,
+						and(
+							eq(assignmentTest.id, quizAttempt.testId),
+							eq(assignmentTest.orgId, orgId),
+						),
+					)
+					.where(
+						and(
+							eq(quizAttempt.orgId, orgId),
+							eq(quizAttempt.status, "submitted"),
+							eq(quizAttempt.mode, "practice"),
+							inArray(assignmentTest.skill, ["writing", "speaking"]),
+							isNull(quizAttempt.gradeScores),
+							lt(quizAttempt.submittedAt, overdueCutoff),
+							notLike(quizAttempt.id, "demo-attempt:%"),
+						),
+					);
+
+	const tuitionQuery =
+		scope.kind === "org" && scope.finance !== false
+			? db
+					.select({
+						studentId: invoice.studentId,
+						amount: invoice.amount,
+						paidAmount: invoice.paidAmount,
+					})
+					.from(invoice)
+					.where(
+						and(
+							eq(invoice.orgId, orgId),
+							ne(invoice.due, ""),
+							lte(invoice.due, addDaysISO(today, TUITION_DUE_WINDOW_DAYS)),
+							or(
+								ne(invoice.status, "paid"),
+								lt(invoice.paidAmount, invoice.amount),
+							),
+						),
+					)
+			: null;
+
+	type BatchQuery = Parameters<Db["batch"]>[0][number];
+	const allQueries: BatchQuery[] = [...attendanceQueries, ...assignmentQueries];
+	const practiceOffset = practiceQuery
+		? allQueries.push(practiceQuery) - 1
+		: -1;
+	const tuitionOffset = tuitionQuery ? allQueries.push(tuitionQuery) - 1 : -1;
+
+	const [firstQuery, ...restQueries] = allQueries;
+	const batchResults = firstQuery
+		? await db.batch([firstQuery, ...restQueries])
+		: [];
+
+	const attCount = attendanceQueries.length;
+	const assignCount = assignmentQueries.length;
+	const attendanceRows = (
+		batchResults.slice(0, attCount) as UpcomingAttendanceRow[][]
+	).flat();
+	const assignmentRows = (
+		batchResults.slice(attCount, attCount + assignCount) as Array<{
+			skill: string;
+			writingPart: string | null;
+		}>[]
+	).flat();
+	const practiceRows =
+		practiceOffset >= 0
+			? ((batchResults[practiceOffset] as Array<{ skill: string }>) ?? [])
+			: [];
+	const invoiceRows =
+		tuitionOffset >= 0
+			? ((batchResults[tuitionOffset] as Array<{
+					studentId: string;
+					amount: number;
+					paidAmount: number;
+				}>) ?? [])
+			: null;
 
 	// Gom ca-lớp: lớp dated gom theo (classId, date) khớp bucket vật lý của
 	// GET/PUT /attendance; lớp legacy gom theo (classId, time) cho riêng hôm nay.
@@ -314,91 +468,6 @@ export async function computeReminders(
 		ATTENDANCE_PREVIEW_LIMIT,
 	);
 
-	const overdueCutoff = new Date(now.getTime() - OVERDUE_GRADING_MS);
-	const queryAssignmentOverdue = async (classSlice?: readonly string[]) =>
-		db
-			.select({
-				skill: assignmentPrompt.skill,
-				writingPart: assignmentPrompt.writingPart,
-			})
-			.from(quizAttempt)
-			.innerJoin(
-				classAssignment,
-				and(
-					eq(classAssignment.id, quizAttempt.assignmentId),
-					eq(classAssignment.orgId, orgId),
-				),
-			)
-			.innerJoin(
-				assignmentPrompt,
-				and(
-					eq(assignmentPrompt.id, classAssignment.promptId),
-					eq(assignmentPrompt.orgId, orgId),
-				),
-			)
-			.where(
-				and(
-					eq(quizAttempt.orgId, orgId),
-					eq(quizAttempt.status, "submitted"),
-					eq(quizAttempt.mode, "assignment"),
-					or(
-						inArray(assignmentPrompt.skill, ["writing", "speaking"]),
-						isNotNull(assignmentPrompt.writingPart),
-					),
-					isNull(quizAttempt.gradeScores),
-					lt(quizAttempt.submittedAt, overdueCutoff),
-					accessibleAssignmentFilter(now),
-					classSlice
-						? inArray(classAssignment.classId, [...classSlice])
-						: undefined,
-				),
-			);
-
-	const assignmentRowsPromise =
-		scope.kind === "assigned"
-			? (async () => {
-					const uniqueClassIds = [...new Set(scope.classIds)];
-					const chunks: Array<
-						Awaited<ReturnType<typeof queryAssignmentOverdue>>
-					> = [];
-					for (let i = 0; i < uniqueClassIds.length; i += D1_IN_ARRAY_CHUNK) {
-						chunks.push(
-							await queryAssignmentOverdue(
-								uniqueClassIds.slice(i, i + D1_IN_ARRAY_CHUNK),
-							),
-						);
-					}
-					return chunks.flat();
-				})()
-			: queryAssignmentOverdue();
-
-	const [assignmentRows, practiceRows] = await Promise.all([
-		assignmentRowsPromise,
-		// Practice không gắn lớp — scope assigned không tính nhánh này.
-		scope.kind === "assigned"
-			? Promise.resolve([])
-			: db
-					.select({ skill: assignmentTest.skill })
-					.from(quizAttempt)
-					.innerJoin(
-						assignmentTest,
-						and(
-							eq(assignmentTest.id, quizAttempt.testId),
-							eq(assignmentTest.orgId, orgId),
-						),
-					)
-					.where(
-						and(
-							eq(quizAttempt.orgId, orgId),
-							eq(quizAttempt.status, "submitted"),
-							eq(quizAttempt.mode, "practice"),
-							inArray(assignmentTest.skill, ["writing", "speaking"]),
-							isNull(quizAttempt.gradeScores),
-							lt(quizAttempt.submittedAt, overdueCutoff),
-							notLike(quizAttempt.id, "demo-attempt:%"),
-						),
-					),
-	]);
 	const gradingSkills = [
 		...assignmentRows.map((row) => ({
 			skill: essayTaskOf(row) !== null ? "writing" : row.skill,
@@ -407,25 +476,7 @@ export async function computeReminders(
 	];
 
 	let tuition: DashboardReminders["tuition"];
-	if (scope.kind === "org" && scope.finance !== false) {
-		const invoiceRows = await db
-			.select({
-				studentId: invoice.studentId,
-				amount: invoice.amount,
-				paidAmount: invoice.paidAmount,
-			})
-			.from(invoice)
-			.where(
-				and(
-					eq(invoice.orgId, orgId),
-					ne(invoice.due, ""),
-					lte(invoice.due, addDaysISO(today, TUITION_DUE_WINDOW_DAYS)),
-					or(
-						ne(invoice.status, "paid"),
-						lt(invoice.paidAmount, invoice.amount),
-					),
-				),
-			);
+	if (invoiceRows !== null) {
 		tuition = {
 			students: new Set(invoiceRows.map((row) => row.studentId)).size,
 			outstanding: invoiceRows.reduce(

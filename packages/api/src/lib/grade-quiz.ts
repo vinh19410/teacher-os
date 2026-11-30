@@ -1,4 +1,5 @@
 import type { AssignmentQuestion, QuizVerdict } from "../contracts";
+import { parseShadowingProgress } from "./shadowing";
 
 export type { QuizVerdict };
 
@@ -385,7 +386,17 @@ export function gradeQuiz(
 	);
 
 	for (const { index, question } of positional) {
-		const given = normalize(answers[String(index)] ?? "");
+		const rawAnswer = answers[String(index)] ?? "";
+		if (effectiveQuestionType(question, options) === "shadowing") {
+			if (rawAnswer.trim().length === 0) {
+				verdicts[index] = "skipped";
+				continue;
+			}
+			const parsed = parseShadowingProgress(rawAnswer);
+			verdicts[index] = parsed?.status === "pass" ? "correct" : "wrong";
+			continue;
+		}
+		const given = normalize(rawAnswer);
 		if (given.length === 0) {
 			verdicts[index] = "skipped";
 			continue;

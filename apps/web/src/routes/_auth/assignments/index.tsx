@@ -96,7 +96,7 @@ function getInitialWide(): boolean {
 	return window.matchMedia(WIDE_MQ).matches;
 }
 
-export function AssignmentsRoute() {
+function AssignmentsRoute() {
 	const navigate = useNavigate();
 	const { data, dispatch } = useData();
 	const searchParams = useSearch({ from: "/_auth/assignments/" });

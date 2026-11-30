@@ -52,7 +52,7 @@ export const Route = createFileRoute("/_auth/tuition/")({
 	component: TuitionRoute,
 });
 
-export function TuitionRoute() {
+function TuitionRoute() {
 	const navigate = useNavigate();
 	const { data } = useData();
 	const canAccessFinance = useFinanceRouteGuard();

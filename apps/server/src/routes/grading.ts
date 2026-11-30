@@ -183,17 +183,39 @@ export async function loadGradingQueue(
 	const practiceOrderExpr = includeAuto
 		? sql<number>`case when ${inArray(assignmentTest.skill, ["writing", "speaking"])} and (${quizAttempt.gradeScores} is null or ${quizAttempt.gradedAt} is null) then 0 else 1 end`
 		: sql<number>`case when ${quizAttempt.gradeScores} is not null and ${quizAttempt.gradedAt} is not null then 1 else 0 end`;
-	const questionCountExpr = includeAuto
-		? sql<number>`case when json_valid(${quizAttempt.questionsSnapshot}) = 1 then case when json_type(${quizAttempt.questionsSnapshot}) = 'array' then (select count(*) from json_each(${quizAttempt.questionsSnapshot}) where type = 'object') else 0 end else 0 end`
-		: sql<number>`0`;
+	const buildQuestionCountExpr = (
+		skillCol: typeof assignmentPrompt.skill | typeof assignmentTest.skill,
+		extraZeroCondition?: ReturnType<typeof isNotNull>,
+	) => {
+		if (!includeAuto) {
+			return sql<number>`0`;
+		}
+		const jsonCountExpr = sql<number>`CASE
+			WHEN ${quizAttempt.questionsSnapshot} IN ('', '[]') THEN 0
+			WHEN json_valid(${quizAttempt.questionsSnapshot}) = 1 THEN
+				CASE
+					WHEN json_type(${quizAttempt.questionsSnapshot}) = 'array' THEN
+						(SELECT COUNT(*) FROM json_each(${quizAttempt.questionsSnapshot}) AS je WHERE je.type = 'object')
+					ELSE 0
+				END
+			ELSE 0
+		END`;
+		if (extraZeroCondition) {
+			return sql<number>`CASE WHEN ${extraZeroCondition} THEN 0 WHEN ${inArray(skillCol, [...AUTO_GRADABLE_SKILLS])} THEN ${jsonCountExpr} ELSE 0 END`;
+		}
+		return sql<number>`CASE WHEN ${inArray(skillCol, [...AUTO_GRADABLE_SKILLS])} THEN ${jsonCountExpr} ELSE 0 END`;
+	};
 
-	const [assignmentRows, practiceRows] = await Promise.all([
+	const [assignmentRows, practiceRows] = await db.batch([
 		db
 			.select({
 				id: quizAttempt.id,
 				submittedAt: quizAttempt.submittedAt,
 				correctCount: quizAttempt.correctCount,
-				totalCount: questionCountExpr,
+				totalCount: buildQuestionCountExpr(
+					assignmentPrompt.skill,
+					isNotNull(assignmentPrompt.writingPart),
+				),
 				gradeScores: quizAttempt.gradeScores,
 				gradeFeedback: quizAttempt.gradeFeedback,
 				gradedAt: quizAttempt.gradedAt,
@@ -262,7 +284,7 @@ export async function loadGradingQueue(
 				testId: quizAttempt.testId,
 				submittedAt: quizAttempt.submittedAt,
 				correctCount: quizAttempt.correctCount,
-				totalCount: questionCountExpr,
+				totalCount: buildQuestionCountExpr(assignmentTest.skill),
 				gradeScores: quizAttempt.gradeScores,
 				gradeFeedback: quizAttempt.gradeFeedback,
 				gradedAt: quizAttempt.gradedAt,
@@ -313,23 +335,32 @@ export async function loadGradingQueue(
 				.filter((id): id is string => typeof id === "string" && id.length > 0),
 		),
 	);
+	const partQueries = [];
 	for (let i = 0; i < distinctTestIds.length; i += D1_IN_ARRAY_CHUNK) {
 		const chunk = distinctTestIds.slice(i, i + D1_IN_ARRAY_CHUNK);
-		const partRows = await db
-			.select({
-				testId: assignmentTestPart.testId,
-				part: assignmentPrompt.part,
-			})
-			.from(assignmentTestPart)
-			.innerJoin(
-				assignmentPrompt,
-				and(
-					eq(assignmentPrompt.id, assignmentTestPart.promptId),
-					eq(assignmentPrompt.orgId, orgId),
-				),
-			)
-			.where(inArray(assignmentTestPart.testId, chunk))
-			.orderBy(asc(assignmentTestPart.position));
+		partQueries.push(
+			db
+				.select({
+					testId: assignmentTestPart.testId,
+					part: assignmentPrompt.part,
+				})
+				.from(assignmentTestPart)
+				.innerJoin(
+					assignmentPrompt,
+					and(
+						eq(assignmentPrompt.id, assignmentTestPart.promptId),
+						eq(assignmentPrompt.orgId, orgId),
+					),
+				)
+				.where(inArray(assignmentTestPart.testId, chunk))
+				.orderBy(asc(assignmentTestPart.position)),
+		);
+	}
+	const [firstPartQuery, ...restPartQueries] = partQueries;
+	const partChunks = firstPartQuery
+		? await db.batch([firstPartQuery, ...restPartQueries])
+		: [];
+	for (const partRows of partChunks) {
 		for (const pr of partRows) {
 			if (!Object.hasOwn(firstPartByTestId, pr.testId)) {
 				firstPartByTestId[pr.testId] = pr.part ?? "";

@@ -4,6 +4,7 @@ import {
 	useNavigate,
 	useSearch,
 } from "@tanstack/react-router";
+import type { KernelSnapshot } from "@teacher-os/api/contracts";
 import {
 	LEAD_COURSE_LABELS,
 	LEAD_STATUS_LABELS,
@@ -28,7 +29,9 @@ import { inputCls, Select } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
 import { PageHead } from "@/components/ui/page-head";
 import { isHttpError } from "@/lib/kernel-load-state";
+import { getAppQueryClient } from "@/lib/query-client";
 import { reauth } from "@/lib/reauth";
+import { kernelQueryKey } from "@/lib/repos/kernel";
 import {
 	leadsAllQueryKey,
 	leadsQueryOptions,
@@ -79,6 +82,27 @@ export function validateLeadsSearch(input: {
 
 export const Route = createFileRoute("/_auth/leads/")({
 	validateSearch: validateLeadsSearch,
+	loaderDeps: ({ search }) => ({
+		q: search.q,
+		status: search.status,
+		page: search.page,
+	}),
+	loader: ({ preload, deps }) => {
+		if (preload || typeof window === "undefined") return;
+		const queryClient = getAppQueryClient();
+		const snapshot = queryClient.getQueryData<KernelSnapshot>(kernelQueryKey);
+		if (snapshot?.viewer?.canAccessFinance !== true) return;
+		const queryParams: LeadQuery = {
+			...(deps.q ? { q: deps.q } : {}),
+			...(deps.status ? { status: deps.status } : {}),
+			...(typeof deps.page === "number" && deps.page >= 2
+				? { page: deps.page }
+				: {}),
+		};
+		void queryClient
+			.prefetchQuery(leadsQueryOptions(queryParams))
+			.catch(() => undefined);
+	},
 	component: LeadsRoute,
 });
 

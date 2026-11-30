@@ -39,9 +39,15 @@ export interface SessionResultLike<TData = unknown> {
 	error?: SessionErrorLike | null;
 }
 
-export interface GetCachedSessionOptions {
+export interface GetCachedSessionOptions<
+	TResult extends SessionResultLike = SessionResultLike,
+> {
 	force?: boolean;
 	allowStale?: boolean;
+	staleWhileRevalidate?: boolean;
+	onRevalidated?: (result: TResult, staleSnapshot?: TResult) => void;
+	onRevalidateStart?: () => void;
+	onRevalidateEnd?: () => void;
 }
 
 export interface SessionCacheOptions {
@@ -59,7 +65,9 @@ export interface SessionCacheOptions {
 }
 
 export interface SessionCache<TResult extends SessionResultLike> {
-	getCachedSession(options?: GetCachedSessionOptions): Promise<TResult>;
+	getCachedSession(
+		options?: GetCachedSessionOptions<TResult>,
+	): Promise<TResult>;
 	clearSessionCache(): void;
 }
 
@@ -175,6 +183,7 @@ export function createSessionCache<TResult extends SessionResultLike>(
 	};
 
 	let cacheEpoch = 0;
+	let externalClearEpoch = 0;
 	let latestRequestSeq = 0;
 	let epochAbortController = new AbortController();
 	let cachedSession: { data: TResult; expiresAt: number } | null = null;
@@ -203,7 +212,7 @@ export function createSessionCache<TResult extends SessionResultLike>(
 		hasFreshAllowStale(currentNow) &&
 		consecutiveFallbacks < maxConsecutiveFallbacks;
 
-	function clearSessionCache(): void {
+	function resetInternalCacheState(): void {
 		const prevController = epochAbortController;
 		cacheEpoch += 1;
 		latestRequestSeq += 1;
@@ -214,6 +223,11 @@ export function createSessionCache<TResult extends SessionResultLike>(
 		consecutiveFallbacks = 0;
 		inFlightSessionPromise = null;
 		prevController.abort();
+	}
+
+	function clearSessionCache(): void {
+		externalClearEpoch += 1;
+		resetInternalCacheState();
 	}
 
 	async function runAttempt(
@@ -315,10 +329,41 @@ export function createSessionCache<TResult extends SessionResultLike>(
 	async function getCachedSession({
 		force = false,
 		allowStale = false,
-	}: GetCachedSessionOptions = {}): Promise<TResult> {
+		staleWhileRevalidate = false,
+		onRevalidated,
+		onRevalidateStart,
+		onRevalidateEnd,
+	}: GetCachedSessionOptions<TResult> = {}): Promise<TResult> {
 		const currentNow = now();
 		if (!force && cachedSession && currentNow < cachedSession.expiresAt) {
 			return cachedSession.data;
+		}
+
+		if (!force && staleWhileRevalidate && hasFreshAllowStale(currentNow)) {
+			const snapshotSession = lastKnownSession as TResult;
+			const swrExternalEpoch = externalClearEpoch;
+			onRevalidateStart?.();
+			const bgPromise =
+				inFlightSessionPromise ?? getCachedSession({ force: true });
+			void bgPromise
+				.then(
+					(res) => {
+						if (swrExternalEpoch !== externalClearEpoch) return;
+						if (res?.data == null && isTransientSessionError(res?.error))
+							return;
+						onRevalidated?.(res, snapshotSession);
+					},
+					(err) => {
+						if (swrExternalEpoch !== externalClearEpoch) return;
+						if (isDefinitiveClientThrownError(err)) {
+							onRevalidated?.(emptyFailClosed(), snapshotSession);
+						}
+					},
+				)
+				.finally(() => {
+					onRevalidateEnd?.();
+				});
+			return snapshotSession;
 		}
 
 		if (!force && allowStale && hasFreshAllowStale(currentNow)) {
@@ -375,7 +420,7 @@ export function createSessionCache<TResult extends SessionResultLike>(
 
 					if (!isTransientSessionError(res?.error)) {
 						if (isCurrentOwner(requestEpoch, requestSeq)) {
-							clearSessionCache();
+							resetInternalCacheState();
 						}
 						return res;
 					}
@@ -407,7 +452,7 @@ export function createSessionCache<TResult extends SessionResultLike>(
 					}
 
 					if (isCurrentOwner(requestEpoch, requestSeq)) {
-						clearSessionCache();
+						resetInternalCacheState();
 					}
 					return res;
 				}
@@ -416,7 +461,7 @@ export function createSessionCache<TResult extends SessionResultLike>(
 				const err = outcome.error;
 				if (isDefinitiveClientThrownError(err)) {
 					if (isCurrentOwner(requestEpoch, requestSeq)) {
-						clearSessionCache();
+						resetInternalCacheState();
 					}
 					throw err;
 				}
@@ -459,7 +504,7 @@ export function createSessionCache<TResult extends SessionResultLike>(
 				}
 
 				if (isCurrentOwner(requestEpoch, requestSeq)) {
-					clearSessionCache();
+					resetInternalCacheState();
 				}
 				throw err;
 			}

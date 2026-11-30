@@ -53,7 +53,7 @@ const VIEW_LABELS: Record<ScheduleView, string> = {
 
 const VIEW_ORDER: ScheduleView[] = ["month", "week", "day"];
 
-export function ScheduleRoute() {
+function ScheduleRoute() {
 	const { data, refresh } = useData();
 	const search = Route.useSearch();
 	const navigate = useNavigate();

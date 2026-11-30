@@ -24,7 +24,7 @@ const SKILL_MAP: Record<string, string> = {
 	Nghe: "Listening",
 };
 
-export function SyllabusRoute() {
+function SyllabusRoute() {
 	const navigate = useNavigate();
 	const templates = useTemplates();
 	const { classesForSyllabus } = useData();

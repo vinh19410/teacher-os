@@ -8025,4 +8025,61 @@ describe("notification events on core writes (#454 phase 3)", () => {
 		expect(input.text).toContain(`https://portal.test${linkPath}`);
 		expect(input.html).toContain(`https://portal.test${linkPath}`);
 	});
+
+	test("loadSnapshot (#960) chạy trong đúng 1 db.batch và đếm vocabDecks.wordCount chuẩn theo SQL GROUP BY", async () => {
+		const { loadSnapshot } = await import("./routes/snapshot");
+		const t3 = await createTestApp();
+		const session3 = await t3.insertUser("Cô Batch");
+		await t3.kernel(session3);
+		const classId3 = await t3.createClass(session3, "Lớp Vocab");
+
+		const deckEmpty = await t3.call("/api/kernel/vocab/decks", {
+			session: session3,
+			method: "POST",
+			body: { classId: classId3, title: "Deck Rỗng", lang: "en" },
+		});
+		expect(deckEmpty.status).toBe(201);
+		const emptyId = ((await deckEmpty.json()) as { id: string }).id;
+
+		const deckWithWords = await t3.call("/api/kernel/vocab/decks", {
+			session: session3,
+			method: "POST",
+			body: { classId: classId3, title: "Deck 2 Từ", lang: "en" },
+		});
+		expect(deckWithWords.status).toBe(201);
+		const filledId = ((await deckWithWords.json()) as { id: string }).id;
+
+		for (const [sortOrder, word] of ["ephemeral", "ubiquitous"].entries()) {
+			const wRes = await t3.call("/api/kernel/vocab/words/upsert", {
+				session: session3,
+				method: "POST",
+				body: {
+					deckId: filledId,
+					word,
+					translation: "nghĩa",
+					sortOrder,
+				},
+			});
+			expect(wRes.status).toBe(201);
+		}
+
+		const orgId3 = await t3.orgIdOf(session3);
+		const batchSpy = vi.spyOn(t3.db, "batch");
+		const snap = await loadSnapshot(t3.db as unknown as Db, orgId3, {
+			role: "teacher",
+		});
+		expect(batchSpy).toHaveBeenCalledTimes(1);
+		batchSpy.mockRestore();
+
+		expect(snap.vocabDecks.find((d) => d.id === emptyId)?.wordCount).toBe(0);
+		expect(snap.vocabDecks.find((d) => d.id === filledId)?.wordCount).toBe(2);
+
+		const taBatchSpy = vi.spyOn(t3.db, "batch");
+		const taSnap = await loadSnapshot(t3.db as unknown as Db, orgId3, {
+			role: "ta",
+		});
+		expect(taBatchSpy).toHaveBeenCalledTimes(1);
+		taBatchSpy.mockRestore();
+		expect(taSnap.invoices).toEqual([]);
+	});
 });

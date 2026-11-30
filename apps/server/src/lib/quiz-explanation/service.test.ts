@@ -105,6 +105,17 @@ describe("quiz-explanation service", () => {
 		expect(
 			isPartEligibleForAiExplanation({ skill: "reading", transcript: "" }, []),
 		).toBe(false);
+		expect(
+			isPartEligibleForAiExplanation(
+				{
+					skill: "listening",
+					type: "shadowing",
+					transcript: "Excuse me.",
+					questions: [{ type: "shadowing" }],
+				},
+				[0],
+			),
+		).toBe(false);
 	});
 
 	test("tạo 1 lần duy nhất cho đề thư viện và tái sử dụng cho các học viên/org khác", async () => {

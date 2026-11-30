@@ -940,6 +940,11 @@ export const QUIZ_TYPE_DISPLAY: Record<
 		instruction:
 			"Rewrite each sentence using the word given so that it has a similar meaning.",
 	},
+	shadowing: {
+		label: "Shadowing",
+		instruction:
+			"Listen carefully to each sentence and shadow aloud clearly. Nghe kỹ từng câu và đọc nhại lại theo nhịp điệu tự nhiên.",
+	},
 };
 
 /** Entry hiển thị cho type bất kỳ — type lạ giữ nguyên id làm label. */
@@ -1048,6 +1053,10 @@ export const assignmentQuestionSchema = z
 		 * này được chấp nhận ở câu kia. Null/absent = chấm theo vị trí.
 		 */
 		answerSet: z.string().trim().min(1).max(20).nullish(),
+		/**
+		 * Nghĩa tiếng Việt tham khảo cho từng câu shadowing (tùy chọn).
+		 */
+		translation: z.string().trim().max(500).optional(),
 	})
 	.strict();
 
@@ -2248,6 +2257,8 @@ export interface AssignmentQuestion {
 	explanation?: string;
 	/** Khóa tập đáp án không thứ tự (IELTS "Choose TWO") — mirror schema. */
 	answerSet?: string | null;
+	/** Nghĩa tiếng Việt tham khảo cho từng câu shadowing (tùy chọn). */
+	translation?: string;
 }
 
 export interface KernelAssignmentPromptRow {
@@ -3445,6 +3456,8 @@ export const studentQuizQuestionSchema = z
 		pin: z.object({ x: z.number(), y: z.number() }).nullish(),
 		/** Khóa tập đáp án không thứ tự cho `mcq_many` — optional để tương thích ngược. */
 		answerSet: z.string().trim().min(1).max(20).nullish(),
+		/** Nghĩa tiếng Việt tham khảo cho từng câu shadowing — optional trên wire. */
+		translation: z.string().optional(),
 	})
 	.strict();
 export type StudentQuizQuestion = z.infer<typeof studentQuizQuestionSchema>;
@@ -3598,6 +3611,10 @@ export const quizAttemptSummarySchema = z
 		 * `testId` là đề thư viện nguồn để client dựng URL take/review. */
 		practice: z.literal(true).optional(),
 		testId: z.string().optional(),
+		/** Dạng bài cấp snapshot (vd `"shadowing"`) — server CHỈ gửi khi là bài
+		 * shadowing theo snapshot đã đóng băng để an toàn trước `.strict()` ở
+		 * bundle cũ hơn cho mọi attempt thường. */
+		type: z.string().optional(),
 	})
 	.strict();
 export type QuizAttemptSummary = z.infer<typeof quizAttemptSummarySchema>;
@@ -5655,7 +5672,7 @@ const libraryExerciseBaseSchema = z
 				...(value.skill === "reading"
 					? ["mcq_many", "fill_blank", "match_names", "matching"]
 					: value.skill === "listening"
-						? ["mcq_many"]
+						? ["mcq_many", "shadowing"]
 						: []),
 			]),
 		];
