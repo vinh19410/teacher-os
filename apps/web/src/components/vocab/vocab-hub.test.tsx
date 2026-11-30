@@ -8,7 +8,17 @@ import {
 import { VOCAB_SAMPLE_CSV_CONTENT } from "@teacher-os/api/lib/vocab-csv";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { VocabHubRoute } from "@/routes/_auth/vocab/index";
+import { Route as VocabHubRouteDef } from "@/routes/_auth/vocab/index";
+
+const VocabHubRoute =
+	(
+		VocabHubRouteDef as unknown as {
+			options?: { component?: React.ComponentType };
+			component?: React.ComponentType;
+		}
+	).options?.component ??
+	(VocabHubRouteDef as unknown as { component: React.ComponentType }).component;
+
 import {
 	classRow,
 	renderWithKernel,

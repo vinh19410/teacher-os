@@ -1375,4 +1375,60 @@ describe("dashboard", () => {
 			within(orgStatsZero).getByTestId("org-stats-ungraded-count").textContent,
 		).toBe("0");
 	});
+
+	it("prefetches reminders once in loader without double-fetch and skips preload: true (#960)", async () => {
+		const { getAppQueryClient, resetAppQueryClientForTest } = await import(
+			"@/lib/query-client"
+		);
+		const { remindersBaseQueryKey } = await import(
+			"@/lib/repos/dashboard-reminders"
+		);
+		resetAppQueryClientForTest();
+		try {
+			startRemindersServer(
+				snapshotFixture({
+					classes: [classRow({ id: "cl-1", name: "IELTS Writing tối" })],
+				}),
+			);
+			const loader = (
+				Route as unknown as {
+					options: { loader: (ctx: { preload: boolean }) => void };
+				}
+			).options.loader;
+
+			loader({ preload: true });
+			await Promise.resolve();
+			expect(remindersLoads).toBe(0);
+
+			loader({ preload: false });
+			await vi.waitFor(() => expect(remindersLoads).toBe(1));
+
+			// Mounting Dashboard with the app QueryClient reuses the prefetched entry (still 1 load).
+			const qc = getAppQueryClient();
+			qc.setQueryData(
+				["kernel"],
+				snapshotFixture({
+					classes: [classRow({ id: "cl-1", name: "IELTS Writing tối" })],
+				}),
+			);
+			const { QueryClientProvider } = await import("@tanstack/react-query");
+			const { render } = await import("@testing-library/react");
+			const { DataProvider } = await import("@/lib/data-store");
+			render(
+				<QueryClientProvider client={qc}>
+					<DataProvider>
+						<Dashboard />
+					</DataProvider>
+				</QueryClientProvider>,
+			);
+			await screen.findByTestId("reminder-card-attendance");
+			expect(remindersLoads).toBe(1);
+
+			// Invalidating remindersBaseQueryKey cross-route still refreshes reminders.
+			await qc.invalidateQueries({ queryKey: remindersBaseQueryKey });
+			await vi.waitFor(() => expect(remindersLoads).toBe(2));
+		} finally {
+			resetAppQueryClientForTest();
+		}
+	});
 });

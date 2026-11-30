@@ -567,4 +567,135 @@ describe("apps/lms worker fetch handler", () => {
 			"media-src 'self' blob:;",
 		);
 	});
+
+	it("caches 200 content-hashed build assets as immutable + edge cache, never caching unhashed files or 404s", async () => {
+		const cacheStore = new Map<string, Response>();
+		const mockCache = {
+			match: vi.fn(async (req: Request | string) => {
+				const key = typeof req === "string" ? req : req.url;
+				return cacheStore.get(key)?.clone();
+			}),
+			put: vi.fn(async (req: Request | string, res: Response) => {
+				const key = typeof req === "string" ? req : req.url;
+				cacheStore.set(key, res);
+			}),
+		};
+		vi.stubGlobal("caches", { default: mockCache });
+
+		const assetsFetch = vi.fn(async (input: Request | string) => {
+			const req = typeof input === "string" ? new Request(input) : input;
+			const { pathname } = new URL(req.url);
+			if (
+				pathname === "/teacher/assets/index-BaWKVRMy.js" ||
+				pathname === "/student/assets/app-AbCd1234.css" ||
+				pathname === "/assets/font-12345678.woff2" ||
+				pathname === "/teacher/assets/main.js" ||
+				pathname === "/teacher/assets/pdf-worker.mjs" ||
+				pathname === "/theme-init.js"
+			) {
+				return new Response("/* asset */", {
+					status: 200,
+					headers: {
+						"Content-Type": "text/javascript; charset=utf-8",
+						"Cache-Control": "public, max-age=0, must-revalidate",
+					},
+				});
+			}
+			return new Response("Not Found", {
+				status: 404,
+				headers: { "Cache-Control": "public, max-age=0, must-revalidate" },
+			});
+		});
+
+		const env: WorkerEnv = { ASSETS: { fetch: assetsFetch } };
+		const pending: Promise<unknown>[] = [];
+		const ctx = {
+			waitUntil: (p: Promise<unknown>) => {
+				pending.push(p);
+			},
+		};
+
+		try {
+			// 1. Hashed 200 asset: sets immutable + stores in caches.default normalized without query string
+			const firstHit = await handleLmsRequest(
+				new Request(
+					"https://lms.msmy.io.vn/teacher/assets/index-BaWKVRMy.js?cb=1",
+				),
+				env,
+				ctx,
+			);
+			expect(firstHit.status).toBe(200);
+			expect(firstHit.headers.get("cache-control")).toBe(
+				"public, max-age=31536000, immutable",
+			);
+			expect(firstHit.headers.get("x-content-type-options")).toBe("nosniff");
+			expect(await firstHit.text()).toBe("/* asset */");
+			await Promise.all(pending);
+			expect(mockCache.put).toHaveBeenCalledTimes(1);
+			expect(
+				cacheStore.has(
+					"https://lms.msmy.io.vn/teacher/assets/index-BaWKVRMy.js",
+				),
+			).toBe(true);
+
+			// 2. Second request (even with different query string) hits edge cache without ASSETS.fetch
+			const callsBeforeHit = assetsFetch.mock.calls.length;
+			const secondHit = await handleLmsRequest(
+				new Request(
+					"https://lms.msmy.io.vn/teacher/assets/index-BaWKVRMy.js?cb=2",
+				),
+				env,
+				ctx,
+			);
+			expect(secondHit.status).toBe(200);
+			expect(secondHit.headers.get("cache-control")).toBe(
+				"public, max-age=31536000, immutable",
+			);
+			expect(assetsFetch).toHaveBeenCalledTimes(callsBeforeHit);
+
+			// 3. HEAD request hits edge cache cleanly without returning a body
+			const headHit = await handleLmsRequest(
+				new Request("https://lms.msmy.io.vn/teacher/assets/index-BaWKVRMy.js", {
+					method: "HEAD",
+				}),
+				env,
+				ctx,
+			);
+			expect(headHit.status).toBe(200);
+			expect(headHit.body).toBeNull();
+			expect(assetsFetch).toHaveBeenCalledTimes(callsBeforeHit);
+
+			// 4. Unhashed assets (including names with >=8 chars after '-') MUST NOT become immutable or enter edge cache
+			for (const unhashedPath of [
+				"/theme-init.js",
+				"/teacher/assets/main.js",
+				"/teacher/assets/pdf-worker.mjs",
+			]) {
+				const res = await handleLmsRequest(
+					new Request(`https://lms.msmy.io.vn${unhashedPath}`),
+					env,
+					ctx,
+				);
+				expect(res.status, unhashedPath).toBe(200);
+				expect(res.headers.get("cache-control"), unhashedPath).not.toContain(
+					"immutable",
+				);
+			}
+			expect(mockCache.put).toHaveBeenCalledTimes(1);
+
+			// 5. 404 on hashed path MUST NOT become immutable or enter edge cache
+			const missing = await handleLmsRequest(
+				new Request(
+					"https://lms.msmy.io.vn/teacher/assets/missing-12345678.js",
+				),
+				env,
+				ctx,
+			);
+			expect(missing.status).toBe(404);
+			expect(missing.headers.get("cache-control")).not.toContain("immutable");
+			expect(mockCache.put).toHaveBeenCalledTimes(1);
+		} finally {
+			vi.unstubAllGlobals();
+		}
+	});
 });

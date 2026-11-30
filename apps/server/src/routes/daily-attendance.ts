@@ -99,10 +99,8 @@ async function queryDailyRows(
 	if (classIdsFilter !== undefined) {
 		const uniqueClassIds = [...new Set(classIdsFilter)];
 		if (uniqueClassIds.length === 0) return [];
-		const chunks: RawDailyAttendanceRow[][] = [];
-		for (let i = 0; i < uniqueClassIds.length; i += D1_IN_ARRAY_CHUNK) {
-			const slice = uniqueClassIds.slice(i, i + D1_IN_ARRAY_CHUNK);
-			const rows = await db
+		const buildSliceQuery = (slice: readonly string[]) =>
+			db
 				.select({
 					lessonId: lesson.id,
 					classId: lesson.classId,
@@ -142,8 +140,15 @@ async function queryDailyRows(
 						inArray(lesson.classId, [...slice]),
 					),
 				);
-			chunks.push(rows);
+		const queries: ReturnType<typeof buildSliceQuery>[] = [];
+		for (let i = 0; i < uniqueClassIds.length; i += D1_IN_ARRAY_CHUNK) {
+			queries.push(
+				buildSliceQuery(uniqueClassIds.slice(i, i + D1_IN_ARRAY_CHUNK)),
+			);
 		}
+		const [first, ...rest] = queries;
+		if (!first) return [];
+		const chunks = await db.batch([first, ...rest]);
 		return chunks.flat();
 	}
 
@@ -189,13 +194,11 @@ async function queryRowsForBuckets(
 	buckets: readonly OverdueAttendanceBucket[],
 ): Promise<RawDailyAttendanceRow[]> {
 	if (buckets.length === 0) return [];
-	const chunks: RawDailyAttendanceRow[][] = [];
-	for (let i = 0; i < buckets.length; i += OVERDUE_BUCKET_BATCH) {
-		const batch = buckets.slice(i, i + OVERDUE_BUCKET_BATCH);
+	const buildChunkQuery = (batch: readonly OverdueAttendanceBucket[]) => {
 		const pairPredicates = batch.map((b) =>
 			and(eq(lesson.classId, b.classId), eq(lesson.date, b.date)),
 		);
-		const rows = await db
+		return db
 			.select({
 				lessonId: lesson.id,
 				classId: lesson.classId,
@@ -237,8 +240,15 @@ async function queryRowsForBuckets(
 					or(...pairPredicates),
 				),
 			);
-		chunks.push(rows);
+	};
+
+	const queries: ReturnType<typeof buildChunkQuery>[] = [];
+	for (let i = 0; i < buckets.length; i += OVERDUE_BUCKET_BATCH) {
+		queries.push(buildChunkQuery(buckets.slice(i, i + OVERDUE_BUCKET_BATCH)));
 	}
+	const [first, ...rest] = queries;
+	if (!first) return [];
+	const chunks = await db.batch([first, ...rest]);
 	return chunks.flat();
 }
 

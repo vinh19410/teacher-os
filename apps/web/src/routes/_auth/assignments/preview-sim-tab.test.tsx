@@ -26,7 +26,17 @@ import {
 	type PreviewDraft,
 	savePreviewDraft,
 } from "@/lib/assignment-preview-draft";
-import { PreviewAssignmentRoute } from "./preview";
+import { Route as PreviewAssignmentRouteDef } from "./preview";
+
+const PreviewAssignmentRoute =
+	(
+		PreviewAssignmentRouteDef as unknown as {
+			options?: { component?: React.ComponentType };
+			component?: React.ComponentType;
+		}
+	).options?.component ??
+	(PreviewAssignmentRouteDef as unknown as { component: React.ComponentType })
+		.component;
 
 afterEach(() => {
 	cleanup();

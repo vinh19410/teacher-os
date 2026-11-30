@@ -51,6 +51,7 @@ import { inputCls } from "@/components/ui/field";
 import { PageHead } from "@/components/ui/page-head";
 import { cn } from "@/lib/cn";
 import { flattenFolderTree, folderPath } from "@/lib/material-folders";
+import { getAppQueryClient } from "@/lib/query-client";
 import {
 	fetchMaterialFolders,
 	fetchMaterials,
@@ -103,6 +104,31 @@ export function validateMaterialsSearch(input: {
 
 export const Route = createFileRoute("/_auth/materials/")({
 	validateSearch: validateMaterialsSearch,
+	loaderDeps: ({ search }) => ({
+		q: search.q,
+		folderId: search.folderId,
+	}),
+	loader: ({ preload, deps }) => {
+		if (preload || typeof window === "undefined") return;
+		const queryClient = getAppQueryClient();
+		const qTrimmed = deps.q?.trim();
+		const listParams = {
+			...(qTrimmed ? { q: qTrimmed } : {}),
+			...(deps.folderId ? { folderId: deps.folderId } : {}),
+		};
+		void queryClient
+			.prefetchQuery({
+				queryKey: materialFoldersQueryKey,
+				queryFn: ({ signal }) => fetchMaterialFolders(signal),
+			})
+			.catch(() => undefined);
+		void queryClient
+			.prefetchQuery({
+				queryKey: materialListQueryKey(listParams),
+				queryFn: ({ signal }) => fetchMaterials(listParams, signal),
+			})
+			.catch(() => undefined);
+	},
 	component: MaterialsRoute,
 });
 

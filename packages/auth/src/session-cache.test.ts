@@ -576,4 +576,144 @@ describe("createSessionCache", () => {
 			process.off("warning", warningSpy);
 		}
 	});
+
+	it("returns warm session in 0ms on staleWhileRevalidate and delivers background result", async () => {
+		let clock = 1_000;
+		const onRevalidated = vi.fn();
+		const onRevalidateStart = vi.fn();
+		const onRevalidateEnd = vi.fn();
+		const fetchSession = vi
+			.fn<(signal: AbortSignal) => Promise<TestSessionResult>>()
+			.mockResolvedValueOnce(SAMPLE_SESSION)
+			.mockResolvedValueOnce(UPDATED_SESSION);
+
+		const cache = createSessionCache(fetchSession, {
+			now: () => clock,
+			maxRetryJitterMs: 0,
+			onFallback: vi.fn(),
+		});
+
+		await cache.getCachedSession();
+		expect(fetchSession).toHaveBeenCalledTimes(1);
+
+		clock += SESSION_CACHE_TTL_MS + 1_000;
+		const immediate = await cache.getCachedSession({
+			staleWhileRevalidate: true,
+			onRevalidated,
+			onRevalidateStart,
+			onRevalidateEnd,
+		});
+		expect(immediate).toEqual(SAMPLE_SESSION);
+		expect(onRevalidateStart).toHaveBeenCalledTimes(1);
+
+		await vi.waitFor(() => expect(onRevalidated).toHaveBeenCalledTimes(1));
+		expect(onRevalidated).toHaveBeenCalledWith(UPDATED_SESSION, SAMPLE_SESSION);
+		expect(onRevalidateEnd).toHaveBeenCalledTimes(1);
+		expect(await cache.getCachedSession()).toEqual(UPDATED_SESSION);
+	});
+
+	it("fires onRevalidated on background revocation ({ data: null } and 401 thrown) while ignoring external clearSessionCache and resolved 503 transient errors", async () => {
+		let clock = 1_000;
+		const onRevalidated = vi.fn();
+		const onRevalidateEnd = vi.fn();
+		let resolveSlow!: (res: TestSessionResult) => void;
+		const fetchSession = vi
+			.fn<(signal: AbortSignal) => Promise<TestSessionResult>>()
+			.mockResolvedValueOnce(SAMPLE_SESSION)
+			.mockResolvedValueOnce({ data: null, error: null })
+			.mockResolvedValueOnce(SAMPLE_SESSION)
+			.mockRejectedValueOnce({ status: 401 })
+			.mockResolvedValueOnce(SAMPLE_SESSION)
+			.mockImplementationOnce(
+				() =>
+					new Promise<TestSessionResult>((resolve) => {
+						resolveSlow = resolve;
+					}),
+			)
+			.mockResolvedValueOnce(SAMPLE_SESSION)
+			.mockResolvedValueOnce(UPDATED_SESSION);
+
+		const cache = createSessionCache(fetchSession, {
+			now: () => clock,
+			maxRetryJitterMs: 0,
+			coldRetryDelaysMs: [],
+			onFallback: vi.fn(),
+		});
+
+		// 1. Background 200 { data: null } revocation
+		await cache.getCachedSession();
+		clock += SESSION_CACHE_TTL_MS + 500;
+		await cache.getCachedSession({
+			staleWhileRevalidate: true,
+			onRevalidated,
+			onRevalidateEnd,
+		});
+		await vi.waitFor(() => expect(onRevalidateEnd).toHaveBeenCalledTimes(1));
+		expect(onRevalidated).toHaveBeenCalledWith(
+			{ data: null, error: null },
+			SAMPLE_SESSION,
+		);
+
+		// 2. Background thrown 401
+		await cache.getCachedSession();
+		clock += SESSION_CACHE_TTL_MS + 500;
+		await cache.getCachedSession({
+			staleWhileRevalidate: true,
+			onRevalidated,
+			onRevalidateEnd,
+		});
+		await vi.waitFor(() => expect(onRevalidateEnd).toHaveBeenCalledTimes(2));
+		expect(onRevalidated).toHaveBeenCalledTimes(2);
+		expect(onRevalidated).toHaveBeenLastCalledWith(
+			{ data: null, error: null },
+			SAMPLE_SESSION,
+		);
+
+		// 3. External clearSessionCache while background request in flight suppresses onRevalidated
+		await cache.getCachedSession();
+		clock += SESSION_CACHE_TTL_MS + 500;
+		await cache.getCachedSession({
+			staleWhileRevalidate: true,
+			onRevalidated,
+			onRevalidateEnd,
+		});
+		cache.clearSessionCache();
+		resolveSlow(UPDATED_SESSION);
+		await vi.waitFor(() => expect(onRevalidateEnd).toHaveBeenCalledTimes(3));
+		expect(onRevalidated).toHaveBeenCalledTimes(2);
+
+		// 4. Past MAX_FALLBACK_AGE_MS (90s), staleWhileRevalidate blocks on fresh fetch
+		await cache.getCachedSession();
+		clock += MAX_FALLBACK_AGE_MS + 500;
+		const freshAfterExpiry = await cache.getCachedSession({
+			staleWhileRevalidate: true,
+			onRevalidated,
+			onRevalidateEnd,
+		});
+		expect(freshAfterExpiry).toEqual(UPDATED_SESSION);
+		expect(onRevalidateEnd).toHaveBeenCalledTimes(3);
+
+		// 5. Resolved 503 transient error (when fallback cap exhausted) does NOT invoke onRevalidated
+		const noFallbackFetch = vi
+			.fn<(signal: AbortSignal) => Promise<TestSessionResult>>()
+			.mockResolvedValueOnce(SAMPLE_SESSION)
+			.mockResolvedValueOnce({ data: null, error: { status: 503 } });
+		const noFallbackCache = createSessionCache(noFallbackFetch, {
+			now: () => clock,
+			maxRetryJitterMs: 0,
+			maxConsecutiveFallbacks: 0,
+			coldRetryDelaysMs: [],
+			onFallback: vi.fn(),
+		});
+		await noFallbackCache.getCachedSession();
+		clock += SESSION_CACHE_TTL_MS + 500;
+		const staleOnTransient = await noFallbackCache.getCachedSession({
+			staleWhileRevalidate: true,
+			onRevalidated,
+			onRevalidateEnd,
+		});
+		expect(staleOnTransient).toEqual(SAMPLE_SESSION);
+		await vi.waitFor(() => expect(onRevalidateEnd).toHaveBeenCalledTimes(4));
+		expect(onRevalidated).toHaveBeenCalledTimes(2);
+	});
 });

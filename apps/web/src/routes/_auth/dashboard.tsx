@@ -31,6 +31,7 @@ import {
 	vietnamNowMinutes,
 } from "@/lib/dashboard-from-kernel";
 import { useData } from "@/lib/data-store";
+import { getAppQueryClient } from "@/lib/query-client";
 import { getApiBaseUrl } from "@/lib/repos/api-base-url";
 import { dashboardRemindersQueryOptions } from "@/lib/repos/dashboard-reminders";
 import { classesByStudent } from "@/lib/repos/enrollments";
@@ -39,6 +40,12 @@ import { tuitionTotals } from "@/lib/tuition-from-kernel";
 import { todayISOVietnam } from "@/lib/week-grid";
 
 export const Route = createFileRoute("/_auth/dashboard")({
+	loader: ({ preload }) => {
+		if (preload || typeof window === "undefined") return;
+		void getAppQueryClient()
+			.prefetchQuery(dashboardRemindersQueryOptions(getApiBaseUrl()))
+			.catch(() => undefined);
+	},
 	component: DashboardRoute,
 });
 
@@ -65,26 +72,22 @@ function DashboardRoute() {
 		};
 	}, []);
 
-	// Bộ đếm thẻ nhắc việc đếm ở server. Observer thứ 2 trên cùng cache entry
-	// ["kernel"] (staleTime Infinity → không tự fetch): dataUpdatedAt đổi mỗi
-	// khi bus refresh snapshot sau action kernel → query key reminders đổi →
-	// TanStack Query tự refetch.
+	// Bộ đếm thẻ nhắc việc đếm ở server với key ổn định `remindersBaseQueryKey`
+	// để route loader có thể prefetch song song (#960). Refetch lại khi snapshot
+	// `['kernel']` được làm mới (chỉ sau khi đã có snapshot đầu > 0 để tránh
+	// double-fetch ở lần mount đầu).
 	const baseUrl = getApiBaseUrl();
-	const viewerRole = data.viewer?.role ?? "unknown";
 	const { dataUpdatedAt: kernelUpdatedAt } = useQuery({
 		...kernelQueryOptions(baseUrl),
 		staleTime: Number.POSITIVE_INFINITY,
 		notifyOnChangeProps: ["dataUpdatedAt"],
 	});
-	const reminders = useQuery({
-		...dashboardRemindersQueryOptions(baseUrl, kernelUpdatedAt, viewerRole),
-		// Chưa có snapshot thì chưa fetch — tránh lần fetch thừa với key 0.
-		enabled: kernelUpdatedAt > 0,
-	});
+	const reminders = useQuery(dashboardRemindersQueryOptions(baseUrl));
 
 	// Qua nửa đêm giờ Việt Nam khi giữ tab mở → tự refetch bộ đếm ngày mới.
 	const todayIso = todayISOVietnam(now);
 	const prevTodayIsoRef = useRef(todayIso);
+	const prevKernelUpdatedAtRef = useRef(kernelUpdatedAt);
 	const refetchRemindersRef = useRef(reminders.refetch);
 	refetchRemindersRef.current = reminders.refetch;
 	useEffect(() => {
@@ -95,6 +98,14 @@ function DashboardRoute() {
 			}
 		}
 	}, [todayIso, kernelUpdatedAt]);
+	useEffect(() => {
+		const prev = prevKernelUpdatedAtRef.current;
+		if (kernelUpdatedAt === prev) return;
+		prevKernelUpdatedAtRef.current = kernelUpdatedAt;
+		if (prev > 0) {
+			void refetchRemindersRef.current();
+		}
+	}, [kernelUpdatedAt]);
 
 	const risk = atRiskRows(
 		data.students,

@@ -29,6 +29,7 @@ import { cn } from "@/lib/cn";
 import { AI_ENABLED } from "@/lib/features";
 import { initialsFromName } from "@/lib/initials";
 import { isHttpError } from "@/lib/kernel-load-state";
+import { getAppQueryClient } from "@/lib/query-client";
 import { reauth } from "@/lib/reauth";
 import {
 	createDemoGradingSample,
@@ -103,6 +104,12 @@ export function validateGradingSearch(input: {
 
 export const Route = createFileRoute("/_auth/grading/")({
 	validateSearch: validateGradingSearch,
+	loader: ({ preload }) => {
+		if (preload || typeof window === "undefined") return;
+		void getAppQueryClient()
+			.prefetchQuery(gradingQueueQueryOptions())
+			.catch(() => undefined);
+	},
 	component: GradingQueueRoute,
 });
 
@@ -163,7 +170,7 @@ function filtersToSearch(
 	};
 }
 
-export function GradingQueueRoute() {
+function GradingQueueRoute() {
 	const navigate = useNavigate();
 	const searchParams = useSearch({ from: "/_auth/grading/" });
 	const queryClient = useQueryClient();

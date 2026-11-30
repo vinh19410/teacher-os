@@ -1587,23 +1587,35 @@ describe("computeOverdueAttendance — GET /api/attendance/overdue", () => {
 
 		let execCount = 0;
 		const origExecute = rawClient.execute.bind(rawClient);
+		const origBatch = rawClient.batch.bind(rawClient);
+		const triggerToctouAfterStep1 = async () => {
+			execCount += 1;
+			// Sau Bước 1 (tìm bucket), giả lập tab khác vừa lưu xong ca 2026-10-24 trước Bước 2.
+			if (execCount === 1) {
+				await origExecute({
+					sql: "UPDATE lesson SET status = 'completed', attendance = 'present' WHERE id = ?",
+					args: ["toc-1"],
+				});
+			}
+		};
 		const racingClient = new Proxy(rawClient, {
-			get(target, prop, receiver) {
+			get(target, prop) {
 				if (prop === "execute") {
 					return async (...args: Parameters<typeof rawClient.execute>) => {
-						execCount += 1;
 						const result = await origExecute(...args);
-						// Sau Bước 1 (tìm bucket), giả lập tab khác vừa lưu xong ca 2026-10-24 trước Bước 2.
-						if (execCount === 1) {
-							await origExecute({
-								sql: "UPDATE lesson SET status = 'completed', attendance = 'present' WHERE id = ?",
-								args: ["toc-1"],
-							});
-						}
+						await triggerToctouAfterStep1();
 						return result;
 					};
 				}
-				return Reflect.get(target, prop, receiver);
+				if (prop === "batch") {
+					return async (...args: Parameters<typeof rawClient.batch>) => {
+						const result = await origBatch(...args);
+						await triggerToctouAfterStep1();
+						return result;
+					};
+				}
+				const value = Reflect.get(target, prop, target);
+				return typeof value === "function" ? value.bind(target) : value;
 			},
 		});
 		const racingDb = drizzle(racingClient, { schema }) as unknown as Db;

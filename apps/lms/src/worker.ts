@@ -1,6 +1,7 @@
 import { resolveLegacyHostRedirect } from "./legacy-redirect.ts";
 import {
 	isDotFilePath,
+	isHashedBuildAssetPath,
 	isStaticAssetPath,
 	isValidLmsRootRoute,
 	isValidTeacherSubRoute,
@@ -20,9 +21,14 @@ export interface WorkerEnv {
 	VITE_SERVER_URL?: string;
 }
 
+export interface WorkerExecutionContext {
+	waitUntil(promise: Promise<unknown>): void;
+}
+
 type ShellPath = "/" | "/teacher/" | "/student/" | "/admin/";
 
 const NO_CACHE_VALUE = "no-cache, no-store, must-revalidate";
+const IMMUTABLE_ASSET_CACHE_CONTROL = "public, max-age=31536000, immutable";
 const ROBOTS_TXT_BODY = "User-agent: *\nDisallow: /\n";
 
 function permanentRedirect(location: string): Response {
@@ -122,6 +128,7 @@ async function serveShell(
 export async function handleLmsRequest(
 	request: Request,
 	env: WorkerEnv,
+	ctx?: WorkerExecutionContext,
 ): Promise<Response> {
 	const url = new URL(request.url);
 	const { pathname } = url;
@@ -219,12 +226,69 @@ export async function handleLmsRequest(
 		if (!env.ASSETS) {
 			return plainTextNotFound(request, env);
 		}
+		const isHashedAsset = isHashedBuildAssetPath(pathname);
+		const canEdgeCache =
+			isHashedAsset &&
+			(request.method === "GET" || request.method === "HEAD") &&
+			!request.headers.has("range");
+		const edgeCache =
+			canEdgeCache && typeof caches !== "undefined"
+				? (caches as unknown as { default?: Cache }).default
+				: undefined;
+		const cacheKey = edgeCache
+			? new Request(`${url.origin}${url.pathname}`, { method: "GET" })
+			: undefined;
+
+		if (edgeCache && cacheKey) {
+			try {
+				const cached = await edgeCache.match(cacheKey);
+				if (cached) {
+					if (request.method === "HEAD") {
+						void cached.body?.cancel();
+					}
+					return new Response(request.method === "HEAD" ? null : cached.body, {
+						status: cached.status,
+						statusText: cached.statusText,
+						headers: applySecurityHeaders(
+							request,
+							cached.headers,
+							env.VITE_SERVER_URL,
+						),
+					});
+				}
+			} catch {
+				// Fail-open on edge cache lookup error and fall through to ASSETS.
+			}
+		}
+
 		const res = await env.ASSETS.fetch(request);
-		return new Response(res.body, {
+		const headers = applySecurityHeaders(
+			request,
+			res.headers,
+			env.VITE_SERVER_URL,
+		);
+		if (isHashedAsset && res.status === 200) {
+			headers.set("Cache-Control", IMMUTABLE_ASSET_CACHE_CONTROL);
+		}
+		const out = new Response(res.body, {
 			status: res.status,
 			statusText: res.statusText,
-			headers: applySecurityHeaders(request, res.headers, env.VITE_SERVER_URL),
+			headers,
 		});
+		if (
+			edgeCache &&
+			cacheKey &&
+			res.status === 200 &&
+			request.method === "GET"
+		) {
+			const putPromise = edgeCache.put(cacheKey, out.clone()).catch(() => {});
+			if (ctx) {
+				ctx.waitUntil(putPromise);
+			} else {
+				void putPromise;
+			}
+		}
+		return out;
 	}
 
 	// 4. Prefix SPA dispatch

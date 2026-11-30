@@ -77,7 +77,7 @@ function resolveRefDraft(
 	};
 }
 
-export function PreviewAssignmentTestRoute() {
+function PreviewAssignmentTestRoute() {
 	const navigate = useNavigate();
 	const { data } = useData();
 	// Read without clearing: reloading the preview keeps working; the builder

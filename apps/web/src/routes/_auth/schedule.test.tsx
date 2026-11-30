@@ -30,7 +30,16 @@ const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("sonner", () => ({ toast }));
 
 import { ClassSessionModal } from "@/components/schedule/class-session-modal";
-import { ScheduleRoute } from "./schedule";
+import { Route as ScheduleRouteDef } from "./schedule";
+
+const ScheduleRoute =
+	(
+		ScheduleRouteDef as unknown as {
+			options?: { component?: React.ComponentType };
+			component?: React.ComponentType;
+		}
+	).options?.component ??
+	(ScheduleRouteDef as unknown as { component: React.ComponentType }).component;
 
 // Monday 12/10/2026, 10:00 Vietnam time.
 const MONDAY = new Date("2026-10-12T03:00:00Z");

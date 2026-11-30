@@ -26,6 +26,7 @@ import { SectionLabel } from "@/components/ui/section-label";
 import { AI_ENABLED } from "@/lib/features";
 import { isHttpError } from "@/lib/kernel-load-state";
 import { reauth } from "@/lib/reauth";
+import { remindersBaseQueryKey } from "@/lib/repos/dashboard-reminders";
 import {
 	createAnnotation,
 	deleteAnnotation,
@@ -153,7 +154,7 @@ function isVersionConflict(error: unknown): boolean {
 	);
 }
 
-export function GradingRoute() {
+function GradingRoute() {
 	const { attemptId } = Route.useParams();
 	const { from } = Route.useSearch();
 	const { data, error, isPending, refetch } = useQuery({
@@ -231,6 +232,10 @@ export function GradingRoute() {
 			// Hàng chờ chấm (/grading) cũng phải thấy trạng thái "Đã chấm · Band X" mới (#383).
 			void queryClient.invalidateQueries({
 				queryKey: gradingQueueQueryKey,
+			});
+			// Thẻ nhắc chấm quá hạn trên Dashboard cũng phản ánh ngay khi quay về (#960).
+			void queryClient.invalidateQueries({
+				queryKey: remindersBaseQueryKey,
 			});
 			setSavedAt(grade.gradedAt);
 		},
