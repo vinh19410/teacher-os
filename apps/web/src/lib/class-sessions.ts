@@ -941,3 +941,15 @@ export function formatCurriculumLessonSlot(
 	}
 	return base;
 }
+
+/** Chỉ chấp nhận URL `https://` hợp lệ có hostname trước khi render link bản gốc Zoom. */
+export function isSafeHttpsUrl(raw: string): boolean {
+	const trimmed = raw.trim();
+	if (!trimmed) return false;
+	try {
+		const parsed = new URL(trimmed);
+		return parsed.protocol === "https:" && parsed.hostname.length > 0;
+	} catch {
+		return false;
+	}
+}

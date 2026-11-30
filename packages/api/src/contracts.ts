@@ -5973,6 +5973,7 @@ export interface KernelSessionMeetingRow {
 	recordingUploadedAt?: string | null;
 	recordingExpiresAt?: string | null;
 	recordingZoomTrashStatus?: RecordingZoomTrashStatus | string;
+	recordingPartial?: boolean;
 }
 
 export const ZOOM_ERROR_CODES = {
@@ -6014,6 +6015,7 @@ export const sessionRecordingSyncResponseSchema = z.object({
 	hasRecordingVideo: z.boolean().optional(),
 	recordingExpiresAt: z.string().nullable().optional(),
 	recordingZoomTrashStatus: z.enum(RECORDING_ZOOM_TRASH_STATUSES).optional(),
+	recordingPartial: z.boolean().optional(),
 	syncedAt: z.string().nullable(),
 	message: z.string().nullable().optional(),
 });

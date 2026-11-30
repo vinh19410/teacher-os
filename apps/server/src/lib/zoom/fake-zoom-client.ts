@@ -13,6 +13,8 @@ export interface FakeZoomController {
 	setDownloadError(message: string | null): void;
 	setTrashError(message: string | null): void;
 	setVideoBytes(bytes: Uint8Array): void;
+	setHasMultipleSegments(value: boolean): void;
+	setInstanceUuid(uuid: string | null): void;
 	calls: FakeZoomCall[];
 }
 
@@ -38,6 +40,8 @@ export function createFakeZoom(): FakeZoomController {
 	let downloadError: string | null = null;
 	let trashError: string | null = null;
 	let videoBytes: Uint8Array = DEFAULT_FAKE_MP4_BYTES;
+	let hasMultipleSegments = false;
+	let instanceUuid: string | null = null;
 	const calls: FakeZoomCall[] = [];
 
 	const client: FullZoomClient = {
@@ -67,9 +71,11 @@ export function createFakeZoom(): FakeZoomController {
 					recordingType: "shared_screen_with_speaker_view",
 					mimeType: "video/mp4",
 				},
+				...(hasMultipleSegments ? { hasMultipleSegments: true } : {}),
+				...(instanceUuid ? { instanceUuid } : {}),
 			};
 		},
-		async downloadRecordingFile(downloadUrl) {
+		async downloadRecordingFile(downloadUrl, _opts) {
 			calls.push({ method: "download", downloadUrl });
 			if (downloadError) {
 				throw new ZoomIntegrationError(
@@ -117,6 +123,12 @@ export function createFakeZoom(): FakeZoomController {
 		},
 		setVideoBytes(bytes) {
 			videoBytes = bytes;
+		},
+		setHasMultipleSegments(value) {
+			hasMultipleSegments = value;
+		},
+		setInstanceUuid(uuid) {
+			instanceUuid = uuid;
 		},
 	};
 }
