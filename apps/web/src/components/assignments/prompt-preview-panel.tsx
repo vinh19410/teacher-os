@@ -79,6 +79,7 @@ export function PromptPreviewPanel({
 	const wasDrawerOpenRef = useRef(false);
 	const [snapshotNowMs, setSnapshotNowMs] = useState(() => Date.now());
 	const selectedPromptId = prompt?.id ?? null;
+	const isDrawerVisible = !isWide && drawerOpen && prompt !== null;
 
 	useEffect(() => {
 		if (!selectedPromptId && activeTab !== "history") return;
@@ -86,19 +87,19 @@ export function PromptPreviewPanel({
 	}, [selectedPromptId, activeTab]);
 
 	useEffect(() => {
-		if (!isWide && drawerOpen && !wasDrawerOpenRef.current) {
+		if (isDrawerVisible && !wasDrawerOpenRef.current) {
 			const timer = setTimeout(() => closeBtnRef.current?.focus(), 60);
 			wasDrawerOpenRef.current = true;
 			return () => clearTimeout(timer);
 		}
-		if (!drawerOpen) {
+		if (!isDrawerVisible) {
 			wasDrawerOpenRef.current = false;
 		}
 		return undefined;
-	}, [isWide, drawerOpen]);
+	}, [isDrawerVisible]);
 
 	useEffect(() => {
-		if (isWide || !drawerOpen) return;
+		if (!isDrawerVisible) return;
 		const onKeyDown = (ev: KeyboardEvent) => {
 			if (ev.defaultPrevented) return;
 			if (
@@ -140,7 +141,7 @@ export function PromptPreviewPanel({
 		};
 		document.addEventListener("keydown", onKeyDown);
 		return () => document.removeEventListener("keydown", onKeyDown);
-	}, [isWide, drawerOpen, onCloseDrawer]);
+	}, [isDrawerVisible, onCloseDrawer]);
 
 	const classNameById = useMemo(
 		() => new Map(classes.map((c) => [c.id, c.name])),

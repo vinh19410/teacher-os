@@ -19,8 +19,8 @@ const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
  * Issue #208 / #717 — Giao bài trên lớp:
  * class detail → Buổi học & luyện tập → mở AssignClassPromptModal → chọn đề,
  * kiểm tra Escape/backdrop/calendar popover, giao bài -> auto-expand item mới
- * trong #assigned-list → reload → verify "Đã dùng 1 lớp" in bank → reassign
- * warning → verify "Đã dùng 1 lớp" stays distinct after reassign.
+ * trong #assigned-list → reload → verify "Đã giao 1 lớp" in bank → reassign
+ * warning → verify "Đã giao 1 lớp" stays distinct after reassign.
  */
 test("class detail → assign prompt → verify list, bank tag, and reassign", async ({
 	page,
