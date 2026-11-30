@@ -419,6 +419,11 @@ test.describe("Teacher grades Writing/Speaking submissions", () => {
 			"bai-noi.mp3",
 		);
 		await sp.getByRole("button", { name: "Nộp bài" }).click();
+		const confirmSpeaking = sp.getByRole("alertdialog", {
+			name: "Xác nhận nộp bài",
+		});
+		await expect(confirmSpeaking).toBeVisible();
+		await confirmSpeaking.getByRole("button", { name: "Nộp bài" }).click();
 		await expect(
 			sp.getByRole("heading", { name: "Bài nói của bạn" }),
 		).toBeVisible();
@@ -720,6 +725,11 @@ test.describe("Teacher grades Writing/Speaking submissions", () => {
 		);
 
 		await sp.getByRole("button", { name: "Nộp bài" }).click();
+		const confirmQuiz = sp.getByRole("alertdialog", {
+			name: "Xác nhận nộp bài",
+		});
+		await expect(confirmQuiz).toBeVisible();
+		await confirmQuiz.getByRole("button", { name: "Nộp bài" }).click();
 		await expect(sp).toHaveURL(/\/learn\/quizzes\/attempt\//, {
 			timeout: 30_000,
 		});
