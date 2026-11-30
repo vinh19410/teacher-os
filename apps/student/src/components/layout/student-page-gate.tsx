@@ -43,7 +43,13 @@ export function StudentPageGate({
 				</StudentShell>
 			);
 		}
-		return <StudentErrorView code={code} userEmail={sessionEmail} />;
+		return (
+			<StudentErrorView
+				code={code}
+				userEmail={sessionEmail}
+				showWrongRoleNotice
+			/>
+		);
 	}
 
 	if (meQuery.data?.student.onboardingCompletedAt == null) {

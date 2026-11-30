@@ -109,7 +109,7 @@ export const Route = createFileRoute("/_auth")({
 		if (rawRole && resolveUserRole(rawRole) !== "admin") {
 			clearAdminGateCache();
 			authClient.clearSessionCache?.();
-			if (!isPreload) markWrongRoleNotice();
+			if (!isPreload) markWrongRoleNotice("admin");
 			throw redirect({
 				href: roleHomePath(rawRole),
 				reloadDocument: true,

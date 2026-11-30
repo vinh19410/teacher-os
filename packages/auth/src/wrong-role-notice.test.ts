@@ -43,6 +43,15 @@ describe("wrong-role notice flag", () => {
 		expect(store.has(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe(false);
 		markWrongRoleNotice();
 		expect(store.get(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe("1");
+
+		markWrongRoleNotice("teacher");
+		expect(store.get(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe("teacher");
+
+		markWrongRoleNotice("student");
+		expect(store.get(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe("student");
+
+		markWrongRoleNotice("admin");
+		expect(store.get(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe("admin");
 	});
 
 	test("storage failures are swallowed", () => {

@@ -463,6 +463,135 @@ test.describe("Unified LMS Domain E2E", () => {
 				ADMIN_EMAIL.toLowerCase(),
 			);
 		});
+
+		test("student mở /teacher và /teacher/ chuyển về /student kèm banner thông báo quyền khu vực giáo viên, đóng được và không hiện lại sau reload", async ({
+			page,
+		}) => {
+			const studentEmail = uniqueEmail("wrong-role-notice-student");
+			await seedStudent({
+				name: "Học Viên Notice",
+				email: studentEmail,
+				onboarded: true,
+			});
+			await createAccountViaApi({
+				name: "Học Viên Notice",
+				email: studentEmail,
+				role: "student",
+				emailVerified: true,
+			});
+
+			await signInViaUnifiedLogin(page, studentEmail, DEFAULT_PASSWORD);
+			await expect(page).toHaveURL(new RegExp(`^${STUDENT_BASE_URL}/?$`), {
+				timeout: 30_000,
+			});
+			await expect(page.getByText("Lớp học của tôi")).toBeVisible();
+
+			const signOutRequests = trackSignOutRequests(page);
+			const notice = page.getByTestId("wrong-role-notice");
+
+			await page.goto(TEACHER_BASE_URL);
+			await expect(page).toHaveURL(new RegExp(`^${STUDENT_BASE_URL}/?$`), {
+				timeout: 30_000,
+			});
+			await expect(notice).toBeVisible();
+			await expect(notice).toContainText(
+				"Tài khoản của bạn không có quyền truy cập khu vực giáo viên",
+			);
+
+			await notice.getByRole("button", { name: "Đã hiểu" }).click();
+			await expect(notice).toBeHidden();
+
+			await page.reload();
+			await expect(page.getByText("Lớp học của tôi")).toBeVisible();
+			await expect(notice).toBeHidden();
+
+			await page.goto(`${TEACHER_BASE_URL}/`);
+			await expect(page).toHaveURL(new RegExp(`^${STUDENT_BASE_URL}/?$`), {
+				timeout: 30_000,
+			});
+			await expect(notice).toBeVisible();
+			await expect(notice).toContainText("khu vực giáo viên");
+			await notice.getByRole("button", { name: "Đã hiểu" }).click();
+			await expect(notice).toBeHidden();
+
+			for (const normalPath of [`${LMS_ORIGIN}/`, `${LMS_ORIGIN}/login`]) {
+				await page.goto(normalPath);
+				await expect(page).toHaveURL(new RegExp(`^${STUDENT_BASE_URL}/?$`), {
+					timeout: 30_000,
+				});
+				await expect(page.getByText("Lớp học của tôi")).toBeVisible();
+				await expect(notice).toBeHidden();
+			}
+
+			expect(signOutRequests).toEqual([]);
+		});
+
+		test("student chưa onboarding mở /teacher chuyển sang /student/onboarding và vẫn thấy banner khu vực giáo viên", async ({
+			page,
+		}) => {
+			const studentEmail = uniqueEmail("wrong-role-onboarding-student");
+			await seedStudent({
+				name: "Học Viên Chưa Onboarding",
+				email: studentEmail,
+				onboarded: false,
+			});
+			await createAccountViaApi({
+				name: "Học Viên Chưa Onboarding",
+				email: studentEmail,
+				role: "student",
+				emailVerified: true,
+			});
+
+			await signInViaUnifiedLogin(page, studentEmail, DEFAULT_PASSWORD);
+			await expect(page).toHaveURL(/\/student\/onboarding/, {
+				timeout: 30_000,
+			});
+
+			await page.goto(TEACHER_BASE_URL);
+			await expect(page).toHaveURL(/\/student\/onboarding/, {
+				timeout: 30_000,
+			});
+			const notice = page.getByTestId("wrong-role-notice");
+			await expect(notice).toBeVisible();
+			await expect(notice).toContainText("khu vực giáo viên");
+		});
+
+		test("người dùng chưa đăng nhập mở /teacher/dashboard rồi đăng nhập tài khoản học viên → về /student và thấy banner khu vực giáo viên", async ({
+			page,
+		}) => {
+			const studentEmail = uniqueEmail("wrong-role-returnurl-student");
+			await seedStudent({
+				name: "Học Viên ReturnUrl",
+				email: studentEmail,
+				onboarded: true,
+			});
+			await createAccountViaApi({
+				name: "Học Viên ReturnUrl",
+				email: studentEmail,
+				role: "student",
+				emailVerified: true,
+			});
+
+			await page.context().clearCookies();
+			await page.goto(`${TEACHER_BASE_URL}/dashboard`);
+			await expect(page).toHaveURL(
+				/\/login\?returnUrl=%2Fteacher%2Fdashboard/,
+				{
+					timeout: 30_000,
+				},
+			);
+
+			await page.locator("#signin-email").fill(studentEmail);
+			await page.locator("#signin-password").fill(DEFAULT_PASSWORD);
+			await page.locator("#panel-signin button[type='submit']").click();
+
+			await expect(page).toHaveURL(new RegExp(`^${STUDENT_BASE_URL}/?$`), {
+				timeout: 30_000,
+			});
+			const notice = page.getByTestId("wrong-role-notice");
+			await expect(notice).toBeVisible();
+			await expect(notice).toContainText("khu vực giáo viên");
+		});
 	});
 
 	test("anti-loop allowlist gate: user role=admin ngoài ADMIN_EMAILS vào /admin dừng sạch ở /login?blocked=1 và cho phép đăng xuất", async ({

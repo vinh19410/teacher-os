@@ -180,7 +180,7 @@ describe("admin _auth route beforeLoad", () => {
 		expect(authMocks.clearSessionCache).toHaveBeenCalledTimes(1);
 		expect(authMocks.apiJson).not.toHaveBeenCalled();
 		expect(authMocks.signOut).not.toHaveBeenCalled();
-		expect(noticeStore.get(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe("1");
+		expect(noticeStore.get(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe("admin");
 	});
 
 	it("auto-redirects student session to /student without calling /api/admin/me or signOut", async () => {
@@ -196,6 +196,7 @@ describe("admin _auth route beforeLoad", () => {
 		expect(authMocks.clearSessionCache).toHaveBeenCalledTimes(1);
 		expect(authMocks.apiJson).not.toHaveBeenCalled();
 		expect(authMocks.signOut).not.toHaveBeenCalled();
+		expect(noticeStore.get(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe("admin");
 	});
 
 	it("returns { admin } when admin session passes /api/admin/me", async () => {

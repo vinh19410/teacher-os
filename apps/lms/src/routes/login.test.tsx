@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { WRONG_ROLE_NOTICE_STORAGE_KEY } from "@teacher-os/auth/wrong-role-notice";
 import {
 	cleanup,
 	fireEvent,
@@ -78,6 +79,7 @@ const validateSearch = (
 
 beforeEach(() => {
 	resetRouterState();
+	sessionStorage.clear();
 	authMock.session = null;
 	authMock.isPending = false;
 	authMock.signInEmail.mockReset();
@@ -90,6 +92,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
+	sessionStorage.clear();
 	vi.clearAllMocks();
 });
 
@@ -454,5 +457,46 @@ describe("Unified /login route", () => {
 			target: { value: "Password456!" },
 		});
 		expect(document.querySelector("#signup-confirm-password-error")).toBeNull();
+	});
+
+	it("marks teacher notice when student signs in via /login?returnUrl=%2Fteacher%2Fdashboard and redirects to /student", async () => {
+		authMock.signInEmail.mockResolvedValue({
+			data: { user: { id: "u-stu", role: "student" } },
+			error: null,
+		});
+		authMock.getSession.mockResolvedValue({
+			data: { user: { id: "u-stu", role: "student" } },
+			error: null,
+		});
+		routerState.search = { returnUrl: "/teacher/dashboard" };
+
+		render(<LoginPage />);
+		fireEvent.change(requireElement("#signin-email"), {
+			target: { value: "student@example.com" },
+		});
+		fireEvent.change(requireElement("#signin-password"), {
+			target: { value: "Password123!" },
+		});
+		fireEvent.submit(requireElement("#panel-signin"));
+
+		await waitFor(() => {
+			expect(navMock.redirectAssign).toHaveBeenCalledWith("/student");
+		});
+		expect(sessionStorage.getItem(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe(
+			"teacher",
+		);
+	});
+
+	it("marks teacher notice when already-authenticated student lands on /login?returnUrl=%2Fteacher", () => {
+		authMock.session = {
+			user: { id: "u-stu-2", email: "s2@example.com", role: "student" },
+		};
+		routerState.search = { returnUrl: "/teacher" };
+
+		render(<LoginPage />);
+		expect(navMock.redirectReplace).toHaveBeenCalledWith("/student");
+		expect(sessionStorage.getItem(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe(
+			"teacher",
+		);
 	});
 });
