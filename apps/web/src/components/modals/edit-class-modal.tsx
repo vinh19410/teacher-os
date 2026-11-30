@@ -1,4 +1,7 @@
-import type { StartDateLockReason } from "@teacher-os/api/class-start-date";
+import type {
+	ScheduleLockReason,
+	StartDateLockReason,
+} from "@teacher-os/api/class-start-date";
 import { type ClassType, TIME_REGEX } from "@teacher-os/api/contracts";
 import { parseSchedule } from "@teacher-os/api/format-schedule";
 import { vietnamTodayISO } from "@teacher-os/api/vietnam-date";
@@ -41,6 +44,9 @@ export interface EditClassModalProps {
 	cls: ClassGroup;
 	hasRealSessions: boolean;
 	isManual?: boolean;
+	scheduleLocked?: boolean;
+	scheduleLockReason?: ScheduleLockReason | null;
+	canEditSchedule?: boolean;
 	startDateLocked?: boolean;
 	startDateLockReason?: StartDateLockReason | null;
 	canEditStartDate?: boolean;
@@ -95,6 +101,9 @@ export function EditClassModal({
 	cls,
 	hasRealSessions,
 	isManual,
+	scheduleLocked,
+	scheduleLockReason = null,
+	canEditSchedule,
 	startDateLocked,
 	startDateLockReason = null,
 	canEditStartDate = true,
@@ -117,6 +126,10 @@ export function EditClassModal({
 	const skillsLockedByCurriculum = curriculumSkills.length > 0;
 	const isManualMode =
 		isManual ?? (cls.schedulingMode === "manual" && !curriculum);
+	const rawScheduleLocked = scheduleLocked ?? hasRealSessions;
+	const effectiveCanEditSchedule = canEditSchedule ?? canEditStartDate;
+	const effectiveScheduleLocked =
+		!effectiveCanEditSchedule || rawScheduleLocked;
 	const rawStartDateLocked = startDateLocked ?? hasRealSessions;
 	const effectiveStartDateLocked = !canEditStartDate || rawStartDateLocked;
 	const isOpeningConfirmed =
@@ -166,9 +179,12 @@ export function EditClassModal({
 
 	const wasOpenRef = useRef(false);
 	const prevClassIdRef = useRef(cls.id);
+	const prevScheduleLockedRef = useRef(effectiveScheduleLocked);
 	const prevStartDateLockedRef = useRef(effectiveStartDateLocked);
 	useEffect(() => {
 		const classChanged = prevClassIdRef.current !== cls.id;
+		const justLockedSchedule =
+			open && effectiveScheduleLocked && !prevScheduleLockedRef.current;
 		const justLockedStartDate =
 			open && effectiveStartDateLocked && !prevStartDateLockedRef.current;
 		if (classChanged) {
@@ -200,11 +216,24 @@ export function EditClassModal({
 			setStartDate(next.startDate);
 			setStartDateInvalid(false);
 			setTotal(next.total);
-		} else if (justLockedStartDate) {
-			setStartDate(cls.startDate);
-			setStartDateInvalid(false);
+		} else if (justLockedStartDate || justLockedSchedule) {
+			if (justLockedStartDate) {
+				setStartDate(cls.startDate);
+				setStartDateInvalid(false);
+			}
+			if (justLockedSchedule) {
+				const parsed = parseSchedule(cls.schedule);
+				setDays(parsed ? parsed.days : []);
+				setStartTime(parsed ? parsed.start : "");
+				setEndTime(parsed ? parsed.end : "");
+				setStartTimeInvalid(false);
+				setEndTimeInvalid(false);
+				setTimesTouched(false);
+				setEndTouched(parsed !== null);
+			}
 		}
 		wasOpenRef.current = open;
+		prevScheduleLockedRef.current = effectiveScheduleLocked;
 		prevStartDateLockedRef.current = effectiveStartDateLocked;
 	}, [
 		open,
@@ -214,6 +243,7 @@ export function EditClassModal({
 		curriculumSkills,
 		skillsLockedByCurriculum,
 		isManualMode,
+		effectiveScheduleLocked,
 		effectiveStartDateLocked,
 		reset,
 	]);
@@ -245,6 +275,37 @@ export function EditClassModal({
 		!isValidIsoCalendarDate(cls.startDate.trim()) &&
 		trimmedStartDate === cls.startDate.trim();
 
+	const scheduleChanged = useMemo(() => {
+		if (startTimeInvalid || endTimeInvalid) return true;
+		const hasDraftInput = days.length > 0 || startTime !== "" || endTime !== "";
+		if (!parsedInitialSchedule) {
+			return hasDraftInput;
+		}
+		if (days.length === 0 || !startTime || !endTime) {
+			return true;
+		}
+		const normalizedDraft = normalizeScheduleInput({
+			days,
+			start: startTime,
+			end: endTime,
+		});
+		return (
+			normalizedDraft.start !== parsedInitialSchedule.start ||
+			normalizedDraft.end !== parsedInitialSchedule.end ||
+			normalizedDraft.days.length !== parsedInitialSchedule.days.length ||
+			normalizedDraft.days.some(
+				(d, idx) => d !== parsedInitialSchedule.days[idx],
+			)
+		);
+	}, [
+		days,
+		startTime,
+		endTime,
+		startTimeInvalid,
+		endTimeInvalid,
+		parsedInitialSchedule,
+	]);
+
 	const draftTotal = parseValidSessionsTotal(total) ?? 0;
 	const scheduleConflicts = useMemo(() => {
 		if (!hasRealSessions) {
@@ -260,34 +321,52 @@ export function EditClassModal({
 				existingClasses,
 			);
 		}
-		if (
-			!isManualMode &&
-			!effectiveStartDateLocked &&
-			startDateChanged &&
-			parsedInitialSchedule !== null &&
-			cls.sessionsTotal > 0 &&
-			startDateInputValue !== ""
-		) {
-			return findScheduleConflicts(
-				{
-					days: parsedInitialSchedule.days,
-					start: parsedInitialSchedule.start,
-					end: parsedInitialSchedule.end,
-					startDate: startDateInputValue,
-					sessionsTotal: cls.sessionsTotal,
-					excludeClassId: cls.id,
-				},
-				existingClasses,
-			);
+		const editingSchedule = !effectiveScheduleLocked && scheduleChanged;
+		const editingStartDate = !effectiveStartDateLocked && startDateChanged;
+		if (isManualMode || (!editingSchedule && !editingStartDate)) {
+			return [];
 		}
-		return [];
+		if (cls.sessionsTotal <= 0) {
+			return [];
+		}
+		const conflictDays = !effectiveScheduleLocked
+			? days
+			: (parsedInitialSchedule?.days ?? []);
+		const conflictStart = !effectiveScheduleLocked
+			? startTime
+			: (parsedInitialSchedule?.start ?? "");
+		const conflictEnd = !effectiveScheduleLocked
+			? endTime
+			: (parsedInitialSchedule?.end ?? "");
+		const conflictStartDate = !effectiveStartDateLocked
+			? startDateInputValue
+			: isValidIsoCalendarDate(cls.startDate.trim())
+				? cls.startDate.trim()
+				: "";
+		if (conflictStartDate === "") {
+			return [];
+		}
+		return findScheduleConflicts(
+			{
+				days: conflictDays,
+				start: conflictStart,
+				end: conflictEnd,
+				startDate: conflictStartDate,
+				sessionsTotal: cls.sessionsTotal,
+				excludeClassId: cls.id,
+			},
+			existingClasses,
+		);
 	}, [
 		hasRealSessions,
 		isManualMode,
+		effectiveScheduleLocked,
 		effectiveStartDateLocked,
+		scheduleChanged,
 		startDateChanged,
 		parsedInitialSchedule,
 		cls.sessionsTotal,
+		cls.startDate,
 		days,
 		startTime,
 		endTime,
@@ -297,7 +376,9 @@ export function EditClassModal({
 		existingClasses,
 	]);
 	const showScheduleConflicts =
-		(!hasRealSessions || !effectiveStartDateLocked) &&
+		(!hasRealSessions ||
+			!effectiveScheduleLocked ||
+			!effectiveStartDateLocked) &&
 		!saving &&
 		!notice &&
 		scheduleConflicts.length > 0;
@@ -361,14 +442,15 @@ export function EditClassModal({
 				tuitionFee: fee.trim() === "" ? null : parsedFee,
 			};
 
-		if (!hasRealSessions) {
-			const shouldSendSchedule =
-				parsedInitialSchedule !== null ||
-				days.length > 0 ||
-				startTime !== "" ||
-				endTime !== "" ||
-				startTimeInvalid ||
-				endTimeInvalid;
+		if (!effectiveScheduleLocked) {
+			const shouldSendSchedule = hasRealSessions
+				? scheduleChanged
+				: parsedInitialSchedule !== null ||
+					days.length > 0 ||
+					startTime !== "" ||
+					endTime !== "" ||
+					startTimeInvalid ||
+					endTimeInvalid;
 
 			if (shouldSendSchedule) {
 				if (days.length === 0) {
@@ -397,22 +479,22 @@ export function EditClassModal({
 					end: endTime,
 				});
 			}
+		}
 
-			if (!sessionsLockedByCurriculum && !isManualMode) {
-				const trimmedTotal = total.trim();
-				const isUnchangedZero = cls.sessionsTotal === 0 && trimmedTotal === "";
-				const isUnchangedLegacyOverCap =
-					cls.sessionsTotal > SESSION_PRESETS.maxSessions &&
-					trimmedTotal === String(cls.sessionsTotal);
+		if (!hasRealSessions && !sessionsLockedByCurriculum && !isManualMode) {
+			const trimmedTotal = total.trim();
+			const isUnchangedZero = cls.sessionsTotal === 0 && trimmedTotal === "";
+			const isUnchangedLegacyOverCap =
+				cls.sessionsTotal > SESSION_PRESETS.maxSessions &&
+				trimmedTotal === String(cls.sessionsTotal);
 
-				if (!isUnchangedZero && !isUnchangedLegacyOverCap) {
-					const parsedTotal = parseValidSessionsTotal(trimmedTotal);
-					if (parsedTotal === null) {
-						setError("Tổng số buổi phải từ 1 đến 52.");
-						return;
-					}
-					payload.sessionsTotal = parsedTotal;
+			if (!isUnchangedZero && !isUnchangedLegacyOverCap) {
+				const parsedTotal = parseValidSessionsTotal(trimmedTotal);
+				if (parsedTotal === null) {
+					setError("Tổng số buổi phải từ 1 đến 52.");
+					return;
 				}
+				payload.sessionsTotal = parsedTotal;
 			}
 		}
 
@@ -577,19 +659,29 @@ export function EditClassModal({
 							data-testid="schedule-locked-note"
 							className="rounded-md border border-border bg-muted px-3 py-2 text-muted-foreground text-xs"
 						>
-							{!effectiveStartDateLocked
+							{!effectiveScheduleLocked && !effectiveStartDateLocked
 								? isManualMode
-									? "Lớp đã có buổi học thủ công nên lịch học và tổng số buổi được khóa. Bạn vẫn có thể đổi ngày khai giảng hiển thị (các buổi thủ công đã thêm giữ nguyên ngày)."
-									: "Lớp đã có học viên/buổi học dự kiến nên lịch học trong tuần và tổng số buổi được khóa. Bạn vẫn có thể đổi ngày khai giảng khi lớp chưa bắt đầu — lịch các buổi học sẽ tự động cập nhật theo ngày mới."
-								: !canEditStartDate && !rawStartDateLocked
-									? "Lớp đã có học viên/buổi học dự kiến nên lịch học trong tuần và tổng số buổi được khóa. Bạn vẫn có thể chỉnh sửa thông tin chung của lớp."
-									: startDateLockReason === "legacy-undated" ||
-											startDateLockReason === "invalid-schedule"
-										? "Lớp dùng lịch định dạng cũ hoặc đã điều chỉnh buổi lẻ nên lịch học, ngày khai giảng và tổng số buổi được khóa. Bạn vẫn có thể chỉnh sửa thông tin chung của lớp."
-										: "Lớp đã bắt đầu học nên lịch học, ngày khai giảng và tổng số buổi được khóa. Bạn vẫn có thể chỉnh sửa thông tin chung của lớp."}
+									? "Lớp đã có buổi học thủ công nên tổng số buổi được khóa. Trước ngày khai giảng, bạn vẫn có thể chỉnh lịch học hiển thị và ngày khai giảng (các buổi thủ công đã thêm giữ nguyên ngày và giờ)."
+									: "Lớp đã có học viên/buổi học dự kiến nên tổng số buổi được khóa. Trước ngày khai giảng, bạn vẫn có thể đổi lịch học và ngày khai giảng — lịch các buổi học sẽ tự động cập nhật theo lịch mới."
+								: !effectiveStartDateLocked
+									? scheduleLockReason === "opening-date-reached"
+										? isManualMode
+											? "Lớp đã đến ngày khai giảng nên lịch học và tổng số buổi được khóa. Bạn vẫn có thể đổi ngày khai giảng hiển thị (các buổi thủ công đã thêm giữ nguyên ngày)."
+											: "Lớp đã đến ngày khai giảng nên lịch học trong tuần và tổng số buổi được khóa. Bạn vẫn có thể đổi ngày khai giảng khi lớp chưa bắt đầu — lịch các buổi học sẽ tự động cập nhật theo ngày mới."
+										: isManualMode
+											? "Lớp đã có buổi học thủ công nên lịch học và tổng số buổi được khóa. Bạn vẫn có thể đổi ngày khai giảng hiển thị (các buổi thủ công đã thêm giữ nguyên ngày)."
+											: "Lớp đã có học viên/buổi học dự kiến nên lịch học trong tuần và tổng số buổi được khóa. Bạn vẫn có thể đổi ngày khai giảng khi lớp chưa bắt đầu — lịch các buổi học sẽ tự động cập nhật theo ngày mới."
+									: !canEditStartDate && !rawStartDateLocked
+										? "Lớp đã có học viên/buổi học dự kiến nên lịch học trong tuần và tổng số buổi được khóa. Bạn vẫn có thể chỉnh sửa thông tin chung của lớp."
+										: startDateLockReason === "legacy-undated" ||
+												startDateLockReason === "invalid-schedule" ||
+												scheduleLockReason === "legacy-undated" ||
+												scheduleLockReason === "invalid-schedule"
+											? "Lớp dùng lịch định dạng cũ hoặc đã điều chỉnh buổi lẻ nên lịch học, ngày khai giảng và tổng số buổi được khóa. Bạn vẫn có thể chỉnh sửa thông tin chung của lớp."
+											: "Lớp đã bắt đầu học nên lịch học, ngày khai giảng và tổng số buổi được khóa. Bạn vẫn có thể chỉnh sửa thông tin chung của lớp."}
 						</p>
 					)}
-					{!hasRealSessions &&
+					{!effectiveScheduleLocked &&
 						!parsedInitialSchedule &&
 						cls.schedule.trim() !== "" && (
 							<p className="rounded-md border border-border bg-muted px-3 py-2 text-muted-foreground text-xs">
@@ -597,14 +689,21 @@ export function EditClassModal({
 								giữ nguyên, hoặc chọn ngày &amp; giờ mới bên dưới.
 							</p>
 						)}
-					<Field label="Ngày học">
+					<Field
+						label="Ngày học"
+						help={
+							!effectiveCanEditSchedule
+								? "Chỉ giáo viên phụ trách hoặc quản trị viên mới có thể thay đổi lịch học."
+								: undefined
+						}
+					>
 						{/* biome-ignore lint/a11y/useSemanticElements: nhóm chip ngày học gắn role="group" + aria-label theo DESIGN.md */}
 						<div role="group" aria-label="Ngày học">
 							<ChipMulti
 								options={DAY_OPTIONS}
 								value={days}
 								onChange={handleDaysChange}
-								disabled={hasRealSessions || saving}
+								disabled={effectiveScheduleLocked || saving}
 							/>
 						</div>
 					</Field>
@@ -616,7 +715,7 @@ export function EditClassModal({
 								value={startTime}
 								onChange={handleStartTimeChange}
 								onInvalidChange={setStartTimeInvalid}
-								disabled={hasRealSessions || saving}
+								disabled={effectiveScheduleLocked || saving}
 							/>
 						</Field>
 						<Field label="Giờ kết thúc">
@@ -630,7 +729,7 @@ export function EditClassModal({
 									setEndTime(next);
 								}}
 								onInvalidChange={setEndTimeInvalid}
-								disabled={hasRealSessions || saving}
+								disabled={effectiveScheduleLocked || saving}
 							/>
 						</Field>
 					</div>
@@ -685,15 +784,15 @@ export function EditClassModal({
 							/>
 						</Field>
 					</div>
-					{!effectiveStartDateLocked &&
-						isOpeningConfirmed &&
-						startDateChanged && (
+					{isOpeningConfirmed &&
+						((!effectiveStartDateLocked && startDateChanged) ||
+							(!effectiveScheduleLocked && scheduleChanged)) && (
 							<p
 								role="note"
 								className="rounded-md border border-border bg-muted px-3 py-2 text-muted-foreground text-xs"
 							>
 								Lớp đã từng chốt khai giảng. Sau khi lưu, hãy mở «Thông báo khai
-								giảng» nếu muốn gửi email cập nhật ngày mới cho học viên.
+								giảng» nếu muốn gửi email cập nhật lịch học mới cho học viên.
 							</p>
 						)}
 				</div>

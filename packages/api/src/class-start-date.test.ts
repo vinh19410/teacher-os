@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import {
 	chunkDateMappings,
 	DATE_ONLY_REMAP_CHUNK,
+	evaluateClassScheduleEditability,
 	evaluateClassStartDateEditability,
 	LESSON_REMAP_CHUNK,
 	planUnstartedStartDateShift,
@@ -393,7 +394,7 @@ describe("planUnstartedStartDateShift", () => {
 describe("D1 chunking constants & chunkDateMappings", () => {
 	test("keeps SQLite/D1 bound parameter counts strictly under 100 for 52 sessions", () => {
 		expect(SHIFT_DATE_PREFIX).toBe("__shift__:");
-		expect(LESSON_REMAP_CHUNK * 5 + 2).toBeLessThanOrEqual(100);
+		expect(LESSON_REMAP_CHUNK * 5 + 4).toBeLessThanOrEqual(100);
 		expect(DATE_ONLY_REMAP_CHUNK * 3 + 2).toBeLessThanOrEqual(100);
 
 		const items = Array.from({ length: 52 }, (_, i) => i);
@@ -403,5 +404,251 @@ describe("D1 chunking constants & chunkDateMappings", () => {
 		expect(
 			chunkDateMappings(items, DATE_ONLY_REMAP_CHUNK).map((c) => c.length),
 		).toEqual([30, 22]);
+	});
+});
+
+describe("evaluateClassScheduleEditability", () => {
+	const TODAY = "2026-12-01";
+	const FUTURE_START = "2026-12-08";
+
+	test("allows editing freely when class has zero lessons and zero classSessions regardless of startDate", () => {
+		expect(
+			evaluateClassScheduleEditability({
+				startDate: "",
+				todayVN: TODAY,
+				schedule: TUE_THU_SCHEDULE,
+				sessionsTotal: 12,
+				isManual: false,
+				lessons: [],
+				classSessionDates: [],
+			}),
+		).toEqual({ editable: true, reason: null });
+
+		expect(
+			evaluateClassScheduleEditability({
+				startDate: "2026-11-01",
+				todayVN: TODAY,
+				schedule: "",
+				sessionsTotal: 0,
+				isManual: true,
+				lessons: [],
+				classSessionDates: [],
+			}),
+		).toEqual({ editable: true, reason: null });
+	});
+
+	test("allows editing unstarted auto class before actual opening date (todayVN < startDate)", () => {
+		expect(
+			evaluateClassScheduleEditability({
+				startDate: FUTURE_START,
+				todayVN: TODAY,
+				schedule: TUE_THU_SCHEDULE,
+				sessionsTotal: 2,
+				isManual: false,
+				lessons: [
+					{ date: "2026-12-08", status: "upcoming", enrollmentKey: "enr-1" },
+					{ date: "2026-12-10", status: "upcoming", enrollmentKey: "enr-1" },
+				],
+			}),
+		).toEqual({ editable: true, reason: null });
+
+		// Holiday shifts & holiday-cancelled lessons remain editable before opening date
+		expect(
+			evaluateClassScheduleEditability({
+				startDate: FUTURE_START,
+				todayVN: TODAY,
+				schedule: TUE_THU_SCHEDULE,
+				sessionsTotal: 2,
+				isManual: false,
+				lessons: [
+					{ date: "2026-12-08", status: "holiday", enrollmentKey: "enr-1" },
+					{ date: "2026-12-10", status: "cancelled", enrollmentKey: "enr-1" },
+					{ date: "2026-12-15", status: "upcoming", enrollmentKey: "enr-1" },
+				],
+				holidayShifts: [
+					{ originalDate: "2026-12-08", makeupDate: "2026-12-15" },
+				],
+				holidayCancelDates: ["2026-12-10"],
+			}),
+		).toEqual({ editable: true, reason: null });
+	});
+
+	test("locks schedule with opening-date-reached when todayVN >= startDate or startDate is empty/invalid", () => {
+		for (const startDate of [TODAY, "2026-11-30", "", "08/12/2026"]) {
+			expect(
+				evaluateClassScheduleEditability({
+					startDate,
+					todayVN: TODAY,
+					schedule: TUE_THU_SCHEDULE,
+					sessionsTotal: 2,
+					isManual: false,
+					lessons: [
+						{ date: "2026-12-08", status: "upcoming", enrollmentKey: "enr-1" },
+						{ date: "2026-12-10", status: "upcoming", enrollmentKey: "enr-1" },
+					],
+				}),
+			).toEqual({ editable: false, reason: "opening-date-reached" });
+		}
+	});
+
+	test("locks schedule with class-started when any active lesson/classSession date <= todayVN even if startDate > todayVN", () => {
+		expect(
+			evaluateClassScheduleEditability({
+				startDate: FUTURE_START,
+				todayVN: TODAY,
+				schedule: TUE_THU_SCHEDULE,
+				sessionsTotal: 2,
+				isManual: false,
+				lessons: [
+					{ date: TODAY, status: "upcoming", enrollmentKey: "enr-1" },
+					{ date: "2026-12-10", status: "upcoming", enrollmentKey: "enr-1" },
+				],
+			}),
+		).toEqual({ editable: false, reason: "class-started" });
+
+		expect(
+			evaluateClassScheduleEditability({
+				startDate: FUTURE_START,
+				todayVN: TODAY,
+				schedule: TUE_THU_SCHEDULE,
+				sessionsTotal: 2,
+				isManual: false,
+				lessons: [
+					{ date: "2026-11-30", status: "upcoming", enrollmentKey: "enr-1" },
+					{ date: "2026-12-10", status: "upcoming", enrollmentKey: "enr-1" },
+				],
+			}),
+		).toEqual({ editable: false, reason: "class-started" });
+
+		// Holiday or holiday-cancelled rows on <= todayVN do not count as active sessions
+		expect(
+			evaluateClassScheduleEditability({
+				startDate: FUTURE_START,
+				todayVN: TODAY,
+				schedule: TUE_THU_SCHEDULE,
+				sessionsTotal: 2,
+				isManual: false,
+				lessons: [
+					{ date: TODAY, status: "holiday", enrollmentKey: "enr-1" },
+					{ date: "2026-12-03", status: "cancelled", enrollmentKey: "enr-1" },
+					{ date: "2026-12-10", status: "upcoming", enrollmentKey: "enr-1" },
+				],
+				holidayShifts: [{ originalDate: TODAY, makeupDate: "2026-12-10" }],
+				holidayCancelDates: ["2026-12-03"],
+			}),
+		).toEqual({ editable: true, reason: null });
+	});
+
+	test("prioritizes start-date editability lock reasons (class-started, legacy-undated, invalid-schedule)", () => {
+		expect(
+			evaluateClassScheduleEditability({
+				startDate: FUTURE_START,
+				todayVN: TODAY,
+				schedule: TUE_THU_SCHEDULE,
+				sessionsTotal: 2,
+				isManual: false,
+				lessons: [
+					{ date: "2026-12-08", status: "completed", enrollmentKey: "enr-1" },
+					{ date: "2026-12-10", status: "upcoming", enrollmentKey: "enr-1" },
+				],
+			}),
+		).toEqual({ editable: false, reason: "class-started" });
+
+		expect(
+			evaluateClassScheduleEditability({
+				startDate: FUTURE_START,
+				todayVN: TODAY,
+				schedule: TUE_THU_SCHEDULE,
+				sessionsTotal: 1,
+				isManual: false,
+				lessons: [{ date: null, status: "upcoming", enrollmentKey: "enr-1" }],
+			}),
+		).toEqual({ editable: false, reason: "legacy-undated" });
+
+		expect(
+			evaluateClassScheduleEditability({
+				startDate: FUTURE_START,
+				todayVN: TODAY,
+				schedule: "T3 & T5 19:00",
+				sessionsTotal: 1,
+				isManual: false,
+				lessons: [
+					{ date: "2026-12-08", status: "upcoming", enrollmentKey: "enr-1" },
+				],
+			}),
+		).toEqual({ editable: false, reason: "invalid-schedule" });
+	});
+
+	test("handles manual classes with class_sessions (0 lessons or with lessons) strictly by opening date and session dates", () => {
+		expect(
+			evaluateClassScheduleEditability({
+				startDate: FUTURE_START,
+				todayVN: TODAY,
+				schedule: "",
+				sessionsTotal: 1,
+				isManual: true,
+				lessons: [],
+				classSessionDates: ["2026-12-08"],
+			}),
+		).toEqual({ editable: true, reason: null });
+
+		expect(
+			evaluateClassScheduleEditability({
+				startDate: TODAY,
+				todayVN: TODAY,
+				schedule: TUE_THU_SCHEDULE,
+				sessionsTotal: 1,
+				isManual: true,
+				lessons: [],
+				classSessionDates: ["2026-12-08"],
+			}),
+		).toEqual({ editable: false, reason: "opening-date-reached" });
+
+		expect(
+			evaluateClassScheduleEditability({
+				startDate: FUTURE_START,
+				todayVN: TODAY,
+				schedule: TUE_THU_SCHEDULE,
+				sessionsTotal: 1,
+				isManual: true,
+				lessons: [],
+				classSessionDates: [TODAY],
+			}),
+		).toEqual({ editable: false, reason: "class-started" });
+	});
+
+	test("maps materialized dates when changing newSchedule weekdays and times without changing startDate", () => {
+		const monWedSchedule = JSON.stringify({
+			days: [0, 2],
+			start: "20:00",
+			end: "21:30",
+		});
+		const res = planUnstartedStartDateShift({
+			oldSchedule: TUE_THU_SCHEDULE,
+			newSchedule: monWedSchedule,
+			oldStartDate: "2026-12-08",
+			newStartDate: "2026-12-08",
+			oldSessionsTotal: 3,
+			newSessionsTotal: 3,
+			existingLessonDates: [
+				{ date: "2026-12-08", status: "upcoming" },
+				{ date: "2026-12-10", status: "upcoming" },
+				{ date: "2026-12-15", status: "upcoming" },
+			],
+			existingShifts: [],
+		});
+		expect(res.ok).toBe(true);
+		if (!res.ok) return;
+		expect(res.mode).toBe("materialized");
+		expect(res.mappings).toEqual([
+			{ oldDate: "2026-12-08", newDate: "2026-12-09", newDay: 3 },
+			{ oldDate: "2026-12-10", newDate: "2026-12-14", newDay: 1 },
+			{ oldDate: "2026-12-15", newDate: "2026-12-16", newDay: 3 },
+		]);
+		expect(res.newScheduleParsed).toEqual({
+			days: [0, 2],
+			start: "20:00",
+			end: "21:30",
+		});
 	});
 });

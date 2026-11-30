@@ -156,7 +156,7 @@ test.describe("edit class information (issue #693)", () => {
 		).toBeVisible();
 	});
 
-	test("3. locks weekly schedule & total on unstarted manual class while allowing startDate edit without shifting manual sessions", async ({
+	test("3. allows editing schedule metadata & startDate on unstarted manual class before opening date without shifting manual sessions", async ({
 		page,
 	}) => {
 		const stamp = Date.now();
@@ -199,18 +199,20 @@ test.describe("edit class information (issue #693)", () => {
 		await expect(dialog).toBeVisible();
 
 		await expect(dialog.getByTestId("schedule-locked-note")).toContainText(
-			"các buổi thủ công đã thêm giữ nguyên ngày",
+			"các buổi thủ công đã thêm giữ nguyên ngày và giờ",
 		);
 		await expect(
 			dialog.getByRole("button", { name: "T3", exact: true }),
-		).toBeDisabled();
-		await expect(dialog.getByLabel("Giờ bắt đầu")).toBeDisabled();
-		await expect(dialog.getByLabel("Giờ kết thúc")).toBeDisabled();
+		).toBeEnabled();
+		await expect(dialog.getByLabel("Giờ bắt đầu")).toBeEnabled();
+		await expect(dialog.getByLabel("Giờ kết thúc")).toBeEnabled();
 		await expect(dialog.getByLabel("Tổng số buổi")).toBeDisabled();
 		await expect(dialog.getByLabel("Ngày khai giảng")).toBeEnabled();
 
 		await dialog.getByLabel("Tên lớp *").fill(updatedName);
 		await dialog.getByLabel("Học phí / học viên (VND)").fill("3800000");
+		await dialog.getByLabel("Giờ bắt đầu").fill("20:00");
+		await dialog.getByLabel("Giờ kết thúc").fill("21:30");
 		await dialog
 			.getByLabel("Ngày khai giảng")
 			.fill(formatDdMmYyyy(shiftedStartDate));
@@ -228,8 +230,11 @@ test.describe("edit class information (issue #693)", () => {
 		await expect(page.getByTestId("session-row").first()).toContainText(
 			formatDdMm(sessionDate),
 		);
+		await expect(page.getByTestId("session-row").first()).toContainText(
+			"19:00",
+		);
 		await expect(
-			page.getByText(/T3 & T5 · 19:00–20:30 · Online/),
+			page.getByText(/T3 & T5 · 20:00–21:30 · Online/),
 		).toBeVisible();
 
 		await page.getByRole("tab", { name: "Học viên", exact: true }).click();
@@ -238,13 +243,17 @@ test.describe("edit class information (issue #693)", () => {
 		).toBeVisible();
 	});
 
-	test("4. shifts upcoming sessions when editing startDate on an unstarted auto class with active student", async ({
+	test("4. edits schedule (weekdays + time) and startDate on opening-confirmed unstarted auto class before actual opening date", async ({
 		page,
 	}) => {
 		const stamp = Date.now();
 		const initialStart = addDaysIso(vietnamTodayISO(), 7);
 		const shiftedStart = addDaysIso(initialStart, 14);
 		const dayIdx = vnWeekdayMon0(initialStart);
+		const nextDayIdx = (dayIdx + 1) % 7;
+		const dayLabels = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"] as const;
+		const initialDayLabel = dayLabels[dayIdx] ?? "T2";
+		const nextDayLabel = dayLabels[nextDayIdx] ?? "T3";
 
 		const teacherEmail = await signUpViaApi(page);
 
@@ -257,6 +266,19 @@ test.describe("edit class information (issue #693)", () => {
 			sessionsTotal: 3,
 			students: { teacherEmail, names: ["Nguyễn Minh Anh"] },
 		});
+
+		const confirmRes = await page.request.post(
+			`${API_ORIGIN}/api/classes/${classId}/confirm-opening`,
+			{
+				data: {
+					mode: "initial",
+					note: "Chuẩn bị bài trước",
+					expectedVersion: 0,
+				},
+				headers: { Origin: WEB_ORIGIN, "Content-Type": "application/json" },
+			},
+		);
+		expect(confirmRes.status()).toBe(200);
 
 		await page.goto(`/teacher/classes/${classId}`);
 		await expect(page.getByRole("heading", { name: className })).toBeVisible();
@@ -276,36 +298,55 @@ test.describe("edit class information (issue #693)", () => {
 		await expect(dialog).toBeVisible();
 
 		await expect(dialog.getByTestId("schedule-locked-note")).toContainText(
-			"Bạn vẫn có thể đổi ngày khai giảng khi lớp chưa bắt đầu",
+			"Trước ngày khai giảng, bạn vẫn có thể đổi lịch học và ngày khai giảng",
 		);
-		await expect(dialog.getByLabel("Giờ bắt đầu")).toBeDisabled();
-		await expect(dialog.getByLabel("Giờ kết thúc")).toBeDisabled();
+		await expect(
+			dialog.getByRole("button", { name: initialDayLabel, exact: true }),
+		).toBeEnabled();
+		await expect(dialog.getByLabel("Giờ bắt đầu")).toBeEnabled();
+		await expect(dialog.getByLabel("Giờ kết thúc")).toBeEnabled();
 		await expect(dialog.getByLabel("Tổng số buổi")).toBeDisabled();
 		await expect(dialog.getByLabel("Ngày khai giảng")).toBeEnabled();
 
 		await dialog
+			.getByRole("button", { name: initialDayLabel, exact: true })
+			.click();
+		await dialog
+			.getByRole("button", { name: nextDayLabel, exact: true })
+			.click();
+		await dialog.getByLabel("Giờ bắt đầu").fill("20:00");
+		await dialog.getByLabel("Giờ kết thúc").fill("21:30");
+		await dialog
 			.getByLabel("Ngày khai giảng")
 			.fill(formatDdMmYyyy(shiftedStart));
+		await expect(dialog.getByRole("note")).toContainText(
+			"Thông báo khai giảng",
+		);
+
 		await dialog
 			.getByRole("button", { name: "Lưu thay đổi", exact: true })
 			.click();
 		await expect(dialog).toBeHidden();
 
+		const firstNewSessionDate = addDaysIso(shiftedStart, 1);
 		await expect(
 			page.getByText(`Từ ${formatDdMmYyyy(shiftedStart)}`),
 		).toBeVisible();
+		await expect(
+			page.getByText(new RegExp(`${nextDayLabel} · 20:00–21:30`)),
+		).toBeVisible();
 		await expect(rows).toHaveCount(3);
-		await expect(rows.nth(0)).toContainText(formatDdMm(shiftedStart));
-		await expect(rows.nth(0)).not.toContainText(formatDdMm(initialStart));
+		await expect(rows.nth(0)).toContainText(formatDdMm(firstNewSessionDate));
+		await expect(rows.nth(0)).toContainText("20:00");
 		await expect(rows.nth(1)).toContainText(
-			formatDdMm(addDaysIso(shiftedStart, 7)),
+			formatDdMm(addDaysIso(firstNewSessionDate, 7)),
 		);
 		await expect(rows.nth(2)).toContainText(
-			formatDdMm(addDaysIso(shiftedStart, 14)),
+			formatDdMm(addDaysIso(firstNewSessionDate, 14)),
 		);
 	});
 
-	test("5. locks startDate once class has a checked-in session", async ({
+	test("5. locks schedule on actual opening date (while startDate stays enabled) and locks both after checked-in session", async ({
 		page,
 	}) => {
 		const stamp = Date.now();
@@ -324,6 +365,21 @@ test.describe("edit class information (issue #693)", () => {
 			students: { teacherEmail, names: ["Trần Gia Bảo"] },
 		});
 
+		await page.goto(`/teacher/classes/${classId}`);
+		await expect(page.getByRole("heading", { name: className })).toBeVisible();
+
+		await page.getByRole("button", { name: "Chỉnh sửa", exact: true }).click();
+		const todayDialog = page.getByRole("dialog", { name: "Chỉnh sửa lớp học" });
+		await expect(todayDialog).toBeVisible();
+		await expect(todayDialog.getByLabel("Giờ bắt đầu")).toBeDisabled();
+		await expect(todayDialog.getByLabel("Giờ kết thúc")).toBeDisabled();
+		await expect(todayDialog.getByLabel("Ngày khai giảng")).toBeEnabled();
+		await expect(todayDialog.getByTestId("schedule-locked-note")).toContainText(
+			"Lớp đã đến ngày khai giảng",
+		);
+		await todayDialog.getByRole("button", { name: "Hủy", exact: true }).click();
+		await expect(todayDialog).toBeHidden();
+
 		const checkInRes = await page.request.post(
 			`${API_ORIGIN}/api/classes/${classId}/sessions/${today}/check-in`,
 			{
@@ -333,12 +389,13 @@ test.describe("edit class information (issue #693)", () => {
 		);
 		expect(checkInRes.status()).toBe(200);
 
-		await page.goto(`/teacher/classes/${classId}`);
+		await page.reload();
 		await expect(page.getByRole("heading", { name: className })).toBeVisible();
 
 		await page.getByRole("button", { name: "Chỉnh sửa", exact: true }).click();
 		const dialog = page.getByRole("dialog", { name: "Chỉnh sửa lớp học" });
 		await expect(dialog).toBeVisible();
+		await expect(dialog.getByLabel("Giờ bắt đầu")).toBeDisabled();
 		await expect(dialog.getByLabel("Ngày khai giảng")).toBeDisabled();
 		await expect(dialog.getByTestId("schedule-locked-note")).toContainText(
 			"Lớp đã bắt đầu học",
@@ -365,10 +422,21 @@ test.describe("edit class information (issue #693)", () => {
 			students: { teacherEmail, names: ["Nguyễn Minh Anh"] },
 		});
 
+		const confirmRes = await page.request.post(
+			`${API_ORIGIN}/api/classes/${classId}/confirm-opening`,
+			{
+				data: { mode: "initial", expectedVersion: 0 },
+				headers: { Origin: WEB_ORIGIN, "Content-Type": "application/json" },
+			},
+		);
+		expect(confirmRes.status()).toBe(200);
+
 		await page.goto(`/teacher/classes/${classId}`);
 		await page.getByRole("button", { name: "Chỉnh sửa", exact: true }).click();
 		const dialog = page.getByRole("dialog", { name: "Chỉnh sửa lớp học" });
 		await expect(dialog).toBeVisible();
+		await expect(dialog.getByLabel("Giờ bắt đầu")).toBeEnabled();
+		await expect(dialog.getByLabel("Giờ kết thúc")).toBeEnabled();
 		await expect(dialog.getByLabel("Tổng số buổi")).toBeDisabled();
 		await expect(dialog.getByLabel("Ngày khai giảng")).toBeEnabled();
 
@@ -403,7 +471,7 @@ test.describe("edit class information (issue #693)", () => {
 					await page.screenshot({
 						path: resolve(
 							REPORT_DIR,
-							`985-edit-start-date-${vp.key}-${theme}.png`,
+							`1086-edit-schedule-before-opening-${vp.key}-${theme}.png`,
 						),
 					});
 				}
