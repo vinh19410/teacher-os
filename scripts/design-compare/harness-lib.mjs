@@ -302,6 +302,510 @@ export async function waitForUrlMatch(
 	);
 }
 
+/**
+ * Hàm chạy trực tiếp trong browser context (`page.evaluate`) để kiểm tra xem
+ * màn hình đã thực sự mount xong UI thật hay vẫn đang ở trạng thái boot/loading/error.
+ * Bắt buộc tự khép kín (zero module-scope closures) để Playwright serialize an toàn.
+ */
+export function evaluateAppScreenReadiness(authMode, env) {
+	const doc = env?.document ?? document;
+	const win = env?.window ?? window;
+	if (!doc?.body) {
+		return { ready: false, reason: "no-body" };
+	}
+
+	const normalizeText = (raw) =>
+		String(raw ?? "")
+			.replace(/\s+/g, " ")
+			.trim();
+	const isVisible = (el) => {
+		let cur = el;
+		while (cur && cur.nodeType === 1) {
+			if (cur.hasAttribute?.("hidden")) return false;
+			const style = win.getComputedStyle?.(cur);
+			if (style) {
+				if (
+					style.display === "none" ||
+					style.visibility === "hidden" ||
+					style.visibility === "collapse"
+				) {
+					return false;
+				}
+				const op = Number.parseFloat(style.opacity);
+				if (Number.isFinite(op) && op === 0) return false;
+			}
+			cur = cur.parentElement;
+		}
+		if (typeof el.getBoundingClientRect === "function") {
+			const rect = el.getBoundingClientRect();
+			if (!rect || rect.width <= 1 || rect.height <= 1) return false;
+		}
+		return true;
+	};
+
+	if (doc.querySelector?.("#boot-status")) {
+		return { ready: false, reason: "boot-status" };
+	}
+
+	const skeletons = Array.from(
+		doc.querySelectorAll?.('[data-testid="workspace-loading-skeleton"]') ?? [],
+	);
+	if (skeletons.some(isVisible)) {
+		return { ready: false, reason: "workspace-loading-skeleton" };
+	}
+
+	const visibleMain =
+		Array.from(doc.querySelectorAll?.("main") ?? []).find(isVisible) ?? null;
+
+	if ((authMode === "teacher" || authMode === "student") && !visibleMain) {
+		for (const alertEl of Array.from(
+			doc.querySelectorAll?.('[role="alert"]') ?? [],
+		)) {
+			if (alertEl.closest?.("[data-sonner-toaster]") || !isVisible(alertEl)) {
+				continue;
+			}
+			const heading = Array.from(alertEl.querySelectorAll?.("h1") ?? []).find(
+				isVisible,
+			);
+			if (heading) {
+				const msg = normalizeText(heading.textContent);
+				if (msg.length > 0) {
+					return { ready: false, reason: "fatal-alert", fatal: msg };
+				}
+			}
+		}
+	}
+
+	if (authMode === "teacher" || authMode === "student") {
+		const h1List = Array.from(doc.querySelectorAll?.("h1") ?? []).filter(
+			isVisible,
+		);
+		const h2List = Array.from(doc.querySelectorAll?.("h2") ?? []).filter(
+			isVisible,
+		);
+		const has404 =
+			h1List.some((h) => normalizeText(h.textContent) === "404") &&
+			h2List.some(
+				(h) => normalizeText(h.textContent) === "Trang không tồn tại",
+			);
+		if (has404) {
+			return {
+				ready: false,
+				reason: "fatal-view",
+				fatal: "404 Trang không tồn tại",
+			};
+		}
+		const fatalTitles = [
+			"Đây là tài khoản học viên",
+			"Không tìm thấy bài làm",
+			"Không tải được kết quả",
+			"Không thể truy cập cổng học viên",
+			"Tài khoản chưa được liên kết",
+		];
+		for (const node of [...h1List, ...h2List]) {
+			const text = normalizeText(node.textContent);
+			if (fatalTitles.includes(text)) {
+				return { ready: false, reason: "fatal-view", fatal: text };
+			}
+		}
+	} else if (authMode === null) {
+		const payFailed = Array.from(doc.querySelectorAll?.("main p") ?? []).find(
+			(el) =>
+				isVisible(el) &&
+				normalizeText(el.textContent) ===
+					"Link thanh toán không tồn tại hoặc đã bị thu hồi.",
+		);
+		if (payFailed) {
+			return {
+				ready: false,
+				reason: "fatal-view",
+				fatal: normalizeText(payFailed.textContent),
+			};
+		}
+	}
+
+	const spinners = Array.from(doc.querySelectorAll?.("svg.animate-spin") ?? []);
+	if (spinners.some(isVisible)) {
+		return { ready: false, reason: "spinner" };
+	}
+
+	let contentRoot = null;
+	if (authMode === "teacher" || authMode === "student") {
+		if (!visibleMain) {
+			return { ready: false, reason: "missing-main" };
+		}
+		const hasText =
+			normalizeText(visibleMain.innerText ?? visibleMain.textContent).length >
+			0;
+		const hasVisual = Array.from(
+			visibleMain.querySelectorAll?.(
+				"img, svg, canvas, table, form, button, a, input",
+			) ?? [],
+		).some(isVisible);
+		if (!hasText && !hasVisual) {
+			return { ready: false, reason: "empty-main" };
+		}
+		contentRoot = visibleMain;
+	} else {
+		for (const el of Array.from(
+			doc.querySelectorAll?.("main, section[aria-label]") ?? [],
+		)) {
+			if (
+				el.hasAttribute?.("data-sonner-toaster") ||
+				el.closest?.("[data-sonner-toaster]") ||
+				!isVisible(el)
+			) {
+				continue;
+			}
+			const hasPublicChild = Array.from(
+				el.querySelectorAll?.("h1, form") ?? [],
+			).some(isVisible);
+			if (hasPublicChild) {
+				contentRoot = el;
+				break;
+			}
+		}
+		if (!contentRoot) {
+			return { ready: false, reason: "missing-public-content" };
+		}
+	}
+
+	const selfBusy =
+		contentRoot.getAttribute?.("aria-busy") === "true" &&
+		isVisible(contentRoot);
+	const childBusy = Array.from(
+		contentRoot.querySelectorAll?.('[aria-busy="true"]') ?? [],
+	).some(isVisible);
+	if (selfBusy || childBusy) {
+		return { ready: false, reason: "aria-busy" };
+	}
+
+	const ignoredTags = new Set([
+		"SCRIPT",
+		"STYLE",
+		"NOSCRIPT",
+		"TEMPLATE",
+		"OPTION",
+	]);
+	for (const el of Array.from(contentRoot.querySelectorAll?.("*") ?? [])) {
+		if (ignoredTags.has(el.tagName)) continue;
+		if ((el.children?.length ?? 0) > 0) continue;
+		if (!/^Đang tải/i.test(String(el.textContent ?? "").trim())) continue;
+		if (isVisible(el)) {
+			return { ready: false, reason: "loading-placeholder" };
+		}
+	}
+
+	return { ready: true, reason: "ready" };
+}
+
+function sanitizeSingleLine(value, maxLen = 200) {
+	let cleaned = "";
+	const str = String(value ?? "");
+	for (let i = 0; i < str.length; i += 1) {
+		const ch = str[i];
+		const code = str.charCodeAt(i);
+		if (ch === "\r" || ch === "\n" || ch === "\t") {
+			cleaned += " ";
+		} else if (code > 0x1f && code !== 0x7f) {
+			cleaned += ch;
+		}
+	}
+	return cleaned.replace(/\s+/g, " ").trim().slice(0, maxLen);
+}
+
+function isTransientNavigationError(err) {
+	return /Execution context was destroyed|Cannot find context|Frame was detached|navigation/i.test(
+		String(err?.message ?? err ?? ""),
+	);
+}
+
+function isTimeoutError(err) {
+	return (
+		err?.name === "TimeoutError" ||
+		/timeout/i.test(String(err?.message ?? err ?? ""))
+	);
+}
+
+async function awaitWithTimeout(promise, ms) {
+	if (ms <= 0) return undefined;
+	let timer;
+	const guarded = Promise.resolve(promise);
+	void guarded.catch(() => {});
+	try {
+		return await Promise.race([
+			guarded,
+			new Promise((_, reject) => {
+				timer = setTimeout(() => {
+					const err = new Error(`Timeout ${ms}ms exceeded`);
+					err.name = "TimeoutError";
+					reject(err);
+				}, ms);
+			}),
+		]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+const VALID_PUBLIC_LMS_PATHS = new Set([
+	"/",
+	"/login",
+	"/forgot-password",
+	"/reset-password",
+	"/verify-email",
+]);
+
+function assertPortalUrlMatchesAuth(rawUrl, auth, expectedOrigin) {
+	const safeUrl = redactLog(sanitizeSingleLine(rawUrl, 300));
+	let parsed;
+	try {
+		parsed = new URL(rawUrl);
+	} catch {
+		throw new Error(`waitForAppScreenReady: URL không hợp lệ (${safeUrl})`);
+	}
+	if (expectedOrigin && parsed.origin !== expectedOrigin) {
+		throw new Error(
+			`waitForAppScreenReady: lệch origin (auth=${String(auth)}, expected=${expectedOrigin}, url=${safeUrl})`,
+		);
+	}
+	if (auth === "teacher") {
+		if (
+			parsed.pathname !== "/teacher" &&
+			!parsed.pathname.startsWith("/teacher/")
+		) {
+			throw new Error(
+				`waitForAppScreenReady: bị chuyển hướng khỏi /teacher (${safeUrl})`,
+			);
+		}
+	} else if (auth === "student") {
+		if (
+			parsed.pathname !== "/student" &&
+			!parsed.pathname.startsWith("/student/")
+		) {
+			throw new Error(
+				`waitForAppScreenReady: bị chuyển hướng khỏi /student (${safeUrl})`,
+			);
+		}
+	} else {
+		const normPath = parsed.pathname.replace(/\/+$/, "") || "/";
+		if (
+			!VALID_PUBLIC_LMS_PATHS.has(normPath) &&
+			!/^\/pay\/[^/]+$/.test(normPath)
+		) {
+			throw new Error(
+				`waitForAppScreenReady: URL ngoài allowlist công khai (${safeUrl})`,
+			);
+		}
+	}
+}
+
+/**
+ * Chờ ứng dụng SPA mount xong dữ liệu + DOM thật theo `auth` trên đúng `origin`,
+ * sau đó settle hậu-mount (`fonts.ready` + tối đa 1 lượt `networkidle` mỗi document
+ * với headroom + double-`rAF` + re-check) trước khi `runSteps`/`shoot`.
+ */
+export async function waitForAppScreenReady(
+	page,
+	{
+		auth,
+		origin,
+		timeoutMs = 30_000,
+		settleTimeoutMs = 4_000,
+		pollMs = 100,
+	} = {},
+) {
+	if (auth !== null && auth !== "teacher" && auth !== "student") {
+		throw new Error(
+			`waitForAppScreenReady: auth không hợp lệ: ${String(auth)}`,
+		);
+	}
+	const expectedOrigin =
+		origin !== undefined ? normalizeStrictOrigin(origin) : null;
+	if (
+		typeof timeoutMs !== "number" ||
+		!Number.isFinite(timeoutMs) ||
+		timeoutMs <= 0
+	) {
+		throw new Error(
+			`waitForAppScreenReady: timeoutMs không hợp lệ: ${String(timeoutMs)}`,
+		);
+	}
+	if (
+		typeof settleTimeoutMs !== "number" ||
+		!Number.isFinite(settleTimeoutMs) ||
+		settleTimeoutMs < 0
+	) {
+		throw new Error(
+			`waitForAppScreenReady: settleTimeoutMs không hợp lệ: ${String(settleTimeoutMs)}`,
+		);
+	}
+	if (typeof pollMs !== "number" || !Number.isFinite(pollMs) || pollMs <= 0) {
+		throw new Error(
+			`waitForAppScreenReady: pollMs không hợp lệ: ${String(pollMs)}`,
+		);
+	}
+
+	const deadline = Date.now() + timeoutMs;
+	let lastReason = "pending";
+	let lastUrl = "";
+	let networkIdleAttempted = false;
+	const headroom = Math.min(1_500, Math.floor(timeoutMs / 4));
+
+	const assertOpenAndOnPortal = () => {
+		if (typeof page?.isClosed === "function" && page.isClosed()) {
+			throw new Error(
+				`waitForAppScreenReady: page đã đóng (auth=${String(auth)})`,
+			);
+		}
+		lastUrl = String(page.url());
+		assertPortalUrlMatchesAuth(lastUrl, auth, expectedOrigin);
+	};
+
+	const sleepRemaining = async () => {
+		const remaining = deadline - Date.now();
+		if (remaining <= 0) return false;
+		await new Promise((resolve) =>
+			setTimeout(resolve, Math.min(pollMs, remaining)),
+		);
+		return true;
+	};
+
+	const throwIfFatal = (probeResult) => {
+		if (!probeResult?.fatal) return;
+		const safeFatal = redactLog(sanitizeSingleLine(probeResult.fatal));
+		const safeUrl = redactLog(sanitizeSingleLine(lastUrl, 300));
+		throw new Error(
+			`waitForAppScreenReady: ${probeResult.reason ?? "fatal"} (${safeFatal}) trên ${safeUrl}`,
+		);
+	};
+
+	const handleWaitError = async (err, { allowTimeout = false } = {}) => {
+		assertOpenAndOnPortal();
+		if (isTransientNavigationError(err)) {
+			networkIdleAttempted = false;
+			lastReason = "navigating";
+			const hasBudget = await sleepRemaining();
+			return hasBudget ? "retry" : "timeout";
+		}
+		if (allowTimeout && isTimeoutError(err)) return "continue";
+		throw err;
+	};
+
+	for (;;) {
+		assertOpenAndOnPortal();
+
+		let probe;
+		try {
+			probe = await page.evaluate(evaluateAppScreenReadiness, auth);
+		} catch (err) {
+			const action = await handleWaitError(err);
+			if (action === "retry") continue;
+			break;
+		}
+
+		throwIfFatal(probe);
+
+		if (!probe?.ready) {
+			lastReason = probe?.reason ?? "unknown";
+			if (!(await sleepRemaining())) break;
+			continue;
+		}
+
+		// Phase 2: settle hậu-mount trong phần ngân sách còn lại.
+		let phase2Action = "continue";
+		const remFonts = deadline - Date.now();
+		if (remFonts >= 50) {
+			try {
+				await awaitWithTimeout(
+					page.evaluate(() => document.fonts?.ready),
+					Math.min(2_000, remFonts),
+				);
+			} catch (err) {
+				phase2Action = await handleWaitError(err, { allowTimeout: true });
+			}
+		}
+		if (phase2Action === "retry") continue;
+		if (phase2Action === "timeout") break;
+
+		const remIdle = deadline - Date.now();
+		const idleBudget = Math.min(
+			settleTimeoutMs,
+			Math.max(0, remIdle - headroom),
+		);
+		if (
+			!networkIdleAttempted &&
+			settleTimeoutMs > 0 &&
+			idleBudget >= 50 &&
+			typeof page.waitForLoadState === "function"
+		) {
+			networkIdleAttempted = true;
+			try {
+				await page.waitForLoadState("networkidle", { timeout: idleBudget });
+			} catch (err) {
+				phase2Action = await handleWaitError(err, { allowTimeout: true });
+			}
+		}
+		if (phase2Action === "retry") continue;
+		if (phase2Action === "timeout") break;
+
+		const remRaf = deadline - Date.now();
+		if (remRaf >= 50) {
+			try {
+				await awaitWithTimeout(
+					page.evaluate(
+						() =>
+							new Promise((resolve) => {
+								let finished = false;
+								const done = () => {
+									if (!finished) {
+										finished = true;
+										resolve();
+									}
+								};
+								setTimeout(done, 250);
+								if (typeof requestAnimationFrame === "function") {
+									requestAnimationFrame(() => requestAnimationFrame(done));
+								} else {
+									done();
+								}
+							}),
+					),
+					Math.min(500, remRaf),
+				);
+			} catch (err) {
+				phase2Action = await handleWaitError(err, { allowTimeout: true });
+			}
+		}
+		if (phase2Action === "retry") continue;
+		if (phase2Action === "timeout") break;
+
+		assertOpenAndOnPortal();
+		let recheck;
+		try {
+			recheck = await page.evaluate(evaluateAppScreenReadiness, auth);
+		} catch (err) {
+			const action = await handleWaitError(err);
+			if (action === "retry") continue;
+			break;
+		}
+
+		throwIfFatal(recheck);
+
+		if (recheck?.ready) {
+			return;
+		}
+
+		lastReason = recheck?.reason ?? "unknown";
+		if (!(await sleepRemaining())) break;
+	}
+
+	const safeUrl = redactLog(sanitizeSingleLine(lastUrl, 300));
+	throw new Error(
+		`waitForAppScreenReady: timeout ${timeoutMs}ms (auth=${String(auth)}, reason=${lastReason}, url=${safeUrl})`,
+	);
+}
+
 /** Inline ESM boot script khởi chạy programmatic `startLmsServer` từ
  * `apps/lms/scripts/serve-lms.mjs` với `distDir` cô lập. Đọc `process.argv.slice(2)`
  * vì `process.argv[1]` luôn là sentinel `"design-compare-lms"` để guard
@@ -351,16 +855,23 @@ export function buildServeLmsBootArgs({
 const TOKEN_RE = /([?&]token=)[^\s&"']+/gi;
 const RESET_TOKEN_RE = /(\/api\/auth\/reset-password\/)[^?\s"'&]+/gi;
 const PAY_TOKEN_RE = /(\/pay\/)[A-Za-z0-9_-]{6,}/gi;
+const ENCODED_TOKEN_RE = /((?:%3F|%26)token%3D)(?:(?!%26|%23)[^\s"'&])+/gi;
+const ENCODED_RESET_TOKEN_RE =
+	/(%2Fapi%2Fauth%2Freset-password%2F)(?:(?!%3F|%26|%23)[^\s"'&])+/gi;
+const ENCODED_PAY_TOKEN_RE = /(%2Fpay%2F)[A-Za-z0-9_-]{6,}/gi;
 const GH_BEARER_RE = /((?:x-access-token:|Bearer\s+))[^\s@"']+/gi;
 const GH_PAT_RE =
 	/\b(gh[pousr]_[A-Za-z0-9_]{10,}|github_pat_[A-Za-z0-9_]{10,})\b/g;
 
-/** Redact capability token (verify/reset/pay/GitHub) khỏi log (#546). */
+/** Redact capability token (verify/reset/pay/GitHub, cả dạng thường lẫn percent-encoded) khỏi log (#546, #987). */
 export function redactLog(s) {
-	return s
+	return String(s ?? "")
 		.replace(TOKEN_RE, "$1[redacted]")
 		.replace(RESET_TOKEN_RE, "$1[redacted]")
 		.replace(PAY_TOKEN_RE, "$1[redacted]")
+		.replace(ENCODED_TOKEN_RE, "$1[redacted]")
+		.replace(ENCODED_RESET_TOKEN_RE, "$1[redacted]")
+		.replace(ENCODED_PAY_TOKEN_RE, "$1[redacted]")
 		.replace(GH_BEARER_RE, "$1[redacted]")
 		.replace(GH_PAT_RE, "$1[redacted]");
 }
