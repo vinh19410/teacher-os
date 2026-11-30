@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { vietnamTodayISO } from "@teacher-os/api/vietnam-date";
 import {
 	cleanup,
 	fireEvent,
@@ -2790,7 +2791,116 @@ describe("class detail → edit startDate before class starts", () => {
 		).toBe(false);
 	});
 
-	it("disables startDate in EditClassModal when viewer has ta role", async () => {
+	it("enables schedule and startDate in EditClassModal before opening date (even when opening confirmed), locks schedule on opening date, and locks both for started class or TA", async () => {
+		startKernelServer(
+			unstartedAutoSnapshot({
+				classes: [
+					classRow({
+						id: "cl-1",
+						name: "IELTS Writing Unstarted",
+						schedulingMode: "auto",
+						schedule: AUTO_SCHEDULE,
+						startDate: "2099-05-04",
+						sessionsTotal: 2,
+						openingConfirmedAt: "2026-11-24T06:00:00.000Z",
+						openingAnnouncementVersion: 1,
+					}),
+				],
+			}),
+		);
+		renderWithKernel(<ClassDetail />);
+
+		fireEvent.click(await screen.findByRole("button", { name: "Chỉnh sửa" }));
+		const editDialog = await screen.findByRole("dialog", {
+			name: "Chỉnh sửa lớp học",
+		});
+		expect(
+			(
+				within(editDialog).getByRole("button", {
+					name: "T2",
+				}) as HTMLButtonElement
+			).disabled,
+		).toBe(false);
+		expect(
+			(within(editDialog).getByLabelText("Giờ bắt đầu") as HTMLInputElement)
+				.disabled,
+		).toBe(false);
+		expect(
+			(within(editDialog).getByLabelText("Giờ kết thúc") as HTMLInputElement)
+				.disabled,
+		).toBe(false);
+		expect(
+			(within(editDialog).getByLabelText("Tổng số buổi") as HTMLInputElement)
+				.disabled,
+		).toBe(true);
+		expect(
+			(within(editDialog).getByLabelText("Ngày khai giảng") as HTMLInputElement)
+				.disabled,
+		).toBe(false);
+
+		// When startDate === todayVN (opening date reached) with upcoming lessons -> schedule locked, startDate enabled
+		cleanup();
+		const todayVN = vietnamTodayISO();
+		startKernelServer(
+			unstartedAutoSnapshot({
+				classes: [
+					classRow({
+						id: "cl-1",
+						name: "IELTS Writing Today",
+						schedulingMode: "auto",
+						schedule: AUTO_SCHEDULE,
+						startDate: todayVN,
+						sessionsTotal: 2,
+						openingConfirmedAt: "2026-11-24T06:00:00.000Z",
+						openingAnnouncementVersion: 1,
+					}),
+				],
+				lessons: [
+					lessonRow({
+						id: "les-1",
+						classId: "cl-1",
+						enrollmentId: "en-1",
+						day: 1,
+						date: todayVN,
+						status: "upcoming",
+					}),
+					lessonRow({
+						id: "les-2",
+						classId: "cl-1",
+						enrollmentId: "en-1",
+						day: 1,
+						date: "2099-05-11",
+						status: "upcoming",
+					}),
+				],
+			}),
+		);
+		renderWithKernel(<ClassDetail />);
+		fireEvent.click(await screen.findByRole("button", { name: "Chỉnh sửa" }));
+		const todayDialog = await screen.findByRole("dialog", {
+			name: "Chỉnh sửa lớp học",
+		});
+		expect(
+			(
+				within(todayDialog).getByRole("button", {
+					name: "T2",
+				}) as HTMLButtonElement
+			).disabled,
+		).toBe(true);
+		expect(
+			(within(todayDialog).getByLabelText("Giờ bắt đầu") as HTMLInputElement)
+				.disabled,
+		).toBe(true);
+		expect(
+			(
+				within(todayDialog).getByLabelText(
+					"Ngày khai giảng",
+				) as HTMLInputElement
+			).disabled,
+		).toBe(false);
+	});
+
+	it("disables both schedule and startDate in EditClassModal when viewer has ta role", async () => {
 		startKernelServer(
 			unstartedAutoSnapshot({
 				viewer: {
@@ -2805,6 +2915,17 @@ describe("class detail → edit startDate before class starts", () => {
 		const editDialog = await screen.findByRole("dialog", {
 			name: "Chỉnh sửa lớp học",
 		});
+		expect(
+			(
+				within(editDialog).getByRole("button", {
+					name: "T2",
+				}) as HTMLButtonElement
+			).disabled,
+		).toBe(true);
+		expect(
+			(within(editDialog).getByLabelText("Giờ bắt đầu") as HTMLInputElement)
+				.disabled,
+		).toBe(true);
 		expect(
 			(within(editDialog).getByLabelText("Ngày khai giảng") as HTMLInputElement)
 				.disabled,

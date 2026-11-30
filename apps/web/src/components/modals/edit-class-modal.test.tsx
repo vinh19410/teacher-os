@@ -688,9 +688,9 @@ describe("EditClassModal", () => {
 		expect(warning.textContent).not.toContain("Lớp hiện tại");
 	});
 
-	it("maps 409 CLASS_SCHEDULE_LOCKED to dedicated Vietnamese message", async () => {
+	it("maps 409 CLASS_SCHEDULE_LOCKED to dedicated Vietnamese message and refreshes snapshot", async () => {
 		const cls = makeClassGroup();
-		startKernelServer(snapshotFixture(), () => ({
+		const server = startKernelServer(snapshotFixture(), () => ({
 			status: 409,
 			body: {
 				error: "Class schedule is locked",
@@ -714,9 +714,9 @@ describe("EditClassModal", () => {
 		);
 
 		const alert = await within(dialog).findByRole("alert");
-		expect(alert.textContent).toContain(
-			"Lớp đã có buổi học thực tế nên không sửa được lịch học hoặc số buổi",
-		);
+		expect(alert.textContent).toContain("không sửa được lịch học hoặc số buổi");
+		expect(alert.textContent).toContain("Dữ liệu lớp đã được tải lại.");
+		await waitFor(() => expect(server.snapshotLoads).toBeGreaterThanOrEqual(2));
 		expect(onClose).not.toHaveBeenCalled();
 	});
 
@@ -1141,5 +1141,304 @@ describe("EditClassModal", () => {
 		expect(saveBtn.disabled).toBe(false);
 		fireEvent.click(saveBtn);
 		await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+	});
+
+	it("unlocks schedule controls before opening date on confirmed auto class, warns on live conflicts, reminds opening notification, and submits schedule without sessionsTotal/startDate", async () => {
+		const cls = makeClassGroup({
+			id: "cl-1",
+			name: "IELTS Đã Chốt Chưa Khai Giảng",
+			schedule: '{"days":[0],"start":"19:00","end":"20:30"}',
+			startDate: futureDate,
+			sessionsTotal: 4,
+			openingAnnouncementVersion: 1,
+			openingConfirmedAt: "2026-11-20T02:30:00.000Z",
+		});
+		const conflictingClass = makeClassGroup({
+			id: "cl-conflict",
+			name: "Lớp T4 20h",
+			schedule: '{"days":[2],"start":"20:00","end":"21:30"}',
+			startDate: futureDate,
+			sessionsTotal: 4,
+		});
+		const server = startKernelServer(snapshotFixture());
+		const onClose = vi.fn();
+		renderWithKernel(
+			<EditClassModal
+				open
+				onClose={onClose}
+				cls={cls}
+				hasRealSessions
+				isManual={false}
+				scheduleLocked={false}
+				scheduleLockReason={null}
+				canEditSchedule
+				startDateLocked={false}
+				startDateLockReason={null}
+				canEditStartDate
+				existingClasses={[cls, conflictingClass]}
+			/>,
+		);
+		const dialog = await screen.findByRole("dialog");
+
+		expect(
+			(within(dialog).getByRole("button", { name: "T2" }) as HTMLButtonElement)
+				.disabled,
+		).toBe(false);
+		expect(
+			(within(dialog).getByLabelText("Giờ bắt đầu") as HTMLInputElement)
+				.disabled,
+		).toBe(false);
+		expect(
+			(within(dialog).getByLabelText("Giờ kết thúc") as HTMLInputElement)
+				.disabled,
+		).toBe(false);
+		expect(
+			(within(dialog).getByLabelText("Tổng số buổi") as HTMLInputElement)
+				.disabled,
+		).toBe(true);
+		expect(
+			(within(dialog).getByLabelText("Ngày khai giảng") as HTMLInputElement)
+				.disabled,
+		).toBe(false);
+		expect(
+			within(dialog).queryByTestId("schedule-conflict-warning"),
+		).toBeNull();
+
+		// Switch weekday to T4 and time to 20:00-21:30 -> triggers live conflict warning and opening reminder
+		fireEvent.click(within(dialog).getByRole("button", { name: "T2" }));
+		fireEvent.click(within(dialog).getByRole("button", { name: "T4" }));
+		fireEvent.change(within(dialog).getByLabelText("Giờ bắt đầu"), {
+			target: { value: "20:00" },
+		});
+		fireEvent.change(within(dialog).getByLabelText("Giờ kết thúc"), {
+			target: { value: "21:30" },
+		});
+
+		expect(
+			within(dialog).getByTestId("schedule-conflict-warning").textContent,
+		).toContain("Lớp T4 20h");
+		expect(within(dialog).getByRole("note").textContent).toContain(
+			"Thông báo khai giảng",
+		);
+
+		fireEvent.click(
+			within(dialog).getByRole("button", { name: "Lưu thay đổi" }),
+		);
+		await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+		expect(server.writes).toEqual([
+			{
+				method: "PATCH",
+				path: "/api/classes/cl-1",
+				body: {
+					name: "IELTS Đã Chốt Chưa Khai Giảng",
+					type: "ielts",
+					level: "Band 7.0",
+					skills: ["Writing", "Speaking"],
+					mode: "Online",
+					tuitionFee: 3_500_000,
+					schedule: { days: [2], start: "20:00", end: "21:30" },
+				},
+			},
+		]);
+		expect(server.writes[0].body).not.toHaveProperty("sessionsTotal");
+		expect(server.writes[0].body).not.toHaveProperty("startDate");
+	});
+
+	it("unlocks schedule on unstarted manual class before opening date with manual copy and no false conflict warning", async () => {
+		const cls = makeClassGroup({
+			schedulingMode: "manual",
+			startDate: futureDate,
+			sessionsTotal: 2,
+		});
+		const overlapping = makeClassGroup({
+			id: "cl-other",
+			name: "Lớp trùng giờ",
+			schedule: '{"days":[1,3],"start":"20:00","end":"21:30"}',
+			startDate: futureDate,
+			sessionsTotal: 4,
+		});
+		const server = startKernelServer(snapshotFixture());
+		const onClose = vi.fn();
+		renderWithKernel(
+			<EditClassModal
+				open
+				onClose={onClose}
+				cls={cls}
+				hasRealSessions
+				isManual
+				scheduleLocked={false}
+				scheduleLockReason={null}
+				canEditSchedule
+				startDateLocked={false}
+				startDateLockReason={null}
+				canEditStartDate
+				existingClasses={[cls, overlapping]}
+			/>,
+		);
+		const dialog = await screen.findByRole("dialog");
+
+		expect(
+			within(dialog).getByTestId("schedule-locked-note").textContent,
+		).toContain("các buổi thủ công đã thêm giữ nguyên");
+		fireEvent.change(within(dialog).getByLabelText("Giờ bắt đầu"), {
+			target: { value: "20:00" },
+		});
+		fireEvent.change(within(dialog).getByLabelText("Giờ kết thúc"), {
+			target: { value: "21:30" },
+		});
+		expect(
+			within(dialog).queryByTestId("schedule-conflict-warning"),
+		).toBeNull();
+
+		fireEvent.click(
+			within(dialog).getByRole("button", { name: "Lưu thay đổi" }),
+		);
+		await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+		expect(server.writes[0].body).toMatchObject({
+			schedule: { days: [0, 2], start: "20:00", end: "21:30" },
+		});
+	});
+
+	it("locks schedule with opening-date-reached copy while keeping startDate enabled, locks both for TA, and resets draft schedule when locked after 409", async () => {
+		const cls = makeClassGroup({ startDate: vietnamTodayISO() });
+		startKernelServer(snapshotFixture());
+		renderWithKernel(
+			<EditClassModal
+				open
+				onClose={() => undefined}
+				cls={cls}
+				hasRealSessions
+				isManual={false}
+				scheduleLocked
+				scheduleLockReason="opening-date-reached"
+				canEditSchedule
+				startDateLocked={false}
+				startDateLockReason={null}
+				canEditStartDate
+				existingClasses={[cls]}
+			/>,
+		);
+		const reachedDialog = await screen.findByRole("dialog");
+		expect(
+			(
+				within(reachedDialog).getByRole("button", {
+					name: "T2",
+				}) as HTMLButtonElement
+			).disabled,
+		).toBe(true);
+		expect(
+			(within(reachedDialog).getByLabelText("Giờ bắt đầu") as HTMLInputElement)
+				.disabled,
+		).toBe(true);
+		expect(
+			(
+				within(reachedDialog).getByLabelText(
+					"Ngày khai giảng",
+				) as HTMLInputElement
+			).disabled,
+		).toBe(false);
+		expect(
+			within(reachedDialog).getByTestId("schedule-locked-note").textContent,
+		).toContain("đã đến ngày khai giảng");
+
+		cleanup();
+		const taServer = startKernelServer(snapshotFixture());
+		const onCloseTa = vi.fn();
+		renderWithKernel(
+			<EditClassModal
+				open
+				onClose={onCloseTa}
+				cls={makeClassGroup({ startDate: futureDate })}
+				hasRealSessions={false}
+				scheduleLocked={false}
+				canEditSchedule={false}
+				startDateLocked={false}
+				canEditStartDate={false}
+				existingClasses={[cls]}
+			/>,
+		);
+		const taDialog = await screen.findByRole("dialog");
+		expect(
+			(
+				within(taDialog).getByRole("button", {
+					name: "T2",
+				}) as HTMLButtonElement
+			).disabled,
+		).toBe(true);
+		expect(
+			(within(taDialog).getByLabelText("Giờ bắt đầu") as HTMLInputElement)
+				.disabled,
+		).toBe(true);
+		expect(
+			(within(taDialog).getByLabelText("Ngày khai giảng") as HTMLInputElement)
+				.disabled,
+		).toBe(true);
+		expect(
+			within(taDialog).getByText(
+				"Chỉ giáo viên phụ trách hoặc quản trị viên mới có thể thay đổi lịch học.",
+			),
+		).toBeTruthy();
+		fireEvent.change(within(taDialog).getByLabelText(/Tên lớp/), {
+			target: { value: "TA đổi tên" },
+		});
+		fireEvent.click(
+			within(taDialog).getByRole("button", { name: "Lưu thay đổi" }),
+		);
+		await waitFor(() => expect(onCloseTa).toHaveBeenCalledTimes(1));
+		expect(taServer.writes[0].body).not.toHaveProperty("schedule");
+		expect(taServer.writes[0].body).not.toHaveProperty("startDate");
+
+		// Reset draft schedule when scheduleLocked flips false -> true after 409 refresh
+		cleanup();
+		const resetCls = makeClassGroup({
+			schedule: '{"days":[0,2],"start":"19:00","end":"20:30"}',
+			startDate: futureDate,
+		});
+		startKernelServer(snapshotFixture(), () => ({
+			status: 409,
+			body: {
+				error: "Class schedule locked",
+				code: CLASS_ERROR_CODES.SCHEDULE_LOCKED,
+			},
+		}));
+		function ResetHarness() {
+			const [locked, setLocked] = useState(false);
+			return (
+				<>
+					<button type="button" onClick={() => setLocked(true)}>
+						lock-schedule
+					</button>
+					<EditClassModal
+						open
+						onClose={() => undefined}
+						cls={resetCls}
+						hasRealSessions
+						isManual={false}
+						scheduleLocked={locked}
+						scheduleLockReason={locked ? "opening-date-reached" : null}
+						canEditSchedule
+						startDateLocked={false}
+						canEditStartDate
+						existingClasses={[resetCls]}
+					/>
+				</>
+			);
+		}
+		renderWithKernel(<ResetHarness />);
+		const resetDialog = await screen.findByRole("dialog");
+		const startTimeInput = within(resetDialog).getByLabelText(
+			"Giờ bắt đầu",
+		) as HTMLInputElement;
+		fireEvent.change(startTimeInput, { target: { value: "20:00" } });
+		expect(startTimeInput.value).toBe("20:00");
+		fireEvent.click(
+			within(resetDialog).getByRole("button", { name: "Lưu thay đổi" }),
+		);
+		await within(resetDialog).findByRole("alert");
+		fireEvent.click(screen.getByRole("button", { name: "lock-schedule" }));
+		await waitFor(() => {
+			expect(startTimeInput.disabled).toBe(true);
+			expect(startTimeInput.value).toBe("19:00");
+		});
 	});
 });

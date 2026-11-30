@@ -1,7 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { resolveClassExpectedEndDate } from "@teacher-os/api/class-opening-email";
-import { evaluateClassStartDateEditability } from "@teacher-os/api/class-start-date";
+import {
+	evaluateClassScheduleEditability,
+	evaluateClassStartDateEditability,
+} from "@teacher-os/api/class-start-date";
 import {
 	CLASS_ERROR_CODES,
 	RECORDING_ERROR_CODES,
@@ -292,6 +295,25 @@ function ClassDetailRoute() {
 					attendance: l.attendance,
 					attendanceNote: l.attendanceNote,
 				})),
+				holidayCancelDates: holidayCancelDatesForClass,
+				holidayShifts: holidayShiftsForClass,
+			})
+		: { editable: false as const, reason: "class-started" as const };
+	const scheduleEditability = cls
+		? evaluateClassScheduleEditability({
+				startDate: cls.startDate,
+				todayVN: todayISOVietnam(),
+				schedule: cls.schedule,
+				sessionsTotal: cls.sessionsTotal,
+				isManual,
+				lessons: classLessonsForClass.map((l) => ({
+					date: l.date ?? null,
+					status: l.status,
+					enrollmentKey: l.sid,
+					attendance: l.attendance,
+					attendanceNote: l.attendanceNote,
+				})),
+				classSessionDates: classSessionsForClass.map((cs) => cs.date),
 				holidayCancelDates: holidayCancelDatesForClass,
 				holidayShifts: holidayShiftsForClass,
 			})
@@ -832,6 +854,9 @@ function ClassDetailRoute() {
 				cls={cls}
 				hasRealSessions={hasRealSessions}
 				isManual={isManual}
+				scheduleLocked={!scheduleEditability.editable}
+				scheduleLockReason={scheduleEditability.reason}
+				canEditSchedule={canToggleStatus}
 				startDateLocked={!startDateEditability.editable}
 				startDateLockReason={startDateEditability.reason}
 				canEditStartDate={canToggleStatus}
