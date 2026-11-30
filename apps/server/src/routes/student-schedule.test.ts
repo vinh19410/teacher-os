@@ -1,5 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
+import { studentScheduleResponseSchema } from "@teacher-os/api/contracts";
 import * as schema from "@teacher-os/db/schema/index";
 import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
@@ -349,17 +350,9 @@ describe("student schedule endpoint (GET /api/student/schedule)", () => {
 	test("3. Gộp bài học của mọi lớp active và sắp xếp theo trình tự thời gian toàn cục", async () => {
 		const res = await getSchedule("hoa", "org-1");
 		expect(res.status).toBe(200);
-		const data = (await res.json()) as {
-			classes: Array<{ id: string; name: string }>;
-			lessons: Array<{
-				id: string;
-				classId: string;
-				className: string;
-				date: string | null;
-				time: string;
-				topic: string;
-			}>;
-		};
+		const rawText = await res.text();
+		expect(rawText).not.toContain("hung@teacher.local");
+		const data = studentScheduleResponseSchema.parse(JSON.parse(rawText));
 
 		// 3 lớp active của Hoa trong org-1: class-1, class-2, class-legacy
 		expect(data.classes.map((c) => c.id).sort()).toEqual([
@@ -367,6 +360,13 @@ describe("student schedule endpoint (GET /api/student/schedule)", () => {
 			"class-2",
 			"class-legacy",
 		]);
+		for (const cls of data.classes) {
+			expect(cls.teacher).toEqual({
+				name: "Thầy Hùng",
+				email: "",
+				image: null,
+			});
+		}
 
 		// Các buổi có ngày phải được sắp xếp theo date ASC, time ASC
 		const dated = data.lessons.filter((l) => l.date !== null);

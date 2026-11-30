@@ -276,7 +276,7 @@ describe("ClassDetailView", () => {
 		expect(html).toContain("<h1");
 		expect(html).toContain("IELTS Detail");
 		expect(html).toContain("Đang học");
-		expect(html).toContain("Nhắn giáo viên");
+		expect(html).not.toContain("Nhắn giáo viên");
 		// Banner việc cần làm khi còn bài class_assignment chưa nộp.
 		expect(html).toContain("Bạn còn 1 bài chưa làm trong IELTS Detail");
 		expect(html).toContain('href="/learn/quizzes/ca-9"');
@@ -291,7 +291,8 @@ describe("ClassDetailView", () => {
 		expect(html).not.toContain("Số buổi đã học");
 		expect(html).not.toContain("Tiến độ khóa học");
 		expect(html).toContain("Cô Lan");
-		expect(html).toContain('href="mailto:lan@example.com"');
+		expect(html).not.toContain("lan@example.com");
+		expect(html).not.toContain("mailto:");
 		// Cả ClassInfoCard và Hành trình học đều không còn JourneySummitCard / Band 6.5 / 2/5 buổi.
 		expect(html).not.toContain("Band 6.5");
 		expect(html).not.toContain("2/5 buổi");
@@ -452,7 +453,8 @@ describe("ClassInfoCard", () => {
 		expect(html).toContain("Online");
 		expect(html).toContain("Giáo viên");
 		expect(html).toContain("Cô Lan");
-		expect(html).toContain('href="mailto:lan@example.com"');
+		expect(html).not.toContain("lan@example.com");
+		expect(html).not.toContain("mailto:");
 		expect(html).toContain("Khai giảng");
 		expect(html).toContain("Chủ Nhật, 01/03/2099");
 		expect(html).not.toContain("Khoá");

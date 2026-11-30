@@ -302,3 +302,12 @@ describe("ClassCard — Zoom join button", () => {
 		expect(screen.queryByRole("button", { name: "Vào lớp (Zoom)" })).toBeNull();
 	});
 });
+
+describe("ClassCard — teacher privacy", () => {
+	it("shows teacher name without rendering teacher email even if present in payload", () => {
+		render(<ClassCard cls={makeClass()} />);
+
+		expect(screen.getByText("Cô Lan")).toBeTruthy();
+		expect(screen.queryByText("lan@test.local")).toBeNull();
+	});
+});
