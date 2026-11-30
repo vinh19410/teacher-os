@@ -16,6 +16,8 @@ import {
 	libraryQuestionGroupSchema,
 } from "@teacher-os/api/library-contracts";
 import { assignmentPrompt } from "@teacher-os/db/schema/assignment-prompt";
+import { assignmentTestPart } from "@teacher-os/db/schema/assignment-test";
+import { classAssignment } from "@teacher-os/db/schema/class-assignment";
 import {
 	libraryTest,
 	libraryTestPart,
@@ -25,7 +27,7 @@ import {
 	studyPack,
 	studyPackItem,
 } from "@teacher-os/db/schema/study-pack";
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import type { Db } from "../app";
 
@@ -35,6 +37,18 @@ export const D1_PROMPT_CLONE_INSERT_CHUNK = 3;
 export const D1_PACK_ITEM_INSERT_CHUNK = 10;
 /** Standard D1 inArray chunk limit (#366 RT-F2). */
 export const D1_IN_ARRAY_CHUNK = 50;
+/** 10 conditional UPDATE statements per batch (30 binds per statement <= 100 D1 bind limit). */
+export const D1_PROMPT_REFRESH_BATCH_CHUNK = 10;
+/** 5 retire+insert pairs (10 statements) per atomic batch (<= 31 binds per statement). */
+export const D1_PROMPT_SUPERSEDE_PAIR_CHUNK = 5;
+export const SUPERSEDED_LIBRARY_REF_MARKER = "@superseded:";
+
+export function buildSupersededLibraryRef(
+	canonicalRef: string,
+	promptId: string,
+): string {
+	return `${canonicalRef}${SUPERSEDED_LIBRARY_REF_MARKER}${promptId}`;
+}
 
 function isStudyPackSkill(skill: string): skill is StudyPackSkill {
 	return (STUDY_PACK_SKILLS as readonly string[]).includes(skill);
@@ -680,9 +694,151 @@ export async function validateStudyPackItems(
 	return { ok: true, metadataByKey };
 }
 
+interface DesiredExercisePrompt {
+	task: string;
+	genre: string;
+	skill: string;
+	part: string;
+	type: string;
+	title: string;
+	band: string;
+	level: string;
+	source: string;
+	prompt: string;
+	intro: string;
+	passage: string;
+	transcript: string;
+	cueTopic: string;
+	cuePoints: string;
+	audioName: string;
+	audioUrl: string;
+	audioKey: string | null;
+	imageUrl: string;
+	questions: string;
+	optionBank: string;
+	groups: string;
+	note: string;
+	status: string;
+	writingPart: string | null;
+	writingType: string | null;
+	writingPrompt: string;
+	libraryRef: string;
+}
+
+function buildDesiredExercisePrompt(
+	row: typeof libraryExercise.$inferSelect,
+): DesiredExercisePrompt {
+	const audioUrl = row.audioUrl.trim();
+	const audioKey = row.audioKey?.trim() || null;
+	const audioName = extractAudioName(audioUrl || audioKey || "");
+	return {
+		task: "task2",
+		genre: "",
+		skill: row.skill,
+		part: row.part,
+		type: row.type,
+		title: row.title,
+		band: row.band,
+		level: row.level,
+		source: "",
+		prompt: "",
+		intro: row.intro,
+		passage: row.passage,
+		transcript: row.transcript,
+		cueTopic: "",
+		cuePoints: "",
+		audioName,
+		audioUrl,
+		audioKey,
+		imageUrl: "",
+		questions: row.questions,
+		optionBank: row.optionBank,
+		groups: "[]",
+		note: row.note,
+		status: "ready",
+		writingPart: null,
+		writingType: null,
+		writingPrompt: "",
+		libraryRef: studyPackSourceKey("library_exercise", row.id),
+	};
+}
+
+function toExercisePromptMutableFields(desired: DesiredExercisePrompt) {
+	return {
+		task: desired.task,
+		genre: desired.genre,
+		skill: desired.skill,
+		part: desired.part,
+		type: desired.type,
+		title: desired.title,
+		band: desired.band,
+		level: desired.level,
+		source: desired.source,
+		prompt: desired.prompt,
+		intro: desired.intro,
+		passage: desired.passage,
+		transcript: desired.transcript,
+		cueTopic: desired.cueTopic,
+		cuePoints: desired.cuePoints,
+		audioName: desired.audioName,
+		audioUrl: desired.audioUrl,
+		audioKey: desired.audioKey,
+		imageUrl: desired.imageUrl,
+		questions: desired.questions,
+		optionBank: desired.optionBank,
+		groups: desired.groups,
+		note: desired.note,
+		status: desired.status,
+		writingPart: desired.writingPart,
+		writingType: desired.writingType,
+		writingPrompt: desired.writingPrompt,
+	};
+}
+
+function isExercisePromptSynced(
+	existing: typeof assignmentPrompt.$inferSelect,
+	desired: DesiredExercisePrompt,
+): boolean {
+	return (
+		existing.task === desired.task &&
+		existing.genre === desired.genre &&
+		existing.skill === desired.skill &&
+		existing.part === desired.part &&
+		existing.type === desired.type &&
+		existing.title === desired.title &&
+		existing.band === desired.band &&
+		existing.level === desired.level &&
+		existing.source === desired.source &&
+		existing.prompt === desired.prompt &&
+		existing.intro === desired.intro &&
+		existing.passage === desired.passage &&
+		existing.transcript === desired.transcript &&
+		existing.cueTopic === desired.cueTopic &&
+		existing.cuePoints === desired.cuePoints &&
+		existing.audioName === desired.audioName &&
+		existing.audioUrl === desired.audioUrl &&
+		(existing.audioKey ?? null) === desired.audioKey &&
+		existing.imageUrl === desired.imageUrl &&
+		existing.questions === desired.questions &&
+		existing.optionBank === desired.optionBank &&
+		existing.groups === desired.groups &&
+		existing.note === desired.note &&
+		existing.status === desired.status &&
+		(existing.writingPart ?? null) === desired.writingPart &&
+		(existing.writingType ?? null) === desired.writingType &&
+		existing.writingPrompt === desired.writingPrompt
+	);
+}
+
 /**
  * Idempotently materialize library sources into org-scoped `assignment_prompt(ready)`
  * rows with `library_ref = "${sourceKind}:${sourceId}"`.
+ *
+ * - `library_test_part` preserves INF-03 (never overwrites existing org clones).
+ * - `library_exercise` automatically refreshes stale unreferenced prompts in-place
+ *   and supersedes referenced stale prompts (retiring `library_ref` to
+ *   `<ref>@superseded:<promptId>`) so existing class assignments/attempts keep
+ *   their original prompt while new assignments receive the updated exercise.
  */
 export async function materializePrompts(
 	db: Db,
@@ -771,7 +927,15 @@ export async function materializePrompts(
 		}
 	}
 
+	const staleExercises: Array<{
+		existing: typeof assignmentPrompt.$inferSelect;
+		desired: DesiredExercisePrompt;
+	}> = [];
+
 	if (exerciseIds.length > 0) {
+		const desiredByRef = new Map<string, DesiredExercisePrompt>();
+		const exerciseRefs: string[] = [];
+
 		for (let i = 0; i < exerciseIds.length; i += D1_IN_ARRAY_CHUNK) {
 			const slice = exerciseIds.slice(i, i + D1_IN_ARRAY_CHUNK);
 			const rows = await db
@@ -779,39 +943,45 @@ export async function materializePrompts(
 				.from(libraryExercise)
 				.where(inArray(libraryExercise.id, slice));
 			for (const row of rows) {
-				const libraryRef = studyPackSourceKey("library_exercise", row.id);
-				libraryRefs.push(libraryRef);
-				const audioUrl = row.audioUrl.trim();
-				const audioKey = row.audioKey?.trim() || null;
-				const audioName = extractAudioName(audioUrl || audioKey || "");
+				const desired = buildDesiredExercisePrompt(row);
+				desiredByRef.set(desired.libraryRef, desired);
+				exerciseRefs.push(desired.libraryRef);
+				libraryRefs.push(desired.libraryRef);
+			}
+		}
+
+		const existingByRef = new Map<
+			string,
+			typeof assignmentPrompt.$inferSelect
+		>();
+		for (let i = 0; i < exerciseRefs.length; i += D1_IN_ARRAY_CHUNK) {
+			const slice = exerciseRefs.slice(i, i + D1_IN_ARRAY_CHUNK);
+			const existingRows = await db
+				.select()
+				.from(assignmentPrompt)
+				.where(
+					and(
+						eq(assignmentPrompt.orgId, orgId),
+						inArray(assignmentPrompt.libraryRef, slice),
+					),
+				);
+			for (const row of existingRows) {
+				if (row.libraryRef) {
+					existingByRef.set(row.libraryRef, row);
+				}
+			}
+		}
+
+		for (const desired of desiredByRef.values()) {
+			const existing = existingByRef.get(desired.libraryRef);
+			if (!existing) {
 				toInsert.push({
 					id: crypto.randomUUID(),
 					orgId,
-					task: "task2",
-					genre: "",
-					skill: row.skill,
-					part: row.part,
-					type: row.type,
-					title: row.title,
-					band: row.band,
-					level: row.level,
-					source: "",
-					prompt: "",
-					intro: row.intro,
-					passage: row.passage,
-					transcript: row.transcript,
-					cueTopic: "",
-					cuePoints: "",
-					audioName,
-					audioUrl,
-					audioKey,
-					imageUrl: "",
-					questions: row.questions,
-					optionBank: row.optionBank,
-					note: row.note,
-					status: "ready",
-					libraryRef,
+					...desired,
 				});
+			} else if (!isExercisePromptSynced(existing, desired)) {
+				staleExercises.push({ existing, desired });
 			}
 		}
 	}
@@ -819,6 +989,143 @@ export async function materializePrompts(
 	for (let i = 0; i < toInsert.length; i += D1_PROMPT_CLONE_INSERT_CHUNK) {
 		const chunk = toInsert.slice(i, i + D1_PROMPT_CLONE_INSERT_CHUNK);
 		await db.insert(assignmentPrompt).values(chunk).onConflictDoNothing();
+	}
+
+	if (staleExercises.length > 0) {
+		const refreshedIds = new Set<string>();
+		for (
+			let i = 0;
+			i < staleExercises.length;
+			i += D1_PROMPT_REFRESH_BATCH_CHUNK
+		) {
+			const slice = staleExercises.slice(i, i + D1_PROMPT_REFRESH_BATCH_CHUNK);
+			const updateStatements = slice.map(({ existing, desired }) =>
+				db
+					.update(assignmentPrompt)
+					.set(toExercisePromptMutableFields(desired))
+					.where(
+						and(
+							eq(assignmentPrompt.id, existing.id),
+							eq(assignmentPrompt.orgId, orgId),
+							eq(assignmentPrompt.libraryRef, desired.libraryRef),
+							sql`NOT EXISTS (SELECT 1 FROM ${classAssignment} WHERE ${classAssignment.promptId} = ${assignmentPrompt.id})`,
+							sql`NOT EXISTS (SELECT 1 FROM ${assignmentTestPart} WHERE ${assignmentTestPart.promptId} = ${assignmentPrompt.id})`,
+							sql`NOT EXISTS (SELECT 1 FROM ${studyPackItem} WHERE ${studyPackItem.sourceKind} = 'org_prompt' AND ${studyPackItem.sourceId} = ${assignmentPrompt.id})`,
+						),
+					)
+					.returning({ id: assignmentPrompt.id }),
+			);
+			const [firstStmt, ...restStmts] = updateStatements;
+			if (!firstStmt) continue;
+			const batchResults = await db.batch([firstStmt, ...restStmts]);
+			for (const resultRows of batchResults) {
+				if (!Array.isArray(resultRows)) continue;
+				for (const row of resultRows as Array<{ id?: string }>) {
+					if (typeof row?.id === "string") {
+						refreshedIds.add(row.id);
+					}
+				}
+			}
+		}
+
+		const remaining = staleExercises.filter(
+			({ existing }) => !refreshedIds.has(existing.id),
+		);
+		if (remaining.length > 0) {
+			const remainingRefs = remaining.map(({ desired }) => desired.libraryRef);
+			const currentByRef = new Map<
+				string,
+				typeof assignmentPrompt.$inferSelect
+			>();
+			for (let i = 0; i < remainingRefs.length; i += D1_IN_ARRAY_CHUNK) {
+				const slice = remainingRefs.slice(i, i + D1_IN_ARRAY_CHUNK);
+				const currentRows = await db
+					.select()
+					.from(assignmentPrompt)
+					.where(
+						and(
+							eq(assignmentPrompt.orgId, orgId),
+							inArray(assignmentPrompt.libraryRef, slice),
+						),
+					);
+				for (const row of currentRows) {
+					if (row.libraryRef) {
+						currentByRef.set(row.libraryRef, row);
+					}
+				}
+			}
+
+			const supersedePairs: Array<[BatchItem<"sqlite">, BatchItem<"sqlite">]> =
+				[];
+			const fallbackInserts: Array<typeof assignmentPrompt.$inferInsert> = [];
+
+			for (const { desired } of remaining) {
+				const current = currentByRef.get(desired.libraryRef);
+				if (!current) {
+					fallbackInserts.push({
+						id: crypto.randomUUID(),
+						orgId,
+						...desired,
+					});
+					continue;
+				}
+				if (isExercisePromptSynced(current, desired)) {
+					continue;
+				}
+				supersedePairs.push([
+					db
+						.update(assignmentPrompt)
+						.set({
+							libraryRef: buildSupersededLibraryRef(
+								desired.libraryRef,
+								current.id,
+							),
+						})
+						.where(
+							and(
+								eq(assignmentPrompt.id, current.id),
+								eq(assignmentPrompt.orgId, orgId),
+								eq(assignmentPrompt.libraryRef, desired.libraryRef),
+							),
+						),
+					db
+						.insert(assignmentPrompt)
+						.values({
+							id: crypto.randomUUID(),
+							orgId,
+							...desired,
+						})
+						.onConflictDoNothing(),
+				]);
+			}
+
+			for (
+				let i = 0;
+				i < fallbackInserts.length;
+				i += D1_PROMPT_CLONE_INSERT_CHUNK
+			) {
+				const chunk = fallbackInserts.slice(
+					i,
+					i + D1_PROMPT_CLONE_INSERT_CHUNK,
+				);
+				await db.insert(assignmentPrompt).values(chunk).onConflictDoNothing();
+			}
+
+			for (
+				let i = 0;
+				i < supersedePairs.length;
+				i += D1_PROMPT_SUPERSEDE_PAIR_CHUNK
+			) {
+				const pairSlice = supersedePairs.slice(
+					i,
+					i + D1_PROMPT_SUPERSEDE_PAIR_CHUNK,
+				);
+				const flat = pairSlice.flat();
+				const [firstStmt, ...restStmts] = flat;
+				if (!firstStmt) continue;
+				await db.batch([firstStmt, ...restStmts]);
+			}
+		}
 	}
 
 	if (libraryRefs.length > 0) {

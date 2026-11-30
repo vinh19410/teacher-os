@@ -1093,6 +1093,67 @@ test("audit-663.yml triggers only on manual workflow_dispatch, is read-only, and
 	);
 });
 
+test("audit-1084.yml triggers only on manual workflow_dispatch, is read-only, masks org IDs, and shares deploy serialization", () => {
+	const raw = readFileSync(
+		join(repoRoot, ".github/workflows/audit-1084.yml"),
+		"utf8",
+	);
+	const code = stripComments(raw);
+
+	assert.doesNotMatch(
+		code,
+		/\bpush:/,
+		"audit-1084.yml must never trigger automatically on push",
+	);
+	assert.doesNotMatch(
+		code,
+		/\bpull_request:/,
+		"audit-1084.yml must never trigger on pull_request",
+	);
+	assert.match(
+		code,
+		/\bworkflow_dispatch:/,
+		"audit-1084.yml must trigger only on workflow_dispatch",
+	);
+	assertReadOnlyWorkflowPermissions(code, "audit-1084.yml");
+	assert.match(
+		code,
+		/group:\s*deploy-\$\{\{\s*inputs\.stage\s*==\s*'prod'\s*&&\s*'production'\s*\|\|\s*'staging'\s*\}\}/,
+		"audit-1084.yml must share the exact deploy concurrency group for stage serialization",
+	);
+	assert.match(
+		code,
+		/cancel-in-progress:\s*false/,
+		"audit-1084.yml must never cancel in-progress audit runs",
+	);
+	assert.match(
+		code,
+		/environment:\s*\$\{\{\s*inputs\.stage\s*==\s*'prod'\s*&&\s*'production'\s*\|\|\s*'staging'\s*\}\}/,
+		"audit-1084.yml must map stage to the matching GitHub Environment",
+	);
+	assert.doesNotMatch(
+		code,
+		/apply/,
+		"audit-1084.yml must never pass or mention any write mode",
+	);
+	assert.match(
+		code,
+		/pnpm exec tsx scripts\/audit-1084-study-pack-prompts\.ts --d1 --d1-stage "\$\{\{ inputs\.stage \}\}" --public-logs/,
+		"audit-1084.yml must run exactly the read-only audit command with --public-logs",
+	);
+	assert.doesNotMatch(
+		code,
+		/actions\/upload-artifact/,
+		"audit-1084.yml must never upload audit output as an artifact",
+	);
+	const secretRefs = [...new Set(code.match(/secrets\.[A-Z_]+/g) ?? [])];
+	assert.deepEqual(
+		secretRefs.sort(),
+		["secrets.CLOUDFLARE_ACCOUNT_ID", "secrets.CLOUDFLARE_API_TOKEN"],
+		"audit-1084.yml may only reference the two Cloudflare environment secrets",
+	);
+});
+
 test("cleanup-step-ielts.yml triggers only on manual workflow_dispatch, grants read permissions, and shares staging concurrency", () => {
 	const raw = readFileSync(
 		join(repoRoot, ".github/workflows/cleanup-step-ielts.yml"),
