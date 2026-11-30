@@ -126,7 +126,7 @@ export function zoomMeetingRoutes(deps: AppDeps) {
 				if (err instanceof ZoomIntegrationError) {
 					return c.json(
 						{ error: err.message, code: err.code },
-						err.status as 400 | 404 | 409 | 502 | 503,
+						err.status as 400 | 404 | 409 | 502 | 503 | 504,
 					);
 				}
 				return c.json(
@@ -174,7 +174,7 @@ export function zoomMeetingRoutes(deps: AppDeps) {
 			if (err instanceof ZoomIntegrationError) {
 				return c.json(
 					{ error: err.message, code: err.code },
-					err.status as 400 | 404 | 409 | 502 | 503,
+					err.status as 400 | 404 | 409 | 502 | 503 | 504,
 				);
 			}
 			return c.json(
@@ -229,7 +229,7 @@ export function zoomMeetingRoutes(deps: AppDeps) {
 				if (err instanceof ZoomIntegrationError) {
 					return c.json(
 						{ error: err.message, code: err.code },
-						err.status as 400 | 404 | 409 | 502 | 503,
+						err.status as 400 | 404 | 409 | 502 | 503 | 504,
 					);
 				}
 				return c.json(
@@ -306,6 +306,7 @@ export function zoomMeetingRoutes(deps: AppDeps) {
 				recordingSource: updated.recordingUrl ? "external" : null,
 				hasRecordingVideo: false,
 				recordingExpiresAt: null,
+				recordingPartial: false,
 				syncedAt: updated.syncedAt,
 				message: null,
 			});

@@ -8,6 +8,7 @@ import {
 	ChevronDown,
 	ChevronRight,
 	Clock,
+	Copy,
 	ExternalLink,
 	Film,
 	Paperclip,
@@ -34,6 +35,7 @@ import { DataTable } from "@/components/ui/data-table";
 import { Section } from "@/components/ui/section";
 import {
 	formatSessionDate,
+	isSafeHttpsUrl,
 	resolveClassSessions,
 	sessionAttendanceState,
 	sessionAttendanceTally,
@@ -65,7 +67,7 @@ import {
 import { todayISOVietnam } from "@/lib/week-grid";
 
 /** Space/Enter must not bubble past a CTA (parity with the roster modal). */
-const stopActionKeyPropagation = (e: KeyboardEvent<HTMLButtonElement>) => {
+const stopActionKeyPropagation = (e: KeyboardEvent<HTMLElement>) => {
 	if (e.key === " " || e.key === "Enter") e.stopPropagation();
 };
 
@@ -446,6 +448,12 @@ export function ClassSessionsSection({
 							rowActive &&
 							Boolean(meeting?.hasRecordingVideo) &&
 							meeting?.recordingStatus !== "expired";
+						const rowIsPartialR2 =
+							rowHasR2Video && Boolean(meeting?.recordingPartial);
+						const rowSafeOriginalZoomUrl =
+							rowIsPartialR2 && isSafeHttpsUrl(rowRecordingUrl)
+								? rowRecordingUrl.trim()
+								: "";
 						const rowRecordingExpired =
 							rowActive &&
 							meeting?.recordingStatus === "expired" &&
@@ -569,24 +577,82 @@ export function ClassSessionsSection({
 												</a>
 											)}
 											{rowHasR2Video ? (
-												<button
-													type="button"
-													onClick={() =>
-														setRecordingPlayer({
-															dateISO: s.dateISO,
-															title: info.title
-																? `Recording — ${info.title}`
-																: `Recording buổi ${formatSessionDate(s.dateISO)}`,
-															subtitle: `${formatSessionDate(s.dateISO)} · ${sessionTimeRange(s)}`,
-															expiresAt: meeting?.recordingExpiresAt ?? null,
-														})
-													}
-													onKeyDown={stopActionKeyPropagation}
-													className="inline-flex items-center gap-1 whitespace-nowrap rounded-sm font-medium text-foreground text-xs underline-offset-4 hover:underline focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
-												>
-													<Film aria-hidden="true" className="size-3.5" />
-													Xem recording
-												</button>
+												<>
+													<button
+														type="button"
+														onClick={() =>
+															setRecordingPlayer({
+																dateISO: s.dateISO,
+																title: info.title
+																	? `Recording — ${info.title}`
+																	: `Recording buổi ${formatSessionDate(s.dateISO)}`,
+																subtitle: `${formatSessionDate(s.dateISO)} · ${sessionTimeRange(s)}`,
+																expiresAt: meeting?.recordingExpiresAt ?? null,
+															})
+														}
+														onKeyDown={stopActionKeyPropagation}
+														className="inline-flex items-center gap-1 whitespace-nowrap rounded-sm font-medium text-foreground text-xs underline-offset-4 hover:underline focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
+													>
+														<Film aria-hidden="true" className="size-3.5" />
+														Xem recording
+													</button>
+													{rowIsPartialR2 && (
+														<>
+															<Badge variant="warn">Chỉ lưu đoạn chính</Badge>
+															{rowSafeOriginalZoomUrl && (
+																<a
+																	href={rowSafeOriginalZoomUrl}
+																	target="_blank"
+																	rel="noopener noreferrer"
+																	onKeyDown={stopActionKeyPropagation}
+																	className="inline-flex items-center gap-1 whitespace-nowrap font-medium text-foreground text-xs underline-offset-4 hover:underline focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
+																>
+																	Bản gốc Zoom
+																	<ExternalLink
+																		aria-hidden="true"
+																		className="size-3"
+																	/>
+																</a>
+															)}
+															{rowSafeOriginalZoomUrl &&
+																meeting?.recordingPassword && (
+																	<span className="inline-flex items-center gap-1 text-muted-foreground text-xs">
+																		<span>MK:</span>
+																		<span className="font-mono text-foreground">
+																			{meeting.recordingPassword}
+																		</span>
+																		<button
+																			type="button"
+																			aria-label="Sao chép mật khẩu bản gốc Zoom"
+																			onKeyDown={stopActionKeyPropagation}
+																			onClick={() => {
+																				const pw = meeting.recordingPassword;
+																				if (!pw) return;
+																				void navigator.clipboard
+																					.writeText(pw)
+																					.then(() =>
+																						toast.success(
+																							"Đã sao chép mật khẩu recording.",
+																						),
+																					)
+																					.catch(() =>
+																						toast.error(
+																							"Không sao chép được mật khẩu.",
+																						),
+																					);
+																			}}
+																			className="inline-flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
+																		>
+																			<Copy
+																				aria-hidden="true"
+																				className="size-3"
+																			/>
+																		</button>
+																	</span>
+																)}
+														</>
+													)}
+												</>
 											) : rowRecordingUrl ? (
 												<a
 													href={rowRecordingUrl}

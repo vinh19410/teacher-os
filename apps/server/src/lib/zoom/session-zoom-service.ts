@@ -32,6 +32,7 @@ import {
 	inArray,
 	isNotNull,
 	isNull,
+	lt,
 	lte,
 	ne,
 	or,
@@ -60,6 +61,12 @@ export interface ZoomServiceDeps {
 	/** Chạy dọn object R2 bù trừ ngoài vòng đời response (`waitUntil` ở Worker). */
 	runInBackground?: (promise: Promise<unknown>) => void;
 	now?: () => Date;
+	/** Đồng hồ đơn điệu (ms) để đo wall-clock tick budget độc lập với `now` trong test. */
+	monotonicNow?: () => number;
+	/** Giới hạn wall-clock cho 1 lượt tải + lưu R2 (mặc định 60s). */
+	reupTimeoutMs?: number;
+	/** Giới hạn wall-clock cho 1 lượt cron sync (mặc định 90s). */
+	tickBudgetMs?: number;
 }
 
 const MAX_AUTO_PROVISION_ON_CREATE = 5;
@@ -72,10 +79,53 @@ const MAX_CRON_SCAN_ROWS = 30;
 const CRON_MIN_AFTER_END_MS = 5 * 60_000;
 const CRON_MAX_AFTER_END_MS = 72 * 3600_000;
 const CRON_FAILED_RETRY_MS = 60 * 60_000;
+const REUP_LEASE_MS = 3 * 60_000;
+const MAX_CRON_REUP_ATTEMPTS = 3;
+const REUP_BACKOFF_MS = [60 * 60_000, 3 * 60 * 60_000] as const;
+const ZOOM_REUP_TOTAL_TIMEOUT_MS = 60_000;
+const CRON_TICK_BUDGET_MS = 90_000;
 const RECORDING_RETENTION_MS = RECORDING_RETENTION_DAYS * 24 * 60 * 60 * 1000;
 
 const RECORDING_TIMEOUT_MESSAGE =
 	"Không tìm thấy cloud recording trên Zoom sau 72 giờ (có thể hết dung lượng cloud hoặc buổi không được ghi).";
+const PARTIAL_RECORDING_MESSAGE =
+	"Buổi học có nhiều đoạn ghi hình: chỉ lưu đoạn chính, bản gốc vẫn giữ trên Zoom.";
+const REUP_EXHAUSTED_MESSAGE =
+	"Không thể tự động lưu video lên hệ thống sau nhiều lần thử (file quá lớn hoặc vượt giới hạn xử lý); đang tạm dùng link Zoom.";
+const REUP_IN_PROGRESS_MESSAGE =
+	"Hệ thống đang tải recording lên kho lưu trữ, vui lòng thử lại sau ít phút.";
+
+function isActiveLease(
+	leaseUntil: Date | null | undefined,
+	now: Date,
+): boolean {
+	return Boolean(leaseUntil && leaseUntil.getTime() > now.getTime());
+}
+
+function computePendingPollBackoffMs(
+	elapsedSinceEndMs: number | undefined,
+): number {
+	if (elapsedSinceEndMs === undefined || elapsedSinceEndMs < 60 * 60_000) {
+		return 9 * 60_000;
+	}
+	if (elapsedSinceEndMs < 6 * 60 * 60_000) {
+		return 30 * 60_000;
+	}
+	if (elapsedSinceEndMs < 24 * 60 * 60_000) {
+		return 2 * 60 * 60_000;
+	}
+	return 6 * 60 * 60_000;
+}
+
+function computePendingNextRetryAt(nowMs: number, sessionEndMs?: number): Date {
+	const elapsed =
+		sessionEndMs !== undefined ? Math.max(0, nowMs - sessionEndMs) : undefined;
+	const rawNextMs = nowMs + computePendingPollBackoffMs(elapsed);
+	if (sessionEndMs !== undefined) {
+		return new Date(Math.min(rawNextMs, sessionEndMs + CRON_MAX_AFTER_END_MS));
+	}
+	return new Date(rawNextMs);
+}
 
 function isStorageExpired(
 	storageKey: string | null | undefined,
@@ -210,6 +260,57 @@ async function tryTrashZoomRecording(
 	}
 }
 
+function formatSyncRowResponse(
+	winner: typeof classSessionMeeting.$inferSelect,
+	now: Date,
+	overrideMessage?: string | null,
+): SessionRecordingSyncResponse {
+	const winnerExpired =
+		winner.recordingStatus === "expired" ||
+		isStorageExpired(
+			winner.recordingStorageKey,
+			winner.recordingExpiresAt,
+			now,
+		);
+	const winnerHasVideo = Boolean(winner.recordingStorageKey) && !winnerExpired;
+	const isPartialR2 = winnerHasVideo && Boolean(winner.recordingPartial);
+	const exposeZoomLink = !winnerExpired && (!winnerHasVideo || isPartialR2);
+	const rawStatus = winnerExpired
+		? "expired"
+		: (winner.recordingStatus as RecordingStatus) || "ready";
+	const winnerStatus: RecordingStatus =
+		overrideMessage === REUP_IN_PROGRESS_MESSAGE && rawStatus === "none"
+			? "pending"
+			: rawStatus;
+	return {
+		status: winnerStatus,
+		recordingUrl: exposeZoomLink ? winner.recordingUrl : "",
+		recordingPassword: exposeZoomLink
+			? (winner.recordingPassword ?? null)
+			: null,
+		recordingSource: winnerHasVideo
+			? "r2"
+			: !winnerExpired && winner.recordingUrl
+				? "external"
+				: null,
+		hasRecordingVideo: winnerHasVideo,
+		recordingExpiresAt: winner.recordingExpiresAt
+			? winner.recordingExpiresAt.toISOString()
+			: null,
+		recordingZoomTrashStatus: normalizeTrashStatus(
+			winner.recordingZoomTrashStatus,
+		),
+		recordingPartial: isPartialR2,
+		syncedAt: (winner.recordingSyncedAt ?? now).toISOString(),
+		message:
+			overrideMessage !== undefined
+				? overrideMessage
+				: isPartialR2
+					? PARTIAL_RECORDING_MESSAGE
+					: (winner.recordingError ?? null),
+	};
+}
+
 async function readWinnerSyncResponse(
 	db: Db,
 	meetingId: string,
@@ -227,39 +328,13 @@ async function readWinnerSyncResponse(
 			404,
 		);
 	}
-	const winnerExpired =
-		winner.recordingStatus === "expired" ||
-		isStorageExpired(
-			winner.recordingStorageKey,
-			winner.recordingExpiresAt,
-			now,
-		);
-	const winnerHasVideo = Boolean(winner.recordingStorageKey) && !winnerExpired;
-	const winnerStatus: RecordingStatus = winnerExpired
-		? "expired"
-		: (winner.recordingStatus as RecordingStatus) || "ready";
-	return {
-		status: winnerStatus,
-		recordingUrl: winnerHasVideo || winnerExpired ? "" : winner.recordingUrl,
-		recordingPassword:
-			winnerHasVideo || winnerExpired
-				? null
-				: (winner.recordingPassword ?? null),
-		recordingSource: winnerHasVideo
-			? "r2"
-			: !winnerExpired && winner.recordingUrl
-				? "external"
-				: null,
-		hasRecordingVideo: winnerHasVideo,
-		recordingExpiresAt: winner.recordingExpiresAt
-			? winner.recordingExpiresAt.toISOString()
-			: null,
-		recordingZoomTrashStatus: normalizeTrashStatus(
-			winner.recordingZoomTrashStatus,
-		),
-		syncedAt: (winner.recordingSyncedAt ?? now).toISOString(),
-		message: winner.recordingError ?? null,
-	};
+	if (
+		isActiveLease(winner.recordingReupLeaseUntil, now) &&
+		!hasLiveR2Recording(winner, now)
+	) {
+		return formatSyncRowResponse(winner, now, REUP_IN_PROGRESS_MESSAGE);
+	}
+	return formatSyncRowResponse(winner, now);
 }
 
 function resolveZoomClient(deps: ZoomServiceDeps): ZoomClient {
@@ -1260,6 +1335,8 @@ export async function syncRecordingForOccurrence(
 		classId: string;
 		dateISO: string;
 		cachedClient?: ZoomClient;
+		trigger?: "manual" | "cron";
+		sessionEndMs?: number;
 	},
 ): Promise<SessionRecordingSyncResponse> {
 	const [meeting] = await deps.db
@@ -1284,6 +1361,8 @@ export async function syncRecordingForOccurrence(
 
 	const client = input.cachedClient ?? resolveZoomClient(deps);
 	const now = deps.now ? deps.now() : new Date();
+	const trigger = input.trigger ?? "manual";
+	const reupTimeoutMs = deps.reupTimeoutMs ?? ZOOM_REUP_TOTAL_TIMEOUT_MS;
 	const oldKeyExpired = isStorageExpired(
 		meeting.recordingStorageKey,
 		meeting.recordingExpiresAt,
@@ -1298,29 +1377,38 @@ export async function syncRecordingForOccurrence(
 				deps.db,
 				client,
 				meeting.id,
-				meeting.zoomMeetingId,
+				meeting.recordingZoomMeetingUuid ?? meeting.zoomMeetingId,
 				meeting.recordingStorageKey,
 				now,
 			);
 		}
+		const isPartialR2 = Boolean(meeting.recordingPartial);
 		return {
 			status: "ready",
-			recordingUrl: "",
-			recordingPassword: null,
+			recordingUrl: isPartialR2 ? meeting.recordingUrl : "",
+			recordingPassword: isPartialR2
+				? (meeting.recordingPassword ?? null)
+				: null,
 			recordingSource: "r2",
 			hasRecordingVideo: true,
 			recordingExpiresAt: meeting.recordingExpiresAt
 				? meeting.recordingExpiresAt.toISOString()
 				: null,
 			recordingZoomTrashStatus: trashStatus,
+			recordingPartial: isPartialR2,
 			syncedAt: (meeting.recordingSyncedAt ?? now).toISOString(),
-			message: null,
+			message: isPartialR2 ? PARTIAL_RECORDING_MESSAGE : null,
 		};
+	}
+
+	// Lease đang còn hiệu lực (< 3 phút): không tải lại trùng lặp.
+	if (isActiveLease(meeting.recordingReupLeaseUntil, now)) {
+		return formatSyncRowResponse(meeting, now, REUP_IN_PROGRESS_MESSAGE);
 	}
 
 	// CAS lạc quan theo snapshot trạng thái recording đã đọc ở đầu lượt sync:
 	// ngăn mọi lệnh ghi đè bản ghi vừa bị sửa đồng thời bởi luồng sync khác hoặc PUT /recording (link tay).
-	const expectedRecordingState = and(
+	const expectedPreClaimState = and(
 		eq(classSessionMeeting.id, meeting.id),
 		meeting.recordingStorageKey === null
 			? isNull(classSessionMeeting.recordingStorageKey)
@@ -1333,7 +1421,80 @@ export async function syncRecordingForOccurrence(
 		meeting.recordingSyncedAt === null
 			? isNull(classSessionMeeting.recordingSyncedAt)
 			: eq(classSessionMeeting.recordingSyncedAt, meeting.recordingSyncedAt),
+		or(
+			isNull(classSessionMeeting.recordingReupLeaseUntil),
+			lte(classSessionMeeting.recordingReupLeaseUntil, now),
+		),
 	);
+
+	// Nếu lượt thử cron trước (lần thứ 3) bị runtime kill giữa chừng và nay lease đã hết hạn:
+	// chỉ gọi getRecording() nhẹ để lưu link Zoom fallback, tuyệt đối không tải lại MP4.
+	if (
+		trigger === "cron" &&
+		meeting.recordingReupAttempts >= MAX_CRON_REUP_ATTEMPTS
+	) {
+		const lightRec = await client.getRecording(meeting.zoomMeetingId);
+		const fallbackPatch =
+			lightRec.status === "ready"
+				? {
+						recordingUrl: lightRec.shareUrl,
+						recordingPassword: lightRec.password,
+						recordingStatus: "failed" as const,
+						recordingError: REUP_EXHAUSTED_MESSAGE,
+						recordingSyncedAt: now,
+						recordingStorageKey: null,
+						recordingSizeBytes: null,
+						recordingMimeType: null,
+						recordingUploadedAt: null,
+						recordingExpiresAt: null,
+						recordingZoomTrashStatus: "none" as const,
+						recordingPartial: false,
+						recordingZoomMeetingUuid: null,
+						recordingReupLeaseUntil: null,
+						recordingNextRetryAt: null,
+					}
+				: {
+						recordingStatus: "failed" as const,
+						recordingError: REUP_EXHAUSTED_MESSAGE,
+						recordingSyncedAt: now,
+						recordingReupLeaseUntil: null,
+						recordingNextRetryAt: null,
+					};
+		const claimedExhausted = await deps.db
+			.update(classSessionMeeting)
+			.set(fallbackPatch)
+			.where(expectedPreClaimState)
+			.returning({ id: classSessionMeeting.id });
+		if (claimedExhausted.length === 0) {
+			return readWinnerSyncResponse(deps.db, meeting.id, now);
+		}
+		if (oldKeyExpired && meeting.recordingStorageKey) {
+			await deleteRecordingObjectBestEffort(
+				deps.recordingStore,
+				meeting.recordingStorageKey,
+				{ id: meeting.id, reason: "exhausted-replaced-expired-recording" },
+				deps.runInBackground,
+			);
+		}
+		const fallbackUrl =
+			lightRec.status === "ready" ? lightRec.shareUrl : meeting.recordingUrl;
+		const fallbackPassword =
+			lightRec.status === "ready"
+				? lightRec.password
+				: meeting.recordingPassword;
+		return {
+			status: "failed",
+			recordingUrl: fallbackUrl,
+			recordingPassword: fallbackPassword,
+			recordingSource: fallbackUrl ? "external" : null,
+			hasRecordingVideo: false,
+			recordingExpiresAt: null,
+			recordingZoomTrashStatus: "none",
+			recordingPartial: false,
+			syncedAt: now.toISOString(),
+			message: REUP_EXHAUSTED_MESSAGE,
+		};
+	}
 
 	const rec = await client.getRecording(meeting.zoomMeetingId);
 
@@ -1349,9 +1510,14 @@ export async function syncRecordingForOccurrence(
 					recordingUrl: "",
 					recordingPassword: null,
 					recordingError: null,
+					recordingPartial: false,
+					recordingZoomMeetingUuid: null,
+					recordingReupAttempts: 0,
+					recordingReupLeaseUntil: null,
+					recordingNextRetryAt: null,
 					recordingSyncedAt: now,
 				})
-				.where(expectedRecordingState)
+				.where(expectedPreClaimState)
 				.returning({ id: classSessionMeeting.id });
 			if (claimedExpired.length === 0) {
 				return readWinnerSyncResponse(deps.db, meeting.id, now);
@@ -1374,6 +1540,7 @@ export async function syncRecordingForOccurrence(
 				recordingZoomTrashStatus: normalizeTrashStatus(
 					meeting.recordingZoomTrashStatus,
 				),
+				recordingPartial: false,
 				syncedAt: now.toISOString(),
 				message: "Recording đã hết hạn lưu trữ (90 ngày).",
 			};
@@ -1392,19 +1559,26 @@ export async function syncRecordingForOccurrence(
 				recordingZoomTrashStatus: normalizeTrashStatus(
 					meeting.recordingZoomTrashStatus,
 				),
+				recordingPartial: false,
 				syncedAt: (meeting.recordingSyncedAt ?? now).toISOString(),
 				message: "Recording đã hết hạn lưu trữ (90 ngày).",
 			};
 		}
 
+		const nextPendingRetryAt = computePendingNextRetryAt(
+			now.getTime(),
+			input.sessionEndMs,
+		);
 		const claimedPending = await deps.db
 			.update(classSessionMeeting)
 			.set({
 				recordingStatus: "pending",
 				recordingError: null,
 				recordingSyncedAt: now,
+				recordingReupLeaseUntil: null,
+				recordingNextRetryAt: nextPendingRetryAt,
 			})
-			.where(expectedRecordingState)
+			.where(expectedPreClaimState)
 			.returning({ id: classSessionMeeting.id });
 		if (claimedPending.length === 0) {
 			return readWinnerSyncResponse(deps.db, meeting.id, now);
@@ -1420,6 +1594,7 @@ export async function syncRecordingForOccurrence(
 			recordingZoomTrashStatus: normalizeTrashStatus(
 				meeting.recordingZoomTrashStatus,
 			),
+			recordingPartial: false,
 			syncedAt: now.toISOString(),
 			message:
 				"Recording chưa sẵn sàng trên Zoom. Hệ thống sẽ tiếp tục kiểm tra định kỳ.",
@@ -1430,6 +1605,8 @@ export async function syncRecordingForOccurrence(
 	// CAS guard lạc quan đảm bảo luồng lỗi muộn không bao giờ ghi đè bản ghi R2 hoặc link tay vừa commit.
 	const saveZoomFallback = async (
 		errMsg: string,
+		casWhere: ReturnType<typeof and>,
+		nextRetryAt: Date | null,
 	): Promise<SessionRecordingSyncResponse> => {
 		const truncated = errMsg.slice(0, 300);
 		const claimedFallback = await deps.db
@@ -1446,8 +1623,12 @@ export async function syncRecordingForOccurrence(
 				recordingUploadedAt: null,
 				recordingExpiresAt: null,
 				recordingZoomTrashStatus: "none",
+				recordingPartial: false,
+				recordingZoomMeetingUuid: null,
+				recordingReupLeaseUntil: null,
+				recordingNextRetryAt: nextRetryAt,
 			})
-			.where(expectedRecordingState)
+			.where(casWhere)
 			.returning({ id: classSessionMeeting.id });
 
 		if (claimedFallback.length === 0) {
@@ -1471,6 +1652,7 @@ export async function syncRecordingForOccurrence(
 			hasRecordingVideo: false,
 			recordingExpiresAt: null,
 			recordingZoomTrashStatus: "none",
+			recordingPartial: false,
 			syncedAt: now.toISOString(),
 			message: truncated,
 		};
@@ -1479,31 +1661,89 @@ export async function syncRecordingForOccurrence(
 	if (!deps.recordingStore) {
 		return saveZoomFallback(
 			"Chưa cấu hình kho lưu trữ R2 (RECORDINGS); đang tạm dùng link Zoom.",
+			expectedPreClaimState,
+			new Date(now.getTime() + CRON_FAILED_RETRY_MS),
 		);
 	}
 
 	if (!rec.primaryFile) {
 		return saveZoomFallback(
 			"Zoom chưa có file video MP4 để lưu lên R2; đang tạm dùng link Zoom.",
+			expectedPreClaimState,
+			new Date(now.getTime() + CRON_FAILED_RETRY_MS),
 		);
 	}
 
 	if (!client.downloadRecordingFile) {
 		return saveZoomFallback(
 			"Zoom client không hỗ trợ tải file MP4; đang tạm dùng link Zoom.",
+			expectedPreClaimState,
+			new Date(now.getTime() + CRON_FAILED_RETRY_MS),
 		);
 	}
+
+	// Claim lease 3 phút + tăng attempts + đặt backoff phòng trường hợp runtime kill giữa lúc tải.
+	const nextAttempts = meeting.recordingReupAttempts + 1;
+	const claimLeaseUntil = new Date(now.getTime() + REUP_LEASE_MS);
+	const backoffMs = REUP_BACKOFF_MS[nextAttempts - 1];
+	const claimNextRetryAt =
+		nextAttempts >= MAX_CRON_REUP_ATTEMPTS
+			? claimLeaseUntil
+			: new Date(now.getTime() + (backoffMs ?? CRON_FAILED_RETRY_MS));
+
+	const claimedLease = await deps.db
+		.update(classSessionMeeting)
+		.set({
+			recordingReupAttempts: nextAttempts,
+			recordingReupLeaseUntil: claimLeaseUntil,
+			recordingNextRetryAt: claimNextRetryAt,
+			recordingSyncedAt: now,
+		})
+		.where(expectedPreClaimState)
+		.returning({ id: classSessionMeeting.id });
+
+	if (claimedLease.length === 0) {
+		return readWinnerSyncResponse(deps.db, meeting.id, now);
+	}
+
+	const expectedPostClaimState = and(
+		eq(classSessionMeeting.id, meeting.id),
+		meeting.recordingStorageKey === null
+			? isNull(classSessionMeeting.recordingStorageKey)
+			: eq(
+					classSessionMeeting.recordingStorageKey,
+					meeting.recordingStorageKey,
+				),
+		eq(classSessionMeeting.recordingStatus, meeting.recordingStatus),
+		eq(classSessionMeeting.recordingUrl, meeting.recordingUrl),
+		eq(classSessionMeeting.recordingReupLeaseUntil, claimLeaseUntil),
+		eq(classSessionMeeting.recordingReupAttempts, nextAttempts),
+	);
 
 	const storageKey = `${input.orgId}/${input.classId}/${input.dateISO}/${crypto.randomUUID()}.mp4`;
 	let downloaded: ZoomRecordingDownloadResult;
 	let putRes: RecordingPutResult;
+	const reupController = new AbortController();
+	const reupTimer = setTimeout(
+		() =>
+			reupController.abort(
+				new ZoomIntegrationError(
+					ZOOM_ERROR_CODES.API_ERROR,
+					"Tải recording từ Zoom quá thời gian chờ.",
+					504,
+				),
+			),
+		reupTimeoutMs,
+	);
 	try {
 		downloaded = await client.downloadRecordingFile(
 			rec.primaryFile.downloadUrl,
+			{ signal: reupController.signal },
 		);
 		putRes = await deps.recordingStore.putStream(storageKey, downloaded.body, {
 			contentType: downloaded.contentType,
 			declaredSize: downloaded.contentLength,
+			signal: reupController.signal,
 		});
 	} catch (err) {
 		await deps.recordingStore.delete(storageKey).catch(() => {});
@@ -1511,11 +1751,18 @@ export async function syncRecordingForOccurrence(
 			err instanceof Error
 				? err.message
 				: "Không thể tải video recording từ Zoom lên R2.";
-		return saveZoomFallback(msg);
+		const fallbackNextRetryAt =
+			nextAttempts >= MAX_CRON_REUP_ATTEMPTS
+				? null
+				: new Date(now.getTime() + (backoffMs ?? CRON_FAILED_RETRY_MS));
+		return saveZoomFallback(msg, expectedPostClaimState, fallbackNextRetryAt);
+	} finally {
+		clearTimeout(reupTimer);
 	}
 
-	const expiresAt = new Date(now.getTime() + RECORDING_RETENTION_MS);
-	// Chỉ một đoạn được lưu lên R2 → giữ bản gốc trên Zoom ("none" không bị cron Trash lại).
+	const commitNow = deps.now ? deps.now() : new Date();
+	const expiresAt = new Date(commitNow.getTime() + RECORDING_RETENTION_MS);
+	// Chỉ một đoạn được lưu lên R2 → giữ bản gốc + cờ partial cho giáo viên và không Trash.
 	const keepZoomOriginal = rec.hasMultipleSegments === true;
 	let claimed: Array<{ id: string }>;
 	try {
@@ -1525,26 +1772,41 @@ export async function syncRecordingForOccurrence(
 				recordingStorageKey: storageKey,
 				recordingSizeBytes: putRes.sizeBytes,
 				recordingMimeType: downloaded.contentType,
-				recordingUploadedAt: now,
+				recordingUploadedAt: commitNow,
 				recordingExpiresAt: expiresAt,
 				recordingStatus: "ready",
-				recordingUrl: "",
-				recordingPassword: null,
+				recordingUrl: keepZoomOriginal ? rec.shareUrl : "",
+				recordingPassword: keepZoomOriginal ? rec.password : null,
+				recordingPartial: keepZoomOriginal,
+				recordingZoomMeetingUuid: rec.instanceUuid ?? null,
+				recordingReupAttempts: 0,
+				recordingReupLeaseUntil: null,
+				recordingNextRetryAt: null,
 				recordingError: null,
-				recordingSyncedAt: now,
+				recordingSyncedAt: commitNow,
 				recordingZoomTrashStatus: keepZoomOriginal ? "none" : "pending",
 			})
-			.where(expectedRecordingState)
+			.where(expectedPostClaimState)
 			.returning({ id: classSessionMeeting.id });
 	} catch (err) {
 		await deps.recordingStore.delete(storageKey).catch(() => {});
+		await deps.db
+			.update(classSessionMeeting)
+			.set({ recordingReupLeaseUntil: null })
+			.where(
+				and(
+					eq(classSessionMeeting.id, meeting.id),
+					eq(classSessionMeeting.recordingReupLeaseUntil, claimLeaseUntil),
+				),
+			)
+			.catch(() => {});
 		throw err;
 	}
 
 	// Thua race đồng thời: xoá bản dư vừa đẩy lên R2 và trả trạng thái của lượt thắng.
 	if (claimed.length === 0) {
 		await deps.recordingStore.delete(storageKey).catch(() => {});
-		return readWinnerSyncResponse(deps.db, meeting.id, now);
+		return readWinnerSyncResponse(deps.db, meeting.id, commitNow);
 	}
 
 	if (
@@ -1567,23 +1829,22 @@ export async function syncRecordingForOccurrence(
 				deps.db,
 				client,
 				meeting.id,
-				meeting.zoomMeetingId,
+				rec.instanceUuid ?? meeting.zoomMeetingId,
 				storageKey,
-				now,
+				commitNow,
 			);
 
 	return {
 		status: "ready",
-		recordingUrl: "",
-		recordingPassword: null,
+		recordingUrl: keepZoomOriginal ? rec.shareUrl : "",
+		recordingPassword: keepZoomOriginal ? rec.password : null,
 		recordingSource: "r2",
 		hasRecordingVideo: true,
 		recordingExpiresAt: expiresAt.toISOString(),
 		recordingZoomTrashStatus: finalTrashStatus,
-		syncedAt: now.toISOString(),
-		message: keepZoomOriginal
-			? "Buổi học có nhiều đoạn ghi hình: chỉ lưu đoạn chính, bản gốc vẫn giữ trên Zoom."
-			: null,
+		recordingPartial: keepZoomOriginal,
+		syncedAt: commitNow.toISOString(),
+		message: keepZoomOriginal ? PARTIAL_RECORDING_MESSAGE : null,
 	};
 }
 
@@ -1637,6 +1898,11 @@ export async function runRecordingExpiryCron(deps: {
 				recordingUrl: "",
 				recordingPassword: null,
 				recordingError: null,
+				recordingPartial: false,
+				recordingZoomMeetingUuid: null,
+				recordingReupAttempts: 0,
+				recordingReupLeaseUntil: null,
+				recordingNextRetryAt: null,
 			})
 			.where(
 				and(
@@ -1665,6 +1931,11 @@ export async function runRecordingSyncCron(
 	deps: ZoomServiceDeps,
 ): Promise<RecordingSyncCronResult> {
 	const now = deps.now ? deps.now() : new Date();
+	const monotonicNow = deps.monotonicNow ?? Date.now;
+	const tickStartedMs = monotonicNow();
+	const reupTimeoutMs = deps.reupTimeoutMs ?? ZOOM_REUP_TOTAL_TIMEOUT_MS;
+	const tickBudgetMs = deps.tickBudgetMs ?? CRON_TICK_BUDGET_MS;
+
 	const expiryRes = await runRecordingExpiryCron({
 		db: deps.db,
 		recordingStore: deps.recordingStore,
@@ -1705,6 +1976,7 @@ export async function runRecordingSyncCron(
 		.select({
 			id: classSessionMeeting.id,
 			zoomMeetingId: classSessionMeeting.zoomMeetingId,
+			recordingZoomMeetingUuid: classSessionMeeting.recordingZoomMeetingUuid,
 			recordingStorageKey: classSessionMeeting.recordingStorageKey,
 			recordingZoomTrashStatus: classSessionMeeting.recordingZoomTrashStatus,
 			recordingSyncedAt: classSessionMeeting.recordingSyncedAt,
@@ -1744,12 +2016,13 @@ export async function runRecordingSyncCron(
 		const client = getClient();
 		if (client) {
 			for (const row of dueTrashCandidates) {
+				if (monotonicNow() - tickStartedMs >= tickBudgetMs) break;
 				if (!row.zoomMeetingId || !row.recordingStorageKey) continue;
 				const status = await tryTrashZoomRecording(
 					deps.db,
 					client,
 					row.id,
-					row.zoomMeetingId,
+					row.recordingZoomMeetingUuid ?? row.zoomMeetingId,
 					row.recordingStorageKey,
 					now,
 				);
@@ -1759,6 +2032,7 @@ export async function runRecordingSyncCron(
 	}
 
 	// 2. Quét các buổi chưa có file R2 (không tự backfill dòng legacy `ready` không có storageKey).
+	// Lọc lease + recordingNextRetryAt ngay ở SQL để dòng đang backoff không làm đói buổi mới đến hạn.
 	const candidates = await deps.db
 		.select({
 			id: classSessionMeeting.id,
@@ -1769,21 +2043,63 @@ export async function runRecordingSyncCron(
 			recordingUrl: classSessionMeeting.recordingUrl,
 			recordingStatus: classSessionMeeting.recordingStatus,
 			recordingSyncedAt: classSessionMeeting.recordingSyncedAt,
+			recordingReupAttempts: classSessionMeeting.recordingReupAttempts,
+			recordingReupLeaseUntil: classSessionMeeting.recordingReupLeaseUntil,
+			recordingNextRetryAt: classSessionMeeting.recordingNextRetryAt,
 		})
 		.from(classSessionMeeting)
 		.where(
 			and(
 				isNull(classSessionMeeting.recordingStorageKey),
+				isNotNull(classSessionMeeting.zoomMeetingId),
 				or(
-					eq(classSessionMeeting.recordingStatus, "pending"),
-					// Dòng failed chỉ được thử lại khi đã qua chu kỳ retry và còn trong
-					// cửa sổ 72 giờ, để không chiếm chỗ của dòng pending.
+					isNull(classSessionMeeting.recordingReupLeaseUntil),
+					lte(classSessionMeeting.recordingReupLeaseUntil, now),
+				),
+				or(
+					and(
+						eq(classSessionMeeting.recordingStatus, "pending"),
+						or(
+							isNull(classSessionMeeting.recordingNextRetryAt),
+							lte(classSessionMeeting.recordingNextRetryAt, now),
+						),
+					),
+					// Dòng failed được thử lại khi chưa vượt 3 lần + qua mốc retry, hoặc đã chạm ngưỡng 3 lần nhưng còn lease hết hạn (runtime kill giữa lần 3) để chốt Zoom fallback nhẹ.
 					and(
 						eq(classSessionMeeting.recordingStatus, "failed"),
 						gte(classSessionMeeting.date, addDaysISO(todayISO, -3)),
 						or(
-							isNull(classSessionMeeting.recordingSyncedAt),
-							lte(classSessionMeeting.recordingSyncedAt, retryCutoff),
+							and(
+								lt(
+									classSessionMeeting.recordingReupAttempts,
+									MAX_CRON_REUP_ATTEMPTS,
+								),
+								or(
+									and(
+										isNotNull(classSessionMeeting.recordingNextRetryAt),
+										lte(classSessionMeeting.recordingNextRetryAt, now),
+									),
+									and(
+										isNull(classSessionMeeting.recordingNextRetryAt),
+										or(
+											isNull(classSessionMeeting.recordingSyncedAt),
+											lte(classSessionMeeting.recordingSyncedAt, retryCutoff),
+										),
+									),
+								),
+							),
+							and(
+								gte(
+									classSessionMeeting.recordingReupAttempts,
+									MAX_CRON_REUP_ATTEMPTS,
+								),
+								isNotNull(classSessionMeeting.recordingReupLeaseUntil),
+								lte(classSessionMeeting.recordingReupLeaseUntil, now),
+								or(
+									isNull(classSessionMeeting.recordingNextRetryAt),
+									lte(classSessionMeeting.recordingNextRetryAt, now),
+								),
+							),
 						),
 					),
 				),
@@ -1800,9 +2116,11 @@ export async function runRecordingSyncCron(
 	const eligible = candidates.filter(
 		(row) =>
 			Boolean(row.zoomMeetingId) &&
+			!isActiveLease(row.recordingReupLeaseUntil, now) &&
 			!(
 				row.recordingStatus === "failed" &&
 				row.recordingSyncedAt &&
+				row.recordingNextRetryAt === null &&
 				nowMs - row.recordingSyncedAt.getTime() < CRON_FAILED_RETRY_MS
 			),
 	);
@@ -1886,7 +2204,10 @@ export async function runRecordingSyncCron(
 	let checked = 0;
 	let updated = 0;
 	let failed = expiryRes.failed;
-	const dueCandidates: typeof candidates = [];
+	const dueCandidates: Array<{
+		row: (typeof candidates)[number];
+		endMs: number;
+	}> = [];
 	const timedOutIds: string[] = [];
 	for (const row of eligible) {
 		const cls = clsByKey.get(`${row.orgId}|${row.classId}`);
@@ -1902,13 +2223,17 @@ export async function runRecordingSyncCron(
 		if (endMs == null) continue;
 		const elapsedMs = nowMs - endMs;
 		if (elapsedMs > CRON_MAX_AFTER_END_MS) {
-			if (row.recordingStatus === "pending" && row.recordingUrl === "") {
+			if (
+				row.recordingStatus === "pending" &&
+				row.recordingUrl === "" &&
+				!isActiveLease(row.recordingReupLeaseUntil, now)
+			) {
 				timedOutIds.push(row.id);
 			}
 			continue;
 		}
 		if (elapsedMs >= CRON_MIN_AFTER_END_MS) {
-			dueCandidates.push(row);
+			dueCandidates.push({ row, endMs });
 		}
 		if (dueCandidates.length >= MAX_CRON_SYNC_PER_TICK) break;
 	}
@@ -1921,6 +2246,8 @@ export async function runRecordingSyncCron(
 				recordingStatus: "failed",
 				recordingError: RECORDING_TIMEOUT_MESSAGE,
 				recordingSyncedAt: now,
+				recordingReupLeaseUntil: null,
+				recordingNextRetryAt: null,
 			})
 			.where(
 				and(
@@ -1928,6 +2255,10 @@ export async function runRecordingSyncCron(
 					isNull(classSessionMeeting.recordingStorageKey),
 					eq(classSessionMeeting.recordingStatus, "pending"),
 					eq(classSessionMeeting.recordingUrl, ""),
+					or(
+						isNull(classSessionMeeting.recordingReupLeaseUntil),
+						lte(classSessionMeeting.recordingReupLeaseUntil, now),
+					),
 				),
 			)
 			.returning({ id: classSessionMeeting.id });
@@ -1958,8 +2289,13 @@ export async function runRecordingSyncCron(
 	}
 
 	let reupsAttempted = 0;
-	for (const row of dueCandidates) {
+	for (const { row, endMs } of dueCandidates) {
 		if (reupsAttempted >= MAX_CRON_REUP_PER_TICK) break;
+		const elapsedWallMs = monotonicNow() - tickStartedMs;
+		if (elapsedWallMs >= tickBudgetMs) break;
+		if (reupsAttempted >= 1 && tickBudgetMs - elapsedWallMs < reupTimeoutMs) {
+			break;
+		}
 		checked += 1;
 		try {
 			const res = await syncRecordingForOccurrence(deps, {
@@ -1967,6 +2303,8 @@ export async function runRecordingSyncCron(
 				classId: row.classId,
 				dateISO: row.date,
 				cachedClient: client,
+				trigger: "cron",
+				sessionEndMs: endMs,
 			});
 			if (res.status === "ready") {
 				updated += 1;
@@ -1982,12 +2320,18 @@ export async function runRecordingSyncCron(
 			failed += 1;
 			reupsAttempted += 1;
 			const msg = err instanceof Error ? err.message : "Sync recording failed";
+			const keepRecoveryLease =
+				row.recordingReupAttempts >= MAX_CRON_REUP_ATTEMPTS
+					? (row.recordingReupLeaseUntil ?? now)
+					: null;
 			await deps.db
 				.update(classSessionMeeting)
 				.set({
 					recordingStatus: "failed",
 					recordingError: msg.slice(0, 300),
 					recordingSyncedAt: now,
+					recordingReupLeaseUntil: keepRecoveryLease,
+					recordingNextRetryAt: new Date(nowMs + CRON_FAILED_RETRY_MS),
 				})
 				.where(
 					and(
@@ -2001,6 +2345,10 @@ export async function runRecordingSyncCron(
 									classSessionMeeting.recordingSyncedAt,
 									row.recordingSyncedAt,
 								),
+						or(
+							isNull(classSessionMeeting.recordingReupLeaseUntil),
+							lte(classSessionMeeting.recordingReupLeaseUntil, now),
+						),
 					),
 				);
 		}
@@ -2079,6 +2427,11 @@ export async function updateSessionRecordingManual(
 				recordingUploadedAt: null,
 				recordingExpiresAt: null,
 				recordingZoomTrashStatus: "none",
+				recordingPartial: false,
+				recordingZoomMeetingUuid: null,
+				recordingReupAttempts: 0,
+				recordingReupLeaseUntil: null,
+				recordingNextRetryAt: null,
 			})
 			// CAS: lượt sync vừa commit video R2 giữa lúc đọc và ghi thì không đè.
 			.where(

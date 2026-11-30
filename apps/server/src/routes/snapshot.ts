@@ -1093,6 +1093,8 @@ export async function loadSnapshot(
 						row.recordingExpiresAt.getTime() <= now.getTime(),
 				);
 			const hasRecordingVideo = Boolean(row.recordingStorageKey) && !isExpired;
+			const isPartialR2 = hasRecordingVideo && Boolean(row.recordingPartial);
+			const exposeZoomLink = !isExpired && (!hasRecordingVideo || isPartialR2);
 			const effectiveStatus = isExpired ? "expired" : row.recordingStatus;
 			const recordingSource: RecordingSource | null = hasRecordingVideo
 				? "r2"
@@ -1105,11 +1107,10 @@ export async function loadSnapshot(
 				date: row.date,
 				joinUrl: row.joinUrl,
 				zoomMeetingId: row.zoomMeetingId ?? null,
-				recordingPassword:
-					hasRecordingVideo || isExpired
-						? null
-						: (row.recordingPassword ?? null),
-				recordingUrl: hasRecordingVideo || isExpired ? "" : row.recordingUrl,
+				recordingPassword: exposeZoomLink
+					? (row.recordingPassword ?? null)
+					: null,
+				recordingUrl: exposeZoomLink ? row.recordingUrl : "",
 				recordingStatus: effectiveStatus,
 				recordingError: isExpired ? null : (row.recordingError ?? null),
 				recordingSyncedAt: row.recordingSyncedAt
@@ -1127,6 +1128,7 @@ export async function loadSnapshot(
 					? row.recordingExpiresAt.toISOString()
 					: null,
 				recordingZoomTrashStatus: row.recordingZoomTrashStatus,
+				recordingPartial: isPartialR2,
 			};
 		}),
 	};

@@ -12,7 +12,7 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/field";
-import { formatSessionDate } from "@/lib/class-sessions";
+import { formatSessionDate, isSafeHttpsUrl } from "@/lib/class-sessions";
 import { cn } from "@/lib/cn";
 import { isHttpError } from "@/lib/kernel-load-state";
 import {
@@ -57,15 +57,19 @@ export function SessionZoomPanel({
 		Boolean(meeting?.hasRecordingVideo) &&
 		meeting?.recordingStatus !== "expired" &&
 		Boolean(dateISO);
+	const isPartialR2 = hasR2Video && Boolean(meeting?.recordingPartial);
+	const safeOriginalZoomUrl =
+		isPartialR2 && isSafeHttpsUrl(recordingUrl) ? recordingUrl.trim() : "";
 	const isExpired =
 		meeting?.recordingStatus === "expired" && !hasR2Video && !recordingUrl;
 	const isFallbackZoom =
 		recordingStatus === "failed" && !hasR2Video && Boolean(recordingUrl);
 	const showPassword =
-		!hasR2Video &&
-		Boolean(recordingUrl) &&
 		Boolean(meeting?.recordingPassword) &&
-		(recordingStatus === "ready" || isFallbackZoom);
+		((isPartialR2 && Boolean(safeOriginalZoomUrl)) ||
+			(!hasR2Video &&
+				Boolean(recordingUrl) &&
+				(recordingStatus === "ready" || isFallbackZoom)));
 	const expiryDateVN = hasR2Video
 		? formatRecordingExpiryVN(meeting?.recordingExpiresAt)
 		: null;
@@ -249,7 +253,9 @@ export function SessionZoomPanel({
 						<span className="font-medium text-muted-foreground text-xs">
 							Recording buổi học
 						</span>
-						{hasR2Video ? (
+						{isPartialR2 ? (
+							<Badge variant="warn">Chỉ lưu đoạn chính</Badge>
+						) : hasR2Video ? (
 							<Badge variant="success" dot>
 								Đã có recording
 							</Badge>
@@ -274,15 +280,31 @@ export function SessionZoomPanel({
 
 					<div className="flex flex-wrap items-center gap-2">
 						{hasR2Video ? (
-							<Button
-								type="button"
-								variant="secondary"
-								size="sm"
-								onClick={() => setPlayerOpen(true)}
-							>
-								<Film aria-hidden="true" className="size-3.5" />
-								Xem recording
-							</Button>
+							<>
+								<Button
+									type="button"
+									variant="secondary"
+									size="sm"
+									onClick={() => setPlayerOpen(true)}
+								>
+									<Film aria-hidden="true" className="size-3.5" />
+									Xem recording
+								</Button>
+								{safeOriginalZoomUrl && (
+									<a
+										href={safeOriginalZoomUrl}
+										target="_blank"
+										rel="noopener noreferrer"
+										className={cn(
+											buttonVariants({ variant: "secondary", size: "sm" }),
+											"inline-flex items-center gap-1.5",
+										)}
+									>
+										<ExternalLink aria-hidden="true" className="size-3.5" />
+										Mở bản gốc trên Zoom
+									</a>
+								)}
+							</>
 						) : recordingUrl ? (
 							<a
 								href={recordingUrl}
@@ -332,6 +354,16 @@ export function SessionZoomPanel({
 						)}
 					</div>
 
+					{isPartialR2 && (
+						<p
+							role="note"
+							className="rounded-md border border-warn/50 bg-warn-soft px-2.5 py-2 text-foreground text-xs"
+						>
+							Buổi học có nhiều đoạn ghi hình: hệ thống chỉ lưu đoạn chính trên
+							R2, các đoạn còn lại vẫn giữ trên bản gốc Zoom.
+						</p>
+					)}
+
 					{hasR2Video && expiryDateVN && (
 						<p className="text-muted-foreground text-xs tabular-nums">
 							Lưu đến {expiryDateVN}
@@ -345,14 +377,18 @@ export function SessionZoomPanel({
 					{showPassword && (
 						<div className="flex flex-wrap items-center gap-2 text-xs">
 							<span>
-								Mật khẩu recording:{" "}
+								{isPartialR2 ? "Mật khẩu bản gốc Zoom:" : "Mật khẩu recording:"}{" "}
 								<span className="font-mono">{meeting?.recordingPassword}</span>
 							</span>
 							<Button
 								type="button"
 								variant="ghost"
 								size="sm"
-								aria-label="Sao chép mật khẩu recording"
+								aria-label={
+									isPartialR2
+										? "Sao chép mật khẩu bản gốc Zoom"
+										: "Sao chép mật khẩu recording"
+								}
 								onClick={() => void handleCopyPassword()}
 							>
 								<Copy aria-hidden="true" className="size-3.5" />

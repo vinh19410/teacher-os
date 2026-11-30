@@ -40,7 +40,7 @@ export interface RecordingStore {
 	putStream(
 		key: string,
 		body: ReadableStream<Uint8Array>,
-		meta: { contentType: string; declaredSize?: number },
+		meta: { contentType: string; declaredSize?: number; signal?: AbortSignal },
 	): Promise<RecordingPutResult>;
 	head?(key: string): Promise<StoredRecordingMeta | null>;
 	get(key: string, range?: RecordingByteRange): Promise<StoredRecording | null>;

@@ -101,8 +101,38 @@ function createMemoryRecordingStore(): MemoryRecordingStore {
 		setDeleteError(message) {
 			deleteError = message;
 		},
-		async putStream(key, body, { contentType }) {
-			const buf = new Uint8Array(await new Response(body).arrayBuffer());
+		async putStream(key, body, { contentType, signal }) {
+			if (signal?.aborted) {
+				await body.cancel().catch(() => {});
+				throw signal.reason instanceof Error
+					? signal.reason
+					: new DOMException("Aborted", "AbortError");
+			}
+			const readPromise = new Response(body).arrayBuffer();
+			readPromise.catch(() => {});
+			let buf: Uint8Array;
+			if (signal) {
+				let onAbort: (() => void) | undefined;
+				const abortPromise = new Promise<never>((_resolve, reject) => {
+					onAbort = () =>
+						reject(
+							signal.reason instanceof Error
+								? signal.reason
+								: new DOMException("Aborted", "AbortError"),
+						);
+					signal.addEventListener("abort", onAbort, { once: true });
+				});
+				try {
+					buf = new Uint8Array(await Promise.race([readPromise, abortPromise]));
+				} catch (err) {
+					await body.cancel().catch(() => {});
+					throw err;
+				} finally {
+					if (onAbort) signal.removeEventListener("abort", onAbort);
+				}
+			} else {
+				buf = new Uint8Array(await readPromise);
+			}
 			if (buf.byteLength === 0) {
 				throw new Error("File recording rỗng (0 byte).");
 			}
@@ -1056,43 +1086,79 @@ describe("Recording và cron", () => {
 		);
 	});
 
-	test("hai lệnh đồng bộ recording đồng thời: lượt thua race xoá bản R2 dư và chỉ giữ 1 object", async () => {
+	test("hai lệnh đồng bộ recording đồng thời: trong thời hạn lease chỉ tải 1 lần; quá lease stale thì lượt thua race xoá R2 dư", async () => {
 		const fake = createFakeZoom();
 		fake.setRecordingReady(true);
 		const store = createMemoryRecordingStore();
-		const app = createApp(fake.client, { recordingStore: store });
+		let nowMs = Date.parse("2026-11-26T10:00:00Z");
+		const app = createApp(fake.client, {
+			recordingStore: store,
+			now: () => new Date(nowMs),
+		});
 		const classId = await createManualOnlineClass(app, "Race Sync");
 		const date = futureDate(5);
 		await addManualSession(app, classId, date, "");
 
 		let arrived = 0;
-		let release: (() => void) | null = null;
-		const barrier = new Promise<void>((resolve) => {
-			release = resolve;
+		let releaseFirst!: () => void;
+		const firstGate = new Promise<void>((resolve) => {
+			releaseFirst = resolve;
+		});
+		let notifyFirstInDownload!: () => void;
+		const firstInDownload = new Promise<void>((resolve) => {
+			notifyFirstInDownload = resolve;
 		});
 		const raceClient: ZoomClient = {
 			...fake.client,
-			async downloadRecordingFile(url) {
+			async downloadRecordingFile(url, opts) {
 				arrived += 1;
-				if (arrived === 2) {
-					release?.();
-				} else {
-					await barrier;
+				if (arrived === 1) {
+					notifyFirstInDownload();
+					await firstGate;
 				}
-				return fake.client.downloadRecordingFile(url);
+				return fake.client.downloadRecordingFile(url, opts);
 			},
 		};
 
-		const [r1, r2] = await Promise.all([
-			syncRecordingForOccurrence(
-				{ db, getZoomClient: () => raceClient, recordingStore: store },
-				{ orgId: "org-1", classId, dateISO: date },
-			),
-			syncRecordingForOccurrence(
-				{ db, getZoomClient: () => raceClient, recordingStore: store },
-				{ orgId: "org-1", classId, dateISO: date },
-			),
-		]);
+		// Trong lúc lượt 1 đang giữ lease (< 3 phút), lượt 2 phải bị chặn trước khi tải MP4.
+		const p1 = syncRecordingForOccurrence(
+			{
+				db,
+				getZoomClient: () => raceClient,
+				recordingStore: store,
+				now: () => new Date(nowMs),
+			},
+			{ orgId: "org-1", classId, dateISO: date },
+		);
+		await firstInDownload;
+		const deduped = await syncRecordingForOccurrence(
+			{
+				db,
+				getZoomClient: () => raceClient,
+				recordingStore: store,
+				now: () => new Date(nowMs + 30_000),
+			},
+			{ orgId: "org-1", classId, dateISO: date },
+		);
+		expect(deduped.hasRecordingVideo).toBe(false);
+		expect(deduped.message).toContain("đang tải");
+		expect(arrived).toBe(1);
+
+		// Tiến đồng hồ +4 phút (vượt lease 3 phút): mô phỏng split-brain takeover.
+		nowMs += 4 * 60_000;
+		const p2 = syncRecordingForOccurrence(
+			{
+				db,
+				getZoomClient: () => raceClient,
+				recordingStore: store,
+				now: () => new Date(nowMs),
+			},
+			{ orgId: "org-1", classId, dateISO: date },
+		);
+		// p2 thắng và commit trước, rồi giải phóng p1 (stale) -> p1 thua CAS, xoá object R2 dư.
+		const r2 = await p2;
+		releaseFirst();
+		const r1 = await p1;
 
 		expect(r1.status).toBe("ready");
 		expect(r2.status).toBe("ready");
@@ -2169,7 +2235,7 @@ describe("Bảo vệ route Zoom", () => {
 		expect(s1Detail.class.nextSession?.joinUrl).toBeUndefined();
 	});
 
-	test("race condition: luồng lỗi download muộn sau khi luồng thắng đã commit R2 + Trash Zoom KHÔNG ghi đè mất recordingStorageKey", async () => {
+	test("race condition: luồng lỗi download muộn (quá lease) sau khi luồng thắng đã commit R2 + Trash Zoom KHÔNG ghi đè mất recordingStorageKey", async () => {
 		const store = createMemoryRecordingStore();
 		let downloadCallCount = 0;
 		let notifySlowReachedDownload!: () => void;
@@ -2189,7 +2255,7 @@ describe("Bảo vệ route Zoom", () => {
 			async getRecording(meetingId) {
 				return baseFake.client.getRecording(meetingId);
 			},
-			async downloadRecordingFile(downloadUrl) {
+			async downloadRecordingFile(downloadUrl, opts) {
 				downloadCallCount += 1;
 				if (downloadCallCount === 1) {
 					// Luồng chậm T2: báo đã vào download, chờ sau khi T1 commit R2 + Trash Zoom rồi mới lỗi 404.
@@ -2201,14 +2267,18 @@ describe("Bảo vệ route Zoom", () => {
 						502,
 					);
 				}
-				return baseFake.client.downloadRecordingFile(downloadUrl);
+				return baseFake.client.downloadRecordingFile(downloadUrl, opts);
 			},
 			async trashRecording(meetingId) {
 				await baseFake.client.trashRecording(meetingId);
 			},
 		};
 
-		const app = createApp(racingClient, { recordingStore: store });
+		let nowMs = Date.parse("2026-11-26T10:00:00Z");
+		const app = createApp(racingClient, {
+			recordingStore: store,
+			now: () => new Date(nowMs),
+		});
 		const classId = await createManualOnlineClass(app, "Race Protection Class");
 		const date = futureDate(4);
 		await addManualSession(app, classId, date, "");
@@ -2222,7 +2292,8 @@ describe("Bảo vệ route Zoom", () => {
 		});
 		await slowReachedDownload;
 
-		// Chạy T1 (nhanh, thành công commit R2 + Trash Zoom)
+		// Tiến đồng hồ +4 phút (vượt lease 3 phút) để T1 takeover được và commit R2 + Trash Zoom.
+		nowMs += 4 * 60_000;
 		const fastRes = await app.request(syncPath, {
 			method: "POST",
 			headers: TEACHER_HEADERS,
@@ -2655,5 +2726,678 @@ describe("Bảo vệ R2 recording khi xoá buổi (Path 1)", () => {
 		expect(
 			fake.calls.some((c) => c.method === "delete" && c.meetingId === "999"),
 		).toBe(false);
+	});
+});
+
+describe("Giới hạn runtime reup, lease 3 phút, backoff & nhiều đoạn (#1016)", () => {
+	test("timeout reup 60s (tiêm qua reupTimeoutMs) huỷ stream, xoá object dở và backoff 1h -> 3h -> dừng sau 3 lần", async () => {
+		const baseFake = createFakeZoom();
+		baseFake.setRecordingReady(true);
+		const stallingClient: ZoomClient = {
+			...baseFake.client,
+			async downloadRecordingFile(_url, opts) {
+				const body = new ReadableStream<Uint8Array>({
+					start(controller) {
+						controller.enqueue(new Uint8Array([1, 2, 3]));
+						opts?.signal?.addEventListener(
+							"abort",
+							() => controller.error(new Error("aborted")),
+							{ once: true },
+						);
+					},
+				});
+				return { body, contentType: "video/mp4", contentLength: 1024 };
+			},
+		};
+		const store = createMemoryRecordingStore();
+		const app = createApp(stallingClient, { recordingStore: store });
+		const classId = await createManualOnlineClass(app, "Timeout Backoff");
+		const date = "2026-11-18";
+		await addManualSession(
+			app,
+			classId,
+			date,
+			`https://example.com/${date}`,
+			"10:00",
+			60,
+		);
+		await db.insert(schema.classSessionMeeting).values({
+			id: "m-timeout-reup",
+			orgId: "org-1",
+			classId,
+			date,
+			joinUrl: `${ZOOM_JOIN_PREFIX}111`,
+			zoomMeetingId: "111",
+			recordingUrl: "",
+			recordingStatus: "pending",
+		});
+
+		const runAt = (iso: string) =>
+			runRecordingSyncCron({
+				db,
+				getZoomClient: () => stallingClient,
+				recordingStore: store,
+				now: () => new Date(iso),
+				reupTimeoutMs: 30,
+			});
+
+		// Lần 1 tại 05:00 -> fail -> attempts=1, nextRetryAt=+1h (06:00).
+		const t1 = await runAt("2026-11-18T05:00:00Z");
+		expect(t1.failed).toBe(1);
+		expect(store.objects.size).toBe(0);
+		let row = await meetingRow(classId, date);
+		expect(row?.recordingReupAttempts).toBe(1);
+		expect(row?.recordingReupLeaseUntil).toBeNull();
+		expect(row?.recordingNextRetryAt?.toISOString()).toBe(
+			"2026-11-18T06:00:00.000Z",
+		);
+		expect(row?.recordingUrl).toBe("https://zoom.us/rec/share/fake-111");
+
+		// 05:40 chưa tới 06:00 -> bỏ qua.
+		const skip1 = await runAt("2026-11-18T05:40:00Z");
+		expect(skip1.checked).toBe(0);
+
+		// Lần 2 tại 06:00 -> fail -> attempts=2, nextRetryAt=+3h (09:00).
+		const t2 = await runAt("2026-11-18T06:00:00Z");
+		expect(t2.failed).toBe(1);
+		row = await meetingRow(classId, date);
+		expect(row?.recordingReupAttempts).toBe(2);
+		expect(row?.recordingNextRetryAt?.toISOString()).toBe(
+			"2026-11-18T09:00:00.000Z",
+		);
+
+		// 07:30 chưa tới 09:00 -> bỏ qua.
+		const skip2 = await runAt("2026-11-18T07:30:00Z");
+		expect(skip2.checked).toBe(0);
+
+		// Lần 3 tại 09:00 -> fail -> attempts=3, nextRetryAt=null, dừng retry tự động.
+		const t3 = await runAt("2026-11-18T09:00:00Z");
+		expect(t3.failed).toBe(1);
+		row = await meetingRow(classId, date);
+		expect(row?.recordingReupAttempts).toBe(3);
+		expect(row?.recordingNextRetryAt).toBeNull();
+
+		// 20:00 cùng ngày: cron không thử lại nữa dù trong cửa sổ 72h.
+		baseFake.calls.length = 0;
+		const afterCap = await runAt("2026-11-18T20:00:00Z");
+		expect(afterCap.checked).toBe(0);
+		expect(baseFake.calls).toHaveLength(0);
+
+		// Giáo viên bấm Đồng bộ thủ công vẫn vượt trần 3 lần & thành công reset attempts=0.
+		const manualApp = createApp(baseFake.client, {
+			recordingStore: store,
+			now: () => new Date("2026-11-18T20:05:00Z"),
+		});
+		const manualRes = await manualApp.request(
+			`/api/classes/${classId}/sessions/${date}/recording/sync`,
+			{ method: "POST", headers: TEACHER_HEADERS, body: "{}" },
+		);
+		expect(manualRes.status).toBe(200);
+		expect(await manualRes.json()).toMatchObject({
+			status: "ready",
+			hasRecordingVideo: true,
+		});
+		row = await meetingRow(classId, date);
+		expect(row?.recordingReupAttempts).toBe(0);
+		expect(row?.recordingNextRetryAt).toBeNull();
+		expect(row?.recordingReupLeaseUntil).toBeNull();
+	});
+
+	test("mô phỏng Worker bị kill giữa lúc tải ở attempt 3: sau 3 phút lease hết hạn, cron chốt fallback nhẹ KHÔNG gọi downloadRecordingFile", async () => {
+		const fake = createFakeZoom();
+		fake.setRecordingReady(true);
+		const store = createMemoryRecordingStore();
+		const app = createApp(fake.client, { recordingStore: store });
+		const classId = await createManualOnlineClass(app, "Hard Kill Attempt 3");
+		const date = "2026-11-18";
+		await addManualSession(
+			app,
+			classId,
+			date,
+			`https://example.com/${date}`,
+			"10:00",
+			60,
+		);
+
+		// Giả lập Worker bị kill khi đang chạy attempt 3 (lease 05:00 -> 05:03, nextRetryAt=05:03).
+		const leaseEnd = new Date("2026-11-18T05:03:00Z");
+		await db.insert(schema.classSessionMeeting).values({
+			id: "m-killed-3",
+			orgId: "org-1",
+			classId,
+			date,
+			joinUrl: `${ZOOM_JOIN_PREFIX}333`,
+			zoomMeetingId: "333",
+			recordingUrl: "",
+			recordingStatus: "pending",
+			recordingReupAttempts: 3,
+			recordingReupLeaseUntil: leaseEnd,
+			recordingNextRetryAt: leaseEnd,
+			recordingSyncedAt: new Date("2026-11-18T05:00:00Z"),
+		});
+
+		// Tick lúc 05:02 (còn trong lease): bỏ qua hoàn toàn.
+		const withinLease = await runRecordingSyncCron({
+			db,
+			getZoomClient: () => fake.client,
+			recordingStore: store,
+			now: () => new Date("2026-11-18T05:02:00Z"),
+		});
+		expect(withinLease.checked).toBe(0);
+		expect(fake.calls).toHaveLength(0);
+
+		// Tick lúc 05:10 (đã qua lease 3 phút): chuyển fallback Zoom bằng getRecording() nhẹ, KHÔNG gọi downloadRecordingFile.
+		const recover = await runRecordingSyncCron({
+			db,
+			getZoomClient: () => fake.client,
+			recordingStore: store,
+			now: () => new Date("2026-11-18T05:10:00Z"),
+		});
+		expect(recover.checked).toBe(1);
+		expect(recover.failed).toBe(1);
+		expect(fake.calls.some((c) => c.method === "recording")).toBe(true);
+		expect(fake.calls.some((c) => c.method === "download")).toBe(false);
+		expect(fake.calls.some((c) => c.method === "trash")).toBe(false);
+
+		const row = await meetingRow(classId, date);
+		expect(row?.recordingStatus).toBe("failed");
+		expect(row?.recordingUrl).toBe("https://zoom.us/rec/share/fake-333");
+		expect(row?.recordingPassword).toBe("rec123");
+		expect(row?.recordingReupLeaseUntil).toBeNull();
+		expect(row?.recordingNextRetryAt).toBeNull();
+	});
+
+	test("pending backoff tăng dần (9m/30m/2h/6h, cap ở 72h), SQL bỏ qua dòng đang backoff không làm đói buổi mới, và tick budget 90s + headroom 60s", async () => {
+		const fake = createFakeZoom();
+		const store = createMemoryRecordingStore();
+		const app = createApp(fake.client, { recordingStore: store });
+		const classId = await createManualOnlineClass(
+			app,
+			"Pending Backoff & Budget",
+		);
+
+		// Buổi 18/11 10:00-11:00 VN (kết thúc 04:00Z).
+		await addManualSession(
+			app,
+			classId,
+			"2026-11-18",
+			"https://example.com/2026-11-18",
+			"10:00",
+			60,
+		);
+		await db.insert(schema.classSessionMeeting).values({
+			id: "m-pending-1",
+			orgId: "org-1",
+			classId,
+			date: "2026-11-18",
+			joinUrl: `${ZOOM_JOIN_PREFIX}444`,
+			zoomMeetingId: "444",
+			recordingUrl: "",
+			recordingStatus: "pending",
+		});
+
+		// Sau 2 giờ (06:00Z -> elapsed 2h -> backoff 30m -> nextRetryAt = 06:30Z).
+		fake.setRecordingReady(false);
+		await runRecordingSyncCron({
+			db,
+			getZoomClient: () => fake.client,
+			recordingStore: store,
+			now: () => new Date("2026-11-18T06:00:00Z"),
+		});
+		let row = await meetingRow(classId, "2026-11-18");
+		expect(row?.recordingNextRetryAt?.toISOString()).toBe(
+			"2026-11-18T06:30:00.000Z",
+		);
+
+		// Tại 06:20Z chưa tới 06:30Z -> không poll Zoom.
+		fake.calls.length = 0;
+		const skipped = await runRecordingSyncCron({
+			db,
+			getZoomClient: () => fake.client,
+			recordingStore: store,
+			now: () => new Date("2026-11-18T06:20:00Z"),
+		});
+		expect(skipped.checked).toBe(0);
+		expect(fake.calls).toHaveLength(0);
+
+		// Tại giờ 70h (2026-11-21T02:00:00Z, end=04:00Z hôm 21/11 -> 2h còn lại): nextRetryAt cap đúng 72h (04:00Z).
+		await runRecordingSyncCron({
+			db,
+			getZoomClient: () => fake.client,
+			recordingStore: store,
+			now: () => new Date("2026-11-21T02:00:00Z"),
+		});
+		row = await meetingRow(classId, "2026-11-18");
+		expect(row?.recordingNextRetryAt?.toISOString()).toBe(
+			"2026-11-21T04:00:00.000Z",
+		);
+
+		// Tick budget 90s + headroom 60s: 2 buổi sẵn sàng ngày 20/11 & 19/11, buổi đầu tốn 40s (còn 50s < 60s headroom) -> chỉ reup 1 buổi.
+		await addManualSession(
+			app,
+			classId,
+			"2026-11-19",
+			"https://example.com/2026-11-19",
+			"10:00",
+			60,
+		);
+		await addManualSession(
+			app,
+			classId,
+			"2026-11-20",
+			"https://example.com/2026-11-20",
+			"10:00",
+			60,
+		);
+		await db.insert(schema.classSessionMeeting).values([
+			{
+				id: "m-budget-19",
+				orgId: "org-1",
+				classId,
+				date: "2026-11-19",
+				joinUrl: `${ZOOM_JOIN_PREFIX}1919`,
+				zoomMeetingId: "1919",
+				recordingUrl: "",
+				recordingStatus: "pending",
+			},
+			{
+				id: "m-budget-20",
+				orgId: "org-1",
+				classId,
+				date: "2026-11-20",
+				joinUrl: `${ZOOM_JOIN_PREFIX}2020`,
+				zoomMeetingId: "2020",
+				recordingUrl: "",
+				recordingStatus: "pending",
+			},
+		]);
+
+		let monoMs = 1_000;
+		const slowBudgetFake = createFakeZoom();
+		slowBudgetFake.setRecordingReady(true);
+		const budgetClient: ZoomClient = {
+			...slowBudgetFake.client,
+			async downloadRecordingFile(url, opts) {
+				monoMs += 40_000;
+				return slowBudgetFake.client.downloadRecordingFile(url, opts);
+			},
+		};
+		const budgetRes = await runRecordingSyncCron({
+			db,
+			getZoomClient: () => budgetClient,
+			recordingStore: store,
+			now: () => new Date("2026-11-20T06:00:00Z"),
+			monotonicNow: () => monoMs,
+			tickBudgetMs: 90_000,
+			reupTimeoutMs: 60_000,
+		});
+		expect(budgetRes.updated).toBe(1);
+		expect(
+			(await meetingRow(classId, "2026-11-20"))?.recordingStorageKey,
+		).toBeTruthy();
+		expect(
+			(await meetingRow(classId, "2026-11-19"))?.recordingStorageKey,
+		).toBeNull();
+	});
+
+	test("buổi nhiều đoạn qua cron: giữ recordingUrl/password + recordingPartial=true cho giáo viên, không Trash, xoá khi hết hạn 90 ngày, và không rò sang học viên", async () => {
+		const fake = createFakeZoom();
+		fake.setRecordingReady(true);
+		fake.setHasMultipleSegments(true);
+		fake.setInstanceUuid("/multiSeg/Uuid==");
+		const store = createMemoryRecordingStore();
+		let currentNow = new Date("2026-11-18T06:00:00Z");
+		const app = createApp(fake.client, {
+			recordingStore: store,
+			now: () => currentNow,
+		});
+		const classId = await createManualOnlineClass(app, "Multi Segment Cron");
+		await db.insert(schema.enrollment).values({
+			id: "enr-multi",
+			orgId: "org-1",
+			studentId: "s-1",
+			classId,
+			status: "active",
+		});
+		const date = "2026-11-18";
+		await addManualSession(app, classId, date, "", "10:00", 60);
+		await db.insert(schema.lesson).values({
+			id: "l-multi-1",
+			orgId: "org-1",
+			classId,
+			enrollmentId: "enr-multi",
+			date,
+			day: 3,
+			time: "10:00",
+			dur: 60,
+			status: "upcoming",
+			topic: "Multi segment",
+			zoom: "",
+		});
+
+		const cronRes = await runRecordingSyncCron({
+			db,
+			getZoomClient: () => fake.client,
+			recordingStore: store,
+			now: () => currentNow,
+		});
+		expect(cronRes.updated).toBe(1);
+		expect(cronRes.trashed).toBe(0);
+		expect(fake.calls.some((c) => c.method === "trash")).toBe(false);
+
+		const row = await meetingRow(classId, date);
+		expect(row?.recordingPartial).toBe(true);
+		expect(row?.recordingUrl).toMatch(/^https:\/\/zoom\.us\/rec\/share\/fake-/);
+		expect(row?.recordingPassword).toBe("rec123");
+
+		// Snapshot giáo viên nhận đầy đủ recordingPartial + recordingUrl + recordingPassword.
+		const snapRes = await app.request("/api/kernel", {
+			headers: TEACHER_HEADERS,
+		});
+		expect(snapRes.status).toBe(200);
+		const snapJson = (await snapRes.json()) as {
+			sessionMeetings?: Array<{
+				classId: string;
+				date: string;
+				recordingPartial?: boolean;
+				recordingUrl: string;
+				recordingPassword: string | null;
+				hasRecordingVideo?: boolean;
+			}>;
+		};
+		const snapMeeting = snapJson.sessionMeetings?.find(
+			(m) => m.classId === classId && m.date === date,
+		);
+		expect(snapMeeting).toMatchObject({
+			hasRecordingVideo: true,
+			recordingPartial: true,
+			recordingPassword: "rec123",
+		});
+		expect(snapMeeting?.recordingUrl).toMatch(
+			/^https:\/\/zoom\.us\/rec\/share\/fake-/,
+		);
+		// Không lộ cột nội bộ ra snapshot.
+		const snapRaw = JSON.stringify(snapMeeting);
+		expect(snapRaw).not.toContain("recordingZoomMeetingUuid");
+		expect(snapRaw).not.toContain("recordingReupLeaseUntil");
+
+		// Học viên TUYỆT ĐỐI không thấy link Zoom gốc, mật khẩu, hay cờ recordingPartial.
+		const stuDetail = await app.request(`/api/student/classes/${classId}`, {
+			headers: STUDENT_HEADERS,
+		});
+		expect(stuDetail.status).toBe(200);
+		const stuRaw = await stuDetail.text();
+		expect(stuRaw).not.toContain("zoom.us/rec/share");
+		expect(stuRaw).not.toContain("rec123");
+		expect(stuRaw).not.toContain("recordingPartial");
+
+		// Hết hạn 90 ngày -> xoá object R2 và reset recordingPartial + recordingUrl + recordingPassword.
+		currentNow = new Date("2027-02-20T06:00:00Z");
+		const expRes = await runRecordingSyncCron({
+			db,
+			getZoomClient: () => fake.client,
+			recordingStore: store,
+			now: () => currentNow,
+		});
+		expect(expRes.expired).toBe(1);
+		const expiredRow = await meetingRow(classId, date);
+		expect(expiredRow?.recordingPartial).toBe(false);
+		expect(expiredRow?.recordingUrl).toBe("");
+		expect(expiredRow?.recordingPassword).toBeNull();
+		expect(expiredRow?.recordingZoomMeetingUuid).toBeNull();
+	});
+
+	test("Trash ghim đúng recordingZoomMeetingUuid kể cả trong cron retry sau khi phòng Zoom mở lại", async () => {
+		const fake = createFakeZoom();
+		fake.setRecordingReady(true);
+		const targetUuid = "/reopened/Instance+1==";
+		fake.setInstanceUuid(targetUuid);
+		fake.setTrashError("temporary 500");
+		const store = createMemoryRecordingStore();
+		const app = createApp(fake.client, {
+			recordingStore: store,
+			now: () => new Date("2026-11-18T05:00:00Z"),
+		});
+		const classId = await createManualOnlineClass(app, "UUID Trash Pin");
+		const date = "2026-11-18";
+		await addManualSession(app, classId, date, "", "10:00", 60);
+
+		const syncRes = await app.request(
+			`/api/classes/${classId}/sessions/${date}/recording/sync`,
+			{ method: "POST", headers: TEACHER_HEADERS, body: "{}" },
+		);
+		expect(syncRes.status).toBe(200);
+		expect(
+			fake.calls.filter((c) => c.method === "trash").at(-1)?.meetingId,
+		).toBe(targetUuid);
+		expect((await meetingRow(classId, date))?.recordingZoomMeetingUuid).toBe(
+			targetUuid,
+		);
+
+		// Giả lập phòng Zoom bị mở lại (instance mới trả UUID khác từ getRecording), nhưng cron retry Trash vẫn ghim UUID cũ.
+		fake.setInstanceUuid("/newer/Instance+2==");
+		fake.setTrashError(null);
+		const retryRes = await runRecordingSyncCron({
+			db,
+			getZoomClient: () => fake.client,
+			recordingStore: store,
+			now: () => new Date("2026-11-18T07:00:00Z"),
+		});
+		expect(retryRes.trashed).toBe(1);
+		expect(
+			fake.calls.filter((c) => c.method === "trash").at(-1)?.meetingId,
+		).toBe(targetUuid);
+	});
+
+	test("dòng failed bị runtime kill ở lần thử thứ 3 vẫn được dọn sang link Zoom fallback, trong khi lần thử thứ 2 vẫn giữ backoff", async () => {
+		const fake = createFakeZoom();
+		fake.setRecordingReady(true);
+		const store = createMemoryRecordingStore();
+		const app = createApp(fake.client, { recordingStore: store });
+		const classId = await createManualOnlineClass(
+			app,
+			"Attempt 3 Failed Crash",
+		);
+		const dateAttempt3 = "2026-11-18";
+		const dateAttempt2 = "2026-11-19";
+		await addManualSession(
+			app,
+			classId,
+			dateAttempt3,
+			"https://example.com/2026-11-18",
+			"10:00",
+			60,
+		);
+		await addManualSession(
+			app,
+			classId,
+			dateAttempt2,
+			"https://example.com/2026-11-19",
+			"10:00",
+			60,
+		);
+
+		const tNow = new Date("2026-11-19T12:00:00Z");
+		const expiredLease = new Date("2026-11-19T11:55:00Z");
+		const futureRetry = new Date("2026-11-19T14:00:00Z");
+
+		await db.insert(schema.classSessionMeeting).values([
+			{
+				id: "m-failed-crash-3",
+				orgId: "org-1",
+				classId,
+				date: dateAttempt3,
+				joinUrl: `${ZOOM_JOIN_PREFIX}3333`,
+				zoomMeetingId: "3333",
+				recordingUrl: "",
+				recordingStatus: "failed",
+				recordingError: "previous graceful timeout",
+				recordingSyncedAt: expiredLease,
+				recordingReupAttempts: 3,
+				recordingReupLeaseUntil: expiredLease,
+				recordingNextRetryAt: expiredLease,
+			},
+			{
+				id: "m-failed-backoff-2",
+				orgId: "org-1",
+				classId,
+				date: dateAttempt2,
+				joinUrl: `${ZOOM_JOIN_PREFIX}2222`,
+				zoomMeetingId: "2222",
+				recordingUrl: "",
+				recordingStatus: "failed",
+				recordingError: "previous graceful timeout",
+				recordingSyncedAt: expiredLease,
+				recordingReupAttempts: 2,
+				recordingReupLeaseUntil: expiredLease,
+				recordingNextRetryAt: futureRetry,
+			},
+		]);
+
+		// Tick đầu: chỉ quét m-failed-crash-3 để chốt fallback nhẹ (không tải MP4); m-failed-backoff-2 còn hạn backoff nên bị bỏ qua.
+		const tick1 = await runRecordingSyncCron({
+			db,
+			getZoomClient: () => fake.client,
+			recordingStore: store,
+			now: () => tNow,
+		});
+		expect(tick1.checked).toBe(1);
+		expect(tick1.failed).toBe(1);
+		expect(fake.calls.filter((c) => c.method === "download")).toHaveLength(0);
+		expect(
+			fake.calls
+				.filter((c) => c.method === "recording")
+				.map((c) => c.meetingId),
+		).toEqual(["3333"]);
+
+		const row3After = await meetingRow(classId, dateAttempt3);
+		expect(row3After?.recordingStatus).toBe("failed");
+		expect(row3After?.recordingUrl).toBe("https://zoom.us/rec/share/fake-3333");
+		expect(row3After?.recordingError).toContain("vượt giới hạn xử lý");
+		expect(row3After?.recordingReupLeaseUntil).toBeNull();
+		expect(row3After?.recordingNextRetryAt).toBeNull();
+
+		const row2StillWaiting = await meetingRow(classId, dateAttempt2);
+		expect(row2StillWaiting?.recordingNextRetryAt?.toISOString()).toBe(
+			futureRetry.toISOString(),
+		);
+
+		// Tick tiếp theo ngay sau đó: không poll lại m-failed-crash-3 nữa và vẫn tôn trọng backoff của m-failed-backoff-2.
+		fake.calls.length = 0;
+		const tick2 = await runRecordingSyncCron({
+			db,
+			getZoomClient: () => fake.client,
+			recordingStore: store,
+			now: () => new Date("2026-11-19T12:10:00Z"),
+		});
+		expect(tick2.checked).toBe(0);
+		expect(fake.calls).toHaveLength(0);
+	});
+
+	test("dòng recovery ở attempts=3 giữ lease đã hết hạn để thử lại sau 1h nếu getRecording() lỗi thoáng qua", async () => {
+		const fake = createFakeZoom();
+		fake.setRecordingReady(true);
+		const store = createMemoryRecordingStore();
+		let failGetRecording = true;
+		const flakyClient: ZoomClient = {
+			...fake.client,
+			async getRecording(meetingId) {
+				if (failGetRecording) {
+					fake.calls.push({ method: "recording", meetingId });
+					throw new ZoomIntegrationError(
+						ZOOM_ERROR_CODES.API_ERROR,
+						"Zoom 502 transient",
+						502,
+					);
+				}
+				return fake.client.getRecording(meetingId);
+			},
+		};
+		const app = createApp(flakyClient, { recordingStore: store });
+		const classId = await createManualOnlineClass(
+			app,
+			"Attempt 3 Transient Error",
+		);
+		const date = "2026-11-18";
+		await addManualSession(
+			app,
+			classId,
+			date,
+			`https://example.com/${date}`,
+			"10:00",
+			60,
+		);
+		const expiredLease = new Date("2026-11-19T11:55:00Z");
+		await db.insert(schema.classSessionMeeting).values({
+			id: "m-recovery-transient",
+			orgId: "org-1",
+			classId,
+			date,
+			joinUrl: `${ZOOM_JOIN_PREFIX}7777`,
+			zoomMeetingId: "7777",
+			recordingUrl: "",
+			recordingStatus: "failed",
+			recordingSyncedAt: expiredLease,
+			recordingReupAttempts: 3,
+			recordingReupLeaseUntil: expiredLease,
+			recordingNextRetryAt: expiredLease,
+		});
+
+		// Lượt recovery lúc 12:00Z gặp 502 tạm thời -> giữ lease đã hết hạn & hẹn thử lại lúc 13:00Z.
+		const tick1 = await runRecordingSyncCron({
+			db,
+			getZoomClient: () => flakyClient,
+			recordingStore: store,
+			now: () => new Date("2026-11-19T12:00:00Z"),
+		});
+		expect(tick1.checked).toBe(1);
+		expect(tick1.failed).toBe(1);
+		const afterErr = await meetingRow(classId, date);
+		expect(afterErr?.recordingStatus).toBe("failed");
+		expect(afterErr?.recordingReupAttempts).toBe(3);
+		expect(afterErr?.recordingReupLeaseUntil?.toISOString()).toBe(
+			expiredLease.toISOString(),
+		);
+		expect(afterErr?.recordingNextRetryAt?.toISOString()).toBe(
+			"2026-11-19T13:00:00.000Z",
+		);
+
+		// Lúc 12:20Z vẫn trong cooldown 1h -> cron bỏ qua.
+		fake.calls.length = 0;
+		const tickCooldown = await runRecordingSyncCron({
+			db,
+			getZoomClient: () => flakyClient,
+			recordingStore: store,
+			now: () => new Date("2026-11-19T12:20:00Z"),
+		});
+		expect(tickCooldown.checked).toBe(0);
+
+		// Sau 1h (13:10Z) Zoom hết lỗi -> recovery thành công sang fallback Zoom URL và xoá sạch lease/nextRetryAt.
+		failGetRecording = false;
+		const tickRecover = await runRecordingSyncCron({
+			db,
+			getZoomClient: () => flakyClient,
+			recordingStore: store,
+			now: () => new Date("2026-11-19T13:10:00Z"),
+		});
+		expect(tickRecover.checked).toBe(1);
+		expect(tickRecover.failed).toBe(1);
+		expect(fake.calls.some((c) => c.method === "download")).toBe(false);
+		const afterRecover = await meetingRow(classId, date);
+		expect(afterRecover?.recordingUrl).toBe(
+			"https://zoom.us/rec/share/fake-7777",
+		);
+		expect(afterRecover?.recordingReupLeaseUntil).toBeNull();
+		expect(afterRecover?.recordingNextRetryAt).toBeNull();
+
+		// Lượt sau nữa không poll lại nữa.
+		fake.calls.length = 0;
+		const tickDone = await runRecordingSyncCron({
+			db,
+			getZoomClient: () => flakyClient,
+			recordingStore: store,
+			now: () => new Date("2026-11-19T13:20:00Z"),
+		});
+		expect(tickDone.checked).toBe(0);
 	});
 });

@@ -251,4 +251,108 @@ describe("createR2RecordingStore", () => {
 		expect(obj?.range).toEqual({ offset: 2, length: 2 });
 		expect(obj?.etag).toBe('"etag-1"');
 	});
+
+	it("aborts single-PUT without TransformStream, cancels body, and cleans up late-completing R2 object", async () => {
+		let cancelled = false;
+		const body = new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(new Uint8Array([1, 2, 3, 4]));
+			},
+			cancel() {
+				cancelled = true;
+			},
+		});
+		let resolvePut!: (v: { size: number }) => void;
+		const put = vi.fn(
+			() =>
+				new Promise<{ size: number }>((resolve) => {
+					resolvePut = resolve;
+				}),
+		);
+		const del = vi.fn(async () => {});
+		const bucket = {
+			put,
+			delete: del,
+			createMultipartUpload: vi.fn(),
+			head: vi.fn(),
+			get: vi.fn(),
+		} as unknown as R2Bucket;
+
+		const controller = new AbortController();
+		const store = createR2RecordingStore(bucket);
+		const promise = store.putStream("org/cls/late.mp4", body, {
+			contentType: "video/mp4",
+			declaredSize: 4,
+			signal: controller.signal,
+		});
+		controller.abort(new Error("reup timeout"));
+
+		await expect(promise).rejects.toThrow("reup timeout");
+		expect(cancelled).toBe(true);
+		// Nếu bucket.put về muộn sau khi đã abort race, phải tự dọn object mồ côi.
+		resolvePut({ size: 4 });
+		await new Promise((r) => setTimeout(r, 10));
+		expect(del).toHaveBeenCalledWith("org/cls/late.mp4");
+	});
+
+	it("aborts multipart upload mid-read and mid-uploadPart and calls reader.cancel + upload.abort", async () => {
+		let cancelled = false;
+		const slowBody = new ReadableStream<Uint8Array>({
+			pull() {
+				return new Promise(() => {});
+			},
+			cancel() {
+				cancelled = true;
+			},
+		});
+		const abort = vi.fn(async () => {});
+		const bucket1 = {
+			put: vi.fn(),
+			createMultipartUpload: vi.fn(async () => ({
+				uploadPart: vi.fn(),
+				complete: vi.fn(),
+				abort,
+			})),
+			head: vi.fn(),
+			get: vi.fn(),
+			delete: vi.fn(),
+		} as unknown as R2Bucket;
+
+		const c1 = new AbortController();
+		const p1 = createR2RecordingStore(bucket1, { partSizeBytes: 4 }).putStream(
+			"k-read",
+			slowBody,
+			{ contentType: "video/mp4", signal: c1.signal },
+		);
+		await new Promise((r) => setTimeout(r, 10));
+		c1.abort(new Error("read aborted"));
+		await expect(p1).rejects.toThrow("read aborted");
+		expect(cancelled).toBe(true);
+		expect(abort).toHaveBeenCalledTimes(1);
+
+		const abort2 = vi.fn(async () => {});
+		const uploadPart = vi.fn(() => new Promise<R2UploadedPart>(() => {}));
+		const bucket2 = {
+			put: vi.fn(),
+			createMultipartUpload: vi.fn(async () => ({
+				uploadPart,
+				complete: vi.fn(),
+				abort: abort2,
+			})),
+			head: vi.fn(),
+			get: vi.fn(),
+			delete: vi.fn(),
+		} as unknown as R2Bucket;
+
+		const c2 = new AbortController();
+		const p2 = createR2RecordingStore(bucket2, { partSizeBytes: 4 }).putStream(
+			"k-part",
+			streamFromChunks([new Uint8Array([1, 2, 3, 4, 5])]),
+			{ contentType: "video/mp4", signal: c2.signal },
+		);
+		await new Promise((r) => setTimeout(r, 10));
+		c2.abort(new Error("part aborted"));
+		await expect(p2).rejects.toThrow("part aborted");
+		expect(abort2).toHaveBeenCalledTimes(1);
+	});
 });

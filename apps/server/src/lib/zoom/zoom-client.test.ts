@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	createZoomClient,
+	encodeZoomMeetingIdentifier,
 	type FetchFn,
 	isZoomConfigured,
 	ZoomIntegrationError,
@@ -695,5 +696,168 @@ describe("createZoomClient", () => {
 			status: "missing",
 		});
 		await expect(client.deleteMeeting("123")).resolves.toBeUndefined();
+	});
+
+	it("encodeZoomMeetingIdentifier chỉ double-encode khi chứa dấu /", () => {
+		expect(encodeZoomMeetingIdentifier("987654321")).toBe("987654321");
+		expect(encodeZoomMeetingIdentifier("abc+def==")).toBe("abc%2Bdef%3D%3D");
+		expect(encodeZoomMeetingIdentifier("/nk84I4+SbONSeE5ScfjUQ==")).toBe(
+			"%252Fnk84I4%252BSbONSeE5ScfjUQ%253D%253D",
+		);
+		expect(encodeZoomMeetingIdentifier("4//M4niJTOCN0Sx/yjwA6w==")).toBe(
+			"4%252F%252FM4niJTOCN0Sx%252FyjwA6w%253D%253D",
+		);
+		expect(encodeZoomMeetingIdentifier("abc/def==")).toBe(
+			"abc%252Fdef%253D%253D",
+		);
+	});
+
+	it("getRecording bóc instanceUuid khi có uuid và trashRecording double-encode + log 404 khác 3301", async () => {
+		const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			const uuidWithSlash = "/nk84I4+SbONSeE5ScfjUQ==";
+			const uuidNoSlash = "abc+def==";
+			const fn = mockFetch(
+				token(),
+				json({
+					uuid: uuidWithSlash,
+					share_url: "https://zoom.us/rec/share/u1",
+					recording_files: [
+						{
+							id: "f1",
+							status: "completed",
+							file_type: "MP4",
+							download_url: "https://us06web.zoom.us/rec/download/f1",
+							recording_type: "shared_screen_with_speaker_view",
+						},
+					],
+				}),
+				new Response(null, { status: 204 }),
+				new Response(null, { status: 204 }),
+				json({ code: 3001, message: "Meeting does not exist" }, 404),
+				json(
+					{ code: 3301, message: "There is no recording for this meeting" },
+					404,
+				),
+			);
+			const client = createZoomClient(cfg(), fn);
+			const rec = await client.getRecording("12345");
+			expect(rec).toMatchObject({
+				status: "ready",
+				instanceUuid: uuidWithSlash,
+			});
+
+			await client.trashRecording(uuidWithSlash);
+			expect(String(fn.mock.calls[2]?.[0])).toBe(
+				"https://api.zoom.us/v2/meetings/%252Fnk84I4%252BSbONSeE5ScfjUQ%253D%253D/recordings?action=trash",
+			);
+
+			await client.trashRecording(uuidNoSlash);
+			expect(String(fn.mock.calls[3]?.[0])).toBe(
+				"https://api.zoom.us/v2/meetings/abc%2Bdef%3D%3D/recordings?action=trash",
+			);
+
+			await client.trashRecording("bad-uuid");
+			expect(warnSpy).toHaveBeenCalledTimes(1);
+			await client.trashRecording("already-trashed");
+			expect(warnSpy).toHaveBeenCalledTimes(1);
+		} finally {
+			warnSpy.mockRestore();
+		}
+	});
+
+	it("REST calls timeout sau apiTimeoutMs và trả ZoomIntegrationError 504 tiếng Việt", async () => {
+		const hangingFetch = vi.fn<FetchFn>(
+			(_url, init) =>
+				new Promise<Response>((_resolve, reject) => {
+					init?.signal?.addEventListener(
+						"abort",
+						() => reject(new DOMException("Aborted", "AbortError")),
+						{ once: true },
+					);
+				}),
+		);
+		const client = createZoomClient(cfg(), hangingFetch, {
+			apiTimeoutMs: 25,
+		});
+		await expect(client.getRecording("123")).rejects.toMatchObject({
+			code: "ZOOM_API_ERROR",
+			status: 504,
+			message: expect.stringContaining("quá thời gian"),
+		});
+	});
+
+	it("downloadRecordingFile hủy theo hop timeout khi chờ headers, nhưng giữ parentSignal sống khi đang đọc stream", async () => {
+		const hangingHopFetch = vi.fn<FetchFn>((url, init) => {
+			if (String(url).startsWith("https://zoom.us/oauth/token")) {
+				return Promise.resolve(token());
+			}
+			return new Promise<Response>((_resolve, reject) => {
+				init?.signal?.addEventListener(
+					"abort",
+					() => reject(new DOMException("Aborted", "AbortError")),
+					{ once: true },
+				);
+			});
+		});
+		const hopTimeoutClient = createZoomClient(cfg(), hangingHopFetch, {
+			downloadHopTimeoutMs: 25,
+		});
+		await expect(
+			hopTimeoutClient.downloadRecordingFile(
+				"https://us06web.zoom.us/rec/download/hang-hop",
+			),
+		).rejects.toMatchObject({
+			code: "ZOOM_API_ERROR",
+			status: 504,
+		});
+
+		// Khi đã nhận 200 headers: hopTimer được clear (không tự abort sau 30ms),
+		// nhưng parentSignal abort giữa lúc stream body vẫn phải hủy stream!
+		let streamAbortedBySignal = false;
+		const streamFetch = vi.fn<FetchFn>((url, init) => {
+			if (String(url).startsWith("https://zoom.us/oauth/token")) {
+				return Promise.resolve(token());
+			}
+			const body = new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.enqueue(new Uint8Array([1, 2, 3, 4]));
+					init?.signal?.addEventListener(
+						"abort",
+						() => {
+							streamAbortedBySignal = true;
+							controller.error(new DOMException("Aborted", "AbortError"));
+						},
+						{ once: true },
+					);
+				},
+			});
+			return Promise.resolve(
+				new Response(body, {
+					status: 200,
+					headers: { "Content-Type": "video/mp4", "Content-Length": "1024" },
+				}),
+			);
+		});
+		const streamClient = createZoomClient(cfg(), streamFetch, {
+			downloadHopTimeoutMs: 30,
+		});
+		const parentController = new AbortController();
+		const res = await streamClient.downloadRecordingFile(
+			"https://us06web.zoom.us/rec/download/slow-body",
+			{ signal: parentController.signal },
+		);
+		const reader = res.body.getReader();
+		const first = await reader.read();
+		expect(first.value).toEqual(new Uint8Array([1, 2, 3, 4]));
+
+		// Chờ quá downloadHopTimeoutMs (30ms): hopTimer đã clear nên stream chưa bị cắt.
+		await new Promise((r) => setTimeout(r, 50));
+		expect(streamAbortedBySignal).toBe(false);
+
+		// Nay abort parentSignal: stream phải nhận abort ngay lập tức.
+		parentController.abort();
+		await expect(reader.read()).rejects.toBeDefined();
+		expect(streamAbortedBySignal).toBe(true);
 	});
 });

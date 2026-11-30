@@ -359,4 +359,82 @@ describe("SessionZoomPanel", () => {
 			),
 		);
 	});
+
+	it("surfaces partial multi-segment R2 recording for teachers with warning, https-validated Zoom original link, and passcode", async () => {
+		const writeText = vi.fn().mockResolvedValue(undefined);
+		Object.defineProperty(navigator, "clipboard", {
+			value: { writeText },
+			configurable: true,
+		});
+		const { rerender } = render(
+			<SessionZoomPanel
+				classId="cls-1"
+				dateISO="2026-11-20"
+				zoom="https://zoom.us/j/123456789"
+				status="completed"
+				meeting={{
+					id: "m-1",
+					classId: "cls-1",
+					date: "2026-11-20",
+					joinUrl: "https://zoom.us/j/123456789",
+					zoomMeetingId: "123456789",
+					recordingPassword: "Multi99",
+					recordingUrl: "https://zoom.us/rec/share/multi",
+					recordingStatus: "ready",
+					recordingSource: "r2",
+					hasRecordingVideo: true,
+					recordingPartial: true,
+					recordingExpiresAt: "2027-02-18T18:30:00Z",
+					recordingError: null,
+					recordingSyncedAt: "2026-11-20T14:00:00Z",
+				}}
+				onRefreshed={vi.fn().mockResolvedValue(true)}
+			/>,
+		);
+
+		expect(screen.getByText("Chỉ lưu đoạn chính")).toBeTruthy();
+		expect(screen.getByRole("note").textContent).toContain("nhiều đoạn");
+		expect(screen.getByRole("button", { name: /Xem recording/i })).toBeTruthy();
+		const originalLink = screen.getByRole("link", {
+			name: /Mở bản gốc trên Zoom/i,
+		});
+		expect(originalLink.getAttribute("href")).toBe(
+			"https://zoom.us/rec/share/multi",
+		);
+		expect(originalLink.getAttribute("rel")).toContain("noopener");
+		expect(screen.getByText("Multi99")).toBeTruthy();
+		fireEvent.click(screen.getByRole("button", { name: /Sao chép mật khẩu/i }));
+		await waitFor(() => expect(writeText).toHaveBeenCalledWith("Multi99"));
+
+		// Từ chối URL không an toàn (javascript: / http:).
+		rerender(
+			<SessionZoomPanel
+				classId="cls-1"
+				dateISO="2026-11-20"
+				zoom="https://zoom.us/j/123456789"
+				status="completed"
+				meeting={{
+					id: "m-1",
+					classId: "cls-1",
+					date: "2026-11-20",
+					joinUrl: "https://zoom.us/j/123456789",
+					zoomMeetingId: "123456789",
+					recordingPassword: "Multi99",
+					recordingUrl: "javascript:alert(1)",
+					recordingStatus: "ready",
+					recordingSource: "r2",
+					hasRecordingVideo: true,
+					recordingPartial: true,
+					recordingExpiresAt: "2027-02-18T18:30:00Z",
+					recordingError: null,
+					recordingSyncedAt: "2026-11-20T14:00:00Z",
+				}}
+				onRefreshed={vi.fn().mockResolvedValue(true)}
+			/>,
+		);
+		expect(screen.getByText("Chỉ lưu đoạn chính")).toBeTruthy();
+		expect(
+			screen.queryByRole("link", { name: /Mở bản gốc trên Zoom/i }),
+		).toBeNull();
+	});
 });
