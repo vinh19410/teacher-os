@@ -141,15 +141,13 @@ const studentOrigin = appendPathPrefix(
 	"/student",
 );
 
+const assumeEmailVerified = env.AUTH_ASSUME_EMAIL_VERIFIED === "true";
+
 const app = buildApp({
 	getDb: () => (db ??= createDb() as unknown as Db),
 	corsOrigin: parseCORSOrigins(env.CORS_ORIGIN),
 	getSessionUser: (headers) =>
-		getSessionUser(
-			getAuth(),
-			headers,
-			env.AUTH_ASSUME_EMAIL_VERIFIED === "true",
-		),
+		getSessionUser(getAuth(), headers, assumeEmailVerified),
 	authHandler: (req) => getAuth().handler(req),
 	// Binding MEDIA thiếu (deploy chưa tạo bucket) → undefined → route 503,
 	// không phải TypeError 500.
@@ -197,6 +195,7 @@ const app = buildApp({
 	// Cổng admin — allowlist email + origin console cho CSRF (fail-closed theo exact origin).
 	adminEmails: parseCORSOrigins(env.ADMIN_EMAILS),
 	teacherEmails: parseCORSOrigins(env.TEACHER_EMAILS ?? ""),
+	assumeEmailVerified,
 	adminOrigins: parseCORSOrigins(env.ADMIN_ORIGINS || env.CORS_ORIGIN),
 	// Thiếu SEPAY_WEBHOOK_SECRET (#320) → undefined → route ngân hàng
 	// trả 503 SEPAY_DISABLED; local/dev không cần cấu hình gì.

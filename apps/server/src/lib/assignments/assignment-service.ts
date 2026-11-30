@@ -33,12 +33,14 @@ import { studyPack, studyPackItem } from "@teacher-os/db/schema/study-pack";
 import {
 	and,
 	asc,
+	count,
 	desc,
 	eq,
 	inArray,
 	isNull,
 	notLike,
 	or,
+	type SQL,
 	sql,
 } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
@@ -643,6 +645,37 @@ export async function deleteAssignmentPrompt(
 	};
 }
 
+function buildLikePatterns(rawQuery: string | undefined): string[] {
+	const trimmed = rawQuery?.trim() ?? "";
+	if (!trimmed) return [];
+	const escapeLike = (value: string) => `%${value.replace(/[\\%_]/g, "\\$&")}%`;
+	const lower = trimmed.toLowerCase();
+	if (!/[^\x20-\x7e]/.test(trimmed)) {
+		return [escapeLike(lower)];
+	}
+	const variants = new Set<string>([
+		trimmed,
+		lower,
+		trimmed.toUpperCase(),
+		lower.replace(
+			/(^|[^\p{L}\p{N}])(\p{L})/gu,
+			(_, prefix: string, ch: string) => `${prefix}${ch.toUpperCase()}`,
+		),
+		`${lower.charAt(0).toUpperCase()}${lower.slice(1)}`,
+	]);
+	return Array.from(variants, escapeLike);
+}
+
+function clampPagination(opts: { limit: number; offset: number }) {
+	const limit = Number.isFinite(opts.limit)
+		? Math.max(1, Math.trunc(opts.limit))
+		: 20;
+	const offset = Number.isFinite(opts.offset)
+		? Math.max(0, Math.trunc(opts.offset))
+		: 0;
+	return { limit, offset };
+}
+
 export async function listAssignmentPrompts(
 	db: Db,
 	orgId: string,
@@ -660,7 +693,7 @@ export async function listAssignmentPrompts(
 	hasMore: boolean;
 	nextOffset?: number;
 }> {
-	const conditions = [
+	const conditions: SQL[] = [
 		eq(assignmentPrompt.orgId, orgId),
 		isNull(assignmentPrompt.libraryRef),
 		notLike(assignmentPrompt.id, "demo-prompt:%"),
@@ -669,40 +702,52 @@ export async function listAssignmentPrompts(
 	if (opts.part) conditions.push(eq(assignmentPrompt.part, opts.part));
 	if (opts.status) conditions.push(eq(assignmentPrompt.status, opts.status));
 
-	const rows = await db
-		.select({
-			id: assignmentPrompt.id,
-			title: assignmentPrompt.title,
-			skill: assignmentPrompt.skill,
-			part: assignmentPrompt.part,
-			type: assignmentPrompt.type,
-			band: assignmentPrompt.band,
-			level: assignmentPrompt.level,
-			source: assignmentPrompt.source,
-			status: assignmentPrompt.status,
-			questions: assignmentPrompt.questions,
-			writingPart: assignmentPrompt.writingPart,
-			audioName: assignmentPrompt.audioName,
-			audioUrl: assignmentPrompt.audioUrl,
-			imageUrl: assignmentPrompt.imageUrl,
-			createdAt: assignmentPrompt.createdAt,
-		})
-		.from(assignmentPrompt)
-		.where(and(...conditions))
-		.orderBy(desc(assignmentPrompt.createdAt), desc(assignmentPrompt.id));
+	const patterns = buildLikePatterns(opts.query);
+	if (patterns.length > 0) {
+		const patternFilter = or(
+			...patterns.map(
+				(pattern) =>
+					sql`(
+						lower(${assignmentPrompt.title}) LIKE ${pattern} ESCAPE '\\'
+						OR lower(${assignmentPrompt.source}) LIKE ${pattern} ESCAPE '\\'
+						OR lower(${assignmentPrompt.type}) LIKE ${pattern} ESCAPE '\\'
+					)`,
+			),
+		);
+		if (patternFilter) conditions.push(patternFilter);
+	}
 
-	const needle = opts.query?.trim().toLowerCase() ?? "";
-	const filtered = needle
-		? rows.filter(
-				(row) =>
-					row.title.toLowerCase().includes(needle) ||
-					row.source.toLowerCase().includes(needle) ||
-					row.type.toLowerCase().includes(needle),
-			)
-		: rows;
+	const whereClause = and(...conditions);
+	const { limit, offset } = clampPagination(opts);
 
-	const total = filtered.length;
-	const sliced = filtered.slice(opts.offset, opts.offset + opts.limit);
+	const [countRows, sliced] = await db.batch([
+		db.select({ total: count() }).from(assignmentPrompt).where(whereClause),
+		db
+			.select({
+				id: assignmentPrompt.id,
+				title: assignmentPrompt.title,
+				skill: assignmentPrompt.skill,
+				part: assignmentPrompt.part,
+				type: assignmentPrompt.type,
+				band: assignmentPrompt.band,
+				level: assignmentPrompt.level,
+				source: assignmentPrompt.source,
+				status: assignmentPrompt.status,
+				questions: assignmentPrompt.questions,
+				writingPart: assignmentPrompt.writingPart,
+				audioName: assignmentPrompt.audioName,
+				audioUrl: assignmentPrompt.audioUrl,
+				imageUrl: assignmentPrompt.imageUrl,
+				createdAt: assignmentPrompt.createdAt,
+			})
+			.from(assignmentPrompt)
+			.where(whereClause)
+			.orderBy(desc(assignmentPrompt.createdAt), desc(assignmentPrompt.id))
+			.limit(limit)
+			.offset(offset),
+	]);
+
+	const total = Number(countRows[0]?.total ?? 0);
 	const items: AssignmentPromptSummary[] = sliced.map((row) => ({
 		id: row.id,
 		title: row.title,
@@ -719,12 +764,12 @@ export async function listAssignmentPrompts(
 		hasImage: Boolean(row.imageUrl.trim()),
 		createdAt: row.createdAt.toISOString(),
 	}));
-	const hasMore = opts.offset + items.length < total;
+	const hasMore = offset + items.length < total;
 	return {
 		items,
 		total,
 		hasMore,
-		...(hasMore ? { nextOffset: opts.offset + items.length } : {}),
+		...(hasMore ? { nextOffset: offset + items.length } : {}),
 	};
 }
 
@@ -1022,7 +1067,7 @@ export async function listAssignmentTests(
 	hasMore: boolean;
 	nextOffset?: number;
 }> {
-	const conditions = [
+	const conditions: SQL[] = [
 		eq(assignmentTest.orgId, orgId),
 		isNull(assignmentTest.libraryRef),
 		notLike(assignmentTest.id, "demo-test:%"),
@@ -1030,36 +1075,52 @@ export async function listAssignmentTests(
 	if (opts.skill) conditions.push(eq(assignmentTest.skill, opts.skill));
 	if (opts.status) conditions.push(eq(assignmentTest.status, opts.status));
 
-	const testRows = await db
-		.select()
-		.from(assignmentTest)
-		.where(and(...conditions))
-		.orderBy(desc(assignmentTest.createdAt), desc(assignmentTest.id));
+	const patterns = buildLikePatterns(opts.query);
+	if (patterns.length > 0) {
+		const patternFilter = or(
+			...patterns.map(
+				(pattern) =>
+					sql`(
+						lower(${assignmentTest.title}) LIKE ${pattern} ESCAPE '\\'
+						OR lower(coalesce(${assignmentTest.collection}, '')) LIKE ${pattern} ESCAPE '\\'
+						OR lower(coalesce(${assignmentTest.testGroup}, '')) LIKE ${pattern} ESCAPE '\\'
+					)`,
+			),
+		);
+		if (patternFilter) conditions.push(patternFilter);
+	}
 
-	const needle = opts.query?.trim().toLowerCase() ?? "";
-	const filtered = needle
-		? testRows.filter(
-				(row) =>
-					row.title.toLowerCase().includes(needle) ||
-					(row.collection ?? "").toLowerCase().includes(needle) ||
-					(row.testGroup ?? "").toLowerCase().includes(needle),
-			)
-		: testRows;
+	const whereClause = and(...conditions);
+	const { limit, offset } = clampPagination(opts);
 
-	const total = filtered.length;
-	const sliced = filtered.slice(opts.offset, opts.offset + opts.limit);
+	const [countRows, sliced] = await db.batch([
+		db.select({ total: count() }).from(assignmentTest).where(whereClause),
+		db
+			.select()
+			.from(assignmentTest)
+			.where(whereClause)
+			.orderBy(desc(assignmentTest.createdAt), desc(assignmentTest.id))
+			.limit(limit)
+			.offset(offset),
+	]);
+
+	const total = Number(countRows[0]?.total ?? 0);
 	const testIds = sliced.map((r) => r.id);
-	const partRows = testIds.length
-		? await db
-				.select({
-					testId: assignmentTestPart.testId,
-					part: assignmentTestPart.part,
-					position: assignmentTestPart.position,
-				})
-				.from(assignmentTestPart)
-				.where(inArray(assignmentTestPart.testId, testIds))
-				.orderBy(asc(assignmentTestPart.position))
-		: [];
+	const D1_IN_ARRAY_CHUNK = 50;
+	const partRows: { testId: string; part: string; position: number }[] = [];
+	for (let i = 0; i < testIds.length; i += D1_IN_ARRAY_CHUNK) {
+		const chunk = testIds.slice(i, i + D1_IN_ARRAY_CHUNK);
+		const chunkRows = await db
+			.select({
+				testId: assignmentTestPart.testId,
+				part: assignmentTestPart.part,
+				position: assignmentTestPart.position,
+			})
+			.from(assignmentTestPart)
+			.where(inArray(assignmentTestPart.testId, chunk))
+			.orderBy(asc(assignmentTestPart.position));
+		partRows.push(...chunkRows);
+	}
 	const partsByTest = new Map<string, string[]>();
 	for (const p of partRows) {
 		const list = partsByTest.get(p.testId) ?? [];
@@ -1084,12 +1145,12 @@ export async function listAssignmentTests(
 			slotsFilled,
 		};
 	});
-	const hasMore = opts.offset + items.length < total;
+	const hasMore = offset + items.length < total;
 	return {
 		items,
 		total,
 		hasMore,
-		...(hasMore ? { nextOffset: opts.offset + items.length } : {}),
+		...(hasMore ? { nextOffset: offset + items.length } : {}),
 	};
 }
 

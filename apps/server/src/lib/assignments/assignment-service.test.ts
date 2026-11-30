@@ -1,0 +1,462 @@
+import { fileURLToPath } from "node:url";
+import { createClient } from "@libsql/client";
+import * as schema from "@teacher-os/db/schema/index";
+import { drizzle } from "drizzle-orm/libsql";
+import { migrate } from "drizzle-orm/libsql/migrator";
+import { beforeAll, describe, expect, test } from "vitest";
+import type { Db } from "../../app";
+import {
+	listAssignmentPrompts,
+	listAssignmentTests,
+} from "./assignment-service";
+
+const MIGRATIONS_DIR = fileURLToPath(
+	new URL("../../../../../packages/db/src/migrations", import.meta.url).href,
+);
+
+describe("assignment-service SQLite listing & pagination", () => {
+	let db: Db;
+
+	beforeAll(async () => {
+		const client = createClient({ url: "file::memory:" });
+		const rawDb = drizzle(client, { schema });
+		await migrate(rawDb, { migrationsFolder: MIGRATIONS_DIR });
+		db = rawDb as unknown as Db;
+
+		await db.insert(schema.organization).values([
+			{ id: "org-1", name: "Org 1" },
+			{ id: "org-2", name: "Org 2" },
+		]);
+
+		const baseTime = Date.UTC(2026, 10, 1, 0, 0, 0);
+		const promptBase = {
+			orgId: "org-1",
+			task: "task2",
+			genre: "",
+			skill: "reading",
+			part: "p1",
+			band: "6.5",
+			prompt: "",
+			passage: "<p>Passage</p>",
+			questions: "[]",
+			optionBank: "[]",
+			status: "ready",
+		};
+
+		await db.insert(schema.assignmentPrompt).values([
+			{
+				...promptBase,
+				id: "p-eng",
+				type: "tfng",
+				title: "Cambridge 18 Reading",
+				source: "Cambridge University Press",
+				createdAt: new Date(baseTime + 7000),
+			},
+			{
+				...promptBase,
+				id: "p-vi",
+				type: "summary",
+				title: "Đề Đọc Hiểu IELTS",
+				source: "Nguồn nội bộ",
+				createdAt: new Date(baseTime + 6000),
+			},
+			{
+				...promptBase,
+				id: "p-vi-lower",
+				skill: "listening",
+				part: "s1",
+				type: "form",
+				title: "Làm đề nghe phần 1",
+				source: "Tài liệu Ôn",
+				createdAt: new Date(baseTime + 5000),
+			},
+			{
+				...promptBase,
+				id: "p-wild-pct",
+				type: "mcq",
+				title: "100% Accuracy Reading",
+				source: "Percent_Source",
+				createdAt: new Date(baseTime + 4000),
+			},
+			{
+				...promptBase,
+				id: "p-wild-num",
+				type: "mcq",
+				title: "1000 Accuracy Reading",
+				source: "PlainSource",
+				createdAt: new Date(baseTime + 3000),
+			},
+			{
+				...promptBase,
+				id: "p-wild-under",
+				type: "gap",
+				title: "part_1_notes",
+				source: "a\\b",
+				createdAt: new Date(baseTime + 2000),
+			},
+			{
+				...promptBase,
+				id: "p-wild-plain",
+				type: "gap",
+				title: "partA1_notes",
+				source: "ab",
+				createdAt: new Date(baseTime + 1000),
+			},
+			// Excluded rows (library clone, demo prompt, foreign org)
+			{
+				...promptBase,
+				id: "p-lib",
+				type: "tfng",
+				title: "Cambridge Library Copy",
+				source: "Library",
+				libraryRef: "lib-prompt-1",
+				createdAt: new Date(baseTime + 8000),
+			},
+			{
+				...promptBase,
+				id: "demo-prompt:1",
+				type: "tfng",
+				title: "Cambridge Demo",
+				source: "Demo",
+				createdAt: new Date(baseTime + 9000),
+			},
+			{
+				...promptBase,
+				orgId: "org-2",
+				id: "p-org2",
+				type: "tfng",
+				title: "Cambridge Org 2",
+				source: "Org 2",
+				createdAt: new Date(baseTime + 10_000),
+			},
+		]);
+
+		await db.insert(schema.assignmentTest).values([
+			{
+				id: "t-null",
+				orgId: "org-1",
+				title: "Đề Full Test Null Meta",
+				skill: "reading",
+				collection: null,
+				testGroup: null,
+				status: "ready",
+				createdAt: new Date(baseTime + 4000),
+			},
+			{
+				id: "t-coll",
+				orgId: "org-1",
+				title: "Reading Mock",
+				skill: "reading",
+				collection: "IELTS Trainer 2",
+				testGroup: "TEST 5",
+				status: "draft",
+				createdAt: new Date(baseTime + 3000),
+			},
+			{
+				id: "t-wild",
+				orgId: "org-1",
+				title: "100% Practice",
+				skill: "listening",
+				collection: "unit_1",
+				testGroup: "set\\a",
+				status: "ready",
+				createdAt: new Date(baseTime + 2000),
+			},
+			{
+				id: "t-other",
+				orgId: "org-1",
+				title: "1000 Practice",
+				skill: "listening",
+				collection: "unitA1",
+				testGroup: "seta",
+				status: "ready",
+				createdAt: new Date(baseTime + 1000),
+			},
+			// Excluded tests
+			{
+				id: "t-lib",
+				orgId: "org-1",
+				title: "Đề Library Test",
+				skill: "reading",
+				libraryRef: "lib-test-1",
+				status: "ready",
+				createdAt: new Date(baseTime + 5000),
+			},
+			{
+				id: "demo-test:1",
+				orgId: "org-1",
+				title: "Đề Demo Test",
+				skill: "reading",
+				status: "ready",
+				createdAt: new Date(baseTime + 6000),
+			},
+			{
+				id: "t-org2",
+				orgId: "org-2",
+				title: "Đề Org 2 Test",
+				skill: "reading",
+				status: "ready",
+				createdAt: new Date(baseTime + 7000),
+			},
+		]);
+
+		await db.insert(schema.assignmentTestPart).values({
+			id: "tp-1",
+			testId: "t-coll",
+			promptId: "p-eng",
+			part: "p1",
+			position: 0,
+		});
+	});
+
+	test("listAssignmentPrompts filters via SQL LIKE across title/source/type, escapes wildcards, handles Vietnamese case variants, and paginates accurately", async () => {
+		const byTitle = await listAssignmentPrompts(db, "org-1", {
+			query: "cambridge",
+			limit: 20,
+			offset: 0,
+		});
+		expect(byTitle.total).toBe(1);
+		expect(byTitle.items.map((i) => i.id)).toEqual(["p-eng"]);
+
+		const bySource = await listAssignmentPrompts(db, "org-1", {
+			query: "UNIVERSITY",
+			limit: 20,
+			offset: 0,
+		});
+		expect(bySource.total).toBe(1);
+		expect(bySource.items[0]?.id).toBe("p-eng");
+
+		const byType = await listAssignmentPrompts(db, "org-1", {
+			query: "TFNG",
+			limit: 20,
+			offset: 0,
+		});
+		expect(byType.total).toBe(1);
+		expect(byType.items[0]?.id).toBe("p-eng");
+
+		// Wildcard escaping: %, _, and \ are treated literally
+		const pct = await listAssignmentPrompts(db, "org-1", {
+			query: "100%",
+			limit: 20,
+			offset: 0,
+		});
+		expect(pct.total).toBe(1);
+		expect(pct.items.map((i) => i.id)).toEqual(["p-wild-pct"]);
+
+		const underscore = await listAssignmentPrompts(db, "org-1", {
+			query: "part_1",
+			limit: 20,
+			offset: 0,
+		});
+		expect(underscore.total).toBe(1);
+		expect(underscore.items.map((i) => i.id)).toEqual(["p-wild-under"]);
+
+		const backslash = await listAssignmentPrompts(db, "org-1", {
+			query: "a\\b",
+			limit: 20,
+			offset: 0,
+		});
+		expect(backslash.total).toBe(1);
+		expect(backslash.items.map((i) => i.id)).toEqual(["p-wild-under"]);
+
+		// Vietnamese accented Đ/đ matches in BOTH directions
+		const viUpper = await listAssignmentPrompts(db, "org-1", {
+			query: "Đề",
+			limit: 20,
+			offset: 0,
+		});
+		expect(viUpper.total).toBe(2);
+		expect(viUpper.items.map((i) => i.id)).toEqual(["p-vi", "p-vi-lower"]);
+
+		const viLower = await listAssignmentPrompts(db, "org-1", {
+			query: "đề",
+			limit: 20,
+			offset: 0,
+		});
+		expect(viLower.total).toBe(2);
+		expect(viLower.items.map((i) => i.id)).toEqual(["p-vi", "p-vi-lower"]);
+
+		// Pagination and library/demo exclusion
+		const page1 = await listAssignmentPrompts(db, "org-1", {
+			limit: 2,
+			offset: 0,
+		});
+		expect(page1.total).toBe(7);
+		expect(page1.items.map((i) => i.id)).toEqual(["p-eng", "p-vi"]);
+		expect(page1.hasMore).toBe(true);
+		expect(page1.nextOffset).toBe(2);
+
+		const lastPage = await listAssignmentPrompts(db, "org-1", {
+			limit: 2,
+			offset: 6,
+		});
+		expect(lastPage.total).toBe(7);
+		expect(lastPage.items.map((i) => i.id)).toEqual(["p-wild-plain"]);
+		expect(lastPage.hasMore).toBe(false);
+		expect(lastPage.nextOffset).toBeUndefined();
+
+		const pastEnd = await listAssignmentPrompts(db, "org-1", {
+			limit: 2,
+			offset: 100,
+		});
+		expect(pastEnd.total).toBe(7);
+		expect(pastEnd.items).toEqual([]);
+		expect(pastEnd.hasMore).toBe(false);
+		expect(pastEnd.nextOffset).toBeUndefined();
+
+		// Defensive clamping: limit <= 0 must not trigger SQLite unlimited LIMIT -1
+		const clampedZero = await listAssignmentPrompts(db, "org-1", {
+			limit: 0,
+			offset: -5,
+		});
+		expect(clampedZero.total).toBe(7);
+		expect(clampedZero.items).toHaveLength(1);
+		expect(clampedZero.hasMore).toBe(true);
+		expect(clampedZero.nextOffset).toBe(1);
+
+		const clampedNeg = await listAssignmentPrompts(db, "org-1", {
+			limit: -1,
+			offset: 0,
+		});
+		expect(clampedNeg.items).toHaveLength(1);
+	});
+
+	test("listAssignmentTests filters via SQL LIKE across title/collection/testGroup (incl. NULL), handles wildcards & Vietnamese case, and paginates", async () => {
+		const byCollection = await listAssignmentTests(db, "org-1", {
+			query: "trainer",
+			limit: 20,
+			offset: 0,
+		});
+		expect(byCollection.total).toBe(1);
+		expect(byCollection.items[0]?.id).toBe("t-coll");
+		expect(byCollection.items[0]?.slotsFilled).toEqual(["p1"]);
+		expect(byCollection.items[0]?.partCount).toBe(1);
+
+		const byGroup = await listAssignmentTests(db, "org-1", {
+			query: "test 5",
+			limit: 20,
+			offset: 0,
+		});
+		expect(byGroup.total).toBe(1);
+		expect(byGroup.items[0]?.id).toBe("t-coll");
+
+		// Literal wildcards in title / collection / testGroup
+		const pct = await listAssignmentTests(db, "org-1", {
+			query: "100%",
+			limit: 20,
+			offset: 0,
+		});
+		expect(pct.total).toBe(1);
+		expect(pct.items[0]?.id).toBe("t-wild");
+
+		const under = await listAssignmentTests(db, "org-1", {
+			query: "unit_1",
+			limit: 20,
+			offset: 0,
+		});
+		expect(under.total).toBe(1);
+		expect(under.items[0]?.id).toBe("t-wild");
+
+		const backslash = await listAssignmentTests(db, "org-1", {
+			query: "set\\a",
+			limit: 20,
+			offset: 0,
+		});
+		expect(backslash.total).toBe(1);
+		expect(backslash.items[0]?.id).toBe("t-wild");
+
+		// Vietnamese lowercase query matches uppercase accented title even when collection/testGroup are NULL
+		const viLower = await listAssignmentTests(db, "org-1", {
+			query: "đề",
+			limit: 20,
+			offset: 0,
+		});
+		expect(viLower.total).toBe(1);
+		expect(viLower.items[0]?.id).toBe("t-null");
+
+		// Pagination + offset >= total
+		const page1 = await listAssignmentTests(db, "org-1", {
+			limit: 2,
+			offset: 0,
+		});
+		expect(page1.total).toBe(4);
+		expect(page1.items.map((i) => i.id)).toEqual(["t-null", "t-coll"]);
+		expect(page1.hasMore).toBe(true);
+		expect(page1.nextOffset).toBe(2);
+
+		const pastEnd = await listAssignmentTests(db, "org-1", {
+			limit: 2,
+			offset: 50,
+		});
+		expect(pastEnd.total).toBe(4);
+		expect(pastEnd.items).toEqual([]);
+		expect(pastEnd.hasMore).toBe(false);
+		expect(pastEnd.nextOffset).toBeUndefined();
+
+		const clampedZero = await listAssignmentTests(db, "org-1", {
+			limit: 0,
+			offset: -3,
+		});
+		expect(clampedZero.total).toBe(4);
+		expect(clampedZero.items).toHaveLength(1);
+		expect(clampedZero.nextOffset).toBe(1);
+
+		// Combined filter: skill + status + query on prompts
+		const combinedPrompt = await listAssignmentPrompts(db, "org-1", {
+			skill: "reading",
+			status: "ready",
+			query: "cambridge",
+			limit: 20,
+			offset: 0,
+		});
+		expect(combinedPrompt.total).toBe(1);
+		expect(combinedPrompt.items[0]?.id).toBe("p-eng");
+
+		// Punctuation-prefixed Vietnamese casing in title
+		const testNow = Date.now();
+		await db.insert(schema.assignmentTest).values([
+			{
+				id: "t-punct",
+				orgId: "org-1",
+				title: "(Đề 1) Đọc-Hiểu",
+				skill: "reading",
+				collection: null,
+				testGroup: null,
+				status: "draft",
+				createdAt: new Date(testNow + 5000),
+			},
+			...Array.from({ length: 55 }, (_, idx) => ({
+				id: `t-bulk-${idx}`,
+				orgId: "org-1",
+				title: `Bulk Test ${idx}`,
+				skill: "writing",
+				collection: null,
+				testGroup: null,
+				status: "draft",
+				createdAt: new Date(testNow - 1000 - idx),
+			})),
+		]);
+		const punctParen = await listAssignmentTests(db, "org-1", {
+			query: "(đề 1)",
+			limit: 20,
+			offset: 0,
+		});
+		expect(punctParen.items.map((i) => i.id)).toContain("t-punct");
+
+		const punctHyphen = await listAssignmentTests(db, "org-1", {
+			query: "đọc-hiểu",
+			limit: 20,
+			offset: 0,
+		});
+		expect(punctHyphen.items.map((i) => i.id)).toContain("t-punct");
+
+		// >50 tests returned in one page exercises chunked inArray cleanly
+		const largePage = await listAssignmentTests(db, "org-1", {
+			skill: "writing",
+			limit: 60,
+			offset: 0,
+		});
+		expect(largePage.total).toBe(55);
+		expect(largePage.items).toHaveLength(55);
+	});
+});

@@ -200,6 +200,7 @@ export async function verifyMcpBearerToken(
 	rawToken: string,
 	deps: {
 		teacherEmails?: string[];
+		assumeEmailVerified?: boolean;
 		now?: () => Date;
 		runInBackground?: (promise: Promise<unknown>) => void;
 	} = {},
@@ -248,7 +249,9 @@ export async function verifyMcpBearerToken(
 		const allowed = teacherEmails.some(
 			(e) => e.trim().toLowerCase() === normalizedEmail,
 		);
-		if (!normalizedEmail || !allowed || row.emailVerified !== true) {
+		const isEmailVerified =
+			deps.assumeEmailVerified === true || row.emailVerified === true;
+		if (!normalizedEmail || !allowed || !isEmailVerified) {
 			return { ok: false, status: 403, error: "forbidden_teacher" };
 		}
 	}
