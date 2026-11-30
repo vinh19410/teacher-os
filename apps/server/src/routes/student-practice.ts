@@ -398,6 +398,7 @@ function toPracticeQuizDetail(
 			type: question.type ?? effectiveDefaults.type,
 			pin: question.pin ?? null,
 			...(question.answerSet ? { answerSet: question.answerSet } : {}),
+			...(question.translation ? { translation: question.translation } : {}),
 		})),
 		...(groups.length > 0 ? { groups } : {}),
 		attempt: attempt

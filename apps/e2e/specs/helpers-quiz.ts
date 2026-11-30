@@ -24,6 +24,8 @@ export interface QuizSeedQuestion {
 	type?: string;
 	/** Giải thích đáp án riêng của câu (rich text HTML). */
 	explanation?: string;
+	/** Nghĩa tiếng Việt từng câu cho dạng shadowing. */
+	translation?: string;
 }
 
 /** Mirror of `StudentQuizGroup` in contracts for multi-group prompts. */

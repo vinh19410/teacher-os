@@ -509,4 +509,110 @@ describe("StudyPackItemViewer", () => {
 			expect(revokeSpy).toHaveBeenCalledWith("blob:aborted-url");
 		});
 	});
+
+	it("renders numbered EN/VI sentence list in Đề & Đáp án tab and ShadowingLessonWorkspace with disableMicrophone in Làm thử tab", async () => {
+		const shadowItem: StudyPackItemView = {
+			id: "item-shadow",
+			dayIndex: 2,
+			position: 0,
+			sourceKind: "org_prompt",
+			sourceId: "ap-shadow-1",
+			title: "Buổi 2 — Do You Speak English?",
+			skill: "listening",
+			part: "s1",
+			type: "shadowing",
+			level: "IELTS First Step",
+			status: "ready",
+			note: "",
+		};
+		const shadowDetail: StudyPackItemDetailView = {
+			...shadowItem,
+			band: "",
+			source: "First Step",
+			prompt: "",
+			intro: "Nghe và nói đuổi.",
+			passage: "",
+			transcript: "",
+			audioName: "",
+			hasAudio: false,
+			imageUrl: "",
+			optionBank: [],
+			exerciseNote: "",
+			questions: [
+				{
+					stem: "Excuse me. Do you speak English?",
+					translation: "Xin lỗi. Bạn có nói tiếng Anh không?",
+					opts: null,
+					answer: "",
+					alts: "",
+					type: "shadowing",
+				},
+				{
+					stem: "Yes, a little.",
+					translation: "Có, một chút.",
+					opts: null,
+					answer: "",
+					alts: "",
+					type: "shadowing",
+				},
+			],
+		};
+
+		mockGetStudyPackItemDetail.mockResolvedValue(shadowDetail);
+
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		const { rerender } = render(
+			<QueryClientProvider client={client}>
+				<StudyPackItemViewer
+					packId="pack-1"
+					item={shadowItem}
+					activeTab="key"
+					onTabChange={vi.fn()}
+				/>
+			</QueryClientProvider>,
+		);
+
+		expect(
+			await screen.findByText(/Danh sách câu shadowing \(2\)/i),
+		).toBeTruthy();
+		expect(screen.getByText("Excuse me. Do you speak English?")).toBeTruthy();
+		expect(
+			screen.getByText("Xin lỗi. Bạn có nói tiếng Anh không?"),
+		).toBeTruthy();
+		expect(
+			screen.queryByText(/Bài tập này chưa có danh sách câu hỏi tự chấm/i),
+		).toBeNull();
+
+		rerender(
+			<QueryClientProvider client={client}>
+				<StudyPackItemViewer
+					packId="pack-1"
+					item={shadowItem}
+					activeTab="sim"
+					onTabChange={vi.fn()}
+				/>
+			</QueryClientProvider>,
+		);
+
+		expect(await screen.findByTestId("shadowing-sentence-pos")).toBeTruthy();
+		expect(
+			screen.queryByRole("button", { name: /Bắt đầu ghi âm/i }),
+		).toBeNull();
+		expect(screen.getByTestId("shadowing-mic-disabled-hint")).toBeTruthy();
+
+		// Typed check works & resets immediately via Làm lại từ đầu
+		fireEvent.click(
+			screen.getByRole("button", { name: /Gõ câu để kiểm tra/i }),
+		);
+		fireEvent.change(screen.getByLabelText(/Gõ lại câu bạn vừa nói/i), {
+			target: { value: "Excuse me do you speak English" },
+		});
+		fireEvent.click(screen.getByRole("button", { name: /Chấm thử/i }));
+		expect(screen.getByTestId("shadowing-score").textContent).toBe("100%");
+
+		fireEvent.click(screen.getByRole("button", { name: /Làm lại từ đầu/i }));
+		expect(screen.queryByTestId("shadowing-score")).toBeNull();
+	});
 });

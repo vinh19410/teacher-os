@@ -1,0 +1,1284 @@
+import {
+	commitShadowingAttempt,
+	commitShadowingSelfAssessment,
+	SHADOWING_PASS_SCORE,
+	type ShadowingProgressSummary,
+	type ShadowingSentenceProgress,
+	scoreShadowingAttempt,
+	summarizeShadowingProgress,
+	tokenizeShadowingSentence,
+} from "@teacher-os/api/lib/shadowing";
+import { Button } from "@teacher-os/ui/components/button";
+import { Input } from "@teacher-os/ui/components/input";
+import { ShadowingSummaryPanel } from "@teacher-os/ui/components/quiz/shadowing-summary-panel";
+import { TranscriptBody } from "@teacher-os/ui/components/quiz/transcript-body";
+import { useShadowingSpeech } from "@teacher-os/ui/components/quiz/use-shadowing-speech";
+import { cn } from "@teacher-os/ui/lib/utils";
+import {
+	AlertTriangle,
+	ArrowLeft,
+	ArrowRight,
+	BarChart3,
+	BookOpen,
+	Check,
+	ChevronDown,
+	ChevronUp,
+	Headphones,
+	Keyboard,
+	Mic,
+	RotateCcw,
+	Square,
+	Volume2,
+} from "lucide-react";
+import type { ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+
+export interface ShadowingSentenceItem {
+	stem: string;
+	translation?: string | null;
+}
+
+export type ShadowingWorkspaceMode = "take" | "review" | "preview";
+export type ShadowingWorkspaceView = "practice" | "summary";
+
+export interface ShadowingLessonWorkspaceProps {
+	mode: ShadowingWorkspaceMode;
+	title: string;
+	hideTitle?: boolean;
+	level?: string | null;
+	intro?: string | null;
+	sentences: ReadonlyArray<ShadowingSentenceItem>;
+	progressByIndex: Readonly<
+		Record<number, ShadowingSentenceProgress | undefined>
+	>;
+	onCommitProgress: (index: number, next: ShadowingSentenceProgress) => void;
+	onResetProgress: () => void;
+	initialSentenceIndex?: number;
+	initialView?: ShadowingWorkspaceView;
+	disableMicrophone?: boolean;
+	shortcutsDisabled?: boolean;
+	hasAudio?: boolean;
+	audioSrc?: string | null;
+	audioLoading?: boolean;
+	audioError?: string | null;
+	onRetryAudio?: () => void;
+	transcript?: string | null;
+	savingNotice?: ReactNode;
+	summaryActions?: ReactNode;
+	headerActions?: ReactNode;
+	onBack?: () => void;
+	className?: string;
+}
+
+const SPEEDS = [0.75, 1, 1.25] as const;
+const LOOPS = [1, 2, 3] as const;
+
+function isInteractiveShortcutTarget(target: EventTarget | null): boolean {
+	if (!(target instanceof HTMLElement)) return false;
+	if (target.isContentEditable) return true;
+	const tag = target.tagName;
+	if (
+		tag === "INPUT" ||
+		tag === "TEXTAREA" ||
+		tag === "SELECT" ||
+		tag === "BUTTON" ||
+		tag === "A"
+	) {
+		return true;
+	}
+	return (
+		target.closest(
+			"button, a, input, textarea, select, [role='button'], [role='menuitem'], [role='tab'], [role='switch'], [role='checkbox'], [role='radio'], [role='slider'], audio, video",
+		) !== null
+	);
+}
+
+function clampIndex(index: number, length: number): number {
+	if (length <= 0) return 0;
+	if (!Number.isFinite(index) || index < 0) return 0;
+	if (index >= length) return length - 1;
+	return index;
+}
+
+function StatusPill({ progress }: { progress?: ShadowingSentenceProgress }) {
+	if (!progress || progress.status === "todo") {
+		return (
+			<span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-muted/60 px-2.5 py-0.5 font-medium text-muted-foreground text-xs">
+				<span
+					className="size-1.5 rounded-full bg-muted-foreground/60"
+					aria-hidden="true"
+				/>
+				Chưa luyện
+			</span>
+		);
+	}
+	if (progress.status === "pass") {
+		const label =
+			progress.best !== null ? `Đạt · ${progress.best}%` : "Đạt · Tự đánh giá";
+		return (
+			<span className="inline-flex items-center gap-1.5 rounded-full border border-verdict-correct/30 bg-verdict-correct-soft px-2.5 py-0.5 font-medium text-verdict-correct text-xs">
+				<Check className="size-3" aria-hidden="true" />
+				{label}
+			</span>
+		);
+	}
+	const label =
+		progress.best !== null ? `Cần luyện · ${progress.best}%` : "Cần luyện thêm";
+	return (
+		<span className="inline-flex items-center gap-1.5 rounded-full border border-warn/30 bg-warn-soft px-2.5 py-0.5 font-medium text-foreground text-xs">
+			<AlertTriangle className="size-3 text-warn" aria-hidden="true" />
+			{label}
+		</span>
+	);
+}
+
+function ResetConfirmDialog({
+	open,
+	onConfirm,
+	onCancel,
+}: {
+	open: boolean;
+	onConfirm: () => void;
+	onCancel: () => void;
+}) {
+	const cancelBtnRef = useRef<HTMLButtonElement>(null);
+	const dialogRef = useRef<HTMLDivElement>(null);
+	const onCancelRef = useRef(onCancel);
+	onCancelRef.current = onCancel;
+
+	useEffect(() => {
+		if (!open) return;
+		const previousFocus =
+			document.activeElement instanceof HTMLElement
+				? document.activeElement
+				: null;
+		cancelBtnRef.current?.focus();
+		const handleKey = (event: KeyboardEvent) => {
+			if (event.key === "Escape") {
+				event.preventDefault();
+				onCancelRef.current();
+				return;
+			}
+			if (event.key !== "Tab" || !dialogRef.current) return;
+			const focusables = Array.from(
+				dialogRef.current.querySelectorAll<HTMLElement>(
+					"button:not([disabled]), [tabindex]:not([tabindex='-1'])",
+				),
+			);
+			if (focusables.length === 0) return;
+			const first = focusables[0];
+			const last = focusables[focusables.length - 1];
+			const active = document.activeElement;
+			if (
+				event.shiftKey &&
+				(active === first || !dialogRef.current.contains(active))
+			) {
+				event.preventDefault();
+				last?.focus();
+			} else if (
+				!event.shiftKey &&
+				(active === last || !dialogRef.current.contains(active))
+			) {
+				event.preventDefault();
+				first?.focus();
+			}
+		};
+		document.addEventListener("keydown", handleKey);
+		return () => {
+			document.removeEventListener("keydown", handleKey);
+			if (previousFocus && document.contains(previousFocus)) {
+				previousFocus.focus();
+			}
+		};
+	}, [open]);
+
+	if (!open) return null;
+
+	return (
+		<div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
+			<div
+				ref={dialogRef}
+				role="alertdialog"
+				aria-modal="true"
+				aria-labelledby="shadowing-reset-title"
+				aria-describedby="shadowing-reset-desc"
+				className="w-full max-w-md space-y-4 rounded-xl border border-border bg-card p-6 shadow-lg"
+			>
+				<div className="space-y-2">
+					<h3
+						id="shadowing-reset-title"
+						className="font-semibold text-base text-foreground"
+					>
+						Xóa toàn bộ tiến độ bài shadowing?
+					</h3>
+					<p
+						id="shadowing-reset-desc"
+						className="text-muted-foreground text-sm leading-relaxed"
+					>
+						Điểm từng câu, lượt tự đánh giá và bản ghi tạm trên trình duyệt sẽ
+						bị xóa. Hành động này sẽ lưu ngay vào lượt làm bài hiện tại.
+					</p>
+				</div>
+				<div className="flex flex-wrap justify-end gap-2">
+					<Button
+						ref={cancelBtnRef}
+						type="button"
+						variant="outline"
+						size="sm"
+						onClick={onCancel}
+					>
+						Hủy
+					</Button>
+					<Button
+						type="button"
+						variant="destructive"
+						size="sm"
+						onClick={onConfirm}
+					>
+						Xóa tiến độ
+					</Button>
+				</div>
+			</div>
+		</div>
+	);
+}
+
+/**
+ * Interactive shadowing workspace shared across student take, student review,
+ * and teacher study-pack preview.
+ */
+export function ShadowingLessonWorkspace({
+	mode,
+	title,
+	hideTitle = false,
+	level,
+	intro,
+	sentences,
+	progressByIndex,
+	onCommitProgress,
+	onResetProgress,
+	initialSentenceIndex = 0,
+	initialView = "practice",
+	disableMicrophone = false,
+	shortcutsDisabled = false,
+	hasAudio = false,
+	audioSrc,
+	audioLoading = false,
+	audioError,
+	onRetryAudio,
+	transcript,
+	savingNotice,
+	summaryActions,
+	headerActions,
+	onBack,
+	className,
+}: ShadowingLessonWorkspaceProps) {
+	const [currentIdx, setCurrentIdx] = useState(() =>
+		clampIndex(initialSentenceIndex, sentences.length),
+	);
+	const [view, setView] = useState<ShadowingWorkspaceView>(initialView);
+	const [rate, setRate] = useState<number>(1);
+	const [loops, setLoops] = useState<number>(1);
+	const [showTranslation, setShowTranslation] = useState(false);
+	const [showTyped, setShowTyped] = useState(false);
+	const [typedInput, setTypedInput] = useState("");
+	const [showLessonAudio, setShowLessonAudio] = useState(false);
+	const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+
+	const fullAudioRef = useRef<HTMLAudioElement>(null);
+	const progressByIndexRef = useRef(progressByIndex);
+	progressByIndexRef.current = progressByIndex;
+	const onCommitProgressRef = useRef(onCommitProgress);
+	onCommitProgressRef.current = onCommitProgress;
+
+	useEffect(() => {
+		setCurrentIdx((prev) => clampIndex(prev, sentences.length));
+	}, [sentences.length]);
+
+	const pauseFullAudio = useCallback(() => {
+		const el = fullAudioRef.current;
+		if (el && !el.paused) {
+			el.pause();
+		}
+	}, []);
+
+	const speech = useShadowingSpeech({
+		disabled: confirmResetOpen,
+		disableMicrophone,
+		onBeforeAudioStart: pauseFullAudio,
+		onScored: ({ sentenceIndex, text, score }) => {
+			const prev = progressByIndexRef.current[sentenceIndex] ?? null;
+			const next = commitShadowingAttempt(prev, {
+				mode: "speech",
+				text,
+				score,
+			});
+			onCommitProgressRef.current(sentenceIndex, next);
+		},
+	});
+
+	const {
+		speaking,
+		activeWordIndex,
+		recPhase,
+		liveTranscript,
+		micNotice,
+		setMicNotice,
+		needsSelfAssess,
+		setNeedsSelfAssess,
+		audioUrls,
+		hasTTS,
+		speakSentence,
+		stopSpeaking,
+		startRecording,
+		stopRecording,
+		abortRecording,
+		playRecording,
+		resetSentenceTransient,
+		revokeAllAudioUrls,
+	} = speech;
+
+	useEffect(() => {
+		if (micNotice?.openTyped) {
+			setShowTyped(true);
+		}
+	}, [micNotice]);
+
+	const resetSentenceUi = useCallback(() => {
+		resetSentenceTransient();
+		setShowTranslation(false);
+		setShowTyped(false);
+		setTypedInput("");
+	}, [resetSentenceTransient]);
+
+	const selectSentence = useCallback(
+		(nextIdx: number) => {
+			const bounded = clampIndex(nextIdx, sentences.length);
+			resetSentenceUi();
+			setCurrentIdx(bounded);
+		},
+		[resetSentenceUi, sentences.length],
+	);
+
+	const summary: ShadowingProgressSummary = useMemo(
+		() => summarizeShadowingProgress(sentences.length, progressByIndex),
+		[sentences.length, progressByIndex],
+	);
+
+	const currentSentence = sentences[currentIdx];
+	const currentProgress = progressByIndex[currentIdx];
+
+	const tokens = useMemo(
+		() =>
+			currentSentence ? tokenizeShadowingSentence(currentSentence.stem) : [],
+		[currentSentence],
+	);
+
+	const alignment = useMemo(() => {
+		if (!currentSentence || !currentProgress?.last?.text) return null;
+		const scored = scoreShadowingAttempt(
+			currentSentence.stem,
+			currentProgress.last.text,
+		);
+		return {
+			matchedSet: new Set(scored.matchedIndices),
+			missedWords: tokens
+				.filter(
+					(tok) =>
+						!tok.isPunctuationOnly &&
+						!scored.matchedIndices.includes(tok.index),
+				)
+				.map((tok) => tok.raw),
+		};
+	}, [currentSentence, currentProgress?.last?.text, tokens]);
+
+	const hasTranslation = Boolean(currentSentence?.translation?.trim());
+	const isLastSentence = currentIdx >= sentences.length - 1;
+	const recordingUrl = audioUrls[currentIdx];
+	const completionPercent =
+		sentences.length > 0
+			? Math.round((summary.practicedCount / sentences.length) * 100)
+			: 0;
+
+	const handleToggleSpeak = useCallback(() => {
+		if (!currentSentence) return;
+		if (speaking) {
+			stopSpeaking();
+			return;
+		}
+		speakSentence(currentSentence.stem, rate, loops);
+	}, [currentSentence, loops, rate, speakSentence, speaking, stopSpeaking]);
+
+	const handleToggleRecord = useCallback(() => {
+		if (!currentSentence || disableMicrophone) return;
+		if (recPhase === "recording") {
+			stopRecording(currentSentence.stem);
+			return;
+		}
+		if (recPhase === "idle") {
+			void startRecording(currentIdx, currentSentence.stem);
+		}
+	}, [
+		currentIdx,
+		currentSentence,
+		disableMicrophone,
+		recPhase,
+		startRecording,
+		stopRecording,
+	]);
+
+	const handleTypedSubmit = (event: React.FormEvent) => {
+		event.preventDefault();
+		if (!currentSentence) return;
+		const trimmed = typedInput.trim();
+		if (!trimmed) return;
+		const scored = scoreShadowingAttempt(currentSentence.stem, trimmed);
+		const next = commitShadowingAttempt(currentProgress ?? null, {
+			mode: "typed",
+			text: trimmed,
+			score: scored.score,
+		});
+		onCommitProgress(currentIdx, next);
+		setNeedsSelfAssess(false);
+		setMicNotice(null);
+	};
+
+	const handleSelfAssess = (passed: boolean) => {
+		const next = commitShadowingSelfAssessment(currentProgress ?? null, passed);
+		onCommitProgress(currentIdx, next);
+		setNeedsSelfAssess(false);
+	};
+
+	const executeReset = useCallback(() => {
+		resetSentenceUi();
+		revokeAllAudioUrls();
+		setConfirmResetOpen(false);
+		setView("practice");
+		setCurrentIdx(0);
+		onResetProgress();
+	}, [onResetProgress, resetSentenceUi, revokeAllAudioUrls]);
+
+	const handleResetClick = () => {
+		if (mode === "take") {
+			setConfirmResetOpen(true);
+			return;
+		}
+		executeReset();
+	};
+
+	useEffect(() => {
+		if (shortcutsDisabled || confirmResetOpen) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.metaKey || event.ctrlKey || event.altKey) return;
+			if (document.querySelector("[aria-modal='true']") !== null) return;
+			if (isInteractiveShortcutTarget(event.target)) return;
+
+			if (event.key === " " && view === "practice") {
+				event.preventDefault();
+				handleToggleSpeak();
+				return;
+			}
+			if (
+				(event.key === "r" || event.key === "R") &&
+				view === "practice" &&
+				!disableMicrophone
+			) {
+				event.preventDefault();
+				handleToggleRecord();
+				return;
+			}
+			if (event.key === "ArrowLeft" && view === "practice") {
+				event.preventDefault();
+				if (currentIdx > 0) selectSentence(currentIdx - 1);
+				return;
+			}
+			if (event.key === "ArrowRight" && view === "practice") {
+				event.preventDefault();
+				if (currentIdx < sentences.length - 1) selectSentence(currentIdx + 1);
+			}
+		};
+		document.addEventListener("keydown", onKeyDown);
+		return () => document.removeEventListener("keydown", onKeyDown);
+	}, [
+		confirmResetOpen,
+		currentIdx,
+		disableMicrophone,
+		handleToggleRecord,
+		handleToggleSpeak,
+		selectSentence,
+		sentences.length,
+		shortcutsDisabled,
+		view,
+	]);
+
+	if (sentences.length === 0 || !currentSentence) {
+		return (
+			<div className="rounded-xl border border-border bg-card p-6 text-center text-muted-foreground text-sm">
+				Bài shadowing chưa có câu luyện tập nào.
+			</div>
+		);
+	}
+
+	const hasLessonMedia = Boolean(hasAudio || transcript?.trim());
+
+	return (
+		<div
+			className={cn(
+				"@container/workspace mx-auto w-full max-w-6xl space-y-5",
+				className,
+			)}
+		>
+			{/* Compact Workspace Bar */}
+			<header className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 shadow-xs">
+				<div className="flex min-w-0 items-center gap-3">
+					{onBack && (
+						<Button
+							type="button"
+							variant="ghost"
+							size="sm"
+							onClick={onBack}
+							className="shrink-0"
+						>
+							<ArrowLeft className="size-4" />
+							<span className="hidden sm:inline">Quay lại</span>
+						</Button>
+					)}
+					<div className="min-w-0">
+						<div className="flex flex-wrap items-center gap-2">
+							{!hideTitle ? (
+								<h2 className="truncate font-semibold text-base text-foreground tracking-tight">
+									{title}
+								</h2>
+							) : null}
+							{level ? (
+								<span className="shrink-0 rounded-md border border-border bg-muted/60 px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
+									{level}
+								</span>
+							) : null}
+						</div>
+						{intro ? (
+							<p className="truncate text-muted-foreground text-xs">{intro}</p>
+						) : null}
+					</div>
+				</div>
+
+				<div className="flex flex-wrap items-center gap-2">
+					{savingNotice}
+					<div
+						role="tablist"
+						aria-label="Chế độ xem bài shadowing"
+						onKeyDown={(event) => {
+							if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+								event.preventDefault();
+								setView((prev) =>
+									prev === "practice" ? "summary" : "practice",
+								);
+							}
+						}}
+						className="inline-flex rounded-lg border border-border bg-muted/50 p-0.5"
+					>
+						<button
+							id="shadowing-tab-practice"
+							type="button"
+							role="tab"
+							aria-selected={view === "practice"}
+							aria-controls="shadowing-panel-practice"
+							onClick={() => setView("practice")}
+							className={cn(
+								"inline-flex items-center gap-1.5 rounded-md px-3 py-1 font-medium text-xs transition-colors",
+								view === "practice"
+									? "bg-card text-foreground shadow-xs"
+									: "text-muted-foreground hover:text-foreground",
+							)}
+						>
+							<BookOpen className="size-3.5" aria-hidden="true" />
+							Luyện từng câu
+						</button>
+						<button
+							id="shadowing-tab-summary"
+							type="button"
+							role="tab"
+							aria-selected={view === "summary"}
+							aria-controls="shadowing-panel-summary"
+							onClick={() => setView("summary")}
+							className={cn(
+								"inline-flex items-center gap-1.5 rounded-md px-3 py-1 font-medium text-xs transition-colors",
+								view === "summary"
+									? "bg-card text-foreground shadow-xs"
+									: "text-muted-foreground hover:text-foreground",
+							)}
+						>
+							<BarChart3 className="size-3.5" aria-hidden="true" />
+							Tổng kết
+						</button>
+					</div>
+					{headerActions}
+				</div>
+			</header>
+
+			{/* Lesson Progress Bar */}
+			<div className="flex items-center gap-3 px-1">
+				<div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
+					<div
+						className="h-full rounded-full bg-primary transition-[width] duration-300"
+						style={{ width: `${completionPercent}%` }}
+					/>
+				</div>
+				<span className="shrink-0 font-mono text-muted-foreground text-xs tabular-nums">
+					{summary.practicedCount}/{sentences.length} câu đã luyện (
+					{summary.passedCount} đạt)
+				</span>
+			</div>
+
+			{/* Optional Collapsible Full-Lesson Audio & Transcript */}
+			{hasLessonMedia ? (
+				<section className="rounded-xl border border-border bg-card shadow-xs">
+					<button
+						type="button"
+						aria-expanded={showLessonAudio}
+						onClick={() => setShowLessonAudio((prev) => !prev)}
+						className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left font-medium text-foreground text-sm hover:bg-muted/40"
+					>
+						<span className="inline-flex items-center gap-2">
+							<Headphones className="size-4 text-primary" aria-hidden="true" />
+							Audio &amp; transcript toàn bài (nghe tham khảo)
+						</span>
+						{showLessonAudio ? (
+							<ChevronUp
+								className="size-4 text-muted-foreground"
+								aria-hidden="true"
+							/>
+						) : (
+							<ChevronDown
+								className="size-4 text-muted-foreground"
+								aria-hidden="true"
+							/>
+						)}
+					</button>
+					{showLessonAudio ? (
+						<div className="space-y-4 border-border border-t px-4 py-4">
+							{hasAudio ? (
+								audioSrc ? (
+									<audio
+										ref={fullAudioRef}
+										controls
+										src={audioSrc}
+										onPlay={() => {
+											stopSpeaking();
+											abortRecording();
+										}}
+										className="w-full"
+									>
+										<track kind="captions" />
+									</audio>
+								) : audioError ? (
+									<div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-destructive text-xs">
+										<span>{audioError}</span>
+										{onRetryAudio && (
+											<Button
+												type="button"
+												variant="outline"
+												size="xs"
+												onClick={onRetryAudio}
+											>
+												Thử lại audio
+											</Button>
+										)}
+									</div>
+								) : audioLoading ? (
+									<p className="text-muted-foreground text-xs">
+										Đang tải file nghe toàn bài…
+									</p>
+								) : null
+							) : null}
+							{transcript?.trim() ? (
+								<TranscriptBody text={transcript} className="text-sm" />
+							) : null}
+						</div>
+					) : null}
+				</section>
+			) : null}
+
+			{view === "summary" ? (
+				<div
+					id="shadowing-panel-summary"
+					role="tabpanel"
+					aria-labelledby="shadowing-tab-summary"
+				>
+					<ShadowingSummaryPanel
+						summary={summary}
+						progressByIndex={progressByIndex}
+						sentences={sentences}
+						onSelectSentence={(idx) => {
+							selectSentence(idx);
+							setView("practice");
+						}}
+						onPracticeWeak={() => {
+							const firstWeak = summary.weakIndices[0] ?? 0;
+							selectSentence(firstWeak);
+							setView("practice");
+						}}
+						actions={
+							<div className="flex flex-wrap items-center gap-2">
+								<Button
+									type="button"
+									variant="outline"
+									size="sm"
+									onClick={() => setView("practice")}
+								>
+									Quay lại luyện tập
+								</Button>
+								<Button
+									type="button"
+									variant="outline"
+									size="sm"
+									onClick={handleResetClick}
+								>
+									<RotateCcw className="size-3.5" aria-hidden="true" />
+									{mode === "take" ? "Xóa tiến độ" : "Làm lại từ đầu"}
+								</Button>
+								{summaryActions}
+							</div>
+						}
+					/>
+				</div>
+			) : (
+				<div
+					id="shadowing-panel-practice"
+					role="tabpanel"
+					aria-labelledby="shadowing-tab-practice"
+					className="grid @[760px]/workspace:grid-cols-[minmax(0,1fr)_290px] grid-cols-1 items-start gap-5"
+				>
+					{/* Practice Stage */}
+					<section className="space-y-5 rounded-xl border border-border bg-card p-5 shadow-sm sm:p-6">
+						{/* Card Meta Row */}
+						<div className="flex flex-wrap items-center justify-between gap-2">
+							<div className="flex flex-wrap items-center gap-2.5">
+								<span
+									data-testid="shadowing-sentence-pos"
+									className="font-mono font-semibold text-muted-foreground text-xs uppercase tabular-nums tracking-wider"
+								>
+									Câu {String(currentIdx + 1).padStart(2, "0")}/
+									{String(sentences.length).padStart(2, "0")}
+								</span>
+								<StatusPill progress={currentProgress} />
+							</div>
+
+							<div className="flex flex-wrap items-center gap-2">
+								{hasTranslation ? (
+									<Button
+										type="button"
+										variant="outline"
+										size="xs"
+										aria-expanded={showTranslation}
+										onClick={() => setShowTranslation((prev) => !prev)}
+									>
+										Nghĩa tiếng Việt
+									</Button>
+								) : null}
+								<Button
+									type="button"
+									variant="ghost"
+									size="xs"
+									onClick={handleResetClick}
+								>
+									<RotateCcw className="size-3.5" aria-hidden="true" />
+									{mode === "take" ? "Xóa tiến độ" : "Làm lại từ đầu"}
+								</Button>
+							</div>
+						</div>
+
+						{/* Target Sentence Tokens */}
+						<div className="space-y-2.5">
+							<p
+								lang="en"
+								className="font-medium text-foreground text-xl leading-relaxed tracking-tight sm:text-2xl"
+							>
+								{tokens.map((tok, i) => {
+									const isActiveSpeak =
+										speaking && activeWordIndex === tok.index;
+									const isMatched =
+										!tok.isPunctuationOnly &&
+										alignment?.matchedSet.has(tok.index);
+									const isMissed =
+										!tok.isPunctuationOnly &&
+										alignment !== null &&
+										!alignment.matchedSet.has(tok.index);
+
+									return (
+										<span key={`${currentIdx}-${tok.index}-${tok.raw}`}>
+											{i > 0 ? " " : ""}
+											<span
+												className={cn(
+													"inline-block rounded px-1 py-0.5 transition-colors",
+													tok.isPunctuationOnly && "text-muted-foreground",
+													isMatched &&
+														"bg-verdict-correct-soft text-verdict-correct",
+													isMissed &&
+														"bg-verdict-wrong-soft text-verdict-wrong underline decoration-verdict-wrong/40 underline-offset-4",
+													isActiveSpeak &&
+														"bg-primary/10 text-foreground ring-2 ring-primary/50",
+												)}
+											>
+												{tok.raw}
+											</span>
+										</span>
+									);
+								})}
+							</p>
+							{hasTranslation && showTranslation ? (
+								<p className="rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-muted-foreground text-sm">
+									{currentSentence.translation}
+								</p>
+							) : null}
+						</div>
+
+						{/* Model Audio Controls (Browser TTS) */}
+						<div className="flex flex-wrap items-center gap-2.5 border-border border-y py-3">
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								disabled={!hasTTS}
+								aria-pressed={speaking}
+								onClick={handleToggleSpeak}
+							>
+								{speaking ? (
+									<>
+										<Square className="size-3.5" aria-hidden="true" />
+										Dừng nghe
+									</>
+								) : (
+									<>
+										<Volume2 className="size-3.5" aria-hidden="true" />
+										Nghe mẫu
+									</>
+								)}
+							</Button>
+
+							<fieldset
+								aria-label="Tốc độ đọc mẫu"
+								className="inline-flex rounded-lg border border-border bg-muted/40 p-0.5"
+							>
+								{SPEEDS.map((s) => (
+									<button
+										key={s}
+										type="button"
+										aria-pressed={rate === s}
+										onClick={() => setRate(s)}
+										className={cn(
+											"rounded-md px-2 py-1 font-mono text-xs transition-colors",
+											rate === s
+												? "bg-card font-semibold text-foreground shadow-xs"
+												: "text-muted-foreground hover:text-foreground",
+										)}
+									>
+										{s}×
+									</button>
+								))}
+							</fieldset>
+
+							<fieldset
+								aria-label="Số lượt lặp"
+								className="inline-flex items-center gap-1 rounded-lg border border-border bg-muted/40 p-0.5"
+							>
+								<span className="px-1.5 text-muted-foreground text-xs">
+									Lặp
+								</span>
+								{LOOPS.map((n) => (
+									<button
+										key={n}
+										type="button"
+										aria-pressed={loops === n}
+										onClick={() => setLoops(n)}
+										className={cn(
+											"rounded-md px-2 py-1 font-mono text-xs transition-colors",
+											loops === n
+												? "bg-card font-semibold text-foreground shadow-xs"
+												: "text-muted-foreground hover:text-foreground",
+										)}
+									>
+										{n}×
+									</button>
+								))}
+							</fieldset>
+
+							{!hasTTS ? (
+								<span className="text-muted-foreground text-xs">
+									Trình duyệt không hỗ trợ đọc mẫu tự động.
+								</span>
+							) : null}
+						</div>
+
+						{/* Recording & Fallback Zone */}
+						<div className="space-y-4 rounded-xl border border-border bg-muted/25 p-4 sm:p-5">
+							{disableMicrophone ? (
+								<p
+									data-testid="shadowing-mic-disabled-hint"
+									className="text-center text-muted-foreground text-sm"
+								>
+									Micro tạm tắt ở chế độ xem thử của giáo viên. Bạn có thể nghe
+									mẫu, gõ câu để kiểm tra hoặc tự đánh giá bên dưới.
+								</p>
+							) : (
+								<div className="flex flex-col items-center gap-2 text-center">
+									<button
+										type="button"
+										onClick={handleToggleRecord}
+										disabled={recPhase === "starting" || recPhase === "scoring"}
+										aria-label={
+											recPhase === "recording"
+												? "Dừng ghi âm"
+												: "Bắt đầu ghi âm"
+										}
+										className={cn(
+											"flex size-16 items-center justify-center rounded-full border-2 shadow-sm transition-all focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-60",
+											recPhase === "recording"
+												? "animate-pulse border-destructive bg-primary text-primary-foreground ring-4 ring-destructive/35 motion-reduce:animate-none"
+												: "border-primary bg-primary text-primary-foreground hover:bg-primary/90",
+										)}
+									>
+										{recPhase === "recording" ? (
+											<Square className="size-6" aria-hidden="true" />
+										) : (
+											<Mic className="size-6" aria-hidden="true" />
+										)}
+									</button>
+									<p className="font-medium text-foreground text-sm">
+										{recPhase === "recording"
+											? "Đang ghi âm… Nhấn lại để dừng"
+											: recPhase === "starting"
+												? "Đang khởi tạo micro…"
+												: recPhase === "scoring"
+													? "Đang chấm điểm…"
+													: "Nhấn để nói đuổi theo câu mẫu"}
+									</p>
+									{liveTranscript ? (
+										<p
+											lang="en"
+											aria-live="polite"
+											className="max-w-full rounded-md border border-border bg-card px-3 py-1.5 text-muted-foreground text-sm italic"
+										>
+											{liveTranscript}
+										</p>
+									) : null}
+								</div>
+							)}
+
+							<div className="flex flex-wrap items-center justify-center gap-2">
+								{recordingUrl && !disableMicrophone ? (
+									<Button
+										type="button"
+										variant="outline"
+										size="sm"
+										disabled={recPhase !== "idle"}
+										onClick={() => playRecording(currentIdx)}
+									>
+										<Headphones className="size-3.5" aria-hidden="true" />
+										Nghe lại giọng bạn
+									</Button>
+								) : null}
+								<Button
+									type="button"
+									variant="outline"
+									size="sm"
+									aria-expanded={showTyped}
+									onClick={() => setShowTyped((prev) => !prev)}
+								>
+									<Keyboard className="size-3.5" aria-hidden="true" />
+									Gõ câu để kiểm tra
+								</Button>
+							</div>
+
+							{micNotice ? (
+								<div
+									role="status"
+									className="rounded-lg border border-warn/30 bg-warn-soft px-3.5 py-2.5 text-foreground text-xs"
+								>
+									{micNotice.message}
+								</div>
+							) : null}
+
+							{showTyped ? (
+								<form
+									onSubmit={handleTypedSubmit}
+									className="space-y-2 border-border border-t pt-3"
+								>
+									<label
+										htmlFor="shadowing-typed-input"
+										className="block font-medium text-foreground text-xs"
+									>
+										Gõ lại câu bạn vừa nói
+									</label>
+									<div className="flex flex-col gap-2 sm:flex-row">
+										<Input
+											id="shadowing-typed-input"
+											type="text"
+											lang="en"
+											autoComplete="off"
+											spellCheck={false}
+											value={typedInput}
+											onChange={(e) => setTypedInput(e.target.value)}
+											placeholder="Nhập câu tiếng Anh bạn vừa đọc…"
+											className="flex-1 text-base md:text-sm"
+										/>
+										<Button
+											type="submit"
+											size="sm"
+											disabled={!typedInput.trim()}
+										>
+											Chấm thử
+										</Button>
+									</div>
+									<p className="text-muted-foreground text-xs">
+										Chấm bằng chữ kiểm tra độ khớp từ vựng khi thiết bị không có
+										micro.
+									</p>
+								</form>
+							) : null}
+						</div>
+
+						{/* Self-Assessment Controls */}
+						<div
+							className={cn(
+								"flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-3",
+								needsSelfAssess
+									? "border-primary/40 bg-primary/5"
+									: "border-border bg-background",
+							)}
+						>
+							<p className="text-muted-foreground text-xs">
+								{needsSelfAssess
+									? "Trình duyệt chưa chấm tự động giọng nói. Nghe lại giọng bạn rồi tự đánh giá:"
+									: "Tự đánh giá nhanh:"}
+							</p>
+							<div className="flex flex-wrap items-center gap-2">
+								<Button
+									type="button"
+									variant={needsSelfAssess ? "default" : "outline"}
+									size="xs"
+									aria-label="Tự đánh giá đạt"
+									onClick={() => handleSelfAssess(true)}
+								>
+									<Check className="size-3.5" aria-hidden="true" />
+									Đạt
+								</Button>
+								<Button
+									type="button"
+									variant="outline"
+									size="xs"
+									onClick={() => handleSelfAssess(false)}
+								>
+									Cần luyện thêm
+								</Button>
+							</div>
+						</div>
+
+						{/* Latest Result Block */}
+						{currentProgress?.last ? (
+							<div
+								role="status"
+								aria-live="polite"
+								className="space-y-3 rounded-xl border border-border bg-muted/30 p-4"
+							>
+								<div className="flex flex-wrap items-baseline justify-between gap-2">
+									<div className="flex items-baseline gap-2.5">
+										{currentProgress.last.score !== undefined ? (
+											<span
+												data-testid="shadowing-score"
+												className="font-bold font-mono text-2xl text-foreground tabular-nums"
+											>
+												{currentProgress.last.score}%
+											</span>
+										) : (
+											<span className="font-semibold text-base text-foreground">
+												{currentProgress.status === "pass"
+													? "Đạt (tự đánh giá)"
+													: "Cần luyện thêm"}
+											</span>
+										)}
+										<span
+											className={cn(
+												"font-medium text-xs",
+												currentProgress.status === "pass"
+													? "text-verdict-correct"
+													: "text-warn",
+											)}
+										>
+											{currentProgress.last.score === undefined &&
+											currentProgress.status === "pass"
+												? "Đã đánh dấu hoàn thành (tự đánh giá)"
+												: currentProgress.status === "pass"
+													? `Đạt ngưỡng >= ${SHADOWING_PASS_SCORE}%`
+													: "Chưa đạt ngưỡng — thử lại câu này"}
+										</span>
+									</div>
+									{currentProgress.best !== null ? (
+										<span className="font-mono text-muted-foreground text-xs tabular-nums">
+											Tốt nhất: {currentProgress.best}% ·{" "}
+											{currentProgress.attempts} lượt
+										</span>
+									) : null}
+								</div>
+
+								{currentProgress.last.text ? (
+									<p className="text-muted-foreground text-sm">
+										<span className="font-medium text-foreground">
+											{currentProgress.last.mode === "typed"
+												? "Bạn đã gõ:"
+												: "Nhận diện được:"}
+										</span>{" "}
+										<span lang="en">"{currentProgress.last.text}"</span>
+									</p>
+								) : null}
+
+								{alignment && alignment.missedWords.length > 0 ? (
+									<p className="text-muted-foreground text-xs">
+										Từ cần chú ý:{" "}
+										<span className="font-medium text-verdict-wrong">
+											{alignment.missedWords.join(", ")}
+										</span>
+									</p>
+								) : null}
+							</div>
+						) : null}
+
+						{/* Footer Navigation */}
+						<div className="flex flex-wrap items-center justify-between gap-3 border-border border-t pt-4">
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								disabled={currentIdx === 0}
+								onClick={() => selectSentence(currentIdx - 1)}
+							>
+								<ArrowLeft className="size-3.5" aria-hidden="true" />
+								Câu trước
+							</Button>
+
+							<p
+								aria-hidden="true"
+								className="hidden items-center gap-3 text-muted-foreground text-xs md:flex"
+							>
+								<span>
+									<kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px]">
+										Space
+									</kbd>{" "}
+									nghe mẫu
+								</span>
+								{!disableMicrophone ? (
+									<span>
+										<kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px]">
+											R
+										</kbd>{" "}
+										ghi âm
+									</span>
+								) : null}
+								<span>
+									<kbd className="rounded border border-border bg-muted px-1.5 py-0.5 font-mono text-[10px]">
+										←/→
+									</kbd>{" "}
+									chuyển câu
+								</span>
+							</p>
+
+							{isLastSentence ? (
+								<Button
+									type="button"
+									variant="default"
+									size="sm"
+									onClick={() => setView("summary")}
+								>
+									Xem kết quả
+									<BarChart3 className="size-3.5" aria-hidden="true" />
+								</Button>
+							) : (
+								<Button
+									type="button"
+									variant="outline"
+									size="sm"
+									onClick={() => selectSentence(currentIdx + 1)}
+								>
+									Câu sau
+									<ArrowRight className="size-3.5" aria-hidden="true" />
+								</Button>
+							)}
+						</div>
+					</section>
+
+					{/* Right Sticky Sentence List */}
+					<aside
+						aria-label="Danh sách câu shadowing"
+						className="rounded-xl border border-border bg-card p-4 shadow-xs lg:sticky lg:top-20"
+					>
+						<div className="mb-3 flex items-center justify-between gap-2">
+							<h2 className="font-semibold text-foreground text-sm">
+								Danh sách câu
+							</h2>
+							<span className="font-mono text-muted-foreground text-xs tabular-nums">
+								{summary.practicedCount}/{sentences.length}
+							</span>
+						</div>
+						<ol className="max-h-[460px] space-y-1.5 overflow-y-auto pr-1">
+							{sentences.map((item, idx) => {
+								const prog = progressByIndex[idx];
+								const active = idx === currentIdx;
+								const badge =
+									prog?.best !== null && prog?.best !== undefined
+										? `${prog.best}%`
+										: prog?.status === "pass"
+											? "Đạt"
+											: prog?.status === "retry"
+												? "Luyện"
+												: null;
+
+								return (
+									<li key={`${idx}-${item.stem.slice(0, 20)}`}>
+										<button
+											type="button"
+											onClick={() => selectSentence(idx)}
+											aria-current={active ? "step" : undefined}
+											className={cn(
+												"flex w-full items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left text-xs transition-colors",
+												active
+													? "border-primary bg-primary/5 font-medium text-foreground"
+													: "border-transparent text-foreground/90 hover:border-border hover:bg-muted/50",
+											)}
+										>
+											<span
+												className={cn(
+													"inline-flex size-5 shrink-0 items-center justify-center rounded font-mono text-[11px] tabular-nums",
+													prog?.status === "pass"
+														? "bg-verdict-correct-soft text-verdict-correct"
+														: prog?.status === "retry"
+															? "bg-warn-soft text-foreground"
+															: "bg-muted text-muted-foreground",
+												)}
+											>
+												{String(idx + 1).padStart(2, "0")}
+											</span>
+											<span lang="en" className="min-w-0 flex-1 truncate">
+												{item.stem}
+											</span>
+											{badge ? (
+												<span className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums">
+													{badge}
+												</span>
+											) : null}
+										</button>
+									</li>
+								);
+							})}
+						</ol>
+					</aside>
+				</div>
+			)}
+
+			<ResetConfirmDialog
+				open={confirmResetOpen}
+				onConfirm={executeReset}
+				onCancel={() => setConfirmResetOpen(false)}
+			/>
+		</div>
+	);
+}

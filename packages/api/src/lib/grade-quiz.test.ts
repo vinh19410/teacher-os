@@ -11,6 +11,7 @@ import {
 	resolveSummaryAnswerKeys,
 	sanitizeAnswerSetKeys,
 } from "./grade-quiz";
+import { serializeShadowingProgress } from "./shadowing";
 
 const question = (
 	overrides: Partial<AssignmentQuestion> = {},
@@ -653,5 +654,64 @@ describe("sanitizeAnswerSetKeys — bounded length without collisions", () => {
 		expect(sanitized[4]?.answerSet).not.toBe("s1");
 		expect((sanitized[2]?.answerSet ?? "").length).toBeLessThanOrEqual(20);
 		expect((sanitized[4]?.answerSet ?? "").length).toBeLessThanOrEqual(20);
+	});
+});
+
+describe("gradeQuiz — shadowing type", () => {
+	test("grades shadowing sentences via serialized JSON v1 (pass->correct, retry/malformed->wrong, blank->skipped) and isolates legacy mcq1 snapshots", () => {
+		const qPass = serializeShadowingProgress({
+			status: "pass",
+			best: 90,
+			attempts: 1,
+			last: { mode: "speech", passed: true, score: 90, text: "Excuse me" },
+		});
+		const qRetry = serializeShadowingProgress({
+			status: "retry",
+			best: 50,
+			attempts: 1,
+			last: { mode: "typed", passed: false, score: 50, text: "Excuse" },
+		});
+
+		const shadowingQuestions = [
+			question({ stem: "Excuse me.", type: "shadowing", answer: "PASS" }),
+			question({ stem: "Sorry.", type: "shadowing", answer: "PASS" }),
+			question({
+				stem: "Do you speak English?",
+				type: "shadowing",
+				answer: "PASS",
+			}),
+			question({ stem: "No, I don't.", type: "shadowing", answer: "PASS" }),
+		];
+		const graded = gradeQuiz(
+			shadowingQuestions,
+			{ "0": qPass, "1": qRetry, "2": "", "3": "malformed-not-json" },
+			{ promptType: "shadowing" },
+		);
+		expect(graded).toEqual({
+			verdicts: ["correct", "wrong", "skipped", "wrong"],
+			correctCount: 1,
+			wrongCount: 2,
+			skippedCount: 1,
+			totalCount: 4,
+		});
+
+		// Historical mcq1 snapshot graded under promptType: "shadowing" keeps mcq1 semantics
+		const legacyMcqQuestions = [
+			question({
+				stem: "Old Q1",
+				opts: ["Opt A", "Opt B"],
+				answer: "B",
+				type: "mcq1",
+			}),
+		];
+		expect(
+			gradeQuiz(legacyMcqQuestions, { "0": "B" }, { promptType: "shadowing" }),
+		).toEqual({
+			verdicts: ["correct"],
+			correctCount: 1,
+			wrongCount: 0,
+			skippedCount: 0,
+			totalCount: 1,
+		});
 	});
 });

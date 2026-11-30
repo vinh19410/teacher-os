@@ -65,6 +65,7 @@ export function buildQuizReviewEvaluation(input: {
 				type: effectiveTypes[index] ?? detailPromptType,
 				pin: question.pin ?? null,
 				...(question.answerSet ? { answerSet: question.answerSet } : {}),
+				...(question.translation ? { translation: question.translation } : {}),
 				key: question.answer,
 				alts: question.alts,
 				verdict: grade.verdicts[index] ?? "skipped",

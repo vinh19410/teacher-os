@@ -10,6 +10,10 @@ import {
 } from "@teacher-os/api/contracts";
 import { isAcceptedAnswer } from "@teacher-os/api/lib/grade-quiz";
 import { inferQuestionTypes } from "@teacher-os/api/lib/infer-question-types";
+import {
+	isShadowingQuiz,
+	type ShadowingSentenceProgress,
+} from "@teacher-os/api/lib/shadowing";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
 import { ClozeStemText } from "@teacher-os/ui/components/assignments/cloze-stem";
 import { OptionBankList } from "@teacher-os/ui/components/assignments/option-bank-list";
@@ -19,6 +23,7 @@ import {
 	type QuizChoiceRow,
 	questionChoiceRows,
 } from "@teacher-os/ui/components/quiz/quiz-question-item";
+import { ShadowingLessonWorkspace } from "@teacher-os/ui/components/quiz/shadowing-lesson-workspace";
 import { TranscriptBody } from "@teacher-os/ui/components/quiz/transcript-body";
 import { parseTableStem } from "@teacher-os/ui/lib/cloze";
 import {
@@ -271,6 +276,9 @@ export function StudyPackItemViewer({
 	const itemKey = `${packId}:${item.id}`;
 	const [audioState, setAudioState] = useState<AudioState>(INITIAL_AUDIO_STATE);
 	const [transcriptOpen, setTranscriptOpen] = useState(false);
+	const [shadowingPreviewProgress, setShadowingPreviewProgress] = useState<
+		Record<number, ShadowingSentenceProgress | undefined>
+	>({});
 	const audioAbortRef = useRef<AbortController | null>(null);
 	const autoAudioRequestedKeyRef = useRef<string>("");
 
@@ -298,6 +306,7 @@ export function StudyPackItemViewer({
 		audioAbortRef.current = null;
 		autoAudioRequestedKeyRef.current = "";
 		setTranscriptOpen(false);
+		setShadowingPreviewProgress({});
 		setAudioState({
 			itemKey,
 			blobUrl: null,
@@ -429,6 +438,7 @@ export function StudyPackItemViewer({
 	const sameNotes = hasItemNote && itemNote === exerciseNote;
 	const hasAnyNote = hasItemNote || hasExerciseNote;
 	const hasTranscript = !isEmptyRichText(detail.transcript);
+	const isShadowing = isShadowingQuiz(detail.questions, detail.type);
 	const canSimulate = isAutoSkill(detail.skill) && sim !== null;
 
 	return (
@@ -664,32 +674,89 @@ export function StudyPackItemViewer({
 						/>
 					)}
 
-					<section
-						aria-label="Danh sách câu hỏi và đáp án"
-						className="space-y-3"
-					>
-						<h3 className="font-semibold text-foreground text-sm">
-							Câu hỏi & Đáp án ({detail.questions.length})
-						</h3>
-						{detail.questions.length === 0 ? (
-							<p className="text-muted-foreground text-sm">
-								Bài tập này không có danh sách câu hỏi tự chấm.
-							</p>
-						) : (
-							<div className="space-y-3">
+					{isShadowing ? (
+						<section aria-label="Danh sách câu shadowing" className="space-y-3">
+							<h3 className="font-semibold text-foreground text-sm">
+								Danh sách câu shadowing ({detail.questions.length})
+							</h3>
+							<ol className="divide-y divide-border overflow-hidden rounded-lg border border-border bg-background">
 								{detail.questions.map((question, idx) => (
-									<QuestionKeyCard
-										key={`${detail.id}-q-${idx}`}
-										index={idx}
-										question={question}
-										qType={questionTypes[idx] ?? typeId}
-										optionBank={detail.optionBank}
-									/>
+									<li
+										key={`${detail.id}-shadow-${idx}`}
+										className="flex items-start gap-3 px-4 py-3 text-sm"
+									>
+										<span className="mt-0.5 shrink-0 font-mono font-semibold text-muted-foreground text-xs tabular-nums">
+											{String(idx + 1).padStart(2, "0")}
+										</span>
+										<div className="min-w-0 flex-1 space-y-1">
+											<p lang="en" className="font-medium text-foreground">
+												{question.stem}
+											</p>
+											{question.translation?.trim() ? (
+												<p className="text-muted-foreground text-xs">
+													{question.translation}
+												</p>
+											) : null}
+										</div>
+									</li>
 								))}
-							</div>
-						)}
-					</section>
+							</ol>
+						</section>
+					) : (
+						<section
+							aria-label="Danh sách câu hỏi và đáp án"
+							className="space-y-3"
+						>
+							<h3 className="font-semibold text-foreground text-sm">
+								Câu hỏi & Đáp án ({detail.questions.length})
+							</h3>
+							{detail.questions.length === 0 ? (
+								<p className="text-muted-foreground text-sm">
+									Bài tập này không có danh sách câu hỏi tự chấm.
+								</p>
+							) : (
+								<div className="space-y-3">
+									{detail.questions.map((question, idx) => (
+										<QuestionKeyCard
+											key={`${detail.id}-q-${idx}`}
+											index={idx}
+											question={question}
+											qType={questionTypes[idx] ?? typeId}
+											optionBank={detail.optionBank}
+										/>
+									))}
+								</div>
+							)}
+						</section>
+					)}
 				</Card>
+			) : isShadowing ? (
+				<ShadowingLessonWorkspace
+					key={itemKey}
+					mode="preview"
+					title={detail.title}
+					level={detail.level}
+					intro={detail.intro}
+					sentences={detail.questions.map((question) => ({
+						stem: question.stem,
+						translation: question.translation,
+					}))}
+					progressByIndex={shadowingPreviewProgress}
+					onCommitProgress={(index, next) =>
+						setShadowingPreviewProgress((prev) => ({
+							...prev,
+							[index]: next,
+						}))
+					}
+					onResetProgress={() => setShadowingPreviewProgress({})}
+					disableMicrophone={true}
+					hasAudio={detail.hasAudio}
+					audioSrc={currentAudioUrl}
+					audioLoading={currentAudioLoading}
+					audioError={currentAudioError}
+					onRetryAudio={() => void loadAudio()}
+					transcript={detail.transcript}
+				/>
 			) : canSimulate && sim ? (
 				<div className="space-y-3">
 					{detail.hasAudio && currentAudioError && (

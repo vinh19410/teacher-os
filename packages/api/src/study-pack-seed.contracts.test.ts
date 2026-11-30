@@ -27,6 +27,22 @@ interface RawBundle {
 	}>;
 }
 
+const EXPECTED_SHADOWING_EXERCISE_IDS = new Set([
+	"sysex-first-step-gt2-b02",
+	"sysex-first-step-gt2-b04",
+	"sysex-first-step-gt2-b06",
+	"sysex-first-step-gt2-b09",
+	"sysex-first-step-gt2-b20",
+	"sysex-first-step-gt2-b22",
+	"sysex-first-step-gt2-b24",
+	"sysex-first-step-gt2-b26",
+	"sysex-first-step-gt2-b28",
+	"sysex-first-step-gt2-b39",
+	"sysex-first-step-gt2-b41",
+	"sysex-first-step-gt2-b43",
+	"sysex-first-step-gt2-b46",
+]);
+
 function loadBundle(fileName: string): RawBundle {
 	const jsonPath = resolve(
 		import.meta.dirname,
@@ -134,6 +150,7 @@ describe("study-packs seed contracts (#702, #814)", () => {
 		const seenNotes = new Set<string>();
 		const seenStems = new Set<string>();
 		let readingCount = 0;
+		let shadowingCount = 0;
 
 		for (const rawExercise of bundle.exercises) {
 			const {
@@ -177,14 +194,46 @@ describe("study-packs seed contracts (#702, #814)", () => {
 			expect(parsedEx.data.level).toBe("IELTS First Step");
 			expect(parsedEx.data.status).toBe("ready");
 
+			const isShadowing = EXPECTED_SHADOWING_EXERCISE_IDS.has(id);
+			if (isShadowing) {
+				shadowingCount++;
+				expect(parsedEx.data.skill).toBe("listening");
+				expect(parsedEx.data.part).toBe("s1");
+				expect(parsedEx.data.type).toBe("shadowing");
+				expect(parsedEx.data.questions.length).toBeGreaterThanOrEqual(1);
+				expect(parsedEx.data.questions.length).toBeLessThanOrEqual(40);
+			} else {
+				expect(parsedEx.data.type).not.toBe("shadowing");
+			}
+
 			for (const [qIndex, q] of parsedEx.data.questions.entries()) {
 				const stem = q.stem;
 				const normalizedStem = stem.trim().replace(/\s+/g, " ").toLowerCase();
-				expect(
-					seenStems.has(normalizedStem),
-					`${id} q[${qIndex}] duplicates stem "${stem}"`,
-				).toBe(false);
-				seenStems.add(normalizedStem);
+				if (!isShadowing) {
+					expect(
+						seenStems.has(normalizedStem),
+						`${id} q[${qIndex}] duplicates stem "${stem}"`,
+					).toBe(false);
+					seenStems.add(normalizedStem);
+				} else {
+					expect(q.type, `${id} q[${qIndex}] type`).toBe("shadowing");
+					expect(q.opts ?? null, `${id} q[${qIndex}] opts`).toBeNull();
+					expect(q.answer, `${id} q[${qIndex}] answer`).toBe("PASS");
+					expect(q.alts, `${id} q[${qIndex}] alts`).toBe("");
+					const vi = q.translation?.trim() ?? "";
+					expect(
+						vi.length,
+						`${id} q[${qIndex}] missing translation`,
+					).toBeGreaterThan(0);
+					expect(
+						vi.length,
+						`${id} q[${qIndex}] translation > 500`,
+					).toBeLessThanOrEqual(500);
+					expect(
+						stem,
+						`${id} q[${qIndex}] contains parenthetical stage direction`,
+					).not.toMatch(/^\([^)]+\)/);
+				}
 				expect(
 					stem,
 					`${id} q[${qIndex}] contains raw HTML/control markup`,
@@ -231,6 +280,7 @@ describe("study-packs seed contracts (#702, #814)", () => {
 		}
 
 		expect(readingCount).toBe(48);
+		expect(shadowingCount).toBe(13);
 		expect(listeningKeys.size).toBe(25);
 		expect(new Set(listeningKeys.values()).size).toBe(14);
 		expect(manifest).toHaveLength(25);

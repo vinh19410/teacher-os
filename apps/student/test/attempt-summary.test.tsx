@@ -982,3 +982,58 @@ describe("AttemptSummaryBody — hybrid MCQ + Writing result (#574)", () => {
 		expect(html).toContain("Strong topic word");
 	});
 });
+
+describe("AttemptSummaryBody — Shadowing summary panel", () => {
+	it("renders ShadowingSummaryPanel instead of MCQ score card when summary.type === 'shadowing'", () => {
+		const shadowingSummary: QuizAttemptSummary = {
+			id: "att-shadow-1",
+			assignmentId: "asg-shadow-1",
+			title: "Buổi 2 — Do You Speak English?",
+			type: "shadowing",
+			status: "submitted",
+			correctCount: 0,
+			wrongCount: 0,
+			skippedCount: 2,
+			totalCount: 2,
+			startedAt: "2026-11-30T08:00:00.000Z",
+			submittedAt: "2026-11-30T08:05:00.000Z",
+			items: [
+				{
+					verdict: "skipped",
+					key: "",
+					answer: JSON.stringify({
+						v: 1,
+						s: "pass",
+						b: 90,
+						n: 1,
+						l: { m: "speech", p: true, sc: 90, t: "Excuse me" },
+					}),
+				},
+				{
+					verdict: "skipped",
+					key: "",
+					answer: JSON.stringify({
+						v: 1,
+						s: "retry",
+						b: 50,
+						n: 2,
+						l: { m: "typed", p: false, sc: 50, t: "Do you" },
+					}),
+				},
+			],
+		};
+
+		const html = renderToStaticMarkup(
+			<AttemptSummaryBody
+				summary={shadowingSummary}
+				attemptId="att-shadow-1"
+			/>,
+		);
+		expect(html).toContain('data-testid="shadowing-summary-panel"');
+		expect(html).toContain("70%");
+		expect(html).toContain("1/2");
+		expect(html).toContain("Câu 02");
+		expect(html).toContain("Xem chi tiết");
+		expect(html).not.toContain("Bảng đáp án");
+	});
+});

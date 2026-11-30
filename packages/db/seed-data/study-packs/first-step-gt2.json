@@ -2,7 +2,7 @@
 	"pack": {
 		"id": "syspack-first-step-gt2",
 		"title": "First Step/GT2 — Mô hình Kỷ luật (15 phút/ngày)",
-		"description": "Bộ 73 bài tập tự học IELTS First Step/GT2 (48 Reading từ Practice with News, 25 Listening từ Parroto với 14 audio trên R2), mỗi ngày 15 phút rèn kỷ luật học tập.",
+		"description": "Bộ 73 bài tập tự học IELTS First Step/GT2 (48 Reading từ Practice with News, 25 Listening từ Parroto gồm 13 bài luyện Shadowing theo câu và 12 bài nghe hiểu, với 14 audio trên R2), mỗi ngày 15 phút rèn kỷ luật học tập.",
 		"level": "IELTS First Step",
 		"status": "ready"
 	},
@@ -93,87 +93,191 @@
 			"id": "sysex-first-step-gt2-b02",
 			"skill": "listening",
 			"part": "s1",
-			"type": "mcq1",
+			"type": "shadowing",
 			"title": "Buổi 2 — Do You Speak English?",
 			"band": "5.5",
 			"level": "IELTS First Step",
-			"intro": "Listen to the audio and choose the best answer for each comprehension question.\nNghe đoạn hội thoại và chọn đáp án đúng nhất cho mỗi câu hỏi nghe hiểu.",
+			"intro": "Listen sentence by sentence and shadow aloud clearly.\nNghe mẫu từng câu, thu âm giọng đọc của bạn và luyện đến khi đạt tự nhiên.",
 			"passage": "",
 			"audioUrl": "",
 			"audioKey": "study-packs/first-step-gt2/parroto-do-you-speak-english.mp3",
 			"transcript": "Excuse me. Sorry. Do you speak English? No, I don't. Sorry. My car's broken down and I wondered if you could tell me where to find a garage. You know, that's wasted on me. I don't understand what you're saying. You don't speak any English at all? Not a word. No. It's one of those things where I wish I paid more attention to school. Excuse me? Do you speak any English? English? No. What's the problem? I don't know. I can't understand that. My car's broken down and I need to find a garage. No, I'm sorry, I didn't understand that at all. All right. Well, thanks.\n\nIf you go down that way, about half a mile, there's a village. There might be somebody there that speaks English. Sorry about that. Hey, you never know. Next time you're over, maybe we'll have learned a bit of English for you. I can speak English. So can I.",
 			"questions": [
 				{
-					"stem": "Why does the driver ask the local people whether they speak English?",
-					"opts": [
-						"He is lost and looking for a hotel near the coast.",
-						"His car has broken down and he needs to find a garage.",
-						"He wants to practice English vocabulary with villagers."
-					],
-					"answer": "B",
+					"stem": "Excuse me. Sorry. Do you speak English?",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Người lái xe giải thích lý do trong transcript: \"My car's broken down and I wondered if you could tell me where to find a garage.\""
+					"type": "shadowing",
+					"translation": "Xin lỗi, làm phiền chút. Bạn có nói tiếng Anh không?"
 				},
 				{
-					"stem": "What does the first local speaker say he regrets about his school years?",
-					"opts": [
-						"He wishes he had paid more attention at school.",
-						"He wishes he had learned car repair mechanics at school.",
-						"He wishes he had moved to a larger city."
-					],
-					"answer": "A",
+					"stem": "No, I don't. Sorry.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Người thứ nhất nói mình không biết từ tiếng Anh nào và tiếc nuối: \"Not a word. No. It's one of those things where I wish I paid more attention to school.\""
+					"type": "shadowing",
+					"translation": "Không, tôi không nói. Xin lỗi nhé."
 				},
 				{
-					"stem": "What is humorous and ironic about the two locals talking to the driver?",
-					"opts": [
-						"They claim they cannot speak English even though they speak it fluently.",
-						"They answer him in another language while pointing the wrong way.",
-						"They ask the driver to fix their own broken vehicle."
-					],
-					"answer": "A",
+					"stem": "My car's broken down and I wondered if you could tell me where to find a garage.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Dù liên tục nói không biết tiếng Anh (\"No, I don't\", \"I don't understand what you're saying\"), cả hai lại nói tiếng Anh rất trôi chảy và kết thúc bằng: \"I can speak English. So can I.\""
+					"type": "shadowing",
+					"translation": "Xe tôi bị hỏng, không biết bạn có thể chỉ tôi chỗ nào có gara sửa xe không."
 				},
 				{
-					"stem": "Where does the second local suggest the driver go to look for an English speaker?",
-					"opts": [
-						"To a garage ten miles back down the motorway",
-						"To a village about half a mile down the road",
-						"To the school he used to attend as a child"
-					],
-					"answer": "B",
+					"stem": "You know, that's wasted on me.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Người dân địa phương chỉ hướng đến một ngôi làng gần đó: \"If you go down that way, about half a mile, there's a village. There might be somebody there that speaks English.\""
+					"type": "shadowing",
+					"translation": "Bạn biết đấy, nói vậy với tôi cũng vô ích thôi."
 				},
 				{
-					"stem": "What do the locals joke might happen the next time the driver visits the area?",
-					"opts": [
-						"They will have opened a new car repair shop.",
-						"They will have learned a bit of English for him.",
-						"They will have moved away from the village."
-					],
-					"answer": "B",
+					"stem": "I don't understand what you're saying.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Trong đoạn cuối, người nói đùa rằng lần sau anh quay lại họ có thể sẽ biết tiếng Anh: \"Next time you're over, maybe we'll have learned a bit of English for you.\""
+					"type": "shadowing",
+					"translation": "Tôi không hiểu bạn đang nói gì."
 				},
 				{
-					"stem": "How do the two locals end the conversation after the driver walks away?",
-					"opts": [
-						"They casually remark to each other that they can both speak English.",
-						"They call a mechanic in the village to help the driver.",
-						"They argue about how far away the nearest garage is."
-					],
-					"answer": "A",
+					"stem": "You don't speak any English at all?",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Hai câu cuối của transcript cho thấy cả hai đều biết nói tiếng Anh: \"I can speak English. So can I.\""
+					"type": "shadowing",
+					"translation": "Bạn hoàn toàn không nói được chút tiếng Anh nào sao?"
+				},
+				{
+					"stem": "Not a word. No.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Một chữ cũng không. Không."
+				},
+				{
+					"stem": "It's one of those things where I wish I paid more attention to school.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Đó là một trong những chuyện khiến tôi ước hồi đi học mình chú ý hơn."
+				},
+				{
+					"stem": "Excuse me? Do you speak any English?",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Xin lỗi? Bạn có nói được tiếng Anh không?"
+				},
+				{
+					"stem": "English? No.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Tiếng Anh à? Không."
+				},
+				{
+					"stem": "What's the problem?",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Có chuyện gì vậy?"
+				},
+				{
+					"stem": "I don't know. I can't understand that.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Tôi không biết. Tôi không hiểu câu đó."
+				},
+				{
+					"stem": "My car's broken down and I need to find a garage.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Xe tôi bị hỏng và tôi cần tìm một gara."
+				},
+				{
+					"stem": "No, I'm sorry, I didn't understand that at all.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Không, xin lỗi, tôi chẳng hiểu gì cả."
+				},
+				{
+					"stem": "All right. Well, thanks.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Được rồi. Dù sao cũng cảm ơn."
+				},
+				{
+					"stem": "If you go down that way, about half a mile, there's a village.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Nếu bạn đi theo hướng đó khoảng nửa dặm, có một ngôi làng."
+				},
+				{
+					"stem": "There might be somebody there that speaks English.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Ở đó có thể có người nói tiếng Anh."
+				},
+				{
+					"stem": "Sorry about that.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Rất tiếc về chuyện đó."
+				},
+				{
+					"stem": "Hey, you never know.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Này, biết đâu được."
+				},
+				{
+					"stem": "Next time you're over, maybe we'll have learned a bit of English for you.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Lần tới bạn ghé, có khi chúng tôi đã học được chút tiếng Anh vì bạn rồi."
+				},
+				{
+					"stem": "I can speak English.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Tôi nói được tiếng Anh mà."
+				},
+				{
+					"stem": "So can I.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Tôi cũng vậy."
 				}
 			],
 			"optionBank": [],
@@ -266,87 +370,167 @@
 			"id": "sysex-first-step-gt2-b04",
 			"skill": "listening",
 			"part": "s1",
-			"type": "mcq1",
+			"type": "shadowing",
 			"title": "Buổi 4 — A Conversation about a Rainy Day",
 			"band": "5.5",
 			"level": "IELTS First Step",
-			"intro": "Listen to the audio and choose the best answer for each comprehension question.\nNghe đoạn hội thoại và chọn đáp án đúng nhất cho mỗi câu hỏi nghe hiểu.",
+			"intro": "Listen sentence by sentence and shadow aloud clearly.\nNghe mẫu từng câu, thu âm giọng đọc của bạn và luyện đến khi đạt tự nhiên.",
 			"passage": "",
 			"audioUrl": "",
 			"audioKey": "study-packs/first-step-gt2/parroto-a-conversation-about-a-rainy-day.mp3",
 			"transcript": "It’s pouring outside What a terrible day Sure is, I guess we will have to cancel our plans to go to the beach I can’t stand the rain What a bummer Well, let’s make the best of it What do you have in mind Do you have any ideas Let’s go shopping There’s a big clearance sale at the mall Shopping, that doesn’t sound fun Don’t you have any better ideas Let’s go to the supermarket and get some stuff to make pizza That sounds pretty fun I think I’m going to take a nap first This miserable weather is making me sleepy That was a great nap I feel so refreshed Me too\n\nUnbelievable, it’s still raining outside Well, the forecast did call for rain all day Why don’t we order a pizza, watch a movie and just have a lazy day at home That sounds like a perfect plan What do you like on your pizza",
 			"questions": [
 				{
-					"stem": "What original outing do the two speakers have to cancel because of the heavy rain?",
-					"opts": [
-						"Going to a clearance sale at the mall",
-						"Going to the beach",
-						"Going to a movie theater"
-					],
-					"answer": "B",
+					"stem": "It's pouring outside. What a terrible day.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Ngay đầu đoạn hội thoại, họ nhắc tới việc phải hủy chuyến đi biển: \"Sure is, I guess we will have to cancel our plans to go to the beach\"."
+					"type": "shadowing",
+					"translation": "Bên ngoài đang mưa như trút nước. Thật là một ngày tệ hại."
 				},
 				{
-					"stem": "Why does one speaker suggest going shopping at the mall?",
-					"opts": [
-						"They need to buy raincoats and umbrellas.",
-						"There is a big clearance sale taking place there.",
-						"The mall is right next to the supermarket."
-					],
-					"answer": "B",
+					"stem": "Sure is, I guess we will have to cancel our plans to go to the beach.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Người đó gợi ý đi trung tâm thương mại vì đang có đợt giảm giá lớn: \"Let’s go shopping There’s a big clearance sale at the mall\"."
+					"type": "shadowing",
+					"translation": "Đúng vậy, chắc chúng ta phải hủy kế hoạch đi biển thôi."
 				},
 				{
-					"stem": "How does the other speaker respond to the shopping suggestion?",
-					"opts": [
-						"They say it does not sound fun and ask for better ideas.",
-						"They eagerly agree to drive straight to the mall.",
-						"They say they already went shopping the day before."
-					],
-					"answer": "A",
+					"stem": "I can't stand the rain. What a bummer.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Người kia từ chối ý tưởng đi mua sắm: \"Shopping, that doesn’t sound fun Don’t you have any better ideas\"."
+					"type": "shadowing",
+					"translation": "Tôi không chịu nổi trời mưa. Tiếc quá đi."
 				},
 				{
-					"stem": "What do the speakers decide to do before getting food for pizza?",
-					"opts": [
-						"Watch the weather forecast on television",
-						"Walk to the supermarket right away",
-						"Take a nap because the gloomy weather makes them sleepy"
-					],
-					"answer": "C",
+					"stem": "Well, let's make the best of it.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Một người muốn ngủ một giấc trước khi đi siêu thị: \"I think I’m going to take a nap first This miserable weather is making me sleepy\"."
+					"type": "shadowing",
+					"translation": "Thôi, hãy tận dụng ngày hôm nay hết mức có thể nhé."
 				},
 				{
-					"stem": "Why do they decide to order a pizza instead of going to the supermarket after waking up?",
-					"opts": [
-						"It is still raining outside, just as the forecast predicted.",
-						"The nearby supermarket ran out of pizza ingredients.",
-						"They slept too late and the mall already closed."
-					],
-					"answer": "A",
+					"stem": "What do you have in mind? Do you have any ideas?",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Khi ngủ dậy họ thấy trời vẫn mưa cả ngày như dự báo nên đổi sang gọi đồ ăn: \"Unbelievable, it’s still raining outside Well, the forecast did call for rain all day Why don’t we order a pizza, watch a movie and just have a lazy day at home\"."
+					"type": "shadowing",
+					"translation": "Bạn đang nghĩ đến gì vậy? Có ý tưởng nào không?"
 				},
 				{
-					"stem": "What final plan do the speakers agree on for the rest of the rainy day?",
-					"opts": [
-						"Head to the beach as soon as the clouds clear",
-						"Order a pizza, watch a movie, and enjoy a lazy day at home",
-						"Visit the mall before the clearance sale finishes"
-					],
-					"answer": "B",
+					"stem": "Let's go shopping. There's a big clearance sale at the mall.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Cả hai thống nhất kế hoạch thư giãn tại nhà: \"Why don’t we order a pizza, watch a movie and just have a lazy day at home That sounds like a perfect plan\"."
+					"type": "shadowing",
+					"translation": "Mình đi mua sắm đi. Ở trung tâm thương mại đang có đợt xả hàng lớn đấy."
+				},
+				{
+					"stem": "Shopping? That doesn't sound fun.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Đi mua sắm á? Nghe chẳng vui chút nào."
+				},
+				{
+					"stem": "Don't you have any better ideas?",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Bạn không có ý nào hay hơn à?"
+				},
+				{
+					"stem": "Let's go to the supermarket and get some stuff to make pizza.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Mình ra siêu thị mua đồ về tự làm pizza đi."
+				},
+				{
+					"stem": "That sounds pretty fun.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Nghe cũng khá thú vị đấy."
+				},
+				{
+					"stem": "I think I'm going to take a nap first.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Chắc tôi đi chợp mắt một lát trước đã."
+				},
+				{
+					"stem": "This miserable weather is making me sleepy.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Thời tiết ảm đạm này làm tôi buồn ngủ quá."
+				},
+				{
+					"stem": "That was a great nap. I feel so refreshed.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Giấc ngủ ngắn vừa rồi thật tuyệt. Tôi thấy tỉnh táo hẳn."
+				},
+				{
+					"stem": "Me too.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Tôi cũng vậy."
+				},
+				{
+					"stem": "Unbelievable, it's still raining outside.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Thật không thể tin nổi, bên ngoài trời vẫn đang mưa."
+				},
+				{
+					"stem": "Well, the forecast did call for rain all day.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "À, dự báo thời tiết có nói là sẽ mưa cả ngày mà."
+				},
+				{
+					"stem": "Why don't we order a pizza, watch a movie and just have a lazy day at home?",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Sao chúng ta không đặt pizza, xem phim và tận hưởng một ngày lười biếng ở nhà nhỉ?"
+				},
+				{
+					"stem": "That sounds like a perfect plan.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Nghe giống một kế hoạch hoàn hảo đấy."
+				},
+				{
+					"stem": "What do you like on your pizza?",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Bạn thích nhân gì trên bánh pizza?"
 				}
 			],
 			"optionBank": [],
@@ -439,83 +623,335 @@
 			"id": "sysex-first-step-gt2-b06",
 			"skill": "listening",
 			"part": "s1",
-			"type": "mcq1",
+			"type": "shadowing",
 			"title": "Buổi 6 — Talking About Your Job",
 			"band": "5.5",
 			"level": "IELTS First Step",
-			"intro": "Listen to the audio and choose the best answer for each comprehension question.\nNghe đoạn hội thoại và chọn đáp án đúng nhất cho mỗi câu hỏi nghe hiểu.",
+			"intro": "Listen sentence by sentence and shadow aloud clearly.\nNghe mẫu từng câu, thu âm giọng đọc của bạn và luyện đến khi đạt tự nhiên.",
 			"passage": "",
 			"audioUrl": "",
 			"audioKey": "study-packs/first-step-gt2/parroto-talking-about-your-job.mp3",
 			"transcript": "Hey, Mike, long time no see How's the 9-to-5 treating you Hey, Emily It's been hectic but good You know how it is How are you How's work at Blue Corp Oh, you know, it's the usual grind I work as a project manager there, so it's all about keeping the ship afloat Lots of deadlines to meet Project manager, huh That sounds like a tough gig How do you handle all the stress Well, you've gotta roll with the punches, Mike I'm lucky to have a supportive team They say, \"Teamwork makes the dream work\" True that Speaking of your team, how are your co-workers Any interesting characters Definitely\n\nWe've got Steve, the office clown He's always cracking jokes, lightening the mood Then there's Lisa, our data whiz She's a real brainiac Sounds like a diverse bunch And what about your boss My boss, Mr Johnson, is a bit of a tough nut to crack But he's fair, and he knows the ropes You know what they say, \"When the cat's away, the mice will play\" Yeah, bosses can be a handful sometimes I recently got a new boss too He's pretty laid-back, which is a nice change of pace Lucky you A laid-back boss is a rare gem What about your job, Mike What do you do at RollTech I'm a software engineer\n\nI spend most of my day coding and debugging It can be challenging, but I enjoy solving problems Software engineer That's some serious brainpower stuff You must have a knack for it Well, I've always been into computers It's a passion turned profession That's the best way to do it Speaking of RollTech, what's the company culture like there It's pretty laid-back We have flexible hours, and they encourage creativity We're like a big family, you know It's not just about work; we have a lot of fun too That sounds amazing\n\nAt Blue Corp, we're more traditional, but we're trying to adapt to the changing times It's a work in progress Change is good, Emily You guys will get there Any exciting projects you're working on currently We're actually revamping our website, giving it a fresh look and improved functionality It's challenging but exciting We want to stay competitive; you know That's ambitious Website revamps can be a beast But like they say, \"No pain, no gain\" Exactly So, what's on your plate at RollTech Any cool projects I'm part of a team developing a new app for streamlining project management\n\nIt's a game-changer, Emily We're aiming high with this one Sounds like you're in the thick of innovation Keep me posted on that app; I'd love to check it out Absolutely, Emily And hey, if you ever need some tech wizardry for your website project, you know who to call Thanks, Mike I might just take you up on that offer I hate to cut this short, but I've got a meeting in half an hour No problem, Emily It was great catching up with you Let's do this again soon Definitely, Mike Take care and give my regards to the folks at RollTech Will do, Emily Best of luck with the website revamp\n\nKeep rocking it at Blue Corp",
 			"questions": [
 				{
-					"stem": "What is Emily's job title at Blue Corp?",
-					"opts": ["Software engineer", "Project manager", "Data specialist"],
-					"answer": "B",
+					"stem": "Hey, Mike, long time no see! How's the 9-to-5 treating you?",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Emily giới thiệu vị trí của mình tại Blue Corp: \"I work as a project manager there, so it's all about keeping the ship afloat\"."
+					"type": "shadowing",
+					"translation": "Này Mike, lâu rồi không gặp! Công việc văn phòng dạo này thế nào?"
 				},
 				{
-					"stem": "How does Emily describe her boss, Mr Johnson?",
-					"opts": [
-						"He can be tough to read, yet he is fair and knows the job well.",
-						"He is extremely laid-back and rarely assigns deadlines.",
-						"He recently joined the company and is still learning the ropes."
-					],
-					"answer": "A",
+					"stem": "Hey, Emily! It's been hectic but good. You know how it is. How are you?",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Emily nhận xét về sếp của mình: \"My boss, Mr Johnson, is a bit of a tough nut to crack But he's fair, and he knows the ropes\"."
+					"type": "shadowing",
+					"translation": "Chào Emily! Hơi bận rộn nhưng ổn. Bạn biết rồi đấy. Bạn dạo này sao rồi?"
 				},
 				{
-					"stem": "What does Mike spend most of his workday doing at RollTech?",
-					"opts": [
-						"Redesigning Blue Corp's website layout",
-						"Coding and debugging software",
-						"Hosting meetings for new team members"
-					],
-					"answer": "B",
+					"stem": "How's work at Blue Corp?",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Mike mô tả công việc chính của một kỹ sư phần mềm: \"I'm a software engineer I spend most of my day coding and debugging\"."
+					"type": "shadowing",
+					"translation": "Công việc ở Blue Corp thế nào rồi?"
 				},
 				{
-					"stem": "How does RollTech's company culture compare with Blue Corp's?",
-					"opts": [
-						"RollTech is laid-back with flexible hours, while Blue Corp is more traditional.",
-						"Blue Corp offers flexible schedules, while RollTech has strict hours.",
-						"Both workplaces enforce the exact same traditional rules."
-					],
-					"answer": "A",
+					"stem": "Oh, you know, it's the usual grind.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Mike nói văn hóa ở RollTech rất thoải mái (\"It's pretty laid-back We have flexible hours, and they encourage creativity\"), còn Emily cho biết Blue Corp truyền thống hơn (\"At Blue Corp, we're more traditional, but we're trying to adapt to the changing times\")."
+					"type": "shadowing",
+					"translation": "Ồ, bạn biết đấy, vẫn guồng quay quen thuộc thôi."
 				},
 				{
-					"stem": "What new project is Mike's team working on at RollTech?",
-					"opts": [
-						"An office joke-sharing website for co-workers",
-						"A data-cleaning tool for Lisa's department",
-						"A new app for streamlining project management"
-					],
-					"answer": "C",
+					"stem": "I work as a project manager there, so it's all about keeping the ship afloat.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Mike chia sẻ dự án nhóm anh đang phát triển: \"I'm part of a team developing a new app for streamlining project management\"."
+					"type": "shadowing",
+					"translation": "Tôi làm quản lý dự án ở đó, nên lúc nào cũng phải xoay xở giữ mọi thứ ổn định."
 				},
 				{
-					"stem": "Why does Emily have to end her catch-up chat with Mike?",
-					"opts": [
-						"She needs to help Steve prepare a presentation.",
-						"She has a meeting coming up in half an hour.",
-						"She has to call Mr Johnson about a website bug."
-					],
-					"answer": "B",
+					"stem": "Lots of deadlines to meet.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Cuối cuộc trò chuyện, Emily nói mình sắp có cuộc họp: \"I hate to cut this short, but I've got a meeting in half an hour\"."
+					"type": "shadowing",
+					"translation": "Rất nhiều hạn chót phải kịp tiến độ."
+				},
+				{
+					"stem": "Project manager, huh? That sounds like a tough gig. How do you handle all the stress?",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Quản lý dự án à? Nghe có vẻ vất vả đấy. Bạn xoay xở với áp lực thế nào?"
+				},
+				{
+					"stem": "Well, you've gotta roll with the punches, Mike.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "À, phải biết thích nghi với khó khăn thôi, Mike ạ."
+				},
+				{
+					"stem": "I'm lucky to have a supportive team. They say, \"Teamwork makes the dream work.\"",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Tôi may mắn có một đội ngũ hỗ trợ tốt. Người ta vẫn nói \"Làm việc nhóm tạo nên thành công.\""
+				},
+				{
+					"stem": "True that. Speaking of your team, how are your co-workers? Any interesting characters?",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Chuẩn luôn. Nói về nhóm của bạn, đồng nghiệp thế nào? Có ai thú vị không?"
+				},
+				{
+					"stem": "Definitely! We've got Steve, the office clown. He's always cracking jokes, lightening the mood.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Chắc chắn rồi! Có Steve là cây hài văn phòng. Anh ấy lúc nào cũng pha trò khuấy động không khí."
+				},
+				{
+					"stem": "Then there's Lisa, our data whiz. She's a real brainiac.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Còn có Lisa, chuyên gia dữ liệu của nhóm. Cô ấy thực sự rất thông minh."
+				},
+				{
+					"stem": "Sounds like a diverse bunch. And what about your boss?",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Nghe có vẻ đa dạng cá tính đấy. Thế còn sếp của bạn thì sao?"
+				},
+				{
+					"stem": "My boss, Mr Johnson, is a bit of a tough nut to crack, but he's fair, and he knows the ropes.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Sếp tôi, ông Johnson, hơi khó tính một chút, nhưng công bằng và rất am hiểu công việc."
+				},
+				{
+					"stem": "You know what they say, \"When the cat's away, the mice will play.\"",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Bạn biết câu \"Vắng chủ nhà gà vọc niêu tôm\" đấy."
+				},
+				{
+					"stem": "Yeah, bosses can be a handful sometimes. I recently got a new boss too.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Ừ, đôi khi sếp cũng khá khó chiều. Gần đây tôi cũng mới có sếp mới."
+				},
+				{
+					"stem": "He's pretty laid-back, which is a nice change of pace.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Anh ấy khá thoải mái, nên không khí làm việc dễ chịu hơn hẳn."
+				},
+				{
+					"stem": "Lucky you! A laid-back boss is a rare gem.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Bạn may mắn thật! Một người sếp dễ tính là hàng hiếm đấy."
+				},
+				{
+					"stem": "What about your job, Mike? What do you do at RollTech?",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Còn công việc của bạn thì sao, Mike? Bạn làm gì ở RollTech?"
+				},
+				{
+					"stem": "I'm a software engineer. I spend most of my day coding and debugging.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Tôi là kỹ sư phần mềm. Phần lớn thời gian trong ngày tôi viết mã và sửa lỗi."
+				},
+				{
+					"stem": "It can be challenging, but I enjoy solving problems.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Công việc có nhiều thử thách nhưng tôi thích cảm giác giải quyết vấn đề."
+				},
+				{
+					"stem": "Software engineer? That's some serious brainpower stuff. You must have a knack for it.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Kỹ sư phần mềm à? Công việc đòi hỏi nhiều chất xám đấy. Chắc bạn có năng khiếu lắm."
+				},
+				{
+					"stem": "Well, I've always been into computers. It's a passion turned profession.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "À, tôi vẫn luôn mê máy tính. Đó là đam mê trở thành nghề nghiệp."
+				},
+				{
+					"stem": "That's the best way to do it. Speaking of RollTech, what's the company culture like there?",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Thế là tuyệt nhất rồi. Nhắc đến RollTech, văn hóa công ty ở đó thế nào?"
+				},
+				{
+					"stem": "It's pretty laid-back. We have flexible hours, and they encourage creativity.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Khá thoải mái. Giờ giấc linh hoạt và công ty khuyến khích sự sáng tạo."
+				},
+				{
+					"stem": "We're like a big family, you know. It's not just about work; we have a lot of fun too.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Chúng tôi giống như một gia đình lớn vậy. Không chỉ làm việc mà còn rất vui vẻ."
+				},
+				{
+					"stem": "That sounds amazing! At Blue Corp, we're more traditional, but we're trying to adapt to the changing times.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Nghe tuyệt quá! Ở Blue Corp thì truyền thống hơn, nhưng chúng tôi cũng đang cố thích nghi với sự thay đổi."
+				},
+				{
+					"stem": "It's a work in progress.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Mọi thứ vẫn đang dần cải thiện."
+				},
+				{
+					"stem": "Change is good, Emily. You guys will get there. Any exciting projects you're working on currently?",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Thay đổi là tốt mà, Emily. Các bạn sẽ làm được thôi. Hiện tại bạn có dự án nào thú vị không?"
+				},
+				{
+					"stem": "We're actually revamping our website, giving it a fresh look and improved functionality.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Thật ra chúng tôi đang làm mới lại trang web, cải thiện cả giao diện lẫn tính năng."
+				},
+				{
+					"stem": "It's challenging but exciting. We want to stay competitive, you know.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Khá thử thách nhưng rất hào hứng. Chúng tôi muốn giữ lợi thế cạnh tranh mà."
+				},
+				{
+					"stem": "That's ambitious! Website revamps can be a beast, but like they say, \"No pain, no gain.\"",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Tham vọng đấy! Làm lại website rất vất vả, nhưng đúng như câu \"Có công mài sắt, có ngày nên kim.\""
+				},
+				{
+					"stem": "Exactly. So, what's on your plate at RollTech? Any cool projects?",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Chính xác. Vậy ở RollTech bạn đang phụ trách gì? Có dự án nào hay không?"
+				},
+				{
+					"stem": "I'm part of a team developing a new app for streamlining project management.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Tôi nằm trong nhóm phát triển ứng dụng mới giúp tinh gọn việc quản lý dự án."
+				},
+				{
+					"stem": "It's a game-changer, Emily. We're aiming high with this one.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Nó sẽ tạo ra bước ngoặt đấy, Emily. Chúng tôi đặt kỳ vọng rất cao cho sản phẩm này."
+				},
+				{
+					"stem": "Sounds like you're in the thick of innovation. Keep me posted on that app; I'd love to check it out.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Nghe như bạn đang ở tâm điểm đổi mới vậy. Có tin mới về ứng dụng thì báo tôi nhé, tôi rất muốn xem thử."
+				},
+				{
+					"stem": "Absolutely, Emily. And hey, if you ever need some tech wizardry for your website project, you know who to call.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Chắc chắn rồi, Emily. À này, nếu cần trợ giúp kỹ thuật cho dự án website thì bạn biết gọi ai rồi đấy."
+				},
+				{
+					"stem": "Thanks, Mike. I might just take you up on that offer.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Cảm ơn Mike. Có khi tôi sẽ nhờ bạn thật đấy."
+				},
+				{
+					"stem": "I hate to cut this short, but I've got a meeting in half an hour.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Tiếc quá phải kết thúc sớm, nhưng nửa tiếng nữa tôi có cuộc họp rồi."
+				},
+				{
+					"stem": "No problem, Emily. It was great catching up with you. Take care and rock it at Blue Corp!",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Không sao đâu, Emily. Rất vui được hàn huyên với bạn. Bảo trọng và tiếp tục bùng nổ ở Blue Corp nhé!"
 				}
 			],
 			"optionBank": [],
@@ -685,87 +1121,231 @@
 			"id": "sysex-first-step-gt2-b09",
 			"skill": "listening",
 			"part": "s1",
-			"type": "mcq1",
+			"type": "shadowing",
 			"title": "Buổi 9 — Superlative Adjectives in English Conversation",
 			"band": "5.5",
 			"level": "IELTS First Step",
-			"intro": "Listen to the audio and choose the best answer for each comprehension question.\nNghe đoạn hội thoại và chọn đáp án đúng nhất cho mỗi câu hỏi nghe hiểu.",
+			"intro": "Listen sentence by sentence and shadow aloud clearly.\nNghe mẫu từng câu, thu âm giọng đọc của bạn và luyện đến khi đạt tự nhiên.",
 			"passage": "",
 			"audioUrl": "",
 			"audioKey": "study-packs/first-step-gt2/parroto-superlative-adjectives-in-english-conversation.mp3",
 			"transcript": "Where do you guys want to go for lunch? We have a lot of options. I haven't eaten yet today, and I'm really hungry. What will be the fastest? Fast food burgers would be the fastest, but also the unhealthiest. Fast food would also be the most convenient. That's true, but what's more important? The most convenient or the most flavorful? The most convenient. I need food now. If you're that hungry, you probably also want the most filling. Yes, the fastest and the most filling. Where can I find that? The most filling would probably be sushi. I don't need to eat very much to be totally satisfied.\n\nSushi is also the most expensive, and I don't get paid until Friday. What's the cheapest option? Pizza is usually the cheapest, plus you can get a lot for your money. The pizzas here are huge, the biggest I've ever had. The biggest? Perfect. The cheapest, the biggest, and the greasiest. No thanks. Why don't we try something different? This Indian restaurant has the most unique menu for sure, and the spiciest. My tongue won't survive it. What about a nice salad then? It's the least spicy, the lightest, and also the healthiest. And the most boring. What about tacos?\n\nThis is the most popular taco restaurant in the area, and look, it's the least busy at the moment. Great! They will be the quickest to bring our food out. They won't have the best variety though, they only serve tacos, no burritos or quesadillas. And no dessert. They have the best service around, the friendliest and the fastest. Sounds good to me. Do we all agree? Tacos will be healthy, but not the most nutritious. They'll be delicious, but not the most exotic. They will be affordable, but not the cheapest. But they are definitely the fastest.",
 			"questions": [
 				{
-					"stem": "Why does the hungry speaker decide against eating sushi for lunch?",
-					"opts": [
-						"Sushi is not filling enough for someone who has not eaten.",
-						"Sushi is the most expensive choice and payday is not until Friday.",
-						"The nearest sushi restaurant is too crowded at lunchtime."
-					],
-					"answer": "B",
+					"stem": "Where do you guys want to go for lunch? We have a lot of options.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Trong đoạn hội thoại, lựa chọn sushi bị loại vì giá cao: \"Sushi is also the most expensive, and I don't get paid until Friday.\""
+					"type": "shadowing",
+					"translation": "Trưa nay mọi người muốn đi ăn ở đâu? Chúng ta có nhiều lựa chọn lắm."
 				},
 				{
-					"stem": "Why do the friends turn down pizza even though it is cheap and huge?",
-					"opts": [
-						"They think it is the greasiest option.",
-						"The pizza restaurant takes too long to deliver.",
-						"They prefer eating dessert before lunch."
-					],
-					"answer": "A",
+					"stem": "I haven't eaten yet today, and I'm really hungry. What will be the fastest?",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Sau khi nhắc đến kích cỡ và giá rẻ, họ từ chối pizza vì quá nhiều dầu mỡ: \"The cheapest, the biggest, and the greasiest. No thanks.\""
+					"type": "shadowing",
+					"translation": "Hôm nay tôi chưa ăn gì cả và đang đói lắm. Quán nào sẽ nhanh nhất nhỉ?"
 				},
 				{
-					"stem": "What makes one speaker reject the Indian restaurant despite its unique menu?",
-					"opts": [
-						"It has the least friendly staff in the neighborhood.",
-						"Its dishes are the spiciest and their tongue will not survive it.",
-						"It does not offer any vegetarian salad options."
-					],
-					"answer": "B",
+					"stem": "Fast food burgers would be the fastest, but also the unhealthiest.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Người nói e ngại món Ấn quá cay: \"This Indian restaurant has the most unique menu for sure, and the spiciest. My tongue won't survive it.\""
+					"type": "shadowing",
+					"translation": "Burger đồ ăn nhanh là nhanh nhất, nhưng cũng kém lành mạnh nhất."
 				},
 				{
-					"stem": "What downside do the speakers mention when discussing a nice salad?",
-					"opts": [
-						"It is the most boring choice.",
-						"It is heavier than fast food burgers.",
-						"It is the most expensive item on the menu."
-					],
-					"answer": "A",
+					"stem": "Fast food would also be the most convenient.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Dù salad nhẹ và tốt cho sức khỏe nhất, một người chê món này nhàm chán: \"It's the least spicy, the lightest, and also the healthiest. And the most boring.\""
+					"type": "shadowing",
+					"translation": "Đồ ăn nhanh cũng tiện lợi nhất nữa."
 				},
 				{
-					"stem": "Why will the taco restaurant serve their lunch quickly right now?",
-					"opts": [
-						"It is the least busy at the moment and has the fastest service.",
-						"It only prepares cold salads and pre-made snacks.",
-						"The group already called ahead to place an order."
-					],
-					"answer": "A",
+					"stem": "That's true, but what's more important? The most convenient or the most flavorful?",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Họ nhận xét quán taco đang vắng và phục vụ nhanh nhất: \"look, it's the least busy at the moment. Great! They will be the quickest to bring our food out.\" và \"They have the best service around, the friendliest and the fastest.\""
+					"type": "shadowing",
+					"translation": "Đúng vậy, nhưng điều gì quan trọng hơn? Tiện nhất hay đậm đà nhất?"
 				},
 				{
-					"stem": "What weakness does the taco restaurant have compared with other places?",
-					"opts": [
-						"It is closed until Friday afternoon.",
-						"It only serves tacos, with no burritos, quesadillas, or dessert.",
-						"Its tacos are too greasy and unhealthy."
-					],
-					"answer": "B",
+					"stem": "The most convenient. I need food now.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Họ lưu ý thực đơn quán không đa dạng món kèm: \"They won't have the best variety though, they only serve tacos, no burritos or quesadillas. And no dessert.\""
+					"type": "shadowing",
+					"translation": "Tiện nhất. Tôi cần đồ ăn ngay bây giờ."
+				},
+				{
+					"stem": "If you're that hungry, you probably also want the most filling.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Nếu bạn đói cỡ đó, chắc bạn cũng muốn món no bụng nhất."
+				},
+				{
+					"stem": "Yes, the fastest and the most filling. Where can I find that?",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Đúng rồi, nhanh nhất và no nhất. Tôi tìm ở đâu được?"
+				},
+				{
+					"stem": "The most filling would probably be sushi. I don't need to eat very much to be totally satisfied.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "No nhất chắc là sushi. Tôi không cần ăn quá nhiều cũng thấy no nê rồi."
+				},
+				{
+					"stem": "Sushi is also the most expensive, and I don't get paid until Friday.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Sushi cũng đắt nhất nữa, mà tới thứ Sáu tôi mới nhận lương."
+				},
+				{
+					"stem": "What's the cheapest option?",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Lựa chọn nào rẻ nhất?"
+				},
+				{
+					"stem": "Pizza is usually the cheapest, plus you can get a lot for your money.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Pizza thường rẻ nhất, lại còn được phần khá nhiều so với số tiền bỏ ra."
+				},
+				{
+					"stem": "The pizzas here are huge, the biggest I've ever had.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Pizza ở đây to khổng lồ, to nhất từ trước tới nay tôi từng ăn."
+				},
+				{
+					"stem": "The biggest? Perfect.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "To nhất à? Quá hoàn hảo."
+				},
+				{
+					"stem": "The cheapest, the biggest, and the greasiest. No thanks.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Rẻ nhất, to nhất và cũng nhiều dầu mỡ nhất. Thôi cảm ơn."
+				},
+				{
+					"stem": "Why don't we try something different?",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Sao chúng ta không thử món gì mới lạ một chút?"
+				},
+				{
+					"stem": "This Indian restaurant has the most unique menu for sure, and the spiciest.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Nhà hàng Ấn Độ này chắc chắn có thực đơn độc đáo nhất, và cũng cay nhất."
+				},
+				{
+					"stem": "My tongue won't survive it.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Lưỡi tôi không chịu nổi độ cay đó đâu."
+				},
+				{
+					"stem": "What about a nice salad then? It's the least spicy, the lightest, and also the healthiest.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Vậy còn một đĩa salad ngon thì sao? Ít cay nhất, nhẹ bụng nhất và cũng lành mạnh nhất."
+				},
+				{
+					"stem": "And the most boring. What about tacos?",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Và cũng chán nhất nữa. Món taco thì sao?"
+				},
+				{
+					"stem": "This is the most popular taco restaurant in the area, and look, it's the least busy at the moment.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Đây là quán taco nổi tiếng nhất khu này, mà nhìn xem, lúc này lại ít đông nhất."
+				},
+				{
+					"stem": "Great! They will be the quickest to bring our food out.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Tuyệt! Họ sẽ mang đồ ăn ra nhanh nhất."
+				},
+				{
+					"stem": "They won't have the best variety though, they only serve tacos, no burritos or quesadillas. And no dessert.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Dù vậy thực đơn không đa dạng nhất, họ chỉ bán taco thôi, không có burrito, quesadilla hay tráng miệng."
+				},
+				{
+					"stem": "They have the best service around, the friendliest and the fastest. Sounds good to me.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Nhưng dịch vụ ở đây tốt nhất vùng, thân thiện nhất và nhanh nhất. Tôi thấy ổn đấy."
+				},
+				{
+					"stem": "Do we all agree? Tacos will be healthy, but not the most nutritious.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Mọi người đồng ý hết chứ? Taco khá lành mạnh, dù không phải bổ dưỡng nhất."
+				},
+				{
+					"stem": "They'll be delicious, but not the most exotic. They will be affordable, but not the cheapest.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Chúng sẽ rất ngon dù không quá lạ miệng, và giá phải chăng dù không phải rẻ nhất."
+				},
+				{
+					"stem": "But they are definitely the fastest.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Nhưng chắc chắn là nhanh nhất."
 				}
 			],
 			"optionBank": [],
@@ -1600,75 +2180,151 @@
 			"id": "sysex-first-step-gt2-b20",
 			"skill": "listening",
 			"part": "s1",
-			"type": "mcq1",
+			"type": "shadowing",
 			"title": "Buổi 20 — Balancing Study and Life",
 			"band": "5.5",
 			"level": "IELTS First Step",
-			"intro": "Listen to the audio and choose the best answer for each comprehension question.\nNghe đoạn hội thoại và chọn đáp án đúng nhất cho mỗi câu hỏi nghe hiểu.",
+			"intro": "Listen sentence by sentence and shadow aloud clearly.\nNghe mẫu từng câu, thu âm giọng đọc của bạn và luyện đến khi đạt tự nhiên.",
 			"passage": "",
 			"audioUrl": "",
 			"audioKey": "study-packs/first-step-gt2/parroto-balancing-study-and-life.mp3",
 			"transcript": "In the dining room Go and wash up, Lisa. We're having your favorite food for dinner tonight. Mom, I'm too tired and stressed out. I just want to sit on the sofa and watch TV right now. Why the long face? Are you okay? No, I'm not. I have to study seven days a week, and I never get a break. I can't even go to a barbecue or on a picnic with my friends. This isn't the life that I want. Oh, Lisa. I didn't know that. I didn't want to tell you because I don't want to let you down. What? I don't care about that. Not having the life that you want is not good for you.\n\nNow, let's sit down and make a plan. I don't even know where to begin. What do you think I should do? From Monday to Friday, you can follow your study plan and work hard, but on weekends, you can do some activities that you like or start a new hobby. Are you sure this will be okay, Mom? Lisa, you're the apple of my eye. That will never change even if you don't get good grades. I want you to do well at school, but I also want you to be happy.",
 			"questions": [
 				{
-					"stem": "Why doesn't Lisa want to eat dinner right away when her Mom calls her?",
-					"opts": [
-						"She already ate at a barbecue with her friends.",
-						"She feels exhausted and stressed from studying.",
-						"She dislikes the dish her Mom cooked tonight."
-					],
-					"answer": "B",
+					"stem": "Go and wash up, Lisa. We're having your favorite food for dinner tonight.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Lisa nói cô thấy kiệt sức và căng thẳng nên chưa muốn ăn ngay: \"Mom, I'm too tired and stressed out. I just want to sit on the sofa and watch TV right now.\""
+					"type": "shadowing",
+					"translation": "Ra rửa tay đi Lisa. Tối nay nhà mình ăn món con thích nhất đấy."
 				},
 				{
-					"stem": "Why didn't Lisa tell her Mom about her stress earlier?",
-					"opts": [
-						"She was afraid of disappointing her Mom.",
-						"Her Mom was usually too busy to listen.",
-						"She thought studying every day was normal."
-					],
-					"answer": "A",
+					"stem": "Mom, I'm too tired and stressed out. I just want to sit on the sofa and watch TV right now.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Lisa giải thích cô giữ kín vì sợ làm mẹ thất vọng: \"I didn't want to tell you because I don't want to let you down.\""
+					"type": "shadowing",
+					"translation": "Mẹ ơi, con mệt và căng thẳng quá. Bây giờ con chỉ muốn ngồi trên sofa xem TV thôi."
 				},
 				{
-					"stem": "What does Lisa complain she cannot do because of her study schedule?",
-					"opts": [
-						"Watch television after dinner on weekdays.",
-						"Ask her teachers for help with difficult subjects.",
-						"Join outdoor activities like barbecues or picnics with friends."
-					],
-					"answer": "C",
+					"stem": "Why the long face? Are you okay?",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Lisa than phiền phải học cả tuần và bỏ lỡ hoạt động với bạn bè: \"I have to study seven days a week, and I never get a break. I can't even go to a barbecue or on a picnic with my friends.\""
+					"type": "shadowing",
+					"translation": "Sao mặt buồn thiu vậy? Con ổn không đấy?"
 				},
 				{
-					"stem": "What does Lisa's Mom suggest she do on weekends?",
-					"opts": [
-						"Spend extra hours reviewing her weekday study plan.",
-						"Do enjoyable activities or start a new hobby.",
-						"Invite friends over to study together at home."
-					],
-					"answer": "B",
+					"stem": "No, I'm not. I have to study seven days a week, and I never get a break.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Mẹ Lisa khuyên cuối tuần hãy làm điều mình thích: \"From Monday to Friday, you can follow your study plan and work hard, but on weekends, you can do some activities that you like or start a new hobby.\""
+					"type": "shadowing",
+					"translation": "Không ạ. Con phải học suốt bảy ngày một tuần, chẳng lúc nào được nghỉ ngơi."
 				},
 				{
-					"stem": "What does Lisa's Mom mean when she says Lisa is \"the apple of my eye\"?",
-					"opts": [
-						"She expects Lisa to become the top student in class.",
-						"She wants Lisa to share her favorite food with everyone.",
-						"She loves Lisa deeply regardless of her school grades."
-					],
-					"answer": "C",
+					"stem": "I can't even go to a barbecue or on a picnic with my friends.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Mẹ khẳng định tình yêu thương với Lisa không phụ thuộc vào điểm số: \"Lisa, you're the apple of my eye. That will never change even if you don't get good grades.\""
+					"type": "shadowing",
+					"translation": "Con thậm chí không thể đi tiệc nướng hay dã ngoại cùng bạn bè."
+				},
+				{
+					"stem": "This isn't the life that I want.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Đây không phải cuộc sống mà con mong muốn."
+				},
+				{
+					"stem": "Oh, Lisa. I didn't know that.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Ôi Lisa. Mẹ không hề biết chuyện đó."
+				},
+				{
+					"stem": "I didn't want to tell you because I don't want to let you down.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Con không muốn nói với mẹ vì sợ làm mẹ thất vọng."
+				},
+				{
+					"stem": "What? I don't care about that.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Sao cơ? Mẹ không bận tâm chuyện đó đâu."
+				},
+				{
+					"stem": "Not having the life that you want is not good for you.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Không được sống cuộc sống con mong muốn chẳng tốt cho con chút nào."
+				},
+				{
+					"stem": "Now, let's sit down and make a plan.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Bây giờ, hai mẹ con mình ngồi xuống lập kế hoạch nhé."
+				},
+				{
+					"stem": "I don't even know where to begin. What do you think I should do?",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Con còn chẳng biết bắt đầu từ đâu nữa. Mẹ nghĩ con nên làm gì ạ?"
+				},
+				{
+					"stem": "From Monday to Friday, you can follow your study plan and work hard.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Từ thứ Hai đến thứ Sáu, con có thể bám sát kế hoạch học tập và cố gắng."
+				},
+				{
+					"stem": "But on weekends, you can do some activities that you like or start a new hobby.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Nhưng cuối tuần, con có thể làm những hoạt động mình thích hoặc thử một sở thích mới."
+				},
+				{
+					"stem": "Are you sure this will be okay, Mom?",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Mẹ chắc làm vậy sẽ ổn chứ ạ?"
+				},
+				{
+					"stem": "Lisa, you're the apple of my eye. That will never change even if you don't get good grades.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Lisa, con là báu vật của mẹ. Điều đó sẽ không bao giờ thay đổi ngay cả khi con không đạt điểm cao."
+				},
+				{
+					"stem": "I want you to do well at school, but I also want you to be happy.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Mẹ muốn con học tốt ở trường, nhưng mẹ cũng muốn con được hạnh phúc."
 				}
 			],
 			"optionBank": [],
@@ -1756,75 +2412,127 @@
 			"id": "sysex-first-step-gt2-b22",
 			"skill": "listening",
 			"part": "s1",
-			"type": "mcq1",
+			"type": "shadowing",
 			"title": "Buổi 22 — Eating Like a Bird?",
 			"band": "5.5",
 			"level": "IELTS First Step",
-			"intro": "Listen to the audio and choose the best answer for each comprehension question.\nNghe đoạn hội thoại và chọn đáp án đúng nhất cho mỗi câu hỏi nghe hiểu.",
+			"intro": "Listen sentence by sentence and shadow aloud clearly.\nNghe mẫu từng câu, thu âm giọng đọc của bạn và luyện đến khi đạt tự nhiên.",
 			"passage": "",
 			"audioUrl": "",
 			"audioKey": "study-packs/first-step-gt2/parroto-eating-like-a-bird.mp3",
 			"transcript": "Amanda, you can order any food here. It's on me. I don't eat a lot. I eat like a bird. I'm afraid of getting fat.... But the spaghetti and steak both look delicious. She'll take both, please. How would you like your steak? Medium. Anything to go with the steak? Our French fries taste quite good. I don't eat a lot. I eat like a bird. I want to become slim.... But I'd like some French fries, please. Anything else? I don't eat a lot. I eat like a bird.... Will this meal be too expensive, Ted? Come on. Do I look like a stingy man? Get some drinks and desserts. Well.... I don't eat a lot....\n\nBut the drinks and the desserts on the menu look so good. I want them all.",
 			"questions": [
 				{
-					"stem": "Who is going to pay for the restaurant meal?",
-					"opts": [
-						"Ted will pay for everything.",
-						"Amanda will pay for her own dishes.",
-						"They plan to split the bill equally."
-					],
-					"answer": "A",
+					"stem": "Amanda, you can order any food here. It's on me.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Ngay đầu đoạn hội thoại, Ted nói anh sẽ mời Amanda: \"Amanda, you can order any food here. It's on me.\""
+					"type": "shadowing",
+					"translation": "Amanda, em cứ gọi bất kỳ món nào ở đây nhé. Hôm nay anh mời."
 				},
 				{
-					"stem": "What does Amanda repeatedly claim about her eating habits?",
-					"opts": [
-						"She prefers spicy dishes over sweet desserts.",
-						"She eats very little because she wants to stay slim.",
-						"She never eats meat when dining out with friends."
-					],
-					"answer": "B",
+					"stem": "I don't eat a lot. I eat like a bird. I'm afraid of getting fat.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Amanda liên tục nói mình ăn rất ít vì sợ béo và muốn thon gọn: \"I don't eat a lot. I eat like a bird. I'm afraid of getting fat....\" và \"I want to become slim....\""
+					"type": "shadowing",
+					"translation": "Em ăn ít lắm, ăn nhỏ nhẹ như chim thôi. Em sợ bị béo lắm."
 				},
 				{
-					"stem": "Which main dishes does Amanda end up ordering?",
-					"opts": [
-						"Only a small salad and French fries.",
-						"Either the spaghetti or a well-done steak.",
-						"Both the spaghetti and a medium steak."
-					],
-					"answer": "C",
+					"stem": "But the spaghetti and steak both look delicious. She'll take both, please.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Amanda chọn cả hai món chính và gọi bít tết chín vừa: \"But the spaghetti and steak both look delicious. She'll take both, please. How would you like your steak? Medium.\""
+					"type": "shadowing",
+					"translation": "Nhưng mì Ý với bít tết trông đều ngon quá. Cho cô ấy cả hai phần nhé."
 				},
 				{
-					"stem": "How does Ted react when Amanda worries about the cost of the meal?",
-					"opts": [
-						"He suggests skipping the drinks to save money.",
-						"He tells her he is not stingy and encourages her to order drinks and desserts.",
-						"He asks the waiter to bring the cheapest items on the menu."
-					],
-					"answer": "B",
+					"stem": "How would you like your steak?",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Ted trấn an rằng anh không keo kiệt và bảo cô gọi thêm đồ uống, tráng miệng: \"Come on. Do I look like a stingy man? Get some drinks and desserts.\""
+					"type": "shadowing",
+					"translation": "Quý khách muốn bít tết chín mức nào ạ?"
 				},
 				{
-					"stem": "What makes Amanda's behavior humorous at the end of the conversation?",
-					"opts": [
-						"She says she eats like a bird, yet she wants all the drinks and desserts.",
-						"She forgets that she already ate lunch before arriving.",
-						"She orders food for Ted without asking what he likes."
-					],
-					"answer": "A",
+					"stem": "Medium.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Dù luôn miệng bảo ăn ít, cuối cùng Amanda lại muốn gọi hết đồ uống và tráng miệng: \"Well.... I don't eat a lot.... But the drinks and the desserts on the menu look so good. I want them all.\""
+					"type": "shadowing",
+					"translation": "Chín vừa ạ."
+				},
+				{
+					"stem": "Anything to go with the steak? Our French fries taste quite good.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Quý khách có muốn gọi thêm món ăn kèm không? Khoai tây chiên của quán rất ngon ạ."
+				},
+				{
+					"stem": "I don't eat a lot. I eat like a bird. I want to become slim.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Em ăn ít lắm, ăn như chim thôi. Em muốn giữ dáng mảnh mai."
+				},
+				{
+					"stem": "But I'd like some French fries, please.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Nhưng cho em thêm một phần khoai tây chiên nhé."
+				},
+				{
+					"stem": "Anything else?",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Quý khách có dùng thêm gì nữa không ạ?"
+				},
+				{
+					"stem": "I don't eat a lot. I eat like a bird.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Em ăn ít lắm. Em ăn nhỏ nhẹ như chim ấy."
+				},
+				{
+					"stem": "Will this meal be too expensive, Ted?",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Bữa này có đắt quá không anh Ted?"
+				},
+				{
+					"stem": "Come on. Do I look like a stingy man? Get some drinks and desserts.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Thôi nào. Trông anh giống người keo kiệt lắm à? Gọi thêm đồ uống với tráng miệng đi."
+				},
+				{
+					"stem": "Well, I don't eat a lot.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "À thì... em ăn ít lắm."
+				},
+				{
+					"stem": "But the drinks and the desserts on the menu look so good. I want them all.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Nhưng đồ uống và tráng miệng trong thực đơn trông hấp dẫn quá. Em muốn gọi hết."
 				}
 			],
 			"optionBank": [],
@@ -1917,71 +2625,119 @@
 			"id": "sysex-first-step-gt2-b24",
 			"skill": "listening",
 			"part": "s1",
-			"type": "mcq1",
+			"type": "shadowing",
 			"title": "Buổi 24 — Finding Baby with Facebook",
 			"band": "5.5",
 			"level": "IELTS First Step",
-			"intro": "Listen to the audio and choose the best answer for each comprehension question.\nNghe đoạn hội thoại và chọn đáp án đúng nhất cho mỗi câu hỏi nghe hiểu.",
+			"intro": "Listen sentence by sentence and shadow aloud clearly.\nNghe mẫu từng câu, thu âm giọng đọc của bạn và luyện đến khi đạt tự nhiên.",
 			"passage": "",
 			"audioUrl": "",
 			"audioKey": "study-packs/first-step-gt2/parroto-finding-baby-with-facebook.mp3",
 			"transcript": "(At Sam's home) Linda, look behind you. There is Baby. Oh! I'm glad to see Baby again. Sam, you're lucky to get him back so soon. I know. He was missing for only seven hours. How did you get him back? My friends helped me post the news on their Facebook walls. The information was quickly passed on. After a few hours, Baby was found by a friend of mine at a railway station. News travels really fast on Facebook, but I still don't feel like using it. Why not? My sister's on it all the time. She even checks her Facebook page every five minutes. You don't have to do that.\n\nFacebook can be a very convenient tool if it is used wisely. You can get a lot of information from it. I guess I can give it a try, but I haven't set up a Facebook account yet. Hey! Why don't you lend me a hand?",
 			"questions": [
 				{
-					"stem": "How long was Baby missing before returning to Sam's home?",
-					"opts": ["Five minutes.", "Seven hours.", "Several days."],
-					"answer": "B",
+					"stem": "Linda, look behind you. There is Baby.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Sam cho biết Baby chỉ bị lạc trong bảy tiếng: \"Sam, you're lucky to get him back so soon. I know. He was missing for only seven hours.\""
+					"type": "shadowing",
+					"translation": "Linda, nhìn ra sau cậu kìa. Baby kia rồi."
 				},
 				{
-					"stem": "Where was Baby eventually found?",
-					"opts": [
-						"Inside Linda's backyard.",
-						"Near a local restaurant.",
-						"At a railway station."
-					],
-					"answer": "C",
+					"stem": "Oh! I'm glad to see Baby again. Sam, you're lucky to get him back so soon.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Một người bạn của Sam đã tìm thấy Baby ở ga tàu: \"After a few hours, Baby was found by a friend of mine at a railway station.\""
+					"type": "shadowing",
+					"translation": "Ồ! Mừng quá được thấy lại Baby. Sam, cậu may thật đấy khi tìm lại được nó sớm thế."
 				},
 				{
-					"stem": "How did Sam's friends help find Baby?",
-					"opts": [
-						"They shared the news on their Facebook walls.",
-						"They printed posters and handed them out at schools.",
-						"They called police stations around the city."
-					],
-					"answer": "A",
+					"stem": "I know. He was missing for only seven hours.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Sam kể bạn bè đã đăng tin lên tường Facebook để lan truyền nhanh chóng: \"My friends helped me post the news on their Facebook walls. The information was quickly passed on.\""
+					"type": "shadowing",
+					"translation": "Tớ biết mà. Nó mới đi lạc có bảy tiếng thôi."
 				},
 				{
-					"stem": "Why was Linda reluctant to use Facebook at first?",
-					"opts": [
-						"She thought personal information on the site was unsafe.",
-						"Her sister spends too much time checking it constantly.",
-						"She did not know anyone else who used social media."
-					],
-					"answer": "B",
+					"stem": "How did you get him back?",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Linda ngại dùng vì thấy chị/em gái mình nghiện kiểm tra Facebook liên tục: \"My sister's on it all the time. She even checks her Facebook page every five minutes.\""
+					"type": "shadowing",
+					"translation": "Làm sao cậu tìm lại được nó thế?"
 				},
 				{
-					"stem": "What does Linda ask Sam to do at the end of the conversation?",
-					"opts": [
-						"Help her create a Facebook account.",
-						"Delete her sister's Facebook page for her.",
-						"Take Baby for a walk near the station."
-					],
-					"answer": "A",
+					"stem": "My friends helped me post the news on their Facebook walls. The information was quickly passed on.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Linda muốn dùng thử nhưng chưa có tài khoản nên nhờ Sam giúp: \"I guess I can give it a try, but I haven't set up a Facebook account yet. Hey! Why don't you lend me a hand?\""
+					"type": "shadowing",
+					"translation": "Bạn bè giúp tớ đăng tin lên trang Facebook của họ. Thông tin được lan truyền rất nhanh."
+				},
+				{
+					"stem": "After a few hours, Baby was found by a friend of mine at a railway station.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Chỉ vài tiếng sau, một người bạn của tớ đã thấy Baby ở nhà ga."
+				},
+				{
+					"stem": "News travels really fast on Facebook, but I still don't feel like using it.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Tin tức lan trên Facebook nhanh thật đấy, nhưng tớ vẫn không thích dùng nó lắm."
+				},
+				{
+					"stem": "Why not?",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Sao lại không?"
+				},
+				{
+					"stem": "My sister's on it all the time. She even checks her Facebook page every five minutes.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Em gái tớ lúc nào cũng dán mắt vào đó. Cứ năm phút lại vào kiểm tra trang Facebook một lần."
+				},
+				{
+					"stem": "You don't have to do that.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Cậu đâu cần phải làm giống vậy."
+				},
+				{
+					"stem": "Facebook can be a very convenient tool if it is used wisely. You can get a lot of information from it.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Facebook là công cụ rất tiện lợi nếu biết dùng đúng cách. Cậu có thể cập nhật rất nhiều thông tin từ đó."
+				},
+				{
+					"stem": "I guess I can give it a try, but I haven't set up a Facebook account yet.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Chắc tớ cũng thử dùng xem sao, nhưng tớ vẫn chưa lập tài khoản Facebook."
+				},
+				{
+					"stem": "Hey! Why don't you lend me a hand?",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Này! Cậu giúp tớ một tay được không?"
 				}
 			],
 			"optionBank": [],
@@ -2069,75 +2825,127 @@
 			"id": "sysex-first-step-gt2-b26",
 			"skill": "listening",
 			"part": "s1",
-			"type": "mcq1",
+			"type": "shadowing",
 			"title": "Buổi 26 — Peter’s First Fortune Cookie",
 			"band": "5.5",
 			"level": "IELTS First Step",
-			"intro": "Listen to the audio and choose the best answer for each comprehension question.\nNghe đoạn hội thoại và chọn đáp án đúng nhất cho mỗi câu hỏi nghe hiểu.",
+			"intro": "Listen sentence by sentence and shadow aloud clearly.\nNghe mẫu từng câu, thu âm giọng đọc của bạn và luyện đến khi đạt tự nhiên.",
 			"passage": "",
 			"audioUrl": "",
 			"audioKey": "study-packs/first-step-gt2/parroto-peter-s-first-fortune-cookie.mp3",
 			"transcript": "(In the living room) Help yourself to some fortune cookies. Have you ever tried them before? No, I haven't. Really? They're very popular and have been in the USA since the early 1900s. That's right. They've been an important part of American food culture for a long time. Here, break one and try it. What's this small piece of paper inside? Oh, that's your fortune. Go on! Read it. It says, “You've already gone through the worst part of your life.” Wow! How did the cookie know that? My sentence says, “All roads lead to Rome.” Why did the cookie say that? I've never been to Rome.\n\nCome on, Peter. This is fun. Are there any more fortunes? Sure, but you'll have to eat up all the cookies first. That shouldn't be a problem because I haven't had lunch yet.",
 			"questions": [
 				{
-					"stem": "What do we learn about Peter's experience with fortune cookies?",
-					"opts": [
-						"He used to bake them in the early 1900s.",
-						"He has never tried one before today.",
-						"He collects paper fortunes from Chinese restaurants."
-					],
-					"answer": "B",
+					"stem": "Help yourself to some fortune cookies. Have you ever tried them before?",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Khi được hỏi đã từng ăn bánh quy may mắn chưa, Peter đáp: \"Have you ever tried them before? No, I haven't.\""
+					"type": "shadowing",
+					"translation": "Cứ tự nhiên ăn bánh quy may mắn đi nhé. Cậu đã thử món này bao giờ chưa?"
 				},
 				{
-					"stem": "How long have fortune cookies been part of American food culture?",
-					"opts": [
-						"Since last summer.",
-						"Since a recent trip to Rome.",
-						"Since the early 1900s."
-					],
-					"answer": "C",
+					"stem": "No, I haven't.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Người bạn giải thích bánh đã phổ biến ở Mỹ từ đầu thế kỷ 20: \"They're very popular and have been in the USA since the early 1900s.\""
+					"type": "shadowing",
+					"translation": "Chưa, tớ chưa ăn bao giờ."
 				},
 				{
-					"stem": "How does Peter react after reading the fortune inside his cookie?",
-					"opts": [
-						"He is surprised that the message seems to fit his life.",
-						"He complains that the cookie tastes too sweet.",
-						"He refuses to believe anything written on paper."
-					],
-					"answer": "A",
+					"stem": "Really? They're very popular and have been in the USA since the early 1900s.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Peter tỏ ra ngạc nhiên khi đọc dòng chữ: \"It says, “You've already gone through the worst part of your life.” Wow! How did the cookie know that?\""
+					"type": "shadowing",
+					"translation": "Thật á? Món này nổi tiếng lắm và đã có ở Mỹ từ đầu những năm 1900 rồi."
 				},
 				{
-					"stem": "Why is Peter puzzled by the second sentence, \"All roads lead to Rome\"?",
-					"opts": [
-						"He cannot understand the handwriting on the paper.",
-						"He thinks the message was meant for someone else's lunch.",
-						"He has never been to Rome before."
-					],
-					"answer": "C",
+					"stem": "That's right. They've been an important part of American food culture for a long time.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Peter hiểu nghĩa đen câu thành ngữ và thắc mắc: \"Why did the cookie say that? I've never been to Rome.\""
+					"type": "shadowing",
+					"translation": "Đúng rồi. Chúng đã là một phần quen thuộc của văn hóa ẩm thực Mỹ từ rất lâu rồi."
 				},
 				{
-					"stem": "Why does Peter say eating all the remaining cookies will be easy?",
-					"opts": [
-						"He wants to take the cookies home for dinner.",
-						"He has not had lunch yet, so he is hungry.",
-						"He hopes to find a real travel ticket inside."
-					],
-					"answer": "B",
+					"stem": "Here, break one and try it.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Peter giải thích mình chưa ăn trưa nên ăn hết bánh không thành vấn đề: \"Sure, but you'll have to eat up all the cookies first. That shouldn't be a problem because I haven't had lunch yet.\""
+					"type": "shadowing",
+					"translation": "Đây, bẻ đôi một chiếc ăn thử đi."
+				},
+				{
+					"stem": "What's this small piece of paper inside?",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Mẩu giấy nhỏ bên trong này là gì thế?"
+				},
+				{
+					"stem": "Oh, that's your fortune. Go on! Read it.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Ồ, đó là lời tiên tri cho cậu đấy. Đọc đi xem nào!"
+				},
+				{
+					"stem": "It says, \"You've already gone through the worst part of your life.\"",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Giấy viết: \"Bạn đã vượt qua giai đoạn tồi tệ nhất trong đời rồi.\""
+				},
+				{
+					"stem": "Wow! How did the cookie know that?",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Chà! Sao cái bánh lại biết hay vậy?"
+				},
+				{
+					"stem": "My sentence says, \"All roads lead to Rome.\"",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Câu của tớ thì ghi: \"Mọi con đường đều dẫn tới thành Rome.\""
+				},
+				{
+					"stem": "Why did the cookie say that? I've never been to Rome.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Sao bánh lại viết vậy nhỉ? Tớ đã bao giờ tới Rome đâu."
+				},
+				{
+					"stem": "Come on, Peter. This is fun. Are there any more fortunes?",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Thôi nào Peter. Trò này vui mà. Còn lời tiên tri nào nữa không?"
+				},
+				{
+					"stem": "Sure, but you'll have to eat up all the cookies first.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Có chứ, nhưng cậu phải ăn hết chỗ bánh quy trước đã."
+				},
+				{
+					"stem": "That shouldn't be a problem because I haven't had lunch yet.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Chuyện nhỏ thôi, vì tớ vẫn chưa ăn trưa mà."
 				}
 			],
 			"optionBank": [],
@@ -2230,75 +3038,111 @@
 			"id": "sysex-first-step-gt2-b28",
 			"skill": "listening",
 			"part": "s1",
-			"type": "mcq1",
+			"type": "shadowing",
 			"title": "Buổi 28 — High School or Vocational School?",
 			"band": "5.5",
 			"level": "IELTS First Step",
-			"intro": "Listen to the audio and choose the best answer for each comprehension question.\nNghe đoạn hội thoại và chọn đáp án đúng nhất cho mỗi câu hỏi nghe hiểu.",
+			"intro": "Listen sentence by sentence and shadow aloud clearly.\nNghe mẫu từng câu, thu âm giọng đọc của bạn và luyện đến khi đạt tự nhiên.",
 			"passage": "",
 			"audioUrl": "",
 			"audioKey": "study-packs/first-step-gt2/parroto-high-school-or-vocational-school.mp3",
 			"transcript": "(Emily and Jessie see John sitting alone on a bench.) Hi, John. Are you okay? You look tired and a little weak. You have dark circles under your eyes, and your lips are pale. I have to decide whether I should go to high school or a vocational school. It's too hard to choose, and I was so worried last night that I couldn't sleep. How come? Don't most people want to go to high school? Everybody except me because I want to be an art worker. I want to go to a vocational school, but my parents don't want me to. I agree with your parents.\n\nYou will never be successful if you go to a vocational school. Whoa! Wait a moment, Jessie! Don't you know that many successful people graduated from vocational schools? Right. Take the designer Xiao Qingyang for example. He went to a vocational school, and now he's world-famous. See, going to a vocational school can be a good choice, so don't worry, John. Follow your heart because it will show you the way.",
 			"questions": [
 				{
-					"stem": "Why does John look tired with dark circles under his eyes?",
-					"opts": [
-						"He could not sleep because he was worried about choosing a school.",
-						"He stayed up all night finishing an art portfolio.",
-						"He walked a long distance to meet Emily and Jessie."
-					],
-					"answer": "A",
+					"stem": "Hi, John. Are you okay? You look tired and a little weak.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "John mất ngủ vì lo lắng phải chọn giữa trường trung học phổ thông và trường nghề: \"I have to decide whether I should go to high school or a vocational school. It's too hard to choose, and I was so worried last night that I couldn't sleep.\""
+					"type": "shadowing",
+					"translation": "Chào John. Cậu ổn không? Trông cậu hơi mệt và có vẻ yếu sức đấy."
 				},
 				{
-					"stem": "Why does John want to attend a vocational school?",
-					"opts": [
-						"His parents strongly encourage him to learn a trade.",
-						"He wants to become an art worker in the future.",
-						"Most of his classmates are applying there too."
-					],
-					"answer": "B",
+					"stem": "You have dark circles under your eyes, and your lips are pale.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "John muốn theo học trường nghề vì ước mơ làm công việc nghệ thuật: \"Everybody except me because I want to be an art worker. I want to go to a vocational school, but my parents don't want me to.\""
+					"type": "shadowing",
+					"translation": "Quầng thâm dưới mắt cậu lộ rõ, môi cũng nhợt nhạt nữa."
 				},
 				{
-					"stem": "What is Jessie's opinion about vocational schools?",
-					"opts": [
-						"She believes they offer better training than high schools.",
-						"She thinks students who go to vocational schools will never succeed.",
-						"She advises John to ask a famous designer for help."
-					],
-					"answer": "B",
+					"stem": "I have to decide whether I should go to high school or a vocational school.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Jessie đồng tình với bố mẹ John và cho rằng trường nghề không thể thành công: \"I agree with your parents. You will never be successful if you go to a vocational school.\""
+					"type": "shadowing",
+					"translation": "Tớ đang phải quyết định xem nên học tiếp cấp ba hay đi học trường nghề."
 				},
 				{
-					"stem": "Who is Xiao Qingyang mentioned by Emily?",
-					"opts": [
-						"A world-famous designer who graduated from a vocational school.",
-						"A high school teacher who spoke with John's parents.",
-						"A classmate who transferred from high school to art school."
-					],
-					"answer": "A",
+					"stem": "It's too hard to choose, and I was so worried last night that I couldn't sleep.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Emily đưa ra tấm gương nhà thiết kế Xiao Qingyang để phản bác Jessie: \"Take the designer Xiao Qingyang for example. He went to a vocational school, and now he's world-famous.\""
+					"type": "shadowing",
+					"translation": "Khó chọn quá, tối qua tớ lo lắng tới mức không tài nào ngủ nổi."
 				},
 				{
-					"stem": "What final advice does Emily give John?",
-					"opts": [
-						"Listen to Jessie and choose high school instead.",
-						"Wait another year before making any decision.",
-						"Stop worrying and follow his own heart."
-					],
-					"answer": "C",
+					"stem": "How come? Don't most people want to go to high school?",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Emily động viên John tin vào lựa chọn của bản thân: \"See, going to a vocational school can be a good choice, so don't worry, John. Follow your heart because it will show you the way.\""
+					"type": "shadowing",
+					"translation": "Sao thế? Hầu hết mọi người đều muốn học tiếp cấp ba mà?"
+				},
+				{
+					"stem": "Everybody except me because I want to be an art worker.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Mọi người đều thế trừ tớ, vì tớ muốn làm công việc liên quan đến nghệ thuật."
+				},
+				{
+					"stem": "I want to go to a vocational school, but my parents don't want me to.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Tớ muốn vào trường nghề, nhưng bố mẹ tớ lại không đồng ý."
+				},
+				{
+					"stem": "I agree with your parents. You will never be successful if you go to a vocational school.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Tớ đồng ý với bố mẹ cậu. Cậu sẽ chẳng bao giờ thành công được nếu học trường nghề đâu."
+				},
+				{
+					"stem": "Whoa! Wait a moment, Jessie! Don't you know that many successful people graduated from vocational schools?",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Khoan đã, Jessie! Cậu không biết là có rất nhiều người thành đạt tốt nghiệp từ trường nghề à?"
+				},
+				{
+					"stem": "Right. Take the designer Xiao Qingyang for example. He went to a vocational school, and now he's world-famous.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Đúng đấy. Lấy nhà thiết kế Xiao Qingyang làm ví dụ đi. Anh ấy từng học trường nghề và giờ nổi tiếng khắp thế giới."
+				},
+				{
+					"stem": "See, going to a vocational school can be a good choice, so don't worry, John.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Thấy chưa, vào trường nghề vẫn có thể là lựa chọn tốt, nên đừng lo lắng nữa John ạ."
+				},
+				{
+					"stem": "Follow your heart because it will show you the way.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Hãy làm theo trái tim mình vì nó sẽ chỉ lối cho cậu."
 				}
 			],
 			"optionBank": [],
@@ -3117,71 +3961,111 @@
 			"id": "sysex-first-step-gt2-b39",
 			"skill": "listening",
 			"part": "s1",
-			"type": "mcq1",
+			"type": "shadowing",
 			"title": "Buổi 39 — A Brother’s Love",
 			"band": "5.5",
 			"level": "IELTS First Step",
-			"intro": "Listen to the audio and choose the best answer for each comprehension question.\nNghe đoạn hội thoại và chọn đáp án đúng nhất cho mỗi câu hỏi nghe hiểu.",
+			"intro": "Listen sentence by sentence and shadow aloud clearly.\nNghe mẫu từng câu, thu âm giọng đọc của bạn và luyện đến khi đạt tự nhiên.",
 			"passage": "",
 			"audioUrl": "",
 			"audioKey": "study-packs/first-step-gt2/parroto-a-brother-s-love.mp3",
 			"transcript": "Hey! What are you guys doing? We are watching a video about Team Long Brothers. Their story is really touching. Team Long Brothers? Who are they? They are two kids from the U.S. Conner Long is nine and his brother, Cayden, is seven. Cayden can't walk. But the Long brothers joined a triathlon together after they learned about it. Really? How did they do it? When Conner swam, he pulled Cayden in a boat. When he ran, he pushed Cayden in a cart. That was hard. It was, but Conner didn't give up. People stood along the road and cheered for them before they got to the finish line.\n\nWow! Conner did a lot for his brother. He is a true hero.",
 			"questions": [
 				{
-					"stem": "What are the speakers watching at the start of the A Brother's Love conversation?",
-					"opts": [
-						"A live race on television",
-						"A video about Team Long Brothers",
-						"A documentary about school sports"
-					],
-					"answer": "B",
+					"stem": "Hey! What are you guys doing?",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Người nói trả lời ngay đầu hội thoại: \"We are watching a video about Team Long Brothers.\""
+					"type": "shadowing",
+					"translation": "Này! Các cậu đang làm gì đấy?"
 				},
 				{
-					"stem": "Why was Cayden Long unable to compete in the triathlon by himself?",
-					"opts": [
-						"He is too young to swim in open water.",
-						"He cannot walk.",
-						"He had a bicycle accident before the race."
-					],
-					"answer": "B",
+					"stem": "We are watching a video about Team Long Brothers. Their story is really touching.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Đoạn hội thoại nêu rõ tình trạng của Cayden: \"Conner Long is nine and his brother, Cayden, is seven. Cayden can't walk.\""
+					"type": "shadowing",
+					"translation": "Bọn tớ đang xem video về anh em nhà Long. Câu chuyện của họ thật sự rất cảm động."
 				},
 				{
-					"stem": "How did Conner Long bring Cayden along during the swimming stage of the triathlon?",
-					"opts": [
-						"He pulled Cayden in a boat.",
-						"He carried Cayden on his shoulders.",
-						"He pushed Cayden on a surfboard."
-					],
-					"answer": "A",
+					"stem": "Team Long Brothers? Who are they?",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Người nói kể lại cách Conner đưa em qua phần bơi: \"When Conner swam, he pulled Cayden in a boat.\""
+					"type": "shadowing",
+					"translation": "Đội Anh Em nhà Long á? Họ là ai vậy?"
 				},
 				{
-					"stem": "What did Conner Long use to move Cayden during the running part of the race?",
-					"opts": ["A bicycle", "A wheelchair", "A cart"],
-					"answer": "C",
+					"stem": "They are two kids from the U.S. Conner Long is nine and his brother, Cayden, is seven.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Ở chặng chạy bộ, Conner đẩy em trai bằng xe đẩy: \"When he ran, he pushed Cayden in a cart.\""
+					"type": "shadowing",
+					"translation": "Đó là hai cậu bé người Mỹ. Conner Long chín tuổi còn em trai Cayden bảy tuổi."
 				},
 				{
-					"stem": "What did spectators standing along the road do before the Long brothers reached the finish line?",
-					"opts": [
-						"They handed water bottles to Conner.",
-						"They cheered for the two brothers.",
-						"They ran beside them to the end."
-					],
-					"answer": "B",
+					"stem": "Cayden can't walk. But the Long brothers joined a triathlon together after they learned about it.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Khán giả dọc đường đã cổ vũ hai anh em: \"People stood along the road and cheered for them before they got to the finish line.\""
+					"type": "shadowing",
+					"translation": "Cayden không thể đi lại. Nhưng hai anh em nhà Long đã cùng nhau tham gia giải ba môn phối hợp sau khi biết đến cuộc thi."
+				},
+				{
+					"stem": "Really? How did they do it?",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Thật á? Họ đã thi đấu bằng cách nào?"
+				},
+				{
+					"stem": "When Conner swam, he pulled Cayden in a boat.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Khi Conner bơi, cậu bé kéo theo em trai trên một chiếc thuyền."
+				},
+				{
+					"stem": "When he ran, he pushed Cayden in a cart.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Khi chạy bộ, cậu đẩy Cayden trên một chiếc xe đẩy."
+				},
+				{
+					"stem": "That was hard.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Chắc hẳn rất vất vả."
+				},
+				{
+					"stem": "It was, but Conner didn't give up.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Đúng vậy, nhưng Conner đã không hề bỏ cuộc."
+				},
+				{
+					"stem": "People stood along the road and cheered for them before they got to the finish line.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Mọi người đứng dọc hai bên đường cổ vũ cho hai anh em trước khi họ về đích."
+				},
+				{
+					"stem": "Wow! Conner did a lot for his brother. He is a true hero.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Chà! Conner đã làm biết bao điều cho em trai mình. Cậu bé thực sự là một người hùng."
 				}
 			],
 			"optionBank": [],
@@ -3274,87 +4158,167 @@
 			"id": "sysex-first-step-gt2-b41",
 			"skill": "listening",
 			"part": "s1",
-			"type": "mcq1",
+			"type": "shadowing",
 			"title": "Buổi 41 — An ESL Conversation About Social Media",
 			"band": "5.5",
 			"level": "IELTS First Step",
-			"intro": "Listen to the audio and choose the best answer for each comprehension question.\nNghe đoạn hội thoại và chọn đáp án đúng nhất cho mỗi câu hỏi nghe hiểu.",
+			"intro": "Listen sentence by sentence and shadow aloud clearly.\nNghe mẫu từng câu, thu âm giọng đọc của bạn và luyện đến khi đạt tự nhiên.",
 			"passage": "",
 			"audioUrl": "",
 			"audioKey": "study-packs/first-step-gt2/parroto-an-esl-conversation-about-social-media.mp3",
 			"transcript": "Hey Tony, can I talk to you? Yes, of course Sam. What's up? Do you think we should limit the amount of time the kids spend surfing the internet? good question. Part of me says yes and the other part of me says no. Why are you bringing it up? Well, I'm just worried about all the stuff that I'm seeing on the news. Many people say a lot of crime and violence is brought about from things on the internet. Well, we definitely need to keep an eye on the sites that they are browsing. I always look at the browsing history. But you know there are many ways to delete that. Yes, I know.\n\nWe just need to keep raising them the way that we are. As long as we teach them right from wrong, they will be okay. Maybe you're right. I'm just worried that some of the kids at school will negatively influence them. I know what you mean. But I think they will be okay. There is so much that they can learn using the internet. There's really so much information out there. A lot of it is bad though, Tony. Don't be so optimistic, Samantha. Look at the bright side of things sometimes. You're right. I have just been watching too much news recently. You are a great mom.\n\nI think we are good parents who are doing a great job raising our kids in a crazy world. I suppose you are right. I guess I am just overreacting, aren't I? Yes, everything is okay in moderation. I'll go check up on the kids now. I'm sure that everything is just fine.",
 			"questions": [
 				{
-					"stem": "What topic does Samantha ask to discuss with Tony at the beginning of their conversation?",
-					"opts": [
-						"Whether to buy new laptops for their kids",
-						"Whether to limit how much time the kids spend online",
-						"Whether to allow the kids to watch evening news"
-					],
-					"answer": "B",
+					"stem": "Hey Tony, can I talk to you?",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Samantha mở đầu bằng câu hỏi: \"Do you think we should limit the amount of time the kids spend surfing the internet?\""
+					"type": "shadowing",
+					"translation": "Này Tony, em nói chuyện với anh một chút được không?"
 				},
 				{
-					"stem": "Why is Samantha worried about what her children see on the internet?",
-					"opts": [
-						"News reports claim crime and violence are linked to online content.",
-						"Her children complained about bullying on social media.",
-						"She noticed her kids failing their school exams."
-					],
-					"answer": "A",
+					"stem": "Yes, of course Sam. What's up?",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Samantha giải thích nỗi lo của mình: \"Well, I'm just worried about all the stuff that I'm seeing on the news. Many people say a lot of crime and violence is brought about from things on the internet.\""
+					"type": "shadowing",
+					"translation": "Được chứ Sam. Có chuyện gì vậy?"
 				},
 				{
-					"stem": "What limitation does Tony point out when Samantha says she checks the browsing history?",
-					"opts": [
-						"The web browser clears its history every hour.",
-						"There are many ways for kids to delete the browsing history.",
-						"Parents cannot view browsing history on school tablets."
-					],
-					"answer": "B",
+					"stem": "Do you think we should limit the amount of time the kids spend surfing the internet?",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Tony nhắc rằng trẻ em có thể xóa lịch sử duyệt web: \"But you know there are many ways to delete that.\""
+					"type": "shadowing",
+					"translation": "Anh có nghĩ chúng ta nên giới hạn thời gian bọn trẻ lướt mạng không?"
 				},
 				{
-					"stem": "According to Tony, what is most important for making sure the kids will be okay online?",
-					"opts": [
-						"Teaching them right from wrong",
-						"Installing paid blocking software",
-						"Banning all internet use on weekdays"
-					],
-					"answer": "A",
+					"stem": "Good question. Part of me says yes and the other part of me says no. Why are you bringing it up?",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Tony tin rằng việc dạy con đúng sai là cốt lõi: \"As long as we teach them right from wrong, they will be okay.\""
+					"type": "shadowing",
+					"translation": "Câu hỏi hay đấy. Nửa anh thấy nên, nửa lại thấy không. Sao em lại nhắc chuyện này?"
 				},
 				{
-					"stem": "What does Samantha admit near the end of her conversation with Tony?",
-					"opts": [
-						"She should check the children's phones more strictly.",
-						"She has been watching too much news recently and overreacting.",
-						"Tony spends too much time surfing social media."
-					],
-					"answer": "B",
+					"stem": "Well, I'm just worried about all the stuff that I'm seeing on the news.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Samantha thừa nhận: \"I have just been watching too much news recently.\" và \"I guess I am just overreacting, aren't I?\""
+					"type": "shadowing",
+					"translation": "À, em chỉ lo lắng về đủ thứ tin tức tiêu cực em xem gần đây."
 				},
 				{
-					"stem": "What does Tony say he will do right after reassuring Samantha?",
-					"opts": [
-						"Turn off the internet connection",
-						"Watch a movie with Samantha",
-						"Go check up on the kids"
-					],
-					"answer": "C",
+					"stem": "Many people say a lot of crime and violence is brought about from things on the internet.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Ở cuối đoạn hội thoại, Tony nói: \"I'll go check up on the kids now. I'm sure that everything is just fine.\""
+					"type": "shadowing",
+					"translation": "Nhiều người bảo tội phạm và bạo lực xuất phát khá nhiều từ nội dung trên mạng."
+				},
+				{
+					"stem": "Well, we definitely need to keep an eye on the sites that they are browsing.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Ừ, chắc chắn mình cần để mắt tới những trang web bọn trẻ hay vào."
+				},
+				{
+					"stem": "I always look at the browsing history. But you know there are many ways to delete that.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Em vẫn luôn kiểm tra lịch sử duyệt web. Nhưng anh biết đấy, có khối cách để xóa nó đi."
+				},
+				{
+					"stem": "Yes, I know. We just need to keep raising them the way that we are.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Anh biết. Mình chỉ cần tiếp tục dạy dỗ chúng như hiện tại thôi."
+				},
+				{
+					"stem": "As long as we teach them right from wrong, they will be okay.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Miễn là mình dạy bọn trẻ phân biệt đúng sai thì chúng sẽ ổn cả."
+				},
+				{
+					"stem": "Maybe you're right. I'm just worried that some of the kids at school will negatively influence them.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Có lẽ anh đúng. Em chỉ sợ vài bạn ở trường sẽ ảnh hưởng xấu tới bọn trẻ."
+				},
+				{
+					"stem": "I know what you mean, but I think they will be okay.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Anh hiểu ý em, nhưng anh tin các con sẽ ổn thôi."
+				},
+				{
+					"stem": "There is so much that they can learn using the internet. There's really so much information out there.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Có rất nhiều điều bổ ích để học trên internet. Nguồn kiến thức ngoài kia phong phú lắm."
+				},
+				{
+					"stem": "A lot of it is bad though, Tony.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Nhưng nhiều thông tin xấu lắm anh ạ, Tony."
+				},
+				{
+					"stem": "Don't be so optimistic, Samantha. Look at the bright side of things sometimes.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Đừng bi quan quá vậy Samantha. Thỉnh thoảng hãy nhìn vào mặt tích cực của mọi việc chứ."
+				},
+				{
+					"stem": "You're right. I have just been watching too much news recently.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Anh nói đúng. Gần đây em chỉ xem tin tức nhiều quá thôi."
+				},
+				{
+					"stem": "You are a great mom. I think we are good parents who are doing a great job raising our kids in a crazy world.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Em là một người mẹ tuyệt vời. Anh nghĩ tụi mình đều đang nuôi dạy con rất tốt trong một thế giới đầy biến động."
+				},
+				{
+					"stem": "I suppose you are right. I guess I am just overreacting, aren't I?",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Chắc anh nói đúng. Hình như em hơi phản ứng thái quá rồi nhỉ?"
+				},
+				{
+					"stem": "Yes, everything is okay in moderation. I'll go check up on the kids now. I'm sure that everything is just fine.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Ừ, cái gì vừa đủ cũng đều ổn. Giờ anh đi xem bọn trẻ thế nào nhé. Anh chắc mọi thứ đều ổn thôi."
 				}
 			],
 			"optionBank": [],
@@ -3447,75 +4411,127 @@
 			"id": "sysex-first-step-gt2-b43",
 			"skill": "listening",
 			"part": "s1",
-			"type": "mcq1",
+			"type": "shadowing",
 			"title": "Buổi 43 — The Comic Book and the Ghost",
 			"band": "5.5",
 			"level": "IELTS First Step",
-			"intro": "Listen to the audio and choose the best answer for each comprehension question.\nNghe đoạn hội thoại và chọn đáp án đúng nhất cho mỗi câu hỏi nghe hiểu.",
+			"intro": "Listen sentence by sentence and shadow aloud clearly.\nNghe mẫu từng câu, thu âm giọng đọc của bạn và luyện đến khi đạt tự nhiên.",
 			"passage": "",
 			"audioUrl": "",
 			"audioKey": "study-packs/first-step-gt2/parroto-the-comic-book-and-the-ghost.mp3",
 			"transcript": "(In the classroom) I called you for my comic book last night, but you didn't answer. I didn't? When did you call? About nine thirty. What were you doing then? Oh, I was sleeping when you called. Guess what! I had a very strange dream, and you were in my dream. Me? What was I doing? You were watching a movie when I entered the living room. Then? Suddenly, an angry ghost came out of the TV and attacked you. Oh, no! That was terrible! It was, but I fought the ghost and saved you. You did? How? I threw your comic book at the ghost. So... after I woke up, I found these. ... PETER!!!",
 			"questions": [
 				{
-					"stem": "Why did Peter fail to answer his friend's phone call around 9:30 last night?",
-					"opts": [
-						"He was watching a scary movie in the living room.",
-						"He was sleeping when his friend called.",
-						"He left his phone at school in the classroom."
-					],
-					"answer": "B",
+					"stem": "I called you for my comic book last night, but you didn't answer.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Peter giải thích lý do không nghe máy: \"Oh, I was sleeping when you called.\""
+					"type": "shadowing",
+					"translation": "Tối qua tớ gọi điện đòi cuốn truyện tranh mà cậu không nghe máy."
 				},
 				{
-					"stem": "Why had Peter's friend called him the night before?",
-					"opts": [
-						"To ask about a strange dream",
-						"To invite him to watch TV",
-						"To get his comic book back"
-					],
-					"answer": "C",
+					"stem": "I didn't? When did you call?",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Người bạn nói ngay đầu hội thoại: \"I called you for my comic book last night, but you didn't answer.\""
+					"type": "shadowing",
+					"translation": "Thật á? Cậu gọi lúc mấy giờ thế?"
 				},
 				{
-					"stem": "In Peter's strange dream, what was his friend doing when Peter walked into the living room?",
-					"opts": [
-						"Reading a comic book",
-						"Watching a movie",
-						"Sleeping on the floor"
-					],
-					"answer": "B",
+					"stem": "About nine thirty. What were you doing then?",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Peter kể lại giấc mơ: \"You were watching a movie when I entered the living room.\""
+					"type": "shadowing",
+					"translation": "Khoảng chín rưỡi tối. Lúc đó cậu đang làm gì vậy?"
 				},
 				{
-					"stem": "How did Peter save his friend from the angry ghost in his dream?",
-					"opts": [
-						"He threw his friend's comic book at the ghost.",
-						"He unplugged the television set.",
-						"He shouted until the ghost disappeared."
-					],
-					"answer": "A",
+					"stem": "Oh, I was sleeping when you called.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Peter nói: \"I threw your comic book at the ghost.\""
+					"type": "shadowing",
+					"translation": "Ồ, lúc cậu gọi thì tớ đang ngủ rồi."
 				},
 				{
-					"stem": "Why did the friend shout 'PETER!!!' at the end of The Comic Book and the Ghost?",
-					"opts": [
-						"He was terrified by the ghost story.",
-						"He realized Peter had torn or damaged his comic book after waking up.",
-						"He wanted Peter to wake up in the classroom."
-					],
-					"answer": "B",
+					"stem": "Guess what! I had a very strange dream, and you were in my dream.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Sau khi kể chuyện ném truyện tranh vào con ma, Peter nói \"So... after I woke up, I found these.\" khiến người bạn hét lên \"... PETER!!!\" vì phát hiện cuốn truyện đã bị hỏng/rách."
+					"type": "shadowing",
+					"translation": "Đoán xem! Tớ vừa mơ một giấc mơ kỳ lạ lắm, và có cả cậu trong đó nữa."
+				},
+				{
+					"stem": "Me? What was I doing?",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Tớ á? Lúc đó tớ đang làm gì vậy?"
+				},
+				{
+					"stem": "You were watching a movie when I entered the living room.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Cậu đang xem phim khi tớ bước vào phòng khách."
+				},
+				{
+					"stem": "Then?",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Rồi sao nữa?"
+				},
+				{
+					"stem": "Suddenly, an angry ghost came out of the TV and attacked you.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Đột nhiên có một con ma giận dữ chui ra từ TV và tấn công cậu."
+				},
+				{
+					"stem": "Oh, no! That was terrible!",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Trời ơi! Nghe kinh khủng quá!"
+				},
+				{
+					"stem": "It was, but I fought the ghost and saved you.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Đúng thế, nhưng tớ đã đánh lại con ma và cứu được cậu."
+				},
+				{
+					"stem": "You did? How?",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Cậu cứu tớ thật á? Bằng cách nào?"
+				},
+				{
+					"stem": "I threw your comic book at the ghost. So, after I woke up, I found these.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Tớ ném cuốn truyện tranh của cậu vào con ma. Thế nên sáng nay ngủ dậy, tớ thấy mấy mảnh này đây."
+				},
+				{
+					"stem": "Peter!",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Peter!"
 				}
 			],
 			"optionBank": [],
@@ -3690,75 +4706,151 @@
 			"id": "sysex-first-step-gt2-b46",
 			"skill": "listening",
 			"part": "s1",
-			"type": "mcq1",
+			"type": "shadowing",
 			"title": "Buổi 46 — Small Talk | Everyday English",
 			"band": "5.5",
 			"level": "IELTS First Step",
-			"intro": "Listen to the audio and choose the best answer for each comprehension question.\nNghe đoạn hội thoại và chọn đáp án đúng nhất cho mỗi câu hỏi nghe hiểu.",
+			"intro": "Listen sentence by sentence and shadow aloud clearly.\nNghe mẫu từng câu, thu âm giọng đọc của bạn và luyện đến khi đạt tự nhiên.",
 			"passage": "",
 			"audioUrl": "",
 			"audioKey": "study-packs/first-step-gt2/parroto-small-talk-everyday-english.mp3",
 			"transcript": "So what's new, Mark How is your new job going? To be honest, I can't complain I really love the company that I am working for My co-workers are all really friendly and helpful, they really help me feel welcome It's a really energetic and fun atmosphere My boss is hilarious and he's really flexible Really, how so He allows me to come in when I want and make my own hours, I can also leave early if I start early There is no real dress code either I can wear jeans and a T-shirt if I want I can even wear shorts in the summer Wow, it sounds really cool, I can't stand wearing a suit every day\n\nWhich do you prefer, working late or finishing early I prefer finishing early, I really enjoy the morning, I love getting up early and going for a run There's nothing like watching the sunrise while drinking my morning coffee Really, I am opposite, I love sleeping in, I am most alert in the evenings, I'm a real night owl Well, you know what they say the early bird catches the worm You know, you could be right, maybe I will try to go to bed a little earlier tonight",
 			"questions": [
 				{
-					"stem": "Why does Mark say his new boss in Small Talk | Everyday English is really flexible?",
-					"opts": [
-						"He lets Mark work from home five days a week.",
-						"He allows Mark to set his own hours and leave early if he starts early.",
-						"He gives employees extra paid vacation every summer."
-					],
-					"answer": "B",
+					"stem": "So what's new, Mark? How is your new job going?",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Mark giải thích về sếp mới: \"He allows me to come in when I want and make my own hours, I can also leave early if I start early.\""
+					"type": "shadowing",
+					"translation": "Có gì mới không Mark? Công việc mới của cậu dạo này thế nào?"
 				},
 				{
-					"stem": "What does Mark say about the dress code at his new company?",
-					"opts": [
-						"Workers must wear suits during client meetings.",
-						"There is no real dress code, so he can wear jeans, T-shirts, or shorts in summer.",
-						"Everyone wears a matching company T-shirt."
-					],
-					"answer": "B",
+					"stem": "To be honest, I can't complain. I really love the company that I am working for.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Mark chia sẻ: \"There is no real dress code either I can wear jeans and a T-shirt if I want I can even wear shorts in the summer.\""
+					"type": "shadowing",
+					"translation": "Thật lòng thì chẳng chê vào đâu được. Tớ rất thích công ty mình đang làm việc."
 				},
 				{
-					"stem": "Why does Mark prefer finishing work early rather than working late?",
-					"opts": [
-						"He enjoys getting up early to run and watch the sunrise with coffee.",
-						"He wants to avoid crowded buses after dark.",
-						"He cooks dinner for his co-workers every evening."
-					],
-					"answer": "A",
+					"stem": "My co-workers are all really friendly and helpful, and they really help me feel welcome.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Mark nói: \"I prefer finishing early, I really enjoy the morning, I love getting up early and going for a run There's nothing like watching the sunrise while drinking my morning coffee.\""
+					"type": "shadowing",
+					"translation": "Đồng nghiệp của tớ ai cũng thân thiện, nhiệt tình và giúp tớ thấy rất được chào đón."
 				},
 				{
-					"stem": "How does Mark's friend describe their own energy and sleep habits?",
-					"opts": [
-						"An early riser who wakes up before sunrise",
-						"A night owl who loves sleeping in and feels most alert in the evenings",
-						"Someone who prefers afternoon naps over coffee"
-					],
-					"answer": "B",
+					"stem": "It's a really energetic and fun atmosphere.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Người bạn tự nhận mình ngược lại với Mark: \"Really, I am opposite, I love sleeping in, I am most alert in the evenings, I'm a real night owl.\""
+					"type": "shadowing",
+					"translation": "Không khí làm việc rất năng động và vui vẻ."
 				},
 				{
-					"stem": "What does Mark's friend consider doing tonight at the end of their chat?",
-					"opts": [
-						"Applying for a job at Mark's office",
-						"Buying new running shoes for the morning",
-						"Going to bed a little earlier tonight"
-					],
-					"answer": "C",
+					"stem": "My boss is hilarious and he's really flexible.",
+					"opts": null,
+					"answer": "PASS",
 					"alts": "",
-					"type": "mcq1",
-					"explanation": "Ở câu cuối, người bạn nói: \"You know, you could be right, maybe I will try to go to bed a little earlier tonight.\""
+					"type": "shadowing",
+					"translation": "Sếp tớ thì hài hước mà lại cực kỳ linh hoạt."
+				},
+				{
+					"stem": "Really, how so?",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Thật á, linh hoạt thế nào cơ?"
+				},
+				{
+					"stem": "He allows me to come in when I want and make my own hours, and I can also leave early if I start early.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Ông ấy cho tớ đến lúc nào tùy thích, tự sắp xếp giờ làm và có thể về sớm nếu đi làm sớm."
+				},
+				{
+					"stem": "There is no real dress code either. I can wear jeans and a T-shirt if I want.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Cũng chẳng có quy định trang phục khắt khe nào cả. Tớ có thể mặc quần jeans với áo phông nếu muốn."
+				},
+				{
+					"stem": "I can even wear shorts in the summer.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Mùa hè thậm chí mặc quần short đi làm cũng được."
+				},
+				{
+					"stem": "Wow, it sounds really cool. I can't stand wearing a suit every day.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Chà, nghe thích thật đấy. Tớ phát ngán cảnh ngày nào cũng phải mặc vest rồi."
+				},
+				{
+					"stem": "Which do you prefer, working late or finishing early?",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Cậu thích làm muộn hay tan làm sớm hơn?"
+				},
+				{
+					"stem": "I prefer finishing early. I really enjoy the morning and I love getting up early and going for a run.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Tớ thích về sớm hơn. Tớ rất thích buổi sáng, thích dậy sớm rồi đi chạy bộ."
+				},
+				{
+					"stem": "There's nothing like watching the sunrise while drinking my morning coffee.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Chẳng có gì tuyệt bằng vừa ngắm bình minh vừa nhâm nhi cà phê sáng."
+				},
+				{
+					"stem": "Really? I am the opposite. I love sleeping in and I am most alert in the evenings.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Thật á? Tớ thì ngược lại hoàn toàn. Tớ thích ngủ nướng và tỉnh táo nhất vào buổi tối."
+				},
+				{
+					"stem": "I'm a real night owl.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Tớ đúng chuẩn cú đêm luôn."
+				},
+				{
+					"stem": "Well, you know what they say: the early bird catches the worm.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "À, cậu biết người ta hay nói câu: trâu chậm uống nước đục, dậy sớm mới nắm bắt được cơ hội mà."
+				},
+				{
+					"stem": "You know, you could be right. Maybe I will try to go to bed a little earlier tonight.",
+					"opts": null,
+					"answer": "PASS",
+					"alts": "",
+					"type": "shadowing",
+					"translation": "Nghe cũng có lý đấy. Có khi tối nay tớ sẽ thử đi ngủ sớm hơn một chút."
 				}
 			],
 			"optionBank": [],

@@ -1,6 +1,11 @@
 import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 import type { QuizAttemptDetail, QuizVerdict } from "@teacher-os/api/contracts";
 import { buildQuizPartsFromGroups } from "@teacher-os/api/lib/quiz-parts";
+import {
+	isShadowingQuiz,
+	parseShadowingProgress,
+	type ShadowingSentenceProgress,
+} from "@teacher-os/api/lib/shadowing";
 import { countWords } from "@teacher-os/api/lib/word-count";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
 import { RichTextBody } from "@teacher-os/ui/components/assignments/rich-text-body";
@@ -13,6 +18,8 @@ import {
 	isReadingSplitPane,
 	QuizReadingSplitLayout,
 } from "@teacher-os/ui/components/quiz/quiz-reading-layout";
+import { ShadowingLessonWorkspace } from "@teacher-os/ui/components/quiz/shadowing-lesson-workspace";
+import { ThemeToggle } from "@teacher-os/ui/components/theme-toggle";
 import { useEffect, useMemo, useState } from "react";
 import Loader from "@/components/loader";
 import { AttemptGradeCard } from "@/components/quiz/attempt-grade-card";
@@ -83,10 +90,93 @@ function AttemptDetailPage() {
 	if (attemptQuery.isPending || !attempt) {
 		return <Loader />;
 	}
-	return <AttemptDetailScreen attempt={attempt} />;
+	return <AttemptDetailScreen key={attempt.id} attempt={attempt} />;
 }
 
-function AttemptDetailScreen({ attempt }: { attempt: QuizAttemptDetail }) {
+function ShadowingDetailBody({
+	attempt,
+	quizData,
+	audioSrc,
+	audioLoading,
+	audioError,
+	retryAudio,
+}: {
+	attempt: QuizAttemptDetail;
+	quizData: NonNullable<ReturnType<typeof useStudentQuizDetail>["data"]>;
+	audioSrc: string | null;
+	audioLoading: boolean;
+	audioError: boolean;
+	retryAudio: () => void;
+}) {
+	const initialShadowingProgress = useMemo(() => {
+		const map: Record<number, ShadowingSentenceProgress | undefined> = {};
+		for (let i = 0; i < attempt.questions.length; i += 1) {
+			const parsed = parseShadowingProgress(attempt.questions[i]?.answer);
+			if (parsed) map[i] = parsed;
+		}
+		return map;
+	}, [attempt.questions]);
+	const [rehearsalProgress, setRehearsalProgress] = useState<
+		Record<number, ShadowingSentenceProgress | undefined>
+	>(initialShadowingProgress);
+
+	const sentences = attempt.questions.map((q) => ({
+		stem: q.stem,
+		translation: q.translation,
+	}));
+
+	return (
+		<div className="flex min-h-svh flex-col bg-muted/30">
+			<header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-border border-b bg-background/95 px-4 backdrop-blur">
+				<div className="flex min-w-0 items-center gap-2">
+					<Link to="/" className={cn(buttonVariants({ variant: "ghost" }))}>
+						Thoát
+					</Link>
+					<Link
+						to="/learn/quizzes/attempt/$attemptId"
+						params={{ attemptId: attempt.id }}
+						aria-label="Quay lại trang kết quả"
+						className="rounded-md px-2 py-1 text-primary text-sm underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-hot"
+					>
+						← Kết quả
+					</Link>
+					<h1 className="truncate font-semibold text-[15px] tracking-tight">
+						{attempt.title}
+					</h1>
+				</div>
+				<ThemeToggle />
+			</header>
+			<main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6">
+				<ShadowingLessonWorkspace
+					key={attempt.id}
+					mode="review"
+					title={attempt.title}
+					hideTitle
+					level={quizData.level}
+					intro={quizData.intro}
+					sentences={sentences}
+					progressByIndex={rehearsalProgress}
+					onCommitProgress={(index, next) =>
+						setRehearsalProgress((prev) => ({ ...prev, [index]: next }))
+					}
+					onResetProgress={() => setRehearsalProgress({})}
+					hasAudio={Boolean(attempt.hasAudio || quizData.hasAudio)}
+					audioSrc={audioSrc}
+					audioLoading={audioLoading}
+					audioError={audioError ? "Không tải được audio toàn bài." : null}
+					onRetryAudio={retryAudio}
+					transcript={attempt.transcript}
+				/>
+			</main>
+		</div>
+	);
+}
+
+export function AttemptDetailScreen({
+	attempt,
+}: {
+	attempt: QuizAttemptDetail;
+}) {
 	const quizQuery = useStudentQuizDetail(attemptTakeSource(attempt));
 	const [currentQuestion, setCurrentQuestion] = useState<number | null>(null);
 	const audioSource: QuizTakeSource | null =
@@ -175,8 +265,28 @@ function AttemptDetailScreen({ attempt }: { attempt: QuizAttemptDetail }) {
 		quizQuery.data?.passage ?? "",
 	);
 
+	// Snapshot-first: ưu tiên type trong câu hỏi + attempt.type trước chrome hiện tại.
+	const isShadowing = isShadowingQuiz(
+		attempt.questions,
+		attempt.type ?? quizQuery.data?.type,
+	);
+
 	if (quizQuery.isPending || !quizQuery.data) {
 		return <Loader />;
+	}
+
+	if (isShadowing) {
+		return (
+			<ShadowingDetailBody
+				key={attempt.id}
+				attempt={attempt}
+				quizData={quizQuery.data}
+				audioSrc={audioSrc}
+				audioLoading={audioLoading}
+				audioError={audioError}
+				retryAudio={retryAudio}
+			/>
+		);
 	}
 
 	const navigator = (
