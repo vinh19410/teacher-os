@@ -1,6 +1,13 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { verifyStudentEmailFromMailLog } from "./helpers";
+import {
+	expectNoHorizontalOverflow,
+	seedStudent,
+	seedUserViaE2e,
+	verifyStudentEmailFromMailLog,
+} from "./helpers";
 import { LMS_ORIGIN, STUDENT_BASE_URL } from "./origins";
 
 const REVIEW_VIEWPORTS = [
@@ -500,5 +507,90 @@ test.describe("Student Portal Onboarding Wizard", () => {
 		await expect(
 			page.getByText("Bạn muốn học tiếng Anh theo hướng nào?"),
 		).not.toBeVisible();
+	});
+
+	test("student dashboard greets by full saved display name instead of trailing token", async ({
+		page,
+	}) => {
+		const email = `e2e-greeting-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@test.local`;
+		const studentName = "Grok Test Student";
+
+		await seedStudent({ name: studentName, email, onboarded: true });
+		await seedUserViaE2e(page.request, {
+			email,
+			name: studentName,
+			role: "student",
+			emailVerified: true,
+		});
+
+		await page.goto(`${LMS_ORIGIN}/login`);
+		await page.locator("#signin-email").fill(email);
+		await page.locator("#signin-password").fill("password-8chars");
+		await page.locator("#panel-signin button[type='submit']").click();
+		await expect(page).toHaveURL(new RegExp(`^${STUDENT_BASE_URL}/?$`), {
+			timeout: 30_000,
+		});
+
+		const heading = page.getByRole("heading", { level: 1 });
+		await expect(heading).toBeVisible({ timeout: 15_000 });
+		await expect(heading).toHaveText("Chào Grok Test Student");
+		expect((await heading.textContent())?.trim()).not.toBe("Chào Student");
+
+		await page.waitForLoadState("networkidle").catch(() => {});
+		const dialog = page.getByRole("dialog");
+		if (await dialog.isVisible().catch(() => false)) {
+			await page.keyboard.press("Escape");
+			await expect(dialog).toBeHidden();
+		}
+
+		const reportsDir = path.resolve(
+			path.dirname(fileURLToPath(import.meta.url)),
+			"../../../plans/reports",
+		);
+		const viewports = [
+			...REVIEW_VIEWPORTS,
+			{ width: 320, height: 568 },
+		] as const;
+
+		try {
+			for (const viewport of viewports) {
+				await page.setViewportSize(viewport);
+				for (const theme of ["light", "dark"] as const) {
+					await page.evaluate(
+						(isDark) =>
+							document.documentElement.classList.toggle("dark", isDark),
+						theme === "dark",
+					);
+					await expect(heading).toBeVisible();
+					await expect(heading).toHaveText("Chào Grok Test Student");
+					await expectNoHorizontalOverflow(
+						page,
+						`student greeting ${viewport.width}x${viewport.height} ${theme}`,
+					);
+					const box = await heading.boundingBox();
+					expect(box).not.toBeNull();
+					if (box) {
+						expect(box.x).toBeGreaterThanOrEqual(0);
+						expect(box.x + box.width).toBeLessThanOrEqual(viewport.width + 1);
+					}
+					if (
+						process.env.CAPTURE_POT_ISSUE === "969" &&
+						viewport.width !== 320
+					) {
+						await page.screenshot({
+							path: path.join(
+								reportsDir,
+								`969-student-greeting-${viewport.width}x${viewport.height}-${theme}.png`,
+							),
+						});
+					}
+				}
+			}
+		} finally {
+			await page.evaluate(() =>
+				document.documentElement.classList.remove("dark"),
+			);
+			await page.setViewportSize({ width: 1440, height: 900 });
+		}
 	});
 });
