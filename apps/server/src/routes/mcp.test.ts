@@ -13,6 +13,7 @@ import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeAll, describe, expect, test } from "vitest";
 import { buildApp, type Db, type ServerApp } from "../app";
 import type { SessionUser } from "../session";
+import { buildMcpNoStoreResponse } from "./mcp";
 
 const ORIGIN = "http://localhost:8001";
 const APP_ORIGIN = "http://localhost:8001/teacher";
@@ -490,7 +491,7 @@ describe("Remote Streamable HTTP MCP endpoint (/mcp)", () => {
 			);
 			expect(listeningRes.status).toBe("draft");
 			expect(listeningRes.downgradedToDraft).toBe(true);
-			expect(listeningRes.mediaNotice).toBeTruthy();
+			expect(listeningRes.mediaNotice).toContain("đã lưu ở trạng thái nháp");
 
 			// 5. Reading diagram without image/pin requested as ready -> auto-downgrades to draft
 			const diagramRes = parseStructured<{
@@ -642,9 +643,58 @@ describe("Remote Streamable HTTP MCP endpoint (/mcp)", () => {
 				arguments: { prompt_id: draftListening.id, status: "ready" },
 			});
 			expect(failReady.isError).toBe(true);
-			expect((failReady.content[0] as { text?: string })?.text).toContain(
-				"audio",
+			const failReadyText =
+				(failReady.content[0] as { text?: string })?.text ?? "";
+			expect(failReadyText).toContain("audio");
+			expect(failReadyText).not.toContain("đã lưu ở trạng thái nháp");
+			expect(failReadyText).toContain(
+				`${APP_ORIGIN}/assignments/new?promptId=${draftListening.id}`,
 			);
+			const listeningAfterReject = parseStructured<{
+				prompt: { status: string };
+			}>(
+				(await client.callTool({
+					name: "get_assignment_prompt",
+					arguments: { prompt_id: draftListening.id },
+				})) as never,
+			);
+			expect(listeningAfterReject.prompt.status).toBe("draft");
+
+			// Draft reading diagram without image/pin cannot be updated to ready and uses update-specific copy
+			const draftDiagram = parseStructured<{ id: string }>(
+				(await client.callTool({
+					name: "create_assignment_prompt",
+					arguments: {
+						skill: "reading",
+						part: "p1",
+						type: "diagram",
+						title: "Engine Diagram Draft",
+						passage: "<p>Piston drives crankshaft.</p>",
+						questions: [{ stem: "Main shaft", answer: "crankshaft" }],
+					},
+				})) as never,
+			);
+			const failDiagramReady = await client.callTool({
+				name: "update_assignment_prompt",
+				arguments: { prompt_id: draftDiagram.id, status: "ready" },
+			});
+			expect(failDiagramReady.isError).toBe(true);
+			const failDiagramText =
+				(failDiagramReady.content[0] as { text?: string })?.text ?? "";
+			expect(failDiagramText).toContain("Diagram/Map");
+			expect(failDiagramText).not.toContain("đã lưu ở trạng thái nháp");
+			expect(failDiagramText).toContain(
+				`${APP_ORIGIN}/assignments/new?promptId=${draftDiagram.id}`,
+			);
+			const diagramAfterReject = parseStructured<{
+				prompt: { status: string };
+			}>(
+				(await client.callTool({
+					name: "get_assignment_prompt",
+					arguments: { prompt_id: draftDiagram.id },
+				})) as never,
+			);
+			expect(diagramAfterReject.prompt.status).toBe("draft");
 
 			// Create 2 Reading prompts and assemble a Full Test atomically
 			const p1 = parseStructured<{ id: string }>(
@@ -877,5 +927,238 @@ describe("Remote Streamable HTTP MCP endpoint (/mcp)", () => {
 			await close();
 			await close2();
 		}
+	});
+
+	test("enforces AUTH_ASSUME_EMAIL_VERIFIED parity and Cache-Control: no-store across /mcp responses", async () => {
+		const { hashMcpToken } = await import("../lib/mcp/token-service");
+		const unverifiedAllowlistedToken = "tos_mcp_unverified_allowlist_0001";
+		const unverifiedOutsiderToken = "tos_mcp_unverified_outsider_0001";
+		const unverifiedTaToken = "tos_mcp_unverified_ta_0001";
+		const studentToken = "tos_mcp_student_parity_0001";
+
+		await db.insert(schema.user).values([
+			{
+				id: "u-t-unverified",
+				name: "QA Teacher Unverified",
+				email: "qa-unverified@test.local",
+				emailVerified: false,
+				role: "teacher",
+			},
+			{
+				id: "u-t-outsider",
+				name: "Outsider Unverified",
+				email: "outsider@test.local",
+				emailVerified: false,
+				role: "teacher",
+			},
+			{
+				id: "u-ta-unverified",
+				name: "TA Unverified",
+				email: "ta-unverified@test.local",
+				emailVerified: false,
+				role: "teacher",
+			},
+		]);
+		await db.insert(schema.membership).values([
+			{
+				id: "m-unv-1",
+				orgId: "org-1",
+				userId: "u-t-unverified",
+				role: "teacher",
+			},
+			{
+				id: "m-unv-2",
+				orgId: "org-1",
+				userId: "u-t-outsider",
+				role: "teacher",
+			},
+			{ id: "m-unv-3", orgId: "org-1", userId: "u-ta-unverified", role: "ta" },
+		]);
+		await db.insert(schema.mcpToken).values([
+			{
+				id: "tok-unv-1",
+				orgId: "org-1",
+				userId: "u-t-unverified",
+				name: "QA Unverified",
+				tokenPrefix: unverifiedAllowlistedToken.slice(0, 14),
+				tokenHash: await hashMcpToken(unverifiedAllowlistedToken),
+				createdAt: new Date(nowMs),
+			},
+			{
+				id: "tok-unv-2",
+				orgId: "org-1",
+				userId: "u-t-outsider",
+				name: "Outsider",
+				tokenPrefix: unverifiedOutsiderToken.slice(0, 14),
+				tokenHash: await hashMcpToken(unverifiedOutsiderToken),
+				createdAt: new Date(nowMs),
+			},
+			{
+				id: "tok-unv-3",
+				orgId: "org-1",
+				userId: "u-ta-unverified",
+				name: "TA Unverified",
+				tokenPrefix: unverifiedTaToken.slice(0, 14),
+				tokenHash: await hashMcpToken(unverifiedTaToken),
+				createdAt: new Date(nowMs),
+			},
+			{
+				id: "tok-stu-parity",
+				orgId: "org-1",
+				userId: "u-stu",
+				name: "Student Parity",
+				tokenPrefix: studentToken.slice(0, 14),
+				tokenHash: await hashMcpToken(studentToken),
+				createdAt: new Date(nowMs),
+			},
+		]);
+
+		const parityEmails = [
+			"my@test.local",
+			"qa-unverified@test.local",
+			"ta-unverified@test.local",
+		];
+		const baseDeps = {
+			getDb: () => db,
+			corsOrigin: ORIGIN,
+			teacherEmails: parityEmails,
+			appOrigin: APP_ORIGIN,
+			getSessionUser: async () => null,
+			authHandler: () => new Response("auth stub", { status: 404 }),
+			now: () => new Date(nowMs),
+		};
+		const failClosedApp = buildApp(baseDeps);
+		const stagingApp = buildApp({ ...baseDeps, assumeEmailVerified: true });
+
+		const initBody = JSON.stringify({
+			jsonrpc: "2.0",
+			id: 1,
+			method: "initialize",
+			params: {
+				protocolVersion: "2025-03-26",
+				capabilities: {},
+				clientInfo: { name: "vitest", version: "1.0.0" },
+			},
+		});
+		const mcpHeaders = (token: string) => ({
+			authorization: `Bearer ${token}`,
+			"content-type": "application/json",
+			accept: "application/json, text/event-stream",
+		});
+
+		// Default (assumeEmailVerified omitted/false) fails closed with 403 forbidden_teacher
+		const deniedDefault = await failClosedApp.request("/mcp", {
+			method: "POST",
+			headers: mcpHeaders(unverifiedAllowlistedToken),
+			body: initBody,
+		});
+		expect(deniedDefault.status).toBe(403);
+		expect(await deniedDefault.json()).toEqual({ error: "forbidden_teacher" });
+		expect(deniedDefault.headers.get("cache-control")).toBe("no-store");
+
+		// Staging (assumeEmailVerified: true) allows unverified allowlisted teacher
+		const okInit = await stagingApp.request("/mcp", {
+			method: "POST",
+			headers: mcpHeaders(unverifiedAllowlistedToken),
+			body: initBody,
+		});
+		expect(okInit.status).toBe(200);
+		expect(okInit.headers.get("cache-control") ?? "").toContain("no-store");
+		expect(okInit.headers.get("x-content-type-options")).toBe("nosniff");
+
+		// Notification (202) and disallowed HTTP methods (405) also carry no-store
+		const okNotify = await stagingApp.request("/mcp", {
+			method: "POST",
+			headers: mcpHeaders(unverifiedAllowlistedToken),
+			body: JSON.stringify({
+				jsonrpc: "2.0",
+				method: "notifications/initialized",
+			}),
+		});
+		expect(okNotify.status).toBe(202);
+		expect(okNotify.headers.get("cache-control") ?? "").toContain("no-store");
+
+		const get405 = await stagingApp.request("/mcp", {
+			method: "GET",
+			headers: {
+				authorization: `Bearer ${unverifiedAllowlistedToken}`,
+				accept: "text/event-stream",
+			},
+		});
+		expect(get405.status).toBe(405);
+		expect(get405.headers.get("cache-control") ?? "").toContain("no-store");
+
+		const del405 = await stagingApp.request("/mcp", {
+			method: "DELETE",
+			headers: {
+				authorization: `Bearer ${unverifiedAllowlistedToken}`,
+			},
+		});
+		expect(del405.status).toBe(405);
+		expect(del405.headers.get("cache-control") ?? "").toContain("no-store");
+
+		// Security boundaries stay enforced even when assumeEmailVerified: true
+		const outsiderRes = await stagingApp.request("/mcp", {
+			method: "POST",
+			headers: mcpHeaders(unverifiedOutsiderToken),
+			body: initBody,
+		});
+		expect(outsiderRes.status).toBe(403);
+		expect(await outsiderRes.json()).toEqual({ error: "forbidden_teacher" });
+		expect(outsiderRes.headers.get("cache-control")).toBe("no-store");
+
+		const taRes = await stagingApp.request("/mcp", {
+			method: "POST",
+			headers: mcpHeaders(unverifiedTaToken),
+			body: initBody,
+		});
+		expect(taRes.status).toBe(403);
+		expect(await taRes.json()).toEqual({ error: "forbidden_membership" });
+		expect(taRes.headers.get("cache-control")).toBe("no-store");
+
+		const studentRes = await stagingApp.request("/mcp", {
+			method: "POST",
+			headers: mcpHeaders(studentToken),
+			body: initBody,
+		});
+		expect(studentRes.status).toBe(403);
+		expect(await studentRes.json()).toEqual({ error: "forbidden_role" });
+		expect(studentRes.headers.get("cache-control")).toBe("no-store");
+
+		const noAuthRes = await stagingApp.request("/mcp", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: initBody,
+		});
+		expect(noAuthRes.status).toBe(401);
+		expect(noAuthRes.headers.get("cache-control")).toBe("no-store");
+	});
+
+	test("buildMcpNoStoreResponse preserves no-transform and null-body statuses cleanly", async () => {
+		const sseRes = buildMcpNoStoreResponse(
+			new Response("event: message\ndata: {}\n\n", {
+				status: 200,
+				headers: {
+					"content-type": "text/event-stream",
+					"cache-control": "no-cache, no-transform",
+				},
+			}),
+		);
+		expect(sseRes.status).toBe(200);
+		expect(sseRes.headers.get("cache-control")).toBe("no-store, no-transform");
+
+		const noContentRes = buildMcpNoStoreResponse(
+			new Response(null, { status: 204 }),
+		);
+		expect(noContentRes.status).toBe(204);
+		expect(noContentRes.body).toBeNull();
+		expect(noContentRes.headers.get("cache-control")).toBe("no-store");
+
+		const notModifiedRes = buildMcpNoStoreResponse(
+			new Response(null, { status: 304 }),
+		);
+		expect(notModifiedRes.status).toBe(304);
+		expect(notModifiedRes.body).toBeNull();
+		expect(notModifiedRes.headers.get("cache-control")).toBe("no-store");
 	});
 });

@@ -118,6 +118,13 @@ export interface AppDeps {
 	 */
 	teacherEmails?: string[];
 	/**
+	 * Cờ QA staging (`AUTH_ASSUME_EMAIL_VERIFIED === "true"`, bị chặn fail-closed
+	 * trên production bởi `resolveAssumeEmailVerified`). Truyền đồng bộ với
+	 * `getSessionUser` xuống `/mcp` để tài khoản giáo viên QA credential chưa xác
+	 * thực email không bị `403 forbidden_teacher`. Mặc định `false`.
+	 */
+	assumeEmailVerified?: boolean;
+	/**
 	 * Plan #413: origin của console admin dùng cho CSRF /api/admin — cố ý
 	 * tách khỏi `corsOrigin` (gồm cả origin teacher/student). Rỗng → mọi
 	 * write /api/admin bị 403 (fail-closed).

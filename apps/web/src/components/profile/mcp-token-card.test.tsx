@@ -39,6 +39,7 @@ vi.mock("@/lib/repos/mcp-tokens", async (importOriginal) => {
 	};
 });
 
+import { McpTokenRequestError } from "@/lib/repos/mcp-tokens";
 import { McpTokenCard } from "./mcp-token-card";
 
 function renderCard() {
@@ -171,5 +172,137 @@ describe("McpTokenCard", () => {
 			(screen.getByTestId("mcp-token-create-btn") as HTMLButtonElement)
 				.disabled,
 		).toBe(true);
+	});
+
+	it("hides form and badge while loading and shows neutral forbidden notice on 403", async () => {
+		let resolveFetch: (value: unknown) => void = () => {};
+		repo.fetchMcpTokens.mockReturnValueOnce(
+			new Promise((resolve) => {
+				resolveFetch = resolve;
+			}),
+		);
+
+		renderCard();
+		expect(screen.getByText("Đang tải danh sách…")).toBeTruthy();
+		expect(screen.queryByTestId("mcp-token-create-btn")).toBeNull();
+		expect(screen.queryByText(/\d+\/\d+ mã/)).toBeNull();
+		resolveFetch({ tokens: [], maxActiveTokens: 10, mcpPath: "/mcp" });
+		expect(await screen.findByText("0/10 mã")).toBeTruthy();
+
+		cleanup();
+		repo.fetchMcpTokens.mockRejectedValueOnce(
+			new McpTokenRequestError("FORBIDDEN", 403),
+		);
+		renderCard();
+		const notice = await screen.findByTestId("mcp-token-forbidden-notice");
+		expect(notice.className).not.toContain("text-destructive");
+		expect(screen.queryByTestId("mcp-token-name-input")).toBeNull();
+		expect(screen.queryByTestId("mcp-token-create-btn")).toBeNull();
+		expect(
+			screen.queryByText("Không tải được danh sách mã kết nối."),
+		).toBeNull();
+		expect(screen.queryByRole("button", { name: "Thử lại" })).toBeNull();
+		expect(screen.queryByText(/\d+\/\d+ mã/)).toBeNull();
+		expect(screen.queryByText(/Mã đang lưu/)).toBeNull();
+	});
+
+	it("keeps retry UI on non-403 fetch errors without showing form or badge", async () => {
+		repo.fetchMcpTokens.mockRejectedValueOnce(
+			new McpTokenRequestError("HTTP_500", 500),
+		);
+		renderCard();
+		expect(
+			await screen.findByText("Không tải được danh sách mã kết nối."),
+		).toBeTruthy();
+		expect(screen.getByRole("button", { name: "Thử lại" })).toBeTruthy();
+		expect(screen.queryByTestId("mcp-token-forbidden-notice")).toBeNull();
+		expect(screen.queryByTestId("mcp-token-create-btn")).toBeNull();
+		expect(screen.queryByText(/\d+\/\d+ mã/)).toBeNull();
+	});
+
+	it("transitions to forbidden notice when create or revoke returns 403 mid-session", async () => {
+		renderCard();
+		expect(await screen.findByText("MacBook Cô Mỹ")).toBeTruthy();
+
+		repo.createMcpTokenRequest.mockRejectedValueOnce(
+			new McpTokenRequestError("FORBIDDEN", 403),
+		);
+		repo.fetchMcpTokens.mockRejectedValueOnce(
+			new McpTokenRequestError("FORBIDDEN", 403),
+		);
+		fireEvent.change(screen.getByTestId("mcp-token-name-input"), {
+			target: { value: "New Device" },
+		});
+		fireEvent.click(screen.getByTestId("mcp-token-create-btn"));
+		await waitFor(() =>
+			expect(toast.error).toHaveBeenCalledWith(
+				"Tài khoản của bạn không có quyền tạo mã kết nối Claude Desktop.",
+			),
+		);
+		expect(
+			await screen.findByTestId("mcp-token-forbidden-notice"),
+		).toBeTruthy();
+
+		cleanup();
+		repo.fetchMcpTokens.mockResolvedValueOnce({
+			tokens: [SAMPLE_TOKEN],
+			maxActiveTokens: 10,
+			mcpPath: "/mcp",
+		});
+		renderCard();
+		fireEvent.click(await screen.findByTestId("mcp-token-revoke-tok-1"));
+		repo.revokeMcpTokenRequest.mockRejectedValueOnce(
+			new McpTokenRequestError("FORBIDDEN", 403),
+		);
+		repo.fetchMcpTokens.mockRejectedValueOnce(
+			new McpTokenRequestError("FORBIDDEN", 403),
+		);
+		fireEvent.click(screen.getByTestId("mcp-token-confirm-revoke-tok-1"));
+		await waitFor(() =>
+			expect(toast.error).toHaveBeenCalledWith(
+				"Tài khoản của bạn không có quyền quản lý mã kết nối Claude Desktop.",
+			),
+		);
+		expect(
+			await screen.findByTestId("mcp-token-forbidden-notice"),
+		).toBeTruthy();
+	});
+
+	it("applies min-w-0, max-w-full, and truncate for 80-char spaceless device names", async () => {
+		const longName = "A".repeat(80);
+		repo.fetchMcpTokens.mockResolvedValueOnce({
+			tokens: [{ ...SAMPLE_TOKEN, name: longName }],
+			maxActiveTokens: 10,
+			mcpPath: "/mcp",
+		});
+		renderCard();
+		const nameEl = await screen.findByText(longName);
+		expect(nameEl.className).toContain("max-w-full");
+		expect(nameEl.className).toContain("min-w-0");
+		expect(nameEl.className).toContain("truncate");
+		expect(nameEl.getAttribute("title")).toBe(longName);
+
+		// Confirm-revoke state wraps actions cleanly instead of crushing left metadata column
+		fireEvent.click(screen.getByTestId("mcp-token-revoke-tok-1"));
+		const confirmBtn = screen.getByTestId("mcp-token-confirm-revoke-tok-1");
+		const cancelBtn = screen.getByRole("button", { name: "Huỷ" });
+		expect(confirmBtn).toBeTruthy();
+		expect(cancelBtn).toBeTruthy();
+		expect(confirmBtn.parentElement?.className).toContain("flex-wrap");
+
+		// Reveal panel wraps long secret & config blocks safely
+		repo.createMcpTokenRequest.mockResolvedValueOnce({
+			token: { ...SAMPLE_TOKEN, id: "tok-new", name: longName },
+			rawToken: `tos_mcp_${"x".repeat(48)}`,
+		});
+		fireEvent.change(screen.getByTestId("mcp-token-name-input"), {
+			target: { value: longName },
+		});
+		fireEvent.click(screen.getByTestId("mcp-token-create-btn"));
+		const secretEl = await screen.findByTestId("mcp-token-secret-value");
+		const configPre = screen.getByTestId("mcp-token-config-preview");
+		expect(secretEl.className).toContain("overflow-x-auto");
+		expect(configPre.className).toContain("max-w-full");
+		expect(configPre.className).toContain("overflow-x-auto");
 	});
 });
