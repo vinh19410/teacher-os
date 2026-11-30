@@ -571,7 +571,7 @@ test.describe("Student quiz take & review", () => {
 			).toHaveText("—");
 		}
 
-		// Detail: verdict chips + Đáp án + Giải thích (note reveal). The
+		// Detail: verdict chips + Đáp án + Giải thích AI (không fallback note). The
 		// review-mode navigator line lives on this screen, not the summary.
 		await page.getByRole("link", { name: "Xem chi tiết bài làm" }).click();
 		await expect(page).toHaveURL(/\/detail$/);
@@ -600,7 +600,7 @@ test.describe("Student quiz take & review", () => {
 		await expect(q2.getByTestId("quiz-review-chip")).toHaveText("A");
 		await expect(q2.getByText("Đáp án: C")).toBeVisible();
 		// Câu sai: hàng đáp án đúng được đánh dấu (#351).
-		await expect(q2.getByText("Đáp án đúng")).toBeVisible();
+		await expect(q2.getByText("Đáp án đúng", { exact: true })).toBeVisible();
 		const q3 = page.locator('[data-question="2"]');
 		await expect(q3.getByTestId("quiz-review-item")).toHaveAttribute(
 			"data-verdict",
@@ -608,10 +608,16 @@ test.describe("Student quiz take & review", () => {
 		);
 		await expect(q3.getByTestId("quiz-review-chip")).toHaveText("Chưa trả lời");
 		// Bỏ qua: key vẫn được đánh dấu (chỉ verdict=correct ẩn nhãn).
-		await expect(q3.getByText("Đáp án đúng")).toBeVisible();
+		await expect(q3.getByText("Đáp án đúng", { exact: true })).toBeVisible();
 
-		await q1.getByText("Giải thích").click();
-		await expect(q1.getByText(NOTE_A)).toBeVisible();
+		await expect(q1.getByTestId("quiz-review-explanation")).toBeVisible({
+			timeout: 15_000,
+		});
+		await q1.getByTestId("quiz-review-explanation").locator("summary").click();
+		await expect(
+			q1.getByText(/Giải thích AI \(GPT-6 Luna\) cho câu 1/),
+		).toBeVisible();
+		await expect(page.locator("body")).not.toContainText(NOTE_A);
 
 		// Overview row flips to the review state after submit.
 		await page.goto(`${STUDENT_BASE_URL}/`);

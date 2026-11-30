@@ -145,15 +145,18 @@ describe("QuizReviewItem — dòng Đáp án + Bạn trả lời", () => {
 	});
 });
 
-describe("QuizReviewItem — disclosure Giải thích (note snapshot)", () => {
-	it("note có nội dung → disclosure 'Giải thích' chứa note", () => {
+describe("QuizReviewItem — không fallback note (tránh lộ link nguồn ngoài)", () => {
+	it("note có nội dung (kể cả URL nguồn) → KHÔNG render disclosure 'Giải thích'", () => {
 		const html = renderToStaticMarkup(
 			<QuizReviewItem
-				info={reviewInfo({ note: "Kênh đào xây thời kỳ đồ sắt." })}
+				info={reviewInfo({
+					note: "Nguồn: https://mini-ielts.com/408/reading/an-introduction-to-film-sound",
+				})}
 			/>,
 		);
-		expect(html).toContain("Giải thích");
-		expect(html).toContain("Kênh đào xây thời kỳ đồ sắt.");
+		expect(html).not.toContain("Giải thích");
+		expect(html).not.toContain("mini-ielts.com");
+		expect(html).not.toContain("quiz-review-explanation");
 	});
 
 	it("note rỗng → không render disclosure", () => {
@@ -165,7 +168,7 @@ describe("QuizReviewItem — disclosure Giải thích (note snapshot)", () => {
 });
 
 describe("QuizReviewItem — giải thích riêng từng câu (#358)", () => {
-	it("explanation câu được ưu tiên hơn note chung của đề", () => {
+	it("explanation câu được hiển thị và không lộ note chung của đề", () => {
 		const html = renderToStaticMarkup(
 			<QuizReviewItem
 				info={reviewInfo({
@@ -183,14 +186,14 @@ describe("QuizReviewItem — giải thích riêng từng câu (#358)", () => {
 		expect(html).toMatch(/<details[^>]*>\s*<summary/);
 	});
 
-	it("explanation chỉ khoảng trắng → fallback note", () => {
+	it("explanation chỉ khoảng trắng → ẩn disclosure, không fallback note", () => {
 		const html = renderToStaticMarkup(
 			<QuizReviewItem
 				info={reviewInfo({ explanation: "   ", note: "Ghi chú chung" })}
 			/>,
 		);
-		expect(html).toContain('data-source="note"');
-		expect(html).toContain("Ghi chú chung");
+		expect(html).not.toContain("quiz-review-explanation");
+		expect(html).not.toContain("Ghi chú chung");
 	});
 
 	it("cả explanation lẫn note rỗng → không render disclosure", () => {
@@ -201,33 +204,48 @@ describe("QuizReviewItem — giải thích riêng từng câu (#358)", () => {
 		expect(html).not.toContain("Giải thích");
 	});
 
-	it("quizReviewExplanation — explanation → note → null", () => {
+	it("quizReviewExplanation — chỉ lấy explanation, bỏ qua note", () => {
 		expect(
 			quizReviewExplanation(reviewInfo({ explanation: " e ", note: "n" })),
 		).toBe("e");
-		expect(quizReviewExplanation(reviewInfo({ note: " n " }))).toBe("n");
+		expect(quizReviewExplanation(reviewInfo({ note: " n " }))).toBeNull();
 		expect(quizReviewExplanation(reviewInfo({ note: " " }))).toBeNull();
 	});
 
-	it("explanation chỉ chứa markup rỗng (<p></p> / <p><br></p>) → fallback note hoặc ẩn disclosure (#571)", () => {
+	it("explanation chỉ chứa markup rỗng (<p></p> / <p><br></p>) → ẩn disclosure, không fallback note", () => {
 		const withNote = renderToStaticMarkup(
 			<QuizReviewItem
 				info={reviewInfo({ explanation: "<p>   </p>", note: "Ghi chú chung" })}
 			/>,
 		);
-		expect(withNote).toContain('data-source="note"');
-		expect(withNote).toContain("Ghi chú chung");
+		expect(withNote).not.toContain("quiz-review-explanation");
+		expect(withNote).not.toContain("Ghi chú chung");
 		expect(
 			quizReviewExplanation(
 				reviewInfo({ explanation: "<p>   </p>", note: "Ghi chú chung" }),
 			),
-		).toBe("Ghi chú chung");
+		).toBeNull();
 		expect(
 			quizReviewExplanation(
 				reviewInfo({ explanation: "<p><br></p>", note: "<p></p>" }),
 			),
 		).toBeNull();
 	});
+
+	it("explanationGenerating=true khi chưa có giải thích → hiện dòng chờ, không hiện note", () => {
+		const html = renderToStaticMarkup(
+			<QuizReviewItem
+				info={reviewInfo({
+					note: "Nguồn: https://mini-ielts.com/408",
+					explanationGenerating: true,
+				})}
+			/>,
+		);
+		expect(html).toContain('data-testid="quiz-review-explanation-pending"');
+		expect(html).toContain("Đang tạo giải thích bằng AI");
+		expect(html).not.toContain("mini-ielts.com");
+	});
+
 	it("câu không có giải thích và đề không có note: chỉ hiện Đáp án, không rác giao diện (#579)", () => {
 		const html = renderToStaticMarkup(
 			<QuizReviewItem

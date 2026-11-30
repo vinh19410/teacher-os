@@ -11,6 +11,8 @@ import { buildApp, type Db, type MediaStore, type RecordingStore } from "./app";
 import { createAiProviders } from "./lib/ai-gate";
 import type { PlacementAiGrader } from "./lib/placement-ai/grader";
 import { createPlacementAiGrader } from "./lib/placement-ai/openai-grader";
+import type { QuizExplanationGenerator } from "./lib/quiz-explanation/generator";
+import { createQuizExplanationGenerator } from "./lib/quiz-explanation/openai-generator";
 import { createR2MediaStore } from "./lib/r2-media-store";
 import { createR2RecordingStore } from "./lib/r2-recording-store";
 import { dispatchScheduledCron } from "./lib/scheduled";
@@ -57,6 +59,8 @@ const getRecordingStore = (): RecordingStore | undefined => {
 let examImportStore: MediaStore | undefined;
 // #730: grader OpenAI memoized (null = đã kiểm tra, không có key).
 let placementAiGrader: PlacementAiGrader | null | undefined;
+// Generator giải thích đáp án OpenAI memoized (null = không có key).
+let quizExplanationGenerator: QuizExplanationGenerator | null | undefined;
 
 // Plan TOS-21 (#454): mailer memoized riêng, dùng chung cho createAuth lẫn
 // buildApp (AppDeps.mailer). Giữ nguyên check MAILER_IMPL + cảnh báo log-only.
@@ -185,6 +189,10 @@ const app = buildApp({
 	getPlacementAiGrader: () => {
 		placementAiGrader ??= createPlacementAiGrader(env) ?? null;
 		return placementAiGrader ?? undefined;
+	},
+	getQuizExplanationGenerator: () => {
+		quizExplanationGenerator ??= createQuizExplanationGenerator(env) ?? null;
+		return quizExplanationGenerator ?? undefined;
 	},
 	// Cổng admin — allowlist email + origin console cho CSRF (fail-closed theo exact origin).
 	adminEmails: parseCORSOrigins(env.ADMIN_EMAILS),

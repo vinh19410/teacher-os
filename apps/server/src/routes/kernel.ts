@@ -150,6 +150,7 @@ import {
 	gradePlacementSubmissionResponse,
 	retryPlacementSubmissionAiResponse,
 } from "../lib/placement-submission-service";
+import type { QuizExplanationGenerator } from "../lib/quiz-explanation/generator";
 import type { RecordingStore } from "../lib/recording-store";
 import { requireFinanceRole } from "../lib/require-finance-role";
 import {
@@ -236,6 +237,8 @@ export function kernelRoutes(deps: {
 	getAiGrader?(): AiGrader | undefined;
 	/** #730: grader nháp AI placement + origin profile cho link kết quả. */
 	getPlacementAiGrader?(): PlacementAiGrader | undefined;
+	getQuizExplanationGenerator?(): QuizExplanationGenerator | undefined;
+	quizExplanationRetryCooldownMs?: number;
 	leadOrigins?: string[];
 	aiRetryDelaysMs?: number[];
 	aiGradingTimeoutMs?: number;

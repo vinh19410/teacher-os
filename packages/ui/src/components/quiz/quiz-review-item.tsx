@@ -16,12 +16,14 @@ export interface QuizReviewInfo {
 	alts: string;
 	/** Đáp án học viên — null = bỏ qua. */
 	answer: string | null;
-	/** Ghi chú chung của đề — withhold ở take, chỉ reveal ở detail. Là
-	 * fallback "Giải thích" khi câu không có `explanation` riêng. */
+	/** Ghi chú nội bộ/hướng dẫn thêm của đề (không dùng làm fallback Giải thích
+	 * để tránh lộ link nguồn ngoài cho học viên). */
 	note: string;
-	/** Giải thích đáp án riêng của câu (rich text, #358) — chỉ có ở detail
-	 * sau nộp. Ưu tiên hơn `note`. */
+	/** Giải thích đáp án riêng của câu (rich text, #358 hoặc GPT-6 Luna) —
+	 * chỉ có ở detail sau nộp. */
 	explanation?: string;
+	/** Đang tạo giải thích bằng AI ở nền cho câu hỏi này. */
+	explanationGenerating?: boolean;
 	/** Nhãn tập đáp án hợp lệ (UI-only) cho câu thuộc nhóm chấm không thứ tự. */
 	answerSetKey?: string;
 	/** Nhãn đứng trước đáp án đã chọn khi sai (mặc định: "Bạn trả lời"). */
@@ -30,16 +32,16 @@ export interface QuizReviewInfo {
 	selectedMarkLabel?: string;
 }
 
-/** Nội dung disclosure "Giải thích": giải thích riêng của câu (#358) nếu có,
- * không thì note chung của đề (hành vi cũ); rỗng → null (ẩn disclosure). */
+/** Nội dung disclosure "Giải thích": chỉ dùng giải thích riêng của câu
+ * (giáo viên soạn hoặc AI tạo); tuyệt đối không fallback `note` đề;
+ * rỗng → null (ẩn disclosure). */
 export function quizReviewExplanation(
-	info: Pick<QuizReviewInfo, "note" | "explanation">,
+	info: Pick<QuizReviewInfo, "explanation"> & { note?: string },
 ): string | null {
 	const explanation = info.explanation?.trim() ?? "";
-	if (explanation.length > 0 && !isEmptyRichText(explanation))
-		return explanation;
-	const note = info.note.trim();
-	return note.length > 0 && !isEmptyRichText(note) ? note : null;
+	return explanation.length > 0 && !isEmptyRichText(explanation)
+		? explanation
+		: null;
 }
 
 /**
@@ -79,9 +81,9 @@ export function QuizReviewChip({ info }: { info: QuizReviewInfo }) {
 /**
  * Khối review chèn dưới mỗi câu ở detail screen: dòng "Đáp án: X — thay thế:
  * a / b" (+ "Bạn trả lời" khi sai) + disclosure "Giải thích" (native
- * <details>, không cần JS — giải thích riêng của câu, fallback note đề). Chip verdict render ở dòng số câu — khối này chỉ
- * giữ metadata. Render trong fieldset disabled của câu nên không cần tự khóa
- * input.
+ * <details>, không cần JS — giải thích riêng của câu, hoặc trạng thái chờ AI
+ * nếu đang tạo). Chip verdict render ở dòng số câu — khối này chỉ giữ metadata.
+ * Render trong fieldset disabled của câu nên không cần tự khóa input.
  */
 export function QuizReviewItem({ info }: { info: QuizReviewInfo }) {
 	const alts = info.alts
@@ -124,20 +126,16 @@ export function QuizReviewItem({ info }: { info: QuizReviewInfo }) {
 					</span>
 				</p>
 			)}
-			{explanation !== null && (
+			{explanation !== null ? (
 				<details
 					className="mt-1.5"
 					data-testid="quiz-review-explanation"
-					data-source={
-						info.explanation && !isEmptyRichText(info.explanation)
-							? "question"
-							: "note"
-					}
+					data-source="question"
 				>
-					<summary className="cursor-pointer select-none rounded-sm font-medium text-primary focus-visible:outline-2 focus-visible:outline-hot">
+					<summary className="cursor-pointer select-none rounded-sm font-medium text-primary focus-visible:outline-2 focus-visible:outline-ring">
 						Giải thích
 					</summary>
-					{/* Rich text (#423 soạn bằng editor) — RichTextBody sanitize
+					{/* Rich text (#423 soạn bằng editor hoặc AI) — RichTextBody sanitize
 						HTML, dữ liệu plain cũ giữ pre-wrap như trước. */}
 					<RichTextBody
 						text={explanation}
@@ -145,7 +143,14 @@ export function QuizReviewItem({ info }: { info: QuizReviewInfo }) {
 						className="mt-1 text-muted-foreground leading-[1.55]"
 					/>
 				</details>
-			)}
+			) : info.explanationGenerating ? (
+				<p
+					data-testid="quiz-review-explanation-pending"
+					className="mt-1.5 text-muted-foreground text-xs"
+				>
+					Đang tạo giải thích bằng AI…
+				</p>
+			) : null}
 		</div>
 	);
 }
