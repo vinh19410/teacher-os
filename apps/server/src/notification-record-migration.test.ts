@@ -145,4 +145,57 @@ describe("notification_record migration 0047", () => {
 		const rows = await client.execute("SELECT id FROM notification_record");
 		expect(rows.rows).toHaveLength(0);
 	});
+
+	test("migration 0108 thêm cột resend_epoch NOT NULL DEFAULT 0 bảo toàn dòng cũ từ 0107", async () => {
+		const client = createClient({ url: "file::memory:" });
+		const files = migrationFiles();
+		const pre0108 = files.filter((name) => name < "0108_");
+		const m0108 = files.find((name) => name.startsWith("0108_"));
+		expect(m0108).toBe("0108_notification_record_resend_epoch.sql");
+		if (!m0108) throw new Error("missing migration 0108");
+
+		for (const fileName of pre0108) {
+			const sql = readFileSync(`${MIGRATIONS_DIR}/${fileName}`, "utf8");
+			for (const statement of statements(sql)) {
+				await client.execute(statement);
+			}
+		}
+
+		await client.execute(
+			"INSERT INTO organization (id, name) VALUES ('org-1', 'Academy 1')",
+		);
+		await client.execute(
+			"INSERT INTO student (id, org_id, name, phone, email, zalo, created_at) VALUES ('stu-1', 'org-1', 'Student 1', '0901', 'stu@example.com', '', 1000)",
+		);
+		await client.execute(
+			"INSERT INTO notification_record (id, org_id, student_id, event_type, event_group, idempotency_key, title, body, channels, recipient_email, status, retry_count, created_at) VALUES ('n-legacy', 'org-1', 'stu-1', 'grade_returned', 'assignment', 'grade:legacy', 'T', 'B', 'email,in_app', 'stu@example.com', 'failed', 3, 1000)",
+		);
+
+		const sql0108 = readFileSync(`${MIGRATIONS_DIR}/${m0108}`, "utf8");
+		for (const statement of statements(sql0108)) {
+			await client.execute(statement);
+		}
+
+		await client.execute(
+			"INSERT INTO notification_record (id, org_id, student_id, event_type, event_group, idempotency_key, title, body, channels, recipient_email, status, retry_count, created_at) VALUES ('n-new', 'org-1', 'stu-1', 'grade_returned', 'assignment', 'grade:new', 'T2', 'B2', 'email,in_app', 'stu@example.com', 'queued', 0, 2000)",
+		);
+
+		const columns = await client.execute(
+			"PRAGMA table_info('notification_record')",
+		);
+		const resendEpochCol = columns.rows.find(
+			(r) => String(r.name) === "resend_epoch",
+		);
+		expect(resendEpochCol).toBeDefined();
+		expect(Number(resendEpochCol?.notnull)).toBe(1);
+		expect(String(resendEpochCol?.dflt_value)).toBe("0");
+
+		const rows = await client.execute(
+			"SELECT id, resend_epoch FROM notification_record ORDER BY id",
+		);
+		expect(rows.rows).toEqual([
+			expect.objectContaining({ id: "n-legacy", resend_epoch: 0 }),
+			expect.objectContaining({ id: "n-new", resend_epoch: 0 }),
+		]);
+	});
 });

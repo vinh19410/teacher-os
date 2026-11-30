@@ -13,6 +13,48 @@ const LAST_ERROR_MAX = 500;
 const DEFAULT_RETRY_DELAYS_MS = [2000, 5000] as const;
 /** Giới hạn tham số bind của Cloudflare D1 cho SELECT `IN (...)` (50 + 2 điều kiện = 52 ≤ 100). */
 const SELECT_CHUNK = 50;
+/** Giới hạn độ dài header `Idempotency-Key` trong `packages/auth/src/mail/mailer.ts` (nhỏ hơn trần 256 của Resend). */
+const RESEND_IDEMPOTENCY_KEY_MAX_LEN = 255;
+
+function hashRecordIdHex16(value: string): string {
+	let h1 = 0x811c9dc5;
+	let h2 = 0x01000193;
+	for (let i = 0; i < value.length; i += 1) {
+		const code = value.charCodeAt(i);
+		h1 = Math.imul(h1 ^ code, 0x01000193) >>> 0;
+		h2 = Math.imul(h2 ^ ((code << 5) | (code >>> 11)), 0x85ebca6b) >>> 0;
+	}
+	return `${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
+}
+
+/**
+ * Tạo khóa `Idempotency-Key` gửi lên Resend cho 1 lượt gửi thông báo (#904).
+ * - Epoch 0 (lượt đầu + auto-retry cùng đợt): giữ nguyên `recordId` để tương thích rolling deploy và đường gửi đồng bộ.
+ * - Epoch >= 1 (mỗi lần gửi lại thủ công): `${recordId}:resend:${epoch}` (bảo toàn hậu tố trong giới hạn 255 ký tự) để tránh cache 24h (`409`) của Resend khi đổi email.
+ */
+export function buildDeliveryIdempotencyKey(
+	recordId: string,
+	resendEpoch: number,
+): string {
+	const epoch =
+		Number.isSafeInteger(resendEpoch) && resendEpoch > 0 ? resendEpoch : 0;
+	if (epoch === 0) return recordId;
+
+	const suffix = `:resend:${epoch}`;
+	if (recordId.length + suffix.length <= RESEND_IDEMPOTENCY_KEY_MAX_LEN) {
+		return `${recordId}${suffix}`;
+	}
+	const hash = hashRecordIdHex16(recordId);
+	const maxPrefixLen = Math.max(
+		0,
+		RESEND_IDEMPOTENCY_KEY_MAX_LEN - hash.length - suffix.length - 1,
+	);
+	const prefix = recordId.slice(0, maxPrefixLen);
+	return (prefix ? `${prefix}:${hash}${suffix}` : `${hash}${suffix}`).slice(
+		0,
+		RESEND_IDEMPOTENCY_KEY_MAX_LEN,
+	);
+}
 
 function retryIncrement() {
 	// SQL increment để chạy song song không ghi đè retry_count của nhau.
@@ -67,6 +109,7 @@ interface QueuedRow {
 	channels: string;
 	readAt: Date | null;
 	retryCount: number;
+	resendEpoch: number;
 }
 /** Origin cổng học viên dùng cho link tuyệt đối trong thư — inject từ AppDeps
  * (env STUDENT_ORIGINS là chuỗi thô, parse ở index.ts; test node truyền thủ công). */
@@ -126,7 +169,11 @@ export async function deliverNotifications(
 	mailer: Mailer | undefined,
 	ids: string[],
 	studentOrigin = "",
-	options?: { retryDelaysMs?: number[]; sendIntervalMs?: number },
+	options?: {
+		retryDelaysMs?: number[];
+		sendIntervalMs?: number;
+		expectedEpochById?: ReadonlyMap<string, number>;
+	},
 ): Promise<void> {
 	if (ids.length === 0) return;
 	if (!mailer) {
@@ -141,6 +188,7 @@ export async function deliverNotifications(
 	const sendIntervalMs = Math.max(0, options?.sendIntervalMs ?? 0);
 	const normalizedOrigin = studentOrigin.trim().replace(/\/+$/, "");
 	let pendingIds = [...new Set(ids)];
+	const pinnedEpochById = new Map<string, number>(options?.expectedEpochById);
 
 	for (
 		let pass = 0;
@@ -169,6 +217,7 @@ export async function deliverNotifications(
 					channels: notificationRecord.channels,
 					readAt: notificationRecord.readAt,
 					retryCount: notificationRecord.retryCount,
+					resendEpoch: notificationRecord.resendEpoch,
 				})
 				.from(notificationRecord)
 				.where(
@@ -188,8 +237,29 @@ export async function deliverNotifications(
 			if (!row.channels.includes("email")) continue;
 			if (!row.recipientEmail) continue;
 
+			const pinnedEpoch = pinnedEpochById.get(row.id);
+			if (pinnedEpoch === undefined) {
+				pinnedEpochById.set(row.id, row.resendEpoch);
+			} else if (pinnedEpoch !== row.resendEpoch) {
+				continue;
+			}
+
 			if (attemptedInPass > 0 && sendIntervalMs > 0) {
 				await sleep(sendIntervalMs);
+				const [fresh] = await db
+					.select({
+						status: notificationRecord.status,
+						resendEpoch: notificationRecord.resendEpoch,
+					})
+					.from(notificationRecord)
+					.where(eq(notificationRecord.id, row.id))
+					.limit(1);
+				if (
+					fresh?.status !== "queued" ||
+					fresh.resendEpoch !== row.resendEpoch
+				) {
+					continue;
+				}
 			}
 			attemptedInPass += 1;
 
@@ -202,7 +272,7 @@ export async function deliverNotifications(
 					subject: row.title,
 					html: row.htmlBody || renderHtml(row.body, linkUrl),
 					text: row.textBody || renderText(row.body, linkUrl),
-					idempotencyKey: row.id,
+					idempotencyKey: buildDeliveryIdempotencyKey(row.id, row.resendEpoch),
 					...(row.replyToEmail ? { replyTo: row.replyToEmail } : {}),
 					...(row.senderName
 						? { fromName: formatSenderName(row.senderName) }
@@ -221,12 +291,13 @@ export async function deliverNotifications(
 						and(
 							eq(notificationRecord.id, row.id),
 							eq(notificationRecord.status, "queued"),
+							eq(notificationRecord.resendEpoch, row.resendEpoch),
 						),
 					);
 			} catch (error) {
 				const message = error instanceof Error ? error.message : String(error);
 				const { rawError, failedError } = sanitizeDeliveryError(message);
-				await db
+				const updated = await db
 					.update(notificationRecord)
 					.set({
 						retryCount: retryIncrement(),
@@ -237,9 +308,20 @@ export async function deliverNotifications(
 						and(
 							eq(notificationRecord.id, row.id),
 							eq(notificationRecord.status, "queued"),
+							eq(notificationRecord.resendEpoch, row.resendEpoch),
 						),
-					);
-				if (row.retryCount + 1 < MAX_EMAIL_ATTEMPTS) {
+					)
+					.returning({
+						id: notificationRecord.id,
+						status: notificationRecord.status,
+						retryCount: notificationRecord.retryCount,
+					});
+				const updatedRow = updated[0];
+				if (
+					updatedRow &&
+					updatedRow.status === "queued" &&
+					updatedRow.retryCount < MAX_EMAIL_ATTEMPTS
+				) {
 					nextPendingIds.push(row.id);
 				}
 			}

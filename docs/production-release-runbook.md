@@ -1069,3 +1069,10 @@ gọi cùng endpoint phải 403 `ACCOUNT_NOT_ADMIN`.
 - **Trước khi merge vào `main`:** ghi lại bookmark **D1 Time Travel** hoặc export D1 (`wrangler d1 export … --remote`) trước khi promote; xác nhận granular scope `cloud_recording:delete:meeting_recording:admin` đã bật trên app Server-to-Server OAuth Zoom để Trash hoạt động đúng khi chạy cron.
 - **Sau deploy:** `/readyz` (`apps/server/src/routes/readiness.ts`) cộng thêm 5 cột vào `REQUIRED_COLUMN_TOTAL`, nên chỉ trả `200 {"ok":true}` sau khi `0105` áp thành công.
 - **Rollback:** Không lùi riêng Worker về bản trước `0105` trên D1 đã migrate vì `/readyz` so khớp chính xác tổng số cột sẽ trả `503` (trừ khi thực sự cần cứu khẩn cấp). **Tuyệt đối không** `ALTER TABLE DROP COLUMN` thủ công khi `d1_migrations` đã ghi nhận `0105`; ưu tiên forward-fix.
+
+## Tách khóa Idempotency-Key Resend theo đợt gửi lại thông báo (migration 0108) — issue #904
+
+- **Hình dạng migration:** `0108_notification_record_resend_epoch.sql` là migration **thuần cộng thêm (additive-only)** trên bảng `notification_record` — chỉ chạy `ALTER TABLE notification_record ADD resend_epoch integer DEFAULT 0 NOT NULL;`, không rebuild bảng và không sửa/xoá dữ liệu cũ (các dòng `failed` trước deploy tự nhận `resend_epoch = 0` và lượt gửi lại thủ công kế tiếp nâng lên `1` để dùng khóa `:resend:1`).
+- **Trước khi merge vào `main`:** ghi bookmark **D1 Time Travel** hoặc `wrangler d1 export … --remote` và kiểm chứng trên staging (`develop`) trước khi promote.
+- **Sau deploy:** `/readyz` (`apps/server/src/routes/readiness.ts`) cộng thêm `1` cột vào `REQUIRED_COLUMN_TOTAL`, nên chỉ trả `200 {"ok":true}` sau khi `0108` áp xong.
+- **Rollback:** Không lùi riêng Worker về bản trước `0108` trên D1 đã migrate vì `/readyz` so khớp chính xác `REQUIRED_COLUMN_TOTAL` sẽ trả `503 {"ok":false}`; **tuyệt đối không** `ALTER TABLE notification_record DROP COLUMN resend_epoch` thủ công khi `d1_migrations` đã ghi nhận `0108`. Ưu tiên forward-fix.

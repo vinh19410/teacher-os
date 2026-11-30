@@ -15,6 +15,7 @@ import { migrate } from "drizzle-orm/libsql/migrator";
 import { type Context, Hono } from "hono";
 import { beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { buildApp, type Db, type KernelCtx } from "../app";
+import { deliverNotifications } from "../lib/notifications/deliver";
 import {
 	dailyDeadlineReminderEvent,
 	sessionLinkReminderEvent,
@@ -981,5 +982,205 @@ describe("POST /api/notification-logs resend (#464)", () => {
 		expect(sentCalls[0]?.html).toContain(
 			"https://student.example.com/classes/cls-1/sessions/2026-11-28",
 		);
+	});
+
+	function createFake409ResendMailer(
+		shouldFail: (input: Parameters<Mailer["send"]>[0]) => boolean,
+	) {
+		const seen = new Map<string, string>();
+		const sent: Parameters<Mailer["send"]>[0][] = [];
+		const mailer: Mailer = {
+			async send(input) {
+				sent.push(input);
+				if (input.idempotencyKey) {
+					const payload = JSON.stringify({
+						to: input.to,
+						subject: input.subject,
+						html: input.html,
+						text: input.text,
+					});
+					const prev = seen.get(input.idempotencyKey);
+					if (prev !== undefined && prev !== payload) {
+						throw new Error(
+							"resend send failed: 409 invalid_idempotent_request",
+						);
+					}
+					seen.set(input.idempotencyKey, payload);
+				}
+				if (shouldFail(input)) {
+					throw new Error("550 invalid recipient");
+				}
+			},
+		};
+		return { mailer, sent };
+	}
+
+	test("POST /:id/resend sau khi sửa email học viên gửi khóa :resend:1 không bị Resend 409 và giữ nguyên readAt", async () => {
+		const readAt = new Date("2026-10-23T02:00:00Z");
+		await rawDb
+			.update(schema.student)
+			.set({ email: "minh.sai@bounce.test" })
+			.where(eq(schema.student.id, "st-1"))
+			.run();
+		await rawDb
+			.insert(schema.notificationRecord)
+			.values({
+				id: "nt-409-single",
+				orgId: "org-1",
+				studentId: "st-1",
+				eventType: "invoice_issued",
+				eventGroup: "tuition",
+				idempotencyKey: "invoice_issued:409-single",
+				title: "Hóa đơn học phí",
+				body: "Thanh toán.",
+				linkPath: "/tuition",
+				channels: "email,in_app",
+				recipientEmail: "minh.sai@bounce.test",
+				status: "queued",
+				retryCount: 0,
+				readAt,
+				createdAt: new Date("2026-10-23T01:00:00Z"),
+			})
+			.run();
+
+		const { mailer, sent } = createFake409ResendMailer((input) =>
+			input.to.endsWith("@bounce.test"),
+		);
+
+		// Epoch 0 fail 3 lần qua chính instance fake Resend mailer (ghi vào seen map)
+		await deliverNotifications(
+			resendDb,
+			mailer,
+			["nt-409-single"],
+			"https://student.example.com",
+			{ retryDelaysMs: [0, 0] },
+		);
+		expect(sent).toHaveLength(3);
+		expect(sent.every((s) => s.idempotencyKey === "nt-409-single")).toBe(true);
+
+		// Sửa email học viên -> bấm Gửi lại đơn lẻ
+		await rawDb
+			.update(schema.student)
+			.set({ email: "minh.moi@example.com" })
+			.where(eq(schema.student.id, "st-1"))
+			.run();
+		const app = buildResendApp({ mailer });
+		const res = await app.request("/nt-409-single/resend", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: "{}",
+		});
+		expect(res.status).toBe(200);
+		expect(sent).toHaveLength(4);
+		expect(sent[3]?.to).toBe("minh.moi@example.com");
+		expect(sent[3]?.idempotencyKey).toBe("nt-409-single:resend:1");
+
+		const [row] = await rawDb
+			.select()
+			.from(schema.notificationRecord)
+			.where(eq(schema.notificationRecord.id, "nt-409-single"));
+		expect(row?.status).toBe("read");
+		expect(row?.readAt?.toISOString()).toBe(readAt.toISOString());
+		expect(row?.resendEpoch).toBe(1);
+	});
+
+	test("POST /resend-failed sau khi sửa email học viên gửi khóa :resend:1 không bị 409, skip giữ resendEpoch=0, và GET / không rò rỉ resendEpoch", async () => {
+		await rawDb
+			.update(schema.student)
+			.set({ email: "hoa.sai@bounce.test" })
+			.where(eq(schema.student.id, "st-2"))
+			.run();
+		await rawDb
+			.insert(schema.notificationRecord)
+			.values([
+				{
+					id: "nt-409-bulk-1",
+					orgId: "org-1",
+					studentId: "st-2",
+					eventType: "tuition_reminder",
+					eventGroup: "tuition",
+					idempotencyKey: "tuition_reminder:409-bulk-1",
+					title: "Nhắc học phí",
+					body: "Đóng học phí.",
+					channels: "email,in_app",
+					recipientEmail: "hoa.sai@bounce.test",
+					status: "queued",
+					retryCount: 0,
+					createdAt: new Date("2026-10-25T01:00:00Z"),
+				},
+				{
+					id: "nt-409-bulk-skip",
+					orgId: "org-1",
+					studentId: "st-no-email",
+					eventType: "tuition_reminder",
+					eventGroup: "tuition",
+					idempotencyKey: "tuition_reminder:409-bulk-skip",
+					title: "Nhắc học phí thiếu email",
+					body: ".",
+					channels: "email,in_app",
+					status: "failed",
+					retryCount: 3,
+					lastError: "E-selfomy-alignment-010: no email",
+					createdAt: new Date("2026-10-25T02:00:00Z"),
+				},
+			])
+			.run();
+
+		const { mailer, sent } = createFake409ResendMailer((input) =>
+			input.to.endsWith("@bounce.test"),
+		);
+		await deliverNotifications(
+			resendDb,
+			mailer,
+			["nt-409-bulk-1"],
+			"https://student.example.com",
+			{ retryDelaysMs: [0, 0] },
+		);
+		expect(sent).toHaveLength(3);
+
+		await rawDb
+			.update(schema.student)
+			.set({ email: "hoa.moi@example.com" })
+			.where(eq(schema.student.id, "st-2"))
+			.run();
+
+		const app = buildResendApp({ mailer });
+		const res = await app.request("/resend-failed", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ event: "tuition" }),
+		});
+		expect(res.status).toBe(200);
+		const body = notificationResendResponseSchema.parse(await res.json());
+		expect(body.requeued).toBe(1);
+		expect(body.skipped).toEqual([
+			{ id: "nt-409-bulk-skip", reason: "no_email" },
+		]);
+
+		expect(sent).toHaveLength(4);
+		expect(sent[3]?.to).toBe("hoa.moi@example.com");
+		expect(sent[3]?.idempotencyKey).toBe("nt-409-bulk-1:resend:1");
+
+		const [requeuedRow] = await rawDb
+			.select()
+			.from(schema.notificationRecord)
+			.where(eq(schema.notificationRecord.id, "nt-409-bulk-1"));
+		const [skippedRow] = await rawDb
+			.select()
+			.from(schema.notificationRecord)
+			.where(eq(schema.notificationRecord.id, "nt-409-bulk-skip"));
+		expect(requeuedRow?.status).toBe("sent");
+		expect(requeuedRow?.resendEpoch).toBe(1);
+		expect(skippedRow?.resendEpoch).toBe(0);
+
+		const listRes = await app.request("/?event=tuition");
+		expect(listRes.status).toBe(200);
+		const listJson = (await listRes.json()) as {
+			rows: Array<Record<string, unknown>>;
+		};
+		expect(listJson.rows.length).toBeGreaterThan(0);
+		for (const row of listJson.rows) {
+			expect("resendEpoch" in row).toBe(false);
+		}
 	});
 });

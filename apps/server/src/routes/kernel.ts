@@ -112,6 +112,7 @@ import { isManualClass } from "../lib/class-mode";
 import { applyClassStartDateChange } from "../lib/class-start-date-reschedule";
 import type { MediaStore } from "../lib/media-store";
 import {
+	buildDeliveryIdempotencyKey,
 	deliverNotifications,
 	renderHtml,
 	renderText,
@@ -418,7 +419,12 @@ export function kernelRoutes(deps: {
 					sentAt: input.now,
 					lastError: null,
 				})
-				.where(eq(notificationRecord.id, row.id));
+				.where(
+					and(
+						eq(notificationRecord.id, row.id),
+						eq(notificationRecord.resendEpoch, row.resendEpoch),
+					),
+				);
 			return true;
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
@@ -432,7 +438,13 @@ export function kernelRoutes(deps: {
 						status: "failed",
 						lastError: failedError,
 					})
-					.where(eq(notificationRecord.id, row.id));
+					.where(
+						and(
+							eq(notificationRecord.id, row.id),
+							eq(notificationRecord.resendEpoch, row.resendEpoch),
+							inArray(notificationRecord.status, ["queued", "failed"]),
+						),
+					);
 			} catch (dbErr) {
 				console.error("[invite] failed to persist notification failure", dbErr);
 			}
@@ -861,7 +873,7 @@ export function kernelRoutes(deps: {
 				? await deliverSingleClassInviteSync({
 						db,
 						recordId: createdRecordId,
-						idempotencyKey: createdRecordId,
+						idempotencyKey: buildDeliveryIdempotencyKey(createdRecordId, 0),
 						now,
 					})
 				: false;
@@ -6226,14 +6238,21 @@ export function kernelRoutes(deps: {
 			ctx.orgId,
 			events,
 		);
+		const deliverOptions: {
+			retryDelaysMs?: number[];
+			expectedEpochById: Map<string, number>;
+		} = {
+			expectedEpochById: new Map(createdIds.map((id) => [id, 0])),
+		};
+		if (notifDeps.retryDelaysMs) {
+			deliverOptions.retryDelaysMs = notifDeps.retryDelaysMs;
+		}
 		const delivery = deliverNotifications(
 			notifDeps.db,
 			notifDeps.mailer,
 			createdIds,
 			notifDeps.studentOrigin,
-			notifDeps.retryDelaysMs
-				? { retryDelaysMs: notifDeps.retryDelaysMs }
-				: undefined,
+			deliverOptions,
 		);
 		if (notifDeps.runInBackground) {
 			notifDeps.runInBackground(delivery);

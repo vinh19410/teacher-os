@@ -748,4 +748,147 @@ describe("student invitation & multi-org API endpoints", () => {
 		const joinedBody: Record<string, unknown> = await joinedResend.json();
 		expect(joinedBody.code).toBe(STUDENT_INVITATION_ERROR_CODES.ALREADY_JOINED);
 	});
+
+	test("#904: deliverSingleClassInviteSync fail ở epoch 0 → sửa email → POST /api/notification-logs/:id/resend không bị 409 và CAS chặn sync ghi đè trạng thái sent", async () => {
+		const seenByKey = new Map<string, string>();
+		const sentLog: MailInput[] = [];
+		let forceFailSync = false;
+		const fake409Mailer: Mailer = {
+			async send(input) {
+				sentLog.push(input);
+				if (input.idempotencyKey) {
+					const payload = JSON.stringify({
+						to: input.to,
+						subject: input.subject,
+						html: input.html,
+						text: input.text,
+					});
+					const prev = seenByKey.get(input.idempotencyKey);
+					if (prev !== undefined && prev !== payload) {
+						throw new Error(
+							"resend send failed: 409 invalid_idempotent_request",
+						);
+					}
+					seenByKey.set(input.idempotencyKey, payload);
+				}
+				if (forceFailSync || input.to.endsWith("@bounce.test")) {
+					throw new Error("550 mailbox unavailable");
+				}
+			},
+		};
+
+		const isolatedApp = buildApp({
+			getDb: () => libsql as unknown as Db,
+			corsOrigin: ["http://localhost:8001", "http://localhost:8003"],
+			getSessionUser: async () => ({
+				userId: "u-teacher-alpha",
+				userName: "Teacher Alpha",
+				email: "teacher.alpha@test.local",
+				emailVerified: true,
+				role: "teacher",
+			}),
+			authHandler: () => new Response("auth OK"),
+			mailer: fake409Mailer,
+			studentOrigin: "http://localhost:8003",
+			notificationRetryDelaysMs: [0, 0],
+		});
+
+		await libsql.insert(schema.classTable).values({
+			id: "cls-alpha-904",
+			orgId: "org-alpha",
+			name: "IELTS Writing 7.5",
+			level: "7.5",
+			type: "ielts",
+			skills: "[]",
+			mode: "Online",
+			schedule: "T3 19:00",
+			sessionsTotal: 12,
+			sessionsDone: 0,
+			status: "active",
+			startDate: "2026-11-12",
+			notes: "",
+		});
+
+		const createRes = await isolatedApp.request("/api/students", {
+			method: "POST",
+			headers: {
+				Origin: "http://localhost:8001",
+				"Content-Type": "application/json",
+			},
+			body: JSON.stringify({
+				name: "Minh 904",
+				email: "minh904@bounce.test",
+				classId: "cls-alpha-904",
+				activateNow: false,
+			}),
+		});
+		expect(createRes.status).toBe(201);
+		const created = (await createRes.json()) as {
+			id: string;
+			enrollmentId: string;
+			inviteEmailSent?: boolean;
+		};
+		expect(created.inviteEmailSent).toBe(false);
+
+		const [initialRow] = await libsql
+			.select()
+			.from(schema.notificationRecord)
+			.where(eq(schema.notificationRecord.studentId, created.id));
+		expect(initialRow).toBeDefined();
+		if (!initialRow) return;
+		expect(initialRow.status).toBe("failed");
+		expect(sentLog.at(-1)?.idempotencyKey).toBe(initialRow.id);
+
+		// Sửa email học viên -> gửi lại qua POST /api/notification-logs/:id/resend
+		await libsql
+			.update(schema.student)
+			.set({ email: "minh904.fixed@test.local" })
+			.where(eq(schema.student.id, created.id));
+
+		const resendRes = await isolatedApp.request(
+			`/api/notification-logs/${initialRow.id}/resend`,
+			{
+				method: "POST",
+				headers: {
+					Origin: "http://localhost:8001",
+					"Content-Type": "application/json",
+				},
+				body: "{}",
+			},
+		);
+		expect(resendRes.status).toBe(200);
+		expect(sentLog.at(-1)?.to).toBe("minh904.fixed@test.local");
+		expect(sentLog.at(-1)?.idempotencyKey).toBe(`${initialRow.id}:resend:1`);
+
+		const [sentRow] = await libsql
+			.select()
+			.from(schema.notificationRecord)
+			.where(eq(schema.notificationRecord.id, initialRow.id));
+		expect(sentRow?.status).toBe("sent");
+		expect(sentRow?.resendEpoch).toBe(1);
+
+		// CAS guard trong deliverSingleClassInviteSync: gửi lại lời mời lớp (resend-invite) fail không được hạ ngược status="sent" về "failed"
+		await libsql
+			.update(schema.student)
+			.set({ lastInviteEmailAt: new Date(Date.now() - 120_000) })
+			.where(eq(schema.student.id, created.id));
+		forceFailSync = true;
+		const syncResendFail = await isolatedApp.request(
+			`/api/students/${created.id}/resend-invite`,
+			{
+				method: "POST",
+				headers: {
+					Origin: "http://localhost:8001",
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify({ enrollmentId: created.enrollmentId }),
+			},
+		);
+		expect(syncResendFail.status).toBe(502);
+		const [afterSyncFail] = await libsql
+			.select()
+			.from(schema.notificationRecord)
+			.where(eq(schema.notificationRecord.id, initialRow.id));
+		expect(afterSyncFail?.status).toBe("sent");
+	});
 });
