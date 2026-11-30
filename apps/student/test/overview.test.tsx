@@ -177,10 +177,10 @@ describe("ClassCard", () => {
 		},
 	};
 
-	it("shows the teacher avatar, name and plain-text email on the card", () => {
+	it("shows the teacher avatar and name without exposing the teacher email on the card", () => {
 		const html = renderToStaticMarkup(<ClassCard cls={activeClass} />);
 		expect(html).toContain("Cô Lan");
-		expect(html).toContain("lan.teacher@example.com");
+		expect(html).not.toContain("lan.teacher@example.com");
 		expect(html).toContain('src="https://lh3.googleusercontent.com/a/lan"');
 		expect(html).toContain('referrerPolicy="no-referrer"');
 		// Không lồng link mailto trong card đã là link.

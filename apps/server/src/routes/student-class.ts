@@ -79,19 +79,23 @@ interface StudentClassRow {
  * tạo một membership 'teacher' khi giáo viên đăng nhập lần đầu), nên lấy
  * membership giáo viên sớm nhất. Khi có giáo viên theo từng lớp thì chuyển
  * sang cột trên `class` và đổi helper này.
+ *
+ * Quyền riêng tư: không bao giờ select/trả `user.email` (email đăng nhập cá
+ * nhân của giáo viên) qua API học viên; giữ `email: ""` để tương thích ngược
+ * với các tab client đang mở dùng schema `z.string()` trong lúc rolling deploy.
  */
 export async function loadOrgTeacher(
 	db: Db,
 	orgId: string,
 ): Promise<StudentTeacher | null> {
 	const [row] = await db
-		.select({ name: user.name, email: user.email, image: user.image })
+		.select({ name: user.name, image: user.image })
 		.from(membership)
 		.innerJoin(user, eq(membership.userId, user.id))
 		.where(and(eq(membership.orgId, orgId), eq(membership.role, "teacher")))
 		.orderBy(asc(membership.createdAt), asc(membership.id))
 		.limit(1);
-	return row ? { name: row.name, email: row.email, image: row.image } : null;
+	return row ? { name: row.name, email: "", image: row.image } : null;
 }
 
 export { isValidZoomJoinUrl };

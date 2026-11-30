@@ -2,7 +2,9 @@ import { describe, expect, test } from "vitest";
 import {
 	classAssignmentCreateSchema,
 	studentClassDetailSchema,
+	studentClassSchema,
 	studentSessionDetailResponseSchema,
+	studentTeacherSchema,
 } from "./contracts";
 import { lessonMaterialLinkCreateSchema } from "./material-contracts";
 
@@ -207,5 +209,95 @@ describe("studentClassDetailSchema & studentSessionDetailResponseSchema", () => 
 				category: "homework",
 			}).success,
 		).toBe(true);
+	});
+});
+
+describe("studentTeacherSchema", () => {
+	test("accepts empty email string and falls back to empty string when email is missing or null", () => {
+		expect(
+			studentTeacherSchema.parse({ name: "Cô Lan", email: "", image: null }),
+		).toEqual({
+			name: "Cô Lan",
+			email: "",
+			image: null,
+		});
+
+		expect(studentTeacherSchema.parse({ name: "Cô Lan", image: null })).toEqual(
+			{
+				name: "Cô Lan",
+				email: "",
+				image: null,
+			},
+		);
+
+		expect(
+			studentTeacherSchema.parse({ name: "Cô Lan", email: null, image: null }),
+		).toEqual({
+			name: "Cô Lan",
+			email: "",
+			image: null,
+		});
+	});
+
+	test("preserves teacher name and image inside studentClassSchema and studentSessionDetailResponseSchema when email is missing or null", () => {
+		const baseClass = {
+			id: "cls-1",
+			name: "IELTS Intensive",
+			level: "IELTS 6.5",
+			mode: "Online",
+			schedule: "T2 & T5 · 19:00–20:30",
+			sessionsDone: 1,
+			sessionsTotal: 8,
+			status: "active" as const,
+			nextSession: null,
+			enrollmentId: "enr-1",
+			enrollmentStatus: "active" as const,
+		};
+
+		const parsedMissing = studentClassSchema.parse({
+			...baseClass,
+			teacher: {
+				name: "Cô Lan",
+				image: "https://example.com/avatar.png",
+			},
+		});
+		expect(parsedMissing.teacher).toEqual({
+			name: "Cô Lan",
+			email: "",
+			image: "https://example.com/avatar.png",
+		});
+
+		const parsedNull = studentSessionDetailResponseSchema.parse({
+			class: {
+				id: "cls-1",
+				name: "IELTS Intensive",
+				level: "IELTS 6.5",
+				mode: "Online",
+				status: "active",
+				teacher: { name: "Cô Lan", email: null, image: null },
+			},
+			session: {
+				id: "l-1",
+				date: "2026-11-10",
+				day: 2,
+				time: "19:00",
+				dur: 90,
+				status: "completed",
+				topic: "Task 2 Intro",
+				sessionNumber: 1,
+				totalTeachingSessions: 8,
+			},
+			curriculum: null,
+			lectures: [],
+			homeworkMaterials: [],
+			assignments: [],
+			prevSessionDate: null,
+			nextSessionDate: null,
+		});
+		expect(parsedNull.class.teacher).toEqual({
+			name: "Cô Lan",
+			email: "",
+			image: null,
+		});
 	});
 });

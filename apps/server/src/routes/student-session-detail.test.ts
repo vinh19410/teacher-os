@@ -743,14 +743,20 @@ describe("session lecture/homework materials, assignment sessionDate & student s
 		);
 		expect(sesRes.status).toBe(200);
 		const rawSessionText = await sesRes.text();
-		// Never leak teacher-only syllabus materials note or internal columns
+		// Never leak teacher-only syllabus materials note, internal columns, or teacher login email
 		expect(rawSessionText).not.toContain("GHI CHÚ NỘI BỘ GIÁO VIÊN");
 		expect(rawSessionText).not.toContain("objectKey");
 		expect(rawSessionText).not.toContain("createdBy");
+		expect(rawSessionText).not.toContain("lan@test.local");
 
 		const ses = studentSessionDetailResponseSchema.parse(
 			JSON.parse(rawSessionText),
 		);
+		expect(ses.class.teacher).toEqual({
+			name: "Cô Lan",
+			email: "",
+			image: null,
+		});
 		expect(ses.session.sessionNumber).toBe(1);
 		expect(ses.session.totalTeachingSessions).toBe(4); // excludes 19/11 holiday
 		expect(ses.prevSessionDate).toBeNull();

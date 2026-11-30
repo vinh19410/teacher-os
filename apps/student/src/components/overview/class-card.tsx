@@ -89,16 +89,10 @@ export function ClassCard({
 							teacher={cls.teacher}
 							size="sm"
 						/>
-						<div className="min-w-0 leading-[1.3]">
-							<p className="truncate text-[13px] text-muted-foreground">
-								<span>Giáo viên: </span>
-								<span className="text-foreground">{cls.teacher.name}</span>
-							</p>
-							{/* Text thường, không mailto: lớp phủ của link card nằm trên. */}
-							<p className="truncate text-muted-foreground text-xs">
-								{cls.teacher.email}
-							</p>
-						</div>
+						<p className="min-w-0 truncate text-[13px] text-muted-foreground leading-[1.3]">
+							<span>Giáo viên: </span>
+							<span className="text-foreground">{cls.teacher.name}</span>
+						</p>
 					</div>
 				)}
 			</div>
