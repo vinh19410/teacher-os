@@ -51,6 +51,7 @@ import { useSyncExternalStore } from "react";
 import {
 	HttpError,
 	isHttpError,
+	isStudentOrgMismatchError,
 	isTeacherOnStudentPortalError,
 	reauth,
 	redirectToLoginForWrongRole,
@@ -160,7 +161,7 @@ export async function submitOnboarding(
 	});
 
 	if (!res.ok) {
-		await throwStudentHttpError(res, sentOrgId);
+		await throwStudentHttpError(res, sentOrgId, undefined, true);
 	}
 
 	const data = (await res.json()) as unknown;
@@ -991,6 +992,20 @@ export function useRejectInvitation() {
 			});
 		},
 	});
+}
+
+export function resolveOnboardingErrorMessage(error: unknown): string {
+	if (isStudentOrgMismatchError(error)) {
+		return "Tổ chức học tập vừa thay đổi, vui lòng kiểm tra lại trước khi lưu.";
+	}
+	if (
+		isHttpError(error) &&
+		error.code === STUDENT_ERROR_CODES.ONBOARDING_CONTRADICTION &&
+		error.message.trim()
+	) {
+		return error.message;
+	}
+	return "Không thể lưu thông tin. Vui lòng thử lại.";
 }
 
 export function useSubmitOnboarding(explicitOrgId?: string) {
