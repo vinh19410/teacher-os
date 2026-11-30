@@ -8,6 +8,7 @@ import {
 	getTargetScoreOptions,
 	type LearningGoalOption,
 	type StudentOnboardingPayload,
+	validateOnboardingConsistency,
 } from "@teacher-os/api/contracts";
 import { ArrowLeft, ArrowRight, Loader2 } from "lucide-react";
 import { useState } from "react";
@@ -21,8 +22,10 @@ import {
 	TargetScoreStep,
 } from "@/components/onboarding/onboarding-steps";
 import { cn } from "@/lib/cn";
-import { isStudentOrgMismatchError } from "@/lib/query-client";
-import { useSubmitOnboarding } from "@/lib/repos/student";
+import {
+	resolveOnboardingErrorMessage,
+	useSubmitOnboarding,
+} from "@/lib/repos/student";
 
 export interface OnboardingWizardProps {
 	onCompleted: () => void;
@@ -57,18 +60,38 @@ export function OnboardingWizard({
 	});
 	const submitMutation = useSubmitOnboarding(orgId);
 
+	const consistencyIssues = answers.examInterest
+		? validateOnboardingConsistency({
+				examInterest: answers.examInterest,
+				currentLevel: answers.currentLevel,
+				entryScore: answers.entryScore.trim() || undefined,
+				targetScore: answers.targetScore,
+			})
+		: [];
+	const levelEntryIssue = consistencyIssues.find(
+		(issue) => issue.code === "LEVEL_ENTRY_SCORE_MISMATCH",
+	);
+	const targetIssue = consistencyIssues.find(
+		(issue) =>
+			issue.code === "TARGET_BELOW_ENTRY_SCORE" ||
+			issue.code === "TARGET_BELOW_CURRENT_LEVEL",
+	);
+	const hasAnyConsistencyError = consistencyIssues.length > 0;
+
 	const isExamStepValid =
 		answers.examInterest !== null &&
 		EXAM_INTERESTS.includes(answers.examInterest);
 
 	const isLevelStepValid =
 		answers.currentLevel !== null &&
-		CURRENT_LEVEL_OPTIONS.includes(answers.currentLevel);
+		CURRENT_LEVEL_OPTIONS.includes(answers.currentLevel) &&
+		!levelEntryIssue;
 
 	const isTargetStepValid =
 		answers.targetScore !== null &&
 		answers.examInterest !== null &&
-		getTargetScoreOptions(answers.examInterest).includes(answers.targetScore);
+		getTargetScoreOptions(answers.examInterest).includes(answers.targetScore) &&
+		!targetIssue;
 
 	const isGoalsStepValid =
 		answers.learningGoals.length >= 1 &&
@@ -106,6 +129,21 @@ export function OnboardingWizard({
 			toast.error("Vui lòng điền đầy đủ các thông tin bắt buộc.");
 			return;
 		}
+		if (consistencyIssues.length > 0) {
+			toast.error(
+				consistencyIssues[0]?.message ??
+					"Thông tin thiết lập chưa nhất quán, vui lòng kiểm tra lại.",
+			);
+			return;
+		}
+
+		const trimmedEntryScore = answers.entryScore.trim();
+		const hadInitialEntryScore = Boolean(initialEntryScore?.trim());
+		const entryScorePayload = trimmedEntryScore
+			? trimmedEntryScore
+			: hadInitialEntryScore
+				? ""
+				: undefined;
 
 		const payload: StudentOnboardingPayload = {
 			examInterest: answers.examInterest,
@@ -114,7 +152,7 @@ export function OnboardingWizard({
 			learningGoals: answers.learningGoals,
 			learningGoalsNote: answers.learningGoalsNote.trim() || undefined,
 			dailyStudyHours: answers.dailyStudyHours,
-			entryScore: answers.entryScore.trim() || undefined,
+			entryScore: entryScorePayload,
 		};
 
 		try {
@@ -122,13 +160,7 @@ export function OnboardingWizard({
 			toast.success("Thiết lập mục tiêu thành công!");
 			onCompleted();
 		} catch (err) {
-			if (isStudentOrgMismatchError(err)) {
-				toast.error(
-					"Tổ chức học tập vừa thay đổi, vui lòng kiểm tra lại trước khi lưu.",
-				);
-				return;
-			}
-			toast.error("Không thể lưu thông tin. Vui lòng thử lại.");
+			toast.error(resolveOnboardingErrorMessage(err));
 		}
 	};
 
@@ -184,6 +216,7 @@ export function OnboardingWizard({
 						onEntryScoreChange={(entryScore) =>
 							setAnswers((prev) => ({ ...prev, entryScore }))
 						}
+						consistencyError={levelEntryIssue?.message}
 					/>
 				)}
 
@@ -197,6 +230,9 @@ export function OnboardingWizard({
 								targetScore: v,
 							}))
 						}
+						currentLevel={answers.currentLevel}
+						entryScore={answers.entryScore}
+						consistencyError={targetIssue?.message}
 					/>
 				)}
 
@@ -248,6 +284,7 @@ export function OnboardingWizard({
 								dailyStudyHours: answers.dailyStudyHours ?? "1-2",
 								entryScore: answers.entryScore.trim() || undefined,
 							}}
+							consistencyIssues={consistencyIssues}
 						/>
 					)}
 			</div>
@@ -286,9 +323,10 @@ export function OnboardingWizard({
 				) : (
 					<button
 						type="button"
-						disabled={submitMutation.isPending}
+						disabled={submitMutation.isPending || hasAnyConsistencyError}
+						aria-disabled={submitMutation.isPending || hasAnyConsistencyError}
 						onClick={handleSubmit}
-						className="inline-flex items-center gap-2 rounded-lg bg-primary px-5 py-2 font-medium text-primary-foreground text-sm transition-colors hover:bg-primary/90 focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+						className="inline-flex items-center gap-2 rounded-lg bg-primary px-5 py-2 font-medium text-primary-foreground text-sm transition-colors hover:bg-primary/90 focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground"
 					>
 						{submitMutation.isPending ? (
 							<>

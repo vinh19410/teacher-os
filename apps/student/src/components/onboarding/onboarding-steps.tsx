@@ -6,16 +6,18 @@ import {
 	ENTRY_SCORE_MAX_LENGTH,
 	EXAM_INTERESTS,
 	type ExamInterest,
+	getOnboardingTargetConstraint,
 	getTargetScoreOptions,
 	LEARNING_GOAL_OPTIONS,
 	type LearningGoalOption,
+	type OnboardingConsistencyIssue,
 	STORED_EXAM_INTERESTS,
 	type StoredExamInterest,
 	type StudentOnboardingPayload,
 } from "@teacher-os/api/contracts";
 import { Input } from "@teacher-os/ui/components/input";
 import { Textarea } from "@teacher-os/ui/components/textarea";
-import { Check } from "lucide-react";
+import { AlertCircle, Check } from "lucide-react";
 import type * as React from "react";
 import { cn } from "@/lib/cn";
 
@@ -204,14 +206,17 @@ export function CurrentLevelStep({
 	onSelect,
 	entryScore,
 	onEntryScoreChange,
+	consistencyError,
 }: {
 	examInterest: ExamInterest;
 	value: CurrentLevelOption | null;
 	onSelect: (v: CurrentLevelOption) => void;
 	entryScore: string;
 	onEntryScoreChange: (v: string) => void;
+	consistencyError?: string | null;
 }) {
 	const labels = CURRENT_LEVEL_LABELS[examInterest];
+	const hasError = Boolean(consistencyError);
 
 	return (
 		<div className="space-y-4">
@@ -276,7 +281,24 @@ export function CurrentLevelStep({
 					maxLength={ENTRY_SCORE_MAX_LENGTH}
 					placeholder="VD: 7.0 IELTS, 800 TOEIC, B2"
 					autoComplete="off"
+					aria-invalid={hasError}
+					aria-describedby={
+						hasError ? "entry-score-consistency-error" : undefined
+					}
 				/>
+				{hasError ? (
+					<div
+						id="entry-score-consistency-error"
+						role="alert"
+						className="mt-2 flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive-soft p-3 text-foreground text-xs leading-relaxed"
+					>
+						<AlertCircle
+							className="mt-0.5 h-4 w-4 shrink-0 text-destructive"
+							aria-hidden="true"
+						/>
+						<span>{consistencyError}</span>
+					</div>
+				) : null}
 			</div>
 		</div>
 	);
@@ -286,13 +308,32 @@ export function TargetScoreStep({
 	examInterest,
 	value,
 	onSelect,
+	currentLevel,
+	entryScore,
+	consistencyError,
 }: {
 	examInterest: ExamInterest;
 	value: string | null;
 	onSelect: (v: string) => void;
+	currentLevel?: CurrentLevelOption | null;
+	entryScore?: string;
+	consistencyError?: string | null;
 }) {
 	const options = getTargetScoreOptions(examInterest);
 	const isIelts = examInterest === "ielts";
+	const constraint = getOnboardingTargetConstraint({
+		examInterest,
+		currentLevel,
+		entryScore,
+	});
+	const hasError = Boolean(consistencyError);
+	const describedBy =
+		[
+			constraint.hintMessage ? "target-score-hint" : null,
+			hasError ? "target-score-consistency-error" : null,
+		]
+			.filter(Boolean)
+			.join(" ") || undefined;
 
 	return (
 		<div className="space-y-4">
@@ -306,21 +347,44 @@ export function TargetScoreStep({
 						: "Trình độ giao tiếp theo khung CEFR bạn muốn đạt được."}
 				</p>
 			</div>
-			<div className="grid grid-cols-2 gap-2.5 pt-2 sm:grid-cols-3">
+			{constraint.hintMessage ? (
+				<p
+					id="target-score-hint"
+					className="rounded-lg border border-border bg-muted px-3 py-2 text-muted-foreground text-xs leading-relaxed"
+				>
+					{constraint.hintMessage}
+				</p>
+			) : null}
+			<fieldset
+				aria-label={
+					isIelts ? "Chọn điểm mục tiêu IELTS" : "Chọn trình độ mục tiêu CEFR"
+				}
+				aria-describedby={describedBy}
+				className="grid grid-cols-2 gap-2.5 pt-2 sm:grid-cols-3"
+			>
 				{options.map((opt) => {
 					const displayLabel = formatTargetScore(opt, examInterest);
 					const selected = value === opt;
+					const allowed = constraint.isAllowed(opt);
+					const isDisabled = !allowed;
 					return (
 						<button
 							key={opt}
 							type="button"
-							aria-pressed={selected}
-							onClick={() => onSelect(opt)}
+							disabled={isDisabled}
+							aria-pressed={isDisabled && !selected ? undefined : selected}
+							onClick={() => {
+								if (allowed) onSelect(opt);
+							}}
 							className={cn(
 								"rounded-lg border p-3.5 text-center transition-[color,background-color,border-color,box-shadow] focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none",
-								selected
-									? "border-primary bg-primary font-semibold text-primary-foreground"
-									: "border-input bg-transparent text-foreground hover:bg-accent",
+								selected && isDisabled
+									? "cursor-not-allowed border-destructive bg-destructive-soft font-semibold text-foreground ring-1 ring-destructive"
+									: isDisabled
+										? "cursor-not-allowed border-border bg-muted text-muted-foreground"
+										: selected
+											? "border-primary bg-primary font-semibold text-primary-foreground"
+											: "border-input bg-transparent text-foreground hover:bg-accent",
 							)}
 						>
 							<div className="font-mono font-semibold text-base">
@@ -329,7 +393,20 @@ export function TargetScoreStep({
 						</button>
 					);
 				})}
-			</div>
+			</fieldset>
+			{hasError ? (
+				<div
+					id="target-score-consistency-error"
+					role="alert"
+					className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive-soft p-3 text-foreground text-xs leading-relaxed"
+				>
+					<AlertCircle
+						className="mt-0.5 h-4 w-4 shrink-0 text-destructive"
+						aria-hidden="true"
+					/>
+					<span>{consistencyError}</span>
+				</div>
+			) : null}
 		</div>
 	);
 }
@@ -445,8 +522,10 @@ export function StudyHoursStep({
 
 export function OnboardingSummary({
 	answers,
+	consistencyIssues,
 }: {
 	answers: StudentOnboardingPayload;
+	consistencyIssues?: readonly OnboardingConsistencyIssue[];
 }) {
 	const targetDisplay = formatTargetScore(
 		answers.targetScore,
@@ -467,6 +546,22 @@ export function OnboardingSummary({
 					tiêu.
 				</p>
 			</div>
+			{consistencyIssues && consistencyIssues.length > 0 ? (
+				<div
+					role="alert"
+					className="flex items-start gap-2 rounded-lg border border-destructive/40 bg-destructive-soft p-3 text-foreground text-xs leading-relaxed"
+				>
+					<AlertCircle
+						className="mt-0.5 h-4 w-4 shrink-0 text-destructive"
+						aria-hidden="true"
+					/>
+					<ul className="space-y-1">
+						{consistencyIssues.map((issue) => (
+							<li key={issue.code}>{issue.message}</li>
+						))}
+					</ul>
+				</div>
+			) : null}
 			<div className="divide-y divide-line rounded-xl border bg-card text-sm shadow-sm">
 				<div className="flex items-center justify-between p-3.5">
 					<span className="text-muted-foreground">Hướng học</span>

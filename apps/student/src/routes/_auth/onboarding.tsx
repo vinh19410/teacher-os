@@ -42,6 +42,7 @@ export function StudentOnboardingPage() {
 			<div className="w-full max-w-[560px]">
 				<WrongRoleNotice storageKey={WRONG_ROLE_NOTICE_STORAGE_KEY} />
 				<OnboardingWizard
+					key={meQuery.data?.student.id ?? "onboarding-wizard"}
 					onCompleted={() => void navigate({ to: "/" })}
 					initialEntryScore={meQuery.data?.student.entryScore}
 					orgId={meQuery.data?.student.orgId}
