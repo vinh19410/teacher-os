@@ -186,6 +186,7 @@ test.describe("Shadowing practice UI (#1091)", () => {
 			await expect(page.getByTestId("shadowing-sentence-pos")).toHaveText(
 				"Câu 01/03",
 			);
+			await expect(page.getByText("Nhấn để nói theo câu mẫu")).toBeVisible();
 
 			// Toggle translation & check sentence 1 via typed fallback
 			await page.getByRole("button", { name: /Nghĩa tiếng Việt/i }).click();
@@ -265,6 +266,7 @@ test.describe("Shadowing practice UI (#1091)", () => {
 			await expect(page.getByTestId("shadowing-sentence-pos")).toHaveText(
 				"Câu 01/03",
 			);
+			await expect(page.getByText("Nhấn để nói theo câu mẫu")).toBeVisible();
 			await expect(page.getByTestId("shadowing-score")).toHaveText("100%");
 			expect(fixture.assignmentIds.length).toBe(1);
 		} finally {
