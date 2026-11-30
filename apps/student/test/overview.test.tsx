@@ -60,6 +60,7 @@ describe("ClassCard", () => {
 		const cls: StudentClass = {
 			id: "c1",
 			name: "IELTS Intensive",
+			type: "ielts",
 			level: "IELTS 6.5+",
 			mode: "Online",
 			schedule: "T2 & T5 · 18:30–20:00",
@@ -90,6 +91,7 @@ describe("ClassCard", () => {
 		const cls: StudentClass = {
 			id: "c2",
 			name: "General English",
+			type: "ielts",
 			level: "B1",
 			mode: "Offline",
 			schedule: "T7",
@@ -111,6 +113,7 @@ describe("ClassCard", () => {
 		const cls: StudentClass = {
 			id: "c3",
 			name: "[TEST] Foundation 2",
+			type: "ielts",
 			level: "Band 5.5",
 			mode: "Online",
 			schedule: '{"days":[0,2,4],"start":"19:00","end":"20:30"}',
@@ -133,6 +136,7 @@ describe("ClassCard", () => {
 		const cls: StudentClass = {
 			id: "c4",
 			name: "IELTS Foundation",
+			type: "ielts",
 			level: "Band 5.0",
 			mode: "Online",
 			schedule: "T2 & T5 · 18:30–20:00",
@@ -161,6 +165,7 @@ describe("ClassCard", () => {
 	const activeClass: StudentClass = {
 		id: "class-42",
 		name: "IELTS Linked",
+		type: "ielts",
 		level: "Band 6.0",
 		mode: "Online",
 		schedule: "T3 · 19:00–20:30",

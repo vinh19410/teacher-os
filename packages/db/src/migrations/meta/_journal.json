@@ -750,6 +750,13 @@
       "when": 1796034160458,
       "tag": "0106_zoom_trash_retry_backoff",
       "breakpoints": true
+    },
+    {
+      "idx": 107,
+      "version": "6",
+      "when": 1796034200000,
+      "tag": "0107_clear_communication_class_syllabus_level",
+      "breakpoints": true
     }
   ]
 }

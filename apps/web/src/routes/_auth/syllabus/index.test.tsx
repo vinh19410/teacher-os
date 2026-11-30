@@ -200,4 +200,36 @@ describe("syllabus gallery header and filters", () => {
 		expect(empty.textContent).toContain("file Excel (.xlsx).");
 		expect(empty.textContent).not.toContain("CSV");
 	});
+
+	it("hides level tag for communication syllabus while keeping level tag for IELTS syllabus", async () => {
+		vi.unstubAllGlobals();
+		startKernelServer(
+			snapshotFixture({
+				syllabi: [
+					syllabusRow({
+						id: "sy-ielts",
+						name: "IELTS Writing 7.0",
+						type: "ielts",
+						level: "Band 7.0",
+						skills: ["Writing"],
+					}),
+					syllabusRow({
+						id: "sy-comm",
+						name: "Giao tiếp phản xạ",
+						type: "communication",
+						level: "Band 6.5",
+						skills: [],
+					}),
+				],
+			}),
+		);
+		renderWithKernel(<SyllabusRoute />);
+		await screen.findByText("Giao tiếp phản xạ");
+		expect(
+			within(card("IELTS Writing 7.0")).getByText("Band 7.0"),
+		).toBeTruthy();
+		const commCard = card("Giao tiếp phản xạ");
+		expect(within(commCard).getByText("Giao tiếp")).toBeTruthy();
+		expect(within(commCard).queryByText("Band 6.5")).toBeNull();
+	});
 });

@@ -221,6 +221,7 @@ const detail: StudentClassDetail = {
 	class: {
 		id: "class-9",
 		name: "IELTS Detail",
+		type: "ielts",
 		level: "Band 6.5",
 		mode: "Online",
 		schedule: "T3 & T6 · 19:00–20:30",

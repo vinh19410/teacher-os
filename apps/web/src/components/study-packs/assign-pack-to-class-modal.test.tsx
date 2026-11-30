@@ -61,6 +61,19 @@ const mockDataState = {
 			status: "active",
 		},
 		{
+			id: "cl-comm",
+			name: "Giao tiếp Phản xạ",
+			level: "6.5+",
+			type: "communication",
+			skills: [],
+			mode: "Online",
+			syllabusId: null,
+			schedule: "T3-T5",
+			sessionsTotal: 12,
+			sessionsDone: 0,
+			status: "active",
+		},
+		{
 			id: "cl-paused",
 			name: "IELTS Paused B",
 			level: "5.5",
@@ -125,8 +138,10 @@ describe("AssignPackToClassModal", () => {
 			/Chọn lớp học/,
 		)) as HTMLSelectElement;
 		const optionTexts = Array.from(select.options).map((o) => o.textContent);
-		expect(optionTexts.some((t) => t?.includes("IELTS Intensive A"))).toBe(
-			true,
+		expect(optionTexts).toContain("IELTS Intensive A · 6.5+");
+		expect(optionTexts).toContain("Giao tiếp Phản xạ");
+		expect(optionTexts.some((t) => t?.includes("Giao tiếp Phản xạ ·"))).toBe(
+			false,
 		);
 		expect(optionTexts.some((t) => t?.includes("IELTS Paused B"))).toBe(false);
 

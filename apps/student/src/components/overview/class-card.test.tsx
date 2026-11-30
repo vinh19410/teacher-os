@@ -66,6 +66,7 @@ function makeClass(overrides: Partial<StudentClass> = {}): StudentClass {
 	return {
 		id: "cls-1",
 		name: "IELTS 6.5",
+		type: "ielts",
 		level: "IELTS 6.5",
 		mode: "1:1",
 		schedule: '{"days":[1,4],"start":"19:00","end":"20:30"}',
@@ -300,5 +301,69 @@ describe("ClassCard — Zoom join button", () => {
 		);
 
 		expect(screen.queryByRole("button", { name: "Vào lớp (Zoom)" })).toBeNull();
+	});
+});
+
+describe("ClassCard — communication vs IELTS class type", () => {
+	it("hides level tag and Band scores on graded assignments for communication classes", () => {
+		const gradedAssignment: StudentAssignment = {
+			id: "asg-comm-1",
+			title: "Speaking Dialogue",
+			source: "class_assignment",
+			classId: "cls-comm",
+			className: "Tiếng Anh Giao Tiếp",
+			due: "2026-11-25",
+			submittedAt: "2026-11-20T01:00:00Z",
+			gradedAt: "2026-11-20T02:00:00Z",
+			scores: { task: 7, coherence: 7, lexical: 7, grammar: 7 },
+		};
+
+		render(
+			<ClassCard
+				cls={makeClass({
+					id: "cls-comm",
+					name: "Tiếng Anh Giao Tiếp",
+					type: "communication",
+					level: "IELTS 6.5",
+				})}
+				assignments={[gradedAssignment]}
+				todayISO="2026-11-20"
+				nowMs={new Date("2026-11-20T03:00:00Z").getTime()}
+			/>,
+		);
+
+		expect(screen.queryByText("IELTS 6.5")).toBeNull();
+		expect(screen.getByText("1:1")).toBeTruthy();
+		expect(screen.getByText("Đã chấm")).toBeTruthy();
+		expect(screen.queryByText(/Điểm:/)).toBeNull();
+	});
+
+	it("preserves level tag and Band score label for IELTS classes", () => {
+		const gradedAssignment: StudentAssignment = {
+			id: "asg-ielts-1",
+			title: "Writing Task 2",
+			source: "class_assignment",
+			classId: "cls-1",
+			className: "IELTS 6.5",
+			due: "2026-11-25",
+			submittedAt: "2026-11-20T01:00:00Z",
+			gradedAt: "2026-11-20T02:00:00Z",
+			scores: { task: 7, coherence: 7, lexical: 7, grammar: 7 },
+		};
+
+		render(
+			<ClassCard
+				cls={makeClass({
+					type: "ielts",
+					level: "IELTS 6.5",
+				})}
+				assignments={[gradedAssignment]}
+				todayISO="2026-11-20"
+				nowMs={new Date("2026-11-20T03:00:00Z").getTime()}
+			/>,
+		);
+
+		expect(screen.getAllByText("IELTS 6.5").length).toBeGreaterThanOrEqual(1);
+		expect(screen.getByText("Điểm: 7")).toBeTruthy();
 	});
 });

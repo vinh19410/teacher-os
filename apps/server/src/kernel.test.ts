@@ -454,11 +454,12 @@ describe("class type + structured schedule (create-class modal)", () => {
 		return t.call("/api/classes", { session, method: "POST", body });
 	}
 
-	test("communication class persists type and skills='[]'", async () => {
+	test("communication class persists type, skills='[]', and normalizes level=''", async () => {
 		const res = await postClass({
 			...baseBody,
 			name: "Giao tiếp sáng",
 			type: "communication",
+			level: "Band 7.0",
 			skills: [],
 		});
 		expect(res.status).toBe(201);
@@ -468,6 +469,7 @@ describe("class type + structured schedule (create-class modal)", () => {
 			.where(eq(classTable.name, "Giao tiếp sáng"));
 		expect(row?.type).toBe("communication");
 		expect(row?.skills).toBe("[]");
+		expect(row?.level).toBe("");
 	});
 
 	test("schedule missing days or legacy free-text string is 400", async () => {
@@ -1823,7 +1825,7 @@ describe("syllabus tree and nested binding", () => {
 				name: "Giao tiếp ok",
 				type: "communication",
 				skills: [],
-				level: "",
+				level: "Band 7.0",
 				description: "",
 				totalLessons: 0,
 			},
@@ -1833,6 +1835,7 @@ describe("syllabus tree and nested binding", () => {
 		const sy = snapshot.syllabi.find((row) => row.name === "Giao tiếp ok");
 		expect(sy?.type).toBe("communication");
 		expect(sy?.skills).toEqual([]);
+		expect(sy?.level).toBe("");
 	});
 
 	test("module edit under a foreign syllabus is 404", async () => {

@@ -1,4 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { classTypeUsesBand } from "@teacher-os/api/contracts";
 import { useState } from "react";
 import { AddSyllabusModal } from "@/components/modals/add-syllabus-modal";
 import { DeleteSyllabusButton } from "@/components/syllabus/delete-syllabus-button";
@@ -103,7 +104,9 @@ function SyllabusRoute() {
 										) : (
 											<Tag>{CLASS_TYPE_LABELS[sy.type]}</Tag>
 										)}
-										<Tag>{sy.level}</Tag>
+										{classTypeUsesBand(sy.type) && sy.level.trim() !== "" && (
+											<Tag>{sy.level}</Tag>
+										)}
 									</div>
 									<span className="text-muted-foreground text-xs">
 										{sy.totalLessons} buổi

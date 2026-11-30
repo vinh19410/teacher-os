@@ -4,8 +4,11 @@ import {
 	CLASS_STATUSES,
 	classStatusResponseSchema,
 	classStatusUpdateSchema,
+	classTypeUsesBand,
 	classUpdateSchema,
 	dailyAttendanceResponseSchema,
+	normalizeClassLevel,
+	studentAssignmentSchema,
 	studentClassSchema,
 } from "./contracts";
 
@@ -199,5 +202,36 @@ describe("class status contracts (#694)", () => {
 		expect(paused.status).toBe("paused");
 		const fallback = studentClassSchema.parse({ ...base, status: "archived" });
 		expect(fallback.status).toBe("active");
+		expect(fallback.type).toBe("ielts");
+
+		const comm = studentClassSchema.parse({
+			...base,
+			type: "communication",
+			level: "",
+		});
+		expect(comm.type).toBe("communication");
+	});
+
+	test("classTypeUsesBand, normalizeClassLevel và studentAssignmentSchema.classType", () => {
+		expect(classTypeUsesBand("ielts")).toBe(true);
+		expect(classTypeUsesBand("communication")).toBe(false);
+		expect(classTypeUsesBand(undefined)).toBe(true);
+
+		expect(normalizeClassLevel("ielts", " Band 7.0 ")).toBe("Band 7.0");
+		expect(normalizeClassLevel("communication", "Band 7.0")).toBe("");
+		expect(normalizeClassLevel("communication", null)).toBe("");
+
+		const parsedAssignment = studentAssignmentSchema.parse({
+			id: "a1",
+			title: "Homework 1",
+			source: "class_assignment",
+			classId: "c1",
+			className: "Giao tiếp 1",
+			due: "2026-12-01",
+			submittedAt: null,
+			scores: null,
+			classType: "communication",
+		});
+		expect(parsedAssignment.classType).toBe("communication");
 	});
 });

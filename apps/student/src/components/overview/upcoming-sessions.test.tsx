@@ -37,6 +37,7 @@ function makeClass(overrides: Partial<StudentClass> = {}): StudentClass {
 	return {
 		id: "cls-1",
 		name: "IELTS 6.5",
+		type: "ielts",
 		level: "IELTS 6.5",
 		mode: "1:1",
 		schedule: '{"days":[1,4],"start":"19:00","end":"20:30"}',

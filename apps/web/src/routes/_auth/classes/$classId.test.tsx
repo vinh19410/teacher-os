@@ -382,6 +382,80 @@ describe("class detail → Buổi học tab", () => {
 		);
 	});
 
+	it("omits level and leading dot in curriculum card metadata for communication curriculum while preserving it for IELTS", async () => {
+		startKernelServer(
+			snapshotFixture({
+				classes: [
+					classRow({
+						id: "cl-1",
+						name: "Giao tiếp cơ bản",
+						type: "communication",
+						level: "",
+						skills: [],
+						syllabusId: "sy-comm",
+					}),
+					classRow({
+						id: "cl-2",
+						name: "IELTS Writing",
+						type: "ielts",
+						level: "Band 7.0",
+						skills: ["Writing"],
+						syllabusId: "sy-ielts",
+					}),
+				],
+				syllabi: [
+					syllabusRow({
+						id: "sy-comm",
+						name: "Giáo trình Giao tiếp",
+						type: "communication",
+						level: "Band 6.0",
+						skills: [],
+						classId: "cl-1",
+						totalLessons: 2,
+						modules: [
+							{
+								id: "m-comm",
+								title: "Module 1",
+								description: "",
+								lessons: [
+									lesson("lc-1", "Chào hỏi"),
+									lesson("lc-2", "Giới thiệu"),
+								],
+							},
+						],
+					}),
+					syllabusRow({
+						id: "sy-ielts",
+						name: "Giáo trình IELTS",
+						type: "ielts",
+						level: "Band 7.0",
+						skills: ["Writing"],
+						classId: "cl-2",
+						totalLessons: 1,
+						modules: [
+							{
+								id: "m-ielts",
+								title: "Module 1",
+								description: "",
+								lessons: [lesson("li-1", "Task 1")],
+							},
+						],
+					}),
+				],
+			}),
+		);
+		renderWithKernel(<RerenderableClassDetail />);
+		fireEvent.click(await screen.findByRole("tab", { name: "Giáo trình" }));
+		expect(screen.getByText("Giao tiếp · 2 buổi")).toBeTruthy();
+		expect(screen.queryByText(/Band 6\.0/)).toBeNull();
+
+		routerState.params = { classId: "cl-2" };
+		fireEvent.click(screen.getByTestId("rerender"));
+		await screen.findByRole("heading", { name: "IELTS Writing" });
+		fireEvent.click(screen.getByRole("tab", { name: "Giáo trình" }));
+		expect(screen.getByText("Band 7.0 · Writing · 1 buổi")).toBeTruthy();
+	});
+
 	it("offers importing a template when the class has no syllabus", async () => {
 		startKernelServer(
 			snapshotFixture({

@@ -1,4 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
+import { classTypeUsesBand } from "@teacher-os/api/contracts";
 import { canManageClassStatus } from "@teacher-os/auth/role";
 import { AlertTriangle } from "lucide-react";
 import { useState } from "react";
@@ -104,6 +105,7 @@ export function ClassRosterTab({
 	} | null>(null);
 
 	const isPaused = cls.status === "paused";
+	const showTargetBand = classTypeUsesBand(cls.type);
 	const canManageRoster = canManageClassStatus(data.viewer?.role ?? "teacher");
 	const hasOtherActiveClass = (studentId: string) =>
 		data.enrollments.some(
@@ -128,13 +130,11 @@ export function ClassRosterTab({
 		<>
 			<Card className="p-0">
 				<DataTable
-					headers={[
-						"Học viên",
-						"Đăng ký",
-						"Band mục tiêu",
-						"Học phí",
-						"Thao tác",
-					]}
+					headers={
+						showTargetBand
+							? ["Học viên", "Đăng ký", "Band mục tiêu", "Học phí", "Thao tác"]
+							: ["Học viên", "Đăng ký", "Học phí", "Thao tác"]
+					}
 					emptyMessage="Chưa có học viên nào trong lớp."
 					rows={rosterEntries.map(({ student: s, isInvited }) => {
 						const targetStatus = isInvited ? "invited" : "active";
@@ -179,7 +179,9 @@ export function ClassRosterTab({
 								// chỉ có targetBand) → hiện band mục tiêu, không bịa band
 								// hiện tại.
 								// #625: Hiện "—" trần khi học viên chưa đặt mục tiêu (targetBand là "—" hoặc rỗng)
-								<RosterTargetBandCell key="b" targetBand={s.targetBand} />,
+								...(showTargetBand
+									? [<RosterTargetBandCell key="b" targetBand={s.targetBand} />]
+									: []),
 								<RosterTuitionCell
 									key="fee"
 									debt={debt}

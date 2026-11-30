@@ -1,7 +1,10 @@
 import {
 	type ClassStatus,
+	type ClassType,
+	classTypeUsesBand,
 	type EnrollmentStatus,
 	MAX_PACK_DAYS,
+	normalizeClassLevel,
 	RECORDING_STATUSES,
 	type RecordingSource,
 	type RecordingStatus,
@@ -51,6 +54,7 @@ import { loadExistingHolidayDates } from "./holidays";
 export const studentClassColumns = {
 	id: classTable.id,
 	name: classTable.name,
+	type: classTable.type,
 	level: classTable.level,
 	mode: classTable.mode,
 	schedule: classTable.schedule,
@@ -64,6 +68,7 @@ export const studentClassColumns = {
 interface StudentClassRow {
 	id: string;
 	name: string;
+	type: string;
 	level: string;
 	mode: string;
 	schedule: string;
@@ -177,10 +182,13 @@ export function toStudentClass(
 	nextSession: StudentNextSession | null,
 	teacher: StudentTeacher | null,
 ): StudentClass {
+	const type: ClassType =
+		row.type === "communication" ? "communication" : "ielts";
 	return {
 		id: row.id,
 		name: row.name,
-		level: row.level,
+		type,
+		level: normalizeClassLevel(type, row.level),
 		mode: row.mode,
 		schedule: formatSchedule(row.schedule),
 		sessionsDone: row.sessionsDone,
@@ -227,6 +235,7 @@ export async function loadClassAssignmentItems(
 			title: classAssignment.title,
 			classId: classAssignment.classId,
 			className: classTable.name,
+			classType: classTable.type,
 			due: classAssignment.due,
 			dueAt: classAssignment.dueAt,
 			availableAt: classAssignment.availableAt,
@@ -443,6 +452,12 @@ export async function loadClassAssignmentItems(
 			row.studyPackStatus === "active" || row.studyPackStatus === "cancelled"
 				? row.studyPackStatus
 				: null;
+		const resolvedClassType: ClassType | undefined =
+			row.classType === "communication"
+				? "communication"
+				: row.classType === "ielts"
+					? "ielts"
+					: undefined;
 
 		return {
 			id: row.id,
@@ -450,13 +465,17 @@ export async function loadClassAssignmentItems(
 			source: "class_assignment" as const,
 			classId: row.classId,
 			className: row.className ?? null,
+			...(resolvedClassType ? { classType: resolvedClassType } : {}),
 			due: row.due,
 			dueAt: row.dueAt ? row.dueAt.toISOString() : null,
 			submittedAt:
 				row.attemptStatus === "submitted" && row.attemptSubmittedAt
 					? row.attemptSubmittedAt.toISOString()
 					: (row.submittedAt ?? null),
-			scores: parsedScores.success ? parsedScores.data : null,
+			scores:
+				classTypeUsesBand(resolvedClassType) && parsedScores.success
+					? parsedScores.data
+					: null,
 			skill: row.skill,
 			gradedAt: row.gradedAt ? row.gradedAt.toISOString() : null,
 			...(row.writingPart !== null ? { hasWriting: true } : {}),

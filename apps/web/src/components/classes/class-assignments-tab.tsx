@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { classTypeUsesBand } from "@teacher-os/api/contracts";
 import { formatBand, hasGradableTask } from "@teacher-os/api/lib/ielts-band";
 import {
 	formatObjectiveScore,
@@ -99,16 +100,18 @@ function isAssignmentGradable(
 function TargetGradeActions({
 	target,
 	studentName,
+	showBand,
 }: {
 	target: ClassAssignment["targets"][number];
 	studentName: string;
+	showBand: boolean;
 }) {
 	if (!target.attemptId) return null;
 	if (hasValidGradedBand(target)) {
 		return (
 			<>
 				<StatusTag tone="ok">
-					{`Đã chấm · Band ${formatBand(target.band)}`}
+					{showBand ? `Đã chấm · Band ${formatBand(target.band)}` : "Đã chấm"}
 				</StatusTag>
 				<Link
 					to="/grading/$attemptId"
@@ -145,6 +148,7 @@ export function ClassAssignmentsTab({
 	busy = false,
 }: ClassAssignmentsTabProps) {
 	const { data, studentById } = useData();
+	const showBand = classTypeUsesBand(classGroup.type);
 	const effectiveNowMs = Date.now();
 	const todayVN = vietnamTodayISO(new Date(effectiveNowMs));
 	const canSupplement =
@@ -455,6 +459,7 @@ export function ClassAssignmentsTab({
 															<TargetGradeActions
 																target={target}
 																studentName={s?.name ?? target.studentId}
+																showBand={showBand}
 															/>
 														) : target.attemptId ? (
 															<Link

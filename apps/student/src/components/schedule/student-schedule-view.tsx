@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import {
+	classTypeUsesBand,
 	RECORDING_RETENTION_DAYS,
 	type StudentClass,
 	type StudentScheduleLesson,
@@ -342,7 +343,7 @@ export function StudentScheduleView({
 													</div>
 												)}
 
-												{cls.level && (
+												{classTypeUsesBand(cls.type) && cls.level && (
 													<div className="flex items-center gap-2 text-muted-foreground">
 														<GraduationCap
 															aria-hidden="true"

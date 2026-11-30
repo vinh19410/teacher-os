@@ -1,3 +1,4 @@
+import { classTypeUsesBand } from "@teacher-os/api/contracts";
 import { useState } from "react";
 
 import { ImportSyllabusModal } from "@/components/modals/import-syllabus-modal";
@@ -50,11 +51,17 @@ export function CurriculumManagementSection({
 					<div className="min-w-0 flex-1">
 						<div className="font-semibold text-sm">{sy.name}</div>
 						<div className="text-muted-foreground text-xs">
-							{sy.level} ·{" "}
-							{sy.skills.length > 0
-								? sy.skills.join(", ")
-								: CLASS_TYPE_LABELS[sy.type]}{" "}
-							· {sy.totalLessons} buổi
+							{[
+								classTypeUsesBand(cls.type) && classTypeUsesBand(sy.type)
+									? sy.level.trim()
+									: "",
+								sy.skills.length > 0
+									? sy.skills.join(", ")
+									: CLASS_TYPE_LABELS[sy.type],
+								`${sy.totalLessons} buổi`,
+							]
+								.filter(Boolean)
+								.join(" · ")}
 						</div>
 						{syncState.kind !== "no-curriculum" ? (
 							<div className="mt-1 flex items-center gap-1.5 text-muted-foreground text-xs">
