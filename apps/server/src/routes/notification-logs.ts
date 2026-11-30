@@ -94,7 +94,7 @@ export function notificationLogRoutes(deps: NotificationLogRouteDeps) {
 			status ? eq(notificationRecord.status, status) : undefined,
 		);
 
-		const [rows, totalRows, statusGroups] = await Promise.all([
+		const [rows, totalRows, statusGroups] = await db.batch([
 			db
 				.select({
 					id: notificationRecord.id,

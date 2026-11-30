@@ -9,7 +9,7 @@ import * as schema from "@teacher-os/db/schema/index";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
-import { beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { buildApp, type Db } from "../app";
 import { computeReminders, type ReminderScope } from "./dashboard-reminders";
 
@@ -1153,5 +1153,26 @@ describe("computeReminders — overdue attendance", () => {
 		expect(v2Body.attendance.today).toBe(0);
 		expect(v2Body.attendance.overdue).toBe(1);
 		expect(v2Body.attendance.items[0]?.date).toBe("2026-10-20");
+	});
+
+	test("computeReminders gom toàn bộ truy vấn vào đúng 1 lời gọi db.batch cho cả org và assigned", async () => {
+		const batchSpy = vi.spyOn(isoDb, "batch");
+		await computeReminders(isoDb, "org-1", { kind: "org", finance: true }, NOW);
+		expect(batchSpy).toHaveBeenCalledTimes(1);
+
+		batchSpy.mockClear();
+		const manyClassIds = Array.from({ length: 65 }, (_, i) => `cls-batch-${i}`);
+		await computeReminders(
+			isoDb,
+			"org-1",
+			{
+				kind: "assigned",
+				classIds: ["cls-found", ...manyClassIds],
+				finance: false,
+			},
+			NOW,
+		);
+		expect(batchSpy).toHaveBeenCalledTimes(1);
+		batchSpy.mockRestore();
 	});
 });
