@@ -4562,6 +4562,34 @@ export type VocabStudentProgressResponse = z.infer<
 	typeof vocabStudentProgressResponseSchema
 >;
 
+export const vocabProgressOverviewStudentSchema = z
+	.object({
+		studentId: z.string().min(1),
+		name: z.string(),
+		phone: z.string(),
+		email: z.string(),
+		streak: z.number().int().min(0),
+		lastActivityAt: z.string().nullable(),
+		decks: z.array(vocabStudentProgressDeckSchema),
+		activity30Days: z.array(vocabStudentProgressActivityDaySchema).length(30),
+	})
+	.strict();
+export type VocabProgressOverviewStudent = z.infer<
+	typeof vocabProgressOverviewStudentSchema
+>;
+
+export const vocabProgressOverviewResponseSchema = z
+	.object({
+		todayISO: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+		scope: z.enum(["class", "unassigned", "student"]),
+		classId: z.string().nullable(),
+		students: z.array(vocabProgressOverviewStudentSchema),
+	})
+	.strict();
+export type VocabProgressOverviewResponse = z.infer<
+	typeof vocabProgressOverviewResponseSchema
+>;
+
 export const vocabSuggestionItemSchema = z
 	.object({
 		id: z.string().min(1),
