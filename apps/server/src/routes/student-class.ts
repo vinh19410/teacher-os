@@ -1,4 +1,6 @@
 import {
+	ATTENDANCE_STATUSES,
+	type AttendanceStatus,
 	type ClassStatus,
 	type ClassType,
 	classTypeUsesBand,
@@ -129,6 +131,7 @@ export async function loadNextSession(
 			dur: lesson.dur,
 			topic: lesson.topic,
 			status: lesson.status,
+			attendance: lesson.attendance,
 			zoom: lesson.zoom,
 		})
 		.from(lesson)
@@ -144,6 +147,9 @@ export async function loadNextSession(
 		.orderBy(asc(lesson.date), asc(lesson.day), asc(lesson.time));
 	for (const row of rows) {
 		if (row.date == null) continue;
+		if (row.status === "absent" && row.attendance === "excused_shift") {
+			continue;
+		}
 		const end = vietnamSessionEndMs(row.date, row.time, row.dur);
 		// time lệch format (end == null) → không đoán, coi là chưa kết thúc
 		// (phòng thủ invariant vỡ, nhất quán NaN→false với client #393).
@@ -578,12 +584,22 @@ export function toStudentClassLessonWithMeeting(
 		time: string;
 		dur: number;
 		status: string;
+		attendance?: string | null;
 		topic: string;
 		zoom?: string;
 	},
 	meeting?: ClassSessionMeetingProjection,
 	now: Date = new Date(),
+	absenceInfo?: {
+		absenceShiftedToDate?: string | null;
+		makeupFromDate?: string | null;
+	},
 ): StudentClassLesson {
+	const safeAttendance =
+		row.attendance &&
+		(ATTENDANCE_STATUSES as readonly string[]).includes(row.attendance)
+			? (row.attendance as AttendanceStatus)
+			: undefined;
 	const isInactive = row.status === "cancelled" || row.status === "holiday";
 	const rawJoinUrl = !isInactive
 		? row.zoom?.trim() || meeting?.joinUrl?.trim() || ""
@@ -635,6 +651,13 @@ export function toStudentClassLessonWithMeeting(
 		time: row.time,
 		dur: row.dur,
 		status: row.status,
+		...(safeAttendance !== undefined ? { attendance: safeAttendance } : {}),
+		...(absenceInfo?.absenceShiftedToDate
+			? { absenceShiftedToDate: absenceInfo.absenceShiftedToDate }
+			: {}),
+		...(absenceInfo?.makeupFromDate
+			? { makeupFromDate: absenceInfo.makeupFromDate }
+			: {}),
 		topic: row.topic,
 		...(hasZoom ? { hasZoom: true } : {}),
 		...(recordingUrl ? { recordingUrl } : {}),

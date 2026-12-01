@@ -1,4 +1,7 @@
-import { normalizeClassLevel } from "@teacher-os/api/contracts";
+import {
+	lessonStatusForAttendance,
+	normalizeClassLevel,
+} from "@teacher-os/api/contracts";
 import type { CurriculumTarget, KernelAction } from "./data-actions";
 import type {
 	ClassGroup,
@@ -64,6 +67,21 @@ export function reducer(state: MockData, action: KernelAction): MockData {
 				...state,
 				lessons: state.lessons.map((l) =>
 					l.id === action.lessonId ? { ...l, status: "completed" } : l,
+				),
+			};
+		}
+		case "set-lesson-attendance": {
+			return {
+				...state,
+				lessons: state.lessons.map((l) =>
+					l.id === action.lessonId
+						? {
+								...l,
+								status: lessonStatusForAttendance(action.attendance),
+								attendance: action.attendance,
+								attendanceNote: action.note,
+							}
+						: l,
 				),
 			};
 		}

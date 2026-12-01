@@ -66,13 +66,16 @@ describe("AttendanceSessionRow", () => {
 			name: /Trạng thái điểm danh của Nguyễn Minh Anh/,
 		});
 		expect(within(group1).getByRole("radio", { name: "Có mặt" })).toBeTruthy();
-		expect(
-			within(group1).getByRole("radio", { name: "Vắng có phép" }),
-		).toBeTruthy();
-		expect(
-			within(group1).getByRole("radio", { name: "Vắng không phép" }),
-		).toBeTruthy();
 		expect(within(group1).getByRole("radio", { name: "Đi muộn" })).toBeTruthy();
+		expect(
+			within(group1).getByRole("radio", { name: /Vắng dời buổi/ }),
+		).toBeTruthy();
+		expect(
+			within(group1).getByRole("radio", { name: "Vắng không bù" }),
+		).toBeTruthy();
+		expect(
+			within(group1).getByRole("radio", { name: "Bảo lưu buổi" }),
+		).toBeTruthy();
 
 		// Phím mũi tên đổi lựa chọn trong radiogroup.
 		const presentRadio = within(group1).getByRole("radio", { name: "Có mặt" });
@@ -80,10 +83,10 @@ describe("AttendanceSessionRow", () => {
 		expect(presentRadio.getAttribute("aria-checked")).toBe("true");
 
 		fireEvent.keyDown(presentRadio, { key: "ArrowRight" });
-		const excusedRadio = within(group1).getByRole("radio", {
-			name: "Vắng có phép",
+		const lateRadio = within(group1).getByRole("radio", {
+			name: "Đi muộn",
 		});
-		expect(excusedRadio.getAttribute("aria-checked")).toBe("true");
+		expect(lateRadio.getAttribute("aria-checked")).toBe("true");
 	});
 
 	test("bấm lưu khi còn học viên chưa chọn trạng thái -> mở modal xác nhận; quay lại chỉnh thì không gọi onSave, hiện cảnh báo thiếu và focus dòng thiếu đầu tiên", () => {
@@ -484,5 +487,71 @@ describe("AttendanceSessionRow", () => {
 		expect(screen.getByText("24/11/2026")).toBeTruthy();
 		expect(screen.getByText("Quá hạn")).toBeTruthy();
 		expect(screen.queryByText("Chưa điểm danh")).toBeNull();
+	});
+
+	test("hiển thị bộ đếm (X/3), khóa Vắng dời buổi khi đạt 3/3 và phím mũi tên bỏ qua mục bị khóa", () => {
+		const sessionWithQuota: DailyAttendanceSession = {
+			...DATED_SESSION,
+			students: [
+				{
+					lessonId: "l-1",
+					studentId: "s-1",
+					studentName: "Nguyễn Minh Anh",
+					attendance: "late",
+					note: "",
+					excusedShiftUsed: 3,
+					excusedShiftLimit: 3,
+					makeupDate: null,
+				},
+				{
+					lessonId: "l-2",
+					studentId: "s-2",
+					studentName: "Trần Hoàng Nam",
+					attendance: "excused_shift",
+					note: "",
+					excusedShiftUsed: 1,
+					excusedShiftLimit: 3,
+					makeupDate: "2026-11-16",
+				},
+			],
+		};
+
+		render(
+			<AttendanceSessionRow
+				session={sessionWithQuota}
+				expanded={true}
+				onToggle={() => {}}
+				isFutureDate={false}
+				onSave={vi.fn()}
+			/>,
+		);
+
+		const group1 = screen.getByRole("radiogroup", {
+			name: /Trạng thái điểm danh của Nguyễn Minh Anh/,
+		});
+		const shiftRadio1 = within(group1).getByRole("radio", {
+			name: /Vắng dời buổi/,
+		}) as HTMLButtonElement;
+		expect(shiftRadio1.disabled).toBe(true);
+		expect(shiftRadio1.textContent).toContain("3/3");
+
+		// Từ Đi muộn bấm ArrowRight sẽ bỏ qua Vắng dời buổi đang disabled sang Vắng không bù.
+		const lateRadio1 = within(group1).getByRole("radio", { name: "Đi muộn" });
+		fireEvent.keyDown(lateRadio1, { key: "ArrowRight" });
+		expect(
+			within(group1)
+				.getByRole("radio", { name: "Vắng không bù" })
+				.getAttribute("aria-checked"),
+		).toBe("true");
+
+		const group2 = screen.getByRole("radiogroup", {
+			name: /Trạng thái điểm danh của Trần Hoàng Nam/,
+		});
+		const shiftRadio2 = within(group2).getByRole("radio", {
+			name: /Vắng dời buổi/,
+		}) as HTMLButtonElement;
+		expect(shiftRadio2.disabled).toBe(false);
+		expect(shiftRadio2.textContent).toContain("1/3");
+		expect(screen.getByText("Đã dời sang 16/11")).toBeTruthy();
 	});
 });

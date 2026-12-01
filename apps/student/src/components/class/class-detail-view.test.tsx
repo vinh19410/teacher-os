@@ -622,4 +622,66 @@ describe("ClassDetailView — shared class materials tab", () => {
 		const ringGrid = screen.getByText("Buổi đã diễn ra").closest(".mb-8");
 		expect(ringGrid?.className).toContain("lg:grid-cols-4");
 	});
+
+	it("excludes absent excused_shift from totalSessions/held and excludes unexcused from attended in RingStats", () => {
+		const base = makeDetail("active");
+		const detailWithAbsences: StudentClassDetail = {
+			...base,
+			lessons: [
+				{
+					id: "l-present",
+					date: "2026-11-05",
+					day: 4,
+					time: "19:00",
+					dur: 90,
+					status: "completed",
+					attendance: "present",
+					topic: "Session 1",
+				},
+				{
+					id: "l-shift",
+					date: "2026-11-10",
+					day: 2,
+					time: "19:00",
+					dur: 90,
+					status: "absent",
+					attendance: "excused_shift",
+					absenceShiftedToDate: "2026-11-28",
+					topic: "Session 2",
+				},
+				{
+					id: "l-unexcused",
+					date: "2026-11-14",
+					day: 6,
+					time: "19:00",
+					dur: 90,
+					status: "completed",
+					attendance: "unexcused",
+					topic: "Session 3",
+				},
+				{
+					id: "l-makeup",
+					date: "2026-11-28",
+					day: 6,
+					time: "19:00",
+					dur: 90,
+					status: "upcoming",
+					makeupFromDate: "2026-11-10",
+					topic: "Session 2 (Bù)",
+				},
+			],
+		};
+
+		renderWithQueryClient(detailWithAbsences);
+
+		const sessionsRing = screen.getByText("Buổi đã diễn ra")
+			.parentElement as HTMLElement;
+		// 4 rows minus 1 excused_shift = 3 teaching sessions; held = 2 (l-present, l-unexcused)
+		expect(within(sessionsRing).getByText("2/3")).toBeTruthy();
+
+		const attendanceRing = screen.getByText("Chuyên cần")
+			.parentElement as HTMLElement;
+		// 1 attended (present) / 2 held = 50%
+		expect(within(attendanceRing).getByText("50%")).toBeTruthy();
+	});
 });

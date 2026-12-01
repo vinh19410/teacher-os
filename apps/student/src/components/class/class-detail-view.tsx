@@ -81,13 +81,20 @@ interface ClassRingStats {
 }
 
 function computeRingStats(detail: StudentClassDetail): ClassRingStats {
+	const isExcusedShift = (l: StudentClassDetail["lessons"][number]) =>
+		l.status === "absent" && l.attendance === "excused_shift";
 	const heldLessons = detail.lessons.filter(
-		(l) => l.status === "completed" || l.status === "absent",
+		(l) =>
+			(l.status === "completed" || l.status === "absent") && !isExcusedShift(l),
 	);
-	const attended = heldLessons.filter((l) => l.status === "completed").length;
-	// TOS-11 (I4): buổi `holiday` ("Nghỉ lễ — Đã dời lịch") không diễn ra,
-	// không trừ buổi — loại khỏi tổng để không hiện 24/25.
-	const teachingSessions = detail.lessons.filter((l) => l.status !== "holiday");
+	const attended = heldLessons.filter(
+		(l) => l.status === "completed" && l.attendance !== "unexcused",
+	).length;
+	// TOS-11 (I4): buổi `holiday` ("Nghỉ lễ — Đã dời lịch") và `excused_shift`
+	// (đã sinh buổi bù cuối khóa) không tính vào tổng số buổi để giữ nguyên mẫu số khóa.
+	const teachingSessions = detail.lessons.filter(
+		(l) => l.status !== "holiday" && !isExcusedShift(l),
+	);
 	const submitted = detail.assignments.filter(
 		(a) => a.submittedAt != null || a.gradedAt != null || a.scores != null,
 	);

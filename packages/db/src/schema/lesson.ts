@@ -1,5 +1,11 @@
 import { sql } from "drizzle-orm";
-import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import {
+	index,
+	integer,
+	sqliteTable,
+	text,
+	uniqueIndex,
+} from "drizzle-orm/sqlite-core";
 import { classTable } from "./class";
 import { enrollment } from "./enrollment";
 import { organization } from "./organization";
@@ -56,12 +62,14 @@ export const lesson = sqliteTable(
 		 */
 		status: text("status").notNull().default("upcoming"),
 		/**
-		 * TOS-7 (#440): trạng thái điểm danh chi tiết — `present | late |
-		 * excused | unexcused`. NULL = chưa ghi chi tiết (dòng cũ hoặc điểm
-		 * danh 1-click; quy ước hiển thị `NULL + completed` là "Có mặt").
-		 * Ánh xạ sang `status` (D2): present/late/unexcused → completed
-		 * (trừ buổi), excused → absent (không trừ) — hàm duy nhất
-		 * `lessonStatusForAttendance` ở @teacher-os/api contracts.
+		 * TOS-7 (#440) + #948: trạng thái điểm danh chi tiết — `present | late |
+		 * excused_shift | unexcused | excused`. NULL = chưa ghi chi tiết (dòng cũ
+		 * hoặc điểm danh 1-click; quy ước hiển thị `NULL + completed` là "Có mặt").
+		 * Ánh xạ sang `status` (D2): present/late/unexcused → completed (trừ buổi),
+		 * excused/excused_shift → absent (không trừ buổi; riêng `excused_shift`
+		 * giới hạn 3 buổi/enrollment và sinh buổi bù cuối khóa tại
+		 * `attendance_absence_shift`) — hàm duy nhất `lessonStatusForAttendance` ở
+		 * `@teacher-os/api/contracts`.
 		 */
 		attendance: text("attendance"),
 		/** Ghi chú học vụ của giáo viên (≤255). Teacher-only — không bao giờ chiếu vào /api/student. */
@@ -78,5 +86,52 @@ export const lesson = sqliteTable(
 		index("lesson_class_date_idx").on(table.classId, table.date),
 		// Tối ưu truy vấn cron nhắc link buổi học lọc theo ngày [today, tomorrow] và trạng thái upcoming.
 		index("lesson_date_status_idx").on(table.date, table.status),
+	],
+);
+
+/**
+ * #948: Liên kết 1-1 giữa buổi gốc vắng trong hạn mức 3 buổi (`excused_shift`)
+ * và buổi bù `upcoming` tự động sinh ở cuối khóa cho riêng `enrollmentId` đó.
+ * `uniqueIndex` trên `(enrollmentId, makeupDate)` chặn race condition khi hai
+ * request vắng dời buổi của cùng học viên chạy song song.
+ */
+export const attendanceAbsenceShift = sqliteTable(
+	"attendance_absence_shift",
+	{
+		id: text("id").primaryKey(),
+		orgId: text("org_id")
+			.notNull()
+			.references(() => organization.id, { onDelete: "cascade" }),
+		classId: text("class_id")
+			.notNull()
+			.references(() => classTable.id, { onDelete: "cascade" }),
+		enrollmentId: text("enrollment_id")
+			.notNull()
+			.references(() => enrollment.id, { onDelete: "cascade" }),
+		sourceLessonId: text("source_lesson_id")
+			.notNull()
+			.references(() => lesson.id, { onDelete: "cascade" }),
+		makeupLessonId: text("makeup_lesson_id")
+			.notNull()
+			.references(() => lesson.id, { onDelete: "cascade" }),
+		originalDate: text("original_date").notNull(),
+		makeupDate: text("makeup_date").notNull(),
+		createdAt: integer("created_at", { mode: "timestamp_ms" })
+			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
+			.notNull(),
+	},
+	(table) => [
+		uniqueIndex("attendance_absence_shift_source_uq").on(table.sourceLessonId),
+		uniqueIndex("attendance_absence_shift_makeup_uq").on(table.makeupLessonId),
+		uniqueIndex("attendance_absence_shift_enrollment_makeup_uq").on(
+			table.enrollmentId,
+			table.makeupDate,
+		),
+		index("attendance_absence_shift_org_idx").on(table.orgId),
+		index("attendance_absence_shift_enrollment_idx").on(
+			table.orgId,
+			table.enrollmentId,
+		),
+		index("attendance_absence_shift_class_idx").on(table.orgId, table.classId),
 	],
 );

@@ -893,4 +893,104 @@ describe("StudentScheduleView component", () => {
 		expect(commCard.textContent).not.toContain("Trình độ:");
 		expect(commCard.textContent).not.toContain("IELTS 7.0");
 	});
+
+	it("17. Phân biệt 3 loại vắng, giữ nguyên 'Vắng' cũ và hiển thị badge Buổi bù (từ dd/MM)", () => {
+		const lessonsWithAbsences: StudentScheduleLesson[] = [
+			{
+				id: "les-shift",
+				classId: "cls-1",
+				className: "IELTS 6.5A",
+				date: "2026-11-01",
+				day: 7,
+				time: "18:00",
+				dur: 90,
+				status: "absent",
+				attendance: "excused_shift",
+				absenceShiftedToDate: "2026-11-22",
+				topic: "Task 1 Maps",
+			},
+			{
+				id: "les-excused",
+				classId: "cls-1",
+				className: "IELTS 6.5A",
+				date: "2026-11-03",
+				day: 2,
+				time: "18:00",
+				dur: 90,
+				status: "absent",
+				attendance: "excused",
+				topic: "Task 2 Opinion",
+			},
+			{
+				id: "les-unexcused",
+				classId: "cls-1",
+				className: "IELTS 6.5A",
+				date: "2026-11-04",
+				day: 3,
+				time: "18:00",
+				dur: 90,
+				status: "completed",
+				attendance: "unexcused",
+				topic: "Reading True/False",
+			},
+			{
+				id: "les-legacy-abs",
+				classId: "cls-1",
+				className: "IELTS 6.5A",
+				date: "2026-11-05",
+				day: 4,
+				time: "18:00",
+				dur: 90,
+				status: "absent",
+				topic: "Legacy absent",
+			},
+			{
+				id: "les-makeup",
+				classId: "cls-1",
+				className: "IELTS 6.5A",
+				date: "2026-11-22",
+				day: 7,
+				time: "18:00",
+				dur: 90,
+				status: "upcoming",
+				makeupFromDate: "2026-11-01",
+				topic: "Task 1 Maps (Bù)",
+			},
+		];
+
+		render(
+			<StudentScheduleView
+				classes={MOCK_CLASSES}
+				lessons={lessonsWithAbsences}
+				now={FIXED_NOW}
+				selectedTab="all"
+			/>,
+		);
+
+		expect(
+			within(screen.getByTestId("session-row-les-shift")).getByText(
+				"Vắng dời buổi · Bù 22/11",
+			),
+		).toBeTruthy();
+		expect(
+			within(screen.getByTestId("session-row-les-excused")).getByText(
+				"Bảo lưu buổi",
+			),
+		).toBeTruthy();
+		expect(
+			within(screen.getByTestId("session-row-les-unexcused")).getByText(
+				"Vắng không bù",
+			),
+		).toBeTruthy();
+		expect(
+			within(screen.getByTestId("session-row-les-legacy-abs")).getByText(
+				"Vắng",
+			),
+		).toBeTruthy();
+		expect(
+			within(screen.getByTestId("session-row-les-makeup")).getByText(
+				"Buổi bù (từ 01/11)",
+			),
+		).toBeTruthy();
+	});
 });

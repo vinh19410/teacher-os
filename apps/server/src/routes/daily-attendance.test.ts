@@ -691,7 +691,7 @@ describe("PUT /api/classes/:id/sessions/:date/attendance", () => {
 			},
 		);
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ updated: 4, recorded: true });
+		expect(await res.json()).toMatchObject({ updated: 4, recorded: true });
 
 		const rows = await db
 			.select()
@@ -1663,5 +1663,128 @@ describe("computeOverdueAttendance — GET /api/attendance/overdue", () => {
 		expect(body.sessions).toHaveLength(100);
 		expect(body.hasMore).toBe(true);
 		expect(body.sessions[0]?.date).toBe("2026-10-25");
+	});
+
+	test("cổng ?v=2 trên /daily và /overdue trả hạn mức 3 + excused_shift + makeupDate; mặc định ?v=1 map về excused và bỏ field mới", async () => {
+		const pastDate = "2026-10-19"; // trước NOW_MONDAY (2026-10-26)
+		await db.insert(schema.classTable).values({
+			id: "cls-v2",
+			orgId: "org-1",
+			name: "Lớp V2",
+			schedule: JSON.stringify({ days: [0], start: "19:00", end: "20:30" }),
+			startDate: pastDate,
+			sessionsTotal: 2,
+			status: "active",
+		});
+		await db.insert(schema.student).values({
+			id: "s-v2",
+			orgId: "org-1",
+			name: "An V2",
+		});
+		await db.insert(schema.enrollment).values({
+			id: "e-v2",
+			orgId: "org-1",
+			classId: "cls-v2",
+			studentId: "s-v2",
+			status: "active",
+		});
+		await db.insert(schema.lesson).values([
+			{
+				id: "l-v2-past",
+				orgId: "org-1",
+				classId: "cls-v2",
+				enrollmentId: "e-v2",
+				day: 1,
+				time: "19:00",
+				dur: 90,
+				date: pastDate,
+				status: "absent",
+				attendance: "excused_shift",
+				attendanceNote: "Nghỉ",
+			},
+			{
+				id: "l-v2-today-upcoming",
+				orgId: "org-1",
+				classId: "cls-v2",
+				enrollmentId: "e-v2",
+				day: 1,
+				time: "19:00",
+				dur: 90,
+				date: MONDAY_ISO,
+				status: "upcoming",
+			},
+			{
+				id: "l-v2-overdue",
+				orgId: "org-1",
+				classId: "cls-v2",
+				enrollmentId: "e-v2",
+				day: 1,
+				time: "19:00",
+				dur: 90,
+				date: "2026-10-12",
+				status: "upcoming",
+			},
+		]);
+		await db.insert(schema.attendanceAbsenceShift).values({
+			id: "sh-v2",
+			orgId: "org-1",
+			classId: "cls-v2",
+			enrollmentId: "e-v2",
+			sourceLessonId: "l-v2-past",
+			makeupLessonId: "l-v2-today-upcoming",
+			originalDate: pastDate,
+			makeupDate: MONDAY_ISO,
+		});
+
+		const app = createApp(db, () => NOW_MONDAY);
+
+		// ?v=1 trên /daily
+		const dailyV1Res = await app.request(
+			`/api/attendance/daily?date=${pastDate}`,
+			{ headers: TEACHER },
+		);
+		expect(dailyV1Res.status).toBe(200);
+		const dailyV1 = dailyAttendanceResponseSchema.parse(
+			await dailyV1Res.json(),
+		);
+		const stV1 = dailyV1.sessions[0]?.students[0];
+		expect(stV1?.attendance).toBe("excused");
+		expect("excusedShiftUsed" in (stV1 ?? {})).toBe(false);
+		expect("makeupDate" in (stV1 ?? {})).toBe(false);
+
+		// ?v=2 trên /daily
+		const dailyV2Res = await app.request(
+			`/api/attendance/daily?date=${pastDate}&v=2`,
+			{ headers: TEACHER },
+		);
+		expect(dailyV2Res.status).toBe(200);
+		const dailyV2 = dailyAttendanceResponseSchema.parse(
+			await dailyV2Res.json(),
+		);
+		expect(dailyV2.sessions[0]?.students[0]).toMatchObject({
+			attendance: "excused_shift",
+			excusedShiftUsed: 1,
+			excusedShiftLimit: 3,
+			makeupDate: MONDAY_ISO,
+		});
+
+		// ?v=1 vs ?v=2 trên /overdue
+		const ovV1Res = await app.request("/api/attendance/overdue", {
+			headers: TEACHER,
+		});
+		const ovV1 = overdueAttendanceResponseSchema.parse(await ovV1Res.json());
+		expect("excusedShiftUsed" in (ovV1.sessions[0]?.students[0] ?? {})).toBe(
+			false,
+		);
+
+		const ovV2Res = await app.request("/api/attendance/overdue?v=2", {
+			headers: TEACHER,
+		});
+		const ovV2 = overdueAttendanceResponseSchema.parse(await ovV2Res.json());
+		expect(ovV2.sessions[0]?.students[0]).toMatchObject({
+			excusedShiftUsed: 1,
+			excusedShiftLimit: 3,
+			makeupDate: null,
+		});
 	});
 });
