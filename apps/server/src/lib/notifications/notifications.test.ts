@@ -8,7 +8,7 @@ import { membership } from "@teacher-os/db/schema/membership";
 import { notificationRecord } from "@teacher-os/db/schema/notification-record";
 import { organization } from "@teacher-os/db/schema/organization";
 import { student } from "@teacher-os/db/schema/student";
-import { and, eq } from "drizzle-orm";
+import { and, DrizzleQueryError, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeAll, describe, expect, test, vi } from "vitest";
@@ -18,6 +18,7 @@ import {
 	deliverNotifications,
 	renderHtml,
 	renderText,
+	sanitizeDeliveryError,
 } from "./deliver";
 import {
 	DEFAULT_EMIT_SEND_INTERVAL_MS,
@@ -2237,5 +2238,176 @@ describe("pacing sendIntervalMs và clamp limit requeue (#1110)", () => {
 		);
 		expect(resNaN.response.requeued).toBe(5);
 		expect(resNaN.response.remaining).toBe(0);
+	});
+});
+
+describe("sanitizeDeliveryError", () => {
+	test("che phần params của DrizzleQueryError (thô, bọc prefix, lặp tiền tố, nhiều dòng) và giữ nguyên thông điệp thường", () => {
+		const drizzleErr = new DrizzleQueryError(
+			"SELECT * FROM student WHERE email = ?",
+			["minh@gmail.com", "Minh Tran"],
+		);
+		const direct = sanitizeDeliveryError(drizzleErr.message);
+		expect(direct.rawError).toContain(
+			"Failed query: SELECT * FROM student WHERE email = ?",
+		);
+		expect(direct.rawError).toContain("params: [REDACTED]");
+		expect(direct.rawError).not.toContain("minh@gmail.com");
+		expect(direct.rawError).not.toContain("Minh Tran");
+		expect(direct.failedError).toBe(
+			`${NOTIFICATION_ERROR_CODES.DELIVERY_FAILED}: ${direct.rawError}`,
+		);
+
+		const wrapped = sanitizeDeliveryError(
+			"DrizzleQueryError: Failed query: SELECT 1\nparams: minh@gmail.com,Minh Tran",
+		);
+		expect(wrapped.rawError).toBe(
+			"DrizzleQueryError: Failed query: SELECT 1\nparams: [REDACTED]",
+		);
+		expect(wrapped.rawError).not.toContain("minh@gmail.com");
+
+		const newlineWrapped = sanitizeDeliveryError(
+			"DB wrapper failed\nFailed query: SELECT 1\nparams: minh@gmail.com",
+		);
+		expect(newlineWrapped.rawError).toBe(
+			"DB wrapper failed\nFailed query: SELECT 1\nparams: [REDACTED]",
+		);
+		expect(newlineWrapped.rawError).not.toContain("minh@gmail.com");
+
+		const doublePrefixed = sanitizeDeliveryError(
+			`${NOTIFICATION_ERROR_CODES.DELIVERY_FAILED}: ${NOTIFICATION_ERROR_CODES.DELIVERY_FAILED}: Failed query: UPDATE notification_record SET body = ? WHERE id = ?\nparams: secret@example.com,Nguyen Van A`,
+		);
+		expect(doublePrefixed.rawError).toBe(
+			"Failed query: UPDATE notification_record SET body = ? WHERE id = ?\nparams: [REDACTED]",
+		);
+		expect(doublePrefixed.failedError).toBe(
+			`${NOTIFICATION_ERROR_CODES.DELIVERY_FAILED}: Failed query: UPDATE notification_record SET body = ? WHERE id = ?\nparams: [REDACTED]`,
+		);
+		expect(doublePrefixed.failedError).not.toContain("secret@example.com");
+		expect(doublePrefixed.failedError).not.toContain("Nguyen Van A");
+
+		const multilineParams = sanitizeDeliveryError(
+			"Failed query: INSERT INTO notification_record VALUES (?)\r\nparams: line1\nminh@gmail.com\nMinh Tran",
+		);
+		expect(multilineParams.rawError).toBe(
+			"Failed query: INSERT INTO notification_record VALUES (?)\nparams: [REDACTED]",
+		);
+		expect(multilineParams.rawError).not.toContain("minh@gmail.com");
+
+		const nonDrizzle = sanitizeDeliveryError(
+			"upstream validation failed\nparams: invalid field",
+		);
+		expect(nonDrizzle.rawError).toBe(
+			"upstream validation failed\nparams: invalid field",
+		);
+	});
+
+	test("che Bearer token, Resend API key, cắt <= 500 ký tự và xử lý chuỗi rỗng", () => {
+		const longTail = "x".repeat(600);
+		const combined = sanitizeDeliveryError(
+			`Authorization: Bearer secret-jwt-123 key=re_live_abc_999 ${longTail}`,
+		);
+		expect(combined.rawError).toContain("Bearer [REDACTED]");
+		expect(combined.rawError).toContain("key=[REDACTED]");
+		expect(combined.rawError).not.toContain("secret-jwt-123");
+		expect(combined.rawError).not.toContain("re_live_abc_999");
+		expect(combined.rawError.length).toBeLessThanOrEqual(500);
+		expect(combined.failedError.length).toBeLessThanOrEqual(500);
+
+		const blank = sanitizeDeliveryError("   ");
+		expect(blank.rawError).toBe("Unknown delivery error");
+		expect(blank.failedError).toBe(
+			`${NOTIFICATION_ERROR_CODES.DELIVERY_FAILED}: Unknown delivery error`,
+		);
+	});
+
+	test("deliverNotifications che params của DrizzleQueryError trước khi lưu lastError vào DB khi db.update lỗi", async () => {
+		const client = createClient({ url: "file::memory:" });
+		const localLibsql = drizzle(client, { schema });
+		await migrate(localLibsql, { migrationsFolder: MIGRATIONS_DIR });
+		const realDb = localLibsql as unknown as Db;
+
+		await localLibsql
+			.insert(organization)
+			.values({ id: "org-upd-err", name: "Academy Update Err" });
+		await localLibsql.insert(student).values({
+			id: "stu-upd-err",
+			orgId: "org-upd-err",
+			name: "Minh Tran",
+			email: "minh@gmail.com",
+		});
+		await localLibsql.insert(notificationRecord).values({
+			id: "nt-upd-err",
+			orgId: "org-upd-err",
+			studentId: "stu-upd-err",
+			eventType: "class_enrolled",
+			eventGroup: "class_invite",
+			idempotencyKey: "class_enrolled:upd-err",
+			title: "Mời lớp",
+			body: "Nội dung",
+			channels: "email,in_app",
+			recipientEmail: "minh@gmail.com",
+			status: "queued",
+			retryCount: 0,
+		});
+
+		const dbWithFailingSuccessUpdate = new Proxy(realDb, {
+			get(target, prop, receiver) {
+				if (prop === "update") {
+					return (...args: unknown[]) => {
+						const builder = Reflect.apply(
+							target.update as (...a: unknown[]) => {
+								set: (vals: Record<string, unknown>) => {
+									where: (...w: unknown[]) => unknown;
+								};
+							},
+							target,
+							args,
+						);
+						const origSet = builder.set.bind(builder);
+						builder.set = (vals: Record<string, unknown>) => {
+							const setChain = origSet(vals);
+							if ("sentAt" in vals) {
+								return {
+									where: async () => {
+										throw new DrizzleQueryError(
+											"UPDATE notification_record SET status = ?, sent_at = ? WHERE id = ?",
+											["sent", "minh@gmail.com", "Minh Tran"],
+										);
+									},
+								};
+							}
+							return setChain;
+						};
+						return builder;
+					};
+				}
+				const value: unknown = Reflect.get(target, prop, receiver);
+				return typeof value === "function"
+					? (value as (...args: unknown[]) => unknown).bind(target)
+					: value;
+			},
+		}) as Db;
+
+		await deliverNotifications(
+			dbWithFailingSuccessUpdate,
+			fakeMailer(),
+			["nt-upd-err"],
+			"https://student.example.com",
+			{ retryDelaysMs: [0, 0] },
+		);
+
+		const [row] = await localLibsql
+			.select()
+			.from(notificationRecord)
+			.where(eq(notificationRecord.id, "nt-upd-err"));
+		expect(row?.status).toBe("failed");
+		expect(row?.retryCount).toBe(3);
+		expect(row?.lastError).toContain(
+			`${NOTIFICATION_ERROR_CODES.DELIVERY_FAILED}: Failed query:`,
+		);
+		expect(row?.lastError).toContain("params: [REDACTED]");
+		expect(row?.lastError).not.toContain("minh@gmail.com");
+		expect(row?.lastError).not.toContain("Minh Tran");
 	});
 });
