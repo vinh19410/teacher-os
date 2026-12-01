@@ -1,7 +1,11 @@
 import { readFileSync } from "node:fs";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, type Page, type Request, test } from "@playwright/test";
-import { verifyStudentEmailFromMailLog } from "./helpers";
+import {
+	expectNoHorizontalOverflow,
+	verifyStudentEmailFromMailLog,
+} from "./helpers";
 import { type QuizFixture, seedQuizFixture } from "./helpers-quiz";
 import { LMS_ORIGIN, STUDENT_BASE_URL } from "./origins";
 
@@ -57,6 +61,7 @@ const titleTfngNote = "Đề T/F/NG không khai dạng: Cổ Loa";
 const titleWriting = "Đề writing: marriage and age";
 const titleSpeaking = "Đề speaking: a place you like";
 const titleSpeakingRemove = "Đề speaking: a person you admire";
+const titlePendingLoading = "Đề chờ tải: Hồ Tây";
 /** MP3 thật (1 giây im lặng) để thẻ <audio> load được metadata. */
 const SPEAKING_SAMPLE = readFileSync(
 	new URL("../fixtures/speaking-sample.mp3", import.meta.url),
@@ -456,6 +461,23 @@ test.beforeAll(async ({ browser }) => {
 				cueTopic: "a person you admire",
 				cuePoints: "who the person is\nwhy you admire them",
 				questions: [],
+			},
+			{
+				title: titlePendingLoading,
+				skill: "reading",
+				part: "p3",
+				type: "mcq",
+				note: "",
+				passage: "<p>Buổi sáng quanh Hồ Tây không khí rất mát mẻ.</p>",
+				intro: "<p>Chọn đáp án đúng.</p>",
+				questions: [
+					{
+						stem: "Buổi sáng ở đâu có không khí mát mẻ?",
+						opts: ["Hồ Tây", "Bãi biển"],
+						answer: "A",
+						alts: "",
+					},
+				],
 			},
 		],
 	});
@@ -1398,5 +1420,172 @@ test.describe("Student quiz take & review", () => {
 			"speaking-sample.mp3",
 		);
 		await expect(submitButton).toBeEnabled();
+	});
+
+	test("opening assignment hides dashboard immediately with loading state and Thoát cancels cleanly (#984)", async ({
+		page,
+	}) => {
+		await signIn(page);
+
+		const reportsDir = path.resolve(
+			path.dirname(fileURLToPath(import.meta.url)),
+			"../../../plans/reports",
+		);
+		const screenshotSlots = [
+			{
+				width: 1440,
+				height: 900,
+				theme: "light",
+				file: "984-quiz-pending-desktop.png",
+			},
+			{
+				width: 768,
+				height: 1024,
+				theme: "light",
+				file: "984-quiz-pending-tablet.png",
+			},
+			{
+				width: 375,
+				height: 812,
+				theme: "light",
+				file: "984-quiz-pending-mobile.png",
+			},
+			{
+				width: 1440,
+				height: 900,
+				theme: "dark",
+				file: "984-quiz-pending-dark.png",
+			},
+		] as const;
+		const viewports = [
+			{ width: 1440, height: 900 },
+			{ width: 768, height: 1024 },
+			{ width: 375, height: 812 },
+			{ width: 320, height: 568 },
+		] as const;
+
+		let releaseQuiz: () => void = () => undefined;
+		const heldQuiz = new Promise<void>((resolve) => {
+			releaseQuiz = resolve;
+		});
+		await page.route("**/api/student/assignments/*/quiz", async (route) => {
+			if (route.request().method() !== "GET") return route.continue();
+			await heldQuiz;
+			await route.continue().catch(() => undefined);
+		});
+
+		try {
+			await page
+				.getByRole("link", { name: `Làm bài: ${titlePendingLoading}` })
+				.click();
+
+			await expect(page).toHaveURL(/\/student\/learn\/quizzes\/[^/]+$/);
+			await expect(page.getByRole("heading", { name: "Bài tập" })).toBeHidden();
+			const pending = page.getByTestId("quiz-route-pending");
+			await expect(pending).toBeVisible();
+			const status = pending.getByRole("status");
+			await expect(status).toContainText("Đang tải bài tập…");
+			const exitLink = pending.getByRole("link", { name: "Thoát" });
+			await expect(exitLink).toBeVisible();
+
+			for (const viewport of viewports) {
+				await page.setViewportSize(viewport);
+				for (const theme of ["light", "dark"] as const) {
+					await page.evaluate(
+						(isDark) =>
+							document.documentElement.classList.toggle("dark", isDark),
+						theme === "dark",
+					);
+					await expect(pending).toBeVisible();
+					await expectNoHorizontalOverflow(
+						page,
+						`quiz-pending ${viewport.width}x${viewport.height} ${theme}`,
+					);
+					if (process.env.CAPTURE_POT_ISSUE === "984") {
+						const slot = screenshotSlots.find(
+							(s) =>
+								s.width === viewport.width &&
+								s.height === viewport.height &&
+								s.theme === theme,
+						);
+						if (slot) {
+							await page.screenshot({
+								path: path.join(reportsDir, slot.file),
+							});
+						}
+					}
+				}
+			}
+
+			await page.evaluate(() =>
+				document.documentElement.classList.remove("dark"),
+			);
+			await page.setViewportSize({ width: 1440, height: 900 });
+			await exitLink.focus();
+			await expect(exitLink).toBeFocused();
+		} finally {
+			await page
+				.evaluate(() => document.documentElement.classList.remove("dark"))
+				.catch(() => undefined);
+			await page
+				.setViewportSize({ width: 1440, height: 900 })
+				.catch(() => undefined);
+			releaseQuiz();
+			await page
+				.unroute("**/api/student/assignments/*/quiz")
+				.catch(() => undefined);
+		}
+
+		// API đã thông → vào màn làm bài thật.
+		const paper = page.getByTestId("navigator-progress");
+		const startDialog = page.getByRole("alertdialog", {
+			name: "Bắt đầu làm bài",
+		});
+		await expect(paper.or(startDialog)).toBeVisible({ timeout: 15_000 });
+		await expect(page.getByTestId("quiz-route-pending")).toHaveCount(0);
+
+		// Quay lại dashboard rồi thử bấm Thoát giữa chừng khi loader đang treo.
+		await page.goto(`${STUDENT_BASE_URL}/`);
+		await expect(page.getByRole("heading", { name: "Bài tập" })).toBeVisible();
+
+		let releaseLate: () => void = () => undefined;
+		const heldLate = new Promise<void>((resolve) => {
+			releaseLate = resolve;
+		});
+		await page.route("**/api/student/assignments/*/quiz", async (route) => {
+			if (route.request().method() !== "GET") return route.continue();
+			await heldLate;
+			await route.continue().catch(() => undefined);
+		});
+
+		try {
+			await page
+				.getByRole("link", { name: `Làm bài: ${titlePendingLoading}` })
+				.click();
+			const pendingAgain = page.getByTestId("quiz-route-pending");
+			await expect(pendingAgain).toBeVisible();
+			await pendingAgain.getByRole("link", { name: "Thoát" }).click();
+
+			await expect(page).toHaveURL(new RegExp(`^${STUDENT_BASE_URL}/?$`));
+			await expect(
+				page.getByRole("heading", { name: "Bài tập" }),
+			).toBeVisible();
+
+			const lateSettled = page
+				.waitForResponse("**/api/student/assignments/*/quiz", {
+					timeout: 5_000,
+				})
+				.catch(() => null);
+			releaseLate();
+			await page.unroute("**/api/student/assignments/*/quiz");
+			await lateSettled;
+			await expect(page).toHaveURL(new RegExp(`^${STUDENT_BASE_URL}/?$`));
+			await expect(
+				page.getByRole("heading", { name: "Bài tập" }),
+			).toBeVisible();
+		} finally {
+			releaseLate();
+			await page.unroute("**/api/student/assignments/*/quiz").catch(() => {});
+		}
 	});
 });

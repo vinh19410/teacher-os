@@ -1,4 +1,5 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
+import { QuizRoutePending } from "@/components/quiz/quiz-route-pending";
 import {
 	attemptSummaryHref,
 	QuizTakeError,
@@ -12,14 +13,24 @@ import {
 import type { QuizTakeSource } from "@/lib/repos/quiz";
 import { quizDetailQueryOptions } from "@/lib/repos/quiz";
 
+function AssignmentQuizRoutePending() {
+	return <QuizRoutePending label="Đang tải bài tập…" exitTo="/" />;
+}
+
 export const Route = createFileRoute("/_auth/learn/quizzes/$assignmentId")({
 	preloadStaleTime: 0,
-	loader: async ({ params: { assignmentId } }) => {
+	pendingMs: 0,
+	pendingMinMs: 0,
+	pendingComponent: AssignmentQuizRoutePending,
+	loader: async ({ params: { assignmentId }, abortController }) => {
 		const source: QuizTakeSource = { kind: "assignment", id: assignmentId };
 		const detail = await studentQueryClient.fetchQuery({
 			...quizDetailQueryOptions(source),
 			staleTime: 0,
 		});
+		if (abortController.signal.aborted) {
+			return { serverAnswers: {}, serverEssay: "" };
+		}
 		// Đã nộp (tab khác / lượt vào trước) → thẳng summary, không vào take.
 		if (detail.attempt?.status === "submitted") {
 			// Mirror của attempt đã đóng là rác — xoá ngay kẻo tích tụ

@@ -4,6 +4,7 @@ import {
 	Outlet,
 	redirect,
 	useChildMatches,
+	useRouterState,
 } from "@tanstack/react-router";
 import type { QuizAttemptSummary } from "@teacher-os/api/contracts";
 import {
@@ -30,10 +31,10 @@ import { EssayWithHighlights } from "@teacher-os/ui/components/quiz/essay-with-h
 import { ShadowingSummaryPanel } from "@teacher-os/ui/components/quiz/shadowing-summary-panel";
 import { MusicIcon, VideoIcon } from "lucide-react";
 import { useEffect } from "react";
-import Loader from "@/components/loader";
 import { AttemptGradeCard } from "@/components/quiz/attempt-grade-card";
 import { AttemptReviewError } from "@/components/quiz/attempt-review-error";
 import { QuizMediaPlayer } from "@/components/quiz/quiz-media-player";
+import { QuizRoutePending } from "@/components/quiz/quiz-route-pending";
 import { QuizRuntimeHeader } from "@/components/quiz/quiz-runtime-header";
 import {
 	formatAttemptDuration,
@@ -50,13 +51,32 @@ import {
 	isAttemptAwaitingGrade,
 	useAttemptSummary,
 } from "@/lib/repos/quiz";
+
+function AttemptRoutePending() {
+	const isDetail = useRouterState({
+		select: (s) => s.location.pathname.replace(/\/+$/, "").endsWith("/detail"),
+	});
+	return (
+		<QuizRoutePending
+			label={
+				isDetail ? "Đang tải chi tiết bài làm…" : "Đang tải kết quả bài làm…"
+			}
+			exitTo="/"
+		/>
+	);
+}
+
 export const Route = createFileRoute("/_auth/learn/quizzes/attempt/$attemptId")(
 	{
-		loader: async ({ params: { attemptId } }) => {
+		pendingMs: 0,
+		pendingMinMs: 0,
+		pendingComponent: AttemptRoutePending,
+		loader: async ({ params: { attemptId }, abortController }) => {
 			try {
 				await studentQueryClient.ensureQueryData(
 					attemptSummaryQueryOptions(attemptId),
 				);
+				if (abortController.signal.aborted) return;
 				try {
 					localStorage.removeItem(quizAttemptMirrorKey(attemptId));
 					localStorage.removeItem(quizAttemptEssayMirrorKey(attemptId));
@@ -64,6 +84,7 @@ export const Route = createFileRoute("/_auth/learn/quizzes/attempt/$attemptId")(
 					// Storage hỏng/blocked — không chặn render kết quả.
 				}
 			} catch (error) {
+				if (abortController.signal.aborted) return;
 				// 409 = attempt còn in_progress (RT#6) — không render partial. Body
 				// 409 không mang assignmentId nên không dựng được URL take screen;
 				// overview là điểm hạ cánh an toàn (row bài tập dẫn về take).
@@ -361,7 +382,7 @@ function AttemptSummaryPage() {
 	}, [summaryQuery.error]);
 
 	if (summaryQuery.isPending || !summary) {
-		return <Loader />;
+		return <QuizRoutePending label="Đang tải kết quả bài làm…" exitTo="/" />;
 	}
 
 	return (

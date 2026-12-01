@@ -41,6 +41,7 @@ import {
 	QuizStartDialog,
 	QuizSubmitGuardDialog,
 } from "@/components/quiz/quiz-lifecycle-dialogs";
+import { QuizRoutePending } from "@/components/quiz/quiz-route-pending";
 import {
 	type QuizRuntimeExitTarget,
 	QuizRuntimeHeader,
@@ -765,8 +766,19 @@ export function QuizTakeView({
 		}
 	}, [attempt?.status, attemptId]);
 
+	const pendingFallback = (
+		<QuizRoutePending
+			label={
+				source.kind === "practice"
+					? "Đang tải đề luyện tập…"
+					: "Đang tải bài tập…"
+			}
+			exitTo={source.kind === "practice" ? "/practice" : "/"}
+		/>
+	);
+
 	if (quizQuery.isPending) {
-		return <Loader />;
+		return pendingFallback;
 	}
 
 	if (attempt === null && quizQuery.isError) {
@@ -774,7 +786,7 @@ export function QuizTakeView({
 	}
 
 	if (detail === null) {
-		return <Loader />;
+		return pendingFallback;
 	}
 
 	const exitTarget: QuizRuntimeExitTarget =
