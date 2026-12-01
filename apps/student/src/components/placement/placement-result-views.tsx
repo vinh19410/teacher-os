@@ -14,6 +14,10 @@ import {
 	type PlacementSectionScore,
 	type StudentPlacementSubmissionView,
 } from "@teacher-os/api/placement-test-contracts";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 import { Button } from "@teacher-os/ui/components/button";
 import {
 	Card,
@@ -23,7 +27,6 @@ import {
 	CardTitle,
 } from "@teacher-os/ui/components/card";
 import {
-	ArrowLeft,
 	Award,
 	BookOpen,
 	CheckCircle2,
@@ -148,11 +151,8 @@ export function PlacementUnavailableCard() {
 				</CardDescription>
 			</CardHeader>
 			<CardContent>
-				<Link
-					to="/"
-					className="inline-flex h-9 items-center gap-1.5 rounded-md border border-input bg-background px-4 font-medium text-foreground text-sm shadow-xs transition-colors hover:bg-accent"
-				>
-					<ArrowLeft aria-hidden="true" className="size-4" />
+				<Link to="/" className={backButtonVariants()}>
+					<BackButtonIcon />
 					<span>Về trang chủ</span>
 				</Link>
 			</CardContent>
@@ -208,11 +208,8 @@ export function PlacementExemptCard({
 							Làm bài kiểm tra đầu vào
 						</Button>
 					) : null}
-					<Link
-						to="/"
-						className="inline-flex h-9 items-center gap-1.5 rounded-md border border-input bg-background px-4 font-medium text-foreground text-sm shadow-xs transition-colors hover:bg-accent"
-					>
-						<ArrowLeft aria-hidden="true" className="size-4" />
+					<Link to="/" className={backButtonVariants({ size: "compact" })}>
+						<BackButtonIcon />
 						<span>Về trang chủ</span>
 					</Link>
 				</div>
@@ -706,11 +703,8 @@ export function PlacementPendingResultView({
 					) : null}
 
 					<div className="pt-1">
-						<Link
-							to="/"
-							className="inline-flex h-9 items-center gap-1.5 rounded-md border border-input bg-background px-4 font-medium text-foreground text-sm shadow-xs outline-none transition-colors hover:bg-accent focus-visible:shadow-[var(--focus-ring)]"
-						>
-							<ArrowLeft aria-hidden="true" className="size-4" />
+						<Link to="/" className={backButtonVariants()}>
+							<BackButtonIcon />
 							<span>Về trang chủ</span>
 						</Link>
 					</div>
@@ -1080,11 +1074,8 @@ export function PlacementGradedResultView({
 			) : null}
 
 			<div>
-				<Link
-					to="/"
-					className="inline-flex h-9 items-center gap-1.5 rounded-md border border-input bg-background px-4 font-medium text-foreground text-sm shadow-xs transition-colors hover:bg-accent"
-				>
-					<ArrowLeft aria-hidden="true" className="size-4" />
+				<Link to="/" className={backButtonVariants()}>
+					<BackButtonIcon />
 					<span>Về trang chủ</span>
 				</Link>
 			</div>

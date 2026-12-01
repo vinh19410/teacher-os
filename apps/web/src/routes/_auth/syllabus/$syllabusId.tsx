@@ -5,6 +5,10 @@ import {
 	useNavigate,
 } from "@tanstack/react-router";
 import { classTypeUsesBand } from "@teacher-os/api/contracts";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 import { type ChangeEvent, useRef, useState } from "react";
 import { AddLessonModal } from "@/components/modals/add-lesson-modal";
 import { AddModuleModal } from "@/components/modals/add-module-modal";
@@ -54,9 +58,10 @@ export const Route = createFileRoute("/_auth/syllabus/$syllabusId")({
 			</p>
 			<Link
 				to="/syllabus"
-				className="mt-4 inline-block font-medium text-primary text-sm hover:text-primary"
+				className={backButtonVariants({ className: "mt-4" })}
 			>
-				← Về danh sách syllabus
+				<BackButtonIcon />
+				Về danh sách syllabus
 			</Link>
 		</Card>
 	),
@@ -148,6 +153,13 @@ function SyllabusDetail({
 
 	return (
 		<div>
+			<Link
+				to="/syllabus"
+				className={backButtonVariants({ className: "mb-4" })}
+			>
+				<BackButtonIcon />
+				Giáo trình
+			</Link>
 			<PageHead
 				kicker={
 					<span className="flex flex-wrap items-center gap-1.5">
@@ -163,14 +175,6 @@ function SyllabusDetail({
 				}
 				title={sy.name}
 				lead={`${sy.description} · Đang dùng ${assigned.length} lớp`}
-				action={
-					<Link
-						to="/syllabus"
-						className="inline-block text-muted-foreground text-sm underline-offset-4 hover:text-foreground hover:underline"
-					>
-						← Giáo trình
-					</Link>
-				}
 			/>
 
 			<div className="mb-6 grid grid-cols-2 gap-4">

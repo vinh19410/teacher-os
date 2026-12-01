@@ -74,6 +74,7 @@ giấy trên nền trắng (shadcn neutral), hành động chính = mực đậm
 - **Nút chính = mực:** `Button primary` = `bg-primary text-primary-foreground` (mực), hover
     đậm nhạt theo token. `secondary` = `bg-secondary`/outline. `danger` = `bg-destructive`
     (đỏ, chỉ phá hủy).
+- **Nút quay lại (`BackButton` / `backButtonVariants`, #1123):** dùng chung từ `@teacher-os/ui/components/back-button` với viền `border-input bg-background shadow-xs hover:bg-accent dark:bg-input/30 dark:hover:bg-input/50` (WCAG 1.4.11 ≥ 3:1), focus ring `--focus-ring`, `w-fit`, và icon `<BackButtonIcon />` (`<ArrowLeft aria-hidden="true" />`, bỏ tiền tố chữ `"← "` để accessible name sạch). Hai kích thước: `default` (`min-h-11 px-4 py-2 sm:min-h-10`) cho đầu trang (đặt góc trên trái phía trên `PageHead`), card not-found/error và form auth; `compact` (`min-h-10 px-3 py-1.5 sm:min-h-9`) cho sticky header `h-14` và toolbar modal. **Lệch có chủ đích so với `teacheros-design-v2@7a53fc0`:** nâng cấp toàn bộ back link chữ trần / `ghost sm` / breadcrumb nhỏ thành nút outlined vùng chạm ≥ 44px mobile và ≥ 36–40px desktop (người dùng phản hồi nút cũ quá nhỏ và khó thao tác).
 - **PageHead v2:** tiêu đề `text-2xl md:text-3xl font-semibold tracking-tight`; dòng phụ
   `text-muted-foreground` (`kicker` map vào đây, không còn mono cam uppercase). `action` căn
   đáy phải; giải thích dài dùng `lead`.

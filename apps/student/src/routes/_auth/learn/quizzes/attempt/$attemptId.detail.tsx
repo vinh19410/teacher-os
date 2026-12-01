@@ -9,6 +9,10 @@ import {
 import { countWords } from "@teacher-os/api/lib/word-count";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
 import { RichTextBody } from "@teacher-os/ui/components/assignments/rich-text-body";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 import { buttonVariants } from "@teacher-os/ui/components/button";
 import { EssayWithHighlights } from "@teacher-os/ui/components/quiz/essay-with-highlights";
 import { QuizNavigator } from "@teacher-os/ui/components/quiz/quiz-navigator";
@@ -137,18 +141,25 @@ function ShadowingDetailBody({
 
 	return (
 		<div className="flex min-h-svh flex-col bg-muted/30">
-			<header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-border border-b bg-background/95 px-4 backdrop-blur">
-				<div className="flex min-w-0 items-center gap-2">
-					<Link to="/" className={cn(buttonVariants({ variant: "ghost" }))}>
+			<header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-border border-b bg-background/95 px-2 backdrop-blur sm:gap-3 sm:px-4">
+				<div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+					<Link
+						to="/"
+						className={cn(
+							buttonVariants({ variant: "ghost" }),
+							"min-h-10 shrink-0 px-2.5 focus-visible:shadow-[var(--focus-ring)] focus-visible:ring-0 sm:min-h-9 sm:px-3",
+						)}
+					>
 						Thoát
 					</Link>
 					<Link
 						to="/learn/quizzes/attempt/$attemptId"
 						params={{ attemptId: attempt.id }}
 						aria-label="Quay lại trang kết quả"
-						className="rounded-md px-2 py-1 text-primary text-sm underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-hot"
+						className={backButtonVariants({ size: "compact" })}
 					>
-						← Kết quả
+						<BackButtonIcon />
+						Kết quả
 					</Link>
 					<h1 className="truncate font-semibold text-[15px] tracking-tight">
 						{attempt.title}
@@ -389,18 +400,25 @@ export function AttemptDetailScreen({
 		) : null;
 	return (
 		<div className="flex min-h-svh flex-col bg-muted/30">
-			<header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-border border-b bg-background/95 px-4 backdrop-blur">
-				<div className="flex min-w-0 items-center gap-2">
-					<Link to="/" className={cn(buttonVariants({ variant: "ghost" }))}>
+			<header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-border border-b bg-background/95 px-2 backdrop-blur sm:gap-3 sm:px-4">
+				<div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+					<Link
+						to="/"
+						className={cn(
+							buttonVariants({ variant: "ghost" }),
+							"min-h-10 shrink-0 px-2.5 focus-visible:shadow-[var(--focus-ring)] focus-visible:ring-0 sm:min-h-9 sm:px-3",
+						)}
+					>
 						Thoát
 					</Link>
 					<Link
 						to="/learn/quizzes/attempt/$attemptId"
 						params={{ attemptId: attempt.id }}
 						aria-label="Quay lại trang kết quả"
-						className="rounded-md px-2 py-1 text-primary text-sm underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-hot"
+						className={backButtonVariants({ size: "compact" })}
 					>
-						← Kết quả
+						<BackButtonIcon />
+						Kết quả
 					</Link>
 					<h1 className="truncate font-semibold text-[15px] tracking-tight">
 						{attempt.title}

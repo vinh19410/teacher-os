@@ -1,3 +1,7 @@
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 import Loader from "@/components/loader";
 import { isHttpError, isTeacherOnStudentPortalError } from "@/lib/query-client";
 
@@ -27,10 +31,8 @@ export function AttemptReviewError({ error }: { error: unknown }) {
 			{code && (
 				<p className="font-mono text-muted-foreground text-xs">{code}</p>
 			)}
-			<a
-				href="/student"
-				className="text-primary text-sm underline-offset-4 hover:underline"
-			>
+			<a href="/student" className={backButtonVariants({ className: "mt-2" })}>
+				<BackButtonIcon />
 				Về trang chủ
 			</a>
 		</div>

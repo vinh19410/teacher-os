@@ -1,5 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 import { PaymentQrPanel } from "@teacher-os/ui/components/payments/payment-qr-panel";
 import {
 	InvoicePaymentActions,
@@ -31,7 +35,7 @@ import { useFinanceRouteGuard } from "@/lib/use-finance-route-guard";
 import { todayISOVietnam } from "@/lib/week-grid";
 
 // #345 — kỳ doanh thu được giữ qua URL kể cả trên trang chi tiết để nút
-// "← Doanh thu" trả teacher về đúng kỳ đang xem (filter sống trong URL).
+// "Doanh thu" trả teacher về đúng kỳ đang xem (filter sống trong URL).
 export const Route = createFileRoute("/_auth/tuition/$invoiceId")({
 	validateSearch: (
 		search: Record<string, unknown>,
@@ -48,11 +52,9 @@ export const Route = createFileRoute("/_auth/tuition/$invoiceId")({
 			<p className="mt-2 text-muted-foreground text-sm">
 				Hóa đơn này không tồn tại hoặc dữ liệu đã được reset.
 			</p>
-			<Link
-				to="/tuition"
-				className="mt-4 inline-block text-muted-foreground text-sm transition-colors hover:text-foreground"
-			>
-				← Về Doanh thu
+			<Link to="/tuition" className={backButtonVariants({ className: "mt-4" })}>
+				<BackButtonIcon />
+				Về Doanh thu
 			</Link>
 		</Card>
 	),
@@ -141,13 +143,14 @@ function InvoiceDetailContent() {
 
 	return (
 		<div>
-			{/* Design InvoiceDetail: BackLink muted phía trên PageHead. */}
+			{/* Design InvoiceDetail: nút quay lại phía trên PageHead. */}
 			<Link
 				to="/tuition"
 				search={backSearch}
-				className="mb-1 -ml-1 inline-flex items-center text-muted-foreground text-sm transition-colors hover:text-foreground"
+				className={backButtonVariants({ className: "mb-4" })}
 			>
-				← Doanh thu
+				<BackButtonIcon />
+				Doanh thu
 			</Link>
 			<PageHead
 				kicker={

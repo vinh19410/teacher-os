@@ -9,7 +9,11 @@ import {
 import type { StudyPackItemView } from "@teacher-os/api/contracts";
 import { canPublishGrade } from "@teacher-os/auth/role";
 import {
-	ArrowLeft,
+	BackButton,
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
+import {
 	Check,
 	ChevronLeft,
 	ChevronRight,
@@ -333,9 +337,9 @@ function StudyPackDetailRoute() {
 				<Link
 					to="/assignments/packs"
 					search={{}}
-					className={buttonVariants({ variant: "ghost", size: "sm" })}
+					className={backButtonVariants()}
 				>
-					<ArrowLeft className="size-4" />
+					<BackButtonIcon />
 					Bộ đề tự học
 				</Link>
 				<Card variant="white" className="space-y-3 p-8 text-center">
@@ -365,9 +369,9 @@ function StudyPackDetailRoute() {
 				<Link
 					to="/assignments/packs"
 					search={{}}
-					className={buttonVariants({ variant: "ghost", size: "sm" })}
+					className={backButtonVariants()}
 				>
-					<ArrowLeft className="size-4" />
+					<BackButtonIcon />
 					Bộ đề tự học
 				</Link>
 				<Card variant="white" className="space-y-3 p-6">
@@ -397,12 +401,9 @@ function StudyPackDetailRoute() {
 				<Link
 					to="/assignments/packs"
 					search={{}}
-					className={cn(
-						buttonVariants({ variant: "ghost", size: "sm" }),
-						"mb-3 -ml-2",
-					)}
+					className={backButtonVariants({ className: "mb-4" })}
 				>
-					<ArrowLeft className="size-4" />
+					<BackButtonIcon />
 					Bộ đề tự học
 				</Link>
 
@@ -611,16 +612,13 @@ function StudyPackDetailRoute() {
 						{selectedItem ? (
 							<>
 								<div className="flex flex-wrap items-center justify-between gap-2">
-									<Button
-										type="button"
-										variant="outline"
-										size="sm"
+									<BackButton
+										size="compact"
 										onClick={() => setMobileShowDetail(false)}
 										className="lg:hidden"
 									>
-										<ChevronLeft className="size-4" />
 										Danh sách buổi ({filteredItems.length})
-									</Button>
+									</BackButton>
 
 									<div className="ml-auto flex items-center gap-2">
 										<Button

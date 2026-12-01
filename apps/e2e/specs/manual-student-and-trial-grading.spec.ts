@@ -150,7 +150,7 @@ test("manual student creation + instant activation unlocks invoice & assignment,
 	await page.getByRole("button", { name: "Chốt trả bài" }).click();
 	await expect(page.getByTestId("grade-saved")).toBeVisible();
 
-	await page.getByRole("link", { name: "← Về hàng chờ chấm" }).click();
+	await page.getByRole("link", { name: "Về hàng chờ chấm" }).click();
 	await page.getByTestId("delete-demo-grading-sample").click();
 	await expect(page.getByTestId("grading-empty-state")).toBeVisible();
 });

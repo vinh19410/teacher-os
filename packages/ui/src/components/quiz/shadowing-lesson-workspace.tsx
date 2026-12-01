@@ -8,6 +8,7 @@ import {
 	summarizeShadowingProgress,
 	tokenizeShadowingSentence,
 } from "@teacher-os/api/lib/shadowing";
+import { BackButton } from "@teacher-os/ui/components/back-button";
 import { Button } from "@teacher-os/ui/components/button";
 import { Input } from "@teacher-os/ui/components/input";
 import { ShadowingSummaryPanel } from "@teacher-os/ui/components/quiz/shadowing-summary-panel";
@@ -532,16 +533,9 @@ export function ShadowingLessonWorkspace({
 			<header className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3 shadow-xs">
 				<div className="flex min-w-0 items-center gap-3">
 					{onBack && (
-						<Button
-							type="button"
-							variant="ghost"
-							size="sm"
-							onClick={onBack}
-							className="shrink-0"
-						>
-							<ArrowLeft className="size-4" />
-							<span className="hidden sm:inline">Quay lại</span>
-						</Button>
+						<BackButton size="compact" onClick={onBack}>
+							Quay lại
+						</BackButton>
 					)}
 					<div className="min-w-0">
 						<div className="flex flex-wrap items-center gap-2">

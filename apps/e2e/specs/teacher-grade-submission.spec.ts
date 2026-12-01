@@ -286,7 +286,7 @@ test.describe("Teacher grades Writing/Speaking submissions", () => {
 		await save.click();
 		await expect(teacherPage.getByTestId("grade-saved")).toBeVisible();
 
-		await teacherPage.getByRole("link", { name: "← Về lớp" }).click();
+		await teacherPage.getByRole("link", { name: "Về lớp" }).click();
 		await expect(teacherPage).toHaveURL(/tab=assignments/);
 		await expect(row).toContainText("Đã chấm · Band 6.5");
 
@@ -550,7 +550,7 @@ test.describe("Teacher grades Writing/Speaking submissions", () => {
 
 		// 4) Giáo viên chấm 4 tiêu chí + nhận xét rồi quay lại hàng chờ chấm.
 		await expect(
-			teacherPage.getByRole("link", { name: "← Về hàng chờ chấm" }),
+			teacherPage.getByRole("link", { name: "Về hàng chờ chấm" }),
 		).toBeVisible();
 		await setBand(teacherPage, "Task Response", "7");
 		await setBand(teacherPage, "Coherence & Cohesion", "7");
@@ -567,7 +567,7 @@ test.describe("Teacher grades Writing/Speaking submissions", () => {
 		await teacherPage.getByRole("button", { name: "Chốt trả bài" }).click();
 		await expect(teacherPage.getByTestId("grade-saved")).toBeVisible();
 
-		await teacherPage.getByRole("link", { name: "← Về hàng chờ chấm" }).click();
+		await teacherPage.getByRole("link", { name: "Về hàng chờ chấm" }).click();
 		await expect(teacherPage).toHaveURL(/\/grading\?mode=practice/);
 		await expect(queueRow).toContainText("Đã chấm · Band 7.0");
 

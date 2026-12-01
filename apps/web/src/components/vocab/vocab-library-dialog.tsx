@@ -2,6 +2,7 @@ import type {
 	VocabLibraryCourse,
 	VocabLibraryDeck,
 } from "@teacher-os/api/contracts";
+import { BackButton } from "@teacher-os/ui/components/back-button";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -693,15 +694,13 @@ export function VocabLibraryDialog({
 				) : (
 					<div className="space-y-3" data-testid="vocab-library-decks-step">
 						<div className="flex flex-wrap items-center justify-between gap-2">
-							<Button
-								size="sm"
-								variant="ghost"
-								type="button"
+							<BackButton
+								size="compact"
 								data-testid="vocab-library-back-btn"
 								onClick={handleBackToCourses}
 							>
-								← Quay lại danh sách khóa
-							</Button>
+								Quay lại danh sách khóa
+							</BackButton>
 							{filteredDecks.length > 0 ? (
 								<Button
 									size="sm"

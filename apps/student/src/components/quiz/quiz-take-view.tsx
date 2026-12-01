@@ -16,6 +16,10 @@ import {
 	serializeShadowingProgress,
 } from "@teacher-os/api/lib/shadowing";
 import { countWords } from "@teacher-os/api/lib/word-count";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 import { Button } from "@teacher-os/ui/components/button";
 import { QuizEssayFooter } from "@teacher-os/ui/components/quiz/quiz-essay-footer";
 import { QuizNavigator } from "@teacher-os/ui/components/quiz/quiz-navigator";
@@ -281,10 +285,8 @@ export function QuizTakeError({ error }: { error: unknown }) {
 			{code && (
 				<p className="font-mono text-muted-foreground text-xs">{code}</p>
 			)}
-			<a
-				href="/student"
-				className="text-primary text-sm underline-offset-4 hover:underline"
-			>
+			<a href="/student" className={backButtonVariants({ className: "mt-2" })}>
+				<BackButtonIcon />
 				Về trang chủ
 			</a>
 		</div>

@@ -5,6 +5,10 @@ import {
 	useChildMatches,
 } from "@tanstack/react-router";
 import { formatInterval } from "@teacher-os/api/srs/format";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 import { buttonVariants } from "@teacher-os/ui/components/button";
 import { StudentShell } from "@/components/layout/student-shell";
 import Loader from "@/components/loader";
@@ -63,15 +67,14 @@ function VocabDeckDetailPage() {
 						<Link
 							to="/practice/vocabulary/courses/$courseId"
 							params={{ courseId: course }}
-							className={buttonVariants({ variant: "outline", size: "sm" })}
+							className={backButtonVariants()}
 						>
+							<BackButtonIcon />
 							Quay lại bài học trong khóa
 						</Link>
 					) : (
-						<Link
-							to="/practice/vocabulary"
-							className={buttonVariants({ variant: "outline", size: "sm" })}
-						>
+						<Link to="/practice/vocabulary" className={backButtonVariants()}>
+							<BackButtonIcon />
 							Quay lại danh sách bộ từ
 						</Link>
 					)}
@@ -119,17 +122,19 @@ function VocabDeckDetailPage() {
 								to="/practice/vocabulary/courses/$courseId"
 								params={{ courseId: course }}
 								data-testid="vocab-deck-back-link"
-								className="font-mono text-[11px] text-muted-foreground uppercase tracking-[0.15em] hover:text-primary"
+								className={backButtonVariants({ className: "mb-3" })}
 							>
-								← Bài học trong khóa
+								<BackButtonIcon />
+								Bài học trong khóa
 							</Link>
 						) : (
 							<Link
 								to="/practice/vocabulary"
 								data-testid="vocab-deck-back-link"
-								className="font-mono text-[11px] text-muted-foreground uppercase tracking-[0.15em] hover:text-primary"
+								className={backButtonVariants({ className: "mb-3" })}
 							>
-								← Danh sách bộ từ
+								<BackButtonIcon />
+								Danh sách bộ từ
 							</Link>
 						)}
 						<h1

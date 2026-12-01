@@ -10,7 +10,10 @@ import {
 	RECORDING_ERROR_CODES,
 } from "@teacher-os/api/contracts";
 import { canManageClassStatus } from "@teacher-os/auth/role";
-import { ArrowLeft } from "lucide-react";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { fmtDue } from "@/components/assignments/assignment-status";
@@ -40,7 +43,7 @@ import { EditClassModal } from "@/components/modals/edit-class-modal";
 import { EnrollStudentModal } from "@/components/modals/enroll-student-modal";
 import { ImportSyllabusModal } from "@/components/modals/import-syllabus-modal";
 import { Badge } from "@/components/ui/badge";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { Card, StatCard } from "@/components/ui/card";
 import { Textarea } from "@/components/ui/field";
 import { PageHead } from "@/components/ui/page-head";
@@ -117,11 +120,9 @@ export const Route = createFileRoute("/_auth/classes/$classId")({
 			<p className="mt-2 text-muted-foreground text-sm">
 				Lớp này không tồn tại hoặc dữ liệu demo đã được reset.
 			</p>
-			<Link
-				to="/classes"
-				className="mt-4 inline-block font-medium text-primary text-sm hover:text-primary"
-			>
-				← Về danh sách lớp
+			<Link to="/classes" className={backButtonVariants({ className: "mt-4" })}>
+				<BackButtonIcon />
+				Về danh sách lớp
 			</Link>
 		</Card>
 	),
@@ -501,11 +502,8 @@ function ClassDetailRoute() {
 
 	return (
 		<div>
-			<Link
-				to="/classes"
-				className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "mb-4")}
-			>
-				<ArrowLeft className="size-4" />
+			<Link to="/classes" className={backButtonVariants({ className: "mb-4" })}>
+				<BackButtonIcon />
 				Lớp học
 			</Link>
 			<PageHead

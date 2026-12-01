@@ -13,6 +13,10 @@ import {
 	type KernelSnapshot,
 } from "@teacher-os/api/contracts";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 import { type FormEvent, useContext, useEffect, useRef, useState } from "react";
 import {
 	bandFromClassLevel,
@@ -806,12 +810,10 @@ function NewAssignmentRoute() {
 		<div>
 			<nav
 				aria-label="Breadcrumb"
-				className="mb-3 flex items-center gap-2 text-muted-foreground text-xs"
+				className="mb-4 flex flex-wrap items-center gap-2 text-muted-foreground text-sm"
 			>
-				<Link
-					to="/assignments"
-					className="underline-offset-[3px] transition-colors hover:text-primary hover:underline"
-				>
+				<Link to="/assignments" className={backButtonVariants()}>
+					<BackButtonIcon />
 					Bài tập
 				</Link>
 				<span aria-hidden="true">›</span>

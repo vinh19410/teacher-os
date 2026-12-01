@@ -1,4 +1,8 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 
 import { WebAuthShell } from "@/components/auth/auth-shell";
 import ForgotPasswordForm from "@/components/auth/forgot-password-form";
@@ -19,14 +23,10 @@ function RouteComponent() {
 
 			<ForgotPasswordForm />
 
-			<p className="text-center text-muted-foreground text-sm">
-				<Link
-					to="/login"
-					className="font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-				>
-					Back to sign in
-				</Link>
-			</p>
+			<Link to="/login" className={backButtonVariants({ className: "w-full" })}>
+				<BackButtonIcon />
+				Back to sign in
+			</Link>
 		</WebAuthShell>
 	);
 }
