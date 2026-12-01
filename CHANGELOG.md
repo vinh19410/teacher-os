@@ -17,6 +17,7 @@ Quy ước khi cập nhật:
 
 ### Fixed
 - **Cô lập cron đồng bộ & hết hạn recording Zoom theo `classId` trong E2E trên `local.db` dùng chung (`apps/server`, `apps/e2e`):** bổ sung `RecordingSyncCronOptions` (`{ classId?: string }`) tuỳ chọn kèm `resolveRecordingCronScope` fail-closed (trả về toàn `0` khi truyền object thiếu/rỗng `classId`) cho `runRecordingExpiryCron` và `runRecordingSyncCron` trên cả 3 truy vấn DB mà giữ nguyên `MAX_CRON_REUP_PER_TICK = 2` và lời gọi production 1 tham số tại `scheduled.ts`; cập nhật `POST /__e2e/run-recording-cron` trong `boot.ts` với loopback guard (`403`), parse body chặt qua `c.req.text()`, validate `nowIso` + trimmed `classId`, và bộ đếm `trashCalls` cục bộ qua `scopedZoomClient`; đồng thời gỡ vòng lặp `MAX_CRON_TICKS` trong `zoom-meeting.spec.ts`, reset đủ 5 cờ `fakeZoom` ở `beforeEach`/`finally` và bổ sung test cô lập reup/expiry/400 (#1011).
+- **Ẩn ngay bảng điều khiển và hiển thị skeleton tải bài tập ngay khi điều hướng (`apps/student`):** đặt `pendingMs: 0`, `pendingMinMs: 0` và `pendingComponent` dùng `QuizRoutePending` nhẹ (tách thành chunk nhẹ dùng chung, có `role="status"` và liên kết «Thoát» hoạt động ngay cả khi dữ liệu đang tải) trên các route `/learn/quizzes/$assignmentId`, `/learn/quizzes/practice/$testId` (chỉ bật khi `PRACTICE_ROUTES_LIVE` mở), `/learn/quizzes/attempt/$attemptId` và `/detail`, đồng thời kiểm tra `abortController.signal.aborted` sau khi loader tải xong để bỏ qua redirect, dọn localStorage hoặc query nối tiếp trễ khi học viên bấm «Thoát» giữa chừng (#984).
 
 ## 2026-11-30
 

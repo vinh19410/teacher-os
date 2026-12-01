@@ -28,6 +28,14 @@ vi.mock("@tanstack/react-router", () => ({
 	Outlet: () => null,
 	redirect: () => undefined,
 	useChildMatches: () => [],
+	useRouterState: ({
+		select,
+	}: {
+		select?: (s: { location: { pathname: string } }) => unknown;
+	}) =>
+		select
+			? select({ location: { pathname: "/" } })
+			: { location: { pathname: "/" } },
 }));
 
 import { Link } from "@tanstack/react-router";

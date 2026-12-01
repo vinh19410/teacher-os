@@ -22,9 +22,9 @@ import { ShadowingLessonWorkspace } from "@teacher-os/ui/components/quiz/shadowi
 import { ThemeToggle } from "@teacher-os/ui/components/theme-toggle";
 import { Loader2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import Loader from "@/components/loader";
 import { AttemptGradeCard } from "@/components/quiz/attempt-grade-card";
 import { AttemptReviewError } from "@/components/quiz/attempt-review-error";
+import { QuizRoutePending } from "@/components/quiz/quiz-route-pending";
 import { cn } from "@/lib/cn";
 import { isHttpError, studentQueryClient } from "@/lib/query-client";
 import { useReadingAnnotationsStorage } from "@/lib/reading-annotations-store";
@@ -47,16 +47,24 @@ function attemptTakeSource(
 		: { kind: "assignment", id: attempt.assignmentId };
 }
 
+function AttemptDetailRoutePending() {
+	return <QuizRoutePending label="Đang tải chi tiết bài làm…" exitTo="/" />;
+}
+
 export const Route = createFileRoute(
 	"/_auth/learn/quizzes/attempt/$attemptId/detail",
 )({
-	loader: async ({ params: { attemptId } }) => {
+	pendingMs: 0,
+	pendingMinMs: 0,
+	pendingComponent: AttemptDetailRoutePending,
+	loader: async ({ params: { attemptId }, abortController }) => {
 		let attemptDetail: QuizAttemptDetail;
 		try {
 			attemptDetail = await studentQueryClient.ensureQueryData(
 				attemptDetailQueryOptions(attemptId),
 			);
 		} catch (error) {
+			if (abortController.signal.aborted) return;
 			// Cùng gate 409 in_progress (RT#6) với summary — redirect, không
 			// render partial. Body 409 không mang assignmentId (xem route cha).
 			if (isHttpError(error) && error.status === 409) {
@@ -64,6 +72,7 @@ export const Route = createFileRoute(
 			}
 			throw error;
 		}
+		if (abortController.signal.aborted) return;
 		// Paper chrome (passage/prompt/optionBank/type) từ prompt hiện tại;
 		// questions vẫn lấy từ snapshot của attempt — server chấm theo
 		// snapshot (RT#3) và GET quiz đã trả questions snapshot khi có attempt.
@@ -89,7 +98,7 @@ function AttemptDetailPage() {
 	}, [attemptQuery.error]);
 
 	if (attemptQuery.isPending || !attempt) {
-		return <Loader />;
+		return <AttemptDetailRoutePending />;
 	}
 	return <AttemptDetailScreen key={attempt.id} attempt={attempt} />;
 }
@@ -275,7 +284,7 @@ export function AttemptDetailScreen({
 	);
 
 	if (quizQuery.isPending || !quizQuery.data) {
-		return <Loader />;
+		return <AttemptDetailRoutePending />;
 	}
 
 	if (isShadowing) {
