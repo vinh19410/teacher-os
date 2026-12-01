@@ -13,7 +13,7 @@ import { eq } from "drizzle-orm";
 import { drizzle, type LibSQLDatabase } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import { type Context, Hono } from "hono";
-import { beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { buildApp, type Db, type KernelCtx } from "../app";
 import { deliverNotifications } from "../lib/notifications/deliver";
 import {
@@ -432,6 +432,7 @@ describe("POST /api/notification-logs resend (#464)", () => {
 		orgId?: string;
 		mailer?: Mailer;
 		runInBackground?: (promise: Promise<unknown>) => void;
+		notificationSendIntervalMs?: number;
 	}) {
 		const app = new Hono<TestEnv>();
 		app.use("*", async (c: Context<TestEnv>, next) => {
@@ -450,6 +451,7 @@ describe("POST /api/notification-logs resend (#464)", () => {
 				runInBackground: opts?.runInBackground,
 				studentOrigin: "https://student.example.com",
 				notificationRetryDelaysMs: [0, 0],
+				notificationSendIntervalMs: opts?.notificationSendIntervalMs,
 			}),
 		);
 		return app;
@@ -1182,5 +1184,160 @@ describe("POST /api/notification-logs resend (#464)", () => {
 		for (const row of listJson.rows) {
 			expect("resendEpoch" in row).toBe(false);
 		}
+	});
+
+	async function seedFailedTuitionBatch(prefix: string, count = 3) {
+		await rawDb
+			.insert(schema.notificationRecord)
+			.values(
+				Array.from({ length: count }, (_, i) => ({
+					id: `${prefix}-${i + 1}`,
+					orgId: "org-1",
+					studentId: "st-2",
+					eventType: "tuition_reminder" as const,
+					eventGroup: "tuition" as const,
+					idempotencyKey: `${prefix}:${i + 1}`,
+					title: `Nhắc học phí ${prefix} ${i + 1}`,
+					body: "Vui lòng đóng học phí.",
+					channels: "email,in_app",
+					recipientEmail: "hoa@gmail.com",
+					status: "failed" as const,
+					retryCount: 3,
+					lastError: "E-selfomy-alignment-010: timeout",
+					createdAt: new Date(Date.UTC(2026, 10, 2, 0, 0, i)),
+				})),
+			)
+			.run();
+	}
+
+	test("POST /resend-failed giãn nhịp 550ms khi chạy qua runInBackground, tôn trọng notificationSendIntervalMs=0 và 0ms khi sync (#1110)", async () => {
+		const runWithSpy = async (fn: (delays: number[]) => Promise<void>) => {
+			const sleepDelays: number[] = [];
+			const timeoutSpy = vi
+				.spyOn(globalThis, "setTimeout")
+				.mockImplementation(((cb: unknown, ms?: number) => {
+					sleepDelays.push(ms ?? 0);
+					if (typeof cb === "function") (cb as () => void)();
+					return 0 as unknown as ReturnType<typeof setTimeout>;
+				}) as typeof setTimeout);
+			try {
+				await fn(sleepDelays);
+			} finally {
+				timeoutSpy.mockRestore();
+			}
+		};
+
+		// 1. runInBackground không override -> 550ms giữa 3 email ([550, 550])
+		await seedFailedTuitionBatch("nt-pace-bg", 3);
+		const sentBg: Parameters<Mailer["send"]>[0][] = [];
+		const bgJobs: Promise<unknown>[] = [];
+		const bgApp = buildResendApp({
+			mailer: {
+				async send(input) {
+					sentBg.push(input);
+				},
+			},
+			runInBackground: (promise) => {
+				bgJobs.push(promise);
+			},
+		});
+		await runWithSpy(async (sleepDelays) => {
+			const res = await bgApp.request("/resend-failed", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ event: "tuition" }),
+			});
+			expect(res.status).toBe(200);
+			await Promise.all(bgJobs);
+			expect(sentBg).toHaveLength(3);
+			expect(sleepDelays).toEqual([550, 550]);
+		});
+
+		// 2. runInBackground + notificationSendIntervalMs: 0 -> []
+		await seedFailedTuitionBatch("nt-pace-zero", 3);
+		const sentZero: Parameters<Mailer["send"]>[0][] = [];
+		const zeroJobs: Promise<unknown>[] = [];
+		const zeroApp = buildResendApp({
+			mailer: {
+				async send(input) {
+					sentZero.push(input);
+				},
+			},
+			runInBackground: (promise) => {
+				zeroJobs.push(promise);
+			},
+			notificationSendIntervalMs: 0,
+		});
+		await runWithSpy(async (sleepDelays) => {
+			const res = await zeroApp.request("/resend-failed", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ event: "tuition" }),
+			});
+			expect(res.status).toBe(200);
+			await Promise.all(zeroJobs);
+			expect(sentZero).toHaveLength(3);
+			expect(sleepDelays).toEqual([]);
+		});
+
+		// 3. Sync mode (không runInBackground) -> []
+		await seedFailedTuitionBatch("nt-pace-sync", 3);
+		const sentSync: Parameters<Mailer["send"]>[0][] = [];
+		const syncApp = buildResendApp({
+			mailer: {
+				async send(input) {
+					sentSync.push(input);
+				},
+			},
+		});
+		await runWithSpy(async (sleepDelays) => {
+			const res = await syncApp.request("/resend-failed", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ event: "tuition" }),
+			});
+			expect(res.status).toBe(200);
+			expect(sentSync).toHaveLength(3);
+			expect(sleepDelays).toEqual([]);
+		});
+	});
+
+	test("POST /:id/resend đơn lẻ với runInBackground không ngủ pacing (#1110)", async () => {
+		const sentCalls: Parameters<Mailer["send"]>[0][] = [];
+		const bgJobs: Promise<unknown>[] = [];
+		const app = buildResendApp({
+			mailer: {
+				async send(input) {
+					sentCalls.push(input);
+				},
+			},
+			runInBackground: (promise) => {
+				bgJobs.push(promise);
+			},
+		});
+
+		const sleepDelays: number[] = [];
+		const timeoutSpy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+			cb: unknown,
+			ms?: number,
+		) => {
+			sleepDelays.push(ms ?? 0);
+			if (typeof cb === "function") (cb as () => void)();
+			return 0 as unknown as ReturnType<typeof setTimeout>;
+		}) as typeof setTimeout);
+		try {
+			const res = await app.request("/nt-failed-1/resend", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: "{}",
+			});
+			expect(res.status).toBe(200);
+			await Promise.all(bgJobs);
+		} finally {
+			timeoutSpy.mockRestore();
+		}
+
+		expect(sentCalls).toHaveLength(1);
+		expect(sleepDelays).toEqual([]);
 	});
 });
