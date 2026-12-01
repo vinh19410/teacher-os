@@ -192,9 +192,14 @@ export async function applyAttendanceChanges(input: {
 	dateISO: string;
 	entries: SessionAttendanceSave["entries"];
 	mode: "session" | "single";
+	/**
+	 * Client không opt-in `?v=2` thấy `excused_shift` dưới dạng `excused`, nên
+	 * `excused` gửi lại trên dòng đó nghĩa là "giữ nguyên", không phải hoàn tác.
+	 */
+	preserveExcusedShift?: boolean;
 	now?: Date;
 }): Promise<ApplyAttendanceResult> {
-	const { db, orgId, cls, dateISO, entries, mode } = input;
+	const { db, orgId, cls, dateISO, mode } = input;
 	const now = input.now ?? new Date();
 	const nowMs = now.getTime();
 	const today = vietnamTodayISO(now);
@@ -268,8 +273,8 @@ export async function applyAttendanceChanges(input: {
 		}
 
 		const rosterById = new Map(rosterRows.map((r) => [r.id, r]));
-		const sentIdSet = new Set(entries.map((e) => e.lessonId));
-		if (sentIdSet.size !== entries.length) {
+		const sentIdSet = new Set(input.entries.map((e) => e.lessonId));
+		if (sentIdSet.size !== input.entries.length) {
 			return {
 				ok: false,
 				status: 400,
@@ -302,7 +307,7 @@ export async function applyAttendanceChanges(input: {
 				};
 			}
 		} else {
-			for (const entry of entries) {
+			for (const entry of input.entries) {
 				if (!rosterById.has(entry.lessonId)) {
 					return {
 						ok: false,
@@ -312,6 +317,16 @@ export async function applyAttendanceChanges(input: {
 				}
 			}
 		}
+
+		// Tính lại mỗi lượt retry vì trạng thái đã lưu có thể vừa đổi.
+		const entries = input.preserveExcusedShift
+			? input.entries.map((e) =>
+					e.attendance === "excused" &&
+					rosterById.get(e.lessonId)?.attendance === "excused_shift"
+						? { ...e, attendance: "excused_shift" as const }
+						: e,
+				)
+			: input.entries;
 
 		const targetEnrollmentIds = entries
 			.map((e) => rosterById.get(e.lessonId)?.enrollmentId)

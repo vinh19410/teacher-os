@@ -313,6 +313,63 @@ describe("attendance_absence_shift integration (#948)", () => {
 		});
 	});
 
+	test("tab cũ (không có ?v=2) lưu lại ca hiển thị excused không xoá buổi bù; client ?v=2 vẫn đổi được sang excused", async () => {
+		await seedScheduleClass({ students: 2 });
+		const app = createApp();
+		const url = `/api/classes/cls-1/sessions/${MONDAY_1}/attendance`;
+		const save = (path: string, shiftedAs: string, note: string) =>
+			app.request(path, {
+				method: "PUT",
+				headers: TEACHER,
+				body: JSON.stringify({
+					entries: [
+						{ lessonId: "l-1-1", attendance: shiftedAs, note },
+						{ lessonId: "l-2-1", attendance: "present", note: "" },
+					],
+				}),
+			});
+		const sourceState = async () => {
+			const [row] = await db
+				.select()
+				.from(schema.lesson)
+				.where(eq(schema.lesson.id, "l-1-1"));
+			const shifts = await db
+				.select()
+				.from(schema.attendanceAbsenceShift)
+				.where(eq(schema.attendanceAbsenceShift.sourceLessonId, "l-1-1"));
+			return { row, shifts };
+		};
+
+		expect((await save(`${url}?v=2`, "excused_shift", "Ốm")).status).toBe(200);
+		const before = await sourceState();
+		expect(before.shifts).toHaveLength(1);
+
+		const legacyRes = await save(url, "excused", "Ốm, đã báo");
+		expect(legacyRes.status).toBe(200);
+		const afterLegacy = await sourceState();
+		expect(afterLegacy.row?.attendance).toBe("excused_shift");
+		expect(afterLegacy.row?.attendanceNote).toBe("Ốm, đã báo");
+		expect(afterLegacy.shifts).toEqual(before.shifts);
+		const makeupId = before.shifts[0]?.makeupLessonId ?? "";
+		expect(
+			await db
+				.select()
+				.from(schema.lesson)
+				.where(eq(schema.lesson.id, makeupId)),
+		).toHaveLength(1);
+
+		expect((await save(`${url}?v=2`, "excused", "Bảo lưu")).status).toBe(200);
+		const afterCurrent = await sourceState();
+		expect(afterCurrent.row?.attendance).toBe("excused");
+		expect(afterCurrent.shifts).toHaveLength(0);
+		expect(
+			await db
+				.select()
+				.from(schema.lesson)
+				.where(eq(schema.lesson.id, makeupId)),
+		).toHaveLength(0);
+	});
+
 	test("hoàn tác excused_shift -> present xóa buổi bù; bị chặn 409 nếu buổi bù đã chạm hoặc có R2 recording live", async () => {
 		await seedScheduleClass({ students: 1 });
 		const app = createApp();

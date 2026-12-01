@@ -5596,6 +5596,7 @@ export function kernelRoutes(deps: {
 			dateISO,
 			entries: body.data.entries,
 			mode: "session",
+			preserveExcusedShift: c.req.query("v") !== "2",
 			now: deps.now ? deps.now() : new Date(),
 		});
 		if (!result.ok) {

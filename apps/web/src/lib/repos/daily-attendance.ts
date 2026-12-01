@@ -142,7 +142,7 @@ export async function saveSessionAttendance(
 	makeupDatesByLessonId?: Record<string, string | null>;
 }> {
 	const res = await fetch(
-		`${baseUrl}/api/classes/${encodeURIComponent(classId)}/sessions/${encodeURIComponent(date)}/attendance`,
+		`${baseUrl}/api/classes/${encodeURIComponent(classId)}/sessions/${encodeURIComponent(date)}/attendance?v=2`,
 		{
 			method: "PUT",
 			credentials: "include",
