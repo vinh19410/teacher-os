@@ -242,3 +242,16 @@ Nguồn đối chiếu: [open-design/placement-panel-preview.html](open-design/p
 - **View Tuần (`/schedule`):** Thu gọn chiều cao ô ngày trống (`min-h-[120px] max-app:min-h-0`), hiển thị số ca ở header ngày (`aria-hidden="true"`) và chữ `"Trống"` cho cột không có lịch.
 - **Điểm danh 5 trạng thái (`/attendance`, tab Buổi học, `ClassSessionModal`):** Nhóm radiogroup thống nhất 5 lựa chọn `present` (**Có mặt**), `late` (**Đi muộn**), `excused_shift` (**Vắng dời buổi**, badge đếm `(used/3)` mang `aria-hidden="true"`, khóa khi đạt `3/3`), `unexcused` (**Vắng không bù**), `excused` (**Bảo lưu buổi**, không trừ hạn mức, không sinh buổi bù); cổng học viên sync nhãn chi tiết (`Vắng dời buổi · Bù dd/MM`, `Bảo lưu buổi`, `Vắng không bù`, `Buổi bù (từ dd/MM)`) và tuyệt đối không lộ `attendanceNote`.
 - **Tab Buổi học lớp (`ClassSessionsSection`):** Đổi nhãn nút tạo link hàng loạt thành **"Tạo link Zoom tự động (N)"** (loại trừ buổi `cancelled`, `holiday`, dời lễ, và buổi toàn bộ học viên `excused_shift`) và nút thêm ngoài lịch thành **"+ Thêm buổi thủ công"** kèm dòng giải thích phân biệt vai trò 2 nút.
+
+## Trang Từ vựng — Tab Tiến độ (giáo viên) (#1122)
+
+Nguồn đối chiếu: [open-design/vocab-progress-preview.html](open-design/vocab-progress-preview.html). Route `apps/web/src/routes/_auth/vocab/index.tsx` cùng cụm component `apps/web/src/components/vocab/vocab-progress-*.tsx`, helper thuần `vocab-progress-helpers.ts`, và repo `apps/web/src/lib/repos/vocab-progress.ts`. Các quy ước triển khai thật:
+
+- **Token CSS mới (`packages/ui/src/styles/globals.css`):** Khai báo `--vocab-mastery-new`, `--vocab-mastery-1..5` (thang emerald Light/Dark nghịch đảo đạt chuẩn contrast WCAG AA+) và `--vocab-chart-total` cho biểu đồ hoạt động tổng; giữ nguyên `--vocab-lv-1..5` đang dùng ở cổng học viên.
+- **Lệch có chủ đích so với `vocab-progress-preview.html`:**
+  - **Giữ 2 tab hiện có** (`Bộ từ vựng` | `Tiến độ`), không dựng tab `"Thư viện"` thứ 3 (thư viện vẫn mở từ modal trên tab Bộ từ vựng).
+  - **Bổ sung phạm vi `"Chưa xếp lớp"` (`scope=unassigned`):** Khi org có học viên ngoài lớp hoặc được gợi ý riêng, dropdown `Lớp` bổ sung lựa chọn `"Chưa xếp lớp"` kèm nhánh copy rỗng phù hợp.
+  - **Biểu đồ cột HTML/CSS responsive (`ActivityBarChart`):** Dùng `min-w-7` cho trục Y/spacer và tự ẩn bớt nhãn trục X trên mobile hoặc khoảng `30 ngày` (nhãn cuối `"Hôm nay"` neo `right-0`) để không tràn ngang ở viewport `320×568` hay `375×812`.
+  - **Badge trạng thái giữ chữ `text-foreground` + chấm màu đậm:** Tránh dùng chữ nhạt/màu warn trực tiếp trên nền tint làm tụt tương phản ở Light và Dark mode.
+  - **Đồng bộ số liệu toàn thời gian & sắp xếp 7 ngày:** `streak` (chuỗi ngày học theo giờ VN tính tới hôm nay/hôm qua) và `lastActivityAt` query toàn thời gian (không bị cắt bởi cửa sổ 30 ngày); mỗi bộ từ hiển thị `deck.className`; cột `"Hoạt động 7 ngày"` luôn sắp xếp theo 7 ngày gần nhất kể cả khi đang bật bộ lọc `30 ngày`.
+  - **Điều khiển, a11y & layout responsive:** Bổ sung bộ chọn sắp xếp `<Select>` gọn trên mobile (`< 768px`), giữ `role="dialog"` cho slide-over sheet kèm focus trap an toàn trên jsdom và guard `pointerdown` trên backdrop, thu gọn `aria-live="polite"` thành một dòng đếm kết quả `sr-only` (tránh đọc lặp cả bảng khi gõ), và gắn `grid-cols-1 min-w-0` ở danh sách `"Cần chú ý"` để chống tràn ngang.
