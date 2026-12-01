@@ -147,7 +147,9 @@ test("login → tạo lớp có lịch → thấy buổi → buổi tương lai 
  *   a goto-heal) makes the SPA refetch the seeded class.
  * - Lessons are generated when a STUDENT is added, not at class creation.
  * - One weekly slot starting today: after the first check-in the next head
- *   is 7 days out → future → badge, 0 buttons.
+ *   is 7 days out → future → badge, no one-click button.
+ * - "Điểm danh" must match exactly: the attended row keeps a "Sửa điểm danh"
+ *   link that a substring match would also pick up.
  */
 test("điểm danh tại chỗ trên tab Buổi học & luyện tập (lớp start hôm nay)", async ({
 	page,
@@ -214,7 +216,10 @@ test("điểm danh tại chỗ trên tab Buổi học & luyện tập (lớp sta
 	await page
 		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
 		.click();
-	const checkInButton = page.getByRole("button", { name: "Điểm danh" });
+	const checkInButton = page.getByRole("button", {
+		name: "Điểm danh",
+		exact: true,
+	});
 	await expect(checkInButton).toHaveCount(1);
 	await checkInButton.click();
 	await expect(page.getByText("Đã điểm danh.")).toBeVisible();
@@ -229,7 +234,10 @@ test("điểm danh tại chỗ trên tab Buổi học & luyện tập (lớp sta
 		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
 		.click();
 	await expect(page.getByText("1/1 đã điểm danh")).toHaveCount(1);
-	await expect(page.getByRole("button", { name: "Điểm danh" })).toHaveCount(0);
+	await expect(checkInButton).toHaveCount(0);
+	await expect(
+		page.getByRole("button", { name: "Sửa điểm danh" }),
+	).toHaveCount(1);
 });
 
 const POT_REPORT_DIR = fileURLToPath(
