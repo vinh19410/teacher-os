@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import vm from "node:vm";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, "..");
@@ -36,6 +37,8 @@ const {
 	buildStudentLandingRegex,
 	hasSessionTokenCookie,
 	waitForUrlMatch,
+	evaluateAppScreenReadiness,
+	waitForAppScreenReady,
 	isDesignV2Fingerprint,
 	verifyDesignV2Server,
 	loadPngJs,
@@ -1411,5 +1414,835 @@ test("waitForUrlMatch: khớp ngay, khớp sau chuyển hướng trung gian, fai
 	await assert.rejects(
 		() => waitForUrlMatch(immediate, re, { pollMs: 0 }),
 		/pollMs không hợp lệ/,
+	);
+});
+
+// ── evaluateAppScreenReadiness & waitForAppScreenReady (#987) ────────────
+function matchesSimpleSelector(el, token) {
+	if (el?.nodeType !== 1) return false;
+	if (token === "*") return true;
+	let rest = token.trim();
+	const idMatch = rest.match(/#([A-Za-z0-9_-]+)/);
+	if (idMatch) {
+		if (el.id !== idMatch[1]) return false;
+		rest = rest.replace(idMatch[0], "");
+	}
+	const attrMatches = [...rest.matchAll(/\[([^\]=]+)(?:="([^"]*)")?\]/g)];
+	for (const m of attrMatches) {
+		const attrName = m[1];
+		const attrVal = m[2];
+		if (!el.hasAttribute(attrName)) return false;
+		if (attrVal !== undefined && el.getAttribute(attrName) !== attrVal) {
+			return false;
+		}
+		rest = rest.replace(m[0], "");
+	}
+	const classMatches = [...rest.matchAll(/\.([A-Za-z0-9_-]+)/g)];
+	for (const m of classMatches) {
+		if (!el._classes.has(m[1])) return false;
+		rest = rest.replace(m[0], "");
+	}
+	const tag = rest.trim().toUpperCase();
+	if (tag && el.tagName !== tag) return false;
+	return true;
+}
+
+function matchesDescendantSelector(el, selectorPart) {
+	const tokens = selectorPart.match(/(?:\[[^\]]*\]|\S)+/g) ?? [];
+	if (tokens.length === 0) return false;
+	if (!matchesSimpleSelector(el, tokens[tokens.length - 1])) return false;
+	let cur = el.parentElement;
+	for (let i = tokens.length - 2; i >= 0; i -= 1) {
+		while (cur && !matchesSimpleSelector(cur, tokens[i])) {
+			cur = cur.parentElement;
+		}
+		if (!cur) return false;
+		cur = cur.parentElement;
+	}
+	return true;
+}
+
+function matchesSelectorList(el, selector) {
+	return selector
+		.split(",")
+		.map((part) => part.trim())
+		.filter(Boolean)
+		.some((part) => matchesDescendantSelector(el, part));
+}
+
+function collectDescendants(rootEl) {
+	const out = [];
+	const visit = (node) => {
+		for (const child of node.children) {
+			out.push(child);
+			visit(child);
+		}
+	};
+	visit(rootEl);
+	return out;
+}
+
+function createMockElement(tag, props = {}) {
+	const attrs = new Map(Object.entries(props.attrs ?? {}));
+	if (props.id) attrs.set("id", props.id);
+	if (props.hidden) attrs.set("hidden", "");
+	const classNames = String(props.className ?? "")
+		.split(/\s+/)
+		.filter(Boolean);
+	const el = {
+		nodeType: 1,
+		tagName: tag.toUpperCase(),
+		id: props.id ?? "",
+		_classes: new Set(classNames),
+		_style: {
+			display: "block",
+			visibility: "visible",
+			opacity: "1",
+			...(props.style ?? {}),
+		},
+		_rect: {
+			width: 100,
+			height: 40,
+			...(props.rect ?? {}),
+		},
+		parentElement: null,
+		children: [],
+		_text: props.text ?? "",
+		getAttribute(name) {
+			return attrs.has(name) ? attrs.get(name) : null;
+		},
+		hasAttribute(name) {
+			return attrs.has(name);
+		},
+		getBoundingClientRect() {
+			return { ...this._rect };
+		},
+		closest(selector) {
+			let cur = this;
+			while (cur && cur.nodeType === 1) {
+				if (matchesSelectorList(cur, selector)) return cur;
+				cur = cur.parentElement;
+			}
+			return null;
+		},
+		querySelectorAll(selector) {
+			return collectDescendants(this).filter((node) =>
+				matchesSelectorList(node, selector),
+			);
+		},
+		querySelector(selector) {
+			return this.querySelectorAll(selector)[0] ?? null;
+		},
+		get textContent() {
+			if (this.children.length === 0) return this._text;
+			return (
+				this._text + this.children.map((child) => child.textContent).join("")
+			);
+		},
+		get innerText() {
+			if (this._style.display === "none") return "";
+			if (this.children.length === 0) return this._text;
+			return (
+				this._text + this.children.map((child) => child.innerText).join(" ")
+			);
+		},
+	};
+	for (const child of props.children ?? []) {
+		child.parentElement = el;
+		el.children.push(child);
+	}
+	return el;
+}
+
+function createMockDocument(bodyChildren = [], { noBody = false } = {}) {
+	const body = noBody
+		? null
+		: createMockElement("body", { children: bodyChildren });
+	const doc = {
+		body,
+		querySelectorAll(selector) {
+			if (!body) return [];
+			return collectDescendants(body).filter((node) =>
+				matchesSelectorList(node, selector),
+			);
+		},
+		querySelector(selector) {
+			return this.querySelectorAll(selector)[0] ?? null;
+		},
+	};
+	const win = {
+		getComputedStyle(el) {
+			return el._style;
+		},
+	};
+	return { document: doc, window: win };
+}
+
+test("redactLog: che cả token thường lẫn token percent-encoded bên trong returnUrl (#987)", () => {
+	const raw = [
+		"redirect https://app/login?returnUrl=%2Fverify-email%3Ftoken%3DSECRET_TOK_1%26next%3D%2Fx",
+		"redirect https://app/login?returnUrl=%2Fpay%2Fp7Hq2xSecretPay",
+		"redirect https://app/login?returnUrl=%2Fapi%2Fauth%2Freset-password%2FresetSecret99%3Fnext%3D1",
+	].join("\n");
+	const redacted = redactLog(raw);
+	assert.doesNotMatch(redacted, /SECRET_TOK_1/);
+	assert.doesNotMatch(redacted, /p7Hq2xSecretPay/);
+	assert.doesNotMatch(redacted, /resetSecret99/);
+	assert.match(redacted, /%26next%3D%2Fx/);
+	assert.match(redacted, /%3Fnext%3D1/);
+});
+
+test("evaluateAppScreenReadiness: serialize-safe trong node:vm cô lập (zero outer closures)", () => {
+	const main = createMockElement("main", {
+		children: [createMockElement("h1", { text: "Chi tiết học viên" })],
+	});
+	const { document, window } = createMockDocument([main]);
+	const source = `(${evaluateAppScreenReadiness.toString()})(authMode)`;
+	const result = vm.runInNewContext(source, {
+		document,
+		window,
+		authMode: "teacher",
+	});
+	assert.deepEqual({ ...result }, { ready: true, reason: "ready" });
+});
+
+test("evaluateAppScreenReadiness: kiểm tra đầy đủ no-body, boot-status, skeleton, fatal views, spinner, landmarks và placeholders", () => {
+	assert.deepEqual(
+		evaluateAppScreenReadiness(
+			"teacher",
+			createMockDocument([], { noBody: true }),
+		),
+		{ ready: false, reason: "no-body" },
+	);
+
+	// Check 1: #boot-status
+	const boot = createMockElement("div", {
+		id: "boot-status",
+		text: "Đang tải…",
+	});
+	assert.deepEqual(
+		evaluateAppScreenReadiness("teacher", createMockDocument([boot])),
+		{ ready: false, reason: "boot-status" },
+	);
+
+	// Check 2: workspace-loading-skeleton (visible vs ancestor opacity:0)
+	const skeleton = createMockElement("div", {
+		attrs: { "data-testid": "workspace-loading-skeleton" },
+	});
+	assert.deepEqual(
+		evaluateAppScreenReadiness("teacher", createMockDocument([skeleton])),
+		{ ready: false, reason: "workspace-loading-skeleton" },
+	);
+	const hiddenSkeletonWrap = createMockElement("div", {
+		style: { opacity: "0" },
+		children: [
+			createMockElement("div", {
+				attrs: { "data-testid": "workspace-loading-skeleton" },
+			}),
+		],
+	});
+	const teacherMain = createMockElement("main", {
+		children: [createMockElement("h1", { text: "Tổng quan" })],
+	});
+	assert.deepEqual(
+		evaluateAppScreenReadiness(
+			"teacher",
+			createMockDocument([hiddenSkeletonWrap, teacherMain]),
+		),
+		{ ready: true, reason: "ready" },
+	);
+
+	// Check 3: KernelLoadError ([role="alert"] h1 ngoài toaster khi không có <main>)
+	const kernelAlert = createMockElement("div", {
+		attrs: { role: "alert" },
+		children: [
+			createMockElement("h1", {
+				text: "Không tải được dữ liệu lớp/học viên\nchi tiết",
+			}),
+		],
+	});
+	const fatalRes = evaluateAppScreenReadiness(
+		"teacher",
+		createMockDocument([kernelAlert]),
+	);
+	assert.equal(fatalRes.ready, false);
+	assert.equal(fatalRes.reason, "fatal-alert");
+	assert.match(fatalRes.fatal, /Không tải được dữ liệu/);
+
+	// Toast [role="alert"] bên trong [data-sonner-toaster] hoặc alert bên trong <main> không chặn
+	const toaster = createMockElement("section", {
+		attrs: { "data-sonner-toaster": "true", "aria-label": "Notifications" },
+		children: [
+			createMockElement("div", {
+				attrs: { role: "alert" },
+				children: [createMockElement("h1", { text: "Thông báo" })],
+			}),
+		],
+	});
+	const dashboardMain = createMockElement("main", {
+		children: [
+			createMockElement("div", {
+				attrs: { role: "alert" },
+				children: [
+					createMockElement("h1", { text: "Không tải được nhắc việc" }),
+				],
+			}),
+		],
+	});
+	assert.deepEqual(
+		evaluateAppScreenReadiness(
+			"teacher",
+			createMockDocument([toaster, dashboardMain]),
+		),
+		{ ready: true, reason: "ready" },
+	);
+
+	// Check 3: các màn lỗi chặn thực tế (kể cả nằm trong <main> hoặc không có <main>)
+	const blockedView = createMockElement("div", {
+		children: [createMockElement("h2", { text: "Đây là tài khoản học viên" })],
+	});
+	assert.equal(
+		evaluateAppScreenReadiness("teacher", createMockDocument([blockedView]))
+			.reason,
+		"fatal-view",
+	);
+	const notFoundMain = createMockElement("main", {
+		children: [
+			createMockElement("h1", { text: "404" }),
+			createMockElement("h2", { text: "Trang không tồn tại" }),
+		],
+	});
+	assert.equal(
+		evaluateAppScreenReadiness("student", createMockDocument([notFoundMain]))
+			.reason,
+		"fatal-view",
+	);
+	const studentNotLinked = createMockElement("main", {
+		children: [
+			createMockElement("h2", { text: "Tài khoản chưa được liên kết" }),
+		],
+	});
+	assert.equal(
+		evaluateAppScreenReadiness(
+			"student",
+			createMockDocument([studentNotLinked]),
+		).reason,
+		"fatal-view",
+	);
+	const payFailed = createMockElement("main", {
+		children: [
+			createMockElement("p", {
+				text: "Link thanh toán không tồn tại hoặc đã bị thu hồi.",
+			}),
+		],
+	});
+	assert.equal(
+		evaluateAppScreenReadiness(null, createMockDocument([payFailed])).reason,
+		"fatal-view",
+	);
+
+	// Check 4: visible svg.animate-spin vs hidden ancestor opacity:0 / 1x1 .sr-only
+	const visibleSpinner = createMockElement("svg", {
+		className: "size-6 animate-spin",
+	});
+	assert.deepEqual(
+		evaluateAppScreenReadiness("student", createMockDocument([visibleSpinner])),
+		{ ready: false, reason: "spinner" },
+	);
+	const hiddenSpinner = createMockElement("div", {
+		style: { opacity: "0" },
+		children: [createMockElement("svg", { className: "animate-spin" })],
+	});
+	assert.deepEqual(
+		evaluateAppScreenReadiness(
+			"student",
+			createMockDocument([hiddenSpinner, teacherMain]),
+		),
+		{ ready: true, reason: "ready" },
+	);
+
+	// Check 5: missing-main, empty-main, và auth: null (bỏ qua Sonner toaster + <form hidden>)
+	assert.deepEqual(
+		evaluateAppScreenReadiness(
+			"teacher",
+			createMockDocument([createMockElement("div", { text: "no main" })]),
+		),
+		{ ready: false, reason: "missing-main" },
+	);
+	assert.deepEqual(
+		evaluateAppScreenReadiness(
+			"teacher",
+			createMockDocument([createMockElement("main")]),
+		),
+		{ ready: false, reason: "empty-main" },
+	);
+	const loginAuthSection = createMockElement("section", {
+		attrs: { "aria-label": "Đăng nhập tài khoản" },
+		children: [
+			createMockElement("form", { hidden: true }),
+			createMockElement("h1", { text: "Chào mừng trở lại" }),
+			createMockElement("form", {
+				children: [createMockElement("button", { text: "Đăng nhập" })],
+			}),
+		],
+	});
+	assert.deepEqual(
+		evaluateAppScreenReadiness(
+			null,
+			createMockDocument([toaster, loginAuthSection]),
+		),
+		{ ready: true, reason: "ready" },
+	);
+	const payLoading = createMockElement("main", {
+		children: [createMockElement("p", { text: "Đang tải…" })],
+	});
+	assert.deepEqual(
+		evaluateAppScreenReadiness(null, createMockDocument([payLoading])),
+		{ ready: false, reason: "missing-public-content" },
+	);
+	const payReady = createMockElement("main", {
+		children: [createMockElement("h1", { text: "Nguyễn Minh Anh" })],
+	});
+	assert.deepEqual(
+		evaluateAppScreenReadiness(null, createMockDocument([payReady])),
+		{ ready: true, reason: "ready" },
+	);
+
+	// Check 6: aria-busy trên contentRoot và descendant; leaf "Đang tải..." vs .sr-only / script / non-leaf
+	const busyMain = createMockElement("main", {
+		attrs: { "aria-busy": "true" },
+		children: [createMockElement("h2", { text: "Việc cần làm hôm nay" })],
+	});
+	assert.deepEqual(
+		evaluateAppScreenReadiness("teacher", createMockDocument([busyMain])),
+		{ ready: false, reason: "aria-busy" },
+	);
+	const busyChildMain = createMockElement("main", {
+		children: [
+			createMockElement("section", {
+				attrs: { "aria-busy": "true" },
+				children: [createMockElement("h2", { text: "Lịch hôm nay" })],
+			}),
+		],
+	});
+	assert.deepEqual(
+		evaluateAppScreenReadiness("student", createMockDocument([busyChildMain])),
+		{ ready: false, reason: "aria-busy" },
+	);
+	const loadingLeafMain = createMockElement("main", {
+		children: [
+			createMockElement("h1", { text: "Hồ sơ" }),
+			createMockElement("p", { text: "  Đang tải trạng thái liên kết… " }),
+		],
+	});
+	assert.deepEqual(
+		evaluateAppScreenReadiness(
+			"teacher",
+			createMockDocument([loadingLeafMain]),
+		),
+		{ ready: false, reason: "loading-placeholder" },
+	);
+	const srOnlyAndNonLeafMain = createMockElement("main", {
+		children: [
+			createMockElement("span", {
+				rect: { width: 1, height: 1 },
+				text: "Đang tải lịch hôm nay",
+			}),
+			createMockElement("script", { text: "Đang tải config" }),
+			createMockElement("div", {
+				children: [
+					createMockElement("span", { text: "Đang tải" }),
+					createMockElement("span", { text: " xong 100%" }),
+				],
+			}),
+		],
+	});
+	// Child leaf <span>Đang tải</span> vẫn là leaf hiển thị -> bị bắt đúng;
+	// nếu text thuộc node không phải leaf hoặc sr-only 1x1 + script -> bỏ qua.
+	const nonLeafOnlyMain = createMockElement("main", {
+		children: [
+			createMockElement("span", {
+				rect: { width: 1, height: 1 },
+				text: "Đang tải lịch hôm nay",
+			}),
+			createMockElement("script", { text: "Đang tải config" }),
+			createMockElement("div", {
+				text: "Đang tải ",
+				children: [createMockElement("strong", { text: "Chi tiết" })],
+			}),
+		],
+	});
+	assert.deepEqual(
+		evaluateAppScreenReadiness(
+			"student",
+			createMockDocument([nonLeafOnlyMain]),
+		),
+		{ ready: true, reason: "ready" },
+	);
+	assert.deepEqual(
+		evaluateAppScreenReadiness(
+			"student",
+			createMockDocument([srOnlyAndNonLeafMain]),
+		),
+		{ ready: false, reason: "loading-placeholder" },
+	);
+});
+
+test("waitForAppScreenReady: validate tham số và không truyền timeout <= 0 vào Playwright", async () => {
+	const okPage = {
+		isClosed: () => false,
+		url: () => "http://localhost:8101/teacher/students/s1",
+		evaluate: async () => ({ ready: true, reason: "ready" }),
+		waitForLoadState: async () => {},
+	};
+	for (const badAuth of [undefined, "", "admin"]) {
+		await assert.rejects(
+			() => waitForAppScreenReady(okPage, { auth: badAuth }),
+			/auth không hợp lệ/,
+		);
+	}
+	for (const badOpt of [
+		{ auth: "teacher", timeoutMs: 0 },
+		{ auth: "teacher", timeoutMs: -1 },
+		{ auth: "teacher", timeoutMs: Number.NaN },
+		{ auth: "teacher", settleTimeoutMs: -1 },
+		{ auth: "teacher", settleTimeoutMs: Number.NaN },
+		{ auth: "teacher", pollMs: 0 },
+		{ auth: "teacher", origin: "http://localhost:8101/sub" },
+	]) {
+		await assert.rejects(() => waitForAppScreenReady(okPage, badOpt));
+	}
+});
+
+test("waitForAppScreenReady: chờ waterfall mount xong trước settle, không lặp networkidle và chống timeout:0", async () => {
+	const probes = [
+		{ ready: false, reason: "boot-status" },
+		{ ready: false, reason: "spinner" },
+		{ ready: false, reason: "workspace-loading-skeleton" },
+		{ ready: true, reason: "ready" }, // end of Phase 1
+		{ ready: true, reason: "ready" }, // final re-check after Phase 2
+	];
+	let probeIdx = 0;
+	let idleCalls = 0;
+	let fontCalls = 0;
+	let rafCalls = 0;
+	const events = [];
+	const page = {
+		isClosed: () => false,
+		url: () => "http://localhost:8101/teacher/students/s1",
+		async evaluate(fn, arg) {
+			const src = fn.toString();
+			if (src.includes("fonts")) {
+				fontCalls += 1;
+				events.push("fonts");
+				return;
+			}
+			if (src.includes("requestAnimationFrame")) {
+				rafCalls += 1;
+				events.push("raf");
+				return;
+			}
+			assert.equal(arg, "teacher");
+			const next = probes[Math.min(probeIdx, probes.length - 1)];
+			probeIdx += 1;
+			events.push(`probe:${next.reason}`);
+			return next;
+		},
+		async waitForLoadState(state, opts) {
+			idleCalls += 1;
+			assert.equal(state, "networkidle");
+			assert.ok(opts.timeout >= 50, "không bao giờ truyền timeout <= 0");
+			events.push(`idle:${opts.timeout}`);
+		},
+	};
+	await waitForAppScreenReady(page, {
+		auth: "teacher",
+		origin: "http://localhost:8101",
+		timeoutMs: 5_000,
+		settleTimeoutMs: 2_000,
+		pollMs: 5,
+	});
+	assert.equal(probeIdx, 5);
+	assert.equal(fontCalls, 1);
+	assert.equal(idleCalls, 1);
+	assert.equal(rafCalls, 1);
+	assert.deepEqual(events.slice(0, 4), [
+		"probe:boot-status",
+		"probe:spinner",
+		"probe:workspace-loading-skeleton",
+		"probe:ready",
+	]);
+	assert.equal(events[4], "fonts");
+	assert.ok(events[5].startsWith("idle:"));
+	assert.equal(events[6], "raf");
+	assert.equal(events[7], "probe:ready");
+
+	// Khi re-check trên cùng document phát hiện spinner quay lại, quay về poll mà KHÔNG gọi lại networkidle
+	let sameDocProbes = 0;
+	let sameDocIdleCalls = 0;
+	const flakySameDocPage = {
+		isClosed: () => false,
+		url: () => "http://localhost:8101/teacher/tuition/inv1",
+		async evaluate(fn, arg) {
+			const src = fn.toString();
+			if (src.includes("fonts") || src.includes("requestAnimationFrame"))
+				return;
+			assert.equal(arg, "teacher");
+			sameDocProbes += 1;
+			if (sameDocProbes === 2) return { ready: false, reason: "spinner" };
+			return { ready: true, reason: "ready" };
+		},
+		async waitForLoadState() {
+			sameDocIdleCalls += 1;
+			const err = new Error("Timeout 1000ms exceeded");
+			err.name = "TimeoutError";
+			throw err; // màn polling timeout networkidle -> best-effort
+		},
+	};
+	await waitForAppScreenReady(flakySameDocPage, {
+		auth: "teacher",
+		timeoutMs: 5_000,
+		settleTimeoutMs: 1_000,
+		pollMs: 5,
+	});
+	assert.equal(
+		sameDocIdleCalls,
+		1,
+		"không lặp lại networkidle trên cùng document",
+	);
+	assert.equal(sameDocProbes, 4);
+
+	// Khi remaining <= headroom (idleBudget < 50), KHÔNG được gọi waitForLoadState("networkidle")
+	let calledWhenTight = 0;
+	let tightProbes = 0;
+	const tightBudgetPage = {
+		isClosed: () => false,
+		url: () => "http://localhost:8101/pay/abc12345",
+		async evaluate(fn, arg) {
+			const src = fn.toString();
+			if (src.includes("fonts") || src.includes("requestAnimationFrame"))
+				return;
+			assert.equal(arg, null);
+			tightProbes += 1;
+			if (tightProbes === 1) {
+				await new Promise((r) => setTimeout(r, 920));
+				return { ready: false, reason: "loading-placeholder" };
+			}
+			return { ready: true, reason: "ready" };
+		},
+		async waitForLoadState() {
+			calledWhenTight += 1;
+		},
+	};
+	await waitForAppScreenReady(tightBudgetPage, {
+		auth: null,
+		timeoutMs: 1_200,
+		settleTimeoutMs: 400,
+		pollMs: 5,
+	});
+	assert.equal(
+		calledWhenTight,
+		0,
+		"không được gọi networkidle khi idleBudget < 50",
+	);
+});
+
+test("waitForAppScreenReady: reset networkidle khi nav error ở Phase 2, fail-fast redirect/fatal/closed và redact 1 dòng", async () => {
+	// Transient nav error ở Phase 1 và Phase 2 (reset networkIdleAttempted khi sang document mới)
+	let step = 0;
+	let navIdleCalls = 0;
+	const navPage = {
+		isClosed: () => false,
+		url: () => "http://localhost:8101/student/",
+		async evaluate(fn, arg) {
+			const src = fn.toString();
+			if (src.includes("fonts")) {
+				if (step === 2) {
+					step += 1;
+					throw new Error(
+						"Execution context was destroyed, most likely because of a navigation",
+					);
+				}
+				return;
+			}
+			if (src.includes("requestAnimationFrame")) return;
+			assert.equal(arg, "student");
+			step += 1;
+			if (step === 1) {
+				throw new Error("Execution context was destroyed");
+			}
+			return { ready: true, reason: "ready" };
+		},
+		async waitForLoadState() {
+			navIdleCalls += 1;
+		},
+	};
+	await waitForAppScreenReady(navPage, {
+		auth: "student",
+		origin: "http://localhost:8101",
+		timeoutMs: 2_000,
+		settleTimeoutMs: 500,
+		pollMs: 5,
+	});
+	assert.equal(
+		navIdleCalls,
+		1,
+		"document mới sau nav error ở fonts phải được chạy networkidle",
+	);
+
+	// Phase 1 transient nav error sau khi Phase 2 recheck trả chưa ready cũng phải reset networkIdleAttempted
+	let p1NavCalls = 0;
+	let p1IdleCalls = 0;
+	const p1NavResetPage = {
+		isClosed: () => false,
+		url: () => "http://localhost:8101/student/",
+		async evaluate(fn, arg) {
+			const src = fn.toString();
+			if (src.includes("fonts") || src.includes("requestAnimationFrame"))
+				return;
+			assert.equal(arg, "student");
+			p1NavCalls += 1;
+			if (p1NavCalls === 2) return { ready: false, reason: "spinner" };
+			if (p1NavCalls === 3) {
+				throw new Error("Execution context was destroyed");
+			}
+			return { ready: true, reason: "ready" };
+		},
+		async waitForLoadState() {
+			p1IdleCalls += 1;
+		},
+	};
+	await waitForAppScreenReady(p1NavResetPage, {
+		auth: "student",
+		origin: "http://localhost:8101",
+		timeoutMs: 2_000,
+		settleTimeoutMs: 500,
+		pollMs: 5,
+	});
+	assert.equal(
+		p1IdleCalls,
+		2,
+		"transient nav error ở Phase 1 phải reset networkIdleAttempted cho document mới",
+	);
+
+	// Non-transient TypeError trong evaluate phải throw ngay, không nuốt đến timeout
+	const typeErrPage = {
+		isClosed: () => false,
+		url: () => "http://localhost:8101/teacher/dashboard",
+		async evaluate() {
+			throw new TypeError("boom-evaluate");
+		},
+	};
+	await assert.rejects(
+		() =>
+			waitForAppScreenReady(typeErrPage, { auth: "teacher", timeoutMs: 1_000 }),
+		/boom-evaluate/,
+	);
+
+	// Fail-fast khi page đóng
+	await assert.rejects(
+		() =>
+			waitForAppScreenReady(
+				{
+					isClosed: () => true,
+					url: () => "http://localhost:8101/teacher/dashboard",
+				},
+				{ auth: "teacher" },
+			),
+		/page đã đóng/,
+	);
+
+	// Fail-fast khi cross-origin hoặc redirect khỏi portal, redact cả percent-encoded secret, 1 dòng
+	for (const [badUrl, expectedSecret] of [
+		[
+			"http://localhost:8101/login?returnUrl=%2Fverify-email%3Ftoken%3DSECRET_ENC_123",
+			"SECRET_ENC_123",
+		],
+		["http://localhost:8101/student/?token=SECRET_RAW_456", "SECRET_RAW_456"],
+		["http://evil.local/teacher/dashboard?token=SECRET_EVIL", "SECRET_EVIL"],
+	]) {
+		let err;
+		try {
+			await waitForAppScreenReady(
+				{ isClosed: () => false, url: () => badUrl },
+				{ auth: "teacher", origin: "http://localhost:8101", timeoutMs: 500 },
+			);
+		} catch (e) {
+			err = e;
+		}
+		assert.ok(err instanceof Error);
+		assert.equal(err.message.includes("\n"), false, "lỗi phải là 1 dòng");
+		assert.equal(err.message.includes(expectedSecret), false);
+	}
+
+	// auth: null chặn /teacher/dashboard và cho phép /pay/<token>
+	await assert.rejects(
+		() =>
+			waitForAppScreenReady(
+				{
+					isClosed: () => false,
+					url: () => "http://localhost:8101/teacher/dashboard",
+				},
+				{ auth: null, origin: "http://localhost:8101", timeoutMs: 500 },
+			),
+		/ngoài allowlist/,
+	);
+
+	// Fail-fast khi fatal alert chứa nhiều dòng + token
+	let fatalErr;
+	try {
+		await waitForAppScreenReady(
+			{
+				isClosed: () => false,
+				url: () => "http://localhost:8101/teacher/dashboard",
+				evaluate: async () => ({
+					ready: false,
+					reason: "fatal-alert",
+					fatal: "Lỗi\n?token=SECRET_FATAL_99",
+				}),
+			},
+			{ auth: "teacher", timeoutMs: 500 },
+		);
+	} catch (e) {
+		fatalErr = e;
+	}
+	assert.ok(fatalErr instanceof Error);
+	assert.equal(fatalErr.message.includes("\n"), false);
+	assert.equal(fatalErr.message.includes("SECRET_FATAL_99"), false);
+
+	// Timeout phải 1 dòng, chứa auth + lastReason và che /pay/<token>
+	let timeoutErr;
+	try {
+		await waitForAppScreenReady(
+			{
+				isClosed: () => false,
+				url: () => "http://localhost:8101/pay/SECRET_PAY_TOK_88",
+				evaluate: async () => ({
+					ready: false,
+					reason: "missing-public-content",
+				}),
+			},
+			{ auth: null, timeoutMs: 40, pollMs: 10 },
+		);
+	} catch (e) {
+		timeoutErr = e;
+	}
+	assert.ok(timeoutErr instanceof Error);
+	assert.equal(timeoutErr.message.includes("\n"), false);
+	assert.match(timeoutErr.message, /missing-public-content/);
+	assert.match(timeoutErr.message, /\/pay\/\[redacted\]/);
+	assert.equal(timeoutErr.message.includes("SECRET_PAY_TOK_88"), false);
+
+	// Malformed page.url() ném lỗi 1 dòng đã redact thay vì TypeError thô
+	await assert.rejects(
+		() =>
+			waitForAppScreenReady(
+				{
+					isClosed: () => false,
+					url: () => "not-a-valid-url?token=SECRET_BAD",
+				},
+				{ auth: "teacher", timeoutMs: 200 },
+			),
+		/URL không hợp lệ/,
 	);
 });

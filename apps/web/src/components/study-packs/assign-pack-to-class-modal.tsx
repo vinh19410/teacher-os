@@ -1,8 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import type {
-	KernelHolidaySummary,
-	StudyPackSummaryView,
+import {
+	classTypeUsesBand,
+	type KernelHolidaySummary,
+	type StudyPackSummaryView,
 } from "@teacher-os/api/contracts";
 import { addDaysISO, vietnamTodayISO } from "@teacher-os/api/vietnam-date";
 import { CheckCircle2, ExternalLink } from "lucide-react";
@@ -286,7 +287,9 @@ export function AssignPackToClassModal({
 							{activeClasses.map((cls) => (
 								<option key={cls.id} value={cls.id}>
 									{cls.name}
-									{cls.level ? ` · ${cls.level}` : ""}
+									{classTypeUsesBand(cls.type) && cls.level
+										? ` · ${cls.level}`
+										: ""}
 								</option>
 							))}
 						</Select>

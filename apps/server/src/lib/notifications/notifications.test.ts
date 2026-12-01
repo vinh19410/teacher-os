@@ -8,12 +8,17 @@ import { membership } from "@teacher-os/db/schema/membership";
 import { notificationRecord } from "@teacher-os/db/schema/notification-record";
 import { organization } from "@teacher-os/db/schema/organization";
 import { student } from "@teacher-os/db/schema/student";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import type { Db } from "../../app";
-import { deliverNotifications, renderHtml, renderText } from "./deliver";
+import {
+	buildDeliveryIdempotencyKey,
+	deliverNotifications,
+	renderHtml,
+	renderText,
+} from "./deliver";
 import { emitNotifications } from "./emit";
 import { enqueueNotifications } from "./enqueue";
 import {
@@ -1484,5 +1489,551 @@ describe("templates builder", () => {
 		);
 		expect(relativeText).toContain("Làm bài: /learn/quizzes/ss-9");
 		expect(relativeText).toContain("Xem tất cả bài tập: /assignments");
+	});
+});
+
+function createResendIdempotencyFakeMailer(opts?: {
+	shouldFail?: (
+		input: Parameters<Mailer["send"]>[0],
+		callIndex: number,
+	) => boolean;
+}): {
+	mailer: Mailer;
+	calls: Parameters<Mailer["send"]>[0][];
+} {
+	const seenByKey = new Map<string, string>();
+	const calls: Parameters<Mailer["send"]>[0][] = [];
+	const mailer: Mailer = {
+		async send(input) {
+			calls.push(input);
+			const key = input.idempotencyKey;
+			if (key) {
+				const payload = JSON.stringify({
+					to: input.to,
+					subject: input.subject,
+					html: input.html,
+					text: input.text,
+				});
+				const prevPayload = seenByKey.get(key);
+				if (prevPayload !== undefined && prevPayload !== payload) {
+					throw new Error("resend send failed: 409 invalid_idempotent_request");
+				}
+				seenByKey.set(key, payload);
+			}
+			if (opts?.shouldFail?.(input, calls.length - 1)) {
+				throw new Error("550 mailbox unavailable");
+			}
+		},
+	};
+	return { mailer, calls };
+}
+
+describe("Resend Idempotency-Key theo resend_epoch (#904)", () => {
+	const client = createClient({ url: "file::memory:" });
+	const libsql = drizzle(client, { schema });
+	let db: Db;
+
+	beforeAll(async () => {
+		await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+		db = libsql as unknown as Db;
+	});
+
+	async function seedScenario(suffix: string, initialEmail: string) {
+		const orgId = `org-904-${suffix}`;
+		const studentId = `stu-904-${suffix}`;
+		await libsql
+			.insert(organization)
+			.values({ id: orgId, name: `Org ${suffix}` });
+		await libsql.insert(student).values({
+			id: studentId,
+			orgId,
+			name: `Student ${suffix}`,
+			email: initialEmail,
+		});
+		return { orgId, studentId };
+	}
+
+	async function getRecord(id: string) {
+		const [row] = await libsql
+			.select()
+			.from(notificationRecord)
+			.where(eq(notificationRecord.id, id));
+		if (!row) throw new Error(`missing notification_record ${id}`);
+		return row;
+	}
+
+	test("buildDeliveryIdempotencyKey sinh khóa đúng theo epoch và bảo toàn hậu tố trong giới hạn 255 ký tự", () => {
+		const id = "550e8400-e29b-41d4-a716-446655440000";
+		expect(buildDeliveryIdempotencyKey(id, 0)).toBe(id);
+		expect(buildDeliveryIdempotencyKey(id, 1)).toBe(`${id}:resend:1`);
+		expect(buildDeliveryIdempotencyKey(id, 2)).toBe(`${id}:resend:2`);
+		expect(buildDeliveryIdempotencyKey(id, -1)).toBe(id);
+		expect(buildDeliveryIdempotencyKey(id, Number.NaN)).toBe(id);
+		expect(buildDeliveryIdempotencyKey(id, 1.5)).toBe(id);
+		expect(buildDeliveryIdempotencyKey(id, Number.POSITIVE_INFINITY)).toBe(id);
+
+		const longA = `${"a".repeat(245)}-1`;
+		const longB = `${"a".repeat(245)}-2`;
+		const keyA = buildDeliveryIdempotencyKey(longA, 1);
+		const keyB = buildDeliveryIdempotencyKey(longB, 1);
+		expect(keyA.length).toBeLessThanOrEqual(255);
+		expect(keyB.length).toBeLessThanOrEqual(255);
+		expect(keyA.endsWith(":resend:1")).toBe(true);
+		expect(keyB.endsWith(":resend:1")).toBe(true);
+		expect(keyA).not.toBe(keyB);
+		expect(keyA).not.toBe(longA.slice(0, 255));
+	});
+
+	test("multi-epoch 0 -> 1 (fail) -> 2 (sent): giữ chung khóa trong cùng đợt auto-retry và đổi khóa mới khi gửi lại sau khi sửa email", async () => {
+		const { orgId, studentId } = await seedScenario(
+			"multi",
+			"sai1@bounce.test",
+		);
+		const { queuedEmailIds } = await enqueueNotifications(db, orgId, [
+			{
+				studentId,
+				eventType: "grade_returned",
+				idempotencyKey: "grade_returned:att-904-multi",
+				title: "Đã có điểm",
+				body: "Xem kết quả.",
+				linkPath: "/assignments/a-1",
+				refType: "attempt",
+				refId: "att-904-multi",
+			},
+		]);
+		const recordId = queuedEmailIds[0];
+		if (!recordId) throw new Error("expected queued record");
+
+		const { mailer, calls } = createResendIdempotencyFakeMailer({
+			shouldFail: (input) => input.to.endsWith("@bounce.test"),
+		});
+
+		// Epoch 0: 3 auto-retry dùng chung khóa recordId
+		await deliverNotifications(db, mailer, [recordId], "", {
+			retryDelaysMs: [0, 0],
+		});
+		expect(calls).toHaveLength(3);
+		expect(calls.map((c) => c.idempotencyKey)).toEqual([
+			recordId,
+			recordId,
+			recordId,
+		]);
+		const afterEpoch0 = await getRecord(recordId);
+		expect(afterEpoch0.status).toBe("failed");
+		expect(afterEpoch0.resendEpoch).toBe(0);
+
+		// Sửa email lần 1 (vẫn bounce) -> requeue lên epoch 1 -> 3 auto-retry dùng chung khóa :resend:1
+		await libsql
+			.update(student)
+			.set({ email: "sai2@bounce.test" })
+			.where(eq(student.id, studentId));
+		const req1 = await requeueSingleFailedNotification(db, orgId, recordId);
+		expect(req1.kind).toBe("ok");
+		const afterReq1 = await getRecord(recordId);
+		expect(afterReq1.resendEpoch).toBe(1);
+		expect(afterReq1.idempotencyKey).toBe("grade_returned:att-904-multi");
+
+		await deliverNotifications(db, mailer, [recordId], "", {
+			retryDelaysMs: [0, 0],
+		});
+		expect(calls).toHaveLength(6);
+		expect(calls.slice(3, 6).map((c) => c.idempotencyKey)).toEqual([
+			`${recordId}:resend:1`,
+			`${recordId}:resend:1`,
+			`${recordId}:resend:1`,
+		]);
+		expect((await getRecord(recordId)).status).toBe("failed");
+
+		// Sửa email lần 2 sang hợp lệ -> requeue lên epoch 2 -> gửi thành công bằng :resend:2, không dính 409
+		await libsql
+			.update(student)
+			.set({ email: "hople@example.com" })
+			.where(eq(student.id, studentId));
+		const req2 = await requeueSingleFailedNotification(db, orgId, recordId);
+		expect(req2.kind).toBe("ok");
+		const afterReq2 = await getRecord(recordId);
+		expect(afterReq2.resendEpoch).toBe(2);
+
+		await deliverNotifications(db, mailer, [recordId], "", {
+			retryDelaysMs: [0, 0],
+		});
+		expect(calls).toHaveLength(7);
+		expect(calls[6]?.to).toBe("hople@example.com");
+		expect(calls[6]?.idempotencyKey).toBe(`${recordId}:resend:2`);
+		const finalRow = await getRecord(recordId);
+		expect(finalRow.status).toBe("sent");
+		expect(finalRow.resendEpoch).toBe(2);
+		expect(finalRow.idempotencyKey).toBe("grade_returned:att-904-multi");
+	});
+
+	test("skip (no_email / not_failed / not_found) không tăng resendEpoch và double-click requeue chỉ tăng đúng 1", async () => {
+		const { orgId, studentId } = await seedScenario(
+			"conc",
+			"valid@example.com",
+		);
+		const recordId = "rec-904-conc";
+		await libsql.insert(notificationRecord).values({
+			id: recordId,
+			orgId,
+			studentId,
+			eventType: "invoice_issued",
+			eventGroup: "tuition",
+			idempotencyKey: "invoice_issued:inv-904-conc",
+			title: "Hóa đơn",
+			body: "Nội dung",
+			channels: "email,in_app",
+			recipientEmail: "old@bounce.test",
+			status: "failed",
+			retryCount: 3,
+			lastError: "E-selfomy-alignment-010: bounce",
+		});
+
+		const [r1, r2] = await Promise.all([
+			requeueSingleFailedNotification(db, orgId, recordId),
+			requeueSingleFailedNotification(db, orgId, recordId),
+		]);
+		const kinds = [r1.kind, r2.kind].sort();
+		expect(kinds).toEqual(["not_failed", "ok"]);
+		expect((await getRecord(recordId)).resendEpoch).toBe(1);
+
+		// Bản ghi không phải failed không bị tăng epoch
+		const r3 = await requeueSingleFailedNotification(db, orgId, recordId);
+		expect(r3.kind).toBe("not_failed");
+		expect((await getRecord(recordId)).resendEpoch).toBe(1);
+
+		// Học viên trống email -> skipped no_email, giữ nguyên resendEpoch = 0
+		const noMailStu = "stu-904-noemail";
+		await libsql.insert(student).values({
+			id: noMailStu,
+			orgId,
+			name: "No Email",
+			email: "  ",
+		});
+		const noMailRec = "rec-904-noemail";
+		await libsql.insert(notificationRecord).values({
+			id: noMailRec,
+			orgId,
+			studentId: noMailStu,
+			eventType: "invoice_issued",
+			eventGroup: "tuition",
+			idempotencyKey: "invoice_issued:inv-904-noemail",
+			title: "Hóa đơn",
+			body: "Nội dung",
+			channels: "email,in_app",
+			recipientEmail: "old@bounce.test",
+			status: "failed",
+			retryCount: 3,
+			lastError: "E-selfomy-alignment-010: bounce",
+		});
+		const noMailRes = await requeueSingleFailedNotification(
+			db,
+			orgId,
+			noMailRec,
+		);
+		expect(noMailRes.kind).toBe("ok");
+		expect((await getRecord(noMailRec)).resendEpoch).toBe(0);
+
+		const missingRes = await requeueSingleFailedNotification(
+			db,
+			orgId,
+			"non-existent-id",
+		);
+		expect(missingRes.kind).toBe("not_found");
+	});
+
+	test("CAS guard chặn stale worker epoch 0 reject và resolve muộn sau khi đã requeue lên epoch 1", async () => {
+		// 1. Stale fail after requeue
+		const s1 = await seedScenario("cas-fail", "old1@bounce.test");
+		const id1 = "rec-904-cas-fail";
+		await libsql.insert(notificationRecord).values({
+			id: id1,
+			orgId: s1.orgId,
+			studentId: s1.studentId,
+			eventType: "grade_returned",
+			eventGroup: "assignment",
+			idempotencyKey: "grade_returned:cas-fail",
+			title: "Điểm",
+			body: "B",
+			channels: "email",
+			recipientEmail: "old1@bounce.test",
+			status: "queued",
+			retryCount: 0,
+		});
+		const enteredSend1 = Promise.withResolvers<void>();
+		const releaseSend1 = Promise.withResolvers<void>();
+		let sendCalls1 = 0;
+		const worker1 = deliverNotifications(
+			db,
+			fakeMailer(async () => {
+				sendCalls1 += 1;
+				enteredSend1.resolve();
+				await releaseSend1.promise;
+				throw new Error("late failure from epoch 0");
+			}),
+			[id1],
+			"",
+			{ retryDelaysMs: [0, 0] },
+		);
+		await enteredSend1.promise;
+		await libsql
+			.update(notificationRecord)
+			.set({
+				status: "failed",
+				retryCount: 3,
+				lastError: "E-selfomy-alignment-010: prior",
+			})
+			.where(eq(notificationRecord.id, id1));
+		await libsql
+			.update(student)
+			.set({ email: "new1@example.com" })
+			.where(eq(student.id, s1.studentId));
+		await requeueSingleFailedNotification(db, s1.orgId, id1);
+
+		releaseSend1.reject(new Error("ignored"));
+		await worker1;
+
+		const row1 = await getRecord(id1);
+		expect(sendCalls1).toBe(1);
+		expect(row1.status).toBe("queued");
+		expect(row1.retryCount).toBe(0);
+		expect(row1.lastError).toBeNull();
+		expect(row1.resendEpoch).toBe(1);
+
+		// 2. Stale late success after requeue
+		const s2 = await seedScenario("cas-ok", "old2@bounce.test");
+		const id2 = "rec-904-cas-ok";
+		await libsql.insert(notificationRecord).values({
+			id: id2,
+			orgId: s2.orgId,
+			studentId: s2.studentId,
+			eventType: "grade_returned",
+			eventGroup: "assignment",
+			idempotencyKey: "grade_returned:cas-ok",
+			title: "Điểm",
+			body: "B",
+			channels: "email",
+			recipientEmail: "old2@bounce.test",
+			status: "queued",
+			retryCount: 0,
+		});
+		const enteredSend2 = Promise.withResolvers<void>();
+		const releaseSend2 = Promise.withResolvers<void>();
+		const worker2 = deliverNotifications(
+			db,
+			fakeMailer(async () => {
+				enteredSend2.resolve();
+				await releaseSend2.promise;
+			}),
+			[id2],
+			"",
+			{ retryDelaysMs: [0, 0] },
+		);
+		await enteredSend2.promise;
+		await libsql
+			.update(notificationRecord)
+			.set({ status: "failed", retryCount: 3 })
+			.where(eq(notificationRecord.id, id2));
+		await libsql
+			.update(student)
+			.set({ email: "new2@example.com" })
+			.where(eq(student.id, s2.studentId));
+		await requeueSingleFailedNotification(db, s2.orgId, id2);
+
+		releaseSend2.resolve();
+		await worker2;
+
+		const row2 = await getRecord(id2);
+		expect(row2.status).toBe("queued");
+		expect(row2.sentAt).toBeNull();
+		expect(row2.resendEpoch).toBe(1);
+		expect(row2.recipientEmail).toBe("new2@example.com");
+	});
+
+	test("pinnedEpochById + expectedEpochById chặn cross-pass wake-up, delayed worker ở pass 0, và stale snapshot sau pacing sleep", async () => {
+		// 1. Cross-pass wake-up bị pinnedEpochById chặn (deterministic setTimeout spy)
+		const sCross = await seedScenario("cross-pass", "old3@bounce.test");
+		const idCross = "rec-904-cross";
+		await libsql.insert(notificationRecord).values({
+			id: idCross,
+			orgId: sCross.orgId,
+			studentId: sCross.studentId,
+			eventType: "grade_returned",
+			eventGroup: "assignment",
+			idempotencyKey: "grade_returned:cross",
+			title: "Điểm",
+			body: "B",
+			channels: "email",
+			recipientEmail: "old3@bounce.test",
+			status: "queued",
+			retryCount: 0,
+		});
+
+		const origSetTimeout = globalThis.setTimeout;
+		const sleepEntered = Promise.withResolvers<void>();
+		const sleepRelease = Promise.withResolvers<void>();
+		const SENTINEL_DELAY = 12345;
+		const spy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+			fn: unknown,
+			ms?: number,
+			...args: unknown[]
+		) => {
+			if (ms === SENTINEL_DELAY && typeof fn === "function") {
+				sleepEntered.resolve();
+				void sleepRelease.promise.then(() => (fn as () => void)());
+				return 0 as unknown as ReturnType<typeof setTimeout>;
+			}
+			return origSetTimeout(fn as (...a: unknown[]) => void, ms, ...args);
+		}) as typeof setTimeout);
+
+		let crossCalls = 0;
+		try {
+			const workerCross = deliverNotifications(
+				db,
+				fakeMailer(async () => {
+					crossCalls += 1;
+					throw new Error("pass 0 error");
+				}),
+				[idCross],
+				"",
+				{ retryDelaysMs: [SENTINEL_DELAY, 0] },
+			);
+			await sleepEntered.promise;
+			await libsql
+				.update(notificationRecord)
+				.set({ status: "failed", retryCount: 3 })
+				.where(eq(notificationRecord.id, idCross));
+			await libsql
+				.update(student)
+				.set({ email: "new3@example.com" })
+				.where(eq(student.id, sCross.studentId));
+			await requeueSingleFailedNotification(db, sCross.orgId, idCross);
+
+			sleepRelease.resolve();
+			await workerCross;
+		} finally {
+			spy.mockRestore();
+		}
+		expect(crossCalls).toBe(1);
+		expect((await getRecord(idCross)).resendEpoch).toBe(1);
+
+		// 2. Delayed worker từ emitNotifications bị expectedEpochById chặn ngay tại pass 0
+		const sDelayed = await seedScenario("delayed", "old4@bounce.test");
+		const idDelayed = "rec-904-delayed";
+		await libsql.insert(notificationRecord).values({
+			id: idDelayed,
+			orgId: sDelayed.orgId,
+			studentId: sDelayed.studentId,
+			eventType: "grade_returned",
+			eventGroup: "assignment",
+			idempotencyKey: "grade_returned:delayed",
+			title: "Điểm",
+			body: "B",
+			channels: "email",
+			recipientEmail: "new4@example.com",
+			status: "queued",
+			retryCount: 0,
+			resendEpoch: 1,
+		});
+		let delayedCalls = 0;
+		await deliverNotifications(
+			db,
+			fakeMailer(async () => {
+				delayedCalls += 1;
+			}),
+			[idDelayed],
+			"",
+			{
+				retryDelaysMs: [0, 0],
+				expectedEpochById: new Map([[idDelayed, 0]]),
+			},
+		);
+		expect(delayedCalls).toBe(0);
+		expect((await getRecord(idDelayed)).status).toBe("queued");
+
+		// 3. Pacing re-check sau sleep(sendIntervalMs): dòng thứ 2 bị requeue trong lúc ngủ pacing -> bỏ qua
+		const sPace = await seedScenario("pace-recheck", "p1@example.com");
+		await libsql.insert(student).values({
+			id: "stu-904-pace2",
+			orgId: sPace.orgId,
+			name: "Pace 2",
+			email: "p2-old@bounce.test",
+		});
+		const idP1 = "rec-904-p1";
+		const idP2 = "rec-904-p2";
+		await libsql.insert(notificationRecord).values([
+			{
+				id: idP1,
+				orgId: sPace.orgId,
+				studentId: sPace.studentId,
+				eventType: "grade_returned",
+				eventGroup: "assignment",
+				idempotencyKey: "grade_returned:p1",
+				title: "T1",
+				body: "B1",
+				channels: "email",
+				recipientEmail: "p1@example.com",
+				status: "queued",
+				retryCount: 0,
+			},
+			{
+				id: idP2,
+				orgId: sPace.orgId,
+				studentId: "stu-904-pace2",
+				eventType: "grade_returned",
+				eventGroup: "assignment",
+				idempotencyKey: "grade_returned:p2",
+				title: "T2",
+				body: "B2",
+				channels: "email",
+				recipientEmail: "p2-old@bounce.test",
+				status: "queued",
+				retryCount: 0,
+			},
+		]);
+
+		const paceSentTo: string[] = [];
+		const paceSleepEntered = Promise.withResolvers<void>();
+		const paceSleepRelease = Promise.withResolvers<void>();
+		const PACE_SENTINEL = 54321;
+		const paceSpy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+			fn: unknown,
+			ms?: number,
+			...args: unknown[]
+		) => {
+			if (ms === PACE_SENTINEL && typeof fn === "function") {
+				paceSleepEntered.resolve();
+				void paceSleepRelease.promise.then(() => (fn as () => void)());
+				return 0 as unknown as ReturnType<typeof setTimeout>;
+			}
+			return origSetTimeout(fn as (...a: unknown[]) => void, ms, ...args);
+		}) as typeof setTimeout);
+
+		try {
+			const paceWorker = deliverNotifications(
+				db,
+				fakeMailer(async (input) => {
+					paceSentTo.push(input.to);
+				}),
+				[idP1, idP2],
+				"",
+				{ retryDelaysMs: [0, 0], sendIntervalMs: PACE_SENTINEL },
+			);
+			await paceSleepEntered.promise;
+			await libsql
+				.update(notificationRecord)
+				.set({
+					status: "queued",
+					resendEpoch: 1,
+					recipientEmail: "p2-new@example.com",
+				})
+				.where(and(eq(notificationRecord.id, idP2)));
+			paceSleepRelease.resolve();
+			await paceWorker;
+		} finally {
+			paceSpy.mockRestore();
+		}
+
+		expect(paceSentTo).toEqual(["p1@example.com"]);
+		expect((await getRecord(idP2)).resendEpoch).toBe(1);
 	});
 });

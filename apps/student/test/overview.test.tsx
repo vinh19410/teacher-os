@@ -48,7 +48,10 @@ import { AssignmentList } from "@/components/overview/assignment-list";
 import { AssignmentRow } from "@/components/overview/assignment-row";
 import { ClassCard } from "@/components/overview/class-card";
 import { OverviewEmptyState } from "@/components/overview/empty-state";
-import { GreetingHeader } from "@/components/overview/greeting-header";
+import {
+	GreetingHeader,
+	resolveStudentGreetingName,
+} from "@/components/overview/greeting-header";
 import { StatCard } from "@/components/overview/stat-card";
 import { StudentErrorView } from "@/components/overview/student-error-view";
 
@@ -57,6 +60,7 @@ describe("ClassCard", () => {
 		const cls: StudentClass = {
 			id: "c1",
 			name: "IELTS Intensive",
+			type: "ielts",
 			level: "IELTS 6.5+",
 			mode: "Online",
 			schedule: "T2 & T5 · 18:30–20:00",
@@ -87,6 +91,7 @@ describe("ClassCard", () => {
 		const cls: StudentClass = {
 			id: "c2",
 			name: "General English",
+			type: "ielts",
 			level: "B1",
 			mode: "Offline",
 			schedule: "T7",
@@ -108,6 +113,7 @@ describe("ClassCard", () => {
 		const cls: StudentClass = {
 			id: "c3",
 			name: "[TEST] Foundation 2",
+			type: "ielts",
 			level: "Band 5.5",
 			mode: "Online",
 			schedule: '{"days":[0,2,4],"start":"19:00","end":"20:30"}',
@@ -130,6 +136,7 @@ describe("ClassCard", () => {
 		const cls: StudentClass = {
 			id: "c4",
 			name: "IELTS Foundation",
+			type: "ielts",
 			level: "Band 5.0",
 			mode: "Online",
 			schedule: "T2 & T5 · 18:30–20:00",
@@ -158,6 +165,7 @@ describe("ClassCard", () => {
 	const activeClass: StudentClass = {
 		id: "class-42",
 		name: "IELTS Linked",
+		type: "ielts",
 		level: "Band 6.0",
 		mode: "Online",
 		schedule: "T3 · 19:00–20:30",
@@ -174,10 +182,10 @@ describe("ClassCard", () => {
 		},
 	};
 
-	it("shows the teacher avatar, name and plain-text email on the card", () => {
+	it("shows the teacher avatar and name without exposing the teacher email on the card", () => {
 		const html = renderToStaticMarkup(<ClassCard cls={activeClass} />);
 		expect(html).toContain("Cô Lan");
-		expect(html).toContain("lan.teacher@example.com");
+		expect(html).not.toContain("lan.teacher@example.com");
 		expect(html).toContain('src="https://lh3.googleusercontent.com/a/lan"');
 		expect(html).toContain('referrerPolicy="no-referrer"');
 		// Không lồng link mailto trong card đã là link.
@@ -295,12 +303,48 @@ describe("AssignmentList", () => {
 	});
 });
 
+describe("resolveStudentGreetingName", () => {
+	it("preserves full saved display name across naming conventions and collapses extra whitespace", () => {
+		expect(resolveStudentGreetingName("Grok Test Student")).toBe(
+			"Grok Test Student",
+		);
+		expect(resolveStudentGreetingName("Nguyễn Văn Minh")).toBe(
+			"Nguyễn Văn Minh",
+		);
+		expect(resolveStudentGreetingName("Lê Minh Anh")).toBe("Lê Minh Anh");
+		expect(resolveStudentGreetingName("Lan")).toBe("Lan");
+		expect(resolveStudentGreetingName("John Smith")).toBe("John Smith");
+		expect(resolveStudentGreetingName("  Grok   Test\tStudent  ")).toBe(
+			"Grok Test Student",
+		);
+	});
+
+	it("falls back to normalized fallbackName then 'bạn' when primary name is blank", () => {
+		expect(resolveStudentGreetingName("", "Grok User")).toBe("Grok User");
+		expect(resolveStudentGreetingName("   ", "  Grok   User ")).toBe(
+			"Grok User",
+		);
+		expect(resolveStudentGreetingName("", "")).toBe("bạn");
+		expect(resolveStudentGreetingName("   ", "   ")).toBe("bạn");
+		expect(resolveStudentGreetingName(null, undefined)).toBe("bạn");
+	});
+});
+
 describe("GreetingHeader", () => {
-	it("renders greeting with first name and due-soon summary text", () => {
+	it("renders greeting with full saved student name instead of trailing token", () => {
+		const html = renderToStaticMarkup(
+			<GreetingHeader studentName="Grok Test Student" dueSoonCount={1} />,
+		);
+		expect(html).toContain("Chào Grok Test Student");
+		expect(html).not.toContain(">Chào Student<");
+		expect(html).toContain("1 bài sắp đến hạn");
+	});
+
+	it("renders greeting with full Vietnamese name and due-soon summary text", () => {
 		const html = renderToStaticMarkup(
 			<GreetingHeader studentName="Nguyễn Văn Minh" dueSoonCount={2} />,
 		);
-		expect(html).toContain("Chào Minh");
+		expect(html).toContain("Chào Nguyễn Văn Minh");
 		expect(html).toContain("2 bài sắp đến hạn");
 	});
 
@@ -324,10 +368,28 @@ describe("GreetingHeader", () => {
 			/>,
 		);
 		expect(html).toContain("Thứ Năm, 26 tháng 11");
-		expect(html).toContain("Chào Anh");
+		expect(html).toContain("Chào Lê Minh Anh");
 		expect(html).toContain("1 bài quá hạn");
 		expect(html).toContain("2 bài sắp đến hạn");
 		expect(html).toContain("2 buổi học");
+	});
+
+	it("falls back to fallbackName then 'bạn' when studentName is whitespace-only and wraps long names", () => {
+		const fallbackHtml = renderToStaticMarkup(
+			<GreetingHeader
+				studentName="   "
+				fallbackName="Grok User"
+				dueSoonCount={0}
+			/>,
+		);
+		expect(fallbackHtml).toContain("Chào Grok User");
+
+		const defaultHtml = renderToStaticMarkup(
+			<GreetingHeader studentName="   " dueSoonCount={0} />,
+		);
+		expect(defaultHtml).toContain("Chào bạn");
+		expect(defaultHtml).toContain("break-words");
+		expect(defaultHtml).toContain("[overflow-wrap:anywhere]");
 	});
 });
 

@@ -122,6 +122,7 @@ const seedQuestionSchema = z
 			.optional(),
 		explanation: z.string().optional(),
 		answerSet: z.string().trim().min(1).max(20).optional(),
+		translation: z.string().trim().max(500).optional(),
 	})
 	.strict();
 

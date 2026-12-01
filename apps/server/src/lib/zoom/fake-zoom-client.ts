@@ -11,8 +11,10 @@ export interface FakeZoomController {
 	client: FullZoomClient;
 	setRecordingReady(ready: boolean): void;
 	setDownloadError(message: string | null): void;
-	setTrashError(message: string | null): void;
+	setTrashError(error: string | Error | null): void;
 	setVideoBytes(bytes: Uint8Array): void;
+	setHasMultipleSegments(value: boolean): void;
+	setInstanceUuid(uuid: string | null): void;
 	calls: FakeZoomCall[];
 }
 
@@ -36,8 +38,10 @@ export function createFakeZoom(): FakeZoomController {
 	let seq = 900_000_000;
 	let recordingReady = false;
 	let downloadError: string | null = null;
-	let trashError: string | null = null;
+	let trashError: string | Error | null = null;
 	let videoBytes: Uint8Array = DEFAULT_FAKE_MP4_BYTES;
+	let hasMultipleSegments = false;
+	let instanceUuid: string | null = null;
 	const calls: FakeZoomCall[] = [];
 
 	const client: FullZoomClient = {
@@ -67,9 +71,11 @@ export function createFakeZoom(): FakeZoomController {
 					recordingType: "shared_screen_with_speaker_view",
 					mimeType: "video/mp4",
 				},
+				...(hasMultipleSegments ? { hasMultipleSegments: true } : {}),
+				...(instanceUuid ? { instanceUuid } : {}),
 			};
 		},
-		async downloadRecordingFile(downloadUrl) {
+		async downloadRecordingFile(downloadUrl, _opts) {
 			calls.push({ method: "download", downloadUrl });
 			if (downloadError) {
 				throw new ZoomIntegrationError(
@@ -94,6 +100,9 @@ export function createFakeZoom(): FakeZoomController {
 		async trashRecording(meetingId) {
 			calls.push({ method: "trash", meetingId });
 			if (trashError) {
+				if (trashError instanceof Error) {
+					throw trashError;
+				}
 				throw new ZoomIntegrationError(
 					ZOOM_ERROR_CODES.API_ERROR,
 					trashError,
@@ -112,11 +121,17 @@ export function createFakeZoom(): FakeZoomController {
 		setDownloadError(message) {
 			downloadError = message;
 		},
-		setTrashError(message) {
-			trashError = message;
+		setTrashError(error) {
+			trashError = error;
 		},
 		setVideoBytes(bytes) {
 			videoBytes = bytes;
+		},
+		setHasMultipleSegments(value) {
+			hasMultipleSegments = value;
+		},
+		setInstanceUuid(uuid) {
+			instanceUuid = uuid;
 		},
 	};
 }

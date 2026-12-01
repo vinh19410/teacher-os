@@ -40,7 +40,6 @@ function InfoItem({
 export function ClassInfoCard({ detail }: { detail: StudentClassDetail }) {
 	const cls = detail.class;
 	const teacher = cls.teacher;
-	const teacherEmail = teacher?.email.trim() ?? "";
 
 	return (
 		<section
@@ -60,17 +59,7 @@ export function ClassInfoCard({ detail }: { detail: StudentClassDetail }) {
 				)}
 				<InfoItem icon={UserRound} label="Giáo viên">
 					{teacher ? (
-						<div className="min-w-0">
-							<span className="block truncate">{teacher.name}</span>
-							{teacherEmail !== "" && (
-								<a
-									href={`mailto:${teacherEmail}`}
-									className="block truncate rounded-sm font-normal text-primary text-xs hover:underline focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
-								>
-									{teacherEmail}
-								</a>
-							)}
-						</div>
+						<span className="block truncate">{teacher.name}</span>
 					) : (
 						<span className="font-normal text-muted-foreground text-sm">
 							Chưa có thông tin giáo viên.

@@ -10,6 +10,11 @@ import {
 	formatMediaSize,
 	isVideoMediaType,
 } from "@teacher-os/api/lib/quiz-media";
+import {
+	parseShadowingProgress,
+	type ShadowingSentenceProgress,
+	summarizeShadowingProgress,
+} from "@teacher-os/api/lib/shadowing";
 import { countWords } from "@teacher-os/api/lib/word-count";
 import {
 	Attachment,
@@ -22,6 +27,7 @@ import { buttonVariants } from "@teacher-os/ui/components/button";
 import { AttemptCompactList } from "@teacher-os/ui/components/quiz/attempt-compact-list";
 import { AttemptScoreCard } from "@teacher-os/ui/components/quiz/attempt-score-card";
 import { EssayWithHighlights } from "@teacher-os/ui/components/quiz/essay-with-highlights";
+import { ShadowingSummaryPanel } from "@teacher-os/ui/components/quiz/shadowing-summary-panel";
 import { MusicIcon, VideoIcon } from "lucide-react";
 import { useEffect } from "react";
 import Loader from "@/components/loader";
@@ -196,6 +202,41 @@ export function AttemptSummaryBody({
 		);
 	}
 
+	if (summary.type === "shadowing") {
+		const progressByIndex: Record<
+			number,
+			ShadowingSentenceProgress | undefined
+		> = {};
+		for (let i = 0; i < summary.items.length; i += 1) {
+			const parsed = parseShadowingProgress(summary.items[i]?.answer);
+			if (parsed) progressByIndex[i] = parsed;
+		}
+		const shadowingSummary = summarizeShadowingProgress(
+			summary.items.length,
+			progressByIndex,
+		);
+		return (
+			<>
+				{submittedLine}
+				<div className="mt-4">
+					<ShadowingSummaryPanel
+						summary={shadowingSummary}
+						progressByIndex={progressByIndex}
+						actions={
+							<Link
+								to="/learn/quizzes/attempt/$attemptId/detail"
+								params={{ attemptId }}
+								className={cn(buttonVariants())}
+							>
+								Xem chi tiết &amp; luyện lại
+							</Link>
+						}
+					/>
+				</div>
+			</>
+		);
+	}
+
 	const hasQuizSection = summary.totalCount > 0 || essay === null;
 	const quizSection = hasQuizSection ? (
 		<>
@@ -333,7 +374,11 @@ function AttemptSummaryPage() {
 			<main
 				className={cn(
 					"mx-auto w-full flex-1 px-4 py-6",
-					isSplitWritingResult(summary) ? "max-w-[1120px]" : "max-w-[720px]",
+					isSplitWritingResult(summary)
+						? "max-w-[1120px]"
+						: summary.type === "shadowing"
+							? "max-w-[960px]"
+							: "max-w-[720px]",
 				)}
 			>
 				<AttemptSummaryBody summary={summary} attemptId={attemptId} />

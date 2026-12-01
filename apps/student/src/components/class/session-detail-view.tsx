@@ -373,6 +373,7 @@ export function SessionDetailView({
 								)}
 								<ClassAssignmentTable
 									assignments={assignments}
+									classType={cls.type}
 									todayISO={todayISO}
 									nowMs={now.getTime()}
 								/>

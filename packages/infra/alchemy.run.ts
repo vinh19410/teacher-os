@@ -303,6 +303,9 @@ export const server = Cloudflare.Worker("server", {
 		OPENAI_GRADING_MODEL: Config.String("OPENAI_GRADING_MODEL").pipe(
 			Config.withDefault("gpt-6-luna"),
 		),
+		OPENAI_EXPLANATION_MODEL: Config.String("OPENAI_EXPLANATION_MODEL").pipe(
+			Config.withDefault("gpt-6-luna"),
+		),
 		OPENAI_TRANSCRIBE_MODEL: Config.String("OPENAI_TRANSCRIBE_MODEL").pipe(
 			Config.withDefault("gpt-4o-transcribe"),
 		),

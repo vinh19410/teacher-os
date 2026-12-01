@@ -76,7 +76,16 @@ vi.mock("@/lib/data-store", () => ({
 
 import type { PreviewDraft } from "@/lib/assignment-preview-draft";
 import { kernelQueryKey } from "@/lib/repos/kernel";
-import { NewAssignmentRoute } from "./new";
+import { Route } from "./new";
+
+const NewAssignmentRoute =
+	(
+		Route as unknown as {
+			options?: { component?: React.ComponentType };
+			component?: React.ComponentType;
+		}
+	).options?.component ??
+	(Route as unknown as { component: React.ComponentType }).component;
 
 // Module scope: reset chạy cho MỌI describe trong file — hook scoped trong
 // một describe không chạm các describe khác (số lần run tích chéo test).

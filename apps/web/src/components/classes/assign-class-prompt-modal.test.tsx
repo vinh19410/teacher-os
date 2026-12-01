@@ -1156,4 +1156,30 @@ describe("AssignClassPromptModal", () => {
 		);
 		expect(screen.getByText("Chưa chọn đề")).toBeTruthy();
 	});
+
+	it("hides Band labels on prompt cards for communication classes while keeping them for IELTS classes", () => {
+		const commClass: ClassGroup = {
+			...testClass,
+			type: "communication",
+			level: "",
+			skills: [],
+		};
+		const { rerender } = render(
+			<AssignClassPromptModal open onClose={vi.fn()} classGroup={commClass} />,
+		);
+
+		const commPromptBtn = screen.getByRole("button", {
+			name: /Writing Task 2 — Opinion/,
+		});
+		expect(commPromptBtn.textContent).toContain("Bài 2 · 250 từ");
+		expect(commPromptBtn.textContent).not.toContain("Band 7.0");
+
+		rerender(
+			<AssignClassPromptModal open onClose={vi.fn()} classGroup={testClass} />,
+		);
+		const ieltsPromptBtn = screen.getByRole("button", {
+			name: /Writing Task 2 — Opinion/,
+		});
+		expect(ieltsPromptBtn.textContent).toContain("Bài 2 · 250 từ · Band 7.0");
+	});
 });

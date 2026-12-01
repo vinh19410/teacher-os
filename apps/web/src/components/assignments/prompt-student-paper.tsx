@@ -1,4 +1,7 @@
-import { ASSIGNMENT_IMAGE_SRC_PATTERN } from "@teacher-os/api/contracts";
+import {
+	ASSIGNMENT_IMAGE_SRC_PATTERN,
+	optionBankKindFor,
+} from "@teacher-os/api/contracts";
 import { htmlToPlainText, isEmptyRichText } from "@teacher-os/api/rich-text";
 import { ClozeStemText } from "@teacher-os/ui/components/assignments/cloze-stem";
 import { OptionBankList } from "@teacher-os/ui/components/assignments/option-bank-list";
@@ -9,9 +12,7 @@ import { isValidPin } from "@/lib/image-pin";
 import type { AssignmentPrompt } from "@/lib/mock-data";
 import {
 	isAutoSkill,
-	isBankableType,
 	isImageBased,
-	kindOf,
 	partOf,
 	qStartOf,
 	wordCount,
@@ -36,10 +37,13 @@ export function PromptStudentPaper({
 	const part = partOf(skillId, partId);
 	const isAuto = isAutoSkill(skillId);
 	const isSpeakingPart2 = skillId === "speaking" && partId === "part2";
-	const bankable = isBankableType(skillId, typeId);
-	const bank = prompt.optionBank ?? [];
-	const bankKind = kindOf(typeId);
 	const questions = prompt.questions ?? [];
+	const bankKind = optionBankKindFor(
+		skillId,
+		typeId,
+		questions.map((item) => item.type),
+	);
+	const bank = prompt.optionBank ?? [];
 	const trimmedImageUrl = prompt.imageUrl?.trim() ?? "";
 	const diagramImageUrl =
 		isImageBased(skillId, typeId) &&
@@ -127,7 +131,7 @@ export function PromptStudentPaper({
 								className="text-muted-foreground text-xs"
 							/>
 						)}
-						{bankable && <OptionBankList bank={bank} kind={bankKind} />}
+						{bankKind && <OptionBankList bank={bank} kind={bankKind} />}
 						{questions.map((item, index) => (
 							<div key={index} className="text-sm">
 								<strong>{qStartOf(skillId, partId) + index}.</strong>{" "}

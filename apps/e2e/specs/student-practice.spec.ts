@@ -425,6 +425,11 @@ test.describe("Student practice catalog (#378 phase 10, #880, #883)", () => {
 		await page.setViewportSize({ width: 1280, height: 720 });
 
 		await page.getByRole("button", { name: "Nộp bài" }).click();
+		const confirmDialog = page.getByRole("alertdialog", {
+			name: "Xác nhận nộp bài",
+		});
+		await expect(confirmDialog).toBeVisible();
+		await confirmDialog.getByRole("button", { name: "Nộp bài" }).click();
 		// Summary: 2/2 đúng và tổng thời gian tính đủ cả trước + sau khi tải lại.
 		await expect(page).toHaveURL(/\/learn\/quizzes\/attempt\//);
 		await expect(page.getByTestId("attempt-correct-count")).toHaveText("2");

@@ -9,6 +9,26 @@ import {
 
 const MAX_MCP_BODY_BYTES = 512 * 1024;
 const NO_STORE = { "cache-control": "no-store" };
+const NULL_BODY_STATUSES = new Set([204, 205, 304]);
+
+export function buildMcpNoStoreResponse(response: Response): Response {
+	const headers = new Headers(response.headers);
+	const existingCacheControl = headers.get("cache-control") ?? "";
+	const hasNoTransform = /\bno-transform\b/i.test(existingCacheControl);
+	headers.set(
+		"cache-control",
+		hasNoTransform ? "no-store, no-transform" : "no-store",
+	);
+	const isNullBody = NULL_BODY_STATUSES.has(response.status);
+	if (isNullBody) {
+		void response.body?.cancel().catch(() => {});
+	}
+	return new Response(isNullBody ? null : response.body, {
+		status: response.status,
+		statusText: response.statusText,
+		headers,
+	});
+}
 
 function parseBearerToken(headerValue: string | undefined): string | null {
 	if (!headerValue) return null;
@@ -31,6 +51,7 @@ export function mcpRoutes(deps: {
 	getDb(): Db;
 	corsOrigin: string | string[];
 	teacherEmails?: string[];
+	assumeEmailVerified?: boolean;
 	appOrigin?: string;
 	runInBackground?: (promise: Promise<unknown>) => void;
 	now?: () => Date;
@@ -78,6 +99,7 @@ export function mcpRoutes(deps: {
 
 		const authResult = await verifyMcpBearerToken(deps.getDb(), rawToken, {
 			teacherEmails: deps.teacherEmails,
+			assumeEmailVerified: deps.assumeEmailVerified,
 			now: deps.now,
 			runInBackground: deps.runInBackground,
 		});
@@ -88,7 +110,7 @@ export function mcpRoutes(deps: {
 			return c.json({ error: authResult.error }, authResult.status, NO_STORE);
 		}
 
-		return handler.fetch(c.req.raw, {
+		const response = await handler.fetch(c.req.raw, {
 			authInfo: {
 				token: rawToken,
 				clientId: authResult.principal.userId,
@@ -99,6 +121,7 @@ export function mcpRoutes(deps: {
 				extra: { principal: authResult.principal },
 			},
 		});
+		return buildMcpNoStoreResponse(response);
 	});
 
 	return router;

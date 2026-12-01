@@ -47,17 +47,35 @@ export interface NotificationLogRouteDeps {
 export function notificationLogRoutes(deps: NotificationLogRouteDeps) {
 	const routes = new Hono<Env>();
 
-	async function triggerResendDelivery(requeuedIds: string[]): Promise<void> {
+	async function triggerResendDelivery(
+		requeuedIds: string[],
+		requeuedEpochs: Record<string, number>,
+	): Promise<void> {
 		if (requeuedIds.length === 0) return;
 		const notifDeps = notificationDepsFrom(deps);
+		const expectedEpochById = new Map<string, number>();
+		for (const id of requeuedIds) {
+			const epoch = requeuedEpochs[id];
+			if (epoch !== undefined) {
+				expectedEpochById.set(id, epoch);
+			}
+		}
+		const deliverOptions: {
+			retryDelaysMs?: number[];
+			expectedEpochById?: ReadonlyMap<string, number>;
+		} = {};
+		if (notifDeps.retryDelaysMs) {
+			deliverOptions.retryDelaysMs = notifDeps.retryDelaysMs;
+		}
+		if (expectedEpochById.size > 0) {
+			deliverOptions.expectedEpochById = expectedEpochById;
+		}
 		const delivery = deliverNotifications(
 			notifDeps.db,
 			notifDeps.mailer,
 			requeuedIds,
 			notifDeps.studentOrigin,
-			notifDeps.retryDelaysMs
-				? { retryDelaysMs: notifDeps.retryDelaysMs }
-				: undefined,
+			Object.keys(deliverOptions).length > 0 ? deliverOptions : undefined,
 		).catch((error) => {
 			console.error("[notifications] resend deliver failed", error);
 		});
@@ -94,7 +112,7 @@ export function notificationLogRoutes(deps: NotificationLogRouteDeps) {
 			status ? eq(notificationRecord.status, status) : undefined,
 		);
 
-		const [rows, totalRows, statusGroups] = await Promise.all([
+		const [rows, totalRows, statusGroups] = await db.batch([
 			db
 				.select({
 					id: notificationRecord.id,
@@ -206,15 +224,12 @@ export function notificationLogRoutes(deps: NotificationLogRouteDeps) {
 			return c.json({ error: "invalid body" }, 400);
 		}
 
-		const { response, requeuedIds } = await requeueFailedNotifications(
-			deps.getDb(),
-			ctx.orgId,
-			{
+		const { response, requeuedIds, requeuedEpochs } =
+			await requeueFailedNotifications(deps.getDb(), ctx.orgId, {
 				q: parsed.data.q,
 				event: parsed.data.event,
-			},
-		);
-		await triggerResendDelivery(requeuedIds);
+			});
+		await triggerResendDelivery(requeuedIds, requeuedEpochs);
 		return c.json(response);
 	});
 
@@ -234,7 +249,7 @@ export function notificationLogRoutes(deps: NotificationLogRouteDeps) {
 			return c.json({ error: "not_failed" }, 409);
 		}
 
-		await triggerResendDelivery(result.requeuedIds);
+		await triggerResendDelivery(result.requeuedIds, result.requeuedEpochs);
 		return c.json(result.response);
 	});
 

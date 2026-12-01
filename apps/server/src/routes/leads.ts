@@ -138,7 +138,7 @@ export function leadRoutes(deps: LeadRouteDeps) {
 			status ? eq(lead.status, status) : undefined,
 		);
 
-		const [rows, totalRows, statusGroups] = await Promise.all([
+		const [rows, totalRows, statusGroups] = await db.batch([
 			db
 				.select()
 				.from(lead)

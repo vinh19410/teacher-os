@@ -35,6 +35,7 @@ import {
 	lessonEditSchema,
 	lessonStatusForAttendance,
 	MAX_EMAIL_ATTEMPTS,
+	normalizeClassLevel,
 	occurrenceEditSchema,
 	RECORDING_ERROR_CODES,
 	resendStudentInviteSchema,
@@ -111,6 +112,7 @@ import { isManualClass } from "../lib/class-mode";
 import { applyClassStartDateChange } from "../lib/class-start-date-reschedule";
 import type { MediaStore } from "../lib/media-store";
 import {
+	buildDeliveryIdempotencyKey,
 	deliverNotifications,
 	renderHtml,
 	renderText,
@@ -150,6 +152,7 @@ import {
 	gradePlacementSubmissionResponse,
 	retryPlacementSubmissionAiResponse,
 } from "../lib/placement-submission-service";
+import type { QuizExplanationGenerator } from "../lib/quiz-explanation/generator";
 import type { RecordingStore } from "../lib/recording-store";
 import { requireFinanceRole } from "../lib/require-finance-role";
 import {
@@ -236,6 +239,8 @@ export function kernelRoutes(deps: {
 	getAiGrader?(): AiGrader | undefined;
 	/** #730: grader nháp AI placement + origin profile cho link kết quả. */
 	getPlacementAiGrader?(): PlacementAiGrader | undefined;
+	getQuizExplanationGenerator?(): QuizExplanationGenerator | undefined;
+	quizExplanationRetryCooldownMs?: number;
 	leadOrigins?: string[];
 	aiRetryDelaysMs?: number[];
 	aiGradingTimeoutMs?: number;
@@ -414,7 +419,12 @@ export function kernelRoutes(deps: {
 					sentAt: input.now,
 					lastError: null,
 				})
-				.where(eq(notificationRecord.id, row.id));
+				.where(
+					and(
+						eq(notificationRecord.id, row.id),
+						eq(notificationRecord.resendEpoch, row.resendEpoch),
+					),
+				);
 			return true;
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
@@ -428,7 +438,13 @@ export function kernelRoutes(deps: {
 						status: "failed",
 						lastError: failedError,
 					})
-					.where(eq(notificationRecord.id, row.id));
+					.where(
+						and(
+							eq(notificationRecord.id, row.id),
+							eq(notificationRecord.resendEpoch, row.resendEpoch),
+							inArray(notificationRecord.status, ["queued", "failed"]),
+						),
+					);
 			} catch (dbErr) {
 				console.error("[invite] failed to persist notification failure", dbErr);
 			}
@@ -857,7 +873,7 @@ export function kernelRoutes(deps: {
 				? await deliverSingleClassInviteSync({
 						db,
 						recordId: createdRecordId,
-						idempotencyKey: createdRecordId,
+						idempotencyKey: buildDeliveryIdempotencyKey(createdRecordId, 0),
 						now,
 					})
 				: false;
@@ -2659,7 +2675,7 @@ export function kernelRoutes(deps: {
 			id: classId,
 			orgId: ctx.orgId,
 			name: input.name,
-			level: input.level,
+			level: normalizeClassLevel(input.type, input.level),
 			type: input.type,
 			skills: JSON.stringify(input.skills),
 			mode: input.mode,
@@ -2990,13 +3006,15 @@ export function kernelRoutes(deps: {
 		const sessionsTotalChanged = nextSessionsTotal !== cls.sessionsTotal;
 		const touchesStructure = scheduleChanged || sessionsTotalChanged;
 
+		const normalizedLevel = normalizeClassLevel(input.type, input.level);
+
 		if (!touchesStructure && !startDateChanged) {
 			const updated = await db
 				.update(classTable)
 				.set({
 					name: input.name,
 					type: input.type,
-					level: input.level,
+					level: normalizedLevel,
 					skills: JSON.stringify(input.skills),
 					mode: input.mode,
 					tuitionFee: nextTuitionFee,
@@ -3020,7 +3038,7 @@ export function kernelRoutes(deps: {
 				classFieldPatch: {
 					name: input.name,
 					type: input.type,
-					level: input.level,
+					level: normalizedLevel,
 					skills: JSON.stringify(input.skills),
 					mode: input.mode,
 					tuitionFee: nextTuitionFee,
@@ -3137,7 +3155,7 @@ export function kernelRoutes(deps: {
 			.set({
 				name: input.name,
 				type: input.type,
-				level: input.level,
+				level: normalizedLevel,
 				skills: JSON.stringify(input.skills),
 				mode: input.mode,
 				tuitionFee: nextTuitionFee,
@@ -6220,14 +6238,21 @@ export function kernelRoutes(deps: {
 			ctx.orgId,
 			events,
 		);
+		const deliverOptions: {
+			retryDelaysMs?: number[];
+			expectedEpochById: Map<string, number>;
+		} = {
+			expectedEpochById: new Map(createdIds.map((id) => [id, 0])),
+		};
+		if (notifDeps.retryDelaysMs) {
+			deliverOptions.retryDelaysMs = notifDeps.retryDelaysMs;
+		}
 		const delivery = deliverNotifications(
 			notifDeps.db,
 			notifDeps.mailer,
 			createdIds,
 			notifDeps.studentOrigin,
-			notifDeps.retryDelaysMs
-				? { retryDelaysMs: notifDeps.retryDelaysMs }
-				: undefined,
+			deliverOptions,
 		);
 		if (notifDeps.runInBackground) {
 			notifDeps.runInBackground(delivery);

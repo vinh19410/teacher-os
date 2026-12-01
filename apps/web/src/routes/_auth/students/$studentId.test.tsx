@@ -1138,5 +1138,117 @@ describe("student detail", () => {
 			fireEvent.click(openRow);
 			expect(routerState.navigate).not.toHaveBeenCalled();
 		});
+
+		it("hides Band scores for graded assignments in communication classes while keeping Đã chấm and objective score", async () => {
+			vi.useFakeTimers({ toFake: ["Date"] });
+			vi.setSystemTime(FIXED_NOW);
+			vi.unstubAllGlobals();
+			startKernelServer(
+				snapshotFixture({
+					classes: [
+						classRow({
+							id: "cl-comm",
+							name: "Giao tiếp A2",
+							type: "communication",
+							level: "",
+							skills: [],
+						}),
+						classRow({
+							id: "cl-ielts",
+							name: "IELTS Writing",
+							type: "ielts",
+							level: "Band 7.0",
+						}),
+					],
+					students: [studentRow({ id: "st-1", name: "Leah" })],
+					assignmentPrompts: [
+						promptRow({ id: "pr-writing", skill: "writing" }),
+						promptRow({
+							id: "pr-hybrid",
+							skill: "grammar",
+							part: "g1",
+							writing: {
+								part: "task2",
+								type: "opinion",
+								prompt: "<p>Write.</p>",
+							},
+						}),
+					],
+					classAssignments: [
+						classAssignmentRow({
+							id: "ca-comm-essay",
+							classId: "cl-comm",
+							promptId: "pr-writing",
+							title: "Bài viết giao tiếp",
+							due: "2026-11-20",
+							targets: [
+								{
+									studentId: "st-1",
+									submittedAt: "2026-11-19T10:00:00.000Z",
+									attemptId: "att-comm-essay",
+									gradedAt: "2026-11-21T08:00:00.000Z",
+									band: 6.5,
+								},
+							],
+						}),
+						classAssignmentRow({
+							id: "ca-comm-hybrid",
+							classId: "cl-comm",
+							promptId: "pr-hybrid",
+							title: "Bài hỗn hợp giao tiếp",
+							due: "2026-11-21",
+							targets: [
+								{
+									studentId: "st-1",
+									submittedAt: "2026-11-20T10:00:00.000Z",
+									attemptId: "att-comm-hybrid",
+									gradedAt: "2026-11-21T09:00:00.000Z",
+									band: 7.0,
+									correctCount: 2,
+									totalQuestions: 3,
+								},
+							],
+						}),
+						classAssignmentRow({
+							id: "ca-ielts-hybrid",
+							classId: "cl-ielts",
+							promptId: "pr-hybrid",
+							title: "Bài hỗn hợp IELTS",
+							due: "2026-11-22",
+							targets: [
+								{
+									studentId: "st-1",
+									submittedAt: "2026-11-21T10:00:00.000Z",
+									attemptId: "att-ielts-hybrid",
+									gradedAt: "2026-11-22T09:00:00.000Z",
+									band: 6.5,
+									correctCount: 2,
+									totalQuestions: 3,
+								},
+							],
+						}),
+					],
+				}),
+				notFoundPlacementHandler,
+			);
+			routerState.params = { studentId: "st-1" };
+			routerState.search = { tab: "assign" };
+			renderWithKernel(<StudentDetail />);
+
+			expect(await screen.findByText("Bài viết giao tiếp")).toBeTruthy();
+
+			expect(rowCellsByTitle("Bài viết giao tiếp").slice(3, 5)).toEqual([
+				"—",
+				"Đã chấm",
+			]);
+			expect(rowCellsByTitle("Bài hỗn hợp giao tiếp").slice(3, 5)).toEqual([
+				"2/3",
+				"Đã chấm",
+			]);
+			expect(rowCellsByTitle("Bài hỗn hợp IELTS").slice(3, 5)).toEqual([
+				"Band 6.5 · 2/3",
+				"Đã chấm",
+			]);
+		});
 	});
 });

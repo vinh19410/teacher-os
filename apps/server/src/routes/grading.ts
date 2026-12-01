@@ -79,6 +79,11 @@ import {
 	toEssayView,
 	toPlainAnnotation,
 } from "../lib/quiz-annotation";
+import type { QuizExplanationGenerator } from "../lib/quiz-explanation/generator";
+import {
+	type ExplanationPartSource,
+	resolveAttemptExplanations,
+} from "../lib/quiz-explanation/service";
 import { parseGradeScores, toQuizAttemptGrade } from "../lib/quiz-grade";
 import {
 	buildQuizReviewEvaluation,
@@ -86,7 +91,6 @@ import {
 } from "../lib/quiz-review";
 import { serveStudyPackAudio } from "../lib/study-pack-audio";
 import {
-	fillExplanationsFromCurrent,
 	parseQuizAnswers,
 	parseQuizOptionBank,
 	parseQuizQuestions,
@@ -179,17 +183,39 @@ export async function loadGradingQueue(
 	const practiceOrderExpr = includeAuto
 		? sql<number>`case when ${inArray(assignmentTest.skill, ["writing", "speaking"])} and (${quizAttempt.gradeScores} is null or ${quizAttempt.gradedAt} is null) then 0 else 1 end`
 		: sql<number>`case when ${quizAttempt.gradeScores} is not null and ${quizAttempt.gradedAt} is not null then 1 else 0 end`;
-	const questionCountExpr = includeAuto
-		? sql<number>`case when json_valid(${quizAttempt.questionsSnapshot}) = 1 then case when json_type(${quizAttempt.questionsSnapshot}) = 'array' then (select count(*) from json_each(${quizAttempt.questionsSnapshot}) where type = 'object') else 0 end else 0 end`
-		: sql<number>`0`;
+	const buildQuestionCountExpr = (
+		skillCol: typeof assignmentPrompt.skill | typeof assignmentTest.skill,
+		extraZeroCondition?: ReturnType<typeof isNotNull>,
+	) => {
+		if (!includeAuto) {
+			return sql<number>`0`;
+		}
+		const jsonCountExpr = sql<number>`CASE
+			WHEN ${quizAttempt.questionsSnapshot} IN ('', '[]') THEN 0
+			WHEN json_valid(${quizAttempt.questionsSnapshot}) = 1 THEN
+				CASE
+					WHEN json_type(${quizAttempt.questionsSnapshot}) = 'array' THEN
+						(SELECT COUNT(*) FROM json_each(${quizAttempt.questionsSnapshot}) AS je WHERE je.type = 'object')
+					ELSE 0
+				END
+			ELSE 0
+		END`;
+		if (extraZeroCondition) {
+			return sql<number>`CASE WHEN ${extraZeroCondition} THEN 0 WHEN ${inArray(skillCol, [...AUTO_GRADABLE_SKILLS])} THEN ${jsonCountExpr} ELSE 0 END`;
+		}
+		return sql<number>`CASE WHEN ${inArray(skillCol, [...AUTO_GRADABLE_SKILLS])} THEN ${jsonCountExpr} ELSE 0 END`;
+	};
 
-	const [assignmentRows, practiceRows] = await Promise.all([
+	const [assignmentRows, practiceRows] = await db.batch([
 		db
 			.select({
 				id: quizAttempt.id,
 				submittedAt: quizAttempt.submittedAt,
 				correctCount: quizAttempt.correctCount,
-				totalCount: questionCountExpr,
+				totalCount: buildQuestionCountExpr(
+					assignmentPrompt.skill,
+					isNotNull(assignmentPrompt.writingPart),
+				),
 				gradeScores: quizAttempt.gradeScores,
 				gradeFeedback: quizAttempt.gradeFeedback,
 				gradedAt: quizAttempt.gradedAt,
@@ -258,7 +284,7 @@ export async function loadGradingQueue(
 				testId: quizAttempt.testId,
 				submittedAt: quizAttempt.submittedAt,
 				correctCount: quizAttempt.correctCount,
-				totalCount: questionCountExpr,
+				totalCount: buildQuestionCountExpr(assignmentTest.skill),
 				gradeScores: quizAttempt.gradeScores,
 				gradeFeedback: quizAttempt.gradeFeedback,
 				gradedAt: quizAttempt.gradedAt,
@@ -309,23 +335,32 @@ export async function loadGradingQueue(
 				.filter((id): id is string => typeof id === "string" && id.length > 0),
 		),
 	);
+	const partQueries = [];
 	for (let i = 0; i < distinctTestIds.length; i += D1_IN_ARRAY_CHUNK) {
 		const chunk = distinctTestIds.slice(i, i + D1_IN_ARRAY_CHUNK);
-		const partRows = await db
-			.select({
-				testId: assignmentTestPart.testId,
-				part: assignmentPrompt.part,
-			})
-			.from(assignmentTestPart)
-			.innerJoin(
-				assignmentPrompt,
-				and(
-					eq(assignmentPrompt.id, assignmentTestPart.promptId),
-					eq(assignmentPrompt.orgId, orgId),
-				),
-			)
-			.where(inArray(assignmentTestPart.testId, chunk))
-			.orderBy(asc(assignmentTestPart.position));
+		partQueries.push(
+			db
+				.select({
+					testId: assignmentTestPart.testId,
+					part: assignmentPrompt.part,
+				})
+				.from(assignmentTestPart)
+				.innerJoin(
+					assignmentPrompt,
+					and(
+						eq(assignmentPrompt.id, assignmentTestPart.promptId),
+						eq(assignmentPrompt.orgId, orgId),
+					),
+				)
+				.where(inArray(assignmentTestPart.testId, chunk))
+				.orderBy(asc(assignmentTestPart.position)),
+		);
+	}
+	const [firstPartQuery, ...restPartQueries] = partQueries;
+	const partChunks = firstPartQuery
+		? await db.batch([firstPartQuery, ...restPartQueries])
+		: [];
+	for (const partRows of partChunks) {
 		for (const pr of partRows) {
 			if (!Object.hasOwn(firstPartByTestId, pr.testId)) {
 				firstPartByTestId[pr.testId] = pr.part ?? "";
@@ -503,6 +538,9 @@ export function gradingRoutes(deps: {
 	aiRetryDelaysMs?: number[];
 	/** Test đụng: hạ timeout AI cho nhanh. */
 	aiGradingTimeoutMs?: number;
+	/** Giải thích đáp án AI (chỉ đọc/poll từ cache ở màn giáo viên). */
+	getQuizExplanationGenerator?(): QuizExplanationGenerator | undefined;
+	quizExplanationRetryCooldownMs?: number;
 }) {
 	const routes = new Hono<Env>();
 
@@ -1122,7 +1160,7 @@ export function gradingRoutes(deps: {
 		let note = "";
 		let transcript = "";
 		let groups: ReturnType<typeof parseStudentQuizGroups> = [];
-		let currentQuestions: ReturnType<typeof parseQuizQuestions> = [];
+		let partSources: ExplanationPartSource[] = [];
 
 		if (practice) {
 			const [testRow] = await db
@@ -1146,6 +1184,8 @@ export function gradingRoutes(deps: {
 				.select({
 					part: assignmentTestPart.part,
 					promptId: assignmentPrompt.id,
+					libraryRef: assignmentPrompt.libraryRef,
+					promptTitle: assignmentPrompt.title,
 					type: assignmentPrompt.type,
 					band: assignmentPrompt.band,
 					level: assignmentPrompt.level,
@@ -1195,9 +1235,20 @@ export function gradingRoutes(deps: {
 			transcript = header?.transcript ?? "";
 			groups =
 				partRows.length === 1 ? parseStudentQuizGroups(header?.groups) : [];
-			currentQuestions = partRows.flatMap((row) =>
-				parseQuizQuestions(row.questions, row.promptId),
-			);
+			partSources = partRows.map((row) => ({
+				promptId: row.promptId,
+				libraryRef: row.libraryRef,
+				skill: testRow.skill,
+				part: row.part,
+				type: row.type,
+				title: row.promptTitle,
+				intro: row.intro,
+				passage: row.passage,
+				transcript: row.transcript,
+				optionBank: parseQuizOptionBank(row.optionBank),
+				groups: parseStudentQuizGroups(row.groups),
+				questions: parseQuizQuestions(row.questions, row.promptId),
+			}));
 		} else {
 			const [header] = await db
 				.select({
@@ -1207,6 +1258,8 @@ export function gradingRoutes(deps: {
 					due: classAssignment.due,
 					className: classTable.name,
 					promptId: assignmentPrompt.id,
+					libraryRef: assignmentPrompt.libraryRef,
+					promptTitle: assignmentPrompt.title,
 					skill: assignmentPrompt.skill,
 					part: assignmentPrompt.part,
 					type: assignmentPrompt.type,
@@ -1279,7 +1332,22 @@ export function gradingRoutes(deps: {
 			note = header.note ?? "";
 			transcript = header.transcript ?? "";
 			groups = parseStudentQuizGroups(header.groups);
-			currentQuestions = parseQuizQuestions(header.questions, header.promptId);
+			partSources = [
+				{
+					promptId: header.promptId,
+					libraryRef: header.libraryRef,
+					skill: header.skill,
+					part: header.part,
+					type: header.type,
+					title: header.promptTitle,
+					intro: header.intro,
+					passage: header.passage,
+					transcript: header.transcript,
+					optionBank,
+					groups,
+					questions: parseQuizQuestions(header.questions, header.promptId),
+				},
+			];
 		}
 
 		if (!isAutoGradableSkill(skill)) return { error: 400 };
@@ -1287,11 +1355,20 @@ export function gradingRoutes(deps: {
 			base.questionsSnapshot,
 			base.id,
 		);
-		const reviewQuestions = snapshotQuestions.some(
-			(question) => question.explanation,
-		)
-			? snapshotQuestions
-			: fillExplanationsFromCurrent(snapshotQuestions, currentQuestions);
+		const { questions: reviewQuestions, explanationStatus } =
+			await resolveAttemptExplanations(
+				{
+					getDb: deps.getDb,
+					getQuizExplanationGenerator: deps.getQuizExplanationGenerator,
+					runInBackground: deps.runInBackground,
+					retryCooldownMs: deps.quizExplanationRetryCooldownMs,
+				},
+				{
+					parts: partSources,
+					snapshotQuestions,
+					triggerIfMissing: false,
+				},
+			);
 		const answers = parseQuizAnswers(base.answers);
 		const evaluated = buildQuizReviewEvaluation({
 			questions: reviewQuestions,
@@ -1338,6 +1415,7 @@ export function gradingRoutes(deps: {
 			...(groups.length > 0 ? { groups } : {}),
 			...(transcript ? { transcript } : {}),
 			questions: evaluated.questions,
+			...(explanationStatus ? { explanationStatus } : {}),
 		});
 		return { submission: payload };
 	}

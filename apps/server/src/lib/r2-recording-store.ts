@@ -5,6 +5,40 @@ const MAX_SINGLE_PUT_BYTES = 4_900_000_000;
 /** Kích thước mỗi part cho R2 Multipart Upload (tối thiểu 5 MiB, chọn 8 MiB để êm dưới trần 128 MB RAM). */
 const MULTIPART_PART_BYTES = 8 * 1024 * 1024;
 
+function createAbortError(signal: AbortSignal): Error {
+	const reason = signal.reason;
+	if (reason instanceof Error) return reason;
+	return new DOMException(
+		typeof reason === "string" && reason
+			? reason
+			: "Tải recording lên R2 bị hủy do quá thời gian.",
+		"AbortError",
+	);
+}
+
+async function awaitWithAbort<T>(
+	task: Promise<T>,
+	signal?: AbortSignal,
+): Promise<T> {
+	if (!signal) return task;
+	if (signal.aborted) {
+		task.catch(() => {});
+		throw createAbortError(signal);
+	}
+	let onAbort: (() => void) | undefined;
+	const abortPromise = new Promise<never>((_resolve, reject) => {
+		onAbort = () => reject(createAbortError(signal));
+		signal.addEventListener("abort", onAbort, { once: true });
+	});
+	// Chặn unhandled rejection nếu abort thắng race và task gốc lỗi muộn.
+	task.catch(() => {});
+	try {
+		return await Promise.race([task, abortPromise]);
+	} finally {
+		if (onAbort) signal.removeEventListener("abort", onAbort);
+	}
+}
+
 function concatChunks(chunks: Uint8Array[], totalBytes: number): Uint8Array {
 	const out = new Uint8Array(totalBytes);
 	let offset = 0;
@@ -21,12 +55,22 @@ async function uploadViaMultipart(
 	body: ReadableStream<Uint8Array>,
 	contentType: string,
 	partSizeBytes = MULTIPART_PART_BYTES,
+	signal?: AbortSignal,
 ): Promise<{ sizeBytes: number }> {
+	if (signal?.aborted) {
+		if (!body.locked) {
+			await body.cancel().catch(() => {});
+		}
+		throw createAbortError(signal);
+	}
 	let upload: R2MultipartUpload;
 	try {
-		upload = await bucket.createMultipartUpload(key, {
-			httpMetadata: { contentType },
-		});
+		upload = await awaitWithAbort(
+			bucket.createMultipartUpload(key, {
+				httpMetadata: { contentType },
+			}),
+			signal,
+		);
 	} catch (err) {
 		if (!body.locked) {
 			await body.cancel().catch(() => {});
@@ -41,14 +85,23 @@ async function uploadViaMultipart(
 	let partNumber = 1;
 
 	const flushPart = async (bytesToFlush: Uint8Array) => {
-		const uploaded = await upload.uploadPart(partNumber, bytesToFlush);
+		if (signal?.aborted) {
+			throw createAbortError(signal);
+		}
+		const uploaded = await awaitWithAbort(
+			upload.uploadPart(partNumber, bytesToFlush),
+			signal,
+		);
 		parts.push(uploaded);
 		partNumber += 1;
 	};
 
 	try {
 		while (true) {
-			const { done, value } = await reader.read();
+			if (signal?.aborted) {
+				throw createAbortError(signal);
+			}
+			const { done, value } = await awaitWithAbort(reader.read(), signal);
 			if (done) break;
 			if (!value || value.byteLength === 0) continue;
 
@@ -91,7 +144,10 @@ async function uploadViaMultipart(
 			await flushPart(tailBuf);
 		}
 
-		await upload.complete(parts);
+		if (signal?.aborted) {
+			throw createAbortError(signal);
+		}
+		await awaitWithAbort(upload.complete(parts), signal);
 		return { sizeBytes: totalBytes };
 	} catch (err) {
 		await reader.cancel().catch(() => {});
@@ -120,7 +176,13 @@ export function createR2RecordingStore(
 	const partSizeBytes = opts?.partSizeBytes ?? MULTIPART_PART_BYTES;
 
 	return {
-		async putStream(key, body, { contentType, declaredSize }) {
+		async putStream(key, body, { contentType, declaredSize, signal }) {
+			if (signal?.aborted) {
+				if (!body.locked) {
+					await body.cancel().catch(() => {});
+				}
+				throw createAbortError(signal);
+			}
 			const canSinglePut =
 				typeof declaredSize === "number" &&
 				Number.isSafeInteger(declaredSize) &&
@@ -128,10 +190,23 @@ export function createR2RecordingStore(
 				declaredSize <= MAX_SINGLE_PUT_BYTES;
 
 			if (canSinglePut) {
+				let abortedRace = false;
+				const putPromise = bucket.put(key, body, {
+					httpMetadata: { contentType },
+				});
+				if (signal) {
+					void putPromise.then(
+						(stored) => {
+							if (abortedRace && stored) {
+								return bucket.delete(key).catch(() => {});
+							}
+							return undefined;
+						},
+						() => {},
+					);
+				}
 				try {
-					const stored = await bucket.put(key, body, {
-						httpMetadata: { contentType },
-					});
+					const stored = await awaitWithAbort(putPromise, signal);
 					const actualSize = stored?.size ?? declaredSize;
 					if (actualSize <= 0) {
 						await bucket.delete(key).catch(() => {});
@@ -139,7 +214,11 @@ export function createR2RecordingStore(
 					}
 					return { sizeBytes: actualSize };
 				} catch (err) {
+					if (signal?.aborted) {
+						abortedRace = true;
+					}
 					if (
+						!abortedRace &&
 						!body.locked &&
 						err instanceof TypeError &&
 						/known length/i.test(err.message)
@@ -150,6 +229,7 @@ export function createR2RecordingStore(
 							body,
 							contentType,
 							partSizeBytes,
+							signal,
 						);
 					}
 					if (!body.locked) {
@@ -159,7 +239,14 @@ export function createR2RecordingStore(
 				}
 			}
 
-			return uploadViaMultipart(bucket, key, body, contentType, partSizeBytes);
+			return uploadViaMultipart(
+				bucket,
+				key,
+				body,
+				contentType,
+				partSizeBytes,
+				signal,
+			);
 		},
 
 		async head(key) {

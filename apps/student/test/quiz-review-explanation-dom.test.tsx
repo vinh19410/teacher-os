@@ -36,13 +36,23 @@ describe("QuizReviewItem — giải thích rich text trong DOM (#358)", () => {
 		expect(disclosure.textContent).not.toContain("<p>");
 	});
 
-	it("note HTML cũ cũng render định dạng thay vì thẻ thô", () => {
+	it("không fallback note HTML hay URL nguồn ngoài vào DOM", () => {
 		render(
-			<QuizReviewItem info={info({ note: "<p>Ghi chú <em>chung</em></p>" })} />,
+			<QuizReviewItem
+				info={info({
+					note: "<p>Nguồn: https://mini-ielts.com/test</p>",
+				})}
+			/>,
 		);
-		const disclosure = screen.getByTestId("quiz-review-explanation");
-		expect(disclosure.dataset.source).toBe("note");
-		expect(disclosure.querySelector("em")?.textContent).toBe("chung");
+		expect(screen.queryByTestId("quiz-review-explanation")).toBeNull();
+		expect(document.body.textContent).not.toContain("mini-ielts.com");
+	});
+
+	it("hiển thị trạng thái chờ khi explanationGenerating=true", () => {
+		render(<QuizReviewItem info={info({ explanationGenerating: true })} />);
+		expect(
+			screen.getByTestId("quiz-review-explanation-pending").textContent,
+		).toContain("Đang tạo giải thích bằng AI");
 	});
 
 	it("disclosure đóng mặc định, mở bằng summary 'Giải thích'", () => {

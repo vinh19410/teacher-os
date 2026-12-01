@@ -1,5 +1,9 @@
 import { Link } from "@tanstack/react-router";
-import type { StudentAssignment } from "@teacher-os/api/contracts";
+import {
+	type ClassType,
+	classTypeUsesBand,
+	type StudentAssignment,
+} from "@teacher-os/api/contracts";
 import { buttonVariants } from "@teacher-os/ui/components/button";
 import { useMemo } from "react";
 import { OverviewEmptyState } from "@/components/overview/empty-state";
@@ -12,21 +16,25 @@ import { deriveAssignmentStatus } from "@/lib/assignment-status";
  */
 export function ClassAssignmentTable({
 	assignments,
+	classType,
 	todayISO,
 	nowMs,
 }: {
 	assignments: StudentAssignment[];
+	classType?: ClassType;
 	todayISO?: string;
 	nowMs?: number;
 }) {
 	const rows = useMemo(() => {
 		const list = assignments.map((assignment) => ({
 			assignment,
-			derived: deriveAssignmentStatus(assignment, todayISO, nowMs),
+			derived: deriveAssignmentStatus(assignment, todayISO, nowMs, {
+				hideBandScore: !classTypeUsesBand(assignment.classType ?? classType),
+			}),
 		}));
 		list.sort((a, b) => a.derived.sortOrder - b.derived.sortOrder);
 		return list;
-	}, [assignments, todayISO, nowMs]);
+	}, [assignments, classType, todayISO, nowMs]);
 
 	if (rows.length === 0) {
 		return (

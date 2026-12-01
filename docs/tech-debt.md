@@ -58,8 +58,11 @@ Mức ưu tiên:
 | TD-18 | P3 | Vite 8 có thể crash native khi thiếu bộ nhớ | Dev tooling | Đã giảm nhẹ |
 | TD-19 | P2 | Nhiều nhánh tương thích dữ liệu legacy | Kiến trúc | Chờ Q10 |
 | TD-20 | P3 | Module dùng thật nhưng tên là `mock-data.ts` | Kiến trúc | Mở |
-| TD-21 | P1 | Prompt đã materialize không được làm mới khi nội dung `library_exercise` đổi mà giữ ID | Nghiệp vụ | Mở |
+| TD-21 | P1 | Prompt đã materialize không được làm mới khi nội dung `library_exercise` đổi mà giữ ID | Nghiệp vụ | Đã sửa trên develop (chờ audit prod trên main) |
 | TD-22 | P2 | Workflow sync audio chạy `yt-dlp` không pin, kế thừa Cloudflare token | Bảo mật | Mở |
+| TD-23 | P2 | Job sinh giải thích AI thử lại không giới hạn, không trần token, không cờ tắt riêng | Vận hành | Mở |
+| TD-24 | P2 | Khoá cache giải thích dùng chung chưa bao phủ hết đầu vào của bước sinh | Kiến trúc | Mở |
+| TD-25 | P3 | Cấp lại Zoom meeting không reset các trường reup recording | Nghiệp vụ | Mở |
 
 ## Chi tiết
 
@@ -196,7 +199,8 @@ SELECT provider_id, account_id, count(*) FROM account GROUP BY 1, 2 HAVING count
 - Lượt giao và attempt đã có không bị ảnh hưởng vì giữ bản copy prompt và `questionsSnapshot`.
 - Bản 73 bài đã được apply lên prod ngày 2026-11-29 (run `46251962133`). Trước lượt đó pack cũ trên prod đã hiện dưới tên `IELTS Bridge` (62 bài, 1 lớp active); repo không ghi lại prompt đã materialize có được trỏ sang ID mới hay chưa.
 - Kiểm tra (đọc-only trên D1 prod): `SELECT org_id, COUNT(*) FROM assignment_prompt WHERE library_ref LIKE 'library_exercise:sysex-first-step-gt2-%' GROUP BY org_id;`. Có dòng được tạo trước lượt apply trên thì cần forward-fix trước khi giao lại bộ đề.
-- Hướng trả: refresh prompt có `library_ref` chưa được `class_assignment`/attempt nào tham chiếu, hoặc quy ước dùng ID mới khi thay nội dung bài. Chưa có test cho kịch bản giao lại sau khi đổi nội dung.
+- **Đã sửa trên `develop` (#1084):** `materializePrompts` (`apps/server/src/lib/study-pack-clone.ts`) giữ nguyên bất biến INF-03 cho `library_test_part`, đồng thời tự động đồng bộ `library_exercise` bị lệch khi giao lại: prompt chưa bị tham chiếu (`class_assignment`, `assignment_test_part`, `study_pack_item(org_prompt)`) được cập nhật tại chỗ nguyên tử qua `UPDATE ... WHERE NOT EXISTS ... RETURNING id`; prompt đang bị tham chiếu được giữ nguyên nội dung cũ, retire `library_ref` sang `<canonicalRef>@superseded:<promptId>` và chèn bản mới trong cùng `db.batch`. Đã có bộ test unit + tái gán trong `study-pack-clone.test.ts` và `study-pack-assign.test.ts`.
+- **Audit read-only D1 (#1084):** bổ sung `packages/db/src/audit/study-pack-materialized-prompts.ts`, CLI `packages/db/scripts/audit-1084-study-pack-prompts.ts`, và workflow `.github/workflows/audit-1084.yml` (`--public-logs` ẩn `org_id`). Cần chạy `audit-1084.yml` với `stage=prod` sau khi promote lên `main` để chốt Done-means #1 của #1084 trước khi chuyển TD-21 xuống "Đã trả".
 
 ### TD-22: Workflow sync audio chạy `yt-dlp` không pin, kế thừa Cloudflare token
 
@@ -204,6 +208,25 @@ SELECT provider_id, account_id, count(*) FROM account GROUP BY 1, 2 HAVING count
 - `packages/db/src/seed/r2-audio.ts` gọi `spawnSync` với `--remote-components ejs:github` (tải JS từ GitHub rồi chạy bằng node) và không truyền `env`, nên process con thừa hưởng token.
 - Giảm nhẹ hiện có: chỉ chạy bằng `workflow_dispatch`, mặc định dry-run, apply phải gõ `staging`; argv dạng mảng nên không có shell injection.
 - Hướng trả: truyền `env` tối thiểu cho `spawnSync`, pin phiên bản `yt-dlp`, giới hạn token staging trong quyền R2 `library-audio`. Phạm vi quyền thật của token staging chưa được xác minh.
+
+### TD-23: Job sinh giải thích AI thử lại không giới hạn, không trần token, không cờ tắt riêng
+
+- Cache `failed` được claim lại mỗi khi có người mở màn xem lại và đã qua `EXPLANATION_FAILED_RETRY_COOLDOWN_MS` (`apps/server/src/lib/quiz-explanation/service.ts`); không có bộ đếm hay trần số lần thử. Một part luôn thất bại sẽ bị gọi lại có trả phí chừng nào còn người xem.
+- Request tạo job trong `apps/server/src/lib/quiz-explanation/openai-generator.ts` không đặt `max_output_tokens`.
+- Tính năng chỉ phụ thuộc `OPENAI_API_KEY` (`createQuizExplanationGenerator`). Tắt khẩn cấp phải gỡ key đó, kéo theo tắt chấm nháp AI bài test đầu vào. Quy trình vận hành hiện tại: `docs/production-release-runbook.md`, mục "Giải thích AI tự bật trên production".
+- Hướng trả: thêm trần số lần thử hoặc backoff luỹ tiến, đặt `max_output_tokens`, và thêm cờ tắt riêng cho giải thích.
+
+### TD-24: Khoá cache giải thích dùng chung chưa bao phủ hết đầu vào của bước sinh
+
+- Cache dùng chung được khoá theo `resolveExplanationScopeKey` và `computePartContentHash` (`apps/server/src/lib/quiz-explanation/service.ts`), nhưng hai khoá này chưa gồm toàn bộ dữ liệu mà generator (`openai-generator.ts`) đưa vào prompt.
+- Mức ảnh hưởng có giới hạn: hệ thống đang chạy single-org và HTML giải thích được sanitize khi hiển thị.
+- Hướng trả: làm cho khoá cache và đầu vào của bước sinh khớp nhau. Chi tiết trao đổi ngoài repo.
+
+### TD-25: Cấp lại Zoom meeting không reset các trường reup recording
+
+- `saveClaimedMeeting` trong `apps/server/src/lib/zoom/session-zoom-service.ts` reset các trường Trash khi gắn meeting mới, nhưng giữ nguyên `recording_reup_attempts`, `recording_next_retry_at`, `recording_reup_lease_until`, `recording_zoom_meeting_uuid` và `recording_partial` (thêm ở migration `0105`).
+- Tác động: một buổi đã dùng hết lượt reup với meeting cũ rồi được gắn meeting mới (ví dụ hủy rồi khôi phục, hoặc dời lịch) sẽ không được reup recording mới lên R2, chỉ còn link Zoom. Trường hợp hiếm.
+- Hướng trả: reset các trường trên khi `zoomMeetingId` thay đổi.
 
 ## Đã kiểm tra, không xếp vào nợ
 

@@ -102,11 +102,25 @@ vi.mock("@/lib/use-direct-kernel-action", () => ({
 	}),
 }));
 
-import { ClassesRoute } from "@/routes/_auth/classes/index";
-import { ScheduleRoute } from "@/routes/_auth/schedule";
-import { StudentsRoute } from "@/routes/_auth/students/index";
-import { SyllabusRoute } from "@/routes/_auth/syllabus/index";
-import { TuitionRoute } from "@/routes/_auth/tuition/index";
+import { Route as ClassesRouteDef } from "@/routes/_auth/classes/index";
+import { Route as ScheduleRouteDef } from "@/routes/_auth/schedule";
+import { Route as StudentsRouteDef } from "@/routes/_auth/students/index";
+import { Route as SyllabusRouteDef } from "@/routes/_auth/syllabus/index";
+import { Route as TuitionRouteDef } from "@/routes/_auth/tuition/index";
+
+function routeComponent(routeDef: unknown): React.ComponentType {
+	const r = routeDef as {
+		options?: { component?: React.ComponentType };
+		component: React.ComponentType;
+	};
+	return r.options?.component ?? r.component;
+}
+
+const ClassesRoute = routeComponent(ClassesRouteDef);
+const ScheduleRoute = routeComponent(ScheduleRouteDef);
+const StudentsRoute = routeComponent(StudentsRouteDef);
+const SyllabusRoute = routeComponent(SyllabusRouteDef);
+const TuitionRoute = routeComponent(TuitionRouteDef);
 
 describe("List empty states (Issue #118)", () => {
 	it("renders empty state card on /students when 0 students exist", () => {

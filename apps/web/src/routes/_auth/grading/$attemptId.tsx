@@ -26,6 +26,7 @@ import { SectionLabel } from "@/components/ui/section-label";
 import { AI_ENABLED } from "@/lib/features";
 import { isHttpError } from "@/lib/kernel-load-state";
 import { reauth } from "@/lib/reauth";
+import { remindersBaseQueryKey } from "@/lib/repos/dashboard-reminders";
 import {
 	createAnnotation,
 	deleteAnnotation,
@@ -153,20 +154,27 @@ function isVersionConflict(error: unknown): boolean {
 	);
 }
 
-export function GradingRoute() {
+const AUTO_EXPLANATION_POLL_INTERVAL_MS = 3_500;
+const AUTO_EXPLANATION_MAX_POLL_COUNT = 35;
+
+function GradingRoute() {
 	const { attemptId } = Route.useParams();
 	const { from } = Route.useSearch();
 	const { data, error, isPending, refetch } = useQuery({
 		...submissionQueryOptions(attemptId),
 		// TOS-33 D3/D5: khi draft đang `ai_processing` (sau khi bấm "Thử chấm
 		// lại AI" hoặc vừa nộp), tự poll 1s/lần tới khi rời `ai_processing`.
+		// Với bài tự chấm, poll nhẹ tới khi giải thích AI hoàn tất.
 		refetchInterval: (query) => {
 			const current = query.state.data;
-			return current &&
-				!isAutoSubmission(current) &&
-				current.aiDraft?.status === "ai_processing"
-				? 1_000
-				: false;
+			if (!current) return false;
+			if (isAutoSubmission(current)) {
+				return current.explanationStatus === "generating" &&
+					query.state.dataUpdateCount <= AUTO_EXPLANATION_MAX_POLL_COUNT
+					? AUTO_EXPLANATION_POLL_INTERVAL_MS
+					: false;
+			}
+			return current.aiDraft?.status === "ai_processing" ? 1_000 : false;
 		},
 	});
 	const queryClient = useQueryClient();
@@ -231,6 +239,10 @@ export function GradingRoute() {
 			// Hàng chờ chấm (/grading) cũng phải thấy trạng thái "Đã chấm · Band X" mới (#383).
 			void queryClient.invalidateQueries({
 				queryKey: gradingQueueQueryKey,
+			});
+			// Thẻ nhắc chấm quá hạn trên Dashboard cũng phản ánh ngay khi quay về (#960).
+			void queryClient.invalidateQueries({
+				queryKey: remindersBaseQueryKey,
 			});
 			setSavedAt(grade.gradedAt);
 		},

@@ -1,3 +1,4 @@
+import { normalizeClassLevel } from "@teacher-os/api/contracts";
 import type { CurriculumTarget, KernelAction } from "./data-actions";
 import type {
 	ClassGroup,
@@ -136,7 +137,7 @@ export function reducer(state: MockData, action: KernelAction): MockData {
 			const cls: ClassGroup = {
 				id: uid("c"),
 				name: action.payload.name,
-				level: action.payload.level,
+				level: normalizeClassLevel(action.payload.type, action.payload.level),
 				type: action.payload.type,
 				skills: action.payload.type === "ielts" ? action.payload.skills : [],
 				mode: action.payload.mode,
@@ -164,7 +165,7 @@ export function reducer(state: MockData, action: KernelAction): MockData {
 				id: action.payload.id,
 				name: action.payload.name,
 				type: action.payload.type,
-				level: action.payload.level,
+				level: normalizeClassLevel(action.payload.type, action.payload.level),
 				skills: action.payload.skills,
 				description: action.payload.description,
 				totalLessons: action.payload.totalLessons,
@@ -352,7 +353,7 @@ export function reducer(state: MockData, action: KernelAction): MockData {
 						...c,
 						name: payload.name,
 						type: payload.type,
-						level: payload.level,
+						level: normalizeClassLevel(payload.type, payload.level),
 						skills: payload.type === "ielts" ? payload.skills : [],
 						mode: payload.mode,
 						tuitionFee:

@@ -370,26 +370,33 @@ const testPartInputSchema = z
 	})
 	.strict();
 
-function missingMediaForReady(input: {
-	skill: string;
-	type: string;
-	audioName: string;
-	audioUrl?: string;
-	imageUrl: string;
-	questions: ReadonlyArray<{ pin?: unknown }>;
-}): string | null {
+function missingMediaForReady(
+	input: {
+		skill: string;
+		type: string;
+		audioName: string;
+		audioUrl?: string;
+		imageUrl: string;
+		questions: ReadonlyArray<{ pin?: unknown }>;
+	},
+	mode: "create" | "update",
+): string | null {
 	if (
 		input.skill === "listening" &&
 		!input.audioName.trim() &&
 		!(input.audioUrl ?? "").trim()
 	) {
-		return "Đề Listening chưa có file âm thanh (audio), nên hệ thống đã lưu ở trạng thái nháp (draft). Giáo viên vui lòng mở link chỉnh sửa trên web để tải audio rồi chuyển sang Sẵn sàng.";
+		return mode === "create"
+			? "Đề Listening chưa có file âm thanh (audio), nên hệ thống đã lưu ở trạng thái nháp (draft). Giáo viên vui lòng mở link chỉnh sửa trên web để tải audio rồi chuyển sang Sẵn sàng."
+			: "Đề Listening chưa có file âm thanh (audio), nên chưa thể chuyển sang trạng thái Sẵn sàng (ready). Giáo viên vui lòng mở link chỉnh sửa trên web để tải audio rồi chuyển sang Sẵn sàng.";
 	}
 	if (isImageBasedType(input.skill, input.type)) {
 		const missingImage = !input.imageUrl.trim();
 		const missingPin = input.questions.some((q) => !q.pin);
 		if (missingImage || missingPin) {
-			return "Đề dạng hình ảnh (Diagram/Map) cần ảnh minh họa và tọa độ pin trên web trước khi đánh dấu Sẵn sàng, nên hệ thống đã lưu ở trạng thái nháp (draft).";
+			return mode === "create"
+				? "Đề dạng hình ảnh (Diagram/Map) cần ảnh minh họa và tọa độ pin trên web trước khi đánh dấu Sẵn sàng, nên hệ thống đã lưu ở trạng thái nháp (draft)."
+				: "Đề dạng hình ảnh (Diagram/Map) cần ảnh minh họa và tọa độ pin trên web nên chưa thể chuyển sang trạng thái Sẵn sàng (ready). Giáo viên vui lòng mở link chỉnh sửa trên web để hoàn tất rồi chuyển sang Sẵn sàng.";
 		}
 	}
 	return null;
@@ -651,14 +658,17 @@ export function buildTeacherMcpServer(
 			let mediaNotice: string | null = null;
 
 			if (effectiveStatus === "ready") {
-				const reason = missingMediaForReady({
-					skill: rawInput.skill,
-					type: rawInput.type,
-					audioName: rawInput.audioName,
-					audioUrl: rawInput.audioUrl,
-					imageUrl: rawInput.imageUrl,
-					questions: rawInput.questions,
-				});
+				const reason = missingMediaForReady(
+					{
+						skill: rawInput.skill,
+						type: rawInput.type,
+						audioName: rawInput.audioName,
+						audioUrl: rawInput.audioUrl,
+						imageUrl: rawInput.imageUrl,
+						questions: rawInput.questions,
+					},
+					"create",
+				);
 				if (reason) {
 					effectiveStatus = "draft";
 					downgradedToDraft = true;
@@ -755,14 +765,17 @@ export function buildTeacherMcpServer(
 				const effectiveImageUrl = parsed.data.imageUrl ?? existing.imageUrl;
 				const effectiveType = parsed.data.type ?? existing.type;
 
-				const reason = missingMediaForReady({
-					skill: existing.skill,
-					type: effectiveType,
-					audioName: effectiveAudioName,
-					audioUrl: effectiveAudioUrl,
-					imageUrl: effectiveImageUrl,
-					questions: effectiveQuestions,
-				});
+				const reason = missingMediaForReady(
+					{
+						skill: existing.skill,
+						type: effectiveType,
+						audioName: effectiveAudioName,
+						audioUrl: effectiveAudioUrl,
+						imageUrl: effectiveImageUrl,
+						questions: effectiveQuestions,
+					},
+					"update",
+				);
 				if (reason) {
 					return toolError(
 						`Cannot mark prompt '${prompt_id}' as ready: ${reason} Edit link: ${urls.editPrompt(prompt_id)}`,

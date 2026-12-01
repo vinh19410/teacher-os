@@ -426,4 +426,54 @@ describe("Web AppShell v2", () => {
 		await waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
 		expect(assign).toHaveBeenCalledWith("/login");
 	});
+
+	it("renders a neutral workspace loading skeleton while kernel snapshot is pending without leaking finance nav labels (#960)", async () => {
+		let releaseSnapshot!: () => void;
+		const blocker = new Promise<void>((resolve) => {
+			releaseSnapshot = resolve;
+		});
+		const fetchSpy = vi
+			.spyOn(globalThis, "fetch")
+			.mockImplementation(async () => {
+				await blocker;
+				return new Response(JSON.stringify(snapshotFixture()), {
+					status: 200,
+					headers: { "content-type": "application/json" },
+				});
+			});
+
+		try {
+			currentRoute.routeId = "/_auth/dashboard";
+			currentRoute.pathname = "/dashboard";
+			routerState.routeContext = {
+				session: {
+					data: {
+						user: {
+							name: "Cô Lan",
+							email: "lan@example.com",
+						},
+					},
+				},
+			};
+			render(
+				<QueryClientProvider client={createKernelQueryClient()}>
+					<AppShell />
+				</QueryClientProvider>,
+			);
+
+			const skeleton = await screen.findByTestId("workspace-loading-skeleton");
+			expect(skeleton.getAttribute("role")).toBe("status");
+			expect(skeleton.textContent).not.toContain("Doanh thu");
+			expect(skeleton.textContent).not.toContain("Đăng ký mới");
+			expect(screen.queryByTestId("sidebar-user-email")).toBeNull();
+			expect(screen.queryByTestId("app-version")).toBeNull();
+			expect(screen.queryByRole("button", { name: "Đăng xuất" })).toBeNull();
+
+			releaseSnapshot();
+			await screen.findByText("Giảng dạy");
+			expect(screen.queryByTestId("workspace-loading-skeleton")).toBeNull();
+		} finally {
+			fetchSpy.mockRestore();
+		}
+	});
 });

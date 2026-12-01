@@ -220,6 +220,40 @@ describe("syllabus template detail", () => {
 			screen.queryByRole("button", { name: "Ghi đè nội dung" }),
 		).toBeNull();
 	});
+
+	it("hides level tag in PageHead for communication syllabus while keeping it for IELTS", async () => {
+		vi.unstubAllGlobals();
+		startKernelServer(
+			snapshotFixture({
+				syllabi: [
+					syllabusRow({
+						id: "sy-t",
+						name: "Template Writing",
+						type: "ielts",
+						level: "Band 7.0",
+						skills: ["Writing"],
+					}),
+					syllabusRow({
+						id: "sy-comm",
+						name: "Giao tiếp thực tế",
+						type: "communication",
+						level: "Band 6.0",
+						skills: [],
+					}),
+				],
+			}),
+		);
+		renderWithKernel(<SyllabusDetail />);
+		await screen.findByRole("heading", { level: 1, name: "Template Writing" });
+		expect(screen.getByText("Band 7.0")).toBeTruthy();
+
+		cleanup();
+		routerState.params = { syllabusId: "sy-comm" };
+		renderWithKernel(<SyllabusDetail />);
+		await screen.findByRole("heading", { level: 1, name: "Giao tiếp thực tế" });
+		expect(screen.getByText("Giao tiếp")).toBeTruthy();
+		expect(screen.queryByText("Band 6.0")).toBeNull();
+	});
 });
 
 describe("syllabus template → lesson kind", () => {

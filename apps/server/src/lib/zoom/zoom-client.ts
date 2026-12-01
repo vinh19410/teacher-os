@@ -2,19 +2,29 @@ import { ZOOM_ERROR_CODES } from "@teacher-os/api/contracts";
 
 export type FetchFn = typeof fetch;
 
+export interface ZoomIntegrationErrorDetails {
+	upstreamStatus?: number;
+	zoomCode?: number;
+}
+
 export class ZoomIntegrationError extends Error {
 	readonly code: (typeof ZOOM_ERROR_CODES)[keyof typeof ZOOM_ERROR_CODES];
 	readonly status: number;
+	readonly upstreamStatus?: number;
+	readonly zoomCode?: number;
 
 	constructor(
 		code: (typeof ZOOM_ERROR_CODES)[keyof typeof ZOOM_ERROR_CODES],
 		message: string,
 		status: number,
+		details?: ZoomIntegrationErrorDetails,
 	) {
 		super(message);
 		this.name = "ZoomIntegrationError";
 		this.code = code;
 		this.status = status;
+		this.upstreamStatus = details?.upstreamStatus;
+		this.zoomCode = details?.zoomCode;
 	}
 }
 
@@ -53,6 +63,8 @@ export type ZoomRecordingResult =
 			primaryFile: ZoomRecordingVideoFile | null;
 			/** Buổi bị ghi thành nhiều đoạn: bản chính không thay được cả buổi. */
 			hasMultipleSegments?: boolean;
+			/** UUID chính xác của instance Zoom trả về từ GET /meetings/{id}/recordings. */
+			instanceUuid?: string;
 	  }
 	| { status: "pending" }
 	| { status: "missing" };
@@ -64,8 +76,9 @@ export interface ZoomClient {
 	getRecording(meetingId: string): Promise<ZoomRecordingResult>;
 	downloadRecordingFile?(
 		downloadUrl: string,
+		opts?: { signal?: AbortSignal },
 	): Promise<ZoomRecordingDownloadResult>;
-	trashRecording?(meetingId: string): Promise<void>;
+	trashRecording?(meetingIdOrUuid: string): Promise<void>;
 }
 
 export type FullZoomClient = Required<ZoomClient>;
@@ -118,6 +131,25 @@ const API_BASE = "https://api.zoom.us/v2";
 const TOKEN_SKEW_MS = 60_000;
 const MAX_DOWNLOAD_REDIRECTS = 5;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
+export const ZOOM_API_TIMEOUT_MS = 15_000;
+export const ZOOM_DOWNLOAD_HOP_TIMEOUT_MS = 15_000;
+
+/**
+ * Zoom API yêu cầu double-URL-encode các meeting UUID có chứa `/`
+ * (ở đầu, ở giữa, hoặc `//`), trong khi UUID không chứa `/` chỉ được
+ * encode một lần (double-encode UUID thường gây lỗi 3001).
+ */
+export function encodeZoomMeetingIdentifier(idOrUuid: string): string {
+	return idOrUuid.includes("/")
+		? encodeURIComponent(encodeURIComponent(idOrUuid))
+		: encodeURIComponent(idOrUuid);
+}
+
+function isAbortLikeError(err: unknown): boolean {
+	if (!err || typeof err !== "object") return false;
+	const name = (err as { name?: unknown }).name;
+	return name === "AbortError" || name === "TimeoutError";
+}
 
 const RECORDING_TYPE_PRIORITY: Record<string, number> = {
 	shared_screen_with_speaker_view: 0,
@@ -231,7 +263,9 @@ function selectPrimaryMp4File(
 	return candidates[0]?.file ?? null;
 }
 
+const TOKEN_4711_REFRESH_COOLDOWN_MS = 60_000;
 const tokenCache = new Map<string, { token: string; expiresAt: number }>();
+const token4711RefreshAt = new Map<string, number>();
 
 function parseZoomError(
 	res: Response,
@@ -256,9 +290,15 @@ function parseZoomError(
 	};
 }
 
+export interface CreateZoomClientOptions {
+	apiTimeoutMs?: number;
+	downloadHopTimeoutMs?: number;
+}
+
 export function createZoomClient(
 	cfg: ZoomConfig,
 	fetchFn: FetchFn = fetch,
+	opts?: CreateZoomClientOptions,
 ): FullZoomClient {
 	if (!isZoomConfigured(cfg)) {
 		throw new ZoomIntegrationError(
@@ -267,6 +307,9 @@ export function createZoomClient(
 			503,
 		);
 	}
+	const apiTimeoutMs = opts?.apiTimeoutMs ?? ZOOM_API_TIMEOUT_MS;
+	const downloadHopTimeoutMs =
+		opts?.downloadHopTimeoutMs ?? ZOOM_DOWNLOAD_HOP_TIMEOUT_MS;
 	const accountId = (cfg.accountId as string).trim();
 	const clientId = (cfg.clientId as string).trim();
 	const clientSecret = (cfg.clientSecret as string).trim();
@@ -276,53 +319,93 @@ export function createZoomClient(
 	const hostUser = encodeURIComponent(normalizedHostUser);
 	const cacheKey = `${accountId}:${clientId}`;
 
-	async function getToken(): Promise<string> {
-		const cached = tokenCache.get(cacheKey);
-		if (cached && cached.expiresAt - TOKEN_SKEW_MS > Date.now()) {
-			return cached.token;
+	async function withApiTimeout<T>(
+		fn: (signal: AbortSignal) => Promise<T>,
+		timeoutMessage: string,
+	): Promise<T> {
+		const controller = new AbortController();
+		const timer = setTimeout(
+			() => controller.abort(new Error("zoom-api-timeout")),
+			apiTimeoutMs,
+		);
+		try {
+			return await fn(controller.signal);
+		} catch (err) {
+			if (isAbortLikeError(err) || controller.signal.aborted) {
+				throw new ZoomIntegrationError(
+					ZOOM_ERROR_CODES.API_ERROR,
+					timeoutMessage,
+					504,
+				);
+			}
+			throw err;
+		} finally {
+			clearTimeout(timer);
 		}
-		const url = `${TOKEN_URL}?grant_type=account_credentials&account_id=${encodeURIComponent(accountId)}`;
-		const res = await fetchFn(url, {
-			method: "POST",
-			headers: {
-				Authorization: `Basic ${btoa(`${clientId}:${clientSecret}`)}`,
-			},
-		});
-		if (!res.ok) {
-			const msg = parseZoomError(res, await res.text()).message;
-			throw new ZoomIntegrationError(
-				ZOOM_ERROR_CODES.API_ERROR,
-				`Zoom API lỗi ${res.status}: ${msg}`,
-				502,
-			);
-		}
-		const body = (await res.json()) as {
-			access_token?: string;
-			expires_in?: number;
-		};
-		if (!body.access_token) {
-			throw new ZoomIntegrationError(
-				ZOOM_ERROR_CODES.API_ERROR,
-				"Zoom API lỗi: phản hồi token không hợp lệ.",
-				502,
-			);
-		}
-		tokenCache.set(cacheKey, {
-			token: body.access_token,
-			expiresAt: Date.now() + (body.expires_in ?? 3600) * 1000,
-		});
-		return body.access_token;
 	}
 
-	async function send(path: string, init: RequestInit): Promise<Response> {
-		const token = await getToken();
-		return fetchFn(`${API_BASE}${path}`, {
+	async function getToken(): Promise<{ token: string; fromCache: boolean }> {
+		const cached = tokenCache.get(cacheKey);
+		if (cached && cached.expiresAt - TOKEN_SKEW_MS > Date.now()) {
+			return { token: cached.token, fromCache: true };
+		}
+		const url = `${TOKEN_URL}?grant_type=account_credentials&account_id=${encodeURIComponent(accountId)}`;
+		return withApiTimeout(async (signal) => {
+			const res = await fetchFn(url, {
+				method: "POST",
+				signal,
+				headers: {
+					Authorization: `Basic ${btoa(`${clientId}:${clientSecret}`)}`,
+				},
+			});
+			if (!res.ok) {
+				const parsedErr = parseZoomError(res, await res.text());
+				throw new ZoomIntegrationError(
+					ZOOM_ERROR_CODES.API_ERROR,
+					`Zoom API lỗi ${res.status}: ${parsedErr.message}`,
+					502,
+					{
+						upstreamStatus: res.status,
+						...(parsedErr.code !== undefined
+							? { zoomCode: parsedErr.code }
+							: {}),
+					},
+				);
+			}
+			const body = (await res.json()) as {
+				access_token?: string;
+				expires_in?: number;
+			};
+			if (!body.access_token) {
+				throw new ZoomIntegrationError(
+					ZOOM_ERROR_CODES.API_ERROR,
+					"Zoom API lỗi: phản hồi token không hợp lệ.",
+					502,
+				);
+			}
+			tokenCache.set(cacheKey, {
+				token: body.access_token,
+				expiresAt: Date.now() + (body.expires_in ?? 3600) * 1000,
+			});
+			return { token: body.access_token, fromCache: false };
+		}, "Zoom OAuth quá thời gian phản hồi.");
+	}
+
+	async function send(
+		path: string,
+		init: RequestInit,
+		signal?: AbortSignal,
+	): Promise<{ res: Response; fromCache: boolean }> {
+		const { token, fromCache } = await getToken();
+		const res = await fetchFn(`${API_BASE}${path}`, {
 			...init,
+			...(signal ? { signal } : {}),
 			headers: {
 				Authorization: `Bearer ${token}`,
 				"Content-Type": "application/json",
 			},
 		});
+		return { res, fromCache };
 	}
 
 	// Trả về Response; 404 do caller tự xử lý khi allow404=true, các lỗi khác ném ở đây.
@@ -332,50 +415,76 @@ export function createZoomClient(
 		allow404 = false,
 		opts?: { mapUserNotFoundToInvalidConfig?: boolean },
 	): Promise<Response> {
-		let res = await send(path, init);
-		if (res.status === 401) {
-			tokenCache.delete(cacheKey);
-			res = await send(path, init);
-		}
-		if (res.ok || (allow404 && res.status === 404)) return res;
-		const text = await res.text();
-		if (res.status === 429) {
-			if (/daily/i.test(text)) {
+		return withApiTimeout(async (signal) => {
+			let { res, fromCache } = await send(path, init, signal);
+			if (res.status === 401) {
+				tokenCache.delete(cacheKey);
+				({ res, fromCache } = await send(path, init, signal));
+			}
+			if (res.ok || (allow404 && res.status === 404)) return res;
+			let text = await res.text();
+			let parsedErr = parseZoomError(res, text);
+			const last4711Refresh = token4711RefreshAt.get(cacheKey);
+			// Zoom trả code 4711 kèm HTTP 400/403 khi token cache cũ chưa có scope mới vừa bật;
+			// chỉ làm mới 1 lần nếu token lấy từ cache và đã qua cooldown 60s để tránh thrashing OAuth.
+			if (
+				parsedErr.code === 4711 &&
+				fromCache &&
+				(last4711Refresh === undefined ||
+					Date.now() - last4711Refresh >= TOKEN_4711_REFRESH_COOLDOWN_MS)
+			) {
+				token4711RefreshAt.set(cacheKey, Date.now());
+				tokenCache.delete(cacheKey);
+				({ res, fromCache } = await send(path, init, signal));
+				if (res.ok || (allow404 && res.status === 404)) return res;
+				text = await res.text();
+				parsedErr = parseZoomError(res, text);
+			}
+			const errDetails: ZoomIntegrationErrorDetails = {
+				upstreamStatus: res.status,
+				...(parsedErr.code !== undefined ? { zoomCode: parsedErr.code } : {}),
+			};
+			if (res.status === 429) {
+				if (/daily/i.test(text)) {
+					throw new ZoomIntegrationError(
+						ZOOM_ERROR_CODES.RATE_LIMITED,
+						"Zoom đã chạm giới hạn 100 lần tạo/sửa meeting trong ngày. Thử lại sau 07:00 sáng (giờ VN).",
+						429,
+						errDetails,
+					);
+				}
 				throw new ZoomIntegrationError(
 					ZOOM_ERROR_CODES.RATE_LIMITED,
-					"Zoom đã chạm giới hạn 100 lần tạo/sửa meeting trong ngày. Thử lại sau 07:00 sáng (giờ VN).",
+					"Zoom đang giới hạn tần suất gọi API, thử lại sau ít phút.",
 					429,
+					errDetails,
+				);
+			}
+			if (
+				opts?.mapUserNotFoundToInvalidConfig &&
+				res.status === 404 &&
+				(parsedErr.code === 1001 ||
+					/user does not exist/i.test(parsedErr.message))
+			) {
+				console.warn("[zoom] host user does not exist on Zoom", {
+					status: res.status,
+					zoomCode: parsedErr.code,
+					message: parsedErr.message,
+				});
+				throw new ZoomIntegrationError(
+					ZOOM_ERROR_CODES.INVALID_CONFIG,
+					'Tài khoản Zoom host (ZOOM_HOST_USER) không tồn tại trên Zoom. Liên hệ quản trị để kiểm tra lại "me", email tài khoản Zoom hoặc Zoom User ID (không dùng tên hiển thị).',
+					502,
+					errDetails,
 				);
 			}
 			throw new ZoomIntegrationError(
-				ZOOM_ERROR_CODES.RATE_LIMITED,
-				"Zoom đang giới hạn tần suất gọi API, thử lại sau ít phút.",
-				429,
-			);
-		}
-		const parsedErr = parseZoomError(res, text);
-		if (
-			opts?.mapUserNotFoundToInvalidConfig &&
-			res.status === 404 &&
-			(parsedErr.code === 1001 ||
-				/user does not exist/i.test(parsedErr.message))
-		) {
-			console.warn("[zoom] host user does not exist on Zoom", {
-				status: res.status,
-				zoomCode: parsedErr.code,
-				message: parsedErr.message,
-			});
-			throw new ZoomIntegrationError(
-				ZOOM_ERROR_CODES.INVALID_CONFIG,
-				'Tài khoản Zoom host (ZOOM_HOST_USER) không tồn tại trên Zoom. Liên hệ quản trị để kiểm tra lại "me", email tài khoản Zoom hoặc Zoom User ID (không dùng tên hiển thị).',
+				ZOOM_ERROR_CODES.API_ERROR,
+				`Zoom API lỗi ${res.status}: ${parsedErr.message}`,
 				502,
+				errDetails,
 			);
-		}
-		throw new ZoomIntegrationError(
-			ZOOM_ERROR_CODES.API_ERROR,
-			`Zoom API lỗi ${res.status}: ${parsedErr.message}`,
-			502,
-		);
+		}, "Zoom API quá thời gian phản hồi.");
 	}
 
 	function meetingBody(input: ZoomMeetingInput) {
@@ -438,10 +547,15 @@ export function createZoomClient(
 			);
 			if (res.status === 404) return { status: "missing" };
 			const body = (await res.json()) as {
+				uuid?: string;
 				share_url?: string;
 				password?: string;
 				recording_files?: RawZoomRecordingFile[];
 			};
+			const instanceUuid =
+				typeof body.uuid === "string" && body.uuid.trim()
+					? body.uuid.trim()
+					: undefined;
 			const files = body.recording_files ?? [];
 			const primaryFile = selectPrimaryMp4File(files);
 			const hasProcessing = files.some(
@@ -474,11 +588,19 @@ export function createZoomClient(
 					...(hasMultipleMp4Segments(files)
 						? { hasMultipleSegments: true }
 						: {}),
+					...(instanceUuid ? { instanceUuid } : {}),
 				};
 			}
 			return { status: "pending" };
 		},
-		async downloadRecordingFile(downloadUrl) {
+		async downloadRecordingFile(downloadUrl, dlOpts) {
+			if (dlOpts?.signal?.aborted) {
+				throw new ZoomIntegrationError(
+					ZOOM_ERROR_CODES.API_ERROR,
+					"Tải recording từ Zoom quá thời gian chờ.",
+					504,
+				);
+			}
 			let currentUrl: URL;
 			try {
 				currentUrl = new URL(downloadUrl);
@@ -508,13 +630,43 @@ export function createZoomClient(
 				const onZoomHost = isZoomHostname(currentUrl.hostname);
 				const headers: Record<string, string> = {};
 				if (onZoomHost) {
-					headers.Authorization = `Bearer ${await getToken()}`;
+					headers.Authorization = `Bearer ${(await getToken()).token}`;
 				}
-				const res = await fetchFn(currentUrl.toString(), {
-					method: "GET",
-					redirect: "manual",
-					headers,
-				});
+				const hopTimeoutController = new AbortController();
+				const hopTimer = setTimeout(
+					() =>
+						hopTimeoutController.abort(new Error("zoom-download-hop-timeout")),
+					downloadHopTimeoutMs,
+				);
+				// Giữ parentSignal nối xuyên suốt vào fetch/stream mà không detach sau khi nhận headers.
+				const hopSignal = dlOpts?.signal
+					? AbortSignal.any([dlOpts.signal, hopTimeoutController.signal])
+					: hopTimeoutController.signal;
+
+				let res: Response;
+				try {
+					res = await fetchFn(currentUrl.toString(), {
+						method: "GET",
+						redirect: "manual",
+						signal: hopSignal,
+						headers,
+					});
+				} catch (err) {
+					clearTimeout(hopTimer);
+					if (
+						isAbortLikeError(err) ||
+						dlOpts?.signal?.aborted ||
+						hopTimeoutController.signal.aborted
+					) {
+						throw new ZoomIntegrationError(
+							ZOOM_ERROR_CODES.API_ERROR,
+							"Tải recording từ Zoom quá thời gian chờ.",
+							504,
+						);
+					}
+					throw err;
+				}
+				clearTimeout(hopTimer);
 
 				if (res.status === 401 && hop === 0 && onZoomHost && !retried401) {
 					await res.body?.cancel().catch(() => {});
@@ -579,17 +731,24 @@ export function createZoomClient(
 
 			if (!finalRes.ok) {
 				const text = await finalRes.text().catch(() => "");
+				const parsedErr = parseZoomError(finalRes, text);
+				const errDetails: ZoomIntegrationErrorDetails = {
+					upstreamStatus: finalRes.status,
+					...(parsedErr.code !== undefined ? { zoomCode: parsedErr.code } : {}),
+				};
 				if (finalRes.status === 429) {
 					throw new ZoomIntegrationError(
 						ZOOM_ERROR_CODES.RATE_LIMITED,
 						"Zoom đang giới hạn tần suất tải recording, thử lại sau ít phút.",
 						429,
+						errDetails,
 					);
 				}
 				throw new ZoomIntegrationError(
 					ZOOM_ERROR_CODES.API_ERROR,
-					`Tải recording từ Zoom lỗi ${finalRes.status}: ${parseZoomError(finalRes, text).message}`,
+					`Tải recording từ Zoom lỗi ${finalRes.status}: ${parsedErr.message}`,
 					502,
+					errDetails,
 				);
 			}
 
@@ -648,12 +807,26 @@ export function createZoomClient(
 				...(contentLength !== undefined ? { contentLength } : {}),
 			};
 		},
-		async trashRecording(meetingId) {
-			await zoomFetch(
-				`/meetings/${encodeURIComponent(meetingId)}/recordings?action=trash`,
+		async trashRecording(meetingIdOrUuid) {
+			const res = await zoomFetch(
+				`/meetings/${encodeZoomMeetingIdentifier(meetingIdOrUuid)}/recordings?action=trash`,
 				{ method: "DELETE" },
 				true,
 			);
+			if (res.status === 404) {
+				const text = await res.text().catch(() => "");
+				const parsed = parseZoomError(res, text);
+				if (parsed.code !== 3301) {
+					console.warn(
+						"[zoom] trashRecording returned 404 with non-3301 code",
+						{
+							target: meetingIdOrUuid,
+							zoomCode: parsed.code,
+							message: parsed.message,
+						},
+					);
+				}
+			}
 		},
 	};
 }

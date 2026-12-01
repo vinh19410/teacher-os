@@ -1,22 +1,39 @@
 import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import { assignmentPrompt } from "@teacher-os/db/schema/assignment-prompt";
+import {
+	assignmentTest,
+	assignmentTestPart,
+} from "@teacher-os/db/schema/assignment-test";
+import { classTable } from "@teacher-os/db/schema/class";
+import { classAssignment } from "@teacher-os/db/schema/class-assignment";
 import * as schema from "@teacher-os/db/schema/index";
 import {
 	libraryTest,
 	libraryTestPart,
 } from "@teacher-os/db/schema/library-test";
 import { organization } from "@teacher-os/db/schema/organization";
-import { libraryExercise } from "@teacher-os/db/schema/study-pack";
-import { eq, getTableColumns } from "drizzle-orm";
+import { quizAttempt } from "@teacher-os/db/schema/quiz-attempt";
+import { student } from "@teacher-os/db/schema/student";
+import {
+	libraryExercise,
+	studyPack,
+	studyPackItem,
+} from "@teacher-os/db/schema/study-pack";
+import { and, eq, getTableColumns } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeAll, describe, expect, test } from "vitest";
 import type { Db } from "../app";
+import { listAssignmentPrompts } from "./assignments/assignment-service";
 import {
+	buildSupersededLibraryRef,
 	D1_PACK_ITEM_INSERT_CHUNK,
 	D1_PROMPT_CLONE_INSERT_CHUNK,
+	D1_PROMPT_REFRESH_BATCH_CHUNK,
+	D1_PROMPT_SUPERSEDE_PAIR_CHUNK,
 	materializePrompts,
+	SUPERSEDED_LIBRARY_REF_MARKER,
 	validateStudyPackItems,
 } from "./study-pack-clone";
 
@@ -228,6 +245,11 @@ describe("study-pack-clone (validateStudyPackItems & materializePrompts)", () =>
 				D1_PROMPT_CLONE_INSERT_CHUNK,
 		).toBeLessThanOrEqual(100);
 		expect(D1_PACK_ITEM_INSERT_CHUNK).toBe(10);
+		expect(D1_PROMPT_REFRESH_BATCH_CHUNK).toBe(10);
+		expect(D1_PROMPT_SUPERSEDE_PAIR_CHUNK).toBe(5);
+		expect(
+			Object.keys(getTableColumns(assignmentPrompt)).length,
+		).toBeLessThanOrEqual(100);
 	});
 
 	test("validateStudyPackItems rejects org_prompt in system pack, listening library part, writing/speaking and draft items", async () => {
@@ -386,5 +408,601 @@ describe("study-pack-clone (validateStudyPackItems & materializePrompts)", () =>
 		expect(row?.audioKey).toBe("library/lt-listening-ready/s1/sample.mp3");
 		expect(row?.audioName).toBe("sample.mp3");
 		expect(row?.transcript).toBe("Welcome to the listening test.");
+	});
+
+	test("materializePrompts refreshes unreferenced stale library_exercise in-place across skill/content updates and stays idempotent", async () => {
+		await db.insert(libraryExercise).values({
+			id: "lex-refresh-inplace",
+			skill: "reading",
+			part: "p3",
+			type: "mcq",
+			title: "Buổi 1 — Old Film Sound",
+			band: "5.5",
+			level: "IELTS First Step",
+			intro: "Old intro",
+			passage: "<p>Old passage about film sound.</p>",
+			audioUrl: "",
+			audioKey: null,
+			transcript: "",
+			questions: JSON.stringify([
+				{
+					stem: "Old Q1",
+					opts: ["A", "B"],
+					answer: "A",
+					alts: "",
+					type: "mcq",
+				},
+			]),
+			optionBank: "[]",
+			note: "Old note",
+			status: "ready",
+		});
+
+		const items = [
+			{
+				sourceKind: "library_exercise" as const,
+				sourceId: "lex-refresh-inplace",
+			},
+		];
+		const v1 = await materializePrompts(db, "org-clone-1", items);
+		expect(v1.ok).toBe(true);
+		if (!v1.ok) return;
+		const promptIdV1 = v1.promptIdBySourceKey.get(
+			"library_exercise:lex-refresh-inplace",
+		);
+		expect(promptIdV1).toBeTruthy();
+
+		// Update the source library_exercise in place keeping the same ID (reading -> listening)
+		await db
+			.update(libraryExercise)
+			.set({
+				skill: "listening",
+				part: "s1",
+				type: "mcq1",
+				title: "Buổi 1 — New Parroto Shadowing",
+				band: "6.0",
+				level: "IELTS First Step",
+				intro: "New listening intro",
+				passage: "",
+				audioUrl: "",
+				audioKey: "study-packs/first-step-gt2/parroto-new.mp3",
+				transcript: "New listening transcript.",
+				questions: JSON.stringify([
+					{
+						stem: "New Q1",
+						opts: ["X", "Y"],
+						answer: "B",
+						alts: "",
+						type: "mcq1",
+					},
+				]),
+				note: "New shadowing note",
+			})
+			.where(eq(libraryExercise.id, "lex-refresh-inplace"));
+
+		const v2 = await materializePrompts(db, "org-clone-1", items);
+		expect(v2.ok).toBe(true);
+		if (!v2.ok) return;
+		const promptIdV2 = v2.promptIdBySourceKey.get(
+			"library_exercise:lex-refresh-inplace",
+		);
+		expect(promptIdV2).toBe(promptIdV1);
+		expect(
+			v2.promptPartBySourceKey.get("library_exercise:lex-refresh-inplace"),
+		).toBe("s1");
+
+		const rowsAfterV2 = await db
+			.select()
+			.from(assignmentPrompt)
+			.where(
+				and(
+					eq(assignmentPrompt.orgId, "org-clone-1"),
+					eq(
+						assignmentPrompt.libraryRef,
+						"library_exercise:lex-refresh-inplace",
+					),
+				),
+			);
+		expect(rowsAfterV2).toHaveLength(1);
+		expect(rowsAfterV2[0]?.skill).toBe("listening");
+		expect(rowsAfterV2[0]?.part).toBe("s1");
+		expect(rowsAfterV2[0]?.type).toBe("mcq1");
+		expect(rowsAfterV2[0]?.title).toBe("Buổi 1 — New Parroto Shadowing");
+		expect(rowsAfterV2[0]?.passage).toBe("");
+		expect(rowsAfterV2[0]?.audioKey).toBe(
+			"study-packs/first-step-gt2/parroto-new.mp3",
+		);
+		expect(rowsAfterV2[0]?.audioName).toBe("parroto-new.mp3");
+		expect(rowsAfterV2[0]?.transcript).toBe("New listening transcript.");
+		expect(rowsAfterV2[0]?.note).toBe("New shadowing note");
+		expect(JSON.parse(rowsAfterV2[0]?.questions ?? "[]")).toEqual([
+			{
+				stem: "New Q1",
+				opts: ["X", "Y"],
+				answer: "B",
+				alts: "",
+				type: "mcq1",
+			},
+		]);
+
+		// Calling again with unchanged v2 stays idempotent
+		const v2Again = await materializePrompts(db, "org-clone-1", items);
+		expect(v2Again.ok).toBe(true);
+		if (!v2Again.ok) return;
+		expect(
+			v2Again.promptIdBySourceKey.get("library_exercise:lex-refresh-inplace"),
+		).toBe(promptIdV1);
+	});
+
+	test("materializePrompts supersedes referenced stale library_exercise prompts, preserves old rows/attempts, supports repeated upgrades, and hides retired rows from Prompt Bank", async () => {
+		await db.insert(classTable).values({
+			id: "cls-clone-ref",
+			orgId: "org-clone-1",
+			name: "Clone Ref Class",
+			level: "5.5",
+			type: "ielts",
+			skills: '["reading"]',
+			mode: "Online",
+			schedule: '{"days":[1],"start":"18:00","end":"19:00"}',
+			sessionsTotal: 10,
+			sessionsDone: 0,
+			status: "active",
+			startDate: "2026-11-01",
+			notes: "",
+		});
+		await db.insert(student).values({
+			id: "stu-clone-ref",
+			orgId: "org-clone-1",
+			name: "Student Clone Ref",
+			email: "stu-clone-ref@test.local",
+			phone: "0901234567",
+		});
+
+		await db.insert(libraryExercise).values({
+			id: "lex-supersede-1",
+			skill: "reading",
+			part: "p3",
+			type: "mcq",
+			title: "V1 Reading Title",
+			band: "5.5",
+			level: "IELTS First Step",
+			intro: "V1 intro",
+			passage: "<p>V1 passage</p>",
+			audioUrl: "",
+			audioKey: null,
+			transcript: "",
+			questions: JSON.stringify([
+				{ stem: "V1 Q1", opts: ["A", "B"], answer: "A", alts: "", type: "mcq" },
+			]),
+			optionBank: "[]",
+			note: "V1 note",
+			status: "ready",
+		});
+
+		const items = [
+			{ sourceKind: "library_exercise" as const, sourceId: "lex-supersede-1" },
+		];
+		const v1 = await materializePrompts(db, "org-clone-1", items);
+		expect(v1.ok).toBe(true);
+		if (!v1.ok) return;
+		const v1PromptId = v1.promptIdBySourceKey.get(
+			"library_exercise:lex-supersede-1",
+		);
+		if (!v1PromptId) throw new Error("expected v1PromptId");
+
+		// Reference v1PromptId from a class_assignment + quiz_attempt
+		await db.insert(classAssignment).values({
+			id: "ca-supersede-v1",
+			orgId: "org-clone-1",
+			classId: "cls-clone-ref",
+			promptId: v1PromptId,
+			title: "V1 Reading Title",
+			due: "2026-11-10",
+		});
+		await db.insert(quizAttempt).values({
+			id: "qa-supersede-v1",
+			orgId: "org-clone-1",
+			assignmentId: "ca-supersede-v1",
+			studentId: "stu-clone-ref",
+			mode: "assignment",
+			status: "submitted",
+			questionsSnapshot: JSON.stringify([
+				{ stem: "V1 Q1", opts: ["A", "B"], answer: "A", alts: "" },
+			]),
+			answers: '{"0":"A"}',
+		});
+
+		// Upgrade source exercise to V2 (different skill & content, same ID)
+		await db
+			.update(libraryExercise)
+			.set({
+				skill: "listening",
+				part: "s4",
+				type: "notes",
+				title: "V2 Listening Title",
+				passage: "",
+				audioKey: "study-packs/first-step-gt2/parroto-v2.mp3",
+				transcript: "V2 transcript",
+				questions: JSON.stringify([
+					{
+						stem: "V2 Q1 ____",
+						opts: null,
+						answer: "apple",
+						alts: "",
+						type: "notes",
+					},
+				]),
+				note: "V2 note",
+			})
+			.where(eq(libraryExercise.id, "lex-supersede-1"));
+
+		const v2 = await materializePrompts(db, "org-clone-1", items);
+		expect(v2.ok).toBe(true);
+		if (!v2.ok) return;
+		const v2PromptId = v2.promptIdBySourceKey.get(
+			"library_exercise:lex-supersede-1",
+		);
+		expect(v2PromptId).toBeTruthy();
+		expect(v2PromptId).not.toBe(v1PromptId);
+		expect(
+			v2.promptPartBySourceKey.get("library_exercise:lex-supersede-1"),
+		).toBe("s4");
+
+		// Old V1 prompt must remain untouched and carry @superseded:<v1PromptId>
+		const [oldPrompt] = await db
+			.select()
+			.from(assignmentPrompt)
+			.where(eq(assignmentPrompt.id, v1PromptId));
+		expect(oldPrompt?.skill).toBe("reading");
+		expect(oldPrompt?.title).toBe("V1 Reading Title");
+		expect(oldPrompt?.passage).toBe("<p>V1 passage</p>");
+		expect(oldPrompt?.libraryRef).toBe(
+			buildSupersededLibraryRef("library_exercise:lex-supersede-1", v1PromptId),
+		);
+		expect(oldPrompt?.libraryRef).toContain(SUPERSEDED_LIBRARY_REF_MARKER);
+
+		// New V2 prompt has canonical libraryRef and V2 fields
+		const [newPrompt] = await db
+			.select()
+			.from(assignmentPrompt)
+			.where(eq(assignmentPrompt.id, v2PromptId ?? ""));
+		expect(newPrompt?.libraryRef).toBe("library_exercise:lex-supersede-1");
+		expect(newPrompt?.skill).toBe("listening");
+		expect(newPrompt?.title).toBe("V2 Listening Title");
+		expect(newPrompt?.audioKey).toBe(
+			"study-packs/first-step-gt2/parroto-v2.mp3",
+		);
+
+		// Idempotent re-run on V2 reuses v2PromptId
+		const v2Again = await materializePrompts(db, "org-clone-1", items);
+		expect(v2Again.ok).toBe(true);
+		if (!v2Again.ok) return;
+		expect(
+			v2Again.promptIdBySourceKey.get("library_exercise:lex-supersede-1"),
+		).toBe(v2PromptId);
+
+		// Reference V2 and upgrade again to V3 -> supersedes V2 without colliding with V1's retired ref
+		await db.insert(classAssignment).values({
+			id: "ca-supersede-v2",
+			orgId: "org-clone-1",
+			classId: "cls-clone-ref",
+			promptId: v2PromptId ?? "",
+			title: "V2 Listening Title",
+			due: "2026-11-12",
+		});
+		await db
+			.update(libraryExercise)
+			.set({
+				title: "V3 Listening Title",
+				transcript: "V3 transcript",
+			})
+			.where(eq(libraryExercise.id, "lex-supersede-1"));
+
+		const v3 = await materializePrompts(db, "org-clone-1", items);
+		expect(v3.ok).toBe(true);
+		if (!v3.ok) return;
+		const v3PromptId = v3.promptIdBySourceKey.get(
+			"library_exercise:lex-supersede-1",
+		);
+		expect(v3PromptId).toBeTruthy();
+		expect(v3PromptId).not.toBe(v1PromptId);
+		expect(v3PromptId).not.toBe(v2PromptId);
+
+		const [retiredV2] = await db
+			.select()
+			.from(assignmentPrompt)
+			.where(eq(assignmentPrompt.id, v2PromptId ?? ""));
+		expect(retiredV2?.title).toBe("V2 Listening Title");
+		expect(retiredV2?.libraryRef).toBe(
+			buildSupersededLibraryRef(
+				"library_exercise:lex-supersede-1",
+				v2PromptId ?? "",
+			),
+		);
+
+		// Neither canonical nor @superseded rows leak into org Prompt Bank listing
+		const orgBank = await listAssignmentPrompts(db, "org-clone-1", {
+			limit: 100,
+			offset: 0,
+		});
+		expect(
+			orgBank.items.some((item) =>
+				[v1PromptId, v2PromptId, v3PromptId].includes(item.id),
+			),
+		).toBe(false);
+	});
+
+	test("materializePrompts supersedes stale library_exercise referenced by study_pack_item(org_prompt) and preserves INF-03 for library_test_part", async () => {
+		await db.insert(libraryExercise).values({
+			id: "lex-pack-ref",
+			skill: "vocabulary",
+			part: "v1",
+			type: "mcq",
+			title: "Org Pack Ref V1",
+			band: "6.0",
+			questions: JSON.stringify([
+				{ stem: "Q1", opts: ["A", "B"], answer: "A", alts: "", type: "mcq" },
+			]),
+			status: "ready",
+		});
+		const first = await materializePrompts(db, "org-clone-1", [
+			{ sourceKind: "library_exercise", sourceId: "lex-pack-ref" },
+		]);
+		expect(first.ok).toBe(true);
+		if (!first.ok) return;
+		const oldId = first.promptIdBySourceKey.get(
+			"library_exercise:lex-pack-ref",
+		);
+		if (!oldId) throw new Error("expected oldId");
+
+		await db.insert(studyPack).values({
+			id: "pack-org-ref-check",
+			orgId: "org-clone-1",
+			title: "Custom Pack Using Materialized Prompt",
+			status: "ready",
+		});
+		await db.insert(studyPackItem).values({
+			id: "spi-org-ref-check",
+			packId: "pack-org-ref-check",
+			dayIndex: 1,
+			position: 0,
+			sourceKind: "org_prompt",
+			sourceId: oldId,
+			note: "",
+		});
+
+		await db
+			.update(libraryExercise)
+			.set({ title: "Org Pack Ref V2" })
+			.where(eq(libraryExercise.id, "lex-pack-ref"));
+
+		const second = await materializePrompts(db, "org-clone-1", [
+			{ sourceKind: "library_exercise", sourceId: "lex-pack-ref" },
+		]);
+		expect(second.ok).toBe(true);
+		if (!second.ok) return;
+		const newId = second.promptIdBySourceKey.get(
+			"library_exercise:lex-pack-ref",
+		);
+		expect(newId).toBeTruthy();
+		expect(newId).not.toBe(oldId);
+
+		const [preservedOld] = await db
+			.select()
+			.from(assignmentPrompt)
+			.where(eq(assignmentPrompt.id, oldId));
+		expect(preservedOld?.title).toBe("Org Pack Ref V1");
+
+		// INF-03: editing library_test_part does NOT overwrite or supersede org's existing copy
+		const [existingPartClone] = await db
+			.select()
+			.from(assignmentPrompt)
+			.where(
+				and(
+					eq(assignmentPrompt.orgId, "org-clone-1"),
+					eq(assignmentPrompt.libraryRef, "library_test_part:ltp-reading-p1"),
+				),
+			);
+		expect(existingPartClone).toBeDefined();
+
+		await db
+			.update(libraryTestPart)
+			.set({ passage: "<p>Edited library passage after clone.</p>" })
+			.where(eq(libraryTestPart.id, "ltp-reading-p1"));
+
+		const partRematerialize = await materializePrompts(db, "org-clone-1", [
+			{ sourceKind: "library_test_part", sourceId: "ltp-reading-p1" },
+		]);
+		expect(partRematerialize.ok).toBe(true);
+		if (!partRematerialize.ok) return;
+		expect(
+			partRematerialize.promptIdBySourceKey.get(
+				"library_test_part:ltp-reading-p1",
+			),
+		).toBe(existingPartClone?.id);
+		const [partCloneAfter] = await db
+			.select()
+			.from(assignmentPrompt)
+			.where(eq(assignmentPrompt.id, existingPartClone?.id ?? ""));
+		expect(partCloneAfter?.passage).toBe(
+			"<p>Urban farming in the 21st century.</p>",
+		);
+	});
+
+	test("materializePrompts supersedes stale library_exercise referenced by assignment_test_part", async () => {
+		await db.insert(libraryExercise).values({
+			id: "lex-test-part-ref",
+			skill: "reading",
+			part: "p1",
+			type: "tfng",
+			title: "Test Part Ref V1",
+			band: "6.5",
+			passage: "<p>Test Part Ref V1 passage</p>",
+			questions: JSON.stringify([
+				{ stem: "S1", opts: null, answer: "TRUE", alts: "", type: "tfng" },
+			]),
+			status: "ready",
+		});
+
+		const first = await materializePrompts(db, "org-clone-1", [
+			{ sourceKind: "library_exercise", sourceId: "lex-test-part-ref" },
+		]);
+		expect(first.ok).toBe(true);
+		if (!first.ok) return;
+		const oldId = first.promptIdBySourceKey.get(
+			"library_exercise:lex-test-part-ref",
+		);
+		if (!oldId) throw new Error("expected oldId");
+
+		await db.insert(assignmentTest).values({
+			id: "at-ref-check",
+			orgId: "org-clone-1",
+			title: "Reading Test Ref Check",
+			skill: "reading",
+			status: "ready",
+		});
+		await db.insert(assignmentTestPart).values({
+			id: "atp-ref-check",
+			testId: "at-ref-check",
+			promptId: oldId,
+			part: "p1",
+			position: 0,
+		});
+
+		await db
+			.update(libraryExercise)
+			.set({
+				title: "Test Part Ref V2",
+				passage: "<p>Test Part Ref V2 passage</p>",
+			})
+			.where(eq(libraryExercise.id, "lex-test-part-ref"));
+
+		const second = await materializePrompts(db, "org-clone-1", [
+			{ sourceKind: "library_exercise", sourceId: "lex-test-part-ref" },
+		]);
+		expect(second.ok).toBe(true);
+		if (!second.ok) return;
+		const newId = second.promptIdBySourceKey.get(
+			"library_exercise:lex-test-part-ref",
+		);
+		expect(newId).toBeTruthy();
+		expect(newId).not.toBe(oldId);
+
+		const [preservedOld] = await db
+			.select()
+			.from(assignmentPrompt)
+			.where(eq(assignmentPrompt.id, oldId));
+		expect(preservedOld?.title).toBe("Test Part Ref V1");
+		expect(preservedOld?.passage).toBe("<p>Test Part Ref V1 passage</p>");
+		expect(preservedOld?.libraryRef).toBe(
+			buildSupersededLibraryRef("library_exercise:lex-test-part-ref", oldId),
+		);
+	});
+
+	test("materializePrompts skips db.batch when nothing is stale and converges cleanly under concurrent supersede race", async () => {
+		let batchCallCount = 0;
+		const countingDb = new Proxy(db, {
+			get(target, prop, receiver) {
+				if (prop === "batch") {
+					return async (...args: Parameters<Db["batch"]>) => {
+						batchCallCount += 1;
+						return Reflect.apply(target.batch, target, args);
+					};
+				}
+				return Reflect.get(target, prop, receiver);
+			},
+		});
+
+		// Re-run already-synced exercise + INF-03 library_test_part -> 0 db.batch calls
+		const syncedRes = await materializePrompts(countingDb, "org-clone-1", [
+			{ sourceKind: "library_exercise", sourceId: "lex-grammar-1" },
+			{ sourceKind: "library_test_part", sourceId: "ltp-reading-p1" },
+		]);
+		expect(syncedRes.ok).toBe(true);
+		expect(batchCallCount).toBe(0);
+
+		// Concurrent supersede race: caller 1 enters supersede db.batch after caller 2 already superseded v1 -> v2
+		await db.insert(libraryExercise).values({
+			id: "lex-concurrent-race",
+			skill: "reading",
+			part: "p2",
+			type: "tfng",
+			title: "Concurrent V1",
+			band: "6.5",
+			passage: "<p>Concurrent V1</p>",
+			questions: JSON.stringify([
+				{ stem: "S1", opts: null, answer: "TRUE", alts: "", type: "tfng" },
+			]),
+			status: "ready",
+		});
+		const v1 = await materializePrompts(db, "org-clone-1", [
+			{ sourceKind: "library_exercise", sourceId: "lex-concurrent-race" },
+		]);
+		expect(v1.ok).toBe(true);
+		if (!v1.ok) return;
+		const v1Id = v1.promptIdBySourceKey.get(
+			"library_exercise:lex-concurrent-race",
+		);
+		if (!v1Id) throw new Error("expected v1Id");
+
+		await db.insert(classAssignment).values({
+			id: "ca-concurrent-race",
+			orgId: "org-clone-1",
+			classId: "cls-clone-ref",
+			promptId: v1Id,
+			title: "Concurrent V1",
+			due: "2026-11-20",
+		});
+
+		await db
+			.update(libraryExercise)
+			.set({ title: "Concurrent V2", passage: "<p>Concurrent V2</p>" })
+			.where(eq(libraryExercise.id, "lex-concurrent-race"));
+
+		let winnerPromptId: string | undefined;
+		let raced = false;
+		const raceDb = new Proxy(db, {
+			get(target, prop, receiver) {
+				if (prop === "batch") {
+					return async (...args: Parameters<Db["batch"]>) => {
+						// First batch call is Step A (NOT EXISTS update -> 0 rows).
+						// Second batch call is Step B (supersede pair). Intercept right before Step B runs!
+						const firstStmt = args[0]?.[0] as {
+							constructor?: { name?: string };
+						};
+						const isStepB =
+							Array.isArray(args[0]) && args[0].length === 2 && !raced;
+						if (isStepB && firstStmt) {
+							raced = true;
+							const winner = await materializePrompts(db, "org-clone-1", [
+								{
+									sourceKind: "library_exercise",
+									sourceId: "lex-concurrent-race",
+								},
+							]);
+							if (winner.ok) {
+								winnerPromptId = winner.promptIdBySourceKey.get(
+									"library_exercise:lex-concurrent-race",
+								);
+							}
+						}
+						return Reflect.apply(target.batch, target, args);
+					};
+				}
+				return Reflect.get(target, prop, receiver);
+			},
+		});
+
+		const loser = await materializePrompts(raceDb, "org-clone-1", [
+			{ sourceKind: "library_exercise", sourceId: "lex-concurrent-race" },
+		]);
+		expect(raced).toBe(true);
+		expect(winnerPromptId).toBeTruthy();
+		expect(loser.ok).toBe(true);
+		if (!loser.ok) return;
+		expect(
+			loser.promptIdBySourceKey.get("library_exercise:lex-concurrent-race"),
+		).toBe(winnerPromptId);
+		expect(winnerPromptId).not.toBe(v1Id);
 	});
 });

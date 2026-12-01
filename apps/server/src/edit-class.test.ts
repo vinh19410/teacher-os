@@ -521,7 +521,7 @@ describe("PATCH /api/classes/:id (Issue #693)", () => {
 			body: {
 				name: "  Giao tiếp Cơ bản  ",
 				type: "communication",
-				level: "A2",
+				level: "Band 7.0",
 				skills: [],
 				mode: "Offline",
 				tuitionFee: null,
@@ -535,7 +535,7 @@ describe("PATCH /api/classes/:id (Issue #693)", () => {
 		expect(cls).toMatchObject({
 			name: "Giao tiếp Cơ bản",
 			type: "communication",
-			level: "A2",
+			level: "",
 			skills: [],
 			mode: "Offline",
 			tuitionFee: null,

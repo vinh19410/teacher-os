@@ -96,7 +96,7 @@ function getInitialWide(): boolean {
 	return window.matchMedia(WIDE_MQ).matches;
 }
 
-export function AssignmentsRoute() {
+function AssignmentsRoute() {
 	const navigate = useNavigate();
 	const { data, dispatch } = useData();
 	const searchParams = useSearch({ from: "/_auth/assignments/" });
@@ -252,8 +252,26 @@ export function AssignmentsRoute() {
 		[data.assignmentPrompts, effectiveFilters, usedClassesByPromptId],
 	);
 
+	const activePrompt = useMemo(() => {
+		if (filteredPrompts.length === 0) return null;
+		const match = selectedId
+			? filteredPrompts.find((p) => p.id === selectedId)
+			: undefined;
+		if (match) return match;
+		return isWide ? (filteredPrompts[0] ?? null) : null;
+	}, [filteredPrompts, selectedId, isWide]);
+
+	const effectiveDrawerOpen = drawerOpen && activePrompt !== null;
+
+	useEffect(() => {
+		if (drawerOpen && activePrompt === null) {
+			drawerTriggerIdRef.current = null;
+			setDrawerOpen(false);
+		}
+	}, [drawerOpen, activePrompt]);
+
 	const isDrawerActiveRef = useRef(false);
-	isDrawerActiveRef.current = !isWide && drawerOpen;
+	isDrawerActiveRef.current = !isWide && effectiveDrawerOpen;
 
 	// Handle selection after duplicate creation once refreshed snapshot arrives.
 	useEffect(() => {
@@ -270,15 +288,6 @@ export function AssignmentsRoute() {
 			});
 		}
 	}, [data.assignmentPrompts]);
-
-	const activePrompt = useMemo(() => {
-		if (filteredPrompts.length === 0) return null;
-		const match = selectedId
-			? filteredPrompts.find((p) => p.id === selectedId)
-			: undefined;
-		if (match) return match;
-		return isWide ? (filteredPrompts[0] ?? null) : null;
-	}, [filteredPrompts, selectedId, isWide]);
 
 	const totalPrompts = data.assignmentPrompts.length;
 	const extraActiveCount =
@@ -1045,7 +1054,7 @@ export function AssignmentsRoute() {
 							activeTab={previewTab}
 							onTabChange={setPreviewTab}
 							isWide={isWide}
-							drawerOpen={drawerOpen}
+							drawerOpen={effectiveDrawerOpen}
 							onCloseDrawer={handleCloseDrawer}
 							canManage={canManage}
 							duplicating={duplicatingId !== null}

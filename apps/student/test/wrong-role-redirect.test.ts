@@ -4,6 +4,7 @@ import {
 	ACCOUNT_ERROR_CODES,
 	STUDENT_ERROR_CODES,
 } from "@teacher-os/api/contracts";
+import { WRONG_ROLE_NOTICE_STORAGE_KEY } from "@teacher-os/auth/wrong-role-notice";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const authMocks = vi.hoisted(() => ({
@@ -50,6 +51,7 @@ describe("wrong-role 403 ACCOUNT_TEACHER_ROLE redirect handling", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		localStorage.clear();
+		sessionStorage.clear();
 		resetStudentSessionUserForTests();
 		resetRedirectGuardsForTests();
 		studentQueryClient.clear();
@@ -65,6 +67,7 @@ describe("wrong-role 403 ACCOUNT_TEACHER_ROLE redirect handling", () => {
 		vi.restoreAllMocks();
 		vi.unstubAllGlobals();
 		localStorage.clear();
+		sessionStorage.clear();
 		resetStudentSessionUserForTests();
 		resetRedirectGuardsForTests();
 	});
@@ -113,6 +116,9 @@ describe("wrong-role 403 ACCOUNT_TEACHER_ROLE redirect handling", () => {
 
 		expect(assignSpy).toHaveBeenCalledTimes(1);
 		expect(assignSpy).toHaveBeenCalledWith("/");
+		expect(sessionStorage.getItem(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe(
+			"student",
+		);
 		expect(getActiveStudentOrgId()).toBeNull();
 		expect(localStorage.getItem(ACTIVE_STUDENT_USER_KEY)).toBeNull();
 		expect(client.getQueryData(["student", "overview"])).toBeUndefined();
@@ -137,6 +143,9 @@ describe("wrong-role 403 ACCOUNT_TEACHER_ROLE redirect handling", () => {
 
 		expect(assignSpy).toHaveBeenCalledTimes(1);
 		expect(assignSpy).toHaveBeenCalledWith("/");
+		expect(sessionStorage.getItem(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe(
+			"student",
+		);
 		expect(getActiveStudentOrgId()).toBeNull();
 		expect(localStorage.getItem(ACTIVE_STUDENT_USER_KEY)).toBeNull();
 		expect(authMocks.clearSessionCache).toHaveBeenCalledTimes(1);
@@ -232,6 +241,7 @@ describe("wrong-role 403 ACCOUNT_TEACHER_ROLE redirect handling", () => {
 			redirectToLoginForWrongRole(client);
 
 			expect(assignSpy).not.toHaveBeenCalled();
+			expect(sessionStorage.getItem(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBeNull();
 			expect(getActiveStudentOrgId()).toBeNull();
 			expect(client.getQueryData(["student", "me"])).toBeUndefined();
 			expect(authMocks.clearSessionCache).toHaveBeenCalledTimes(1);

@@ -7,6 +7,7 @@ import {
 	type StudentClassDetail,
 	type StudentMe,
 	type StudentOverview,
+	type StudentSessionDetailResponse,
 } from "@teacher-os/api/contracts";
 import { addDaysISO, vietnamTodayISO } from "@teacher-os/api/vietnam-date";
 import { createLogMailer } from "@teacher-os/auth/mail/mailer";
@@ -943,17 +944,19 @@ describe("student portal server bridge & api (/api/student/*)", () => {
 			});
 		});
 
-		test("overview attaches the org teacher to every class", async () => {
+		test("overview attaches the org teacher without exposing personal email", async () => {
 			const res = await app.request("/api/student/overview", {
 				headers: { "x-test-user": "google-verified" },
 			});
 			expect(res.status).toBe(200);
-			const overview = (await res.json()) as StudentOverview;
+			const rawText = await res.text();
+			expect(rawText).not.toContain("teacher@test.local");
+			const overview = JSON.parse(rawText) as StudentOverview;
 			expect(overview.classes.length).toBeGreaterThan(1);
 			for (const cls of overview.classes) {
 				expect(cls.teacher).toEqual({
 					name: "Teacher One",
-					email: "teacher@test.local",
+					email: "",
 					image: null,
 				});
 			}
@@ -969,12 +972,14 @@ describe("student portal server bridge & api (/api/student/*)", () => {
 			expect(overview.classes[0]?.teacher).toBeNull();
 		});
 
-		test("returns the class, the student's own lessons and the class assignments", async () => {
+		test("returns the class, the student's own lessons and the class assignments without exposing teacher email", async () => {
 			const res = await app.request("/api/student/classes/class-1", {
 				headers: { "x-test-user": "google-verified" },
 			});
 			expect(res.status).toBe(200);
-			const detail = (await res.json()) as StudentClassDetail;
+			const rawText = await res.text();
+			expect(rawText).not.toContain("teacher@test.local");
+			const detail = JSON.parse(rawText) as StudentClassDetail;
 			expect(detail.class).toMatchObject({
 				id: "class-1",
 				name: "IELTS Foundation",
@@ -987,7 +992,11 @@ describe("student portal server bridge & api (/api/student/*)", () => {
 					topic: "Writing Task 2",
 				},
 			});
-			expect(detail.class.teacher?.name).toBe("Teacher One");
+			expect(detail.class.teacher).toEqual({
+				name: "Teacher One",
+				email: "",
+				image: null,
+			});
 			expect(detail.lessons).toEqual([
 				{
 					id: "les-0",
@@ -1196,8 +1205,8 @@ describe("student portal server bridge & api (/api/student/*)", () => {
 		test("idempotent overwrite: successive POST updates answers and refreshes timestamp", async () => {
 			const payload2 = {
 				examInterest: "communication",
-				currentLevel: "advanced",
-				targetScore: "B2",
+				currentLevel: "upper-intermediate",
+				targetScore: "C1",
 				learningGoals: ["communication"],
 				learningGoalsNote: "Need fluent speaking for work",
 				dailyStudyHours: "3-plus",
@@ -1215,13 +1224,14 @@ describe("student portal server bridge & api (/api/student/*)", () => {
 			expect(res.status).toBe(200);
 			const body = (await res.json()) as StudentMe;
 			expect(body.student.examInterest).toBe("communication");
-			expect(body.student.currentLevel).toBe("advanced");
-			expect(body.student.targetScore).toBe("B2");
+			expect(body.student.currentLevel).toBe("upper-intermediate");
+			expect(body.student.targetScore).toBe("C1");
 			expect(body.student.learningGoals).toEqual(["communication"]);
 			expect(body.student.learningGoalsNote).toBe(
 				"Need fluent speaking for work",
 			);
 			expect(body.student.dailyStudyHours).toBe("3-plus");
+			expect(body.student.entryScore).toBe("B2");
 
 			// Assert DB row updated
 			const [row] = await libsql
@@ -1229,8 +1239,8 @@ describe("student portal server bridge & api (/api/student/*)", () => {
 				.from(schema.student)
 				.where(eq(schema.student.email, "newportal@test.local"));
 			expect(row?.examInterest).toBe("communication");
-			expect(row?.currentLevel).toBe("advanced");
-			expect(row?.targetScore).toBe("B2");
+			expect(row?.currentLevel).toBe("upper-intermediate");
+			expect(row?.targetScore).toBe("C1");
 			expect(row?.learningGoalsNote).toBe("Need fluent speaking for work");
 		});
 
@@ -1512,6 +1522,159 @@ describe("student portal server bridge & api (/api/student/*)", () => {
 			expect(me.student.learningGoals).toBeNull();
 			expect(me.student.dailyStudyHours).toBeNull();
 			expect(me.student.currentLevel).toBeNull();
+		});
+
+		test("rejects contradictory onboarding combinations (#898) with 400 STUDENT_ONBOARDING_CONTRADICTION and handles prefilled entryScore deletion safely", async () => {
+			const postOnboarding = (body: Record<string, unknown>) =>
+				app.request("/api/student/onboarding", {
+					method: "POST",
+					headers: {
+						"x-test-user": "provisioning-user",
+						Origin: "http://localhost:8003",
+						"Content-Type": "application/json",
+					},
+					body: JSON.stringify({
+						learningGoals: ["study-abroad"],
+						dailyStudyHours: "1-2",
+						...body,
+					}),
+				});
+
+			try {
+				await libsql
+					.update(schema.student)
+					.set({ entryScore: null })
+					.where(eq(schema.student.email, "newportal@test.local"));
+
+				// 1. Issue #898 exact reproduction: IELTS + beginner + entryScore "7" + targetScore "5.0"
+				const [beforeRow] = await libsql
+					.select()
+					.from(schema.student)
+					.where(eq(schema.student.email, "newportal@test.local"));
+				const reproRes = await postOnboarding({
+					examInterest: "ielts",
+					currentLevel: "beginner",
+					entryScore: "7",
+					targetScore: "5.0",
+				});
+				expect(reproRes.status).toBe(400);
+				const reproBody = (await reproRes.json()) as {
+					error: string;
+					code: string;
+					issues: Array<{ code: string; field: string; message: string }>;
+				};
+				expect(reproBody.code).toBe(
+					STUDENT_ERROR_CODES.ONBOARDING_CONTRADICTION,
+				);
+				expect(reproBody.issues.map((i) => i.code)).toEqual([
+					"LEVEL_ENTRY_SCORE_MISMATCH",
+					"TARGET_BELOW_ENTRY_SCORE",
+				]);
+				const [afterReproRow] = await libsql
+					.select()
+					.from(schema.student)
+					.where(eq(schema.student.email, "newportal@test.local"));
+				expect(afterReproRow?.targetScore).toBe(beforeRow?.targetScore);
+
+				// 2. IELTS advanced + targetScore "6.5" without entryScore
+				const levelTargetRes = await postOnboarding({
+					examInterest: "ielts",
+					currentLevel: "advanced",
+					targetScore: "6.5",
+				});
+				expect(levelTargetRes.status).toBe(400);
+				expect(((await levelTargetRes.json()) as { code: string }).code).toBe(
+					STUDENT_ERROR_CODES.ONBOARDING_CONTRADICTION,
+				);
+
+				// 3. Communication beginner + entryScore "B2" + targetScore "A2"
+				const commRes = await postOnboarding({
+					examInterest: "communication",
+					currentLevel: "beginner",
+					entryScore: "B2",
+					targetScore: "A2",
+				});
+				expect(commRes.status).toBe(400);
+				const commBody = (await commRes.json()) as {
+					code: string;
+					issues: Array<{ code: string }>;
+				};
+				expect(commBody.code).toBe(
+					STUDENT_ERROR_CODES.ONBOARDING_CONTRADICTION,
+				);
+				expect(commBody.issues.map((i) => i.code)).toEqual([
+					"LEVEL_ENTRY_SCORE_MISMATCH",
+					"TARGET_BELOW_ENTRY_SCORE",
+				]);
+
+				// 4. Communication advanced + entryScore "A2+" + targetScore "C1"
+				const commPlusRes = await postOnboarding({
+					examInterest: "communication",
+					currentLevel: "advanced",
+					entryScore: "A2+",
+					targetScore: "C1",
+				});
+				expect(commPlusRes.status).toBe(400);
+				expect(((await commPlusRes.json()) as { code: string }).code).toBe(
+					STUDENT_ERROR_CODES.ONBOARDING_CONTRADICTION,
+				);
+
+				// 5. Prefilled DB entryScore "7.0" + omitting entryScore with beginner + 5.0 must still block
+				await libsql
+					.update(schema.student)
+					.set({ entryScore: "7.0" })
+					.where(eq(schema.student.email, "newportal@test.local"));
+				const prefilledOmitRes = await postOnboarding({
+					examInterest: "ielts",
+					currentLevel: "beginner",
+					targetScore: "5.0",
+				});
+				expect(prefilledOmitRes.status).toBe(400);
+				expect(((await prefilledOmitRes.json()) as { code: string }).code).toBe(
+					STUDENT_ERROR_CODES.ONBOARDING_CONTRADICTION,
+				);
+
+				// 6. Explicit empty string entryScore clears DB entryScore to null and succeeds
+				const explicitClearRes = await postOnboarding({
+					examInterest: "ielts",
+					currentLevel: "beginner",
+					entryScore: "",
+					targetScore: "5.0",
+				});
+				expect(explicitClearRes.status).toBe(200);
+				const clearedBody = (await explicitClearRes.json()) as StudentMe;
+				expect(clearedBody.student.entryScore).toBeNull();
+
+				// 7. Boundary valid cases: unsure + 7.0 -> 7.0, advanced + 8.5 -> 8.0+, cross-scale B2 on IELTS
+				const unsureSameRes = await postOnboarding({
+					examInterest: "ielts",
+					currentLevel: "unsure",
+					entryScore: "7.0",
+					targetScore: "7.0",
+				});
+				expect(unsureSameRes.status).toBe(200);
+
+				const highBandPlusRes = await postOnboarding({
+					examInterest: "ielts",
+					currentLevel: "advanced",
+					entryScore: "8.5",
+					targetScore: "8.0+",
+				});
+				expect(highBandPlusRes.status).toBe(200);
+
+				const crossScaleRes = await postOnboarding({
+					examInterest: "ielts",
+					currentLevel: "intermediate",
+					entryScore: "B2",
+					targetScore: "6.5",
+				});
+				expect(crossScaleRes.status).toBe(200);
+			} finally {
+				await libsql
+					.update(schema.student)
+					.set({ entryScore: null })
+					.where(eq(schema.student.email, "newportal@test.local"));
+			}
 		});
 	});
 
@@ -2240,6 +2403,124 @@ describe("student portal server bridge & api (/api/student/*)", () => {
 			expect(listAfter.find((s) => s.id === createdId)?.portalLinked).toBe(
 				true,
 			);
+		});
+
+		test("communication class hides level and assignment band scores across overview, class detail, and session detail", async () => {
+			await libsql.insert(schema.classTable).values({
+				id: "class-comm-1",
+				orgId: "org-1",
+				name: "Giao tiếp ứng dụng",
+				level: "Band 7.0",
+				type: "communication",
+				skills: "[]",
+				mode: "Online",
+				schedule: '{"days":[0],"start":"19:00","end":"20:30"}',
+				sessionsTotal: 8,
+				sessionsDone: 1,
+				status: "active",
+				startDate: "2026-10-05",
+			});
+			await libsql.insert(schema.enrollment).values({
+				id: "enr-comm-1",
+				orgId: "org-1",
+				classId: "class-comm-1",
+				studentId: "student-1",
+				status: "active",
+			});
+			await libsql.insert(schema.lesson).values({
+				id: "les-comm-1",
+				orgId: "org-1",
+				classId: "class-comm-1",
+				enrollmentId: "enr-comm-1",
+				day: 0,
+				time: "19:00",
+				dur: 90,
+				date: "2026-10-05",
+				status: "completed",
+				topic: "Small talk",
+			});
+			await libsql.insert(schema.assignmentPrompt).values({
+				id: "prompt-comm-1",
+				orgId: "org-1",
+				task: "task2",
+				genre: "",
+				skill: "writing",
+				part: "t2",
+				type: "essay",
+				title: "Prompt Giao tiếp",
+				prompt: "Write a dialogue",
+				status: "ready",
+			});
+			await libsql.insert(schema.classAssignment).values({
+				id: "ca-comm-1",
+				orgId: "org-1",
+				classId: "class-comm-1",
+				promptId: "prompt-comm-1",
+				title: "Bài tập Giao tiếp 1",
+				due: "2026-10-10",
+				sessionDate: "2026-10-05",
+			});
+			await libsql.insert(schema.classAssignmentTarget).values({
+				id: "cat-comm-1",
+				orgId: "org-1",
+				assignmentId: "ca-comm-1",
+				studentId: "student-1",
+				submittedAt: "2026-10-06T10:00:00.000Z",
+			});
+			const gradedAt = new Date("2026-10-07T10:00:00.000Z");
+			await libsql.insert(schema.quizAttempt).values({
+				id: "att-comm-1",
+				orgId: "org-1",
+				assignmentId: "ca-comm-1",
+				studentId: "student-1",
+				status: "submitted",
+				questionsSnapshot: "[]",
+				submittedAt: new Date("2026-10-06T10:00:00.000Z"),
+				gradeScores: { task: 7, coherence: 7, lexical: 6.5, grammar: 6.5 },
+				gradeFeedback: "Tốt",
+				gradedAt,
+			});
+
+			const overviewRes = await app.request("/api/student/overview", {
+				headers: { "x-test-user": "google-verified" },
+			});
+			expect(overviewRes.status).toBe(200);
+			const overview = (await overviewRes.json()) as StudentOverview;
+			const commClass = overview.classes.find((c) => c.id === "class-comm-1");
+			expect(commClass?.type).toBe("communication");
+			expect(commClass?.level).toBe("");
+			const commOverviewAssignment = overview.assignments.find(
+				(a) => a.id === "ca-comm-1",
+			);
+			expect(commOverviewAssignment?.classType).toBe("communication");
+			expect(commOverviewAssignment?.scores).toBeNull();
+			expect(commOverviewAssignment?.gradedAt).toBe(gradedAt.toISOString());
+
+			const detailRes = await app.request("/api/student/classes/class-comm-1", {
+				headers: { "x-test-user": "google-verified" },
+			});
+			expect(detailRes.status).toBe(200);
+			const detail = (await detailRes.json()) as StudentClassDetail;
+			expect(detail.class.type).toBe("communication");
+			expect(detail.class.level).toBe("");
+			const commDetailAssignment = detail.assignments.find(
+				(a) => a.id === "ca-comm-1",
+			);
+			expect(commDetailAssignment?.classType).toBe("communication");
+			expect(commDetailAssignment?.scores).toBeNull();
+			expect(commDetailAssignment?.gradedAt).toBe(gradedAt.toISOString());
+
+			const sessionRes = await app.request(
+				"/api/student/classes/class-comm-1/sessions/2026-10-05",
+				{ headers: { "x-test-user": "google-verified" } },
+			);
+			expect(sessionRes.status).toBe(200);
+			const sessionDetail =
+				(await sessionRes.json()) as StudentSessionDetailResponse;
+			expect(sessionDetail.class.type).toBe("communication");
+			expect(sessionDetail.class.level).toBe("");
+			expect(sessionDetail.assignments[0]?.classType).toBe("communication");
+			expect(sessionDetail.assignments[0]?.scores).toBeNull();
 		});
 	});
 });

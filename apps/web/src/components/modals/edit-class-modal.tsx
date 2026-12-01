@@ -2,7 +2,12 @@ import type {
 	ScheduleLockReason,
 	StartDateLockReason,
 } from "@teacher-os/api/class-start-date";
-import { type ClassType, TIME_REGEX } from "@teacher-os/api/contracts";
+import {
+	type ClassType,
+	classTypeUsesBand,
+	normalizeClassLevel,
+	TIME_REGEX,
+} from "@teacher-os/api/contracts";
 import { parseSchedule } from "@teacher-os/api/format-schedule";
 import { vietnamTodayISO } from "@teacher-os/api/vietnam-date";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
@@ -80,7 +85,7 @@ function buildInitialState(
 	return {
 		name: cls.name,
 		classType,
-		level: cls.level,
+		level: classTypeUsesBand(classType) ? cls.level : "",
 		skills,
 		mode: cls.mode,
 		fee:
@@ -436,7 +441,7 @@ export function EditClassModal({
 			{
 				name: trimmedName,
 				type: classType,
-				level: level.trim(),
+				level: normalizeClassLevel(classType, level),
 				skills: classType === "ielts" ? skills : [],
 				mode: trimmedMode,
 				tuitionFee: fee.trim() === "" ? null : parsedFee,
@@ -579,21 +584,29 @@ export function EditClassModal({
 							/>
 						</div>
 					</Field>
-					<div className="grid grid-cols-2 gap-4 max-app:grid-cols-1">
-						<Field label="Trình độ">
-							<Select
-								value={level}
-								onChange={(e) => setLevel(e.target.value)}
-								disabled={saving}
-							>
-								<option value="">Chưa chọn</option>
-								{levelOptions.map((opt) => (
-									<option key={opt} value={opt}>
-										{opt}
-									</option>
-								))}
-							</Select>
-						</Field>
+					<div
+						className={
+							classTypeUsesBand(classType)
+								? "grid grid-cols-2 gap-4 max-app:grid-cols-1"
+								: "grid grid-cols-1 gap-4"
+						}
+					>
+						{classTypeUsesBand(classType) && (
+							<Field label="Trình độ">
+								<Select
+									value={level}
+									onChange={(e) => setLevel(e.target.value)}
+									disabled={saving}
+								>
+									<option value="">Chưa chọn</option>
+									{levelOptions.map((opt) => (
+										<option key={opt} value={opt}>
+											{opt}
+										</option>
+									))}
+								</Select>
+							</Field>
+						)}
 						<Field label="Hình thức">
 							<Select
 								value={mode}

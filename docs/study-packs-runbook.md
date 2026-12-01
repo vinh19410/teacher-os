@@ -2,7 +2,7 @@
 
 Tài liệu vận hành cho pipeline seed bộ đề tự học hệ thống:
 - `packages/db/seed-data/study-packs/foun-gt1-discipline.json` (**Course Foun/GT1** — 69 bài, audio external allowlist `listenaminute.com` / `lingua.com`)
-- `packages/db/seed-data/study-packs/first-step-gt2.json` (**First Step/GT2** — 73 bài: 48 Reading từ `practicewithnews.com` + 25 Listening từ `parroto.app`, dùng 14 file MP3 `parroto-<slug>.mp3` lưu trên R2 `library-audio`)
+- `packages/db/seed-data/study-packs/first-step-gt2.json` (**First Step/GT2** — 73 bài: 48 Reading từ `practicewithnews.com` + 25 Listening từ `parroto.app` gồm 13 bài luyện **Shadowing** `type: "shadowing"` và 12 bài nghe hiểu, dùng 14 file MP3 `parroto-<slug>.mp3` lưu trên R2 `library-audio`)
 
 ---
 
@@ -64,4 +64,15 @@ CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... \
 - Bộ đề hệ thống (`org_id IS NULL`) giữ nguyên `org_id = NULL` trên production để dùng chung trên `/assignments/packs` (#829).
 - Nếu cần chỉ định tường minh bucket hoặc D1 UUID, dùng `STAGING_R2_LIBRARY_AUDIO_BUCKET`, `PROD_R2_LIBRARY_AUDIO_BUCKET`, `STAGING_D1_DATABASE_ID`, `PROD_D1_DATABASE_ID`.
 - Có thể chạy lại lệnh Bước 3 nhiều lần an toàn (idempotent).
-- Promote chỉ upsert `library_exercise`; prompt mà tổ chức đã materialize khi giao bộ đề trước đó không được làm mới. Bộ đề thay nội dung nhưng giữ ID bài (như First Step/GT2) cần chạy query kiểm tra ở `docs/tech-debt.md` (TD-21) trên D1 production trước khi apply.
+- Promote chỉ upsert `study_pack_exercise` (`library_exercise`), không ghi đè `assignment_prompt` của từng tổ chức; khi giáo viên giao lại bộ đề qua `materializePrompts` (`apps/server/src/lib/study-pack-clone.ts`), các prompt `library_exercise` đã materialize bị lệch so với nguồn sẽ tự động được làm mới tại chỗ nếu chưa có `class_assignment`/`assignment_test_part`/`study_pack_item(org_prompt)` tham chiếu, hoặc tách bản mới (gắn `<ref>@superseded:<promptId>` cho bản cũ) để giữ nguyên bài đã giao và bài làm cũ.
+- Có thể chạy workflow audit read-only `.github/workflows/audit-1084.yml` (hoặc CLI `pnpm --filter @teacher-os/db exec tsx scripts/audit-1084-study-pack-prompts.ts --d1 --d1-stage <staging|prod> --public-logs`) để kiểm tra các dòng `assignment_prompt` đã materialize trên D1 staging/production (#1084 / TD-21).
+
+---
+
+## 3. Dạng bài Shadowing trong First Step/GT2 (#1091)
+
+13 bài luyện nói đuổi (`sysex-first-step-gt2-b02`, `b04`, `b06`, `b09`, `b20`, `b22`, `b24`, `b26`, `b28`, `b39`, `b41`, `b43`, `b46`) dùng `skill: "listening"`, `part: "s1"`, `type: "shadowing"`:
+- **Dữ liệu câu:** Mỗi câu lưu `{ stem, translation?, type: "shadowing", opts: null, answer: "PASS" }` (`<= 40` câu/bài).
+- **Lưu tiến độ (`quiz_attempt.answers`):** Chuỗi JSON v1 nén gọn `<= 500` UTF-16 code units (`{ v: 1, s: "pass"|"retry", b: bestScore|null, n: attempts, l: { m: "speech"|"typed"|"self", p: boolean, sc?: number, t?: string } }`), giữ nguyên đường `PATCH /api/student/attempts/:attemptId/answer`; chuỗi `""` xóa tiến độ câu. Ghi âm giọng nói của học viên chỉ phát qua `Blob` URL cục bộ trên trình duyệt (không upload lên R2).
+- **Ranh giới bảo mật:** `Permissions-Policy` vẫn khóa `microphone=()` ở `/teacher/*`; tab `"Làm thử"` trong `StudyPackItemViewer` truyền `disableMicrophone={true}` để giáo viên dùng TTS + audio R2 toàn bài + kiểm tra gõ câu/tự đánh giá. Màn xem lại học viên và `/grading/$attemptId` nhận diện dạng bài theo `isShadowingQuiz(questions, promptType)` (ưu tiên snapshot câu hỏi).
+- **Giới hạn phạm vi hiện tại:** shadowing mới dùng cho study pack (chưa thêm vào `ASSIGNMENT_PART_TYPES` hay form `/assignments/new`). Khi giáo viên giao lại bộ đề `first-step-gt2`, `materializePrompts` (#1084/#1089) tự động làm mới hoặc tách phiên bản `@superseded:` cho các `assignment_prompt` cũ, còn các bài đã giao và bài làm lịch sử giữ nguyên snapshot cũ.

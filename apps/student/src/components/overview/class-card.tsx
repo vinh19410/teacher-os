@@ -1,7 +1,9 @@
 import { Link } from "@tanstack/react-router";
-import type {
-	StudentAssignment,
-	StudentClass,
+import {
+	type ClassType,
+	classTypeUsesBand,
+	type StudentAssignment,
+	type StudentClass,
 } from "@teacher-os/api/contracts";
 import { formatSchedule } from "@teacher-os/api/format-schedule";
 import { vietnamTodayISO } from "@teacher-os/api/vietnam-date";
@@ -89,16 +91,10 @@ export function ClassCard({
 							teacher={cls.teacher}
 							size="sm"
 						/>
-						<div className="min-w-0 leading-[1.3]">
-							<p className="truncate text-[13px] text-muted-foreground">
-								<span>Giáo viên: </span>
-								<span className="text-foreground">{cls.teacher.name}</span>
-							</p>
-							{/* Text thường, không mailto: lớp phủ của link card nằm trên. */}
-							<p className="truncate text-muted-foreground text-xs">
-								{cls.teacher.email}
-							</p>
-						</div>
+						<p className="min-w-0 truncate text-[13px] text-muted-foreground leading-[1.3]">
+							<span>Giáo viên: </span>
+							<span className="text-foreground">{cls.teacher.name}</span>
+						</p>
 					</div>
 				)}
 			</div>
@@ -153,6 +149,7 @@ export function ClassCard({
 			{assignments !== undefined && assignments.length > 0 && (
 				<ClassCardAssignments
 					assignments={assignments}
+					classType={cls.type}
 					todayISO={todayISO}
 					nowMs={nowMs}
 				/>
@@ -165,10 +162,12 @@ export function ClassCard({
  * hàng dẫn về take/review screen. Chỉ vẽ khi caller truyền dữ liệu. */
 function ClassCardAssignments({
 	assignments,
+	classType,
 	todayISO,
 	nowMs,
 }: {
 	assignments: StudentAssignment[];
+	classType?: ClassType;
 	todayISO?: string;
 	nowMs?: number;
 }) {
@@ -186,6 +185,11 @@ function ClassCardAssignments({
 						assignment,
 						effectiveTodayISO,
 						effectiveNowMs,
+						{
+							hideBandScore: !classTypeUsesBand(
+								assignment.classType ?? classType,
+							),
+						},
 					);
 					const row = (
 						<div
@@ -235,7 +239,7 @@ const CARD_CLASS =
 export function ClassBadges({ cls }: { cls: StudentClass }) {
 	return (
 		<div className="flex flex-wrap items-center gap-2">
-			{cls.level && <Tag>{cls.level}</Tag>}
+			{classTypeUsesBand(cls.type) && cls.level && <Tag>{cls.level}</Tag>}
 			{cls.mode && <Tag>{cls.mode}</Tag>}
 			{cls.status === "paused" && <Tag>Tạm dừng</Tag>}
 			{cls.enrollmentStatus === "invited" && <Tag hot>Chờ kích hoạt</Tag>}

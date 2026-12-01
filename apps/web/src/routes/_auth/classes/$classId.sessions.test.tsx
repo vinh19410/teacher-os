@@ -996,4 +996,71 @@ describe("paused class sessions & read-only attendance (#694)", () => {
 			),
 		);
 	});
+
+	it("hiển thị badge Chỉ lưu đoạn chính, link Bản gốc Zoom và mật khẩu ở danh sách buổi chỉ cho buổi R2 nhiều đoạn", async () => {
+		const writeText = vi.fn().mockResolvedValue(undefined);
+		Object.defineProperty(navigator, "clipboard", {
+			value: { writeText },
+			configurable: true,
+		});
+		const snap = mondayClass(["st-1"]);
+		snap.sessionMeetings = [
+			{
+				id: "m-normal",
+				classId: "cl-1",
+				date: TODAY,
+				joinUrl: "https://zoom.us/j/111",
+				zoomMeetingId: "111",
+				recordingPassword: null,
+				recordingUrl: "",
+				recordingStatus: "ready",
+				recordingSource: "r2",
+				hasRecordingVideo: true,
+				recordingPartial: false,
+				recordingExpiresAt: "2027-02-18T18:30:00Z",
+				recordingError: null,
+				recordingSyncedAt: "2026-10-12T14:00:00Z",
+			},
+			{
+				id: "m-partial",
+				classId: "cl-1",
+				date: NEXT_WEEK,
+				joinUrl: "https://zoom.us/j/222",
+				zoomMeetingId: "222",
+				recordingPassword: "Part77",
+				recordingUrl: "https://zoom.us/rec/share/partial-2",
+				recordingStatus: "ready",
+				recordingSource: "r2",
+				hasRecordingVideo: true,
+				recordingPartial: true,
+				recordingExpiresAt: "2027-02-25T18:30:00Z",
+				recordingError: null,
+				recordingSyncedAt: "2026-10-19T14:00:00Z",
+			},
+		];
+		server = startKernelServer(snap);
+		await openSessionsTab();
+
+		const normalRow = sessionRow("12/10");
+		expect(within(normalRow).queryByText("Chỉ lưu đoạn chính")).toBeNull();
+		expect(
+			within(normalRow).queryByRole("link", { name: /Bản gốc Zoom/i }),
+		).toBeNull();
+
+		const partialRow = sessionRow("19/10");
+		expect(within(partialRow).getByText("Chỉ lưu đoạn chính")).toBeTruthy();
+		const zoomLink = within(partialRow).getByRole("link", {
+			name: /Bản gốc Zoom/i,
+		});
+		expect(zoomLink.getAttribute("href")).toBe(
+			"https://zoom.us/rec/share/partial-2",
+		);
+		expect(within(partialRow).getByText("Part77")).toBeTruthy();
+		fireEvent.click(
+			within(partialRow).getByRole("button", {
+				name: /Sao chép mật khẩu bản gốc Zoom/i,
+			}),
+		);
+		await waitFor(() => expect(writeText).toHaveBeenCalledWith("Part77"));
+	});
 });

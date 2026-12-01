@@ -1,7 +1,14 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import { expect, type Locator, type Page, test } from "@playwright/test";
-import { verifyStudentEmailFromMailLog } from "./helpers";
-import { LMS_ORIGIN, STUDENT_BASE_URL } from "./origins";
+import {
+	expectNoHorizontalOverflow,
+	seedStudent,
+	seedUserViaE2e,
+	verifyStudentEmailFromMailLog,
+} from "./helpers";
+import { API_ORIGIN, LMS_ORIGIN, STUDENT_BASE_URL } from "./origins";
 
 const REVIEW_VIEWPORTS = [
 	{ width: 1440, height: 900 },
@@ -500,5 +507,259 @@ test.describe("Student Portal Onboarding Wizard", () => {
 		await expect(
 			page.getByText("Bạn muốn học tiếng Anh theo hướng nào?"),
 		).not.toBeVisible();
+	});
+
+	test("student dashboard greets by full saved display name instead of trailing token", async ({
+		page,
+	}) => {
+		const email = `e2e-greeting-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@test.local`;
+		const studentName = "Grok Test Student";
+
+		await seedStudent({ name: studentName, email, onboarded: true });
+		await seedUserViaE2e(page.request, {
+			email,
+			name: studentName,
+			role: "student",
+			emailVerified: true,
+		});
+
+		await page.goto(`${LMS_ORIGIN}/login`);
+		await page.locator("#signin-email").fill(email);
+		await page.locator("#signin-password").fill("password-8chars");
+		await page.locator("#panel-signin button[type='submit']").click();
+		await expect(page).toHaveURL(new RegExp(`^${STUDENT_BASE_URL}/?$`), {
+			timeout: 30_000,
+		});
+
+		const heading = page.getByRole("heading", { level: 1 });
+		await expect(heading).toBeVisible({ timeout: 15_000 });
+		await expect(heading).toHaveText("Chào Grok Test Student");
+		expect((await heading.textContent())?.trim()).not.toBe("Chào Student");
+
+		await page.waitForLoadState("networkidle").catch(() => {});
+		const dialog = page.getByRole("dialog");
+		if (await dialog.isVisible().catch(() => false)) {
+			await page.keyboard.press("Escape");
+			await expect(dialog).toBeHidden();
+		}
+
+		const reportsDir = path.resolve(
+			path.dirname(fileURLToPath(import.meta.url)),
+			"../../../plans/reports",
+		);
+		const viewports = [
+			...REVIEW_VIEWPORTS,
+			{ width: 320, height: 568 },
+		] as const;
+
+		try {
+			for (const viewport of viewports) {
+				await page.setViewportSize(viewport);
+				for (const theme of ["light", "dark"] as const) {
+					await page.evaluate(
+						(isDark) =>
+							document.documentElement.classList.toggle("dark", isDark),
+						theme === "dark",
+					);
+					await expect(heading).toBeVisible();
+					await expect(heading).toHaveText("Chào Grok Test Student");
+					await expectNoHorizontalOverflow(
+						page,
+						`student greeting ${viewport.width}x${viewport.height} ${theme}`,
+					);
+					const box = await heading.boundingBox();
+					expect(box).not.toBeNull();
+					if (box) {
+						expect(box.x).toBeGreaterThanOrEqual(0);
+						expect(box.x + box.width).toBeLessThanOrEqual(viewport.width + 1);
+					}
+					if (
+						process.env.CAPTURE_POT_ISSUE === "969" &&
+						viewport.width !== 320
+					) {
+						await page.screenshot({
+							path: path.join(
+								reportsDir,
+								`969-student-greeting-${viewport.width}x${viewport.height}-${theme}.png`,
+							),
+						});
+					}
+				}
+			}
+		} finally {
+			await page.evaluate(() =>
+				document.documentElement.classList.remove("dark"),
+			);
+			await page.setViewportSize({ width: 1440, height: 900 });
+		}
+	});
+
+	test("issue #898: blocks contradictory answers in UI and API, preserves AA contrast on disabled targets, and supports back-nav stale target", async ({
+		page,
+	}) => {
+		const email = `e2e-898-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@test.local`;
+		const studentName = "Học Viên E2E 898";
+
+		await seedStudent({ name: studentName, email, onboarded: false });
+		await seedUserViaE2e(page.request, {
+			email,
+			name: studentName,
+			role: "student",
+			emailVerified: true,
+		});
+
+		await page.goto(`${LMS_ORIGIN}/login`);
+		await page.locator("#signin-email").fill(email);
+		await page.locator("#signin-password").fill("password-8chars");
+		await page.locator("#panel-signin button[type='submit']").click();
+		await expect(page).toHaveURL(/\/onboarding/, { timeout: 30_000 });
+
+		const reportsDir = path.resolve(
+			path.dirname(fileURLToPath(import.meta.url)),
+			"../../../plans/reports",
+		);
+		const checkViewportsAndCapture = async (stepSlug: string) => {
+			const viewports = [
+				...REVIEW_VIEWPORTS,
+				{ width: 320, height: 568 },
+			] as const;
+			try {
+				for (const viewport of viewports) {
+					await page.setViewportSize(viewport);
+					for (const theme of ["light", "dark"] as const) {
+						await page.evaluate(
+							(isDark) =>
+								document.documentElement.classList.toggle("dark", isDark),
+							theme === "dark",
+						);
+						await expectNoHorizontalOverflow(
+							page,
+							`onboarding #898 ${stepSlug} ${viewport.width}x${viewport.height} ${theme}`,
+						);
+						if (
+							process.env.CAPTURE_POT_ISSUE === "898" &&
+							viewport.width !== 320 &&
+							(theme === "light" || viewport.width === 1440)
+						) {
+							const vpName =
+								viewport.width === 1440
+									? "desktop"
+									: viewport.width === 768
+										? "tablet"
+										: "mobile";
+							const suffix = theme === "dark" ? "dark" : vpName;
+							await page.screenshot({
+								path: path.join(
+									reportsDir,
+									`898-onboarding-${stepSlug}-${suffix}.png`,
+								),
+								fullPage: true,
+							});
+						}
+					}
+				}
+			} finally {
+				await page.evaluate(() =>
+					document.documentElement.classList.remove("dark"),
+				);
+				await page.setViewportSize({ width: 1440, height: 900 });
+			}
+		};
+
+		// Direct API rejection check for issue #898 exact reproduction
+		const apiRejected = await page.request.post(
+			`${API_ORIGIN}/api/student/onboarding`,
+			{
+				headers: {
+					Origin: LMS_ORIGIN,
+					"Content-Type": "application/json",
+				},
+				data: {
+					examInterest: "ielts",
+					currentLevel: "beginner",
+					entryScore: "7",
+					targetScore: "5.0",
+					learningGoals: ["study-abroad"],
+					dailyStudyHours: "1-2",
+				},
+			},
+		);
+		expect(apiRejected.status()).toBe(400);
+		const apiRejectedBody = (await apiRejected.json()) as {
+			code?: string;
+			issues?: Array<{ code: string }>;
+		};
+		expect(apiRejectedBody.code).toBe("STUDENT_ONBOARDING_CONTRADICTION");
+		expect(apiRejectedBody.issues?.map((i) => i.code)).toEqual([
+			"LEVEL_ENTRY_SCORE_MISMATCH",
+			"TARGET_BELOW_ENTRY_SCORE",
+		]);
+
+		// Step 0 -> Step 1
+		await page.getByRole("button", { name: /IELTS/ }).click();
+		await page.getByRole("button", { name: "Tiếp tục" }).click();
+
+		// Step 1: Mới bắt đầu + entryScore "7" -> blocked with alert & suggestion
+		await page.getByRole("button", { name: /Mới bắt đầu/ }).click();
+		const entryInput = page.locator("#entry-score");
+		await entryInput.focus();
+		await expect(entryInput).toBeFocused();
+		await entryInput.fill("7");
+
+		const step1Alert = page.getByRole("alert");
+		await expect(step1Alert).toBeVisible();
+		await expect(step1Alert).toContainText("7.0");
+		await expect(step1Alert).toContainText("7.0 trở lên");
+		await expect(page.getByRole("button", { name: "Tiếp tục" })).toBeDisabled();
+		await checkViewportsAndCapture("step1");
+
+		// Switch to matching level "7.0 trở lên" -> alert disappears, continue enabled
+		await page.getByRole("button", { name: /7.0 trở lên/ }).click();
+		await expect(page.getByRole("alert")).toHaveCount(0);
+		await expect(page.getByRole("button", { name: "Tiếp tục" })).toBeEnabled();
+		await page.getByRole("button", { name: "Tiếp tục" }).click();
+
+		// Step 2: Band 5.0..6.5 disabled without aria-pressed, contrast >= 4.5:1
+		await expect(
+			page.getByText("Với điểm đầu vào 7.0, mục tiêu cần từ Band 7.0 trở lên."),
+		).toBeVisible();
+		const band50Btn = page.getByRole("button", { name: "Band 5.0" });
+		await expect(band50Btn).toBeDisabled();
+		expect(await band50Btn.getAttribute("aria-pressed")).toBeNull();
+		await assertButtonContrastAcrossThemesAndViewports(page, band50Btn);
+		await checkViewportsAndCapture("step2");
+
+		// Back-nav stale target flow:
+		// go back -> set 4.5–5.5 & clear entryScore -> pick Band 5.5 -> go back -> enter 7 & 7.0 trở lên -> verify stale alert
+		await page.getByRole("button", { name: "Quay lại" }).click();
+		await page.getByRole("button", { name: /4.5 – 5.5/ }).click();
+		await page.locator("#entry-score").fill("");
+		await page.getByRole("button", { name: "Tiếp tục" }).click();
+		await page.getByRole("button", { name: "Band 5.5" }).click();
+		await page.getByRole("button", { name: "Quay lại" }).click();
+		await page.getByRole("button", { name: /7.0 trở lên/ }).click();
+		await page.locator("#entry-score").fill("7");
+		await page.getByRole("button", { name: "Tiếp tục" }).click();
+
+		const staleBtn = page.getByRole("button", { name: "Band 5.5" });
+		await expect(staleBtn).toBeDisabled();
+		await expect(page.getByRole("alert")).toContainText("Band 5.5");
+		await expect(page.getByRole("button", { name: "Tiếp tục" })).toBeDisabled();
+
+		// Fix target -> Band 7.5 and complete wizard
+		await page.getByRole("button", { name: "Band 7.5" }).click();
+		await expect(page.getByRole("alert")).toHaveCount(0);
+		await page.getByRole("button", { name: "Tiếp tục" }).click();
+
+		await page.getByRole("button", { name: "Du học" }).click();
+		await page.getByRole("button", { name: "Tiếp tục" }).click();
+
+		await page.getByRole("button", { name: "1–2 giờ" }).click();
+		await page.getByRole("button", { name: "Tiếp tục" }).click();
+
+		await page.getByRole("button", { name: "Hoàn thành" }).click();
+		await expect(page).toHaveURL(new RegExp(`^${STUDENT_BASE_URL}/?$`), {
+			timeout: 20_000,
+		});
 	});
 });

@@ -12,6 +12,7 @@ import type { AiGrader } from "./lib/ai-grading/grader";
 import type { ExamExtractor } from "./lib/exam-import/extractor";
 import type { MediaStore } from "./lib/media-store";
 import type { PlacementAiGrader } from "./lib/placement-ai/grader";
+import type { QuizExplanationGenerator } from "./lib/quiz-explanation/generator";
 import type { RecordingStore } from "./lib/recording-store";
 import { createAdminMeRoutes } from "./lib/require-admin";
 import type { SepayContext } from "./lib/sepay/sepay-client";
@@ -117,6 +118,13 @@ export interface AppDeps {
 	 */
 	teacherEmails?: string[];
 	/**
+	 * Cờ QA staging (`AUTH_ASSUME_EMAIL_VERIFIED === "true"`, bị chặn fail-closed
+	 * trên production bởi `resolveAssumeEmailVerified`). Truyền đồng bộ với
+	 * `getSessionUser` xuống `/mcp` để tài khoản giáo viên QA credential chưa xác
+	 * thực email không bị `403 forbidden_teacher`. Mặc định `false`.
+	 */
+	assumeEmailVerified?: boolean;
+	/**
 	 * Plan #413: origin của console admin dùng cho CSRF /api/admin — cố ý
 	 * tách khỏi `corsOrigin` (gồm cả origin teacher/student). Rỗng → mọi
 	 * write /api/admin bị 403 (fail-closed).
@@ -190,6 +198,14 @@ export interface AppDeps {
 	 * e2e/test. Vắng mặt → bài có thứ để chấm bị đánh dấu AI_GRADING_DISABLED.
 	 */
 	getPlacementAiGrader?(): PlacementAiGrader | undefined;
+	/**
+	 * Generator giải thích câu hỏi tự chấm (OpenAI `gpt-6-luna` ở production,
+	 * bật khi có OPENAI_API_KEY; fake ở E2E/test). Vắng mặt → bỏ qua sinh mới,
+	 * vẫn đọc giải thích thủ công / cache sẵn có.
+	 */
+	getQuizExplanationGenerator?(): QuizExplanationGenerator | undefined;
+	/** Cooldown thử lại khi job tạo giải thích failed (test inject ngắn hơn). */
+	quizExplanationRetryCooldownMs?: number;
 	/**
 	 * Lead intake (#506 D4): org đích cho POST /public/leads — org lấy từ
 	 * env, KHÔNG tin client. Rỗng/vắng ⇒ route trả 503 LEAD_INTAKE_DISABLED

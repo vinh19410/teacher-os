@@ -7,8 +7,9 @@ import {
 import { WRONG_ROLE_NOTICE_STORAGE_KEY } from "@teacher-os/auth/wrong-role-notice";
 import { AppShell as Shell } from "@teacher-os/ui/components/app-shell/app-shell";
 import type { ShellUser } from "@teacher-os/ui/components/app-shell/user-footer";
+import { BrandMark } from "@teacher-os/ui/components/brand-mark";
 import { WrongRoleNotice } from "@teacher-os/ui/components/wrong-role-notice";
-import { GraduationCap, LogOut } from "lucide-react";
+import { LogOut } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Avatar } from "@/components/ui/avatar";
 import { authClient } from "@/lib/auth-client";
@@ -144,7 +145,9 @@ export function AppShell() {
 	};
 
 	return (
-		<DataProvider>
+		<DataProvider
+			loadingFallback={<WorkspaceLoadingSkeleton collapsed={collapsed} />}
+		>
 			<AppShellFrame
 				activeKey={teacherActiveKey(pathname)}
 				crumbs={[ORG_NAME, ...(ROUTE_CRUMBS[lastRouteId ?? ""] ?? [])]}
@@ -154,6 +157,54 @@ export function AppShell() {
 				pathname={pathname}
 			/>
 		</DataProvider>
+	);
+}
+
+/**
+ * Neutral loading frame shown while the initial `GET /api/kernel` snapshot is
+ * still in flight (#960): renders zero finance nav labels and avoids shell
+ * nav/user-footer landmarks so auth & navigation tests remain unambiguous.
+ */
+function WorkspaceLoadingSkeleton({ collapsed }: { collapsed: boolean }) {
+	return (
+		<div
+			role="status"
+			aria-label="Đang tải không gian làm việc…"
+			data-testid="workspace-loading-skeleton"
+			className="flex min-h-svh w-full bg-background text-foreground"
+		>
+			<span className="sr-only">Đang tải không gian làm việc…</span>
+			<aside
+				aria-hidden="true"
+				className={cn(
+					"hidden shrink-0 flex-col gap-4 border-border border-r p-4 lg:flex",
+					collapsed ? "w-16" : "w-64",
+				)}
+			>
+				<div className="h-8 w-full animate-pulse rounded-md bg-muted motion-reduce:animate-none" />
+				<div className="space-y-2 pt-2">
+					<div className="h-7 w-full animate-pulse rounded-md bg-muted motion-reduce:animate-none" />
+					<div className="h-7 w-5/6 animate-pulse rounded-md bg-muted motion-reduce:animate-none" />
+					<div className="h-7 w-4/5 animate-pulse rounded-md bg-muted motion-reduce:animate-none" />
+					<div className="h-7 w-3/4 animate-pulse rounded-md bg-muted motion-reduce:animate-none" />
+				</div>
+			</aside>
+			<div aria-hidden="true" className="flex min-w-0 flex-1 flex-col">
+				<div className="flex h-14 items-center justify-between border-border border-b px-4 lg:px-6">
+					<div className="h-5 w-40 animate-pulse rounded bg-muted motion-reduce:animate-none" />
+					<div className="h-8 w-24 animate-pulse rounded-md bg-muted motion-reduce:animate-none" />
+				</div>
+				<div className="mx-auto w-full max-w-6xl space-y-6 p-4 lg:p-6">
+					<div className="h-8 w-56 animate-pulse rounded-md bg-muted motion-reduce:animate-none" />
+					<div className="grid gap-4 md:grid-cols-3">
+						<div className="h-28 animate-pulse rounded-xl bg-muted motion-reduce:animate-none" />
+						<div className="h-28 animate-pulse rounded-xl bg-muted motion-reduce:animate-none" />
+						<div className="h-28 animate-pulse rounded-xl bg-muted motion-reduce:animate-none" />
+					</div>
+					<div className="h-64 animate-pulse rounded-xl bg-muted motion-reduce:animate-none" />
+				</div>
+			</div>
+		</div>
 	);
 }
 
@@ -184,14 +235,7 @@ function AppShellFrame({
 			actions={<TopbarActions />}
 			linkComponent={TeacherShellLink}
 			navLabel="Điều hướng chính"
-			logo={
-				<span
-					aria-hidden="true"
-					className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground"
-				>
-					<GraduationCap className="size-4" />
-				</span>
-			}
+			logo={<BrandMark />}
 			footerSlot={
 				<div className={cn("px-2 pt-1", collapsed && "lg:sr-only")}>
 					<VersionBadge />

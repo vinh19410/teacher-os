@@ -571,3 +571,78 @@ describe("ClassRosterTab soft removal of active students", () => {
 		expect(within(dialog).queryByText(/còn học phí chưa thu/)).toBeNull();
 	});
 });
+
+describe("ClassRosterTab target band visibility by class type", () => {
+	function renderTypedRoster(type: "ielts" | "communication") {
+		const snapshot = snapshotFixture({
+			classes: [
+				classRow({
+					id: "cl-typed",
+					name: type === "ielts" ? "IELTS 7.0" : "Giao tiếp A1",
+					type,
+					level: type === "ielts" ? "Band 7.0" : "",
+					skills: type === "ielts" ? ["Writing"] : [],
+				}),
+			],
+			students: [
+				studentRow({
+					id: "st-1",
+					name: "Nguyễn An",
+				}),
+			],
+			enrollments: [
+				enrollmentRow({
+					id: "en-1",
+					classId: "cl-typed",
+					studentId: "st-1",
+					status: "active",
+				}),
+			],
+		});
+		const data = mapKernelSnapshot(snapshot);
+		if (data.students[0]) {
+			data.students[0].targetBand = "6.5";
+		}
+		const cls = data.classes[0];
+		if (!cls) throw new Error("expected cl-typed");
+		const qc = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		render(
+			<QueryClientProvider client={qc}>
+				<ClassRosterTab
+					cls={cls}
+					data={data}
+					studentById={(id) => data.students.find((s) => s.id === id)}
+					rosterDebt={new Map()}
+					run={vi.fn() as never}
+					busy={false}
+				/>
+			</QueryClientProvider>,
+		);
+	}
+
+	it("omits Band mục tiêu column and cell for communication classes", () => {
+		renderTypedRoster("communication");
+		const headers = screen
+			.getAllByRole("columnheader")
+			.map((h) => h.textContent);
+		expect(headers).toEqual(["Học viên", "Đăng ký", "Học phí", "Thao tác"]);
+		expect(screen.queryByText("Band 6.5")).toBeNull();
+	});
+
+	it("keeps all 5 columns including Band mục tiêu for IELTS classes", () => {
+		renderTypedRoster("ielts");
+		const headers = screen
+			.getAllByRole("columnheader")
+			.map((h) => h.textContent);
+		expect(headers).toEqual([
+			"Học viên",
+			"Đăng ký",
+			"Band mục tiêu",
+			"Học phí",
+			"Thao tác",
+		]);
+		expect(screen.getByText("Band 6.5")).toBeTruthy();
+	});
+});

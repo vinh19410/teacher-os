@@ -53,7 +53,7 @@ function previewDraftFromPrompt(p: AssignmentPrompt): PreviewDraft {
 	};
 }
 
-export function PreviewAssignmentRoute() {
+function PreviewAssignmentRoute() {
 	const navigate = useNavigate();
 	const { id } = Route.useSearch();
 	const { data } = useData();

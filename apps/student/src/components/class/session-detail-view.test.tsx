@@ -61,6 +61,7 @@ function makeSessionDetail(
 		class: {
 			id: "cls-1",
 			name: "IELTS Writing K12",
+			type: "ielts",
 			level: "IELTS 6.5",
 			mode: "Online",
 			status: "active",
@@ -210,6 +211,7 @@ describe("SessionDetailView", () => {
 			class: {
 				id: "cls-1",
 				name: "IELTS Writing K12",
+				type: "ielts",
 				level: "IELTS 6.5",
 				mode: "Online",
 				status: "paused",

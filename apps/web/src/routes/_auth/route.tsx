@@ -1,5 +1,6 @@
 import { createFileRoute, isRedirect, redirect } from "@tanstack/react-router";
 import { resolveUserRole, roleHomePath } from "@teacher-os/auth/role";
+import { isTransientSessionError } from "@teacher-os/auth/session-cache";
 import { markWrongRoleNotice } from "@teacher-os/auth/wrong-role-notice";
 import { env } from "@teacher-os/env/web";
 import { AppShell } from "@/components/layout/app-shell";
@@ -10,12 +11,14 @@ import {
 } from "@/lib/auth-client";
 import { toTeacherReturnUrl } from "@/lib/kernel-load-state";
 import { getAppQueryClient } from "@/lib/query-client";
+import { reauth } from "@/lib/reauth";
 import {
 	discardSpeculativeKernelFetch,
 	kernelQueryKey,
 	kernelQueryOptions,
 	startSpeculativeKernelFetch,
 } from "@/lib/repos/kernel";
+import { beginSessionRevalidation } from "@/lib/role-block";
 
 export { toTeacherReturnUrl };
 
@@ -46,12 +49,69 @@ export const Route = createFileRoute("/_auth")({
 				discardSpeculativeKernelFetch(speculativeToken);
 			}
 		};
+		const hasWarmKernel =
+			!isPreload && queryClient.getQueryData(kernelQueryKey) !== undefined;
+		let revalidationHandle: ReturnType<typeof beginSessionRevalidation> | null =
+			null;
+		const endRevalidation = (suppressPending = false) => {
+			const handle = revalidationHandle;
+			revalidationHandle = null;
+			handle?.({ suppressPending });
+		};
 		let session: AuthSessionResult;
 		try {
 			session = await (typeof authClient.getCachedSession === "function"
-				? authClient.getCachedSession({ allowStale: isPreload })
+				? hasWarmKernel
+					? authClient.getCachedSession({
+							allowStale: false,
+							staleWhileRevalidate: true,
+							onRevalidateStart: () => {
+								revalidationHandle = beginSessionRevalidation();
+							},
+							onRevalidateEnd: () => {
+								endRevalidation(false);
+							},
+							onRevalidated: (fresh, staleSnapshot) => {
+								if (fresh?.error && isTransientSessionError(fresh.error)) {
+									return;
+								}
+								if (!fresh?.data) {
+									endRevalidation(true);
+									reauth();
+									return;
+								}
+								const freshRole = (
+									fresh.data.user as { role?: string | null } | undefined
+								)?.role;
+								if (freshRole && resolveUserRole(freshRole) !== "teacher") {
+									endRevalidation(true);
+									authClient.clearSessionCache?.();
+									markWrongRoleNotice("teacher");
+									if (typeof window !== "undefined") {
+										window.location.assign(roleHomePath(freshRole));
+									}
+									return;
+								}
+								const prevUserId = (
+									staleSnapshot?.data?.user as { id?: string } | undefined
+								)?.id;
+								const freshUserId = (
+									fresh.data.user as { id?: string } | undefined
+								)?.id;
+								if (prevUserId && freshUserId && freshUserId !== prevUserId) {
+									endRevalidation(true);
+									authClient.clearSessionCache?.();
+									queryClient.clear();
+									if (typeof window !== "undefined") {
+										window.location.reload();
+									}
+								}
+							},
+						})
+					: authClient.getCachedSession({ allowStale: isPreload })
 				: authClient.getSession());
 		} catch (error) {
+			endRevalidation(true);
 			discardSpeculative();
 			if (
 				(typeof isRedirect === "function" && isRedirect(error)) ||
@@ -91,7 +151,7 @@ export const Route = createFileRoute("/_auth")({
 		if (role && resolveUserRole(role) !== "teacher") {
 			discardSpeculative();
 			authClient.clearSessionCache?.();
-			if (!isPreload) markWrongRoleNotice();
+			if (!isPreload) markWrongRoleNotice("teacher");
 			throw redirect({
 				href: roleHomePath(role),
 				reloadDocument: true,

@@ -1,4 +1,8 @@
-import type { ClassType } from "@teacher-os/api/contracts";
+import {
+	type ClassType,
+	classTypeUsesBand,
+	normalizeClassLevel,
+} from "@teacher-os/api/contracts";
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { TemplatePicker } from "@/components/syllabus/template-picker";
 import { Button } from "@/components/ui/button";
@@ -230,7 +234,7 @@ export function AddClassModal({
 			payload: {
 				name: name.trim(),
 				type: classType,
-				level,
+				level: normalizeClassLevel(classType, level),
 				skills: classType === "ielts" ? skills : [],
 				mode,
 				templateId,
@@ -255,6 +259,7 @@ export function AddClassModal({
 	}
 
 	const visibleErrors = showFieldErrors ? collectFieldErrors() : {};
+	const showBand = classTypeUsesBand(classType);
 
 	return (
 		<Modal
@@ -280,16 +285,24 @@ export function AddClassModal({
 						}}
 					/>
 				</Field>
-				<div className="grid grid-cols-2 gap-5 max-app:grid-cols-1">
-					<Field label="Trình độ">
-						<Select value={level} onChange={(e) => setLevel(e.target.value)}>
-							{LEVEL_OPTIONS.map((opt) => (
-								<option key={opt} value={opt}>
-									{opt}
-								</option>
-							))}
-						</Select>
-					</Field>
+				<div
+					className={
+						showBand
+							? "grid grid-cols-2 gap-5 max-app:grid-cols-1"
+							: "grid grid-cols-1 gap-5"
+					}
+				>
+					{showBand && (
+						<Field label="Trình độ">
+							<Select value={level} onChange={(e) => setLevel(e.target.value)}>
+								{LEVEL_OPTIONS.map((opt) => (
+									<option key={opt} value={opt}>
+										{opt}
+									</option>
+								))}
+							</Select>
+						</Field>
+					)}
 					<Field label="Hình thức">
 						<Select value={mode} onChange={(e) => setMode(e.target.value)}>
 							{MODE_OPTIONS.map((opt) => (

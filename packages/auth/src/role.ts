@@ -34,6 +34,8 @@ export function isPathForRole(pathname: string, role: AppRole): boolean {
 
 const REDIRECT_SCHEME_PREFIX_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 const REDIRECT_BASE_ORIGIN = "https://lms.invalid";
+const PORTAL_ROLES: readonly AppRole[] = ["teacher", "student", "admin"];
+const TRAVERSAL_SEGMENTS = new Set(["..", "%2e%2e", ".%2e", "%2e."]);
 
 function hasControlCharacter(value: string): boolean {
 	for (let i = 0; i < value.length; i += 1) {
@@ -43,22 +45,14 @@ function hasControlCharacter(value: string): boolean {
 	return false;
 }
 
-/**
- * Chuẩn hóa đích redirect sau đăng nhập theo role hiện tại. Chặn open redirect
- * (scheme, protocol-relative `//`, backslash `/\`, ký tự điều khiển, URI lỗi,
- * path traversal) và chỉ chấp nhận đường dẫn thuộc namespace của role đó.
- */
-export function resolvePostAuthRedirect(
-	role: string | null | undefined,
+function parseSafeRelativeReturnUrl(
 	returnUrl: string | null | undefined,
-): string {
-	const resolvedRole = resolveUserRole(role);
-	const fallback = ROLE_HOME_PATH[resolvedRole];
+): URL | null {
 	if (typeof returnUrl !== "string" || returnUrl.length === 0) {
-		return fallback;
+		return null;
 	}
 	if (hasControlCharacter(returnUrl)) {
-		return fallback;
+		return null;
 	}
 
 	let candidate = returnUrl;
@@ -67,10 +61,10 @@ export function resolvePostAuthRedirect(
 		try {
 			decoded = decodeURIComponent(candidate);
 		} catch {
-			return fallback;
+			return null;
 		}
 		if (hasControlCharacter(decoded)) {
-			return fallback;
+			return null;
 		}
 		if (decoded === candidate) {
 			break;
@@ -84,24 +78,79 @@ export function resolvePostAuthRedirect(
 		candidate.startsWith("/\\") ||
 		REDIRECT_SCHEME_PREFIX_RE.test(candidate)
 	) {
-		return fallback;
+		return null;
+	}
+
+	const pathEnd = candidate.search(/[?#]/);
+	const rawPathname = pathEnd === -1 ? candidate : candidate.slice(0, pathEnd);
+	const hasPathTraversal =
+		rawPathname.includes("\\") ||
+		rawPathname
+			.split("/")
+			.some((segment) => TRAVERSAL_SEGMENTS.has(segment.toLowerCase()));
+	if (hasPathTraversal) {
+		return null;
 	}
 
 	let parsed: URL;
 	try {
 		parsed = new URL(candidate, REDIRECT_BASE_ORIGIN);
 	} catch {
-		return fallback;
+		return null;
 	}
 
-	if (
-		parsed.origin !== REDIRECT_BASE_ORIGIN ||
-		!isPathForRole(parsed.pathname, resolvedRole)
-	) {
-		return fallback;
+	if (parsed.origin !== REDIRECT_BASE_ORIGIN) {
+		return null;
 	}
 
-	return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+	return parsed;
+}
+
+export interface PostAuthRedirectResult {
+	target: string;
+	deniedArea: AppRole | null;
+}
+
+/**
+ * Chuẩn hóa đích redirect sau đăng nhập theo role hiện tại, đồng thời xác định
+ * khu vực cổng bị từ chối khi `returnUrl` thuộc một cổng hợp lệ khác (không
+ * gắn cờ đối với open-redirect, URL ngoài hoặc path traversal).
+ */
+export function resolvePostAuthRedirectWithNotice(
+	role: string | null | undefined,
+	returnUrl: string | null | undefined,
+): PostAuthRedirectResult {
+	const resolvedRole = resolveUserRole(role);
+	const fallback = ROLE_HOME_PATH[resolvedRole];
+	const parsed = parseSafeRelativeReturnUrl(returnUrl);
+	if (!parsed) {
+		return { target: fallback, deniedArea: null };
+	}
+
+	if (isPathForRole(parsed.pathname, resolvedRole)) {
+		return {
+			target: `${parsed.pathname}${parsed.search}${parsed.hash}`,
+			deniedArea: null,
+		};
+	}
+
+	const deniedArea =
+		PORTAL_ROLES.find(
+			(area) => area !== resolvedRole && isPathForRole(parsed.pathname, area),
+		) ?? null;
+	return { target: fallback, deniedArea };
+}
+
+/**
+ * Chuẩn hóa đích redirect sau đăng nhập theo role hiện tại. Chặn open redirect
+ * (scheme, protocol-relative `//`, backslash `/\`, ký tự điều khiển, URI lỗi,
+ * path traversal) và chỉ chấp nhận đường dẫn thuộc namespace của role đó.
+ */
+export function resolvePostAuthRedirect(
+	role: string | null | undefined,
+	returnUrl: string | null | undefined,
+): string {
+	return resolvePostAuthRedirectWithNotice(role, returnUrl).target;
 }
 
 /**

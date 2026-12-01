@@ -23,6 +23,7 @@ import { buildApp, type Db } from "server/app";
 import { createFakeAiGrader } from "server/lib/ai-grading/fake-grader";
 import { createFakeExamExtractor } from "server/lib/exam-import/fake-extractor";
 import { createFakePlacementAiGrader } from "server/lib/placement-ai/fake-grader";
+import { createFakeQuizExplanationGenerator } from "server/lib/quiz-explanation/fake-generator";
 import { isAllowedStudyPackAudioUrl } from "server/lib/study-pack-audio";
 import { createFakeZoom } from "server/lib/zoom/fake-zoom-client";
 import { runRecordingSyncCron } from "server/lib/zoom/session-zoom-service";
@@ -192,6 +193,7 @@ const examImportStore = createFsMediaStore(EXAM_IMPORT_DIR);
 const fakeSepay = createFakeSepay();
 
 const placementAiGrader = createFakePlacementAiGrader();
+const quizExplanationGenerator = createFakeQuizExplanationGenerator();
 const fakeZoom = createFakeZoom();
 // Đồng hồ máy chủ có thể dịch chuyển tạm thời trong E2E (luôn reset về null ở finally).
 let runtimeNowMs: number | null = null;
@@ -216,6 +218,8 @@ const app = buildApp({
 	// #730: grader placement fake (rubric 3, lỗi = từ đầu tiên, transcript
 	// cố định) — E2E chấm nháp Writing/Speaking offline, không gọi OpenAI.
 	getPlacementAiGrader: () => placementAiGrader,
+	// Generator giải thích đáp án fake offline cho E2E.
+	getQuizExplanationGenerator: () => quizExplanationGenerator,
 	getZoomClient: () => fakeZoom.client,
 	now: () => (runtimeNowMs !== null ? new Date(runtimeNowMs) : new Date()),
 	adminEmails: ADMIN_EMAILS,
@@ -576,6 +580,16 @@ app.post("/__e2e/zoom-recording", async (c) => {
 		fakeZoom.setTrashError(
 			typeof rec.trashError === "string" && rec.trashError.length > 0
 				? rec.trashError
+				: null,
+		);
+	}
+	if ("hasMultipleSegments" in rec) {
+		fakeZoom.setHasMultipleSegments(rec.hasMultipleSegments === true);
+	}
+	if ("instanceUuid" in rec) {
+		fakeZoom.setInstanceUuid(
+			typeof rec.instanceUuid === "string" && rec.instanceUuid.length > 0
+				? rec.instanceUuid
 				: null,
 		);
 	}

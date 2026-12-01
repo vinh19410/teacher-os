@@ -201,4 +201,137 @@ describe("AutoSubmissionView (#978)", () => {
 		expect(screen.queryByTestId("quiz-audio-player")).toBeNull();
 		expect(screen.getByText(/track1\.mp3/)).toBeTruthy();
 	});
+
+	it("renders generating banner and pending indicator when explanationStatus is 'generating'", () => {
+		render(
+			<AutoSubmissionView
+				submission={makeAutoSubmission({ explanationStatus: "generating" })}
+			/>,
+		);
+
+		expect(screen.getByTestId("quiz-explanation-generating")).toBeTruthy();
+		expect(
+			screen.getAllByTestId("quiz-review-explanation-pending").length,
+		).toBe(2);
+		expect(screen.getByText("Yesterday requires simple past.")).toBeTruthy();
+		expect(screen.queryByText("Xem lại thì quá khứ đơn.")).toBeNull();
+	});
+
+	it("renders shadowing sentence breakdown and ShadowingSummaryPanel when snapshot questions are shadowing", () => {
+		const passPayload = JSON.stringify({
+			v: 1,
+			s: "pass",
+			b: 100,
+			n: 1,
+			l: { m: "speech", p: true, sc: 100, t: "Excuse me" },
+		});
+		render(
+			<AutoSubmissionView
+				submission={makeAutoSubmission({
+					attemptId: "att-shadow-1",
+					skill: "listening",
+					part: "s1",
+					detail: {
+						skill: "listening",
+						type: "shadowing",
+						band: "",
+						intro: "Nghe và nói đuổi.",
+						prompt: "",
+						passage: "",
+						cueTopic: "",
+						cuePoints: "",
+						audioName: "",
+						imageUrl: "",
+						optionBank: [],
+						note: "",
+					},
+					questions: [
+						{
+							stem: "Excuse me.",
+							translation: "Xin lỗi.",
+							opts: null,
+							type: "shadowing",
+							pin: null,
+							key: "",
+							alts: "",
+							verdict: "skipped",
+							answer: passPayload,
+						},
+						{
+							stem: "Wait — please!",
+							translation: "Chờ một chút!",
+							opts: null,
+							type: "shadowing",
+							pin: null,
+							key: "",
+							alts: "",
+							verdict: "skipped",
+							answer: "",
+						},
+					],
+					items: [
+						{ verdict: "skipped", key: "", answer: passPayload },
+						{ verdict: "skipped", key: "", answer: "" },
+					],
+					correctCount: 0,
+					wrongCount: 0,
+					skippedCount: 2,
+					totalCount: 2,
+				})}
+			/>,
+		);
+
+		expect(screen.getByTestId("shadowing-summary-panel")).toBeTruthy();
+		expect(screen.getByTestId("shadowing-submission-list")).toBeTruthy();
+		expect(screen.getAllByText("100%").length).toBeGreaterThanOrEqual(2);
+		expect(screen.getByText("Xin lỗi.")).toBeTruthy();
+		expect(screen.queryByText(/Bảng đáp án/i)).toBeNull();
+	});
+
+	it("Snapshot-first guard: historical mcq1 snapshot under detail.type='shadowing' renders QuizPaper + AttemptScoreCard instead of shadowing view", () => {
+		render(
+			<AutoSubmissionView
+				submission={makeAutoSubmission({
+					attemptId: "att-hist-mcq",
+					skill: "listening",
+					part: "s1",
+					detail: {
+						skill: "listening",
+						type: "shadowing",
+						band: "6.0",
+						intro: "",
+						prompt: "Choose A or B",
+						passage: "",
+						cueTopic: "",
+						cuePoints: "",
+						audioName: "",
+						imageUrl: "",
+						optionBank: [],
+						note: "",
+					},
+					questions: [
+						{
+							stem: "Legacy MCQ Question",
+							opts: ["Alpha", "Beta"],
+							type: "mcq1",
+							pin: null,
+							key: "A",
+							alts: "",
+							verdict: "correct",
+							answer: "A",
+						},
+					],
+					items: [{ verdict: "correct", key: "A", answer: "A" }],
+					correctCount: 1,
+					wrongCount: 0,
+					skippedCount: 0,
+					totalCount: 1,
+				})}
+			/>,
+		);
+
+		expect(screen.queryByTestId("shadowing-summary-panel")).toBeNull();
+		expect(screen.queryByTestId("shadowing-submission-list")).toBeNull();
+		expect(screen.getByText("Legacy MCQ Question")).toBeTruthy();
+	});
 });

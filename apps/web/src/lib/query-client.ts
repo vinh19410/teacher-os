@@ -2,7 +2,7 @@ import { QueryCache, QueryClient } from "@tanstack/react-query";
 import { isHttpError } from "@/lib/kernel-load-state";
 import { reauth } from "@/lib/reauth";
 import { isStudentRoleRejected } from "@/lib/repos/kernel";
-import { markRoleBlocked } from "@/lib/role-block";
+import { markRoleBlockedFromRead } from "@/lib/role-block";
 
 /**
  * Factory for the app's QueryClient — created once at module scope in
@@ -54,7 +54,7 @@ export function createKernelQueryClient(): QueryClient {
 				// through the same single-flight flag the write path (bus
 				// onRoleBlocked) uses; other 403s keep their own error surfaces.
 				if (isStudentRoleRejected(error)) {
-					markRoleBlocked(error.reason);
+					markRoleBlockedFromRead(error.reason);
 				}
 			},
 		}),

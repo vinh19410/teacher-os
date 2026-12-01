@@ -2,6 +2,7 @@ import { formatVietnamLongDate } from "@/lib/student-overview-selectors";
 
 export interface GreetingHeaderProps {
 	studentName: string;
+	fallbackName?: string;
 	dueSoonCount: number;
 	overdueCount?: number;
 	remainingSessionsToday?: number;
@@ -9,8 +10,25 @@ export interface GreetingHeaderProps {
 	nowMs?: number;
 }
 
+function normalizeDisplayName(value: string | null | undefined): string {
+	return (value ?? "").trim().replace(/\s+/g, " ");
+}
+
+/** Chuẩn hoá tên hiển thị của học viên cho lời chào trang chủ. */
+export function resolveStudentGreetingName(
+	studentName: string | null | undefined,
+	fallbackName?: string | null,
+): string {
+	const primary = normalizeDisplayName(studentName);
+	if (primary) return primary;
+	const fallback = normalizeDisplayName(fallbackName);
+	if (fallback) return fallback;
+	return "bạn";
+}
+
 export function GreetingHeader({
 	studentName,
+	fallbackName,
 	dueSoonCount,
 	overdueCount = 0,
 	remainingSessionsToday,
@@ -18,10 +36,7 @@ export function GreetingHeader({
 	nowMs,
 }: GreetingHeaderProps) {
 	const dateLabel = formatVietnamLongDate(nowMs ?? Date.now());
-
-	// Lấy tên gọi (từ cuối trong họ tên tiếng Việt).
-	const nameParts = studentName.trim().split(/\s+/);
-	const displayName = nameParts[nameParts.length - 1] || studentName;
+	const displayName = resolveStudentGreetingName(studentName, fallbackName);
 
 	const assignmentSummary =
 		overdueCount > 0 && dueSoonCount > 0 ? (
@@ -77,7 +92,7 @@ export function GreetingHeader({
 			{dateLabel ? (
 				<p className="text-muted-foreground text-sm">{dateLabel}</p>
 			) : null}
-			<h1 className="font-semibold text-2xl text-foreground tracking-tight md:text-3xl">
+			<h1 className="break-words font-semibold text-2xl text-foreground tracking-tight [overflow-wrap:anywhere] md:text-3xl">
 				Chào {displayName}
 			</h1>
 			<p

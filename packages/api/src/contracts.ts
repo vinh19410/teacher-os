@@ -6,9 +6,15 @@ import type {
 	StudentLessonMaterialView,
 	SyllabusBankMaterialRef,
 } from "./material-contracts";
+import {
+	CEFR_TARGET_LEVELS,
+	IELTS_TARGET_BANDS,
+	validateOnboardingConsistency,
+} from "./onboarding-consistency";
 import { isEmptyRichText, richTextField } from "./rich-text";
 
 export * from "./event-contracts";
+export * from "./onboarding-consistency";
 
 /**
  * Kernel API contracts — Wave 0.
@@ -87,6 +93,21 @@ export type EnrollStudent = z.infer<typeof enrollStudentSchema>;
 
 export const CLASS_TYPES = ["ielts", "communication"] as const;
 export type ClassType = (typeof CLASS_TYPES)[number];
+
+/** Trả về true nếu loại lớp/giáo trình dùng thang Band IELTS (lớp Giao tiếp không dùng Band). */
+export function classTypeUsesBand(
+	type: ClassType | string | null | undefined,
+): boolean {
+	return type !== "communication";
+}
+
+/** Chuẩn hóa level theo loại lớp/giáo trình: lớp Giao tiếp luôn lưu rỗng "". */
+export function normalizeClassLevel(
+	type: ClassType,
+	level: string | null | undefined,
+): string {
+	return classTypeUsesBand(type) ? (level ?? "").trim() : "";
+}
 
 export const IELTS_SKILLS = [
 	"Writing",
@@ -940,6 +961,11 @@ export const QUIZ_TYPE_DISPLAY: Record<
 		instruction:
 			"Rewrite each sentence using the word given so that it has a similar meaning.",
 	},
+	shadowing: {
+		label: "Shadowing",
+		instruction:
+			"Listen carefully to each sentence and shadow aloud clearly. Nghe kỹ từng câu và đọc nhại lại theo nhịp điệu tự nhiên.",
+	},
 };
 
 /** Entry hiển thị cho type bất kỳ — type lạ giữ nguyên id làm label. */
@@ -1048,6 +1074,10 @@ export const assignmentQuestionSchema = z
 		 * này được chấp nhận ở câu kia. Null/absent = chấm theo vị trí.
 		 */
 		answerSet: z.string().trim().min(1).max(20).nullish(),
+		/**
+		 * Nghĩa tiếng Việt tham khảo cho từng câu shadowing (tùy chọn).
+		 */
+		translation: z.string().trim().max(500).optional(),
 	})
 	.strict();
 
@@ -2248,6 +2278,8 @@ export interface AssignmentQuestion {
 	explanation?: string;
 	/** Khóa tập đáp án không thứ tự (IELTS "Choose TWO") — mirror schema. */
 	answerSet?: string | null;
+	/** Nghĩa tiếng Việt tham khảo cho từng câu shadowing (tùy chọn). */
+	translation?: string;
 }
 
 export interface KernelAssignmentPromptRow {
@@ -2424,6 +2456,8 @@ export const STUDENT_ERROR_CODES = {
 	EMAIL_UNVERIFIED: "STUDENT_EMAIL_UNVERIFIED",
 	/** 403 khi x-student-org-id hoặc ?org= (trên GET/HEAD) khác rỗng nhưng không khớp hồ sơ nào của phiên (#675). */
 	ORG_MISMATCH: "STUDENT_ORG_MISMATCH",
+	/** 400 khi câu trả lời onboarding mâu thuẫn giữa trình độ hiện tại, điểm đầu vào và mục tiêu (#898). */
+	ONBOARDING_CONTRADICTION: "STUDENT_ONBOARDING_CONTRADICTION",
 } as const;
 export type StudentErrorCode =
 	(typeof STUDENT_ERROR_CODES)[keyof typeof STUDENT_ERROR_CODES];
@@ -2464,15 +2498,6 @@ export const STORED_EXAM_INTERESTS = [
 ] as const;
 export type StoredExamInterest = (typeof STORED_EXAM_INTERESTS)[number];
 
-export const IELTS_TARGET_BANDS = [
-	"5.0",
-	"5.5",
-	"6.0",
-	"6.5",
-	"7.0",
-	"7.5",
-	"8.0+",
-] as const;
 export const TOEIC_TARGET_SCORES = [
 	"450",
 	"550",
@@ -2481,8 +2506,6 @@ export const TOEIC_TARGET_SCORES = [
 	"850",
 	"990",
 ] as const;
-/** Mục tiêu cho hướng Giao Tiếp — thang CEFR. */
-export const CEFR_TARGET_LEVELS = ["A2", "B1", "B2", "C1", "C2"] as const;
 
 const TARGET_SCORE_OPTIONS: Record<StoredExamInterest, readonly string[]> = {
 	ielts: IELTS_TARGET_BANDS,
@@ -2541,8 +2564,8 @@ const onboardingPayloadBase = z.object({
 	dailyStudyHours: z.enum(DAILY_STUDY_HOUR_OPTIONS),
 	entryScore: entryScoreSchema,
 });
-export const studentOnboardingPayloadSchema = onboardingPayloadBase.superRefine(
-	(value, ctx) => {
+export const studentOnboardingStructureSchema =
+	onboardingPayloadBase.superRefine((value, ctx) => {
 		const allowed = getTargetScoreOptions(value.examInterest);
 		if (!allowed.includes(value.targetScore)) {
 			ctx.addIssue({
@@ -2551,8 +2574,17 @@ export const studentOnboardingPayloadSchema = onboardingPayloadBase.superRefine(
 				message: `targetScore must be one of ${allowed.join(", ")}`,
 			});
 		}
-	},
-);
+	});
+export const studentOnboardingPayloadSchema =
+	studentOnboardingStructureSchema.superRefine((value, ctx) => {
+		for (const issue of validateOnboardingConsistency(value)) {
+			ctx.addIssue({
+				code: "custom",
+				path: [issue.field],
+				message: issue.message,
+			});
+		}
+	});
 export type StudentOnboardingPayload = z.infer<
 	typeof studentOnboardingPayloadSchema
 >;
@@ -2596,7 +2628,8 @@ export type StudentNextSession = z.infer<typeof studentNextSessionSchema>;
 /** Giáo viên phụ trách lớp = giáo viên sở hữu org (membership role 'teacher' sớm nhất). */
 export const studentTeacherSchema = z.object({
 	name: z.string(),
-	email: z.string(),
+	/** Không trả email đăng nhập cá nhân của giáo viên; `.catch("")` giữ tương thích ngược khi payload lược bớt hoặc truyền null. */
+	email: z.string().catch(""),
 	image: z.string().nullable().catch(null),
 });
 export type StudentTeacher = z.infer<typeof studentTeacherSchema>;
@@ -2604,6 +2637,7 @@ export type StudentTeacher = z.infer<typeof studentTeacherSchema>;
 export const studentClassSchema = z.object({
 	id: z.string(),
 	name: z.string(),
+	type: z.enum(CLASS_TYPES).catch("ielts"),
 	level: z.string(),
 	mode: z.string(),
 	schedule: z.string(),
@@ -2668,6 +2702,8 @@ export const studentAssignmentSchema = z.object({
 	studyPackDayIndex: z.number().int().positive().nullable().optional(),
 	/** Thứ tự bài trong cùng ngày của bộ đề tự học (0-based). */
 	studyPackPosition: z.number().int().min(0).nullable().optional(),
+	/** Loại lớp chứa bài tập ("ielts" | "communication"); optional cho tương thích ngược. */
+	classType: z.enum(CLASS_TYPES).optional(),
 });
 export type StudentAssignment = z.infer<typeof studentAssignmentSchema>;
 
@@ -2819,6 +2855,7 @@ export const studentSessionDetailResponseSchema = z.object({
 	class: z.object({
 		id: z.string(),
 		name: z.string(),
+		type: z.enum(CLASS_TYPES).catch("ielts"),
 		level: z.string(),
 		mode: z.string(),
 		status: z.enum(CLASS_STATUSES).catch("active"),
@@ -3445,6 +3482,8 @@ export const studentQuizQuestionSchema = z
 		pin: z.object({ x: z.number(), y: z.number() }).nullish(),
 		/** Khóa tập đáp án không thứ tự cho `mcq_many` — optional để tương thích ngược. */
 		answerSet: z.string().trim().min(1).max(20).nullish(),
+		/** Nghĩa tiếng Việt tham khảo cho từng câu shadowing — optional trên wire. */
+		translation: z.string().optional(),
 	})
 	.strict();
 export type StudentQuizQuestion = z.infer<typeof studentQuizQuestionSchema>;
@@ -3598,9 +3637,20 @@ export const quizAttemptSummarySchema = z
 		 * `testId` là đề thư viện nguồn để client dựng URL take/review. */
 		practice: z.literal(true).optional(),
 		testId: z.string().optional(),
+		/** Dạng bài cấp snapshot (vd `"shadowing"`) — server CHỈ gửi khi là bài
+		 * shadowing theo snapshot đã đóng băng để an toàn trước `.strict()` ở
+		 * bundle cũ hơn cho mọi attempt thường. */
+		type: z.string().optional(),
 	})
 	.strict();
 export type QuizAttemptSummary = z.infer<typeof quizAttemptSummarySchema>;
+
+export const QUIZ_EXPLANATION_STATUSES = [
+	"generating",
+	"ready",
+	"unavailable",
+] as const;
+export type QuizExplanationStatus = (typeof QUIZ_EXPLANATION_STATUSES)[number];
 
 /**
  * GET /api/student/attempts/:attemptId/detail — review đầy đủ: paper render
@@ -3615,6 +3665,7 @@ export const quizAttemptDetailSchema = quizAttemptSummarySchema
 		transcript: z.string().optional(),
 		hasAudio: z.boolean().optional(),
 		writing: studentWritingSectionSchema.optional(),
+		explanationStatus: z.enum(QUIZ_EXPLANATION_STATUSES).optional(),
 		questions: z.array(
 			studentQuizQuestionSchema
 				.extend({
@@ -3697,6 +3748,7 @@ export const teacherAutoSubmissionSchema = z
 		groups: z.array(studentQuizGroupSchema).optional(),
 		transcript: z.string().optional(),
 		questions: z.array(teacherAutoSubmissionQuestionSchema),
+		explanationStatus: z.enum(QUIZ_EXPLANATION_STATUSES).optional(),
 	})
 	.strict();
 export type TeacherAutoSubmission = z.infer<typeof teacherAutoSubmissionSchema>;
@@ -5646,7 +5698,7 @@ const libraryExerciseBaseSchema = z
 				...(value.skill === "reading"
 					? ["mcq_many", "fill_blank", "match_names", "matching"]
 					: value.skill === "listening"
-						? ["mcq_many"]
+						? ["mcq_many", "shadowing"]
 						: []),
 			]),
 		];
@@ -5956,6 +6008,7 @@ export interface KernelSessionMeetingRow {
 	recordingUploadedAt?: string | null;
 	recordingExpiresAt?: string | null;
 	recordingZoomTrashStatus?: RecordingZoomTrashStatus | string;
+	recordingPartial?: boolean;
 }
 
 export const ZOOM_ERROR_CODES = {
@@ -5997,6 +6050,7 @@ export const sessionRecordingSyncResponseSchema = z.object({
 	hasRecordingVideo: z.boolean().optional(),
 	recordingExpiresAt: z.string().nullable().optional(),
 	recordingZoomTrashStatus: z.enum(RECORDING_ZOOM_TRASH_STATUSES).optional(),
+	recordingPartial: z.boolean().optional(),
 	syncedAt: z.string().nullable(),
 	message: z.string().nullable().optional(),
 });

@@ -2,6 +2,7 @@ import {
 	ACCOUNT_ERROR_CODES,
 	type AssignmentQuestion,
 	CLASS_ERROR_CODES,
+	type ClassType,
 	CURRENT_LEVEL_OPTIONS,
 	DAILY_STUDY_HOUR_OPTIONS,
 	ENROLLMENT_ERROR_CODES,
@@ -9,6 +10,7 @@ import {
 	getTargetScoreOptions,
 	LEARNING_GOAL_OPTIONS,
 	type LearningGoalOption,
+	normalizeClassLevel,
 	QUIZ_ESSAY_BODY_MAX,
 	QUIZ_MEDIA_MAX_BYTES,
 	type QuizAttemptDetail,
@@ -33,8 +35,9 @@ import {
 	type StudentSessionDetailResponse,
 	type StudentZoomJoinError,
 	type StudentZoomJoinResponse,
-	studentOnboardingPayloadSchema,
+	studentOnboardingStructureSchema,
 	studentQuizGroupSchema,
+	validateOnboardingConsistency,
 } from "@teacher-os/api/contracts";
 import { essayToPlain } from "@teacher-os/api/lib/essay-plain";
 import {
@@ -42,7 +45,11 @@ import {
 	resolveSummaryAnswerKeys,
 	sanitizeAnswerSetKeys,
 } from "@teacher-os/api/lib/grade-quiz";
-import { essayTaskOf, hasGradableTask } from "@teacher-os/api/lib/ielts-band";
+import {
+	essayTaskOf,
+	hasGradableTask,
+	isAutoGradableSkill,
+} from "@teacher-os/api/lib/ielts-band";
 import { inferQuestionTypes } from "@teacher-os/api/lib/infer-question-types";
 import {
 	isAllowedQuizMediaType,
@@ -52,6 +59,7 @@ import {
 	quizMediaExtensionMatches,
 	sanitizeMediaFileName,
 } from "@teacher-os/api/lib/quiz-media";
+import { isShadowingQuiz } from "@teacher-os/api/lib/shadowing";
 import {
 	isLessonMaterialCategory,
 	isMaterialKind,
@@ -113,7 +121,14 @@ import {
 	loadEssayAnnotations,
 	toPlainAnnotation,
 } from "../lib/quiz-annotation";
+import type { QuizExplanationGenerator } from "../lib/quiz-explanation/generator";
+import {
+	type ExplanationPartSource,
+	resolveAttemptExplanations,
+	scheduleAttemptExplanations,
+} from "../lib/quiz-explanation/service";
 import { toQuizAttemptGrade } from "../lib/quiz-grade";
+import { parseStudentQuizGroups } from "../lib/quiz-review";
 import type { RecordingStore } from "../lib/recording-store";
 import { recordingVideoResponse } from "../lib/recording-video-response";
 import { loadClassCurriculumSummary } from "../lib/session-curriculum-materials";
@@ -155,6 +170,10 @@ export interface StudentRouteDeps {
 	teacherEmails?: string[];
 	/** Đồng hồ server có thể inject cho test/E2E (mặc định `() => new Date()`). */
 	now?: () => Date;
+	/** Generator giải thích đáp án AI cho câu hỏi tự chấm (gpt-6-luna / fake). */
+	getQuizExplanationGenerator?(): QuizExplanationGenerator | undefined;
+	/** Cooldown thử lại khi job tạo giải thích failed (test inject). */
+	quizExplanationRetryCooldownMs?: number;
 }
 
 export interface StudentContext {
@@ -370,6 +389,10 @@ export function parseQuizQuestions(
 						...(typeof record.answerSet === "string" &&
 						record.answerSet.trim().length > 0
 							? { answerSet: record.answerSet.trim() }
+							: {}),
+						...(typeof record.translation === "string" &&
+						record.translation.trim().length > 0
+							? { translation: record.translation.trim() }
 							: {}),
 					},
 				];
@@ -1689,11 +1712,14 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			now,
 		);
 
+		const classType: ClassType =
+			row.type === "communication" ? "communication" : "ielts";
 		const response: StudentSessionDetailResponse = {
 			class: {
 				id: row.id,
 				name: row.name,
-				level: row.level,
+				type: classType,
+				level: normalizeClassLevel(classType, row.level),
 				mode: row.mode,
 				status: row.status === "paused" ? "paused" : "active",
 				teacher,
@@ -2295,7 +2321,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 		} catch {
 			return c.json({ error: "invalid json" }, 400);
 		}
-		const parsed = studentOnboardingPayloadSchema.safeParse(raw);
+		const parsed = studentOnboardingStructureSchema.safeParse(raw);
 		if (!parsed.success) {
 			return c.json({ error: "invalid body" }, 400);
 		}
@@ -2309,6 +2335,35 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			dailyStudyHours,
 			entryScore,
 		} = parsed.data;
+		// Phân biệt omit (`undefined` → giữ nguyên điểm đã lưu) vs `""` (học viên xoá trắng trên UI).
+		const hasExplicitEntryScore = entryScore !== undefined;
+		const nextEntryScore = hasExplicitEntryScore
+			? entryScore.length > 0
+				? entryScore
+				: null
+			: undefined;
+		const effectiveEntryScore = hasExplicitEntryScore
+			? (nextEntryScore ?? null)
+			: (s.entryScore ?? null);
+		const consistencyIssues = validateOnboardingConsistency({
+			examInterest,
+			currentLevel,
+			targetScore,
+			entryScore: effectiveEntryScore,
+		});
+		if (consistencyIssues.length > 0) {
+			return c.json(
+				{
+					error:
+						consistencyIssues[0]?.message ??
+						"Thông tin onboarding chưa nhất quán.",
+					code: STUDENT_ERROR_CODES.ONBOARDING_CONTRADICTION,
+					issues: consistencyIssues,
+				},
+				400,
+			);
+		}
+
 		await db
 			.update(student)
 			.set({
@@ -2318,8 +2373,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 				learningGoals: JSON.stringify([...learningGoals]),
 				learningGoalsNote: learningGoalsNote?.length ? learningGoalsNote : null,
 				dailyStudyHours,
-				// Wizard điền sẵn giá trị hiện có; bỏ trống không xoá điểm đã lưu.
-				...(entryScore ? { entryScore } : {}),
+				...(hasExplicitEntryScore ? { entryScore: nextEntryScore } : {}),
 				onboardingCompletedAt: new Date(),
 			})
 			.where(eq(student.id, s.id));
@@ -2522,6 +2576,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 				type: effectiveTypes[index] ?? prompt.type,
 				pin: question.pin ?? null,
 				...(question.answerSet ? { answerSet: question.answerSet } : {}),
+				...(question.translation ? { translation: question.translation } : {}),
 			})),
 			...(promptGroups.length > 0 ? { groups: promptGroups } : {}),
 			...(prompt.writingPart !== null
@@ -3218,6 +3273,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 				status: quizAttempt.status,
 				mediaKey: quizAttempt.mediaKey,
 				mode: quizAttempt.mode,
+				testId: quizAttempt.testId,
 				assignmentId: quizAttempt.assignmentId,
 				questionsSnapshot: quizAttempt.questionsSnapshot,
 				answers: quizAttempt.answers,
@@ -3296,6 +3352,36 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			if (target && target.submittedAt === null) {
 				await db.batch(statements);
 			}
+		}
+
+		if (
+			flipped.length > 0 &&
+			header.skill !== null &&
+			isAutoGradableSkill(header.skill) &&
+			deps.getQuizExplanationGenerator?.()
+		) {
+			const explanationDeps = {
+				getDb: deps.getDb,
+				getQuizExplanationGenerator: deps.getQuizExplanationGenerator,
+				runInBackground: deps.runInBackground,
+				now: deps.now,
+				retryCooldownMs: deps.quizExplanationRetryCooldownMs,
+			};
+			scheduleAttemptExplanations(explanationDeps, async () => {
+				const parts = await loadAttemptPartSources(
+					{
+						mode: attempt.mode,
+						testId: attempt.testId,
+						assignmentId: attempt.assignmentId,
+					},
+					orgId,
+				);
+				await resolveAttemptExplanations(explanationDeps, {
+					parts,
+					snapshotQuestions: questions,
+					triggerIfMissing: true,
+				});
+			});
 		}
 
 		return c.json({
@@ -3434,22 +3520,29 @@ export function studentRoutes(deps: StudentRouteDeps) {
 		};
 	};
 
-	/**
-	 * #358 — questions của đề HIỆN HÀNH cho fallback giải thích (attempt start
-	 * trước khi snapshot giữ explanation). Assignment: prompt của lượt giao;
-	 * tự luyện: gộp questions mọi part theo position, cùng thứ tự snapshot
-	 * (`buildMergedQuestions`). Org predicate trên mọi bảng. Đề đã xoá → [].
-	 */
-	const loadCurrentQuestionsForAttempt = async (
-		attempt: typeof quizAttempt.$inferSelect,
+	const loadAttemptPartSources = async (
+		attempt: Pick<
+			typeof quizAttempt.$inferSelect,
+			"mode" | "testId" | "assignmentId"
+		>,
 		orgId: string,
-	): Promise<AssignmentQuestion[]> => {
+	): Promise<ExplanationPartSource[]> => {
 		const db = deps.getDb();
 		if (attempt.mode === "practice") {
 			if (!attempt.testId) return [];
 			const rows = await db
 				.select({
-					id: assignmentPrompt.id,
+					promptId: assignmentPrompt.id,
+					libraryRef: assignmentPrompt.libraryRef,
+					skill: assignmentPrompt.skill,
+					part: assignmentPrompt.part,
+					type: assignmentPrompt.type,
+					title: assignmentPrompt.title,
+					intro: assignmentPrompt.intro,
+					passage: assignmentPrompt.passage,
+					transcript: assignmentPrompt.transcript,
+					optionBank: assignmentPrompt.optionBank,
+					groups: assignmentPrompt.groups,
 					questions: assignmentPrompt.questions,
 				})
 				.from(assignmentTestPart)
@@ -3469,11 +3562,35 @@ export function studentRoutes(deps: StudentRouteDeps) {
 				)
 				.where(eq(assignmentTestPart.testId, attempt.testId))
 				.orderBy(asc(assignmentTestPart.position));
-			return rows.flatMap((row) => parseQuizQuestions(row.questions, row.id));
+			return rows.map((row) => ({
+				promptId: row.promptId,
+				libraryRef: row.libraryRef,
+				skill: row.skill,
+				part: row.part,
+				type: row.type,
+				title: row.title,
+				intro: row.intro,
+				passage: row.passage,
+				transcript: row.transcript,
+				optionBank: parseQuizOptionBank(row.optionBank),
+				groups: parseStudentQuizGroups(row.groups),
+				questions: parseQuizQuestions(row.questions, row.promptId),
+			}));
 		}
+		if (!attempt.assignmentId) return [];
 		const [row] = await db
 			.select({
-				id: assignmentPrompt.id,
+				promptId: assignmentPrompt.id,
+				libraryRef: assignmentPrompt.libraryRef,
+				skill: assignmentPrompt.skill,
+				part: assignmentPrompt.part,
+				type: assignmentPrompt.type,
+				title: assignmentPrompt.title,
+				intro: assignmentPrompt.intro,
+				passage: assignmentPrompt.passage,
+				transcript: assignmentPrompt.transcript,
+				optionBank: assignmentPrompt.optionBank,
+				groups: assignmentPrompt.groups,
 				questions: assignmentPrompt.questions,
 			})
 			.from(classAssignment)
@@ -3486,11 +3603,29 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			)
 			.where(
 				and(
-					eq(classAssignment.id, attempt.assignmentId ?? ""),
+					eq(classAssignment.id, attempt.assignmentId),
 					eq(classAssignment.orgId, orgId),
+					accessibleAssignmentFilter(getNow()),
 				),
 			);
-		return row ? parseQuizQuestions(row.questions, row.id) : [];
+		return row
+			? [
+					{
+						promptId: row.promptId,
+						libraryRef: row.libraryRef,
+						skill: row.skill,
+						part: row.part,
+						type: row.type,
+						title: row.title,
+						intro: row.intro,
+						passage: row.passage,
+						transcript: row.transcript,
+						optionBank: parseQuizOptionBank(row.optionBank),
+						groups: parseStudentQuizGroups(row.groups),
+						questions: parseQuizQuestions(row.questions, row.promptId),
+					},
+				]
+			: [];
 	};
 
 	/** GET /api/student/attempts/:attemptId — summary sau nộp (409 in_progress). */
@@ -3551,6 +3686,9 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			skill,
 			media: skill === "speaking" ? toQuizAttemptMedia(attempt) : null,
 		};
+		if (isShadowingQuiz(questions, gradingPromptType)) {
+			summary.type = "shadowing";
+		}
 		// Tự luyện (phase 10): CHỈ thêm cặp key khi là attempt practice —
 		// bundle cũ (strict) không vỡ với attempt assignment.
 		if (attempt.mode === "practice") {
@@ -3613,16 +3751,21 @@ export function studentRoutes(deps: StudentRouteDeps) {
 		} = loaded;
 		const detailPromptType = attempt.mode === "practice" ? "" : promptType;
 		const effectiveTypes = inferQuestionTypes(questions, detailPromptType);
-		// #358: snapshot cũ (start trước khi parser forward explanation) không
-		// có câu nào mang giải thích → thử fallback đề hiện hành (chỉ khi đề
-		// chưa đổi). Route này đã gate 409 in_progress ở loader nên giải thích
-		// — như key/alts — chỉ xuống wire sau nộp.
-		const reviewQuestions = questions.some((question) => question.explanation)
-			? questions
-			: fillExplanationsFromCurrent(
-					questions,
-					await loadCurrentQuestionsForAttempt(attempt, orgId),
-				);
+		const explanationResult = await resolveAttemptExplanations(
+			{
+				getDb: deps.getDb,
+				getQuizExplanationGenerator: deps.getQuizExplanationGenerator,
+				runInBackground: deps.runInBackground,
+				now: deps.now,
+				retryCooldownMs: deps.quizExplanationRetryCooldownMs,
+			},
+			{
+				parts: await loadAttemptPartSources(attempt, orgId),
+				snapshotQuestions: questions,
+				triggerIfMissing: true,
+			},
+		);
+		const reviewQuestions = explanationResult.questions;
 		const detailEssayTask = essayTaskOf({ skill, part, writing });
 		const detailEssayView = detailEssayTask
 			? essayToPlain(attempt.essay)
@@ -3645,9 +3788,18 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			essay: detailEssayView ? detailEssayView.text : null,
 			skill,
 			media: skill === "speaking" ? toQuizAttemptMedia(attempt) : null,
+			...(isShadowingQuiz(
+				questions,
+				attempt.mode === "practice" ? undefined : promptType,
+			)
+				? { type: "shadowing" }
+				: {}),
 			...(hasAudio ? { hasAudio: true } : {}),
 			...(transcript ? { transcript } : {}),
 			...(writing ? { writing } : {}),
+			...(explanationResult.explanationStatus
+				? { explanationStatus: explanationResult.explanationStatus }
+				: {}),
 			questions: reviewQuestions.map((question, index) => {
 				const given = answers[String(index)];
 				return {
@@ -3658,6 +3810,9 @@ export function studentRoutes(deps: StudentRouteDeps) {
 					type: effectiveTypes[index] ?? detailPromptType,
 					pin: question.pin ?? null,
 					...(question.answerSet ? { answerSet: question.answerSet } : {}),
+					...(question.translation
+						? { translation: question.translation }
+						: {}),
 					key: question.answer,
 					alts: question.alts,
 					verdict: grade.verdicts[index] ?? "skipped",

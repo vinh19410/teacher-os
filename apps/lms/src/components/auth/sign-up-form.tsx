@@ -1,6 +1,5 @@
 import { useForm } from "@tanstack/react-form";
 import { useSearch } from "@tanstack/react-router";
-import { resolvePostAuthRedirect } from "@teacher-os/auth/role";
 import { useState } from "react";
 import { toast } from "sonner";
 import { AuthField, fieldErrors } from "@/components/auth/auth-field";
@@ -10,7 +9,7 @@ import { SubmitButton } from "@/components/auth/submit-button";
 import { authClient, getSessionUserRole } from "@/lib/auth-client";
 import { authErrorMessage } from "@/lib/auth-error";
 import { signUpSchema } from "@/lib/auth-schemas";
-import { redirectAssign } from "@/lib/navigation";
+import { redirectAfterAuth } from "@/lib/post-auth-redirect";
 
 export function SignUpForm({
 	hidden,
@@ -68,7 +67,7 @@ export function SignUpForm({
 				const role =
 					getSessionUserRole(sessionData) ?? getSessionUserRole(result.data);
 				setAccountCreated(true);
-				redirectAssign(resolvePostAuthRedirect(role, returnUrl));
+				redirectAfterAuth(role, returnUrl, "assign");
 			} catch {
 				toast.error(AUTH_FAILED);
 			} finally {

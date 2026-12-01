@@ -401,6 +401,33 @@ describe("QuizLifecycleDialogs — copy vòng đời (Selfomy parity)", () => {
 		);
 		expect(html).toContain("Bạn còn 3 câu hỏi chưa làm");
 		expect(html).toContain("Nộp bài");
+		expect(html).toContain("bg-destructive");
+	});
+
+	it("submit confirm tone='default' dùng nút chính, hỗ trợ confirmDisabled và styling DESIGN.md v2", () => {
+		const html = renderToStaticMarkup(
+			<QuizSubmitGuardDialog
+				open
+				unansweredCount={0}
+				title="Xác nhận nộp bài"
+				description="Bạn đã trả lời tất cả 2 câu hỏi."
+				tone="default"
+				confirmDisabled
+				onConfirm={() => undefined}
+				onCancel={() => undefined}
+			/>,
+		);
+		expect(html).toContain("Xác nhận nộp bài");
+		expect(html).toContain("Bạn đã trả lời tất cả 2 câu hỏi.");
+		expect(html).not.toContain("bg-destructive");
+		expect(html).toContain("bg-primary");
+		expect(html).toContain("disabled");
+		expect(html).toContain("bg-black/50");
+		expect(html).toContain("bg-card");
+		expect(html).toContain("z-[60]");
+		expect(html).not.toContain("bg-primary/40");
+		expect(html).not.toContain("outline-hot");
+		expect((html.match(/type="button"/g) ?? []).length).toBe(2);
 	});
 
 	it("đóng → không render gì", () => {

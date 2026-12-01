@@ -8,6 +8,7 @@ import {
 	type ClassType,
 	type KernelLessonRow,
 	type KernelSnapshot,
+	normalizeClassLevel,
 	type RecordingSource,
 } from "@teacher-os/api/contracts";
 import { sanitizeAnswerSetKeys } from "@teacher-os/api/lib/grade-quiz";
@@ -66,14 +67,15 @@ import { and, asc, desc, eq, inArray, isNull, notLike, sql } from "drizzle-orm";
 import type { Db } from "../app";
 import { isOpeningStudentNotified } from "../lib/notifications/templates";
 import { toQuizAttemptGrade } from "../lib/quiz-grade";
-import { loadCommentBank, loadNotifs, loadReports } from "./reporting/loaders";
+import {
+	buildCommentBankQuery,
+	buildNotifsQuery,
+	buildReportsQuery,
+} from "./reporting/loaders";
 
 /** Shared explicit projection for the list endpoint and kernel snapshot. */
-export async function loadInvoices(
-	db: Db,
-	orgId: string,
-): Promise<KernelSnapshot["invoices"]> {
-	const rows = await db
+export function buildInvoicesQuery(db: Db, orgId: string) {
+	return db
 		.select({
 			id: invoice.id,
 			studentId: invoice.studentId,
@@ -95,25 +97,40 @@ export async function loadInvoices(
 		)
 		.where(eq(invoice.orgId, orgId))
 		.orderBy(asc(invoice.createdAt), asc(invoice.id));
+}
+
+function mapInvoiceRow(
+	row: Awaited<ReturnType<typeof buildInvoicesQuery>>[number],
+): KernelSnapshot["invoices"][number] {
 	// #343 — `timestamp_ms` lands as a JS Date; the wire convention is an
 	// explicit ISO string (same as the other createdAt projections below).
-	return rows.map((row) => ({
+	return {
 		...row,
 		createdAt: row.createdAt.toISOString(),
-	}));
+	};
+}
+
+export async function loadInvoices(
+	db: Db,
+	orgId: string,
+): Promise<KernelSnapshot["invoices"]> {
+	const rows = await buildInvoicesQuery(db, orgId);
+	return rows.map(mapInvoiceRow);
 }
 
 /** Sự kiện vận hành của org (TOS-14 / #447) — tách riêng khỏi lesson. */
-export async function loadEvents(
-	db: Db,
-	orgId: string,
-): Promise<KernelSnapshot["events"]> {
-	const rows = await db
+export function buildEventsQuery(db: Db, orgId: string) {
+	return db
 		.select()
 		.from(orgEvent)
 		.where(eq(orgEvent.orgId, orgId))
 		.orderBy(asc(orgEvent.date), asc(orgEvent.startTime), asc(orgEvent.id));
-	return rows.map((row) => ({
+}
+
+function mapEventRow(
+	row: Awaited<ReturnType<typeof buildEventsQuery>>[number],
+): NonNullable<KernelSnapshot["events"]>[number] {
+	return {
 		id: row.id,
 		title: row.title,
 		date: row.date,
@@ -122,7 +139,15 @@ export async function loadEvents(
 		note: row.note,
 		createdByUserId: row.createdByUserId,
 		createdAt: row.createdAt.toISOString(),
-	}));
+	};
+}
+
+export async function loadEvents(
+	db: Db,
+	orgId: string,
+): Promise<KernelSnapshot["events"]> {
+	const rows = await buildEventsQuery(db, orgId);
+	return rows.map(mapEventRow);
 }
 
 /**
@@ -206,6 +231,10 @@ export function parseQuestions(
 						record.answerSet.trim().length > 0
 							? { answerSet: record.answerSet.trim() }
 							: {}),
+						...(typeof record.translation === "string" &&
+						record.translation.trim().length > 0
+							? { translation: record.translation.trim() }
+							: {}),
 					},
 				];
 			}),
@@ -258,39 +287,11 @@ export async function loadSnapshot(
 	const viewerRole = opts?.role ?? "teacher";
 	const financeAllowed = canAccessFinance(viewerRole);
 	const now = opts?.now ?? new Date();
-	const [
-		studentRows,
-		classRows,
-		enrollmentRows,
-		packageRows,
-		syllabusRows,
-		moduleRows,
-		lessonRows,
-		scheduledRows,
-		assignmentRows,
-		assignmentPromptRows,
-		invoiceRows,
-		reportRows,
-		notifRows,
-		commentBankRows,
-		assignmentTestRows,
-		assignmentTestPartRows,
-		vocabGroupRows,
-		vocabDeckRows,
-		vocabWordDeckIds,
-		vocabSuggestionRows,
-		holidayRows,
-		holidayShiftRows,
-		holidayCancelRows,
-		eventRows,
-		classSessionRows,
-		classSessionMeetingRows,
-		bankMaterialLinkRows,
-		openingNotifRows,
-		// #960: header lượt giao chạy cùng batch đọc đầu — không phụ thuộc kết quả
-		// các bảng kia. Target và submittedAttemptRows đọc ở batch 2 SAU header (#208).
-		classAssignmentRows,
-	] = await Promise.all([
+	// #960: gộp toàn bộ query đọc snapshot vào 1 db.batch([...]) duy nhất
+	// để giảm D1 HTTP round-trips từ 31 xuống 1. ClassAssignment header nằm
+	// trước target & submittedAttemptRows trong cùng batch để giữ đúng thứ tự
+	// đọc tuần tự (#208) trên cùng snapshot primary.
+	const baseQueries = [
 		db
 			.select()
 			.from(student)
@@ -372,10 +373,9 @@ export async function loadSnapshot(
 				),
 			)
 			.orderBy(asc(assignmentPrompt.createdAt), asc(assignmentPrompt.id)),
-		financeAllowed ? loadInvoices(db, orgId) : Promise.resolve([]),
-		loadReports(db, orgId),
-		loadNotifs(db, orgId),
-		loadCommentBank(db, orgId),
+		buildReportsQuery(db, orgId),
+		buildNotifsQuery(db, orgId),
+		buildCommentBankQuery(db, orgId),
 		db
 			.select()
 			.from(assignmentTest)
@@ -420,10 +420,14 @@ export async function loadSnapshot(
 			.where(eq(vocabDeck.orgId, orgId))
 			.orderBy(asc(vocabDeck.createdAt), asc(vocabDeck.id)),
 		db
-			.select({ deckId: vocabWord.deckId })
+			.select({
+				deckId: vocabWord.deckId,
+				wordCount: sql<number>`count(*)`.mapWith(Number),
+			})
 			.from(vocabWord)
 			.innerJoin(vocabDeck, eq(vocabWord.deckId, vocabDeck.id))
-			.where(eq(vocabDeck.orgId, orgId)),
+			.where(eq(vocabDeck.orgId, orgId))
+			.groupBy(vocabWord.deckId),
 		db
 			.select({
 				id: vocabSuggestion.id,
@@ -469,7 +473,7 @@ export async function loadSnapshot(
 			})
 			.from(holidaySessionCancel)
 			.where(eq(holidaySessionCancel.orgId, orgId)),
-		loadEvents(db, orgId),
+		buildEventsQuery(db, orgId),
 		db
 			.select()
 			.from(classSession)
@@ -555,14 +559,6 @@ export async function loadSnapshot(
 				),
 			)
 			.orderBy(desc(classAssignment.createdAt), desc(classAssignment.id)),
-	]);
-
-	// #208: headers BEFORE targets, strictly sequential — a write landing
-	// between the two reads can only orphan targets (dropped below), never
-	// emit a header with `targets: []` (red-team F10).
-	// Chạy target và submittedAttemptRows song song trong batch 2 (giữ nguyên
-	// 2 RTT và thu hẹp cửa sổ race khi học viên nộp bài giữa 2 lượt đọc).
-	const [classAssignmentTargetRows, submittedAttemptRows] = await Promise.all([
 		db
 			.select({
 				id: classAssignmentTarget.id,
@@ -642,7 +638,49 @@ export async function loadSnapshot(
 					notLike(quizAttempt.studentId, "demo-student:%"),
 				),
 			),
-	]);
+	] as const;
+
+	const batchResult = financeAllowed
+		? await db.batch([...baseQueries, buildInvoicesQuery(db, orgId)])
+		: await db.batch([...baseQueries]);
+
+	const [
+		studentRows,
+		classRows,
+		enrollmentRows,
+		packageRows,
+		syllabusRows,
+		moduleRows,
+		lessonRows,
+		scheduledRows,
+		assignmentRows,
+		assignmentPromptRows,
+		reportRows,
+		notifRows,
+		commentBankRows,
+		assignmentTestRows,
+		assignmentTestPartRows,
+		vocabGroupRows,
+		vocabDeckRows,
+		vocabWordCounts,
+		vocabSuggestionRows,
+		holidayRows,
+		holidayShiftRows,
+		holidayCancelRows,
+		rawEventRows,
+		classSessionRows,
+		classSessionMeetingRows,
+		bankMaterialLinkRows,
+		openingNotifRows,
+		classAssignmentRows,
+		classAssignmentTargetRows,
+		submittedAttemptRows,
+	] = batchResult;
+	const invoiceRows = (batchResult[30] ?? []).map(mapInvoiceRow);
+	const eventRows = rawEventRows.map(mapEventRow);
+	const vocabWordCountByDeck = new Map(
+		vocabWordCounts.map((row) => [row.deckId, row.wordCount]),
+	);
 	const attemptByTarget = new Map(
 		submittedAttemptRows.map((row) => [
 			`${row.assignmentId}:${row.studentId}`,
@@ -805,30 +843,35 @@ export async function loadSnapshot(
 			entryScore: row.entryScore ?? "",
 			portalLinked: row.onboardingCompletedAt != null,
 		})),
-		classes: classRows.map((row) => ({
-			id: row.id,
-			name: row.name,
-			level: row.level,
-			type: knownClassTypes.has(row.type) ? (row.type as ClassType) : "ielts",
-			skills: parseSkills(row.skills),
-			mode: row.mode,
-			syllabusId: row.syllabusId,
-			schedule: row.schedule,
-			sessionsTotal: row.sessionsTotal,
-			sessionsDone: row.sessionsDone,
-			status:
-				row.status === "paused" ? ("paused" as const) : ("active" as const),
-			startDate: row.startDate,
-			tuitionFee: row.tuitionFee ?? null,
-			schedulingMode: row.schedulingMode ?? "auto",
-			notes: row.notes,
-			openingConfirmedAt: row.openingConfirmedAt
-				? row.openingConfirmedAt.toISOString()
-				: null,
-			openingNote: row.openingNote ?? "",
-			openingAnnouncementVersion: row.openingAnnouncementVersion ?? 0,
-			openingNotifiedStudentIds: openingNotifiedByClass.get(row.id) ?? [],
-		})),
+		classes: classRows.map((row) => {
+			const type: ClassType = knownClassTypes.has(row.type)
+				? (row.type as ClassType)
+				: "ielts";
+			return {
+				id: row.id,
+				name: row.name,
+				level: normalizeClassLevel(type, row.level),
+				type,
+				skills: parseSkills(row.skills),
+				mode: row.mode,
+				syllabusId: row.syllabusId,
+				schedule: row.schedule,
+				sessionsTotal: row.sessionsTotal,
+				sessionsDone: row.sessionsDone,
+				status:
+					row.status === "paused" ? ("paused" as const) : ("active" as const),
+				startDate: row.startDate,
+				tuitionFee: row.tuitionFee ?? null,
+				schedulingMode: row.schedulingMode ?? "auto",
+				notes: row.notes,
+				openingConfirmedAt: row.openingConfirmedAt
+					? row.openingConfirmedAt.toISOString()
+					: null,
+				openingNote: row.openingNote ?? "",
+				openingAnnouncementVersion: row.openingAnnouncementVersion ?? 0,
+				openingNotifiedStudentIds: openingNotifiedByClass.get(row.id) ?? [],
+			};
+		}),
 		enrollments: enrollmentRows.map((row) => ({
 			id: row.id,
 			classId: row.classId,
@@ -850,18 +893,23 @@ export async function loadSnapshot(
 			status: row.status,
 			createdAt: row.createdAt.toISOString(),
 		})),
-		syllabi: syllabusRows.map((row) => ({
-			id: row.id,
-			name: row.name,
-			level: row.level,
-			type: knownClassTypes.has(row.type) ? (row.type as ClassType) : "ielts",
-			skills: parseSkills(row.skills),
-			description: row.description,
-			classId: row.classId,
-			sourceTemplateId: row.sourceTemplateId,
-			totalLessons: row.totalLessons,
-			modules: modulesBySyllabus.get(row.id) ?? [],
-		})),
+		syllabi: syllabusRows.map((row) => {
+			const type: ClassType = knownClassTypes.has(row.type)
+				? (row.type as ClassType)
+				: "ielts";
+			return {
+				id: row.id,
+				name: row.name,
+				level: normalizeClassLevel(type, row.level),
+				type,
+				skills: parseSkills(row.skills),
+				description: row.description,
+				classId: row.classId,
+				sourceTemplateId: row.sourceTemplateId,
+				totalLessons: row.totalLessons,
+				modules: modulesBySyllabus.get(row.id) ?? [],
+			};
+		}),
 		lessons: scheduledRows.map((row) => ({
 			id: row.id,
 			classId: row.classId,
@@ -1012,7 +1060,7 @@ export async function loadSnapshot(
 			lessonNumber: row.lessonNumber ?? null,
 			topic: row.topic ?? null,
 			lang: row.lang,
-			wordCount: vocabWordDeckIds.filter((w) => w.deckId === row.id).length,
+			wordCount: vocabWordCountByDeck.get(row.id) ?? 0,
 			createdAt: row.createdAt.toISOString(),
 			sourceLibraryDeckId: row.sourceLibraryDeckId ?? null,
 			sourceDeckId: row.sourceDeckId ?? null,
@@ -1056,6 +1104,8 @@ export async function loadSnapshot(
 						row.recordingExpiresAt.getTime() <= now.getTime(),
 				);
 			const hasRecordingVideo = Boolean(row.recordingStorageKey) && !isExpired;
+			const isPartialR2 = hasRecordingVideo && Boolean(row.recordingPartial);
+			const exposeZoomLink = !isExpired && (!hasRecordingVideo || isPartialR2);
 			const effectiveStatus = isExpired ? "expired" : row.recordingStatus;
 			const recordingSource: RecordingSource | null = hasRecordingVideo
 				? "r2"
@@ -1068,11 +1118,10 @@ export async function loadSnapshot(
 				date: row.date,
 				joinUrl: row.joinUrl,
 				zoomMeetingId: row.zoomMeetingId ?? null,
-				recordingPassword:
-					hasRecordingVideo || isExpired
-						? null
-						: (row.recordingPassword ?? null),
-				recordingUrl: hasRecordingVideo || isExpired ? "" : row.recordingUrl,
+				recordingPassword: exposeZoomLink
+					? (row.recordingPassword ?? null)
+					: null,
+				recordingUrl: exposeZoomLink ? row.recordingUrl : "",
 				recordingStatus: effectiveStatus,
 				recordingError: isExpired ? null : (row.recordingError ?? null),
 				recordingSyncedAt: row.recordingSyncedAt
@@ -1090,6 +1139,7 @@ export async function loadSnapshot(
 					? row.recordingExpiresAt.toISOString()
 					: null,
 				recordingZoomTrashStatus: row.recordingZoomTrashStatus,
+				recordingPartial: isPartialR2,
 			};
 		}),
 	};

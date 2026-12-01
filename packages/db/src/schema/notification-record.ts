@@ -50,6 +50,8 @@ export const notificationRecord = sqliteTable(
 			.notNull()
 			.default("queued"),
 		retryCount: integer("retry_count").notNull().default(0),
+		/** Số lần gửi lại thủ công (tăng nguyên tử khi requeue để tách khóa Resend Idempotency-Key). */
+		resendEpoch: integer("resend_epoch").notNull().default(0),
 		lastError: text("last_error"),
 		sentAt: integer("sent_at", { mode: "timestamp_ms" }),
 		readAt: integer("read_at", { mode: "timestamp_ms" }),

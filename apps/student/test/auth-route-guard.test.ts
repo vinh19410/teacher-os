@@ -171,7 +171,7 @@ describe("_auth route beforeLoad role guard", () => {
 		expect(mocks.syncStudentSessionUser).toHaveBeenCalledWith(null);
 		expect(mocks.clearSessionCache).toHaveBeenCalledTimes(1);
 		expect(mocks.signOut).not.toHaveBeenCalled();
-		expect(noticeStore.get(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe("1");
+		expect(noticeStore.get(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe("student");
 	});
 
 	it("auto-redirects admin session to /admin without calling signOut", async () => {
@@ -195,7 +195,7 @@ describe("_auth route beforeLoad role guard", () => {
 		expect(mocks.syncStudentSessionUser).toHaveBeenCalledWith(null);
 		expect(mocks.clearSessionCache).toHaveBeenCalledTimes(1);
 		expect(mocks.signOut).not.toHaveBeenCalled();
-		expect(noticeStore.get(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe("1");
+		expect(noticeStore.get(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe("student");
 	});
 
 	it("redirects session with missing role to /login (fail-closed) without calling signOut", async () => {

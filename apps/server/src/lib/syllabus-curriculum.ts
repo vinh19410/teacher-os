@@ -1,3 +1,4 @@
+import { normalizeClassLevel } from "@teacher-os/api/contracts";
 import { classTable } from "@teacher-os/db/schema/class";
 import {
 	material,
@@ -245,7 +246,10 @@ export function buildImportBatch(
 			id: copyId,
 			orgId,
 			name: template.name,
-			level: template.level,
+			level: normalizeClassLevel(
+				template.type === "communication" ? "communication" : "ielts",
+				template.level,
+			),
 			type: template.type,
 			skills: template.skills,
 			description: template.description,
@@ -350,7 +354,10 @@ export function buildSyncBatch(
 			.update(syllabus)
 			.set({
 				name: template.name,
-				level: template.level,
+				level: normalizeClassLevel(
+					template.type === "communication" ? "communication" : "ielts",
+					template.level,
+				),
 				type: template.type,
 				skills: template.skills,
 				description: template.description,

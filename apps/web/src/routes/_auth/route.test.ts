@@ -1,13 +1,13 @@
 import { WRONG_ROLE_NOTICE_STORAGE_KEY } from "@teacher-os/auth/wrong-role-notice";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockGetCachedSession, mockClearSessionCache, mockSignOut } = vi.hoisted(
-	() => ({
+const { mockGetCachedSession, mockClearSessionCache, mockSignOut, mockReauth } =
+	vi.hoisted(() => ({
 		mockGetCachedSession: vi.fn(),
 		mockClearSessionCache: vi.fn(),
 		mockSignOut: vi.fn(),
-	}),
-);
+		mockReauth: vi.fn(),
+	}));
 
 vi.mock("@/lib/auth-client", () => ({
 	authClient: {
@@ -16,6 +16,11 @@ vi.mock("@/lib/auth-client", () => ({
 		clearSessionCache: mockClearSessionCache,
 	},
 	getCachedSession: mockGetCachedSession,
+	getServerUrl: (base?: string) => base ?? "http://localhost:8000",
+}));
+
+vi.mock("@/lib/reauth", () => ({
+	reauth: mockReauth,
 }));
 
 import { Route } from "./route";
@@ -194,7 +199,7 @@ describe("_auth route beforeLoad guard", () => {
 		});
 		expect(mockClearSessionCache).toHaveBeenCalledTimes(1);
 		expect(mockSignOut).not.toHaveBeenCalled();
-		expect(noticeStore.get(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe("1");
+		expect(noticeStore.get(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe("teacher");
 	});
 
 	it("auto-redirects admin session to /admin without calling signOut", async () => {
@@ -224,6 +229,7 @@ describe("_auth route beforeLoad guard", () => {
 		});
 		expect(mockClearSessionCache).toHaveBeenCalledTimes(1);
 		expect(mockSignOut).not.toHaveBeenCalled();
+		expect(noticeStore.get(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe("teacher");
 	});
 
 	it("forwards allowStale: true on preload and avoids clearing cache on preload failure", async () => {
@@ -291,5 +297,140 @@ describe("_auth route beforeLoad guard", () => {
 		});
 		expect(mockClearSessionCache).toHaveBeenCalledTimes(1);
 		expect(noticeStore.has(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe(false);
+	});
+
+	it("uses staleWhileRevalidate on warm navigation and handles revocation, role change, transient error, undefined role, and user change (#960)", async () => {
+		const { getAppQueryClient, resetAppQueryClientForTest } = await import(
+			"@/lib/query-client"
+		);
+		const { kernelQueryKey } = await import("@/lib/repos/kernel");
+		const { resetRoleBlockedForTest } = await import("@/lib/role-block");
+		const assignSpy = vi.fn();
+		const reloadSpy = vi.fn();
+		vi.stubGlobal("window", {
+			location: { assign: assignSpy, reload: reloadSpy },
+		});
+
+		const teacherSession = {
+			data: {
+				user: {
+					id: "u-t1",
+					name: "Cô Lan",
+					email: "lan@test.local",
+					role: "teacher",
+				},
+				session: { id: "s-1" },
+			},
+			error: null,
+		};
+
+		try {
+			resetAppQueryClientForTest();
+			resetRoleBlockedForTest();
+			const qc = getAppQueryClient();
+			qc.setQueryData(kernelQueryKey, { ok: true });
+
+			let capturedOpts:
+				| {
+						staleWhileRevalidate?: boolean;
+						onRevalidated?: (fresh: unknown, stale?: unknown) => void;
+						onRevalidateStart?: () => void;
+						onRevalidateEnd?: () => void;
+				  }
+				| undefined;
+			mockGetCachedSession.mockImplementation(async (opts) => {
+				capturedOpts = opts;
+				return teacherSession;
+			});
+
+			const res = await callBeforeLoad({
+				location: {
+					href: "/classes",
+				} as unknown as BeforeLoadContext["location"],
+			});
+			expect(res).toEqual({ session: teacherSession });
+			expect(capturedOpts?.staleWhileRevalidate).toBe(true);
+
+			// Transient 503 -> stay put
+			capturedOpts?.onRevalidated?.(
+				{ data: null, error: { status: 503 } },
+				teacherSession,
+			);
+			expect(mockReauth).not.toHaveBeenCalled();
+
+			// Missing role (role: undefined) -> stay put (no loop)
+			capturedOpts?.onRevalidated?.(
+				{ data: { user: { id: "u-t1" }, session: { id: "s-1" } }, error: null },
+				teacherSession,
+			);
+			expect(assignSpy).not.toHaveBeenCalled();
+
+			// Cross-role -> clear cache, mark notice, assign /student WITHOUT signOut
+			capturedOpts?.onRevalidated?.(
+				{
+					data: {
+						user: { id: "u-s1", role: "student" },
+						session: { id: "s-2" },
+					},
+					error: null,
+				},
+				teacherSession,
+			);
+			expect(mockSignOut).not.toHaveBeenCalled();
+			expect(mockClearSessionCache).toHaveBeenCalledTimes(1);
+			expect(noticeStore.get(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe("teacher");
+			expect(assignSpy).toHaveBeenCalledWith("/student");
+
+			// Cross-account teacher -> clear cache & QueryClient + reload
+			capturedOpts?.onRevalidated?.(
+				{
+					data: {
+						user: { id: "u-t2", role: "teacher" },
+						session: { id: "s-3" },
+					},
+					error: null,
+				},
+				teacherSession,
+			);
+			expect(qc.getQueryData(kernelQueryKey)).toBeUndefined();
+			expect(reloadSpy).toHaveBeenCalledTimes(1);
+
+			// Revoked session -> reauth()
+			capturedOpts?.onRevalidated?.(
+				{ data: null, error: null },
+				teacherSession,
+			);
+			expect(mockReauth).toHaveBeenCalledTimes(1);
+
+			// Race guard: 403 ACCOUNT_STUDENT_ROLE arriving via QueryCache.onError while
+			// SWR is in flight stays deferred and is suppressed if onRevalidated redirects.
+			const { HttpError } = await import("@/lib/kernel-load-state");
+			const { ACCOUNT_ERROR_CODES } = await import("@teacher-os/api/contracts");
+			const { isRoleBlocked } = await import("@/lib/role-block");
+			capturedOpts?.onRevalidateStart?.();
+			qc.getQueryCache().config.onError?.(
+				Object.assign(new HttpError(403, "student role"), {
+					code: ACCOUNT_ERROR_CODES.STUDENT_ON_TEACHER_APP,
+					reason: ACCOUNT_ERROR_CODES.STUDENT_ON_TEACHER_APP,
+				}),
+				{} as never,
+			);
+			expect(isRoleBlocked()).toBe(false);
+			capturedOpts?.onRevalidated?.(
+				{
+					data: {
+						user: { id: "u-s2", role: "student" },
+						session: { id: "s-4" },
+					},
+					error: null,
+				},
+				teacherSession,
+			);
+			capturedOpts?.onRevalidateEnd?.();
+			expect(isRoleBlocked()).toBe(false);
+		} finally {
+			resetAppQueryClientForTest();
+			resetRoleBlockedForTest();
+		}
 	});
 });

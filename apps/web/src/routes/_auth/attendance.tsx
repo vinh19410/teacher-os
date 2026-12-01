@@ -19,6 +19,7 @@ import {
 	type DailyAttendanceSession,
 	isSessionPaused,
 } from "@/lib/attendance-draft";
+import { getAppQueryClient } from "@/lib/query-client";
 import {
 	DailyAttendanceApiError,
 	dailyAttendanceQuery,
@@ -82,6 +83,17 @@ export function validateAttendanceSearch(
 
 export const Route = createFileRoute("/_auth/attendance")({
 	validateSearch: validateAttendanceSearch,
+	loaderDeps: ({ search }) => ({ date: search.date }),
+	loader: ({ preload, deps }) => {
+		if (preload || typeof window === "undefined") return;
+		const queryClient = getAppQueryClient();
+		void queryClient
+			.prefetchQuery(dailyAttendanceQuery(deps.date))
+			.catch(() => undefined);
+		void queryClient
+			.prefetchQuery(overdueAttendanceQuery(todayISOVietnam()))
+			.catch(() => undefined);
+	},
 	component: AttendanceRoute,
 });
 
@@ -101,7 +113,7 @@ function sessionKey(
 		: `legacy:${session.classId}:${session.time}`;
 }
 
-export function AttendanceRoute() {
+function AttendanceRoute() {
 	const search = Route.useSearch();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();

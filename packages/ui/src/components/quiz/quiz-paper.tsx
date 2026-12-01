@@ -251,18 +251,12 @@ function QuizMcqManyCard({
 				.filter((text) => text.length > 0 && !isEmptyRichText(text)),
 		),
 	);
-	const fallbackNote =
-		ownExplanations.length === 0
-			? (reviewInfos.find(
-					(info) => info.note.trim().length > 0 && !isEmptyRichText(info.note),
-				)?.note ?? null)
-			: null;
-	const explanations =
-		ownExplanations.length > 0
-			? ownExplanations
-			: fallbackNote
-				? [fallbackNote]
-				: [];
+	const explanations = ownExplanations;
+	const hasPendingExplanation = reviewInfos.some(
+		(info) =>
+			info.explanationGenerating &&
+			!(info.explanation && !isEmptyRichText(info.explanation)),
+	);
 
 	const toggleLetter = (letter: string) => {
 		if (reviewMode) return;
@@ -441,44 +435,55 @@ function QuizMcqManyCard({
 					);
 				})}
 			</div>
-			{reviewMode && (keyLetters.size > 0 || explanations.length > 0) && (
-				<div
-					data-testid="quiz-review-item"
-					className="mt-2 border-border border-t pt-2 text-[13px]"
-				>
-					{keyLetters.size > 0 && (
-						<p className="text-muted-foreground">
-							Đáp án:{" "}
-							<span className="font-medium font-mono text-verdict-correct">
-								{optionLetters
-									.filter((letter) => keyLetters.has(letter))
-									.join(", ") || [...keyLetters].join(", ")}
-							</span>
-							{k >= 2 && (
-								<span className="ml-1 text-muted-foreground text-xs">
-									(không tính thứ tự)
+			{reviewMode &&
+				(keyLetters.size > 0 ||
+					explanations.length > 0 ||
+					hasPendingExplanation) && (
+					<div
+						data-testid="quiz-review-item"
+						className="mt-2 border-border border-t pt-2 text-[13px]"
+					>
+						{keyLetters.size > 0 && (
+							<p className="text-muted-foreground">
+								Đáp án:{" "}
+								<span className="font-medium font-mono text-verdict-correct">
+									{optionLetters
+										.filter((letter) => keyLetters.has(letter))
+										.join(", ") || [...keyLetters].join(", ")}
 								</span>
-							)}
-						</p>
-					)}
-					{explanations.map((text, index) => (
-						<details
-							key={`${index}-${text.slice(0, 20)}`}
-							className="mt-1.5"
-							data-testid="quiz-review-explanation"
-						>
-							<summary className="cursor-pointer select-none rounded-sm font-medium text-primary focus-visible:outline-2 focus-visible:outline-ring">
-								Giải thích
-							</summary>
-							<RichTextBody
-								text={text}
-								legacyWhitespace="pre-wrap"
-								className="mt-1 text-muted-foreground leading-[1.55]"
-							/>
-						</details>
-					))}
-				</div>
-			)}
+								{k >= 2 && (
+									<span className="ml-1 text-muted-foreground text-xs">
+										(không tính thứ tự)
+									</span>
+								)}
+							</p>
+						)}
+						{explanations.map((text, index) => (
+							<details
+								key={`${index}-${text.slice(0, 20)}`}
+								className="mt-1.5"
+								data-testid="quiz-review-explanation"
+							>
+								<summary className="cursor-pointer select-none rounded-sm font-medium text-primary focus-visible:outline-2 focus-visible:outline-ring">
+									Giải thích
+								</summary>
+								<RichTextBody
+									text={text}
+									legacyWhitespace="pre-wrap"
+									className="mt-1 text-muted-foreground leading-[1.55]"
+								/>
+							</details>
+						))}
+						{hasPendingExplanation && (
+							<p
+								data-testid="quiz-review-explanation-pending"
+								className="mt-1.5 text-muted-foreground text-xs"
+							>
+								Đang tạo giải thích bằng AI…
+							</p>
+						)}
+					</div>
+				)}
 		</fieldset>
 	);
 }

@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
-import { expect, type Page, test } from "@playwright/test";
+import { fileURLToPath } from "node:url";
+import { expect, type Page, type Request, test } from "@playwright/test";
 import { verifyStudentEmailFromMailLog } from "./helpers";
 import { type QuizFixture, seedQuizFixture } from "./helpers-quiz";
 import { LMS_ORIGIN, STUDENT_BASE_URL } from "./origins";
@@ -99,6 +100,16 @@ function captureJsonGets(page: Page, urlPart: string): CapturedJson[] {
 			});
 	});
 	return captured;
+}
+
+/** Bấm «Nộp bài» trên header rồi xác nhận trong alertdialog «Xác nhận nộp bài» (#981). */
+async function confirmCompleteSubmit(page: Page): Promise<void> {
+	await page.getByRole("button", { name: "Nộp bài" }).click();
+	const confirmDialog = page.getByRole("alertdialog", {
+		name: "Xác nhận nộp bài",
+	});
+	await expect(confirmDialog).toBeVisible();
+	await confirmDialog.getByRole("button", { name: "Nộp bài" }).click();
 }
 
 /** Sign in through the portal login form (fresh context → sign-in tab). */
@@ -560,7 +571,7 @@ test.describe("Student quiz take & review", () => {
 			).toHaveText("—");
 		}
 
-		// Detail: verdict chips + Đáp án + Giải thích (note reveal). The
+		// Detail: verdict chips + Đáp án + Giải thích AI (không fallback note). The
 		// review-mode navigator line lives on this screen, not the summary.
 		await page.getByRole("link", { name: "Xem chi tiết bài làm" }).click();
 		await expect(page).toHaveURL(/\/detail$/);
@@ -589,7 +600,7 @@ test.describe("Student quiz take & review", () => {
 		await expect(q2.getByTestId("quiz-review-chip")).toHaveText("A");
 		await expect(q2.getByText("Đáp án: C")).toBeVisible();
 		// Câu sai: hàng đáp án đúng được đánh dấu (#351).
-		await expect(q2.getByText("Đáp án đúng")).toBeVisible();
+		await expect(q2.getByText("Đáp án đúng", { exact: true })).toBeVisible();
 		const q3 = page.locator('[data-question="2"]');
 		await expect(q3.getByTestId("quiz-review-item")).toHaveAttribute(
 			"data-verdict",
@@ -597,10 +608,16 @@ test.describe("Student quiz take & review", () => {
 		);
 		await expect(q3.getByTestId("quiz-review-chip")).toHaveText("Chưa trả lời");
 		// Bỏ qua: key vẫn được đánh dấu (chỉ verdict=correct ẩn nhãn).
-		await expect(q3.getByText("Đáp án đúng")).toBeVisible();
+		await expect(q3.getByText("Đáp án đúng", { exact: true })).toBeVisible();
 
-		await q1.getByText("Giải thích").click();
-		await expect(q1.getByText(NOTE_A)).toBeVisible();
+		await expect(q1.getByTestId("quiz-review-explanation")).toBeVisible({
+			timeout: 15_000,
+		});
+		await q1.getByTestId("quiz-review-explanation").locator("summary").click();
+		await expect(
+			q1.getByText(/Giải thích AI \(GPT-6 Luna\) cho câu 1/),
+		).toBeVisible();
+		await expect(page.locator("body")).not.toContainText(NOTE_A);
 
 		// Overview row flips to the review state after submit.
 		await page.goto(`${STUDENT_BASE_URL}/`);
@@ -723,19 +740,54 @@ test.describe("Student quiz take & review", () => {
 			"Đã trả lời 2/3 câu",
 		);
 
-		// Drain variant: fill the LAST question and submit immediately — the
-		// 3/3 gate only proves local state, the PATCH is still racing the
-		// 600ms debounce when Nộp bài is clicked.
-		await page.getByLabel("Điền đáp án câu 3").fill("khí hậu ẩm");
-		await expect(page.getByTestId("navigator-progress")).toHaveText(
-			"Đã trả lời 3/3 câu",
-		);
-		await page.getByRole("button", { name: "Nộp bài" }).click();
+		// Drain variant: hold Q3 PATCH in-flight so even across the confirm
+		// dialog (which can exceed the 600ms debounce), we deterministically
+		// prove POST /submit waits for PATCH /answer to settle (#981).
+		let submitRequestCount = 0;
+		const onSubmitReq = (req: Request) => {
+			if (
+				req.method() === "POST" &&
+				/\/api\/student\/attempts\/[^/]+\/submit$/.test(req.url())
+			) {
+				submitRequestCount += 1;
+			}
+		};
+		page.on("request", onSubmitReq);
+		let patchArrivedResolve!: () => void;
+		const patchArrived = new Promise<void>((resolve) => {
+			patchArrivedResolve = resolve;
+		});
+		let releasePatchResolve!: () => void;
+		const releasePatch = new Promise<void>((resolve) => {
+			releasePatchResolve = resolve;
+		});
+		await page.route("**/api/student/attempts/*/answer", async (route) => {
+			if (route.request().method() !== "PATCH") return route.continue();
+			patchArrivedResolve();
+			await releasePatch;
+			await route.continue().catch(() => undefined);
+		});
+		try {
+			await page.getByLabel("Điền đáp án câu 3").fill("khí hậu ẩm");
+			await expect(page.getByTestId("navigator-progress")).toHaveText(
+				"Đã trả lời 3/3 câu",
+			);
+			await confirmCompleteSubmit(page);
+			await patchArrived;
+			expect(submitRequestCount).toBe(0);
+			releasePatchResolve();
 
-		// Counters: the alt answer AND the pre-save last answer both count.
-		await expect(page).toHaveURL(
-			new RegExp(`/learn/quizzes/attempt/${startedAttemptId}`),
-		);
+			// Counters: the alt answer AND the pre-save last answer both count.
+			await expect(page).toHaveURL(
+				new RegExp(`/learn/quizzes/attempt/${startedAttemptId}`),
+			);
+		} finally {
+			releasePatchResolve();
+			page.off("request", onSubmitReq);
+			await page
+				.unroute("**/api/student/attempts/*/answer")
+				.catch(() => undefined);
+		}
 		await expect(page.getByTestId("attempt-correct-count")).toHaveText("2");
 		await expect(page.getByTestId("attempt-correct")).toHaveText("2");
 		await expect(page.getByTestId("attempt-wrong")).toHaveText("1");
@@ -814,8 +866,101 @@ test.describe("Student quiz take & review", () => {
 			"saved",
 		);
 
-		await page.getByRole("button", { name: "Nộp bài" }).click();
-		await expect(page).toHaveURL(/\/learn\/quizzes\/attempt\//);
+		// #981: bấm Nộp bài khi đã trả lời 4/4 mở hộp thoại xác nhận, không gửi ngay;
+		// Quay lại & Escape đóng dialog và trả focus về nút Nộp bài; kiểm 4 viewport × 2 theme.
+		let submitReqsBeforeConfirm = 0;
+		const trackSubmit = (req: Request) => {
+			if (
+				req.method() === "POST" &&
+				/\/api\/student\/attempts\/[^/]+\/submit$/.test(req.url())
+			) {
+				submitReqsBeforeConfirm += 1;
+			}
+		};
+		page.on("request", trackSubmit);
+		try {
+			const headerSubmitBtn = page.getByRole("button", { name: "Nộp bài" });
+			await headerSubmitBtn.click();
+			const confirmDialog = page.getByRole("alertdialog", {
+				name: "Xác nhận nộp bài",
+			});
+			await expect(confirmDialog).toBeVisible();
+			await expect(confirmDialog).toContainText(
+				"Bạn đã trả lời tất cả 4 câu hỏi.",
+			);
+			await expect(page).toHaveURL(
+				new RegExp(`/learn/quizzes/${assignmentMixedId}`),
+			);
+			expect(submitReqsBeforeConfirm).toBe(0);
+
+			await confirmDialog.getByRole("button", { name: "Quay lại" }).click();
+			await expect(confirmDialog).toHaveCount(0);
+			await expect(headerSubmitBtn).toBeFocused();
+			expect(submitReqsBeforeConfirm).toBe(0);
+
+			await headerSubmitBtn.click();
+			await expect(confirmDialog).toBeVisible();
+			await page.keyboard.press("Escape");
+			await expect(confirmDialog).toHaveCount(0);
+			await expect(headerSubmitBtn).toBeFocused();
+			expect(submitReqsBeforeConfirm).toBe(0);
+
+			await headerSubmitBtn.click();
+			await expect(confirmDialog).toBeVisible();
+
+			const viewports = [
+				{ width: 1440, height: 900, capture: "1440x900" },
+				{ width: 768, height: 1024, capture: "768x1024" },
+				{ width: 375, height: 812, capture: "375x812" },
+				{ width: 320, height: 568, capture: null },
+			] as const;
+
+			for (const theme of ["light", "dark"] as const) {
+				await page.evaluate((isDark) => {
+					document.documentElement.classList.toggle("dark", isDark);
+				}, theme === "dark");
+				for (const vp of viewports) {
+					await page.setViewportSize({ width: vp.width, height: vp.height });
+					const layout = await page.evaluate(() => ({
+						overflowX:
+							document.documentElement.scrollWidth >
+							document.documentElement.clientWidth,
+						clientWidth: document.documentElement.clientWidth,
+					}));
+					expect(
+						layout.overflowX,
+						`confirm dialog overflow at ${vp.width}x${vp.height} ${theme}`,
+					).toBe(false);
+					const box = await confirmDialog.boundingBox();
+					expect(box).not.toBeNull();
+					if (box) {
+						expect(box.x).toBeGreaterThanOrEqual(0);
+						expect(box.x + box.width).toBeLessThanOrEqual(vp.width + 1);
+					}
+					if (process.env.CAPTURE_POT_ISSUE === "981" && vp.capture) {
+						await page.screenshot({
+							path: fileURLToPath(
+								new URL(
+									`../../../plans/reports/981-submit-confirm-${vp.capture}-${theme}.png`,
+									import.meta.url,
+								),
+							),
+						});
+					}
+				}
+			}
+			await page.evaluate(() => {
+				document.documentElement.classList.remove("dark");
+			});
+			await page.setViewportSize({ width: 1280, height: 720 });
+			expect(submitReqsBeforeConfirm).toBe(0);
+
+			await confirmDialog.getByRole("button", { name: "Nộp bài" }).click();
+			await expect(page).toHaveURL(/\/learn\/quizzes\/attempt\//);
+			expect(submitReqsBeforeConfirm).toBe(1);
+		} finally {
+			page.off("request", trackSubmit);
+		}
 		await expect(page.getByTestId("attempt-correct-count")).toHaveText("4");
 
 		// Review screen giữ nguyên cấu trúc cụm đã làm + split-pane như take.
@@ -936,7 +1081,7 @@ test.describe("Student quiz take & review", () => {
 			"data-state",
 			"saved",
 		);
-		await page.getByRole("button", { name: "Nộp bài" }).click();
+		await confirmCompleteSubmit(page);
 		await page.getByRole("link", { name: "Xem chi tiết bài làm" }).click();
 		await expect(page).toHaveURL(/\/detail$/);
 		await expect(
@@ -1063,7 +1208,7 @@ test.describe("Student quiz take & review", () => {
 			"saved",
 		);
 
-		await page.getByRole("button", { name: "Nộp bài" }).click();
+		await confirmCompleteSubmit(page);
 		await expect(page).toHaveURL(/\/learn\/quizzes\/attempt\//);
 		await expect(page.getByTestId("attempt-correct-count")).toHaveText("4");
 
@@ -1146,8 +1291,8 @@ test.describe("Student quiz take & review", () => {
 			"answer-v2.mp3",
 		);
 
-		// Nộp → summary hiện bài nói, nghe lại được, không có score card.
-		await submitButton.click();
+		// Nộp → xác nhận dialog → summary hiện bài nói, nghe lại được, không có score card.
+		await confirmCompleteSubmit(page);
 		await expect(
 			page.getByRole("heading", { name: "Bài nói của bạn" }),
 		).toBeVisible();

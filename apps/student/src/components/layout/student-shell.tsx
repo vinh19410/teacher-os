@@ -1,9 +1,9 @@
 import { useRouterState } from "@tanstack/react-router";
 import { WRONG_ROLE_NOTICE_STORAGE_KEY } from "@teacher-os/auth/wrong-role-notice";
 import { AppShell as Shell } from "@teacher-os/ui/components/app-shell/app-shell";
+import { BrandMark } from "@teacher-os/ui/components/brand-mark";
 import { ThemeToggle } from "@teacher-os/ui/components/theme-toggle";
 import { WrongRoleNotice } from "@teacher-os/ui/components/wrong-role-notice";
-import { GraduationCap } from "lucide-react";
 import type { ReactNode } from "react";
 import { AvatarMenuContent } from "@/components/layout/avatar-menu";
 import { NotificationBell } from "@/components/layout/notification-bell";
@@ -65,14 +65,7 @@ export function StudentShell({
 			}
 			linkComponent={StudentShellLink}
 			navLabel="Điều hướng học viên"
-			logo={
-				<span
-					aria-hidden="true"
-					className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground"
-				>
-					<GraduationCap className="size-4" />
-				</span>
-			}
+			logo={<BrandMark />}
 			dismissOnKeyChange={pathname}
 		>
 			{showWrongRoleNotice ? (

@@ -4,6 +4,7 @@ import {
 	useNavigate,
 	useSearch,
 } from "@tanstack/react-router";
+import type { KernelSnapshot } from "@teacher-os/api/contracts";
 import type {
 	CourseCategoryDto,
 	CourseItemDto,
@@ -24,6 +25,7 @@ import { inputCls } from "@/components/ui/field";
 import { PageHead } from "@/components/ui/page-head";
 import { cn } from "@/lib/cn";
 import { isHttpError } from "@/lib/kernel-load-state";
+import { getAppQueryClient } from "@/lib/query-client";
 import { reauth } from "@/lib/reauth";
 import {
 	courseCatalogQueryKey,
@@ -39,6 +41,7 @@ import {
 	updateCourseCategory,
 	updateCourseItem,
 } from "@/lib/repos/courses";
+import { kernelQueryKey } from "@/lib/repos/kernel";
 import { useFinanceRouteGuard } from "@/lib/use-finance-route-guard";
 
 export type CourseStatusFilter = "all" | "active" | "inactive";
@@ -69,6 +72,15 @@ export function validateCoursesSearch(input: {
 
 export const Route = createFileRoute("/_auth/courses/")({
 	validateSearch: validateCoursesSearch,
+	loader: ({ preload }) => {
+		if (preload || typeof window === "undefined") return;
+		const queryClient = getAppQueryClient();
+		const snapshot = queryClient.getQueryData<KernelSnapshot>(kernelQueryKey);
+		if (snapshot?.viewer?.canAccessFinance !== true) return;
+		void queryClient
+			.prefetchQuery(courseCatalogQueryOptions())
+			.catch(() => undefined);
+	},
 	component: CoursesRoute,
 });
 

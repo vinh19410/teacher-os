@@ -790,6 +790,11 @@ test("author answer explanation, preserve through preview and test-builder updat
 			"saved",
 		);
 		await studentPage.getByRole("button", { name: "Nộp bài" }).click();
+		const confirmDialog = studentPage.getByRole("alertdialog", {
+			name: "Xác nhận nộp bài",
+		});
+		await expect(confirmDialog).toBeVisible();
+		await confirmDialog.getByRole("button", { name: "Nộp bài" }).click();
 		await expect(studentPage).toHaveURL(/\/learn\/quizzes\/attempt\//);
 
 		await studentPage

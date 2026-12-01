@@ -16,6 +16,7 @@ import {
 	ROLE_HOME_PATH,
 	resolveAllowlistRole,
 	resolvePostAuthRedirect,
+	resolvePostAuthRedirectWithNotice,
 	resolveRequestApp,
 	resolveUserRole,
 	roleHomePath,
@@ -460,6 +461,122 @@ describe("resolvePostAuthRedirect", () => {
 			expect(resolvePostAuthRedirect("student", payload), payload).toBe(
 				"/student",
 			);
+		}
+	});
+});
+
+describe("resolvePostAuthRedirectWithNotice", () => {
+	test("reports deniedArea for clean foreign portal paths", () => {
+		expect(resolvePostAuthRedirectWithNotice("student", "/teacher")).toEqual({
+			target: "/student",
+			deniedArea: "teacher",
+		});
+		expect(resolvePostAuthRedirectWithNotice("student", "/teacher/")).toEqual({
+			target: "/student",
+			deniedArea: "teacher",
+		});
+		expect(
+			resolvePostAuthRedirectWithNotice("student", "/teacher/dashboard?tab=1"),
+		).toEqual({
+			target: "/student",
+			deniedArea: "teacher",
+		});
+		expect(
+			resolvePostAuthRedirectWithNotice("student", "%2Fteacher%2Fclasses"),
+		).toEqual({
+			target: "/student",
+			deniedArea: "teacher",
+		});
+		expect(
+			resolvePostAuthRedirectWithNotice("student", "/admin/library"),
+		).toEqual({
+			target: "/student",
+			deniedArea: "admin",
+		});
+		expect(
+			resolvePostAuthRedirectWithNotice("teacher", "/student/schedule"),
+		).toEqual({
+			target: "/teacher",
+			deniedArea: "student",
+		});
+		expect(
+			resolvePostAuthRedirectWithNotice("admin", "/teacher/leads"),
+		).toEqual({
+			target: "/admin",
+			deniedArea: "teacher",
+		});
+	});
+
+	test("returns deniedArea: null for same-role paths and preserves destination", () => {
+		expect(
+			resolvePostAuthRedirectWithNotice("student", "/student/schedule?x=1"),
+		).toEqual({
+			target: "/student/schedule?x=1",
+			deniedArea: null,
+		});
+	});
+
+	test("keeps deniedArea: null on traversal and backslash payloads, including triple-encoded %2e%2e", () => {
+		const traversalPayloads = [
+			"/student/../teacher/classes",
+			"/student/%2e%2e/admin/library",
+			"/student/%25252e%25252e/teacher/classes",
+			"/student/%252e.%2Fteacher/classes",
+			"/teacher\\foo",
+			"/student/..%2f..%2fteacher",
+		];
+		for (const payload of traversalPayloads) {
+			expect(
+				resolvePostAuthRedirectWithNotice("student", payload),
+				payload,
+			).toEqual({
+				target: "/student",
+				deniedArea: null,
+			});
+		}
+
+		expect(
+			resolvePostAuthRedirectWithNotice(
+				"teacher",
+				"/student/../teacher/classes",
+			),
+		).toEqual({
+			target: "/teacher",
+			deniedArea: null,
+		});
+
+		// Clean foreign pathname with '..' inside query string still identifies deniedArea.
+		expect(
+			resolvePostAuthRedirectWithNotice(
+				"student",
+				"/teacher/classes?note=a..b",
+			),
+		).toEqual({
+			target: "/student",
+			deniedArea: "teacher",
+		});
+	});
+
+	test("returns deniedArea: null for external, non-portal, and empty returnUrls", () => {
+		const nonPortal = [
+			"https://evil.example/teacher",
+			"//evil.example/teacher",
+			"/teacher2/classes",
+			"/",
+			"/login",
+			"/pay/tok-1",
+			null,
+			undefined,
+			"",
+		];
+		for (const value of nonPortal) {
+			expect(
+				resolvePostAuthRedirectWithNotice("student", value),
+				String(value),
+			).toEqual({
+				target: "/student",
+				deniedArea: null,
+			});
 		}
 	});
 });

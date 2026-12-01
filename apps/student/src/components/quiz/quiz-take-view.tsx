@@ -9,7 +9,14 @@ import {
 	buildQuizPartsFromGroups,
 	isAnsweredValue,
 } from "@teacher-os/api/lib/quiz-parts";
+import {
+	isShadowingQuiz,
+	parseShadowingProgress,
+	type ShadowingSentenceProgress,
+	serializeShadowingProgress,
+} from "@teacher-os/api/lib/shadowing";
 import { countWords } from "@teacher-os/api/lib/word-count";
+import { Button } from "@teacher-os/ui/components/button";
 import { QuizEssayFooter } from "@teacher-os/ui/components/quiz/quiz-essay-footer";
 import { QuizNavigator } from "@teacher-os/ui/components/quiz/quiz-navigator";
 import { QuizPaper } from "@teacher-os/ui/components/quiz/quiz-paper";
@@ -19,6 +26,8 @@ import {
 	QuizReadingSplitLayout,
 } from "@teacher-os/ui/components/quiz/quiz-reading-layout";
 import { QuizSpeakingFooter } from "@teacher-os/ui/components/quiz/quiz-speaking-footer";
+import { ShadowingLessonWorkspace } from "@teacher-os/ui/components/quiz/shadowing-lesson-workspace";
+import { ThemeToggle } from "@teacher-os/ui/components/theme-toggle";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import Loader from "@/components/loader";
@@ -139,6 +148,116 @@ export function resolveSubmitDisabledReason({
 	return null;
 }
 
+export interface SubmitDialogCopy {
+	title: string;
+	description: string;
+	tone: "default" | "danger";
+}
+
+/**
+ * Quyết định tiêu đề, mô tả và mức cảnh báo của hộp thoại xác nhận nộp bài:
+ * giữ nguyên 4 nhánh cảnh báo (`tone: "danger"`) khi còn thiếu câu/thiếu từ,
+ * và trả về 4 nhánh xác nhận bình thường (`tone: "default"`) khi đã làm đủ (#981).
+ */
+export function resolveSubmitDialogCopy({
+	unansweredCount,
+	totalQuestions,
+	isWriting,
+	isSpeaking,
+	isShadowing = false,
+	hasHybridWriting,
+	essayGuardOpen,
+	essayEmpty,
+	wordCount,
+	minWords,
+}: {
+	unansweredCount: number;
+	totalQuestions: number;
+	isWriting: boolean;
+	isSpeaking: boolean;
+	isShadowing?: boolean;
+	hasHybridWriting: boolean;
+	essayGuardOpen: boolean;
+	essayEmpty: boolean;
+	wordCount: number;
+	minWords: number | null;
+}): SubmitDialogCopy {
+	if (isShadowing) {
+		if (unansweredCount > 0) {
+			return {
+				title: "Bạn còn câu chưa luyện",
+				description: `Bạn còn ${unansweredCount} câu chưa luyện shadowing. Bạn có muốn nộp bài để lưu kết quả không? Sau khi nộp, bạn vẫn có thể nghe và luyện lại ở màn chi tiết.`,
+				tone: "danger",
+			};
+		}
+		return {
+			title: "Xác nhận nộp bài",
+			description: `Bạn đã luyện tất cả ${totalQuestions} câu shadowing. Sau khi nộp, bạn có thể xem tổng kết và luyện lại câu yếu.`,
+			tone: "default",
+		};
+	}
+	if (unansweredCount > 0 && essayGuardOpen) {
+		return {
+			title: "Còn câu chưa trả lời và bài viết chưa hoàn chỉnh",
+			description: `Bạn còn ${unansweredCount} câu trắc nghiệm chưa trả lời và ${
+				essayEmpty
+					? "phần Writing đang để trống"
+					: `bài viết có ${wordCount}/${minWords ?? 0} từ`
+			}. Bạn có muốn nộp bài ngay không?`,
+			tone: "danger",
+		};
+	}
+	if (essayGuardOpen) {
+		return {
+			title: essayEmpty ? "Bạn chưa viết bài" : "Bài viết chưa đủ số từ",
+			description: essayEmpty
+				? "Bài viết đang trống. Bạn có muốn nộp bài không? Sau khi nộp, bạn không thể sửa bài viết."
+				: `Bài viết có ${wordCount}/${minWords ?? 0} từ. Bài thi IELTS thiếu từ sẽ bị trừ điểm. Bạn có muốn nộp bài không? Sau khi nộp, bạn không thể sửa bài viết.`,
+			tone: "danger",
+		};
+	}
+	if (unansweredCount > 0) {
+		return {
+			title: "Bạn còn câu hỏi chưa làm",
+			description: `Bạn còn ${unansweredCount} câu hỏi chưa làm. Bạn có muốn nộp bài không? Sau khi nộp, bạn không thể thay đổi đáp án.`,
+			tone: "danger",
+		};
+	}
+	if (isSpeaking) {
+		return {
+			title: "Xác nhận nộp bài",
+			description:
+				"File bài nói đã tải lên sẽ được gửi đi. Sau khi nộp, bạn không thể thay đổi bài nói. Bạn có muốn nộp bài không?",
+			tone: "default",
+		};
+	}
+	if (isWriting) {
+		return {
+			title: "Xác nhận nộp bài",
+			description: `Bài viết của bạn có ${wordCount} từ. Sau khi nộp, bạn không thể sửa bài viết. Bạn có muốn nộp bài không?`,
+			tone: "default",
+		};
+	}
+	if (hasHybridWriting) {
+		return {
+			title: "Xác nhận nộp bài",
+			description:
+				totalQuestions > 0
+					? `Bạn đã hoàn thành ${totalQuestions} câu hỏi và bài viết (${wordCount} từ). Sau khi nộp, bạn không thể thay đổi bài làm. Bạn có muốn nộp bài không?`
+					: `Bài viết của bạn có ${wordCount} từ. Sau khi nộp, bạn không thể sửa bài viết. Bạn có muốn nộp bài không?`,
+			tone: "default",
+		};
+	}
+	return {
+		title: "Xác nhận nộp bài",
+		description:
+			totalQuestions > 0
+				? `Bạn đã trả lời tất cả ${totalQuestions} câu hỏi. Sau khi nộp, bạn không thể thay đổi đáp án. Bạn có muốn nộp bài không?`
+				: "Sau khi nộp, bạn không thể thay đổi bài làm. Bạn có muốn nộp bài không?",
+		tone: "default",
+	};
+}
+
 export function QuizTakeError({ error }: { error: unknown }) {
 	if (isTeacherOnStudentPortalError(error)) {
 		return <Loader />;
@@ -194,7 +313,8 @@ export function QuizTakeView({
 	const attemptId = attempt?.id ?? null;
 
 	const [resumeConfirmed, setResumeConfirmed] = useState(false);
-	const [guardOpen, setGuardOpen] = useState(false);
+	const [guardAttemptId, setGuardAttemptId] = useState<string | null>(null);
+	const submitInFlightRef = useRef(false);
 	const [currentQuestion, setCurrentQuestion] = useState<number | null>(null);
 	const [authBanner, setAuthBanner] = useState(false);
 	// Dùng identity key thay cho boolean + useEffect reset để tránh race
@@ -228,6 +348,8 @@ export function QuizTakeView({
 	const sourceKey = `${sourceKind}:${sourceId}`;
 	const isWriting = detail?.skill === "writing";
 	const isSpeaking = detail?.skill === "speaking";
+	const isShadowing =
+		detail !== null && isShadowingQuiz(detail.questions, detail.type);
 	const hybridWriting = detail?.writing ?? null;
 	const hasHybridWriting = hybridWriting !== null;
 
@@ -293,9 +415,12 @@ export function QuizTakeView({
 			? gateLifecycleRef.current.hydratedEssay
 			: serverEssay;
 
-	const serverHasAnswers =
-		Object.keys(effectiveServerAnswers).length > 0 ||
-		(hasHybridWriting && effectiveServerEssay.trim().length > 0);
+	const serverHasAnswers = isShadowing
+		? Object.values(effectiveServerAnswers).some(
+				(raw) => parseShadowingProgress(raw) !== null,
+			)
+		: Object.keys(effectiveServerAnswers).length > 0 ||
+			(hasHybridWriting && effectiveServerEssay.trim().length > 0);
 	// Dialog resume chỉ khi vào lại attempt đang làm ĐÃ có answers trên server
 	// (Selfomy parity); phiên vừa bấm Bắt đầu từ gate/intro đi thẳng vào bài làm.
 	const needsResumeDialog =
@@ -396,12 +521,32 @@ export function QuizTakeView({
 			detail ? formatQuizDueText({ due: detail.due, dueAt: detail.dueAt }) : "",
 		[detail],
 	);
+	const shadowingSentences = useMemo(
+		() =>
+			isShadowing && detail
+				? detail.questions.map((question) => ({
+						stem: question.stem,
+						translation: question.translation,
+					}))
+				: [],
+		[detail, isShadowing],
+	);
+
 	// Trước khi store tồn tại (frame đầu sau start hoặc resume chưa confirm),
 	// UI đọc effectiveServerAnswers — string index vẫn tra cứu được theo key số ở runtime.
 	const answers = store ? snapshot.answers : effectiveServerAnswers;
-	const unansweredCount = allQuestions.filter(
-		({ q }) => !isAnsweredValue(answers[q]),
-	).length;
+	const shadowingProgressByIndex = useMemo(() => {
+		const map: Record<number, ShadowingSentenceProgress | undefined> = {};
+		if (!isShadowing) return map;
+		for (let i = 0; i < shadowingSentences.length; i += 1) {
+			const parsed = parseShadowingProgress(answers[i]);
+			if (parsed) map[i] = parsed;
+		}
+		return map;
+	}, [answers, isShadowing, shadowingSentences.length]);
+	const unansweredCount = isShadowing
+		? shadowingSentences.filter((_, i) => !shadowingProgressByIndex[i]).length
+		: allQuestions.filter(({ q }) => !isAnsweredValue(answers[q])).length;
 	// Đếm từ Writing (#304) hoặc phần Writing của bài gộp (#574).
 	const hybridEssayText = essayStore
 		? (essaySnapshot.answers[0] ?? "")
@@ -451,6 +596,7 @@ export function QuizTakeView({
 			window.location.assign(attemptSummaryHref(submittedId));
 		},
 		onError: (error) => {
+			submitInFlightRef.current = false;
 			if (error instanceof QuizSubmitSkippedError) return;
 			if (isStudentOrgMismatchError(error)) {
 				const alreadyHalted =
@@ -500,13 +646,54 @@ export function QuizTakeView({
 		setCurrentQuestion(q);
 		scrollToQuestion(q);
 	};
+	const haltedReason = snapshot.halted ?? essaySnapshot.halted;
+	const submitDisabledReason =
+		attempt !== null
+			? resolveSubmitDisabledReason({
+					attemptStatus: attempt.status,
+					needsResumeDialog,
+					isSubmitting: submitMutation.isPending,
+					haltedReason,
+					isSpeaking,
+					hasMedia: media !== null,
+					mediaUploading,
+					hasPrimaryStore: store !== null,
+					hasHybridWriting,
+					hasEssayStore: essayStore !== null,
+				})
+			: null;
+	const submitDisabled = attempt === null || submitDisabledReason !== null;
+	const guardOpen =
+		guardAttemptId !== null &&
+		attemptId !== null &&
+		guardAttemptId === attemptId &&
+		!submitDisabled;
+
 	const handleSubmitClick = () => {
-		if (essayGuardOpen || unansweredCount > 0) {
-			setGuardOpen(true);
-			return;
-		}
+		if (submitDisabled || attemptId === null) return;
+		setGuardAttemptId(attemptId);
+	};
+	const handleConfirmSubmit = () => {
+		if (submitDisabled || submitInFlightRef.current) return;
+		submitInFlightRef.current = true;
+		setGuardAttemptId(null);
 		submitMutation.mutate();
 	};
+
+	useEffect(() => {
+		if (
+			guardAttemptId !== null &&
+			(attemptId === null || guardAttemptId !== attemptId || submitDisabled)
+		) {
+			setGuardAttemptId(null);
+		}
+	}, [guardAttemptId, attemptId, submitDisabled]);
+
+	useEffect(() => {
+		if (attemptId !== null || submitInFlightRef.current) {
+			submitInFlightRef.current = false;
+		}
+	}, [attemptId]);
 
 	// Audio streaming & reading annotations: gọi hook TRƯỚC mọi early return để
 	// không đổi số hook khi attempt chuyển từ null -> in_progress (Rules of Hooks).
@@ -688,6 +875,8 @@ export function QuizTakeView({
 									Bài viết
 									{minWords !== null && ` · tối thiểu ${minWords} từ`}
 								</>
+							) : isShadowing ? (
+								<>{allQuestions.length} câu shadowing · nghe mẫu và nói đuổi</>
 							) : (
 								<>
 									{allQuestions.length} câu hỏi
@@ -710,7 +899,6 @@ export function QuizTakeView({
 		);
 	}
 
-	const haltedReason = snapshot.halted ?? essaySnapshot.halted;
 	const combinedSaveState: QuizSaveState =
 		snapshot.saveState === "error" ||
 		(hasHybridWriting && essaySnapshot.saveState === "error")
@@ -719,19 +907,18 @@ export function QuizTakeView({
 					(hasHybridWriting && essaySnapshot.saveState === "saving")
 				? "saving"
 				: "saved";
-	const submitDisabledReason = resolveSubmitDisabledReason({
-		attemptStatus: attempt.status,
-		needsResumeDialog,
-		isSubmitting: submitMutation.isPending,
-		haltedReason,
+	const submitDialogCopy = resolveSubmitDialogCopy({
+		unansweredCount,
+		totalQuestions: allQuestions.length,
+		isWriting,
 		isSpeaking,
-		hasMedia: media !== null,
-		mediaUploading,
-		hasPrimaryStore: store !== null,
+		isShadowing,
 		hasHybridWriting,
-		hasEssayStore: essayStore !== null,
+		essayGuardOpen,
+		essayEmpty,
+		wordCount,
+		minWords,
 	});
-	const submitDisabled = submitDisabledReason !== null;
 	// Writing thay navigator số câu bằng footer đếm từ (#304) — giữ testid
 	// navigator-progress nên helper e2e openPaper dùng chung được.
 	const navigator = isSpeaking ? (
@@ -778,6 +965,7 @@ export function QuizTakeView({
 						}
 					/>
 				) : null}
+				{isShadowing ? <ThemeToggle /> : null}
 			</QuizRuntimeHeader>
 			{authBanner && (
 				<div
@@ -799,7 +987,49 @@ export function QuizTakeView({
 					nộp bài bình thường.
 				</div>
 			)}
-			{splitPane ? (
+			{isShadowing ? (
+				<main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6">
+					<ShadowingLessonWorkspace
+						mode="take"
+						title={detail.title}
+						hideTitle
+						level={detail.level}
+						intro={detail.intro}
+						sentences={shadowingSentences}
+						progressByIndex={shadowingProgressByIndex}
+						onCommitProgress={(index, next) =>
+							handleAnswer(index, serializeShadowingProgress(next))
+						}
+						onResetProgress={() => {
+							for (let i = 0; i < shadowingSentences.length; i += 1) {
+								if (shadowingProgressByIndex[i] || answers[i]) {
+									handleAnswer(i, "");
+								}
+							}
+						}}
+						shortcutsDisabled={
+							needsResumeDialog ||
+							guardOpen ||
+							uploadBlocker.status === "blocked"
+						}
+						hasAudio={Boolean(detail.hasAudio)}
+						audioSrc={audioSrc}
+						audioLoading={audioLoading}
+						audioError={audioError ? "Không tải được audio toàn bài." : null}
+						onRetryAudio={retryAudio}
+						summaryActions={
+							<Button
+								type="button"
+								size="sm"
+								onClick={handleSubmitClick}
+								disabled={submitDisabled}
+							>
+								Nộp bài
+							</Button>
+						}
+					/>
+				</main>
+			) : splitPane ? (
 				<div className="flex min-h-0 flex-1 flex-col">
 					<QuizReadingSplitLayout
 						fillParent
@@ -908,35 +1138,12 @@ export function QuizTakeView({
 			<QuizSubmitGuardDialog
 				open={guardOpen}
 				unansweredCount={unansweredCount}
-				// Copy riêng cho Writing (#304): nộp trống / thiếu từ là cảnh báo,
-				// học viên vẫn xác nhận nộp được.
-				title={
-					unansweredCount > 0 && essayGuardOpen
-						? "Còn câu chưa trả lời và bài viết chưa hoàn chỉnh"
-						: essayGuardOpen
-							? essayEmpty
-								? "Bạn chưa viết bài"
-								: "Bài viết chưa đủ số từ"
-							: undefined
-				}
-				description={
-					unansweredCount > 0 && essayGuardOpen
-						? `Bạn còn ${unansweredCount} câu trắc nghiệm chưa trả lời và ${
-								essayEmpty
-									? "phần Writing đang để trống"
-									: `bài viết có ${wordCount}/${minWords ?? 0} từ`
-							}. Bạn có muốn nộp bài ngay không?`
-						: essayGuardOpen
-							? essayEmpty
-								? "Bài viết đang trống. Bạn có muốn nộp bài không? Sau khi nộp, bạn không thể sửa bài viết."
-								: `Bài viết có ${wordCount}/${minWords ?? 0} từ. Bài thi IELTS thiếu từ sẽ bị trừ điểm. Bạn có muốn nộp bài không? Sau khi nộp, bạn không thể sửa bài viết.`
-							: undefined
-				}
-				onConfirm={() => {
-					setGuardOpen(false);
-					submitMutation.mutate();
-				}}
-				onCancel={() => setGuardOpen(false)}
+				title={submitDialogCopy.title}
+				description={submitDialogCopy.description}
+				tone={submitDialogCopy.tone}
+				confirmDisabled={submitDisabled}
+				onConfirm={handleConfirmSubmit}
+				onCancel={() => setGuardAttemptId(null)}
 			/>
 		</div>
 	);

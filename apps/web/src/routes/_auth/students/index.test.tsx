@@ -23,7 +23,16 @@ vi.mock("@tanstack/react-router", async () =>
 	(await import("@/test/router-mock")).routerMock(),
 );
 
-import { StudentsRoute } from "./index";
+import { Route as StudentsRouteDef } from "./index";
+
+const StudentsRoute =
+	(
+		StudentsRouteDef as unknown as {
+			options?: { component?: React.ComponentType };
+			component?: React.ComponentType;
+		}
+	).options?.component ??
+	(StudentsRouteDef as unknown as { component: React.ComponentType }).component;
 
 function startServer() {
 	return startKernelServer(

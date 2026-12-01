@@ -1,6 +1,11 @@
 import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 import type { QuizAttemptDetail, QuizVerdict } from "@teacher-os/api/contracts";
 import { buildQuizPartsFromGroups } from "@teacher-os/api/lib/quiz-parts";
+import {
+	isShadowingQuiz,
+	parseShadowingProgress,
+	type ShadowingSentenceProgress,
+} from "@teacher-os/api/lib/shadowing";
 import { countWords } from "@teacher-os/api/lib/word-count";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
 import { RichTextBody } from "@teacher-os/ui/components/assignments/rich-text-body";
@@ -13,6 +18,9 @@ import {
 	isReadingSplitPane,
 	QuizReadingSplitLayout,
 } from "@teacher-os/ui/components/quiz/quiz-reading-layout";
+import { ShadowingLessonWorkspace } from "@teacher-os/ui/components/quiz/shadowing-lesson-workspace";
+import { ThemeToggle } from "@teacher-os/ui/components/theme-toggle";
+import { Loader2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import Loader from "@/components/loader";
 import { AttemptGradeCard } from "@/components/quiz/attempt-grade-card";
@@ -83,10 +91,93 @@ function AttemptDetailPage() {
 	if (attemptQuery.isPending || !attempt) {
 		return <Loader />;
 	}
-	return <AttemptDetailScreen attempt={attempt} />;
+	return <AttemptDetailScreen key={attempt.id} attempt={attempt} />;
 }
 
-function AttemptDetailScreen({ attempt }: { attempt: QuizAttemptDetail }) {
+function ShadowingDetailBody({
+	attempt,
+	quizData,
+	audioSrc,
+	audioLoading,
+	audioError,
+	retryAudio,
+}: {
+	attempt: QuizAttemptDetail;
+	quizData: NonNullable<ReturnType<typeof useStudentQuizDetail>["data"]>;
+	audioSrc: string | null;
+	audioLoading: boolean;
+	audioError: boolean;
+	retryAudio: () => void;
+}) {
+	const initialShadowingProgress = useMemo(() => {
+		const map: Record<number, ShadowingSentenceProgress | undefined> = {};
+		for (let i = 0; i < attempt.questions.length; i += 1) {
+			const parsed = parseShadowingProgress(attempt.questions[i]?.answer);
+			if (parsed) map[i] = parsed;
+		}
+		return map;
+	}, [attempt.questions]);
+	const [rehearsalProgress, setRehearsalProgress] = useState<
+		Record<number, ShadowingSentenceProgress | undefined>
+	>(initialShadowingProgress);
+
+	const sentences = attempt.questions.map((q) => ({
+		stem: q.stem,
+		translation: q.translation,
+	}));
+
+	return (
+		<div className="flex min-h-svh flex-col bg-muted/30">
+			<header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-border border-b bg-background/95 px-4 backdrop-blur">
+				<div className="flex min-w-0 items-center gap-2">
+					<Link to="/" className={cn(buttonVariants({ variant: "ghost" }))}>
+						Thoát
+					</Link>
+					<Link
+						to="/learn/quizzes/attempt/$attemptId"
+						params={{ attemptId: attempt.id }}
+						aria-label="Quay lại trang kết quả"
+						className="rounded-md px-2 py-1 text-primary text-sm underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-hot"
+					>
+						← Kết quả
+					</Link>
+					<h1 className="truncate font-semibold text-[15px] tracking-tight">
+						{attempt.title}
+					</h1>
+				</div>
+				<ThemeToggle />
+			</header>
+			<main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6">
+				<ShadowingLessonWorkspace
+					key={attempt.id}
+					mode="review"
+					title={attempt.title}
+					hideTitle
+					level={quizData.level}
+					intro={quizData.intro}
+					sentences={sentences}
+					progressByIndex={rehearsalProgress}
+					onCommitProgress={(index, next) =>
+						setRehearsalProgress((prev) => ({ ...prev, [index]: next }))
+					}
+					onResetProgress={() => setRehearsalProgress({})}
+					hasAudio={Boolean(attempt.hasAudio || quizData.hasAudio)}
+					audioSrc={audioSrc}
+					audioLoading={audioLoading}
+					audioError={audioError ? "Không tải được audio toàn bài." : null}
+					onRetryAudio={retryAudio}
+					transcript={attempt.transcript}
+				/>
+			</main>
+		</div>
+	);
+}
+
+export function AttemptDetailScreen({
+	attempt,
+}: {
+	attempt: QuizAttemptDetail;
+}) {
 	const quizQuery = useStudentQuizDetail(attemptTakeSource(attempt));
 	const [currentQuestion, setCurrentQuestion] = useState<number | null>(null);
 	const audioSource: QuizTakeSource | null =
@@ -152,11 +243,13 @@ function AttemptDetailScreen({ attempt }: { attempt: QuizAttemptDetail }) {
 						alts: question.alts,
 						answer: question.answer,
 						note: attempt.note,
-						// #358: giải thích riêng của câu (chỉ có sau nộp) — review
-						// item ưu tiên field này, fallback note chung của đề.
+						// #358: giải thích riêng của câu (chỉ có sau nộp) — giáo viên soạn
+						// hoặc GPT-6 Luna sinh.
 						...(question.explanation
 							? { explanation: question.explanation }
-							: {}),
+							: attempt.explanationStatus === "generating"
+								? { explanationGenerating: true }
+								: {}),
 					},
 				]),
 			),
@@ -175,8 +268,28 @@ function AttemptDetailScreen({ attempt }: { attempt: QuizAttemptDetail }) {
 		quizQuery.data?.passage ?? "",
 	);
 
+	// Snapshot-first: ưu tiên type trong câu hỏi + attempt.type trước chrome hiện tại.
+	const isShadowing = isShadowingQuiz(
+		attempt.questions,
+		attempt.type ?? quizQuery.data?.type,
+	);
+
 	if (quizQuery.isPending || !quizQuery.data) {
 		return <Loader />;
+	}
+
+	if (isShadowing) {
+		return (
+			<ShadowingDetailBody
+				key={attempt.id}
+				attempt={attempt}
+				quizData={quizQuery.data}
+				audioSrc={audioSrc}
+				audioLoading={audioLoading}
+				audioError={audioError}
+				retryAudio={retryAudio}
+			/>
+		);
 	}
 
 	const navigator = (
@@ -250,6 +363,21 @@ function AttemptDetailScreen({ attempt }: { attempt: QuizAttemptDetail }) {
 			)}
 		</section>
 	) : null;
+	const explanationBanner =
+		attempt.explanationStatus === "generating" ? (
+			<div
+				data-testid="quiz-explanation-generating"
+				role="status"
+				aria-live="polite"
+				className="mb-4 flex items-center gap-2 rounded-lg border border-border bg-card px-3.5 py-2.5 text-muted-foreground text-sm"
+			>
+				<Loader2 className="size-4 shrink-0 animate-spin motion-reduce:animate-none" />
+				<span>
+					Đang tạo giải thích bằng AI cho đề này… Kết quả sẽ tự động hiển thị
+					sau vài giây.
+				</span>
+			</div>
+		) : null;
 	return (
 		<div className="flex min-h-svh flex-col bg-muted/30">
 			<header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-border border-b bg-background/95 px-4 backdrop-blur">
@@ -277,6 +405,7 @@ function AttemptDetailScreen({ attempt }: { attempt: QuizAttemptDetail }) {
 					annotations={{ mode: "readonly", items: readingAnnotations }}
 				>
 					<div className="mx-auto w-full max-w-[720px]">
+						{explanationBanner}
 						<QuizPaper
 							detail={quizQuery.data}
 							parts={parts}
@@ -300,6 +429,7 @@ function AttemptDetailScreen({ attempt }: { attempt: QuizAttemptDetail }) {
 			) : (
 				<>
 					<main className="mx-auto w-full max-w-[720px] flex-1 px-4 py-6">
+						{explanationBanner}
 						<QuizPaper
 							detail={quizQuery.data}
 							parts={parts}

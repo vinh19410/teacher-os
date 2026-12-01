@@ -10,7 +10,7 @@ export const Route = createFileRoute("/_auth/vocab/")({
 	component: VocabHubRoute,
 });
 
-export function VocabHubRoute() {
+function VocabHubRoute() {
 	const { data } = useData();
 	const [tab, setTab] = useState<"decks" | "progress">("decks");
 

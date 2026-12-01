@@ -17,6 +17,7 @@ import type {
 	KernelVocabGroupRow,
 	KernelVocabSuggestionRow,
 } from "@teacher-os/api/contracts";
+import { classTypeUsesBand } from "@teacher-os/api/contracts";
 import type { SyllabusBankMaterialRef } from "@teacher-os/api/material-contracts";
 
 export interface Student {
@@ -344,7 +345,9 @@ export const CLASS_TYPE_LABELS: Record<ClassType, string> = {
 
 /** One-line class summary: "Band 7.0 · Writing, Speaking · Online". */
 export function classMeta(c: ClassGroup): string {
-	return [c.level, c.skills.join(", "), c.mode].filter(Boolean).join(" · ");
+	return [classTypeUsesBand(c.type) ? c.level : "", c.skills.join(", "), c.mode]
+		.filter(Boolean)
+		.join(" · ");
 }
 export function fmtVND(n: number): string {
 	return `${n.toLocaleString("vi-VN")}đ`;

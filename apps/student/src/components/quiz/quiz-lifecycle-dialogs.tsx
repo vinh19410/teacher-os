@@ -32,49 +32,76 @@ export function QuizDialog({
 	const descriptionId = useId();
 	const helperId = useId();
 	const cardRef = useRef<HTMLDivElement>(null);
+	const onCancelRef = useRef(onCancel);
+	onCancelRef.current = onCancel;
 
 	useEffect(() => {
 		if (!open) return;
-		cardRef.current?.focus();
+		const prev =
+			document.activeElement instanceof HTMLElement
+				? document.activeElement
+				: null;
+		const cardEl = cardRef.current;
+		cardEl?.focus();
+
+		const handleKeyDown = (event: KeyboardEvent) => {
+			if (event.key === "Escape") {
+				event.preventDefault();
+				onCancelRef.current();
+				return;
+			}
+			if (event.key !== "Tab" || cardRef.current === null) return;
+			const focusables = Array.from(
+				cardRef.current.querySelectorAll<HTMLElement>(
+					"button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])",
+				),
+			).filter(
+				(el) =>
+					!el.hasAttribute("disabled") &&
+					el.getAttribute("aria-disabled") !== "true",
+			);
+			if (focusables.length === 0) return;
+			const first = focusables[0];
+			const last = focusables[focusables.length - 1];
+			const active = document.activeElement;
+			const outsideCard = active === null || !cardRef.current.contains(active);
+			if (
+				event.shiftKey &&
+				(active === cardRef.current || active === first || outsideCard)
+			) {
+				event.preventDefault();
+				last.focus();
+			} else if (!event.shiftKey && (active === last || outsideCard)) {
+				event.preventDefault();
+				first.focus();
+			}
+		};
+
+		document.addEventListener("keydown", handleKeyDown);
+		return () => {
+			document.removeEventListener("keydown", handleKeyDown);
+			const active = document.activeElement;
+			const focusInsideOrLost =
+				active === null ||
+				active === document.body ||
+				Boolean(cardEl?.contains(active));
+			if (
+				focusInsideOrLost &&
+				prev !== null &&
+				prev !== document.body &&
+				prev.isConnected &&
+				!prev.hasAttribute("disabled") &&
+				prev.getAttribute("aria-disabled") !== "true"
+			) {
+				prev.focus();
+			}
+		};
 	}, [open]);
 
 	if (!open) return null;
 
-	const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
-		if (event.key === "Escape") {
-			event.preventDefault();
-			onCancel();
-			return;
-		}
-		if (event.key !== "Tab" || cardRef.current === null) return;
-		const focusables = Array.from(
-			cardRef.current.querySelectorAll<HTMLElement>(
-				"button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])",
-			),
-		).filter(
-			(el) =>
-				!el.hasAttribute("disabled") &&
-				el.getAttribute("aria-disabled") !== "true",
-		);
-		if (focusables.length === 0) return;
-		const first = focusables[0];
-		const last = focusables[focusables.length - 1];
-		const active = document.activeElement;
-		const outsideCard = active === null || !cardRef.current.contains(active);
-		if (
-			event.shiftKey &&
-			(active === cardRef.current || active === first || outsideCard)
-		) {
-			event.preventDefault();
-			last.focus();
-		} else if (!event.shiftKey && (active === last || outsideCard)) {
-			event.preventDefault();
-			first.focus();
-		}
-	};
-
 	return (
-		<div className="fixed inset-0 z-[60] flex items-center justify-center bg-primary/40 p-4">
+		<div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4">
 			<div
 				ref={cardRef}
 				role="alertdialog"
@@ -84,8 +111,7 @@ export function QuizDialog({
 					helperText ? `${descriptionId} ${helperId}` : descriptionId
 				}
 				tabIndex={-1}
-				onKeyDown={handleKeyDown}
-				className="w-full max-w-sm rounded-[var(--radius-lg)] border border-border bg-background p-5 shadow-lg focus-visible:outline-2 focus-visible:outline-hot"
+				className="max-h-[calc(100dvh-2rem)] w-full max-w-sm overflow-y-auto rounded-lg border border-border bg-card p-5 text-card-foreground shadow-lg focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
 			>
 				<h2 id={titleId} className="font-semibold text-foreground">
 					{title}
@@ -105,11 +131,12 @@ export function QuizDialog({
 						{helperText}
 					</p>
 				)}
-				<div className="mt-5 flex justify-end gap-2">
-					<Button variant="ghost" onClick={onCancel}>
+				<div className="mt-5 flex flex-wrap justify-end gap-2">
+					<Button type="button" variant="ghost" onClick={onCancel}>
 						{cancelLabel}
 					</Button>
 					<Button
+						type="button"
 						variant={tone === "danger" ? "destructive" : "default"}
 						onClick={onConfirm}
 						disabled={confirmDisabled}
@@ -172,13 +199,15 @@ export function QuizResumeDialog({
 	);
 }
 
-/** Chốt nộp bài khi còn câu trống (Selfomy parity — đếm câu chưa làm).
- * Đề Writing (#304) truyền copy riêng qua `title`/`description`. */
+/** Chốt nộp bài: giữ cảnh báo `danger` khi còn thiếu bài và xác nhận `default` khi đủ bài.
+ * Đề Writing (#304) và xác nhận nộp đủ (#981) truyền `title`/`description`/`tone`. */
 export function QuizSubmitGuardDialog({
 	open,
 	unansweredCount,
 	title,
 	description,
+	tone = "danger",
+	confirmDisabled,
 	onConfirm,
 	onCancel,
 }: {
@@ -186,6 +215,8 @@ export function QuizSubmitGuardDialog({
 	unansweredCount: number;
 	title?: string;
 	description?: string;
+	tone?: "default" | "danger";
+	confirmDisabled?: boolean;
 	onConfirm: () => void;
 	onCancel: () => void;
 }) {
@@ -201,7 +232,8 @@ export function QuizSubmitGuardDialog({
 			cancelLabel="Quay lại"
 			onConfirm={onConfirm}
 			onCancel={onCancel}
-			tone="danger"
+			confirmDisabled={confirmDisabled}
+			tone={tone}
 		/>
 	);
 }
