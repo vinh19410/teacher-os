@@ -11,7 +11,10 @@ import { notificationRecord, student } from "@teacher-os/db/schema/index";
 import { and, count, desc, eq } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import type { Db, KernelCtx } from "../app";
-import { deliverNotifications } from "../lib/notifications/deliver";
+import {
+	deliverNotifications,
+	sanitizeDeliveryError,
+} from "../lib/notifications/deliver";
 import {
 	notificationDepsFrom,
 	resolveNotificationSendIntervalMs,
@@ -51,47 +54,57 @@ export interface NotificationLogRouteDeps {
 export function notificationLogRoutes(deps: NotificationLogRouteDeps) {
 	const routes = new Hono<Env>();
 
+	function logResendDeliveryError(error: unknown): void {
+		const message = error instanceof Error ? error.message : String(error);
+		console.error(
+			"[notifications] resend deliver failed:",
+			sanitizeDeliveryError(message).rawError,
+		);
+	}
+
 	async function triggerResendDelivery(
 		requeuedIds: string[],
 		requeuedEpochs: Record<string, number>,
 	): Promise<void> {
 		if (requeuedIds.length === 0) return;
-		const notifDeps = notificationDepsFrom(deps);
-		const sendIntervalMs = resolveNotificationSendIntervalMs(notifDeps);
-		const expectedEpochById = new Map<string, number>();
-		for (const id of requeuedIds) {
-			const epoch = requeuedEpochs[id];
-			if (epoch !== undefined) {
-				expectedEpochById.set(id, epoch);
+		try {
+			const notifDeps = notificationDepsFrom(deps);
+			const sendIntervalMs = resolveNotificationSendIntervalMs(notifDeps);
+			const expectedEpochById = new Map<string, number>();
+			for (const id of requeuedIds) {
+				const epoch = requeuedEpochs[id];
+				if (epoch !== undefined) {
+					expectedEpochById.set(id, epoch);
+				}
 			}
-		}
-		const deliverOptions: {
-			retryDelaysMs?: number[];
-			sendIntervalMs?: number;
-			expectedEpochById?: ReadonlyMap<string, number>;
-		} = {};
-		if (notifDeps.retryDelaysMs) {
-			deliverOptions.retryDelaysMs = notifDeps.retryDelaysMs;
-		}
-		if (sendIntervalMs > 0) {
-			deliverOptions.sendIntervalMs = sendIntervalMs;
-		}
-		if (expectedEpochById.size > 0) {
-			deliverOptions.expectedEpochById = expectedEpochById;
-		}
-		const delivery = deliverNotifications(
-			notifDeps.db,
-			notifDeps.mailer,
-			requeuedIds,
-			notifDeps.studentOrigin,
-			Object.keys(deliverOptions).length > 0 ? deliverOptions : undefined,
-		).catch((error) => {
-			console.error("[notifications] resend deliver failed", error);
-		});
-		if (notifDeps.runInBackground) {
-			notifDeps.runInBackground(delivery);
-		} else {
-			await delivery;
+			const deliverOptions: {
+				retryDelaysMs?: number[];
+				sendIntervalMs?: number;
+				expectedEpochById?: ReadonlyMap<string, number>;
+			} = {};
+			if (notifDeps.retryDelaysMs) {
+				deliverOptions.retryDelaysMs = notifDeps.retryDelaysMs;
+			}
+			if (sendIntervalMs > 0) {
+				deliverOptions.sendIntervalMs = sendIntervalMs;
+			}
+			if (expectedEpochById.size > 0) {
+				deliverOptions.expectedEpochById = expectedEpochById;
+			}
+			const delivery = deliverNotifications(
+				notifDeps.db,
+				notifDeps.mailer,
+				requeuedIds,
+				notifDeps.studentOrigin,
+				Object.keys(deliverOptions).length > 0 ? deliverOptions : undefined,
+			).catch(logResendDeliveryError);
+			if (notifDeps.runInBackground) {
+				notifDeps.runInBackground(delivery);
+			} else {
+				await delivery;
+			}
+		} catch (error) {
+			logResendDeliveryError(error);
 		}
 	}
 
