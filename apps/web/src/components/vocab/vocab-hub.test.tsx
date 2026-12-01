@@ -7,10 +7,17 @@ import {
 } from "@teacher-os/api/contracts";
 import { VOCAB_SAMPLE_CSV_CONTENT } from "@teacher-os/api/lib/vocab-csv";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { resetRouterState, routerState } from "@/test/router-mock";
+
+vi.mock("@tanstack/react-router", async () =>
+	(await import("@/test/router-mock")).routerMock(),
+);
+
 import { Route as VocabHubRouteDef } from "@/routes/_auth/vocab/index";
 
-const VocabHubRoute =
+const VocabHubRouteBase =
 	(
 		VocabHubRouteDef as unknown as {
 			options?: { component?: React.ComponentType };
@@ -18,6 +25,17 @@ const VocabHubRoute =
 		}
 	).options?.component ??
 	(VocabHubRouteDef as unknown as { component: React.ComponentType }).component;
+
+function VocabHubRoute() {
+	const [search, setSearch] = useState<Record<string, unknown>>(
+		() => routerState.search,
+	);
+	routerState.search = search;
+	routerState.navigate = vi.fn((opts: { search?: Record<string, unknown> }) => {
+		setSearch(opts.search ?? {});
+	});
+	return <VocabHubRouteBase />;
+}
 
 import {
 	classRow,
@@ -31,6 +49,7 @@ import { VocabDeckList } from "./vocab-deck-list";
 describe("Teacher Vocab Hub, Suggestions & Progress (#363)", () => {
 	afterEach(() => {
 		cleanup();
+		resetRouterState();
 		vi.unstubAllGlobals();
 	});
 
@@ -233,47 +252,65 @@ describe("Teacher Vocab Hub, Suggestions & Progress (#363)", () => {
 			}
 			if (
 				req.method === "GET" &&
-				req.path.startsWith("/api/kernel/vocab/progress")
+				req.path.startsWith("/api/kernel/vocab/progress/overview")
 			) {
+				const todayISO = "2026-10-19";
+				const activity30Days = Array.from({ length: 30 }, (_, i) => {
+					const d = new Date(
+						Date.parse(`${todayISO}T00:00:00Z`) + (i - 29) * 86_400_000,
+					)
+						.toISOString()
+						.slice(0, 10);
+					if (d === "2026-10-18")
+						return { dateISO: d, sessions: 3, correct: 2 };
+					if (d === "2026-10-19")
+						return { dateISO: d, sessions: 5, correct: 5 };
+					return { dateISO: d, sessions: 0, correct: 0 };
+				});
 				return {
 					status: 200,
 					body: {
-						studentId: "st-1",
-						decks: [
+						todayISO,
+						scope: "unassigned",
+						classId: null,
+						students: [
 							{
-								deckId: "deck-indep-1",
-								title: "TOEIC 600 Essential",
-								classId: null,
-								source: "suggested",
-								total: 20,
-								byLevel: [1, 4, 2, 0, 1],
-								dueToday: 3,
-								stateNew: 12,
-								stateReview: 8,
-								lastActivityAt: "2026-10-19T03:00:00.000Z",
-							},
-							{
-								deckId: "libdeck-1",
-								title: "Bài 1: Chào hỏi",
-								classId: null,
-								className: "1000 Từ Cơ Bản",
-								source: "library",
-								total: 10,
-								byLevel: [2, 1, 0, 0, 0],
-								dueToday: 1,
-								stateNew: 7,
-								stateReview: 3,
+								studentId: "st-1",
+								name: "Nguyễn Minh Anh",
+								phone: "0912345678",
+								email: "",
+								streak: 2,
 								lastActivityAt: "2026-10-19T04:00:00.000Z",
+								decks: [
+									{
+										deckId: "deck-indep-1",
+										title: "TOEIC 600 Essential",
+										classId: null,
+										className: "",
+										source: "suggested",
+										total: 20,
+										byLevel: [1, 4, 2, 0, 1],
+										dueToday: 3,
+										stateNew: 12,
+										stateReview: 8,
+										lastActivityAt: "2026-10-19T03:00:00.000Z",
+									},
+									{
+										deckId: "libdeck-1",
+										title: "Bài 1: Chào hỏi",
+										classId: null,
+										className: "1000 Từ Cơ Bản",
+										source: "library",
+										total: 10,
+										byLevel: [2, 1, 0, 0, 0],
+										dueToday: 1,
+										stateNew: 7,
+										stateReview: 3,
+										lastActivityAt: "2026-10-19T04:00:00.000Z",
+									},
+								],
+								activity30Days,
 							},
-						],
-						activity7Days: [
-							{ dateISO: "2026-10-13", sessions: 0, correct: 0 },
-							{ dateISO: "2026-10-14", sessions: 0, correct: 0 },
-							{ dateISO: "2026-10-15", sessions: 0, correct: 0 },
-							{ dateISO: "2026-10-16", sessions: 0, correct: 0 },
-							{ dateISO: "2026-10-17", sessions: 0, correct: 0 },
-							{ dateISO: "2026-10-18", sessions: 3, correct: 2 },
-							{ dateISO: "2026-10-19", sessions: 5, correct: 5 },
 						],
 					},
 				};
@@ -332,9 +369,16 @@ describe("Teacher Vocab Hub, Suggestions & Progress (#363)", () => {
 			).toBe("Đã ẩn");
 		});
 
-		// Close modal and switch to "Tiến độ" tab
+		// Close modal and switch to "Tiến độ" tab -> open student detail sheet
 		fireEvent.click(screen.getByRole("button", { name: "Hủy" }));
 		fireEvent.click(screen.getByRole("tab", { name: "Tiến độ" }));
+
+		await waitFor(() => {
+			expect(
+				screen.getByTestId("vocab-progress-student-row-st-1"),
+			).toBeDefined();
+		});
+		fireEvent.click(screen.getByTestId("vocab-progress-student-row-st-1"));
 
 		await waitFor(() => {
 			expect(
