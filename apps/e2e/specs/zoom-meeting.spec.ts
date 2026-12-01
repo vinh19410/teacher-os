@@ -23,8 +23,23 @@ const VIEWPORTS = [
 	{ name: "mobile", width: 375, height: 812 },
 ] as const;
 const REPORT_DIR = resolve(process.cwd(), "../../plans/reports");
-/** Trần số lượt cron: mỗi lượt reup tối đa 2 buổi, đủ cho 40 buổi xếp trước. */
-const MAX_CRON_TICKS = 20;
+
+async function resetE2eRecordingState(page: Page): Promise<void> {
+	await page.request
+		.post(`${API_ORIGIN}/__e2e/clock`, { data: { nowIso: null } })
+		.catch(() => {});
+	await page.request
+		.post(`${API_ORIGIN}/__e2e/zoom-recording`, {
+			data: {
+				ready: false,
+				downloadError: null,
+				trashError: null,
+				hasMultipleSegments: false,
+				instanceUuid: null,
+			},
+		})
+		.catch(() => {});
+}
 
 async function signUpStudentOnPortal(
 	page: Page,
@@ -66,6 +81,10 @@ async function assertNoHorizontalOverflow(page: Page) {
 
 test.describe("Zoom meeting & R2 recording per session", () => {
 	test.setTimeout(120_000);
+
+	test.beforeEach(async ({ page }) => {
+		await resetE2eRecordingState(page);
+	});
 
 	test("tạo Zoom, reup recording lên R2, chuyển Zoom vào Trash, phát trong modal player và hết hạn sau 90 ngày", async ({
 		page,
@@ -138,44 +157,48 @@ test.describe("Zoom meeting & R2 recording per session", () => {
 			// 2. Fake Zoom có recording -> cron tải MP4 lên R2, commit D1 và gọi Zoom Trash
 			const recToggle = await page.request.post(
 				`${API_ORIGIN}/__e2e/zoom-recording`,
-				{ data: { ready: true, downloadError: null, trashError: null } },
+				{
+					data: {
+						ready: true,
+						downloadError: null,
+						trashError: null,
+						hasMultipleSegments: false,
+						instanceUuid: null,
+					},
+				},
 			);
 			expect(recToggle.status()).toBe(200);
 
 			const afterSessionISO = addDaysISO(todayISO, 2);
 			const syncAtIso = `${afterSessionISO}T05:00:00Z`;
-			// Cron chỉ reup vài buổi mỗi lượt trên toàn bộ local.db dùng chung, nên buổi
-			// Online do spec khác tạo có thể xếp trước: chạy tiếp tới lượt của buổi này.
-			const runCronThenFetchRange = async () => {
-				const cronRes = await page.request.post(
-					`${API_ORIGIN}/__e2e/run-recording-cron`,
-					{ data: { nowIso: syncAtIso } },
-				);
-				expect(cronRes.status()).toBe(200);
-				const cronJson = (await cronRes.json()) as {
-					updated: number;
-					trashCalls: number;
-				};
-				// Kiểm tra API stream Range 206 phía giáo viên + header bảo mật
-				const rangeRes = await page.request.get(
-					`${API_ORIGIN}/api/classes/${classId}/sessions/${tomorrowISO}/recording/video`,
-					{ headers: { Range: "bytes=0-31" } },
-				);
-				return { cronJson, rangeRes };
+			const cronRes = await page.request.post(
+				`${API_ORIGIN}/__e2e/run-recording-cron`,
+				{ data: { nowIso: syncAtIso, classId } },
+			);
+			expect(cronRes.status()).toBe(200);
+			const cronJson = (await cronRes.json()) as {
+				checked: number;
+				updated: number;
+				failed: number;
+				expired: number;
+				trashed: number;
+				trashCalls: number;
 			};
-			let { cronJson, rangeRes: teacherRangeRes } =
-				await runCronThenFetchRange();
-			for (
-				let tick = 1;
-				tick < MAX_CRON_TICKS && teacherRangeRes.status() === 404;
-				tick++
-			) {
-				({ cronJson, rangeRes: teacherRangeRes } =
-					await runCronThenFetchRange());
-			}
+			expect(cronJson).toEqual({
+				checked: 1,
+				updated: 1,
+				failed: 0,
+				expired: 0,
+				trashed: 1,
+				trashCalls: 1,
+			});
+
+			// Kiểm tra API stream Range 206 phía giáo viên + header bảo mật
+			const teacherRangeRes = await page.request.get(
+				`${API_ORIGIN}/api/classes/${classId}/sessions/${tomorrowISO}/recording/video`,
+				{ headers: { Range: "bytes=0-31" } },
+			);
 			expect(teacherRangeRes.status()).toBe(206);
-			expect(cronJson.updated).toBeGreaterThanOrEqual(1);
-			expect(cronJson.trashCalls).toBeGreaterThanOrEqual(1);
 			expect(teacherRangeRes.headers()["content-type"]).toContain("video/mp4");
 			expect(teacherRangeRes.headers()["content-disposition"]).toContain(
 				"inline",
@@ -413,13 +436,25 @@ test.describe("Zoom meeting & R2 recording per session", () => {
 				const expiredIso = `${addDaysISO(afterSessionISO, 91)}T05:00:00Z`;
 				const expireCronRes = await page.request.post(
 					`${API_ORIGIN}/__e2e/run-recording-cron`,
-					{ data: { nowIso: expiredIso } },
+					{ data: { nowIso: expiredIso, classId } },
 				);
 				expect(expireCronRes.status()).toBe(200);
 				const expireCronJson = (await expireCronRes.json()) as {
+					checked: number;
+					updated: number;
+					failed: number;
 					expired: number;
+					trashed: number;
+					trashCalls: number;
 				};
-				expect(expireCronJson.expired).toBeGreaterThanOrEqual(1);
+				expect(expireCronJson).toEqual({
+					checked: 0,
+					updated: 0,
+					failed: 0,
+					expired: 1,
+					trashed: 0,
+					trashCalls: 0,
+				});
 
 				const expiredVideoRes = await studentPage.request.get(
 					`${API_ORIGIN}/api/student/classes/${classId}/sessions/${tomorrowISO}/recording/video`,
@@ -446,20 +481,7 @@ test.describe("Zoom meeting & R2 recording per session", () => {
 				await studentCtx.close();
 			}
 		} finally {
-			await page.request
-				.post(`${API_ORIGIN}/__e2e/clock`, { data: { nowIso: null } })
-				.catch(() => {});
-			await page.request
-				.post(`${API_ORIGIN}/__e2e/zoom-recording`, {
-					data: {
-						ready: false,
-						downloadError: null,
-						trashError: null,
-						hasMultipleSegments: false,
-						instanceUuid: null,
-					},
-				})
-				.catch(() => {});
+			await resetE2eRecordingState(page);
 		}
 	});
 
@@ -539,32 +561,33 @@ test.describe("Zoom meeting & R2 recording per session", () => {
 
 			const afterSessionISO = addDaysISO(todayISO, 2);
 			const syncAtIso = `${afterSessionISO}T05:00:00Z`;
-			let teacherRangeRes = await page.request.get(
+			const cronRes = await page.request.post(
+				`${API_ORIGIN}/__e2e/run-recording-cron`,
+				{ data: { nowIso: syncAtIso, classId } },
+			);
+			expect(cronRes.status()).toBe(200);
+			const cronJson = (await cronRes.json()) as {
+				checked: number;
+				updated: number;
+				failed: number;
+				expired: number;
+				trashed: number;
+				trashCalls: number;
+			};
+			expect(cronJson).toEqual({
+				checked: 1,
+				updated: 1,
+				failed: 0,
+				expired: 0,
+				trashed: 0,
+				trashCalls: 0,
+			});
+
+			const teacherRangeRes = await page.request.get(
 				`${API_ORIGIN}/api/classes/${classId}/sessions/${tomorrowISO}/recording/video`,
 				{ headers: { Range: "bytes=0-31" } },
 			);
-			let lastCronJson = { updated: 0, trashed: 0 };
-			for (
-				let tick = 0;
-				tick < MAX_CRON_TICKS && teacherRangeRes.status() === 404;
-				tick++
-			) {
-				const cronRes = await page.request.post(
-					`${API_ORIGIN}/__e2e/run-recording-cron`,
-					{ data: { nowIso: syncAtIso } },
-				);
-				expect(cronRes.status()).toBe(200);
-				lastCronJson = (await cronRes.json()) as {
-					updated: number;
-					trashed: number;
-				};
-				teacherRangeRes = await page.request.get(
-					`${API_ORIGIN}/api/classes/${classId}/sessions/${tomorrowISO}/recording/video`,
-					{ headers: { Range: "bytes=0-31" } },
-				);
-			}
 			expect(teacherRangeRes.status()).toBe(206);
-			expect(lastCronJson.trashed).toBe(0);
 
 			// Giáo viên mở trang chi tiết lớp -> thấy badge Chỉ lưu đoạn chính, Bản gốc Zoom & mật khẩu trên hàng buổi học.
 			await page.goto(`/teacher/classes/${classId}`);
@@ -649,17 +672,209 @@ test.describe("Zoom meeting & R2 recording per session", () => {
 				await studentCtx.close();
 			}
 		} finally {
-			await page.request
-				.post(`${API_ORIGIN}/__e2e/zoom-recording`, {
+			await resetE2eRecordingState(page);
+		}
+	});
+
+	test("cron recording truyền classId chỉ xử lý đúng lớp đích trên local.db dùng chung và từ chối payload không hợp lệ", async ({
+		page,
+	}) => {
+		const token = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+		const todayISO = vietnamTodayISO();
+		const tomorrowISO = addDaysISO(todayISO, 1);
+		const afterSessionISO = addDaysISO(todayISO, 2);
+		const yesterdayISO = addDaysISO(todayISO, -1);
+
+		await signUpViaApi(page, {
+			name: "Cô Lan Cron Isolation",
+			email: `gv.zoom.iso.${token}@test.local`,
+		});
+
+		const createOnlineManualClassWithSessions = async (
+			name: string,
+			dates: string[],
+		): Promise<string> => {
+			const clsRes = await page.request.post(`${API_ORIGIN}/api/classes`, {
+				headers: { origin: WEB_ORIGIN, "content-type": "application/json" },
+				data: {
+					name,
+					skills: ["Speaking"],
+					mode: "Online",
+					schedulingMode: "manual",
+					schedule: { days: [0], start: "19:00", end: "20:30" },
+					startDate: yesterdayISO,
+				},
+			});
+			expect(clsRes.status()).toBe(201);
+			const { id } = (await clsRes.json()) as { id: string };
+			for (const date of dates) {
+				const sRes = await page.request.post(
+					`${API_ORIGIN}/api/classes/${id}/sessions`,
+					{
+						headers: {
+							origin: WEB_ORIGIN,
+							"content-type": "application/json",
+						},
+						data: {
+							date,
+							time: "19:00",
+							dur: 90,
+							topic: `Topic ${date}`,
+							zoom: "",
+						},
+					},
+				);
+				expect(sRes.status()).toBe(201);
+			}
+			return id;
+		};
+
+		const decoyClassIds: string[] = [];
+		for (let i = 1; i <= 3; i += 1) {
+			decoyClassIds.push(
+				await createOnlineManualClassWithSessions(
+					`Online Decoy ${i} (${token})`,
+					[tomorrowISO, afterSessionISO],
+				),
+			);
+		}
+		const targetClassId = await createOnlineManualClassWithSessions(
+			`Online Target (${token})`,
+			[tomorrowISO],
+		);
+
+		try {
+			const recToggle = await page.request.post(
+				`${API_ORIGIN}/__e2e/zoom-recording`,
+				{
 					data: {
-						ready: false,
+						ready: true,
 						downloadError: null,
 						trashError: null,
 						hasMultipleSegments: false,
 						instanceUuid: null,
 					},
-				})
-				.catch(() => {});
+				},
+			);
+			expect(recToggle.status()).toBe(200);
+
+			const syncAtIso = `${afterSessionISO}T05:00:00Z`;
+			const expiredIso = `${addDaysISO(afterSessionISO, 91)}T05:00:00Z`;
+
+			for (const badPayload of [
+				{ nowIso: syncAtIso, classId: "" },
+				{ nowIso: syncAtIso, classId: "   " },
+				{ nowIso: syncAtIso, classId: 123 },
+			]) {
+				const badRes = await page.request.post(
+					`${API_ORIGIN}/__e2e/run-recording-cron`,
+					{ data: badPayload },
+				);
+				expect(badRes.status()).toBe(400);
+				expect(await badRes.json()).toEqual({ error: "invalid-class-id" });
+			}
+
+			const badDateRes = await page.request.post(
+				`${API_ORIGIN}/__e2e/run-recording-cron`,
+				{ data: { nowIso: "not-a-date", classId: targetClassId } },
+			);
+			expect(badDateRes.status()).toBe(400);
+			expect(await badDateRes.json()).toEqual({ error: "invalid-now-iso" });
+
+			for (const badRawBody of ["[]", "{bad-json", "   "]) {
+				const badBodyRes = await page.request.post(
+					`${API_ORIGIN}/__e2e/run-recording-cron`,
+					{
+						headers: { "content-type": "application/json" },
+						data: badRawBody,
+					},
+				);
+				expect(badBodyRes.status()).toBe(400);
+				expect(await badBodyRes.json()).toEqual({ error: "invalid-body" });
+			}
+
+			const beforeCronRange = await page.request.get(
+				`${API_ORIGIN}/api/classes/${targetClassId}/sessions/${tomorrowISO}/recording/video`,
+				{ headers: { Range: "bytes=0-31" } },
+			);
+			expect(beforeCronRange.status()).toBe(404);
+
+			const targetCronRes = await page.request.post(
+				`${API_ORIGIN}/__e2e/run-recording-cron`,
+				{ data: { nowIso: syncAtIso, classId: targetClassId } },
+			);
+			expect(targetCronRes.status()).toBe(200);
+			expect(await targetCronRes.json()).toEqual({
+				checked: 1,
+				updated: 1,
+				failed: 0,
+				expired: 0,
+				trashed: 1,
+				trashCalls: 1,
+			});
+
+			const targetRangeRes = await page.request.get(
+				`${API_ORIGIN}/api/classes/${targetClassId}/sessions/${tomorrowISO}/recording/video`,
+				{ headers: { Range: "bytes=0-31" } },
+			);
+			expect(targetRangeRes.status()).toBe(206);
+
+			for (const decoyId of decoyClassIds) {
+				const decoyRangeRes = await page.request.get(
+					`${API_ORIGIN}/api/classes/${decoyId}/sessions/${tomorrowISO}/recording/video`,
+					{ headers: { Range: "bytes=0-31" } },
+				);
+				expect(decoyRangeRes.status()).toBe(404);
+			}
+
+			const firstDecoyId = decoyClassIds[0];
+			expect(firstDecoyId).toBeTruthy();
+			const decoyCronRes = await page.request.post(
+				`${API_ORIGIN}/__e2e/run-recording-cron`,
+				{ data: { nowIso: syncAtIso, classId: firstDecoyId } },
+			);
+			expect(decoyCronRes.status()).toBe(200);
+			expect(await decoyCronRes.json()).toEqual({
+				checked: 1,
+				updated: 1,
+				failed: 0,
+				expired: 0,
+				trashed: 1,
+				trashCalls: 1,
+			});
+
+			const decoySyncedRes = await page.request.get(
+				`${API_ORIGIN}/api/classes/${firstDecoyId}/sessions/${tomorrowISO}/recording/video`,
+				{ headers: { Range: "bytes=0-31" } },
+			);
+			expect(decoySyncedRes.status()).toBe(206);
+
+			const targetExpireRes = await page.request.post(
+				`${API_ORIGIN}/__e2e/run-recording-cron`,
+				{ data: { nowIso: expiredIso, classId: targetClassId } },
+			);
+			expect(targetExpireRes.status()).toBe(200);
+			expect(await targetExpireRes.json()).toEqual({
+				checked: 0,
+				updated: 0,
+				failed: 0,
+				expired: 1,
+				trashed: 0,
+				trashCalls: 0,
+			});
+
+			const targetExpiredVideo = await page.request.get(
+				`${API_ORIGIN}/api/classes/${targetClassId}/sessions/${tomorrowISO}/recording/video`,
+			);
+			expect(targetExpiredVideo.status()).toBe(410);
+
+			const decoyStillLiveRes = await page.request.get(
+				`${API_ORIGIN}/api/classes/${firstDecoyId}/sessions/${tomorrowISO}/recording/video`,
+				{ headers: { Range: "bytes=0-31" } },
+			);
+			expect(decoyStillLiveRes.status()).toBe(206);
+		} finally {
+			await resetE2eRecordingState(page);
 		}
 	});
 });

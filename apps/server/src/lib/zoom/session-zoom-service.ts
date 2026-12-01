@@ -2072,11 +2072,41 @@ export async function syncRecordingForOccurrence(
 	};
 }
 
-export async function runRecordingExpiryCron(deps: {
-	db: Db;
-	recordingStore?: RecordingStore;
-	now?: () => Date;
-}): Promise<{ expired: number; failed: number }> {
+export interface RecordingSyncCronOptions {
+	/** Tuỳ chọn giới hạn toàn bộ truy vấn cron vào một lớp cụ thể (fail-closed khi truyền object thiếu hoặc rỗng `classId`). */
+	classId?: string;
+}
+
+type RecordingCronScope =
+	| { scoped: false }
+	| { scoped: true; classId: string | null };
+
+function resolveRecordingCronScope(
+	opts?: RecordingSyncCronOptions,
+): RecordingCronScope {
+	if (opts === undefined) {
+		return { scoped: false };
+	}
+	const trimmed = typeof opts.classId === "string" ? opts.classId.trim() : "";
+	return { scoped: true, classId: trimmed.length > 0 ? trimmed : null };
+}
+
+export async function runRecordingExpiryCron(
+	deps: {
+		db: Db;
+		recordingStore?: RecordingStore;
+		now?: () => Date;
+	},
+	opts?: RecordingSyncCronOptions,
+): Promise<{ expired: number; failed: number }> {
+	const scope = resolveRecordingCronScope(opts);
+	if (scope.scoped && scope.classId === null) {
+		return { expired: 0, failed: 0 };
+	}
+	const classFilter =
+		scope.scoped && scope.classId !== null
+			? [eq(classSessionMeeting.classId, scope.classId)]
+			: [];
 	const now = deps.now ? deps.now() : new Date();
 	const rows = await deps.db
 		.select({
@@ -2086,6 +2116,7 @@ export async function runRecordingExpiryCron(deps: {
 		.from(classSessionMeeting)
 		.where(
 			and(
+				...classFilter,
 				isNotNull(classSessionMeeting.recordingStorageKey),
 				lte(classSessionMeeting.recordingExpiresAt, now),
 			),
@@ -2154,18 +2185,36 @@ export interface RecordingSyncCronResult {
 
 export async function runRecordingSyncCron(
 	deps: ZoomServiceDeps,
+	opts?: RecordingSyncCronOptions,
 ): Promise<RecordingSyncCronResult> {
+	const scope = resolveRecordingCronScope(opts);
+	if (scope.scoped && scope.classId === null) {
+		return {
+			checked: 0,
+			updated: 0,
+			failed: 0,
+			expired: 0,
+			trashed: 0,
+		};
+	}
+	const classFilter =
+		scope.scoped && scope.classId !== null
+			? [eq(classSessionMeeting.classId, scope.classId)]
+			: [];
 	const now = deps.now ? deps.now() : new Date();
 	const monotonicNow = deps.monotonicNow ?? Date.now;
 	const tickStartedMs = monotonicNow();
 	const reupTimeoutMs = deps.reupTimeoutMs ?? ZOOM_REUP_TOTAL_TIMEOUT_MS;
 	const tickBudgetMs = deps.tickBudgetMs ?? CRON_TICK_BUDGET_MS;
 
-	const expiryRes = await runRecordingExpiryCron({
-		db: deps.db,
-		recordingStore: deps.recordingStore,
-		now: () => now,
-	});
+	const expiryRes = await runRecordingExpiryCron(
+		{
+			db: deps.db,
+			recordingStore: deps.recordingStore,
+			now: () => now,
+		},
+		opts,
+	);
 
 	if (!isZoomConfigured(deps.zoom) && !deps.getZoomClient) {
 		return {
@@ -2221,6 +2270,7 @@ export async function runRecordingSyncCron(
 		.from(classSessionMeeting)
 		.where(
 			and(
+				...classFilter,
 				liveR2RecordingSql(nowMs),
 				isNotNull(classSessionMeeting.zoomMeetingId),
 				or(
@@ -2320,6 +2370,7 @@ export async function runRecordingSyncCron(
 		.from(classSessionMeeting)
 		.where(
 			and(
+				...classFilter,
 				isNull(classSessionMeeting.recordingStorageKey),
 				isNotNull(classSessionMeeting.zoomMeetingId),
 				or(

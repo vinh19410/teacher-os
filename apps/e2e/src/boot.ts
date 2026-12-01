@@ -448,17 +448,24 @@ function isLoopbackRemoteAddress(remoteAddress: string | undefined): boolean {
 	);
 }
 
+function isLoopbackRequest(c: {
+	env: unknown;
+	req: { header: (name: string) => string | undefined };
+}): boolean {
+	const env = c.env as
+		| { incoming?: { socket?: { remoteAddress?: string } } }
+		| undefined;
+	return (
+		isLoopbackHostHeader(c.req.header("host")) &&
+		isLoopbackRemoteAddress(env?.incoming?.socket?.remoteAddress)
+	);
+}
+
 // E2E-only helper: tạo/cập nhật idempotent tài khoản credential (admin/teacher/student)
 // mà không mở bất kỳ cờ bypass nào trong `@teacher-os/auth` (giữ 100% parity bảo mật
 // với production khi POST /api/auth/sign-up/email chặn email thuộc ADMIN_EMAILS/TEACHER_EMAILS).
 app.post("/__e2e/seed-user", async (c) => {
-	const env = c.env as
-		| { incoming?: { socket?: { remoteAddress?: string } } }
-		| undefined;
-	if (
-		!isLoopbackHostHeader(c.req.header("host")) ||
-		!isLoopbackRemoteAddress(env?.incoming?.socket?.remoteAddress)
-	) {
+	if (!isLoopbackRequest(c)) {
 		return c.json({ error: "forbidden" }, 403);
 	}
 	const raw: unknown = await c.req.json().catch(() => null);
@@ -597,28 +604,73 @@ app.post("/__e2e/zoom-recording", async (c) => {
 });
 
 app.post("/__e2e/run-recording-cron", async (c) => {
-	const raw: unknown = await c.req.json().catch(() => null);
-	const nowIso =
-		raw &&
-		typeof raw === "object" &&
-		"nowIso" in raw &&
-		typeof raw.nowIso === "string"
-			? raw.nowIso
-			: undefined;
-	const res = await runRecordingSyncCron({
-		db: libsql as unknown as Db,
-		getZoomClient: () => fakeZoom.client,
-		recordingStore,
-		now: () =>
-			nowIso
-				? new Date(nowIso)
-				: runtimeNowMs !== null
-					? new Date(runtimeNowMs)
-					: new Date(),
-	});
+	if (!isLoopbackRequest(c)) {
+		return c.json({ error: "forbidden" }, 403);
+	}
+	const rawText = await c.req.text();
+	let record: Record<string, unknown> = {};
+	if (rawText.length > 0) {
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(rawText);
+		} catch {
+			return c.json({ error: "invalid-body" }, 400);
+		}
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+			return c.json({ error: "invalid-body" }, 400);
+		}
+		record = parsed as Record<string, unknown>;
+	}
+
+	let nowDateMs: number | undefined;
+	if ("nowIso" in record && record.nowIso !== undefined) {
+		if (typeof record.nowIso !== "string") {
+			return c.json({ error: "invalid-now-iso" }, 400);
+		}
+		const ms = Date.parse(record.nowIso);
+		if (!Number.isFinite(ms)) {
+			return c.json({ error: "invalid-now-iso" }, 400);
+		}
+		nowDateMs = ms;
+	}
+
+	let classId: string | undefined;
+	if ("classId" in record && record.classId !== undefined) {
+		if (
+			typeof record.classId !== "string" ||
+			record.classId.trim().length === 0
+		) {
+			return c.json({ error: "invalid-class-id" }, 400);
+		}
+		classId = record.classId.trim();
+	}
+
+	let trashCalls = 0;
+	const scopedZoomClient = {
+		...fakeZoom.client,
+		async trashRecording(meetingId: string) {
+			trashCalls += 1;
+			return fakeZoom.client.trashRecording(meetingId);
+		},
+	};
+
+	const res = await runRecordingSyncCron(
+		{
+			db: libsql as unknown as Db,
+			getZoomClient: () => scopedZoomClient,
+			recordingStore,
+			now: () =>
+				nowDateMs !== undefined
+					? new Date(nowDateMs)
+					: runtimeNowMs !== null
+						? new Date(runtimeNowMs)
+						: new Date(),
+		},
+		classId !== undefined ? { classId } : undefined,
+	);
 	return c.json({
 		...res,
-		trashCalls: fakeZoom.calls.filter((call) => call.method === "trash").length,
+		trashCalls,
 	});
 });
 

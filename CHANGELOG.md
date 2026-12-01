@@ -15,6 +15,9 @@ Quy ước khi cập nhật:
 ### Changed
 - **Giãn nhịp gửi lại thông báo nền và kẹp giới hạn lô requeue (`apps/server`):** chuẩn hoá `resolveNotificationSendIntervalMs` (`550ms` mặc định khi chạy trong `runInBackground`, `0ms` khi đồng bộ và tôn trọng override `notificationSendIntervalMs`) cho `emitNotifications`, `triggerResendDelivery` (`POST /api/notification-logs/resend-failed`), và `POST /api/debt-reminders`; đồng bộ `notificationSendIntervalMs` qua `AppDeps` và các sub-route thông báo; chuyển `POST /api/debt-reminders` sang gửi theo `queuedEmailIds` kèm `.catch` che bí mật qua `sanitizeDeliveryError` trên nhánh nền; và kẹp `filter.limit` trong `requeueFailedNotifications` vào `[1, RESEND_BATCH_LIMIT]` qua `clampRequeueBatchLimit` để bảo đảm truy vấn luôn dưới trần 100 tham số bind của Cloudflare D1 (#1110).
 
+### Fixed
+- **Cô lập cron đồng bộ & hết hạn recording Zoom theo `classId` trong E2E trên `local.db` dùng chung (`apps/server`, `apps/e2e`):** bổ sung `RecordingSyncCronOptions` (`{ classId?: string }`) tuỳ chọn kèm `resolveRecordingCronScope` fail-closed (trả về toàn `0` khi truyền object thiếu/rỗng `classId`) cho `runRecordingExpiryCron` và `runRecordingSyncCron` trên cả 3 truy vấn DB mà giữ nguyên `MAX_CRON_REUP_PER_TICK = 2` và lời gọi production 1 tham số tại `scheduled.ts`; cập nhật `POST /__e2e/run-recording-cron` trong `boot.ts` với loopback guard (`403`), parse body chặt qua `c.req.text()`, validate `nowIso` + trimmed `classId`, và bộ đếm `trashCalls` cục bộ qua `scopedZoomClient`; đồng thời gỡ vòng lặp `MAX_CRON_TICKS` trong `zoom-meeting.spec.ts`, reset đủ 5 cờ `fakeZoom` ở `beforeEach`/`finally` và bổ sung test cô lập reup/expiry/400 (#1011).
+
 ## 2026-11-30
 
 ### Added
