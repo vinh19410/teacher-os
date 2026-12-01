@@ -1,3 +1,6 @@
+import { mkdirSync } from "node:fs";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 import {
 	addDaysISO,
@@ -227,4 +230,139 @@ test("điểm danh tại chỗ trên tab Buổi học & luyện tập (lớp sta
 		.click();
 	await expect(page.getByText("1/1 đã điểm danh")).toHaveCount(1);
 	await expect(page.getByRole("button", { name: "Điểm danh" })).toHaveCount(0);
+});
+
+const POT_REPORT_DIR = fileURLToPath(
+	new URL("../../../plans/reports", import.meta.url),
+);
+
+test("thẻ lớp học giáo viên chỉ hiện STT · loại lớp và ẩn cụm Band · kỹ năng · hình thức (#1117)", async ({
+	page,
+}) => {
+	await signUpViaApi(page);
+
+	const startDate = addDaysISO(vietnamTodayISO(), 1);
+	const headers = {
+		Origin: WEB_ORIGIN,
+		"Content-Type": "application/json",
+	};
+
+	const resIelts = await page.request.post(`${API_ORIGIN}/api/classes`, {
+		data: {
+			name: "[IB] Vy 1-1",
+			type: "ielts",
+			level: "Band 5.5",
+			skills: ["Writing", "Speaking", "Reading", "Listening"],
+			mode: "Offline",
+			templateId: "",
+			schedule: { days: [0, 2], start: "19:00", end: "20:30" },
+			sessionsTotal: 26,
+			startDate,
+		},
+		headers,
+	});
+	expect(resIelts.status(), await resIelts.text()).toBe(201);
+
+	const resComm = await page.request.post(`${API_ORIGIN}/api/classes`, {
+		data: {
+			name: "Giao tiếp công sở",
+			type: "communication",
+			level: "",
+			skills: [],
+			mode: "Online",
+			templateId: "",
+			schedule: { days: [1, 3], start: "18:30", end: "20:00" },
+			sessionsTotal: 16,
+			startDate,
+		},
+		headers,
+	});
+	expect(resComm.status(), await resComm.text()).toBe(201);
+
+	await page.goto("/teacher/classes");
+	await expect(page).toHaveURL(/\/classes$/);
+
+	const ieltsCard = page.locator("button", { hasText: "[IB] Vy 1-1" });
+	await expect(ieltsCard).toBeVisible();
+	await expect(ieltsCard).toContainText("01 · IELTS");
+	await expect(ieltsCard).toContainText("[IB] Vy 1-1");
+	await expect(ieltsCard).toContainText("19:00–20:30");
+	await expect(ieltsCard).toContainText("0 học viên");
+	await expect(ieltsCard).toContainText("Đã diễn ra 0/26 buổi");
+	await expect(ieltsCard).toContainText("Đang học");
+	for (const hidden of [
+		"Band 5.5",
+		"Writing",
+		"Speaking",
+		"Reading",
+		"Listening",
+		"Offline",
+	]) {
+		await expect(ieltsCard).not.toContainText(hidden);
+	}
+
+	const commCard = page.locator("button", { hasText: "Giao tiếp công sở" });
+	await expect(commCard).toBeVisible();
+	await expect(commCard).toContainText("02 · Giao tiếp");
+	await expect(commCard).not.toContainText("Online");
+
+	await page.getByRole("button", { name: "Trực tiếp", exact: true }).click();
+	await expect(ieltsCard).toBeVisible();
+	await expect(commCard).toHaveCount(0);
+
+	await page.getByRole("button", { name: "Trực tuyến", exact: true }).click();
+	await expect(commCard).toBeVisible();
+	await expect(ieltsCard).toHaveCount(0);
+
+	await page.getByRole("button", { name: "Tất cả", exact: true }).click();
+	await expect(ieltsCard).toBeVisible();
+	await expect(commCard).toBeVisible();
+
+	await ieltsCard.focus();
+	await expect(ieltsCard).toBeFocused();
+
+	const viewports = [
+		{ label: "desktop", width: 1440, height: 900, capture: true },
+		{ label: "tablet", width: 768, height: 1024, capture: true },
+		{ label: "mobile", width: 375, height: 812, capture: true },
+		{ label: "reflow-320", width: 320, height: 568, capture: false },
+	] as const;
+
+	if (process.env.CAPTURE_POT === "1") {
+		mkdirSync(POT_REPORT_DIR, { recursive: true });
+	}
+
+	for (const vp of viewports) {
+		await page.setViewportSize({ width: vp.width, height: vp.height });
+		await page.evaluate(() =>
+			document.documentElement.classList.remove("dark"),
+		);
+		const overflow = await page.evaluate(
+			() => document.documentElement.scrollWidth > window.innerWidth,
+		);
+		expect(overflow, `horizontal overflow at ${vp.label}`).toBe(false);
+
+		if (vp.capture && process.env.CAPTURE_POT === "1") {
+			await page.waitForTimeout(150);
+			await page.screenshot({
+				path: resolve(
+					POT_REPORT_DIR,
+					`1117-remove-teacher-class-card-meta-${vp.label}-light.png`,
+				),
+				fullPage: true,
+			});
+			await page.evaluate(() => document.documentElement.classList.add("dark"));
+			await page.waitForTimeout(150);
+			await page.screenshot({
+				path: resolve(
+					POT_REPORT_DIR,
+					`1117-remove-teacher-class-card-meta-${vp.label}-dark.png`,
+				),
+				fullPage: true,
+			});
+		}
+	}
+
+	await page.evaluate(() => document.documentElement.classList.remove("dark"));
+	await page.setViewportSize({ width: 1440, height: 900 });
 });

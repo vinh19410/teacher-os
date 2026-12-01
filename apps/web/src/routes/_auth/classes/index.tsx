@@ -10,7 +10,7 @@ import { Progress } from "@/components/ui/progress";
 import { classSessionProgress } from "@/lib/class-card-stats";
 import { useData } from "@/lib/data-store";
 import { formatSchedule } from "@/lib/format-schedule";
-import { CLASS_TYPE_LABELS, classMeta } from "@/lib/mock-data";
+import { CLASS_TYPE_LABELS } from "@/lib/mock-data";
 import { splitSyllabi } from "@/lib/repos/syllabus";
 import { useClasses } from "@/lib/repos/use-classes";
 
@@ -145,12 +145,8 @@ function ClassesRoute() {
 								}
 								className="group rounded-xl border bg-card p-6 text-left text-card-foreground shadow-sm transition-colors hover:bg-muted/40 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
 							>
-								<div className="flex items-baseline justify-between gap-3 text-muted-foreground text-xs">
-									<span>
-										{String(i + 1).padStart(2, "0")} ·{" "}
-										{CLASS_TYPE_LABELS[c.type]}
-									</span>
-									<span>{classMeta(c)}</span>
+								<div className="text-muted-foreground text-xs">
+									{String(i + 1).padStart(2, "0")} · {CLASS_TYPE_LABELS[c.type]}
 								</div>
 								<h3 className="mt-3 font-semibold text-lg tracking-tight">
 									{c.name}

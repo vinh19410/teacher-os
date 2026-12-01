@@ -174,6 +174,10 @@ có chủ đích (dữ liệu thật > hình dáng design), không phải sót q
   danh, cắt làm sai đếm.
 - **Nhãn tab đầu tiên Việt hóa thành "Buổi học & luyện tập" và ngày mở lớp định dạng `Từ dd/mm/yyyy` (#520)**: đồng nhất tiếng Việt cho dải 5 tab của trang chi tiết lớp (giữ nguyên `id: "sessions-practice"` trên URL) và format `cls.startDate` qua `fmtDue` trên thẻ stat học viên.
 
+## Lệch có chủ đích so với design v2 — danh sách lớp teacher (`/classes`, #1117)
+
+- **Gỡ cụm `classMeta(c)` (`Band · Kỹ năng · Hình thức`) trên thẻ lớp học giáo viên:** góc phải trên thẻ lớp ở `/classes` không còn hiển thị `Band · Kỹ năng · Hình thức`, chỉ giữ `STT · Loại lớp` (`01 · IELTS`, `02 · Giao tiếp`) để tránh rối thông tin; các chip lọc (`Trực tuyến`, `Trực tiếp`, `Đang học`, `Tạm dừng`) giữ nguyên theo `c.mode`/`c.status`, và `classMeta(c)` vẫn giữ ở danh sách/chi tiết học viên (`/students`, `/students/$studentId`).
+
 ## Lệch có chủ đích so với design v2 — trang soạn đề admin (Quiz Builder) (#424)
 
 Nguồn đối chiếu: bố cục soạn đề Selfomy (quiz builder hai cột). Các lệch dưới đây là quyết định

@@ -10,6 +10,11 @@ Quy ước khi cập nhật:
 
 ---
 
+## 2026-12-01
+
+### Changed
+- **Gỡ cụm metadata `Band · Kỹ năng · Hình thức` trên card lớp học khu vực giáo viên (`apps/web`, `DESIGN.md`):** thu gọn dòng tiêu đề phụ trên thẻ lớp tại `/classes` chỉ còn `STT · Loại lớp` (`01 · IELTS`, `02 · Giao tiếp`) bằng cách bỏ `classMeta(c)` khỏi card; giữ nguyên bộ lọc chip theo `mode`, `classMeta(c)` ở các trang học viên (`/students`, `/students/$studentId`), và bổ sung unit/E2E test kiểm chứng (#1117).
+
 ## 2026-11-30
 
 ### Added
