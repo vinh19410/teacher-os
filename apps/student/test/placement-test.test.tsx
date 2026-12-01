@@ -696,6 +696,14 @@ describe("Student Portal Placement Test (#748)", () => {
 					screen.getByRole("button", { name: "Chuẩn bị ngay →" }),
 				).toBeTruthy();
 			});
+			const writingTabWhileSpeaking = screen.getByTestId(
+				"placement-tab-writing",
+			) as HTMLButtonElement;
+			expect(writingTabWhileSpeaking.disabled).toBe(false);
+			fireEvent.click(writingTabWhileSpeaking);
+			expect(
+				screen.getByText(/Kết thúc phần Speaking trước khi chuyển phần khác/),
+			).toBeTruthy();
 			fireEvent.click(screen.getByRole("button", { name: "Chuẩn bị ngay →" }));
 			fireEvent.click(screen.getByRole("button", { name: /Trả lời ngay/i }));
 			fireEvent.click(
@@ -1702,6 +1710,60 @@ describe("Student Portal Placement Test (#748)", () => {
 			});
 			URL.createObjectURL = originalCreateObjectURL;
 		}
+	});
+
+	it("renders placement skill tabs via standard Tabs with dark-mode active contrast tokens, atomic color update, and active-tab click guard (#782)", async () => {
+		const notStartedView: StudentPlacementViewResponse = {
+			status: "not_started",
+			hasEntryScore: false,
+			entryScore: null,
+			testAvailable: true,
+			promptDismissedAt: "2026-11-10T00:00:00Z",
+			submissionId: null,
+			testVersion: 3,
+			snapshot: SAMPLE_SNAPSHOT,
+			submission: null,
+		};
+		globalThis.fetch = vi.fn(async () => makeJsonResponse(notStartedView));
+
+		const queryClient = createTestQueryClient();
+		render(
+			<QueryClientProvider client={queryClient}>
+				<StudentPlacementTestContent studentId="stu-1" />
+			</QueryClientProvider>,
+		);
+
+		await screen.findByTestId("placement-intro-card");
+		fireEvent.click(screen.getByTestId("start-placement-test-btn"));
+
+		const tablist = screen.getByRole("tablist", {
+			name: "5 phần bài kiểm tra đầu vào",
+		});
+		expect(tablist.className).toContain("self-start");
+		expect(tablist.className).toContain("mb-0");
+
+		const scrollToMock = window.scrollTo as ReturnType<typeof vi.fn>;
+		scrollToMock.mockClear();
+
+		const speakingTab = screen.getByTestId("placement-tab-speaking");
+		fireEvent.click(speakingTab);
+		expect(scrollToMock).toHaveBeenCalledTimes(1);
+
+		expect(speakingTab.getAttribute("aria-selected")).toBe("true");
+		expect(speakingTab.className).toContain("bg-background");
+		expect(speakingTab.className).toContain("text-foreground");
+		expect(speakingTab.className).toContain("shadow-sm");
+		expect(speakingTab.className).toContain("dark:border-input");
+		expect(speakingTab.className).toContain("dark:bg-input/30");
+		expect(speakingTab.className).toContain("shrink-0");
+		expect(speakingTab.className).toContain("transition-shadow");
+		expect(speakingTab.className).not.toContain(
+			"transition-[color,box-shadow]",
+		);
+
+		// Clicking an already-active tab must not re-run goToStep / window.scrollTo
+		fireEvent.click(speakingTab);
+		expect(scrollToMock).toHaveBeenCalledTimes(1);
 	});
 });
 
