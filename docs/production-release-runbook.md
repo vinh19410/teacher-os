@@ -1118,5 +1118,23 @@ gọi cùng endpoint phải 403 `ACCOUNT_NOT_ADMIN`.
 
 - **Hình dạng migration:** `0109_notification_record_queued_at.sql` là migration **thuần cộng thêm (additive-only)** trên bảng `notification_record` — chỉ thêm cột nullable `queued_at` (`integer`, timestamp ms) và tạo composite index `notification_record_status_queued_idx(status, queued_at, created_at)`, không rebuild bảng và không sửa/xoá dữ liệu cũ (các dòng cũ giữ `queued_at = NULL` và truy vấn dùng `coalesce(queued_at, created_at)`).
 - **Trước khi merge vào `main`:** ghi bookmark **D1 Time Travel** hoặc `wrangler d1 export … --remote` và kiểm chứng trên staging (`develop`) trước khi promote.
+- **Đo tồn đọng trước khi merge:** lượt cron đầu sau deploy xử lý cả các dòng `queued` cũ: nhóm `15m-2h` được gửi email thật, nhóm `>=2h` chuyển `failed`, dòng có `sent_at` khác `NULL` bị chốt `sent` mà không gửi. Chạy query chỉ đọc này trên D1 production để biết trước số dòng mỗi nhóm:
+
+  ```sql
+  SELECT (sent_at IS NOT NULL) AS has_sent_at,
+         CASE WHEN created_at <= (unixepoch()*1000 - 7200000) THEN '>=2h'
+              WHEN created_at <= (unixepoch()*1000 - 900000) THEN '15m-2h'
+              ELSE '<15m' END AS age,
+         event_type, count(*)
+  FROM notification_record WHERE status = 'queued' GROUP BY 1,2,3;
+  ```
 - **Sau deploy:** `/readyz` (`apps/server/src/routes/readiness.ts`) cộng thêm `1` cột vào `REQUIRED_COLUMN_TOTAL` và thêm `notification_record_status_queued_idx` vào `REQUIRED_OBJECTS`, nên chỉ trả `200 {"ok":true}` sau khi `0109` áp xong. Theo dõi log cron `[notifications] stuck queued recovery:` trên Worker `server` để bảo đảm các bản ghi tồn đọng `>= 2h` được thu hồi dần theo lô `50`/tick.
 - **Rollback:** Không lùi riêng Worker về bản trước `0109` trên D1 đã migrate vì `/readyz` so khớp chính xác `REQUIRED_COLUMN_TOTAL` sẽ trả `503 {"ok":false}`; **tuyệt đối không** `DROP INDEX notification_record_status_queued_idx` hay `ALTER TABLE notification_record DROP COLUMN queued_at` thủ công khi `d1_migrations` đã ghi nhận `0109`. Ưu tiên forward-fix.
+
+## Điểm danh vắng dời buổi và buổi bù (migration 0110) — issue #948
+
+- **Hình dạng migration:** `0110_attendance_absence_shift.sql` là migration **thuần cộng thêm (additive-only)**: tạo bảng mới `attendance_absence_shift` (FK `ON DELETE cascade` tới `organization`, `class`, `enrollment` và hai lần tới `lesson` cho buổi gốc/buổi bù) cùng 3 unique index (`attendance_absence_shift_source_uq`, `attendance_absence_shift_makeup_uq`, `attendance_absence_shift_enrollment_makeup_uq`) và 3 index tra cứu (`attendance_absence_shift_org_idx`, `attendance_absence_shift_enrollment_idx`, `attendance_absence_shift_class_idx`). Không sửa bảng hay dữ liệu cũ (`apps/server/src/attendance-absence-shift-migration.test.ts`). Giá trị mới `excused_shift` của `lesson.attendance` là cột `text` có sẵn nên không cần đổi schema.
+- **Trước khi merge vào `main`:** ghi bookmark **D1 Time Travel** hoặc `wrangler d1 export … --remote` và kiểm chứng trên staging (`develop`) trước khi promote.
+- **Sau deploy:** `/readyz` (`apps/server/src/routes/readiness.ts`) lấy danh sách bảng/index và tổng số cột từ schema Drizzle, nên bảng mới, 6 index và các cột của bảng này tự vào `REQUIRED_OBJECTS` / `REQUIRED_COLUMN_TOTAL`; endpoint chỉ trả `200 {"ok":true}` sau khi `0110` áp xong.
+- **Tab web mở từ trước deploy:** bản cũ không gửi `?v=2` nên thấy `excused_shift` là `excused`; khi tab đó lưu lại cả ca, server giữ nguyên `excused_shift` và buổi bù (`preserveExcusedShift`). Giáo viên cần tải lại trang để thấy đúng trạng thái.
+- **Rollback:** riêng `0110` không làm `/readyz` của bản cũ đổi kết quả (bản cũ không khai báo bảng mới nên không đếm nó), nhưng `0109` cùng đợt vẫn chặn việc lùi riêng Worker. Dù vậy không nên lùi riêng Worker sau khi giáo viên đã điểm danh: bản cũ không biết giá trị `excused_shift` trong `lesson.attendance` và không quản lý các buổi bù đã sinh trong `lesson`. **Tuyệt đối không** `DROP TABLE attendance_absence_shift` thủ công khi `d1_migrations` đã ghi nhận `0110`: buổi bù trong `lesson` vẫn còn nhưng mất liên kết với buổi gốc. Ưu tiên forward-fix; cần quay về trạng thái trước thì khôi phục từ bookmark/bản export, cân nhắc dữ liệu ghi sau thời điểm đó.
