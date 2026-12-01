@@ -164,6 +164,11 @@ export interface AppDeps {
 	 */
 	notificationRetryDelaysMs?: number[];
 	/**
+	 * #1110: khoảng giãn (ms) giữa hai email liên tiếp khi gửi nền (`runInBackground`).
+	 * Production bỏ trống (mặc định 550ms); test có thể truyền 0 để tắt chờ pacing.
+	 */
+	notificationSendIntervalMs?: number;
+	/**
 	 * #570: khoảng chờ chống spam (ms) giữa các lần gửi lại email lời mời học viên.
 	 * Production mặc định 60_000 (60s); E2E truyền 0 để kiểm thử không cần sleep.
 	 */

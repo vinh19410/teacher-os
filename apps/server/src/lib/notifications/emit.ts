@@ -7,6 +7,23 @@ import type { NotificationEvent } from "./templates";
 /** Khoảng giãn mặc định giữa 2 email gửi nền trên Worker để tôn trọng giới hạn 2 req/s của Resend. */
 export const DEFAULT_EMIT_SEND_INTERVAL_MS = 550;
 
+/**
+ * Chuẩn hoá khoảng giãn (ms) giữa hai email liên tiếp:
+ * - Nếu `sendIntervalMs` được truyền là số hữu hạn → kẹp `>= 0` (cho phép test/E2E truyền `0`).
+ * - Nếu bỏ trống hoặc không hữu hạn (`NaN`, `±Infinity`) → mặc định `550ms` khi có `runInBackground`, `0ms` khi await đồng bộ.
+ */
+export function resolveNotificationSendIntervalMs(
+	deps: Pick<NotificationDeps, "sendIntervalMs" | "runInBackground">,
+): number {
+	if (
+		typeof deps.sendIntervalMs === "number" &&
+		Number.isFinite(deps.sendIntervalMs)
+	) {
+		return Math.max(0, deps.sendIntervalMs);
+	}
+	return deps.runInBackground ? DEFAULT_EMIT_SEND_INTERVAL_MS : 0;
+}
+
 /** Deps tối thiểu để phát thông báo — route không cần biết chi tiết (D4/D6). */
 export interface NotificationDeps {
 	db: Db;
@@ -80,9 +97,7 @@ export async function emitNotifications(
 	try {
 		enqueued = await enqueueNotifications(deps.db, orgId, events);
 		if (enqueued.queuedEmailIds.length === 0) return enqueued;
-		const sendIntervalMs =
-			deps.sendIntervalMs ??
-			(deps.runInBackground ? DEFAULT_EMIT_SEND_INTERVAL_MS : 0);
+		const sendIntervalMs = resolveNotificationSendIntervalMs(deps);
 		const deliverOptions: {
 			retryDelaysMs?: number[];
 			sendIntervalMs?: number;

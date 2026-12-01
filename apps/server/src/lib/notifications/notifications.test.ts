@@ -19,13 +19,21 @@ import {
 	renderHtml,
 	renderText,
 } from "./deliver";
-import { emitNotifications } from "./emit";
+import {
+	DEFAULT_EMIT_SEND_INTERVAL_MS,
+	emitNotifications,
+	resolveNotificationSendIntervalMs,
+} from "./emit";
 import { enqueueNotifications } from "./enqueue";
 import {
 	buildOrgInvitationEmail,
 	buildStudentPortalInviteEmail,
 } from "./invite-email";
-import { requeueSingleFailedNotification } from "./requeue";
+import {
+	clampRequeueBatchLimit,
+	requeueFailedNotifications,
+	requeueSingleFailedNotification,
+} from "./requeue";
 import {
 	classOpeningConfirmedEvents,
 	dailyDeadlineReminderEvent,
@@ -2035,5 +2043,199 @@ describe("Resend Idempotency-Key theo resend_epoch (#904)", () => {
 
 		expect(paceSentTo).toEqual(["p1@example.com"]);
 		expect((await getRecord(idP2)).resendEpoch).toBe(1);
+	});
+});
+
+describe("pacing sendIntervalMs và clamp limit requeue (#1110)", () => {
+	test("resolveNotificationSendIntervalMs chuẩn hoá đúng mặc định 550ms/0ms và override/invalid input", () => {
+		const bg = () => {};
+		expect(resolveNotificationSendIntervalMs({ runInBackground: bg })).toBe(
+			DEFAULT_EMIT_SEND_INTERVAL_MS,
+		);
+		expect(resolveNotificationSendIntervalMs({})).toBe(0);
+		expect(
+			resolveNotificationSendIntervalMs({
+				runInBackground: bg,
+				sendIntervalMs: 0,
+			}),
+		).toBe(0);
+		expect(
+			resolveNotificationSendIntervalMs({
+				runInBackground: bg,
+				sendIntervalMs: 250,
+			}),
+		).toBe(250);
+		expect(resolveNotificationSendIntervalMs({ sendIntervalMs: 120 })).toBe(
+			120,
+		);
+		expect(
+			resolveNotificationSendIntervalMs({
+				runInBackground: bg,
+				sendIntervalMs: -10,
+			}),
+		).toBe(0);
+		expect(
+			resolveNotificationSendIntervalMs({
+				runInBackground: bg,
+				sendIntervalMs: Number.NaN,
+			}),
+		).toBe(DEFAULT_EMIT_SEND_INTERVAL_MS);
+		expect(
+			resolveNotificationSendIntervalMs({
+				runInBackground: bg,
+				sendIntervalMs: Number.POSITIVE_INFINITY,
+			}),
+		).toBe(DEFAULT_EMIT_SEND_INTERVAL_MS);
+		expect(
+			resolveNotificationSendIntervalMs({
+				runInBackground: bg,
+				sendIntervalMs: Number.NEGATIVE_INFINITY,
+			}),
+		).toBe(DEFAULT_EMIT_SEND_INTERVAL_MS);
+		expect(
+			resolveNotificationSendIntervalMs({ sendIntervalMs: Number.NaN }),
+		).toBe(0);
+	});
+
+	test("clampRequeueBatchLimit kẹp limit vào [1, RESEND_BATCH_LIMIT] và giữ nguyên D1 <= 100 bind params", async () => {
+		expect(clampRequeueBatchLimit(undefined)).toBe(50);
+		expect(clampRequeueBatchLimit(Number.NaN)).toBe(50);
+		expect(clampRequeueBatchLimit(Number.POSITIVE_INFINITY)).toBe(50);
+		expect(clampRequeueBatchLimit(Number.NEGATIVE_INFINITY)).toBe(50);
+		expect(clampRequeueBatchLimit(120)).toBe(50);
+		expect(clampRequeueBatchLimit(51)).toBe(50);
+		expect(clampRequeueBatchLimit(50)).toBe(50);
+		expect(clampRequeueBatchLimit(25)).toBe(25);
+		expect(clampRequeueBatchLimit(3.9)).toBe(3);
+		expect(clampRequeueBatchLimit(1)).toBe(1);
+		expect(clampRequeueBatchLimit(0.5)).toBe(1);
+		expect(clampRequeueBatchLimit(0)).toBe(1);
+		expect(clampRequeueBatchLimit(-5)).toBe(1);
+
+		const trackedClient = createClient({ url: "file::memory:" });
+		const executed: Array<{ sql: string; paramCount: number }> = [];
+		let recording = false;
+		const rawExecute = trackedClient.execute.bind(trackedClient);
+		const wrappedClient = new Proxy(trackedClient, {
+			get(target, prop) {
+				if (prop === "execute") {
+					return (stmt: InStatement, extraArgs?: InArgs) => {
+						if (recording) {
+							const sqlText = typeof stmt === "string" ? stmt : stmt.sql;
+							const bound = typeof stmt === "string" ? extraArgs : stmt.args;
+							const paramCount = Array.isArray(bound)
+								? bound.length
+								: bound
+									? Object.keys(bound).length
+									: 0;
+							executed.push({ sql: sqlText, paramCount });
+						}
+						return typeof stmt === "string"
+							? rawExecute(stmt, extraArgs)
+							: rawExecute(stmt);
+					};
+				}
+				const value: unknown = Reflect.get(target, prop, target);
+				return typeof value === "function"
+					? (value as (...args: unknown[]) => unknown).bind(target)
+					: value;
+			},
+		});
+		const trackedLibsql = drizzle(wrappedClient, { schema });
+		await migrate(trackedLibsql, { migrationsFolder: MIGRATIONS_DIR });
+		const trackedDb = trackedLibsql as unknown as Db;
+
+		await trackedLibsql
+			.insert(organization)
+			.values({ id: "org-1110-clamp", name: "Clamp Academy" });
+		await trackedLibsql.insert(student).values({
+			id: "stu-1110-clamp",
+			orgId: "org-1110-clamp",
+			name: "Minh Clamp",
+			email: "clamp@example.com",
+		});
+
+		for (let i = 0; i < 60; i += 10) {
+			await trackedLibsql.insert(notificationRecord).values(
+				Array.from({ length: 10 }, (_, offset) => {
+					const idx = i + offset;
+					return {
+						id: `rec-1110-${String(idx).padStart(2, "0")}`,
+						orgId: "org-1110-clamp",
+						studentId: "stu-1110-clamp",
+						eventType: "tuition_reminder",
+						eventGroup: "tuition",
+						idempotencyKey: `tuition:clamp:${idx}`,
+						title: `Nhắc ${idx}`,
+						body: "Nội dung",
+						channels: "email,in_app",
+						recipientEmail: "clamp@example.com",
+						status: "failed" as const,
+						retryCount: 3,
+						lastError: "E-selfomy-alignment-010: timeout",
+						createdAt: new Date(Date.UTC(2026, 10, 1, 0, 0, idx)),
+					};
+				}),
+			);
+		}
+
+		recording = true;
+		try {
+			const resOver = await requeueFailedNotifications(
+				trackedDb,
+				"org-1110-clamp",
+				{ limit: 120 },
+			);
+			expect(resOver.response.requeued).toBe(50);
+			expect(resOver.requeuedIds).toHaveLength(50);
+			expect(resOver.response.remaining).toBe(10);
+		} finally {
+			recording = false;
+		}
+
+		expect(executed.length).toBeGreaterThanOrEqual(4);
+		const updateStatements = executed.filter((q) =>
+			q.sql.toLowerCase().includes('update "notification_record"'),
+		);
+		expect(updateStatements.length).toBeGreaterThanOrEqual(1);
+		for (const stmt of updateStatements) {
+			expect(stmt.paramCount).toBeGreaterThan(0);
+			expect(stmt.paramCount).toBeLessThanOrEqual(100);
+		}
+		for (const stmt of executed) {
+			expect(stmt.paramCount).toBeLessThanOrEqual(100);
+		}
+
+		const resZero = await requeueFailedNotifications(
+			trackedDb,
+			"org-1110-clamp",
+			{ limit: 0 },
+		);
+		expect(resZero.response.requeued).toBe(1);
+		expect(resZero.response.remaining).toBe(9);
+
+		const resNeg = await requeueFailedNotifications(
+			trackedDb,
+			"org-1110-clamp",
+			{ limit: -5 },
+		);
+		expect(resNeg.response.requeued).toBe(1);
+		expect(resNeg.response.remaining).toBe(8);
+
+		const resFloat = await requeueFailedNotifications(
+			trackedDb,
+			"org-1110-clamp",
+			{ limit: 3.9 },
+		);
+		expect(resFloat.response.requeued).toBe(3);
+		expect(resFloat.response.remaining).toBe(5);
+
+		const resNaN = await requeueFailedNotifications(
+			trackedDb,
+			"org-1110-clamp",
+			{ limit: Number.NaN },
+		);
+		expect(resNaN.response.requeued).toBe(5);
+		expect(resNaN.response.remaining).toBe(0);
 	});
 });

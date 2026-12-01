@@ -12,7 +12,10 @@ import { and, count, desc, eq } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import type { Db, KernelCtx } from "../app";
 import { deliverNotifications } from "../lib/notifications/deliver";
-import { notificationDepsFrom } from "../lib/notifications/emit";
+import {
+	notificationDepsFrom,
+	resolveNotificationSendIntervalMs,
+} from "../lib/notifications/emit";
 import {
 	buildNotificationLogFilter,
 	requeueFailedNotifications,
@@ -42,6 +45,7 @@ export interface NotificationLogRouteDeps {
 	runInBackground?(promise: Promise<unknown>): void;
 	studentOrigin?: string;
 	notificationRetryDelaysMs?: number[];
+	notificationSendIntervalMs?: number;
 }
 
 export function notificationLogRoutes(deps: NotificationLogRouteDeps) {
@@ -53,6 +57,7 @@ export function notificationLogRoutes(deps: NotificationLogRouteDeps) {
 	): Promise<void> {
 		if (requeuedIds.length === 0) return;
 		const notifDeps = notificationDepsFrom(deps);
+		const sendIntervalMs = resolveNotificationSendIntervalMs(notifDeps);
 		const expectedEpochById = new Map<string, number>();
 		for (const id of requeuedIds) {
 			const epoch = requeuedEpochs[id];
@@ -62,10 +67,14 @@ export function notificationLogRoutes(deps: NotificationLogRouteDeps) {
 		}
 		const deliverOptions: {
 			retryDelaysMs?: number[];
+			sendIntervalMs?: number;
 			expectedEpochById?: ReadonlyMap<string, number>;
 		} = {};
 		if (notifDeps.retryDelaysMs) {
 			deliverOptions.retryDelaysMs = notifDeps.retryDelaysMs;
+		}
+		if (sendIntervalMs > 0) {
+			deliverOptions.sendIntervalMs = sendIntervalMs;
 		}
 		if (expectedEpochById.size > 0) {
 			deliverOptions.expectedEpochById = expectedEpochById;

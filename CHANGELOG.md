@@ -10,6 +10,11 @@ Quy ước khi cập nhật:
 
 ---
 
+## 2026-12-01
+
+### Changed
+- **Giãn nhịp gửi lại thông báo nền và kẹp giới hạn lô requeue (`apps/server`):** chuẩn hoá `resolveNotificationSendIntervalMs` (`550ms` mặc định khi chạy trong `runInBackground`, `0ms` khi đồng bộ và tôn trọng override `notificationSendIntervalMs`) cho `emitNotifications`, `triggerResendDelivery` (`POST /api/notification-logs/resend-failed`), và `POST /api/debt-reminders`; đồng bộ `notificationSendIntervalMs` qua `AppDeps` và các sub-route thông báo; chuyển `POST /api/debt-reminders` sang gửi theo `queuedEmailIds` kèm `.catch` che bí mật qua `sanitizeDeliveryError` trên nhánh nền; và kẹp `filter.limit` trong `requeueFailedNotifications` vào `[1, RESEND_BATCH_LIMIT]` qua `clampRequeueBatchLimit` để bảo đảm truy vấn luôn dưới trần 100 tham số bind của Cloudflare D1 (#1110).
+
 ## 2026-11-30
 
 ### Added

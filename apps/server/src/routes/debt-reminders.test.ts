@@ -16,7 +16,7 @@ import { notificationRecord } from "@teacher-os/db/schema/notification-record";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
-import { beforeAll, describe, expect, test } from "vitest";
+import { beforeAll, describe, expect, test, vi } from "vitest";
 import { buildApp, type Db, type ServerApp } from "../app";
 
 const CORS_ORIGIN = "http://localhost:8001";
@@ -472,5 +472,366 @@ describe("POST /api/debt-reminders (TOS-18 #452)", () => {
 		expect(modernMail?.html).toContain(
 			"http://localhost:8003/tuition/inv-modern-with-code",
 		);
+	});
+});
+
+describe("POST /api/debt-reminders pacing và runInBackground (#1110)", () => {
+	const rawClient = createClient({ url: "file::memory:" });
+	const libsql = drizzle(rawClient, { schema });
+	let db: Db;
+	let orgId: string;
+	let teacherToken: string;
+
+	function createIsolatedApp(opts?: {
+		db?: Db;
+		runInBackground?: (promise: Promise<unknown>) => void;
+		notificationSendIntervalMs?: number;
+		sentMails?: Parameters<Mailer["send"]>[0][];
+	}) {
+		const app = buildApp({
+			getDb: () => opts?.db ?? db,
+			corsOrigin: CORS_ORIGIN,
+			mailer: {
+				async send(mail) {
+					opts?.sentMails?.push(mail);
+				},
+			},
+			studentOrigin: "http://localhost:8003",
+			appOrigin: "http://localhost:8001/teacher",
+			notificationRetryDelaysMs: [0, 0],
+			runInBackground: opts?.runInBackground,
+			notificationSendIntervalMs: opts?.notificationSendIntervalMs,
+			getSessionUser: async (headers) => {
+				const cookie = headers.get("cookie") ?? "";
+				const t = /better-auth\.session_token=([^;]+)/.exec(cookie)?.[1];
+				if (t === teacherToken) {
+					return {
+						userId: "u-pace-teacher",
+						userName: "Cô Pacing",
+						role: "teacher" as const,
+					};
+				}
+				return null;
+			},
+			authHandler: () => new Response("auth stub", { status: 404 }),
+		});
+		return app;
+	}
+
+	beforeAll(async () => {
+		await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+		db = libsql as unknown as Db;
+		teacherToken = crypto.randomUUID();
+		await libsql.insert(authUser).values({
+			id: "u-pace-teacher",
+			name: "Cô Pacing",
+			email: "copacing@test.local",
+		});
+		await libsql.insert(authSession).values({
+			id: crypto.randomUUID(),
+			expiresAt: new Date(Date.now() + 3600_000),
+			token: teacherToken,
+			userId: "u-pace-teacher",
+		});
+
+		const bootApp = createIsolatedApp();
+		const boot = await bootApp.request("/api/kernel", {
+			headers: { cookie: `better-auth.session_token=${teacherToken}` },
+		});
+		expect(boot.status).toBe(200);
+		const m = await rawClient.execute({
+			sql: "SELECT org_id FROM membership WHERE user_id = 'u-pace-teacher'",
+		});
+		orgId = (m.rows[0] as { org_id: string } | undefined)?.org_id ?? "";
+
+		const studentsToSeed = [
+			["stu-p-1", "HV Pacing 1", "p1@test.local"],
+			["stu-p-2", "HV Pacing 2", "p2@test.local"],
+			["stu-p-3", "HV Pacing 3", "p3@test.local"],
+			["stu-z-1", "HV Zero 1", "z1@test.local"],
+			["stu-z-2", "HV Zero 2", "z2@test.local"],
+			["stu-z-3", "HV Zero 3", "z3@test.local"],
+			["stu-noemail", "HV No Email", ""],
+			["stu-bg-err", "HV BG Err", "err@test.local"],
+		] as const;
+		for (const [id, name, email] of studentsToSeed) {
+			await rawClient.execute({
+				sql: "INSERT INTO student (id, org_id, name, phone, email, zalo, created_at) VALUES (?, ?, ?, '0900000000', ?, '', 1000)",
+				args: [id, orgId, name, email],
+			});
+		}
+
+		await libsql.insert(invoice).values([
+			{
+				id: "inv-p-1",
+				orgId,
+				studentId: "stu-p-1",
+				enrollmentId: "",
+				amount: 1_000_000,
+				paidAmount: 0,
+				status: "unpaid",
+				due: "2026-12-20",
+			},
+			{
+				id: "inv-p-2",
+				orgId,
+				studentId: "stu-p-2",
+				enrollmentId: "",
+				amount: 1_000_000,
+				paidAmount: 0,
+				status: "unpaid",
+				due: "2026-12-20",
+			},
+			{
+				id: "inv-p-3",
+				orgId,
+				studentId: "stu-p-3",
+				enrollmentId: "",
+				amount: 1_000_000,
+				paidAmount: 0,
+				status: "unpaid",
+				due: "2026-12-20",
+			},
+			{
+				id: "inv-z-1",
+				orgId,
+				studentId: "stu-z-1",
+				enrollmentId: "",
+				amount: 1_000_000,
+				paidAmount: 0,
+				status: "unpaid",
+				due: "2026-12-20",
+			},
+			{
+				id: "inv-z-2",
+				orgId,
+				studentId: "stu-z-2",
+				enrollmentId: "",
+				amount: 1_000_000,
+				paidAmount: 0,
+				status: "unpaid",
+				due: "2026-12-20",
+			},
+			{
+				id: "inv-z-3",
+				orgId,
+				studentId: "stu-z-3",
+				enrollmentId: "",
+				amount: 1_000_000,
+				paidAmount: 0,
+				status: "unpaid",
+				due: "2026-12-20",
+			},
+			{
+				id: "inv-noemail",
+				orgId,
+				studentId: "stu-noemail",
+				enrollmentId: "",
+				amount: 1_000_000,
+				paidAmount: 0,
+				status: "unpaid",
+				due: "2026-12-20",
+			},
+			{
+				id: "inv-bg-err",
+				orgId,
+				studentId: "stu-bg-err",
+				enrollmentId: "",
+				amount: 1_000_000,
+				paidAmount: 0,
+				status: "unpaid",
+				due: "2026-12-20",
+			},
+		]);
+	});
+
+	test("runInBackground mặc định giãn 550ms giữa 3 email nhắc nợ", async () => {
+		const sentMails: Parameters<Mailer["send"]>[0][] = [];
+		const backgroundJobs: Promise<unknown>[] = [];
+		const app = createIsolatedApp({
+			sentMails,
+			runInBackground: (promise) => {
+				backgroundJobs.push(promise);
+			},
+		});
+
+		const sleepDelays: number[] = [];
+		const timeoutSpy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+			cb: unknown,
+			ms?: number,
+		) => {
+			sleepDelays.push(ms ?? 0);
+			if (typeof cb === "function") (cb as () => void)();
+			return 0 as unknown as ReturnType<typeof setTimeout>;
+		}) as typeof setTimeout);
+		try {
+			const res = await app.request("/api/debt-reminders", {
+				method: "POST",
+				headers: {
+					origin: CORS_ORIGIN,
+					"content-type": "application/json",
+					cookie: `better-auth.session_token=${teacherToken}`,
+				},
+				body: JSON.stringify({
+					studentIds: ["stu-p-1", "stu-p-2", "stu-p-3"],
+				}),
+			});
+			expect(res.status).toBe(200);
+			expect(await res.json()).toEqual({ queued: 3, skipped: 0 });
+			await Promise.all(backgroundJobs);
+		} finally {
+			timeoutSpy.mockRestore();
+		}
+
+		expect(sentMails).toHaveLength(3);
+		expect(sleepDelays).toEqual([550, 550]);
+	});
+
+	test("tôn trọng notificationSendIntervalMs=0 truyền qua AppDeps khi chạy runInBackground", async () => {
+		const sentMails: Parameters<Mailer["send"]>[0][] = [];
+		const backgroundJobs: Promise<unknown>[] = [];
+		const app = createIsolatedApp({
+			sentMails,
+			runInBackground: (promise) => {
+				backgroundJobs.push(promise);
+			},
+			notificationSendIntervalMs: 0,
+		});
+
+		const sleepDelays: number[] = [];
+		const timeoutSpy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+			cb: unknown,
+			ms?: number,
+		) => {
+			sleepDelays.push(ms ?? 0);
+			if (typeof cb === "function") (cb as () => void)();
+			return 0 as unknown as ReturnType<typeof setTimeout>;
+		}) as typeof setTimeout);
+		try {
+			const res = await app.request("/api/debt-reminders", {
+				method: "POST",
+				headers: {
+					origin: CORS_ORIGIN,
+					"content-type": "application/json",
+					cookie: `better-auth.session_token=${teacherToken}`,
+				},
+				body: JSON.stringify({
+					studentIds: ["stu-z-1", "stu-z-2", "stu-z-3"],
+				}),
+			});
+			expect(res.status).toBe(200);
+			expect(await res.json()).toEqual({ queued: 3, skipped: 0 });
+			await Promise.all(backgroundJobs);
+		} finally {
+			timeoutSpy.mockRestore();
+		}
+
+		expect(sentMails).toHaveLength(3);
+		expect(sleepDelays).toEqual([]);
+	});
+
+	test("học viên không có email vẫn trả queued=1 cho in_app nhưng không chạy deliverNotifications nền", async () => {
+		const sentMails: Parameters<Mailer["send"]>[0][] = [];
+		const backgroundJobs: Promise<unknown>[] = [];
+		const app = createIsolatedApp({
+			sentMails,
+			runInBackground: (promise) => {
+				backgroundJobs.push(promise);
+			},
+		});
+
+		const res = await app.request("/api/debt-reminders", {
+			method: "POST",
+			headers: {
+				origin: CORS_ORIGIN,
+				"content-type": "application/json",
+				cookie: `better-auth.session_token=${teacherToken}`,
+			},
+			body: JSON.stringify({ studentIds: ["stu-noemail"] }),
+		});
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({ queued: 1, skipped: 0 });
+		expect(backgroundJobs).toHaveLength(0);
+		expect(sentMails).toHaveLength(0);
+
+		const rows = await libsql
+			.select()
+			.from(notificationRecord)
+			.where(eq(notificationRecord.studentId, "stu-noemail"));
+		expect(rows).toHaveLength(1);
+		expect(rows[0]?.channels).toBe("in_app");
+		expect(rows[0]?.status).toBe("sent");
+	});
+
+	test("lỗi DB trong deliverNotifications nền được bắt và redact secret (không unhandled rejection)", async () => {
+		let insertedNotification = false;
+		const failingDb = new Proxy(db, {
+			get(target, prop, receiver) {
+				if (prop === "insert") {
+					return (...args: unknown[]) => {
+						if (args[0] === notificationRecord) {
+							insertedNotification = true;
+						}
+						return Reflect.apply(
+							target.insert as (...a: unknown[]) => unknown,
+							target,
+							args,
+						);
+					};
+				}
+				if (prop === "select") {
+					return (...args: unknown[]) => {
+						if (insertedNotification) {
+							throw new Error(
+								"bg db failed re_live_debt_secret_999 Authorization: Bearer topsecret",
+							);
+						}
+						return Reflect.apply(
+							target.select as (...a: unknown[]) => unknown,
+							target,
+							args,
+						);
+					};
+				}
+				const value: unknown = Reflect.get(target, prop, receiver);
+				return typeof value === "function"
+					? (value as (...args: unknown[]) => unknown).bind(target)
+					: value;
+			},
+		}) as Db;
+
+		const backgroundJobs: Promise<unknown>[] = [];
+		const app = createIsolatedApp({
+			db: failingDb,
+			runInBackground: (promise) => {
+				backgroundJobs.push(promise);
+			},
+		});
+		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+		let logged = "";
+		try {
+			const res = await app.request("/api/debt-reminders", {
+				method: "POST",
+				headers: {
+					origin: CORS_ORIGIN,
+					"content-type": "application/json",
+					cookie: `better-auth.session_token=${teacherToken}`,
+				},
+				body: JSON.stringify({ studentIds: ["stu-bg-err"] }),
+			});
+			expect(res.status).toBe(200);
+			expect(await res.json()).toEqual({ queued: 1, skipped: 0 });
+			expect(backgroundJobs).toHaveLength(1);
+			await Promise.all(backgroundJobs);
+			logged = errorSpy.mock.calls.map((args) => args.join(" ")).join("\n");
+		} finally {
+			errorSpy.mockRestore();
+		}
+
+		expect(logged).toContain("[debt-reminders] background deliver failed:");
+		expect(logged).toContain("[REDACTED]");
+		expect(logged).toContain("Bearer [REDACTED]");
+		expect(logged).not.toContain("re_live_debt_secret_999");
+		expect(logged).not.toContain("topsecret");
 	});
 });

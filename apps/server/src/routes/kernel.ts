@@ -122,6 +122,7 @@ import {
 	emitNotifications,
 	notificationDepsFrom,
 	resolveMailer,
+	resolveNotificationSendIntervalMs,
 } from "../lib/notifications/emit";
 import { enqueueNotifications } from "../lib/notifications/enqueue";
 import {
@@ -232,6 +233,8 @@ export function kernelRoutes(deps: {
 	appOrigin?: string;
 	/** #463: khoảng chờ giữa các lượt retry email thông báo (test/E2E truyền [0, 0]). */
 	notificationRetryDelaysMs?: number[];
+	/** #1110: khoảng giãn (ms) giữa hai email liên tiếp khi gửi nền. */
+	notificationSendIntervalMs?: number;
 	/** #570: cooldown (ms) giữa các lượt gửi lại email lời mời (mặc định 60_000; E2E truyền 0). */
 	inviteResendCooldownMs?: number;
 	/** TOS-33 (#481): grader + vòng retry cho "Thử chấm lại AI" — cùng DI
@@ -6233,31 +6236,47 @@ export function kernelRoutes(deps: {
 		});
 
 		const notifDeps = notificationDepsFrom(deps);
-		const { createdIds } = await enqueueNotifications(
+		const { createdIds, queuedEmailIds } = await enqueueNotifications(
 			notifDeps.db,
 			ctx.orgId,
 			events,
 		);
-		const deliverOptions: {
-			retryDelaysMs?: number[];
-			expectedEpochById: Map<string, number>;
-		} = {
-			expectedEpochById: new Map(createdIds.map((id) => [id, 0])),
-		};
-		if (notifDeps.retryDelaysMs) {
-			deliverOptions.retryDelaysMs = notifDeps.retryDelaysMs;
-		}
-		const delivery = deliverNotifications(
-			notifDeps.db,
-			notifDeps.mailer,
-			createdIds,
-			notifDeps.studentOrigin,
-			deliverOptions,
-		);
-		if (notifDeps.runInBackground) {
-			notifDeps.runInBackground(delivery);
-		} else {
-			await delivery;
+		if (queuedEmailIds.length > 0) {
+			const sendIntervalMs = resolveNotificationSendIntervalMs(notifDeps);
+			const deliverOptions: {
+				retryDelaysMs?: number[];
+				sendIntervalMs?: number;
+				expectedEpochById: Map<string, number>;
+			} = {
+				expectedEpochById: new Map(queuedEmailIds.map((id) => [id, 0])),
+			};
+			if (notifDeps.retryDelaysMs) {
+				deliverOptions.retryDelaysMs = notifDeps.retryDelaysMs;
+			}
+			if (sendIntervalMs > 0) {
+				deliverOptions.sendIntervalMs = sendIntervalMs;
+			}
+			const delivery = deliverNotifications(
+				notifDeps.db,
+				notifDeps.mailer,
+				queuedEmailIds,
+				notifDeps.studentOrigin,
+				deliverOptions,
+			);
+			if (notifDeps.runInBackground) {
+				notifDeps.runInBackground(
+					delivery.catch((error) => {
+						const message =
+							error instanceof Error ? error.message : String(error);
+						console.error(
+							"[debt-reminders] background deliver failed:",
+							sanitizeDeliveryError(message).rawError,
+						);
+					}),
+				);
+			} else {
+				await delivery;
+			}
 		}
 
 		return c.json({
