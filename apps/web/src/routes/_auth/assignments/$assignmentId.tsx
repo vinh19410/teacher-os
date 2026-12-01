@@ -1,4 +1,8 @@
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 import { useState } from "react";
 import { GradeModal } from "@/components/modals/grade-modal";
 import { Avatar } from "@/components/ui/avatar";
@@ -18,9 +22,10 @@ export const Route = createFileRoute("/_auth/assignments/$assignmentId")({
 			</p>
 			<Link
 				to="/assignments"
-				className="mt-4 inline-block text-muted-foreground text-xs transition-colors hover:text-primary"
+				className={backButtonVariants({ className: "mt-4" })}
 			>
-				← Về danh sách bài tập
+				<BackButtonIcon />
+				Về danh sách bài tập
 			</Link>
 		</Card>
 	),
@@ -58,6 +63,13 @@ function AssignmentDetailRoute() {
 
 	return (
 		<div>
+			<Link
+				to="/assignments"
+				className={backButtonVariants({ className: "mb-4" })}
+			>
+				<BackButtonIcon />
+				Bài tập
+			</Link>
 			<Card className="mb-5 flex flex-row flex-wrap items-center gap-4">
 				<Avatar text={student?.avatar ?? "?"} size="lg" />
 				<div className="min-w-[200px] flex-1">

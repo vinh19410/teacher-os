@@ -7,16 +7,17 @@ import {
 	type StudyPackSummaryView,
 } from "@teacher-os/api/contracts";
 import {
-	Button,
-	buttonVariants,
-} from "@teacher-os/ui/components/web-kit/button";
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
+import { Button } from "@teacher-os/ui/components/web-kit/button";
 import {
 	Field,
 	Input,
 	Select,
 	Textarea,
 } from "@teacher-os/ui/components/web-kit/field";
-import { ArrowLeft, Plus, Trash2 } from "lucide-react";
+import { Plus, Trash2 } from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { apiJson } from "@/lib/api";
@@ -226,13 +227,9 @@ function AdminLibraryPacksRoute() {
 			<div>
 				<Link
 					to="/library/tests"
-					className={buttonVariants({
-						variant: "ghost",
-						size: "sm",
-						className: "mb-3 gap-1.5",
-					})}
+					className={backButtonVariants({ className: "mb-4" })}
 				>
-					<ArrowLeft className="size-4" />
+					<BackButtonIcon />
 					Thư viện đề
 				</Link>
 				<h1 className="font-semibold text-xl">

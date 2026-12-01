@@ -1,4 +1,8 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StudentShell } from "@/components/layout/student-shell";
 import Loader from "@/components/loader";
@@ -111,9 +115,10 @@ export function VocabCourseLessonsView({
 				<Link
 					to="/practice/vocabulary/courses"
 					data-testid="vocab-course-back-btn"
-					className="inline-block font-mono text-[11px] text-muted-foreground uppercase tracking-[0.15em] transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+					className={backButtonVariants()}
 				>
-					← Tất cả khóa học
+					<BackButtonIcon />
+					Tất cả khóa học
 				</Link>
 
 				<div className="flex flex-wrap items-stretch justify-between gap-3">

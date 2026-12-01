@@ -190,7 +190,7 @@ describe("StudentTuitionDetailView", () => {
 		expect(screen.queryByText("Chuyển khoản theo QR dưới đây")).toBeNull();
 	});
 
-	it("renders ← Học phí back link on initial error", async () => {
+	it("renders Học phí back link on initial error", async () => {
 		fetchPaymentMock.mockRejectedValueOnce(new Error("404"));
 		const qc = createTestQueryClient();
 
@@ -207,7 +207,7 @@ describe("StudentTuitionDetailView", () => {
 		await flushMicrotasks();
 
 		expect(screen.getByText("Không mở được phiếu học phí này.")).toBeTruthy();
-		const backLink = screen.getByRole("link", { name: "← Học phí" });
+		const backLink = screen.getByRole("link", { name: "Học phí" });
 		expect(backLink.getAttribute("href")).toBe("/tuition");
 	});
 

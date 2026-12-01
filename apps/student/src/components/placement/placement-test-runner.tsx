@@ -9,6 +9,10 @@ import {
 	type StudentPlacementViewResponse,
 	stripInlineCefrLabel,
 } from "@teacher-os/api/placement-test-contracts";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 import { Button } from "@teacher-os/ui/components/button";
 import {
 	Card,
@@ -606,11 +610,8 @@ export function PlacementTestRunner({
 							<span>Bắt đầu làm bài</span>
 							<ArrowRight aria-hidden="true" className="size-4" />
 						</Button>
-						<Link
-							to="/"
-							className="inline-flex h-10 items-center gap-1.5 rounded-md border border-input bg-background px-4 font-medium text-foreground text-sm shadow-xs transition-colors hover:bg-accent"
-						>
-							<ArrowLeft aria-hidden="true" className="size-4" />
+						<Link to="/" className={backButtonVariants()}>
+							<BackButtonIcon />
 							<span>Về trang chủ</span>
 						</Link>
 					</div>

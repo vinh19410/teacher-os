@@ -4,6 +4,10 @@ import type {
 	PaymentInstructions,
 	StudentInvoiceItem,
 } from "@teacher-os/api/contracts";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 import { PaymentQrPanel } from "@teacher-os/ui/components/payments/payment-qr-panel";
 import { useEffect, useRef, useState } from "react";
 import { StudentPageGate } from "@/components/layout/student-page-gate";
@@ -16,9 +20,6 @@ import { fetchStudentInvoicePayment } from "@/lib/repos/student";
 export const Route = createFileRoute("/_auth/tuition/$invoiceId")({
 	component: StudentTuitionDetailRoute,
 });
-
-const BACK_LINK_CLS =
-	"inline-flex items-center gap-1 font-mono text-[11px] text-muted-foreground uppercase tracking-[0.15em] hover:text-primary";
 
 export function StudentTuitionDetailView({
 	invoiceId,
@@ -151,8 +152,9 @@ export function StudentTuitionDetailView({
 	if (!payment.data) {
 		return (
 			<div className="mx-auto flex w-full max-w-md flex-col gap-3 p-6">
-				<Link to="/tuition" className={BACK_LINK_CLS}>
-					← Học phí
+				<Link to="/tuition" className={backButtonVariants()}>
+					<BackButtonIcon />
+					Học phí
 				</Link>
 				<p className="text-muted-foreground text-sm">
 					Không mở được phiếu học phí này.
@@ -170,8 +172,12 @@ export function StudentTuitionDetailView({
 	return (
 		<div className="mx-auto flex w-full max-w-md flex-col gap-6 p-6">
 			<header>
-				<Link to="/tuition" className={BACK_LINK_CLS}>
-					← Học phí
+				<Link
+					to="/tuition"
+					className={backButtonVariants({ className: "mb-2" })}
+				>
+					<BackButtonIcon />
+					Học phí
 				</Link>
 				<p className="mt-2 text-muted-foreground text-xs">{studentName}</p>
 				<h1 className="mt-1 font-extrabold text-2xl tracking-[-0.02em]">

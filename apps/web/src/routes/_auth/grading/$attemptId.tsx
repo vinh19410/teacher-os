@@ -11,6 +11,10 @@ import {
 } from "@teacher-os/api/contracts";
 import { criterionLabel } from "@teacher-os/api/lib/ielts-band";
 import { canPublishGrade } from "@teacher-os/auth/role";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 import { useState } from "react";
 import { fmtDue, fmtWhen } from "@/components/assignments/assignment-status";
 import { StatusTag } from "@/components/assignments/status-tag";
@@ -76,9 +80,10 @@ function renderBackLink(
 				to="/students/$studentId"
 				params={{ studentId: submission.student.id }}
 				search={{ tab: "assign" }}
-				className="self-start text-muted-foreground text-sm transition-colors hover:text-foreground"
+				className={backButtonVariants({ className: "mb-4" })}
 			>
-				← Về học viên
+				<BackButtonIcon />
+				Về học viên
 			</Link>
 		);
 	}
@@ -87,9 +92,10 @@ function renderBackLink(
 			<Link
 				to="/grading"
 				search={submission.practice ? { mode: "practice" } : undefined}
-				className="self-start text-muted-foreground text-sm transition-colors hover:text-foreground"
+				className={backButtonVariants({ className: "mb-4" })}
 			>
-				← Về hàng chờ chấm
+				<BackButtonIcon />
+				Về hàng chờ chấm
 			</Link>
 		);
 	}
@@ -99,9 +105,10 @@ function renderBackLink(
 				to="/classes/$classId"
 				params={{ classId: submission.classId }}
 				search={{ tab: "assignments" }}
-				className="self-start text-muted-foreground text-sm transition-colors hover:text-foreground"
+				className={backButtonVariants({ className: "mb-4" })}
 			>
-				← Về lớp
+				<BackButtonIcon />
+				Về lớp
 			</Link>
 		);
 	}
@@ -110,9 +117,10 @@ function renderBackLink(
 			<Link
 				to="/grading"
 				search={submission.practice ? { mode: "practice" } : undefined}
-				className="self-start text-muted-foreground text-sm transition-colors hover:text-foreground"
+				className={backButtonVariants({ className: "mb-4" })}
 			>
-				← Về hàng chờ chấm
+				<BackButtonIcon />
+				Về hàng chờ chấm
 			</Link>
 		);
 	}
@@ -121,9 +129,10 @@ function renderBackLink(
 			to="/classes/$classId"
 			params={{ classId: submission.classId }}
 			search={{ tab: "assignments" }}
-			className="self-start text-muted-foreground text-sm transition-colors hover:text-foreground"
+			className={backButtonVariants({ className: "mb-4" })}
 		>
-			← Về lớp
+			<BackButtonIcon />
+			Về lớp
 		</Link>
 	);
 }
@@ -362,9 +371,10 @@ function GradingRoute() {
 				<p className="text-foreground text-sm">{message}</p>
 				<Link
 					to="/classes"
-					className="mt-4 inline-block text-muted-foreground text-sm transition-colors hover:text-foreground"
+					className={backButtonVariants({ className: "mt-4" })}
 				>
-					← Về danh sách lớp
+					<BackButtonIcon />
+					Về danh sách lớp
 				</Link>
 			</Card>
 		);

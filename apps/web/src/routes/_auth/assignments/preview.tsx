@@ -1,4 +1,8 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 import { useState } from "react";
 import { wordCount } from "@/components/assignments/assignment-presets";
 import { PreviewQuizSimulation } from "@/components/assignments/preview-quiz-simulation";
@@ -135,12 +139,10 @@ function PreviewAssignmentRoute() {
 		<div className="max-w-3xl">
 			<nav
 				aria-label="Breadcrumb"
-				className="mb-3 flex items-center gap-2 text-muted-foreground text-xs"
+				className="mb-4 flex flex-wrap items-center gap-2 text-muted-foreground text-sm"
 			>
-				<Link
-					to="/assignments"
-					className="underline-offset-[3px] transition-colors hover:text-primary hover:underline"
-				>
+				<Link to="/assignments" className={backButtonVariants()}>
+					<BackButtonIcon />
 					Bài tập
 				</Link>
 				{!bankPrompt && (
@@ -156,7 +158,7 @@ function PreviewAssignmentRoute() {
 										: undefined,
 								})
 							}
-							className="underline-offset-[3px] transition-colors hover:text-primary hover:underline"
+							className="inline-flex min-h-10 items-center rounded-md px-2.5 text-foreground text-sm underline-offset-4 transition-colors hover:bg-accent hover:underline focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
 						>
 							{draft.promptId ? "Chỉnh sửa" : "Tạo mới"}
 						</button>

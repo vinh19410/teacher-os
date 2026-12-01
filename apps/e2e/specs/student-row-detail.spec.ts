@@ -39,7 +39,7 @@ test("unknown student id renders the friendly not-found card", async ({
 	await page.goto("/teacher/students/e2e-fake-id");
 	await expect(page.getByText("Không tìm thấy học viên")).toBeVisible();
 	const back = page.getByRole("link", {
-		name: "← Về danh sách học viên",
+		name: "Về danh sách học viên",
 	});
 	await expect(back).toBeVisible();
 	await back.click();

@@ -1,7 +1,9 @@
 import { Link } from "@tanstack/react-router";
-import { buttonVariants } from "@teacher-os/ui/components/button";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 import { Loader2 } from "lucide-react";
-import { cn } from "@/lib/cn";
 
 export interface QuizRoutePendingProps {
 	label?: string;
@@ -24,13 +26,8 @@ export function QuizRoutePending({
 		>
 			<header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-1.5 border-border border-b bg-background/95 px-2 backdrop-blur sm:gap-3 sm:px-4">
 				<div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-3">
-					<Link
-						to={exitTo}
-						className={cn(
-							buttonVariants({ variant: "ghost" }),
-							"shrink-0 px-2 focus-visible:shadow-[var(--focus-ring)] focus-visible:ring-0 sm:px-3",
-						)}
-					>
+					<Link to={exitTo} className={backButtonVariants({ size: "compact" })}>
+						<BackButtonIcon />
 						Thoát
 					</Link>
 					<div

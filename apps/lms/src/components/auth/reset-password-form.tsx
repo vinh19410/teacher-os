@@ -1,5 +1,9 @@
 import { useForm } from "@tanstack/react-form";
 import { Link } from "@tanstack/react-router";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 import { useState } from "react";
 import { toast } from "sonner";
 import z from "zod";
@@ -31,14 +35,15 @@ function InvalidLinkView() {
 	return (
 		<div className="grid gap-4">
 			<NoticeInfo>{INVALID_LINK_MESSAGE}</NoticeInfo>
-			<div className="flex items-center justify-center gap-4 text-sm">
+			<div className="flex flex-col items-center gap-3 text-sm">
 				<Link to="/forgot-password" className={linkClassName}>
 					Gửi lại liên kết đặt lại
 				</Link>
-				<span aria-hidden="true" className="text-muted-foreground">
-					·
-				</span>
-				<Link to="/login" className={linkClassName}>
+				<Link
+					to="/login"
+					className={backButtonVariants({ className: "w-full" })}
+				>
+					<BackButtonIcon />
 					Quay lại đăng nhập
 				</Link>
 			</div>
@@ -91,11 +96,13 @@ export function ResetPasswordForm({
 		return (
 			<div className="grid gap-4">
 				<NoticeOk title="Đã đổi mật khẩu." />
-				<p className="text-center text-sm">
-					<Link to="/login" className={linkClassName}>
-						Quay lại đăng nhập
-					</Link>
-				</p>
+				<Link
+					to="/login"
+					className={backButtonVariants({ className: "w-full" })}
+				>
+					<BackButtonIcon />
+					Quay lại đăng nhập
+				</Link>
 			</div>
 		);
 	}
@@ -172,11 +179,10 @@ export function ResetPasswordForm({
 				)}
 			</form.Subscribe>
 
-			<p className="text-center text-muted-foreground text-sm">
-				<Link to="/login" className={linkClassName}>
-					Quay lại đăng nhập
-				</Link>
-			</p>
+			<Link to="/login" className={backButtonVariants({ className: "w-full" })}>
+				<BackButtonIcon />
+				Quay lại đăng nhập
+			</Link>
 		</form>
 	);
 }

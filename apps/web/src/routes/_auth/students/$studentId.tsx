@@ -12,6 +12,10 @@ import {
 	normalizeObjectiveScore,
 } from "@teacher-os/api/lib/objective-score";
 import { vietnamTodayISO } from "@teacher-os/api/vietnam-date";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 import { useEffect, useState } from "react";
 import {
 	fmtDue,
@@ -76,9 +80,10 @@ export const Route = createFileRoute("/_auth/students/$studentId")({
 			</p>
 			<Link
 				to="/students"
-				className="mt-4 inline-block font-medium text-primary text-sm hover:text-primary"
+				className={backButtonVariants({ className: "mt-4" })}
 			>
-				← Về danh sách học viên
+				<BackButtonIcon />
+				Về danh sách học viên
 			</Link>
 		</Card>
 	),
@@ -237,9 +242,10 @@ function StudentDetailRoute() {
 		<div>
 			<Link
 				to="/students"
-				className="mb-4 inline-block text-muted-foreground text-sm underline-offset-4 hover:text-foreground hover:underline"
+				className={backButtonVariants({ className: "mb-4" })}
 			>
-				← Học viên
+				<BackButtonIcon />
+				Học viên
 			</Link>
 			<PageHead
 				kicker={

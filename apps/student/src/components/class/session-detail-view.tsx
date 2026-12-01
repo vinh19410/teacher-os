@@ -4,6 +4,10 @@ import {
 	type StudentSessionDetailResponse,
 } from "@teacher-os/api/contracts";
 import { isSafeMaterialUrl } from "@teacher-os/api/material-contracts";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 import { buttonVariants } from "@teacher-os/ui/components/button";
 import {
 	formatRecordingExpiryVN,
@@ -132,12 +136,9 @@ export function SessionDetailView({
 				<Link
 					to="/classes/$classId"
 					params={{ classId: cls.id }}
-					className={cn(
-						buttonVariants({ variant: "ghost", size: "sm" }),
-						"-ml-3 max-w-full text-muted-foreground",
-					)}
+					className={backButtonVariants({ className: "min-w-0 max-w-full" })}
 				>
-					<ArrowLeft aria-hidden="true" className="size-4 shrink-0" />
+					<BackButtonIcon />
 					<span className="truncate">Quay lại {cls.name}</span>
 				</Link>
 			</div>
@@ -477,9 +478,9 @@ export function SessionNotFound({ classId }: { classId: string }) {
 				<Link
 					to="/classes/$classId"
 					params={{ classId }}
-					className={buttonVariants({ variant: "outline", size: "sm" })}
+					className={backButtonVariants()}
 				>
-					<ArrowLeft aria-hidden="true" className="size-4" />
+					<BackButtonIcon />
 					Quay lại lớp học
 				</Link>
 			</div>

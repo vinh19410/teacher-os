@@ -4,6 +4,10 @@ import type {
 	StudentPlacementSubmissionView,
 	StudentPlacementViewResponse,
 } from "@teacher-os/api/placement-test-contracts";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 import { Button } from "@teacher-os/ui/components/button";
 import {
 	Card,
@@ -12,7 +16,7 @@ import {
 	CardHeader,
 	CardTitle,
 } from "@teacher-os/ui/components/card";
-import { ArrowLeft, RefreshCw } from "lucide-react";
+import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { StudentPageGate } from "@/components/layout/student-page-gate";
 import Loader from "@/components/loader";
@@ -420,11 +424,8 @@ export function StudentPlacementTestContent({
 						<RefreshCw aria-hidden="true" className="size-4" />
 						<span>Thử lại</span>
 					</Button>
-					<Link
-						to="/"
-						className="inline-flex h-9 items-center gap-1.5 rounded-md border border-input bg-background px-4 font-medium text-foreground text-sm shadow-xs outline-none transition-colors hover:bg-accent focus-visible:shadow-[var(--focus-ring)]"
-					>
-						<ArrowLeft aria-hidden="true" className="size-4" />
+					<Link to="/" className={backButtonVariants({ size: "compact" })}>
+						<BackButtonIcon />
 						<span>Về trang chủ</span>
 					</Link>
 				</CardContent>

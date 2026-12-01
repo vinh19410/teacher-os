@@ -1,5 +1,9 @@
 import { useForm } from "@tanstack/react-form";
 import { Link } from "@tanstack/react-router";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import z from "zod";
@@ -110,14 +114,10 @@ export function ForgotPasswordForm() {
 				)}
 			</form.Subscribe>
 
-			<p className="text-center text-muted-foreground text-sm">
-				<Link
-					to="/login"
-					className="font-medium text-primary text-sm underline-offset-4 transition-colors hover:underline focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-				>
-					Quay lại đăng nhập
-				</Link>
-			</p>
+			<Link to="/login" className={backButtonVariants({ className: "w-full" })}>
+				<BackButtonIcon />
+				Quay lại đăng nhập
+			</Link>
 		</form>
 	);
 }

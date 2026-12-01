@@ -418,7 +418,7 @@ test.describe
 			await page.getByTestId("vocab-summary-back").click();
 
 			// Back to overview -> deck card has badge "Gợi ý" and learnedCount = 1 (level >= 2)
-			await page.getByRole("link", { name: "← Danh sách bộ từ" }).click();
+			await page.getByRole("link", { name: "Danh sách bộ từ" }).click();
 			await expect(page.getByTestId("vocab-overview-page")).toBeVisible();
 			await expect(page.getByTestId(`vocab-deck-source-${deckId1}`)).toHaveText(
 				"Gợi ý",

@@ -10,7 +10,11 @@ import {
 	type StudyPackSummaryView,
 } from "@teacher-os/api/contracts";
 import { canPublishGrade } from "@teacher-os/auth/role";
-import { ArrowLeft, Eye, Pencil, Plus, Trash2 } from "lucide-react";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
+import { Eye, Pencil, Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { StudyPackEditorModal } from "@/components/study-packs/study-pack-editor-modal";
@@ -20,7 +24,6 @@ import { Card } from "@/components/ui/card";
 import { ChipFilter } from "@/components/ui/chip-filter";
 import { Modal } from "@/components/ui/modal";
 import { PageHead } from "@/components/ui/page-head";
-import { cn } from "@/lib/cn";
 import { useData } from "@/lib/data-store";
 import { deleteStudyPack, fetchStudyPacks } from "@/lib/repos/study-pack";
 
@@ -192,9 +195,9 @@ function StudyPacksRoute() {
 		<div>
 			<Link
 				to="/assignments"
-				className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "mb-4")}
+				className={backButtonVariants({ className: "mb-4" })}
 			>
-				<ArrowLeft className="size-4" />
+				<BackButtonIcon />
 				Bài tập
 			</Link>
 

@@ -581,7 +581,7 @@ test.describe
 				),
 			);
 
-			// 7. Click "← Bài học trong khóa" -> returns to /practice/vocabulary/courses/<targetCourseId> and shows "Đang học 1/N"
+			// 7. Click "Bài học trong khóa" -> returns to /practice/vocabulary/courses/<targetCourseId> and shows "Đang học 1/N"
 			await page.getByTestId("vocab-deck-back-link").click();
 			await expect(page).toHaveURL(
 				new RegExp(`/practice/vocabulary/courses/${targetCourseId}$`),

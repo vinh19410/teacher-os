@@ -362,7 +362,7 @@ describe("GradingRoute (/grading/$attemptId) — practice submission support (#3
 		practice: true,
 	};
 
-	it("bài tự luyện hiển thị link '← Về hàng chờ chấm' trỏ tới /grading?mode=practice, ẩn 'Hạn' trên kicker và invalidate queue khi lưu điểm", async () => {
+	it("bài tự luyện hiển thị link 'Về hàng chờ chấm' trỏ tới /grading?mode=practice, ẩn 'Hạn' trên kicker và invalidate queue khi lưu điểm", async () => {
 		mockParams.attemptId = "att-prac-1";
 		vi.spyOn(gradingRepo, "saveGrade").mockResolvedValue({
 			scores: { task: 6.5, coherence: 6.5, lexical: 6.5, grammar: 6.5 },
@@ -389,9 +389,9 @@ describe("GradingRoute (/grading/$attemptId) — practice submission support (#3
 			</QueryClientProvider>,
 		);
 
-		const backLink = screen.getByRole("link", { name: "← Về hàng chờ chấm" });
+		const backLink = screen.getByRole("link", { name: "Về hàng chờ chấm" });
 		expect(backLink.getAttribute("href")).toBe("/grading?mode=practice");
-		expect(screen.queryByRole("link", { name: "← Về lớp" })).toBeNull();
+		expect(screen.queryByRole("link", { name: "Về lớp" })).toBeNull();
 		expect(document.body.textContent).toContain("Bảo Ngọc");
 		expect(document.body.textContent).toContain("Luyện tập");
 		expect(document.body.textContent).not.toContain("· Hạn");
@@ -750,7 +750,7 @@ describe("GradingRoute (/grading/$attemptId) — auto-graded review & back links
 		expect(screen.getByTestId("auto-submission-score").textContent).toBe("3/3");
 		expect(screen.queryByTestId("grade-form")).toBeNull();
 		expect(
-			screen.getByRole("link", { name: "← Về học viên" }).getAttribute("href"),
+			screen.getByRole("link", { name: "Về học viên" }).getAttribute("href"),
 		).toBe("/students/st-9?tab=assign");
 
 		mockSearch.current = { from: "grading" };
@@ -761,7 +761,7 @@ describe("GradingRoute (/grading/$attemptId) — auto-graded review & back links
 		);
 		expect(
 			screen
-				.getByRole("link", { name: "← Về hàng chờ chấm" })
+				.getByRole("link", { name: "Về hàng chờ chấm" })
 				.getAttribute("href"),
 		).toBe("/grading");
 
@@ -772,7 +772,7 @@ describe("GradingRoute (/grading/$attemptId) — auto-graded review & back links
 			</QueryClientProvider>,
 		);
 		expect(
-			screen.getByRole("link", { name: "← Về lớp" }).getAttribute("href"),
+			screen.getByRole("link", { name: "Về lớp" }).getAttribute("href"),
 		).toBe("/classes/class-1?tab=assignments");
 	});
 });
