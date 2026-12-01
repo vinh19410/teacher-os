@@ -16,19 +16,19 @@ Mục tiêu: chuẩn hóa về một primitive dùng chung trong `@teacher-os/ui
 ## Thay đổi đã thực hiện
 
 1. **`packages/ui`:**
-   - Thêm primitive `@teacher-os/ui/components/back-button` (`packages/ui/src/components/back-button.tsx` + `back-button.test.tsx`) xuất `backButtonVariants` (`default` `min-h-11 px-4 py-2 gap-2 sm:min-h-10`, `compact` `min-h-10 px-3 py-1.5 gap-1.5 sm:min-h-9`), `BackButtonIcon` (`<ArrowLeft aria-hidden="true" />`), và `BackButton` (hỗ trợ `render` slot của `@base-ui/react`, `focus-visible:shadow-[var(--focus-ring)]`, `w-fit`, viền `border-input`).
+   - Thêm primitive `@teacher-os/ui/components/back-button` (`packages/ui/src/components/back-button.tsx` + `back-button.test.tsx`) xuất `backButtonVariants` (`default` `min-h-11 px-4 py-2 gap-2 sm:min-h-10`, `compact` `min-h-10 px-3 py-1.5 gap-1.5 sm:min-h-9`), `BackButtonIcon` (`<ArrowLeft aria-hidden="true" />`), và `BackButton` (nút `<button>` mặc định `type="button"`, `focus-visible:shadow-[var(--focus-ring)]`, `w-fit`, viền `border-input`; còn các `<Link>` / `<a>` dùng `backButtonVariants(...)` + `<BackButtonIcon />`).
    - Cập nhật `packages/ui/src/components/quiz/shadowing-lesson-workspace.tsx` dùng `<BackButton size="compact" onClick={onBack}>Quay lại</BackButton>` để luôn hiển thị nhãn trên mobile.
 2. **Migration 4 portal:**
    - `apps/web` (18 file): migrate toàn bộ trang chi tiết, auth, dialog (`vocab-library-dialog`, `session-materials-modal`), 6 trang breadcrumb (giữ 0 Tab stop phát sinh), chuyển nút `"Giáo trình"` của `syllabus/$syllabusId` lên góc trên trái phía trên `PageHead`, và bổ sung nút `"Bài tập"` trên `assignments/$assignmentId`.
-   - `apps/student` (16 file): migrate lớp học/buổi học, từ vựng/khóa học, học phí, runtime/review bài làm quiz, placement test và form auth; giữ `Thoát` ghost đủ chiều cao (`min-h-10 sm:min-h-9`) và bỏ `focus-visible:outline-hot`.
-   - `apps/admin` (4 file) & `apps/lms` (2 file): migrate thư viện đề/gói, auth forms (`InvalidLinkView` xếp dọc sạch dấu `·`), đồng thời chỉnh nút `Thử lại` bên cạnh `Thư viện đề` tại `library/tests/$testId.tsx` thành `flex flex-wrap items-center gap-2` + `variant="outline"`.
+   - `apps/student` (17 file): migrate lớp học/buổi học, từ vựng/khóa học, học phí, runtime/review bài làm quiz, placement test và form auth (bao gồm `VerifyEmailView`); giữ `Thoát` ghost đủ chiều cao (`min-h-10 sm:min-h-9`) và bỏ `focus-visible:outline-hot`.
+   - `apps/admin` (4 file) & `apps/lms` (3 file): migrate thư viện đề/gói, auth forms (`InvalidLinkView` xếp dọc sạch dấu `·`, `VerifyEmailView`), đồng thời chỉnh nút `Thử lại` bên cạnh `Thư viện đề` tại `library/tests/$testId.tsx` thành `flex flex-wrap items-center gap-2` + `variant="outline"`.
 3. **Tests & Documentation:**
    - Cập nhật unit test `apps/student/src/routes/_auth/tuition/$invoiceId.test.tsx`, `apps/web/src/routes/_auth/grading/index.test.tsx`, 9 E2E specs (`admin-library-listening`, `admin-library-reading`, `invoice-detail`, `manual-student-and-trial-grading`, `student-row-detail`, `teacher-auto-graded-review`, `teacher-grade-submission`, `vocab-hub-suggestion`, `vocab-srs`) và comment `vocab-library-clone.spec.ts`.
    - Bổ sung quy ước `BackButton` và ngoại lệ so với `teacheros-design-v2@7a53fc0` vào `DESIGN.md`.
 
 ## Quyết định kỹ thuật & Đánh đổi
 
-- **Primitive dùng chung `@teacher-os/ui/components/back-button` viền `border-input` thay vì sửa `buttonVariants` toàn cục:** tránh làm phình các button nội tuyến khác (pagination, bảng, dialog footer) đồng thời khóa nhất quán chiều cao, focus ring, icon `aria-hidden="true"`, và `asChild`/`render` slot trên cả 4 portal.
+- **Primitive dùng chung `@teacher-os/ui/components/back-button` viền `border-input` thay vì sửa `buttonVariants` toàn cục:** tránh làm phình các button nội tuyến khác (pagination, bảng, dialog footer) đồng thời khóa nhất quán chiều cao, focus ring, icon `aria-hidden="true"`, và kiểu dáng cho cả `<button>` (`BackButton`) lẫn `<Link>`/`<a>` (`backButtonVariants` + `BackButtonIcon`) trên 4 portal.
 - **Tách `default` và `compact`:** header dày hoặc màn hình quiz/học từ vựng ưu tiên tiết kiệm chiều dọc nhưng vẫn giữ `min-h-10` (40px) ở mobile và `min-h-9` (36px) ở desktop.
 - **Giữ lại 2 comment lịch sử ở `apps/web/src/routes/_auth/classes/$classId.tsx:91,212` và cảnh báo pre-existing `PreviewDraft` ở `apps/web/src/routes/_auth/assignments/new.tsx:63`:** tránh chạm ngoài phạm vi trước khi mở PR.
 

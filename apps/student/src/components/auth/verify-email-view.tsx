@@ -1,3 +1,7 @@
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 import { CircleAlert, Loader2, MailCheck } from "lucide-react";
 import { useState } from "react";
 
@@ -128,14 +132,12 @@ export function VerifyEmailView({ verified, error }: VerifyEmailViewProps) {
 					</div>
 				)
 			) : !isPending && !canResend ? (
-				<p className="mt-6">
-					<a
-						href="/login"
-						className="font-medium text-primary text-sm underline-offset-4 hover:underline"
-					>
+				<div className="mt-6">
+					<a href="/login" className={backButtonVariants()}>
+						<BackButtonIcon />
 						Về đăng nhập
 					</a>
-				</p>
+				</div>
 			) : null}
 		</div>
 	);
