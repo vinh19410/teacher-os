@@ -70,22 +70,27 @@ function sleep(ms: number): Promise<void> {
 
 /**
  * Che Bearer token / Resend API key nếu upstream vô tình phản chiếu trong
- * error message, bỏ tiền tố E-selfomy-alignment-010 trùng lặp, và cắt ≤ 500
- * ký tự cho cả bản thô (lượt 1–2) lẫn bản có tiền tố mã lỗi (lượt 3 -> failed).
+ * error message, che phần tham số `\nparams: ...` của `DrizzleQueryError`
+ * (`Failed query: ...`), bỏ tiền tố E-selfomy-alignment-010 trùng lặp, và
+ * cắt ≤ 500 ký tự cho cả bản thô (lượt 1–2) lẫn bản có tiền tố mã lỗi (lượt 3 -> failed).
  */
 export function sanitizeDeliveryError(raw: string): {
 	rawError: string;
 	failedError: string;
 } {
 	const prefix = `${NOTIFICATION_ERROR_CODES.DELIVERY_FAILED}:`;
-	const redacted = raw
+	let withoutPrefix = raw.trim();
+	while (withoutPrefix.startsWith(prefix)) {
+		withoutPrefix = withoutPrefix.slice(prefix.length).trim();
+	}
+	const withoutQueryParams = /(?:^|:\s*)Failed query:/im.test(withoutPrefix)
+		? withoutPrefix.replace(/\r?\nparams:[\s\S]*$/i, "\nparams: [REDACTED]")
+		: withoutPrefix;
+	const redacted = withoutQueryParams
 		.replace(/Bearer\s+\S+/gi, "Bearer [REDACTED]")
 		.replace(/\bre_[A-Za-z0-9_]+\b/g, "[REDACTED]")
 		.trim();
-	const withoutPrefix = redacted.startsWith(prefix)
-		? redacted.slice(prefix.length).trim()
-		: redacted;
-	const cleaned = withoutPrefix || "Unknown delivery error";
+	const cleaned = redacted || "Unknown delivery error";
 	return {
 		rawError: cleaned.slice(0, LAST_ERROR_MAX),
 		failedError:
