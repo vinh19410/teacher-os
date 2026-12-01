@@ -20,16 +20,16 @@ function statements(sql: string): string[] {
 		.filter(Boolean);
 }
 
-describe("attendance_absence_shift migration 0109", () => {
+describe("attendance_absence_shift migration 0110", () => {
 	test("tạo bảng attendance_absence_shift kèm 3 unique index + 3 lookup index và bảo toàn dữ liệu lesson cũ", async () => {
 		const client: Client = createClient({ url: "file::memory:" });
 		const files = migrationFiles();
-		const pre0109 = files.filter((name) => name < "0109_");
-		const m0109 = files.find((name) => name.startsWith("0109_"));
-		expect(m0109).toBe("0109_attendance_absence_shift.sql");
-		if (!m0109) throw new Error("missing migration 0109");
+		const pre0110 = files.filter((name) => name < "0110_");
+		const m0110 = files.find((name) => name.startsWith("0110_"));
+		expect(m0110).toBe("0110_attendance_absence_shift.sql");
+		if (!m0110) throw new Error("missing migration 0110");
 
-		for (const fileName of pre0109) {
+		for (const fileName of pre0110) {
 			const sql = readFileSync(`${MIGRATIONS_DIR}/${fileName}`, "utf8");
 			for (const statement of statements(sql)) {
 				await client.execute(statement);
@@ -58,8 +58,8 @@ describe("attendance_absence_shift migration 0109", () => {
 			"INSERT INTO lesson (id, org_id, class_id, enrollment_id, day, time, dur, date, type, status, attendance, attendance_note, topic, zoom) VALUES ('les-other', 'org-1', 'cls-1', 'enr-1', 4, '19:00', 90, '2026-12-03', '1:1', 'upcoming', NULL, NULL, '', '')",
 		);
 
-		const sql0109 = readFileSync(`${MIGRATIONS_DIR}/${m0109}`, "utf8");
-		for (const statement of statements(sql0109)) {
+		const sql0110 = readFileSync(`${MIGRATIONS_DIR}/${m0110}`, "utf8");
+		for (const statement of statements(sql0110)) {
 			await client.execute(statement);
 		}
 

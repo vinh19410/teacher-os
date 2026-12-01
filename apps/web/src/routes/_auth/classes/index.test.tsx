@@ -88,6 +88,70 @@ describe("classes list", () => {
 			params: { classId: "cl-2" },
 		});
 	});
+
+	it("omits level, skills, and mode metadata cluster from teacher class cards while keeping mode filters working", async () => {
+		vi.unstubAllGlobals();
+		startKernelServer(
+			snapshotFixture({
+				classes: [
+					classRow({
+						id: "cl-ielts",
+						name: "[IB] Vy 1-1",
+						type: "ielts",
+						level: "Band 5.5",
+						skills: ["Writing", "Speaking", "Reading", "Listening"],
+						mode: "Offline",
+						sessionsTotal: 26,
+						schedule: "T2 & T4 · 19:00–20:30",
+					}),
+					classRow({
+						id: "cl-comm",
+						name: "Giao tiếp cơ bản",
+						type: "communication",
+						level: "",
+						skills: [],
+						mode: "Online",
+						sessionsTotal: 16,
+						schedule: "T3 & T5 · 18:30–20:00",
+					}),
+				],
+			}),
+		);
+		renderWithKernel(<ClassesRoute />);
+		await screen.findByRole("heading", { level: 3, name: "[IB] Vy 1-1" });
+
+		const ieltsCardText = classCard("[IB] Vy 1-1").textContent ?? "";
+		expect(ieltsCardText).toContain("01 · IELTS");
+		expect(ieltsCardText).toContain("[IB] Vy 1-1");
+		expect(ieltsCardText).toContain("26 buổi");
+		expect(ieltsCardText).toContain("Đang học");
+		expect(ieltsCardText).not.toContain("Band 5.5");
+		expect(ieltsCardText).not.toContain("Writing");
+		expect(ieltsCardText).not.toContain("Speaking");
+		expect(ieltsCardText).not.toContain("Reading");
+		expect(ieltsCardText).not.toContain("Listening");
+		expect(ieltsCardText).not.toContain("Offline");
+
+		const commCardText = classCard("Giao tiếp cơ bản").textContent ?? "";
+		expect(commCardText).toContain("02 · Giao tiếp");
+		expect(commCardText).not.toContain("Online");
+
+		fireEvent.click(screen.getByRole("button", { name: "Trực tiếp" }));
+		expect(
+			screen.getByRole("heading", { level: 3, name: "[IB] Vy 1-1" }),
+		).toBeTruthy();
+		expect(
+			screen.queryByRole("heading", { level: 3, name: "Giao tiếp cơ bản" }),
+		).toBeNull();
+
+		fireEvent.click(screen.getByRole("button", { name: "Trực tuyến" }));
+		expect(
+			screen.getByRole("heading", { level: 3, name: "Giao tiếp cơ bản" }),
+		).toBeTruthy();
+		expect(
+			screen.queryByRole("heading", { level: 3, name: "[IB] Vy 1-1" }),
+		).toBeNull();
+	});
 });
 
 describe("classes list header and filters", () => {

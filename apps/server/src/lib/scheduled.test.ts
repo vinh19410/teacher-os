@@ -6,6 +6,7 @@ import {
 	type runDailyDeadlineReminderCron,
 	ZOOM_RECORDING_SYNC_CRON,
 } from "./notifications/daily-deadline-reminder";
+import type { runStuckNotificationRecoveryCron } from "./notifications/recover-stuck-queued";
 import type { runSessionLinkReminderCron } from "./notifications/session-link-reminder";
 import type { RecordingStore } from "./recording-store";
 import {
@@ -31,6 +32,18 @@ const emptySessionLinkResult = {
 	skippedNoLink: 0,
 	skippedNoEmail: 0,
 	orgsProcessed: 0,
+};
+const emptyStuckRecoveryResult = {
+	checkedAtISO: "2026-05-15T10:00:00.000Z",
+	finalizedInApp: 0,
+	failedExpired: 0,
+	failedUndeliverable: 0,
+	failedExpiredSessionLink: 0,
+	failedNoMailer: 0,
+	retriedAttempted: 0,
+	retriedSent: 0,
+	retriedFailed: 0,
+	retriedStillQueued: 0,
 };
 
 describe("dispatchScheduledCron", () => {
@@ -134,6 +147,12 @@ describe("dispatchScheduledCron", () => {
 				return emptySessionLinkResult;
 			},
 		);
+		const runStuckNotificationRecovery = vi.fn<
+			typeof runStuckNotificationRecoveryCron
+		>(async () => {
+			order.push("stuck-recovery");
+			return emptyStuckRecoveryResult;
+		});
 		const runDailyReminder = vi.fn<typeof runDailyDeadlineReminderCron>(
 			async () => ({
 				dateISO: "2026-05-15",
@@ -160,10 +179,11 @@ describe("dispatchScheduledCron", () => {
 				runZoomSync,
 				runDailyReminder,
 				runSessionLinkReminder,
+				runStuckNotificationRecovery,
 			},
 		);
 
-		expect(order).toEqual(["session-link", "zoom"]);
+		expect(order).toEqual(["session-link", "stuck-recovery", "zoom"]);
 		expect(runSessionLinkReminder).toHaveBeenCalledTimes(1);
 		const linkArg = runSessionLinkReminder.mock.calls[0]?.[0];
 		expect(linkArg?.db).toBe(fakeDb);
@@ -171,6 +191,13 @@ describe("dispatchScheduledCron", () => {
 		expect(linkArg?.retryDelaysMs).toEqual([0, 0]);
 		expect(linkArg?.sendIntervalMs).toBe(100);
 		expect(linkArg?.now?.().toISOString()).toBe("2026-05-15T10:00:00.000Z");
+		expect(runStuckNotificationRecovery).toHaveBeenCalledTimes(1);
+		const recoveryArg = runStuckNotificationRecovery.mock.calls[0]?.[0];
+		expect(recoveryArg?.db).toBe(fakeDb);
+		expect(recoveryArg?.studentOrigin).toBe("https://lms.msmy.io.vn/student");
+		expect(recoveryArg?.retryDelaysMs).toEqual([0, 0]);
+		expect(recoveryArg?.sendIntervalMs).toBe(100);
+		expect(recoveryArg?.now?.().toISOString()).toBe("2026-05-15T10:00:00.000Z");
 		expect(runZoomSync).toHaveBeenCalledTimes(1);
 		expect(runZoomSync).toHaveBeenCalledWith({
 			db: fakeDb,
@@ -187,6 +214,9 @@ describe("dispatchScheduledCron", () => {
 		const runZoomSync = vi.fn<typeof runRecordingSyncCron>(
 			async () => emptySyncResult,
 		);
+		const runStuckNotificationRecovery = vi.fn<
+			typeof runStuckNotificationRecoveryCron
+		>(async () => emptyStuckRecoveryResult);
 		const runDailyReminder = vi.fn<typeof runDailyDeadlineReminderCron>(
 			async () => ({
 				dateISO: "2026-05-15",
@@ -209,6 +239,7 @@ describe("dispatchScheduledCron", () => {
 						getMailer,
 						runZoomSync,
 						runDailyReminder,
+						runStuckNotificationRecovery,
 					},
 				),
 			).resolves.toBeUndefined();
@@ -219,6 +250,7 @@ describe("dispatchScheduledCron", () => {
 
 		expect(runZoomSync).not.toHaveBeenCalled();
 		expect(runDailyReminder).not.toHaveBeenCalled();
+		expect(runStuckNotificationRecovery).not.toHaveBeenCalled();
 		expect(getMailer).not.toHaveBeenCalled();
 	});
 
@@ -231,6 +263,9 @@ describe("dispatchScheduledCron", () => {
 		const runSessionLinkReminder = vi.fn<typeof runSessionLinkReminderCron>(
 			async () => emptySessionLinkResult,
 		);
+		const runStuckNotificationRecovery = vi.fn<
+			typeof runStuckNotificationRecoveryCron
+		>(async () => emptyStuckRecoveryResult);
 		const runDailyReminder = vi.fn<typeof runDailyDeadlineReminderCron>(
 			async () => ({
 				dateISO: "2026-05-15",
@@ -260,20 +295,23 @@ describe("dispatchScheduledCron", () => {
 				runZoomSync,
 				runDailyReminder,
 				runSessionLinkReminder,
+				runStuckNotificationRecovery,
 			},
 		);
 
 		expect(runZoomSync).toHaveBeenCalledTimes(1);
 		expect(runSessionLinkReminder).toHaveBeenCalledTimes(1);
+		expect(runStuckNotificationRecovery).toHaveBeenCalledTimes(1);
 		expect(runDailyReminder).toHaveBeenCalledTimes(1);
 		expect(runDailyReminder.mock.calls[0]?.[0]?.now?.().toISOString()).toBe(
 			"2026-05-14T23:00:00.000Z",
 		);
 
-		// At 23:10 UTC (06:10 VN), daily reminder is skipped while session-link & Zoom sync run.
+		// At 23:10 UTC (06:10 VN), daily reminder is skipped while session-link, stuck recovery & Zoom sync run.
 		runZoomSync.mockClear();
 		runDailyReminder.mockClear();
 		runSessionLinkReminder.mockClear();
+		runStuckNotificationRecovery.mockClear();
 		getMailer.mockClear();
 		await dispatchScheduledCron(
 			{
@@ -287,15 +325,17 @@ describe("dispatchScheduledCron", () => {
 				runZoomSync,
 				runDailyReminder,
 				runSessionLinkReminder,
+				runStuckNotificationRecovery,
 			},
 		);
 		expect(runZoomSync).toHaveBeenCalledTimes(1);
 		expect(runSessionLinkReminder).toHaveBeenCalledTimes(1);
+		expect(runStuckNotificationRecovery).toHaveBeenCalledTimes(1);
 		expect(runDailyReminder).not.toHaveBeenCalled();
 		expect(getMailer).not.toHaveBeenCalled();
 	});
 
-	test("still runs daily deadline reminder and session link reminder at 23:00 UTC if Zoom sync fails, then rethrows Zoom error", async () => {
+	test("still runs daily deadline reminder, session link reminder and stuck recovery at 23:00 UTC if Zoom sync fails, then rethrows Zoom error", async () => {
 		const mailer: Mailer = { send: vi.fn(async () => {}) };
 		const getMailer = vi.fn(() => mailer);
 		const runZoomSync = vi.fn<typeof runRecordingSyncCron>(async () => {
@@ -304,6 +344,9 @@ describe("dispatchScheduledCron", () => {
 		const runSessionLinkReminder = vi.fn<typeof runSessionLinkReminderCron>(
 			async () => emptySessionLinkResult,
 		);
+		const runStuckNotificationRecovery = vi.fn<
+			typeof runStuckNotificationRecoveryCron
+		>(async () => emptyStuckRecoveryResult);
 		const runDailyReminder = vi.fn<typeof runDailyDeadlineReminderCron>(
 			async () => ({
 				dateISO: "2026-05-15",
@@ -330,6 +373,7 @@ describe("dispatchScheduledCron", () => {
 						runZoomSync,
 						runDailyReminder,
 						runSessionLinkReminder,
+						runStuckNotificationRecovery,
 					},
 				),
 			).rejects.toThrow("zoom api timeout");
@@ -340,9 +384,10 @@ describe("dispatchScheduledCron", () => {
 
 		expect(runDailyReminder).toHaveBeenCalledTimes(1);
 		expect(runSessionLinkReminder).toHaveBeenCalledTimes(1);
+		expect(runStuckNotificationRecovery).toHaveBeenCalledTimes(1);
 	});
 
-	test("runs daily -> session-link -> zoom in order and isolates failures across all 3 jobs", async () => {
+	test("runs daily -> session-link -> stuck-recovery -> zoom in order and isolates failures across all 4 jobs", async () => {
 		const order: string[] = [];
 		const runZoomSync = vi.fn<typeof runRecordingSyncCron>(async () => {
 			order.push("zoom");
@@ -354,6 +399,12 @@ describe("dispatchScheduledCron", () => {
 				return emptySessionLinkResult;
 			},
 		);
+		const runStuckNotificationRecovery = vi.fn<
+			typeof runStuckNotificationRecoveryCron
+		>(async () => {
+			order.push("stuck-recovery");
+			return emptyStuckRecoveryResult;
+		});
 		const runDailyReminder = vi.fn<typeof runDailyDeadlineReminderCron>(
 			async () => {
 				order.push("reminder");
@@ -376,6 +427,7 @@ describe("dispatchScheduledCron", () => {
 						runZoomSync,
 						runDailyReminder,
 						runSessionLinkReminder,
+						runStuckNotificationRecovery,
 					},
 				),
 			).rejects.toThrow("reminder db error");
@@ -383,10 +435,15 @@ describe("dispatchScheduledCron", () => {
 			errSpy.mockRestore();
 		}
 
-		expect(order).toEqual(["reminder", "session-link", "zoom"]);
+		expect(order).toEqual([
+			"reminder",
+			"session-link",
+			"stuck-recovery",
+			"zoom",
+		]);
 	});
 
-	test("continues Zoom sync when session link reminder fails, then rethrows session link error", async () => {
+	test("continues stuck recovery and Zoom sync when session link reminder fails, then rethrows session link error", async () => {
 		const order: string[] = [];
 		const runZoomSync = vi.fn<typeof runRecordingSyncCron>(async () => {
 			order.push("zoom");
@@ -398,6 +455,12 @@ describe("dispatchScheduledCron", () => {
 				throw new Error("session link db error");
 			},
 		);
+		const runStuckNotificationRecovery = vi.fn<
+			typeof runStuckNotificationRecoveryCron
+		>(async () => {
+			order.push("stuck-recovery");
+			return emptyStuckRecoveryResult;
+		});
 		const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 
 		try {
@@ -413,6 +476,7 @@ describe("dispatchScheduledCron", () => {
 						getMailer: () => undefined,
 						runZoomSync,
 						runSessionLinkReminder,
+						runStuckNotificationRecovery,
 					},
 				),
 			).rejects.toThrow("session link db error");
@@ -421,6 +485,55 @@ describe("dispatchScheduledCron", () => {
 			errSpy.mockRestore();
 		}
 
-		expect(order).toEqual(["session-link", "zoom"]);
+		expect(order).toEqual(["session-link", "stuck-recovery", "zoom"]);
+	});
+
+	test("continues Zoom sync and redacts secret when stuck notification recovery throws", async () => {
+		const order: string[] = [];
+		const runZoomSync = vi.fn<typeof runRecordingSyncCron>(async () => {
+			order.push("zoom");
+			return emptySyncResult;
+		});
+		const runSessionLinkReminder = vi.fn<typeof runSessionLinkReminderCron>(
+			async () => {
+				order.push("session-link");
+				return emptySessionLinkResult;
+			},
+		);
+		const runStuckNotificationRecovery = vi.fn<
+			typeof runStuckNotificationRecoveryCron
+		>(async () => {
+			order.push("stuck-recovery");
+			throw new Error("recovery db error Bearer re_live_secret_123");
+		});
+		const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+		try {
+			await expect(
+				dispatchScheduledCron(
+					{
+						cron: ZOOM_RECORDING_SYNC_CRON,
+						scheduledTime: Date.parse("2026-05-15T10:00:00.000Z"),
+					},
+					{
+						db: fakeDb,
+						zoom: fakeZoom,
+						getMailer: () => undefined,
+						runZoomSync,
+						runSessionLinkReminder,
+						runStuckNotificationRecovery,
+					},
+				),
+			).rejects.toThrow("recovery db error");
+			expect(errSpy).toHaveBeenCalledTimes(1);
+			expect(String(errSpy.mock.calls[0]?.[1])).not.toContain(
+				"re_live_secret_123",
+			);
+			expect(String(errSpy.mock.calls[0]?.[1])).toContain("Bearer [REDACTED]");
+		} finally {
+			errSpy.mockRestore();
+		}
+
+		expect(order).toEqual(["session-link", "stuck-recovery", "zoom"]);
 	});
 });

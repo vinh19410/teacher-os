@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "c74b9f43-63f5-4dc3-b225-ac1cd91f510c",
+  "id": "81d7d23d-e855-4621-95c2-571a7cc7e5ef",
   "prevId": "f257bc79-1fd9-4f6b-a6d3-821678d231da",
   "tables": {
     "ai_grading_draft": {
@@ -3208,192 +3208,6 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "attendance_absence_shift": {
-      "name": "attendance_absence_shift",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "org_id": {
-          "name": "org_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "class_id": {
-          "name": "class_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "enrollment_id": {
-          "name": "enrollment_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "source_lesson_id": {
-          "name": "source_lesson_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "makeup_lesson_id": {
-          "name": "makeup_lesson_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "original_date": {
-          "name": "original_date",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "makeup_date": {
-          "name": "makeup_date",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "(cast(unixepoch('subsecond') * 1000 as integer))"
-        }
-      },
-      "indexes": {
-        "attendance_absence_shift_source_uq": {
-          "name": "attendance_absence_shift_source_uq",
-          "columns": [
-            "source_lesson_id"
-          ],
-          "isUnique": true
-        },
-        "attendance_absence_shift_makeup_uq": {
-          "name": "attendance_absence_shift_makeup_uq",
-          "columns": [
-            "makeup_lesson_id"
-          ],
-          "isUnique": true
-        },
-        "attendance_absence_shift_enrollment_makeup_uq": {
-          "name": "attendance_absence_shift_enrollment_makeup_uq",
-          "columns": [
-            "enrollment_id",
-            "makeup_date"
-          ],
-          "isUnique": true
-        },
-        "attendance_absence_shift_org_idx": {
-          "name": "attendance_absence_shift_org_idx",
-          "columns": [
-            "org_id"
-          ],
-          "isUnique": false
-        },
-        "attendance_absence_shift_enrollment_idx": {
-          "name": "attendance_absence_shift_enrollment_idx",
-          "columns": [
-            "org_id",
-            "enrollment_id"
-          ],
-          "isUnique": false
-        },
-        "attendance_absence_shift_class_idx": {
-          "name": "attendance_absence_shift_class_idx",
-          "columns": [
-            "org_id",
-            "class_id"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "attendance_absence_shift_org_id_organization_id_fk": {
-          "name": "attendance_absence_shift_org_id_organization_id_fk",
-          "tableFrom": "attendance_absence_shift",
-          "tableTo": "organization",
-          "columnsFrom": [
-            "org_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "attendance_absence_shift_class_id_class_id_fk": {
-          "name": "attendance_absence_shift_class_id_class_id_fk",
-          "tableFrom": "attendance_absence_shift",
-          "tableTo": "class",
-          "columnsFrom": [
-            "class_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "attendance_absence_shift_enrollment_id_enrollment_id_fk": {
-          "name": "attendance_absence_shift_enrollment_id_enrollment_id_fk",
-          "tableFrom": "attendance_absence_shift",
-          "tableTo": "enrollment",
-          "columnsFrom": [
-            "enrollment_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "attendance_absence_shift_source_lesson_id_lesson_id_fk": {
-          "name": "attendance_absence_shift_source_lesson_id_lesson_id_fk",
-          "tableFrom": "attendance_absence_shift",
-          "tableTo": "lesson",
-          "columnsFrom": [
-            "source_lesson_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "attendance_absence_shift_makeup_lesson_id_lesson_id_fk": {
-          "name": "attendance_absence_shift_makeup_lesson_id_lesson_id_fk",
-          "tableFrom": "attendance_absence_shift",
-          "tableTo": "lesson",
-          "columnsFrom": [
-            "makeup_lesson_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
     "lesson": {
       "name": "lesson",
       "columns": {
@@ -4963,6 +4777,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "queued_at": {
+          "name": "queued_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "read_at": {
           "name": "read_at",
           "type": "integer",
@@ -5013,6 +4834,15 @@
             "event_type",
             "ref_type",
             "ref_id"
+          ],
+          "isUnique": false
+        },
+        "notification_record_status_queued_idx": {
+          "name": "notification_record_status_queued_idx",
+          "columns": [
+            "status",
+            "queued_at",
+            "created_at"
           ],
           "isUnique": false
         }

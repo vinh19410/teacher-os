@@ -8,7 +8,7 @@ import { membership } from "@teacher-os/db/schema/membership";
 import { notificationRecord } from "@teacher-os/db/schema/notification-record";
 import { organization } from "@teacher-os/db/schema/organization";
 import { student } from "@teacher-os/db/schema/student";
-import { and, eq } from "drizzle-orm";
+import { and, DrizzleQueryError, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeAll, describe, expect, test, vi } from "vitest";
@@ -18,6 +18,7 @@ import {
 	deliverNotifications,
 	renderHtml,
 	renderText,
+	sanitizeDeliveryError,
 } from "./deliver";
 import {
 	DEFAULT_EMIT_SEND_INTERVAL_MS,
@@ -2044,6 +2045,343 @@ describe("Resend Idempotency-Key theo resend_epoch (#904)", () => {
 		expect(paceSentTo).toEqual(["p1@example.com"]);
 		expect((await getRecord(idP2)).resendEpoch).toBe(1);
 	});
+
+	test("requeue đặt queuedAt=now và sentAt=null mà giữ nguyên createdAt cũ (#905)", async () => {
+		const orgId = "org-905-requeue";
+		const oldCreatedAt = new Date("2026-10-01T00:00:00.000Z");
+		const oldSentAt = new Date("2026-10-01T00:01:00.000Z");
+		const requeueNow = new Date("2026-11-15T12:30:00.000Z");
+		await libsql
+			.insert(organization)
+			.values({ id: orgId, name: "Academy 905" });
+		await libsql.insert(student).values([
+			{
+				id: "stu-905-r1",
+				orgId,
+				name: "Student R1",
+				email: "r1@example.com",
+			},
+			{
+				id: "stu-905-r2",
+				orgId,
+				name: "Student R2",
+				email: "r2@example.com",
+			},
+		]);
+
+		await libsql.insert(notificationRecord).values([
+			{
+				id: "rec-905-single",
+				orgId,
+				studentId: "stu-905-r1",
+				eventType: "grade_returned",
+				eventGroup: "assignment",
+				idempotencyKey: "grade:905:single",
+				title: "Single",
+				body: "Body",
+				channels: "email,in_app",
+				recipientEmail: "r1@example.com",
+				status: "failed",
+				retryCount: 3,
+				lastError: "E-selfomy-alignment-010: old",
+				sentAt: oldSentAt,
+				createdAt: oldCreatedAt,
+			},
+			{
+				id: "rec-905-bulk",
+				orgId,
+				studentId: "stu-905-r2",
+				eventType: "tuition_reminder",
+				eventGroup: "tuition",
+				idempotencyKey: "tuition:905:bulk",
+				title: "Bulk",
+				body: "Body",
+				channels: "email,in_app",
+				recipientEmail: "r2@example.com",
+				status: "failed",
+				retryCount: 3,
+				lastError: "E-selfomy-alignment-010: old",
+				sentAt: oldSentAt,
+				createdAt: oldCreatedAt,
+			},
+		]);
+
+		const singleRes = await requeueSingleFailedNotification(
+			db,
+			orgId,
+			"rec-905-single",
+			{ now: () => requeueNow },
+		);
+		expect(singleRes.kind).toBe("ok");
+
+		const bulkRes = await requeueFailedNotifications(db, orgId, {
+			event: "tuition",
+			now: () => requeueNow,
+		});
+		expect(bulkRes.response.requeued).toBe(1);
+
+		const [singleRow] = await libsql
+			.select()
+			.from(notificationRecord)
+			.where(eq(notificationRecord.id, "rec-905-single"));
+		const [bulkRow] = await libsql
+			.select()
+			.from(notificationRecord)
+			.where(eq(notificationRecord.id, "rec-905-bulk"));
+
+		expect(singleRow?.status).toBe("queued");
+		expect(singleRow?.createdAt.getTime()).toBe(oldCreatedAt.getTime());
+		expect(singleRow?.queuedAt?.getTime()).toBe(requeueNow.getTime());
+		expect(singleRow?.sentAt).toBeNull();
+		expect(singleRow?.resendEpoch).toBe(1);
+
+		expect(bulkRow?.status).toBe("queued");
+		expect(bulkRow?.createdAt.getTime()).toBe(oldCreatedAt.getTime());
+		expect(bulkRow?.queuedAt?.getTime()).toBe(requeueNow.getTime());
+		expect(bulkRow?.sentAt).toBeNull();
+		expect(bulkRow?.resendEpoch).toBe(1);
+	});
+
+	test("deliverNotifications hỗ trợ maxPasses=1, budgetMs + timeoutMs, now, giữ thứ tự ids và bỏ qua email khoảng trắng (#905)", async () => {
+		const orgId = "org-905-deliver";
+		await libsql
+			.insert(organization)
+			.values({ id: orgId, name: "Academy 905 Deliver" });
+		await libsql.insert(student).values([
+			{
+				id: "stu-905-d1",
+				orgId,
+				name: "Student D1",
+				email: "d1@example.com",
+			},
+			{
+				id: "stu-905-d2",
+				orgId,
+				name: "Student D2",
+				email: "d2@example.com",
+			},
+			{
+				id: "stu-905-d3",
+				orgId,
+				name: "Student D3",
+				email: "d3@example.com",
+			},
+		]);
+
+		await libsql.insert(notificationRecord).values([
+			{
+				id: "rec-905-z",
+				orgId,
+				studentId: "stu-905-d1",
+				eventType: "grade_returned",
+				eventGroup: "assignment",
+				idempotencyKey: "grade:905:z",
+				title: "Z",
+				body: "Z",
+				channels: "email",
+				recipientEmail: "z@example.com",
+				status: "queued",
+				retryCount: 0,
+			},
+			{
+				id: "rec-905-a",
+				orgId,
+				studentId: "stu-905-d2",
+				eventType: "grade_returned",
+				eventGroup: "assignment",
+				idempotencyKey: "grade:905:a",
+				title: "A",
+				body: "A",
+				channels: "email",
+				recipientEmail: "a@example.com",
+				status: "queued",
+				retryCount: 2,
+			},
+			{
+				id: "rec-905-ws",
+				orgId,
+				studentId: "stu-905-d3",
+				eventType: "grade_returned",
+				eventGroup: "assignment",
+				idempotencyKey: "grade:905:ws",
+				title: "WS",
+				body: "WS",
+				channels: "email",
+				recipientEmail: "   ",
+				status: "queued",
+				retryCount: 0,
+			},
+		]);
+
+		const sentOrder: Array<{ to: string; timeoutMs?: number }> = [];
+
+		// 1. maxPasses: 1 chỉ thử 1 lần; rec-905-z (0->1) giữ queued, rec-905-a (2->3) -> failed; rec-905-ws bị bỏ qua
+		await deliverNotifications(
+			db,
+			fakeMailer(async (input) => {
+				sentOrder.push({ to: input.to, timeoutMs: input.timeoutMs });
+				throw new Error("smtp temporary error");
+			}),
+			["rec-905-z", "rec-905-a", "rec-905-ws"],
+			"",
+			{
+				maxPasses: 1,
+				retryDelaysMs: [0, 0],
+			},
+		);
+		expect(sentOrder.map((c) => c.to)).toEqual([
+			"z@example.com",
+			"a@example.com",
+		]);
+		expect(sentOrder[0]?.timeoutMs).toBeUndefined();
+
+		const [rowZ1] = await libsql
+			.select()
+			.from(notificationRecord)
+			.where(eq(notificationRecord.id, "rec-905-z"));
+		const [rowA1] = await libsql
+			.select()
+			.from(notificationRecord)
+			.where(eq(notificationRecord.id, "rec-905-a"));
+		const [rowWs1] = await libsql
+			.select()
+			.from(notificationRecord)
+			.where(eq(notificationRecord.id, "rec-905-ws"));
+		expect(rowZ1?.status).toBe("queued");
+		expect(rowZ1?.retryCount).toBe(1);
+		expect(rowA1?.status).toBe("failed");
+		expect(rowA1?.retryCount).toBe(3);
+		expect(rowWs1?.retryCount).toBe(0);
+
+		// 2. budgetMs + monotonicNow + now + thứ tự ids: dừng trước email thứ 2, không sleep(delayMs) vượt ngân sách
+		await libsql.insert(notificationRecord).values([
+			{
+				id: "rec-905-b1",
+				orgId,
+				studentId: "stu-905-d1",
+				eventType: "grade_returned",
+				eventGroup: "assignment",
+				idempotencyKey: "grade:905:b1",
+				title: "B1",
+				body: "B1",
+				channels: "email",
+				recipientEmail: "b1@example.com",
+				status: "queued",
+				retryCount: 0,
+			},
+			{
+				id: "rec-905-b2",
+				orgId,
+				studentId: "stu-905-d2",
+				eventType: "grade_returned",
+				eventGroup: "assignment",
+				idempotencyKey: "grade:905:b2",
+				title: "B2",
+				body: "B2",
+				channels: "email",
+				recipientEmail: "b2@example.com",
+				status: "queued",
+				retryCount: 0,
+			},
+		]);
+
+		let fakeClockMs = 1_000;
+		const fixedSentAt = new Date("2026-11-20T08:00:00.000Z");
+		const budgetCalls: Array<{ to: string; timeoutMs?: number }> = [];
+		const sleepDelays: number[] = [];
+		const timeoutSpy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+			cb: unknown,
+			ms?: number,
+		) => {
+			sleepDelays.push(ms ?? 0);
+			if (typeof cb === "function") (cb as () => void)();
+			return 0 as unknown as ReturnType<typeof setTimeout>;
+		}) as typeof setTimeout);
+		try {
+			await deliverNotifications(
+				db,
+				fakeMailer(async (input) => {
+					budgetCalls.push({ to: input.to, timeoutMs: input.timeoutMs });
+					fakeClockMs += 4_500;
+				}),
+				["rec-905-b2", "rec-905-b1"],
+				"",
+				{
+					budgetMs: 5_000,
+					sendIntervalMs: 550,
+					retryDelaysMs: [2_000, 5_000],
+					monotonicNow: () => fakeClockMs,
+					now: () => fixedSentAt,
+				},
+			);
+		} finally {
+			timeoutSpy.mockRestore();
+		}
+
+		// Thứ tự ids ["rec-905-b2", "rec-905-b1"], còn 500ms < sendIntervalMs(550) nên dừng ngay và không sleep
+		expect(budgetCalls).toEqual([{ to: "b2@example.com", timeoutMs: 5_000 }]);
+		expect(sleepDelays).toEqual([]);
+		const [rowB2] = await libsql
+			.select()
+			.from(notificationRecord)
+			.where(eq(notificationRecord.id, "rec-905-b2"));
+		const [rowB1] = await libsql
+			.select()
+			.from(notificationRecord)
+			.where(eq(notificationRecord.id, "rec-905-b1"));
+		expect(rowB2?.status).toBe("sent");
+		expect(rowB2?.sentAt?.getTime()).toBe(fixedSentAt.getTime());
+		expect(rowB1?.status).toBe("queued");
+
+		// 3. pass > 0 không sleep(delayMs) nếu delayMs >= remainingBudgetMs
+		await libsql.insert(notificationRecord).values({
+			id: "rec-905-p2",
+			orgId,
+			studentId: "stu-905-d1",
+			eventType: "grade_returned",
+			eventGroup: "assignment",
+			idempotencyKey: "grade:905:p2",
+			title: "P2",
+			body: "P2",
+			channels: "email",
+			recipientEmail: "p2@example.com",
+			status: "queued",
+			retryCount: 0,
+		});
+		let passClockMs = 0;
+		let pass2Attempts = 0;
+		const pass2Sleeps: number[] = [];
+		const pass2Spy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+			cb: unknown,
+			ms?: number,
+		) => {
+			pass2Sleeps.push(ms ?? 0);
+			if (typeof cb === "function") (cb as () => void)();
+			return 0 as unknown as ReturnType<typeof setTimeout>;
+		}) as typeof setTimeout);
+		try {
+			await deliverNotifications(
+				db,
+				fakeMailer(async () => {
+					pass2Attempts += 1;
+					passClockMs += 1_500;
+					throw new Error("fail pass 0");
+				}),
+				["rec-905-p2"],
+				"",
+				{
+					maxPasses: 2,
+					budgetMs: 2_500,
+					retryDelaysMs: [2_000],
+					monotonicNow: () => passClockMs,
+				},
+			);
+		} finally {
+			pass2Spy.mockRestore();
+		}
+		expect(pass2Attempts).toBe(1);
+		expect(pass2Sleeps).toEqual([]);
+	});
 });
 
 describe("pacing sendIntervalMs và clamp limit requeue (#1110)", () => {
@@ -2237,5 +2575,176 @@ describe("pacing sendIntervalMs và clamp limit requeue (#1110)", () => {
 		);
 		expect(resNaN.response.requeued).toBe(5);
 		expect(resNaN.response.remaining).toBe(0);
+	});
+});
+
+describe("sanitizeDeliveryError", () => {
+	test("che phần params của DrizzleQueryError (thô, bọc prefix, lặp tiền tố, nhiều dòng) và giữ nguyên thông điệp thường", () => {
+		const drizzleErr = new DrizzleQueryError(
+			"SELECT * FROM student WHERE email = ?",
+			["minh@gmail.com", "Minh Tran"],
+		);
+		const direct = sanitizeDeliveryError(drizzleErr.message);
+		expect(direct.rawError).toContain(
+			"Failed query: SELECT * FROM student WHERE email = ?",
+		);
+		expect(direct.rawError).toContain("params: [REDACTED]");
+		expect(direct.rawError).not.toContain("minh@gmail.com");
+		expect(direct.rawError).not.toContain("Minh Tran");
+		expect(direct.failedError).toBe(
+			`${NOTIFICATION_ERROR_CODES.DELIVERY_FAILED}: ${direct.rawError}`,
+		);
+
+		const wrapped = sanitizeDeliveryError(
+			"DrizzleQueryError: Failed query: SELECT 1\nparams: minh@gmail.com,Minh Tran",
+		);
+		expect(wrapped.rawError).toBe(
+			"DrizzleQueryError: Failed query: SELECT 1\nparams: [REDACTED]",
+		);
+		expect(wrapped.rawError).not.toContain("minh@gmail.com");
+
+		const newlineWrapped = sanitizeDeliveryError(
+			"DB wrapper failed\nFailed query: SELECT 1\nparams: minh@gmail.com",
+		);
+		expect(newlineWrapped.rawError).toBe(
+			"DB wrapper failed\nFailed query: SELECT 1\nparams: [REDACTED]",
+		);
+		expect(newlineWrapped.rawError).not.toContain("minh@gmail.com");
+
+		const doublePrefixed = sanitizeDeliveryError(
+			`${NOTIFICATION_ERROR_CODES.DELIVERY_FAILED}: ${NOTIFICATION_ERROR_CODES.DELIVERY_FAILED}: Failed query: UPDATE notification_record SET body = ? WHERE id = ?\nparams: secret@example.com,Nguyen Van A`,
+		);
+		expect(doublePrefixed.rawError).toBe(
+			"Failed query: UPDATE notification_record SET body = ? WHERE id = ?\nparams: [REDACTED]",
+		);
+		expect(doublePrefixed.failedError).toBe(
+			`${NOTIFICATION_ERROR_CODES.DELIVERY_FAILED}: Failed query: UPDATE notification_record SET body = ? WHERE id = ?\nparams: [REDACTED]`,
+		);
+		expect(doublePrefixed.failedError).not.toContain("secret@example.com");
+		expect(doublePrefixed.failedError).not.toContain("Nguyen Van A");
+
+		const multilineParams = sanitizeDeliveryError(
+			"Failed query: INSERT INTO notification_record VALUES (?)\r\nparams: line1\nminh@gmail.com\nMinh Tran",
+		);
+		expect(multilineParams.rawError).toBe(
+			"Failed query: INSERT INTO notification_record VALUES (?)\nparams: [REDACTED]",
+		);
+		expect(multilineParams.rawError).not.toContain("minh@gmail.com");
+
+		const nonDrizzle = sanitizeDeliveryError(
+			"upstream validation failed\nparams: invalid field",
+		);
+		expect(nonDrizzle.rawError).toBe(
+			"upstream validation failed\nparams: invalid field",
+		);
+	});
+
+	test("che Bearer token, Resend API key, cắt <= 500 ký tự và xử lý chuỗi rỗng", () => {
+		const longTail = "x".repeat(600);
+		const combined = sanitizeDeliveryError(
+			`Authorization: Bearer secret-jwt-123 key=re_live_abc_999 ${longTail}`,
+		);
+		expect(combined.rawError).toContain("Bearer [REDACTED]");
+		expect(combined.rawError).toContain("key=[REDACTED]");
+		expect(combined.rawError).not.toContain("secret-jwt-123");
+		expect(combined.rawError).not.toContain("re_live_abc_999");
+		expect(combined.rawError.length).toBeLessThanOrEqual(500);
+		expect(combined.failedError.length).toBeLessThanOrEqual(500);
+
+		const blank = sanitizeDeliveryError("   ");
+		expect(blank.rawError).toBe("Unknown delivery error");
+		expect(blank.failedError).toBe(
+			`${NOTIFICATION_ERROR_CODES.DELIVERY_FAILED}: Unknown delivery error`,
+		);
+	});
+
+	test("deliverNotifications che params của DrizzleQueryError trước khi lưu lastError vào DB khi db.update lỗi", async () => {
+		const client = createClient({ url: "file::memory:" });
+		const localLibsql = drizzle(client, { schema });
+		await migrate(localLibsql, { migrationsFolder: MIGRATIONS_DIR });
+		const realDb = localLibsql as unknown as Db;
+
+		await localLibsql
+			.insert(organization)
+			.values({ id: "org-upd-err", name: "Academy Update Err" });
+		await localLibsql.insert(student).values({
+			id: "stu-upd-err",
+			orgId: "org-upd-err",
+			name: "Minh Tran",
+			email: "minh@gmail.com",
+		});
+		await localLibsql.insert(notificationRecord).values({
+			id: "nt-upd-err",
+			orgId: "org-upd-err",
+			studentId: "stu-upd-err",
+			eventType: "class_enrolled",
+			eventGroup: "class_invite",
+			idempotencyKey: "class_enrolled:upd-err",
+			title: "Mời lớp",
+			body: "Nội dung",
+			channels: "email,in_app",
+			recipientEmail: "minh@gmail.com",
+			status: "queued",
+			retryCount: 0,
+		});
+
+		const dbWithFailingSuccessUpdate = new Proxy(realDb, {
+			get(target, prop, receiver) {
+				if (prop === "update") {
+					return (...args: unknown[]) => {
+						const builder = Reflect.apply(
+							target.update as (...a: unknown[]) => {
+								set: (vals: Record<string, unknown>) => {
+									where: (...w: unknown[]) => unknown;
+								};
+							},
+							target,
+							args,
+						);
+						const origSet = builder.set.bind(builder);
+						builder.set = (vals: Record<string, unknown>) => {
+							const setChain = origSet(vals);
+							if ("sentAt" in vals) {
+								return {
+									where: async () => {
+										throw new DrizzleQueryError(
+											"UPDATE notification_record SET status = ?, sent_at = ? WHERE id = ?",
+											["sent", "minh@gmail.com", "Minh Tran"],
+										);
+									},
+								};
+							}
+							return setChain;
+						};
+						return builder;
+					};
+				}
+				const value: unknown = Reflect.get(target, prop, receiver);
+				return typeof value === "function"
+					? (value as (...args: unknown[]) => unknown).bind(target)
+					: value;
+			},
+		}) as Db;
+
+		await deliverNotifications(
+			dbWithFailingSuccessUpdate,
+			fakeMailer(),
+			["nt-upd-err"],
+			"https://student.example.com",
+			{ retryDelaysMs: [0, 0] },
+		);
+
+		const [row] = await localLibsql
+			.select()
+			.from(notificationRecord)
+			.where(eq(notificationRecord.id, "nt-upd-err"));
+		expect(row?.status).toBe("failed");
+		expect(row?.retryCount).toBe(3);
+		expect(row?.lastError).toContain(
+			`${NOTIFICATION_ERROR_CODES.DELIVERY_FAILED}: Failed query:`,
+		);
+		expect(row?.lastError).toContain("params: [REDACTED]");
+		expect(row?.lastError).not.toContain("minh@gmail.com");
+		expect(row?.lastError).not.toContain("Minh Tran");
 	});
 });

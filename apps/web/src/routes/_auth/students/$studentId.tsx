@@ -403,22 +403,35 @@ function StudentDetailRoute() {
 							</p>
 						</Card>
 					</div>
-					<Card variant="white" data-testid="student-placement-section">
-						<div className="mb-3 text-muted-foreground text-sm">
-							Bài kiểm tra đầu vào
-						</div>
+					<Card
+						variant="white"
+						data-testid="student-placement-section"
+						role="region"
+						aria-label="Bài kiểm tra đầu vào"
+					>
 						<PlacementSubmissionPanel
 							studentId={student.id}
 							onGraded={() => {
 								void refresh();
 							}}
 							emptyFallback={
-								<p
-									data-testid="student-placement-empty"
-									className="text-muted-foreground text-sm"
-								>
-									Học viên chưa nộp bài kiểm tra đầu vào.
-								</p>
+								<div className="space-y-3">
+									<h3 className="font-semibold text-base text-foreground tracking-tight">
+										Bài kiểm tra đầu vào
+									</h3>
+									<div
+										data-testid="student-placement-empty"
+										className="space-y-1 rounded-lg border border-border border-dashed px-4 py-6 text-center"
+									>
+										<p className="font-medium text-foreground text-sm">
+											Học viên chưa nộp bài kiểm tra đầu vào.
+										</p>
+										<p className="text-muted-foreground text-sm">
+											Kết quả và form chấm Writing, Speaking sẽ hiện ở đây sau
+											khi học viên nộp bài.
+										</p>
+									</div>
+								</div>
 							}
 						/>
 					</Card>

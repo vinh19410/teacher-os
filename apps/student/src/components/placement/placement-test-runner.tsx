@@ -35,6 +35,7 @@ import {
 	PlacementSpeakingStep,
 	type RecordedSpeakingAudio,
 } from "@/components/placement/placement-speaking-step";
+import { Tabs } from "@/components/ui/tabs";
 import { cn } from "@/lib/cn";
 import {
 	deleteStudentSpeakingBackup,
@@ -76,6 +77,11 @@ export interface PendingSpeakingRetry {
 }
 
 type PlacementSubmitStage = "idle" | "submitting" | "uploading_speaking";
+
+const PLACEMENT_TAB_ITEMS = PLACEMENT_SKILL_STEPS.map((skill) => ({
+	id: skill.id,
+	label: skill.shortLabel,
+}));
 
 export function PlacementTestRunner({
 	studentId,
@@ -630,7 +636,7 @@ export function PlacementTestRunner({
 	return (
 		<div data-testid="placement-runner" className="mx-auto max-w-4xl space-y-6">
 			{/* Header bar: progress + timer + step tabs */}
-			<header className="space-y-4 rounded-xl border bg-card p-4 shadow-xs">
+			<header className="flex flex-col gap-4 rounded-xl border bg-card p-4 shadow-xs">
 				<div className="flex flex-wrap items-center justify-between gap-3">
 					<span
 						data-testid="placement-progress-counter"
@@ -661,36 +667,18 @@ export function PlacementTestRunner({
 					</span>
 				</div>
 
-				<div
-					role="tablist"
-					aria-label="5 phần bài kiểm tra đầu vào"
-					className="no-scrollbar flex items-center gap-1 overflow-x-auto rounded-lg bg-muted p-1 text-muted-foreground"
-				>
-					{PLACEMENT_SKILL_STEPS.map((skill) => {
-						const isActive = draft.step === skill.id;
-						return (
-							<button
-								key={skill.id}
-								type="button"
-								role="tab"
-								aria-selected={isActive}
-								disabled={isSubmitting}
-								data-testid={`placement-tab-${skill.id}`}
-								onClick={() => {
-									if (skill.id !== draft.step) goToStep(skill.id);
-								}}
-								className={cn(
-									"inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-md px-3 font-medium text-xs outline-none transition-[color,box-shadow] focus-visible:shadow-[var(--focus-ring)] disabled:pointer-events-none disabled:opacity-50 sm:text-sm",
-									isActive
-										? "bg-background text-foreground shadow-xs"
-										: "hover:text-foreground",
-								)}
-							>
-								{skill.shortLabel}
-							</button>
-						);
-					})}
-				</div>
+				<Tabs
+					tabs={PLACEMENT_TAB_ITEMS}
+					active={draft.step}
+					onChange={(id) => {
+						const nextStep = id as Exclude<PlacementRunnerStep, "intro">;
+						if (nextStep !== draft.step) goToStep(nextStep);
+					}}
+					ariaLabel="5 phần bài kiểm tra đầu vào"
+					testIdPrefix="placement-tab"
+					disabled={isSubmitting}
+					className="mb-0 self-start"
+				/>
 
 				{isTimedStep && remainingTimerSeconds === 0 ? (
 					<p
