@@ -10,9 +10,11 @@ import {
 	ATTENDANCE_STATUSES,
 	dailyAttendanceResponseSchema,
 	dashboardRemindersResponseSchema,
+	EXCUSED_SHIFT_QUOTA,
 	lessonStatusForAttendance,
 	overdueAttendanceResponseSchema,
 	sessionAttendanceSaveSchema,
+	singleLessonAttendanceSaveSchema,
 	UNEXCUSED_CONSUMES_SESSION,
 } from "./contracts";
 
@@ -22,8 +24,10 @@ describe("lessonStatusForAttendance — ánh xạ D2", () => {
 		expect(lessonStatusForAttendance("late")).toBe("completed");
 	});
 
-	test("excused không trừ buổi (status absent)", () => {
+	test("excused và excused_shift không trừ buổi (status absent)", () => {
 		expect(lessonStatusForAttendance("excused")).toBe("absent");
+		expect(lessonStatusForAttendance("excused_shift")).toBe("absent");
+		expect(EXCUSED_SHIFT_QUOTA).toBe(3);
 	});
 
 	test("unexcused trừ buổi khi UNEXCUSED_CONSUMES_SESSION = true", () => {
@@ -31,13 +35,41 @@ describe("lessonStatusForAttendance — ánh xạ D2", () => {
 		expect(lessonStatusForAttendance("unexcused")).toBe("completed");
 	});
 
-	test("bảng ánh xạ đầy đủ 4 trạng thái", () => {
+	test("bảng ánh xạ đầy đủ 5 trạng thái", () => {
 		expect(ATTENDANCE_STATUSES).toEqual([
 			"present",
 			"late",
-			"excused",
+			"excused_shift",
 			"unexcused",
+			"excused",
 		]);
+	});
+});
+
+describe("singleLessonAttendanceSaveSchema", () => {
+	test("nhận 5 trạng thái hợp lệ và trim note", () => {
+		const parsed = singleLessonAttendanceSaveSchema.parse({
+			attendance: "excused_shift",
+			note: "  Xin dời buổi  ",
+		});
+		expect(parsed).toEqual({
+			attendance: "excused_shift",
+			note: "Xin dời buổi",
+		});
+	});
+
+	test("từ chối field lạ hoặc trạng thái không hợp lệ", () => {
+		expect(
+			singleLessonAttendanceSaveSchema.safeParse({
+				attendance: "excused_shift",
+				extra: true,
+			}).success,
+		).toBe(false);
+		expect(
+			singleLessonAttendanceSaveSchema.safeParse({
+				attendance: "unknown",
+			}).success,
+		).toBe(false);
 	});
 });
 

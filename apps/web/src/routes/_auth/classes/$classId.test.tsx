@@ -492,7 +492,9 @@ describe("class detail → Buổi học tab", () => {
 		const addSessionBtns = (await screen.findAllByRole("button", {
 			name: "+ Thêm buổi học",
 		})) as HTMLButtonElement[];
-		expect(screen.queryByRole("button", { name: "+ Thêm buổi" })).toBeNull();
+		expect(
+			screen.queryByRole("button", { name: "+ Thêm buổi thủ công" }),
+		).toBeNull();
 		expect(addSessionBtns).toHaveLength(2);
 		expect(
 			screen.getByRole("button", { name: "Nhập buổi từ giáo trình" }),
@@ -653,7 +655,9 @@ describe("class detail → Buổi học tab", () => {
 		await openSessionsTab();
 
 		expect(await screen.findByText("Task 1 Line Chart")).toBeTruthy();
-		expect(screen.getByRole("button", { name: "+ Thêm buổi" })).toBeTruthy();
+		expect(
+			screen.getByRole("button", { name: "+ Thêm buổi thủ công" }),
+		).toBeTruthy();
 		expect(
 			screen.queryByRole("button", { name: "Nhập buổi từ giáo trình" }),
 		).toBeNull();
@@ -822,7 +826,9 @@ describe("class detail → Buổi học tab", () => {
 		expect(
 			screen.queryByRole("button", { name: "+ Thêm buổi học" }),
 		).toBeNull();
-		expect(screen.queryByRole("button", { name: "+ Thêm buổi" })).toBeNull();
+		expect(
+			screen.queryByRole("button", { name: "+ Thêm buổi thủ công" }),
+		).toBeNull();
 	});
 
 	it("hides manual and import CTAs in empty Sessions state when an empty 0-lesson syllabus is already attached", async () => {
@@ -852,7 +858,9 @@ describe("class detail → Buổi học tab", () => {
 		renderWithKernel(<ClassDetail />);
 
 		expect(await screen.findByText("Chưa có buổi học nào")).toBeTruthy();
-		expect(screen.queryByRole("button", { name: "+ Thêm buổi" })).toBeNull();
+		expect(
+			screen.queryByRole("button", { name: "+ Thêm buổi thủ công" }),
+		).toBeNull();
 		expect(
 			screen.queryByRole("button", { name: "+ Thêm buổi học" }),
 		).toBeNull();

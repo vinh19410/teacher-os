@@ -76,6 +76,7 @@ import {
 	assignmentPrompt,
 	assignmentTest,
 	assignmentTestPart,
+	attendanceAbsenceShift,
 	classAssignment,
 	classAssignmentTarget,
 	classSessionMeeting,
@@ -149,6 +150,41 @@ import {
 	toStudentClassLessonWithMeeting,
 } from "./student-class";
 import { registerVocabRoutes } from "./vocab";
+
+/** Tối đa 50 phần tử mỗi `inArray` theo trần bind parameter của D1. */
+const STUDENT_D1_IN_ARRAY_CHUNK = 50;
+
+async function loadStudentAbsenceShiftMaps(
+	db: Db,
+	orgId: string,
+	enrollmentIds: readonly string[],
+) {
+	const shiftedToBySourceId = new Map<string, string>();
+	const makeupFromByMakeupId = new Map<string, string>();
+	const unique = [...new Set(enrollmentIds.filter(Boolean))];
+	for (let i = 0; i < unique.length; i += STUDENT_D1_IN_ARRAY_CHUNK) {
+		const slice = unique.slice(i, i + STUDENT_D1_IN_ARRAY_CHUNK);
+		const rows = await db
+			.select({
+				sourceLessonId: attendanceAbsenceShift.sourceLessonId,
+				makeupLessonId: attendanceAbsenceShift.makeupLessonId,
+				originalDate: attendanceAbsenceShift.originalDate,
+				makeupDate: attendanceAbsenceShift.makeupDate,
+			})
+			.from(attendanceAbsenceShift)
+			.where(
+				and(
+					eq(attendanceAbsenceShift.orgId, orgId),
+					inArray(attendanceAbsenceShift.enrollmentId, slice),
+				),
+			);
+		for (const r of rows) {
+			shiftedToBySourceId.set(r.sourceLessonId, r.makeupDate);
+			makeupFromByMakeupId.set(r.makeupLessonId, r.originalDate);
+		}
+	}
+	return { shiftedToBySourceId, makeupFromByMakeupId };
+}
 
 export interface StudentRouteDeps {
 	getDb(): Db;
@@ -1290,6 +1326,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			assignments,
 			curriculumSummary,
 			directMaterialRows,
+			absenceShiftMaps,
 		] = await Promise.all([
 			loadOrgTeacher(db, orgId),
 			row.status === "active"
@@ -1306,6 +1343,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 					time: lesson.time,
 					dur: lesson.dur,
 					status: lesson.status,
+					attendance: lesson.attendance,
 					topic: lesson.topic,
 					zoom: lesson.zoom,
 				})
@@ -1357,6 +1395,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 						eq(lessonMaterial.classId, row.id),
 					),
 				),
+			loadStudentAbsenceShiftMaps(db, orgId, [row.enrollmentId]),
 		]);
 
 		const directByDate = new Map<
@@ -1391,10 +1430,19 @@ export function studentRoutes(deps: StudentRouteDeps) {
 				l,
 				l.date ? meetingByDate.get(l.date) : undefined,
 				now,
+				{
+					absenceShiftedToDate:
+						absenceShiftMaps.shiftedToBySourceId.get(l.id) ?? null,
+					makeupFromDate:
+						absenceShiftMaps.makeupFromByMakeupId.get(l.id) ?? null,
+				},
 			);
-			const isInactive = l.status === "holiday" || l.status === "cancelled";
+			const isShiftedAbsent =
+				l.status === "absent" && l.attendance === "excused_shift";
+			const isInactive =
+				l.status === "holiday" || l.status === "cancelled" || isShiftedAbsent;
 			const curr =
-				l.date && l.status !== "holiday"
+				l.date && l.status !== "holiday" && !isShiftedAbsent
 					? curriculumSummary.byDate.get(l.date)
 					: undefined;
 			let lectureCount = 0;
@@ -1480,6 +1528,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			curriculumSummary,
 			directMaterialRows,
 			allAssignments,
+			absenceShiftMaps,
 		] = await Promise.all([
 			loadOrgTeacher(db, orgId),
 			db
@@ -1490,6 +1539,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 					time: lesson.time,
 					dur: lesson.dur,
 					status: lesson.status,
+					attendance: lesson.attendance,
 					topic: lesson.topic,
 					zoom: lesson.zoom,
 				})
@@ -1566,6 +1616,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			loadClassAssignmentItems(db, orgId, s.id, row.id, now, {
 				mode: "session_detail",
 			}),
+			loadStudentAbsenceShiftMaps(db, orgId, [row.enrollmentId]),
 		]);
 
 		const dateRows = allLessonRows.filter((l) => l.date === date);
@@ -1582,9 +1633,17 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			return c.json({ error: "session not found" }, 404);
 		}
 		const isInactive = dateRows.every(
-			(r) => r.status === "holiday" || r.status === "cancelled",
+			(r) =>
+				r.status === "holiday" ||
+				r.status === "cancelled" ||
+				(r.status === "absent" && r.attendance === "excused_shift"),
 		);
 		const isAllHoliday = dateRows.every((r) => r.status === "holiday");
+		const isAllHolidayOrShifted = dateRows.every(
+			(r) =>
+				r.status === "holiday" ||
+				(r.status === "absent" && r.attendance === "excused_shift"),
+		);
 
 		// Tính buổi trước / buổi sau chỉ trên các ngày non-holiday thuộc chính enrollment này (dedupe).
 		const byDate = new Map<string, typeof allLessonRows>();
@@ -1597,7 +1656,12 @@ export function studentRoutes(deps: StudentRouteDeps) {
 		const teachingDates = [...byDate.keys()]
 			.sort()
 			.filter(
-				(d) => !(byDate.get(d) ?? []).every((r) => r.status === "holiday"),
+				(d) =>
+					!(byDate.get(d) ?? []).every(
+						(r) =>
+							r.status === "holiday" ||
+							(r.status === "absent" && r.attendance === "excused_shift"),
+					),
 			);
 		const currentIndex = teachingDates.indexOf(date);
 		const sessionNumber = currentIndex >= 0 ? currentIndex + 1 : null;
@@ -1608,7 +1672,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			else if (d > date && nextSessionDate === null) nextSessionDate = d;
 		}
 
-		const currEntry = !isAllHoliday
+		const currEntry = !isAllHolidayOrShifted
 			? curriculumSummary.byDate.get(date)
 			: undefined;
 
@@ -1710,6 +1774,12 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			primaryRow,
 			meeting,
 			now,
+			{
+				absenceShiftedToDate:
+					absenceShiftMaps.shiftedToBySourceId.get(primaryRow.id) ?? null,
+				makeupFromDate:
+					absenceShiftMaps.makeupFromByMakeupId.get(primaryRow.id) ?? null,
+			},
 		);
 
 		const classType: ClassType =
@@ -2205,6 +2275,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 					time: lesson.time,
 					dur: lesson.dur,
 					status: lesson.status,
+					attendance: lesson.attendance,
 					topic: lesson.topic,
 					zoom: lesson.zoom,
 				})
@@ -2244,6 +2315,11 @@ export function studentRoutes(deps: StudentRouteDeps) {
 				),
 		]);
 
+		const absenceShiftMaps = await loadStudentAbsenceShiftMaps(
+			db,
+			orgId,
+			lessonRows.map((l) => l.enrollmentId),
+		);
 		const meetingByKey = new Map(
 			meetingRows.map((m) => [`${m.classId}|${m.date}`, m]),
 		);
@@ -2274,6 +2350,12 @@ export function studentRoutes(deps: StudentRouteDeps) {
 						l,
 						l.date ? meetingByKey.get(`${classRow.id}|${l.date}`) : undefined,
 						now,
+						{
+							absenceShiftedToDate:
+								absenceShiftMaps.shiftedToBySourceId.get(l.id) ?? null,
+							makeupFromDate:
+								absenceShiftMaps.makeupFromByMakeupId.get(l.id) ?? null,
+						},
 					),
 				),
 			);

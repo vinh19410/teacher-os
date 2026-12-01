@@ -64,6 +64,9 @@ export function mapClasses(snapshot: KernelSnapshot): ClassGroup[] {
 	const elapsedByClass = new Map<string, Map<string, number>>();
 	for (const row of snapshot.lessons) {
 		if (row.status === "holiday" || row.status === "cancelled") continue;
+		if (row.status === "absent" && row.attendance === "excused_shift") {
+			continue;
+		}
 		const occurred =
 			row.status === "completed" ||
 			row.status === "absent" ||

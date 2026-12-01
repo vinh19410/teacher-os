@@ -1074,6 +1074,7 @@ export async function bulkCreateMeetingsForClass(
 			.select({
 				date: lesson.date,
 				status: lesson.status,
+				attendance: lesson.attendance,
 				zoom: lesson.zoom,
 			})
 			.from(lesson)
@@ -1110,7 +1111,10 @@ export async function bulkCreateMeetingsForClass(
 		if (!l.date) continue;
 		candidateDates.add(l.date);
 		if (l.zoom) existingZoomDates.add(l.date);
-		const isActive = l.status !== "cancelled" && l.status !== "holiday";
+		const isActive =
+			l.status !== "cancelled" &&
+			l.status !== "holiday" &&
+			!(l.status === "absent" && l.attendance === "excused_shift");
 		activeByDate.set(l.date, (activeByDate.get(l.date) ?? false) || isActive);
 	}
 	for (const [d, hasActive] of activeByDate) {

@@ -1,4 +1,6 @@
 import {
+	type KernelAbsenceShiftRow,
+	type KernelEnrollmentRow,
 	type KernelHolidayShiftRow,
 	type KernelSessionMeetingRow,
 	RECORDING_RETENTION_DAYS,
@@ -44,6 +46,7 @@ import {
 	sessionStatus,
 	sessionStudents,
 	sessionTimeRange,
+	summarizeClassAbsenceShifts,
 } from "@/lib/class-sessions";
 import { cn } from "@/lib/cn";
 import type { KernelAction } from "@/lib/data-actions";
@@ -64,7 +67,7 @@ import {
 	createClassZoomBulk,
 	sessionRecordingVideoUrl,
 } from "@/lib/repos/zoom-meeting";
-import { todayISOVietnam } from "@/lib/week-grid";
+import { formatDayMonth, todayISOVietnam } from "@/lib/week-grid";
 
 /** Space/Enter must not bubble past a CTA (parity with the roster modal). */
 const stopActionKeyPropagation = (e: KeyboardEvent<HTMLElement>) => {
@@ -94,6 +97,8 @@ export function ClassSessionsSection({
 	busy,
 	classSessions,
 	holidayShifts = [],
+	absenceShifts = [],
+	enrollments = [],
 	onAddSession,
 	onImportSyllabus,
 	onDeleteOccurrence,
@@ -125,6 +130,8 @@ export function ClassSessionsSection({
 	/** #665: shift gốc→bù của org (snapshot) — derive badge «Đã dời» cho
 	 * bucket manual 0 lesson; optional để caller cũ/test không truyền vẫn chạy. */
 	holidayShifts?: KernelHolidayShiftRow[];
+	absenceShifts?: readonly KernelAbsenceShiftRow[];
+	enrollments?: readonly KernelEnrollmentRow[];
 	onAddSession?: () => void;
 	onImportSyllabus?: () => void;
 	onDeleteOccurrence?: (dateISO: string) => Promise<OccurrenceActionResult>;
@@ -137,10 +144,10 @@ export function ClassSessionsSection({
 }) {
 	const canWriteMaterials = useCanWriteMaterials();
 	const [bulkCreatingZoom, setBulkCreatingZoom] = useState(false);
-	const [expandedDetails, setExpandedDetails] = useState<Set<number>>(
+	const [expandedDetails, setExpandedDetails] = useState<Set<string>>(
 		new Set(),
 	);
-	const [modalIndex, setModalIndex] = useState<number | null>(null);
+	const [modalDateISO, setModalDateISO] = useState<string | null>(null);
 	// Identity-keyed (N4): a numeric index would dangle once a successful
 	// moveDate reorders the chronology under an open dialog.
 	const [actionsDateISO, setActionsDateISO] = useState<string | null>(null);
@@ -241,13 +248,13 @@ export function ClassSessionsSection({
 		);
 	}
 
-	const toggleDetails = (index: number) => {
+	const toggleDetails = (dateISO: string) => {
 		setExpandedDetails((prev) => {
 			const next = new Set(prev);
-			if (next.has(index)) {
-				next.delete(index);
+			if (next.has(dateISO)) {
+				next.delete(dateISO);
 			} else {
-				next.add(index);
+				next.add(dateISO);
 			}
 			return next;
 		});
@@ -258,7 +265,7 @@ export function ClassSessionsSection({
 	// Live session behind the roster modal: re-resolved from the derived list
 	// on every render so checked-in rows flip to badges without a snapshot.
 	const isPaused = cls.status === "paused";
-	const modalSession = sessions.find((s) => s.index === modalIndex) ?? null;
+	const modalSession = sessions.find((s) => s.dateISO === modalDateISO) ?? null;
 	const actionsSession =
 		sessions.find((s) => s.dateISO === actionsDateISO) ?? null;
 	// Tài liệu gắn theo (lớp, ngày) — chỉ buổi đã có dòng lesson mang `date`
@@ -272,7 +279,20 @@ export function ClassSessionsSection({
 				const shifted =
 					s.rows.length === 0 &&
 					makeupDateForShift({ holidayShifts }, cls.id, s.dateISO) !== null;
-				if (st === "holiday" || st === "cancelled" || shifted) return [];
+				const allShiftedAbsent =
+					s.rows.length > 0 &&
+					s.rows.every(
+						(r) => r.status === "absent" && r.attendance === "excused_shift",
+					);
+				if (
+					st === "holiday" ||
+					st === "cancelled" ||
+					shifted ||
+					allShiftedAbsent ||
+					s.index <= 0
+				) {
+					return [];
+				}
 				const info = sessionLessonInfo(s, syllabus);
 				const dateText = formatSessionDate(s.dateISO);
 				const topicSuffix = info.title ? ` — ${info.title}` : "";
@@ -295,17 +315,33 @@ export function ClassSessionsSection({
 	const meetingByDate = new Map(
 		sessionMeetings.filter((m) => m.classId === cls.id).map((m) => [m.date, m]),
 	);
-	const hasMissingZoom =
-		cls.mode === "Online" &&
-		!(isProjected && cls.schedulingMode === "manual") &&
-		sessions.some((s) => {
-			if (!s.dateISO) return false;
-			const st = sessionStatus(s);
-			if (st === "cancelled" || st === "holiday") return false;
-			const m = meetingByDate.get(s.dateISO);
-			const url = s.zoom || s.rows[0]?.zoom || m?.joinUrl || "";
-			return url === "";
-		});
+	const shiftSummary = summarizeClassAbsenceShifts({
+		classId: cls.id,
+		absenceShifts,
+		enrollments,
+	});
+	const missingZoomCount =
+		cls.mode === "Online" && !(isProjected && cls.schedulingMode === "manual")
+			? sessions.filter((s) => {
+					if (!s.dateISO) return false;
+					const st = sessionStatus(s);
+					if (st === "cancelled" || st === "holiday") return false;
+					const shiftedHoliday =
+						s.rows.length === 0 &&
+						makeupDateForShift({ holidayShifts }, cls.id, s.dateISO) !== null;
+					if (shiftedHoliday) return false;
+					const allShiftedAbsent =
+						s.rows.length > 0 &&
+						s.rows.every(
+							(r) => r.status === "absent" && r.attendance === "excused_shift",
+						);
+					if (allShiftedAbsent) return false;
+					const m = meetingByDate.get(s.dateISO);
+					const url = s.zoom || s.rows[0]?.zoom || m?.joinUrl || "";
+					return url === "";
+				}).length
+			: 0;
+	const hasMissingZoom = missingZoomCount > 0;
 
 	async function handleBulkCreateZoom() {
 		if (bulkCreatingZoom) return;
@@ -313,7 +349,13 @@ export function ClassSessionsSection({
 		try {
 			const res = await createClassZoomBulk(cls.id);
 			if (res.created > 0) {
-				toast.success(`Đã tạo ${res.created} link Zoom cho lớp.`);
+				if (missingZoomCount > res.created) {
+					toast.success(
+						`Đã tạo ${res.created}/${missingZoomCount} link Zoom cho lớp.`,
+					);
+				} else {
+					toast.success(`Đã tạo ${res.created} link Zoom cho lớp.`);
+				}
 			} else if (res.failed > 0) {
 				toast.error(res.errors[0]?.message ?? "Không tạo được link Zoom.");
 			} else {
@@ -338,6 +380,14 @@ export function ClassSessionsSection({
 
 	const showAddSessionBtn =
 		!syllabus && (isManual || lessons.length === 0) && Boolean(onAddSession);
+	const sectionHelperText =
+		hasMissingZoom && onRefresh && showAddSessionBtn
+			? "Tạo link Zoom tự động cấp phòng trực tuyến cho các buổi đã chốt lịch · Thêm buổi thủ công thêm buổi riêng lẻ hoặc phụ đạo ngoài lịch."
+			: hasMissingZoom && onRefresh
+				? "Tạo link Zoom tự động cấp phòng trực tuyến cho các buổi đã chốt lịch nhưng chưa có link."
+				: showAddSessionBtn
+					? "Thêm buổi thủ công dùng để thêm một buổi học riêng lẻ hoặc phụ đạo ngoài lịch cố định."
+					: null;
 
 	return (
 		<>
@@ -366,21 +416,41 @@ export function ClassSessionsSection({
 									variant="outline"
 									size="sm"
 									disabled={bulkCreatingZoom}
+									title="Tạo tự động link Zoom cho các buổi Online đã chốt lịch nhưng chưa có link"
 									onClick={() => void handleBulkCreateZoom()}
 								>
 									<Video aria-hidden="true" className="size-3.5" />
-									{bulkCreatingZoom ? "Đang tạo Zoom…" : "Tạo Zoom hàng loạt"}
+									{bulkCreatingZoom ? (
+										"Đang tạo Zoom…"
+									) : (
+										<>
+											Tạo link Zoom tự động{" "}
+											<span aria-hidden="true" className="tabular-nums">
+												({missingZoomCount})
+											</span>
+										</>
+									)}
 								</Button>
 							)}
 							{showAddSessionBtn && onAddSession && (
-								<Button variant="outline" size="sm" onClick={onAddSession}>
-									+ Thêm buổi
+								<Button
+									variant="outline"
+									size="sm"
+									title="Thêm một buổi học riêng lẻ hoặc buổi phụ đạo ngoài lịch cố định"
+									onClick={onAddSession}
+								>
+									+ Thêm buổi thủ công
 								</Button>
 							)}
 						</div>
 					) : undefined
 				}
 			>
+				{sectionHelperText && (
+					<p className="mb-3 text-muted-foreground text-xs">
+						{sectionHelperText}
+					</p>
+				)}
 				<ol className="grid gap-2">
 					{sessions.map((s) => {
 						const attendees = sessionStudents(s);
@@ -390,7 +460,7 @@ export function ClassSessionsSection({
 							attendance.sids.find((x) => x.display === "check-in")
 								?.enrollmentLessonId ?? null;
 						const info = sessionLessonInfo(s, syllabus);
-						const isExpanded = expandedDetails.has(s.index);
+						const isExpanded = expandedDetails.has(s.dateISO);
 						const hasDetails = Boolean(
 							info.materials || info.objectives || info.lessonId,
 						);
@@ -420,9 +490,19 @@ export function ClassSessionsSection({
 							s.dateISO <= todayISO &&
 							attendees.length > 0;
 						const showGroupAttendanceLink =
-							(status === "completed" || dateArrived) &&
-							isGroupSession &&
+							(status === "completed" || dateArrived || absentCount > 0) &&
+							(isGroupSession || s.mode === "v2") &&
 							(!isPaused || markedCount + absentCount > 0);
+						const rowShiftedToDate = !isGroupSession
+							? s.rows
+									.map((r) => shiftSummary.makeupDateBySourceId.get(r.id))
+									.find((d): d is string => Boolean(d))
+							: undefined;
+						const rowMakeupFromDate = !isGroupSession
+							? s.rows
+									.map((r) => shiftSummary.makeupFromDateByMakeupId.get(r.id))
+									.find((d): d is string => Boolean(d))
+							: undefined;
 						const hasAdjust =
 							!isProjected &&
 							(sessionRowTargets(s).length > 0 ||
@@ -477,7 +557,7 @@ export function ClassSessionsSection({
 											: "bg-muted text-muted-foreground",
 									)}
 								>
-									{/* Buổi `holiday` không tiêu thụ số buổi (TOS-11 I4) — index 0. */}
+									{/* Buổi `holiday` hoặc toàn bộ `excused_shift` không tiêu thụ số buổi — index 0. */}
 									{s.index > 0 ? s.index : "—"}
 								</span>
 								<div className="min-w-0 flex-1">
@@ -485,7 +565,7 @@ export function ClassSessionsSection({
 										{hasDetails ? (
 											<button
 												type="button"
-												onClick={() => toggleDetails(s.index)}
+												onClick={() => toggleDetails(s.dateISO)}
 												className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
 												aria-label={
 													isExpanded
@@ -518,25 +598,51 @@ export function ClassSessionsSection({
 									<div className="mt-0.5 truncate font-medium text-sm">
 										{info.title ?? "—"}
 									</div>
+									{(rowShiftedToDate || rowMakeupFromDate) && (
+										<div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+											{rowShiftedToDate && (
+												<Badge
+													variant="outline"
+													className="text-[10px] tabular-nums"
+												>
+													Đã dời sang {formatDayMonth(rowShiftedToDate)}
+												</Badge>
+											)}
+											{rowMakeupFromDate && (
+												<Badge
+													variant="outline"
+													className="text-[10px] tabular-nums"
+												>
+													Buổi bù từ {formatDayMonth(rowMakeupFromDate)}
+												</Badge>
+											)}
+										</div>
+									)}
 									{showGroupAttendanceLink && (
 										<button
 											type="button"
 											// #403: selector ổn định cho harness design:compare
 											// (t-attendance appSteps) — phân biệt với nút commit
 											// check-in 1:1 cùng text "Điểm danh".
-											data-testid={`session-attendance-open-${s.index}`}
+											data-testid={
+												s.index > 0
+													? `session-attendance-open-${s.index}`
+													: `session-attendance-open-${s.dateISO}`
+											}
 											disabled={busy}
-											onClick={() => setModalIndex(s.index)}
+											onClick={() => setModalDateISO(s.dateISO)}
 											className="mt-0.5 inline-flex items-center gap-1 font-medium text-xs underline-offset-4 hover:underline focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40"
 										>
 											{isPaused
-												? "Xem điểm danh"
+												? "Xem điểm danh →"
 												: status === "completed" ||
+														absentCount > 0 ||
 														(tally.unmarked === 0 &&
 															markedCount + absentCount > 0)
 													? "Sửa điểm danh"
-													: "Điểm danh"}{" "}
-											→
+													: isGroupSession
+														? "Điểm danh →"
+														: "Vắng / Khác"}
 										</button>
 									)}
 									{
@@ -759,12 +865,15 @@ export function ClassSessionsSection({
 			</Section>
 			<SessionAttendanceModal
 				session={modalSession}
+				classId={cls.id}
+				absenceShifts={absenceShifts}
+				enrollments={enrollments}
 				studentById={studentById}
 				run={run}
 				isPending={isPending}
 				busy={busy}
 				readOnly={isPaused}
-				onClose={() => setModalIndex(null)}
+				onClose={() => setModalDateISO(null)}
 			/>
 			<SessionActionsModal
 				key={actionsDateISO ?? "no-session-actions"}

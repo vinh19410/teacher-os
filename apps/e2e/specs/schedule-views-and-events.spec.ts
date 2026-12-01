@@ -74,6 +74,13 @@ test("AC-004: đổi view Tháng/Tuần/Ngày ≤ 2s, màu theo lớp, tạo s�
 		await todayBtn.click();
 		await expect(page).toHaveURL(new RegExp(`date=${TODAY}`));
 	}
+	// #948: 3 khung giờ Sáng / Trưa-Chiều / Tối nhóm đúng ca theo giờ bắt đầu.
+	await expect(page.getByTestId("schedule-day-period-morning")).toContainText(
+		"IELTS 6.5A Sáng",
+	);
+	await expect(page.getByTestId("schedule-day-period-evening")).toContainText(
+		"Giao tiếp Tối",
+	);
 	// Mỗi block ca học mang `data-class-color` ổn định (1..8); hai lớp khác màu.
 	let colorsInDay = await page
 		.locator("[data-class-color]")
@@ -111,6 +118,9 @@ test("AC-004: đổi view Tháng/Tuần/Ngày ≤ 2s, màu theo lớp, tạo s�
 			hasText: "Họp chuyên môn giáo viên",
 		}),
 	).toBeVisible();
+	await expect(page.getByTestId("schedule-day-period-afternoon")).toContainText(
+		"Họp chuyên môn giáo viên",
+	);
 	expect(Date.now() - createStart).toBeLessThan(2000);
 
 	await page.getByRole("tab", { name: "Tháng" }).click();
@@ -143,10 +153,21 @@ test("AC-004: đổi view Tháng/Tuần/Ngày ≤ 2s, màu theo lớp, tạo s�
 		});
 	}
 
-	// Ở 375px bấm ô ngày hôm nay → mở view Ngày.
+	// Ở 375px bấm ô ngày hôm nay → mở view Ngày; kiểm không tràn ngang 375px và 320px.
 	const todayCell = page.locator(`.month-cell[data-date="${TODAY}"]`);
 	await todayCell.getByRole("button").first().click();
 	await expect(page.getByTestId("schedule-day-agenda")).toBeVisible();
+	for (const w of [375, 320]) {
+		await page.setViewportSize({ width: w, height: 812 });
+		await page.waitForTimeout(100);
+		const overflow = await page.evaluate(
+			() =>
+				document.documentElement.scrollWidth >
+				document.documentElement.clientWidth,
+		);
+		expect(overflow, `Day view overflow at ${w}px`).toBe(false);
+	}
+	await page.setViewportSize({ width: 375, height: 812 });
 	await page.screenshot({
 		path: `${screenshotsDir}tos14-day-375.png`,
 		fullPage: true,

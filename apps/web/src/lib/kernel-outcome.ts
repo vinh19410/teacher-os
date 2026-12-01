@@ -50,6 +50,21 @@ function isFutureSession(result: KernelCommandResult): boolean {
 	);
 }
 
+function absenceConflictMessage(reason: string | undefined): string | null {
+	switch (reason) {
+		case "absence-quota-exceeded":
+			return "Học viên đã dùng hết hạn mức 3 buổi vắng dời buổi trong lớp này.";
+		case "no-makeup-slot":
+			return "Không tìm thấy ngày học bù phù hợp trong 364 ngày tới.";
+		case "makeup-touched":
+			return "Buổi bù đã được điểm danh hoặc chỉnh sửa nên không thể đổi trạng thái buổi gốc.";
+		case "absence-makeup-locked":
+			return "Buổi bù do vắng dời buổi không thể hủy hoặc xóa trực tiếp — hãy đổi điểm danh ở buổi gốc.";
+		default:
+			return null;
+	}
+}
+
 const SET_MISMATCH_ACTIONS = new Set<KernelAction["type"]>([
 	"delete-module",
 	"delete-lesson",
@@ -99,6 +114,16 @@ export function planDirectOutcome(
 					message: FUTURE_SESSION_MESSAGE,
 					reconcile: "check",
 				};
+			}
+			{
+				const absMsg = absenceConflictMessage(result.reason);
+				if (absMsg) {
+					return {
+						toastKind: "error",
+						message: absMsg,
+						reconcile: result.status === 409 ? "heal-409" : "none",
+					};
+				}
 			}
 			if (result.status === 403) {
 				return {
@@ -212,6 +237,12 @@ export function occurrenceSummary(
 		}
 		if (isFutureSession(result)) {
 			return { kind: "error", message: FUTURE_SESSION_MESSAGE };
+		}
+		{
+			const absMsg = absenceConflictMessage(result.reason);
+			if (absMsg) {
+				return { kind: "error", message: absMsg };
+			}
 		}
 		if (result.status === 409) {
 			switch (result.reason) {

@@ -4,6 +4,7 @@ import type {
 	AssignmentTestCreate,
 	AssignmentTestPartsSet,
 	AssignmentTestUpdate,
+	AttendanceStatus,
 	ClassAssignmentTargetScope,
 	ClassStatus,
 	ClassType,
@@ -27,6 +28,13 @@ export type CurriculumTarget =
 
 export type KernelAction =
 	| { type: "check-in"; lessonId: string }
+	| {
+			/** #948: điểm danh chi tiết từng buổi trên Tab Buổi học lớp & popup Lịch. */
+			type: "set-lesson-attendance";
+			lessonId: string;
+			attendance: AttendanceStatus;
+			note: string;
+	  }
 	| { type: "cancel-lesson"; lessonId: string }
 	| {
 			/** Scheduled-lesson edit (issue #56) — full-replace 5 fields, so the

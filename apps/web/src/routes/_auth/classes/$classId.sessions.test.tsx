@@ -248,14 +248,16 @@ describe("group class — attendance roster", () => {
 			}),
 		);
 		const roster = screen.getByRole("dialog");
-		const second = within(roster)
-			.getByText("Học viên 2")
-			.closest("li, div") as HTMLElement;
-		fireEvent.click(within(second).getByRole("button", { name: "Điểm danh" }));
+		const group = within(roster).getByRole("radiogroup", {
+			name: "Trạng thái điểm danh của Học viên 2",
+		});
+		fireEvent.click(within(group).getByRole("radio", { name: "Có mặt" }));
 		await waitFor(() => expect(server.writes).toHaveLength(1));
-		expect(server.writes[0].path).toBe(
-			`/api/lessons/les-st-2-${TODAY}/check-in`,
-		);
+		expect(server.writes[0]).toEqual({
+			method: "PUT",
+			path: `/api/lessons/les-st-2-${TODAY}/attendance`,
+			body: { attendance: "present", note: "" },
+		});
 	});
 });
 
@@ -836,13 +838,14 @@ describe("paused class sessions & read-only attendance (#694)", () => {
 		expect(dialog.getAttribute("aria-label")).toContain("Xem điểm danh —");
 		const row1 = within(dialog)
 			.getByText("Học viên 1")
-			.closest("div") as HTMLElement;
+			.closest("div.border-b") as HTMLElement;
 		const row2 = within(dialog)
 			.getByText("Học viên 2")
-			.closest("div") as HTMLElement;
-		expect(within(row1).getByText("Đã học")).toBeTruthy();
+			.closest("div.border-b") as HTMLElement;
+		expect(within(row1).getByText("Có mặt")).toBeTruthy();
 		expect(within(row2).getByText("Chưa điểm danh")).toBeTruthy();
 		expect(within(row2).queryByText("Đã học")).toBeNull();
+		expect(within(row2).queryByText("Có mặt")).toBeNull();
 		expect(
 			within(dialog).queryByRole("button", { name: "Điểm danh" }),
 		).toBeNull();
@@ -1062,5 +1065,240 @@ describe("paused class sessions & read-only attendance (#694)", () => {
 			}),
 		);
 		await waitFor(() => expect(writeText).toHaveBeenCalledWith("Part77"));
+	});
+
+	it("renders 'Tạo link Zoom tự động (N)' excluding excused_shift and cancelled rows, and calls bulk endpoint", async () => {
+		const snap = mondayClass(["st-1"]);
+		snap.classes[0].sessionsTotal = 3;
+		snap.lessons.push(
+			lessonRow({
+				id: "les-st-1-2026-10-26",
+				enrollmentId: "en-0",
+				day: 1,
+				date: "2026-10-26",
+				type: "1:1",
+				status: "absent",
+				attendance: "excused_shift",
+				topic: "Line chart",
+			}),
+		);
+		server = startKernelServer(snap, async (req) => {
+			if (req.method === "POST" && req.path === "/api/classes/cl-1/zoom/bulk") {
+				return { status: 200, body: { created: 1, failed: 0, errors: [] } };
+			}
+			return undefined;
+		});
+		await openSessionsTab();
+
+		// Chỉ 2 buổi (12/10 và 19/10) thiếu Zoom; buổi 26/10 là absent+excused_shift nên bị loại trừ.
+		const zoomBtn = screen.getByRole("button", {
+			name: /Tạo link Zoom tự động/,
+		});
+		expect(zoomBtn.textContent).toContain("(2)");
+
+		fireEvent.click(zoomBtn);
+		await waitFor(() =>
+			expect(toast.success).toHaveBeenCalledWith(
+				"Đã tạo 1/2 link Zoom cho lớp.",
+			),
+		);
+		expect(server.writes).toContainEqual({
+			method: "POST",
+			path: "/api/classes/cl-1/zoom/bulk",
+			body: {},
+		});
+	});
+
+	it("renders '+ Thêm buổi thủ công' + helper description on manual class and personal makeup badge", async () => {
+		const snap = snapshotFixture({
+			classes: [
+				classRow({
+					id: "cl-1",
+					name: "Lớp Kèm Cấp Tốc",
+					syllabusId: null,
+					schedulingMode: "manual",
+					mode: "Offline",
+					sessionsTotal: 2,
+				}),
+			],
+			students: [studentRow({ id: "st-1", name: "Học viên 1" })],
+			enrollments: [
+				enrollmentRow({ id: "en-0", classId: "cl-1", studentId: "st-1" }),
+			],
+			classSessions: [
+				{
+					id: "cs-1",
+					classId: "cl-1",
+					date: TODAY,
+					time: "19:00",
+					dur: 90,
+					topic: "Buổi gốc",
+					zoom: "",
+				},
+			],
+			lessons: [
+				lessonRow({
+					id: "les-src",
+					enrollmentId: "en-0",
+					day: 1,
+					date: TODAY,
+					type: "1:1",
+					status: "absent",
+					attendance: "excused_shift",
+					topic: "Buổi gốc",
+				}),
+				lessonRow({
+					id: "les-mk",
+					enrollmentId: "en-0",
+					day: 1,
+					date: NEXT_WEEK,
+					type: "1:1",
+					status: "upcoming",
+					topic: "Buổi gốc (Bù)",
+				}),
+			],
+			absenceShifts: [
+				{
+					id: "abs-1",
+					classId: "cl-1",
+					enrollmentId: "en-0",
+					sourceLessonId: "les-src",
+					makeupLessonId: "les-mk",
+					originalDate: TODAY,
+					makeupDate: NEXT_WEEK,
+				},
+			],
+		});
+		server = startKernelServer(snap);
+		await openSessionsTab();
+
+		expect(
+			screen.getByText(/Thêm buổi thủ công dùng để thêm một buổi học riêng lẻ/),
+		).toBeTruthy();
+		const addManualBtn = screen.getByRole("button", {
+			name: "+ Thêm buổi thủ công",
+		});
+		fireEvent.click(addManualBtn);
+		const dialog = screen.getByRole("dialog", {
+			name: "Thêm buổi học thủ công",
+		});
+		expect(
+			within(dialog).getByText(/Dùng để thêm một buổi học riêng lẻ/),
+		).toBeTruthy();
+		fireEvent.click(within(dialog).getByRole("button", { name: "Hủy" }));
+
+		// Buổi gốc hiển thị badge "Đã dời sang 19/10", buổi bù cá nhân (không có classSessions riêng) hiển thị "Buổi bù từ 12/10".
+		const originRow = sessionRow("Thứ Hai, 12/10");
+		expect(within(originRow).getByText("Đã dời sang 19/10")).toBeTruthy();
+		const makeupRow = sessionRow("Thứ Hai, 19/10");
+		expect(within(makeupRow).getByText("Buổi bù từ 12/10")).toBeTruthy();
+	});
+
+	it("opens 5-status picker from 'Vắng / Khác' on dated 1:1 row and submits excused_shift", async () => {
+		server = startKernelServer(mondayClass(["st-1"]));
+		await openSessionsTab();
+
+		const row = sessionRow("12/10");
+		expect(within(row).getByRole("button", { name: "Điểm danh" })).toBeTruthy();
+		fireEvent.click(within(row).getByRole("button", { name: "Vắng / Khác" }));
+
+		const modal = screen.getByRole("dialog");
+		const group = within(modal).getByRole("radiogroup", {
+			name: "Trạng thái điểm danh của Học viên 1",
+		});
+		fireEvent.click(
+			within(group).getByRole("radio", { name: /Vắng dời buổi/ }),
+		);
+
+		await waitFor(() =>
+			expect(server.writes).toContainEqual({
+				method: "PUT",
+				path: `/api/lessons/les-st-1-${TODAY}/attendance`,
+				body: { attendance: "excused_shift", note: "" },
+			}),
+		);
+	});
+
+	it("keys attendance modal by dateISO across multiple excused_shift sessions and excludes them from sliceableSessions", async () => {
+		const snap = mondayClass(["st-1"]);
+		snap.lessons = [
+			lessonRow({
+				id: "les-shift-1",
+				enrollmentId: "en-0",
+				day: 1,
+				date: "2026-10-05",
+				type: "1:1",
+				status: "absent",
+				attendance: "excused_shift",
+			}),
+			lessonRow({
+				id: "les-shift-2",
+				enrollmentId: "en-0",
+				day: 1,
+				date: TODAY,
+				type: "1:1",
+				status: "absent",
+				attendance: "excused_shift",
+			}),
+			lessonRow({
+				id: "les-ok-1",
+				enrollmentId: "en-0",
+				day: 1,
+				date: NEXT_WEEK,
+				type: "1:1",
+				status: "upcoming",
+			}),
+			lessonRow({
+				id: "les-ok-2",
+				enrollmentId: "en-0",
+				day: 1,
+				date: "2026-10-26",
+				type: "1:1",
+				status: "upcoming",
+			}),
+		];
+		snap.absenceShifts = [
+			{
+				id: "abs-1",
+				classId: "cl-1",
+				enrollmentId: "en-0",
+				sourceLessonId: "les-shift-1",
+				makeupLessonId: "les-ok-1",
+				originalDate: "2026-10-05",
+				makeupDate: NEXT_WEEK,
+			},
+			{
+				id: "abs-2",
+				classId: "cl-1",
+				enrollmentId: "en-0",
+				sourceLessonId: "les-shift-2",
+				makeupLessonId: "les-ok-2",
+				originalDate: TODAY,
+				makeupDate: "2026-10-26",
+			},
+		];
+		server = startKernelServer(snap);
+		await openSessionsTab();
+
+		// Hai buổi toàn excused_shift đều mang index 0 ("—") nhưng mở modal phải đúng ngày được bấm (Thứ Hai, 12/10, không mở nhầm 05/10).
+		const secondShiftedRow = sessionRow("Thứ Hai, 12/10");
+		fireEvent.click(
+			within(secondShiftedRow).getByRole("button", { name: "Sửa điểm danh" }),
+		);
+		const attendanceDialog = screen.getByRole("dialog");
+		expect(within(attendanceDialog).getByText(/12\/10/)).toBeTruthy();
+		const closeBtns = within(attendanceDialog).getAllByRole("button", {
+			name: "Đóng",
+		});
+		const closeBtn = closeBtns[0];
+		if (!closeBtn) throw new Error("missing close button");
+		fireEvent.click(closeBtn);
+
+		// Cắt sách theo buổi không bao gồm các buổi toàn excused_shift.
+		fireEvent.click(screen.getByRole("button", { name: /Cắt sách theo buổi/ }));
+		const sliceDialog = screen.getByRole("dialog");
+		expect(within(sliceDialog).queryByText(/05\/10/)).toBeNull();
+		expect(within(sliceDialog).queryByText(/12\/10/)).toBeNull();
+		expect(within(sliceDialog).getByText(/19\/10/)).toBeTruthy();
 	});
 });

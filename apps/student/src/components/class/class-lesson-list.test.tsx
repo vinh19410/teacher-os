@@ -1332,4 +1332,67 @@ describe("ClassLessonList — redesign Hành trình học", () => {
 		expect(screen.getByRole("dialog")).toBeTruthy();
 		expect(within(pastLi).getByRole("button", { expanded: true })).toBeTruthy();
 	});
+
+	test("hiển thị rõ 3 loại vắng, giữ 'Vắng' cho dữ liệu cũ, bỏ qua excused_shift khi đánh số buổi và hiện badge Buổi bù", () => {
+		render(
+			<ClassLessonList
+				classId="c1"
+				lessons={[
+					lesson({
+						id: "l-shift",
+						date: "2026-11-05",
+						status: "absent",
+						attendance: "excused_shift",
+						absenceShiftedToDate: "2026-12-18",
+						topic: "Buổi xin dời",
+					}),
+					lesson({
+						id: "l-excused",
+						date: "2026-11-10",
+						status: "absent",
+						attendance: "excused",
+						topic: "Buổi bảo lưu",
+					}),
+					lesson({
+						id: "l-unexcused",
+						date: "2026-11-14",
+						status: "completed",
+						attendance: "unexcused",
+						topic: "Buổi vắng không bù",
+					}),
+					lesson({
+						id: "l-legacy-abs",
+						date: "2026-11-18",
+						status: "absent",
+						topic: "Buổi vắng cũ",
+					}),
+					lesson({
+						id: "l-makeup",
+						date: "2026-12-18",
+						status: "upcoming",
+						makeupFromDate: "2026-11-05",
+						topic: "Buổi học bù",
+					}),
+				]}
+				todayISO={TODAY}
+				now={NOW}
+			/>,
+		);
+
+		expect(screen.getByText("Vắng dời buổi · Bù 18/12")).toBeTruthy();
+		expect(screen.getByText("Bảo lưu buổi")).toBeTruthy();
+		expect(screen.getByText("Vắng không bù")).toBeTruthy();
+		expect(screen.getByText("Vắng")).toBeTruthy();
+		expect(screen.getByText("Buổi bù (từ 05/11)")).toBeTruthy();
+
+		// Buổi bảo lưu là Buổi 1 (do l-shift bị bỏ qua khi đánh số), Buổi học bù là Buổi 4
+		const excusedLi = screen
+			.getByText("Buổi bảo lưu")
+			.closest("li") as HTMLElement;
+		expect(excusedLi.textContent).toContain("Buổi 1 ·");
+		const makeupLi = screen
+			.getByTestId("session-link-2026-12-18")
+			.closest("li") as HTMLElement;
+		expect(makeupLi.textContent).toContain("Buổi 4 ·");
+	});
 });
