@@ -12,6 +12,9 @@ Quy ước khi cập nhật:
 
 ## 2026-12-01
 
+### Added
+- **Cơ chế dọn và phục hồi bản ghi `notification_record` kẹt ở trạng thái `queued` (`packages/db`, `apps/server`, `docs`):** bổ sung cột nullable `notification_record.queued_at` và index `notification_record_status_queued_idx` (migration cộng thêm `0109_notification_record_queued_at.sql`), cập nhật `requeueSingleFailedNotification` / `requeueFailedNotifications` đặt `queued_at` và `sent_at = null` khi gửi lại thủ công, mở rộng `deliverNotifications` với `maxPasses` / `budgetMs` / `monotonicNow` / `now` / giữ thứ tự `ids`, và thêm `runStuckNotificationRecoveryCron` trên lịch `*/10 * * * *` (thu hồi ngay tối đa `50` dòng `>= 2h`/hết lượt/thiếu email hoặc hoàn tất thuần `in_app`, đồng thời tự thử gửi lại tối đa `15` dòng trong cửa sổ `[15m, 2h)` giữ nguyên `resend_epoch` với `maxPasses: 1` + `25s` budget và xác thực quyền sống `session_link_reminder`) (#905).
+
 ### Changed
 - **Giãn nhịp gửi lại thông báo nền và kẹp giới hạn lô requeue (`apps/server`):** chuẩn hoá `resolveNotificationSendIntervalMs` (`550ms` mặc định khi chạy trong `runInBackground`, `0ms` khi đồng bộ và tôn trọng override `notificationSendIntervalMs`) cho `emitNotifications`, `triggerResendDelivery` (`POST /api/notification-logs/resend-failed`), và `POST /api/debt-reminders`; đồng bộ `notificationSendIntervalMs` qua `AppDeps` và các sub-route thông báo; chuyển `POST /api/debt-reminders` sang gửi theo `queuedEmailIds` kèm `.catch` che bí mật qua `sanitizeDeliveryError` trên nhánh nền; và kẹp `filter.limit` trong `requeueFailedNotifications` vào `[1, RESEND_BATCH_LIMIT]` qua `clampRequeueBatchLimit` để bảo đảm truy vấn luôn dưới trần 100 tham số bind của Cloudflare D1 (#1110).
 

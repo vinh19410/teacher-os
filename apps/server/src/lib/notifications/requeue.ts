@@ -79,6 +79,7 @@ export async function requeueSingleFailedNotification(
 	db: Db,
 	orgId: string,
 	id: string,
+	options?: { now?: () => Date },
 ): Promise<RequeueSingleResult> {
 	const [row] = await db
 		.select({
@@ -111,6 +112,7 @@ export async function requeueSingleFailedNotification(
 		};
 	}
 
+	const queuedAt = options?.now ? options.now() : new Date();
 	const updated = await db
 		.update(notificationRecord)
 		.set({
@@ -118,6 +120,8 @@ export async function requeueSingleFailedNotification(
 			retryCount: 0,
 			resendEpoch: sql`${notificationRecord.resendEpoch} + 1`,
 			lastError: null,
+			queuedAt,
+			sentAt: null,
 			recipientEmail: sql`(SELECT trim(${student.email}) FROM ${student} WHERE ${student.id} = ${notificationRecord.studentId} AND ${student.orgId} = ${notificationRecord.orgId})`,
 			channels: sql`CASE WHEN ${notificationRecord.channels} = 'in_app' THEN 'email,in_app' WHEN ${notificationRecord.channels} = '' THEN 'email' ELSE ${notificationRecord.channels} END`,
 		})
@@ -178,6 +182,7 @@ export async function requeueFailedNotifications(
 		q?: string;
 		event?: NotificationEventGroup;
 		limit?: number;
+		now?: () => Date;
 	} = {},
 ): Promise<{
 	response: NotificationResendResponse;
@@ -185,6 +190,7 @@ export async function requeueFailedNotifications(
 	requeuedEpochs: Record<string, number>;
 }> {
 	const limit = clampRequeueBatchLimit(filter.limit);
+	const queuedAt = filter.now ? filter.now() : new Date();
 	const baseWhere = buildNotificationLogFilter(orgId, {
 		q: filter.q,
 		event: filter.event,
@@ -229,6 +235,8 @@ export async function requeueFailedNotifications(
 				retryCount: 0,
 				resendEpoch: sql`${notificationRecord.resendEpoch} + 1`,
 				lastError: null,
+				queuedAt,
+				sentAt: null,
 				recipientEmail: sql`(SELECT trim(${student.email}) FROM ${student} WHERE ${student.id} = ${notificationRecord.studentId} AND ${student.orgId} = ${notificationRecord.orgId})`,
 				channels: sql`CASE WHEN ${notificationRecord.channels} = 'in_app' THEN 'email,in_app' WHEN ${notificationRecord.channels} = '' THEN 'email' ELSE ${notificationRecord.channels} END`,
 			})

@@ -91,6 +91,7 @@ describe("/readyz", () => {
 		expect(names).toContain("lesson");
 		expect(names).toContain("comment_bank_org_operation_uidx");
 		expect(names).toContain("lesson_date_status_idx");
+		expect(names).toContain("notification_record_status_queued_idx");
 	});
 
 	test("GET / stays a plain liveness probe", async () => {
@@ -121,6 +122,26 @@ describe("/readyz", () => {
 	test("session link reminder index absent (lesson_date_status_idx dropped) is not ready", async () => {
 		const t = await createReadinessApp();
 		await t.db.run(sql`DROP INDEX lesson_date_status_idx`);
+		const res = await callReadyz(t.app);
+		expect(res.status).toBe(503);
+		expect(await res.text()).toBe('{"ok":false}');
+	});
+
+	test("notification_record_status_queued_idx absent is not ready", async () => {
+		const t = await createReadinessApp();
+		await t.db.run(sql`DROP INDEX notification_record_status_queued_idx`);
+		const res = await callReadyz(t.app);
+		expect(res.status).toBe(503);
+		expect(await res.text()).toBe('{"ok":false}');
+	});
+
+	test("notification_record.queued_at column absent reduces PROBE_QUERY column count and is not ready", async () => {
+		const t = await createReadinessApp();
+		const before = (await t.db.get(PROBE_QUERY)) as { columns?: number };
+		await t.db.run(sql`DROP INDEX notification_record_status_queued_idx`);
+		await t.db.run(sql`ALTER TABLE notification_record DROP COLUMN queued_at`);
+		const after = (await t.db.get(PROBE_QUERY)) as { columns?: number };
+		expect(Number(after.columns)).toBe(Number(before.columns) - 1);
 		const res = await callReadyz(t.app);
 		expect(res.status).toBe(503);
 		expect(await res.text()).toBe('{"ok":false}');

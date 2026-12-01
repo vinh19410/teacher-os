@@ -1183,6 +1183,7 @@ describe("POST /api/notification-logs resend (#464)", () => {
 		expect(listJson.rows.length).toBeGreaterThan(0);
 		for (const row of listJson.rows) {
 			expect("resendEpoch" in row).toBe(false);
+			expect("queuedAt" in row).toBe(false);
 		}
 	});
 
@@ -1339,5 +1340,72 @@ describe("POST /api/notification-logs resend (#464)", () => {
 
 		expect(sentCalls).toHaveLength(1);
 		expect(sleepDelays).toEqual([]);
+	});
+
+	test("bản ghi queued quá hạn trả 409 not_failed, sau khi recovery chuyển failed thì POST /:id/resend thành công (#905)", async () => {
+		const createdAt = new Date("2026-10-01T00:00:00.000Z");
+		const recoveryNow = new Date("2026-10-01T03:00:00.000Z");
+		await rawDb
+			.insert(schema.notificationRecord)
+			.values({
+				id: "nt-stuck-905",
+				orgId: "org-1",
+				studentId: "st-1",
+				eventType: "grade_returned",
+				eventGroup: "assignment",
+				idempotencyKey: "grade:stuck:905",
+				title: "Thông báo bị kẹt",
+				body: "Nội dung thông báo",
+				channels: "email,in_app",
+				recipientEmail: "minh@gmail.com",
+				status: "queued",
+				retryCount: 0,
+				createdAt,
+			})
+			.run();
+
+		const sentCalls: Parameters<Mailer["send"]>[0][] = [];
+		const app = buildResendApp({
+			mailer: {
+				async send(input) {
+					sentCalls.push(input);
+				},
+			},
+		});
+
+		const beforeRes = await app.request("/nt-stuck-905/resend", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: "{}",
+		});
+		expect(beforeRes.status).toBe(409);
+		expect(await beforeRes.json()).toEqual({ error: "not_failed" });
+
+		const { runStuckNotificationRecoveryCron } = await import(
+			"../lib/notifications/recover-stuck-queued"
+		);
+		const recovered = await runStuckNotificationRecoveryCron({
+			db: resendDb,
+			now: () => recoveryNow,
+			sendIntervalMs: 0,
+		});
+		expect(recovered.failedExpired).toBe(1);
+
+		const afterRes = await app.request("/nt-stuck-905/resend", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: "{}",
+		});
+		expect(afterRes.status).toBe(200);
+		expect(sentCalls).toHaveLength(1);
+		expect(sentCalls[0]?.idempotencyKey).toBe("nt-stuck-905:resend:1");
+
+		const [row] = await rawDb
+			.select()
+			.from(schema.notificationRecord)
+			.where(eq(schema.notificationRecord.id, "nt-stuck-905"));
+		expect(row?.status).toBe("sent");
+		expect(row?.resendEpoch).toBe(1);
+		expect(row?.queuedAt).not.toBeNull();
 	});
 });
