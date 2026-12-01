@@ -235,9 +235,9 @@ test("điểm danh tại chỗ trên tab Buổi học & luyện tập (lớp sta
 		.click();
 	await expect(page.getByText("1/1 đã điểm danh")).toHaveCount(1);
 	await expect(checkInButton).toHaveCount(0);
-	await expect(
-		page.getByRole("button", { name: "Sửa điểm danh" }),
-	).toHaveCount(1);
+	await expect(page.getByRole("button", { name: "Sửa điểm danh" })).toHaveCount(
+		1,
+	);
 });
 
 const POT_REPORT_DIR = fileURLToPath(
