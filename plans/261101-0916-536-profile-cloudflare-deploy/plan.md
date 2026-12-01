@@ -1,7 +1,7 @@
 ---
 title: "#536: Deploy apps/profile lên Cloudflare tại msmy.io.vn"
 description: "Đưa apps/profile vào stack Alchemy như một StaticSite: prod tại msmy.io.vn + www, staging tại profile.staging.teacheros.io.vn, phát hành thành hai đợt để bộ đề được phát hành trước khi trang lên."
-status: in-progress
+status: completed
 priority: P1
 effort: 4h code + chờ vận hành
 issue: 536
@@ -47,6 +47,10 @@ created: 2026-11-01
 - Không dùng redirect 301 www, không mở rộng quyền CI token ngoài phạm vi zone msmy.io.vn.
 - Không đổi nội dung trang, không làm #534 hay thay đổi logic form.
 - Không xử lý `GH_WEBHOOK_SECRET` thiếu trên production: tính năng đang tắt an toàn (503), ngoài phạm vi.
+
+## Đồng bộ trạng thái (2026-11-30)
+
+Issue #536 đã đóng. Kiểm tra ngày 2026-11-30: `msmy.io.vn`, `www.msmy.io.vn` và `/kiem-tra-dau-vao/` đều trả 200. Phase 2–4 và các checkbox còn mở (audio Safari iOS, tạo lead, MX/TXT, staging, smoke) chưa được xác minh lại nên giữ nguyên.
 
 ## Phases
 
