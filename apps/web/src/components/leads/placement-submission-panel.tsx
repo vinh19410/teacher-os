@@ -277,8 +277,23 @@ export function PlacementSubmissionPanel(props: PlacementSubmissionPanelProps) {
 
 	if (query.isPending) {
 		return (
-			<div className="rounded-lg border border-border bg-muted/30 p-4 text-muted-foreground text-sm">
-				Đang tải chi tiết bài kiểm tra đầu vào...
+			<div aria-busy="true" className="space-y-3 motion-safe:animate-pulse">
+				<span className="sr-only">
+					Đang tải chi tiết bài kiểm tra đầu vào...
+				</span>
+				<div
+					aria-hidden="true"
+					className="h-6 w-64 max-w-full rounded-md bg-muted"
+				/>
+				<div
+					aria-hidden="true"
+					className="grid grid-cols-2 gap-2 sm:grid-cols-6"
+				>
+					{["l", "g", "r", "w", "s", "c"].map((k) => (
+						<div key={k} className="h-20 rounded-lg bg-muted" />
+					))}
+				</div>
+				<div aria-hidden="true" className="h-48 rounded-xl bg-muted" />
 			</div>
 		);
 	}

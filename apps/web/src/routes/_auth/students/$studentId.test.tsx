@@ -287,7 +287,9 @@ describe("student detail", () => {
 		routerState.params = { studentId: "st-1" };
 		renderWithKernel(<StudentDetail />);
 		const section = await screen.findByTestId("student-placement-section");
-		expect(within(section).getByText("Bài kiểm tra đầu vào")).toBeTruthy();
+		expect(
+			await within(section).findByText("Bài kiểm tra đầu vào"),
+		).toBeTruthy();
 		expect(
 			await within(section).findByText(
 				"Học viên chưa nộp bài kiểm tra đầu vào.",
