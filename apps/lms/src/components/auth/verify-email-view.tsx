@@ -1,5 +1,9 @@
 import { Link } from "@tanstack/react-router";
 import { roleHomePath } from "@teacher-os/auth/role";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 import { CircleAlert, Loader2, MailCheck } from "lucide-react";
 import { useState } from "react";
 import { authClient, getSessionUserRole } from "@/lib/auth-client";
@@ -134,14 +138,12 @@ export function VerifyEmailView({ verified, error }: VerifyEmailViewProps) {
 					</div>
 				)
 			) : !isPending && !canResend ? (
-				<p className="mt-6">
-					<Link
-						to="/login"
-						className="font-medium text-primary text-sm underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-					>
+				<div className="mt-6">
+					<Link to="/login" className={backButtonVariants()}>
+						<BackButtonIcon />
 						Về đăng nhập
 					</Link>
-				</p>
+				</div>
 			) : null}
 		</div>
 	);

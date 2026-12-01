@@ -341,7 +341,7 @@ test.describe("Invoice detail page (#345)", () => {
 		await expect(page).toHaveURL(new RegExp(`/tuition/${legacyId}$`));
 	});
 
-	test("?ky= filter survives the round trip via ← Doanh thu", async ({
+	test("?ky= filter survives the round trip via Doanh thu back button", async ({
 		page,
 	}) => {
 		await teacherSignIn(page);
@@ -349,7 +349,10 @@ test.describe("Invoice detail page (#345)", () => {
 		const row = page.locator("tbody tr", { hasText: "400.000đ" }).first();
 		await row.click();
 		await expect(page).toHaveURL(new RegExp(`/tuition/${legacyId}`));
-		await page.getByRole("link", { name: "← Doanh thu" }).click();
+		await page
+			.getByRole("main")
+			.getByRole("link", { name: "Doanh thu" })
+			.click();
 		await expect(page).toHaveURL(/\/tuition\?ky=quarter$/);
 	});
 

@@ -5,7 +5,9 @@ import {
 	runDailyDeadlineReminderCron,
 	ZOOM_RECORDING_SYNC_CRON,
 } from "./notifications/daily-deadline-reminder";
+import { sanitizeDeliveryError } from "./notifications/deliver";
 import { resolveMailer } from "./notifications/emit";
+import { runStuckNotificationRecoveryCron } from "./notifications/recover-stuck-queued";
 import { runSessionLinkReminderCron } from "./notifications/session-link-reminder";
 import type { RecordingStore } from "./recording-store";
 import { runRecordingSyncCron } from "./zoom/session-zoom-service";
@@ -28,6 +30,7 @@ export interface ScheduledDispatchDeps {
 	runZoomSync?: typeof runRecordingSyncCron;
 	runDailyReminder?: typeof runDailyDeadlineReminderCron;
 	runSessionLinkReminder?: typeof runSessionLinkReminderCron;
+	runStuckNotificationRecovery?: typeof runStuckNotificationRecoveryCron;
 }
 
 /**
@@ -85,14 +88,39 @@ async function executeSessionLinkReminder(
 	});
 }
 
+async function executeStuckNotificationRecovery(
+	controller: ScheduledControllerLike,
+	deps: ScheduledDispatchDeps,
+): Promise<void> {
+	const runStuckNotificationRecovery =
+		deps.runStuckNotificationRecovery ?? runStuckNotificationRecoveryCron;
+	const now =
+		deps.now ?? (() => new Date(controller.scheduledTime ?? Date.now()));
+	await runStuckNotificationRecovery({
+		db: deps.db,
+		getMailer: () =>
+			resolveMailer({
+				get mailer() {
+					return deps.getMailer();
+				},
+			}),
+		studentOrigin: deps.studentOrigin,
+		now,
+		retryDelaysMs: deps.retryDelaysMs,
+		sendIntervalMs: deps.sendIntervalMs,
+	});
+}
+
 /**
  * Điều phối Cloudflare Cron Triggers theo `controller.cron`:
  * - `"*\/10 * * * *"` (trigger duy nhất trên Worker để giữ dưới giới hạn 5 cron của
  *   Cloudflare Workers Free):
  *   1. Khi thời điểm thuộc cửa sổ 23:00–23:09 UTC (06:00 VN), chạy nhắc hạn bài tập hằng ngày.
  *   2. Luôn chạy nhắc link buổi học Online trước 2 tiếng (`runSessionLinkReminderCron`).
- *   3. Luôn chạy đồng bộ cloud recording Zoom (`runRecordingSyncCron`) sau cùng để
- *      việc tải video nặng không làm gián đoạn các email đúng giờ (cô lập lỗi giữa 3 tác vụ).
+ *   3. Luôn chạy dọn/phục hồi bản ghi `notification_record` kẹt ở trạng thái `queued`
+ *      (`runStuckNotificationRecoveryCron`) trước bước đồng bộ video.
+ *   4. Luôn chạy đồng bộ cloud recording Zoom (`runRecordingSyncCron`) sau cùng để
+ *      việc tải video nặng không làm gián đoạn các email đúng giờ (cô lập lỗi giữa 4 tác vụ).
  * - `"0 23 * * *"` → giữ nhánh tương thích cho gọi thủ công/test.
  * - Biểu thức lạ → ghi cảnh báo, không ném lỗi và không chạy nhầm job nào.
  */
@@ -127,6 +155,17 @@ export async function dispatchScheduledCron(
 		} catch (error) {
 			firstError ??= error;
 			console.error("[cron] session link reminder failed:", error);
+		}
+
+		try {
+			await executeStuckNotificationRecovery(controller, deps);
+		} catch (error) {
+			firstError ??= error;
+			const message = error instanceof Error ? error.message : String(error);
+			console.error(
+				"[cron] stuck notification recovery failed:",
+				sanitizeDeliveryError(message).rawError,
+			);
 		}
 
 		try {

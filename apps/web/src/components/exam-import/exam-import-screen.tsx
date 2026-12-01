@@ -8,6 +8,10 @@ import {
 	type ExamImportJob,
 	type ExtractedExamDraft,
 } from "@teacher-os/api/contracts";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CreditCostBadge } from "@/components/exam-import/credit-cost-badge";
 import { DuplicateExamBanner } from "@/components/exam-import/duplicate-exam-banner";
@@ -321,12 +325,10 @@ export function ExamImportScreen({
 		<div>
 			<nav
 				aria-label="Breadcrumb"
-				className="mb-3 flex items-center gap-2 text-muted-foreground text-xs"
+				className="mb-4 flex flex-wrap items-center gap-2 text-muted-foreground text-sm"
 			>
-				<Link
-					to="/assignments"
-					className="underline-offset-[3px] transition-colors hover:text-primary hover:underline"
-				>
+				<Link to="/assignments" className={backButtonVariants()}>
+					<BackButtonIcon />
 					Bài tập
 				</Link>
 				<span aria-hidden="true">›</span>

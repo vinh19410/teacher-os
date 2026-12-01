@@ -5,6 +5,7 @@ import {
 	ReviewSession,
 } from "@teacher-os/api/srs/review-session";
 import type { RandomSource } from "@teacher-os/api/srs/rng";
+import { BackButton } from "@teacher-os/ui/components/back-button";
 import { Button } from "@teacher-os/ui/components/button";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -370,15 +371,13 @@ export function VocabSessionView({
 						Tiến độ: {done}/{total}
 					</p>
 				</div>
-				<Button
-					type="button"
-					variant="outline"
-					size="sm"
+				<BackButton
+					size="compact"
 					data-testid="vocab-session-exit-btn"
 					onClick={() => setExitConfirmOpen(true)}
 				>
 					Thoát
-				</Button>
+				</BackButton>
 			</div>
 
 			<div

@@ -1,3 +1,7 @@
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 import { CircleAlert, Loader2, MailCheck } from "lucide-react";
 import { useState } from "react";
 
@@ -127,9 +131,12 @@ export default function VerifyEmailView({
 					</div>
 				)
 			) : !isPending && !canResend ? (
-				<p className="mt-6">
-					<a href="/login">Back to sign in</a>
-				</p>
+				<div className="mt-6">
+					<a href="/login" className={backButtonVariants()}>
+						<BackButtonIcon />
+						Back to sign in
+					</a>
+				</div>
 			) : null}
 		</div>
 	);

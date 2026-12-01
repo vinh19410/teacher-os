@@ -501,6 +501,97 @@ describe("Tạo Zoom meeting", () => {
 		expect(attempts).toBe(2);
 	});
 
+	test("bulk bỏ qua ngày có tất cả học viên vắng dời buổi (absent + excused_shift)", async () => {
+		const fake = createFakeZoom();
+		const app = createApp(fake.client);
+		await db.insert(schema.classTable).values({
+			id: "cl-zm-shift",
+			orgId: "org-1",
+			name: "Zoom Shift Skip",
+			type: "ielts",
+			level: "6.5",
+			skills: JSON.stringify(["Speaking"]),
+			mode: "Online",
+			schedulingMode: "auto",
+			schedule: '{"days":[0],"start":"10:00","end":"11:30"}',
+			startDate: "2026-12-07",
+			sessionsTotal: 2,
+			sessionsDone: 0,
+			status: "active",
+			tuitionFee: null,
+			notes: "",
+			syllabusId: null,
+			createdAt: new Date("2026-11-01T00:00:00Z"),
+		});
+		await db.insert(schema.student).values({
+			id: "st-zm-1",
+			orgId: "org-1",
+			name: "HV Zoom Shift",
+			phone: "",
+			email: "",
+			parentName: "",
+			parentPhone: "",
+			createdAt: new Date("2026-11-01T00:00:00Z"),
+		});
+		await db.insert(schema.enrollment).values({
+			id: "en-zm-1",
+			orgId: "org-1",
+			classId: "cl-zm-shift",
+			studentId: "st-zm-1",
+			status: "active",
+			createdAt: new Date("2026-11-01T00:00:00Z"),
+		});
+		await db.insert(schema.lesson).values([
+			{
+				id: "l-zm-shift",
+				orgId: "org-1",
+				enrollmentId: "en-zm-1",
+				classId: "cl-zm-shift",
+				day: 1,
+				time: "10:00",
+				dur: 90,
+				date: "2026-12-07",
+				type: "1:1",
+				status: "absent",
+				attendance: "excused_shift",
+				attendanceNote: "",
+				topic: "",
+				zoom: "",
+				createdAt: new Date("2026-11-01T00:00:00Z"),
+			},
+			{
+				id: "l-zm-up",
+				orgId: "org-1",
+				enrollmentId: "en-zm-1",
+				classId: "cl-zm-shift",
+				day: 1,
+				time: "10:00",
+				dur: 90,
+				date: "2026-12-14",
+				type: "1:1",
+				status: "upcoming",
+				attendance: null,
+				attendanceNote: "",
+				topic: "",
+				zoom: "",
+				createdAt: new Date("2026-11-01T00:00:00Z"),
+			},
+		]);
+
+		const bulk = await app.request("/api/classes/cl-zm-shift/zoom/bulk", {
+			method: "POST",
+			headers: TEACHER_HEADERS,
+			body: "{}",
+		});
+		expect(bulk.status).toBe(200);
+		expect(await bulk.json()).toMatchObject({
+			created: 1,
+			skipped: 1,
+			failed: 0,
+		});
+		expect(fake.calls.filter((c) => c.method === "create")).toHaveLength(1);
+	});
+
 	test("lỗi cấu hình ZOOM_HOST_USER trả 503 ZOOM_INVALID_CONFIG với 0 request mạng và auto-provision/bulk dừng ngay sau 1 lần lỗi", async () => {
 		let fetchCalls = 0;
 		const appInvalidHost = createApp(undefined, {
@@ -4260,5 +4351,537 @@ describe("Backoff & giới hạn retry Zoom Trash (#1004)", () => {
 		});
 		expect(cronRes.trashed).toBe(0);
 		expect(fake.calls.filter((c) => c.method === "trash")).toHaveLength(0);
+	});
+});
+
+describe("Cô lập cron recording theo classId", () => {
+	async function seedClassWithSessionAndMeeting(input: {
+		id: string;
+		name: string;
+		date: string;
+		time?: string;
+		dur?: number;
+		zoomMeetingId?: string;
+		recordingStatus?: string;
+		recordingStorageKey?: string | null;
+		recordingUploadedAt?: Date | null;
+		recordingExpiresAt?: Date | null;
+		recordingZoomTrashStatus?: string;
+	}) {
+		await db.insert(schema.classTable).values({
+			id: input.id,
+			orgId: "org-1",
+			name: input.name,
+			mode: "Online",
+			schedulingMode: "manual",
+		});
+		await db.insert(schema.classSession).values({
+			id: `cs-${input.id}-${input.date}`,
+			orgId: "org-1",
+			classId: input.id,
+			date: input.date,
+			time: input.time ?? "10:00",
+			dur: input.dur ?? 60,
+			topic: "Session",
+			zoom: input.zoomMeetingId
+				? `${ZOOM_JOIN_PREFIX}${input.zoomMeetingId}`
+				: "",
+		});
+		await db.insert(schema.classSessionMeeting).values({
+			id: `m-${input.id}-${input.date}`,
+			orgId: "org-1",
+			classId: input.id,
+			date: input.date,
+			joinUrl: input.zoomMeetingId
+				? `${ZOOM_JOIN_PREFIX}${input.zoomMeetingId}`
+				: "",
+			zoomMeetingId: input.zoomMeetingId ?? `zm-${input.id}`,
+			recordingUrl: "",
+			recordingStatus: input.recordingStatus ?? "pending",
+			recordingStorageKey: input.recordingStorageKey ?? null,
+			recordingUploadedAt: input.recordingUploadedAt ?? null,
+			recordingExpiresAt: input.recordingExpiresAt ?? null,
+			recordingZoomTrashStatus: input.recordingZoomTrashStatus ?? "none",
+		});
+	}
+
+	test("lọc classId vượt qua hàng đợi >30 buổi chưa kết thúc và >2 buổi đến hạn của lớp khác trong 1 lượt", async () => {
+		const fake = createFakeZoom();
+		fake.setRecordingReady(true);
+		const store = createMemoryRecordingStore();
+
+		for (let i = 1; i <= 31; i += 1) {
+			await seedClassWithSessionAndMeeting({
+				id: `decoy-future-${i}`,
+				name: `Decoy Future ${i}`,
+				date: "2026-11-18",
+				time: "19:00",
+				dur: 90,
+				zoomMeetingId: `zm-future-${i}`,
+			});
+		}
+		for (let i = 1; i <= 3; i += 1) {
+			await seedClassWithSessionAndMeeting({
+				id: `decoy-due-${i}`,
+				name: `Decoy Due ${i}`,
+				date: "2026-11-17",
+				time: "10:00",
+				dur: 60,
+				zoomMeetingId: `zm-due-${i}`,
+			});
+		}
+		const targetClassId = "target-starvation";
+		await seedClassWithSessionAndMeeting({
+			id: targetClassId,
+			name: "Target Class",
+			date: "2026-11-17",
+			time: "10:00",
+			dur: 60,
+			zoomMeetingId: "zm-target",
+		});
+
+		const runAt = new Date("2026-11-18T05:00:00Z");
+		const unscoped = await runRecordingSyncCron({
+			db,
+			getZoomClient: () => fake.client,
+			recordingStore: store,
+			now: () => runAt,
+		});
+		expect(unscoped).toEqual({
+			checked: 0,
+			updated: 0,
+			failed: 0,
+			expired: 0,
+			trashed: 0,
+		});
+		expect(
+			(await meetingRow(targetClassId, "2026-11-17"))?.recordingStorageKey,
+		).toBeNull();
+
+		const scoped = await runRecordingSyncCron(
+			{
+				db,
+				getZoomClient: () => fake.client,
+				recordingStore: store,
+				now: () => runAt,
+			},
+			{ classId: targetClassId },
+		);
+		expect(scoped).toEqual({
+			checked: 1,
+			updated: 1,
+			failed: 0,
+			expired: 0,
+			trashed: 1,
+		});
+		const targetRow = await meetingRow(targetClassId, "2026-11-17");
+		expect(targetRow?.recordingStatus).toBe("ready");
+		expect(targetRow?.recordingStorageKey).toBeTruthy();
+		expect(targetRow?.recordingZoomTrashStatus).toBe("trashed");
+
+		for (let i = 1; i <= 3; i += 1) {
+			const decoyRow = await meetingRow(`decoy-due-${i}`, "2026-11-17");
+			expect(decoyRow?.recordingStatus).toBe("pending");
+			expect(decoyRow?.recordingStorageKey).toBeNull();
+		}
+	});
+
+	test("lọc classId cô lập trash retry khi lớp khác có pending trash và lớp đích ghi nhiều đoạn", async () => {
+		const fake = createFakeZoom();
+		fake.setRecordingReady(true);
+		fake.setHasMultipleSegments(true);
+		const store = createMemoryRecordingStore();
+
+		const decoyClassId = "decoy-pending-trash";
+		await seedClassWithSessionAndMeeting({
+			id: decoyClassId,
+			name: "Decoy Trash",
+			date: "2026-11-17",
+			zoomMeetingId: "zm-decoy-trash",
+			recordingStatus: "ready",
+			recordingStorageKey: "org-1/decoy/2026-11-17/v.mp4",
+			recordingUploadedAt: new Date("2026-11-17T12:00:00Z"),
+			recordingExpiresAt: new Date("2027-02-15T12:00:00Z"),
+			recordingZoomTrashStatus: "pending",
+		});
+
+		const targetClassId = "target-multi-seg";
+		await seedClassWithSessionAndMeeting({
+			id: targetClassId,
+			name: "Target Multi Segment",
+			date: "2026-11-17",
+			time: "10:00",
+			dur: 60,
+			zoomMeetingId: "zm-target-multi",
+		});
+
+		const res = await runRecordingSyncCron(
+			{
+				db,
+				getZoomClient: () => fake.client,
+				recordingStore: store,
+				now: () => new Date("2026-11-18T05:00:00Z"),
+			},
+			{ classId: targetClassId },
+		);
+		expect(res).toEqual({
+			checked: 1,
+			updated: 1,
+			failed: 0,
+			expired: 0,
+			trashed: 0,
+		});
+		expect(fake.calls.filter((c) => c.method === "trash")).toHaveLength(0);
+		expect(
+			(await meetingRow(decoyClassId, "2026-11-17"))?.recordingZoomTrashStatus,
+		).toBe("pending");
+	});
+
+	test("lọc classId cô lập dọn video hết hạn kể cả khi chưa cấu hình Zoom", async () => {
+		const store = createMemoryRecordingStore();
+		const decoyKey = "org-1/decoy-exp/2026-08-01/old.mp4";
+		const targetKey = "org-1/target-exp/2026-08-02/old.mp4";
+		const payload = new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(new Uint8Array([1, 2, 3, 4]));
+				controller.close();
+			},
+		});
+		const payload2 = new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(new Uint8Array([5, 6, 7, 8]));
+				controller.close();
+			},
+		});
+		await store.putStream(decoyKey, payload, { contentType: "video/mp4" });
+		await store.putStream(targetKey, payload2, { contentType: "video/mp4" });
+
+		const decoyClassId = "decoy-expiry";
+		await seedClassWithSessionAndMeeting({
+			id: decoyClassId,
+			name: "Decoy Expiry",
+			date: "2026-08-01",
+			zoomMeetingId: "zm-decoy-exp",
+			recordingStatus: "ready",
+			recordingStorageKey: decoyKey,
+			recordingUploadedAt: new Date("2026-07-03T00:00:00Z"),
+			recordingExpiresAt: new Date("2026-10-01T00:00:00Z"),
+			recordingZoomTrashStatus: "trashed",
+		});
+
+		const targetClassId = "target-expiry";
+		await seedClassWithSessionAndMeeting({
+			id: targetClassId,
+			name: "Target Expiry",
+			date: "2026-08-02",
+			zoomMeetingId: "zm-target-exp",
+			recordingStatus: "ready",
+			recordingStorageKey: targetKey,
+			recordingUploadedAt: new Date("2026-08-01T15:00:00Z"),
+			recordingExpiresAt: new Date("2026-10-30T15:00:00Z"),
+			recordingZoomTrashStatus: "trashed",
+		});
+
+		const checkAt = new Date("2026-11-26T00:00:00Z");
+		const syncRes = await runRecordingSyncCron(
+			{ db, recordingStore: store, now: () => checkAt },
+			{ classId: targetClassId },
+		);
+		expect(syncRes).toEqual({
+			checked: 0,
+			updated: 0,
+			failed: 0,
+			expired: 1,
+			trashed: 0,
+		});
+		expect(store.objects.has(targetKey)).toBe(false);
+		expect(
+			(await meetingRow(targetClassId, "2026-08-02"))?.recordingStatus,
+		).toBe("expired");
+		expect(store.objects.has(decoyKey)).toBe(true);
+		expect(
+			(await meetingRow(decoyClassId, "2026-08-01"))?.recordingStatus,
+		).toBe("ready");
+
+		const expRes = await runRecordingExpiryCron(
+			{ db, recordingStore: store, now: () => checkAt },
+			{ classId: decoyClassId },
+		);
+		expect(expRes).toEqual({ expired: 1, failed: 0 });
+		expect(store.objects.has(decoyKey)).toBe(false);
+		expect(
+			(await meetingRow(decoyClassId, "2026-08-01"))?.recordingStatus,
+		).toBe("expired");
+	});
+
+	test("lọc classId cô lập nhánh đánh dấu timeout 72 giờ của lớp khác", async () => {
+		const fake = createFakeZoom();
+		fake.setRecordingReady(true);
+		const store = createMemoryRecordingStore();
+
+		const decoyClassId = "decoy-72h-timeout";
+		await seedClassWithSessionAndMeeting({
+			id: decoyClassId,
+			name: "Decoy Timeout",
+			date: "2026-11-17",
+			time: "10:00",
+			dur: 60,
+			zoomMeetingId: "zm-decoy-timeout",
+		});
+
+		const targetClassId = "target-fresh";
+		await seedClassWithSessionAndMeeting({
+			id: targetClassId,
+			name: "Target Fresh",
+			date: "2026-11-20",
+			time: "10:00",
+			dur: 60,
+			zoomMeetingId: "zm-target-fresh",
+		});
+
+		const res = await runRecordingSyncCron(
+			{
+				db,
+				getZoomClient: () => fake.client,
+				recordingStore: store,
+				now: () => new Date("2026-11-21T05:00:00Z"),
+			},
+			{ classId: targetClassId },
+		);
+		expect(res).toEqual({
+			checked: 1,
+			updated: 1,
+			failed: 0,
+			expired: 0,
+			trashed: 1,
+		});
+		const decoyRow = await meetingRow(decoyClassId, "2026-11-17");
+		expect(decoyRow?.recordingStatus).toBe("pending");
+		expect(decoyRow?.recordingError).toBeNull();
+	});
+
+	test("truyền opts thiếu hoặc rỗng classId fail-closed toàn 0 và không đụng bản ghi đã seed", async () => {
+		const fake = createFakeZoom();
+		fake.setRecordingReady(true);
+		const store = createMemoryRecordingStore();
+		const expiredKey = "org-1/fail-closed/2026-08-01/old.mp4";
+		await store.putStream(
+			expiredKey,
+			new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.enqueue(new Uint8Array([9, 8, 7]));
+					controller.close();
+				},
+			}),
+			{ contentType: "video/mp4" },
+		);
+
+		const classId = "seeded-fail-closed-class";
+		await db.insert(schema.classTable).values({
+			id: classId,
+			orgId: "org-1",
+			name: "Seeded Class",
+			mode: "Online",
+			schedulingMode: "manual",
+		});
+		await db.insert(schema.classSession).values([
+			{
+				id: "cs-fc-pending",
+				orgId: "org-1",
+				classId,
+				date: "2026-11-17",
+				time: "10:00",
+				dur: 60,
+				topic: "Pending",
+				zoom: `${ZOOM_JOIN_PREFIX}fc1`,
+			},
+			{
+				id: "cs-fc-trash",
+				orgId: "org-1",
+				classId,
+				date: "2026-11-16",
+				time: "10:00",
+				dur: 60,
+				topic: "Trash",
+				zoom: `${ZOOM_JOIN_PREFIX}fc2`,
+			},
+			{
+				id: "cs-fc-expired",
+				orgId: "org-1",
+				classId,
+				date: "2026-08-01",
+				time: "10:00",
+				dur: 60,
+				topic: "Expired",
+				zoom: `${ZOOM_JOIN_PREFIX}fc3`,
+			},
+		]);
+		await db.insert(schema.classSessionMeeting).values([
+			{
+				id: "m-fc-pending",
+				orgId: "org-1",
+				classId,
+				date: "2026-11-17",
+				joinUrl: `${ZOOM_JOIN_PREFIX}fc1`,
+				zoomMeetingId: "fc1",
+				recordingUrl: "",
+				recordingStatus: "pending",
+			},
+			{
+				id: "m-fc-trash",
+				orgId: "org-1",
+				classId,
+				date: "2026-11-16",
+				joinUrl: `${ZOOM_JOIN_PREFIX}fc2`,
+				zoomMeetingId: "fc2",
+				recordingUrl: "",
+				recordingStatus: "ready",
+				recordingStorageKey: "org-1/fail-closed/2026-11-16/live.mp4",
+				recordingUploadedAt: new Date("2026-11-16T12:00:00Z"),
+				recordingExpiresAt: new Date("2027-02-15T12:00:00Z"),
+				recordingZoomTrashStatus: "pending",
+			},
+			{
+				id: "m-fc-expired",
+				orgId: "org-1",
+				classId,
+				date: "2026-08-01",
+				joinUrl: `${ZOOM_JOIN_PREFIX}fc3`,
+				zoomMeetingId: "fc3",
+				recordingUrl: "",
+				recordingStatus: "ready",
+				recordingStorageKey: expiredKey,
+				recordingUploadedAt: new Date("2026-08-01T12:00:00Z"),
+				recordingExpiresAt: new Date("2026-10-30T12:00:00Z"),
+				recordingZoomTrashStatus: "trashed",
+			},
+		]);
+
+		const runAt = new Date("2026-11-18T05:00:00Z");
+		for (const invalidOpts of [
+			{ classId: "" },
+			{ classId: "   " },
+			{},
+			{ classId: undefined },
+		]) {
+			await expect(
+				runRecordingSyncCron(
+					{
+						db,
+						getZoomClient: () => fake.client,
+						recordingStore: store,
+						now: () => runAt,
+					},
+					invalidOpts,
+				),
+			).resolves.toEqual({
+				checked: 0,
+				updated: 0,
+				failed: 0,
+				expired: 0,
+				trashed: 0,
+			});
+			await expect(
+				runRecordingExpiryCron(
+					{ db, recordingStore: store, now: () => runAt },
+					invalidOpts,
+				),
+			).resolves.toEqual({ expired: 0, failed: 0 });
+		}
+
+		expect(fake.calls).toHaveLength(0);
+		expect(store.objects.has(expiredKey)).toBe(true);
+		expect((await meetingRow(classId, "2026-11-17"))?.recordingStatus).toBe(
+			"pending",
+		);
+		expect(
+			(await meetingRow(classId, "2026-11-16"))?.recordingZoomTrashStatus,
+		).toBe("pending");
+		expect((await meetingRow(classId, "2026-08-01"))?.recordingStatus).toBe(
+			"ready",
+		);
+	});
+
+	test("vẫn giữ giới hạn tối đa 2 lượt reup mỗi tick ngay cả khi lọc theo classId", async () => {
+		const fake = createFakeZoom();
+		fake.setRecordingReady(true);
+		const store = createMemoryRecordingStore();
+
+		const classId = "target-cap-2";
+		await db.insert(schema.classTable).values({
+			id: classId,
+			orgId: "org-1",
+			name: "Cap 2 Class",
+			mode: "Online",
+			schedulingMode: "manual",
+		});
+		for (const date of ["2026-11-16", "2026-11-17", "2026-11-18"]) {
+			await db.insert(schema.classSession).values({
+				id: `cs-cap-${date}`,
+				orgId: "org-1",
+				classId,
+				date,
+				time: "10:00",
+				dur: 60,
+				topic: "Cap",
+				zoom: `${ZOOM_JOIN_PREFIX}cap-${date}`,
+			});
+			await db.insert(schema.classSessionMeeting).values({
+				id: `m-cap-${date}`,
+				orgId: "org-1",
+				classId,
+				date,
+				joinUrl: `${ZOOM_JOIN_PREFIX}cap-${date}`,
+				zoomMeetingId: `cap-${date}`,
+				recordingUrl: "",
+				recordingStatus: "pending",
+			});
+		}
+
+		const tick1 = await runRecordingSyncCron(
+			{
+				db,
+				getZoomClient: () => fake.client,
+				recordingStore: store,
+				now: () => new Date("2026-11-18T05:00:00Z"),
+			},
+			{ classId },
+		);
+		expect(tick1).toEqual({
+			checked: 2,
+			updated: 2,
+			failed: 0,
+			expired: 0,
+			trashed: 2,
+		});
+		expect(
+			(await meetingRow(classId, "2026-11-18"))?.recordingStorageKey,
+		).toBeTruthy();
+		expect(
+			(await meetingRow(classId, "2026-11-17"))?.recordingStorageKey,
+		).toBeTruthy();
+		expect(
+			(await meetingRow(classId, "2026-11-16"))?.recordingStorageKey,
+		).toBeNull();
+
+		const tick2 = await runRecordingSyncCron(
+			{
+				db,
+				getZoomClient: () => fake.client,
+				recordingStore: store,
+				now: () => new Date("2026-11-18T05:10:00Z"),
+			},
+			{ classId },
+		);
+		expect(tick2).toEqual({
+			checked: 1,
+			updated: 1,
+			failed: 0,
+			expired: 0,
+			trashed: 1,
+		});
+		expect(
+			(await meetingRow(classId, "2026-11-16"))?.recordingStorageKey,
+		).toBeTruthy();
 	});
 });

@@ -24,9 +24,16 @@ import { findClassCurriculum } from "./syllabus-curriculum";
  * (kể cả `cancelled`) vẫn chiếm số theo thứ tự ngày tăng dần.
  */
 function buildTeachingDateIndexMap(
-	rows: Array<{ date: string | null; status: string }>,
+	rows: Array<{
+		date: string | null;
+		status: string;
+		attendance: string | null;
+	}>,
 ): Map<string, number> {
-	const byDate = new Map<string, { status: string }[]>();
+	const byDate = new Map<
+		string,
+		{ status: string; attendance: string | null }[]
+	>();
 	for (const row of rows) {
 		if (row.date === null) continue;
 		const bucket = byDate.get(row.date);
@@ -37,7 +44,14 @@ function buildTeachingDateIndexMap(
 	let teachingIndex = 0;
 	for (const date of [...byDate.keys()].sort()) {
 		const bucket = byDate.get(date) ?? [];
-		if (bucket.length > 0 && bucket.every((row) => row.status === "holiday")) {
+		if (
+			bucket.length > 0 &&
+			bucket.every(
+				(row) =>
+					row.status === "holiday" ||
+					(row.status === "absent" && row.attendance === "excused_shift"),
+			)
+		) {
 			continue;
 		}
 		teachingIndex += 1;
@@ -95,7 +109,11 @@ export async function loadClassCurriculumSummary(
 			)
 			.orderBy(asc(syllabusModule.position), asc(syllabusModule.createdAt)),
 		db
-			.select({ date: lesson.date, status: lesson.status })
+			.select({
+				date: lesson.date,
+				status: lesson.status,
+				attendance: lesson.attendance,
+			})
 			.from(lesson)
 			.where(
 				and(
@@ -222,7 +240,11 @@ async function findCurriculumLessonForDate(
 	if (!copy) return null;
 
 	const rows = await db
-		.select({ date: lesson.date, status: lesson.status })
+		.select({
+			date: lesson.date,
+			status: lesson.status,
+			attendance: lesson.attendance,
+		})
 		.from(lesson)
 		.where(
 			and(

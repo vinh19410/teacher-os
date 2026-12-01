@@ -19,6 +19,7 @@ import {
 	vocabLibraryDeckSchema,
 	vocabLibraryWordsResponseSchema,
 	vocabOverviewSchema,
+	vocabProgressOverviewResponseSchema,
 	vocabRevokeSuggestionSchema,
 	vocabSessionCardSchema,
 	vocabSessionDataSchema,
@@ -1034,6 +1035,90 @@ describe("vocab contracts (.strict() and boundary validation)", () => {
 					{
 						title: "Lesson 1",
 						words: [{ word: "hello", translation: "xin chào" }],
+					},
+				],
+			}).success,
+		).toBe(false);
+	});
+
+	it("validates vocabProgressOverviewResponseSchema strictness and 30-day activity length", () => {
+		const activity30Days = Array.from({ length: 30 }, (_, i) => ({
+			dateISO: `2026-11-${String(i + 1).padStart(2, "0")}`,
+			sessions: i % 3,
+			correct: i % 3,
+		}));
+		const validPayload = {
+			todayISO: "2026-12-01",
+			scope: "class" as const,
+			classId: "class-1",
+			students: [
+				{
+					studentId: "st-1",
+					name: "Nguyễn Minh Anh",
+					phone: "0912345678",
+					email: "anh@test.local",
+					streak: 5,
+					lastActivityAt: "2026-12-01T01:00:00.000Z",
+					decks: [
+						{
+							deckId: "d-1",
+							title: "IELTS Environment",
+							classId: "class-1",
+							className: "IELTS 6.5",
+							source: "class" as const,
+							total: 20,
+							byLevel: [2, 3, 1, 4, 2] as [
+								number,
+								number,
+								number,
+								number,
+								number,
+							],
+							dueToday: 3,
+							stateNew: 8,
+							stateReview: 12,
+							lastActivityAt: "2026-12-01T01:00:00.000Z",
+						},
+					],
+					activity30Days,
+				},
+			],
+		};
+
+		expect(
+			vocabProgressOverviewResponseSchema.safeParse(validPayload).success,
+		).toBe(true);
+		expect(
+			vocabProgressOverviewResponseSchema.safeParse({
+				...validPayload,
+				scope: "unassigned",
+				classId: null,
+			}).success,
+		).toBe(true);
+		expect(
+			vocabProgressOverviewResponseSchema.safeParse({
+				...validPayload,
+				extraField: true,
+			}).success,
+		).toBe(false);
+		expect(
+			vocabProgressOverviewResponseSchema.safeParse({
+				...validPayload,
+				students: [
+					{
+						...validPayload.students[0],
+						activity30Days: activity30Days.slice(0, 29),
+					},
+				],
+			}).success,
+		).toBe(false);
+		expect(
+			vocabProgressOverviewResponseSchema.safeParse({
+				...validPayload,
+				students: [
+					{
+						...validPayload.students[0],
+						streak: -1,
 					},
 				],
 			}).success,

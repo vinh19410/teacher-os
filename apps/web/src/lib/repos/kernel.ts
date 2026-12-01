@@ -144,6 +144,12 @@ export function kernelCommand(action: KernelAction): KernelRequest {
 			// Body must stay exactly {} — the server rejects anything else so
 			// a forged status can never ride along.
 			return { path: `/api/lessons/${action.lessonId}/check-in`, body: {} };
+		case "set-lesson-attendance":
+			return {
+				path: `/api/lessons/${encodeURIComponent(action.lessonId)}/attendance`,
+				method: "PUT",
+				body: { attendance: action.attendance, note: action.note },
+			};
 		case "cancel-lesson":
 			return { path: `/api/lessons/${action.lessonId}/cancel`, body: {} };
 		case "lesson-edit":
@@ -455,6 +461,7 @@ export function mapKernelSnapshot(snapshot: KernelSnapshot): KernelSlice {
 		holidays: snapshot.holidays ?? [],
 		holidayShifts: snapshot.holidayShifts ?? [],
 		holidayCancels: snapshot.holidayCancels ?? [],
+		absenceShifts: snapshot.absenceShifts ?? [],
 		events: snapshot.events ?? [],
 		classSessions: snapshot.classSessions ?? [],
 		sessionMeetings: snapshot.sessionMeetings ?? [],
@@ -483,6 +490,7 @@ export interface KernelCommandPayload {
 	added?: number;
 	duplicates?: string[];
 	inviteEmailSent?: boolean;
+	makeupDate?: string | null;
 }
 export type KernelCommandResult =
 	| ({ kind: "refreshed"; id?: string } & KernelCommandPayload)
@@ -526,6 +534,7 @@ export interface KernelWriteEnvelope {
 	added?: number;
 	duplicates?: string[];
 	inviteEmailSent?: boolean;
+	makeupDate?: string | null;
 }
 
 function parseWriteEnvelope(json: unknown): KernelWriteEnvelope {
@@ -546,6 +555,9 @@ function parseWriteEnvelope(json: unknown): KernelWriteEnvelope {
 	}
 	if (typeof record.inviteEmailSent === "boolean") {
 		envelope.inviteEmailSent = record.inviteEmailSent;
+	}
+	if (typeof record.makeupDate === "string" || record.makeupDate === null) {
+		envelope.makeupDate = record.makeupDate;
 	}
 	return envelope;
 }
@@ -681,6 +693,7 @@ const OPTIONAL_SNAPSHOT_COLLECTION_KEYS = [
 	"holidays",
 	"holidayShifts",
 	"holidayCancels",
+	"absenceShifts",
 	// TOS-14 (#447): events — optional để deploy skew (web mới + server cũ)
 	// không làm trắng workspace, precedent vocabSuggestions #363 RT-F8.
 	"events",
@@ -964,8 +977,15 @@ export function createKernelCommandBus(
 					}
 				: { kind: "outcome-unknown", error };
 		}
-		const { id, updated, skipped, added, duplicates, inviteEmailSent } =
-			envelope;
+		const {
+			id,
+			updated,
+			skipped,
+			added,
+			duplicates,
+			inviteEmailSent,
+			makeupDate,
+		} = envelope;
 		const payload: { id?: string } & KernelCommandPayload = {
 			id,
 			updated,
@@ -973,6 +993,7 @@ export function createKernelCommandBus(
 			...(added !== undefined ? { added } : {}),
 			duplicates,
 			...(inviteEmailSent !== undefined ? { inviteEmailSent } : {}),
+			...(makeupDate !== undefined ? { makeupDate } : {}),
 		};
 		if (options?.skipRefresh) {
 			return { kind: "committed", ...payload };

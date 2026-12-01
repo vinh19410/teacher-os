@@ -209,6 +209,10 @@ export function AddClassSessionModal({
 			title="Thêm buổi học thủ công"
 		>
 			<form noValidate onSubmit={submit} className="flex flex-col gap-4">
+				<p className="text-muted-foreground text-xs">
+					Dùng để thêm một buổi học riêng lẻ hoặc buổi phụ đạo ngoài lịch cố
+					định của lớp.
+				</p>
 				<Field label="Ngày học *">
 					<DatePickerInput
 						value={date}

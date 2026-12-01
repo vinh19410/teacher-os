@@ -54,6 +54,8 @@ export const notificationRecord = sqliteTable(
 		resendEpoch: integer("resend_epoch").notNull().default(0),
 		lastError: text("last_error"),
 		sentAt: integer("sent_at", { mode: "timestamp_ms" }),
+		/** Mốc thời điểm bản ghi gần nhất vào trạng thái `queued` (đặt khi requeue; null ở lần enqueue đầu -> fallback `created_at`). */
+		queuedAt: integer("queued_at", { mode: "timestamp_ms" }),
 		readAt: integer("read_at", { mode: "timestamp_ms" }),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
@@ -79,6 +81,11 @@ export const notificationRecord = sqliteTable(
 			table.eventType,
 			table.refType,
 			table.refId,
+		),
+		index("notification_record_status_queued_idx").on(
+			table.status,
+			table.queuedAt,
+			table.createdAt,
 		),
 	],
 );

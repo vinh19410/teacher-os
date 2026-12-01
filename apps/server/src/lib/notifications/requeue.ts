@@ -79,6 +79,7 @@ export async function requeueSingleFailedNotification(
 	db: Db,
 	orgId: string,
 	id: string,
+	options?: { now?: () => Date },
 ): Promise<RequeueSingleResult> {
 	const [row] = await db
 		.select({
@@ -111,6 +112,7 @@ export async function requeueSingleFailedNotification(
 		};
 	}
 
+	const queuedAt = options?.now ? options.now() : new Date();
 	const updated = await db
 		.update(notificationRecord)
 		.set({
@@ -118,6 +120,8 @@ export async function requeueSingleFailedNotification(
 			retryCount: 0,
 			resendEpoch: sql`${notificationRecord.resendEpoch} + 1`,
 			lastError: null,
+			queuedAt,
+			sentAt: null,
 			recipientEmail: sql`(SELECT trim(${student.email}) FROM ${student} WHERE ${student.id} = ${notificationRecord.studentId} AND ${student.orgId} = ${notificationRecord.orgId})`,
 			channels: sql`CASE WHEN ${notificationRecord.channels} = 'in_app' THEN 'email,in_app' WHEN ${notificationRecord.channels} = '' THEN 'email' ELSE ${notificationRecord.channels} END`,
 		})
@@ -153,8 +157,20 @@ export async function requeueSingleFailedNotification(
 }
 
 /**
- * Đặt lại tối đa `limit` (mặc định `RESEND_BATCH_LIMIT = 50`) bản ghi `failed`
- * mới nhất có `student.email` hợp lệ khớp bộ lọc `q + event` của `orgId`.
+ * Kẹp `limit` cho một đợt gửi lại hàng loạt vào `[1, RESEND_BATCH_LIMIT]`
+ * (mặc định `RESEND_BATCH_LIMIT = 50` khi bỏ trống hoặc không hữu hạn) để câu
+ * `UPDATE ... WHERE id IN (...)` luôn an toàn dưới trần 100 tham số bind của Cloudflare D1 (~55 params).
+ */
+export function clampRequeueBatchLimit(limit?: number): number {
+	if (typeof limit !== "number" || !Number.isFinite(limit)) {
+		return RESEND_BATCH_LIMIT;
+	}
+	return Math.min(Math.max(1, Math.trunc(limit)), RESEND_BATCH_LIMIT);
+}
+
+/**
+ * Đặt lại tối đa `limit` (kẹp vào `[1, RESEND_BATCH_LIMIT]`, mặc định `RESEND_BATCH_LIMIT = 50`)
+ * bản ghi `failed` mới nhất có `student.email` hợp lệ khớp bộ lọc `q + event` của `orgId`.
  * Các bản ghi `failed` của học viên trống email được tách riêng vào `skipped`
  * để không gây nghẽn đầu hàng đợi (head-of-line starvation) và không tính vào
  * `remaining`.
@@ -166,13 +182,15 @@ export async function requeueFailedNotifications(
 		q?: string;
 		event?: NotificationEventGroup;
 		limit?: number;
+		now?: () => Date;
 	} = {},
 ): Promise<{
 	response: NotificationResendResponse;
 	requeuedIds: string[];
 	requeuedEpochs: Record<string, number>;
 }> {
-	const limit = filter.limit ?? RESEND_BATCH_LIMIT;
+	const limit = clampRequeueBatchLimit(filter.limit);
+	const queuedAt = filter.now ? filter.now() : new Date();
 	const baseWhere = buildNotificationLogFilter(orgId, {
 		q: filter.q,
 		event: filter.event,
@@ -217,6 +235,8 @@ export async function requeueFailedNotifications(
 				retryCount: 0,
 				resendEpoch: sql`${notificationRecord.resendEpoch} + 1`,
 				lastError: null,
+				queuedAt,
+				sentAt: null,
 				recipientEmail: sql`(SELECT trim(${student.email}) FROM ${student} WHERE ${student.id} = ${notificationRecord.studentId} AND ${student.orgId} = ${notificationRecord.orgId})`,
 				channels: sql`CASE WHEN ${notificationRecord.channels} = 'in_app' THEN 'email,in_app' WHEN ${notificationRecord.channels} = '' THEN 'email' ELSE ${notificationRecord.channels} END`,
 			})

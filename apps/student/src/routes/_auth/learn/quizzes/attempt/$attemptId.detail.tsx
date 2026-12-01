@@ -9,6 +9,10 @@ import {
 import { countWords } from "@teacher-os/api/lib/word-count";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
 import { RichTextBody } from "@teacher-os/ui/components/assignments/rich-text-body";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 import { buttonVariants } from "@teacher-os/ui/components/button";
 import { EssayWithHighlights } from "@teacher-os/ui/components/quiz/essay-with-highlights";
 import { QuizNavigator } from "@teacher-os/ui/components/quiz/quiz-navigator";
@@ -22,9 +26,9 @@ import { ShadowingLessonWorkspace } from "@teacher-os/ui/components/quiz/shadowi
 import { ThemeToggle } from "@teacher-os/ui/components/theme-toggle";
 import { Loader2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import Loader from "@/components/loader";
 import { AttemptGradeCard } from "@/components/quiz/attempt-grade-card";
 import { AttemptReviewError } from "@/components/quiz/attempt-review-error";
+import { QuizRoutePending } from "@/components/quiz/quiz-route-pending";
 import { cn } from "@/lib/cn";
 import { isHttpError, studentQueryClient } from "@/lib/query-client";
 import { useReadingAnnotationsStorage } from "@/lib/reading-annotations-store";
@@ -47,16 +51,24 @@ function attemptTakeSource(
 		: { kind: "assignment", id: attempt.assignmentId };
 }
 
+function AttemptDetailRoutePending() {
+	return <QuizRoutePending label="Đang tải chi tiết bài làm…" exitTo="/" />;
+}
+
 export const Route = createFileRoute(
 	"/_auth/learn/quizzes/attempt/$attemptId/detail",
 )({
-	loader: async ({ params: { attemptId } }) => {
+	pendingMs: 0,
+	pendingMinMs: 0,
+	pendingComponent: AttemptDetailRoutePending,
+	loader: async ({ params: { attemptId }, abortController }) => {
 		let attemptDetail: QuizAttemptDetail;
 		try {
 			attemptDetail = await studentQueryClient.ensureQueryData(
 				attemptDetailQueryOptions(attemptId),
 			);
 		} catch (error) {
+			if (abortController.signal.aborted) return;
 			// Cùng gate 409 in_progress (RT#6) với summary — redirect, không
 			// render partial. Body 409 không mang assignmentId (xem route cha).
 			if (isHttpError(error) && error.status === 409) {
@@ -64,6 +76,7 @@ export const Route = createFileRoute(
 			}
 			throw error;
 		}
+		if (abortController.signal.aborted) return;
 		// Paper chrome (passage/prompt/optionBank/type) từ prompt hiện tại;
 		// questions vẫn lấy từ snapshot của attempt — server chấm theo
 		// snapshot (RT#3) và GET quiz đã trả questions snapshot khi có attempt.
@@ -89,7 +102,7 @@ function AttemptDetailPage() {
 	}, [attemptQuery.error]);
 
 	if (attemptQuery.isPending || !attempt) {
-		return <Loader />;
+		return <AttemptDetailRoutePending />;
 	}
 	return <AttemptDetailScreen key={attempt.id} attempt={attempt} />;
 }
@@ -128,18 +141,25 @@ function ShadowingDetailBody({
 
 	return (
 		<div className="flex min-h-svh flex-col bg-muted/30">
-			<header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-border border-b bg-background/95 px-4 backdrop-blur">
-				<div className="flex min-w-0 items-center gap-2">
-					<Link to="/" className={cn(buttonVariants({ variant: "ghost" }))}>
+			<header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-border border-b bg-background/95 px-2 backdrop-blur sm:gap-3 sm:px-4">
+				<div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+					<Link
+						to="/"
+						className={cn(
+							buttonVariants({ variant: "ghost" }),
+							"min-h-10 shrink-0 px-2.5 focus-visible:shadow-[var(--focus-ring)] focus-visible:ring-0 sm:min-h-9 sm:px-3",
+						)}
+					>
 						Thoát
 					</Link>
 					<Link
 						to="/learn/quizzes/attempt/$attemptId"
 						params={{ attemptId: attempt.id }}
 						aria-label="Quay lại trang kết quả"
-						className="rounded-md px-2 py-1 text-primary text-sm underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-hot"
+						className={backButtonVariants({ size: "compact" })}
 					>
-						← Kết quả
+						<BackButtonIcon />
+						Kết quả
 					</Link>
 					<h1 className="truncate font-semibold text-[15px] tracking-tight">
 						{attempt.title}
@@ -275,7 +295,7 @@ export function AttemptDetailScreen({
 	);
 
 	if (quizQuery.isPending || !quizQuery.data) {
-		return <Loader />;
+		return <AttemptDetailRoutePending />;
 	}
 
 	if (isShadowing) {
@@ -380,18 +400,25 @@ export function AttemptDetailScreen({
 		) : null;
 	return (
 		<div className="flex min-h-svh flex-col bg-muted/30">
-			<header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-3 border-border border-b bg-background/95 px-4 backdrop-blur">
-				<div className="flex min-w-0 items-center gap-2">
-					<Link to="/" className={cn(buttonVariants({ variant: "ghost" }))}>
+			<header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-border border-b bg-background/95 px-2 backdrop-blur sm:gap-3 sm:px-4">
+				<div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
+					<Link
+						to="/"
+						className={cn(
+							buttonVariants({ variant: "ghost" }),
+							"min-h-10 shrink-0 px-2.5 focus-visible:shadow-[var(--focus-ring)] focus-visible:ring-0 sm:min-h-9 sm:px-3",
+						)}
+					>
 						Thoát
 					</Link>
 					<Link
 						to="/learn/quizzes/attempt/$attemptId"
 						params={{ attemptId: attempt.id }}
 						aria-label="Quay lại trang kết quả"
-						className="rounded-md px-2 py-1 text-primary text-sm underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-hot"
+						className={backButtonVariants({ size: "compact" })}
 					>
-						← Kết quả
+						<BackButtonIcon />
+						Kết quả
 					</Link>
 					<h1 className="truncate font-semibold text-[15px] tracking-tight">
 						{attempt.title}

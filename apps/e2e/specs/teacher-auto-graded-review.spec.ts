@@ -228,7 +228,7 @@ test.describe("Teacher reviews auto-graded submissions (#978)", () => {
 		await assertResponsiveLayouts(teacherPage, "978-auto-review");
 
 		// Quay lại lớp giữ ?tab=assignments
-		await teacherPage.getByRole("link", { name: "← Về lớp" }).click();
+		await teacherPage.getByRole("link", { name: "Về lớp" }).click();
 		await expect(teacherPage).toHaveURL(
 			new RegExp(`/classes/${fixture.classId}\\?tab=assignments$`),
 		);
@@ -268,7 +268,7 @@ test.describe("Teacher reviews auto-graded submissions (#978)", () => {
 			new RegExp(`/grading/${autoAttemptId}\\?from=student$`),
 		);
 		await expect(teacherPage.getByTestId("auto-submission-view")).toBeVisible();
-		await teacherPage.getByRole("link", { name: "← Về học viên" }).click();
+		await teacherPage.getByRole("link", { name: "Về học viên" }).click();
 		await expect(teacherPage).toHaveURL(
 			new RegExp(`/students/${fixture.studentId}\\?tab=assign$`),
 		);
@@ -280,7 +280,7 @@ test.describe("Teacher reviews auto-graded submissions (#978)", () => {
 		await expect(teacherPage).toHaveURL(
 			new RegExp(`/grading/${autoAttemptId}\\?from=student$`),
 		);
-		await teacherPage.getByRole("link", { name: "← Về học viên" }).click();
+		await teacherPage.getByRole("link", { name: "Về học viên" }).click();
 		await expect(teacherPage).toHaveURL(
 			new RegExp(`/students/${fixture.studentId}\\?tab=assign$`),
 		);
@@ -325,7 +325,7 @@ test.describe("Teacher reviews auto-graded submissions (#978)", () => {
 		await expect(teacherPage).toHaveURL(
 			new RegExp(`/grading/${autoAttemptId}\\?from=grading$`),
 		);
-		await teacherPage.getByRole("link", { name: "← Về hàng chờ chấm" }).click();
+		await teacherPage.getByRole("link", { name: "Về hàng chờ chấm" }).click();
 		await expect(teacherPage).toHaveURL(/\/grading(\?|$)/);
 	});
 });

@@ -82,6 +82,7 @@ export interface StudentPlacementTestRouteDeps extends StudentRouteDeps {
 	mailer?: Parameters<typeof emitNotifications>[0]["mailer"];
 	studentOrigin?: Parameters<typeof emitNotifications>[0]["studentOrigin"];
 	notificationRetryDelaysMs?: number[];
+	notificationSendIntervalMs?: number;
 }
 
 function toIsoTimestamp(

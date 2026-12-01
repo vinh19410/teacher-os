@@ -10,6 +10,8 @@ import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeEach, describe, expect, test } from "vitest";
 import { buildApp, type Db, type RecordingStore, type ServerApp } from "../app";
+import { createFakeZoom } from "../lib/zoom/fake-zoom-client";
+import type { ZoomClient } from "../lib/zoom/zoom-client";
 import {
 	activateEnrollment,
 	generateScheduleLessons,
@@ -189,6 +191,7 @@ function createApp(
 		mailer?: Mailer;
 		studentOrigin?: string;
 		getRecordingStore?: () => RecordingStore | undefined;
+		getZoomClient?: () => ZoomClient;
 		now?: () => Date;
 	},
 ) {
@@ -2197,5 +2200,600 @@ describe("TOS-13 Phase 2: apply mode cancel + DELETE hoàn tác + activation D7 
 		expect(afterUndoRows.map((r) => ({ id: r.id, date: r.date }))).toEqual([
 			{ id: "m-hol-makeup-zoom", date: F3 },
 		]);
+	});
+
+	test("#948: kỳ nghỉ dời buổi bù cá nhân (excused_shift) in-place cho cả mode shift & cancel, và Undo giữ nguyên buổi bù cá nhân", async () => {
+		await db.insert(schema.student).values({
+			id: "s-abs",
+			orgId: "org-1",
+			name: "Học viên bù",
+		});
+		await db.insert(schema.enrollment).values({
+			id: "e-abs",
+			orgId: "org-1",
+			classId: "cls-a",
+			studentId: "s-abs",
+			status: "active",
+		});
+		for (const row of generateScheduleLessons({
+			schedule: SCHEDULE_A,
+			startDate: F1,
+			sessionsTotal: 8,
+			orgId: "org-1",
+			classId: "cls-a",
+			enrollmentId: "e-abs",
+		})) {
+			await db
+				.insert(schema.lesson)
+				.values({ id: crypto.randomUUID(), ...row });
+		}
+		// Tạo buổi bù cá nhân (attendance_absence_shift) rơi vào đúng F9 + 7 ngày (nghỉ kế tiếp)
+		const personalDate = F9; // 8 tuần sau F1 (sau buổi 8 là F1 + 49d)
+		const sourceDate = addDaysISO(F1, 7);
+		const [srcRow] = await db
+			.select()
+			.from(schema.lesson)
+			.where(
+				and(
+					eq(schema.lesson.enrollmentId, "e-abs"),
+					eq(schema.lesson.date, sourceDate),
+				),
+			);
+		expect(srcRow).toBeDefined();
+		if (!srcRow) throw new Error("missing srcRow");
+		await db
+			.update(schema.lesson)
+			.set({ status: "absent", attendance: "excused_shift" })
+			.where(eq(schema.lesson.id, srcRow.id));
+		const mkLessonId = "l-abs-mk";
+		await db.insert(schema.lesson).values({
+			id: mkLessonId,
+			orgId: "org-1",
+			classId: "cls-a",
+			enrollmentId: "e-abs",
+			day: isoToLessonWeekday(personalDate),
+			time: "19:00",
+			dur: 90,
+			date: personalDate,
+			status: "upcoming",
+		});
+		await db.insert(schema.attendanceAbsenceShift).values({
+			id: "absh-hol-1",
+			orgId: "org-1",
+			classId: "cls-a",
+			enrollmentId: "e-abs",
+			sourceLessonId: srcRow.id,
+			makeupLessonId: mkLessonId,
+			originalDate: sourceDate,
+			makeupDate: personalDate,
+		});
+
+		const app = createApp();
+		// Kỳ nghỉ trùm lên cả F3 (buổi lớp thường) và personalDate (F9)
+		const shiftDraft = {
+			name: "Nghỉ test 948",
+			fromDate: personalDate,
+			toDate: personalDate,
+			scope: "org" as const,
+			mode: "shift" as const,
+			notify: false,
+		};
+		const planHash = await previewHash(app, shiftDraft);
+		const applyRes = await apply(app, { ...shiftDraft, planHash });
+		expect(applyRes.status).toBe(200);
+		const { holidayId: hol1 } = (await applyRes.json()) as {
+			holidayId: string;
+		};
+
+		// Buổi bù cá nhân phải dời in-place sang F9 + 7 ngày
+		const expectedNext = addDaysISO(personalDate, 7);
+		const [mkAfterShift] = await db
+			.select()
+			.from(schema.lesson)
+			.where(eq(schema.lesson.id, mkLessonId));
+		expect(mkAfterShift).toMatchObject({
+			date: expectedNext,
+			status: "upcoming",
+		});
+		const [shiftAfterHol] = await db
+			.select()
+			.from(schema.attendanceAbsenceShift)
+			.where(eq(schema.attendanceAbsenceShift.id, "absh-hol-1"));
+		expect(shiftAfterHol?.makeupDate).toBe(expectedNext);
+
+		// Undo kỳ nghỉ hol1 -> buổi bù cá nhân vẫn còn nguyên, không bị xóa hay lỗi MAKEUP_TOUCHED
+		const undo1 = await deleteHolidayReq(app, hol1);
+		expect(undo1.status).toBe(200);
+		const [mkStillThere] = await db
+			.select()
+			.from(schema.lesson)
+			.where(eq(schema.lesson.id, mkLessonId));
+		expect(mkStillThere?.date).toBe(expectedNext);
+
+		// Mode cancel trùng ngày buổi bù cá nhân -> không cancel mà dời in-place sang expectedNext + 7
+		const cancelDraft = {
+			name: "Nghỉ cancel 948",
+			fromDate: expectedNext,
+			toDate: expectedNext,
+			scope: "org" as const,
+			mode: "cancel" as const,
+			notify: false,
+		};
+		const cancelHash = await previewHash(app, cancelDraft);
+		const applyCancel = await apply(app, {
+			...cancelDraft,
+			planHash: cancelHash,
+		});
+		expect(applyCancel.status).toBe(200);
+		const [mkAfterCancelHol] = await db
+			.select()
+			.from(schema.lesson)
+			.where(eq(schema.lesson.id, mkLessonId));
+		expect(mkAfterCancelHol).toMatchObject({
+			date: addDaysISO(expectedNext, 7),
+			status: "upcoming",
+		});
+	});
+
+	test("#948: 2 học viên có buổi bù cá nhân cùng ngày đang có R2 live → kỳ nghỉ trả 409 RECORDING_LOCKED", async () => {
+		const fixedNow = new Date(`${F1}T08:00:00Z`);
+		const personalDate = F9;
+		const srcDate1 = addDaysISO(F1, 7);
+		const srcDate2 = addDaysISO(F1, 14);
+		const [l1] = await db
+			.select()
+			.from(schema.lesson)
+			.where(
+				and(
+					eq(schema.lesson.enrollmentId, "enr-a1"),
+					eq(schema.lesson.date, srcDate1),
+				),
+			);
+		const [l2] = await db
+			.select()
+			.from(schema.lesson)
+			.where(
+				and(
+					eq(schema.lesson.enrollmentId, "enr-a2"),
+					eq(schema.lesson.date, srcDate2),
+				),
+			);
+		if (!l1 || !l2) throw new Error("missing source lessons");
+
+		await db
+			.update(schema.lesson)
+			.set({ status: "absent", attendance: "excused_shift" })
+			.where(eq(schema.lesson.id, l1.id));
+		await db
+			.update(schema.lesson)
+			.set({ status: "absent", attendance: "excused_shift" })
+			.where(eq(schema.lesson.id, l2.id));
+
+		await db.insert(schema.lesson).values([
+			{
+				id: "l-r2-mk-1",
+				orgId: "org-1",
+				classId: "cls-a",
+				enrollmentId: "enr-a1",
+				day: isoToLessonWeekday(personalDate),
+				time: "19:00",
+				dur: 90,
+				date: personalDate,
+				status: "upcoming",
+			},
+			{
+				id: "l-r2-mk-2",
+				orgId: "org-1",
+				classId: "cls-a",
+				enrollmentId: "enr-a2",
+				day: isoToLessonWeekday(personalDate),
+				time: "19:00",
+				dur: 90,
+				date: personalDate,
+				status: "upcoming",
+			},
+		]);
+		await db.insert(schema.attendanceAbsenceShift).values([
+			{
+				id: "absh-r2-1",
+				orgId: "org-1",
+				classId: "cls-a",
+				enrollmentId: "enr-a1",
+				sourceLessonId: l1.id,
+				makeupLessonId: "l-r2-mk-1",
+				originalDate: srcDate1,
+				makeupDate: personalDate,
+			},
+			{
+				id: "absh-r2-2",
+				orgId: "org-1",
+				classId: "cls-a",
+				enrollmentId: "enr-a2",
+				sourceLessonId: l2.id,
+				makeupLessonId: "l-r2-mk-2",
+				originalDate: srcDate2,
+				makeupDate: personalDate,
+			},
+		]);
+		await db.insert(schema.classSessionMeeting).values({
+			id: "m-r2-shared",
+			orgId: "org-1",
+			classId: "cls-a",
+			date: personalDate,
+			recordingStatus: "ready",
+			recordingStorageKey: "org-1/cls-a/f9/video.mp4",
+			recordingExpiresAt: new Date(fixedNow.getTime() + 86_400_000),
+		});
+
+		const app = createApp(db, { now: () => fixedNow });
+		const holDraft = {
+			name: "Nghỉ đụng R2 đa HV",
+			fromDate: personalDate,
+			toDate: personalDate,
+			scope: "classes" as const,
+			classIds: ["cls-a"],
+			mode: "shift" as const,
+			notify: false,
+		};
+		const planHash = await previewHash(app, holDraft);
+		const res = await apply(app, { ...holDraft, planHash });
+		expect(res.status).toBe(409);
+		expect(await res.json()).toMatchObject({
+			code: RECORDING_ERROR_CODES.LOCKED,
+			reason: "recording-locked",
+		});
+	});
+
+	test("#948: dời buổi bù cá nhân đồng bộ Zoom/meeting khi oldDate trống, và xóa link cũ trên lesson khi oldDate vẫn còn buổi khác", async () => {
+		const fakeZoom = createFakeZoom();
+		const app = createApp(db, { getZoomClient: () => fakeZoom.client });
+
+		// Case 1: oldDate = F9 chỉ có 1 buổi bù cá nhân kèm meeting → dời cả meeting sang F9+7 và gọi Zoom updateMeeting
+		const srcDate1 = addDaysISO(F1, 7);
+		const [src1] = await db
+			.select()
+			.from(schema.lesson)
+			.where(
+				and(
+					eq(schema.lesson.enrollmentId, "enr-a1"),
+					eq(schema.lesson.date, srcDate1),
+				),
+			);
+		if (!src1) throw new Error("missing src1");
+		await db
+			.update(schema.lesson)
+			.set({ status: "absent", attendance: "excused_shift" })
+			.where(eq(schema.lesson.id, src1.id));
+
+		const oldUrl1 = "https://zoom.us/j/111222333";
+		await db.insert(schema.lesson).values({
+			id: "l-zm-mk-1",
+			orgId: "org-1",
+			classId: "cls-a",
+			enrollmentId: "enr-a1",
+			day: isoToLessonWeekday(F9),
+			time: "19:00",
+			dur: 90,
+			date: F9,
+			status: "upcoming",
+			zoom: oldUrl1,
+		});
+		await db.insert(schema.attendanceAbsenceShift).values({
+			id: "absh-zm-1",
+			orgId: "org-1",
+			classId: "cls-a",
+			enrollmentId: "enr-a1",
+			sourceLessonId: src1.id,
+			makeupLessonId: "l-zm-mk-1",
+			originalDate: srcDate1,
+			makeupDate: F9,
+		});
+		await db.insert(schema.classSessionMeeting).values({
+			id: "m-zm-1",
+			orgId: "org-1",
+			classId: "cls-a",
+			date: F9,
+			zoomMeetingId: "111222333",
+			joinUrl: oldUrl1,
+		});
+
+		const draft1 = {
+			name: "Nghỉ dời meeting buổi bù",
+			fromDate: F9,
+			toDate: F9,
+			scope: "classes" as const,
+			classIds: ["cls-a"],
+			mode: "shift" as const,
+			notify: true,
+		};
+		const hash1 = await previewHash(app, draft1);
+		const res1 = await apply(app, { ...draft1, planHash: hash1 });
+		expect(res1.status).toBe(200);
+
+		const newDate1 = addDaysISO(F9, 7);
+		const [meetingMoved] = await db
+			.select()
+			.from(schema.classSessionMeeting)
+			.where(eq(schema.classSessionMeeting.id, "m-zm-1"));
+		expect(meetingMoved?.date).toBe(newDate1);
+		expect(fakeZoom.calls).toContainEqual({
+			method: "update",
+			meetingId: "111222333",
+		});
+		const [mk1After] = await db
+			.select()
+			.from(schema.lesson)
+			.where(eq(schema.lesson.id, "l-zm-mk-1"));
+		expect(mk1After?.zoom).toBe(oldUrl1);
+
+		// Verify Minor #1: cancel mode chỉ có personalMakeupMoves thì notif không ghi 'hủy 0 buổi'
+		const cancelOnlyPersonal = {
+			name: "Nghỉ hủy nhưng chỉ dời bù",
+			fromDate: newDate1,
+			toDate: newDate1,
+			scope: "classes" as const,
+			classIds: ["cls-a"],
+			mode: "cancel" as const,
+			notify: true,
+		};
+		const hashCancel = await previewHash(app, cancelOnlyPersonal);
+		const resCancel = await apply(app, {
+			...cancelOnlyPersonal,
+			planHash: hashCancel,
+		});
+		expect(resCancel.status).toBe(200);
+		const notifRows = await db.select().from(schema.notif);
+		expect(
+			notifRows.some((n) =>
+				n.text.includes(
+					"Lịch nghỉ «Nghỉ hủy nhưng chỉ dời bù»: dời 1 buổi bù của 1 lớp",
+				),
+			),
+		).toBe(true);
+
+		// Case 2: oldDate = F3 có 1 buổi completed khác còn lại + 1 buổi bù cá nhân → giữ meeting ở F3 và xóa link Zoom cũ khỏi buổi bù cá nhân khi dời
+		const mkSharedUrl = "https://zoom.us/j/444555666";
+		await db
+			.update(schema.lesson)
+			.set({ status: "completed", attendance: "present", zoom: mkSharedUrl })
+			.where(
+				and(
+					eq(schema.lesson.enrollmentId, "enr-b1"),
+					eq(schema.lesson.date, F3),
+				),
+			);
+		await db.insert(schema.student).values({
+			id: "s-b2",
+			orgId: "org-1",
+			name: "Hoa",
+		});
+		await db.insert(schema.enrollment).values({
+			id: "enr-b2",
+			orgId: "org-1",
+			classId: "cls-b",
+			studentId: "s-b2",
+			status: "active",
+		});
+		await db.insert(schema.lesson).values([
+			{
+				id: "l-b2-src",
+				orgId: "org-1",
+				classId: "cls-b",
+				enrollmentId: "enr-b2",
+				day: isoToLessonWeekday(F1),
+				time: "17:30",
+				dur: 60,
+				date: F1,
+				status: "absent",
+				attendance: "excused_shift",
+			},
+			{
+				id: "l-b2-mk",
+				orgId: "org-1",
+				classId: "cls-b",
+				enrollmentId: "enr-b2",
+				day: isoToLessonWeekday(F3),
+				time: "17:30",
+				dur: 60,
+				date: F3,
+				status: "upcoming",
+				zoom: mkSharedUrl,
+			},
+		]);
+		await db.insert(schema.attendanceAbsenceShift).values({
+			id: "absh-b2",
+			orgId: "org-1",
+			classId: "cls-b",
+			enrollmentId: "enr-b2",
+			sourceLessonId: "l-b2-src",
+			makeupLessonId: "l-b2-mk",
+			originalDate: F1,
+			makeupDate: F3,
+		});
+		await db.insert(schema.classSessionMeeting).values({
+			id: "m-b-f3",
+			orgId: "org-1",
+			classId: "cls-b",
+			date: F3,
+			zoomMeetingId: "444555666",
+			joinUrl: mkSharedUrl,
+		});
+
+		const draft2 = {
+			name: "Nghỉ giữ completed",
+			fromDate: F3,
+			toDate: F3,
+			scope: "classes" as const,
+			classIds: ["cls-b"],
+			mode: "shift" as const,
+			notify: false,
+		};
+		const hash2 = await previewHash(app, draft2);
+		const res2 = await apply(app, { ...draft2, planHash: hash2 });
+		expect(res2.status).toBe(200);
+
+		const [meetingF3] = await db
+			.select()
+			.from(schema.classSessionMeeting)
+			.where(eq(schema.classSessionMeeting.id, "m-b-f3"));
+		expect(meetingF3?.date).toBe(F3);
+		const [mkB2After] = await db
+			.select()
+			.from(schema.lesson)
+			.where(eq(schema.lesson.id, "l-b2-mk"));
+		expect(mkB2After?.date).toBe(addDaysISO(F3, 7));
+		expect(mkB2After?.zoom).toBe("");
+	});
+
+	test("#948: extraDatesByClass tránh va chạm shift.makeupDate với buổi bù cá nhân của HV khác trong cùng lớp nhóm", async () => {
+		const app = createApp();
+		// enr-b1 có đủ lịch F1..F8 (F3 dời sang F9). Thêm HV enr-b2 chỉ có buổi bù cá nhân tại F3 (trống ngày F9).
+		await db.insert(schema.student).values({
+			id: "s-b3",
+			orgId: "org-1",
+			name: "Mai",
+		});
+		await db.insert(schema.enrollment).values({
+			id: "enr-b3",
+			orgId: "org-1",
+			classId: "cls-b",
+			studentId: "s-b3",
+			status: "active",
+		});
+		const maxRegularB = addDaysISO(F1, 49); // F8
+		await db.insert(schema.lesson).values([
+			{
+				id: "l-b3-src",
+				orgId: "org-1",
+				classId: "cls-b",
+				enrollmentId: "enr-b3",
+				day: isoToLessonWeekday(F1),
+				time: "17:30",
+				dur: 60,
+				date: F1,
+				status: "absent",
+				attendance: "excused_shift",
+			},
+			{
+				id: "l-b3-late-reg",
+				orgId: "org-1",
+				classId: "cls-b",
+				enrollmentId: "enr-b3",
+				day: isoToLessonWeekday(maxRegularB),
+				time: "17:30",
+				dur: 60,
+				date: maxRegularB,
+				status: "upcoming",
+			},
+			{
+				id: "l-b3-mk",
+				orgId: "org-1",
+				classId: "cls-b",
+				enrollmentId: "enr-b3",
+				day: isoToLessonWeekday(F3),
+				time: "17:30",
+				dur: 60,
+				date: F3,
+				status: "upcoming",
+			},
+		]);
+		await db.insert(schema.attendanceAbsenceShift).values({
+			id: "absh-b3",
+			orgId: "org-1",
+			classId: "cls-b",
+			enrollmentId: "enr-b3",
+			sourceLessonId: "l-b3-src",
+			makeupLessonId: "l-b3-mk",
+			originalDate: F1,
+			makeupDate: F3,
+		});
+
+		const draftShift = {
+			name: "Nghỉ nhóm + bù cá nhân cùng lớp",
+			fromDate: F3,
+			toDate: F3,
+			scope: "classes" as const,
+			classIds: ["cls-b"],
+			mode: "shift" as const,
+			notify: false,
+		};
+		const planHash = await previewHash(app, draftShift);
+		const res = await apply(app, { ...draftShift, planHash });
+		expect(res.status).toBe(200);
+
+		// Buổi bù của enr-b3 phải tránh F9 (nơi shiftStatements của lớp cls-b dời enr-b1 tới) và dời sang F9 + 7.
+		const [b3MkAfter] = await db
+			.select()
+			.from(schema.lesson)
+			.where(eq(schema.lesson.id, "l-b3-mk"));
+		expect(b3MkAfter?.date).toBe(addDaysISO(F9, 7));
+	});
+
+	test("#948: mode cancel không rollback vì buổi bù cá nhân settled (completed) nằm cùng ngày với buổi thường", async () => {
+		const app = createApp();
+		// Xóa dòng thường F3 của enr-a2 rồi đặt buổi bù cá nhân đã completed tại F3.
+		await db
+			.delete(schema.lesson)
+			.where(
+				and(
+					eq(schema.lesson.enrollmentId, "enr-a2"),
+					eq(schema.lesson.date, F3),
+				),
+			);
+		const [a2Src] = await db
+			.select()
+			.from(schema.lesson)
+			.where(
+				and(
+					eq(schema.lesson.enrollmentId, "enr-a2"),
+					eq(schema.lesson.date, F1),
+				),
+			);
+		if (!a2Src) throw new Error("missing a2Src");
+		await db
+			.update(schema.lesson)
+			.set({ status: "absent", attendance: "excused_shift" })
+			.where(eq(schema.lesson.id, a2Src.id));
+		await db.insert(schema.lesson).values({
+			id: "l-a2-settled-mk",
+			orgId: "org-1",
+			classId: "cls-a",
+			enrollmentId: "enr-a2",
+			day: isoToLessonWeekday(F3),
+			time: "19:00",
+			dur: 90,
+			date: F3,
+			status: "completed",
+			attendance: "present",
+		});
+		await db.insert(schema.attendanceAbsenceShift).values({
+			id: "absh-a2-cancel",
+			orgId: "org-1",
+			classId: "cls-a",
+			enrollmentId: "enr-a2",
+			sourceLessonId: a2Src.id,
+			makeupLessonId: "l-a2-settled-mk",
+			originalDate: F1,
+			makeupDate: F3,
+		});
+
+		const draftCancel = {
+			name: "Nghỉ hủy trùng bù đã học",
+			fromDate: F3,
+			toDate: F3,
+			scope: "classes" as const,
+			classIds: ["cls-a"],
+			mode: "cancel" as const,
+			notify: false,
+		};
+		const planHash = await previewHash(app, draftCancel);
+		const res = await apply(app, { ...draftCancel, planHash });
+		expect(res.status).toBe(200);
+
+		const [settledMk] = await db
+			.select()
+			.from(schema.lesson)
+			.where(eq(schema.lesson.id, "l-a2-settled-mk"));
+		expect(settledMk?.status).toBe("completed");
 	});
 });

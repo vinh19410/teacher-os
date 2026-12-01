@@ -316,6 +316,60 @@ describe("Tabs (student v2 primitive)", () => {
 			behavior: "instant",
 		});
 	});
+
+	it("applies dark-mode active contrast classes, shrink-0, and atomic transition-shadow without color transition lag", () => {
+		render(
+			<Tabs
+				tabs={items}
+				active="materials"
+				onChange={() => {}}
+				ariaLabel="Mục của lớp học"
+				testIdPrefix="class-tab"
+			/>,
+		);
+
+		const activeTab = screen.getByTestId("class-tab-materials");
+		const inactiveTab = screen.getByTestId("class-tab-journey");
+
+		expect(activeTab.className).toContain("bg-background");
+		expect(activeTab.className).toContain("text-foreground");
+		expect(activeTab.className).toContain("shadow-sm");
+		expect(activeTab.className).toContain("dark:border-input");
+		expect(activeTab.className).toContain("dark:bg-input/30");
+		expect(activeTab.className).toContain("shrink-0");
+		expect(activeTab.className).toContain("transition-shadow");
+		expect(activeTab.className).not.toContain("transition-[color,box-shadow]");
+
+		expect(inactiveTab.className).toContain("shrink-0");
+		expect(inactiveTab.className).toContain("transition-shadow");
+		expect(inactiveTab.className).not.toContain(
+			"transition-[color,box-shadow]",
+		);
+	});
+
+	it("disables all tab buttons and ignores clicks when disabled=true", () => {
+		const onChange = vi.fn();
+		render(
+			<Tabs
+				tabs={items}
+				active="journey"
+				onChange={onChange}
+				testIdPrefix="class-tab"
+				disabled
+			/>,
+		);
+
+		for (const item of items) {
+			const tab = screen.getByTestId(
+				`class-tab-${item.id}`,
+			) as HTMLButtonElement;
+			expect(tab.disabled).toBe(true);
+			expect(tab.className).toContain("disabled:pointer-events-none");
+			expect(tab.className).toContain("disabled:opacity-50");
+			fireEvent.click(tab);
+		}
+		expect(onChange).not.toHaveBeenCalled();
+	});
 });
 
 describe("Badge (student v2 primitive)", () => {

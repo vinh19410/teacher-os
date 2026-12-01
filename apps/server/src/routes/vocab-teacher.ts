@@ -4,6 +4,9 @@ import {
 	QUIZ_MEDIA_MAX_BYTES,
 	VOCAB_ERROR_CODES,
 	type VocabCsvImportResponse,
+	type VocabProgressOverviewResponse,
+	type VocabProgressOverviewStudent,
+	type VocabStudentProgressDeck,
 	type VocabStudentProgressResponse,
 	type VocabTeacherSuggestionsResponse,
 	vocabDeckCloneSchema,
@@ -31,15 +34,29 @@ import { LIBRARY_AUDIO_MIME } from "@teacher-os/api/library-contracts";
 import { addDaysISO, vietnamTodayISO } from "@teacher-os/api/vietnam-date";
 import {
 	classTable,
+	enrollment,
 	student,
 	vocabCard,
 	vocabDeck,
 	vocabGroup,
+	vocabLibraryCourse,
+	vocabLibraryDeck,
+	vocabLibraryWord,
 	vocabReviewLog,
 	vocabSuggestion,
 	vocabWord,
 } from "@teacher-os/db/schema/index";
-import { and, asc, eq, gte, inArray, isNull, ne, sql } from "drizzle-orm";
+import {
+	and,
+	asc,
+	eq,
+	gte,
+	inArray,
+	isNull,
+	ne,
+	notLike,
+	sql,
+} from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -49,8 +66,11 @@ import { mediaObjectResponse } from "../lib/media-response";
 import { MediaSizeMismatchError, type MediaStore } from "../lib/media-store";
 import { type PeekedStream, peekStream } from "../lib/peek-stream";
 import {
+	type AccessibleStudentDeck,
+	LIBRARY_DECK_BASE_MS,
 	loadStudentAccessibleDecks,
 	loadWordsAndCardsForAccessibleDecks,
+	MAX_DECK_QUERY_CHUNK,
 } from "../lib/vocab-provision";
 
 type Env = { Variables: { kernelCtx: KernelCtx } };
@@ -67,6 +87,35 @@ const MAX_WORD_INSERT_CHUNK = 8;
 const MAX_CLONE_WORD_INSERT_CHUNK = 7;
 const MAX_CLONE_DECKS = 50;
 const MAX_CLONE_STATEMENTS = 500;
+/**
+ * Giới hạn số `studentId` mỗi query `IN (...)` cho `/progress/overview` (<= 45 bind vars < 100 giới hạn D1).
+ */
+const MAX_PROGRESS_STUDENT_CHUNK = 40;
+
+function computeStreakFromDays(
+	daySet: ReadonlySet<string> | undefined,
+	todayISO: string,
+): number {
+	if (!daySet || daySet.size === 0) return 0;
+	const yesterdayISO = addDaysISO(todayISO, -1);
+	const anchor = daySet.has(todayISO)
+		? todayISO
+		: daySet.has(yesterdayISO)
+			? yesterdayISO
+			: null;
+	if (anchor === null) return 0;
+	let streak = 0;
+	while (daySet.has(addDaysISO(anchor, -streak))) {
+		streak += 1;
+	}
+	return streak;
+}
+
+interface CardDeckAgg {
+	stateReview: number;
+	byLevel: [number, number, number, number, number];
+	dueToday: number;
+}
 
 const cloneRawEnvelopeSchema = z
 	.object({
@@ -1295,6 +1344,546 @@ export function vocabTeacherRoutes(deps: {
 			}),
 		};
 		return c.json(response);
+	});
+
+	routes.get("/progress/overview", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return c.json({ error: "unauthorized" }, 401);
+
+		const classIdParam = c.req.query("classId")?.trim() ?? "";
+		const scopeParam = c.req.query("scope")?.trim() ?? "";
+		const studentIdParam = c.req.query("studentId")?.trim() ?? "";
+
+		const modeCount =
+			Number(Boolean(classIdParam)) +
+			Number(Boolean(scopeParam)) +
+			Number(Boolean(studentIdParam));
+		if (modeCount !== 1 || (scopeParam !== "" && scopeParam !== "unassigned")) {
+			return c.json({ error: "invalid query" }, 400);
+		}
+
+		const db = deps.getDb();
+		const now = Date.now();
+		const todayISO = vietnamTodayISO(new Date(now));
+		const endOfTodayVN = Date.parse(`${todayISO}T23:59:59.999+07:00`);
+		if (!Number.isSafeInteger(endOfTodayVN)) {
+			throw new Error("Invalid endOfTodayVN timestamp");
+		}
+		const endOfTodaySql = sql.raw(String(endOfTodayVN));
+		const last30DaysISO = Array.from({ length: 30 }, (_, i) =>
+			addDaysISO(todayISO, i - 29),
+		);
+		const startOf30DaysVN = Date.parse(`${last30DaysISO[0]}T00:00:00+07:00`);
+
+		type StudentRow = {
+			id: string;
+			name: string;
+			phone: string;
+			email: string;
+		};
+
+		let targetScope: "class" | "unassigned" | "student";
+		let resolvedClassId: string | null = null;
+		let studentRows: StudentRow[] = [];
+
+		if (classIdParam) {
+			targetScope = "class";
+			resolvedClassId = classIdParam;
+			const [cls] = await db
+				.select({ id: classTable.id })
+				.from(classTable)
+				.where(
+					and(eq(classTable.id, classIdParam), eq(classTable.orgId, ctx.orgId)),
+				)
+				.limit(1);
+			if (!cls) {
+				return c.json({ error: "class not found" }, 404);
+			}
+			const enrolledStudents = await db
+				.select({
+					id: student.id,
+					name: student.name,
+					phone: student.phone,
+					email: student.email,
+				})
+				.from(student)
+				.innerJoin(
+					enrollment,
+					and(
+						eq(enrollment.studentId, student.id),
+						eq(enrollment.orgId, student.orgId),
+					),
+				)
+				.where(
+					and(
+						eq(student.orgId, ctx.orgId),
+						eq(enrollment.classId, classIdParam),
+						sql`${enrollment.status} = 'active'`,
+						notLike(student.id, "demo-student:%"),
+					),
+				)
+				.orderBy(asc(student.createdAt), asc(student.id));
+
+			const seen = new Set<string>();
+			for (const row of enrolledStudents) {
+				if (seen.has(row.id)) continue;
+				seen.add(row.id);
+				studentRows.push(row);
+			}
+		} else if (scopeParam === "unassigned") {
+			targetScope = "unassigned";
+			studentRows = await db
+				.select({
+					id: student.id,
+					name: student.name,
+					phone: student.phone,
+					email: student.email,
+				})
+				.from(student)
+				.where(
+					and(
+						eq(student.orgId, ctx.orgId),
+						notLike(student.id, "demo-student:%"),
+						sql`NOT EXISTS (
+							SELECT 1 FROM ${enrollment}
+							WHERE ${enrollment.studentId} = ${student.id}
+								AND ${enrollment.orgId} = ${student.orgId}
+								AND ${enrollment.status} = 'active'
+						)`,
+					),
+				)
+				.orderBy(asc(student.createdAt), asc(student.id));
+		} else {
+			targetScope = "student";
+			studentRows = await db
+				.select({
+					id: student.id,
+					name: student.name,
+					phone: student.phone,
+					email: student.email,
+				})
+				.from(student)
+				.where(
+					and(
+						eq(student.id, studentIdParam),
+						eq(student.orgId, ctx.orgId),
+						notLike(student.id, "demo-student:%"),
+					),
+				)
+				.limit(1);
+			if (studentRows.length === 0) {
+				return c.json({ error: "student not found" }, 404);
+			}
+		}
+
+		if (studentRows.length === 0) {
+			return c.json<VocabProgressOverviewResponse>({
+				todayISO,
+				scope: targetScope,
+				classId: resolvedClassId,
+				students: [],
+			});
+		}
+
+		const studentChunks = chunkItems(
+			studentRows.map((s) => s.id),
+			MAX_PROGRESS_STUDENT_CHUNK,
+		);
+
+		// Bước A: Resolve accessibleDecks per studentId ('class' > 'suggested' > 'library')
+		const decksByStudent = new Map<
+			string,
+			Map<string, AccessibleStudentDeck>
+		>();
+		const uniqueOrgDeckIds = new Set<string>();
+		const uniqueLibDeckIds = new Set<string>();
+
+		for (const studentChunk of studentChunks) {
+			const [enrolledDecks, suggestedDecks, libraryDecks] = await Promise.all([
+				db
+					.select({
+						studentId: enrollment.studentId,
+						deckId: vocabDeck.id,
+						title: vocabDeck.title,
+						classId: vocabDeck.classId,
+						className: classTable.name,
+						createdAt: vocabDeck.createdAt,
+					})
+					.from(vocabDeck)
+					.innerJoin(classTable, eq(vocabDeck.classId, classTable.id))
+					.innerJoin(
+						enrollment,
+						and(
+							eq(enrollment.classId, vocabDeck.classId),
+							eq(enrollment.orgId, vocabDeck.orgId),
+						),
+					)
+					.where(
+						and(
+							eq(vocabDeck.orgId, ctx.orgId),
+							sql`${enrollment.status} = 'active'`,
+							inArray(enrollment.studentId, studentChunk),
+						),
+					)
+					.orderBy(asc(vocabDeck.createdAt), asc(vocabDeck.id)),
+				db
+					.select({
+						studentId: vocabSuggestion.studentId,
+						deckId: vocabDeck.id,
+						title: vocabDeck.title,
+						classId: vocabDeck.classId,
+						createdAt: vocabDeck.createdAt,
+					})
+					.from(vocabDeck)
+					.innerJoin(
+						vocabSuggestion,
+						and(
+							eq(vocabSuggestion.deckId, vocabDeck.id),
+							eq(vocabSuggestion.orgId, vocabDeck.orgId),
+						),
+					)
+					.where(
+						and(
+							eq(vocabDeck.orgId, ctx.orgId),
+							sql`${vocabSuggestion.status} = 'accepted'`,
+							inArray(vocabSuggestion.studentId, studentChunk),
+						),
+					)
+					.orderBy(asc(vocabDeck.createdAt), asc(vocabDeck.id)),
+				db
+					.select({
+						studentId: vocabCard.studentId,
+						deckId: vocabLibraryDeck.id,
+						title: vocabLibraryDeck.title,
+						courseName: vocabLibraryCourse.name,
+						sortOrder: vocabLibraryDeck.sortOrder,
+						firstCardCreatedAt: sql<number>`min(${vocabCard.createdAt})`,
+					})
+					.from(vocabCard)
+					.innerJoin(
+						vocabLibraryWord,
+						eq(vocabCard.wordId, vocabLibraryWord.id),
+					)
+					.innerJoin(
+						vocabLibraryDeck,
+						eq(vocabLibraryWord.deckId, vocabLibraryDeck.id),
+					)
+					.innerJoin(
+						vocabLibraryCourse,
+						eq(vocabLibraryDeck.courseId, vocabLibraryCourse.id),
+					)
+					.where(inArray(vocabCard.studentId, studentChunk))
+					.groupBy(
+						vocabCard.studentId,
+						vocabLibraryDeck.id,
+						vocabLibraryDeck.title,
+						vocabLibraryCourse.name,
+						vocabLibraryDeck.sortOrder,
+					)
+					.orderBy(
+						asc(sql`min(${vocabCard.createdAt})`),
+						asc(vocabLibraryDeck.sortOrder),
+						asc(vocabLibraryDeck.id),
+					),
+			]);
+
+			const ensureMap = (sid: string) => {
+				let map = decksByStudent.get(sid);
+				if (!map) {
+					map = new Map<string, AccessibleStudentDeck>();
+					decksByStudent.set(sid, map);
+				}
+				return map;
+			};
+
+			for (const row of enrolledDecks) {
+				const map = ensureMap(row.studentId);
+				uniqueOrgDeckIds.add(row.deckId);
+				map.set(row.deckId, {
+					deckId: row.deckId,
+					title: row.title,
+					classId: row.classId,
+					className: row.className,
+					source: "class",
+					createdAt: row.createdAt,
+				});
+			}
+			for (const row of suggestedDecks) {
+				const map = ensureMap(row.studentId);
+				if (map.has(row.deckId)) continue;
+				uniqueOrgDeckIds.add(row.deckId);
+				map.set(row.deckId, {
+					deckId: row.deckId,
+					title: row.title,
+					classId: row.classId,
+					className: "",
+					source: "suggested",
+					createdAt: row.createdAt,
+				});
+			}
+			for (const row of libraryDecks) {
+				const map = ensureMap(row.studentId);
+				if (map.has(row.deckId)) continue;
+				uniqueLibDeckIds.add(row.deckId);
+				const firstMs = Number(row.firstCardCreatedAt);
+				map.set(row.deckId, {
+					deckId: row.deckId,
+					title: row.title,
+					classId: null,
+					className: row.courseName,
+					source: "library",
+					createdAt: new Date(
+						Number.isFinite(firstMs) && firstMs > 0
+							? firstMs
+							: LIBRARY_DECK_BASE_MS,
+					),
+					sortOrder: row.sortOrder,
+				});
+			}
+		}
+
+		// Bước B: Total word counts per accessed org deck and accessed library deck
+		const wordCountByDeck = new Map<string, number>();
+		for (const orgDeckChunk of chunkItems(
+			Array.from(uniqueOrgDeckIds),
+			MAX_DECK_QUERY_CHUNK,
+		)) {
+			const orgWordCounts = await db
+				.select({
+					deckId: vocabWord.deckId,
+					wordCount: sql<number>`count(*)`,
+				})
+				.from(vocabWord)
+				.innerJoin(vocabDeck, eq(vocabWord.deckId, vocabDeck.id))
+				.where(
+					and(
+						eq(vocabDeck.orgId, ctx.orgId),
+						inArray(vocabWord.deckId, orgDeckChunk),
+					),
+				)
+				.groupBy(vocabWord.deckId);
+			for (const row of orgWordCounts) {
+				wordCountByDeck.set(row.deckId, Number(row.wordCount) || 0);
+			}
+		}
+		for (const libChunk of chunkItems(
+			Array.from(uniqueLibDeckIds),
+			MAX_DECK_QUERY_CHUNK,
+		)) {
+			const libWordCounts = await db
+				.select({
+					deckId: vocabLibraryWord.deckId,
+					wordCount: sql<number>`count(*)`,
+				})
+				.from(vocabLibraryWord)
+				.where(inArray(vocabLibraryWord.deckId, libChunk))
+				.groupBy(vocabLibraryWord.deckId);
+			for (const row of libWordCounts) {
+				wordCountByDeck.set(row.deckId, Number(row.wordCount) || 0);
+			}
+		}
+
+		// Bước C & D: Aggregate review cards + 30d VN logs + all-time streak & lastActivityAt
+		const cardAggByStudentDeck = new Map<string, CardDeckAgg>();
+		const activityByStudentDay = new Map<
+			string,
+			{ sessions: number; correct: number }
+		>();
+		const activeDaysByStudent = new Map<string, Set<string>>();
+		const lastActivityByStudentDeck = new Map<string, number>();
+		const lastActivityByStudent = new Map<string, number>();
+
+		const dayExpr = sql<string>`strftime('%Y-%m-%d', (${vocabReviewLog.reviewedAt} + 25200000) / 1000.0, 'unixepoch')`;
+
+		for (const studentChunk of studentChunks) {
+			const [orgCardRows, libCardRows, activityRows, streakRows, lastActRows] =
+				await Promise.all([
+					db
+						.select({
+							studentId: vocabCard.studentId,
+							deckId: vocabWord.deckId,
+							stateReview: sql<number>`count(*)`,
+							lv1: sql<number>`sum(case when ${vocabCard.level} = 1 then 1 else 0 end)`,
+							lv2: sql<number>`sum(case when ${vocabCard.level} = 2 then 1 else 0 end)`,
+							lv3: sql<number>`sum(case when ${vocabCard.level} = 3 then 1 else 0 end)`,
+							lv4: sql<number>`sum(case when ${vocabCard.level} = 4 then 1 else 0 end)`,
+							lv5: sql<number>`sum(case when ${vocabCard.level} = 5 then 1 else 0 end)`,
+							dueToday: sql<number>`sum(case when ${vocabCard.dueAt} <= ${endOfTodaySql} then 1 else 0 end)`,
+						})
+						.from(vocabCard)
+						.innerJoin(vocabWord, eq(vocabCard.wordId, vocabWord.id))
+						.innerJoin(vocabDeck, eq(vocabWord.deckId, vocabDeck.id))
+						.where(
+							and(
+								eq(vocabDeck.orgId, ctx.orgId),
+								inArray(vocabCard.studentId, studentChunk),
+								sql`${vocabCard.state} = 'review'`,
+							),
+						)
+						.groupBy(vocabCard.studentId, vocabWord.deckId),
+					db
+						.select({
+							studentId: vocabCard.studentId,
+							deckId: vocabLibraryWord.deckId,
+							stateReview: sql<number>`count(*)`,
+							lv1: sql<number>`sum(case when ${vocabCard.level} = 1 then 1 else 0 end)`,
+							lv2: sql<number>`sum(case when ${vocabCard.level} = 2 then 1 else 0 end)`,
+							lv3: sql<number>`sum(case when ${vocabCard.level} = 3 then 1 else 0 end)`,
+							lv4: sql<number>`sum(case when ${vocabCard.level} = 4 then 1 else 0 end)`,
+							lv5: sql<number>`sum(case when ${vocabCard.level} = 5 then 1 else 0 end)`,
+							dueToday: sql<number>`sum(case when ${vocabCard.dueAt} <= ${endOfTodaySql} then 1 else 0 end)`,
+						})
+						.from(vocabCard)
+						.innerJoin(
+							vocabLibraryWord,
+							eq(vocabCard.wordId, vocabLibraryWord.id),
+						)
+						.where(
+							and(
+								inArray(vocabCard.studentId, studentChunk),
+								sql`${vocabCard.state} = 'review'`,
+							),
+						)
+						.groupBy(vocabCard.studentId, vocabLibraryWord.deckId),
+					db
+						.select({
+							studentId: vocabReviewLog.studentId,
+							dayISO: dayExpr,
+							sessions: sql<number>`count(*)`,
+							correct: sql<number>`sum(case when ${vocabReviewLog.grade} = 'good' then 1 else 0 end)`,
+						})
+						.from(vocabReviewLog)
+						.where(
+							and(
+								inArray(vocabReviewLog.studentId, studentChunk),
+								gte(vocabReviewLog.reviewedAt, new Date(startOf30DaysVN)),
+							),
+						)
+						.groupBy(vocabReviewLog.studentId, dayExpr),
+					db
+						.select({
+							studentId: vocabReviewLog.studentId,
+							dayISO: dayExpr,
+						})
+						.from(vocabReviewLog)
+						.where(inArray(vocabReviewLog.studentId, studentChunk))
+						.groupBy(vocabReviewLog.studentId, dayExpr),
+					db
+						.select({
+							studentId: vocabReviewLog.studentId,
+							deckId: vocabReviewLog.deckId,
+							maxReviewedAt: sql<number>`max(${vocabReviewLog.reviewedAt})`,
+						})
+						.from(vocabReviewLog)
+						.where(inArray(vocabReviewLog.studentId, studentChunk))
+						.groupBy(vocabReviewLog.studentId, vocabReviewLog.deckId),
+				]);
+
+			for (const row of [...orgCardRows, ...libCardRows]) {
+				cardAggByStudentDeck.set(`${row.studentId}::${row.deckId}`, {
+					stateReview: Number(row.stateReview) || 0,
+					byLevel: [
+						Number(row.lv1) || 0,
+						Number(row.lv2) || 0,
+						Number(row.lv3) || 0,
+						Number(row.lv4) || 0,
+						Number(row.lv5) || 0,
+					],
+					dueToday: Number(row.dueToday) || 0,
+				});
+			}
+
+			for (const row of activityRows) {
+				activityByStudentDay.set(`${row.studentId}::${row.dayISO}`, {
+					sessions: Number(row.sessions) || 0,
+					correct: Number(row.correct) || 0,
+				});
+			}
+
+			for (const row of streakRows) {
+				let daySet = activeDaysByStudent.get(row.studentId);
+				if (!daySet) {
+					daySet = new Set<string>();
+					activeDaysByStudent.set(row.studentId, daySet);
+				}
+				daySet.add(row.dayISO);
+			}
+
+			for (const row of lastActRows) {
+				const ms = Number(row.maxReviewedAt);
+				if (!Number.isFinite(ms) || ms <= 0) continue;
+				lastActivityByStudentDeck.set(`${row.studentId}::${row.deckId}`, ms);
+				const prev = lastActivityByStudent.get(row.studentId) ?? 0;
+				if (ms > prev) {
+					lastActivityByStudent.set(row.studentId, ms);
+				}
+			}
+		}
+
+		const students: VocabProgressOverviewStudent[] = studentRows.map((st) => {
+			const accessibleMap = decksByStudent.get(st.id);
+			const sortedDecks = accessibleMap
+				? Array.from(accessibleMap.values()).sort((a, b) => {
+						const diff = a.createdAt.getTime() - b.createdAt.getTime();
+						if (diff !== 0) return diff;
+						const sortDiff = (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+						if (sortDiff !== 0) return sortDiff;
+						return a.deckId.localeCompare(b.deckId);
+					})
+				: [];
+
+			const decks: VocabStudentProgressDeck[] = sortedDecks.map((d) => {
+				const total = wordCountByDeck.get(d.deckId) ?? 0;
+				const agg = cardAggByStudentDeck.get(`${st.id}::${d.deckId}`);
+				const stateReview = agg ? Math.min(total, agg.stateReview) : 0;
+				const stateNew = Math.max(0, total - stateReview);
+				const lastMs = lastActivityByStudentDeck.get(`${st.id}::${d.deckId}`);
+				return {
+					deckId: d.deckId,
+					title: d.title,
+					classId: d.classId,
+					className: d.className,
+					source: d.source,
+					total,
+					byLevel: agg?.byLevel ?? [0, 0, 0, 0, 0],
+					dueToday: agg?.dueToday ?? 0,
+					stateNew,
+					stateReview,
+					lastActivityAt: lastMs ? new Date(lastMs).toISOString() : null,
+				};
+			});
+
+			const studentLastMs = lastActivityByStudent.get(st.id);
+			return {
+				studentId: st.id,
+				name: st.name,
+				phone: st.phone,
+				email: st.email,
+				streak: computeStreakFromDays(activeDaysByStudent.get(st.id), todayISO),
+				lastActivityAt: studentLastMs
+					? new Date(studentLastMs).toISOString()
+					: null,
+				decks,
+				activity30Days: last30DaysISO.map((dateISO) => {
+					const bucket = activityByStudentDay.get(`${st.id}::${dateISO}`) ?? {
+						sessions: 0,
+						correct: 0,
+					};
+					return {
+						dateISO,
+						sessions: bucket.sessions,
+						correct: bucket.correct,
+					};
+				}),
+			};
+		});
+
+		return c.json<VocabProgressOverviewResponse>({
+			todayISO,
+			scope: targetScope,
+			classId: resolvedClassId,
+			students,
+		});
 	});
 
 	routes.post("/words/upsert", async (c) => {

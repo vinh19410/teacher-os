@@ -74,6 +74,7 @@ giấy trên nền trắng (shadcn neutral), hành động chính = mực đậm
 - **Nút chính = mực:** `Button primary` = `bg-primary text-primary-foreground` (mực), hover
     đậm nhạt theo token. `secondary` = `bg-secondary`/outline. `danger` = `bg-destructive`
     (đỏ, chỉ phá hủy).
+- **Nút quay lại (`BackButton` / `backButtonVariants`, #1123):** dùng chung từ `@teacher-os/ui/components/back-button` với viền `border-input bg-background shadow-xs hover:bg-accent dark:bg-input/30 dark:hover:bg-input/50` (WCAG 1.4.11 ≥ 3:1), focus ring `--focus-ring`, `w-fit`, và icon `<BackButtonIcon />` (`<ArrowLeft aria-hidden="true" />`, bỏ tiền tố chữ `"← "` để accessible name sạch). Hai kích thước: `default` (`min-h-11 px-4 py-2 sm:min-h-10`) cho đầu trang (đặt góc trên trái phía trên `PageHead`), card not-found/error và form auth; `compact` (`min-h-10 px-3 py-1.5 sm:min-h-9`) cho sticky header `h-14` và toolbar modal. **Lệch có chủ đích so với `teacheros-design-v2@7a53fc0`:** nâng cấp toàn bộ back link chữ trần / `ghost sm` / breadcrumb nhỏ thành nút outlined vùng chạm ≥ 44px mobile và ≥ 36–40px desktop (người dùng phản hồi nút cũ quá nhỏ và khó thao tác).
 - **PageHead v2:** tiêu đề `text-2xl md:text-3xl font-semibold tracking-tight`; dòng phụ
   `text-muted-foreground` (`kicker` map vào đây, không còn mono cam uppercase). `action` căn
   đáy phải; giải thích dài dùng `lead`.
@@ -145,8 +146,8 @@ có chủ đích (dữ liệu thật > hình dáng design), không phải sót q
 - **Thẻ stat 3 = "Bài trong syllabus"** thay vì "Attendance rate": tổng điểm danh hợp lệ cho cả lớp
   không tổng hợp được từ dữ liệu hiện có mà không bịa; không dựng số 89% kiểu design.
 - **Thanh điểm danh 3 phân đoạn** "đã điểm danh / vắng / chưa" thay vì 3 màu present/late/absent của
-  design: `OccurrenceStatus` có `absent` (row dated v2) nên vắng đếm là ĐÃ điểm danh (phân đoạn đỏ
-  riêng), còn "late" không có dữ liệu nên không dựng (lệch có chủ đích duy nhất là bỏ late).
+  design: `sessionAttendanceTally` ưu tiên phân loại theo `attendance` (`present`/`late` → đã điểm danh,
+  `excused_shift`/`unexcused`/`excused` → phân đoạn đỏ vắng, dù `unexcused` trừ buổi như `lesson.status = "completed"`) rồi mới fallback theo `OccurrenceStatus` cho dữ liệu cũ; từ `#948`, từng hàng điểm danh hỗ trợ đủ 5 trạng thái (**Có mặt**, **Đi muộn**, **Vắng dời buổi** `X/3`, **Vắng không bù**, **Bảo lưu buổi**).
 - **Header giữ kicker `loại · lịch · hình thức`, không có `lead`**: học phí chuyển hiển thị ở tab
   Học viên (design đặt học phí trong bảng Students; app cần thấy phí cả khi chưa có học viên).
 - **Nút hành động chính trên header lớp (`Sắp xếp buổi` / `+ Thêm buổi học`)**: khi lớp đã gắn bản sao
@@ -235,3 +236,23 @@ Nguồn đối chiếu: [open-design/placement-panel-preview.html](open-design/p
 - **Thanh sticky chỉ bám trong phạm vi panel:** modal `/leads` còn các trường Trạng thái/Ghi chú phía sau panel — khi cuộn qua phần đó thanh trượt theo; control đã nằm trong scrollport nhưng dưới thanh (trình duyệt không cuộn) vẫn bị che — khắc phục tận gốc cần `scroll-padding` trên container cuộn của host (ngoài phạm vi).
 - **Nhãn nhận xét giáo viên** hiển thị "Nhận xét của Cô Mỹ gửi học viên" theo thiết kế nhưng giữ `aria-label="Nhận xét bài kiểm tra đầu vào"` (unit test/E2E ghim) — Label-in-name chưa khớp là nợ a11y có sẵn từ trước.
 - **Chuỗi giữ nguyên theo hợp đồng test:** `save-placement-grade-hint`, chữ nút "Chốt kết quả & gửi học viên"/"Cập nhật kết quả đã chốt", `placement-score-summary` ("Writing Band 6.5/9 · Speaking — · Tổng … · CEFR …").
+
+## Lịch dạy, điểm danh 5 trạng thái & tab Buổi học (#948)
+
+- **View Ngày (`/schedule`):** Gom ca học thành 3 khung giờ (**Sáng** trước 12:00, **Trưa / Chiều** 12:00–17:59, **Tối** từ 18:00; `schedule-day-period-morning|afternoon|evening`) kèm số lượng ca, loại lớp, hình thức, sĩ số HV, trạng thái Zoom và badge trạng thái buổi (kể cả `"Đã điểm danh (có vắng)"` cho ca nhóm trộn vắng; ca legacy giữ badge tổng hợp thay vì `"Đang điểm danh"`).
+- **View Tuần (`/schedule`):** Thu gọn chiều cao ô ngày trống (`min-h-[120px] max-app:min-h-0`), hiển thị số ca ở header ngày (`aria-hidden="true"`) và chữ `"Trống"` cho cột không có lịch.
+- **Điểm danh 5 trạng thái (`/attendance`, tab Buổi học, `ClassSessionModal`):** Nhóm radiogroup thống nhất 5 lựa chọn `present` (**Có mặt**), `late` (**Đi muộn**), `excused_shift` (**Vắng dời buổi**, badge đếm `(used/3)` mang `aria-hidden="true"`, khóa khi đạt `3/3`), `unexcused` (**Vắng không bù**), `excused` (**Bảo lưu buổi**, không trừ hạn mức, không sinh buổi bù); cổng học viên sync nhãn chi tiết (`Vắng dời buổi · Bù dd/MM`, `Bảo lưu buổi`, `Vắng không bù`, `Buổi bù (từ dd/MM)`) và tuyệt đối không lộ `attendanceNote`.
+- **Tab Buổi học lớp (`ClassSessionsSection`):** Đổi nhãn nút tạo link hàng loạt thành **"Tạo link Zoom tự động (N)"** (loại trừ buổi `cancelled`, `holiday`, dời lễ, và buổi toàn bộ học viên `excused_shift`) và nút thêm ngoài lịch thành **"+ Thêm buổi thủ công"** kèm dòng giải thích phân biệt vai trò 2 nút.
+
+## Trang Từ vựng — Tab Tiến độ (giáo viên) (#1122)
+
+Nguồn đối chiếu: [open-design/vocab-progress-preview.html](open-design/vocab-progress-preview.html). Route `apps/web/src/routes/_auth/vocab/index.tsx` cùng cụm component `apps/web/src/components/vocab/vocab-progress-*.tsx`, helper thuần `vocab-progress-helpers.ts`, và repo `apps/web/src/lib/repos/vocab-progress.ts`. Các quy ước triển khai thật:
+
+- **Token CSS mới (`packages/ui/src/styles/globals.css`):** Khai báo `--vocab-mastery-new`, `--vocab-mastery-1..5` (thang emerald Light/Dark nghịch đảo đạt chuẩn contrast WCAG AA+) và `--vocab-chart-total` cho biểu đồ hoạt động tổng; giữ nguyên `--vocab-lv-1..5` đang dùng ở cổng học viên.
+- **Lệch có chủ đích so với `vocab-progress-preview.html`:**
+  - **Giữ 2 tab hiện có** (`Bộ từ vựng` | `Tiến độ`), không dựng tab `"Thư viện"` thứ 3 (thư viện vẫn mở từ modal trên tab Bộ từ vựng).
+  - **Bổ sung phạm vi `"Chưa xếp lớp"` (`scope=unassigned`):** Khi org có học viên ngoài lớp hoặc được gợi ý riêng, dropdown `Lớp` bổ sung lựa chọn `"Chưa xếp lớp"` kèm nhánh copy rỗng phù hợp.
+  - **Biểu đồ cột HTML/CSS responsive (`ActivityBarChart`):** Dùng `min-w-7` cho trục Y/spacer và tự ẩn bớt nhãn trục X trên mobile hoặc khoảng `30 ngày` (nhãn cuối `"Hôm nay"` neo `right-0`) để không tràn ngang ở viewport `320×568` hay `375×812`.
+  - **Badge trạng thái giữ chữ `text-foreground` + chấm màu đậm:** Tránh dùng chữ nhạt/màu warn trực tiếp trên nền tint làm tụt tương phản ở Light và Dark mode.
+  - **Đồng bộ số liệu toàn thời gian & sắp xếp 7 ngày:** `streak` (chuỗi ngày học theo giờ VN tính tới hôm nay/hôm qua) và `lastActivityAt` query toàn thời gian (không bị cắt bởi cửa sổ 30 ngày); mỗi bộ từ hiển thị `deck.className`; cột `"Hoạt động 7 ngày"` luôn sắp xếp theo 7 ngày gần nhất kể cả khi đang bật bộ lọc `30 ngày`.
+  - **Điều khiển, a11y & layout responsive:** Bổ sung bộ chọn sắp xếp `<Select>` gọn trên mobile (`< 768px`), giữ `role="dialog"` cho slide-over sheet kèm focus trap an toàn trên jsdom và guard `pointerdown` trên backdrop, thu gọn `aria-live="polite"` thành một dòng đếm kết quả `sr-only` (tránh đọc lặp cả bảng khi gõ), và gắn `grid-cols-1 min-w-0` ở danh sách `"Cần chú ý"` để chống tràn ngang.

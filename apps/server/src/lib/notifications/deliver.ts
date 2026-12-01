@@ -70,22 +70,27 @@ function sleep(ms: number): Promise<void> {
 
 /**
  * Che Bearer token / Resend API key nếu upstream vô tình phản chiếu trong
- * error message, bỏ tiền tố E-selfomy-alignment-010 trùng lặp, và cắt ≤ 500
- * ký tự cho cả bản thô (lượt 1–2) lẫn bản có tiền tố mã lỗi (lượt 3 -> failed).
+ * error message, che phần tham số `\nparams: ...` của `DrizzleQueryError`
+ * (`Failed query: ...`), bỏ tiền tố E-selfomy-alignment-010 trùng lặp, và
+ * cắt ≤ 500 ký tự cho cả bản thô (lượt 1–2) lẫn bản có tiền tố mã lỗi (lượt 3 -> failed).
  */
 export function sanitizeDeliveryError(raw: string): {
 	rawError: string;
 	failedError: string;
 } {
 	const prefix = `${NOTIFICATION_ERROR_CODES.DELIVERY_FAILED}:`;
-	const redacted = raw
+	let withoutPrefix = raw.trim();
+	while (withoutPrefix.startsWith(prefix)) {
+		withoutPrefix = withoutPrefix.slice(prefix.length).trim();
+	}
+	const withoutQueryParams = /(?:^|:\s*)Failed query:/im.test(withoutPrefix)
+		? withoutPrefix.replace(/\r?\nparams:[\s\S]*$/i, "\nparams: [REDACTED]")
+		: withoutPrefix;
+	const redacted = withoutQueryParams
 		.replace(/Bearer\s+\S+/gi, "Bearer [REDACTED]")
 		.replace(/\bre_[A-Za-z0-9_]+\b/g, "[REDACTED]")
 		.trim();
-	const withoutPrefix = redacted.startsWith(prefix)
-		? redacted.slice(prefix.length).trim()
-		: redacted;
-	const cleaned = withoutPrefix || "Unknown delivery error";
+	const cleaned = redacted || "Unknown delivery error";
 	return {
 		rawError: cleaned.slice(0, LAST_ERROR_MAX),
 		failedError:
@@ -173,6 +178,10 @@ export async function deliverNotifications(
 		retryDelaysMs?: number[];
 		sendIntervalMs?: number;
 		expectedEpochById?: ReadonlyMap<string, number>;
+		maxPasses?: number;
+		budgetMs?: number;
+		monotonicNow?: () => number;
+		now?: () => Date;
 	},
 ): Promise<void> {
 	if (ids.length === 0) return;
@@ -186,18 +195,34 @@ export async function deliverNotifications(
 
 	const delays = options?.retryDelaysMs ?? DEFAULT_RETRY_DELAYS_MS;
 	const sendIntervalMs = Math.max(0, options?.sendIntervalMs ?? 0);
+	const maxPasses =
+		typeof options?.maxPasses === "number" && Number.isFinite(options.maxPasses)
+			? Math.min(Math.max(1, Math.trunc(options.maxPasses)), MAX_EMAIL_ATTEMPTS)
+			: MAX_EMAIL_ATTEMPTS;
+	const budgetMs =
+		typeof options?.budgetMs === "number" && Number.isFinite(options.budgetMs)
+			? Math.max(0, options.budgetMs)
+			: undefined;
+	const readMonotonic = options?.monotonicNow ?? (() => Date.now());
+	const startedAt = readMonotonic();
+	const remainingBudgetMs = (extraMs = 0): number => {
+		if (budgetMs === undefined) return Number.POSITIVE_INFINITY;
+		return budgetMs - (readMonotonic() - startedAt) - extraMs;
+	};
+	const hasBudgetRemaining = (extraMs = 0): boolean =>
+		remainingBudgetMs(extraMs) > 0;
+
 	const normalizedOrigin = studentOrigin.trim().replace(/\/+$/, "");
 	let pendingIds = [...new Set(ids)];
 	const pinnedEpochById = new Map<string, number>(options?.expectedEpochById);
 
-	for (
-		let pass = 0;
-		pass < MAX_EMAIL_ATTEMPTS && pendingIds.length > 0;
-		pass++
-	) {
+	for (let pass = 0; pass < maxPasses && pendingIds.length > 0; pass++) {
+		if (!hasBudgetRemaining()) break;
 		if (pass > 0) {
 			const delayMs = delays[pass - 1] ?? 0;
+			if (!hasBudgetRemaining(delayMs)) break;
 			await sleep(delayMs);
+			if (!hasBudgetRemaining()) break;
 		}
 
 		const rows: QueuedRow[] = [];
@@ -230,12 +255,21 @@ export async function deliverNotifications(
 			rows.push(...batch);
 		}
 
+		const orderById = new Map(pendingIds.map((id, idx) => [id, idx]));
+		rows.sort(
+			(a, b) =>
+				(orderById.get(a.id) ?? Number.MAX_SAFE_INTEGER) -
+				(orderById.get(b.id) ?? Number.MAX_SAFE_INTEGER),
+		);
+
 		const nextPendingIds: string[] = [];
 		let attemptedInPass = 0;
+		let budgetExhausted = false;
 
 		for (const row of rows) {
 			if (!row.channels.includes("email")) continue;
-			if (!row.recipientEmail) continue;
+			const trimmedRecipientEmail = row.recipientEmail?.trim() ?? "";
+			if (!trimmedRecipientEmail) continue;
 
 			const pinnedEpoch = pinnedEpochById.get(row.id);
 			if (pinnedEpoch === undefined) {
@@ -244,8 +278,21 @@ export async function deliverNotifications(
 				continue;
 			}
 
+			if (!hasBudgetRemaining()) {
+				budgetExhausted = true;
+				break;
+			}
+
 			if (attemptedInPass > 0 && sendIntervalMs > 0) {
+				if (!hasBudgetRemaining(sendIntervalMs)) {
+					budgetExhausted = true;
+					break;
+				}
 				await sleep(sendIntervalMs);
+				if (!hasBudgetRemaining()) {
+					budgetExhausted = true;
+					break;
+				}
 				const [fresh] = await db
 					.select({
 						status: notificationRecord.status,
@@ -261,6 +308,15 @@ export async function deliverNotifications(
 					continue;
 				}
 			}
+
+			if (!hasBudgetRemaining()) {
+				budgetExhausted = true;
+				break;
+			}
+			const mailTimeoutMs =
+				budgetMs !== undefined
+					? Math.min(10_000, Math.max(1_000, Math.floor(remainingBudgetMs())))
+					: undefined;
 			attemptedInPass += 1;
 
 			const linkUrl = row.linkPath
@@ -268,11 +324,12 @@ export async function deliverNotifications(
 				: normalizedOrigin;
 			try {
 				await mailer.send({
-					to: row.recipientEmail,
+					to: trimmedRecipientEmail,
 					subject: row.title,
 					html: row.htmlBody || renderHtml(row.body, linkUrl),
 					text: row.textBody || renderText(row.body, linkUrl),
 					idempotencyKey: buildDeliveryIdempotencyKey(row.id, row.resendEpoch),
+					...(mailTimeoutMs !== undefined ? { timeoutMs: mailTimeoutMs } : {}),
 					...(row.replyToEmail ? { replyTo: row.replyToEmail } : {}),
 					...(row.senderName
 						? { fromName: formatSenderName(row.senderName) }
@@ -284,7 +341,7 @@ export async function deliverNotifications(
 						// read_at là nguồn chân lý: nếu học viên đọc trong lúc
 						// thư còn gửi dở, status phải là read chứ không sent.
 						status: sql`CASE WHEN ${notificationRecord.readAt} IS NULL THEN 'sent' ELSE 'read' END`,
-						sentAt: new Date(),
+						sentAt: options?.now ? options.now() : new Date(),
 						lastError: null,
 					})
 					.where(
@@ -327,6 +384,7 @@ export async function deliverNotifications(
 			}
 		}
 
+		if (budgetExhausted) break;
 		pendingIds = nextPendingIds;
 	}
 }

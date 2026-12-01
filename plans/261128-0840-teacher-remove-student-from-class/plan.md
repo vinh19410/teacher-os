@@ -1,7 +1,7 @@
 ---
 title: "Cho phép giáo viên xóa học viên ra khỏi lớp học (Soft Delete)"
 description: "Cho phép giáo viên xóa học viên đang học (active) khỏi lớp học qua soft delete enrollment.status='removed', giữ lịch sử điểm danh/bài đã nộp/học phí và gỡ buổi sắp tới/bài chưa nộp."
-status: in-progress
+status: completed
 priority: P1
 effort: 5h
 branch: vinh19410/feat-teacher-remove-student
@@ -26,14 +26,18 @@ Tính năng cho phép giáo viên (và các vai trò quản lý lớp: `teacher`
 | 3 | Giao diện `ClassRosterTab` thêm nút "Xóa khỏi lớp", modal xác nhận kèm cảnh báo công nợ chưa thu; `StudentTuitionSummary` giữ dòng nợ cũ `"Đã rời lớp"` | P1 |
 | 4 | Kiểm thử đầy đủ (DB/API/Server/Web/Student/E2E lẻ/screenshot/design:compare) và ship dual-stage (`beta` -> `develop`, `official` -> `main`) kèm POT | P1 |
 
+## Đồng bộ trạng thái (2026-11-30)
+
+Code (PR #1063, issue #1055) đã lên `main` trong bản v0.0.32 (deploy thành công ở PR #1074) và issue đã đóng. Các checkbox trong "Success Criteria" chưa được xác minh lại từng mục nên giữ nguyên.
+
 ## Phases
 
 | Phase | Name | Status |
 |---|---|---|
-| 1 | [Phase 1: Schema, Migration & API Contracts](./phase-01-start.md) | Pending |
-| 2 | [Phase 2: Server Soft-Delete & Propagation](./phase-02-server-removal.md) | Pending |
-| 3 | [Phase 3: Web Repos, Tuition & Roster UI](./phase-03-web-roster-ui.md) | Pending |
-| 4 | [Phase 4: Verification, Review & Dual-Stage Ship](./phase-04-verification-and-ship.md) | Pending |
+| 1 | [Phase 1: Schema, Migration & API Contracts](./phase-01-start.md) | Completed |
+| 2 | [Phase 2: Server Soft-Delete & Propagation](./phase-02-server-removal.md) | Completed |
+| 3 | [Phase 3: Web Repos, Tuition & Roster UI](./phase-03-web-roster-ui.md) | Completed |
+| 4 | [Phase 4: Verification, Review & Dual-Stage Ship](./phase-04-verification-and-ship.md) | Completed |
 
 ## Success Criteria
 

@@ -47,6 +47,8 @@ export function assignmentRoutes(deps: {
 	studentOrigin?: Parameters<typeof emitNotifications>[0]["studentOrigin"];
 	/** #463: khoảng chờ giữa các lượt retry email thông báo (test/E2E truyền [0, 0]). */
 	notificationRetryDelaysMs?: number[];
+	/** #1110: khoảng giãn (ms) giữa hai email liên tiếp khi gửi nền. */
+	notificationSendIntervalMs?: number;
 	/** #702: injectable fetch cho audio proxy của listening study-pack prompts. */
 	fetchExternalAudio?: typeof fetch;
 	getLibraryAudioStore?(): MediaStore | undefined;

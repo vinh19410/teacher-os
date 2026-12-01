@@ -3,6 +3,7 @@ import {
 	type AttendanceStatus,
 	type DailyAttendanceResponse,
 	dailyAttendanceResponseSchema,
+	EXCUSED_SHIFT_QUOTA,
 	type OverdueAttendanceResponse,
 	overdueAttendanceResponseSchema,
 } from "@teacher-os/api/contracts";
@@ -12,6 +13,7 @@ import {
 } from "@teacher-os/api/skeleton";
 import { vietnamTodayISO } from "@teacher-os/api/vietnam-date";
 import {
+	attendanceAbsenceShift,
 	classTable,
 	enrollment,
 	lesson,
@@ -39,6 +41,7 @@ const POSITIVE_INT_PATTERN = /^[1-9]\d*$/;
 
 export interface RawDailyAttendanceRow {
 	lessonId: string;
+	enrollmentId?: string;
 	classId: string;
 	className: string;
 	classStatus: string;
@@ -50,6 +53,56 @@ export interface RawDailyAttendanceRow {
 	status: string;
 	attendance: string | null;
 	attendanceNote: string | null;
+}
+
+async function loadShiftStatsByEnrollment(
+	db: Db,
+	orgId: string,
+	enrollmentIds: readonly string[],
+): Promise<{
+	usedByEnrollment: Map<string, number>;
+	makeupDateBySourceLessonId: Map<string, string>;
+}> {
+	const unique = [...new Set(enrollmentIds.filter(Boolean))];
+	const usedByEnrollment = new Map<string, number>();
+	const makeupDateBySourceLessonId = new Map<string, string>();
+	if (unique.length === 0) {
+		return { usedByEnrollment, makeupDateBySourceLessonId };
+	}
+	for (let i = 0; i < unique.length; i += D1_IN_ARRAY_CHUNK) {
+		const slice = unique.slice(i, i + D1_IN_ARRAY_CHUNK);
+		const rows = await db
+			.select({
+				enrollmentId: attendanceAbsenceShift.enrollmentId,
+				sourceLessonId: attendanceAbsenceShift.sourceLessonId,
+				makeupDate: attendanceAbsenceShift.makeupDate,
+			})
+			.from(attendanceAbsenceShift)
+			.where(
+				and(
+					eq(attendanceAbsenceShift.orgId, orgId),
+					inArray(attendanceAbsenceShift.enrollmentId, slice),
+				),
+			);
+		for (const r of rows) {
+			usedByEnrollment.set(
+				r.enrollmentId,
+				(usedByEnrollment.get(r.enrollmentId) ?? 0) + 1,
+			);
+			makeupDateBySourceLessonId.set(r.sourceLessonId, r.makeupDate);
+		}
+	}
+	return { usedByEnrollment, makeupDateBySourceLessonId };
+}
+
+function serializeAttendanceForVersion(
+	attendance: AttendanceStatus | null,
+	includeV2: boolean,
+): AttendanceStatus | null {
+	if (!includeV2 && attendance === "excused_shift") {
+		return "excused";
+	}
+	return attendance;
 }
 
 /**
@@ -103,6 +156,7 @@ async function queryDailyRows(
 			db
 				.select({
 					lessonId: lesson.id,
+					enrollmentId: lesson.enrollmentId,
 					classId: lesson.classId,
 					className: classTable.name,
 					classStatus: classTable.status,
@@ -155,6 +209,7 @@ async function queryDailyRows(
 	return db
 		.select({
 			lessonId: lesson.id,
+			enrollmentId: lesson.enrollmentId,
 			classId: lesson.classId,
 			className: classTable.name,
 			classStatus: classTable.status,
@@ -201,6 +256,7 @@ async function queryRowsForBuckets(
 		return db
 			.select({
 				lessonId: lesson.id,
+				enrollmentId: lesson.enrollmentId,
 				classId: lesson.classId,
 				className: classTable.name,
 				classStatus: classTable.status,
@@ -266,7 +322,9 @@ export async function computeDailyAttendance(
 	orgId: string,
 	scope: ReminderScope,
 	dateISO: string,
+	options?: { includeV2?: boolean },
 ): Promise<DailyAttendanceResponse> {
+	const includeV2 = options?.includeV2 ?? false;
 	const rawRows = await queryDailyRows(
 		db,
 		orgId,
@@ -274,6 +332,15 @@ export async function computeDailyAttendance(
 		scope.kind === "assigned" ? scope.classIds : undefined,
 	);
 	const teachingRows = excludeNonTeachingSessions(rawRows, { orgId, dateISO });
+	const shiftStats = includeV2
+		? await loadShiftStatsByEnrollment(
+				db,
+				orgId,
+				teachingRows
+					.map((r) => r.enrollmentId)
+					.filter((id): id is string => Boolean(id)),
+			)
+		: null;
 
 	const datedBuckets = new Map<string, RawDailyAttendanceRow[]>();
 	const legacyBuckets = new Map<string, RawDailyAttendanceRow[]>();
@@ -312,13 +379,27 @@ export async function computeDailyAttendance(
 		// Giữ toàn bộ dòng trong bucket (classId, date) để tập lessonId khớp 1-1
 		// với rosterRows của PUT /api/classes/:id/sessions/:date/attendance.
 		const students = [...rows]
-			.map((row) => ({
-				lessonId: row.lessonId,
-				studentId: row.studentId,
-				studentName: row.studentName,
-				attendance: coerceDisplayAttendance(row.status, row.attendance),
-				note: row.attendanceNote ?? "",
-			}))
+			.map((row) => {
+				const coerced = coerceDisplayAttendance(row.status, row.attendance);
+				const attendance = serializeAttendanceForVersion(coerced, includeV2);
+				return {
+					lessonId: row.lessonId,
+					studentId: row.studentId,
+					studentName: row.studentName,
+					attendance,
+					note: row.attendanceNote ?? "",
+					...(includeV2 && shiftStats
+						? {
+								excusedShiftUsed:
+									shiftStats.usedByEnrollment.get(row.enrollmentId ?? "") ?? 0,
+								excusedShiftLimit: EXCUSED_SHIFT_QUOTA,
+								makeupDate:
+									shiftStats.makeupDateBySourceLessonId.get(row.lessonId) ??
+									null,
+							}
+						: {}),
+				};
+			})
 			.sort(
 				(a, b) =>
 					a.studentName.localeCompare(b.studentName, "vi") ||
@@ -401,7 +482,9 @@ export async function computeOverdueAttendance(
 	scope: ReminderScope,
 	now: Date = new Date(),
 	limit: number = DEFAULT_OVERDUE_LIMIT,
+	options?: { includeV2?: boolean },
 ): Promise<OverdueAttendanceResponse> {
+	const includeV2 = options?.includeV2 ?? false;
 	const safeLimit = Number.isFinite(limit)
 		? Math.min(MAX_OVERDUE_LIMIT, Math.max(1, Math.floor(limit)))
 		: DEFAULT_OVERDUE_LIMIT;
@@ -423,6 +506,15 @@ export async function computeOverdueAttendance(
 		orgId,
 		dateISO: today,
 	});
+	const shiftStats = includeV2
+		? await loadShiftStatsByEnrollment(
+				db,
+				orgId,
+				teachingRows
+					.map((r) => r.enrollmentId)
+					.filter((id): id is string => Boolean(id)),
+			)
+		: null;
 
 	const rowsByBucket = new Map<string, RawDailyAttendanceRow[]>();
 	for (const row of teachingRows) {
@@ -459,13 +551,27 @@ export async function computeOverdueAttendance(
 			continue;
 		}
 		const students = [...rows]
-			.map((row) => ({
-				lessonId: row.lessonId,
-				studentId: row.studentId,
-				studentName: row.studentName,
-				attendance: coerceDisplayAttendance(row.status, row.attendance),
-				note: row.attendanceNote ?? "",
-			}))
+			.map((row) => {
+				const coerced = coerceDisplayAttendance(row.status, row.attendance);
+				const attendance = serializeAttendanceForVersion(coerced, includeV2);
+				return {
+					lessonId: row.lessonId,
+					studentId: row.studentId,
+					studentName: row.studentName,
+					attendance,
+					note: row.attendanceNote ?? "",
+					...(includeV2 && shiftStats
+						? {
+								excusedShiftUsed:
+									shiftStats.usedByEnrollment.get(row.enrollmentId ?? "") ?? 0,
+								excusedShiftLimit: EXCUSED_SHIFT_QUOTA,
+								makeupDate:
+									shiftStats.makeupDateBySourceLessonId.get(row.lessonId) ??
+									null,
+							}
+						: {}),
+				};
+			})
 			.sort(
 				(a, b) =>
 					a.studentName.localeCompare(b.studentName, "vi") ||
@@ -513,11 +619,13 @@ export function dailyAttendanceRoutes(deps: { getDb(): Db; now?: () => Date }) {
 			dateISO = parsed;
 		}
 
+		const includeV2 = c.req.query("v") === "2";
 		const data = await computeDailyAttendance(
 			deps.getDb(),
 			ctx.orgId,
 			resolveReminderScope(ctx.role),
 			dateISO,
+			{ includeV2 },
 		);
 		const response = dailyAttendanceResponseSchema.parse(data);
 		return c.json(response);
@@ -537,12 +645,14 @@ export function dailyAttendanceRoutes(deps: { getDb(): Db; now?: () => Date }) {
 		}
 
 		const now = deps.now ? deps.now() : new Date();
+		const includeV2 = c.req.query("v") === "2";
 		const data = await computeOverdueAttendance(
 			deps.getDb(),
 			ctx.orgId,
 			resolveReminderScope(ctx.role),
 			now,
 			limit,
+			{ includeV2 },
 		);
 		const response = overdueAttendanceResponseSchema.parse(data);
 		return c.json(response);

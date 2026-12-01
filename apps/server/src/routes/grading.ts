@@ -529,6 +529,8 @@ export function gradingRoutes(deps: {
 	studentOrigin?: Parameters<typeof emitNotifications>[0]["studentOrigin"];
 	/** #463: khoảng chờ giữa các lượt retry email thông báo (test/E2E truyền [0, 0]). */
 	notificationRetryDelaysMs?: number[];
+	/** #1110: khoảng giãn (ms) giữa hai email liên tiếp khi gửi nền. */
+	notificationSendIntervalMs?: number;
 	/** TOS-33 D3: grader + tham số pipeline cho "Thử chấm lại AI" —
 	 * cùng nguồn DI với submit route (buildApp); `runInBackground` dùng
 	 * chung field #454 ở trên. */

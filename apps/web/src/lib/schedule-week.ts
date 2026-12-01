@@ -347,12 +347,17 @@ export function fallbackSidStates(
 		const targetLessonId = target?.id ?? null;
 		const canCancelEdit = targetLessonId !== null;
 		const future = target?.date != null && target.date > todayISO;
+		const displayRow = target ?? first;
 		return {
 			sid: first.sid,
 			status: target ? "upcoming" : first.status,
 			targetLessonId,
+			lessonId: targetLessonId ?? first.id,
+			attendance: displayRow.attendance ?? null,
+			attendanceNote: displayRow.attendanceNote ?? "",
 			canCancelEdit,
 			canCheckIn: canCancelEdit && !future,
+			canEditAttendance: false,
 		};
 	});
 }

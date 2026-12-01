@@ -1,6 +1,10 @@
 import { Link } from "@tanstack/react-router";
 import type { PracticeSkill } from "@teacher-os/api/contracts";
-import { Button, buttonVariants } from "@teacher-os/ui/components/button";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
+import { Button } from "@teacher-os/ui/components/button";
 import {
 	Tooltip,
 	TooltipContent,
@@ -62,10 +66,7 @@ export function QuizRuntimeHeader({
 	const submitReasonId = useId();
 	const disabledReason =
 		submitDisabled && submitDisabledReason ? submitDisabledReason : null;
-	const exitClassName = cn(
-		buttonVariants({ variant: "ghost" }),
-		"shrink-0 px-2 sm:px-3",
-	);
+	const exitClassName = backButtonVariants({ size: "compact" });
 	return (
 		<header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-1.5 border-border border-b bg-background/95 px-2 backdrop-blur sm:gap-3 sm:px-4">
 			<div className="flex min-w-0 items-center gap-1.5 sm:gap-3">
@@ -75,14 +76,17 @@ export function QuizRuntimeHeader({
 						params={exitTarget.params}
 						className={exitClassName}
 					>
+						<BackButtonIcon />
 						Thoát
 					</Link>
 				) : exitTarget.to === "/practice" ? (
 					<Link to="/practice" className={exitClassName}>
+						<BackButtonIcon />
 						Thoát
 					</Link>
 				) : (
 					<Link to="/" className={exitClassName}>
+						<BackButtonIcon />
 						Thoát
 					</Link>
 				)}

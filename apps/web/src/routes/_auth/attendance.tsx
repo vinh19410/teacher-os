@@ -4,6 +4,7 @@ import {
 	CLASS_ERROR_CODES,
 	type DailyAttendanceResponse,
 	type OverdueAttendanceResponse,
+	RECORDING_ERROR_CODES,
 	type SessionAttendanceSave,
 } from "@teacher-os/api/contracts";
 import { AlertTriangle } from "lucide-react";
@@ -438,6 +439,43 @@ function AttendanceRoute() {
 					setErrorByKey((prev) => ({
 						...prev,
 						[key]: "Chưa đến ngày học, chưa thể điểm danh.",
+					}));
+					return;
+				}
+				if (err.status === 422 && err.reason === "absence-quota-exceeded") {
+					setErrorByKey((prev) => ({
+						...prev,
+						[key]:
+							"Học viên đã dùng hết hạn mức 3 buổi vắng dời buổi trong lớp này.",
+					}));
+					await refetchRelevant(false);
+					return;
+				}
+				if (err.status === 422 && err.reason === "no-makeup-slot") {
+					setErrorByKey((prev) => ({
+						...prev,
+						[key]: "Không tìm thấy ngày học bù phù hợp trong 364 ngày tới.",
+					}));
+					return;
+				}
+				if (err.status === 409 && err.reason === "makeup-touched") {
+					setErrorByKey((prev) => ({
+						...prev,
+						[key]:
+							"Buổi bù đã được điểm danh hoặc chỉnh sửa nên không thể đổi trạng thái buổi gốc.",
+					}));
+					await refetchRelevant(true);
+					return;
+				}
+				if (
+					err.status === 409 &&
+					(err.code === RECORDING_ERROR_CODES.LOCKED ||
+						err.reason === "recording-locked")
+				) {
+					setErrorByKey((prev) => ({
+						...prev,
+						[key]:
+							"Buổi bù đang có video recording lưu trên hệ thống nên không thể xóa khi đổi điểm danh.",
 					}));
 					return;
 				}

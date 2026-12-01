@@ -54,6 +54,27 @@ describe("daily-attendance repo (#694)", () => {
 		);
 	});
 
+	test("saveSessionAttendance gửi opt-in ?v=2 để server cho phép đổi khỏi excused_shift", async () => {
+		const fetchMock = vi.fn().mockResolvedValue(
+			new Response(JSON.stringify({ updated: 1, recorded: true }), {
+				status: 200,
+				headers: { "Content-Type": "application/json" },
+			}),
+		);
+		vi.stubGlobal("fetch", fetchMock);
+
+		await saveSessionAttendance(
+			"cl-1",
+			"2026-11-10",
+			[{ lessonId: "l-1", attendance: "excused", note: "" }],
+			"http://localhost:8000",
+		);
+
+		expect(fetchMock.mock.calls[0]?.[0]).toBe(
+			"http://localhost:8000/api/classes/cl-1/sessions/2026-11-10/attendance?v=2",
+		);
+	});
+
 	test("fetchDailyAttendance parses sessions with classPaused flag", async () => {
 		vi.stubGlobal(
 			"fetch",

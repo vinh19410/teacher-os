@@ -33,6 +33,147 @@ function reportPath(filename: string): string {
 	);
 }
 
+async function measurePlacementTabContrast(
+	page: Page,
+	tabTestId: string,
+	options?: { addDarkClassSync?: boolean },
+): Promise<{
+	textContrast: number;
+	borderContrast: number;
+	borderTopWidth: number;
+	borderTopStyle: string;
+}> {
+	return page.evaluate(
+		({ id, addDark }) => {
+			if (addDark) {
+				document.documentElement.classList.add("dark");
+			}
+			const el = document.querySelector<HTMLElement>(`[data-testid="${id}"]`);
+			const tablist = el?.closest<HTMLElement>('[role="tablist"]') ?? null;
+			if (!el || !tablist) {
+				return {
+					textContrast: 0,
+					borderContrast: 0,
+					borderTopWidth: 0,
+					borderTopStyle: "none",
+				};
+			}
+			const canvas = document.createElement("canvas");
+			canvas.width = 1;
+			canvas.height = 1;
+			const ctx = canvas.getContext("2d", { willReadFrequently: true });
+			if (!ctx) {
+				return {
+					textContrast: 0,
+					borderContrast: 0,
+					borderTopWidth: 0,
+					borderTopStyle: "none",
+				};
+			}
+			const parseRgba = (
+				cssColor: string,
+			): [number, number, number, number] => {
+				ctx.clearRect(0, 0, 1, 1);
+				ctx.fillStyle = "#010203";
+				ctx.fillStyle = cssColor;
+				ctx.fillRect(0, 0, 1, 1);
+				const data = ctx.getImageData(0, 0, 1, 1).data;
+				return [data[0] ?? 0, data[1] ?? 0, data[2] ?? 0, (data[3] ?? 0) / 255];
+			};
+			const blend = (
+				fg: [number, number, number],
+				bg: [number, number, number],
+				alpha: number,
+			): [number, number, number] => [
+				fg[0] * alpha + bg[0] * (1 - alpha),
+				fg[1] * alpha + bg[1] * (1 - alpha),
+				fg[2] * alpha + bg[2] * (1 - alpha),
+			];
+			const computeBackdrop = (
+				target: HTMLElement,
+			): [number, number, number] => {
+				const chain: HTMLElement[] = [];
+				let anc: HTMLElement | null = target.parentElement;
+				while (anc) {
+					chain.push(anc);
+					anc = anc.parentElement;
+				}
+				let backdrop: [number, number, number] = [255, 255, 255];
+				for (let i = chain.length - 1; i >= 0; i--) {
+					const node = chain[i];
+					if (!node) continue;
+					const ancRgba = parseRgba(getComputedStyle(node).backgroundColor);
+					if (ancRgba[3] > 0) {
+						backdrop = blend(
+							[ancRgba[0], ancRgba[1], ancRgba[2]],
+							backdrop,
+							ancRgba[3],
+						);
+					}
+				}
+				return backdrop;
+			};
+			const relLum = (rgb: [number, number, number]): number => {
+				const ch = (c: number) => {
+					const s = c / 255;
+					return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+				};
+				return 0.2126 * ch(rgb[0]) + 0.7152 * ch(rgb[1]) + 0.0722 * ch(rgb[2]);
+			};
+			const contrastRatio = (
+				a: [number, number, number],
+				b: [number, number, number],
+			): number => {
+				const la = relLum(a);
+				const lb = relLum(b);
+				return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+			};
+
+			const tabBackdrop = computeBackdrop(el);
+			const style = getComputedStyle(el);
+			const fgRaw = parseRgba(style.color);
+			const bgRaw = parseRgba(style.backgroundColor);
+			const opacity = Number.parseFloat(style.opacity || "1");
+			let bgRgb = blend([bgRaw[0], bgRaw[1], bgRaw[2]], tabBackdrop, bgRaw[3]);
+			let fgRgb = blend([fgRaw[0], fgRaw[1], fgRaw[2]], bgRgb, fgRaw[3]);
+			if (opacity < 1) {
+				bgRgb = blend(bgRgb, tabBackdrop, opacity);
+				fgRgb = blend(fgRgb, tabBackdrop, opacity);
+			}
+			const textContrast = contrastRatio(fgRgb, bgRgb);
+
+			const listBackdrop = computeBackdrop(tablist);
+			const listStyle = getComputedStyle(tablist);
+			const listBgRaw = parseRgba(listStyle.backgroundColor);
+			const listBgRgb = blend(
+				[listBgRaw[0], listBgRaw[1], listBgRaw[2]],
+				listBackdrop,
+				listBgRaw[3],
+			);
+			const borderTopWidth = Number.parseFloat(style.borderTopWidth || "0");
+			const borderTopStyle = style.borderTopStyle || "none";
+			const borderRaw = parseRgba(style.borderTopColor);
+			const borderRgb = blend(
+				[borderRaw[0], borderRaw[1], borderRaw[2]],
+				listBgRgb,
+				borderRaw[3],
+			);
+			const borderContrast =
+				borderTopWidth >= 1 && borderTopStyle !== "none"
+					? contrastRatio(borderRgb, listBgRgb)
+					: 0;
+
+			return {
+				textContrast,
+				borderContrast,
+				borderTopWidth,
+				borderTopStyle,
+			};
+		},
+		{ id: tabTestId, addDark: options?.addDarkClassSync ?? false },
+	);
+}
+
 async function openDb() {
 	const client = createClient({
 		url: `file:${fileURLToPath(new URL("../local.db", import.meta.url))}`,
@@ -396,7 +537,7 @@ test.describe
 					expect(noOverflow, `Reading không tràn ngang ở ${vp.label}`).toBe(
 						true,
 					);
-					if (readingPotIssue) {
+					if (readingPotIssue && readingPotIssue !== "782") {
 						await firstSignCard.scrollIntoViewIfNeeded();
 						await studentPage.screenshot({
 							path: reportPath(
@@ -405,7 +546,7 @@ test.describe
 						});
 					}
 				}
-				if (readingPotIssue) {
+				if (readingPotIssue && readingPotIssue !== "782") {
 					await studentPage.setViewportSize({ width: 1440, height: 900 });
 					await firstSignCard.scrollIntoViewIfNeeded();
 					await studentPage.evaluate(() =>
@@ -718,7 +859,7 @@ test.describe
 					await studentPage.evaluate(() =>
 						document.documentElement.classList.remove("dark"),
 					);
-				} else {
+				} else if (!potIssue) {
 					await studentPage.setViewportSize({ width: 1440, height: 900 });
 					await studentPage.screenshot({
 						path: reportPath(
@@ -777,6 +918,119 @@ test.describe
 				await expect(speakingStep.locator("ol")).toHaveCount(0);
 
 				const potIssue = process.env.CAPTURE_POT_ISSUE?.trim();
+				const speakingTab = studentPage.getByTestId("placement-tab-speaking");
+				const placementTablist = studentPage.getByRole("tablist", {
+					name: "5 phần bài kiểm tra đầu vào",
+				});
+				await expect(placementTablist).toBeVisible();
+
+				// #782: kiểm tra độ tương phản dark mode ngay tại frame 0ms (không dùng expect.poll)
+				// và sau 200ms settle, trước khi bắt đầu đếm giờ 20s của câu Speaking.
+				await studentPage.setViewportSize({ width: 1440, height: 900 });
+				try {
+					const at0ms = await measurePlacementTabContrast(
+						studentPage,
+						"placement-tab-speaking",
+						{ addDarkClassSync: true },
+					);
+					expect(at0ms.textContrast).toBeGreaterThanOrEqual(4.5);
+					expect(at0ms.borderTopWidth).toBeGreaterThanOrEqual(1);
+					expect(at0ms.borderTopStyle).not.toBe("none");
+					expect(at0ms.borderContrast).toBeGreaterThanOrEqual(3.0);
+
+					await studentPage.waitForTimeout(200);
+					const at200ms = await measurePlacementTabContrast(
+						studentPage,
+						"placement-tab-speaking",
+					);
+					expect(at200ms.textContrast).toBeGreaterThanOrEqual(4.5);
+					expect(at200ms.borderContrast).toBeGreaterThanOrEqual(3.0);
+				} finally {
+					await studentPage.evaluate(() =>
+						document.documentElement.classList.remove("dark"),
+					);
+				}
+
+				// Kiểm tra auto-scroll tab active trên mobile 375x812 & reflow 320x568
+				for (const vp of [
+					{ width: 375, height: 812 },
+					{ width: 320, height: 568 },
+				]) {
+					await studentPage.setViewportSize(vp);
+					await expect
+						.poll(async () =>
+							studentPage.evaluate((viewportWidth) => {
+								const list = document.querySelector<HTMLElement>(
+									'[role="tablist"][aria-label="5 phần bài kiểm tra đầu vào"]',
+								);
+								const tab = document.querySelector<HTMLElement>(
+									'[data-testid="placement-tab-speaking"]',
+								);
+								if (!list || !tab) return false;
+								const listRect = list.getBoundingClientRect();
+								const tabRect = tab.getBoundingClientRect();
+								return (
+									list.scrollWidth > list.clientWidth &&
+									list.scrollLeft > 0 &&
+									listRect.width <= viewportWidth &&
+									tabRect.left >= listRect.left - 1 &&
+									tabRect.right <= listRect.right + 1 &&
+									document.documentElement.scrollWidth <=
+										document.documentElement.clientWidth
+								);
+							}, vp.width),
+						)
+						.toBe(true);
+					await expect(speakingTab).toBeVisible();
+				}
+
+				if (potIssue === "782") {
+					try {
+						for (const vp of VIEWPORTS) {
+							await studentPage.setViewportSize({
+								width: vp.width,
+								height: vp.height,
+							});
+							await studentPage.evaluate(() =>
+								document.documentElement.classList.remove("dark"),
+							);
+							await studentPage.waitForTimeout(200);
+							await studentPage.screenshot({
+								path: reportPath(`782-placement-tabs-${vp.label}-light.png`),
+							});
+							await studentPage.evaluate(() =>
+								document.documentElement.classList.add("dark"),
+							);
+							await studentPage.waitForTimeout(200);
+							await studentPage.screenshot({
+								path: reportPath(`782-placement-tabs-${vp.label}-dark.png`),
+							});
+						}
+					} finally {
+						await studentPage.evaluate(() =>
+							document.documentElement.classList.remove("dark"),
+						);
+						await studentPage.setViewportSize({ width: 1440, height: 900 });
+					}
+				}
+
+				// Kiểm tra :focus-visible bằng điều hướng bàn phím Tab ở desktop
+				await studentPage.setViewportSize({ width: 1440, height: 900 });
+				const unfocusedBoxShadow = await speakingTab.evaluate(
+					(el) => getComputedStyle(el).boxShadow,
+				);
+				await studentPage.getByTestId("placement-tab-writing").focus();
+				await studentPage.keyboard.press("Tab");
+				await expect(speakingTab).toBeFocused();
+				const focusVisibleInfo = await speakingTab.evaluate((el) => ({
+					matchesFocusVisible: el.matches(":focus-visible"),
+					boxShadow: getComputedStyle(el).boxShadow,
+				}));
+				expect(focusVisibleInfo.matchesFocusVisible).toBe(true);
+				expect(focusVisibleInfo.boxShadow).not.toBe("none");
+				expect(focusVisibleInfo.boxShadow).not.toBe(unfocusedBoxShadow);
+				await speakingTab.evaluate((el) => (el as HTMLElement).blur());
+
 				await studentPage
 					.getByRole("button", { name: /Bắt đầu làm bài Speaking/ })
 					.click();
@@ -787,7 +1041,7 @@ test.describe
 				await expect(
 					studentPage.getByTestId("speaking-prep-timer"),
 				).toBeVisible();
-				if (potIssue) {
+				if (potIssue && potIssue !== "782") {
 					await studentPage.setViewportSize({ width: 1440, height: 900 });
 					await studentPage.screenshot({
 						path: reportPath(
@@ -835,7 +1089,7 @@ test.describe
 						noOverflow,
 						`Student Speaking không tràn ngang ở ${vp.label}`,
 					).toBe(true);
-					if (potIssue && vp.label !== "reflow-320x568") {
+					if (potIssue && potIssue !== "782" && vp.label !== "reflow-320x568") {
 						await studentPage.screenshot({
 							path: reportPath(
 								`${potIssue}-student-speaking-answer-${vp.label}.png`,
@@ -843,11 +1097,12 @@ test.describe
 						});
 					}
 				}
-				if (potIssue) {
+				if (potIssue && potIssue !== "782") {
 					await studentPage.setViewportSize({ width: 1440, height: 900 });
 					await studentPage.evaluate(() =>
 						document.documentElement.classList.add("dark"),
 					);
+					await studentPage.waitForTimeout(200);
 					await studentPage.screenshot({
 						path: reportPath(
 							`${potIssue}-student-speaking-answer-desktop-dark.png`,

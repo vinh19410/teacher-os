@@ -160,7 +160,7 @@ test("B: gán sau — lớp trống nhập từ template; nhập lần hai bằn
 	).toHaveCount(0);
 	await expect(page.getByText("Chưa có buổi học nào")).toBeVisible();
 	await expect(
-		page.getByRole("button", { name: "+ Thêm buổi", exact: true }),
+		page.getByRole("button", { name: "+ Thêm buổi thủ công", exact: true }),
 	).toHaveCount(0);
 	await expect(
 		page.getByRole("button", { name: "+ Thêm buổi học", exact: true }),
@@ -265,7 +265,7 @@ test("B: gán sau — lớp trống nhập từ template; nhập lần hai bằn
 		page.getByRole("button", { name: "+ Thêm buổi học", exact: true }),
 	).toHaveCount(0);
 	await expect(
-		page.getByRole("button", { name: "+ Thêm buổi", exact: true }),
+		page.getByRole("button", { name: "+ Thêm buổi thủ công", exact: true }),
 	).toHaveCount(0);
 	await expect(
 		page.getByRole("button", { name: "Nhập buổi từ giáo trình", exact: true }),

@@ -1,5 +1,7 @@
+import { EXCUSED_SHIFT_QUOTA } from "@teacher-os/api/contracts";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
+import { AttendanceStatusPicker } from "@/components/attendance/attendance-status-picker";
 import { KernelSubmitNotice } from "@/components/modals/kernel-submit-notice";
 import {
 	LessonEditForm,
@@ -13,6 +15,7 @@ import {
 	findClassOccurrence,
 	formatSessionDate,
 	occurrenceSidStates,
+	summarizeClassAbsenceShifts,
 } from "@/lib/class-sessions";
 import { useData } from "@/lib/data-store";
 import { lessonDayLabel } from "@/lib/format-schedule";
@@ -24,7 +27,7 @@ import {
 } from "@/lib/schedule-week";
 import { useDirectKernelAction } from "@/lib/use-direct-kernel-action";
 import { useKernelFormSubmit } from "@/lib/use-kernel-form-submit";
-import { todayISOVietnam } from "@/lib/week-grid";
+import { formatDayMonth, todayISOVietnam } from "@/lib/week-grid";
 
 export interface ClassSessionModalRef extends SessionRef {
 	columnDateISO?: string;
@@ -51,6 +54,9 @@ export function ClassSessionModal({
 	} = useKernelFormSubmit();
 
 	const [editingLessonId, setEditingLessonId] = useState<string | null>(null);
+	const [attendancePickerSid, setAttendancePickerSid] = useState<string | null>(
+		null,
+	);
 
 	const rows = sessionRef ? findSessionRows(data.lessons, sessionRef) : [];
 	const cls = sessionRef ? classById(sessionRef.classId) : undefined;
@@ -61,6 +67,7 @@ export function ClassSessionModal({
 	useEffect(() => {
 		if (!open) return;
 		setEditingLessonId(null);
+		setAttendancePickerSid(null);
 		resetEditState();
 	}, [open, resetEditState]);
 
@@ -131,6 +138,11 @@ export function ClassSessionModal({
 		lookup?.kind === "found"
 			? occurrenceSidStates(lookup.session, todayISO)
 			: fallbackSidStates(rows, todayISO);
+	const shiftSummary = summarizeClassAbsenceShifts({
+		classId: sessionRef.classId,
+		absenceShifts: data.absenceShifts ?? [],
+		enrollments: data.enrollments ?? [],
+	});
 
 	return (
 		<Modal
@@ -232,7 +244,36 @@ export function ClassSessionModal({
 									sessionRef.dateISO !== null
 										? rows.find((r) => r.sid === state.sid)
 										: undefined;
-								const attendance = datedRow?.attendance ?? null;
+								const attendance =
+									datedRow?.attendance ??
+									("attendance" in state ? state.attendance : null);
+								const lessonId =
+									("lessonId" in state ? state.lessonId : null) ??
+									datedRow?.id ??
+									targetId;
+								const canEditRich =
+									!isPaused &&
+									"canEditAttendance" in state &&
+									Boolean(state.canEditAttendance) &&
+									lessonId !== null;
+								const shiftedToDate = lessonId
+									? shiftSummary.makeupDateBySourceId.get(lessonId)
+									: undefined;
+								const makeupFromDate = lessonId
+									? shiftSummary.makeupFromDateByMakeupId.get(lessonId)
+									: undefined;
+								const usedCount =
+									(data.enrollments?.length ?? 0) > 0
+										? (shiftSummary.usedBySid.get(state.sid) ?? 0)
+										: undefined;
+								const attPendingKey = lessonId ? `att-${lessonId}` : "";
+								const isAttPending =
+									attPendingKey !== "" && isPending(attPendingKey);
+								const pickerOpen =
+									canEditRich && attendancePickerSid === state.sid;
+								const pickerValue =
+									attendance ??
+									(state.status === "completed" ? "present" : null);
 
 								return (
 									// biome-ignore lint/a11y/useSemanticElements: role="group" with aria-label is used to scope per-student action controls in UI and e2e
@@ -240,94 +281,173 @@ export function ClassSessionModal({
 										key={state.sid}
 										role="group"
 										aria-label={studentName}
-										className="flex flex-wrap items-center justify-between gap-3 py-3 first:pt-0 last:pb-0"
+										className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0"
 									>
-										<div className="flex min-w-0 items-center gap-3">
-											<div className="flex flex-col">
-												<span className="font-medium text-foreground text-sm">
-													{studentName}
-												</span>
-												{student?.phone && (
-													<span className="text-[11px] text-muted-foreground tabular-nums">
-														{student.phone}
+										<div className="flex flex-wrap items-center justify-between gap-3">
+											<div className="flex min-w-0 items-center gap-3">
+												<div className="flex flex-col">
+													<span className="font-medium text-foreground text-sm">
+														{studentName}
 													</span>
-												)}
+													{student?.phone && (
+														<span className="text-[11px] text-muted-foreground tabular-nums">
+															{student.phone}
+														</span>
+													)}
+													{shiftedToDate && (
+														<span className="mt-0.5 text-[11px] text-primary tabular-nums">
+															Đã dời sang {formatDayMonth(shiftedToDate)}
+														</span>
+													)}
+													{makeupFromDate && (
+														<span className="mt-0.5 text-[11px] text-muted-foreground tabular-nums">
+															Buổi bù từ {formatDayMonth(makeupFromDate)}
+														</span>
+													)}
+												</div>
 											</div>
-										</div>
 
-										<div className="flex items-center gap-2">
-											{attendance === "present" ? (
-												<Badge variant="success" dot>
-													Có mặt
-												</Badge>
-											) : attendance === "late" ? (
-												<Badge variant="warn" dot>
-													Đi muộn
-												</Badge>
-											) : attendance === "excused" ? (
-												<Badge variant="secondary">Vắng có phép</Badge>
-											) : attendance === "unexcused" ? (
-												<Badge variant="danger">Vắng không phép</Badge>
-											) : state.status === "completed" ? (
-												<Badge variant="success" dot>
-													Hoàn thành
-												</Badge>
-											) : state.status === "cancelled" ? (
-												<Badge variant="danger">Đã hủy</Badge>
-											) : state.status === "absent" ? (
-												<Badge variant="danger">Vắng mặt</Badge>
-											) : state.status === "holiday" ? (
-												<Badge variant="warn">Nghỉ lễ — Đã dời lịch</Badge>
-											) : (
-												<Badge variant="accent">Sắp tới</Badge>
-											)}
-											{targetId !== null && state.canCancelEdit && (
-												<div className="ml-2 flex items-center gap-1.5">
-													<Button
-														variant="secondary"
-														size="sm"
-														disabled={busy || isRowPending || saving}
-														onClick={() => {
-															resetEditState();
-															setEditingLessonId(targetId);
-														}}
-													>
-														{rows.find((r) => r.id === targetId)?.date
-															? "Sửa buổi học"
-															: "Sửa"}
-													</Button>
-													<Button
-														variant="secondary"
-														size="sm"
-														disabled={busy || isRowPending || saving}
-														onClick={() =>
-															void runRowAction(
-																targetId,
-																{ type: "cancel-lesson", lessonId: targetId },
-																"Đã hủy buổi học.",
-															)
-														}
-													>
-														Hủy
-													</Button>
-													{state.canCheckIn && !isPaused && (
+											<div className="flex flex-wrap items-center gap-2">
+												{attendance === "present" ? (
+													<Badge variant="success" dot>
+														Có mặt
+													</Badge>
+												) : attendance === "late" ? (
+													<Badge variant="warn" dot>
+														Đi muộn
+													</Badge>
+												) : attendance === "excused_shift" ? (
+													<Badge variant="outline">Vắng dời buổi</Badge>
+												) : attendance === "unexcused" ? (
+													<Badge variant="danger">Vắng không bù</Badge>
+												) : attendance === "excused" ? (
+													<Badge variant="secondary">Bảo lưu buổi</Badge>
+												) : state.status === "completed" ? (
+													<Badge variant="success" dot>
+														Hoàn thành
+													</Badge>
+												) : state.status === "cancelled" ? (
+													<Badge variant="danger">Đã hủy</Badge>
+												) : state.status === "absent" ? (
+													<Badge variant="danger">Vắng mặt</Badge>
+												) : state.status === "holiday" ? (
+													<Badge variant="warn">Nghỉ lễ — Đã dời lịch</Badge>
+												) : (
+													<Badge variant="accent">Sắp tới</Badge>
+												)}
+												{targetId !== null && state.canCancelEdit && (
+													<div className="ml-1 flex items-center gap-1.5">
 														<Button
+															variant="secondary"
 															size="sm"
-															disabled={busy || isRowPending || saving}
+															disabled={
+																busy || isRowPending || isAttPending || saving
+															}
+															onClick={() => {
+																resetEditState();
+																setEditingLessonId(targetId);
+															}}
+														>
+															{rows.find((r) => r.id === targetId)?.date
+																? "Sửa buổi học"
+																: "Sửa"}
+														</Button>
+														<Button
+															variant="secondary"
+															size="sm"
+															disabled={
+																busy || isRowPending || isAttPending || saving
+															}
 															onClick={() =>
 																void runRowAction(
 																	targetId,
-																	{ type: "check-in", lessonId: targetId },
-																	"Đã điểm danh.",
+																	{ type: "cancel-lesson", lessonId: targetId },
+																	"Đã hủy buổi học.",
 																)
 															}
 														>
-															Điểm danh
+															Hủy
 														</Button>
-													)}
-												</div>
-											)}
+														{state.canCheckIn && !isPaused && (
+															<Button
+																size="sm"
+																disabled={
+																	busy || isRowPending || isAttPending || saving
+																}
+																onClick={() =>
+																	void runRowAction(
+																		targetId,
+																		{ type: "check-in", lessonId: targetId },
+																		"Đã điểm danh.",
+																	)
+																}
+															>
+																Điểm danh
+															</Button>
+														)}
+													</div>
+												)}
+												{canEditRich && (
+													<Button
+														type="button"
+														variant="outline"
+														size="sm"
+														aria-expanded={pickerOpen}
+														disabled={
+															busy || isRowPending || isAttPending || saving
+														}
+														onClick={() =>
+															setAttendancePickerSid((prev) =>
+																prev === state.sid ? null : state.sid,
+															)
+														}
+													>
+														{pickerOpen
+															? "Đóng chọn"
+															: attendance === null &&
+																	state.status === "upcoming"
+																? "Vắng / Khác"
+																: "Sửa điểm danh"}
+													</Button>
+												)}
+											</div>
 										</div>
+										{pickerOpen && lessonId && (
+											<div className="pt-1">
+												<AttendanceStatusPicker
+													value={pickerValue}
+													excusedShiftUsed={usedCount}
+													excusedShiftLimit={EXCUSED_SHIFT_QUOTA}
+													disabled={busy || isAttPending || saving}
+													ariaLabel={`Trạng thái điểm danh của ${studentName}`}
+													onChange={async (next) => {
+														if (next === pickerValue) {
+															setAttendancePickerSid(null);
+															return;
+														}
+														const result = await run(
+															attPendingKey,
+															{
+																type: "set-lesson-attendance",
+																lessonId,
+																attendance: next,
+																note:
+																	"attendanceNote" in state
+																		? state.attendanceNote
+																		: (datedRow?.attendanceNote ?? ""),
+															},
+															next === "excused_shift"
+																? "Đã ghi nhận vắng dời buổi."
+																: "Đã cập nhật điểm danh.",
+														);
+														if (result.kind === "refreshed") {
+															setAttendancePickerSid(null);
+														}
+														restoreDialogFocus();
+													}}
+												/>
+											</div>
+										)}
 									</div>
 								);
 							})}

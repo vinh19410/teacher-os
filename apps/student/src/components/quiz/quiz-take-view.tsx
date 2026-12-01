@@ -16,6 +16,10 @@ import {
 	serializeShadowingProgress,
 } from "@teacher-os/api/lib/shadowing";
 import { countWords } from "@teacher-os/api/lib/word-count";
+import {
+	BackButtonIcon,
+	backButtonVariants,
+} from "@teacher-os/ui/components/back-button";
 import { Button } from "@teacher-os/ui/components/button";
 import { QuizEssayFooter } from "@teacher-os/ui/components/quiz/quiz-essay-footer";
 import { QuizNavigator } from "@teacher-os/ui/components/quiz/quiz-navigator";
@@ -41,6 +45,7 @@ import {
 	QuizStartDialog,
 	QuizSubmitGuardDialog,
 } from "@/components/quiz/quiz-lifecycle-dialogs";
+import { QuizRoutePending } from "@/components/quiz/quiz-route-pending";
 import {
 	type QuizRuntimeExitTarget,
 	QuizRuntimeHeader,
@@ -280,10 +285,8 @@ export function QuizTakeError({ error }: { error: unknown }) {
 			{code && (
 				<p className="font-mono text-muted-foreground text-xs">{code}</p>
 			)}
-			<a
-				href="/student"
-				className="text-primary text-sm underline-offset-4 hover:underline"
-			>
+			<a href="/student" className={backButtonVariants({ className: "mt-2" })}>
+				<BackButtonIcon />
 				Về trang chủ
 			</a>
 		</div>
@@ -765,8 +768,19 @@ export function QuizTakeView({
 		}
 	}, [attempt?.status, attemptId]);
 
+	const pendingFallback = (
+		<QuizRoutePending
+			label={
+				source.kind === "practice"
+					? "Đang tải đề luyện tập…"
+					: "Đang tải bài tập…"
+			}
+			exitTo={source.kind === "practice" ? "/practice" : "/"}
+		/>
+	);
+
 	if (quizQuery.isPending) {
-		return <Loader />;
+		return pendingFallback;
 	}
 
 	if (attempt === null && quizQuery.isError) {
@@ -774,7 +788,7 @@ export function QuizTakeView({
 	}
 
 	if (detail === null) {
-		return <Loader />;
+		return pendingFallback;
 	}
 
 	const exitTarget: QuizRuntimeExitTarget =

@@ -8,8 +8,8 @@ import {
 	MATERIAL_TITLE_MAX,
 	MATERIAL_URL_MAX,
 } from "@teacher-os/api/material-contracts";
+import { BackButton } from "@teacher-os/ui/components/back-button";
 import {
-	ArrowLeft,
 	ArrowLeftRight,
 	BookOpen,
 	ClipboardList,
@@ -391,32 +391,28 @@ export function SessionMaterialsModal({
 				}
 				footer={
 					activeView === "pick" ? (
-						<Button
-							variant="outline"
-							size="sm"
+						<BackButton
+							size="compact"
 							disabled={busy}
 							onClick={() => {
 								setError(null);
 								setView("list");
 							}}
 						>
-							<ArrowLeft aria-hidden="true" />
 							Quay lại
-						</Button>
+						</BackButton>
 					) : activeView === "link" ? (
 						<>
-							<Button
-								variant="outline"
-								size="sm"
+							<BackButton
+								size="compact"
 								disabled={createLink.isPending}
 								onClick={() => {
 									setError(null);
 									setView("list");
 								}}
 							>
-								<ArrowLeft aria-hidden="true" />
 								Quay lại
-							</Button>
+							</BackButton>
 							<Button
 								type="submit"
 								form={linkFormId}

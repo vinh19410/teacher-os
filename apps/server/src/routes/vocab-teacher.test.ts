@@ -4,6 +4,7 @@ import {
 	type KernelSnapshot,
 	VOCAB_ERROR_CODES,
 	vocabCsvImportResponseSchema,
+	vocabProgressOverviewResponseSchema,
 	vocabStudentProgressResponseSchema,
 	vocabTeacherSuggestionsResponseSchema,
 	vocabTeacherWordsResponseSchema,
@@ -2264,5 +2265,496 @@ describe("teacher vocab kernel sub-routes (/api/kernel/vocab/* & snapshot)", () 
 		await libsql
 			.delete(schema.vocabGroup)
 			.where(eq(schema.vocabGroup.id, "grp-foreign-1"));
+	});
+
+	test("GET /api/kernel/vocab/progress/overview validates query/isolation, handles class/unassigned/student scopes, dedups decks without revoked leaks, computes VN 30d + all-time streak/lastActivityAt, and chunks >40 students for D1", async () => {
+		const now = Date.now();
+		const vnFmt = new Intl.DateTimeFormat("en-CA", {
+			timeZone: "Asia/Ho_Chi_Minh",
+			year: "numeric",
+			month: "2-digit",
+			day: "2-digit",
+		});
+		const todayVN = vnFmt.format(new Date(now));
+		const shiftVN = (deltaDays: number, hhmm = "10:00:00") => {
+			const baseMs =
+				Date.parse(`${todayVN}T00:00:00Z`) + deltaDays * 86_400_000;
+			const dayISO = new Date(baseMs).toISOString().slice(0, 10);
+			return {
+				dayISO,
+				ms: Date.parse(`${dayISO}T${hhmm}+07:00`),
+			};
+		};
+
+		// Seed foreign org & class for 404 isolation
+		await libsql
+			.insert(schema.organization)
+			.values({ id: "org-ov-foreign", name: "Foreign Org" })
+			.onConflictDoNothing();
+		await libsql
+			.insert(schema.classTable)
+			.values({
+				id: "class-ov-foreign",
+				orgId: "org-ov-foreign",
+				name: "Foreign Class",
+				level: "IELTS",
+				mode: "Online",
+				schedule: "T2",
+				sessionsDone: 0,
+				sessionsTotal: 10,
+				status: "active",
+			})
+			.onConflictDoNothing();
+
+		// Seed local classes & students
+		await libsql.insert(schema.classTable).values([
+			{
+				id: "class-ov-1",
+				orgId: "org-t1",
+				name: "IELTS Overview 6.5",
+				level: "IELTS 6.5",
+				mode: "Online",
+				schedule: "T3/T5",
+				sessionsDone: 0,
+				sessionsTotal: 12,
+				status: "active",
+			},
+			{
+				id: "class-ov-chunk",
+				orgId: "org-t1",
+				name: "IELTS Chunk 45",
+				level: "IELTS",
+				mode: "Online",
+				schedule: "T2",
+				sessionsDone: 0,
+				sessionsTotal: 10,
+				status: "active",
+			},
+		]);
+
+		await libsql.insert(schema.student).values([
+			{
+				id: "st-ov-active",
+				orgId: "org-t1",
+				name: "Nguyễn Minh Anh",
+				phone: "0901000001",
+				email: "ov.active@test.local",
+				createdAt: new Date(now - 5000),
+			},
+			{
+				id: "st-ov-stale",
+				orgId: "org-t1",
+				name: "Trần Quốc Bảo",
+				phone: "0901000002",
+				email: "ov.stale@test.local",
+				createdAt: new Date(now - 4000),
+			},
+			{
+				id: "st-ov-invited",
+				orgId: "org-t1",
+				name: "Lê Thu Hà",
+				phone: "0901000003",
+				email: "ov.invited@test.local",
+				createdAt: new Date(now - 3000),
+			},
+			{
+				id: "st-ov-removed",
+				orgId: "org-t1",
+				name: "Phạm Đức Huy",
+				phone: "0901000004",
+				email: "ov.removed@test.local",
+				createdAt: new Date(now - 2000),
+			},
+			{
+				id: "demo-student:ov-1",
+				orgId: "org-t1",
+				name: "Demo Student",
+				phone: "",
+				email: "",
+				createdAt: new Date(now - 1000),
+			},
+		]);
+
+		await libsql.insert(schema.enrollment).values([
+			{
+				id: "enr-ov-1",
+				orgId: "org-t1",
+				classId: "class-ov-1",
+				studentId: "st-ov-active",
+				status: "active",
+			},
+			{
+				id: "enr-ov-2",
+				orgId: "org-t1",
+				classId: "class-ov-1",
+				studentId: "st-ov-stale",
+				status: "active",
+			},
+			{
+				id: "enr-ov-invited",
+				orgId: "org-t1",
+				classId: "class-ov-1",
+				studentId: "st-ov-invited",
+				status: "invited",
+			},
+			{
+				id: "enr-ov-removed",
+				orgId: "org-t1",
+				classId: "class-ov-1",
+				studentId: "st-ov-removed",
+				status: "removed",
+			},
+			{
+				id: "enr-ov-demo",
+				orgId: "org-t1",
+				classId: "class-ov-1",
+				studentId: "demo-student:ov-1",
+				status: "active",
+			},
+		]);
+
+		// Seed decks: class deck (also suggested -> must dedup to 'class'), revoked suggested deck (has old vocab_card -> must NOT leak), library deck
+		await libsql.insert(schema.vocabDeck).values([
+			{
+				id: "deck-ov-class",
+				orgId: "org-t1",
+				classId: "class-ov-1",
+				title: "Environment",
+				lang: "en",
+			},
+			{
+				id: "deck-ov-revoked",
+				orgId: "org-t1",
+				classId: null,
+				title: "Revoked Deck",
+				lang: "en",
+			},
+		]);
+		await libsql.insert(schema.vocabWord).values([
+			{
+				id: "w-ov-c1",
+				deckId: "deck-ov-class",
+				word: "biodiversity",
+				translation: "đa dạng sinh học",
+				sortOrder: 0,
+			},
+			{
+				id: "w-ov-c2",
+				deckId: "deck-ov-class",
+				word: "emission",
+				translation: "khí thải",
+				sortOrder: 1,
+			},
+			{
+				id: "w-ov-r1",
+				deckId: "deck-ov-revoked",
+				word: "obsolete",
+				translation: "lỗi thời",
+				sortOrder: 0,
+			},
+		]);
+		await libsql.insert(schema.vocabSuggestion).values([
+			{
+				id: "sug-ov-dup",
+				orgId: "org-t1",
+				teacherId: "teacher-1",
+				studentId: "st-ov-active",
+				deckId: "deck-ov-class",
+				status: "accepted",
+			},
+			{
+				id: "sug-ov-revoked",
+				orgId: "org-t1",
+				teacherId: "teacher-1",
+				studentId: "st-ov-active",
+				deckId: "deck-ov-revoked",
+				status: "dismissed",
+			},
+		]);
+
+		await libsql
+			.insert(schema.vocabLibraryCourse)
+			.values({
+				id: "libcourse-ov-1",
+				name: "3000 Từ IELTS",
+				description: "Mô tả",
+				target: "6.5+",
+				sortOrder: 0,
+			})
+			.onConflictDoNothing();
+		await libsql
+			.insert(schema.vocabLibraryDeck)
+			.values({
+				id: "libdeck-ov-1",
+				courseId: "libcourse-ov-1",
+				title: "Unit 1",
+				imageUrl: null,
+				sortOrder: 0,
+			})
+			.onConflictDoNothing();
+		await libsql
+			.insert(schema.vocabLibraryWord)
+			.values([
+				{
+					id: "libword-ov-1",
+					deckId: "libdeck-ov-1",
+					word: "sustain",
+					translation: "duy trì",
+					sortOrder: 0,
+				},
+				{
+					id: "libword-ov-2",
+					deckId: "libdeck-ov-1",
+					word: "mitigate",
+					translation: "giảm nhẹ",
+					sortOrder: 1,
+				},
+			])
+			.onConflictDoNothing();
+
+		// Cards for st-ov-active: class deck (1 due level 4, 1 new), revoked deck (old review card that MUST NOT appear), library deck (1 review level 2 not due today)
+		await libsql.insert(schema.vocabCard).values([
+			{
+				id: "card-ov-c1",
+				studentId: "st-ov-active",
+				wordId: "w-ov-c1",
+				level: 4,
+				isWarning: false,
+				state: "review",
+				intervalDays: 7,
+				dueAt: now - 1000,
+				lapses: 0,
+			},
+			{
+				id: "card-ov-revoked",
+				studentId: "st-ov-active",
+				wordId: "w-ov-r1",
+				level: 3,
+				isWarning: false,
+				state: "review",
+				intervalDays: 3,
+				dueAt: now - 1000,
+				lapses: 0,
+			},
+			{
+				id: "card-ov-lib1",
+				studentId: "st-ov-active",
+				wordId: "libword-ov-1",
+				level: 2,
+				isWarning: false,
+				state: "review",
+				intervalDays: 3,
+				dueAt: shiftVN(2).ms,
+				lapses: 0,
+			},
+		]);
+
+		// Logs for st-ov-active: 33 consecutive days ending yesterday (streak === 33 > 30!), plus a log at 00:30 VN today? Wait: let's make 33 days ending yesterday so we specifically test yesterday-anchored streak > 30, AND test 00:30 VN on st-ov-invited or another student! Actually let's give st-ov-active 33 consecutive days ending TODAY where today's log is at 00:30:00+07:00, and test yesterday-anchored streak on st-ov-removed (3 days ending yesterday).
+		const activeLogs = Array.from({ length: 33 }, (_, i) => {
+			const delta = -32 + i; // -32 .. 0 (today)
+			const t = shiftVN(delta, delta === 0 ? "00:30:00" : "12:00:00");
+			return {
+				id: crypto.randomUUID(),
+				studentId: "st-ov-active",
+				cardId: "card-ov-c1",
+				deckId: "deck-ov-class",
+				sessionKind: "review" as const,
+				grade: delta % 2 === 0 ? ("good" as const) : ("again" as const),
+				durationMs: 900,
+				reviewedAt: new Date(t.ms),
+				word: "biodiversity",
+				translation: "đa dạng sinh học",
+			};
+		});
+		// Stale student: 1 log 40 days ago (outside 30d window -> activity30Days all 0, lastActivityAt non-null!)
+		const staleTime = shiftVN(-40, "14:00:00");
+		// Removed student (unassigned): 4 consecutive days ending yesterday (streak === 4)
+		const removedLogs = [-4, -3, -2, -1].map((delta) => ({
+			id: crypto.randomUUID(),
+			studentId: "st-ov-removed",
+			cardId: "card-unassigned-1",
+			deckId: "deck-deleted-old",
+			sessionKind: "review" as const,
+			grade: "good" as const,
+			durationMs: 800,
+			reviewedAt: new Date(shiftVN(delta, "15:00:00").ms),
+			word: "resilient",
+			translation: "kiên cường",
+		}));
+		await libsql.insert(schema.vocabReviewLog).values([
+			...activeLogs,
+			{
+				id: crypto.randomUUID(),
+				studentId: "st-ov-stale",
+				cardId: "card-ov-stale",
+				deckId: "deck-ov-class",
+				sessionKind: "learn",
+				grade: "good",
+				durationMs: 1200,
+				reviewedAt: new Date(staleTime.ms),
+				word: "emission",
+				translation: "khí thải",
+			},
+			...removedLogs,
+		]);
+
+		// 1) Query validation 400 & 404 isolation
+		expect(
+			(
+				await app.request("/api/kernel/vocab/progress/overview", {
+					headers: { "x-test-user": "teacher" },
+				})
+			).status,
+		).toBe(400);
+		expect(
+			(
+				await app.request(
+					"/api/kernel/vocab/progress/overview?classId=class-ov-1&scope=unassigned",
+					{ headers: { "x-test-user": "teacher" } },
+				)
+			).status,
+		).toBe(400);
+		expect(
+			(
+				await app.request(
+					"/api/kernel/vocab/progress/overview?classId=class-ov-foreign",
+					{ headers: { "x-test-user": "teacher" } },
+				)
+			).status,
+		).toBe(404);
+		expect(
+			(
+				await app.request(
+					"/api/kernel/vocab/progress/overview?studentId=demo-student:ov-1",
+					{ headers: { "x-test-user": "teacher" } },
+				)
+			).status,
+		).toBe(404);
+
+		// 2) Class overview
+		const classRes = await app.request(
+			"/api/kernel/vocab/progress/overview?classId=class-ov-1",
+			{ headers: { "x-test-user": "teacher" } },
+		);
+		expect(classRes.status).toBe(200);
+		const classBody = vocabProgressOverviewResponseSchema.parse(
+			await classRes.json(),
+		);
+		expect(classBody.todayISO).toBe(todayVN);
+		expect(classBody.scope).toBe("class");
+		expect(classBody.classId).toBe("class-ov-1");
+		expect(classBody.students.map((s) => s.studentId)).toEqual([
+			"st-ov-active",
+			"st-ov-stale",
+		]);
+
+		const activeSt = classBody.students[0];
+		expect(activeSt?.streak).toBe(33);
+		expect(activeSt?.activity30Days).toHaveLength(30);
+		const todayBucket = activeSt?.activity30Days.find(
+			(d) => d.dateISO === todayVN,
+		);
+		expect(todayBucket).toEqual({
+			dateISO: todayVN,
+			sessions: 1,
+			correct: 1,
+		});
+		// Revoked deck must NOT appear; class deck deduped to source='class'
+		expect(activeSt?.decks.map((d) => d.deckId)).toEqual([
+			"deck-ov-class",
+			"libdeck-ov-1",
+		]);
+		expect(activeSt?.decks[0]).toMatchObject({
+			deckId: "deck-ov-class",
+			source: "class",
+			className: "IELTS Overview 6.5",
+			total: 2,
+			byLevel: [0, 0, 0, 1, 0],
+			dueToday: 1,
+			stateNew: 1,
+			stateReview: 1,
+		});
+		expect(activeSt?.decks[1]).toMatchObject({
+			deckId: "libdeck-ov-1",
+			source: "library",
+			className: "3000 Từ IELTS",
+			total: 2,
+			byLevel: [0, 1, 0, 0, 0],
+			dueToday: 0,
+			stateNew: 1,
+			stateReview: 1,
+		});
+
+		const staleSt = classBody.students[1];
+		expect(staleSt?.streak).toBe(0);
+		expect(staleSt?.lastActivityAt).toBe(new Date(staleTime.ms).toISOString());
+		expect(
+			staleSt?.activity30Days.every((d) => d.sessions === 0 && d.correct === 0),
+		).toBe(true);
+
+		// 3) Unassigned scope (includes invited + removed + no-enrollment, excludes active enrolled & demo-student)
+		const unassignedRes = await app.request(
+			"/api/kernel/vocab/progress/overview?scope=unassigned",
+			{ headers: { "x-test-user": "teacher" } },
+		);
+		expect(unassignedRes.status).toBe(200);
+		const unassignedBody = vocabProgressOverviewResponseSchema.parse(
+			await unassignedRes.json(),
+		);
+		expect(unassignedBody.scope).toBe("unassigned");
+		expect(unassignedBody.classId).toBeNull();
+		const unassignedIds = unassignedBody.students.map((s) => s.studentId);
+		expect(unassignedIds).toContain("st-ov-invited");
+		expect(unassignedIds).toContain("st-ov-removed");
+		expect(unassignedIds).not.toContain("st-ov-active");
+		expect(unassignedIds).not.toContain("st-ov-stale");
+		expect(unassignedIds).not.toContain("demo-student:ov-1");
+		const removedSt = unassignedBody.students.find(
+			(s) => s.studentId === "st-ov-removed",
+		);
+		expect(removedSt?.streak).toBe(4);
+		expect(removedSt?.lastActivityAt).not.toBeNull();
+
+		// 4) Single student scope
+		const singleRes = await app.request(
+			"/api/kernel/vocab/progress/overview?studentId=st-ov-active",
+			{ headers: { "x-test-user": "teacher" } },
+		);
+		expect(singleRes.status).toBe(200);
+		const singleBody = vocabProgressOverviewResponseSchema.parse(
+			await singleRes.json(),
+		);
+		expect(singleBody.scope).toBe("student");
+		expect(singleBody.students).toHaveLength(1);
+		expect(singleBody.students[0]?.studentId).toBe("st-ov-active");
+
+		// 5) D1 chunking test: 45 active students in one class (> 40 chunk size)
+		const chunkStudents = Array.from({ length: 45 }, (_, i) => ({
+			id: `st-chunk-${String(i + 1).padStart(2, "0")}`,
+			orgId: "org-t1",
+			name: `Chunk Student ${String(i + 1).padStart(2, "0")}`,
+			phone: "",
+			email: "",
+			createdAt: new Date(now + i),
+		}));
+		const chunkEnrollments = chunkStudents.map((st, i) => ({
+			id: `enr-chunk-${i + 1}`,
+			orgId: "org-t1",
+			classId: "class-ov-chunk",
+			studentId: st.id,
+			status: "active" as const,
+		}));
+		await libsql.insert(schema.student).values(chunkStudents);
+		await libsql.insert(schema.enrollment).values(chunkEnrollments);
+
+		const chunkRes = await app.request(
+			"/api/kernel/vocab/progress/overview?classId=class-ov-chunk",
+			{ headers: { "x-test-user": "teacher" } },
+		);
+		expect(chunkRes.status).toBe(200);
+		const chunkBody = vocabProgressOverviewResponseSchema.parse(
+			await chunkRes.json(),
+		);
+		expect(chunkBody.students).toHaveLength(45);
 	});
 });

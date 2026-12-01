@@ -464,7 +464,7 @@ test.describe
 			await expect(page.getByTestId("vocab-deck-detail")).toBeVisible();
 
 			// Về overview để thấy countdown (chỉ render ở /practice/vocabulary).
-			await page.getByRole("link", { name: "← Danh sách bộ từ" }).click();
+			await page.getByRole("link", { name: "Danh sách bộ từ" }).click();
 			await expect(page.getByTestId("vocab-overview-page")).toBeVisible();
 
 			// Card đã review + dueAt = commit + 1d → overview hiện countdown.

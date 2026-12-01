@@ -365,22 +365,29 @@ export function AttendanceSessionRow({
 						recorded (không bulk đè lịch sử "Chưa rõ"), ngày tương lai,
 						lớp tạm dừng, đang lưu, hoặc không còn ai trống. Lớp legacy không render
 						(cả nhánh dated này không chạy với legacy). */}
-							<Button
-								type="button"
-								variant="secondary"
-								disabled={
-									lockSaving ||
-									isReadOnly ||
-									session.recorded ||
-									missingIds.length === 0
-								}
-								onClick={() => dispatch({ type: "markAllPresent" })}
-								className="min-h-[44px] w-full lg:min-h-9 lg:w-auto"
-							>
-								Đánh dấu tất cả Có mặt
-							</Button>
+							<div className="flex flex-wrap items-center justify-between gap-2">
+								<Button
+									type="button"
+									variant="secondary"
+									disabled={
+										lockSaving ||
+										isReadOnly ||
+										session.recorded ||
+										missingIds.length === 0
+									}
+									onClick={() => dispatch({ type: "markAllPresent" })}
+									className="min-h-[44px] w-full lg:min-h-9 lg:w-auto"
+								>
+									Đánh dấu tất cả Có mặt
+								</Button>
+								<p className="text-muted-foreground text-xs">
+									Vắng dời buổi: tự thêm buổi cuối khóa (tối đa 3/khóa) · Vắng
+									không bù: trừ 1 buổi · Bảo lưu buổi: không trừ & không tính
+									hạn mức.
+								</p>
+							</div>
 
-							<div className="hidden border-border border-b pb-2 font-medium text-muted-foreground text-xs lg:grid lg:grid-cols-[2.5rem_minmax(10rem,1.2fr)_minmax(19rem,2fr)_minmax(12rem,1.4fr)] lg:items-center lg:gap-3">
+							<div className="hidden border-border border-b pb-2 font-medium text-muted-foreground text-xs lg:grid lg:grid-cols-[2.5rem_minmax(9rem,1.1fr)_minmax(22rem,2.4fr)_minmax(11rem,1.2fr)] lg:items-center lg:gap-3">
 								<span>#</span>
 								<span>Học viên</span>
 								<span>Trạng thái điểm danh</span>
@@ -407,7 +414,7 @@ export function AttendanceSessionRow({
 											key={lessonId}
 											data-lesson-id={lessonId}
 											className={cn(
-												"grid grid-cols-1 gap-2.5 rounded-lg border border-border p-3 lg:grid-cols-[2.5rem_minmax(10rem,1.2fr)_minmax(19rem,2fr)_minmax(12rem,1.4fr)] lg:items-center lg:gap-3 lg:rounded-none lg:border-0 lg:px-1 lg:py-2.5",
+												"grid grid-cols-1 gap-2.5 rounded-lg border border-border p-3 lg:grid-cols-[2.5rem_minmax(9rem,1.1fr)_minmax(22rem,2.4fr)_minmax(11rem,1.2fr)] lg:items-center lg:gap-3 lg:rounded-none lg:border-0 lg:px-1 lg:py-2.5",
 												isMissingHighlighted &&
 													"border-warn bg-warn/5 ring-1 ring-warn lg:rounded-md lg:px-2",
 											)}
@@ -425,11 +432,25 @@ export function AttendanceSessionRow({
 															Chưa rõ (điểm danh cũ)
 														</span>
 													)}
+													{student.makeupDate && (
+														<span className="mt-0.5 inline-block rounded border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[11px] text-primary tabular-nums">
+															Đã dời sang {student.makeupDate.slice(8, 10)}/
+															{student.makeupDate.slice(5, 7)}
+														</span>
+													)}
+													{!student.makeupDate &&
+														draftEntry.attendance === "excused_shift" && (
+															<span className="mt-0.5 inline-block text-[11px] text-primary">
+																Tự thêm 1 buổi cuối khóa
+															</span>
+														)}
 												</div>
 											</div>
 
 											<AttendanceStatusPicker
 												value={draftEntry.attendance}
+												excusedShiftUsed={student.excusedShiftUsed}
+												excusedShiftLimit={student.excusedShiftLimit}
 												onChange={(attendance) =>
 													dispatch({
 														type: "set",

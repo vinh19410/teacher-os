@@ -11,6 +11,7 @@ import {
 	formatCurriculumLessonSlot,
 	resolveClassSessions,
 	sessionAttendanceState,
+	sessionLessonInfo,
 	sessionRowTargets,
 	sessionStatus,
 	sessionStudents,
@@ -446,5 +447,123 @@ describe("resolveClassSessions & formatCurriculumLessonSlot (#697)", () => {
 		expect(formatCurriculumLessonSlot(1, undefined)).toBe(
 			"Buổi 1 · Chưa có lịch",
 		);
+	});
+
+	test("all absent+excused_shift bucket gets index 0 without shifting syllabus mapping in v2 & manual modes", () => {
+		const sy = makeSyllabus(3);
+		const autoRows: ClassSessionLesson[] = [
+			dated({
+				id: "l-1",
+				date: "2026-08-25",
+				day: 2,
+				status: "completed",
+				attendance: "present",
+			}),
+			dated({
+				id: "l-shift-all",
+				date: "2026-08-28",
+				day: 5,
+				status: "absent",
+				attendance: "excused_shift",
+			}),
+			dated({ id: "l-2", date: "2026-09-01", day: 2, status: "upcoming" }),
+			dated({ id: "l-mk", date: "2026-09-04", day: 5, status: "upcoming" }),
+		];
+		const autoResolved = resolveClassSessions({
+			cls: { schedule: SCHEDULE, startDate: "2026-08-25", sessionsTotal: 3 },
+			lessons: autoRows,
+			syllabus: sy,
+		});
+		expect(autoResolved.sessions?.map((s) => [s.dateISO, s.index])).toEqual([
+			["2026-08-25", 1],
+			["2026-08-28", 0],
+			["2026-09-01", 2],
+			["2026-09-04", 3],
+		]);
+		const mkAuto = autoResolved.sessions?.find(
+			(s) => s.dateISO === "2026-09-04",
+		);
+		if (!mkAuto) throw new Error("missing makeup session");
+		expect(sessionLessonInfo(mkAuto, sy).title).toBe("Bài 3");
+
+		// Group mixed (1 present + 1 excused_shift) still consumes teachingIndex.
+		const mixedGroup: ClassSessionLesson[] = [
+			dated({
+				id: "g-1a",
+				sid: "s1",
+				date: "2026-08-25",
+				day: 2,
+				status: "completed",
+				attendance: "present",
+			}),
+			dated({
+				id: "g-1b",
+				sid: "s2",
+				date: "2026-08-25",
+				day: 2,
+				status: "absent",
+				attendance: "excused_shift",
+			}),
+			dated({
+				id: "g-2a",
+				sid: "s1",
+				date: "2026-08-28",
+				day: 5,
+				status: "upcoming",
+			}),
+		];
+		const groupResolved = resolveClassSessions({
+			cls: { schedule: SCHEDULE, startDate: "2026-08-25", sessionsTotal: 2 },
+			lessons: mixedGroup,
+			syllabus: sy,
+		});
+		expect(groupResolved.sessions?.map((s) => s.index)).toEqual([1, 2]);
+
+		// Manual mode: all absent+excused_shift bucket gets index 0 too.
+		const manualResolved = resolveClassSessions({
+			cls: {
+				schedule: SCHEDULE,
+				startDate: "2026-08-25",
+				sessionsTotal: 2,
+				schedulingMode: "manual",
+			},
+			classSessions: [
+				{
+					id: "cs-1",
+					classId: "cl-1",
+					date: "2026-08-25",
+					time: "19:00",
+					dur: 90,
+					topic: "",
+					zoom: "",
+				},
+				{
+					id: "cs-2",
+					classId: "cl-1",
+					date: "2026-08-28",
+					time: "19:00",
+					dur: 90,
+					topic: "",
+					zoom: "",
+				},
+			],
+			lessons: [
+				dated({
+					id: "m-1",
+					date: "2026-08-25",
+					day: 2,
+					status: "absent",
+					attendance: "excused_shift",
+				}),
+				dated({ id: "m-2", date: "2026-08-28", day: 5, status: "upcoming" }),
+				dated({ id: "m-3", date: "2026-09-01", day: 2, status: "upcoming" }),
+			],
+			syllabus: sy,
+		});
+		expect(manualResolved.sessions?.map((s) => [s.dateISO, s.index])).toEqual([
+			["2026-08-25", 0],
+			["2026-08-28", 1],
+			["2026-09-01", 2],
+		]);
 	});
 });
