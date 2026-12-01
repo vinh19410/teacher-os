@@ -52,12 +52,14 @@ import { OverviewEmptyState } from "@/components/overview/empty-state";
 import { Badge, type BadgeVariant } from "@/components/ui/badge";
 import { deriveAssignmentStatus } from "@/lib/assignment-status";
 import { cn } from "@/lib/cn";
+import { resolveStudentAttendanceBadge } from "@/lib/lesson-attendance-badge";
 import {
 	getActiveStudentOrgId,
 	studentSessionRecordingVideoUrl,
 } from "@/lib/repos/student";
 import { subscribeActiveStudentOrg } from "@/lib/student-org-storage";
 import {
+	formatShortDayMonth,
 	formatVietnamDateFromISO,
 	VI_DAY_NAMES,
 } from "@/lib/vietnam-display-date";
@@ -196,6 +198,10 @@ function resolveRailPosition(
 	return "after";
 }
 
+function isExcusedShiftLesson(lesson: StudentClassLesson): boolean {
+	return lesson.status === "absent" && lesson.attendance === "excused_shift";
+}
+
 function buildIndexedLessons(
 	lessons: StudentClassLesson[],
 	nextId: string | null,
@@ -213,7 +219,7 @@ function buildIndexedLessons(
 			hasHeldAny,
 			isPaused,
 		);
-		if (lesson.status === "holiday") {
+		if (lesson.status === "holiday" || isExcusedShiftLesson(lesson)) {
 			return { lesson, teachingIndex: null, railPosition };
 		}
 		teachingIndex += 1;
@@ -239,9 +245,9 @@ function toModuleGroup(
 	let teachingCount = 0;
 	let completedCount = 0;
 	for (const { lesson } of items) {
-		if (lesson.status === "holiday") continue;
+		if (lesson.status === "holiday" || isExcusedShiftLesson(lesson)) continue;
 		teachingCount += 1;
-		if (lesson.status === "completed") {
+		if (lesson.status === "completed" && lesson.attendance !== "unexcused") {
 			completedCount += 1;
 		}
 	}
@@ -889,8 +895,13 @@ function LessonRow({
 		badgeClass: "text-muted-foreground",
 	};
 	const statusTone = JOURNEY_BADGE_TONE[displayStatus];
-	const badgeVariant = statusTone?.variant ?? baseStatus.variant;
-	const badgeClass = statusTone?.badgeClass ?? baseStatus.badgeClass;
+	const resolvedBadge = resolveStudentAttendanceBadge(lesson, {
+		label: baseStatus.label,
+		variant: statusTone?.variant ?? baseStatus.variant,
+		badgeClass: statusTone?.badgeClass ?? baseStatus.badgeClass,
+	});
+	const badgeVariant = resolvedBadge.variant;
+	const badgeClass = resolvedBadge.badgeClass;
 
 	const isClickable = lesson.date != null && lesson.status !== "holiday";
 	const topic = lesson.topic?.trim() ?? "";
@@ -1007,6 +1018,15 @@ function LessonRow({
 												Cuối kỳ
 											</Badge>
 										)}
+										{lesson.makeupFromDate && (
+											<Badge
+												variant="outline"
+												className="text-[11px] tabular-nums"
+											>
+												Buổi bù (từ {formatShortDayMonth(lesson.makeupFromDate)}
+												)
+											</Badge>
+										)}
 									</span>
 
 									<span
@@ -1059,7 +1079,7 @@ function LessonRow({
 										<Badge variant="default">Buổi tới</Badge>
 									) : (
 										<Badge variant={badgeVariant} className={badgeClass}>
-											{baseStatus.label}
+											{resolvedBadge.label}
 										</Badge>
 									)}
 									<ChevronDown

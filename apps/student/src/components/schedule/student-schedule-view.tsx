@@ -31,12 +31,14 @@ import { ZoomJoinButton } from "@/components/class/zoom-join-button";
 import { OverviewEmptyState } from "@/components/overview/empty-state";
 import { Badge, type BadgeVariant } from "@/components/ui/badge";
 import { cn } from "@/lib/cn";
+import { resolveStudentAttendanceBadge } from "@/lib/lesson-attendance-badge";
 import {
 	getActiveStudentOrgId,
 	studentSessionRecordingVideoUrl,
 } from "@/lib/repos/student";
 import { subscribeActiveStudentOrg } from "@/lib/student-org-storage";
 import {
+	formatShortDayMonth,
 	formatVietnamDateFromISO,
 	VI_DAY_NAMES,
 } from "@/lib/vietnam-display-date";
@@ -555,19 +557,27 @@ export function StudentScheduleView({
 													? "ended"
 													: lesson.status;
 
-										const statusConfig = LESSON_STATUS_CONFIG[
+										const baseStatusConfig = LESSON_STATUS_CONFIG[
 											displayStatus
 										] ?? {
 											label: displayStatus,
 											variant: "outline" as const,
 											badgeClass: "text-muted-foreground",
 										};
+										const statusConfig = resolveStudentAttendanceBadge(
+											lesson,
+											baseStatusConfig,
+										);
 
+										const isUnexcusedAbsent =
+											lesson.status === "completed" &&
+											lesson.attendance === "unexcused";
 										const StatusIcon =
-											displayStatus === "completed"
+											displayStatus === "completed" && !isUnexcusedAbsent
 												? Check
 												: displayStatus === "absent" ||
-														displayStatus === "cancelled"
+														displayStatus === "cancelled" ||
+														isUnexcusedAbsent
 													? X
 													: displayStatus === "ended"
 														? Clock
@@ -661,6 +671,15 @@ export function StudentScheduleView({
 																	<Sparkles className="size-3" />
 																	Buổi kế tiếp
 																</span>
+															)}
+															{lesson.makeupFromDate && (
+																<Badge
+																	variant="outline"
+																	className="text-[11px] tabular-nums"
+																>
+																	Buổi bù (từ{" "}
+																	{formatShortDayMonth(lesson.makeupFromDate)})
+																</Badge>
 															)}
 														</div>
 

@@ -37,7 +37,7 @@ import { classSession } from "@teacher-os/db/schema/class-session";
 import { classSessionMeeting } from "@teacher-os/db/schema/class-session-meeting";
 import { enrollment } from "@teacher-os/db/schema/enrollment";
 import { invoice } from "@teacher-os/db/schema/invoice";
-import { lesson } from "@teacher-os/db/schema/lesson";
+import { attendanceAbsenceShift, lesson } from "@teacher-os/db/schema/lesson";
 import {
 	material,
 	syllabusLessonMaterial,
@@ -638,6 +638,18 @@ export async function loadSnapshot(
 					notLike(quizAttempt.studentId, "demo-student:%"),
 				),
 			),
+		db
+			.select({
+				id: attendanceAbsenceShift.id,
+				classId: attendanceAbsenceShift.classId,
+				enrollmentId: attendanceAbsenceShift.enrollmentId,
+				sourceLessonId: attendanceAbsenceShift.sourceLessonId,
+				makeupLessonId: attendanceAbsenceShift.makeupLessonId,
+				originalDate: attendanceAbsenceShift.originalDate,
+				makeupDate: attendanceAbsenceShift.makeupDate,
+			})
+			.from(attendanceAbsenceShift)
+			.where(eq(attendanceAbsenceShift.orgId, orgId)),
 	] as const;
 
 	const batchResult = financeAllowed
@@ -675,8 +687,11 @@ export async function loadSnapshot(
 		classAssignmentRows,
 		classAssignmentTargetRows,
 		submittedAttemptRows,
+		absenceShiftRows,
 	] = batchResult;
-	const invoiceRows = (batchResult[30] ?? []).map(mapInvoiceRow);
+	const invoiceRows = (batchResult[baseQueries.length] ?? []).map(
+		mapInvoiceRow,
+	);
 	const eventRows = rawEventRows.map(mapEventRow);
 	const vocabWordCountByDeck = new Map(
 		vocabWordCounts.map((row) => [row.deckId, row.wordCount]),
@@ -1090,6 +1105,15 @@ export async function loadSnapshot(
 			holidayId: row.holidayId,
 			classId: row.classId,
 			date: row.date,
+		})),
+		absenceShifts: absenceShiftRows.map((row) => ({
+			id: row.id,
+			classId: row.classId,
+			enrollmentId: row.enrollmentId,
+			sourceLessonId: row.sourceLessonId,
+			makeupLessonId: row.makeupLessonId,
+			originalDate: row.originalDate,
+			makeupDate: row.makeupDate,
 		})),
 		viewer: {
 			role: viewerRole,

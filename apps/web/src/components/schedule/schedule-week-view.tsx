@@ -99,12 +99,12 @@ export function ScheduleWeekView({
 					return (
 						<div
 							key={dn}
-							className={`day-col flex min-h-[220px] min-w-0 flex-col rounded-xl border bg-card p-3 shadow-sm ${
+							className={`day-col flex min-h-[120px] min-w-0 flex-col rounded-xl border bg-card p-3 shadow-sm max-app:min-h-0 ${
 								isToday ? "border-ring ring-[3px] ring-ring/20" : ""
 							}`}
 							data-date={dateISO}
 						>
-							<div className="flex items-center justify-between pb-3">
+							<div className="flex items-center justify-between gap-1.5 pb-2">
 								<div
 									className={`font-medium text-sm ${
 										isToday ? "" : "text-muted-foreground"
@@ -112,17 +112,27 @@ export function ScheduleWeekView({
 								>
 									{dn} {formatDayMonth(dateISO)}
 								</div>
-								{isToday && (
-									<span className="rounded-md bg-primary px-1.5 py-0.5 font-medium text-[10px] text-primary-foreground">
-										Hôm nay
-									</span>
-								)}
+								<div className="flex items-center gap-1">
+									{entries.length > 0 && (
+										<span
+											aria-hidden="true"
+											className="rounded-full bg-muted px-1.5 py-0.5 font-medium text-[10px] text-muted-foreground tabular-nums"
+										>
+											{entries.length}
+										</span>
+									)}
+									{isToday && (
+										<span className="rounded-md bg-primary px-1.5 py-0.5 font-medium text-[10px] text-primary-foreground">
+											Hôm nay
+										</span>
+									)}
+								</div>
 							</div>
 							<div className="flex min-w-0 flex-1 flex-col">
 								{entries.length === 0 &&
 									dayEvents.length === 0 &&
 									dayHolidays.length === 0 && (
-										<div className="text-muted-foreground text-xs">—</div>
+										<div className="text-muted-foreground text-xs">Trống</div>
 									)}
 								{entries.map((entry) =>
 									entry.block ? (

@@ -145,8 +145,8 @@ có chủ đích (dữ liệu thật > hình dáng design), không phải sót q
 - **Thẻ stat 3 = "Bài trong syllabus"** thay vì "Attendance rate": tổng điểm danh hợp lệ cho cả lớp
   không tổng hợp được từ dữ liệu hiện có mà không bịa; không dựng số 89% kiểu design.
 - **Thanh điểm danh 3 phân đoạn** "đã điểm danh / vắng / chưa" thay vì 3 màu present/late/absent của
-  design: `OccurrenceStatus` có `absent` (row dated v2) nên vắng đếm là ĐÃ điểm danh (phân đoạn đỏ
-  riêng), còn "late" không có dữ liệu nên không dựng (lệch có chủ đích duy nhất là bỏ late).
+  design: `sessionAttendanceTally` ưu tiên phân loại theo `attendance` (`present`/`late` → đã điểm danh,
+  `excused_shift`/`unexcused`/`excused` → phân đoạn đỏ vắng, dù `unexcused` trừ buổi như `lesson.status = "completed"`) rồi mới fallback theo `OccurrenceStatus` cho dữ liệu cũ; từ `#948`, từng hàng điểm danh hỗ trợ đủ 5 trạng thái (**Có mặt**, **Đi muộn**, **Vắng dời buổi** `X/3`, **Vắng không bù**, **Bảo lưu buổi**).
 - **Header giữ kicker `loại · lịch · hình thức`, không có `lead`**: học phí chuyển hiển thị ở tab
   Học viên (design đặt học phí trong bảng Students; app cần thấy phí cả khi chưa có học viên).
 - **Nút hành động chính trên header lớp (`Sắp xếp buổi` / `+ Thêm buổi học`)**: khi lớp đã gắn bản sao
@@ -235,3 +235,10 @@ Nguồn đối chiếu: [open-design/placement-panel-preview.html](open-design/p
 - **Thanh sticky chỉ bám trong phạm vi panel:** modal `/leads` còn các trường Trạng thái/Ghi chú phía sau panel — khi cuộn qua phần đó thanh trượt theo; control đã nằm trong scrollport nhưng dưới thanh (trình duyệt không cuộn) vẫn bị che — khắc phục tận gốc cần `scroll-padding` trên container cuộn của host (ngoài phạm vi).
 - **Nhãn nhận xét giáo viên** hiển thị "Nhận xét của Cô Mỹ gửi học viên" theo thiết kế nhưng giữ `aria-label="Nhận xét bài kiểm tra đầu vào"` (unit test/E2E ghim) — Label-in-name chưa khớp là nợ a11y có sẵn từ trước.
 - **Chuỗi giữ nguyên theo hợp đồng test:** `save-placement-grade-hint`, chữ nút "Chốt kết quả & gửi học viên"/"Cập nhật kết quả đã chốt", `placement-score-summary` ("Writing Band 6.5/9 · Speaking — · Tổng … · CEFR …").
+
+## Lịch dạy, điểm danh 5 trạng thái & tab Buổi học (#948)
+
+- **View Ngày (`/schedule`):** Gom ca học thành 3 khung giờ (**Sáng** trước 12:00, **Trưa / Chiều** 12:00–17:59, **Tối** từ 18:00; `schedule-day-period-morning|afternoon|evening`) kèm số lượng ca, loại lớp, hình thức, sĩ số HV, trạng thái Zoom và badge trạng thái buổi (kể cả `"Đã điểm danh (có vắng)"` cho ca nhóm trộn vắng; ca legacy giữ badge tổng hợp thay vì `"Đang điểm danh"`).
+- **View Tuần (`/schedule`):** Thu gọn chiều cao ô ngày trống (`min-h-[120px] max-app:min-h-0`), hiển thị số ca ở header ngày (`aria-hidden="true"`) và chữ `"Trống"` cho cột không có lịch.
+- **Điểm danh 5 trạng thái (`/attendance`, tab Buổi học, `ClassSessionModal`):** Nhóm radiogroup thống nhất 5 lựa chọn `present` (**Có mặt**), `late` (**Đi muộn**), `excused_shift` (**Vắng dời buổi**, badge đếm `(used/3)` mang `aria-hidden="true"`, khóa khi đạt `3/3`), `unexcused` (**Vắng không bù**), `excused` (**Bảo lưu buổi**, không trừ hạn mức, không sinh buổi bù); cổng học viên sync nhãn chi tiết (`Vắng dời buổi · Bù dd/MM`, `Bảo lưu buổi`, `Vắng không bù`, `Buổi bù (từ dd/MM)`) và tuyệt đối không lộ `attendanceNote`.
+- **Tab Buổi học lớp (`ClassSessionsSection`):** Đổi nhãn nút tạo link hàng loạt thành **"Tạo link Zoom tự động (N)"** (loại trừ buổi `cancelled`, `holiday`, dời lễ, và buổi toàn bộ học viên `excused_shift`) và nút thêm ngoài lịch thành **"+ Thêm buổi thủ công"** kèm dòng giải thích phân biệt vai trò 2 nút.

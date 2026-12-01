@@ -38,6 +38,12 @@ export function formatVietnamDateFromISO(iso: string): string {
 	return `${dayName}, ${dd}/${mm}`;
 }
 
+export function formatShortDayMonth(iso: string): string {
+	if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
+	const [, m, d] = iso.split("-");
+	return d && m ? `${d}/${m}` : iso;
+}
+
 /** "Thứ Hai, 05/01/2026" — kèm năm cho mốc có thể khác năm hiện tại. */
 export function formatVietnamFullDate(iso: string): string {
 	const short = formatVietnamDateFromISO(iso);

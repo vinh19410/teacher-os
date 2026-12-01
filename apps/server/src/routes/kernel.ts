@@ -33,7 +33,6 @@ import {
 	invoicePaymentCreateSchema,
 	lessonActionSchema,
 	lessonEditSchema,
-	lessonStatusForAttendance,
 	MAX_EMAIL_ATTEMPTS,
 	normalizeClassLevel,
 	occurrenceEditSchema,
@@ -41,6 +40,7 @@ import {
 	resendStudentInviteSchema,
 	STUDENT_INVITATION_ERROR_CODES,
 	sessionAttendanceSaveSchema,
+	singleLessonAttendanceSaveSchema,
 	studentCreateSchema,
 	studentInviteSchema,
 } from "@teacher-os/api/contracts";
@@ -70,7 +70,7 @@ import { classSession } from "@teacher-os/db/schema/class-session";
 import { classSessionMeeting } from "@teacher-os/db/schema/class-session-meeting";
 import { enrollment } from "@teacher-os/db/schema/enrollment";
 import { invoice } from "@teacher-os/db/schema/invoice";
-import { lesson } from "@teacher-os/db/schema/lesson";
+import { attendanceAbsenceShift, lesson } from "@teacher-os/db/schema/lesson";
 import { lessonMaterial } from "@teacher-os/db/schema/material";
 import { notificationRecord } from "@teacher-os/db/schema/notification-record";
 import { orgBankLink } from "@teacher-os/db/schema/org-bank-link";
@@ -107,6 +107,7 @@ import { type Context, Hono } from "hono";
 import type { z } from "zod";
 import type { Db, KernelCtx } from "../app";
 import type { AiGrader } from "../lib/ai-grading/grader";
+import { applyAttendanceChanges } from "../lib/attendance-service";
 import { formatSenderName } from "../lib/brand";
 import { isManualClass } from "../lib/class-mode";
 import { applyClassStartDateChange } from "../lib/class-start-date-reschedule";
@@ -569,6 +570,8 @@ export function kernelRoutes(deps: {
 				status: lesson.status,
 				classId: lesson.classId,
 				classStatus: classTable.status,
+				classSchedule: classTable.schedule,
+				classSchedulingMode: classTable.schedulingMode,
 				studentId: enrollment.studentId,
 				enrollmentClassId: enrollment.classId,
 				enrollmentStatus: enrollment.status,
@@ -2071,6 +2074,30 @@ export function kernelRoutes(deps: {
 							eq(sessionPackage.status, "active"),
 						),
 					),
+				db.delete(attendanceAbsenceShift).where(
+					and(
+						eq(attendanceAbsenceShift.orgId, ctx.orgId),
+						eq(attendanceAbsenceShift.enrollmentId, enrollmentId),
+						inArray(
+							attendanceAbsenceShift.makeupLessonId,
+							db
+								.select({ id: lesson.id })
+								.from(lesson)
+								.where(
+									and(
+										eq(lesson.orgId, ctx.orgId),
+										eq(lesson.enrollmentId, enrollmentId),
+										notInArray(lesson.status, ["completed", "absent"]),
+										isNull(lesson.attendance),
+										or(
+											isNull(lesson.attendanceNote),
+											eq(lesson.attendanceNote, ""),
+										),
+									),
+								),
+						),
+					),
+				),
 				db
 					.delete(lesson)
 					.where(
@@ -2151,7 +2178,7 @@ export function kernelRoutes(deps: {
 		}
 
 		const deletedAttempts =
-			(batchResults[3] as Array<{ mediaKey: string | null }> | undefined) ?? [];
+			(batchResults[4] as Array<{ mediaKey: string | null }> | undefined) ?? [];
 		const store = deps.getMediaStore?.();
 		if (store) {
 			for (const attemptRow of deletedAttempts) {
@@ -3894,6 +3921,7 @@ export function kernelRoutes(deps: {
 		set: Partial<typeof lesson.$inferInsert>,
 		statusFilter: boolean,
 		requireActiveClass = false,
+		blockAbsenceMakeup = false,
 	) {
 		return db
 			.update(lesson)
@@ -3921,6 +3949,11 @@ export function kernelRoutes(deps: {
 					...(requireActiveClass
 						? [
 								sql`EXISTS (SELECT 1 FROM ${classTable} WHERE ${classTable.id} = ${classId} AND ${classTable.orgId} = ${orgId} AND ${classTable.status} = 'active')`,
+							]
+						: []),
+					...(blockAbsenceMakeup
+						? [
+								sql`NOT EXISTS (SELECT 1 FROM ${attendanceAbsenceShift} aas WHERE aas.org_id = ${orgId} AND aas.makeup_lesson_id = ${lesson.id})`,
 							]
 						: []),
 				),
@@ -3968,6 +4001,28 @@ export function kernelRoutes(deps: {
 		if (row.status !== "upcoming") {
 			return c.json({ error: "lesson is not upcoming" }, 409);
 		}
+		if (nextStatus === "cancelled") {
+			const [lockedShift] = await db
+				.select({ id: attendanceAbsenceShift.id })
+				.from(attendanceAbsenceShift)
+				.where(
+					and(
+						eq(attendanceAbsenceShift.orgId, ctx.orgId),
+						eq(attendanceAbsenceShift.makeupLessonId, lessonId),
+					),
+				)
+				.limit(1);
+			if (lockedShift) {
+				return c.json(
+					{
+						error:
+							"Buổi bù do vắng dời buổi không thể hủy hoặc xóa trực tiếp — hãy đổi điểm danh ở buổi gốc.",
+						reason: "absence-makeup-locked",
+					},
+					409,
+				);
+			}
+		}
 		// Undated legacy rows carry no date to compare — the web UI gates them.
 		const today = vietnamTodayISO();
 		if (checkingIn && row.date !== null && row.date > today) {
@@ -3994,6 +4049,9 @@ export function kernelRoutes(deps: {
 					checkingIn
 						? sql`EXISTS (SELECT 1 FROM ${classTable} WHERE ${classTable.id} = ${row.classId} AND ${classTable.orgId} = ${ctx.orgId} AND ${classTable.status} = 'active')`
 						: undefined,
+					nextStatus === "cancelled"
+						? sql`NOT EXISTS (SELECT 1 FROM ${attendanceAbsenceShift} aas WHERE aas.org_id = ${ctx.orgId} AND aas.makeup_lesson_id = ${lesson.id})`
+						: undefined,
 				),
 			)
 			.returning({ id: lesson.id });
@@ -4005,6 +4063,27 @@ export function kernelRoutes(deps: {
 				}
 				if (clsAfter.status !== "active") {
 					return classPausedResponse(c);
+				}
+			} else {
+				const [lockedAfter] = await db
+					.select({ id: attendanceAbsenceShift.id })
+					.from(attendanceAbsenceShift)
+					.where(
+						and(
+							eq(attendanceAbsenceShift.orgId, ctx.orgId),
+							eq(attendanceAbsenceShift.makeupLessonId, lessonId),
+						),
+					)
+					.limit(1);
+				if (lockedAfter) {
+					return c.json(
+						{
+							error:
+								"Buổi bù do vắng dời buổi không thể hủy hoặc xóa trực tiếp — hãy đổi điểm danh ở buổi gốc.",
+							reason: "absence-makeup-locked",
+						},
+						409,
+					);
 				}
 			}
 			return c.json({ error: "lesson is not upcoming" }, 409);
@@ -4449,6 +4528,26 @@ export function kernelRoutes(deps: {
 									eq(holidaySessionShift.makeupDate, dateISO),
 								),
 							),
+						db
+							.update(attendanceAbsenceShift)
+							.set({ makeupDate: moveDateISO })
+							.where(
+								and(
+									eq(attendanceAbsenceShift.orgId, ctx.orgId),
+									eq(attendanceAbsenceShift.classId, classId),
+									eq(attendanceAbsenceShift.makeupDate, dateISO),
+								),
+							),
+						db
+							.update(attendanceAbsenceShift)
+							.set({ originalDate: moveDateISO })
+							.where(
+								and(
+									eq(attendanceAbsenceShift.orgId, ctx.orgId),
+									eq(attendanceAbsenceShift.classId, classId),
+									eq(attendanceAbsenceShift.originalDate, dateISO),
+								),
+							),
 						// #658: dọn đích CHỈ ở mức cần tránh đụng khoá chính
 						// `lesson_material_pk (classId, date, materialId)` — xoá dòng
 						// đích có materialId TRÙNG với ngày gốc. Không gate theo
@@ -4891,7 +4990,7 @@ export function kernelRoutes(deps: {
 				db
 					.update(sessionPackage)
 					.set({
-						total: sql`(SELECT count(*) FROM ${lesson} WHERE ${lesson.orgId} = ${kernelCtx.orgId} AND ${lesson.enrollmentId} = ${enr.id} AND ${lesson.status} != 'holiday')`,
+						total: sql`(SELECT count(*) FROM ${lesson} WHERE ${lesson.orgId} = ${kernelCtx.orgId} AND ${lesson.enrollmentId} = ${enr.id} AND ${lesson.status} != 'holiday' AND NOT (${lesson.status} = 'absent' AND ${lesson.attendance} = 'excused_shift'))`,
 					})
 					.where(
 						and(
@@ -5044,6 +5143,31 @@ export function kernelRoutes(deps: {
 				409,
 			);
 		}
+		if (lessonRows.length > 0) {
+			const [lockedShift] = await db
+				.select({ id: attendanceAbsenceShift.id })
+				.from(attendanceAbsenceShift)
+				.where(
+					and(
+						eq(attendanceAbsenceShift.orgId, ctx.orgId),
+						inArray(
+							attendanceAbsenceShift.makeupLessonId,
+							lessonRows.map((l) => l.id),
+						),
+					),
+				)
+				.limit(1);
+			if (lockedShift) {
+				return c.json(
+					{
+						error:
+							"Buổi bù do vắng dời buổi không thể hủy hoặc xóa trực tiếp — hãy đổi điểm danh ở buổi gốc.",
+						reason: "absence-makeup-locked",
+					},
+					409,
+				);
+			}
+		}
 
 		const now = deps.now ? deps.now() : new Date();
 		const nowMs = now.getTime();
@@ -5127,7 +5251,7 @@ export function kernelRoutes(deps: {
 				.update(classTable)
 				.set({
 					sessionsTotal: sql`(SELECT count(*) FROM class_session WHERE class_id = ${classId} AND org_id = ${ctx.orgId})`,
-					schedulingMode: sql`CASE WHEN EXISTS (SELECT 1 FROM ${syllabus} WHERE ${syllabus.classId} = ${classId} AND ${syllabus.orgId} = ${ctx.orgId}) OR EXISTS (SELECT 1 FROM ${classSessionMeeting} WHERE ${classSessionMeeting.orgId} = ${ctx.orgId} AND ${classSessionMeeting.classId} = ${classId} AND ${classSessionMeeting.date} = ${dateISO} AND ${liveR2RecordingSql(nowMs)}) THEN NULL ELSE ${classTable.schedulingMode} END`,
+					schedulingMode: sql`CASE WHEN EXISTS (SELECT 1 FROM ${syllabus} WHERE ${syllabus.classId} = ${classId} AND ${syllabus.orgId} = ${ctx.orgId}) OR EXISTS (SELECT 1 FROM ${classSessionMeeting} WHERE ${classSessionMeeting.orgId} = ${ctx.orgId} AND ${classSessionMeeting.classId} = ${classId} AND ${classSessionMeeting.date} = ${dateISO} AND ${liveR2RecordingSql(nowMs)}) OR EXISTS (SELECT 1 FROM ${attendanceAbsenceShift} aas INNER JOIN ${lesson} l ON l.id = aas.makeup_lesson_id WHERE aas.org_id = ${ctx.orgId} AND l.org_id = ${ctx.orgId} AND l.class_id = ${classId} AND l.date = ${dateISO}) THEN NULL ELSE ${classTable.schedulingMode} END`,
 				})
 				.where(
 					and(eq(classTable.orgId, ctx.orgId), eq(classTable.id, classId)),
@@ -5166,7 +5290,7 @@ export function kernelRoutes(deps: {
 				db
 					.update(sessionPackage)
 					.set({
-						total: sql`(SELECT count(*) FROM ${lesson} WHERE ${lesson.orgId} = ${ctx.orgId} AND ${lesson.enrollmentId} = ${enr.id} AND ${lesson.status} != 'holiday')`,
+						total: sql`(SELECT count(*) FROM ${lesson} WHERE ${lesson.orgId} = ${ctx.orgId} AND ${lesson.enrollmentId} = ${enr.id} AND ${lesson.status} != 'holiday' AND NOT (${lesson.status} = 'absent' AND ${lesson.attendance} = 'excused_shift'))`,
 					})
 					.where(
 						and(
@@ -5276,12 +5400,44 @@ export function kernelRoutes(deps: {
 		if (nextStatus === "completed" && dateISO > vietnamTodayISO()) {
 			return futureSession(c);
 		}
+		if (nextStatus === "cancelled") {
+			const [lockedShift] = await db
+				.select({ id: attendanceAbsenceShift.id })
+				.from(attendanceAbsenceShift)
+				.innerJoin(
+					lesson,
+					and(
+						eq(attendanceAbsenceShift.makeupLessonId, lesson.id),
+						eq(lesson.orgId, orgId),
+					),
+				)
+				.where(
+					and(
+						eq(attendanceAbsenceShift.orgId, orgId),
+						eq(lesson.classId, classId),
+						eq(lesson.date, dateISO),
+						eq(lesson.status, "upcoming"),
+					),
+				)
+				.limit(1);
+			if (lockedShift) {
+				return c.json(
+					{
+						error:
+							"Buổi bù do vắng dời buổi không thể hủy hoặc xóa trực tiếp — hãy đổi điểm danh ở buổi gốc.",
+						reason: "absence-makeup-locked",
+					},
+					409,
+				);
+			}
+		}
 		// #454: chụp người nhận trước khi hủy ghi đè trạng thái bucket.
 		const notifyStudentIds =
 			nextStatus === "cancelled" && classStatus === "active"
 				? await bucketStudentIds(db, classId, dateISO, orgId)
 				: [];
 		const requireActiveClass = nextStatus === "completed";
+		const blockAbsenceMakeup = nextStatus === "cancelled";
 		const rows = await occurrenceUpdate(
 			db,
 			classId,
@@ -5290,7 +5446,39 @@ export function kernelRoutes(deps: {
 			{ status: nextStatus },
 			true,
 			requireActiveClass,
+			blockAbsenceMakeup,
 		);
+		if (blockAbsenceMakeup && rows.length === 0) {
+			const [lockedAfter] = await db
+				.select({ id: attendanceAbsenceShift.id })
+				.from(attendanceAbsenceShift)
+				.innerJoin(
+					lesson,
+					and(
+						eq(attendanceAbsenceShift.makeupLessonId, lesson.id),
+						eq(lesson.orgId, orgId),
+					),
+				)
+				.where(
+					and(
+						eq(attendanceAbsenceShift.orgId, orgId),
+						eq(lesson.classId, classId),
+						eq(lesson.date, dateISO),
+						eq(lesson.status, "upcoming"),
+					),
+				)
+				.limit(1);
+			if (lockedAfter) {
+				return c.json(
+					{
+						error:
+							"Buổi bù do vắng dời buổi không thể hủy hoặc xóa trực tiếp — hãy đổi điểm danh ở buổi gốc.",
+						reason: "absence-makeup-locked",
+					},
+					409,
+				);
+			}
+		}
 		if (requireActiveClass && rows.length === 0) {
 			const clsAfter = await findClass(db, classId, orgId);
 			if (!clsAfter) {
@@ -5395,133 +5583,103 @@ export function kernelRoutes(deps: {
 		if (!cls) {
 			return c.json({ error: "class not found", reason: "not-found" }, 404);
 		}
-		if (cls.status !== "active") {
-			return classPausedResponse(c);
+
+		const result = await applyAttendanceChanges({
+			db,
+			orgId: ctx.orgId,
+			cls: {
+				id: cls.id,
+				status: cls.status,
+				schedule: cls.schedule,
+				schedulingMode: cls.schedulingMode,
+			},
+			dateISO,
+			entries: body.data.entries,
+			mode: "session",
+			now: deps.now ? deps.now() : new Date(),
+		});
+		if (!result.ok) {
+			return c.json(result.body, result.status);
 		}
+		return c.json({
+			updated: result.updated,
+			recorded: true,
+			makeupDatesByLessonId: result.makeupDatesByLessonId,
+		});
+	});
 
-		const today = vietnamTodayISO();
-		if (dateISO > today) {
-			return futureSession(c);
+	kernel.put("/lessons/:id/attendance", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		const body = await readBody(c, singleLessonAttendanceSaveSchema);
+		if (!body.ok) return body.response;
+
+		const lessonId = c.req.param("id");
+		const db = deps.getDb();
+		const row = await findLessonAction(db, lessonId, ctx.orgId);
+		if (!row) {
+			return c.json({ error: "lesson not found" }, 404);
 		}
-
-		const rosterRows = await db
-			.select({ id: lesson.id })
-			.from(lesson)
-			.innerJoin(
-				enrollment,
-				and(
-					eq(lesson.enrollmentId, enrollment.id),
-					eq(enrollment.classId, lesson.classId),
-					eq(enrollment.orgId, ctx.orgId),
-					eq(enrollment.status, "active"),
-				),
-			)
-			.where(
-				and(
-					eq(lesson.orgId, ctx.orgId),
-					eq(lesson.classId, classId),
-					eq(lesson.date, dateISO),
-					// TOS-11: buổi `holiday` (Nghỉ lễ — Đã dời lịch) không diễn ra,
-					// không nằm trong roster điểm danh.
-					ne(lesson.status, "cancelled"),
-					ne(lesson.status, "holiday"),
-				),
-			);
-		if (rosterRows.length === 0) {
-			return c.json(
-				{ error: "occurrence not found", reason: "not-found" },
-				404,
-			);
+		const scope = resolveReminderScope();
+		if (scope.kind === "assigned" && !scope.classIds.includes(row.classId)) {
+			return c.json({ error: "lesson not found" }, 404);
 		}
-
-		const { entries } = body.data;
-		const rosterIdSet = new Set(rosterRows.map((r) => r.id));
-		const sentIdSet = new Set(entries.map((e) => e.lessonId));
-
-		for (const sentId of sentIdSet) {
-			if (!rosterIdSet.has(sentId)) {
-				return c.json(
-					{ error: "unknown lesson", reason: "unknown-lesson" },
-					422,
-				);
-			}
+		if (row.enrollmentClassId !== row.classId) {
+			return c.json({ error: "lesson enrollment mismatch" }, 409);
 		}
-
-		const missing = rosterRows
-			.map((r) => r.id)
-			.filter((id) => !sentIdSet.has(id));
-		if (missing.length > 0) {
+		if (row.enrollmentStatus === "removed") {
 			return c.json(
 				{
-					error: "incomplete roster",
-					reason: "incomplete-roster",
-					missing,
+					error: "Học viên đã bị xóa khỏi lớp.",
+					code: ENROLLMENT_ERROR_CODES.ALREADY_REMOVED,
+				},
+				409,
+			);
+		}
+		if (row.status === "cancelled" || row.status === "holiday") {
+			return c.json(
+				{ error: "lesson cannot be attended", reason: "invalid-status" },
+				409,
+			);
+		}
+		if (row.date === null) {
+			return c.json(
+				{
+					error: "Buổi học chưa có ngày cố định.",
+					reason: "undated-lesson",
 				},
 				422,
 			);
 		}
 
-		// D1 không có .transaction() tương tác; ghi bằng một db.batch nguyên tử
-		// kèm roster-snapshot guard trong WHERE. Nếu roster đổi giữa lúc đọc và
-		// ghi (ví dụ kích hoạt enrollment muộn thêm dòng upcoming), guard count
-		// lệch cho mọi câu lệnh -> toàn batch cập nhật 0 dòng -> trả 409.
-		const rosterCountGuard = sql`(SELECT count(*) FROM ${lesson} INNER JOIN ${enrollment} ON ${lesson.enrollmentId} = ${enrollment.id} AND ${enrollment.classId} = ${lesson.classId} WHERE ${lesson.orgId} = ${ctx.orgId} AND ${lesson.classId} = ${classId} AND ${lesson.date} = ${dateISO} AND ${lesson.status} != 'cancelled' AND ${lesson.status} != 'holiday' AND ${enrollment.status} = 'active') = ${entries.length}`;
-
-		const statements = entries.map((entry) =>
-			db
-				.update(lesson)
-				.set({
-					status: lessonStatusForAttendance(entry.attendance),
-					attendance: entry.attendance,
-					attendanceNote: entry.note,
-				})
-				.where(
-					and(
-						eq(lesson.id, entry.lessonId),
-						eq(lesson.orgId, ctx.orgId),
-						eq(lesson.classId, classId),
-						eq(lesson.date, dateISO),
-						ne(lesson.status, "cancelled"),
-						// TOS-11: dòng `holiday` không bao giờ nhận điểm danh.
-						ne(lesson.status, "holiday"),
-						lte(lesson.date, today),
-						inArray(
-							lesson.enrollmentId,
-							db
-								.select({ id: enrollment.id })
-								.from(enrollment)
-								.where(
-									and(
-										eq(enrollment.classId, classId),
-										eq(enrollment.orgId, ctx.orgId),
-										eq(enrollment.status, "active"),
-									),
-								),
-						),
-						rosterCountGuard,
-						sql`EXISTS (SELECT 1 FROM ${classTable} WHERE ${classTable.id} = ${classId} AND ${classTable.orgId} = ${ctx.orgId} AND ${classTable.status} = 'active')`,
-					),
-				)
-				.returning({ id: lesson.id }),
-		);
-		const [first, ...rest] = statements;
-		if (!first) {
-			return c.json({ error: "invalid body" }, 400);
+		const result = await applyAttendanceChanges({
+			db,
+			orgId: ctx.orgId,
+			cls: {
+				id: row.classId,
+				status: row.classStatus,
+				schedule: row.classSchedule,
+				schedulingMode: row.classSchedulingMode,
+			},
+			dateISO: row.date,
+			entries: [
+				{
+					lessonId,
+					attendance: body.data.attendance,
+					note: body.data.note ?? "",
+				},
+			],
+			mode: "single",
+			now: deps.now ? deps.now() : new Date(),
+		});
+		if (!result.ok) {
+			return c.json(result.body, result.status);
 		}
-		const results = await db.batch([first, ...rest]);
-		const updated = results.reduce((acc, rows) => acc + rows.length, 0);
-		if (updated !== entries.length) {
-			const clsAfter = await findClass(db, classId, ctx.orgId);
-			if (!clsAfter) {
-				return c.json({ error: "class not found", reason: "not-found" }, 404);
-			}
-			if (clsAfter.status !== "active") {
-				return classPausedResponse(c);
-			}
-			return c.json({ error: "roster changed", reason: "roster-changed" }, 409);
-		}
-
-		return c.json({ updated, recorded: true });
+		return c.json({
+			updated: result.updated,
+			recorded: true,
+			makeupDate: result.makeupDatesByLessonId[lessonId] ?? null,
+		});
 	});
 
 	// Issue #60 — creation is non-idempotent, consistent with POST /api/syllabus-templates.

@@ -675,6 +675,8 @@ function ClassDetailRoute() {
 								syllabus={sy}
 								classSessions={classSessionsForClass}
 								holidayShifts={data.holidayShifts}
+								absenceShifts={data.absenceShifts}
+								enrollments={data.enrollments}
 								sessionMeetings={data.sessionMeetings}
 								classAssignments={classAssignments}
 								onOpenAssignForSession={(dateISO) => {

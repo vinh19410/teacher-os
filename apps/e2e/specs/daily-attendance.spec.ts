@@ -106,8 +106,8 @@ test("AC-002: lọc theo ngày trên URL, buổi huỷ không hiện, tải ≤ 
 	});
 
 	await groupAn.getByRole("radio", { name: "Có mặt" }).click();
-	await groupBinh.getByRole("radio", { name: "Vắng có phép" }).click();
-	await groupCuong.getByRole("radio", { name: "Vắng không phép" }).click();
+	await groupBinh.getByRole("radio", { name: "Bảo lưu buổi" }).click();
+	await groupCuong.getByRole("radio", { name: "Vắng không bù" }).click();
 
 	let putFired = false;
 	const onRequest = (req: { method(): string; url(): string }) => {
@@ -340,12 +340,12 @@ test.describe("AC-003 mark all present (TOS-8)", () => {
 			await expect(radio).toHaveAttribute("aria-checked", "true");
 		}
 
-		// Chỉnh Nam sang Vắng có phép rồi lưu; URL không đổi, toast ≤ 2s.
+		// Chỉnh Nam sang Bảo lưu buổi rồi lưu; URL không đổi, toast ≤ 2s.
 		await page
 			.getByRole("radiogroup", {
 				name: "Trạng thái điểm danh của Trần Hoàng Nam",
 			})
-			.getByRole("radio", { name: "Vắng có phép" })
+			.getByRole("radio", { name: "Bảo lưu buổi" })
 			.click();
 		const urlBeforeSave = page.url();
 		await page.getByRole("button", { name: "Lưu điểm danh ca học" }).click();
@@ -362,7 +362,7 @@ test.describe("AC-003 mark all present (TOS-8)", () => {
 				.getByRole("radiogroup", {
 					name: "Trạng thái điểm danh của Trần Hoàng Nam",
 				})
-				.getByRole("radio", { name: "Vắng có phép" }),
+				.getByRole("radio", { name: "Bảo lưu buổi" }),
 		).toHaveAttribute("aria-checked", "true");
 
 		// API: Nam = excused/absent; An giữ Đi muộn (late/completed); 2 người
@@ -508,10 +508,10 @@ test.describe("AC-003 mark all present (TOS-8)", () => {
 				await bulk.click();
 			}
 
-			// Chỉnh 1 học viên sang Vắng không phép (radio đầu của ca đang mở).
+			// Chỉnh 1 học viên sang Vắng không bù (radio đầu của ca đang mở).
 			await page
 				.getByRole("radiogroup")
-				.getByRole("radio", { name: "Vắng không phép" })
+				.getByRole("radio", { name: "Vắng không bù" })
 				.first()
 				.click();
 			await page.getByRole("button", { name: "Lưu điểm danh ca học" }).click();
@@ -755,4 +755,87 @@ test("nợ điểm danh 6 buổi quá khứ (#959): banner đỏ trên tab ngày
 	};
 	expect(afterBody.attendance.pending).toBe(5);
 	expect(afterBody.attendance.overdue).toBe(5);
+});
+
+test("#948: Vắng dời buổi tạo buổi bù cuối khóa, hiển thị Đã dời sang dd/MM và khóa ở 3/3", async ({
+	page,
+}) => {
+	const teacherEmail = await signUpViaApi(page);
+	const startDate = isoInDaysFromTodayVN(-21);
+	const dates = [
+		startDate,
+		isoInDaysFromTodayVN(-14),
+		isoInDaysFromTodayVN(-7),
+		TODAY,
+	];
+	const classId = await seedDatedClass(page, {
+		name: "IELTS Quota 1-1",
+		startDate,
+		schedule: { start: "18:00", end: "19:30" },
+		sessionsTotal: 4,
+		students: {
+			teacherEmail,
+			names: ["Minh Anh Dời Buổi"],
+		},
+	});
+
+	for (let i = 0; i < 3; i++) {
+		await page.goto(`/teacher/attendance?date=${dates[i]}`);
+		const rowBtn = page.getByRole("button", { name: /IELTS Quota 1-1/ });
+		await expect(rowBtn).toBeVisible();
+		const group = page.getByRole("radiogroup", {
+			name: "Trạng thái điểm danh của Minh Anh Dời Buổi",
+		});
+		if (!(await group.isVisible())) {
+			await rowBtn.click();
+		}
+		const shiftRadio = group.getByRole("radio", { name: /Vắng dời buổi/ });
+		await expect(shiftRadio).toBeEnabled();
+		await expect(shiftRadio).toContainText(`${i}/3`);
+		await shiftRadio.click();
+
+		await page.getByRole("button", { name: "Lưu điểm danh ca học" }).click();
+		await expect(page.getByText("Đã lưu điểm danh")).toBeVisible({
+			timeout: 3000,
+		});
+		// Sau khi lưu, /attendance thu gọn ca vừa lưu -> mở lại ca để kiểm badge Đã dời sang dd/MM và quota tăng lên i+1/3.
+		if (!(await group.isVisible())) {
+			await rowBtn.click();
+		}
+		await expect(page.getByText(/Đã dời sang \d{2}\/\d{2}/)).toBeVisible();
+		await expect(shiftRadio).toContainText(`${i + 1}/3`);
+	}
+
+	// Xác nhận trong /api/kernel có tổng cộng 7 lessons (4 gốc + 3 buổi bù upcoming) và 3 absenceShifts.
+	const kernelRes = await page.request.get(`${API_ORIGIN}/api/kernel`, {
+		headers: { Origin: WEB_ORIGIN },
+	});
+	expect(kernelRes.status()).toBe(200);
+	const snap = (await kernelRes.json()) as {
+		lessons?: Array<{ classId: string; status: string }>;
+		absenceShifts?: Array<{ classId: string }>;
+	};
+	const classLessons = (snap.lessons ?? []).filter(
+		(l) => l.classId === classId,
+	);
+	expect(classLessons).toHaveLength(7);
+	expect(classLessons.filter((l) => l.status === "upcoming")).toHaveLength(4);
+	expect(
+		(snap.absenceShifts ?? []).filter((s) => s.classId === classId),
+	).toHaveLength(3);
+
+	// Buổi thứ 4: quota đã 3/3 -> Vắng dời buổi bị khóa.
+	await page.goto(`/teacher/attendance?date=${dates[3]}`);
+	const row4 = page.getByRole("button", { name: /IELTS Quota 1-1/ });
+	const group4 = page.getByRole("radiogroup", {
+		name: "Trạng thái điểm danh của Minh Anh Dời Buổi",
+	});
+	if (!(await group4.isVisible())) {
+		await row4.click();
+	}
+	const lockedShiftRadio = group4.getByRole("radio", {
+		name: /Vắng dời buổi/,
+	});
+	await expect(lockedShiftRadio).toContainText("3/3");
+	await expect(lockedShiftRadio).toBeDisabled();
 });

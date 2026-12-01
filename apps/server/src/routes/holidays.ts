@@ -1,3 +1,4 @@
+import { planAbsenceMakeupSlot } from "@teacher-os/api/absence-shift";
 import {
 	CLASS_ERROR_CODES,
 	HOLIDAY_ERROR_CODES,
@@ -18,7 +19,7 @@ import { classTable } from "@teacher-os/db/schema/class";
 import { classAssignment } from "@teacher-os/db/schema/class-assignment";
 import { classSessionMeeting } from "@teacher-os/db/schema/class-session-meeting";
 import { enrollment } from "@teacher-os/db/schema/enrollment";
-import { lesson } from "@teacher-os/db/schema/lesson";
+import { attendanceAbsenceShift, lesson } from "@teacher-os/db/schema/lesson";
 import { lessonMaterial } from "@teacher-os/db/schema/material";
 import { notif } from "@teacher-os/db/schema/notif";
 import {
@@ -60,13 +61,33 @@ interface ApplicableClass {
 	id: string;
 	name: string;
 	schedule: string;
+	schedulingMode: string;
 }
 
 interface PlanClassLessonRow {
+	id: string;
 	classId: string;
 	date: string | null;
+	day: number;
+	time: string;
+	dur: number;
 	status: string;
 	enrollmentId: string;
+	zoom: string;
+}
+
+interface PersonalMakeupMove {
+	shiftId: string;
+	classId: string;
+	enrollmentId: string;
+	lessonId: string;
+	oldDate: string;
+	newDate: string;
+	newDay: number;
+	newTime: string;
+	newDur: number;
+	zoom: string;
+	oldDateHasOtherActive: boolean;
 }
 
 /** dd/MM HH:mm theo giờ VN — Workers chạy UTC, getter local lệch ngày
@@ -87,8 +108,9 @@ async function planHashOf(
 	mode: HolidayMode,
 	shifts: PlannedShift[],
 	cancellations: PlannedCancellation[],
+	personalMakeupMoves: readonly PersonalMakeupMove[] = [],
 ): Promise<string> {
-	const payload =
+	const basePayload =
 		mode === "cancel"
 			? `cancel\n${cancellations
 					.map((c) => `${c.classId}|${c.date}|${c.enrollmentIds.length}`)
@@ -99,9 +121,16 @@ async function planHashOf(
 							`${shift.classId}|${shift.originalDate}|${shift.makeupDate}|${shift.enrollmentIds.length}`,
 					)
 					.join("\n");
+	const absPayload =
+		personalMakeupMoves.length > 0
+			? `\nabs:${[...personalMakeupMoves]
+					.sort((a, b) => a.lessonId.localeCompare(b.lessonId))
+					.map((m) => `${m.shiftId}|${m.lessonId}|${m.oldDate}|${m.newDate}`)
+					.join("\n")}`
+			: "";
 	const digest = await crypto.subtle.digest(
 		"SHA-256",
-		new TextEncoder().encode(payload),
+		new TextEncoder().encode(`${basePayload}${absPayload}`),
 	);
 	return [...new Uint8Array(digest)]
 		.map((byte) => byte.toString(16).padStart(2, "0"))
@@ -121,6 +150,7 @@ async function loadApplicableClasses(
 				id: classTable.id,
 				name: classTable.name,
 				schedule: classTable.schedule,
+				schedulingMode: classTable.schedulingMode,
 			})
 			.from(classTable)
 			.where(and(eq(classTable.orgId, orgId), eq(classTable.status, "active")));
@@ -134,6 +164,7 @@ async function loadApplicableClasses(
 				id: classTable.id,
 				name: classTable.name,
 				schedule: classTable.schedule,
+				schedulingMode: classTable.schedulingMode,
 				status: classTable.status,
 			})
 			.from(classTable)
@@ -142,10 +173,52 @@ async function loadApplicableClasses(
 	}
 	if (found.length !== wanted.length) return "class-not-found";
 	if (found.some((row) => row.status !== "active")) return "class-paused";
-	return found.map(({ id, name, schedule }) => ({ id, name, schedule }));
+	return found.map(({ id, name, schedule, schedulingMode }) => ({
+		id,
+		name,
+		schedule,
+		schedulingMode,
+	}));
 }
 
 const activeEnrollmentLessonSql = sql`EXISTS (SELECT 1 FROM ${enrollment} e WHERE e.id = ${lesson.enrollmentId} AND e.status = 'active')`;
+const notAbsenceMakeupSql = sql`NOT EXISTS (SELECT 1 FROM ${attendanceAbsenceShift} aas WHERE aas.org_id = ${lesson.orgId} AND aas.makeup_lesson_id = ${lesson.id})`;
+
+async function loadAbsenceShiftsByClassIds(
+	db: Db,
+	orgId: string,
+	classIds: string[],
+) {
+	const shifts: Array<{
+		id: string;
+		classId: string;
+		enrollmentId: string;
+		makeupLessonId: string;
+		originalDate: string;
+		makeupDate: string;
+	}> = [];
+	for (let i = 0; i < classIds.length; i += D1_IN_ARRAY_CHUNK) {
+		const slice = classIds.slice(i, i + D1_IN_ARRAY_CHUNK);
+		const chunk = await db
+			.select({
+				id: attendanceAbsenceShift.id,
+				classId: attendanceAbsenceShift.classId,
+				enrollmentId: attendanceAbsenceShift.enrollmentId,
+				makeupLessonId: attendanceAbsenceShift.makeupLessonId,
+				originalDate: attendanceAbsenceShift.originalDate,
+				makeupDate: attendanceAbsenceShift.makeupDate,
+			})
+			.from(attendanceAbsenceShift)
+			.where(
+				and(
+					eq(attendanceAbsenceShift.orgId, orgId),
+					inArray(attendanceAbsenceShift.classId, slice),
+				),
+			);
+		shifts.push(...chunk);
+	}
+	return shifts;
+}
 
 /** Lesson của các lớp (loader bước 2) — chỉ cột planner cần, chunk 50. */
 async function loadClassLessons(
@@ -158,10 +231,15 @@ async function loadClassLessons(
 		const slice = classIds.slice(i, i + D1_IN_ARRAY_CHUNK);
 		const chunk = await db
 			.select({
+				id: lesson.id,
 				classId: lesson.classId,
 				date: lesson.date,
+				day: lesson.day,
+				time: lesson.time,
+				dur: lesson.dur,
 				status: lesson.status,
 				enrollmentId: lesson.enrollmentId,
+				zoom: lesson.zoom,
 			})
 			.from(lesson)
 			.innerJoin(
@@ -249,12 +327,14 @@ async function buildPlan(
 	db: Db,
 	orgId: string,
 	draft: HolidayDraft,
+	now?: Date,
 ): Promise<
-	| { ok: false; reason: "class-not-found" | "class-paused" }
+	| { ok: false; reason: "class-not-found" | "class-paused" | "no-makeup-slot" }
 	| {
 			ok: true;
 			shifts: PlannedShift[];
 			cancellations: PlannedCancellation[];
+			personalMakeupMoves: PersonalMakeupMove[];
 			preview: HolidayPreview;
 	  }
 > {
@@ -262,45 +342,175 @@ async function buildPlan(
 	if (classes === "class-not-found" || classes === "class-paused") {
 		return { ok: false, reason: classes };
 	}
-	const lessons =
-		classes.length > 0
-			? await loadClassLessons(
-					db,
-					orgId,
-					classes.map((cls) => cls.id),
-				)
-			: [];
-	const lessonsByClass = new Map<string, PlanClassLessonRow[]>();
-	for (const row of lessons) {
-		const list = lessonsByClass.get(row.classId);
-		if (list) list.push(row);
-		else lessonsByClass.set(row.classId, [row]);
-	}
-	const existingHolidayDates = await loadExistingHolidayDates(
-		db,
-		orgId,
-		classes.map((cls) => cls.id),
+	const classIds = classes.map((cls) => cls.id);
+	const [lessons, absenceShifts, existingHolidayDates] = await Promise.all([
+		classes.length > 0 ? loadClassLessons(db, orgId, classIds) : [],
+		classes.length > 0 ? loadAbsenceShiftsByClassIds(db, orgId, classIds) : [],
+		loadExistingHolidayDates(db, orgId, classIds),
+	]);
+	const absenceMakeupLessonIds = new Set(
+		absenceShifts.map((s) => s.makeupLessonId),
 	);
+	const lessonsByClass = new Map<string, PlanClassLessonRow[]>();
+	const lessonsByEnrollment = new Map<string, PlanClassLessonRow[]>();
+	const lessonById = new Map<string, PlanClassLessonRow>();
+	for (const row of lessons) {
+		lessonById.set(row.id, row);
+		const clsList = lessonsByClass.get(row.classId);
+		if (clsList) clsList.push(row);
+		else lessonsByClass.set(row.classId, [row]);
+		const enrList = lessonsByEnrollment.get(row.enrollmentId);
+		if (enrList) enrList.push(row);
+		else lessonsByEnrollment.set(row.enrollmentId, [row]);
+	}
+	const todayISO = vietnamTodayISO(now);
 	const planned = planHolidayShift({
 		range: { fromDate: draft.fromDate, toDate: draft.toDate },
 		classes: classes.map((cls) => ({
 			id: cls.id,
 			name: cls.name,
 			schedule: cls.schedule,
-			lessons: lessonsByClass.get(cls.id) ?? [],
+			lessons: (lessonsByClass.get(cls.id) ?? []).map((row) => ({
+				id: row.id,
+				date: row.date,
+				status: row.status,
+				enrollmentId: row.enrollmentId,
+				isAbsenceMakeup: absenceMakeupLessonIds.has(row.id),
+			})),
 		})),
 		existingHolidayDates,
-		todayISO: vietnamTodayISO(),
+		todayISO,
 		mode: draft.mode,
 	});
+
+	// #948: Dời in-place các buổi bù cá nhân (attendance_absence_shift) rơi vào
+	// khoảng ngày nghỉ (áp dụng cho cả mode "shift" lẫn "cancel").
+	const classById = new Map(classes.map((cls) => [cls.id, cls]));
+	const extraDatesByEnrollment = new Map<string, Set<string>>();
+	const extraDatesByClass = new Map<string, Set<string>>();
+	for (const s of planned.shifts) {
+		let classSet = extraDatesByClass.get(s.classId);
+		if (!classSet) {
+			classSet = new Set<string>();
+			extraDatesByClass.set(s.classId, classSet);
+		}
+		classSet.add(s.makeupDate);
+		for (const enrId of s.enrollmentIds) {
+			let set = extraDatesByEnrollment.get(enrId);
+			if (!set) {
+				set = new Set<string>();
+				extraDatesByEnrollment.set(enrId, set);
+			}
+			set.add(s.makeupDate);
+		}
+	}
+	const personalMakeupMoves: PersonalMakeupMove[] = [];
+	const sortedAbsenceShifts = [...absenceShifts].sort((a, b) =>
+		`${a.classId}|${a.makeupDate}|${a.id}`.localeCompare(
+			`${b.classId}|${b.makeupDate}|${b.id}`,
+		),
+	);
+	for (const abShift of sortedAbsenceShifts) {
+		const mkLesson = lessonById.get(abShift.makeupLessonId);
+		if (mkLesson?.status !== "upcoming" || !mkLesson.date) {
+			continue;
+		}
+		if (mkLesson.date < draft.fromDate || mkLesson.date > draft.toDate) {
+			continue;
+		}
+		const cls = classById.get(mkLesson.classId);
+		if (!cls) continue;
+
+		const enrLessons = lessonsByEnrollment.get(mkLesson.enrollmentId) ?? [];
+		const occupied = new Set<string>(
+			enrLessons.map((r) => r.date).filter((d): d is string => Boolean(d)),
+		);
+		for (const extra of extraDatesByEnrollment.get(mkLesson.enrollmentId) ??
+			[]) {
+			occupied.add(extra);
+		}
+		for (const extra of extraDatesByClass.get(cls.id) ?? []) {
+			occupied.add(extra);
+		}
+		const holidayDates = new Set<string>(
+			existingHolidayDates.get(cls.id)?.keys() ?? [],
+		);
+		for (let d = draft.fromDate; d <= draft.toDate; d = addDaysISO(d, 1)) {
+			holidayDates.add(d);
+		}
+
+		const nextSlot = planAbsenceMakeupSlot({
+			classSchedule: cls.schedule,
+			schedulingMode: cls.schedulingMode,
+			sourceLesson: {
+				date: mkLesson.date,
+				day: mkLesson.day,
+				time: mkLesson.time,
+				dur: mkLesson.dur,
+			},
+			enrollmentLessonDates: [...occupied],
+			holidayDates,
+			todayISO,
+		});
+		if (!nextSlot) {
+			return { ok: false, reason: "no-makeup-slot" };
+		}
+
+		let enrExtra = extraDatesByEnrollment.get(mkLesson.enrollmentId);
+		if (!enrExtra) {
+			enrExtra = new Set<string>();
+			extraDatesByEnrollment.set(mkLesson.enrollmentId, enrExtra);
+		}
+		enrExtra.add(nextSlot.date);
+
+		personalMakeupMoves.push({
+			shiftId: abShift.id,
+			classId: cls.id,
+			enrollmentId: mkLesson.enrollmentId,
+			lessonId: mkLesson.id,
+			oldDate: mkLesson.date,
+			newDate: nextSlot.date,
+			newDay: nextSlot.day,
+			newTime: nextSlot.time,
+			newDur: nextSlot.dur,
+			zoom: mkLesson.zoom,
+			oldDateHasOtherActive: false,
+		});
+	}
+
+	const movedPersonalLessonIds = new Set(
+		personalMakeupMoves.map((m) => m.lessonId),
+	);
+	const holidayAffectedOldDates = new Set(
+		draft.mode === "cancel"
+			? planned.cancellations.map((c) => `${c.classId}|${c.date}`)
+			: planned.shifts.map((s) => `${s.classId}|${s.originalDate}`),
+	);
+	for (const move of personalMakeupMoves) {
+		const key = `${move.classId}|${move.oldDate}`;
+		move.oldDateHasOtherActive = (lessonsByClass.get(move.classId) ?? []).some(
+			(r) => {
+				if (r.date !== move.oldDate) return false;
+				if (r.status === "cancelled" || r.status === "holiday") return false;
+				if (movedPersonalLessonIds.has(r.id)) return false;
+				if (r.status === "upcoming" && holidayAffectedOldDates.has(key)) {
+					return false;
+				}
+				return true;
+			},
+		);
+	}
+
 	const affectedClassIds = new Set([
 		...planned.shifts.map((s) => s.classId),
 		...planned.cancellations.map((c) => c.classId),
+		...personalMakeupMoves.map((m) => m.classId),
 	]);
 	return {
 		ok: true,
 		shifts: planned.shifts,
 		cancellations: planned.cancellations,
+		personalMakeupMoves,
 		preview: {
 			shifts: planned.shifts.map(({ enrollmentIds, ...shift }) => {
 				void enrollmentIds;
@@ -319,6 +529,7 @@ async function buildPlan(
 				draft.mode,
 				planned.shifts,
 				planned.cancellations,
+				personalMakeupMoves,
 			),
 		},
 	};
@@ -476,7 +687,7 @@ function cancelStatements(
 	holidayId: string,
 	cancellation: PlannedCancellation,
 ) {
-	const guard = sql`CASE WHEN (SELECT count(*) FROM ${lesson} WHERE ${lesson.orgId} = ${orgId} AND ${lesson.classId} = ${cancellation.classId} AND ${lesson.date} = ${cancellation.date} AND ${lesson.status} = 'upcoming' AND ${activeEnrollmentLessonSql}) = ${cancellation.enrollmentIds.length} AND (SELECT count(*) FROM ${lesson} WHERE ${lesson.orgId} = ${orgId} AND ${lesson.classId} = ${cancellation.classId} AND ${lesson.date} = ${cancellation.date} AND ${lesson.status} != 'upcoming' AND ${activeEnrollmentLessonSql}) = 0 AND (SELECT count(*) FROM ${holidaySessionCancel} WHERE ${holidaySessionCancel.classId} = ${cancellation.classId} AND ${holidaySessionCancel.date} = ${cancellation.date}) = 0 AND EXISTS (SELECT 1 FROM ${classTable} WHERE ${classTable.id} = ${cancellation.classId} AND ${classTable.orgId} = ${orgId} AND ${classTable.status} = 'active') THEN ${cancellation.date} ELSE NULL END`;
+	const guard = sql`CASE WHEN (SELECT count(*) FROM ${lesson} WHERE ${lesson.orgId} = ${orgId} AND ${lesson.classId} = ${cancellation.classId} AND ${lesson.date} = ${cancellation.date} AND ${lesson.status} = 'upcoming' AND ${activeEnrollmentLessonSql} AND ${notAbsenceMakeupSql}) = ${cancellation.enrollmentIds.length} AND (SELECT count(*) FROM ${lesson} WHERE ${lesson.orgId} = ${orgId} AND ${lesson.classId} = ${cancellation.classId} AND ${lesson.date} = ${cancellation.date} AND ${lesson.status} != 'upcoming' AND ${activeEnrollmentLessonSql} AND ${notAbsenceMakeupSql}) = 0 AND (SELECT count(*) FROM ${holidaySessionCancel} WHERE ${holidaySessionCancel.classId} = ${cancellation.classId} AND ${holidaySessionCancel.date} = ${cancellation.date}) = 0 AND EXISTS (SELECT 1 FROM ${classTable} WHERE ${classTable.id} = ${cancellation.classId} AND ${classTable.orgId} = ${orgId} AND ${classTable.status} = 'active') THEN ${cancellation.date} ELSE NULL END`;
 	return [
 		db.insert(holidaySessionCancel).values({
 			id: crypto.randomUUID(),
@@ -495,6 +706,7 @@ function cancelStatements(
 					eq(lesson.date, cancellation.date),
 					eq(lesson.status, "upcoming"),
 					activeEnrollmentLessonSql,
+					notAbsenceMakeupSql,
 				),
 			),
 		db
@@ -524,6 +736,7 @@ async function loadMeetingsForClassDatePairs(
 		string,
 		{
 			zoomMeetingId: string | null;
+			joinUrl: string;
 			recordingStorageKey: string | null;
 			recordingExpiresAt: Date | null;
 		}
@@ -538,6 +751,7 @@ async function loadMeetingsForClassDatePairs(
 				classId: classSessionMeeting.classId,
 				date: classSessionMeeting.date,
 				zoomMeetingId: classSessionMeeting.zoomMeetingId,
+				joinUrl: classSessionMeeting.joinUrl,
 				recordingStorageKey: classSessionMeeting.recordingStorageKey,
 				recordingExpiresAt: classSessionMeeting.recordingExpiresAt,
 			})
@@ -638,7 +852,7 @@ export function holidayRoutes(deps: {
 
 	function holidayPlanErrorResponse(
 		c: HolidayContext,
-		reason: "class-not-found" | "class-paused",
+		reason: "class-not-found" | "class-paused" | "no-makeup-slot",
 	) {
 		if (reason === "class-paused") {
 			return c.json(
@@ -650,6 +864,15 @@ export function holidayRoutes(deps: {
 				409,
 			);
 		}
+		if (reason === "no-makeup-slot") {
+			return c.json(
+				{
+					error: "Không tìm thấy ngày học bù phù hợp cho buổi bù cá nhân.",
+					reason: "no-makeup-slot",
+				},
+				422,
+			);
+		}
 		return c.json({ error: "class not found", reason: "class" }, 404);
 	}
 
@@ -658,7 +881,12 @@ export function holidayRoutes(deps: {
 		if (!ctx) return unauthorized(c);
 		const body = await readBody(c, holidayDraftSchema);
 		if (!body.ok) return body.response;
-		const plan = await buildPlan(deps.getDb(), ctx.orgId, body.data);
+		const plan = await buildPlan(
+			deps.getDb(),
+			ctx.orgId,
+			body.data,
+			deps.now ? deps.now() : undefined,
+		);
 		if (!plan.ok) {
 			return holidayPlanErrorResponse(c, plan.reason);
 		}
@@ -671,8 +899,10 @@ export function holidayRoutes(deps: {
 		const body = await readBody(c, holidayApplySchema);
 		if (!body.ok) return body.response;
 		const input = body.data;
+		const now = deps.now ? deps.now() : new Date();
+		const nowMs = now.getTime();
 		// I2: chỉ dời buổi chưa diễn ra — khoảng đã qua bị từ chối 422.
-		if (input.fromDate < vietnamTodayISO()) {
+		if (input.fromDate < vietnamTodayISO(now)) {
 			return c.json(
 				{
 					error: HOLIDAY_ERROR_CODES.PAST_RANGE,
@@ -683,12 +913,14 @@ export function holidayRoutes(deps: {
 		}
 		const db = deps.getDb();
 		// D7: tính lại từ DB — planHash lệch nghĩa là bảng GV đã xem không còn đúng.
-		const plan = await buildPlan(db, ctx.orgId, input);
+		const plan = await buildPlan(db, ctx.orgId, input, now);
 		if (!plan.ok) {
 			return holidayPlanErrorResponse(c, plan.reason);
 		}
 		const activeCount =
-			input.mode === "cancel" ? plan.cancellations.length : plan.shifts.length;
+			(input.mode === "cancel"
+				? plan.cancellations.length
+				: plan.shifts.length) + plan.personalMakeupMoves.length;
 		if (activeCount === 0) {
 			return c.json(
 				{
@@ -699,8 +931,12 @@ export function holidayRoutes(deps: {
 			);
 		}
 		if (
-			(await planHashOf(input.mode, plan.shifts, plan.cancellations)) !==
-			input.planHash
+			(await planHashOf(
+				input.mode,
+				plan.shifts,
+				plan.cancellations,
+				plan.personalMakeupMoves,
+			)) !== input.planHash
 		) {
 			return c.json(
 				{
@@ -710,20 +946,21 @@ export function holidayRoutes(deps: {
 				409,
 			);
 		}
-		const now = deps.now ? deps.now() : new Date();
-		const nowMs = now.getTime();
-		if (
-			input.mode === "shift" &&
-			(await findLiveR2Collision(
-				db,
-				ctx.orgId,
-				plan.shifts.map((s) => ({
-					classId: s.classId,
-					targetDate: s.makeupDate,
-				})),
-				now,
-			))
-		) {
+		const r2Pairs: Array<{ classId: string; targetDate: string }> = [
+			...(input.mode === "shift"
+				? plan.shifts.map((s) => ({
+						classId: s.classId,
+						targetDate: s.makeupDate,
+					}))
+				: []),
+			...plan.personalMakeupMoves.flatMap((m) => [
+				{ classId: m.classId, targetDate: m.newDate },
+				...(!m.oldDateHasOtherActive
+					? [{ classId: m.classId, targetDate: m.oldDate }]
+					: []),
+			]),
+		];
+		if (await findLiveR2Collision(db, ctx.orgId, r2Pairs, now)) {
 			return c.json(
 				{
 					error:
@@ -761,6 +998,108 @@ export function holidayRoutes(deps: {
 			}
 		}
 
+		const moveMeetings =
+			plan.personalMakeupMoves.length > 0
+				? await loadMeetingsForClassDatePairs(db, ctx.orgId, [
+						...plan.personalMakeupMoves.flatMap((m) => [
+							{ classId: m.classId, date: m.oldDate },
+							{ classId: m.classId, date: m.newDate },
+						]),
+						...(input.mode === "shift"
+							? plan.shifts.map((s) => ({
+									classId: s.classId,
+									date: s.originalDate,
+								}))
+							: []),
+					])
+				: new Map();
+		const shiftOriginalKeys = new Set(
+			input.mode === "shift"
+				? plan.shifts.map((s) => `${s.classId}|${s.originalDate}`)
+				: [],
+		);
+		const shiftMakeupKeys = new Set(
+			input.mode === "shift"
+				? plan.shifts.map((s) => `${s.classId}|${s.makeupDate}`)
+				: [],
+		);
+		const cancelDateKeys = new Set(
+			input.mode === "cancel"
+				? plan.cancellations.map((cancel) => `${cancel.classId}|${cancel.date}`)
+				: [],
+		);
+		const shiftJoinUrlByNewKey = new Map<string, string>();
+		if (input.mode === "shift") {
+			for (const s of plan.shifts) {
+				const m = moveMeetings.get(`${s.classId}|${s.originalDate}`);
+				if (m?.joinUrl) {
+					shiftJoinUrlByNewKey.set(`${s.classId}|${s.makeupDate}`, m.joinUrl);
+				}
+			}
+		}
+		const vacatedOldKeyMoves = new Map<string, PersonalMakeupMove[]>();
+		for (const m of plan.personalMakeupMoves) {
+			const oldKey = `${m.classId}|${m.oldDate}`;
+			if (
+				m.oldDateHasOtherActive ||
+				shiftOriginalKeys.has(oldKey) ||
+				cancelDateKeys.has(oldKey)
+			) {
+				continue;
+			}
+			const list = vacatedOldKeyMoves.get(oldKey);
+			if (list) list.push(m);
+			else vacatedOldKeyMoves.set(oldKey, [m]);
+		}
+		const movedMeetingTargetByOldKey = new Map<string, string>();
+		const movedZoomByNewKey = new Map<string, string>(shiftJoinUrlByNewKey);
+		const claimedDestMeetingKeys = new Set<string>(shiftMakeupKeys);
+		const clearedMeetingKeys: Array<{ classId: string; date: string }> = [];
+		const personalZoomSyncTargets: Array<{ classId: string; dateISO: string }> =
+			[];
+
+		for (const [oldKey, movesAtOld] of vacatedOldKeyMoves) {
+			const sourceMeeting = moveMeetings.get(oldKey);
+			if (!sourceMeeting) continue;
+			const destDates = new Set(movesAtOld.map((m) => m.newDate));
+			const sample = movesAtOld[0];
+			if (!sample) continue;
+			const soleNewDate = destDates.size === 1 ? [...destDates][0] : undefined;
+			const newKey = soleNewDate
+				? `${sample.classId}|${soleNewDate}`
+				: undefined;
+			if (
+				soleNewDate &&
+				newKey &&
+				!claimedDestMeetingKeys.has(newKey) &&
+				!moveMeetings.get(newKey)?.joinUrl
+			) {
+				movedMeetingTargetByOldKey.set(oldKey, soleNewDate);
+				claimedDestMeetingKeys.add(newKey);
+				if (sourceMeeting.joinUrl) {
+					movedZoomByNewKey.set(newKey, sourceMeeting.joinUrl);
+				}
+				if (sourceMeeting.zoomMeetingId) {
+					personalZoomSyncTargets.push({
+						classId: sample.classId,
+						dateISO: soleNewDate,
+					});
+				}
+			} else {
+				clearedMeetingKeys.push({
+					classId: sample.classId,
+					date: sample.oldDate,
+				});
+				if (sourceMeeting.zoomMeetingId) {
+					cancelledZoomTargets.push({
+						classId: sample.classId,
+						zoomMeetingId: sourceMeeting.zoomMeetingId,
+						dateISO: sample.oldDate,
+					});
+				}
+			}
+		}
+
 		const holidayId = crypto.randomUUID();
 		const statements: [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]] = [
 			db.insert(organizationHoliday).values({
@@ -786,11 +1125,116 @@ export function holidayRoutes(deps: {
 				);
 			}
 		}
+		for (const move of plan.personalMakeupMoves) {
+			const oldKey = `${move.classId}|${move.oldDate}`;
+			const newKey = `${move.classId}|${move.newDate}`;
+			const sourceMeeting = moveMeetings.get(oldKey);
+			const targetMeeting = moveMeetings.get(newKey);
+			const movedZoomAtDest = movedZoomByNewKey.get(newKey);
+			const nextZoom =
+				movedMeetingTargetByOldKey.get(oldKey) === move.newDate
+					? sourceMeeting?.joinUrl || move.zoom
+					: targetMeeting?.joinUrl
+						? targetMeeting.joinUrl
+						: movedZoomAtDest
+							? movedZoomAtDest
+							: sourceMeeting?.joinUrl && move.zoom === sourceMeeting.joinUrl
+								? ""
+								: move.zoom;
+			const r2OldGuard = move.oldDateHasOtherActive
+				? sql``
+				: sql` AND NOT EXISTS (SELECT 1 FROM ${classSessionMeeting} WHERE ${classSessionMeeting.orgId} = ${ctx.orgId} AND ${classSessionMeeting.classId} = ${move.classId} AND ${classSessionMeeting.date} = ${move.oldDate} AND ${liveR2RecordingSql(nowMs)})`;
+			statements.push(
+				db
+					.update(lesson)
+					.set({
+						date: move.newDate,
+						day: move.newDay,
+						time: move.newTime,
+						dur: move.newDur,
+						zoom: nextZoom,
+						status: sql`CASE WHEN ${lesson.status} = 'upcoming' AND ${lesson.attendance} IS NULL AND NOT EXISTS (SELECT 1 FROM ${lesson} l2 WHERE l2.org_id = ${ctx.orgId} AND l2.enrollment_id = ${move.enrollmentId} AND l2.date = ${move.newDate}) AND NOT EXISTS (SELECT 1 FROM ${classSessionMeeting} WHERE ${classSessionMeeting.orgId} = ${ctx.orgId} AND ${classSessionMeeting.classId} = ${move.classId} AND ${classSessionMeeting.date} = ${move.newDate} AND ${liveR2RecordingSql(nowMs)})${r2OldGuard} THEN 'upcoming' ELSE NULL END`,
+					})
+					.where(
+						and(
+							eq(lesson.orgId, ctx.orgId),
+							eq(lesson.id, move.lessonId),
+							eq(lesson.date, move.oldDate),
+						),
+					),
+				db
+					.update(attendanceAbsenceShift)
+					.set({
+						makeupDate: sql`CASE WHEN EXISTS (SELECT 1 FROM ${lesson} l WHERE l.id = ${move.lessonId} AND l.org_id = ${ctx.orgId} AND l.date = ${move.newDate} AND l.status = 'upcoming') THEN ${move.newDate} ELSE NULL END`,
+					})
+					.where(
+						and(
+							eq(attendanceAbsenceShift.orgId, ctx.orgId),
+							eq(attendanceAbsenceShift.id, move.shiftId),
+						),
+					),
+			);
+		}
 		const shiftMeetingDeleteEntries: Array<{
 			idx: number;
 			classId: string;
 			targetDate: string;
 		}> = [];
+		for (const [oldKey, soleNewDate] of movedMeetingTargetByOldKey) {
+			const [classId, oldDate] = oldKey.split("|");
+			if (!classId || !oldDate) continue;
+			shiftMeetingDeleteEntries.push({
+				idx: statements.length,
+				classId,
+				targetDate: soleNewDate,
+			});
+			statements.push(
+				db
+					.delete(classSessionMeeting)
+					.where(
+						and(
+							eq(classSessionMeeting.orgId, ctx.orgId),
+							eq(classSessionMeeting.classId, classId),
+							eq(classSessionMeeting.date, soleNewDate),
+							nonLiveR2RecordingSql(nowMs),
+							sql`EXISTS (SELECT 1 FROM ${classSessionMeeting} src WHERE src.org_id = ${ctx.orgId} AND src.class_id = ${classId} AND src.date = ${oldDate})`,
+						),
+					)
+					.returning({
+						zoomMeetingId: classSessionMeeting.zoomMeetingId,
+						recordingStorageKey: classSessionMeeting.recordingStorageKey,
+					}),
+				db
+					.update(classSessionMeeting)
+					.set({ date: soleNewDate })
+					.where(
+						and(
+							eq(classSessionMeeting.orgId, ctx.orgId),
+							eq(classSessionMeeting.classId, classId),
+							eq(classSessionMeeting.date, oldDate),
+						),
+					),
+			);
+		}
+		for (const cleared of clearedMeetingKeys) {
+			statements.push(
+				db
+					.update(classSessionMeeting)
+					.set({
+						zoomMeetingId: null,
+						joinUrl: "",
+						recordingZoomTrashNextRetryAt: null,
+						recordingStatus: sql`CASE WHEN ${classSessionMeeting.recordingStorageKey} IS NOT NULL OR ${classSessionMeeting.recordingStatus} = 'expired' THEN ${classSessionMeeting.recordingStatus} WHEN ${classSessionMeeting.recordingUrl} != '' THEN 'ready' ELSE 'none' END`,
+					})
+					.where(
+						and(
+							eq(classSessionMeeting.orgId, ctx.orgId),
+							eq(classSessionMeeting.classId, cleared.classId),
+							eq(classSessionMeeting.date, cleared.date),
+						),
+					),
+			);
+		}
 		if (input.mode === "cancel") {
 			for (const cancellation of plan.cancellations) {
 				statements.push(
@@ -815,10 +1259,22 @@ export function holidayRoutes(deps: {
 			}
 		}
 		if (input.notify) {
+			const affectedClassCount =
+				new Set([
+					...plan.shifts.map((s) => s.classId),
+					...plan.cancellations.map((c) => c.classId),
+					...plan.personalMakeupMoves.map((m) => m.classId),
+				]).size || plan.preview.affectedClassCount;
+			const shiftedTotal = plan.shifts.length + plan.personalMakeupMoves.length;
 			const notifText =
 				input.mode === "cancel"
-					? `Lịch nghỉ «${input.name}»: hủy ${plan.cancellations.length} buổi của ${plan.preview.affectedClassCount} lớp`
-					: `Lịch nghỉ «${input.name}»: dời ${plan.shifts.length} buổi của ${plan.preview.affectedClassCount} lớp`;
+					? plan.cancellations.length === 0 &&
+						plan.personalMakeupMoves.length > 0
+						? `Lịch nghỉ «${input.name}»: dời ${plan.personalMakeupMoves.length} buổi bù của ${affectedClassCount} lớp`
+						: plan.personalMakeupMoves.length > 0
+							? `Lịch nghỉ «${input.name}»: hủy ${plan.cancellations.length} buổi và dời ${plan.personalMakeupMoves.length} buổi bù của ${affectedClassCount} lớp`
+							: `Lịch nghỉ «${input.name}»: hủy ${plan.cancellations.length} buổi của ${affectedClassCount} lớp`
+					: `Lịch nghỉ «${input.name}»: dời ${shiftedTotal} buổi của ${affectedClassCount} lớp`;
 			statements.push(
 				db.insert(notif).values({
 					id: crypto.randomUUID(),
@@ -850,16 +1306,8 @@ export function holidayRoutes(deps: {
 				(err instanceof Error && isRollbackableConstraintError(err.cause));
 			if (isConstraintErr) {
 				if (
-					input.mode === "shift" &&
-					(await findLiveR2Collision(
-						db,
-						ctx.orgId,
-						plan.shifts.map((s) => ({
-							classId: s.classId,
-							targetDate: s.makeupDate,
-						})),
-						now,
-					))
+					r2Pairs.length > 0 &&
+					(await findLiveR2Collision(db, ctx.orgId, r2Pairs, now))
 				) {
 					return c.json(
 						{
@@ -961,6 +1409,14 @@ export function holidayRoutes(deps: {
 					newDateISO: shift.makeupDate,
 				});
 			}
+			for (const target of personalZoomSyncTargets) {
+				await syncZoomOnSessionEdit(gDeps, {
+					orgId: ctx.orgId,
+					classId: target.classId,
+					oldDateISO: target.dateISO,
+					newDateISO: target.dateISO,
+				});
+			}
 			for (const cancel of cancelledZoomTargets) {
 				await deleteZoomMeetingBestEffort(gDeps, cancel.zoomMeetingId, {
 					classId: cancel.classId,
@@ -975,6 +1431,7 @@ export function holidayRoutes(deps: {
 				...new Set([
 					...plan.shifts.map((shift) => shift.classId),
 					...plan.cancellations.map((cancel) => cancel.classId),
+					...plan.personalMakeupMoves.map((move) => move.classId),
 				]),
 			];
 			const studentIds = new Set<string>();
@@ -1091,10 +1548,16 @@ export function holidayRoutes(deps: {
 				...cancels.map((cancel) => cancel.classId),
 			]),
 		];
-		const allLessons =
+		const [allLessons, absenceShifts] =
 			affectedClassIds.length > 0
-				? await loadClassLessons(db, ctx.orgId, affectedClassIds)
-				: [];
+				? await Promise.all([
+						loadClassLessons(db, ctx.orgId, affectedClassIds),
+						loadAbsenceShiftsByClassIds(db, ctx.orgId, affectedClassIds),
+					])
+				: [[], []];
+		const absenceMakeupIds = new Set(
+			absenceShifts.map((s) => s.makeupLessonId),
+		);
 		const lessonsByClassDate = new Map<string, PlanClassLessonRow[]>();
 		for (const row of allLessons) {
 			if (!row.date) continue;
@@ -1111,8 +1574,9 @@ export function holidayRoutes(deps: {
 			makeupCount: number;
 		}> = [];
 		for (const shift of shifts) {
-			const makeupRows =
-				lessonsByClassDate.get(`${shift.classId}|${shift.makeupDate}`) ?? [];
+			const makeupRows = (
+				lessonsByClassDate.get(`${shift.classId}|${shift.makeupDate}`) ?? []
+			).filter((row) => !absenceMakeupIds.has(row.id));
 			const origRows =
 				lessonsByClassDate.get(`${shift.classId}|${shift.originalDate}`) ?? [];
 			const origHolidayRows = origRows.filter(
@@ -1149,8 +1613,9 @@ export function holidayRoutes(deps: {
 			cancelledCount: number;
 		}> = [];
 		for (const cancel of cancels) {
-			const bucketRows =
-				lessonsByClassDate.get(`${cancel.classId}|${cancel.date}`) ?? [];
+			const bucketRows = (
+				lessonsByClassDate.get(`${cancel.classId}|${cancel.date}`) ?? []
+			).filter((row) => !absenceMakeupIds.has(row.id));
 			const cancelledRows = bucketRows.filter(
 				(row) => row.status === "cancelled",
 			);
@@ -1221,11 +1686,11 @@ export function holidayRoutes(deps: {
 			sql`(SELECT count(*) FROM ${holidaySessionCancel} WHERE ${holidaySessionCancel.holidayId} = ${holidayId}) = ${cancels.length}`,
 			...shiftCounts.map(
 				({ shift, origCount, makeupCount }) =>
-					sql`(SELECT count(*) FROM ${lesson} WHERE ${lesson.orgId} = ${ctx.orgId} AND ${lesson.classId} = ${shift.classId} AND ${lesson.date} = ${shift.makeupDate} AND ${lesson.status} = 'upcoming' AND ${activeEnrollmentLessonSql}) = ${makeupCount} AND (SELECT count(*) FROM ${lesson} WHERE ${lesson.orgId} = ${ctx.orgId} AND ${lesson.classId} = ${shift.classId} AND ${lesson.date} = ${shift.makeupDate} AND ${lesson.status} != 'upcoming' AND ${activeEnrollmentLessonSql}) = 0 AND (SELECT count(*) FROM ${lesson} WHERE ${lesson.orgId} = ${ctx.orgId} AND ${lesson.classId} = ${shift.classId} AND ${lesson.date} = ${shift.originalDate} AND ${lesson.status} = 'holiday' AND ${activeEnrollmentLessonSql}) = ${origCount}`,
+					sql`(SELECT count(*) FROM ${lesson} WHERE ${lesson.orgId} = ${ctx.orgId} AND ${lesson.classId} = ${shift.classId} AND ${lesson.date} = ${shift.makeupDate} AND ${lesson.status} = 'upcoming' AND ${activeEnrollmentLessonSql} AND ${notAbsenceMakeupSql}) = ${makeupCount} AND (SELECT count(*) FROM ${lesson} WHERE ${lesson.orgId} = ${ctx.orgId} AND ${lesson.classId} = ${shift.classId} AND ${lesson.date} = ${shift.makeupDate} AND ${lesson.status} != 'upcoming' AND ${activeEnrollmentLessonSql} AND ${notAbsenceMakeupSql}) = 0 AND (SELECT count(*) FROM ${lesson} WHERE ${lesson.orgId} = ${ctx.orgId} AND ${lesson.classId} = ${shift.classId} AND ${lesson.date} = ${shift.originalDate} AND ${lesson.status} = 'holiday' AND ${activeEnrollmentLessonSql}) = ${origCount}`,
 			),
 			...cancelCounts.map(
 				({ cancel, cancelledCount }) =>
-					sql`(SELECT count(*) FROM ${lesson} WHERE ${lesson.orgId} = ${ctx.orgId} AND ${lesson.classId} = ${cancel.classId} AND ${lesson.date} = ${cancel.date} AND ${lesson.status} = 'cancelled' AND ${activeEnrollmentLessonSql}) = ${cancelledCount} AND (SELECT count(*) FROM ${lesson} WHERE ${lesson.orgId} = ${ctx.orgId} AND ${lesson.classId} = ${cancel.classId} AND ${lesson.date} = ${cancel.date} AND ${lesson.status} != 'cancelled' AND ${activeEnrollmentLessonSql}) = 0`,
+					sql`(SELECT count(*) FROM ${lesson} WHERE ${lesson.orgId} = ${ctx.orgId} AND ${lesson.classId} = ${cancel.classId} AND ${lesson.date} = ${cancel.date} AND ${lesson.status} = 'cancelled' AND ${activeEnrollmentLessonSql}) = ${cancelledCount} AND (SELECT count(*) FROM ${lesson} WHERE ${lesson.orgId} = ${ctx.orgId} AND ${lesson.classId} = ${cancel.classId} AND ${lesson.date} = ${cancel.date} AND ${lesson.status} != 'cancelled' AND ${activeEnrollmentLessonSql} AND ${notAbsenceMakeupSql}) = 0`,
 			),
 		];
 		const GUARD_CHUNK_SIZE = 6;
@@ -1326,6 +1791,7 @@ export function holidayRoutes(deps: {
 							eq(lesson.date, shift.makeupDate),
 							eq(lesson.status, "upcoming"),
 							activeEnrollmentLessonSql,
+							notAbsenceMakeupSql,
 						),
 					),
 				db

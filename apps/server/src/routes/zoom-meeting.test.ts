@@ -501,6 +501,97 @@ describe("Tạo Zoom meeting", () => {
 		expect(attempts).toBe(2);
 	});
 
+	test("bulk bỏ qua ngày có tất cả học viên vắng dời buổi (absent + excused_shift)", async () => {
+		const fake = createFakeZoom();
+		const app = createApp(fake.client);
+		await db.insert(schema.classTable).values({
+			id: "cl-zm-shift",
+			orgId: "org-1",
+			name: "Zoom Shift Skip",
+			type: "ielts",
+			level: "6.5",
+			skills: JSON.stringify(["Speaking"]),
+			mode: "Online",
+			schedulingMode: "auto",
+			schedule: '{"days":[0],"start":"10:00","end":"11:30"}',
+			startDate: "2026-12-07",
+			sessionsTotal: 2,
+			sessionsDone: 0,
+			status: "active",
+			tuitionFee: null,
+			notes: "",
+			syllabusId: null,
+			createdAt: new Date("2026-11-01T00:00:00Z"),
+		});
+		await db.insert(schema.student).values({
+			id: "st-zm-1",
+			orgId: "org-1",
+			name: "HV Zoom Shift",
+			phone: "",
+			email: "",
+			parentName: "",
+			parentPhone: "",
+			createdAt: new Date("2026-11-01T00:00:00Z"),
+		});
+		await db.insert(schema.enrollment).values({
+			id: "en-zm-1",
+			orgId: "org-1",
+			classId: "cl-zm-shift",
+			studentId: "st-zm-1",
+			status: "active",
+			createdAt: new Date("2026-11-01T00:00:00Z"),
+		});
+		await db.insert(schema.lesson).values([
+			{
+				id: "l-zm-shift",
+				orgId: "org-1",
+				enrollmentId: "en-zm-1",
+				classId: "cl-zm-shift",
+				day: 1,
+				time: "10:00",
+				dur: 90,
+				date: "2026-12-07",
+				type: "1:1",
+				status: "absent",
+				attendance: "excused_shift",
+				attendanceNote: "",
+				topic: "",
+				zoom: "",
+				createdAt: new Date("2026-11-01T00:00:00Z"),
+			},
+			{
+				id: "l-zm-up",
+				orgId: "org-1",
+				enrollmentId: "en-zm-1",
+				classId: "cl-zm-shift",
+				day: 1,
+				time: "10:00",
+				dur: 90,
+				date: "2026-12-14",
+				type: "1:1",
+				status: "upcoming",
+				attendance: null,
+				attendanceNote: "",
+				topic: "",
+				zoom: "",
+				createdAt: new Date("2026-11-01T00:00:00Z"),
+			},
+		]);
+
+		const bulk = await app.request("/api/classes/cl-zm-shift/zoom/bulk", {
+			method: "POST",
+			headers: TEACHER_HEADERS,
+			body: "{}",
+		});
+		expect(bulk.status).toBe(200);
+		expect(await bulk.json()).toMatchObject({
+			created: 1,
+			skipped: 1,
+			failed: 0,
+		});
+		expect(fake.calls.filter((c) => c.method === "create")).toHaveLength(1);
+	});
+
 	test("lỗi cấu hình ZOOM_HOST_USER trả 503 ZOOM_INVALID_CONFIG với 0 request mạng và auto-provision/bulk dừng ngay sau 1 lần lỗi", async () => {
 		let fetchCalls = 0;
 		const appInvalidHost = createApp(undefined, {

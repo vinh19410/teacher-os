@@ -1,12 +1,12 @@
 /**
- * TOS-7 #440 — khoá biên giới dữ liệu: `lesson.attendance` /
- * `lesson.attendance_note` là dữ liệu TEACHER-ONLY (ghi chú học vụ có thể
- * chứa nhận xét nhạy cảm). Student portal không được chiếu 2 cột này.
+ * TOS-7 #440 & #948 — khoá biên giới dữ liệu TEACHER-ONLY:
+ * `lesson.attendance_note` (`attendanceNote`) là ghi chú học vụ của giáo viên,
+ * có thể chứa nhận xét nhạy cảm — Student Portal TUYỆT ĐỐI không được chiếu cột này.
  *
- * Test đọc nguồn `student.ts` và cấm identifier xuất hiện — nếu một wave
- * sau thêm "học viên xem điểm danh của mình" và copy projection hiện có,
- * test này fail và buộc một quyết định tường minh (mở khoá có chủ ý kèm
- * review, thay vì lộ dữ liệu mặc định).
+ * #948 mở khoá có chủ ý trường `lesson.attendance` (trạng thái chuyên cần:
+ * present / late / excused_shift / unexcused / excused) cùng ngày bù (`absenceShifts`)
+ * để học viên phân biệt 3 loại vắng + buổi bù; trường `attendanceNote` / `attendance_note`
+ * tiếp tục bị khoá cứng trên cả `student.ts` lẫn `student-class.ts`.
  */
 
 import { readFileSync } from "node:fs";
@@ -16,12 +16,16 @@ import { describe, expect, test } from "vitest";
 const STUDENT_ROUTE = fileURLToPath(
 	new URL("./routes/student.ts", import.meta.url).href,
 );
+const STUDENT_CLASS_HELPERS = fileURLToPath(
+	new URL("./routes/student-class.ts", import.meta.url).href,
+);
 
-describe("student portal projection lock (TOS-7 #440)", () => {
-	test("student.ts không chiếu attendance/attendanceNote từ bảng lesson", () => {
-		const source = readFileSync(STUDENT_ROUTE, "utf8");
-		expect(source).not.toMatch(/\battendance\b/);
-		expect(source).not.toMatch(/\battendanceNote\b/);
-		expect(source).not.toMatch(/attendance_note/);
+describe("student portal projection lock (TOS-7 #440 / #948)", () => {
+	test("student.ts và student-class.ts tuyệt đối không chiếu attendanceNote từ bảng lesson", () => {
+		for (const file of [STUDENT_ROUTE, STUDENT_CLASS_HELPERS]) {
+			const source = readFileSync(file, "utf8");
+			expect(source).not.toMatch(/\battendanceNote\b/);
+			expect(source).not.toMatch(/attendance_note/);
+		}
 	});
 });

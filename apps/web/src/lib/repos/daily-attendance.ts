@@ -85,7 +85,7 @@ export async function fetchDailyAttendance(
 	signal?: AbortSignal,
 ): Promise<DailyAttendanceResponse> {
 	const res = await fetch(
-		`${baseUrl}/api/attendance/daily?date=${encodeURIComponent(date)}`,
+		`${baseUrl}/api/attendance/daily?date=${encodeURIComponent(date)}&v=2`,
 		{
 			credentials: "include",
 			signal,
@@ -111,7 +111,7 @@ export async function fetchOverdueAttendance(
 	baseUrl: string = getApiBaseUrl(),
 	signal?: AbortSignal,
 ): Promise<OverdueAttendanceResponse> {
-	const res = await fetch(`${baseUrl}/api/attendance/overdue`, {
+	const res = await fetch(`${baseUrl}/api/attendance/overdue?v=2`, {
 		credentials: "include",
 		signal,
 	});
@@ -136,7 +136,11 @@ export async function saveSessionAttendance(
 	date: string,
 	entries: SessionAttendanceSave["entries"],
 	baseUrl: string = getApiBaseUrl(),
-): Promise<{ updated: number; recorded: boolean }> {
+): Promise<{
+	updated: number;
+	recorded: boolean;
+	makeupDatesByLessonId?: Record<string, string | null>;
+}> {
 	const res = await fetch(
 		`${baseUrl}/api/classes/${encodeURIComponent(classId)}/sessions/${encodeURIComponent(date)}/attendance`,
 		{
@@ -149,5 +153,9 @@ export async function saveSessionAttendance(
 	if (!res.ok) {
 		await throwAttendanceHttpError(res, "save session attendance");
 	}
-	return (await res.json()) as { updated: number; recorded: boolean };
+	return (await res.json()) as {
+		updated: number;
+		recorded: boolean;
+		makeupDatesByLessonId?: Record<string, string | null>;
+	};
 }

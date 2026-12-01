@@ -6,9 +6,10 @@
  * independent of the env-validated runtime. Status writes go through the
  * Wave 0 command bus (check-in / cancel-lesson).
  */
-import type {
-	AttendanceStatus,
-	KernelSnapshot,
+import {
+	ATTENDANCE_STATUSES,
+	type AttendanceStatus,
+	type KernelSnapshot,
 } from "@teacher-os/api/contracts";
 import type { Lesson, LessonStatus, LessonType } from "@/lib/mock-data";
 
@@ -39,12 +40,7 @@ function coerceStatus(value: string): LessonStatus {
 		: "upcoming";
 }
 
-const ATTENDANCE_VALUES: readonly string[] = [
-	"present",
-	"late",
-	"excused",
-	"unexcused",
-];
+const ATTENDANCE_VALUES: readonly string[] = ATTENDANCE_STATUSES;
 
 function coerceAttendance(
 	value: AttendanceStatus | string | null | undefined,

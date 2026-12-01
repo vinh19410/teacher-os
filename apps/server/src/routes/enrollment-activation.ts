@@ -553,7 +553,13 @@ export async function materializeScheduleForEnrollment(
 
 		if (priorDates.size > 0) {
 			packageValues.total = rows.filter(
-				(row) => row.status !== "holiday",
+				(row) =>
+					row.status !== "holiday" &&
+					!(
+						row.status === "absent" &&
+						(row as { attendance?: string | null }).attendance ===
+							"excused_shift"
+					),
 			).length;
 		}
 

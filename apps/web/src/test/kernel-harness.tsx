@@ -39,6 +39,10 @@ export function snapshotFixture(
 		vocabGroups: [],
 		vocabDecks: [],
 		vocabSuggestions: [],
+		holidays: [],
+		holidayShifts: [],
+		holidayCancels: [],
+		absenceShifts: [],
 		...overrides,
 	};
 }

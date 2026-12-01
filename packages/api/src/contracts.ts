@@ -1726,30 +1726,52 @@ export type LessonAction = z.infer<typeof lessonActionSchema>;
  */
 export const UNEXCUSED_CONSUMES_SESSION = true;
 
+/** #948 — Hạn mức tối đa số buổi "Vắng dời buổi" (`excused_shift`) cho mỗi enrollment. */
+export const EXCUSED_SHIFT_QUOTA = 3;
+
 export const ATTENDANCE_STATUSES = [
 	"present",
 	"late",
-	"excused",
+	"excused_shift",
 	"unexcused",
+	"excused",
 ] as const;
 export type AttendanceStatus = (typeof ATTENDANCE_STATUSES)[number];
 export const attendanceStatusSchema = z.enum(ATTENDANCE_STATUSES);
 
 /**
  * Ánh xạ D2 — trạng thái điểm danh quyết `lesson.status`, tức quyết số
- * buổi đã học của gói (invariant 6): present/late trừ buổi, excused không
- * trừ, unexcused trừ khi `UNEXCUSED_CONSUMES_SESSION`. Hàm thuần duy nhất
- * để server và test dùng chung, không viết chuỗi rời.
+ * buổi đã học của gói (invariant 6):
+ * - present / late / unexcused (`Vắng không bù`) → `completed` (trừ buổi gói)
+ * - excused_shift (`Vắng dời buổi`, ≤ 3 buổi/enrollment) → `absent` (không trừ buổi, sinh buổi bù cuối khóa)
+ * - excused (`Bảo lưu buổi`) → `absent` (không trừ buổi, không tính hạn mức 3, không sinh buổi bù)
+ * Hàm thuần duy nhất để server và test dùng chung, không viết chuỗi rời.
  */
 export function lessonStatusForAttendance(
 	attendance: AttendanceStatus,
 ): "completed" | "absent" {
-	if (attendance === "excused") return "absent";
+	if (attendance === "excused" || attendance === "excused_shift") {
+		return "absent";
+	}
 	if (attendance === "unexcused" && !UNEXCUSED_CONSUMES_SESSION) {
 		return "absent";
 	}
 	return "completed";
 }
+
+/**
+ * Body của PUT /api/lessons/:id/attendance — lưu/cập nhật điểm danh cho 1
+ * học viên ở 1 buổi học có ngày (dùng cho modal lớp học và popup /schedule).
+ */
+export const singleLessonAttendanceSaveSchema = z
+	.object({
+		attendance: attendanceStatusSchema,
+		note: z.string().trim().max(255).optional(),
+	})
+	.strict();
+export type SingleLessonAttendanceSave = z.infer<
+	typeof singleLessonAttendanceSaveSchema
+>;
 
 /**
  * Body của PUT /api/classes/:id/sessions/:date/attendance — lưu điểm danh
@@ -1806,6 +1828,14 @@ export const dailyAttendanceResponseSchema = z
 							studentName: z.string(),
 							attendance: attendanceStatusSchema.nullable(),
 							note: z.string(),
+							/** #948 (chỉ emit khi `?v=2`): số buổi Vắng dời buổi đã dùng / hạn mức 3 và ngày buổi bù (nếu có). */
+							excusedShiftUsed: z.number().int().min(0).optional(),
+							excusedShiftLimit: z.number().int().min(1).optional(),
+							makeupDate: z
+								.string()
+								.regex(/^\d{4}-\d{2}-\d{2}$/)
+								.nullable()
+								.optional(),
 						}),
 					),
 				})
@@ -1848,6 +1878,14 @@ export const overdueAttendanceSessionSchema = z
 						studentName: z.string(),
 						attendance: attendanceStatusSchema.nullable(),
 						note: z.string(),
+						/** #948 (chỉ emit khi `?v=2` để không vỡ client `.strict()` cũ trong cửa sổ rolling deploy). */
+						excusedShiftUsed: z.number().int().min(0).optional(),
+						excusedShiftLimit: z.number().int().min(1).optional(),
+						makeupDate: z
+							.string()
+							.regex(/^\d{4}-\d{2}-\d{2}$/)
+							.nullable()
+							.optional(),
 					})
 					.strict(),
 			)
@@ -2406,6 +2444,16 @@ export interface KernelViewer {
 	canAccessFinance: boolean;
 }
 
+export interface KernelAbsenceShiftRow {
+	id: string;
+	classId: string;
+	enrollmentId: string;
+	sourceLessonId: string;
+	makeupLessonId: string;
+	originalDate: string;
+	makeupDate: string;
+}
+
 export interface KernelSnapshot {
 	students: KernelStudentRow[];
 	classes: KernelClassRow[];
@@ -2433,6 +2481,8 @@ export interface KernelSnapshot {
 	holidayShifts?: KernelHolidayShiftRow[];
 	/** TOS-13: các buổi bị kỳ nghỉ mode "cancel" hủy (nhãn "Đã hủy — «kỳ nghỉ»"). */
 	holidayCancels?: KernelHolidayCancelRow[];
+	/** #948: các cặp buổi gốc `excused_shift` → buổi bù cuối khóa. Optional — server/fixture cũ không gửi. */
+	absenceShifts?: KernelAbsenceShiftRow[];
 	/** TOS-17 (#451): quyền tài chính của thành viên đang xem. Optional để
 	 * tương thích ngược với snapshot fixture cũ trong test. */
 	viewer?: KernelViewer;
@@ -2757,6 +2807,18 @@ export const studentClassLessonSchema = z.object({
 	time: z.string(),
 	dur: z.number().int(),
 	status: z.string(),
+	/** #948: chi tiết điểm danh & buổi bù cho Student Portal (KHÔNG bao giờ chứa `attendanceNote`). */
+	attendance: attendanceStatusSchema.nullable().optional(),
+	absenceShiftedToDate: z
+		.string()
+		.regex(/^\d{4}-\d{2}-\d{2}$/)
+		.nullable()
+		.optional(),
+	makeupFromDate: z
+		.string()
+		.regex(/^\d{4}-\d{2}-\d{2}$/)
+		.nullable()
+		.optional(),
 	topic: z.string(),
 	hasZoom: z.boolean().optional(),
 	joinUrl: z.string().nullable().optional(),
@@ -4984,7 +5046,7 @@ export interface KernelHolidayCancelRow {
 export const LESSON_STATUS_LABEL: Record<string, string> = {
 	upcoming: "Chưa diễn ra",
 	completed: "Đã hoàn thành",
-	absent: "Nghỉ không phép",
+	absent: "Vắng mặt",
 	cancelled: "Đã hủy",
 	holiday: "Nghỉ lễ — Đã dời lịch",
 };

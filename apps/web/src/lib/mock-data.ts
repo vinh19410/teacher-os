@@ -327,6 +327,7 @@ export type KernelHydratedData = Pick<
 	holidays: KernelHolidaySummary[];
 	holidayShifts: KernelHolidayShiftRow[];
 	holidayCancels: KernelHolidayCancelRow[];
+	absenceShifts?: import("@teacher-os/api/contracts").KernelAbsenceShiftRow[];
 	/** TOS-14 (#447): sự kiện vận hành ngoài lịch lớp (org_event). */
 	events: KernelEventRow[];
 	/** TOS-17 (#451): ngữ cảnh quyền tài chính của thành viên hiện tại. */
