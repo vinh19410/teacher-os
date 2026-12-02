@@ -1,12 +1,6 @@
 // @vitest-environment jsdom
 
-import {
-	cleanup,
-	fireEvent,
-	render,
-	screen,
-	waitFor,
-} from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetRouterState, routerState } from "@/test/router-mock";
@@ -112,12 +106,12 @@ describe("Unified /verify-email route", () => {
 			screen.getByRole("button", { name: "Gửi lại email xác thực" }),
 		);
 
-		await waitFor(() => {
-			expect(authMock.sendVerificationEmail).toHaveBeenCalledWith({
-				email: "unverified@example.com",
-				callbackURL: `${window.location.origin}/verify-email?verified=ok`,
-			});
+		expect(
+			await screen.findByText(/Đã gửi lại — kiểm tra hộp thư/i),
+		).toBeDefined();
+		expect(authMock.sendVerificationEmail).toHaveBeenCalledWith({
+			email: "unverified@example.com",
+			callbackURL: `${window.location.origin}/verify-email?verified=ok`,
 		});
-		expect(screen.getByText(/Đã gửi lại — kiểm tra hộp thư/i)).toBeDefined();
 	});
 });
