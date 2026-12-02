@@ -306,7 +306,8 @@ test("class shared materials: teacher pick/upload/link, bank protection, student
 			)
 			.toBe(true);
 
-		// Xem trước PDF on-demand: bấm "Xem trước <PDF_NAME>" mở dialog, bấm Escape đóng lại.
+		// Xem trước PDF on-demand:
+		// Lượt 1: bấm Escape ngay khi dialog vừa hiện (kiểm chứng useLayoutEffect gắn listener kịp trước Suspense).
 		const previewBtn = studentPage.getByRole("button", {
 			name: `Xem trước ${PDF_NAME}`,
 		});
@@ -314,6 +315,21 @@ test("class shared materials: teacher pick/upload/link, bank protection, student
 		await previewBtn.click();
 		const previewDialog = studentPage.getByRole("dialog", { name: PDF_NAME });
 		await expect(previewDialog).toBeVisible({ timeout: 15_000 });
+		await studentPage.keyboard.press("Escape");
+		await expect(previewDialog).toBeHidden();
+		await expect(previewBtn).toBeFocused();
+
+		// Lượt 2: mở lại để xác nhận PDF render đủ số trang, nút Đóng ở footer nhận focus rồi mới Escape.
+		await previewBtn.click();
+		await expect(previewDialog).toBeVisible({ timeout: 15_000 });
+		await expect(previewDialog.getByTestId("pdf-page-indicator")).toHaveText(
+			"Trang 1 / 2",
+		);
+		await expect(
+			previewDialog
+				.getByRole("button", { name: "Đóng", exact: true })
+				.filter({ hasText: "Đóng" }),
+		).toBeFocused();
 		await studentPage.keyboard.press("Escape");
 		await expect(previewDialog).toBeHidden();
 		await expect(previewBtn).toBeFocused();
