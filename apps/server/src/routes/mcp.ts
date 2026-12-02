@@ -114,7 +114,7 @@ export function mcpRoutes(deps: {
 			authInfo: {
 				token: rawToken,
 				clientId: authResult.principal.userId,
-				scopes: ["assignments:write"],
+				scopes: ["assignments:write", "vocab:write"],
 				...(authResult.principal.expiresAtSeconds !== undefined
 					? { expiresAt: authResult.principal.expiresAtSeconds }
 					: {}),
