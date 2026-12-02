@@ -1886,6 +1886,60 @@ describe("Remote MCP class-session assignment tools (/mcp)", () => {
 				.from(schema.classAssignment)
 				.where(eq(schema.classAssignment.promptId, "pr-d1-2"));
 			expect(rolledBackRows).toHaveLength(0);
+
+			// Exercise atomic 200-cap race guard when 199 non-study-pack assignments exist
+			d1BatchHook = null;
+			const capFill = Array.from({ length: 198 }, (_, idx) => ({
+				id: `ca-cap-d1-${idx + 1}`,
+				orgId: "org-1",
+				classId: "cls-d1",
+				promptId: "pr-d1",
+				title: `Cap Fill ${idx + 1}`,
+				due: "2026-11-30",
+				targetScope: "class",
+				sessionDate: "2026-11-23",
+			}));
+			for (let i = 0; i < capFill.length; i += 25) {
+				await rawD1Db
+					.insert(schema.classAssignment)
+					.values(capFill.slice(i, i + 25));
+			}
+			await rawD1Db
+				.update(schema.classTable)
+				.set({ status: "active" })
+				.where(eq(schema.classTable.id, "cls-d1"));
+			const raceResults = await Promise.all([
+				mcpClient.callTool({
+					name: "assign_prompt_to_class_session",
+					arguments: {
+						class_id: "cls-d1",
+						session_date: "2026-11-23",
+						prompt_id: "pr-d1-2",
+						due: "2026-11-25",
+						allow_duplicate: true,
+					},
+				}),
+				mcpClient.callTool({
+					name: "assign_prompt_to_class_session",
+					arguments: {
+						class_id: "cls-d1",
+						session_date: "2026-11-23",
+						prompt_id: "pr-d1-2",
+						due: "2026-11-25",
+						allow_duplicate: true,
+					},
+				}),
+			]);
+			const succeeded = raceResults.filter((r) => !r.isError);
+			const rejected = raceResults.filter((r) => r.isError);
+			expect(succeeded).toHaveLength(1);
+			expect(rejected).toHaveLength(1);
+			expect(errorText(rejected[0] as never)).toContain("limit");
+			const totalRows = await d1Db
+				.select({ id: schema.classAssignment.id })
+				.from(schema.classAssignment)
+				.where(eq(schema.classAssignment.classId, "cls-d1"));
+			expect(totalRows).toHaveLength(200);
 		} finally {
 			await mcpClient.close();
 		}

@@ -552,7 +552,9 @@ async function loadCurriculumLessonEntries(
 	for (const mod of modules) {
 		const modLessons = (byModule.get(mod.id) ?? []).sort((a, b) => {
 			if (a.position !== b.position) return a.position - b.position;
-			return a.createdAt.getTime() - b.createdAt.getTime();
+			const createdDiff = a.createdAt.getTime() - b.createdAt.getTime();
+			if (createdDiff !== 0) return createdDiff;
+			return a.id.localeCompare(b.id);
 		});
 		for (const row of modLessons) {
 			flat.push({ title: row.title, moduleTitle: mod.title });
@@ -1235,8 +1237,8 @@ export async function createClassAssignment(
 		effectiveStudentIds = [...roster];
 	}
 
-	const existing = await db
-		.select({ id: classAssignment.id })
+	const [existingCountRow] = await db
+		.select({ count: sql<number>`count(*)` })
 		.from(classAssignment)
 		.where(
 			and(
@@ -1245,7 +1247,9 @@ export async function createClassAssignment(
 				isNull(classAssignment.classStudyPackId),
 			),
 		);
-	if (existing.length >= CLASS_ASSIGNMENT_LIMIT_PER_CLASS) {
+	if (
+		Number(existingCountRow?.count ?? 0) >= CLASS_ASSIGNMENT_LIMIT_PER_CLASS
+	) {
 		return {
 			ok: false,
 			status: 400,
@@ -1346,6 +1350,12 @@ export async function createClassAssignment(
 			sql`NOT EXISTS (SELECT 1 FROM ${classAssignment} ca_dup WHERE ca_dup.org_id = ${orgId} AND ca_dup.class_id = ${classId} AND ca_dup.prompt_id = ${prompt.id} AND ca_dup.session_date = ${validSessionDate} AND ca_dup.class_study_pack_id IS NULL)`,
 		);
 	}
+	sqlGuards.push(
+		sql`(SELECT count(*) FROM ${classAssignment} ca_cap WHERE ca_cap.org_id = ${orgId} AND ca_cap.class_id = ${classId} AND ca_cap.class_study_pack_id IS NULL) < ${CLASS_ASSIGNMENT_LIMIT_PER_CLASS}`,
+	);
+	sqlGuards.push(
+		sql`EXISTS (SELECT 1 FROM ${assignmentPrompt} ap_ready WHERE ap_ready.id = ${prompt.id} AND ap_ready.org_id = ${orgId} AND ap_ready.status = 'ready')`,
+	);
 
 	const guardedTitle =
 		sqlGuards.length > 0
@@ -1393,6 +1403,25 @@ export async function createClassAssignment(
 		await db.batch(statements);
 	} catch (err) {
 		if (sqlGuards.length > 0 && isConstraintError(err)) {
+			const [capRowAfter] = await db
+				.select({ count: sql<number>`count(*)` })
+				.from(classAssignment)
+				.where(
+					and(
+						eq(classAssignment.classId, classId),
+						eq(classAssignment.orgId, orgId),
+						isNull(classAssignment.classStudyPackId),
+					),
+				);
+			if (Number(capRowAfter?.count ?? 0) >= CLASS_ASSIGNMENT_LIMIT_PER_CLASS) {
+				return {
+					ok: false,
+					status: 400,
+					error: "assignment limit reached",
+					code: CLASS_ASSIGNMENT_SERVICE_CODES.ASSIGNMENT_LIMIT_REACHED,
+				};
+			}
+
 			if (input.mode === "explicit_students") {
 				return {
 					ok: false,
@@ -1442,6 +1471,14 @@ export async function createClassAssignment(
 					status: 404,
 					error: "prompt not found",
 					code: CLASS_ASSIGNMENT_SERVICE_CODES.PROMPT_NOT_FOUND,
+				};
+			}
+			if (promptAfter.status !== "ready") {
+				return {
+					ok: false,
+					status: 400,
+					error: "prompt not ready",
+					code: CLASS_ASSIGNMENT_SERVICE_CODES.PROMPT_NOT_READY,
 				};
 			}
 
