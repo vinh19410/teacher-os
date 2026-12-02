@@ -1,4 +1,4 @@
-import { type CallToolResult, McpServer } from "@modelcontextprotocol/server";
+import { McpServer } from "@modelcontextprotocol/server";
 import {
 	ASSIGNMENT_BANDS,
 	ASSIGNMENT_OPTION_BANK_MAX,
@@ -13,7 +13,6 @@ import {
 	PRACTICE_SKILLS,
 } from "@teacher-os/api/contracts";
 import * as z from "zod/v4";
-import type { Db } from "../../app";
 import {
 	createAssignmentPrompt,
 	createAssignmentTest,
@@ -26,53 +25,18 @@ import {
 	updateAssignmentTest,
 } from "../assignments/assignment-service";
 import { buildAssignmentCatalog } from "./catalog";
+import {
+	buildTeacherUrls,
+	formatZodIssues,
+	jsonToolResult,
+	shrinkPageToLimit,
+	type TeacherMcpDeps,
+	toolError,
+} from "./helpers";
 import type { McpPrincipal } from "./token-service";
+import { registerVocabMcpSurface } from "./vocab-tools";
 
-const CHARACTER_LIMIT = 25_000;
-
-export interface TeacherMcpDeps {
-	getDb(): Db;
-	appOrigin?: string;
-	now?: () => Date;
-}
-
-function buildTeacherUrls(appOrigin: string | undefined) {
-	const base = (appOrigin ?? "").trim().replace(/\/+$/, "") || "/teacher";
-	return {
-		previewPrompt: (id: string) =>
-			`${base}/assignments/preview?id=${encodeURIComponent(id)}`,
-		editPrompt: (id: string) =>
-			`${base}/assignments/new?promptId=${encodeURIComponent(id)}`,
-		bankList: `${base}/assignments`,
-		testBuilder: (id: string) =>
-			`${base}/assignments/tests/${encodeURIComponent(id)}`,
-	};
-}
-
-function jsonToolResult<T extends Record<string, unknown>>(
-	output: T,
-): CallToolResult {
-	return {
-		content: [{ type: "text", text: JSON.stringify(output) }],
-		structuredContent: output,
-	};
-}
-
-function toolError(message: string): CallToolResult {
-	return {
-		content: [{ type: "text", text: message }],
-		isError: true,
-	};
-}
-
-function formatZodIssues(issues: readonly z.core.$ZodIssue[]): string {
-	return issues
-		.map((issue) => {
-			const path = issue.path.length > 0 ? issue.path.join(".") : "(root)";
-			return `${path}: ${issue.message}`;
-		})
-		.join("; ");
-}
+export type { TeacherMcpDeps };
 
 function formatPromptServiceError(
 	error: string,
@@ -96,20 +60,6 @@ function formatTestServiceError(error: string, code?: string): string {
 		return "Error (TEST_PARTS_LOCKED): This full test already has student quiz attempts, so its parts cannot be changed or removed. Create a new test or update only test metadata.";
 	}
 	return `Error: ${error}.`;
-}
-
-function shrinkPageToLimit<T>(
-	items: T[],
-	buildPage: (slice: T[]) => Record<string, unknown>,
-): Record<string, unknown> {
-	let current = items;
-	while (
-		current.length > 1 &&
-		JSON.stringify(buildPage(current)).length > CHARACTER_LIMIT
-	) {
-		current = current.slice(0, Math.floor(current.length / 2));
-	}
-	return buildPage(current);
 }
 
 const catalogOutputSchema = z.object({
@@ -1120,6 +1070,8 @@ export function buildTeacherMcpServer(
 			});
 		},
 	);
+
+	registerVocabMcpSurface(server, principal, deps, urls);
 
 	return server;
 }
