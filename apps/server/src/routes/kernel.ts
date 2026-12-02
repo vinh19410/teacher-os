@@ -54,12 +54,8 @@ import {
 	parseStartDateStrict,
 	parseStoredSchedule,
 } from "@teacher-os/api/skeleton";
-import {
-	vietnamDateTimeMs,
-	vietnamTodayISO,
-} from "@teacher-os/api/vietnam-date";
+import { vietnamTodayISO } from "@teacher-os/api/vietnam-date";
 import { canManageClassStatus, canPublishGrade } from "@teacher-os/auth/role";
-import { assignmentPrompt } from "@teacher-os/db/schema/assignment-prompt";
 import { user as authUser } from "@teacher-os/db/schema/auth";
 import { classTable } from "@teacher-os/db/schema/class";
 import {
@@ -107,6 +103,7 @@ import { type Context, Hono } from "hono";
 import type { z } from "zod";
 import type { Db, KernelCtx } from "../app";
 import type { AiGrader } from "../lib/ai-grading/grader";
+import { createClassAssignment } from "../lib/assignments/class-assignment-service";
 import { applyAttendanceChanges } from "../lib/attendance-service";
 import { formatSenderName } from "../lib/brand";
 import { isManualClass } from "../lib/class-mode";
@@ -2197,10 +2194,8 @@ export function kernelRoutes(deps: {
 		return c.json({ ok: true });
 	});
 
-	// #208: giao một đề ngân hàng cho lớp — header + N targets trong MỘT
-	// db.batch (atomic; precedent mọi mutation đa statement). Server tự đọc
-	// prompt (snapshot title, kiểm org + ready) và kiểm studentIds ⊆
-	// enrollment — không tin client. Cap 200 lượt/lớp chống phình snapshot.
+	// #208: giao một đề ngân hàng cho lớp — ủy quyền sang class-assignment-service
+	// (atomic db.batch, catch-up ngoài batch cho D1, thông báo sau commit).
 	kernel.post("/classes/:id/assignments", async (c) => {
 		const ctx = c.get("kernelCtx");
 		if (!ctx) return unauthorized(c);
@@ -2210,271 +2205,39 @@ export function kernelRoutes(deps: {
 		const body = await readBody(c, classAssignmentCreateSchema);
 		if (!body.ok) return body.response;
 		const input = body.data;
-		const db = deps.getDb();
 		const classId = c.req.param("id");
 
-		const cls = await findClass(db, classId, ctx.orgId);
-		if (!cls) {
-			return c.json({ error: "class not found" }, 404);
-		}
-		let validSessionDate: string | null = null;
-		if (input.sessionDate != null) {
-			const parsedSessionDate = parseStartDateStrict(input.sessionDate);
-			if (!parsedSessionDate) {
-				return c.json(
-					{ error: "invalid session date", reason: "invalid-session" },
-					400,
-				);
-			}
-			const sessionLessons = await db
-				.select({ status: lesson.status })
-				.from(lesson)
-				.where(
-					and(
-						eq(lesson.orgId, ctx.orgId),
-						eq(lesson.classId, classId),
-						eq(lesson.date, parsedSessionDate),
-					),
-				);
-			const hasActiveLesson = sessionLessons.some(
-				(row) => row.status !== "holiday" && row.status !== "cancelled",
-			);
-			let hasActiveManualSession = false;
-			if (!hasActiveLesson) {
-				const [csRow] = await db
-					.select({ id: classSession.id })
-					.from(classSession)
-					.where(
-						and(
-							eq(classSession.orgId, ctx.orgId),
-							eq(classSession.classId, classId),
-							eq(classSession.date, parsedSessionDate),
-						),
-					)
-					.limit(1);
-				if (
-					csRow &&
-					!sessionLessons.some((row) => row.status === "cancelled")
-				) {
-					const [shiftRow] = await db
-						.select({ id: holidaySessionShift.id })
-						.from(holidaySessionShift)
-						.where(
-							and(
-								eq(holidaySessionShift.orgId, ctx.orgId),
-								eq(holidaySessionShift.classId, classId),
-								eq(holidaySessionShift.originalDate, parsedSessionDate),
-							),
-						)
-						.limit(1);
-					hasActiveManualSession = !shiftRow;
-				}
-			}
-			if (!hasActiveLesson && !hasActiveManualSession) {
-				return c.json(
-					{ error: "invalid session date", reason: "invalid-session" },
-					400,
-				);
-			}
-			validSessionDate = parsedSessionDate;
-		}
-		const [prompt] = await db
-			.select({
-				id: assignmentPrompt.id,
-				title: assignmentPrompt.title,
-				status: assignmentPrompt.status,
-			})
-			.from(assignmentPrompt)
-			.where(
-				and(
-					eq(assignmentPrompt.id, input.promptId),
-					eq(assignmentPrompt.orgId, ctx.orgId),
-				),
-			);
-		if (!prompt) {
-			return c.json({ error: "prompt not found" }, 404);
-		}
-		if (prompt.status !== "ready") {
-			return c.json({ error: "prompt not ready" }, 400);
-		}
-		const now = deps.now ? deps.now() : new Date();
-		const todayVN = vietnamTodayISO(now);
-		if (!parseStartDateStrict(input.due) || input.due < todayVN) {
-			return c.json({ error: "invalid due date", reason: "invalid-date" }, 400);
-		}
-		const effectiveDueTime = input.dueTime ?? "23:59";
-		const dueAtMs = vietnamDateTimeMs(input.due, effectiveDueTime);
-		if (Number.isNaN(dueAtMs)) {
-			return c.json({ error: "invalid due date", reason: "invalid-date" }, 400);
-		}
-		if (
-			input.dueTime !== undefined &&
-			!(input.due === todayVN && input.dueTime === "23:59") &&
-			dueAtMs <= now.getTime()
-		) {
-			return c.json({ error: "invalid due time", reason: "past-time" }, 400);
-		}
-		const dueAtDate = new Date(dueAtMs);
-		if (new Set(input.studentIds).size !== input.studentIds.length) {
-			return c.json({ error: "duplicate student ids" }, 400);
-		}
-		const rosterRows = await db
-			.select({ studentId: enrollment.studentId })
-			.from(enrollment)
-			.where(
-				and(
-					eq(enrollment.classId, classId),
-					eq(enrollment.orgId, ctx.orgId),
-					eq(enrollment.status, "active"),
-					notLike(enrollment.studentId, "demo-student:%"),
-				),
-			);
-		const roster = new Set(rosterRows.map((row) => row.studentId));
-		if (input.studentIds.some((sid) => !roster.has(sid))) {
-			return c.json({ error: "student not enrolled" }, 400);
-		}
-		const existing = await db
-			.select({ id: classAssignment.id })
-			.from(classAssignment)
-			.where(
-				and(
-					eq(classAssignment.classId, classId),
-					eq(classAssignment.orgId, ctx.orgId),
-					isNull(classAssignment.classStudyPackId),
-				),
-			);
-		if (existing.length >= 200) {
-			return c.json({ error: "assignment limit reached" }, 400);
-		}
-
-		const assignmentId = crypto.randomUUID();
-		// Guard SQL nguyên tử chống TOCTOU khi holiday shift / xoá / huỷ buổi chen ngang giữa lúc kiểm và lúc ghi.
-		const guardedTitle = validSessionDate
-			? sql<string>`CASE WHEN (
-					EXISTS (
-						SELECT 1 FROM ${lesson}
-						WHERE ${lesson.orgId} = ${ctx.orgId}
-							AND ${lesson.classId} = ${classId}
-							AND ${lesson.date} = ${validSessionDate}
-							AND ${lesson.status} NOT IN ('holiday', 'cancelled')
-					)
-					OR (
-						EXISTS (
-							SELECT 1 FROM ${classSession}
-							WHERE ${classSession.orgId} = ${ctx.orgId}
-								AND ${classSession.classId} = ${classId}
-								AND ${classSession.date} = ${validSessionDate}
-						)
-						AND NOT EXISTS (
-							SELECT 1 FROM ${holidaySessionShift}
-							WHERE ${holidaySessionShift.orgId} = ${ctx.orgId}
-								AND ${holidaySessionShift.classId} = ${classId}
-								AND ${holidaySessionShift.originalDate} = ${validSessionDate}
-						)
-						AND NOT EXISTS (
-							SELECT 1 FROM ${lesson}
-							WHERE ${lesson.orgId} = ${ctx.orgId}
-								AND ${lesson.classId} = ${classId}
-								AND ${lesson.date} = ${validSessionDate}
-								AND ${lesson.status} = 'cancelled'
-						)
-					)
-				) THEN ${prompt.title} ELSE NULL END`
-			: prompt.title;
-		const targetInsertChunkSize = 15;
-		const resolvedTargetScope =
-			input.targetScope === "selected"
-				? "selected"
-				: input.targetScope === "class"
-					? roster.size <= 100
-						? "class"
-						: "selected"
-					: input.studentIds.length === roster.size
-						? "class"
-						: "selected";
-		const effectiveStudentIds =
-			resolvedTargetScope === "class" && input.targetScope === "class"
-				? [...roster]
-				: input.studentIds;
-
-		const targetInsertStatements: BatchItem<"sqlite">[] = [];
-		for (
-			let i = 0;
-			i < effectiveStudentIds.length;
-			i += targetInsertChunkSize
-		) {
-			const chunk = effectiveStudentIds.slice(i, i + targetInsertChunkSize);
-			targetInsertStatements.push(
-				db
-					.insert(classAssignmentTarget)
-					.values(
-						chunk.map((studentId) => ({
-							id: `cat_ca_${assignmentId}_${studentId}`,
-							orgId: ctx.orgId,
-							assignmentId,
-							studentId,
-							submittedAt: null,
-						})),
-					)
-					.onConflictDoNothing(),
-			);
-		}
-
-		const statements: [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]] = [
-			db.insert(classAssignment).values({
-				id: assignmentId,
-				orgId: ctx.orgId,
-				classId,
-				promptId: prompt.id,
-				title: guardedTitle,
-				due: input.due,
-				dueAt: dueAtDate,
-				note: input.note,
-				sessionDate: validSessionDate,
-				targetScope: resolvedTargetScope,
-			}),
-			...targetInsertStatements,
-		];
-		try {
-			await db.batch(statements);
-		} catch (err) {
-			if (validSessionDate && isRollbackableConstraintError(err)) {
-				return c.json(
-					{
-						error: "session no longer available",
-						reason: "invalid-session",
-					},
-					409,
-				);
-			}
-			throw err;
-		}
-
-		// Standalone catch-up after db.batch (drizzle-orm/d1 cannot prepare SQLiteRaw
-		// inside batch): closes the TOCTOU window if a student activated concurrently.
-		let catchUpStudentIds: string[] = [];
-		if (resolvedTargetScope === "class") {
-			const catchUpRows = await db.all<{ student_id: string }>(
-				sql`INSERT OR IGNORE INTO ${classAssignmentTarget} (id, org_id, assignment_id, student_id, submitted_at) SELECT 'cat_ca_' || ${assignmentId} || '_' || ${enrollment.studentId}, ${ctx.orgId}, ${assignmentId}, ${enrollment.studentId}, NULL FROM ${enrollment} WHERE ${enrollment.orgId} = ${ctx.orgId} AND ${enrollment.classId} = ${classId} AND ${enrollment.status} = 'active' AND ${enrollment.studentId} NOT LIKE 'demo-student:%' RETURNING student_id`,
-			);
-			catchUpStudentIds = catchUpRows
-				.map((row) => row.student_id)
-				.filter((id): id is string => typeof id === "string");
-		}
-		const notifiedStudentIds = [
-			...new Set([...effectiveStudentIds, ...catchUpStudentIds]),
-		];
-		await notify(
+		const result = await createClassAssignment(
+			deps.getDb(),
 			ctx.orgId,
-			assignmentPublishedEvents({
-				classAssignmentId: assignmentId,
-				title: prompt.title,
+			classId,
+			{
+				mode: "explicit_students",
+				promptId: input.promptId,
 				due: input.due,
-				dueAt: dueAtDate.toISOString(),
-				studentIds: notifiedStudentIds,
-			}),
+				dueTime: input.dueTime,
+				note: input.note,
+				sessionDate: input.sessionDate ?? null,
+				studentIds: input.studentIds,
+				targetScope: input.targetScope,
+				requireActiveClass: false,
+				rejectDuplicateOnSession: false,
+			},
+			{
+				getNotificationDeps: () => notificationDepsFrom(deps),
+				now: deps.now,
+			},
 		);
-		return c.json({ id: assignmentId } satisfies CreatedResponse, 201);
+		if (!result.ok) {
+			return c.json(
+				{
+					error: result.error,
+					...(result.reason ? { reason: result.reason } : {}),
+				},
+				result.status,
+			);
+		}
+		return c.json({ id: result.data.id } satisfies CreatedResponse, 201);
 	});
 
 	kernel.post("/classes/:id/assignments/:assignmentId/targets", async (c) => {
