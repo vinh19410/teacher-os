@@ -2835,7 +2835,9 @@ export const studentClassLessonSchema = z.object({
 	objectives: z.string().nullable().optional(),
 	lessonKind: z.string().nullable().optional(),
 	lectureCount: z.number().int().min(0).optional(),
+	/** Số tài liệu mở rộng của buổi (`lesson_material.category = "homework"`, giữ tên trường cũ để tương thích ngược). */
 	homeworkCount: z.number().int().min(0).optional(),
+	/** Số bài tập tương tác được giao gắn buổi (`class_assignment.sessionDate`). */
 	assignmentCount: z.number().int().min(0).optional(),
 });
 export type StudentClassLesson = z.infer<typeof studentClassLessonSchema>;
@@ -2929,7 +2931,9 @@ export const studentSessionDetailResponseSchema = z.object({
 	}),
 	curriculum: studentSessionCurriculumSchema.nullable(),
 	lectures: z.array(studentSessionMaterialItemSchema),
+	/** Tài liệu mở rộng của buổi (`lesson_material.category = "homework"`, giữ tên trường cũ để tương thích ngược). */
 	homeworkMaterials: z.array(studentSessionMaterialItemSchema),
+	/** Danh sách bài tập tương tác được giáo viên giao gắn buổi (`class_assignment.sessionDate`). */
 	assignments: z.array(studentAssignmentSchema),
 	prevSessionDate: z.string().nullable(),
 	nextSessionDate: z.string().nullable(),

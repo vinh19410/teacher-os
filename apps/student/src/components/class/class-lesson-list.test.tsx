@@ -789,7 +789,9 @@ describe("ClassLessonList — gộp giáo trình & link chi tiết buổi", () =
 			screen.getByTestId("journey-module-__extra__").textContent,
 		).toContain("Buổi học bổ sung");
 		expect(screen.getByText("2 bài giảng")).toBeTruthy();
-		expect(screen.getByText("3 bài tập")).toBeTruthy();
+		expect(screen.getByText("1 tài liệu mở rộng")).toBeTruthy();
+		expect(screen.getByText("2 bài tập")).toBeTruthy();
+		expect(screen.queryByText("3 bài tập")).toBeNull();
 		expect(
 			screen.getByTestId("session-link-2026-11-10").getAttribute("href"),
 		).toBe("/classes/c1/sessions/2026-11-10");
@@ -1189,9 +1191,11 @@ describe("ClassLessonList — redesign Hành trình học", () => {
 
 		// Đúng 3 thẻ <li> (không thêm <li> cho bài tập trong detail)
 		expect(container.querySelectorAll("li")).toHaveLength(3);
-		// Strict-mode: đúng 1 lần "1 bài giảng" và "3 bài tập" dù buổi tới mở sẵn
+		// Strict-mode: đúng 1 lần "1 bài giảng", "1 tài liệu mở rộng" và "2 bài tập" dù buổi tới mở sẵn
 		expect(screen.getAllByText("1 bài giảng")).toHaveLength(1);
-		expect(screen.getAllByText("3 bài tập")).toHaveLength(1);
+		expect(screen.getAllByText("1 tài liệu mở rộng")).toHaveLength(1);
+		expect(screen.getAllByText("2 bài tập")).toHaveLength(1);
+		expect(screen.queryByText("3 bài tập")).toBeNull();
 		expect(screen.getAllByTestId("session-link-2026-11-24")).toHaveLength(1);
 		expect(screen.getByText("Nắm chắc dạng True/False/Not Given")).toBeTruthy();
 		expect(screen.getByText("Bài đọc hiểu buổi 2")).toBeTruthy();
@@ -1394,5 +1398,48 @@ describe("ClassLessonList — redesign Hành trình học", () => {
 			.getByTestId("session-link-2026-12-18")
 			.closest("li") as HTMLElement;
 		expect(makeupLi.textContent).toContain("Buổi 4 ·");
+	});
+
+	test("tách pill tài liệu mở rộng độc lập khi không có bài tập và giữ guard isActiveSession cho buổi cancelled", () => {
+		render(
+			<ClassLessonList
+				classId="c1"
+				lessons={[
+					lesson({
+						id: "l-ext-only",
+						date: "2026-11-10",
+						status: "completed",
+						topic: "Buổi chỉ có tài liệu mở rộng",
+						lectureCount: 0,
+						homeworkCount: 2,
+						assignmentCount: 0,
+					}),
+					lesson({
+						id: "l-cancelled",
+						date: "2026-11-15",
+						status: "cancelled",
+						topic: "Buổi đã huỷ có bài tập",
+						lectureCount: 1,
+						homeworkCount: 3,
+						assignmentCount: 1,
+					}),
+				]}
+				todayISO={TODAY}
+				now={NOW}
+			/>,
+		);
+
+		const extOnlyLi = screen
+			.getByText("Buổi chỉ có tài liệu mở rộng")
+			.closest("li") as HTMLElement;
+		expect(within(extOnlyLi).getByText("2 tài liệu mở rộng")).toBeTruthy();
+		expect(within(extOnlyLi).queryByText(/bài tập/)).toBeNull();
+
+		const cancelledLi = screen
+			.getByText("Buổi đã huỷ có bài tập")
+			.closest("li") as HTMLElement;
+		expect(within(cancelledLi).queryByText(/bài giảng/)).toBeNull();
+		expect(within(cancelledLi).queryByText(/tài liệu mở rộng/)).toBeNull();
+		expect(within(cancelledLi).getByText("1 bài tập")).toBeTruthy();
 	});
 });

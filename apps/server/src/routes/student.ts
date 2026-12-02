@@ -1495,7 +1495,8 @@ export function studentRoutes(deps: StudentRouteDeps) {
 	 *
 	 * Chi tiết một buổi học của học viên: thông tin buổi, mục tiêu giáo trình,
 	 * Bài giảng (tài liệu direct `lecture` + tài liệu giáo trình đã dedupe),
-	 * Bài tập buổi học (tài liệu direct `homework` + bài tập tương tác gắn buổi)
+	 * Tài liệu mở rộng (tài liệu direct `homework` — giữ tên trường `homeworkMaterials`/`homeworkCount` để tương thích ngược),
+	 * Bài tập được giao (bài tập tương tác gắn buổi theo `sessionDate`)
 	 * và điều hướng buổi trước/sau trong chính enrollment hiện tại.
 	 */
 	router.get("/classes/:classId/sessions/:date", async (c) => {

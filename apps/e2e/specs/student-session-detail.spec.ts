@@ -33,6 +33,7 @@ import {
 const REPORTS_DIR = fileURLToPath(
 	new URL("../../../plans/reports/", import.meta.url),
 );
+const POT_PREFIX = process.env.POT_PREFIX ?? "998";
 const PASSWORD = "password-8chars";
 
 /**
@@ -85,11 +86,27 @@ async function assertNoHorizontalOverflow(page: Page, widths: number[]) {
 	for (const width of widths) {
 		await page.setViewportSize({ width, height: 812 });
 		await page.waitForTimeout(150);
-		const overflow = await page.evaluate(
-			() =>
+		const overflow = await page.evaluate(() => {
+			if (
 				document.documentElement.scrollWidth >
-				document.documentElement.clientWidth,
-		);
+				document.documentElement.clientWidth
+			) {
+				return true;
+			}
+			const dialogs = Array.from(document.querySelectorAll('[role="dialog"]'));
+			for (const dialog of dialogs) {
+				if (dialog.scrollWidth > dialog.clientWidth + 1) return true;
+				const tablist = dialog.querySelector('[role="tablist"]');
+				if (tablist && tablist.scrollWidth > tablist.clientWidth + 1) {
+					return true;
+				}
+				const tabpanel = dialog.querySelector('[role="tabpanel"]');
+				if (tabpanel && tabpanel.scrollWidth > tabpanel.clientWidth + 1) {
+					return true;
+				}
+			}
+			return false;
+		});
 		expect(overflow, `overflow at width=${width}`).toBe(false);
 	}
 }
@@ -254,7 +271,7 @@ test("#998: giáo viên cắt PDF sách gốc & giao bài theo buổi → học 
 
 	if (process.env.CAPTURE_POT === "1") {
 		await page.screenshot({
-			path: `${REPORTS_DIR}998-teacher-slice-book-1440-light.png`,
+			path: `${REPORTS_DIR}${POT_PREFIX}-teacher-slice-book-1440-light.png`,
 			fullPage: true,
 		});
 	}
@@ -264,7 +281,7 @@ test("#998: giáo viên cắt PDF sách gốc & giao bài theo buổi → học 
 		.click();
 	await expect(sliceDialog).toBeHidden({ timeout: 20_000 });
 
-	// 4. Giáo viên mở modal Tài liệu buổi 1, kiểm tra Bài giảng đã cắt, upload bài tập & giao bài tương tác gắn buổi
+	// 4. Giáo viên mở modal Tài liệu buổi 1, kiểm tra Bài giảng đã cắt, upload tài liệu mở rộng & giao bài tương tác gắn buổi
 	const firstSessionRow = page.getByTestId("session-row").first();
 	await firstSessionRow.getByRole("button", { name: /^Tài liệu buổi/ }).click();
 	const matDialog = page.getByRole("dialog", { name: /^Tài liệu buổi/ });
@@ -273,8 +290,11 @@ test("#998: giáo viên cắt PDF sách gốc & giao bài theo buổi → học 
 		"Cambridge-IELTS-18-Writing.pdf · tr. 2–4",
 	);
 
-	// Chuyển tab Bài tập buổi học -> tải file PDF bài tập + thêm link bài tập
-	await matDialog.getByRole("tab", { name: /Bài tập buổi học/ }).click();
+	// Chuyển tab Tài liệu mở rộng -> tải file PDF mở rộng + thêm link mở rộng
+	const extendedTab = matDialog.getByRole("tab", {
+		name: "Tài liệu mở rộng",
+	});
+	await extendedTab.click();
 	await matDialog.getByLabel("Chọn file tải lên cho buổi học").setInputFiles({
 		name: "phieu-bai-tap-buoi-1.pdf",
 		mimeType: "application/pdf",
@@ -286,7 +306,7 @@ test("#998: giáo viên cắt PDF sách gốc & giao bài theo buổi → học 
 
 	await matDialog.getByRole("button", { name: "Thêm liên kết" }).click();
 	const linkDialog = page.getByRole("dialog", {
-		name: "Thêm liên kết bài tập",
+		name: "Thêm liên kết tài liệu mở rộng",
 	});
 	await linkDialog.getByLabel("Tiêu đề").fill("Link nộp dàn ý Google Docs");
 	await linkDialog
@@ -297,13 +317,15 @@ test("#998: giáo viên cắt PDF sách gốc & giao bài theo buổi → học 
 
 	if (process.env.CAPTURE_POT === "1") {
 		await page.screenshot({
-			path: `${REPORTS_DIR}998-teacher-session-homework-1440-light.png`,
+			path: `${REPORTS_DIR}${POT_PREFIX}-teacher-session-extended-1440-light.png`,
 			fullPage: true,
 		});
 	}
 
-	// Bấm "Giao bài từ ngân hàng đề" -> mở AssignClassPromptModal đã chọn sẵn buổi 1
-	await matDialog
+	// Bấm "Giao bài từ ngân hàng đề" ở section cố định bên dưới -> mở AssignClassPromptModal đã chọn sẵn buổi 1
+	const assignedSection = matDialog.getByTestId("session-assigned-section");
+	await expect(assignedSection).toBeVisible();
+	await assignedSection
 		.getByRole("button", { name: "Giao bài từ ngân hàng đề" })
 		.click();
 	const assignDialog = page.getByRole("dialog", {
@@ -319,6 +341,51 @@ test("#998: giáo viên cắt PDF sách gốc & giao bài theo buổi → học 
 		.click();
 	await assignDialog.getByRole("button", { name: "Giao bài tập" }).click();
 	await expect(assignDialog).toBeHidden({ timeout: 15_000 });
+
+	// Mở lại modal Tài liệu buổi 1 để xác minh section bài tập đã giao hiển thị trên cả 2 tab, badge tab 2 giữ đúng 2, và không tràn ngang 320px
+	await firstSessionRow.getByRole("button", { name: /^Tài liệu buổi/ }).click();
+	const reopenedDialog = page.getByRole("dialog", { name: /^Tài liệu buổi/ });
+	await expect(reopenedDialog).toBeVisible();
+	await expect(
+		reopenedDialog.getByTestId("session-assigned-section"),
+	).toContainText(promptTitle);
+	await expect(
+		reopenedDialog.getByRole("tab", { name: "Tài liệu mở rộng" }),
+	).toContainText("2");
+	await reopenedDialog.getByRole("tab", { name: "Tài liệu mở rộng" }).click();
+	await expect(reopenedDialog.getByRole("tabpanel")).not.toContainText(
+		promptTitle,
+	);
+	await expect(
+		reopenedDialog.getByTestId("session-assigned-section"),
+	).toContainText(promptTitle);
+
+	if (process.env.CAPTURE_POT === "1") {
+		await setTheme(page, "dark");
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await page.screenshot({
+			path: `${REPORTS_DIR}${POT_PREFIX}-teacher-session-modal-1440-dark.png`,
+			fullPage: true,
+		});
+		await setTheme(page, "light");
+		await page.setViewportSize({ width: 768, height: 1024 });
+		await page.screenshot({
+			path: `${REPORTS_DIR}${POT_PREFIX}-teacher-session-modal-768-light.png`,
+			fullPage: true,
+		});
+		await page.setViewportSize({ width: 375, height: 812 });
+		await page.screenshot({
+			path: `${REPORTS_DIR}${POT_PREFIX}-teacher-session-modal-375-light.png`,
+			fullPage: true,
+		});
+	}
+	await assertNoHorizontalOverflow(page, [1440, 768, 375, 320]);
+	await page.setViewportSize({ width: 1440, height: 900 });
+	await reopenedDialog
+		.getByRole("button", { name: "Đóng", exact: true })
+		.last()
+		.click();
+	await expect(reopenedDialog).toBeHidden();
 
 	// 5. Học viên đăng nhập & xác minh tab gộp + trang chi tiết buổi học
 	const studentContext = await newIsolatedContext(context);
@@ -384,8 +451,9 @@ test("#998: giáo viên cắt PDF sách gốc & giao bài theo buổi → học 
 		await expect(
 			studentPage.getByText("Module 2: Luyện đề thực chiến"),
 		).toBeVisible();
-		await expect(studentPage.getByText("1 bài giảng")).toBeVisible();
-		await expect(studentPage.getByText("3 bài tập")).toBeVisible();
+		await expect(lessonSection.getByText("1 bài giảng")).toBeVisible();
+		await expect(lessonSection.getByText("2 tài liệu mở rộng")).toBeVisible();
+		await expect(lessonSection.getByText("1 bài tập")).toBeVisible();
 		// Không bao giờ rò ghi chú nội bộ giáo viên
 		await expect(studentPage.locator("body")).not.toContainText(
 			"Ghi chú nội bộ GV",
@@ -396,23 +464,23 @@ test("#998: giáo viên cắt PDF sách gốc & giao bài theo buổi → học 
 			await setTheme(studentPage, "light");
 			await studentPage.setViewportSize({ width: 1440, height: 900 });
 			await studentPage.screenshot({
-				path: `${REPORTS_DIR}998-student-journey-1440-light.png`,
+				path: `${REPORTS_DIR}${POT_PREFIX}-student-journey-1440-light.png`,
 				fullPage: true,
 			});
 			await setTheme(studentPage, "dark");
 			await studentPage.screenshot({
-				path: `${REPORTS_DIR}998-student-journey-1440-dark.png`,
+				path: `${REPORTS_DIR}${POT_PREFIX}-student-journey-1440-dark.png`,
 				fullPage: true,
 			});
 			await setTheme(studentPage, "light");
 			await studentPage.setViewportSize({ width: 768, height: 1024 });
 			await studentPage.screenshot({
-				path: `${REPORTS_DIR}998-student-journey-768-light.png`,
+				path: `${REPORTS_DIR}${POT_PREFIX}-student-journey-768-light.png`,
 				fullPage: true,
 			});
 			await studentPage.setViewportSize({ width: 375, height: 812 });
 			await studentPage.screenshot({
-				path: `${REPORTS_DIR}998-student-journey-375-light.png`,
+				path: `${REPORTS_DIR}${POT_PREFIX}-student-journey-375-light.png`,
 				fullPage: true,
 			});
 		}
@@ -467,48 +535,65 @@ test("#998: giáo viên cắt PDF sách gốc & giao bài theo buổi → học 
 		expect(unpackedText).toContain("/Count 3");
 		expect(unpackedText).not.toContain("/Count 6");
 
-		// Xác minh Bài tập của buổi: cả bài tập tương tác lẫn file/link upload
-		const hwSection = studentPage.getByTestId("session-homework-section");
-		await expect(hwSection).toContainText(promptTitle);
+		// Xác minh 2 section độc lập: Tài liệu mở rộng và Bài tập được giao
+		const extSection = studentPage.getByTestId(
+			"session-extended-materials-section",
+		);
+		await expect(extSection).toContainText("phieu-bai-tap-buoi-1");
+		await expect(extSection).toContainText("Link nộp dàn ý Google Docs");
+		await expect(extSection).not.toContainText(promptTitle);
+
+		const assignSection = studentPage.getByTestId(
+			"session-assignments-section",
+		);
+		await expect(assignSection).toContainText(promptTitle);
 		await expect(
-			hwSection.getByRole("link", { name: `Làm bài: ${promptTitle}` }),
+			assignSection.getByRole("link", { name: `Làm bài: ${promptTitle}` }),
 		).toBeVisible();
-		await expect(hwSection).toContainText("phieu-bai-tap-buoi-1");
-		await expect(hwSection).toContainText("Link nộp dàn ý Google Docs");
+		await expect(assignSection).not.toContainText("phieu-bai-tap-buoi-1");
 
 		if (process.env.CAPTURE_POT === "1") {
 			await setTheme(studentPage, "light");
 			await studentPage.setViewportSize({ width: 1440, height: 900 });
 			await studentPage.screenshot({
-				path: `${REPORTS_DIR}998-student-session-1440-light.png`,
+				path: `${REPORTS_DIR}${POT_PREFIX}-student-session-1440-light.png`,
 				fullPage: true,
 			});
 			await setTheme(studentPage, "dark");
 			await studentPage.screenshot({
-				path: `${REPORTS_DIR}998-student-session-1440-dark.png`,
+				path: `${REPORTS_DIR}${POT_PREFIX}-student-session-1440-dark.png`,
 				fullPage: true,
 			});
 			await setTheme(studentPage, "light");
 			await studentPage.setViewportSize({ width: 768, height: 1024 });
 			await studentPage.screenshot({
-				path: `${REPORTS_DIR}998-student-session-768-light.png`,
+				path: `${REPORTS_DIR}${POT_PREFIX}-student-session-768-light.png`,
 				fullPage: true,
 			});
 			await studentPage.setViewportSize({ width: 375, height: 812 });
 			await studentPage.screenshot({
-				path: `${REPORTS_DIR}998-student-session-375-light.png`,
+				path: `${REPORTS_DIR}${POT_PREFIX}-student-session-375-light.png`,
 				fullPage: true,
 			});
 		}
 		await assertNoHorizontalOverflow(studentPage, [1440, 768, 375, 320]);
 		await studentPage.setViewportSize({ width: 1440, height: 900 });
 
-		// Điều hướng sang Buổi tiếp theo -> quay lại lớp
+		// Điều hướng sang Buổi tiếp theo -> kiểm empty state cả 3 section -> quay lại lớp
 		await studentPage
 			.getByRole("navigation", { name: "Chuyển buổi học" })
 			.getByRole("link", { name: /Buổi tiếp theo/ })
 			.click();
 		await expect(studentPage.getByText("Buổi 2/3")).toBeVisible();
+		await expect(
+			studentPage.getByTestId("session-lectures-empty"),
+		).toBeVisible();
+		await expect(
+			studentPage.getByTestId("session-extended-materials-empty"),
+		).toBeVisible();
+		await expect(
+			studentPage.getByTestId("session-assignments-empty"),
+		).toBeVisible();
 		await studentPage
 			.getByRole("link", { name: `Quay lại ${className}` })
 			.click();
