@@ -1,6 +1,6 @@
-# Kết nối Claude Desktop qua MCP (Soạn bài tập, Full Test & Từ vựng)
+# Kết nối Claude Desktop qua MCP (Soạn bài tập, Full Test, Từ vựng & Giao bài buổi học)
 
-Tài liệu hướng dẫn giáo viên kết nối **Claude Desktop** với hệ thống Teacher OS qua giao thức **Remote Streamable HTTP MCP** (`/mcp`) để dùng ngôn ngữ tự nhiên tạo/chỉnh sửa đề 6 kỹ năng trong Ngân hàng đề, ghép Full Test IELTS, và import/biên tập bộ từ vựng vào **Ngân hàng từ vựng** (`/teacher/vocab`).
+Tài liệu hướng dẫn giáo viên kết nối **Claude Desktop** với hệ thống Teacher OS qua giao thức **Remote Streamable HTTP MCP** (`/mcp`) để dùng ngôn ngữ tự nhiên tạo/chỉnh sửa đề 6 kỹ năng trong Ngân hàng đề, ghép Full Test IELTS, import/biên tập bộ từ vựng vào **Ngân hàng từ vựng** (`/teacher/vocab`), và xem lớp/buổi học để **gán đề sẵn sàng (`ready`) vào buổi học cụ thể của lớp**.
 
 ---
 
@@ -37,6 +37,8 @@ Tài liệu hướng dẫn giáo viên kết nối **Claude Desktop** với hệ
   > "Hãy soạn 2 bộ từ vựng (mỗi bộ 15 từ + cụm từ, đầy đủ IPA, từ loại, nghĩa tiếng Việt và ví dụ) về chủ đề Urbanisation và import vào nhóm IELTS Writing trong Ngân hàng từ vựng."
 - **Import từ nội dung CSV hoặc bổ sung/chỉnh sửa từ vựng có sẵn:**
   > "Import nội dung CSV này vào nhóm IELTS Speaking, sau đó bổ sung thêm 5 cụm từ mới và cập nhật lại IPA cho từ đầu tiên."
+- **Xem buổi học và gán bài tập cho buổi học của lớp:**
+  > "Kiểm tra các buổi học sắp tới của lớp IELTS 6.5 Tối 2-4, xem buổi 2 đã có bài tập nào chưa, rồi giao đề Reading 'Solar Microgrids' (ready) vào buổi 2, hạn nộp 2026-12-10 lúc 21:30."
 
 ## 4. Lưu ý vận hành & giới hạn an toàn
 
@@ -49,12 +51,17 @@ Tài liệu hướng dẫn giáo viên kết nối **Claude Desktop** với hệ
   - **Âm thanh phát âm:** MCP không hỗ trợ upload hoặc truyền trực tiếp link/key audio; sau khi import, giáo viên mở `/teacher/vocab` để tải file audio cho từng từ nếu cần bật minigame nghe.
   - **Nhóm & trùng tiêu đề:** Nếu truyền tên nhóm, hệ thống tự tìm nhóm khớp (không phân biệt hoa/thường theo chuẩn Unicode tiếng Việt) hoặc tạo nhóm mới. Khi import trùng tiêu đề với bộ từ đã có trong cùng nhóm, hệ thống vẫn tạo bộ từ mới và trả kèm danh sách cảnh báo để giáo viên rà lại.
   - **Kích thước mỗi lượt import:** Trần kỹ thuật là tối đa **50 bộ từ / 500 từ / 512 KiB** cho một lần gọi; khuyến nghị gửi **100–200 từ/lần** (hoặc dùng định dạng CSV gọn) nếu danh sách có câu ví dụ dài.
-- **Giới hạn chung:** MCP **không có tool xoá** (đề, Full Test, nhóm hoặc bộ từ) và **không giao bài/từ vựng trực tiếp cho lớp** để tránh gửi nhầm nội dung hay thông báo cho học viên.
+- **Giao bài tập cho buổi học của lớp (`assign_prompt_to_class_session`):**
+  - Chỉ nhận đề đang ở trạng thái **`ready`** (`draft` sẽ bị từ chối kèm link chỉnh sửa để giáo viên hoàn tất trên web) và **bắt buộc gắn với một buổi học cụ thể** (`session_date` hợp lệ, không phải ngày nghỉ lễ hay buổi đã huỷ; cho phép gắn cả buổi vừa dạy xong trong quá khứ nếu hạn nộp `due` từ hôm nay trở đi).
+  - Giao cho **toàn bộ học viên đang học của lớp** (`targetScope = "class"`, từ **1 đến 100 học viên**; lớp `paused`, lớp chưa có học viên hoạt động, lớp `> 100` học viên hoặc lớp legacy chưa đánh ngày buổi học đều bị chặn để tránh sai sót).
+  - Chặn trùng cùng một đề trên cùng một buổi học theo mặc định (chỉ giao lại nếu giáo viên yêu cầu rõ `allow_duplicate = true`); nếu đề đã từng giao ở buổi khác trong lớp, hệ thống trả kèm `warnings`.
+  - **Thông báo ngay lập tức & không lộ PII học viên:** Thao tác giao bài sẽ tạo thông báo trong cổng học viên và gửi email ngay lập tức giống hệt khi giao trên web, nhưng MCP **không trả danh sách, tên, email hay ID học viên** (chỉ trả số lượng tổng hợp như `activeStudentCount`, `assignedStudentCount`, `submittedCount`).
+- **Giới hạn chung:** MCP **không có tool xoá/gỡ** (đề, Full Test, nhóm, bộ từ hay bài đã giao), **không chỉnh sửa/chuyển buổi** cho bài đã giao, và **không giao bộ từ vựng lớp, bộ đề tự học hay tài liệu mở rộng** qua MCP.
 
 ## 5. Mô hình bảo mật & xử lý sự cố
 
 - **Lưu trữ token:** Hệ thống chỉ lưu **SHA-256 hash** (`mcp_token.token_hash`) và tiền tố hiển thị (`tos_mcp_...`), không lưu hay ghi log token trần.
-- **Phạm vi quyền của mã kết nối:** Mỗi mã kết nối hiện dùng chung cả quyền soạn bài tập (`assignments:write`) và quyền quản trị Ngân hàng từ vựng (`vocab:write`) cho mọi token đang hoạt động (chưa tách quyền riêng từng token). Hãy thu hồi ngay các mã cũ không còn sử dụng nếu chỉ muốn giữ kết nối ở những thiết bị cần thiết.
+- **Phạm vi quyền của mã kết nối:** Mỗi mã kết nối hiện dùng chung cả quyền soạn bài tập (`assignments:write`), quyền quản trị Ngân hàng từ vựng (`vocab:write`) và quyền xem lớp/gán bài cho buổi học (`classes:assign`, bao gồm gửi thông báo email tới học viên khi giao bài) cho mọi token đang hoạt động (chưa tách quyền riêng từng token). Hãy thu hồi ngay các mã cũ không còn sử dụng nếu chỉ muốn giữ kết nối ở những thiết bị cần thiết.
 - **Phân quyền:** Mỗi request tới `POST /mcp` kiểm tra lại token chưa bị thu hồi, chưa hết hạn, vai trò tài khoản `teacher`, membership tổ chức có quyền soạn bài (`canPublishGrade`), allowlist `TEACHER_EMAILS` (nếu cấu hình) và kiểm tra `Origin` chống DNS rebinding.
 - **Khi nghi ngờ lộ token hoặc đổi máy:** Vào `/teacher/profile` bấm **Thu hồi** ngay — token hết hiệu lực tức thì.
 - **Sự cố thường gặp:**

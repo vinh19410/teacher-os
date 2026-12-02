@@ -327,13 +327,14 @@ describe("Remote Streamable HTTP MCP endpoint (/mcp)", () => {
 		teacherEmails.push("nam@test.local");
 	});
 
-	test("lists exact 19 tools (no delete/remove tools), reads catalog resources, and resolves prompts", async () => {
+	test("lists exact 23 tools (no delete/remove tools), reads catalog resources, and resolves prompts", async () => {
 		const { client, close } = await connectMcp(teacher1Token);
 		try {
 			const tools = await client.listTools();
 			const names = tools.tools.map((t) => t.name).sort();
 			expect(names).toEqual([
 				"append_vocab_words",
+				"assign_prompt_to_class_session",
 				"create_assignment_prompt",
 				"create_assignment_test",
 				"create_vocab_group",
@@ -345,6 +346,9 @@ describe("Remote Streamable HTTP MCP endpoint (/mcp)", () => {
 				"import_vocab_decks",
 				"list_assignment_prompts",
 				"list_assignment_tests",
+				"list_class_assignments",
+				"list_class_sessions",
+				"list_classes",
 				"list_vocab_decks",
 				"list_vocab_groups",
 				"set_assignment_test_parts",
@@ -423,6 +427,16 @@ describe("Remote Streamable HTTP MCP endpoint (/mcp)", () => {
 				},
 			});
 			expect(vocabTpl.messages[0]?.content).toBeDefined();
+
+			const assignSessionTpl = await client.getPrompt({
+				name: "assign_homework_to_session",
+				arguments: {
+					class_name: "IELTS 6.5",
+					topic_or_prompt: "Solar Microgrids",
+					session_hint: "Buổi 1",
+				},
+			});
+			expect(assignSessionTpl.messages[0]?.content).toBeDefined();
 		} finally {
 			await close();
 		}

@@ -1,4 +1,5 @@
 import type { CallToolResult } from "@modelcontextprotocol/server";
+import type { Mailer } from "@teacher-os/auth/mail/mailer";
 import type * as z from "zod/v4";
 import type { Db } from "../../app";
 
@@ -8,6 +9,11 @@ export interface TeacherMcpDeps {
 	getDb(): Db;
 	appOrigin?: string;
 	now?: () => Date;
+	mailer?: Mailer;
+	studentOrigin?: string;
+	runInBackground?: (promise: Promise<unknown>) => void;
+	notificationRetryDelaysMs?: number[];
+	notificationSendIntervalMs?: number;
 }
 
 export interface TeacherMcpUrls {
@@ -16,6 +22,8 @@ export interface TeacherMcpUrls {
 	bankList: string;
 	testBuilder: (id: string) => string;
 	vocabBank: string;
+	classDetail: (id: string) => string;
+	classAssignments: (id: string) => string;
 }
 
 export function buildTeacherUrls(
@@ -31,6 +39,9 @@ export function buildTeacherUrls(
 		testBuilder: (id: string) =>
 			`${base}/assignments/tests/${encodeURIComponent(id)}`,
 		vocabBank: `${base}/vocab`,
+		classDetail: (id: string) => `${base}/classes/${encodeURIComponent(id)}`,
+		classAssignments: (id: string) =>
+			`${base}/classes/${encodeURIComponent(id)}?tab=assignments`,
 	};
 }
 

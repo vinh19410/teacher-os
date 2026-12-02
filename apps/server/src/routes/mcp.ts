@@ -1,4 +1,5 @@
 import { createMcpHandler } from "@modelcontextprotocol/server";
+import type { Mailer } from "@teacher-os/auth/mail/mailer";
 import { Hono } from "hono";
 import type { Db } from "../app";
 import { buildTeacherMcpServer } from "../lib/mcp/server";
@@ -53,6 +54,10 @@ export function mcpRoutes(deps: {
 	teacherEmails?: string[];
 	assumeEmailVerified?: boolean;
 	appOrigin?: string;
+	mailer?: Mailer;
+	studentOrigin?: string;
+	notificationRetryDelaysMs?: number[];
+	notificationSendIntervalMs?: number;
 	runInBackground?: (promise: Promise<unknown>) => void;
 	now?: () => Date;
 }) {
@@ -69,6 +74,14 @@ export function mcpRoutes(deps: {
 				getDb: deps.getDb,
 				appOrigin: deps.appOrigin,
 				now: deps.now,
+				studentOrigin: deps.studentOrigin,
+				runInBackground: deps.runInBackground,
+				notificationRetryDelaysMs: deps.notificationRetryDelaysMs,
+				notificationSendIntervalMs: deps.notificationSendIntervalMs,
+				// Giữ getter lười để các tool đọc và kiểm tra lỗi không kích hoạt getMailer().
+				get mailer() {
+					return deps.mailer;
+				},
 			});
 		},
 		{
@@ -114,7 +127,7 @@ export function mcpRoutes(deps: {
 			authInfo: {
 				token: rawToken,
 				clientId: authResult.principal.userId,
-				scopes: ["assignments:write", "vocab:write"],
+				scopes: ["assignments:write", "vocab:write", "classes:assign"],
 				...(authResult.principal.expiresAtSeconds !== undefined
 					? { expiresAt: authResult.principal.expiresAtSeconds }
 					: {}),

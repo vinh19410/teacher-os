@@ -25,6 +25,7 @@ import {
 	updateAssignmentTest,
 } from "../assignments/assignment-service";
 import { buildAssignmentCatalog } from "./catalog";
+import { registerClassAssignmentMcpSurface } from "./class-assignment-tools";
 import {
 	buildTeacherUrls,
 	formatZodIssues,
@@ -1072,6 +1073,7 @@ export function buildTeacherMcpServer(
 	);
 
 	registerVocabMcpSurface(server, principal, deps, urls);
+	registerClassAssignmentMcpSurface(server, principal, deps, urls);
 
 	return server;
 }
