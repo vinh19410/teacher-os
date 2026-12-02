@@ -66,6 +66,19 @@ import { mediaObjectResponse } from "../lib/media-response";
 import { MediaSizeMismatchError, type MediaStore } from "../lib/media-store";
 import { type PeekedStream, peekStream } from "../lib/peek-stream";
 import {
+	appendVocabWords,
+	chunkItems,
+	createVocabGroup,
+	getVocabDeckWords,
+	importVocabDecks,
+	isGroupNameUniqueError,
+	normalizeOptionalText,
+	requireOrgGroup as requireOrgVocabGroup,
+	updateVocabDeck,
+	upsertVocabWordReplace,
+	type VocabServiceFailure,
+} from "../lib/vocab/vocab-service";
+import {
 	type AccessibleStudentDeck,
 	LIBRARY_DECK_BASE_MS,
 	loadStudentAccessibleDecks,
@@ -77,11 +90,6 @@ type Env = { Variables: { kernelCtx: KernelCtx } };
 type VocabTeacherContext = Context<Env>;
 
 /**
- * Giới hạn số dòng `vocab_word` mỗi câu INSERT khi bulk import CSV (8 * 11 = 88 < 100 biến bind của D1).
- */
-const MAX_WORD_INSERT_CHUNK = 8;
-
-/**
  * Giới hạn số dòng `vocab_word` mỗi câu INSERT khi clone bộ từ (7 * 13 = 91 < 100 biến bind của D1).
  */
 const MAX_CLONE_WORD_INSERT_CHUNK = 7;
@@ -91,6 +99,18 @@ const MAX_CLONE_STATEMENTS = 500;
  * Giới hạn số `studentId` mỗi query `IN (...)` cho `/progress/overview` (<= 45 bind vars < 100 giới hạn D1).
  */
 const MAX_PROGRESS_STUDENT_CHUNK = 40;
+
+function respondServiceFailure(
+	c: VocabTeacherContext,
+	failure: VocabServiceFailure,
+) {
+	return c.json(
+		failure.code
+			? { error: failure.error, code: failure.code }
+			: { error: failure.error },
+		failure.status,
+	);
+}
 
 function computeStreakFromDays(
 	daySet: ReadonlySet<string> | undefined,
@@ -123,39 +143,6 @@ const cloneRawEnvelopeSchema = z
 		deckIds: z.array(z.string().min(1)).min(1),
 	})
 	.strict();
-
-function normalizeOptionalText(
-	value: string | null | undefined,
-): string | null {
-	return value && value.length > 0 ? value : null;
-}
-
-/** Nhận diện lỗi trùng tên nhóm (UNIQUE trên `(org_id, normalized_name)`) khi đua request đồng thời trên cả D1 lẫn libsql. */
-function isGroupNameUniqueError(err: unknown): boolean {
-	let current: unknown = err;
-	for (let depth = 0; depth < 5 && current != null; depth += 1) {
-		const msg = current instanceof Error ? current.message : String(current);
-		if (
-			/UNIQUE/i.test(msg) &&
-			(/normalized_name|vocab_group_org_normalized_name_uq/i.test(msg) ||
-				!/vocab_group\.id\b/i.test(msg))
-		) {
-			return true;
-		}
-		current =
-			current instanceof Error && "cause" in current ? current.cause : null;
-	}
-	return false;
-}
-
-function chunkItems<T>(items: readonly T[], chunkSize: number): T[][] {
-	if (items.length === 0) return [];
-	const chunks: T[][] = [];
-	for (let i = 0; i < items.length; i += chunkSize) {
-		chunks.push(items.slice(i, i + chunkSize));
-	}
-	return chunks;
-}
 
 /**
  * Teacher vocabulary CRUD & audio upload sub-router (#359).
@@ -193,21 +180,11 @@ export function vocabTeacherRoutes(deps: {
 		orgId: string,
 		groupId: string,
 	): Promise<{ ok: true; id: string } | { ok: false; response: Response }> {
-		const [group] = await db
-			.select({ id: vocabGroup.id })
-			.from(vocabGroup)
-			.where(and(eq(vocabGroup.id, groupId), eq(vocabGroup.orgId, orgId)))
-			.limit(1);
-		if (!group) {
-			return {
-				ok: false,
-				response: c.json(
-					{ error: "group not found", code: VOCAB_ERROR_CODES.GROUP_NOT_FOUND },
-					404,
-				),
-			};
+		const res = await requireOrgVocabGroup(db, orgId, groupId);
+		if (!res.ok) {
+			return { ok: false, response: respondServiceFailure(c, res) };
 		}
-		return { ok: true, id: group.id };
+		return { ok: true, id: res.data.id };
 	}
 
 	routes.post("/groups", async (c) => {
@@ -215,60 +192,9 @@ export function vocabTeacherRoutes(deps: {
 		if (!ctx) return c.json({ error: "unauthorized" }, 401);
 		const body = await readBody(c, vocabGroupCreateSchema);
 		if (!body.ok) return body.response;
-		const db = deps.getDb();
-
-		const normalizedName = normalizeVocabGroupName(body.data.name);
-		const [existing] = await db
-			.select({ id: vocabGroup.id })
-			.from(vocabGroup)
-			.where(
-				and(
-					eq(vocabGroup.orgId, ctx.orgId),
-					eq(vocabGroup.normalizedName, normalizedName),
-				),
-			)
-			.limit(1);
-		if (existing) {
-			return c.json(
-				{
-					error: "group name already exists",
-					code: VOCAB_ERROR_CODES.GROUP_NAME_EXISTS,
-				},
-				409,
-			);
-		}
-
-		const id = body.data.id ?? crypto.randomUUID();
-		const now = new Date();
-		let created: { id: string } | undefined;
-		try {
-			const [row] = await db
-				.insert(vocabGroup)
-				.values({
-					id,
-					orgId: ctx.orgId,
-					name: body.data.name,
-					normalizedName,
-					createdAt: now,
-					updatedAt: now,
-				})
-				.returning({ id: vocabGroup.id });
-			created = row;
-		} catch (err) {
-			if (isGroupNameUniqueError(err)) {
-				return c.json(
-					{
-						error: "group name already exists",
-						code: VOCAB_ERROR_CODES.GROUP_NAME_EXISTS,
-					},
-					409,
-				);
-			}
-			throw err;
-		}
-
-		if (!created) return c.json({ error: "group write conflict" }, 500);
-		return c.json<CreatedResponse>(created, 201);
+		const res = await createVocabGroup(deps.getDb(), ctx.orgId, body.data);
+		if (!res.ok) return respondServiceFailure(c, res);
+		return c.json<CreatedResponse>(res.data, 201);
 	});
 
 	routes.post("/groups/rename", async (c) => {
@@ -379,59 +305,9 @@ export function vocabTeacherRoutes(deps: {
 		const ctx = c.get("kernelCtx");
 		if (!ctx) return c.json({ error: "unauthorized" }, 401);
 		const deckId = c.req.param("deckId");
-		const db = deps.getDb();
-
-		const [deck] = await db
-			.select({ id: vocabDeck.id })
-			.from(vocabDeck)
-			.where(and(eq(vocabDeck.id, deckId), eq(vocabDeck.orgId, ctx.orgId)))
-			.limit(1);
-
-		if (!deck) {
-			return c.json(
-				{ error: "deck not found", code: VOCAB_ERROR_CODES.DECK_NOT_FOUND },
-				404,
-			);
-		}
-
-		const words = await db
-			.select({
-				id: vocabWord.id,
-				deckId: vocabWord.deckId,
-				word: vocabWord.word,
-				entryType: vocabWord.entryType,
-				ipa: vocabWord.ipa,
-				pos: vocabWord.pos,
-				translation: vocabWord.translation,
-				example: vocabWord.example,
-				audioKey: vocabWord.audioKey,
-				audioUrl: vocabWord.audioUrl,
-				sortOrder: vocabWord.sortOrder,
-			})
-			.from(vocabWord)
-			.where(eq(vocabWord.deckId, deckId))
-			.orderBy(
-				asc(vocabWord.sortOrder),
-				asc(vocabWord.createdAt),
-				asc(vocabWord.id),
-			);
-
-		return c.json({
-			words: words.map((w) => ({
-				id: w.id,
-				deckId: w.deckId,
-				word: w.word,
-				entryType:
-					w.entryType === "chunk" ? ("chunk" as const) : ("word" as const),
-				ipa: w.ipa ?? null,
-				pos: w.pos ?? null,
-				translation: w.translation,
-				example: w.example ?? null,
-				audioKey: w.audioKey ?? null,
-				audioUrl: w.audioUrl ?? null,
-				sortOrder: w.sortOrder,
-			})),
-		});
+		const res = await getVocabDeckWords(deps.getDb(), ctx.orgId, deckId);
+		if (!res.ok) return respondServiceFailure(c, res);
+		return c.json({ words: res.data });
 	});
 
 	routes.post("/decks", async (c) => {
@@ -492,49 +368,11 @@ export function vocabTeacherRoutes(deps: {
 		if (!ctx) return c.json({ error: "unauthorized" }, 401);
 		const body = await readBody(c, vocabDeckRenameSchema);
 		if (!body.ok) return body.response;
-		const db = deps.getDb();
-
-		const updates: Partial<typeof vocabDeck.$inferInsert> = {
-			title: body.data.title,
-			updatedAt: new Date(),
-		};
-		if (body.data.lessonNumber !== undefined) {
-			updates.lessonNumber = body.data.lessonNumber;
-		}
-		if (body.data.topic !== undefined) {
-			updates.topic = normalizeOptionalText(body.data.topic);
-		}
-		if (body.data.lang !== undefined) {
-			updates.lang = body.data.lang;
-		}
-		if (body.data.groupId !== undefined) {
-			if (body.data.groupId !== null) {
-				const groupCheck = await requireOrgGroup(
-					c,
-					db,
-					ctx.orgId,
-					body.data.groupId,
-				);
-				if (!groupCheck.ok) return groupCheck.response;
-			}
-			updates.groupId = body.data.groupId;
-		}
-
-		const updated = await db
-			.update(vocabDeck)
-			.set(updates)
-			.where(
-				and(eq(vocabDeck.id, body.data.deckId), eq(vocabDeck.orgId, ctx.orgId)),
-			)
-			.returning({ id: vocabDeck.id });
-
-		if (!updated[0]) {
-			return c.json(
-				{ error: "deck not found", code: VOCAB_ERROR_CODES.DECK_NOT_FOUND },
-				404,
-			);
-		}
-		return c.json({ id: body.data.deckId } satisfies CreatedResponse);
+		const res = await updateVocabDeck(deps.getDb(), ctx.orgId, body.data, {
+			bankOnly: false,
+		});
+		if (!res.ok) return respondServiceFailure(c, res);
+		return c.json({ id: res.data.id } satisfies CreatedResponse);
 	});
 
 	routes.post("/decks/clone", async (c) => {
@@ -743,91 +581,16 @@ export function vocabTeacherRoutes(deps: {
 		if (!ctx) return c.json({ error: "unauthorized" }, 401);
 		const body = await readBody(c, vocabDeckCsvImportSchema);
 		if (!body.ok) return body.response;
-		const db = deps.getDb();
-
-		if (body.data.classId !== null) {
-			const [cls] = await db
-				.select({ id: classTable.id })
-				.from(classTable)
-				.where(
-					and(
-						eq(classTable.id, body.data.classId),
-						eq(classTable.orgId, ctx.orgId),
-					),
-				)
-				.limit(1);
-			if (!cls) {
-				return c.json({ error: "class not found" }, 404);
-			}
-		}
-
-		if (typeof body.data.groupId === "string") {
-			const groupCheck = await requireOrgGroup(
-				c,
-				db,
-				ctx.orgId,
-				body.data.groupId,
-			);
-			if (!groupCheck.ok) return groupCheck.response;
-		}
-
-		const baseNowMs = Date.now();
-		const deckIds: string[] = [];
-		const batchOps: BatchItem<"sqlite">[] = [];
-		let importedWords = 0;
-
-		for (const [deckIdx, deckItem] of body.data.decks.entries()) {
-			const deckId = crypto.randomUUID();
-			const deckNow = new Date(baseNowMs + deckIdx);
-			deckIds.push(deckId);
-
-			batchOps.push(
-				db.insert(vocabDeck).values({
-					id: deckId,
-					orgId: ctx.orgId,
-					classId: body.data.classId,
-					groupId: body.data.groupId ?? null,
-					title: deckItem.title,
-					lessonNumber: deckItem.lessonNumber ?? null,
-					topic: normalizeOptionalText(deckItem.topic),
-					lang: deckItem.lang,
-					createdAt: deckNow,
-					updatedAt: deckNow,
-				}),
-			);
-
-			const wordValues = deckItem.words.map((item, wordIdx) => ({
-				id: crypto.randomUUID(),
-				deckId,
-				word: item.word,
-				entryType: item.entryType,
-				ipa: normalizeOptionalText(item.ipa),
-				pos: normalizeOptionalText(item.pos),
-				translation: item.translation,
-				example: normalizeOptionalText(item.example),
-				sortOrder: wordIdx,
-				createdAt: deckNow,
-				updatedAt: deckNow,
-			}));
-
-			for (const chunk of chunkItems(wordValues, MAX_WORD_INSERT_CHUNK)) {
-				batchOps.push(db.insert(vocabWord).values(chunk));
-			}
-			importedWords += wordValues.length;
-		}
-
-		const [firstBatchOp, ...restBatchOps] = batchOps;
-		if (firstBatchOp) {
-			await db.batch([firstBatchOp, ...restBatchOps]);
-		}
-
-		const firstDeckId = deckIds[0] ?? "";
+		const res = await importVocabDecks(deps.getDb(), ctx.orgId, body.data, {
+			detectDuplicateTitles: false,
+		});
+		if (!res.ok) return respondServiceFailure(c, res);
 		return c.json<VocabCsvImportResponse>(
 			{
-				id: firstDeckId,
-				deckIds,
-				importedDecks: deckIds.length,
-				importedWords,
+				id: res.data.id,
+				deckIds: res.data.deckIds,
+				importedDecks: res.data.importedDecks,
+				importedWords: res.data.importedWords,
 			},
 			201,
 		);
@@ -839,62 +602,20 @@ export function vocabTeacherRoutes(deps: {
 		const deckId = c.req.param("deckId");
 		const body = await readBody(c, vocabDeckWordsImportSchema);
 		if (!body.ok) return body.response;
-		const db = deps.getDb();
-
-		const [deck] = await db
-			.select({ id: vocabDeck.id })
-			.from(vocabDeck)
-			.where(and(eq(vocabDeck.id, deckId), eq(vocabDeck.orgId, ctx.orgId)))
-			.limit(1);
-
-		if (!deck) {
-			return c.json(
-				{ error: "deck not found", code: VOCAB_ERROR_CODES.DECK_NOT_FOUND },
-				404,
-			);
-		}
-
-		const [maxSortRow] = await db
-			.select({
-				maxSort: sql<number>`coalesce(max(${vocabWord.sortOrder}), -1)`,
-			})
-			.from(vocabWord)
-			.where(eq(vocabWord.deckId, deck.id));
-		const parsedMaxSort = Number(maxSortRow?.maxSort ?? -1);
-		const startSortOrder = Number.isFinite(parsedMaxSort)
-			? parsedMaxSort + 1
-			: 0;
-
-		const now = new Date();
-		const wordValues = body.data.words.map((item, idx) => ({
-			id: crypto.randomUUID(),
-			deckId: deck.id,
-			word: item.word,
-			entryType: item.entryType,
-			ipa: normalizeOptionalText(item.ipa),
-			pos: normalizeOptionalText(item.pos),
-			translation: item.translation,
-			example: normalizeOptionalText(item.example),
-			sortOrder: startSortOrder + idx,
-			createdAt: now,
-			updatedAt: now,
-		}));
-
-		const batchOps: BatchItem<"sqlite">[] = chunkItems(
-			wordValues,
-			MAX_WORD_INSERT_CHUNK,
-		).map((chunk) => db.insert(vocabWord).values(chunk));
-		const [firstBatchOp, ...restBatchOps] = batchOps;
-		if (firstBatchOp) {
-			await db.batch([firstBatchOp, ...restBatchOps]);
-		}
-
+		const res = await appendVocabWords(
+			deps.getDb(),
+			ctx.orgId,
+			deckId,
+			body.data.words,
+			{ bankOnly: false },
+		);
+		if (!res.ok) return respondServiceFailure(c, res);
 		return c.json<VocabCsvImportResponse>(
 			{
-				id: deck.id,
-				deckIds: [deck.id],
-				importedDecks: 0,
-				importedWords: wordValues.length,
+				id: res.data.id,
+				deckIds: res.data.deckIds,
+				importedDecks: res.data.importedDecks,
+				importedWords: res.data.importedWords,
 			},
 			201,
 		);
@@ -1891,65 +1612,16 @@ export function vocabTeacherRoutes(deps: {
 		if (!ctx) return c.json({ error: "unauthorized" }, 401);
 		const body = await readBody(c, vocabWordUpsertSchema);
 		if (!body.ok) return body.response;
-		const db = deps.getDb();
-
-		const [deck] = await db
-			.select({ id: vocabDeck.id })
-			.from(vocabDeck)
-			.where(
-				and(eq(vocabDeck.id, body.data.deckId), eq(vocabDeck.orgId, ctx.orgId)),
-			)
-			.limit(1);
-		if (!deck) {
-			return c.json(
-				{ error: "deck not found", code: VOCAB_ERROR_CODES.DECK_NOT_FOUND },
-				404,
-			);
-		}
-
-		const now = new Date();
-		if (body.data.id) {
-			const [existing] = await db
-				.select({ id: vocabWord.id })
-				.from(vocabWord)
-				.where(
-					and(eq(vocabWord.id, body.data.id), eq(vocabWord.deckId, deck.id)),
-				)
-				.limit(1);
-
-			if (existing) {
-				await db
-					.update(vocabWord)
-					.set({
-						word: body.data.word,
-						entryType: body.data.entryType,
-						ipa: normalizeOptionalText(body.data.ipa),
-						pos: normalizeOptionalText(body.data.pos),
-						translation: body.data.translation,
-						example: normalizeOptionalText(body.data.example),
-						sortOrder: body.data.sortOrder,
-						updatedAt: now,
-					})
-					.where(eq(vocabWord.id, existing.id));
-				return c.json({ id: existing.id } satisfies CreatedResponse);
-			}
-		}
-
-		const wordId = body.data.id ?? crypto.randomUUID();
-		await db.insert(vocabWord).values({
-			id: wordId,
-			deckId: deck.id,
-			word: body.data.word,
-			entryType: body.data.entryType,
-			ipa: normalizeOptionalText(body.data.ipa),
-			pos: normalizeOptionalText(body.data.pos),
-			translation: body.data.translation,
-			example: normalizeOptionalText(body.data.example),
-			sortOrder: body.data.sortOrder,
-			createdAt: now,
-			updatedAt: now,
-		});
-		return c.json({ id: wordId } satisfies CreatedResponse, 201);
+		const res = await upsertVocabWordReplace(
+			deps.getDb(),
+			ctx.orgId,
+			body.data,
+		);
+		if (!res.ok) return respondServiceFailure(c, res);
+		return c.json(
+			{ id: res.data.id } satisfies CreatedResponse,
+			res.data.created ? 201 : 200,
+		);
 	});
 
 	routes.post("/words/remove", async (c) => {

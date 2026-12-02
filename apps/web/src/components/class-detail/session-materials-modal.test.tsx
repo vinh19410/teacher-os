@@ -725,7 +725,7 @@ describe("SessionMaterialsModal", () => {
 		expect(onClose).toHaveBeenCalledTimes(2);
 	});
 
-	it("separates lecture and homework tabs, shows page-range metadata, switches category, and displays session assignments", async () => {
+	it("separates lecture and extended-material tabs, shows page-range metadata, switches category, and displays assigned exercises below both tabs", async () => {
 		const patchCalls: Array<{ path: string; body: unknown }> = [];
 		const linkCalls: Array<{ path: string; body: unknown }> = [];
 		const lectureItem = lessonMaterial({
@@ -826,41 +826,84 @@ describe("SessionMaterialsModal", () => {
 			name: "Tài liệu buổi 10/11",
 		});
 
-		// Lecture tab shows sliced lecture badge and hides homework item
+		// Lecture tab shows sliced lecture badge, hides extended material, and shows bottom assigned exercises section
 		expect(await within(dialog).findByText("Bài giảng mở bài")).toBeTruthy();
 		expect(
 			within(dialog).getByText("Cambridge 18.pdf · tr. 5–12"),
 		).toBeTruthy();
 		expect(within(dialog).queryByText("Phiếu bài tập về nhà")).toBeNull();
 
-		// Switch category from lecture -> homework
-		fireEvent.click(
-			within(dialog).getByRole("button", {
-				name: "Chuyển Bài giảng mở bài sang bài tập",
+		// Tab "Tài liệu mở rộng" chỉ đếm tài liệu mở rộng (1), không cộng bài tập đã giao (1).
+		const extendedTab = within(dialog).getByRole("tab", {
+			name: "Tài liệu mở rộng",
+		});
+		expect(extendedTab.textContent).toContain("1");
+		expect(extendedTab.textContent).not.toContain("2");
+
+		const assignedSection = within(dialog).getByTestId(
+			"session-assigned-section",
+		);
+		expect(
+			within(assignedSection).getByRole("heading", {
+				name: "Bài tập đã giao cho buổi này",
 			}),
-		);
-		await waitFor(() => expect(patchCalls).toHaveLength(1));
-		expect(patchCalls[0]?.body).toEqual({ category: "homework" });
+		).toBeTruthy();
+		expect(
+			within(assignedSection).getByText("Writing Task 2 — Education"),
+		).toBeTruthy();
 
-		// Switch to Homework tab
+		// Trigger assign prompt callback directly from bottom section while still on Lecture tab
 		fireEvent.click(
-			within(dialog).getByRole("tab", { name: /Bài tập buổi học/ }),
-		);
-		expect(within(dialog).getByText("Phiếu bài tập về nhà")).toBeTruthy();
-		expect(within(dialog).getByText("Writing Task 2 — Education")).toBeTruthy();
-
-		// Trigger assign prompt callback
-		fireEvent.click(
-			within(dialog).getByRole("button", { name: "Giao bài từ ngân hàng đề" }),
+			within(assignedSection).getByRole("button", {
+				name: "Giao bài từ ngân hàng đề",
+			}),
 		);
 		expect(onOpenAssignPrompt).toHaveBeenCalledTimes(1);
 
-		// Create homework link directly
+		// Switch category from lecture -> homework (Tài liệu mở rộng)
+		const switchBtn = within(dialog).getByRole("button", {
+			name: "Chuyển Bài giảng mở bài sang tài liệu mở rộng",
+		});
+		expect(switchBtn.getAttribute("title")).toBe(
+			"Chuyển sang Tài liệu mở rộng",
+		);
+		expect(switchBtn.textContent).toContain("Sang mở rộng");
+		fireEvent.click(switchBtn);
+		await waitFor(() => {
+			expect(patchCalls).toHaveLength(1);
+			expect(toastMock.success).toHaveBeenCalledWith(
+				"Đã chuyển sang mục Tài liệu mở rộng.",
+			);
+		});
+		expect(patchCalls[0]?.body).toEqual({ category: "homework" });
+
+		// Switch to Extended Materials tab
+		fireEvent.click(extendedTab);
+		const tabpanel = within(dialog).getByRole("tabpanel");
+		expect(
+			within(tabpanel).getByRole("list", { name: "Tài liệu mở rộng đã gắn" }),
+		).toBeTruthy();
+		expect(within(tabpanel).getByText("Phiếu bài tập về nhà")).toBeTruthy();
+		expect(
+			within(tabpanel).queryByText("Tài liệu & liên kết bài tập"),
+		).toBeNull();
+		expect(
+			within(tabpanel).queryByRole("button", {
+				name: "Giao bài từ ngân hàng đề",
+			}),
+		).toBeNull();
+		// Bottom assigned exercises section remains visible on Extended Materials tab
+		expect(within(dialog).getByTestId("session-assigned-section")).toBeTruthy();
+
+		// Create extended-material link directly
 		fireEvent.click(
 			within(dialog).getByRole("button", { name: "Thêm liên kết" }),
 		);
+		expect(
+			screen.getByRole("dialog", { name: "Thêm liên kết tài liệu mở rộng" }),
+		).toBeTruthy();
 		fireEvent.change(within(dialog).getByLabelText("Tiêu đề"), {
-			target: { value: "Form bài tập" },
+			target: { value: "Tài liệu đọc thêm" },
 		});
 		fireEvent.change(within(dialog).getByLabelText("Đường dẫn"), {
 			target: { value: "https://forms.gle/test" },
@@ -868,11 +911,93 @@ describe("SessionMaterialsModal", () => {
 		fireEvent.click(
 			within(dialog).getByRole("button", { name: "Thêm liên kết" }),
 		);
-		await waitFor(() => expect(linkCalls).toHaveLength(1));
+		await waitFor(() => {
+			expect(linkCalls).toHaveLength(1);
+			expect(toastMock.success).toHaveBeenCalledWith(
+				"Đã thêm liên kết tài liệu mở rộng vào buổi học.",
+			);
+		});
 		expect(linkCalls[0]?.body).toMatchObject({
-			title: "Form bài tập",
+			title: "Tài liệu đọc thêm",
 			url: "https://forms.gle/test",
 			category: "homework",
 		});
+	});
+
+	it("shows empty extended materials state without mentioning assign-prompt button, and keeps assigned section visible for TA read-only and on materials fetch error", async () => {
+		startSessionServer({ items: [] });
+		const onOpenAssignPrompt = vi.fn();
+		renderWithKernel(
+			<SessionMaterialsModal
+				classId="cl-1"
+				dateISO="2026-11-10"
+				sessionLabel="10/11"
+				sessionAssignments={[]}
+				onOpenAssignPrompt={onOpenAssignPrompt}
+				onClose={vi.fn()}
+			/>,
+		);
+
+		const dialog = await screen.findByRole("dialog", {
+			name: "Tài liệu buổi 10/11",
+		});
+		fireEvent.click(
+			within(dialog).getByRole("tab", { name: "Tài liệu mở rộng" }),
+		);
+		const emptyExt = await within(dialog).findByTestId(
+			"session-extended-materials-empty",
+		);
+		expect(emptyExt.textContent).not.toContain("ngân hàng đề");
+		const emptyAssigned = within(dialog).getByTestId("session-assigned-empty");
+		expect(emptyAssigned.textContent).toContain("Giao bài từ ngân hàng đề");
+
+		cleanup();
+		// TA read-only + materials endpoint 503 error -> bottom assigned section still works without assign button
+		startKernelServer(
+			snapshotFixture({ viewer: { role: "ta", canAccessFinance: false } }),
+			(req) => {
+				if (
+					req.method === "GET" &&
+					req.path === "/api/classes/cl-1/sessions/2026-11-10/materials"
+				) {
+					return { status: 503, body: { error: "service unavailable" } };
+				}
+				return undefined;
+			},
+		);
+		renderWithKernel(
+			<SessionMaterialsModal
+				classId="cl-1"
+				dateISO="2026-11-10"
+				sessionLabel="10/11"
+				sessionAssignments={[
+					{
+						id: "ca-ta-1",
+						classId: "cl-1",
+						promptId: "p-1",
+						title: "Listening Practice 1",
+						due: "2026-11-22",
+						sessionDate: "2026-11-10",
+						note: "",
+						createdAt: "2026-11-01T00:00:00Z",
+						targets: [{ studentId: "st-1", submittedAt: null }],
+					},
+				]}
+				onOpenAssignPrompt={onOpenAssignPrompt}
+				onClose={vi.fn()}
+			/>,
+		);
+
+		const taDialog = await screen.findByRole("dialog", {
+			name: "Tài liệu buổi 10/11",
+		});
+		await within(taDialog).findByRole("alert");
+		const taAssigned = within(taDialog).getByTestId("session-assigned-section");
+		expect(within(taAssigned).getByText("Listening Practice 1")).toBeTruthy();
+		expect(
+			within(taAssigned).queryByRole("button", {
+				name: "Giao bài từ ngân hàng đề",
+			}),
+		).toBeNull();
 	});
 });

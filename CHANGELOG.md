@@ -10,6 +10,18 @@ Quy ước khi cập nhật:
 
 ---
 
+## 2026-12-02
+
+### Added
+- **Công cụ MCP nhập và soạn ngân hàng từ vựng từ xa (`apps/server`):** thêm bộ tool MCP để nhập, tạo và chỉnh sửa từ vựng, dùng chung `vocab-service` với các route giáo viên (#1133).
+- **Công cụ MCP giao bài theo buổi học của lớp (`apps/server`):** thêm tool MCP giao và quản lý bài tập theo buổi, dùng chung `class-assignment-service` (#1135). **Lưu ý:** scope MCP là nhãn tĩnh nên token MCP của giáo viên tạo trước bản này tự động có quyền giao bài cho cả lớp (tối đa 100 học viên) và gửi email ngay; thu hồi và cấp lại token nếu không muốn mở quyền này.
+
+### Changed
+- **Tab bài về nhà của buổi học đổi thành "Tài liệu mở rộng" và tách riêng bài được giao (`apps/web`, `apps/student`):** giáo viên và học viên thấy rõ tài liệu mở rộng khác bài tập được giao (#1131).
+
+### Fixed
+- **Ổn định test gửi lại email xác thực ở `apps/lms` và đóng modal xem trước PDF bằng `Escape` ở `apps/student` (`apps/lms`, `apps/student`, `apps/e2e`):** đổi `login.test.tsx` và `verify-email.test.tsx` sang chờ kết quả DOM (`findByText`) và `toast.error` kèm trạng thái nút sau `finally` thay vì đọc DOM ngay sau lời gọi mock tiền-`await`; chuyển gắn listener `Escape` và quản lý focus trong `StudentPreviewDialog` sang `useLayoutEffect` (tôn trọng `event.defaultPrevented`, kèm unit test `MutationObserver` kiểm chứng chu kỳ commit) và bổ sung kiểm tra hai lượt (fast-`Escape` và trạng thái PDF sẵn sàng `"Trang 1 / 2"` + focus nút `"Đóng"`) trong `class-shared-materials.spec.ts` (#1129).
+
 ## 2026-12-01
 
 ### Added

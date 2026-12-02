@@ -327,24 +327,39 @@ describe("Remote Streamable HTTP MCP endpoint (/mcp)", () => {
 		teacherEmails.push("nam@test.local");
 	});
 
-	test("lists exact 10 tools (no delete tools), reads catalog resource, and resolves prompts", async () => {
+	test("lists exact 23 tools (no delete/remove tools), reads catalog resources, and resolves prompts", async () => {
 		const { client, close } = await connectMcp(teacher1Token);
 		try {
 			const tools = await client.listTools();
 			const names = tools.tools.map((t) => t.name).sort();
 			expect(names).toEqual([
+				"append_vocab_words",
+				"assign_prompt_to_class_session",
 				"create_assignment_prompt",
 				"create_assignment_test",
+				"create_vocab_group",
 				"get_assignment_catalog",
 				"get_assignment_prompt",
 				"get_assignment_test",
+				"get_vocab_catalog",
+				"get_vocab_deck",
+				"import_vocab_decks",
 				"list_assignment_prompts",
 				"list_assignment_tests",
+				"list_class_assignments",
+				"list_class_sessions",
+				"list_classes",
+				"list_vocab_decks",
+				"list_vocab_groups",
 				"set_assignment_test_parts",
 				"update_assignment_prompt",
 				"update_assignment_test",
+				"update_vocab_deck",
+				"upsert_vocab_word",
 			]);
-			expect(names.some((n) => n.includes("delete"))).toBe(false);
+			expect(
+				names.some((n) => n.includes("delete") || n.includes("remove")),
+			).toBe(false);
 
 			const createTool = tools.tools.find(
 				(t) => t.name === "create_assignment_prompt",
@@ -378,6 +393,15 @@ describe("Remote Streamable HTTP MCP endpoint (/mcp)", () => {
 				firstContent && "text" in firstContent ? firstContent.text : "",
 			).toContain("tfng");
 
+			const vocabResource = await client.readResource({
+				uri: "teacheros://catalog/vocab",
+			});
+			const vocabContent = vocabResource.contents[0];
+			expect(vocabContent?.mimeType).toBe("application/json");
+			expect(
+				vocabContent && "text" in vocabContent ? vocabContent.text : "",
+			).toContain("Word / Chunk");
+
 			const promptTpl = await client.getPrompt({
 				name: "create_ielts_prompt",
 				arguments: { skill: "writing", topic: "Urban transport", band: "7.0" },
@@ -393,6 +417,26 @@ describe("Remote Streamable HTTP MCP endpoint (/mcp)", () => {
 				},
 			});
 			expect(testTpl.messages[0]?.content).toBeDefined();
+
+			const vocabTpl = await client.getPrompt({
+				name: "import_vocab_decks",
+				arguments: {
+					topic: "Environment",
+					groupName: "IELTS Reading",
+					lessonCount: "2",
+				},
+			});
+			expect(vocabTpl.messages[0]?.content).toBeDefined();
+
+			const assignSessionTpl = await client.getPrompt({
+				name: "assign_homework_to_session",
+				arguments: {
+					class_name: "IELTS 6.5",
+					topic_or_prompt: "Solar Microgrids",
+					session_hint: "Buổi 1",
+				},
+			});
+			expect(assignSessionTpl.messages[0]?.content).toBeDefined();
 		} finally {
 			await close();
 		}

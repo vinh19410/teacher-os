@@ -11,6 +11,8 @@ import {
 	within,
 } from "@testing-library/react";
 import type { ComponentProps } from "react";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	classMaterialFileUrl,
@@ -21,6 +23,7 @@ import {
 	clearActiveStudentOrgId,
 } from "@/lib/student-org-storage";
 import { ClassMaterialsTab } from "./class-materials-tab";
+import { StudentPreviewDialog } from "./student-material-preview";
 
 vi.mock(
 	"@teacher-os/ui/components/document-preview/blob-document-view",
@@ -799,5 +802,169 @@ describe("ClassMaterialsTab", () => {
 
 		localStorage.removeItem("active_student_org_id");
 		expect(classMaterialFileUrl("c1", "m1")).toMatch(/\/file$/);
+	});
+});
+
+function findPreviewDialog(node: Node): HTMLElement | null {
+	if (!(node instanceof HTMLElement)) return null;
+	if (node.matches('[role="dialog"]')) return node;
+	return node.querySelector<HTMLElement>('[role="dialog"]');
+}
+
+function createDeadlineHelper(timers: Set<ReturnType<typeof setTimeout>>) {
+	return function withTimeout<T>(
+		promise: Promise<T>,
+		ms: number,
+		label: string,
+	): Promise<T> {
+		return new Promise<T>((resolve, reject) => {
+			const timer = setTimeout(() => {
+				timers.delete(timer);
+				reject(new Error(`Timed out waiting for ${label} (${ms}ms)`));
+			}, ms);
+			timers.add(timer);
+			promise.then(
+				(value) => {
+					clearTimeout(timer);
+					timers.delete(timer);
+					resolve(value);
+				},
+				(err: unknown) => {
+					clearTimeout(timer);
+					timers.delete(timer);
+					reject(err);
+				},
+			);
+		});
+	};
+}
+
+async function runPreviewCommitTimingCase(passReturnFocusTo: boolean) {
+	await import("@teacher-os/ui/components/document-preview/blob-document-view");
+
+	const actGlobal = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+	const prevActEnv = actGlobal.IS_REACT_ACT_ENVIRONMENT;
+	const activeTimers = new Set<ReturnType<typeof setTimeout>>();
+	const withTimeout = createDeadlineHelper(activeTimers);
+
+	const triggerBtn = document.createElement("button");
+	triggerBtn.type = "button";
+	triggerBtn.textContent = "Xem trước";
+	document.body.appendChild(triggerBtn);
+
+	const container = document.createElement("div");
+	document.body.appendChild(container);
+	const root = createRoot(container);
+	const onClose = vi.fn();
+	let observer: MutationObserver | null = null;
+
+	try {
+		actGlobal.IS_REACT_ACT_ENVIRONMENT = false;
+		triggerBtn.focus();
+
+		let resolveInsert!: (snap: {
+			focusedOnInsert: boolean;
+			escapeCallsOnInsert: number;
+		}) => void;
+		let resolveRemove!: (snap: { restoredOnRemove: boolean }) => void;
+
+		const insertPromise = new Promise<{
+			focusedOnInsert: boolean;
+			escapeCallsOnInsert: number;
+		}>((resolve) => {
+			resolveInsert = resolve;
+		});
+		const removePromise = new Promise<{ restoredOnRemove: boolean }>(
+			(resolve) => {
+				resolveRemove = resolve;
+			},
+		);
+
+		let insertHandled = false;
+		let removeHandled = false;
+
+		observer = new MutationObserver((records) => {
+			for (const record of records) {
+				if (!insertHandled) {
+					for (const node of record.addedNodes) {
+						const dialog = findPreviewDialog(node);
+						if (!dialog) continue;
+						insertHandled = true;
+						const closeBtn = Array.from(dialog.querySelectorAll("button")).find(
+							(el) => el.textContent?.trim() === "Đóng",
+						);
+						const focusedOnInsert =
+							Boolean(closeBtn) && document.activeElement === closeBtn;
+						document.dispatchEvent(
+							new KeyboardEvent("keydown", {
+								key: "Escape",
+								bubbles: true,
+								cancelable: true,
+							}),
+						);
+						resolveInsert({
+							focusedOnInsert,
+							escapeCallsOnInsert: onClose.mock.calls.length,
+						});
+						break;
+					}
+				}
+				if (insertHandled && !removeHandled) {
+					for (const node of record.removedNodes) {
+						if (!findPreviewDialog(node)) continue;
+						removeHandled = true;
+						resolveRemove({
+							restoredOnRemove: document.activeElement === triggerBtn,
+						});
+						break;
+					}
+				}
+			}
+		});
+		observer.observe(document.body, { childList: true });
+
+		root.render(
+			<StudentPreviewDialog
+				title="Đề cương.pdf"
+				mimeType="application/pdf"
+				blobUrl="blob:commit-timing-test"
+				downloadUrl="/download"
+				onClose={onClose}
+				returnFocusTo={passReturnFocusTo ? triggerBtn : undefined}
+			/>,
+		);
+
+		const insertSnap = await withTimeout(
+			insertPromise,
+			1000,
+			"dialog insertion",
+		);
+		expect(insertSnap.focusedOnInsert).toBe(true);
+		expect(insertSnap.escapeCallsOnInsert).toBe(1);
+
+		// Unmount ngoài handler keydown (DefaultLane) để tránh jsdom window.event đẩy về SyncLane.
+		root.render(null);
+		const removeSnap = await withTimeout(removePromise, 1000, "dialog removal");
+		expect(removeSnap.restoredOnRemove).toBe(true);
+	} finally {
+		for (const timer of activeTimers) {
+			clearTimeout(timer);
+		}
+		activeTimers.clear();
+		observer?.disconnect();
+		flushSync(() => {
+			root.unmount();
+		});
+		container.remove();
+		triggerBtn.remove();
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		actGlobal.IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+	}
+}
+
+describe("StudentPreviewDialog", () => {
+	it("focuses close button, handles Escape, and restores trigger focus on layout commit before passive effects", async () => {
+		await runPreviewCommitTimingCase(true);
+		await runPreviewCommitTimingCase(false);
 	});
 });

@@ -13,6 +13,7 @@ import {
 	Suspense,
 	useCallback,
 	useEffect,
+	useLayoutEffect,
 	useRef,
 	useState,
 	useSyncExternalStore,
@@ -65,7 +66,11 @@ export function formatStudentMaterialError(err: unknown): string {
 	return "Không tải được bản xem trước.";
 }
 
-function StudentPreviewDialog({
+/**
+ * @internal Exported để kiểm thử chu kỳ layout commit trước passive effect (`MutationObserver`);
+ * các entrypoint sản phẩm dùng `StudentDocumentPreview` và `StudentClassMaterialPreviewButton`.
+ */
+export function StudentPreviewDialog({
 	title,
 	mimeType,
 	blobUrl,
@@ -85,16 +90,19 @@ function StudentPreviewDialog({
 	const previouslyFocused = useRef<HTMLElement | null>(null);
 	const returnFocusToRef = useRef<HTMLElement | null>(returnFocusTo ?? null);
 	const onCloseRef = useRef(onClose);
-	useEffect(() => {
+	// Đồng bộ ref và gắn focus/Escape bằng useLayoutEffect ngay trong pha commit
+	// trước MutationObserver và sự kiện bàn phím, tránh race khi bấm Escape sớm.
+	useLayoutEffect(() => {
 		onCloseRef.current = onClose;
 		returnFocusToRef.current = returnFocusTo ?? null;
 	});
 
-	useEffect(() => {
+	useLayoutEffect(() => {
 		previouslyFocused.current = document.activeElement as HTMLElement | null;
 		closeButtonRef.current?.focus();
 
 		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.defaultPrevented) return;
 			if (event.key === "Escape") {
 				event.preventDefault();
 				onCloseRef.current();

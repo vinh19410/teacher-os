@@ -9,6 +9,7 @@ import {
 	waitFor,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
+import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetRouterState, routerState } from "@/test/router-mock";
 
@@ -219,13 +220,11 @@ describe("Unified /login route", () => {
 		fireEvent.click(
 			screen.getByRole("button", { name: /Gửi lại email xác thực/i }),
 		);
-		await waitFor(() => {
-			expect(authMock.sendVerificationEmail).toHaveBeenCalledWith({
-				email: "teacher@example.com",
-				callbackURL: `${window.location.origin}/verify-email?verified=ok`,
-			});
+		expect(await screen.findByText(/Đã gửi lại email xác thực/i)).toBeDefined();
+		expect(authMock.sendVerificationEmail).toHaveBeenCalledWith({
+			email: "teacher@example.com",
+			callbackURL: `${window.location.origin}/verify-email?verified=ok`,
 		});
-		expect(screen.getByText(/Đã gửi lại email xác thực/i)).toBeDefined();
 	});
 
 	it("exits blocked state to root / when resend reports EMAIL_ALREADY_VERIFIED", async () => {
@@ -326,6 +325,20 @@ describe("Unified /login route", () => {
 
 		await waitFor(() => {
 			expect(authMock.getSession).toHaveBeenCalledTimes(1);
+			expect(toast.error).toHaveBeenCalledWith(
+				"Không thể khởi tạo phiên đăng nhập. Vui lòng thử lại.",
+			);
+			expect(
+				(
+					screen.getByRole("button", {
+						name: /Tiếp tục với Google/i,
+					}) as HTMLButtonElement
+				).disabled,
+			).toBe(false);
+			expect(
+				(screen.getByRole("button", { name: "Đăng nhập" }) as HTMLButtonElement)
+					.disabled,
+			).toBe(false);
 		});
 		expect(navMock.redirectAssign).not.toHaveBeenCalled();
 		expect(screen.queryByText("Đăng nhập thành công")).toBeNull();
@@ -357,6 +370,23 @@ describe("Unified /login route", () => {
 
 		await waitFor(() => {
 			expect(authMock.getSession).toHaveBeenCalledTimes(1);
+			expect(toast.error).toHaveBeenCalledWith(
+				"Tài khoản đã tạo nhưng chưa thể bắt đầu phiên đăng nhập. Vui lòng đăng nhập lại.",
+			);
+			expect(
+				(
+					screen.getByRole("button", {
+						name: /Tiếp tục với Google/i,
+					}) as HTMLButtonElement
+				).disabled,
+			).toBe(false);
+			expect(
+				(
+					screen.getByRole("button", {
+						name: "Tạo tài khoản học viên",
+					}) as HTMLButtonElement
+				).disabled,
+			).toBe(false);
 		});
 		expect(navMock.redirectAssign).not.toHaveBeenCalled();
 		expect(screen.queryByText("Tài khoản đã tạo")).toBeNull();

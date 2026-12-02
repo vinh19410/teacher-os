@@ -1,0 +1,1563 @@
+import {
+	CLASS_ERROR_CODES,
+	type ClassAssignmentTargetScope,
+	TIME_REGEX,
+} from "@teacher-os/api/contracts";
+import { parseStartDateStrict } from "@teacher-os/api/skeleton";
+import {
+	vietnamDateTimeMs,
+	vietnamTodayISO,
+} from "@teacher-os/api/vietnam-date";
+import { assignmentPrompt } from "@teacher-os/db/schema/assignment-prompt";
+import { classTable } from "@teacher-os/db/schema/class";
+import {
+	classAssignment,
+	classAssignmentTarget,
+} from "@teacher-os/db/schema/class-assignment";
+import { classSession } from "@teacher-os/db/schema/class-session";
+import { enrollment } from "@teacher-os/db/schema/enrollment";
+import { lesson } from "@teacher-os/db/schema/lesson";
+import { holidaySessionShift } from "@teacher-os/db/schema/organization-holiday";
+import { quizAttempt } from "@teacher-os/db/schema/quiz-attempt";
+import { syllabusLesson, syllabusModule } from "@teacher-os/db/schema/syllabus";
+import {
+	and,
+	asc,
+	desc,
+	eq,
+	inArray,
+	isNotNull,
+	isNull,
+	notLike,
+	type SQL,
+	sql,
+} from "drizzle-orm";
+import type { BatchItem } from "drizzle-orm/batch";
+import type { Db } from "../../app";
+import {
+	emitNotifications,
+	type NotificationDeps,
+} from "../notifications/emit";
+import { assignmentPublishedEvents } from "../notifications/templates";
+import { findClassCurriculum } from "../syllabus-curriculum";
+
+export const CLASS_ASSIGNMENT_LIMIT_PER_CLASS = 200;
+export const CLASS_ASSIGNMENT_MAX_STUDENTS = 100;
+/** 15 rows * 5 bind columns = 75 < 100 D1 bind parameter limit. */
+export const TARGET_INSERT_CHUNK_SIZE = 15;
+/** Keeps `IN (...)` lists comfortably under D1's 100 bind parameter limit. */
+export const MAX_QUERY_CHUNK = 50;
+
+export const CLASS_ASSIGNMENT_SERVICE_CODES = {
+	CLASS_NOT_FOUND: "CLASS_NOT_FOUND",
+	CLASS_PAUSED: CLASS_ERROR_CODES.CLASS_PAUSED,
+	PROMPT_NOT_FOUND: "PROMPT_NOT_FOUND",
+	PROMPT_NOT_READY: "PROMPT_NOT_READY",
+	INVALID_SESSION: "INVALID_SESSION",
+	INVALID_DATE: "INVALID_DATE",
+	PAST_TIME: "PAST_TIME",
+	DUPLICATE_STUDENTS: "DUPLICATE_STUDENTS",
+	STUDENT_NOT_ENROLLED: "STUDENT_NOT_ENROLLED",
+	NO_ACTIVE_STUDENTS: "NO_ACTIVE_STUDENTS",
+	ROSTER_LIMIT_EXCEEDED: "ROSTER_LIMIT_EXCEEDED",
+	ASSIGNMENT_LIMIT_REACHED: "ASSIGNMENT_LIMIT_REACHED",
+	DUPLICATE_SESSION_ASSIGNMENT: "DUPLICATE_SESSION_ASSIGNMENT",
+} as const;
+
+export type ClassAssignmentAssignabilityStatus =
+	| "ok"
+	| "class_paused"
+	| "legacy_undated_class"
+	| "no_persisted_sessions"
+	| "no_active_students"
+	| "roster_limit_exceeded";
+
+export interface OrgClassSummary {
+	id: string;
+	name: string;
+	level: string;
+	type: string;
+	status: string;
+	mode: string;
+	schedule: string;
+	schedulingMode: string;
+	startDate: string;
+	sessionsTotal: number;
+	activeStudentCount: number;
+	hasAssignableSessions: boolean;
+}
+
+export interface ListOrgClassesResult {
+	todayVN: string;
+	classes: OrgClassSummary[];
+	total: number;
+	hasMore: boolean;
+	nextOffset?: number;
+}
+
+export interface ClassSessionAssignmentView {
+	date: string;
+	sessionIndex: number | null;
+	weekday: number;
+	time: string;
+	durationMinutes: number;
+	status: "completed" | "cancelled" | "holiday" | "upcoming";
+	assignable: boolean;
+	topic: string;
+	curriculumTitle: string | null;
+	moduleTitle: string | null;
+	assignedCount: number;
+}
+
+export interface ListClassSessionsResult {
+	todayVN: string;
+	classId: string;
+	className: string;
+	classStatus: string;
+	activeStudentCount: number;
+	assignabilityStatus: ClassAssignmentAssignabilityStatus;
+	sessions: ClassSessionAssignmentView[];
+	total: number;
+	hasMore: boolean;
+	nextOffset?: number;
+}
+
+export interface ClassAssignmentSummaryView {
+	id: string;
+	promptId: string;
+	title: string;
+	skill: string | null;
+	part: string | null;
+	sessionDate: string | null;
+	due: string;
+	dueAt: string | null;
+	note: string;
+	targetScope: string;
+	assignedStudentCount: number;
+	submittedCount: number;
+	createdAt: string;
+}
+
+export interface ListClassAssignmentsResult {
+	classId: string;
+	className: string;
+	assignments: ClassAssignmentSummaryView[];
+	total: number;
+	hasMore: boolean;
+	nextOffset?: number;
+}
+
+export type ClassAssignmentServiceFailure = {
+	ok: false;
+	status: 400 | 404 | 409;
+	error: string;
+	code: string;
+	reason?: string;
+};
+
+export type ClassAssignmentServiceSuccess<T> = { ok: true; data: T };
+
+export type ClassAssignmentServiceResult<T> =
+	| ClassAssignmentServiceSuccess<T>
+	| ClassAssignmentServiceFailure;
+
+export type CreateClassAssignmentInput =
+	| {
+			mode: "explicit_students";
+			promptId: string;
+			due: string;
+			dueTime?: string;
+			note: string;
+			sessionDate: string | null;
+			studentIds: string[];
+			targetScope?: ClassAssignmentTargetScope;
+			requireActiveClass: false;
+			rejectDuplicateOnSession: false;
+	  }
+	| {
+			mode: "whole_class";
+			promptId: string;
+			due: string;
+			dueTime?: string;
+			note: string;
+			sessionDate: string;
+			requireActiveClass: true;
+			rejectDuplicateOnSession: boolean;
+	  };
+
+export interface CreateClassAssignmentResult {
+	id: string;
+	classId: string;
+	className: string;
+	promptId: string;
+	title: string;
+	sessionDate: string | null;
+	due: string;
+	dueAt: string;
+	targetScope: ClassAssignmentTargetScope;
+	assignedStudentCount: number;
+	notifiedStudentCount: number;
+	warnings: string[];
+}
+
+export function isConstraintError(err: unknown): boolean {
+	let current: unknown = err;
+	for (let depth = 0; depth < 4 && current != null; depth += 1) {
+		const message =
+			current instanceof Error ? current.message : String(current);
+		if (/UNIQUE|NOT NULL|FOREIGN KEY/i.test(message)) {
+			return true;
+		}
+		current = current instanceof Error ? current.cause : null;
+	}
+	return false;
+}
+
+export function chunkItems<T>(items: readonly T[], size: number): T[][] {
+	const chunks: T[][] = [];
+	for (let i = 0; i < items.length; i += size) {
+		chunks.push(items.slice(i, i + size));
+	}
+	return chunks;
+}
+
+function normalizeSearchText(raw: string): string {
+	return raw
+		.trim()
+		.replace(/\s+/g, " ")
+		.normalize("NFC")
+		.toLocaleLowerCase("vi");
+}
+
+function clampPagination(
+	limit: number | undefined,
+	defaultLimit: number,
+	maxLimit: number,
+	offset: number | undefined,
+): { limit: number; offset: number } {
+	const resolvedLimit =
+		typeof limit === "number" && Number.isFinite(limit)
+			? Math.min(maxLimit, Math.max(1, Math.trunc(limit)))
+			: defaultLimit;
+	const resolvedOffset =
+		typeof offset === "number" && Number.isFinite(offset)
+			? Math.max(0, Math.trunc(offset))
+			: 0;
+	return { limit: resolvedLimit, offset: resolvedOffset };
+}
+
+function lessonWeekdayUTC(dateISO: string): number {
+	const day = new Date(`${dateISO}T00:00:00Z`).getUTCDay();
+	return day === 0 ? 7 : day;
+}
+
+async function isSessionDateAssignable(
+	db: Db,
+	orgId: string,
+	classId: string,
+	sessionDate: string,
+): Promise<boolean> {
+	const sessionLessons = await db
+		.select({ status: lesson.status })
+		.from(lesson)
+		.where(
+			and(
+				eq(lesson.orgId, orgId),
+				eq(lesson.classId, classId),
+				eq(lesson.date, sessionDate),
+			),
+		);
+	if (
+		sessionLessons.some(
+			(row) => row.status !== "holiday" && row.status !== "cancelled",
+		)
+	) {
+		return true;
+	}
+
+	const [csRow] = await db
+		.select({ id: classSession.id })
+		.from(classSession)
+		.where(
+			and(
+				eq(classSession.orgId, orgId),
+				eq(classSession.classId, classId),
+				eq(classSession.date, sessionDate),
+			),
+		)
+		.limit(1);
+	if (!csRow || sessionLessons.some((row) => row.status === "cancelled")) {
+		return false;
+	}
+
+	const [shiftRow] = await db
+		.select({ id: holidaySessionShift.id })
+		.from(holidaySessionShift)
+		.where(
+			and(
+				eq(holidaySessionShift.orgId, orgId),
+				eq(holidaySessionShift.classId, classId),
+				eq(holidaySessionShift.originalDate, sessionDate),
+			),
+		)
+		.limit(1);
+	return !shiftRow;
+}
+
+export async function listOrgClasses(
+	db: Db,
+	orgId: string,
+	opts: {
+		query?: string;
+		status?: "active" | "paused" | "all";
+		limit?: number;
+		offset?: number;
+		now?: Date;
+	} = {},
+): Promise<ListOrgClassesResult> {
+	const todayVN = vietnamTodayISO(opts.now ?? new Date());
+	const statusFilter = opts.status ?? "active";
+	const { limit, offset } = clampPagination(opts.limit, 20, 50, opts.offset);
+
+	const conditions: SQL[] = [eq(classTable.orgId, orgId)];
+	if (statusFilter !== "all") {
+		conditions.push(eq(classTable.status, statusFilter));
+	}
+
+	const rows = await db
+		.select({
+			id: classTable.id,
+			name: classTable.name,
+			level: classTable.level,
+			type: classTable.type,
+			status: classTable.status,
+			mode: classTable.mode,
+			schedule: classTable.schedule,
+			schedulingMode: classTable.schedulingMode,
+			startDate: classTable.startDate,
+			sessionsTotal: classTable.sessionsTotal,
+		})
+		.from(classTable)
+		.where(and(...conditions))
+		.orderBy(desc(classTable.createdAt), desc(classTable.id));
+
+	const normalizedQuery = opts.query ? normalizeSearchText(opts.query) : "";
+	const filtered = normalizedQuery
+		? rows.filter((row) => {
+				const haystackName = normalizeSearchText(row.name);
+				const haystackLevel = normalizeSearchText(row.level);
+				return (
+					haystackName.includes(normalizedQuery) ||
+					haystackLevel.includes(normalizedQuery)
+				);
+			})
+		: rows;
+
+	const total = filtered.length;
+	const page = filtered.slice(offset, offset + limit);
+	const pageClassIds = page.map((c) => c.id);
+
+	const activeCountByClass = new Map<string, number>();
+	const hasNullLessonByClass = new Set<string>();
+	const hasActiveLessonByClass = new Set<string>();
+	const cancelledDatesByClass = new Map<string, Set<string>>();
+	const manualDatesByClass = new Map<string, Set<string>>();
+	const shiftedDatesByClass = new Map<string, Set<string>>();
+
+	for (const chunk of chunkItems(pageClassIds, MAX_QUERY_CHUNK)) {
+		const [enrollRows, lessonRows, csRows, shiftRows] = await Promise.all([
+			db
+				.select({
+					classId: enrollment.classId,
+					studentId: enrollment.studentId,
+				})
+				.from(enrollment)
+				.where(
+					and(
+						eq(enrollment.orgId, orgId),
+						inArray(enrollment.classId, chunk),
+						eq(enrollment.status, "active"),
+						notLike(enrollment.studentId, "demo-student:%"),
+					),
+				),
+			db
+				.select({
+					classId: lesson.classId,
+					date: lesson.date,
+					status: lesson.status,
+				})
+				.from(lesson)
+				.where(and(eq(lesson.orgId, orgId), inArray(lesson.classId, chunk))),
+			db
+				.select({
+					classId: classSession.classId,
+					date: classSession.date,
+				})
+				.from(classSession)
+				.where(
+					and(
+						eq(classSession.orgId, orgId),
+						inArray(classSession.classId, chunk),
+					),
+				),
+			db
+				.select({
+					classId: holidaySessionShift.classId,
+					originalDate: holidaySessionShift.originalDate,
+				})
+				.from(holidaySessionShift)
+				.where(
+					and(
+						eq(holidaySessionShift.orgId, orgId),
+						inArray(holidaySessionShift.classId, chunk),
+					),
+				),
+		]);
+
+		for (const row of enrollRows) {
+			activeCountByClass.set(
+				row.classId,
+				(activeCountByClass.get(row.classId) ?? 0) + 1,
+			);
+		}
+		for (const row of lessonRows) {
+			if (row.date === null) {
+				hasNullLessonByClass.add(row.classId);
+				continue;
+			}
+			if (row.status !== "holiday" && row.status !== "cancelled") {
+				hasActiveLessonByClass.add(row.classId);
+			} else if (row.status === "cancelled") {
+				const set = cancelledDatesByClass.get(row.classId) ?? new Set<string>();
+				set.add(row.date);
+				cancelledDatesByClass.set(row.classId, set);
+			}
+		}
+		for (const row of csRows) {
+			const set = manualDatesByClass.get(row.classId) ?? new Set<string>();
+			set.add(row.date);
+			manualDatesByClass.set(row.classId, set);
+		}
+		for (const row of shiftRows) {
+			const set = shiftedDatesByClass.get(row.classId) ?? new Set<string>();
+			set.add(row.originalDate);
+			shiftedDatesByClass.set(row.classId, set);
+		}
+	}
+
+	const classes: OrgClassSummary[] = page.map((row) => {
+		const activeStudentCount = activeCountByClass.get(row.id) ?? 0;
+		const manualDates = manualDatesByClass.get(row.id);
+		const cancelledDates = cancelledDatesByClass.get(row.id);
+		const shiftedDates = shiftedDatesByClass.get(row.id);
+		const isLegacyUndated =
+			hasNullLessonByClass.has(row.id) &&
+			(manualDates === undefined || manualDates.size === 0);
+
+		let hasAssignableDate = hasActiveLessonByClass.has(row.id);
+		if (!hasAssignableDate && manualDates) {
+			for (const date of manualDates) {
+				if (!cancelledDates?.has(date) && !shiftedDates?.has(date)) {
+					hasAssignableDate = true;
+					break;
+				}
+			}
+		}
+
+		const hasAssignableSessions =
+			row.status === "active" &&
+			activeStudentCount >= 1 &&
+			activeStudentCount <= CLASS_ASSIGNMENT_MAX_STUDENTS &&
+			!isLegacyUndated &&
+			hasAssignableDate;
+
+		return {
+			...row,
+			activeStudentCount,
+			hasAssignableSessions,
+		};
+	});
+
+	const hasMore = offset + classes.length < total;
+	return {
+		todayVN,
+		classes,
+		total,
+		hasMore,
+		...(hasMore ? { nextOffset: offset + classes.length } : {}),
+	};
+}
+
+async function loadCurriculumLessonEntries(
+	db: Db,
+	orgId: string,
+	classId: string,
+): Promise<Array<{ title: string; moduleTitle: string }>> {
+	const copy = await findClassCurriculum(db, classId, orgId);
+	if (!copy) return [];
+
+	const modules = await db
+		.select({
+			id: syllabusModule.id,
+			title: syllabusModule.title,
+		})
+		.from(syllabusModule)
+		.where(
+			and(
+				eq(syllabusModule.syllabusId, copy.id),
+				eq(syllabusModule.orgId, orgId),
+			),
+		)
+		.orderBy(asc(syllabusModule.position), asc(syllabusModule.createdAt));
+
+	if (modules.length === 0) return [];
+
+	const lessonRows: Array<{
+		id: string;
+		moduleId: string;
+		title: string;
+		position: number;
+		createdAt: Date;
+	}> = [];
+	for (const modChunk of chunkItems(
+		modules.map((m) => m.id),
+		MAX_QUERY_CHUNK,
+	)) {
+		const chunkRows = await db
+			.select({
+				id: syllabusLesson.id,
+				moduleId: syllabusLesson.moduleId,
+				title: syllabusLesson.title,
+				position: syllabusLesson.position,
+				createdAt: syllabusLesson.createdAt,
+			})
+			.from(syllabusLesson)
+			.where(
+				and(
+					eq(syllabusLesson.orgId, orgId),
+					inArray(syllabusLesson.moduleId, modChunk),
+				),
+			);
+		lessonRows.push(...chunkRows);
+	}
+
+	const byModule = new Map<string, typeof lessonRows>();
+	for (const row of lessonRows) {
+		const list = byModule.get(row.moduleId) ?? [];
+		list.push(row);
+		byModule.set(row.moduleId, list);
+	}
+
+	const flat: Array<{ title: string; moduleTitle: string }> = [];
+	for (const mod of modules) {
+		const modLessons = (byModule.get(mod.id) ?? []).sort((a, b) => {
+			if (a.position !== b.position) return a.position - b.position;
+			const createdDiff = a.createdAt.getTime() - b.createdAt.getTime();
+			if (createdDiff !== 0) return createdDiff;
+			return a.id.localeCompare(b.id);
+		});
+		for (const row of modLessons) {
+			flat.push({ title: row.title, moduleTitle: mod.title });
+		}
+	}
+	return flat;
+}
+
+export async function listClassSessionsForAssignment(
+	db: Db,
+	orgId: string,
+	classId: string,
+	opts: {
+		fromDate?: string;
+		toDate?: string;
+		onlyAssignable?: boolean;
+		limit?: number;
+		offset?: number;
+		now?: Date;
+	} = {},
+): Promise<ClassAssignmentServiceResult<ListClassSessionsResult>> {
+	const [cls] = await db
+		.select({
+			id: classTable.id,
+			name: classTable.name,
+			status: classTable.status,
+		})
+		.from(classTable)
+		.where(and(eq(classTable.id, classId), eq(classTable.orgId, orgId)))
+		.limit(1);
+	if (!cls) {
+		return {
+			ok: false,
+			status: 404,
+			error: "class not found",
+			code: CLASS_ASSIGNMENT_SERVICE_CODES.CLASS_NOT_FOUND,
+		};
+	}
+
+	let fromDateParsed: string | undefined;
+	if (opts.fromDate !== undefined) {
+		const parsed = parseStartDateStrict(opts.fromDate);
+		if (!parsed) {
+			return {
+				ok: false,
+				status: 400,
+				error: "invalid from_date",
+				code: CLASS_ASSIGNMENT_SERVICE_CODES.INVALID_DATE,
+			};
+		}
+		fromDateParsed = parsed;
+	}
+	let toDateParsed: string | undefined;
+	if (opts.toDate !== undefined) {
+		const parsed = parseStartDateStrict(opts.toDate);
+		if (!parsed) {
+			return {
+				ok: false,
+				status: 400,
+				error: "invalid to_date",
+				code: CLASS_ASSIGNMENT_SERVICE_CODES.INVALID_DATE,
+			};
+		}
+		toDateParsed = parsed;
+	}
+	if (fromDateParsed && toDateParsed && fromDateParsed > toDateParsed) {
+		return {
+			ok: false,
+			status: 400,
+			error: "from_date must be on or before to_date",
+			code: CLASS_ASSIGNMENT_SERVICE_CODES.INVALID_DATE,
+		};
+	}
+
+	const todayVN = vietnamTodayISO(opts.now ?? new Date());
+	const [
+		lessonRows,
+		classSessionRows,
+		shiftRows,
+		activeEnrollRows,
+		assignmentRows,
+		curriculumFlat,
+	] = await Promise.all([
+		db
+			.select({
+				id: lesson.id,
+				date: lesson.date,
+				time: lesson.time,
+				dur: lesson.dur,
+				status: lesson.status,
+				attendance: lesson.attendance,
+				topic: lesson.topic,
+			})
+			.from(lesson)
+			.where(and(eq(lesson.orgId, orgId), eq(lesson.classId, classId))),
+		db
+			.select({
+				date: classSession.date,
+				time: classSession.time,
+				dur: classSession.dur,
+				topic: classSession.topic,
+			})
+			.from(classSession)
+			.where(
+				and(eq(classSession.orgId, orgId), eq(classSession.classId, classId)),
+			),
+		db
+			.select({ originalDate: holidaySessionShift.originalDate })
+			.from(holidaySessionShift)
+			.where(
+				and(
+					eq(holidaySessionShift.orgId, orgId),
+					eq(holidaySessionShift.classId, classId),
+				),
+			),
+		db
+			.select({ studentId: enrollment.studentId })
+			.from(enrollment)
+			.where(
+				and(
+					eq(enrollment.orgId, orgId),
+					eq(enrollment.classId, classId),
+					eq(enrollment.status, "active"),
+					notLike(enrollment.studentId, "demo-student:%"),
+				),
+			),
+		db
+			.select({ sessionDate: classAssignment.sessionDate })
+			.from(classAssignment)
+			.where(
+				and(
+					eq(classAssignment.orgId, orgId),
+					eq(classAssignment.classId, classId),
+					isNull(classAssignment.classStudyPackId),
+					isNotNull(classAssignment.sessionDate),
+				),
+			),
+		loadCurriculumLessonEntries(db, orgId, classId),
+	]);
+
+	const activeStudentCount = activeEnrollRows.length;
+	const isLegacyUndated =
+		lessonRows.length > 0 &&
+		lessonRows.some((row) => row.date === null) &&
+		classSessionRows.length === 0;
+
+	const lessonsByDate = new Map<string, typeof lessonRows>();
+	for (const row of lessonRows) {
+		if (!row.date) continue;
+		const list = lessonsByDate.get(row.date) ?? [];
+		list.push(row);
+		lessonsByDate.set(row.date, list);
+	}
+	const csByDate = new Map(classSessionRows.map((row) => [row.date, row]));
+	const shiftedOriginalDates = new Set(
+		shiftRows.map((row) => row.originalDate),
+	);
+	const assignedCountByDate = new Map<string, number>();
+	for (const row of assignmentRows) {
+		if (!row.sessionDate) continue;
+		assignedCountByDate.set(
+			row.sessionDate,
+			(assignedCountByDate.get(row.sessionDate) ?? 0) + 1,
+		);
+	}
+
+	const allDates = isLegacyUndated
+		? []
+		: [...new Set([...lessonsByDate.keys(), ...csByDate.keys()])].sort();
+
+	let assignabilityStatus: ClassAssignmentAssignabilityStatus;
+	if (cls.status !== "active") {
+		assignabilityStatus = "class_paused";
+	} else if (isLegacyUndated) {
+		assignabilityStatus = "legacy_undated_class";
+	} else if (allDates.length === 0) {
+		assignabilityStatus = "no_persisted_sessions";
+	} else if (activeStudentCount === 0) {
+		assignabilityStatus = "no_active_students";
+	} else if (activeStudentCount > CLASS_ASSIGNMENT_MAX_STUDENTS) {
+		assignabilityStatus = "roster_limit_exceeded";
+	} else {
+		assignabilityStatus = "ok";
+	}
+
+	let teachingIndex = 0;
+	const sessionsAll: ClassSessionAssignmentView[] = allDates.map((date) => {
+		const rows = lessonsByDate.get(date) ?? [];
+		const csRow = csByDate.get(date);
+		const isShiftedOriginal = shiftedOriginalDates.has(date);
+
+		const isNonTeaching =
+			(rows.length > 0 &&
+				rows.every(
+					(r) =>
+						r.status === "holiday" ||
+						(r.status === "absent" && r.attendance === "excused_shift"),
+				)) ||
+			(rows.length === 0 && isShiftedOriginal);
+
+		let sessionIndex: number | null = null;
+		if (!isNonTeaching) {
+			teachingIndex += 1;
+			sessionIndex = teachingIndex;
+		}
+
+		let status: ClassSessionAssignmentView["status"];
+		if (rows.length > 0) {
+			if (rows.every((r) => r.status === "completed")) {
+				status = "completed";
+			} else if (rows.every((r) => r.status === "cancelled")) {
+				status = "cancelled";
+			} else if (rows.every((r) => r.status === "holiday")) {
+				status = "holiday";
+			} else {
+				status = "upcoming";
+			}
+		} else {
+			status = isShiftedOriginal ? "holiday" : "upcoming";
+		}
+
+		const hasActiveLesson = rows.some(
+			(r) => r.status !== "holiday" && r.status !== "cancelled",
+		);
+		const hasActiveManualSession =
+			!hasActiveLesson &&
+			Boolean(csRow) &&
+			!rows.some((r) => r.status === "cancelled") &&
+			!isShiftedOriginal;
+		const sessionAssignable = hasActiveLesson || hasActiveManualSession;
+
+		const curr =
+			sessionIndex !== null ? curriculumFlat[sessionIndex - 1] : undefined;
+		const topic =
+			rows.find((r) => r.topic.trim() !== "")?.topic.trim() ??
+			csRow?.topic.trim() ??
+			"";
+
+		return {
+			date,
+			sessionIndex,
+			weekday: lessonWeekdayUTC(date),
+			time: rows[0]?.time ?? csRow?.time ?? "",
+			durationMinutes: rows[0]?.dur ?? csRow?.dur ?? 0,
+			status,
+			assignable: sessionAssignable,
+			topic,
+			curriculumTitle: curr?.title ?? null,
+			moduleTitle: curr?.moduleTitle ?? null,
+			assignedCount: assignedCountByDate.get(date) ?? 0,
+		};
+	});
+
+	const onlyAssignable = opts.onlyAssignable ?? true;
+	const filtered = sessionsAll.filter((s) => {
+		if (onlyAssignable && !s.assignable) return false;
+		if (fromDateParsed && s.date < fromDateParsed) return false;
+		if (toDateParsed && s.date > toDateParsed) return false;
+		return true;
+	});
+
+	const { limit, offset } = clampPagination(opts.limit, 50, 100, opts.offset);
+	const page = filtered.slice(offset, offset + limit);
+	const hasMore = offset + page.length < filtered.length;
+
+	return {
+		ok: true,
+		data: {
+			todayVN,
+			classId: cls.id,
+			className: cls.name,
+			classStatus: cls.status,
+			activeStudentCount,
+			assignabilityStatus,
+			sessions: page,
+			total: filtered.length,
+			hasMore,
+			...(hasMore ? { nextOffset: offset + page.length } : {}),
+		},
+	};
+}
+
+export async function listClassAssignments(
+	db: Db,
+	orgId: string,
+	classId: string,
+	opts: {
+		sessionDate?: string;
+		limit?: number;
+		offset?: number;
+	} = {},
+): Promise<ClassAssignmentServiceResult<ListClassAssignmentsResult>> {
+	const [cls] = await db
+		.select({ id: classTable.id, name: classTable.name })
+		.from(classTable)
+		.where(and(eq(classTable.id, classId), eq(classTable.orgId, orgId)))
+		.limit(1);
+	if (!cls) {
+		return {
+			ok: false,
+			status: 404,
+			error: "class not found",
+			code: CLASS_ASSIGNMENT_SERVICE_CODES.CLASS_NOT_FOUND,
+		};
+	}
+
+	let parsedSessionDate: string | undefined;
+	if (opts.sessionDate !== undefined) {
+		const valid = parseStartDateStrict(opts.sessionDate);
+		if (!valid) {
+			return {
+				ok: false,
+				status: 400,
+				error: "invalid session_date filter",
+				code: CLASS_ASSIGNMENT_SERVICE_CODES.INVALID_DATE,
+				reason: "invalid-date",
+			};
+		}
+		parsedSessionDate = valid;
+	}
+
+	const conditions: SQL[] = [
+		eq(classAssignment.orgId, orgId),
+		eq(classAssignment.classId, classId),
+		isNull(classAssignment.classStudyPackId),
+	];
+	if (parsedSessionDate) {
+		conditions.push(eq(classAssignment.sessionDate, parsedSessionDate));
+	}
+
+	const rows = await db
+		.select({
+			id: classAssignment.id,
+			promptId: classAssignment.promptId,
+			title: classAssignment.title,
+			skill: assignmentPrompt.skill,
+			part: assignmentPrompt.part,
+			sessionDate: classAssignment.sessionDate,
+			due: classAssignment.due,
+			dueAt: classAssignment.dueAt,
+			note: classAssignment.note,
+			targetScope: classAssignment.targetScope,
+			createdAt: classAssignment.createdAt,
+		})
+		.from(classAssignment)
+		.leftJoin(
+			assignmentPrompt,
+			and(
+				eq(assignmentPrompt.id, classAssignment.promptId),
+				eq(assignmentPrompt.orgId, orgId),
+			),
+		)
+		.where(and(...conditions))
+		.orderBy(desc(classAssignment.createdAt), desc(classAssignment.id));
+
+	const { limit, offset } = clampPagination(opts.limit, 20, 50, opts.offset);
+	const page = rows.slice(offset, offset + limit);
+	const pageIds = page.map((r) => r.id);
+
+	const assignedCountById = new Map<string, number>();
+	const submittedCountById = new Map<string, number>();
+
+	for (const chunk of chunkItems(pageIds, MAX_QUERY_CHUNK)) {
+		const [targetRows, attemptRows] = await Promise.all([
+			db
+				.select({
+					assignmentId: classAssignmentTarget.assignmentId,
+					studentId: classAssignmentTarget.studentId,
+					submittedAt: classAssignmentTarget.submittedAt,
+				})
+				.from(classAssignmentTarget)
+				.where(
+					and(
+						eq(classAssignmentTarget.orgId, orgId),
+						inArray(classAssignmentTarget.assignmentId, chunk),
+						notLike(classAssignmentTarget.studentId, "demo-student:%"),
+					),
+				),
+			db
+				.select({
+					assignmentId: quizAttempt.assignmentId,
+					studentId: quizAttempt.studentId,
+				})
+				.from(quizAttempt)
+				.where(
+					and(
+						eq(quizAttempt.orgId, orgId),
+						inArray(quizAttempt.assignmentId, chunk),
+						eq(quizAttempt.mode, "assignment"),
+						eq(quizAttempt.status, "submitted"),
+						notLike(quizAttempt.studentId, "demo-student:%"),
+					),
+				),
+		]);
+
+		const submittedAttemptKeys = new Set(
+			attemptRows
+				.filter((a): a is { assignmentId: string; studentId: string } =>
+					Boolean(a.assignmentId && a.studentId),
+				)
+				.map((a) => `${a.assignmentId}:${a.studentId}`),
+		);
+
+		const seenStudentsByAssignment = new Map<string, Set<string>>();
+		for (const target of targetRows) {
+			const seen =
+				seenStudentsByAssignment.get(target.assignmentId) ?? new Set<string>();
+			if (seen.has(target.studentId)) continue;
+			seen.add(target.studentId);
+			seenStudentsByAssignment.set(target.assignmentId, seen);
+
+			assignedCountById.set(
+				target.assignmentId,
+				(assignedCountById.get(target.assignmentId) ?? 0) + 1,
+			);
+			const isSubmitted =
+				target.submittedAt !== null ||
+				submittedAttemptKeys.has(`${target.assignmentId}:${target.studentId}`);
+			if (isSubmitted) {
+				submittedCountById.set(
+					target.assignmentId,
+					(submittedCountById.get(target.assignmentId) ?? 0) + 1,
+				);
+			}
+		}
+	}
+
+	const assignments: ClassAssignmentSummaryView[] = page.map((row) => ({
+		id: row.id,
+		promptId: row.promptId,
+		title: row.title,
+		skill: row.skill ?? null,
+		part: row.part ?? null,
+		sessionDate: row.sessionDate ?? null,
+		due: row.due,
+		dueAt: row.dueAt ? row.dueAt.toISOString() : null,
+		note: row.note,
+		targetScope: row.targetScope,
+		assignedStudentCount: assignedCountById.get(row.id) ?? 0,
+		submittedCount: submittedCountById.get(row.id) ?? 0,
+		createdAt: row.createdAt.toISOString(),
+	}));
+
+	const hasMore = offset + assignments.length < rows.length;
+	return {
+		ok: true,
+		data: {
+			classId: cls.id,
+			className: cls.name,
+			assignments,
+			total: rows.length,
+			hasMore,
+			...(hasMore ? { nextOffset: offset + assignments.length } : {}),
+		},
+	};
+}
+
+export async function createClassAssignment(
+	db: Db,
+	orgId: string,
+	classId: string,
+	input: CreateClassAssignmentInput,
+	deps: {
+		getNotificationDeps: () => NotificationDeps;
+		now?: () => Date;
+	},
+): Promise<ClassAssignmentServiceResult<CreateClassAssignmentResult>> {
+	const [cls] = await db
+		.select({
+			id: classTable.id,
+			name: classTable.name,
+			status: classTable.status,
+		})
+		.from(classTable)
+		.where(and(eq(classTable.id, classId), eq(classTable.orgId, orgId)))
+		.limit(1);
+	if (!cls) {
+		return {
+			ok: false,
+			status: 404,
+			error: "class not found",
+			code: CLASS_ASSIGNMENT_SERVICE_CODES.CLASS_NOT_FOUND,
+		};
+	}
+	if (input.requireActiveClass && cls.status !== "active") {
+		return {
+			ok: false,
+			status: 409,
+			error: "class is paused",
+			code: CLASS_ASSIGNMENT_SERVICE_CODES.CLASS_PAUSED,
+			reason: CLASS_ERROR_CODES.CLASS_PAUSED,
+		};
+	}
+
+	let validSessionDate: string | null = null;
+	if (input.sessionDate != null) {
+		const parsedSessionDate = parseStartDateStrict(input.sessionDate);
+		if (!parsedSessionDate) {
+			return {
+				ok: false,
+				status: 400,
+				error: "invalid session date",
+				code: CLASS_ASSIGNMENT_SERVICE_CODES.INVALID_SESSION,
+				reason: "invalid-session",
+			};
+		}
+		const assignable = await isSessionDateAssignable(
+			db,
+			orgId,
+			classId,
+			parsedSessionDate,
+		);
+		if (!assignable) {
+			return {
+				ok: false,
+				status: 400,
+				error: "invalid session date",
+				code: CLASS_ASSIGNMENT_SERVICE_CODES.INVALID_SESSION,
+				reason: "invalid-session",
+			};
+		}
+		validSessionDate = parsedSessionDate;
+	} else if (input.mode === "whole_class") {
+		return {
+			ok: false,
+			status: 400,
+			error: "invalid session date",
+			code: CLASS_ASSIGNMENT_SERVICE_CODES.INVALID_SESSION,
+			reason: "invalid-session",
+		};
+	}
+
+	const [prompt] = await db
+		.select({
+			id: assignmentPrompt.id,
+			title: assignmentPrompt.title,
+			status: assignmentPrompt.status,
+		})
+		.from(assignmentPrompt)
+		.where(
+			and(
+				eq(assignmentPrompt.id, input.promptId),
+				eq(assignmentPrompt.orgId, orgId),
+			),
+		)
+		.limit(1);
+	if (!prompt) {
+		return {
+			ok: false,
+			status: 404,
+			error: "prompt not found",
+			code: CLASS_ASSIGNMENT_SERVICE_CODES.PROMPT_NOT_FOUND,
+		};
+	}
+	if (prompt.status !== "ready") {
+		return {
+			ok: false,
+			status: 400,
+			error: "prompt not ready",
+			code: CLASS_ASSIGNMENT_SERVICE_CODES.PROMPT_NOT_READY,
+		};
+	}
+
+	const now = deps.now ? deps.now() : new Date();
+	const todayVN = vietnamTodayISO(now);
+	if (!parseStartDateStrict(input.due) || input.due < todayVN) {
+		return {
+			ok: false,
+			status: 400,
+			error: "invalid due date",
+			code: CLASS_ASSIGNMENT_SERVICE_CODES.INVALID_DATE,
+			reason: "invalid-date",
+		};
+	}
+	if (input.dueTime !== undefined && !TIME_REGEX.test(input.dueTime)) {
+		return {
+			ok: false,
+			status: 400,
+			error: "invalid due time",
+			code: CLASS_ASSIGNMENT_SERVICE_CODES.INVALID_DATE,
+			reason: "invalid-date",
+		};
+	}
+	const effectiveDueTime = input.dueTime ?? "23:59";
+	const dueAtMs = vietnamDateTimeMs(input.due, effectiveDueTime);
+	if (Number.isNaN(dueAtMs)) {
+		return {
+			ok: false,
+			status: 400,
+			error: "invalid due date",
+			code: CLASS_ASSIGNMENT_SERVICE_CODES.INVALID_DATE,
+			reason: "invalid-date",
+		};
+	}
+	if (
+		input.dueTime !== undefined &&
+		!(input.due === todayVN && input.dueTime === "23:59") &&
+		dueAtMs <= now.getTime()
+	) {
+		return {
+			ok: false,
+			status: 400,
+			error: "invalid due time",
+			code: CLASS_ASSIGNMENT_SERVICE_CODES.PAST_TIME,
+			reason: "past-time",
+		};
+	}
+	const dueAtDate = new Date(dueAtMs);
+	const normalizedNote = input.note.trim().slice(0, 2000);
+
+	if (
+		input.mode === "explicit_students" &&
+		new Set(input.studentIds).size !== input.studentIds.length
+	) {
+		return {
+			ok: false,
+			status: 400,
+			error: "duplicate student ids",
+			code: CLASS_ASSIGNMENT_SERVICE_CODES.DUPLICATE_STUDENTS,
+		};
+	}
+
+	const rosterRows = await db
+		.select({ studentId: enrollment.studentId })
+		.from(enrollment)
+		.where(
+			and(
+				eq(enrollment.classId, classId),
+				eq(enrollment.orgId, orgId),
+				eq(enrollment.status, "active"),
+				notLike(enrollment.studentId, "demo-student:%"),
+			),
+		);
+	const roster = new Set(rosterRows.map((row) => row.studentId));
+
+	let resolvedTargetScope: ClassAssignmentTargetScope;
+	let effectiveStudentIds: string[];
+
+	if (input.mode === "explicit_students") {
+		if (input.studentIds.some((sid) => !roster.has(sid))) {
+			return {
+				ok: false,
+				status: 400,
+				error: "student not enrolled",
+				code: CLASS_ASSIGNMENT_SERVICE_CODES.STUDENT_NOT_ENROLLED,
+			};
+		}
+		resolvedTargetScope =
+			input.targetScope === "selected"
+				? "selected"
+				: input.targetScope === "class"
+					? roster.size <= CLASS_ASSIGNMENT_MAX_STUDENTS
+						? "class"
+						: "selected"
+					: input.studentIds.length === roster.size
+						? "class"
+						: "selected";
+		effectiveStudentIds =
+			resolvedTargetScope === "class" && input.targetScope === "class"
+				? [...roster]
+				: input.studentIds;
+	} else {
+		if (roster.size === 0) {
+			return {
+				ok: false,
+				status: 400,
+				error: "class has no active enrolled students",
+				code: CLASS_ASSIGNMENT_SERVICE_CODES.NO_ACTIVE_STUDENTS,
+			};
+		}
+		if (roster.size > CLASS_ASSIGNMENT_MAX_STUDENTS) {
+			return {
+				ok: false,
+				status: 400,
+				error: `class has ${roster.size} active students, exceeding the ${CLASS_ASSIGNMENT_MAX_STUDENTS}-student limit for MCP assignment`,
+				code: CLASS_ASSIGNMENT_SERVICE_CODES.ROSTER_LIMIT_EXCEEDED,
+			};
+		}
+		resolvedTargetScope = "class";
+		effectiveStudentIds = [...roster];
+	}
+
+	const [existingCountRow] = await db
+		.select({ count: sql<number>`count(*)` })
+		.from(classAssignment)
+		.where(
+			and(
+				eq(classAssignment.classId, classId),
+				eq(classAssignment.orgId, orgId),
+				isNull(classAssignment.classStudyPackId),
+			),
+		);
+	if (
+		Number(existingCountRow?.count ?? 0) >= CLASS_ASSIGNMENT_LIMIT_PER_CLASS
+	) {
+		return {
+			ok: false,
+			status: 400,
+			error: "assignment limit reached",
+			code: CLASS_ASSIGNMENT_SERVICE_CODES.ASSIGNMENT_LIMIT_REACHED,
+		};
+	}
+
+	const warnings: string[] = [];
+	if (input.mode === "whole_class") {
+		const samePromptRows = await db
+			.select({ sessionDate: classAssignment.sessionDate })
+			.from(classAssignment)
+			.where(
+				and(
+					eq(classAssignment.orgId, orgId),
+					eq(classAssignment.classId, classId),
+					eq(classAssignment.promptId, prompt.id),
+					isNull(classAssignment.classStudyPackId),
+				),
+			);
+		const sameSessionExists = samePromptRows.some(
+			(row) => row.sessionDate === validSessionDate,
+		);
+		if (input.rejectDuplicateOnSession && sameSessionExists) {
+			return {
+				ok: false,
+				status: 409,
+				error: "prompt is already assigned to this session",
+				code: CLASS_ASSIGNMENT_SERVICE_CODES.DUPLICATE_SESSION_ASSIGNMENT,
+			};
+		}
+		if (sameSessionExists) {
+			warnings.push(
+				`Đề "${prompt.title}" đã được giao trước đó cho buổi ${validSessionDate} và được giao lại theo yêu cầu (allow_duplicate=true).`,
+			);
+		}
+		const otherDates = [
+			...new Set(
+				samePromptRows
+					.map((row) => row.sessionDate)
+					.filter((d): d is string => Boolean(d) && d !== validSessionDate),
+			),
+		].sort();
+		if (otherDates.length > 0) {
+			warnings.push(
+				`Đề "${prompt.title}" cũng đã được giao ở buổi khác trong cùng lớp: ${otherDates.join(", ")}.`,
+			);
+		}
+		if (samePromptRows.some((row) => row.sessionDate === null)) {
+			warnings.push(
+				`Đề "${prompt.title}" cũng từng được giao chung cấp lớp (không gắn buổi).`,
+			);
+		}
+	}
+
+	const assignmentId = crypto.randomUUID();
+	const sqlGuards: SQL[] = [];
+	if (validSessionDate) {
+		sqlGuards.push(sql`(
+			EXISTS (
+				SELECT 1 FROM ${lesson}
+				WHERE ${lesson.orgId} = ${orgId}
+					AND ${lesson.classId} = ${classId}
+					AND ${lesson.date} = ${validSessionDate}
+					AND ${lesson.status} NOT IN ('holiday', 'cancelled')
+			)
+			OR (
+				EXISTS (
+					SELECT 1 FROM ${classSession}
+					WHERE ${classSession.orgId} = ${orgId}
+						AND ${classSession.classId} = ${classId}
+						AND ${classSession.date} = ${validSessionDate}
+				)
+				AND NOT EXISTS (
+					SELECT 1 FROM ${holidaySessionShift}
+					WHERE ${holidaySessionShift.orgId} = ${orgId}
+						AND ${holidaySessionShift.classId} = ${classId}
+						AND ${holidaySessionShift.originalDate} = ${validSessionDate}
+				)
+				AND NOT EXISTS (
+					SELECT 1 FROM ${lesson}
+					WHERE ${lesson.orgId} = ${orgId}
+						AND ${lesson.classId} = ${classId}
+						AND ${lesson.date} = ${validSessionDate}
+						AND ${lesson.status} = 'cancelled'
+				)
+			)
+		)`);
+	}
+	if (input.requireActiveClass) {
+		sqlGuards.push(
+			sql`EXISTS (SELECT 1 FROM ${classTable} WHERE ${classTable.id} = ${classId} AND ${classTable.orgId} = ${orgId} AND ${classTable.status} = 'active')`,
+		);
+	}
+	if (input.rejectDuplicateOnSession && validSessionDate) {
+		sqlGuards.push(
+			sql`NOT EXISTS (SELECT 1 FROM ${classAssignment} ca_dup WHERE ca_dup.org_id = ${orgId} AND ca_dup.class_id = ${classId} AND ca_dup.prompt_id = ${prompt.id} AND ca_dup.session_date = ${validSessionDate} AND ca_dup.class_study_pack_id IS NULL)`,
+		);
+	}
+	sqlGuards.push(
+		sql`(SELECT count(*) FROM ${classAssignment} ca_cap WHERE ca_cap.org_id = ${orgId} AND ca_cap.class_id = ${classId} AND ca_cap.class_study_pack_id IS NULL) < ${CLASS_ASSIGNMENT_LIMIT_PER_CLASS}`,
+	);
+	sqlGuards.push(
+		sql`EXISTS (SELECT 1 FROM ${assignmentPrompt} ap_ready WHERE ap_ready.id = ${prompt.id} AND ap_ready.org_id = ${orgId} AND ap_ready.status = 'ready')`,
+	);
+
+	const guardedTitle =
+		sqlGuards.length > 0
+			? sql<string>`CASE WHEN (${sql.join(sqlGuards, sql` AND `)}) THEN ${prompt.title} ELSE NULL END`
+			: prompt.title;
+
+	const targetInsertStatements: BatchItem<"sqlite">[] = [];
+	for (const chunk of chunkItems(
+		effectiveStudentIds,
+		TARGET_INSERT_CHUNK_SIZE,
+	)) {
+		targetInsertStatements.push(
+			db
+				.insert(classAssignmentTarget)
+				.values(
+					chunk.map((studentId) => ({
+						id: `cat_ca_${assignmentId}_${studentId}`,
+						orgId,
+						assignmentId,
+						studentId,
+						submittedAt: null,
+					})),
+				)
+				.onConflictDoNothing(),
+		);
+	}
+
+	const statements: [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]] = [
+		db.insert(classAssignment).values({
+			id: assignmentId,
+			orgId,
+			classId,
+			promptId: prompt.id,
+			title: guardedTitle,
+			due: input.due,
+			dueAt: dueAtDate,
+			note: normalizedNote,
+			sessionDate: validSessionDate,
+			targetScope: resolvedTargetScope,
+		}),
+		...targetInsertStatements,
+	];
+
+	try {
+		await db.batch(statements);
+	} catch (err) {
+		if (sqlGuards.length > 0 && isConstraintError(err)) {
+			const [capRowAfter] = await db
+				.select({ count: sql<number>`count(*)` })
+				.from(classAssignment)
+				.where(
+					and(
+						eq(classAssignment.classId, classId),
+						eq(classAssignment.orgId, orgId),
+						isNull(classAssignment.classStudyPackId),
+					),
+				);
+			if (Number(capRowAfter?.count ?? 0) >= CLASS_ASSIGNMENT_LIMIT_PER_CLASS) {
+				return {
+					ok: false,
+					status: 400,
+					error: "assignment limit reached",
+					code: CLASS_ASSIGNMENT_SERVICE_CODES.ASSIGNMENT_LIMIT_REACHED,
+				};
+			}
+
+			if (input.mode === "explicit_students") {
+				return {
+					ok: false,
+					status: 409,
+					error: "session no longer available",
+					code: CLASS_ASSIGNMENT_SERVICE_CODES.INVALID_SESSION,
+					reason: "invalid-session",
+				};
+			}
+
+			const [clsAfter] = await db
+				.select({ id: classTable.id, status: classTable.status })
+				.from(classTable)
+				.where(and(eq(classTable.id, classId), eq(classTable.orgId, orgId)))
+				.limit(1);
+			if (!clsAfter) {
+				return {
+					ok: false,
+					status: 404,
+					error: "class not found",
+					code: CLASS_ASSIGNMENT_SERVICE_CODES.CLASS_NOT_FOUND,
+				};
+			}
+			if (input.requireActiveClass && clsAfter.status !== "active") {
+				return {
+					ok: false,
+					status: 409,
+					error: "class is paused",
+					code: CLASS_ASSIGNMENT_SERVICE_CODES.CLASS_PAUSED,
+					reason: CLASS_ERROR_CODES.CLASS_PAUSED,
+				};
+			}
+
+			const [promptAfter] = await db
+				.select({ id: assignmentPrompt.id, status: assignmentPrompt.status })
+				.from(assignmentPrompt)
+				.where(
+					and(
+						eq(assignmentPrompt.id, prompt.id),
+						eq(assignmentPrompt.orgId, orgId),
+					),
+				)
+				.limit(1);
+			if (!promptAfter) {
+				return {
+					ok: false,
+					status: 404,
+					error: "prompt not found",
+					code: CLASS_ASSIGNMENT_SERVICE_CODES.PROMPT_NOT_FOUND,
+				};
+			}
+			if (promptAfter.status !== "ready") {
+				return {
+					ok: false,
+					status: 400,
+					error: "prompt not ready",
+					code: CLASS_ASSIGNMENT_SERVICE_CODES.PROMPT_NOT_READY,
+				};
+			}
+
+			if (input.rejectDuplicateOnSession && validSessionDate) {
+				const [dupRow] = await db
+					.select({ id: classAssignment.id })
+					.from(classAssignment)
+					.where(
+						and(
+							eq(classAssignment.orgId, orgId),
+							eq(classAssignment.classId, classId),
+							eq(classAssignment.promptId, prompt.id),
+							eq(classAssignment.sessionDate, validSessionDate),
+							isNull(classAssignment.classStudyPackId),
+						),
+					)
+					.limit(1);
+				if (dupRow) {
+					return {
+						ok: false,
+						status: 409,
+						error: "prompt is already assigned to this session",
+						code: CLASS_ASSIGNMENT_SERVICE_CODES.DUPLICATE_SESSION_ASSIGNMENT,
+					};
+				}
+			}
+
+			return {
+				ok: false,
+				status: 409,
+				error: "session no longer available",
+				code: CLASS_ASSIGNMENT_SERVICE_CODES.INVALID_SESSION,
+				reason: "invalid-session",
+			};
+		}
+		throw err;
+	}
+
+	// Standalone catch-up after db.batch (drizzle-orm/d1 cannot prepare SQLiteRaw
+	// inside batch): closes the TOCTOU window if a student activated concurrently.
+	let catchUpStudentIds: string[] = [];
+	if (resolvedTargetScope === "class") {
+		const catchUpRows = await db.all<{ student_id: string }>(
+			sql`INSERT OR IGNORE INTO ${classAssignmentTarget} (id, org_id, assignment_id, student_id, submitted_at) SELECT 'cat_ca_' || ${assignmentId} || '_' || ${enrollment.studentId}, ${orgId}, ${assignmentId}, ${enrollment.studentId}, NULL FROM ${enrollment} WHERE ${enrollment.orgId} = ${orgId} AND ${enrollment.classId} = ${classId} AND ${enrollment.status} = 'active' AND ${enrollment.studentId} NOT LIKE 'demo-student:%' RETURNING student_id`,
+		);
+		catchUpStudentIds = catchUpRows
+			.map((row) => row.student_id)
+			.filter((id): id is string => typeof id === "string");
+	}
+	const notifiedStudentIds = [
+		...new Set([...effectiveStudentIds, ...catchUpStudentIds]),
+	];
+	const enqueued = await emitNotifications(
+		deps.getNotificationDeps(),
+		orgId,
+		assignmentPublishedEvents({
+			classAssignmentId: assignmentId,
+			title: prompt.title,
+			due: input.due,
+			dueAt: dueAtDate.toISOString(),
+			studentIds: notifiedStudentIds,
+		}),
+	);
+
+	return {
+		ok: true,
+		data: {
+			id: assignmentId,
+			classId: cls.id,
+			className: cls.name,
+			promptId: prompt.id,
+			title: prompt.title,
+			sessionDate: validSessionDate,
+			due: input.due,
+			dueAt: dueAtDate.toISOString(),
+			targetScope: resolvedTargetScope,
+			assignedStudentCount: notifiedStudentIds.length,
+			notifiedStudentCount: enqueued.createdIds.length,
+			warnings,
+		},
+	};
+}

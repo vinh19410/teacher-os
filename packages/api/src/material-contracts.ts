@@ -15,7 +15,7 @@ export function isMaterialKind(value: string): value is MaterialKind {
 	return (MATERIAL_KINDS as readonly string[]).includes(value);
 }
 
-/** Phân loại tài liệu trên buổi học: Bài giảng (`lecture`) hoặc Bài tập buổi học (`homework`). */
+/** Phân loại tài liệu trên buổi học: Bài giảng (`lecture`) hoặc Tài liệu mở rộng (`homework`, giữ tên giá trị cũ để tương thích ngược). */
 export const LESSON_MATERIAL_CATEGORIES = ["lecture", "homework"] as const;
 export type LessonMaterialCategory =
 	(typeof LESSON_MATERIAL_CATEGORIES)[number];
