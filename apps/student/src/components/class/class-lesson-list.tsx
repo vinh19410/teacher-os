@@ -25,6 +25,7 @@ import {
 	ClipboardList,
 	Clock,
 	Crosshair,
+	FileText,
 	Flag,
 	Mountain,
 	Pause,
@@ -709,8 +710,8 @@ function LessonDetailPanel({
 									: "Tài liệu buổi học"}
 							</p>
 							<p className="text-muted-foreground text-sm">
-								Xem đầy đủ tài liệu bài giảng và phiếu bài tập trên trang chi
-								tiết buổi học.
+								Xem đầy đủ bài giảng và tài liệu mở rộng trên trang chi tiết
+								buổi học.
 							</p>
 							<Link
 								to="/classes/$classId/sessions/$date"
@@ -728,7 +729,7 @@ function LessonDetailPanel({
 
 					{matchedAssignments.length > 0 && (
 						<div className="space-y-2">
-							<p className={DETAIL_LABEL_CLASS}>Bài tập gắn buổi</p>
+							<p className={DETAIL_LABEL_CLASS}>Bài tập được giao</p>
 							<div className="space-y-2">
 								{matchedAssignments.map((item) => {
 									const derived = deriveAssignmentStatus(
@@ -910,10 +911,11 @@ function LessonRow({
 	const secondarySyllabusTitle =
 		topic && syllabusTitle && topic !== syllabusTitle ? syllabusTitle : null;
 	const lectureCount = isActiveSession ? (lesson.lectureCount ?? 0) : 0;
-	const homeworkFileCount = isActiveSession ? (lesson.homeworkCount ?? 0) : 0;
+	const extendedMaterialCount = isActiveSession
+		? (lesson.homeworkCount ?? 0)
+		: 0;
 	const assignmentCount =
 		lesson.status !== "holiday" ? (lesson.assignmentCount ?? 0) : 0;
-	const homeworkTotal = homeworkFileCount + assignmentCount;
 	const detailId = `lesson-detail-${lesson.id}`;
 	const objectives = lesson.objectives?.trim() ?? "";
 
@@ -921,7 +923,7 @@ function LessonRow({
 		isClickable &&
 		lesson.date != null &&
 		(lectureCount > 0 ||
-			homeworkFileCount > 0 ||
+			extendedMaterialCount > 0 ||
 			isNext ||
 			displayStatus === "completed" ||
 			displayStatus === "absent" ||
@@ -1053,7 +1055,9 @@ function LessonRow({
 										</span>
 									)}
 
-									{(lectureCount > 0 || homeworkTotal > 0) && (
+									{(lectureCount > 0 ||
+										extendedMaterialCount > 0 ||
+										assignmentCount > 0) && (
 										<span className="mt-1.5 flex flex-wrap items-center gap-2 text-muted-foreground text-xs tabular-nums">
 											{lectureCount > 0 && (
 												<span className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-0.5">
@@ -1061,13 +1065,19 @@ function LessonRow({
 													{lectureCount} bài giảng
 												</span>
 											)}
-											{homeworkTotal > 0 && (
+											{extendedMaterialCount > 0 && (
+												<span className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-0.5">
+													<FileText aria-hidden="true" className="size-3" />
+													{extendedMaterialCount} tài liệu mở rộng
+												</span>
+											)}
+											{assignmentCount > 0 && (
 												<span className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-0.5">
 													<ClipboardList
 														aria-hidden="true"
 														className="size-3"
 													/>
-													{homeworkTotal} bài tập
+													{assignmentCount} bài tập
 												</span>
 											)}
 										</span>

@@ -14,6 +14,7 @@ import {
 	BookOpen,
 	ClipboardList,
 	Download,
+	FileText,
 	Library,
 	Link2,
 	Plus,
@@ -88,9 +89,11 @@ function formatSliceBadge(item: LessonMaterialView): string | null {
 }
 
 /**
- * Tài liệu & bài tập của một buổi học (lớp + ngày): tách 2 tab độc lập
+ * Tài liệu & bài tập của một buổi học (lớp + ngày): tách 2 tab tài liệu độc lập
  * **Bài giảng** (`lecture` + tài liệu giáo trình copy xuống #655) và
- * **Bài tập buổi học** (`homework` + bài tập tương tác gắn buổi). Dùng 2
+ * **Tài liệu mở rộng** (`homework`, giữ tên enum cũ để tương thích ngược),
+ * cùng section cố định **Bài tập đã giao cho buổi này** (`sessionAssignments`)
+ * bên dưới để luôn truy cập và giao bài bất kể đang mở tab nào. Dùng 2
  * `useMaterialUploadQueue` độc lập để chuyển tab giữa chừng không làm lệch
  * phân loại file. Parent chỉ mount khi mở.
  */
@@ -121,6 +124,12 @@ export function SessionMaterialsModal({
 	const [linkUrl, setLinkUrl] = useState("");
 	const [linkDescription, setLinkDescription] = useState("");
 	const linkFormId = useId();
+	const tabIdPrefix = useId();
+	const lectureTabId = `${tabIdPrefix}-tab-lecture`;
+	const extendedTabId = `${tabIdPrefix}-tab-extended`;
+	const lecturePanelId = `${tabIdPrefix}-panel-lecture`;
+	const extendedPanelId = `${tabIdPrefix}-panel-extended`;
+	const assignedHeadingId = useId();
 	const queryClient = useQueryClient();
 	const canWrite = useCanWriteMaterials();
 	const activeView = canWrite ? view : "list";
@@ -177,18 +186,20 @@ export function SessionMaterialsModal({
 				summary.error === 0 &&
 				summary.invalid === 0
 			) {
-				toast.success("Đã tải lên bài tập cho buổi học.");
+				toast.success("Đã tải lên tài liệu mở rộng cho buổi học.");
 				clearHomeworkQueueRef.current();
 				return;
 			}
 			if (summary.done > 1 && summary.error === 0 && summary.invalid === 0) {
-				toast.success(`Đã tải lên ${summary.done} file bài tập cho buổi học.`);
+				toast.success(
+					`Đã tải lên ${summary.done} file tài liệu mở rộng cho buổi học.`,
+				);
 				return;
 			}
 			toast.success(
 				run.succeeded.length === 1
-					? "Đã tải lên 1 file bài tập cho buổi học."
-					: `Đã tải lên ${run.succeeded.length} file bài tập cho buổi học.`,
+					? "Đã tải lên 1 file tài liệu mở rộng cho buổi học."
+					: `Đã tải lên ${run.succeeded.length} file tài liệu mở rộng cho buổi học.`,
 			);
 		},
 	});
@@ -252,7 +263,7 @@ export function SessionMaterialsModal({
 		onSuccess: (_, vars) =>
 			onWriteSuccess(
 				vars.category === "homework"
-					? "Đã gắn bài tập vào buổi học."
+					? "Đã gắn tài liệu mở rộng vào buổi học."
 					: "Đã gắn tài liệu vào buổi học.",
 			),
 		onError: handleError,
@@ -278,7 +289,7 @@ export function SessionMaterialsModal({
 		onSuccess: (_, vars) =>
 			onWriteSuccess(
 				vars.category === "homework"
-					? "Đã chuyển sang mục Bài tập buổi học."
+					? "Đã chuyển sang mục Tài liệu mở rộng."
 					: "Đã chuyển sang mục Bài giảng.",
 			),
 		onError: handleError,
@@ -295,7 +306,7 @@ export function SessionMaterialsModal({
 			setView("list");
 			await onWriteSuccess(
 				vars.category === "homework"
-					? "Đã thêm liên kết bài tập vào buổi học."
+					? "Đã thêm liên kết tài liệu mở rộng vào buổi học."
 					: "Đã thêm liên kết bài giảng vào buổi học.",
 			);
 		},
@@ -370,7 +381,7 @@ export function SessionMaterialsModal({
 	);
 
 	const lectureTotal = lectureItems.length + curriculum.length;
-	const homeworkTotal = homeworkItems.length + sessionAssignments.length;
+	const extendedTotal = homeworkItems.length;
 
 	return (
 		<>
@@ -383,10 +394,10 @@ export function SessionMaterialsModal({
 						? `Tài liệu buổi ${sessionLabel}`
 						: activeView === "pick"
 							? activeTab === "homework"
-								? "Chọn bài tập từ ngân hàng tài liệu"
+								? "Chọn tài liệu mở rộng từ ngân hàng"
 								: "Chọn từ ngân hàng tài liệu"
 							: activeTab === "homework"
-								? "Thêm liên kết bài tập"
+								? "Thêm liên kết tài liệu mở rộng"
 								: "Thêm liên kết bài giảng"
 				}
 				footer={
@@ -467,7 +478,7 @@ export function SessionMaterialsModal({
 								onChange={(e) => setLinkTitle(e.target.value)}
 								placeholder={
 									activeTab === "homework"
-										? "Ví dụ: Link bài tập về nhà buổi này"
+										? "Ví dụ: Tài liệu tham khảo buổi này"
 										: "Ví dụ: Slide bài giảng"
 								}
 								disabled={createLink.isPending}
@@ -495,28 +506,32 @@ export function SessionMaterialsModal({
 					</form>
 				) : (
 					<div className="flex min-w-0 flex-col gap-4">
-						{/* Hai tab tách biệt Bài giảng và Bài tập buổi học */}
+						{/* Hai tab tách biệt Bài giảng và Tài liệu mở rộng */}
 						<div
 							role="tablist"
 							aria-label="Phân loại tài liệu buổi học"
-							className="inline-flex w-fit rounded-md bg-muted p-1"
+							className="inline-flex max-w-full flex-wrap rounded-md bg-muted p-1"
 						>
 							<button
+								id={lectureTabId}
 								type="button"
 								role="tab"
 								aria-selected={activeTab === "lecture"}
+								aria-controls={
+									activeTab === "lecture" ? lecturePanelId : undefined
+								}
 								onClick={() => {
 									setActiveTab("lecture");
 									setError(null);
 								}}
 								className={cn(
-									"inline-flex items-center gap-1.5 rounded-sm px-3 py-1.5 font-medium text-xs transition-colors focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none",
+									"inline-flex min-w-0 items-center gap-1.5 rounded-sm px-3 py-1.5 font-medium text-xs transition-colors focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none",
 									activeTab === "lecture"
 										? "bg-background text-foreground shadow-sm"
 										: "text-muted-foreground hover:text-foreground",
 								)}
 							>
-								<BookOpen aria-hidden="true" className="size-3.5" />
+								<BookOpen aria-hidden="true" className="size-3.5 shrink-0" />
 								<span>Bài giảng</span>
 								<span
 									aria-hidden="true"
@@ -526,49 +541,364 @@ export function SessionMaterialsModal({
 								</span>
 							</button>
 							<button
+								id={extendedTabId}
 								type="button"
 								role="tab"
 								aria-selected={activeTab === "homework"}
+								aria-controls={
+									activeTab === "homework" ? extendedPanelId : undefined
+								}
 								onClick={() => {
 									setActiveTab("homework");
 									setError(null);
 								}}
 								className={cn(
-									"inline-flex items-center gap-1.5 rounded-sm px-3 py-1.5 font-medium text-xs transition-colors focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none",
+									"inline-flex min-w-0 items-center gap-1.5 rounded-sm px-3 py-1.5 font-medium text-xs transition-colors focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none",
 									activeTab === "homework"
 										? "bg-background text-foreground shadow-sm"
 										: "text-muted-foreground hover:text-foreground",
 								)}
 							>
-								<ClipboardList aria-hidden="true" className="size-3.5" />
-								<span>Bài tập buổi học</span>
+								<FileText aria-hidden="true" className="size-3.5 shrink-0" />
+								<span>Tài liệu mở rộng</span>
 								<span
 									aria-hidden="true"
 									className="rounded-full bg-muted px-1.5 py-0.5 text-[11px] tabular-nums"
 								>
-									{homeworkTotal}
+									{extendedTotal}
 								</span>
 							</button>
 						</div>
 
-						{canWrite && (
-							<div className="flex min-w-0 shrink-0 flex-col gap-2">
-								<div className="flex flex-wrap gap-2">
-									{activeTab === "lecture" && allowSlice && (
+						<div
+							role="tabpanel"
+							id={activeTab === "lecture" ? lecturePanelId : extendedPanelId}
+							aria-labelledby={
+								activeTab === "lecture" ? lectureTabId : extendedTabId
+							}
+							className="flex min-w-0 flex-col gap-4"
+						>
+							{canWrite && (
+								<div className="flex min-w-0 shrink-0 flex-col gap-2">
+									<div className="flex flex-wrap gap-2">
+										{activeTab === "lecture" && allowSlice && (
+											<Button
+												variant="outline"
+												size="sm"
+												disabled={busy}
+												onClick={() => {
+													setError(null);
+													setSliceOpen(true);
+												}}
+											>
+												<Scissors aria-hidden="true" />
+												Cắt từ sách gốc
+											</Button>
+										)}
 										<Button
 											variant="outline"
 											size="sm"
 											disabled={busy}
 											onClick={() => {
 												setError(null);
-												setSliceOpen(true);
+												setView("pick");
 											}}
 										>
-											<Scissors aria-hidden="true" />
-											Cắt từ sách gốc
+											<Library aria-hidden="true" />
+											Chọn từ ngân hàng
 										</Button>
+										<Button
+											variant="outline"
+											size="sm"
+											disabled={busy}
+											aria-busy={activeQueue.isUploading}
+											onClick={() => fileInput.current?.click()}
+										>
+											<Upload aria-hidden="true" />
+											{activeQueue.isUploading
+												? activeQueue.summary.validTotal > 1
+													? `Đang tải lên (${activeQueue.summary.completedValid}/${activeQueue.summary.validTotal})…`
+													: "Đang tải lên…"
+												: "Tải lên mới"}
+										</Button>
+										<Button
+											variant="outline"
+											size="sm"
+											disabled={busy}
+											onClick={() => {
+												setError(null);
+												setView("link");
+											}}
+										>
+											<Link2 aria-hidden="true" />
+											Thêm liên kết
+										</Button>
+										<input
+											ref={fileInput}
+											type="file"
+											multiple
+											className="sr-only"
+											tabIndex={-1}
+											aria-label="Chọn file tải lên cho buổi học"
+											accept={MATERIAL_FILE_ACCEPT}
+											onChange={(e) => pickFiles(e.target.files)}
+										/>
+									</div>
+									<p className="text-muted-foreground text-xs">
+										{activeTab === "homework"
+											? `Có thể tải lên hoặc gắn tài liệu mở rộng trước hoặc sau buổi học. ${UPLOAD_HELP}`
+											: `${UPLOAD_HELP} File tải lên được lưu vào ngân hàng tài liệu (Chưa xếp thư mục).`}
+									</p>
+									{activeQueue.items.length > 0 && (
+										<MaterialUploadQueueList
+											compact
+											items={activeQueue.items}
+											summary={activeQueue.summary}
+											disabled={busy}
+											suppressAlert={Boolean(error)}
+											onRetryFailed={() => {
+												if (busy) return;
+												setError(null);
+												void activeQueue.retryFailed();
+											}}
+											onDismiss={activeQueue.clear}
+										/>
 									)}
-									{activeTab === "homework" && onOpenAssignPrompt && (
+								</div>
+							)}
+
+							{sessionQuery.isPending ? (
+								<p className="text-muted-foreground text-sm">
+									Đang tải tài liệu…
+								</p>
+							) : sessionQuery.isError ? (
+								<div role="alert" className="text-sm">
+									<p>{materialErrorMessage(sessionQuery.error)}</p>
+									<Button
+										variant="link"
+										size="sm"
+										className="px-0"
+										onClick={() => void sessionQuery.refetch()}
+									>
+										Thử lại
+									</Button>
+								</div>
+							) : activeTab === "lecture" ? (
+								lectureItems.length === 0 && curriculum.length === 0 ? (
+									<p
+										className="rounded-lg border border-dashed p-4 text-center text-muted-foreground text-sm"
+										data-testid="session-materials-empty"
+									>
+										{canWrite
+											? "Chưa có tài liệu nào cho buổi này. Cắt từ sách gốc, chọn từ ngân hàng hoặc tải file mới."
+											: "Chưa có tài liệu nào cho buổi này."}
+									</p>
+								) : (
+									<>
+										{lectureItems.length > 0 && (
+											<ul className="grid gap-2" aria-label="Tài liệu đã gắn">
+												{lectureItems.map((item) => {
+													const sliceBadge = formatSliceBadge(item);
+													return (
+														<MaterialItem
+															key={item.id}
+															item={item}
+															detail={
+																sliceBadge ? (
+																	<Badge
+																		variant="secondary"
+																		title={sliceBadge}
+																		className="max-w-full truncate text-[11px] tabular-nums"
+																	>
+																		{sliceBadge}
+																	</Badge>
+																) : undefined
+															}
+															leading={
+																materialPreviewMime(item) ? (
+																	<MaterialInlinePreview item={item} />
+																) : undefined
+															}
+															actions={
+																<>
+																	<MaterialOpenActions item={item} />
+																	{canWrite && (
+																		<>
+																			<Button
+																				variant="ghost"
+																				size="sm"
+																				disabled={busy}
+																				aria-label={`Chuyển ${item.title} sang tài liệu mở rộng`}
+																				title="Chuyển sang Tài liệu mở rộng"
+																				onClick={() =>
+																					switchCategory.mutate({
+																						materialId: item.id,
+																						category: "homework",
+																					})
+																				}
+																			>
+																				<ArrowLeftRight aria-hidden="true" />
+																				<span className="max-sm:sr-only">
+																					Sang mở rộng
+																				</span>
+																			</Button>
+																			<Button
+																				variant="ghost"
+																				size="sm"
+																				disabled={busy}
+																				aria-label={`Gỡ ${item.title}`}
+																				onClick={() => detach.mutate(item.id)}
+																			>
+																				<Unlink aria-hidden="true" />
+																				<span className="max-sm:sr-only">
+																					Gỡ
+																				</span>
+																			</Button>
+																		</>
+																	)}
+																</>
+															}
+														/>
+													);
+												})}
+											</ul>
+										)}
+										{curriculum.length > 0 && (
+											<div className="grid gap-2">
+												<p className="text-muted-foreground text-xs">
+													Copy theo bài của buổi — thêm/gỡ ở giáo trình của lớp.
+												</p>
+												<ul
+													className="grid gap-2"
+													aria-label="Tài liệu từ giáo trình"
+													data-testid="session-curriculum-materials"
+												>
+													{curriculum.map((item) => (
+														<MaterialItem
+															key={item.id}
+															item={item}
+															leading={
+																materialPreviewMime(item) ? (
+																	<MaterialInlinePreview item={item} />
+																) : undefined
+															}
+															actions={
+																<>
+																	<a
+																		href={materialFileUrl(item.id, true)}
+																		className={buttonVariants({
+																			variant: "ghost",
+																			size: "sm",
+																		})}
+																		aria-label={`Tải xuống ${item.title}`}
+																	>
+																		<Download aria-hidden="true" />
+																		<span className="max-sm:sr-only">
+																			Tải xuống
+																		</span>
+																	</a>
+																	<Badge variant="secondary">
+																		Từ giáo trình
+																	</Badge>
+																</>
+															}
+														/>
+													))}
+												</ul>
+											</div>
+										)}
+									</>
+								)
+							) : homeworkItems.length === 0 ? (
+								<p
+									className="rounded-lg border border-dashed p-4 text-center text-muted-foreground text-sm"
+									data-testid="session-extended-materials-empty"
+								>
+									{canWrite
+										? "Chưa có tài liệu mở rộng nào cho buổi này. Chọn từ ngân hàng, tải file mới hoặc thêm liên kết."
+										: "Chưa có tài liệu mở rộng nào cho buổi này."}
+								</p>
+							) : (
+								<ul className="grid gap-2" aria-label="Tài liệu mở rộng đã gắn">
+									{homeworkItems.map((item) => (
+										<MaterialItem
+											key={item.id}
+											item={item}
+											leading={
+												materialPreviewMime(item) ? (
+													<MaterialInlinePreview item={item} />
+												) : undefined
+											}
+											actions={
+												<>
+													<MaterialOpenActions item={item} />
+													{canWrite && (
+														<>
+															<Button
+																variant="ghost"
+																size="sm"
+																disabled={busy}
+																aria-label={`Chuyển ${item.title} sang bài giảng`}
+																title="Chuyển sang Bài giảng"
+																onClick={() =>
+																	switchCategory.mutate({
+																		materialId: item.id,
+																		category: "lecture",
+																	})
+																}
+															>
+																<ArrowLeftRight aria-hidden="true" />
+																<span className="max-sm:sr-only">
+																	Sang bài giảng
+																</span>
+															</Button>
+															<Button
+																variant="ghost"
+																size="sm"
+																disabled={busy}
+																aria-label={`Gỡ ${item.title}`}
+																onClick={() => detach.mutate(item.id)}
+															>
+																<Unlink aria-hidden="true" />
+																<span className="max-sm:sr-only">Gỡ</span>
+															</Button>
+														</>
+													)}
+												</>
+											}
+										/>
+									))}
+								</ul>
+							)}
+						</div>
+
+						{(sessionAssignments.length > 0 || Boolean(onOpenAssignPrompt)) && (
+							<section
+								aria-labelledby={assignedHeadingId}
+								data-testid="session-assigned-section"
+								className="flex flex-col gap-2.5 border-t pt-4"
+							>
+								<div className="flex flex-wrap items-center justify-between gap-2">
+									<div className="flex items-center gap-1.5">
+										<ClipboardList
+											aria-hidden="true"
+											className="size-3.5 text-muted-foreground"
+										/>
+										<h3
+											id={assignedHeadingId}
+											className="font-medium text-foreground text-sm"
+										>
+											Bài tập đã giao cho buổi này
+										</h3>
+										<Badge
+											variant="secondary"
+											aria-hidden="true"
+											className="tabular-nums"
+										>
+											{sessionAssignments.length}
+										</Badge>
+									</div>
+									{canWrite && onOpenAssignPrompt && (
 										<Button
 											variant="outline"
 											size="sm"
@@ -579,323 +909,44 @@ export function SessionMaterialsModal({
 											Giao bài từ ngân hàng đề
 										</Button>
 									)}
-									<Button
-										variant="outline"
-										size="sm"
-										disabled={busy}
-										onClick={() => {
-											setError(null);
-											setView("pick");
-										}}
-									>
-										<Library aria-hidden="true" />
-										Chọn từ ngân hàng
-									</Button>
-									<Button
-										variant="outline"
-										size="sm"
-										disabled={busy}
-										aria-busy={activeQueue.isUploading}
-										onClick={() => fileInput.current?.click()}
-									>
-										<Upload aria-hidden="true" />
-										{activeQueue.isUploading
-											? activeQueue.summary.validTotal > 1
-												? `Đang tải lên (${activeQueue.summary.completedValid}/${activeQueue.summary.validTotal})…`
-												: "Đang tải lên…"
-											: "Tải lên mới"}
-									</Button>
-									<Button
-										variant="outline"
-										size="sm"
-										disabled={busy}
-										onClick={() => {
-											setError(null);
-											setView("link");
-										}}
-									>
-										<Link2 aria-hidden="true" />
-										Thêm liên kết
-									</Button>
-									<input
-										ref={fileInput}
-										type="file"
-										multiple
-										className="sr-only"
-										tabIndex={-1}
-										aria-label="Chọn file tải lên cho buổi học"
-										accept={MATERIAL_FILE_ACCEPT}
-										onChange={(e) => pickFiles(e.target.files)}
-									/>
 								</div>
-								<p className="text-muted-foreground text-xs">
-									{activeTab === "homework"
-										? `Có thể tải lên hoặc gắn bài tập trước hoặc sau buổi học. ${UPLOAD_HELP}`
-										: `${UPLOAD_HELP} File tải lên được lưu vào ngân hàng tài liệu (Chưa xếp thư mục).`}
-								</p>
-								{activeQueue.items.length > 0 && (
-									<MaterialUploadQueueList
-										compact
-										items={activeQueue.items}
-										summary={activeQueue.summary}
-										disabled={busy}
-										suppressAlert={Boolean(error)}
-										onRetryFailed={() => {
-											if (busy) return;
-											setError(null);
-											void activeQueue.retryFailed();
-										}}
-										onDismiss={activeQueue.clear}
-									/>
+								{sessionAssignments.length === 0 ? (
+									<p
+										className="rounded-lg border border-dashed p-3 text-center text-muted-foreground text-xs"
+										data-testid="session-assigned-empty"
+									>
+										{canWrite && onOpenAssignPrompt
+											? "Chưa có bài tập nào được giao cho buổi này. Nhấn “Giao bài từ ngân hàng đề” để giao bài."
+											: "Chưa có bài tập nào được giao cho buổi này."}
+									</p>
+								) : (
+									<ul
+										className="grid gap-2"
+										aria-label="Bài tập đã giao cho buổi này"
+									>
+										{sessionAssignments.map((ca) => {
+											const doneCount = ca.targets.filter(
+												(t) => t.submittedAt !== null,
+											).length;
+											return (
+												<li
+													key={ca.id}
+													className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2.5 text-sm"
+												>
+													<div className="min-w-0 flex-1">
+														<p className="truncate font-medium">{ca.title}</p>
+														<p className="text-muted-foreground text-xs tabular-nums">
+															Hạn {fmtDueDisplay(ca.due, ca.dueAt)} ·{" "}
+															{doneCount}/{ca.targets.length} đã nộp
+														</p>
+													</div>
+													<Badge variant="secondary">Làm trên hệ thống</Badge>
+												</li>
+											);
+										})}
+									</ul>
 								)}
-							</div>
-						)}
-
-						{sessionQuery.isPending ? (
-							<p className="text-muted-foreground text-sm">
-								Đang tải tài liệu…
-							</p>
-						) : sessionQuery.isError ? (
-							<div role="alert" className="text-sm">
-								<p>{materialErrorMessage(sessionQuery.error)}</p>
-								<Button
-									variant="link"
-									size="sm"
-									className="px-0"
-									onClick={() => void sessionQuery.refetch()}
-								>
-									Thử lại
-								</Button>
-							</div>
-						) : activeTab === "lecture" ? (
-							lectureItems.length === 0 && curriculum.length === 0 ? (
-								<p
-									className="rounded-lg border border-dashed p-4 text-center text-muted-foreground text-sm"
-									data-testid="session-materials-empty"
-								>
-									{canWrite
-										? "Chưa có tài liệu nào cho buổi này. Cắt từ sách gốc, chọn từ ngân hàng hoặc tải file mới."
-										: "Chưa có tài liệu nào cho buổi này."}
-								</p>
-							) : (
-								<>
-									{lectureItems.length > 0 && (
-										<ul className="grid gap-2" aria-label="Tài liệu đã gắn">
-											{lectureItems.map((item) => {
-												const sliceBadge = formatSliceBadge(item);
-												return (
-													<MaterialItem
-														key={item.id}
-														item={item}
-														detail={
-															sliceBadge ? (
-																<Badge
-																	variant="secondary"
-																	title={sliceBadge}
-																	className="max-w-full truncate text-[11px] tabular-nums"
-																>
-																	{sliceBadge}
-																</Badge>
-															) : undefined
-														}
-														leading={
-															materialPreviewMime(item) ? (
-																<MaterialInlinePreview item={item} />
-															) : undefined
-														}
-														actions={
-															<>
-																<MaterialOpenActions item={item} />
-																{canWrite && (
-																	<>
-																		<Button
-																			variant="ghost"
-																			size="sm"
-																			disabled={busy}
-																			aria-label={`Chuyển ${item.title} sang bài tập`}
-																			title="Chuyển sang Bài tập buổi học"
-																			onClick={() =>
-																				switchCategory.mutate({
-																					materialId: item.id,
-																					category: "homework",
-																				})
-																			}
-																		>
-																			<ArrowLeftRight aria-hidden="true" />
-																			<span className="max-sm:sr-only">
-																				Sang bài tập
-																			</span>
-																		</Button>
-																		<Button
-																			variant="ghost"
-																			size="sm"
-																			disabled={busy}
-																			aria-label={`Gỡ ${item.title}`}
-																			onClick={() => detach.mutate(item.id)}
-																		>
-																			<Unlink aria-hidden="true" />
-																			<span className="max-sm:sr-only">Gỡ</span>
-																		</Button>
-																	</>
-																)}
-															</>
-														}
-													/>
-												);
-											})}
-										</ul>
-									)}
-									{curriculum.length > 0 && (
-										<div className="grid gap-2">
-											<p className="text-muted-foreground text-xs">
-												Copy theo bài của buổi — thêm/gỡ ở giáo trình của lớp.
-											</p>
-											<ul
-												className="grid gap-2"
-												aria-label="Tài liệu từ giáo trình"
-												data-testid="session-curriculum-materials"
-											>
-												{curriculum.map((item) => (
-													<MaterialItem
-														key={item.id}
-														item={item}
-														leading={
-															materialPreviewMime(item) ? (
-																<MaterialInlinePreview item={item} />
-															) : undefined
-														}
-														actions={
-															<>
-																<a
-																	href={materialFileUrl(item.id, true)}
-																	className={buttonVariants({
-																		variant: "ghost",
-																		size: "sm",
-																	})}
-																	aria-label={`Tải xuống ${item.title}`}
-																>
-																	<Download aria-hidden="true" />
-																	<span className="max-sm:sr-only">
-																		Tải xuống
-																	</span>
-																</a>
-																<Badge variant="secondary">Từ giáo trình</Badge>
-															</>
-														}
-													/>
-												))}
-											</ul>
-										</div>
-									)}
-								</>
-							)
-						) : homeworkItems.length === 0 &&
-							sessionAssignments.length === 0 ? (
-							<p
-								className="rounded-lg border border-dashed p-4 text-center text-muted-foreground text-sm"
-								data-testid="session-homework-empty"
-							>
-								{canWrite
-									? "Chưa có bài tập nào cho buổi này. Tải file, thêm liên kết hoặc giao bài từ ngân hàng đề (trước hoặc sau buổi học)."
-									: "Chưa có bài tập nào cho buổi này."}
-							</p>
-						) : (
-							<div className="flex flex-col gap-4">
-								{sessionAssignments.length > 0 && (
-									<div className="flex flex-col gap-2">
-										<p className="font-medium text-muted-foreground text-xs">
-											Bài tập tương tác đã giao cho buổi này
-										</p>
-										<ul
-											className="grid gap-2"
-											aria-label="Bài tập tương tác của buổi"
-										>
-											{sessionAssignments.map((ca) => {
-												const doneCount = ca.targets.filter(
-													(t) => t.submittedAt !== null,
-												).length;
-												return (
-													<li
-														key={ca.id}
-														className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2.5 text-sm"
-													>
-														<div className="min-w-0 flex-1">
-															<p className="truncate font-medium">{ca.title}</p>
-															<p className="text-muted-foreground text-xs tabular-nums">
-																Hạn {fmtDueDisplay(ca.due, ca.dueAt)} ·{" "}
-																{doneCount}/{ca.targets.length} đã nộp
-															</p>
-														</div>
-														<Badge variant="secondary">Làm trên hệ thống</Badge>
-													</li>
-												);
-											})}
-										</ul>
-									</div>
-								)}
-								{homeworkItems.length > 0 && (
-									<div className="flex flex-col gap-2">
-										{sessionAssignments.length > 0 && (
-											<p className="font-medium text-muted-foreground text-xs">
-												Tài liệu & liên kết bài tập
-											</p>
-										)}
-										<ul
-											className="grid gap-2"
-											aria-label="Tài liệu bài tập đã gắn"
-										>
-											{homeworkItems.map((item) => (
-												<MaterialItem
-													key={item.id}
-													item={item}
-													leading={
-														materialPreviewMime(item) ? (
-															<MaterialInlinePreview item={item} />
-														) : undefined
-													}
-													actions={
-														<>
-															<MaterialOpenActions item={item} />
-															{canWrite && (
-																<>
-																	<Button
-																		variant="ghost"
-																		size="sm"
-																		disabled={busy}
-																		aria-label={`Chuyển ${item.title} sang bài giảng`}
-																		title="Chuyển sang Bài giảng"
-																		onClick={() =>
-																			switchCategory.mutate({
-																				materialId: item.id,
-																				category: "lecture",
-																			})
-																		}
-																	>
-																		<ArrowLeftRight aria-hidden="true" />
-																		<span className="max-sm:sr-only">
-																			Sang bài giảng
-																		</span>
-																	</Button>
-																	<Button
-																		variant="ghost"
-																		size="sm"
-																		disabled={busy}
-																		aria-label={`Gỡ ${item.title}`}
-																		onClick={() => detach.mutate(item.id)}
-																	>
-																		<Unlink aria-hidden="true" />
-																		<span className="max-sm:sr-only">Gỡ</span>
-																	</Button>
-																</>
-															)}
-														</>
-													}
-												/>
-											))}
-										</ul>
-									</div>
-								)}
-							</div>
+							</section>
 						)}
 					</div>
 				)}

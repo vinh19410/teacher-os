@@ -144,7 +144,7 @@ function makeSessionDetail(
 }
 
 describe("SessionDetailView", () => {
-	it("renders session header, curriculum objectives, sliced lecture with page range, homework files, interactive assignments, and prev/next navigation", () => {
+	it("renders session header, curriculum objectives, sliced lecture with page range, extended materials, assigned exercises as 3 independent sections, and prev/next navigation", () => {
 		render(
 			<SessionDetailView
 				detail={makeSessionDetail()}
@@ -168,6 +168,38 @@ describe("SessionDetailView", () => {
 		).toBeTruthy();
 
 		const lecturesSection = screen.getByTestId("session-lectures-section");
+		const extendedSection = screen.getByTestId(
+			"session-extended-materials-section",
+		);
+		const assignmentsSection = screen.getByTestId(
+			"session-assignments-section",
+		);
+
+		// Xác minh thứ tự DOM: Bài giảng -> Tài liệu mở rộng -> Bài tập được giao
+		expect(
+			Boolean(
+				lecturesSection.compareDocumentPosition(extendedSection) &
+					Node.DOCUMENT_POSITION_FOLLOWING,
+			),
+		).toBe(true);
+		expect(
+			Boolean(
+				extendedSection.compareDocumentPosition(assignmentsSection) &
+					Node.DOCUMENT_POSITION_FOLLOWING,
+			),
+		).toBe(true);
+
+		expect(
+			within(lecturesSection).getByRole("heading", {
+				level: 2,
+				name: "Bài giảng",
+			}),
+		).toBeTruthy();
+		expect(
+			within(lecturesSection)
+				.getByText("1", { selector: '[aria-hidden="true"]' })
+				.getAttribute("aria-hidden"),
+		).toBe("true");
 		expect(
 			within(lecturesSection).getByText("Bài giảng mở bài (tr. 1–12)", {
 				selector: "p",
@@ -181,20 +213,50 @@ describe("SessionDetailView", () => {
 			within(lecturesSection).getByTestId("student-inline-preview"),
 		).toBeTruthy();
 
-		const homeworkSection = screen.getByTestId("session-homework-section");
+		// Section 2: Tài liệu mở rộng (không chứa bài tập tương tác)
 		expect(
-			within(homeworkSection).getByText("Phiếu bài tập về nhà buổi 1", {
+			within(extendedSection).getByRole("heading", {
+				level: 2,
+				name: "Tài liệu mở rộng",
+			}),
+		).toBeTruthy();
+		expect(
+			within(extendedSection)
+				.getByText("1", { selector: '[aria-hidden="true"]' })
+				.getAttribute("aria-hidden"),
+		).toBe("true");
+		expect(
+			within(extendedSection).getByText("Phiếu bài tập về nhà buổi 1", {
 				selector: "p",
 			}),
 		).toBeTruthy();
 		expect(
-			within(homeworkSection).getByText("Writing Task 2 — Education"),
+			within(extendedSection).queryByText("Writing Task 2 — Education"),
+		).toBeNull();
+
+		// Section 3: Bài tập được giao (không chứa tài liệu mở rộng)
+		expect(
+			within(assignmentsSection).getByRole("heading", {
+				level: 2,
+				name: "Bài tập được giao",
+			}),
 		).toBeTruthy();
 		expect(
-			within(homeworkSection)
+			within(assignmentsSection)
+				.getByText("1", { selector: '[aria-hidden="true"]' })
+				.getAttribute("aria-hidden"),
+		).toBe("true");
+		expect(
+			within(assignmentsSection).getByText("Writing Task 2 — Education"),
+		).toBeTruthy();
+		expect(
+			within(assignmentsSection)
 				.getByRole("link", { name: "Làm bài: Writing Task 2 — Education" })
 				.getAttribute("href"),
 		).toBe("/learn/quizzes/ca-1");
+		expect(
+			within(assignmentsSection).queryByText("Phiếu bài tập về nhà buổi 1"),
+		).toBeNull();
 
 		const nav = screen.getByRole("navigation", { name: "Chuyển buổi học" });
 		const navLinks = within(nav).getAllByRole("link");
@@ -206,7 +268,7 @@ describe("SessionDetailView", () => {
 		);
 	});
 
-	it("renders empty states for lectures and homework and neutral paused banner", () => {
+	it("renders empty states for lectures, extended materials, and assigned exercises and neutral paused banner", () => {
 		const paused = makeSessionDetail({
 			class: {
 				id: "cls-1",
@@ -228,15 +290,52 @@ describe("SessionDetailView", () => {
 		expect(screen.getByTestId("session-paused-banner").textContent).toContain(
 			"Lớp đang tạm dừng",
 		);
+		expect(screen.getByTestId("session-paused-banner").textContent).toContain(
+			"tài liệu mở rộng",
+		);
 		expect(screen.getByTestId("session-lectures-empty").textContent).toContain(
 			"Chưa có bài giảng nào",
 		);
-		expect(screen.getByTestId("session-homework-empty").textContent).toContain(
-			"trước hoặc sau buổi học",
-		);
+		expect(
+			screen.getByTestId("session-extended-materials-empty").textContent,
+		).toContain("Chưa có tài liệu mở rộng nào");
+		expect(
+			screen.getByTestId("session-assignments-empty").textContent,
+		).toContain("Chưa có bài tập nào được giao");
+		expect(screen.queryByText("Chưa có bài tập nào")).toBeNull();
 		expect(
 			screen.queryByRole("navigation", { name: "Chuyển buổi học" }),
 		).toBeNull();
+	});
+
+	it("renders independent empty states when only extended materials or only assigned exercises are present", () => {
+		const { rerender } = render(
+			<SessionDetailView
+				detail={makeSessionDetail({ assignments: [] })}
+				todayISO={TODAY}
+				now={NOW}
+			/>,
+		);
+		expect(
+			within(
+				screen.getByTestId("session-extended-materials-section"),
+			).getByText("Phiếu bài tập về nhà buổi 1", { selector: "p" }),
+		).toBeTruthy();
+		expect(screen.getByTestId("session-assignments-empty")).toBeTruthy();
+
+		rerender(
+			<SessionDetailView
+				detail={makeSessionDetail({ homeworkMaterials: [] })}
+				todayISO={TODAY}
+				now={NOW}
+			/>,
+		);
+		expect(screen.getByTestId("session-extended-materials-empty")).toBeTruthy();
+		expect(
+			within(screen.getByTestId("session-assignments-section")).getByText(
+				"Writing Task 2 — Education",
+			),
+		).toBeTruthy();
 	});
 
 	it("renders SessionNotFound with back link to class", () => {

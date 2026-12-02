@@ -111,7 +111,7 @@ export const lessonMaterial = sqliteTable(
 		materialId: text("material_id")
 			.notNull()
 			.references(() => material.id, { onDelete: "no action" }),
-		/** Phân loại tài liệu trên buổi học: `lecture` (Bài giảng) | `homework` (Bài tập buổi học). */
+		/** Phân loại tài liệu trên buổi học: `lecture` (Bài giảng) | `homework` (Tài liệu mở rộng; giữ tên giá trị cũ để tương thích ngược). */
 		category: text("category").notNull().default("lecture"),
 		/** Snapshot tên sách gốc khi bài giảng được cắt từ sách PDF (nullable). */
 		sourceTitle: text("source_title"),
