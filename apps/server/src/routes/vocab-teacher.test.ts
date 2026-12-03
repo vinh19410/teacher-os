@@ -2757,4 +2757,661 @@ describe("teacher vocab kernel sub-routes (/api/kernel/vocab/* & snapshot)", () 
 		);
 		expect(chunkBody.students).toHaveLength(45);
 	});
+
+	test("GET /api/kernel/vocab/progress/overview preserves boundary streaks (>29d yesterday-anchored, >90d, gap at -28, VN midnight), old >30d deck/deleted-deck lastActivityAt across all 3 scopes, future logs, and >40 boundary chunking", async () => {
+		const now = Date.now();
+		const vnFmt = new Intl.DateTimeFormat("en-CA", {
+			timeZone: "Asia/Ho_Chi_Minh",
+			year: "numeric",
+			month: "2-digit",
+			day: "2-digit",
+		});
+		const todayVN = vnFmt.format(new Date(now));
+		const shiftVN = (deltaDays: number, hhmm = "10:00:00.000") => {
+			const baseMs =
+				Date.parse(`${todayVN}T00:00:00Z`) + deltaDays * 86_400_000;
+			const dayISO = new Date(baseMs).toISOString().slice(0, 10);
+			return {
+				dayISO,
+				ms: Date.parse(`${dayISO}T${hhmm}+07:00`),
+			};
+		};
+		const makeLogs = (
+			studentId: string,
+			deckId: string,
+			deltas: number[],
+			hhmm = "12:00:00.000",
+		) =>
+			deltas.map((delta) => ({
+				id: crypto.randomUUID(),
+				studentId,
+				cardId: `card-${studentId}`,
+				deckId,
+				sessionKind: "review" as const,
+				grade: "good" as const,
+				durationMs: 700,
+				reviewedAt: new Date(shiftVN(delta, hhmm).ms),
+				word: "ubiquitous",
+				translation: "phổ biến",
+			}));
+
+		await libsql.insert(schema.classTable).values([
+			{
+				id: "class-ov-edge",
+				orgId: "org-t1",
+				name: "IELTS Edge Cases",
+				level: "IELTS",
+				mode: "Online",
+				schedule: "T4",
+				sessionsDone: 0,
+				sessionsTotal: 10,
+				status: "active",
+			},
+			{
+				id: "class-ov-bchunk",
+				orgId: "org-t1",
+				name: "IELTS Boundary Chunk 45",
+				level: "IELTS",
+				mode: "Online",
+				schedule: "T5",
+				sessionsDone: 0,
+				sessionsTotal: 10,
+				status: "active",
+			},
+		]);
+
+		const edgeStudents = [
+			"st-edge-yest35",
+			"st-edge-long95",
+			"st-edge-exact30",
+			"st-edge-gap28",
+			"st-edge-midnight-in",
+			"st-edge-midnight-out",
+			"st-edge-old120",
+			"st-edge-deleted-only",
+			"st-edge-future",
+			"st-edge-unassigned-del",
+		];
+		await libsql.insert(schema.student).values(
+			edgeStudents.map((id, i) => ({
+				id,
+				orgId: "org-t1",
+				name: `Edge Student ${i}`,
+				phone: "",
+				email: "",
+				createdAt: new Date(now + 1000 + i),
+			})),
+		);
+		await libsql.insert(schema.enrollment).values([
+			...edgeStudents
+				.filter((id) => id !== "st-edge-unassigned-del")
+				.map((id, i) => ({
+					id: `enr-edge-${i}`,
+					orgId: "org-t1",
+					classId: "class-ov-edge",
+					studentId: id,
+					status: "active" as const,
+				})),
+			{
+				id: "enr-edge-unassigned-removed",
+				orgId: "org-t1",
+				classId: "class-ov-edge",
+				studentId: "st-edge-unassigned-del",
+				status: "removed" as const,
+			},
+		]);
+
+		await libsql.insert(schema.vocabDeck).values([
+			{
+				id: "deck-edge-class",
+				orgId: "org-t1",
+				classId: "class-ov-edge",
+				title: "Edge Class Deck",
+				lang: "en",
+			},
+			{
+				id: "deck-edge-sug",
+				orgId: "org-t1",
+				classId: null,
+				title: "Edge Suggested Deck",
+				lang: "en",
+			},
+			{
+				id: "deck-edge-revoked",
+				orgId: "org-t1",
+				classId: null,
+				title: "Edge Revoked Deck",
+				lang: "en",
+			},
+		]);
+		await libsql.insert(schema.vocabWord).values([
+			{
+				id: "w-edge-c1",
+				deckId: "deck-edge-class",
+				word: "coherent",
+				translation: "mạch lạc",
+				sortOrder: 0,
+			},
+			{
+				id: "w-edge-s1",
+				deckId: "deck-edge-sug",
+				word: "eloquent",
+				translation: "hùng biện",
+				sortOrder: 0,
+			},
+			{
+				id: "w-edge-r1",
+				deckId: "deck-edge-revoked",
+				word: "archaic",
+				translation: "cổ xưa",
+				sortOrder: 0,
+			},
+		]);
+		await libsql.insert(schema.vocabSuggestion).values([
+			{
+				id: "sug-edge-old120",
+				orgId: "org-t1",
+				teacherId: "teacher-1",
+				studentId: "st-edge-old120",
+				deckId: "deck-edge-sug",
+				status: "accepted",
+			},
+			{
+				id: "sug-edge-revoked",
+				orgId: "org-t1",
+				teacherId: "teacher-1",
+				studentId: "st-edge-deleted-only",
+				deckId: "deck-edge-revoked",
+				status: "dismissed",
+			},
+		]);
+		await libsql.insert(schema.vocabCard).values([
+			{
+				id: "card-edge-lib-old120",
+				studentId: "st-edge-old120",
+				wordId: "libword-ov-1",
+				level: 2,
+				isWarning: false,
+				state: "review",
+				intervalDays: 3,
+				dueAt: now + 86_400_000,
+				lapses: 0,
+			},
+			{
+				id: "card-edge-revoked-del",
+				studentId: "st-edge-deleted-only",
+				wordId: "w-edge-r1",
+				level: 3,
+				isWarning: false,
+				state: "review",
+				intervalDays: 3,
+				dueAt: now - 1000,
+				lapses: 0,
+			},
+		]);
+
+		const range = (from: number, to: number) =>
+			Array.from({ length: to - from + 1 }, (_, i) => from + i);
+
+		const oldClassTs = shiftVN(-120, "09:15:00.000").ms;
+		const oldSugTs = shiftVN(-110, "10:20:00.000").ms;
+		const oldLibTs = shiftVN(-95, "11:25:00.000").ms;
+		const oldDeletedTs = shiftVN(-150, "08:05:00.000").ms;
+		const oldUnassignedTs = shiftVN(-75, "19:30:00.000").ms;
+
+		await libsql.insert(schema.vocabReviewLog).values([
+			// Yesterday-anchored 35-day streak (-35..-1, no log today)
+			...makeLogs("st-edge-yest35", "deck-edge-class", range(-35, -1)),
+			// 95-day streak (-94..0) -> proves NO 90-day cap
+			...makeLogs("st-edge-long95", "deck-edge-class", range(-94, 0)),
+			// Exact 30d streak (-29..0) with gap at -30 and older logs (-50..-31)
+			...makeLogs("st-edge-exact30", "deck-edge-class", [
+				...range(-50, -31),
+				...range(-29, 0),
+			]),
+			// Gap at -28 (-40..-29 and -27..0) -> must be 28, NOT 28 + extra
+			...makeLogs("st-edge-gap28", "deck-edge-class", [
+				...range(-40, -29),
+				...range(-27, 0),
+			]),
+			// VN midnight boundary: -29 at 00:00:00.000+07:00 and -30 at 23:59:59.999+07:00 -> streak 31
+			...makeLogs("st-edge-midnight-in", "deck-edge-class", range(-28, 0)),
+			...makeLogs(
+				"st-edge-midnight-in",
+				"deck-edge-class",
+				[-29],
+				"00:00:00.000",
+			),
+			...makeLogs(
+				"st-edge-midnight-in",
+				"deck-edge-class",
+				[-30],
+				"23:59:59.999",
+			),
+			// VN midnight boundary out: -29 at 00:00:00.000+07:00 and -31 at 23:59:59.999+07:00 (gap on -30) -> streak 30
+			...makeLogs("st-edge-midnight-out", "deck-edge-class", range(-28, 0)),
+			...makeLogs(
+				"st-edge-midnight-out",
+				"deck-edge-class",
+				[-29],
+				"00:00:00.000",
+			),
+			...makeLogs(
+				"st-edge-midnight-out",
+				"deck-edge-class",
+				[-31],
+				"23:59:59.999",
+			),
+			// Old >30d logs across all 3 deck sources
+			{
+				id: crypto.randomUUID(),
+				studentId: "st-edge-old120",
+				cardId: "c-old-class",
+				deckId: "deck-edge-class",
+				sessionKind: "review",
+				grade: "good",
+				durationMs: 500,
+				reviewedAt: new Date(oldClassTs),
+				word: "coherent",
+				translation: "mạch lạc",
+			},
+			{
+				id: crypto.randomUUID(),
+				studentId: "st-edge-old120",
+				cardId: "c-old-sug",
+				deckId: "deck-edge-sug",
+				sessionKind: "review",
+				grade: "good",
+				durationMs: 500,
+				reviewedAt: new Date(oldSugTs),
+				word: "eloquent",
+				translation: "hùng biện",
+			},
+			{
+				id: crypto.randomUUID(),
+				studentId: "st-edge-old120",
+				cardId: "c-old-lib",
+				deckId: "libdeck-ov-1",
+				sessionKind: "review",
+				grade: "good",
+				durationMs: 500,
+				reviewedAt: new Date(oldLibTs),
+				word: "sustain",
+				translation: "duy trì",
+			},
+			// Deleted/revoked deck only (>30d ago)
+			{
+				id: crypto.randomUUID(),
+				studentId: "st-edge-deleted-only",
+				cardId: "c-old-del",
+				deckId: "deck-deleted-forever",
+				sessionKind: "review",
+				grade: "good",
+				durationMs: 500,
+				reviewedAt: new Date(oldDeletedTs),
+				word: "ghost",
+				translation: "bóng ma",
+			},
+			// Unassigned student with deleted-deck log >30d ago
+			{
+				id: crypto.randomUUID(),
+				studentId: "st-edge-unassigned-del",
+				cardId: "c-unassigned-del",
+				deckId: "deck-deleted-forever",
+				sessionKind: "review",
+				grade: "good",
+				durationMs: 500,
+				reviewedAt: new Date(oldUnassignedTs),
+				word: "remnant",
+				translation: "tàn dư",
+			},
+			// Future log (+2d) alongside 3-day streak (-2..0)
+			...makeLogs("st-edge-future", "deck-edge-class", [-2, -1, 0, 2]),
+		]);
+
+		const edgeRes = await app.request(
+			"/api/kernel/vocab/progress/overview?classId=class-ov-edge",
+			{ headers: { "x-test-user": "teacher" } },
+		);
+		expect(edgeRes.status).toBe(200);
+		const edgeBody = vocabProgressOverviewResponseSchema.parse(
+			await edgeRes.json(),
+		);
+		const byId = new Map(edgeBody.students.map((s) => [s.studentId, s]));
+
+		expect(byId.get("st-edge-yest35")?.streak).toBe(35);
+		expect(byId.get("st-edge-long95")?.streak).toBe(95);
+		expect(byId.get("st-edge-exact30")?.streak).toBe(30);
+		expect(byId.get("st-edge-gap28")?.streak).toBe(28);
+		expect(byId.get("st-edge-midnight-in")?.streak).toBe(31);
+		expect(byId.get("st-edge-midnight-out")?.streak).toBe(30);
+		expect(byId.get("st-edge-future")?.streak).toBe(3);
+
+		const old120 = byId.get("st-edge-old120");
+		expect(old120?.streak).toBe(0);
+		expect(old120?.lastActivityAt).toBe(new Date(oldLibTs).toISOString());
+		expect(old120?.activity30Days.every((d) => d.sessions === 0)).toBe(true);
+		const old120Decks = new Map(old120?.decks.map((d) => [d.deckId, d]));
+		expect(old120Decks.get("deck-edge-class")?.lastActivityAt).toBe(
+			new Date(oldClassTs).toISOString(),
+		);
+		expect(old120Decks.get("deck-edge-sug")?.lastActivityAt).toBe(
+			new Date(oldSugTs).toISOString(),
+		);
+		expect(old120Decks.get("libdeck-ov-1")?.lastActivityAt).toBe(
+			new Date(oldLibTs).toISOString(),
+		);
+
+		const delOnly = byId.get("st-edge-deleted-only");
+		expect(delOnly?.lastActivityAt).toBe(new Date(oldDeletedTs).toISOString());
+		expect(delOnly?.decks.map((d) => d.deckId)).toEqual(["deck-edge-class"]);
+		expect(delOnly?.decks[0]?.lastActivityAt).toBeNull();
+
+		// Student scope check for old deleted-deck log (guards single-table Drizzle qualifier)
+		const singleDelRes = await app.request(
+			"/api/kernel/vocab/progress/overview?studentId=st-edge-deleted-only",
+			{ headers: { "x-test-user": "teacher" } },
+		);
+		expect(singleDelRes.status).toBe(200);
+		const singleDelBody = vocabProgressOverviewResponseSchema.parse(
+			await singleDelRes.json(),
+		);
+		expect(singleDelBody.students[0]?.lastActivityAt).toBe(
+			new Date(oldDeletedTs).toISOString(),
+		);
+
+		// Unassigned scope check for old deleted-deck log (guards single-table Drizzle qualifier)
+		const unassignedEdgeRes = await app.request(
+			"/api/kernel/vocab/progress/overview?scope=unassigned",
+			{ headers: { "x-test-user": "teacher" } },
+		);
+		expect(unassignedEdgeRes.status).toBe(200);
+		const unassignedEdgeBody = vocabProgressOverviewResponseSchema.parse(
+			await unassignedEdgeRes.json(),
+		);
+		const unassignedEdgeSt = unassignedEdgeBody.students.find(
+			(s) => s.studentId === "st-edge-unassigned-del",
+		);
+		expect(unassignedEdgeSt?.lastActivityAt).toBe(
+			new Date(oldUnassignedTs).toISOString(),
+		);
+
+		// >40 boundary-hitting students (45 students each with 32-day streak -> json_each chunking)
+		const bStudents = Array.from({ length: 45 }, (_, i) => ({
+			id: `st-bchunk-${String(i + 1).padStart(2, "0")}`,
+			orgId: "org-t1",
+			name: `Boundary Chunk ${String(i + 1).padStart(2, "0")}`,
+			phone: "",
+			email: "",
+			createdAt: new Date(now + 2000 + i),
+		}));
+		await libsql.insert(schema.student).values(bStudents);
+		await libsql.insert(schema.enrollment).values(
+			bStudents.map((st, i) => ({
+				id: `enr-bchunk-${i + 1}`,
+				orgId: "org-t1",
+				classId: "class-ov-bchunk",
+				studentId: st.id,
+				status: "active" as const,
+			})),
+		);
+		const bLogs = bStudents.flatMap((st) =>
+			makeLogs(st.id, "deck-edge-class", range(-31, 0)),
+		);
+		for (let i = 0; i < bLogs.length; i += 200) {
+			await libsql
+				.insert(schema.vocabReviewLog)
+				.values(bLogs.slice(i, i + 200));
+		}
+
+		const bChunkRes = await app.request(
+			"/api/kernel/vocab/progress/overview?classId=class-ov-bchunk",
+			{ headers: { "x-test-user": "teacher" } },
+		);
+		expect(bChunkRes.status).toBe(200);
+		const bChunkBody = vocabProgressOverviewResponseSchema.parse(
+			await bChunkRes.json(),
+		);
+		expect(bChunkBody.students).toHaveLength(45);
+		expect(bChunkBody.students.every((s) => s.streak === 32)).toBe(true);
+	});
+
+	test("GET /api/kernel/vocab/progress/overview executes zero full-history scans or unbounded GROUP BY queries on vocab_review_log", async () => {
+		const rawClient = createClient({ url: "file::memory:" });
+		const captured: Array<{ sql: string; args: unknown[] }> = [];
+		let capturing = false;
+		const origExecute = rawClient.execute.bind(rawClient);
+		rawClient.execute = (async (
+			stmt: Parameters<typeof rawClient.execute>[0],
+		) => {
+			if (capturing && stmt && typeof stmt === "object") {
+				const q = stmt as { sql?: string; args?: unknown[] };
+				if (
+					typeof q.sql === "string" &&
+					/^\s*(SELECT|WITH)\b/i.test(q.sql) &&
+					!/^\s*EXPLAIN\b/i.test(q.sql) &&
+					q.sql.includes("vocab_review_log")
+				) {
+					captured.push({ sql: q.sql, args: q.args ?? [] });
+				}
+			}
+			return origExecute(stmt);
+		}) as typeof rawClient.execute;
+
+		try {
+			const isolatedDb = drizzle(rawClient, { schema });
+			await migrate(isolatedDb, { migrationsFolder: MIGRATIONS_DIR });
+			const isolatedApp = buildApp({
+				getDb: () => isolatedDb as unknown as Db,
+				corsOrigin: TEACHER_ORIGIN,
+				getSessionUser: async () => ({
+					...teacherUser,
+					userId: "teacher-qpg",
+					email: "qpg@test.local",
+				}),
+				authHandler: () => new Response("auth stub", { status: 404 }),
+			});
+
+			await isolatedDb.insert(schema.user).values({
+				id: "teacher-qpg",
+				name: "Ms. QPG",
+				email: "qpg@test.local",
+				emailVerified: true,
+				role: "teacher",
+			});
+			await isolatedDb
+				.insert(schema.organization)
+				.values({ id: "org-qpg", name: "Org QPG" });
+			await isolatedDb.insert(schema.membership).values({
+				id: "mem-qpg",
+				orgId: "org-qpg",
+				userId: "teacher-qpg",
+				role: "teacher",
+			});
+			await isolatedDb.insert(schema.classTable).values({
+				id: "class-qpg",
+				orgId: "org-qpg",
+				name: "Class QPG",
+				level: "IELTS",
+				mode: "Online",
+				schedule: "T2",
+				sessionsDone: 0,
+				sessionsTotal: 10,
+				status: "active",
+			});
+			await isolatedDb.insert(schema.student).values([
+				{ id: "st-qpg-1", orgId: "org-qpg", name: "S1", phone: "", email: "" },
+				{ id: "st-qpg-2", orgId: "org-qpg", name: "S2", phone: "", email: "" },
+			]);
+			await isolatedDb.insert(schema.enrollment).values([
+				{
+					id: "enr-qpg-1",
+					orgId: "org-qpg",
+					classId: "class-qpg",
+					studentId: "st-qpg-1",
+					status: "active",
+				},
+				{
+					id: "enr-qpg-2",
+					orgId: "org-qpg",
+					classId: "class-qpg",
+					studentId: "st-qpg-2",
+					status: "active",
+				},
+			]);
+			await isolatedDb.insert(schema.vocabDeck).values([
+				{
+					id: "deck-qpg-class",
+					orgId: "org-qpg",
+					classId: "class-qpg",
+					title: "QPG Class Deck",
+					lang: "en",
+				},
+				{
+					id: "deck-qpg-sug",
+					orgId: "org-qpg",
+					classId: null,
+					title: "QPG Sug Deck",
+					lang: "en",
+				},
+			]);
+			await isolatedDb.insert(schema.vocabSuggestion).values({
+				id: "sug-qpg-1",
+				orgId: "org-qpg",
+				teacherId: "teacher-qpg",
+				studentId: "st-qpg-1",
+				deckId: "deck-qpg-sug",
+				status: "accepted",
+			});
+
+			const todayVN = new Intl.DateTimeFormat("en-CA", {
+				timeZone: "Asia/Ho_Chi_Minh",
+				year: "numeric",
+				month: "2-digit",
+				day: "2-digit",
+			}).format(new Date());
+			const todayStartMs = Date.parse(`${todayVN}T00:00:00+07:00`);
+			await isolatedDb.insert(schema.vocabReviewLog).values([
+				...Array.from({ length: 40 }, (_, i) => ({
+					id: `log-qpg-1-${i}`,
+					studentId: "st-qpg-1",
+					cardId: "c1",
+					deckId: "deck-qpg-class",
+					sessionKind: "review" as const,
+					grade: "good" as const,
+					durationMs: 500,
+					reviewedAt: new Date(todayStartMs - i * 86_400_000 + 3600_000),
+					word: "w",
+					translation: "t",
+				})),
+				{
+					id: "log-qpg-2-old",
+					studentId: "st-qpg-2",
+					cardId: "c2",
+					deckId: "deck-qpg-class",
+					sessionKind: "review",
+					grade: "good",
+					durationMs: 500,
+					reviewedAt: new Date(todayStartMs - 60 * 86_400_000),
+					word: "w2",
+					translation: "t2",
+				},
+			]);
+
+			capturing = true;
+			const res = await isolatedApp.request(
+				"/api/kernel/vocab/progress/overview?classId=class-qpg",
+			);
+			capturing = false;
+			expect(res.status).toBe(200);
+			expect(captured.length).toBeGreaterThan(0);
+
+			for (const q of captured) {
+				// Iteratively collapse inner parenthesized subqueries/CTEs so outer GROUP BY
+				// (e.g. libraryDecks or WITH RECURSIVE walk) does not false-positive.
+				let outerSql = q.sql;
+				for (let pass = 0; pass < 4; pass += 1) {
+					outerSql = outerSql.replace(/\([^()]*\)/g, "_");
+				}
+				const isDirectVocabGroupBy =
+					/\bFROM\s+"?vocab_review_log"?[\s\S]*\bGROUP\s+BY\b/i.test(outerSql);
+				if (isDirectVocabGroupBy) {
+					expect(q.sql).toMatch(/reviewed_at"?\s*>=/i);
+				}
+
+				const eqp = await rawClient.execute({
+					sql: `EXPLAIN QUERY PLAN ${q.sql}`,
+					args: q.args as Parameters<typeof rawClient.execute>[0] extends {
+						args?: infer A;
+					}
+						? A
+						: never,
+				});
+				const details = eqp.rows.map((r) => String(r.detail ?? ""));
+				expect(
+					details.some((d) =>
+						/\bSCAN\s+(?:r|"vocab_review_log"|vocab_review_log)\b/i.test(d),
+					),
+				).toBe(false);
+
+				if (!/reviewed_at"?\s*>=/i.test(q.sql)) {
+					expect(
+						details.some(
+							(d) =>
+								d.includes(
+									"COVERING INDEX vocab_review_log_student_reviewed_idx",
+								) ||
+								d.includes(
+									"COVERING INDEX vocab_review_log_student_deck_reviewed_idx",
+								),
+						),
+					).toBe(true);
+				}
+			}
+
+			// Verify single-table student & unassigned queries also avoid SCAN vocab_review_log
+			for (const path of [
+				"/api/kernel/vocab/progress/overview?studentId=st-qpg-1",
+				"/api/kernel/vocab/progress/overview?scope=unassigned",
+			]) {
+				captured.length = 0;
+				capturing = true;
+				const scopeRes = await isolatedApp.request(path);
+				capturing = false;
+				expect(scopeRes.status).toBe(200);
+				expect(captured.length).toBeGreaterThan(0);
+				for (const q of captured) {
+					const eqp = await rawClient.execute({
+						sql: `EXPLAIN QUERY PLAN ${q.sql}`,
+						args: q.args as Parameters<typeof rawClient.execute>[0] extends {
+							args?: infer A;
+						}
+							? A
+							: never,
+					});
+					const details = eqp.rows.map((r) => String(r.detail ?? ""));
+					expect(
+						details.some((d) =>
+							/\bSCAN\s+(?:r|"vocab_review_log"|vocab_review_log)\b/i.test(d),
+						),
+					).toBe(false);
+					if (!/reviewed_at"?\s*>=/i.test(q.sql)) {
+						expect(
+							details.some(
+								(d) =>
+									d.includes(
+										"COVERING INDEX vocab_review_log_student_reviewed_idx",
+									) ||
+									d.includes(
+										"COVERING INDEX vocab_review_log_student_deck_reviewed_idx",
+									),
+							),
+						).toBe(true);
+					}
+				}
+			}
+		} finally {
+			rawClient.close();
+		}
+	});
 });
