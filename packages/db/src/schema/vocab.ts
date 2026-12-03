@@ -203,6 +203,11 @@ export const vocabReviewLog = sqliteTable(
 			table.studentId,
 			table.reviewedAt,
 		),
+		index("vocab_review_log_student_deck_reviewed_idx").on(
+			table.studentId,
+			table.deckId,
+			table.reviewedAt,
+		),
 	],
 );
 

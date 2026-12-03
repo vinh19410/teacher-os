@@ -860,3 +860,163 @@ describe("vocab_card polymorphic word_id & migration 0039 (#366)", () => {
 		}
 	});
 });
+
+describe("vocab_review_log_student_deck_reviewed_idx migration 0111 (#1128)", () => {
+	it("rehearses 0111 on populated DB preserving vocab_review_log rows and keeping both indexes", async () => {
+		const client = createClient({ url: ":memory:" });
+		try {
+			const files = readdirSync(MIGRATIONS_DIR)
+				.filter((f) => f.endsWith(".sql"))
+				.sort();
+			const idx0111 = files.findIndex((f) => f.startsWith("0111_"));
+			expect(idx0111).toBeGreaterThan(0);
+
+			for (const file of files.slice(0, idx0111)) {
+				const sqlText = readFileSync(join(MIGRATIONS_DIR, file), "utf8");
+				for (const stmt of sqlText
+					.split("--> statement-breakpoint")
+					.map((s) => s.trim())
+					.filter(Boolean)) {
+					await client.execute(stmt);
+				}
+			}
+
+			await client.execute({
+				sql: "INSERT INTO organization (id, name, created_at) VALUES (?, ?, 1700000000000)",
+				args: ["org-1128", "Org 1128"],
+			});
+			await client.execute({
+				sql: "INSERT INTO student (id, org_id, name, created_at) VALUES (?, ?, ?, 1700000000000)",
+				args: ["st-1128", "org-1128", "Student 1128"],
+			});
+			await client.execute({
+				sql: "INSERT INTO vocab_review_log (id, student_id, card_id, deck_id, session_kind, grade, duration_ms, reviewed_at, word, translation) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+				args: [
+					"log-1128-1",
+					"st-1128",
+					"card-1",
+					"deck-1",
+					"review",
+					"good",
+					1200,
+					1700000000000,
+					"resilient",
+					"kiên cường",
+				],
+			});
+
+			const file0111 = files[idx0111] as string;
+			const sql0111 = readFileSync(join(MIGRATIONS_DIR, file0111), "utf8");
+			for (const stmt of sql0111
+				.split("--> statement-breakpoint")
+				.map((s) => s.trim())
+				.filter(Boolean)) {
+				await client.execute(stmt);
+			}
+
+			const logRes = await client.execute({
+				sql: "SELECT id, student_id, deck_id, reviewed_at FROM vocab_review_log WHERE id = ?",
+				args: ["log-1128-1"],
+			});
+			expect(logRes.rows).toHaveLength(1);
+			expect(logRes.rows[0]).toMatchObject({
+				id: "log-1128-1",
+				student_id: "st-1128",
+				deck_id: "deck-1",
+				reviewed_at: 1700000000000,
+			});
+
+			const idxRows = await client.execute(
+				"SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'vocab_review_log'",
+			);
+			const idxNames = idxRows.rows.map((r) => String(r.name));
+			expect(idxNames).toEqual(
+				expect.arrayContaining([
+					"vocab_review_log_student_reviewed_idx",
+					"vocab_review_log_student_deck_reviewed_idx",
+				]),
+			);
+		} finally {
+			client.close();
+		}
+	});
+
+	it("uses covering index seeks without scanning vocab_review_log for deck MAX, student MAX, and WITH RECURSIVE streak walk", async () => {
+		const client = createClient({ url: ":memory:" });
+		try {
+			const db = drizzle(client, { schema });
+			await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+
+			const deckMaxPlan = await client.execute({
+				sql: "EXPLAIN QUERY PLAN SELECT (SELECT max(r.reviewed_at) FROM vocab_review_log r WHERE r.student_id = s.id AND r.deck_id = ?) FROM student s WHERE s.id IN (?)",
+				args: ["deck-1", "st-1"],
+			});
+			const deckDetails = deckMaxPlan.rows.map((r) => String(r.detail ?? ""));
+			expect(
+				deckDetails.some((d) =>
+					d.includes(
+						"SEARCH r USING COVERING INDEX vocab_review_log_student_deck_reviewed_idx",
+					),
+				),
+			).toBe(true);
+			expect(
+				deckDetails.some((d) => /\bSCAN r\b|\bSCAN vocab_review_log\b/.test(d)),
+			).toBe(false);
+
+			const studentMaxPlan = await client.execute({
+				sql: 'EXPLAIN QUERY PLAN SELECT s.id, (SELECT max(r.reviewed_at) FROM vocab_review_log r WHERE r.student_id = "s"."id") FROM student s WHERE s.id IN (?)',
+				args: ["st-1"],
+			});
+			const studentDetails = studentMaxPlan.rows.map((r) =>
+				String(r.detail ?? ""),
+			);
+			expect(
+				studentDetails.some((d) =>
+					d.includes(
+						"SEARCH r USING COVERING INDEX vocab_review_log_student_reviewed_idx",
+					),
+				),
+			).toBe(true);
+			expect(
+				studentDetails.some((d) =>
+					/\bSCAN r\b|\bSCAN vocab_review_log\b/.test(d),
+				),
+			).toBe(false);
+
+			const ctePlan = await client.execute({
+				sql: `EXPLAIN QUERY PLAN
+					WITH RECURSIVE walk(student_id, day_start, extra_days) AS (
+						SELECT value, 1700000000000, 0
+						FROM json_each(?)
+						UNION ALL
+						SELECT w.student_id, w.day_start - 86400000, w.extra_days + 1
+						FROM walk w
+						WHERE w.extra_days < 3650
+							AND EXISTS (
+								SELECT 1 FROM vocab_review_log r
+								WHERE r.student_id = w.student_id
+									AND r.reviewed_at >= w.day_start - 86400000
+									AND r.reviewed_at < w.day_start
+							)
+					)
+					SELECT student_id, max(extra_days) AS extra_days
+					FROM walk
+					GROUP BY student_id`,
+				args: [JSON.stringify(["st-1"])],
+			});
+			const cteDetails = ctePlan.rows.map((r) => String(r.detail ?? ""));
+			expect(
+				cteDetails.some((d) =>
+					d.includes(
+						"SEARCH r USING COVERING INDEX vocab_review_log_student_reviewed_idx",
+					),
+				),
+			).toBe(true);
+			expect(
+				cteDetails.some((d) => /\bSCAN r\b|\bSCAN vocab_review_log\b/.test(d)),
+			).toBe(false);
+		} finally {
+			client.close();
+		}
+	});
+});
