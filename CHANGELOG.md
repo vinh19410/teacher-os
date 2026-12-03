@@ -10,6 +10,11 @@ Quy ước khi cập nhật:
 
 ---
 
+## 2026-12-03
+
+### Changed
+- **Index `due_at` và `due` trên `class_assignment` cùng test hồi quy giãn nhịp gửi lại thông báo (`packages/db`, `apps/server`, `docs`):** bổ sung migration thuần cộng thêm `0112_class_assignment_due_indexes.sql` tạo 2 non-unique index `class_assignment_due_at_idx(due_at)` và `class_assignment_due_idx(due)` giúp `runDailyDeadlineReminderCron` chạy `MULTI-INDEX OR` thay vì quét bảng, đồng thời bổ sung test hồi quy khoá cạnh biên cho cơ chế giãn nhịp `sendIntervalMs` trong `POST /api/notification-logs/resend-failed` (phần production đã giao ở #1110) (#906).
+
 ## 2026-12-02
 
 ### Added

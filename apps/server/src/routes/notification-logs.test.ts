@@ -1628,4 +1628,188 @@ describe("POST /api/notification-logs resend (#464)", () => {
 			errorSpy.mockRestore();
 		}
 	});
+
+	test("POST /resend-failed chỉ khớp 1 bản ghi failed với runInBackground không ngủ pacing", async () => {
+		await rawDb
+			.insert(schema.notificationRecord)
+			.values({
+				id: "nt-single-bulk-pace",
+				orgId: "org-1",
+				studentId: "st-2",
+				eventType: "tuition_reminder",
+				eventGroup: "tuition",
+				idempotencyKey: "single-bulk-pace:1",
+				title: "Nhắc học phí single-bulk-pace",
+				body: "Vui lòng đóng học phí.",
+				channels: "email,in_app",
+				recipientEmail: "hoa@gmail.com",
+				status: "failed",
+				retryCount: 3,
+				lastError: "E-selfomy-alignment-010: timeout",
+				createdAt: new Date("2026-11-01T00:00:00Z"),
+			})
+			.run();
+
+		const sentCalls: Parameters<Mailer["send"]>[0][] = [];
+		const bgJobs: Promise<unknown>[] = [];
+		const app = buildResendApp({
+			mailer: {
+				async send(input) {
+					sentCalls.push(input);
+				},
+			},
+			runInBackground: (promise) => {
+				bgJobs.push(promise);
+			},
+		});
+
+		const sleepDelays: number[] = [];
+		const timeoutSpy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+			cb: unknown,
+			ms?: number,
+		) => {
+			sleepDelays.push(ms ?? 0);
+			if (typeof cb === "function") (cb as () => void)();
+			return 0 as unknown as ReturnType<typeof setTimeout>;
+		}) as typeof setTimeout);
+		try {
+			const res = await app.request("/resend-failed", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ q: "single-bulk-pace" }),
+			});
+			expect(res.status).toBe(200);
+			const body = notificationResendResponseSchema.parse(await res.json());
+			expect(body).toEqual({ requeued: 1, skipped: [], remaining: 0 });
+			await Promise.all(bgJobs);
+		} finally {
+			timeoutSpy.mockRestore();
+		}
+
+		expect(sentCalls).toHaveLength(1);
+		expect(sleepDelays).toEqual([]);
+	});
+
+	test("buildApp chuyển tiếp notificationSendIntervalMs qua kernelRoutes xuống POST /api/notification-logs/resend-failed", async () => {
+		await rawDb
+			.insert(schema.user)
+			.values({
+				id: "t-buildapp",
+				name: "Cô Test",
+				email: "cotest@example.com",
+			})
+			.run();
+		await rawDb
+			.insert(schema.membership)
+			.values({
+				id: "mem-buildapp",
+				orgId: "org-1",
+				userId: "t-buildapp",
+				role: "owner",
+			})
+			.run();
+
+		const runWithSpy = async (fn: (delays: number[]) => Promise<void>) => {
+			const sleepDelays: number[] = [];
+			const timeoutSpy = vi
+				.spyOn(globalThis, "setTimeout")
+				.mockImplementation(((cb: unknown, ms?: number) => {
+					sleepDelays.push(ms ?? 0);
+					if (typeof cb === "function") (cb as () => void)();
+					return 0 as unknown as ReturnType<typeof setTimeout>;
+				}) as typeof setTimeout);
+			try {
+				await fn(sleepDelays);
+			} finally {
+				timeoutSpy.mockRestore();
+			}
+		};
+
+		// Lô 1: mặc định runInBackground -> 550ms giữa 3 email ([550, 550])
+		await seedFailedTuitionBatch("nt-buildapp-bg", 3);
+		const sentDefault: Parameters<Mailer["send"]>[0][] = [];
+		const defaultJobs: Promise<unknown>[] = [];
+		const defaultApp = buildApp({
+			getDb: () => resendDb,
+			corsOrigin: ["http://localhost:8001"],
+			authHandler: () => new Response("unused", { status: 404 }),
+			mailer: {
+				async send(input) {
+					sentDefault.push(input);
+				},
+			},
+			notificationRetryDelaysMs: [0, 0],
+			getSessionUser: async () => ({
+				userId: "t-buildapp",
+				userName: "Cô Test",
+				role: "teacher" as const,
+			}),
+			runInBackground: (promise) => {
+				defaultJobs.push(promise);
+			},
+		});
+		await runWithSpy(async (sleepDelays) => {
+			const res = await defaultApp.request(
+				"/api/notification-logs/resend-failed",
+				{
+					method: "POST",
+					headers: {
+						Origin: "http://localhost:8001",
+						"content-type": "application/json",
+					},
+					body: JSON.stringify({ event: "tuition" }),
+				},
+			);
+			expect(res.status).toBe(200);
+			const body = notificationResendResponseSchema.parse(await res.json());
+			expect(body.requeued).toBe(3);
+			await Promise.all(defaultJobs);
+			expect(sentDefault).toHaveLength(3);
+			expect(sleepDelays).toEqual([550, 550]);
+		});
+
+		// Lô 2: truyền notificationSendIntervalMs: 0 qua AppDeps -> []
+		await seedFailedTuitionBatch("nt-buildapp-zero", 3);
+		const sentZero: Parameters<Mailer["send"]>[0][] = [];
+		const zeroJobs: Promise<unknown>[] = [];
+		const zeroApp = buildApp({
+			getDb: () => resendDb,
+			corsOrigin: ["http://localhost:8001"],
+			authHandler: () => new Response("unused", { status: 404 }),
+			mailer: {
+				async send(input) {
+					sentZero.push(input);
+				},
+			},
+			notificationRetryDelaysMs: [0, 0],
+			notificationSendIntervalMs: 0,
+			getSessionUser: async () => ({
+				userId: "t-buildapp",
+				userName: "Cô Test",
+				role: "teacher" as const,
+			}),
+			runInBackground: (promise) => {
+				zeroJobs.push(promise);
+			},
+		});
+		await runWithSpy(async (sleepDelays) => {
+			const res = await zeroApp.request(
+				"/api/notification-logs/resend-failed",
+				{
+					method: "POST",
+					headers: {
+						Origin: "http://localhost:8001",
+						"content-type": "application/json",
+					},
+					body: JSON.stringify({ event: "tuition" }),
+				},
+			);
+			expect(res.status).toBe(200);
+			const body = notificationResendResponseSchema.parse(await res.json());
+			expect(body.requeued).toBe(3);
+			await Promise.all(zeroJobs);
+			expect(sentZero).toHaveLength(3);
+			expect(sleepDelays).toEqual([]);
+		});
+	});
 });
