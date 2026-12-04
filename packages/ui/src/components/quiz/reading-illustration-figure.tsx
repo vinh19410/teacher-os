@@ -1,4 +1,7 @@
-import { isExternalAssignmentImageUrl } from "@teacher-os/api/contracts";
+import {
+	isExternalAssignmentImageUrl,
+	isPublicLibraryImagePath,
+} from "@teacher-os/api/contracts";
 import { resolveAssignmentImageSrc } from "@teacher-os/ui/lib/study-pack-images";
 import { cn } from "@teacher-os/ui/lib/utils";
 import { useState } from "react";
@@ -24,7 +27,8 @@ export function ReadingIllustrationFigure({
 		return null;
 	}
 
-	const isExternal = isExternalAssignmentImageUrl(trimmed);
+	const isExternalOrR2 =
+		isExternalAssignmentImageUrl(trimmed) || isPublicLibraryImagePath(trimmed);
 
 	return (
 		<figure
@@ -42,7 +46,7 @@ export function ReadingIllustrationFigure({
 				loading="eager"
 				decoding="async"
 				draggable={false}
-				referrerPolicy={isExternal ? "no-referrer" : undefined}
+				referrerPolicy={isExternalOrR2 ? "no-referrer" : undefined}
 				onError={() => setFailedSrc(resolvedSrc)}
 				className="aspect-[16/9] w-full object-cover dark:brightness-95"
 			/>

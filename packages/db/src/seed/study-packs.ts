@@ -264,8 +264,7 @@ export function loadStudyPackSeedData(
 ): ParsedStudyPackSeedData {
 	const fileNames = readdirSync(dataDir)
 		.filter(
-			(name) =>
-				name.endsWith(".json") && !name.endsWith(".audio-manifest.json"),
+			(name) => name.endsWith(".json") && !name.endsWith("-manifest.json"),
 		)
 		.sort((a, b) => a.localeCompare(b));
 	if (fileNames.length === 0) {

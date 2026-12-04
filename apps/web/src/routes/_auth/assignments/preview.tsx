@@ -1,5 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { isStudyPackImagePath } from "@teacher-os/api/contracts";
+import { isAssignmentImageUrl } from "@teacher-os/api/contracts";
 import { isLibraryImageBasedType } from "@teacher-os/api/library-contracts";
 import {
 	BackButtonIcon,
@@ -61,13 +61,14 @@ function previewDraftFromPrompt(p: AssignmentPrompt): PreviewDraft {
 }
 
 /**
- * Composer không có ô nhập ảnh minh hoạ cho đề đọc thường — URL `https://` còn
- * sót khi giáo viên chuyển từ dạng `diagram`/`map` sang non-diagram phải bị lọc
- * bỏ ở preview draft (#269), trừ đường dẫn study pack nội bộ (`/study-pack-images/...`).
+ * Đề reading thông thường giữ nguyên ảnh minh hoạ hợp lệ (`https://`,
+ * `/public/library-images/...`, `/study-pack-images/...`); URL `https://` còn
+ * sót khi giáo viên chuyển từ dạng `diagram`/`map` sang non-reading/non-image
+ * phải bị lọc bỏ ở preview draft (#269).
  */
 function sanitizeComposerDraftImageUrl(draft: PreviewDraft): PreviewDraft {
 	const raw = draft.imageUrl?.trim() ?? "";
-	if (!raw || isStudyPackImagePath(raw)) return draft;
+	if (!raw) return draft;
 	const skillId = draft.skill ?? "writing";
 	const typeId = draft.type ?? draft.genre ?? "discuss";
 	const hasImageBasedType =
@@ -77,6 +78,7 @@ function sanitizeComposerDraftImageUrl(draft: PreviewDraft): PreviewDraft {
 				Boolean(item.type) && isLibraryImageBasedType(skillId, item.type ?? ""),
 		);
 	if (hasImageBasedType) return draft;
+	if (skillId === "reading" && isAssignmentImageUrl(raw)) return draft;
 	return { ...draft, imageUrl: "" };
 }
 

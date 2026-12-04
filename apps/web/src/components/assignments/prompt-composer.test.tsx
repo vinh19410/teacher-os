@@ -264,3 +264,66 @@ describe("PromptComposer writing type selection (#577)", () => {
 		expect(readingHtml).not.toContain('id="assignment-field-wordBank"');
 	});
 });
+
+describe("PromptComposer — reading passage illustration input", () => {
+	it("shows illustration section on normal reading, renders preview + clear button, and hides on diagram/listening", () => {
+		const normalReadingHtml = renderToStaticMarkup(
+			<PromptComposer
+				value={{
+					...readingComposer(),
+					imageUrl: "/public/library-images/hw-abc.webp",
+				}}
+				showErrors={false}
+				status="ready"
+				onFieldChange={vi.fn()}
+			/>,
+		);
+		expect(normalReadingHtml).toContain(
+			'data-testid="composer-reading-illustration-section"',
+		);
+		expect(normalReadingHtml).toContain("Ảnh minh hoạ bài đọc (tuỳ chọn)");
+		expect(normalReadingHtml).toContain("Tải ảnh từ máy");
+		expect(normalReadingHtml).toContain("Xoá ảnh");
+		expect(normalReadingHtml).toContain(
+			'data-testid="reading-passage-illustration"',
+		);
+
+		const diagramHtml = renderToStaticMarkup(
+			<PromptComposer
+				value={{
+					skill: "reading",
+					part: "p1",
+					type: "diagram",
+					band: "7.0",
+					...emptyComposer("reading", "diagram"),
+					title: "Reading Diagram",
+				}}
+				showErrors={false}
+				status="ready"
+				onFieldChange={vi.fn()}
+			/>,
+		);
+		expect(diagramHtml).not.toContain(
+			'data-testid="composer-reading-illustration-section"',
+		);
+
+		const listeningHtml = renderToStaticMarkup(
+			<PromptComposer
+				value={{
+					skill: "listening",
+					part: "s1",
+					type: "form",
+					band: "7.0",
+					...emptyComposer("listening", "form"),
+					title: "Listening Form",
+				}}
+				showErrors={false}
+				status="ready"
+				onFieldChange={vi.fn()}
+			/>,
+		);
+		expect(listeningHtml).not.toContain(
+			'data-testid="composer-reading-illustration-section"',
+		);
+	});
+});

@@ -2,14 +2,20 @@ import type { AssignmentWritingSection } from "@teacher-os/api/contracts";
 import { ASSIGNMENT_BANDS } from "@teacher-os/api/contracts";
 import { htmlToPlainText } from "@teacher-os/api/rich-text";
 import { SpeakingWordBankEditor } from "@teacher-os/ui/components/assignments/editor/speaking-word-bank-editor";
+import { ReadingIllustrationFigure } from "@teacher-os/ui/components/quiz/reading-illustration-figure";
+import { resolveAssignmentImageSrc } from "@teacher-os/ui/lib/study-pack-images";
+import { ImageUp, Trash2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ChipFilter } from "@/components/ui/chip-filter";
 import { Field, Input, Textarea } from "@/components/ui/field";
 import { RichTextEditor } from "@/components/ui/rich-text-editor";
 import { SectionLabel } from "@/components/ui/section-label";
+import { uploadAssignmentImage } from "@/lib/repos/assignment-images";
 import {
 	isAutoSkill,
+	isImageBased,
 	partOf,
 	type QuestionItem,
 	SKILLS,
@@ -74,6 +80,24 @@ export function PromptComposer({
 	const selectedType = selectedTypeOf(value.skill, value.part, value.type);
 	const isAuto = isAutoSkill(value.skill);
 	const isCue = value.skill === "speaking" && value.part === "part2";
+	const showReadingIllustrationInput =
+		value.skill === "reading" && !isImageBased(value.skill, value.type);
+	const showReadingIllustrationRef = useRef(showReadingIllustrationInput);
+	showReadingIllustrationRef.current = showReadingIllustrationInput;
+	const uploadRequestSeqRef = useRef(0);
+	const [uploadingImage, setUploadingImage] = useState(false);
+	const [uploadImageError, setUploadImageError] = useState<string | null>(null);
+	const invalidatePendingUpload = () => {
+		uploadRequestSeqRef.current += 1;
+		setUploadingImage(false);
+	};
+	useEffect(() => {
+		if (!showReadingIllustrationInput) {
+			uploadRequestSeqRef.current += 1;
+			setUploadingImage(false);
+			setUploadImageError(null);
+		}
+	}, [showReadingIllustrationInput]);
 	const writingSpec = skillOf("writing");
 	const activeWriting = value.writing ?? null;
 	const activeWritingPart = activeWriting
@@ -240,6 +264,109 @@ export function PromptComposer({
 				<span className="-mt-3 text-right text-muted-foreground text-xs">
 					{wordCount(htmlToPlainText(value.passage))} từ
 				</span>
+			)}
+			{showReadingIllustrationInput && (
+				<div
+					id="assignment-field-image"
+					tabIndex={-1}
+					data-testid="composer-reading-illustration-section"
+					className="scroll-mt-24 scroll-mb-28 rounded-lg border border-border bg-muted/30 p-3.5 outline-none"
+				>
+					<div className="flex flex-wrap items-center justify-between gap-2">
+						<div>
+							<p className="font-medium text-foreground text-xs">
+								Ảnh minh hoạ bài đọc (tuỳ chọn)
+							</p>
+							<p className="mt-0.5 text-muted-foreground text-xs">
+								Hỗ trợ PNG, JPG, WebP (tối đa 5 MB) hoặc dán link https://
+							</p>
+						</div>
+						{value.imageUrl.trim() && (
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								onClick={() => {
+									invalidatePendingUpload();
+									setUploadImageError(null);
+									onFieldChange({ imageUrl: "" });
+								}}
+							>
+								<Trash2 className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+								Xoá ảnh
+							</Button>
+						)}
+					</div>
+					<div className="mt-2.5 flex flex-wrap items-center gap-2">
+						<label className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-md border border-input bg-background px-3 py-1.5 font-medium text-foreground text-xs transition-colors focus-within:shadow-[var(--focus-ring)] hover:border-primary hover:text-primary">
+							<ImageUp className="h-3.5 w-3.5" aria-hidden="true" />
+							<span>{uploadingImage ? "Đang tải ảnh…" : "Tải ảnh từ máy"}</span>
+							<input
+								type="file"
+								className="sr-only"
+								accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+								disabled={uploadingImage}
+								onChange={async (e) => {
+									const file = e.target.files?.[0];
+									e.target.value = "";
+									if (!file) return;
+									const requestSeq = ++uploadRequestSeqRef.current;
+									setUploadImageError(null);
+									setUploadingImage(true);
+									try {
+										const uploaded = await uploadAssignmentImage(file);
+										if (
+											uploadRequestSeqRef.current !== requestSeq ||
+											!showReadingIllustrationRef.current
+										) {
+											return;
+										}
+										onFieldChange({ imageUrl: uploaded.imageUrl });
+									} catch (error) {
+										if (
+											uploadRequestSeqRef.current !== requestSeq ||
+											!showReadingIllustrationRef.current
+										) {
+											return;
+										}
+										setUploadImageError(
+											error instanceof Error
+												? error.message
+												: "Tải ảnh lên thất bại.",
+										);
+									} finally {
+										if (uploadRequestSeqRef.current === requestSeq) {
+											setUploadingImage(false);
+										}
+									}
+								}}
+							/>
+						</label>
+						<Input
+							value={value.imageUrl}
+							onChange={(e) => {
+								invalidatePendingUpload();
+								setUploadImageError(null);
+								onFieldChange({ imageUrl: e.target.value });
+							}}
+							placeholder="https://... hoặc tải ảnh từ máy"
+							aria-label="Link ảnh minh hoạ bài đọc"
+							className="min-w-[220px] flex-1 bg-background"
+						/>
+					</div>
+					{(uploadImageError || (showErrors && errors.imageUrl)) && (
+						<p role="alert" className="mt-1.5 text-destructive text-xs">
+							{uploadImageError ?? errors.imageUrl}
+						</p>
+					)}
+					{resolveAssignmentImageSrc(value.imageUrl) && (
+						<ReadingIllustrationFigure
+							imageUrl={value.imageUrl}
+							alt={value.title || "Xem trước ảnh minh hoạ bài đọc"}
+							className="mb-0"
+						/>
+					)}
+				</div>
 			)}
 			{value.skill === "listening" && (
 				<div

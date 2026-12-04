@@ -1028,7 +1028,17 @@ export function isImageBasedType(skill: string, type: string): boolean {
 export const ASSIGNMENT_IMAGE_SRC_PATTERN = /^https:\/\/\S+$/;
 export const STUDY_PACK_IMAGE_PATH_PATTERN =
 	/^\/study-pack-images\/[a-z0-9-]+\/[a-z0-9-]+\.(?:webp|png|jpe?g)$/;
+export const PUBLIC_LIBRARY_IMAGE_PATH_PATTERN =
+	/^\/public\/library-images\/[a-zA-Z0-9_-]{1,128}\.(?:webp|png|jpe?g)$/;
 export const ASSIGNMENT_IMAGE_URL_MAX_LENGTH = 500;
+export const ASSIGNMENT_IMAGE_UPLOAD_MAX_BYTES = 5 * 1024 * 1024;
+export const ASSIGNMENT_IMAGE_UPLOAD_MIME: Readonly<
+	Record<string, "png" | "jpg" | "webp">
+> = {
+	"image/png": "png",
+	"image/jpeg": "jpg",
+	"image/webp": "webp",
+};
 
 export function isExternalAssignmentImageUrl(value: string): boolean {
 	const trimmed = value.trim();
@@ -1048,10 +1058,23 @@ export function isStudyPackImagePath(value: string): boolean {
 	);
 }
 
+export function isPublicLibraryImagePath(value: string): boolean {
+	const trimmed = value.trim();
+	return (
+		trimmed.length > 0 &&
+		trimmed.length <= ASSIGNMENT_IMAGE_URL_MAX_LENGTH &&
+		PUBLIC_LIBRARY_IMAGE_PATH_PATTERN.test(trimmed)
+	);
+}
+
 /** Full URL/asset-path policy shared by schema fields and client validation
  * blocks, so client `canSave` never disagrees with a 400 (#269). */
 export function isAssignmentImageUrl(value: string): boolean {
-	return isExternalAssignmentImageUrl(value) || isStudyPackImagePath(value);
+	return (
+		isExternalAssignmentImageUrl(value) ||
+		isStudyPackImagePath(value) ||
+		isPublicLibraryImagePath(value)
+	);
 }
 
 function countPromptBlanks(stem: string): number {

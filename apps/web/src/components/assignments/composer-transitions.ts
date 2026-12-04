@@ -149,6 +149,11 @@ export function applyComposerFieldChange(
 		const keepBank =
 			isBankableType(current.skill, current.type) &&
 			isBankableType(merged.skill, merged.type);
+		const keepReadingIllustration =
+			current.skill === "reading" &&
+			merged.skill === "reading" &&
+			!isImageBased(current.skill, current.type) &&
+			!isImageBased(merged.skill, merged.type);
 		return {
 			...merged,
 			intro: "",
@@ -157,9 +162,10 @@ export function applyComposerFieldChange(
 			transcript: merged.transcript,
 			cueTopic: "",
 			cuePoints: "",
-			// Diagram URLs belong to one prompt — never let them leak
-			// into the next type (#269 red-team #5).
-			imageUrl: "",
+			// Diagram/map URLs belong to one prompt — never let them leak
+			// into the next type (#269 red-team #5), while non-diagram
+			// reading passage illustrations carry across reading types.
+			imageUrl: keepReadingIllustration ? merged.imageUrl : "",
 			// Bank rows are positional labels (A–H / i–viii): keep them only
 			// between two bankable types of the same skill (phase-02 FR3).
 			optionBank: keepBank ? merged.optionBank : [],
