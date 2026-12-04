@@ -377,7 +377,24 @@ describe("study-packs seed contracts (#702, #814)", () => {
 		).toBe(false);
 	});
 
-	test("every /study-pack-images/... referenced in study-pack seeds exists in packages/ui/src/assets", () => {
+	test("every /study-pack-images/... referenced in study-pack seeds exists and covers all 73 reading exercises + manifest", () => {
+		const manifestPath = resolve(
+			import.meta.dirname,
+			"../../db/seed-data/study-packs/reading-illustrations-manifest.json",
+		);
+		const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as Array<{
+			exerciseId: string;
+			packId: string;
+			imageUrl: string;
+			tier: string;
+			width: number;
+			height: number;
+			bytes: number;
+		}>;
+		expect(manifest).toHaveLength(73);
+		const manifestById = new Map(manifest.map((m) => [m.exerciseId, m]));
+
+		let totalReadingExercises = 0;
 		for (const fileName of [
 			"foun-gt1-discipline.json",
 			"first-step-gt2.json",
@@ -388,6 +405,23 @@ describe("study-packs seed contracts (#702, #814)", () => {
 					typeof rawExercise.imageUrl === "string"
 						? rawExercise.imageUrl.trim()
 						: "";
+				if (rawExercise.skill === "reading") {
+					totalReadingExercises++;
+					expect(
+						imageUrl.startsWith("/study-pack-images/"),
+						`${rawExercise.id} must have bundled /study-pack-images/... imageUrl`,
+					).toBe(true);
+					const entry = manifestById.get(rawExercise.id);
+					expect(
+						entry,
+						`Missing manifest entry for ${rawExercise.id}`,
+					).toBeTruthy();
+					expect(entry?.imageUrl).toBe(imageUrl);
+					expect(entry?.packId).toBe(bundle.pack.id);
+					expect(entry?.width).toBe(960);
+					expect(entry?.height).toBe(540);
+					expect(entry?.bytes).toBeLessThanOrEqual(92_160);
+				}
 				if (!imageUrl.startsWith("/study-pack-images/")) continue;
 				const assetPath = resolve(
 					import.meta.dirname,
@@ -399,6 +433,7 @@ describe("study-packs seed contracts (#702, #814)", () => {
 				).toBe(true);
 			}
 		}
+		expect(totalReadingExercises).toBe(73);
 		const gt2 = loadBundle("first-step-gt2.json");
 		const b01 = gt2.exercises.find(
 			(ex) => ex.id === "sysex-first-step-gt2-b01",

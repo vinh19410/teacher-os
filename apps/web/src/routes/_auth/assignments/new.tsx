@@ -8,6 +8,7 @@ import {
 	type AssignmentBand,
 	assignmentPromptUpdateSchema,
 	DEFAULT_ASSIGNMENT_BAND,
+	isAssignmentImageUrl,
 	isExternalAssignmentImageUrl,
 	type KernelAssignmentPromptRow,
 	type KernelSnapshot,
@@ -434,6 +435,13 @@ function NewAssignmentRoute() {
 			fieldErrors.imageUrl = "Chỉ nhận link ảnh https (tối đa 500 ký tự).";
 		else if (status === "ready" && !trimmedImageUrl)
 			fieldErrors.imageUrl = "Dán link ảnh (https) trước khi lưu.";
+	} else if (
+		value.skill === "reading" &&
+		trimmedImageUrl &&
+		!isAssignmentImageUrl(trimmedImageUrl)
+	) {
+		fieldErrors.imageUrl =
+			"Chỉ nhận link ảnh https hoặc ảnh đã tải lên (tối đa 500 ký tự).";
 	}
 	if (
 		value.skill === "speaking" &&

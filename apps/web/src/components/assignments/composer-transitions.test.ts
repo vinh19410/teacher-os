@@ -221,6 +221,47 @@ describe("applyComposerFieldChange — carry-over rules (FR5)", () => {
 		// prompt/title survive the part/type reset (existing #269 behavior).
 	});
 
+	test("preserves imageUrl across non-diagram reading types while clearing on diagram/map switches", () => {
+		const readingWithImg = composer({
+			skill: "reading",
+			part: "p1",
+			type: "mcq",
+			imageUrl: "/public/library-images/hw-123.webp",
+		});
+		const nextReading = applyComposerFieldChange(readingWithImg, {
+			part: "p2",
+			type: "tfng",
+		});
+		expect(nextReading.imageUrl).toBe("/public/library-images/hw-123.webp");
+
+		const toDiagram = applyComposerFieldChange(readingWithImg, {
+			type: "diagram",
+		});
+		expect(toDiagram.imageUrl).toBe("");
+
+		const fromDiagram = applyComposerFieldChange(
+			composer({
+				skill: "reading",
+				part: "p1",
+				type: "diagram",
+				imageUrl: "https://example.com/diagram.png",
+			}),
+			{ type: "tfng" },
+		);
+		expect(fromDiagram.imageUrl).toBe("");
+
+		const fromListeningMap = applyComposerFieldChange(
+			composer({
+				skill: "listening",
+				part: "s2",
+				type: "map",
+				imageUrl: "https://example.com/map.png",
+			}),
+			{ type: "form" },
+		);
+		expect(fromListeningMap.imageUrl).toBe("");
+	});
+
 	test("skill change goes through emptyComposer: full wipe including transcript", () => {
 		const listening = composer({
 			skill: "listening",

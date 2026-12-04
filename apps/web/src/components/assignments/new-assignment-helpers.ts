@@ -157,8 +157,8 @@ export function missingRequirementsFor(
 	}
 
 	// 5. Ảnh minh họa
+	const trimmedImageUrl = value.imageUrl.trim();
 	if (isImageBased(value.skill, value.type)) {
-		const trimmedImageUrl = value.imageUrl.trim();
 		if (trimmedImageUrl && !isExternalAssignmentImageUrl(trimmedImageUrl)) {
 			missing.push({
 				id: "imageUrl",
@@ -172,6 +172,16 @@ export function missingRequirementsFor(
 				fieldId: "assignment-field-image",
 			});
 		}
+	} else if (
+		value.skill === "reading" &&
+		trimmedImageUrl &&
+		!isAssignmentImageUrl(trimmedImageUrl)
+	) {
+		missing.push({
+			id: "imageUrl",
+			label: "Chỉ nhận link ảnh https hoặc ảnh đã tải lên (tối đa 500 ký tự).",
+			fieldId: "assignment-field-image",
+		});
 	}
 
 	// 6. Ngân hàng từ / Lỗi cú pháp câu hỏi / Ghim nhãn ảnh
@@ -257,13 +267,22 @@ export function actionCopyFor(value: ComposerValue, status: "draft" | "ready") {
 			sub: "Đính file nghe trước khi lưu sẵn sàng giao.",
 		};
 	if (
+		isImageBased(value.skill, value.type) &&
+		value.imageUrl.trim() &&
+		!isExternalAssignmentImageUrl(value.imageUrl)
+	)
+		return {
+			title: "Link ảnh chưa hợp lệ",
+			sub: "Ảnh chỉ nhận link https (tối đa 500 ký tự). Sửa link trước khi lưu.",
+		};
+	if (
 		value.skill === "reading" &&
 		value.imageUrl.trim() &&
 		!isAssignmentImageUrl(value.imageUrl)
 	)
 		return {
 			title: "Link ảnh chưa hợp lệ",
-			sub: "Ảnh chỉ nhận link https (tối đa 500 ký tự). Sửa link trước khi lưu.",
+			sub: "Ảnh chỉ nhận link https (tối đa 500 ký tự) hoặc ảnh tải lên hợp lệ. Sửa link trước khi lưu.",
 		};
 	// Phase-04 FR2 mirror: image-based pairs (reading diagram + listening map,
 	// skill-qualified) gate ready on the image AND per-question pins.

@@ -9,6 +9,7 @@ import {
 	extendedAnswerChoices,
 	isAssignmentImageUrl,
 	isExternalAssignmentImageUrl,
+	isPublicLibraryImagePath,
 	isStudyPackImagePath,
 	LIBRARY_ANSWER_CHOICES,
 	LIBRARY_OPTION_BANK_MAX,
@@ -236,18 +237,25 @@ describe("mcq 3 or 4 options validation", () => {
 });
 
 describe("imageUrl policy & libraryExercise create/update schemas", () => {
-	test("isExternalAssignmentImageUrl, isStudyPackImagePath và isAssignmentImageUrl phân tách đúng HTTPS vs bundled path", () => {
+	test("isExternalAssignmentImageUrl, isStudyPackImagePath, isPublicLibraryImagePath và isAssignmentImageUrl phân tách đúng HTTPS vs internal path", () => {
 		const validPath =
 			"/study-pack-images/first-step-gt2/b01-disney-middle-east.webp";
+		const validPublicImg = "/public/library-images/hw-abc123.webp";
 		const validHttps = "https://cdn.example.com/map.png";
 
 		expect(isExternalAssignmentImageUrl(validHttps)).toBe(true);
 		expect(isExternalAssignmentImageUrl(validPath)).toBe(false);
+		expect(isExternalAssignmentImageUrl(validPublicImg)).toBe(false);
 		expect(isStudyPackImagePath(validPath)).toBe(true);
 		expect(isStudyPackImagePath(validHttps)).toBe(false);
+		expect(isStudyPackImagePath(validPublicImg)).toBe(false);
+		expect(isPublicLibraryImagePath(validPublicImg)).toBe(true);
+		expect(isPublicLibraryImagePath(validPath)).toBe(false);
+		expect(isPublicLibraryImagePath(validHttps)).toBe(false);
 
 		expect(isAssignmentImageUrl(validHttps)).toBe(true);
 		expect(isAssignmentImageUrl(validPath)).toBe(true);
+		expect(isAssignmentImageUrl(validPublicImg)).toBe(true);
 
 		for (const bad of [
 			"",
@@ -257,6 +265,11 @@ describe("imageUrl policy & libraryExercise create/update schemas", () => {
 			"//evil.example.com/a.webp",
 			"/study-pack-images/../secret.webp",
 			"/study-pack-images/first-step-gt2/b01.svg",
+			"/public/library-images/../secret.webp",
+			"/public/library-images/hw-bad.svg",
+			"/public/library-images/hw-bad.gif",
+			"/public/library-images/hw-123.webp?v=1",
+			`/public/library-images/${"a".repeat(129)}.webp`,
 			"/other-folder/image.webp",
 		]) {
 			expect(isAssignmentImageUrl(bad), bad).toBe(false);

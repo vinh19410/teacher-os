@@ -25,13 +25,26 @@ describe("resolveAssignmentImageSrc", () => {
 		);
 	});
 
+	it("resolves /public/library-images/... against explicit or VITE_SERVER_URL origin", () => {
+		const path = "/public/library-images/hw-test-1.webp";
+		expect(
+			resolveAssignmentImageSrc(path, "https://api.staging.teacheros.io.vn/"),
+		).toBe(
+			"https://api.staging.teacheros.io.vn/public/library-images/hw-test-1.webp",
+		);
+		expect(
+			resolveAssignmentImageSrc(`  ${path}  `, "http://localhost:8100"),
+		).toBe("http://localhost:8100/public/library-images/hw-test-1.webp");
+		expect(resolveAssignmentImageSrc(path, "")).toBe(path);
+	});
+
 	it("returns trimmed https:// URLs unchanged", () => {
 		const external = "https://cdn.example.com/diagrams/park.png";
 		expect(resolveAssignmentImageSrc(external)).toBe(external);
 		expect(resolveAssignmentImageSrc(`  ${external}  `)).toBe(external);
 	});
 
-	it("rejects unregistered internal paths, http://, data:, and empty strings", () => {
+	it("rejects unregistered internal paths, invalid public paths, http://, data:, and empty strings", () => {
 		expect(resolveAssignmentImageSrc("")).toBe("");
 		expect(resolveAssignmentImageSrc("   ")).toBe("");
 		expect(resolveAssignmentImageSrc(null)).toBe("");
@@ -39,6 +52,12 @@ describe("resolveAssignmentImageSrc", () => {
 		expect(
 			resolveAssignmentImageSrc("/study-pack-images/unknown/missing.webp"),
 		).toBe("");
+		expect(
+			resolveAssignmentImageSrc("/public/library-images/../secret.webp"),
+		).toBe("");
+		expect(resolveAssignmentImageSrc("/public/library-images/bad.svg")).toBe(
+			"",
+		);
 		expect(resolveAssignmentImageSrc("http://example.com/a.png")).toBe("");
 		expect(
 			resolveAssignmentImageSrc("data:image/png;base64,iVBORw0KGgo="),
@@ -127,8 +146,10 @@ describe("shouldShowReadingIllustration", () => {
 });
 
 describe("study-pack seed image manifest integrity", () => {
-	it("registers every /study-pack-images/... reference found in seed JSON packs", () => {
-		const files = readdirSync(SEED_DIR).filter((f) => f.endsWith(".json"));
+	it("registers all 73 /study-pack-images/... references found in seed JSON packs", () => {
+		const files = readdirSync(SEED_DIR).filter(
+			(f) => f.endsWith(".json") && !f.endsWith("-manifest.json"),
+		);
 		const refs: string[] = [];
 		for (const file of files) {
 			const pack = JSON.parse(readFileSync(resolve(SEED_DIR, file), "utf-8"));
@@ -139,6 +160,8 @@ describe("study-pack seed image manifest integrity", () => {
 				}
 			}
 		}
+		expect(refs).toHaveLength(73);
+		expect(Object.keys(STUDY_PACK_IMAGE_REGISTRY)).toHaveLength(73);
 		expect(refs).toContain(
 			"/study-pack-images/first-step-gt2/b01-disney-middle-east.webp",
 		);

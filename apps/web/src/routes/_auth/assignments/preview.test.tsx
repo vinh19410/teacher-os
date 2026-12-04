@@ -156,12 +156,41 @@ describe("PreviewAssignmentRoute (#213)", () => {
 		expect(html).not.toContain("Đáp án đúng");
 	});
 
-	it("never renders the diagram image for non-diagram types (#269)", () => {
+	it("never renders leftover diagram/map image for non-reading non-image types (#269)", () => {
+		stubStorageWith(
+			JSON.stringify({
+				task: "s1",
+				genre: "form",
+				title: "QC-269 Listening Form",
+				band: "7.0",
+				source: "",
+				prompt: "",
+				note: "",
+				status: "draft",
+				skill: "listening",
+				part: "s1",
+				type: "form",
+				passage: "",
+				transcript: "Audio transcript.",
+				intro: "",
+				imageUrl: "https://example.com/leftover.png",
+				items: [
+					{ stem: "Year of the flood.", answer: "1834", opts: null, alts: "" },
+				],
+			}),
+		);
+		const html = renderToStaticMarkup(<PreviewAssignmentRoute />);
+		// The URL was left over from a map/diagram type — non-reading non-image types must strip it.
+		expect(html).not.toContain("leftover.png");
+		expect(html).not.toContain("<img");
+	});
+
+	it("renders ReadingIllustrationFigure for normal reading types with https or /public/library-images/ URLs", () => {
 		stubStorageWith(
 			JSON.stringify({
 				task: "p2",
 				genre: "tablecomp",
-				title: "QC-269 Table paper",
+				title: "Reading With Uploaded Illustration",
 				band: "7.0",
 				source: "",
 				prompt: "",
@@ -172,7 +201,7 @@ describe("PreviewAssignmentRoute (#213)", () => {
 				type: "tablecomp",
 				passage: "Passage text.",
 				intro: "",
-				imageUrl: "https://example.com/leftover.png",
+				imageUrl: "/public/library-images/hw-preview-1.webp",
 				items: [
 					{ stem: "Year of the flood.", answer: "1834", opts: null, alts: "" },
 				],
@@ -180,10 +209,8 @@ describe("PreviewAssignmentRoute (#213)", () => {
 		);
 		const html = renderToStaticMarkup(<PreviewAssignmentRoute />);
 		expect(html).toContain("Passage text.");
-		// The URL was pasted before the type switch — the renderer must still
-		// gate the image to the diagram type.
-		expect(html).not.toContain("leftover.png");
-		expect(html).not.toContain("<img");
+		expect(html).toContain('data-testid="reading-passage-illustration"');
+		expect(html).toContain("hw-preview-1.webp");
 	});
 
 	it("does not render an unsafe image URL even for a diagram draft (#269)", () => {

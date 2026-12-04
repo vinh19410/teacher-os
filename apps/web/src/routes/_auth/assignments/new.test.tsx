@@ -486,19 +486,57 @@ describe("NewAssignmentRoute (#218 v5)", () => {
 			expect(missing[0].fieldId).toBe("assignment-field-image");
 		});
 
-		it("ignores stale imageUrl on non-image types to avoid dead-end validation (#581)", () => {
-			const readingTfngWithStaleImg: ComposerValue = {
+		it("ignores stale imageUrl on non-image listening/form type to avoid dead-end validation (#581)", () => {
+			const listeningFormWithStaleImg: ComposerValue = {
+				...blankWritingReady,
+				skill: "listening",
+				part: "s1",
+				type: "form",
+				title: "Listening Test",
+				audioName: "track.mp3",
+				imageUrl: "http://insecure.com/old.png",
+				items: [{ stem: "Q1", answer: "yes", opts: null, alts: "" }],
+			};
+			const missing = missingRequirementsFor(
+				listeningFormWithStaleImg,
+				"draft",
+			);
+			expect(missing.some((m) => m.id === "imageUrl")).toBe(false);
+		});
+
+		it("validates optional reading passage illustration URL on non-diagram reading", () => {
+			const baseReading: ComposerValue = {
 				...blankWritingReady,
 				skill: "reading",
 				part: "p1",
 				type: "tfng",
 				title: "Reading Test",
 				passage: "<p>Passage</p>",
-				imageUrl: "http://insecure.com/old.png",
-				items: [{ stem: "Q1", answer: "", opts: null, alts: "" }],
+				items: [{ stem: "Q1", answer: "TRUE", opts: null, alts: "" }],
 			};
-			const missing = missingRequirementsFor(readingTfngWithStaleImg, "draft");
-			expect(missing.some((m) => m.id === "imageUrl")).toBe(false);
+			expect(
+				missingRequirementsFor({ ...baseReading, imageUrl: "" }, "ready").some(
+					(m) => m.id === "imageUrl",
+				),
+			).toBe(false);
+			expect(
+				missingRequirementsFor(
+					{ ...baseReading, imageUrl: "/public/library-images/hw-1.webp" },
+					"ready",
+				).some((m) => m.id === "imageUrl"),
+			).toBe(false);
+			expect(
+				missingRequirementsFor(
+					{ ...baseReading, imageUrl: "https://cdn.example.com/pic.webp" },
+					"ready",
+				).some((m) => m.id === "imageUrl"),
+			).toBe(false);
+			const bad = missingRequirementsFor(
+				{ ...baseReading, imageUrl: "http://insecure.com/pic.png" },
+				"draft",
+			);
+			expect(bad.map((m) => m.id)).toEqual(["imageUrl"]);
+			expect(bad[0].fieldId).toBe("assignment-field-image");
 		});
 
 		it("requires audio file for listening in ready status", () => {

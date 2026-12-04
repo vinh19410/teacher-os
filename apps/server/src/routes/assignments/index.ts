@@ -1,9 +1,20 @@
 import type { CreatedResponse } from "@teacher-os/api/contracts";
 import {
+	ASSIGNMENT_IMAGE_UPLOAD_MAX_BYTES,
+	ASSIGNMENT_IMAGE_UPLOAD_MIME,
 	assignmentGradeSchema,
 	assignmentPromptCreateSchema,
 	assignmentPromptUpdateSchema,
 } from "@teacher-os/api/contracts";
+import {
+	normalizeMediaType,
+	sanitizeMediaFileName,
+} from "@teacher-os/api/lib/quiz-media";
+import {
+	MATERIAL_MAGIC_PEEK_BYTES,
+	matchesMaterialMagic,
+	materialExtensionMatches,
+} from "@teacher-os/api/material-contracts";
 import { canPublishGrade } from "@teacher-os/auth/role";
 import { assignment } from "@teacher-os/db/schema/assignment";
 import { assignmentPrompt } from "@teacher-os/db/schema/assignment-prompt";
@@ -17,13 +28,15 @@ import {
 	deleteAssignmentPrompt,
 	updateAssignmentPrompt,
 } from "../../lib/assignments/assignment-service";
-import type { MediaStore } from "../../lib/media-store";
+import { MediaSizeMismatchError, type MediaStore } from "../../lib/media-store";
 import {
 	emitNotifications,
 	notificationDepsFrom,
 } from "../../lib/notifications/emit";
 import { gradeReturnedEvent } from "../../lib/notifications/templates";
+import { type PeekedStream, peekStream } from "../../lib/peek-stream";
 import { serveStudyPackAudio } from "../../lib/study-pack-audio";
+import { LIBRARY_IMAGE_R2_PREFIX } from "../public-library-images";
 import { loadSnapshot } from "../snapshot";
 import { testsRoutes } from "./tests";
 
@@ -244,6 +257,110 @@ export function assignmentRoutes(deps: {
 			getLibraryAudioStore: deps.getLibraryAudioStore,
 			fetchExternalAudio: deps.fetchExternalAudio,
 		});
+	});
+
+	routes.put("/images", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		if (ctx.role !== undefined && !canPublishGrade(ctx.role)) {
+			return c.json({ error: "forbidden", code: "FORBIDDEN" }, 403);
+		}
+		const store = deps.getLibraryAudioStore?.();
+		if (!store) {
+			await c.req.raw.body?.cancel().catch(() => undefined);
+			return c.json({ error: "image storage unavailable" }, 503);
+		}
+
+		const lengthHeader = c.req.header("Content-Length");
+		const size =
+			lengthHeader !== undefined && /^\d+$/.test(lengthHeader)
+				? Number(lengthHeader)
+				: Number.NaN;
+		if (!Number.isSafeInteger(size)) {
+			await c.req.raw.body?.cancel().catch(() => undefined);
+			return c.json({ error: "length required" }, 411);
+		}
+		if (size === 0) {
+			await c.req.raw.body?.cancel().catch(() => undefined);
+			return c.json({ error: "empty file" }, 400);
+		}
+		if (size > ASSIGNMENT_IMAGE_UPLOAD_MAX_BYTES) {
+			await c.req.raw.body?.cancel().catch(() => undefined);
+			return c.json({ error: "payload too large" }, 413);
+		}
+
+		const contentType = normalizeMediaType(c.req.header("Content-Type") ?? "");
+		const ext = Object.hasOwn(ASSIGNMENT_IMAGE_UPLOAD_MIME, contentType)
+			? ASSIGNMENT_IMAGE_UPLOAD_MIME[contentType]
+			: undefined;
+		if (!ext) {
+			await c.req.raw.body?.cancel().catch(() => undefined);
+			return c.json({ error: "unsupported image type" }, 415);
+		}
+
+		let fileName: string | null = null;
+		try {
+			fileName = sanitizeMediaFileName(
+				decodeURIComponent(c.req.header("X-File-Name") ?? ""),
+			);
+		} catch {
+			fileName = null;
+		}
+		const body = c.req.raw.body;
+		if (!fileName || body === null) {
+			await body?.cancel().catch(() => undefined);
+			return c.json({ error: "invalid file name" }, 400);
+		}
+		if (!materialExtensionMatches(fileName, contentType)) {
+			await body.cancel().catch(() => undefined);
+			return c.json({ error: "unsupported image extension" }, 415);
+		}
+
+		let peeked: PeekedStream;
+		try {
+			peeked = await peekStream(
+				body,
+				Math.min(MATERIAL_MAGIC_PEEK_BYTES, size + 1),
+			);
+		} catch (error) {
+			console.error("[assignments] image upload stream failed", { error });
+			return c.json({ error: "upload failed" }, 500);
+		}
+		if (
+			(peeked.ended && peeked.readBytes !== size) ||
+			peeked.readBytes > size
+		) {
+			await peeked.abort("size mismatch");
+			return c.json({ error: "size mismatch" }, 400);
+		}
+		if (!matchesMaterialMagic(contentType, peeked.head)) {
+			await peeked.abort("unsupported file type");
+			return c.json({ error: "unsupported image magic" }, 415);
+		}
+
+		const storedFilename = `hw-${crypto.randomUUID()}.${ext}`;
+		const key = `${LIBRARY_IMAGE_R2_PREFIX}${storedFilename}`;
+		try {
+			await store.put(key, peeked.stream, { size, contentType });
+		} catch (error) {
+			await peeked.abort("store error");
+			await store.delete(key).catch(() => undefined);
+			if (error instanceof MediaSizeMismatchError) {
+				return c.json({ error: "size mismatch" }, 400);
+			}
+			console.error("[assignments] store image failed", { error, key });
+			return c.json({ error: "upload failed" }, 500);
+		}
+
+		return c.json(
+			{
+				imageUrl: `/public/library-images/${storedFilename}`,
+				filename: storedFilename,
+				contentType,
+				sizeBytes: size,
+			},
+			201,
+		);
 	});
 
 	// Full-test builder CRUD — mount con để tự nằm trong kernel mount
