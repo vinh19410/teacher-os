@@ -1670,4 +1670,183 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 			example: "In the long run, consistency matters.",
 		});
 	});
+
+	test("student vocab image endpoint & session-data expose hasImage/synonyms, enforce IDOR/allowlist/magic bytes, and proxy library pictureUrl (#1149)", async () => {
+		const pngHeader = new Uint8Array([
+			0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+			0x49, 0x48, 0x44, 0x52,
+		]);
+		const deckId = "deck-img-syn-1";
+		const nowDate = new Date("2026-10-16T00:00:00Z");
+		await libsql.insert(schema.vocabDeck).values({
+			id: deckId,
+			orgId: "org-1",
+			classId: "class-enrolled",
+			title: "Deck Image & Synonyms",
+			lang: "en",
+			createdAt: nowDate,
+			updatedAt: nowDate,
+		});
+		const r2ImageKey = "vocab-img/org-1/w-img-r2/uuid-1";
+		mediaStore.objects.set(r2ImageKey, {
+			bytes: pngHeader,
+			contentType: "image/png",
+		});
+
+		await libsql.insert(schema.vocabWord).values([
+			{
+				id: "w-img-r2",
+				deckId,
+				word: "resilient",
+				translation: "kiên cường",
+				imageKey: r2ImageKey,
+				synonyms: JSON.stringify(["tough", "adaptable"]),
+				sortOrder: 0,
+			},
+			{
+				id: "w-img-proxy",
+				deckId,
+				word: "teacher",
+				translation: "giáo viên",
+				imageUrl:
+					"https://mochien3.1-api.mochidemy.com/public/images/question/teacher.png",
+				sortOrder: 1,
+			},
+			{
+				id: "w-img-evil",
+				deckId,
+				word: "blocked",
+				translation: "bị chặn",
+				imageUrl: "https://evil.example.com/pic.png",
+				sortOrder: 2,
+			},
+		]);
+
+		// Un-enrolled class deck for IDOR check
+		await libsql.insert(schema.vocabDeck).values({
+			id: "deck-img-foreign",
+			orgId: "org-1",
+			classId: "class-other",
+			title: "Other Class Deck",
+			lang: "en",
+			createdAt: nowDate,
+			updatedAt: nowDate,
+		});
+		await libsql.insert(schema.vocabWord).values({
+			id: "w-img-foreign",
+			deckId: "deck-img-foreign",
+			word: "secret",
+			translation: "bí mật",
+			imageKey: r2ImageKey,
+			sortOrder: 0,
+		});
+
+		// 1) Session-data includes hasImage and synonyms
+		const sessionRes = await app.request(
+			`/api/student/vocab/decks/${deckId}/session-data`,
+			{ headers: { "x-test-user": "studentA" } },
+		);
+		expect(sessionRes.status).toBe(200);
+		const sessionData = vocabSessionDataSchema.parse(await sessionRes.json());
+		expect(sessionData.cards[0]).toMatchObject({
+			wordId: "w-img-r2",
+			hasAudio: false,
+			hasImage: true,
+			synonyms: ["tough", "adaptable"],
+		});
+		expect(sessionData.cards[1]).toMatchObject({
+			wordId: "w-img-proxy",
+			hasImage: true,
+			synonyms: [],
+		});
+
+		// 2) Student serves R2 image and enforces IDOR (404 on foreign or un-enrolled deck)
+		const r2Res = await app.request("/api/student/vocab/image/w-img-r2", {
+			headers: { "x-test-user": "studentA" },
+		});
+		expect(r2Res.status).toBe(200);
+		expect(r2Res.headers.get("Content-Type")).toBe("image/png");
+		expect(new Uint8Array(await r2Res.arrayBuffer())).toEqual(pngHeader);
+
+		const foreignRes = await app.request(
+			"/api/student/vocab/image/w-img-foreign",
+			{ headers: { "x-test-user": "studentA" } },
+		);
+		expect(foreignRes.status).toBe(404);
+
+		// 3) Student proxies allowlisted imageUrl, blocks SVG/evil hosts
+		const fetchSpy = vi
+			.spyOn(globalThis, "fetch")
+			.mockImplementationOnce(
+				async () =>
+					new Response(pngHeader, {
+						status: 200,
+						headers: { "content-type": "image/png" },
+					}),
+			)
+			.mockImplementationOnce(
+				async () =>
+					new Response("<svg></svg>", {
+						status: 200,
+						headers: { "content-type": "image/svg+xml" },
+					}),
+			);
+		try {
+			const proxyRes = await app.request(
+				"/api/student/vocab/image/w-img-proxy",
+				{ headers: { "x-test-user": "studentA" } },
+			);
+			expect(proxyRes.status).toBe(200);
+			expect(proxyRes.headers.get("Content-Type")).toBe("image/png");
+
+			// SVG upstream rejected -> 404
+			const svgRes = await app.request("/api/student/vocab/image/w-img-proxy", {
+				headers: { "x-test-user": "studentA" },
+			});
+			expect(svgRes.status).toBe(404);
+
+			// Non-allowlisted host -> 404 without calling fetch
+			const evilRes = await app.request("/api/student/vocab/image/w-img-evil", {
+				headers: { "x-test-user": "studentA" },
+			});
+			expect(evilRes.status).toBe(404);
+			expect(fetchSpy).toHaveBeenCalledTimes(2);
+		} finally {
+			fetchSpy.mockRestore();
+		}
+
+		// 4) Library word with pictureUrl (already provisioned card for studentZero from previous test or direct insert)
+		await libsql
+			.update(schema.vocabLibraryWord)
+			.set({
+				pictureUrl:
+					"https://mochien3.1-api.mochidemy.com/public/images/question/eco1.png",
+			})
+			.where(eq(schema.vocabLibraryWord.id, "libword-366-1"));
+
+		const libSessionRes = await app.request(
+			"/api/student/vocab/decks/libdeck-366-1/session-data",
+			{ headers: { "x-test-user": "studentZero" } },
+		);
+		const libSession = vocabSessionDataSchema.parse(await libSessionRes.json());
+		expect(libSession.cards[0]?.hasImage).toBe(true);
+		expect(libSession.cards[0]?.synonyms).toEqual([]);
+
+		const libFetchSpy = vi.spyOn(globalThis, "fetch").mockImplementationOnce(
+			async () =>
+				new Response(pngHeader, {
+					status: 200,
+					headers: { "content-type": "image/png" },
+				}),
+		);
+		try {
+			const libImgRes = await app.request(
+				"/api/student/vocab/image/libword-366-1",
+				{ headers: { "x-test-user": "studentZero" } },
+			);
+			expect(libImgRes.status).toBe(200);
+		} finally {
+			libFetchSpy.mockRestore();
+		}
+	});
 });

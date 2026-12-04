@@ -203,6 +203,18 @@ test.describe
 					args: [clonedDeck1Id, clonedDeck2Id],
 				});
 				expect(Number(audioWords.rows[0]?.cnt)).toBeGreaterThan(0);
+
+				const libImgWords = await dbCheck.execute({
+					sql: "SELECT COUNT(*) AS cnt FROM vocab_library_word WHERE deck_id IN (?, ?) AND picture_url IS NOT NULL AND length(picture_url) > 0",
+					args: [libDeck1Id, libDeck2Id],
+				});
+				const clonedImgWords = await dbCheck.execute({
+					sql: "SELECT COUNT(*) AS cnt FROM vocab_word WHERE deck_id IN (?, ?) AND image_url IS NOT NULL AND length(image_url) > 0",
+					args: [clonedDeck1Id, clonedDeck2Id],
+				});
+				expect(Number(clonedImgWords.rows[0]?.cnt)).toBe(
+					Number(libImgWords.rows[0]?.cnt),
+				);
 			} finally {
 				dbCheck.close();
 			}
@@ -290,10 +302,11 @@ test.describe
 			await page.getByTestId(`vocab-deck-card-${clonedDeck1Id}`).click();
 			const sessionDataRes = await sessionDataPromise;
 			const sessionDataJson = (await sessionDataRes.json()) as {
-				cards: Array<{ hasAudio?: boolean }>;
+				cards: Array<{ hasAudio?: boolean; hasImage?: boolean }>;
 			};
 			expect(sessionDataJson.cards.length).toBeGreaterThan(0);
 			expect(sessionDataJson.cards.some((c) => c.hasAudio === true)).toBe(true);
+			expect(sessionDataJson.cards.some((c) => c.hasImage === true)).toBe(true);
 
 			await expect(page.getByTestId("vocab-deck-detail")).toBeVisible();
 			// Deck mới tinh: Ôn tập disabled kèm title giải thích (#372, review I1)

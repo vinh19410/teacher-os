@@ -1,5 +1,8 @@
 import { Button } from "@teacher-os/ui/components/button";
 import { Badge } from "@/components/ui/badge";
+import { VocabWordAudioControl } from "./vocab-pronunciation-buttons";
+import { VocabSynonymsList } from "./vocab-synonyms-list";
+import { VocabWordImage } from "./vocab-word-image";
 
 function formatPos(pos?: string | null): string | null {
 	const trimmed = pos?.trim();
@@ -10,24 +13,34 @@ function formatPos(pos?: string | null): string | null {
 }
 
 export function PromptSelfCheck({
+	wordId,
 	word,
 	ipa,
 	translation,
 	entryType,
 	pos,
 	example,
+	lang,
+	hasAudio = false,
+	hasImage = false,
+	synonyms,
 	isRevealed,
 	disabled,
 	onReveal,
 	onRemembered,
 	onForgot,
 }: {
+	wordId?: string;
 	word: string;
 	ipa: string | null;
 	translation: string;
 	entryType?: "word" | "chunk";
 	pos?: string | null;
 	example?: string | null;
+	lang?: string;
+	hasAudio?: boolean;
+	hasImage?: boolean;
+	synonyms?: readonly string[];
 	isRevealed: boolean;
 	disabled: boolean;
 	onReveal: () => void;
@@ -76,20 +89,45 @@ export function PromptSelfCheck({
 				{ipa ? (
 					<p className="mt-1 font-mono text-muted-foreground text-sm">{ipa}</p>
 				) : null}
+				{wordId ? (
+					<div className="mt-4 flex justify-center">
+						<VocabWordAudioControl
+							wordId={wordId}
+							word={word}
+							lang={lang}
+							hasAudio={hasAudio}
+							testIdPrefix="vocab-selfcheck-audio"
+							disabled={disabled}
+						/>
+					</div>
+				) : null}
 
 				{isRevealed ? (
-					<div className="mt-6 border-border border-t pt-4">
-						<p className="font-mono text-[11px] text-muted-foreground uppercase tracking-[0.15em]">
-							Nghĩa
-						</p>
-						<p
-							data-testid="vocab-selfcheck-translation"
-							className="mt-1 font-semibold text-foreground text-lg"
-						>
-							{translation}
-						</p>
+					<div className="mt-6 space-y-3 border-border border-t pt-4">
+						{wordId && hasImage ? (
+							<div className="flex justify-center">
+								<VocabWordImage
+									wordId={wordId}
+									alt={word}
+									hasImage={hasImage}
+									size="feedback"
+									testId="vocab-selfcheck-image"
+								/>
+							</div>
+						) : null}
+						<div>
+							<p className="font-mono text-[11px] text-muted-foreground uppercase tracking-[0.15em]">
+								Nghĩa
+							</p>
+							<p
+								data-testid="vocab-selfcheck-translation"
+								className="mt-1 font-semibold text-foreground text-lg"
+							>
+								{translation}
+							</p>
+						</div>
 						{trimmedExample ? (
-							<div className="mt-3">
+							<div>
 								<p className="font-mono text-[11px] text-muted-foreground uppercase tracking-[0.15em]">
 									Ví dụ
 								</p>
@@ -101,6 +139,11 @@ export function PromptSelfCheck({
 								</p>
 							</div>
 						) : null}
+						<VocabSynonymsList
+							synonyms={synonyms}
+							align="center"
+							testId="vocab-selfcheck-synonyms"
+						/>
 					</div>
 				) : null}
 			</div>

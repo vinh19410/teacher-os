@@ -162,7 +162,8 @@ describe("built-in vocab library routes (/api/kernel/vocab-library/*, #361)", ()
 				translation: "Giáo viên",
 				sentenceVi: "Cô ấy là giáo viên.",
 				sentenceEn: "She is a teacher.",
-				pictureUrl: null,
+				pictureUrl:
+					"https://mochien3.1-api.mochidemy.com/public/images/question/teacher.png",
 				audioUrl:
 					"https://mochien3.1-api.mochidemy.com/public/audios/question/teacher.mp3",
 				sortOrder: 0,
@@ -506,6 +507,11 @@ describe("built-in vocab library routes (/api/kernel/vocab-library/*, #361)", ()
 			"https://mochien3.1-api.mochidemy.com/public/audios/question/teacher.mp3",
 		);
 		expect(teacherWords.words[0]?.audioKey).toBeNull();
+		expect(teacherWords.words[0]?.imageUrl).toBe(
+			"https://mochien3.1-api.mochidemy.com/public/images/question/teacher.png",
+		);
+		expect(teacherWords.words[0]?.imageKey).toBeNull();
+		expect(teacherWords.words[0]?.synonyms).toEqual([]);
 
 		// Re-cloning libdeck-101 succeeds and reports libdeck-101 in duplicates[]
 		const resReclone = await app.request("/api/kernel/vocab-library/clone", {

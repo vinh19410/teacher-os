@@ -13,6 +13,9 @@ import { buttonVariants } from "@teacher-os/ui/components/button";
 import { StudentShell } from "@/components/layout/student-shell";
 import Loader from "@/components/loader";
 import { Badge } from "@/components/ui/badge";
+import { VocabWordAudioControl } from "@/components/vocab/vocab-pronunciation-buttons";
+import { VocabSynonymsList } from "@/components/vocab/vocab-synonyms-list";
+import { VocabWordImage } from "@/components/vocab/vocab-word-image";
 import { useStudentMe } from "@/lib/repos/student";
 import { useVocabSessionData } from "@/lib/repos/vocab";
 
@@ -229,55 +232,82 @@ function VocabDeckDetailPage() {
 									<div
 										key={card.id}
 										data-testid="vocab-deck-word-row"
-										className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 text-sm"
+										className="flex flex-wrap items-start justify-between gap-3 px-5 py-3.5 text-sm"
 									>
-										<div className="min-w-0 flex-1">
-											<div className="flex flex-wrap items-center gap-2">
-												<span className="font-semibold text-foreground">
-													{card.word}
-												</span>
-												{card.entryType === "chunk" ? (
-													<Badge
-														variant="secondary"
-														data-testid="vocab-card-entry-type"
-													>
-														Chunk
-													</Badge>
-												) : card.entryType === "word" ? (
-													<Badge
-														variant="outline"
-														data-testid="vocab-card-entry-type"
-													>
-														Word
-													</Badge>
-												) : null}
-												{formattedPos ? (
-													<span
-														data-testid="vocab-card-pos"
-														className="font-mono text-muted-foreground text-xs"
-													>
-														{formattedPos}
-													</span>
-												) : null}
-												{card.ipa ? (
-													<span className="font-mono text-muted-foreground text-xs">
-														{card.ipa}
-													</span>
-												) : null}
-											</div>
-											<p className="mt-0.5 text-muted-foreground">
-												{card.translation}
-											</p>
-											{trimmedExample ? (
-												<p
-													data-testid="vocab-card-example"
-													className="mt-1 text-muted-foreground text-xs italic"
-												>
-													Ví dụ: {trimmedExample}
-												</p>
+										<div className="flex min-w-0 flex-1 items-start gap-3">
+											{card.hasImage ? (
+												<VocabWordImage
+													wordId={card.wordId}
+													alt={card.word}
+													hasImage={card.hasImage}
+													size="thumb"
+													lazy
+													testId={`vocab-deck-word-image-${card.wordId}`}
+												/>
 											) : null}
+											<div className="min-w-0 flex-1">
+												<div className="flex flex-wrap items-center gap-2">
+													<span className="font-semibold text-foreground">
+														{card.word}
+													</span>
+													<VocabWordAudioControl
+														wordId={card.wordId}
+														word={card.word}
+														lang={data.deck.lang}
+														hasAudio={card.hasAudio === true}
+														testIdPrefix={`vocab-deck-word-audio-${card.wordId}`}
+														variant="compact"
+														autoFetch={false}
+													/>
+													{card.entryType === "chunk" ? (
+														<Badge
+															variant="secondary"
+															data-testid="vocab-card-entry-type"
+														>
+															Chunk
+														</Badge>
+													) : card.entryType === "word" ? (
+														<Badge
+															variant="outline"
+															data-testid="vocab-card-entry-type"
+														>
+															Word
+														</Badge>
+													) : null}
+													{formattedPos ? (
+														<span
+															data-testid="vocab-card-pos"
+															className="font-mono text-muted-foreground text-xs"
+														>
+															{formattedPos}
+														</span>
+													) : null}
+													{card.ipa ? (
+														<span className="font-mono text-muted-foreground text-xs">
+															{card.ipa}
+														</span>
+													) : null}
+												</div>
+												<p className="mt-0.5 text-muted-foreground">
+													{card.translation}
+												</p>
+												{trimmedExample ? (
+													<p
+														data-testid="vocab-card-example"
+														className="mt-1 text-muted-foreground text-xs italic"
+													>
+														Ví dụ: {trimmedExample}
+													</p>
+												) : null}
+												<VocabSynonymsList
+													synonyms={card.synonyms}
+													align="left"
+													testId={`vocab-deck-word-synonyms-${card.wordId}`}
+													className="mt-1.5"
+												/>
+											</div>
 										</div>
-										<span className="rounded-full rounded-md bg-muted px-2.5 py-0.5 font-mono text-[10px] text-muted-foreground uppercase">
+										<span className="shrink-0 rounded-full rounded-md bg-muted px-2.5 py-0.5 font-mono text-[10px] text-muted-foreground uppercase">
 											{card.state === "new" ? "Mới" : `Level ${card.level}`}
 										</span>
 									</div>

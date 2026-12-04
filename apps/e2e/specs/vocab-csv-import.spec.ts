@@ -1,9 +1,69 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { deflateSync } from "node:zlib";
 import { type Client, createClient } from "@libsql/client";
 import { expect, type Page, test } from "@playwright/test";
 import { signUpViaApi, verifyStudentEmailFromMailLog } from "./helpers";
 import { LMS_ORIGIN, STUDENT_BASE_URL, TEACHER_BASE_URL } from "./origins";
+
+const AUDIO_SAMPLE = readFileSync(
+	new URL("../fixtures/speaking-sample.mp3", import.meta.url),
+);
+
+function crc32(buf: Uint8Array): number {
+	let crc = 0xffffffff;
+	for (const byte of buf) {
+		crc ^= byte;
+		for (let k = 0; k < 8; k += 1) {
+			crc = (crc >>> 1) ^ ((crc & 1) !== 0 ? 0xedb88320 : 0);
+		}
+	}
+	return (crc ^ 0xffffffff) >>> 0;
+}
+
+function pngChunk(type: string, data: Uint8Array): Buffer {
+	const len = Buffer.alloc(4);
+	len.writeUInt32BE(data.length, 0);
+	const typeAndData = Buffer.concat([Buffer.from(type, "ascii"), data]);
+	const crc = Buffer.alloc(4);
+	crc.writeUInt32BE(crc32(typeAndData), 0);
+	return Buffer.concat([len, typeAndData, crc]);
+}
+
+function makeSolidPngBuffer(
+	width = 64,
+	height = 64,
+	rgb: [number, number, number] = [34, 139, 120],
+): Buffer {
+	const signature = Buffer.from([
+		0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+	]);
+	const ihdr = Buffer.alloc(13);
+	ihdr.writeUInt32BE(width, 0);
+	ihdr.writeUInt32BE(height, 4);
+	ihdr[8] = 8;
+	ihdr[9] = 2;
+	const rowSize = 1 + width * 3;
+	const raw = Buffer.alloc(rowSize * height);
+	for (let y = 0; y < height; y += 1) {
+		const offset = y * rowSize;
+		raw[offset] = 0;
+		for (let x = 0; x < width; x += 1) {
+			const px = offset + 1 + x * 3;
+			raw[px] = rgb[0];
+			raw[px + 1] = rgb[1];
+			raw[px + 2] = rgb[2];
+		}
+	}
+	return Buffer.concat([
+		signature,
+		pngChunk("IHDR", ihdr),
+		pngChunk("IDAT", deflateSync(raw)),
+		pngChunk("IEND", Buffer.alloc(0)),
+	]);
+}
+
+const IMAGE_SAMPLE = makeSolidPngBuffer();
 
 /**
  * Vocab CSV Import & Lesson/Chunk Alignment E2E (#815):
@@ -62,7 +122,13 @@ async function captureViewportShots(
 		await page.setViewportSize({ width, height });
 		await page.waitForTimeout(150);
 		await assertNoHorizontalOverflow(page, `${prefix}-${theme}-${vp}`);
-		if (process.env.SAVE_POT_SCREENSHOTS === "1") {
+		if (process.env.SAVE_1149_SCREENSHOTS === "1") {
+			mkdirSync(POT_SCREENSHOT_DIR, { recursive: true });
+			await page.screenshot({
+				path: `${POT_SCREENSHOT_DIR}/1149-${prefix}-${theme}-${vp}.png`,
+				fullPage: false,
+			});
+		} else if (process.env.SAVE_POT_SCREENSHOTS === "1") {
 			mkdirSync(POT_SCREENSHOT_DIR, { recursive: true });
 			await page.screenshot({
 				path: `${POT_SCREENSHOT_DIR}/815-${prefix}-${theme}-${vp}.png`,
@@ -70,6 +136,9 @@ async function captureViewportShots(
 			});
 		}
 	}
+	await page.setViewportSize({ width: 320, height: 568 });
+	await page.waitForTimeout(100);
+	await assertNoHorizontalOverflow(page, `${prefix}-${theme}-320px`);
 	await page.setViewportSize({ width: 1440, height: 900 });
 }
 
@@ -78,6 +147,9 @@ test.describe
 		let orgId = "";
 		let studentId = "";
 		let deckId = "";
+		let introduceWordId = "";
+		let sociableWordId = "";
+		let appendedWordId = "";
 
 		test("teacher imports lesson CSV, appends via editor, and suggests deck to student", async ({
 			page,
@@ -135,6 +207,7 @@ test.describe
 				"Lesson 01 – Friends & Introductions",
 			);
 			await expect(preview).toContainText("16 từ đơn · 12 cụm từ");
+			await expect(preview).toContainText("outgoing, friendly");
 			await expect(preview).toContainText("+8 từ/cụm nữa");
 
 			await page.getByTestId("vocab-csv-submit-btn").click();
@@ -190,8 +263,8 @@ test.describe
 
 			await page.getByTestId("vocab-editor-import-csv-btn").click();
 			const appendCsv = [
-				"Type,Word / Chunk,IPA,Part of speech,Vietnamese,Example",
-				"Chunk,keep in touch,,,giữ liên lạc,Let's keep in touch after class.",
+				"Type,Word / Chunk,IPA,Part of speech,Vietnamese,Example,Synonyms",
+				'Chunk,keep in touch,,,giữ liên lạc,Let\'s keep in touch after class.,"stay in contact, maintain contact"',
 			].join("\n");
 			await page.getByTestId("vocab-csv-file-input").setInputFiles({
 				name: "append-extra.csv",
@@ -201,13 +274,145 @@ test.describe
 			await expect(page.getByTestId("vocab-csv-preview")).toContainText(
 				"keep in touch",
 			);
+			await expect(page.getByTestId("vocab-csv-preview")).toContainText(
+				"stay in contact, maintain contact",
+			);
 			await page.getByTestId("vocab-csv-submit-btn").click();
 			await expect(editorRows).toHaveCount(29, { timeout: 15_000 });
 			await expect(editorRows.nth(28).getByLabel("Từ vựng")).toHaveValue(
 				"keep in touch",
 			);
 
+			const dbWords = openDb();
+			try {
+				const rows = await dbWords.execute({
+					sql: "SELECT id, word FROM vocab_word WHERE deck_id = ? ORDER BY sort_order ASC",
+					args: [deckId],
+				});
+				for (const r of rows.rows) {
+					if (r && typeof r === "object" && "id" in r && "word" in r) {
+						if (r.word === "introduce") introduceWordId = String(r.id);
+						if (r.word === "sociable") sociableWordId = String(r.id);
+						if (r.word === "keep in touch") appendedWordId = String(r.id);
+					}
+				}
+				expect(introduceWordId.length).toBeGreaterThan(0);
+				expect(sociableWordId.length).toBeGreaterThan(0);
+				expect(appendedWordId.length).toBeGreaterThan(0);
+			} finally {
+				dbWords.close();
+			}
+
+			// Kiểm tra synonym chips từ CSV trên dòng vừa append, và kiểm tra upload + xoá ảnh/audio trên dòng đó.
+			const appendedRow = page.getByTestId(`vocab-word-row-${appendedWordId}`);
+			await expect(
+				appendedRow.getByTestId(`vocab-synonyms-chips-${appendedWordId}`),
+			).toContainText("stay in contact");
+			await expect(
+				appendedRow.getByTestId(`vocab-synonyms-chips-${appendedWordId}`),
+			).toContainText("maintain contact");
+			await appendedRow
+				.getByTestId(`vocab-image-input-${appendedWordId}`)
+				.setInputFiles({
+					name: "keep-in-touch.png",
+					mimeType: "image/png",
+					buffer: IMAGE_SAMPLE,
+				});
+			await expect(appendedRow.getByText("Đã có ảnh")).toBeVisible({
+				timeout: 20_000,
+			});
+			await appendedRow
+				.getByTestId(`vocab-delete-image-${appendedWordId}`)
+				.click();
+			await expect(
+				appendedRow.getByTestId(`vocab-image-preview-${appendedWordId}`),
+			).toHaveCount(0, { timeout: 15_000 });
+			await expect(
+				appendedRow.getByTestId(`vocab-image-dropzone-${appendedWordId}`),
+			).not.toHaveAttribute("aria-disabled", "true");
+
+			await appendedRow.getByTestId("media-dropzone-input").setInputFiles({
+				name: "keep-in-touch.mp3",
+				mimeType: "audio/mpeg",
+				buffer: AUDIO_SAMPLE,
+			});
+			await expect(appendedRow.getByText("Đã có audio")).toBeVisible({
+				timeout: 20_000,
+			});
+			await expect(
+				appendedRow.getByTestId(`vocab-image-dropzone-${appendedWordId}`),
+			).not.toHaveAttribute("aria-disabled", "true");
+			await appendedRow
+				.getByTestId(`vocab-delete-audio-${appendedWordId}`)
+				.click();
+			await expect(
+				appendedRow.getByTestId(`vocab-delete-audio-${appendedWordId}`),
+			).toHaveCount(0, { timeout: 15_000 });
+			await expect(
+				appendedRow.getByTestId(`vocab-image-dropzone-${appendedWordId}`),
+			).not.toHaveAttribute("aria-disabled", "true");
+
+			// Trên từ đầu tiên ("introduce"): thêm từ đồng nghĩa bằng UI chip, upload ảnh + audio để học viên học.
+			const introduceRow = page.getByTestId(
+				`vocab-word-row-${introduceWordId}`,
+			);
+			await introduceRow.scrollIntoViewIfNeeded();
+			const synInput = introduceRow.getByTestId(
+				`vocab-synonyms-${introduceWordId}`,
+			);
+			await synInput.fill("present");
+			await synInput.press("Enter");
+			await expect(
+				introduceRow.getByTestId(`vocab-synonyms-chips-${introduceWordId}`),
+			).toContainText("present");
+			await introduceRow
+				.getByTestId(`vocab-save-word-${introduceWordId}`)
+				.click();
+			await expect(
+				introduceRow.getByTestId(`vocab-save-word-${introduceWordId}`),
+			).toHaveText("Lưu", { timeout: 15_000 });
+			await expect(
+				introduceRow.getByTestId(`vocab-save-word-${introduceWordId}`),
+			).toBeDisabled({ timeout: 15_000 });
+			await expect(
+				introduceRow.getByTestId(`vocab-image-dropzone-${introduceWordId}`),
+			).not.toHaveAttribute("aria-disabled", "true");
+
+			await introduceRow
+				.getByTestId(`vocab-image-input-${introduceWordId}`)
+				.setInputFiles({
+					name: "introduce.png",
+					mimeType: "image/png",
+					buffer: IMAGE_SAMPLE,
+				});
+			await expect(introduceRow.getByText("Đã có ảnh")).toBeVisible({
+				timeout: 20_000,
+			});
+			await expect(
+				introduceRow.getByTestId(`vocab-image-preview-${introduceWordId}`),
+			).toBeVisible({ timeout: 20_000 });
+			await expect(
+				introduceRow.getByTestId(`vocab-image-dropzone-${introduceWordId}`),
+			).not.toHaveAttribute("aria-disabled", "true");
+
+			await introduceRow.getByTestId("media-dropzone-input").setInputFiles({
+				name: "introduce.mp3",
+				mimeType: "audio/mpeg",
+				buffer: AUDIO_SAMPLE,
+			});
+			await expect(introduceRow.getByText("Đã có audio")).toBeVisible({
+				timeout: 20_000,
+			});
+			await expect(
+				introduceRow.getByTestId(`vocab-preview-audio-${introduceWordId}`),
+			).toBeVisible();
+
 			await captureViewportShots(page, "teacher-editor", "light");
+			await page.evaluate(() => document.documentElement.classList.add("dark"));
+			await captureViewportShots(page, "teacher-editor", "dark");
+			await page.evaluate(() =>
+				document.documentElement.classList.remove("dark"),
+			);
 			await page.getByRole("button", { name: "Hoàn tất" }).click();
 
 			await expect(page.getByTestId(`vocab-deck-row-${deckId}`)).toContainText(
@@ -282,6 +487,22 @@ test.describe
 				}),
 			).toContainText("Chunk");
 
+			await expect(
+				page.getByTestId(`vocab-deck-word-image-${introduceWordId}`),
+			).toBeVisible({ timeout: 20_000 });
+			await expect(
+				page.getByTestId(`vocab-deck-word-audio-${introduceWordId}-compact`),
+			).toBeVisible();
+			await expect(
+				page.getByTestId(`vocab-deck-word-synonyms-${introduceWordId}`),
+			).toContainText("present");
+			await expect(
+				page.getByTestId(`vocab-deck-word-synonyms-${sociableWordId}`),
+			).toContainText("outgoing");
+			await expect(
+				page.getByTestId(`vocab-deck-word-synonyms-${sociableWordId}`),
+			).toContainText("friendly");
+
 			await captureViewportShots(page, "student-deck", "light");
 			const themeToggle = page.getByRole("switch", { name: "Giao diện tối" });
 			if (await themeToggle.isVisible()) {
@@ -302,12 +523,28 @@ test.describe
 				"Word",
 			);
 			await expect(page.getByTestId("vocab-intro-pos")).toContainText("v.");
+			await expect(page.getByTestId("vocab-intro-image")).toBeVisible({
+				timeout: 20_000,
+			});
+			await expect(page.getByTestId("vocab-intro-audio-normal")).toBeVisible({
+				timeout: 15_000,
+			});
+			await expect(page.getByTestId("vocab-intro-audio-slow")).toBeVisible();
 			await expect(page.getByTestId("vocab-intro-example")).toHaveCount(0);
+			await expect(page.getByTestId("vocab-intro-synonyms")).toHaveCount(0);
 
 			await page.getByTestId("vocab-intro-flip-btn").click();
 			await expect(page.getByTestId("vocab-intro-example")).toContainText(
 				"Can I introduce my friend Nam?",
 			);
+			await expect(page.getByTestId("vocab-intro-synonyms")).toContainText(
+				"present",
+			);
 			await captureViewportShots(page, "student-intro", "light");
+			await page.evaluate(() => document.documentElement.classList.add("dark"));
+			await captureViewportShots(page, "student-intro", "dark");
+			await page.evaluate(() =>
+				document.documentElement.classList.remove("dark"),
+			);
 		});
 	});

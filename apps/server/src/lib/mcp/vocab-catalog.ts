@@ -23,6 +23,7 @@ export interface McpVocabCatalog {
 		pos: string;
 		translation: string;
 		example: string;
+		synonyms: string;
 	};
 	csv: {
 		headers: readonly string[];
@@ -39,9 +40,9 @@ export interface McpVocabCatalog {
 }
 
 const COMPACT_SAMPLE_CSV = [
-	"Lesson,Topic,Type,No,Word / Chunk,IPA,Part of speech,Vietnamese,Example",
-	"1,Friends & Introductions,Word,1,introduce,/ˌɪntrəˈdjuːs/,v.,giới thiệu,Can I introduce my friend Nam?",
-	"1,Friends & Introductions,Chunk,1,make friends with sb,,,kết bạn với ai,I make friends with people at my club.",
+	"Lesson,Topic,Type,No,Word / Chunk,IPA,Part of speech,Vietnamese,Example,Synonyms",
+	'1,Friends & Introductions,Word,1,introduce,/ˌɪntrəˈdjuːs/,v.,giới thiệu,Can I introduce my friend Nam?,"present, acquaint"',
+	"1,Friends & Introductions,Chunk,1,make friends with sb,,,kết bạn với ai,I make friends with people at my club.,",
 ].join("\n");
 
 export function buildVocabCatalog(): McpVocabCatalog {
@@ -68,6 +69,8 @@ export function buildVocabCatalog(): McpVocabCatalog {
 			pos: "Optional part of speech, e.g. 'n.', 'v.', 'adj.', 'phr.' (max 100 chars)",
 			translation: "Required Vietnamese meaning (1..500 chars)",
 			example: "Optional English example sentence (max 1000 chars)",
+			synonyms:
+				"Optional list of up to 10 synonyms (each 1..100 chars; comma/semicolon-separated in CSV)",
 		},
 		csv: {
 			headers: [
@@ -80,6 +83,7 @@ export function buildVocabCatalog(): McpVocabCatalog {
 				"Part of speech",
 				"Vietnamese",
 				"Example",
+				"Synonyms",
 			],
 			acceptedAliases: {
 				lesson: ["lesson", "buổi", "buoi"],
@@ -96,6 +100,7 @@ export function buildVocabCatalog(): McpVocabCatalog {
 					"nghĩa",
 				],
 				example: ["example", "ví dụ", "vi du", "sentence"],
+				synonyms: ["synonyms", "synonym", "từ đồng nghĩa", "tu dong nghia"],
 			},
 			sampleCsv: COMPACT_SAMPLE_CSV,
 		},
@@ -107,7 +112,7 @@ export function buildVocabCatalog(): McpVocabCatalog {
 			groupPolicy:
 				"group_name finds an existing org group case-insensitively (Vietnamese NFC) or creates a new group; pass group_id: null in update_vocab_deck to ungroup a deck.",
 			mediaNotice:
-				"Word pronunciation audio cannot be uploaded via MCP; teachers can upload audio per word on /teacher/vocab after import.",
+				"Word pronunciation audio and illustration images cannot be uploaded via MCP; teachers can upload audio and images per word on /teacher/vocab after import.",
 			safetyNotice:
 				"MCP does not expose delete tools and cannot read or modify class-assigned decks, students, suggestions, or SRS progress.",
 		},

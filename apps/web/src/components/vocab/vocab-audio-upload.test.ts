@@ -1,8 +1,15 @@
 // @vitest-environment jsdom
 import { QUIZ_MEDIA_MAX_BYTES } from "@teacher-os/api/contracts";
+import { VOCAB_IMAGE_MAX_BYTES } from "@teacher-os/api/lib/vocab-media";
 import { describe, expect, it } from "vitest";
-import { prepareVocabAudioUpload } from "./vocab-deck-editor";
-import { vocabAudioRejectMessage } from "./vocab-word-row";
+import {
+	prepareVocabAudioUpload,
+	prepareVocabImageUpload,
+} from "./vocab-deck-editor";
+import {
+	vocabAudioRejectMessage,
+	vocabImageRejectMessage,
+} from "./vocab-word-row";
 
 function fileOfSize(name: string, type: string, size: number): File {
 	const file = new File(["x"], name, { type });
@@ -71,5 +78,39 @@ describe("vocabAudioRejectMessage (#681 RT#6)", () => {
 		expect(vocabAudioRejectMessage("empty")).toMatch(/rỗng/);
 		expect(vocabAudioRejectMessage("name")).toMatch(/200/);
 		expect(vocabAudioRejectMessage("type")).toMatch(/MP3/);
+	});
+});
+
+describe("prepareVocabImageUpload & vocabImageRejectMessage (#1149)", () => {
+	it("chuẩn hoá Content-Type và chặn SVG, 0 B, hoặc vượt 5 MB", () => {
+		expect(
+			prepareVocabImageUpload(fileOfSize("word pic.png", "", 120)),
+		).toEqual({
+			ok: true,
+			contentType: "image/png",
+			encodedFileName: "word%20pic.png",
+		});
+		expect(
+			prepareVocabImageUpload(fileOfSize("photo.jpg", "image/jpg", 200)),
+		).toEqual({
+			ok: true,
+			contentType: "image/jpeg",
+			encodedFileName: "photo.jpg",
+		});
+		expect(
+			prepareVocabImageUpload(fileOfSize("icon.svg", "image/svg+xml", 50)).ok,
+		).toBe(false);
+		expect(
+			prepareVocabImageUpload(fileOfSize("empty.png", "image/png", 0)).ok,
+		).toBe(false);
+		expect(
+			prepareVocabImageUpload(
+				fileOfSize("huge.webp", "image/webp", VOCAB_IMAGE_MAX_BYTES + 1),
+			).ok,
+		).toBe(false);
+
+		expect(vocabImageRejectMessage("none")).toBeNull();
+		expect(vocabImageRejectMessage("size")).toMatch(/5 MB/);
+		expect(vocabImageRejectMessage("type")).toMatch(/PNG/);
 	});
 });

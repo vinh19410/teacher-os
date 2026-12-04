@@ -1,6 +1,8 @@
 import {
+	deserializeVocabSynonyms,
 	normalizeVocabGroupName,
 	RESERVED_LIBRARY_ID_PREFIX_REGEX,
+	serializeVocabSynonyms,
 	VOCAB_CSV_IMPORT_MAX_DECKS,
 	VOCAB_CSV_IMPORT_MAX_WORDS_PER_REQUEST,
 	VOCAB_ERROR_CODES,
@@ -32,9 +34,9 @@ import type { BatchItem } from "drizzle-orm/batch";
 import type { Db } from "../../app";
 
 /**
- * Giới hạn số dòng `vocab_word` mỗi câu INSERT (8 * 11 = 88 < 100 biến bind của D1).
+ * Giới hạn số dòng `vocab_word` mỗi câu INSERT (6 * 16 = 96 < 100 biến bind của D1).
  */
-export const MAX_WORD_INSERT_CHUNK = 8;
+export const MAX_WORD_INSERT_CHUNK = 6;
 
 /**
  * Giới hạn số ID mỗi query `IN (...)` trên D1 (< 100 biến bind của D1).
@@ -83,8 +85,10 @@ export interface VocabDeckWordView {
 	pos: string | null;
 	translation: string;
 	example: string | null;
+	synonyms: string[];
 	sortOrder: number;
 	hasAudio: boolean;
+	hasImage: boolean;
 }
 
 export interface VocabDeckDetailResult {
@@ -142,8 +146,10 @@ export interface VocabBankWordUpsertResult {
 	pos: string | null;
 	translation: string;
 	example: string | null;
+	synonyms: string[];
 	sortOrder: number;
 	hasAudio: boolean;
+	hasImage: boolean;
 }
 
 interface OrgDeckRow {
@@ -527,6 +533,9 @@ export async function getVocabDeckWords(
 			example: vocabWord.example,
 			audioKey: vocabWord.audioKey,
 			audioUrl: vocabWord.audioUrl,
+			imageKey: vocabWord.imageKey,
+			imageUrl: vocabWord.imageUrl,
+			synonyms: vocabWord.synonyms,
 			sortOrder: vocabWord.sortOrder,
 		})
 		.from(vocabWord)
@@ -550,6 +559,9 @@ export async function getVocabDeckWords(
 			example: w.example ?? null,
 			audioKey: w.audioKey ?? null,
 			audioUrl: w.audioUrl ?? null,
+			imageKey: w.imageKey ?? null,
+			imageUrl: w.imageUrl ?? null,
+			synonyms: deserializeVocabSynonyms(w.synonyms),
 			sortOrder: w.sortOrder,
 		})),
 	};
@@ -773,6 +785,9 @@ export async function getVocabDeckDetail(
 				example: vocabWord.example,
 				audioKey: vocabWord.audioKey,
 				audioUrl: vocabWord.audioUrl,
+				imageKey: vocabWord.imageKey,
+				imageUrl: vocabWord.imageUrl,
+				synonyms: vocabWord.synonyms,
 				sortOrder: vocabWord.sortOrder,
 			})
 			.from(vocabWord)
@@ -804,8 +819,10 @@ export async function getVocabDeckDetail(
 		pos: w.pos ?? null,
 		translation: w.translation,
 		example: w.example ?? null,
+		synonyms: deserializeVocabSynonyms(w.synonyms),
 		sortOrder: w.sortOrder,
 		hasAudio: Boolean(w.audioKey || w.audioUrl),
+		hasImage: Boolean(w.imageKey || w.imageUrl),
 	}));
 	const hasMoreWords = offset + words.length < totalWords;
 
@@ -965,6 +982,7 @@ export async function importVocabDecks(
 			pos: normalizeOptionalText(item.pos),
 			translation: item.translation,
 			example: normalizeOptionalText(item.example),
+			synonyms: serializeVocabSynonyms(item.synonyms),
 			sortOrder: wordIdx,
 			createdAt: deckNow,
 			updatedAt: deckNow,
@@ -1039,6 +1057,7 @@ export async function appendVocabWords(
 		pos: normalizeOptionalText(item.pos),
 		translation: item.translation,
 		example: normalizeOptionalText(item.example),
+		synonyms: serializeVocabSynonyms(item.synonyms),
 		sortOrder: startSortOrder + idx,
 		createdAt: now,
 		updatedAt: now,
@@ -1209,6 +1228,7 @@ export async function upsertVocabWordReplace(
 					pos: normalizeOptionalText(input.pos),
 					translation: input.translation,
 					example: normalizeOptionalText(input.example),
+					synonyms: serializeVocabSynonyms(input.synonyms),
 					sortOrder: input.sortOrder,
 					updatedAt: now,
 				})
@@ -1227,6 +1247,7 @@ export async function upsertVocabWordReplace(
 		pos: normalizeOptionalText(input.pos),
 		translation: input.translation,
 		example: normalizeOptionalText(input.example),
+		synonyms: serializeVocabSynonyms(input.synonyms),
 		sortOrder: input.sortOrder,
 		createdAt: now,
 		updatedAt: now,
@@ -1251,6 +1272,7 @@ export async function upsertBankVocabWord(
 		pos?: string | null;
 		translation?: string;
 		example?: string | null;
+		synonyms?: string[];
 		sortOrder?: number;
 	},
 	now: Date = new Date(),
@@ -1284,6 +1306,9 @@ export async function upsertBankVocabWord(
 				example: vocabWord.example,
 				audioKey: vocabWord.audioKey,
 				audioUrl: vocabWord.audioUrl,
+				imageKey: vocabWord.imageKey,
+				imageUrl: vocabWord.imageUrl,
+				synonyms: vocabWord.synonyms,
 				sortOrder: vocabWord.sortOrder,
 			})
 			.from(vocabWord)
@@ -1338,6 +1363,10 @@ export async function upsertBankVocabWord(
 			updates.example = normalizeOptionalText(input.example);
 			changed = true;
 		}
+		if (input.synonyms !== undefined) {
+			updates.synonyms = serializeVocabSynonyms(input.synonyms);
+			changed = true;
+		}
 		if (input.sortOrder !== undefined) {
 			updates.sortOrder = input.sortOrder;
 			changed = true;
@@ -1361,6 +1390,9 @@ export async function upsertBankVocabWord(
 				.where(and(eq(vocabDeck.id, deck.id), eq(vocabDeck.orgId, orgId))),
 		]);
 
+		const nextSynonymsRaw =
+			updates.synonyms !== undefined ? updates.synonyms : existing.synonyms;
+
 		return {
 			ok: true,
 			data: {
@@ -1376,8 +1408,10 @@ export async function upsertBankVocabWord(
 					updates.example !== undefined
 						? updates.example
 						: (existing.example ?? null),
+				synonyms: deserializeVocabSynonyms(nextSynonymsRaw),
 				sortOrder: updates.sortOrder ?? existing.sortOrder,
 				hasAudio: Boolean(existing.audioKey || existing.audioUrl),
+				hasImage: Boolean(existing.imageKey || existing.imageUrl),
 			},
 		};
 	}
@@ -1416,6 +1450,7 @@ export async function upsertBankVocabWord(
 	const ipa = normalizeOptionalText(input.ipa);
 	const pos = normalizeOptionalText(input.pos);
 	const example = normalizeOptionalText(input.example);
+	const serializedSynonyms = serializeVocabSynonyms(input.synonyms);
 
 	await db.batch([
 		db.insert(vocabWord).values({
@@ -1427,6 +1462,7 @@ export async function upsertBankVocabWord(
 			pos,
 			translation,
 			example,
+			synonyms: serializedSynonyms,
 			sortOrder,
 			createdAt: now,
 			updatedAt: now,
@@ -1449,8 +1485,10 @@ export async function upsertBankVocabWord(
 			pos,
 			translation,
 			example,
+			synonyms: deserializeVocabSynonyms(serializedSynonyms),
 			sortOrder,
 			hasAudio: false,
+			hasImage: false,
 		},
 	};
 }

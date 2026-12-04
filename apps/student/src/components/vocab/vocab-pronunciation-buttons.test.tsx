@@ -1,7 +1,22 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { VocabPronunciationButtons } from "./vocab-pronunciation-buttons";
+import * as vocabRepo from "@/lib/repos/vocab";
+import {
+	VocabPronunciationButtons,
+	VocabWordAudioControl,
+} from "./vocab-pronunciation-buttons";
+
+vi.mock("@/lib/repos/vocab", () => ({
+	fetchVocabAudioObjectUrl: vi.fn(async () => "blob:http://localhost/audio-1"),
+	fetchVocabImageObjectUrl: vi.fn(async () => "blob:http://localhost/image-1"),
+}));
 
 describe("VocabPronunciationButtons", () => {
 	beforeEach(() => {
@@ -185,5 +200,168 @@ describe("VocabPronunciationButtons", () => {
 		expect(
 			(screen.getByTestId("vocab-test-slow") as HTMLButtonElement).disabled,
 		).toBe(true);
+	});
+});
+
+describe("VocabWordAudioControl (#1149 Web Speech API fallback & compact mode)", () => {
+	const originalSpeech = window.speechSynthesis;
+	const originalUtterance = window.SpeechSynthesisUtterance;
+
+	afterEach(() => {
+		cleanup();
+		Object.defineProperty(window, "speechSynthesis", {
+			configurable: true,
+			value: originalSpeech,
+		});
+		Object.defineProperty(window, "SpeechSynthesisUtterance", {
+			configurable: true,
+			value: originalUtterance,
+		});
+		vi.restoreAllMocks();
+	});
+
+	it("hides smoothly when hasAudio is false and SpeechSynthesis is unsupported", () => {
+		Object.defineProperty(window, "speechSynthesis", {
+			configurable: true,
+			value: undefined,
+		});
+		const { container } = render(
+			<VocabWordAudioControl
+				wordId="w-1"
+				word="resilient"
+				lang="en"
+				hasAudio={false}
+				testIdPrefix="vocab-ctrl"
+			/>,
+		);
+		expect(container.firstChild).toBeNull();
+	});
+
+	it("falls back to Web Speech API at 1x and 0.6x when hasAudio is false and cancels on unmount", () => {
+		const speak = vi.fn();
+		const cancel = vi.fn();
+		Object.defineProperty(window, "speechSynthesis", {
+			configurable: true,
+			value: { speak, cancel, getVoices: () => [] },
+		});
+		class FakeUtterance {
+			text: string;
+			lang = "";
+			rate = 1;
+			constructor(text: string) {
+				this.text = text;
+			}
+		}
+		Object.defineProperty(window, "SpeechSynthesisUtterance", {
+			configurable: true,
+			value: FakeUtterance,
+		});
+
+		const { unmount } = render(
+			<VocabWordAudioControl
+				wordId="w-1"
+				word="resilient"
+				lang="en"
+				hasAudio={false}
+				testIdPrefix="vocab-ctrl"
+			/>,
+		);
+
+		fireEvent.click(screen.getByTestId("vocab-ctrl-slow"));
+		expect(speak).toHaveBeenCalledTimes(1);
+		const slowUtterance = speak.mock.calls[0]?.[0] as FakeUtterance | undefined;
+		expect(slowUtterance?.rate).toBe(0.6);
+
+		unmount();
+		expect(cancel).toHaveBeenCalled();
+	});
+
+	it("prefers real audio when hasAudio is true and does not prefetch in compact autoFetch=false mode", async () => {
+		vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+		vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+		const fetchMock = vi.mocked(vocabRepo.fetchVocabAudioObjectUrl);
+		fetchMock.mockClear();
+
+		const { unmount } = render(
+			<VocabWordAudioControl
+				wordId="w-compact"
+				word="resilient"
+				lang="en"
+				hasAudio={true}
+				variant="compact"
+				autoFetch={false}
+				testIdPrefix="vocab-compact"
+			/>,
+		);
+		expect(fetchMock).not.toHaveBeenCalled();
+
+		fireEvent.click(screen.getByTestId("vocab-compact-compact"));
+		await waitFor(() => {
+			expect(fetchMock).toHaveBeenCalledWith(
+				"w-compact",
+				expect.any(AbortSignal),
+			);
+		});
+		unmount();
+	});
+
+	it("aborts pending compact audio fetch on unmount and revokes late object URL without playing", async () => {
+		const playSpy = vi
+			.spyOn(HTMLMediaElement.prototype, "play")
+			.mockResolvedValue(undefined);
+		vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+		const speak = vi.fn();
+		vi.stubGlobal("speechSynthesis", {
+			speak,
+			cancel: vi.fn(),
+			getVoices: () => [],
+		});
+
+		let capturedSignal: AbortSignal | undefined;
+		let resolveFetch: ((url: string) => void) | undefined;
+		const fetchMock = vi.mocked(vocabRepo.fetchVocabAudioObjectUrl);
+		fetchMock.mockImplementationOnce(
+			(_wordId, signal) =>
+				new Promise<string>((resolve) => {
+					capturedSignal = signal;
+					resolveFetch = resolve;
+				}),
+		);
+
+		const originalRevoke = URL.revokeObjectURL;
+		const revokeSpy = vi.fn();
+		URL.revokeObjectURL = revokeSpy;
+
+		try {
+			const { unmount } = render(
+				<VocabWordAudioControl
+					wordId="w-abort"
+					word="resilient"
+					lang="en"
+					hasAudio={true}
+					variant="compact"
+					autoFetch={false}
+					testIdPrefix="vocab-compact-abort"
+				/>,
+			);
+
+			fireEvent.click(screen.getByTestId("vocab-compact-abort-compact"));
+			expect(capturedSignal?.aborted).toBe(false);
+
+			unmount();
+			expect(capturedSignal?.aborted).toBe(true);
+
+			resolveFetch?.("blob:http://localhost/late-compact-audio");
+			await Promise.resolve();
+			await Promise.resolve();
+
+			expect(revokeSpy).toHaveBeenCalledWith(
+				"blob:http://localhost/late-compact-audio",
+			);
+			expect(playSpy).not.toHaveBeenCalled();
+			expect(speak).not.toHaveBeenCalled();
+		} finally {
+			URL.revokeObjectURL = originalRevoke;
+		}
 	});
 });

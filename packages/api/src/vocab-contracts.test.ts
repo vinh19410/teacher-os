@@ -1124,4 +1124,53 @@ describe("vocab contracts (.strict() and boundary validation)", () => {
 			}).success,
 		).toBe(false);
 	});
+
+	it("rejects client imageKey/imageUrl on vocabWordUpsertSchema and validates synonyms limits (#1149)", () => {
+		const valid = vocabWordUpsertSchema.parse({
+			deckId: "deck-1",
+			word: "resilient",
+			translation: "kiên cường",
+			synonyms: ["  tough ", "TOUGH", "adaptable"],
+		});
+		expect(valid.synonyms).toEqual(["tough", "adaptable"]);
+
+		expect(
+			vocabWordUpsertSchema.safeParse({
+				deckId: "deck-1",
+				word: "resilient",
+				translation: "kiên cường",
+				imageKey: "vocab-img/org/w/uuid",
+			}).success,
+		).toBe(false);
+
+		expect(
+			vocabWordUpsertSchema.safeParse({
+				deckId: "deck-1",
+				word: "resilient",
+				translation: "kiên cường",
+				imageUrl: "https://evil.example/a.png",
+			}).success,
+		).toBe(false);
+
+		expect(
+			vocabWordUpsertSchema.safeParse({
+				deckId: "deck-1",
+				word: "resilient",
+				translation: "kiên cường",
+				synonyms: Array.from({ length: 11 }, (_, i) => `syn-${i}`),
+			}).success,
+		).toBe(false);
+
+		expect(
+			vocabWordUpsertSchema.safeParse({
+				deckId: "deck-1",
+				word: "resilient",
+				translation: "kiên cường",
+				synonyms: ["a".repeat(101)],
+			}).success,
+		).toBe(false);
+
+		expect(VOCAB_ERROR_CODES.IMAGE_NOT_FOUND).toBe("VOCAB_IMAGE_NOT_FOUND");
+		expect(VOCAB_ERROR_CODES.INVALID_IMAGE).toBe("VOCAB_INVALID_IMAGE");
+	});
 });
