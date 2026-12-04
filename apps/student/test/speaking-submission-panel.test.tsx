@@ -43,19 +43,37 @@ function renderView(
 }
 
 describe("SpeakingGuideCard — hướng dẫn làm bài (#305)", () => {
-	it("Part 2 có hướng dẫn chuẩn + cách nộp + định dạng", () => {
+	it("Part 2 có hướng dẫn chuẩn, cách nộp gọn và mục mở rộng đóng mặc định cho mẹo video/định dạng", () => {
 		const html = renderToStaticMarkup(<SpeakingGuideCard part="part2" />);
 		expect(html).toContain("Hướng dẫn làm bài");
 		expect(html).toContain("1 phút chuẩn bị");
-		expect(html).toContain("<strong>1 file</strong>");
-		expect(html).toContain("MP3, M4A, AAC, WAV, WEBM, OGG, MP4, MOV");
-		expect(html).toContain("tối đa 50 MB");
+		expect(html).toContain(
+			"Ghi âm hoặc quay video câu trả lời bằng điện thoại hoặc máy tính, rồi tải lên <strong>1 file</strong> (tối đa 50 MB).",
+		);
+		expect(html).toContain("<details");
+		expect(html).not.toMatch(/<details[^>]*\sopen(?=[\s>])/);
+		expect(html).toContain("Lưu ý khi quay video &amp; định dạng hỗ trợ");
+		expect(html).toContain(
+			"Nếu quay video, nên chọn 720p để file nhẹ và tải lên nhanh hơn.",
+		);
+		expect(html).toContain(
+			"Cài đặt → Camera → Định dạng → chọn “Tương thích nhất” để mở xem được trên mọi thiết bị.",
+		);
+		expect(html).toContain(
+			"Định dạng hỗ trợ: MP3, M4A, AAC, WAV, WEBM, OGG, MP4, MOV.",
+		);
+		expect(html).not.toContain("máy tính nào cũng phát được");
+		expect(html).not.toContain("Định dạng: MP3");
+		expect(html).not.toContain("rounded-lg rounded-xl");
 	});
 
-	it("part lạ không có dòng hướng dẫn chuẩn", () => {
+	it("part lạ không có dòng hướng dẫn chuẩn nhưng vẫn giữ hướng dẫn nộp và mục mở rộng", () => {
 		const html = renderToStaticMarkup(<SpeakingGuideCard part="custom" />);
 		expect(html).not.toContain("1 phút chuẩn bị");
 		expect(html).not.toContain("20–30 giây");
+		expect(html).toContain("<strong>1 file</strong>");
+		expect(html).toContain("tối đa 50 MB");
+		expect(html).toContain("Lưu ý khi quay video &amp; định dạng hỗ trợ");
 	});
 });
 

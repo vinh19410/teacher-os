@@ -76,7 +76,7 @@ export function SpeakingGuideCard({ part }: { part: string }) {
 	return (
 		<section
 			aria-label="Hướng dẫn làm bài"
-			className="rounded-lg rounded-xl border bg-card p-4 text-sm shadow-sm"
+			className="rounded-xl border bg-card p-4 text-sm shadow-sm"
 		>
 			<p className="font-mono text-[11px] text-muted-foreground uppercase tracking-[0.2em]">
 				Hướng dẫn làm bài
@@ -84,15 +84,25 @@ export function SpeakingGuideCard({ part }: { part: string }) {
 			<ul className="mt-2 ml-5 list-disc space-y-1">
 				{partGuide && <li>{partGuide}</li>}
 				<li>
-					Ghi âm hoặc quay video câu trả lời bằng điện thoại/máy tính, rồi tải
-					lên <strong>1 file</strong>.
-				</li>
-				<li>
-					Định dạng: {SPEAKING_FORMAT_LABELS} · tối đa 50 MB · video nên quay
-					720p để file nhẹ. iPhone: Cài đặt → Camera → Định dạng → "Tương thích
-					nhất" để máy tính nào cũng phát được.
+					Ghi âm hoặc quay video câu trả lời bằng điện thoại hoặc máy tính, rồi
+					tải lên <strong>1 file</strong> (tối đa 50 MB).
 				</li>
 			</ul>
+			<details className="mt-3 border-border border-t pt-2.5">
+				<summary className="cursor-pointer select-none rounded-sm py-1.5 font-medium text-muted-foreground text-xs transition-colors hover:text-foreground focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none">
+					Lưu ý khi quay video &amp; định dạng hỗ trợ
+				</summary>
+				<ul className="mt-2 ml-5 list-disc space-y-1 text-muted-foreground text-xs leading-relaxed">
+					<li>
+						Nếu quay video, nên chọn 720p để file nhẹ và tải lên nhanh hơn.
+					</li>
+					<li>
+						Trên iPhone, vào Cài đặt → Camera → Định dạng → chọn &ldquo;Tương
+						thích nhất&rdquo; để mở xem được trên mọi thiết bị.
+					</li>
+					<li>Định dạng hỗ trợ: {SPEAKING_FORMAT_LABELS}.</li>
+				</ul>
+			</details>
 		</section>
 	);
 }
