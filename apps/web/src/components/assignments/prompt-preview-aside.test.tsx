@@ -450,4 +450,25 @@ describe("PromptStudentPaper — mixed-type option bank", () => {
 		expect(html).not.toContain("Đáp án:");
 		expect(html).not.toContain("Answer key:");
 	});
+
+	it("PromptStudentPaper renders bundled reading illustration once without diagram duplication", () => {
+		const html = renderToStaticMarkup(
+			<PromptStudentPaper
+				prompt={prompt({
+					skill: "reading",
+					part: "p1",
+					type: "tfng",
+					task: "p1",
+					genre: "tfng",
+					passage: "<p>The Walt Disney Company on Yas Island.</p>",
+					imageUrl:
+						"/study-pack-images/first-step-gt2/b01-disney-middle-east.webp",
+				})}
+			/>,
+		);
+		const imgMatches = html.match(/<img\b/g) ?? [];
+		expect(imgMatches).toHaveLength(1);
+		expect(html).toContain("Hình minh hoạ bài đọc");
+		expect(html).toContain("The Walt Disney Company on Yas Island.");
+	});
 });

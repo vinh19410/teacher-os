@@ -8,7 +8,7 @@ import {
 	type AssignmentBand,
 	assignmentPromptUpdateSchema,
 	DEFAULT_ASSIGNMENT_BAND,
-	isAssignmentImageUrl,
+	isExternalAssignmentImageUrl,
 	type KernelAssignmentPromptRow,
 	type KernelSnapshot,
 } from "@teacher-os/api/contracts";
@@ -430,7 +430,7 @@ function NewAssignmentRoute() {
 		fieldErrors.audioName = "Đính file nghe (MP3 hoặc WAV).";
 	const trimmedImageUrl = value.imageUrl.trim();
 	if (isImageBased(value.skill, value.type)) {
-		if (trimmedImageUrl && !isAssignmentImageUrl(trimmedImageUrl))
+		if (trimmedImageUrl && !isExternalAssignmentImageUrl(trimmedImageUrl))
 			fieldErrors.imageUrl = "Chỉ nhận link ảnh https (tối đa 500 ký tự).";
 		else if (status === "ready" && !trimmedImageUrl)
 			fieldErrors.imageUrl = "Dán link ảnh (https) trước khi lưu.";

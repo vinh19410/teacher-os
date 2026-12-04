@@ -324,4 +324,37 @@ describe("PreviewAssignmentRoute — segmented control cho đề auto-graded (#2
 		expect(html).toContain("architectural landmark");
 		expect(html).not.toContain("Answer key:");
 	});
+
+	it("đề reading/mcq có ảnh study pack (/study-pack-images/...) giữ ảnh minh hoạ ở preview draft", () => {
+		stubStorageWith(
+			JSON.stringify({
+				task: "p3",
+				genre: "mcq",
+				title: "Disney Theme Park",
+				band: "5.5",
+				source: "",
+				prompt: "",
+				note: "",
+				status: "ready",
+				skill: "reading",
+				part: "p3",
+				type: "mcq",
+				passage: "Disney will open on Yas Island.",
+				intro: "",
+				imageUrl:
+					"/study-pack-images/first-step-gt2/b01-disney-middle-east.webp",
+				items: [
+					{
+						stem: "Where will the park open?",
+						opts: ["Yas Island", "Cairo"],
+						answer: "A",
+						alts: "",
+					},
+				],
+			}),
+		);
+		const html = renderToStaticMarkup(<PreviewAssignmentRoute />);
+		expect(html).toContain("<img");
+		expect(html).toContain('alt="Hình minh hoạ bài đọc"');
+	});
 });

@@ -1,7 +1,4 @@
-import {
-	ASSIGNMENT_IMAGE_SRC_PATTERN,
-	optionBankKindFor,
-} from "@teacher-os/api/contracts";
+import { optionBankKindFor } from "@teacher-os/api/contracts";
 import { parseSpeakingGuidance } from "@teacher-os/api/lib/speaking-word-bank";
 import { htmlToPlainText, isEmptyRichText } from "@teacher-os/api/rich-text";
 import { ClozeStemText } from "@teacher-os/ui/components/assignments/cloze-stem";
@@ -9,6 +6,11 @@ import { OptionBankList } from "@teacher-os/ui/components/assignments/option-ban
 import { PinOverlay } from "@teacher-os/ui/components/assignments/pin-overlay";
 import { RichTextBody } from "@teacher-os/ui/components/assignments/rich-text-body";
 import { SpeakingWordBankCard } from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
+import { ReadingIllustrationFigure } from "@teacher-os/ui/components/quiz/reading-illustration-figure";
+import {
+	resolveAssignmentImageSrc,
+	shouldShowReadingIllustration,
+} from "@teacher-os/ui/lib/study-pack-images";
 import { Headphones } from "lucide-react";
 import { isValidPin } from "@/lib/image-pin";
 import type { AssignmentPrompt } from "@/lib/mock-data";
@@ -56,12 +58,17 @@ export function PromptStudentPaper({
 	);
 	const bank = prompt.optionBank ?? [];
 	const trimmedImageUrl = prompt.imageUrl?.trim() ?? "";
+	const resolvedImageUrl = resolveAssignmentImageSrc(trimmedImageUrl);
 	const diagramImageUrl =
-		isImageBased(skillId, typeId) &&
-		trimmedImageUrl &&
-		ASSIGNMENT_IMAGE_SRC_PATTERN.test(trimmedImageUrl)
-			? trimmedImageUrl
-			: "";
+		isImageBased(skillId, typeId) && resolvedImageUrl ? resolvedImageUrl : "";
+	const readingIllustrationUrl = shouldShowReadingIllustration({
+		skill: skillId,
+		type: typeId,
+		questions,
+		imageUrl: trimmedImageUrl,
+	})
+		? trimmedImageUrl
+		: "";
 	const pinnedItems = questions.filter((item) => isValidPin(item.pin));
 
 	const specSummary = [
@@ -92,6 +99,13 @@ export function PromptStudentPaper({
 						<p className="mb-1.5 font-medium text-muted-foreground text-xs">
 							Đoạn đọc
 						</p>
+						{readingIllustrationUrl && (
+							<ReadingIllustrationFigure
+								imageUrl={readingIllustrationUrl}
+								alt="Hình minh hoạ bài đọc"
+								className="mb-3"
+							/>
+						)}
 						{isEmptyRichText(prompt.passage ?? "") ? (
 							<p className="text-foreground text-sm leading-[1.65]">
 								Đoạn đọc sẽ hiện ở đây.

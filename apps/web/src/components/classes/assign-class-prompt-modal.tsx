@@ -1,8 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import {
-	ASSIGNMENT_IMAGE_SRC_PATTERN,
-	classTypeUsesBand,
-} from "@teacher-os/api/contracts";
+import { classTypeUsesBand } from "@teacher-os/api/contracts";
 import { parseSchedule } from "@teacher-os/api/format-schedule";
 import { parseSpeakingGuidance } from "@teacher-os/api/lib/speaking-word-bank";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
@@ -19,6 +16,11 @@ import { OptionBankList } from "@teacher-os/ui/components/assignments/option-ban
 import { PinOverlay } from "@teacher-os/ui/components/assignments/pin-overlay";
 import { RichTextBody } from "@teacher-os/ui/components/assignments/rich-text-body";
 import { SpeakingWordBankCard } from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
+import { ReadingIllustrationFigure } from "@teacher-os/ui/components/quiz/reading-illustration-figure";
+import {
+	resolveAssignmentImageSrc,
+	shouldShowReadingIllustration,
+} from "@teacher-os/ui/lib/study-pack-images";
 import { Check, ChevronDown, Minus, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -1142,12 +1144,20 @@ function SelectedPromptPreviewContent({
 	const bank = prompt.optionBank ?? [];
 	const bankKind = kindOf(bankTypeId ?? typeId);
 	const trimmedImageUrl = prompt.imageUrl?.trim() ?? "";
-	const hasValidImage =
-		trimmedImageUrl.length > 0 &&
-		ASSIGNMENT_IMAGE_SRC_PATTERN.test(trimmedImageUrl);
+	const resolvedImageUrl = resolveAssignmentImageSrc(trimmedImageUrl);
+	const hasValidImage = resolvedImageUrl.length > 0;
+	const readingIllustrationUrl = shouldShowReadingIllustration({
+		skill: skillId,
+		type: typeId,
+		questions,
+		imageUrl: trimmedImageUrl,
+	})
+		? trimmedImageUrl
+		: "";
 	const hasPins = questions.some((item) => item.pin);
 	const showPlainImage =
 		hasValidImage &&
+		!readingIllustrationUrl &&
 		!hasPins &&
 		((skillId === "reading" && typeId === "diagram") ||
 			(skillId === "listening" && typeId === "map"));
@@ -1169,16 +1179,27 @@ function SelectedPromptPreviewContent({
 			{(skillId === "reading" ||
 				skillId === "grammar" ||
 				skillId === "vocabulary") &&
-				!isEmptyRichText(prompt.passage ?? "") && (
-					<RichTextBody
-						text={prompt.passage ?? ""}
-						className="mt-2 text-foreground text-sm leading-[1.55]"
-					/>
+				(readingIllustrationUrl || !isEmptyRichText(prompt.passage ?? "")) && (
+					<>
+						{readingIllustrationUrl && (
+							<ReadingIllustrationFigure
+								imageUrl={readingIllustrationUrl}
+								alt="Hình minh hoạ bài đọc"
+								className="mt-2"
+							/>
+						)}
+						{!isEmptyRichText(prompt.passage ?? "") && (
+							<RichTextBody
+								text={prompt.passage ?? ""}
+								className="mt-2 text-foreground text-sm leading-[1.55]"
+							/>
+						)}
+					</>
 				)}
 
 			{showPlainImage && (
 				<img
-					src={trimmedImageUrl}
+					src={resolvedImageUrl}
 					alt={
 						skillId === "reading"
 							? "Ảnh biểu đồ đề Reading"
@@ -1193,7 +1214,7 @@ function SelectedPromptPreviewContent({
 			{showPinOverlay && (
 				<div className="mt-2">
 					<PinOverlay
-						imageUrl={trimmedImageUrl}
+						imageUrl={resolvedImageUrl}
 						items={questions}
 						qStart={qStartOf(skillId, partId)}
 					/>

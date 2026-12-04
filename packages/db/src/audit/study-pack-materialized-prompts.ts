@@ -42,6 +42,7 @@ SELECT
 		OR ap.transcript <> ex.transcript
 		OR ap.audio_url <> TRIM(ex.audio_url)
 		OR COALESCE(ap.audio_key, '') <> COALESCE(NULLIF(TRIM(COALESCE(ex.audio_key, '')), ''), '')
+		OR ap.image_url <> TRIM(ex.image_url)
 		OR ap.questions <> ex.questions
 		OR ap.option_bank <> ex.option_bank
 		OR ap.note <> ex.note

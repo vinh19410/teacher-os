@@ -383,6 +383,98 @@ describe("study-pack-clone (validateStudyPackItems & materializePrompts)", () =>
 		expect(exerciseClone?.status).toBe("ready");
 	});
 
+	test("materializePrompts & loadStudyPackItemDetail preserve library_exercise.imageUrl and refresh on change", async () => {
+		const initialImg =
+			"/study-pack-images/first-step-gt2/b01-disney-middle-east.webp";
+		await db.insert(libraryExercise).values({
+			id: "lex-reading-img",
+			skill: "reading",
+			part: "p3",
+			type: "mcq",
+			title: "Buổi 1 — Illustrated",
+			band: "5.5",
+			level: "IELTS First Step",
+			intro: "Read carefully.",
+			passage: "<p>Passage text</p>",
+			audioUrl: "",
+			audioKey: null,
+			imageUrl: initialImg,
+			transcript: "",
+			questions: JSON.stringify([
+				{
+					stem: "Q1?",
+					opts: ["Opt A", "Opt B"],
+					answer: "A",
+					alts: "",
+					type: "mcq",
+				},
+			]),
+			optionBank: "[]",
+			note: "",
+			status: "ready",
+		});
+		await db.insert(studyPack).values({
+			id: "pack-reading-img",
+			orgId: null,
+			title: "Illustrated Pack",
+			description: "",
+			level: "IELTS First Step",
+			status: "ready",
+		});
+		await db.insert(studyPackItem).values({
+			id: "spi-reading-img",
+			packId: "pack-reading-img",
+			dayIndex: 1,
+			position: 0,
+			sourceKind: "library_exercise",
+			sourceId: "lex-reading-img",
+			note: "",
+		});
+
+		const { loadStudyPackItemDetail } = await import("./study-pack-clone");
+		const detail = await loadStudyPackItemDetail(
+			db,
+			"pack-reading-img",
+			"spi-reading-img",
+		);
+		expect(detail?.imageUrl).toBe(initialImg);
+
+		const res1 = await materializePrompts(db, "org-clone-1", [
+			{ sourceKind: "library_exercise", sourceId: "lex-reading-img" },
+		]);
+		expect(res1.ok).toBe(true);
+		if (!res1.ok) return;
+		const promptId1 = res1.promptIdBySourceKey.get(
+			"library_exercise:lex-reading-img",
+		);
+		const [cloned1] = await db
+			.select()
+			.from(assignmentPrompt)
+			.where(eq(assignmentPrompt.id, promptId1 ?? ""));
+		expect(cloned1?.imageUrl).toBe(initialImg);
+
+		// Updating exercise imageUrl refreshes unreferenced prompt in place
+		const nextImg = "https://cdn.example.com/updated-reading.webp";
+		await db
+			.update(libraryExercise)
+			.set({ imageUrl: nextImg })
+			.where(eq(libraryExercise.id, "lex-reading-img"));
+		const res2 = await materializePrompts(db, "org-clone-1", [
+			{ sourceKind: "library_exercise", sourceId: "lex-reading-img" },
+		]);
+		expect(res2.ok).toBe(true);
+		if (!res2.ok) return;
+		const promptId2 = res2.promptIdBySourceKey.get(
+			"library_exercise:lex-reading-img",
+		);
+		expect(promptId2).toBe(promptId1);
+		const [cloned2] = await db
+			.select()
+			.from(assignmentPrompt)
+			.where(eq(assignmentPrompt.id, promptId2 ?? ""));
+		expect(cloned2?.imageUrl).toBe(nextImg);
+	});
+
 	test("materializePrompts supports listening library_test_part when allowListeningLibraryParts is enabled", async () => {
 		const res = await materializePrompts(
 			db,

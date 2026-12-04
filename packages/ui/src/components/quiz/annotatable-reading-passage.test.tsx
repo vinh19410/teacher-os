@@ -641,4 +641,32 @@ describe("AnnotatableReadingPassage", () => {
 			screen.queryByRole("dialog", { name: "Ghi chú bài đọc" }),
 		).toBeNull();
 	});
+
+	it("renders beforeContent outside passage-content ref without shifting highlight offsets", () => {
+		const { container } = render(
+			<AnnotatableReadingPassage
+				passage="<p>The Walt Disney Company will open a park.</p>"
+				beforeContent={
+					<figure data-testid="illustration-outside-passage">
+						<img src="/assets/b01.webp" alt="Park" />
+					</figure>
+				}
+				annotations={{
+					mode: "readonly",
+					items: [{ id: "hl-disney", start: 4, end: 8, note: "Company" }],
+				}}
+			/>,
+		);
+
+		const passageContent = container.querySelector(
+			'[data-testid="reading-passage-content"]',
+		) as HTMLElement;
+		const illustration = screen.getByTestId("illustration-outside-passage");
+		expect(passageContent.contains(illustration)).toBe(false);
+
+		const mark = passageContent.querySelector(
+			'mark[data-highlight-id="hl-disney"]',
+		) as HTMLElement;
+		expect(mark.textContent).toBe("Walt");
+	});
 });

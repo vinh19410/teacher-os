@@ -72,6 +72,19 @@ const ALLOWED_STUDY_PACK_AUDIO_HOSTS = new Set([
 ]);
 
 const STUDY_PACK_AUDIO_KEY_REGEX = /^study-packs\/[a-z0-9-]+\/[a-z0-9-]+\.mp3$/;
+const STUDY_PACK_IMAGE_PATH_REGEX =
+	/^\/study-pack-images\/[a-z0-9-]+\/[a-z0-9-]+\.(?:webp|png|jpe?g)$/;
+const EXTERNAL_IMAGE_URL_REGEX = /^https:\/\/\S+$/;
+
+function isValidSeedImageUrl(raw: string): boolean {
+	const trimmed = raw.trim();
+	if (!trimmed) return true;
+	if (trimmed.length > 500) return false;
+	return (
+		EXTERNAL_IMAGE_URL_REGEX.test(trimmed) ||
+		STUDY_PACK_IMAGE_PATH_REGEX.test(trimmed)
+	);
+}
 
 function isValidSeedAudioKey(raw: string): boolean {
 	const trimmed = raw.trim();
@@ -139,6 +152,7 @@ const seedExerciseSchema = z
 		passage: z.string(),
 		audioUrl: z.string(),
 		audioKey: z.string().trim().max(500).optional().default(""),
+		imageUrl: z.string().trim().max(500).optional().default(""),
 		transcript: z.string(),
 		questions: z.array(seedQuestionSchema).min(1),
 		optionBank: z.array(z.string()),
@@ -188,6 +202,14 @@ const seedExerciseSchema = z
 					message: "non-listening seed exercise must have empty audioKey",
 				});
 			}
+		}
+		if (!isValidSeedImageUrl(exercise.imageUrl)) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["imageUrl"],
+				message:
+					"seed exercise imageUrl must be empty, an https URL, or a /study-pack-images/<pack>/<file> path",
+			});
 		}
 	});
 
@@ -350,11 +372,11 @@ export function buildStudyPackUpsertStatements(
 
 	statements.push(
 		...chunkInsertStatements(
-			"INSERT INTO study_pack_exercise (id, skill, part, type, title, band, level, intro, passage, audio_url, audio_key, transcript, questions, option_bank, note, status, created_by, created_at, updated_at) VALUES ",
-			" ON CONFLICT(id) DO UPDATE SET skill = excluded.skill, part = excluded.part, type = excluded.type, title = excluded.title, band = excluded.band, level = excluded.level, intro = excluded.intro, passage = excluded.passage, audio_url = excluded.audio_url, audio_key = excluded.audio_key, transcript = excluded.transcript, questions = excluded.questions, option_bank = excluded.option_bank, note = excluded.note, status = excluded.status, updated_at = (cast(unixepoch('subsecond') * 1000 as integer));",
+			"INSERT INTO study_pack_exercise (id, skill, part, type, title, band, level, intro, passage, audio_url, audio_key, image_url, transcript, questions, option_bank, note, status, created_by, created_at, updated_at) VALUES ",
+			" ON CONFLICT(id) DO UPDATE SET skill = excluded.skill, part = excluded.part, type = excluded.type, title = excluded.title, band = excluded.band, level = excluded.level, intro = excluded.intro, passage = excluded.passage, audio_url = excluded.audio_url, audio_key = excluded.audio_key, image_url = excluded.image_url, transcript = excluded.transcript, questions = excluded.questions, option_bank = excluded.option_bank, note = excluded.note, status = excluded.status, updated_at = (cast(unixepoch('subsecond') * 1000 as integer));",
 			data.exercises.map(
 				(ex) =>
-					`(${sqlQuoteString(ex.id)}, ${sqlQuoteString(ex.skill)}, ${sqlQuoteString(ex.part)}, ${sqlQuoteString(ex.type)}, ${sqlQuoteString(ex.title)}, ${sqlQuoteString(ex.band)}, ${sqlQuoteString(ex.level)}, ${sqlQuoteString(ex.intro)}, ${sqlQuoteString(ex.passage)}, ${sqlQuoteString(ex.audioUrl)}, ${ex.audioKey ? sqlQuoteString(ex.audioKey) : "NULL"}, ${sqlQuoteString(ex.transcript)}, ${sqlQuoteString(JSON.stringify(ex.questions))}, ${sqlQuoteString(JSON.stringify(ex.optionBank))}, ${sqlQuoteString(ex.note)}, ${sqlQuoteString(ex.status)}, NULL, ${nowExpr}, ${nowExpr})`,
+					`(${sqlQuoteString(ex.id)}, ${sqlQuoteString(ex.skill)}, ${sqlQuoteString(ex.part)}, ${sqlQuoteString(ex.type)}, ${sqlQuoteString(ex.title)}, ${sqlQuoteString(ex.band)}, ${sqlQuoteString(ex.level)}, ${sqlQuoteString(ex.intro)}, ${sqlQuoteString(ex.passage)}, ${sqlQuoteString(ex.audioUrl)}, ${ex.audioKey ? sqlQuoteString(ex.audioKey) : "NULL"}, ${sqlQuoteString(ex.imageUrl)}, ${sqlQuoteString(ex.transcript)}, ${sqlQuoteString(JSON.stringify(ex.questions))}, ${sqlQuoteString(JSON.stringify(ex.optionBank))}, ${sqlQuoteString(ex.note)}, ${sqlQuoteString(ex.status)}, NULL, ${nowExpr}, ${nowExpr})`,
 			),
 			maxChunkBytes,
 		),
@@ -542,6 +564,7 @@ function canonicalHashOfSeedData(data: ParsedStudyPackSeedData): string {
 				ex.passage,
 				ex.audioUrl,
 				ex.audioKey,
+				ex.imageUrl,
 				ex.transcript,
 				JSON.stringify(ex.questions),
 				JSON.stringify(ex.optionBank),
@@ -601,7 +624,7 @@ export async function verifyStudyPackContentParity(
 	}
 
 	const exerciseRows = await runner.queryRows(
-		`SELECT id, skill, part, type, title, band, level, intro, passage, audio_url, audio_key, transcript, questions, option_bank, note, status FROM study_pack_exercise WHERE ${buildManagedPrefixClause("id", MANAGED_EXERCISE_ID_PREFIXES)} ORDER BY id ASC;`,
+		`SELECT id, skill, part, type, title, band, level, intro, passage, audio_url, audio_key, image_url, transcript, questions, option_bank, note, status FROM study_pack_exercise WHERE ${buildManagedPrefixClause("id", MANAGED_EXERCISE_ID_PREFIXES)} ORDER BY id ASC;`,
 	);
 	for (const r of exerciseRows) {
 		actualHash.update(
@@ -618,6 +641,7 @@ export async function verifyStudyPackContentParity(
 				String(r.passage),
 				String(r.audio_url),
 				String(r.audio_key ?? ""),
+				String(r.image_url ?? ""),
 				String(r.transcript),
 				String(r.questions),
 				String(r.option_bank),

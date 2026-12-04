@@ -32,6 +32,7 @@ import {
 import { QuizSpeakingFooter } from "@teacher-os/ui/components/quiz/quiz-speaking-footer";
 import { ShadowingLessonWorkspace } from "@teacher-os/ui/components/quiz/shadowing-lesson-workspace";
 import { ThemeToggle } from "@teacher-os/ui/components/theme-toggle";
+import { shouldShowReadingIllustration } from "@teacher-os/ui/lib/study-pack-images";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import Loader from "@/components/loader";
@@ -1048,6 +1049,21 @@ export function QuizTakeView({
 					<QuizReadingSplitLayout
 						fillParent
 						passage={detail.passage}
+						illustrationUrl={
+							shouldShowReadingIllustration({
+								skill: detail.skill,
+								type: detail.type,
+								questions: detail.questions,
+								imageUrl: detail.imageUrl,
+							})
+								? detail.imageUrl
+								: undefined
+						}
+						illustrationAlt={
+							detail.title
+								? `Hình minh hoạ ${detail.title}`
+								: "Hình minh hoạ bài đọc"
+						}
 						navigator={navigator}
 						annotations={
 							attemptId

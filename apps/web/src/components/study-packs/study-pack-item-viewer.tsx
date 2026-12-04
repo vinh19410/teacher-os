@@ -1,6 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
 import {
-	ASSIGNMENT_IMAGE_SRC_PATTERN,
 	type AssignmentQuestion,
 	isImageBasedType,
 	optionBankKindFor,
@@ -23,9 +22,14 @@ import {
 	type QuizChoiceRow,
 	questionChoiceRows,
 } from "@teacher-os/ui/components/quiz/quiz-question-item";
+import { ReadingIllustrationFigure } from "@teacher-os/ui/components/quiz/reading-illustration-figure";
 import { ShadowingLessonWorkspace } from "@teacher-os/ui/components/quiz/shadowing-lesson-workspace";
 import { TranscriptBody } from "@teacher-os/ui/components/quiz/transcript-body";
 import { parseTableStem } from "@teacher-os/ui/lib/cloze";
+import {
+	resolveAssignmentImageSrc,
+	shouldShowReadingIllustration,
+} from "@teacher-os/ui/lib/study-pack-images";
 import {
 	Check,
 	ChevronDown,
@@ -426,10 +430,13 @@ export function StudyPackItemViewer({
 	const bankKind = optionBankKindFor(detail.skill, typeId, questionTypes);
 	const typeDisplay = detail.type ? quizTypeDisplay(detail.type) : null;
 	const rawImageUrl = detail.imageUrl.trim();
-	const validImageUrl =
-		rawImageUrl && ASSIGNMENT_IMAGE_SRC_PATTERN.test(rawImageUrl)
-			? rawImageUrl
-			: "";
+	const validImageUrl = resolveAssignmentImageSrc(rawImageUrl);
+	const isReadingIllustration = shouldShowReadingIllustration({
+		skill: detail.skill,
+		type: detail.type,
+		questions: detail.questions,
+		imageUrl: rawImageUrl,
+	});
 	const hasPins = detail.questions.some((q) => isValidPin(q.pin));
 	const itemNote = item.note.trim();
 	const exerciseNote = detail.exerciseNote.trim();
@@ -634,6 +641,7 @@ export function StudyPackItemViewer({
 					)}
 
 					{validImageUrl &&
+						!isReadingIllustration &&
 						(hasPins &&
 						(isImageBasedType(detail.skill, typeId) ||
 							questionTypes.some((qt) =>
@@ -654,16 +662,24 @@ export function StudyPackItemViewer({
 							/>
 						))}
 
-					{!isEmptyRichText(detail.passage) && (
+					{(isReadingIllustration || !isEmptyRichText(detail.passage)) && (
 						<div className="space-y-2 rounded-lg border border-border bg-muted/20 p-4 sm:p-5">
 							<p className="font-medium text-muted-foreground text-xs">
 								Nội dung bài đọc
 							</p>
-							<RichTextBody
-								text={detail.passage}
-								legacyWhitespace="pre-wrap"
-								className="font-normal text-[15px] text-foreground leading-[1.85]"
-							/>
+							{isReadingIllustration && (
+								<ReadingIllustrationFigure
+									imageUrl={rawImageUrl}
+									alt={`Hình minh hoạ ${detail.title}`}
+								/>
+							)}
+							{!isEmptyRichText(detail.passage) && (
+								<RichTextBody
+									text={detail.passage}
+									legacyWhitespace="pre-wrap"
+									className="font-normal text-[15px] text-foreground leading-[1.85]"
+								/>
+							)}
 						</div>
 					)}
 
