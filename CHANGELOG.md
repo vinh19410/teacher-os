@@ -10,6 +10,11 @@ Quy ước khi cập nhật:
 
 ---
 
+## 2026-12-04
+
+### Changed
+- **Rút gọn card "Hướng dẫn làm bài" của Speaking và gập mẹo quay video vào mục mở rộng (`apps/student`):** giữ card `SpeakingGuideCard` gọn 2 gạch đầu dòng tự nhiên (hướng dẫn theo part và yêu cầu tải lên 1 file tối đa 50 MB), đồng thời gom lưu ý quay video 720p, cài đặt iPhone `"Tương thích nhất"` và danh sách định dạng hỗ trợ (`SPEAKING_FORMAT_LABELS`) vào khối `<details>` đóng mặc định (#1144).
+
 ## 2026-12-03
 
 ### Changed
