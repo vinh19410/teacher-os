@@ -9,6 +9,7 @@ import {
 	imagePinIssue,
 	invalidMcqChoiceIssue,
 	optionBankIssue,
+	wordBankIssue,
 } from "@/components/assignments/composer-transitions";
 import type { ComposerValue } from "@/components/assignments/prompt-composer";
 import type { PreviewDraft } from "@/lib/assignment-preview-draft";
@@ -180,6 +181,15 @@ export function missingRequirementsFor(
 		});
 	}
 
+	const wbIssue = wordBankIssue(value);
+	if (wbIssue) {
+		missing.push({
+			id: "wordBank",
+			label: wbIssue,
+			fieldId: "assignment-field-wordBank",
+		});
+	}
+
 	const stemIssue = clozeStemIssue(value, status);
 	if (stemIssue) {
 		missing.push({
@@ -268,6 +278,12 @@ export function actionCopyFor(value: ComposerValue, status: "draft" | "ready") {
 			title: "Ngân hàng lựa chọn chưa đạt",
 			sub: bankIssue,
 		};
+	const wbIssue = wordBankIssue(value);
+	if (wbIssue)
+		return {
+			title: "Word Bank chưa hợp lệ",
+			sub: wbIssue,
+		};
 	// Phase-03 FR7 mirror: marker count + caps block with the row message.
 	const stemIssue = clozeStemIssue(value, status);
 	if (stemIssue)
@@ -337,6 +353,7 @@ export function previewDraftFrom(
 		audioName: value.audioName,
 		imageUrl: value.imageUrl,
 		optionBank: value.optionBank,
+		wordBank: value.wordBank,
 		items: value.items,
 		note: value.note,
 		status,

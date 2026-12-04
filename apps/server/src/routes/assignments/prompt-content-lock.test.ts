@@ -701,4 +701,68 @@ describe("PATCH /api/assignments/prompts/:id — prompt content lock theo quiz_a
 			error: "invalid type",
 		});
 	});
+
+	test("locks Speaking wordBank with 409 PROMPT_CONTENT_LOCKED after student attempt and preserves it on metadata-only PATCH", async () => {
+		const createRes = await teacherCall("/api/assignments/prompts", "POST", {
+			skill: "speaking",
+			part: "part1",
+			type: "hometown",
+			title: "Speaking Lock Test",
+			band: "6.5",
+			source: "Unit 1",
+			prompt: "<p>Tell me about your hometown.</p>",
+			passage: "",
+			intro: "<p>Speak clearly</p>",
+			transcript: "",
+			cueTopic: "",
+			cuePoints: "",
+			audioName: "",
+			imageUrl: "",
+			questions: [],
+			optionBank: [],
+			wordBank: ["born and raised", "bustling city"],
+			note: "",
+			status: "ready",
+		});
+		expect(createRes.status).toBe(201);
+		const { id: speakingId } = (await createRes.json()) as { id: string };
+
+		await assignAndStartAttempt(speakingId);
+
+		// Metadata-only PATCH without wordBank succeeds and does NOT wipe wordBank
+		const metaRes = await teacherCall(
+			`/api/assignments/prompts/${speakingId}`,
+			"PATCH",
+			{ title: "Speaking Lock Test Renamed" },
+		);
+		expect(metaRes.status).toBe(200);
+		const [afterMeta] = await db
+			.select()
+			.from(schema.assignmentPrompt)
+			.where(eq(schema.assignmentPrompt.id, speakingId));
+		expect(afterMeta?.title).toBe("Speaking Lock Test Renamed");
+		expect(JSON.parse(afterMeta?.wordBank ?? "[]")).toEqual([
+			"born and raised",
+			"bustling city",
+		]);
+
+		// Idempotent save with identical wordBank succeeds
+		const sameRes = await teacherCall(
+			`/api/assignments/prompts/${speakingId}`,
+			"PATCH",
+			{ wordBank: ["born and raised", "bustling city"] },
+		);
+		expect(sameRes.status).toBe(200);
+
+		// Mutating wordBank after attempt fails with 409 PROMPT_CONTENT_LOCKED
+		const mutRes = await teacherCall(
+			`/api/assignments/prompts/${speakingId}`,
+			"PATCH",
+			{ wordBank: ["born and raised", "peaceful atmosphere"] },
+		);
+		expect(mutRes.status).toBe(409);
+		await expect(mutRes.json()).resolves.toMatchObject({
+			code: "PROMPT_CONTENT_LOCKED",
+		});
+	});
 });

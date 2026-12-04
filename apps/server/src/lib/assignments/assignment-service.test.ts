@@ -5,9 +5,13 @@ import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeAll, describe, expect, test } from "vitest";
 import type { Db } from "../../app";
+import { loadSnapshot } from "../../routes/snapshot";
 import {
+	createAssignmentPrompt,
+	getAssignmentPromptDetail,
 	listAssignmentPrompts,
 	listAssignmentTests,
+	updateAssignmentPrompt,
 } from "./assignment-service";
 
 const MIGRATIONS_DIR = fileURLToPath(
@@ -458,5 +462,116 @@ describe("assignment-service SQLite listing & pagination", () => {
 		});
 		expect(largePage.total).toBe(55);
 		expect(largePage.items).toHaveLength(55);
+	});
+});
+
+describe("assignment-service speaking wordBank round-trip", () => {
+	let db: Db;
+
+	beforeAll(async () => {
+		const client = createClient({ url: "file::memory:" });
+		const rawDb = drizzle(client, { schema });
+		await migrate(rawDb, { migrationsFolder: MIGRATIONS_DIR });
+		db = rawDb as unknown as Db;
+		await db
+			.insert(schema.organization)
+			.values({ id: "org-wb", name: "WB Org" });
+	});
+
+	test("creates, loads via detail & snapshot, updates Speaking wordBank and rejects non-Speaking wordBank", async () => {
+		const created = await createAssignmentPrompt(db, "org-wb", {
+			skill: "speaking",
+			part: "part1",
+			type: "hometown",
+			title: "Lesson 1 Speaking",
+			band: "6.5",
+			source: "",
+			prompt: "<p>Do you like music?</p>",
+			passage: "",
+			intro: "<p>Practice aloud</p>",
+			transcript: "",
+			cueTopic: "",
+			cuePoints: "",
+			audioName: "",
+			imageUrl: "",
+			questions: [],
+			optionBank: [],
+			wordBank: ["I am a big fan of ...", "wind down"],
+			note: "",
+			status: "ready",
+		});
+		expect(created.ok).toBe(true);
+		if (!created.ok) return;
+
+		const detail = await getAssignmentPromptDetail(
+			db,
+			"org-wb",
+			created.data.id,
+		);
+		expect(detail?.wordBank).toEqual(["I am a big fan of ...", "wind down"]);
+
+		const snap = await loadSnapshot(db, "org-wb");
+		const snapPrompt = snap.assignmentPrompts.find(
+			(p) => p.id === created.data.id,
+		);
+		expect(snapPrompt?.wordBank).toEqual([
+			"I am a big fan of ...",
+			"wind down",
+		]);
+
+		const updated = await updateAssignmentPrompt(
+			db,
+			"org-wb",
+			created.data.id,
+			{
+				wordBank: ["recharge my batteries", "catchy melody"],
+			},
+		);
+		expect(updated.ok).toBe(true);
+
+		const afterUpdate = await getAssignmentPromptDetail(
+			db,
+			"org-wb",
+			created.data.id,
+		);
+		expect(afterUpdate?.wordBank).toEqual([
+			"recharge my batteries",
+			"catchy melody",
+		]);
+
+		const readingCreated = await createAssignmentPrompt(db, "org-wb", {
+			skill: "reading",
+			part: "p1",
+			type: "tfng",
+			title: "Reading Prompt",
+			band: "6.5",
+			source: "",
+			prompt: "",
+			passage: "<p>Reading passage</p>",
+			intro: "",
+			transcript: "",
+			cueTopic: "",
+			cuePoints: "",
+			audioName: "",
+			imageUrl: "",
+			questions: [{ stem: "S1", opts: null, answer: "TRUE", alts: "" }],
+			optionBank: [],
+			note: "",
+			status: "ready",
+		});
+		expect(readingCreated.ok).toBe(true);
+		if (!readingCreated.ok) return;
+
+		const rejected = await updateAssignmentPrompt(
+			db,
+			"org-wb",
+			readingCreated.data.id,
+			{ wordBank: ["not allowed"] },
+		);
+		expect(rejected).toEqual({
+			ok: false,
+			status: 400,
+			error: "wordBank only applies to speaking prompts",
+		});
 	});
 });

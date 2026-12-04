@@ -39,6 +39,7 @@ describe("mapAssignmentPrompts (#202)", () => {
 				audioUrl: "",
 				imageUrl: "https://example.com/diagram.png",
 				optionBank: [],
+				wordBank: [],
 				note: "",
 				status: "ready",
 				writing: null,
@@ -120,6 +121,35 @@ describe("mapAssignmentPrompts (#202)", () => {
 		const [withBank, legacy] = mapAssignmentPrompts(snapshot);
 		expect(withBank?.optionBank).toEqual(["Brunel", "Darwin"]);
 		expect(legacy?.optionBank).toEqual([]);
+		expect(withBank?.wordBank).toEqual([]);
+		expect(legacy?.wordBank).toEqual([]);
+	});
+
+	test("wordBank projects through for Speaking rows and collapses to [] when omitted", () => {
+		const snapshot = {
+			assignmentPrompts: [
+				{
+					id: "ap-spk-wb",
+					task: "part1",
+					genre: "hometown",
+					skill: "speaking",
+					part: "part1",
+					type: "hometown",
+					title: "Hometown",
+					band: "6.5",
+					source: "",
+					prompt: "<p>Where are you from?</p>",
+					note: "",
+					status: "ready",
+					wordBank: ["born and raised in …", "bustling city"],
+					createdAt: "2026-09-25T00:00:00.000Z",
+				},
+			],
+		} as unknown as KernelSnapshot;
+		expect(mapAssignmentPrompts(snapshot)[0]?.wordBank).toEqual([
+			"born and raised in …",
+			"bustling city",
+		]);
 	});
 
 	test("writing section projects through; absent writing maps to null (#574)", () => {

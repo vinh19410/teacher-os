@@ -2750,3 +2750,126 @@ describe("student practice — historical review access on demoted draft tests (
 		}
 	});
 });
+
+describe("student practice speaking wordBank & answer-key filter", () => {
+	test("GET /practice/:testId/quiz returns wordBank when non-empty (omits when empty) and strips Answer key lines", async () => {
+		const client = createClient({ url: "file::memory:" });
+		const db = drizzle(client, { schema });
+		await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+		const libsql = db as unknown as Db;
+
+		await libsql
+			.insert(schema.organization)
+			.values({ id: "org-sp", name: "SP" });
+		await libsql.insert(schema.student).values({
+			id: "st-sp",
+			orgId: "org-sp",
+			name: "Lan",
+			email: "lan@test.local",
+		});
+		await libsql.insert(schema.assignmentPrompt).values([
+			{
+				id: "p-spk-wb",
+				orgId: "org-sp",
+				task: "task1",
+				genre: "",
+				skill: "speaking",
+				part: "part1",
+				type: "hometown",
+				title: "Practice Speaking WB",
+				intro:
+					"<p>Speak for 2 minutes.</p><p>Đáp án gợi ý: Mention your childhood.</p>",
+				prompt: "<p>Describe your favorite hobby.</p>",
+				questions: "[]",
+				optionBank: "[]",
+				wordBank: JSON.stringify(["keen on ...", "unwind after work"]),
+				note: "<p>Use past tense for examples.</p><p>Answer key: Sample answer.</p>",
+				status: "ready",
+			},
+			{
+				id: "p-spk-legacy",
+				orgId: "org-sp",
+				task: "task1",
+				genre: "",
+				skill: "speaking",
+				part: "part1",
+				type: "hometown",
+				title: "Practice Speaking Legacy",
+				intro: "<p>Speak clearly.</p>",
+				prompt: "<p>Do you like reading?</p>",
+				questions: "[]",
+				optionBank: "[]",
+				wordBank: "[]",
+				note: "<p>Answer key: Hidden from student.</p>",
+				status: "ready",
+			},
+		]);
+		await libsql.insert(schema.assignmentTest).values([
+			{
+				id: "t-spk-wb",
+				orgId: "org-sp",
+				title: "Speaking Practice WB",
+				skill: "speaking",
+				status: "ready",
+			},
+			{
+				id: "t-spk-legacy",
+				orgId: "org-sp",
+				title: "Speaking Practice Legacy",
+				skill: "speaking",
+				status: "ready",
+			},
+		]);
+		await libsql.insert(schema.assignmentTestPart).values([
+			{
+				id: "atp-wb",
+				testId: "t-spk-wb",
+				promptId: "p-spk-wb",
+				part: "part1",
+				position: 0,
+			},
+			{
+				id: "atp-legacy",
+				testId: "t-spk-legacy",
+				promptId: "p-spk-legacy",
+				part: "part1",
+				position: 0,
+			},
+		]);
+
+		const app = buildApp({
+			getDb: () => libsql,
+			corsOrigin: CORS_ORIGINS,
+			getSessionUser: async (headers) =>
+				headers.get("x-test-user") === "lan"
+					? {
+							userId: "u-lan",
+							userName: "Lan",
+							email: "lan@test.local",
+							emailVerified: true,
+							role: "student",
+						}
+					: null,
+			authHandler: () => new Response("ok"),
+		});
+		const headers = { "x-test-user": "lan", "x-student-org-id": "org-sp" };
+
+		const wbRes = await app.request("/api/student/practice/t-spk-wb/quiz", {
+			headers,
+		});
+		expect(wbRes.status).toBe(200);
+		const wbBody = (await wbRes.json()) as Record<string, unknown>;
+		expect(wbBody.wordBank).toEqual(["keen on ...", "unwind after work"]);
+		expect(wbBody.intro).toBe("<p>Speak for 2 minutes.</p>");
+		expect(wbBody.note).toBe("<p>Use past tense for examples.</p>");
+
+		const legacyRes = await app.request(
+			"/api/student/practice/t-spk-legacy/quiz",
+			{ headers },
+		);
+		expect(legacyRes.status).toBe(200);
+		const legacyBody = (await legacyRes.json()) as Record<string, unknown>;
+		expect("wordBank" in legacyBody).toBe(false);
+		expect(legacyBody.note).toBe("");
+	});
+});

@@ -122,6 +122,7 @@ describe("NewAssignmentRoute (#218 v5)", () => {
 			audioName: "",
 			imageUrl: "",
 			optionBank: [],
+			wordBank: [],
 			note: "",
 			items: [],
 		};
@@ -402,6 +403,7 @@ describe("NewAssignmentRoute (#218 v5)", () => {
 			audioName: "",
 			imageUrl: "",
 			optionBank: [],
+			wordBank: [],
 			items: [],
 			note: "",
 			status: "ready",
@@ -433,6 +435,7 @@ describe("NewAssignmentRoute (#218 v5)", () => {
 			audioName: "",
 			imageUrl: "",
 			optionBank: [],
+			wordBank: [],
 			items: [],
 			note: "",
 		};
@@ -772,6 +775,7 @@ describe("previewDraftFrom — preview payload parity (phase-01 FR6 bug fix)", (
 		audioName: "sec1.mp3",
 		imageUrl: "",
 		optionBank: [],
+		wordBank: [],
 		note: "",
 		items: [{ stem: "Name:", answer: "Clarke", opts: null, alts: "" }],
 	};
@@ -842,6 +846,7 @@ describe("hybrid writing section validation & preview handoff (#574)", () => {
 			audioName: "",
 			imageUrl: "",
 			optionBank: [],
+			wordBank: [],
 			note: "",
 			items: [
 				{ stem: "She ___ home.", answer: "B", opts: ["go", "goes"], alts: "" },
@@ -986,6 +991,7 @@ describe("NewAssignmentRoute — class-based default band (#585)", () => {
 			audioName: "",
 			imageUrl: "",
 			optionBank: [],
+			wordBank: [],
 			note: "",
 			items: [],
 			writing: null,

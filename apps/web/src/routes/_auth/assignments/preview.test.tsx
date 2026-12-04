@@ -297,4 +297,31 @@ describe("PreviewAssignmentRoute — segmented control cho đề auto-graded (#2
 		expect(html).not.toContain('role="tab"');
 		expect(html).toContain("Bài làm của học viên (mô phỏng)");
 	});
+
+	it("đề speaking part 2: truyền đủ cueTopic, cuePoints, wordBank và ẩn Answer key", () => {
+		stubStorageWith(
+			JSON.stringify({
+				...draft,
+				skill: "speaking",
+				part: "part2",
+				type: "place",
+				task: "part2",
+				genre: "place",
+				prompt: "",
+				intro: "<p>Speak for 1–2 minutes.</p>",
+				cueTopic: "a historic building you visited",
+				cuePoints: "where it is\nwhy it impressed you",
+				optionBank: [],
+				wordBank: ["architectural landmark", "rich cultural heritage"],
+				note: "<p>Answer key: Hidden model essay.</p>",
+				items: [],
+			}),
+		);
+		const html = renderToStaticMarkup(<PreviewAssignmentRoute />);
+		expect(html).toContain("Describe a historic building you visited.");
+		expect(html).toContain("why it impressed you");
+		expect(html).toContain('data-testid="speaking-word-bank"');
+		expect(html).toContain("architectural landmark");
+		expect(html).not.toContain("Answer key:");
+	});
 });

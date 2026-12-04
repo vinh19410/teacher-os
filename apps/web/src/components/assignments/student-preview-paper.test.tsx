@@ -334,3 +334,45 @@ describe("StudentPreviewPaper — omits difficulty band", () => {
 		expect(html).not.toContain("· Band");
 	});
 });
+
+describe("StudentPreviewPaper — Speaking Word Bank & Answer key visibility", () => {
+	it("renders structured wordBank chips, hides Answer key, and omits extra-note tag when only Answer key was present", () => {
+		const html = renderToStaticMarkup(
+			<StudentPreviewPaper
+				{...base({
+					skill: "speaking",
+					part: "part1",
+					type: "hometown",
+					passage: "",
+					intro: "<p>Speak for 45 seconds.</p>",
+					prompt: "<p>Where are you from?</p>",
+					wordBank: ["come from + city/country", "born and raised in …"],
+					note: "<p>Answer key: I was born in Da Nang.</p>",
+				})}
+			/>,
+		);
+		expect(html).toContain('data-testid="speaking-word-bank"');
+		expect(html).toContain("2 cụm");
+		expect(html).not.toContain("Answer key:");
+		expect(html).not.toContain("Có hướng dẫn thêm");
+	});
+
+	it("keeps extra-note tag when visible student guidance remains after filtering Answer key", () => {
+		const html = renderToStaticMarkup(
+			<StudentPreviewPaper
+				{...base({
+					skill: "speaking",
+					part: "part1",
+					type: "hometown",
+					passage: "",
+					prompt: "<p>Where are you from?</p>",
+					wordBank: ["lively neighborhood"],
+					note: "<p>Nói rõ ràng từng câu.</p><p>Teacher's note: Grade fluency.</p>",
+				})}
+			/>,
+		);
+		expect(html).toContain("Nói rõ ràng từng câu.");
+		expect(html).toContain("Có hướng dẫn thêm");
+		expect(html).not.toContain("Teacher's note:");
+	});
+});

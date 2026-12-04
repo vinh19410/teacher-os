@@ -82,6 +82,12 @@ function composerValueShape(value: unknown): value is ComposerValue {
 			v.optionBank.some((row) => typeof row !== "string"))
 	)
 		return false;
+	if (
+		v.wordBank !== undefined &&
+		(!Array.isArray(v.wordBank) ||
+			v.wordBank.some((row) => typeof row !== "string"))
+	)
+		return false;
 	if (!Array.isArray(v.items)) return false;
 	return v.items.every((rawItem) => {
 		if (!rawItem || typeof rawItem !== "object") return false;
@@ -182,7 +188,19 @@ export function readAssignmentTestDraft(
 			store?.removeItem(ASSIGNMENT_TEST_DRAFT_KEY);
 			return null;
 		}
-		return value;
+		const normalizedSlots: Record<string, ComposerValue | null> = {};
+		for (const [partKey, slot] of Object.entries(value.slotDrafts)) {
+			normalizedSlots[partKey] = slot
+				? {
+						...slot,
+						wordBank: Array.isArray(slot.wordBank) ? slot.wordBank : [],
+					}
+				: null;
+		}
+		return {
+			...value,
+			slotDrafts: normalizedSlots,
+		};
 	} catch {
 		try {
 			store?.removeItem(ASSIGNMENT_TEST_DRAFT_KEY);
@@ -246,6 +264,7 @@ function composerDraftHasContent(value: ComposerValue): boolean {
 	)
 		return true;
 	if ((value.optionBank ?? []).some((row) => row.trim())) return true;
+	if ((value.wordBank ?? []).some((row) => row.trim())) return true;
 	const blank = emptyItem(value.type);
 	return value.items.some(
 		(item) =>

@@ -3948,4 +3948,164 @@ describe("teacher auto-graded submission review & v2 queue (/api/grading #978)",
 		});
 		expect(studentAudio.status).toBe(403);
 	});
+
+	test("GET /api/grading/:attemptId exposes Speaking wordBank (when non-empty), conditional legacy intro, and preserves teacher Answer key note across assignment & practice", async () => {
+		await libsql.insert(schema.assignmentPrompt).values([
+			{
+				id: "p-spk-wb-grade",
+				orgId: "org-1",
+				task: "task1",
+				genre: "",
+				skill: "speaking",
+				part: "part1",
+				type: "hometown",
+				title: "Speaking WB Grading",
+				intro: "<p>Chunks gợi ý: fallback · shouldn't override</p>",
+				prompt: "<p>Do you enjoy cooking?</p>",
+				questions: "[]",
+				optionBank: "[]",
+				wordBank: JSON.stringify(["home-cooked meals", "once in a blue moon"]),
+				note: "<p>Answer key: Yes, I do because...</p>",
+				status: "ready",
+			},
+			{
+				id: "p-spk-legacy-grade",
+				orgId: "org-1",
+				task: "task1",
+				genre: "",
+				skill: "speaking",
+				part: "part1",
+				type: "hometown",
+				title: "Speaking Legacy Intro Grading",
+				intro:
+					"<p>Chunks gợi ý (Word Bank): catch up on sleep · recharge my batteries</p>",
+				prompt: "<p>What do you do on weekends?</p>",
+				questions: "[]",
+				optionBank: "[]",
+				wordBank: "[]",
+				note: "<p>Teacher's note: Check fluency.</p>",
+				status: "ready",
+			},
+			{
+				id: "p-spk-plain-intro-grade",
+				orgId: "org-1",
+				task: "task1",
+				genre: "",
+				skill: "speaking",
+				part: "part1",
+				type: "hometown",
+				title: "Speaking Plain Intro Grading",
+				intro: "<p>Just record 1 minute without pausing.</p>",
+				prompt: "<p>Describe your job.</p>",
+				questions: "[]",
+				optionBank: "[]",
+				wordBank: "[]",
+				note: "<p>Đáp án: Focus on daily tasks.</p>",
+				status: "ready",
+			},
+		]);
+		await libsql.insert(schema.classAssignment).values([
+			{
+				id: "ca-spk-wb-grade",
+				orgId: "org-1",
+				classId: "class-1",
+				promptId: "p-spk-wb-grade",
+				title: "CA Speaking WB",
+				due: "2026-12-15",
+			},
+			{
+				id: "ca-spk-plain-grade",
+				orgId: "org-1",
+				classId: "class-1",
+				promptId: "p-spk-plain-intro-grade",
+				title: "CA Speaking Plain",
+				due: "2026-12-16",
+			},
+		]);
+		await libsql.insert(schema.assignmentTest).values({
+			id: "test-spk-legacy-prac",
+			orgId: "org-1",
+			title: "Practice Speaking Legacy",
+			skill: "speaking",
+			status: "ready",
+		});
+		await libsql.insert(schema.assignmentTestPart).values({
+			id: "atp-spk-legacy-prac",
+			testId: "test-spk-legacy-prac",
+			promptId: "p-spk-legacy-grade",
+			part: "part1",
+			position: 0,
+		});
+		await libsql.insert(schema.quizAttempt).values([
+			{
+				id: "att-spk-wb-assign",
+				orgId: "org-1",
+				assignmentId: "ca-spk-wb-grade",
+				studentId: "student-1",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: "[]",
+				startedAt: new Date("2026-11-26T09:00:00.000Z"),
+				submittedAt: new Date("2026-11-26T09:05:00.000Z"),
+			},
+			{
+				id: "att-spk-legacy-prac",
+				orgId: "org-1",
+				testId: "test-spk-legacy-prac",
+				studentId: "student-1",
+				mode: "practice",
+				status: "submitted",
+				questionsSnapshot: "[]",
+				startedAt: new Date("2026-11-26T09:10:00.000Z"),
+				submittedAt: new Date("2026-11-26T09:15:00.000Z"),
+			},
+			{
+				id: "att-spk-plain-assign",
+				orgId: "org-1",
+				assignmentId: "ca-spk-plain-grade",
+				studentId: "student-1",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: "[]",
+				startedAt: new Date("2026-11-26T09:20:00.000Z"),
+				submittedAt: new Date("2026-11-26T09:25:00.000Z"),
+			},
+		]);
+
+		// Structured wordBank present -> exposes wordBank, omits intro, keeps teacher Answer key note
+		const wbRes = await app.request("/api/grading/att-spk-wb-assign", {
+			headers: TEACHER,
+		});
+		expect(wbRes.status).toBe(200);
+		const wbData = (await wbRes.json()) as TeacherSubmission;
+		expect(wbData.prompt.wordBank).toEqual([
+			"home-cooked meals",
+			"once in a blue moon",
+		]);
+		expect("intro" in wbData.prompt).toBe(false);
+		expect(wbData.prompt.note).toContain("Answer key:");
+
+		// Legacy practice attempt without wordBank & legacy chunks in intro -> omits wordBank, includes intro
+		const legacyPracRes = await app.request(
+			"/api/grading/att-spk-legacy-prac",
+			{
+				headers: TEACHER,
+			},
+		);
+		expect(legacyPracRes.status).toBe(200);
+		const legacyData = (await legacyPracRes.json()) as TeacherSubmission;
+		expect("wordBank" in legacyData.prompt).toBe(false);
+		expect(legacyData.prompt.intro).toContain("catch up on sleep");
+		expect(legacyData.prompt.note).toContain("Teacher's note:");
+
+		// Plain Speaking intro without chunks & empty wordBank -> omits both wordBank and intro (strict skew safety)
+		const plainRes = await app.request("/api/grading/att-spk-plain-assign", {
+			headers: TEACHER,
+		});
+		expect(plainRes.status).toBe(200);
+		const plainData = (await plainRes.json()) as TeacherSubmission;
+		expect("wordBank" in plainData.prompt).toBe(false);
+		expect("intro" in plainData.prompt).toBe(false);
+		expect(plainData.prompt.note).toContain("Đáp án:");
+	});
 });

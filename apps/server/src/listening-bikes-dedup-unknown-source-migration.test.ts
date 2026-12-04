@@ -82,6 +82,13 @@ async function applyThrough(client: Client, maxInclusive: string) {
 	}
 }
 
+async function applyMigrationsAfter(client: Client, afterFileName: string) {
+	for (const fileName of migrationFiles()) {
+		if (fileName <= afterFileName) continue;
+		await applyFile(client, fileName);
+	}
+}
+
 async function seedOrg(client: Client, id: string) {
 	await client.execute({
 		sql: "INSERT INTO organization (id, name) VALUES (?, ?)",
@@ -1148,8 +1155,9 @@ describe("listening bikes dedup & Unknown source normalization migration 0092", 
 			args: [SAMPLE_QUESTIONS],
 		});
 
-		// Apply 0092 BEFORE booting HTTP assertions
+		// Apply 0092 BEFORE advancing to HEAD schema and booting HTTP assertions
 		await applyFile(client, migration0092File());
+		await applyMigrationsAfter(client, migration0092File());
 
 		const sampleMp3 = new Uint8Array([0x49, 0x44, 0x33, 0x03, 0x00, 0x00]);
 		const store: MediaStore = {

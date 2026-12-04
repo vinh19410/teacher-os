@@ -49,6 +49,8 @@ export const assignmentPrompt = sqliteTable(
 		 * 8 giá trị (A–H / i–viii).
 		 */
 		optionBank: text("option_bank").notNull().default("[]"),
+		/** Ngân hàng cụm từ gợi ý (Word Bank) cho đề Speaking: JSON array of strings, tối đa 40 mục. */
+		wordBank: text("word_bank").notNull().default("[]"),
 		/** Nhóm câu hỏi có cấu trúc (copy từ library_test_part.groups) để giữ
 		 * hướng dẫn và optionBank độc lập cho từng nhóm trên màn làm bài học viên. */
 		groups: text("groups").notNull().default("[]"),

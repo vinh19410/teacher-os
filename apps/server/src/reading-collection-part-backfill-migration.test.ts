@@ -102,6 +102,13 @@ async function applyThrough(client: Client, maxInclusive: string) {
 	}
 }
 
+async function applyMigrationsAfter(client: Client, afterFileName: string) {
+	for (const fileName of migrationFiles()) {
+		if (fileName <= afterFileName) continue;
+		await applyFile(client, fileName);
+	}
+}
+
 async function seedOrg(client: Client, id: string) {
 	await client.execute({
 		sql: "INSERT INTO organization (id, name) VALUES (?, ?)",
@@ -1667,6 +1674,7 @@ describe("migration 0094: backfill Reading library collection, test_group, and p
 			"utf8",
 		);
 		await client.executeMultiple(rawSql);
+		await applyMigrationsAfter(client, migration0094File());
 
 		const drizzleDb = drizzle(client, { schema });
 		const app = buildApp({

@@ -4,8 +4,10 @@ import {
 	WRITING_MIN_WORDS,
 } from "@teacher-os/api/contracts";
 import { formatMediaSize } from "@teacher-os/api/lib/quiz-media";
+import { parseSpeakingGuidance } from "@teacher-os/api/lib/speaking-word-bank";
 import { countWords } from "@teacher-os/api/lib/word-count";
 import { RichTextBody } from "@teacher-os/ui/components/assignments/rich-text-body";
+import { SpeakingWordBankCard } from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
 import { EssayWithHighlights } from "@teacher-os/ui/components/quiz/essay-with-highlights";
 import { SectionLabel } from "@/components/ui/section-label";
 import {
@@ -83,6 +85,22 @@ export function SubmissionView({
 									</ul>
 								</div>
 							)}
+							{sub.skill === "speaking" &&
+								(() => {
+									const guidance = parseSpeakingGuidance({
+										intro: sub.prompt.intro ?? "",
+										note: sub.prompt.note,
+										wordBank: sub.prompt.wordBank,
+										hideTeacherAnswerKey: false,
+									});
+									return guidance.chunks.length > 0 ? (
+										<SpeakingWordBankCard
+											chunks={guidance.chunks}
+											title={guidance.title}
+											subtitle={guidance.subtitle || undefined}
+										/>
+									) : null;
+								})()}
 						</>
 					)}
 				</div>

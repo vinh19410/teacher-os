@@ -111,6 +111,7 @@ export function composerFromPrompt(prompt: AssignmentPrompt): ComposerValue {
 		audioName: prompt.audioName ?? "",
 		imageUrl: prompt.imageUrl ?? "",
 		optionBank: prompt.optionBank ?? [],
+		wordBank: prompt.wordBank ?? [],
 		note: normalizeLegacyRichText(prompt.note ?? ""),
 		items: (prompt.questions ?? []).map((question) => ({
 			stem: question.stem,

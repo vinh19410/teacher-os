@@ -1205,4 +1205,136 @@ describe("Remote Streamable HTTP MCP endpoint (/mcp)", () => {
 		expect(notModifiedRes.body).toBeNull();
 		expect(notModifiedRes.headers.get("cache-control")).toBe("no-store");
 	});
+
+	test("exposes Speaking wordBank catalog rules, CRUD, readyCheck, non-Speaking rejection, and PROMPT_CONTENT_LOCKED", async () => {
+		const { client, close } = await connectMcp(teacher1Token);
+		try {
+			const catalog = parseStructured<{
+				wordBankMaxItems: number;
+				rules: { plainTextFields: string[] };
+			}>((await client.callTool({ name: "get_assignment_catalog" })) as never);
+			expect(catalog.wordBankMaxItems).toBe(40);
+			expect(catalog.rules.plainTextFields).toContain("wordBank");
+
+			// Reject non-Speaking wordBank on create
+			const nonSpeakingRes = await client.callTool({
+				name: "create_assignment_prompt",
+				arguments: {
+					skill: "reading",
+					part: "p1",
+					type: "tfng",
+					title: "Invalid Reading Word Bank",
+					passage: "<p>Passage.</p>",
+					questions: [{ stem: "Q1", answer: "TRUE" }],
+					wordBank: ["chunk one", "chunk two"],
+				},
+			});
+			expect(nonSpeakingRes.isError).toBe(true);
+
+			// Create Speaking prompt as draft with wordBank
+			const created = parseStructured<{ id: string }>(
+				(await client.callTool({
+					name: "create_assignment_prompt",
+					arguments: {
+						skill: "speaking",
+						part: "part1",
+						type: "hometown",
+						title: "MCP Speaking Word Bank",
+						prompt: "<p>Do you like travelling?</p>",
+						wordBank: ["off the beaten track", "broaden my horizons"],
+						note: "<p>Tránh nói quá nhanh.</p><p>Answer key: Sample line.</p>",
+					},
+				})) as never,
+			);
+
+			const fetched = parseStructured<{
+				prompt: { wordBank: string[]; status: string };
+			}>(
+				(await client.callTool({
+					name: "get_assignment_prompt",
+					arguments: { prompt_id: created.id },
+				})) as never,
+			);
+			expect(fetched.prompt.wordBank).toEqual([
+				"off the beaten track",
+				"broaden my horizons",
+			]);
+
+			// Update wordBank + transition to ready (exercises readyCheck with wordBank)
+			const updated = parseStructured<{ status: string }>(
+				(await client.callTool({
+					name: "update_assignment_prompt",
+					arguments: {
+						prompt_id: created.id,
+						wordBank: ["soak up the atmosphere", "bucket list"],
+						status: "ready",
+					},
+				})) as never,
+			);
+			expect(updated.status).toBe("ready");
+
+			const afterUpdate = parseStructured<{ prompt: { wordBank: string[] } }>(
+				(await client.callTool({
+					name: "get_assignment_prompt",
+					arguments: { prompt_id: created.id },
+				})) as never,
+			);
+			expect(afterUpdate.prompt.wordBank).toEqual([
+				"soak up the atmosphere",
+				"bucket list",
+			]);
+
+			// Create an attempt against the prompt -> PROMPT_CONTENT_LOCKED mentions wordBank
+			await db.insert(schema.classTable).values({
+				id: "cls-mcp-wb",
+				orgId: "org-1",
+				name: "MCP WB Class",
+				level: "IELTS 6.0",
+				mode: "Online",
+				schedule: "T2 19:00",
+				sessionsDone: 0,
+				sessionsTotal: 10,
+				status: "active",
+			});
+			await db.insert(schema.student).values({
+				id: "st-mcp-wb",
+				orgId: "org-1",
+				name: "Hoc Vien MCP",
+				email: "mcp-wb@test.local",
+			});
+			await db.insert(schema.classAssignment).values({
+				id: "ca-mcp-wb",
+				orgId: "org-1",
+				classId: "cls-mcp-wb",
+				promptId: created.id,
+				title: "CA MCP WB",
+				due: "2026-12-30",
+			});
+			await db.insert(schema.quizAttempt).values({
+				id: "att-mcp-wb",
+				orgId: "org-1",
+				assignmentId: "ca-mcp-wb",
+				studentId: "st-mcp-wb",
+				mode: "assignment",
+				status: "in_progress",
+				questionsSnapshot: "[]",
+				startedAt: new Date(nowMs),
+			});
+
+			const lockedRes = await client.callTool({
+				name: "update_assignment_prompt",
+				arguments: {
+					prompt_id: created.id,
+					wordBank: ["changed chunk"],
+				},
+			});
+			expect(lockedRes.isError).toBe(true);
+			const lockedText =
+				(lockedRes.content[0] as { text?: string })?.text ?? "";
+			expect(lockedText).toContain("PROMPT_CONTENT_LOCKED");
+			expect(lockedText).toContain("wordBank");
+		} finally {
+			await close();
+		}
+	});
 });

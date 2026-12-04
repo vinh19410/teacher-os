@@ -31,6 +31,8 @@ Tài liệu hướng dẫn giáo viên kết nối **Claude Desktop** với hệ
   > "Hãy tạo 1 đề IELTS Reading Passage 1 band 6.5 chủ đề Solar Microgrids gồm 5 câu True/False/Not Given kèm giải thích đáp án, lưu nháp để cô kiểm tra."
 - **Tạo đề ngữ pháp / từ vựng:**
   > "Tạo 1 đề Grammar dạng gap-fill gồm 6 câu về câu điều kiện hỗn hợp và đính kèm 1 đề Writing Task 1 mô tả biểu đồ, đánh dấu sẵn sàng luôn."
+- **Tạo đề Speaking kèm Word Bank chunks gợi ý:**
+  > "Tạo 1 đề Speaking Part 1 (dạng hometown) về chủ đề nơi sinh sống, đưa 6 cụm chunks vào trường `wordBank` (ví dụ `born and raised in …`, `once in a blue moon`) và thêm hướng dẫn đọc rõ ràng cho học viên ở trường `note`."
 - **Ghép Full Test hoàn chỉnh:**
   > "Soạn đủ 3 Passage Reading chủ đề Renewable Energy rồi ghép thành 1 Full Test Reading hoàn chỉnh (thời gian 60 phút, trạng thái nháp)."
 - **Tạo hoặc import bộ từ vựng mới vào Ngân hàng từ vựng:**
@@ -46,6 +48,7 @@ Tài liệu hướng dẫn giáo viên kết nối **Claude Desktop** với hệ
   - Mọi đề tạo mới mặc định ở trạng thái **`draft`** để giáo viên kiểm tra trước khi giao cho lớp.
   - Khi yêu cầu đánh dấu **`ready`** ngay, đề **Listening** chưa có file âm thanh hoặc đề **Diagram/Map** chưa có ảnh + tọa độ pin sẽ tự động giữ ở **`draft`** kèm hướng dẫn để giáo viên mở đường dẫn `editUrl` trên web tải file rồi chuyển sang **Sẵn sàng**.
   - Đề đã có học viên làm bài sẽ bị khóa nội dung (`PROMPT_CONTENT_LOCKED` / `TEST_PARTS_LOCKED`), chỉ cho phép cập nhật metadata (tiêu đề, band, nguồn, trạng thái).
+  - **Speaking Word Bank & `note`:** Trường `wordBank` chỉ áp dụng cho kỹ năng **Speaking** (tối đa **40 mục** văn bản thuần, mỗi mục 1–200 ký tự). Với đề Speaking, trường `note` hiển thị cho học viên như hướng dẫn thêm (các dòng bắt đầu bằng `Answer key:`, `Đáp án:`, `Đáp án gợi ý:`, `Hướng dẫn chấm:` hoặc `Teacher's note:` sẽ tự động ẩn khỏi màn hình học viên); hãy đặt cụm từ/chunks gợi ý vào `wordBank` thay vì chèn chung vào `note`.
 - **Bộ từ vựng trong Ngân hàng (`/teacher/vocab`):**
   - MCP chỉ thao tác trên **Ngân hàng từ vựng của trung tâm** (bộ từ độc lập chưa gắn lớp); MCP không đọc hay chỉnh sửa bộ từ đã giao vào lớp, gợi ý từ vựng, hoặc tiến độ SRS của học viên.
   - **Âm thanh phát âm:** MCP không hỗ trợ upload hoặc truyền trực tiếp link/key audio; sau khi import, giáo viên mở `/teacher/vocab` để tải file audio cho từng từ nếu cần bật minigame nghe.

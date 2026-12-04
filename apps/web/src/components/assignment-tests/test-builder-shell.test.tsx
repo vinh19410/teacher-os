@@ -483,4 +483,34 @@ describe("TestBuilderShell — rollback state khi persistParts thất bại (#63
 		// Không rollback → slot 1 trở thành trống
 		expect(screen.queryByText("Passage 1 — Stepwells")).toBeNull();
 	});
+
+	it("tạo đề Speaking từ composer trong Full Test Builder: giữ wordBank qua slot, bỏ qua confirm khi chỉ có wordBank", () => {
+		render(<TestBuilderShell mode="create" />);
+		// Chuyển Preset của bộ đề sang Academic IELTS Speaking
+		fireEvent.change(screen.getByLabelText("Preset"), {
+			target: { value: "Academic IELTS Speaking" },
+		});
+		const createButtons = screen.getAllByRole("button", {
+			name: "Soạn mới",
+		});
+		const firstCreate = createButtons[0];
+		if (!firstCreate) throw new Error("create prompt button not found");
+		fireEvent.click(firstCreate);
+
+		const titleInput = document.getElementById(
+			"assignment-field-title",
+		) as HTMLInputElement;
+		fireEvent.change(titleInput, { target: { value: "Speaking Slot 1" } });
+
+		const wbInput = screen.getByLabelText(/Word Bank — Chunks gợi ý/);
+		fireEvent.change(wbInput, { target: { value: "born and raised in …" } });
+		fireEvent.keyDown(wbInput, { key: "Enter" });
+
+		// Đổi dạng trong cùng Part 1 khi chỉ mới nhập wordBank -> KHÔNG bật ConfirmDialog
+		fireEvent.click(screen.getByRole("button", { name: "Work & study" }));
+		expect(screen.queryByText(/Đổi dạng đề sẽ xóa/)).toBeNull();
+		expect(
+			screen.getByTestId("speaking-word-bank-editor-list").textContent,
+		).toContain("born and raised in");
+	});
 });

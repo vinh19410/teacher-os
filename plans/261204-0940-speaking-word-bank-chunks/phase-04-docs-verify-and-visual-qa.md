@@ -1,7 +1,7 @@
 ---
 phase: 4
 title: "Docs Sync, Local Gates & 3-Viewport Light/Dark Visual QA"
-status: todo
+status: done
 priority: P2
 effort: "2h"
 dependencies: [1, 2, 3]
@@ -24,8 +24,8 @@ Cập nhật tài liệu kiến trúc/thiết kế (`DESIGN.md`, `docs/claude-de
 ### Task 4.1 — Đồng bộ tài liệu `DESIGN.md` và `docs/claude-desktop-mcp.md`
 - **Target:** `DESIGN.md`, `docs/claude-desktop-mcp.md`.
 - **Steps:**
-  1. Kiểm tra `docs/claude-desktop-mcp.md`: nếu liệt kê schema/ví dụ `create_assignment_prompt` hoặc `update_assignment_prompt`, bổ sung `wordBank` (Speaking-only, max 40) và ghi chú rõ `note` trên Speaking hiển thị cho học viên (còn dòng `Answer key:` bị lọc ẩn).
-  2. Bổ sung mục quy ước hiển thị **Speaking Word Bank (`SpeakingWordBankCard`)** vào `DESIGN.md`: nêu rõ dùng token `--warn-soft`, `--reading-highlight`, `--reading-highlight-border`, nhấn đậm cụm chính (`font-semibold text-foreground`) vs nhạt nghiêng phần chỗ điền (`font-normal italic text-muted-foreground dark:text-foreground/80`) cùng lý do đảm bảo tương phản AA ở Dark mode.
+  1. Kiểm tra `docs/claude-desktop-mcp.md`: bổ sung ví dụ prompt Speaking có Word Bank trong mục 3 (*Ví dụ prompt sử dụng*) và bổ sung ghi chú về `wordBank` (Speaking-only, tối đa 40 mục) cùng hành vi `note` trên Speaking (hiển thị cho học viên như hướng dẫn thêm, tự ẩn dòng `Answer key:`/`Đáp án:`) vào mục 4 (*Lưu ý vận hành & giới hạn an toàn*).
+  2. Bổ sung mục quy ước hiển thị **Speaking Word Bank (`SpeakingWordBankCard`)** vào `DESIGN.md`: nêu rõ dùng token full-strength `bg-warn-soft`, `border-reading-highlight-border`, chip `bg-reading-highlight border-reading-highlight-border`, nhấn đậm cụm chính (`font-semibold text-foreground`) vs nhạt nghiêng phần chỗ điền (`font-normal italic text-muted-foreground dark:text-foreground/80`) và header subtitle/count dùng `text-muted-foreground dark:text-foreground/80` để đạt WCAG AA ≥ 4.5:1 và 1.4.11 ≥ 3:1 ở cả Light và Dark mode.
 - **Acceptance criteria:** Không phát sinh file docs dư thừa; mọi đường dẫn và tên token khớp chính xác với code.
 
 ### Task 4.2 — Chạy toàn bộ Local Quality Gates
@@ -38,12 +38,12 @@ Cập nhật tài liệu kiến trúc/thiết kế (`DESIGN.md`, `docs/claude-de
 
 ### Task 4.3 — Kiểm tra trực quan 3 Viewport × Light/Dark & Accessibility (`REVIEW.md`)
 - **Steps:**
-  1. Khởi động local stack (`boot:api`, `web` 8001, `student` 8003) với dữ liệu mẫu chứa bài *Lesson 1 Homework 5.1* (legacy 12 chunks + dòng `Answer key:`) và một bài Speaking mới dùng `wordBank` có cấu trúc.
-  2. Kiểm tra màn làm bài học viên (`QuizTakeView`) và màn xem trước / soạn đề giáo viên tại 3 viewport: `1440×900` (desktop), `768×1024` (tablet), `375×812` (mobile) ở cả **Light mode** và **Dark mode**:
+  1. Khởi động local stack (`boot:api`, `web` 8001, `student` 8003 — hoặc override port 8100/8101/8103 nếu cổng 8000 bận) với dữ liệu mẫu chứa bài *Lesson 1 Homework 5.1* (legacy 12 chunks + dòng `Answer key:`) và một bài Speaking mới dùng `wordBank` có cấu trúc.
+  2. Kiểm tra màn làm bài học viên (`QuizTakeView`) và màn xem trước / soạn đề giáo viên tại 3 viewport: `1440×900` (desktop), `768×1024` (tablet), `375×812` (mobile) ở cả **Light mode** và **Dark mode** (và kiểm tra reflow 320px):
      - Xác nhận 12 chunks hiển thị dạng chip gọn gàng, không tràn ngang, cụm chính đậm và chỗ điền nhạt nghiêng.
      - Xác nhận dòng `Answer key: Students' own answers...` biến mất hoàn toàn trên màn học viên và tab xem trước học viên.
      - Kiểm tra keyboard focus trên `SpeakingWordBankEditor` (Tab/Enter/xóa chip) và không vi phạm accessibility.
-  3. Chụp screenshot bằng dữ liệu seed/e2e lưu vào `plans/reports/` để dùng cho PR và comment POT trên GitHub Issue.
+  3. Chụp screenshot bằng dữ liệu seed/e2e lưu vào `plans/reports/` (`1140-speaking-word-bank-*.png`) để dùng cho PR và comment POT trên GitHub Issue, và kiểm tra lại ảnh bằng `read_file`.
 - **Acceptance criteria:** Đủ bằng chứng ảnh 3 viewport (Light/Dark) sạch dữ liệu nhạy cảm, không lỗi console/overflow.
 
 ## Verification
@@ -55,3 +55,14 @@ Cập nhật tài liệu kiến trúc/thiết kế (`DESIGN.md`, `docs/claude-de
 ## Risks & Mitigations
 
 - **Quên dừng `boot:api` / Vite sau visual QA:** Tuân thủ quy tắc quản lý tiến trình trong `AGENTS.md` / `ak-process-management`, dừng sạch process nền đã khởi chạy sau khi chụp ảnh xong.
+
+## Failure Protocol
+If any Verify step does not meet its stated pass condition, STOP this phase.
+Do not improvise a fix, retry blindly, or reason around the failure.
+Spawn the `kongming` subagent for next-step counsel and pass:
+- the phase and task id,
+- what you attempted (the steps you ran),
+- the exact command and its full output,
+- the pass condition it failed to meet.
+Apply kongming's guidance, then re-run the Verify step.
+If `kongming` cannot be spawned in this environment, STOP and report the same failure evidence to the user. Never continue by self-reasoning.

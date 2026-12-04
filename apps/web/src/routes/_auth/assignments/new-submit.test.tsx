@@ -768,4 +768,69 @@ describe("NewAssignmentRoute — field-diff edit payload + honest reconcile (#63
 		};
 		expect("questions" in action.payload).toBe(false);
 	});
+
+	it("omits wordBank on metadata-only Speaking edit (preserving lock) and sends wordBank when edited", () => {
+		openEditMode({
+			...editablePrompt,
+			id: "prompt-speaking-legacy",
+			skill: "speaking",
+			part: "part1",
+			type: "hometown",
+			task: "part1",
+			genre: "hometown",
+			title: "Legacy Speaking",
+			prompt: "<p>Where are you from?</p>",
+			passage: "",
+			questions: [],
+			optionBank: [],
+			wordBank: undefined,
+		});
+		submitFixture.run.mockResolvedValue(undefined);
+
+		renderRoute();
+		fireEvent.change(screen.getByLabelText("Tiêu đề"), {
+			target: { value: "Legacy Speaking Updated" },
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Lưu thay đổi" }));
+
+		expect(submitFixture.run).toHaveBeenCalledTimes(1);
+		const metaAction = submitFixture.run.mock.calls[0][0] as {
+			payload: Record<string, unknown>;
+		};
+		expect("wordBank" in metaAction.payload).toBe(false);
+
+		cleanup();
+		submitFixture.run.mockClear();
+
+		openEditMode({
+			...editablePrompt,
+			id: "prompt-speaking-edit",
+			skill: "speaking",
+			part: "part1",
+			type: "hometown",
+			task: "part1",
+			genre: "hometown",
+			title: "Speaking WB Edit",
+			prompt: "<p>Where are you from?</p>",
+			passage: "",
+			questions: [],
+			optionBank: [],
+			wordBank: ["born and raised in …"],
+		});
+		submitFixture.run.mockResolvedValue(undefined);
+		renderRoute();
+		const wbInput = screen.getByLabelText(/Word Bank — Chunks gợi ý/);
+		fireEvent.change(wbInput, { target: { value: "vibrant metropolis" } });
+		fireEvent.keyDown(wbInput, { key: "Enter" });
+		fireEvent.click(screen.getByRole("button", { name: "Lưu thay đổi" }));
+
+		expect(submitFixture.run).toHaveBeenCalledTimes(1);
+		const editedAction = submitFixture.run.mock.calls[0][0] as {
+			payload: Record<string, unknown>;
+		};
+		expect(editedAction.payload.wordBank).toEqual([
+			"born and raised in …",
+			"vibrant metropolis",
+		]);
+	});
 });
