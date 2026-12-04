@@ -30,11 +30,12 @@ import {
 import {
 	applyComposerFieldChange,
 	clozeStemIssue,
-	hasAuthoringContent,
 	imagePinIssue,
 	invalidMcqChoiceIssue,
 	optionBankIssue,
 	structuralChangeKind,
+	structuralChangeLosesContent,
+	wordBankIssue,
 } from "@/components/assignments/composer-transitions";
 import {
 	type ComposerValue,
@@ -165,6 +166,7 @@ export function TestBuilderShell({
 						intro: normalizeLegacyRichText(slot.intro),
 						transcript: normalizeLegacyRichText(slot.transcript),
 						note: normalizeLegacyRichText(slot.note),
+						wordBank: Array.isArray(slot.wordBank) ? slot.wordBank : [],
 						items: normalizeDraftItems(slot.items),
 					}
 				: null;
@@ -440,7 +442,10 @@ export function TestBuilderShell({
 		const change = structuralChangeKind(composer.value, patch);
 		// lockPart: skill/part không bao giờ đến từ UI; patch lạ bị bỏ.
 		if (change === "skill" || change === "part") return;
-		if (change === "type" && hasAuthoringContent(composer.value)) {
+		if (
+			change === "type" &&
+			structuralChangeLosesContent(composer.value, patch)
+		) {
 			setPendingConfirm({
 				kind: "type",
 				message:
@@ -594,6 +599,10 @@ export function TestBuilderShell({
 						prompt: prompt?.prompt ?? slotDraft?.prompt ?? "",
 						audioName: prompt?.audioName ?? slotDraft?.audioName ?? "",
 						optionBank: prompt?.optionBank ?? slotDraft?.optionBank ?? [],
+						note: prompt?.note ?? slotDraft?.note ?? "",
+						wordBank: prompt?.wordBank ?? slotDraft?.wordBank ?? [],
+						cueTopic: prompt?.cueTopic ?? slotDraft?.cueTopic ?? "",
+						cuePoints: prompt?.cuePoints ?? slotDraft?.cuePoints ?? "",
 						items: prompt?.questions ?? slotDraft?.items ?? [],
 					};
 				}),
@@ -924,6 +933,8 @@ function composerFieldErrors(
 		errors.cueTopic = "Nhập chủ đề cue card.";
 	const bankIssue = optionBankIssue(value, status);
 	if (bankIssue) errors.optionBank = bankIssue;
+	const wbIssue = wordBankIssue(value);
+	if (wbIssue) errors.wordBank = wbIssue;
 	const stemIssue = clozeStemIssue(value, status);
 	if (stemIssue) errors.questions = stemIssue;
 	const pinIssue = imagePinIssue(value, status);
@@ -976,6 +987,7 @@ interface ComposerPromptPayload {
 	imageUrl: string;
 	questions: QuestionItem[];
 	optionBank: string[];
+	wordBank?: string[];
 	note: string;
 	status: "draft" | "ready";
 	writing: AssignmentWritingSection | null;
@@ -1003,6 +1015,9 @@ function composerToPromptPayload(
 		imageUrl: value.imageUrl.trim(),
 		questions: value.items,
 		optionBank: value.optionBank,
+		...(value.skill === "speaking" && value.wordBank.length > 0
+			? { wordBank: value.wordBank }
+			: {}),
 		note: value.note.trim(),
 		status,
 		writing: null as AssignmentWritingSection | null,
@@ -1058,6 +1073,11 @@ function composerUpdatePromptPayload(
 		payload.questions = full.questions;
 	if (!sameJson(value.optionBank, baseline.optionBank))
 		payload.optionBank = full.optionBank;
+	if (
+		value.skill === "speaking" &&
+		!sameJson(value.wordBank, baseline.wordBank)
+	)
+		payload.wordBank = value.wordBank;
 
 	const curW = baseline.writing
 		? {

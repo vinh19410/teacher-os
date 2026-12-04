@@ -257,6 +257,7 @@ describe("assignment presets catalog (#218 v5)", () => {
 					expect(blank.note).toBe("");
 					// Phase-02 FR3: the option bank starts empty for every type.
 					expect(blank.optionBank).toEqual([]);
+					expect(blank.wordBank).toEqual([]);
 					if (isAutoSkill(skill.id)) {
 						expect(blank.items).toEqual([emptyItem(type.id)]);
 					} else {

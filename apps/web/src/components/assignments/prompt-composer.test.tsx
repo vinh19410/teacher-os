@@ -223,4 +223,44 @@ describe("PromptComposer writing type selection (#577)", () => {
 		expect(html).toMatch(/aria-pressed="true"[^>]*>Discuss both views/);
 		expect(html).toMatch(/aria-pressed="false"[^>]*>Opinion/);
 	});
+
+	it("renders SpeakingWordBankEditor and Speaking note guidance only when skill is speaking", () => {
+		const speakingHtml = renderToStaticMarkup(
+			<PromptComposer
+				value={{
+					skill: "speaking",
+					part: "part1",
+					type: "hometown",
+					band: "7.0",
+					...emptyComposer("speaking", "hometown"),
+					title: "Speaking Part 1",
+					wordBank: ["born and raised in …", "vibrant city"],
+				}}
+				showErrors={false}
+				status="ready"
+				onFieldChange={vi.fn()}
+			/>,
+		);
+		expect(speakingHtml).toContain('id="assignment-field-wordBank"');
+		expect(speakingHtml).toContain("Word Bank — Chunks gợi ý");
+		expect(speakingHtml).toContain("vibrant city");
+		expect(speakingHtml).toContain("Answer key:");
+
+		const readingHtml = renderToStaticMarkup(
+			<PromptComposer
+				value={{
+					skill: "reading",
+					part: "p1",
+					type: "tfng",
+					band: "7.0",
+					...emptyComposer("reading", "tfng"),
+					title: "Reading TFNG",
+				}}
+				showErrors={false}
+				status="ready"
+				onFieldChange={vi.fn()}
+			/>,
+		);
+		expect(readingHtml).not.toContain('id="assignment-field-wordBank"');
+	});
 });

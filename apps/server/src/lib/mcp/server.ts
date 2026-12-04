@@ -3,6 +3,8 @@ import {
 	ASSIGNMENT_BANDS,
 	ASSIGNMENT_OPTION_BANK_MAX,
 	ASSIGNMENT_SKILLS,
+	ASSIGNMENT_WORD_BANK_ITEM_MAX,
+	ASSIGNMENT_WORD_BANK_MAX,
 	assignmentPromptCreateSchema,
 	assignmentPromptUpdateSchema,
 	assignmentTestCreateSchema,
@@ -45,7 +47,7 @@ function formatPromptServiceError(
 	question?: number,
 ): string {
 	if (code === "PROMPT_CONTENT_LOCKED") {
-		return "Error (PROMPT_CONTENT_LOCKED): This prompt already has student quiz attempts, so content fields (type, prompt, passage, questions, optionBank, writing) are locked. You can still update metadata (title, band, level, source, status) or create a new prompt.";
+		return "Error (PROMPT_CONTENT_LOCKED): This prompt already has student quiz attempts, so content fields (type, prompt, passage, questions, optionBank, wordBank, writing) are locked. You can still update metadata (title, band, level, source, status) or create a new prompt.";
 	}
 	if (code === "WRITING_SECTION_LOCKED") {
 		return "Error (WRITING_SECTION_LOCKED): The hybrid writing section cannot be modified or removed because this prompt is already assigned to a class, test, or study pack.";
@@ -68,6 +70,7 @@ const catalogOutputSchema = z.object({
 	bands: z.array(z.string()),
 	fullTestSkills: z.array(z.string()),
 	optionBankMaxItems: z.number().int(),
+	wordBankMaxItems: z.number().int(),
 	rules: z.object({
 		defaultStatus: z.literal("draft"),
 		gapBlankMarker: z.string(),
@@ -265,7 +268,19 @@ const createPromptInputSchema = z
 			.describe(
 				"Shared option bank (2-8 items) for matching/headings/map types.",
 			),
-		note: z.string().default("").describe("Teacher-only note."),
+		wordBank: z
+			.array(z.string().trim().min(1).max(ASSIGNMENT_WORD_BANK_ITEM_MAX))
+			.max(ASSIGNMENT_WORD_BANK_MAX)
+			.optional()
+			.describe(
+				"Speaking-only suggested chunks (Word Bank), up to 40 plain-text items (1-200 chars each).",
+			),
+		note: z
+			.string()
+			.default("")
+			.describe(
+				"Additional instructions. For Speaking prompts, note is shown to students as extra guidance (lines starting with 'Answer key:', 'Đáp án:', 'Hướng dẫn chấm:', or 'Teacher\\'s note:' are filtered out from student views); put suggested vocabulary/chunks in wordBank instead.",
+			),
 		status: z
 			.enum(["draft", "ready"])
 			.default("draft")
@@ -307,7 +322,19 @@ const updatePromptInputSchema = z
 			.array(z.string().trim().min(1).max(200))
 			.max(ASSIGNMENT_OPTION_BANK_MAX)
 			.optional(),
-		note: z.string().optional(),
+		wordBank: z
+			.array(z.string().trim().min(1).max(ASSIGNMENT_WORD_BANK_ITEM_MAX))
+			.max(ASSIGNMENT_WORD_BANK_MAX)
+			.optional()
+			.describe(
+				"Speaking-only suggested chunks (Word Bank), up to 40 plain-text items (1-200 chars each).",
+			),
+		note: z
+			.string()
+			.optional()
+			.describe(
+				"Additional instructions. For Speaking prompts, note is shown to students as extra guidance (lines starting with 'Answer key:', 'Đáp án:', 'Hướng dẫn chấm:', or 'Teacher\\'s note:' are filtered out from student views); put suggested vocabulary/chunks in wordBank instead.",
+			),
 		status: z.enum(["draft", "ready"]).optional(),
 		writing: mcpWritingInputSchema.nullable().optional(),
 	})
@@ -539,7 +566,7 @@ export function buildTeacherMcpServer(
 		{
 			title: "Get assignment prompt",
 			description:
-				"Fetch full details of a single assignment prompt including passage, prompt HTML, questions, optionBank, writing section, lock flags, and web links.",
+				"Fetch full details of a single assignment prompt including passage, prompt HTML, questions, optionBank, wordBank, writing section, lock flags, and web links.",
 			inputSchema: z
 				.object({
 					prompt_id: z.string().trim().min(1),
@@ -753,6 +780,7 @@ export function buildTeacherMcpServer(
 						imageUrl: effectiveImageUrl,
 						questions: effectiveQuestions,
 						optionBank: parsed.data.optionBank ?? existing.optionBank,
+						wordBank: parsed.data.wordBank ?? existing.wordBank,
 						note: parsed.data.note ?? existing.note,
 						status: "ready" as const,
 						writing:

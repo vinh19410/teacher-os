@@ -222,4 +222,67 @@ describe("TestPreviewPaper (phase-04 Task 4.2)", () => {
 		expect(html).not.toContain("Questions");
 		expect(html).not.toContain("Time:");
 	});
+
+	it("renders Speaking full test parts with Word Bank Card, Cue card, and stripped Answer key", () => {
+		const html = renderToStaticMarkup(
+			<TestPreviewPaper
+				draft={{
+					schemaVersion: 1,
+					savedAt: 0,
+					test: {
+						title: "IELTS Speaking Full Mock",
+						skill: "speaking",
+						timeLimitSeconds: null,
+						collection: "Internal",
+						testGroup: "TEST 1",
+					},
+					parts: [
+						{
+							part: "part1",
+							label: "Part 1",
+							qStartOverride: null,
+							promptId: "sp-1",
+							type: "hometown",
+							title: "Hometown",
+							intro:
+								"<p>Speak for 20s per question.</p><p>Answer key: Sample Q1.</p>",
+							passage: "",
+							prompt: "<p>Do you like your hometown?</p>",
+							audioName: "",
+							optionBank: [],
+							note: "<p>Nói rõ ràng.</p>",
+							wordBank: ["born and raised in …", "bustling streets"],
+							items: [],
+						},
+						{
+							part: "part2",
+							label: "Part 2",
+							qStartOverride: null,
+							promptId: "sp-2",
+							type: "place",
+							title: "Favorite Park",
+							intro: "",
+							passage: "",
+							prompt: "",
+							audioName: "",
+							optionBank: [],
+							note: "",
+							wordBank: ["lush greenery", "unwind after work"],
+							cueTopic: "a quiet place you visit",
+							cuePoints: "where it is\nhow often you go there",
+							items: [],
+						},
+					],
+				}}
+			/>,
+		);
+
+		expect(html).toContain("Speak for 20s per question.");
+		expect(html).toContain("Nói rõ ràng.");
+		expect(html).not.toContain("Answer key:");
+		expect(html).toContain('data-testid="speaking-word-bank"');
+		expect(html).toContain("bustling streets");
+		expect(html).toContain("Describe a quiet place you visit.");
+		expect(html).toContain("how often you go there");
+	});
 });

@@ -29,11 +29,12 @@ import {
 	applyComposerFieldChange,
 	clozeStemIssue,
 	hasAuthoringContent,
-	hasPrimaryAuthoringContent,
 	imagePinIssue,
 	invalidMcqChoiceIssue,
 	optionBankIssue,
 	structuralChangeKind,
+	structuralChangeLosesContent,
+	wordBankIssue,
 } from "@/components/assignments/composer-transitions";
 import { CreateSuccessCard } from "@/components/assignments/create-success-card";
 import {
@@ -60,7 +61,6 @@ import {
 	saveAssignmentDraft,
 } from "@/lib/assignment-draft-store";
 import {
-	type PreviewDraft,
 	savePreviewDraft,
 	takePreviewDraft,
 } from "@/lib/assignment-preview-draft";
@@ -146,6 +146,7 @@ interface EditBaseline {
 	note: string;
 	questions: QuestionItem[];
 	optionBank: string[];
+	wordBank: string[];
 }
 
 function captureEditBaseline(prompt: AssignmentPrompt): EditBaseline {
@@ -164,6 +165,7 @@ function captureEditBaseline(prompt: AssignmentPrompt): EditBaseline {
 		note: restore(prompt.note),
 		questions: normalizeDraftItems(prompt.questions ?? []),
 		optionBank: prompt.optionBank ?? [],
+		wordBank: prompt.wordBank ?? [],
 	};
 }
 
@@ -210,8 +212,9 @@ function editSubmissionPersisted(
 			continue;
 		}
 		const stored = (row as unknown as Record<string, unknown>)[key];
-		if (key === "questions" || key === "optionBank") {
-			if (canonicalJson(sent) !== canonicalJson(stored)) return false;
+		if (key === "questions" || key === "optionBank" || key === "wordBank") {
+			if (canonicalJson(sent ?? []) !== canonicalJson(stored ?? []))
+				return false;
 			continue;
 		}
 		if (
@@ -286,6 +289,7 @@ function NewAssignmentRoute() {
 				audioName: restored.audioName ?? "",
 				imageUrl: restored.imageUrl ?? "",
 				optionBank: restored.optionBank ?? [],
+				wordBank: restored.wordBank ?? [],
 				items: normalizeDraftItems(restored.items ?? []),
 				writing: restored.writing
 					? {
@@ -321,6 +325,7 @@ function NewAssignmentRoute() {
 				audioName: existingPrompt.audioName ?? "",
 				imageUrl: existingPrompt.imageUrl ?? "",
 				optionBank: existingPrompt.optionBank ?? [],
+				wordBank: existingPrompt.wordBank ?? [],
 				items: normalizeDraftItems(existingPrompt.questions ?? []),
 				writing: existingPrompt.writing
 					? {
@@ -339,6 +344,7 @@ function NewAssignmentRoute() {
 				intro: restoreRich(bannerDraft.value.intro),
 				transcript: restoreRich(bannerDraft.value.transcript),
 				note: restoreRich(bannerDraft.value.note),
+				wordBank: bannerDraft.value.wordBank ?? [],
 				writing: bannerDraft.value.writing
 					? {
 							...bannerDraft.value.writing,
@@ -439,6 +445,8 @@ function NewAssignmentRoute() {
 	// errors.optionBank) and the save gate below mirrors the contract.
 	const bankIssue = optionBankIssue(value, status);
 	if (bankIssue) fieldErrors.optionBank = bankIssue;
+	const wbIssue = wordBankIssue(value);
+	if (wbIssue) fieldErrors.wordBank = wbIssue;
 	// Phase-03 FR7 mirror — marker count + stem/answer/alts caps block both
 	// statuses (contract parse-time); shown at the key editor and the gate.
 	const stemIssue = clozeStemIssue(value, status);
@@ -466,9 +474,9 @@ function NewAssignmentRoute() {
 				? isAutoSkill(value.skill) &&
 					patch.skill !== undefined &&
 					isAutoSkill(patch.skill)
-					? hasPrimaryAuthoringContent(value)
-					: hasAuthoringContent(value)
-				: change !== null && hasPrimaryAuthoringContent(value);
+					? structuralChangeLosesContent(value, patch)
+					: hasAuthoringContent(value) || value.wordBank.length > 0
+				: change !== null && structuralChangeLosesContent(value, patch);
 		if (change && losesContent) {
 			const message =
 				change === "skill"
@@ -622,6 +630,11 @@ function NewAssignmentRoute() {
 				canonicalJson(value.optionBank) !== canonicalJson(baseline.optionBank)
 			)
 				payload.optionBank = value.optionBank;
+			if (
+				value.skill === "speaking" &&
+				canonicalJson(value.wordBank) !== canonicalJson(baseline.wordBank)
+			)
+				payload.wordBank = value.wordBank;
 			if (writingChanged) payload.writing = nextW;
 
 			// Capture payload cho reconcile (phase 3) TRƯỚC run: đầu hàm đã
@@ -670,6 +683,9 @@ function NewAssignmentRoute() {
 					imageUrl: value.imageUrl.trim(),
 					questions: value.items,
 					optionBank: value.optionBank,
+					...(value.skill === "speaking" && value.wordBank.length > 0
+						? { wordBank: value.wordBank }
+						: {}),
 					note: value.note.trim(),
 					status,
 					...(value.writing

@@ -24,6 +24,7 @@ import {
 	sortPracticeParts,
 	sortPracticeTypes,
 } from "@teacher-os/api/lib/practice-type-catalog";
+import { stripSpeakingAnswerKeyLines } from "@teacher-os/api/lib/speaking-word-bank";
 import {
 	assignmentPrompt,
 	assignmentTest,
@@ -37,6 +38,7 @@ import type { Db } from "../app";
 import { syncLibraryTestsToOrg } from "../lib/library-test-sync";
 import { toQuizAttemptMedia } from "../lib/media-response";
 import { serveStudyPackAudio } from "../lib/study-pack-audio";
+import { parseWordBank } from "./snapshot";
 import {
 	createQuizWriteGuard,
 	createStudentGuard,
@@ -362,6 +364,9 @@ function toPracticeQuizDetail(
 	const timeLimitSeconds = normalizeTimeLimitSeconds(
 		loaded.test.timeLimitSeconds,
 	);
+	const isSpeaking = loaded.test.skill === "speaking";
+	const speakingWordBank =
+		isSpeaking && header ? parseWordBank(header.wordBank, header.id) : [];
 	return {
 		// Tự luyện không có lượt giao — trường giữ shape contract, client điều
 		// hướng qua testId.
@@ -378,7 +383,9 @@ function toPracticeQuizDetail(
 		skill: loaded.test.skill,
 		part: loaded.parts[0]?.part ?? "",
 		...effectiveDefaults,
-		intro: header?.intro ?? "",
+		intro: isSpeaking
+			? stripSpeakingAnswerKeyLines(header?.intro ?? "")
+			: (header?.intro ?? ""),
 		prompt: header?.prompt ?? "",
 		passage: header?.passage ?? "",
 		cueTopic: header?.cueTopic ?? "",
@@ -387,9 +394,12 @@ function toPracticeQuizDetail(
 		...(header?.audioUrl || header?.audioKey ? { hasAudio: true } : {}),
 		imageUrl: header?.imageUrl ?? "",
 		optionBank: parseQuizOptionBank(header?.optionBank ?? "[]"),
+		...(speakingWordBank.length > 0 ? { wordBank: speakingWordBank } : {}),
 		// Speaking (#305) không có đáp án — note là hướng dẫn cho học viên;
-		// skill khác giữ kín note tới sau khi nộp (RT#6).
-		...(loaded.test.skill === "speaking" ? { note: header?.note ?? "" } : {}),
+		// lọc ẩn dòng Answer key / Teacher's note khỏi học viên.
+		...(isSpeaking
+			? { note: stripSpeakingAnswerKeyLines(header?.note ?? "") }
+			: {}),
 		questions: questions.map((question) => ({
 			stem: question.stem,
 			opts: question.opts,

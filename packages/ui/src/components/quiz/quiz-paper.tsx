@@ -20,6 +20,7 @@ import type {
 	QuizPart,
 	QuizPartQuestion,
 } from "@teacher-os/api/lib/quiz-parts";
+import { parseSpeakingGuidance } from "@teacher-os/api/lib/speaking-word-bank";
 import {
 	isLibraryImageBasedType,
 	libraryOptionBankKindFor,
@@ -28,6 +29,7 @@ import { isEmptyRichText } from "@teacher-os/api/rich-text";
 import { OptionBankList } from "@teacher-os/ui/components/assignments/option-bank-list";
 import { PinOverlay } from "@teacher-os/ui/components/assignments/pin-overlay";
 import { RichTextBody } from "@teacher-os/ui/components/assignments/rich-text-body";
+import { SpeakingWordBankCard } from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
 import { QuizEssayInput } from "@teacher-os/ui/components/quiz/quiz-essay-input";
 import { QuizInlineInstruction } from "@teacher-os/ui/components/quiz/quiz-inline-instruction";
 import {
@@ -77,6 +79,7 @@ export type QuizPaperDetail = Pick<
 	| "hasAudio"
 	| "imageUrl"
 	| "optionBank"
+	| "wordBank"
 	| "note"
 >;
 
@@ -925,16 +928,38 @@ export function QuizPaper({
 
 			{/* Speaking (#305): hướng dẫn của giáo viên ngay dưới eyebrow — ô
 			 * "Hướng dẫn thêm" (`note`) của composer; `intro` cho dữ liệu cũ. */}
-			{isSpeaking &&
-				[detail.intro, detail.note ?? ""]
-					.filter((text) => !isEmptyRichText(text))
-					.map((text) => (
-						<RichTextBody
-							key={text}
-							text={text}
-							className="text-muted-foreground text-sm"
-						/>
-					))}
+			{(() => {
+				if (!isSpeaking) return null;
+				const guidance = parseSpeakingGuidance({
+					intro: detail.intro,
+					note: detail.note ?? "",
+					wordBank: detail.wordBank,
+					hideTeacherAnswerKey: true,
+				});
+				return (
+					<>
+						{!isEmptyRichText(guidance.visibleIntro) && (
+							<RichTextBody
+								text={guidance.visibleIntro}
+								className="text-muted-foreground text-sm"
+							/>
+						)}
+						{!isEmptyRichText(guidance.visibleNote) && (
+							<RichTextBody
+								text={guidance.visibleNote}
+								className="text-muted-foreground text-sm"
+							/>
+						)}
+						{guidance.chunks.length > 0 && (
+							<SpeakingWordBankCard
+								chunks={guidance.chunks}
+								title={guidance.title}
+								subtitle={guidance.subtitle || undefined}
+							/>
+						)}
+					</>
+				);
+			})()}
 
 			{/* Cue card chỉ khi đề có topic (Part 2) — Part 1/3 là câu hỏi
 			 * trong `prompt`, không còn cue card rỗng "the topic". */}

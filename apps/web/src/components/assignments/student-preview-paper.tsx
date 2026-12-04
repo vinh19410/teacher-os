@@ -2,11 +2,13 @@ import {
 	ASSIGNMENT_IMAGE_SRC_PATTERN,
 	type AssignmentWritingSection,
 } from "@teacher-os/api/contracts";
+import { parseSpeakingGuidance } from "@teacher-os/api/lib/speaking-word-bank";
 import { htmlToPlainText, isEmptyRichText } from "@teacher-os/api/rich-text";
 import { ClozeStemText } from "@teacher-os/ui/components/assignments/cloze-stem";
 import { OptionBankList } from "@teacher-os/ui/components/assignments/option-bank-list";
 import { PinOverlay } from "@teacher-os/ui/components/assignments/pin-overlay";
 import { RichTextBody } from "@teacher-os/ui/components/assignments/rich-text-body";
+import { SpeakingWordBankCard } from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
 import { Tag } from "@/components/ui/tag";
 import { isValidPin } from "@/lib/image-pin";
 import {
@@ -38,6 +40,8 @@ export function StudentPreviewPaper(props: {
 	imageUrl?: string;
 	/** Phase-02 FR6 — structured option bank, rendered as a labeled list. */
 	optionBank?: string[];
+	/** Speaking-only suggested chunks (Word Bank). */
+	wordBank?: string[];
 	items?: QuestionItem[];
 	task?: string;
 	genre?: string;
@@ -50,6 +54,15 @@ export function StudentPreviewPaper(props: {
 	const part = partOf(skillId, partId);
 	const type = selectedTypeOf(skillId, partId, typeId);
 	const isAuto = isAutoSkill(skillId);
+	const speakingGuidance =
+		skillId === "speaking"
+			? parseSpeakingGuidance({
+					intro: props.intro ?? "",
+					note: props.note ?? "",
+					wordBank: props.wordBank,
+					hideTeacherAnswerKey: true,
+				})
+			: null;
 	// FR6: bankable matching types show the structured bank; an empty bank
 	// (legacy prompts) falls back to the intro text AND warns — never silent.
 	// Đề trộn dạng: bank hiện khi type đề HOẶC bất kỳ câu bankable (#286).
@@ -173,6 +186,32 @@ export function StudentPreviewPaper(props: {
 					)}
 				</div>
 			)}
+			{speakingGuidance &&
+				(!isEmptyRichText(speakingGuidance.visibleIntro) ||
+					!isEmptyRichText(speakingGuidance.visibleNote) ||
+					speakingGuidance.chunks.length > 0) && (
+					<div className="mt-3 flex flex-col gap-3">
+						{!isEmptyRichText(speakingGuidance.visibleIntro) && (
+							<RichTextBody
+								text={speakingGuidance.visibleIntro}
+								className="text-muted-foreground text-sm"
+							/>
+						)}
+						{!isEmptyRichText(speakingGuidance.visibleNote) && (
+							<RichTextBody
+								text={speakingGuidance.visibleNote}
+								className="text-muted-foreground text-sm"
+							/>
+						)}
+						{speakingGuidance.chunks.length > 0 && (
+							<SpeakingWordBankCard
+								chunks={speakingGuidance.chunks}
+								title={speakingGuidance.title}
+								subtitle={speakingGuidance.subtitle || undefined}
+							/>
+						)}
+					</div>
+				)}
 			{skillId === "speaking" && partId === "part2" && (
 				<div className="mt-3 text-sm">
 					<p>Describe {props.cueTopic || "the topic"}.</p>
@@ -208,7 +247,9 @@ export function StudentPreviewPaper(props: {
 				{props.source.trim() && <Tag>{props.source.trim()}</Tag>}
 				{isAuto && <Tag>Chấm tự động</Tag>}
 				{isAuto && props.writing != null && <Tag>+ Writing</Tag>}
-				{!isEmptyRichText(props.note) && <Tag>Có hướng dẫn thêm</Tag>}
+				{!isEmptyRichText(
+					speakingGuidance ? speakingGuidance.visibleNote : props.note,
+				) && <Tag>Có hướng dẫn thêm</Tag>}
 				<Tag>{props.status === "draft" ? "Bản nháp" : "Sẵn sàng giao"}</Tag>
 			</div>
 			{!isEmptyRichText(props.prompt) && skillId === "writing" && (

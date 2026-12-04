@@ -1,0 +1,1 @@
+ALTER TABLE `assignment_prompt` ADD `word_bank` text DEFAULT '[]' NOT NULL;

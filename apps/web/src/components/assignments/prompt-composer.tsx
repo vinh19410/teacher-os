@@ -1,6 +1,7 @@
 import type { AssignmentWritingSection } from "@teacher-os/api/contracts";
 import { ASSIGNMENT_BANDS } from "@teacher-os/api/contracts";
 import { htmlToPlainText } from "@teacher-os/api/rich-text";
+import { SpeakingWordBankEditor } from "@teacher-os/ui/components/assignments/editor/speaking-word-bank-editor";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ChipFilter } from "@/components/ui/chip-filter";
@@ -36,6 +37,8 @@ export interface ComposerValue {
 	imageUrl: string;
 	/** Phase-02 FR3 — structured option bank rows for bankable matching types. */
 	optionBank: string[];
+	/** Speaking-only suggested chunks (Word Bank). */
+	wordBank: string[];
 	note: string;
 	items: QuestionItem[];
 	/** #574: phần Writing đi kèm cho đề tự chấm. */
@@ -487,7 +490,27 @@ export function PromptComposer({
 						</Field>
 					</div>
 				))}
-			<Field label="Hướng dẫn thêm (không bắt buộc)">
+			{value.skill === "speaking" && (
+				<div
+					id="assignment-field-wordBank"
+					className="scroll-mt-24 scroll-mb-28"
+				>
+					<SpeakingWordBankEditor
+						id="assignment-field-wordBank-input"
+						value={value.wordBank}
+						onChange={(wordBank) => onFieldChange({ wordBank })}
+						error={showErrors ? errors.wordBank : undefined}
+					/>
+				</div>
+			)}
+			<Field
+				label="Hướng dẫn thêm (không bắt buộc)"
+				help={
+					value.skill === "speaking"
+						? "Hiển thị cho học viên (dòng bắt đầu bằng Answer key:, Đáp án:, Hướng dẫn chấm: hoặc Teacher's note: sẽ tự ẩn). Chunks gợi ý nên nhập ở Word Bank phía trên."
+						: undefined
+				}
+			>
 				<RichTextEditor
 					value={value.note}
 					onChange={(note) => onFieldChange({ note })}

@@ -1,7 +1,9 @@
+import { parseSpeakingGuidance } from "@teacher-os/api/lib/speaking-word-bank";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
 import { ClozeStemText } from "@teacher-os/ui/components/assignments/cloze-stem";
 import { OptionBankList } from "@teacher-os/ui/components/assignments/option-bank-list";
 import { RichTextBody } from "@teacher-os/ui/components/assignments/rich-text-body";
+import { SpeakingWordBankCard } from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
 import {
 	isBankableType,
 	kindOf,
@@ -29,6 +31,10 @@ function partHasContent(part: TestPreviewPartDraft): boolean {
 			!isEmptyRichText(part.intro) ||
 			!isEmptyRichText(part.passage) ||
 			!isEmptyRichText(part.prompt) ||
+			!isEmptyRichText(part.note ?? "") ||
+			part.cueTopic?.trim() ||
+			part.cuePoints?.trim() ||
+			(part.wordBank?.length ?? 0) > 0 ||
 			part.optionBank.length > 0 ||
 			part.items.length > 0,
 	);
@@ -100,6 +106,16 @@ export function TestPreviewPaper({ draft }: { draft: TestPreviewDraft }) {
 				const bankable = isBankableType(skill, part.type);
 				const bank = part.optionBank;
 				const bankKind = kindOf(part.type);
+				const speakingGuidance =
+					skill === "speaking"
+						? parseSpeakingGuidance({
+								intro: part.intro,
+								note: part.note ?? "",
+								wordBank: part.wordBank,
+								hideTeacherAnswerKey: true,
+							})
+						: null;
+				const isSpeakingCue = skill === "speaking" && part.part === "part2";
 				return (
 					<section
 						key={part.part}
@@ -125,7 +141,49 @@ export function TestPreviewPaper({ draft }: { draft: TestPreviewDraft }) {
 								🔊 {part.audioName.trim()}
 							</p>
 						)}
-						{!isEmptyRichText(part.prompt) && (
+						{speakingGuidance &&
+							(!isEmptyRichText(speakingGuidance.visibleIntro) ||
+								!isEmptyRichText(speakingGuidance.visibleNote) ||
+								speakingGuidance.chunks.length > 0) && (
+								<div className="mt-3 flex flex-col gap-3">
+									{!isEmptyRichText(speakingGuidance.visibleIntro) && (
+										<RichTextBody
+											text={speakingGuidance.visibleIntro}
+											className="text-muted-foreground text-sm"
+										/>
+									)}
+									{!isEmptyRichText(speakingGuidance.visibleNote) && (
+										<RichTextBody
+											text={speakingGuidance.visibleNote}
+											className="text-muted-foreground text-sm"
+										/>
+									)}
+									{speakingGuidance.chunks.length > 0 && (
+										<SpeakingWordBankCard
+											chunks={speakingGuidance.chunks}
+											title={speakingGuidance.title}
+											subtitle={speakingGuidance.subtitle || undefined}
+										/>
+									)}
+								</div>
+							)}
+						{isSpeakingCue && (
+							<div className="mt-3 text-sm">
+								<p className="font-medium">
+									Describe {part.cueTopic?.trim() || "the topic"}.
+								</p>
+								<p className="mt-2 font-medium">You should say:</p>
+								<ul className="ml-5 list-disc">
+									{(part.cuePoints ?? "")
+										.split("\n")
+										.filter(Boolean)
+										.map((point, idx) => (
+											<li key={`${idx}-${point}`}>{point}</li>
+										))}
+								</ul>
+							</div>
+						)}
+						{!isSpeakingCue && !isEmptyRichText(part.prompt) && (
 							<RichTextBody
 								text={part.prompt}
 								className="mt-3 text-sm leading-[1.55]"

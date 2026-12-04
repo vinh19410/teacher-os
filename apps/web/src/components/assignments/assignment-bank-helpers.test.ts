@@ -418,5 +418,40 @@ describe("assignment-bank-helpers", () => {
 			const res = buildDuplicatePromptPayload(brokenReading);
 			expect(res.ok).toBe(false);
 		});
+
+		test("preserves Speaking wordBank on duplicate and strips it from non-Speaking prompts", () => {
+			const speakingRes = buildDuplicatePromptPayload(
+				makePrompt({
+					skill: "speaking",
+					part: "part1",
+					type: "hometown",
+					task: "part1",
+					genre: "hometown",
+					prompt: "<p>Do you like reading?</p>",
+					wordBank: ["  bookworm  ", "", "broaden my horizons"],
+				}),
+			);
+			expect(speakingRes.ok).toBe(true);
+			if (speakingRes.ok) {
+				expect(speakingRes.payload.wordBank).toEqual([
+					"bookworm",
+					"broaden my horizons",
+				]);
+				expect(
+					assignmentPromptCreateSchema.safeParse(speakingRes.payload).success,
+				).toBe(true);
+			}
+
+			const writingRes = buildDuplicatePromptPayload(
+				makePrompt({
+					skill: "writing",
+					wordBank: ["should not leak"],
+				}),
+			);
+			expect(writingRes.ok).toBe(true);
+			if (writingRes.ok) {
+				expect("wordBank" in writingRes.payload).toBe(false);
+			}
+		});
 	});
 });

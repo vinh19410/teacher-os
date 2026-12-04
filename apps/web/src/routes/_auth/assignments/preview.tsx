@@ -52,6 +52,7 @@ function previewDraftFromPrompt(p: AssignmentPrompt): PreviewDraft {
 		audioName: p.audioName,
 		imageUrl: p.imageUrl,
 		optionBank: p.optionBank,
+		wordBank: p.wordBank ?? [],
 		items: p.questions,
 		writing: p.writing ?? null,
 	};
@@ -250,9 +251,12 @@ function PreviewAssignmentRoute() {
 						status={draft.status}
 						passage={draft.passage}
 						intro={draft.intro}
+						cueTopic={draft.cueTopic}
+						cuePoints={draft.cuePoints}
 						audioName={draft.audioName}
 						imageUrl={draft.imageUrl}
 						optionBank={draft.optionBank}
+						wordBank={draft.wordBank}
 						items={draft.items}
 						writing={draft.writing ?? null}
 					/>

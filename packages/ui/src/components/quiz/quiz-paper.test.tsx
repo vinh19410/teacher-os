@@ -3787,6 +3787,70 @@ describe("QuizPaper — inline answer inputs", () => {
 			expect(container.textContent).not.toContain("Secret transcript line");
 		});
 	});
+
+	describe("Speaking Word Bank & Answer key filter", () => {
+		it("renders structured Speaking wordBank chips and strips Answer key lines while preserving student notes", () => {
+			const html = renderToStaticMarkup(
+				<QuizPaper
+					detail={baseDetail({
+						skill: "speaking",
+						type: "hometown",
+						passage: "",
+						intro:
+							"<p>Trả lời theo cấu trúc <strong>A → R → E</strong>.</p><p>Answer key: Yes, I live in Hanoi.</p>",
+						prompt: "<p>Where is your hometown?</p>",
+						wordBank: ["come from + city/country", "be born and raised in …"],
+						note: "<p>Nói tự nhiên, không đọc giấy.</p><p>Teacher's note: Push for Reason.</p>",
+					})}
+					parts={[]}
+					answers={{}}
+					onAnswer={vi.fn()}
+					currentQuestion={null}
+				/>,
+			);
+
+			expect(html).toContain('data-testid="speaking-word-bank"');
+			expect(html).toContain("Chunks gợi ý");
+			expect(html).toContain("Word Bank");
+			expect(html).toContain("2 cụm");
+			expect(html).toContain("<strong>A → R → E</strong>");
+			expect(html).toContain("Nói tự nhiên, không đọc giấy.");
+			expect(html).not.toContain("Answer key:");
+			expect(html).not.toContain("Teacher's note:");
+		});
+
+		it("extracts legacy Lesson 1 Homework 5.1 12 chunks into SpeakingWordBankCard and hides Answer key", () => {
+			const legacyNote = [
+				"Chunks gợi ý (Word Bank): come from + city/country · live in + city/area · be born and raised in … · know sb for + time period · a close-knit family · share the same + noun with sb · be a huge fan of … · enjoy + N/V-ing · major in + field · dream of becoming a … · be known for … · a peaceful / vibrant atmosphere.",
+				"Answer key: My hometown is a peaceful city in northern Vietnam.",
+			].join("\n");
+
+			const html = renderToStaticMarkup(
+				<QuizPaper
+					detail={baseDetail({
+						skill: "speaking",
+						type: "hometown",
+						passage: "",
+						intro: "<p>Record 4 answers in one clip.</p>",
+						prompt: "<p>Tell me about your hometown and family.</p>",
+						note: legacyNote,
+					})}
+					parts={[]}
+					answers={{}}
+					onAnswer={vi.fn()}
+					currentQuestion={null}
+				/>,
+			);
+
+			expect(html).toContain('data-testid="speaking-word-bank"');
+			expect(html).toContain("12 cụm");
+			expect(html).toContain("a close-knit family");
+			expect(html).toContain("a peaceful / vibrant atmosphere");
+			expect(html).not.toContain("Answer key:");
+			expect(html).not.toContain("northern Vietnam");
+			expect(html).not.toContain("Chunks gợi ý (Word Bank):");
+		});
+	});
 });
 
 describe("QuizPaper — Foun/GT1 grammar guide rich HTML formatting", () => {

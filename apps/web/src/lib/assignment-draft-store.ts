@@ -73,6 +73,12 @@ function composerValueShape(value: unknown): value is ComposerValue {
 			v.optionBank.some((row) => typeof row !== "string"))
 	)
 		return false;
+	if (
+		v.wordBank !== undefined &&
+		(!Array.isArray(v.wordBank) ||
+			v.wordBank.some((row) => typeof row !== "string"))
+	)
+		return false;
 	if (v.writing !== undefined && v.writing !== null) {
 		if (typeof v.writing !== "object") return false;
 		const w = v.writing as Record<string, unknown>;
@@ -175,7 +181,15 @@ export function readAssignmentDraft(
 			store?.removeItem(ASSIGNMENT_DRAFT_KEY);
 			return null;
 		}
-		return value;
+		return {
+			...value,
+			value: {
+				...value.value,
+				wordBank: Array.isArray(value.value.wordBank)
+					? value.value.wordBank
+					: [],
+			},
+		};
 	} catch {
 		try {
 			store?.removeItem(ASSIGNMENT_DRAFT_KEY);
@@ -222,6 +236,7 @@ export function composerDraftHasContent(value: ComposerValue): boolean {
 	if (value.writing && !isEmptyRichText(value.writing.prompt)) return true;
 	// `?? []`: pre-phase-02 drafts may legitimately lack the field at runtime.
 	if ((value.optionBank ?? []).some((row) => row.trim())) return true;
+	if ((value.wordBank ?? []).some((row) => row.trim())) return true;
 	const blank = emptyItem(value.type);
 	return value.items.some(
 		(item) =>

@@ -2,6 +2,10 @@ import { z } from "zod";
 import type { KernelEventRow } from "./event-contracts";
 import { AUTO_GRADABLE_SKILLS, isBandStep } from "./lib/ielts-band";
 import { CLOZE_MARKER_SOURCE } from "./lib/infer-question-types";
+import {
+	ASSIGNMENT_WORD_BANK_ITEM_MAX,
+	ASSIGNMENT_WORD_BANK_MAX,
+} from "./lib/speaking-word-bank";
 import type {
 	StudentLessonMaterialView,
 	SyllabusBankMaterialRef,
@@ -14,6 +18,10 @@ import {
 import { isEmptyRichText, richTextField } from "./rich-text";
 
 export * from "./event-contracts";
+export {
+	ASSIGNMENT_WORD_BANK_ITEM_MAX,
+	ASSIGNMENT_WORD_BANK_MAX,
+} from "./lib/speaking-word-bank";
 export * from "./onboarding-consistency";
 
 /**
@@ -1182,6 +1190,15 @@ const assignmentPromptBaseSchema = z
 			.array(z.string().trim().min(1).max(200))
 			.max(ASSIGNMENT_OPTION_BANK_MAX)
 			.default([]),
+		/**
+		 * Ngân hàng cụm từ gợi ý (Word Bank) chỉ dành cho đề Speaking (tối đa 40
+		 * mục, 1–200 ký tự). Optional (không `.default([])`) để PATCH không tự
+		 * điền `[]` và giữ tương thích cho caller tạo đề không truyền key này.
+		 */
+		wordBank: z
+			.array(z.string().trim().min(1).max(ASSIGNMENT_WORD_BANK_ITEM_MAX))
+			.max(ASSIGNMENT_WORD_BANK_MAX)
+			.optional(),
 		note: richTextField(2000),
 		status: z.enum(["draft", "ready"]),
 		/** #574: phần Writing tuỳ chọn cho đề tự chấm — optional (không default)
@@ -1422,6 +1439,13 @@ export const assignmentPromptCreateSchema =
 					path: ["prompt"],
 					message: "prompt required",
 				});
+		}
+		if ((value.wordBank?.length ?? 0) > 0 && value.skill !== "speaking") {
+			ctx.addIssue({
+				code: "custom",
+				path: ["wordBank"],
+				message: "wordBank only applies to speaking prompts",
+			});
 		}
 		// Answer-choice validation theo type HIỆU DỤNG của từng câu (type câu
 		// ?? type prompt) — đề trộn dạng chấm khớp kind của câu chứa nó.
@@ -2343,6 +2367,8 @@ export interface KernelAssignmentPromptRow {
 	questions: AssignmentQuestion[];
 	/** Phase-02 FR7 — structured option bank (labeled choice list). */
 	optionBank: string[];
+	/** Speaking-only suggested chunks (Word Bank). */
+	wordBank?: string[];
 	note: string;
 	status: "draft" | "ready" | string;
 	/** #574: phần Writing đính kèm cho đề gộp (null = đề đơn kỹ năng). */
@@ -3368,6 +3394,8 @@ export const teacherSubmissionSchema = z
 				cueTopic: z.string(),
 				cuePoints: z.string(),
 				note: z.string(),
+				intro: z.string().optional(),
+				wordBank: z.array(z.string()).optional(),
 			})
 			.strict(),
 		startedAt: z.string(),
@@ -3608,6 +3636,8 @@ export const studentQuizDetailSchema = z
 		hasAudio: z.boolean().optional(),
 		imageUrl: z.string(),
 		optionBank: z.array(z.string()),
+		/** Ngân hàng cụm từ gợi ý (Word Bank) của đề Speaking — chỉ gửi khi khác rỗng. */
+		wordBank: z.array(z.string()).optional(),
 		/** "Hướng dẫn thêm" của giáo viên — CHỈ có với đề Speaking (#305):
 		 * đề Speaking không có answer key nên note là hướng dẫn cho học viên;
 		 * đề tự chấm vẫn giữ kín note tới sau khi nộp (RT#6). */

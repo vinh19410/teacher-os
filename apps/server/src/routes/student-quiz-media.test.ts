@@ -983,4 +983,134 @@ describe("student speaking media (/api/student/attempts/:id/media)", () => {
 		expect(await res.json()).toEqual({ ok: true });
 		expect((await getMedia(attemptId)).status).toBe(404);
 	});
+
+	test("Speaking /assignments/:id/quiz and /attempts/:attemptId/detail expose wordBank (when non-empty) and strip teacher Answer key lines", async () => {
+		await libsql.insert(schema.assignmentPrompt).values([
+			{
+				id: "prompt-speaking-wb",
+				orgId: "org-1",
+				task: "task1",
+				genre: "",
+				skill: "speaking",
+				part: "part1",
+				type: "hometown",
+				title: "Speaking With Word Bank",
+				intro:
+					"<p>Trả lời tự nhiên 30 giây.</p><p>Answer key: Use present simple and A -> R -> E.</p>",
+				prompt: "<p>Do you live in a house or a flat?</p>",
+				passage: "",
+				cueTopic: "",
+				cuePoints: "",
+				questions: "[]",
+				optionBank: "[]",
+				wordBank: JSON.stringify([
+					"a two-bedroom apartment",
+					"within walking distance of ...",
+				]),
+				note: "<p>Đứng thẳng khi nói.</p><p>Teacher's note: Check stress on apartment.</p>",
+				status: "ready",
+			},
+		]);
+		await libsql.insert(schema.classAssignment).values({
+			id: "ca-speaking-wb",
+			orgId: "org-1",
+			classId: "class-1",
+			promptId: "prompt-speaking-wb",
+			title: "Speaking Homework WB",
+			due: "2026-12-20",
+		});
+		await libsql.insert(schema.classAssignmentTarget).values({
+			id: "cat-speaking-wb",
+			orgId: "org-1",
+			assignmentId: "ca-speaking-wb",
+			studentId: "student-1",
+			submittedAt: null,
+		});
+
+		const takeWithWb = await app.request(
+			"/api/student/assignments/ca-speaking-wb/quiz",
+			{ headers: OWNER },
+		);
+		expect(takeWithWb.status).toBe(200);
+		const wbBody = (await takeWithWb.json()) as Record<string, unknown>;
+		expect(wbBody.wordBank).toEqual([
+			"a two-bedroom apartment",
+			"within walking distance of ...",
+		]);
+		expect(wbBody.intro).toBe("<p>Trả lời tự nhiên 30 giây.</p>");
+		expect(wbBody.note).toBe("<p>Đứng thẳng khi nói.</p>");
+
+		// Legacy Speaking prompt without wordBank omits the wordBank key (rolling deploy .strict() compatibility)
+		const takeLegacy = await app.request(
+			"/api/student/assignments/ca-s1/quiz",
+			{ headers: OWNER },
+		);
+		expect(takeLegacy.status).toBe(200);
+		const legacyBody = (await takeLegacy.json()) as Record<string, unknown>;
+		expect("wordBank" in legacyBody).toBe(false);
+
+		// Start, upload audio & submit Speaking attempt to verify GET /attempts/:attemptId/detail strips Answer key lines
+		const attId = await startAttempt("ca-speaking-wb");
+		expect((await putMedia(attId, mp3Bytes(10, 4))).status).toBe(200);
+		const submitRes = await app.request(
+			`/api/student/attempts/${attId}/submit`,
+			{
+				method: "POST",
+				headers: {
+					...OWNER,
+					Origin: STUDENT_ORIGIN,
+					"Content-Type": "application/json",
+				},
+				body: "{}",
+			},
+		);
+		expect(submitRes.status).toBe(200);
+
+		const detailRes = await app.request(
+			`/api/student/attempts/${attId}/detail`,
+			{ headers: OWNER },
+		);
+		expect(detailRes.status).toBe(200);
+		const detailBody = (await detailRes.json()) as { note: string };
+		expect(detailBody.note).toBe("<p>Đứng thẳng khi nói.</p>");
+		expect(detailBody.note).not.toContain("Teacher's note");
+
+		// Non-Speaking (Reading) detail preserves note containing "Đáp án..."
+		await libsql.insert(schema.classAssignment).values({
+			id: "ca-reading-detail",
+			orgId: "org-1",
+			classId: "class-1",
+			promptId: "prompt-reading",
+			title: "Reading Detail Check",
+			due: "2099-01-10",
+		});
+		await libsql.insert(schema.classAssignmentTarget).values({
+			id: "cat-reading-detail",
+			orgId: "org-1",
+			assignmentId: "ca-reading-detail",
+			studentId: "student-1",
+			submittedAt: null,
+		});
+		const readingAtt = await startAttempt("ca-reading-detail");
+		const readingSubmit = await app.request(
+			`/api/student/attempts/${readingAtt}/submit`,
+			{
+				method: "POST",
+				headers: {
+					...OWNER,
+					Origin: STUDENT_ORIGIN,
+					"Content-Type": "application/json",
+				},
+				body: "{}",
+			},
+		);
+		expect(readingSubmit.status).toBe(200);
+		const readingDetail = await app.request(
+			`/api/student/attempts/${readingAtt}/detail`,
+			{ headers: OWNER },
+		);
+		expect(readingDetail.status).toBe(200);
+		const readingBody = (await readingDetail.json()) as { note: string };
+		expect(readingBody.note).toContain("chỉ lộ sau khi nộp");
+	});
 });
