@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "d1753fa3-5f1c-4c0a-99e3-e30103688daf",
+  "id": "2340fbb2-1382-4070-b666-3d3cda8c90d0",
   "prevId": "60cc93f9-7313-4ea3-adb2-ad35a1ff89e2",
   "tables": {
     "ai_grading_draft": {
@@ -472,14 +472,6 @@
         },
         "option_bank": {
           "name": "option_bank",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'[]'"
-        },
-        "word_bank": {
-          "name": "word_bank",
           "type": "text",
           "primaryKey": false,
           "notNull": true,

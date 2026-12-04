@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { gradeQuiz } from "@teacher-os/api/lib/grade-quiz";
 import {
 	buildQuizParts,
@@ -7,6 +9,8 @@ import {
 	type QuizPart,
 } from "@teacher-os/api/lib/quiz-parts";
 import * as quizInstructionModule from "@teacher-os/ui/lib/quiz-instruction";
+import { isHtmlRichText } from "@teacher-os/ui/lib/reading-annotations";
+import { sanitizeRichText } from "@teacher-os/ui/lib/rich-text-sanitize";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -3846,5 +3850,103 @@ describe("QuizPaper — inline answer inputs", () => {
 			expect(html).not.toContain("northern Vietnam");
 			expect(html).not.toContain("Chunks gợi ý (Word Bank):");
 		});
+	});
+});
+
+describe("QuizPaper — Foun/GT1 grammar guide rich HTML formatting", () => {
+	const TARGET_GRAMMAR_IDS = [
+		"sysex-foun-gt1-b13",
+		"sysex-foun-gt1-b16",
+		"sysex-foun-gt1-b19",
+		"sysex-foun-gt1-b23",
+		"sysex-foun-gt1-b47",
+		"sysex-foun-gt1-b50",
+		"sysex-foun-gt1-b53",
+		"sysex-foun-gt1-b54",
+	] as const;
+
+	const loadGrammarExercises = () => {
+		const jsonPath = resolve(
+			import.meta.dirname,
+			"../../../../db/seed-data/study-packs/foun-gt1-discipline.json",
+		);
+		const bundle = JSON.parse(readFileSync(jsonPath, "utf8")) as {
+			exercises: Array<{
+				id: string;
+				skill: string;
+				type: string;
+				intro: string;
+				passage: string;
+				questions: Array<{
+					stem: string;
+					opts?: string[] | null;
+					type?: string;
+				}>;
+			}>;
+		};
+		return new Map(bundle.exercises.map((ex) => [ex.id, ex]));
+	};
+
+	it("renders all 8 target Foun/GT1 grammar guides as idempotent sanitized HTML with bold headings and key formulas", () => {
+		const byId = loadGrammarExercises();
+
+		for (const id of TARGET_GRAMMAR_IDS) {
+			const ex = byId.get(id);
+			expect(ex, `${id} missing from foun-gt1-discipline.json`).toBeDefined();
+			if (!ex) continue;
+
+			expect(isHtmlRichText(ex.passage), `${id} should detect as HTML`).toBe(
+				true,
+			);
+			expect(
+				sanitizeRichText(ex.passage),
+				`${id} should round-trip sanitizeRichText identically`,
+			).toBe(ex.passage);
+		}
+
+		for (const [id, listTag] of [
+			["sysex-foun-gt1-b13", "ul"],
+			["sysex-foun-gt1-b47", "ol"],
+		] as const) {
+			const ex = byId.get(id);
+			expect(ex).toBeDefined();
+			if (!ex) continue;
+
+			const part: QuizPart = {
+				id: "part-grammar",
+				label: "Questions 1–1",
+				qStart: 1,
+				typeId: ex.type,
+				questions: ex.questions.slice(0, 1).map((q, index) => ({
+					q: index,
+					number: index + 1,
+					stem: q.stem,
+					opts: q.opts ?? null,
+					type: q.type ?? ex.type,
+				})),
+			};
+
+			const { container } = render(
+				<QuizPaper
+					detail={baseDetail({
+						skill: "grammar",
+						type: ex.type,
+						intro: ex.intro,
+						passage: ex.passage,
+					})}
+					parts={[part]}
+					answers={{}}
+					onAnswer={vi.fn()}
+					currentQuestion={null}
+				/>,
+			);
+
+			expect(container.querySelectorAll("h3").length).toBeGreaterThanOrEqual(1);
+			expect(
+				container.querySelectorAll("strong").length,
+			).toBeGreaterThanOrEqual(3);
+			expect(container.querySelectorAll("em").length).toBeGreaterThanOrEqual(1);
+			expect(container.querySelectorAll(`${listTag} > li`).length).toBe(4);
+		}
 	});
 });

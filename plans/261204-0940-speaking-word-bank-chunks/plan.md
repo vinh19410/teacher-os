@@ -43,7 +43,7 @@ Biên giới `wordBank` + `parseSpeakingGuidance` áp dụng đồng nhất cho 
 
 ## Success Criteria
 
-- [x] Migration `0113_assignment_prompt_word_bank.sql` (kèm `meta/0113_snapshot.json`), schema `assignment_prompt.word_bank`, Zod contracts (`ASSIGNMENT_WORD_BANK_MAX = 40`, `.optional()` trên `assignmentPromptBaseSchema`), server routes (`snapshot.ts`, `assignment-service.ts`, `student.ts` cả `/quiz` và `/attempts/:attemptId/detail`, `student-practice.ts`, `grading.ts`) và MCP (`catalog.ts`, `server.ts`) hoàn tất và pass test.
+- [x] Migration `0114_assignment_prompt_word_bank.sql` (kèm `meta/0114_snapshot.json`), schema `assignment_prompt.word_bank`, Zod contracts (`ASSIGNMENT_WORD_BANK_MAX = 40`, `.optional()` trên `assignmentPromptBaseSchema`), server routes (`snapshot.ts`, `assignment-service.ts`, `student.ts` cả `/quiz` và `/attempts/:attemptId/detail`, `student-practice.ts`, `grading.ts`) và MCP (`catalog.ts`, `server.ts`) hoàn tất và pass test.
 - [x] Parser thuần `parseSpeakingGuidance` + `tokenizeSpeakingChunk` + `stripSpeakingAnswerKeyLines` tách sạch 12 chunks của *Lesson 1 Homework 5.1*, ẩn dòng/khối `Answer key:` khỏi học viên trên mọi runtime (kể cả Workerd không có `DOMParser`), giữ nguyên HTML formatting hợp lệ (`<strong>A → R → E</strong>`), và không tô nhầm `"someone"` thành placeholder.
 - [x] `SpeakingWordBankCard` hiển thị chip highlight dùng token full-strength `globals.css`, tương phản AA/1.4.11 ở Light/Dark, render nhất quán trên `QuizPaper`, `PromptStudentPaper`, `StudentPreviewPaper`, `AssignClassPromptModal`, `TestPreviewPaper` và `SubmissionView`.
 - [x] Teacher Composer (`PromptComposer` + `SpeakingWordBankEditor`), draft/preview stores, duplicate helper và Full Test builder đồng bộ đầy đủ `wordBank` kèm edit diff `PROMPT_CONTENT_LOCKED`.
@@ -56,7 +56,7 @@ Biên giới `wordBank` + `parseSpeakingGuidance` áp dụng đồng nhất cho 
 - **Key findings resolved into phases:**
   1. `teacherSubmissionDetailSchema` không tồn tại trong `packages/api/src/contracts.ts`; schema thực tế là `teacherSubmissionSchema` (`contracts.ts:3353`) và cần thêm `intro?: string` (chỉ gắn khi legacy Speaking `intro` có chunks) + `wordBank?: string[]` ở cả 2 nhánh `practice` và `assignment` của `grading.ts`.
   2. Zod v4 `.partial()` giữ nguyên `.default([])`, nên `wordBank` trên `assignmentPromptBaseSchema` phải dùng `.optional()` để không phá `AssignmentPromptCreate` callers/tests và không xoá sạch `word_bank` / gây `409 PROMPT_CONTENT_LOCKED` khi PATCH metadata.
-  3. `apps/server/src/study-pack-migration.test.ts:283-302` bắt buộc `meta/0113_snapshot.json` sinh qua `db:generate`.
+  3. `apps/server/src/study-pack-migration.test.ts:283-302` bắt buộc snapshot migration tương ứng sinh qua `db:generate` (renumbered thành `0114` sau khi merge `0113` trên `develop`).
   4. Contrast check OKLCH→sRGB xác nhận border `/45`/`/50` và `bg-warn-soft/50` trượt WCAG 1.4.11/AA; chuyển sang full-strength `bg-warn-soft`, `border-reading-highlight-border`, `bg-reading-highlight`, và `dark:text-foreground/80` cho cả header subtitle/count badge.
   5. `docs/claude-desktop-mcp.md` không có bảng tham số tool; đổi hướng cập nhật sang mục 3–4 (ví dụ Speaking prompt + lưu ý `note`/`Answer key`).
 

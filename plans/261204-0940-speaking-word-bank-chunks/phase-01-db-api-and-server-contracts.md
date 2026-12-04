@@ -15,8 +15,8 @@ Thêm cột `word_bank` vào `assignment_prompt`, chuẩn hóa contract Zod tron
 
 ## Files to Create / Modify
 
-- Create: `packages/db/src/migrations/0113_assignment_prompt_word_bank.sql`
-- Create: `packages/db/src/migrations/meta/0113_snapshot.json`
+- Create: `packages/db/src/migrations/0114_assignment_prompt_word_bank.sql`
+- Create: `packages/db/src/migrations/meta/0114_snapshot.json`
 - Modify: `packages/db/src/migrations/meta/_journal.json`
 - Modify: `packages/db/src/schema/assignment-prompt.ts`
 - Create: `packages/api/src/lib/speaking-word-bank.ts`
@@ -39,10 +39,10 @@ Thêm cột `word_bank` vào `assignment_prompt`, chuẩn hóa contract Zod tron
 ## Tasks & Steps
 
 ### Task 1.1 — Drizzle schema & SQL migration cho `assignment_prompt.word_bank`
-- **Target:** `packages/db/src/schema/assignment-prompt.ts`, `packages/db/src/migrations/0113_assignment_prompt_word_bank.sql`, `packages/db/src/migrations/meta/0113_snapshot.json`, `packages/db/src/migrations/meta/_journal.json`.
+- **Target:** `packages/db/src/schema/assignment-prompt.ts`, `packages/db/src/migrations/0114_assignment_prompt_word_bank.sql`, `packages/db/src/migrations/meta/0114_snapshot.json`, `packages/db/src/migrations/meta/_journal.json`.
 - **Steps:**
   1. Thêm `wordBank: text("word_bank").notNull().default("[]")` ngay sau `optionBank` trong `assignmentPrompt` (`packages/db/src/schema/assignment-prompt.ts`).
-  2. Sinh migration bằng `pnpm --filter @teacher-os/db db:generate -- --name assignment_prompt_word_bank` để tạo đủ SQL, `meta/0113_snapshot.json` (`prevId` nối tiếp `0112_snapshot.json`) và `meta/_journal.json` (`idx: 113`).
+  2. Sinh migration bằng `pnpm --filter @teacher-os/db db:generate -- --name assignment_prompt_word_bank` để tạo đủ SQL, `meta/0114_snapshot.json` (`prevId` nối tiếp `0113_snapshot.json`) và `meta/_journal.json` (`idx: 114`).
 - **Acceptance criteria:** Migration áp được lên SQLite/D1 sạch không lỗi; cột `word_bank` mặc định `'[]'`; `study-pack-migration.test.ts` pass.
 
 ### Task 1.2 — Parser thuần Speaking Word Bank, Answer key filter & Chunk tokenizer
