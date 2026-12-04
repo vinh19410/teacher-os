@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, test } from "vitest";
 import {
@@ -375,5 +375,36 @@ describe("study-packs seed contracts (#702, #814)", () => {
 				"https://listenaminute.com:8443/a/accidents.mp3",
 			),
 		).toBe(false);
+	});
+
+	test("every /study-pack-images/... referenced in study-pack seeds exists in packages/ui/src/assets", () => {
+		for (const fileName of [
+			"foun-gt1-discipline.json",
+			"first-step-gt2.json",
+		]) {
+			const bundle = loadBundle(fileName);
+			for (const rawExercise of bundle.exercises) {
+				const imageUrl =
+					typeof rawExercise.imageUrl === "string"
+						? rawExercise.imageUrl.trim()
+						: "";
+				if (!imageUrl.startsWith("/study-pack-images/")) continue;
+				const assetPath = resolve(
+					import.meta.dirname,
+					`../../ui/src/assets${imageUrl}`,
+				);
+				expect(
+					existsSync(assetPath),
+					`${rawExercise.id} missing asset at ${assetPath}`,
+				).toBe(true);
+			}
+		}
+		const gt2 = loadBundle("first-step-gt2.json");
+		const b01 = gt2.exercises.find(
+			(ex) => ex.id === "sysex-first-step-gt2-b01",
+		);
+		expect(b01?.imageUrl).toBe(
+			"/study-pack-images/first-step-gt2/b01-disney-middle-east.webp",
+		);
 	});
 });

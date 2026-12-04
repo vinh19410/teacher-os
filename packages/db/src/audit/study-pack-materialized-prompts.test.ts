@@ -308,6 +308,22 @@ describe("study-pack-materialized-prompts audit", () => {
 			});
 			expect(localOut).toContain("org-secret-alpha:");
 			expect(localOut).toContain("org-secret-beta:");
+
+			// Image URL drift on synced row must be flagged as stale
+			await db
+				.update(schema.libraryExercise)
+				.set({
+					imageUrl:
+						"/study-pack-images/first-step-gt2/b01-disney-middle-east.webp",
+				})
+				.where(
+					(await import("drizzle-orm")).eq(
+						schema.libraryExercise.id,
+						"sysex-first-step-gt2-b02",
+					),
+				);
+			const afterImageDrift = await auditMaterializedStudyPackPrompts(runner);
+			expect(afterImageDrift.totals.staleActiveCount).toBe(2);
 		} finally {
 			client.close();
 		}

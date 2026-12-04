@@ -1,7 +1,4 @@
-import {
-	ASSIGNMENT_IMAGE_SRC_PATTERN,
-	type AssignmentWritingSection,
-} from "@teacher-os/api/contracts";
+import type { AssignmentWritingSection } from "@teacher-os/api/contracts";
 import { parseSpeakingGuidance } from "@teacher-os/api/lib/speaking-word-bank";
 import { htmlToPlainText, isEmptyRichText } from "@teacher-os/api/rich-text";
 import { ClozeStemText } from "@teacher-os/ui/components/assignments/cloze-stem";
@@ -9,6 +6,11 @@ import { OptionBankList } from "@teacher-os/ui/components/assignments/option-ban
 import { PinOverlay } from "@teacher-os/ui/components/assignments/pin-overlay";
 import { RichTextBody } from "@teacher-os/ui/components/assignments/rich-text-body";
 import { SpeakingWordBankCard } from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
+import { ReadingIllustrationFigure } from "@teacher-os/ui/components/quiz/reading-illustration-figure";
+import {
+	resolveAssignmentImageSrc,
+	shouldShowReadingIllustration,
+} from "@teacher-os/ui/lib/study-pack-images";
 import { Tag } from "@/components/ui/tag";
 import { isValidPin } from "@/lib/image-pin";
 import {
@@ -82,10 +84,17 @@ export function StudentPreviewPaper(props: {
 	const imageBased =
 		(skillId === "reading" && typeId === "diagram") ||
 		(skillId === "listening" && typeId === "map");
+	const resolvedImageUrl = resolveAssignmentImageSrc(rawImageUrl);
 	const diagramImageUrl =
-		imageBased && rawImageUrl && ASSIGNMENT_IMAGE_SRC_PATTERN.test(rawImageUrl)
-			? rawImageUrl
-			: "";
+		imageBased && resolvedImageUrl ? resolvedImageUrl : "";
+	const readingIllustrationUrl = shouldShowReadingIllustration({
+		skill: skillId,
+		type: typeId,
+		questions: props.items,
+		imageUrl: rawImageUrl,
+	})
+		? rawImageUrl
+		: "";
 	// Pins render over the image when present; legacy rows (or a pin-less
 	// draft) keep the plain thumbnail + key list below — never broken.
 	const pinnedItems = (props.items ?? []).filter((item) =>
@@ -103,15 +112,27 @@ export function StudentPreviewPaper(props: {
 					🔊 {props.audioName?.trim() || "Chưa đính file nghe"}
 				</p>
 			)}
-			{skillId === "reading" &&
-				(isEmptyRichText(props.passage ?? "") ? (
-					<p className="mt-3 text-sm leading-[1.55]">Đoạn đọc sẽ hiện ở đây.</p>
-				) : (
-					<RichTextBody
-						text={props.passage ?? ""}
-						className="mt-3 text-sm leading-[1.55]"
-					/>
-				))}
+			{skillId === "reading" && (
+				<>
+					{readingIllustrationUrl && (
+						<ReadingIllustrationFigure
+							imageUrl={readingIllustrationUrl}
+							alt="Hình minh hoạ bài đọc"
+							className="mt-3"
+						/>
+					)}
+					{isEmptyRichText(props.passage ?? "") ? (
+						<p className="mt-3 text-sm leading-[1.55]">
+							Đoạn đọc sẽ hiện ở đây.
+						</p>
+					) : (
+						<RichTextBody
+							text={props.passage ?? ""}
+							className="mt-3 text-sm leading-[1.55]"
+						/>
+					)}
+				</>
+			)}
 			{(skillId === "grammar" || skillId === "vocabulary") &&
 				!isEmptyRichText(props.passage ?? "") && (
 					<RichTextBody

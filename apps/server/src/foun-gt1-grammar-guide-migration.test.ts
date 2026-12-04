@@ -242,7 +242,7 @@ describe("migration 0113: format 8 Foun/GT1 plain-text grammar guides", () => {
 	test("achieves verifyStudyPackContentParity() === true after upgrading downgraded seeded study packs", async () => {
 		const client = createClient({ url: "file::memory:" });
 		try {
-			await applyThrough(client, "0112_class_assignment_due_indexes.sql");
+			await applyThrough(client, "0115_study_pack_exercise_image_url.sql");
 			await seedStudyPacks(client);
 
 			for (const id of TARGET_IDS) {

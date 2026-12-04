@@ -448,6 +448,7 @@ function toLibraryExerciseView(
 		intro: row.intro,
 		passage: row.passage,
 		audioUrl: row.audioUrl,
+		imageUrl: row.imageUrl,
 		transcript: row.transcript,
 		questions: parseQuestions(row.questions),
 		optionBank: parseStringArray(row.optionBank),
@@ -1209,6 +1210,7 @@ export function adminLibraryRoutes(deps: AdminLibraryDeps) {
 				intro: body.data.intro,
 				passage: body.data.passage,
 				audioUrl: body.data.audioUrl,
+				imageUrl: body.data.imageUrl,
 				transcript: body.data.transcript,
 				questions: JSON.stringify(body.data.questions),
 				optionBank: JSON.stringify(body.data.optionBank),
@@ -1265,6 +1267,9 @@ export function adminLibraryRoutes(deps: AdminLibraryDeps) {
 				intro: body.data.intro,
 				passage: body.data.passage,
 				audioUrl: body.data.audioUrl,
+				...(body.data.imageUrl !== undefined
+					? { imageUrl: body.data.imageUrl }
+					: {}),
 				transcript: body.data.transcript,
 				questions: JSON.stringify(body.data.questions),
 				optionBank: JSON.stringify(body.data.optionBank),

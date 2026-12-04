@@ -1020,17 +1020,32 @@ export function isImageBasedType(skill: string, type: string): boolean {
  * pattern — single source for the scheme policy (#269).
  */
 export const ASSIGNMENT_IMAGE_SRC_PATTERN = /^https:\/\/\S+$/;
+export const STUDY_PACK_IMAGE_PATH_PATTERN =
+	/^\/study-pack-images\/[a-z0-9-]+\/[a-z0-9-]+\.(?:webp|png|jpe?g)$/;
 export const ASSIGNMENT_IMAGE_URL_MAX_LENGTH = 500;
 
-/** Full URL policy (scheme + length) shared by the schema field and the web
- * validation blocks, so client `canSave` never disagrees with a 400 (#269). */
-export function isAssignmentImageUrl(value: string): boolean {
+export function isExternalAssignmentImageUrl(value: string): boolean {
 	const trimmed = value.trim();
 	return (
 		trimmed.length > 0 &&
 		trimmed.length <= ASSIGNMENT_IMAGE_URL_MAX_LENGTH &&
 		ASSIGNMENT_IMAGE_SRC_PATTERN.test(trimmed)
 	);
+}
+
+export function isStudyPackImagePath(value: string): boolean {
+	const trimmed = value.trim();
+	return (
+		trimmed.length > 0 &&
+		trimmed.length <= ASSIGNMENT_IMAGE_URL_MAX_LENGTH &&
+		STUDY_PACK_IMAGE_PATH_PATTERN.test(trimmed)
+	);
+}
+
+/** Full URL/asset-path policy shared by schema fields and client validation
+ * blocks, so client `canSave` never disagrees with a 400 (#269). */
+export function isAssignmentImageUrl(value: string): boolean {
+	return isExternalAssignmentImageUrl(value) || isStudyPackImagePath(value);
 }
 
 function countPromptBlanks(stem: string): number {
@@ -5789,194 +5804,225 @@ export type StudyPackCreateInput = z.infer<typeof studyPackCreateSchema>;
 export const studyPackUpdateSchema = studyPackBaseSchema;
 export type StudyPackUpdateInput = z.infer<typeof studyPackUpdateSchema>;
 
-const libraryExerciseBaseSchema = z
-	.object({
-		skill: z.enum(LIBRARY_EXERCISE_SKILLS),
-		part: z.string().trim().min(1).max(20),
-		type: z.string().trim().min(1).max(20),
-		title: z.string().trim().min(1).max(200),
-		band: z.enum(ASSIGNMENT_BANDS).default(DEFAULT_ASSIGNMENT_BAND),
-		level: z.string().trim().max(100).default(""),
-		intro: richTextField(2000).default(""),
-		passage: richTextField(20000).default(""),
-		audioUrl: z.string().trim().max(500).default(""),
-		transcript: richTextField(10000).default(""),
-		questions: z.array(assignmentQuestionSchema).max(40).default([]),
-		optionBank: z
-			.array(z.string().trim().min(1).max(200))
-			.max(LIBRARY_OPTION_BANK_MAX)
-			.default([]),
-		note: richTextField(2000).default(""),
-		status: z.enum(["draft", "ready"]).default("draft"),
-	})
-	.strict()
-	.superRefine((value, ctx) => {
-		const config = ASSIGNMENT_PART_TYPES[value.skill];
-		if (!config.parts.includes(value.part)) {
-			ctx.addIssue({ code: "custom", path: ["part"], message: "invalid part" });
-			return;
-		}
-		const allowedTypes = [
-			...new Set([
-				...Object.values(config.types).flat(),
-				...(value.skill === "reading"
-					? ["mcq_many", "fill_blank", "match_names", "matching"]
-					: value.skill === "listening"
-						? ["mcq_many", "shadowing"]
-						: []),
-			]),
-		];
-		if (!allowedTypes.includes(value.type)) {
-			ctx.addIssue({ code: "custom", path: ["type"], message: "invalid type" });
-		}
-		for (const [index, question] of value.questions.entries()) {
-			if (question.type && !allowedTypes.includes(question.type)) {
-				ctx.addIssue({
-					code: "custom",
-					path: ["questions", index, "type"],
-					message: "invalid type",
-				});
-			}
-		}
-		if (value.skill === "reading" && isEmptyRichText(value.passage)) {
+const libraryExerciseCoreFields = {
+	skill: z.enum(LIBRARY_EXERCISE_SKILLS),
+	part: z.string().trim().min(1).max(20),
+	type: z.string().trim().min(1).max(20),
+	title: z.string().trim().min(1).max(200),
+	band: z.enum(ASSIGNMENT_BANDS).default(DEFAULT_ASSIGNMENT_BAND),
+	level: z.string().trim().max(100).default(""),
+	intro: richTextField(2000).default(""),
+	passage: richTextField(20000).default(""),
+	audioUrl: z.string().trim().max(500).default(""),
+	transcript: richTextField(10000).default(""),
+	questions: z.array(assignmentQuestionSchema).max(40).default([]),
+	optionBank: z
+		.array(z.string().trim().min(1).max(200))
+		.max(LIBRARY_OPTION_BANK_MAX)
+		.default([]),
+	note: richTextField(2000).default(""),
+	status: z.enum(["draft", "ready"]).default("draft"),
+};
+
+type LibraryExerciseCandidate = z.infer<
+	z.ZodObject<typeof libraryExerciseCoreFields>
+> & {
+	imageUrl?: string;
+};
+
+function validateLibraryExercise(
+	value: LibraryExerciseCandidate,
+	ctx: z.RefinementCtx,
+) {
+	const config = ASSIGNMENT_PART_TYPES[value.skill];
+	if (!config.parts.includes(value.part)) {
+		ctx.addIssue({ code: "custom", path: ["part"], message: "invalid part" });
+		return;
+	}
+	const allowedTypes = [
+		...new Set([
+			...Object.values(config.types).flat(),
+			...(value.skill === "reading"
+				? ["mcq_many", "fill_blank", "match_names", "matching"]
+				: value.skill === "listening"
+					? ["mcq_many", "shadowing"]
+					: []),
+		]),
+	];
+	if (!allowedTypes.includes(value.type)) {
+		ctx.addIssue({ code: "custom", path: ["type"], message: "invalid type" });
+	}
+	for (const [index, question] of value.questions.entries()) {
+		if (question.type && !allowedTypes.includes(question.type)) {
 			ctx.addIssue({
 				code: "custom",
-				path: ["passage"],
-				message: "passage required",
+				path: ["questions", index, "type"],
+				message: "invalid type",
 			});
 		}
-		if (value.skill === "listening") {
-			const trimmedAudioUrl = value.audioUrl.trim();
-			if (
-				value.status === "ready" &&
-				!isAllowedStudyPackAudioUrl(trimmedAudioUrl)
-			) {
-				ctx.addIssue({
-					code: "custom",
-					path: ["audioUrl"],
-					message: "valid https mp3 audioUrl required for listening exercise",
-				});
-			} else if (
-				trimmedAudioUrl &&
-				!isAllowedStudyPackAudioUrl(trimmedAudioUrl)
-			) {
-				ctx.addIssue({
-					code: "custom",
-					path: ["audioUrl"],
-					message: "invalid listening audioUrl",
-				});
-			}
-		} else if (value.audioUrl.trim()) {
-			ctx.addIssue({
-				code: "custom",
-				path: ["audioUrl"],
-				message: "audioUrl only applies to listening exercises",
-			});
-		}
+	}
+	if (value.skill === "reading" && isEmptyRichText(value.passage)) {
+		ctx.addIssue({
+			code: "custom",
+			path: ["passage"],
+			message: "passage required",
+		});
+	}
+	if (value.imageUrl && !isAssignmentImageUrl(value.imageUrl)) {
+		ctx.addIssue({
+			code: "custom",
+			path: ["imageUrl"],
+			message: "imageUrl must be an https URL or study pack image path",
+		});
+	}
+	if (value.skill === "listening") {
+		const trimmedAudioUrl = value.audioUrl.trim();
 		if (
-			value.questions.length < 1 ||
-			!value.questions.some((q) => q.stem.trim())
+			value.status === "ready" &&
+			!isAllowedStudyPackAudioUrl(trimmedAudioUrl)
 		) {
 			ctx.addIssue({
 				code: "custom",
-				path: ["questions"],
-				message: "question stem required",
+				path: ["audioUrl"],
+				message: "valid https mp3 audioUrl required for listening exercise",
+			});
+		} else if (
+			trimmedAudioUrl &&
+			!isAllowedStudyPackAudioUrl(trimmedAudioUrl)
+		) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["audioUrl"],
+				message: "invalid listening audioUrl",
 			});
 		}
-		if (value.status === "ready") {
-			for (const [index, question] of value.questions.entries()) {
-				if (!question.stem.trim())
-					ctx.addIssue({
-						code: "custom",
-						path: ["questions", index, "stem"],
-						message: "stem required when ready",
-					});
-				const effectiveType = question.type ?? value.type;
-				if (
-					effectiveType === "gap" &&
-					question.stem.trim() &&
-					countPromptBlanks(question.stem) !== 1
-				)
-					ctx.addIssue({
-						code: "custom",
-						path: ["questions", index, "stem"],
-						message: "gap question requires exactly one blank (____)",
-					});
-				if (!question.answer.trim())
-					ctx.addIssue({
-						code: "custom",
-						path: ["questions", index, "answer"],
-						message: "answer required when ready",
-					});
-			}
-		}
-		validateQuestionChoices(
-			ctx,
-			value.questions,
-			value.type,
-			value.optionBank.length > 0,
-		);
-		const bankKind = optionBankKindFor(
-			value.skill,
-			value.type,
-			value.questions.map((question) => question.type),
-		);
-		if (!bankKind) {
-			if (value.optionBank.length > 0)
+	} else if (value.audioUrl.trim()) {
+		ctx.addIssue({
+			code: "custom",
+			path: ["audioUrl"],
+			message: "audioUrl only applies to listening exercises",
+		});
+	}
+	if (
+		value.questions.length < 1 ||
+		!value.questions.some((q) => q.stem.trim())
+	) {
+		ctx.addIssue({
+			code: "custom",
+			path: ["questions"],
+			message: "question stem required",
+		});
+	}
+	if (value.status === "ready") {
+		for (const [index, question] of value.questions.entries()) {
+			if (!question.stem.trim())
 				ctx.addIssue({
 					code: "custom",
-					path: ["optionBank"],
-					message: "optionBank only applies to bankable matching types",
+					path: ["questions", index, "stem"],
+					message: "stem required when ready",
 				});
-		} else if (value.status === "ready") {
-			const bankQuestions = value.questions
-				.map((question, index) => ({ question, index }))
-				.filter(
-					({ question }) =>
-						answerKindByType[question.type ?? value.type] === bankKind,
-				);
-			const reusableTypes = new Set([
-				"info",
-				"features",
-				"match_names",
-				"matching",
-				"match2",
-				"summary",
-			]);
-			const allowsBankReuse = bankQuestions.every(({ question }) =>
-				reusableTypes.has(question.type ?? value.type),
-			);
+			const effectiveType = question.type ?? value.type;
 			if (
-				value.optionBank.length < 2 ||
-				(!allowsBankReuse && value.optionBank.length < bankQuestions.length)
+				effectiveType === "gap" &&
+				question.stem.trim() &&
+				countPromptBlanks(question.stem) !== 1
 			)
 				ctx.addIssue({
 					code: "custom",
-					path: ["optionBank"],
-					message: allowsBankReuse
-						? `bank must have 2–${LIBRARY_OPTION_BANK_MAX} items`
-						: `bank must have 2–${LIBRARY_OPTION_BANK_MAX} items and cover every bankable question`,
+					path: ["questions", index, "stem"],
+					message: "gap question requires exactly one blank (____)",
 				});
-			const labels = extendedAnswerChoices(bankKind);
-			for (const { question, index } of bankQuestions) {
-				if (!question.answer.trim()) continue;
-				const labelIndex = labels.indexOf(question.answer as never);
-				if (labelIndex < 0 || labelIndex >= value.optionBank.length)
-					ctx.addIssue({
-						code: "custom",
-						path: ["questions", index, "answer"],
-						message: "answer must be a label inside the option bank",
-					});
-			}
+			if (!question.answer.trim())
+				ctx.addIssue({
+					code: "custom",
+					path: ["questions", index, "answer"],
+					message: "answer required when ready",
+				});
 		}
-	});
+	}
+	validateQuestionChoices(
+		ctx,
+		value.questions,
+		value.type,
+		value.optionBank.length > 0,
+	);
+	const bankKind = optionBankKindFor(
+		value.skill,
+		value.type,
+		value.questions.map((question) => question.type),
+	);
+	if (!bankKind) {
+		if (value.optionBank.length > 0)
+			ctx.addIssue({
+				code: "custom",
+				path: ["optionBank"],
+				message: "optionBank only applies to bankable matching types",
+			});
+	} else if (value.status === "ready") {
+		const bankQuestions = value.questions
+			.map((question, index) => ({ question, index }))
+			.filter(
+				({ question }) =>
+					answerKindByType[question.type ?? value.type] === bankKind,
+			);
+		const reusableTypes = new Set([
+			"info",
+			"features",
+			"match_names",
+			"matching",
+			"match2",
+			"summary",
+		]);
+		const allowsBankReuse = bankQuestions.every(({ question }) =>
+			reusableTypes.has(question.type ?? value.type),
+		);
+		if (
+			value.optionBank.length < 2 ||
+			(!allowsBankReuse && value.optionBank.length < bankQuestions.length)
+		)
+			ctx.addIssue({
+				code: "custom",
+				path: ["optionBank"],
+				message: allowsBankReuse
+					? `bank must have 2–${LIBRARY_OPTION_BANK_MAX} items`
+					: `bank must have 2–${LIBRARY_OPTION_BANK_MAX} items and cover every bankable question`,
+			});
+		const labels = extendedAnswerChoices(bankKind);
+		for (const { question, index } of bankQuestions) {
+			if (!question.answer.trim()) continue;
+			const labelIndex = labels.indexOf(question.answer as never);
+			if (labelIndex < 0 || labelIndex >= value.optionBank.length)
+				ctx.addIssue({
+					code: "custom",
+					path: ["questions", index, "answer"],
+					message: "answer must be a label inside the option bank",
+				});
+		}
+	}
+}
 
-export const libraryExerciseCreateSchema = libraryExerciseBaseSchema;
+export const libraryExerciseCreateSchema = z
+	.object({
+		...libraryExerciseCoreFields,
+		imageUrl: z
+			.string()
+			.trim()
+			.max(ASSIGNMENT_IMAGE_URL_MAX_LENGTH)
+			.default(""),
+	})
+	.strict()
+	.superRefine(validateLibraryExercise);
 export type LibraryExerciseCreateInput = z.infer<
 	typeof libraryExerciseCreateSchema
 >;
 
-export const libraryExerciseUpdateSchema = libraryExerciseBaseSchema;
+export const libraryExerciseUpdateSchema = z
+	.object({
+		...libraryExerciseCoreFields,
+		imageUrl: z.string().trim().max(ASSIGNMENT_IMAGE_URL_MAX_LENGTH).optional(),
+	})
+	.strict()
+	.superRefine(validateLibraryExercise);
 export type LibraryExerciseUpdateInput = z.infer<
 	typeof libraryExerciseUpdateSchema
 >;
@@ -6070,6 +6116,7 @@ export interface LibraryExerciseView {
 	intro: string;
 	passage: string;
 	audioUrl: string;
+	imageUrl: string;
 	transcript: string;
 	questions: AssignmentQuestion[];
 	optionBank: string[];

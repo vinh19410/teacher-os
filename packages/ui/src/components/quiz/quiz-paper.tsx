@@ -1,6 +1,5 @@
 import {
 	ASSIGNMENT_ANSWER_CHOICES,
-	ASSIGNMENT_IMAGE_SRC_PATTERN,
 	type AssignmentQuestion,
 	answerKindByType,
 	extendedAnswerChoices,
@@ -47,6 +46,7 @@ import {
 	VERDICT_BLOCK_CLASSES,
 	VerdictIcon,
 } from "@teacher-os/ui/components/quiz/quiz-verdict";
+import { ReadingIllustrationFigure } from "@teacher-os/ui/components/quiz/reading-illustration-figure";
 import { TranscriptBody } from "@teacher-os/ui/components/quiz/transcript-body";
 import {
 	type ParsedInlineInstruction,
@@ -60,6 +60,10 @@ import {
 	resolvePartInstruction,
 	scopeFlattenedOptionBank,
 } from "@teacher-os/ui/lib/quiz-instruction";
+import {
+	resolveAssignmentImageSrc,
+	shouldShowReadingIllustration,
+} from "@teacher-os/ui/lib/study-pack-images";
 import { cn } from "@teacher-os/ui/lib/utils";
 import { type SyntheticEvent, useMemo } from "react";
 
@@ -628,11 +632,22 @@ export function QuizPaper({
 	const imageTypeMatch = hasGroupSource
 		? parts.some((part) => isLibraryImageBasedType(skill, part.typeId))
 		: isLibraryImageBasedType(skill, typeId);
+	const resolvedDiagramUrl = resolveAssignmentImageSrc(rawImageUrl);
 	const diagramImageUrl =
-		imageTypeMatch && ASSIGNMENT_IMAGE_SRC_PATTERN.test(rawImageUrl)
+		imageTypeMatch && resolvedDiagramUrl ? resolvedDiagramUrl : "";
+	const usePinOverlay = hasPins && diagramImageUrl !== "";
+	const readingIllustrationUrl =
+		!hidePassage &&
+		!imageTypeMatch &&
+		shouldShowReadingIllustration({
+			skill,
+			type: typeId,
+			parts: hasGroupSource ? parts : undefined,
+			questions,
+			imageUrl: rawImageUrl,
+		})
 			? rawImageUrl
 			: "";
-	const usePinOverlay = hasPins && diagramImageUrl !== "";
 	const { parsedInlineByPartId, introConsumedByInline } = useMemo(() => {
 		const byPartId = new Map<string, ParsedInlineInstruction>();
 		let introConsumed = false;
@@ -888,11 +903,22 @@ export function QuizPaper({
 
 			{(skill === "reading" || skill === "grammar" || skill === "vocabulary") &&
 				!hidePassage &&
-				!isEmptyRichText(detail.passage) && (
-					<RichTextBody
-						text={detail.passage}
-						className="text-sm leading-[1.85]"
-					/>
+				(readingIllustrationUrl || !isEmptyRichText(detail.passage)) && (
+					<>
+						{readingIllustrationUrl && (
+							<ReadingIllustrationFigure
+								imageUrl={readingIllustrationUrl}
+								alt="Hình minh hoạ bài đọc"
+								className="mb-4"
+							/>
+						)}
+						{!isEmptyRichText(detail.passage) && (
+							<RichTextBody
+								text={detail.passage}
+								className="text-sm leading-[1.85]"
+							/>
+						)}
+					</>
 				)}
 
 			{usePinOverlay ? (

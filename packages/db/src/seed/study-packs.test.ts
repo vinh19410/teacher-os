@@ -107,6 +107,24 @@ describe("study-packs seed pipeline (#702)", () => {
 			expect(repairedAudioKey.seeded).toBe(true);
 			expect(await verifyStudyPackContentParity(client)).toBe(true);
 
+			// Mutate image_url to verify content parity detects image drift and repairs it
+			await client.execute(
+				"UPDATE study_pack_exercise SET image_url = '' WHERE id = 'sysex-first-step-gt2-b01';",
+			);
+			expect(await verifyStudyPackContentParity(client)).toBe(false);
+			const repairedImageUrl = await ensureStudyPacksSeeded(client, {
+				ifNeeded: true,
+				verify: true,
+			});
+			expect(repairedImageUrl.seeded).toBe(true);
+			expect(await verifyStudyPackContentParity(client)).toBe(true);
+			const b01Row = await client.execute(
+				"SELECT image_url FROM study_pack_exercise WHERE id = 'sysex-first-step-gt2-b01';",
+			);
+			expect(b01Row.rows[0]?.image_url).toBe(
+				"/study-pack-images/first-step-gt2/b01-disney-middle-east.webp",
+			);
+
 			// Prune only scopes syspackitem-foun-gt1-* / sysex-foun-gt1-*, never custom rows
 			await seedStudyPacks(client, { prune: true });
 			const customCheck = await client.execute(

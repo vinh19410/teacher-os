@@ -4,7 +4,7 @@ import {
 	type AssignmentBand,
 	type AssignmentSkill,
 	type AssignmentWritingSection,
-	isAssignmentImageUrl,
+	isExternalAssignmentImageUrl,
 	type KernelAssignmentTestRow,
 } from "@teacher-os/api/contracts";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
@@ -920,7 +920,7 @@ function composerFieldErrors(
 		errors.audioName = "Đính file nghe (MP3 hoặc WAV).";
 	const trimmedImageUrl = value.imageUrl.trim();
 	if (isImageBased(value.skill, value.type)) {
-		if (trimmedImageUrl && !isAssignmentImageUrl(trimmedImageUrl))
+		if (trimmedImageUrl && !isExternalAssignmentImageUrl(trimmedImageUrl))
 			errors.imageUrl = "Chỉ nhận link ảnh https (tối đa 500 ký tự).";
 		else if (status === "ready" && !trimmedImageUrl)
 			errors.imageUrl = "Dán link ảnh (https) trước khi lưu.";

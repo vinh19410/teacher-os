@@ -615,4 +615,33 @@ describe("StudyPackItemViewer", () => {
 		fireEvent.click(screen.getByRole("button", { name: /Làm lại từ đầu/i }));
 		expect(screen.queryByTestId("shadowing-score")).toBeNull();
 	});
+
+	it("renders reading passage illustration inside Nội dung bài đọc without duplicating top diagram image", async () => {
+		const illustratedItem: StudyPackItemView = {
+			...readingItem,
+			id: "item-read-disney",
+			title: "Buổi 1 — Disney will open theme park in Middle East",
+			type: "tfng",
+		};
+		mockGetStudyPackItemDetail.mockResolvedValueOnce({
+			...readingDetail,
+			...illustratedItem,
+			imageUrl: "/study-pack-images/first-step-gt2/b01-disney-middle-east.webp",
+		});
+
+		renderWithQuery(
+			<StudyPackItemViewer
+				packId="pack-1"
+				item={illustratedItem}
+				activeTab="key"
+				onTabChange={vi.fn()}
+			/>,
+		);
+
+		const img = await screen.findByRole("img", {
+			name: "Hình minh hoạ Buổi 1 — Disney will open theme park in Middle East",
+		});
+		expect(img).toBeTruthy();
+		expect(screen.getAllByRole("img")).toHaveLength(1);
+	});
 });

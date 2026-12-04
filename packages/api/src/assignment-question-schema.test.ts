@@ -7,9 +7,13 @@ import {
 	assignmentPromptUpdateSchema,
 	assignmentQuestionSchema,
 	extendedAnswerChoices,
+	isAssignmentImageUrl,
+	isExternalAssignmentImageUrl,
+	isStudyPackImagePath,
 	LIBRARY_ANSWER_CHOICES,
 	LIBRARY_OPTION_BANK_MAX,
 	libraryExerciseCreateSchema,
+	libraryExerciseUpdateSchema,
 	QUIZ_TYPE_DISPLAY,
 } from "./contracts";
 
@@ -228,5 +232,73 @@ describe("mcq 3 or 4 options validation", () => {
 				readingPrompt([{ stem: "Q1", opts: ["", "", "", ""], answer: "A" }]),
 			).success,
 		).toBe(true);
+	});
+});
+
+describe("imageUrl policy & libraryExercise create/update schemas", () => {
+	test("isExternalAssignmentImageUrl, isStudyPackImagePath và isAssignmentImageUrl phân tách đúng HTTPS vs bundled path", () => {
+		const validPath =
+			"/study-pack-images/first-step-gt2/b01-disney-middle-east.webp";
+		const validHttps = "https://cdn.example.com/map.png";
+
+		expect(isExternalAssignmentImageUrl(validHttps)).toBe(true);
+		expect(isExternalAssignmentImageUrl(validPath)).toBe(false);
+		expect(isStudyPackImagePath(validPath)).toBe(true);
+		expect(isStudyPackImagePath(validHttps)).toBe(false);
+
+		expect(isAssignmentImageUrl(validHttps)).toBe(true);
+		expect(isAssignmentImageUrl(validPath)).toBe(true);
+
+		for (const bad of [
+			"",
+			"http://example.com/a.png",
+			"javascript:alert(1)",
+			"data:image/png;base64,AAA",
+			"//evil.example.com/a.webp",
+			"/study-pack-images/../secret.webp",
+			"/study-pack-images/first-step-gt2/b01.svg",
+			"/other-folder/image.webp",
+		]) {
+			expect(isAssignmentImageUrl(bad), bad).toBe(false);
+		}
+	});
+
+	test("libraryExerciseCreateSchema mặc định imageUrl rỗng; libraryExerciseUpdateSchema giữ undefined khi omitted", () => {
+		const basePayload = {
+			skill: "reading" as const,
+			part: "p1",
+			type: "mcq",
+			title: "Reading 1",
+			passage: "<p>Text</p>",
+			questions: [{ stem: "Q1?", opts: ["A", "B"], answer: "A" }],
+			status: "ready" as const,
+		};
+
+		const created = libraryExerciseCreateSchema.parse(basePayload);
+		expect(created.imageUrl).toBe("");
+
+		const updatedOmitted = libraryExerciseUpdateSchema.parse(basePayload);
+		expect(updatedOmitted.imageUrl).toBeUndefined();
+
+		const updatedCleared = libraryExerciseUpdateSchema.parse({
+			...basePayload,
+			imageUrl: "",
+		});
+		expect(updatedCleared.imageUrl).toBe("");
+
+		const updatedValidPath = libraryExerciseUpdateSchema.parse({
+			...basePayload,
+			imageUrl: "/study-pack-images/first-step-gt2/b01-disney-middle-east.webp",
+		});
+		expect(updatedValidPath.imageUrl).toBe(
+			"/study-pack-images/first-step-gt2/b01-disney-middle-east.webp",
+		);
+
+		expect(
+			libraryExerciseUpdateSchema.safeParse({
+				...basePayload,
+				imageUrl: "http://insecure.example.com/a.png",
+			}).success,
+		).toBe(false);
 	});
 });

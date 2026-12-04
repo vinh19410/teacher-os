@@ -60,10 +60,11 @@ describe("promote-study-packs staging -> prod pipeline", () => {
 
 			// Simulate a live staging edit on First Step/GT2 (including ? and ' characters to test rollback SQL escaping!)
 			await staging.client.execute({
-				sql: "UPDATE study_pack_exercise SET title = ?, note = ? WHERE id = 'sysex-first-step-gt2-b01'",
+				sql: "UPDATE study_pack_exercise SET title = ?, note = ?, image_url = ? WHERE id = 'sysex-first-step-gt2-b01'",
 				args: [
 					"Buổi 1 — Edited on staging? It's verified!",
 					"Note with ? and 'quotes'",
+					"https://cdn.example.com/custom-disney.webp",
 				],
 			});
 
@@ -148,10 +149,13 @@ describe("promote-study-packs staging -> prod pipeline", () => {
 
 			// Verify live staging edit arrived on prod & Course Foun/GT1 was NOT migrated & Prod Custom Pack untouched
 			const editedRow = await prod.client.execute(
-				"SELECT title, note FROM study_pack_exercise WHERE id = 'sysex-first-step-gt2-b01'",
+				"SELECT title, note, image_url FROM study_pack_exercise WHERE id = 'sysex-first-step-gt2-b01'",
 			);
 			expect(editedRow.rows[0]?.title).toBe(
 				"Buổi 1 — Edited on staging? It's verified!",
+			);
+			expect(editedRow.rows[0]?.image_url).toBe(
+				"https://cdn.example.com/custom-disney.webp",
 			);
 			const founCheck = await prod.client.execute(
 				"SELECT id FROM study_pack WHERE id = 'syspack-foun-gt1-discipline'",

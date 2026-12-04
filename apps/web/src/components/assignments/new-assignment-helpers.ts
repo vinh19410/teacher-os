@@ -1,4 +1,7 @@
-import { isAssignmentImageUrl } from "@teacher-os/api/contracts";
+import {
+	isAssignmentImageUrl,
+	isExternalAssignmentImageUrl,
+} from "@teacher-os/api/contracts";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
 import {
 	isAutoSkill,
@@ -156,7 +159,7 @@ export function missingRequirementsFor(
 	// 5. Ảnh minh họa
 	if (isImageBased(value.skill, value.type)) {
 		const trimmedImageUrl = value.imageUrl.trim();
-		if (trimmedImageUrl && !isAssignmentImageUrl(trimmedImageUrl)) {
+		if (trimmedImageUrl && !isExternalAssignmentImageUrl(trimmedImageUrl)) {
 			missing.push({
 				id: "imageUrl",
 				label: "Chỉ nhận link ảnh https (tối đa 500 ký tự).",

@@ -9,7 +9,7 @@ import {
 	assignmentQuestionSchema,
 	effectiveAnswerChoices,
 	extendedAnswerChoices,
-	isAssignmentImageUrl,
+	isExternalAssignmentImageUrl,
 	isImageBasedType,
 	LIBRARY_OPTION_BANK_MAX,
 	mcqOptionsIssue,
@@ -547,7 +547,10 @@ function partIssues(
 		// Image-based (reading `diagram` + listening `map`/`diagram`): ảnh cấp part;
 		// trong thư viện đề, pin là tuỳ chọn (ảnh bản đồ/biểu đồ có sẵn nhãn chữ hoặc điền từ trực tiếp).
 		if (isLibraryImageBasedType(skill, group.type)) {
-			if (!part.imageUrl.trim() || !isAssignmentImageUrl(part.imageUrl)) {
+			if (
+				!part.imageUrl.trim() ||
+				!isExternalAssignmentImageUrl(part.imageUrl)
+			) {
 				add("imageUrl", "https image required for image-based part");
 			}
 		}

@@ -1,4 +1,6 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { isStudyPackImagePath } from "@teacher-os/api/contracts";
+import { isLibraryImageBasedType } from "@teacher-os/api/library-contracts";
 import {
 	BackButtonIcon,
 	backButtonVariants,
@@ -58,6 +60,26 @@ function previewDraftFromPrompt(p: AssignmentPrompt): PreviewDraft {
 	};
 }
 
+/**
+ * Composer không có ô nhập ảnh minh hoạ cho đề đọc thường — URL `https://` còn
+ * sót khi giáo viên chuyển từ dạng `diagram`/`map` sang non-diagram phải bị lọc
+ * bỏ ở preview draft (#269), trừ đường dẫn study pack nội bộ (`/study-pack-images/...`).
+ */
+function sanitizeComposerDraftImageUrl(draft: PreviewDraft): PreviewDraft {
+	const raw = draft.imageUrl?.trim() ?? "";
+	if (!raw || isStudyPackImagePath(raw)) return draft;
+	const skillId = draft.skill ?? "writing";
+	const typeId = draft.type ?? draft.genre ?? "discuss";
+	const hasImageBasedType =
+		isLibraryImageBasedType(skillId, typeId) ||
+		(draft.items ?? []).some(
+			(item) =>
+				Boolean(item.type) && isLibraryImageBasedType(skillId, item.type ?? ""),
+		);
+	if (hasImageBasedType) return draft;
+	return { ...draft, imageUrl: "" };
+}
+
 function PreviewAssignmentRoute() {
 	const navigate = useNavigate();
 	const { id } = Route.useSearch();
@@ -70,7 +92,11 @@ function PreviewAssignmentRoute() {
 	// Read without clearing: reloading the preview keeps working; the create
 	// page consumes (takes) the snapshot on its own mount.
 	const [storageDraft] = useState(() => readPreviewDraft());
-	const draft = bankPrompt ? previewDraftFromPrompt(bankPrompt) : storageDraft;
+	const draft = bankPrompt
+		? previewDraftFromPrompt(bankPrompt)
+		: storageDraft
+			? sanitizeComposerDraftImageUrl(storageDraft)
+			: null;
 	const [answer, setAnswer] = useState("");
 	// Simulation chỉ tồn tại với đề auto-graded (reading/listening) có items —
 	// resolver/gating khớp khối isAuto của StudentPreviewPaper. simKey là

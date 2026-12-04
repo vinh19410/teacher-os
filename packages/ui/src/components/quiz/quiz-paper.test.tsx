@@ -3949,4 +3949,76 @@ describe("QuizPaper — Foun/GT1 grammar guide rich HTML formatting", () => {
 			expect(container.querySelectorAll(`${listTag} > li`).length).toBe(4);
 		}
 	});
+
+	it("renders reading passage illustration in non-split fallback and omits when hidePassage is true or diagram type", () => {
+		const bundledPath =
+			"/study-pack-images/first-step-gt2/b01-disney-middle-east.webp";
+		const part: QuizPart = {
+			id: "part-1",
+			label: "Questions 1–1",
+			qStart: 1,
+			typeId: "tfng",
+			questions: [
+				{
+					q: 0,
+					number: 1,
+					stem: "Disney will open a park in Abu Dhabi.",
+					opts: null,
+					type: "tfng",
+				},
+			],
+		};
+
+		const { rerender, queryByRole } = render(
+			<QuizPaper
+				detail={baseDetail({
+					skill: "reading",
+					type: "tfng",
+					passage: "<p>Yas Island in Abu Dhabi.</p>",
+					imageUrl: bundledPath,
+				})}
+				parts={[part]}
+				answers={{}}
+				onAnswer={vi.fn()}
+				currentQuestion={null}
+			/>,
+		);
+		expect(queryByRole("img", { name: "Hình minh hoạ bài đọc" })).toBeTruthy();
+
+		// Hidden in split-pane fallback mode (hidePassage=true) so QuizReadingSplitLayout owns it
+		rerender(
+			<QuizPaper
+				detail={baseDetail({
+					skill: "reading",
+					type: "tfng",
+					passage: "<p>Yas Island in Abu Dhabi.</p>",
+					imageUrl: bundledPath,
+				})}
+				parts={[part]}
+				answers={{}}
+				onAnswer={vi.fn()}
+				currentQuestion={null}
+				hidePassage
+			/>,
+		);
+		expect(queryByRole("img")).toBeNull();
+
+		// Diagram exercises keep diagram rendering rather than duplicating as reading illustration
+		rerender(
+			<QuizPaper
+				detail={baseDetail({
+					skill: "reading",
+					type: "diagram",
+					passage: "<p>Label the diagram below.</p>",
+					imageUrl: "https://cdn.example.com/diagram.png",
+				})}
+				parts={[{ ...part, typeId: "diagram" }]}
+				answers={{}}
+				onAnswer={vi.fn()}
+				currentQuestion={null}
+			/>,
+		);
+		expect(queryByRole("img", { name: "Hình minh hoạ bài đọc" })).toBeNull();
+		expect(queryByRole("img", { name: "Ảnh đề bài" })).toBeTruthy();
+	});
 });

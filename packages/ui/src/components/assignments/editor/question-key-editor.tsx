@@ -1,4 +1,3 @@
-import { ASSIGNMENT_IMAGE_SRC_PATTERN } from "@teacher-os/api/contracts";
 import {
 	isLibraryBankableType,
 	isLibraryImageBasedType,
@@ -16,6 +15,7 @@ import {
 	parseTableStem,
 	TABLECOMP_TYPE,
 } from "@teacher-os/ui/lib/cloze";
+import { resolveAssignmentImageSrc } from "@teacher-os/ui/lib/study-pack-images";
 import { cn } from "@teacher-os/ui/lib/utils";
 import { useEffect, useRef, useState } from "react";
 import { AnswerKeyGrid, QUESTION_MAX_COUNT } from "./answer-key-grid";
@@ -156,9 +156,7 @@ export function QuestionKeyEditor({
 	// unsafe URL, even while the field still carries a draft value.
 	const safeImageUrl = imageUrl.trim();
 	const showThumbnail =
-		isImage &&
-		safeImageUrl.length > 0 &&
-		ASSIGNMENT_IMAGE_SRC_PATTERN.test(safeImageUrl);
+		isImage && resolveAssignmentImageSrc(safeImageUrl).length > 0;
 	const hint = TYPE_HINTS[typeId];
 	const atMax = lockAddQuestion || items.length >= maxQuestions;
 	// Phase-03: the 8 cloze completion types get the click-to-blank editor,

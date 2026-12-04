@@ -181,6 +181,19 @@ describe("validatePartForReady", () => {
 			}),
 		);
 		expect(listeningDiagramOk).toEqual([]);
+
+		const readingDiagramBundledPath = validatePartForReady(
+			"reading",
+			readingPart({
+				type: "diagram",
+				imageUrl:
+					"/study-pack-images/first-step-gt2/b01-disney-middle-east.webp",
+				questions: [{ stem: "q", answer: "TRUE", alts: "" }],
+			}),
+		);
+		expect(
+			readingDiagramBundledPath.some((issue) => issue.path === "imageUrl"),
+		).toBe(true);
 	});
 
 	test("type không thuộc catalog của part bị từ chối", () => {

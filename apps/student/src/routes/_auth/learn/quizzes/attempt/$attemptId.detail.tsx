@@ -24,6 +24,7 @@ import {
 } from "@teacher-os/ui/components/quiz/quiz-reading-layout";
 import { ShadowingLessonWorkspace } from "@teacher-os/ui/components/quiz/shadowing-lesson-workspace";
 import { ThemeToggle } from "@teacher-os/ui/components/theme-toggle";
+import { shouldShowReadingIllustration } from "@teacher-os/ui/lib/study-pack-images";
 import { Loader2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { AttemptGradeCard } from "@/components/quiz/attempt-grade-card";
@@ -428,6 +429,21 @@ export function AttemptDetailScreen({
 			{splitPane ? (
 				<QuizReadingSplitLayout
 					passage={quizQuery.data.passage}
+					illustrationUrl={
+						shouldShowReadingIllustration({
+							skill: quizQuery.data.skill,
+							type: quizQuery.data.type,
+							questions: quizQuery.data.questions,
+							imageUrl: quizQuery.data.imageUrl,
+						})
+							? quizQuery.data.imageUrl
+							: undefined
+					}
+					illustrationAlt={
+						quizQuery.data.title
+							? `Hình minh hoạ ${quizQuery.data.title}`
+							: "Hình minh hoạ bài đọc"
+					}
 					navigator={navigator}
 					annotations={{ mode: "readonly", items: readingAnnotations }}
 				>

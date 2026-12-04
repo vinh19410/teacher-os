@@ -12,6 +12,9 @@ Quy ước khi cập nhật:
 
 ## 2026-12-04
 
+### Added
+- **Hỗ trợ ảnh minh hoạ bài đọc và gắn ảnh cho bài Buổi 1 — Disney will open theme park in Middle East (`packages/api`, `packages/db`, `packages/ui`, `apps/server`, `apps/student`, `apps/web`, `apps/admin`):** bổ sung cột `study_pack_exercise.image_url` (`0115`), migration backfill `0116` cho `sysex-first-step-gt2-b01` và các `assignment_prompt` đã clone, truyền `imageUrl` qua `study-pack-clone` và `admin-library`, đóng gói ảnh editorial WebP `960×540` qua registry Vite `?url` (`@teacher-os/ui`) kèm `ReadingIllustrationFigure` ngoài vùng tô sáng ở màn làm bài/soi bài học viên và các màn xem trước (#1145).
+
 ### Changed
 - **Rút gọn card "Hướng dẫn làm bài" của Speaking và gập mẹo quay video vào mục mở rộng (`apps/student`):** giữ card `SpeakingGuideCard` gọn 2 gạch đầu dòng tự nhiên (hướng dẫn theo part và yêu cầu tải lên 1 file tối đa 50 MB), đồng thời gom lưu ý quay video 720p, cài đặt iPhone `"Tương thích nhất"` và danh sách định dạng hỗ trợ (`SPEAKING_FORMAT_LABELS`) vào khối `<details>` đóng mặc định (#1144).
 
