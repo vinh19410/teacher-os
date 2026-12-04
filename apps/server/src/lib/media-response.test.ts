@@ -144,7 +144,9 @@ describe("mediaObjectResponse security contract (#675)", () => {
 			"/api/exam-imports/job-1/file",
 			"/api/admin/library/tests/test-1/parts/s1/audio",
 			"/api/student/vocab/audio/word-1",
+			"/api/student/vocab/image/word-1",
 			"/api/kernel/vocab/words/word-1/audio",
+			"/api/kernel/vocab/words/word-1/image",
 		]) {
 			const res = await app.request(path);
 			expect(res.headers.get("cross-origin-resource-policy"), path).toBe(

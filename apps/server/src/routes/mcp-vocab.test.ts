@@ -1272,6 +1272,8 @@ describe("Remote MCP vocabulary bank tools (/mcp)", () => {
 
 			const patched = parseStructured<{
 				hasAudio: boolean;
+				hasImage: boolean;
+				synonyms: string[];
 				audioUrl?: unknown;
 			}>(
 				(await client.callTool({
@@ -1280,11 +1282,28 @@ describe("Remote MCP vocabulary bank tools (/mcp)", () => {
 						deck_id: heavyDeckId,
 						word_id: targetWordId,
 						pos: "n.",
+						synonyms: ["  durable ", "DURABLE", "flexible"],
 					},
 				})) as never,
 			);
 			expect(patched.hasAudio).toBe(true);
+			expect(patched.hasImage).toBe(false);
+			expect(patched.synonyms).toEqual(["durable", "flexible"]);
 			expect(patched.audioUrl).toBeUndefined();
+
+			// Append via CSV with Synonyms column
+			const csvAppend = parseStructured<{
+				importedWords: number;
+			}>(
+				(await client.callTool({
+					name: "append_vocab_words",
+					arguments: {
+						deck_id: heavyDeckId,
+						csv: 'Word / Chunk,Vietnamese,Synonyms\nvital,thiết yếu,"crucial, essential"',
+					},
+				})) as never,
+			);
+			expect(csvAppend.importedWords).toBe(1);
 
 			const rejectedAudioUrl = await client.callTool({
 				name: "upsert_vocab_word",

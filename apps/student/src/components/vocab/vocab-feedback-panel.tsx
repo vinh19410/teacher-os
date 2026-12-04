@@ -2,6 +2,9 @@ import type { AnswerResult } from "@teacher-os/api/srs/quiz-generator";
 import { Button } from "@teacher-os/ui/components/button";
 import { CheckIcon, XIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { VocabWordAudioControl } from "./vocab-pronunciation-buttons";
+import { VocabSynonymsList } from "./vocab-synonyms-list";
+import { VocabWordImage } from "./vocab-word-image";
 
 function formatPos(pos?: string | null): string | null {
 	const trimmed = pos?.trim();
@@ -13,24 +16,34 @@ function formatPos(pos?: string | null): string | null {
 
 export function VocabFeedbackPanel({
 	result,
+	wordId,
 	word,
 	ipa,
 	translation,
 	entryType,
 	pos,
 	example,
+	lang,
+	hasAudio = false,
+	hasImage = false,
+	synonyms,
 	persistStatus,
 	onContinue,
 	onRetryPersist,
 	onDiscardPersist,
 }: {
 	result: AnswerResult;
+	wordId?: string;
 	word: string;
 	ipa: string | null;
 	translation: string;
 	entryType?: "word" | "chunk";
 	pos?: string | null;
 	example?: string | null;
+	lang?: string;
+	hasAudio?: boolean;
+	hasImage?: boolean;
+	synonyms?: readonly string[];
 	persistStatus: "idle" | "saving" | "error";
 	onContinue: () => void;
 	onRetryPersist: () => void;
@@ -118,6 +131,34 @@ export function VocabFeedbackPanel({
 						>
 							Ví dụ: {trimmedExample}
 						</p>
+					) : null}
+					<VocabSynonymsList
+						synonyms={synonyms}
+						align="left"
+						testId="vocab-feedback-synonyms"
+						className="mt-2"
+					/>
+					{wordId ? (
+						<div className="mt-3 flex flex-wrap items-center gap-3">
+							<VocabWordAudioControl
+								wordId={wordId}
+								word={word}
+								lang={lang}
+								hasAudio={hasAudio}
+								testIdPrefix="vocab-feedback-audio"
+							/>
+						</div>
+					) : null}
+					{wordId && hasImage ? (
+						<div className="mt-3">
+							<VocabWordImage
+								wordId={wordId}
+								alt={word}
+								hasImage={hasImage}
+								size="feedback"
+								testId="vocab-feedback-image"
+							/>
+						</div>
 					) : null}
 				</div>
 

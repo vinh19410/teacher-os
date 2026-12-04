@@ -5,6 +5,11 @@ import {
 	type VocabEntryType,
 	type VocabWordImportItem,
 } from "../contracts";
+import {
+	splitVocabSynonymsText,
+	VOCAB_SYNONYM_MAX_LENGTH,
+	VOCAB_SYNONYMS_MAX_COUNT,
+} from "./vocab-synonyms";
 
 export const VOCAB_SAMPLE_CSV_FILENAME =
 	"Lesson 01 – Friends & Introductions.csv";
@@ -12,35 +17,35 @@ export const VOCAB_SAMPLE_CSV_FILENAME =
 export const VOCAB_SAMPLE_CSV_CONTENT =
 	"\uFEFF" +
 	[
-		"Lesson,Topic,Type,No,Word / Chunk,IPA,Part of speech,Vietnamese,Example",
-		"1,Friends & Introductions,Word,1,introduce,/ˌɪntrəˈdjuːs/,v.,giới thiệu,Can I introduce my friend Nam?",
-		'1,Friends & Introductions,Word,2,currently,/ˈkʌrəntli/,adv.,"hiện tại, lúc này",I\'m currently a university student.',
-		"1,Friends & Introductions,Word,3,hometown,/ˈhəʊmtaʊn/,n.,quê nhà,My hometown is Da Nang.",
-		"1,Friends & Introductions,Word,4,hobby,/ˈhɒbi/,n.,sở thích,My hobby is playing badminton.",
-		"1,Friends & Introductions,Chunk,1,tell you a little bit about myself,,,kể một chút về bản thân,Let me tell you a little bit about myself.",
-		"1,Friends & Introductions,Chunk,2,be a second-year student of …,,,là sinh viên năm hai của …,I'm a second-year student of Economics.",
-		'1,Friends & Introductions,Chunk,3,be from + (city / country),,,đến từ …,"I\'m from Hue, in the centre of Vietnam."',
-		"1,Friends & Introductions,Chunk,4,be … years old,,,… tuổi,I'm twenty-one years old.",
-		"1,Friends & Introductions,Word,5,personality,/ˌpɜːsəˈnæləti/,n.,tính cách,She has a warm personality.",
-		"1,Friends & Introductions,Word,6,introvert,/ˈɪntrəvɜːt/,n.,người hướng nội,I'm an introvert. I love quiet evenings.",
-		"1,Friends & Introductions,Word,7,extrovert,/ˈekstrəvɜːt/,n.,người hướng ngoại,My brother is an extrovert; he loves parties.",
-		'1,Friends & Introductions,Word,8,sociable,/ˈsəʊʃəbl/,adj.,"hoà đồng, dễ gần",Nam is sociable and talks to everyone.',
-		"1,Friends & Introductions,Word,9,honest,/ˈɒnɪst/,adj.,trung thực,A good friend is honest with you.",
-		'1,Friends & Introductions,Word,10,supportive,/səˈpɔːtɪv/,adj.,"hay giúp đỡ, ủng hộ",My friends are very supportive.',
-		"1,Friends & Introductions,Word,11,social media,/ˌsəʊʃl ˈmiːdiə/,n.,mạng xã hội,I use social media every day.",
-		'1,Friends & Introductions,Word,12,hang out,/hæŋ ˈaʊt/,phr. v.,"đi chơi, tụ tập",We hang out at a café on Sundays.',
-		"1,Friends & Introductions,Word,13,prefer,/prɪˈfɜː(r)/,v.,thích hơn,I prefer tea to coffee.",
-		"1,Friends & Introductions,Word,14,mood,/muːd/,n.,tâm trạng,Music changes my mood.",
-		'1,Friends & Introductions,Word,15,memory,/ˈmeməri/,n.,"kỷ niệm, ký ức",I have many happy memories of school.',
-		"1,Friends & Introductions,Word,16,in person,/ɪn ˈpɜːsn/,phr.,gặp trực tiếp,I prefer to talk in person.",
-		"1,Friends & Introductions,Chunk,5,make friends with sb,,,kết bạn với ai,I make friends with people at my club.",
-		"1,Friends & Introductions,Chunk,6,suit my personality,,,hợp với tính cách của tôi,Quiet friends suit my personality.",
-		"1,Friends & Introductions,Chunk,7,a good friend is someone who …,,,bạn tốt là người …,A good friend is someone who listens.",
-		"1,Friends & Introductions,Chunk,8,stay in touch with sb,,,giữ liên lạc với ai,I stay in touch with my high school friends.",
-		"1,Friends & Introductions,Chunk,9,chat via social media,,,trò chuyện qua mạng xã hội,We chat via social media like Zalo.",
-		"1,Friends & Introductions,Chunk,10,recharge my batteries,,,nạp lại năng lượng,I sleep late to recharge my batteries.",
-		"1,Friends & Introductions,Chunk,11,prefer staying at home,,,thích ở nhà hơn,I prefer staying at home at weekends.",
-		"1,Friends & Introductions,Chunk,12,see each other in person,,,gặp nhau trực tiếp,We rarely see each other in person.",
+		"Lesson,Topic,Type,No,Word / Chunk,IPA,Part of speech,Vietnamese,Example,Synonyms",
+		"1,Friends & Introductions,Word,1,introduce,/ˌɪntrəˈdjuːs/,v.,giới thiệu,Can I introduce my friend Nam?,",
+		'1,Friends & Introductions,Word,2,currently,/ˈkʌrəntli/,adv.,"hiện tại, lúc này",I\'m currently a university student.,',
+		"1,Friends & Introductions,Word,3,hometown,/ˈhəʊmtaʊn/,n.,quê nhà,My hometown is Da Nang.,",
+		"1,Friends & Introductions,Word,4,hobby,/ˈhɒbi/,n.,sở thích,My hobby is playing badminton.,",
+		"1,Friends & Introductions,Chunk,1,tell you a little bit about myself,,,kể một chút về bản thân,Let me tell you a little bit about myself.,",
+		"1,Friends & Introductions,Chunk,2,be a second-year student of …,,,là sinh viên năm hai của …,I'm a second-year student of Economics.,",
+		'1,Friends & Introductions,Chunk,3,be from + (city / country),,,đến từ …,"I\'m from Hue, in the centre of Vietnam.",',
+		"1,Friends & Introductions,Chunk,4,be … years old,,,… tuổi,I'm twenty-one years old.,",
+		"1,Friends & Introductions,Word,5,personality,/ˌpɜːsəˈnæləti/,n.,tính cách,She has a warm personality.,",
+		"1,Friends & Introductions,Word,6,introvert,/ˈɪntrəvɜːt/,n.,người hướng nội,I'm an introvert. I love quiet evenings.,",
+		"1,Friends & Introductions,Word,7,extrovert,/ˈekstrəvɜːt/,n.,người hướng ngoại,My brother is an extrovert; he loves parties.,",
+		'1,Friends & Introductions,Word,8,sociable,/ˈsəʊʃəbl/,adj.,"hoà đồng, dễ gần",Nam is sociable and talks to everyone.,"outgoing, friendly"',
+		'1,Friends & Introductions,Word,9,honest,/ˈɒnɪst/,adj.,trung thực,A good friend is honest with you.,"truthful, sincere"',
+		'1,Friends & Introductions,Word,10,supportive,/səˈpɔːtɪv/,adj.,"hay giúp đỡ, ủng hộ",My friends are very supportive.,"helpful, encouraging"',
+		"1,Friends & Introductions,Word,11,social media,/ˌsəʊʃl ˈmiːdiə/,n.,mạng xã hội,I use social media every day.,",
+		'1,Friends & Introductions,Word,12,hang out,/hæŋ ˈaʊt/,phr. v.,"đi chơi, tụ tập",We hang out at a café on Sundays.,',
+		'1,Friends & Introductions,Word,13,prefer,/prɪˈfɜː(r)/,v.,thích hơn,I prefer tea to coffee.,"favor, like better"',
+		"1,Friends & Introductions,Word,14,mood,/muːd/,n.,tâm trạng,Music changes my mood.,",
+		'1,Friends & Introductions,Word,15,memory,/ˈmeməri/,n.,"kỷ niệm, ký ức",I have many happy memories of school.,',
+		"1,Friends & Introductions,Word,16,in person,/ɪn ˈpɜːsn/,phr.,gặp trực tiếp,I prefer to talk in person.,",
+		"1,Friends & Introductions,Chunk,5,make friends with sb,,,kết bạn với ai,I make friends with people at my club.,",
+		"1,Friends & Introductions,Chunk,6,suit my personality,,,hợp với tính cách của tôi,Quiet friends suit my personality.,",
+		"1,Friends & Introductions,Chunk,7,a good friend is someone who …,,,bạn tốt là người …,A good friend is someone who listens.,",
+		"1,Friends & Introductions,Chunk,8,stay in touch with sb,,,giữ liên lạc với ai,I stay in touch with my high school friends.,",
+		"1,Friends & Introductions,Chunk,9,chat via social media,,,trò chuyện qua mạng xã hội,We chat via social media like Zalo.,",
+		"1,Friends & Introductions,Chunk,10,recharge my batteries,,,nạp lại năng lượng,I sleep late to recharge my batteries.,",
+		"1,Friends & Introductions,Chunk,11,prefer staying at home,,,thích ở nhà hơn,I prefer staying at home at weekends.,",
+		"1,Friends & Introductions,Chunk,12,see each other in person,,,gặp nhau trực tiếp,We rarely see each other in person.,",
 		"",
 	].join("\r\n");
 
@@ -239,6 +244,12 @@ export function parseVocabCsv(
 		"vi du",
 		"sentence",
 	]);
+	const colSynonyms = findColumnIndex(headers, [
+		"synonyms",
+		"synonym",
+		"từ đồng nghĩa",
+		"tu dong nghia",
+	]);
 
 	const missingHeaders: string[] = [];
 	if (colWord === -1) missingHeaders.push("Word / Chunk");
@@ -281,6 +292,7 @@ export function parseVocabCsv(
 		const rawIpa = cell(colIpa);
 		const rawPos = cell(colPos);
 		const rawExample = cell(colExample);
+		const rawSynonyms = cell(colSynonyms);
 		const rawLesson = cell(colLesson);
 		const rawTopic = cell(colTopic);
 
@@ -311,6 +323,21 @@ export function parseVocabCsv(
 		}
 		if (rawExample.length > 1000) {
 			errors.push(`Dòng ${line}: "Example" vượt quá 1000 ký tự.`);
+			rowHasError = true;
+		}
+
+		const parsedSynonyms = splitVocabSynonymsText(rawSynonyms);
+		if (parsedSynonyms.length > VOCAB_SYNONYMS_MAX_COUNT) {
+			errors.push(
+				`Dòng ${line}: cột "Synonyms" tối đa ${VOCAB_SYNONYMS_MAX_COUNT} từ đồng nghĩa.`,
+			);
+			rowHasError = true;
+		} else if (
+			parsedSynonyms.some((item) => item.length > VOCAB_SYNONYM_MAX_LENGTH)
+		) {
+			errors.push(
+				`Dòng ${line}: từ đồng nghĩa trong cột "Synonyms" vượt quá ${VOCAB_SYNONYM_MAX_LENGTH} ký tự.`,
+			);
 			rowHasError = true;
 		}
 
@@ -362,6 +389,7 @@ export function parseVocabCsv(
 			pos: rawPos.length > 0 ? rawPos : null,
 			translation: rawTranslation,
 			example: rawExample.length > 0 ? rawExample : null,
+			synonyms: parsedSynonyms,
 		};
 		words.push(item);
 		if (item.entryType === "chunk") {

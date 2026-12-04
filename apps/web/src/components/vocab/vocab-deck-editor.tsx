@@ -6,6 +6,10 @@ import {
 	resolveLibraryAudioMimeType,
 	sanitizeMediaFileName,
 } from "@teacher-os/api/lib/quiz-media";
+import {
+	resolveVocabImageMimeType,
+	VOCAB_IMAGE_MAX_BYTES,
+} from "@teacher-os/api/lib/vocab-media";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -50,11 +54,45 @@ export function prepareVocabAudioUpload(
 	};
 }
 
+export function prepareVocabImageUpload(
+	file: File,
+):
+	| { ok: true; contentType: string; encodedFileName: string }
+	| { ok: false; message: string } {
+	if (sanitizeMediaFileName(file.name) === null) {
+		return {
+			ok: false,
+			message: "Tên file ảnh không hợp lệ (tối đa 200 ký tự).",
+		};
+	}
+	const contentType = resolveVocabImageMimeType(file.name, file.type);
+	if (!contentType) {
+		return {
+			ok: false,
+			message: "Định dạng ảnh không hỗ trợ (chỉ nhận PNG, JPG, JPEG, WEBP).",
+		};
+	}
+	if (file.size <= 0) {
+		return { ok: false, message: "File ảnh rỗng." };
+	}
+	if (file.size > VOCAB_IMAGE_MAX_BYTES) {
+		return {
+			ok: false,
+			message: "Dung lượng file ảnh vượt quá 5 MB.",
+		};
+	}
+	return {
+		ok: true,
+		contentType,
+		encodedFileName: encodeURIComponent(file.name),
+	};
+}
+
 /**
- * Editor soạn từ vựng của một deck (#359). Words load per-deck qua
+ * Editor soạn từ vựng của một deck (#359, #1149). Words load per-deck qua
  * GET /api/kernel/vocab/decks/:deckId/words (KHÔNG qua snapshot —
- * tránh phình payload org-wide). Upload audio đi thẳng PUT
- * /api/kernel/vocab/words/:wordId/audio (raw body — không qua command bus).
+ * tránh phình payload org-wide). Upload audio/image đi thẳng PUT/DELETE
+ * /api/kernel/vocab/words/:wordId/(audio|image).
  */
 export function VocabDeckEditorDialog({
 	deckId,
@@ -118,6 +156,9 @@ export function VocabDeckEditorDialog({
 				example: null,
 				audioKey: null,
 				audioUrl: null,
+				imageKey: null,
+				imageUrl: null,
+				synonyms: [],
 				sortOrder: prev.length,
 			},
 		]);
@@ -147,6 +188,7 @@ export function VocabDeckEditorDialog({
 					pos: cleanPos.length > 0 ? cleanPos : null,
 					translation: row.translation,
 					example: cleanExample.length > 0 ? cleanExample : null,
+					synonyms: row.synonyms ?? [],
 					sortOrder: row.sortOrder,
 				},
 			};
@@ -212,6 +254,108 @@ export function VocabDeckEditorDialog({
 			}
 			await loadWords();
 			return "ok";
+		} catch {
+			toast.error("Không upload được file âm thanh phát âm.");
+			return "error";
+		} finally {
+			setUploadingWordId(null);
+		}
+	};
+
+	const handleDeleteAudio = async (wordId: string): Promise<"ok" | "error"> => {
+		if (savingId || uploadingWordId) return "error";
+		setUploadingWordId(wordId);
+		try {
+			const res = await fetch(
+				`${getApiBaseUrl()}/api/kernel/vocab/words/${encodeURIComponent(wordId)}/audio`,
+				{
+					method: "DELETE",
+					credentials: "include",
+				},
+			);
+			if (!res.ok) {
+				toast.error("Không xoá được file âm thanh.");
+				return "error";
+			}
+			await loadWords();
+			toast.success("Đã xoá âm thanh.");
+			return "ok";
+		} catch {
+			toast.error("Không xoá được file âm thanh.");
+			return "error";
+		} finally {
+			setUploadingWordId(null);
+		}
+	};
+
+	const handleUploadImage = async (
+		wordId: string,
+		file: File,
+	): Promise<"ok" | "error"> => {
+		if (savingId || uploadingWordId) return "error";
+		const prepared = prepareVocabImageUpload(file);
+		if (!prepared.ok) {
+			toast.error(prepared.message);
+			return "error";
+		}
+		setUploadingWordId(wordId);
+		try {
+			const res = await fetch(
+				`${getApiBaseUrl()}/api/kernel/vocab/words/${encodeURIComponent(wordId)}/image`,
+				{
+					method: "PUT",
+					credentials: "include",
+					headers: {
+						"Content-Type": prepared.contentType,
+						"X-File-Name": prepared.encodedFileName,
+					},
+					body: file,
+				},
+			);
+			if (!res.ok) {
+				if (res.status === 415) {
+					toast.error(
+						"Định dạng ảnh không hợp lệ hoặc nội dung file không khớp đuôi file.",
+					);
+				} else if (res.status === 413) {
+					toast.error("Dung lượng file ảnh vượt quá 5 MB.");
+				} else {
+					toast.error("Không upload được ảnh minh họa.");
+				}
+				return "error";
+			}
+			await loadWords();
+			toast.success("Đã lưu ảnh minh họa.");
+			return "ok";
+		} catch {
+			toast.error("Không upload được ảnh minh họa.");
+			return "error";
+		} finally {
+			setUploadingWordId(null);
+		}
+	};
+
+	const handleDeleteImage = async (wordId: string): Promise<"ok" | "error"> => {
+		if (savingId || uploadingWordId) return "error";
+		setUploadingWordId(wordId);
+		try {
+			const res = await fetch(
+				`${getApiBaseUrl()}/api/kernel/vocab/words/${encodeURIComponent(wordId)}/image`,
+				{
+					method: "DELETE",
+					credentials: "include",
+				},
+			);
+			if (!res.ok) {
+				toast.error("Không xoá được ảnh minh họa.");
+				return "error";
+			}
+			await loadWords();
+			toast.success("Đã xoá ảnh minh họa.");
+			return "ok";
+		} catch {
+			toast.error("Không xoá được ảnh minh họa.");
+			return "error";
 		} finally {
 			setUploadingWordId(null);
 		}
@@ -234,8 +378,8 @@ export function VocabDeckEditorDialog({
 			>
 				<div className="flex flex-wrap items-center justify-between gap-3">
 					<p className="text-muted-foreground text-sm">
-						Thêm, sửa hoặc xoá từng từ/cụm từ. File âm thanh (MP3/M4A/WAV) dùng
-						cho minigame Listening.
+						Thêm, sửa hoặc xoá từng từ/cụm từ, từ đồng nghĩa, file âm thanh
+						(MP3/M4A/WAV) và ảnh minh họa (PNG/JPG/WEBP ≤ 5 MB).
 					</p>
 					<Button
 						type="button"
@@ -275,6 +419,9 @@ export function VocabDeckEditorDialog({
 								onSave={handleSaveRow}
 								onRemove={handleRemoveRow}
 								onUploadAudio={handleUploadAudio}
+								onDeleteAudio={handleDeleteAudio}
+								onUploadImage={handleUploadImage}
+								onDeleteImage={handleDeleteImage}
 							/>
 						))}
 						<Button

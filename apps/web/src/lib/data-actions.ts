@@ -401,6 +401,7 @@ export type KernelAction =
 				pos?: string | null;
 				translation?: string;
 				example?: string | null;
+				synonyms?: string[];
 				sortOrder?: number;
 			};
 	  }

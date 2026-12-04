@@ -2,10 +2,13 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import {
 	VOCAB_CSV_IMPORT_MAX_DECKS,
 	VOCAB_CSV_IMPORT_MAX_WORDS_PER_REQUEST,
+	VOCAB_SYNONYM_MAX_LENGTH,
+	VOCAB_SYNONYMS_MAX_COUNT,
 	type VocabDeckCsvImportItem,
 	vocabDeckCsvImportSchema,
 	vocabDeckWordsImportSchema,
 	vocabEntryTypeSchema,
+	vocabSynonymsInputSchema,
 } from "@teacher-os/api/contracts";
 import {
 	formatVocabLessonDeckTitle,
@@ -51,6 +54,11 @@ const mcpVocabWordInputSchema = z
 			.max(500)
 			.describe("Required Vietnamese translation (1-500 chars)."),
 		example: z.string().trim().max(1000).nullable().optional().default(null),
+		synonyms: z
+			.array(z.string().trim().min(1).max(VOCAB_SYNONYM_MAX_LENGTH))
+			.max(VOCAB_SYNONYMS_MAX_COUNT)
+			.optional()
+			.default([]),
 	})
 	.strict();
 
@@ -103,8 +111,10 @@ const vocabWordViewOutputSchema = z.object({
 	pos: z.string().nullable(),
 	translation: z.string(),
 	example: z.string().nullable(),
+	synonyms: z.array(z.string()),
 	sortOrder: z.number().int(),
 	hasAudio: z.boolean(),
+	hasImage: z.boolean(),
 });
 
 function formatCsvParseErrors(errors: readonly string[]): string {
@@ -879,6 +889,10 @@ export function registerVocabMcpSurface(
 					pos: z.string().trim().max(100).nullable().optional(),
 					translation: z.string().trim().min(1).max(500).optional(),
 					example: z.string().trim().max(1000).nullable().optional(),
+					synonyms: z
+						.array(z.string().trim().min(1).max(VOCAB_SYNONYM_MAX_LENGTH))
+						.max(VOCAB_SYNONYMS_MAX_COUNT)
+						.optional(),
 					sortOrder: z.number().int().min(0).optional(),
 				})
 				.strict(),
@@ -892,8 +906,10 @@ export function registerVocabMcpSurface(
 				pos: z.string().nullable(),
 				translation: z.string(),
 				example: z.string().nullable(),
+				synonyms: z.array(z.string()),
 				sortOrder: z.number().int(),
 				hasAudio: z.boolean(),
+				hasImage: z.boolean(),
 				vocabBankUrl: z.string(),
 			}),
 			annotations: {
@@ -912,6 +928,7 @@ export function registerVocabMcpSurface(
 			pos,
 			translation,
 			example,
+			synonyms,
 			sortOrder,
 		}) => {
 			if (word_id === undefined) {
@@ -927,10 +944,21 @@ export function registerVocabMcpSurface(
 				pos === undefined &&
 				translation === undefined &&
 				example === undefined &&
+				synonyms === undefined &&
 				sortOrder === undefined
 			) {
 				return toolError(
 					"Provide at least one field to update when 'word_id' is specified.",
+				);
+			}
+
+			const parsedSynonyms =
+				synonyms !== undefined
+					? vocabSynonymsInputSchema.safeParse(synonyms)
+					: undefined;
+			if (parsedSynonyms && !parsedSynonyms.success) {
+				return toolError(
+					`Invalid synonyms: ${formatZodIssues(parsedSynonyms.error.issues)}.`,
 				);
 			}
 
@@ -946,6 +974,7 @@ export function registerVocabMcpSurface(
 					pos,
 					translation,
 					example,
+					...(parsedSynonyms ? { synonyms: parsedSynonyms.data } : {}),
 					sortOrder,
 				},
 				now(),

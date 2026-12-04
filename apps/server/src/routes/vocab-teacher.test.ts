@@ -13,7 +13,7 @@ import * as schema from "@teacher-os/db/schema/index";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
-import { beforeAll, describe, expect, test } from "vitest";
+import { beforeAll, describe, expect, test, vi } from "vitest";
 import { buildApp, type Db, enforceDeclaredSize, type ServerApp } from "../app";
 import type { MediaStore, StoredMedia } from "../lib/media-store";
 import { mp3Bytes, wavBytes } from "../lib/test-media-fixtures";
@@ -1114,6 +1114,9 @@ describe("teacher vocab kernel sub-routes (/api/kernel/vocab/* & snapshot)", () 
 				example: null,
 				audioKey: null,
 				audioUrl: null,
+				imageKey: null,
+				imageUrl: null,
+				synonyms: [],
 				sortOrder: 0,
 			},
 		]);
@@ -3412,6 +3415,315 @@ describe("teacher vocab kernel sub-routes (/api/kernel/vocab/* & snapshot)", () 
 			}
 		} finally {
 			rawClient.close();
+		}
+	});
+
+	test("teacher image upload/get/delete, audio delete/proxy, synonyms CRUD/CSV/clone, and R2 ref-count cleanup (#1149)", async () => {
+		const pngHeader = new Uint8Array([
+			0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+			0x49, 0x48, 0x44, 0x52,
+		]);
+
+		// 1) Create deck & word with synonyms (normalized case-insensitively)
+		const deckRes = await app.request("/api/kernel/vocab/decks", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({
+				classId: null,
+				title: "Media & Synonyms Deck",
+				lang: "en",
+			}),
+		});
+		expect(deckRes.status).toBe(201);
+		const { id: deckId } = (await deckRes.json()) as { id: string };
+
+		const upsertRes = await app.request("/api/kernel/vocab/words/upsert", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({
+				deckId,
+				word: "resilient",
+				translation: "kiên cường",
+				synonyms: ["  tough ", "TOUGH", "adaptable"],
+				sortOrder: 0,
+			}),
+		});
+		expect(upsertRes.status).toBe(201);
+		const { id: wordId } = (await upsertRes.json()) as { id: string };
+
+		// 2) Reject client-supplied imageKey / imageUrl and > 10 synonyms
+		expect(
+			(
+				await app.request("/api/kernel/vocab/words/upsert", {
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({
+						deckId,
+						word: "bad",
+						translation: "xấu",
+						imageKey: "vocab-img/org/w/1",
+					}),
+				})
+			).status,
+		).toBe(400);
+
+		// 3) Upload image validation: reject SVG, > 5 MB, fake PNG bytes
+		expect(
+			(
+				await app.request(`/api/kernel/vocab/words/${wordId}/image`, {
+					method: "PUT",
+					headers: {
+						"x-test-user": "teacher",
+						Origin: TEACHER_ORIGIN,
+						"Content-Type": "image/svg+xml",
+						"Content-Length": "11",
+						"X-File-Name": "icon.svg",
+					},
+					body: "<svg></svg>",
+				})
+			).status,
+		).toBe(415);
+
+		expect(
+			(
+				await app.request(`/api/kernel/vocab/words/${wordId}/image`, {
+					method: "PUT",
+					headers: {
+						"x-test-user": "teacher",
+						Origin: TEACHER_ORIGIN,
+						"Content-Type": "image/png",
+						"Content-Length": String(5 * 1024 * 1024 + 1),
+						"X-File-Name": "huge.png",
+					},
+					body: pngHeader,
+				})
+			).status,
+		).toBe(413);
+
+		const htmlFake = new TextEncoder().encode("<html>not png</html>");
+		expect(
+			(
+				await app.request(`/api/kernel/vocab/words/${wordId}/image`, {
+					method: "PUT",
+					headers: {
+						"x-test-user": "teacher",
+						Origin: TEACHER_ORIGIN,
+						"Content-Type": "image/png",
+						"Content-Length": String(htmlFake.byteLength),
+						"X-File-Name": "fake.png",
+					},
+					body: htmlFake,
+				})
+			).status,
+		).toBe(415);
+
+		// 4) Valid PNG upload + GET + IDOR check
+		const putImgRes = await app.request(
+			`/api/kernel/vocab/words/${wordId}/image`,
+			{
+				method: "PUT",
+				headers: {
+					"x-test-user": "teacher",
+					Origin: TEACHER_ORIGIN,
+					"Content-Type": "image/png",
+					"Content-Length": String(pngHeader.byteLength),
+					"X-File-Name": encodeURIComponent("resilient.png"),
+				},
+				body: pngHeader,
+			},
+		);
+		expect(putImgRes.status).toBe(200);
+		const { imageKey: sharedImageKey } = (await putImgRes.json()) as {
+			imageKey: string;
+		};
+		expect(sharedImageKey).toContain("vocab-img/");
+		expect(mediaStore.objects.has(sharedImageKey)).toBe(true);
+
+		const getImgRes = await app.request(
+			`/api/kernel/vocab/words/${wordId}/image`,
+			{ headers: { "x-test-user": "teacher" } },
+		);
+		expect(getImgRes.status).toBe(200);
+		expect(getImgRes.headers.get("Content-Type")).toBe("image/png");
+		expect(getImgRes.headers.get("X-Content-Type-Options")).toBe("nosniff");
+		expect(new Uint8Array(await getImgRes.arrayBuffer())).toEqual(pngHeader);
+
+		// Cross-org IDOR -> 404 (w-org2-1 belongs to org-t2)
+		expect(
+			(
+				await app.request("/api/kernel/vocab/words/w-org2-1/image", {
+					headers: { "x-test-user": "teacher" },
+				})
+			).status,
+		).toBe(404);
+		expect(
+			(
+				await app.request("/api/kernel/vocab/words/w-org2-1/image", {
+					method: "DELETE",
+					headers: { "x-test-user": "teacher", Origin: TEACHER_ORIGIN },
+				})
+			).status,
+		).toBe(404);
+
+		// 5) Upload audio + clone deck -> clones imageKey, audioKey, synonyms
+		const putAudRes = await app.request(
+			`/api/kernel/vocab/words/${wordId}/audio`,
+			{
+				method: "PUT",
+				headers: {
+					"x-test-user": "teacher",
+					Origin: TEACHER_ORIGIN,
+					"Content-Type": "audio/mpeg",
+					"Content-Length": "16",
+					"X-File-Name": "resilient.mp3",
+				},
+				body: mp3Bytes(16, 1),
+			},
+		);
+		expect(putAudRes.status).toBe(200);
+		const { audioKey: sharedAudioKey } = (await putAudRes.json()) as {
+			audioKey: string;
+		};
+
+		const cloneRes = await app.request("/api/kernel/vocab/decks/clone", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({ classId: "class-t1", deckIds: [deckId] }),
+		});
+		expect(cloneRes.status).toBe(201);
+		const { id: clonedDeckId } = (await cloneRes.json()) as { id: string };
+
+		const clonedWordsData = vocabTeacherWordsResponseSchema.parse(
+			await (
+				await app.request(`/api/kernel/vocab/decks/${clonedDeckId}/words`, {
+					headers: { "x-test-user": "teacher" },
+				})
+			).json(),
+		);
+		const clonedWord = clonedWordsData.words[0];
+		expect(clonedWord).toMatchObject({
+			word: "resilient",
+			synonyms: ["tough", "adaptable"],
+			imageKey: sharedImageKey,
+			audioKey: sharedAudioKey,
+		});
+
+		// 6) DELETE image & audio on original word -> R2 objects MUST stay while cloned word still references them
+		const delSrcImgRes = await app.request(
+			`/api/kernel/vocab/words/${wordId}/image`,
+			{
+				method: "DELETE",
+				headers: { "x-test-user": "teacher", Origin: TEACHER_ORIGIN },
+			},
+		);
+		expect(delSrcImgRes.status).toBe(200);
+		expect(mediaStore.objects.has(sharedImageKey)).toBe(true);
+
+		const delSrcAudRes = await app.request(
+			`/api/kernel/vocab/words/${wordId}/audio`,
+			{
+				method: "DELETE",
+				headers: { "x-test-user": "teacher", Origin: TEACHER_ORIGIN },
+			},
+		);
+		expect(delSrcAudRes.status).toBe(200);
+		expect(mediaStore.objects.has(sharedAudioKey)).toBe(true);
+
+		// 7) Delete cloned deck -> unreferenced R2 image & audio objects ARE deleted
+		const delClonedDeckRes = await app.request(
+			"/api/kernel/vocab/decks/delete",
+			{
+				method: "POST",
+				headers: teacherHeaders,
+				body: JSON.stringify({ deckId: clonedDeckId }),
+			},
+		);
+		expect(delClonedDeckRes.status).toBe(200);
+		expect(mediaStore.objects.has(sharedImageKey)).toBe(false);
+		expect(mediaStore.objects.has(sharedAudioKey)).toBe(false);
+
+		// 8) Teacher GET audioUrl proxy works even for cloned library words
+		await libsql
+			.update(schema.vocabWord)
+			.set({
+				audioUrl:
+					"https://mochien3.1-api.mochidemy.com/public/audios/question/teacher.mp3",
+				imageUrl:
+					"https://mochien3.1-api.mochidemy.com/public/images/question/teacher.png",
+			})
+			.where(eq(schema.vocabWord.id, wordId));
+
+		const fetchSpy = vi
+			.spyOn(globalThis, "fetch")
+			.mockImplementationOnce(
+				async () =>
+					new Response(mp3Bytes(8, 2), {
+						status: 200,
+						headers: { "content-type": "audio/mpeg" },
+					}),
+			)
+			.mockImplementationOnce(
+				async () =>
+					new Response(pngHeader, {
+						status: 200,
+						headers: { "content-type": "image/png" },
+					}),
+			);
+		try {
+			const proxyTeacherAud = await app.request(
+				`/api/kernel/vocab/words/${wordId}/audio`,
+				{ headers: { "x-test-user": "teacher" } },
+			);
+			expect(proxyTeacherAud.status).toBe(200);
+
+			const proxyTeacherImg = await app.request(
+				`/api/kernel/vocab/words/${wordId}/image`,
+				{ headers: { "x-test-user": "teacher" } },
+			);
+			expect(proxyTeacherImg.status).toBe(200);
+		} finally {
+			fetchSpy.mockRestore();
+		}
+
+		// 9) CSV import persists synonyms (testing > 6 words chunk boundary for D1)
+		const csvRes = await app.request("/api/kernel/vocab/decks/import-csv", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({
+				classId: null,
+				decks: [
+					{
+						title: "CSV Synonyms Deck",
+						lang: "en",
+						words: Array.from({ length: 8 }, (_, idx) => ({
+							word: `csvword${idx + 1}`,
+							entryType: "word",
+							translation: `nghĩa ${idx + 1}`,
+							synonyms: [`syn${idx + 1}a`, `syn${idx + 1}b`],
+						})),
+					},
+				],
+			}),
+		});
+		expect(csvRes.status).toBe(201);
+		const { id: csvDeckId } = (await csvRes.json()) as { id: string };
+		const csvWords = vocabTeacherWordsResponseSchema.parse(
+			await (
+				await app.request(`/api/kernel/vocab/decks/${csvDeckId}/words`, {
+					headers: { "x-test-user": "teacher" },
+				})
+			).json(),
+		);
+		expect(csvWords.words).toHaveLength(8);
+		expect(csvWords.words[7]?.synonyms).toEqual(["syn8a", "syn8b"]);
+
+		// Cleanup
+		for (const dId of [deckId, csvDeckId]) {
+			await app.request("/api/kernel/vocab/decks/delete", {
+				method: "POST",
+				headers: teacherHeaders,
+				body: JSON.stringify({ deckId: dId }),
+			});
 		}
 	});
 });

@@ -6,6 +6,11 @@ import {
 	ASSIGNMENT_WORD_BANK_ITEM_MAX,
 	ASSIGNMENT_WORD_BANK_MAX,
 } from "./lib/speaking-word-bank";
+import {
+	normalizeVocabSynonyms,
+	VOCAB_SYNONYM_MAX_LENGTH,
+	VOCAB_SYNONYMS_MAX_COUNT,
+} from "./lib/vocab-synonyms";
 import type {
 	StudentLessonMaterialView,
 	SyllabusBankMaterialRef,
@@ -22,6 +27,7 @@ export {
 	ASSIGNMENT_WORD_BANK_ITEM_MAX,
 	ASSIGNMENT_WORD_BANK_MAX,
 } from "./lib/speaking-word-bank";
+export * from "./lib/vocab-synonyms";
 export * from "./onboarding-consistency";
 
 /**
@@ -4104,6 +4110,8 @@ export const VOCAB_ERROR_CODES = {
 	CARD_NOT_DUE: "VOCAB_CARD_NOT_DUE",
 	AUDIO_NOT_FOUND: "VOCAB_AUDIO_NOT_FOUND",
 	INVALID_AUDIO: "VOCAB_INVALID_AUDIO",
+	IMAGE_NOT_FOUND: "VOCAB_IMAGE_NOT_FOUND",
+	INVALID_IMAGE: "VOCAB_INVALID_IMAGE",
 	LIBRARY_COURSE_NOT_FOUND: "LIBRARY_COURSE_NOT_FOUND",
 	LIBRARY_DECK_NOT_FOUND: "LIBRARY_DECK_NOT_FOUND",
 	LIBRARY_CLONE_TOO_LARGE: "LIBRARY_CLONE_TOO_LARGE",
@@ -4220,10 +4228,15 @@ export const vocabDeckDeleteSchema = z
 	.strict();
 export type VocabDeckDeleteInput = z.infer<typeof vocabDeckDeleteSchema>;
 
+export const vocabSynonymsInputSchema = z
+	.array(z.string().trim().min(1).max(VOCAB_SYNONYM_MAX_LENGTH))
+	.max(VOCAB_SYNONYMS_MAX_COUNT)
+	.transform((items) => normalizeVocabSynonyms(items));
+
 /**
- * Teacher word upsert contract. Note: `audioKey` is intentionally omitted here
- * (red-team F3) — audio keys are generated and set exclusively by the server
- * after a verified upload to `PUT /api/kernel/vocab/words/:wordId/audio`.
+ * Teacher word upsert contract. Note: `audioKey` and `imageKey` are intentionally
+ * omitted here (red-team F3) — media keys are generated and set exclusively by the
+ * server after verified uploads to `/words/:wordId/audio` and `/words/:wordId/image`.
  */
 export const vocabWordUpsertSchema = z
 	.object({
@@ -4243,6 +4256,7 @@ export const vocabWordUpsertSchema = z
 		pos: z.string().trim().max(100).nullable().optional(),
 		translation: z.string().trim().max(500).default(""),
 		example: z.string().trim().max(1000).nullable().optional(),
+		synonyms: vocabSynonymsInputSchema.optional().default([]),
 		sortOrder: z.number().int().min(0).default(0),
 	})
 	.strict();
@@ -4267,6 +4281,9 @@ export const vocabTeacherWordSchema = z
 		example: z.string().nullable().optional(),
 		audioKey: z.string().nullable(),
 		audioUrl: z.string().nullable(),
+		imageKey: z.string().nullable().optional(),
+		imageUrl: z.string().nullable().optional(),
+		synonyms: z.array(z.string()).optional(),
 		sortOrder: z.number().int(),
 	})
 	.strict();
@@ -4283,6 +4300,7 @@ export const vocabWordImportItemSchema = z
 		pos: z.string().trim().max(100).nullable().optional().default(null),
 		translation: z.string().trim().max(500).default(""),
 		example: z.string().trim().max(1000).nullable().optional().default(null),
+		synonyms: vocabSynonymsInputSchema.optional().default([]),
 	})
 	.strict();
 export type VocabWordImportItem = z.infer<typeof vocabWordImportItemSchema>;
@@ -4761,6 +4779,8 @@ export const vocabSessionCardSchema = z
 		example: z.string().nullable().optional(),
 		audioKey: z.string().nullable(),
 		hasAudio: z.boolean().default(false),
+		hasImage: z.boolean().optional(),
+		synonyms: z.array(z.string()).optional(),
 		level: z.number().int().min(1).max(5),
 		isWarning: z.boolean(),
 		state: z.enum(["new", "review"]),

@@ -30,6 +30,13 @@ import {
 	QUIZ_MEDIA_MAGIC_PEEK_BYTES,
 	sanitizeMediaFileName,
 } from "@teacher-os/api/lib/quiz-media";
+import {
+	matchesVocabImageMagic,
+	normalizeVocabImageMimeType,
+	VOCAB_IMAGE_MAGIC_PEEK_BYTES,
+	VOCAB_IMAGE_MAX_BYTES,
+	vocabImageExtensionMatches,
+} from "@teacher-os/api/lib/vocab-media";
 import { LIBRARY_AUDIO_MIME } from "@teacher-os/api/library-contracts";
 import { addDaysISO, vietnamTodayISO } from "@teacher-os/api/vietnam-date";
 import {
@@ -66,6 +73,10 @@ import { mediaObjectResponse } from "../lib/media-response";
 import { MediaSizeMismatchError, type MediaStore } from "../lib/media-store";
 import { type PeekedStream, peekStream } from "../lib/peek-stream";
 import {
+	deleteUnreferencedVocabMediaKeys,
+	proxyAllowedLibraryMedia,
+} from "../lib/vocab/vocab-media";
+import {
 	appendVocabWords,
 	chunkItems,
 	createVocabGroup,
@@ -90,9 +101,9 @@ type Env = { Variables: { kernelCtx: KernelCtx } };
 type VocabTeacherContext = Context<Env>;
 
 /**
- * Giới hạn số dòng `vocab_word` mỗi câu INSERT khi clone bộ từ (7 * 13 = 91 < 100 biến bind của D1).
+ * Giới hạn số dòng `vocab_word` mỗi câu INSERT khi clone bộ từ (6 * 16 = 96 < 100 biến bind của D1).
  */
-const MAX_CLONE_WORD_INSERT_CHUNK = 7;
+const MAX_CLONE_WORD_INSERT_CHUNK = 6;
 const MAX_CLONE_DECKS = 50;
 const MAX_CLONE_STATEMENTS = 500;
 /**
@@ -565,6 +576,9 @@ export function vocabTeacherRoutes(deps: {
 				example: srcWord.example ?? null,
 				audioKey: srcWord.audioKey ?? null,
 				audioUrl: srcWord.audioUrl ?? null,
+				imageKey: srcWord.imageKey ?? null,
+				imageUrl: srcWord.imageUrl ?? null,
+				synonyms: srcWord.synonyms ?? null,
 				sortOrder: srcWord.sortOrder,
 				createdAt: wordNow,
 				updatedAt: wordNow,
@@ -667,7 +681,11 @@ export function vocabTeacherRoutes(deps: {
 		}
 
 		const words = await db
-			.select({ id: vocabWord.id })
+			.select({
+				id: vocabWord.id,
+				audioKey: vocabWord.audioKey,
+				imageKey: vocabWord.imageKey,
+			})
 			.from(vocabWord)
 			.where(eq(vocabWord.deckId, deck.id));
 		const wordIds = words.map((w) => w.id);
@@ -706,6 +724,12 @@ export function vocabTeacherRoutes(deps: {
 					];
 
 		await db.batch(statements);
+		if (words.length > 0) {
+			await deleteUnreferencedVocabMediaKeys(db, deps.getMediaStore?.(), {
+				audioKeys: words.map((w) => w.audioKey),
+				imageKeys: words.map((w) => w.imageKey),
+			});
+		}
 		return c.json({ id: deck.id } satisfies CreatedResponse);
 	});
 
@@ -1714,7 +1738,11 @@ export function vocabTeacherRoutes(deps: {
 		const db = deps.getDb();
 
 		const [wordRow] = await db
-			.select({ id: vocabWord.id })
+			.select({
+				id: vocabWord.id,
+				audioKey: vocabWord.audioKey,
+				imageKey: vocabWord.imageKey,
+			})
 			.from(vocabWord)
 			.innerJoin(vocabDeck, eq(vocabWord.deckId, vocabDeck.id))
 			.where(
@@ -1740,6 +1768,10 @@ export function vocabTeacherRoutes(deps: {
 				),
 			db.delete(vocabWord).where(eq(vocabWord.id, wordRow.id)),
 		]);
+		await deleteUnreferencedVocabMediaKeys(db, deps.getMediaStore?.(), {
+			audioKeys: [wordRow.audioKey],
+			imageKeys: [wordRow.imageKey],
+		});
 		return c.json({ id: wordRow.id } satisfies CreatedResponse);
 	});
 
@@ -1900,6 +1932,7 @@ export function vocabTeacherRoutes(deps: {
 				.update(vocabWord)
 				.set({
 					audioKey: newKey,
+					audioUrl: null,
 					updatedAt: new Date(),
 				})
 				.where(
@@ -1936,15 +1969,9 @@ export function vocabTeacherRoutes(deps: {
 		}
 
 		if (oldKey) {
-			// Chỉ xoá object R2 khi không còn dòng vocab_word nào (ví dụ bản sao từ clone) trỏ tới oldKey.
-			const [stillReferenced] = await db
-				.select({ id: vocabWord.id })
-				.from(vocabWord)
-				.where(eq(vocabWord.audioKey, oldKey))
-				.limit(1);
-			if (!stillReferenced) {
-				await store.delete(oldKey).catch(() => undefined);
-			}
+			await deleteUnreferencedVocabMediaKeys(db, store, {
+				audioKeys: [oldKey],
+			});
 		}
 
 		return c.json({ id: wordId, audioKey: newKey });
@@ -1954,15 +1981,67 @@ export function vocabTeacherRoutes(deps: {
 		const ctx = c.get("kernelCtx");
 		if (!ctx) return c.json({ error: "unauthorized" }, 401);
 		const wordId = c.req.param("wordId");
-		const store = deps.getMediaStore?.();
-		if (!store) {
-			return c.json({ error: "media storage unavailable" }, 503);
-		}
 		const db = deps.getDb();
 
 		const [row] = await db
 			.select({
 				word: vocabWord.word,
+				audioKey: vocabWord.audioKey,
+				audioUrl: vocabWord.audioUrl,
+			})
+			.from(vocabWord)
+			.innerJoin(vocabDeck, eq(vocabWord.deckId, vocabDeck.id))
+			.where(and(eq(vocabWord.id, wordId), eq(vocabDeck.orgId, ctx.orgId)))
+			.limit(1);
+
+		if (!row) {
+			return c.json(
+				{ error: "audio not found", code: VOCAB_ERROR_CODES.AUDIO_NOT_FOUND },
+				404,
+			);
+		}
+
+		if (row.audioKey !== null && row.audioKey.trim().length > 0) {
+			const store = deps.getMediaStore?.();
+			if (!store) {
+				return c.json({ error: "media storage unavailable" }, 503);
+			}
+			const object = await store.get(row.audioKey);
+			if (!object) {
+				return c.json(
+					{ error: "audio not found", code: VOCAB_ERROR_CODES.AUDIO_NOT_FOUND },
+					404,
+				);
+			}
+			return mediaObjectResponse(object, {
+				mediaType: object.contentType,
+				mediaName: `${row.word}.mp3`,
+			});
+		}
+
+		if (row.audioUrl !== null && row.audioUrl.trim().length > 0) {
+			return proxyAllowedLibraryMedia({
+				url: row.audioUrl,
+				kind: "audio",
+				notFoundCode: VOCAB_ERROR_CODES.AUDIO_NOT_FOUND,
+			});
+		}
+
+		return c.json(
+			{ error: "audio not found", code: VOCAB_ERROR_CODES.AUDIO_NOT_FOUND },
+			404,
+		);
+	});
+
+	routes.delete("/words/:wordId/audio", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return c.json({ error: "unauthorized" }, 401);
+		const wordId = c.req.param("wordId");
+		const db = deps.getDb();
+
+		const [row] = await db
+			.select({
+				id: vocabWord.id,
 				audioKey: vocabWord.audioKey,
 			})
 			.from(vocabWord)
@@ -1970,24 +2049,327 @@ export function vocabTeacherRoutes(deps: {
 			.where(and(eq(vocabWord.id, wordId), eq(vocabDeck.orgId, ctx.orgId)))
 			.limit(1);
 
-		if (row?.audioKey === undefined || row.audioKey === null) {
+		if (!row) {
 			return c.json(
-				{ error: "audio not found", code: VOCAB_ERROR_CODES.AUDIO_NOT_FOUND },
+				{ error: "word not found", code: VOCAB_ERROR_CODES.WORD_NOT_FOUND },
 				404,
 			);
 		}
 
-		const object = await store.get(row.audioKey);
-		if (!object) {
+		await db
+			.update(vocabWord)
+			.set({
+				audioKey: null,
+				audioUrl: null,
+				updatedAt: new Date(),
+			})
+			.where(eq(vocabWord.id, wordId));
+
+		if (row.audioKey) {
+			await deleteUnreferencedVocabMediaKeys(db, deps.getMediaStore?.(), {
+				audioKeys: [row.audioKey],
+			});
+		}
+
+		return c.json({ id: wordId, audioKey: null, audioUrl: null });
+	});
+
+	/**
+	 * PUT /words/:wordId/image — uploads word illustration image (PNG/JPEG/WEBP <= 5 MB)
+	 * to MediaStore and sets server-generated key `vocab-img/{orgId}/{wordId}/{uuid}`.
+	 */
+	routes.put("/words/:wordId/image", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return c.json({ error: "unauthorized" }, 401);
+		const wordId = c.req.param("wordId");
+		const store = deps.getMediaStore?.();
+		if (!store) {
+			return c.json({ error: "media storage unavailable" }, 503);
+		}
+
+		const lengthHeader = c.req.header("Content-Length");
+		const size =
+			lengthHeader !== undefined && /^\d+$/.test(lengthHeader)
+				? Number(lengthHeader)
+				: Number.NaN;
+		if (!Number.isSafeInteger(size)) {
+			await c.req.raw.body?.cancel().catch(() => undefined);
+			return c.json({ error: "length required" }, 411);
+		}
+		if (size === 0) {
+			await c.req.raw.body?.cancel().catch(() => undefined);
+			return c.json({ error: "empty file" }, 400);
+		}
+		if (size > VOCAB_IMAGE_MAX_BYTES) {
+			await c.req.raw.body?.cancel().catch(() => undefined);
+			return c.json({ error: "payload too large" }, 413);
+		}
+
+		const contentType = normalizeVocabImageMimeType(
+			c.req.header("Content-Type") ?? "",
+		);
+		if (!contentType) {
+			await c.req.raw.body?.cancel().catch(() => undefined);
 			return c.json(
-				{ error: "audio not found", code: VOCAB_ERROR_CODES.AUDIO_NOT_FOUND },
+				{
+					error: "unsupported image type",
+					code: VOCAB_ERROR_CODES.INVALID_IMAGE,
+				},
+				415,
+			);
+		}
+		let name: string | null = null;
+		try {
+			name = sanitizeMediaFileName(
+				decodeURIComponent(c.req.header("X-File-Name") ?? ""),
+			);
+		} catch {
+			name = null;
+		}
+		if (name === null) {
+			await c.req.raw.body?.cancel().catch(() => undefined);
+			return c.json(
+				{ error: "invalid file name", code: VOCAB_ERROR_CODES.INVALID_IMAGE },
+				400,
+			);
+		}
+		if (!vocabImageExtensionMatches(name, contentType)) {
+			await c.req.raw.body?.cancel().catch(() => undefined);
+			return c.json(
+				{
+					error: "unsupported image type",
+					code: VOCAB_ERROR_CODES.INVALID_IMAGE,
+				},
+				415,
+			);
+		}
+
+		const db = deps.getDb();
+		const [wordRow] = await db
+			.select({
+				id: vocabWord.id,
+				imageKey: vocabWord.imageKey,
+			})
+			.from(vocabWord)
+			.innerJoin(vocabDeck, eq(vocabWord.deckId, vocabDeck.id))
+			.where(and(eq(vocabWord.id, wordId), eq(vocabDeck.orgId, ctx.orgId)))
+			.limit(1);
+
+		if (!wordRow) {
+			await c.req.raw.body?.cancel().catch(() => undefined);
+			return c.json(
+				{ error: "word not found", code: VOCAB_ERROR_CODES.WORD_NOT_FOUND },
 				404,
 			);
 		}
-		return mediaObjectResponse(object, {
-			mediaType: object.contentType,
-			mediaName: `${row.word}.mp3`,
-		});
+
+		const body = c.req.raw.body;
+		if (body === null) {
+			return c.json({ error: "empty file" }, 400);
+		}
+
+		let peeked: PeekedStream;
+		try {
+			peeked = await peekStream(
+				body,
+				Math.min(VOCAB_IMAGE_MAGIC_PEEK_BYTES, size + 1),
+			);
+		} catch (error) {
+			console.error("[vocab-teacher] image upload stream failed", { error });
+			return c.json({ error: "upload failed" }, 500);
+		}
+		if (
+			(peeked.ended && peeked.readBytes !== size) ||
+			peeked.readBytes > size
+		) {
+			await peeked.abort("size mismatch");
+			return c.json(
+				{ error: "size mismatch", code: VOCAB_ERROR_CODES.INVALID_IMAGE },
+				400,
+			);
+		}
+		if (!matchesVocabImageMagic(contentType, peeked.head)) {
+			await peeked.abort("unsupported image type");
+			return c.json(
+				{
+					error: "unsupported image type",
+					code: VOCAB_ERROR_CODES.INVALID_IMAGE,
+				},
+				415,
+			);
+		}
+
+		const oldKey = wordRow.imageKey;
+		const newKey = `vocab-img/${ctx.orgId}/${wordId}/${crypto.randomUUID()}`;
+		const discardNew = async () => {
+			await store.delete(newKey).catch(() => undefined);
+		};
+		try {
+			await store.put(newKey, peeked.stream, { contentType, size });
+		} catch (error) {
+			await peeked.abort("store error");
+			await discardNew();
+			if (error instanceof MediaSizeMismatchError) {
+				return c.json(
+					{ error: "size mismatch", code: VOCAB_ERROR_CODES.INVALID_IMAGE },
+					400,
+				);
+			}
+			throw error;
+		}
+
+		let updated: { id: string }[];
+		try {
+			updated = await db
+				.update(vocabWord)
+				.set({
+					imageKey: newKey,
+					imageUrl: null,
+					updatedAt: new Date(),
+				})
+				.where(
+					and(
+						eq(vocabWord.id, wordId),
+						oldKey === null
+							? isNull(vocabWord.imageKey)
+							: eq(vocabWord.imageKey, oldKey),
+					),
+				)
+				.returning({ id: vocabWord.id });
+		} catch (error) {
+			await discardNew();
+			throw error;
+		}
+		if (updated.length === 0) {
+			await discardNew();
+			const [reread] = await db
+				.select({ id: vocabWord.id })
+				.from(vocabWord)
+				.innerJoin(vocabDeck, eq(vocabWord.deckId, vocabDeck.id))
+				.where(and(eq(vocabWord.id, wordId), eq(vocabDeck.orgId, ctx.orgId)))
+				.limit(1);
+			if (!reread) {
+				return c.json(
+					{ error: "word not found", code: VOCAB_ERROR_CODES.WORD_NOT_FOUND },
+					404,
+				);
+			}
+			return c.json(
+				{ error: "image changed", code: VOCAB_ERROR_CODES.INVALID_IMAGE },
+				409,
+			);
+		}
+
+		if (oldKey) {
+			await deleteUnreferencedVocabMediaKeys(db, store, {
+				imageKeys: [oldKey],
+			});
+		}
+
+		return c.json({ id: wordId, imageKey: newKey });
+	});
+
+	routes.get("/words/:wordId/image", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return c.json({ error: "unauthorized" }, 401);
+		const wordId = c.req.param("wordId");
+		const db = deps.getDb();
+
+		const [row] = await db
+			.select({
+				word: vocabWord.word,
+				imageKey: vocabWord.imageKey,
+				imageUrl: vocabWord.imageUrl,
+			})
+			.from(vocabWord)
+			.innerJoin(vocabDeck, eq(vocabWord.deckId, vocabDeck.id))
+			.where(and(eq(vocabWord.id, wordId), eq(vocabDeck.orgId, ctx.orgId)))
+			.limit(1);
+
+		if (!row) {
+			return c.json(
+				{ error: "image not found", code: VOCAB_ERROR_CODES.IMAGE_NOT_FOUND },
+				404,
+			);
+		}
+
+		if (row.imageKey !== null && row.imageKey.trim().length > 0) {
+			const store = deps.getMediaStore?.();
+			if (!store) {
+				return c.json({ error: "media storage unavailable" }, 503);
+			}
+			const object = await store.get(row.imageKey);
+			if (!object) {
+				return c.json(
+					{ error: "image not found", code: VOCAB_ERROR_CODES.IMAGE_NOT_FOUND },
+					404,
+				);
+			}
+			const ext =
+				object.contentType === "image/jpeg"
+					? "jpg"
+					: object.contentType === "image/webp"
+						? "webp"
+						: "png";
+			return mediaObjectResponse(object, {
+				mediaType: object.contentType,
+				mediaName: `${row.word}.${ext}`,
+			});
+		}
+
+		if (row.imageUrl !== null && row.imageUrl.trim().length > 0) {
+			return proxyAllowedLibraryMedia({
+				url: row.imageUrl,
+				kind: "image",
+				notFoundCode: VOCAB_ERROR_CODES.IMAGE_NOT_FOUND,
+			});
+		}
+
+		return c.json(
+			{ error: "image not found", code: VOCAB_ERROR_CODES.IMAGE_NOT_FOUND },
+			404,
+		);
+	});
+
+	routes.delete("/words/:wordId/image", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return c.json({ error: "unauthorized" }, 401);
+		const wordId = c.req.param("wordId");
+		const db = deps.getDb();
+
+		const [row] = await db
+			.select({
+				id: vocabWord.id,
+				imageKey: vocabWord.imageKey,
+			})
+			.from(vocabWord)
+			.innerJoin(vocabDeck, eq(vocabWord.deckId, vocabDeck.id))
+			.where(and(eq(vocabWord.id, wordId), eq(vocabDeck.orgId, ctx.orgId)))
+			.limit(1);
+
+		if (!row) {
+			return c.json(
+				{ error: "word not found", code: VOCAB_ERROR_CODES.WORD_NOT_FOUND },
+				404,
+			);
+		}
+
+		await db
+			.update(vocabWord)
+			.set({
+				imageKey: null,
+				imageUrl: null,
+				updatedAt: new Date(),
+			})
+			.where(eq(vocabWord.id, wordId));
+
+		if (row.imageKey) {
+			await deleteUnreferencedVocabMediaKeys(db, deps.getMediaStore?.(), {
+				imageKeys: [row.imageKey],
+			});
+		}
+
+		return c.json({ id: wordId, imageKey: null, imageUrl: null });
 	});
 
 	return routes;

@@ -572,7 +572,13 @@ describe("vocab_card polymorphic word_id & migration 0039 (#366)", () => {
 			});
 
 			const [legacyWord] = await db
-				.select()
+				.select({
+					id: schema.vocabWord.id,
+					word: schema.vocabWord.word,
+					entryType: schema.vocabWord.entryType,
+					pos: schema.vocabWord.pos,
+					example: schema.vocabWord.example,
+				})
 				.from(schema.vocabWord)
 				.where(eq(schema.vocabWord.id, "word-legacy"));
 			expect(legacyWord).toMatchObject({
@@ -594,20 +600,24 @@ describe("vocab_card polymorphic word_id & migration 0039 (#366)", () => {
 					"en",
 				],
 			});
-			await db.insert(schema.vocabWord).values({
-				id: "chunk-1",
-				deckId: "deck-lesson-1",
-				word: "be from + (city / country)",
-				entryType: "chunk",
-				ipa: null,
-				pos: null,
-				translation: "đến từ …",
-				example: "I'm from Hue, in the centre of Vietnam.",
-				sortOrder: 0,
+			await client.execute({
+				sql: "INSERT INTO vocab_word (id, deck_id, word, entry_type, ipa, pos, translation, example, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, 0, 1700000000000, 1700000000000)",
+				args: [
+					"chunk-1",
+					"deck-lesson-1",
+					"be from + (city / country)",
+					"chunk",
+					"đến từ …",
+					"I'm from Hue, in the centre of Vietnam.",
+				],
 			});
 
 			const [chunkRow] = await db
-				.select()
+				.select({
+					entryType: schema.vocabWord.entryType,
+					pos: schema.vocabWord.pos,
+					example: schema.vocabWord.example,
+				})
 				.from(schema.vocabWord)
 				.where(eq(schema.vocabWord.id, "chunk-1"));
 			expect(chunkRow).toMatchObject({
@@ -1015,6 +1025,107 @@ describe("vocab_review_log_student_deck_reviewed_idx migration 0111 (#1128)", ()
 			expect(
 				cteDetails.some((d) => /\bSCAN r\b|\bSCAN vocab_review_log\b/.test(d)),
 			).toBe(false);
+		} finally {
+			client.close();
+		}
+	});
+});
+
+describe("vocab migration 0117 (image_key, image_url, synonyms + backfill)", () => {
+	it("adds image_key, image_url, synonyms and backfills image_url from vocab_library_word for cloned decks", async () => {
+		const client = createClient({ url: ":memory:" });
+		try {
+			const files = readdirSync(MIGRATIONS_DIR)
+				.filter((f) => f.endsWith(".sql"))
+				.sort();
+			const idx0117 = files.findIndex((f) => f.startsWith("0117_"));
+			expect(idx0117).toBeGreaterThan(0);
+
+			for (const file of files.slice(0, idx0117)) {
+				const sqlText = readFileSync(join(MIGRATIONS_DIR, file), "utf8");
+				for (const stmt of sqlText
+					.split("--> statement-breakpoint")
+					.map((s) => s.trim())
+					.filter(Boolean)) {
+					await client.execute(stmt);
+				}
+			}
+
+			await client.execute({
+				sql: "INSERT INTO organization (id, name, created_at) VALUES (?, ?, 1700000000000)",
+				args: ["org-0117", "Org 0117"],
+			});
+			await client.execute({
+				sql: "INSERT INTO vocab_library_course (id, name, sort_order, created_at, updated_at) VALUES (?, ?, 1, 1700000000000, 1700000000000)",
+				args: ["libcourse-1", "Course 1"],
+			});
+			await client.execute({
+				sql: "INSERT INTO vocab_library_deck (id, course_id, title, sort_order, created_at, updated_at) VALUES (?, ?, ?, 1, 1700000000000, 1700000000000)",
+				args: ["libdeck-0117", "libcourse-1", "Lesson 1"],
+			});
+			await client.execute({
+				sql: "INSERT INTO vocab_library_word (id, deck_id, word, translation, picture_url, audio_url, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 0, 1700000000000, 1700000000000)",
+				args: [
+					"libword-0117-1",
+					"libdeck-0117",
+					"teacher",
+					"giáo viên",
+					"https://mochien3.1-api.mochidemy.com/public/images/question/teacher.png",
+					"https://mochien3.1-api.mochidemy.com/public/audios/question/teacher.mp3",
+				],
+			});
+			await client.execute({
+				sql: "INSERT INTO vocab_deck (id, org_id, title, lang, source_library_deck_id, created_at, updated_at) VALUES (?, ?, ?, 'en', ?, 1700000000000, 1700000000000)",
+				args: ["deck-cloned", "org-0117", "Lesson 1", "libdeck-0117"],
+			});
+			await client.execute({
+				sql: "INSERT INTO vocab_deck (id, org_id, title, lang, created_at, updated_at) VALUES (?, ?, ?, 'en', 1700000000000, 1700000000000)",
+				args: ["deck-custom", "org-0117", "Custom Deck"],
+			});
+			await client.execute({
+				sql: "INSERT INTO vocab_word (id, deck_id, word, translation, audio_url, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 0, 1700000000000, 1700000000000)",
+				args: [
+					"word-cloned-1",
+					"deck-cloned",
+					"teacher",
+					"giáo viên",
+					"https://mochien3.1-api.mochidemy.com/public/audios/question/teacher.mp3",
+				],
+			});
+			await client.execute({
+				sql: "INSERT INTO vocab_word (id, deck_id, word, translation, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, 0, 1700000000000, 1700000000000)",
+				args: ["word-custom-1", "deck-custom", "teacher", "giáo viên"],
+			});
+
+			const sql0117 = readFileSync(
+				join(MIGRATIONS_DIR, files[idx0117] as string),
+				"utf8",
+			);
+			for (const stmt of sql0117
+				.split("--> statement-breakpoint")
+				.map((s) => s.trim())
+				.filter(Boolean)) {
+				await client.execute(stmt);
+			}
+
+			const db = drizzle(client, { schema });
+			const [clonedWord] = await db
+				.select()
+				.from(schema.vocabWord)
+				.where(eq(schema.vocabWord.id, "word-cloned-1"));
+			expect(clonedWord?.imageUrl).toBe(
+				"https://mochien3.1-api.mochidemy.com/public/images/question/teacher.png",
+			);
+			expect(clonedWord?.imageKey).toBeNull();
+			expect(clonedWord?.synonyms).toBeNull();
+
+			const [customWord] = await db
+				.select()
+				.from(schema.vocabWord)
+				.where(eq(schema.vocabWord.id, "word-custom-1"));
+			expect(customWord?.imageUrl).toBeNull();
+			expect(customWord?.imageKey).toBeNull();
+			expect(customWord?.synonyms).toBeNull();
 		} finally {
 			client.close();
 		}

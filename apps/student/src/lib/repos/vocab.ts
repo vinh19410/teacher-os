@@ -17,6 +17,7 @@ import {
 	vocabSuggestionMutationResponseSchema,
 } from "@teacher-os/api/contracts";
 import { normalizeMediaType } from "@teacher-os/api/lib/quiz-media";
+import { normalizeVocabImageMimeType } from "@teacher-os/api/lib/vocab-media";
 import {
 	HttpError,
 	healStudentOrgMismatch,
@@ -155,18 +156,21 @@ export async function postVocabLearnCommit(
 	return vocabCardMutationResponseSchema.parse(data);
 }
 
-export async function fetchVocabAudioObjectUrl(
-	wordId: string,
-	signal?: AbortSignal,
-): Promise<string> {
-	const url = `${getApiBaseUrl()}/api/student/vocab/audio/${encodeURIComponent(wordId)}`;
-	const headers = getStudentHeaders({ Accept: "audio/*" });
+async function fetchVocabMediaObjectUrl(opts: {
+	path: string;
+	accept: string;
+	resolveMimeType: (rawContentType: string) => string | null;
+	unexpectedTypeMessage: string;
+	signal?: AbortSignal;
+}): Promise<string> {
+	const url = `${getApiBaseUrl()}${opts.path}`;
+	const headers = getStudentHeaders({ Accept: opts.accept });
 	const sentOrgId = headers["x-student-org-id"];
 	let res = await fetch(url, {
 		method: "GET",
 		headers,
 		credentials: "include",
-		signal,
+		signal: opts.signal,
 	});
 	if (!res.ok) {
 		const code = await extractErrorCode(res);
@@ -184,9 +188,9 @@ export async function fetchVocabAudioObjectUrl(
 			}
 			res = await fetch(url, {
 				method: "GET",
-				headers: getStudentHeaders({ Accept: "audio/*" }, null),
+				headers: getStudentHeaders({ Accept: opts.accept }, null),
 				credentials: "include",
-				signal,
+				signal: opts.signal,
 			});
 			if (!res.ok) {
 				await parseErrorAndThrow(res);
@@ -203,12 +207,43 @@ export async function fetchVocabAudioObjectUrl(
 			throw error;
 		}
 	}
-	const type = normalizeMediaType(res.headers.get("Content-Type") ?? "");
-	if (!type.startsWith("audio/") || type.length <= "audio/".length) {
-		throw new HttpError(res.status, "Unexpected vocab audio content type");
+	const type = opts.resolveMimeType(res.headers.get("Content-Type") ?? "");
+	if (!type) {
+		throw new HttpError(res.status, opts.unexpectedTypeMessage);
 	}
 	const blob = new Blob([await res.blob()], { type });
 	return URL.createObjectURL(blob);
+}
+
+export async function fetchVocabAudioObjectUrl(
+	wordId: string,
+	signal?: AbortSignal,
+): Promise<string> {
+	return fetchVocabMediaObjectUrl({
+		path: `/api/student/vocab/audio/${encodeURIComponent(wordId)}`,
+		accept: "audio/*",
+		resolveMimeType: (raw) => {
+			const type = normalizeMediaType(raw);
+			return type.startsWith("audio/") && type.length > "audio/".length
+				? type
+				: null;
+		},
+		unexpectedTypeMessage: "Unexpected vocab audio content type",
+		signal,
+	});
+}
+
+export async function fetchVocabImageObjectUrl(
+	wordId: string,
+	signal?: AbortSignal,
+): Promise<string> {
+	return fetchVocabMediaObjectUrl({
+		path: `/api/student/vocab/image/${encodeURIComponent(wordId)}`,
+		accept: "image/*",
+		resolveMimeType: (raw) => normalizeVocabImageMimeType(raw),
+		unexpectedTypeMessage: "Unexpected vocab image content type",
+		signal,
+	});
 }
 
 export async function acceptVocabSuggestion(

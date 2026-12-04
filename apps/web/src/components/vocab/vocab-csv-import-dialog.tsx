@@ -210,7 +210,7 @@ export function VocabCsvImportDialog(props: VocabCsvImportDialogProps) {
 			}
 			description={
 				props.mode === "create-decks"
-					? "Tạo bộ từ theo từng buổi học (Lesson / Topic) từ file CSV chuẩn 9 cột."
+					? "Tạo bộ từ theo từng buổi học (Lesson / Topic) từ file CSV chuẩn (hỗ trợ cột Synonyms tùy chọn)."
 					: "Thêm hàng loạt từ đơn (Word) và cụm từ (Chunk) vào bộ từ hiện tại."
 			}
 			footer={
@@ -241,11 +241,11 @@ export function VocabCsvImportDialog(props: VocabCsvImportDialogProps) {
 			<div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-muted/50 p-4">
 				<div className="min-w-0 flex-1 space-y-1">
 					<p className="font-medium text-foreground text-sm">
-						Định dạng CSV chuẩn (9 cột UTF-8)
+						Định dạng CSV chuẩn (10 cột UTF-8, Synonyms tùy chọn)
 					</p>
 					<p className="break-words font-mono text-muted-foreground text-xs">
 						Lesson, Topic, Type, No, Word / Chunk, IPA, Part of speech,
-						Vietnamese, Example
+						Vietnamese, Example, Synonyms
 					</p>
 				</div>
 				<Button
@@ -401,6 +401,7 @@ export function VocabCsvImportDialog(props: VocabCsvImportDialogProps) {
 									<th className="px-3 py-2 font-medium">Từ loại</th>
 									<th className="px-3 py-2 font-medium">Nghĩa tiếng Việt</th>
 									<th className="px-3 py-2 font-medium">Ví dụ</th>
+									<th className="px-3 py-2 font-medium">Từ đồng nghĩa</th>
 								</tr>
 							</thead>
 							<tbody>
@@ -431,6 +432,11 @@ export function VocabCsvImportDialog(props: VocabCsvImportDialogProps) {
 										</td>
 										<td className="px-3 py-2 text-muted-foreground">
 											{item.example ?? "—"}
+										</td>
+										<td className="px-3 py-2 text-muted-foreground">
+											{item.synonyms && item.synonyms.length > 0
+												? item.synonyms.join(", ")
+												: "—"}
 										</td>
 									</tr>
 								))}

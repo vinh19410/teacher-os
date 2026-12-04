@@ -45,7 +45,7 @@ describe("vocab CSV parser & formatter", () => {
 		expect(deck.topic).toBe("Friends & Introductions");
 		expect(deck.words).toHaveLength(28);
 
-		// Verify quoted commas, chunk order (not re-sorted by No!), IPA, POS, and Example
+		// Verify quoted commas, chunk order (not re-sorted by No!), IPA, POS, Example, and Synonyms
 		expect(deck.words[1]).toEqual({
 			word: "currently",
 			entryType: "word",
@@ -53,6 +53,7 @@ describe("vocab CSV parser & formatter", () => {
 			pos: "adv.",
 			translation: "hiện tại, lúc này",
 			example: "I'm currently a university student.",
+			synonyms: [],
 		});
 		expect(deck.words[4]).toEqual({
 			word: "tell you a little bit about myself",
@@ -61,6 +62,7 @@ describe("vocab CSV parser & formatter", () => {
 			pos: null,
 			translation: "kể một chút về bản thân",
 			example: "Let me tell you a little bit about myself.",
+			synonyms: [],
 		});
 		expect(deck.words[6]).toEqual({
 			word: "be from + (city / country)",
@@ -69,6 +71,16 @@ describe("vocab CSV parser & formatter", () => {
 			pos: null,
 			translation: "đến từ …",
 			example: "I'm from Hue, in the centre of Vietnam.",
+			synonyms: [],
+		});
+		expect(deck.words[11]).toEqual({
+			word: "sociable",
+			entryType: "word",
+			ipa: "/ˈsəʊʃəbl/",
+			pos: "adj.",
+			translation: "hoà đồng, dễ gần",
+			example: "Nam is sociable and talks to everyone.",
+			synonyms: ["outgoing", "friendly"],
 		});
 		expect(deck.words[15]).toEqual({
 			word: "hang out",
@@ -77,6 +89,7 @@ describe("vocab CSV parser & formatter", () => {
 			pos: "phr. v.",
 			translation: "đi chơi, tụ tập",
 			example: "We hang out at a café on Sundays.",
+			synonyms: [],
 		});
 		expect(deck.words[27]).toEqual({
 			word: "see each other in person",
@@ -85,6 +98,7 @@ describe("vocab CSV parser & formatter", () => {
 			pos: null,
 			translation: "gặp nhau trực tiếp",
 			example: "We rarely see each other in person.",
+			synonyms: [],
 		});
 	});
 
@@ -145,5 +159,32 @@ describe("vocab CSV parser & formatter", () => {
 			'Lesson,Topic,Type,No,Word / Chunk,IPA,Part of speech,Vietnamese,Example\n1,T,Word,1,hi,,,xin chào,"unclosed';
 		const unclosedRes = parseVocabCsv(unclosed, { mode: "create-decks" });
 		expect(unclosedRes.ok).toBe(false);
+	});
+
+	it("parses optional Synonyms / Từ đồng nghĩa column and validates count/length limits", () => {
+		const csv = [
+			"Type,Word / Chunk,Vietnamese,Từ đồng nghĩa",
+			'Word,resilient,kiên cường,"tough; Adaptable, tough,  strong  "',
+		].join("\n");
+		const res = parseVocabCsv(csv, { mode: "append-words" });
+		expect(res.ok).toBe(true);
+		if (!res.ok) return;
+		expect(res.words[0]?.synonyms).toEqual(["tough", "Adaptable", "strong"]);
+
+		const tooMany = [
+			"Word,Vietnamese,Synonyms",
+			`a,b,"${Array.from({ length: 11 }, (_, i) => `syn${i}`).join(",")}"`,
+		].join("\n");
+		const tooManyRes = parseVocabCsv(tooMany, { mode: "append-words" });
+		expect(tooManyRes.ok).toBe(false);
+		if (!tooManyRes.ok) {
+			expect(tooManyRes.errors[0]).toContain("Synonyms");
+		}
+
+		const tooLong = ["Word,Vietnamese,Synonyms", `a,b,${"x".repeat(101)}`].join(
+			"\n",
+		);
+		const tooLongRes = parseVocabCsv(tooLong, { mode: "append-words" });
+		expect(tooLongRes.ok).toBe(false);
 	});
 });

@@ -763,6 +763,7 @@ describe("Teacher Vocab Hub, Suggestions & Progress (#363)", () => {
 				pos: "phr. v.",
 				translation: "giới thiệu",
 				example: "Let me introduce my best friend.",
+				synonyms: [],
 				sortOrder: 0,
 			});
 		});
@@ -807,6 +808,7 @@ describe("Teacher Vocab Hub, Suggestions & Progress (#363)", () => {
 					pos: "n.",
 					translation: "quê nhà",
 					example: "My hometown is Da Nang.",
+					synonyms: [],
 				},
 				{
 					word: "make friends with sb",
@@ -815,6 +817,7 @@ describe("Teacher Vocab Hub, Suggestions & Progress (#363)", () => {
 					pos: null,
 					translation: "kết bạn với ai",
 					example: "I make friends easily.",
+					synonyms: [],
 				},
 			],
 		});

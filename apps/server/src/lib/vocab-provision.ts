@@ -1,7 +1,8 @@
-import type {
-	VocabPoolItem,
-	VocabSessionCard,
-	VocabSessionDeck,
+import {
+	deserializeVocabSynonyms,
+	type VocabPoolItem,
+	type VocabSessionCard,
+	type VocabSessionDeck,
 } from "@teacher-os/api/contracts";
 import {
 	classTable,
@@ -448,6 +449,9 @@ export async function ensureDeckCards(
 					example: vocabWord.example,
 					audioKey: vocabWord.audioKey,
 					audioUrl: vocabWord.audioUrl,
+					imageKey: vocabWord.imageKey,
+					imageUrl: vocabWord.imageUrl,
+					synonyms: vocabWord.synonyms,
 					level: vocabCard.level,
 					isWarning: vocabCard.isWarning,
 					state: vocabCard.state,
@@ -487,6 +491,10 @@ export async function ensureDeckCards(
 					hasAudio:
 						(row.audioKey !== null && row.audioKey.trim().length > 0) ||
 						(row.audioUrl !== null && row.audioUrl.trim().length > 0),
+					hasImage:
+						(row.imageKey !== null && row.imageKey.trim().length > 0) ||
+						(row.imageUrl !== null && row.imageUrl.trim().length > 0),
+					synonyms: deserializeVocabSynonyms(row.synonyms),
 					level: row.level,
 					isWarning: Boolean(row.isWarning),
 					state: row.state === "review" ? "review" : "new",
@@ -554,6 +562,7 @@ export async function ensureDeckCards(
 			ipa: vocabLibraryWord.ipa,
 			pos: vocabLibraryWord.pos,
 			sentenceEn: vocabLibraryWord.sentenceEn,
+			pictureUrl: vocabLibraryWord.pictureUrl,
 			audioUrl: vocabLibraryWord.audioUrl,
 			level: vocabCard.level,
 			isWarning: vocabCard.isWarning,
@@ -591,6 +600,8 @@ export async function ensureDeckCards(
 			example: row.sentenceEn ?? null,
 			audioKey: null,
 			hasAudio: row.audioUrl !== null && row.audioUrl.trim().length > 0,
+			hasImage: row.pictureUrl !== null && row.pictureUrl.trim().length > 0,
+			synonyms: [],
 			level: row.level,
 			isWarning: Boolean(row.isWarning),
 			state: row.state === "review" ? "review" : "new",

@@ -20,6 +20,7 @@ vi.mock("@/lib/repos/vocab", () => ({
 	postVocabAnswer: vi.fn(),
 	postVocabLearnCommit: vi.fn(),
 	fetchVocabAudioObjectUrl: vi.fn(async () => "blob:http://localhost/audio-1"),
+	fetchVocabImageObjectUrl: vi.fn(async () => "blob:http://localhost/image-1"),
 }));
 
 const NOW = 1_700_000_000_000;
@@ -725,6 +726,145 @@ describe("Vocab metadata (entryType, pos, example) across session components", (
 		);
 		expect(screen.getByTestId("vocab-feedback-example").textContent).toBe(
 			"Ví dụ: We usually hang out at the park on Sundays.",
+		);
+	});
+
+	it("renders image on LearnIntroCard front, hides synonyms until flipped, and shows image + synonyms on PromptSelfCheck reveal & VocabFeedbackPanel (#1149)", async () => {
+		const fetchImageMock = vi.mocked(vocabRepo.fetchVocabImageObjectUrl);
+		fetchImageMock.mockClear();
+
+		const learnData: VocabSessionData = {
+			deck: { id: "deck-1", title: "Media Deck", lang: "en" },
+			cards: [
+				{
+					id: "c-1",
+					wordId: "w-1",
+					word: "resilient",
+					entryType: "word",
+					translation: "kiên cường",
+					ipa: "/rɪˈzɪl.i.ənt/",
+					pos: "adj.",
+					example: "She is resilient.",
+					audioKey: null,
+					hasAudio: false,
+					hasImage: true,
+					synonyms: ["tough", "adaptable"],
+					level: 1,
+					isWarning: false,
+					state: "new",
+					intervalDays: 0,
+					dueAt: NOW,
+					lapses: 0,
+				},
+			],
+			pool: [
+				{
+					wordId: "w-1",
+					word: "resilient",
+					translation: "kiên cường",
+					lang: "en",
+					deckId: "deck-1",
+				},
+				{
+					wordId: "w-2",
+					word: "fragile",
+					translation: "mỏng manh",
+					lang: "en",
+					deckId: "deck-1",
+				},
+			],
+		};
+
+		render(
+			<VocabSessionView
+				sessionData={learnData}
+				rng={new SeededRandom(1)}
+				onExit={() => undefined}
+			/>,
+		);
+
+		// Front of LearnIntroCard: image is shown, synonyms are hidden before flip
+		await waitFor(() => {
+			expect(screen.getByTestId("vocab-intro-image")).toBeTruthy();
+		});
+		expect(screen.queryByTestId("vocab-intro-synonyms")).toBeNull();
+
+		// Flip card -> synonyms appear
+		fireEvent.click(screen.getByTestId("vocab-intro-flip-btn"));
+		expect(screen.getByTestId("vocab-intro-synonyms").textContent).toContain(
+			"tough",
+		);
+		expect(screen.getByTestId("vocab-intro-synonyms").textContent).toContain(
+			"adaptable",
+		);
+
+		// PromptSelfCheck hides image + synonyms before reveal, shows after reveal
+		cleanup();
+		const { rerender } = render(
+			<PromptSelfCheck
+				wordId="w-1"
+				word="resilient"
+				ipa="/rɪˈzɪl.i.ənt/"
+				translation="kiên cường"
+				hasAudio={false}
+				hasImage={true}
+				synonyms={["tough"]}
+				isRevealed={false}
+				disabled={false}
+				onReveal={() => undefined}
+				onRemembered={() => undefined}
+				onForgot={() => undefined}
+			/>,
+		);
+		expect(screen.queryByTestId("vocab-selfcheck-image")).toBeNull();
+		expect(screen.queryByTestId("vocab-selfcheck-synonyms")).toBeNull();
+
+		rerender(
+			<PromptSelfCheck
+				wordId="w-1"
+				word="resilient"
+				ipa="/rɪˈzɪl.i.ənt/"
+				translation="kiên cường"
+				hasAudio={false}
+				hasImage={true}
+				synonyms={["tough"]}
+				isRevealed={true}
+				disabled={false}
+				onReveal={() => undefined}
+				onRemembered={() => undefined}
+				onForgot={() => undefined}
+			/>,
+		);
+		await waitFor(() => {
+			expect(screen.getByTestId("vocab-selfcheck-image")).toBeTruthy();
+		});
+		expect(
+			screen.getByTestId("vocab-selfcheck-synonyms").textContent,
+		).toContain("tough");
+
+		// VocabFeedbackPanel shows image + synonyms
+		cleanup();
+		render(
+			<VocabFeedbackPanel
+				result="correct"
+				wordId="w-1"
+				word="resilient"
+				ipa="/rɪˈzɪl.i.ənt/"
+				translation="kiên cường"
+				hasAudio={false}
+				hasImage={true}
+				synonyms={["tough", "adaptable"]}
+				persistStatus="idle"
+				onContinue={() => undefined}
+				onRetryPersist={() => undefined}
+				onDiscardPersist={() => undefined}
+			/>,
+		);
+		await waitFor(() => {
+			expect(screen.getByTestId("vocab-feedback-image")).toBeTruthy();
+		});
+		expect(screen.getByTestId("vocab-feedback-synonyms").textContent).toContain(
+			"adaptable",
 		);
 	});
 });
