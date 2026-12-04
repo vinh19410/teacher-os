@@ -6,8 +6,15 @@ import {
 	type VocabTeacherWord,
 } from "@teacher-os/api/contracts";
 import { VOCAB_SAMPLE_CSV_CONTENT } from "@teacher-os/api/lib/vocab-csv";
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import {
+	act,
+	cleanup,
+	fireEvent,
+	screen,
+	waitFor,
+} from "@testing-library/react";
 import { useState } from "react";
+import { toast } from "sonner";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { resetRouterState, routerState } from "@/test/router-mock";
 
@@ -48,6 +55,8 @@ import { VocabDeckList } from "./vocab-deck-list";
 
 describe("Teacher Vocab Hub, Suggestions & Progress (#363)", () => {
 	afterEach(() => {
+		vi.useRealTimers();
+		vi.restoreAllMocks();
 		cleanup();
 		resetRouterState();
 		vi.unstubAllGlobals();
@@ -1652,5 +1661,357 @@ describe("Teacher Vocab Hub, Suggestions & Progress (#363)", () => {
 			classId: null,
 			groupId: "grp-csv-1",
 		});
+	});
+
+	it("copies student vocab link in class mode (including empty decks), syncs aria-label, resets across rows and after 2000ms", async () => {
+		const initialSnapshot = snapshotFixture({
+			classes: [classRow({ id: "cl-1", name: "IELTS 6.5" })],
+			vocabDecks: [
+				{
+					id: "172644d3-ec3f-55b4-9a33-f28fea90334d",
+					classId: "cl-1",
+					title: "Academic Verbs",
+					lang: "en",
+					wordCount: 15,
+					createdAt: "2026-10-18T00:00:00.000Z",
+					sourceLibraryDeckId: null,
+				},
+				{
+					id: "deck-empty-2",
+					classId: "cl-1",
+					title: "Starter Empty Deck",
+					lang: "en",
+					wordCount: 0,
+					createdAt: "2026-10-19T00:00:00.000Z",
+					sourceLibraryDeckId: null,
+				},
+			],
+		});
+
+		startKernelServer(initialSnapshot);
+
+		const copiedValues: string[] = [];
+		const clipboardObj = {
+			writeText: vi.fn(async function (this: unknown, text: string) {
+				expect(this).toBe(clipboardObj);
+				copiedValues.push(text);
+			}),
+		};
+		Object.defineProperty(navigator, "clipboard", {
+			configurable: true,
+			value: clipboardObj,
+		});
+		const toastSuccessSpy = vi.spyOn(toast, "success");
+
+		renderWithKernel(<VocabDeckList classId="cl-1" />);
+		await waitFor(() => {
+			expect(
+				screen.getByTestId(
+					"vocab-copy-link-deck-172644d3-ec3f-55b4-9a33-f28fea90334d",
+				),
+			).toBeDefined();
+		});
+
+		const deck1Btn = screen.getByTestId(
+			"vocab-copy-link-deck-172644d3-ec3f-55b4-9a33-f28fea90334d",
+		) as HTMLButtonElement;
+		const deck2Btn = screen.getByTestId(
+			"vocab-copy-link-deck-deck-empty-2",
+		) as HTMLButtonElement;
+
+		expect(deck1Btn.textContent).toContain("Sao chép link");
+		expect(deck1Btn.getAttribute("aria-label")).toBe(
+			"Sao chép link bộ từ Academic Verbs",
+		);
+		expect(deck2Btn.disabled).toBe(false);
+
+		vi.useFakeTimers();
+		try {
+			await act(async () => {
+				fireEvent.click(deck1Btn);
+				await Promise.resolve();
+			});
+
+			expect(copiedValues).toEqual([
+				`${window.location.origin}/student/practice/vocabulary/172644d3-ec3f-55b4-9a33-f28fea90334d`,
+			]);
+			expect(deck1Btn.textContent).toContain("Đã sao chép");
+			expect(deck1Btn.getAttribute("aria-label")).toBe(
+				"Đã sao chép link bộ từ Academic Verbs",
+			);
+			expect(screen.getByTestId("vocab-copy-live-status").textContent).toBe(
+				"Đã sao chép link bộ từ Academic Verbs.",
+			);
+			expect(toastSuccessSpy).toHaveBeenCalledWith(
+				'Đã sao chép link bộ từ "Academic Verbs".',
+			);
+
+			// Clicking deck 2 immediately resets deck 1 back to idle
+			await act(async () => {
+				fireEvent.click(deck2Btn);
+				await Promise.resolve();
+			});
+
+			expect(copiedValues).toEqual([
+				`${window.location.origin}/student/practice/vocabulary/172644d3-ec3f-55b4-9a33-f28fea90334d`,
+				`${window.location.origin}/student/practice/vocabulary/deck-empty-2`,
+			]);
+			expect(deck1Btn.textContent).toContain("Sao chép link");
+			expect(deck1Btn.getAttribute("aria-label")).toBe(
+				"Sao chép link bộ từ Academic Verbs",
+			);
+			expect(deck2Btn.textContent).toContain("Đã sao chép");
+			expect(deck2Btn.getAttribute("aria-label")).toBe(
+				"Đã sao chép link bộ từ Starter Empty Deck",
+			);
+
+			// After 2000ms, deck 2 resets and live region clears
+			act(() => {
+				vi.advanceTimersByTime(2000);
+			});
+
+			expect(deck2Btn.textContent).toContain("Sao chép link");
+			expect(deck2Btn.getAttribute("aria-label")).toBe(
+				"Sao chép link bộ từ Starter Empty Deck",
+			);
+			expect(screen.getByTestId("vocab-copy-live-status").textContent).toBe("");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	it("hides copy link button on independent bank decks and shows it only on class decks in hub mode", async () => {
+		const initialSnapshot = snapshotFixture({
+			classes: [classRow({ id: "cl-1", name: "IELTS 6.5" })],
+			vocabDecks: [
+				{
+					id: "deck-indep-hide",
+					classId: null,
+					title: "Bank Deck",
+					lang: "en",
+					wordCount: 10,
+					createdAt: "2026-10-18T00:00:00.000Z",
+					sourceLibraryDeckId: null,
+				},
+				{
+					id: "deck-class-show",
+					classId: "cl-1",
+					title: "Class Deck",
+					lang: "en",
+					wordCount: 10,
+					createdAt: "2026-10-19T00:00:00.000Z",
+					sourceLibraryDeckId: null,
+				},
+			],
+		});
+
+		startKernelServer(initialSnapshot);
+
+		renderWithKernel(<VocabHubRoute />);
+		await waitFor(() => {
+			expect(
+				screen.getByTestId("vocab-deck-row-deck-indep-hide"),
+			).toBeDefined();
+		});
+		expect(
+			screen.queryByTestId("vocab-copy-link-deck-deck-indep-hide"),
+		).toBeNull();
+
+		fireEvent.change(screen.getByTestId("vocab-deck-source-filter"), {
+			target: { value: "all" },
+		});
+		expect(
+			screen.queryByTestId("vocab-copy-link-deck-deck-indep-hide"),
+		).toBeNull();
+		expect(
+			screen.getByTestId("vocab-copy-link-deck-deck-class-show"),
+		).toBeDefined();
+	});
+
+	it("shows error toast and clears copied state when clipboard is unavailable or rejects", async () => {
+		const initialSnapshot = snapshotFixture({
+			classes: [classRow({ id: "cl-1", name: "IELTS 6.5" })],
+			vocabDecks: [
+				{
+					id: "deck-ok",
+					classId: "cl-1",
+					title: "Deck OK",
+					lang: "en",
+					wordCount: 5,
+					createdAt: "2026-10-18T00:00:00.000Z",
+					sourceLibraryDeckId: null,
+				},
+				{
+					id: "deck-fail",
+					classId: "cl-1",
+					title: "Deck Fail",
+					lang: "en",
+					wordCount: 5,
+					createdAt: "2026-10-19T00:00:00.000Z",
+					sourceLibraryDeckId: null,
+				},
+			],
+		});
+
+		startKernelServer(initialSnapshot);
+		const toastErrorSpy = vi.spyOn(toast, "error");
+
+		let shouldReject = false;
+		Object.defineProperty(navigator, "clipboard", {
+			configurable: true,
+			value: {
+				writeText: vi.fn(async () => {
+					if (shouldReject) {
+						throw new Error("Permission denied");
+					}
+				}),
+			},
+		});
+
+		renderWithKernel(<VocabDeckList classId="cl-1" />);
+		await waitFor(() => {
+			expect(screen.getByTestId("vocab-copy-link-deck-deck-ok")).toBeDefined();
+		});
+
+		const okBtn = screen.getByTestId("vocab-copy-link-deck-deck-ok");
+		const failBtn = screen.getByTestId("vocab-copy-link-deck-deck-fail");
+
+		// First copy succeeds
+		await act(async () => {
+			fireEvent.click(okBtn);
+			await Promise.resolve();
+		});
+		expect(okBtn.textContent).toContain("Đã sao chép");
+
+		// Rejection clears previous copied state and reports error
+		shouldReject = true;
+		await act(async () => {
+			fireEvent.click(failBtn);
+			await Promise.resolve();
+		});
+		expect(okBtn.textContent).toContain("Sao chép link");
+		expect(failBtn.textContent).toContain("Sao chép link");
+		expect(toastErrorSpy).toHaveBeenCalledWith(
+			"Trình duyệt không cho phép sao chép tự động.",
+		);
+
+		// Missing clipboard API also shows error without marking copied
+		toastErrorSpy.mockClear();
+		Object.defineProperty(navigator, "clipboard", {
+			configurable: true,
+			value: undefined,
+		});
+		await act(async () => {
+			fireEvent.click(failBtn);
+			await Promise.resolve();
+		});
+		expect(failBtn.textContent).toContain("Sao chép link");
+		expect(toastErrorSpy).toHaveBeenCalledWith(
+			"Trình duyệt không cho phép sao chép tự động.",
+		);
+	});
+
+	it("cleans up copy timer on unmount and clears copied feedback when deleting the copied deck", async () => {
+		const initialSnapshot = snapshotFixture({
+			classes: [classRow({ id: "cl-1", name: "IELTS 6.5" })],
+			vocabDecks: [
+				{
+					id: "deck-del-1",
+					classId: "cl-1",
+					title: "Deck To Delete",
+					lang: "en",
+					wordCount: 3,
+					createdAt: "2026-10-18T00:00:00.000Z",
+					sourceLibraryDeckId: null,
+				},
+			],
+		});
+
+		startKernelServer(initialSnapshot, (req, srv) => {
+			if (
+				req.method === "POST" &&
+				req.path === "/api/kernel/vocab/decks/delete"
+			) {
+				const body = req.body as { deckId: string };
+				srv.snapshot.vocabDecks = srv.snapshot.vocabDecks.filter(
+					(d) => d.id !== body.deckId,
+				);
+				return { status: 200, body: { ok: true } };
+			}
+			return undefined;
+		});
+
+		Object.defineProperty(navigator, "clipboard", {
+			configurable: true,
+			value: { writeText: vi.fn(async () => {}) },
+		});
+
+		const firstMount = renderWithKernel(<VocabDeckList classId="cl-1" />);
+		await waitFor(() => {
+			expect(
+				screen.getByTestId("vocab-copy-link-deck-deck-del-1"),
+			).toBeDefined();
+		});
+
+		await act(async () => {
+			fireEvent.click(screen.getByTestId("vocab-copy-link-deck-deck-del-1"));
+			await Promise.resolve();
+		});
+		expect(
+			screen.getByTestId("vocab-copy-link-deck-deck-del-1").textContent,
+		).toContain("Đã sao chép");
+
+		// Delete the copied deck -> clears live status cleanly
+		fireEvent.click(screen.getByTestId("vocab-delete-deck-deck-del-1"));
+		fireEvent.click(screen.getByTestId("vocab-delete-deck-confirm"));
+		await waitFor(() => {
+			expect(screen.queryByTestId("vocab-deck-row-deck-del-1")).toBeNull();
+		});
+		expect(screen.getByTestId("vocab-copy-live-status").textContent).toBe("");
+
+		firstMount.unmount();
+
+		// Unmount while the 2000ms timer is still active cleans up cleanly
+		const secondSnapshot = snapshotFixture({
+			classes: [classRow({ id: "cl-1", name: "IELTS 6.5" })],
+			vocabDecks: [
+				{
+					id: "deck-unmount-1",
+					classId: "cl-1",
+					title: "Deck Unmount",
+					lang: "en",
+					wordCount: 2,
+					createdAt: "2026-10-18T00:00:00.000Z",
+					sourceLibraryDeckId: null,
+				},
+			],
+		});
+		startKernelServer(secondSnapshot);
+		const secondMount = renderWithKernel(<VocabDeckList classId="cl-1" />);
+		await waitFor(() => {
+			expect(
+				screen.getByTestId("vocab-copy-link-deck-deck-unmount-1"),
+			).toBeDefined();
+		});
+
+		vi.useFakeTimers();
+		try {
+			await act(async () => {
+				fireEvent.click(
+					screen.getByTestId("vocab-copy-link-deck-deck-unmount-1"),
+				);
+				await Promise.resolve();
+			});
+			expect(
+				screen.getByTestId("vocab-copy-link-deck-deck-unmount-1").textContent,
+			).toContain("Đã sao chép");
+
+			secondMount.unmount();
+			act(() => {
+				vi.advanceTimersByTime(2000);
+			});
+		} finally {
+			vi.useRealTimers();
+		}
 	});
 });
