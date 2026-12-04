@@ -109,6 +109,69 @@ describe("study-packs seed contracts (#702, #814)", () => {
 		expect(listeningCount).toBe(28);
 	});
 
+	test("all 16 foun-gt1 grammar exercises use semantic rich HTML and formatted targets avoid nesting <strong> and <code>", () => {
+		const bundle = loadBundle("foun-gt1-discipline.json");
+		const grammarExercises = bundle.exercises.filter(
+			(ex) => ex.skill === "grammar",
+		);
+		expect(grammarExercises).toHaveLength(16);
+
+		// Legacy sysex-foun-gt1-b44 already embeds <code> inside <strong> and is
+		// kept unchanged to preserve DB seed parity; newly formatted guides must
+		// keep them unnested because Tiptap Code mark declares excludes: "_".
+		const formattedTargetIds = new Set([
+			"sysex-foun-gt1-b13",
+			"sysex-foun-gt1-b16",
+			"sysex-foun-gt1-b19",
+			"sysex-foun-gt1-b23",
+			"sysex-foun-gt1-b47",
+			"sysex-foun-gt1-b50",
+			"sysex-foun-gt1-b53",
+			"sysex-foun-gt1-b54",
+		]);
+		const hasNestedStrongAndCode = (html: string): boolean => {
+			let strongDepth = 0;
+			let codeDepth = 0;
+			for (const match of html.matchAll(/<(\/?)(strong|code)\b[^>]*>/gi)) {
+				const isClose = match[1] === "/";
+				const tag = (match[2] ?? "").toLowerCase();
+				if (tag === "strong") {
+					if (!isClose) {
+						if (codeDepth > 0) return true;
+						strongDepth += 1;
+					} else if (strongDepth > 0) {
+						strongDepth -= 1;
+					}
+				} else if (tag === "code") {
+					if (!isClose) {
+						if (strongDepth > 0) return true;
+						codeDepth += 1;
+					} else if (codeDepth > 0) {
+						codeDepth -= 1;
+					}
+				}
+			}
+			return false;
+		};
+
+		for (const ex of grammarExercises) {
+			const passage = String(ex.passage ?? "");
+			expect(passage, `${ex.id} missing <h3>`).toMatch(/<h3>[\s\S]+<\/h3>/);
+			expect(passage, `${ex.id} missing <strong>`).toMatch(
+				/<strong>[\s\S]+<\/strong>/,
+			);
+			expect(passage, `${ex.id} missing <ul> or <ol>`).toMatch(
+				/<(?:ul|ol)>[\s\S]*<li>[\s\S]+<\/li>[\s\S]*<\/(?:ul|ol)>/,
+			);
+			if (formattedTargetIds.has(ex.id)) {
+				expect(
+					hasNestedStrongAndCode(passage),
+					`${ex.id} must not nest <strong> and <code> (Tiptap Code excludes "_")`,
+				).toBe(false);
+			}
+		}
+	});
+
 	test("validates first-step-gt2.json pack, 73 exercises (48 reading + 25 listening), 14 unique R2 audioKeys, and audio manifest (#1075)", () => {
 		const bundle = loadBundle("first-step-gt2.json");
 		const manifestPath = resolve(
