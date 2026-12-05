@@ -1,7 +1,7 @@
 ---
 title: "Thêm trang Nhật ký cập nhật hiển thị CHANGELOG.md ở mode giáo viên"
 description: "Thêm route /_auth/changelog trong apps/web đọc CHANGELOG.md lúc build qua virtual:changelog-raw (lazy chunk), bộ lọc URL (?q=&type=&month=), điều hướng sidebar + VersionBadge và đồng bộ route matcher apps/lms."
-status: in-progress
+status: completed
 priority: P1
 effort: "3 phases"
 branch: vinh19410/feat-teacher-changelog-page
