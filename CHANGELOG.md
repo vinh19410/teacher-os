@@ -10,6 +10,11 @@ Quy ước khi cập nhật:
 
 ---
 
+## 2026-12-05
+
+### Added
+- **Nút sao chép link buổi học của lớp để gửi cho học viên (`apps/web`, `apps/e2e`):** bổ sung nút hành động gọn **"Sao chép link"** cạnh **"Tài liệu"** trên từng dòng buổi học trong `ClassSessionsSection` (`/classes/$classId`, tab *Buổi học & luyện tập*) cho các buổi v2 đang hoạt động (sắp tới, hôm nay, đã học, kể cả lớp tạm dừng) và ẩn với buổi đã hủy, nghỉ lễ/đã dời lễ, toàn bộ vắng bảo lưu (`excused_shift`), dự kiến hoặc lớp legacy; mở rộng `student-portal-url.ts` với `buildStudentClassSessionUrl` (tái sử dụng chuẩn hoá origin và `parseStartDateStrict`) tạo URL `/student/classes/<classId>/sessions/<YYYY-MM-DD>`, đồng bộ trạng thái `"Đã sao chép"` trong 2 giây kèm `aria-label` chuẩn WCAG 2.5.3 và 1 vùng `aria-live="polite"` duy nhất (#1154).
+
 ## 2026-12-04
 
 ### Added

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+	buildStudentClassSessionUrl,
 	buildStudentVocabDeckUrl,
 	DEFAULT_STUDENT_PORTAL_ORIGIN,
 	resolveStudentPortalOrigin,
@@ -100,6 +101,90 @@ describe("student-portal-url", () => {
 			expect(
 				buildStudentVocabDeckUrl(invalidDeckId, "https://lms.msmy.io.vn"),
 				`expected ${JSON.stringify(invalidDeckId)} to return null`,
+			).toBeNull();
+		}
+	});
+
+	it("builds /student/classes/<classId>/sessions/<dateISO> URL for valid classId and calendar date", () => {
+		expect(
+			buildStudentClassSessionUrl(
+				"3e882caf-21eb-4fa0-9761-4ae08e507471",
+				"2026-11-30",
+				"https://lms.staging.teacheros.io.vn",
+			),
+		).toBe(
+			"https://lms.staging.teacheros.io.vn/student/classes/3e882caf-21eb-4fa0-9761-4ae08e507471/sessions/2026-11-30",
+		);
+		expect(
+			buildStudentClassSessionUrl(
+				" 3e882caf-21eb-4fa0-9761-4ae08e507471 ",
+				" 2026-11-30 ",
+				"https://lms.msmy.io.vn/",
+			),
+		).toBe(
+			"https://lms.msmy.io.vn/student/classes/3e882caf-21eb-4fa0-9761-4ae08e507471/sessions/2026-11-30",
+		);
+		expect(
+			buildStudentClassSessionUrl(
+				"cls 1+a&b",
+				"2026-11-30",
+				"http://localhost:8001",
+			),
+		).toBe(
+			"http://localhost:8001/student/classes/cls%201%2Ba%26b/sessions/2026-11-30",
+		);
+		expect(
+			buildStudentClassSessionUrl(
+				"3e882caf-21eb-4fa0-9761-4ae08e507471",
+				"2026-11-30",
+				"javascript:alert(1)",
+			),
+		).toBe(
+			"https://lms.msmy.io.vn/student/classes/3e882caf-21eb-4fa0-9761-4ae08e507471/sessions/2026-11-30",
+		);
+	});
+
+	it("returns null for unsafe classId or invalid/non-calendar dateISO", () => {
+		for (const invalidClassId of [
+			"",
+			"   ",
+			".",
+			"..",
+			".env",
+			"foo..bar",
+			"cls/sub",
+			"cls\\sub",
+			"abc\n",
+			"abc\u0000",
+		]) {
+			expect(
+				buildStudentClassSessionUrl(
+					invalidClassId,
+					"2026-11-30",
+					"https://lms.msmy.io.vn",
+				),
+				`expected classId ${JSON.stringify(invalidClassId)} to return null`,
+			).toBeNull();
+		}
+
+		for (const invalidDate of [
+			"",
+			"   ",
+			"2026-2-5",
+			"30/11/2026",
+			"2026-02-30",
+			"2026-13-01",
+			"2026-11-30/extra",
+			"2026-11-30\n",
+			"2026-11-30\u0000",
+		]) {
+			expect(
+				buildStudentClassSessionUrl(
+					"3e882caf-21eb-4fa0-9761-4ae08e507471",
+					invalidDate,
+					"https://lms.msmy.io.vn",
+				),
+				`expected dateISO ${JSON.stringify(invalidDate)} to return null`,
 			).toBeNull();
 		}
 	});
