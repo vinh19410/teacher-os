@@ -28,6 +28,7 @@ import {
 	SessionActionsModal,
 } from "@/components/class-detail/session-actions-modal";
 import { SessionAttendanceModal } from "@/components/class-detail/session-attendance-modal";
+import { SessionExpandedDetails } from "@/components/class-detail/session-expanded-details";
 import { SessionMaterialsModal } from "@/components/class-detail/session-materials-modal";
 import {
 	SliceBookModal,
@@ -47,6 +48,7 @@ import {
 	sessionRowTargets,
 	sessionStatus,
 	sessionStudents,
+	sessionSyllabusBankMaterials,
 	sessionTimeRange,
 	summarizeClassAbsenceShifts,
 } from "@/lib/class-sessions";
@@ -149,9 +151,12 @@ export function ClassSessionsSection({
 }) {
 	const canWriteMaterials = useCanWriteMaterials();
 	const [bulkCreatingZoom, setBulkCreatingZoom] = useState(false);
-	const [expandedDetails, setExpandedDetails] = useState<Set<string>>(
-		new Set(),
-	);
+	const [expandedState, setExpandedState] = useState<{
+		classId: string;
+		dates: Set<string>;
+	}>(() => ({ classId: cls.id, dates: new Set() }));
+	const expandedDetails =
+		expandedState.classId === cls.id ? expandedState.dates : new Set<string>();
 	const [modalDateISO, setModalDateISO] = useState<string | null>(null);
 	// Identity-keyed (N4): a numeric index would dangle once a successful
 	// moveDate reorders the chronology under an open dialog.
@@ -334,14 +339,15 @@ export function ClassSessionsSection({
 	}
 
 	const toggleDetails = (dateISO: string) => {
-		setExpandedDetails((prev) => {
-			const next = new Set(prev);
+		setExpandedState((prev) => {
+			const base = prev.classId === cls.id ? prev.dates : new Set<string>();
+			const next = new Set(base);
 			if (next.has(dateISO)) {
 				next.delete(dateISO);
 			} else {
 				next.add(dateISO);
 			}
-			return next;
+			return { classId: cls.id, dates: next };
 		});
 	};
 
@@ -546,9 +552,6 @@ export function ClassSessionsSection({
 								?.enrollmentLessonId ?? null;
 						const info = sessionLessonInfo(s, syllabus);
 						const isExpanded = expandedDetails.has(s.dateISO);
-						const hasDetails = Boolean(
-							info.materials || info.objectives || info.lessonId,
-						);
 						const status = sessionStatus(s);
 						// Tally điểm danh qua helper thuần (#391): completed = có mặt,
 						// absent = vắng (dữ liệu thật của row dated v2), còn lại =
@@ -633,6 +636,12 @@ export function ClassSessionsSection({
 						const dateLabel = formatSessionDate(s.dateISO);
 						const showMaterialsLink =
 							supportsMaterials && status !== "holiday" && !shiftedAway;
+						const hasDetails = Boolean(
+							info.materials ||
+								info.objectives ||
+								info.lessonId ||
+								showMaterialsLink,
+						);
 						const showCopyLink =
 							supportsMaterials &&
 							rowActive &&
@@ -981,16 +990,19 @@ export function ClassSessionsSection({
 									</Button>
 								)}
 								{hasDetails && isExpanded && (
-									<div className="w-full border-border border-t pt-2 text-muted-foreground text-xs">
-										<div className="pl-9">
-											<span className="font-medium">Tài liệu: </span>
-											<span>{info.materials || "Chưa có tài liệu"}</span>
-										</div>
-										<div className="pl-9">
-											<span className="font-medium">Mục tiêu: </span>
-											<span>{info.objectives || "Chưa có mục tiêu"}</span>
-										</div>
-									</div>
+									<SessionExpandedDetails
+										classId={cls.id}
+										dateISO={s.dateISO}
+										fetchLiveMaterials={showMaterialsLink}
+										projectedCurriculumMaterials={
+											isProjected
+												? sessionSyllabusBankMaterials(s, syllabus)
+												: undefined
+										}
+										syllabusMaterialsNote={info.materials}
+										objectives={info.objectives}
+										hasCurriculumLesson={Boolean(info.lessonId)}
+									/>
 								)}
 							</li>
 						);

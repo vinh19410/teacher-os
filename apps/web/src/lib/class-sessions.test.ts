@@ -11,6 +11,7 @@ import {
 	sessionLessonInfo,
 	sessionStatus,
 	sessionStudents,
+	sessionSyllabusBankMaterials,
 	sessionTimeRange,
 	sessionTopic,
 } from "./class-sessions";
@@ -825,6 +826,63 @@ describe("sessionLessonInfo", () => {
 			materials: null,
 			objectives: null,
 		});
+	});
+});
+
+describe("sessionSyllabusBankMaterials", () => {
+	test("returns bankMaterials for a valid session index and empty array for index 0, out-of-range, or null syllabus", () => {
+		const bankRef = {
+			id: "mat-1",
+			title: "Handout Reading",
+			description: "",
+			kind: "file" as const,
+			url: null,
+			mimeType: "application/pdf",
+			sizeBytes: 1024,
+			originalName: "reading.pdf",
+			position: 0,
+		};
+		const syllabus: Syllabus = {
+			id: "syl-1",
+			name: "IELTS",
+			level: "6.5",
+			type: "ielts",
+			classId: "cls-1",
+			sourceTemplateId: null,
+			skills: ["Reading"],
+			totalLessons: 1,
+			description: "",
+			modules: [
+				{
+					id: "mod-1",
+					title: "Module 1",
+					lessons: [
+						{
+							id: "les-1",
+							title: "Lesson 1",
+							objectives: "Obj",
+							materials: "Book",
+							bankMaterials: [bankRef],
+							kind: "lesson",
+							status: "upcoming",
+						},
+					],
+				},
+			],
+		};
+		const sessions = buildClassSessions({
+			schedule: SCHEDULE,
+			startDate: "2026-08-25",
+			lessons: [row(), row({ day: 5 })],
+		}) as ClassSession[];
+		const s1 = sessions[0] as ClassSession;
+		const s2 = sessions[1] as ClassSession;
+		expect(sessionSyllabusBankMaterials(s1, syllabus)).toEqual([bankRef]);
+		expect(sessionSyllabusBankMaterials(s2, syllabus)).toEqual([]);
+		expect(sessionSyllabusBankMaterials({ ...s1, index: 0 }, syllabus)).toEqual(
+			[],
+		);
+		expect(sessionSyllabusBankMaterials(s1, null)).toEqual([]);
 	});
 });
 

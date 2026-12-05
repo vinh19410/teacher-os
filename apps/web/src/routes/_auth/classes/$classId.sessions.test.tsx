@@ -604,7 +604,7 @@ describe("session materials", () => {
 		});
 		expect((attached as HTMLButtonElement).disabled).toBe(true);
 		fireEvent.click(
-			within(picker).getByRole("button", { name: "Gắn Bài đọc BBC" }),
+			await within(picker).findByRole("button", { name: "Gắn Bài đọc BBC" }),
 		);
 		await waitFor(() =>
 			expect(toast.success).toHaveBeenCalledWith(
@@ -677,6 +677,127 @@ describe("session materials", () => {
 				name: /^Tài liệu buổi/,
 			}),
 		).toBeTruthy();
+	});
+
+	it("syncs expanded session details outside the list with the materials popup and separates syllabus note", async () => {
+		const snapshot = mondayClass(["st-1"]);
+		snapshot.syllabi[0].modules = [
+			{
+				id: "mod-1",
+				title: "Module 6",
+				description: "",
+				lessons: [
+					{
+						id: "sl-1",
+						title: "Buổi 1",
+						objectives: "Đọc hiểu",
+						materials: "IELTS Bridge Textbook",
+						kind: "lesson",
+						status: "upcoming",
+					},
+					{
+						id: "sl-2",
+						title: "Buổi 2",
+						objectives: "Writing Task 2: Studying Abroad",
+						materials: "IELTS Bridge Textbook",
+						kind: "lesson",
+						status: "upcoming",
+					},
+				],
+			},
+		];
+		const attached = ["m-1"];
+		server = startKernelServer(snapshot, materialsHandler(attached));
+		await openSessionsTab();
+
+		const row = sessionRow("19/10");
+		fireEvent.click(
+			within(row).getByRole("button", { name: "Mở rộng chi tiết bài học" }),
+		);
+		expect(await within(row).findByText("Đề Writing Task 1")).toBeTruthy();
+		expect(within(row).getByText("Ghi chú giáo trình:")).toBeTruthy();
+		expect(within(row).getByText("IELTS Bridge Textbook")).toBeTruthy();
+		expect(within(row).getByText("Mục tiêu:")).toBeTruthy();
+
+		// Gắn thêm tài liệu trong popup -> list ngoài tự cập nhật ngay.
+		const dialog = await openMaterials("19/10");
+		fireEvent.click(
+			within(dialog).getByRole("button", { name: "Chọn từ ngân hàng" }),
+		);
+		const picker = await screen.findByRole("dialog", {
+			name: "Chọn từ ngân hàng tài liệu",
+		});
+		fireEvent.click(
+			await within(picker).findByRole("button", { name: "Gắn Bài đọc BBC" }),
+		);
+		await waitFor(() =>
+			expect(toast.success).toHaveBeenCalledWith(
+				"Đã gắn tài liệu vào buổi học.",
+			),
+		);
+		fireEvent.click(within(picker).getByRole("button", { name: "Quay lại" }));
+		fireEvent.click(within(dialog).getAllByRole("button", { name: "Đóng" })[0]);
+
+		expect(await within(row).findByText("Bài đọc BBC")).toBeTruthy();
+
+		// Gỡ tài liệu trong popup -> list ngoài phản ánh "Chưa có tài liệu".
+		const dialog2 = await openMaterials("19/10");
+		fireEvent.click(
+			within(dialog2).getByRole("button", { name: "Gỡ Đề Writing Task 1" }),
+		);
+		await waitFor(() =>
+			expect(within(dialog2).queryByText("Đề Writing Task 1")).toBeNull(),
+		);
+		fireEvent.click(
+			within(dialog2).getByRole("button", { name: "Gỡ Bài đọc BBC" }),
+		);
+		await waitFor(() =>
+			expect(
+				within(dialog2).getByTestId("session-materials-empty"),
+			).toBeTruthy(),
+		);
+		fireEvent.click(
+			within(dialog2).getAllByRole("button", { name: "Đóng" })[0],
+		);
+
+		expect(await within(row).findByText("Chưa có tài liệu")).toBeTruthy();
+	});
+
+	it("allows expanding a manual session without syllabus to inspect attached materials", async () => {
+		const snapshot = snapshotFixture({
+			classes: [
+				classRow({
+					id: "cl-1",
+					name: "Manual Class",
+					schedulingMode: "manual",
+					schedule: '{"days":[0],"start":"19:00","end":"20:30"}',
+					startDate: NEXT_WEEK,
+					sessionsTotal: 1,
+					syllabusId: null,
+				}),
+			],
+			classSessions: [
+				{
+					id: "cs-1",
+					classId: "cl-1",
+					date: NEXT_WEEK,
+					time: "19:00",
+					dur: 90,
+					topic: "Manual Session",
+					zoom: "",
+				},
+			],
+		});
+		server = startKernelServer(snapshot, materialsHandler(["m-1"]));
+		await openSessionsTab();
+
+		const row = sessionRow("19/10");
+		fireEvent.click(
+			within(row).getByRole("button", { name: "Mở rộng chi tiết bài học" }),
+		);
+		expect(await within(row).findByText("Đề Writing Task 1")).toBeTruthy();
+		expect(within(row).queryByText("Mục tiêu:")).toBeNull();
+		expect(within(row).queryByText("Ghi chú giáo trình:")).toBeNull();
 	});
 });
 
@@ -1786,6 +1907,12 @@ describe("copy student session preview link", () => {
 			await screen.findByRole("tab", { name: "Buổi học & luyện tập" }),
 		);
 
+		// Mở rộng chi tiết buổi ở cl-1 trước khi chuyển sang cl-2 để xác minh reset đồng bộ.
+		fireEvent.click(
+			screen.getByRole("button", { name: "Mở rộng chi tiết bài học" }),
+		);
+		expect(screen.getByTestId("session-expanded-details")).toBeTruthy();
+
 		const copyBtnClass1 = screen.getByTestId(`session-copy-link-${TODAY}`);
 		await act(async () => {
 			fireEvent.click(copyBtnClass1);
@@ -1796,6 +1923,11 @@ describe("copy student session preview link", () => {
 		routerState.params = { classId: "cl-2" };
 		fireEvent.click(screen.getByTestId("rerender-class-detail"));
 		await screen.findByText("IELTS Writing 2");
+
+		expect(screen.queryByTestId("session-expanded-details")).toBeNull();
+		expect(
+			server.writes.some((w) => w.path.includes("/api/classes/cl-2/sessions/")),
+		).toBe(false);
 
 		const copyBtnClass2 = screen.getByTestId(`session-copy-link-${TODAY}`);
 		expect(copyBtnClass2.textContent).toContain("Sao chép link");

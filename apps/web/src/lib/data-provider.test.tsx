@@ -9,6 +9,7 @@ import {
 	dailyAttendanceBaseQueryKey,
 	overdueAttendanceBaseQueryKey,
 } from "@/lib/repos/daily-attendance";
+import { sessionMaterialsQueryKey } from "@/lib/repos/materials";
 import {
 	classRow,
 	renderWithKernel,
@@ -324,5 +325,55 @@ describe("DataProvider writes", () => {
 				body: { status: "paused" },
 			},
 		]);
+	});
+
+	it("invalidates cached session materials queries when a kernel write succeeds", async () => {
+		let sessionMatLoads = 0;
+		startKernelServer(
+			snapshotFixture({
+				classes: [classRow({ id: "cl-1", status: "active" })],
+			}),
+			(_req, srv) => {
+				srv.snapshot.classes[0] = {
+					...srv.snapshot.classes[0],
+					notes: "updated",
+				};
+				return undefined;
+			},
+		);
+
+		function SessionMaterialsProbe() {
+			const { dispatch } = useData();
+			const q = useQuery({
+				queryKey: sessionMaterialsQueryKey("cl-1", "2026-12-13"),
+				queryFn: async () => {
+					sessionMatLoads += 1;
+					return { items: [], loads: sessionMatLoads };
+				},
+			});
+			return (
+				<div>
+					<span data-testid="session-mat-loads">{q.data?.loads ?? 0}</span>
+					<button
+						type="button"
+						onClick={async () => {
+							await dispatch(ACTION);
+						}}
+					>
+						write-session-mat
+					</button>
+				</div>
+			);
+		}
+
+		renderWithKernel(<SessionMaterialsProbe />);
+		await waitFor(() =>
+			expect(screen.getByTestId("session-mat-loads").textContent).toBe("1"),
+		);
+
+		fireEvent.click(screen.getByRole("button", { name: "write-session-mat" }));
+		await waitFor(() =>
+			expect(screen.getByTestId("session-mat-loads").textContent).toBe("2"),
+		);
 	});
 });

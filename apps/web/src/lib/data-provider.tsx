@@ -37,6 +37,7 @@ import {
 	mapKernelSnapshot,
 	postKernelCommand,
 } from "./repos/kernel";
+import { sessionMaterialsAllQueryKey } from "./repos/materials";
 import { splitSyllabi } from "./repos/syllabus";
 import {
 	isRoleBlocked,
@@ -134,6 +135,9 @@ export function DataProvider({
 					}),
 					queryClient.invalidateQueries({
 						queryKey: remindersBaseQueryKey,
+					}),
+					queryClient.invalidateQueries({
+						queryKey: sessionMaterialsAllQueryKey,
 					}),
 				]);
 			},

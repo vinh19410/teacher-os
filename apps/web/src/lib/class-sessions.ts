@@ -40,6 +40,7 @@ import type {
 	AttendanceStatus,
 	KernelAbsenceShiftRow,
 } from "@teacher-os/api/contracts";
+import type { SyllabusBankMaterialRef } from "@teacher-os/api/material-contracts";
 import {
 	parseStartDateStrict,
 	parseStoredSchedule,
@@ -623,6 +624,19 @@ export function sessionLessonInfo(
 		materials: mapped?.materials ?? null,
 		objectives: mapped?.objectives ?? null,
 	};
+}
+
+/**
+ * Tài liệu ngân hàng gắn trên bài học giáo trình ứng với buổi dạy (`index` 1-based).
+ * Dùng làm fallback read-only cho buổi dự kiến (`isProjected`) chưa có dòng buổi thật.
+ */
+export function sessionSyllabusBankMaterials(
+	session: ClassSession,
+	syllabus: Syllabus | null,
+): readonly SyllabusBankMaterialRef[] {
+	if (!syllabus || session.index <= 0) return [];
+	const flattened = syllabus.modules.flatMap((m) => m.lessons);
+	return flattened[session.index - 1]?.bankMaterials ?? [];
 }
 
 /**
