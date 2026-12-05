@@ -66,6 +66,7 @@ describe("teacherNavForViewer (TOS-17 #451)", () => {
 		expect(keys).toContain("tuition");
 		expect(keys).toContain("debts");
 		expect(keys).toContain("profile");
+		expect(keys).toContain("changelog");
 		const teaching = teacherNavForViewer(true).find(
 			(group) => group.group === "Giảng dạy",
 		);
@@ -82,6 +83,7 @@ describe("teacherNavForViewer (TOS-17 #451)", () => {
 		expect(keys).not.toContain("tuition");
 		expect(keys).not.toContain("debts");
 		expect(keys).toContain("profile");
+		expect(keys).toContain("changelog");
 		const teaching = teacherNavForViewer(false).find(
 			(group) => group.group === "Giảng dạy",
 		);
@@ -164,6 +166,7 @@ describe("TEACHER_NAV v2", () => {
 		expect(ITEM_BY_HREF["/vocab"]?.label).toBe("Từ vựng");
 		expect(ITEM_BY_HREF["/materials"]?.label).toBe("Tài liệu");
 		expect(ITEM_BY_HREF["/profile"]?.label).toBe("Hồ sơ");
+		expect(ITEM_BY_HREF["/changelog"]?.label).toBe("Nhật ký cập nhật");
 	});
 
 	it("moves 'Từ vựng' into the IELTS group per design v2 (supersedes #363 DOM order)", () => {
@@ -232,6 +235,8 @@ describe("teacherActiveKey", () => {
 		expect(teacherActiveKey("/teacher/classes/abc")).toBe("classes");
 		expect(teacherActiveKey("/teacher/grading/a-1")).toBe("grading");
 		expect(teacherActiveKey("/teacher/profile")).toBe("profile");
+		expect(teacherActiveKey("/changelog")).toBe("changelog");
+		expect(teacherActiveKey("/teacher/changelog")).toBe("changelog");
 		expect(teacherActiveKey("/teacher/login")).toBe("");
 		expect(teacherActiveKey("/teachers")).toBe("");
 	});

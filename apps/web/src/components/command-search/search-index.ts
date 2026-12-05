@@ -13,6 +13,7 @@ import type {
 	Student,
 } from "@/lib/mock-data";
 import { fmtVND } from "@/lib/mock-data";
+import { normalizeVi } from "@/lib/normalize-vi";
 
 /**
  * Chỉ mục tìm kiếm cho command palette ⌘K (phase 8) — thay search của topbar
@@ -80,16 +81,7 @@ const KIND_ORDER: Record<SearchResultKind, number> = {
 /** Tối đa 5 kết quả mỗi nhóm (phase 8). */
 const MAX_PER_GROUP = 5;
 
-/** Bỏ dấu tiếng Việt + lowercase để so khớp 2 chiều (nguồn duy nhất — topbar
- * v1 từng giữ bản riêng trong global-search đã xóa). */
-export function normalizeVi(s: string): string {
-	return s
-		.normalize("NFD")
-		.replace(/[\u0300-\u036f]/g, "")
-		.replace(/đ/g, "d")
-		.replace(/Đ/g, "D")
-		.toLowerCase();
-}
+export { normalizeVi };
 
 const needle = (parts: Array<string | undefined | null>): string[] =>
 	parts.filter((p): p is string => Boolean(p?.trim())).map(normalizeVi);

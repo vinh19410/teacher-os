@@ -76,6 +76,7 @@ function StubLink({
 	className,
 	"aria-current": ariaCurrent,
 	"aria-label": ariaLabel,
+	"data-testid": dataTestId,
 	title,
 	onClick,
 	children,
@@ -86,6 +87,7 @@ function StubLink({
 			className={className}
 			aria-current={ariaCurrent}
 			aria-label={ariaLabel}
+			data-testid={dataTestId}
 			title={title}
 			onClick={onClick}
 		>
@@ -386,11 +388,28 @@ describe("Web AppShell v2", () => {
 		expect(screen.getByTestId("sidebar-avatar")).toBeTruthy();
 	});
 
-	it("hides VersionBadge visually with lg:sr-only when desktop sidebar is collapsed", async () => {
+	it("renders breadcrumb for changelog route", async () => {
+		renderWebShell("/_auth/changelog", "/changelog");
+		const breadcrumb = await screen.findByRole("navigation", {
+			name: "Breadcrumb",
+		});
+		expect(breadcrumb.textContent).toContain("Cô Mỹ Dạy Tiếng Anh");
+		expect(breadcrumb.textContent).toContain("Nhật ký cập nhật");
+	});
+
+	it("hides VersionBadge from desktop layout and tab order with lg:hidden when sidebar is collapsed, and closes mobile drawer on click", async () => {
 		window.localStorage.setItem("teacher-os.sidebar.collapsed", "true");
-		renderWebShell("/_auth/dashboard", "/dashboard");
+		renderWebShell("/_auth/changelog", "/changelog");
 		const version = await screen.findByTestId("app-version");
-		expect(version.parentElement?.classList.contains("lg:sr-only")).toBe(true);
+		expect(version.parentElement?.classList.contains("lg:hidden")).toBe(true);
+
+		const menuButton = screen.getByRole("button", { name: "Mở điều hướng" });
+		fireEvent.click(menuButton);
+		const drawer = screen.getByRole("complementary", { hidden: true });
+		expect(drawer.classList.contains("visible")).toBe(true);
+
+		fireEvent.click(version);
+		expect(drawer.classList.contains("invisible")).toBe(true);
 	});
 
 	it("renders the v2 nav groups with app labels kept for e2e", async () => {

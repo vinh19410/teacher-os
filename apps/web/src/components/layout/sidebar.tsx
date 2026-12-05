@@ -12,6 +12,7 @@ import {
 	CalendarDays,
 	ClipboardList,
 	GraduationCap,
+	History,
 	Inbox,
 	LayoutDashboard,
 	Library,
@@ -128,6 +129,12 @@ export const TEACHER_NAV: NavGroup[] = [
 				enabled: PARENT_REPORTS_ENABLED,
 			},
 			{ key: "profile", label: "Hồ sơ", icon: UserRound, href: "/profile" },
+			{
+				key: "changelog",
+				label: "Nhật ký cập nhật",
+				icon: History,
+				href: "/changelog",
+			},
 		],
 	},
 ];
@@ -163,6 +170,7 @@ export function TeacherShellLink({
 	className,
 	"aria-current": ariaCurrent,
 	"aria-label": ariaLabel,
+	"data-testid": dataTestId,
 	title,
 	onClick,
 	children,
@@ -174,6 +182,7 @@ export function TeacherShellLink({
 			className={className}
 			aria-current={ariaCurrent}
 			aria-label={ariaLabel}
+			data-testid={dataTestId}
 			title={title}
 			activeOptions={href === "/" ? { exact: true } : undefined}
 		>
@@ -216,6 +225,7 @@ const ACTIVE_KEY_BY_PREFIX: Record<string, string> = {
 	"/debts": "debts",
 	"/reports": "reports",
 	"/profile": "profile",
+	"/changelog": "changelog",
 };
 
 export function teacherActiveKey(pathname: string): string {

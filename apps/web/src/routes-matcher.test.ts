@@ -21,6 +21,7 @@ describe("routes-matcher", () => {
 			"/dashboard",
 			"/attendance",
 			"/profile",
+			"/changelog",
 			"/reports",
 			"/schedule",
 			"/tuition",

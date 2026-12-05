@@ -10,6 +10,7 @@ export const VALID_EXACT_ROUTES: Record<string, true> = {
 	"/dashboard": true,
 	"/attendance": true,
 	"/profile": true,
+	"/changelog": true,
 	"/reports": true,
 	"/schedule": true,
 	"/tuition": true,
