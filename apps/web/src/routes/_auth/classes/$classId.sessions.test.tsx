@@ -604,7 +604,7 @@ describe("session materials", () => {
 		});
 		expect((attached as HTMLButtonElement).disabled).toBe(true);
 		fireEvent.click(
-			within(picker).getByRole("button", { name: "Gắn Bài đọc BBC" }),
+			await within(picker).findByRole("button", { name: "Gắn Bài đọc BBC" }),
 		);
 		await waitFor(() =>
 			expect(toast.success).toHaveBeenCalledWith(
