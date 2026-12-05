@@ -322,8 +322,13 @@ export interface MaterialListParams {
 export const materialListQueryKey = (params: MaterialListParams) =>
 	[...materialsAllQueryKey, "list", params] as const;
 
+export const sessionMaterialsAllQueryKey = [
+	...materialsAllQueryKey,
+	"session",
+] as const;
+
 export const sessionMaterialsQueryKey = (classId: string, date: string) =>
-	[...materialsAllQueryKey, "session", classId, date] as const;
+	[...sessionMaterialsAllQueryKey, classId, date] as const;
 
 export const classMaterialsQueryKey = (classId: string) =>
 	[...materialsAllQueryKey, "class", classId] as const;
