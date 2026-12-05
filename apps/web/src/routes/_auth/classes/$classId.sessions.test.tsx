@@ -678,6 +678,76 @@ describe("session materials", () => {
 			}),
 		).toBeTruthy();
 	});
+
+	it("keeps Tài liệu button and modal working while hiding expandable Tài liệu / Mục tiêu details (#1158)", async () => {
+		const snapshot = mondayClass(["st-1"]);
+		snapshot.lessons = snapshot.lessons.map((l) => ({ ...l, topic: "" }));
+		snapshot.syllabi = [
+			syllabusRow({
+				id: "sy-c",
+				name: "Writing (bản lớp)",
+				classId: "cl-1",
+				sourceTemplateId: "sy-t",
+				totalLessons: 2,
+				modules: [
+					{
+						id: "m-6",
+						title: "Module 6 — Internet & Changing World",
+						description: "",
+						lessons: [
+							{
+								id: "l-18",
+								title: "Buổi 18",
+								materials: "",
+								objectives: "",
+								kind: "lesson",
+								status: "upcoming",
+							},
+							{
+								id: "l-19",
+								title: "Buổi 19",
+								materials: "IELTS Bridge Textbook tr. 108–112",
+								objectives: "Speaking chủ đề Internet",
+								kind: "lesson",
+								status: "upcoming",
+							},
+						],
+					},
+				],
+			}),
+		];
+
+		server = startKernelServer(snapshot, materialsHandler([]));
+		await openSessionsTab();
+
+		expect(
+			screen.queryAllByRole("button", {
+				name: /Mở rộng chi tiết bài học|Thu gọn chi tiết bài học/,
+			}),
+		).toHaveLength(0);
+
+		const row = sessionRow("19/10");
+		expect(row.textContent).toContain("Module 6 — Internet & Changing World");
+		expect(row.textContent).toContain("Buổi 19");
+		expect(row.textContent).not.toContain("Tài liệu:");
+		expect(row.textContent).not.toContain("Mục tiêu:");
+		expect(row.textContent).not.toContain("IELTS Bridge Textbook");
+		expect(row.textContent).not.toContain("Speaking chủ đề Internet");
+		expect(row.textContent).not.toContain("Chưa có tài liệu");
+		expect(row.textContent).not.toContain("Chưa có mục tiêu");
+
+		expect(
+			within(row).getByTestId(`session-copy-link-${NEXT_WEEK}`),
+		).toBeTruthy();
+		expect(
+			within(row).getByRole("button", { name: "Điều chỉnh" }),
+		).toBeTruthy();
+
+		const dialog = await openMaterials("19/10");
+		expect(
+			await within(dialog).findByTestId("session-materials-empty"),
+		).toBeTruthy();
+	});
 });
 
 describe("manual 0-lesson bucket với holiday shift — badge Đã dời (#665)", () => {

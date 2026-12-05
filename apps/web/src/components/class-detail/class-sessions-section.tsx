@@ -8,8 +8,6 @@ import {
 import { RecordingPlayerModal } from "@teacher-os/ui/components/recording-player-modal";
 import {
 	Check,
-	ChevronDown,
-	ChevronRight,
 	Clock,
 	Copy,
 	ExternalLink,
@@ -83,8 +81,8 @@ const stopActionKeyPropagation = (e: KeyboardEvent<HTMLElement>) => {
  * Tab "Buổi học & luyện tập" — cột Sessions (#391, #520): danh sách buổi dạng card
  * `li[data-testid="session-row"]` thay cho bảng (#89). Giữ nguyên toàn bộ
  * hành vi ghi từ bảng cũ: check-in 1-click cho lớp 1:1 (#91), modal điểm
- * danh roster cho nhóm, modal Điều chỉnh (hoàn thành/huỷ/dời), chi tiết bài
- * học mở rộng, và bảng weekday cho lịch legacy không suy ra được ngày
+ * danh roster cho nhóm, modal Điều chỉnh (hoàn thành/huỷ/dời)
+ * và bảng weekday cho lịch legacy không suy ra được ngày
  * (`sessions === null`). Render đủ N buổi — không cắt danh sách (spec đếm
  * buổi thật).
  */
@@ -149,9 +147,6 @@ export function ClassSessionsSection({
 }) {
 	const canWriteMaterials = useCanWriteMaterials();
 	const [bulkCreatingZoom, setBulkCreatingZoom] = useState(false);
-	const [expandedDetails, setExpandedDetails] = useState<Set<string>>(
-		new Set(),
-	);
 	const [modalDateISO, setModalDateISO] = useState<string | null>(null);
 	// Identity-keyed (N4): a numeric index would dangle once a successful
 	// moveDate reorders the chronology under an open dialog.
@@ -332,18 +327,6 @@ export function ClassSessionsSection({
 			</Section>
 		);
 	}
-
-	const toggleDetails = (dateISO: string) => {
-		setExpandedDetails((prev) => {
-			const next = new Set(prev);
-			if (next.has(dateISO)) {
-				next.delete(dateISO);
-			} else {
-				next.add(dateISO);
-			}
-			return next;
-		});
-	};
 
 	// Date gate anchored to Vietnam time — once per render, never a UTC slice.
 	const todayISO = todayISOVietnam();
@@ -545,10 +528,6 @@ export function ClassSessionsSection({
 							attendance.sids.find((x) => x.display === "check-in")
 								?.enrollmentLessonId ?? null;
 						const info = sessionLessonInfo(s, syllabus);
-						const isExpanded = expandedDetails.has(s.dateISO);
-						const hasDetails = Boolean(
-							info.materials || info.objectives || info.lessonId,
-						);
 						const status = sessionStatus(s);
 						// Tally điểm danh qua helper thuần (#391): completed = có mặt,
 						// absent = vắng (dữ liệu thật của row dated v2), còn lại =
@@ -664,27 +643,6 @@ export function ClassSessionsSection({
 								</span>
 								<div className="min-w-[10rem] max-w-full flex-1">
 									<div className="flex flex-wrap items-center gap-1.5">
-										{hasDetails ? (
-											<button
-												type="button"
-												onClick={() => toggleDetails(s.dateISO)}
-												className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
-												aria-label={
-													isExpanded
-														? "Thu gọn chi tiết bài học"
-														: "Mở rộng chi tiết bài học"
-												}
-												aria-expanded={isExpanded}
-											>
-												{isExpanded ? (
-													<ChevronDown className="h-3.5 w-3.5" />
-												) : (
-													<ChevronRight className="h-3.5 w-3.5" />
-												)}
-											</button>
-										) : (
-											<span className="w-5 shrink-0" />
-										)}
 										<span className="text-muted-foreground text-xs">
 											{formatSessionDate(s.dateISO)} · {sessionTimeRange(s)}
 										</span>
@@ -979,18 +937,6 @@ export function ClassSessionsSection({
 									>
 										Điều chỉnh
 									</Button>
-								)}
-								{hasDetails && isExpanded && (
-									<div className="w-full border-border border-t pt-2 text-muted-foreground text-xs">
-										<div className="pl-9">
-											<span className="font-medium">Tài liệu: </span>
-											<span>{info.materials || "Chưa có tài liệu"}</span>
-										</div>
-										<div className="pl-9">
-											<span className="font-medium">Mục tiêu: </span>
-											<span>{info.objectives || "Chưa có mục tiêu"}</span>
-										</div>
-									</div>
 								)}
 							</li>
 						);
