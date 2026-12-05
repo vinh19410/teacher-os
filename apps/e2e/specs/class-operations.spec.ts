@@ -374,3 +374,200 @@ test("thẻ lớp học giáo viên chỉ hiện STT · loại lớp và ẩn c�
 	await page.evaluate(() => document.documentElement.classList.remove("dark"));
 	await page.setViewportSize({ width: 1440, height: 900 });
 });
+
+test("danh sách buổi học giáo viên ẩn section Tài liệu / Mục tiêu mở rộng và giữ nguyên nút Tài liệu, Sao chép link, Điều chỉnh (#1158)", async ({
+	page,
+}) => {
+	test.setTimeout(90_000);
+	await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+
+	const runToken = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+	const teacherEmail = await signUpViaApi(page);
+	const headers = {
+		Origin: WEB_ORIGIN,
+		"Content-Type": "application/json",
+	};
+
+	const tplRes = await page.request.post(
+		`${API_ORIGIN}/api/syllabus-templates`,
+		{
+			data: {
+				name: `Giáo trình Buổi Học ${runToken}`,
+				type: "ielts",
+				level: "Band 6.5",
+				skills: ["Speaking", "Listening"],
+				description: "",
+				totalLessons: 0,
+			},
+			headers,
+		},
+	);
+	expect(tplRes.status(), await tplRes.text()).toBe(201);
+	const { id: templateId } = (await tplRes.json()) as { id: string };
+
+	const modRes = await page.request.post(
+		`${API_ORIGIN}/api/syllabus-templates/${templateId}/modules`,
+		{
+			data: {
+				title: "Module 6 — Internet & Changing World",
+				description: "",
+			},
+			headers,
+		},
+	);
+	expect(modRes.status(), await modRes.text()).toBe(201);
+	const { id: moduleId } = (await modRes.json()) as { id: string };
+
+	const l1Res = await page.request.post(
+		`${API_ORIGIN}/api/syllabus-templates/${templateId}/modules/${moduleId}/lessons`,
+		{
+			data: {
+				title: "Buổi 19",
+				materials:
+					"IELTS Bridge Textbook tr. 108–112; Audio Guide; Cambridge IELTS 13",
+				objectives: "Speaking chủ đề Internet · Listening Family (Basic)",
+				status: "upcoming",
+			},
+			headers,
+		},
+	);
+	expect(l1Res.status(), await l1Res.text()).toBe(201);
+
+	const l2Res = await page.request.post(
+		`${API_ORIGIN}/api/syllabus-templates/${templateId}/modules/${moduleId}/lessons`,
+		{
+			data: {
+				title: "Buổi 20",
+				materials: "",
+				objectives: "",
+				status: "upcoming",
+			},
+			headers,
+		},
+	);
+	expect(l2Res.status(), await l2Res.text()).toBe(201);
+
+	const startDate = addDaysISO(vietnamTodayISO(), 1);
+	const classId = await seedDatedClass(page, {
+		name: `Lớp IELTS ${runToken}`,
+		templateId,
+		schedule: { days: [0, 2], start: "19:00", end: "20:30" },
+		startDate,
+		sessionsTotal: 2,
+		students: {
+			teacherEmail,
+			names: ["Nguyễn Minh Anh E2E"],
+		},
+	});
+
+	await page.goto(`/teacher/classes/${classId}`);
+	await expect(page).toHaveURL(new RegExp(`/classes/${classId}$`), {
+		timeout: 15_000,
+	});
+
+	const rows = page.getByTestId("session-row");
+	await expect(rows).toHaveCount(2, { timeout: 15_000 });
+	await expect(
+		page.getByRole("button", {
+			name: /Mở rộng chi tiết bài học|Thu gọn chi tiết bài học/,
+		}),
+	).toHaveCount(0);
+
+	const firstRow = rows.first();
+	await expect(firstRow).toContainText("Module 6 — Internet & Changing World");
+	await expect(firstRow).toContainText("Buổi 19");
+	await expect(rows.nth(1)).toContainText("Buổi 20");
+
+	for (const idx of [0, 1]) {
+		const row = rows.nth(idx);
+		for (const forbidden of [
+			"Tài liệu:",
+			"Mục tiêu:",
+			"IELTS Bridge Textbook",
+			"Speaking chủ đề Internet",
+			"Chưa có tài liệu",
+			"Chưa có mục tiêu",
+		]) {
+			await expect(row).not.toContainText(forbidden);
+		}
+	}
+
+	const materialsBtn = firstRow.getByRole("button", { name: /^Tài liệu buổi/ });
+	const copyLinkBtn = firstRow.getByRole("button", { name: /^Sao chép link/ });
+	const adjustBtn = firstRow.getByRole("button", { name: "Điều chỉnh" });
+	await expect(materialsBtn).toBeVisible();
+	await expect(copyLinkBtn).toBeVisible();
+	await expect(adjustBtn).toBeVisible();
+
+	await materialsBtn.click();
+	const materialsDialog = page.getByRole("dialog", { name: /^Tài liệu buổi/ });
+	await expect(materialsDialog).toBeVisible();
+	await materialsDialog.getByText("Đóng", { exact: true }).click();
+	await expect(materialsDialog).toBeHidden();
+
+	await copyLinkBtn.click();
+	await expect(
+		firstRow.getByRole("button", { name: /^Đã sao chép/ }),
+	).toBeVisible();
+	const copiedUrl = await page.evaluate(() => navigator.clipboard.readText());
+	expect(copiedUrl).toContain(`/student/classes/${classId}/sessions/`);
+
+	await materialsBtn.focus();
+	await expect(materialsBtn).toBeFocused();
+	await adjustBtn.focus();
+	await expect(adjustBtn).toBeFocused();
+
+	const viewports = [
+		{ label: "desktop", width: 1440, height: 900, capture: true },
+		{ label: "tablet", width: 768, height: 1024, capture: true },
+		{ label: "mobile", width: 375, height: 812, capture: true },
+		{ label: "reflow-320", width: 320, height: 568, capture: false },
+	] as const;
+
+	if (process.env.CAPTURE_POT === "1") {
+		mkdirSync(POT_REPORT_DIR, { recursive: true });
+		await expect(copyLinkBtn).toBeVisible({ timeout: 5_000 });
+		await page
+			.locator("[data-sonner-toast]")
+			.waitFor({ state: "detached", timeout: 6_000 })
+			.catch(() => {});
+		await page.evaluate(() =>
+			(document.activeElement as HTMLElement | null)?.blur(),
+		);
+	}
+
+	for (const vp of viewports) {
+		await page.setViewportSize({ width: vp.width, height: vp.height });
+		await page.evaluate(() =>
+			document.documentElement.classList.remove("dark"),
+		);
+		const overflow = await page.evaluate(
+			() => document.documentElement.scrollWidth > window.innerWidth + 1,
+		);
+		expect(overflow, `horizontal overflow at ${vp.label}`).toBe(false);
+
+		if (vp.capture && process.env.CAPTURE_POT === "1") {
+			await firstRow.scrollIntoViewIfNeeded();
+			await page.waitForTimeout(150);
+			await page.screenshot({
+				path: resolve(
+					POT_REPORT_DIR,
+					`1158-remove-teacher-session-materials-${vp.label}-light.png`,
+				),
+				animations: "disabled",
+			});
+			await page.evaluate(() => document.documentElement.classList.add("dark"));
+			await page.waitForTimeout(150);
+			await page.screenshot({
+				path: resolve(
+					POT_REPORT_DIR,
+					`1158-remove-teacher-session-materials-${vp.label}-dark.png`,
+				),
+				animations: "disabled",
+			});
+		}
+	}
+
+	await page.evaluate(() => document.documentElement.classList.remove("dark"));
+	await page.setViewportSize({ width: 1440, height: 900 });
+});

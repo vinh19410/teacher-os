@@ -31,8 +31,7 @@ export interface PartitionedSessionMaterials {
 }
 
 /**
- * Tách và chống trùng lặp tài liệu của buổi học dùng chung cho cả popup
- * (`SessionMaterialsModal`) và chi tiết mở rộng ngoài list (`SessionExpandedDetails`).
+ * Tách và chống trùng lặp tài liệu của buổi học cho popup `SessionMaterialsModal`.
  */
 export function partitionSessionMaterials(
 	response: SessionMaterialsResponse | undefined,
@@ -49,15 +48,4 @@ export function partitionSessionMaterials(
 	const totalCount =
 		lectureItems.length + curriculumItems.length + homeworkItems.length;
 	return { lectureItems, curriculumItems, homeworkItems, totalCount };
-}
-
-/**
- * Chuẩn hoá ghi chú text tài liệu từ giáo trình: bỏ chuỗi rỗng và placeholder `"—"`.
- */
-export function normalizeSyllabusMaterialNote(
-	raw: string | null | undefined,
-): string | null {
-	const trimmed = raw?.trim() ?? "";
-	if (!trimmed || trimmed === "—") return null;
-	return trimmed;
 }

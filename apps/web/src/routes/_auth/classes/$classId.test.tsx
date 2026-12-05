@@ -305,52 +305,30 @@ describe("class detail → Buổi học tab", () => {
 		expect(rows[1].textContent).toContain("Bar chart");
 	});
 
-	it("expands a session card into its lesson materials and objectives", async () => {
+	it("does not render expand chevron or inline Tài liệu / Mục tiêu details on session cards (#1158)", async () => {
 		startKernelServer(attachedCopy());
 		renderWithKernel(<ClassDetail />);
 		await openSessionsTab();
 
-		fireEvent.click(
-			screen.getAllByRole("button", { name: "Mở rộng chi tiết bài học" })[0],
-		);
-		const card = screen.getAllByTestId("session-row")[0];
-		expect(card.textContent).toContain("Tài liệu: Chưa có tài liệu");
-		expect(card.textContent).toContain("Ghi chú giáo trình: Cam 15");
-		expect(card.textContent).toContain("Mục tiêu: So sánh số liệu");
-	});
+		expect(
+			screen.queryAllByRole("button", {
+				name: /Mở rộng chi tiết bài học|Thu gọn chi tiết bài học/,
+			}),
+		).toHaveLength(0);
 
-	it("renders syllabus bankMaterials on a projected session card without calling session endpoint", async () => {
-		const snapshot = attachedCopy();
-		snapshot.syllabi[0].modules[0].lessons[0] = {
-			...snapshot.syllabi[0].modules[0].lessons[0],
-			bankMaterials: [
-				{
-					id: "bank-1",
-					title: "Writing Task 2: Studying Abroad",
-					description: "",
-					kind: "file",
-					url: null,
-					mimeType: "application/pdf",
-					sizeBytes: 1024,
-					originalName: "studying-abroad.pdf",
-					position: 0,
-				},
-			],
-		} as (typeof snapshot.syllabi)[0]["modules"][number]["lessons"][number];
-		const server = startKernelServer(snapshot);
-		renderWithKernel(<ClassDetail />);
-		await openSessionsTab();
-
-		fireEvent.click(
-			screen.getAllByRole("button", { name: "Mở rộng chi tiết bài học" })[0],
-		);
-		const card = screen.getAllByTestId("session-row")[0];
-		expect(card.textContent).toContain("Writing Task 2: Studying Abroad");
-		expect(card.textContent).toContain("Từ giáo trình");
-		expect(card.textContent).toContain("Ghi chú giáo trình: Cam 15");
-		expect(server.writes.some((w) => w.path.includes("/sessions/"))).toBe(
-			false,
-		);
+		const rows = screen.getAllByTestId("session-row");
+		expect(rows).toHaveLength(2);
+		expect(rows[0].textContent).toContain("Module A");
+		expect(rows[0].textContent).toContain("Line chart");
+		expect(rows[1].textContent).toContain("Bar chart");
+		for (const row of rows) {
+			expect(row.textContent).not.toContain("Tài liệu:");
+			expect(row.textContent).not.toContain("Mục tiêu:");
+			expect(row.textContent).not.toContain("Cam 15");
+			expect(row.textContent).not.toContain("So sánh số liệu");
+			expect(row.textContent).not.toContain("Chưa có tài liệu");
+			expect(row.textContent).not.toContain("Chưa có mục tiêu");
+		}
 	});
 
 	it("falls back to the weekday table for a legacy free-text schedule", async () => {

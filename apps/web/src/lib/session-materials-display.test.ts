@@ -5,7 +5,6 @@ import type {
 import { describe, expect, test } from "vitest";
 import {
 	formatMaterialSliceBadge,
-	normalizeSyllabusMaterialNote,
 	partitionSessionMaterials,
 } from "./session-materials-display";
 
@@ -140,22 +139,5 @@ describe("partitionSessionMaterials", () => {
 		expect(result.homeworkItems.map((m) => m.id)).toEqual(["m-3"]);
 		expect(result.curriculumItems.map((m) => m.id)).toEqual(["m-4"]);
 		expect(result.totalCount).toBe(4);
-	});
-});
-
-describe("normalizeSyllabusMaterialNote", () => {
-	test("returns null for empty values and the em-dash placeholder", () => {
-		expect(normalizeSyllabusMaterialNote(null)).toBeNull();
-		expect(normalizeSyllabusMaterialNote(undefined)).toBeNull();
-		expect(normalizeSyllabusMaterialNote("")).toBeNull();
-		expect(normalizeSyllabusMaterialNote("   ")).toBeNull();
-		expect(normalizeSyllabusMaterialNote("—")).toBeNull();
-		expect(normalizeSyllabusMaterialNote(" — ")).toBeNull();
-	});
-
-	test("trims non-empty notes", () => {
-		expect(normalizeSyllabusMaterialNote("  IELTS Bridge Textbook  ")).toBe(
-			"IELTS Bridge Textbook",
-		);
 	});
 });
