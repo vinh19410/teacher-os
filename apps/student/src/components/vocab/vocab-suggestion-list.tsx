@@ -1,6 +1,6 @@
 import type { VocabSuggestionItem } from "@teacher-os/api/contracts";
 import { buttonVariants } from "@teacher-os/ui/components/button";
-import { Sparkles } from "lucide-react";
+import { Folder, Sparkles } from "lucide-react";
 import { cn } from "@/lib/cn";
 
 function SuggestionCard({
@@ -23,6 +23,7 @@ function SuggestionCard({
 			})
 		: "";
 	const note = item.note?.trim() ?? "";
+	const groupName = item.groupName?.trim() ?? "";
 
 	return (
 		<article
@@ -57,9 +58,20 @@ function SuggestionCard({
 			</h3>
 
 			<div className="mt-auto flex flex-wrap items-center justify-between gap-2">
-				<span className="inline-flex items-center rounded-full border bg-background px-2.5 py-0.5 font-medium text-muted-foreground text-xs tabular-nums">
-					{item.wordCount} từ
-				</span>
+				<div className="flex min-w-0 flex-wrap items-center gap-1.5">
+					<span className="inline-flex items-center rounded-full border bg-background px-2.5 py-0.5 font-medium text-muted-foreground text-xs tabular-nums">
+						{item.wordCount} từ
+					</span>
+					{groupName ? (
+						<span
+							data-testid={`vocab-suggestion-group-${item.id}`}
+							className="inline-flex max-w-full items-center gap-1 rounded-full border bg-muted/50 px-2.5 py-0.5 font-medium text-muted-foreground text-xs"
+						>
+							<Folder aria-hidden="true" className="size-3 shrink-0" />
+							<span className="truncate">{groupName}</span>
+						</span>
+					) : null}
+				</div>
 				<div className="flex items-center gap-2">
 					<button
 						type="button"

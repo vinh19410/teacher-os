@@ -63,6 +63,9 @@ function makeDeck(
 		title: "Education & Learning",
 		className: "IELTS 6.5",
 		source: "class",
+		groupId: null,
+		groupName: null,
+		courseId: null,
 		total: 20,
 		newCount: 5,
 		dueCount: 3,
@@ -409,6 +412,7 @@ describe("VocabOverviewContent & redesigned components", () => {
 							deckId: "d-sug",
 							title: "Academic Speaking",
 							wordCount: 8,
+							groupName: null,
 							note: "Ôn sớm nhé",
 							// 2026-10-18T22:00:00Z = 2026-10-19T05:00:00+07:00 (Asia/Ho_Chi_Minh)
 							createdAt: "2026-10-18T22:00:00.000Z",
@@ -431,5 +435,157 @@ describe("VocabOverviewContent & redesigned components", () => {
 			"vocab-suggestion-card-sug-1",
 		).textContent;
 		expect(sugCardText).toMatch(/19\/10\/2026/);
+	});
+
+	it("keeps flat 2-col grid with h3 cards when no named folders exist", () => {
+		const flatOverview = makeOverview({
+			decks: [
+				makeDeck({
+					deckId: "d-flat-1",
+					title: "Flat Deck 1",
+					groupId: null,
+					groupName: null,
+				}),
+				makeDeck({
+					deckId: "d-flat-2",
+					title: "Flat Deck 2",
+					groupId: "g-missing-name",
+					groupName: null,
+				}),
+			],
+		});
+		const { container } = render(
+			<VocabOverviewContent
+				data={flatOverview}
+				librarySummary={null}
+				busySuggestionId={null}
+				suggestionError={null}
+				onAcceptSuggestion={vi.fn()}
+				onDismissSuggestion={vi.fn()}
+				onExpired={vi.fn()}
+				todayISO="2026-11-27"
+			/>,
+		);
+
+		expect(screen.queryByTestId("vocab-folder-filter")).toBeNull();
+		expect(screen.queryByTestId("vocab-student-folder-ungrouped")).toBeNull();
+		expect(screen.getByTestId("vocab-deck-card-d-flat-1")).toBeDefined();
+		const cardHeading = screen
+			.getByTestId("vocab-deck-card-d-flat-1")
+			.querySelector("h3");
+		expect(cardHeading?.textContent).toBe("Flat Deck 1");
+		expect(container.querySelectorAll('[aria-live="polite"]')).toHaveLength(1);
+	});
+
+	it("renders read-only folder sections, ?g= filter chips with live counts, stale ?g= fallback, toggle all, h4 headings, and single aria-live", () => {
+		const folderOverview = makeOverview({
+			dueCount: 4,
+			decks: [
+				makeDeck({
+					deckId: "d-grp-due",
+					title: "Modal Verbs",
+					groupId: "g-gram",
+					groupName: "Ngữ pháp",
+					dueCount: 4,
+					newCount: 1,
+					total: 10,
+					levelDistribution: [1, 3, 6, 0, 0],
+				}),
+				makeDeck({
+					deckId: "d-lib-new",
+					title: "Academic Reading",
+					source: "library",
+					courseId: "crs-read",
+					className: "IELTS Reading",
+					dueCount: 0,
+					newCount: 5,
+					total: 10,
+					levelDistribution: [5, 5, 0, 0, 0],
+				}),
+				makeDeck({
+					deckId: "d-ungrouped",
+					title: "Misc Words",
+					groupId: null,
+					groupName: null,
+					dueCount: 0,
+					newCount: 2,
+					total: 8,
+					levelDistribution: [2, 2, 4, 0, 0],
+				}),
+			],
+		});
+
+		let latestSearch: VocabOverviewSearchState = { g: "group:does-not-exist" };
+		function FolderHarness() {
+			const [searchState, setSearchState] = useState<VocabOverviewSearchState>({
+				g: "group:does-not-exist",
+			});
+			latestSearch = searchState;
+			return (
+				<VocabOverviewContent
+					data={folderOverview}
+					librarySummary={null}
+					busySuggestionId={null}
+					suggestionError={null}
+					onAcceptSuggestion={vi.fn()}
+					onDismissSuggestion={vi.fn()}
+					onExpired={vi.fn()}
+					searchState={searchState}
+					onSearchChange={(updater) => setSearchState((prev) => updater(prev))}
+					todayISO="2026-11-27"
+				/>
+			);
+		}
+
+		const { container } = render(<FolderHarness />);
+
+		// Stale ?g= falls back to showing all 3 folders rather than getting trapped in empty state
+		expect(screen.getByTestId("vocab-folder-filter")).toBeDefined();
+		expect(
+			screen.getByTestId("vocab-student-folder-group:g-gram"),
+		).toBeDefined();
+		expect(
+			screen.getByTestId("vocab-student-folder-library:crs-read"),
+		).toBeDefined();
+		expect(screen.getByTestId("vocab-student-folder-ungrouped")).toBeDefined();
+
+		// Heading hierarchy: h3 on folder, h4 on cards inside folder
+		const folderEl = screen.getByTestId("vocab-student-folder-group:g-gram");
+		expect(folderEl.querySelector("h3")?.textContent).toContain("Ngữ pháp");
+		expect(
+			screen.getByTestId("vocab-deck-card-d-grp-due").querySelector("h4")
+				?.textContent,
+		).toBe("Modal Verbs");
+
+		// Exactly 1 aria-live="polite" on the entire page
+		expect(container.querySelectorAll('[aria-live="polite"]')).toHaveLength(1);
+
+		// Toggle all collapses all folders; changing filter resets overrides
+		fireEvent.click(screen.getByTestId("vocab-student-folders-toggle-all"));
+		expect(screen.queryByTestId("vocab-deck-card-d-grp-due")).toBeNull();
+		expect(screen.queryByTestId("vocab-deck-card-d-lib-new")).toBeNull();
+
+		// Click "Cần ôn" filter -> clears collapsed overrides, folder opens, chip counts update (all 3->1, g-gram 1, library 0)
+		fireEvent.click(screen.getByTestId("vocab-deck-filter-due"));
+		expect(screen.getByTestId("vocab-deck-card-d-grp-due")).toBeDefined();
+		expect(
+			screen.getByTestId("vocab-folder-chip-library:crs-read").textContent,
+		).toContain("0");
+
+		// Reset status filter back to all, then click folder chip for library -> syncs ?g= in URL
+		fireEvent.click(screen.getByTestId("vocab-deck-filter-all"));
+		const libChip = screen.getByTestId("vocab-folder-chip-library:crs-read");
+		fireEvent.click(libChip);
+		expect(libChip.getAttribute("aria-pressed")).toBe("true");
+		expect(latestSearch.g).toBe("library:crs-read");
+		expect(screen.getByTestId("vocab-deck-card-d-lib-new")).toBeDefined();
+		expect(screen.queryByTestId("vocab-deck-card-d-grp-due")).toBeNull();
+		// Single visible folder hides toggle-all button
+		expect(screen.queryByTestId("vocab-student-folders-toggle-all")).toBeNull();
+
+		// Clicking "Tất cả" folder chip clears ?g=
+		fireEvent.click(screen.getByTestId("vocab-folder-chip-all"));
+		expect(latestSearch.g).toBeUndefined();
+		expect(screen.getByTestId("vocab-deck-card-d-grp-due")).toBeDefined();
 	});
 });

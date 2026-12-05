@@ -218,6 +218,7 @@ Nguồn đối chiếu: `open-design/vocabulary.html`. Các quy ước triển k
   - **Nhãn `"tỉ lệ nhớ"` là all-time**: giữ nguyên công thức tổng ôn trong server (`retention` toàn thời gian), không gán nhãn "30 ngày" gây hiểu nhầm.
   - **Giữ nguyên chuỗi khóa bởi E2E/unit test cũ**: mô tả ở `VocabCoursesCta` (`"Thư viện từ vựng · X khóa · Y bài"`) và nhánh `vocab-decks-empty` (`"Mở mục Khóa học từ vựng bên dưới"`).
   - **Đơn PR cho `.strict()` API contract**: `GET /api/student/vocab/overview` thêm `streakDays` và `levelDistribution` cùng factory `.catch(() => [...])`; `deploy.yml` deploy `server` trước `lms`, chấp nhận cửa sổ ~2 phút lúc chuyển bản trên staging/prod nếu client bundle mới chạy trước server mới (hoàn toàn không làm trắng trang nhờ `.catch` mặc định).
+- **Thư mục read-only & chip lọc `?g=` (#1164):** Khi có ít nhất một thư mục đặt tên (`group:<id>` từ nhóm giáo viên hoặc `library:<courseId>` theo khóa thư viện), nhóm khối **Bộ từ đang học** thành các section đóng/mở được xếp theo thứ tự `dueCount > named > newCount > vi` (thư mục có từ đến hạn nổi trên & mở mặc định; cụm `"Chưa phân nhóm"` đặt cuối) cùng thanh chip `<fieldset data-testid="vocab-folder-filter">` đồng bộ URL `?g=` (fallback `null` khi stale `?g=`) và nút `Thu gọn tất cả`/`Mở rộng tất cả`. Header thư mục giữ `<h3>` và card chuyển sang `headingAs="h4"`, bảo toàn duy nhất **1** `[aria-live="polite"]`, và giữ nguyên lưới phẳng `h3` khi chưa có nhóm/khóa. Thẻ **Gợi ý cho bạn** gắn thêm pill tên nhóm giáo viên khi có `groupName`.
 
 ## Panel chấm bài kiểm tra đầu vào (giáo viên) (#1081)
 
@@ -264,6 +265,12 @@ Nguồn đối chiếu: [open-design/vocab-progress-preview.html](open-design/vo
 - **Token màu & tương phản WCAG AA / 1.4.11 (Light & Dark):** Khung card dùng full-strength `border-reading-highlight-border bg-warn-soft`, từng chip dùng `border-reading-highlight-border bg-reading-highlight`. Header `subtitle` và badge đếm `N cụm` (`aria-hidden="true"`) dùng `text-muted-foreground dark:text-foreground/80` để bảo đảm độ tương phản ≥ 4.5:1 trên nền tối.
 - **Nhấn cụm chính vs chỗ điền (`tokenizeSpeakingChunk`):** Cụm chính dùng `font-semibold text-foreground`; phần chỗ điền (`…`, `+ noun`, `sb`, `sth`, `s.b.`, `s.th.`, `[…]`, `<…>`, `____`, `V-ing`/`N/V-ing`) dùng `font-normal italic text-muted-foreground dark:text-foreground/80`.
 - **Tách dữ liệu giáo viên:** `parseSpeakingGuidance` tự động tách block Word Bank legacy (`>= 2` cụm) khi `wordBank` cấu trúc trống và ẩn dòng `Answer key:` / `Đáp án:` / `Đáp án gợi ý:` / `Hướng dẫn chấm:` / `Teacher's note:` khỏi các màn học viên (`hideTeacherAnswerKey: true`).
+
+## Thư mục bộ từ vựng giáo viên (`VocabDeckList`) (#1164)
+
+- **Gom nhóm 1 tầng tái dùng `vocab_group`:** Hiển thị các section thư mục đóng/mở (`Academic`… xếp theo `localeCompare("vi")`, cụm `"Chưa phân nhóm"` ở cuối; nhóm 0 bộ chỉ hiện trong dropdown lọc và modal quản lý nhóm) dùng chung cho cả `/vocab` và tab "Từ vựng" lớp học, kèm nút `Thu gọn tất cả`/`Mở rộng tất cả`.
+- **Thao tác nhanh & tạo sẵn nhóm:** Thanh tiêu đề thư mục tách 2 tầng trên mobile hẹp (`flex-col sm:flex-row`, nhóm nút hành động `pl-6 sm:pl-0`) để tránh đè chữ ở `320px`/`375px`; nút **`+ Thêm bộ từ`** (`aria-label="Thêm bộ từ vào <tên>"`, tránh trùng vai trò nút `"Tạo bộ từ"` ở toolbar trên) cùng **`Đổi tên`** / **`Xoá`** mở modal điền sẵn `groupId` hoặc focus đúng dòng nhóm sau 2 `rAF`; hộp thoại **Import CSV** dùng `wasOpenRef` giữ nguyên file preview khi `vocabGroups` refetch nền.
+- **Chọn nhiều & chuyển thư mục hàng loạt:** Checkbox từng bộ từ + tri-state checkbox ở đầu thư mục bật thanh hành động chọn hàng loạt → modal **"Chuyển vào thư mục"** (`POST /api/kernel/vocab/decks/move-group`, tối đa `50` bộ/lô với `{ skipRefresh: true }` và `refresh()` sau cùng hoặc khi lỗi giữa chừng để giữ lại danh sách bộ chưa chuyển).
 
 ## Trang Nhật ký cập nhật giáo viên (`/teacher/changelog`) (#1165)
 

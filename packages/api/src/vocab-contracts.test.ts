@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
 	normalizeVocabGroupName,
+	VOCAB_DECK_BULK_GROUP_MAX,
 	VOCAB_DURATION_MAX_MS,
 	VOCAB_ERROR_CODES,
 	vocabAnswerSchema,
+	vocabDeckBulkGroupResponseSchema,
+	vocabDeckBulkGroupSchema,
 	vocabDeckCloneSchema,
 	vocabDeckCreateSchema,
 	vocabDeckCsvImportSchema,
@@ -437,6 +440,9 @@ describe("vocab contracts (.strict() and boundary validation)", () => {
 		expect(parsedFromLegacy.decks[0]?.levelDistribution).toEqual([
 			0, 0, 0, 0, 0,
 		]);
+		expect(parsedFromLegacy.decks[0]?.groupId).toBeNull();
+		expect(parsedFromLegacy.decks[0]?.groupName).toBeNull();
+		expect(parsedFromLegacy.decks[0]?.courseId).toBeNull();
 
 		// Factory .catch(() => [...]) must return fresh tuple instances per parse
 		const parsedFromLegacy2 = vocabOverviewSchema.parse(legacyOverviewPayload);
@@ -458,6 +464,9 @@ describe("vocab contracts (.strict() and boundary validation)", () => {
 					title: "TOEIC 600",
 					className: "",
 					source: "suggested" as const,
+					groupId: "grp-1",
+					groupName: "TOEIC Foundation",
+					courseId: null,
 					total: 15,
 					newCount: 15,
 					dueCount: 0,
@@ -470,6 +479,7 @@ describe("vocab contracts (.strict() and boundary validation)", () => {
 					deckId: "d-pending",
 					title: "Academic Collocations",
 					wordCount: 20,
+					groupName: "IELTS Speaking",
 					note: "Làm thử nhé",
 					createdAt: "2026-10-19T00:00:00.000Z",
 				},
@@ -487,8 +497,22 @@ describe("vocab contracts (.strict() and boundary validation)", () => {
 		]);
 		expect(parsedNew.decks[0]?.source).toBe("suggested");
 		expect(parsedNew.decks[0]?.className).toBe("");
+		expect(parsedNew.decks[0]?.groupId).toBe("grp-1");
+		expect(parsedNew.decks[0]?.groupName).toBe("TOEIC Foundation");
+		expect(parsedNew.decks[0]?.courseId).toBeNull();
 		expect(parsedNew.decks[0]?.levelDistribution).toEqual([1, 2, 0, 0, 0]);
 		expect(parsedNew.suggestions).toHaveLength(1);
+		expect(parsedNew.suggestions[0]?.groupName).toBe("IELTS Speaking");
+		expect(
+			vocabSuggestionItemSchema.parse({
+				id: "sug-legacy",
+				deckId: "d-legacy",
+				title: "Legacy Suggestion",
+				wordCount: 10,
+				note: null,
+				createdAt: "2026-10-19T00:00:00.000Z",
+			}).groupName,
+		).toBeNull();
 		expect(
 			vocabSuggestionItemSchema.parse(newOverviewPayload.suggestions[0])
 				.wordCount,
@@ -1172,5 +1196,98 @@ describe("vocab contracts (.strict() and boundary validation)", () => {
 
 		expect(VOCAB_ERROR_CODES.IMAGE_NOT_FOUND).toBe("VOCAB_IMAGE_NOT_FOUND");
 		expect(VOCAB_ERROR_CODES.INVALID_IMAGE).toBe("VOCAB_INVALID_IMAGE");
+	});
+
+	it("validates vocabDeckBulkGroupSchema and vocabDeckBulkGroupResponseSchema", () => {
+		expect(VOCAB_DECK_BULK_GROUP_MAX).toBe(50);
+
+		const parsedMove = vocabDeckBulkGroupSchema.safeParse({
+			deckIds: [" deck-1 ", "deck-2"],
+			groupId: " grp-1 ",
+		});
+		expect(parsedMove.success).toBe(true);
+		if (parsedMove.success) {
+			expect(parsedMove.data).toEqual({
+				deckIds: ["deck-1", "deck-2"],
+				groupId: "grp-1",
+			});
+		}
+
+		expect(
+			vocabDeckBulkGroupSchema.safeParse({
+				deckIds: Array.from({ length: 50 }, (_, i) => `deck-${i}`),
+				groupId: null,
+			}).success,
+		).toBe(true);
+
+		expect(
+			vocabDeckBulkGroupSchema.safeParse({
+				deckIds: [],
+				groupId: "grp-1",
+			}).success,
+		).toBe(false);
+
+		expect(
+			vocabDeckBulkGroupSchema.safeParse({
+				deckIds: Array.from({ length: 51 }, (_, i) => `deck-${i}`),
+				groupId: "grp-1",
+			}).success,
+		).toBe(false);
+
+		expect(
+			vocabDeckBulkGroupSchema.safeParse({
+				deckIds: ["   "],
+				groupId: "grp-1",
+			}).success,
+		).toBe(false);
+
+		expect(
+			vocabDeckBulkGroupSchema.safeParse({
+				deckIds: ["a".repeat(129)],
+				groupId: "grp-1",
+			}).success,
+		).toBe(false);
+
+		expect(
+			vocabDeckBulkGroupSchema.safeParse({
+				deckIds: ["deck-1"],
+				groupId: "",
+			}).success,
+		).toBe(false);
+
+		expect(
+			vocabDeckBulkGroupSchema.safeParse({
+				deckIds: ["deck-1"],
+				groupId: "b".repeat(129),
+			}).success,
+		).toBe(false);
+
+		expect(
+			vocabDeckBulkGroupSchema.safeParse({
+				deckIds: ["deck-1"],
+				groupId: null,
+				extra: true,
+			}).success,
+		).toBe(false);
+
+		expect(
+			vocabDeckBulkGroupResponseSchema.safeParse({
+				updated: 3,
+				groupId: "grp-1",
+			}).success,
+		).toBe(true);
+		expect(
+			vocabDeckBulkGroupResponseSchema.safeParse({
+				updated: -1,
+				groupId: null,
+			}).success,
+		).toBe(false);
+		expect(
+			vocabDeckBulkGroupResponseSchema.safeParse({
+				updated: 1,
+				groupId: null,
+				extra: 1,
+			}).success,
+		).toBe(false);
 	});
 });

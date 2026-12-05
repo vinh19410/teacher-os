@@ -15,9 +15,15 @@ import {
 export interface VocabDeckCardProps {
 	deck: VocabOverviewDeck;
 	activeLevel: VocabMemoryLevel | null;
+	headingAs?: "h3" | "h4";
 }
 
-export function VocabDeckCard({ deck, activeLevel }: VocabDeckCardProps) {
+export function VocabDeckCard({
+	deck,
+	activeLevel,
+	headingAs = "h3",
+}: VocabDeckCardProps) {
+	const Heading = headingAs;
 	const learned = getVocabDeckLearnedCount(deck);
 	const pct = getVocabDeckProgressPercent(deck);
 	const done = isVocabDeckDone(deck);
@@ -42,7 +48,7 @@ export function VocabDeckCard({ deck, activeLevel }: VocabDeckCardProps) {
 				>
 					{formatVocabDeckSourceLabel(deck)}
 				</p>
-				<h3 id={`vocab-deck-title-${deck.deckId}`} className="mt-1">
+				<Heading id={`vocab-deck-title-${deck.deckId}`} className="mt-1">
 					<Link
 						to="/practice/vocabulary/$deckId"
 						params={{ deckId: deck.deckId }}
@@ -50,7 +56,7 @@ export function VocabDeckCard({ deck, activeLevel }: VocabDeckCardProps) {
 					>
 						{deck.title}
 					</Link>
-				</h3>
+				</Heading>
 			</div>
 
 			<div className="grid gap-2">

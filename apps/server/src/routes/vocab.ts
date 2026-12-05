@@ -19,6 +19,7 @@ import {
 	type student,
 	vocabCard,
 	vocabDeck,
+	vocabGroup,
 	vocabLibraryCourse,
 	vocabLibraryDeck,
 	vocabLibraryWord,
@@ -473,6 +474,7 @@ export function registerVocabRoutes(
 					id: vocabSuggestion.id,
 					deckId: vocabDeck.id,
 					title: vocabDeck.title,
+					groupName: vocabGroup.name,
 					note: vocabSuggestion.note,
 					createdAt: vocabSuggestion.createdAt,
 					wordCount: sql<number>`count(${vocabWord.id})`,
@@ -483,6 +485,13 @@ export function registerVocabRoutes(
 					and(
 						eq(vocabSuggestion.deckId, vocabDeck.id),
 						eq(vocabSuggestion.orgId, vocabDeck.orgId),
+					),
+				)
+				.leftJoin(
+					vocabGroup,
+					and(
+						eq(vocabDeck.groupId, vocabGroup.id),
+						eq(vocabGroup.orgId, vocabDeck.orgId),
 					),
 				)
 				.leftJoin(vocabWord, eq(vocabWord.deckId, vocabDeck.id))
@@ -636,6 +645,9 @@ export function registerVocabRoutes(
 				title: d.title,
 				className: d.className,
 				source: d.source,
+				groupId: d.groupId ?? null,
+				groupName: d.groupName ?? null,
+				courseId: d.courseId ?? null,
 				total: wordIds.length,
 				newCount: deckNewCount,
 				dueCount: deckDueCount,
@@ -648,6 +660,7 @@ export function registerVocabRoutes(
 			deckId: row.deckId,
 			title: row.title,
 			wordCount: Number(row.wordCount) || 0,
+			groupName: row.groupName ?? null,
 			note: row.note ?? null,
 			createdAt:
 				row.createdAt instanceof Date
