@@ -3,7 +3,6 @@ import {
 	isSafeMaterialUrl,
 	type LessonMaterialCategory,
 	type LessonMaterialLinkCreateInput,
-	type LessonMaterialView,
 	MATERIAL_DESCRIPTION_MAX,
 	MATERIAL_TITLE_MAX,
 	MATERIAL_URL_MAX,
@@ -72,20 +71,13 @@ import {
 	uploadSessionMaterial,
 	useCanWriteMaterials,
 } from "@/lib/repos/materials";
+import {
+	formatMaterialSliceBadge,
+	partitionSessionMaterials,
+} from "@/lib/session-materials-display";
 
 function noopClose() {
 	// Khóa đóng hộp thoại trong khi hàng đợi tải file đang chạy.
-}
-
-function formatSliceBadge(item: LessonMaterialView): string | null {
-	if (item.sourcePageStart == null || item.sourcePageEnd == null) return null;
-	const pages =
-		item.sourcePageStart === item.sourcePageEnd
-			? `tr. ${item.sourcePageStart}`
-			: `tr. ${item.sourcePageStart}–${item.sourcePageEnd}`;
-	return item.sourceTitle
-		? `${item.sourceTitle} · ${pages}`
-		: `Sách gốc · ${pages}`;
 }
 
 /**
@@ -222,17 +214,14 @@ export function SessionMaterialsModal({
 		queryFn: ({ signal }) => fetchSessionMaterials(classId, dateISO, signal),
 	});
 	const items = sessionQuery.data?.items ?? [];
-	// Tài liệu giáo trình của buổi — server resolve theo vị trí buổi N ↔ bài N.
-	const curriculum = sessionQuery.data?.curriculumMaterials ?? [];
 	const attachedIds = useMemo(() => new Set(items.map((m) => m.id)), [items]);
-
-	const lectureItems = useMemo(
-		() => items.filter((m) => (m.category ?? "lecture") === "lecture"),
-		[items],
-	);
-	const homeworkItems = useMemo(
-		() => items.filter((m) => m.category === "homework"),
-		[items],
+	const {
+		lectureItems,
+		curriculumItems: curriculum,
+		homeworkItems,
+	} = useMemo(
+		() => partitionSessionMaterials(sessionQuery.data),
+		[sessionQuery.data],
 	);
 
 	const handleError = async (err: unknown) => {
@@ -698,7 +687,7 @@ export function SessionMaterialsModal({
 										{lectureItems.length > 0 && (
 											<ul className="grid gap-2" aria-label="Tài liệu đã gắn">
 												{lectureItems.map((item) => {
-													const sliceBadge = formatSliceBadge(item);
+													const sliceBadge = formatMaterialSliceBadge(item);
 													return (
 														<MaterialItem
 															key={item.id}
