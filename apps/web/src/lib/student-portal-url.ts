@@ -1,4 +1,5 @@
 import { hasControlChars } from "@teacher-os/api/email-html";
+import { parseStartDateStrict } from "@teacher-os/api/skeleton";
 
 export const DEFAULT_STUDENT_PORTAL_ORIGIN = "https://lms.msmy.io.vn";
 
@@ -47,19 +48,11 @@ export function resolveStudentPortalOrigin(rawOrigin?: string): string {
 	return DEFAULT_STUDENT_PORTAL_ORIGIN;
 }
 
-/**
- * Tạo deep-link mở chi tiết bộ từ vựng phía học viên
- * (`/student/practice/vocabulary/<deckId>`). Trả về `null` nếu `deckId`
- * rỗng hoặc chứa ký tự/đoạn đường dẫn không an toàn cho router & worker.
- */
-export function buildStudentVocabDeckUrl(
-	deckId: string,
-	rawOrigin?: string,
-): string | null {
-	if (hasControlChars(deckId)) {
+function normalizeSafePathSegment(raw: string): string | null {
+	if (hasControlChars(raw)) {
 		return null;
 	}
-	const trimmed = deckId.trim();
+	const trimmed = raw.trim();
 	if (
 		!trimmed ||
 		trimmed.startsWith(".") ||
@@ -69,6 +62,47 @@ export function buildStudentVocabDeckUrl(
 	) {
 		return null;
 	}
+	return trimmed;
+}
+
+/**
+ * Tạo deep-link mở chi tiết bộ từ vựng phía học viên
+ * (`/student/practice/vocabulary/<deckId>`). Trả về `null` nếu `deckId`
+ * rỗng hoặc chứa ký tự/đoạn đường dẫn không an toàn cho router & worker.
+ */
+export function buildStudentVocabDeckUrl(
+	deckId: string,
+	rawOrigin?: string,
+): string | null {
+	const safeDeckId = normalizeSafePathSegment(deckId);
+	if (!safeDeckId) {
+		return null;
+	}
 	const origin = resolveStudentPortalOrigin(rawOrigin);
-	return `${origin}/student/practice/vocabulary/${encodeURIComponent(trimmed)}`;
+	return `${origin}/student/practice/vocabulary/${encodeURIComponent(safeDeckId)}`;
+}
+
+/**
+ * Tạo deep-link mở chi tiết một buổi học phía học viên
+ * (`/student/classes/<classId>/sessions/<YYYY-MM-DD>`). Trả về `null` nếu
+ * `classId` không an toàn hoặc `dateISO` không phải ngày lịch ISO hợp lệ.
+ */
+export function buildStudentClassSessionUrl(
+	classId: string,
+	dateISO: string,
+	rawOrigin?: string,
+): string | null {
+	const safeClassId = normalizeSafePathSegment(classId);
+	if (!safeClassId) {
+		return null;
+	}
+	if (hasControlChars(dateISO)) {
+		return null;
+	}
+	const validDate = parseStartDateStrict(dateISO.trim());
+	if (!validDate) {
+		return null;
+	}
+	const origin = resolveStudentPortalOrigin(rawOrigin);
+	return `${origin}/student/classes/${encodeURIComponent(safeClassId)}/sessions/${validDate}`;
 }
