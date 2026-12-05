@@ -127,6 +127,7 @@ export function ChangelogPage({
 		const onKeyDown = (ev: KeyboardEvent) => {
 			if (ev.key !== "/" || ev.metaKey || ev.ctrlKey || ev.altKey) return;
 			const target = ev.target;
+			if (target instanceof HTMLElement && target.isContentEditable) return;
 			if (
 				target instanceof Element &&
 				target.closest(
