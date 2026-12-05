@@ -4251,6 +4251,29 @@ export const vocabDeckDeleteSchema = z
 	.strict();
 export type VocabDeckDeleteInput = z.infer<typeof vocabDeckDeleteSchema>;
 
+export const VOCAB_DECK_BULK_GROUP_MAX = 50;
+
+export const vocabDeckBulkGroupSchema = z
+	.object({
+		deckIds: z
+			.array(z.string().trim().min(1).max(128))
+			.min(1)
+			.max(VOCAB_DECK_BULK_GROUP_MAX),
+		groupId: z.string().trim().min(1).max(128).nullable(),
+	})
+	.strict();
+export type VocabDeckBulkGroupInput = z.infer<typeof vocabDeckBulkGroupSchema>;
+
+export const vocabDeckBulkGroupResponseSchema = z
+	.object({
+		updated: z.number().int().min(0),
+		groupId: z.string().min(1).nullable(),
+	})
+	.strict();
+export type VocabDeckBulkGroupResponse = z.infer<
+	typeof vocabDeckBulkGroupResponseSchema
+>;
+
 export const vocabSynonymsInputSchema = z
 	.array(z.string().trim().min(1).max(VOCAB_SYNONYM_MAX_LENGTH))
 	.max(VOCAB_SYNONYMS_MAX_COUNT)
@@ -4686,6 +4709,7 @@ export const vocabSuggestionItemSchema = z
 		deckId: z.string().min(1),
 		title: z.string(),
 		wordCount: z.number().int().min(0),
+		groupName: z.string().min(1).nullable().catch(null),
 		note: z.string().nullable().catch(null),
 		createdAt: z.string(),
 	})
@@ -4710,6 +4734,9 @@ export const vocabOverviewDeckSchema = z
 		title: z.string(),
 		className: z.string().catch(""),
 		source: z.enum(["class", "suggested", "library"]).catch("class"),
+		groupId: z.string().min(1).nullable().catch(null),
+		groupName: z.string().min(1).nullable().catch(null),
+		courseId: z.string().min(1).nullable().catch(null),
 		total: z.number().int().min(0),
 		newCount: z.number().int().min(0),
 		dueCount: z.number().int().min(0),

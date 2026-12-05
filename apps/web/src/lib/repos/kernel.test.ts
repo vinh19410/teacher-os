@@ -854,6 +854,28 @@ describe("kernelCommand", () => {
 			},
 		});
 	});
+
+	test("move-vocab-decks-group posts deckIds and nullable groupId to move-group endpoint", () => {
+		expect(
+			kernelCommand({
+				type: "move-vocab-decks-group",
+				payload: { deckIds: ["d-1", "d-2"], groupId: "grp-1" },
+			}),
+		).toEqual({
+			path: "/api/kernel/vocab/decks/move-group",
+			body: { deckIds: ["d-1", "d-2"], groupId: "grp-1" },
+		});
+
+		expect(
+			kernelCommand({
+				type: "move-vocab-decks-group",
+				payload: { deckIds: ["d-1"], groupId: null },
+			}),
+		).toEqual({
+			path: "/api/kernel/vocab/decks/move-group",
+			body: { deckIds: ["d-1"], groupId: null },
+		});
+	});
 });
 
 describe("classifyWriteFailure", () => {

@@ -8,9 +8,11 @@ import {
 	buildVocabOverviewSearch,
 	filterVocabDecks,
 	formatVocabDeckSourceLabel,
+	getStudentDeckFolderMeta,
 	getVocabDeckLearnedCount,
 	getVocabDeckProgressPercent,
 	getVocabDeckStatus,
+	groupStudentVocabDecks,
 	isVocabDeckDone,
 	parseVocabOverviewSearch,
 	resolveVocabHeroState,
@@ -25,6 +27,9 @@ function makeDeck(
 		title: "Environment",
 		className: "IELTS 6.5",
 		source: "class",
+		groupId: null,
+		groupName: null,
+		courseId: null,
 		total: 20,
 		newCount: 5,
 		dueCount: 3,
@@ -363,5 +368,227 @@ describe("vocab-overview-helpers", () => {
 		]);
 		expect(days[6]?.isToday).toBe(true);
 		expect(days[5]?.isToday).toBe(false);
+	});
+
+	it("parses and sanitizes folder param ?g= in parseVocabOverviewSearch", () => {
+		expect(parseVocabOverviewSearch({ g: "group:grp-1" })).toEqual({
+			g: "group:grp-1",
+		});
+		expect(parseVocabOverviewSearch({ g: "library:course-1" })).toEqual({
+			g: "library:course-1",
+		});
+		expect(parseVocabOverviewSearch({ g: "ungrouped" })).toEqual({
+			g: "ungrouped",
+		});
+		expect(
+			parseVocabOverviewSearch({ g: "  \u202egroup:abc\u0000  " }),
+		).toEqual({
+			g: "group:abc",
+		});
+		expect(parseVocabOverviewSearch({ g: "group:" })).toEqual({});
+		expect(parseVocabOverviewSearch({ g: "library:   " })).toEqual({});
+		expect(parseVocabOverviewSearch({ g: "unknown:1" })).toEqual({});
+		expect(parseVocabOverviewSearch({ g: 123 })).toEqual({});
+
+		const longLib = `library:${"a".repeat(250)}`;
+		const parsedLong = parseVocabOverviewSearch({ g: longLib });
+		expect(parsedLong.g).toHaveLength(200);
+	});
+
+	it("derives student folder metadata for group, ungrouped fallback, and library <= 200 chars", () => {
+		expect(
+			getStudentDeckFolderMeta(
+				makeDeck({
+					source: "class",
+					groupId: "grp-1",
+					groupName: "Ngữ pháp",
+				}),
+			),
+		).toEqual({
+			key: "group:grp-1",
+			name: "Ngữ pháp",
+			isUngrouped: false,
+		});
+
+		expect(
+			getStudentDeckFolderMeta(
+				makeDeck({
+					source: "class",
+					groupId: "grp-1",
+					groupName: "   ",
+				}),
+			),
+		).toEqual({
+			key: "ungrouped",
+			name: "Chưa phân nhóm",
+			isUngrouped: true,
+		});
+
+		expect(
+			getStudentDeckFolderMeta(
+				makeDeck({
+					source: "library",
+					courseId: "crs-ielts",
+					className: "IELTS Master",
+				}),
+			),
+		).toEqual({
+			key: "library:crs-ielts",
+			name: "Khóa IELTS Master",
+			isUngrouped: false,
+		});
+
+		const longCourseId = "c".repeat(250);
+		const longLibMeta = getStudentDeckFolderMeta(
+			makeDeck({
+				source: "library",
+				courseId: longCourseId,
+				className: "",
+			}),
+		);
+		expect(longLibMeta.key).toHaveLength(200);
+		expect(longLibMeta.name).toBe("Thư viện từ vựng");
+	});
+
+	it("filters decks by folderKey and Vietnamese accent-insensitive groupName query", () => {
+		const decks = [
+			makeDeck({
+				deckId: "d1",
+				title: "Unit 1",
+				groupId: "g1",
+				groupName: "Từ vựng Nâng Cao",
+			}),
+			makeDeck({
+				deckId: "d2",
+				title: "Unit 2",
+				groupId: null,
+				groupName: null,
+			}),
+			makeDeck({
+				deckId: "d3",
+				title: "Library Unit",
+				source: "library",
+				courseId: "c1",
+				className: "Cơ bản",
+			}),
+		];
+
+		expect(
+			filterVocabDecks(decks, {
+				filter: "all",
+				level: null,
+				query: "nang cao",
+			}).map((d) => d.deckId),
+		).toEqual(["d1"]);
+
+		expect(
+			filterVocabDecks(decks, {
+				filter: "all",
+				level: null,
+				query: "",
+				folderKey: "library:c1",
+			}).map((d) => d.deckId),
+		).toEqual(["d3"]);
+	});
+
+	it("groups student vocab decks by due > named > newCount > vi and computes defaultExpanded rules", () => {
+		const grouped = groupStudentVocabDecks([
+			makeDeck({
+				deckId: "d-ungrouped-idle",
+				title: "U",
+				dueCount: 0,
+				newCount: 0,
+				total: 10,
+				levelDistribution: [0, 0, 5, 5, 0],
+				groupId: null,
+				groupName: null,
+			}),
+			makeDeck({
+				deckId: "d-alpha-new",
+				title: "A",
+				dueCount: 0,
+				newCount: 4,
+				total: 10,
+				levelDistribution: [4, 2, 2, 2, 0],
+				groupId: "g-a",
+				groupName: "Alpha",
+			}),
+			makeDeck({
+				deckId: "d-beta-idle",
+				title: "B",
+				dueCount: 0,
+				newCount: 0,
+				total: 10,
+				levelDistribution: [0, 0, 10, 0, 0],
+				groupId: "g-b",
+				groupName: "Beta",
+			}),
+			makeDeck({
+				deckId: "d-due-lib",
+				title: "L",
+				source: "library",
+				courseId: "c-due",
+				className: "Foundation",
+				dueCount: 3,
+				newCount: 1,
+				total: 10,
+				levelDistribution: [1, 3, 6, 0, 0],
+			}),
+		]);
+
+		expect(grouped.hasNamedFolders).toBe(true);
+		// Due folder rises to top, then named newCount>0, then named idle, then ungrouped idle
+		expect(grouped.folders.map((f) => f.key)).toEqual([
+			"library:c-due",
+			"group:g-a",
+			"group:g-b",
+			"ungrouped",
+		]);
+		// Because anyDue && folders.length >= 4, only due folders expand by default
+		expect(grouped.folders.map((f) => f.defaultExpanded)).toEqual([
+			true,
+			false,
+			false,
+			false,
+		]);
+
+		// All caught up (!anyDue && !anyNew): all folders expand
+		const caughtUp = groupStudentVocabDecks([
+			makeDeck({
+				deckId: "c1",
+				dueCount: 0,
+				newCount: 0,
+				groupId: "g1",
+				groupName: "G1",
+			}),
+			makeDeck({
+				deckId: "c2",
+				dueCount: 0,
+				newCount: 0,
+				groupId: "g2",
+				groupName: "G2",
+			}),
+			makeDeck({
+				deckId: "c3",
+				dueCount: 0,
+				newCount: 0,
+				groupId: "g3",
+				groupName: "G3",
+			}),
+			makeDeck({
+				deckId: "c4",
+				dueCount: 0,
+				newCount: 0,
+				groupId: null,
+				groupName: null,
+			}),
+		]);
+		expect(caughtUp.folders.every((f) => f.defaultExpanded)).toBe(true);
+
+		// Only ungrouped decks -> hasNamedFolders is false
+		const ungroupedOnly = groupStudentVocabDecks([
+			makeDeck({ deckId: "u1", groupId: null, groupName: null }),
+		]);
+		expect(ungroupedOnly.hasNamedFolders).toBe(false);
 	});
 });

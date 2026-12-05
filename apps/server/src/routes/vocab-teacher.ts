@@ -4,11 +4,13 @@ import {
 	QUIZ_MEDIA_MAX_BYTES,
 	VOCAB_ERROR_CODES,
 	type VocabCsvImportResponse,
+	type VocabDeckBulkGroupResponse,
 	type VocabProgressOverviewResponse,
 	type VocabProgressOverviewStudent,
 	type VocabStudentProgressDeck,
 	type VocabStudentProgressResponse,
 	type VocabTeacherSuggestionsResponse,
+	vocabDeckBulkGroupSchema,
 	vocabDeckCloneSchema,
 	vocabDeckCreateSchema,
 	vocabDeckCsvImportSchema,
@@ -83,6 +85,7 @@ import {
 	getVocabDeckWords,
 	importVocabDecks,
 	isGroupNameUniqueError,
+	moveVocabDecksToGroup,
 	normalizeOptionalText,
 	requireOrgGroup as requireOrgVocabGroup,
 	updateVocabDeck,
@@ -404,6 +407,27 @@ export function vocabTeacherRoutes(deps: {
 		if (!res.ok) return respondServiceFailure(c, res);
 		return c.json({ id: res.data.id } satisfies CreatedResponse);
 	});
+
+	routes.post(
+		"/decks/move-group",
+		bodyLimit({
+			maxSize: 16 * 1024,
+			onError: (bc) => bc.json({ error: "payload too large" }, 413),
+		}),
+		async (c) => {
+			const ctx = c.get("kernelCtx");
+			if (!ctx) return c.json({ error: "unauthorized" }, 401);
+			const body = await readBody(c, vocabDeckBulkGroupSchema);
+			if (!body.ok) return body.response;
+			const res = await moveVocabDecksToGroup(
+				deps.getDb(),
+				ctx.orgId,
+				body.data,
+			);
+			if (!res.ok) return respondServiceFailure(c, res);
+			return c.json<VocabDeckBulkGroupResponse>(res.data);
+		},
+	);
 
 	routes.post("/decks/clone", async (c) => {
 		const ctx = c.get("kernelCtx");

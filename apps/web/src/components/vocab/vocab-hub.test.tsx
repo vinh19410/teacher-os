@@ -2017,4 +2017,219 @@ describe("Teacher Vocab Hub, Suggestions & Progress (#363)", () => {
 			vi.useRealTimers();
 		}
 	});
+
+	it("renders collapsible folder sections, folder quick add/rename/delete (focus after rAF), pre-fills CSV import without clearing file on refetch, and bulk-moves decks (>50 chunks + partial failure recovery)", async () => {
+		const sixtyOneDecks = Array.from({ length: 61 }, (_, i) => ({
+			id: `deck-f-${i + 1}`,
+			classId: null,
+			groupId: i === 0 ? "grp-b" : null,
+			title: `Folder Deck ${String(i + 1).padStart(2, "0")}`,
+			lang: "en",
+			wordCount: 5,
+			createdAt: "2026-12-01T00:00:00.000Z",
+			sourceLibraryDeckId: null,
+		}));
+
+		const initialSnapshot = snapshotFixture({
+			vocabGroups: [
+				{
+					id: "grp-a",
+					name: "Academic IELTS",
+					createdAt: "2026-12-01T00:00:00.000Z",
+					updatedAt: "2026-12-01T00:00:00.000Z",
+				},
+				{
+					id: "grp-b",
+					name: "Business English",
+					createdAt: "2026-12-01T01:00:00.000Z",
+					updatedAt: "2026-12-01T01:00:00.000Z",
+				},
+				{
+					id: "grp-empty-hidden",
+					name: "Empty Hidden Group",
+					createdAt: "2026-12-01T02:00:00.000Z",
+					updatedAt: "2026-12-01T02:00:00.000Z",
+				},
+			],
+			vocabDecks: sixtyOneDecks,
+		});
+
+		let moveCalls = 0;
+		let failOnMoveCall: number | null = 2;
+		const server = startKernelServer(initialSnapshot, (req, srv) => {
+			if (req.method === "POST" && req.path === "/api/kernel/vocab/decks") {
+				const body = req.body as {
+					classId: string | null;
+					groupId?: string | null;
+					title: string;
+				};
+				const id = `deck-created-${srv.snapshot.vocabDecks.length + 1}`;
+				srv.snapshot.vocabDecks.push({
+					id,
+					classId: body.classId,
+					groupId: body.groupId ?? null,
+					title: body.title,
+					lang: "en",
+					wordCount: 0,
+					createdAt: "2026-12-02T00:00:00.000Z",
+					sourceLibraryDeckId: null,
+				});
+				return { status: 201, body: { id } };
+			}
+			if (
+				req.method === "POST" &&
+				req.path === "/api/kernel/vocab/decks/move-group"
+			) {
+				moveCalls += 1;
+				if (failOnMoveCall === moveCalls) {
+					failOnMoveCall = null;
+					return { status: 404, body: { error: "group not found" } };
+				}
+				const body = req.body as { deckIds: string[]; groupId: string | null };
+				const idSet = new Set(body.deckIds);
+				let updated = 0;
+				srv.snapshot.vocabDecks = srv.snapshot.vocabDecks.map((d) => {
+					if (!idSet.has(d.id)) return d;
+					updated += 1;
+					return { ...d, groupId: body.groupId };
+				});
+				return {
+					status: 200,
+					body: { updated, groupId: body.groupId },
+				};
+			}
+			return undefined;
+		});
+
+		renderWithKernel(<VocabHubRoute />);
+		await waitFor(() => {
+			expect(screen.getByTestId("vocab-folder-section-grp-b")).toBeDefined();
+		});
+
+		// Empty group has no folder section in list; ungrouped and grp-b are expanded by default
+		expect(
+			screen.queryByTestId("vocab-folder-section-grp-empty-hidden"),
+		).toBeNull();
+		expect(screen.getByTestId("vocab-folder-section-ungrouped")).toBeDefined();
+		expect(screen.getByTestId("vocab-deck-row-deck-f-1")).toBeDefined();
+
+		// Top toolbar button "Tạo bộ từ" remains unique (no collision with folder header "Thêm bộ từ")
+		expect(screen.getAllByRole("button", { name: "Tạo bộ từ" })).toHaveLength(
+			1,
+		);
+
+		// Toggle collapse/expand single folder and toggle-all
+		fireEvent.click(screen.getByTestId("vocab-folder-toggle-grp-b"));
+		expect(screen.queryByTestId("vocab-deck-row-deck-f-1")).toBeNull();
+		expect(screen.getByTestId("vocab-deck-row-deck-f-2")).toBeDefined();
+		// While ungrouped is still expanded, toggle-all triggers "Thu gọn tất cả" first
+		fireEvent.click(screen.getByTestId("vocab-folders-toggle-all"));
+		expect(screen.queryByTestId("vocab-deck-row-deck-f-1")).toBeNull();
+		expect(screen.queryByTestId("vocab-deck-row-deck-f-2")).toBeNull();
+		// Clicking toggle-all again triggers "Mở rộng tất cả"
+		fireEvent.click(screen.getByTestId("vocab-folders-toggle-all"));
+		expect(screen.getByTestId("vocab-deck-row-deck-f-1")).toBeDefined();
+		expect(screen.getByTestId("vocab-deck-row-deck-f-2")).toBeDefined();
+
+		// Folder header "Thêm bộ từ" pre-fills groupId
+		fireEvent.click(screen.getByTestId("vocab-folder-add-deck-grp-b"));
+		expect(
+			(screen.getByTestId("vocab-create-deck-group") as HTMLSelectElement)
+				.value,
+		).toBe("grp-b");
+		fireEvent.change(screen.getByLabelText("Tiêu đề bộ từ"), {
+			target: { value: "Added In Business" },
+		});
+		fireEvent.click(screen.getByTestId("vocab-create-deck-submit"));
+		await waitFor(() => {
+			expect(
+				server.writes.some(
+					(w) =>
+						w.path === "/api/kernel/vocab/decks" &&
+						(w.body as { groupId?: string }).groupId === "grp-b",
+				),
+			).toBe(true);
+		});
+
+		// Opening toolbar "Tạo bộ từ" while filter is "all" resets groupId to ""
+		fireEvent.click(screen.getByRole("button", { name: "Tạo bộ từ" }));
+		expect(
+			(screen.getByTestId("vocab-create-deck-group") as HTMLSelectElement)
+				.value,
+		).toBe("");
+		fireEvent.click(screen.getByRole("button", { name: "Hủy" }));
+
+		// Folder header "Đổi tên" opens VocabGroupManagerModal focused on rename input after rAF
+		fireEvent.click(screen.getByTestId("vocab-folder-rename-grp-b"));
+		await waitFor(() => {
+			const input = screen.getByTestId(
+				"vocab-group-rename-input-grp-b",
+			) as HTMLInputElement;
+			expect(document.activeElement).toBe(input);
+		});
+		fireEvent.keyDown(document, { key: "Escape" });
+
+		// Folder header "Xoá" opens delete panel for that group
+		fireEvent.click(screen.getByTestId("vocab-folder-delete-grp-b"));
+		expect(screen.getByTestId("vocab-group-delete-panel-grp-b")).toBeDefined();
+		fireEvent.keyDown(document, { key: "Escape" });
+
+		// Tri-state checkbox on ungrouped folder (60 decks)
+		fireEvent.click(screen.getByTestId("vocab-deck-select-deck-f-2"));
+		const ungroupedFolderCheckbox = screen.getByTestId(
+			"vocab-folder-select-ungrouped",
+		) as HTMLInputElement;
+		expect(ungroupedFolderCheckbox.indeterminate).toBe(true);
+		expect(ungroupedFolderCheckbox.checked).toBe(false);
+
+		// Click folder checkbox -> selects all 60 ungrouped decks
+		fireEvent.click(ungroupedFolderCheckbox);
+		expect(ungroupedFolderCheckbox.indeterminate).toBe(false);
+		expect(ungroupedFolderCheckbox.checked).toBe(true);
+		expect(screen.getByTestId("vocab-bulk-action-bar").textContent).toContain(
+			"Đã chọn 60 bộ từ",
+		);
+
+		// Open Bulk Move modal: default "" ("Chưa phân nhóm") is no-op because all 60 are already ungrouped -> disabled
+		fireEvent.click(screen.getByTestId("vocab-bulk-move-btn"));
+		expect(
+			(screen.getByTestId("vocab-bulk-move-submit") as HTMLButtonElement)
+				.disabled,
+		).toBe(true);
+
+		// Choose Academic IELTS (grp-a) -> enabled; simulate batch 2 failure -> batch 1 (50) commits, refreshes, keeps 10 selected
+		fireEvent.change(screen.getByTestId("vocab-bulk-move-group"), {
+			target: { value: "grp-a" },
+		});
+		expect(
+			(screen.getByTestId("vocab-bulk-move-submit") as HTMLButtonElement)
+				.disabled,
+		).toBe(false);
+
+		// Let batch 1 (call 1) succeed, fail batch 2 (call 2)
+		const origWritesCount = server.writes.length;
+		const snapsBeforeBulk = server.snapshotLoads;
+
+		fireEvent.click(screen.getByTestId("vocab-bulk-move-submit"));
+
+		await waitFor(() => {
+			expect(screen.getByTestId("vocab-bulk-move-error").textContent).toContain(
+				"Đã chuyển 50/60 bộ",
+			);
+		});
+		expect(server.snapshotLoads).toBeGreaterThan(snapsBeforeBulk);
+		// Modal remains open with remaining 10 decks selected
+		expect(screen.getByTestId("vocab-bulk-move-submit").textContent).toContain(
+			"Chuyển 10 bộ từ",
+		);
+		expect(server.writes.length).toBeGreaterThan(origWritesCount);
+
+		// Retry remaining 10 decks -> succeeds, refreshes, closes modal & clears selection
+		fireEvent.click(screen.getByTestId("vocab-bulk-move-submit"));
+		await waitFor(() => {
+			expect(screen.queryByTestId("vocab-bulk-move-modal")).toBeNull();
+		});
+		expect(screen.getByTestId("vocab-folder-section-grp-a")).toBeDefined();
+		expect(screen.queryByTestId("vocab-bulk-action-bar")).toBeNull();
+	}, 15_000);
 });

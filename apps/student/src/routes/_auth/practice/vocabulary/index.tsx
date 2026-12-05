@@ -6,7 +6,14 @@ import type {
 } from "@teacher-os/api/contracts";
 import { vietnamTodayISO } from "@teacher-os/api/vietnam-date";
 import { buttonVariants } from "@teacher-os/ui/components/button";
-import { Search, X } from "lucide-react";
+import {
+	ChevronDown,
+	ChevronRight,
+	Folder,
+	FolderOpen,
+	Search,
+	X,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { StudentShell } from "@/components/layout/student-shell";
@@ -21,6 +28,8 @@ import { VocabMemoryCard } from "@/components/vocab/vocab-memory-card";
 import {
 	buildVocabOverviewSearch,
 	filterVocabDecks,
+	getStudentDeckFolderMeta,
+	groupStudentVocabDecks,
 	parseVocabOverviewSearch,
 	resolveVocabHeroState,
 	VOCAB_DECK_FILTERS,
@@ -332,7 +341,29 @@ export function VocabOverviewContent({
 		[data, librarySummary],
 	);
 
-	const filteredDecks = useMemo(
+	const allFoldersInfo = useMemo(
+		() => groupStudentVocabDecks(data.decks),
+		[data.decks],
+	);
+
+	const activeFolderKey = useMemo(() => {
+		const candidate = activeSearch.g ?? null;
+		if (!candidate || !allFoldersInfo.hasNamedFolders) return null;
+		return allFoldersInfo.folders.some((f) => f.key === candidate)
+			? candidate
+			: null;
+	}, [activeSearch.g, allFoldersInfo]);
+
+	const activeFolderMeta = useMemo(
+		() =>
+			activeFolderKey
+				? (allFoldersInfo.folders.find((f) => f.key === activeFolderKey) ??
+					null)
+				: null,
+		[activeFolderKey, allFoldersInfo.folders],
+	);
+
+	const decksMatchingOtherFilters = useMemo(
 		() =>
 			filterVocabDecks(data.decks, {
 				filter: deckFilter,
@@ -342,22 +373,108 @@ export function VocabOverviewContent({
 		[activeLevel, data.decks, deckFilter, draft],
 	);
 
+	const folderCounts = useMemo(() => {
+		const counts = new Map<string, number>();
+		for (const deck of decksMatchingOtherFilters) {
+			const { key } = getStudentDeckFolderMeta(deck);
+			counts.set(key, (counts.get(key) ?? 0) + 1);
+		}
+		return counts;
+	}, [decksMatchingOtherFilters]);
+
+	const filteredDecks = useMemo(() => {
+		if (!activeFolderKey) return decksMatchingOtherFilters;
+		return decksMatchingOtherFilters.filter(
+			(deck) => getStudentDeckFolderMeta(deck).key === activeFolderKey,
+		);
+	}, [activeFolderKey, decksMatchingOtherFilters]);
+
+	const hasActiveFilter =
+		deckFilter !== "all" ||
+		activeLevel !== null ||
+		draft.trim().length > 0 ||
+		activeFolderKey !== null;
+
+	const visibleFoldersInfo = useMemo(
+		() => groupStudentVocabDecks(filteredDecks, { hasActiveFilter }),
+		[filteredDecks, hasActiveFilter],
+	);
+
+	const [folderOpenOverrides, setFolderOpenOverrides] = useState<
+		Record<string, boolean>
+	>({});
+	const trimmedDraft = draft.trim();
+
+	// Reset manual expand/collapse overrides whenever active filter criteria change.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: reset folder toggle overrides when filter dimensions change
+	useEffect(() => {
+		setFolderOpenOverrides({});
+	}, [activeFolderKey, deckFilter, activeLevel, trimmedDraft]);
+
+	const handleFolderFilterChange = useCallback(
+		(nextFolderKey: string | null) => {
+			updateSearch((prev) => ({
+				...prev,
+				g: nextFolderKey ?? undefined,
+			}));
+		},
+		[updateSearch],
+	);
+
+	const handleToggleFolder = useCallback(
+		(folderKey: string, defaultExpanded: boolean) => {
+			setFolderOpenOverrides((prev) => {
+				const current = prev[folderKey] ?? defaultExpanded;
+				return {
+					...prev,
+					[folderKey]: !current,
+				};
+			});
+		},
+		[],
+	);
+
+	const allVisibleFoldersCollapsed =
+		visibleFoldersInfo.folders.length >= 2 &&
+		visibleFoldersInfo.folders.every(
+			(f) => !(folderOpenOverrides[f.key] ?? f.defaultExpanded),
+		);
+
+	const handleToggleAllFolders = useCallback(() => {
+		const nextOpen = allVisibleFoldersCollapsed;
+		const nextOverrides: Record<string, boolean> = {};
+		for (const folder of visibleFoldersInfo.folders) {
+			nextOverrides[folder.key] = nextOpen;
+		}
+		setFolderOpenOverrides(nextOverrides);
+	}, [allVisibleFoldersCollapsed, visibleFoldersInfo.folders]);
+
 	const activeLevelMeta =
 		activeLevel !== null ? VOCAB_MEMORY_LEVELS[activeLevel - 1] : undefined;
 
 	const filterEmptyMessage = useMemo(() => {
 		const trimmed = draft.trim();
+		if (trimmed && activeFolderMeta) {
+			return `Không có bộ từ nào khớp “${trimmed}” trong thư mục “${activeFolderMeta.name}”.`;
+		}
 		if (trimmed) {
 			return `Không có bộ từ nào khớp “${trimmed}”.`;
 		}
 		if (deckFilter === "due") {
-			return "Không có bộ từ nào đến hạn ôn. Bạn đang theo kịp lịch ôn!";
+			return activeFolderMeta
+				? `Không có bộ từ nào đến hạn ôn trong thư mục “${activeFolderMeta.name}”.`
+				: "Không có bộ từ nào đến hạn ôn. Bạn đang theo kịp lịch ôn!";
 		}
 		if (deckFilter === "done") {
-			return "Chưa có bộ từ nào thuộc hết. Cứ ôn đều, bộ đầu tiên sẽ sớm về đích.";
+			return activeFolderMeta
+				? `Chưa có bộ từ nào thuộc hết trong thư mục “${activeFolderMeta.name}”.`
+				: "Chưa có bộ từ nào thuộc hết. Cứ ôn đều, bộ đầu tiên sẽ sớm về đích.";
+		}
+		if (activeFolderMeta) {
+			return `Không có bộ từ nào phù hợp trong thư mục “${activeFolderMeta.name}”.`;
 		}
 		return "Không có bộ từ nào khớp bộ lọc.";
-	}, [deckFilter, draft]);
+	}, [activeFolderMeta, deckFilter, draft]);
 
 	return (
 		<div
@@ -522,6 +639,96 @@ export function VocabOverviewContent({
 							</div>
 						) : null}
 
+						{allFoldersInfo.hasNamedFolders &&
+						allFoldersInfo.folders.length >= 2 ? (
+							<div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+								<fieldset
+									data-testid="vocab-folder-filter"
+									className="flex min-w-0 flex-wrap items-center gap-1.5 border-0 p-0 sm:flex-1"
+								>
+									<legend className="sr-only">Lọc theo thư mục</legend>
+									<button
+										type="button"
+										data-testid="vocab-folder-chip-all"
+										aria-pressed={activeFolderKey === null}
+										onClick={() => handleFolderFilterChange(null)}
+										className={cn(
+											"inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-full border px-3 py-1 text-sm transition-colors focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none",
+											activeFolderKey === null
+												? "border-primary bg-primary font-semibold text-primary-foreground"
+												: "border-border bg-card text-muted-foreground hover:border-foreground/40 hover:text-foreground",
+										)}
+									>
+										<span>Tất cả</span>
+										<span
+											aria-hidden="true"
+											className={cn(
+												"rounded-full px-1.5 py-0.5 font-mono text-xs tabular-nums",
+												activeFolderKey === null
+													? "bg-primary-foreground/20 text-primary-foreground"
+													: "bg-muted text-muted-foreground",
+											)}
+										>
+											{decksMatchingOtherFilters.length}
+										</span>
+									</button>
+									{allFoldersInfo.folders.map((folder) => {
+										const pressed = activeFolderKey === folder.key;
+										const count = folderCounts.get(folder.key) ?? 0;
+										return (
+											<button
+												key={folder.key}
+												type="button"
+												data-testid={`vocab-folder-chip-${folder.key}`}
+												aria-pressed={pressed}
+												onClick={() =>
+													handleFolderFilterChange(pressed ? null : folder.key)
+												}
+												className={cn(
+													"inline-flex min-h-9 max-w-full items-center gap-1.5 rounded-full border px-3 py-1 text-sm transition-colors focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none",
+													pressed
+														? "border-primary bg-primary font-semibold text-primary-foreground"
+														: "border-border bg-card text-muted-foreground hover:border-foreground/40 hover:text-foreground",
+												)}
+											>
+												<Folder
+													aria-hidden="true"
+													className="size-3.5 shrink-0"
+												/>
+												<span className="truncate">{folder.name}</span>
+												<span
+													aria-hidden="true"
+													className={cn(
+														"rounded-full px-1.5 py-0.5 font-mono text-xs tabular-nums",
+														pressed
+															? "bg-primary-foreground/20 text-primary-foreground"
+															: "bg-muted text-muted-foreground",
+													)}
+												>
+													{count}
+												</span>
+											</button>
+										);
+									})}
+								</fieldset>
+								{visibleFoldersInfo.folders.length >= 2 ? (
+									<button
+										type="button"
+										data-testid="vocab-student-folders-toggle-all"
+										onClick={handleToggleAllFolders}
+										className={cn(
+											buttonVariants({ variant: "ghost", size: "sm" }),
+											"min-h-9 shrink-0 self-end sm:self-auto",
+										)}
+									>
+										{allVisibleFoldersCollapsed
+											? "Mở rộng tất cả"
+											: "Thu gọn tất cả"}
+									</button>
+								) : null}
+							</div>
+						) : null}
+
 						<p aria-live="polite" className="sr-only">
 							Có {filteredDecks.length} bộ từ phù hợp
 						</p>
@@ -541,6 +748,95 @@ export function VocabOverviewContent({
 									Xem tất cả bộ từ
 								</button>
 							</div>
+						) : allFoldersInfo.hasNamedFolders ? (
+							<div className="space-y-4">
+								{visibleFoldersInfo.folders.map((folder) => {
+									const isExpanded =
+										folderOpenOverrides[folder.key] ?? folder.defaultExpanded;
+									const bodyId = `vocab-student-folder-body-${folder.key}`;
+									const headingId = `vocab-student-folder-heading-${folder.key}`;
+									return (
+										<section
+											key={folder.key}
+											data-testid={`vocab-student-folder-${folder.key}`}
+											aria-labelledby={headingId}
+											className="overflow-hidden rounded-xl border border-border bg-card/50"
+										>
+											<h3 id={headingId}>
+												<button
+													type="button"
+													data-testid={`vocab-student-folder-toggle-${folder.key}`}
+													aria-expanded={isExpanded}
+													aria-controls={bodyId}
+													onClick={() =>
+														handleToggleFolder(
+															folder.key,
+															folder.defaultExpanded,
+														)
+													}
+													className="flex min-h-11 w-full flex-wrap items-center justify-between gap-2 bg-muted/40 px-4 py-2.5 text-left transition-colors hover:bg-accent/50 focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
+												>
+													<span className="flex min-w-0 flex-1 items-center gap-2">
+														{isExpanded ? (
+															<ChevronDown
+																aria-hidden="true"
+																className="size-4 shrink-0 text-muted-foreground"
+															/>
+														) : (
+															<ChevronRight
+																aria-hidden="true"
+																className="size-4 shrink-0 text-muted-foreground"
+															/>
+														)}
+														{isExpanded ? (
+															<FolderOpen
+																aria-hidden="true"
+																className="size-4 shrink-0 text-foreground"
+															/>
+														) : (
+															<Folder
+																aria-hidden="true"
+																className="size-4 shrink-0 text-muted-foreground"
+															/>
+														)}
+														<span className="truncate font-semibold text-base text-foreground tracking-tight">
+															{folder.name}
+														</span>
+													</span>
+													<span className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
+														{folder.dueCount > 0 ? (
+															<span className="inline-flex items-center rounded-full bg-foreground px-2 py-0.5 font-semibold text-background">
+																{folder.dueCount} cần ôn
+															</span>
+														) : null}
+														<span className="text-muted-foreground">
+															{folder.decks.length} bộ từ
+														</span>
+														<span className="font-mono text-muted-foreground">
+															{folder.learnedWords}/{folder.totalWords} từ
+														</span>
+													</span>
+												</button>
+											</h3>
+											{isExpanded ? (
+												<div
+													id={bodyId}
+													className="grid grid-cols-1 gap-4 border-border border-t p-4 md:grid-cols-2"
+												>
+													{folder.decks.map((deck) => (
+														<VocabDeckCard
+															key={deck.deckId}
+															deck={deck}
+															activeLevel={activeLevel}
+															headingAs="h4"
+														/>
+													))}
+												</div>
+											) : null}
+										</section>
+									);
+								})}
+							</div>
 						) : (
 							<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
 								{filteredDecks.map((deck) => (
@@ -548,6 +844,7 @@ export function VocabOverviewContent({
 										key={deck.deckId}
 										deck={deck}
 										activeLevel={activeLevel}
+										headingAs="h3"
 									/>
 								))}
 							</div>

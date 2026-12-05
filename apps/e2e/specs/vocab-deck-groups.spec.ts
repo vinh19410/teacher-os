@@ -1,9 +1,9 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { type Client, createClient } from "@libsql/client";
-import { expect, test } from "@playwright/test";
-import { signUpViaApi } from "./helpers";
-import { TEACHER_BASE_URL } from "./origins";
+import { expect, type Page, test } from "@playwright/test";
+import { signUpViaApi, verifyStudentEmailFromMailLog } from "./helpers";
+import { LMS_ORIGIN, STUDENT_BASE_URL, TEACHER_BASE_URL } from "./origins";
 
 const PASSWORD = "password-8chars";
 const runToken = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -472,3 +472,441 @@ test.describe
 			}
 		});
 	});
+
+async function auditResponsiveAndCapture(
+	page: Page,
+	label: string,
+	potPrefix?: string,
+): Promise<void> {
+	const viewports = [
+		{ width: 1440, height: 900, name: "desktop" },
+		{ width: 768, height: 1024, name: "tablet" },
+		{ width: 375, height: 812, name: "mobile" },
+		{ width: 320, height: 640, name: "reflow" },
+	] as const;
+
+	const potDir = process.env.CAPTURE_POT_DIR?.trim() ?? "";
+	if (potDir) {
+		mkdirSync(potDir, { recursive: true });
+	}
+
+	try {
+		for (const theme of ["light", "dark"] as const) {
+			await page.evaluate(
+				(isDark) => document.documentElement.classList.toggle("dark", isDark),
+				theme === "dark",
+			);
+			for (const vp of viewports) {
+				await page.setViewportSize({ width: vp.width, height: vp.height });
+				await page.waitForTimeout(200);
+				const metrics = await page.evaluate(() => ({
+					scrollWidth: document.documentElement.scrollWidth,
+					clientWidth: document.documentElement.clientWidth,
+				}));
+				expect(
+					metrics.scrollWidth <= metrics.clientWidth,
+					`${label} no horizontal overflow at ${vp.name}-${theme} (scrollWidth=${metrics.scrollWidth}, clientWidth=${metrics.clientWidth})`,
+				).toBe(true);
+
+				if (
+					potDir &&
+					potPrefix &&
+					((theme === "light" && vp.name !== "reflow") ||
+						(theme === "dark" && vp.name === "desktop"))
+				) {
+					await page.screenshot({
+						path: join(potDir, `${potPrefix}-${vp.name}-${theme}.png`),
+						fullPage: true,
+					});
+				}
+			}
+		}
+	} finally {
+		await page.evaluate(() =>
+			document.documentElement.classList.remove("dark"),
+		);
+		await page.setViewportSize({ width: 1440, height: 900 });
+	}
+}
+
+test.describe("teacher vocab folders & bulk move (#1164)", () => {
+	test("renders collapsible folders, quick-adds inside folder, bulk-moves via tri-state checkbox, and passes 4-viewport light/dark audit", async ({
+		browser,
+	}) => {
+		const context = await browser.newContext();
+		const page = await context.newPage();
+		const token = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+		const email = `vocabfolders.teacher.${token}@test.local`;
+
+		try {
+			await signUpViaApi(page, {
+				name: "Folder Audit Teacher",
+				email,
+				password: PASSWORD,
+			});
+
+			let orgId = "";
+			const grpAlphaId = crypto.randomUUID();
+			const grpBetaId = crypto.randomUUID();
+			const deckAlphaId = crypto.randomUUID();
+			const deckBetaId = crypto.randomUUID();
+			const deckUngrouped1Id = crypto.randomUUID();
+			const deckUngrouped2Id = crypto.randomUUID();
+			const now = Date.now();
+
+			const db = openDb();
+			try {
+				for (let attempt = 0; attempt < 30; attempt++) {
+					const row = await db.execute({
+						sql: `SELECT m.org_id AS id FROM membership m JOIN user u ON u.id = m.user_id
+						WHERE lower(u.email) = lower(?) ORDER BY m.created_at, m.id LIMIT 1`,
+						args: [email],
+					});
+					const first = row.rows[0];
+					if (first && typeof first.id === "string") {
+						orgId = first.id;
+						break;
+					}
+					await page.waitForTimeout(250);
+				}
+				expect(orgId.length).toBeGreaterThan(0);
+
+				await db.execute({
+					sql: "INSERT INTO vocab_group (id, org_id, name, normalized_name, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+					args: [
+						grpAlphaId,
+						orgId,
+						"Academic IELTS",
+						"academic ielts",
+						now,
+						now,
+					],
+				});
+				await db.execute({
+					sql: "INSERT INTO vocab_group (id, org_id, name, normalized_name, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+					args: [
+						grpBetaId,
+						orgId,
+						"Business English",
+						"business english",
+						now + 100,
+						now + 100,
+					],
+				});
+
+				for (const [id, groupId, title] of [
+					[deckAlphaId, grpAlphaId, "Environment & Climate"],
+					[deckBetaId, grpBetaId, "Boardroom Negotiation"],
+					[deckUngrouped1Id, null, "Daily Phrasal Verbs"],
+					[deckUngrouped2Id, null, "Common Collocations"],
+				] as const) {
+					await db.execute({
+						sql: "INSERT INTO vocab_deck (id, org_id, class_id, group_id, title) VALUES (?,?,?,?,?)",
+						args: [id, orgId, null, groupId, title],
+					});
+					await db.execute({
+						sql: "INSERT INTO vocab_word (id, deck_id, word, translation, sort_order, created_at, updated_at) VALUES (?,?,?,?,?,?,?)",
+						args: [crypto.randomUUID(), id, "resilient", "bền bỉ", 0, now, now],
+					});
+				}
+			} finally {
+				db.close();
+			}
+
+			await page.goto(`${TEACHER_BASE_URL}/vocab`);
+			await expect(
+				page.getByTestId(`vocab-folder-section-${grpAlphaId}`),
+			).toBeVisible();
+			await expect(
+				page.getByTestId(`vocab-folder-section-${grpBetaId}`),
+			).toBeVisible();
+			await expect(
+				page.getByTestId("vocab-folder-section-ungrouped"),
+			).toBeVisible();
+			await expect(
+				page.getByTestId(`vocab-deck-row-${deckBetaId}`),
+			).toBeVisible();
+
+			// Toggle single folder collapse and toggle-all collapse/expand
+			await page.getByTestId(`vocab-folder-toggle-${grpBetaId}`).click();
+			await expect(
+				page.getByTestId(`vocab-deck-row-${deckBetaId}`),
+			).toHaveCount(0);
+			await page.getByTestId("vocab-folders-toggle-all").click();
+			await expect(
+				page.getByTestId(`vocab-deck-row-${deckAlphaId}`),
+			).toHaveCount(0);
+			await page.getByTestId("vocab-folders-toggle-all").click();
+			await expect(
+				page.getByTestId(`vocab-deck-row-${deckAlphaId}`),
+			).toBeVisible();
+			await expect(
+				page.getByTestId(`vocab-deck-row-${deckBetaId}`),
+			).toBeVisible();
+
+			// Folder quick-add "Thêm bộ từ" pre-fills groupId
+			await page.getByTestId(`vocab-folder-add-deck-${grpAlphaId}`).click();
+			await expect(page.getByTestId("vocab-create-deck-group")).toHaveValue(
+				grpAlphaId,
+			);
+			await page.getByLabel("Tiêu đề bộ từ").fill("Quick Folder Deck");
+			await page.getByTestId("vocab-create-deck-submit").click();
+			await expect(
+				page
+					.getByTestId(`vocab-folder-section-${grpAlphaId}`)
+					.getByText("Quick Folder Deck"),
+			).toBeVisible();
+
+			// Audit 4 viewports Light & Dark + capture POT screenshots
+			await auditResponsiveAndCapture(
+				page,
+				"/teacher/vocab folders",
+				"1164-vocab-folders-teacher",
+			);
+
+			// Partial selection -> tri-state indeterminate -> select whole folder -> bulk move to grpBeta -> move back to ungrouped
+			await page.getByTestId(`vocab-deck-select-${deckUngrouped1Id}`).click();
+			const ungroupedCb = page.getByTestId("vocab-folder-select-ungrouped");
+			await expect
+				.poll(() =>
+					ungroupedCb.evaluate((el) => (el as HTMLInputElement).indeterminate),
+				)
+				.toBe(true);
+
+			await ungroupedCb.click();
+			await expect(page.getByTestId("vocab-bulk-action-bar")).toContainText(
+				"Đã chọn 2 bộ từ",
+			);
+			await page.getByTestId("vocab-bulk-move-btn").click();
+			await expect(page.getByTestId("vocab-bulk-move-modal")).toBeVisible();
+			await page.getByTestId("vocab-bulk-move-group").selectOption(grpBetaId);
+			await page.getByTestId("vocab-bulk-move-submit").click();
+
+			await expect(page.getByTestId("vocab-bulk-move-modal")).toHaveCount(0);
+			await expect(
+				page.getByTestId("vocab-folder-section-ungrouped"),
+			).toHaveCount(0);
+			await expect(
+				page
+					.getByTestId(`vocab-folder-section-${grpBetaId}`)
+					.getByTestId(`vocab-deck-row-${deckUngrouped1Id}`),
+			).toBeVisible();
+
+			// Move the two decks back to "Chưa phân nhóm"
+			await page.getByTestId(`vocab-deck-select-${deckUngrouped1Id}`).click();
+			await page.getByTestId(`vocab-deck-select-${deckUngrouped2Id}`).click();
+			await page.getByTestId("vocab-bulk-move-btn").click();
+			await page.getByTestId("vocab-bulk-move-group").selectOption("");
+			await page.getByTestId("vocab-bulk-move-submit").click();
+			await expect(
+				page.getByTestId("vocab-folder-section-ungrouped"),
+			).toBeVisible();
+		} finally {
+			await context.close();
+		}
+	});
+});
+
+test.describe("student read-only vocab folders & ?g= filter chips (#1164)", () => {
+	test("prioritizes due folder on top, persists ?g= chip filter across reload, and passes 4-viewport light/dark audit", async ({
+		browser,
+	}) => {
+		const context = await browser.newContext();
+		const page = await context.newPage();
+		const token = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+		const studentEmail = `vocabfolders.student.${token}@test.local`;
+
+		const orgId = crypto.randomUUID();
+		const classId = crypto.randomUUID();
+		const studentId = crypto.randomUUID();
+		const grpGrammarId = crypto.randomUUID();
+		const grpDueIeltsId = crypto.randomUUID();
+		const grpListeningId = crypto.randomUUID();
+		const deckDueId = crypto.randomUUID();
+		const deckGrammarId = crypto.randomUUID();
+		const deckListeningId = crypto.randomUUID();
+		const deckUngroupedId = crypto.randomUUID();
+		const now = Date.now();
+
+		const db = openDb();
+		try {
+			await db.execute({
+				sql: "INSERT INTO organization (id, name, created_at) VALUES (?,?,?)",
+				args: [orgId, `Folder Student Org ${token}`, now],
+			});
+			await db.execute({
+				sql: "INSERT INTO class (id, org_id, name, created_at) VALUES (?,?,?,?)",
+				args: [classId, orgId, `IELTS Intensive ${token}`, now],
+			});
+			await db.execute({
+				sql: `INSERT INTO student (id, org_id, name, email, onboarding_completed_at, created_at)
+				VALUES (?,?,?,?,?,?)`,
+				args: [studentId, orgId, "Folder Student", studentEmail, now, now],
+			});
+			await db.execute({
+				sql: `INSERT INTO enrollment (id, org_id, class_id, student_id, status, created_at)
+				VALUES (?,?,?,?, 'active', ?)`,
+				args: [crypto.randomUUID(), orgId, classId, studentId, now],
+			});
+			await db.execute({
+				sql: "INSERT INTO vocab_group (id, org_id, name, normalized_name, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+				args: [
+					grpGrammarId,
+					orgId,
+					"Ngữ pháp Cốt lõi",
+					"ngữ pháp cốt lõi",
+					now,
+					now,
+				],
+			});
+			await db.execute({
+				sql: "INSERT INTO vocab_group (id, org_id, name, normalized_name, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+				args: [
+					grpDueIeltsId,
+					orgId,
+					"IELTS Academic Due",
+					"ielts academic due",
+					now + 50,
+					now + 50,
+				],
+			});
+			await db.execute({
+				sql: "INSERT INTO vocab_group (id, org_id, name, normalized_name, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+				args: [
+					grpListeningId,
+					orgId,
+					"Listening Practice",
+					"listening practice",
+					now + 100,
+					now + 100,
+				],
+			});
+
+			for (const [dId, gId, title, cardMode] of [
+				[deckGrammarId, grpGrammarId, "Modal Verbs Mastery", "new"],
+				[deckDueId, grpDueIeltsId, "Sustainable Cities", "due"],
+				[deckListeningId, grpListeningId, "Campus Dialogues", "future"],
+				[deckUngroupedId, null, "Misc Idioms", "new"],
+			] as const) {
+				await db.execute({
+					sql: "INSERT INTO vocab_deck (id, org_id, class_id, group_id, title) VALUES (?,?,?,?,?)",
+					args: [dId, orgId, classId, gId, title],
+				});
+				const wId = crypto.randomUUID();
+				await db.execute({
+					sql: "INSERT INTO vocab_word (id, deck_id, word, translation, sort_order, created_at, updated_at) VALUES (?,?,?,?,?,?,?)",
+					args: [wId, dId, `word-${cardMode}`, "nghĩa mẫu", 0, now, now],
+				});
+				if (cardMode === "due" || cardMode === "future") {
+					await db.execute({
+						sql: `INSERT INTO vocab_card (id, student_id, word_id, level, state, interval_days, due_at, updated_at)
+						VALUES (?,?,?, 2, 'review', 1, ?, ?)`,
+						args: [
+							crypto.randomUUID(),
+							studentId,
+							wId,
+							cardMode === "due" ? now - 86_400_000 : now + 86_400_000,
+							now,
+						],
+					});
+				}
+			}
+		} finally {
+			db.close();
+		}
+
+		try {
+			await page.goto(`${LMS_ORIGIN}/login`);
+			await page.locator("#tab-signup").click();
+			await page.locator("#signup-name").fill("Folder Student");
+			await page.locator("#signup-email").fill(studentEmail);
+			await page.locator("#signup-password").fill(PASSWORD);
+			await page.locator("#signup-confirm-password").fill(PASSWORD);
+			await page.locator("#signup-accept-terms").check();
+			await page.locator("#panel-signup button[type='submit']").click();
+			await expect(page.getByText("Email chưa được xác thực")).toBeVisible({
+				timeout: 15_000,
+			});
+			await verifyStudentEmailFromMailLog(page, studentEmail);
+			await expect(page.getByTestId("vocab-home-entry")).toBeVisible();
+
+			await page.goto(`${STUDENT_BASE_URL}/practice/vocabulary`);
+			await expect(page.getByTestId("vocab-overview-page")).toBeVisible();
+			await expect(page.getByTestId("vocab-folder-filter")).toBeVisible();
+
+			const dueFolder = page.getByTestId(
+				`vocab-student-folder-group:${grpDueIeltsId}`,
+			);
+			const grammarFolder = page.getByTestId(
+				`vocab-student-folder-group:${grpGrammarId}`,
+			);
+			const ungroupedFolder = page.getByTestId(
+				"vocab-student-folder-ungrouped",
+			);
+			await expect(dueFolder).toBeVisible();
+			await expect(grammarFolder).toBeVisible();
+			await expect(ungroupedFolder).toBeVisible();
+
+			// Due folder appears above non-due grammar & ungrouped folders and defaults open
+			const [dueBox, gramBox, ungroupedBox] = await Promise.all([
+				dueFolder.boundingBox(),
+				grammarFolder.boundingBox(),
+				ungroupedFolder.boundingBox(),
+			]);
+			expect(dueBox).not.toBeNull();
+			expect(gramBox).not.toBeNull();
+			expect(ungroupedBox).not.toBeNull();
+			if (dueBox && gramBox && ungroupedBox) {
+				expect(dueBox.y).toBeLessThan(gramBox.y);
+				expect(gramBox.y).toBeLessThan(ungroupedBox.y);
+			}
+			await expect(
+				page.getByTestId(`vocab-student-folder-toggle-group:${grpDueIeltsId}`),
+			).toHaveAttribute("aria-expanded", "true");
+			await expect(
+				page.getByTestId(`vocab-deck-card-${deckDueId}`),
+			).toBeVisible();
+
+			// Audit 4 viewports Light & Dark + capture POT screenshots
+			await auditResponsiveAndCapture(
+				page,
+				"/student/practice/vocabulary folders",
+				"1164-vocab-folders-student",
+			);
+
+			// Filter via ?g= chip and confirm URL param persists across reload
+			await page.getByTestId(`vocab-folder-chip-group:${grpGrammarId}`).click();
+			await expect(
+				page.getByTestId(`vocab-folder-chip-group:${grpGrammarId}`),
+			).toHaveAttribute("aria-pressed", "true");
+			await expect(page).toHaveURL(new RegExp(`g=group%3A${grpGrammarId}`));
+			await expect(
+				page.getByTestId(`vocab-deck-card-${deckGrammarId}`),
+			).toBeVisible();
+			await expect(dueFolder).toHaveCount(0);
+
+			await page.reload();
+			await expect(
+				page.getByTestId(`vocab-folder-chip-group:${grpGrammarId}`),
+			).toHaveAttribute("aria-pressed", "true");
+			await expect(
+				page.getByTestId(`vocab-deck-card-${deckGrammarId}`),
+			).toBeVisible();
+
+			// Clear ?g= filter via "Tất cả" chip, then toggle due folder collapse
+			await page.getByTestId("vocab-folder-chip-all").click();
+			await expect(dueFolder).toBeVisible();
+			await page
+				.getByTestId(`vocab-student-folder-toggle-group:${grpDueIeltsId}`)
+				.click();
+			await expect(
+				page.getByTestId(`vocab-student-folder-toggle-group:${grpDueIeltsId}`),
+			).toHaveAttribute("aria-expanded", "false");
+			await expect(
+				page.getByTestId(`vocab-deck-card-${deckDueId}`),
+			).toHaveCount(0);
+		} finally {
+			await context.close();
+		}
+	});
+});

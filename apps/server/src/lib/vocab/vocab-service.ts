@@ -5,7 +5,9 @@ import {
 	serializeVocabSynonyms,
 	VOCAB_CSV_IMPORT_MAX_DECKS,
 	VOCAB_CSV_IMPORT_MAX_WORDS_PER_REQUEST,
+	VOCAB_DECK_BULK_GROUP_MAX,
 	VOCAB_ERROR_CODES,
+	type VocabDeckBulkGroupResponse,
 	type VocabDeckCsvImportItem,
 	type VocabEntryType,
 	type VocabTeacherWord,
@@ -1194,6 +1196,100 @@ export async function updateVocabDeck(
 			lessonNumber: updated.lessonNumber ?? null,
 			topic: updated.topic ?? null,
 			lang: updated.lang,
+		},
+	};
+}
+
+/**
+ * Chuyển hàng loạt tối đa 50 bộ từ vựng trong org sang nhóm đích (hoặc `null` để bỏ phân nhóm).
+ * - Kiểm tra quyền sở hữu toàn bộ `deckIds` TRƯỚC khi kiểm tra `groupId` để tránh oracle.
+ * - Khi `groupId !== null`, kẹp thêm `EXISTS (SELECT 1 FROM vocab_group ...)` trong `UPDATE`
+ *   để chặn TOCTOU khi `PRAGMA foreign_keys = OFF` trên D1/SQLite.
+ */
+export async function moveVocabDecksToGroup(
+	db: Db,
+	orgId: string,
+	input: {
+		deckIds: readonly string[];
+		groupId: string | null;
+	},
+	opts?: { now?: Date },
+): Promise<VocabServiceResult<VocabDeckBulkGroupResponse>> {
+	const uniqueDeckIds = [
+		...new Set(input.deckIds.map((id) => id.trim())),
+	].filter((id) => id.length > 0);
+	if (
+		uniqueDeckIds.length === 0 ||
+		uniqueDeckIds.length > VOCAB_DECK_BULK_GROUP_MAX
+	) {
+		return {
+			ok: false,
+			status: 400,
+			error: "invalid deckIds",
+		};
+	}
+
+	// Verify target decks BEFORE validating groupId so foreign deck probes cannot oracle groupId existence.
+	const existingDecks = await db
+		.select({ id: vocabDeck.id })
+		.from(vocabDeck)
+		.where(
+			and(eq(vocabDeck.orgId, orgId), inArray(vocabDeck.id, uniqueDeckIds)),
+		);
+
+	if (existingDecks.length !== uniqueDeckIds.length) {
+		return {
+			ok: false,
+			status: 404,
+			error: "deck not found",
+			code: VOCAB_ERROR_CODES.DECK_NOT_FOUND,
+		};
+	}
+
+	if (input.groupId !== null) {
+		const groupCheck = await requireOrgGroup(db, orgId, input.groupId);
+		if (!groupCheck.ok) return groupCheck;
+	}
+
+	const now = opts?.now ?? new Date();
+	const whereConditions: SQL[] = [
+		eq(vocabDeck.orgId, orgId),
+		inArray(vocabDeck.id, uniqueDeckIds),
+	];
+	if (input.groupId !== null) {
+		const targetGroupId = input.groupId;
+		whereConditions.push(
+			sql`EXISTS (SELECT 1 FROM ${vocabGroup} WHERE ${vocabGroup.id} = ${targetGroupId} AND ${vocabGroup.orgId} = ${orgId})`,
+		);
+	}
+
+	const updatedRows = await db
+		.update(vocabDeck)
+		.set({
+			groupId: input.groupId,
+			updatedAt: now,
+		})
+		.where(and(...whereConditions))
+		.returning({ id: vocabDeck.id });
+
+	if (updatedRows.length === 0) {
+		if (input.groupId !== null) {
+			const groupStillExists = await requireOrgGroup(db, orgId, input.groupId);
+			if (!groupStillExists.ok) return groupStillExists;
+		}
+		return {
+			ok: false,
+			status: 404,
+			error: "deck not found",
+			code: VOCAB_ERROR_CODES.DECK_NOT_FOUND,
+		};
+	}
+
+	return {
+		ok: true,
+		data: {
+			updated: updatedRows.length,
+			groupId: input.groupId,
 		},
 	};
 }

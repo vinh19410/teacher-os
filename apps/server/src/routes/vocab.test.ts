@@ -335,6 +335,9 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 				title: "Environment Vocab",
 				className: "IELTS 6.5",
 				source: "class",
+				groupId: null,
+				groupName: null,
+				courseId: null,
 				total: 3,
 				newCount: 3,
 				dueCount: 0,
@@ -983,6 +986,7 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 				deckId: "deck-indep-1",
 				title: "TOEIC 600 Independent",
 				wordCount: 2,
+				groupName: null,
 				note: "Ôn trước thứ 7 nhé",
 				createdAt: "2026-10-19T01:00:00.000Z",
 			},
@@ -991,6 +995,7 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 				deckId: "deck-indep-2",
 				title: "Academic Collocations",
 				wordCount: 1,
+				groupName: null,
 				note: "Đọc thêm",
 				createdAt: "2026-10-19T02:00:00.000Z",
 			},
@@ -1100,6 +1105,9 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 			title: "TOEIC 600 Independent",
 			className: "",
 			source: "suggested",
+			groupId: null,
+			groupName: null,
+			courseId: null,
 			total: 2,
 			newCount: 2,
 			dueCount: 0,
@@ -1539,6 +1547,9 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 				title: "Bài 1: Môi trường (15 từ)",
 				className: "IELTS Academic Reading",
 				source: "library",
+				groupId: null,
+				groupName: null,
+				courseId: "libcourse-366",
 				total: 15,
 				newCount: 14,
 				dueCount: 0,
@@ -1847,6 +1858,131 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 			expect(libImgRes.status).toBe(200);
 		} finally {
 			libFetchSpy.mockRestore();
+		}
+	});
+
+	test("student overview exposes groupId/groupName on class & suggested decks and nulls dangling or cross-org group references", async () => {
+		await libsql
+			.insert(schema.organization)
+			.values({ id: "org-foreign-ov", name: "Foreign Overview Org" })
+			.onConflictDoNothing();
+		await libsql.insert(schema.vocabGroup).values([
+			{
+				id: "grp-ov-1",
+				orgId: "org-1",
+				name: "IELTS Speaking",
+				normalizedName: "ielts speaking",
+			},
+			{
+				id: "grp-ov-foreign",
+				orgId: "org-foreign-ov",
+				name: "Foreign Group",
+				normalizedName: "foreign group",
+			},
+		]);
+		await libsql.insert(schema.vocabDeck).values([
+			{
+				id: "deck-ov-grouped-class",
+				orgId: "org-1",
+				classId: "class-enrolled",
+				groupId: "grp-ov-1",
+				title: "Grouped Class Deck",
+				lang: "en",
+			},
+			{
+				id: "deck-ov-grouped-sug",
+				orgId: "org-1",
+				classId: null,
+				groupId: "grp-ov-1",
+				title: "Grouped Suggested Deck",
+				lang: "en",
+			},
+			{
+				id: "deck-ov-foreign-grp",
+				orgId: "org-1",
+				classId: "class-enrolled",
+				groupId: "grp-ov-foreign",
+				title: "Cross-Org Group Ref Deck",
+				lang: "en",
+			},
+		]);
+		await libsql.insert(schema.vocabSuggestion).values({
+			id: "sug-ov-grouped",
+			orgId: "org-1",
+			teacherId: "teacher-1",
+			studentId: "student-a",
+			deckId: "deck-ov-grouped-sug",
+			status: "pending",
+		});
+
+		try {
+			const res1 = await app.request("/api/student/vocab/overview", {
+				headers: { "x-test-user": "studentA" },
+			});
+			expect(res1.status).toBe(200);
+			const ov1 = vocabOverviewSchema.parse(await res1.json());
+
+			expect(
+				ov1.decks.find((d) => d.deckId === "deck-ov-grouped-class"),
+			).toMatchObject({
+				groupId: "grp-ov-1",
+				groupName: "IELTS Speaking",
+				courseId: null,
+			});
+			expect(
+				ov1.decks.find((d) => d.deckId === "deck-ov-foreign-grp"),
+			).toMatchObject({
+				groupId: null,
+				groupName: null,
+				courseId: null,
+			});
+			expect(
+				ov1.suggestions.find((s) => s.id === "sug-ov-grouped"),
+			).toMatchObject({
+				groupName: "IELTS Speaking",
+			});
+
+			// Accept grouped suggestion -> appears in decks with groupId + groupName
+			const acceptRes = await app.request(
+				"/api/student/vocab/suggestions/sug-ov-grouped/accept",
+				{
+					method: "POST",
+					headers: headersFor("studentA"),
+					body: JSON.stringify({}),
+				},
+			);
+			expect(acceptRes.status).toBe(200);
+
+			const res2 = await app.request("/api/student/vocab/overview", {
+				headers: { "x-test-user": "studentA" },
+			});
+			const ov2 = vocabOverviewSchema.parse(await res2.json());
+			expect(
+				ov2.decks.find((d) => d.deckId === "deck-ov-grouped-sug"),
+			).toMatchObject({
+				source: "suggested",
+				groupId: "grp-ov-1",
+				groupName: "IELTS Speaking",
+				courseId: null,
+			});
+		} finally {
+			await libsql
+				.delete(schema.vocabSuggestion)
+				.where(eq(schema.vocabSuggestion.id, "sug-ov-grouped"));
+			for (const dId of [
+				"deck-ov-grouped-class",
+				"deck-ov-grouped-sug",
+				"deck-ov-foreign-grp",
+			]) {
+				await libsql
+					.delete(schema.vocabDeck)
+					.where(eq(schema.vocabDeck.id, dId));
+			}
+			for (const gId of ["grp-ov-1", "grp-ov-foreign"]) {
+				await libsql
+					.delete(schema.vocabGroup)
+					.where(eq(schema.vocabGroup.id, gId));
+			}
 		}
 	});
 });
