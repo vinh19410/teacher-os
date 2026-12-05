@@ -1182,4 +1182,57 @@ describe("AssignClassPromptModal", () => {
 		});
 		expect(ieltsPromptBtn.textContent).toContain("Bài 2 · 250 từ · Band 7.0");
 	});
+
+	it("renders SpeakingWordBankCard in prompt preview and strips Answer key lines from visible preview & extra-note tag", () => {
+		const prev = currentDataFixture;
+		currentDataFixture = {
+			...prev,
+			assignmentPrompts: [
+				...prev.assignmentPrompts,
+				{
+					id: "p-speaking-wb-modal",
+					skill: "speaking",
+					part: "part1",
+					type: "hometown",
+					task: "part1",
+					genre: "hometown",
+					title: "Speaking Part 1 — Word Bank Preview",
+					band: "6.5",
+					source: "",
+					intro: "<p>Answer out loud in 30 seconds.</p>",
+					prompt: "<p>Describe your hometown.</p>",
+					questions: [],
+					wordBank: ["born and raised in …", "bustling city center"],
+					note: "<p>Answer key: Model response hidden from students.</p>",
+					status: "ready",
+					createdAt: "2026-09-18T11:00:00.000Z",
+				},
+			],
+		};
+		try {
+			render(
+				<AssignClassPromptModal
+					open
+					onClose={vi.fn()}
+					classGroup={testClass}
+				/>,
+			);
+			const btn = screen.getByRole("button", {
+				name: /Speaking Part 1 — Word Bank Preview/,
+			});
+			fireEvent.click(btn);
+			fireEvent.click(
+				screen.getByRole("button", { name: /Xem trước phía học viên/ }),
+			);
+
+			expect(screen.getByTestId("speaking-word-bank").textContent).toContain(
+				"born and raised in",
+			);
+			expect(screen.getByText("Answer out loud in 30 seconds.")).toBeTruthy();
+			expect(screen.queryByText(/Model response hidden/)).toBeNull();
+			expect(screen.queryByText("Có hướng dẫn thêm")).toBeNull();
+		} finally {
+			currentDataFixture = prev;
+		}
+	});
 });

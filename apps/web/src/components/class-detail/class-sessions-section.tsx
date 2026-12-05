@@ -7,17 +7,19 @@ import {
 } from "@teacher-os/api/contracts";
 import { RecordingPlayerModal } from "@teacher-os/ui/components/recording-player-modal";
 import {
+	Check,
 	ChevronDown,
 	ChevronRight,
 	Clock,
 	Copy,
 	ExternalLink,
 	Film,
+	Link2,
 	Paperclip,
 	Scissors,
 	Video,
 } from "lucide-react";
-import { type KeyboardEvent, useState } from "react";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AttendanceSummary } from "@/components/class-detail/attendance-summary";
 import {
@@ -67,7 +69,10 @@ import {
 	createClassZoomBulk,
 	sessionRecordingVideoUrl,
 } from "@/lib/repos/zoom-meeting";
+import { buildStudentClassSessionUrl } from "@/lib/student-portal-url";
 import { formatDayMonth, todayISOVietnam } from "@/lib/week-grid";
+
+const COPY_FEEDBACK_DURATION_MS = 2000;
 
 /** Space/Enter must not bubble past a CTA (parity with the roster modal). */
 const stopActionKeyPropagation = (e: KeyboardEvent<HTMLElement>) => {
@@ -159,6 +164,86 @@ export function ClassSessionsSection({
 		expiresAt: string | null;
 	} | null>(null);
 	const [bulkSliceOpen, setBulkSliceOpen] = useState(false);
+	const [copiedTarget, setCopiedTarget] = useState<{
+		classId: string;
+		dateISO: string;
+	} | null>(null);
+	const [copyLiveStatus, setCopyLiveStatus] = useState("");
+	const copyResetTimerRef = useRef<number | null>(null);
+	const copySeqRef = useRef(0);
+	const mountedRef = useRef(true);
+	const prevClassIdRef = useRef(cls.id);
+
+	const clearCopyFeedback = () => {
+		copySeqRef.current += 1;
+		if (copyResetTimerRef.current !== null) {
+			window.clearTimeout(copyResetTimerRef.current);
+			copyResetTimerRef.current = null;
+		}
+		setCopiedTarget(null);
+		setCopyLiveStatus("");
+	};
+
+	const clearCopyFeedbackRef = useRef(clearCopyFeedback);
+	clearCopyFeedbackRef.current = clearCopyFeedback;
+
+	useEffect(() => {
+		if (prevClassIdRef.current !== cls.id) {
+			prevClassIdRef.current = cls.id;
+			clearCopyFeedbackRef.current();
+		}
+	}, [cls.id]);
+
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+			if (copyResetTimerRef.current !== null) {
+				window.clearTimeout(copyResetTimerRef.current);
+				copyResetTimerRef.current = null;
+			}
+		};
+	}, []);
+
+	async function handleCopySessionLink(dateISO: string, dateLabel: string) {
+		const targetClassId = cls.id;
+		const url = buildStudentClassSessionUrl(targetClassId, dateISO);
+		if (!url) {
+			clearCopyFeedback();
+			toast.error("Không thể tạo link cho buổi học này.");
+			return;
+		}
+		const clipboard =
+			typeof navigator !== "undefined" ? navigator.clipboard : undefined;
+		if (!clipboard || typeof clipboard.writeText !== "function") {
+			clearCopyFeedback();
+			toast.error("Trình duyệt không cho phép sao chép tự động.");
+			return;
+		}
+		copySeqRef.current += 1;
+		const seq = copySeqRef.current;
+		try {
+			await clipboard.writeText(url);
+			if (!mountedRef.current || seq !== copySeqRef.current) return;
+			if (copyResetTimerRef.current !== null) {
+				window.clearTimeout(copyResetTimerRef.current);
+				copyResetTimerRef.current = null;
+			}
+			setCopiedTarget({ classId: targetClassId, dateISO });
+			setCopyLiveStatus(`Đã sao chép link buổi ${dateLabel}.`);
+			toast.success(`Đã sao chép link buổi ${dateLabel}.`);
+			copyResetTimerRef.current = window.setTimeout(() => {
+				if (!mountedRef.current || seq !== copySeqRef.current) return;
+				setCopiedTarget(null);
+				setCopyLiveStatus("");
+				copyResetTimerRef.current = null;
+			}, COPY_FEEDBACK_DURATION_MS);
+		} catch {
+			if (!mountedRef.current || seq !== copySeqRef.current) return;
+			clearCopyFeedback();
+			toast.error("Trình duyệt không cho phép sao chép tự động.");
+		}
+	}
 
 	// Issue #649 & #697: dùng chung helper resolveClassSessions với modal
 	// "Quản lý buổi của lớp" để đồng bộ 100% ánh xạ buổi N ↔ bài N.
@@ -451,7 +536,7 @@ export function ClassSessionsSection({
 						{sectionHelperText}
 					</p>
 				)}
-				<ol className="grid gap-2">
+				<ol className="grid min-w-0 gap-2">
 					{sessions.map((s) => {
 						const attendees = sessionStudents(s);
 						const attendance = sessionAttendanceState(s, todayISO);
@@ -539,13 +624,30 @@ export function ClassSessionsSection({
 							meeting?.recordingStatus === "expired" &&
 							!rowHasR2Video &&
 							!rowRecordingUrl;
+						const allShiftedAbsent =
+							s.rows.length > 0 &&
+							s.rows.every(
+								(r) =>
+									r.status === "absent" && r.attendance === "excused_shift",
+							);
+						const dateLabel = formatSessionDate(s.dateISO);
+						const showMaterialsLink =
+							supportsMaterials && status !== "holiday" && !shiftedAway;
+						const showCopyLink =
+							supportsMaterials &&
+							rowActive &&
+							!allShiftedAbsent &&
+							buildStudentClassSessionUrl(cls.id, s.dateISO) !== null;
+						const isCopied =
+							copiedTarget?.classId === cls.id &&
+							copiedTarget.dateISO === s.dateISO;
 
 						return (
 							<li
 								key={`session-${s.dateISO}-${s.index}`}
 								data-testid="session-row"
 								className={cn(
-									"flex flex-wrap items-center gap-3 rounded-lg border p-3",
+									"flex min-w-0 max-w-full flex-wrap items-center gap-3 rounded-lg border p-3",
 									isPastUnmarked && "border-warn/50 bg-warn-soft",
 								)}
 							>
@@ -560,7 +662,7 @@ export function ClassSessionsSection({
 									{/* Buổi `holiday` hoặc toàn bộ `excused_shift` không tiêu thụ số buổi — index 0. */}
 									{s.index > 0 ? s.index : "—"}
 								</span>
-								<div className="min-w-0 flex-1">
+								<div className="min-w-[10rem] max-w-full flex-1">
 									<div className="flex flex-wrap items-center gap-1.5">
 										{hasDetails ? (
 											<button
@@ -618,53 +720,86 @@ export function ClassSessionsSection({
 											)}
 										</div>
 									)}
-									{showGroupAttendanceLink && (
-										<button
-											type="button"
-											// #403: selector ổn định cho harness design:compare
-											// (t-attendance appSteps) — phân biệt với nút commit
-											// check-in 1:1 cùng text "Điểm danh".
-											data-testid={
-												s.index > 0
-													? `session-attendance-open-${s.index}`
-													: `session-attendance-open-${s.dateISO}`
-											}
-											disabled={busy}
-											onClick={() => setModalDateISO(s.dateISO)}
-											className="mt-0.5 inline-flex items-center gap-1 font-medium text-xs underline-offset-4 hover:underline focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40"
-										>
-											{isPaused
-												? "Xem điểm danh →"
-												: status === "completed" ||
-														absentCount > 0 ||
-														(tally.unmarked === 0 &&
-															markedCount + absentCount > 0)
-													? "Sửa điểm danh"
-													: isGroupSession
-														? "Điểm danh →"
-														: "Vắng / Khác"}
-										</button>
-									)}
-									{
-										// Buổi holiday / đã dời lễ vô hình với học sinh (TOS-11) — không mở
-										// modal tài liệu (#645): server cũng chặn attach 409.
-										supportsMaterials &&
-											status !== "holiday" &&
-											!shiftedAway && (
+									{(showGroupAttendanceLink ||
+										showMaterialsLink ||
+										showCopyLink) && (
+										<div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+											{showGroupAttendanceLink && (
 												<button
 													type="button"
-													aria-label={`Tài liệu buổi ${formatSessionDate(s.dateISO)}`}
-													onClick={() => setMaterialsDateISO(s.dateISO)}
-													className={cn(
-														"mt-0.5 inline-flex items-center gap-1 font-medium text-xs underline-offset-4 hover:underline focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none",
-														showGroupAttendanceLink && "ml-3",
-													)}
+													// #403: selector ổn định cho harness design:compare
+													// (t-attendance appSteps) — phân biệt với nút commit
+													// check-in 1:1 cùng text "Điểm danh".
+													data-testid={
+														s.index > 0
+															? `session-attendance-open-${s.index}`
+															: `session-attendance-open-${s.dateISO}`
+													}
+													disabled={busy}
+													onClick={() => setModalDateISO(s.dateISO)}
+													className="inline-flex items-center gap-1 whitespace-nowrap font-medium text-xs underline-offset-4 hover:underline focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none disabled:pointer-events-none disabled:opacity-40"
 												>
-													<Paperclip aria-hidden="true" className="size-3.5" />
-													Tài liệu
+													{isPaused
+														? "Xem điểm danh →"
+														: status === "completed" ||
+																absentCount > 0 ||
+																(tally.unmarked === 0 &&
+																	markedCount + absentCount > 0)
+															? "Sửa điểm danh"
+															: isGroupSession
+																? "Điểm danh →"
+																: "Vắng / Khác"}
 												</button>
-											)
-									}
+											)}
+											{
+												// Buổi holiday / đã dời lễ vô hình với học sinh (TOS-11) — không mở
+												// modal tài liệu (#645): server cũng chặn attach 409.
+												showMaterialsLink && (
+													<button
+														type="button"
+														aria-label={`Tài liệu buổi ${dateLabel}`}
+														onClick={() => setMaterialsDateISO(s.dateISO)}
+														className="inline-flex items-center gap-1 whitespace-nowrap font-medium text-xs underline-offset-4 hover:underline focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
+													>
+														<Paperclip
+															aria-hidden="true"
+															className="size-3.5 shrink-0"
+														/>
+														Tài liệu
+													</button>
+												)
+											}
+											{showCopyLink && (
+												<button
+													type="button"
+													data-testid={`session-copy-link-${s.dateISO}`}
+													aria-label={
+														isCopied
+															? `Đã sao chép link buổi ${dateLabel}`
+															: `Sao chép link buổi ${dateLabel}`
+													}
+													onKeyDown={stopActionKeyPropagation}
+													onClick={() =>
+														void handleCopySessionLink(s.dateISO, dateLabel)
+													}
+													className="inline-flex items-center gap-1 whitespace-nowrap font-medium text-xs underline-offset-4 hover:underline focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
+												>
+													{isCopied ? (
+														<Check
+															aria-hidden="true"
+															className="size-3.5 shrink-0"
+														/>
+													) : (
+														<Link2
+															aria-hidden="true"
+															className="size-3.5 shrink-0"
+														/>
+													)}
+													{isCopied ? "Đã sao chép" : "Sao chép link"}
+												</button>
+											)}
+										</div>
+									)}
 									{(rowJoinUrl ||
 										rowHasR2Video ||
 										rowRecordingUrl ||
@@ -862,6 +997,13 @@ export function ClassSessionsSection({
 					})}
 				</ol>
 				{!isProjected && !supportsMaterials && <LegacyMaterialsNote />}
+				<span
+					data-testid="session-copy-live-status"
+					className="sr-only"
+					aria-live="polite"
+				>
+					{copyLiveStatus}
+				</span>
 			</Section>
 			<SessionAttendanceModal
 				session={modalSession}

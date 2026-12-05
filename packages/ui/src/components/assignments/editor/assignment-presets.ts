@@ -456,6 +456,7 @@ export function emptyComposer(skillId: string, typeId: string) {
 		audioName: "",
 		imageUrl: "",
 		optionBank: [],
+		wordBank: [],
 		note: "",
 		items: isAutoSkill(skillId) ? [emptyItem(typeId)] : [],
 		writing: null,

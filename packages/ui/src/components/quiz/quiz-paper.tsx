@@ -1,6 +1,5 @@
 import {
 	ASSIGNMENT_ANSWER_CHOICES,
-	ASSIGNMENT_IMAGE_SRC_PATTERN,
 	type AssignmentQuestion,
 	answerKindByType,
 	extendedAnswerChoices,
@@ -20,6 +19,7 @@ import type {
 	QuizPart,
 	QuizPartQuestion,
 } from "@teacher-os/api/lib/quiz-parts";
+import { parseSpeakingGuidance } from "@teacher-os/api/lib/speaking-word-bank";
 import {
 	isLibraryImageBasedType,
 	libraryOptionBankKindFor,
@@ -28,6 +28,7 @@ import { isEmptyRichText } from "@teacher-os/api/rich-text";
 import { OptionBankList } from "@teacher-os/ui/components/assignments/option-bank-list";
 import { PinOverlay } from "@teacher-os/ui/components/assignments/pin-overlay";
 import { RichTextBody } from "@teacher-os/ui/components/assignments/rich-text-body";
+import { SpeakingWordBankCard } from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
 import { QuizEssayInput } from "@teacher-os/ui/components/quiz/quiz-essay-input";
 import { QuizInlineInstruction } from "@teacher-os/ui/components/quiz/quiz-inline-instruction";
 import {
@@ -45,6 +46,7 @@ import {
 	VERDICT_BLOCK_CLASSES,
 	VerdictIcon,
 } from "@teacher-os/ui/components/quiz/quiz-verdict";
+import { ReadingIllustrationFigure } from "@teacher-os/ui/components/quiz/reading-illustration-figure";
 import { TranscriptBody } from "@teacher-os/ui/components/quiz/transcript-body";
 import {
 	type ParsedInlineInstruction,
@@ -58,6 +60,10 @@ import {
 	resolvePartInstruction,
 	scopeFlattenedOptionBank,
 } from "@teacher-os/ui/lib/quiz-instruction";
+import {
+	resolveAssignmentImageSrc,
+	shouldShowReadingIllustration,
+} from "@teacher-os/ui/lib/study-pack-images";
 import { cn } from "@teacher-os/ui/lib/utils";
 import { type SyntheticEvent, useMemo } from "react";
 
@@ -77,6 +83,7 @@ export type QuizPaperDetail = Pick<
 	| "hasAudio"
 	| "imageUrl"
 	| "optionBank"
+	| "wordBank"
 	| "note"
 >;
 
@@ -625,11 +632,22 @@ export function QuizPaper({
 	const imageTypeMatch = hasGroupSource
 		? parts.some((part) => isLibraryImageBasedType(skill, part.typeId))
 		: isLibraryImageBasedType(skill, typeId);
+	const resolvedDiagramUrl = resolveAssignmentImageSrc(rawImageUrl);
 	const diagramImageUrl =
-		imageTypeMatch && ASSIGNMENT_IMAGE_SRC_PATTERN.test(rawImageUrl)
+		imageTypeMatch && resolvedDiagramUrl ? resolvedDiagramUrl : "";
+	const usePinOverlay = hasPins && diagramImageUrl !== "";
+	const readingIllustrationUrl =
+		!hidePassage &&
+		!imageTypeMatch &&
+		shouldShowReadingIllustration({
+			skill,
+			type: typeId,
+			parts: hasGroupSource ? parts : undefined,
+			questions,
+			imageUrl: rawImageUrl,
+		})
 			? rawImageUrl
 			: "";
-	const usePinOverlay = hasPins && diagramImageUrl !== "";
 	const { parsedInlineByPartId, introConsumedByInline } = useMemo(() => {
 		const byPartId = new Map<string, ParsedInlineInstruction>();
 		let introConsumed = false;
@@ -885,11 +903,22 @@ export function QuizPaper({
 
 			{(skill === "reading" || skill === "grammar" || skill === "vocabulary") &&
 				!hidePassage &&
-				!isEmptyRichText(detail.passage) && (
-					<RichTextBody
-						text={detail.passage}
-						className="text-sm leading-[1.85]"
-					/>
+				(readingIllustrationUrl || !isEmptyRichText(detail.passage)) && (
+					<>
+						{readingIllustrationUrl && (
+							<ReadingIllustrationFigure
+								imageUrl={readingIllustrationUrl}
+								alt="Hình minh hoạ bài đọc"
+								className="mb-4"
+							/>
+						)}
+						{!isEmptyRichText(detail.passage) && (
+							<RichTextBody
+								text={detail.passage}
+								className="text-sm leading-[1.85]"
+							/>
+						)}
+					</>
 				)}
 
 			{usePinOverlay ? (
@@ -925,16 +954,38 @@ export function QuizPaper({
 
 			{/* Speaking (#305): hướng dẫn của giáo viên ngay dưới eyebrow — ô
 			 * "Hướng dẫn thêm" (`note`) của composer; `intro` cho dữ liệu cũ. */}
-			{isSpeaking &&
-				[detail.intro, detail.note ?? ""]
-					.filter((text) => !isEmptyRichText(text))
-					.map((text) => (
-						<RichTextBody
-							key={text}
-							text={text}
-							className="text-muted-foreground text-sm"
-						/>
-					))}
+			{(() => {
+				if (!isSpeaking) return null;
+				const guidance = parseSpeakingGuidance({
+					intro: detail.intro,
+					note: detail.note ?? "",
+					wordBank: detail.wordBank,
+					hideTeacherAnswerKey: true,
+				});
+				return (
+					<>
+						{!isEmptyRichText(guidance.visibleIntro) && (
+							<RichTextBody
+								text={guidance.visibleIntro}
+								className="text-muted-foreground text-sm"
+							/>
+						)}
+						{!isEmptyRichText(guidance.visibleNote) && (
+							<RichTextBody
+								text={guidance.visibleNote}
+								className="text-muted-foreground text-sm"
+							/>
+						)}
+						{guidance.chunks.length > 0 && (
+							<SpeakingWordBankCard
+								chunks={guidance.chunks}
+								title={guidance.title}
+								subtitle={guidance.subtitle || undefined}
+							/>
+						)}
+					</>
+				);
+			})()}
 
 			{/* Cue card chỉ khi đề có topic (Part 2) — Part 1/3 là câu hỏi
 			 * trong `prompt`, không còn cue card rỗng "the topic". */}

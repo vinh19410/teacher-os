@@ -32,6 +32,7 @@ import {
 	isAutoGradableSkill,
 	isGradableSkill,
 } from "@teacher-os/api/lib/ielts-band";
+import { parseSpeakingGuidance } from "@teacher-os/api/lib/speaking-word-bank";
 import { canPublishGrade, canReviewGrade } from "@teacher-os/auth/role";
 import {
 	aiGradingDraft,
@@ -90,6 +91,7 @@ import {
 	parseStudentQuizGroups,
 } from "../lib/quiz-review";
 import { serveStudyPackAudio } from "../lib/study-pack-audio";
+import { parseWordBank } from "./snapshot";
 import {
 	parseQuizAnswers,
 	parseQuizOptionBank,
@@ -502,11 +504,13 @@ type GradableAttemptRow = {
 	studentName: string;
 	skill: string;
 	part: string;
+	intro: string;
 	prompt: string;
 	imageUrl: string;
 	cueTopic: string;
 	cuePoints: string;
 	note: string;
+	wordBank: string[];
 	objective?: { correctCount: number; totalCount: number };
 };
 
@@ -674,11 +678,13 @@ export function gradingRoutes(deps: {
 			title: string | null;
 			skill: string | null;
 			part: string | null;
+			intro: string | null;
 			prompt: string | null;
 			imageUrl: string | null;
 			cueTopic: string | null;
 			cuePoints: string | null;
 			note: string | null;
+			wordBank: string | null;
 			writingPart?: string | null;
 			writingPrompt?: string | null;
 		};
@@ -694,11 +700,13 @@ export function gradingRoutes(deps: {
 							title: assignmentTest.title,
 							skill: assignmentTest.skill,
 							part: assignmentPrompt.part,
+							intro: assignmentPrompt.intro,
 							prompt: assignmentPrompt.prompt,
 							imageUrl: assignmentPrompt.imageUrl,
 							cueTopic: assignmentPrompt.cueTopic,
 							cuePoints: assignmentPrompt.cuePoints,
 							note: assignmentPrompt.note,
+							wordBank: assignmentPrompt.wordBank,
 						})
 						.from(assignmentTest)
 						.leftJoin(
@@ -733,11 +741,13 @@ export function gradingRoutes(deps: {
 							className: classTable.name,
 							skill: assignmentPrompt.skill,
 							part: assignmentPrompt.part,
+							intro: assignmentPrompt.intro,
 							prompt: assignmentPrompt.prompt,
 							imageUrl: assignmentPrompt.imageUrl,
 							cueTopic: assignmentPrompt.cueTopic,
 							cuePoints: assignmentPrompt.cuePoints,
 							note: assignmentPrompt.note,
+							wordBank: assignmentPrompt.wordBank,
 							writingPart: assignmentPrompt.writingPart,
 							writingPrompt: assignmentPrompt.writingPrompt,
 						})
@@ -795,6 +805,7 @@ export function gradingRoutes(deps: {
 			studentName: base.studentName,
 			skill: hybridWriting ? "writing" : (header?.skill ?? ""),
 			part: hybridWriting ? (header?.writingPart ?? "") : (header?.part ?? ""),
+			intro: hybridWriting ? "" : (header?.intro ?? ""),
 			// Cột prompt có thể rỗng ở dữ liệu cũ — bọc `?? ""` cho từng field.
 			prompt: hybridWriting
 				? (header?.writingPrompt ?? "")
@@ -803,6 +814,10 @@ export function gradingRoutes(deps: {
 			cueTopic: header?.cueTopic ?? "",
 			cuePoints: header?.cuePoints ?? "",
 			note: header?.note ?? "",
+			wordBank:
+				!hybridWriting && header?.skill === "speaking"
+					? parseWordBank(header?.wordBank)
+					: [],
 			...(hybridWriting
 				? {
 						objective: {
@@ -841,6 +856,14 @@ export function gradingRoutes(deps: {
 	): TeacherSubmission {
 		const essayView =
 			skill === "writing" ? toEssayView(row.essay, annotations) : null;
+		const legacyChunksFromIntro =
+			skill === "speaking" &&
+			row.wordBank.length === 0 &&
+			row.intro !== "" &&
+			parseSpeakingGuidance({
+				intro: row.intro,
+				hideTeacherAnswerKey: false,
+			}).chunks.length >= 2;
 		return {
 			attemptId: row.id,
 			classAssignmentId: row.caId,
@@ -852,11 +875,13 @@ export function gradingRoutes(deps: {
 			skill,
 			part: row.part,
 			prompt: {
+				...(legacyChunksFromIntro ? { intro: row.intro } : {}),
 				prompt: row.prompt,
 				imageUrl: row.imageUrl,
 				cueTopic: row.cueTopic,
 				cuePoints: row.cuePoints,
 				note: row.note,
+				...(row.wordBank.length > 0 ? { wordBank: row.wordBank } : {}),
 			},
 			startedAt: row.startedAt.toISOString(),
 			submittedAt: row.submittedAt ? row.submittedAt.toISOString() : "",

@@ -3,6 +3,8 @@ import {
 	ASSIGNMENT_OPTION_BANK_MAX,
 	ASSIGNMENT_PART_TYPES,
 	ASSIGNMENT_SKILLS,
+	ASSIGNMENT_WORD_BANK_ITEM_MAX,
+	ASSIGNMENT_WORD_BANK_MAX,
 	type AssignmentBand,
 	type AssignmentPromptCreate,
 	type AssignmentQuestion,
@@ -495,6 +497,13 @@ export function buildDuplicatePromptPayload(
 				.filter((item) => item.length > 0)
 				.slice(0, ASSIGNMENT_OPTION_BANK_MAX)
 		: [];
+	const wordBank =
+		skill === "speaking"
+			? (prompt.wordBank ?? [])
+					.map((item) => item.trim().slice(0, ASSIGNMENT_WORD_BANK_ITEM_MAX))
+					.filter((item) => item.length > 0)
+					.slice(0, ASSIGNMENT_WORD_BANK_MAX)
+			: [];
 
 	let writing: AssignmentWritingSection | undefined;
 	if (auto && prompt.writing != null) {
@@ -527,6 +536,7 @@ export function buildDuplicatePromptPayload(
 		imageUrl,
 		questions,
 		optionBank,
+		...(wordBank.length > 0 ? { wordBank } : {}),
 		note: (prompt.note ?? "").trim(),
 		status: "draft",
 		...(writing ? { writing } : {}),

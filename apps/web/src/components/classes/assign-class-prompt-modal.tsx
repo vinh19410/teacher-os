@@ -1,9 +1,7 @@
 import { Link } from "@tanstack/react-router";
-import {
-	ASSIGNMENT_IMAGE_SRC_PATTERN,
-	classTypeUsesBand,
-} from "@teacher-os/api/contracts";
+import { classTypeUsesBand } from "@teacher-os/api/contracts";
 import { parseSchedule } from "@teacher-os/api/format-schedule";
+import { parseSpeakingGuidance } from "@teacher-os/api/lib/speaking-word-bank";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
 import { parseStartDateStrict } from "@teacher-os/api/skeleton";
 import {
@@ -17,6 +15,12 @@ import { ClozeStemText } from "@teacher-os/ui/components/assignments/cloze-stem"
 import { OptionBankList } from "@teacher-os/ui/components/assignments/option-bank-list";
 import { PinOverlay } from "@teacher-os/ui/components/assignments/pin-overlay";
 import { RichTextBody } from "@teacher-os/ui/components/assignments/rich-text-body";
+import { SpeakingWordBankCard } from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
+import { ReadingIllustrationFigure } from "@teacher-os/ui/components/quiz/reading-illustration-figure";
+import {
+	resolveAssignmentImageSrc,
+	shouldShowReadingIllustration,
+} from "@teacher-os/ui/lib/study-pack-images";
 import { Check, ChevronDown, Minus, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -1122,6 +1126,15 @@ function SelectedPromptPreviewContent({
 	const type = selectedTypeOf(skillId, partId, typeId);
 	const isAuto = isAutoSkill(skillId);
 	const isSpeakingPart2 = skillId === "speaking" && partId === "part2";
+	const speakingGuidance =
+		skillId === "speaking"
+			? parseSpeakingGuidance({
+					intro: prompt.intro ?? "",
+					note: prompt.note ?? "",
+					wordBank: prompt.wordBank,
+					hideTeacherAnswerKey: true,
+				})
+			: null;
 	const questions = prompt.questions ?? [];
 	const bankTypeId = isBankableType(skillId, typeId)
 		? typeId
@@ -1131,12 +1144,20 @@ function SelectedPromptPreviewContent({
 	const bank = prompt.optionBank ?? [];
 	const bankKind = kindOf(bankTypeId ?? typeId);
 	const trimmedImageUrl = prompt.imageUrl?.trim() ?? "";
-	const hasValidImage =
-		trimmedImageUrl.length > 0 &&
-		ASSIGNMENT_IMAGE_SRC_PATTERN.test(trimmedImageUrl);
+	const resolvedImageUrl = resolveAssignmentImageSrc(trimmedImageUrl);
+	const hasValidImage = resolvedImageUrl.length > 0;
+	const readingIllustrationUrl = shouldShowReadingIllustration({
+		skill: skillId,
+		type: typeId,
+		questions,
+		imageUrl: trimmedImageUrl,
+	})
+		? trimmedImageUrl
+		: "";
 	const hasPins = questions.some((item) => item.pin);
 	const showPlainImage =
 		hasValidImage &&
+		!readingIllustrationUrl &&
 		!hasPins &&
 		((skillId === "reading" && typeId === "diagram") ||
 			(skillId === "listening" && typeId === "map"));
@@ -1158,16 +1179,27 @@ function SelectedPromptPreviewContent({
 			{(skillId === "reading" ||
 				skillId === "grammar" ||
 				skillId === "vocabulary") &&
-				!isEmptyRichText(prompt.passage ?? "") && (
-					<RichTextBody
-						text={prompt.passage ?? ""}
-						className="mt-2 text-foreground text-sm leading-[1.55]"
-					/>
+				(readingIllustrationUrl || !isEmptyRichText(prompt.passage ?? "")) && (
+					<>
+						{readingIllustrationUrl && (
+							<ReadingIllustrationFigure
+								imageUrl={readingIllustrationUrl}
+								alt="Hình minh hoạ bài đọc"
+								className="mt-2"
+							/>
+						)}
+						{!isEmptyRichText(prompt.passage ?? "") && (
+							<RichTextBody
+								text={prompt.passage ?? ""}
+								className="mt-2 text-foreground text-sm leading-[1.55]"
+							/>
+						)}
+					</>
 				)}
 
 			{showPlainImage && (
 				<img
-					src={trimmedImageUrl}
+					src={resolvedImageUrl}
 					alt={
 						skillId === "reading"
 							? "Ảnh biểu đồ đề Reading"
@@ -1182,7 +1214,7 @@ function SelectedPromptPreviewContent({
 			{showPinOverlay && (
 				<div className="mt-2">
 					<PinOverlay
-						imageUrl={trimmedImageUrl}
+						imageUrl={resolvedImageUrl}
 						items={questions}
 						qStart={qStartOf(skillId, partId)}
 					/>
@@ -1236,6 +1268,33 @@ function SelectedPromptPreviewContent({
 				</div>
 			)}
 
+			{speakingGuidance &&
+				(!isEmptyRichText(speakingGuidance.visibleIntro) ||
+					!isEmptyRichText(speakingGuidance.visibleNote) ||
+					speakingGuidance.chunks.length > 0) && (
+					<div className="mt-2 flex flex-col gap-2.5">
+						{!isEmptyRichText(speakingGuidance.visibleIntro) && (
+							<RichTextBody
+								text={speakingGuidance.visibleIntro}
+								className="text-muted-foreground text-xs"
+							/>
+						)}
+						{!isEmptyRichText(speakingGuidance.visibleNote) && (
+							<RichTextBody
+								text={speakingGuidance.visibleNote}
+								className="text-muted-foreground text-xs"
+							/>
+						)}
+						{speakingGuidance.chunks.length > 0 && (
+							<SpeakingWordBankCard
+								chunks={speakingGuidance.chunks}
+								title={speakingGuidance.title}
+								subtitle={speakingGuidance.subtitle || undefined}
+							/>
+						)}
+					</div>
+				)}
+
 			{isSpeakingPart2 && (
 				<div className="mt-2 text-foreground text-sm">
 					<p>Describe {prompt.cueTopic || "the topic"}.</p>
@@ -1281,7 +1340,9 @@ function SelectedPromptPreviewContent({
 				<Tag>{type?.label ?? "Chưa chọn dạng"}</Tag>
 				{prompt.source.trim() && <Tag>{prompt.source.trim()}</Tag>}
 				{isAuto && <Tag>Chấm tự động</Tag>}
-				{!isEmptyRichText(prompt.note ?? "") && <Tag>Có hướng dẫn thêm</Tag>}
+				{!isEmptyRichText(
+					speakingGuidance ? speakingGuidance.visibleNote : (prompt.note ?? ""),
+				) && <Tag>Có hướng dẫn thêm</Tag>}
 				{note.trim() && <Tag>Có lời nhắn</Tag>}
 			</div>
 		</>

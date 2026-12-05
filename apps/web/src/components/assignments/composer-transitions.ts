@@ -1,6 +1,8 @@
 import {
 	ASSIGNMENT_ANSWER_CHOICES,
 	ASSIGNMENT_OPTION_BANK_MAX,
+	ASSIGNMENT_WORD_BANK_ITEM_MAX,
+	ASSIGNMENT_WORD_BANK_MAX,
 	answerKindByType,
 	effectiveAnswerChoices,
 	mcqOptionsIssue,
@@ -99,6 +101,20 @@ export function hasAuthoringContent(value: ComposerValue): boolean {
 }
 
 /**
+ * Only warns about losing Word Bank chunks on a cross-skill change; switching
+ * between Speaking parts/types preserves Word Bank seamlessly without a
+ * spurious confirmation dialog.
+ */
+export function structuralChangeLosesContent(
+	current: ComposerValue,
+	patch: Partial<ComposerValue>,
+): boolean {
+	if (hasPrimaryAuthoringContent(current)) return true;
+	const change = structuralChangeKind(current, patch);
+	return change === "skill" && current.wordBank.length > 0;
+}
+
+/**
  * Apply a field patch exactly like the pre-grid editor did, plus the FR5
  * carry-over rule: `transcript` survives part/type changes within one skill;
  * `intro` still resets on every part/type change (TYPE_HINTS text is
@@ -133,6 +149,11 @@ export function applyComposerFieldChange(
 		const keepBank =
 			isBankableType(current.skill, current.type) &&
 			isBankableType(merged.skill, merged.type);
+		const keepReadingIllustration =
+			current.skill === "reading" &&
+			merged.skill === "reading" &&
+			!isImageBased(current.skill, current.type) &&
+			!isImageBased(merged.skill, merged.type);
 		return {
 			...merged,
 			intro: "",
@@ -141,12 +162,14 @@ export function applyComposerFieldChange(
 			transcript: merged.transcript,
 			cueTopic: "",
 			cuePoints: "",
-			// Diagram URLs belong to one prompt — never let them leak
-			// into the next type (#269 red-team #5).
-			imageUrl: "",
+			// Diagram/map URLs belong to one prompt — never let them leak
+			// into the next type (#269 red-team #5), while non-diagram
+			// reading passage illustrations carry across reading types.
+			imageUrl: keepReadingIllustration ? merged.imageUrl : "",
 			// Bank rows are positional labels (A–H / i–viii): keep them only
 			// between two bankable types of the same skill (phase-02 FR3).
 			optionBank: keepBank ? merged.optionBank : [],
+			wordBank: merged.skill === "speaking" ? merged.wordBank : [],
 			items: isAutoSkill(merged.skill) ? [emptyItem(merged.type)] : [],
 		};
 	}
@@ -291,6 +314,26 @@ export function imagePinIssue(
 	for (const [index, item] of value.items.entries()) {
 		if (!item.pin)
 			return `Câu ${qStart + index} chưa đặt ghim trên ảnh — bấm lên ảnh để đặt.`;
+	}
+	return null;
+}
+
+/** Web mirror of Speaking Word Bank item/count constraints from contracts.ts. */
+export function wordBankIssue(value: ComposerValue): string | null {
+	if (value.wordBank.length === 0) return null;
+	if (value.skill !== "speaking") {
+		return "Word Bank chỉ áp dụng cho đề Speaking.";
+	}
+	if (value.wordBank.length > ASSIGNMENT_WORD_BANK_MAX) {
+		return `Word Bank chỉ được tối đa ${ASSIGNMENT_WORD_BANK_MAX} cụm.`;
+	}
+	if (
+		value.wordBank.some(
+			(item) =>
+				!item.trim() || item.trim().length > ASSIGNMENT_WORD_BANK_ITEM_MAX,
+		)
+	) {
+		return `Mỗi cụm Word Bank từ 1–${ASSIGNMENT_WORD_BANK_ITEM_MAX} ký tự, không để trống.`;
 	}
 	return null;
 }

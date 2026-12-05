@@ -60,6 +60,7 @@ import {
 	sanitizeMediaFileName,
 } from "@teacher-os/api/lib/quiz-media";
 import { isShadowingQuiz } from "@teacher-os/api/lib/shadowing";
+import { stripSpeakingAnswerKeyLines } from "@teacher-os/api/lib/speaking-word-bank";
 import {
 	isLessonMaterialCategory,
 	isMaterialKind,
@@ -138,7 +139,7 @@ import type { SessionUser } from "../session";
 import { provisionStudentForUser } from "../student-provisioning";
 import { activateEnrollment } from "./enrollment-activation";
 import { isRollbackableConstraintError } from "./holidays";
-import { parsePin } from "./snapshot";
+import { parsePin, parseWordBank } from "./snapshot";
 import {
 	isValidZoomJoinUrl,
 	loadClassAssignmentItems,
@@ -2623,6 +2624,11 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			}
 		})();
 
+		const wordBank =
+			prompt.skill === "speaking"
+				? parseWordBank(prompt.wordBank, prompt.id)
+				: [];
+
 		const detail: StudentQuizDetail = {
 			assignmentId,
 			title: row.title,
@@ -2636,7 +2642,10 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			type: prompt.type,
 			band: prompt.band,
 			...(prompt.level ? { level: prompt.level } : {}),
-			intro: prompt.intro,
+			intro:
+				prompt.skill === "speaking"
+					? stripSpeakingAnswerKeyLines(prompt.intro)
+					: prompt.intro,
 			prompt: prompt.prompt,
 			passage: prompt.passage,
 			cueTopic: prompt.cueTopic,
@@ -2645,9 +2654,12 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			...(prompt.audioUrl || prompt.audioKey ? { hasAudio: true } : {}),
 			imageUrl: prompt.imageUrl,
 			optionBank: parseQuizOptionBank(prompt.optionBank),
+			...(wordBank.length > 0 ? { wordBank } : {}),
 			// Speaking (#305) không có đáp án — "Hướng dẫn thêm" là hướng dẫn
 			// cho học viên. Skill khác giữ kín note tới sau khi nộp (RT#6).
-			...(prompt.skill === "speaking" ? { note: prompt.note } : {}),
+			...(prompt.skill === "speaking"
+				? { note: stripSpeakingAnswerKeyLines(prompt.note) }
+				: {}),
 			questions: questions.map((question, index) => ({
 				stem: question.stem,
 				opts: question.opts,
@@ -3866,7 +3878,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			totalCount: grade.totalCount,
 			startedAt: attempt.startedAt.toISOString(),
 			submittedAt: attempt.submittedAt ? attempt.submittedAt.toISOString() : "",
-			note,
+			note: skill === "speaking" ? stripSpeakingAnswerKeyLines(note) : note,
 			// Bài Writing lộ ở review-detail (#304); đề khác luôn null.
 			essay: detailEssayView ? detailEssayView.text : null,
 			skill,

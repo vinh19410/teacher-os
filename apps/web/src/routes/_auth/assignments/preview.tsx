@@ -1,4 +1,6 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { isAssignmentImageUrl } from "@teacher-os/api/contracts";
+import { isLibraryImageBasedType } from "@teacher-os/api/library-contracts";
 import {
 	BackButtonIcon,
 	backButtonVariants,
@@ -52,9 +54,32 @@ function previewDraftFromPrompt(p: AssignmentPrompt): PreviewDraft {
 		audioName: p.audioName,
 		imageUrl: p.imageUrl,
 		optionBank: p.optionBank,
+		wordBank: p.wordBank ?? [],
 		items: p.questions,
 		writing: p.writing ?? null,
 	};
+}
+
+/**
+ * Đề reading thông thường giữ nguyên ảnh minh hoạ hợp lệ (`https://`,
+ * `/public/library-images/...`, `/study-pack-images/...`); URL `https://` còn
+ * sót khi giáo viên chuyển từ dạng `diagram`/`map` sang non-reading/non-image
+ * phải bị lọc bỏ ở preview draft (#269).
+ */
+function sanitizeComposerDraftImageUrl(draft: PreviewDraft): PreviewDraft {
+	const raw = draft.imageUrl?.trim() ?? "";
+	if (!raw) return draft;
+	const skillId = draft.skill ?? "writing";
+	const typeId = draft.type ?? draft.genre ?? "discuss";
+	const hasImageBasedType =
+		isLibraryImageBasedType(skillId, typeId) ||
+		(draft.items ?? []).some(
+			(item) =>
+				Boolean(item.type) && isLibraryImageBasedType(skillId, item.type ?? ""),
+		);
+	if (hasImageBasedType) return draft;
+	if (skillId === "reading" && isAssignmentImageUrl(raw)) return draft;
+	return { ...draft, imageUrl: "" };
 }
 
 function PreviewAssignmentRoute() {
@@ -69,7 +94,11 @@ function PreviewAssignmentRoute() {
 	// Read without clearing: reloading the preview keeps working; the create
 	// page consumes (takes) the snapshot on its own mount.
 	const [storageDraft] = useState(() => readPreviewDraft());
-	const draft = bankPrompt ? previewDraftFromPrompt(bankPrompt) : storageDraft;
+	const draft = bankPrompt
+		? previewDraftFromPrompt(bankPrompt)
+		: storageDraft
+			? sanitizeComposerDraftImageUrl(storageDraft)
+			: null;
 	const [answer, setAnswer] = useState("");
 	// Simulation chỉ tồn tại với đề auto-graded (reading/listening) có items —
 	// resolver/gating khớp khối isAuto của StudentPreviewPaper. simKey là
@@ -250,9 +279,12 @@ function PreviewAssignmentRoute() {
 						status={draft.status}
 						passage={draft.passage}
 						intro={draft.intro}
+						cueTopic={draft.cueTopic}
+						cuePoints={draft.cuePoints}
 						audioName={draft.audioName}
 						imageUrl={draft.imageUrl}
 						optionBank={draft.optionBank}
+						wordBank={draft.wordBank}
 						items={draft.items}
 						writing={draft.writing ?? null}
 					/>

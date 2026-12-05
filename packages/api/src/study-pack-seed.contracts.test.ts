@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, test } from "vitest";
 import {
@@ -107,6 +107,69 @@ describe("study-packs seed contracts (#702, #814)", () => {
 		}
 
 		expect(listeningCount).toBe(28);
+	});
+
+	test("all 16 foun-gt1 grammar exercises use semantic rich HTML and formatted targets avoid nesting <strong> and <code>", () => {
+		const bundle = loadBundle("foun-gt1-discipline.json");
+		const grammarExercises = bundle.exercises.filter(
+			(ex) => ex.skill === "grammar",
+		);
+		expect(grammarExercises).toHaveLength(16);
+
+		// Legacy sysex-foun-gt1-b44 already embeds <code> inside <strong> and is
+		// kept unchanged to preserve DB seed parity; newly formatted guides must
+		// keep them unnested because Tiptap Code mark declares excludes: "_".
+		const formattedTargetIds = new Set([
+			"sysex-foun-gt1-b13",
+			"sysex-foun-gt1-b16",
+			"sysex-foun-gt1-b19",
+			"sysex-foun-gt1-b23",
+			"sysex-foun-gt1-b47",
+			"sysex-foun-gt1-b50",
+			"sysex-foun-gt1-b53",
+			"sysex-foun-gt1-b54",
+		]);
+		const hasNestedStrongAndCode = (html: string): boolean => {
+			let strongDepth = 0;
+			let codeDepth = 0;
+			for (const match of html.matchAll(/<(\/?)(strong|code)\b[^>]*>/gi)) {
+				const isClose = match[1] === "/";
+				const tag = (match[2] ?? "").toLowerCase();
+				if (tag === "strong") {
+					if (!isClose) {
+						if (codeDepth > 0) return true;
+						strongDepth += 1;
+					} else if (strongDepth > 0) {
+						strongDepth -= 1;
+					}
+				} else if (tag === "code") {
+					if (!isClose) {
+						if (strongDepth > 0) return true;
+						codeDepth += 1;
+					} else if (codeDepth > 0) {
+						codeDepth -= 1;
+					}
+				}
+			}
+			return false;
+		};
+
+		for (const ex of grammarExercises) {
+			const passage = String(ex.passage ?? "");
+			expect(passage, `${ex.id} missing <h3>`).toMatch(/<h3>[\s\S]+<\/h3>/);
+			expect(passage, `${ex.id} missing <strong>`).toMatch(
+				/<strong>[\s\S]+<\/strong>/,
+			);
+			expect(passage, `${ex.id} missing <ul> or <ol>`).toMatch(
+				/<(?:ul|ol)>[\s\S]*<li>[\s\S]+<\/li>[\s\S]*<\/(?:ul|ol)>/,
+			);
+			if (formattedTargetIds.has(ex.id)) {
+				expect(
+					hasNestedStrongAndCode(passage),
+					`${ex.id} must not nest <strong> and <code> (Tiptap Code excludes "_")`,
+				).toBe(false);
+			}
+		}
 	});
 
 	test("validates first-step-gt2.json pack, 73 exercises (48 reading + 25 listening), 14 unique R2 audioKeys, and audio manifest (#1075)", () => {
@@ -312,5 +375,71 @@ describe("study-packs seed contracts (#702, #814)", () => {
 				"https://listenaminute.com:8443/a/accidents.mp3",
 			),
 		).toBe(false);
+	});
+
+	test("every /study-pack-images/... referenced in study-pack seeds exists and covers all 73 reading exercises + manifest", () => {
+		const manifestPath = resolve(
+			import.meta.dirname,
+			"../../db/seed-data/study-packs/reading-illustrations-manifest.json",
+		);
+		const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as Array<{
+			exerciseId: string;
+			packId: string;
+			imageUrl: string;
+			tier: string;
+			width: number;
+			height: number;
+			bytes: number;
+		}>;
+		expect(manifest).toHaveLength(73);
+		const manifestById = new Map(manifest.map((m) => [m.exerciseId, m]));
+
+		let totalReadingExercises = 0;
+		for (const fileName of [
+			"foun-gt1-discipline.json",
+			"first-step-gt2.json",
+		]) {
+			const bundle = loadBundle(fileName);
+			for (const rawExercise of bundle.exercises) {
+				const imageUrl =
+					typeof rawExercise.imageUrl === "string"
+						? rawExercise.imageUrl.trim()
+						: "";
+				if (rawExercise.skill === "reading") {
+					totalReadingExercises++;
+					expect(
+						imageUrl.startsWith("/study-pack-images/"),
+						`${rawExercise.id} must have bundled /study-pack-images/... imageUrl`,
+					).toBe(true);
+					const entry = manifestById.get(rawExercise.id);
+					expect(
+						entry,
+						`Missing manifest entry for ${rawExercise.id}`,
+					).toBeTruthy();
+					expect(entry?.imageUrl).toBe(imageUrl);
+					expect(entry?.packId).toBe(bundle.pack.id);
+					expect(entry?.width).toBe(960);
+					expect(entry?.height).toBe(540);
+					expect(entry?.bytes).toBeLessThanOrEqual(92_160);
+				}
+				if (!imageUrl.startsWith("/study-pack-images/")) continue;
+				const assetPath = resolve(
+					import.meta.dirname,
+					`../../ui/src/assets${imageUrl}`,
+				);
+				expect(
+					existsSync(assetPath),
+					`${rawExercise.id} missing asset at ${assetPath}`,
+				).toBe(true);
+			}
+		}
+		expect(totalReadingExercises).toBe(73);
+		const gt2 = loadBundle("first-step-gt2.json");
+		const b01 = gt2.exercises.find(
+			(ex) => ex.id === "sysex-first-step-gt2-b01",
+		);
+		expect(b01?.imageUrl).toBe(
+			"/study-pack-images/first-step-gt2/b01-disney-middle-east.webp",
+		);
 	});
 });

@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { gradeQuiz } from "@teacher-os/api/lib/grade-quiz";
 import {
 	buildQuizParts,
@@ -7,6 +9,8 @@ import {
 	type QuizPart,
 } from "@teacher-os/api/lib/quiz-parts";
 import * as quizInstructionModule from "@teacher-os/ui/lib/quiz-instruction";
+import { isHtmlRichText } from "@teacher-os/ui/lib/reading-annotations";
+import { sanitizeRichText } from "@teacher-os/ui/lib/rich-text-sanitize";
 import { cleanup, fireEvent, render } from "@testing-library/react";
 import { useState } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -3782,5 +3786,239 @@ describe("QuizPaper — inline answer inputs", () => {
 			).toBeNull();
 			expect(container.textContent).not.toContain("Secret transcript line");
 		});
+	});
+
+	describe("Speaking Word Bank & Answer key filter", () => {
+		it("renders structured Speaking wordBank chips and strips Answer key lines while preserving student notes", () => {
+			const html = renderToStaticMarkup(
+				<QuizPaper
+					detail={baseDetail({
+						skill: "speaking",
+						type: "hometown",
+						passage: "",
+						intro:
+							"<p>Trả lời theo cấu trúc <strong>A → R → E</strong>.</p><p>Answer key: Yes, I live in Hanoi.</p>",
+						prompt: "<p>Where is your hometown?</p>",
+						wordBank: ["come from + city/country", "be born and raised in …"],
+						note: "<p>Nói tự nhiên, không đọc giấy.</p><p>Teacher's note: Push for Reason.</p>",
+					})}
+					parts={[]}
+					answers={{}}
+					onAnswer={vi.fn()}
+					currentQuestion={null}
+				/>,
+			);
+
+			expect(html).toContain('data-testid="speaking-word-bank"');
+			expect(html).toContain("Chunks gợi ý");
+			expect(html).toContain("Word Bank");
+			expect(html).toContain("2 cụm");
+			expect(html).toContain("<strong>A → R → E</strong>");
+			expect(html).toContain("Nói tự nhiên, không đọc giấy.");
+			expect(html).not.toContain("Answer key:");
+			expect(html).not.toContain("Teacher's note:");
+		});
+
+		it("extracts legacy Lesson 1 Homework 5.1 12 chunks into SpeakingWordBankCard and hides Answer key", () => {
+			const legacyNote = [
+				"Chunks gợi ý (Word Bank): come from + city/country · live in + city/area · be born and raised in … · know sb for + time period · a close-knit family · share the same + noun with sb · be a huge fan of … · enjoy + N/V-ing · major in + field · dream of becoming a … · be known for … · a peaceful / vibrant atmosphere.",
+				"Answer key: My hometown is a peaceful city in northern Vietnam.",
+			].join("\n");
+
+			const html = renderToStaticMarkup(
+				<QuizPaper
+					detail={baseDetail({
+						skill: "speaking",
+						type: "hometown",
+						passage: "",
+						intro: "<p>Record 4 answers in one clip.</p>",
+						prompt: "<p>Tell me about your hometown and family.</p>",
+						note: legacyNote,
+					})}
+					parts={[]}
+					answers={{}}
+					onAnswer={vi.fn()}
+					currentQuestion={null}
+				/>,
+			);
+
+			expect(html).toContain('data-testid="speaking-word-bank"');
+			expect(html).toContain("12 cụm");
+			expect(html).toContain("a close-knit family");
+			expect(html).toContain("a peaceful / vibrant atmosphere");
+			expect(html).not.toContain("Answer key:");
+			expect(html).not.toContain("northern Vietnam");
+			expect(html).not.toContain("Chunks gợi ý (Word Bank):");
+		});
+	});
+});
+
+describe("QuizPaper — Foun/GT1 grammar guide rich HTML formatting", () => {
+	const TARGET_GRAMMAR_IDS = [
+		"sysex-foun-gt1-b13",
+		"sysex-foun-gt1-b16",
+		"sysex-foun-gt1-b19",
+		"sysex-foun-gt1-b23",
+		"sysex-foun-gt1-b47",
+		"sysex-foun-gt1-b50",
+		"sysex-foun-gt1-b53",
+		"sysex-foun-gt1-b54",
+	] as const;
+
+	const loadGrammarExercises = () => {
+		const jsonPath = resolve(
+			import.meta.dirname,
+			"../../../../db/seed-data/study-packs/foun-gt1-discipline.json",
+		);
+		const bundle = JSON.parse(readFileSync(jsonPath, "utf8")) as {
+			exercises: Array<{
+				id: string;
+				skill: string;
+				type: string;
+				intro: string;
+				passage: string;
+				questions: Array<{
+					stem: string;
+					opts?: string[] | null;
+					type?: string;
+				}>;
+			}>;
+		};
+		return new Map(bundle.exercises.map((ex) => [ex.id, ex]));
+	};
+
+	it("renders all 8 target Foun/GT1 grammar guides as idempotent sanitized HTML with bold headings and key formulas", () => {
+		const byId = loadGrammarExercises();
+
+		for (const id of TARGET_GRAMMAR_IDS) {
+			const ex = byId.get(id);
+			expect(ex, `${id} missing from foun-gt1-discipline.json`).toBeDefined();
+			if (!ex) continue;
+
+			expect(isHtmlRichText(ex.passage), `${id} should detect as HTML`).toBe(
+				true,
+			);
+			expect(
+				sanitizeRichText(ex.passage),
+				`${id} should round-trip sanitizeRichText identically`,
+			).toBe(ex.passage);
+		}
+
+		for (const [id, listTag] of [
+			["sysex-foun-gt1-b13", "ul"],
+			["sysex-foun-gt1-b47", "ol"],
+		] as const) {
+			const ex = byId.get(id);
+			expect(ex).toBeDefined();
+			if (!ex) continue;
+
+			const part: QuizPart = {
+				id: "part-grammar",
+				label: "Questions 1–1",
+				qStart: 1,
+				typeId: ex.type,
+				questions: ex.questions.slice(0, 1).map((q, index) => ({
+					q: index,
+					number: index + 1,
+					stem: q.stem,
+					opts: q.opts ?? null,
+					type: q.type ?? ex.type,
+				})),
+			};
+
+			const { container } = render(
+				<QuizPaper
+					detail={baseDetail({
+						skill: "grammar",
+						type: ex.type,
+						intro: ex.intro,
+						passage: ex.passage,
+					})}
+					parts={[part]}
+					answers={{}}
+					onAnswer={vi.fn()}
+					currentQuestion={null}
+				/>,
+			);
+
+			expect(container.querySelectorAll("h3").length).toBeGreaterThanOrEqual(1);
+			expect(
+				container.querySelectorAll("strong").length,
+			).toBeGreaterThanOrEqual(3);
+			expect(container.querySelectorAll("em").length).toBeGreaterThanOrEqual(1);
+			expect(container.querySelectorAll(`${listTag} > li`).length).toBe(4);
+		}
+	});
+
+	it("renders reading passage illustration in non-split fallback and omits when hidePassage is true or diagram type", () => {
+		const bundledPath =
+			"/study-pack-images/first-step-gt2/b01-disney-middle-east.webp";
+		const part: QuizPart = {
+			id: "part-1",
+			label: "Questions 1–1",
+			qStart: 1,
+			typeId: "tfng",
+			questions: [
+				{
+					q: 0,
+					number: 1,
+					stem: "Disney will open a park in Abu Dhabi.",
+					opts: null,
+					type: "tfng",
+				},
+			],
+		};
+
+		const { rerender, queryByRole } = render(
+			<QuizPaper
+				detail={baseDetail({
+					skill: "reading",
+					type: "tfng",
+					passage: "<p>Yas Island in Abu Dhabi.</p>",
+					imageUrl: bundledPath,
+				})}
+				parts={[part]}
+				answers={{}}
+				onAnswer={vi.fn()}
+				currentQuestion={null}
+			/>,
+		);
+		expect(queryByRole("img", { name: "Hình minh hoạ bài đọc" })).toBeTruthy();
+
+		// Hidden in split-pane fallback mode (hidePassage=true) so QuizReadingSplitLayout owns it
+		rerender(
+			<QuizPaper
+				detail={baseDetail({
+					skill: "reading",
+					type: "tfng",
+					passage: "<p>Yas Island in Abu Dhabi.</p>",
+					imageUrl: bundledPath,
+				})}
+				parts={[part]}
+				answers={{}}
+				onAnswer={vi.fn()}
+				currentQuestion={null}
+				hidePassage
+			/>,
+		);
+		expect(queryByRole("img")).toBeNull();
+
+		// Diagram exercises keep diagram rendering rather than duplicating as reading illustration
+		rerender(
+			<QuizPaper
+				detail={baseDetail({
+					skill: "reading",
+					type: "diagram",
+					passage: "<p>Label the diagram below.</p>",
+					imageUrl: "https://cdn.example.com/diagram.png",
+				})}
+				parts={[{ ...part, typeId: "diagram" }]}
+				answers={{}}
+				onAnswer={vi.fn()}
+				currentQuestion={null}
+			/>,
+		);
+		expect(queryByRole("img", { name: "Hình minh hoạ bài đọc" })).toBeNull();
+		expect(queryByRole("img", { name: "Ảnh đề bài" })).toBeTruthy();
 	});
 });

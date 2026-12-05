@@ -1,6 +1,6 @@
-import { isAssignmentImageUrl } from "@teacher-os/api/contracts";
 import { Button } from "@teacher-os/ui/components/web-kit/button";
 import { isValidPin, pointerToPercent } from "@teacher-os/ui/lib/image-pin";
+import { resolveAssignmentImageSrc } from "@teacher-os/ui/lib/study-pack-images";
 import { cn } from "@teacher-os/ui/lib/utils";
 import { useRef, useState } from "react";
 import type { QuestionItem } from "./assignment-presets";
@@ -32,10 +32,9 @@ export function PinEditor({
 	onSelect: (index: number) => void;
 }) {
 	const boxRef = useRef<HTMLDivElement | null>(null);
-	const [broken, setBroken] = useState(false);
-	const safeUrl = imageUrl.trim();
-	const showImage =
-		safeUrl.length > 0 && isAssignmentImageUrl(safeUrl) && !broken;
+	const [failedSrc, setFailedSrc] = useState<string | null>(null);
+	const resolvedUrl = resolveAssignmentImageSrc(imageUrl);
+	const showImage = resolvedUrl.length > 0 && failedSrc !== resolvedUrl;
 
 	const placePin = (clientX: number, clientY: number) => {
 		const box = boxRef.current?.getBoundingClientRect();
@@ -101,12 +100,12 @@ export function PinEditor({
 					className="relative w-fit max-w-full cursor-crosshair overflow-hidden rounded-md border border-border"
 				>
 					<img
-						src={safeUrl}
+						src={resolvedUrl}
 						alt="Ảnh đề"
 						className="block max-h-72 w-auto max-w-full"
 						referrerPolicy="no-referrer"
 						loading="lazy"
-						onError={() => setBroken(true)}
+						onError={() => setFailedSrc(resolvedUrl)}
 					/>
 					{items.map((item, index) =>
 						isValidPin(item.pin) ? (
@@ -140,7 +139,7 @@ export function PinEditor({
 					role="status"
 					className="rounded-md border border-destructive/30 bg-muted p-2 text-destructive text-xs"
 				>
-					{safeUrl
+					{resolvedUrl
 						? "Ảnh không tải được — kiểm tra lại link. Bạn vẫn nhập đáp án dạng text bên dưới."
 						: "Dán link ảnh (https) để bắt đầu đặt ghim nhãn."}
 				</div>

@@ -7,6 +7,7 @@ import {
 	ASSIGNMENT_PART_TYPES,
 	ASSIGNMENT_SKILLS,
 	ASSIGNMENT_TEST_PRESETS,
+	ASSIGNMENT_WORD_BANK_MAX,
 	type AssignmentSkill,
 	answerKindByType,
 	PRACTICE_SKILLS,
@@ -44,6 +45,7 @@ export interface McpAssignmentCatalog {
 	bands: readonly string[];
 	fullTestSkills: readonly string[];
 	optionBankMaxItems: number;
+	wordBankMaxItems: number;
 	rules: {
 		defaultStatus: "draft";
 		gapBlankMarker: "____ (exact 1 per gap stem)";
@@ -115,11 +117,19 @@ export function buildAssignmentCatalog(
 		bands: ASSIGNMENT_BANDS,
 		fullTestSkills: PRACTICE_SKILLS,
 		optionBankMaxItems: ASSIGNMENT_OPTION_BANK_MAX,
+		wordBankMaxItems: ASSIGNMENT_WORD_BANK_MAX,
 		rules: {
 			defaultStatus: "draft",
 			gapBlankMarker: "____ (exact 1 per gap stem)",
 			richTextFields: ["prompt", "passage", "intro", "transcript", "note"],
-			plainTextFields: ["cueTopic", "cuePoints", "stem", "answer", "alts"],
+			plainTextFields: [
+				"cueTopic",
+				"cuePoints",
+				"stem",
+				"answer",
+				"alts",
+				"wordBank",
+			],
 			imageUrlPattern: "https://... (max 500 chars)",
 			mediaNotice:
 				"Listening audio files and Diagram/Map images + pin coordinates cannot be uploaded via MCP; prompts created without required media stay in draft so teachers can upload media on the web.",

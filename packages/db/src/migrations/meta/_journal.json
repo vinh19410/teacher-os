@@ -778,6 +778,62 @@
       "when": 1796132394688,
       "tag": "0110_attendance_absence_shift",
       "breakpoints": true
+    },
+    {
+      "idx": 111,
+      "version": "6",
+      "when": 1796283503525,
+      "tag": "0111_vocab_review_log_student_deck_reviewed_idx",
+      "breakpoints": true
+    },
+    {
+      "idx": 112,
+      "version": "6",
+      "when": 1796286300463,
+      "tag": "0112_class_assignment_due_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 113,
+      "version": "6",
+      "when": 1796379511680,
+      "tag": "0113_format_foun_gt1_grammar_guides",
+      "breakpoints": true
+    },
+    {
+      "idx": 114,
+      "version": "6",
+      "when": 1796386652912,
+      "tag": "0114_assignment_prompt_word_bank",
+      "breakpoints": true
+    },
+    {
+      "idx": 115,
+      "version": "6",
+      "when": 1796392010811,
+      "tag": "0115_study_pack_exercise_image_url",
+      "breakpoints": true
+    },
+    {
+      "idx": 116,
+      "version": "6",
+      "when": 1796392022814,
+      "tag": "0116_backfill_disney_reading_illustration",
+      "breakpoints": true
+    },
+    {
+      "idx": 117,
+      "version": "6",
+      "when": 1796409488273,
+      "tag": "0117_vocab_word_image_and_synonyms",
+      "breakpoints": true
+    },
+    {
+      "idx": 118,
+      "version": "6",
+      "when": 1796410606408,
+      "tag": "0118_backfill_reading_illustrations",
+      "breakpoints": true
     }
   ]
 }

@@ -1,15 +1,41 @@
-import type {
-	VocabEntryType,
-	VocabTeacherWord,
+import {
+	QUIZ_MEDIA_MAX_BYTES,
+	splitVocabSynonymsText,
+	VOCAB_SYNONYM_MAX_LENGTH,
+	VOCAB_SYNONYMS_MAX_COUNT,
+	type VocabEntryType,
+	type VocabTeacherWord,
 } from "@teacher-os/api/contracts";
-import { QUIZ_MEDIA_MAX_BYTES } from "@teacher-os/api/contracts";
-import type { QuizMediaRejectReason } from "@teacher-os/api/lib/quiz-media";
+import {
+	type QuizMediaRejectReason,
+	sanitizeMediaFileName,
+} from "@teacher-os/api/lib/quiz-media";
+import {
+	resolveVocabImageMimeType,
+	VOCAB_IMAGE_MAX_BYTES,
+	VOCAB_IMAGE_MIME,
+} from "@teacher-os/api/lib/vocab-media";
 import { LIBRARY_AUDIO_MIME } from "@teacher-os/api/library-contracts";
 import { MediaDropzone } from "@teacher-os/ui/components/quiz/media-dropzone";
-import { useState } from "react";
+import {
+	ImagePlusIcon,
+	SquareIcon,
+	Trash2Icon,
+	Volume2Icon,
+	XIcon,
+} from "lucide-react";
+import {
+	type DragEvent,
+	type KeyboardEvent,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import { toast } from "sonner";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/field";
+import { getApiBaseUrl } from "@/lib/repos/api-base-url";
 
 const VOCAB_AUDIO_ACCEPT = [
 	...Object.keys(LIBRARY_AUDIO_MIME),
@@ -23,6 +49,14 @@ const VOCAB_AUDIO_ACCEPT = [
 	".opus",
 	".webm",
 	".weba",
+].join(",");
+
+const VOCAB_IMAGE_ACCEPT = [
+	...Object.keys(VOCAB_IMAGE_MIME),
+	".png",
+	".jpg",
+	".jpeg",
+	".webp",
 ].join(",");
 
 export function vocabAudioRejectMessage(
@@ -43,10 +77,81 @@ export function vocabAudioRejectMessage(
 			return "Định dạng âm thanh không hỗ trợ (chỉ nhận MP3, M4A, WAV, AAC, OGG, WEBM).";
 	}
 }
+
+export function vocabImageRejectMessage(
+	reason: QuizMediaRejectReason,
+): string | null {
+	switch (reason) {
+		case "none":
+			return null;
+		case "multiple":
+			return "Chỉ tải lên được 1 file ảnh mỗi lần.";
+		case "size":
+			return "Dung lượng file ảnh vượt quá 5 MB.";
+		case "empty":
+			return "File ảnh rỗng.";
+		case "name":
+			return "Tên file ảnh không hợp lệ (tối đa 200 ký tự).";
+		case "type":
+			return "Định dạng ảnh không hỗ trợ (chỉ nhận PNG, JPG, JPEG, WEBP).";
+	}
+}
+
+function validateVocabImageFiles(
+	files: ArrayLike<File>,
+): { ok: true; file: File } | { ok: false; reason: QuizMediaRejectReason } {
+	if (files.length === 0) return { ok: false, reason: "none" };
+	const file = files.length === 1 ? files[0] : undefined;
+	if (!file) return { ok: false, reason: "multiple" };
+	if (sanitizeMediaFileName(file.name) === null) {
+		return { ok: false, reason: "name" };
+	}
+	if (resolveVocabImageMimeType(file.name, file.type) === null) {
+		return { ok: false, reason: "type" };
+	}
+	if (file.size === 0) return { ok: false, reason: "empty" };
+	if (file.size > VOCAB_IMAGE_MAX_BYTES) return { ok: false, reason: "size" };
+	return { ok: true, file };
+}
+
+function synonymsEqual(a: readonly string[], b: readonly string[]): boolean {
+	if (a.length !== b.length) return false;
+	return a.every((val, idx) => val === b[idx]);
+}
+
+function mergeSynonymDraft(
+	current: readonly string[],
+	draft: string,
+): { next: string[]; error: string | null } {
+	const incoming = splitVocabSynonymsText(draft);
+	if (incoming.length === 0) return { next: [...current], error: null };
+	const seen = new Set(current.map((s) => s.toLocaleLowerCase("en")));
+	const next = [...current];
+	for (const item of incoming) {
+		if (item.length > VOCAB_SYNONYM_MAX_LENGTH) {
+			return {
+				next: [...current],
+				error: `Mỗi từ đồng nghĩa tối đa ${VOCAB_SYNONYM_MAX_LENGTH} ký tự.`,
+			};
+		}
+		const key = item.toLocaleLowerCase("en");
+		if (seen.has(key)) continue;
+		if (next.length >= VOCAB_SYNONYMS_MAX_COUNT) {
+			return {
+				next,
+				error: `Mỗi từ chỉ lưu tối đa ${VOCAB_SYNONYMS_MAX_COUNT} từ đồng nghĩa.`,
+			};
+		}
+		seen.add(key);
+		next.push(item);
+	}
+	return { next, error: null };
+}
+
 /**
- * Một hàng từ vựng trong editor deck (#359): word / IPA / translation
- * editable inline + nút Lưu / Xoá / upload audio. Audio upload dùng
- * media-dropzone và PUT trực tiếp lên kernel route (không qua command bus).
+ * Một hàng từ vựng trong editor deck (#359, #1149): word / IPA / pos /
+ * translation / example / synonyms editable inline + nghe thử/upload/xoá audio
+ * + xem trước/upload/xoá ảnh minh họa.
  */
 export function VocabWordRow({
 	row,
@@ -54,14 +159,21 @@ export function VocabWordRow({
 	onSave,
 	onRemove,
 	onUploadAudio,
+	onDeleteAudio,
+	onUploadImage,
+	onDeleteImage,
 }: {
 	row: VocabTeacherWord;
 	saving: boolean;
 	onSave: (row: VocabTeacherWord) => Promise<void>;
 	onRemove: (wordId: string) => Promise<void>;
 	onUploadAudio: (wordId: string, file: File) => Promise<"ok" | "error">;
+	onDeleteAudio?: (wordId: string) => Promise<"ok" | "error">;
+	onUploadImage?: (wordId: string, file: File) => Promise<"ok" | "error">;
+	onDeleteImage?: (wordId: string) => Promise<"ok" | "error">;
 }) {
 	const initialEntryType: VocabEntryType = row.entryType ?? "word";
+	const initialSynonyms = row.synonyms ?? [];
 	const [prevRow, setPrevRow] = useState(row);
 	const [entryType, setEntryType] = useState<VocabEntryType>(initialEntryType);
 	const [word, setWord] = useState(row.word);
@@ -69,6 +181,20 @@ export function VocabWordRow({
 	const [pos, setPos] = useState(row.pos ?? "");
 	const [translation, setTranslation] = useState(row.translation);
 	const [example, setExample] = useState(row.example ?? "");
+	const [synonyms, setSynonyms] = useState<string[]>(initialSynonyms);
+	const [synonymDraft, setSynonymDraft] = useState("");
+
+	const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
+	const [imageDragging, setImageDragging] = useState(false);
+	const imageDragDepth = useRef(0);
+	const imageInputRef = useRef<HTMLInputElement>(null);
+
+	const [playingAudio, setPlayingAudio] = useState(false);
+	const [loadingAudio, setLoadingAudio] = useState(false);
+	const mountedRef = useRef(true);
+	const audioElementRef = useRef<HTMLAudioElement | null>(null);
+	const audioObjectUrlRef = useRef<string | null>(null);
+	const audioAbortRef = useRef<AbortController | null>(null);
 
 	if (
 		row.entryType !== prevRow.entryType ||
@@ -76,7 +202,8 @@ export function VocabWordRow({
 		row.ipa !== prevRow.ipa ||
 		row.pos !== prevRow.pos ||
 		row.translation !== prevRow.translation ||
-		row.example !== prevRow.example
+		row.example !== prevRow.example ||
+		!synonymsEqual(row.synonyms ?? [], prevRow.synonyms ?? [])
 	) {
 		setPrevRow(row);
 		setEntryType(row.entryType ?? "word");
@@ -85,16 +212,194 @@ export function VocabWordRow({
 		setPos(row.pos ?? "");
 		setTranslation(row.translation);
 		setExample(row.example ?? "");
+		setSynonyms(row.synonyms ?? []);
+		setSynonymDraft("");
 	}
 
 	const isDraft = row.id.startsWith("draft-");
+	const hasAudio = Boolean(row.audioKey || row.audioUrl);
+	const hasImage = Boolean(row.imageKey || row.imageUrl);
+	const imageDisabled = isDraft || saving || !onUploadImage;
+
+	// Tải thumbnail xem trước ảnh khi row có imageKey hoặc imageUrl.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: reload preview image when server imageKey/imageUrl changes
+	useEffect(() => {
+		if (isDraft || !hasImage) {
+			setPreviewImageUrl(null);
+			return;
+		}
+		const controller = new AbortController();
+		let createdUrl: string | null = null;
+		fetch(
+			`${getApiBaseUrl()}/api/kernel/vocab/words/${encodeURIComponent(row.id)}/image`,
+			{
+				credentials: "include",
+				headers: { Accept: "image/*" },
+				signal: controller.signal,
+			},
+		)
+			.then(async (res) => {
+				if (!res.ok) throw new Error(`HTTP ${res.status}`);
+				const blob = await res.blob();
+				if (controller.signal.aborted) return;
+				createdUrl = URL.createObjectURL(blob);
+				setPreviewImageUrl(createdUrl);
+			})
+			.catch(() => {
+				if (!controller.signal.aborted) {
+					setPreviewImageUrl(null);
+				}
+			});
+		return () => {
+			controller.abort();
+			if (createdUrl) {
+				URL.revokeObjectURL(createdUrl);
+			}
+		};
+	}, [hasImage, isDraft, row.id, row.imageKey, row.imageUrl]);
+
+	// Dọn audio playback + blob URL khi unmount hoặc khi audioKey/audioUrl đổi.
+	const stopAudioPreview = () => {
+		audioAbortRef.current?.abort();
+		audioAbortRef.current = null;
+		if (audioElementRef.current) {
+			audioElementRef.current.pause();
+			audioElementRef.current = null;
+		}
+		if (audioObjectUrlRef.current) {
+			URL.revokeObjectURL(audioObjectUrlRef.current);
+			audioObjectUrlRef.current = null;
+		}
+		if (mountedRef.current) {
+			setLoadingAudio(false);
+			setPlayingAudio(false);
+		}
+	};
+
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+			audioAbortRef.current?.abort();
+		};
+	}, []);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: reset cached blob audio when server audio changes or unmounts
+	useEffect(() => {
+		return () => {
+			stopAudioPreview();
+		};
+	}, [row.audioKey, row.audioUrl, row.id]);
+
+	const handleTogglePreviewAudio = async () => {
+		if (playingAudio || loadingAudio) {
+			stopAudioPreview();
+			return;
+		}
+		const controller = new AbortController();
+		audioAbortRef.current = controller;
+		setLoadingAudio(true);
+		try {
+			const res = await fetch(
+				`${getApiBaseUrl()}/api/kernel/vocab/words/${encodeURIComponent(row.id)}/audio`,
+				{
+					credentials: "include",
+					headers: { Accept: "audio/*" },
+					signal: controller.signal,
+				},
+			);
+			if (!res.ok) {
+				if (!controller.signal.aborted && mountedRef.current) {
+					toast.error("Không phát được file âm thanh.");
+				}
+				return;
+			}
+			const blob = await res.blob();
+			if (controller.signal.aborted || !mountedRef.current) {
+				return;
+			}
+			const objectUrl = URL.createObjectURL(blob);
+			if (controller.signal.aborted || !mountedRef.current) {
+				URL.revokeObjectURL(objectUrl);
+				return;
+			}
+			audioObjectUrlRef.current = objectUrl;
+			const audio = new Audio(objectUrl);
+			audioElementRef.current = audio;
+			audio.addEventListener("ended", () => {
+				stopAudioPreview();
+			});
+			setLoadingAudio(false);
+			setPlayingAudio(true);
+			await audio.play();
+		} catch {
+			if (controller.signal.aborted || !mountedRef.current) {
+				return;
+			}
+			stopAudioPreview();
+			toast.error("Không phát được file âm thanh.");
+		} finally {
+			if (audioAbortRef.current === controller) {
+				audioAbortRef.current = null;
+				if (mountedRef.current) {
+					setLoadingAudio(false);
+				}
+			}
+		}
+	};
+
+	const handlePickedImageFiles = (files: ArrayLike<File>) => {
+		const validated = validateVocabImageFiles(files);
+		if (validated.ok) {
+			if (onUploadImage) {
+				void onUploadImage(row.id, validated.file);
+			}
+			return;
+		}
+		const msg = vocabImageRejectMessage(validated.reason);
+		if (msg) toast.error(msg);
+	};
+
+	const handleImageDrop = (event: DragEvent<HTMLDivElement>) => {
+		event.preventDefault();
+		imageDragDepth.current = 0;
+		setImageDragging(false);
+		if (imageDisabled) return;
+		handlePickedImageFiles(event.dataTransfer.files);
+	};
+
+	const handleImageKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+		if (event.key === "Enter" || event.key === " ") {
+			event.preventDefault();
+			if (!imageDisabled) imageInputRef.current?.click();
+		}
+	};
+
+	const commitSynonymDraft = (overrideText?: string): string[] => {
+		const raw = overrideText ?? synonymDraft;
+		if (raw.trim().length === 0) return synonyms;
+		const merged = mergeSynonymDraft(synonyms, raw);
+		if (merged.error) {
+			toast.error(merged.error);
+		}
+		setSynonyms(merged.next);
+		setSynonymDraft("");
+		return merged.next;
+	};
+
+	const handleRemoveSynonym = (target: string) => {
+		setSynonyms((prev) => prev.filter((item) => item !== target));
+	};
+
 	const dirty =
 		entryType !== initialEntryType ||
 		word !== row.word ||
 		ipa !== (row.ipa ?? "") ||
 		pos !== (row.pos ?? "") ||
 		translation !== row.translation ||
-		example !== (row.example ?? "");
+		example !== (row.example ?? "") ||
+		!synonymsEqual(synonyms, initialSynonyms) ||
+		synonymDraft.trim().length > 0;
 
 	return (
 		<div
@@ -207,16 +512,121 @@ export function VocabWordRow({
 				</div>
 			</div>
 
-			<div className="flex flex-wrap items-center justify-between gap-2">
+			<div className="space-y-1.5">
+				<label
+					htmlFor={`vocab-synonyms-${row.id}`}
+					className="block font-medium text-muted-foreground text-xs"
+				>
+					Từ đồng nghĩa ({synonyms.length}/{VOCAB_SYNONYMS_MAX_COUNT})
+				</label>
+				{synonyms.length > 0 ? (
+					<div
+						data-testid={`vocab-synonyms-chips-${row.id}`}
+						className="flex flex-wrap gap-1.5"
+					>
+						{synonyms.map((syn) => (
+							<Badge
+								key={syn}
+								variant="secondary"
+								className="gap-1 pr-1 font-normal"
+							>
+								<span>{syn}</span>
+								<button
+									type="button"
+									aria-label={`Xoá từ đồng nghĩa ${syn}`}
+									data-testid={`vocab-remove-synonym-${row.id}-${syn}`}
+									onClick={() => handleRemoveSynonym(syn)}
+									className="rounded-sm p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
+								>
+									<XIcon className="size-3" aria-hidden="true" />
+								</button>
+							</Badge>
+						))}
+					</div>
+				) : null}
+				<Input
+					id={`vocab-synonyms-${row.id}`}
+					data-testid={`vocab-synonyms-${row.id}`}
+					maxLength={VOCAB_SYNONYM_MAX_LENGTH * 3}
+					value={synonymDraft}
+					onChange={(e) => {
+						const val = e.target.value;
+						if (val.includes(",") || val.includes(";")) {
+							commitSynonymDraft(val);
+						} else {
+							setSynonymDraft(val);
+						}
+					}}
+					onKeyDown={(e) => {
+						if (e.key === "Enter") {
+							e.preventDefault();
+							commitSynonymDraft();
+						}
+					}}
+					onBlur={() => {
+						commitSynonymDraft();
+					}}
+					placeholder="Nhập từ đồng nghĩa, nhấn Enter hoặc dấu phẩy (VD: tough, adaptable)"
+					className="mt-1"
+				/>
+			</div>
+
+			<div className="grid grid-cols-1 gap-3 border-border border-t pt-3 sm:grid-cols-2">
 				<div className="flex flex-col gap-1.5">
-					{row.audioKey || row.audioUrl ? (
-						<p className="font-medium text-primary text-xs">Đã có audio</p>
-					) : null}
+					<div className="flex flex-wrap items-center justify-between gap-2">
+						<span className="font-medium text-muted-foreground text-xs">
+							Âm thanh
+						</span>
+						{hasAudio ? (
+							<div className="flex items-center gap-1.5">
+								<span className="font-medium text-primary text-xs">
+									Đã có audio
+								</span>
+								<Button
+									type="button"
+									size="sm"
+									variant="outline"
+									data-testid={`vocab-preview-audio-${row.id}`}
+									disabled={saving}
+									onClick={() => void handleTogglePreviewAudio()}
+								>
+									{playingAudio ? (
+										<>
+											<SquareIcon className="size-3" aria-hidden="true" />
+											Dừng
+										</>
+									) : (
+										<>
+											<Volume2Icon className="size-3" aria-hidden="true" />
+											Nghe thử
+										</>
+									)}
+								</Button>
+								{onDeleteAudio ? (
+									<Button
+										type="button"
+										size="icon-sm"
+										variant="ghost"
+										aria-label="Xoá audio"
+										data-testid={`vocab-delete-audio-${row.id}`}
+										disabled={saving}
+										onClick={() => void onDeleteAudio(row.id)}
+									>
+										<Trash2Icon className="size-3.5" aria-hidden="true" />
+									</Button>
+								) : null}
+							</div>
+						) : null}
+					</div>
 					<MediaDropzone
 						accept={VOCAB_AUDIO_ACCEPT}
 						maxBytes={QUIZ_MEDIA_MAX_BYTES}
 						disabled={isDraft || saving}
-						hint="MP3/M4A/WAV · tối đa 50 MB"
+						hint={
+							isDraft
+								? "Lưu từ trước khi tải audio"
+								: "MP3/M4A/WAV · tối đa 50 MB"
+						}
 						onFile={(file) => void onUploadAudio(row.id, file)}
 						onReject={(reason) => {
 							const message = vocabAudioRejectMessage(reason);
@@ -225,35 +635,141 @@ export function VocabWordRow({
 					/>
 				</div>
 
-				<div className="flex gap-2">
-					<Button
-						size="sm"
-						data-testid={`vocab-save-word-${row.id}`}
-						disabled={!dirty || saving || word.trim().length === 0}
-						onClick={() =>
-							void onSave({
-								...row,
-								entryType,
-								word,
-								ipa: ipa.trim() ? ipa.trim() : null,
-								pos: pos.trim() ? pos.trim() : null,
-								translation,
-								example: example.trim() ? example.trim() : null,
-							})
-						}
-					>
-						{saving ? "Đang lưu..." : isDraft ? "Thêm" : "Lưu"}
-					</Button>
-					<Button
-						size="sm"
-						variant="ghost"
-						data-testid={`vocab-remove-word-${row.id}`}
-						disabled={saving}
-						onClick={() => void onRemove(row.id)}
-					>
-						Xoá
-					</Button>
+				<div className="flex flex-col gap-1.5">
+					<div className="flex flex-wrap items-center justify-between gap-2">
+						<span className="font-medium text-muted-foreground text-xs">
+							Hình ảnh minh họa
+						</span>
+						{hasImage ? (
+							<div className="flex items-center gap-1.5">
+								<span className="font-medium text-primary text-xs">
+									Đã có ảnh
+								</span>
+								{onDeleteImage ? (
+									<Button
+										type="button"
+										size="icon-sm"
+										variant="ghost"
+										aria-label="Xoá ảnh minh họa"
+										data-testid={`vocab-delete-image-${row.id}`}
+										disabled={saving}
+										onClick={() => void onDeleteImage(row.id)}
+									>
+										<Trash2Icon className="size-3.5" aria-hidden="true" />
+									</Button>
+								) : null}
+							</div>
+						) : null}
+					</div>
+					<div className="flex items-start gap-2.5">
+						{previewImageUrl ? (
+							<img
+								src={previewImageUrl}
+								alt={row.word || "Ảnh minh họa"}
+								data-testid={`vocab-image-preview-${row.id}`}
+								className="size-16 shrink-0 rounded-md border border-border bg-muted object-cover"
+							/>
+						) : null}
+						{/* biome-ignore lint/a11y/useSemanticElements: dropzone chứa nút chọn ảnh và nhận kéo-thả */}
+						<div
+							role="button"
+							tabIndex={imageDisabled ? -1 : 0}
+							aria-disabled={imageDisabled || undefined}
+							aria-label="Tải ảnh minh họa (PNG, JPG, WEBP)"
+							data-testid={`vocab-image-dropzone-${row.id}`}
+							onClick={() => {
+								if (!imageDisabled) imageInputRef.current?.click();
+							}}
+							onKeyDown={handleImageKeyDown}
+							onDragEnter={(e) => {
+								e.preventDefault();
+								if (imageDisabled) return;
+								imageDragDepth.current += 1;
+								setImageDragging(true);
+							}}
+							onDragOver={(e) => e.preventDefault()}
+							onDragLeave={() => {
+								imageDragDepth.current = Math.max(
+									0,
+									imageDragDepth.current - 1,
+								);
+								if (imageDragDepth.current === 0) setImageDragging(false);
+							}}
+							onDrop={handleImageDrop}
+							className={`flex min-w-0 flex-1 flex-col items-center justify-center gap-1.5 rounded-[var(--radius-lg)] border-2 border-dashed px-4 py-5 text-center transition-colors focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none ${
+								imageDragging
+									? "border-primary border-solid bg-primary/5"
+									: "border-border bg-muted hover:border-primary/60"
+							} ${
+								imageDisabled
+									? "cursor-not-allowed opacity-60"
+									: "cursor-pointer"
+							}`}
+						>
+							<ImagePlusIcon
+								aria-hidden="true"
+								className="size-5 text-muted-foreground"
+							/>
+							<p className="text-foreground text-xs">
+								{imageDragging ? "Thả ảnh vào đây" : "Chọn hoặc kéo thả ảnh"}
+							</p>
+							<p className="text-[11px] text-muted-foreground">
+								{isDraft
+									? "Lưu từ trước khi tải ảnh"
+									: "PNG/JPG/WEBP · tối đa 5 MB"}
+							</p>
+							<input
+								ref={imageInputRef}
+								type="file"
+								accept={VOCAB_IMAGE_ACCEPT}
+								disabled={imageDisabled}
+								hidden
+								tabIndex={-1}
+								data-testid={`vocab-image-input-${row.id}`}
+								onClick={(e) => e.stopPropagation()}
+								onChange={(e) => {
+									const files = e.target.files;
+									if (files && files.length > 0) {
+										handlePickedImageFiles(files);
+									}
+									e.target.value = "";
+								}}
+							/>
+						</div>
+					</div>
 				</div>
+			</div>
+
+			<div className="flex justify-end gap-2">
+				<Button
+					size="sm"
+					data-testid={`vocab-save-word-${row.id}`}
+					disabled={!dirty || saving || word.trim().length === 0}
+					onClick={() => {
+						const finalSynonyms = commitSynonymDraft();
+						void onSave({
+							...row,
+							entryType,
+							word,
+							ipa: ipa.trim() ? ipa.trim() : null,
+							pos: pos.trim() ? pos.trim() : null,
+							translation,
+							example: example.trim() ? example.trim() : null,
+							synonyms: finalSynonyms,
+						});
+					}}
+				>
+					{saving ? "Đang lưu..." : isDraft ? "Thêm" : "Lưu"}
+				</Button>
+				<Button
+					size="sm"
+					variant="ghost"
+					data-testid={`vocab-remove-word-${row.id}`}
+					disabled={saving}
+					onClick={() => void onRemove(row.id)}
+				>
+					Xoá
+				</Button>
 			</div>
 		</div>
 	);

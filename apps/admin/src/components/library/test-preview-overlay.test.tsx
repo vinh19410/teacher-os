@@ -521,4 +521,40 @@ describe("TestPreviewOverlay (#433)", () => {
 			vi.unstubAllGlobals();
 		}
 	});
+
+	it("hiển thị ảnh minh hoạ bài đọc trong split layout khi có imageUrl hợp lệ", async () => {
+		const illustratedTab = tab(1, {
+			view: {
+				detail: {
+					skill: "reading",
+					type: "tfng",
+					band: "6.0",
+					intro: "",
+					prompt: "",
+					passage: "<p>Disney on Yas Island.</p>",
+					cueTopic: "",
+					cuePoints: "",
+					audioName: "",
+					imageUrl:
+						"/study-pack-images/first-step-gt2/b01-disney-middle-east.webp",
+					optionBank: [],
+				},
+				parts: buildQuizParts(
+					[question("Disney is building a park in Abu Dhabi.", "tfng")],
+					"tfng",
+					"",
+					0,
+				),
+				unsupportedGroupFlags: [],
+			},
+		});
+		const rendered = await setup([illustratedTab], "p1");
+		try {
+			const imgs = rendered.container.querySelectorAll("img");
+			expect(imgs).toHaveLength(1);
+			expect(imgs[0]?.getAttribute("alt")).toBe("Hình minh hoạ Passage 1");
+		} finally {
+			await rendered.unmount();
+		}
+	});
 });

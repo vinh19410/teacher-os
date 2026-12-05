@@ -3,7 +3,8 @@ import type {
 	KernelVocabGroupRow,
 } from "@teacher-os/api/contracts";
 import { formatVocabLessonDeckTitle } from "@teacher-os/api/lib/vocab-csv";
-import { useId, useMemo, useState } from "react";
+import { Check, Link2 } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -11,12 +12,15 @@ import { Input, Select } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
 import { SectionLabel } from "@/components/ui/section-label";
 import { useData } from "@/lib/data-store";
+import { buildStudentVocabDeckUrl } from "@/lib/student-portal-url";
 import { VocabCsvImportDialog } from "./vocab-csv-import-dialog";
 import { VocabDeckEditorDialog } from "./vocab-deck-editor";
 import { VocabGroupManagerModal } from "./vocab-group-manager-modal";
 import { VocabGroupSelectField } from "./vocab-group-select-field";
 import { VocabLibraryDialog } from "./vocab-library-dialog";
 import { VocabSuggestDialog } from "./vocab-suggest-dialog";
+
+const COPY_FEEDBACK_DURATION_MS = 2000;
 
 function formatDeckLessonMeta(
 	lessonNumber: number | null | undefined,
@@ -178,6 +182,8 @@ function DeckListRow({
 	sourceBadgeLabel,
 	groupName,
 	pendingCount,
+	copied,
+	onCopyLink,
 	onSuggest,
 	onRename,
 	onEdit,
@@ -187,18 +193,24 @@ function DeckListRow({
 	sourceBadgeLabel: string;
 	groupName: string | null;
 	pendingCount: number;
+	copied: boolean;
+	onCopyLink?: (deck: { id: string; title: string }) => void;
 	onSuggest: (deck: { id: string; title: string }) => void;
 	onRename: (deck: KernelVocabDeckRow) => void;
 	onEdit: (deckId: string) => void;
 	onDelete: (deck: { id: string; title: string }) => void;
 }) {
 	const lessonMeta = formatDeckLessonMeta(deck.lessonNumber, deck.topic);
+	const canCopyStudentLink =
+		Boolean(onCopyLink) &&
+		typeof deck.classId === "string" &&
+		deck.classId.trim().length > 0;
 	return (
 		<div
 			data-testid={`vocab-deck-row-${deck.id}`}
 			className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-muted/50"
 		>
-			<div className="min-w-0">
+			<div className="min-w-0 max-w-full">
 				<div className="flex flex-wrap items-center gap-2">
 					<p className="truncate font-medium text-foreground text-sm">
 						{deck.title}
@@ -247,6 +259,27 @@ function DeckListRow({
 				</p>
 			</div>
 			<div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+				{canCopyStudentLink && onCopyLink ? (
+					<Button
+						type="button"
+						size="sm"
+						variant="secondary"
+						data-testid={`vocab-copy-link-deck-${deck.id}`}
+						aria-label={
+							copied
+								? `Đã sao chép link bộ từ ${deck.title}`
+								: `Sao chép link bộ từ ${deck.title}`
+						}
+						onClick={() => onCopyLink({ id: deck.id, title: deck.title })}
+					>
+						{copied ? (
+							<Check aria-hidden="true" className="size-3.5" />
+						) : (
+							<Link2 aria-hidden="true" className="size-3.5" />
+						)}
+						{copied ? "Đã sao chép" : "Sao chép link"}
+					</Button>
+				) : null}
 				<Button
 					size="sm"
 					variant="secondary"
@@ -486,6 +519,75 @@ export function VocabDeckList({ classId = null }: { classId?: string | null }) {
 		id: string;
 		title: string;
 	} | null>(null);
+	const [copiedDeckId, setCopiedDeckId] = useState<string | null>(null);
+	const [copyLiveStatus, setCopyLiveStatus] = useState("");
+	const copiedDeckIdRef = useRef<string | null>(null);
+	const copyResetTimerRef = useRef<number | null>(null);
+	const copySeqRef = useRef(0);
+	const mountedRef = useRef(true);
+
+	const clearCopyFeedback = () => {
+		copySeqRef.current += 1;
+		if (copyResetTimerRef.current !== null) {
+			window.clearTimeout(copyResetTimerRef.current);
+			copyResetTimerRef.current = null;
+		}
+		copiedDeckIdRef.current = null;
+		setCopiedDeckId(null);
+		setCopyLiveStatus("");
+	};
+
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+			if (copyResetTimerRef.current !== null) {
+				window.clearTimeout(copyResetTimerRef.current);
+				copyResetTimerRef.current = null;
+			}
+		};
+	}, []);
+
+	const handleCopyDeckLink = async (deck: { id: string; title: string }) => {
+		const url = buildStudentVocabDeckUrl(deck.id);
+		if (!url) {
+			clearCopyFeedback();
+			toast.error("Không thể tạo link cho bộ từ vựng này.");
+			return;
+		}
+		const clipboard =
+			typeof navigator !== "undefined" ? navigator.clipboard : undefined;
+		if (!clipboard || typeof clipboard.writeText !== "function") {
+			clearCopyFeedback();
+			toast.error("Trình duyệt không cho phép sao chép tự động.");
+			return;
+		}
+		copySeqRef.current += 1;
+		const seq = copySeqRef.current;
+		try {
+			await clipboard.writeText(url);
+			if (!mountedRef.current || seq !== copySeqRef.current) return;
+			if (copyResetTimerRef.current !== null) {
+				window.clearTimeout(copyResetTimerRef.current);
+				copyResetTimerRef.current = null;
+			}
+			copiedDeckIdRef.current = deck.id;
+			setCopiedDeckId(deck.id);
+			setCopyLiveStatus(`Đã sao chép link bộ từ ${deck.title}.`);
+			toast.success(`Đã sao chép link bộ từ "${deck.title}".`);
+			copyResetTimerRef.current = window.setTimeout(() => {
+				if (!mountedRef.current || seq !== copySeqRef.current) return;
+				copiedDeckIdRef.current = null;
+				setCopiedDeckId(null);
+				setCopyLiveStatus("");
+				copyResetTimerRef.current = null;
+			}, COPY_FEEDBACK_DURATION_MS);
+		} catch {
+			if (!mountedRef.current || seq !== copySeqRef.current) return;
+			clearCopyFeedback();
+			toast.error("Trình duyệt không cho phép sao chép tự động.");
+		}
+	};
 
 	const createDraft = useMemo(
 		() => parseDeckMetaDraft(newLessonNumber, newTopic, newTitle),
@@ -631,13 +733,20 @@ export function VocabDeckList({ classId = null }: { classId?: string | null }) {
 
 	const handleDeleteConfirm = async () => {
 		if (!deletingDeck) return;
+		const deletedId = deletingDeck.id;
 		const result = await dispatch({
 			type: "delete-vocab-deck",
-			deckId: deletingDeck.id,
+			deckId: deletedId,
 		});
 		if (result.kind === "refreshed") {
+			if (copiedDeckIdRef.current === deletedId) {
+				clearCopyFeedback();
+			}
 			toast.success(`Đã xoá bộ từ "${deletingDeck.title}".`);
 		} else if (result.kind === "committed") {
+			if (copiedDeckIdRef.current === deletedId) {
+				clearCopyFeedback();
+			}
 			toast.warning(
 				"Đã xoá bộ từ nhưng chưa đồng bộ danh sách — vui lòng tải lại trang.",
 			);
@@ -804,6 +913,9 @@ export function VocabDeckList({ classId = null }: { classId?: string | null }) {
 						const groupName = deck.groupId
 							? (groupNameById.get(deck.groupId) ?? null)
 							: null;
+						const canCopyStudentLink =
+							typeof deck.classId === "string" &&
+							deck.classId.trim().length > 0;
 						return (
 							<DeckListRow
 								key={deck.id}
@@ -811,6 +923,12 @@ export function VocabDeckList({ classId = null }: { classId?: string | null }) {
 								sourceBadgeLabel={sourceBadgeLabel}
 								groupName={groupName}
 								pendingCount={pendingCountByDeckId.get(deck.id) ?? 0}
+								copied={copiedDeckId === deck.id}
+								onCopyLink={
+									canCopyStudentLink
+										? (target) => void handleCopyDeckLink(target)
+										: undefined
+								}
 								onSuggest={setSuggestingDeck}
 								onRename={openRenameModal}
 								onEdit={setEditingDeckId}
@@ -978,6 +1096,13 @@ export function VocabDeckList({ classId = null }: { classId?: string | null }) {
 				classId={targetClassId}
 				onClose={() => setCsvImportOpen(false)}
 			/>
+			<div
+				aria-live="polite"
+				className="sr-only"
+				data-testid="vocab-copy-live-status"
+			>
+				{copyLiveStatus}
+			</div>
 		</Card>
 	);
 }

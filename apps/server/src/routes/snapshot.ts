@@ -4,6 +4,8 @@
  * between the two route files).
  */
 import {
+	ASSIGNMENT_WORD_BANK_ITEM_MAX,
+	ASSIGNMENT_WORD_BANK_MAX,
 	CLASS_TYPES,
 	type ClassType,
 	type KernelLessonRow,
@@ -270,6 +272,41 @@ export function parseOptionBank(
 	} catch {
 		console.warn(
 			`[kernel] invalid assignment prompt option bank JSON for row ${rowId}`,
+		);
+		return [];
+	}
+}
+
+/** Parse and sanitize `word_bank` JSON column with length and item bounds. */
+export function parseWordBank(
+	raw: string | null | undefined,
+	rowId = "unknown",
+): string[] {
+	if (!raw || raw === "[]") return [];
+	try {
+		const parsed: unknown = JSON.parse(raw);
+		if (!Array.isArray(parsed)) {
+			console.warn(
+				`[kernel] invalid assignment prompt word bank JSON for row ${rowId}`,
+			);
+			return [];
+		}
+		const out: string[] = [];
+		for (const item of parsed) {
+			if (typeof item !== "string") continue;
+			const trimmed = item.trim();
+			if (!trimmed) continue;
+			out.push(
+				trimmed.length > ASSIGNMENT_WORD_BANK_ITEM_MAX
+					? trimmed.slice(0, ASSIGNMENT_WORD_BANK_ITEM_MAX).trim()
+					: trimmed,
+			);
+			if (out.length >= ASSIGNMENT_WORD_BANK_MAX) break;
+		}
+		return out;
+	} catch {
+		console.warn(
+			`[kernel] invalid assignment prompt word bank JSON for row ${rowId}`,
 		);
 		return [];
 	}
@@ -985,6 +1022,7 @@ export async function loadSnapshot(
 				imageUrl,
 				questions,
 				optionBank,
+				wordBank,
 				note,
 				status,
 				writingPart,
@@ -1017,6 +1055,7 @@ export async function loadSnapshot(
 				// Phase-02 FR7: legacy rows predate option_bank — parseOptionBank
 				// defaults corrupted/missing values to [].
 				optionBank: parseOptionBank(optionBank, id),
+				wordBank: parseWordBank(wordBank, id),
 				note,
 				status,
 				writing: writingPart

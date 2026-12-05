@@ -46,7 +46,11 @@ import {
 import type { BatchItem } from "drizzle-orm/batch";
 import { z } from "zod";
 import type { Db } from "../../app";
-import { parseOptionBank, parseQuestions } from "../../routes/snapshot";
+import {
+	parseOptionBank,
+	parseQuestions,
+	parseWordBank,
+} from "../../routes/snapshot";
 
 const promptQuestionsSchema = z.array(assignmentQuestionSchema);
 
@@ -136,6 +140,7 @@ function mapPromptRow(row: {
 	imageUrl: string;
 	questions: string;
 	optionBank: string;
+	wordBank?: string;
 	note: string;
 	status: string;
 	writingPart: string | null;
@@ -165,6 +170,7 @@ function mapPromptRow(row: {
 		imageUrl: typeof row.imageUrl === "string" ? row.imageUrl : "",
 		questions: parseQuestions(row.questions, row.id),
 		optionBank: parseOptionBank(row.optionBank, row.id),
+		wordBank: parseWordBank(row.wordBank, row.id),
 		note: row.note,
 		status: row.status,
 		writing: row.writingPart
@@ -289,6 +295,8 @@ export async function createAssignmentPrompt(
 			imageUrl: data.imageUrl,
 			questions: JSON.stringify(data.questions),
 			optionBank: JSON.stringify(data.optionBank),
+			wordBank:
+				data.skill === "speaking" ? JSON.stringify(data.wordBank ?? []) : "[]",
 			note: data.note,
 			status: data.status,
 			writingPart: data.writing?.part ?? null,
@@ -327,6 +335,7 @@ export async function updateAssignmentPrompt(
 			note: assignmentPrompt.note,
 			questions: assignmentPrompt.questions,
 			optionBank: assignmentPrompt.optionBank,
+			wordBank: assignmentPrompt.wordBank,
 			writingPart: assignmentPrompt.writingPart,
 			writingType: assignmentPrompt.writingType,
 			writingPrompt: assignmentPrompt.writingPrompt,
@@ -413,6 +422,13 @@ export async function updateAssignmentPrompt(
 			ok: false,
 			status: 400,
 			error: "audioUrl only applies to listening prompts",
+		};
+	}
+	if ((data.wordBank?.length ?? 0) > 0 && row.skill !== "speaking") {
+		return {
+			ok: false,
+			status: 400,
+			error: "wordBank only applies to speaking prompts",
 		};
 	}
 
@@ -515,6 +531,12 @@ export async function updateAssignmentPrompt(
 				parseOptionBank(row.optionBank, promptId).map((item) => item.trim()),
 			) !== JSON.stringify(data.optionBank.map((item) => item.trim()));
 	}
+	if (!contentChanged && data.wordBank !== undefined) {
+		contentChanged =
+			JSON.stringify(
+				parseWordBank(row.wordBank, promptId).map((item) => item.trim()),
+			) !== JSON.stringify(data.wordBank.map((item) => item.trim()));
+	}
 	if (contentChanged) {
 		if (await hasPromptContentAttempt(db, orgId, promptId)) {
 			return {
@@ -552,6 +574,8 @@ export async function updateAssignmentPrompt(
 			updates.questions = JSON.stringify(data.questions);
 		if (data.optionBank !== undefined)
 			updates.optionBank = JSON.stringify(data.optionBank);
+		if (data.wordBank !== undefined)
+			updates.wordBank = JSON.stringify(data.wordBank);
 		if (data.writing !== undefined) {
 			if (data.writing === null) {
 				updates.writingPart = null;

@@ -195,9 +195,11 @@ function findMarkByHighlightId(
 export function AnnotatableReadingPassage({
 	passage,
 	annotations,
+	beforeContent,
 }: {
 	passage: string;
 	annotations: ReadingAnnotationConfig;
+	beforeContent?: ReactNode;
 }) {
 	const { mode, items, onChange } = annotations;
 	const isEdit = mode === "edit";
@@ -910,6 +912,7 @@ export function AnnotatableReadingPassage({
 		return (
 			<div>
 				{headerBar}
+				{beforeContent}
 				<RichTextBody text={passage} className="mt-2 text-sm leading-[1.85]" />
 			</div>
 		);
@@ -1003,6 +1006,8 @@ export function AnnotatableReadingPassage({
 					)}
 				</div>
 			)}
+
+			{beforeContent}
 
 			<div
 				ref={passageRef}

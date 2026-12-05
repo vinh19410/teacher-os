@@ -4,6 +4,7 @@ import {
 	AnnotatableReadingPassage,
 	type ReadingAnnotationConfig,
 } from "@teacher-os/ui/components/quiz/annotatable-reading-passage";
+import { ReadingIllustrationFigure } from "@teacher-os/ui/components/quiz/reading-illustration-figure";
 import { cn } from "@teacher-os/ui/lib/utils";
 import type { ReactNode } from "react";
 
@@ -30,6 +31,8 @@ export function QuizReadingSplitLayout({
 	navigator,
 	fillParent = false,
 	annotations,
+	illustrationUrl,
+	illustrationAlt,
 }: {
 	/** Rich-text HTML của đoạn đọc (đã kiểm tra không rỗng). */
 	passage: string;
@@ -41,7 +44,18 @@ export function QuizReadingSplitLayout({
 	fillParent?: boolean;
 	/** Tuỳ chọn bật công cụ tô sáng & ghi chú IELTS CBT trên pane bài đọc. */
 	annotations?: ReadingAnnotationConfig;
+	/** Ảnh minh hoạ cho bài đọc thường (đặt ngoài vùng tô sáng để không lệch offset). */
+	illustrationUrl?: string;
+	/** Mô tả alt của ảnh minh hoạ bài đọc. */
+	illustrationAlt?: string;
 }) {
+	const illustrationNode = illustrationUrl ? (
+		<ReadingIllustrationFigure
+			imageUrl={illustrationUrl}
+			alt={illustrationAlt}
+		/>
+	) : null;
+
 	return (
 		<div
 			className={cn(
@@ -59,12 +73,14 @@ export function QuizReadingSplitLayout({
 						<AnnotatableReadingPassage
 							passage={passage}
 							annotations={annotations}
+							beforeContent={illustrationNode}
 						/>
 					) : (
 						<>
 							<p className="font-mono text-[11px] text-muted-foreground uppercase tracking-[0.08em]">
 								Bài đọc
 							</p>
+							{illustrationNode}
 							<RichTextBody
 								text={passage}
 								className="mt-2 text-sm leading-[1.85]"

@@ -195,4 +195,74 @@ describe("SubmissionView (#319)", () => {
 		);
 		expect(pureWriting).not.toContain('data-testid="hybrid-objective-score"');
 	});
+
+	test("renders SpeakingWordBankCard on Speaking submissions from structured wordBank or legacy intro without duplicating teacher notes", () => {
+		const structuredHtml = renderToStaticMarkup(
+			<SubmissionView
+				submission={buildSubmission({
+					skill: "speaking",
+					part: "part1",
+					essay: null,
+					media: {
+						name: "answer.mp3",
+						type: "audio/mpeg",
+						size: 1024,
+						uploadedAt: "2026-10-02T01:00:00.000Z",
+					},
+					prompt: {
+						prompt: "<p>Talk about your hometown.</p>",
+						imageUrl: "",
+						cueTopic: "",
+						cuePoints: "",
+						note: "<p>Teacher's note: Focus on pronunciation.</p>",
+						wordBank: ["born and raised in …", "bustling streets"],
+					},
+				})}
+			/>,
+		);
+		expect(structuredHtml).toContain('data-testid="speaking-word-bank"');
+		expect(structuredHtml).toContain("2 cụm");
+		expect(structuredHtml).toContain("bustling streets");
+
+		const legacyIntroHtml = renderToStaticMarkup(
+			<SubmissionView
+				submission={buildSubmission({
+					skill: "speaking",
+					part: "part1",
+					essay: null,
+					media: null,
+					prompt: {
+						intro: "<p>Chunks gợi ý: scenic views · local cuisine</p>",
+						prompt: "<p>Describe your hometown.</p>",
+						imageUrl: "",
+						cueTopic: "",
+						cuePoints: "",
+						note: "",
+					},
+				})}
+			/>,
+		);
+		expect(legacyIntroHtml).toContain('data-testid="speaking-word-bank"');
+		expect(legacyIntroHtml).toContain("local cuisine");
+
+		const plainHtml = renderToStaticMarkup(
+			<SubmissionView
+				submission={buildSubmission({
+					skill: "speaking",
+					part: "part1",
+					essay: null,
+					media: null,
+					prompt: {
+						prompt: "<p>Describe your hobby.</p>",
+						imageUrl: "",
+						cueTopic: "",
+						cuePoints: "",
+						note: "<p>Check linking words.</p>",
+					},
+				})}
+			/>,
+		);
+		expect(plainHtml).not.toContain('data-testid="speaking-word-bank"');
+		expect(plainHtml).not.toContain("Check linking words.");
+	});
 });

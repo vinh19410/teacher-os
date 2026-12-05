@@ -2,6 +2,15 @@ import { z } from "zod";
 import type { KernelEventRow } from "./event-contracts";
 import { AUTO_GRADABLE_SKILLS, isBandStep } from "./lib/ielts-band";
 import { CLOZE_MARKER_SOURCE } from "./lib/infer-question-types";
+import {
+	ASSIGNMENT_WORD_BANK_ITEM_MAX,
+	ASSIGNMENT_WORD_BANK_MAX,
+} from "./lib/speaking-word-bank";
+import {
+	normalizeVocabSynonyms,
+	VOCAB_SYNONYM_MAX_LENGTH,
+	VOCAB_SYNONYMS_MAX_COUNT,
+} from "./lib/vocab-synonyms";
 import type {
 	StudentLessonMaterialView,
 	SyllabusBankMaterialRef,
@@ -14,6 +23,11 @@ import {
 import { isEmptyRichText, richTextField } from "./rich-text";
 
 export * from "./event-contracts";
+export {
+	ASSIGNMENT_WORD_BANK_ITEM_MAX,
+	ASSIGNMENT_WORD_BANK_MAX,
+} from "./lib/speaking-word-bank";
+export * from "./lib/vocab-synonyms";
 export * from "./onboarding-consistency";
 
 /**
@@ -1012,16 +1026,54 @@ export function isImageBasedType(skill: string, type: string): boolean {
  * pattern — single source for the scheme policy (#269).
  */
 export const ASSIGNMENT_IMAGE_SRC_PATTERN = /^https:\/\/\S+$/;
+export const STUDY_PACK_IMAGE_PATH_PATTERN =
+	/^\/study-pack-images\/[a-z0-9-]+\/[a-z0-9-]+\.(?:webp|png|jpe?g)$/;
+export const PUBLIC_LIBRARY_IMAGE_PATH_PATTERN =
+	/^\/public\/library-images\/[a-zA-Z0-9_-]{1,128}\.(?:webp|png|jpe?g)$/;
 export const ASSIGNMENT_IMAGE_URL_MAX_LENGTH = 500;
+export const ASSIGNMENT_IMAGE_UPLOAD_MAX_BYTES = 5 * 1024 * 1024;
+export const ASSIGNMENT_IMAGE_UPLOAD_MIME: Readonly<
+	Record<string, "png" | "jpg" | "webp">
+> = {
+	"image/png": "png",
+	"image/jpeg": "jpg",
+	"image/webp": "webp",
+};
 
-/** Full URL policy (scheme + length) shared by the schema field and the web
- * validation blocks, so client `canSave` never disagrees with a 400 (#269). */
-export function isAssignmentImageUrl(value: string): boolean {
+export function isExternalAssignmentImageUrl(value: string): boolean {
 	const trimmed = value.trim();
 	return (
 		trimmed.length > 0 &&
 		trimmed.length <= ASSIGNMENT_IMAGE_URL_MAX_LENGTH &&
 		ASSIGNMENT_IMAGE_SRC_PATTERN.test(trimmed)
+	);
+}
+
+export function isStudyPackImagePath(value: string): boolean {
+	const trimmed = value.trim();
+	return (
+		trimmed.length > 0 &&
+		trimmed.length <= ASSIGNMENT_IMAGE_URL_MAX_LENGTH &&
+		STUDY_PACK_IMAGE_PATH_PATTERN.test(trimmed)
+	);
+}
+
+export function isPublicLibraryImagePath(value: string): boolean {
+	const trimmed = value.trim();
+	return (
+		trimmed.length > 0 &&
+		trimmed.length <= ASSIGNMENT_IMAGE_URL_MAX_LENGTH &&
+		PUBLIC_LIBRARY_IMAGE_PATH_PATTERN.test(trimmed)
+	);
+}
+
+/** Full URL/asset-path policy shared by schema fields and client validation
+ * blocks, so client `canSave` never disagrees with a 400 (#269). */
+export function isAssignmentImageUrl(value: string): boolean {
+	return (
+		isExternalAssignmentImageUrl(value) ||
+		isStudyPackImagePath(value) ||
+		isPublicLibraryImagePath(value)
 	);
 }
 
@@ -1182,6 +1234,15 @@ const assignmentPromptBaseSchema = z
 			.array(z.string().trim().min(1).max(200))
 			.max(ASSIGNMENT_OPTION_BANK_MAX)
 			.default([]),
+		/**
+		 * Ngân hàng cụm từ gợi ý (Word Bank) chỉ dành cho đề Speaking (tối đa 40
+		 * mục, 1–200 ký tự). Optional (không `.default([])`) để PATCH không tự
+		 * điền `[]` và giữ tương thích cho caller tạo đề không truyền key này.
+		 */
+		wordBank: z
+			.array(z.string().trim().min(1).max(ASSIGNMENT_WORD_BANK_ITEM_MAX))
+			.max(ASSIGNMENT_WORD_BANK_MAX)
+			.optional(),
 		note: richTextField(2000),
 		status: z.enum(["draft", "ready"]),
 		/** #574: phần Writing tuỳ chọn cho đề tự chấm — optional (không default)
@@ -1422,6 +1483,13 @@ export const assignmentPromptCreateSchema =
 					path: ["prompt"],
 					message: "prompt required",
 				});
+		}
+		if ((value.wordBank?.length ?? 0) > 0 && value.skill !== "speaking") {
+			ctx.addIssue({
+				code: "custom",
+				path: ["wordBank"],
+				message: "wordBank only applies to speaking prompts",
+			});
 		}
 		// Answer-choice validation theo type HIỆU DỤNG của từng câu (type câu
 		// ?? type prompt) — đề trộn dạng chấm khớp kind của câu chứa nó.
@@ -2343,6 +2411,8 @@ export interface KernelAssignmentPromptRow {
 	questions: AssignmentQuestion[];
 	/** Phase-02 FR7 — structured option bank (labeled choice list). */
 	optionBank: string[];
+	/** Speaking-only suggested chunks (Word Bank). */
+	wordBank?: string[];
 	note: string;
 	status: "draft" | "ready" | string;
 	/** #574: phần Writing đính kèm cho đề gộp (null = đề đơn kỹ năng). */
@@ -3368,6 +3438,8 @@ export const teacherSubmissionSchema = z
 				cueTopic: z.string(),
 				cuePoints: z.string(),
 				note: z.string(),
+				intro: z.string().optional(),
+				wordBank: z.array(z.string()).optional(),
 			})
 			.strict(),
 		startedAt: z.string(),
@@ -3608,6 +3680,8 @@ export const studentQuizDetailSchema = z
 		hasAudio: z.boolean().optional(),
 		imageUrl: z.string(),
 		optionBank: z.array(z.string()),
+		/** Ngân hàng cụm từ gợi ý (Word Bank) của đề Speaking — chỉ gửi khi khác rỗng. */
+		wordBank: z.array(z.string()).optional(),
 		/** "Hướng dẫn thêm" của giáo viên — CHỈ có với đề Speaking (#305):
 		 * đề Speaking không có answer key nên note là hướng dẫn cho học viên;
 		 * đề tự chấm vẫn giữ kín note tới sau khi nộp (RT#6). */
@@ -4059,6 +4133,8 @@ export const VOCAB_ERROR_CODES = {
 	CARD_NOT_DUE: "VOCAB_CARD_NOT_DUE",
 	AUDIO_NOT_FOUND: "VOCAB_AUDIO_NOT_FOUND",
 	INVALID_AUDIO: "VOCAB_INVALID_AUDIO",
+	IMAGE_NOT_FOUND: "VOCAB_IMAGE_NOT_FOUND",
+	INVALID_IMAGE: "VOCAB_INVALID_IMAGE",
 	LIBRARY_COURSE_NOT_FOUND: "LIBRARY_COURSE_NOT_FOUND",
 	LIBRARY_DECK_NOT_FOUND: "LIBRARY_DECK_NOT_FOUND",
 	LIBRARY_CLONE_TOO_LARGE: "LIBRARY_CLONE_TOO_LARGE",
@@ -4175,10 +4251,15 @@ export const vocabDeckDeleteSchema = z
 	.strict();
 export type VocabDeckDeleteInput = z.infer<typeof vocabDeckDeleteSchema>;
 
+export const vocabSynonymsInputSchema = z
+	.array(z.string().trim().min(1).max(VOCAB_SYNONYM_MAX_LENGTH))
+	.max(VOCAB_SYNONYMS_MAX_COUNT)
+	.transform((items) => normalizeVocabSynonyms(items));
+
 /**
- * Teacher word upsert contract. Note: `audioKey` is intentionally omitted here
- * (red-team F3) — audio keys are generated and set exclusively by the server
- * after a verified upload to `PUT /api/kernel/vocab/words/:wordId/audio`.
+ * Teacher word upsert contract. Note: `audioKey` and `imageKey` are intentionally
+ * omitted here (red-team F3) — media keys are generated and set exclusively by the
+ * server after verified uploads to `/words/:wordId/audio` and `/words/:wordId/image`.
  */
 export const vocabWordUpsertSchema = z
 	.object({
@@ -4198,6 +4279,7 @@ export const vocabWordUpsertSchema = z
 		pos: z.string().trim().max(100).nullable().optional(),
 		translation: z.string().trim().max(500).default(""),
 		example: z.string().trim().max(1000).nullable().optional(),
+		synonyms: vocabSynonymsInputSchema.optional().default([]),
 		sortOrder: z.number().int().min(0).default(0),
 	})
 	.strict();
@@ -4222,6 +4304,9 @@ export const vocabTeacherWordSchema = z
 		example: z.string().nullable().optional(),
 		audioKey: z.string().nullable(),
 		audioUrl: z.string().nullable(),
+		imageKey: z.string().nullable().optional(),
+		imageUrl: z.string().nullable().optional(),
+		synonyms: z.array(z.string()).optional(),
 		sortOrder: z.number().int(),
 	})
 	.strict();
@@ -4238,6 +4323,7 @@ export const vocabWordImportItemSchema = z
 		pos: z.string().trim().max(100).nullable().optional().default(null),
 		translation: z.string().trim().max(500).default(""),
 		example: z.string().trim().max(1000).nullable().optional().default(null),
+		synonyms: vocabSynonymsInputSchema.optional().default([]),
 	})
 	.strict();
 export type VocabWordImportItem = z.infer<typeof vocabWordImportItemSchema>;
@@ -4716,6 +4802,8 @@ export const vocabSessionCardSchema = z
 		example: z.string().nullable().optional(),
 		audioKey: z.string().nullable(),
 		hasAudio: z.boolean().default(false),
+		hasImage: z.boolean().optional(),
+		synonyms: z.array(z.string()).optional(),
 		level: z.number().int().min(1).max(5),
 		isWarning: z.boolean(),
 		state: z.enum(["new", "review"]),
@@ -5759,194 +5847,225 @@ export type StudyPackCreateInput = z.infer<typeof studyPackCreateSchema>;
 export const studyPackUpdateSchema = studyPackBaseSchema;
 export type StudyPackUpdateInput = z.infer<typeof studyPackUpdateSchema>;
 
-const libraryExerciseBaseSchema = z
-	.object({
-		skill: z.enum(LIBRARY_EXERCISE_SKILLS),
-		part: z.string().trim().min(1).max(20),
-		type: z.string().trim().min(1).max(20),
-		title: z.string().trim().min(1).max(200),
-		band: z.enum(ASSIGNMENT_BANDS).default(DEFAULT_ASSIGNMENT_BAND),
-		level: z.string().trim().max(100).default(""),
-		intro: richTextField(2000).default(""),
-		passage: richTextField(20000).default(""),
-		audioUrl: z.string().trim().max(500).default(""),
-		transcript: richTextField(10000).default(""),
-		questions: z.array(assignmentQuestionSchema).max(40).default([]),
-		optionBank: z
-			.array(z.string().trim().min(1).max(200))
-			.max(LIBRARY_OPTION_BANK_MAX)
-			.default([]),
-		note: richTextField(2000).default(""),
-		status: z.enum(["draft", "ready"]).default("draft"),
-	})
-	.strict()
-	.superRefine((value, ctx) => {
-		const config = ASSIGNMENT_PART_TYPES[value.skill];
-		if (!config.parts.includes(value.part)) {
-			ctx.addIssue({ code: "custom", path: ["part"], message: "invalid part" });
-			return;
-		}
-		const allowedTypes = [
-			...new Set([
-				...Object.values(config.types).flat(),
-				...(value.skill === "reading"
-					? ["mcq_many", "fill_blank", "match_names", "matching"]
-					: value.skill === "listening"
-						? ["mcq_many", "shadowing"]
-						: []),
-			]),
-		];
-		if (!allowedTypes.includes(value.type)) {
-			ctx.addIssue({ code: "custom", path: ["type"], message: "invalid type" });
-		}
-		for (const [index, question] of value.questions.entries()) {
-			if (question.type && !allowedTypes.includes(question.type)) {
-				ctx.addIssue({
-					code: "custom",
-					path: ["questions", index, "type"],
-					message: "invalid type",
-				});
-			}
-		}
-		if (value.skill === "reading" && isEmptyRichText(value.passage)) {
+const libraryExerciseCoreFields = {
+	skill: z.enum(LIBRARY_EXERCISE_SKILLS),
+	part: z.string().trim().min(1).max(20),
+	type: z.string().trim().min(1).max(20),
+	title: z.string().trim().min(1).max(200),
+	band: z.enum(ASSIGNMENT_BANDS).default(DEFAULT_ASSIGNMENT_BAND),
+	level: z.string().trim().max(100).default(""),
+	intro: richTextField(2000).default(""),
+	passage: richTextField(20000).default(""),
+	audioUrl: z.string().trim().max(500).default(""),
+	transcript: richTextField(10000).default(""),
+	questions: z.array(assignmentQuestionSchema).max(40).default([]),
+	optionBank: z
+		.array(z.string().trim().min(1).max(200))
+		.max(LIBRARY_OPTION_BANK_MAX)
+		.default([]),
+	note: richTextField(2000).default(""),
+	status: z.enum(["draft", "ready"]).default("draft"),
+};
+
+type LibraryExerciseCandidate = z.infer<
+	z.ZodObject<typeof libraryExerciseCoreFields>
+> & {
+	imageUrl?: string;
+};
+
+function validateLibraryExercise(
+	value: LibraryExerciseCandidate,
+	ctx: z.RefinementCtx,
+) {
+	const config = ASSIGNMENT_PART_TYPES[value.skill];
+	if (!config.parts.includes(value.part)) {
+		ctx.addIssue({ code: "custom", path: ["part"], message: "invalid part" });
+		return;
+	}
+	const allowedTypes = [
+		...new Set([
+			...Object.values(config.types).flat(),
+			...(value.skill === "reading"
+				? ["mcq_many", "fill_blank", "match_names", "matching"]
+				: value.skill === "listening"
+					? ["mcq_many", "shadowing"]
+					: []),
+		]),
+	];
+	if (!allowedTypes.includes(value.type)) {
+		ctx.addIssue({ code: "custom", path: ["type"], message: "invalid type" });
+	}
+	for (const [index, question] of value.questions.entries()) {
+		if (question.type && !allowedTypes.includes(question.type)) {
 			ctx.addIssue({
 				code: "custom",
-				path: ["passage"],
-				message: "passage required",
+				path: ["questions", index, "type"],
+				message: "invalid type",
 			});
 		}
-		if (value.skill === "listening") {
-			const trimmedAudioUrl = value.audioUrl.trim();
-			if (
-				value.status === "ready" &&
-				!isAllowedStudyPackAudioUrl(trimmedAudioUrl)
-			) {
-				ctx.addIssue({
-					code: "custom",
-					path: ["audioUrl"],
-					message: "valid https mp3 audioUrl required for listening exercise",
-				});
-			} else if (
-				trimmedAudioUrl &&
-				!isAllowedStudyPackAudioUrl(trimmedAudioUrl)
-			) {
-				ctx.addIssue({
-					code: "custom",
-					path: ["audioUrl"],
-					message: "invalid listening audioUrl",
-				});
-			}
-		} else if (value.audioUrl.trim()) {
-			ctx.addIssue({
-				code: "custom",
-				path: ["audioUrl"],
-				message: "audioUrl only applies to listening exercises",
-			});
-		}
+	}
+	if (value.skill === "reading" && isEmptyRichText(value.passage)) {
+		ctx.addIssue({
+			code: "custom",
+			path: ["passage"],
+			message: "passage required",
+		});
+	}
+	if (value.imageUrl && !isAssignmentImageUrl(value.imageUrl)) {
+		ctx.addIssue({
+			code: "custom",
+			path: ["imageUrl"],
+			message: "imageUrl must be an https URL or study pack image path",
+		});
+	}
+	if (value.skill === "listening") {
+		const trimmedAudioUrl = value.audioUrl.trim();
 		if (
-			value.questions.length < 1 ||
-			!value.questions.some((q) => q.stem.trim())
+			value.status === "ready" &&
+			!isAllowedStudyPackAudioUrl(trimmedAudioUrl)
 		) {
 			ctx.addIssue({
 				code: "custom",
-				path: ["questions"],
-				message: "question stem required",
+				path: ["audioUrl"],
+				message: "valid https mp3 audioUrl required for listening exercise",
+			});
+		} else if (
+			trimmedAudioUrl &&
+			!isAllowedStudyPackAudioUrl(trimmedAudioUrl)
+		) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["audioUrl"],
+				message: "invalid listening audioUrl",
 			});
 		}
-		if (value.status === "ready") {
-			for (const [index, question] of value.questions.entries()) {
-				if (!question.stem.trim())
-					ctx.addIssue({
-						code: "custom",
-						path: ["questions", index, "stem"],
-						message: "stem required when ready",
-					});
-				const effectiveType = question.type ?? value.type;
-				if (
-					effectiveType === "gap" &&
-					question.stem.trim() &&
-					countPromptBlanks(question.stem) !== 1
-				)
-					ctx.addIssue({
-						code: "custom",
-						path: ["questions", index, "stem"],
-						message: "gap question requires exactly one blank (____)",
-					});
-				if (!question.answer.trim())
-					ctx.addIssue({
-						code: "custom",
-						path: ["questions", index, "answer"],
-						message: "answer required when ready",
-					});
-			}
-		}
-		validateQuestionChoices(
-			ctx,
-			value.questions,
-			value.type,
-			value.optionBank.length > 0,
-		);
-		const bankKind = optionBankKindFor(
-			value.skill,
-			value.type,
-			value.questions.map((question) => question.type),
-		);
-		if (!bankKind) {
-			if (value.optionBank.length > 0)
+	} else if (value.audioUrl.trim()) {
+		ctx.addIssue({
+			code: "custom",
+			path: ["audioUrl"],
+			message: "audioUrl only applies to listening exercises",
+		});
+	}
+	if (
+		value.questions.length < 1 ||
+		!value.questions.some((q) => q.stem.trim())
+	) {
+		ctx.addIssue({
+			code: "custom",
+			path: ["questions"],
+			message: "question stem required",
+		});
+	}
+	if (value.status === "ready") {
+		for (const [index, question] of value.questions.entries()) {
+			if (!question.stem.trim())
 				ctx.addIssue({
 					code: "custom",
-					path: ["optionBank"],
-					message: "optionBank only applies to bankable matching types",
+					path: ["questions", index, "stem"],
+					message: "stem required when ready",
 				});
-		} else if (value.status === "ready") {
-			const bankQuestions = value.questions
-				.map((question, index) => ({ question, index }))
-				.filter(
-					({ question }) =>
-						answerKindByType[question.type ?? value.type] === bankKind,
-				);
-			const reusableTypes = new Set([
-				"info",
-				"features",
-				"match_names",
-				"matching",
-				"match2",
-				"summary",
-			]);
-			const allowsBankReuse = bankQuestions.every(({ question }) =>
-				reusableTypes.has(question.type ?? value.type),
-			);
+			const effectiveType = question.type ?? value.type;
 			if (
-				value.optionBank.length < 2 ||
-				(!allowsBankReuse && value.optionBank.length < bankQuestions.length)
+				effectiveType === "gap" &&
+				question.stem.trim() &&
+				countPromptBlanks(question.stem) !== 1
 			)
 				ctx.addIssue({
 					code: "custom",
-					path: ["optionBank"],
-					message: allowsBankReuse
-						? `bank must have 2–${LIBRARY_OPTION_BANK_MAX} items`
-						: `bank must have 2–${LIBRARY_OPTION_BANK_MAX} items and cover every bankable question`,
+					path: ["questions", index, "stem"],
+					message: "gap question requires exactly one blank (____)",
 				});
-			const labels = extendedAnswerChoices(bankKind);
-			for (const { question, index } of bankQuestions) {
-				if (!question.answer.trim()) continue;
-				const labelIndex = labels.indexOf(question.answer as never);
-				if (labelIndex < 0 || labelIndex >= value.optionBank.length)
-					ctx.addIssue({
-						code: "custom",
-						path: ["questions", index, "answer"],
-						message: "answer must be a label inside the option bank",
-					});
-			}
+			if (!question.answer.trim())
+				ctx.addIssue({
+					code: "custom",
+					path: ["questions", index, "answer"],
+					message: "answer required when ready",
+				});
 		}
-	});
+	}
+	validateQuestionChoices(
+		ctx,
+		value.questions,
+		value.type,
+		value.optionBank.length > 0,
+	);
+	const bankKind = optionBankKindFor(
+		value.skill,
+		value.type,
+		value.questions.map((question) => question.type),
+	);
+	if (!bankKind) {
+		if (value.optionBank.length > 0)
+			ctx.addIssue({
+				code: "custom",
+				path: ["optionBank"],
+				message: "optionBank only applies to bankable matching types",
+			});
+	} else if (value.status === "ready") {
+		const bankQuestions = value.questions
+			.map((question, index) => ({ question, index }))
+			.filter(
+				({ question }) =>
+					answerKindByType[question.type ?? value.type] === bankKind,
+			);
+		const reusableTypes = new Set([
+			"info",
+			"features",
+			"match_names",
+			"matching",
+			"match2",
+			"summary",
+		]);
+		const allowsBankReuse = bankQuestions.every(({ question }) =>
+			reusableTypes.has(question.type ?? value.type),
+		);
+		if (
+			value.optionBank.length < 2 ||
+			(!allowsBankReuse && value.optionBank.length < bankQuestions.length)
+		)
+			ctx.addIssue({
+				code: "custom",
+				path: ["optionBank"],
+				message: allowsBankReuse
+					? `bank must have 2–${LIBRARY_OPTION_BANK_MAX} items`
+					: `bank must have 2–${LIBRARY_OPTION_BANK_MAX} items and cover every bankable question`,
+			});
+		const labels = extendedAnswerChoices(bankKind);
+		for (const { question, index } of bankQuestions) {
+			if (!question.answer.trim()) continue;
+			const labelIndex = labels.indexOf(question.answer as never);
+			if (labelIndex < 0 || labelIndex >= value.optionBank.length)
+				ctx.addIssue({
+					code: "custom",
+					path: ["questions", index, "answer"],
+					message: "answer must be a label inside the option bank",
+				});
+		}
+	}
+}
 
-export const libraryExerciseCreateSchema = libraryExerciseBaseSchema;
+export const libraryExerciseCreateSchema = z
+	.object({
+		...libraryExerciseCoreFields,
+		imageUrl: z
+			.string()
+			.trim()
+			.max(ASSIGNMENT_IMAGE_URL_MAX_LENGTH)
+			.default(""),
+	})
+	.strict()
+	.superRefine(validateLibraryExercise);
 export type LibraryExerciseCreateInput = z.infer<
 	typeof libraryExerciseCreateSchema
 >;
 
-export const libraryExerciseUpdateSchema = libraryExerciseBaseSchema;
+export const libraryExerciseUpdateSchema = z
+	.object({
+		...libraryExerciseCoreFields,
+		imageUrl: z.string().trim().max(ASSIGNMENT_IMAGE_URL_MAX_LENGTH).optional(),
+	})
+	.strict()
+	.superRefine(validateLibraryExercise);
 export type LibraryExerciseUpdateInput = z.infer<
 	typeof libraryExerciseUpdateSchema
 >;
@@ -6040,6 +6159,7 @@ export interface LibraryExerciseView {
 	intro: string;
 	passage: string;
 	audioUrl: string;
+	imageUrl: string;
 	transcript: string;
 	questions: AssignmentQuestion[];
 	optionBank: string[];

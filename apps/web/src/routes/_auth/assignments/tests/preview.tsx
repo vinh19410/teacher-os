@@ -75,6 +75,10 @@ function resolveRefDraft(
 				prompt: prompt?.prompt ?? "",
 				audioName: prompt?.audioName ?? "",
 				optionBank: prompt?.optionBank ?? [],
+				note: prompt?.note ?? "",
+				wordBank: prompt?.wordBank ?? [],
+				cueTopic: prompt?.cueTopic ?? "",
+				cuePoints: prompt?.cuePoints ?? "",
 				items: prompt?.questions ?? [],
 			};
 		}),

@@ -1,0 +1,191 @@
+import { describe, expect, it } from "vitest";
+import {
+	buildStudentClassSessionUrl,
+	buildStudentVocabDeckUrl,
+	DEFAULT_STUDENT_PORTAL_ORIGIN,
+	resolveStudentPortalOrigin,
+} from "./student-portal-url";
+
+describe("student-portal-url", () => {
+	it("exposes production LMS origin fallback and normalizes clean origins", () => {
+		expect(DEFAULT_STUDENT_PORTAL_ORIGIN).toBe("https://lms.msmy.io.vn");
+		expect(resolveStudentPortalOrigin("https://lms.msmy.io.vn")).toBe(
+			"https://lms.msmy.io.vn",
+		);
+		expect(resolveStudentPortalOrigin("https://lms.msmy.io.vn/")).toBe(
+			"https://lms.msmy.io.vn",
+		);
+		expect(
+			resolveStudentPortalOrigin("https://lms.staging.teacheros.io.vn"),
+		).toBe("https://lms.staging.teacheros.io.vn");
+		expect(resolveStudentPortalOrigin("http://localhost:8001")).toBe(
+			"http://localhost:8001",
+		);
+	});
+
+	it("falls back to production LMS origin for unsafe, opaque, credentialed, path/query/hash, or control-char origins", () => {
+		for (const invalid of [
+			"",
+			"   ",
+			"null",
+			"/teacher",
+			"file:///tmp",
+			"javascript:alert(1)",
+			"https://user:pass@lms.msmy.io.vn",
+			"https://@lms.msmy.io.vn",
+			"https://lms.staging.teacheros.io.vn\n",
+			"https://lms.staging.teacheros.io.vn\r\n",
+			"https://lms.staging.teacheros.io.vn\0",
+			"https://lms.msmy.io.vn /foo",
+			"https://lms.msmy.io.vn\\foo",
+			"https://lms.staging.teacheros.io.vn/teacher",
+			"https://lms.staging.teacheros.io.vn/teacher/..",
+			"https://lms.staging.teacheros.io.vn/.",
+			"https://lms.staging.teacheros.io.vn/%2e%2e",
+			"https://lms.staging.teacheros.io.vn?x=1",
+			"https://lms.staging.teacheros.io.vn?",
+			"https://lms.staging.teacheros.io.vn#top",
+		]) {
+			expect(
+				resolveStudentPortalOrigin(invalid),
+				`expected ${JSON.stringify(invalid)} to fallback`,
+			).toBe(DEFAULT_STUDENT_PORTAL_ORIGIN);
+		}
+	});
+
+	it("builds /student/practice/vocabulary/<deckId> URL for valid deck IDs and trims/encodes safely", () => {
+		expect(
+			buildStudentVocabDeckUrl(
+				"172644d3-ec3f-55b4-9a33-f28fea90334d",
+				"https://lms.msmy.io.vn",
+			),
+		).toBe(
+			"https://lms.msmy.io.vn/student/practice/vocabulary/172644d3-ec3f-55b4-9a33-f28fea90334d",
+		);
+		expect(
+			buildStudentVocabDeckUrl(
+				" 172644d3-ec3f-55b4-9a33-f28fea90334d ",
+				"https://lms.staging.teacheros.io.vn/",
+			),
+		).toBe(
+			"https://lms.staging.teacheros.io.vn/student/practice/vocabulary/172644d3-ec3f-55b4-9a33-f28fea90334d",
+		);
+		expect(
+			buildStudentVocabDeckUrl("deck 1+a&b", "http://localhost:8001"),
+		).toBe(
+			"http://localhost:8001/student/practice/vocabulary/deck%201%2Ba%26b",
+		);
+		expect(
+			buildStudentVocabDeckUrl(
+				"172644d3-ec3f-55b4-9a33-f28fea90334d",
+				"javascript:alert(1)",
+			),
+		).toBe(
+			"https://lms.msmy.io.vn/student/practice/vocabulary/172644d3-ec3f-55b4-9a33-f28fea90334d",
+		);
+	});
+
+	it("returns null for empty, dot-segment, slash/backslash, or control-char deck IDs", () => {
+		for (const invalidDeckId of [
+			"",
+			"   ",
+			".",
+			"..",
+			".env",
+			"foo..bar",
+			"deck/sub",
+			"deck\\sub",
+			"abc\n",
+			"abc\u0000",
+		]) {
+			expect(
+				buildStudentVocabDeckUrl(invalidDeckId, "https://lms.msmy.io.vn"),
+				`expected ${JSON.stringify(invalidDeckId)} to return null`,
+			).toBeNull();
+		}
+	});
+
+	it("builds /student/classes/<classId>/sessions/<dateISO> URL for valid classId and calendar date", () => {
+		expect(
+			buildStudentClassSessionUrl(
+				"3e882caf-21eb-4fa0-9761-4ae08e507471",
+				"2026-11-30",
+				"https://lms.staging.teacheros.io.vn",
+			),
+		).toBe(
+			"https://lms.staging.teacheros.io.vn/student/classes/3e882caf-21eb-4fa0-9761-4ae08e507471/sessions/2026-11-30",
+		);
+		expect(
+			buildStudentClassSessionUrl(
+				" 3e882caf-21eb-4fa0-9761-4ae08e507471 ",
+				" 2026-11-30 ",
+				"https://lms.msmy.io.vn/",
+			),
+		).toBe(
+			"https://lms.msmy.io.vn/student/classes/3e882caf-21eb-4fa0-9761-4ae08e507471/sessions/2026-11-30",
+		);
+		expect(
+			buildStudentClassSessionUrl(
+				"cls 1+a&b",
+				"2026-11-30",
+				"http://localhost:8001",
+			),
+		).toBe(
+			"http://localhost:8001/student/classes/cls%201%2Ba%26b/sessions/2026-11-30",
+		);
+		expect(
+			buildStudentClassSessionUrl(
+				"3e882caf-21eb-4fa0-9761-4ae08e507471",
+				"2026-11-30",
+				"javascript:alert(1)",
+			),
+		).toBe(
+			"https://lms.msmy.io.vn/student/classes/3e882caf-21eb-4fa0-9761-4ae08e507471/sessions/2026-11-30",
+		);
+	});
+
+	it("returns null for unsafe classId or invalid/non-calendar dateISO", () => {
+		for (const invalidClassId of [
+			"",
+			"   ",
+			".",
+			"..",
+			".env",
+			"foo..bar",
+			"cls/sub",
+			"cls\\sub",
+			"abc\n",
+			"abc\u0000",
+		]) {
+			expect(
+				buildStudentClassSessionUrl(
+					invalidClassId,
+					"2026-11-30",
+					"https://lms.msmy.io.vn",
+				),
+				`expected classId ${JSON.stringify(invalidClassId)} to return null`,
+			).toBeNull();
+		}
+
+		for (const invalidDate of [
+			"",
+			"   ",
+			"2026-2-5",
+			"30/11/2026",
+			"2026-02-30",
+			"2026-13-01",
+			"2026-11-30/extra",
+			"2026-11-30\n",
+			"2026-11-30\u0000",
+		]) {
+			expect(
+				buildStudentClassSessionUrl(
+					"3e882caf-21eb-4fa0-9761-4ae08e507471",
+					invalidDate,
+					"https://lms.msmy.io.vn",
+				),
+				`expected dateISO ${JSON.stringify(invalidDate)} to return null`,
+			).toBeNull();
+		}
+	});
+});

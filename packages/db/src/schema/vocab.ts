@@ -95,11 +95,16 @@ export const vocabDeck = sqliteTable(
 );
 
 /**
- * Một mục từ vựng trong `vocab_deck` (#359, #361).
+ * Một mục từ vựng trong `vocab_deck` (#359, #361, #1149).
  * - `audioKey` do server sinh và gán sau khi giáo viên upload file âm thanh lên R2
  *   (`vocab/{orgId}/{wordId}/{uuid}`), client không bao giờ tự truyền key.
  * - `audioUrl` chỉ được ghi bởi luồng clone từ `vocab_library_word` (URL CDN được allowlist),
  *   KHÔNG bao giờ nhận trực tiếp từ input của giáo viên/client.
+ * - `imageKey` do server sinh và gán sau khi giáo viên upload ảnh minh họa lên R2
+ *   (`vocab-img/{orgId}/{wordId}/{uuid}`), client không bao giờ tự truyền key.
+ * - `imageUrl` chỉ được ghi bởi luồng clone từ `vocab_library_word.pictureUrl`
+ *   (URL CDN được allowlist), KHÔNG bao giờ nhận trực tiếp từ input của giáo viên/client.
+ * - `synonyms` lưu chuỗi JSON array các từ đồng nghĩa đã chuẩn hoá (hoặc null khi rỗng).
  * - Khi cả `audioKey` và `audioUrl` đều null, minigame `listeningChoice` tự động không eligible.
  */
 export const vocabWord = sqliteTable(
@@ -120,6 +125,9 @@ export const vocabWord = sqliteTable(
 		example: text("example"),
 		audioKey: text("audio_key"),
 		audioUrl: text("audio_url"),
+		imageKey: text("image_key"),
+		imageUrl: text("image_url"),
+		synonyms: text("synonyms"),
 		sortOrder: integer("sort_order").notNull().default(0),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
@@ -201,6 +209,11 @@ export const vocabReviewLog = sqliteTable(
 	(table) => [
 		index("vocab_review_log_student_reviewed_idx").on(
 			table.studentId,
+			table.reviewedAt,
+		),
+		index("vocab_review_log_student_deck_reviewed_idx").on(
+			table.studentId,
+			table.deckId,
 			table.reviewedAt,
 		),
 	],

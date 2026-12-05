@@ -5,10 +5,13 @@ import {
 	applyComposerFieldChange,
 	clozeStemIssue,
 	hasAuthoringContent,
+	hasPrimaryAuthoringContent,
 	imagePinIssue,
 	invalidMcqChoiceIssue,
 	optionBankIssue,
 	structuralChangeKind,
+	structuralChangeLosesContent,
+	wordBankIssue,
 } from "./composer-transitions";
 import type { ComposerValue } from "./prompt-composer";
 
@@ -36,6 +39,7 @@ function fresh(): ComposerValue {
 		audioName: "",
 		imageUrl: "",
 		optionBank: [],
+		wordBank: [],
 		note: "",
 		items: [emptyItem("tfng")],
 	};
@@ -215,6 +219,47 @@ describe("applyComposerFieldChange — carry-over rules (FR5)", () => {
 		expect(next.items).toEqual([emptyItem("mcq1")]);
 		expect(next.passage).toBe("");
 		// prompt/title survive the part/type reset (existing #269 behavior).
+	});
+
+	test("preserves imageUrl across non-diagram reading types while clearing on diagram/map switches", () => {
+		const readingWithImg = composer({
+			skill: "reading",
+			part: "p1",
+			type: "mcq",
+			imageUrl: "/public/library-images/hw-123.webp",
+		});
+		const nextReading = applyComposerFieldChange(readingWithImg, {
+			part: "p2",
+			type: "tfng",
+		});
+		expect(nextReading.imageUrl).toBe("/public/library-images/hw-123.webp");
+
+		const toDiagram = applyComposerFieldChange(readingWithImg, {
+			type: "diagram",
+		});
+		expect(toDiagram.imageUrl).toBe("");
+
+		const fromDiagram = applyComposerFieldChange(
+			composer({
+				skill: "reading",
+				part: "p1",
+				type: "diagram",
+				imageUrl: "https://example.com/diagram.png",
+			}),
+			{ type: "tfng" },
+		);
+		expect(fromDiagram.imageUrl).toBe("");
+
+		const fromListeningMap = applyComposerFieldChange(
+			composer({
+				skill: "listening",
+				part: "s2",
+				type: "map",
+				imageUrl: "https://example.com/map.png",
+			}),
+			{ type: "form" },
+		);
+		expect(fromListeningMap.imageUrl).toBe("");
 	});
 
 	test("skill change goes through emptyComposer: full wipe including transcript", () => {
@@ -733,5 +778,85 @@ describe("invalidMcqChoiceIssue", () => {
 				}),
 			),
 		).toContain("2 đến 4 lựa chọn");
+	});
+});
+
+describe("Speaking Word Bank transitions & validation", () => {
+	test("preserves wordBank across Speaking part/type changes without spurious confirm dialog, and resets on skill switch", () => {
+		const speakingWithOnlyWordBank = composer({
+			skill: "speaking",
+			part: "part1",
+			type: "hometown",
+			passage: "",
+			wordBank: ["born and raised in …", "bustling city"],
+		});
+
+		expect(hasPrimaryAuthoringContent(speakingWithOnlyWordBank)).toBe(false);
+		expect(
+			structuralChangeLosesContent(speakingWithOnlyWordBank, {
+				part: "part2",
+				type: "place",
+			}),
+		).toBe(false);
+		expect(
+			structuralChangeLosesContent(speakingWithOnlyWordBank, {
+				skill: "writing",
+			}),
+		).toBe(true);
+
+		const switchedPart = applyComposerFieldChange(speakingWithOnlyWordBank, {
+			part: "part2",
+			type: "place",
+		});
+		expect(switchedPart.wordBank).toEqual([
+			"born and raised in …",
+			"bustling city",
+		]);
+
+		const switchedSkill = applyComposerFieldChange(speakingWithOnlyWordBank, {
+			skill: "writing",
+			type: "discuss",
+		});
+		expect(switchedSkill.wordBank).toEqual([]);
+	});
+
+	test("wordBankIssue checks skill boundary, max 40 cap, and 1-200 char bounds", () => {
+		expect(
+			wordBankIssue(
+				composer({
+					skill: "speaking",
+					part: "part1",
+					type: "hometown",
+					wordBank: ["valid chunk"],
+				}),
+			),
+		).toBeNull();
+		expect(
+			wordBankIssue(composer({ skill: "reading", wordBank: ["nope"] })),
+		).toContain("Speaking");
+		expect(
+			wordBankIssue(
+				composer({
+					skill: "speaking",
+					wordBank: Array.from({ length: 41 }, (_, i) => `c${i}`),
+				}),
+			),
+		).toContain("40");
+		expect(
+			wordBankIssue(
+				composer({
+					skill: "speaking",
+					wordBank: ["   "],
+				}),
+			),
+		).toContain("1–200");
+		expect(
+			wordBankIssue(
+				composer({
+					skill: "speaking",
+					wordBank: ["x".repeat(201)],
+				}),
+			),
+		).toContain("1–200");
 	});
 });

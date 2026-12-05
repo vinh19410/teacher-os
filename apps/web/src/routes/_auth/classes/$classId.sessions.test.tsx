@@ -2,12 +2,14 @@
 
 import { RECORDING_ERROR_CODES } from "@teacher-os/api/contracts";
 import {
+	act,
 	cleanup,
 	fireEvent,
 	screen,
 	waitFor,
 	within,
 } from "@testing-library/react";
+import { useReducer } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	classRow,
@@ -1300,5 +1302,504 @@ describe("paused class sessions & read-only attendance (#694)", () => {
 		expect(within(sliceDialog).queryByText(/05\/10/)).toBeNull();
 		expect(within(sliceDialog).queryByText(/12\/10/)).toBeNull();
 		expect(within(sliceDialog).getByText(/19\/10/)).toBeTruthy();
+	});
+});
+
+describe("copy student session preview link", () => {
+	it("copies session URL for active/completed sessions, updates WCAG aria-label + single aria-live, switches rows cleanly, and resets after 2000ms", async () => {
+		const snap = mondayClass(["st-1"]);
+		snap.lessons = [
+			lessonRow({
+				id: "les-completed",
+				enrollmentId: "en-0",
+				day: 1,
+				date: TODAY,
+				type: "1:1",
+				status: "completed",
+				attendance: "present",
+			}),
+			lessonRow({
+				id: "les-upcoming",
+				enrollmentId: "en-0",
+				day: 1,
+				date: NEXT_WEEK,
+				type: "1:1",
+				status: "upcoming",
+			}),
+		];
+		server = startKernelServer(snap);
+
+		const copiedUrls: string[] = [];
+		Object.defineProperty(navigator, "clipboard", {
+			configurable: true,
+			value: {
+				writeText: vi.fn(async (text: string) => {
+					copiedUrls.push(text);
+				}),
+			},
+		});
+
+		await openSessionsTab();
+
+		const todayBtn = screen.getByTestId(`session-copy-link-${TODAY}`);
+		const nextBtn = screen.getByTestId(`session-copy-link-${NEXT_WEEK}`);
+		expect(todayBtn.textContent).toContain("Sao chép link");
+		expect(todayBtn.getAttribute("aria-label")).toBe(
+			"Sao chép link buổi Thứ Hai, 12/10",
+		);
+		expect(nextBtn.getAttribute("aria-label")).toBe(
+			"Sao chép link buổi Thứ Hai, 19/10",
+		);
+		expect(screen.getAllByTestId("session-copy-live-status")).toHaveLength(1);
+
+		vi.useFakeTimers({ now: MONDAY });
+		try {
+			await act(async () => {
+				fireEvent.click(nextBtn);
+				await Promise.resolve();
+			});
+
+			expect(copiedUrls).toEqual([
+				`${window.location.origin}/student/classes/cl-1/sessions/${NEXT_WEEK}`,
+			]);
+			expect(nextBtn.textContent).toContain("Đã sao chép");
+			expect(nextBtn.getAttribute("aria-label")).toBe(
+				"Đã sao chép link buổi Thứ Hai, 19/10",
+			);
+			expect(screen.getByTestId("session-copy-live-status").textContent).toBe(
+				"Đã sao chép link buổi Thứ Hai, 19/10.",
+			);
+			expect(toast.success).toHaveBeenCalledWith(
+				"Đã sao chép link buổi Thứ Hai, 19/10.",
+			);
+
+			// Clicking another session immediately resets the previous button
+			await act(async () => {
+				fireEvent.click(todayBtn);
+				await Promise.resolve();
+			});
+
+			expect(copiedUrls).toEqual([
+				`${window.location.origin}/student/classes/cl-1/sessions/${NEXT_WEEK}`,
+				`${window.location.origin}/student/classes/cl-1/sessions/${TODAY}`,
+			]);
+			expect(nextBtn.textContent).toContain("Sao chép link");
+			expect(nextBtn.getAttribute("aria-label")).toBe(
+				"Sao chép link buổi Thứ Hai, 19/10",
+			);
+			expect(todayBtn.textContent).toContain("Đã sao chép");
+			expect(todayBtn.getAttribute("aria-label")).toBe(
+				"Đã sao chép link buổi Thứ Hai, 12/10",
+			);
+			expect(screen.getByTestId("session-copy-live-status").textContent).toBe(
+				"Đã sao chép link buổi Thứ Hai, 12/10.",
+			);
+
+			act(() => {
+				vi.advanceTimersByTime(2000);
+			});
+
+			expect(todayBtn.textContent).toContain("Sao chép link");
+			expect(todayBtn.getAttribute("aria-label")).toBe(
+				"Sao chép link buổi Thứ Hai, 12/10",
+			);
+			expect(screen.getByTestId("session-copy-live-status").textContent).toBe(
+				"",
+			);
+		} finally {
+			vi.useFakeTimers({ toFake: ["Date"] });
+			vi.setSystemTime(MONDAY);
+		}
+	});
+
+	it("keeps copy link visible when class is paused and hides it for cancelled, holiday, shiftedAway, and allShiftedAbsent sessions", async () => {
+		const pausedSnap = mondayClass(["st-1"]);
+		pausedSnap.classes[0].status = "paused";
+		server = startKernelServer(pausedSnap);
+		const pausedRender = renderWithKernel(<ClassDetail />);
+		fireEvent.click(
+			await screen.findByRole("tab", { name: "Buổi học & luyện tập" }),
+		);
+		expect(screen.getByTestId(`session-copy-link-${TODAY}`)).toBeTruthy();
+		expect(screen.getByTestId(`session-copy-link-${NEXT_WEEK}`)).toBeTruthy();
+		pausedRender.unmount();
+
+		const mixedSnap = snapshotFixture({
+			classes: [
+				classRow({
+					id: "cl-1",
+					name: "IELTS Writing",
+					schedulingMode: "manual",
+					schedule: '{"days":[0],"start":"19:00","end":"20:30"}',
+					startDate: "2026-10-05",
+					sessionsTotal: 5,
+					syllabusId: "sy-c",
+				}),
+			],
+			syllabi: [
+				syllabusRow({
+					id: "sy-c",
+					name: "Writing (bản lớp)",
+					classId: "cl-1",
+					sourceTemplateId: "sy-t",
+				}),
+			],
+			classSessions: [
+				{
+					id: "cs-cancel",
+					classId: "cl-1",
+					date: "2026-10-05",
+					time: "19:00",
+					dur: 90,
+					topic: "",
+					zoom: "",
+				},
+				{
+					id: "cs-holiday",
+					classId: "cl-1",
+					date: TODAY,
+					time: "19:00",
+					dur: 90,
+					topic: "",
+					zoom: "",
+				},
+				{
+					id: "cs-shifted-away",
+					classId: "cl-1",
+					date: NEXT_WEEK,
+					time: "19:00",
+					dur: 90,
+					topic: "",
+					zoom: "",
+				},
+				{
+					id: "cs-excused-shift",
+					classId: "cl-1",
+					date: "2026-10-26",
+					time: "19:00",
+					dur: 90,
+					topic: "",
+					zoom: "",
+				},
+				{
+					id: "cs-active",
+					classId: "cl-1",
+					date: "2026-11-02",
+					time: "19:00",
+					dur: 90,
+					topic: "",
+					zoom: "",
+				},
+			],
+			students: [studentRow({ id: "st-1", name: "Học viên 1" })],
+			enrollments: [
+				enrollmentRow({ id: "en-0", classId: "cl-1", studentId: "st-1" }),
+			],
+			lessons: [
+				lessonRow({
+					id: "les-cancel",
+					enrollmentId: "en-0",
+					day: 1,
+					date: "2026-10-05",
+					status: "cancelled",
+				}),
+				lessonRow({
+					id: "les-holiday",
+					enrollmentId: "en-0",
+					day: 1,
+					date: TODAY,
+					status: "holiday",
+				}),
+				lessonRow({
+					id: "les-excused-shift",
+					enrollmentId: "en-0",
+					day: 1,
+					date: "2026-10-26",
+					status: "absent",
+					attendance: "excused_shift",
+				}),
+				lessonRow({
+					id: "les-active",
+					enrollmentId: "en-0",
+					day: 1,
+					date: "2026-11-02",
+					status: "upcoming",
+				}),
+			],
+			holidayShifts: [
+				{
+					classId: "cl-1",
+					originalDate: NEXT_WEEK,
+					makeupDate: "2026-12-21",
+				},
+			],
+		});
+		server = startKernelServer(mixedSnap);
+		await openSessionsTab();
+
+		expect(screen.queryByTestId("session-copy-link-2026-10-05")).toBeNull();
+		expect(screen.queryByTestId(`session-copy-link-${TODAY}`)).toBeNull();
+		expect(screen.queryByTestId(`session-copy-link-${NEXT_WEEK}`)).toBeNull();
+		expect(screen.queryByTestId("session-copy-link-2026-10-26")).toBeNull();
+		expect(screen.getByTestId("session-copy-link-2026-11-02")).toBeTruthy();
+	});
+
+	it("hides copy link for projected auto-schedule sessions and legacy undated sessions", async () => {
+		const projectedSnap = snapshotFixture({
+			classes: [
+				classRow({
+					id: "cl-1",
+					name: "IELTS Writing",
+					schedule: '{"days":[0],"start":"19:00","end":"20:30"}',
+					startDate: TODAY,
+					sessionsTotal: 2,
+					syllabusId: "sy-c",
+				}),
+			],
+			syllabi: [
+				syllabusRow({
+					id: "sy-c",
+					name: "Writing (bản lớp)",
+					classId: "cl-1",
+					sourceTemplateId: "sy-t",
+				}),
+			],
+			students: [],
+			enrollments: [],
+			lessons: [],
+		});
+		server = startKernelServer(projectedSnap);
+		const projectedMount = renderWithKernel(<ClassDetail />);
+		fireEvent.click(
+			await screen.findByRole("tab", { name: "Buổi học & luyện tập" }),
+		);
+		expect(screen.getAllByText("Dự kiến").length).toBeGreaterThan(0);
+		expect(screen.queryByTestId(`session-copy-link-${TODAY}`)).toBeNull();
+		projectedMount.unmount();
+
+		const legacySnap = snapshotFixture({
+			classes: [
+				classRow({
+					id: "cl-1",
+					name: "IELTS Legacy",
+					schedule: "T2, 19:00-20:30",
+					startDate: "",
+					sessionsTotal: 2,
+					syllabusId: "sy-c",
+				}),
+			],
+			syllabi: [
+				syllabusRow({
+					id: "sy-c",
+					name: "Writing (bản lớp)",
+					classId: "cl-1",
+					sourceTemplateId: "sy-t",
+				}),
+			],
+			students: [studentRow({ id: "st-1", name: "Học viên 1" })],
+			enrollments: [
+				enrollmentRow({ id: "en-0", classId: "cl-1", studentId: "st-1" }),
+			],
+			lessons: [
+				lessonRow({
+					id: "les-legacy",
+					enrollmentId: "en-0",
+					day: 1,
+					date: null,
+					status: "upcoming",
+				}),
+			],
+		});
+		server = startKernelServer(legacySnap);
+		await openSessionsTab();
+		expect(screen.queryByRole("button", { name: /Sao chép link/ })).toBeNull();
+	});
+
+	it("shows error toast, clears previous copied state on clipboard rejection/unavailability, and cleans timer on unmount", async () => {
+		server = startKernelServer(mondayClass(["st-1"]));
+		let shouldReject = false;
+		Object.defineProperty(navigator, "clipboard", {
+			configurable: true,
+			value: {
+				writeText: vi.fn(async () => {
+					if (shouldReject) {
+						throw new Error("Permission denied");
+					}
+				}),
+			},
+		});
+
+		const mount = renderWithKernel(<ClassDetail />);
+		fireEvent.click(
+			await screen.findByRole("tab", { name: "Buổi học & luyện tập" }),
+		);
+
+		const todayBtn = screen.getByTestId(`session-copy-link-${TODAY}`);
+		const nextBtn = screen.getByTestId(`session-copy-link-${NEXT_WEEK}`);
+
+		await act(async () => {
+			fireEvent.click(todayBtn);
+			await Promise.resolve();
+		});
+		expect(todayBtn.textContent).toContain("Đã sao chép");
+
+		// Reject on next click clears copied state and shows error toast
+		shouldReject = true;
+		await act(async () => {
+			fireEvent.click(nextBtn);
+			await Promise.resolve();
+		});
+		expect(todayBtn.textContent).toContain("Sao chép link");
+		expect(nextBtn.textContent).toContain("Sao chép link");
+		expect(toast.error).toHaveBeenCalledWith(
+			"Trình duyệt không cho phép sao chép tự động.",
+		);
+
+		// Missing clipboard API also shows error without setting copied state
+		toast.error.mockClear();
+		Object.defineProperty(navigator, "clipboard", {
+			configurable: true,
+			value: undefined,
+		});
+		await act(async () => {
+			fireEvent.click(nextBtn);
+			await Promise.resolve();
+		});
+		expect(nextBtn.textContent).toContain("Sao chép link");
+		expect(toast.error).toHaveBeenCalledWith(
+			"Trình duyệt không cho phép sao chép tự động.",
+		);
+
+		// Restore clipboard, trigger 2000ms timer, then unmount before it fires
+		Object.defineProperty(navigator, "clipboard", {
+			configurable: true,
+			value: { writeText: vi.fn(async () => {}) },
+		});
+		vi.useFakeTimers({ now: MONDAY });
+		try {
+			await act(async () => {
+				fireEvent.click(nextBtn);
+				await Promise.resolve();
+			});
+			expect(nextBtn.textContent).toContain("Đã sao chép");
+			mount.unmount();
+			act(() => {
+				vi.advanceTimersByTime(2000);
+			});
+		} finally {
+			vi.useFakeTimers({ toFake: ["Date"] });
+			vi.setSystemTime(MONDAY);
+		}
+	});
+
+	it("resets copied feedback immediately when switching to another class with matching session dates", async () => {
+		const twoClassSnap = snapshotFixture({
+			classes: [
+				classRow({
+					id: "cl-1",
+					name: "IELTS Writing 1",
+					schedule: '{"days":[1],"start":"19:00","end":"20:30"}',
+					startDate: TODAY,
+					sessionsTotal: 1,
+					syllabusId: "sy-1",
+				}),
+				classRow({
+					id: "cl-2",
+					name: "IELTS Writing 2",
+					schedule: '{"days":[1],"start":"19:00","end":"20:30"}',
+					startDate: TODAY,
+					sessionsTotal: 1,
+					syllabusId: "sy-2",
+				}),
+			],
+			syllabi: [
+				syllabusRow({
+					id: "sy-1",
+					name: "Writing 1",
+					classId: "cl-1",
+					sourceTemplateId: "sy-t",
+				}),
+				syllabusRow({
+					id: "sy-2",
+					name: "Writing 2",
+					classId: "cl-2",
+					sourceTemplateId: "sy-t",
+				}),
+			],
+			students: [studentRow({ id: "st-1", name: "Học viên 1" })],
+			enrollments: [
+				enrollmentRow({
+					id: "en-1",
+					classId: "cl-1",
+					studentId: "st-1",
+				}),
+				enrollmentRow({
+					id: "en-2",
+					classId: "cl-2",
+					studentId: "st-1",
+				}),
+			],
+			lessons: [
+				lessonRow({
+					id: "les-c1",
+					classId: "cl-1",
+					enrollmentId: "en-1",
+					day: 1,
+					date: TODAY,
+					type: "1:1",
+					status: "upcoming",
+				}),
+				lessonRow({
+					id: "les-c2",
+					classId: "cl-2",
+					enrollmentId: "en-2",
+					day: 1,
+					date: TODAY,
+					type: "1:1",
+					status: "upcoming",
+				}),
+			],
+		});
+		server = startKernelServer(twoClassSnap);
+		Object.defineProperty(navigator, "clipboard", {
+			configurable: true,
+			value: { writeText: vi.fn(async () => {}) },
+		});
+
+		function RerenderableClassDetail() {
+			const [, bump] = useReducer((n: number) => n + 1, 0);
+			return (
+				<>
+					<button
+						type="button"
+						data-testid="rerender-class-detail"
+						onClick={bump}
+						hidden
+					/>
+					<ClassDetail />
+				</>
+			);
+		}
+
+		renderWithKernel(<RerenderableClassDetail />);
+		fireEvent.click(
+			await screen.findByRole("tab", { name: "Buổi học & luyện tập" }),
+		);
+
+		const copyBtnClass1 = screen.getByTestId(`session-copy-link-${TODAY}`);
+		await act(async () => {
+			fireEvent.click(copyBtnClass1);
+			await Promise.resolve();
+		});
+		expect(copyBtnClass1.textContent).toContain("Đã sao chép");
+
+		routerState.params = { classId: "cl-2" };
+		fireEvent.click(screen.getByTestId("rerender-class-detail"));
+		await screen.findByText("IELTS Writing 2");
+
+		const copyBtnClass2 = screen.getByTestId(`session-copy-link-${TODAY}`);
+		expect(copyBtnClass2.textContent).toContain("Sao chép link");
+		expect(copyBtnClass2.textContent).not.toContain("Đã sao chép");
+		expect(screen.getByTestId("session-copy-live-status").textContent).toBe("");
 	});
 });

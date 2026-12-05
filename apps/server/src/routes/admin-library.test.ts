@@ -1539,10 +1539,119 @@ describe("admin library exercises & study packs (#533)", () => {
 		});
 		expect(updatedExRes.status).toBe(200);
 		const updatedExData = (await updatedExRes.json()) as {
-			exercise: { title: string; band: string };
+			exercise: { title: string; band: string; imageUrl: string };
 		};
 		expect(updatedExData.exercise.title).toBe("Grammar Exercise 1 Updated");
 		expect(updatedExData.exercise.band).toBe("7.0");
+		expect(updatedExData.exercise.imageUrl).toBe("");
+
+		// Reading exercise with imageUrl: PUT omitting imageUrl preserves existing; explicit "" clears; invalid -> 400
+		const readingImg =
+			"/study-pack-images/first-step-gt2/b01-disney-middle-east.webp";
+		const readingExRes = await postExercise({
+			user: "admin",
+			body: {
+				skill: "reading",
+				part: "p3",
+				type: "mcq",
+				title: "Reading Illustrated",
+				passage: "<p>Passage body</p>",
+				imageUrl: readingImg,
+				questions: [
+					{
+						stem: "Q1?",
+						opts: ["A1", "B1"],
+						answer: "A",
+						alts: "",
+					},
+				],
+				status: "ready",
+			},
+		});
+		expect(readingExRes.status).toBe(201);
+		const { exercise: readingEx } = (await readingExRes.json()) as {
+			exercise: { id: string; imageUrl: string };
+		};
+		expect(readingEx.imageUrl).toBe(readingImg);
+
+		const putReading = makeRequest(
+			app,
+			"PUT",
+			`/api/admin/library/exercises/${readingEx.id}`,
+		);
+		const preservedRes = await putReading({
+			user: "admin",
+			body: {
+				skill: "reading",
+				part: "p3",
+				type: "mcq",
+				title: "Reading Illustrated Renamed",
+				passage: "<p>Passage body</p>",
+				questions: [
+					{
+						stem: "Q1?",
+						opts: ["A1", "B1"],
+						answer: "A",
+						alts: "",
+					},
+				],
+				status: "ready",
+			},
+		});
+		expect(preservedRes.status).toBe(200);
+		const preservedData = (await preservedRes.json()) as {
+			exercise: { imageUrl: string; title: string };
+		};
+		expect(preservedData.exercise.title).toBe("Reading Illustrated Renamed");
+		expect(preservedData.exercise.imageUrl).toBe(readingImg);
+
+		const invalidImgRes = await putReading({
+			user: "admin",
+			body: {
+				skill: "reading",
+				part: "p3",
+				type: "mcq",
+				title: "Bad img",
+				passage: "<p>Passage body</p>",
+				imageUrl: "http://insecure.example.com/a.webp",
+				questions: [
+					{
+						stem: "Q1?",
+						opts: ["A1", "B1"],
+						answer: "A",
+						alts: "",
+					},
+				],
+				status: "ready",
+			},
+		});
+		expect(invalidImgRes.status).toBe(400);
+
+		const clearedRes = await putReading({
+			user: "admin",
+			body: {
+				skill: "reading",
+				part: "p3",
+				type: "mcq",
+				title: "Reading Illustrated Cleared",
+				passage: "<p>Passage body</p>",
+				imageUrl: "",
+				questions: [
+					{
+						stem: "Q1?",
+						opts: ["A1", "B1"],
+						answer: "A",
+						alts: "",
+					},
+				],
+				status: "ready",
+			},
+		});
+		expect(clearedRes.status).toBe(200);
+		expect(
+			((await clearedRes.json()) as { exercise: { imageUrl: string } }).exercise
+				.imageUrl,
+		).toBe("");
 
 		const postPack = makeRequest(app, "POST", "/api/admin/library/packs");
 		const forbiddenOrgPromptRes = await postPack({

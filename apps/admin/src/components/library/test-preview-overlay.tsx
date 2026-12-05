@@ -7,6 +7,7 @@ import {
 } from "@teacher-os/ui/components/quiz/quiz-reading-layout";
 import { buttonVariants } from "@teacher-os/ui/components/web-kit/button";
 import type { ReadingAnnotation } from "@teacher-os/ui/lib/reading-annotations";
+import { shouldShowReadingIllustration } from "@teacher-os/ui/lib/study-pack-images";
 import { X } from "lucide-react";
 import {
 	type KeyboardEvent as ReactKeyboardEvent,
@@ -286,6 +287,20 @@ export function TestPreviewOverlay({
 					<QuizReadingSplitLayout
 						key={tab.part}
 						passage={view.detail.passage}
+						illustrationUrl={
+							shouldShowReadingIllustration({
+								skill: view.detail.skill,
+								type: view.detail.type,
+								parts: view.parts,
+								questions: view.parts.flatMap((part) => part.questions),
+								imageUrl: view.detail.imageUrl,
+							})
+								? view.detail.imageUrl
+								: undefined
+						}
+						illustrationAlt={
+							tab.label ? `Hình minh hoạ ${tab.label}` : "Hình minh hoạ bài đọc"
+						}
 						navigator={navigator}
 						fillParent
 						annotations={{

@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { createClient } from "@libsql/client";
+import { createClient, type InValue } from "@libsql/client";
 import { NOTIFICATION_ERROR_CODES } from "@teacher-os/api/contracts";
 import type { Mailer } from "@teacher-os/auth/mail/mailer";
 import * as schema from "@teacher-os/db/schema/index";
@@ -1177,5 +1177,154 @@ describe("runDailyDeadlineReminderCron", () => {
 			.where(eq(notificationRecord.studentId, "stu-nm"));
 		expect(rec?.status).toBe("queued");
 		expect(rec?.channels).toBe("email");
+	});
+
+	test("uses class_assignment_due_at_idx and class_assignment_due_idx via MULTI-INDEX OR instead of scanning tables", async () => {
+		const localClient = createClient({ url: "file::memory:" });
+		try {
+			const localRaw = drizzle(localClient, { schema });
+			await migrate(localRaw, { migrationsFolder: MIGRATIONS_DIR });
+
+			await localRaw
+				.insert(organization)
+				.values({ id: "org-idx", name: "Index Org" });
+			await localRaw.insert(classTable).values({
+				id: "cls-idx",
+				orgId: "org-idx",
+				name: "IELTS Index",
+				status: "active",
+			});
+			await localRaw.insert(student).values({
+				id: "stu-idx",
+				orgId: "org-idx",
+				name: "Minh Index",
+				email: "minh@idx.vn",
+			});
+			await localRaw.insert(enrollment).values({
+				id: "enr-idx",
+				orgId: "org-idx",
+				classId: "cls-idx",
+				studentId: "stu-idx",
+				status: "active",
+			});
+			await localRaw.insert(assignmentPrompt).values({
+				id: "prm-idx",
+				orgId: "org-idx",
+				task: "task2",
+				genre: "opinion",
+				title: "Prompt Index",
+				prompt: "Write.",
+			});
+			await localRaw.insert(classAssignment).values([
+				{
+					id: "asg-timed-today",
+					orgId: "org-idx",
+					classId: "cls-idx",
+					promptId: "prm-idx",
+					title: "Timed Today",
+					due: "2026-05-15",
+					dueAt: vnDate("2026-05-15T19:00:00"),
+				},
+				{
+					id: "asg-legacy-today",
+					orgId: "org-idx",
+					classId: "cls-idx",
+					promptId: "prm-idx",
+					title: "Legacy Today",
+					due: "2026-05-15",
+					dueAt: null,
+				},
+				{
+					id: "asg-other-day",
+					orgId: "org-idx",
+					classId: "cls-idx",
+					promptId: "prm-idx",
+					title: "Other Day",
+					due: "2026-05-16",
+					dueAt: vnDate("2026-05-16T19:00:00"),
+				},
+			]);
+			await localRaw.insert(classAssignmentTarget).values([
+				{
+					id: "tgt-timed-today",
+					orgId: "org-idx",
+					assignmentId: "asg-timed-today",
+					studentId: "stu-idx",
+				},
+				{
+					id: "tgt-legacy-today",
+					orgId: "org-idx",
+					assignmentId: "asg-legacy-today",
+					studentId: "stu-idx",
+				},
+				{
+					id: "tgt-other-day",
+					orgId: "org-idx",
+					assignmentId: "asg-other-day",
+					studentId: "stu-idx",
+				},
+			]);
+
+			const captured: Array<{ query: string; params: unknown[] }> = [];
+			const loggedDb = drizzle(localClient, {
+				schema,
+				logger: {
+					logQuery(query, params) {
+						if (
+							/^\s*select\b/i.test(query) &&
+							/\bfrom\s+["'`]?class_assignment_target(?=["'`]|\s|$)/i.test(
+								query,
+							)
+						) {
+							captured.push({ query, params });
+						}
+					},
+				},
+			});
+
+			const res = await runDailyDeadlineReminderCron({
+				db: loggedDb as unknown as Db,
+				mailer: fakeMailer(),
+				now: () => CRON_6AM_VN_2026_05_15,
+				retryDelaysMs: [0, 0],
+				sendIntervalMs: 0,
+			});
+			expect(res.studentsMatched).toBe(1);
+			expect(captured).toHaveLength(1);
+			const [capturedQuery] = captured;
+			if (!capturedQuery) {
+				throw new Error("expected captured daily deadline reminder query");
+			}
+
+			const plan = await localClient.execute({
+				sql: `EXPLAIN QUERY PLAN ${capturedQuery.query}`,
+				args: capturedQuery.params as InValue[],
+			});
+			const details = plan.rows.map((r) => String(r.detail ?? ""));
+			expect(details.some((d) => d.includes("MULTI-INDEX OR"))).toBe(true);
+			expect(
+				details.some((d) =>
+					d.includes(
+						"SEARCH class_assignment USING INDEX class_assignment_due_at_idx",
+					),
+				),
+			).toBe(true);
+			expect(
+				details.some((d) =>
+					d.includes(
+						"SEARCH class_assignment USING INDEX class_assignment_due_idx",
+					),
+				),
+			).toBe(true);
+			expect(
+				details.some((d) =>
+					/\bSCAN (class_assignment|class_assignment_target|enrollment)\b/.test(
+						d,
+					),
+				),
+			).toBe(false);
+		} finally {
+			localClient.close();
+		}
 	});
 });

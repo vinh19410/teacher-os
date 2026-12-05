@@ -17,7 +17,6 @@ import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import { describe, expect, test } from "vitest";
 import { buildApp, type Db } from "./app";
-import { syncLibraryTestsToOrg } from "./lib/library-test-sync";
 import type { SessionUser } from "./session";
 
 const MIGRATIONS_DIR = fileURLToPath(
@@ -71,6 +70,13 @@ async function applyFile(client: Client, fileName: string) {
 async function applyThrough(client: Client, maxInclusive: string) {
 	for (const fileName of migrationFiles()) {
 		if (fileName > maxInclusive) break;
+		await applyFile(client, fileName);
+	}
+}
+
+async function applyMigrationsAfter(client: Client, afterFileName: string) {
+	for (const fileName of migrationFiles()) {
+		if (fileName <= afterFileName) continue;
 		await applyFile(client, fileName);
 	}
 }
@@ -293,20 +299,39 @@ describe("migration 0091: fix duplicated Reading title for Investment in shares"
 			title: "",
 		});
 
-		// Real pre-migration sync on org-sync-ws produces untrimmed formatLibraryPartTitle:
-		// `  ${OLD_TITLE}   — P2`
-		const db = drizzle(client, { schema }) as unknown as Db;
-		await syncLibraryTestsToOrg(db, "org-sync-ws", "reading");
-		const [syncedPromptBefore] = await db
-			.select()
-			.from(schema.assignmentPrompt)
-			.where(
-				eq(
-					schema.assignmentPrompt.libraryRef,
-					"library_test_part:ltp-ws-sync-p2",
-				),
-			);
-		expect(syncedPromptBefore?.title).toBe(`  ${OLD_TITLE}   — P2`);
+		// Pre-0091 synced state for org-sync-ws (3 ready tests + untrimmed P2 prompt)
+		await seedAssignmentTest(client, {
+			id: "at-sync-ws-ready",
+			orgId: "org-sync-ws",
+			title: OLD_TITLE,
+			libraryRef: "lt-ready-uuid",
+		});
+		await seedAssignmentTest(client, {
+			id: "at-sync-ws-ws",
+			orgId: "org-sync-ws",
+			title: `  ${OLD_TITLE}  `,
+			libraryRef: "lt-ws-sync-uuid",
+		});
+		await seedAssignmentTest(client, {
+			id: "at-sync-ws-rp",
+			orgId: "org-sync-ws",
+			title: OLD_TITLE,
+			libraryRef: "lt-rp-uuid",
+		});
+		await seedAssignmentPrompt(client, {
+			id: "ap-sync-ws-p2",
+			orgId: "org-sync-ws",
+			part: "p2",
+			title: `  ${OLD_TITLE}   — P2`,
+			libraryRef: "library_test_part:ltp-ws-sync-p2",
+		});
+		await client.execute({
+			sql: "INSERT INTO assignment_test_part (id, test_id, prompt_id, part, position) VALUES (?, ?, ?, 'p2', 0)",
+			args: ["atp-sync-ws-p2", "at-sync-ws-ws", "ap-sync-ws-p2"],
+		});
+		expect(
+			(await readTitle(client, "assignment_prompt", "ap-sync-ws-p2")).title,
+		).toBe(`  ${OLD_TITLE}   — P2`);
 
 		// Org assignment_test copies
 		await seedAssignmentTest(client, {
@@ -404,12 +429,14 @@ describe("migration 0091: fix duplicated Reading title for Investment in shares"
 		expect((await readTitle(client, "assignment_test", "at-org3")).title).toBe(
 			NEW_TITLE,
 		);
-		const syncedTests = await db
-			.select()
-			.from(schema.assignmentTest)
-			.where(eq(schema.assignmentTest.orgId, "org-sync-ws"));
-		expect(syncedTests).toHaveLength(3);
-		expect(syncedTests.every((row) => row.title === NEW_TITLE)).toBe(true);
+		const syncedTestsRes = await client.execute({
+			sql: "SELECT title FROM assignment_test WHERE org_id = ?",
+			args: ["org-sync-ws"],
+		});
+		expect(syncedTestsRes.rows).toHaveLength(3);
+		expect(
+			syncedTestsRes.rows.every((row) => String(row.title) === NEW_TITLE),
+		).toBe(true);
 
 		// 3. library_test_part
 		expect(
@@ -454,16 +481,9 @@ describe("migration 0091: fix duplicated Reading title for Investment in shares"
 			(await readTitle(client, "assignment_prompt", "ap-reading-passage2"))
 				.title,
 		).toBe(`Reading Passage 2: ${NEW_TITLE}`);
-		const [syncedPromptAfter] = await db
-			.select()
-			.from(schema.assignmentPrompt)
-			.where(
-				eq(
-					schema.assignmentPrompt.libraryRef,
-					"library_test_part:ltp-ws-sync-p2",
-				),
-			);
-		expect(syncedPromptAfter?.title).toBe(`${NEW_TITLE} — P2`);
+		expect(
+			(await readTitle(client, "assignment_prompt", "ap-sync-ws-p2")).title,
+		).toBe(`${NEW_TITLE} — P2`);
 
 		const fkCheck = await client.execute("PRAGMA foreign_key_check");
 		expect(fkCheck.rows).toHaveLength(0);
@@ -938,6 +958,7 @@ describe("migration 0091: fix duplicated Reading title for Investment in shares"
 			"utf8",
 		);
 		await client.executeMultiple(rawSql);
+		await applyMigrationsAfter(client, migration0091File());
 
 		const drizzleDb = drizzle(client, { schema });
 		const app = buildApp({

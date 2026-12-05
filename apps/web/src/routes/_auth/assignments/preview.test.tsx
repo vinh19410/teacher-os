@@ -156,12 +156,41 @@ describe("PreviewAssignmentRoute (#213)", () => {
 		expect(html).not.toContain("Đáp án đúng");
 	});
 
-	it("never renders the diagram image for non-diagram types (#269)", () => {
+	it("never renders leftover diagram/map image for non-reading non-image types (#269)", () => {
+		stubStorageWith(
+			JSON.stringify({
+				task: "s1",
+				genre: "form",
+				title: "QC-269 Listening Form",
+				band: "7.0",
+				source: "",
+				prompt: "",
+				note: "",
+				status: "draft",
+				skill: "listening",
+				part: "s1",
+				type: "form",
+				passage: "",
+				transcript: "Audio transcript.",
+				intro: "",
+				imageUrl: "https://example.com/leftover.png",
+				items: [
+					{ stem: "Year of the flood.", answer: "1834", opts: null, alts: "" },
+				],
+			}),
+		);
+		const html = renderToStaticMarkup(<PreviewAssignmentRoute />);
+		// The URL was left over from a map/diagram type — non-reading non-image types must strip it.
+		expect(html).not.toContain("leftover.png");
+		expect(html).not.toContain("<img");
+	});
+
+	it("renders ReadingIllustrationFigure for normal reading types with https or /public/library-images/ URLs", () => {
 		stubStorageWith(
 			JSON.stringify({
 				task: "p2",
 				genre: "tablecomp",
-				title: "QC-269 Table paper",
+				title: "Reading With Uploaded Illustration",
 				band: "7.0",
 				source: "",
 				prompt: "",
@@ -172,7 +201,7 @@ describe("PreviewAssignmentRoute (#213)", () => {
 				type: "tablecomp",
 				passage: "Passage text.",
 				intro: "",
-				imageUrl: "https://example.com/leftover.png",
+				imageUrl: "/public/library-images/hw-preview-1.webp",
 				items: [
 					{ stem: "Year of the flood.", answer: "1834", opts: null, alts: "" },
 				],
@@ -180,10 +209,8 @@ describe("PreviewAssignmentRoute (#213)", () => {
 		);
 		const html = renderToStaticMarkup(<PreviewAssignmentRoute />);
 		expect(html).toContain("Passage text.");
-		// The URL was pasted before the type switch — the renderer must still
-		// gate the image to the diagram type.
-		expect(html).not.toContain("leftover.png");
-		expect(html).not.toContain("<img");
+		expect(html).toContain('data-testid="reading-passage-illustration"');
+		expect(html).toContain("hw-preview-1.webp");
 	});
 
 	it("does not render an unsafe image URL even for a diagram draft (#269)", () => {
@@ -296,5 +323,65 @@ describe("PreviewAssignmentRoute — segmented control cho đề auto-graded (#2
 		const html = renderToStaticMarkup(<PreviewAssignmentRoute />);
 		expect(html).not.toContain('role="tab"');
 		expect(html).toContain("Bài làm của học viên (mô phỏng)");
+	});
+
+	it("đề speaking part 2: truyền đủ cueTopic, cuePoints, wordBank và ẩn Answer key", () => {
+		stubStorageWith(
+			JSON.stringify({
+				...draft,
+				skill: "speaking",
+				part: "part2",
+				type: "place",
+				task: "part2",
+				genre: "place",
+				prompt: "",
+				intro: "<p>Speak for 1–2 minutes.</p>",
+				cueTopic: "a historic building you visited",
+				cuePoints: "where it is\nwhy it impressed you",
+				optionBank: [],
+				wordBank: ["architectural landmark", "rich cultural heritage"],
+				note: "<p>Answer key: Hidden model essay.</p>",
+				items: [],
+			}),
+		);
+		const html = renderToStaticMarkup(<PreviewAssignmentRoute />);
+		expect(html).toContain("Describe a historic building you visited.");
+		expect(html).toContain("why it impressed you");
+		expect(html).toContain('data-testid="speaking-word-bank"');
+		expect(html).toContain("architectural landmark");
+		expect(html).not.toContain("Answer key:");
+	});
+
+	it("đề reading/mcq có ảnh study pack (/study-pack-images/...) giữ ảnh minh hoạ ở preview draft", () => {
+		stubStorageWith(
+			JSON.stringify({
+				task: "p3",
+				genre: "mcq",
+				title: "Disney Theme Park",
+				band: "5.5",
+				source: "",
+				prompt: "",
+				note: "",
+				status: "ready",
+				skill: "reading",
+				part: "p3",
+				type: "mcq",
+				passage: "Disney will open on Yas Island.",
+				intro: "",
+				imageUrl:
+					"/study-pack-images/first-step-gt2/b01-disney-middle-east.webp",
+				items: [
+					{
+						stem: "Where will the park open?",
+						opts: ["Yas Island", "Cairo"],
+						answer: "A",
+						alts: "",
+					},
+				],
+			}),
+		);
+		const html = renderToStaticMarkup(<PreviewAssignmentRoute />);
+		expect(html).toContain("<img");
+		expect(html).toContain('alt="Hình minh hoạ bài đọc"');
 	});
 });

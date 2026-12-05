@@ -92,6 +92,9 @@ describe("/readyz", () => {
 		expect(names).toContain("comment_bank_org_operation_uidx");
 		expect(names).toContain("lesson_date_status_idx");
 		expect(names).toContain("notification_record_status_queued_idx");
+		expect(names).toContain("vocab_review_log_student_deck_reviewed_idx");
+		expect(names).toContain("class_assignment_due_at_idx");
+		expect(names).toContain("class_assignment_due_idx");
 	});
 
 	test("GET / stays a plain liveness probe", async () => {
@@ -130,6 +133,30 @@ describe("/readyz", () => {
 	test("notification_record_status_queued_idx absent is not ready", async () => {
 		const t = await createReadinessApp();
 		await t.db.run(sql`DROP INDEX notification_record_status_queued_idx`);
+		const res = await callReadyz(t.app);
+		expect(res.status).toBe(503);
+		expect(await res.text()).toBe('{"ok":false}');
+	});
+
+	test("vocab_review_log_student_deck_reviewed_idx absent is not ready", async () => {
+		const t = await createReadinessApp();
+		await t.db.run(sql`DROP INDEX vocab_review_log_student_deck_reviewed_idx`);
+		const res = await callReadyz(t.app);
+		expect(res.status).toBe(503);
+		expect(await res.text()).toBe('{"ok":false}');
+	});
+
+	test("class_assignment_due_at_idx absent is not ready", async () => {
+		const t = await createReadinessApp();
+		await t.db.run(sql`DROP INDEX class_assignment_due_at_idx`);
+		const res = await callReadyz(t.app);
+		expect(res.status).toBe(503);
+		expect(await res.text()).toBe('{"ok":false}');
+	});
+
+	test("class_assignment_due_idx absent is not ready", async () => {
+		const t = await createReadinessApp();
+		await t.db.run(sql`DROP INDEX class_assignment_due_idx`);
 		const res = await callReadyz(t.app);
 		expect(res.status).toBe(503);
 		expect(await res.text()).toBe('{"ok":false}');

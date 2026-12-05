@@ -108,6 +108,8 @@ export interface AssignmentPrompt {
 	questions?: AssignmentQuestion[];
 	/** Phase-02 FR7 — structured option bank (labeled choice list). */
 	optionBank?: string[];
+	/** Speaking-only suggested chunks (Word Bank). */
+	wordBank?: string[];
 	note: string;
 	status: "draft" | "ready";
 	/** #574: phần Writing đính kèm của đề tự chấm (null = đề đơn kỹ năng). */
