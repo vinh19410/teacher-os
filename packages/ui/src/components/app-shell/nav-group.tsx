@@ -39,6 +39,7 @@ export type ShellLinkProps = {
 	className?: string;
 	"aria-current"?: "page" | undefined;
 	"aria-label"?: string;
+	"data-testid"?: string;
 	title?: string;
 	onClick?: (event: MouseEvent<HTMLAnchorElement>) => void;
 	children: ReactNode;
@@ -52,6 +53,7 @@ function DefaultShellLink({
 	className,
 	"aria-current": ariaCurrent,
 	"aria-label": ariaLabel,
+	"data-testid": dataTestId,
 	title,
 	onClick,
 	children,
@@ -62,6 +64,7 @@ function DefaultShellLink({
 			className={className}
 			aria-current={ariaCurrent}
 			aria-label={ariaLabel}
+			data-testid={dataTestId}
 			title={title}
 			onClick={onClick}
 		>

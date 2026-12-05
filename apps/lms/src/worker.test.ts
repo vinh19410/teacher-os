@@ -287,6 +287,7 @@ describe("apps/lms worker fetch handler", () => {
 			"/teacher",
 			"/teacher/",
 			"/teacher/dashboard",
+			"/teacher/changelog",
 			"/teacher/classes/c-123",
 			"/teacher/assignments/tests/t-9",
 			"/teacher/assignments/packs/p-4",

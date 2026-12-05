@@ -4,6 +4,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
 import { type Connect, defineConfig, type Plugin } from "vite";
+import { changelogRawPlugin } from "./src/lib/changelog-plugin";
 import { resolvePreconnectOrigin } from "./src/lib/preconnect-origin";
 import {
 	isDotFilePath,
@@ -156,6 +157,7 @@ export default defineConfig({
 		tsconfigPaths: true,
 	},
 	plugins: [
+		changelogRawPlugin(path.resolve(import.meta.dirname, "../../CHANGELOG.md")),
 		apiPreconnectPlugin(),
 		tailwindcss(),
 		tanstackRouter({

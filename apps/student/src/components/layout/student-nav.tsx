@@ -101,6 +101,7 @@ export function StudentShellLink({
 	className,
 	"aria-current": ariaCurrent,
 	"aria-label": ariaLabel,
+	"data-testid": dataTestId,
 	title,
 	onClick,
 	children,
@@ -112,6 +113,7 @@ export function StudentShellLink({
 			className={className}
 			aria-current={ariaCurrent}
 			aria-label={ariaLabel}
+			data-testid={dataTestId}
 			title={title}
 			activeOptions={href === "/" ? { exact: true } : undefined}
 		>
