@@ -13,6 +13,7 @@ import {
 	ExternalLink,
 	Film,
 	Link2,
+	MessageSquareText,
 	Paperclip,
 	Scissors,
 	Video,
@@ -31,6 +32,10 @@ import {
 	SliceBookModal,
 	type SliceSessionOption,
 } from "@/components/class-detail/slice-book-modal";
+import {
+	TemplateComposerModal,
+	type TemplateSessionContext,
+} from "@/components/templates/template-composer-modal";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DataTable } from "@/components/ui/data-table";
@@ -152,6 +157,9 @@ export function ClassSessionsSection({
 	// moveDate reorders the chronology under an open dialog.
 	const [actionsDateISO, setActionsDateISO] = useState<string | null>(null);
 	const [materialsDateISO, setMaterialsDateISO] = useState<string | null>(null);
+	const [templateSessionDateISO, setTemplateSessionDateISO] = useState<
+		string | null
+	>(null);
 	const [recordingPlayer, setRecordingPlayer] = useState<{
 		dateISO: string;
 		title: string;
@@ -186,6 +194,7 @@ export function ClassSessionsSection({
 		if (prevClassIdRef.current !== cls.id) {
 			prevClassIdRef.current = cls.id;
 			clearCopyFeedbackRef.current();
+			setTemplateSessionDateISO(null);
 		}
 	}, [cls.id]);
 
@@ -756,6 +765,22 @@ export function ClassSessionsSection({
 													{isCopied ? "Đã sao chép" : "Sao chép link"}
 												</button>
 											)}
+											{showCopyLink && (
+												<button
+													type="button"
+													data-testid={`session-template-open-${s.dateISO}`}
+													aria-label={`Soạn tin buổi ${dateLabel}`}
+													onKeyDown={stopActionKeyPropagation}
+													onClick={() => setTemplateSessionDateISO(s.dateISO)}
+													className="inline-flex items-center gap-1 whitespace-nowrap font-medium text-xs underline-offset-4 hover:underline focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
+												>
+													<MessageSquareText
+														aria-hidden="true"
+														className="size-3.5 shrink-0"
+													/>
+													Soạn tin
+												</button>
+											)}
 										</div>
 									)}
 									{(rowJoinUrl ||
@@ -1025,6 +1050,59 @@ export function ClassSessionsSection({
 					expiresAt={recordingPlayer.expiresAt}
 				/>
 			)}
+			{templateSessionDateISO !== null &&
+				(() => {
+					const targetSession = sessions.find(
+						(item) => item.dateISO === templateSessionDateISO,
+					);
+					if (!targetSession) return null;
+					const targetInfo = sessionLessonInfo(targetSession, syllabus);
+					const targetMeeting = meetingByDate.get(targetSession.dateISO);
+					const targetJoinUrl =
+						targetSession.zoom ||
+						targetSession.rows[0]?.zoom ||
+						targetMeeting?.joinUrl ||
+						"";
+					const targetAssignments = classAssignments
+						.filter(
+							(ca) =>
+								ca.classId === cls.id &&
+								ca.sessionDate === targetSession.dateISO,
+						)
+						.map((ca) => ({ title: ca.title, due: ca.due }));
+					const targetStudents = sessionStudents(targetSession)
+						.map((sid) => studentById(sid))
+						.filter((st): st is Student => Boolean(st))
+						.map((st) => ({
+							id: st.id,
+							name: st.name,
+							phone: st.phone,
+							zalo: st.zalo,
+						}));
+					const sessionCtx: TemplateSessionContext = {
+						classId: cls.id,
+						dateISO: targetSession.dateISO,
+						timeRange: sessionTimeRange(targetSession),
+						topic: targetInfo.title ?? null,
+						objectives: targetInfo.objectives ?? null,
+						assignments: targetAssignments,
+						joinUrl: targetJoinUrl || null,
+						students: targetStudents,
+					};
+					return (
+						<TemplateComposerModal
+							open
+							onClose={() => setTemplateSessionDateISO(null)}
+							initialCategory="daily_lesson"
+							lockedCategory="daily_lesson"
+							initialClassId={cls.id}
+							initialStudentId={
+								targetStudents.length === 1 ? targetStudents[0]?.id : undefined
+							}
+							sessionContext={sessionCtx}
+						/>
+					);
+				})()}
 		</>
 	);
 }

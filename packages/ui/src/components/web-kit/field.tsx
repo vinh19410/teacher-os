@@ -151,11 +151,16 @@ export function Select({
 export function Textarea({
 	className,
 	id,
+	ref,
 	...props
-}: TextareaHTMLAttributes<HTMLTextAreaElement>) {
+}: TextareaHTMLAttributes<HTMLTextAreaElement> & {
+	/** React 19 ref-as-prop (imperative focus & cursor insertion). */
+	ref?: Ref<HTMLTextAreaElement>;
+}) {
 	return (
 		<textarea
 			id={id}
+			ref={ref}
 			className={cn(inputCls, "min-h-20 resize-y leading-[1.5]", className)}
 			{...props}
 		/>

@@ -21,6 +21,7 @@ import {
 	classRow,
 	enrollmentRow,
 	type KernelServer,
+	lessonRow,
 	RouteErrorBoundary,
 	renderWithKernel,
 	snapshotFixture,
@@ -1251,6 +1252,182 @@ describe("student detail", () => {
 				"Band 6.5 · 2/3",
 				"Đã chấm",
 			]);
+		});
+	});
+
+	describe("Student detail template composer trigger", () => {
+		it("enables Soạn tin mẫu even without phone, fetches zero templates before click, and pre-fills active enrolled class + progress", async () => {
+			vi.unstubAllGlobals();
+			const server = startKernelServer(
+				snapshotFixture({
+					classes: [
+						classRow({
+							id: "cl-paused",
+							name: "Lớp Tạm Dừng",
+							status: "paused",
+							sessionsDone: 1,
+							sessionsTotal: 8,
+						}),
+						classRow({
+							id: "cl-active",
+							name: "IELTS Speaking 7.0",
+							status: "active",
+							sessionsDone: 4,
+							sessionsTotal: 12,
+						}),
+					],
+					students: [
+						studentRow({
+							id: "st-1",
+							name: "Học viên Không SĐT",
+							phone: "",
+							zalo: "",
+						}),
+					],
+					enrollments: [
+						enrollmentRow({
+							id: "en-paused",
+							classId: "cl-paused",
+							studentId: "st-1",
+							status: "active",
+						}),
+						enrollmentRow({
+							id: "en-active",
+							classId: "cl-active",
+							studentId: "st-1",
+							status: "active",
+						}),
+					],
+					lessons: [1, 2, 3, 4].map((n) =>
+						lessonRow({
+							id: `les-active-${n}`,
+							classId: "cl-active",
+							enrollmentId: "en-active",
+							date: `2026-10-0${n}`,
+							status: "completed",
+						}),
+					),
+				}),
+				(req) => {
+					if (req.path.startsWith("/api/message-templates")) {
+						return {
+							status: 200,
+							body: {
+								items: [
+									{
+										id: "tpl-fb-1",
+										orgId: "org-1",
+										category: "feedback",
+										title: "Xin feedback buổi học",
+										description: "",
+										body: "Em {{student_name}} ở lớp {{class_name}} ({{sessions_progress}}) cảm thấy sao ạ?",
+										sortOrder: 0,
+										isDefault: true,
+										defaultSlug: "feedback_1",
+										createdAt: "",
+										updatedAt: "",
+									},
+								],
+								counts: { all: 1, tuition: 0, feedback: 1, daily_lesson: 0 },
+							},
+						};
+					}
+					return notFoundPlacementHandler(req);
+				},
+			);
+			routerState.params = { studentId: "st-1" };
+			renderWithKernel(<StudentDetail />);
+
+			const zaloBtn = await screen.findByRole("button", {
+				name: "Nhắn Zalo — chưa có số điện thoại",
+			});
+			expect((zaloBtn as HTMLButtonElement).disabled).toBe(true);
+
+			const openBtn = screen.getByTestId(
+				"student-open-template-btn",
+			) as HTMLButtonElement;
+			expect(openBtn.disabled).toBe(false);
+			expect(
+				server.writes.some((w) => w.path.includes("/api/message-templates")),
+			).toBe(false);
+
+			fireEvent.click(openBtn);
+			const preview = (await screen.findByTestId(
+				"template-composer-preview",
+			)) as HTMLTextAreaElement;
+			await waitFor(() => {
+				expect(preview.value).toContain("Học viên Không SĐT");
+				expect(preview.value).toContain("IELTS Speaking 7.0");
+				expect(preview.value).toContain("4/12 buổi");
+			});
+		});
+
+		it("hides Gửi học phí category chip when viewer.canAccessFinance is false", async () => {
+			vi.unstubAllGlobals();
+			startKernelServer(
+				snapshotFixture({
+					viewer: { role: "ta", canAccessFinance: false },
+					classes: [classRow({ id: "cl-1", name: "IELTS Writing" })],
+					students: [
+						studentRow({
+							id: "st-1",
+							name: "Học viên TA",
+							phone: "0901000001",
+						}),
+					],
+					enrollments: [
+						enrollmentRow({
+							id: "en-1",
+							classId: "cl-1",
+							studentId: "st-1",
+						}),
+					],
+				}),
+				(req) => {
+					if (req.path.startsWith("/api/message-templates")) {
+						return {
+							status: 200,
+							body: {
+								items: [
+									{
+										id: "tpl-fb-1",
+										orgId: "org-1",
+										category: "feedback",
+										title: "Xin feedback buổi học",
+										description: "",
+										body: "Chào {{student_name}}",
+										sortOrder: 0,
+										isDefault: true,
+										defaultSlug: "feedback_1",
+										createdAt: "",
+										updatedAt: "",
+									},
+								],
+								counts: { all: 1, tuition: 0, feedback: 1, daily_lesson: 0 },
+							},
+						};
+					}
+					return notFoundPlacementHandler(req);
+				},
+			);
+			routerState.params = { studentId: "st-1" };
+			renderWithKernel(<StudentDetail />);
+
+			fireEvent.click(await screen.findByTestId("student-open-template-btn"));
+			const dialog = await screen.findByRole("dialog");
+			await within(dialog).findByTestId("template-composer-preview");
+			const categoryGroup = within(dialog).getByRole("group", {
+				name: "Nhóm mẫu tin nhắn",
+			});
+			expect(
+				within(categoryGroup).queryByRole("button", { name: "Gửi học phí" }),
+			).toBeNull();
+			expect(
+				within(categoryGroup).getByRole("button", { name: "Xin feedback" }),
+			).toBeTruthy();
+			expect(
+				within(dialog).getByTestId("composer-template-item-tpl-fb-1"),
+			).toBeTruthy();
 		});
 	});
 });

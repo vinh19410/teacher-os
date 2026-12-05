@@ -72,6 +72,7 @@ describe("teacherNavForViewer (TOS-17 #451)", () => {
 		expect(teaching?.items.map((item) => item.key)).toContain("leads");
 		expect(teaching?.items.map((item) => item.key)).toContain("placement-test");
 		expect(teaching?.items.map((item) => item.key)).toContain("courses");
+		expect(teaching?.items.map((item) => item.key)).toContain("templates");
 	});
 
 	it("ẩn Doanh thu và Công nợ khỏi nhóm Kinh doanh khi canAccessFinance = false", () => {
@@ -90,6 +91,7 @@ describe("teacherNavForViewer (TOS-17 #451)", () => {
 			"placement-test",
 		);
 		expect(teaching?.items.map((item) => item.key)).not.toContain("courses");
+		expect(teaching?.items.map((item) => item.key)).toContain("templates");
 	});
 });
 
@@ -163,6 +165,7 @@ describe("TEACHER_NAV v2", () => {
 		expect(ITEM_BY_HREF["/grading"]?.label).toBe("Chấm bài");
 		expect(ITEM_BY_HREF["/vocab"]?.label).toBe("Từ vựng");
 		expect(ITEM_BY_HREF["/materials"]?.label).toBe("Tài liệu");
+		expect(ITEM_BY_HREF["/templates"]?.label).toBe("Mẫu tin nhắn");
 		expect(ITEM_BY_HREF["/profile"]?.label).toBe("Hồ sơ");
 	});
 
@@ -222,6 +225,7 @@ describe("teacherActiveKey", () => {
 		expect(teacherActiveKey("/debts")).toBe("debts");
 		expect(teacherActiveKey("/placement-test")).toBe("placement-test");
 		expect(teacherActiveKey("/courses")).toBe("courses");
+		expect(teacherActiveKey("/templates")).toBe("templates");
 		expect(teacherActiveKey("/login")).toBe("");
 	});
 
@@ -232,6 +236,7 @@ describe("teacherActiveKey", () => {
 		expect(teacherActiveKey("/teacher/classes/abc")).toBe("classes");
 		expect(teacherActiveKey("/teacher/grading/a-1")).toBe("grading");
 		expect(teacherActiveKey("/teacher/profile")).toBe("profile");
+		expect(teacherActiveKey("/teacher/templates")).toBe("templates");
 		expect(teacherActiveKey("/teacher/login")).toBe("");
 		expect(teacherActiveKey("/teachers")).toBe("");
 	});
