@@ -1873,3 +1873,257 @@ describe("copy student session preview link", () => {
 		expect(screen.getByTestId("session-copy-live-status").textContent).toBe("");
 	});
 });
+
+describe("Class sessions template composer trigger", () => {
+	beforeEach(() => {
+		resetRouterState();
+		routerState.params = { classId: "cl-1" };
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(MONDAY);
+	});
+	afterEach(() => {
+		cleanup();
+		vi.useRealTimers();
+		vi.unstubAllGlobals();
+	});
+
+	it("fetches zero templates until clicked, hides trigger on cancelled/holiday sessions, fills session context, copies, and resets when class changes", async () => {
+		const writeText = vi.fn(async () => {});
+		Object.defineProperty(navigator, "clipboard", {
+			configurable: true,
+			value: { writeText },
+		});
+		const twoClassSnap = snapshotFixture({
+			classes: [
+				classRow({
+					id: "cl-1",
+					name: "IELTS Writing 1",
+					schedule: '{"days":[1],"start":"19:00","end":"20:30"}',
+					startDate: TODAY,
+					sessionsTotal: 2,
+					syllabusId: "sy-1",
+				}),
+				classRow({
+					id: "cl-2",
+					name: "IELTS Writing 2",
+					schedule: '{"days":[1],"start":"19:00","end":"20:30"}',
+					startDate: TODAY,
+					sessionsTotal: 1,
+					syllabusId: "sy-2",
+				}),
+			],
+			syllabi: [
+				syllabusRow({
+					id: "sy-1",
+					name: "Writing 1",
+					classId: "cl-1",
+					sourceTemplateId: "sy-t",
+				}),
+				syllabusRow({
+					id: "sy-2",
+					name: "Writing 2",
+					classId: "cl-2",
+					sourceTemplateId: "sy-t",
+				}),
+			],
+			students: [studentRow({ id: "st-1", name: "Học viên Một" })],
+			enrollments: [
+				enrollmentRow({
+					id: "en-1",
+					classId: "cl-1",
+					studentId: "st-1",
+				}),
+				enrollmentRow({
+					id: "en-2",
+					classId: "cl-2",
+					studentId: "st-1",
+				}),
+			],
+			lessons: [
+				lessonRow({
+					id: "les-c1",
+					classId: "cl-1",
+					enrollmentId: "en-1",
+					day: 1,
+					date: TODAY,
+					type: "1:1",
+					topic: "Task 1 Maps",
+					status: "upcoming",
+				}),
+				lessonRow({
+					id: "les-c1-cancelled",
+					classId: "cl-1",
+					enrollmentId: "en-1",
+					day: 1,
+					date: NEXT_WEEK,
+					type: "1:1",
+					topic: "Cancelled Lesson",
+					status: "cancelled",
+				}),
+				lessonRow({
+					id: "les-c2",
+					classId: "cl-2",
+					enrollmentId: "en-2",
+					day: 1,
+					date: TODAY,
+					type: "1:1",
+					topic: "Task 2 Essays",
+					status: "upcoming",
+				}),
+			],
+			classAssignments: [
+				{
+					id: "ca-today",
+					classId: "cl-1",
+					promptId: "pr-1",
+					title: "Viết đoạn mô tả biểu đồ",
+					due: "2026-10-16",
+					dueAt: null,
+					note: "",
+					sessionDate: TODAY,
+					createdAt: "2026-10-10T00:00:00.000Z",
+					targets: [],
+				},
+			],
+		});
+
+		const server = startKernelServer(twoClassSnap, (req) => {
+			if (req.path.startsWith("/api/message-templates")) {
+				return {
+					status: 200,
+					body: {
+						items: [
+							{
+								id: "tpl-daily-1",
+								orgId: "org-1",
+								category: "daily_lesson",
+								title: "Tổng kết buổi học",
+								description: "",
+								body: "Chào {{student_name}}, lớp {{class_name}} ngày {{session_date}} ({{session_time}}) học {{session_topic}} | BTVN: {{homework}} | {{session_link}}",
+								sortOrder: 0,
+								isDefault: true,
+								defaultSlug: "daily_1",
+								createdAt: "",
+								updatedAt: "",
+							},
+						],
+						counts: { all: 1, tuition: 0, feedback: 0, daily_lesson: 1 },
+					},
+				};
+			}
+			return { status: 200, body: {} };
+		});
+
+		function RerenderableClassDetail() {
+			const [, bump] = useReducer((n: number) => n + 1, 0);
+			return (
+				<>
+					<button
+						type="button"
+						data-testid="rerender-class-detail"
+						onClick={bump}
+						hidden
+					/>
+					<ClassDetail />
+				</>
+			);
+		}
+
+		renderWithKernel(<RerenderableClassDetail />);
+		fireEvent.click(
+			await screen.findByRole("tab", { name: "Buổi học & luyện tập" }),
+		);
+
+		expect(
+			server.writes.some((w) => w.path.includes("/api/message-templates")),
+		).toBe(false);
+		expect(
+			screen.queryByTestId(`session-template-open-${NEXT_WEEK}`),
+		).toBeNull();
+
+		fireEvent.click(screen.getByTestId(`session-template-open-${TODAY}`));
+
+		const preview = (await screen.findByTestId(
+			"template-composer-preview",
+		)) as HTMLTextAreaElement;
+		await waitFor(() => {
+			expect(preview.value).toContain("Học viên Một");
+			expect(preview.value).toContain("IELTS Writing 1");
+			expect(preview.value).toContain("12/10/2026");
+			expect(preview.value).toContain("19:00–20:30");
+			expect(preview.value).toContain("Task 1 Maps");
+			expect(preview.value).toContain(
+				"Viết đoạn mô tả biểu đồ (hạn 16/10/2026)",
+			);
+			expect(preview.value).toContain(
+				`/student/classes/cl-1/sessions/${TODAY}`,
+			);
+		});
+
+		fireEvent.click(screen.getByTestId("template-composer-copy-btn"));
+		await waitFor(() => {
+			expect(writeText).toHaveBeenCalledWith(preview.value);
+		});
+
+		routerState.params = { classId: "cl-2" };
+		fireEvent.click(screen.getByTestId("rerender-class-detail"));
+		await screen.findByText("IELTS Writing 2");
+		await waitFor(() => {
+			expect(screen.queryByTestId("template-composer-preview")).toBeNull();
+		});
+	});
+
+	it("opens group session composer with class-wide 'các bạn' greeting fallback and lists attendees", async () => {
+		const groupSnap = mondayClass(["st-1", "st-2"]);
+		startKernelServer(groupSnap, (req) => {
+			if (req.path.startsWith("/api/message-templates")) {
+				return {
+					status: 200,
+					body: {
+						items: [
+							{
+								id: "tpl-daily-group",
+								orgId: "org-1",
+								category: "daily_lesson",
+								title: "Tổng kết buổi nhóm",
+								description: "",
+								body: "Chào {{student_name}}, lớp {{class_name}} hôm nay học {{session_topic}}.",
+								sortOrder: 0,
+								isDefault: true,
+								defaultSlug: "daily_1",
+								createdAt: "",
+								updatedAt: "",
+							},
+						],
+						counts: { all: 1, tuition: 0, feedback: 0, daily_lesson: 1 },
+					},
+				};
+			}
+			return { status: 200, body: {} };
+		});
+
+		renderWithKernel(<ClassDetail />);
+		fireEvent.click(
+			await screen.findByRole("tab", { name: "Buổi học & luyện tập" }),
+		);
+		fireEvent.click(screen.getByTestId(`session-template-open-${TODAY}`));
+
+		const preview = (await screen.findByTestId(
+			"template-composer-preview",
+		)) as HTMLTextAreaElement;
+		await waitFor(() => {
+			expect(preview.value).toContain("Chào các bạn, lớp IELTS Writing");
+			expect(preview.value).toContain("Line chart");
+		});
+		const studentSelect = screen.getByTestId("composer-student-select");
+		expect(
+			within(studentSelect).getByRole("option", { name: "Cả lớp (các bạn)" }),
+		).toBeTruthy();
+		expect(
+			within(studentSelect).getByRole("option", { name: "Học viên 1" }),
+		).toBeTruthy();
+		expect(
+			within(studentSelect).getByRole("option", { name: "Học viên 2" }),
+		).toBeTruthy();
+	});
+});

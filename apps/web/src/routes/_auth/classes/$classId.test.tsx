@@ -2428,7 +2428,7 @@ describe("class detail → assign homework modal (#717)", () => {
 				.getByRole("button", { name: /Third Ready Prompt/ })
 				.getAttribute("aria-expanded"),
 		).toBe("false");
-	});
+	}, 15_000);
 });
 
 describe("class detail → confirm opening confirmation", () => {

@@ -3,6 +3,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	cleanup,
+	fireEvent,
 	render,
 	renderHook,
 	screen,
@@ -189,6 +190,26 @@ beforeEach(() => {
 	vi.stubGlobal(
 		"fetch",
 		vi.fn(async (url: string) => {
+			if (url.includes("/api/message-templates")) {
+				return jsonOk({
+					items: [
+						{
+							id: "tpl-tuition-1",
+							orgId: "org-1",
+							category: "tuition",
+							title: "Nhắc học phí mẫu",
+							description: "",
+							body: "Gửi {{student_name}} - {{invoice_code}} - tổng {{amount}} - còn {{remaining_amount}} - {{pay_link}}",
+							sortOrder: 0,
+							isDefault: true,
+							defaultSlug: "tuition_1",
+							createdAt: "",
+							updatedAt: "",
+						},
+					],
+					counts: { all: 1, tuition: 1, feedback: 0, daily_lesson: 0 },
+				});
+			}
 			if (url.includes("/payment")) return jsonOk(paymentFixture);
 			if (url.includes("/transactions")) return jsonOk(transactionsFixture);
 			return jsonOk({});
@@ -407,5 +428,86 @@ describe("InvoiceDetailRoute finance guard (TOS-17 #451)", () => {
 		);
 		expect(container.innerHTML).toBe("");
 		storeViewer = { role: "teacher", canAccessFinance: true };
+	});
+});
+
+describe("Invoice detail template composer trigger", () => {
+	it("fetches zero template calls until opened, pre-fills invoice & payLink without duplicate payment fetch, and copies text", async () => {
+		const writeText = vi.fn(async () => {});
+		Object.defineProperty(navigator, "clipboard", {
+			configurable: true,
+			value: { writeText },
+		});
+		const fetchSpy = vi.fn(async (url: string) => {
+			if (url.includes("/api/message-templates")) {
+				return jsonOk({
+					items: [
+						{
+							id: "tpl-tuition-1",
+							orgId: "org-1",
+							category: "tuition",
+							title: "Nhắc học phí mẫu",
+							description: "",
+							body: "Gửi {{student_name}} - {{invoice_code}} - tổng {{amount}} - còn {{remaining_amount}} - {{pay_link}}",
+							sortOrder: 0,
+							isDefault: true,
+							defaultSlug: "tuition_1",
+							createdAt: "",
+							updatedAt: "",
+						},
+					],
+					counts: { all: 1, tuition: 1, feedback: 0, daily_lesson: 0 },
+				});
+			}
+			if (url.includes("/payment")) return jsonOk(paymentFixture);
+			if (url.includes("/transactions")) return jsonOk(transactionsFixture);
+			return jsonOk({});
+		});
+		vi.stubGlobal("fetch", fetchSpy);
+
+		await renderDetail();
+		expect(
+			fetchSpy.mock.calls.some(([u]) =>
+				String(u).includes("/api/message-templates"),
+			),
+		).toBe(false);
+		const paymentCallsBefore = fetchSpy.mock.calls.filter(([u]) =>
+			String(u).includes("/payment"),
+		).length;
+
+		fireEvent.click(screen.getByTestId("invoice-open-template-btn"));
+
+		const studentSelect = (await screen.findByTestId(
+			"composer-student-select",
+		)) as HTMLSelectElement;
+		expect(studentSelect.disabled).toBe(true);
+		const preview = (await screen.findByTestId(
+			"template-composer-preview",
+		)) as HTMLTextAreaElement;
+		await waitFor(() => {
+			expect(preview.value).toContain("Nguyễn Văn A");
+			expect(preview.value).toContain("INV-ABCDEF12");
+			expect(preview.value).toContain("500.000");
+			expect(preview.value).toContain("300.000");
+			expect(preview.value).toContain("/pay/tok-detail-token12345");
+		});
+
+		const paymentCallsAfter = fetchSpy.mock.calls.filter(([u]) =>
+			String(u).includes("/payment"),
+		).length;
+		expect(paymentCallsAfter).toBe(paymentCallsBefore);
+
+		fireEvent.click(screen.getByTestId("template-composer-copy-btn"));
+		await waitFor(() => {
+			expect(writeText).toHaveBeenCalledWith(preview.value);
+		});
+	});
+
+	it("still renders Soạn tin học phí button when invoice is already paid", async () => {
+		storeInvoices = [invoiceFixture({ status: "paid", paidAmount: 500000 })];
+		paymentFixture = { ...paymentFixture, payable: false, reason: "PAID" };
+		await renderDetail();
+		expect(screen.getByTestId("invoice-open-template-btn")).toBeTruthy();
+		expect(screen.queryByRole("button", { name: "Đã nhận" })).toBeNull();
 	});
 });

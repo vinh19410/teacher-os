@@ -40,6 +40,7 @@ describe("routes-matcher", () => {
 			"/courses",
 			"/syllabus",
 			"/vocab",
+			"/templates",
 		];
 
 		for (const route of validStaticRoutes) {
