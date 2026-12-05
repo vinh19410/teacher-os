@@ -174,6 +174,7 @@ có chủ đích (dữ liệu thật > hình dáng design), không phải sót q
 - **Card buổi học render đủ N buổi**, không cắt 6 như design: số buổi thật là dữ liệu chấm điểm
   danh, cắt làm sai đếm.
 - **Nhãn tab đầu tiên Việt hóa thành "Buổi học & luyện tập" và ngày mở lớp định dạng `Từ dd/mm/yyyy` (#520)**: đồng nhất tiếng Việt cho dải 5 tab của trang chi tiết lớp (giữ nguyên `id: "sessions-practice"` trên URL) và format `cls.startDate` qua `fmtDue` trên thẻ stat học viên.
+- **Bỏ section chi tiết mở rộng `Tài liệu:` / `Mục tiêu:` và nút chevron toggle trên danh sách buổi học giáo viên (`ClassSessionsSection`, #1158)**: mỗi card `li[data-testid="session-row"]` giữ nguyên badge số buổi, ngày/giờ (căn thẳng lề trái thay cho spacer `w-5`), badge `moduleTitle`, tiêu đề buổi, hàng thao tác (`Điểm danh` / `Sửa điểm danh`, nút `[paperclip] Tài liệu` mở `SessionMaterialsModal`, `Sao chép link`, `Vào lớp (Zoom)`, `Xem recording`), trạng thái và `Điều chỉnh`, đồng thời loại bỏ hoàn toàn phần mở rộng text `Tài liệu:` / `Mục tiêu:` lấy từ giáo trình ở đáy card; `sessionLessonInfo` trong `apps/web/src/lib/class-sessions.ts`, trình soạn giáo trình và cổng học viên không đổi.
 
 ## Lệch có chủ đích so với design v2 — danh sách lớp teacher (`/classes`, #1117)
 
