@@ -19,6 +19,7 @@ export * from "./library-test";
 export * from "./material";
 export * from "./mcp-token";
 export * from "./membership";
+export * from "./message-template";
 export * from "./notif";
 export * from "./notification-record";
 export * from "./org-bank-link";

@@ -62,6 +62,8 @@ const ROUTE_CRUMBS: Record<string, string[]> = {
 	"/_auth/vocab/": ["Từ vựng"],
 	"/_auth/syllabus": ["Giáo trình"],
 	"/_auth/syllabus/$syllabusId": ["Giáo trình"],
+	"/_auth/templates": ["Mẫu tin nhắn"],
+	"/_auth/templates/": ["Mẫu tin nhắn"],
 	"/_auth/reports": ["Báo cáo phụ huynh"],
 	"/_auth/profile": ["Hồ sơ"],
 };

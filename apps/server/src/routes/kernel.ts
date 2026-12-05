@@ -194,6 +194,7 @@ import { holidayRoutes, isRollbackableConstraintError } from "./holidays";
 import { leadRoutes } from "./leads";
 import { materialRoutes } from "./materials";
 import { mcpTokenRoutes } from "./mcp-tokens";
+import { messageTemplateRoutes } from "./message-templates";
 import { notificationLogRoutes } from "./notification-logs";
 import { paymentTransactionRoutes } from "./payment-transactions";
 import { placementTestRoutes } from "./placement-test";
@@ -6226,6 +6227,8 @@ export function kernelRoutes(deps: {
 	kernel.route("/leads", leadRoutes(deps));
 	// Danh mục khóa học master data 2 cấp — /api/courses.
 	kernel.route("/courses", courseRoutes(deps));
+	// Ngân hàng mẫu tin nhắn theo tổ chức — /api/message-templates.
+	kernel.route("/message-templates", messageTemplateRoutes(deps));
 	// #515 phase 2: soạn và phát hành bộ đề kiểm tra đầu vào — /api/placement-test.
 	kernel.route("/placement-test", placementTestRoutes(deps));
 	// TOS-6 (#439): bộ đếm 3 thẻ "Việc cần làm hôm nay" — GET /api/dashboard/reminders.

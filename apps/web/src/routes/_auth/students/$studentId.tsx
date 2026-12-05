@@ -16,6 +16,7 @@ import {
 	BackButtonIcon,
 	backButtonVariants,
 } from "@teacher-os/ui/components/back-button";
+import { MessageSquareText } from "lucide-react";
 import { useEffect, useState } from "react";
 import {
 	fmtDue,
@@ -25,6 +26,7 @@ import {
 import { StatusTag } from "@/components/assignments/status-tag";
 import { PlacementSubmissionPanel } from "@/components/leads/placement-submission-panel";
 import { CreateReportModal } from "@/components/modals/create-report-modal";
+import { TemplateComposerModal } from "@/components/templates/template-composer-modal";
 import { InvoiceStatusCell } from "@/components/tuition/invoice-status-cell";
 import { StudentTuitionSummary } from "@/components/tuition/student-tuition-summary";
 import { Avatar } from "@/components/ui/avatar";
@@ -216,6 +218,7 @@ function StudentDetailRoute() {
 	const student = studentById(studentId);
 	const [tab, setTab] = useState<string>(() => search.tab ?? "profile");
 	const [reportOpen, setReportOpen] = useState(false);
+	const [templateModalOpen, setTemplateModalOpen] = useState(false);
 
 	useEffect(() => {
 		if (search.tab) {
@@ -237,6 +240,28 @@ function StudentDetailRoute() {
 	const nowMs = Date.now();
 	const todayVN = vietnamTodayISO(new Date(nowMs));
 	const studentClasses = classesByStudent(data, studentId);
+	const canAccessFinance = data.viewer?.canAccessFinance ?? true;
+	const defaultClassId =
+		studentClasses.find(
+			(c) => c.status === "active" && c.enrollmentStatus === "active",
+		)?.id ??
+		studentClasses.find((c) => c.status === "active")?.id ??
+		studentClasses[0]?.id;
+	const openStudentInvoices = canAccessFinance
+		? [...invoices]
+				.filter((inv) => effectiveInvoiceStatus(inv, todayVN) !== "paid")
+				.sort((a, b) => {
+					const sa = effectiveInvoiceStatus(a, todayVN);
+					const sb = effectiveInvoiceStatus(b, todayVN);
+					const weight = (st: string) =>
+						st === "overdue" ? 0 : st === "unpaid" ? 1 : 2;
+					const diff = weight(sa) - weight(sb);
+					return diff !== 0 ? diff : b.createdAt - a.createdAt;
+				})
+		: [];
+	const defaultInvoiceId = canAccessFinance
+		? (openStudentInvoices[0]?.id ?? invoices[0]?.id)
+		: undefined;
 
 	return (
 		<div>
@@ -283,6 +308,16 @@ function StudentDetailRoute() {
 				}
 				action={
 					<>
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							onClick={() => setTemplateModalOpen(true)}
+							data-testid="student-open-template-btn"
+						>
+							<MessageSquareText aria-hidden="true" className="h-4 w-4" />
+							Soạn tin mẫu
+						</Button>
 						<Button
 							variant="outline"
 							size="sm"
@@ -534,6 +569,17 @@ function StudentDetailRoute() {
 					open={reportOpen}
 					onClose={() => setReportOpen(false)}
 					defaultStudentId={student.id}
+				/>
+			)}
+			{templateModalOpen && (
+				<TemplateComposerModal
+					key={student.id}
+					open
+					onClose={() => setTemplateModalOpen(false)}
+					initialCategory="feedback"
+					initialStudentId={student.id}
+					initialClassId={defaultClassId}
+					initialInvoiceId={defaultInvoiceId}
 				/>
 			)}
 		</div>

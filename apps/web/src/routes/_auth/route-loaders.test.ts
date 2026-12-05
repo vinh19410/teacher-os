@@ -10,6 +10,7 @@ import {
 	materialFoldersQueryKey,
 	materialListQueryKey,
 } from "@/lib/repos/materials";
+import { messageTemplatesQueryKey } from "@/lib/repos/message-templates";
 import { resetRouterState } from "@/test/router-mock";
 
 vi.mock("@tanstack/react-router", async () =>
@@ -22,6 +23,7 @@ import { Route as GradingRouteDef } from "./grading/index";
 import { Route as LeadsRouteDef } from "./leads/index";
 import { Route as MaterialsRouteDef } from "./materials/index";
 import { Route as NotificationsRouteDef } from "./notifications/index";
+import { Route as TemplatesRouteDef } from "./templates/index";
 
 type AnyLoaderCtx = {
 	preload: boolean;
@@ -63,6 +65,7 @@ describe("_auth route loaders (#960)", () => {
 		getLoader(NotificationsRouteDef)({ preload: true, deps: {} });
 		getLoader(LeadsRouteDef)({ preload: true, deps: {} });
 		getLoader(CoursesRouteDef)({ preload: true });
+		getLoader(TemplatesRouteDef)({ preload: true });
 		await Promise.resolve();
 		expect(fetchSpy).not.toHaveBeenCalled();
 	});
@@ -180,7 +183,10 @@ describe("_auth route loaders (#960)", () => {
 			preload: false,
 			deps: { q: "hoc phi", event: "tuition", page: 2 },
 		});
+		getLoader(TemplatesRouteDef)({ preload: false });
 
-		await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(4));
+		const qc = getAppQueryClient();
+		await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(5));
+		expect(qc.getQueryState(messageTemplatesQueryKey)).toBeDefined();
 	});
 });
