@@ -13,12 +13,14 @@ export interface VocabGroupManagerModalProps {
 	open: boolean;
 	onClose: () => void;
 	initialAction?: { type: "rename" | "delete"; groupId: string } | null;
+	onGroupDeleted?: (groupId: string) => void;
 }
 
 export function VocabGroupManagerModal({
 	open,
 	onClose,
 	initialAction = null,
+	onGroupDeleted,
 }: VocabGroupManagerModalProps) {
 	const { data, dispatch } = useData();
 
@@ -250,6 +252,7 @@ export function VocabGroupManagerModal({
 			if (result.kind === "refreshed") {
 				setDeletingGroupId(null);
 				toast.success(`Đã xoá nhóm "${group.name}".`);
+				onGroupDeleted?.(group.id);
 				return;
 			}
 			if (result.kind === "committed") {

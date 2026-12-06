@@ -7,6 +7,8 @@ import {
 	areAllSelectedDecksInGroup,
 	chunkBulkMoveDeckIds,
 	groupTeacherVocabDecks,
+	hasClassId,
+	resolveTeacherVocabSourceScope,
 } from "./vocab-deck-folders";
 
 function makeDeck(
@@ -119,5 +121,65 @@ describe("vocab-deck-folders helpers", () => {
 			areAllSelectedDecksInGroup(decks, new Set(["d-g1", "d-null"]), "grp-1"),
 		).toBe(false);
 		expect(areAllSelectedDecksInGroup(decks, new Set(), null)).toBe(true);
+	});
+
+	it("checks hasClassId and resolves teacher vocab source scope with safe stale fallback", () => {
+		expect(hasClassId(makeDeck({ id: "d1", classId: null }))).toBe(false);
+		expect(hasClassId(makeDeck({ id: "d2", classId: "   " }))).toBe(false);
+		expect(hasClassId(makeDeck({ id: "d3", classId: "cl-1" }))).toBe(true);
+
+		const classes = [
+			{ id: "cl-b", name: "Beta" },
+			{ id: "cl-a", name: "Alpha" },
+		];
+		const decks = [
+			makeDeck({ id: "d-ind", classId: null }),
+			makeDeck({ id: "d-cl-a", classId: "cl-a" }),
+			makeDeck({ id: "d-cl-b", classId: "cl-b" }),
+		];
+
+		// Default "all" (group detail mode) keeps "all" first and falls back stale class filter to "all"
+		const detailDefault = resolveTeacherVocabSourceScope({
+			scopedDecks: decks,
+			classes,
+			isHubMode: true,
+			sourceFilter: "class:cl-missing",
+			defaultSourceFilter: "all",
+		});
+		expect(detailDefault.effectiveSourceFilter).toBe("all");
+		expect(detailDefault.sourceOptions.map((o) => o.value)).toEqual([
+			"all",
+			"independent",
+			"all-classes",
+			"class:cl-a",
+			"class:cl-b",
+		]);
+		expect(detailDefault.decks).toHaveLength(3);
+
+		// Hub default keeps "independent" first and falls back stale filter to "independent"
+		const hubStale = resolveTeacherVocabSourceScope({
+			scopedDecks: decks,
+			classes,
+			isHubMode: true,
+			sourceFilter: "class:cl-missing",
+			defaultSourceFilter: "independent",
+		});
+		expect(hubStale.effectiveSourceFilter).toBe("independent");
+		expect(hubStale.decks.map((d) => d.id)).toEqual(["d-ind"]);
+
+		// Class mode bypasses source options and returns all scoped decks
+		const classDeck = decks[1];
+		expect(classDeck).toBeDefined();
+		if (!classDeck) return;
+		const classScope = resolveTeacherVocabSourceScope({
+			scopedDecks: [classDeck],
+			classes,
+			isHubMode: false,
+			sourceFilter: "independent",
+			defaultSourceFilter: "all",
+		});
+		expect(classScope.effectiveSourceFilter).toBe("all");
+		expect(classScope.sourceOptions).toEqual([]);
+		expect(classScope.decks.map((d) => d.id)).toEqual(["d-cl-a"]);
 	});
 });

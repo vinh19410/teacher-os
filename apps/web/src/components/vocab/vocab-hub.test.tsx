@@ -2232,4 +2232,139 @@ describe("Teacher Vocab Hub, Suggestions & Progress (#363)", () => {
 		expect(screen.getByTestId("vocab-folder-section-grp-a")).toBeDefined();
 		expect(screen.queryByTestId("vocab-bulk-action-bar")).toBeNull();
 	}, 15_000);
+
+	it("renders H1 'Xem chi tiết' and conditional folder 'Sao chép link' (class decks only, shared 2000ms timer & single aria-live)", async () => {
+		const toastSuccessSpy = vi.spyOn(toast, "success");
+		const toastErrorSpy = vi.spyOn(toast, "error");
+		const writeTextMock = vi.fn().mockResolvedValue(undefined);
+		Object.defineProperty(navigator, "clipboard", {
+			configurable: true,
+			value: { writeText: writeTextMock },
+		});
+
+		const initialSnapshot = snapshotFixture({
+			classes: [classRow({ id: "cl-1", name: "IELTS 6.5" })],
+			vocabGroups: [
+				{
+					id: "grp-bank",
+					name: "Bank Only Group",
+					createdAt: "2026-12-01T00:00:00.000Z",
+					updatedAt: "2026-12-01T00:00:00.000Z",
+				},
+				{
+					id: "grp-class",
+					name: "Class Active Group",
+					createdAt: "2026-12-01T00:01:00.000Z",
+					updatedAt: "2026-12-01T00:01:00.000Z",
+				},
+			],
+			vocabDecks: [
+				{
+					id: "deck-bank-1",
+					classId: null,
+					groupId: "grp-bank",
+					title: "Bank Deck 1",
+					lang: "en",
+					wordCount: 8,
+					createdAt: "2026-12-01T00:00:00.000Z",
+					sourceLibraryDeckId: null,
+				},
+				{
+					id: "deck-class-1",
+					classId: "cl-1",
+					groupId: "grp-class",
+					title: "Class Deck 1",
+					lang: "en",
+					wordCount: 12,
+					createdAt: "2026-12-01T00:01:00.000Z",
+					sourceLibraryDeckId: null,
+				},
+				{
+					id: "deck-ungrouped-class",
+					classId: "cl-1",
+					groupId: null,
+					title: "Ungrouped Class Deck",
+					lang: "en",
+					wordCount: 5,
+					createdAt: "2026-12-01T00:02:00.000Z",
+					sourceLibraryDeckId: null,
+				},
+			],
+		});
+
+		startKernelServer(initialSnapshot);
+
+		// 1) Hub mode default ("independent"): shows detail link for grp-bank, hides folder copy link (no class deck)
+		const hubView = renderWithKernel(<VocabHubRoute />);
+		await waitFor(() => {
+			expect(screen.getByTestId("vocab-folder-detail-grp-bank")).toBeDefined();
+		});
+		expect(
+			screen.getByTestId("vocab-folder-detail-grp-bank").getAttribute("href"),
+		).toBe("/vocab/groups/grp-bank");
+		expect(screen.queryByTestId("vocab-folder-copy-link-grp-bank")).toBeNull();
+		expect(
+			hubView.container.querySelectorAll('[aria-live="polite"]'),
+		).toHaveLength(1);
+
+		// Switch source to "all-classes" -> grp-class appears with ?source=all-classes & copy button; ungrouped has neither
+		fireEvent.change(screen.getByTestId("vocab-deck-source-filter"), {
+			target: { value: "all-classes" },
+		});
+		const hubDetailLink = screen.getByTestId("vocab-folder-detail-grp-class");
+		expect(hubDetailLink.getAttribute("href")).toBe(
+			"/vocab/groups/grp-class?source=all-classes",
+		);
+		expect(screen.queryByTestId("vocab-folder-detail-ungrouped")).toBeNull();
+		expect(screen.queryByTestId("vocab-folder-copy-link-ungrouped")).toBeNull();
+
+		const folderCopyBtn = screen.getByTestId(
+			"vocab-folder-copy-link-grp-class",
+		);
+		await act(async () => {
+			fireEvent.click(folderCopyBtn);
+		});
+		expect(writeTextMock).toHaveBeenLastCalledWith(
+			`${window.location.origin}/student/practice/vocabulary/groups/grp-class`,
+		);
+		expect(folderCopyBtn.textContent).toContain("Đã sao chép");
+		expect(toastSuccessSpy).toHaveBeenCalledWith(
+			'Đã sao chép link nhóm "Class Active Group".',
+		);
+		expect(screen.getByTestId("vocab-copy-live-status").textContent).toBe(
+			"Đã sao chép link nhóm Class Active Group.",
+		);
+
+		// Clicking deck copy immediately resets folder copy button (mutual exclusion)
+		const deckCopyBtn = screen.getByTestId("vocab-copy-link-deck-deck-class-1");
+		await act(async () => {
+			fireEvent.click(deckCopyBtn);
+		});
+		expect(folderCopyBtn.textContent).toContain("Sao chép link");
+		expect(deckCopyBtn.textContent).toContain("Đã sao chép");
+
+		// Clipboard error clears copied state and reports toast.error
+		writeTextMock.mockRejectedValueOnce(new Error("denied"));
+		await act(async () => {
+			fireEvent.click(folderCopyBtn);
+		});
+		expect(folderCopyBtn.textContent).toContain("Sao chép link");
+		expect(toastErrorSpy).toHaveBeenCalledWith(
+			"Trình duyệt không cho phép sao chép tự động.",
+		);
+
+		hubView.unmount();
+
+		// 2) Class mode -> detail link carries ?classId=cl-1 and folder copy link works
+		renderWithKernel(<VocabDeckList classId="cl-1" />);
+		await waitFor(() => {
+			expect(screen.getByTestId("vocab-folder-detail-grp-class")).toBeDefined();
+		});
+		expect(
+			screen.getByTestId("vocab-folder-detail-grp-class").getAttribute("href"),
+		).toBe("/vocab/groups/grp-class?classId=cl-1");
+		expect(
+			screen.getByTestId("vocab-folder-copy-link-grp-class"),
+		).toBeDefined();
+	});
 });

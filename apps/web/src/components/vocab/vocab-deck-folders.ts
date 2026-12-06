@@ -4,6 +4,154 @@ import {
 	VOCAB_DECK_BULK_GROUP_MAX,
 } from "@teacher-os/api/contracts";
 
+export function hasClassId(deck: Pick<KernelVocabDeckRow, "classId">): boolean {
+	return typeof deck.classId === "string" && deck.classId.trim().length > 0;
+}
+
+export interface TeacherVocabSourceOption {
+	value: string;
+	label: string;
+}
+
+export interface TeacherVocabSourceScope {
+	independentCount: number;
+	classDeckCount: number;
+	sourceOptions: TeacherVocabSourceOption[];
+	effectiveSourceFilter: string;
+	decks: KernelVocabDeckRow[];
+}
+
+/**
+ * Chuẩn hoá danh sách lựa chọn nguồn (`Ngân hàng riêng` / `Theo lớp` / `Lớp ...` / `Tất cả nguồn`)
+ * và lọc tập bộ từ tương ứng, dùng chung giữa `VocabDeckList` và `VocabGroupDetail` để không lệch
+ * khi tham số `?source=` stale hoặc lớp không còn bộ từ trong nhóm.
+ */
+export function resolveTeacherVocabSourceScope(opts: {
+	scopedDecks: ReadonlyArray<KernelVocabDeckRow>;
+	classes: ReadonlyArray<{ id: string; name: string }>;
+	isHubMode: boolean;
+	sourceFilter?: string;
+	defaultSourceFilter?: "independent" | "all";
+}): TeacherVocabSourceScope {
+	const {
+		scopedDecks,
+		classes,
+		isHubMode,
+		sourceFilter,
+		defaultSourceFilter = "independent",
+	} = opts;
+
+	if (!isHubMode) {
+		return {
+			independentCount: 0,
+			classDeckCount: scopedDecks.length,
+			sourceOptions: [],
+			effectiveSourceFilter: "all",
+			decks: [...scopedDecks],
+		};
+	}
+
+	const classNameById = new Map<string, string>();
+	for (const cls of classes) {
+		classNameById.set(cls.id, cls.name);
+	}
+
+	let independent = 0;
+	let inClasses = 0;
+	const classCounts = new Map<string, number>();
+	for (const deck of scopedDecks) {
+		if (deck.classId == null) {
+			independent += 1;
+		} else {
+			inClasses += 1;
+			classCounts.set(deck.classId, (classCounts.get(deck.classId) ?? 0) + 1);
+		}
+	}
+
+	const sortedClasses = [...classCounts.entries()]
+		.map(([id, count]) => ({
+			id,
+			name: classNameById.get(id) ?? id,
+			count,
+		}))
+		.sort((a, b) => a.name.localeCompare(b.name, "vi"));
+
+	const sourceOptions: TeacherVocabSourceOption[] = [];
+	if (defaultSourceFilter === "all") {
+		sourceOptions.push({
+			value: "all",
+			label: `Tất cả nguồn (${scopedDecks.length})`,
+		});
+		sourceOptions.push({
+			value: "independent",
+			label: `Ngân hàng riêng (${independent})`,
+		});
+		if (inClasses > 0) {
+			sourceOptions.push({
+				value: "all-classes",
+				label: `Theo lớp (${inClasses})`,
+			});
+			for (const cls of sortedClasses) {
+				sourceOptions.push({
+					value: `class:${cls.id}`,
+					label: `Lớp ${cls.name} (${cls.count})`,
+				});
+			}
+		}
+	} else {
+		sourceOptions.push({
+			value: "independent",
+			label: `Ngân hàng riêng (${independent})`,
+		});
+		if (inClasses > 0) {
+			sourceOptions.push({
+				value: "all-classes",
+				label: `Theo lớp (${inClasses})`,
+			});
+			for (const cls of sortedClasses) {
+				sourceOptions.push({
+					value: `class:${cls.id}`,
+					label: `Lớp ${cls.name} (${cls.count})`,
+				});
+			}
+			sourceOptions.push({
+				value: "all",
+				label: `Tất cả nguồn (${scopedDecks.length})`,
+			});
+		}
+	}
+
+	const fallbackSource = sourceOptions.some(
+		(opt) => opt.value === defaultSourceFilter,
+	)
+		? defaultSourceFilter
+		: (sourceOptions[0]?.value ?? "all");
+	const effectiveSourceFilter =
+		sourceFilter && sourceOptions.some((opt) => opt.value === sourceFilter)
+			? sourceFilter
+			: fallbackSource;
+
+	let decks: KernelVocabDeckRow[];
+	if (effectiveSourceFilter === "independent") {
+		decks = scopedDecks.filter((deck) => deck.classId == null);
+	} else if (effectiveSourceFilter === "all-classes") {
+		decks = scopedDecks.filter((deck) => deck.classId != null);
+	} else if (effectiveSourceFilter.startsWith("class:")) {
+		const filterClassId = effectiveSourceFilter.slice("class:".length);
+		decks = scopedDecks.filter((deck) => deck.classId === filterClassId);
+	} else {
+		decks = [...scopedDecks];
+	}
+
+	return {
+		independentCount: independent,
+		classDeckCount: inClasses,
+		sourceOptions,
+		effectiveSourceFilter,
+		decks,
+	};
+}
+
 export interface TeacherVocabFolderSection {
 	key: string;
 	groupId: string | null;

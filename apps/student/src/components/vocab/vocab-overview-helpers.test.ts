@@ -14,7 +14,10 @@ import {
 	getVocabDeckStatus,
 	groupStudentVocabDecks,
 	isVocabDeckDone,
+	parseSafeVocabEntityId,
+	parseVocabGroupDetailSearch,
 	parseVocabOverviewSearch,
+	resolveStudentVocabGroupDetail,
 	resolveVocabHeroState,
 	sortVocabDecks,
 } from "./vocab-overview-helpers";
@@ -408,6 +411,8 @@ describe("vocab-overview-helpers", () => {
 			key: "group:grp-1",
 			name: "Ngữ pháp",
 			isUngrouped: false,
+			groupId: "grp-1",
+			courseId: null,
 		});
 
 		expect(
@@ -422,6 +427,8 @@ describe("vocab-overview-helpers", () => {
 			key: "ungrouped",
 			name: "Chưa phân nhóm",
 			isUngrouped: true,
+			groupId: null,
+			courseId: null,
 		});
 
 		expect(
@@ -436,7 +443,20 @@ describe("vocab-overview-helpers", () => {
 			key: "library:crs-ielts",
 			name: "Khóa IELTS Master",
 			isUngrouped: false,
+			groupId: null,
+			courseId: "crs-ielts",
 		});
+
+		// Never falls back library courseId to deck.className when courseId is missing/empty
+		expect(
+			getStudentDeckFolderMeta(
+				makeDeck({
+					source: "library",
+					courseId: null,
+					className: "IELTS Master",
+				}),
+			).courseId,
+		).toBeNull();
 
 		const longCourseId = "c".repeat(250);
 		const longLibMeta = getStudentDeckFolderMeta(
@@ -448,6 +468,7 @@ describe("vocab-overview-helpers", () => {
 		);
 		expect(longLibMeta.key).toHaveLength(200);
 		expect(longLibMeta.name).toBe("Thư viện từ vựng");
+		expect(longLibMeta.courseId).toBeNull();
 	});
 
 	it("filters decks by folderKey and Vietnamese accent-insensitive groupName query", () => {
@@ -590,5 +611,114 @@ describe("vocab-overview-helpers", () => {
 			makeDeck({ deckId: "u1", groupId: null, groupName: null }),
 		]);
 		expect(ungroupedOnly.hasNamedFolders).toBe(false);
+	});
+
+	it("validates entity IDs fail-closed across repeated calls and parses group detail search", () => {
+		expect(parseSafeVocabEntityId("  grp-1+a&b  ")).toBe("grp-1+a&b");
+		for (const bad of [
+			"",
+			"   ",
+			"grp 1",
+			"grp\t1",
+			".",
+			"..",
+			"a..b",
+			"a/b",
+			"a\\b",
+			"a?x=1",
+			"a#top",
+			"a\u0000b",
+			"a\u202Eb",
+			"x".repeat(201),
+			123,
+			null,
+		]) {
+			expect(parseSafeVocabEntityId(bad)).toBeUndefined();
+		}
+		// Repeated calls with Bidi/control chars must stay deterministic (no /g lastIndex bug)
+		expect(parseSafeVocabEntityId("bad\u202Eid")).toBeUndefined();
+		expect(parseSafeVocabEntityId("bad\u202Eid")).toBeUndefined();
+
+		expect(
+			parseVocabGroupDetailSearch({
+				f: "due",
+				q: "  climate\u202E  ",
+			}),
+		).toEqual({ f: "due", q: "climate" });
+		expect(parseVocabGroupDetailSearch({ f: "all", q: "   " })).toEqual({});
+	});
+
+	it("aggregates student vocab group detail, excludes library/unnamed decks, and guards 0-word division", () => {
+		const decks = [
+			makeDeck({
+				deckId: "d-new",
+				title: "New Deck",
+				groupId: "grp-1",
+				groupName: "IELTS Focus",
+				dueCount: 0,
+				newCount: 4,
+				total: 10,
+				levelDistribution: [1, 2, 1, 0, 0],
+			}),
+			makeDeck({
+				deckId: "d-due",
+				title: "Due Deck",
+				groupId: "grp-1",
+				groupName: "IELTS Focus",
+				dueCount: 3,
+				newCount: 0,
+				total: 10,
+				levelDistribution: [2, 3, 2, 2, 0],
+			}),
+			makeDeck({
+				deckId: "d-lib",
+				source: "library",
+				courseId: "grp-1",
+				className: "IELTS Focus",
+				groupId: "grp-1",
+				groupName: "IELTS Focus",
+			}),
+			makeDeck({
+				deckId: "d-unnamed",
+				groupId: "grp-1",
+				groupName: "   ",
+			}),
+		];
+
+		const detail = resolveStudentVocabGroupDetail(decks, "grp-1");
+		expect(detail).not.toBeNull();
+		expect(detail).toMatchObject({
+			groupId: "grp-1",
+			name: "IELTS Focus",
+			dueCount: 3,
+			newCount: 4,
+			learnedWords: 10,
+			totalWords: 20,
+			progressPercent: 50,
+		});
+		expect(detail?.decks.map((d) => d.deckId)).toEqual(["d-due", "d-new"]);
+		expect(detail?.topDueDeck?.deckId).toBe("d-due");
+		expect(detail?.topNewDeck?.deckId).toBe("d-new");
+
+		const emptyWords = resolveStudentVocabGroupDetail(
+			[
+				makeDeck({
+					deckId: "d-zero",
+					groupId: "grp-zero",
+					groupName: "Zero Words",
+					total: 0,
+					newCount: 0,
+					dueCount: 0,
+					levelDistribution: [0, 0, 0, 0, 0],
+				}),
+			],
+			"grp-zero",
+		);
+		expect(emptyWords?.progressPercent).toBe(0);
+		expect(emptyWords?.topDueDeck).toBeNull();
+		expect(emptyWords?.topNewDeck).toBeNull();
+
+		expect(resolveStudentVocabGroupDetail(decks, "grp-missing")).toBeNull();
+		expect(resolveStudentVocabGroupDetail(decks, "grp/bad")).toBeNull();
 	});
 });

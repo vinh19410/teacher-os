@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
 	buildStudentClassSessionUrl,
 	buildStudentVocabDeckUrl,
+	buildStudentVocabGroupUrl,
 	DEFAULT_STUDENT_PORTAL_ORIGIN,
 	resolveStudentPortalOrigin,
 } from "./student-portal-url";
@@ -185,6 +186,62 @@ describe("student-portal-url", () => {
 					"https://lms.msmy.io.vn",
 				),
 				`expected dateISO ${JSON.stringify(invalidDate)} to return null`,
+			).toBeNull();
+		}
+	});
+
+	it("builds /student/practice/vocabulary/groups/<groupId> URL for valid group IDs and rejects unsafe IDs fail-closed", () => {
+		expect(
+			buildStudentVocabGroupUrl(
+				"172644d3-ec3f-55b4-9a33-f28fea90334d",
+				"https://lms.msmy.io.vn",
+			),
+		).toBe(
+			"https://lms.msmy.io.vn/student/practice/vocabulary/groups/172644d3-ec3f-55b4-9a33-f28fea90334d",
+		);
+		expect(
+			buildStudentVocabGroupUrl(
+				" 172644d3-ec3f-55b4-9a33-f28fea90334d ",
+				"https://lms.staging.teacheros.io.vn/",
+			),
+		).toBe(
+			"https://lms.staging.teacheros.io.vn/student/practice/vocabulary/groups/172644d3-ec3f-55b4-9a33-f28fea90334d",
+		);
+		expect(
+			buildStudentVocabGroupUrl("group-1+a&b", "http://localhost:8001"),
+		).toBe(
+			"http://localhost:8001/student/practice/vocabulary/groups/group-1%2Ba%26b",
+		);
+		expect(
+			buildStudentVocabGroupUrl(
+				"172644d3-ec3f-55b4-9a33-f28fea90334d",
+				"javascript:alert(1)",
+			),
+		).toBe(
+			"https://lms.msmy.io.vn/student/practice/vocabulary/groups/172644d3-ec3f-55b4-9a33-f28fea90334d",
+		);
+
+		for (const invalidGroupId of [
+			"",
+			"   ",
+			"group 1",
+			"group\t1",
+			".",
+			"..",
+			".env",
+			"foo..bar",
+			"grp/sub",
+			"grp\\sub",
+			"grp?x=1",
+			"grp#top",
+			"abc\n",
+			"abc\u0000",
+			"abc\u202Edef",
+			"g".repeat(201),
+		]) {
+			expect(
+				buildStudentVocabGroupUrl(invalidGroupId, "https://lms.msmy.io.vn"),
+				`expected groupId ${JSON.stringify(invalidGroupId)} to return null`,
 			).toBeNull();
 		}
 	});

@@ -549,9 +549,26 @@ describe("VocabOverviewContent & redesigned components", () => {
 		).toBeDefined();
 		expect(screen.getByTestId("vocab-student-folder-ungrouped")).toBeDefined();
 
-		// Heading hierarchy: h3 on folder, h4 on cards inside folder
+		// Heading hierarchy: h3 on folder, h4 on cards inside folder; "Xem chi tiết" links stay outside <h3>
 		const folderEl = screen.getByTestId("vocab-student-folder-group:g-gram");
-		expect(folderEl.querySelector("h3")?.textContent).toContain("Ngữ pháp");
+		const folderHeading = folderEl.querySelector("h3");
+		expect(folderHeading?.textContent).toContain("Ngữ pháp");
+		expect(folderHeading?.textContent).not.toContain("Xem chi tiết");
+		const groupDetailLink = screen.getByTestId(
+			"vocab-student-folder-detail-g-gram",
+		);
+		expect(groupDetailLink.getAttribute("href")).toBe(
+			"/practice/vocabulary/groups/g-gram",
+		);
+		expect(folderHeading?.contains(groupDetailLink)).toBe(false);
+		expect(
+			screen
+				.getByTestId("vocab-student-folder-detail-crs-read")
+				.getAttribute("href"),
+		).toBe("/practice/vocabulary/courses/crs-read");
+		expect(
+			screen.queryByTestId("vocab-student-folder-detail-ungrouped"),
+		).toBeNull();
 		expect(
 			screen.getByTestId("vocab-deck-card-d-grp-due").querySelector("h4")
 				?.textContent,

@@ -3,6 +3,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import { StudentShell } from "@/components/layout/student-shell";
 import Loader from "@/components/loader";
+import { parseSafeVocabEntityId } from "@/components/vocab/vocab-overview-helpers";
 import { VocabSessionView } from "@/components/vocab/vocab-session-view";
 import { useStudentMe } from "@/lib/repos/student";
 import { useVocabSessionData } from "@/lib/repos/vocab";
@@ -11,13 +12,12 @@ export const Route = createFileRoute(
 	"/_auth/practice/vocabulary/$deckId/session",
 )({
 	validateSearch: (input: {
-		course?: string;
-		mode?: string;
-	}): { course?: string; mode?: "learn" | "review" } => ({
-		course:
-			typeof input.course === "string" && input.course.trim().length > 0
-				? input.course.trim()
-				: undefined,
+		course?: unknown;
+		group?: unknown;
+		mode?: unknown;
+	}): { course?: string; group?: string; mode?: "learn" | "review" } => ({
+		course: parseSafeVocabEntityId(input.course),
+		group: parseSafeVocabEntityId(input.group),
 		mode:
 			input.mode === "learn" || input.mode === "review"
 				? input.mode
@@ -26,9 +26,9 @@ export const Route = createFileRoute(
 	component: VocabSessionRoutePage,
 });
 
-function VocabSessionRoutePage() {
+export function VocabSessionRoutePage() {
 	const { deckId } = Route.useParams();
-	const { course, mode } = Route.useSearch();
+	const { course, group, mode } = Route.useSearch();
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const meQuery = useStudentMe();
@@ -58,7 +58,7 @@ function VocabSessionRoutePage() {
 		void navigate({
 			to: "/practice/vocabulary/$deckId",
 			params: { deckId },
-			search: course ? { course } : {},
+			search: course ? { course } : group ? { group } : {},
 		});
 	};
 

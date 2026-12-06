@@ -37,6 +37,7 @@ import { Route as AuthLearnQuizzesPracticeTestIdRouteImport } from './routes/_au
 import { Route as AuthPracticeVocabularyDeckIdSessionRouteImport } from './routes/_auth/practice/vocabulary/$deckId.session'
 import { Route as AuthPracticeVocabularyCoursesIndexRouteImport } from './routes/_auth/practice/vocabulary/courses/index'
 import { Route as AuthPracticeVocabularyCoursesCourseIdRouteImport } from './routes/_auth/practice/vocabulary/courses/$courseId'
+import { Route as AuthPracticeVocabularyGroupsGroupIdRouteImport } from './routes/_auth/practice/vocabulary/groups/$groupId'
 import { Route as AuthLearnQuizzesAttemptAttemptIdDetailRouteImport } from './routes/_auth/learn/quizzes/attempt/$attemptId.detail'
 
 const AuthRouteRoute = AuthRouteRouteImport.update({
@@ -187,6 +188,12 @@ const AuthPracticeVocabularyCoursesCourseIdRoute =
     path: '/practice/vocabulary/courses/$courseId',
     getParentRoute: () => AuthRouteRoute,
   } as any)
+const AuthPracticeVocabularyGroupsGroupIdRoute =
+  AuthPracticeVocabularyGroupsGroupIdRouteImport.update({
+    id: '/practice/vocabulary/groups/$groupId',
+    path: '/practice/vocabulary/groups/$groupId',
+    getParentRoute: () => AuthRouteRoute,
+  } as any)
 const AuthLearnQuizzesAttemptAttemptIdDetailRoute =
   AuthLearnQuizzesAttemptAttemptIdDetailRouteImport.update({
     id: '/detail',
@@ -221,6 +228,7 @@ export interface FileRoutesByFullPath {
   '/learn/quizzes/practice/$testId': typeof AuthLearnQuizzesPracticeTestIdRoute
   '/practice/vocabulary/$deckId/session': typeof AuthPracticeVocabularyDeckIdSessionRoute
   '/practice/vocabulary/courses/$courseId': typeof AuthPracticeVocabularyCoursesCourseIdRoute
+  '/practice/vocabulary/groups/$groupId': typeof AuthPracticeVocabularyGroupsGroupIdRoute
   '/practice/vocabulary/courses/': typeof AuthPracticeVocabularyCoursesIndexRoute
   '/learn/quizzes/attempt/$attemptId/detail': typeof AuthLearnQuizzesAttemptAttemptIdDetailRoute
 }
@@ -251,6 +259,7 @@ export interface FileRoutesByTo {
   '/learn/quizzes/practice/$testId': typeof AuthLearnQuizzesPracticeTestIdRoute
   '/practice/vocabulary/$deckId/session': typeof AuthPracticeVocabularyDeckIdSessionRoute
   '/practice/vocabulary/courses/$courseId': typeof AuthPracticeVocabularyCoursesCourseIdRoute
+  '/practice/vocabulary/groups/$groupId': typeof AuthPracticeVocabularyGroupsGroupIdRoute
   '/practice/vocabulary/courses': typeof AuthPracticeVocabularyCoursesIndexRoute
   '/learn/quizzes/attempt/$attemptId/detail': typeof AuthLearnQuizzesAttemptAttemptIdDetailRoute
 }
@@ -283,6 +292,7 @@ export interface FileRoutesById {
   '/_auth/learn/quizzes/practice/$testId': typeof AuthLearnQuizzesPracticeTestIdRoute
   '/_auth/practice/vocabulary/$deckId/session': typeof AuthPracticeVocabularyDeckIdSessionRoute
   '/_auth/practice/vocabulary/courses/$courseId': typeof AuthPracticeVocabularyCoursesCourseIdRoute
+  '/_auth/practice/vocabulary/groups/$groupId': typeof AuthPracticeVocabularyGroupsGroupIdRoute
   '/_auth/practice/vocabulary/courses/': typeof AuthPracticeVocabularyCoursesIndexRoute
   '/_auth/learn/quizzes/attempt/$attemptId/detail': typeof AuthLearnQuizzesAttemptAttemptIdDetailRoute
 }
@@ -315,6 +325,7 @@ export interface FileRouteTypes {
     | '/learn/quizzes/practice/$testId'
     | '/practice/vocabulary/$deckId/session'
     | '/practice/vocabulary/courses/$courseId'
+    | '/practice/vocabulary/groups/$groupId'
     | '/practice/vocabulary/courses/'
     | '/learn/quizzes/attempt/$attemptId/detail'
   fileRoutesByTo: FileRoutesByTo
@@ -345,6 +356,7 @@ export interface FileRouteTypes {
     | '/learn/quizzes/practice/$testId'
     | '/practice/vocabulary/$deckId/session'
     | '/practice/vocabulary/courses/$courseId'
+    | '/practice/vocabulary/groups/$groupId'
     | '/practice/vocabulary/courses'
     | '/learn/quizzes/attempt/$attemptId/detail'
   id:
@@ -376,6 +388,7 @@ export interface FileRouteTypes {
     | '/_auth/learn/quizzes/practice/$testId'
     | '/_auth/practice/vocabulary/$deckId/session'
     | '/_auth/practice/vocabulary/courses/$courseId'
+    | '/_auth/practice/vocabulary/groups/$groupId'
     | '/_auth/practice/vocabulary/courses/'
     | '/_auth/learn/quizzes/attempt/$attemptId/detail'
   fileRoutesById: FileRoutesById
@@ -586,6 +599,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthPracticeVocabularyCoursesCourseIdRouteImport
       parentRoute: typeof AuthRouteRoute
     }
+    '/_auth/practice/vocabulary/groups/$groupId': {
+      id: '/_auth/practice/vocabulary/groups/$groupId'
+      path: '/practice/vocabulary/groups/$groupId'
+      fullPath: '/practice/vocabulary/groups/$groupId'
+      preLoaderRoute: typeof AuthPracticeVocabularyGroupsGroupIdRouteImport
+      parentRoute: typeof AuthRouteRoute
+    }
     '/_auth/learn/quizzes/attempt/$attemptId/detail': {
       id: '/_auth/learn/quizzes/attempt/$attemptId/detail'
       path: '/detail'
@@ -648,6 +668,7 @@ interface AuthRouteRouteChildren {
   AuthLearnQuizzesAttemptAttemptIdRoute: typeof AuthLearnQuizzesAttemptAttemptIdRouteWithChildren
   AuthLearnQuizzesPracticeTestIdRoute: typeof AuthLearnQuizzesPracticeTestIdRoute
   AuthPracticeVocabularyCoursesCourseIdRoute: typeof AuthPracticeVocabularyCoursesCourseIdRoute
+  AuthPracticeVocabularyGroupsGroupIdRoute: typeof AuthPracticeVocabularyGroupsGroupIdRoute
   AuthPracticeVocabularyCoursesIndexRoute: typeof AuthPracticeVocabularyCoursesIndexRoute
 }
 
@@ -676,6 +697,8 @@ const AuthRouteRouteChildren: AuthRouteRouteChildren = {
   AuthLearnQuizzesPracticeTestIdRoute: AuthLearnQuizzesPracticeTestIdRoute,
   AuthPracticeVocabularyCoursesCourseIdRoute:
     AuthPracticeVocabularyCoursesCourseIdRoute,
+  AuthPracticeVocabularyGroupsGroupIdRoute:
+    AuthPracticeVocabularyGroupsGroupIdRoute,
   AuthPracticeVocabularyCoursesIndexRoute:
     AuthPracticeVocabularyCoursesIndexRoute,
 }
