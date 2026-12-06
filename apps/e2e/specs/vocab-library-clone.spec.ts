@@ -37,6 +37,7 @@ test.describe
 		let classId = "";
 		let studentId = "";
 		let targetCourseId = "";
+		let createdGroupId = "";
 		let libDeck1Id = "";
 		let libDeck2Id = "";
 		let clonedDeck1Id = "";
@@ -179,7 +180,7 @@ test.describe
 			try {
 				for (let attempt = 0; attempt < 20; attempt++) {
 					const clonedRows = await dbCheck.execute({
-						sql: "SELECT id, source_library_deck_id FROM vocab_deck WHERE class_id = ? ORDER BY created_at ASC, id ASC",
+						sql: "SELECT id, group_id, source_library_deck_id FROM vocab_deck WHERE class_id = ? ORDER BY created_at ASC, id ASC",
 						args: [classId],
 					});
 					if (clonedRows.rows.length === 2) {
@@ -191,6 +192,9 @@ test.describe
 						);
 						clonedDeck1Id = String(row1?.id ?? "");
 						clonedDeck2Id = String(row2?.id ?? "");
+						createdGroupId = String(row1?.group_id ?? "");
+						expect(createdGroupId.length).toBeGreaterThan(0);
+						expect(String(row2?.group_id ?? "")).toBe(createdGroupId);
 						break;
 					}
 					await page.waitForTimeout(300);
@@ -233,10 +237,10 @@ test.describe
 				page.getByTestId(`vocab-deck-library-badge-${clonedDeck2Id}`),
 			).toHaveText("Thư viện");
 
-			// 5) Re-open dialog -> verify "Đã có trong lớp" chips appear for the 2 cloned decks
+			// 5) Re-open dialog -> verify "Đã có trong lớp" chips + disabled checkboxes + "Chọn cả khóa" flow
 			await page.getByTestId("vocab-add-from-library").click();
 			await page
-				.getByTestId(`vocab-library-select-course-${targetCourseId}`)
+				.getByTestId(`vocab-library-assign-course-${targetCourseId}`)
 				.click();
 			await expect(
 				page.getByTestId(`vocab-library-existing-chip-${libDeck1Id}`),
@@ -244,6 +248,15 @@ test.describe
 			await expect(
 				page.getByTestId(`vocab-library-existing-chip-${libDeck2Id}`),
 			).toHaveText("Đã có trong lớp");
+			await expect(
+				page.getByTestId(`vocab-library-deck-checkbox-${libDeck1Id}`),
+			).toBeDisabled();
+			await expect(
+				page.getByTestId(`vocab-library-deck-checkbox-${libDeck2Id}`),
+			).toBeDisabled();
+			await expect(
+				page.getByTestId("vocab-library-group-by-course"),
+			).toBeChecked();
 
 			// Verify 3 viewports (1440x900, 768x1024, 375x812) have no horizontal overflow
 			for (const vp of [
@@ -285,6 +298,23 @@ test.describe
 
 			await page.getByTestId("vocab-home-entry").click();
 			await expect(page.getByTestId("vocab-overview-page")).toBeVisible();
+			await expect(
+				page.getByTestId(`vocab-student-folder-group:${createdGroupId}`),
+			).toBeVisible();
+			await page
+				.getByTestId(`vocab-student-folder-detail-${createdGroupId}`)
+				.click();
+			await expect(page).toHaveURL(
+				new RegExp(`/practice/vocabulary/groups/${createdGroupId}$`),
+			);
+			await expect(
+				page.getByTestId(`vocab-deck-card-${clonedDeck1Id}`),
+			).toBeVisible();
+			await expect(
+				page.getByTestId(`vocab-deck-card-${clonedDeck2Id}`),
+			).toBeVisible();
+			await page.getByTestId("vocab-group-back-link").first().click();
+			await expect(page).toHaveURL(/\/practice\/vocabulary(?:\?.*)?$/);
 			await expect(
 				page.getByTestId(`vocab-deck-card-${clonedDeck1Id}`),
 			).toBeVisible();

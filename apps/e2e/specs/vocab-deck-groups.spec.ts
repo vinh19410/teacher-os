@@ -1366,3 +1366,324 @@ test.describe("vocab group detail & copy folder link (#1170)", () => {
 		}
 	});
 });
+
+test.describe("bidirectional vocab group assignment (#1182)", () => {
+	test("assigns whole groups from Hub, Group Detail, and Class Teacher tab, deduplicates duplicates, and displays grouped folders to student across 4 viewports Light/Dark", async ({
+		browser,
+	}) => {
+		const token = `1182-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+		const teacherEmail = `vocab1182.teacher.${token}@test.local`;
+		const studentEmail = `vocab1182.student.${token}@test.local`;
+
+		const class1Id = crypto.randomUUID();
+		const class2Id = crypto.randomUUID();
+		const studentId = crypto.randomUUID();
+		const grpGrammarId = crypto.randomUUID();
+		const grpSoloId = crypto.randomUUID();
+		const deckGram1Id = crypto.randomUUID();
+		const deckGram2Id = crypto.randomUUID();
+		const deckSolo1Id = crypto.randomUUID();
+		const deckSolo2Id = crypto.randomUUID();
+
+		const teacherContext = await browser.newContext({
+			baseURL: WEB_ORIGIN,
+		});
+
+		try {
+			const teacherPage = await teacherContext.newPage();
+			await signUpViaApi(teacherPage, {
+				name: "Bidirectional Teacher",
+				email: teacherEmail,
+				password: PASSWORD,
+			});
+			const orgId = await orgIdForTeacherEmail(teacherEmail);
+			const now = Date.now();
+			const db = openDb();
+			try {
+				await db.execute({
+					sql: "INSERT INTO class (id, org_id, name, status, created_at) VALUES (?,?,?,?,?), (?,?,?,?,?)",
+					args: [
+						class1Id,
+						orgId,
+						`IELTS Class 1 ${token}`,
+						"active",
+						now,
+						class2Id,
+						orgId,
+						`IELTS Class 2 ${token}`,
+						"active",
+						now + 1,
+					],
+				});
+				await db.execute({
+					sql: "INSERT INTO student (id, org_id, name, email, onboarding_completed_at, created_at) VALUES (?,?,?,?,?,?)",
+					args: [studentId, orgId, "Student 1182", studentEmail, now, now],
+				});
+				await db.execute({
+					sql: "INSERT INTO enrollment (id, org_id, class_id, student_id, status, created_at) VALUES (?,?,?,?, 'active', ?)",
+					args: [crypto.randomUUID(), orgId, class1Id, studentId, now],
+				});
+				await db.execute({
+					sql: "INSERT INTO vocab_group (id, org_id, name, normalized_name, created_at, updated_at) VALUES (?,?,?,?,?,?), (?,?,?,?,?,?)",
+					args: [
+						grpGrammarId,
+						orgId,
+						"Grammar Pack",
+						"grammar pack",
+						now,
+						now,
+						grpSoloId,
+						orgId,
+						"Solo Prep",
+						"solo prep",
+						now + 1,
+						now + 1,
+					],
+				});
+				await db.execute({
+					sql: "INSERT INTO vocab_deck (id, org_id, class_id, group_id, title, lang, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?), (?,?,?,?,?,?,?,?), (?,?,?,?,?,?,?,?), (?,?,?,?,?,?,?,?)",
+					args: [
+						deckGram1Id,
+						orgId,
+						null,
+						grpGrammarId,
+						"Tenses Unit 1",
+						"en",
+						now,
+						now,
+						deckGram2Id,
+						orgId,
+						null,
+						grpGrammarId,
+						"Modals Unit 2",
+						"en",
+						now + 1,
+						now + 1,
+						deckSolo1Id,
+						orgId,
+						null,
+						grpSoloId,
+						"Solo Root 1",
+						"en",
+						now + 2,
+						now + 2,
+						deckSolo2Id,
+						orgId,
+						null,
+						grpSoloId,
+						"Solo Root 2",
+						"en",
+						now + 3,
+						now + 3,
+					],
+				});
+				await db.execute({
+					sql: "INSERT INTO vocab_word (id, deck_id, word, entry_type, translation, sort_order, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?), (?,?,?,?,?,?,?,?), (?,?,?,?,?,?,?,?), (?,?,?,?,?,?,?,?)",
+					args: [
+						crypto.randomUUID(),
+						deckGram1Id,
+						"present",
+						"word",
+						"hiện tại",
+						0,
+						now,
+						now,
+						crypto.randomUUID(),
+						deckGram2Id,
+						"modal",
+						"word",
+						"khuyết thiếu",
+						0,
+						now,
+						now,
+						crypto.randomUUID(),
+						deckSolo1Id,
+						"isolate",
+						"word",
+						"cô lập",
+						0,
+						now,
+						now,
+						crypto.randomUUID(),
+						deckSolo2Id,
+						"dedicate",
+						"word",
+						"cống hiến",
+						0,
+						now,
+						now,
+					],
+				});
+			} finally {
+				db.close();
+			}
+
+			// 1) Hub (/vocab) -> click "Gán vào lớp" on Grammar Pack folder -> preview + capture POT + assign to Class 1
+			await teacherPage.goto(`${TEACHER_BASE_URL}/vocab`);
+			const hubAssignBtn = teacherPage.getByTestId(
+				`vocab-folder-assign-class-${grpGrammarId}`,
+			);
+			await expect(hubAssignBtn).toBeVisible({ timeout: 20_000 });
+			await hubAssignBtn.click();
+
+			const assignModal = teacherPage.getByTestId("vocab-assign-group-modal");
+			await expect(assignModal).toBeVisible();
+			await teacherPage
+				.getByTestId("vocab-assign-group-class")
+				.selectOption(class1Id);
+			await expect(
+				teacherPage.getByTestId("vocab-assign-group-submit"),
+			).toContainText("Gán 2 bộ từ");
+
+			await auditResponsiveAndCapture(
+				teacherPage,
+				"teacher-assign-group-modal-1182",
+				"1182-teacher-assign-group-modal",
+			);
+
+			await teacherPage.getByTestId("vocab-assign-group-submit").click();
+			await expect(
+				teacherPage.getByTestId("vocab-assign-group-confirm-link"),
+			).toBeVisible({ timeout: 15_000 });
+			await teacherPage.keyboard.press("Escape");
+			await expect(assignModal).toHaveCount(0);
+
+			// Re-open on same target class -> 0 assignable, skips 2 duplicates
+			await hubAssignBtn.click();
+			await teacherPage
+				.getByTestId("vocab-assign-group-class")
+				.selectOption(class1Id);
+			await expect(assignModal).toContainText("Bỏ qua 2 bộ đã có");
+			await expect(
+				teacherPage.getByTestId("vocab-assign-group-submit"),
+			).toBeDisabled();
+			await teacherPage.keyboard.press("Escape");
+
+			// 2) Group Detail (/vocab/groups/$groupId) -> assign Grammar Pack from Bank to Class 2
+			await teacherPage.goto(
+				`${TEACHER_BASE_URL}/vocab/groups/${grpGrammarId}`,
+			);
+			const detailAssignBtn = teacherPage.getByTestId(
+				"vocab-group-detail-assign-class",
+			);
+			await expect(detailAssignBtn).toBeVisible({ timeout: 20_000 });
+			await detailAssignBtn.click();
+			await teacherPage
+				.getByTestId("vocab-assign-group-source")
+				.selectOption("independent");
+			await teacherPage
+				.getByTestId("vocab-assign-group-class")
+				.selectOption(class2Id);
+			await expect(
+				teacherPage.getByTestId("vocab-assign-group-submit"),
+			).toContainText("Gán 2 bộ từ");
+			await teacherPage.getByTestId("vocab-assign-group-submit").click();
+			await expect(
+				teacherPage.getByTestId("vocab-assign-group-confirm-link"),
+			).toBeVisible({ timeout: 15_000 });
+			await teacherPage.keyboard.press("Escape");
+
+			// 3) Class 1 -> Từ vựng tab -> "Thêm từ thư viện" -> "Bộ từ đã tạo" -> 1-click Solo Prep group checkbox
+			await teacherPage.goto(
+				`${TEACHER_BASE_URL}/classes/${class1Id}?tab=vocab`,
+			);
+			await teacherPage.getByTestId("vocab-add-from-library").click();
+			await teacherPage.getByRole("tab", { name: "Bộ từ đã tạo" }).click();
+			await expect(
+				teacherPage.getByTestId("vocab-teacher-decks-tab"),
+			).toBeVisible();
+			// Default filter is "independent" ("Ngân hàng riêng"), Grammar Pack already full in Class 1
+			await expect(
+				teacherPage.getByTestId(`vocab-teacher-group-section-${grpGrammarId}`),
+			).toContainText("Đã đủ trong lớp");
+			await expect(
+				teacherPage.getByTestId(`vocab-teacher-group-checkbox-${grpGrammarId}`),
+			).toBeDisabled();
+
+			await teacherPage
+				.getByTestId(`vocab-teacher-group-checkbox-${grpSoloId}`)
+				.click();
+			await expect(
+				teacherPage.getByTestId("vocab-library-selection-summary"),
+			).toContainText("Đã chọn 2 bộ");
+
+			await auditResponsiveAndCapture(
+				teacherPage,
+				"teacher-dialog-group-select-1182",
+				"1182-teacher-dialog-group-select",
+			);
+
+			await teacherPage.getByTestId("vocab-library-confirm-btn").click();
+			await expect(
+				teacherPage.getByTestId(`vocab-folder-section-${grpSoloId}`),
+			).toBeVisible({ timeout: 20_000 });
+		} finally {
+			await teacherContext.close();
+		}
+
+		// 4) Student in Class 1 logs in -> /practice/vocabulary shows grouped folders -> group detail shows decks
+		const studentSignupContext = await browser.newContext({
+			baseURL: LMS_ORIGIN,
+		});
+		try {
+			const signupPage = await studentSignupContext.newPage();
+			await signupPage.goto("/login?tab=signup");
+			await signupPage.locator("#signup-name").fill("Student 1182");
+			await signupPage.locator("#signup-email").fill(studentEmail);
+			await signupPage.locator("#signup-password").fill(PASSWORD);
+			await signupPage.locator("#signup-confirm-password").fill(PASSWORD);
+			await signupPage.locator("#signup-accept-terms").check();
+			await signupPage.locator("#panel-signup button[type='submit']").click();
+			await verifyStudentEmailFromMailLog(signupPage, studentEmail);
+		} finally {
+			await studentSignupContext.close();
+		}
+
+		const studentLoginContext = await browser.newContext({
+			baseURL: LMS_ORIGIN,
+		});
+		try {
+			const studentPage = await studentLoginContext.newPage();
+			await studentPage.goto(
+				`/login?returnUrl=${encodeURIComponent("/student/practice/vocabulary")}`,
+			);
+			await studentPage.locator("#tab-signin").click();
+			await studentPage.locator("#signin-email").fill(studentEmail);
+			await studentPage.locator("#signin-password").fill(PASSWORD);
+			await studentPage.locator("#panel-signin button[type='submit']").click();
+			await expect(studentPage).toHaveURL(/\/student\/practice\/vocabulary/, {
+				timeout: 30_000,
+			});
+			await expect(
+				studentPage.getByTestId(`vocab-student-folder-group:${grpGrammarId}`),
+			).toBeVisible({ timeout: 20_000 });
+			await expect(
+				studentPage.getByTestId(`vocab-student-folder-group:${grpSoloId}`),
+			).toBeVisible();
+
+			await auditResponsiveAndCapture(
+				studentPage,
+				"student-overview-groups-1182",
+				"1182-student-overview-groups",
+			);
+
+			await studentPage
+				.getByTestId(`vocab-student-folder-detail-${grpGrammarId}`)
+				.click();
+			await expect(studentPage).toHaveURL(
+				new RegExp(`/student/practice/vocabulary/groups/${grpGrammarId}`),
+				{ timeout: 20_000 },
+			);
+			await expect(studentPage.getByTestId("vocab-group-title")).toContainText(
+				"Grammar Pack",
+			);
+			await auditResponsiveAndCapture(
+				studentPage,
+				"student-group-detail-1182",
+				"1182-student-group-detail",
+			);
+		} finally {
+			await studentLoginContext.close();
+		}
+	});
+});

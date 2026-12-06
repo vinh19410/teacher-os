@@ -227,15 +227,18 @@ describe("VocabLibraryDialog & VocabDeckList library integration (#361)", () => 
 		expect(cloneWrite?.body).toEqual({
 			classId: "cl-1",
 			deckIds: ["libdeck-102", "libdeck-103"],
+			groupByCourse: true,
+			skipDuplicates: true,
 		});
 	});
 
-	it("disables confirm button and shows cap warning when total statements (decks + words) exceed 500", async () => {
+	it("auto-batches >500 library statements sequentially without cap warning, reuses course group, and disables oversized single deck (>= 500 words)", async () => {
+		const cloneBodies: Array<Record<string, unknown>> = [];
 		startKernelServer(
 			snapshotFixture({
 				classes: [classRow({ id: "cl-1", name: "IELTS 6.5" })],
 			}),
-			(req) => {
+			(req, srv) => {
 				if (
 					req.method === "GET" &&
 					req.path === "/api/kernel/vocab-library/courses"
@@ -249,7 +252,7 @@ describe("VocabLibraryDialog & VocabDeckList library integration (#361)", () => 
 									name: "IELTS CƠ BẢN",
 									description: null,
 									target: null,
-									deckCount: 2,
+									deckCount: 3,
 									sortOrder: 1,
 								},
 							],
@@ -280,7 +283,63 @@ describe("VocabLibraryDialog & VocabDeckList library integration (#361)", () => 
 									wordCount: 200,
 									sortOrder: 2,
 								},
+								{
+									id: "libdeck-oversized",
+									courseId: "libcourse-6",
+									title: "Oversized Lesson 500",
+									imageUrl: null,
+									wordCount: 500,
+									sortOrder: 3,
+								},
 							],
+						},
+					};
+				}
+				if (
+					req.method === "POST" &&
+					req.path === "/api/kernel/vocab-library/clone"
+				) {
+					const body = req.body as {
+						classId: string | null;
+						deckIds: string[];
+						groupByCourse?: boolean;
+						skipDuplicates?: boolean;
+					};
+					cloneBodies.push(body);
+					const groupId = "grp-course-6";
+					if (!srv.snapshot.vocabGroups) {
+						srv.snapshot.vocabGroups = [];
+					}
+					if (
+						body.groupByCourse &&
+						!srv.snapshot.vocabGroups.some((g) => g.id === groupId)
+					) {
+						srv.snapshot.vocabGroups.push({
+							id: groupId,
+							name: "IELTS CƠ BẢN",
+							createdAt: "2026-10-19T00:00:00.000Z",
+							updatedAt: "2026-10-19T00:00:00.000Z",
+						});
+					}
+					for (const deckId of body.deckIds) {
+						srv.snapshot.vocabDecks.push({
+							id: `cloned-${deckId}`,
+							classId: body.classId,
+							groupId: body.groupByCourse ? groupId : null,
+							title: deckId,
+							lang: "en",
+							wordCount: deckId === "libdeck-big-1" ? 300 : 200,
+							createdAt: "2026-10-19T00:00:00.000Z",
+							sourceLibraryDeckId: deckId,
+						});
+					}
+					return {
+						status: 201,
+						body: {
+							id: `cloned-${body.deckIds[0]}`,
+							updated: body.deckIds.length,
+							skipped: 0,
+							duplicates: [],
 						},
 					};
 				}
@@ -309,19 +368,49 @@ describe("VocabLibraryDialog & VocabDeckList library integration (#361)", () => 
 			).toBeTruthy();
 		});
 
-		// 2 decks + 500 words = 502 statements > 500
-		fireEvent.click(
-			screen.getByTestId("vocab-library-deck-checkbox-libdeck-big-1"),
-		);
-		fireEvent.click(
-			screen.getByTestId("vocab-library-deck-checkbox-libdeck-big-2"),
-		);
+		// 500-word deck has disabled checkbox and oversized badge
+		const oversizedCheckbox = screen.getByTestId(
+			"vocab-library-deck-checkbox-libdeck-oversized",
+		) as HTMLInputElement;
+		expect(oversizedCheckbox.disabled).toBe(true);
+		expect(
+			screen.getByTestId("vocab-library-oversized-badge-libdeck-oversized")
+				.textContent,
+		).toContain("Vượt 499 từ/bộ");
 
-		expect(screen.getByTestId("vocab-library-cap-warning")).toBeTruthy();
+		// Select-all selects the 2 batchable decks (300 + 200) and excludes oversized
+		fireEvent.click(screen.getByTestId("vocab-library-select-all"));
+		expect(oversizedCheckbox.checked).toBe(false);
+		expect(screen.queryByTestId("vocab-library-cap-warning")).toBeNull();
+		expect(
+			screen.getByTestId("vocab-library-selection-summary").textContent,
+		).toContain("Đã chọn 2 bộ · 500 từ (2 lượt gửi)");
+
 		const confirmBtn = screen.getByTestId(
 			"vocab-library-confirm-btn",
 		) as HTMLButtonElement;
-		expect(confirmBtn.disabled).toBe(true);
+		expect(confirmBtn.disabled).toBe(false);
+		fireEvent.click(confirmBtn);
+
+		await waitFor(() => {
+			expect(
+				screen.getByTestId("vocab-deck-row-cloned-libdeck-big-2"),
+			).toBeTruthy();
+		});
+		expect(cloneBodies).toEqual([
+			{
+				classId: "cl-1",
+				deckIds: ["libdeck-big-1"],
+				groupByCourse: true,
+				skipDuplicates: true,
+			},
+			{
+				classId: "cl-1",
+				deckIds: ["libdeck-big-2"],
+				groupByCourse: true,
+				skipDuplicates: true,
+			},
+		]);
 	});
 
 	it("shows 'Đã có audio' in VocabWordRow when audioUrl is present and audioKey is null", () => {
@@ -462,7 +551,11 @@ describe("VocabLibraryDialog & VocabDeckList library integration (#361)", () => 
 		expect(teacherTab.getAttribute("aria-selected")).toBe("true");
 		expect(screen.getByTestId("vocab-teacher-decks-tab")).toBeTruthy();
 
-		// Excludes current class deck; shows independent + other class decks
+		// Excludes current class deck; defaults source filter to "independent" ("Ngân hàng riêng")
+		expect(
+			(screen.getByTestId("vocab-teacher-source-filter") as HTMLSelectElement)
+				.value,
+		).toBe("independent");
 		expect(screen.queryByTestId("vocab-teacher-deck-deck-in-cl1")).toBeNull();
 		expect(
 			screen.getByTestId("vocab-teacher-deck-deck-indep-dup"),
@@ -470,9 +563,9 @@ describe("VocabLibraryDialog & VocabDeckList library integration (#361)", () => 
 		expect(
 			screen.getByTestId("vocab-teacher-deck-deck-indep-fresh"),
 		).toBeTruthy();
-		expect(screen.getByTestId("vocab-teacher-deck-deck-cl2-env")).toBeTruthy();
+		expect(screen.queryByTestId("vocab-teacher-deck-deck-cl2-env")).toBeNull();
 
-		// Source badges, lesson/topic metadata, and duplicate chip
+		// Source badges, lesson/topic metadata, duplicate chip, and disabled checkbox for existing deck
 		expect(
 			screen.getByTestId("vocab-teacher-source-badge-deck-indep-dup")
 				.textContent,
@@ -485,6 +578,13 @@ describe("VocabLibraryDialog & VocabDeckList library integration (#361)", () => 
 			screen.getByTestId("vocab-teacher-existing-chip-deck-indep-dup")
 				.textContent,
 		).toBe("Đã có trong lớp");
+		expect(
+			(
+				screen.getByTestId(
+					"vocab-teacher-deck-checkbox-deck-indep-dup",
+				) as HTMLInputElement
+			).disabled,
+		).toBe(true);
 
 		expect(
 			screen.getByTestId("vocab-teacher-lesson-meta-deck-indep-fresh")
@@ -494,24 +594,16 @@ describe("VocabLibraryDialog & VocabDeckList library integration (#361)", () => 
 			screen.queryByTestId("vocab-teacher-existing-chip-deck-indep-fresh"),
 		).toBeNull();
 
+		// Filter by source dropdown: "all" reveals class deck too
+		fireEvent.change(screen.getByTestId("vocab-teacher-source-filter"), {
+			target: { value: "all" },
+		});
 		expect(
 			screen.getByTestId("vocab-teacher-source-badge-deck-cl2-env").textContent,
 		).toBe("Lớp IELTS 7.5");
 		expect(
 			screen.getByTestId("vocab-teacher-lesson-meta-deck-cl2-env").textContent,
 		).toBe("Climate Change");
-
-		// Filter by source dropdown: "Riêng"
-		fireEvent.change(screen.getByTestId("vocab-teacher-source-filter"), {
-			target: { value: "independent" },
-		});
-		expect(
-			screen.getByTestId("vocab-teacher-deck-deck-indep-dup"),
-		).toBeTruthy();
-		expect(
-			screen.getByTestId("vocab-teacher-deck-deck-indep-fresh"),
-		).toBeTruthy();
-		expect(screen.queryByTestId("vocab-teacher-deck-deck-cl2-env")).toBeNull();
 
 		// Filter by specific class
 		fireEvent.change(screen.getByTestId("vocab-teacher-source-filter"), {
@@ -522,12 +614,21 @@ describe("VocabLibraryDialog & VocabDeckList library integration (#361)", () => 
 			screen.queryByTestId("vocab-teacher-deck-deck-indep-dup"),
 		).toBeNull();
 
-		// Clear filters restores all 3 candidate decks
+		// Clear filters resets to defaultSourceFilter ("independent")
 		fireEvent.click(screen.getByTestId("vocab-teacher-clear-filters"));
+		expect(
+			(screen.getByTestId("vocab-teacher-source-filter") as HTMLSelectElement)
+				.value,
+		).toBe("independent");
 		expect(
 			screen.getByTestId("vocab-teacher-deck-deck-indep-dup"),
 		).toBeTruthy();
-		expect(screen.getByTestId("vocab-teacher-deck-deck-cl2-env")).toBeTruthy();
+		expect(screen.queryByTestId("vocab-teacher-deck-deck-cl2-env")).toBeNull();
+
+		// Switch to "all" for topic & class search across all candidates
+		fireEvent.change(screen.getByTestId("vocab-teacher-source-filter"), {
+			target: { value: "all" },
+		});
 
 		// Search by topic (debounced 300ms)
 		fireEvent.change(screen.getByTestId("vocab-teacher-deck-search"), {
@@ -571,6 +672,11 @@ describe("VocabLibraryDialog & VocabDeckList library integration (#361)", () => 
 			screen.getByTestId("vocab-teacher-deck-deck-indep-fresh"),
 		).toBeTruthy();
 
+		// Switch to "all" so we can select one independent deck + one class deck
+		fireEvent.change(screen.getByTestId("vocab-teacher-source-filter"), {
+			target: { value: "all" },
+		});
+
 		// Select two teacher decks -> verify selection summary and confirm button
 		fireEvent.click(
 			screen.getByTestId("vocab-teacher-deck-checkbox-deck-indep-fresh"),
@@ -601,6 +707,7 @@ describe("VocabLibraryDialog & VocabDeckList library integration (#361)", () => 
 		expect(cloneWrite?.body).toEqual({
 			classId: "cl-1",
 			deckIds: ["deck-indep-fresh", "deck-cl2-env"],
+			skipDuplicates: true,
 		});
 	});
 
@@ -784,6 +891,7 @@ describe("VocabLibraryDialog & VocabDeckList library integration (#361)", () => 
 		expect(cloneWrite?.body).toEqual({
 			classId: null,
 			deckIds: ["deck-cl2-new"],
+			skipDuplicates: true,
 		});
 	});
 
@@ -911,6 +1019,11 @@ describe("VocabLibraryDialog & VocabDeckList library integration (#361)", () => 
 		fireEvent.click(screen.getByTestId("vocab-add-from-library"));
 		fireEvent.click(screen.getByRole("tab", { name: "Bộ từ đã tạo" }));
 
+		// Switch source filter from default "independent" to "all" so all groups & ungrouped decks show
+		fireEvent.change(screen.getByTestId("vocab-teacher-source-filter"), {
+			target: { value: "all" },
+		});
+
 		// Group filter lists "Tất cả nhóm", sorted groups A-Z, and "Chưa phân nhóm"
 		const groupFilter = screen.getByTestId(
 			"vocab-teacher-group-filter",
@@ -962,13 +1075,16 @@ describe("VocabLibraryDialog & VocabDeckList library integration (#361)", () => 
 			screen.queryByTestId("vocab-teacher-deck-deck-ielts-indep"),
 		).toBeNull();
 
-		// Clear filters resets source + group + search
+		// Clear filters resets source back to default ("independent"), group to "all", search to ""
 		fireEvent.click(screen.getByTestId("vocab-teacher-clear-filters"));
 		expect(groupFilter.value).toBe("all");
 		expect(
 			(screen.getByTestId("vocab-teacher-source-filter") as HTMLSelectElement)
 				.value,
-		).toBe("all");
+		).toBe("independent");
+		fireEvent.change(screen.getByTestId("vocab-teacher-source-filter"), {
+			target: { value: "all" },
+		});
 		expect(
 			screen.getByTestId("vocab-teacher-deck-deck-ungrouped"),
 		).toBeTruthy();
@@ -982,8 +1098,11 @@ describe("VocabLibraryDialog & VocabDeckList library integration (#361)", () => 
 			screen.queryByTestId("vocab-teacher-deck-deck-ielts-indep"),
 		).toBeNull();
 
-		// Clear filters then search by group name (debounced)
+		// Clear filters then switch to "all" and search by group name (debounced)
 		fireEvent.click(screen.getByTestId("vocab-teacher-clear-filters"));
+		fireEvent.change(screen.getByTestId("vocab-teacher-source-filter"), {
+			target: { value: "all" },
+		});
 		fireEvent.change(screen.getByTestId("vocab-teacher-deck-search"), {
 			target: { value: "toeic 700+" },
 		});
@@ -1468,5 +1587,396 @@ describe("VocabLibraryDialog & VocabDeckList library integration (#361)", () => 
 			(screen.getByTestId("vocab-teacher-select-all") as HTMLButtonElement)
 				.disabled,
 		).toBe(true);
+	});
+
+	it("renders collapsible teacher group sections with tri-state group checkboxes, canonical dedup chips/lock, and full-group status badge", async () => {
+		startKernelServer(
+			snapshotFixture({
+				classes: [
+					classRow({ id: "cl-1", name: "IELTS 6.5" }),
+					classRow({ id: "cl-2", name: "IELTS 7.5" }),
+				],
+				vocabGroups: [
+					{
+						id: "grp-a",
+						name: "Nhóm A",
+						createdAt: "2026-10-18T00:00:00.000Z",
+						updatedAt: "2026-10-18T00:00:00.000Z",
+					},
+					{
+						id: "grp-full",
+						name: "Nhóm Đã Đủ",
+						createdAt: "2026-10-19T00:00:00.000Z",
+						updatedAt: "2026-10-19T00:00:00.000Z",
+					},
+				],
+				vocabDecks: [
+					// Target class already has sibling via shared bank deck & library origin
+					{
+						id: "d-cl1-sib",
+						classId: "cl-1",
+						groupId: "grp-a",
+						title: "Target Sibling",
+						lang: "en",
+						wordCount: 10,
+						sourceDeckId: "d-bank-root",
+						sourceLibraryDeckId: null,
+						createdAt: "2026-10-18T00:00:00.000Z",
+					},
+					{
+						id: "d-cl1-lib",
+						classId: "cl-1",
+						groupId: "grp-full",
+						title: "Target From Lib",
+						lang: "en",
+						wordCount: 10,
+						sourceLibraryDeckId: "lib-shared-1",
+						createdAt: "2026-10-18T00:01:00.000Z",
+					},
+					// Teacher candidates in Ngân hàng riêng
+					{
+						id: "d-grp-a-fresh",
+						classId: null,
+						groupId: "grp-a",
+						title: "A Fresh",
+						lang: "en",
+						wordCount: 12,
+						sourceLibraryDeckId: null,
+						createdAt: "2026-10-18T01:00:00.000Z",
+					},
+					{
+						id: "d-grp-a-sib",
+						classId: null,
+						groupId: "grp-a",
+						title: "A Sibling Dup",
+						lang: "en",
+						wordCount: 8,
+						sourceDeckId: "d-bank-root",
+						sourceLibraryDeckId: null,
+						createdAt: "2026-10-18T02:00:00.000Z",
+					},
+					{
+						id: "d-full-dup",
+						classId: null,
+						groupId: "grp-full",
+						title: "Full Dup Lib",
+						lang: "en",
+						wordCount: 15,
+						sourceLibraryDeckId: "lib-shared-1",
+						createdAt: "2026-10-19T01:00:00.000Z",
+					},
+					{
+						id: "d-ungrouped",
+						classId: null,
+						groupId: null,
+						title: "Loose Fresh",
+						lang: "en",
+						wordCount: 9,
+						sourceLibraryDeckId: null,
+						createdAt: "2026-10-20T01:00:00.000Z",
+					},
+				],
+			}),
+			(req) => {
+				if (
+					req.method === "GET" &&
+					req.path === "/api/kernel/vocab-library/courses"
+				) {
+					return { status: 200, body: { courses: [] } };
+				}
+				return undefined;
+			},
+		);
+
+		renderWithKernel(<VocabDeckList classId="cl-1" />);
+		await waitFor(() =>
+			expect(screen.getByTestId("vocab-add-from-library")).toBeTruthy(),
+		);
+		fireEvent.click(screen.getByTestId("vocab-add-from-library"));
+		fireEvent.click(screen.getByRole("tab", { name: "Bộ từ đã tạo" }));
+
+		// Named group sections rendered alongside ungrouped section
+		expect(
+			screen.getByTestId("vocab-teacher-group-section-grp-a"),
+		).toBeTruthy();
+		expect(
+			screen.getByTestId("vocab-teacher-group-section-grp-full"),
+		).toBeTruthy();
+		expect(
+			screen.getByTestId("vocab-teacher-group-section-ungrouped"),
+		).toBeTruthy();
+
+		// Group checkbox is NOT nested inside toggle button
+		const groupToggleA = screen.getByTestId("vocab-teacher-group-toggle-grp-a");
+		const groupCheckboxA = screen.getByTestId(
+			"vocab-teacher-group-checkbox-grp-a",
+		) as HTMLInputElement;
+		expect(groupToggleA.contains(groupCheckboxA)).toBe(false);
+
+		// Sibling & library-cross-path duplicates are locked with "Đã có trong lớp"
+		expect(
+			(
+				screen.getByTestId(
+					"vocab-teacher-deck-checkbox-d-grp-a-sib",
+				) as HTMLInputElement
+			).disabled,
+		).toBe(true);
+		expect(
+			screen.getByTestId("vocab-teacher-existing-chip-d-grp-a-sib").textContent,
+		).toBe("Đã có trong lớp");
+
+		// grp-full has all decks already at destination -> disabled checkbox + "Đã đủ trong lớp" badge
+		const fullGroupCheckbox = screen.getByTestId(
+			"vocab-teacher-group-checkbox-grp-full",
+		) as HTMLInputElement;
+		expect(fullGroupCheckbox.disabled).toBe(true);
+		expect(
+			screen.getByTestId("vocab-teacher-group-section-grp-full").textContent,
+		).toContain("Đã đủ trong lớp");
+
+		// Select ungrouped deck first, then toggle group A -> additive (keeps ungrouped deck)
+		fireEvent.click(
+			screen.getByTestId("vocab-teacher-deck-checkbox-d-ungrouped"),
+		);
+		fireEvent.click(groupCheckboxA);
+		expect(
+			screen.getByTestId("vocab-library-selection-summary").textContent,
+		).toContain("Đã chọn 2 bộ · 21 từ");
+		expect(
+			(
+				screen.getByTestId(
+					"vocab-teacher-deck-checkbox-d-grp-a-fresh",
+				) as HTMLInputElement
+			).checked,
+		).toBe(true);
+		expect(
+			(
+				screen.getByTestId(
+					"vocab-teacher-deck-checkbox-d-grp-a-sib",
+				) as HTMLInputElement
+			).checked,
+		).toBe(false);
+
+		// Collapse & expand group A hides and reveals rows
+		fireEvent.click(groupToggleA);
+		expect(screen.queryByTestId("vocab-teacher-deck-d-grp-a-fresh")).toBeNull();
+		fireEvent.click(groupToggleA);
+		expect(screen.getByTestId("vocab-teacher-deck-d-grp-a-fresh")).toBeTruthy();
+	});
+
+	it("supports Step 1 'Chọn cả khóa', groupByCourse toggle reset, race-condition sequence guard, disabled existing library decks, and outcome-unknown refresh + selection pruning", async () => {
+		const deferredSlowCourse: {
+			resolve?: (res: { status: number; body: unknown }) => void;
+		} = {};
+		const cloneBodies: Array<Record<string, unknown>> = [];
+		let cloneMode: "normal" | "fail-unknown" = "normal";
+
+		const server = startKernelServer(
+			snapshotFixture({
+				classes: [classRow({ id: "cl-1", name: "IELTS 6.5" })],
+				vocabDecks: [
+					{
+						id: "existing-lib-1",
+						classId: "cl-1",
+						title: "Existing Library Deck",
+						lang: "en",
+						wordCount: 10,
+						sourceLibraryDeckId: "lib-a-1",
+						createdAt: "2026-10-18T00:00:00.000Z",
+					},
+				],
+			}),
+			async (req) => {
+				if (
+					req.method === "GET" &&
+					req.path === "/api/kernel/vocab-library/courses"
+				) {
+					return {
+						status: 200,
+						body: {
+							courses: [
+								{
+									id: "course-a",
+									name: "Course A Slow",
+									description: null,
+									target: null,
+									deckCount: 2,
+									sortOrder: 1,
+								},
+								{
+									id: "course-b",
+									name: "Course B Fast",
+									description: null,
+									target: null,
+									deckCount: 2,
+									sortOrder: 2,
+								},
+								{
+									id: "course-empty",
+									name: "Course Empty",
+									description: null,
+									target: null,
+									deckCount: 0,
+									sortOrder: 3,
+								},
+							],
+						},
+					};
+				}
+				if (
+					req.method === "GET" &&
+					req.path === "/api/kernel/vocab-library/courses/course-a/decks"
+				) {
+					return await new Promise((resolve) => {
+						deferredSlowCourse.resolve = resolve;
+					});
+				}
+				if (
+					req.method === "GET" &&
+					req.path === "/api/kernel/vocab-library/courses/course-b/decks"
+				) {
+					return {
+						status: 200,
+						body: {
+							decks: [
+								{
+									id: "lib-a-1",
+									courseId: "course-b",
+									title: "Already In Class",
+									imageUrl: null,
+									wordCount: 10,
+									sortOrder: 1,
+								},
+								{
+									id: "lib-b-2",
+									courseId: "course-b",
+									title: "Fresh Course B",
+									imageUrl: null,
+									wordCount: 20,
+									sortOrder: 2,
+								},
+							],
+						},
+					};
+				}
+				if (
+					req.method === "POST" &&
+					req.path === "/api/kernel/vocab-library/clone"
+				) {
+					if (cloneMode === "fail-unknown") {
+						return { status: 500, body: { error: "lost ack" } };
+					}
+					const body = req.body as Record<string, unknown>;
+					cloneBodies.push(body);
+					return {
+						status: 201,
+						body: {
+							id: "cloned-b-2",
+							updated: 1,
+							skipped: 0,
+							duplicates: [],
+						},
+					};
+				}
+				return undefined;
+			},
+		);
+
+		renderWithKernel(<VocabDeckList classId="cl-1" />);
+		await waitFor(() =>
+			expect(screen.getByTestId("vocab-add-from-library")).toBeTruthy(),
+		);
+		fireEvent.click(screen.getByTestId("vocab-add-from-library"));
+
+		// Empty course "Chọn cả khóa" is disabled
+		const emptyAssignBtn = (await screen.findByTestId(
+			"vocab-library-assign-course-course-empty",
+		)) as HTMLButtonElement;
+		expect(emptyAssignBtn.disabled).toBe(true);
+
+		// Sequence guard: click slow course A, switch back before resolve, click fast course B
+		fireEvent.click(screen.getByTestId("vocab-library-select-course-course-a"));
+		fireEvent.click(screen.getByTestId("vocab-library-back-btn"));
+		fireEvent.click(screen.getByTestId("vocab-library-assign-course-course-b"));
+
+		// Course B loads Step 2 and auto-selects only non-existing lib-b-2 (lib-a-1 checkbox is disabled)
+		await waitFor(() =>
+			expect(
+				screen.getByTestId("vocab-library-deck-checkbox-lib-b-2"),
+			).toBeTruthy(),
+		);
+		// Resolve slow Course A AFTER Course B already loaded -> must be ignored!
+		deferredSlowCourse.resolve?.({
+			status: 200,
+			body: {
+				decks: [
+					{
+						id: "lib-stale-a",
+						courseId: "course-a",
+						title: "Stale Course A Deck",
+						imageUrl: null,
+						wordCount: 5,
+						sortOrder: 1,
+					},
+				],
+			},
+		});
+		await new Promise((r) => setTimeout(r, 20));
+		expect(screen.queryByTestId("vocab-library-deck-lib-stale-a")).toBeNull();
+
+		const existingLibCheckbox = screen.getByTestId(
+			"vocab-library-deck-checkbox-lib-a-1",
+		) as HTMLInputElement;
+		const freshLibCheckbox = screen.getByTestId(
+			"vocab-library-deck-checkbox-lib-b-2",
+		) as HTMLInputElement;
+		expect(existingLibCheckbox.disabled).toBe(true);
+		expect(existingLibCheckbox.checked).toBe(false);
+		expect(freshLibCheckbox.checked).toBe(true);
+
+		// groupByCourse defaults checked; uncheck sends groupByCourse: false
+		const groupToggle = screen.getByTestId(
+			"vocab-library-group-by-course",
+		) as HTMLInputElement;
+		expect(groupToggle.checked).toBe(true);
+		fireEvent.click(groupToggle);
+		expect(groupToggle.checked).toBe(false);
+
+		// First test outcome-unknown calls refresh()
+		cloneMode = "fail-unknown";
+		const getsBeforeUnknown = server.snapshotLoads;
+		fireEvent.click(screen.getByTestId("vocab-library-confirm-btn"));
+		await waitFor(() =>
+			expect(server.snapshotLoads).toBeGreaterThan(getsBeforeUnknown),
+		);
+
+		// Retry normally with groupByCourse: false
+		cloneMode = "normal";
+		fireEvent.click(screen.getByTestId("vocab-library-confirm-btn"));
+		await waitFor(() => expect(cloneBodies).toHaveLength(1));
+		expect(cloneBodies[0]).toEqual({
+			classId: "cl-1",
+			deckIds: ["lib-b-2"],
+			groupByCourse: false,
+			skipDuplicates: true,
+		});
+
+		// Reopening modal & selecting course resets groupByCourse back to checked (true)
+		fireEvent.click(screen.getByTestId("vocab-add-from-library"));
+		await waitFor(() =>
+			expect(
+				screen.getByTestId("vocab-library-select-course-course-b"),
+			).toBeTruthy(),
+		);
+		fireEvent.click(screen.getByTestId("vocab-library-select-course-course-b"));
+		await waitFor(() =>
+			expect(
+				(
+					screen.getByTestId(
+						"vocab-library-group-by-course",
+					) as HTMLInputElement
+				).checked,
+			).toBe(true),
+		);
 	});
 });

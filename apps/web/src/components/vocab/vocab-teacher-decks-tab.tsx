@@ -2,10 +2,52 @@ import type {
 	KernelVocabDeckRow,
 	KernelVocabGroupRow,
 } from "@teacher-os/api/contracts";
-import { useEffect, useMemo, useState } from "react";
+import { ChevronDown, ChevronRight, Folder, FolderOpen } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input, Select } from "@/components/ui/field";
 import { isVocabDeckOversized } from "./vocab-clone-batches";
+import {
+	buildTargetVocabDeckProvenance,
+	groupTeacherVocabDecks,
+	isVocabDeckAlreadyInTarget,
+} from "./vocab-deck-folders";
+
+function GroupCheckbox({
+	checked,
+	indeterminate,
+	disabled,
+	ariaLabel,
+	testId,
+	onChange,
+}: {
+	checked: boolean;
+	indeterminate: boolean;
+	disabled: boolean;
+	ariaLabel: string;
+	testId: string;
+	onChange: () => void;
+}) {
+	const ref = useRef<HTMLInputElement>(null);
+	useEffect(() => {
+		if (ref.current) {
+			ref.current.indeterminate = indeterminate;
+		}
+	}, [indeterminate]);
+
+	return (
+		<input
+			ref={ref}
+			type="checkbox"
+			data-testid={testId}
+			aria-label={ariaLabel}
+			checked={checked}
+			disabled={disabled}
+			onChange={onChange}
+			className="size-4 flex-none cursor-pointer rounded accent-primary focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
+		/>
+	);
+}
 
 const SEARCH_DEBOUNCE_MS = 300;
 
@@ -58,10 +100,33 @@ export function VocabTeacherDecksTab({
 	onToggleFilteredSelection,
 }: VocabTeacherDecksTabProps) {
 	const isHubMode = targetClassId === null;
+	const candidateDecks = useMemo(
+		() => vocabDecks.filter((deck) => (deck.classId ?? null) !== targetClassId),
+		[vocabDecks, targetClassId],
+	);
+	const defaultSourceFilter = useMemo(
+		() =>
+			!isHubMode && candidateDecks.some((deck) => deck.classId === null)
+				? "independent"
+				: "all",
+		[candidateDecks, isHubMode],
+	);
+
 	const [searchInput, setSearchInput] = useState("");
 	const [debouncedQuery, setDebouncedQuery] = useState("");
-	const [sourceFilter, setSourceFilter] = useState("all");
+	const [sourceFilter, setSourceFilter] = useState(defaultSourceFilter);
 	const [groupFilter, setGroupFilter] = useState("all");
+	const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(
+		() => new Set(),
+	);
+	const prevTargetClassIdRef = useRef(targetClassId);
+
+	useEffect(() => {
+		if (prevTargetClassIdRef.current === targetClassId) return;
+		prevTargetClassIdRef.current = targetClassId;
+		setSourceFilter(defaultSourceFilter);
+		setCollapsedGroups(new Set());
+	}, [targetClassId, defaultSourceFilter]);
 
 	useEffect(() => {
 		if (searchInput.trim().length === 0) {
@@ -90,20 +155,23 @@ export function VocabTeacherDecksTab({
 		return map;
 	}, [vocabGroups]);
 
-	const candidateDecks = useMemo(
-		() => vocabDecks.filter((deck) => (deck.classId ?? null) !== targetClassId),
+	const targetProvenance = useMemo(
+		() =>
+			buildTargetVocabDeckProvenance(
+				vocabDecks.filter((deck) => (deck.classId ?? null) === targetClassId),
+			),
 		[vocabDecks, targetClassId],
 	);
 
-	const existingSourceDeckIds = useMemo(() => {
+	const alreadyInDestinationSet = useMemo(() => {
 		const ids = new Set<string>();
-		for (const deck of vocabDecks) {
-			if ((deck.classId ?? null) === targetClassId && deck.sourceDeckId) {
-				ids.add(deck.sourceDeckId);
+		for (const deck of candidateDecks) {
+			if (isVocabDeckAlreadyInTarget(deck, targetClassId, targetProvenance)) {
+				ids.add(deck.id);
 			}
 		}
 		return ids;
-	}, [vocabDecks, targetClassId]);
+	}, [candidateDecks, targetClassId, targetProvenance]);
 
 	const sourceOptions = useMemo(() => {
 		let hasIndependent = false;
@@ -126,7 +194,7 @@ export function VocabTeacherDecksTab({
 			{ value: "all", label: "Tất cả nguồn" },
 		];
 		if (hasIndependent) {
-			options.push({ value: "independent", label: "Riêng" });
+			options.push({ value: "independent", label: "Ngân hàng riêng" });
 		}
 		for (const cls of sortedClasses) {
 			options.push({ value: `class:${cls.id}`, label: `Lớp ${cls.name}` });
@@ -134,11 +202,17 @@ export function VocabTeacherDecksTab({
 		return options;
 	}, [candidateDecks, classNameById]);
 
+	const fallbackSourceFilter = sourceOptions.some(
+		(option) => option.value === defaultSourceFilter,
+	)
+		? defaultSourceFilter
+		: "all";
+
 	const effectiveSourceFilter = sourceOptions.some(
 		(option) => option.value === sourceFilter,
 	)
 		? sourceFilter
-		: "all";
+		: fallbackSourceFilter;
 
 	const groupOptions = useMemo(() => {
 		let hasUngrouped = false;
@@ -218,8 +292,21 @@ export function VocabTeacherDecksTab({
 	]);
 
 	const selectableFilteredDecks = useMemo(
-		() => filteredDecks.filter((deck) => !isVocabDeckOversized(deck.wordCount)),
-		[filteredDecks],
+		() =>
+			filteredDecks.filter(
+				(deck) =>
+					!alreadyInDestinationSet.has(deck.id) &&
+					!isVocabDeckOversized(deck.wordCount),
+			),
+		[filteredDecks, alreadyInDestinationSet],
+	);
+
+	const folderSections = useMemo(
+		() => groupTeacherVocabDecks(filteredDecks, vocabGroups),
+		[filteredDecks, vocabGroups],
+	);
+	const hasNamedGroups = folderSections.some(
+		(section) => section.groupId !== null,
 	);
 
 	const allFilteredSelected =
@@ -228,14 +315,113 @@ export function VocabTeacherDecksTab({
 
 	const hasActiveFilters =
 		searchInput.trim().length > 0 ||
-		effectiveSourceFilter !== "all" ||
+		effectiveSourceFilter !== fallbackSourceFilter ||
 		effectiveGroupFilter !== "all";
 
 	const handleClearFilters = () => {
 		setSearchInput("");
 		setDebouncedQuery("");
-		setSourceFilter("all");
+		setSourceFilter(fallbackSourceFilter);
 		setGroupFilter("all");
+	};
+
+	const renderDeckRow = (deck: KernelVocabDeckRow) => {
+		const oversized = isVocabDeckOversized(deck.wordCount);
+		const alreadyInDestination = alreadyInDestinationSet.has(deck.id);
+		const rowDisabled = disabled || oversized || alreadyInDestination;
+		const checked = selectedDecks.has(deck.id);
+		const sourceLabel =
+			deck.classId === null
+				? "Riêng"
+				: `Lớp ${classNameById.get(deck.classId) ?? deck.classId}`;
+		const resolvedGroupName = deck.groupId
+			? (groupNameById.get(deck.groupId) ?? null)
+			: null;
+		const lessonMeta = formatDeckLessonMeta(deck.lessonNumber, deck.topic);
+
+		return (
+			<label
+				key={deck.id}
+				data-testid={`vocab-teacher-deck-${deck.id}`}
+				className={`flex items-center justify-between gap-3 px-4 py-3 transition-colors duration-150 ${
+					rowDisabled
+						? "cursor-not-allowed bg-muted/30"
+						: checked
+							? "cursor-pointer bg-muted"
+							: "cursor-pointer hover:bg-muted/50"
+				}`}
+			>
+				<div className="flex min-w-0 flex-1 items-start gap-3">
+					<input
+						type="checkbox"
+						data-testid={`vocab-teacher-deck-checkbox-${deck.id}`}
+						checked={checked}
+						disabled={rowDisabled}
+						onChange={() => {
+							if (rowDisabled) return;
+							onToggleDeck(deck);
+						}}
+						className="mt-0.5 size-4 flex-none accent-primary focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
+					/>
+					<div className="min-w-0 flex-1">
+						<p className="truncate font-medium text-foreground text-sm">
+							{deck.title}
+						</p>
+						<div className="mt-1 flex flex-wrap items-center gap-1.5">
+							<span
+								data-testid={`vocab-teacher-source-badge-${deck.id}`}
+								className={`rounded-md px-1.5 py-0.5 text-muted-foreground text-xs ${
+									checked ? "border border-border bg-background" : "bg-muted"
+								}`}
+							>
+								{sourceLabel}
+							</span>
+							{resolvedGroupName ? (
+								<span
+									data-testid={`vocab-teacher-group-badge-${deck.id}`}
+									className="rounded-md border border-border bg-secondary px-1.5 py-0.5 text-foreground text-xs"
+								>
+									{resolvedGroupName}
+								</span>
+							) : null}
+							{lessonMeta ? (
+								<span
+									data-testid={`vocab-teacher-lesson-meta-${deck.id}`}
+									className={`rounded-md px-1.5 py-0.5 text-muted-foreground text-xs ${
+										checked ? "border border-border bg-background" : "bg-muted"
+									}`}
+								>
+									{lessonMeta}
+								</span>
+							) : null}
+							{alreadyInDestination ? (
+								<span
+									data-testid={`vocab-teacher-existing-chip-${deck.id}`}
+									className="rounded-md border border-border bg-secondary px-1.5 py-0.5 font-medium text-foreground text-xs"
+								>
+									{isHubMode ? "Đã có trong hub" : "Đã có trong lớp"}
+								</span>
+							) : null}
+							{oversized ? (
+								<span
+									data-testid={`vocab-teacher-oversized-badge-${deck.id}`}
+									className="inline-flex items-center gap-1 rounded-md border border-border bg-muted px-1.5 py-0.5 text-muted-foreground text-xs"
+								>
+									<span
+										aria-hidden="true"
+										className="size-1.5 rounded-full bg-warn"
+									/>
+									Vượt 499 từ/bộ
+								</span>
+							) : null}
+						</div>
+					</div>
+				</div>
+				<span className="flex-none font-mono text-muted-foreground text-xs tabular-nums">
+					{deck.wordCount} từ
+				</span>
+			</label>
+		);
 	};
 
 	if (candidateDecks.length === 0) {
@@ -302,10 +488,7 @@ export function VocabTeacherDecksTab({
 			</div>
 
 			<div className="flex flex-wrap items-center justify-between gap-2">
-				<span
-					aria-live="polite"
-					className="font-mono text-muted-foreground text-xs tabular-nums"
-				>
+				<span className="font-mono text-muted-foreground text-xs tabular-nums">
 					{filteredDecks.length} bộ từ
 				</span>
 				<div className="flex flex-wrap items-center gap-2">
@@ -352,112 +535,114 @@ export function VocabTeacherDecksTab({
 						Xóa bộ lọc
 					</Button>
 				</div>
-			) : (
-				<div className="max-h-[340px] divide-y divide-border overflow-y-auto rounded-md border border-border">
-					{filteredDecks.map((deck) => {
-						const oversized = isVocabDeckOversized(deck.wordCount);
-						const checked = selectedDecks.has(deck.id);
-						const alreadyInDestination = existingSourceDeckIds.has(deck.id);
-						const sourceLabel =
-							deck.classId === null
-								? "Riêng"
-								: `Lớp ${classNameById.get(deck.classId) ?? deck.classId}`;
-						const resolvedGroupName = deck.groupId
-							? (groupNameById.get(deck.groupId) ?? null)
-							: null;
-						const lessonMeta = formatDeckLessonMeta(
-							deck.lessonNumber,
-							deck.topic,
+			) : hasNamedGroups ? (
+				<div className="max-h-[340px] space-y-2 overflow-y-auto pr-0.5">
+					{folderSections.map((section) => {
+						const isExpanded = !collapsedGroups.has(section.key);
+						const selectableInGroup = section.decks.filter(
+							(deck) =>
+								!alreadyInDestinationSet.has(deck.id) &&
+								!isVocabDeckOversized(deck.wordCount),
 						);
+						const selectedInGroupCount = selectableInGroup.filter((deck) =>
+							selectedDecks.has(deck.id),
+						).length;
+						const allGroupSelected =
+							selectableInGroup.length > 0 &&
+							selectedInGroupCount === selectableInGroup.length;
+						const indeterminate =
+							selectedInGroupCount > 0 &&
+							selectedInGroupCount < selectableInGroup.length;
+						const allAlreadyInDestination =
+							section.decks.length > 0 &&
+							section.decks.every((deck) =>
+								alreadyInDestinationSet.has(deck.id),
+							);
 
 						return (
-							<label
-								key={deck.id}
-								data-testid={`vocab-teacher-deck-${deck.id}`}
-								className={`flex items-center justify-between gap-3 px-4 py-3 transition-colors duration-150 ${
-									oversized || disabled
-										? "cursor-not-allowed bg-muted/30"
-										: checked
-											? "cursor-pointer bg-muted"
-											: "cursor-pointer hover:bg-muted/50"
-								}`}
+							<section
+								key={section.key}
+								data-testid={`vocab-teacher-group-section-${section.key}`}
+								className="overflow-hidden rounded-md border border-border bg-card"
 							>
-								<div className="flex min-w-0 flex-1 items-start gap-3">
-									<input
-										type="checkbox"
-										data-testid={`vocab-teacher-deck-checkbox-${deck.id}`}
-										checked={checked}
-										disabled={disabled || oversized}
-										onChange={() => {
-											if (disabled || oversized) return;
-											onToggleDeck(deck);
-										}}
-										className="mt-0.5 size-4 flex-none accent-primary focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
-									/>
-									<div className="min-w-0 flex-1">
-										<p className="truncate font-medium text-foreground text-sm">
-											{deck.title}
-										</p>
-										<div className="mt-1 flex flex-wrap items-center gap-1.5">
-											<span
-												data-testid={`vocab-teacher-source-badge-${deck.id}`}
-												className={`rounded-md px-1.5 py-0.5 text-muted-foreground text-xs ${
-													checked
-														? "border border-border bg-background"
-														: "bg-muted"
-												}`}
-											>
-												{sourceLabel}
+								<div className="flex flex-wrap items-center justify-between gap-2 bg-muted/40 px-3 py-2">
+									<div className="flex min-w-[160px] flex-1 items-center gap-2">
+										<GroupCheckbox
+											checked={allGroupSelected}
+											indeterminate={indeterminate}
+											disabled={disabled || selectableInGroup.length === 0}
+											ariaLabel={`Chọn cả nhóm ${section.name}`}
+											testId={`vocab-teacher-group-checkbox-${section.key}`}
+											onChange={() => {
+												if (disabled || selectableInGroup.length === 0) return;
+												onToggleFilteredSelection(selectableInGroup);
+											}}
+										/>
+										<button
+											type="button"
+											aria-expanded={isExpanded}
+											data-testid={`vocab-teacher-group-toggle-${section.key}`}
+											onClick={() => {
+												setCollapsedGroups((prev) => {
+													const next = new Set(prev);
+													if (next.has(section.key)) {
+														next.delete(section.key);
+													} else {
+														next.add(section.key);
+													}
+													return next;
+												});
+											}}
+											className="flex min-w-0 flex-1 items-center gap-1.5 rounded-sm px-1 py-0.5 text-left hover:bg-accent/60 focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+										>
+											{isExpanded ? (
+												<ChevronDown
+													aria-hidden="true"
+													className="size-4 shrink-0 text-muted-foreground"
+												/>
+											) : (
+												<ChevronRight
+													aria-hidden="true"
+													className="size-4 shrink-0 text-muted-foreground"
+												/>
+											)}
+											{isExpanded ? (
+												<FolderOpen
+													aria-hidden="true"
+													className="size-4 shrink-0 text-foreground"
+												/>
+											) : (
+												<Folder
+													aria-hidden="true"
+													className="size-4 shrink-0 text-foreground"
+												/>
+											)}
+											<span className="min-w-0 truncate font-medium text-foreground text-sm">
+												{section.name}
 											</span>
-											{resolvedGroupName ? (
-												<span
-													data-testid={`vocab-teacher-group-badge-${deck.id}`}
-													className="rounded-md border border-border bg-secondary px-1.5 py-0.5 text-foreground text-xs"
-												>
-													{resolvedGroupName}
-												</span>
-											) : null}
-											{lessonMeta ? (
-												<span
-													data-testid={`vocab-teacher-lesson-meta-${deck.id}`}
-													className={`rounded-md px-1.5 py-0.5 text-muted-foreground text-xs ${
-														checked
-															? "border border-border bg-background"
-															: "bg-muted"
-													}`}
-												>
-													{lessonMeta}
-												</span>
-											) : null}
-											{alreadyInDestination ? (
-												<span
-													data-testid={`vocab-teacher-existing-chip-${deck.id}`}
-													className="rounded-md border border-border bg-secondary px-1.5 py-0.5 font-medium text-foreground text-xs"
-												>
-													{isHubMode ? "Đã có trong hub" : "Đã có trong lớp"}
-												</span>
-											) : null}
-											{oversized ? (
-												<span
-													data-testid={`vocab-teacher-oversized-badge-${deck.id}`}
-													className="inline-flex items-center gap-1 rounded-md border border-border bg-muted px-1.5 py-0.5 text-muted-foreground text-xs"
-												>
-													<span
-														aria-hidden="true"
-														className="size-1.5 rounded-full bg-warn"
-													/>
-													Vượt 499 từ/bộ
-												</span>
-											) : null}
-										</div>
+											<span className="shrink-0 font-mono text-muted-foreground text-xs tabular-nums">
+												({section.decks.length} bộ)
+											</span>
+										</button>
 									</div>
+									{allAlreadyInDestination ? (
+										<span className="ml-6 shrink-0 rounded-md border border-border bg-secondary px-1.5 py-0.5 font-medium text-foreground text-xs sm:ml-0">
+											{isHubMode ? "Đã đủ trong hub" : "Đã đủ trong lớp"}
+										</span>
+									) : null}
 								</div>
-								<span className="flex-none font-mono text-muted-foreground text-xs tabular-nums">
-									{deck.wordCount} từ
-								</span>
-							</label>
+								{isExpanded ? (
+									<div className="divide-y divide-border border-border border-t">
+										{section.decks.map((deck) => renderDeckRow(deck))}
+									</div>
+								) : null}
+							</section>
 						);
 					})}
+				</div>
+			) : (
+				<div className="max-h-[340px] divide-y divide-border overflow-y-auto rounded-md border border-border">
+					{filteredDecks.map((deck) => renderDeckRow(deck))}
 				</div>
 			)}
 		</div>

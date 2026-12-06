@@ -13,6 +13,9 @@ Quy ước khi cập nhật:
 
 ## 2026-12-07
 
+### Added
+- **Gán nhóm bộ từ vựng hai chiều cho lớp học và giữ hiển thị gọn theo nhóm phía học viên (`packages/api`, `apps/server`, `apps/web`, `apps/student`, `apps/e2e`):** nâng cấp `POST /api/kernel/vocab/decks/clone` và `POST /api/kernel/vocab-library/clone` hỗ trợ `skipDuplicates` (khớp canonical provenance + intra-batch dedup an toàn D1) và `groupByCourse` (tự tìm/tạo `vocab_group` theo tên khóa trong `db.batch`); phía giáo viên bổ sung modal `VocabAssignGroupToClassModal` (**"Gán vào lớp"**) tại `/vocab` và `/vocab/groups/$groupId`, đồng thời nâng cấp `VocabLibraryDialog` + `VocabTeacherDecksTab` (mặc định `"Ngân hàng riêng"` ở ngữ cảnh lớp, chọn cả nhóm 1 click, **"Chọn cả khóa"**, tự chia lô >500 từ và khóa bộ đã có); phía học viên giới hạn preview tối đa `8` bộ mỗi thư mục trên `/practice/vocabulary` khi chưa lọc kèm liên kết xem chi tiết nhóm (#1182).
+
 ### Changed
 - **Bỏ hàng tag metadata bên dưới câu hỏi trong các khối xem trước phía học viên (`apps/web`):** gỡ hàng `<Tag>` (kỹ năng, phần thi, dạng bài, nguồn, `Chấm tự động`, `+ Writing`, `Có hướng dẫn thêm`, `Bản nháp`/`Sẵn sàng giao`, `Có lời nhắn`) khỏi `StudentPreviewPaper` (`/assignments/preview`), khối xem trước mở rộng trong `AssignClassPromptModal`, và `PromptPreviewAside` để đồng nhất với giao diện làm bài thực tế của học viên; giữ nguyên dòng đếm từ Writing, hàng tag header giáo viên ở `PromptPreviewPanel`, tag trên danh sách chọn đề và Word Bank/lọc `Answer key:` (#1184).
 

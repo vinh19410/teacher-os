@@ -26,6 +26,7 @@ import {
 	useVocabCopyLink,
 	type VocabCopyLinkController,
 } from "./use-vocab-copy-link";
+import { VocabAssignGroupToClassModal } from "./vocab-assign-group-modal";
 import { VocabCsvImportDialog } from "./vocab-csv-import-dialog";
 import { VocabDeckEditorDialog } from "./vocab-deck-editor";
 import {
@@ -661,11 +662,18 @@ export function VocabDeckList({
 		setBulkMoveError(null);
 		setCreateOpen(false);
 		setCsvImportOpen(false);
+		setAssigningGroup(null);
 		setRenamingDeck(null);
 		setEditingDeckId(null);
 		setSuggestingDeck(null);
 		setDeletingDeck(null);
 	}, [targetClassId, normalizedLockedGroupId]);
+
+	const [assigningGroup, setAssigningGroup] = useState<{
+		id: string;
+		name: string;
+		initialSource: string | null;
+	} | null>(null);
 
 	// Prune selection against visible decks so hidden/filtered decks are never moved implicitly.
 	useEffect(() => {
@@ -1487,6 +1495,24 @@ export function VocabDeckList({
 												{isFolderCopied ? "Đã sao chép" : "Sao chép link"}
 											</Button>
 										) : null}
+										{isHubMode && folderGroupId !== null ? (
+											<Button
+												type="button"
+												size="sm"
+												variant="secondary"
+												data-testid={`vocab-folder-assign-class-${folderGroupId}`}
+												aria-label={`Gán nhóm ${folder.name} vào lớp`}
+												onClick={() =>
+													setAssigningGroup({
+														id: folderGroupId,
+														name: folder.name,
+														initialSource: effectiveSourceFilter,
+													})
+												}
+											>
+												Gán vào lớp
+											</Button>
+										) : null}
 										<Button
 											type="button"
 											size="sm"
@@ -1800,6 +1826,16 @@ export function VocabDeckList({
 				classId={targetClassId}
 				defaultGroupId={activeFilterGroupId}
 				onClose={() => setCsvImportOpen(false)}
+			/>
+			<VocabAssignGroupToClassModal
+				open={assigningGroup !== null}
+				group={
+					assigningGroup
+						? { id: assigningGroup.id, name: assigningGroup.name }
+						: null
+				}
+				initialSource={assigningGroup?.initialSource ?? null}
+				onClose={() => setAssigningGroup(null)}
 			/>
 			<div
 				aria-live="polite"
