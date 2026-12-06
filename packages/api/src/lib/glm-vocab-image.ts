@@ -1,7 +1,6 @@
 import { VOCAB_ERROR_CODES, type VocabErrorCode } from "../contracts";
 import {
 	matchesVocabImageMagic,
-	normalizeVocabImageMimeType,
 	VOCAB_IMAGE_MAX_BYTES,
 	type VocabImageMime,
 } from "./vocab-media";
@@ -10,8 +9,11 @@ export const GLM_IMAGE_DEFAULT_BASE_URL = "https://api.z.ai/api/paas/v4";
 export const GLM_IMAGE_DEFAULT_MODEL = "glm-image";
 export const GLM_IMAGE_DEFAULT_SIZE = "1280x1280";
 export const GLM_IMAGE_DEFAULT_QUALITY = "hd";
-export const GLM_IMAGE_TIMEOUT_MS = 60_000;
+export const GLM_IMAGE_TIMEOUT_MS = 90_000;
 export const GLM_IMAGE_DOWNLOAD_TIMEOUT_MS = 20_000;
+export const GLM_IMAGE_DOWNLOAD_RETRY_DELAYS_MS = [
+	1_500, 3_000, 5_000,
+] as const;
 
 const MAX_IMAGE_REDIRECT_HOPS = 3;
 const VOCAB_IMAGE_MAGIC_CANDIDATES: readonly VocabImageMime[] = [
@@ -19,6 +21,17 @@ const VOCAB_IMAGE_MAGIC_CANDIDATES: readonly VocabImageMime[] = [
 	"image/jpeg",
 	"image/webp",
 ];
+const DISALLOWED_ACTIVE_IMAGE_MIMES = new Set([
+	"image/svg+xml",
+	"text/html",
+	"application/xhtml+xml",
+	"text/javascript",
+	"application/javascript",
+]);
+const RETRYABLE_DOWNLOAD_HTTP_STATUSES = new Set([
+	404, 408, 429, 500, 502, 503, 504,
+]);
+const RETRY_AFTER_MAX_MS = 120_000;
 
 export type GlmImageQuality = "hd" | "standard";
 
@@ -40,6 +53,8 @@ export interface GlmVocabImageOptions {
 	watermarkEnabled?: boolean;
 	timeoutMs?: number;
 	downloadTimeoutMs?: number;
+	downloadRetryDelaysMs?: readonly number[];
+	enableContentBlockFallback?: boolean;
 	maxBytes?: number;
 	fetchImpl?: typeof fetch;
 	signal?: AbortSignal;
@@ -54,12 +69,19 @@ export interface GlmVocabImageResult {
 export class GlmVocabImageError extends Error {
 	readonly code: VocabErrorCode;
 	readonly status?: number;
+	readonly retryAfterMs?: number;
 
-	constructor(code: VocabErrorCode, message: string, status?: number) {
+	constructor(
+		code: VocabErrorCode,
+		message: string,
+		status?: number,
+		retryAfterMs?: number,
+	) {
 		super(message);
 		this.name = "GlmVocabImageError";
 		this.code = code;
 		this.status = status;
+		this.retryAfterMs = retryAfterMs;
 	}
 }
 
@@ -110,6 +132,16 @@ export function buildVocabIllustrationPrompt(
 	];
 
 	return lines.filter((line) => line.length > 0).join(" ");
+}
+
+/**
+ * Prompt tiếng Anh tối giản dự phòng khi prompt đầy đủ bị bộ lọc GLM (1301) chặn nhầm.
+ */
+export function buildSafeFallbackVocabPrompt(
+	input: VocabImagePromptInput,
+): string {
+	const cleanWord = truncateClean(input.word, 120) || "vocabulary concept";
+	return `Create a clean, minimalist flat vector educational illustration depicting the everyday English concept "${cleanWord}" on a soft light neutral background, friendly textbook style, without any text or logos.`;
 }
 
 /**
@@ -294,7 +326,8 @@ export function assertSafeGeneratedImageUrl(rawUrl: string): URL {
 
 /**
  * Xác định MIME ảnh PNG/JPEG/WEBP dựa vào chữ ký nhị phân (magic bytes).
- * Từ chối MIME lạ (ví dụ `image/svg+xml`, `text/html`).
+ * Chặn MIME chủ động nguy hiểm (`image/svg+xml`, `text/html`, JS), còn CDN trả
+ * `binary/octet-stream` hoặc lệch `image/png` vs `image/jpeg` vẫn nhận theo magic bytes.
  */
 export function detectVocabImageMime(
 	bytes: Uint8Array,
@@ -304,10 +337,8 @@ export function detectVocabImageMime(
 	const head = bytes.subarray(0, Math.min(64, bytes.byteLength));
 	const trimmedType = rawContentType?.split(";")[0]?.trim().toLowerCase() ?? "";
 
-	if (trimmedType && trimmedType !== "application/octet-stream") {
-		const normalized = normalizeVocabImageMimeType(trimmedType);
-		if (!normalized) return null;
-		return matchesVocabImageMagic(normalized, head) ? normalized : null;
+	if (trimmedType && DISALLOWED_ACTIVE_IMAGE_MIMES.has(trimmedType)) {
+		return null;
 	}
 
 	for (const candidate of VOCAB_IMAGE_MAGIC_CANDIDATES) {
@@ -316,6 +347,12 @@ export function detectVocabImageMime(
 		}
 	}
 	return null;
+}
+
+function formatMagicHexPrefix(bytes: Uint8Array): string {
+	return Array.from(bytes.subarray(0, Math.min(8, bytes.byteLength)), (b) =>
+		b.toString(16).padStart(2, "0"),
+	).join(" ");
 }
 
 function decodeBase64ToBytes(b64: string): Uint8Array {
@@ -347,10 +384,28 @@ function redactKey(text: string, apiKey: string): string {
 	return text.split(apiKey).join("[REDACTED]");
 }
 
+function parseRetryAfterMs(rawHeader: string | null): number | undefined {
+	const trimmed = rawHeader?.trim();
+	if (!trimmed) return undefined;
+	if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+		const seconds = Number.parseFloat(trimmed);
+		if (!Number.isFinite(seconds)) return undefined;
+		return Math.min(
+			RETRY_AFTER_MAX_MS,
+			Math.max(0, Math.round(seconds * 1000)),
+		);
+	}
+	const parsedDateMs = Date.parse(trimmed);
+	if (!Number.isFinite(parsedDateMs)) return undefined;
+	const deltaMs = parsedDateMs - Date.now();
+	return Math.min(RETRY_AFTER_MAX_MS, Math.max(0, Math.round(deltaMs)));
+}
+
 function classifyGlmError(
 	status: number,
 	rawBody: string,
 	apiKey: string,
+	retryAfterHeader?: string | null,
 ): GlmVocabImageError {
 	let codeStr = "";
 	let message = "";
@@ -371,6 +426,10 @@ function classifyGlmError(
 		message.trim() || `GLM API HTTP ${status}`,
 		apiKey,
 	).slice(0, 240);
+	const retryAfterMs =
+		status === 429 || status === 503
+			? parseRetryAfterMs(retryAfterHeader ?? null)
+			: undefined;
 
 	if (
 		status === 429 ||
@@ -382,6 +441,7 @@ function classifyGlmError(
 			VOCAB_ERROR_CODES.IMAGE_GEN_RATE_LIMITED,
 			`GLM rate limit (${status}): ${safeMessage}`,
 			status,
+			retryAfterMs,
 		);
 	}
 
@@ -400,6 +460,7 @@ function classifyGlmError(
 		VOCAB_ERROR_CODES.IMAGE_GEN_FAILED,
 		`GLM image generation failed (${status}): ${safeMessage}`,
 		status,
+		retryAfterMs,
 	);
 }
 
@@ -439,24 +500,67 @@ function linkTimeoutSignal(
 	};
 }
 
-async function downloadGeneratedImage(opts: {
+function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+	if (ms <= 0) {
+		return signal?.aborted
+			? Promise.reject(signal.reason ?? new Error("aborted"))
+			: Promise.resolve();
+	}
+	if (signal?.aborted) {
+		return Promise.reject(signal.reason ?? new Error("aborted"));
+	}
+	return new Promise((resolve, reject) => {
+		const timer = setTimeout(() => {
+			signal?.removeEventListener("abort", onAbort);
+			resolve();
+		}, ms);
+		const onAbort = () => {
+			clearTimeout(timer);
+			reject(signal?.reason ?? new Error("aborted"));
+		};
+		signal?.addEventListener("abort", onAbort, { once: true });
+	});
+}
+
+function getSafeHostForLog(rawUrl: string): string {
+	try {
+		return new URL(rawUrl).hostname || "unknown";
+	} catch {
+		return "unknown";
+	}
+}
+
+class RetryableDownloadError extends Error {
+	readonly underlying: GlmVocabImageError;
+	constructor(underlying: GlmVocabImageError) {
+		super(underlying.message);
+		this.underlying = underlying;
+	}
+}
+
+async function downloadGeneratedImageAttempt(opts: {
 	url: string;
 	maxBytes: number;
 	timeoutMs: number;
 	fetchImpl: typeof fetch;
 	callerSignal?: AbortSignal;
+	bypassCdnCache: boolean;
 }): Promise<{ bytes: Uint8Array; contentType: VocabImageMime }> {
-	let currentUrl = assertSafeGeneratedImageUrl(opts.url).toString();
+	let currentUrl = opts.url;
 	const timeout = linkTimeoutSignal(opts.timeoutMs, opts.callerSignal);
 
 	try {
 		let finalResponse: Response | null = null;
 		for (let hop = 0; hop <= MAX_IMAGE_REDIRECT_HOPS; hop += 1) {
-			const res = await opts.fetchImpl(currentUrl, {
+			const init: RequestInit = {
 				method: "GET",
 				redirect: "manual",
 				signal: timeout.signal,
-			});
+			};
+			if (opts.bypassCdnCache) {
+				init.headers = { "Cache-Control": "no-cache" };
+			}
+			const res = await opts.fetchImpl(currentUrl, init);
 
 			if (res.status >= 300 && res.status < 400) {
 				await res.body?.cancel().catch(() => undefined);
@@ -477,12 +581,21 @@ async function downloadGeneratedImage(opts: {
 		}
 
 		if (!finalResponse?.ok) {
+			const status = finalResponse?.status;
+			const ct =
+				finalResponse?.headers.get("content-type")?.split(";")[0]?.trim() ||
+				"none";
+			const safeHost = getSafeHostForLog(currentUrl);
 			await finalResponse?.body?.cancel().catch(() => undefined);
-			throw new GlmVocabImageError(
+			const err = new GlmVocabImageError(
 				VOCAB_ERROR_CODES.IMAGE_GEN_FAILED,
-				`Generated image download failed (${finalResponse?.status ?? "no response"})`,
-				finalResponse?.status,
+				`Generated image download failed (${status ?? "no response"}, host=${safeHost}, contentType=${ct})`,
+				status,
 			);
+			if (!status || RETRYABLE_DOWNLOAD_HTTP_STATUSES.has(status)) {
+				throw new RetryableDownloadError(err);
+			}
+			throw err;
 		}
 
 		if (finalResponse.url) {
@@ -537,41 +650,233 @@ async function downloadGeneratedImage(opts: {
 			);
 		}
 
-		const contentType = detectVocabImageMime(
-			bytes,
-			finalResponse.headers.get("content-type"),
-		);
+		const rawContentType = finalResponse.headers.get("content-type");
+		const contentType = detectVocabImageMime(bytes, rawContentType);
 		if (!contentType) {
+			const ctLabel = rawContentType?.split(";")[0]?.trim() || "none";
 			throw new GlmVocabImageError(
 				VOCAB_ERROR_CODES.IMAGE_GEN_FAILED,
-				"Generated image content type or magic bytes are unsupported",
+				`Generated image content type or magic bytes are unsupported (contentType=${ctLabel}, bytes=${bytes.byteLength}, magic=${formatMagicHexPrefix(bytes)})`,
 			);
 		}
 
 		return { bytes, contentType };
 	} catch (error) {
+		if (error instanceof RetryableDownloadError) throw error;
 		if (error instanceof GlmVocabImageError) throw error;
 		if (timeout.didTimeout()) {
-			throw new GlmVocabImageError(
-				VOCAB_ERROR_CODES.IMAGE_GEN_TIMEOUT,
-				"Timed out while downloading generated image",
+			throw new RetryableDownloadError(
+				new GlmVocabImageError(
+					VOCAB_ERROR_CODES.IMAGE_GEN_TIMEOUT,
+					"Timed out while downloading generated image",
+				),
 			);
 		}
 		if (opts.callerSignal?.aborted) {
 			throw error;
 		}
-		throw new GlmVocabImageError(
-			VOCAB_ERROR_CODES.IMAGE_GEN_FAILED,
-			"Failed to download generated image",
+		throw new RetryableDownloadError(
+			new GlmVocabImageError(
+				VOCAB_ERROR_CODES.IMAGE_GEN_FAILED,
+				"Failed to download generated image",
+			),
 		);
 	} finally {
 		timeout.cleanup();
 	}
 }
 
+async function downloadGeneratedImage(opts: {
+	url: string;
+	maxBytes: number;
+	timeoutMs: number;
+	retryDelaysMs: readonly number[];
+	fetchImpl: typeof fetch;
+	callerSignal?: AbortSignal;
+}): Promise<{ bytes: Uint8Array; contentType: VocabImageMime }> {
+	// Xác thực URL upfront nhưng giữ nguyên raw URL string cho hop 0 (tránh làm lệch chữ ký presigned nếu có).
+	assertSafeGeneratedImageUrl(opts.url);
+
+	for (let attempt = 0; attempt <= opts.retryDelaysMs.length; attempt += 1) {
+		try {
+			return await downloadGeneratedImageAttempt({
+				url: opts.url,
+				maxBytes: opts.maxBytes,
+				timeoutMs: opts.timeoutMs,
+				fetchImpl: opts.fetchImpl,
+				callerSignal: opts.callerSignal,
+				bypassCdnCache: attempt > 0,
+			});
+		} catch (error) {
+			if (error instanceof RetryableDownloadError) {
+				if (
+					attempt < opts.retryDelaysMs.length &&
+					!opts.callerSignal?.aborted
+				) {
+					await sleepWithSignal(
+						opts.retryDelaysMs[attempt] ?? 0,
+						opts.callerSignal,
+					);
+					continue;
+				}
+				throw error.underlying;
+			}
+			throw error;
+		}
+	}
+
+	throw new GlmVocabImageError(
+		VOCAB_ERROR_CODES.IMAGE_GEN_FAILED,
+		"Failed to download generated image",
+	);
+}
+
+async function requestGlmImageForPrompt(opts: {
+	apiKey: string;
+	baseUrl: string;
+	model: string;
+	prompt: string;
+	size: string;
+	quality: GlmImageQuality;
+	watermarkEnabled?: boolean;
+	timeoutMs: number;
+	downloadTimeoutMs: number;
+	downloadRetryDelaysMs: readonly number[];
+	maxBytes: number;
+	fetchImpl: typeof fetch;
+	signal?: AbortSignal;
+}): Promise<GlmVocabImageResult> {
+	const payload: Record<string, unknown> = {
+		model: opts.model,
+		prompt: opts.prompt,
+		size: opts.size,
+		quality: opts.quality,
+	};
+	if (typeof opts.watermarkEnabled === "boolean") {
+		payload.watermark_enabled = opts.watermarkEnabled;
+	}
+
+	const timeout = linkTimeoutSignal(opts.timeoutMs, opts.signal);
+
+	let rawText: string;
+	let responseStatus: number;
+	let responseOk: boolean;
+	let retryAfterHeader: string | null;
+	try {
+		const res = await opts.fetchImpl(`${opts.baseUrl}/images/generations`, {
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${opts.apiKey}`,
+				"Content-Type": "application/json",
+			},
+			body: JSON.stringify(payload),
+			signal: timeout.signal,
+		});
+		responseStatus = res.status;
+		responseOk = res.ok;
+		retryAfterHeader = res.headers.get("retry-after");
+		rawText = await res.text();
+	} catch (error) {
+		if (timeout.didTimeout()) {
+			throw new GlmVocabImageError(
+				VOCAB_ERROR_CODES.IMAGE_GEN_TIMEOUT,
+				"GLM image generation request timed out",
+			);
+		}
+		if (opts.signal?.aborted) {
+			throw error;
+		}
+		const rawMsg = error instanceof Error ? error.message : String(error);
+		throw new GlmVocabImageError(
+			VOCAB_ERROR_CODES.IMAGE_GEN_FAILED,
+			redactKey(`GLM network error: ${rawMsg}`, opts.apiKey),
+		);
+	} finally {
+		timeout.cleanup();
+	}
+
+	if (!responseOk) {
+		throw classifyGlmError(
+			responseStatus,
+			rawText,
+			opts.apiKey,
+			retryAfterHeader,
+		);
+	}
+
+	let parsed: {
+		error?: { code?: string | number; message?: string };
+		data?: Array<{ url?: string; b64_json?: string }>;
+	};
+	try {
+		parsed = JSON.parse(rawText) as typeof parsed;
+	} catch {
+		throw new GlmVocabImageError(
+			VOCAB_ERROR_CODES.IMAGE_GEN_FAILED,
+			"GLM API returned invalid JSON",
+		);
+	}
+
+	if (parsed.error) {
+		throw classifyGlmError(
+			responseStatus,
+			rawText,
+			opts.apiKey,
+			retryAfterHeader,
+		);
+	}
+
+	const first = parsed.data?.[0];
+	if (!first) {
+		throw new GlmVocabImageError(
+			VOCAB_ERROR_CODES.IMAGE_GEN_FAILED,
+			"GLM API returned empty data array",
+		);
+	}
+
+	if (typeof first.b64_json === "string" && first.b64_json.trim().length > 0) {
+		const bytes = decodeBase64ToBytes(first.b64_json);
+		if (bytes.byteLength === 0 || bytes.byteLength > opts.maxBytes) {
+			throw new GlmVocabImageError(
+				VOCAB_ERROR_CODES.IMAGE_GEN_FAILED,
+				`Generated base64 image size ${bytes.byteLength} is invalid`,
+			);
+		}
+		const contentType = detectVocabImageMime(bytes, null);
+		if (!contentType) {
+			throw new GlmVocabImageError(
+				VOCAB_ERROR_CODES.IMAGE_GEN_FAILED,
+				`Generated base64 image has unsupported magic bytes (bytes=${bytes.byteLength}, magic=${formatMagicHexPrefix(bytes)})`,
+			);
+		}
+		return { bytes, contentType, prompt: opts.prompt };
+	}
+
+	if (typeof first.url === "string" && first.url.trim().length > 0) {
+		const downloaded = await downloadGeneratedImage({
+			url: first.url.trim(),
+			maxBytes: opts.maxBytes,
+			timeoutMs: opts.downloadTimeoutMs,
+			retryDelaysMs: opts.downloadRetryDelaysMs,
+			fetchImpl: opts.fetchImpl,
+			callerSignal: opts.signal,
+		});
+		return {
+			bytes: downloaded.bytes,
+			contentType: downloaded.contentType,
+			prompt: opts.prompt,
+		};
+	}
+
+	throw new GlmVocabImageError(
+		VOCAB_ERROR_CODES.IMAGE_GEN_FAILED,
+		"GLM API response item contains neither url nor b64_json",
+	);
+}
+
 /**
  * Gọi GLM Image API (`POST /images/generations`), tải ngay ảnh tạm thời về bộ nhớ
- * và xác thực định dạng PNG/JPEG/WEBP + giới hạn dung lượng để lưu vĩnh viễn lên R2.
+ * (có retry khi CDN trả 404 lan truyền chậm) và xác thực định dạng PNG/JPEG/WEBP + giới hạn dung lượng để lưu vĩnh viễn lên R2.
  */
 export async function generateGlmVocabImage(
 	input: VocabImagePromptInput,
@@ -594,122 +899,55 @@ export async function generateGlmVocabImage(
 		options.quality === "standard" ? "standard" : GLM_IMAGE_DEFAULT_QUALITY;
 	const maxBytes = options.maxBytes ?? VOCAB_IMAGE_MAX_BYTES;
 	const fetchImpl = options.fetchImpl ?? fetch;
+	const timeoutMs = options.timeoutMs ?? GLM_IMAGE_TIMEOUT_MS;
+	const downloadTimeoutMs =
+		options.downloadTimeoutMs ?? GLM_IMAGE_DOWNLOAD_TIMEOUT_MS;
+	const downloadRetryDelaysMs =
+		options.downloadRetryDelaysMs ?? GLM_IMAGE_DOWNLOAD_RETRY_DELAYS_MS;
 	const prompt = buildVocabIllustrationPrompt(input);
 
-	const payload: Record<string, unknown> = {
-		model,
-		prompt,
-		size,
-		quality,
-	};
-	if (typeof options.watermarkEnabled === "boolean") {
-		payload.watermark_enabled = options.watermarkEnabled;
-	}
-
-	const timeout = linkTimeoutSignal(
-		options.timeoutMs ?? GLM_IMAGE_TIMEOUT_MS,
-		options.signal,
-	);
-
-	let rawText: string;
-	let responseStatus: number;
-	let responseOk: boolean;
 	try {
-		const res = await fetchImpl(`${baseUrl}/images/generations`, {
-			method: "POST",
-			headers: {
-				Authorization: `Bearer ${apiKey}`,
-				"Content-Type": "application/json",
-			},
-			body: JSON.stringify(payload),
-			signal: timeout.signal,
-		});
-		responseStatus = res.status;
-		responseOk = res.ok;
-		rawText = await res.text();
-	} catch (error) {
-		if (timeout.didTimeout()) {
-			throw new GlmVocabImageError(
-				VOCAB_ERROR_CODES.IMAGE_GEN_TIMEOUT,
-				"GLM image generation request timed out",
-			);
-		}
-		if (options.signal?.aborted) {
-			throw error;
-		}
-		const rawMsg = error instanceof Error ? error.message : String(error);
-		throw new GlmVocabImageError(
-			VOCAB_ERROR_CODES.IMAGE_GEN_FAILED,
-			redactKey(`GLM network error: ${rawMsg}`, apiKey),
-		);
-	} finally {
-		timeout.cleanup();
-	}
-
-	if (!responseOk) {
-		throw classifyGlmError(responseStatus, rawText, apiKey);
-	}
-
-	let parsed: {
-		error?: { code?: string | number; message?: string };
-		data?: Array<{ url?: string; b64_json?: string }>;
-	};
-	try {
-		parsed = JSON.parse(rawText) as typeof parsed;
-	} catch {
-		throw new GlmVocabImageError(
-			VOCAB_ERROR_CODES.IMAGE_GEN_FAILED,
-			"GLM API returned invalid JSON",
-		);
-	}
-
-	if (parsed.error) {
-		throw classifyGlmError(responseStatus, rawText, apiKey);
-	}
-
-	const first = parsed.data?.[0];
-	if (!first) {
-		throw new GlmVocabImageError(
-			VOCAB_ERROR_CODES.IMAGE_GEN_FAILED,
-			"GLM API returned empty data array",
-		);
-	}
-
-	if (typeof first.b64_json === "string" && first.b64_json.trim().length > 0) {
-		const bytes = decodeBase64ToBytes(first.b64_json);
-		if (bytes.byteLength === 0 || bytes.byteLength > maxBytes) {
-			throw new GlmVocabImageError(
-				VOCAB_ERROR_CODES.IMAGE_GEN_FAILED,
-				`Generated base64 image size ${bytes.byteLength} is invalid`,
-			);
-		}
-		const contentType = detectVocabImageMime(bytes, null);
-		if (!contentType) {
-			throw new GlmVocabImageError(
-				VOCAB_ERROR_CODES.IMAGE_GEN_FAILED,
-				"Generated base64 image has unsupported magic bytes",
-			);
-		}
-		return { bytes, contentType, prompt };
-	}
-
-	if (typeof first.url === "string" && first.url.trim().length > 0) {
-		const downloaded = await downloadGeneratedImage({
-			url: first.url.trim(),
-			maxBytes,
-			timeoutMs: options.downloadTimeoutMs ?? GLM_IMAGE_DOWNLOAD_TIMEOUT_MS,
-			fetchImpl,
-			callerSignal: options.signal,
-		});
-		return {
-			bytes: downloaded.bytes,
-			contentType: downloaded.contentType,
+		return await requestGlmImageForPrompt({
+			apiKey,
+			baseUrl,
+			model,
 			prompt,
-		};
+			size,
+			quality,
+			watermarkEnabled: options.watermarkEnabled,
+			timeoutMs,
+			downloadTimeoutMs,
+			downloadRetryDelaysMs,
+			maxBytes,
+			fetchImpl,
+			signal: options.signal,
+		});
+	} catch (error) {
+		if (
+			error instanceof GlmVocabImageError &&
+			error.code === VOCAB_ERROR_CODES.IMAGE_GEN_CONTENT_BLOCKED &&
+			options.enableContentBlockFallback !== false &&
+			!options.signal?.aborted
+		) {
+			const fallbackPrompt = buildSafeFallbackVocabPrompt(input);
+			if (fallbackPrompt !== prompt) {
+				return await requestGlmImageForPrompt({
+					apiKey,
+					baseUrl,
+					model,
+					prompt: fallbackPrompt,
+					size,
+					quality,
+					watermarkEnabled: options.watermarkEnabled,
+					timeoutMs,
+					downloadTimeoutMs,
+					downloadRetryDelaysMs,
+					maxBytes,
+					fetchImpl,
+					signal: options.signal,
+				});
+			}
+		}
+		throw error;
 	}
-
-	throw new GlmVocabImageError(
-		VOCAB_ERROR_CODES.IMAGE_GEN_FAILED,
-		"GLM API response item contains neither url nor b64_json",
-	);
 }
