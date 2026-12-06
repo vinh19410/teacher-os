@@ -11,6 +11,12 @@ Quy ước khi cập nhật:
 
 ---
 
+## 2026-12-06
+
+### Added
+- **Trang chi tiết nhóm bộ từ vựng và sao chép link thư mục gửi học viên (`apps/web`, `apps/lms`, `apps/student`, `apps/e2e`):** giữ nguyên accordion thư mục (#1164) kèm nút **"Xem chi tiết"** mở trang chi tiết nhóm ở cả cổng giáo viên (`/teacher/vocab/groups/$groupId`) và cổng học viên (`/student/practice/vocabulary/groups/$groupId` / `/courses/$courseId`); phía giáo viên bổ sung nút **"Sao chép link"** ở header thư mục và header trang chi tiết **chỉ** khi nhóm có tên chứa ít nhất 1 bộ từ gắn lớp trong phạm vi lọc (ẩn ở Ngân hàng riêng thuần và cụm *"Chưa phân nhóm"*); phía học viên bổ sung tổng quan tiến độ, CTA học/ôn nhanh, lọc `?q=&f=`, trạng thái `vocab-group-not-found` anti-oracle và giữ ngữ cảnh `?group=` xuyên suốt `$deckId` ↔ `$deckId/session` theo ưu tiên `course > group > overview` (#1170).
+- **Tạo ảnh minh họa AI bằng GLM Image API cho các bộ từ vựng tự tạo (`packages/api`, `packages/db`, `packages/infra`, `apps/server`, `apps/web`, `apps/e2e`):** bổ sung endpoint `POST /api/kernel/vocab/words/:wordId/image/generate` tải ảnh do GLM tạo (kiểm tra HTTPS + magic bytes ≤ 5 MB) về lưu vĩnh viễn trên Cloudflare R2 (`vocab-img/{orgId}/{wordId}/{uuid}`), kèm nút **"Tạo ảnh AI"** / **"Tạo lại AI"** theo từng từ và **"Tạo ảnh AI (N từ thiếu)"** hàng loạt tuần tự có thanh tiến trình và nút **"Dừng"** trong `VocabDeckEditorDialog`; đồng thời bổ sung CLI và GitHub Actions workflow (`backfill-vocab-images.yml`) hỗ trợ `audit` / `dry-run` / `apply` để backfill ảnh cho các bộ từ tự tạo đang có (#1171).
+
 ## 2026-12-05
 
 ### Changed
