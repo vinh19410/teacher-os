@@ -20,6 +20,10 @@ import {
 	createSepayContext,
 	type SepayContext,
 } from "./lib/sepay/sepay-client";
+import {
+	createGlmVocabImageGenerator,
+	type VocabImageGenerator,
+} from "./lib/vocab/image-generator";
 import { getSessionUser } from "./session";
 
 export function parseCORSOrigins(raw: string): string[] {
@@ -61,6 +65,8 @@ let examImportStore: MediaStore | undefined;
 let placementAiGrader: PlacementAiGrader | null | undefined;
 // Generator giải thích đáp án OpenAI memoized (null = không có key).
 let quizExplanationGenerator: QuizExplanationGenerator | null | undefined;
+// Generator tạo ảnh minh họa từ vựng GLM memoized (null = không có key).
+let vocabImageGenerator: VocabImageGenerator | null | undefined;
 
 // Plan TOS-21 (#454): mailer memoized riêng, dùng chung cho createAuth lẫn
 // buildApp (AppDeps.mailer). Giữ nguyên check MAILER_IMPL + cảnh báo log-only.
@@ -191,6 +197,10 @@ const app = buildApp({
 	getQuizExplanationGenerator: () => {
 		quizExplanationGenerator ??= createQuizExplanationGenerator(env) ?? null;
 		return quizExplanationGenerator ?? undefined;
+	},
+	getVocabImageGenerator: () => {
+		vocabImageGenerator ??= createGlmVocabImageGenerator(env) ?? null;
+		return vocabImageGenerator ?? undefined;
 	},
 	// Cổng admin — allowlist email + origin console cho CSRF (fail-closed theo exact origin).
 	adminEmails: parseCORSOrigins(env.ADMIN_EMAILS),

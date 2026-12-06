@@ -671,6 +671,9 @@ importers:
       '@libsql/client':
         specifier: 'catalog:'
         version: 0.17.4
+      '@teacher-os/api':
+        specifier: workspace:*
+        version: link:../api
       '@teacher-os/env':
         specifier: workspace:*
         version: link:../env

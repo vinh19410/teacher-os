@@ -32,6 +32,7 @@ import {
 	vocabSuggestDeckSchema,
 	vocabSuggestionItemSchema,
 	vocabTeacherWordSchema,
+	vocabWordImageGenerateSchema,
 	vocabWordUpsertSchema,
 } from "./contracts";
 
@@ -1289,5 +1290,34 @@ describe("vocab contracts (.strict() and boundary validation)", () => {
 				extra: 1,
 			}).success,
 		).toBe(false);
+	});
+
+	it("validates vocabWordImageGenerateSchema and new image generation error codes (#1171)", () => {
+		expect(vocabWordImageGenerateSchema.parse({})).toEqual({ force: false });
+		expect(vocabWordImageGenerateSchema.parse({ force: true })).toEqual({
+			force: true,
+		});
+		expect(
+			vocabWordImageGenerateSchema.safeParse({ force: "yes" }).success,
+		).toBe(false);
+		expect(
+			vocabWordImageGenerateSchema.safeParse({ force: false, extra: 1 })
+				.success,
+		).toBe(false);
+
+		expect(VOCAB_ERROR_CODES.IMAGE_GEN_DISABLED).toBe(
+			"VOCAB_IMAGE_GEN_DISABLED",
+		);
+		expect(VOCAB_ERROR_CODES.IMAGE_GEN_RATE_LIMITED).toBe(
+			"VOCAB_IMAGE_GEN_RATE_LIMITED",
+		);
+		expect(VOCAB_ERROR_CODES.IMAGE_GEN_CONTENT_BLOCKED).toBe(
+			"VOCAB_IMAGE_GEN_CONTENT_BLOCKED",
+		);
+		expect(VOCAB_ERROR_CODES.IMAGE_GEN_FAILED).toBe("VOCAB_IMAGE_GEN_FAILED");
+		expect(VOCAB_ERROR_CODES.IMAGE_GEN_TIMEOUT).toBe("VOCAB_IMAGE_GEN_TIMEOUT");
+		expect(VOCAB_ERROR_CODES.IMAGE_ALREADY_EXISTS).toBe(
+			"VOCAB_IMAGE_ALREADY_EXISTS",
+		);
 	});
 });
