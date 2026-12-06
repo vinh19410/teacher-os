@@ -309,7 +309,11 @@ describe("backfill-vocab-images (#1171)", () => {
 		}
 	});
 
-	it("enforces prod confirmation flags in CLI arg parser", () => {
+	it("enforces prod confirmation flags and safer concurrency/delay defaults in CLI arg parser", () => {
+		const defaults = parseVocabImageBackfillArgs(["--d1"]);
+		expect(defaults.concurrency).toBe(1);
+		expect(defaults.delayMs).toBe(1500);
+
 		expect(() =>
 			parseVocabImageBackfillArgs([
 				"--d1",
@@ -343,5 +347,65 @@ describe("backfill-vocab-images (#1171)", () => {
 		expect(validProd.limit).toBe(25);
 		expect(validProd.concurrency).toBe(3);
 		expect(validProd.publicLogs).toBe(true);
+	});
+
+	it("retries IMAGE_GEN_RATE_LIMITED with backoff and succeeds on retry", async () => {
+		const client = createClient({ url: "file::memory:" });
+		const db = drizzle(client, { schema });
+		await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+
+		await db.insert(schema.organization).values({ id: "org-rl", name: "RL" });
+		await db.insert(schema.vocabDeck).values({
+			id: "deck-rl",
+			orgId: "org-rl",
+			title: "Rate Limit Deck",
+		});
+		await db.insert(schema.vocabWord).values({
+			id: "w-rl-1",
+			deckId: "deck-rl",
+			word: "introduce",
+			entryType: "word",
+			translation: "giới thiệu",
+			sortOrder: 0,
+		});
+
+		const runner = createLibsqlVocabPromoteRunner(client);
+		const targets = await findCustomVocabWordsMissingImages(runner);
+		let attempts = 0;
+
+		try {
+			const result = await applyVocabImageBackfill({
+				stage: "staging",
+				runner,
+				targets,
+				concurrency: 1,
+				delayMs: 0,
+				retryDelaysMs: [0, 0],
+				rateLimitCooldownMs: 0,
+				generateImage: async () => {
+					attempts += 1;
+					if (attempts === 1) {
+						throw new GlmVocabImageError(
+							VOCAB_ERROR_CODES.IMAGE_GEN_RATE_LIMITED,
+							"GLM rate limit (429)",
+							429,
+							0,
+						);
+					}
+					return {
+						bytes: PNG_SAMPLE,
+						contentType: "image/png",
+						prompt: "mock",
+					};
+				},
+				uploadImage: async () => undefined,
+			});
+
+			expect(attempts).toBe(2);
+			expect(result.generated).toBe(1);
+			expect(result.failed).toHaveLength(0);
+		} finally {
+			client.close();
+		}
 	});
 });

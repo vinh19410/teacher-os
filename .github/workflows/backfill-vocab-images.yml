@@ -50,7 +50,7 @@ on:
         description: "Số luồng gọi GLM API song song (1..5)"
         type: string
         required: false
-        default: "2"
+        default: "1"
       include_cloned:
         description: "Bao gồm cả bộ từ clone từ thư viện nếu vẫn thiếu ảnh"
         type: boolean

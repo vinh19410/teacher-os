@@ -464,6 +464,7 @@ export async function applyVocabImageBackfill(options: {
 	delayMs?: number;
 	reuseOrgDuplicates?: boolean;
 	retryDelaysMs?: readonly number[];
+	rateLimitCooldownMs?: number;
 	secretsToRedact?: readonly string[];
 	onProgress?: (event: {
 		completed: number;
@@ -524,10 +525,14 @@ export async function applyVocabImageBackfill(options: {
 
 	const concurrency = Math.max(
 		1,
-		Math.min(5, Math.floor(options.concurrency ?? 2)),
+		Math.min(5, Math.floor(options.concurrency ?? 1)),
 	);
-	const delayMs = Math.max(0, options.delayMs ?? 500);
-	const retryDelays = options.retryDelaysMs ?? [1500, 4000];
+	const delayMs = Math.max(0, options.delayMs ?? 1_500);
+	const retryDelays = options.retryDelaysMs ?? [5_000, 15_000, 30_000];
+	const rateLimitCooldownMs = Math.max(
+		0,
+		options.rateLimitCooldownMs ?? 10_000,
+	);
 	const secrets = [...(options.secretsToRedact ?? [])];
 
 	const updated: VocabImageBackfillUpdatedItem[] = [];
@@ -553,7 +558,14 @@ export async function applyVocabImageBackfill(options: {
 			} catch (err) {
 				lastError = err;
 				if (attempt < retryDelays.length && isRetryableImageError(err)) {
-					await sleep(retryDelays[attempt] ?? 0);
+					const waitMs = Math.min(
+						60_000,
+						Math.max(
+							retryDelays[attempt] ?? 0,
+							err instanceof GlmVocabImageError ? (err.retryAfterMs ?? 0) : 0,
+						),
+					);
+					await sleep(waitMs);
 					continue;
 				}
 				throw err;
@@ -692,6 +704,18 @@ export async function applyVocabImageBackfill(options: {
 				code: error instanceof GlmVocabImageError ? error.code : undefined,
 			});
 			finishProgress("failed");
+			if (
+				error instanceof GlmVocabImageError &&
+				error.code === VOCAB_ERROR_CODES.IMAGE_GEN_RATE_LIMITED &&
+				rateLimitCooldownMs > 0
+			) {
+				await sleep(
+					Math.min(
+						60_000,
+						Math.max(rateLimitCooldownMs, error.retryAfterMs ?? 0),
+					),
+				);
+			}
 		}
 	};
 
