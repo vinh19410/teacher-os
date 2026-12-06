@@ -1,0 +1,340 @@
+import { describe, expect, it } from "vitest";
+import { VOCAB_ERROR_CODES } from "../contracts";
+import {
+	assertSafeGeneratedImageUrl,
+	buildVocabIllustrationPrompt,
+	detectVocabImageMime,
+	GLM_IMAGE_DEFAULT_BASE_URL,
+	GLM_IMAGE_DEFAULT_MODEL,
+	GLM_IMAGE_DEFAULT_QUALITY,
+	GLM_IMAGE_DEFAULT_SIZE,
+	GlmVocabImageError,
+	generateGlmVocabImage,
+	parseGlmImageQuality,
+	parseGlmImageSize,
+	parseGlmWatermarkEnv,
+} from "./glm-vocab-image";
+
+const PNG_BYTES = new Uint8Array([
+	0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+]);
+const JPEG_BYTES = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
+const WEBP_BYTES = new TextEncoder().encode("RIFF\x10\x00\x00\x00WEBPVP8 ");
+
+describe("glm-vocab-image", () => {
+	it("builds contextual educational prompt for words and chunks with strict negative rules", () => {
+		const wordPrompt = buildVocabIllustrationPrompt({
+			word: "resilient",
+			entryType: "word",
+			pos: "adj.",
+			translation: "kiên cường, phục hồi nhanh",
+			example: "The bamboo bent in the storm but remained resilient.",
+			topic: "Environment",
+		});
+		expect(wordPrompt).toContain('English word: "resilient"');
+		expect(wordPrompt).toContain("part of speech: adj.");
+		expect(wordPrompt).toContain("kiên cường, phục hồi nhanh");
+		expect(wordPrompt).toContain("bamboo bent in the storm");
+		expect(wordPrompt).toContain("learning topic: Environment");
+		expect(wordPrompt).toContain("NO text");
+		expect(wordPrompt).toContain("NO watermarks");
+
+		const chunkPrompt = buildVocabIllustrationPrompt({
+			word: "make ends meet",
+			entryType: "chunk",
+			translation: "xoay xở đủ sống",
+		});
+		expect(chunkPrompt).toContain(
+			'English phrase/collocation: "make ends meet"',
+		);
+
+		const longExamplePrompt = buildVocabIllustrationPrompt({
+			word: "a".repeat(200),
+			example: "b".repeat(400),
+		});
+		expect(longExamplePrompt.length).toBeLessThan(900);
+	});
+
+	it("validates image size and watermark env parsing", () => {
+		expect(parseGlmImageSize(undefined)).toBe(GLM_IMAGE_DEFAULT_SIZE);
+		expect(parseGlmImageSize("1024x1024")).toBe("1024x1024");
+		expect(parseGlmImageSize("1568x1056")).toBe("1568x1056");
+		// Invalid bounds or not multiple of 32 fall back to default
+		expect(parseGlmImageSize("256x256")).toBe(GLM_IMAGE_DEFAULT_SIZE);
+		expect(parseGlmImageSize("1000x1000")).toBe(GLM_IMAGE_DEFAULT_SIZE);
+		expect(parseGlmImageSize("4096x4096")).toBe(GLM_IMAGE_DEFAULT_SIZE);
+		expect(parseGlmImageSize("bad")).toBe(GLM_IMAGE_DEFAULT_SIZE);
+
+		expect(parseGlmWatermarkEnv(undefined)).toBeUndefined();
+		expect(parseGlmWatermarkEnv("")).toBeUndefined();
+		expect(parseGlmWatermarkEnv("true")).toBe(true);
+		expect(parseGlmWatermarkEnv("FALSE")).toBe(false);
+
+		expect(parseGlmImageQuality(undefined)).toBe("hd");
+		expect(parseGlmImageQuality("standard")).toBe("standard");
+		expect(parseGlmImageQuality("STANDARD")).toBe("standard");
+		expect(parseGlmImageQuality("unknown")).toBe("hd");
+	});
+
+	it("blocks SSRF hosts including http, credentials, loopback, private CIDR, metadata IP, and IPv6 non-global ranges", () => {
+		expect(
+			assertSafeGeneratedImageUrl(
+				"https://aigc-files.bigmodel.cn/api/v1/files/demo.png",
+			).hostname,
+		).toBe("aigc-files.bigmodel.cn");
+		expect(
+			assertSafeGeneratedImageUrl("https://[2606:4700:4700::1111]/a.png")
+				.hostname,
+		).toBe("[2606:4700:4700::1111]");
+
+		const badUrls = [
+			"http://aigc-files.bigmodel.cn/a.png",
+			"https://user:pass@aigc-files.bigmodel.cn/a.png",
+			"https://localhost/a.png",
+			"https://127.0.0.1/a.png",
+			"https://10.0.0.5/a.png",
+			"https://172.16.0.1/a.png",
+			"https://192.168.1.10/a.png",
+			"https://169.254.169.254/latest/meta-data",
+			"https://100.64.0.1/a.png",
+			"https://[::1]/a.png",
+			"https://[::127.0.0.1]/a.png",
+			"https://[::7f00:1]/a.png",
+			"https://[64:ff9b::7f00:1]/a.png",
+			"https://[fec0::1]/a.png",
+			"https://[fd00::1]/a.png",
+			"https://[fe80::1]/a.png",
+			"https://[2001:db8::1]/a.png",
+			"https://[::ffff:127.0.0.1]/a.png",
+			"https://service.internal/a.png",
+			"https://printer.local/a.png",
+			"not-a-url",
+		];
+		for (const url of badUrls) {
+			expect(() => assertSafeGeneratedImageUrl(url), url).toThrowError(
+				GlmVocabImageError,
+			);
+		}
+	});
+
+	it("detects PNG/JPEG/WEBP by magic bytes and rejects SVG/mismatched headers", () => {
+		expect(detectVocabImageMime(PNG_BYTES, "image/png")).toBe("image/png");
+		expect(detectVocabImageMime(JPEG_BYTES, "application/octet-stream")).toBe(
+			"image/jpeg",
+		);
+		expect(detectVocabImageMime(WEBP_BYTES, null)).toBe("image/webp");
+		expect(
+			detectVocabImageMime(
+				new TextEncoder().encode("<svg></svg>"),
+				"image/svg+xml",
+			),
+		).toBeNull();
+		expect(detectVocabImageMime(PNG_BYTES, "image/jpeg")).toBeNull();
+	});
+
+	it("posts to GLM API omitting watermark_enabled by default, downloads generated URL, and validates bytes", async () => {
+		const calls: Array<{ url: string; init?: RequestInit }> = [];
+		const fetchImpl: typeof fetch = async (input, init) => {
+			const url = typeof input === "string" ? input : input.toString();
+			calls.push({ url, init });
+			if (url.endsWith("/images/generations")) {
+				return new Response(
+					JSON.stringify({
+						created: 1736800000,
+						data: [{ url: "https://sfile.chatglm.cn/generated/apple.png" }],
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			return new Response(PNG_BYTES, {
+				status: 200,
+				headers: {
+					"Content-Type": "image/png",
+					"Content-Length": String(PNG_BYTES.byteLength),
+				},
+			});
+		};
+
+		const result = await generateGlmVocabImage(
+			{ word: "apple", translation: "quả táo" },
+			{ apiKey: "glm-secret-key", fetchImpl },
+		);
+
+		expect(result.contentType).toBe("image/png");
+		expect(result.bytes).toEqual(PNG_BYTES);
+		expect(calls).toHaveLength(2);
+		expect(calls[0]?.url).toBe(
+			`${GLM_IMAGE_DEFAULT_BASE_URL}/images/generations`,
+		);
+		const sentBody = JSON.parse(String(calls[0]?.init?.body)) as Record<
+			string,
+			unknown
+		>;
+		expect(sentBody.model).toBe(GLM_IMAGE_DEFAULT_MODEL);
+		expect(sentBody.size).toBe(GLM_IMAGE_DEFAULT_SIZE);
+		expect(sentBody.quality).toBe(GLM_IMAGE_DEFAULT_QUALITY);
+		expect("watermark_enabled" in sentBody).toBe(false);
+	});
+
+	it("includes watermark_enabled when explicitly configured and supports b64_json", async () => {
+		let sentBody: Record<string, unknown> = {};
+		const b64 = btoa(String.fromCharCode(...JPEG_BYTES));
+		const fetchImpl: typeof fetch = async (_input, init) => {
+			sentBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+			return new Response(
+				JSON.stringify({
+					created: 1736800000,
+					data: [{ b64_json: b64 }],
+				}),
+				{ status: 200 },
+			);
+		};
+
+		const res = await generateGlmVocabImage(
+			{ word: "mountain", translation: "ngọn núi" },
+			{
+				apiKey: "secret",
+				baseUrl: "https://open.bigmodel.cn/api/paas/v4/",
+				watermarkEnabled: false,
+				fetchImpl,
+			},
+		);
+
+		expect(sentBody.watermark_enabled).toBe(false);
+		expect(res.contentType).toBe("image/jpeg");
+		expect(res.bytes).toEqual(JPEG_BYTES);
+	});
+
+	it("blocks redirect from GLM image URL to private IP", async () => {
+		const fetchImpl: typeof fetch = async (input) => {
+			const url = typeof input === "string" ? input : input.toString();
+			if (url.endsWith("/images/generations")) {
+				return new Response(
+					JSON.stringify({
+						data: [{ url: "https://sfile.chatglm.cn/redirect.png" }],
+					}),
+					{ status: 200 },
+				);
+			}
+			return new Response(null, {
+				status: 302,
+				headers: { location: "http://169.254.169.254/latest" },
+			});
+		};
+
+		await expect(
+			generateGlmVocabImage({ word: "test" }, { apiKey: "secret", fetchImpl }),
+		).rejects.toMatchObject({
+			code: VOCAB_ERROR_CODES.IMAGE_GEN_FAILED,
+		});
+	});
+
+	it("maps 429, content filter, timeout, disabled key, and redacts API key from errors", async () => {
+		await expect(
+			generateGlmVocabImage({ word: "apple" }, { apiKey: "   " }),
+		).rejects.toMatchObject({
+			code: VOCAB_ERROR_CODES.IMAGE_GEN_DISABLED,
+		});
+
+		const rateLimitFetch: typeof fetch = async () =>
+			new Response(
+				JSON.stringify({ error: { code: "1302", message: "Too fast" } }),
+				{ status: 429 },
+			);
+		await expect(
+			generateGlmVocabImage(
+				{ word: "apple" },
+				{ apiKey: "sk-glm-secret", fetchImpl: rateLimitFetch },
+			),
+		).rejects.toMatchObject({
+			code: VOCAB_ERROR_CODES.IMAGE_GEN_RATE_LIMITED,
+		});
+
+		const blockedFetch: typeof fetch = async () =>
+			new Response(
+				JSON.stringify({
+					error: { code: "1301", message: "Sensitive content detected" },
+				}),
+				{ status: 400 },
+			);
+		await expect(
+			generateGlmVocabImage(
+				{ word: "apple" },
+				{ apiKey: "sk-glm-secret", fetchImpl: blockedFetch },
+			),
+		).rejects.toMatchObject({
+			code: VOCAB_ERROR_CODES.IMAGE_GEN_CONTENT_BLOCKED,
+		});
+
+		const secret = "super-secret-glm-key-123";
+		const leakFetch: typeof fetch = async () => {
+			throw new Error(`request failed with key ${secret}`);
+		};
+		try {
+			await generateGlmVocabImage(
+				{ word: "apple" },
+				{ apiKey: secret, fetchImpl: leakFetch },
+			);
+			expect.unreachable();
+		} catch (err) {
+			expect(err).toBeInstanceOf(GlmVocabImageError);
+			expect((err as Error).message).not.toContain(secret);
+			expect((err as GlmVocabImageError).code).toBe(
+				VOCAB_ERROR_CODES.IMAGE_GEN_FAILED,
+			);
+		}
+
+		const slowFetch: typeof fetch = (_input, init) =>
+			new Promise((_resolve, reject) => {
+				init?.signal?.addEventListener("abort", () => {
+					reject(init.signal?.reason ?? new Error("aborted"));
+				});
+			});
+		await expect(
+			generateGlmVocabImage(
+				{ word: "apple" },
+				{ apiKey: "secret", timeoutMs: 15, fetchImpl: slowFetch },
+			),
+		).rejects.toMatchObject({
+			code: VOCAB_ERROR_CODES.IMAGE_GEN_TIMEOUT,
+		});
+	});
+
+	it("aborts streaming download early when chunked image exceeds maxBytes without Content-Length", async () => {
+		let cancelled = false;
+		const fetchImpl: typeof fetch = async (input) => {
+			const url = typeof input === "string" ? input : input.toString();
+			if (url.endsWith("/images/generations")) {
+				return new Response(
+					JSON.stringify({
+						data: [{ url: "https://sfile.chatglm.cn/chunked.png" }],
+					}),
+					{ status: 200 },
+				);
+			}
+			const stream = new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.enqueue(new Uint8Array(60));
+					controller.enqueue(new Uint8Array(60));
+				},
+				cancel() {
+					cancelled = true;
+				},
+			});
+			return new Response(stream, {
+				status: 200,
+				headers: { "Content-Type": "image/png" },
+			});
+		};
+
+		await expect(
+			generateGlmVocabImage(
+				{ word: "oversize" },
+				{ apiKey: "secret", maxBytes: 100, fetchImpl },
+			),
+		).rejects.toMatchObject({
+			code: VOCAB_ERROR_CODES.IMAGE_GEN_FAILED,
+		});
+		expect(cancelled).toBe(true);
+	});
+});

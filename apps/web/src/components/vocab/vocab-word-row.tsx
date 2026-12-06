@@ -19,6 +19,8 @@ import { LIBRARY_AUDIO_MIME } from "@teacher-os/api/library-contracts";
 import { MediaDropzone } from "@teacher-os/ui/components/quiz/media-dropzone";
 import {
 	ImagePlusIcon,
+	Loader2Icon,
+	SparklesIcon,
 	SquareIcon,
 	Trash2Icon,
 	Volume2Icon,
@@ -156,21 +158,30 @@ function mergeSynonymDraft(
 export function VocabWordRow({
 	row,
 	saving,
+	generatingImage = false,
+	bulkGenerating = false,
 	onSave,
 	onRemove,
 	onUploadAudio,
 	onDeleteAudio,
 	onUploadImage,
 	onDeleteImage,
+	onGenerateImage,
 }: {
 	row: VocabTeacherWord;
 	saving: boolean;
+	generatingImage?: boolean;
+	bulkGenerating?: boolean;
 	onSave: (row: VocabTeacherWord) => Promise<void>;
 	onRemove: (wordId: string) => Promise<void>;
 	onUploadAudio: (wordId: string, file: File) => Promise<"ok" | "error">;
 	onDeleteAudio?: (wordId: string) => Promise<"ok" | "error">;
 	onUploadImage?: (wordId: string, file: File) => Promise<"ok" | "error">;
 	onDeleteImage?: (wordId: string) => Promise<"ok" | "error">;
+	onGenerateImage?: (
+		wordId: string,
+		opts: { force: boolean },
+	) => Promise<"ok" | "error">;
 }) {
 	const initialEntryType: VocabEntryType = row.entryType ?? "word";
 	const initialSynonyms = row.synonyms ?? [];
@@ -219,9 +230,11 @@ export function VocabWordRow({
 	const isDraft = row.id.startsWith("draft-");
 	const hasAudio = Boolean(row.audioKey || row.audioUrl);
 	const hasImage = Boolean(row.imageKey || row.imageUrl);
-	const imageDisabled = isDraft || saving || !onUploadImage;
+	const rowBusy = saving || generatingImage || bulkGenerating;
+	const imageDisabled = isDraft || rowBusy || !onUploadImage;
+	const generateDisabled = isDraft || rowBusy || !onGenerateImage;
 
-	// Tải thumbnail xem trước ảnh khi row có imageKey hoặc imageUrl.
+	// Tải thumbnail xem trước ảnh khi row có imageKey hoặc imageUrl (cache: "no-store" để thấy ngay ảnh vừa tạo lại).
 	// biome-ignore lint/correctness/useExhaustiveDependencies: reload preview image when server imageKey/imageUrl changes
 	useEffect(() => {
 		if (isDraft || !hasImage) {
@@ -234,6 +247,7 @@ export function VocabWordRow({
 			`${getApiBaseUrl()}/api/kernel/vocab/words/${encodeURIComponent(row.id)}/image`,
 			{
 				credentials: "include",
+				cache: "no-store",
 				headers: { Accept: "image/*" },
 				signal: controller.signal,
 			},
@@ -587,7 +601,7 @@ export function VocabWordRow({
 									size="sm"
 									variant="outline"
 									data-testid={`vocab-preview-audio-${row.id}`}
-									disabled={saving}
+									disabled={rowBusy}
 									onClick={() => void handleTogglePreviewAudio()}
 								>
 									{playingAudio ? (
@@ -609,7 +623,7 @@ export function VocabWordRow({
 										variant="ghost"
 										aria-label="Xoá audio"
 										data-testid={`vocab-delete-audio-${row.id}`}
-										disabled={saving}
+										disabled={rowBusy}
 										onClick={() => void onDeleteAudio(row.id)}
 									>
 										<Trash2Icon className="size-3.5" aria-hidden="true" />
@@ -621,7 +635,7 @@ export function VocabWordRow({
 					<MediaDropzone
 						accept={VOCAB_AUDIO_ACCEPT}
 						maxBytes={QUIZ_MEDIA_MAX_BYTES}
-						disabled={isDraft || saving}
+						disabled={isDraft || rowBusy}
 						hint={
 							isDraft
 								? "Lưu từ trước khi tải audio"
@@ -640,26 +654,56 @@ export function VocabWordRow({
 						<span className="font-medium text-muted-foreground text-xs">
 							Hình ảnh minh họa
 						</span>
-						{hasImage ? (
-							<div className="flex items-center gap-1.5">
-								<span className="font-medium text-primary text-xs">
-									Đã có ảnh
-								</span>
-								{onDeleteImage ? (
-									<Button
-										type="button"
-										size="icon-sm"
-										variant="ghost"
-										aria-label="Xoá ảnh minh họa"
-										data-testid={`vocab-delete-image-${row.id}`}
-										disabled={saving}
-										onClick={() => void onDeleteImage(row.id)}
-									>
-										<Trash2Icon className="size-3.5" aria-hidden="true" />
-									</Button>
-								) : null}
-							</div>
-						) : null}
+						<div className="flex flex-wrap items-center gap-1.5">
+							{onGenerateImage ? (
+								<Button
+									type="button"
+									size="sm"
+									variant="outline"
+									data-testid={`vocab-generate-image-${row.id}`}
+									disabled={generateDisabled}
+									title={isDraft ? "Lưu từ trước khi tạo ảnh AI" : undefined}
+									onClick={() =>
+										void onGenerateImage(row.id, { force: hasImage })
+									}
+								>
+									{generatingImage ? (
+										<>
+											<Loader2Icon
+												className="size-3 animate-spin"
+												aria-hidden="true"
+											/>
+											Đang tạo...
+										</>
+									) : (
+										<>
+											<SparklesIcon className="size-3" aria-hidden="true" />
+											{hasImage ? "Tạo lại AI" : "Tạo ảnh AI"}
+										</>
+									)}
+								</Button>
+							) : null}
+							{hasImage ? (
+								<>
+									<span className="font-medium text-primary text-xs">
+										Đã có ảnh
+									</span>
+									{onDeleteImage ? (
+										<Button
+											type="button"
+											size="icon-sm"
+											variant="ghost"
+											aria-label="Xoá ảnh minh họa"
+											data-testid={`vocab-delete-image-${row.id}`}
+											disabled={rowBusy}
+											onClick={() => void onDeleteImage(row.id)}
+										>
+											<Trash2Icon className="size-3.5" aria-hidden="true" />
+										</Button>
+									) : null}
+								</>
+							) : null}
+						</div>
 					</div>
 					<div className="flex items-start gap-2.5">
 						{previewImageUrl ? (
@@ -744,7 +788,7 @@ export function VocabWordRow({
 				<Button
 					size="sm"
 					data-testid={`vocab-save-word-${row.id}`}
-					disabled={!dirty || saving || word.trim().length === 0}
+					disabled={!dirty || rowBusy || word.trim().length === 0}
 					onClick={() => {
 						const finalSynonyms = commitSynonymDraft();
 						void onSave({
@@ -765,7 +809,7 @@ export function VocabWordRow({
 					size="sm"
 					variant="ghost"
 					data-testid={`vocab-remove-word-${row.id}`}
-					disabled={saving}
+					disabled={rowBusy}
 					onClick={() => void onRemove(row.id)}
 				>
 					Xoá

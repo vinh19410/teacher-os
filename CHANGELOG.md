@@ -11,6 +11,11 @@ Quy ước khi cập nhật:
 
 ---
 
+## 2026-12-06
+
+### Added
+- **Tạo ảnh minh họa AI bằng GLM Image API cho các bộ từ vựng tự tạo (`packages/api`, `packages/db`, `packages/infra`, `apps/server`, `apps/web`, `apps/e2e`):** bổ sung endpoint `POST /api/kernel/vocab/words/:wordId/image/generate` tải ảnh do GLM tạo (kiểm tra HTTPS + magic bytes ≤ 5 MB) về lưu vĩnh viễn trên Cloudflare R2 (`vocab-img/{orgId}/{wordId}/{uuid}`), kèm nút **"Tạo ảnh AI"** / **"Tạo lại AI"** theo từng từ và **"Tạo ảnh AI (N từ thiếu)"** hàng loạt tuần tự có thanh tiến trình và nút **"Dừng"** trong `VocabDeckEditorDialog`; đồng thời bổ sung CLI và GitHub Actions workflow (`backfill-vocab-images.yml`) hỗ trợ `audit` / `dry-run` / `apply` để backfill ảnh cho các bộ từ tự tạo đang có (#1171).
+
 ## 2026-12-05
 
 ### Changed

@@ -2232,4 +2232,213 @@ describe("Teacher Vocab Hub, Suggestions & Progress (#363)", () => {
 		expect(screen.getByTestId("vocab-folder-section-grp-a")).toBeDefined();
 		expect(screen.queryByTestId("vocab-bulk-action-bar")).toBeNull();
 	}, 15_000);
+
+	it("generates single and bulk AI illustrations in VocabDeckEditorDialog while preserving draft rows and supporting stop/503 halt (#1171)", async () => {
+		let deckWords: VocabTeacherWord[] = [
+			{
+				id: "w-a",
+				deckId: "deck-ai-1",
+				word: "resilient",
+				entryType: "word",
+				ipa: null,
+				pos: "adj.",
+				translation: "kiên cường",
+				example: null,
+				audioKey: null,
+				audioUrl: null,
+				imageKey: null,
+				imageUrl: null,
+				synonyms: [],
+				sortOrder: 0,
+			},
+			{
+				id: "w-b",
+				deckId: "deck-ai-1",
+				word: "sustain",
+				entryType: "word",
+				ipa: null,
+				pos: "v.",
+				translation: "duy trì",
+				example: null,
+				audioKey: null,
+				audioUrl: null,
+				imageKey: null,
+				imageUrl: null,
+				synonyms: [],
+				sortOrder: 1,
+			},
+			{
+				id: "w-c",
+				deckId: "deck-ai-1",
+				word: "habitat",
+				entryType: "word",
+				ipa: null,
+				pos: "n.",
+				translation: "môi trường sống",
+				example: null,
+				audioKey: null,
+				audioUrl: null,
+				imageKey: "vocab-img/org-1/w-c/existing.png",
+				imageUrl: null,
+				synonyms: [],
+				sortOrder: 2,
+			},
+		];
+
+		const generateCalls: Array<{ wordId: string; force: boolean }> = [];
+		let pendingSecondResolve:
+			| ((val: { status: number; body: Record<string, unknown> }) => void)
+			| undefined;
+		let mode: "normal" | "hold-second" | "disabled" = "normal";
+
+		startKernelServer(
+			snapshotFixture({
+				vocabDecks: [
+					{
+						id: "deck-ai-1",
+						classId: null,
+						title: "Custom AI Deck",
+						lang: "en",
+						wordCount: 3,
+						createdAt: "2026-12-06T00:00:00.000Z",
+						sourceLibraryDeckId: null,
+					},
+				],
+			}),
+			async (req) => {
+				if (
+					req.method === "GET" &&
+					req.path === "/api/kernel/vocab/decks/deck-ai-1/words"
+				) {
+					return { status: 200, body: { words: deckWords } };
+				}
+				if (
+					req.method === "GET" &&
+					/^\/api\/kernel\/vocab\/words\/[^/]+\/image$/.test(req.path)
+				) {
+					return { status: 200, body: { ok: true } };
+				}
+				const delMatch = /^\/api\/kernel\/vocab\/words\/([^/]+)\/image$/.exec(
+					req.path,
+				);
+				if (req.method === "DELETE" && delMatch?.[1]) {
+					const wordId = delMatch[1];
+					deckWords = deckWords.map((w) =>
+						w.id === wordId ? { ...w, imageKey: null, imageUrl: null } : w,
+					);
+					return {
+						status: 200,
+						body: { id: wordId, imageKey: null, imageUrl: null },
+					};
+				}
+				const genMatch =
+					/^\/api\/kernel\/vocab\/words\/([^/]+)\/image\/generate$/.exec(
+						req.path,
+					);
+				if (req.method === "POST" && genMatch?.[1]) {
+					const wordId = genMatch[1];
+					const body = (req.body ?? {}) as { force?: boolean };
+					generateCalls.push({ wordId, force: Boolean(body.force) });
+					if (mode === "disabled") {
+						return {
+							status: 503,
+							body: {
+								error: "disabled",
+								code: VOCAB_ERROR_CODES.IMAGE_GEN_DISABLED,
+							},
+						};
+					}
+					if (mode === "hold-second" && wordId === "w-b") {
+						return await new Promise((resolve) => {
+							pendingSecondResolve = resolve;
+						});
+					}
+					const imageKey = `vocab-img/org-1/${wordId}/gen-${generateCalls.length}.png`;
+					deckWords = deckWords.map((w) =>
+						w.id === wordId ? { ...w, imageKey, imageUrl: null } : w,
+					);
+					return { status: 200, body: { id: wordId, imageKey } };
+				}
+				return undefined;
+			},
+		);
+
+		renderWithKernel(<VocabHubRoute />);
+		await waitFor(() => {
+			expect(screen.getByTestId("vocab-edit-deck-deck-ai-1")).toBeDefined();
+		});
+		fireEvent.click(screen.getByTestId("vocab-edit-deck-deck-ai-1"));
+		await waitFor(() => {
+			expect(screen.getByTestId("vocab-word-row-w-a")).toBeDefined();
+		});
+
+		// Only 2 saved words miss images (w-c already has one)
+		const bulkBtn = screen.getByTestId("vocab-editor-generate-all-images-btn");
+		expect(bulkBtn.textContent).toContain("Tạo ảnh AI (2 từ thiếu)");
+
+		// Add an unsaved draft row to confirm in-place updates preserve drafts
+		fireEvent.click(screen.getByTestId("vocab-add-word-btn"));
+		expect(screen.getByTestId("vocab-word-row-draft-1")).toBeDefined();
+
+		// 1) Single-word generate on w-a -> updates in-place & draft-1 survives
+		fireEvent.click(screen.getByTestId("vocab-generate-image-w-a"));
+		await waitFor(() => {
+			expect(
+				screen.getByTestId("vocab-generate-image-w-a").textContent,
+			).toContain("Tạo lại AI");
+		});
+		expect(generateCalls).toEqual([{ wordId: "w-a", force: false }]);
+		expect(screen.getByTestId("vocab-word-row-draft-1")).toBeDefined();
+		expect(
+			screen.getByTestId("vocab-editor-generate-all-images-btn").textContent,
+		).toContain("Tạo ảnh AI (1 từ thiếu)");
+
+		// 2) Bulk generate remaining missing word (w-b), verify progress + Stop button
+		mode = "hold-second";
+		fireEvent.click(screen.getByTestId("vocab-editor-generate-all-images-btn"));
+		await waitFor(() => {
+			expect(
+				screen.getByTestId("vocab-bulk-image-progress").textContent,
+			).toContain("Đang tạo ảnh AI (1/1): sustain");
+		});
+		fireEvent.click(screen.getByTestId("vocab-bulk-image-stop-btn"));
+		pendingSecondResolve?.({
+			status: 200,
+			body: { id: "w-b", imageKey: "vocab-img/org-1/w-b/late.png" },
+		});
+		await waitFor(() => {
+			expect(screen.queryByTestId("vocab-bulk-image-progress")).toBeNull();
+		});
+
+		// 3) Reset w-a & w-b to missing, add a fresh draft row, and test normal bulk completion (skips w-c, preserves draft-2)
+		mode = "normal";
+		fireEvent.click(screen.getByTestId("vocab-delete-image-w-a"));
+		await waitFor(() => {
+			expect(
+				screen.getByTestId("vocab-generate-image-w-a").textContent,
+			).toContain("Tạo ảnh AI");
+		});
+		fireEvent.click(screen.getByTestId("vocab-add-word-btn"));
+		expect(screen.getByTestId("vocab-word-row-draft-2")).toBeDefined();
+		const callsBeforeBulk = generateCalls.length;
+		fireEvent.click(screen.getByTestId("vocab-editor-generate-all-images-btn"));
+		await waitFor(() => {
+			expect(
+				screen.queryByTestId("vocab-editor-generate-all-images-btn"),
+			).toBeNull();
+		});
+		const newCalls = generateCalls.slice(callsBeforeBulk);
+		expect(newCalls.map((c) => c.wordId)).toEqual(["w-a", "w-b"]);
+		expect(screen.getByTestId("vocab-word-row-draft-2")).toBeDefined();
+
+		// 4) Single generate 503 disabled surfaces toast error
+		mode = "disabled";
+		const toastErrorSpy = vi.spyOn(toast, "error");
+		fireEvent.click(screen.getByTestId("vocab-generate-image-w-c"));
+		await waitFor(() => {
+			expect(toastErrorSpy).toHaveBeenCalledWith(
+				"Tính năng tạo ảnh AI chưa được cấu hình trên máy chủ.",
+			);
+		});
+	});
 });

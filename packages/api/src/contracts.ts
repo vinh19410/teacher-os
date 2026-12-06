@@ -4135,6 +4135,12 @@ export const VOCAB_ERROR_CODES = {
 	INVALID_AUDIO: "VOCAB_INVALID_AUDIO",
 	IMAGE_NOT_FOUND: "VOCAB_IMAGE_NOT_FOUND",
 	INVALID_IMAGE: "VOCAB_INVALID_IMAGE",
+	IMAGE_GEN_DISABLED: "VOCAB_IMAGE_GEN_DISABLED",
+	IMAGE_GEN_RATE_LIMITED: "VOCAB_IMAGE_GEN_RATE_LIMITED",
+	IMAGE_GEN_CONTENT_BLOCKED: "VOCAB_IMAGE_GEN_CONTENT_BLOCKED",
+	IMAGE_GEN_FAILED: "VOCAB_IMAGE_GEN_FAILED",
+	IMAGE_GEN_TIMEOUT: "VOCAB_IMAGE_GEN_TIMEOUT",
+	IMAGE_ALREADY_EXISTS: "VOCAB_IMAGE_ALREADY_EXISTS",
 	LIBRARY_COURSE_NOT_FOUND: "LIBRARY_COURSE_NOT_FOUND",
 	LIBRARY_DECK_NOT_FOUND: "LIBRARY_DECK_NOT_FOUND",
 	LIBRARY_CLONE_TOO_LARGE: "LIBRARY_CLONE_TOO_LARGE",
@@ -4314,6 +4320,20 @@ export const vocabWordRemoveSchema = z
 	})
 	.strict();
 export type VocabWordRemoveInput = z.infer<typeof vocabWordRemoveSchema>;
+
+export const vocabWordImageGenerateSchema = z
+	.object({
+		force: z.boolean().optional().default(false),
+	})
+	.strict();
+export type VocabWordImageGenerateInput = z.infer<
+	typeof vocabWordImageGenerateSchema
+>;
+
+export interface VocabWordImageGenerateResponse {
+	id: string;
+	imageKey: string;
+}
 
 export const vocabTeacherWordSchema = z
 	.object({

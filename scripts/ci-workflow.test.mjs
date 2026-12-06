@@ -1629,3 +1629,68 @@ test("restructure-class-syllabus-prod.yml triggers only on manual workflow_dispa
 		"restructure-class-syllabus-prod.yml may only reference the two Cloudflare environment secrets",
 	);
 });
+
+test("backfill-vocab-images.yml triggers only on manual workflow_dispatch, enforces prod confirmation gate, and shares deploy concurrency", () => {
+	const raw = readFileSync(
+		join(repoRoot, ".github/workflows/backfill-vocab-images.yml"),
+		"utf8",
+	);
+	const code = stripComments(raw);
+
+	assert.doesNotMatch(
+		code,
+		/\bpush:/,
+		"backfill-vocab-images.yml must never trigger automatically on push",
+	);
+	assert.doesNotMatch(
+		code,
+		/\bpull_request:/,
+		"backfill-vocab-images.yml must never trigger on pull_request",
+	);
+	assert.match(
+		code,
+		/\bworkflow_dispatch:/,
+		"backfill-vocab-images.yml must trigger only on workflow_dispatch",
+	);
+	assertReadOnlyWorkflowPermissions(code, "backfill-vocab-images.yml");
+	assert.match(
+		code,
+		/group:\s*deploy-\$\{\{\s*inputs\.stage\s*==\s*'staging'\s*&&\s*'staging'\s*\|\|\s*'production'\s*\}\}/,
+		"backfill-vocab-images.yml must share deploy-staging/deploy-production concurrency group",
+	);
+	assert.match(
+		code,
+		/cancel-in-progress:\s*false/,
+		"backfill-vocab-images.yml must never cancel in-progress runs",
+	);
+	assert.match(
+		code,
+		/environment:\s*\$\{\{\s*inputs\.stage\s*==\s*'staging'\s*&&\s*'staging'\s*\|\|\s*'production'\s*\}\}/,
+		"backfill-vocab-images.yml must route staging to staging env and prod to production env",
+	);
+	assert.match(
+		code,
+		/--public-logs/,
+		"backfill-vocab-images.yml must always pass --public-logs on this public repo",
+	);
+	assert.match(
+		code,
+		/--allow-prod\s+--confirm-prod\s+"\$CONFIRM_PROD"/,
+		"backfill-vocab-images.yml must require explicit --allow-prod and --confirm-prod for prod apply mode",
+	);
+	assert.doesNotMatch(
+		code,
+		/actions\/upload-artifact/,
+		"backfill-vocab-images.yml must never upload artifacts containing backup data",
+	);
+	const secretRefs = [...new Set(code.match(/secrets\.[A-Z_]+/g) ?? [])];
+	assert.deepEqual(
+		secretRefs.sort(),
+		[
+			"secrets.CLOUDFLARE_ACCOUNT_ID",
+			"secrets.CLOUDFLARE_API_TOKEN",
+			"secrets.GLM_API_KEY",
+		],
+		"backfill-vocab-images.yml may only reference Cloudflare + GLM_API_KEY environment secrets",
+	);
+});
