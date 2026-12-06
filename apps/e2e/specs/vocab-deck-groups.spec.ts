@@ -1,9 +1,27 @@
 import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { type Client, createClient } from "@libsql/client";
 import { expect, type Page, test } from "@playwright/test";
-import { signUpViaApi, verifyStudentEmailFromMailLog } from "./helpers";
-import { LMS_ORIGIN, STUDENT_BASE_URL, TEACHER_BASE_URL } from "./origins";
+import {
+	orgIdForTeacherEmail,
+	signUpViaApi,
+	verifyStudentEmailFromMailLog,
+} from "./helpers";
+import {
+	LMS_ORIGIN,
+	STUDENT_BASE_URL,
+	TEACHER_BASE_URL,
+	WEB_ORIGIN,
+} from "./origins";
+
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+const RAW_POT_DIR = process.env.CAPTURE_POT_DIR?.trim() ?? "";
+const CAPTURE_POT_DIR = RAW_POT_DIR
+	? isAbsolute(RAW_POT_DIR)
+		? RAW_POT_DIR
+		: resolve(REPO_ROOT, RAW_POT_DIR)
+	: "";
 
 const PASSWORD = "password-8chars";
 const runToken = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
@@ -24,7 +42,7 @@ test.describe
 		test("teacher manages groups, assigns/filters decks, bulk-clones >500 words across batches with group preserved, and safely deletes group", async ({
 			page,
 		}) => {
-			const potDir = process.env.CAPTURE_POT_DIR?.trim() ?? "";
+			const potDir = CAPTURE_POT_DIR;
 			if (potDir) {
 				mkdirSync(potDir, { recursive: true });
 			}
@@ -485,7 +503,7 @@ async function auditResponsiveAndCapture(
 		{ width: 320, height: 640, name: "reflow" },
 	] as const;
 
-	const potDir = process.env.CAPTURE_POT_DIR?.trim() ?? "";
+	const potDir = CAPTURE_POT_DIR;
 	if (potDir) {
 		mkdirSync(potDir, { recursive: true });
 	}
@@ -907,6 +925,444 @@ test.describe("student read-only vocab folders & ?g= filter chips (#1164)", () =
 			).toHaveCount(0);
 		} finally {
 			await context.close();
+		}
+	});
+});
+
+test.describe("vocab group detail & copy folder link (#1170)", () => {
+	test("teacher opens group detail, copies folder link conditionally, and student opens shared group link with back continuity", async ({
+		browser,
+	}) => {
+		const token = `1170-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+		const teacherEmail = `vocabgroup1170.teacher.${token}@test.local`;
+		const studentEmail = `vocabgroup1170.student.${token}@test.local`;
+
+		const classId = crypto.randomUUID();
+		const studentId = crypto.randomUUID();
+		const grpSharedId = crypto.randomUUID();
+		const grpBankOnlyId = crypto.randomUUID();
+		const classDeck1Id = crypto.randomUUID();
+		const classDeck2Id = crypto.randomUUID();
+		const bankDeckId = crypto.randomUUID();
+		const ungroupedDeckId = crypto.randomUUID();
+
+		const teacherContext = await browser.newContext({
+			baseURL: WEB_ORIGIN,
+			permissions: ["clipboard-read", "clipboard-write"],
+		});
+
+		let copiedGroupUrl = "";
+
+		try {
+			const teacherPage = await teacherContext.newPage();
+			await signUpViaApi(teacherPage, {
+				name: "Group Detail Teacher",
+				email: teacherEmail,
+				password: PASSWORD,
+			});
+
+			const orgId = await orgIdForTeacherEmail(teacherEmail);
+			const now = Date.now();
+			const db = openDb();
+			try {
+				await db.execute({
+					sql: "INSERT INTO class (id, org_id, name, created_at) VALUES (?,?,?,?)",
+					args: [classId, orgId, `IELTS Masterclass ${token}`, now],
+				});
+				await db.execute({
+					sql: "INSERT INTO student (id, org_id, name, email, onboarding_completed_at, created_at) VALUES (?,?,?,?,?,?)",
+					args: [
+						studentId,
+						orgId,
+						"Group Link Student",
+						studentEmail,
+						now,
+						now,
+					],
+				});
+				await db.execute({
+					sql: "INSERT INTO enrollment (id, org_id, class_id, student_id, status, created_at) VALUES (?,?,?,?, 'active', ?)",
+					args: [crypto.randomUUID(), orgId, classId, studentId, now],
+				});
+				await db.execute({
+					sql: "INSERT INTO vocab_group (id, org_id, name, normalized_name, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+					args: [
+						grpSharedId,
+						orgId,
+						"IELTS Core Share",
+						"ielts core share",
+						now,
+						now,
+					],
+				});
+				await db.execute({
+					sql: "INSERT INTO vocab_group (id, org_id, name, normalized_name, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+					args: [
+						grpBankOnlyId,
+						orgId,
+						"Bank Only Group",
+						"bank only group",
+						now + 10,
+						now + 10,
+					],
+				});
+
+				await db.execute({
+					sql: "INSERT INTO vocab_deck (id, org_id, class_id, group_id, title, lesson_number, topic, lang, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+					args: [
+						classDeck1Id,
+						orgId,
+						classId,
+						grpSharedId,
+						"Academic Reading Week 1",
+						1,
+						"Education",
+						"en",
+						now,
+						now,
+					],
+				});
+				await db.execute({
+					sql: "INSERT INTO vocab_deck (id, org_id, class_id, group_id, title, lesson_number, topic, lang, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+					args: [
+						classDeck2Id,
+						orgId,
+						classId,
+						grpSharedId,
+						"Academic Speaking Part 2",
+						2,
+						"Technology",
+						"en",
+						now + 20,
+						now + 20,
+					],
+				});
+				await db.execute({
+					sql: "INSERT INTO vocab_deck (id, org_id, class_id, group_id, title, lesson_number, topic, lang, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+					args: [
+						bankDeckId,
+						orgId,
+						null,
+						grpBankOnlyId,
+						"Independent Bank Phrases",
+						1,
+						"Phrases",
+						"en",
+						now + 30,
+						now + 30,
+					],
+				});
+				await db.execute({
+					sql: "INSERT INTO vocab_deck (id, org_id, class_id, group_id, title, lesson_number, topic, lang, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+					args: [
+						ungroupedDeckId,
+						orgId,
+						classId,
+						null,
+						"Ungrouped Class Bonus",
+						3,
+						"Bonus",
+						"en",
+						now + 40,
+						now + 40,
+					],
+				});
+
+				await db.execute({
+					sql: "INSERT INTO vocab_word (id, deck_id, word, entry_type, translation, sort_order, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+					args: [
+						crypto.randomUUID(),
+						classDeck1Id,
+						"curriculum",
+						"word",
+						"chương trình học",
+						0,
+						now,
+						now,
+					],
+				});
+				await db.execute({
+					sql: "INSERT INTO vocab_word (id, deck_id, word, entry_type, translation, sort_order, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+					args: [
+						crypto.randomUUID(),
+						classDeck1Id,
+						"pedagogy",
+						"word",
+						"phương pháp sư phạm",
+						1,
+						now,
+						now,
+					],
+				});
+				await db.execute({
+					sql: "INSERT INTO vocab_word (id, deck_id, word, entry_type, translation, sort_order, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+					args: [
+						crypto.randomUUID(),
+						classDeck2Id,
+						"breakthrough",
+						"word",
+						"bước đột phá",
+						0,
+						now,
+						now,
+					],
+				});
+				await db.execute({
+					sql: "INSERT INTO vocab_word (id, deck_id, word, entry_type, translation, sort_order, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+					args: [
+						crypto.randomUUID(),
+						bankDeckId,
+						"serendipity",
+						"word",
+						"sự tình cờ may mắn",
+						0,
+						now,
+						now,
+					],
+				});
+				await db.execute({
+					sql: "INSERT INTO vocab_word (id, deck_id, word, entry_type, translation, sort_order, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?)",
+					args: [
+						crypto.randomUUID(),
+						ungroupedDeckId,
+						"ephemeral",
+						"word",
+						"phù du",
+						0,
+						now,
+						now,
+					],
+				});
+			} finally {
+				db.close();
+			}
+
+			// 1. Teacher hub: default "Ngân hàng riêng" shows Bank Only Group without Sao chép link
+			await teacherPage.goto(`${TEACHER_BASE_URL}/vocab`);
+			await expect(
+				teacherPage.getByTestId(`vocab-folder-detail-${grpBankOnlyId}`),
+			).toBeVisible({ timeout: 20_000 });
+			await expect(
+				teacherPage.getByTestId(`vocab-folder-copy-link-${grpBankOnlyId}`),
+			).toHaveCount(0);
+
+			// Switch source filter to "all" -> IELTS Core Share (class decks) displays Sao chép link
+			await teacherPage
+				.getByTestId("vocab-deck-source-filter")
+				.selectOption("all");
+
+			await expect(
+				teacherPage.getByTestId(`vocab-folder-detail-${grpSharedId}`),
+			).toBeVisible();
+			const copyFolderBtn = teacherPage.getByTestId(
+				`vocab-folder-copy-link-${grpSharedId}`,
+			);
+			await expect(copyFolderBtn).toBeVisible();
+
+			const ungroupedSection = teacherPage.getByTestId(
+				"vocab-folder-section-ungrouped",
+			);
+			await expect(ungroupedSection).toBeVisible();
+			await expect(
+				ungroupedSection.locator("[data-testid^='vocab-folder-copy-link-']"),
+			).toHaveCount(0);
+			await expect(
+				ungroupedSection.locator("[data-testid^='vocab-folder-detail-']"),
+			).toHaveCount(0);
+
+			await copyFolderBtn.click();
+			copiedGroupUrl = await teacherPage.evaluate(() =>
+				navigator.clipboard.readText(),
+			);
+			const parsedCopied = new URL(copiedGroupUrl);
+			expect(parsedCopied.origin).toBe(LMS_ORIGIN);
+			expect(parsedCopied.pathname).toBe(
+				`/student/practice/vocabulary/groups/${grpSharedId}`,
+			);
+			await expect(
+				teacherPage.getByTestId("vocab-copy-live-status"),
+			).toContainText(/Đã sao chép/i);
+
+			// 2. Teacher Group Detail route via "Xem chi tiết"
+			await teacherPage
+				.getByTestId(`vocab-folder-detail-${grpSharedId}`)
+				.click();
+			await expect(teacherPage).toHaveURL(
+				new RegExp(`/teacher/vocab/groups/${grpSharedId}`),
+			);
+			await expect(
+				teacherPage.getByTestId("vocab-group-detail-page"),
+			).toBeVisible({ timeout: 20_000 });
+			await expect(
+				teacherPage.getByRole("heading", { level: 1 }),
+			).toContainText("IELTS Core Share");
+			await expect(
+				teacherPage.getByTestId("vocab-group-detail-copy-link"),
+			).toBeVisible();
+			await expect(
+				teacherPage.getByTestId("vocab-manage-groups-btn"),
+			).toHaveCount(0);
+			await expect(
+				teacherPage.getByTestId("vocab-add-from-library"),
+			).toHaveCount(0);
+			await expect(
+				teacherPage.getByTestId(`vocab-deck-row-${classDeck1Id}`),
+			).toBeVisible();
+			await expect(
+				teacherPage.getByTestId(`vocab-deck-row-${classDeck2Id}`),
+			).toBeVisible();
+			await expect(
+				teacherPage.getByTestId(`vocab-deck-row-${bankDeckId}`),
+			).toHaveCount(0);
+
+			await auditResponsiveAndCapture(
+				teacherPage,
+				"teacher-group-detail-1170",
+				"1170-teacher-group-detail",
+			);
+
+			await teacherPage.goto(
+				`${TEACHER_BASE_URL}/vocab/groups/non-existent-1170`,
+			);
+			await expect(
+				teacherPage.getByTestId("vocab-group-detail-not-found"),
+			).toBeVisible({ timeout: 20_000 });
+			await teacherPage.getByTestId("vocab-group-detail-back").first().click();
+			await expect(teacherPage).toHaveURL(/\/teacher\/vocab(?:\?.*)?$/);
+		} finally {
+			await teacherContext.close();
+		}
+
+		// 3. Student signs up & verifies email in isolated context, then logs in via copied group link
+		const studentSignupContext = await browser.newContext({
+			baseURL: LMS_ORIGIN,
+		});
+		try {
+			const signupPage = await studentSignupContext.newPage();
+			await signupPage.goto("/login?tab=signup");
+			await signupPage.locator("#signup-name").fill("Group Link Student");
+			await signupPage.locator("#signup-email").fill(studentEmail);
+			await signupPage.locator("#signup-password").fill(PASSWORD);
+			await signupPage.locator("#signup-confirm-password").fill(PASSWORD);
+			await signupPage.locator("#signup-accept-terms").check();
+			await signupPage.locator("#panel-signup button[type='submit']").click();
+			await verifyStudentEmailFromMailLog(signupPage, studentEmail);
+		} finally {
+			await studentSignupContext.close();
+		}
+
+		const studentLoginContext = await browser.newContext({
+			baseURL: LMS_ORIGIN,
+		});
+		try {
+			const studentPage = await studentLoginContext.newPage();
+			await studentPage.goto(copiedGroupUrl);
+			await expect(studentPage).toHaveURL(
+				new RegExp(
+					`/login\\?returnUrl=${encodeURIComponent(`/student/practice/vocabulary/groups/${grpSharedId}`)}`,
+				),
+				{ timeout: 20_000 },
+			);
+			await studentPage.locator("#tab-signin").click();
+			await studentPage.locator("#signin-email").fill(studentEmail);
+			await studentPage.locator("#signin-password").fill(PASSWORD);
+			await studentPage.locator("#panel-signin button[type='submit']").click();
+
+			await expect(studentPage).toHaveURL(
+				new RegExp(`/student/practice/vocabulary/groups/${grpSharedId}`),
+				{ timeout: 30_000 },
+			);
+			await expect(
+				studentPage.getByTestId("vocab-group-detail-page"),
+			).toBeVisible({ timeout: 20_000 });
+			await expect(studentPage.getByTestId("vocab-group-title")).toContainText(
+				"IELTS Core Share",
+			);
+			await expect(
+				studentPage.getByTestId("vocab-group-progress-summary"),
+			).toBeVisible();
+			await expect(
+				studentPage.getByTestId(`vocab-deck-card-${classDeck1Id}`),
+			).toBeVisible();
+			await expect(
+				studentPage.getByTestId(`vocab-deck-card-${classDeck2Id}`),
+			).toBeVisible();
+
+			// Search & empty filter recovery
+			const searchInput = studentPage.getByTestId("vocab-group-deck-search");
+			await searchInput.fill("Reading");
+			await expect(
+				studentPage.getByTestId(`vocab-deck-card-${classDeck1Id}`),
+			).toBeVisible();
+			await expect(
+				studentPage.getByTestId(`vocab-deck-card-${classDeck2Id}`),
+			).toHaveCount(0);
+
+			await searchInput.fill("no-such-deck-xyz-1170");
+			await expect(
+				studentPage.getByTestId("vocab-group-decks-filter-empty"),
+			).toBeVisible();
+			await studentPage.getByTestId("vocab-group-reset-filters").click();
+			await expect(
+				studentPage.getByTestId(`vocab-deck-card-${classDeck1Id}`),
+			).toBeVisible();
+			await expect(
+				studentPage.getByTestId(`vocab-deck-card-${classDeck2Id}`),
+			).toBeVisible();
+
+			await auditResponsiveAndCapture(
+				studentPage,
+				"student-group-detail-1170",
+				"1170-student-group-detail",
+			);
+
+			// Deck ?group= back continuity
+			await studentPage
+				.getByTestId(`vocab-deck-card-${classDeck1Id}`)
+				.getByRole("link")
+				.first()
+				.click();
+			await expect(studentPage).toHaveURL(
+				new RegExp(
+					`/student/practice/vocabulary/${classDeck1Id}\\?group=${grpSharedId}`,
+				),
+				{ timeout: 20_000 },
+			);
+			await studentPage.getByTestId("vocab-deck-back-link").first().click();
+			await expect(studentPage).toHaveURL(
+				new RegExp(`/student/practice/vocabulary/groups/${grpSharedId}`),
+				{ timeout: 20_000 },
+			);
+
+			// Back to Overview & navigate back via folder "Xem chi tiết"
+			await studentPage.getByTestId("vocab-group-back-link").first().click();
+			await expect(studentPage).toHaveURL(
+				/\/student\/practice\/vocabulary(?:\?.*)?$/,
+				{ timeout: 20_000 },
+			);
+			const overviewFolderDetail = studentPage.getByTestId(
+				`vocab-student-folder-detail-${grpSharedId}`,
+			);
+			await expect(overviewFolderDetail).toBeVisible({ timeout: 20_000 });
+			await overviewFolderDetail.click();
+			await expect(studentPage).toHaveURL(
+				new RegExp(`/student/practice/vocabulary/groups/${grpSharedId}`),
+				{ timeout: 20_000 },
+			);
+
+			// Anti-oracle Not Found route
+			await studentPage.goto(
+				`${STUDENT_BASE_URL}/practice/vocabulary/groups/non-existent-1170`,
+			);
+			await expect(
+				studentPage.getByTestId("vocab-group-not-found"),
+			).toBeVisible({ timeout: 20_000 });
+			await studentPage.getByTestId("vocab-group-back-link").first().click();
+			await expect(studentPage).toHaveURL(
+				/\/student\/practice\/vocabulary(?:\?.*)?$/,
+			);
+		} finally {
+			await studentLoginContext.close();
 		}
 	});
 });
