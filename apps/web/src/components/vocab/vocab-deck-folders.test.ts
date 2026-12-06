@@ -5,9 +5,13 @@ import type {
 import { describe, expect, it } from "vitest";
 import {
 	areAllSelectedDecksInGroup,
+	buildTargetVocabDeckProvenance,
 	chunkBulkMoveDeckIds,
 	groupTeacherVocabDecks,
 	hasClassId,
+	isVocabDeckAlreadyInTarget,
+	pickDefaultGroupSourceKey,
+	resolveGroupSourceBuckets,
 	resolveTeacherVocabSourceScope,
 } from "./vocab-deck-folders";
 
@@ -181,5 +185,133 @@ describe("vocab-deck-folders helpers", () => {
 		expect(classScope.effectiveSourceFilter).toBe("all");
 		expect(classScope.sourceOptions).toEqual([]);
 		expect(classScope.decks.map((d) => d.id)).toEqual(["d-cl-a"]);
+	});
+
+	it("detects canonical target deck provenance across direct, transitive sibling, reverse hub, library cross-path, and self-target", () => {
+		const targetDecks = [
+			makeDeck({
+				id: "dst-1",
+				classId: "cl-target",
+				title: "Dst 1",
+				sourceDeckId: "src-direct",
+			}),
+			makeDeck({
+				id: "dst-lib",
+				classId: "cl-target",
+				title: "Dst Lib",
+				sourceLibraryDeckId: "lib-1",
+			}),
+		];
+		const provenance = buildTargetVocabDeckProvenance(targetDecks);
+
+		// 1. Direct clone (dst.sourceDeckId === src.id)
+		expect(
+			isVocabDeckAlreadyInTarget(
+				makeDeck({ id: "src-direct", classId: null, title: "Direct" }),
+				"cl-target",
+				provenance,
+			),
+		).toBe(true);
+
+		// 2. Transitive sibling (src.sourceDeckId === dst.sourceDeckId)
+		expect(
+			isVocabDeckAlreadyInTarget(
+				makeDeck({
+					id: "src-sibling",
+					classId: "cl-other",
+					title: "Sibling",
+					sourceDeckId: "src-direct",
+				}),
+				"cl-target",
+				provenance,
+			),
+		).toBe(true);
+
+		// 3. Reverse to hub/target (src.sourceDeckId === dst.id)
+		expect(
+			isVocabDeckAlreadyInTarget(
+				makeDeck({
+					id: "src-child",
+					classId: "cl-other",
+					title: "Child",
+					sourceDeckId: "dst-1",
+				}),
+				"cl-target",
+				provenance,
+			),
+		).toBe(true);
+
+		// 4. Library cross-path (src.sourceLibraryDeckId === dst.sourceLibraryDeckId)
+		expect(
+			isVocabDeckAlreadyInTarget(
+				makeDeck({
+					id: "src-hub-lib",
+					classId: null,
+					title: "Hub Lib",
+					sourceLibraryDeckId: "lib-1",
+				}),
+				"cl-target",
+				provenance,
+			),
+		).toBe(true);
+
+		// 5. Self-target (same classId)
+		expect(
+			isVocabDeckAlreadyInTarget(
+				makeDeck({ id: "dst-unlisted", classId: "cl-target", title: "Self" }),
+				"cl-target",
+				provenance,
+			),
+		).toBe(true);
+
+		// 6. Unrelated deck -> false
+		expect(
+			isVocabDeckAlreadyInTarget(
+				makeDeck({
+					id: "src-fresh",
+					classId: "cl-other",
+					title: "Fresh",
+					sourceDeckId: "other-origin",
+					sourceLibraryDeckId: "lib-other",
+				}),
+				"cl-target",
+				provenance,
+			),
+		).toBe(false);
+	});
+
+	it("builds ordered group source buckets (Ngân hàng riêng first, classes sorted vi) and picks default source key", () => {
+		const decks = [
+			makeDeck({ id: "d-b", classId: "cl-b", title: "B1" }),
+			makeDeck({ id: "d-hub", classId: null, title: "Hub 1" }),
+			makeDeck({ id: "d-a", classId: "cl-a", title: "A1" }),
+		];
+		const classesById = new Map([
+			["cl-b", { id: "cl-b", name: "TOEIC 700" }],
+			["cl-a", { id: "cl-a", name: "IELTS 6.5" }],
+		]);
+		const buckets = resolveGroupSourceBuckets(decks, classesById);
+
+		expect(buckets.map((b) => [b.key, b.label, b.sourceClassId])).toEqual([
+			["independent", "Ngân hàng riêng", null],
+			["class:cl-a", "Lớp IELTS 6.5", "cl-a"],
+			["class:cl-b", "Lớp TOEIC 700", "cl-b"],
+		]);
+
+		expect(pickDefaultGroupSourceKey(buckets, "class:cl-b")).toBe("class:cl-b");
+		expect(pickDefaultGroupSourceKey(buckets, "all-classes")).toBe(
+			"class:cl-a",
+		);
+		expect(pickDefaultGroupSourceKey(buckets, "all")).toBe("independent");
+		expect(pickDefaultGroupSourceKey(buckets, "class:missing")).toBe(
+			"independent",
+		);
+		expect(
+			pickDefaultGroupSourceKey(
+				buckets.filter((b) => b.key === "independent"),
+				"all-classes",
+			),
+		).toBe("independent");
+		expect(pickDefaultGroupSourceKey([])).toBe("");
 	});
 });

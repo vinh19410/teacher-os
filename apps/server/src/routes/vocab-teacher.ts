@@ -112,6 +112,7 @@ type VocabTeacherContext = Context<Env>;
 const MAX_CLONE_WORD_INSERT_CHUNK = 6;
 const MAX_CLONE_DECKS = 50;
 const MAX_CLONE_STATEMENTS = 500;
+const MAX_DEDUP_QUERY_CHUNK = 45;
 /**
  * Giới hạn số `studentId` mỗi query `IN (...)` cho `/progress/overview` (<= 45 bind vars < 100 giới hạn D1).
  */
@@ -177,6 +178,7 @@ const cloneRawEnvelopeSchema = z
 	.object({
 		classId: z.string().min(1).nullable().optional().default(null),
 		deckIds: z.array(z.string().min(1)).min(1),
+		skipDuplicates: z.boolean().optional(),
 	})
 	.strict();
 
@@ -489,16 +491,23 @@ export function vocabTeacherRoutes(deps: {
 			);
 		}
 
-		const sourceDecks = await db
-			.select()
-			.from(vocabDeck)
-			.where(
-				and(
-					eq(vocabDeck.orgId, ctx.orgId),
-					inArray(vocabDeck.id, uniqueDeckIds),
-				),
-			)
-			.orderBy(asc(vocabDeck.createdAt), asc(vocabDeck.id));
+		const sourceDeckChunks = await Promise.all(
+			chunkItems(uniqueDeckIds, MAX_DEDUP_QUERY_CHUNK).map((chunk) =>
+				db
+					.select()
+					.from(vocabDeck)
+					.where(
+						and(eq(vocabDeck.orgId, ctx.orgId), inArray(vocabDeck.id, chunk)),
+					),
+			),
+		);
+		const sourceDecks = sourceDeckChunks
+			.flat()
+			.sort(
+				(a, b) =>
+					a.createdAt.getTime() - b.createdAt.getTime() ||
+					(a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+			);
 
 		if (sourceDecks.length !== uniqueDeckIds.length) {
 			return c.json(
@@ -507,19 +516,232 @@ export function vocabTeacherRoutes(deps: {
 			);
 		}
 
-		const sourceWords = await db
-			.select()
-			.from(vocabWord)
-			.where(inArray(vocabWord.deckId, uniqueDeckIds))
-			.orderBy(
-				asc(vocabWord.sortOrder),
-				asc(vocabWord.createdAt),
-				asc(vocabWord.id),
+		const skipDup = baseParsed.data.skipDuplicates ?? false;
+		const targetScopeFilter = and(
+			classId === null
+				? isNull(vocabDeck.classId)
+				: eq(vocabDeck.classId, classId),
+			eq(vocabDeck.orgId, ctx.orgId),
+		);
+
+		let duplicates: string[] = [];
+		let decksToClone = sourceDecks;
+
+		if (skipDup) {
+			const srcIds = sourceDecks.map((d) => d.id);
+			const srcParentIds = [
+				...new Set(
+					sourceDecks
+						.map((d) => d.sourceDeckId)
+						.filter((id): id is string => id !== null),
+				),
+			];
+			const srcLibraryIds = [
+				...new Set(
+					sourceDecks
+						.map((d) => d.sourceLibraryDeckId)
+						.filter((id): id is string => id !== null),
+				),
+			];
+
+			const [
+				dstByDirectSourceRows,
+				dstByParentAsTargetIdRows,
+				dstBySiblingSourceRows,
+				dstByLibrarySourceRows,
+			] = await Promise.all([
+				srcIds.length > 0
+					? Promise.all(
+							chunkItems(srcIds, MAX_DEDUP_QUERY_CHUNK).map((chunk) =>
+								db
+									.select({ sourceDeckId: vocabDeck.sourceDeckId })
+									.from(vocabDeck)
+									.where(
+										and(
+											targetScopeFilter,
+											inArray(vocabDeck.sourceDeckId, chunk),
+										),
+									),
+							),
+						).then((chunks) => chunks.flat())
+					: Promise.resolve([]),
+				srcParentIds.length > 0
+					? Promise.all(
+							chunkItems(srcParentIds, MAX_DEDUP_QUERY_CHUNK).map((chunk) =>
+								db
+									.select({ id: vocabDeck.id })
+									.from(vocabDeck)
+									.where(and(targetScopeFilter, inArray(vocabDeck.id, chunk))),
+							),
+						).then((chunks) => chunks.flat())
+					: Promise.resolve([]),
+				srcParentIds.length > 0
+					? Promise.all(
+							chunkItems(srcParentIds, MAX_DEDUP_QUERY_CHUNK).map((chunk) =>
+								db
+									.select({ sourceDeckId: vocabDeck.sourceDeckId })
+									.from(vocabDeck)
+									.where(
+										and(
+											targetScopeFilter,
+											inArray(vocabDeck.sourceDeckId, chunk),
+										),
+									),
+							),
+						).then((chunks) => chunks.flat())
+					: Promise.resolve([]),
+				srcLibraryIds.length > 0
+					? Promise.all(
+							chunkItems(srcLibraryIds, MAX_DEDUP_QUERY_CHUNK).map((chunk) =>
+								db
+									.select({
+										sourceLibraryDeckId: vocabDeck.sourceLibraryDeckId,
+									})
+									.from(vocabDeck)
+									.where(
+										and(
+											targetScopeFilter,
+											inArray(vocabDeck.sourceLibraryDeckId, chunk),
+										),
+									),
+							),
+						).then((chunks) => chunks.flat())
+					: Promise.resolve([]),
+			]);
+
+			const targetIds = new Set(dstByParentAsTargetIdRows.map((r) => r.id));
+			const targetSourceDeckIds = new Set(
+				[...dstByDirectSourceRows, ...dstBySiblingSourceRows]
+					.map((r) => r.sourceDeckId)
+					.filter((id): id is string => id !== null),
+			);
+			const targetSourceLibraryIds = new Set(
+				dstByLibrarySourceRows
+					.map((r) => r.sourceLibraryDeckId)
+					.filter((id): id is string => id !== null),
+			);
+
+			const batchDeckMap = new Map(sourceDecks.map((d) => [d.id, d]));
+			const depthMemo = new Map<string, number>();
+			const getBatchDepth = (deckId: string): number => {
+				const cached = depthMemo.get(deckId);
+				if (cached !== undefined) return cached;
+				let depth = 0;
+				let current = batchDeckMap.get(deckId);
+				const visited = new Set<string>([deckId]);
+				while (current?.sourceDeckId) {
+					if (visited.has(current.sourceDeckId)) break;
+					const parent = batchDeckMap.get(current.sourceDeckId);
+					if (!parent) break;
+					visited.add(parent.id);
+					depth += 1;
+					current = parent;
+				}
+				depthMemo.set(deckId, depth);
+				return depth;
+			};
+
+			const orderedSourceDecks = [...sourceDecks].sort((a, b) => {
+				const depthDiff = getBatchDepth(a.id) - getBatchDepth(b.id);
+				if (depthDiff !== 0) return depthDiff;
+				const timeDiff = a.createdAt.getTime() - b.createdAt.getTime();
+				if (timeDiff !== 0) return timeDiff;
+				return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+			});
+
+			const batchSeenIds = new Set<string>();
+			const batchSeenLibraryIds = new Set<string>();
+			const dupIds: string[] = [];
+			const filteredDecks: typeof sourceDecks = [];
+
+			for (const srcDeck of orderedSourceDecks) {
+				const isSelfTarget = (srcDeck.classId ?? null) === classId;
+				const alreadyViaId =
+					targetSourceDeckIds.has(srcDeck.id) || batchSeenIds.has(srcDeck.id);
+				const alreadyViaParent =
+					srcDeck.sourceDeckId !== null &&
+					(targetIds.has(srcDeck.sourceDeckId) ||
+						targetSourceDeckIds.has(srcDeck.sourceDeckId) ||
+						batchSeenIds.has(srcDeck.sourceDeckId));
+				const alreadyViaLibrary =
+					srcDeck.sourceLibraryDeckId !== null &&
+					(targetSourceLibraryIds.has(srcDeck.sourceLibraryDeckId) ||
+						batchSeenLibraryIds.has(srcDeck.sourceLibraryDeckId));
+
+				if (
+					isSelfTarget ||
+					alreadyViaId ||
+					alreadyViaParent ||
+					alreadyViaLibrary
+				) {
+					dupIds.push(srcDeck.id);
+				} else {
+					filteredDecks.push(srcDeck);
+				}
+
+				// Record canonical identities for both cloned and skipped decks so 2-hop descendants stay covered
+				batchSeenIds.add(srcDeck.id);
+				if (srcDeck.sourceDeckId !== null) {
+					batchSeenIds.add(srcDeck.sourceDeckId);
+				}
+				if (srcDeck.sourceLibraryDeckId !== null) {
+					batchSeenLibraryIds.add(srcDeck.sourceLibraryDeckId);
+				}
+			}
+
+			duplicates = dupIds;
+			decksToClone = filteredDecks;
+
+			if (decksToClone.length === 0) {
+				return c.json(
+					{
+						id: "",
+						updated: 0,
+						skipped: duplicates.length,
+						duplicates,
+					},
+					200,
+				);
+			}
+		} else {
+			const existingCloneChunks = await Promise.all(
+				chunkItems(uniqueDeckIds, MAX_DEDUP_QUERY_CHUNK).map((chunk) =>
+					db
+						.select({ sourceDeckId: vocabDeck.sourceDeckId })
+						.from(vocabDeck)
+						.where(
+							and(targetScopeFilter, inArray(vocabDeck.sourceDeckId, chunk)),
+						),
+				),
+			);
+			duplicates = [
+				...new Set(
+					existingCloneChunks
+						.flat()
+						.map((d) => d.sourceDeckId)
+						.filter((id): id is string => id !== null),
+				),
+			];
+		}
+
+		const deckIdsToClone = decksToClone.map((d) => d.id);
+		const sourceWordChunks = await Promise.all(
+			chunkItems(deckIdsToClone, MAX_DEDUP_QUERY_CHUNK).map((chunk) =>
+				db.select().from(vocabWord).where(inArray(vocabWord.deckId, chunk)),
+			),
+		);
+		const sourceWords = sourceWordChunks
+			.flat()
+			.sort(
+				(a, b) =>
+					a.sortOrder - b.sortOrder ||
+					a.createdAt.getTime() - b.createdAt.getTime() ||
+					(a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
 			);
 
 		if (
-			sourceDecks.length > MAX_CLONE_DECKS ||
-			sourceDecks.length + sourceWords.length > MAX_CLONE_STATEMENTS
+			decksToClone.length > MAX_CLONE_DECKS ||
+			decksToClone.length + sourceWords.length > MAX_CLONE_STATEMENTS
 		) {
 			return c.json(
 				{
@@ -530,40 +752,20 @@ export function vocabTeacherRoutes(deps: {
 			);
 		}
 
-		const existingClones = await db
-			.select({ sourceDeckId: vocabDeck.sourceDeckId })
-			.from(vocabDeck)
-			.where(
-				and(
-					classId === null
-						? isNull(vocabDeck.classId)
-						: eq(vocabDeck.classId, classId),
-					eq(vocabDeck.orgId, ctx.orgId),
-					inArray(vocabDeck.sourceDeckId, uniqueDeckIds),
-				),
-			);
-		const duplicates = [
-			...new Set(
-				existingClones
-					.map((d) => d.sourceDeckId)
-					.filter((id): id is string => id !== null),
-			),
-		];
-
 		const baseNowMs = Date.now();
 		const deckIdMap = new Map<string, string>();
 		const deckNowMap = new Map<string, Date>();
-		for (const [idx, srcDeck] of sourceDecks.entries()) {
+		for (const [idx, srcDeck] of decksToClone.entries()) {
 			deckIdMap.set(srcDeck.id, crypto.randomUUID());
 			deckNowMap.set(srcDeck.id, new Date(baseNowMs + idx));
 		}
 
-		const firstSourceDeck = sourceDecks[0];
+		const firstSourceDeck = decksToClone[0];
 		const firstDeckId = firstSourceDeck
 			? (deckIdMap.get(firstSourceDeck.id) ?? "")
 			: "";
 
-		const batchOps: BatchItem<"sqlite">[] = sourceDecks.map((srcDeck) => {
+		const batchOps: BatchItem<"sqlite">[] = decksToClone.map((srcDeck) => {
 			const clonedDeckId = deckIdMap.get(srcDeck.id) ?? crypto.randomUUID();
 			const deckNow = deckNowMap.get(srcDeck.id) ?? new Date(baseNowMs);
 			return db.insert(vocabDeck).values({
@@ -625,7 +827,8 @@ export function vocabTeacherRoutes(deps: {
 		return c.json(
 			{
 				id: firstDeckId,
-				updated: sourceDecks.length,
+				updated: decksToClone.length,
+				skipped: skipDup ? duplicates.length : 0,
 				duplicates,
 			},
 			201,

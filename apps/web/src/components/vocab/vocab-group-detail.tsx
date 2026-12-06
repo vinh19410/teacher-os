@@ -11,6 +11,7 @@ import { PageHead } from "@/components/ui/page-head";
 import { useData } from "@/lib/data-store";
 import { normalizeSafeVocabGroupId } from "@/lib/student-portal-url";
 import { useVocabCopyLink } from "./use-vocab-copy-link";
+import { VocabAssignGroupToClassModal } from "./vocab-assign-group-modal";
 import {
 	hasClassId,
 	resolveTeacherVocabSourceScope,
@@ -75,6 +76,7 @@ export function VocabGroupDetail({
 	const [groupManagerOpen, setGroupManagerOpen] = useState(false);
 	const [groupManagerInitialAction, setGroupManagerInitialAction] =
 		useState<VocabGroupManagerModalProps["initialAction"]>(null);
+	const [assignModalOpen, setAssignModalOpen] = useState(false);
 	const [deletingRedirect, setDeletingRedirect] = useState(false);
 	const [localSource, setLocalSource] = useState<string | undefined>(
 		search.source,
@@ -84,6 +86,7 @@ export function VocabGroupDetail({
 	useEffect(() => {
 		setGroupManagerOpen(false);
 		setGroupManagerInitialAction(null);
+		setAssignModalOpen(false);
 		setDeletingRedirect(false);
 		setLocalSource(search.source);
 	}, [groupId]);
@@ -93,6 +96,11 @@ export function VocabGroupDetail({
 	const group = useMemo(
 		() => data.vocabGroups.find((g) => g.id === groupId) ?? null,
 		[data.vocabGroups, groupId],
+	);
+
+	const hasAnyDeckInGroup = useMemo(
+		() => data.vocabDecks.some((d) => d.groupId === groupId),
+		[data.vocabDecks, groupId],
 	);
 
 	const scopedClass = useMemo(
@@ -284,6 +292,18 @@ export function VocabGroupDetail({
 				kicker={`${scopedClass ? `Lớp ${scopedClass.name} · ` : ""}Nhóm từ vựng · ${scopedGroupDecks.length} bộ từ · ${totalWords} từ`}
 				action={
 					<>
+						{hasAnyDeckInGroup ? (
+							<Button
+								type="button"
+								size="sm"
+								variant="secondary"
+								data-testid="vocab-group-detail-assign-class"
+								aria-label={`Gán nhóm ${group.name} vào lớp`}
+								onClick={() => setAssignModalOpen(true)}
+							>
+								Gán vào lớp
+							</Button>
+						) : null}
 						{canCopyGroupLink ? (
 							<Button
 								type="button"
@@ -366,6 +386,16 @@ export function VocabGroupDetail({
 					setGroupManagerInitialAction(null);
 				}}
 				onGroupDeleted={handleGroupDeleted}
+			/>
+			<VocabAssignGroupToClassModal
+				open={assignModalOpen}
+				group={{ id: group.id, name: group.name }}
+				initialSource={
+					scopedClass
+						? `class:${scopedClass.id}`
+						: sourceScope.effectiveSourceFilter
+				}
+				onClose={() => setAssignModalOpen(false)}
 			/>
 		</div>
 	);

@@ -4203,4 +4203,354 @@ describe("teacher vocab kernel sub-routes (/api/kernel/vocab/* & snapshot)", () 
 			});
 		}
 	});
+
+	test("POST /decks/clone supports skipDuplicates with canonical provenance dedup, topological 2-hop intra-batch dedup, >45 chunk D1 safety, and backward compat", async () => {
+		const classAId = "class-dup-a";
+		const classBId = "class-dup-b";
+		const classBulkId = "class-dup-bulk";
+		await libsql.insert(schema.classTable).values([
+			{
+				id: classAId,
+				orgId: "org-t1",
+				name: "Dup Class A",
+				level: "IELTS",
+				mode: "Online",
+				schedule: "T2",
+				sessionsDone: 0,
+				sessionsTotal: 10,
+				status: "active",
+			},
+			{
+				id: classBId,
+				orgId: "org-t1",
+				name: "Dup Class B",
+				level: "IELTS",
+				mode: "Online",
+				schedule: "T4",
+				sessionsDone: 0,
+				sessionsTotal: 10,
+				status: "active",
+			},
+			{
+				id: classBulkId,
+				orgId: "org-t1",
+				name: "Dup Class Bulk",
+				level: "IELTS",
+				mode: "Online",
+				schedule: "T6",
+				sessionsDone: 0,
+				sessionsTotal: 10,
+				status: "active",
+			},
+		]);
+
+		// Seed bank decks B1, B2
+		const b1Res = await app.request("/api/kernel/vocab/decks", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({
+				classId: null,
+				title: "Bank Deck 1",
+				lang: "en",
+			}),
+		});
+		const { id: b1Id } = (await b1Res.json()) as { id: string };
+		const b2Res = await app.request("/api/kernel/vocab/decks", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({
+				classId: null,
+				title: "Bank Deck 2",
+				lang: "en",
+			}),
+		});
+		const { id: b2Id } = (await b2Res.json()) as { id: string };
+
+		await app.request("/api/kernel/vocab/words/upsert", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({
+				deckId: b1Id,
+				word: "anchor",
+				translation: "mỏ neo",
+				sortOrder: 0,
+			}),
+		});
+
+		// Clone B1 -> Class A (creates A1), Clone B1 -> Class B (creates C1)
+		const cloneToARes = await app.request("/api/kernel/vocab/decks/clone", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({ classId: classAId, deckIds: [b1Id] }),
+		});
+		expect(cloneToARes.status).toBe(201);
+		const { id: a1Id } = (await cloneToARes.json()) as { id: string };
+
+		const cloneToBRes = await app.request("/api/kernel/vocab/decks/clone", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({ classId: classBId, deckIds: [b1Id] }),
+		});
+		expect(cloneToBRes.status).toBe(201);
+
+		// 1) Partial skipDuplicates: [B1, B2] -> Class A (B1 already cloned to Class A, B2 fresh)
+		const partialRes = await app.request("/api/kernel/vocab/decks/clone", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({
+				classId: classAId,
+				deckIds: [b1Id, b2Id],
+				skipDuplicates: true,
+			}),
+		});
+		expect(partialRes.status).toBe(201);
+		expect(await partialRes.json()).toMatchObject({
+			updated: 1,
+			skipped: 1,
+			duplicates: [b1Id],
+		});
+
+		// 2) All-duplicate skipDuplicates: [B1, B2] -> Class A -> 200
+		const allDupRes = await app.request("/api/kernel/vocab/decks/clone", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({
+				classId: classAId,
+				deckIds: [b1Id, b2Id],
+				skipDuplicates: true,
+			}),
+		});
+		expect(allDupRes.status).toBe(200);
+		expect(await allDupRes.json()).toEqual({
+			id: "",
+			updated: 0,
+			skipped: 2,
+			duplicates: [b1Id, b2Id],
+		});
+
+		// 3) Self-target skip: cloning A1 -> Class A -> 200 skipped
+		const selfRes = await app.request("/api/kernel/vocab/decks/clone", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({
+				classId: classAId,
+				deckIds: [a1Id],
+				skipDuplicates: true,
+			}),
+		});
+		expect(selfRes.status).toBe(200);
+		expect(await selfRes.json()).toEqual({
+			id: "",
+			updated: 0,
+			skipped: 1,
+			duplicates: [a1Id],
+		});
+
+		// 4) Transitive sibling dedup: A1 (from B1) -> Class B (already has C1 from B1) -> 200 skipped
+		const siblingRes = await app.request("/api/kernel/vocab/decks/clone", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({
+				classId: classBId,
+				deckIds: [a1Id],
+				skipDuplicates: true,
+			}),
+		});
+		expect(siblingRes.status).toBe(200);
+		expect(await siblingRes.json()).toEqual({
+			id: "",
+			updated: 0,
+			skipped: 1,
+			duplicates: [a1Id],
+		});
+
+		// 5) Reverse clone to Hub: A1 -> null (Hub already has B1 = A1.sourceDeckId) -> 200 skipped
+		const reverseRes = await app.request("/api/kernel/vocab/decks/clone", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({
+				classId: null,
+				deckIds: [a1Id],
+				skipDuplicates: true,
+			}),
+		});
+		expect(reverseRes.status).toBe(200);
+		expect(await reverseRes.json()).toEqual({
+			id: "",
+			updated: 0,
+			skipped: 1,
+			duplicates: [a1Id],
+		});
+
+		// 6) Library-origin cross-path: L1 -> Class A AND L1 -> Bank -> clone Bank deck -> Class A -> skipped
+		const libCourseId = "libcourse-dup-1";
+		const libDeckId = "libdeck-dup-1";
+		await libsql.insert(schema.vocabLibraryCourse).values({
+			id: libCourseId,
+			name: "Dup Library Course",
+			description: "Test",
+			target: "IELTS",
+			sortOrder: 99,
+		});
+		await libsql.insert(schema.vocabLibraryDeck).values({
+			id: libDeckId,
+			courseId: libCourseId,
+			title: "Library Cross Deck",
+			imageUrl: null,
+			sortOrder: 1,
+		});
+		const libToClassARes = await app.request(
+			"/api/kernel/vocab-library/clone",
+			{
+				method: "POST",
+				headers: teacherHeaders,
+				body: JSON.stringify({ classId: classAId, deckIds: [libDeckId] }),
+			},
+		);
+		expect(libToClassARes.status).toBe(201);
+		const libToHubRes = await app.request("/api/kernel/vocab-library/clone", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({ classId: null, deckIds: [libDeckId] }),
+		});
+		expect(libToHubRes.status).toBe(201);
+		const { id: hubFromLibId } = (await libToHubRes.json()) as { id: string };
+
+		const crossLibRes = await app.request("/api/kernel/vocab/decks/clone", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({
+				classId: classAId,
+				deckIds: [hubFromLibId],
+				skipDuplicates: true,
+			}),
+		});
+		expect(crossLibRes.status).toBe(200);
+		expect(await crossLibRes.json()).toEqual({
+			id: "",
+			updated: 0,
+			skipped: 1,
+			duplicates: [hubFromLibId],
+		});
+
+		// 7) Intra-batch topological 2-hop dedup: B1 -> A1 -> G1, send [G1, A1, B1] -> Class Bulk
+		//    Must clone ONLY B1 and skip A1 + G1 regardless of input array order
+		const cloneA1ToBulkPrep = await app.request(
+			"/api/kernel/vocab/decks/clone",
+			{
+				method: "POST",
+				headers: teacherHeaders,
+				body: JSON.stringify({ classId: classBId, deckIds: [a1Id] }),
+			},
+		);
+		const { id: g1Id } = (await cloneA1ToBulkPrep.json()) as { id: string };
+
+		const intraBatchRes = await app.request("/api/kernel/vocab/decks/clone", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({
+				classId: classBulkId,
+				deckIds: [g1Id, a1Id, b1Id],
+				skipDuplicates: true,
+			}),
+		});
+		expect(intraBatchRes.status).toBe(201);
+		const intraBody = (await intraBatchRes.json()) as {
+			id: string;
+			updated: number;
+			skipped: number;
+			duplicates: string[];
+		};
+		expect(intraBody.updated).toBe(1);
+		expect(intraBody.skipped).toBe(2);
+		expect(intraBody.duplicates.sort()).toEqual([a1Id, g1Id].sort());
+		const [clonedRoot] = await libsql
+			.select()
+			.from(schema.vocabDeck)
+			.where(eq(schema.vocabDeck.id, intraBody.id));
+		expect(clonedRoot?.sourceDeckId).toBe(b1Id);
+
+		// 8) 50-deck clone with skipDuplicates: true (> 45 query chunk D1 safety)
+		const bulk50ClassId = "class-dup-50";
+		await libsql.insert(schema.classTable).values({
+			id: bulk50ClassId,
+			orgId: "org-t1",
+			name: "Dup Class 50",
+			level: "IELTS",
+			mode: "Online",
+			schedule: "CN",
+			sessionsDone: 0,
+			sessionsTotal: 10,
+			status: "active",
+		});
+		const bulk50DeckIds: string[] = [];
+		const baseBulkTime = Date.now();
+		await libsql.insert(schema.vocabDeck).values(
+			Array.from({ length: 50 }, (_, i) => {
+				const id = `bulk50-src-${String(i).padStart(2, "0")}`;
+				bulk50DeckIds.push(id);
+				return {
+					id,
+					orgId: "org-t1",
+					classId: null,
+					title: `Bulk 50 Deck ${i}`,
+					lang: "en",
+					createdAt: new Date(baseBulkTime + i),
+					updatedAt: new Date(baseBulkTime + i),
+				};
+			}),
+		);
+		// Pre-clone the first 2 so skipDuplicates skips 2 and clones 48 across >45 chunks
+		const preBulkRes = await app.request("/api/kernel/vocab/decks/clone", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({
+				classId: bulk50ClassId,
+				deckIds: bulk50DeckIds.slice(0, 2),
+			}),
+		});
+		expect(preBulkRes.status).toBe(201);
+
+		const fullBulkRes = await app.request("/api/kernel/vocab/decks/clone", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({
+				classId: bulk50ClassId,
+				deckIds: bulk50DeckIds,
+				skipDuplicates: true,
+			}),
+		});
+		expect(fullBulkRes.status).toBe(201);
+		const fullBulkBody = (await fullBulkRes.json()) as {
+			updated: number;
+			skipped: number;
+			duplicates: string[];
+		};
+		expect(fullBulkBody.updated).toBe(48);
+		expect(fullBulkBody.skipped).toBe(2);
+		expect(fullBulkBody.duplicates.sort()).toEqual(
+			bulk50DeckIds.slice(0, 2).sort(),
+		);
+
+		// 9) Backward compat: omitting skipDuplicates still allows re-clone with 201 and reports duplicates
+		const compatRecloneRes = await app.request(
+			"/api/kernel/vocab/decks/clone",
+			{
+				method: "POST",
+				headers: teacherHeaders,
+				body: JSON.stringify({
+					classId: classAId,
+					deckIds: [b1Id],
+				}),
+			},
+		);
+		expect(compatRecloneRes.status).toBe(201);
+		const compatRecloneBody = (await compatRecloneRes.json()) as {
+			id: string;
+			updated: number;
+			duplicates: string[];
+		};
+		expect(compatRecloneBody.updated).toBe(1);
+		expect(compatRecloneBody.duplicates).toEqual([b1Id]);
+	});
 });

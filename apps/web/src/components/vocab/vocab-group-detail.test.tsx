@@ -390,4 +390,71 @@ describe("VocabGroupDetail (/vocab/groups/$groupId)", () => {
 			),
 		).toBe(true);
 	});
+
+	it("renders 'Gán vào lớp' when org has decks in the group (including bank-only), hides on empty group, and preserves single aria-live", async () => {
+		const snap = snapshotFixture({
+			classes: [
+				classRow({ id: "cl-1", name: "IELTS 6.5" }),
+				classRow({ id: "cl-2", name: "IELTS 7.0" }),
+			],
+			vocabGroups: [
+				{
+					id: "grp-bank-only",
+					name: "Bank Only Group",
+					createdAt: "2026-10-01T00:00:00.000Z",
+					updatedAt: "2026-10-01T00:00:00.000Z",
+				},
+				{
+					id: "grp-empty",
+					name: "Empty Group",
+					createdAt: "2026-10-02T00:00:00.000Z",
+					updatedAt: "2026-10-02T00:00:00.000Z",
+				},
+			],
+			vocabDecks: [
+				{
+					id: "d-bank-1",
+					classId: null,
+					groupId: "grp-bank-only",
+					title: "Bank Deck",
+					lang: "en",
+					wordCount: 12,
+					createdAt: "2026-10-01T00:00:00.000Z",
+					sourceLibraryDeckId: null,
+				},
+			],
+		});
+		startKernelServer(snap);
+
+		// Empty group hides 'Gán vào lớp'
+		const emptyView = renderWithKernel(
+			<VocabGroupDetailHarness groupId="grp-empty" />,
+		);
+		await waitFor(() =>
+			expect(screen.getByTestId("vocab-group-detail-page")).toBeDefined(),
+		);
+		expect(screen.queryByTestId("vocab-group-detail-assign-class")).toBeNull();
+		expect(
+			emptyView.container.querySelectorAll('[aria-live="polite"]'),
+		).toHaveLength(1);
+		emptyView.unmount();
+
+		// Bank-only group shows 'Gán vào lớp', preserves single aria-live when closed, opens modal
+		const bankView = renderWithKernel(
+			<VocabGroupDetailHarness groupId="grp-bank-only" />,
+		);
+		const assignBtn = await screen.findByTestId(
+			"vocab-group-detail-assign-class",
+		);
+		expect(assignBtn).toBeDefined();
+		expect(
+			bankView.container.querySelectorAll('[aria-live="polite"]'),
+		).toHaveLength(1);
+
+		fireEvent.click(assignBtn);
+		expect(await screen.findByTestId("vocab-assign-group-modal")).toBeDefined();
+		expect(
+			screen.getByTestId("vocab-assign-group-source-summary").textContent,
+		).toContain("Ngân hàng riêng");
+	});
 });
