@@ -1785,12 +1785,36 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 		);
 		expect(foreignRes.status).toBe(404);
 
-		// 3) Student proxies allowlisted imageUrl, blocks SVG/evil hosts
+		// 3) Student proxies allowlisted imageUrl (incl. Mochi JPEG/GIF bytes labeled as PNG), blocks HTML/SVG/evil hosts
+		const jpegHeader = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0x10]);
+		const gif89Header = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61]);
+		const htmlPayload = new TextEncoder().encode("<html>bad</html>");
 		const fetchSpy = vi
 			.spyOn(globalThis, "fetch")
 			.mockImplementationOnce(
 				async () =>
 					new Response(pngHeader, {
+						status: 200,
+						headers: { "content-type": "image/png" },
+					}),
+			)
+			.mockImplementationOnce(
+				async () =>
+					new Response(jpegHeader, {
+						status: 200,
+						headers: { "content-type": "image/png" },
+					}),
+			)
+			.mockImplementationOnce(
+				async () =>
+					new Response(gif89Header, {
+						status: 200,
+						headers: { "content-type": "image/png" },
+					}),
+			)
+			.mockImplementationOnce(
+				async () =>
+					new Response(htmlPayload, {
 						status: 200,
 						headers: { "content-type": "image/png" },
 					}),
@@ -1810,6 +1834,29 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 			expect(proxyRes.status).toBe(200);
 			expect(proxyRes.headers.get("Content-Type")).toBe("image/png");
 
+			// Mochi JPEG bytes labeled as image/png -> 200 with detected image/jpeg
+			const jpegAsPngRes = await app.request(
+				"/api/student/vocab/image/w-img-proxy",
+				{ headers: { "x-test-user": "studentA" } },
+			);
+			expect(jpegAsPngRes.status).toBe(200);
+			expect(jpegAsPngRes.headers.get("Content-Type")).toBe("image/jpeg");
+
+			// Mochi GIF89a bytes labeled as image/png -> 200 with detected image/gif
+			const gifAsPngRes = await app.request(
+				"/api/student/vocab/image/w-img-proxy",
+				{ headers: { "x-test-user": "studentA" } },
+			);
+			expect(gifAsPngRes.status).toBe(200);
+			expect(gifAsPngRes.headers.get("Content-Type")).toBe("image/gif");
+
+			// HTML disguised as image/png rejected -> 404
+			const htmlAsPngRes = await app.request(
+				"/api/student/vocab/image/w-img-proxy",
+				{ headers: { "x-test-user": "studentA" } },
+			);
+			expect(htmlAsPngRes.status).toBe(404);
+
 			// SVG upstream rejected -> 404
 			const svgRes = await app.request("/api/student/vocab/image/w-img-proxy", {
 				headers: { "x-test-user": "studentA" },
@@ -1821,7 +1868,7 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 				headers: { "x-test-user": "studentA" },
 			});
 			expect(evilRes.status).toBe(404);
-			expect(fetchSpy).toHaveBeenCalledTimes(2);
+			expect(fetchSpy).toHaveBeenCalledTimes(5);
 		} finally {
 			fetchSpy.mockRestore();
 		}
