@@ -4,6 +4,7 @@ import {
 	type KernelSnapshot,
 	VOCAB_ERROR_CODES,
 	vocabCsvImportResponseSchema,
+	vocabDeckBulkGroupResponseSchema,
 	vocabProgressOverviewResponseSchema,
 	vocabStudentProgressResponseSchema,
 	vocabTeacherSuggestionsResponseSchema,
@@ -3724,6 +3725,190 @@ describe("teacher vocab kernel sub-routes (/api/kernel/vocab/* & snapshot)", () 
 				headers: teacherHeaders,
 				body: JSON.stringify({ deckId: dId }),
 			});
+		}
+	});
+
+	test("POST /api/kernel/vocab/decks/move-group bulk moves decks, ungroups, dedupes, rejects >50 and empty/oversized payloads, and prevents org/group oracle & TOCTOU", async () => {
+		const g1Res = await app.request("/api/kernel/vocab/groups", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({ name: "Bulk Move Group A" }),
+		});
+		expect(g1Res.status).toBe(201);
+		const { id: g1Id } = (await g1Res.json()) as { id: string };
+
+		const g2Res = await app.request("/api/kernel/vocab/groups", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({ name: "Bulk Move Group B" }),
+		});
+		expect(g2Res.status).toBe(201);
+		const { id: g2Id } = (await g2Res.json()) as { id: string };
+
+		const d1Res = await app.request("/api/kernel/vocab/decks", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({ classId: null, title: "Move Deck 1" }),
+		});
+		const { id: d1Id } = (await d1Res.json()) as { id: string };
+
+		const d2Res = await app.request("/api/kernel/vocab/decks", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({
+				classId: "class-t1",
+				groupId: g1Id,
+				title: "Move Deck 2",
+			}),
+		});
+		const { id: d2Id } = (await d2Res.json()) as { id: string };
+
+		await libsql
+			.insert(schema.organization)
+			.values({ id: "org-foreign-move", name: "Foreign Move Org" })
+			.onConflictDoNothing();
+		await libsql.insert(schema.vocabGroup).values({
+			id: "grp-foreign-move",
+			orgId: "org-foreign-move",
+			name: "Foreign Move Group",
+			normalizedName: "foreign move group",
+		});
+		await libsql.insert(schema.vocabDeck).values({
+			id: "deck-foreign-move",
+			orgId: "org-foreign-move",
+			classId: null,
+			title: "Foreign Deck",
+			lang: "en",
+		});
+
+		try {
+			// 1) Validation errors: empty deckIds, >50 deckIds -> 400
+			const emptyRes = await app.request("/api/kernel/vocab/decks/move-group", {
+				method: "POST",
+				headers: teacherHeaders,
+				body: JSON.stringify({ deckIds: [], groupId: g1Id }),
+			});
+			expect(emptyRes.status).toBe(400);
+
+			const overCapRes = await app.request(
+				"/api/kernel/vocab/decks/move-group",
+				{
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({
+						deckIds: Array.from({ length: 51 }, (_, i) => `deck-${i}`),
+						groupId: g1Id,
+					}),
+				},
+			);
+			expect(overCapRes.status).toBe(400);
+
+			// 2) Anti-oracle: foreign deck + nonexistent group -> 404 DECK_NOT_FOUND (never probes groupId first)
+			const foreignDeckOracleRes = await app.request(
+				"/api/kernel/vocab/decks/move-group",
+				{
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({
+						deckIds: [d1Id, "deck-foreign-move"],
+						groupId: "grp-nonexistent",
+					}),
+				},
+			);
+			expect(foreignDeckOracleRes.status).toBe(404);
+			expect(await foreignDeckOracleRes.json()).toMatchObject({
+				code: VOCAB_ERROR_CODES.DECK_NOT_FOUND,
+			});
+
+			// 3) Cross-org group IDOR on own decks -> 404 GROUP_NOT_FOUND, decks untouched
+			const foreignGroupRes = await app.request(
+				"/api/kernel/vocab/decks/move-group",
+				{
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({
+						deckIds: [d1Id, d2Id],
+						groupId: "grp-foreign-move",
+					}),
+				},
+			);
+			expect(foreignGroupRes.status).toBe(404);
+			expect(await foreignGroupRes.json()).toMatchObject({
+				code: VOCAB_ERROR_CODES.GROUP_NOT_FOUND,
+			});
+
+			// 4) Happy path with duplicate deckIds -> dedupes and moves both to g2Id
+			const moveRes = await app.request("/api/kernel/vocab/decks/move-group", {
+				method: "POST",
+				headers: teacherHeaders,
+				body: JSON.stringify({
+					deckIds: [d1Id, d2Id, d1Id],
+					groupId: g2Id,
+				}),
+			});
+			expect(moveRes.status).toBe(200);
+			const moveBody = vocabDeckBulkGroupResponseSchema.parse(
+				await moveRes.json(),
+			);
+			expect(moveBody).toEqual({ updated: 2, groupId: g2Id });
+
+			// Verify snapshot reflects updated groupId
+			const snapRes = await app.request("/api/kernel", {
+				headers: { "x-test-user": "teacher" },
+			});
+			expect(snapRes.status).toBe(200);
+			const snap = (await snapRes.json()) as KernelSnapshot;
+			expect(snap.vocabDecks.find((d) => d.id === d1Id)?.groupId).toBe(g2Id);
+			expect(snap.vocabDecks.find((d) => d.id === d2Id)?.groupId).toBe(g2Id);
+
+			// 5) Move back to ungrouped (groupId: null)
+			const ungroupRes = await app.request(
+				"/api/kernel/vocab/decks/move-group",
+				{
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({
+						deckIds: [d1Id, d2Id],
+						groupId: null,
+					}),
+				},
+			);
+			expect(ungroupRes.status).toBe(200);
+			expect(
+				vocabDeckBulkGroupResponseSchema.parse(await ungroupRes.json()),
+			).toEqual({ updated: 2, groupId: null });
+
+			const [d1Row] = await libsql
+				.select({ groupId: schema.vocabDeck.groupId })
+				.from(schema.vocabDeck)
+				.where(eq(schema.vocabDeck.id, d1Id));
+			const [d2Row] = await libsql
+				.select({ groupId: schema.vocabDeck.groupId })
+				.from(schema.vocabDeck)
+				.where(eq(schema.vocabDeck.id, d2Id));
+			expect(d1Row?.groupId).toBeNull();
+			expect(d2Row?.groupId).toBeNull();
+		} finally {
+			for (const dId of [d1Id, d2Id]) {
+				await app.request("/api/kernel/vocab/decks/delete", {
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({ deckId: dId }),
+				});
+			}
+			for (const gId of [g1Id, g2Id]) {
+				await app.request("/api/kernel/vocab/groups/delete", {
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({ groupId: gId }),
+				});
+			}
+			await libsql
+				.delete(schema.vocabDeck)
+				.where(eq(schema.vocabDeck.id, "deck-foreign-move"));
+			await libsql
+				.delete(schema.vocabGroup)
+				.where(eq(schema.vocabGroup.id, "grp-foreign-move"));
 		}
 	});
 });

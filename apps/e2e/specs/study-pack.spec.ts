@@ -23,15 +23,6 @@ const REVIEW_VIEWPORTS = [
 	{ width: 375, height: 812 },
 ] as const;
 
-/** Modal nhắc kiểm tra đầu vào (#748) chỉ hiện khi org đã có bài kiểm tra; đóng nếu xuất hiện để không chặn click. */
-async function dismissPlacementPromptIfPresent(page: Page): Promise<void> {
-	const later = page.getByRole("button", { name: "Để sau" });
-	if (await later.isVisible({ timeout: 3000 }).catch(() => false)) {
-		await later.click();
-		await expect(page.getByTestId("placement-prompt-backdrop")).toBeHidden();
-	}
-}
-
 async function assertNoHorizontalOverflow(
 	page: Page,
 	screenshotPrefix?: string,
@@ -59,6 +50,15 @@ async function signUpAndVerifyStudent(
 	name: string,
 	email: string,
 ): Promise<void> {
+	// Spec khác chạy chung DB có thể đã publish bài test đầu vào (#748), khi đó
+	// modal nhắc làm bài che dashboard: đóng nó ngay khi nó chặn thao tác.
+	await page.addLocatorHandler(
+		page.getByTestId("placement-prompt-modal"),
+		async (modal) => {
+			await modal.getByRole("button", { name: "Để sau" }).click();
+			await expect(page.getByTestId("placement-prompt-backdrop")).toBeHidden();
+		},
+	);
 	await page.goto(`${LMS_ORIGIN}/login`);
 	await page.locator("#tab-signup").click();
 	await page.locator("#signup-name").fill(name);
@@ -280,8 +280,6 @@ test("study pack end-to-end: create grammar & reading prompts -> build 2-day pac
 		{ headers: { Origin: STUDENT_ORIGIN } },
 	);
 	expect(day2DirectRes.status()).toBe(200);
-
-	await dismissPlacementPromptIfPresent(studentPage);
 
 	// Class tab ?tab=assignments displays both Day 1 & upcoming Day 2 with expected date & allows starting early
 	await studentPage.goto(
@@ -681,8 +679,6 @@ test("built-in Course Foun/GT1 IELTS Foundation study pack: filter, detail page 
 	);
 	expect(day3AudioRes.status()).toBe(200);
 	expect(day3AudioRes.headers()["content-type"]).toContain("audio/mpeg");
-
-	await dismissPlacementPromptIfPresent(studentPage);
 
 	// Check class Tab Bài tập renders full 69-day pack schedule + expected dates + early access
 	await studentPage.goto(

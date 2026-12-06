@@ -26,6 +26,7 @@ export const VALID_TEACHER_EXACT_ROUTES: Record<string, true> = {
 	"/dashboard": true,
 	"/attendance": true,
 	"/profile": true,
+	"/changelog": true,
 	"/reports": true,
 	"/schedule": true,
 	"/tuition": true,
@@ -46,6 +47,7 @@ export const VALID_TEACHER_EXACT_ROUTES: Record<string, true> = {
 	"/syllabus": true,
 	"/vocab": true,
 	"/materials": true,
+	"/templates": true,
 };
 
 /**

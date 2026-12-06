@@ -356,3 +356,50 @@ export function canManageClassStatus(role: string | null | undefined): boolean {
 		typeof role === "string" && CLASS_STATUS_MANAGE_ROLE_MAP[role] === true
 	);
 }
+
+/**
+ * Vai trò đọc/ghi Ngân hàng mẫu tin nhắn — tách độc lập khỏi `MATERIAL_*`
+ * và `GRADING_*`:
+ * - `canWriteMessageTemplates`: `teacher`, `owner`, `admin`, `class_teacher`.
+ * - `canReadMessageTemplates`: các vai trên + `ta` (chỉ xem và sao chép).
+ * Lưu ý: quyền xem/ghi nhóm mẫu `tuition` vẫn chịu ràng buộc riêng bởi
+ * `canAccessFinance(role)` (TOS-17).
+ */
+export const MESSAGE_TEMPLATE_WRITE_ROLES = [
+	"teacher",
+	"owner",
+	"admin",
+	"class_teacher",
+] as const;
+export const MESSAGE_TEMPLATE_READ_ROLES = [
+	...MESSAGE_TEMPLATE_WRITE_ROLES,
+	"ta",
+] as const;
+
+const MESSAGE_TEMPLATE_WRITE_ROLE_MAP: Record<string, true> = {
+	teacher: true,
+	owner: true,
+	admin: true,
+	class_teacher: true,
+};
+
+const MESSAGE_TEMPLATE_READ_ROLE_MAP: Record<string, true> = {
+	...MESSAGE_TEMPLATE_WRITE_ROLE_MAP,
+	ta: true,
+};
+
+export function canReadMessageTemplates(
+	role: string | null | undefined,
+): boolean {
+	return (
+		typeof role === "string" && MESSAGE_TEMPLATE_READ_ROLE_MAP[role] === true
+	);
+}
+
+export function canWriteMessageTemplates(
+	role: string | null | undefined,
+): boolean {
+	return (
+		typeof role === "string" && MESSAGE_TEMPLATE_WRITE_ROLE_MAP[role] === true
+	);
+}

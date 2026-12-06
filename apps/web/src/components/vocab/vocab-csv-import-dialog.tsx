@@ -6,7 +6,7 @@ import {
 	type VocabCsvParseResult,
 } from "@teacher-os/api/lib/vocab-csv";
 import { Download, FileSpreadsheet, Upload } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
@@ -22,6 +22,7 @@ export type VocabCsvImportDialogProps =
 			onClose: () => void;
 			mode: "create-decks";
 			classId: string | null;
+			defaultGroupId?: string;
 			onImported?: () => Promise<void> | void;
 	  }
 	| {
@@ -66,6 +67,8 @@ function formatDeckLessonSummary(
 
 export function VocabCsvImportDialog(props: VocabCsvImportDialogProps) {
 	const { open, onClose, mode, onImported } = props;
+	const defaultGroupId =
+		props.mode === "create-decks" ? (props.defaultGroupId ?? "") : "";
 	const { data, dispatch } = useData();
 	const fileInputId = useId();
 	const [selectedFileName, setSelectedFileName] = useState<string | null>(null);
@@ -75,15 +78,23 @@ export function VocabCsvImportDialog(props: VocabCsvImportDialogProps) {
 	);
 	const [submitError, setSubmitError] = useState<string | null>(null);
 	const [submitting, setSubmitting] = useState(false);
+	const wasOpenRef = useRef(false);
 
 	useEffect(() => {
-		if (!open) return;
+		const wasOpen = wasOpenRef.current;
+		wasOpenRef.current = open;
+		if (!open || wasOpen) return;
 		setSelectedFileName(null);
-		setSelectedGroupId("");
+		setSelectedGroupId(
+			defaultGroupId.length > 0 &&
+				data.vocabGroups.some((g) => g.id === defaultGroupId)
+				? defaultGroupId
+				: "",
+		);
 		setParseResult(null);
 		setSubmitError(null);
 		setSubmitting(false);
-	}, [open]);
+	}, [open, defaultGroupId, data.vocabGroups]);
 
 	const handleDownloadSample = () => {
 		const blob = new Blob([VOCAB_SAMPLE_CSV_CONTENT], {

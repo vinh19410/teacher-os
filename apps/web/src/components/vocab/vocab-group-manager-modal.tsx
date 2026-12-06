@@ -12,11 +12,13 @@ import { useData } from "@/lib/data-store";
 export interface VocabGroupManagerModalProps {
 	open: boolean;
 	onClose: () => void;
+	initialAction?: { type: "rename" | "delete"; groupId: string } | null;
 }
 
 export function VocabGroupManagerModal({
 	open,
 	onClose,
+	initialAction = null,
 }: VocabGroupManagerModalProps) {
 	const { data, dispatch } = useData();
 
@@ -34,8 +36,14 @@ export function VocabGroupManagerModal({
 	const [deleteSaving, setDeleteSaving] = useState(false);
 	const [deleteError, setDeleteError] = useState<string | null>(null);
 
+	const wasOpenRef = useRef(false);
+	const rowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+
 	useEffect(() => {
-		if (!open) return;
+		const wasOpen = wasOpenRef.current;
+		wasOpenRef.current = open;
+		if (!open || wasOpen) return;
+
 		setNewName("");
 		setCreateSaving(false);
 		setCreateError(null);
@@ -46,12 +54,53 @@ export function VocabGroupManagerModal({
 		setDeletingGroupId(null);
 		setDeleteSaving(false);
 		setDeleteError(null);
-	}, [open]);
+
+		if (initialAction) {
+			const targetGroup = data.vocabGroups.find(
+				(g) => g.id === initialAction.groupId,
+			);
+			if (targetGroup) {
+				if (initialAction.type === "rename") {
+					setRenamingGroupId(targetGroup.id);
+					setRenameValue(targetGroup.name);
+				} else if (initialAction.type === "delete") {
+					setDeletingGroupId(targetGroup.id);
+				}
+			}
+		}
+	}, [open, initialAction, data.vocabGroups]);
 
 	useEffect(() => {
-		if (!renamingGroupId) return;
+		if (!open || !renamingGroupId) return;
 		renameInputRef.current?.focus();
-	}, [renamingGroupId]);
+		let raf2 = 0;
+		const raf1 = window.requestAnimationFrame(() => {
+			raf2 = window.requestAnimationFrame(() => {
+				renameInputRef.current?.focus();
+				const rowEl = rowRefs.current.get(renamingGroupId);
+				if (rowEl && typeof rowEl.scrollIntoView === "function") {
+					rowEl.scrollIntoView({ block: "nearest" });
+				}
+			});
+		});
+		return () => {
+			window.cancelAnimationFrame(raf1);
+			if (raf2) window.cancelAnimationFrame(raf2);
+		};
+	}, [open, renamingGroupId]);
+
+	useEffect(() => {
+		if (!open || !deletingGroupId) return;
+		const raf = window.requestAnimationFrame(() => {
+			const rowEl = rowRefs.current.get(deletingGroupId);
+			if (rowEl && typeof rowEl.scrollIntoView === "function") {
+				rowEl.scrollIntoView({ block: "nearest" });
+			}
+		});
+		return () => {
+			window.cancelAnimationFrame(raf);
+		};
+	}, [open, deletingGroupId]);
 
 	const deckCountByGroupId = useMemo(() => {
 		const map = new Map<string, number>();
@@ -310,6 +359,13 @@ export function VocabGroupManagerModal({
 							return (
 								<div
 									key={group.id}
+									ref={(el) => {
+										if (el) {
+											rowRefs.current.set(group.id, el);
+										} else {
+											rowRefs.current.delete(group.id);
+										}
+									}}
 									data-testid={`vocab-group-row-${group.id}`}
 									className="space-y-2.5 px-3.5 py-3"
 								>

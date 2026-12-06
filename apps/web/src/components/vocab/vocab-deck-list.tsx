@@ -3,7 +3,16 @@ import type {
 	KernelVocabGroupRow,
 } from "@teacher-os/api/contracts";
 import { formatVocabLessonDeckTitle } from "@teacher-os/api/lib/vocab-csv";
-import { Check, Link2 } from "lucide-react";
+import {
+	Check,
+	ChevronDown,
+	ChevronRight,
+	Folder,
+	FolderInput,
+	FolderOpen,
+	Link2,
+	Plus,
+} from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -15,7 +24,15 @@ import { useData } from "@/lib/data-store";
 import { buildStudentVocabDeckUrl } from "@/lib/student-portal-url";
 import { VocabCsvImportDialog } from "./vocab-csv-import-dialog";
 import { VocabDeckEditorDialog } from "./vocab-deck-editor";
-import { VocabGroupManagerModal } from "./vocab-group-manager-modal";
+import {
+	areAllSelectedDecksInGroup,
+	chunkBulkMoveDeckIds,
+	groupTeacherVocabDecks,
+} from "./vocab-deck-folders";
+import {
+	VocabGroupManagerModal,
+	type VocabGroupManagerModalProps,
+} from "./vocab-group-manager-modal";
 import { VocabGroupSelectField } from "./vocab-group-select-field";
 import { VocabLibraryDialog } from "./vocab-library-dialog";
 import { VocabSuggestDialog } from "./vocab-suggest-dialog";
@@ -183,6 +200,8 @@ function DeckListRow({
 	groupName,
 	pendingCount,
 	copied,
+	selected,
+	onToggleSelect,
 	onCopyLink,
 	onSuggest,
 	onRename,
@@ -194,6 +213,8 @@ function DeckListRow({
 	groupName: string | null;
 	pendingCount: number;
 	copied: boolean;
+	selected: boolean;
+	onToggleSelect: (deckId: string) => void;
 	onCopyLink?: (deck: { id: string; title: string }) => void;
 	onSuggest: (deck: { id: string; title: string }) => void;
 	onRename: (deck: KernelVocabDeckRow) => void;
@@ -208,55 +229,67 @@ function DeckListRow({
 	return (
 		<div
 			data-testid={`vocab-deck-row-${deck.id}`}
-			className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition-colors hover:bg-muted/50"
+			className={`flex flex-wrap items-center justify-between gap-3 px-4 py-3 transition-colors ${
+				selected ? "bg-muted/60" : "hover:bg-muted/50"
+			}`}
 		>
-			<div className="min-w-0 max-w-full">
-				<div className="flex flex-wrap items-center gap-2">
-					<p className="truncate font-medium text-foreground text-sm">
-						{deck.title}
-					</p>
-					<span
-						data-testid={`vocab-deck-source-badge-${deck.id}`}
-						className="rounded rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground uppercase tracking-widest"
-					>
-						{sourceBadgeLabel}
-					</span>
-					{groupName ? (
+			<div className="flex min-w-0 max-w-full flex-1 items-start gap-3">
+				<input
+					type="checkbox"
+					checked={selected}
+					data-testid={`vocab-deck-select-${deck.id}`}
+					aria-label={`Chọn bộ từ ${deck.title}`}
+					onChange={() => onToggleSelect(deck.id)}
+					className="mt-1 size-4 flex-none cursor-pointer rounded accent-primary focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+				/>
+				<div className="min-w-0 max-w-full flex-1">
+					<div className="flex flex-wrap items-center gap-2">
+						<p className="truncate font-medium text-foreground text-sm">
+							{deck.title}
+						</p>
 						<span
-							data-testid={`vocab-deck-group-badge-${deck.id}`}
-							className="rounded-md border border-border bg-secondary px-1.5 py-0.5 text-foreground text-xs"
-						>
-							{groupName}
-						</span>
-					) : null}
-					{deck.sourceLibraryDeckId ? (
-						<span
-							data-testid={`vocab-deck-library-badge-${deck.id}`}
+							data-testid={`vocab-deck-source-badge-${deck.id}`}
 							className="rounded rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground uppercase tracking-widest"
 						>
-							Thư viện
+							{sourceBadgeLabel}
 						</span>
-					) : null}
-					{pendingCount > 0 ? (
-						<span
-							data-testid={`vocab-deck-pending-badge-${deck.id}`}
-							className="rounded rounded-md border border-input bg-transparent px-1.5 py-0.5 font-mono text-[10px] text-primary uppercase tracking-widest"
-						>
-							{pendingCount} chờ
-						</span>
-					) : null}
-					{lessonMeta ? (
-						<span
-							data-testid={`vocab-deck-lesson-meta-${deck.id}`}
-							className="rounded-md bg-muted px-1.5 py-0.5 text-muted-foreground text-xs"
-						>
-							{lessonMeta}
-						</span>
-					) : null}
+						{groupName ? (
+							<span
+								data-testid={`vocab-deck-group-badge-${deck.id}`}
+								className="rounded-md border border-border bg-secondary px-1.5 py-0.5 text-foreground text-xs"
+							>
+								{groupName}
+							</span>
+						) : null}
+						{deck.sourceLibraryDeckId ? (
+							<span
+								data-testid={`vocab-deck-library-badge-${deck.id}`}
+								className="rounded rounded-md bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground uppercase tracking-widest"
+							>
+								Thư viện
+							</span>
+						) : null}
+						{pendingCount > 0 ? (
+							<span
+								data-testid={`vocab-deck-pending-badge-${deck.id}`}
+								className="rounded rounded-md border border-input bg-transparent px-1.5 py-0.5 font-mono text-[10px] text-primary uppercase tracking-widest"
+							>
+								{pendingCount} chờ
+							</span>
+						) : null}
+						{lessonMeta ? (
+							<span
+								data-testid={`vocab-deck-lesson-meta-${deck.id}`}
+								className="rounded-md bg-muted px-1.5 py-0.5 text-muted-foreground text-xs"
+							>
+								{lessonMeta}
+							</span>
+						) : null}
+					</div>
+					<p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+						{deck.wordCount} từ · {deck.lang}
+					</p>
 				</div>
-				<p className="mt-0.5 font-mono text-[11px] text-muted-foreground">
-					{deck.wordCount} từ · {deck.lang}
-				</p>
 			</div>
 			<div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
 				{canCopyStudentLink && onCopyLink ? (
@@ -326,7 +359,7 @@ function DeckListRow({
  *   kết hợp bộ lọc nhóm bộ từ.
  */
 export function VocabDeckList({ classId = null }: { classId?: string | null }) {
-	const { data, dispatch } = useData();
+	const { data, dispatch, refresh } = useData();
 	const targetClassId =
 		typeof classId === "string" && classId.length > 0 ? classId : null;
 	const isHubMode = targetClassId === null;
@@ -497,6 +530,18 @@ export function VocabDeckList({ classId = null }: { classId?: string | null }) {
 	const [libraryOpen, setLibraryOpen] = useState(false);
 	const [csvImportOpen, setCsvImportOpen] = useState(false);
 	const [groupManagerOpen, setGroupManagerOpen] = useState(false);
+	const [groupManagerInitialAction, setGroupManagerInitialAction] =
+		useState<VocabGroupManagerModalProps["initialAction"]>(null);
+	const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(
+		() => new Set(),
+	);
+	const [selectedDeckIds, setSelectedDeckIds] = useState<Set<string>>(
+		() => new Set(),
+	);
+	const [bulkMoveOpen, setBulkMoveOpen] = useState(false);
+	const [bulkMoveTargetGroupId, setBulkMoveTargetGroupId] = useState("");
+	const [bulkMoveSaving, setBulkMoveSaving] = useState(false);
+	const [bulkMoveError, setBulkMoveError] = useState<string | null>(null);
 	const [newTitle, setNewTitle] = useState("");
 	const [newLessonNumber, setNewLessonNumber] = useState("");
 	const [newTopic, setNewTopic] = useState("");
@@ -605,9 +650,255 @@ export function VocabDeckList({ classId = null }: { classId?: string | null }) {
 		setNewGroupId("");
 	};
 
+	const openCreateModal = (preselectedGroupId?: string) => {
+		setNewTitle("");
+		setNewLessonNumber("");
+		setNewTopic("");
+		const validId =
+			preselectedGroupId && groupNameById.has(preselectedGroupId)
+				? preselectedGroupId
+				: "";
+		setNewGroupId(validId);
+		setCreateOpen(true);
+	};
+
 	const closeCreateModal = () => {
 		setCreateOpen(false);
 		resetCreateForm();
+	};
+
+	const activeFilterGroupId =
+		effectiveGroupFilter !== "all" &&
+		effectiveGroupFilter !== "ungrouped" &&
+		groupNameById.has(effectiveGroupFilter)
+			? effectiveGroupFilter
+			: "";
+
+	const folderSections = useMemo(
+		() => groupTeacherVocabDecks(filteredDecks, sortedGroups),
+		[filteredDecks, sortedGroups],
+	);
+
+	// Reset folder collapse, selection & bulk modal when switching hub/class scope.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: reset scoped UI state when targetClassId changes
+	useEffect(() => {
+		setCollapsedFolders(new Set());
+		setSelectedDeckIds(new Set());
+		setBulkMoveOpen(false);
+		setBulkMoveError(null);
+	}, [targetClassId]);
+
+	// Prune selection against visible decks so hidden/filtered decks are never moved implicitly.
+	useEffect(() => {
+		if (bulkMoveSaving) return;
+		const visibleIds = new Set(filteredDecks.map((d) => d.id));
+		setSelectedDeckIds((prev) => {
+			if (prev.size === 0) return prev;
+			let changed = false;
+			const next = new Set<string>();
+			for (const id of prev) {
+				if (visibleIds.has(id)) {
+					next.add(id);
+				} else {
+					changed = true;
+				}
+			}
+			return changed ? next : prev;
+		});
+	}, [filteredDecks, bulkMoveSaving]);
+
+	useEffect(() => {
+		if (!bulkMoveSaving && !bulkMoveError && selectedDeckIds.size === 0) {
+			setBulkMoveOpen(false);
+		}
+	}, [bulkMoveSaving, bulkMoveError, selectedDeckIds.size]);
+
+	const toggleFolderExpanded = (folderKey: string) => {
+		setCollapsedFolders((prev) => {
+			const next = new Set(prev);
+			if (next.has(folderKey)) {
+				next.delete(folderKey);
+			} else {
+				next.add(folderKey);
+			}
+			return next;
+		});
+	};
+
+	const allFoldersCollapsed =
+		folderSections.length >= 2 &&
+		effectiveGroupFilter === "all" &&
+		folderSections.every((section) => collapsedFolders.has(section.key));
+
+	const handleToggleAllFolders = () => {
+		if (allFoldersCollapsed) {
+			setCollapsedFolders(new Set());
+		} else {
+			setCollapsedFolders(new Set(folderSections.map((s) => s.key)));
+		}
+	};
+
+	const handleToggleDeckSelect = (deckId: string) => {
+		setSelectedDeckIds((prev) => {
+			const next = new Set(prev);
+			if (next.has(deckId)) {
+				next.delete(deckId);
+			} else {
+				next.add(deckId);
+			}
+			return next;
+		});
+	};
+
+	const handleToggleFolderSelect = (
+		folderDecks: readonly KernelVocabDeckRow[],
+	) => {
+		setSelectedDeckIds((prev) => {
+			const allSelected =
+				folderDecks.length > 0 && folderDecks.every((d) => prev.has(d.id));
+			const next = new Set(prev);
+			if (allSelected) {
+				for (const d of folderDecks) next.delete(d.id);
+			} else {
+				for (const d of folderDecks) next.add(d.id);
+			}
+			return next;
+		});
+	};
+
+	const handleSelectAllFiltered = () => {
+		setSelectedDeckIds(new Set(filteredDecks.map((d) => d.id)));
+	};
+
+	const handleClearSelection = () => {
+		setSelectedDeckIds(new Set());
+	};
+
+	const openBulkMoveModal = () => {
+		if (selectedDeckIds.size === 0) return;
+		setBulkMoveTargetGroupId(activeFilterGroupId);
+		setBulkMoveError(null);
+		setBulkMoveOpen(true);
+	};
+
+	const effectiveBulkMoveGroupId =
+		bulkMoveTargetGroupId.length > 0 && groupNameById.has(bulkMoveTargetGroupId)
+			? bulkMoveTargetGroupId
+			: null;
+
+	const isBulkMoveNoop = areAllSelectedDecksInGroup(
+		filteredDecks,
+		selectedDeckIds,
+		effectiveBulkMoveGroupId,
+	);
+
+	const handleBulkMoveSubmit = async () => {
+		if (bulkMoveSaving || selectedDeckIds.size === 0 || isBulkMoveNoop) return;
+		const targetGroupId = effectiveBulkMoveGroupId;
+		const targetGroupLabel = targetGroupId
+			? (groupNameById.get(targetGroupId) ?? "thư mục đã chọn")
+			: "Chưa phân nhóm";
+		const targetDeckIds = filteredDecks
+			.filter((d) => selectedDeckIds.has(d.id))
+			.map((d) => d.id);
+		const batches = chunkBulkMoveDeckIds(targetDeckIds);
+		if (batches.length === 0) return;
+
+		setBulkMoveSaving(true);
+		setBulkMoveError(null);
+		try {
+			if (batches.length === 1 && batches[0]) {
+				const res = await dispatch({
+					type: "move-vocab-decks-group",
+					payload: { deckIds: batches[0], groupId: targetGroupId },
+				});
+				if (res.kind === "refreshed") {
+					setSelectedDeckIds(new Set());
+					setBulkMoveOpen(false);
+					toast.success(
+						`Đã chuyển ${batches[0].length} bộ từ sang "${targetGroupLabel}".`,
+					);
+					return;
+				}
+				if (res.kind === "committed") {
+					setSelectedDeckIds(new Set());
+					const msg =
+						"Đã lưu thay đổi nhưng chưa đồng bộ danh sách — vui lòng tải lại trang.";
+					toast.warning(msg);
+					setBulkMoveError(msg);
+					return;
+				}
+				const msg =
+					res.kind === "definite-failure"
+						? res.reason
+							? `Không thể chuyển bộ từ (${res.reason}).`
+							: "Không thể chuyển bộ từ. Vui lòng thử lại."
+						: "Không rõ kết quả mạng — hãy kiểm tra danh sách bộ từ trước khi thử lại.";
+				toast.error(msg);
+				setBulkMoveError(msg);
+				return;
+			}
+
+			const remaining = new Set(targetDeckIds);
+			const totalTargetDecks = targetDeckIds.length;
+			let movedDecks = 0;
+
+			for (const batchIds of batches) {
+				const res = await dispatch(
+					{
+						type: "move-vocab-decks-group",
+						payload: { deckIds: batchIds, groupId: targetGroupId },
+					},
+					{ skipRefresh: true },
+				);
+
+				if (res.kind === "committed" || res.kind === "refreshed") {
+					for (const id of batchIds) {
+						remaining.delete(id);
+					}
+					movedDecks += batchIds.length;
+					setSelectedDeckIds(new Set(remaining));
+					continue;
+				}
+
+				if (movedDecks > 0 || res.kind === "outcome-unknown") {
+					await refresh();
+				}
+
+				const msg =
+					movedDecks > 0
+						? res.kind === "outcome-unknown"
+							? `Đã chuyển ${movedDecks}/${totalTargetDecks} bộ, nhưng không rõ kết quả mạng ở lượt tiếp theo (${remaining.size} bộ còn lại) — hãy kiểm tra danh sách bộ từ trước khi thử lại.`
+							: `Đã chuyển ${movedDecks}/${totalTargetDecks} bộ — còn ${remaining.size} bộ chưa chuyển được${
+									res.reason ? ` (${res.reason})` : ""
+								}. Hãy bấm thử lại cho phần còn lại.`
+						: res.kind === "definite-failure"
+							? res.reason
+								? `Không thể chuyển bộ từ (${res.reason}).`
+								: "Không thể chuyển bộ từ. Vui lòng thử lại."
+							: "Không rõ kết quả mạng — hãy kiểm tra danh sách bộ từ trước khi thử lại.";
+				toast.error(msg);
+				setBulkMoveError(msg);
+				return;
+			}
+
+			const refreshed = await refresh();
+			if (!refreshed) {
+				const msg =
+					"Đã chuyển bộ từ nhưng chưa xác nhận danh sách — vui lòng tải lại trang.";
+				toast.warning(msg);
+				setBulkMoveError(msg);
+				return;
+			}
+
+			setSelectedDeckIds(new Set());
+			setBulkMoveOpen(false);
+			toast.success(
+				`Đã chuyển ${totalTargetDecks} bộ từ sang "${targetGroupLabel}".`,
+			);
+		} finally {
+			setBulkMoveSaving(false);
+		}
 	};
 
 	const openRenameModal = (deck: KernelVocabDeckRow) => {
@@ -765,7 +1056,10 @@ export function VocabDeckList({ classId = null }: { classId?: string | null }) {
 						size="sm"
 						variant="secondary"
 						data-testid="vocab-manage-groups-btn"
-						onClick={() => setGroupManagerOpen(true)}
+						onClick={() => {
+							setGroupManagerInitialAction(null);
+							setGroupManagerOpen(true);
+						}}
 					>
 						Quản lý nhóm
 					</Button>
@@ -785,7 +1079,10 @@ export function VocabDeckList({ classId = null }: { classId?: string | null }) {
 					>
 						Thêm từ thư viện
 					</Button>
-					<Button size="sm" onClick={() => setCreateOpen(true)}>
+					<Button
+						size="sm"
+						onClick={() => openCreateModal(activeFilterGroupId)}
+					>
 						Tạo bộ từ
 					</Button>
 				</div>
@@ -840,17 +1137,84 @@ export function VocabDeckList({ classId = null }: { classId?: string | null }) {
 							</span>
 						) : null}
 					</div>
-					{hasActiveFilter && filteredDecks.length > 0 ? (
+					<div className="flex flex-wrap items-center gap-2">
+						{folderSections.length >= 2 && effectiveGroupFilter === "all" ? (
+							<Button
+								type="button"
+								size="sm"
+								variant="ghost"
+								data-testid="vocab-folders-toggle-all"
+								onClick={handleToggleAllFolders}
+							>
+								{allFoldersCollapsed ? "Mở rộng tất cả" : "Thu gọn tất cả"}
+							</Button>
+						) : null}
+						{hasActiveFilter && filteredDecks.length > 0 ? (
+							<Button
+								type="button"
+								size="sm"
+								variant="ghost"
+								data-testid="vocab-deck-group-filter-clear"
+								onClick={handleClearFilters}
+							>
+								Xóa bộ lọc
+							</Button>
+						) : null}
+					</div>
+				</div>
+			) : folderSections.length >= 2 && effectiveGroupFilter === "all" ? (
+				<div className="mt-4 flex justify-end">
+					<Button
+						type="button"
+						size="sm"
+						variant="ghost"
+						data-testid="vocab-folders-toggle-all"
+						onClick={handleToggleAllFolders}
+					>
+						{allFoldersCollapsed ? "Mở rộng tất cả" : "Thu gọn tất cả"}
+					</Button>
+				</div>
+			) : null}
+
+			{selectedDeckIds.size > 0 ? (
+				<div
+					data-testid="vocab-bulk-action-bar"
+					className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/60 px-3.5 py-2.5"
+				>
+					<span className="font-medium text-foreground text-sm tabular-nums">
+						Đã chọn {selectedDeckIds.size} bộ từ
+					</span>
+					<div className="flex flex-wrap items-center gap-2">
+						{selectedDeckIds.size < filteredDecks.length ? (
+							<Button
+								type="button"
+								size="sm"
+								variant="secondary"
+								data-testid="vocab-bulk-select-all"
+								onClick={handleSelectAllFiltered}
+							>
+								Chọn tất cả ({filteredDecks.length})
+							</Button>
+						) : null}
 						<Button
 							type="button"
 							size="sm"
 							variant="ghost"
-							data-testid="vocab-deck-group-filter-clear"
-							onClick={handleClearFilters}
+							data-testid="vocab-bulk-clear-selection"
+							onClick={handleClearSelection}
 						>
-							Xóa bộ lọc
+							Bỏ chọn
 						</Button>
-					) : null}
+						<Button
+							type="button"
+							size="sm"
+							data-testid="vocab-bulk-move-btn"
+							onClick={openBulkMoveModal}
+						>
+							<FolderInput aria-hidden="true" className="size-3.5" />
+							Chuyển vào thư mục
+						</Button>
+					</div>
 				</div>
 			) : null}
 
@@ -893,47 +1257,198 @@ export function VocabDeckList({ classId = null }: { classId?: string | null }) {
 							? "Không có bộ từ nào trong nhóm đã chọn."
 							: "Không có bộ từ nào khớp bộ lọc đã chọn."}
 					</p>
-					<Button
-						type="button"
-						size="sm"
-						variant="secondary"
-						data-testid="vocab-deck-group-filter-clear"
-						onClick={handleClearFilters}
-					>
-						Xóa bộ lọc
-					</Button>
+					<div className="flex flex-wrap items-center gap-2">
+						<Button
+							type="button"
+							size="sm"
+							variant="secondary"
+							data-testid="vocab-deck-group-filter-clear"
+							onClick={handleClearFilters}
+						>
+							Xóa bộ lọc
+						</Button>
+						{activeFilterGroupId ? (
+							<Button
+								type="button"
+								size="sm"
+								variant="outline"
+								data-testid="vocab-empty-group-add-deck"
+								onClick={() => openCreateModal(activeFilterGroupId)}
+							>
+								<Plus aria-hidden="true" className="size-3.5" />
+								Thêm bộ từ vào nhóm này
+							</Button>
+						) : null}
+					</div>
 				</div>
 			) : (
-				<div className="mt-4 divide-y divide-border rounded-md border border-border">
-					{filteredDecks.map((deck) => {
-						const sourceBadgeLabel =
-							deck.classId === null
-								? "Riêng"
-								: `Lớp ${classNameById.get(deck.classId) ?? deck.classId}`;
-						const groupName = deck.groupId
-							? (groupNameById.get(deck.groupId) ?? null)
-							: null;
-						const canCopyStudentLink =
-							typeof deck.classId === "string" &&
-							deck.classId.trim().length > 0;
+				<div className="mt-4 space-y-3">
+					{folderSections.map((folder) => {
+						const isExpanded =
+							effectiveGroupFilter !== "all" ||
+							!collapsedFolders.has(folder.key);
+						const selectedInFolder = folder.decks.filter((d) =>
+							selectedDeckIds.has(d.id),
+						).length;
+						const allFolderSelected =
+							folder.decks.length > 0 &&
+							selectedInFolder === folder.decks.length;
+						const someFolderSelected =
+							selectedInFolder > 0 && selectedInFolder < folder.decks.length;
+						const panelId = `vocab-folder-panel-${folder.key}`;
+
 						return (
-							<DeckListRow
-								key={deck.id}
-								deck={deck}
-								sourceBadgeLabel={sourceBadgeLabel}
-								groupName={groupName}
-								pendingCount={pendingCountByDeckId.get(deck.id) ?? 0}
-								copied={copiedDeckId === deck.id}
-								onCopyLink={
-									canCopyStudentLink
-										? (target) => void handleCopyDeckLink(target)
-										: undefined
-								}
-								onSuggest={setSuggestingDeck}
-								onRename={openRenameModal}
-								onEdit={setEditingDeckId}
-								onDelete={setDeletingDeck}
-							/>
+							<section
+								key={folder.key}
+								data-testid={`vocab-folder-section-${folder.key}`}
+								className="overflow-hidden rounded-lg border border-border bg-card"
+							>
+								<div className="flex flex-col gap-2 border-border bg-muted/40 px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+									<div className="flex min-w-0 items-center gap-2.5 sm:flex-1">
+										<input
+											type="checkbox"
+											ref={(el) => {
+												if (el) {
+													el.indeterminate = someFolderSelected;
+												}
+											}}
+											checked={allFolderSelected}
+											data-testid={`vocab-folder-select-${folder.key}`}
+											aria-label={`Chọn tất cả bộ từ trong thư mục ${folder.name}`}
+											onChange={() => handleToggleFolderSelect(folder.decks)}
+											className="size-4 flex-none cursor-pointer rounded accent-primary focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+										/>
+										<button
+											type="button"
+											aria-expanded={isExpanded}
+											aria-controls={panelId}
+											data-testid={`vocab-folder-toggle-${folder.key}`}
+											onClick={() => toggleFolderExpanded(folder.key)}
+											className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md px-1 py-0.5 text-left transition-colors hover:bg-accent/60 focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
+										>
+											{isExpanded ? (
+												<ChevronDown
+													aria-hidden="true"
+													className="size-4 shrink-0 text-muted-foreground"
+												/>
+											) : (
+												<ChevronRight
+													aria-hidden="true"
+													className="size-4 shrink-0 text-muted-foreground"
+												/>
+											)}
+											{isExpanded ? (
+												<FolderOpen
+													aria-hidden="true"
+													className="size-4 shrink-0 text-foreground"
+												/>
+											) : (
+												<Folder
+													aria-hidden="true"
+													className="size-4 shrink-0 text-muted-foreground"
+												/>
+											)}
+											<span className="min-w-0 max-w-full truncate font-semibold text-foreground text-sm">
+												{folder.name}
+											</span>
+											<span className="shrink-0 font-mono text-muted-foreground text-xs tabular-nums">
+												{folder.decks.length} bộ từ · {folder.totalWords} từ
+											</span>
+										</button>
+									</div>
+									<div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 pl-6 sm:shrink-0 sm:pl-0">
+										<Button
+											type="button"
+											size="sm"
+											variant="secondary"
+											data-testid={`vocab-folder-add-deck-${folder.key}`}
+											aria-label={`Thêm bộ từ vào ${folder.name}`}
+											onClick={() => openCreateModal(folder.groupId ?? "")}
+										>
+											<Plus aria-hidden="true" className="size-3.5" />
+											Thêm bộ từ
+										</Button>
+										{!folder.isUngrouped && folder.groupId ? (
+											<>
+												<Button
+													type="button"
+													size="sm"
+													variant="ghost"
+													data-testid={`vocab-folder-rename-${folder.groupId}`}
+													aria-label={`Đổi tên nhóm ${folder.name}`}
+													onClick={() => {
+														if (!folder.groupId) return;
+														setGroupManagerInitialAction({
+															type: "rename",
+															groupId: folder.groupId,
+														});
+														setGroupManagerOpen(true);
+													}}
+												>
+													Đổi tên
+												</Button>
+												<Button
+													type="button"
+													size="sm"
+													variant="ghost"
+													data-testid={`vocab-folder-delete-${folder.groupId}`}
+													aria-label={`Xoá nhóm ${folder.name}`}
+													onClick={() => {
+														if (!folder.groupId) return;
+														setGroupManagerInitialAction({
+															type: "delete",
+															groupId: folder.groupId,
+														});
+														setGroupManagerOpen(true);
+													}}
+												>
+													Xoá
+												</Button>
+											</>
+										) : null}
+									</div>
+								</div>
+								{isExpanded ? (
+									<div
+										id={panelId}
+										className="divide-y divide-border border-border border-t"
+									>
+										{folder.decks.map((deck) => {
+											const sourceBadgeLabel =
+												deck.classId === null
+													? "Riêng"
+													: `Lớp ${classNameById.get(deck.classId) ?? deck.classId}`;
+											const groupName = deck.groupId
+												? (groupNameById.get(deck.groupId) ?? null)
+												: null;
+											const canCopyStudentLink =
+												typeof deck.classId === "string" &&
+												deck.classId.trim().length > 0;
+											return (
+												<DeckListRow
+													key={deck.id}
+													deck={deck}
+													sourceBadgeLabel={sourceBadgeLabel}
+													groupName={groupName}
+													pendingCount={pendingCountByDeckId.get(deck.id) ?? 0}
+													copied={copiedDeckId === deck.id}
+													selected={selectedDeckIds.has(deck.id)}
+													onToggleSelect={handleToggleDeckSelect}
+													onCopyLink={
+														canCopyStudentLink
+															? (target) => void handleCopyDeckLink(target)
+															: undefined
+													}
+													onSuggest={setSuggestingDeck}
+													onRename={openRenameModal}
+													onEdit={setEditingDeckId}
+													onDelete={setDeletingDeck}
+												/>
+											);
+										})}
+									</div>
+								) : null}
+							</section>
 						);
 					})}
 				</div>
@@ -1066,8 +1581,71 @@ export function VocabDeckList({ classId = null }: { classId?: string | null }) {
 
 			<VocabGroupManagerModal
 				open={groupManagerOpen}
-				onClose={() => setGroupManagerOpen(false)}
+				initialAction={groupManagerInitialAction}
+				onClose={() => {
+					setGroupManagerOpen(false);
+					setGroupManagerInitialAction(null);
+				}}
 			/>
+
+			<Modal
+				open={bulkMoveOpen}
+				onClose={() => {
+					if (!bulkMoveSaving) {
+						setBulkMoveOpen(false);
+					}
+				}}
+				title="Chuyển bộ từ vào thư mục"
+				description={`Chọn thư mục đích cho ${selectedDeckIds.size} bộ từ đang chọn.`}
+				footer={
+					<>
+						<Button
+							type="button"
+							variant="secondary"
+							disabled={bulkMoveSaving}
+							onClick={() => setBulkMoveOpen(false)}
+						>
+							Hủy
+						</Button>
+						{selectedDeckIds.size > 0 || !bulkMoveError ? (
+							<Button
+								type="button"
+								data-testid="vocab-bulk-move-submit"
+								disabled={
+									bulkMoveSaving || selectedDeckIds.size === 0 || isBulkMoveNoop
+								}
+								onClick={() => void handleBulkMoveSubmit()}
+							>
+								{bulkMoveSaving
+									? "Đang chuyển..."
+									: `Chuyển ${selectedDeckIds.size} bộ từ`}
+							</Button>
+						) : null}
+					</>
+				}
+			>
+				<div data-testid="vocab-bulk-move-modal" className="space-y-3">
+					<VocabGroupSelectField
+						groups={data.vocabGroups}
+						value={bulkMoveTargetGroupId}
+						onChange={(nextGroupId) => {
+							setBulkMoveTargetGroupId(nextGroupId);
+							if (bulkMoveError) setBulkMoveError(null);
+						}}
+						disabled={bulkMoveSaving}
+						testIdPrefix="vocab-bulk-move-group"
+					/>
+					{bulkMoveError ? (
+						<p
+							role="alert"
+							data-testid="vocab-bulk-move-error"
+							className="text-destructive text-xs"
+						>
+							{bulkMoveError}
+						</p>
+					) : null}
+				</div>
+			</Modal>
 
 			{editingDeckId ? (
 				<VocabDeckEditorDialog
@@ -1094,6 +1672,7 @@ export function VocabDeckList({ classId = null }: { classId?: string | null }) {
 				open={csvImportOpen}
 				mode="create-decks"
 				classId={targetClassId}
+				defaultGroupId={activeFilterGroupId}
 				onClose={() => setCsvImportOpen(false)}
 			/>
 			<div

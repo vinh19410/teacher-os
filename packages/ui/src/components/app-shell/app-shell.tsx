@@ -52,7 +52,7 @@ export function AppShell({
 	linkComponent?: ShellLinkComponent;
 	navLabel?: string;
 	logo?: ReactNode;
-	footerSlot?: ReactNode;
+	footerSlot?: ReactNode | ((ctx: { closeDrawer: () => void }) => ReactNode);
 	/** Thu gọn desktop thành rail (web) — student không truyền. */
 	collapsed?: boolean;
 	onToggleCollapse?: () => void;
@@ -130,6 +130,8 @@ export function AppShell({
 	}, [mobileOpen]);
 
 	const closeDrawer = () => setMobileOpen(false);
+	const resolvedFooterSlot =
+		typeof footerSlot === "function" ? footerSlot({ closeDrawer }) : footerSlot;
 
 	const shell = (
 		<div
@@ -178,7 +180,7 @@ export function AppShell({
 					collapsed={collapsed}
 					navLabel={navLabel}
 					logo={logo}
-					footerSlot={footerSlot}
+					footerSlot={resolvedFooterSlot}
 					className="h-full"
 				/>
 			</aside>

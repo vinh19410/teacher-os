@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import * as Cloudflare from "@alchemy.run/cloudflare";
@@ -348,6 +349,17 @@ export default Alchemy.Stack(
 	Effect.gen(function* () {
 		const serverWorker = yield* server;
 		const aiEnabled = yield* aiEnabledConfig;
+		// Track root CHANGELOG.md content changes in lmsWorker's Alchemy state/memo
+		// without hashing the whole repo root or injecting VITE_* client defines.
+		const changelogSha256 = createHash("sha256")
+			.update(
+				readFileSync(
+					fileURLToPath(new URL("../../CHANGELOG.md", import.meta.url).href),
+					"utf8",
+				),
+			)
+			.digest("hex")
+			.slice(0, 16);
 		const lmsWorker = yield* Cloudflare.Website.Vite("lms", {
 			compatibility: { date: WORKER_COMPATIBILITY_DATE },
 			rootDir: "../../apps/lms",
@@ -384,6 +396,7 @@ export default Alchemy.Stack(
 					: serverWorker.url.as<string>(),
 				VITE_AI_ENABLED: aiEnabled,
 				VITE_STUDENT_PRACTICE_ENABLED: studentPracticeEnabled,
+				CHANGELOG_SHA256: changelogSha256,
 			},
 			dev: {
 				port: 8001,

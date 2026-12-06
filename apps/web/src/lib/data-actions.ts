@@ -385,6 +385,14 @@ export type KernelAction =
 			};
 	  }
 	| {
+			/** Chuyển một hoặc nhiều bộ từ vựng sang thư mục/nhóm khác (hoặc bỏ phân nhóm). */
+			type: "move-vocab-decks-group";
+			payload: {
+				deckIds: string[];
+				groupId: string | null;
+			};
+	  }
+	| {
 			/** Xoá bộ từ vựng (deck + words + cards trong 1 db.batch server-side). */
 			type: "delete-vocab-deck";
 			deckId: string;

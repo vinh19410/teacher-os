@@ -62,8 +62,11 @@ const ROUTE_CRUMBS: Record<string, string[]> = {
 	"/_auth/vocab/": ["Từ vựng"],
 	"/_auth/syllabus": ["Giáo trình"],
 	"/_auth/syllabus/$syllabusId": ["Giáo trình"],
+	"/_auth/templates": ["Mẫu tin nhắn"],
+	"/_auth/templates/": ["Mẫu tin nhắn"],
 	"/_auth/reports": ["Báo cáo phụ huynh"],
 	"/_auth/profile": ["Hồ sơ"],
+	"/_auth/changelog": ["Nhật ký cập nhật"],
 };
 
 const ORG_NAME = "Cô Mỹ Dạy Tiếng Anh";
@@ -238,11 +241,11 @@ function AppShellFrame({
 			linkComponent={TeacherShellLink}
 			navLabel="Điều hướng chính"
 			logo={<BrandMark />}
-			footerSlot={
-				<div className={cn("px-2 pt-1", collapsed && "lg:sr-only")}>
-					<VersionBadge />
+			footerSlot={({ closeDrawer }) => (
+				<div className={cn("px-2 pt-1", collapsed && "lg:hidden")}>
+					<VersionBadge onNavigate={closeDrawer} />
 				</div>
-			}
+			)}
 			collapsed={collapsed}
 			onToggleCollapse={onToggleCollapse}
 			dismissOnKeyChange={pathname}

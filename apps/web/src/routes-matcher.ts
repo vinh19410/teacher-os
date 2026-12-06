@@ -10,6 +10,7 @@ export const VALID_EXACT_ROUTES: Record<string, true> = {
 	"/dashboard": true,
 	"/attendance": true,
 	"/profile": true,
+	"/changelog": true,
 	"/reports": true,
 	"/schedule": true,
 	"/tuition": true,
@@ -35,6 +36,8 @@ export const VALID_EXACT_ROUTES: Record<string, true> = {
 	"/vocab": true,
 	// Ngân hàng tài liệu chung của trung tâm.
 	"/materials": true,
+	// Ngân hàng mẫu tin nhắn (Học phí, Feedback, Bài học daily).
+	"/templates": true,
 };
 
 /**

@@ -5,14 +5,18 @@ import {
 	canManageClassStatus,
 	canPublishGrade,
 	canReadMaterials,
+	canReadMessageTemplates,
 	canReviewGrade,
 	canWriteMaterials,
+	canWriteMessageTemplates,
 	FINANCE_ROLES,
 	GRADING_PUBLISH_ROLES,
 	GRADING_REVIEW_ROLES,
 	isPathForRole,
 	MATERIAL_READ_ROLES,
 	MATERIAL_WRITE_ROLES,
+	MESSAGE_TEMPLATE_READ_ROLES,
+	MESSAGE_TEMPLATE_WRITE_ROLES,
 	ROLE_HOME_PATH,
 	resolveAllowlistRole,
 	resolvePostAuthRedirect,
@@ -614,5 +618,49 @@ describe("resolveAllowlistRole", () => {
 		expect(resolveAllowlistRole(null, {})).toBe("student");
 		expect(resolveAllowlistRole(undefined, {})).toBe("student");
 		expect(resolveAllowlistRole("anyone@example.com", {})).toBe("student");
+	});
+});
+
+describe("canReadMessageTemplates & canWriteMessageTemplates", () => {
+	test("exposes independent fail-closed role lists for message templates", () => {
+		expect(MESSAGE_TEMPLATE_WRITE_ROLES).toEqual([
+			"teacher",
+			"owner",
+			"admin",
+			"class_teacher",
+		]);
+		expect(MESSAGE_TEMPLATE_READ_ROLES).toEqual([
+			"teacher",
+			"owner",
+			"admin",
+			"class_teacher",
+			"ta",
+		]);
+	});
+
+	test("canReadMessageTemplates allows org staff including ta and rejects others fail-closed", () => {
+		for (const role of ["teacher", "owner", "admin", "class_teacher", "ta"]) {
+			expect(canReadMessageTemplates(role), role).toBe(true);
+		}
+		for (const role of [null, undefined, "", "student", "unknown", "TEACHER"]) {
+			expect(canReadMessageTemplates(role), String(role)).toBe(false);
+		}
+	});
+
+	test("canWriteMessageTemplates allows teacher/owner/admin/class_teacher and blocks ta fail-closed", () => {
+		for (const role of ["teacher", "owner", "admin", "class_teacher"]) {
+			expect(canWriteMessageTemplates(role), role).toBe(true);
+		}
+		for (const role of [
+			"ta",
+			null,
+			undefined,
+			"",
+			"student",
+			"unknown",
+			"TA",
+		]) {
+			expect(canWriteMessageTemplates(role), String(role)).toBe(false);
+		}
 	});
 });

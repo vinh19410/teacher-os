@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { defineConfig } from "vitest/config";
+import { changelogRawPlugin } from "./src/lib/changelog-plugin";
 
 // @teacher-os/env/web validates VITE_SERVER_URL at import time. Tests must
 // not depend on a developer .env (fresh worktrees/CI have none). Set it on
@@ -22,6 +23,9 @@ const isCi =
 	process.env.CI !== "false";
 
 export default defineConfig({
+	plugins: [
+		changelogRawPlugin(path.resolve(import.meta.dirname, "../../CHANGELOG.md")),
+	],
 	define: {
 		__APP_VERSION__: JSON.stringify(rootPkg.version ?? "0.0.0"),
 	},

@@ -5,11 +5,14 @@ import {
 	backButtonVariants,
 } from "@teacher-os/ui/components/back-button";
 import { PaymentQrPanel } from "@teacher-os/ui/components/payments/payment-qr-panel";
+import { MessageSquareText } from "lucide-react";
+import { useState } from "react";
 import {
 	InvoicePaymentActions,
 	useInvoicePayment,
 	usePaidAmountWatch,
 } from "@/components/modals/invoice-payment-modal";
+import { TemplateComposerModal } from "@/components/templates/template-composer-modal";
 import { InvoiceStatusCell } from "@/components/tuition/invoice-status-cell";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -140,6 +143,7 @@ function InvoiceDetailContent() {
 	const txRows = transactions.data ?? [];
 
 	const backSearch = { ky: ky ?? "month" };
+	const [templateModalOpen, setTemplateModalOpen] = useState(false);
 
 	return (
 		<div>
@@ -165,24 +169,35 @@ function InvoiceDetailContent() {
 					</span>
 				}
 				action={
-					inv.status !== "paid" ? (
+					<div className="flex flex-wrap items-center gap-2">
 						<Button
-							disabled={busy || isPending(inv.id)}
-							onClick={() =>
-								void run(
-									inv.id,
-									{
-										type: "mark-invoice-paid",
-										invoiceId: inv.id,
-										method: inv.method === "—" ? "CK" : inv.method,
-									},
-									"Đã ghi nhận thanh toán.",
-								)
-							}
+							type="button"
+							variant="outline"
+							onClick={() => setTemplateModalOpen(true)}
+							data-testid="invoice-open-template-btn"
 						>
-							{isPending(inv.id) ? "Đang lưu…" : "Đã nhận"}
+							<MessageSquareText aria-hidden="true" className="h-4 w-4" />
+							Soạn tin học phí
 						</Button>
-					) : undefined
+						{inv.status !== "paid" && (
+							<Button
+								disabled={busy || isPending(inv.id)}
+								onClick={() =>
+									void run(
+										inv.id,
+										{
+											type: "mark-invoice-paid",
+											invoiceId: inv.id,
+											method: inv.method === "—" ? "CK" : inv.method,
+										},
+										"Đã ghi nhận thanh toán.",
+									)
+								}
+							>
+								{isPending(inv.id) ? "Đang lưu…" : "Đã nhận"}
+							</Button>
+						)}
+					</div>
 				}
 			/>
 
@@ -357,6 +372,21 @@ function InvoiceDetailContent() {
 					)}
 				</div>
 			</Card>
+			{templateModalOpen && (
+				<TemplateComposerModal
+					key={inv.id}
+					open
+					onClose={() => setTemplateModalOpen(false)}
+					initialCategory="tuition"
+					lockedCategory="tuition"
+					lockedInvoice
+					initialStudentId={inv.sid}
+					initialClassId={cls?.id}
+					initialInvoiceId={inv.id}
+					prefetchedPayment={payment.data}
+					prefetchedPayLink={payLink}
+				/>
+			)}
 		</div>
 	);
 }

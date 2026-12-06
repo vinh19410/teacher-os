@@ -382,6 +382,11 @@ export function kernelCommand(action: KernelAction): KernelRequest {
 				path: "/api/kernel/vocab/decks/rename",
 				body: { ...action.payload },
 			};
+		case "move-vocab-decks-group":
+			return {
+				path: "/api/kernel/vocab/decks/move-group",
+				body: { ...action.payload },
+			};
 		case "delete-vocab-deck":
 			return {
 				path: "/api/kernel/vocab/decks/delete",

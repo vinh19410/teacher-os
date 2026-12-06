@@ -21,6 +21,7 @@ describe("routes-matcher", () => {
 			"/dashboard",
 			"/attendance",
 			"/profile",
+			"/changelog",
 			"/reports",
 			"/schedule",
 			"/tuition",
@@ -39,6 +40,7 @@ describe("routes-matcher", () => {
 			"/courses",
 			"/syllabus",
 			"/vocab",
+			"/templates",
 		];
 
 		for (const route of validStaticRoutes) {

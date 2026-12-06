@@ -9,6 +9,7 @@ import {
 	enrollment,
 	vocabCard,
 	vocabDeck,
+	vocabGroup,
 	vocabLibraryCourse,
 	vocabLibraryDeck,
 	vocabLibraryWord,
@@ -50,6 +51,9 @@ export interface AccessibleStudentDeck {
 	classId: string | null;
 	className: string;
 	source: "class" | "suggested" | "library";
+	groupId?: string | null;
+	groupName?: string | null;
+	courseId?: string | null;
 	createdAt: Date;
 	sortOrder?: number;
 }
@@ -124,6 +128,8 @@ export async function loadStudentAccessibleDecks(
 				title: vocabDeck.title,
 				classId: vocabDeck.classId,
 				className: classTable.name,
+				groupId: vocabGroup.id,
+				groupName: vocabGroup.name,
 				createdAt: vocabDeck.createdAt,
 			})
 			.from(vocabDeck)
@@ -133,6 +139,13 @@ export async function loadStudentAccessibleDecks(
 				and(
 					eq(enrollment.classId, vocabDeck.classId),
 					eq(enrollment.orgId, vocabDeck.orgId),
+				),
+			)
+			.leftJoin(
+				vocabGroup,
+				and(
+					eq(vocabDeck.groupId, vocabGroup.id),
+					eq(vocabGroup.orgId, vocabDeck.orgId),
 				),
 			)
 			.where(
@@ -148,6 +161,8 @@ export async function loadStudentAccessibleDecks(
 				deckId: vocabDeck.id,
 				title: vocabDeck.title,
 				classId: vocabDeck.classId,
+				groupId: vocabGroup.id,
+				groupName: vocabGroup.name,
 				createdAt: vocabDeck.createdAt,
 			})
 			.from(vocabDeck)
@@ -156,6 +171,13 @@ export async function loadStudentAccessibleDecks(
 				and(
 					eq(vocabSuggestion.deckId, vocabDeck.id),
 					eq(vocabSuggestion.orgId, vocabDeck.orgId),
+				),
+			)
+			.leftJoin(
+				vocabGroup,
+				and(
+					eq(vocabDeck.groupId, vocabGroup.id),
+					eq(vocabGroup.orgId, vocabDeck.orgId),
 				),
 			)
 			.where(
@@ -170,6 +192,7 @@ export async function loadStudentAccessibleDecks(
 			.select({
 				deckId: vocabLibraryDeck.id,
 				title: vocabLibraryDeck.title,
+				courseId: vocabLibraryCourse.id,
 				courseName: vocabLibraryCourse.name,
 				sortOrder: vocabLibraryDeck.sortOrder,
 				firstCardCreatedAt: sql<number>`min(${vocabCard.createdAt})`,
@@ -188,6 +211,7 @@ export async function loadStudentAccessibleDecks(
 			.groupBy(
 				vocabLibraryDeck.id,
 				vocabLibraryDeck.title,
+				vocabLibraryCourse.id,
 				vocabLibraryCourse.name,
 				vocabLibraryDeck.sortOrder,
 			)
@@ -206,6 +230,9 @@ export async function loadStudentAccessibleDecks(
 			classId: row.classId,
 			className: row.className,
 			source: "class",
+			groupId: row.groupId ?? null,
+			groupName: row.groupName ?? null,
+			courseId: null,
 			createdAt: row.createdAt,
 		});
 	}
@@ -217,6 +244,9 @@ export async function loadStudentAccessibleDecks(
 			classId: row.classId,
 			className: "",
 			source: "suggested",
+			groupId: row.groupId ?? null,
+			groupName: row.groupName ?? null,
+			courseId: null,
 			createdAt: row.createdAt,
 		});
 	}
@@ -229,6 +259,9 @@ export async function loadStudentAccessibleDecks(
 			classId: null,
 			className: row.courseName,
 			source: "library",
+			groupId: null,
+			groupName: null,
+			courseId: row.courseId,
 			createdAt: new Date(
 				Number.isFinite(firstMs) && firstMs > 0
 					? firstMs

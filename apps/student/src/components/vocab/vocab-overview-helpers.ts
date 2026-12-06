@@ -57,6 +57,7 @@ export interface VocabOverviewSearchState {
 	f?: Exclude<VocabDeckFilter, "all">;
 	lv?: VocabMemoryLevel;
 	q?: string;
+	g?: string;
 }
 
 const CONTROL_OR_BIDI_RE = /[\p{Cc}\p{Cf}]/gu;
@@ -103,6 +104,28 @@ function parseSearchQuery(raw: unknown): string | undefined {
 }
 
 /** Chuẩn hóa query params cho `/practice/vocabulary` (bỏ giá trị mặc định & control/Bidi). */
+function parseFolderParam(raw: unknown): string | undefined {
+	if (typeof raw !== "string") return undefined;
+	const trimmed = raw
+		.replace(CONTROL_OR_BIDI_RE, "")
+		.trim()
+		.slice(0, QUERY_MAX_LEN);
+	if (trimmed === "ungrouped") return trimmed;
+	if (
+		trimmed.startsWith("group:") &&
+		trimmed.slice("group:".length).trim().length > 0
+	) {
+		return trimmed;
+	}
+	if (
+		trimmed.startsWith("library:") &&
+		trimmed.slice("library:".length).trim().length > 0
+	) {
+		return trimmed;
+	}
+	return undefined;
+}
+
 export function parseVocabOverviewSearch(
 	search: Record<string, unknown>,
 ): VocabOverviewSearchState {
@@ -113,6 +136,8 @@ export function parseVocabOverviewSearch(
 	if (lv) next.lv = lv;
 	const q = parseSearchQuery(search.q);
 	if (q) next.q = q;
+	const g = parseFolderParam(search.g);
+	if (g) next.g = g;
 	return next;
 }
 
@@ -173,16 +198,78 @@ export function sortVocabDecks(
 	);
 }
 
+export interface StudentVocabDeckFolderMeta {
+	key: string;
+	name: string;
+	isUngrouped: boolean;
+}
+
+export interface StudentVocabDeckFolder extends StudentVocabDeckFolderMeta {
+	decks: VocabOverviewDeck[];
+	dueCount: number;
+	newCount: number;
+	learnedWords: number;
+	totalWords: number;
+	defaultExpanded: boolean;
+}
+
+export interface StudentVocabDeckGroupResult {
+	hasNamedFolders: boolean;
+	folders: StudentVocabDeckFolder[];
+}
+
+/** Xác định thư mục read-only cho một bộ từ học viên (nhóm giáo viên, khóa thư viện, hoặc Chưa phân nhóm). */
+export function getStudentDeckFolderMeta(
+	deck: Pick<
+		VocabOverviewDeck,
+		"source" | "className" | "courseId" | "groupId" | "groupName"
+	>,
+): StudentVocabDeckFolderMeta {
+	if (deck.source === "library") {
+		const rawLibId =
+			(deck.courseId || deck.className)
+				.replace(CONTROL_OR_BIDI_RE, "")
+				.trim() || "default";
+		const trimmedClass = deck.className.trim();
+		return {
+			key: `library:${rawLibId}`.slice(0, QUERY_MAX_LEN),
+			name: trimmedClass ? `Khóa ${trimmedClass}` : "Thư viện từ vựng",
+			isUngrouped: false,
+		};
+	}
+	const gid = (deck.groupId ?? "").replace(CONTROL_OR_BIDI_RE, "").trim();
+	const gname = deck.groupName?.trim() ?? "";
+	if (gid.length > 0 && gname.length > 0) {
+		return {
+			key: `group:${gid}`.slice(0, QUERY_MAX_LEN),
+			name: gname,
+			isUngrouped: false,
+		};
+	}
+	return {
+		key: "ungrouped",
+		name: "Chưa phân nhóm",
+		isUngrouped: true,
+	};
+}
+
 export function filterVocabDecks(
 	decks: readonly VocabOverviewDeck[],
 	criteria: {
 		filter: VocabDeckFilter;
 		level: VocabMemoryLevel | null;
 		query: string;
+		folderKey?: string | null;
 	},
 ): VocabOverviewDeck[] {
 	const normalizedQuery = normalizeVietnameseSearch(criteria.query);
 	const filtered = decks.filter((deck) => {
+		if (
+			criteria.folderKey &&
+			getStudentDeckFolderMeta(deck).key !== criteria.folderKey
+		) {
+			return false;
+		}
 		if (
 			criteria.filter !== "all" &&
 			getVocabDeckStatus(deck) !== criteria.filter
@@ -197,11 +284,71 @@ export function filterVocabDecks(
 		}
 		if (!normalizedQuery) return true;
 		const haystack = normalizeVietnameseSearch(
-			`${deck.title} ${formatVocabDeckSourceLabel(deck)}`,
+			`${deck.title} ${formatVocabDeckSourceLabel(deck)} ${deck.groupName ?? ""}`,
 		);
 		return haystack.includes(normalizedQuery);
 	});
 	return sortVocabDecks(filtered);
+}
+
+/** Gom nhóm danh sách bộ từ học viên theo thư mục và xác định thứ tự/trạng thái mở mặc định. */
+export function groupStudentVocabDecks(
+	decks: readonly VocabOverviewDeck[],
+	opts?: { hasActiveFilter?: boolean },
+): StudentVocabDeckGroupResult {
+	const buckets = new Map<
+		string,
+		Omit<StudentVocabDeckFolder, "defaultExpanded">
+	>();
+
+	for (const deck of sortVocabDecks(decks)) {
+		const meta = getStudentDeckFolderMeta(deck);
+		let bucket = buckets.get(meta.key);
+		if (!bucket) {
+			bucket = {
+				...meta,
+				decks: [],
+				dueCount: 0,
+				newCount: 0,
+				learnedWords: 0,
+				totalWords: 0,
+			};
+			buckets.set(meta.key, bucket);
+		}
+		bucket.decks.push(deck);
+		bucket.dueCount += deck.dueCount;
+		bucket.newCount += deck.newCount;
+		bucket.learnedWords += getVocabDeckLearnedCount(deck);
+		bucket.totalWords += deck.total;
+	}
+
+	const rawFolders = [...buckets.values()].sort(
+		(a, b) =>
+			b.dueCount - a.dueCount ||
+			Number(a.isUngrouped) - Number(b.isUngrouped) ||
+			b.newCount - a.newCount ||
+			a.name.localeCompare(b.name, "vi"),
+	);
+
+	const hasActiveFilter = opts?.hasActiveFilter ?? false;
+	const anyDue = rawFolders.some((f) => f.dueCount > 0);
+	const anyNew = rawFolders.some((f) => f.newCount > 0);
+
+	const folders: StudentVocabDeckFolder[] = rawFolders.map((folder) => ({
+		...folder,
+		defaultExpanded:
+			hasActiveFilter ||
+			folder.dueCount > 0 ||
+			(!(anyDue && rawFolders.length >= 4) &&
+				(folder.newCount > 0 ||
+					rawFolders.length <= 2 ||
+					(!anyDue && !anyNew))),
+	}));
+
+	return {
+		hasNamedFolders: folders.some((f) => !f.isUngrouped),
+		folders,
+	};
 }
 
 export function formatVocabDeckSourceLabel(
