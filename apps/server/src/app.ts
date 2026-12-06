@@ -16,6 +16,7 @@ import type { QuizExplanationGenerator } from "./lib/quiz-explanation/generator"
 import type { RecordingStore } from "./lib/recording-store";
 import { createAdminMeRoutes } from "./lib/require-admin";
 import type { SepayContext } from "./lib/sepay/sepay-client";
+import type { VocabImageGenerator } from "./lib/vocab/image-generator";
 import type { ZoomClient, ZoomConfig } from "./lib/zoom/zoom-client";
 import { redactResetToken } from "./log-redaction";
 import { adminLibraryRoutes } from "./routes/admin-library";
@@ -209,6 +210,8 @@ export interface AppDeps {
 	 * vẫn đọc giải thích thủ công / cache sẵn có.
 	 */
 	getQuizExplanationGenerator?(): QuizExplanationGenerator | undefined;
+	/** Generator tạo ảnh minh họa từ vựng qua GLM Image API (#1171). */
+	getVocabImageGenerator?(): VocabImageGenerator | undefined;
 	/** Cooldown thử lại khi job tạo giải thích failed (test inject ngắn hơn). */
 	quizExplanationRetryCooldownMs?: number;
 	/**

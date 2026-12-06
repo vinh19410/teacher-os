@@ -162,6 +162,7 @@ import {
 	MAX_IMPORT_NODES,
 	selectTemplateTree,
 } from "../lib/syllabus-curriculum";
+import type { VocabImageGenerator } from "../lib/vocab/image-generator";
 import {
 	autoProvisionMeetingsForNewClass,
 	deleteRecordingObjectBestEffort,
@@ -242,6 +243,7 @@ export function kernelRoutes(deps: {
 	/** #730: grader nháp AI placement + origin profile cho link kết quả. */
 	getPlacementAiGrader?(): PlacementAiGrader | undefined;
 	getQuizExplanationGenerator?(): QuizExplanationGenerator | undefined;
+	getVocabImageGenerator?(): VocabImageGenerator | undefined;
 	quizExplanationRetryCooldownMs?: number;
 	leadOrigins?: string[];
 	aiRetryDelaysMs?: number[];
