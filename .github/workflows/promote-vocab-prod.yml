@@ -1,5 +1,5 @@
 # Workflow audit & promote bộ từ vựng giáo viên tạo (vocab_group, vocab_deck,
-# vocab_word + R2 audio) từ Cloudflare D1 staging lên production.
+# vocab_word + R2 audio/image) từ Cloudflare D1 staging lên production.
 #
 # Ràng buộc an toàn (test gate: scripts/ci-workflow.test.mjs):
 # - Chỉ chạy bằng manual workflow_dispatch; không trigger tự động.

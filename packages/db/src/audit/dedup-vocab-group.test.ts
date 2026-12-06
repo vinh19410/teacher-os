@@ -238,6 +238,10 @@ describe("dedup-vocab-group pipeline", () => {
 					pos: "n.",
 					translation: "căn hộ",
 					example: "Isn't this a cozy apartment?",
+					imageKey: "vocab-img/org-prod-1/shared/apartment.png",
+					imageUrl:
+						"https://mochien3.1-api.mochidemy.com/public/images/question/apartment.png",
+					synonyms: '["flat"]',
 					sortOrder: 0,
 				},
 				{
@@ -412,12 +416,18 @@ describe("dedup-vocab-group pipeline", () => {
 				"deck-l2-only",
 			]);
 			const restoredWords = await client.execute(
-				"SELECT id, example FROM vocab_word WHERE deck_id IN ('deck-l1-dup-1', 'deck-l1-dup-2') ORDER BY id ASC",
+				"SELECT id, example, image_key, image_url, synonyms FROM vocab_word WHERE deck_id IN ('deck-l1-dup-1', 'deck-l1-dup-2') ORDER BY id ASC",
 			);
 			expect(restoredWords.rows).toHaveLength(4);
 			expect(
 				restoredWords.rows.some(
-					(r) => String(r.example) === "Isn't this a cozy apartment?",
+					(r) =>
+						String(r.example) === "Isn't this a cozy apartment?" &&
+						String(r.image_key) ===
+							"vocab-img/org-prod-1/shared/apartment.png" &&
+						String(r.image_url) ===
+							"https://mochien3.1-api.mochidemy.com/public/images/question/apartment.png" &&
+						String(r.synonyms) === '["flat"]',
 				),
 			).toBe(true);
 
@@ -531,7 +541,7 @@ describe("dedup-vocab-group pipeline", () => {
 		}
 	});
 
-	it("fails closed (skips) candidates with vocab_cards, vocab_suggestions, word content mismatch, unique R2 audio, or lang/lesson mismatch", async () => {
+	it("fails closed (skips) candidates with vocab_cards, vocab_suggestions, word content mismatch, unique R2 audio/image, or lang/lesson mismatch", async () => {
 		const dir = makeTempDir();
 		const dbPath = join(dir, "fail-closed.sqlite");
 		const { client, db } = await openMigratedDb(dbPath);
@@ -544,6 +554,8 @@ describe("dedup-vocab-group pipeline", () => {
 			const t4 = new Date(1_700_000_004_000);
 			const t5 = new Date(1_700_000_005_000);
 			const t6 = new Date(1_700_000_006_000);
+			const t7 = new Date(1_700_000_007_000);
+			const t8 = new Date(1_700_000_008_000);
 
 			await db.insert(schema.vocabDeck).values([
 				// Keeper (most cards)
@@ -617,6 +629,30 @@ describe("dedup-vocab-group pipeline", () => {
 					lang: "vi",
 					createdAt: t6,
 					updatedAt: t6,
+				},
+				// Candidate 6: differing imageUrl/synonyms metadata
+				{
+					id: "d-diff-image-syn",
+					orgId: "org-prod-1",
+					classId: null,
+					groupId: "grp-comm-2",
+					title: "Lesson 05 – Wild Animals",
+					lessonNumber: 5,
+					lang: "en",
+					createdAt: t7,
+					updatedAt: t7,
+				},
+				// Candidate 7: unique image_key not present in keeper
+				{
+					id: "d-unique-image",
+					orgId: "org-prod-1",
+					classId: null,
+					groupId: "grp-comm-2",
+					title: "Lesson 05 – Wild Animals",
+					lessonNumber: 5,
+					lang: "en",
+					createdAt: t8,
+					updatedAt: t8,
 				},
 			]);
 
@@ -710,6 +746,42 @@ describe("dedup-vocab-group pipeline", () => {
 					translation: "con voi",
 					sortOrder: 1,
 				},
+				{
+					id: "wis-1",
+					deckId: "d-diff-image-syn",
+					word: "tiger",
+					entryType: "word",
+					translation: "con hổ",
+					imageUrl:
+						"https://mochien3.1-api.mochidemy.com/public/images/question/tiger.png",
+					synonyms: '["big cat"]',
+					sortOrder: 0,
+				},
+				{
+					id: "wis-2",
+					deckId: "d-diff-image-syn",
+					word: "elephant",
+					entryType: "word",
+					translation: "con voi",
+					sortOrder: 1,
+				},
+				{
+					id: "wi-1",
+					deckId: "d-unique-image",
+					word: "tiger",
+					entryType: "word",
+					translation: "con hổ",
+					imageKey: "vocab-img/org-prod-1/wi-1/custom.png",
+					sortOrder: 0,
+				},
+				{
+					id: "wi-2",
+					deckId: "d-unique-image",
+					word: "elephant",
+					entryType: "word",
+					translation: "con voi",
+					sortOrder: 1,
+				},
 			]);
 
 			await db.insert(schema.vocabCard).values([
@@ -759,7 +831,7 @@ describe("dedup-vocab-group pipeline", () => {
 			expect(audit.clusters).toHaveLength(1);
 			expect(audit.clusters[0]?.keeper.deck.id).toBe("d-keeper");
 			expect(audit.summary.deletableDecks).toBe(0);
-			expect(audit.summary.skippedDecks).toBe(5);
+			expect(audit.summary.skippedDecks).toBe(7);
 
 			const reasonById = new Map(
 				audit.clusters[0]?.candidates.map((c) => [
@@ -770,7 +842,11 @@ describe("dedup-vocab-group pipeline", () => {
 			expect(reasonById.get("d-has-card")).toContain("has_vocab_cards");
 			expect(reasonById.get("d-has-sugg")).toContain("has_vocab_suggestions");
 			expect(reasonById.get("d-diff-words")).toContain("word_content_mismatch");
+			expect(reasonById.get("d-diff-image-syn")).toContain(
+				"word_content_mismatch",
+			);
 			expect(reasonById.get("d-unique-audio")).toContain("has_unique_audio");
+			expect(reasonById.get("d-unique-image")).toContain("has_unique_image");
 			expect(reasonById.get("d-meta-conflict")).toEqual(
 				expect.arrayContaining(["lang_mismatch", "lesson_number_mismatch"]),
 			);

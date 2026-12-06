@@ -85,6 +85,9 @@ const SCHEMA_SQL = [
 		example TEXT,
 		audio_key TEXT,
 		audio_url TEXT,
+		image_key TEXT,
+		image_url TEXT,
+		synonyms TEXT,
 		sort_order INTEGER NOT NULL DEFAULT 0,
 		created_at INTEGER NOT NULL,
 		updated_at INTEGER NOT NULL
@@ -336,11 +339,17 @@ describe("import-vocab DB plan, apply, idempotency, rollback, and safety gates",
 				"Week 08 – Listening: Friends · Alex's Training",
 			);
 
-			// 3. Teacher uploads audio to one word; re-run must preserve audioKey and report 0 updates
+			// 3. Teacher adds audio/image/synonyms to one word; re-run must preserve them and report 0 updates
 			const sampleWordId = dataset.decks[0]?.words[0]?.id ?? "";
 			await client.execute({
-				sql: "UPDATE vocab_word SET audio_key = ? WHERE id = ?",
-				args: ["vocab/org-teacher/sample/audio.mp3", sampleWordId],
+				sql: "UPDATE vocab_word SET audio_key = ?, image_key = ?, image_url = ?, synonyms = ? WHERE id = ?",
+				args: [
+					"vocab/org-teacher/sample/audio.mp3",
+					"vocab-img/org-teacher/sample/image.png",
+					"https://mochien3.1-api.mochidemy.com/public/images/question/sample.png",
+					'["alias","synonym"]',
+					sampleWordId,
+				],
 			});
 
 			const second = await buildImportVocabPlan(dataset, runner, {
@@ -366,12 +375,20 @@ describe("import-vocab DB plan, apply, idempotency, rollback, and safety gates",
 				toUpdate: 0,
 				unchanged: 996,
 			});
+			expect(second.plan.imageTransfers).toEqual([]);
 			const preservedWord = second.plan.targetWords.find(
 				(w) => w.id === sampleWordId,
 			);
 			expect(preservedWord?.audioKey).toBe(
 				"vocab/org-teacher/sample/audio.mp3",
 			);
+			expect(preservedWord?.imageKey).toBe(
+				"vocab-img/org-teacher/sample/image.png",
+			);
+			expect(preservedWord?.imageUrl).toBe(
+				"https://mochien3.1-api.mochidemy.com/public/images/question/sample.png",
+			);
+			expect(preservedWord?.synonyms).toBe('["alias","synonym"]');
 
 			// 4. Rollback statements from initial plan must restore empty state
 			await runner.run(plan.rollbackStatements);

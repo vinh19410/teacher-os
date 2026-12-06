@@ -28,10 +28,12 @@ import {
 	loadSelectedStagingVocab,
 	normalizeVocabLabel,
 	remapVocabAudioKey,
+	remapVocabImageKey,
 	resolveMediaR2BucketName,
 	resolveTargetTeacherOrgId,
 	resolveVocabD1Database,
 	syncVocabAudioToR2,
+	syncVocabImagesToR2,
 	verifyPromotedVocab,
 } from "./promote-vocab";
 
@@ -166,6 +168,7 @@ describe("promote-vocab staging -> prod pipeline", () => {
 					translation: "giới thiệu",
 					example: "Can I introduce my friend?",
 					audioKey: "vocab/org-staging-1/w-1/abc.mp3",
+					imageKey: "vocab-img/org-staging-1/w-1/abc.png",
 					sortOrder: 0,
 				},
 				{
@@ -185,6 +188,7 @@ describe("promote-vocab staging -> prod pipeline", () => {
 			expect(audit.totalClassDecks).toBe(1);
 			expect(audit.totalBankWords).toBe(2);
 			expect(audit.totalBankAudioKeys).toBe(1);
+			expect(audit.totalBankImageKeys).toBe(1);
 			expect(audit.ungroupedBankDecks.map((d) => d.title)).toEqual([
 				"Standalone Bonus",
 			]);
@@ -194,6 +198,8 @@ describe("promote-vocab staging -> prod pipeline", () => {
 			});
 			expect(publicReport).toContain("Giao tiếp Level 1");
 			expect(publicReport).toContain("Giao tiếp Level 2");
+			expect(publicReport).toContain("bank_image_keys=1");
+			expect(publicReport).toContain("image=1");
 			expect(publicReport).not.toContain("grp-gt1");
 			expect(publicReport).not.toContain("org-staging-1");
 		} finally {
@@ -294,6 +300,10 @@ describe("promote-vocab staging -> prod pipeline", () => {
 					translation: "giới thiệu",
 					example: "Let me introduce myself.",
 					audioKey: "vocab/org-stg/word-1/u1.mp3",
+					imageKey: "vocab-img/org-stg/word-1/img-1.png",
+					imageUrl:
+						"https://mochien3.1-api.mochidemy.com/public/images/question/introduce.png",
+					synonyms: '["present","acquaint"]',
 					sortOrder: 0,
 				},
 				{
@@ -403,6 +413,13 @@ describe("promote-vocab staging -> prod pipeline", () => {
 					targetKey: "vocab/org-prod/word-1/u1.mp3",
 				},
 			]);
+			expect(plan1.imageTransfers).toEqual([
+				{
+					wordId: "word-1",
+					sourceKey: "vocab-img/org-stg/word-1/img-1.png",
+					targetKey: "vocab-img/org-prod/word-1/img-1.png",
+				},
+			]);
 
 			// 3. Apply & verify parity
 			await applyPromoteVocabPlan(prodRunner, plan1);
@@ -415,6 +432,15 @@ describe("promote-vocab staging -> prod pipeline", () => {
 				group: { expected: 2, actual: 2 },
 				deck: { expected: 2, actual: 2 },
 				word: { expected: 3, actual: 3 },
+			});
+			const [promotedWord1] = await prodRunner.queryRows(
+				"SELECT image_key, image_url, synonyms FROM vocab_word WHERE id = 'word-1'",
+			);
+			expect(promotedWord1).toEqual({
+				image_key: "vocab-img/org-prod/word-1/img-1.png",
+				image_url:
+					"https://mochien3.1-api.mochidemy.com/public/images/question/introduce.png",
+				synonyms: '["present","acquaint"]',
 			});
 
 			// Unrelated prod data & student card remain completely untouched
@@ -440,8 +466,14 @@ describe("promote-vocab staging -> prod pipeline", () => {
 
 			// 5. Update staging word + add new word -> apply -> then execute rollbackStatements to restore exact prior state
 			await staging.client.execute({
-				sql: "UPDATE vocab_word SET translation = ? WHERE id = ?",
-				args: ["giới thiệu (cập nhật)", "word-1"],
+				sql: "UPDATE vocab_word SET translation = ?, image_key = ?, image_url = ?, synonyms = ? WHERE id = ?",
+				args: [
+					"giới thiệu (cập nhật)",
+					"vocab-img/org-stg/word-1/img-2.webp",
+					null,
+					'["present"]',
+					"word-1",
+				],
 			});
 			await staging.db.insert(schema.vocabWord).values({
 				id: "word-4-new",
@@ -475,12 +507,31 @@ describe("promote-vocab staging -> prod pipeline", () => {
 			// Execute rollback statements from plan3 -> restores word-1 & removes word-4-new
 			await prodRunner.run(plan3.rollbackStatements);
 			const afterRollbackWords = await prodRunner.queryRows(
-				"SELECT id, translation FROM vocab_word WHERE deck_id IN ('deck-1', 'deck-2') ORDER BY id ASC",
+				"SELECT id, translation, image_key, image_url, synonyms FROM vocab_word WHERE deck_id IN ('deck-1', 'deck-2') ORDER BY id ASC",
 			);
 			expect(afterRollbackWords).toEqual([
-				{ id: "word-1", translation: "giới thiệu" },
-				{ id: "word-2", translation: "giữ liên lạc" },
-				{ id: "word-3", translation: "hạn chót" },
+				{
+					id: "word-1",
+					translation: "giới thiệu",
+					image_key: "vocab-img/org-prod/word-1/img-1.png",
+					image_url:
+						"https://mochien3.1-api.mochidemy.com/public/images/question/introduce.png",
+					synonyms: '["present","acquaint"]',
+				},
+				{
+					id: "word-2",
+					translation: "giữ liên lạc",
+					image_key: null,
+					image_url: null,
+					synonyms: null,
+				},
+				{
+					id: "word-3",
+					translation: "hạn chót",
+					image_key: null,
+					image_url: null,
+					synonyms: null,
+				},
 			]);
 
 			// Execute rollback from plan1 -> removes all promoted groups/decks/words, keeping prod existing data intact
@@ -723,17 +774,29 @@ describe("promote-vocab staging -> prod pipeline", () => {
 		expect(valid.publicLogs).toBe(true);
 	});
 
-	it("remaps vocab audio keys and syncs missing R2 audio objects from staging to prod", async () => {
+	it("remaps vocab audio/image keys and syncs missing R2 objects from staging to prod", async () => {
 		expect(
 			remapVocabAudioKey("vocab/org-stg/word-1/uuid-1", "org-stg", "org-prod"),
 		).toBe("vocab/org-prod/word-1/uuid-1");
 		expect(remapVocabAudioKey(null, "org-stg", "org-prod")).toBeNull();
+		expect(
+			remapVocabImageKey(
+				"vocab-img/org-stg/word-1/uuid-2.png",
+				"org-stg",
+				"org-prod",
+			),
+		).toBe("vocab-img/org-prod/word-1/uuid-2.png");
+		expect(remapVocabImageKey(null, "org-stg", "org-prod")).toBeNull();
 
 		const prodObjects = new Map<string, { bytes: Uint8Array; ct: string }>();
 		const stagingObjects = new Map<string, { bytes: Uint8Array; ct: string }>([
 			[
 				"vocab/org-stg/w-1/u1",
 				{ bytes: new Uint8Array([1, 2, 3, 4]), ct: "audio/mp4" },
+			],
+			[
+				"vocab-img/org-stg/w-1/img1.webp",
+				{ bytes: new Uint8Array([0x52, 0x49, 0x46, 0x46]), ct: "image/webp" },
 			],
 		]);
 
@@ -847,6 +910,61 @@ describe("promote-vocab staging -> prod pipeline", () => {
 			verified: 1,
 		});
 		expect(prodObjects.get("vocab/org-prod/w-1/u1")?.ct).toBe("audio/mp4");
+
+		const imgDryRun = await syncVocabImagesToR2({
+			accountId: "acc-1",
+			apiToken: "tok-1",
+			sourceBucket: stgBucket,
+			targetBucket: prodBucket,
+			transfers: [
+				{
+					wordId: "w-1",
+					sourceKey: "vocab-img/org-stg/w-1/img1.webp",
+					targetKey: "vocab-img/org-prod/w-1/img1.webp",
+				},
+			],
+			dryRun: true,
+			fetchImpl: fetchMock,
+		});
+		expect(imgDryRun).toEqual({
+			total: 1,
+			existing: 0,
+			copied: 0,
+			missingOnSource: 0,
+			missingOnTarget: 1,
+			verified: 0,
+		});
+
+		const imgSyncRes = await syncVocabImagesToR2({
+			accountId: "acc-1",
+			apiToken: "tok-1",
+			sourceBucket: stgBucket,
+			targetBucket: prodBucket,
+			transfers: [
+				{
+					wordId: "w-1",
+					sourceKey: "vocab-img/org-stg/w-1/img1.webp",
+					targetKey: "vocab-img/org-prod/w-1/img1.webp",
+				},
+				{
+					wordId: "w-missing",
+					sourceKey: "vocab-img/org-stg/w-missing/nope.png",
+					targetKey: "vocab-img/org-prod/w-missing/nope.png",
+				},
+			],
+			fetchImpl: fetchMock,
+		});
+		expect(imgSyncRes).toEqual({
+			total: 2,
+			existing: 0,
+			copied: 1,
+			missingOnSource: 1,
+			missingOnTarget: 1,
+			verified: 1,
+		});
+		expect(prodObjects.get("vocab-img/org-prod/w-1/img1.webp")?.ct).toBe(
+			"image/webp",
+		);
 	});
 
 	it("resolves staging and prod D1 databases fail-closed and blocks stage mismatches", async () => {

@@ -1,6 +1,6 @@
 /**
  * Pipeline audit & promote bộ từ vựng giáo viên tạo (`vocab_group`, `vocab_deck`,
- * `vocab_word` + R2 audio trong bucket `media`) từ Cloudflare D1 staging lên
+ * `vocab_word` + R2 audio/image trong bucket `media`) từ Cloudflare D1 staging lên
  * Cloudflare D1 production.
  *
  * Nguyên tắc an toàn:
@@ -24,6 +24,7 @@ export const STAGING_MEDIA_R2_BUCKET_REGEX =
 	/^teacher-os-media-staging-[a-z2-7]{16}$/;
 export const PROD_MEDIA_R2_BUCKET_REGEX =
 	/^teacher-os-media-prod-[a-z2-7]{16}$/;
+export const MAX_R2_VOCAB_IMAGE_BYTES = 5 * 1024 * 1024;
 
 const D1_UUID_REGEX =
 	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -83,6 +84,9 @@ export interface VocabWordRow {
 	example: string | null;
 	audioKey: string | null;
 	audioUrl: string | null;
+	imageKey: string | null;
+	imageUrl: string | null;
+	synonyms: string | null;
 	sortOrder: number;
 	createdAt: number;
 	updatedAt: number;
@@ -99,6 +103,7 @@ export interface StagingDeckAuditSummary {
 	lang: string;
 	wordCount: number;
 	audioKeyCount: number;
+	imageKeyCount: number;
 }
 
 export interface StagingGroupAuditSummary {
@@ -110,6 +115,7 @@ export interface StagingGroupAuditSummary {
 	classDeckCount: number;
 	totalBankWords: number;
 	totalBankAudioKeys: number;
+	totalBankImageKeys: number;
 }
 
 export interface StagingVocabAuditResult {
@@ -120,6 +126,7 @@ export interface StagingVocabAuditResult {
 	totalClassDecks: number;
 	totalBankWords: number;
 	totalBankAudioKeys: number;
+	totalBankImageKeys: number;
 }
 
 export interface VocabSelection {
@@ -137,11 +144,13 @@ export interface SelectedStagingVocabData {
 	words: VocabWordRow[];
 }
 
-export interface VocabAudioTransfer {
+export interface VocabMediaTransfer {
 	wordId: string;
 	sourceKey: string;
 	targetKey: string;
 }
+
+export type VocabAudioTransfer = VocabMediaTransfer;
 
 export interface TablePromoteDiff {
 	total: number;
@@ -178,6 +187,7 @@ export interface PromoteVocabPlan {
 	targetDecks: VocabDeckRow[];
 	targetWords: VocabWordRow[];
 	audioTransfers: VocabAudioTransfer[];
+	imageTransfers: VocabMediaTransfer[];
 	diff: {
 		group: TablePromoteDiff;
 		deck: TablePromoteDiff;
@@ -202,7 +212,7 @@ export interface VerifyPromotedVocabResult {
 	mismatches: string[];
 }
 
-export interface SyncVocabAudioResult {
+export interface SyncVocabMediaResult {
 	total: number;
 	existing: number;
 	copied: number;
@@ -210,6 +220,8 @@ export interface SyncVocabAudioResult {
 	missingOnTarget: number;
 	verified: number;
 }
+
+export type SyncVocabAudioResult = SyncVocabMediaResult;
 
 export function normalizeVocabLabel(value: string): string {
 	return value.trim().normalize("NFC").toLocaleLowerCase("vi");
@@ -288,6 +300,9 @@ function parseWordRow(
 		example: toNullableString(row.example),
 		audioKey: toNullableString(row.audio_key),
 		audioUrl: toNullableString(row.audio_url),
+		imageKey: toNullableString(row.image_key),
+		imageUrl: toNullableString(row.image_url),
+		synonyms: toNullableString(row.synonyms),
 		sortOrder: toNullableNumber(row.sort_order) ?? 0,
 		createdAt: toTimestampMs(row.created_at, nowMs),
 		updatedAt: toTimestampMs(row.updated_at, nowMs),
@@ -300,19 +315,36 @@ function compareById(a: { id: string }, b: { id: string }): number {
 	return 0;
 }
 
+function remapOrgPrefixedKey(
+	key: string | null,
+	bucketDir: "vocab" | "vocab-img",
+	sourceOrgId: string,
+	targetOrgId: string,
+): string | null {
+	if (!key) return null;
+	const trimmed = key.trim();
+	if (trimmed.length === 0) return null;
+	const sourcePrefix = `${bucketDir}/${sourceOrgId}/`;
+	if (trimmed.startsWith(sourcePrefix)) {
+		return `${bucketDir}/${targetOrgId}/${trimmed.slice(sourcePrefix.length)}`;
+	}
+	return trimmed;
+}
+
 export function remapVocabAudioKey(
 	audioKey: string | null,
 	sourceOrgId: string,
 	targetOrgId: string,
 ): string | null {
-	if (!audioKey) return null;
-	const trimmed = audioKey.trim();
-	if (trimmed.length === 0) return null;
-	const sourcePrefix = `vocab/${sourceOrgId}/`;
-	if (trimmed.startsWith(sourcePrefix)) {
-		return `vocab/${targetOrgId}/${trimmed.slice(sourcePrefix.length)}`;
-	}
-	return trimmed;
+	return remapOrgPrefixedKey(audioKey, "vocab", sourceOrgId, targetOrgId);
+}
+
+export function remapVocabImageKey(
+	imageKey: string | null,
+	sourceOrgId: string,
+	targetOrgId: string,
+): string | null {
+	return remapOrgPrefixedKey(imageKey, "vocab-img", sourceOrgId, targetOrgId);
 }
 
 export function computeVocabContentHash(input: {
@@ -357,6 +389,9 @@ export function computeVocabContentHash(input: {
 				w.example,
 				w.audioKey,
 				w.audioUrl,
+				w.imageKey,
+				w.imageUrl,
+				w.synonyms,
 				w.sortOrder,
 			])}\n`,
 		);
@@ -400,6 +435,9 @@ function isWordContentEqual(a: VocabWordRow, b: VocabWordRow): boolean {
 		a.example === b.example &&
 		a.audioKey === b.audioKey &&
 		a.audioUrl === b.audioUrl &&
+		a.imageKey === b.imageKey &&
+		a.imageUrl === b.imageUrl &&
+		a.synonyms === b.synonyms &&
 		a.sortOrder === b.sortOrder
 	);
 }
@@ -804,7 +842,8 @@ export async function auditStagingVocab(
 		? await stagingRunner.queryRows(
 				`SELECT d.id, d.org_id, d.group_id, d.class_id, d.title, d.lesson_number, d.topic, d.lang,
 				        COUNT(w.id) AS word_count,
-				        SUM(CASE WHEN w.audio_key IS NOT NULL AND TRIM(w.audio_key) != '' THEN 1 ELSE 0 END) AS audio_key_count
+				        SUM(CASE WHEN w.audio_key IS NOT NULL AND TRIM(w.audio_key) != '' THEN 1 ELSE 0 END) AS audio_key_count,
+				        SUM(CASE WHEN w.image_key IS NOT NULL AND TRIM(w.image_key) != '' THEN 1 ELSE 0 END) AS image_key_count
 				   FROM vocab_deck d
 				   LEFT JOIN vocab_word w ON w.deck_id = d.id
 				  WHERE d.org_id = ?
@@ -815,7 +854,8 @@ export async function auditStagingVocab(
 		: await stagingRunner.queryRows(
 				`SELECT d.id, d.org_id, d.group_id, d.class_id, d.title, d.lesson_number, d.topic, d.lang,
 				        COUNT(w.id) AS word_count,
-				        SUM(CASE WHEN w.audio_key IS NOT NULL AND TRIM(w.audio_key) != '' THEN 1 ELSE 0 END) AS audio_key_count
+				        SUM(CASE WHEN w.audio_key IS NOT NULL AND TRIM(w.audio_key) != '' THEN 1 ELSE 0 END) AS audio_key_count,
+				        SUM(CASE WHEN w.image_key IS NOT NULL AND TRIM(w.image_key) != '' THEN 1 ELSE 0 END) AS image_key_count
 				   FROM vocab_deck d
 				   LEFT JOIN vocab_word w ON w.deck_id = d.id
 				  GROUP BY d.id
@@ -829,6 +869,7 @@ export async function auditStagingVocab(
 	let totalClassDecks = 0;
 	let totalBankWords = 0;
 	let totalBankAudioKeys = 0;
+	let totalBankImageKeys = 0;
 
 	for (const row of deckRows) {
 		const deck: StagingDeckAuditSummary = {
@@ -842,6 +883,7 @@ export async function auditStagingVocab(
 			lang: String(row.lang ?? "en"),
 			wordCount: Number(row.word_count ?? 0),
 			audioKeyCount: Number(row.audio_key_count ?? 0),
+			imageKeyCount: Number(row.image_key_count ?? 0),
 		};
 
 		if (deck.classId !== null) {
@@ -858,6 +900,7 @@ export async function auditStagingVocab(
 		totalBankDecks++;
 		totalBankWords += deck.wordCount;
 		totalBankAudioKeys += deck.audioKeyCount;
+		totalBankImageKeys += deck.imageKeyCount;
 
 		if (deck.groupId) {
 			const bucket = decksByGroup.get(deck.groupId) ?? [];
@@ -883,6 +926,10 @@ export async function auditStagingVocab(
 				(acc, d) => acc + d.audioKeyCount,
 				0,
 			),
+			totalBankImageKeys: bankDecks.reduce(
+				(acc, d) => acc + d.imageKeyCount,
+				0,
+			),
 		};
 	});
 
@@ -894,6 +941,7 @@ export async function auditStagingVocab(
 		totalClassDecks,
 		totalBankWords,
 		totalBankAudioKeys,
+		totalBankImageKeys,
 	};
 }
 
@@ -904,7 +952,7 @@ export function formatStagingVocabAuditReport(
 	const publicLogs = options?.publicLogs ?? false;
 	const lines: string[] = [
 		"=== Staging Vocab Inventory (Read-Only) ===",
-		`Summary: groups=${audit.totalGroups}, bank_decks=${audit.totalBankDecks}, class_decks=${audit.totalClassDecks} (excluded by default), bank_words=${audit.totalBankWords}, bank_audio_keys=${audit.totalBankAudioKeys}`,
+		`Summary: groups=${audit.totalGroups}, bank_decks=${audit.totalBankDecks}, class_decks=${audit.totalClassDecks} (excluded by default), bank_words=${audit.totalBankWords}, bank_audio_keys=${audit.totalBankAudioKeys}, bank_image_keys=${audit.totalBankImageKeys}`,
 		"",
 		`-- Vocab Groups (${audit.groups.length}) --`,
 	];
@@ -915,14 +963,14 @@ export function formatStagingVocabAuditReport(
 		for (const g of audit.groups) {
 			const idSuffix = publicLogs ? "" : ` [id=${g.id}, org=${g.orgId}]`;
 			lines.push(
-				`  * Group: "${g.name}"${idSuffix} — bankDecks=${g.bankDecks.length}, classDecks=${g.classDeckCount}, words=${g.totalBankWords}, audioKeys=${g.totalBankAudioKeys}`,
+				`  * Group: "${g.name}"${idSuffix} — bankDecks=${g.bankDecks.length}, classDecks=${g.classDeckCount}, words=${g.totalBankWords}, audioKeys=${g.totalBankAudioKeys}, imageKeys=${g.totalBankImageKeys}`,
 			);
 			for (const d of g.bankDecks) {
 				const lessonPart = d.lessonNumber !== null ? `L${d.lessonNumber} ` : "";
 				const topicPart = d.topic ? ` (${d.topic})` : "";
 				const deckIdSuffix = publicLogs ? "" : ` [id=${d.id}]`;
 				lines.push(
-					`      - ${lessonPart}"${d.title}"${topicPart}${deckIdSuffix}: words=${d.wordCount}, audio=${d.audioKeyCount}`,
+					`      - ${lessonPart}"${d.title}"${topicPart}${deckIdSuffix}: words=${d.wordCount}, audio=${d.audioKeyCount}, image=${d.imageKeyCount}`,
 				);
 			}
 		}
@@ -938,7 +986,7 @@ export function formatStagingVocabAuditReport(
 			const topicPart = d.topic ? ` (${d.topic})` : "";
 			const deckIdSuffix = publicLogs ? "" : ` [id=${d.id}, org=${d.orgId}]`;
 			lines.push(
-				`  * ${lessonPart}"${d.title}"${topicPart}${deckIdSuffix}: words=${d.wordCount}, audio=${d.audioKeyCount}`,
+				`  * ${lessonPart}"${d.title}"${topicPart}${deckIdSuffix}: words=${d.wordCount}, audio=${d.audioKeyCount}, image=${d.imageKeyCount}`,
 			);
 		}
 	}
@@ -1085,7 +1133,7 @@ export async function loadSelectedStagingVocab(
 	const rawWords = await queryByIdsInChunks(
 		stagingRunner,
 		"vocab_word",
-		"id, deck_id, word, entry_type, ipa, pos, translation, example, audio_key, audio_url, sort_order, created_at, updated_at",
+		"id, deck_id, word, entry_type, ipa, pos, translation, example, audio_key, audio_url, image_key, image_url, synonyms, sort_order, created_at, updated_at",
 		"deck_id",
 		decks.map((d) => d.id),
 	);
@@ -1280,13 +1328,15 @@ export async function buildPromoteVocabPlan(
 		}))
 		.sort(compareById);
 
-	const audioTransferByTargetKey = new Map<string, VocabAudioTransfer>();
+	const audioTransferByTargetKey = new Map<string, VocabMediaTransfer>();
+	const imageTransferByTargetKey = new Map<string, VocabMediaTransfer>();
 	const targetWords: VocabWordRow[] = source.words
 		.map((w) => {
 			const srcDeck = sourceDeckById.get(w.deckId);
+			const sourceOrgId = srcDeck?.orgId ?? "";
 			const remappedAudioKey = remapVocabAudioKey(
 				w.audioKey,
-				srcDeck?.orgId ?? "",
+				sourceOrgId,
 				targetOrgId,
 			);
 			if (w.audioKey && remappedAudioKey) {
@@ -1298,15 +1348,33 @@ export async function buildPromoteVocabPlan(
 					});
 				}
 			}
+			const remappedImageKey = remapVocabImageKey(
+				w.imageKey,
+				sourceOrgId,
+				targetOrgId,
+			);
+			if (w.imageKey && remappedImageKey) {
+				if (!imageTransferByTargetKey.has(remappedImageKey)) {
+					imageTransferByTargetKey.set(remappedImageKey, {
+						wordId: w.id,
+						sourceKey: w.imageKey.trim(),
+						targetKey: remappedImageKey,
+					});
+				}
+			}
 			return {
 				...w,
 				audioKey: remappedAudioKey,
+				imageKey: remappedImageKey,
 				updatedAt: nowMs,
 			};
 		})
 		.sort(compareById);
 
 	const audioTransfers = [...audioTransferByTargetKey.values()].sort((a, b) =>
+		a.targetKey.localeCompare(b.targetKey),
+	);
+	const imageTransfers = [...imageTransferByTargetKey.values()].sort((a, b) =>
 		a.targetKey.localeCompare(b.targetKey),
 	);
 
@@ -1398,7 +1466,7 @@ export async function buildPromoteVocabPlan(
 	const existingWordRows = await queryByIdsInChunks(
 		prodRunner,
 		"vocab_word",
-		"id, deck_id, word, entry_type, ipa, pos, translation, example, audio_key, audio_url, sort_order, created_at, updated_at",
+		"id, deck_id, word, entry_type, ipa, pos, translation, example, audio_key, audio_url, image_key, image_url, synonyms, sort_order, created_at, updated_at",
 		"id",
 		targetWords.map((w) => w.id),
 	);
@@ -1523,6 +1591,9 @@ export async function buildPromoteVocabPlan(
 				"example",
 				"audio_key",
 				"audio_url",
+				"image_key",
+				"image_url",
+				"synonyms",
 				"sort_order",
 				"created_at",
 				"updated_at",
@@ -1537,6 +1608,9 @@ export async function buildPromoteVocabPlan(
 				"example",
 				"audio_key",
 				"audio_url",
+				"image_key",
+				"image_url",
+				"synonyms",
 				"sort_order",
 				"updated_at",
 			],
@@ -1552,6 +1626,9 @@ export async function buildPromoteVocabPlan(
 				w.example,
 				w.audioKey,
 				w.audioUrl,
+				w.imageKey,
+				w.imageUrl,
+				w.synonyms,
 				w.sortOrder,
 				w.createdAt,
 				w.updatedAt,
@@ -1626,7 +1703,7 @@ export async function buildPromoteVocabPlan(
 		const prev = existingWordById.get(w.id);
 		if (prev && !isWordContentEqual(prev, w)) {
 			rollbackStatements.push({
-				sql: "UPDATE vocab_word SET deck_id = ?, word = ?, entry_type = ?, ipa = ?, pos = ?, translation = ?, example = ?, audio_key = ?, audio_url = ?, sort_order = ?, updated_at = ? WHERE id = ?",
+				sql: "UPDATE vocab_word SET deck_id = ?, word = ?, entry_type = ?, ipa = ?, pos = ?, translation = ?, example = ?, audio_key = ?, audio_url = ?, image_key = ?, image_url = ?, synonyms = ?, sort_order = ?, updated_at = ? WHERE id = ?",
 				args: [
 					prev.deckId,
 					prev.word,
@@ -1637,6 +1714,9 @@ export async function buildPromoteVocabPlan(
 					prev.example,
 					prev.audioKey,
 					prev.audioUrl,
+					prev.imageKey,
+					prev.imageUrl,
+					prev.synonyms,
 					prev.sortOrder,
 					prev.updatedAt,
 					prev.id,
@@ -1681,6 +1761,7 @@ export async function buildPromoteVocabPlan(
 		targetDecks,
 		targetWords,
 		audioTransfers,
+		imageTransfers,
 		diff,
 		preimage,
 		upsertStatements,
@@ -1728,6 +1809,9 @@ async function getR2ObjectWithContentType(options: {
 	bucketName: string;
 	objectKey: string;
 	apiToken: string;
+	mediaLabel: "audio" | "image";
+	defaultContentType: string;
+	maxBytes: number;
 	fetchImpl?: typeof fetch;
 	timeoutMs?: number;
 }): Promise<{ bytes: Uint8Array; contentType: string }> {
@@ -1742,25 +1826,29 @@ async function getR2ObjectWithContentType(options: {
 	if (!res.ok) {
 		throw new Error(`R2 GET "${options.objectKey}" failed (${res.status})`);
 	}
-	const contentType = res.headers.get("content-type")?.trim() || "audio/mpeg";
+	const contentType =
+		res.headers.get("content-type")?.trim() || options.defaultContentType;
 	const bytes = new Uint8Array(await res.arrayBuffer());
-	if (bytes.byteLength === 0 || bytes.byteLength > MAX_R2_AUDIO_BYTES) {
+	if (bytes.byteLength === 0 || bytes.byteLength > options.maxBytes) {
 		throw new Error(
-			`Invalid audio byte length (${bytes.byteLength}) for "${options.objectKey}"`,
+			`Invalid ${options.mediaLabel} byte length (${bytes.byteLength}) for "${options.objectKey}"`,
 		);
 	}
 	return { bytes, contentType };
 }
 
-export async function syncVocabAudioToR2(options: {
+async function syncVocabMediaToR2(options: {
 	accountId: string;
 	apiToken: string;
 	sourceBucket: string;
 	targetBucket: string;
-	transfers: readonly VocabAudioTransfer[];
+	transfers: readonly VocabMediaTransfer[];
+	mediaLabel: "audio" | "image";
+	defaultContentType: string;
+	maxBytes: number;
 	dryRun?: boolean;
 	fetchImpl?: typeof fetch;
-}): Promise<SyncVocabAudioResult> {
+}): Promise<SyncVocabMediaResult> {
 	let existing = 0;
 	let copied = 0;
 	let missingOnSource = 0;
@@ -1810,6 +1898,9 @@ export async function syncVocabAudioToR2(options: {
 			bucketName: options.sourceBucket,
 			objectKey: transfer.sourceKey,
 			apiToken: options.apiToken,
+			mediaLabel: options.mediaLabel,
+			defaultContentType: options.defaultContentType,
+			maxBytes: options.maxBytes,
 			fetchImpl: options.fetchImpl,
 		});
 		await putR2ObjectBytes({
@@ -1833,7 +1924,7 @@ export async function syncVocabAudioToR2(options: {
 			(verifyHead.size !== null && verifyHead.size <= 0)
 		) {
 			throw new Error(
-				`R2 verification failed after copying audio key "${transfer.targetKey}".`,
+				`R2 verification failed after copying ${options.mediaLabel} key "${transfer.targetKey}".`,
 			);
 		}
 		copied++;
@@ -1848,6 +1939,40 @@ export async function syncVocabAudioToR2(options: {
 		missingOnTarget,
 		verified,
 	};
+}
+
+export async function syncVocabAudioToR2(options: {
+	accountId: string;
+	apiToken: string;
+	sourceBucket: string;
+	targetBucket: string;
+	transfers: readonly VocabAudioTransfer[];
+	dryRun?: boolean;
+	fetchImpl?: typeof fetch;
+}): Promise<SyncVocabAudioResult> {
+	return syncVocabMediaToR2({
+		...options,
+		mediaLabel: "audio",
+		defaultContentType: "audio/mpeg",
+		maxBytes: MAX_R2_AUDIO_BYTES,
+	});
+}
+
+export async function syncVocabImagesToR2(options: {
+	accountId: string;
+	apiToken: string;
+	sourceBucket: string;
+	targetBucket: string;
+	transfers: readonly VocabMediaTransfer[];
+	dryRun?: boolean;
+	fetchImpl?: typeof fetch;
+}): Promise<SyncVocabMediaResult> {
+	return syncVocabMediaToR2({
+		...options,
+		mediaLabel: "image",
+		defaultContentType: "image/png",
+		maxBytes: MAX_R2_VOCAB_IMAGE_BYTES,
+	});
 }
 
 export async function applyPromoteVocabPlan(
@@ -1887,7 +2012,7 @@ export async function verifyPromotedVocab(
 		queryByIdsInChunks(
 			prodRunner,
 			"vocab_word",
-			"id, deck_id, word, entry_type, ipa, pos, translation, example, audio_key, audio_url, sort_order, created_at, updated_at",
+			"id, deck_id, word, entry_type, ipa, pos, translation, example, audio_key, audio_url, image_key, image_url, synonyms, sort_order, created_at, updated_at",
 			"id",
 			plan.targetWords.map((w) => w.id),
 		),

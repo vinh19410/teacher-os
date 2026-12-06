@@ -524,6 +524,9 @@ function parseWordRow(
 		example: toNullableString(row.example),
 		audioKey: toNullableString(row.audio_key),
 		audioUrl: toNullableString(row.audio_url),
+		imageKey: toNullableString(row.image_key),
+		imageUrl: toNullableString(row.image_url),
+		synonyms: toNullableString(row.synonyms),
 		sortOrder: toNullableNumber(row.sort_order) ?? 0,
 		createdAt: toTimestampMs(row.created_at, nowMs),
 		updatedAt: toTimestampMs(row.updated_at, nowMs),
@@ -566,6 +569,9 @@ function isWordContentEqual(a: VocabWordRow, b: VocabWordRow): boolean {
 		a.example === b.example &&
 		a.audioKey === b.audioKey &&
 		a.audioUrl === b.audioUrl &&
+		a.imageKey === b.imageKey &&
+		a.imageUrl === b.imageUrl &&
+		a.synonyms === b.synonyms &&
 		a.sortOrder === b.sortOrder
 	);
 }
@@ -708,7 +714,7 @@ export async function buildImportVocabPlan(
 	const existingWordRows = await queryByIdsInChunks(
 		targetRunner,
 		"vocab_word",
-		"id, deck_id, word, entry_type, ipa, pos, translation, example, audio_key, audio_url, sort_order, created_at, updated_at",
+		"id, deck_id, word, entry_type, ipa, pos, translation, example, audio_key, audio_url, image_key, image_url, synonyms, sort_order, created_at, updated_at",
 		"id",
 		allParsedWords.map((item) => item.word.id),
 	);
@@ -766,6 +772,9 @@ export async function buildImportVocabPlan(
 				example: word.example,
 				audioKey: existing ? existing.audioKey : null,
 				audioUrl: existing ? existing.audioUrl : null,
+				imageKey: existing ? existing.imageKey : null,
+				imageUrl: existing ? existing.imageUrl : null,
+				synonyms: existing ? existing.synonyms : null,
 				sortOrder: word.sortOrder,
 				createdAt: existing
 					? existing.createdAt
@@ -882,6 +891,9 @@ export async function buildImportVocabPlan(
 				"example",
 				"audio_key",
 				"audio_url",
+				"image_key",
+				"image_url",
+				"synonyms",
 				"sort_order",
 				"created_at",
 				"updated_at",
@@ -896,6 +908,9 @@ export async function buildImportVocabPlan(
 				"example",
 				"audio_key",
 				"audio_url",
+				"image_key",
+				"image_url",
+				"synonyms",
 				"sort_order",
 				"updated_at",
 			],
@@ -911,6 +926,9 @@ export async function buildImportVocabPlan(
 				w.example,
 				w.audioKey,
 				w.audioUrl,
+				w.imageKey,
+				w.imageUrl,
+				w.synonyms,
 				w.sortOrder,
 				w.createdAt,
 				w.updatedAt,
@@ -969,7 +987,7 @@ export async function buildImportVocabPlan(
 			insertedWordIds.push(w.id);
 		} else if (!isWordContentEqual(prev, w)) {
 			rollbackStatements.push({
-				sql: "UPDATE vocab_word SET deck_id = ?, word = ?, entry_type = ?, ipa = ?, pos = ?, translation = ?, example = ?, audio_key = ?, audio_url = ?, sort_order = ?, updated_at = ? WHERE id = ?",
+				sql: "UPDATE vocab_word SET deck_id = ?, word = ?, entry_type = ?, ipa = ?, pos = ?, translation = ?, example = ?, audio_key = ?, audio_url = ?, image_key = ?, image_url = ?, synonyms = ?, sort_order = ?, updated_at = ? WHERE id = ?",
 				args: [
 					prev.deckId,
 					prev.word,
@@ -980,6 +998,9 @@ export async function buildImportVocabPlan(
 					prev.example,
 					prev.audioKey,
 					prev.audioUrl,
+					prev.imageKey,
+					prev.imageUrl,
+					prev.synonyms,
 					prev.sortOrder,
 					prev.updatedAt,
 					prev.id,
@@ -1024,6 +1045,7 @@ export async function buildImportVocabPlan(
 			targetDecks,
 			targetWords,
 			audioTransfers: [],
+			imageTransfers: [],
 			diff,
 			preimage,
 			upsertStatements,
