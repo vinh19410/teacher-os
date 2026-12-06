@@ -18,6 +18,8 @@ import { beforeAll, describe, expect, test, vi } from "vitest";
 import { buildApp, type Db, enforceDeclaredSize, type ServerApp } from "../app";
 import type { MediaStore, StoredMedia } from "../lib/media-store";
 import { mp3Bytes, wavBytes } from "../lib/test-media-fixtures";
+import { createFakeVocabImageGenerator } from "../lib/vocab/fake-image-generator";
+import type { VocabImageGenerator } from "../lib/vocab/image-generator";
 import type { SessionUser } from "../session";
 
 const TEACHER_ORIGIN = "http://localhost:8001";
@@ -78,6 +80,7 @@ describe("teacher vocab kernel sub-routes (/api/kernel/vocab/* & snapshot)", () 
 	let app: ServerApp;
 	let libsql: Db;
 	let mediaStore: MemoryMediaStore;
+	let activeImageGenerator: VocabImageGenerator | undefined;
 
 	const teacherUser: SessionUser = {
 		userId: "teacher-1",
@@ -140,6 +143,7 @@ describe("teacher vocab kernel sub-routes (/api/kernel/vocab/* & snapshot)", () 
 		app = buildApp({
 			getDb: () => libsql,
 			getMediaStore: () => mediaStore,
+			getVocabImageGenerator: () => activeImageGenerator,
 			corsOrigin: [TEACHER_ORIGIN],
 			authHandler: async () => new Response("not used", { status: 404 }),
 			getSessionUser: async (headers) => {
@@ -3909,6 +3913,294 @@ describe("teacher vocab kernel sub-routes (/api/kernel/vocab/* & snapshot)", () 
 			await libsql
 				.delete(schema.vocabGroup)
 				.where(eq(schema.vocabGroup.id, "grp-foreign-move"));
+		}
+	});
+
+	test("POST /api/kernel/vocab/words/:wordId/image/generate creates R2 image, enforces org guard, force overwrite, ref-counted R2 cleanup, and maps GLM errors (#1171)", async () => {
+		const deckRes = await app.request("/api/kernel/vocab/decks", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({
+				classId: null,
+				title: "Custom AI Image Deck",
+				topic: "Environment",
+				lang: "en",
+			}),
+		});
+		expect(deckRes.status).toBe(201);
+		const { id: deckId } = (await deckRes.json()) as { id: string };
+
+		let clonedDeckId = "";
+		try {
+			const createWordRes = await app.request(
+				"/api/kernel/vocab/words/upsert",
+				{
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({
+						deckId,
+						word: "sustainable",
+						entryType: "word",
+						pos: "adj.",
+						translation: "bền vững",
+						example: "We need sustainable energy.",
+						sortOrder: 0,
+					}),
+				},
+			);
+			expect(createWordRes.status).toBe(201);
+			const { id: wordId } = (await createWordRes.json()) as { id: string };
+
+			// 1) Generator disabled -> 503 VOCAB_IMAGE_GEN_DISABLED
+			activeImageGenerator = undefined;
+			const disabledRes = await app.request(
+				`/api/kernel/vocab/words/${wordId}/image/generate`,
+				{
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({}),
+				},
+			);
+			expect(disabledRes.status).toBe(503);
+			expect((await disabledRes.json()) as { code: string }).toMatchObject({
+				code: VOCAB_ERROR_CODES.IMAGE_GEN_DISABLED,
+			});
+
+			// 2) Cross-org IDOR -> 404 (w-org2-1 belongs to org-t2)
+			const fakeGen = createFakeVocabImageGenerator();
+			activeImageGenerator = fakeGen;
+			const idorRes = await app.request(
+				"/api/kernel/vocab/words/w-org2-1/image/generate",
+				{
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({}),
+				},
+			);
+			expect(idorRes.status).toBe(404);
+			expect(fakeGen.calls).toHaveLength(0);
+
+			// 3) Happy path -> generates PNG, stores in R2, sets imageKey, returns 200
+			const genRes = await app.request(
+				`/api/kernel/vocab/words/${wordId}/image/generate`,
+				{
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({}),
+				},
+			);
+			expect(genRes.status).toBe(200);
+			const { id: returnedId, imageKey: key1 } = (await genRes.json()) as {
+				id: string;
+				imageKey: string;
+			};
+			expect(returnedId).toBe(wordId);
+			expect(key1).toMatch(new RegExp(`^vocab-img/org-t1/${wordId}/`));
+			expect(mediaStore.objects.has(key1)).toBe(true);
+			expect(fakeGen.calls[0]).toMatchObject({
+				word: "sustainable",
+				entryType: "word",
+				pos: "adj.",
+				translation: "bền vững",
+				topic: "Environment",
+			});
+
+			// Teacher GET /image serves the generated PNG
+			const getImgRes = await app.request(
+				`/api/kernel/vocab/words/${wordId}/image`,
+				{ headers: { "x-test-user": "teacher" } },
+			);
+			expect(getImgRes.status).toBe(200);
+			expect(getImgRes.headers.get("Content-Type")).toBe("image/png");
+
+			// 4) Calling again with force=false -> 409 VOCAB_IMAGE_ALREADY_EXISTS (no GLM call)
+			const dupRes = await app.request(
+				`/api/kernel/vocab/words/${wordId}/image/generate`,
+				{
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({ force: false }),
+				},
+			);
+			expect(dupRes.status).toBe(409);
+			expect((await dupRes.json()) as { code: string }).toMatchObject({
+				code: VOCAB_ERROR_CODES.IMAGE_ALREADY_EXISTS,
+			});
+			expect(fakeGen.calls).toHaveLength(1);
+
+			// 5) Clone deck so key1 is referenced by cloned word, then regenerate with force=true -> key1 MUST stay
+			const cloneRes = await app.request("/api/kernel/vocab/decks/clone", {
+				method: "POST",
+				headers: teacherHeaders,
+				body: JSON.stringify({ classId: "class-t1", deckIds: [deckId] }),
+			});
+			expect(cloneRes.status).toBe(201);
+			clonedDeckId = ((await cloneRes.json()) as { id: string }).id;
+
+			const regenRes = await app.request(
+				`/api/kernel/vocab/words/${wordId}/image/generate`,
+				{
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({ force: true }),
+				},
+			);
+			expect(regenRes.status).toBe(200);
+			const { imageKey: key2 } = (await regenRes.json()) as {
+				imageKey: string;
+			};
+			expect(key2).not.toBe(key1);
+			expect(mediaStore.objects.has(key1)).toBe(true);
+			expect(mediaStore.objects.has(key2)).toBe(true);
+
+			// 6) Delete cloned deck so key1 loses its last ref, then regenerate with force=true -> key2 deleted from R2
+			await app.request("/api/kernel/vocab/decks/delete", {
+				method: "POST",
+				headers: teacherHeaders,
+				body: JSON.stringify({ deckId: clonedDeckId }),
+			});
+			clonedDeckId = "";
+			expect(mediaStore.objects.has(key1)).toBe(false);
+
+			const regenAgainRes = await app.request(
+				`/api/kernel/vocab/words/${wordId}/image/generate`,
+				{
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({ force: true }),
+				},
+			);
+			expect(regenAgainRes.status).toBe(200);
+			const { imageKey: key3 } = (await regenAgainRes.json()) as {
+				imageKey: string;
+			};
+			expect(mediaStore.objects.has(key2)).toBe(false);
+			expect(mediaStore.objects.has(key3)).toBe(true);
+
+			// 7) Force regeneration on word with legacy imageUrl clears imageUrl=NULL
+			await libsql
+				.update(schema.vocabWord)
+				.set({
+					imageKey: null,
+					imageUrl:
+						"https://mochien3.1-api.mochidemy.com/public/images/question/teacher.png",
+				})
+				.where(eq(schema.vocabWord.id, wordId));
+			const blockedDupUrlRes = await app.request(
+				`/api/kernel/vocab/words/${wordId}/image/generate`,
+				{
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({ force: false }),
+				},
+			);
+			expect(blockedDupUrlRes.status).toBe(409);
+
+			const overwriteUrlRes = await app.request(
+				`/api/kernel/vocab/words/${wordId}/image/generate`,
+				{
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({ force: true }),
+				},
+			);
+			expect(overwriteUrlRes.status).toBe(200);
+			const [dbWord] = await libsql
+				.select({
+					imageKey: schema.vocabWord.imageKey,
+					imageUrl: schema.vocabWord.imageUrl,
+				})
+				.from(schema.vocabWord)
+				.where(eq(schema.vocabWord.id, wordId));
+			expect(dbWord?.imageKey).toContain("vocab-img/org-t1/");
+			expect(dbWord?.imageUrl).toBeNull();
+
+			// 8) Upstream error mappings (429, 422, 504, 502) via fake generator markers
+			const errorCases: Array<[string, number, string]> = [
+				["__glm_rate_limit__", 429, VOCAB_ERROR_CODES.IMAGE_GEN_RATE_LIMITED],
+				["__glm_blocked__", 422, VOCAB_ERROR_CODES.IMAGE_GEN_CONTENT_BLOCKED],
+				["__glm_timeout__", 504, VOCAB_ERROR_CODES.IMAGE_GEN_TIMEOUT],
+				["__glm_fail__", 502, VOCAB_ERROR_CODES.IMAGE_GEN_FAILED],
+			];
+			for (const [markerWord, expectedStatus, expectedCode] of errorCases) {
+				const errWordRes = await app.request("/api/kernel/vocab/words/upsert", {
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({
+						deckId,
+						word: markerWord,
+						translation: "test",
+						sortOrder: 1,
+					}),
+				});
+				expect(errWordRes.status).toBe(201);
+				const { id: errWordId } = (await errWordRes.json()) as { id: string };
+				const res = await app.request(
+					`/api/kernel/vocab/words/${errWordId}/image/generate`,
+					{
+						method: "POST",
+						headers: teacherHeaders,
+						body: JSON.stringify({}),
+					},
+				);
+				expect(res.status).toBe(expectedStatus);
+				expect((await res.json()) as { code: string }).toMatchObject({
+					code: expectedCode,
+				});
+			}
+
+			// 9) Invalid magic bytes returned by generator -> 502 IMAGE_GEN_FAILED
+			activeImageGenerator = {
+				async generate() {
+					return {
+						bytes: new TextEncoder().encode("<svg>evil</svg>"),
+						contentType: "image/png",
+						prompt: "x",
+					};
+				},
+			};
+			const badMagicWordRes = await app.request(
+				"/api/kernel/vocab/words/upsert",
+				{
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({
+						deckId,
+						word: "badmagic",
+						translation: "test",
+						sortOrder: 2,
+					}),
+				},
+			);
+			const { id: badMagicWordId } = (await badMagicWordRes.json()) as {
+				id: string;
+			};
+			const badMagicRes = await app.request(
+				`/api/kernel/vocab/words/${badMagicWordId}/image/generate`,
+				{
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({}),
+				},
+			);
+			expect(badMagicRes.status).toBe(502);
+			expect((await badMagicRes.json()) as { code: string }).toMatchObject({
+				code: VOCAB_ERROR_CODES.IMAGE_GEN_FAILED,
+			});
+		} finally {
+			activeImageGenerator = undefined;
+			if (clonedDeckId) {
+				await app.request("/api/kernel/vocab/decks/delete", {
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({ deckId: clonedDeckId }),
+				});
+			}
+			await app.request("/api/kernel/vocab/decks/delete", {
+				method: "POST",
+				headers: teacherHeaders,
+				body: JSON.stringify({ deckId }),
+			});
 		}
 	});
 });

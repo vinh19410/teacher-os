@@ -25,6 +25,7 @@ import { createFakeExamExtractor } from "server/lib/exam-import/fake-extractor";
 import { createFakePlacementAiGrader } from "server/lib/placement-ai/fake-grader";
 import { createFakeQuizExplanationGenerator } from "server/lib/quiz-explanation/fake-generator";
 import { isAllowedStudyPackAudioUrl } from "server/lib/study-pack-audio";
+import { createFakeVocabImageGenerator } from "server/lib/vocab/fake-image-generator";
 import { createFakeZoom } from "server/lib/zoom/fake-zoom-client";
 import { runRecordingSyncCron } from "server/lib/zoom/session-zoom-service";
 import { getSessionUser } from "server/session";
@@ -194,6 +195,7 @@ const fakeSepay = createFakeSepay();
 
 const placementAiGrader = createFakePlacementAiGrader();
 const quizExplanationGenerator = createFakeQuizExplanationGenerator();
+const fakeVocabImageGenerator = createFakeVocabImageGenerator();
 const fakeZoom = createFakeZoom();
 // Đồng hồ máy chủ có thể dịch chuyển tạm thời trong E2E (luôn reset về null ở finally).
 let runtimeNowMs: number | null = null;
@@ -220,6 +222,8 @@ const app = buildApp({
 	getPlacementAiGrader: () => placementAiGrader,
 	// Generator giải thích đáp án fake offline cho E2E.
 	getQuizExplanationGenerator: () => quizExplanationGenerator,
+	// Fake generator tạo ảnh minh họa từ vựng offline cho E2E (#1171).
+	getVocabImageGenerator: () => fakeVocabImageGenerator,
 	getZoomClient: () => fakeZoom.client,
 	now: () => (runtimeNowMs !== null ? new Date(runtimeNowMs) : new Date()),
 	adminEmails: ADMIN_EMAILS,

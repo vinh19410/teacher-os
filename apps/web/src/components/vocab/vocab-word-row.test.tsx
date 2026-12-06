@@ -207,4 +207,72 @@ describe("VocabWordRow (#1149 synonyms, audio preview/delete, image preview/uplo
 		await Promise.resolve();
 		expect(playSpy).not.toHaveBeenCalled();
 	});
+
+	it("renders AI image generate/regenerate button states and disables on draft or busy (#1171)", () => {
+		const onGenerateImage = vi.fn(async () => "ok" as const);
+		const { rerender } = render(
+			<VocabWordRow
+				row={makeWord()}
+				saving={false}
+				onSave={async () => undefined}
+				onRemove={async () => undefined}
+				onUploadAudio={async () => "ok"}
+				onGenerateImage={onGenerateImage}
+			/>,
+		);
+
+		const genBtn = screen.getByTestId(
+			"vocab-generate-image-w-1",
+		) as HTMLButtonElement;
+		expect(genBtn.textContent).toContain("Tạo ảnh AI");
+		expect(genBtn.disabled).toBe(false);
+		fireEvent.click(genBtn);
+		expect(onGenerateImage).toHaveBeenCalledWith("w-1", { force: false });
+
+		// Existing image shows "Tạo lại AI" and sends force: true
+		rerender(
+			<VocabWordRow
+				row={makeWord({ imageKey: "vocab-img/org/w-1/1.png" })}
+				saving={false}
+				onSave={async () => undefined}
+				onRemove={async () => undefined}
+				onUploadAudio={async () => "ok"}
+				onGenerateImage={onGenerateImage}
+			/>,
+		);
+		expect(genBtn.textContent).toContain("Tạo lại AI");
+		fireEvent.click(genBtn);
+		expect(onGenerateImage).toHaveBeenCalledWith("w-1", { force: true });
+
+		// Generating state disables button and shows loading label
+		rerender(
+			<VocabWordRow
+				row={makeWord({ imageKey: "vocab-img/org/w-1/1.png" })}
+				saving={false}
+				generatingImage
+				onSave={async () => undefined}
+				onRemove={async () => undefined}
+				onUploadAudio={async () => "ok"}
+				onGenerateImage={onGenerateImage}
+			/>,
+		);
+		expect(genBtn.textContent).toContain("Đang tạo...");
+		expect(genBtn.disabled).toBe(true);
+
+		// Draft word disables AI generate button
+		rerender(
+			<VocabWordRow
+				row={makeWord({ id: "draft-1" })}
+				saving={false}
+				onSave={async () => undefined}
+				onRemove={async () => undefined}
+				onUploadAudio={async () => "ok"}
+				onGenerateImage={onGenerateImage}
+			/>,
+		);
+		const draftBtn = screen.getByTestId(
+			"vocab-generate-image-draft-1",
+		) as HTMLButtonElement;
+		expect(draftBtn.disabled).toBe(true);
+	});
 });

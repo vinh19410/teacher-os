@@ -310,6 +310,24 @@ export const server = Cloudflare.Worker("server", {
 		OPENAI_TRANSCRIBE_MODEL: Config.String("OPENAI_TRANSCRIBE_MODEL").pipe(
 			Config.withDefault("gpt-4o-transcribe"),
 		),
+		// #1171: tạo ảnh minh họa từ vựng qua GLM Image API. Key rỗng ⇒ tắt
+		// (503 VOCAB_IMAGE_GEN_DISABLED). Same pattern as OPENAI_API_KEY.
+		GLM_API_KEY: Config.String("GLM_API_KEY").pipe(Config.withDefault("")),
+		GLM_IMAGE_API_BASE_URL: Config.String("GLM_IMAGE_API_BASE_URL").pipe(
+			Config.withDefault("https://api.z.ai/api/paas/v4"),
+		),
+		GLM_IMAGE_MODEL: Config.String("GLM_IMAGE_MODEL").pipe(
+			Config.withDefault("glm-image"),
+		),
+		GLM_IMAGE_SIZE: Config.String("GLM_IMAGE_SIZE").pipe(
+			Config.withDefault("1280x1280"),
+		),
+		GLM_IMAGE_QUALITY: Config.String("GLM_IMAGE_QUALITY").pipe(
+			Config.withDefault("hd"),
+		),
+		GLM_IMAGE_WATERMARK_ENABLED: Config.String(
+			"GLM_IMAGE_WATERMARK_ENABLED",
+		).pipe(Config.withDefault("")),
 		// SePay cá nhân thường (my.sepay.vn, #320): blank SEPAY_WEBHOOK_SECRET ⇒
 		// getSepay() trả undefined ⇒ webhook và bank-link trả 503 SEPAY_DISABLED.
 		// Same pattern as RESEND_API_KEY — redacted conflicts with withDefault.
