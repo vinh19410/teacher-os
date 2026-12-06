@@ -13,6 +13,7 @@ import { buttonVariants } from "@teacher-os/ui/components/button";
 import { StudentShell } from "@/components/layout/student-shell";
 import Loader from "@/components/loader";
 import { Badge } from "@/components/ui/badge";
+import { parseSafeVocabEntityId } from "@/components/vocab/vocab-overview-helpers";
 import { VocabWordAudioControl } from "@/components/vocab/vocab-pronunciation-buttons";
 import { VocabSynonymsList } from "@/components/vocab/vocab-synonyms-list";
 import { VocabWordImage } from "@/components/vocab/vocab-word-image";
@@ -20,11 +21,12 @@ import { useStudentMe } from "@/lib/repos/student";
 import { useVocabSessionData } from "@/lib/repos/vocab";
 
 export const Route = createFileRoute("/_auth/practice/vocabulary/$deckId")({
-	validateSearch: (input: { course?: string }): { course?: string } => ({
-		course:
-			typeof input.course === "string" && input.course.trim().length > 0
-				? input.course.trim()
-				: undefined,
+	validateSearch: (input: {
+		course?: unknown;
+		group?: unknown;
+	}): { course?: string; group?: string } => ({
+		course: parseSafeVocabEntityId(input.course),
+		group: parseSafeVocabEntityId(input.group),
 	}),
 	component: VocabDeckRouteView,
 });
@@ -43,9 +45,9 @@ function formatPos(pos?: string | null): string | null {
 		: `(${trimmed})`;
 }
 
-function VocabDeckDetailPage() {
+export function VocabDeckDetailPage() {
 	const { deckId } = Route.useParams();
-	const { course } = Route.useSearch();
+	const { course, group } = Route.useSearch();
 	const meQuery = useStudentMe();
 	const sessionQuery = useVocabSessionData(deckId);
 
@@ -70,13 +72,28 @@ function VocabDeckDetailPage() {
 						<Link
 							to="/practice/vocabulary/courses/$courseId"
 							params={{ courseId: course }}
+							data-testid="vocab-deck-back-link"
 							className={backButtonVariants()}
 						>
 							<BackButtonIcon />
 							Quay lại bài học trong khóa
 						</Link>
+					) : group ? (
+						<Link
+							to="/practice/vocabulary/groups/$groupId"
+							params={{ groupId: group }}
+							data-testid="vocab-deck-back-link"
+							className={backButtonVariants()}
+						>
+							<BackButtonIcon />
+							Quay lại nhóm từ vựng
+						</Link>
 					) : (
-						<Link to="/practice/vocabulary" className={backButtonVariants()}>
+						<Link
+							to="/practice/vocabulary"
+							data-testid="vocab-deck-back-link"
+							className={backButtonVariants()}
+						>
 							<BackButtonIcon />
 							Quay lại danh sách bộ từ
 						</Link>
@@ -104,7 +121,7 @@ function VocabDeckDetailPage() {
 			: null;
 
 	const sessionSearch = (mode: "learn" | "review") =>
-		course ? { course, mode } : { mode };
+		course ? { course, mode } : group ? { group, mode } : { mode };
 
 	const lessonLabel =
 		typeof data.deck.lessonNumber === "number"
@@ -129,6 +146,16 @@ function VocabDeckDetailPage() {
 							>
 								<BackButtonIcon />
 								Bài học trong khóa
+							</Link>
+						) : group ? (
+							<Link
+								to="/practice/vocabulary/groups/$groupId"
+								params={{ groupId: group }}
+								data-testid="vocab-deck-back-link"
+								className={backButtonVariants({ className: "mb-3" })}
+							>
+								<BackButtonIcon />
+								Nhóm từ vựng
 							</Link>
 						) : (
 							<Link

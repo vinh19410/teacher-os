@@ -62,6 +62,7 @@ export const VALID_TEACHER_DYNAMIC_PREFIXES: readonly string[] = [
 	"/students/",
 	"/syllabus/",
 	"/tuition/",
+	"/vocab/groups/",
 ];
 
 const STATIC_ASSET_PREFIXES = [

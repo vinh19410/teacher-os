@@ -16,12 +16,14 @@ export interface VocabDeckCardProps {
 	deck: VocabOverviewDeck;
 	activeLevel: VocabMemoryLevel | null;
 	headingAs?: "h3" | "h4";
+	backGroupId?: string;
 }
 
 export function VocabDeckCard({
 	deck,
 	activeLevel,
 	headingAs = "h3",
+	backGroupId,
 }: VocabDeckCardProps) {
 	const Heading = headingAs;
 	const learned = getVocabDeckLearnedCount(deck);
@@ -52,6 +54,7 @@ export function VocabDeckCard({
 					<Link
 						to="/practice/vocabulary/$deckId"
 						params={{ deckId: deck.deckId }}
+						search={backGroupId ? { group: backGroupId } : undefined}
 						className="inline-block max-w-full break-words font-semibold text-foreground text-lg leading-snug tracking-tight after:absolute after:inset-0 after:rounded-xl focus-visible:shadow-none focus-visible:outline-none focus-visible:after:shadow-[var(--focus-ring)] group-hover:text-primary"
 					>
 						{deck.title}
@@ -126,7 +129,11 @@ export function VocabDeckCard({
 					<Link
 						to="/practice/vocabulary/$deckId/session"
 						params={{ deckId: deck.deckId }}
-						search={{ mode: "review" }}
+						search={
+							backGroupId
+								? { mode: "review", group: backGroupId }
+								: { mode: "review" }
+						}
 						aria-label={`Ôn ${deck.dueCount} từ trong ${deck.title}`}
 						className={cn(
 							buttonVariants({ variant: "default", size: "sm" }),
@@ -139,7 +146,11 @@ export function VocabDeckCard({
 					<Link
 						to="/practice/vocabulary/$deckId/session"
 						params={{ deckId: deck.deckId }}
-						search={{ mode: "learn" }}
+						search={
+							backGroupId
+								? { mode: "learn", group: backGroupId }
+								: { mode: "learn" }
+						}
 						aria-label={`Học ${deck.newCount} từ mới trong ${deck.title}`}
 						className={cn(
 							buttonVariants({ variant: "outline", size: "sm" }),
