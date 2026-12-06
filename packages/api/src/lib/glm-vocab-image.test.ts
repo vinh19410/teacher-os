@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { VOCAB_ERROR_CODES } from "../contracts";
 import {
 	assertSafeGeneratedImageUrl,
+	buildSafeFallbackVocabPrompt,
 	buildVocabIllustrationPrompt,
 	detectVocabImageMime,
 	GLM_IMAGE_DEFAULT_BASE_URL,
@@ -117,9 +118,14 @@ describe("glm-vocab-image", () => {
 		}
 	});
 
-	it("detects PNG/JPEG/WEBP by magic bytes and rejects SVG/mismatched headers", () => {
+	it("detects PNG/JPEG/WEBP by magic bytes even on CDN MIME mismatch and rejects SVG/HTML active MIMEs", () => {
 		expect(detectVocabImageMime(PNG_BYTES, "image/png")).toBe("image/png");
+		expect(detectVocabImageMime(PNG_BYTES, "image/jpeg")).toBe("image/png");
 		expect(detectVocabImageMime(JPEG_BYTES, "application/octet-stream")).toBe(
+			"image/jpeg",
+		);
+		expect(detectVocabImageMime(JPEG_BYTES, "image/png")).toBe("image/jpeg");
+		expect(detectVocabImageMime(JPEG_BYTES, "binary/octet-stream")).toBe(
 			"image/jpeg",
 		);
 		expect(detectVocabImageMime(WEBP_BYTES, null)).toBe("image/webp");
@@ -129,7 +135,10 @@ describe("glm-vocab-image", () => {
 				"image/svg+xml",
 			),
 		).toBeNull();
-		expect(detectVocabImageMime(PNG_BYTES, "image/jpeg")).toBeNull();
+		expect(detectVocabImageMime(PNG_BYTES, "image/svg+xml")).toBeNull();
+		expect(
+			detectVocabImageMime(PNG_BYTES, "text/html; charset=utf-8"),
+		).toBeNull();
 	});
 
 	it("posts to GLM API omitting watermark_enabled by default, downloads generated URL, and validates bytes", async () => {
@@ -336,5 +345,186 @@ describe("glm-vocab-image", () => {
 			code: VOCAB_ERROR_CODES.IMAGE_GEN_FAILED,
 		});
 		expect(cancelled).toBe(true);
+	});
+
+	it("retries transient CDN 404 downloads with Cache-Control: no-cache without regenerating GLM image", async () => {
+		let postCalls = 0;
+		const getHeaders: Array<HeadersInit | undefined> = [];
+		const fetchImpl: typeof fetch = async (input, init) => {
+			const url = typeof input === "string" ? input : input.toString();
+			if (url.endsWith("/images/generations")) {
+				postCalls += 1;
+				return new Response(
+					JSON.stringify({
+						data: [{ url: "https://cdn.z.ai/img.png?sig=abc" }],
+					}),
+					{ status: 200 },
+				);
+			}
+			getHeaders.push(init?.headers);
+			if (getHeaders.length < 3) {
+				return new Response("Not Found", {
+					status: 404,
+					headers: { "Content-Type": "text/plain" },
+				});
+			}
+			return new Response(PNG_BYTES, {
+				status: 200,
+				headers: { "Content-Type": "image/jpeg" },
+			});
+		};
+
+		const result = await generateGlmVocabImage(
+			{ word: "introduce", translation: "giới thiệu" },
+			{
+				apiKey: "secret",
+				downloadRetryDelaysMs: [0, 0],
+				fetchImpl,
+			},
+		);
+
+		expect(postCalls).toBe(1);
+		expect(getHeaders).toHaveLength(3);
+		expect(getHeaders[0]).toBeUndefined();
+		expect(getHeaders[1]).toEqual({ "Cache-Control": "no-cache" });
+		expect(getHeaders[2]).toEqual({ "Cache-Control": "no-cache" });
+		expect(result.contentType).toBe("image/png");
+		expect(result.bytes).toEqual(PNG_BYTES);
+	});
+
+	it("reports safe download host/status without query secrets and reports magic bytes details on invalid payload", async () => {
+		const perm404Fetch: typeof fetch = async (input) => {
+			const url = typeof input === "string" ? input : input.toString();
+			if (url.endsWith("/images/generations")) {
+				return new Response(
+					JSON.stringify({
+						data: [
+							{
+								url: "https://aigc-files.bigmodel.cn/path/missing.png?token=signed-secret-value",
+							},
+						],
+					}),
+					{ status: 200 },
+				);
+			}
+			return new Response("nope", {
+				status: 404,
+				headers: { "Content-Type": "application/xml" },
+			});
+		};
+
+		try {
+			await generateGlmVocabImage(
+				{ word: "currently" },
+				{
+					apiKey: "secret",
+					downloadRetryDelaysMs: [0],
+					fetchImpl: perm404Fetch,
+				},
+			);
+			expect.unreachable();
+		} catch (err) {
+			expect(err).toBeInstanceOf(GlmVocabImageError);
+			const msg = (err as Error).message;
+			expect(msg).toContain("404");
+			expect(msg).toContain("host=aigc-files.bigmodel.cn");
+			expect(msg).toContain("contentType=application/xml");
+			expect(msg).not.toContain("signed-secret-value");
+		}
+
+		const badPayload = new TextEncoder().encode("<svg>invalid</svg>");
+		const badMimeFetch: typeof fetch = async (input) => {
+			const url = typeof input === "string" ? input : input.toString();
+			if (url.endsWith("/images/generations")) {
+				return new Response(
+					JSON.stringify({ data: [{ url: "https://cdn.z.ai/bad.svg" }] }),
+					{ status: 200 },
+				);
+			}
+			return new Response(badPayload, {
+				status: 200,
+				headers: { "Content-Type": "image/svg+xml" },
+			});
+		};
+
+		try {
+			await generateGlmVocabImage(
+				{ word: "hobby" },
+				{
+					apiKey: "secret",
+					downloadRetryDelaysMs: [],
+					fetchImpl: badMimeFetch,
+				},
+			);
+			expect.unreachable();
+		} catch (err) {
+			expect(err).toBeInstanceOf(GlmVocabImageError);
+			const msg = (err as Error).message;
+			expect(msg).toContain("contentType=image/svg+xml");
+			expect(msg).toContain(`bytes=${badPayload.byteLength}`);
+			expect(msg).toContain("magic=3c 73 76 67 3e 69 6e 76");
+		}
+	});
+
+	it("retries once with simplified English fallback prompt after 1301 content block and parses Retry-After on 429", async () => {
+		const promptsSent: string[] = [];
+		const fallbackFetch: typeof fetch = async (input, init) => {
+			const url = typeof input === "string" ? input : input.toString();
+			if (url.endsWith("/images/generations")) {
+				const body = JSON.parse(String(init?.body)) as { prompt: string };
+				promptsSent.push(body.prompt);
+				if (promptsSent.length === 1) {
+					return new Response(
+						JSON.stringify({
+							error: { code: "1301", message: "Content filtered" },
+						}),
+						{ status: 400 },
+					);
+				}
+				return new Response(
+					JSON.stringify({
+						data: [{ b64_json: btoa(String.fromCharCode(...PNG_BYTES)) }],
+					}),
+					{ status: 200 },
+				);
+			}
+			throw new Error("unexpected fetch");
+		};
+
+		const result = await generateGlmVocabImage(
+			{
+				word: "hometown",
+				translation: "quê hương",
+				example: "I miss my peaceful hometown.",
+			},
+			{ apiKey: "secret", fetchImpl: fallbackFetch },
+		);
+
+		expect(promptsSent).toHaveLength(2);
+		expect(promptsSent[1]).toBe(
+			buildSafeFallbackVocabPrompt({ word: "hometown" }),
+		);
+		expect(result.prompt).toBe(promptsSent[1]);
+		expect(result.contentType).toBe("image/png");
+
+		const rateLimitRetryAfterFetch: typeof fetch = async () =>
+			new Response(
+				JSON.stringify({ error: { code: "1302", message: "Slow down" } }),
+				{ status: 429, headers: { "Retry-After": "12" } },
+			);
+
+		try {
+			await generateGlmVocabImage(
+				{ word: "apple" },
+				{ apiKey: "secret", fetchImpl: rateLimitRetryAfterFetch },
+			);
+			expect.unreachable();
+		} catch (err) {
+			expect(err).toBeInstanceOf(GlmVocabImageError);
+			expect((err as GlmVocabImageError).code).toBe(
+				VOCAB_ERROR_CODES.IMAGE_GEN_RATE_LIMITED,
+			);
+			expect((err as GlmVocabImageError).retryAfterMs).toBe(12_000);
+		}
 	});
 });

@@ -79,8 +79,8 @@ Selection:
   --limit <n>                   Max words to process (optional)
 
 Generation & Safety:
-  --concurrency <1..5>          Parallel GLM calls (default: 2)
-  --delay-ms <ms>               Delay after each generated image (default: 500)
+  --concurrency <1..5>          Parallel GLM calls (default: 1)
+  --delay-ms <ms>               Delay after each generated image (default: 1500)
   --no-reuse                    Disable reusing existing image_key for identical words within the same org
   --r2-bucket <name>            Optional explicit R2 media bucket name
   --backup-dir <dir>            Directory for preimage JSON & rollback SQL
@@ -110,8 +110,8 @@ export function parseVocabImageBackfillArgs(
 	const deckTitles: string[] = [];
 	let includeCloned = false;
 	let limit: number | null = null;
-	let concurrency = 2;
-	let delayMs = 500;
+	let concurrency = 1;
+	let delayMs = 1500;
 	let reuseOrgDuplicates = true;
 	let r2Bucket: string | null = null;
 	let backupDir = resolve(tmpdir(), "teacher-os-vocab-image-backups");
