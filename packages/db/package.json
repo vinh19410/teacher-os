@@ -17,6 +17,7 @@
 	},
 	"dependencies": {
 		"@libsql/client": "catalog:",
+		"@teacher-os/api": "workspace:*",
 		"@teacher-os/env": "workspace:*",
 		"dotenv": "catalog:",
 		"drizzle-orm": "catalog:",

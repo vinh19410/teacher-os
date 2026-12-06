@@ -1,0 +1,154 @@
+# Workflow audit, dry-run và backfill ảnh minh họa GLM cho các bộ từ vựng tự tạo
+# (vocab_deck.source_library_deck_id IS NULL) trên Cloudflare D1 + R2 staging/prod.
+#
+# Ràng buộc an toàn (test gate: scripts/ci-workflow.test.mjs):
+# - Chỉ chạy bằng manual workflow_dispatch; không trigger tự động.
+# - Mặc định ở chế độ audit (read-only trên staging).
+# - Chế độ apply lên production yêu cầu gõ xác nhận chính xác "prod" vào confirm_prod
+#   và chạy dưới GitHub Environment "production".
+# - Serialize với deploy qua cùng concurrency group deploy-staging / deploy-production.
+# - Quyền contents: read ở cấp top-level; không upload artifact nhạy cảm.
+# - Repo PUBLIC: luôn truyền --public-logs để không in UUID/ID nội bộ ra log.
+name: Backfill Vocab Illustrations
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: "Môi trường đích: staging hoặc prod"
+        type: choice
+        options:
+          - staging
+          - prod
+        default: staging
+        required: true
+      mode:
+        description: "Chế độ: audit (liệt kê từ thiếu ảnh), dry-run (xem trước phạm vi), apply (sinh ảnh GLM, upload R2 & cập nhật D1)"
+        type: choice
+        options:
+          - audit
+          - dry-run
+          - apply
+        default: audit
+        required: true
+      group_names:
+        description: "Lọc theo tên vocab_group (phân tách bằng dấu ';', để trống = tất cả nhóm)"
+        type: string
+        required: false
+        default: ""
+      deck_titles:
+        description: "Lọc theo tiêu đề vocab_deck (phân tách bằng dấu ';', để trống = tất cả bộ từ)"
+        type: string
+        required: false
+        default: ""
+      limit:
+        description: "Số từ tối đa xử lý trong một lượt (để trống = không giới hạn)"
+        type: string
+        required: false
+        default: "50"
+      concurrency:
+        description: "Số luồng gọi GLM API song song (1..5)"
+        type: string
+        required: false
+        default: "2"
+      include_cloned:
+        description: "Bao gồm cả bộ từ clone từ thư viện nếu vẫn thiếu ảnh"
+        type: boolean
+        required: false
+        default: false
+      confirm_prod:
+        description: "Gõ đúng chữ 'prod' để xác nhận khi chạy stage=prod & mode=apply"
+        type: string
+        required: false
+        default: ""
+
+concurrency:
+  group: deploy-${{ inputs.stage == 'staging' && 'staging' || 'production' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  backfill-vocab-images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: ${{ inputs.stage == 'staging' && 'staging' || 'production' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-workspace
+
+      - name: Validate inputs and safety gate
+        env:
+          STAGE: ${{ inputs.stage }}
+          BACKFILL_MODE: ${{ inputs.mode }}
+          LIMIT: ${{ inputs.limit }}
+          CONCURRENCY: ${{ inputs.concurrency }}
+          CONFIRM_PROD: ${{ inputs.confirm_prod }}
+          GLM_API_KEY: ${{ secrets.GLM_API_KEY }}
+        run: |
+          if [ "$STAGE" = "prod" ] && [ "$BACKFILL_MODE" = "apply" ]; then
+            if [ "$CONFIRM_PROD" != "prod" ]; then
+              echo "::error::Mode 'apply' lên prod bắt buộc phải gõ đúng chữ 'prod' trong confirm_prod."
+              exit 1
+            fi
+          fi
+          if [ "$BACKFILL_MODE" = "apply" ] && [ -z "${GLM_API_KEY// }" ]; then
+            echo "::error::Thiếu secret GLM_API_KEY trong GitHub Environment '$STAGE'. Hãy thêm GLM_API_KEY trước khi chạy mode apply."
+            exit 1
+          fi
+          if [ -n "$LIMIT" ] && ! [[ "$LIMIT" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error::limit phải là số nguyên dương."
+            exit 1
+          fi
+          if ! [[ "$CONCURRENCY" =~ ^[1-5]$ ]]; then
+            echo "::error::concurrency phải nằm trong 1..5."
+            exit 1
+          fi
+
+      - name: Run vocab illustration backfill
+        working-directory: packages/db
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          GLM_API_KEY: ${{ secrets.GLM_API_KEY }}
+          GLM_IMAGE_API_BASE_URL: ${{ vars.GLM_IMAGE_API_BASE_URL }}
+          GLM_IMAGE_MODEL: ${{ vars.GLM_IMAGE_MODEL }}
+          GLM_IMAGE_SIZE: ${{ vars.GLM_IMAGE_SIZE }}
+          GLM_IMAGE_QUALITY: ${{ vars.GLM_IMAGE_QUALITY }}
+          GLM_IMAGE_WATERMARK_ENABLED: ${{ vars.GLM_IMAGE_WATERMARK_ENABLED }}
+          STAGE: ${{ inputs.stage }}
+          BACKFILL_MODE: ${{ inputs.mode }}
+          GROUP_NAMES: ${{ inputs.group_names }}
+          DECK_TITLES: ${{ inputs.deck_titles }}
+          LIMIT: ${{ inputs.limit }}
+          CONCURRENCY: ${{ inputs.concurrency }}
+          INCLUDE_CLONED: ${{ inputs.include_cloned }}
+          CONFIRM_PROD: ${{ inputs.confirm_prod }}
+        run: |
+          set -euo pipefail
+          args=(
+            --d1
+            --stage "$STAGE"
+            --mode "$BACKFILL_MODE"
+            --concurrency "$CONCURRENCY"
+            --public-logs
+          )
+          if [ -n "$GROUP_NAMES" ]; then
+            args+=(--group-names "$GROUP_NAMES")
+          fi
+          if [ -n "$DECK_TITLES" ]; then
+            args+=(--deck-titles "$DECK_TITLES")
+          fi
+          if [ -n "$LIMIT" ]; then
+            args+=(--limit "$LIMIT")
+          fi
+          if [ "$INCLUDE_CLONED" = "true" ]; then
+            args+=(--include-cloned)
+          fi
+          if [ "$STAGE" = "prod" ] && [ "$BACKFILL_MODE" = "apply" ]; then
+            args+=(--allow-prod --confirm-prod "$CONFIRM_PROD" --backup-dir /tmp/backfill-vocab-images-prod)
+          elif [ "$BACKFILL_MODE" = "apply" ]; then
+            args+=(--backup-dir /tmp/backfill-vocab-images-staging)
+          fi
+          pnpm exec tsx scripts/backfill-vocab-images.ts "${args[@]}"

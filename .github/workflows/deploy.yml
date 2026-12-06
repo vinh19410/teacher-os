@@ -90,6 +90,13 @@ jobs:
           OPENAI_GRADING_MODEL: ${{ vars.OPENAI_GRADING_MODEL }}
           OPENAI_EXPLANATION_MODEL: ${{ vars.OPENAI_EXPLANATION_MODEL }}
           OPENAI_TRANSCRIBE_MODEL: ${{ vars.OPENAI_TRANSCRIBE_MODEL }}
+          # #1171: tạo ảnh minh họa từ vựng qua GLM Image API (rỗng = tắt).
+          GLM_API_KEY: ${{ secrets.GLM_API_KEY }}
+          GLM_IMAGE_API_BASE_URL: ${{ vars.GLM_IMAGE_API_BASE_URL }}
+          GLM_IMAGE_MODEL: ${{ vars.GLM_IMAGE_MODEL }}
+          GLM_IMAGE_SIZE: ${{ vars.GLM_IMAGE_SIZE }}
+          GLM_IMAGE_QUALITY: ${{ vars.GLM_IMAGE_QUALITY }}
+          GLM_IMAGE_WATERMARK_ENABLED: ${{ vars.GLM_IMAGE_WATERMARK_ENABLED }}
           # Tên secret Actions là GH_WEBHOOK_SECRET (Actions cấm tiền tố
           # GITHUB_); tên env/binding Worker vẫn là GITHUB_WEBHOOK_SECRET.
           GITHUB_WEBHOOK_SECRET: ${{ secrets.GH_WEBHOOK_SECRET }}

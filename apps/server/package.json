@@ -11,6 +11,7 @@
 		"./lib/placement-ai/fake-grader": "./src/lib/placement-ai/fake-grader.ts",
 		"./lib/quiz-explanation/fake-generator": "./src/lib/quiz-explanation/fake-generator.ts",
 		"./lib/study-pack-audio": "./src/lib/study-pack-audio.ts",
+		"./lib/vocab/fake-image-generator": "./src/lib/vocab/fake-image-generator.ts",
 		"./lib/zoom/fake-zoom-client": "./src/lib/zoom/fake-zoom-client.ts",
 		"./lib/zoom/session-zoom-service": "./src/lib/zoom/session-zoom-service.ts"
 	},
