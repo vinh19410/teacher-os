@@ -60,8 +60,39 @@ export interface VocabOverviewSearchState {
 	g?: string;
 }
 
+export interface VocabGroupDetailSearchState {
+	f?: Exclude<VocabDeckFilter, "all">;
+	q?: string;
+}
+
 const CONTROL_OR_BIDI_RE = /[\p{Cc}\p{Cf}]/gu;
+const HAS_CONTROL_OR_BIDI_RE = /[\p{Cc}\p{Cf}]/u;
 const QUERY_MAX_LEN = 200;
+
+/**
+ * Chuẩn hóa ID thực thể từ vựng (groupId, courseId) theo hướng fail-closed:
+ * từ chối ký tự control/Bidi, khoảng trắng, dot-segment, dấu phân cách và chuỗi > 200 ký tự.
+ */
+export function parseSafeVocabEntityId(raw: unknown): string | undefined {
+	if (typeof raw !== "string" || HAS_CONTROL_OR_BIDI_RE.test(raw)) {
+		return undefined;
+	}
+	const trimmed = raw.trim();
+	if (
+		trimmed.length === 0 ||
+		trimmed.length > QUERY_MAX_LEN ||
+		/\s/.test(trimmed) ||
+		trimmed.startsWith(".") ||
+		trimmed.includes("..") ||
+		trimmed.includes("/") ||
+		trimmed.includes("\\") ||
+		trimmed.includes("?") ||
+		trimmed.includes("#")
+	) {
+		return undefined;
+	}
+	return trimmed;
+}
 
 function parseDeckFilter(
 	raw: unknown,
@@ -147,6 +178,23 @@ export function buildVocabOverviewSearch(
 	return parseVocabOverviewSearch(state as Record<string, unknown>);
 }
 
+export function parseVocabGroupDetailSearch(
+	search: Record<string, unknown>,
+): VocabGroupDetailSearchState {
+	const next: VocabGroupDetailSearchState = {};
+	const f = parseDeckFilter(search.f);
+	if (f) next.f = f;
+	const q = parseSearchQuery(search.q);
+	if (q) next.q = q;
+	return next;
+}
+
+export function buildVocabGroupDetailSearch(
+	state: VocabGroupDetailSearchState,
+): VocabGroupDetailSearchState {
+	return parseVocabGroupDetailSearch(state as Record<string, unknown>);
+}
+
 /** Số từ đã thuộc (Level 2..5) của một bộ từ. */
 export function getVocabDeckLearnedCount(
 	deck: Pick<VocabOverviewDeck, "levelDistribution">,
@@ -202,6 +250,8 @@ export interface StudentVocabDeckFolderMeta {
 	key: string;
 	name: string;
 	isUngrouped: boolean;
+	groupId: string | null;
+	courseId: string | null;
 }
 
 export interface StudentVocabDeckFolder extends StudentVocabDeckFolderMeta {
@@ -235,6 +285,8 @@ export function getStudentDeckFolderMeta(
 			key: `library:${rawLibId}`.slice(0, QUERY_MAX_LEN),
 			name: trimmedClass ? `Khóa ${trimmedClass}` : "Thư viện từ vựng",
 			isUngrouped: false,
+			groupId: null,
+			courseId: parseSafeVocabEntityId(deck.courseId) ?? null,
 		};
 	}
 	const gid = (deck.groupId ?? "").replace(CONTROL_OR_BIDI_RE, "").trim();
@@ -244,12 +296,85 @@ export function getStudentDeckFolderMeta(
 			key: `group:${gid}`.slice(0, QUERY_MAX_LEN),
 			name: gname,
 			isUngrouped: false,
+			groupId: parseSafeVocabEntityId(deck.groupId) ?? null,
+			courseId: null,
 		};
 	}
 	return {
 		key: "ungrouped",
 		name: "Chưa phân nhóm",
 		isUngrouped: true,
+		groupId: null,
+		courseId: null,
+	};
+}
+
+export interface StudentVocabGroupDetailData {
+	groupId: string;
+	name: string;
+	decks: VocabOverviewDeck[];
+	dueCount: number;
+	newCount: number;
+	learnedWords: number;
+	totalWords: number;
+	progressPercent: number;
+	topDueDeck: VocabOverviewDeck | null;
+	topNewDeck: VocabOverviewDeck | null;
+}
+
+/** Tổng hợp dữ liệu trang chi tiết nhóm bộ từ vựng học viên (fail-closed khi ID không hợp lệ hoặc không có deck). */
+export function resolveStudentVocabGroupDetail(
+	decks: readonly VocabOverviewDeck[],
+	rawGroupId: string,
+): StudentVocabGroupDetailData | null {
+	const safeGroupId = parseSafeVocabEntityId(rawGroupId);
+	if (!safeGroupId) return null;
+
+	const matched: VocabOverviewDeck[] = [];
+	let groupName = "";
+	for (const deck of decks) {
+		const meta = getStudentDeckFolderMeta(deck);
+		if (meta.groupId === safeGroupId) {
+			matched.push(deck);
+			if (!groupName) {
+				groupName = meta.name;
+			}
+		}
+	}
+	if (matched.length === 0 || !groupName) {
+		return null;
+	}
+
+	const sorted = sortVocabDecks(matched);
+	let dueCount = 0;
+	let newCount = 0;
+	let learnedWords = 0;
+	let totalWords = 0;
+	for (const deck of sorted) {
+		dueCount += deck.dueCount;
+		newCount += deck.newCount;
+		learnedWords += getVocabDeckLearnedCount(deck);
+		totalWords += deck.total;
+	}
+
+	const progressPercent =
+		totalWords > 0
+			? Math.min(100, Math.round((learnedWords / totalWords) * 100))
+			: 0;
+	const topDueDeck = sorted.find((d) => d.dueCount > 0) ?? null;
+	const topNewDeck = sorted.find((d) => d.newCount > 0) ?? null;
+
+	return {
+		groupId: safeGroupId,
+		name: groupName,
+		decks: sorted,
+		dueCount,
+		newCount,
+		learnedWords,
+		totalWords,
+		progressPercent,
+		topDueDeck,
+		topNewDeck,
 	};
 }
 

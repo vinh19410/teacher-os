@@ -58,6 +58,8 @@ export const VALID_DYNAMIC_PREFIXES = [
 	"/syllabus/",
 	// Chi tiết hóa đơn (#345) — /tuition/$invoiceId dưới layout auth.
 	"/tuition/",
+	// Chi tiết nhóm bộ từ vựng — /vocab/groups/$groupId dưới layout auth.
+	"/vocab/groups/",
 	// Public pay page (#320) — outside the auth layout by design.
 	"/pay/",
 ];

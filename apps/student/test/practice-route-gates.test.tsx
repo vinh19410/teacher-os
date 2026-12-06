@@ -187,6 +187,7 @@ describe("student practice route gates", () => {
 			"/student/practice/vocabulary",
 			"/student/practice/vocabulary/courses",
 			"/student/practice/vocabulary/courses/course-1",
+			"/student/practice/vocabulary/groups/group-1",
 			"/student/practice/vocabulary/deck-1",
 			"/student/practice/vocabulary/deck-1/session",
 		])("keeps vocabulary route %s accessible", async (path) => {

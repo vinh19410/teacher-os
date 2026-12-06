@@ -106,6 +106,12 @@ describe("routes-matcher", () => {
 				isValidAppRoute("/tuition/6da91f92-1faf-40a6-ac57-09724ad29bf3/"),
 			).toBe(true);
 			expect(isValidAppRoute("/tuition/inv-1/extra")).toBe(false);
+			// Chi tiết nhóm bộ từ vựng: /vocab/groups/<groupId>
+			expect(isValidAppRoute("/vocab/groups/grp-123")).toBe(true);
+			expect(isValidAppRoute("/vocab/groups/grp-123/")).toBe(true);
+			expect(isValidAppRoute("/vocab/groups/grp-123?classId=cl-1")).toBe(true);
+			expect(isValidAppRoute("/vocab/groups")).toBe(false);
+			expect(isValidAppRoute("/vocab/groups/grp-123/extra")).toBe(false);
 		});
 
 		it("rejects non-existent pages reported in QC issue #113", () => {
@@ -151,7 +157,8 @@ describe("routes-matcher", () => {
 					.replace(/\$syllabusId/g, "sample-id")
 					.replace(/\$assignmentId/g, "sample-id")
 					.replace(/\$packId/g, "sample-id")
-					.replace(/\$invoiceId/g, "sample-id");
+					.replace(/\$invoiceId/g, "sample-id")
+					.replace(/\$groupId/g, "sample-id");
 				expect(
 					isValidAppRoute(concretePath),
 					`Route "${path}" (resolved as "${concretePath}") should be recognized as valid`,

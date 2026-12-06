@@ -65,6 +65,31 @@ function normalizeSafePathSegment(raw: string): string | null {
 	return trimmed;
 }
 
+const HAS_CONTROL_OR_BIDI_RE = /[\p{Cc}\p{Cf}]/u;
+const VOCAB_GROUP_ID_MAX_LEN = 200;
+
+/** Chuẩn hoá và kiểm tra ID thực thể vocab (groupId / classId) an toàn fail-closed cho router & URL. */
+export function normalizeSafeVocabGroupId(raw: unknown): string | null {
+	if (typeof raw !== "string" || HAS_CONTROL_OR_BIDI_RE.test(raw)) {
+		return null;
+	}
+	const trimmed = raw.trim();
+	if (
+		!trimmed ||
+		trimmed.length > VOCAB_GROUP_ID_MAX_LEN ||
+		/\s/.test(trimmed) ||
+		trimmed.startsWith(".") ||
+		trimmed.includes("..") ||
+		trimmed.includes("/") ||
+		trimmed.includes("\\") ||
+		trimmed.includes("?") ||
+		trimmed.includes("#")
+	) {
+		return null;
+	}
+	return trimmed;
+}
+
 /**
  * Tạo deep-link mở chi tiết bộ từ vựng phía học viên
  * (`/student/practice/vocabulary/<deckId>`). Trả về `null` nếu `deckId`
@@ -80,6 +105,23 @@ export function buildStudentVocabDeckUrl(
 	}
 	const origin = resolveStudentPortalOrigin(rawOrigin);
 	return `${origin}/student/practice/vocabulary/${encodeURIComponent(safeDeckId)}`;
+}
+
+/**
+ * Tạo deep-link mở chi tiết nhóm bộ từ vựng phía học viên
+ * (`/student/practice/vocabulary/groups/<groupId>`). Áp dụng cùng quy tắc
+ * fail-closed với `parseSafeVocabEntityId` ở cổng học viên.
+ */
+export function buildStudentVocabGroupUrl(
+	groupId: string,
+	rawOrigin?: string,
+): string | null {
+	const safeGroupId = normalizeSafeVocabGroupId(groupId);
+	if (!safeGroupId) {
+		return null;
+	}
+	const origin = resolveStudentPortalOrigin(rawOrigin);
+	return `${origin}/student/practice/vocabulary/groups/${encodeURIComponent(safeGroupId)}`;
 }
 
 /**

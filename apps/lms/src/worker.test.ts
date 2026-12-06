@@ -292,6 +292,7 @@ describe("apps/lms worker fetch handler", () => {
 			"/teacher/assignments/tests/t-9",
 			"/teacher/assignments/packs/p-4",
 			"/teacher/tuition/inv-1",
+			"/teacher/vocab/groups/grp-1",
 		]) {
 			const res = await handleLmsRequest(
 				new Request(`https://lms.msmy.io.vn${path}`, {
@@ -337,6 +338,13 @@ describe("apps/lms worker fetch handler", () => {
 		expect(curlRes.status).toBe(404);
 		expect(curlRes.headers.get("content-type")).toContain("text/plain");
 		expect(await curlRes.text()).toBe("Not Found");
+
+		const nestedGroupRes = await handleLmsRequest(
+			new Request("https://lms.msmy.io.vn/teacher/vocab/groups/grp-1/extra"),
+			env,
+		);
+		expect(nestedGroupRes.status).toBe(404);
+		expect(await nestedGroupRes.text()).toBe("Not Found");
 	});
 
 	it("serves /student routes with student shell, microphone=(self), and worker-src 'self'", async () => {

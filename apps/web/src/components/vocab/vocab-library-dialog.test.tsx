@@ -8,6 +8,11 @@ import {
 } from "@testing-library/react";
 import { toast } from "sonner";
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("@tanstack/react-router", async () =>
+	(await import("@/test/router-mock")).routerMock(),
+);
+
 import {
 	classRow,
 	renderWithKernel,

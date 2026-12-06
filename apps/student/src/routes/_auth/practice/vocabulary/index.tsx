@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import type {
 	VocabOverview,
 	VocabSuggestionItem,
@@ -762,62 +762,99 @@ export function VocabOverviewContent({
 											aria-labelledby={headingId}
 											className="overflow-hidden rounded-xl border border-border bg-card/50"
 										>
-											<h3 id={headingId}>
-												<button
-													type="button"
-													data-testid={`vocab-student-folder-toggle-${folder.key}`}
-													aria-expanded={isExpanded}
-													aria-controls={bodyId}
-													onClick={() =>
-														handleToggleFolder(
-															folder.key,
-															folder.defaultExpanded,
-														)
-													}
-													className="flex min-h-11 w-full flex-wrap items-center justify-between gap-2 bg-muted/40 px-4 py-2.5 text-left transition-colors hover:bg-accent/50 focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
-												>
-													<span className="flex min-w-0 flex-1 items-center gap-2">
-														{isExpanded ? (
-															<ChevronDown
-																aria-hidden="true"
-																className="size-4 shrink-0 text-muted-foreground"
-															/>
-														) : (
-															<ChevronRight
-																aria-hidden="true"
-																className="size-4 shrink-0 text-muted-foreground"
-															/>
-														)}
-														{isExpanded ? (
-															<FolderOpen
-																aria-hidden="true"
-																className="size-4 shrink-0 text-foreground"
-															/>
-														) : (
-															<Folder
-																aria-hidden="true"
-																className="size-4 shrink-0 text-muted-foreground"
-															/>
-														)}
-														<span className="truncate font-semibold text-base text-foreground tracking-tight">
-															{folder.name}
-														</span>
-													</span>
-													<span className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
-														{folder.dueCount > 0 ? (
-															<span className="inline-flex items-center rounded-full bg-foreground px-2 py-0.5 font-semibold text-background">
-																{folder.dueCount} cần ôn
+											<div className="flex flex-col gap-2 bg-muted/40 px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+												<h3 id={headingId} className="min-w-0 flex-1">
+													<button
+														type="button"
+														data-testid={`vocab-student-folder-toggle-${folder.key}`}
+														aria-expanded={isExpanded}
+														aria-controls={bodyId}
+														onClick={() =>
+															handleToggleFolder(
+																folder.key,
+																folder.defaultExpanded,
+															)
+														}
+														className="flex min-h-11 w-full flex-wrap items-center justify-between gap-2 rounded-md px-1 py-1 text-left transition-colors hover:bg-accent/50 focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
+													>
+														<span className="flex min-w-0 flex-1 items-center gap-2">
+															{isExpanded ? (
+																<ChevronDown
+																	aria-hidden="true"
+																	className="size-4 shrink-0 text-muted-foreground"
+																/>
+															) : (
+																<ChevronRight
+																	aria-hidden="true"
+																	className="size-4 shrink-0 text-muted-foreground"
+																/>
+															)}
+															{isExpanded ? (
+																<FolderOpen
+																	aria-hidden="true"
+																	className="size-4 shrink-0 text-foreground"
+																/>
+															) : (
+																<Folder
+																	aria-hidden="true"
+																	className="size-4 shrink-0 text-muted-foreground"
+																/>
+															)}
+															<span className="truncate font-semibold text-base text-foreground tracking-tight">
+																{folder.name}
 															</span>
-														) : null}
-														<span className="text-muted-foreground">
-															{folder.decks.length} bộ từ
 														</span>
-														<span className="font-mono text-muted-foreground">
-															{folder.learnedWords}/{folder.totalWords} từ
+														<span className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
+															{folder.dueCount > 0 ? (
+																<span className="inline-flex items-center rounded-full bg-foreground px-2 py-0.5 font-semibold text-background">
+																	{folder.dueCount} cần ôn
+																</span>
+															) : null}
+															<span className="text-muted-foreground">
+																{folder.decks.length} bộ từ
+															</span>
+															<span className="font-mono text-muted-foreground">
+																{folder.learnedWords}/{folder.totalWords} từ
+															</span>
 														</span>
-													</span>
-												</button>
-											</h3>
+													</button>
+												</h3>
+												{folder.groupId ? (
+													<Link
+														to="/practice/vocabulary/groups/$groupId"
+														params={{ groupId: folder.groupId }}
+														data-testid={`vocab-student-folder-detail-${folder.groupId}`}
+														aria-label={`Xem chi tiết thư mục ${folder.name}`}
+														className={cn(
+															buttonVariants({ variant: "ghost", size: "sm" }),
+															"min-h-9 shrink-0 gap-1 self-end sm:self-auto",
+														)}
+													>
+														Xem chi tiết
+														<ChevronRight
+															aria-hidden="true"
+															className="size-3.5"
+														/>
+													</Link>
+												) : folder.courseId ? (
+													<Link
+														to="/practice/vocabulary/courses/$courseId"
+														params={{ courseId: folder.courseId }}
+														data-testid={`vocab-student-folder-detail-${folder.courseId}`}
+														aria-label={`Xem chi tiết khóa ${folder.name}`}
+														className={cn(
+															buttonVariants({ variant: "ghost", size: "sm" }),
+															"min-h-9 shrink-0 gap-1 self-end sm:self-auto",
+														)}
+													>
+														Xem chi tiết
+														<ChevronRight
+															aria-hidden="true"
+															className="size-3.5"
+														/>
+													</Link>
+												) : null}
+											</div>
 											{isExpanded ? (
 												<div
 													id={bodyId}
