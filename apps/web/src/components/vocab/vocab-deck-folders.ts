@@ -254,3 +254,141 @@ export function areAllSelectedDecksInGroup(
 	}
 	return matched > 0;
 }
+
+export interface TargetVocabDeckProvenance {
+	targetIds: Set<string>;
+	targetSourceDeckIds: Set<string>;
+	targetSourceLibraryIds: Set<string>;
+}
+
+/**
+ * Index canonical provenance identifiers already present at a destination scope
+ * so client UI previews match `POST /api/kernel/vocab/decks/clone` deduplication.
+ */
+export function buildTargetVocabDeckProvenance(
+	targetDecks: ReadonlyArray<
+		Pick<KernelVocabDeckRow, "id" | "sourceDeckId" | "sourceLibraryDeckId">
+	>,
+): TargetVocabDeckProvenance {
+	const targetIds = new Set<string>();
+	const targetSourceDeckIds = new Set<string>();
+	const targetSourceLibraryIds = new Set<string>();
+	for (const deck of targetDecks) {
+		targetIds.add(deck.id);
+		if (deck.sourceDeckId) {
+			targetSourceDeckIds.add(deck.sourceDeckId);
+		}
+		if (deck.sourceLibraryDeckId) {
+			targetSourceLibraryIds.add(deck.sourceLibraryDeckId);
+		}
+	}
+	return { targetIds, targetSourceDeckIds, targetSourceLibraryIds };
+}
+
+/**
+ * Determine whether `deck` is already represented at `targetClassId` via
+ * self-target, direct clone, transitive sibling, reverse hub, or library origin.
+ */
+export function isVocabDeckAlreadyInTarget(
+	deck: Pick<
+		KernelVocabDeckRow,
+		"id" | "classId" | "sourceDeckId" | "sourceLibraryDeckId"
+	>,
+	targetClassId: string | null,
+	provenance: TargetVocabDeckProvenance,
+): boolean {
+	if ((deck.classId ?? null) === targetClassId) return true;
+	if (provenance.targetIds.has(deck.id)) return true;
+	if (provenance.targetSourceDeckIds.has(deck.id)) return true;
+	if (
+		deck.sourceDeckId != null &&
+		(provenance.targetIds.has(deck.sourceDeckId) ||
+			provenance.targetSourceDeckIds.has(deck.sourceDeckId))
+	) {
+		return true;
+	}
+	if (
+		deck.sourceLibraryDeckId != null &&
+		provenance.targetSourceLibraryIds.has(deck.sourceLibraryDeckId)
+	) {
+		return true;
+	}
+	return false;
+}
+
+export interface GroupSourceBucket {
+	key: string;
+	sourceClassId: string | null;
+	label: string;
+	decks: KernelVocabDeckRow[];
+}
+
+/**
+ * Split a group's decks by source scope ("Ngân hàng riêng" first, then classes sorted in Vietnamese)
+ * so bulk class assignment never pulls duplicate siblings from multiple copies of the same group.
+ */
+export function resolveGroupSourceBuckets(
+	decksInGroup: ReadonlyArray<KernelVocabDeckRow>,
+	classesById: ReadonlyMap<string, { id: string; name: string }>,
+): GroupSourceBucket[] {
+	const independentDecks: KernelVocabDeckRow[] = [];
+	const classBucketsMap = new Map<string, KernelVocabDeckRow[]>();
+
+	for (const deck of decksInGroup) {
+		if (!hasClassId(deck) || !deck.classId) {
+			independentDecks.push(deck);
+			continue;
+		}
+		const bucket = classBucketsMap.get(deck.classId) ?? [];
+		bucket.push(deck);
+		classBucketsMap.set(deck.classId, bucket);
+	}
+
+	const classBuckets: GroupSourceBucket[] = [];
+	for (const [classId, decks] of classBucketsMap) {
+		const className = classesById.get(classId)?.name;
+		classBuckets.push({
+			key: `class:${classId}`,
+			sourceClassId: classId,
+			label: className ? `Lớp ${className}` : "Lớp học",
+			decks,
+		});
+	}
+	classBuckets.sort(
+		(a, b) =>
+			a.label.localeCompare(b.label, "vi") ||
+			(a.key < b.key ? -1 : a.key > b.key ? 1 : 0),
+	);
+
+	const result: GroupSourceBucket[] = [];
+	if (independentDecks.length > 0) {
+		result.push({
+			key: "independent",
+			sourceClassId: null,
+			label: "Ngân hàng riêng",
+			decks: independentDecks,
+		});
+	}
+	result.push(...classBuckets);
+	return result;
+}
+
+/**
+ * Choose the initial source bucket key given an optional UI filter (`"all-classes"` -> first class bucket).
+ */
+export function pickDefaultGroupSourceKey(
+	buckets: ReadonlyArray<GroupSourceBucket>,
+	initialSource?: string | null,
+): string {
+	const firstBucket = buckets[0];
+	if (!firstBucket) return "";
+	if (initialSource === "all-classes") {
+		return (
+			buckets.find((b) => b.key.startsWith("class:"))?.key ?? firstBucket.key
+		);
+	}
+	if (initialSource && buckets.some((b) => b.key === initialSource)) {
+		return initialSource;
+	}
+	return firstBucket.key;
+}

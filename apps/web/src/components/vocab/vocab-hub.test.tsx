@@ -2576,4 +2576,90 @@ describe("Teacher Vocab Hub, Suggestions & Progress (#363)", () => {
 			);
 		});
 	});
+
+	it("renders 'Gán vào lớp' on named folders only in Hub mode, omits on ungrouped & class mode, and opens assign-group modal with active source filter", async () => {
+		const initialSnapshot = snapshotFixture({
+			classes: [
+				classRow({ id: "cl-1", name: "IELTS 6.5" }),
+				classRow({ id: "cl-2", name: "TOEIC 700" }),
+			],
+			vocabGroups: [
+				{
+					id: "grp-1",
+					name: "Core IELTS",
+					createdAt: "2026-10-01T00:00:00.000Z",
+					updatedAt: "2026-10-01T00:00:00.000Z",
+				},
+			],
+			vocabDecks: [
+				{
+					id: "d-grp-bank",
+					classId: null,
+					groupId: "grp-1",
+					title: "Bank Grouped Deck",
+					lang: "en",
+					wordCount: 10,
+					createdAt: "2026-10-01T00:00:00.000Z",
+					sourceLibraryDeckId: null,
+				},
+				{
+					id: "d-grp-cl1",
+					classId: "cl-1",
+					groupId: "grp-1",
+					title: "Class 1 Grouped Deck",
+					lang: "en",
+					wordCount: 8,
+					createdAt: "2026-10-01T01:00:00.000Z",
+					sourceLibraryDeckId: null,
+				},
+				{
+					id: "d-ungrouped",
+					classId: null,
+					groupId: null,
+					title: "Loose Deck",
+					lang: "en",
+					wordCount: 5,
+					createdAt: "2026-10-02T00:00:00.000Z",
+					sourceLibraryDeckId: null,
+				},
+			],
+		});
+		startKernelServer(initialSnapshot);
+
+		// Hub mode: named folder gets assign button, ungrouped does NOT
+		const hubView = renderWithKernel(<VocabDeckList classId={null} />);
+		await waitFor(() =>
+			expect(
+				screen.getByTestId("vocab-folder-assign-class-grp-1"),
+			).toBeDefined(),
+		);
+		expect(
+			screen.queryByTestId("vocab-folder-assign-class-ungrouped"),
+		).toBeNull();
+
+		// Switch source filter to class:cl-1 then click assign -> modal receives initialSource="class:cl-1"
+		fireEvent.change(screen.getByTestId("vocab-deck-source-filter"), {
+			target: { value: "class:cl-1" },
+		});
+		await waitFor(() =>
+			expect(
+				screen.getByTestId("vocab-folder-assign-class-grp-1"),
+			).toBeDefined(),
+		);
+		fireEvent.click(screen.getByTestId("vocab-folder-assign-class-grp-1"));
+		const modal = await screen.findByTestId("vocab-assign-group-modal");
+		expect(modal).toBeDefined();
+		const sourceSelect = (await screen.findByTestId(
+			"vocab-assign-group-source",
+		)) as HTMLSelectElement;
+		expect(sourceSelect.value).toBe("class:cl-1");
+		hubView.unmount();
+
+		// Class mode: folder header does NOT show 'Gán vào lớp'
+		renderWithKernel(<VocabDeckList classId="cl-1" />);
+		await waitFor(() =>
+			expect(screen.getByTestId("vocab-deck-row-d-grp-cl1")).toBeDefined(),
+		);
+		expect(screen.queryByTestId("vocab-folder-assign-class-grp-1")).toBeNull();
+	});
 });
