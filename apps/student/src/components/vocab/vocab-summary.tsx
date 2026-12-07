@@ -2,17 +2,20 @@ import { formatInterval } from "@teacher-os/api/srs/format";
 import type { LearnSummary } from "@teacher-os/api/srs/learn-session";
 import type { ReviewSummary } from "@teacher-os/api/srs/review-session";
 import { Button } from "@teacher-os/ui/components/button";
+import { Loader2 } from "lucide-react";
 
 export function VocabSummary({
 	mode,
 	learnSummary,
 	reviewSummary,
 	onBack,
+	exiting = false,
 }: {
 	mode: "learn" | "review";
 	learnSummary?: LearnSummary;
 	reviewSummary?: ReviewSummary;
 	onBack: () => void;
+	exiting?: boolean;
 }) {
 	if (mode === "learn" && learnSummary) {
 		return (
@@ -97,9 +100,21 @@ export function VocabSummary({
 					<Button
 						type="button"
 						data-testid="vocab-summary-back"
+						disabled={exiting}
+						aria-busy={exiting || undefined}
 						onClick={onBack}
 					>
-						Quay lại bộ từ
+						{exiting ? (
+							<>
+								<Loader2
+									aria-hidden="true"
+									className="size-4 shrink-0 animate-spin motion-reduce:animate-none"
+								/>
+								Đang quay lại…
+							</>
+						) : (
+							"Quay lại bộ từ"
+						)}
 					</Button>
 				</div>
 			</div>
@@ -171,8 +186,24 @@ export function VocabSummary({
 			</div>
 
 			<div className="flex justify-end">
-				<Button type="button" data-testid="vocab-summary-back" onClick={onBack}>
-					Quay lại bộ từ
+				<Button
+					type="button"
+					data-testid="vocab-summary-back"
+					disabled={exiting}
+					aria-busy={exiting || undefined}
+					onClick={onBack}
+				>
+					{exiting ? (
+						<>
+							<Loader2
+								aria-hidden="true"
+								className="size-4 shrink-0 animate-spin motion-reduce:animate-none"
+							/>
+							Đang quay lại…
+						</>
+					) : (
+						"Quay lại bộ từ"
+					)}
 				</Button>
 			</div>
 		</div>

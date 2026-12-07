@@ -81,8 +81,12 @@ vi.mock("@/components/layout/student-shell", () => ({
 }));
 
 vi.mock("@/components/vocab/vocab-session-view", () => ({
-	VocabSessionView: ({ onExit }: { onExit: () => void }) => (
-		<button type="button" data-testid="mock-session-exit" onClick={onExit}>
+	VocabSessionView: ({ onExit }: { onExit: () => void | Promise<void> }) => (
+		<button
+			type="button"
+			data-testid="mock-session-exit"
+			onClick={() => void onExit()}
+		>
 			Exit
 		</button>
 	),
@@ -367,5 +371,64 @@ describe("VocabGroupDetailContent & student ?group= continuity", () => {
 				search: { group: "grp-1" },
 			});
 		});
+	});
+
+	it("marks vocab queries stale with refetchType: 'none' and navigates immediately without awaiting refetch", async () => {
+		const qc = new QueryClient();
+		let activeSessionRefetchStarted = false;
+		qc.setQueryData(
+			["student", "vocab-session-data", "d-due"],
+			sampleSessionData,
+		);
+		qc.setQueryDefaults(["student", "vocab-session-data", "d-due"], {
+			queryFn: () => {
+				activeSessionRefetchStarted = true;
+				return new Promise(() => undefined);
+			},
+		});
+		const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
+
+		let resolveNavigate!: () => void;
+		routerMockState.params = { deckId: "d-due" };
+		routerMockState.search = { course: "crs-1", mode: "review" };
+		routerMockState.navigate = vi.fn(
+			() =>
+				new Promise<void>((resolve) => {
+					resolveNavigate = resolve;
+				}),
+		);
+		sessionQueryMock = { isLoading: false, data: sampleSessionData };
+
+		render(
+			<QueryClientProvider client={qc}>
+				<VocabSessionRoutePage />
+			</QueryClientProvider>,
+		);
+
+		fireEvent.click(screen.getByTestId("mock-session-exit"));
+		// Repeated click while navigate is pending must be ignored by exitingRef
+		fireEvent.click(screen.getByTestId("mock-session-exit"));
+
+		expect(routerMockState.navigate).toHaveBeenCalledTimes(1);
+		expect(routerMockState.navigate).toHaveBeenCalledWith({
+			to: "/practice/vocabulary/$deckId",
+			params: { deckId: "d-due" },
+			search: { course: "crs-1" },
+		});
+		expect(activeSessionRefetchStarted).toBe(false);
+		expect(invalidateSpy).toHaveBeenCalledWith({
+			queryKey: ["student", "vocab-overview"],
+			refetchType: "none",
+		});
+		expect(invalidateSpy).toHaveBeenCalledWith({
+			queryKey: ["student", "vocab-library"],
+			refetchType: "none",
+		});
+		expect(invalidateSpy).toHaveBeenCalledWith({
+			queryKey: ["student", "vocab-session-data", "d-due"],
+			refetchType: "none",
+		});
+
+		resolveNavigate();
 	});
 });
