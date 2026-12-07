@@ -52,10 +52,7 @@ import {
 	QuizRuntimeHeader,
 } from "@/components/quiz/quiz-runtime-header";
 import { QuizTimerBadge } from "@/components/quiz/quiz-timer-badge";
-import {
-	SpeakingGuideCard,
-	SpeakingSubmissionPanel,
-} from "@/components/quiz/speaking-submission-panel";
+import { SpeakingSubmissionPanel } from "@/components/quiz/speaking-submission-panel";
 import { formatQuizDueText } from "@/lib/assignment-status";
 import { cn } from "@/lib/cn";
 import {
@@ -1117,7 +1114,6 @@ export function QuizTakeView({
 						/>
 						{isSpeaking && attemptId && (
 							<div className="mt-6 flex flex-col gap-4">
-								<SpeakingGuideCard part={detail.part} />
 								<SpeakingSubmissionPanel
 									source={source}
 									attemptId={attemptId}

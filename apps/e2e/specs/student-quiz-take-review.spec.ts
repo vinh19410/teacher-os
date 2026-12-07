@@ -1246,7 +1246,7 @@ test.describe("Student quiz take & review", () => {
 		).toBeChecked();
 	});
 
-	// #305 — Speaking: đề đúng theo part + hướng dẫn, kéo-thả file bài nói,
+	// #305 — Speaking: đề đúng theo part (không hiện khung hướng dẫn làm bài), kéo-thả file bài nói,
 	// từ chối file sai định dạng, file còn sau reload, thay file, nộp và
 	// nghe lại trên summary.
 	test("speaking paper: drag-and-drop upload, survives reload, replace, submit and play back on summary", async ({
@@ -1261,8 +1261,11 @@ test.describe("Student quiz take & review", () => {
 		).toBeVisible();
 		await expect(page.getByText("You should say:")).toBeVisible();
 		await expect(page.getByText("Hãy ghi âm trong một lần")).toBeVisible();
-		const guide = page.getByRole("region", { name: "Hướng dẫn làm bài" });
-		await expect(guide).toContainText("1 phút chuẩn bị");
+		await expect(
+			page.getByRole("region", { name: "Hướng dẫn làm bài" }),
+		).toHaveCount(0);
+		await expect(page.getByText("Hướng dẫn làm bài")).toHaveCount(0);
+		await expect(page.getByText("Lưu ý khi quay video")).toHaveCount(0);
 		await expect(page.getByText("không có câu hỏi tự chấm")).toHaveCount(0);
 		const submitButton = page.getByRole("button", { name: "Nộp bài" });
 		await expect(submitButton).toBeDisabled();
