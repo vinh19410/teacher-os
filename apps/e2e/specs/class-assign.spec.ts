@@ -11,7 +11,12 @@ import {
 	signUpViaApi,
 	vnWeekdayMon0,
 } from "./helpers";
-import { API_ORIGIN, LMS_ORIGIN, WEB_ORIGIN } from "./origins";
+import {
+	API_ORIGIN,
+	LMS_ORIGIN,
+	STUDENT_BASE_URL,
+	WEB_ORIGIN,
+} from "./origins";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
@@ -1700,6 +1705,358 @@ test("#1217: recall unsubmitted duplicate assignment from class detail and bank 
 		await expect(historyRecallDialog).toBeHidden();
 		await expect(page.getByText("Chưa giao cho lớp nào")).toBeVisible();
 		await expect(page.getByRole("heading", { name: PROMPT_DUP })).toBeVisible();
+	} finally {
+		await studentContext.close();
+	}
+});
+
+test("#1219: teacher selects multiple prompts across filters, previews, assigns in 1 bulk request, and student receives 1 grouped notification", async ({
+	page,
+	browser,
+	request,
+}) => {
+	const CLASS_NAME = "E2E 1219 Lớp Giao Nhiều Bài";
+	const STUDENT_1 = "Minh Học viên 1";
+	const STUDENT_2 = "Lan Học viên 2";
+	const PROMPT_WRITING = "QC-1219 Writing Task 2";
+	const PROMPT_READING_1 = "QC-1219 Reading Passage 1";
+	const PROMPT_READING_2 = "QC-1219 Reading Passage 2";
+
+	const teacherEmail = await signUpViaApi(page);
+	const st1Email = `minh1219-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@student.local`;
+	await seedStudent({
+		teacherEmail,
+		name: STUDENT_1,
+		email: st1Email,
+		onboarded: true,
+	});
+	await seedStudent({ teacherEmail, name: STUDENT_2 });
+	await seedUserViaE2e(request, {
+		email: st1Email,
+		name: STUDENT_1,
+		role: "student",
+		emailVerified: true,
+	});
+
+	// 1. Tạo lớp
+	await page.getByText("Lớp học", { exact: true }).first().click();
+	await page.getByRole("button", { name: "+ Tạo lớp" }).click();
+	const classDialog = page.getByRole("dialog");
+	await classDialog.getByLabel("Tên lớp *").fill(CLASS_NAME);
+	await classDialog
+		.getByRole("button", { name: "Writing", exact: true })
+		.click();
+	await classDialog.getByRole("button", { name: "T2", exact: true }).click();
+	await classDialog
+		.getByRole("button", { name: "Tạo lớp", exact: true })
+		.click();
+	await expect(classDialog).toBeHidden();
+
+	// 2. Thêm & kích hoạt 2 học viên
+	await page.getByText(CLASS_NAME).click();
+	await page.getByRole("tab", { name: "Học viên", exact: true }).click();
+	const confirmModal = page
+		.getByRole("dialog")
+		.filter({ hasText: "Kích hoạt học viên?" });
+
+	for (const studentName of [STUDENT_1, STUDENT_2]) {
+		await page.getByRole("button", { name: "+ Thêm học viên vào lớp" }).click();
+		const enrollDialog = page.getByRole("dialog");
+		await enrollDialog.getByRole("option", { name: studentName }).click();
+		await enrollDialog
+			.getByRole("button", { name: "Lưu", exact: true })
+			.click();
+		await expect(enrollDialog).toBeHidden();
+
+		await page.getByRole("button", { name: "Kích hoạt" }).first().click();
+		await expect(confirmModal).toBeVisible();
+		await confirmModal.getByRole("button", { name: "Kích hoạt" }).click();
+		await expect(confirmModal).toBeHidden();
+	}
+
+	// 3. Tạo 3 đề sẵn sàng thuộc 2 kỹ năng (Writing + Reading)
+	const promptsToSeed = [
+		{
+			skill: "writing",
+			part: "task2",
+			type: "opinion",
+			title: PROMPT_WRITING,
+			band: "7.0",
+			source: "IELTS Bridge W5",
+			prompt: "<p>Discuss the impact of technology on education.</p>",
+			passage: "",
+			intro: "",
+			questions: [],
+		},
+		{
+			skill: "reading",
+			part: "p1",
+			type: "tfng",
+			title: PROMPT_READING_1,
+			band: "6.5",
+			source: "IELTS Bridge W6",
+			prompt: "",
+			passage: "<p>Passage 1 about urban renting trends.</p>",
+			intro: "Do the following statements agree with the passage?",
+			questions: [
+				{
+					stem: "Renting is becoming more common.",
+					opts: null,
+					answer: "TRUE",
+					alts: "",
+				},
+			],
+		},
+		{
+			skill: "reading",
+			part: "p2",
+			type: "summary",
+			title: PROMPT_READING_2,
+			band: "6.5",
+			source: "IELTS Bridge W6",
+			prompt: "",
+			passage: "<p>Passage 2 about matching phrases.</p>",
+			intro: "Complete the summary below.",
+			questions: [
+				{
+					stem: "Urban growth increases demand for ____.",
+					opts: null,
+					answer: "housing",
+					alts: "",
+				},
+			],
+		},
+	];
+	for (const body of promptsToSeed) {
+		const res = await page.request.post(
+			`${API_ORIGIN}/api/assignments/prompts`,
+			{
+				headers: { "Content-Type": "application/json", Origin: LMS_ORIGIN },
+				data: {
+					...body,
+					transcript: "",
+					cueTopic: "",
+					cuePoints: "",
+					audioName: "",
+					imageUrl: "",
+					optionBank: [],
+					note: "",
+					status: "ready",
+				},
+			},
+		);
+		expect(res.status()).toBe(201);
+	}
+
+	// 4. Mở modal Giao bài tập trên lớp -> chọn 3 đề xuyên suốt bộ lọc
+	await page.goto("/teacher/classes");
+	await page.getByText(CLASS_NAME).click();
+	await page
+		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
+		.click();
+	await page.getByRole("button", { name: "Giao bài tập", exact: true }).click();
+	const assignDialog = page.getByRole("dialog", {
+		name: new RegExp(`Giao bài tập · ${CLASS_NAME}`),
+	});
+	await expect(assignDialog).toBeVisible();
+
+	const promptGroup = assignDialog.getByRole("group", { name: "Chọn đề" });
+
+	await assignDialog
+		.getByRole("button", { name: "Writing", exact: true })
+		.click();
+	await promptGroup
+		.getByRole("button", { name: new RegExp(PROMPT_WRITING) })
+		.click();
+
+	await assignDialog
+		.getByRole("button", { name: "Reading", exact: true })
+		.click();
+	await expect(assignDialog.getByText(/Đã chọn 1 đề/)).toBeVisible();
+	await expect(assignDialog.getByText(/1 ngoài bộ lọc/)).toBeVisible();
+
+	await promptGroup
+		.getByRole("button", { name: new RegExp(PROMPT_READING_1) })
+		.click();
+	await promptGroup
+		.getByRole("button", { name: new RegExp(PROMPT_READING_2) })
+		.click();
+
+	await expect(assignDialog.getByText(/Đã chọn 3 đề/)).toBeVisible();
+	await expect(
+		assignDialog.getByText("Giao 3 đề cho 2 học viên"),
+	).toBeVisible();
+	const bulkSubmitBtn = assignDialog.getByRole("button", {
+		name: "Giao 3 bài tập",
+		exact: true,
+	});
+	await expect(bulkSubmitBtn).toBeEnabled();
+
+	// Bật Chỉ xem đã chọn -> thấy đủ cả 3 đề dù vừa lọc Reading
+	const showSelectedBtn = assignDialog.getByRole("button", {
+		name: "Chỉ xem đã chọn",
+		exact: true,
+	});
+	await showSelectedBtn.click();
+	await expect(showSelectedBtn).toHaveAttribute("aria-pressed", "true");
+	await expect(
+		promptGroup.getByRole("button", { name: new RegExp(PROMPT_WRITING) }),
+	).toBeVisible();
+	await expect(
+		promptGroup.getByRole("button", { name: new RegExp(PROMPT_READING_1) }),
+	).toBeVisible();
+	await expect(
+		promptGroup.getByRole("button", { name: new RegExp(PROMPT_READING_2) }),
+	).toBeVisible();
+
+	// Đổi đề xem trước bằng select
+	const previewSelect = assignDialog.getByLabel("Chọn đề để xem trước");
+	await expect(previewSelect).toBeVisible();
+	const writingOptValue = await previewSelect
+		.locator("option", { hasText: PROMPT_WRITING })
+		.getAttribute("value");
+	expect(writingOptValue).toBeTruthy();
+	await previewSelect.selectOption(writingOptValue as string);
+	await assignDialog
+		.getByRole("button", { name: /Xem trước phía học viên/ })
+		.click();
+	await expect(
+		assignDialog.getByText("Discuss the impact of technology on education."),
+	).toBeVisible();
+
+	// 5. Kiểm tra reflow 4 viewport × 2 theme + chụp 6 ảnh POT opt-in
+	const capturePot = process.env.CAPTURE_POT_BULK_ASSIGN === "1";
+	const potDir = resolve(REPO_ROOT, "plans/reports");
+	if (capturePot) {
+		mkdirSync(potDir, { recursive: true });
+	}
+	const modalBody = assignDialog.locator("> div.overflow-y-auto");
+	for (const vp of [
+		{ name: "1440x900", width: 1440, height: 900, capture: true },
+		{ name: "768x1024", width: 768, height: 1024, capture: true },
+		{ name: "375x812", width: 375, height: 812, capture: true },
+		{ name: "320x812", width: 320, height: 812, capture: false },
+	] as const) {
+		await page.setViewportSize({ width: vp.width, height: vp.height });
+		for (const theme of ["light", "dark"] as const) {
+			await page.evaluate((t) => {
+				if (t === "dark") {
+					window.localStorage.setItem("theme", "dark");
+					document.documentElement.classList.add("dark");
+				} else {
+					window.localStorage.removeItem("theme");
+					document.documentElement.classList.remove("dark");
+				}
+			}, theme);
+
+			const docOverflow = await page.evaluate(
+				() => document.documentElement.scrollWidth > window.innerWidth,
+			);
+			expect(docOverflow).toBe(false);
+			const dialogOverflow = await assignDialog.evaluate(
+				(el) => el.scrollWidth > el.clientWidth + 1,
+			);
+			expect(dialogOverflow).toBe(false);
+			const bodyOverflow = await modalBody.evaluate(
+				(el) => el.scrollWidth > el.clientWidth + 1,
+			);
+			expect(bodyOverflow).toBe(false);
+			const groupOverflow = await promptGroup.evaluate(
+				(el) => el.scrollWidth > el.clientWidth + 1,
+			);
+			expect(groupOverflow).toBe(false);
+
+			if (capturePot && vp.capture) {
+				await page.screenshot({
+					path: resolve(potDir, `1219-bulk-assign-${vp.name}-${theme}.png`),
+				});
+			}
+		}
+	}
+
+	await page.evaluate(() => {
+		window.localStorage.removeItem("theme");
+		document.documentElement.classList.remove("dark");
+	});
+	await page.setViewportSize({ width: 1280, height: 800 });
+
+	// 6. Giao hàng loạt -> POST /assignments/bulk (201) -> giữ đúng thứ tự sau reload
+	const bulkResPromise = page.waitForResponse(
+		(r) =>
+			r.url().includes("/api/classes/") &&
+			r.url().endsWith("/assignments/bulk") &&
+			r.request().method() === "POST",
+	);
+	await bulkSubmitBtn.click();
+	const bulkRes = await bulkResPromise;
+	expect(bulkRes.status()).toBe(201);
+	const bulkJson = (await bulkRes.json()) as { ids: string[]; count: number };
+	expect(bulkJson.count).toBe(3);
+	expect(bulkJson.ids).toHaveLength(3);
+
+	await expect(assignDialog).toBeHidden();
+	await expect(
+		page.getByText("Đã giao 3 bài tập cho 2 học viên."),
+	).toBeVisible();
+
+	const assignedItems = page.locator("#assigned-list article.assign-item");
+	await expect(assignedItems).toHaveCount(3);
+	await expect(assignedItems.nth(0)).toContainText(PROMPT_WRITING);
+	await expect(assignedItems.nth(1)).toContainText(PROMPT_READING_1);
+	await expect(assignedItems.nth(2)).toContainText(PROMPT_READING_2);
+	await expect(
+		assignedItems.nth(0).locator("button[aria-expanded]"),
+	).toHaveAttribute("aria-expanded", "true");
+
+	await page.reload();
+	await page
+		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
+		.click();
+	await expect(assignedItems).toHaveCount(3);
+	await expect(assignedItems.nth(0)).toContainText(PROMPT_WRITING);
+	await expect(assignedItems.nth(1)).toContainText(PROMPT_READING_1);
+	await expect(assignedItems.nth(2)).toContainText(PROMPT_READING_2);
+
+	// 7. Học viên chỉ nhận 1 thông báo gộp "3 bài tập mới" & mở /assignments thấy đủ 3 bài
+	const studentContext = await browser.newContext({ baseURL: LMS_ORIGIN });
+	try {
+		const signInRes = await studentContext.request.post(
+			`${API_ORIGIN}/api/auth/sign-in/email`,
+			{
+				headers: {
+					"Content-Type": "application/json",
+					Origin: LMS_ORIGIN,
+				},
+				data: {
+					email: st1Email,
+					password: "password-8chars",
+				},
+			},
+		);
+		expect(signInRes.status()).toBe(200);
+
+		const studentPage = await studentContext.newPage();
+		await studentPage.addLocatorHandler(
+			studentPage.getByTestId("placement-prompt-modal"),
+			async (modal) => {
+				await modal.getByRole("button", { name: "Để sau" }).click();
+			},
+		);
+		await studentPage.goto(STUDENT_BASE_URL);
+		await studentPage
+			.getByRole("button", { name: /mục chưa xử lý|^Thông báo$/ })
+			.click();
+		const groupedItems = studentPage
+			.getByTestId("inbox-item")
+			.filter({ hasText: "3 bài tập mới" });
+		await expect(groupedItems).toHaveCount(1);
+		await groupedItems.click();
+		await expect(studentPage).toHaveURL(
+			new RegExp(`^${STUDENT_BASE_URL}/assignments$`),
+		);
+		await expect(studentPage.getByText(PROMPT_WRITING)).toBeVisible();
+		await expect(studentPage.getByText(PROMPT_READING_1)).toBeVisible();
+		await expect(studentPage.getByText(PROMPT_READING_2)).toBeVisible();
 	} finally {
 		await studentContext.close();
 	}

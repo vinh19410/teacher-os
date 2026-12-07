@@ -207,4 +207,86 @@ describe("kernelCommand assign-class-prompt & add-class-assignment-targets", () 
 			duplicates: undefined,
 		});
 	});
+
+	test("maps assign-class-prompts-bulk and forwards ids + count through postKernelCommand and command bus", async () => {
+		const cmd = kernelCommand({
+			type: "assign-class-prompts-bulk",
+			payload: {
+				classId: "cl-1/a",
+				promptIds: ["p-1", "p-2", "p-3"],
+				due: "2026-12-20",
+				dueTime: "21:30",
+				sessionDate: "2026-12-18",
+				note: "Làm đủ 3 bài",
+				studentIds: ["st-1", "st-2"],
+				targetScope: "class",
+			},
+		});
+		expect(cmd.path).toBe("/api/classes/cl-1%2Fa/assignments/bulk");
+		expect(cmd.body).toEqual({
+			promptIds: ["p-1", "p-2", "p-3"],
+			due: "2026-12-20",
+			dueTime: "21:30",
+			sessionDate: "2026-12-18",
+			note: "Làm đủ 3 bài",
+			studentIds: ["st-1", "st-2"],
+			targetScope: "class",
+		});
+
+		const minimalCmd = kernelCommand({
+			type: "assign-class-prompts-bulk",
+			payload: {
+				classId: "cl-1",
+				promptIds: ["p-1", "p-2"],
+				due: "2026-12-20",
+				note: "",
+				studentIds: ["st-1"],
+			},
+		});
+		expect(minimalCmd.body).not.toHaveProperty("dueTime");
+		expect(minimalCmd.body).not.toHaveProperty("sessionDate");
+		expect(minimalCmd.body).not.toHaveProperty("targetScope");
+
+		vi.stubGlobal(
+			"fetch",
+			vi.fn().mockResolvedValue(
+				new Response(
+					JSON.stringify({ ids: ["ca-1", "ca-2", "ca-3"], count: 3 }),
+					{
+						status: 201,
+						headers: { "content-type": "application/json" },
+					},
+				),
+			),
+		);
+
+		const bus = createKernelCommandBus({
+			postCommand: (action) =>
+				postKernelCommand("http://localhost:8000", action),
+			refetch: async () => {},
+			onAuthLost: () => {},
+		});
+
+		const result = await bus.run({
+			type: "assign-class-prompts-bulk",
+			payload: {
+				classId: "cl-1",
+				promptIds: ["p-1", "p-2", "p-3"],
+				due: "2026-12-20",
+				note: "",
+				studentIds: ["st-1"],
+			},
+		});
+
+		expect(result).toEqual({
+			kind: "refreshed",
+			id: undefined,
+			ids: ["ca-1", "ca-2", "ca-3"],
+			count: 3,
+			added: undefined,
+			updated: undefined,
+			skipped: undefined,
+			duplicates: undefined,
+		});
+	});
 });
