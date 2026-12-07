@@ -1,13 +1,26 @@
 import { describe, expect, test } from "vitest";
 import {
+	communicationOverallScore,
 	criterionLabel,
+	criterionLabelForScale,
 	essayTaskOf,
 	formatBand,
+	formatCommunicationScore,
+	formatCriterionScoreForScale,
+	formatOverallGrade,
+	formatOverallGradeBadge,
+	gradeScaleOf,
+	gradingScaleForClassType,
 	hasGradableTask,
 	ieltsOverallBand,
 	isAutoGradableSkill,
 	isBandStep,
+	isCommunicationScore,
 	isGradableSkill,
+	isGradingScale,
+	isScoreValidForScale,
+	overallScoreForScale,
+	roundScoreForScale,
 } from "./ielts-band";
 
 describe("ieltsOverallBand — quy ước làm tròn IELTS", () => {
@@ -184,5 +197,88 @@ describe("isAutoGradableSkill, essayTaskOf & hasGradableTask (#574)", () => {
 				writingPrompt: "<p>Invalid</p>",
 			}),
 		).toBeNull();
+	});
+});
+
+describe("thang điểm Giao tiếp (communication_100) vs IELTS", () => {
+	test("phân giải gradingScale theo loại lớp và object điểm", () => {
+		expect(isGradingScale("ielts")).toBe(true);
+		expect(isGradingScale("communication_100")).toBe(true);
+		expect(isGradingScale("other")).toBe(false);
+
+		expect(gradingScaleForClassType("communication")).toBe("communication_100");
+		expect(gradingScaleForClassType("ielts")).toBe("ielts");
+		expect(gradingScaleForClassType(undefined)).toBe("ielts");
+
+		expect(gradeScaleOf({ scale: "communication_100" })).toBe(
+			"communication_100",
+		);
+		expect(gradeScaleOf({ scale: "ielts" })).toBe("ielts");
+		expect(gradeScaleOf(null)).toBe("ielts");
+	});
+
+	test("isCommunicationScore và isScoreValidForScale kiểm chuẩn số nguyên 0..100", () => {
+		expect(isCommunicationScore(0)).toBe(true);
+		expect(isCommunicationScore(83)).toBe(true);
+		expect(isCommunicationScore(100)).toBe(true);
+		expect(isCommunicationScore(-1)).toBe(false);
+		expect(isCommunicationScore(101)).toBe(false);
+		expect(isCommunicationScore(80.5)).toBe(false);
+		expect(isCommunicationScore(Number.NaN)).toBe(false);
+
+		expect(isScoreValidForScale(85, "communication_100")).toBe(true);
+		expect(isScoreValidForScale(85, "ielts")).toBe(false);
+		expect(isScoreValidForScale(6.5, "ielts")).toBe(true);
+		expect(isScoreValidForScale(6.5, "communication_100")).toBe(false);
+	});
+
+	test("communicationOverallScore & overallScoreForScale làm tròn số nguyên", () => {
+		expect(communicationOverallScore([80, 80, 80, 80])).toBe(80);
+		expect(communicationOverallScore([80, 81, 80, 80])).toBe(80); // 80.25 -> 80
+		expect(communicationOverallScore([80, 85, 85, 90])).toBe(85);
+		expect(communicationOverallScore([80, 81, 81, 81])).toBe(81); // 80.75 -> 81
+		expect(() => communicationOverallScore([])).toThrow();
+
+		expect(overallScoreForScale([80, 90, 85, 85], "communication_100")).toBe(
+			85,
+		);
+		expect(overallScoreForScale([6, 6.5, 6, 6.5], "ielts")).toBe(6.5);
+	});
+
+	test("roundScoreForScale và định dạng điểm theo scale", () => {
+		expect(roundScoreForScale(84.6, "communication_100")).toBe(85);
+		expect(roundScoreForScale(120, "communication_100")).toBe(100);
+		expect(roundScoreForScale(-5, "communication_100")).toBe(0);
+		expect(roundScoreForScale(6.3, "ielts")).toBe(6.5);
+
+		expect(formatCommunicationScore(85)).toBe("85/100");
+		expect(formatOverallGrade(85, "communication_100")).toBe("85/100");
+		expect(formatOverallGrade(6.5, "ielts")).toBe("6.5");
+		expect(formatOverallGradeBadge(85, "communication_100")).toBe("85/100");
+		expect(formatOverallGradeBadge(6.5, "ielts")).toBe("Band 6.5");
+		expect(formatCriterionScoreForScale(80, "communication_100")).toBe(
+			"80/100",
+		);
+		expect(formatCriterionScoreForScale(7, "ielts")).toBe("7.0");
+	});
+
+	test("criterionLabelForScale theo PDF FOU&FT cho Giao tiếp và giữ IELTS", () => {
+		expect(
+			criterionLabelForScale(
+				"speaking",
+				"fluency",
+				"part2",
+				"communication_100",
+			),
+		).toBe("Fluency");
+		expect(
+			criterionLabelForScale("speaking", "fluency", "part2", "ielts"),
+		).toBe("Fluency & Coherence");
+		expect(
+			criterionLabelForScale("writing", "task", "task1", "communication_100"),
+		).toBe("Task Response");
+		expect(criterionLabelForScale("writing", "task", "task1", "ielts")).toBe(
+			"Task Achievement",
+		);
 	});
 });

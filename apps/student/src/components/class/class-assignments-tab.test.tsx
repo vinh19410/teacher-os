@@ -504,4 +504,94 @@ describe("ClassAssignmentsTab (Bộ đề tự học)", () => {
 		expect(ieltsRow.textContent).toContain("Lexical");
 		expect(ieltsRow.textContent).toContain("Grammar");
 	});
+
+	it("hiển thị XX/100 và chi tiết 4 tiêu chí thang 100 cho lớp communication khi có gradeScale='communication_100'", () => {
+		const commGradedItems: StudentAssignment[] = [
+			assignment({
+				id: "sp-comm-100-speaking",
+				title: "Thuyết trình tình huống",
+				skill: "speaking",
+				due: "2026-11-18",
+				submittedAt: "2026-11-18T10:00:00Z",
+				gradedAt: "2026-11-19T10:00:00Z",
+				scores: null,
+				gradeScale: "communication_100",
+				gradeScore: 84,
+				gradeCriteria: {
+					fluency: 80,
+					lexical: 85,
+					grammar: 80,
+					pronunciation: 90,
+				},
+				studyPackDayIndex: 1,
+			}),
+			assignment({
+				id: "sp-comm-100-writing",
+				title: "Email xin nghỉ phép",
+				skill: "writing",
+				due: "2026-11-19",
+				submittedAt: "2026-11-19T10:00:00Z",
+				gradedAt: "2026-11-20T10:00:00Z",
+				scores: null,
+				gradeScale: "communication_100",
+				gradeScore: 78,
+				gradeCriteria: {
+					task: 80,
+					coherence: 75,
+					lexical: 80,
+					grammar: 75,
+				},
+				studyPackDayIndex: 2,
+			}),
+		];
+
+		render(
+			<ClassAssignmentsTab
+				assignments={commGradedItems}
+				classType="communication"
+				todayISO={TODAY}
+				nowMs={NOW_MORNING_MS}
+			/>,
+		);
+
+		const filterGroup = screen.getByRole("group", { name: "Lọc bài tập" });
+		fireEvent.click(
+			within(filterGroup).getByRole("button", { name: /Đã chấm/ }),
+		);
+
+		const speakingRow = screen
+			.getByText("Thuyết trình tình huống")
+			.closest("li") as HTMLElement;
+		expect(
+			within(speakingRow).getByTestId("study-pack-status-badge").textContent,
+		).toBe("Điểm: 84/100");
+		expect(speakingRow.textContent).toContain("84/100");
+		expect(speakingRow.textContent).not.toContain("Band");
+
+		fireEvent.click(
+			within(speakingRow).getByRole("button", { expanded: false }),
+		);
+		expect(speakingRow.textContent).toContain("Điểm từng tiêu chí (thang 100)");
+		expect(speakingRow.textContent).toContain("Tổng điểm 84/100");
+		expect(speakingRow.textContent).toContain("Fluency");
+		expect(speakingRow.textContent).toContain("Lexical Resource");
+		expect(speakingRow.textContent).toContain("Grammatical Range & Accuracy");
+		expect(speakingRow.textContent).toContain("Pronunciation");
+		expect(speakingRow.textContent).toContain("90/100");
+		expect(speakingRow.textContent).not.toContain("Band");
+
+		const writingRow = screen
+			.getByText("Email xin nghỉ phép")
+			.closest("li") as HTMLElement;
+		expect(
+			within(writingRow).getByTestId("study-pack-status-badge").textContent,
+		).toBe("Điểm: 78/100");
+		fireEvent.click(
+			within(writingRow).getByRole("button", { expanded: false }),
+		);
+		expect(writingRow.textContent).toContain("Tổng điểm 78/100");
+		expect(writingRow.textContent).toContain("Task Response");
+		expect(writingRow.textContent).toContain("Coherence & Cohesion");
+		expect(writingRow.textContent).not.toContain("Band");
+	});
 });

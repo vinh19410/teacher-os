@@ -558,7 +558,7 @@ describe("ClassDetailView — shared class materials tab", () => {
 		}
 	});
 
-	it("renders 3 RingStat cards without Band trung bình and hides Band in assignments tab for communication class", () => {
+	it("renders 4 RingStat cards with Điểm trung bình (—) and hides legacy Band in assignments tab for communication class", () => {
 		const base = makeDetail("active");
 		const commDetail: StudentClassDetail = {
 			...base,
@@ -595,10 +595,11 @@ describe("ClassDetailView — shared class materials tab", () => {
 		expect(screen.getByText("Chuyên cần")).toBeTruthy();
 		expect(screen.getByText("Bài tập", { selector: "div" })).toBeTruthy();
 		expect(screen.queryByText("Band trung bình")).toBeNull();
+		expect(screen.getByText("Điểm trung bình")).toBeTruthy();
+		expect(screen.getByText("Trên 0 bài đã chấm")).toBeTruthy();
 
 		const ringGrid = screen.getByText("Buổi đã diễn ra").closest(".mb-8");
-		expect(ringGrid?.className).toContain("sm:grid-cols-3");
-		expect(ringGrid?.className).not.toContain("lg:grid-cols-4");
+		expect(ringGrid?.className).toContain("lg:grid-cols-4");
 
 		fireEvent.click(screen.getByTestId("class-tab-assignments"));
 		const filterGroup = screen.getByRole("group", { name: "Lọc bài tập" });
@@ -612,6 +613,64 @@ describe("ClassDetailView — shared class materials tab", () => {
 		);
 		expect(screen.queryByText(/Band\s*\d/)).toBeNull();
 		expect(screen.queryByText(/Điểm:/)).toBeNull();
+	});
+
+	it("hiển thị Điểm trung bình XX/100 trên RingStat cho lớp communication khi có bài chấm thang 100", () => {
+		const base = makeDetail("active");
+		const commDetail: StudentClassDetail = {
+			...base,
+			class: {
+				...base.class,
+				name: "Giao tiếp Doanh nghiệp",
+				type: "communication",
+				level: "",
+			},
+			assignments: [
+				{
+					id: "sp-comm-100",
+					source: "class_assignment",
+					classId: "cls-1",
+					className: "Giao tiếp Doanh nghiệp",
+					title: "Thuyết trình dự án",
+					skill: "speaking",
+					due: "2026-11-20",
+					submittedAt: "2026-11-20T08:00:00Z",
+					gradedAt: "2026-11-20T09:00:00Z",
+					scores: null,
+					gradeScale: "communication_100",
+					gradeScore: 84,
+					gradeCriteria: {
+						fluency: 80,
+						lexical: 85,
+						grammar: 80,
+						pronunciation: 90,
+					},
+					classStudyPackId: "csp-1",
+					studyPackTitle: "Daily Pack",
+					studyPackStatus: "active",
+					studyPackDayIndex: 1,
+					studyPackPosition: 0,
+				},
+			],
+		};
+
+		renderWithQueryClient(commDetail);
+
+		expect(screen.queryByText("Band trung bình")).toBeNull();
+		expect(screen.getByText("Điểm trung bình")).toBeTruthy();
+		expect(screen.getByText("84/100")).toBeTruthy();
+		expect(screen.getByText("Trên 1 bài đã chấm")).toBeTruthy();
+
+		fireEvent.click(screen.getByTestId("class-tab-assignments"));
+		const filterGroup = screen.getByRole("group", { name: "Lọc bài tập" });
+		fireEvent.click(
+			within(filterGroup).getByRole("button", { name: /Đã chấm/ }),
+		);
+
+		expect(screen.getByText("Thuyết trình dự án")).toBeTruthy();
+		expect(screen.getByTestId("study-pack-status-badge").textContent).toBe(
+			"Điểm: 84/100",
+		);
 	});
 
 	it("keeps 4 RingStat cards including Band trung bình for IELTS class", () => {

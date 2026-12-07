@@ -1,9 +1,11 @@
 import type { QuizAttemptGrade } from "@teacher-os/api/contracts";
 import {
 	criteriaForSkill,
-	criterionLabel,
+	criterionLabelForScale,
 	formatBand,
+	formatCommunicationScore,
 	type GradableSkill,
+	gradeScaleOf,
 } from "@teacher-os/api/lib/ielts-band";
 import { useEffect, useState } from "react";
 import { formatVietnamSubmittedAt } from "@/lib/attempt-format";
@@ -55,23 +57,34 @@ export function AttemptGradeCard({
 		return () => mq.removeEventListener("change", onChange);
 	}, [scrollable]);
 
-	// Nhãn "Band tổng" mono uppercase + số band extrabold cam (design Results:
-	// "BAND" mono, số display 8xl — hạ còn 7xl/5xl cho vừa card học viên).
+	const scale = gradeScaleOf(grade);
+	const isComm = scale === "communication_100";
+
+	// Nhãn "Band tổng" / "Điểm tổng" mono uppercase + số extrabold cam.
 	const bandBlock = (bandSizeClass: string) => (
-		<p className="mt-2">
-			<span className="font-mono text-[11px] text-muted-foreground uppercase tracking-[0.2em]">
-				Band tổng
-			</span>
-			<span
-				className={cn(
-					"mt-1 block font-extrabold text-primary leading-none tracking-[-0.03em]",
-					bandSizeClass,
-				)}
-				data-testid="grade-band"
-			>
-				{formatBand(grade.band)}
-			</span>
-		</p>
+		<div className="mt-2">
+			{isComm && (
+				<p className="mb-2 inline-flex items-center rounded-md border border-border bg-muted/60 px-2 py-0.5 font-medium text-[11px] text-foreground">
+					Giao tiếp · Thang điểm 100
+				</p>
+			)}
+			<p>
+				<span className="font-mono text-[11px] text-muted-foreground uppercase tracking-[0.2em]">
+					{isComm ? "Điểm tổng" : "Band tổng"}
+				</span>
+				<span
+					className={cn(
+						"mt-1 block font-extrabold text-primary leading-none tracking-[-0.03em]",
+						bandSizeClass,
+					)}
+					data-testid="grade-band"
+				>
+					{isComm
+						? formatCommunicationScore(grade.band)
+						: formatBand(grade.band)}
+				</span>
+			</p>
+		</div>
 	);
 	// Tiêu chí dạng hàng `border-t` theo design `Results` — nhãn trái, điểm mono phải.
 	const criteriaBlock = (
@@ -83,10 +96,12 @@ export function AttemptGradeCard({
 						className="flex items-baseline justify-between gap-4 border-border border-t py-2 text-sm"
 					>
 						<dt className="text-muted-foreground">
-							{criterionLabel(skill, key, part)}
+							{criterionLabelForScale(skill, key, part, scale)}
 						</dt>
 						<dd className="font-medium font-mono text-foreground">
-							{formatBand(grade.scores[key])}
+							{isComm
+								? formatCommunicationScore(grade.scores[key])
+								: formatBand(grade.scores[key])}
 						</dd>
 					</div>
 				) : null,

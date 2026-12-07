@@ -4635,4 +4635,259 @@ describe("Manual grading draft (partial scores, student isolation, post-publish 
 			code: "E-selfomy-alignment-011",
 		});
 	});
+
+	test("communication class uses communication_100 scale across grading queue, draft, publish, snapshot, and student APIs while keeping legacy IELTS hidden", async () => {
+		const submittedAt = new Date("2026-10-21T08:00:00Z");
+		await libsql.insert(schema.classTable).values({
+			id: "class-comm",
+			orgId: "org-1",
+			name: "Giao tiếp FOU",
+			type: "communication",
+			level: "",
+			mode: "Online",
+			schedule: "T3 & T6 19:00–20:30",
+			sessionsDone: 0,
+			sessionsTotal: 20,
+			status: "active",
+		});
+		await libsql.insert(schema.enrollment).values({
+			id: "enr-comm-1",
+			orgId: "org-1",
+			classId: "class-comm",
+			studentId: "student-1",
+			status: "active",
+		});
+		await libsql.insert(schema.classAssignment).values([
+			{
+				id: "ca-comm-sp",
+				orgId: "org-1",
+				classId: "class-comm",
+				promptId: "prompt-ms",
+				title: "Speaking Giao tiếp Unit 1",
+				due: "2099-02-01",
+			},
+			{
+				id: "ca-comm-legacy",
+				orgId: "org-1",
+				classId: "class-comm",
+				promptId: "prompt-mw",
+				title: "Writing Giao tiếp cũ (chấm IELTS)",
+				due: "2099-02-02",
+			},
+		]);
+		await libsql.insert(schema.classAssignmentTarget).values([
+			{
+				id: "cat-comm-sp",
+				orgId: "org-1",
+				assignmentId: "ca-comm-sp",
+				studentId: "student-1",
+				submittedAt: submittedAt.toISOString(),
+			},
+			{
+				id: "cat-comm-legacy",
+				orgId: "org-1",
+				assignmentId: "ca-comm-legacy",
+				studentId: "student-1",
+				submittedAt: submittedAt.toISOString(),
+			},
+		]);
+		await libsql.insert(schema.quizAttempt).values([
+			{
+				id: "att-comm-sp",
+				orgId: "org-1",
+				assignmentId: "ca-comm-sp",
+				studentId: "student-1",
+				status: "submitted",
+				questionsSnapshot: "[]",
+				submittedAt,
+			},
+			{
+				id: "att-comm-legacy",
+				orgId: "org-1",
+				assignmentId: "ca-comm-legacy",
+				studentId: "student-1",
+				status: "submitted",
+				questionsSnapshot: "[]",
+				essay: "Legacy essay",
+				gradeScores: { task: 6.5, coherence: 7, lexical: 6.5, grammar: 6 },
+				gradeScale: "ielts",
+				gradeFeedback: "Nhận xét cũ",
+				gradedAt: submittedAt,
+				submittedAt,
+			},
+		]);
+
+		// 1) GET /api/grading/:attemptId exposes classType & gradingScale
+		const getSubRes = await app.request("/api/grading/att-comm-sp", {
+			headers: teacherHeaders(),
+		});
+		expect(getSubRes.status).toBe(200);
+		const sub = (await getSubRes.json()) as TeacherSubmission;
+		expect(sub.classType).toBe("communication");
+		expect(sub.gradingScale).toBe("communication_100");
+
+		// 2) Rejects decimal / out-of-range scores on communication class
+		const badDraftRes = await app.request("/api/grading/att-comm-sp/draft", {
+			method: "PATCH",
+			headers: teacherHeaders(),
+			body: JSON.stringify({
+				scores: { fluency: 80.5 },
+				feedback: "Bad decimal",
+				version: 0,
+			}),
+		});
+		expect(badDraftRes.status).toBe(400);
+
+		const badGradeRes = await app.request("/api/grading/att-comm-sp/grade", {
+			method: "POST",
+			headers: teacherHeaders(),
+			body: JSON.stringify({
+				scores: {
+					fluency: 101,
+					lexical: 80,
+					grammar: 80,
+					pronunciation: 80,
+				},
+				feedback: "Out of range",
+			}),
+		});
+		expect(badGradeRes.status).toBe(400);
+
+		// 3) Partial manual draft with integers 0..100 saves gradeScale='communication_100'
+		const draftRes = await app.request("/api/grading/att-comm-sp/draft", {
+			method: "PATCH",
+			headers: teacherHeaders(),
+			body: JSON.stringify({
+				scores: { fluency: 80, lexical: 83 },
+				feedback: "Đang chấm Speaking giao tiếp",
+				version: 0,
+			}),
+		});
+		expect(draftRes.status).toBe(200);
+		const draftView = (await draftRes.json()) as AiGradingDraftView;
+		expect(draftView.gradeScale).toBe("communication_100");
+		expect(draftView.reviewedScores).toEqual({ fluency: 80, lexical: 83 });
+
+		// 4) Publish complete integer scores 0..100 (avg (80+83+78+85)/4 = 81.5 -> 82)
+		const publishRes = await app.request("/api/grading/att-comm-sp/grade", {
+			method: "POST",
+			headers: teacherHeaders(),
+			body: JSON.stringify({
+				scores: {
+					fluency: 80,
+					lexical: 83,
+					grammar: 78,
+					pronunciation: 85,
+				},
+				feedback: "Phản xạ tốt, phát âm rõ.",
+				version: 2,
+			}),
+		});
+		expect(publishRes.status).toBe(200);
+		const published = await publishRes.json();
+		expect(published).toMatchObject({
+			band: 82,
+			scale: "communication_100",
+			scores: { fluency: 80, lexical: 83, grammar: 78, pronunciation: 85 },
+			feedback: "Phản xạ tốt, phát âm rõ.",
+		});
+
+		// 5) Grading queue exposes classType='communication' and scale='communication_100'
+		const queueRes = await app.request("/api/grading?includeAuto=1", {
+			headers: teacherHeaders(),
+		});
+		expect(queueRes.status).toBe(200);
+		const queue = (await queueRes.json()) as GradingQueueV2Response;
+		const commItem = queue.items.find((i) => i.attemptId === "att-comm-sp");
+		expect(commItem?.classType).toBe("communication");
+		expect(commItem?.grade?.scale).toBe("communication_100");
+		expect(commItem?.grade?.band).toBe(82);
+
+		// 6) Kernel snapshot exposes gradeScale='communication_100' on target
+		const snapRes = await app.request("/api/kernel", {
+			headers: teacherHeaders(),
+		});
+		expect(snapRes.status).toBe(200);
+		const snap = (await snapRes.json()) as {
+			classAssignments: Array<{
+				id: string;
+				targets: Array<{
+					studentId: string;
+					band: number | null;
+					gradeScale?: string | null;
+				}>;
+			}>;
+		};
+		const commCa = snap.classAssignments.find((ca) => ca.id === "ca-comm-sp");
+		expect(commCa?.targets[0]?.band).toBe(82);
+		expect(commCa?.targets[0]?.gradeScale).toBe("communication_100");
+
+		// 7) Student class items expose communication_100 gradeScore/gradeCriteria, while legacy IELTS stays hidden
+		const studentItems = await loadClassAssignmentItems(
+			libsql,
+			"org-1",
+			"student-1",
+			"class-comm",
+		);
+		const gradedComm = studentItems.find((i) => i.id === "ca-comm-sp");
+		expect(gradedComm).toMatchObject({
+			classType: "communication",
+			gradeScale: "communication_100",
+			gradeScore: 82,
+			gradeCriteria: {
+				fluency: 80,
+				lexical: 83,
+				grammar: 78,
+				pronunciation: 85,
+			},
+			scores: null,
+		});
+		const legacyComm = studentItems.find((i) => i.id === "ca-comm-legacy");
+		expect(legacyComm?.classType).toBe("communication");
+		expect(legacyComm?.gradeScale).toBeUndefined();
+		expect(legacyComm?.gradeScore).toBeUndefined();
+		expect(legacyComm?.scores).toBeNull();
+
+		// 8) Student attempt summary/detail return scale='communication_100' and hide legacy IELTS Band in communication class
+		const summaryRes = await app.request("/api/student/attempts/att-comm-sp", {
+			headers: studentHeaders(),
+		});
+		expect(summaryRes.status).toBe(200);
+		const summaryBody = (await summaryRes.json()) as {
+			grade?: { band: number; scale?: string };
+		};
+		expect(summaryBody.grade?.band).toBe(82);
+		expect(summaryBody.grade?.scale).toBe("communication_100");
+
+		const detailRes = await app.request(
+			"/api/student/attempts/att-comm-sp/detail",
+			{ headers: studentHeaders() },
+		);
+		expect(detailRes.status).toBe(200);
+		const detailBody = (await detailRes.json()) as {
+			grade?: { band: number; scale?: string };
+		};
+		expect(detailBody.grade?.band).toBe(82);
+		expect(detailBody.grade?.scale).toBe("communication_100");
+
+		const legacySummaryRes = await app.request(
+			"/api/student/attempts/att-comm-legacy",
+			{ headers: studentHeaders() },
+		);
+		expect(legacySummaryRes.status).toBe(200);
+		const legacySummaryBody = (await legacySummaryRes.json()) as {
+			grade?: unknown;
+		};
+		expect(legacySummaryBody.grade).toBeUndefined();
+
+		const legacyDetailRes = await app.request(
+			"/api/student/attempts/att-comm-legacy/detail",
+			{ headers: studentHeaders() },
+		);
+		expect(legacyDetailRes.status).toBe(200);
+		const legacyDetailBody = (await legacyDetailRes.json()) as {
+			grade?: unknown;
+		};
+		expect(legacyDetailBody.grade).toBeUndefined();
+	});
 });

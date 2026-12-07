@@ -1,4 +1,4 @@
-import type { ClassType } from "@teacher-os/api/contracts";
+import type { ClassType, GradingScale } from "@teacher-os/api/contracts";
 import { hasGradableTask } from "@teacher-os/api/lib/ielts-band";
 import {
 	hasValidGradedBand,
@@ -34,9 +34,11 @@ export interface StudentAssignmentRow {
 	attemptId: string | null;
 	/** class row: true nếu bài cần chấm tay (Writing/Speaking/Hybrid); grading row: false. */
 	gradable: boolean;
-	/** class row: Band tổng IELTS hợp lệ (0–9, bước 0.5) đi kèm gradedAt hợp lệ;
+	/** class row: Band tổng IELTS (0–9) hoặc điểm Giao tiếp (0–100);
 	 * null khi chưa chấm hoặc dữ liệu không hợp lệ; grading row: null. */
 	band: number | null;
+	/** class row: phương thức/thang chấm của lần chấm hiện tại; grading row: null. */
+	gradeScale: GradingScale | null;
 	/** class row: ISO datetime lần chấm gần nhất đi kèm band hợp lệ;
 	 * null khi chưa chấm hoặc dữ liệu không hợp lệ; grading row: null. */
 	gradedAt: string | null;
@@ -122,6 +124,7 @@ export function studentAssignmentRows(
 				attemptId,
 				gradable,
 				band: hasGrade ? target.band : null,
+				gradeScale: hasGrade ? (target.gradeScale ?? "ielts") : null,
 				gradedAt: hasGrade ? target.gradedAt : null,
 				correctCount: objective?.correctCount ?? null,
 				totalQuestions: objective?.totalQuestions ?? null,
@@ -149,6 +152,7 @@ export function studentAssignmentRows(
 			attemptId: null,
 			gradable: false,
 			band: null,
+			gradeScale: null,
 			gradedAt: null,
 			correctCount: null,
 			totalQuestions: null,
