@@ -139,6 +139,8 @@ const zoomConfig = {
 	clientSecret: env.ZOOM_CLIENT_SECRET,
 	hostUser: env.ZOOM_HOST_USER?.trim() || "me",
 };
+const zoomCredentialsSecret =
+	env.ZOOM_CREDENTIALS_ENCRYPTION_KEY?.trim() || env.BETTER_AUTH_SECRET;
 
 // Base URL học viên trên domain LMS hợp nhất cho link tuyệt đối trong email.
 const studentOrigin = appendPathPrefix(
@@ -235,6 +237,7 @@ const app = buildApp({
 	leadIpSecret: env.BETTER_AUTH_SECRET,
 	appOrigin: appendPathPrefix(parseCORSOrigins(env.CORS_ORIGIN)[0], "/teacher"),
 	zoom: zoomConfig,
+	zoomCredentialsSecret,
 	runInBackground: (promise) => waitUntil(promise),
 });
 
@@ -252,6 +255,7 @@ export default {
 			dispatchScheduledCron(controller, {
 				db,
 				zoom: zoomConfig,
+				zoomCredentialsSecret,
 				getRecordingStore,
 				getMailer,
 				studentOrigin,

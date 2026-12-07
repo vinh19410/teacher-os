@@ -6393,3 +6393,206 @@ export const studentZoomJoinErrorSchema = z.object({
 	closeAt: z.string().optional(),
 });
 export type StudentZoomJoinError = z.infer<typeof studentZoomJoinErrorSchema>;
+
+export const ZOOM_ACCOUNT_LICENSE_TYPES = [
+	"licensed",
+	"basic",
+	"on_prem",
+	"unknown",
+] as const;
+export type ZoomAccountLicenseType =
+	(typeof ZOOM_ACCOUNT_LICENSE_TYPES)[number];
+
+export const ZOOM_ACCOUNT_ERROR_CODES = {
+	DUPLICATE: "ZOOM_ACCOUNT_DUPLICATE",
+	NOT_FOUND: "ZOOM_ACCOUNT_NOT_FOUND",
+	IN_USE: "ZOOM_ACCOUNT_IN_USE",
+	INVALID_HOST_USER: "ZOOM_ACCOUNT_INVALID_HOST_USER",
+	ENCRYPTION_UNAVAILABLE: "ZOOM_ENCRYPTION_UNAVAILABLE",
+} as const;
+
+const ZOOM_EMAIL_LOCAL_REGEX =
+	/^[A-Za-z0-9!#$%&'*+_~-]+(?:\.[A-Za-z0-9!#$%&'*+_~-]+)*$/;
+const ZOOM_EMAIL_DOMAIN_LABEL_REGEX =
+	/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
+const ZOOM_USER_ID_REGEX = /^[A-Za-z0-9_-]{16,64}$/;
+
+export function isValidZoomEmail(value: string): boolean {
+	if (value.length > 254) return false;
+	const atIndex = value.indexOf("@");
+	if (atIndex <= 0 || atIndex !== value.lastIndexOf("@")) return false;
+	const local = value.slice(0, atIndex);
+	const domain = value.slice(atIndex + 1);
+	if (local.length > 64 || !ZOOM_EMAIL_LOCAL_REGEX.test(local)) return false;
+	const labels = domain.split(".");
+	if (labels.length < 2) return false;
+	const tld = labels[labels.length - 1] ?? "";
+	if (tld.length < 2) return false;
+	return labels.every((label) => ZOOM_EMAIL_DOMAIN_LABEL_REGEX.test(label));
+}
+
+export function isValidZoomHostUser(value: string): boolean {
+	const trimmed = value.trim();
+	if (!trimmed) return false;
+	return (
+		trimmed.toLowerCase() === "me" ||
+		isValidZoomEmail(trimmed) ||
+		ZOOM_USER_ID_REGEX.test(trimmed)
+	);
+}
+
+export function normalizeZoomHostUserInput(raw?: string | null): string {
+	const trimmed = (raw ?? "").trim();
+	if (!trimmed || trimmed.toLowerCase() === "me") return "me";
+	return trimmed;
+}
+
+const zoomHostUserField = z
+	.string()
+	.trim()
+	.max(254, "ZOOM_HOST_USER tối đa 254 ký tự")
+	.refine(
+		(val) => {
+			if (val === "") return true;
+			return isValidZoomHostUser(val);
+		},
+		{
+			message:
+				'Host User phải là "me", email tài khoản Zoom hoặc Zoom User ID (không dùng tên hiển thị)',
+		},
+	)
+	.transform((val) => normalizeZoomHostUserInput(val));
+
+export const adminZoomAccountCreateSchema = z
+	.object({
+		label: z
+			.string()
+			.trim()
+			.min(1, "Vui lòng nhập tên gợi nhớ tài khoản")
+			.max(100, "Tên gợi nhớ tối đa 100 ký tự"),
+		accountId: z
+			.string()
+			.trim()
+			.min(1, "Vui lòng nhập Zoom Account ID")
+			.max(128, "Account ID tối đa 128 ký tự")
+			.refine((val) => !/\s/.test(val), {
+				message: "Account ID không được chứa khoảng trắng",
+			}),
+		clientId: z
+			.string()
+			.trim()
+			.min(1, "Vui lòng nhập Zoom Client ID")
+			.max(128, "Client ID tối đa 128 ký tự")
+			.refine((val) => !/\s/.test(val), {
+				message: "Client ID không được chứa khoảng trắng",
+			}),
+		clientSecret: z
+			.string()
+			.trim()
+			.min(1, "Vui lòng nhập Zoom Client Secret")
+			.max(256, "Client Secret tối đa 256 ký tự"),
+		hostUser: zoomHostUserField.optional().default("me"),
+		enabled: z.boolean().optional().default(true),
+	})
+	.strict();
+export type AdminZoomAccountCreateInput = z.infer<
+	typeof adminZoomAccountCreateSchema
+>;
+
+export const adminZoomAccountUpdateSchema = z
+	.object({
+		label: z
+			.string()
+			.trim()
+			.min(1, "Tên gợi nhớ không được để trống")
+			.max(100, "Tên gợi nhớ tối đa 100 ký tự")
+			.optional(),
+		accountId: z
+			.string()
+			.trim()
+			.min(1, "Account ID không được để trống")
+			.max(128, "Account ID tối đa 128 ký tự")
+			.refine((val) => !/\s/.test(val), {
+				message: "Account ID không được chứa khoảng trắng",
+			})
+			.optional(),
+		clientId: z
+			.string()
+			.trim()
+			.min(1, "Client ID không được để trống")
+			.max(128, "Client ID tối đa 128 ký tự")
+			.refine((val) => !/\s/.test(val), {
+				message: "Client ID không được chứa khoảng trắng",
+			})
+			.optional(),
+		clientSecret: z
+			.string()
+			.trim()
+			.max(256, "Client Secret tối đa 256 ký tự")
+			.optional(),
+		hostUser: zoomHostUserField.optional(),
+		enabled: z.boolean().optional(),
+		clearCooldown: z.boolean().optional(),
+	})
+	.strict();
+export type AdminZoomAccountUpdateInput = z.infer<
+	typeof adminZoomAccountUpdateSchema
+>;
+
+export const adminZoomAccountViewSchema = z
+	.object({
+		id: z.string(),
+		label: z.string(),
+		accountId: z.string(),
+		clientId: z.string(),
+		clientSecretHint: z.string(),
+		hostUser: z.string(),
+		enabled: z.boolean(),
+		cooldownUntil: z.string().nullable(),
+		lastError: z.string().nullable(),
+		lastErrorCode: z.string().nullable(),
+		lastErrorAt: z.string().nullable(),
+		lastUsedAt: z.string().nullable(),
+		lastVerifiedAt: z.string().nullable(),
+		zoomLicenseType: z.enum(ZOOM_ACCOUNT_LICENSE_TYPES).nullable(),
+		upcomingMeetingCount: z.number().int().nonnegative(),
+		pendingRecordingCount: z.number().int().nonnegative(),
+		createdAt: z.string(),
+		updatedAt: z.string(),
+	})
+	.strict();
+export type AdminZoomAccountView = z.infer<typeof adminZoomAccountViewSchema>;
+
+export const ZOOM_POOL_MODES = [
+	"pool",
+	"env_fallback",
+	"unconfigured",
+] as const;
+export type ZoomPoolMode = (typeof ZOOM_POOL_MODES)[number];
+
+export const adminZoomAccountListResponseSchema = z
+	.object({
+		mode: z.enum(ZOOM_POOL_MODES),
+		envFallbackConfigured: z.boolean(),
+		accounts: z.array(adminZoomAccountViewSchema),
+	})
+	.strict();
+export type AdminZoomAccountListResponse = z.infer<
+	typeof adminZoomAccountListResponseSchema
+>;
+
+export const adminZoomAccountTestResponseSchema = z
+	.object({
+		ok: z.boolean(),
+		oauthOk: z.boolean(),
+		userCheckStatus: z.enum(["verified", "scope_missing", "failed"]),
+		zoomLicenseType: z.enum(ZOOM_ACCOUNT_LICENSE_TYPES).nullable(),
+		hostEmail: z.string().nullable().optional(),
+		warning: z.string().nullable().optional(),
+		error: z.string().nullable().optional(),
+		account: adminZoomAccountViewSchema,
+	})
+	.strict();
+export type AdminZoomAccountTestResponse = z.infer<
+	typeof adminZoomAccountTestResponseSchema
+>;

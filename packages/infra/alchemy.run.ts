@@ -285,6 +285,9 @@ export const server = Cloudflare.Worker("server", {
 		ZOOM_CLIENT_SECRET: Config.String("ZOOM_CLIENT_SECRET").pipe(
 			Config.withDefault(""),
 		),
+		ZOOM_CREDENTIALS_ENCRYPTION_KEY: Config.String(
+			"ZOOM_CREDENTIALS_ENCRYPTION_KEY",
+		).pipe(Config.withDefault("")),
 		ZOOM_HOST_USER: zoomHostUser,
 		AUTH_ASSUME_EMAIL_VERIFIED: assumeEmailVerified ? "true" : "",
 		MAILER_IMPL: Config.String("MAILER_IMPL").pipe(Config.withDefault("log")),

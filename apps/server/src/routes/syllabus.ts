@@ -850,6 +850,7 @@ export function syllabusRoutes(deps: ZoomRouteDeps) {
 					id: classSessionMeeting.id,
 					date: classSessionMeeting.date,
 					zoomMeetingId: classSessionMeeting.zoomMeetingId,
+					zoomAccountId: classSessionMeeting.zoomAccountId,
 					joinUrl: classSessionMeeting.joinUrl,
 					recordingUrl: classSessionMeeting.recordingUrl,
 					recordingStorageKey: classSessionMeeting.recordingStorageKey,
@@ -886,6 +887,7 @@ export function syllabusRoutes(deps: ZoomRouteDeps) {
 					if (meeting.zoomMeetingId) {
 						zoomSyncPlan.movedMeetings.push({
 							zoomMeetingId: meeting.zoomMeetingId,
+							zoomAccountId: meeting.zoomAccountId,
 							newDateISO: meeting.date,
 							time: parsedSchedule.start,
 							dur: scheduleDur,
@@ -897,6 +899,7 @@ export function syllabusRoutes(deps: ZoomRouteDeps) {
 				if (meeting.zoomMeetingId) {
 					zoomSyncPlan.deletedZoomMeetingIds.push({
 						zoomMeetingId: meeting.zoomMeetingId,
+						zoomAccountId: meeting.zoomAccountId,
 						dateISO: meeting.date,
 					});
 				}
@@ -1031,6 +1034,9 @@ export function syllabusRoutes(deps: ZoomRouteDeps) {
 						.update(classSessionMeeting)
 						.set({
 							zoomMeetingId: null,
+							zoomAccountId: null,
+							scheduledStartMs: null,
+							scheduledEndMs: null,
 							joinUrl: "",
 							recordingZoomTrashNextRetryAt: null,
 							recordingStatus: sql`CASE WHEN ${classSessionMeeting.recordingStatus} = 'expired' THEN 'expired' ELSE 'ready' END`,

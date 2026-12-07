@@ -5,12 +5,18 @@ import { validateReturnUrl } from "@/lib/validate-return-url";
 export class HttpError extends Error {
 	readonly status: number;
 	readonly code?: string;
+	readonly serverMessage?: string;
 
-	constructor(status: number, message: string, options?: { code?: string }) {
+	constructor(
+		status: number,
+		message: string,
+		options?: { code?: string; serverMessage?: string },
+	) {
 		super(message);
 		this.name = "HttpError";
 		this.status = status;
 		this.code = options?.code;
+		this.serverMessage = options?.serverMessage;
 	}
 }
 

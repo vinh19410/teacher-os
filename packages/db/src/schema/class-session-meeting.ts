@@ -8,6 +8,7 @@ import {
 } from "drizzle-orm/sqlite-core";
 import { classTable } from "./class";
 import { organization } from "./organization";
+import { zoomAccount } from "./zoom-account";
 
 /**
  * Zoom meeting & cloud recording cho một buổi học `(classId, date)`.
@@ -35,6 +36,14 @@ export const classSessionMeeting = sqliteTable(
 		joinUrl: text("join_url").notNull().default(""),
 		/** ID số của Zoom meeting, lưu dạng chuỗi. */
 		zoomMeetingId: text("zoom_meeting_id"),
+		/** Tài khoản Zoom trong pool đã tạo meeting này (null = buổi cũ dùng env fallback). */
+		zoomAccountId: text("zoom_account_id").references(() => zoomAccount.id, {
+			onDelete: "set null",
+		}),
+		/** Thời điểm bắt đầu dự kiến (epoch ms) để phát hiện trùng giờ trên cùng tài khoản Zoom. */
+		scheduledStartMs: integer("scheduled_start_ms"),
+		/** Thời điểm kết thúc dự kiến (epoch ms) để phát hiện trùng giờ trên cùng tài khoản Zoom. */
+		scheduledEndMs: integer("scheduled_end_ms"),
 		recordingPassword: text("recording_password"),
 		recordingUrl: text("recording_url").notNull().default(""),
 		/** `none | pending | ready | failed | expired` */
@@ -108,6 +117,11 @@ export const classSessionMeeting = sqliteTable(
 			table.recordingZoomTrashStatus,
 			table.recordingZoomTrashNextRetryAt,
 			table.recordingZoomTrashAttempts,
+		),
+		index("class_session_meeting_zoom_account_window_idx").on(
+			table.zoomAccountId,
+			table.scheduledStartMs,
+			table.scheduledEndMs,
 		),
 	],
 );

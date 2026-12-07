@@ -4230,6 +4230,7 @@ export function kernelRoutes(deps: {
 			let rows: Array<{ id: string }>;
 			let overwrittenMeetings: Array<{
 				zoomMeetingId: string | null;
+				zoomAccountId?: string | null;
 				recordingStorageKey: string | null;
 			}> = [];
 			if (moveDateISO && moveDateISO !== dateISO) {
@@ -4371,6 +4372,7 @@ export function kernelRoutes(deps: {
 							)
 							.returning({
 								zoomMeetingId: classSessionMeeting.zoomMeetingId,
+								zoomAccountId: classSessionMeeting.zoomAccountId,
 								recordingStorageKey: classSessionMeeting.recordingStorageKey,
 							}),
 						db
@@ -4524,6 +4526,7 @@ export function kernelRoutes(deps: {
 						deleteZoomMeetingBestEffort(zoomDepsFrom(deps), meetingIdToDelete, {
 							classId,
 							date: targetDate,
+							zoomAccountId: om.zoomAccountId,
 						}),
 					);
 				}
@@ -5037,6 +5040,7 @@ export function kernelRoutes(deps: {
 				)
 				.returning({
 					zoomMeetingId: classSessionMeeting.zoomMeetingId,
+					zoomAccountId: classSessionMeeting.zoomAccountId,
 					recordingStorageKey: classSessionMeeting.recordingStorageKey,
 				}),
 		);
@@ -5117,6 +5121,7 @@ export function kernelRoutes(deps: {
 			(batchResults[meetingDeleteIdx] as
 				| Array<{
 						zoomMeetingId: string | null;
+						zoomAccountId?: string | null;
 						recordingStorageKey: string | null;
 				  }>
 				| undefined) ?? [];
@@ -5139,6 +5144,7 @@ export function kernelRoutes(deps: {
 					deleteZoomMeetingBestEffort(zoomDepsFrom(deps), meetingIdToDelete, {
 						classId,
 						date: dateISO,
+						zoomAccountId: deletedMeeting.zoomAccountId,
 					}),
 				);
 			}

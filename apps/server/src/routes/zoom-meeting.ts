@@ -17,10 +17,8 @@ import {
 	updateSessionRecordingManual,
 	type ZoomServiceDeps,
 } from "../lib/zoom/session-zoom-service";
-import {
-	isZoomConfigured,
-	ZoomIntegrationError,
-} from "../lib/zoom/zoom-client";
+import { ZoomIntegrationError } from "../lib/zoom/zoom-client";
+import { hasAnyZoomSource } from "../lib/zoom/zoom-pool";
 
 export type ZoomRouteDeps = Pick<
 	AppDeps,
@@ -29,6 +27,7 @@ export type ZoomRouteDeps = Pick<
 	| "zoom"
 	| "zoomFetch"
 	| "getZoomClient"
+	| "zoomCredentialsSecret"
 	| "getRecordingStore"
 	| "now"
 >;
@@ -39,21 +38,18 @@ export function zoomDepsFrom(deps: ZoomRouteDeps): ZoomServiceDeps {
 		zoom: deps.zoom,
 		fetchFn: deps.zoomFetch,
 		getZoomClient: deps.getZoomClient,
+		zoomCredentialsSecret: deps.zoomCredentialsSecret,
 		recordingStore: deps.getRecordingStore?.(),
 		runInBackground: deps.runInBackground,
 		now: deps.now,
 	};
 }
 
-export function isZoomEnabled(deps: ZoomRouteDeps): boolean {
-	return Boolean(deps.getZoomClient) || isZoomConfigured(deps.zoom);
-}
-
 export async function runZoomSyncTask(
 	deps: ZoomRouteDeps,
 	task: () => Promise<void>,
 ): Promise<void> {
-	if (!isZoomEnabled(deps)) return;
+	if (!(await hasAnyZoomSource(zoomDepsFrom(deps)))) return;
 	const wrapped = task().catch((err) => {
 		console.warn("[zoom] background sync error", err);
 	});
@@ -105,16 +101,6 @@ export function zoomMeetingRoutes(deps: AppDeps) {
 				return c.json({ error: "class not found" }, 404);
 			}
 
-			if (!isZoomEnabled(deps)) {
-				return c.json(
-					{
-						error: "Chưa cấu hình Zoom cho hệ thống.",
-						code: ZOOM_ERROR_CODES.NOT_CONFIGURED,
-					},
-					503,
-				);
-			}
-
 			try {
 				const res = await ensureSessionMeeting(zoomDepsFrom(deps), {
 					orgId: ctx.orgId,
@@ -126,7 +112,7 @@ export function zoomMeetingRoutes(deps: AppDeps) {
 				if (err instanceof ZoomIntegrationError) {
 					return c.json(
 						{ error: err.message, code: err.code },
-						err.status as 400 | 404 | 409 | 502 | 503 | 504,
+						err.status as 400 | 404 | 409 | 429 | 502 | 503 | 504,
 					);
 				}
 				return c.json(
@@ -154,16 +140,6 @@ export function zoomMeetingRoutes(deps: AppDeps) {
 			return c.json({ error: "class not found" }, 404);
 		}
 
-		if (!isZoomEnabled(deps)) {
-			return c.json(
-				{
-					error: "Chưa cấu hình Zoom cho hệ thống.",
-					code: ZOOM_ERROR_CODES.NOT_CONFIGURED,
-				},
-				503,
-			);
-		}
-
 		try {
 			const res = await bulkCreateMeetingsForClass(zoomDepsFrom(deps), {
 				orgId: ctx.orgId,
@@ -174,7 +150,7 @@ export function zoomMeetingRoutes(deps: AppDeps) {
 			if (err instanceof ZoomIntegrationError) {
 				return c.json(
 					{ error: err.message, code: err.code },
-					err.status as 400 | 404 | 409 | 502 | 503 | 504,
+					err.status as 400 | 404 | 409 | 429 | 502 | 503 | 504,
 				);
 			}
 			return c.json(
@@ -208,7 +184,7 @@ export function zoomMeetingRoutes(deps: AppDeps) {
 				return c.json({ error: "class not found" }, 404);
 			}
 
-			if (!isZoomEnabled(deps)) {
+			if (!(await hasAnyZoomSource(zoomDepsFrom(deps)))) {
 				return c.json(
 					{
 						error: "Chưa cấu hình Zoom cho hệ thống.",
@@ -229,7 +205,7 @@ export function zoomMeetingRoutes(deps: AppDeps) {
 				if (err instanceof ZoomIntegrationError) {
 					return c.json(
 						{ error: err.message, code: err.code },
-						err.status as 400 | 404 | 409 | 502 | 503 | 504,
+						err.status as 400 | 404 | 409 | 429 | 502 | 503 | 504,
 					);
 				}
 				return c.json(

@@ -661,6 +661,7 @@ function shiftStatements(
 			)
 			.returning({
 				zoomMeetingId: classSessionMeeting.zoomMeetingId,
+				zoomAccountId: classSessionMeeting.zoomAccountId,
 				recordingStorageKey: classSessionMeeting.recordingStorageKey,
 			}),
 		db
@@ -713,6 +714,9 @@ function cancelStatements(
 			.update(classSessionMeeting)
 			.set({
 				zoomMeetingId: null,
+				zoomAccountId: null,
+				scheduledStartMs: null,
+				scheduledEndMs: null,
 				joinUrl: "",
 				recordingZoomTrashNextRetryAt: null,
 				recordingStatus: sql`CASE WHEN ${classSessionMeeting.recordingStorageKey} IS NOT NULL OR ${classSessionMeeting.recordingStatus} = 'expired' THEN ${classSessionMeeting.recordingStatus} WHEN ${classSessionMeeting.recordingUrl} != '' THEN 'ready' ELSE 'none' END`,
@@ -736,6 +740,7 @@ async function loadMeetingsForClassDatePairs(
 		string,
 		{
 			zoomMeetingId: string | null;
+			zoomAccountId: string | null;
 			joinUrl: string;
 			recordingStorageKey: string | null;
 			recordingExpiresAt: Date | null;
@@ -751,6 +756,7 @@ async function loadMeetingsForClassDatePairs(
 				classId: classSessionMeeting.classId,
 				date: classSessionMeeting.date,
 				zoomMeetingId: classSessionMeeting.zoomMeetingId,
+				zoomAccountId: classSessionMeeting.zoomAccountId,
 				joinUrl: classSessionMeeting.joinUrl,
 				recordingStorageKey: classSessionMeeting.recordingStorageKey,
 				recordingExpiresAt: classSessionMeeting.recordingExpiresAt,
@@ -975,6 +981,7 @@ export function holidayRoutes(deps: {
 		const cancelledZoomTargets: Array<{
 			classId: string;
 			zoomMeetingId: string;
+			zoomAccountId?: string | null;
 			dateISO: string;
 		}> = [];
 		if (input.mode === "cancel" && plan.cancellations.length > 0) {
@@ -992,6 +999,7 @@ export function holidayRoutes(deps: {
 					cancelledZoomTargets.push({
 						classId: cancel.classId,
 						zoomMeetingId: m.zoomMeetingId,
+						zoomAccountId: m.zoomAccountId,
 						dateISO: cancel.date,
 					});
 				}
@@ -1094,6 +1102,7 @@ export function holidayRoutes(deps: {
 					cancelledZoomTargets.push({
 						classId: sample.classId,
 						zoomMeetingId: sourceMeeting.zoomMeetingId,
+						zoomAccountId: sourceMeeting.zoomAccountId,
 						dateISO: sample.oldDate,
 					});
 				}
@@ -1202,6 +1211,7 @@ export function holidayRoutes(deps: {
 					)
 					.returning({
 						zoomMeetingId: classSessionMeeting.zoomMeetingId,
+						zoomAccountId: classSessionMeeting.zoomAccountId,
 						recordingStorageKey: classSessionMeeting.recordingStorageKey,
 					}),
 				db
@@ -1222,6 +1232,9 @@ export function holidayRoutes(deps: {
 					.update(classSessionMeeting)
 					.set({
 						zoomMeetingId: null,
+						zoomAccountId: null,
+						scheduledStartMs: null,
+						scheduledEndMs: null,
 						joinUrl: "",
 						recordingZoomTrashNextRetryAt: null,
 						recordingStatus: sql`CASE WHEN ${classSessionMeeting.recordingStorageKey} IS NOT NULL OR ${classSessionMeeting.recordingStatus} = 'expired' THEN ${classSessionMeeting.recordingStatus} WHEN ${classSessionMeeting.recordingUrl} != '' THEN 'ready' ELSE 'none' END`,
@@ -1362,12 +1375,14 @@ export function holidayRoutes(deps: {
 			classId: string;
 			dateISO: string;
 			zoomMeetingId: string;
+			zoomAccountId?: string | null;
 		}> = [];
 		for (const entry of shiftMeetingDeleteEntries) {
 			const deletedRows =
 				(batchResults[entry.idx] as
 					| Array<{
 							zoomMeetingId: string | null;
+							zoomAccountId?: string | null;
 							recordingStorageKey: string | null;
 					  }>
 					| undefined) ?? [];
@@ -1389,6 +1404,7 @@ export function holidayRoutes(deps: {
 						classId: entry.classId,
 						dateISO: entry.targetDate,
 						zoomMeetingId: row.zoomMeetingId,
+						zoomAccountId: row.zoomAccountId,
 					});
 				}
 			}
@@ -1399,6 +1415,7 @@ export function holidayRoutes(deps: {
 				await deleteZoomMeetingBestEffort(gDeps, target.zoomMeetingId, {
 					classId: target.classId,
 					date: target.dateISO,
+					zoomAccountId: target.zoomAccountId,
 				});
 			}
 			for (const shift of plan.shifts) {
@@ -1421,6 +1438,7 @@ export function holidayRoutes(deps: {
 				await deleteZoomMeetingBestEffort(gDeps, cancel.zoomMeetingId, {
 					classId: cancel.classId,
 					date: cancel.dateISO,
+					zoomAccountId: cancel.zoomAccountId,
 				});
 			}
 		});
@@ -1826,6 +1844,7 @@ export function holidayRoutes(deps: {
 					)
 					.returning({
 						zoomMeetingId: classSessionMeeting.zoomMeetingId,
+						zoomAccountId: classSessionMeeting.zoomAccountId,
 						recordingStorageKey: classSessionMeeting.recordingStorageKey,
 					}),
 				db
@@ -1953,12 +1972,14 @@ export function holidayRoutes(deps: {
 			classId: string;
 			dateISO: string;
 			zoomMeetingId: string;
+			zoomAccountId?: string | null;
 		}> = [];
 		for (const entry of undoMeetingDeleteEntries) {
 			const deletedRows =
 				(undoResults[entry.idx] as
 					| Array<{
 							zoomMeetingId: string | null;
+							zoomAccountId?: string | null;
 							recordingStorageKey: string | null;
 					  }>
 					| undefined) ?? [];
@@ -1980,6 +2001,7 @@ export function holidayRoutes(deps: {
 						classId: entry.classId,
 						dateISO: entry.targetDate,
 						zoomMeetingId: row.zoomMeetingId,
+						zoomAccountId: row.zoomAccountId,
 					});
 				}
 			}
@@ -1991,6 +2013,7 @@ export function holidayRoutes(deps: {
 				await deleteZoomMeetingBestEffort(gDeps, target.zoomMeetingId, {
 					classId: target.classId,
 					date: target.dateISO,
+					zoomAccountId: target.zoomAccountId,
 				});
 			}
 			for (const { shift } of shiftCounts) {
