@@ -1721,6 +1721,37 @@ export const CLASS_ASSIGNMENT_TARGET_SCOPES = ["class", "selected"] as const;
 export type ClassAssignmentTargetScope =
 	(typeof CLASS_ASSIGNMENT_TARGET_SCOPES)[number];
 
+/** Số đề tối đa có thể chọn giao trong một lần qua POST /classes/:id/assignments/bulk. */
+export const CLASS_ASSIGNMENT_BULK_MAX_PROMPTS = 20;
+
+export const CLASS_ASSIGNMENT_ERROR_CODES = {
+	ASSIGNMENT_LIMIT_REACHED: "ASSIGNMENT_LIMIT_REACHED",
+	PROMPT_NOT_READY: "PROMPT_NOT_READY",
+	PROMPT_NOT_FOUND: "PROMPT_NOT_FOUND",
+	DUPLICATE_PROMPTS: "DUPLICATE_PROMPTS",
+	INVALID_SESSION: "INVALID_SESSION",
+	/** Lượt giao đã có ít nhất một học viên nộp bài nên không thể thu hồi. */
+	HAS_SUBMISSIONS: "ASSIGNMENT_HAS_SUBMISSIONS",
+	/** Lượt giao không tồn tại hoặc không thuộc lớp/tổ chức. */
+	NOT_FOUND: "ASSIGNMENT_NOT_FOUND",
+} as const;
+export type ClassAssignmentErrorCode =
+	(typeof CLASS_ASSIGNMENT_ERROR_CODES)[keyof typeof CLASS_ASSIGNMENT_ERROR_CODES];
+
+const classAssignmentBaseFields = {
+	due: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+	dueTime: z.string().regex(TIME_REGEX).optional(),
+	note: z.string().trim().max(2000).default(""),
+	studentIds: z.array(z.string().trim().min(1)).min(1).max(100),
+	/** Ngày buổi học (yyyy-mm-dd) nếu gắn bài tập vào buổi cụ thể; null/vắng = bài tập chung của lớp. */
+	sessionDate: z
+		.string()
+		.regex(/^\d{4}-\d{2}-\d{2}$/)
+		.nullable()
+		.optional(),
+	targetScope: z.enum(CLASS_ASSIGNMENT_TARGET_SCOPES).optional(),
+};
+
 /**
  * Giao đề ngân hàng cho lớp (#208, #572). `due` là ISO yyyy-mm-dd; `dueTime`
  * tùy chọn là giờ 24h `HH:MM` theo múi giờ Việt Nam (mặc định `"23:59"` khi
@@ -1730,20 +1761,36 @@ export type ClassAssignmentTargetScope =
 export const classAssignmentCreateSchema = z
 	.object({
 		promptId: z.string().trim().min(1).max(100),
-		due: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-		dueTime: z.string().regex(TIME_REGEX).optional(),
-		note: z.string().trim().max(2000).default(""),
-		studentIds: z.array(z.string().trim().min(1)).min(1).max(100),
-		/** Ngày buổi học (yyyy-mm-dd) nếu gắn bài tập vào buổi cụ thể; null/vắng = bài tập chung của lớp. */
-		sessionDate: z
-			.string()
-			.regex(/^\d{4}-\d{2}-\d{2}$/)
-			.nullable()
-			.optional(),
-		targetScope: z.enum(CLASS_ASSIGNMENT_TARGET_SCOPES).optional(),
+		...classAssignmentBaseFields,
 	})
 	.strict();
 export type ClassAssignmentCreate = z.infer<typeof classAssignmentCreateSchema>;
+
+/**
+ * Giao nhiều đề ngân hàng cho lớp trong một lần (tối đa 20 đề/lượt).
+ */
+export const classAssignmentBulkCreateSchema = z
+	.object({
+		promptIds: z
+			.array(z.string().trim().min(1).max(100))
+			.min(1)
+			.max(CLASS_ASSIGNMENT_BULK_MAX_PROMPTS),
+		...classAssignmentBaseFields,
+	})
+	.strict();
+export type ClassAssignmentBulkCreate = z.infer<
+	typeof classAssignmentBulkCreateSchema
+>;
+
+export const classAssignmentBulkCreatedResponseSchema = z
+	.object({
+		ids: z.array(z.string().min(1)).min(1),
+		count: z.number().int().min(1),
+	})
+	.strict();
+export type ClassAssignmentBulkCreatedResponse = z.infer<
+	typeof classAssignmentBulkCreatedResponseSchema
+>;
 
 /** Bổ sung học viên đang học vào một lượt giao đề thường đã tồn tại (tối đa 100 HV/lần). */
 export const classAssignmentAddTargetsSchema = z
@@ -1754,15 +1801,6 @@ export const classAssignmentAddTargetsSchema = z
 export type ClassAssignmentAddTargets = z.infer<
 	typeof classAssignmentAddTargetsSchema
 >;
-
-export const CLASS_ASSIGNMENT_ERROR_CODES = {
-	/** Lượt giao đã có ít nhất một học viên nộp bài nên không thể thu hồi. */
-	HAS_SUBMISSIONS: "ASSIGNMENT_HAS_SUBMISSIONS",
-	/** Lượt giao không tồn tại hoặc không thuộc lớp/tổ chức. */
-	NOT_FOUND: "ASSIGNMENT_NOT_FOUND",
-} as const;
-export type ClassAssignmentErrorCode =
-	(typeof CLASS_ASSIGNMENT_ERROR_CODES)[keyof typeof CLASS_ASSIGNMENT_ERROR_CODES];
 
 export interface ClassAssignmentRecallResponse {
 	id: string;

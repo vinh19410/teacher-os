@@ -2,6 +2,7 @@ import { resolveClassExpectedEndDate } from "@teacher-os/api/class-opening-email
 import type {
 	BillingTimelineEvent,
 	BillingTimelineResponse,
+	ClassAssignmentBulkCreatedResponse,
 	ClassConfirmOpeningResponse,
 	ClassStatusResponse,
 	CreatedResponse,
@@ -16,6 +17,7 @@ import {
 	addManualSessionSchema,
 	CLASS_ERROR_CODES,
 	classAssignmentAddTargetsSchema,
+	classAssignmentBulkCreateSchema,
 	classAssignmentCreateSchema,
 	classConfirmOpeningSchema,
 	classCreateSchema,
@@ -105,6 +107,7 @@ import type { Db, KernelCtx } from "../app";
 import type { AiGrader } from "../lib/ai-grading/grader";
 import {
 	createClassAssignment,
+	createClassAssignmentsBulk,
 	recallClassAssignment,
 } from "../lib/assignments/class-assignment-service";
 import { applyAttendanceChanges } from "../lib/attendance-service";
@@ -2245,6 +2248,54 @@ export function kernelRoutes(deps: {
 			);
 		}
 		return c.json({ id: result.data.id } satisfies CreatedResponse, 201);
+	});
+
+	kernel.post("/classes/:id/assignments/bulk", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		if (ctx.role !== undefined && !canPublishGrade(ctx.role)) {
+			return c.json({ error: "forbidden", code: "FORBIDDEN" }, 403);
+		}
+		const body = await readBody(c, classAssignmentBulkCreateSchema);
+		if (!body.ok) return body.response;
+		const input = body.data;
+		const classId = c.req.param("id");
+
+		const result = await createClassAssignmentsBulk(
+			deps.getDb(),
+			ctx.orgId,
+			classId,
+			{
+				promptIds: input.promptIds,
+				due: input.due,
+				dueTime: input.dueTime,
+				note: input.note,
+				sessionDate: input.sessionDate ?? null,
+				studentIds: input.studentIds,
+				targetScope: input.targetScope,
+			},
+			{
+				getNotificationDeps: () => notificationDepsFrom(deps),
+				now: deps.now,
+			},
+		);
+		if (!result.ok) {
+			return c.json(
+				{
+					error: result.error,
+					code: result.code,
+					...(result.reason ? { reason: result.reason } : {}),
+				},
+				result.status,
+			);
+		}
+		return c.json(
+			{
+				ids: result.data.ids,
+				count: result.data.count,
+			} satisfies ClassAssignmentBulkCreatedResponse,
+			201,
+		);
 	});
 
 	kernel.post("/classes/:id/assignments/:assignmentId/targets", async (c) => {

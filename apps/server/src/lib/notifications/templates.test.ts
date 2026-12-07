@@ -3,6 +3,7 @@ import { describe, expect, test } from "vitest";
 import { buildEmailPaymentInfo } from "../payment-instructions";
 import {
 	assignmentPublishedEvents,
+	assignmentsBulkPublishedEvents,
 	classEnrolledEvent,
 	classOpeningConfirmedEvents,
 	dailyDeadlineReminderEvent,
@@ -885,5 +886,98 @@ describe("dailyDeadlineReminderEvent & digest renderers", () => {
 		expect(withoutOrigin.htmlBody).not.toContain("javascript:");
 		expect(withoutOrigin.htmlBody).not.toContain("Mở trang chi tiết buổi học");
 		expect(withoutOrigin.textBody).not.toContain("javascript:");
+	});
+
+	test("assignmentsBulkPublishedEvents — 1 thông báo gộp / học viên, link an toàn không query string, HTML/text liệt kê đủ bài", () => {
+		// 1 bài -> giữ nguyên hành vi đơn bài
+		const single = assignmentsBulkPublishedEvents({
+			batchId: "batch-1",
+			classId: "cls-1",
+			className: "IELTS 7.0",
+			sessionDate: null,
+			items: [{ id: "ca-1", title: "Writing Task 2" }],
+			due: "2026-12-20",
+			studentIds: ["s-1"],
+		});
+		expect(single).toHaveLength(1);
+		expect(single[0]?.idempotencyKey).toBe("assignment_published:ca-1:s-1");
+		expect(single[0]?.linkPath).toBe("/learn/quizzes/ca-1");
+
+		// 3 bài không gắn buổi -> /assignments, liệt kê đủ 3 tên trong body
+		const threeNoSession = assignmentsBulkPublishedEvents({
+			batchId: "batch-3",
+			classId: "cls-1",
+			className: "IELTS <Bridge>",
+			sessionDate: null,
+			items: [
+				{ id: "ca-1", title: "Reading P1" },
+				{ id: "ca-2", title: "Reading P2" },
+				{ id: "ca-3", title: "Writing <Task 2>" },
+			],
+			due: "2026-12-20",
+			dueAt: new Date(Date.parse("2026-12-20T23:59:00+07:00")).toISOString(),
+			studentIds: ["s-1", "s-2"],
+			studentOrigin: "https://lms.msmy.io.vn/student///",
+		});
+		expect(threeNoSession).toHaveLength(2);
+		for (const [idx, ev] of threeNoSession.entries()) {
+			const sid = idx === 0 ? "s-1" : "s-2";
+			expect(ev.eventType).toBe("assignment_published");
+			expect(eventGroupOf(ev.eventType)).toBe("assignment");
+			expect(ev.idempotencyKey).toBe(
+				`assignment_published_bulk:batch-3:${sid}`,
+			);
+			expect(ev.refType).toBe("class_assignment_batch");
+			expect(ev.refId).toBe("batch-3");
+			expect(ev.linkPath).toBe("/assignments");
+			expect(ev.linkPath).not.toContain("?");
+			expect(ev.title).toBe("3 bài tập mới");
+			expect(ev.body).toContain("Reading P1, Reading P2, Writing <Task 2>");
+			expect(ev.body).toContain("23:59 20/12/2026");
+			expect(ev.htmlBody).toContain(
+				"https://lms.msmy.io.vn/student/learn/quizzes/ca-1",
+			);
+			expect(ev.htmlBody).toContain(
+				"https://lms.msmy.io.vn/student/learn/quizzes/ca-3",
+			);
+			expect(ev.htmlBody).toContain(
+				'href="https://lms.msmy.io.vn/student/assignments"',
+			);
+			expect(ev.htmlBody).toContain("Writing &lt;Task 2&gt;");
+			expect(ev.htmlBody).not.toContain("<Task 2>");
+			expect(ev.textBody).toContain(
+				"https://lms.msmy.io.vn/student/learn/quizzes/ca-2",
+			);
+		}
+
+		// 5 bài có gắn buổi -> link tới buổi học, body tóm tắt 2 bài đầu + "và 3 bài khác"
+		const fiveWithSession = assignmentsBulkPublishedEvents({
+			batchId: "batch-5",
+			classId: "cls 1",
+			className: "IELTS 7.0",
+			sessionDate: "2026-12-18",
+			items: [
+				{ id: "ca-1", title: "Bài 1" },
+				{ id: "ca-2", title: "Bài 2" },
+				{ id: "ca-3", title: "Bài 3" },
+				{ id: "ca-4", title: "Bài 4" },
+				{ id: "ca-5", title: "Bài 5" },
+			],
+			due: "2026-12-20",
+			studentIds: ["s-1"],
+		});
+		expect(fiveWithSession).toHaveLength(1);
+		expect(fiveWithSession[0]?.title).toBe("5 bài tập mới");
+		expect(fiveWithSession[0]?.body).toContain(
+			"Có 5 bài tập mới (Bài 1, Bài 2 và 3 bài khác)",
+		);
+		expect(fiveWithSession[0]?.linkPath).toBe(
+			"/classes/cls%201/sessions/2026-12-18",
+		);
+		expect(fiveWithSession[0]?.htmlBody).toContain("Bài 5");
+		expect(fiveWithSession[0]?.htmlBody).toContain("/learn/quizzes/ca-5");
+		expect(fiveWithSession[0]?.textBody).toContain(
+			"/classes/cls%201/sessions/2026-12-18",
+		);
 	});
 });

@@ -43,6 +43,14 @@ function lockFailureMessage(error: unknown): string {
 			return "Bài tập đã được thu hồi trước đó hoặc không còn tồn tại. Dữ liệu đã được tải lại.";
 		case RECORDING_ERROR_CODES.LOCKED:
 			return "Buổi học đang có video recording còn hạn lưu trữ nên chưa thể đổi lịch học hoặc ngày khai giảng. Dữ liệu lớp đã được tải lại.";
+		case CLASS_ASSIGNMENT_ERROR_CODES.ASSIGNMENT_LIMIT_REACHED:
+			return "Lớp đã đạt giới hạn tối đa 200 bài tập. Hãy chọn ít đề hơn hoặc kiểm tra lại danh sách bài đã giao.";
+		case CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_NOT_READY:
+			return "Có đề vừa chuyển sang bản nháp nên không thể giao. Dữ liệu đã được tải lại.";
+		case CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_NOT_FOUND:
+			return "Có đề đã chọn không còn tồn tại trong ngân hàng. Dữ liệu đã được tải lại.";
+		case CLASS_ASSIGNMENT_ERROR_CODES.INVALID_SESSION:
+			return "Buổi học đã chọn không còn khả dụng để gắn bài tập. Dữ liệu đã được tải lại.";
 		default:
 			return GENERIC_FAILURE_MESSAGE;
 	}
@@ -105,7 +113,12 @@ export function useKernelFormSubmit(): KernelFormSubmitState {
 						httpErr?.code === ASSIGNMENT_PROMPT_ERROR_CODES.DELETE_NOT_DRAFT ||
 						httpErr?.code === ASSIGNMENT_PROMPT_ERROR_CODES.DELETE_REFERENCED ||
 						httpErr?.code === CLASS_ASSIGNMENT_ERROR_CODES.HAS_SUBMISSIONS ||
-						httpErr?.code === CLASS_ASSIGNMENT_ERROR_CODES.NOT_FOUND
+						httpErr?.code === CLASS_ASSIGNMENT_ERROR_CODES.NOT_FOUND ||
+						httpErr?.code ===
+							CLASS_ASSIGNMENT_ERROR_CODES.ASSIGNMENT_LIMIT_REACHED ||
+						httpErr?.code === CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_NOT_READY ||
+						httpErr?.code === CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_NOT_FOUND ||
+						httpErr?.code === CLASS_ASSIGNMENT_ERROR_CODES.INVALID_SESSION
 					) {
 						void refresh();
 					}
