@@ -4,12 +4,14 @@ import {
 	QUIZ_MEDIA_MAX_BYTES,
 	VOCAB_ERROR_CODES,
 	type VocabCsvImportResponse,
+	type VocabDeckBulkDeleteResponse,
 	type VocabDeckBulkGroupResponse,
 	type VocabProgressOverviewResponse,
 	type VocabProgressOverviewStudent,
 	type VocabStudentProgressDeck,
 	type VocabStudentProgressResponse,
 	type VocabTeacherSuggestionsResponse,
+	vocabDeckBulkDeleteSchema,
 	vocabDeckBulkGroupSchema,
 	vocabDeckCloneSchema,
 	vocabDeckCreateSchema,
@@ -85,6 +87,7 @@ import {
 	appendVocabWords,
 	chunkItems,
 	createVocabGroup,
+	deleteVocabDecks,
 	getVocabDeckWords,
 	importVocabDecks,
 	isGroupNameUniqueError,
@@ -191,6 +194,7 @@ export function vocabTeacherRoutes(deps: {
 	getDb(): Db;
 	getMediaStore?(): MediaStore | undefined;
 	getVocabImageGenerator?(): VocabImageGenerator | undefined;
+	runInBackground?: (promise: Promise<unknown>) => void;
 }) {
 	const routes = new Hono<Env>();
 
@@ -963,6 +967,26 @@ export function vocabTeacherRoutes(deps: {
 		}
 		return c.json({ id: deck.id } satisfies CreatedResponse);
 	});
+
+	routes.post(
+		"/decks/delete-bulk",
+		bodyLimit({
+			maxSize: 16 * 1024,
+			onError: (bc) => bc.json({ error: "payload too large" }, 413),
+		}),
+		async (c) => {
+			const ctx = c.get("kernelCtx");
+			if (!ctx) return c.json({ error: "unauthorized" }, 401);
+			const body = await readBody(c, vocabDeckBulkDeleteSchema);
+			if (!body.ok) return body.response;
+			const res = await deleteVocabDecks(deps.getDb(), ctx.orgId, body.data, {
+				mediaStore: deps.getMediaStore?.(),
+				runInBackground: deps.runInBackground,
+			});
+			if (!res.ok) return respondServiceFailure(c, res);
+			return c.json<VocabDeckBulkDeleteResponse>(res.data);
+		},
+	);
 
 	routes.get("/decks/:deckId/suggestions", async (c) => {
 		const ctx = c.get("kernelCtx");

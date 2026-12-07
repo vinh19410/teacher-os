@@ -4280,6 +4280,29 @@ export type VocabDeckBulkGroupResponse = z.infer<
 	typeof vocabDeckBulkGroupResponseSchema
 >;
 
+export const VOCAB_DECK_BULK_DELETE_MAX = 50;
+
+export const vocabDeckBulkDeleteSchema = z
+	.object({
+		deckIds: z
+			.array(z.string().trim().min(1).max(128))
+			.min(1)
+			.max(VOCAB_DECK_BULK_DELETE_MAX),
+	})
+	.strict();
+export type VocabDeckBulkDeleteInput = z.infer<
+	typeof vocabDeckBulkDeleteSchema
+>;
+
+export const vocabDeckBulkDeleteResponseSchema = z
+	.object({
+		deleted: z.number().int().min(0),
+	})
+	.strict();
+export type VocabDeckBulkDeleteResponse = z.infer<
+	typeof vocabDeckBulkDeleteResponseSchema
+>;
+
 export const vocabSynonymsInputSchema = z
 	.array(z.string().trim().min(1).max(VOCAB_SYNONYM_MAX_LENGTH))
 	.max(VOCAB_SYNONYMS_MAX_COUNT)

@@ -2662,4 +2662,234 @@ describe("Teacher Vocab Hub, Suggestions & Progress (#363)", () => {
 		);
 		expect(screen.queryByTestId("vocab-folder-assign-class-grp-1")).toBeNull();
 	});
+
+	it("bulk deletes decks from class with contextual 'Xoá khỏi lớp' UI, preview cap, multi-batch recovery, 404 reconciliation, copy-feedback clear, and single aria-live", async () => {
+		const toastSuccessSpy = vi.spyOn(toast, "success");
+		const toastErrorSpy = vi.spyOn(toast, "error");
+		Object.defineProperty(navigator, "clipboard", {
+			configurable: true,
+			value: { writeText: vi.fn().mockResolvedValue(undefined) },
+		});
+
+		const sixtyDecks = Array.from({ length: 60 }, (_, idx) => ({
+			id: `d-cls-${String(idx + 1).padStart(2, "0")}`,
+			classId: "cl-1",
+			groupId: null,
+			title: `Class Deck ${idx + 1}`,
+			lang: "en",
+			wordCount: 5,
+			createdAt: `2026-12-01T00:${String(idx).padStart(2, "0")}:00.000Z`,
+			sourceLibraryDeckId: null,
+		}));
+
+		const initialSnapshot = snapshotFixture({
+			classes: [classRow({ id: "cl-1", name: "IELTS 6.5" })],
+			vocabDecks: [
+				{
+					id: "d-bank-master",
+					classId: null,
+					groupId: null,
+					title: "Bank Master Deck",
+					lang: "en",
+					wordCount: 20,
+					createdAt: "2026-11-30T00:00:00.000Z",
+					sourceLibraryDeckId: null,
+				},
+				...sixtyDecks,
+			],
+		});
+
+		let deleteCalls = 0;
+		let failOnCall: number | null = 2;
+		const server = startKernelServer(initialSnapshot, (req, srv) => {
+			if (
+				req.method === "POST" &&
+				req.path === "/api/kernel/vocab/decks/delete-bulk"
+			) {
+				deleteCalls += 1;
+				if (failOnCall === deleteCalls) {
+					failOnCall = null;
+					return { status: 404, body: { error: "deck not found" } };
+				}
+				const body = req.body as { deckIds: string[] };
+				const idSet = new Set(body.deckIds);
+				const before = srv.snapshot.vocabDecks.length;
+				srv.snapshot.vocabDecks = srv.snapshot.vocabDecks.filter(
+					(d) => !idSet.has(d.id),
+				);
+				return {
+					status: 200,
+					body: { deleted: before - srv.snapshot.vocabDecks.length },
+				};
+			}
+			return undefined;
+		});
+
+		const view = renderWithKernel(<VocabDeckList classId="cl-1" />);
+		await waitFor(() => {
+			expect(screen.getByTestId("vocab-folder-select-ungrouped")).toBeDefined();
+		});
+		expect(
+			view.container.querySelectorAll('[aria-live="polite"]'),
+		).toHaveLength(1);
+
+		// Copy student link on first deck before bulk deleting it
+		await act(async () => {
+			fireEvent.click(screen.getByTestId("vocab-copy-link-deck-d-cls-01"));
+			await Promise.resolve();
+		});
+		expect(
+			screen.getByTestId("vocab-copy-link-deck-d-cls-01").textContent,
+		).toContain("Đã sao chép");
+
+		// Select all 60 decks in ungrouped folder
+		fireEvent.click(screen.getByTestId("vocab-folder-select-ungrouped"));
+		const bulkBtn = screen.getByTestId("vocab-bulk-delete-btn");
+		expect(bulkBtn.textContent).toContain("Xoá khỏi lớp");
+
+		// Open modal: contextual title, preview capped at 5 + "và 55 bộ từ khác"
+		fireEvent.click(bulkBtn);
+		const modal = screen.getByTestId("vocab-bulk-delete-modal");
+		expect(modal).toBeDefined();
+		expect(
+			screen.getByRole("dialog", { name: "Xoá bộ từ khỏi lớp?" }),
+		).toBeDefined();
+		const preview = screen.getByTestId("vocab-bulk-delete-preview");
+		expect(preview.textContent).toContain("Class Deck 1");
+		expect(preview.textContent).toContain("và 55 bộ từ khác");
+		expect(
+			view.container.querySelectorAll('[aria-live="polite"]'),
+		).toHaveLength(1);
+
+		// Confirm 60 decks -> batch 1 (50) commits, batch 2 fails with 404 -> refreshes, keeps remaining 10 selected & hides/retries cleanly
+		const snapsBefore = server.snapshotLoads;
+		fireEvent.click(screen.getByTestId("vocab-bulk-delete-submit"));
+		await waitFor(() => {
+			expect(
+				screen.getByTestId("vocab-bulk-delete-error").textContent,
+			).toContain("Đã xoá 50/60 bộ");
+		});
+		expect(server.snapshotLoads).toBeGreaterThan(snapsBefore);
+		expect(screen.getByTestId("vocab-copy-live-status").textContent).toBe("");
+		expect(
+			screen.getByTestId("vocab-bulk-delete-submit").textContent,
+		).toContain("Xoá 10 bộ từ khỏi lớp");
+		expect(toastErrorSpy).toHaveBeenCalled();
+
+		// Retry remaining 10 decks -> succeeds, closes modal, clears selection, bank deck preserved in snapshot
+		fireEvent.click(screen.getByTestId("vocab-bulk-delete-submit"));
+		await waitFor(() => {
+			expect(screen.queryByTestId("vocab-bulk-delete-modal")).toBeNull();
+		});
+		expect(screen.queryByTestId("vocab-bulk-action-bar")).toBeNull();
+		expect(server.snapshot.vocabDecks.map((d) => d.id)).toEqual([
+			"d-bank-master",
+		]);
+		expect(toastSuccessSpy).toHaveBeenCalledWith("Đã xoá 10 bộ từ khỏi lớp.");
+		expect(
+			view.container.querySelectorAll('[aria-live="polite"]'),
+		).toHaveLength(1);
+	}, 15_000);
+
+	it("adapts bulk delete button & modal copy in Hub mode (independent vs class source) and reconciles single-batch 404 leaving 0 selected", async () => {
+		const initialSnapshot = snapshotFixture({
+			classes: [classRow({ id: "cl-1", name: "IELTS 6.5" })],
+			vocabDecks: [
+				{
+					id: "d-hub-1",
+					classId: null,
+					groupId: null,
+					title: "Hub Deck 1",
+					lang: "en",
+					wordCount: 6,
+					createdAt: "2026-12-01T00:00:00.000Z",
+					sourceLibraryDeckId: null,
+				},
+				{
+					id: "d-cl-1",
+					classId: "cl-1",
+					groupId: null,
+					title: "Class 1 Deck",
+					lang: "en",
+					wordCount: 9,
+					createdAt: "2026-12-01T01:00:00.000Z",
+					sourceLibraryDeckId: null,
+				},
+			],
+		});
+
+		let return404AndClear = false;
+		const server = startKernelServer(initialSnapshot, (req, srv) => {
+			if (
+				req.method === "POST" &&
+				req.path === "/api/kernel/vocab/decks/delete-bulk"
+			) {
+				if (return404AndClear) {
+					return404AndClear = false;
+					srv.snapshot.vocabDecks = srv.snapshot.vocabDecks.filter(
+						(d) => d.id !== "d-hub-1",
+					);
+					return { status: 404, body: { error: "deck not found" } };
+				}
+				const body = req.body as { deckIds: string[] };
+				const idSet = new Set(body.deckIds);
+				const before = srv.snapshot.vocabDecks.length;
+				srv.snapshot.vocabDecks = srv.snapshot.vocabDecks.filter(
+					(d) => !idSet.has(d.id),
+				);
+				return {
+					status: 200,
+					body: { deleted: before - srv.snapshot.vocabDecks.length },
+				};
+			}
+			return undefined;
+		});
+
+		renderWithKernel(<VocabDeckList classId={null} />);
+		await waitFor(() => {
+			expect(screen.getByTestId("vocab-deck-select-d-hub-1")).toBeDefined();
+		});
+
+		// Independent deck selected -> "Xoá bộ từ" + modal "Xoá bộ từ vựng?"
+		fireEvent.click(screen.getByTestId("vocab-deck-select-d-hub-1"));
+		expect(screen.getByTestId("vocab-bulk-delete-btn").textContent).toContain(
+			"Xoá bộ từ",
+		);
+		fireEvent.click(screen.getByTestId("vocab-bulk-delete-btn"));
+		expect(
+			screen.getByRole("dialog", { name: "Xoá bộ từ vựng?" }),
+		).toBeDefined();
+
+		// Simulate concurrent delete in another tab -> 404 refreshes snapshot -> 0 selected -> submit button hidden (never "Xoá 0 bộ từ")
+		return404AndClear = true;
+		const snapsBefore = server.snapshotLoads;
+		fireEvent.click(screen.getByTestId("vocab-bulk-delete-submit"));
+		await waitFor(() => {
+			expect(screen.getByTestId("vocab-bulk-delete-error")).toBeDefined();
+		});
+		expect(server.snapshotLoads).toBeGreaterThan(snapsBefore);
+		expect(screen.queryByTestId("vocab-bulk-delete-submit")).toBeNull();
+
+		// Close modal cleanly and switch source filter to class:cl-1 -> button switches to "Xoá khỏi lớp"
+		fireEvent.click(screen.getByRole("button", { name: "Hủy" }));
+		fireEvent.change(screen.getByTestId("vocab-deck-source-filter"), {
+			target: { value: "class:cl-1" },
+		});
+		await waitFor(() => {
+			expect(screen.getByTestId("vocab-deck-select-d-cl-1")).toBeDefined();
+		});
+		fireEvent.click(screen.getByTestId("vocab-deck-select-d-cl-1"));
+		expect(screen.getByTestId("vocab-bulk-delete-btn").textContent).toContain(
+			"Xoá khỏi lớp",
+		);
+		fireEvent.click(screen.getByTestId("vocab-bulk-delete-btn"));
+		expect(
+			screen.getByRole("dialog", { name: "Xoá bộ từ khỏi lớp?" }),
+		).toBeDefined();
+		fireEvent.click(screen.getByTestId("vocab-bulk-delete-submit"));
+		await waitFor(() => {
+			expect(screen.queryByTestId("vocab-bulk-delete-modal")).toBeNull();
+		});
+		expect(server.snapshot.vocabDecks).toHaveLength(0);
+	});
 });

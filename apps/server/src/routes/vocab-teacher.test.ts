@@ -4,6 +4,7 @@ import {
 	type KernelSnapshot,
 	VOCAB_ERROR_CODES,
 	vocabCsvImportResponseSchema,
+	vocabDeckBulkDeleteResponseSchema,
 	vocabDeckBulkGroupResponseSchema,
 	vocabProgressOverviewResponseSchema,
 	vocabStudentProgressResponseSchema,
@@ -20,6 +21,7 @@ import type { MediaStore, StoredMedia } from "../lib/media-store";
 import { mp3Bytes, wavBytes } from "../lib/test-media-fixtures";
 import { createFakeVocabImageGenerator } from "../lib/vocab/fake-image-generator";
 import type { VocabImageGenerator } from "../lib/vocab/image-generator";
+import { deleteVocabDecks } from "../lib/vocab/vocab-service";
 import type { SessionUser } from "../session";
 
 const TEACHER_ORIGIN = "http://localhost:8001";
@@ -4552,5 +4554,523 @@ describe("teacher vocab kernel sub-routes (/api/kernel/vocab/* & snapshot)", () 
 		};
 		expect(compatRecloneBody.updated).toBe(1);
 		expect(compatRecloneBody.duplicates).toEqual([b1Id]);
+	});
+
+	test("POST /api/kernel/vocab/decks/delete-bulk validates payloads, prevents cross-org IDOR atomically, deletes class decks/words/cards/suggestions while preserving bank originals, shared R2 keys, libword cards, and review logs", async () => {
+		// 1) Unauthenticated -> 401
+		const unauthRes = await app.request("/api/kernel/vocab/decks/delete-bulk", {
+			method: "POST",
+			headers: {
+				Origin: TEACHER_ORIGIN,
+				"Content-Type": "application/json",
+			},
+			body: JSON.stringify({ deckIds: ["deck-any"] }),
+		});
+		expect(unauthRes.status).toBe(401);
+
+		// 2) Validation: empty, >50, unknown field -> 400; >16KB -> 413
+		const emptyRes = await app.request("/api/kernel/vocab/decks/delete-bulk", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({ deckIds: [] }),
+		});
+		expect(emptyRes.status).toBe(400);
+
+		const overCapRes = await app.request(
+			"/api/kernel/vocab/decks/delete-bulk",
+			{
+				method: "POST",
+				headers: teacherHeaders,
+				body: JSON.stringify({
+					deckIds: Array.from({ length: 51 }, (_, i) => `deck-${i}`),
+				}),
+			},
+		);
+		expect(overCapRes.status).toBe(400);
+
+		const extraFieldRes = await app.request(
+			"/api/kernel/vocab/decks/delete-bulk",
+			{
+				method: "POST",
+				headers: teacherHeaders,
+				body: JSON.stringify({ deckIds: ["deck-1"], extra: true }),
+			},
+		);
+		expect(extraFieldRes.status).toBe(400);
+
+		const hugeBodyRes = await app.request(
+			"/api/kernel/vocab/decks/delete-bulk",
+			{
+				method: "POST",
+				headers: teacherHeaders,
+				body: JSON.stringify({
+					deckIds: Array.from({ length: 50 }, () => "x".repeat(400)),
+				}),
+			},
+		);
+		expect(hugeBodyRes.status).toBe(413);
+
+		// Setup bank deck with audio + AI image, clone twice into class-t1, plus 1 direct class deck with unique R2 media
+		const bankDeckRes = await app.request("/api/kernel/vocab/decks", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({
+				classId: null,
+				title: "Bank Master Deck",
+				topic: "Technology",
+				lang: "en",
+			}),
+		});
+		expect(bankDeckRes.status).toBe(201);
+		const { id: bankDeckId } = (await bankDeckRes.json()) as { id: string };
+
+		const bankWordRes = await app.request("/api/kernel/vocab/words/upsert", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({
+				deckId: bankDeckId,
+				word: "algorithm",
+				translation: "thuật toán",
+				sortOrder: 0,
+			}),
+		});
+		expect(bankWordRes.status).toBe(201);
+		const { id: bankWordId } = (await bankWordRes.json()) as { id: string };
+
+		const audioBytes = mp3Bytes();
+		const bankAudioRes = await app.request(
+			`/api/kernel/vocab/words/${bankWordId}/audio`,
+			{
+				method: "PUT",
+				headers: {
+					"x-test-user": "teacher",
+					Origin: TEACHER_ORIGIN,
+					"Content-Type": "audio/mpeg",
+					"Content-Length": String(audioBytes.byteLength),
+					"X-File-Name": encodeURIComponent("algorithm.mp3"),
+				},
+				body: audioBytes,
+			},
+		);
+		expect(bankAudioRes.status).toBe(200);
+		const { audioKey: sharedAudioKey } = (await bankAudioRes.json()) as {
+			audioKey: string;
+		};
+
+		activeImageGenerator = createFakeVocabImageGenerator();
+		const bankImgRes = await app.request(
+			`/api/kernel/vocab/words/${bankWordId}/image/generate`,
+			{
+				method: "POST",
+				headers: teacherHeaders,
+				body: JSON.stringify({}),
+			},
+		);
+		expect(bankImgRes.status).toBe(200);
+		const { imageKey: sharedImageKey } = (await bankImgRes.json()) as {
+			imageKey: string;
+		};
+		expect(mediaStore.objects.has(sharedAudioKey)).toBe(true);
+		expect(mediaStore.objects.has(sharedImageKey)).toBe(true);
+
+		const clone1Res = await app.request("/api/kernel/vocab/decks/clone", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({ classId: "class-t1", deckIds: [bankDeckId] }),
+		});
+		expect(clone1Res.status).toBe(201);
+		const { id: clsClone1Id } = (await clone1Res.json()) as { id: string };
+
+		const clone2Res = await app.request("/api/kernel/vocab/decks/clone", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({ classId: "class-t1", deckIds: [bankDeckId] }),
+		});
+		expect(clone2Res.status).toBe(201);
+		const { id: clsClone2Id } = (await clone2Res.json()) as { id: string };
+
+		const directClassDeckRes = await app.request("/api/kernel/vocab/decks", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({
+				classId: "class-t1",
+				title: "Direct Class Deck",
+				lang: "en",
+			}),
+		});
+		expect(directClassDeckRes.status).toBe(201);
+		const { id: clsDirectId } = (await directClassDeckRes.json()) as {
+			id: string;
+		};
+
+		const directWordRes = await app.request("/api/kernel/vocab/words/upsert", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({
+				deckId: clsDirectId,
+				word: "ephemeral",
+				translation: "phù du",
+				sortOrder: 0,
+			}),
+		});
+		expect(directWordRes.status).toBe(201);
+		const { id: directWordId } = (await directWordRes.json()) as { id: string };
+
+		const directAudioRes = await app.request(
+			`/api/kernel/vocab/words/${directWordId}/audio`,
+			{
+				method: "PUT",
+				headers: {
+					"x-test-user": "teacher",
+					Origin: TEACHER_ORIGIN,
+					"Content-Type": "audio/mpeg",
+					"Content-Length": String(audioBytes.byteLength),
+					"X-File-Name": encodeURIComponent("ephemeral.mp3"),
+				},
+				body: audioBytes,
+			},
+		);
+		expect(directAudioRes.status).toBe(200);
+		const { audioKey: uniqueAudioKey } = (await directAudioRes.json()) as {
+			audioKey: string;
+		};
+
+		const directImgRes = await app.request(
+			`/api/kernel/vocab/words/${directWordId}/image/generate`,
+			{
+				method: "POST",
+				headers: teacherHeaders,
+				body: JSON.stringify({}),
+			},
+		);
+		expect(directImgRes.status).toBe(200);
+		const { imageKey: uniqueImageKey } = (await directImgRes.json()) as {
+			imageKey: string;
+		};
+
+		// Seed student vocab_card (class word + libword-%), vocab_suggestion, and vocab_review_log
+		const [clone1Word] = await libsql
+			.select({ id: schema.vocabWord.id })
+			.from(schema.vocabWord)
+			.where(eq(schema.vocabWord.deckId, clsClone1Id));
+		const clsClone1WordId = clone1Word?.id ?? "";
+		expect(clsClone1WordId.length).toBeGreaterThan(0);
+
+		const classCardId = `card-bulk-del-${crypto.randomUUID()}`;
+		const libCardId = `card-bulk-lib-${crypto.randomUUID()}`;
+		const libWordId = `libword-bulk-del-${crypto.randomUUID()}`;
+		const suggestionId = `sug-bulk-del-${crypto.randomUUID()}`;
+		const reviewLogId = `log-bulk-del-${crypto.randomUUID()}`;
+
+		await libsql.insert(schema.vocabCard).values([
+			{
+				id: classCardId,
+				studentId: "student-t1",
+				wordId: directWordId,
+				level: 2,
+				isWarning: false,
+				state: "review",
+				intervalDays: 2,
+				dueAt: Date.now(),
+				lapses: 0,
+			},
+			{
+				id: libCardId,
+				studentId: "student-t1",
+				wordId: libWordId,
+				level: 3,
+				isWarning: false,
+				state: "review",
+				intervalDays: 5,
+				dueAt: Date.now(),
+				lapses: 0,
+			},
+		]);
+		await libsql.insert(schema.vocabSuggestion).values({
+			id: suggestionId,
+			orgId: "org-t1",
+			teacherId: "teacher-1",
+			studentId: "student-t1",
+			deckId: clsDirectId,
+			status: "pending",
+		});
+		await libsql.insert(schema.vocabReviewLog).values({
+			id: reviewLogId,
+			studentId: "student-t1",
+			cardId: classCardId,
+			deckId: clsDirectId,
+			sessionKind: "review",
+			grade: "good",
+			durationMs: 900,
+			word: "ephemeral",
+			translation: "phù du",
+		});
+
+		// Foreign org deck for atomic anti-IDOR check
+		await libsql
+			.insert(schema.organization)
+			.values({ id: "org-foreign-del", name: "Foreign Delete Org" })
+			.onConflictDoNothing();
+		const foreignDeckId = "deck-foreign-del-1";
+		await libsql
+			.insert(schema.vocabDeck)
+			.values({
+				id: foreignDeckId,
+				orgId: "org-foreign-del",
+				classId: null,
+				title: "Foreign Delete Deck",
+				lang: "en",
+			})
+			.onConflictDoNothing();
+
+		try {
+			// 3) Atomic anti-IDOR: [own, foreign] -> 404 DECK_NOT_FOUND, own decks & words untouched
+			const idorRes = await app.request("/api/kernel/vocab/decks/delete-bulk", {
+				method: "POST",
+				headers: teacherHeaders,
+				body: JSON.stringify({ deckIds: [clsDirectId, foreignDeckId] }),
+			});
+			expect(idorRes.status).toBe(404);
+			expect(await idorRes.json()).toMatchObject({
+				code: VOCAB_ERROR_CODES.DECK_NOT_FOUND,
+			});
+
+			const [stillExistsDirect] = await libsql
+				.select({ id: schema.vocabDeck.id })
+				.from(schema.vocabDeck)
+				.where(eq(schema.vocabDeck.id, clsDirectId));
+			expect(stillExistsDirect?.id).toBe(clsDirectId);
+
+			// Missing deck ID -> 404, own untouched
+			const missingRes = await app.request(
+				"/api/kernel/vocab/decks/delete-bulk",
+				{
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({ deckIds: [clsDirectId, "deck-missing-999"] }),
+				},
+			);
+			expect(missingRes.status).toBe(404);
+			expect(await missingRes.json()).toMatchObject({
+				code: VOCAB_ERROR_CODES.DECK_NOT_FOUND,
+			});
+
+			// 4) Happy path with duplicate deckIds -> dedupes to 3 deleted, cascades words/cards/suggestions, preserves bank/shared/libword/logs
+			const delRes = await app.request("/api/kernel/vocab/decks/delete-bulk", {
+				method: "POST",
+				headers: teacherHeaders,
+				body: JSON.stringify({
+					deckIds: [clsClone1Id, clsClone2Id, clsDirectId, clsClone1Id],
+				}),
+			});
+			expect(delRes.status).toBe(200);
+			const delBody = vocabDeckBulkDeleteResponseSchema.parse(
+				await delRes.json(),
+			);
+			expect(delBody).toEqual({ deleted: 3 });
+
+			// Deleted decks, their words, their class cards, and suggestions are gone
+			for (const dId of [clsClone1Id, clsClone2Id, clsDirectId]) {
+				const dRows = await libsql
+					.select({ id: schema.vocabDeck.id })
+					.from(schema.vocabDeck)
+					.where(eq(schema.vocabDeck.id, dId));
+				expect(dRows).toHaveLength(0);
+				const wRows = await libsql
+					.select({ id: schema.vocabWord.id })
+					.from(schema.vocabWord)
+					.where(eq(schema.vocabWord.deckId, dId));
+				expect(wRows).toHaveLength(0);
+			}
+			expect(
+				await libsql
+					.select({ id: schema.vocabCard.id })
+					.from(schema.vocabCard)
+					.where(eq(schema.vocabCard.id, classCardId)),
+			).toHaveLength(0);
+			expect(
+				await libsql
+					.select({ id: schema.vocabSuggestion.id })
+					.from(schema.vocabSuggestion)
+					.where(eq(schema.vocabSuggestion.id, suggestionId)),
+			).toHaveLength(0);
+
+			// Preserved: bank deck + words, shared R2 keys, libword-% card, vocab_review_log
+			expect(
+				await libsql
+					.select({ id: schema.vocabDeck.id })
+					.from(schema.vocabDeck)
+					.where(eq(schema.vocabDeck.id, bankDeckId)),
+			).toHaveLength(1);
+			expect(
+				await libsql
+					.select({ id: schema.vocabWord.id })
+					.from(schema.vocabWord)
+					.where(eq(schema.vocabWord.id, bankWordId)),
+			).toHaveLength(1);
+			expect(mediaStore.objects.has(sharedAudioKey)).toBe(true);
+			expect(mediaStore.objects.has(sharedImageKey)).toBe(true);
+			expect(mediaStore.objects.has(uniqueAudioKey)).toBe(false);
+			expect(mediaStore.objects.has(uniqueImageKey)).toBe(false);
+			expect(
+				await libsql
+					.select({ id: schema.vocabCard.id })
+					.from(schema.vocabCard)
+					.where(eq(schema.vocabCard.id, libCardId)),
+			).toHaveLength(1);
+			expect(
+				await libsql
+					.select({ id: schema.vocabReviewLog.id })
+					.from(schema.vocabReviewLog)
+					.where(eq(schema.vocabReviewLog.id, reviewLogId)),
+			).toHaveLength(1);
+
+			// Snapshot no longer contains deleted decks, still contains bank deck
+			const snapRes = await app.request("/api/kernel", {
+				headers: { "x-test-user": "teacher" },
+			});
+			expect(snapRes.status).toBe(200);
+			const snap = (await snapRes.json()) as KernelSnapshot;
+			const snapIds = new Set(snap.vocabDecks.map((d) => d.id));
+			expect(snapIds.has(bankDeckId)).toBe(true);
+			expect(snapIds.has(clsClone1Id)).toBe(false);
+			expect(snapIds.has(clsClone2Id)).toBe(false);
+			expect(snapIds.has(clsDirectId)).toBe(false);
+
+			// 5) 50-deck batch limit test (proves D1 < 100 bind vars works end-to-end)
+			const batch50Ids = Array.from({ length: 50 }, (_, i) =>
+				`bulk-del-50-${i}-${crypto.randomUUID()}`.slice(0, 40),
+			);
+			await libsql.insert(schema.vocabDeck).values(
+				batch50Ids.map((id, i) => ({
+					id,
+					orgId: "org-t1",
+					classId: "class-t1",
+					title: `Batch 50 Delete ${i}`,
+					lang: "en",
+				})),
+			);
+			const batch50Res = await app.request(
+				"/api/kernel/vocab/decks/delete-bulk",
+				{
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({ deckIds: batch50Ids }),
+				},
+			);
+			expect(batch50Res.status).toBe(200);
+			expect(
+				vocabDeckBulkDeleteResponseSchema.parse(await batch50Res.json()),
+			).toEqual({ deleted: 50 });
+		} finally {
+			await app.request("/api/kernel/vocab/decks/delete", {
+				method: "POST",
+				headers: teacherHeaders,
+				body: JSON.stringify({ deckId: bankDeckId }),
+			});
+			await libsql
+				.delete(schema.vocabCard)
+				.where(eq(schema.vocabCard.id, libCardId));
+			await libsql
+				.delete(schema.vocabReviewLog)
+				.where(eq(schema.vocabReviewLog.id, reviewLogId));
+			await libsql
+				.delete(schema.vocabDeck)
+				.where(eq(schema.vocabDeck.id, foreignDeckId));
+			await libsql
+				.delete(schema.organization)
+				.where(eq(schema.organization.id, "org-foreign-del"));
+		}
+	});
+
+	test("deleteVocabDecks chunks >50 unique R2 media keys and dispatches cleanup to runInBackground when provided", async () => {
+		const deckDelId = `deck-media-chunk-${crypto.randomUUID()}`;
+		const deckKeepId = `deck-media-keep-${crypto.randomUUID()}`;
+		const sharedKey = `vocab/org-t1/shared-${crypto.randomUUID()}.mp3`;
+		const uniqueAudioKeys = Array.from(
+			{ length: 55 },
+			(_, i) => `vocab/org-t1/chunk-${i}-${crypto.randomUUID()}.mp3`,
+		);
+		const bytes = mp3Bytes();
+		for (const key of [sharedKey, ...uniqueAudioKeys]) {
+			mediaStore.objects.set(key, { bytes, contentType: "audio/mpeg" });
+		}
+
+		await libsql.insert(schema.vocabDeck).values([
+			{
+				id: deckDelId,
+				orgId: "org-t1",
+				classId: "class-t1",
+				title: "Media Chunk Delete Deck",
+				lang: "en",
+			},
+			{
+				id: deckKeepId,
+				orgId: "org-t1",
+				classId: null,
+				title: "Media Chunk Keep Deck",
+				lang: "en",
+			},
+		]);
+		await libsql.insert(schema.vocabWord).values([
+			{
+				id: `w-keep-shared-${crypto.randomUUID()}`,
+				deckId: deckKeepId,
+				word: "shared-keep",
+				translation: "giữ",
+				audioKey: sharedKey,
+				sortOrder: 0,
+			},
+			{
+				id: `w-del-shared-${crypto.randomUUID()}`,
+				deckId: deckDelId,
+				word: "shared-del",
+				translation: "xoá",
+				audioKey: sharedKey,
+				sortOrder: 0,
+			},
+			...uniqueAudioKeys.map((key, i) => ({
+				id: `w-del-chunk-${i}-${crypto.randomUUID()}`,
+				deckId: deckDelId,
+				word: `word-${i}`,
+				translation: `nghĩa-${i}`,
+				audioKey: key,
+				sortOrder: i + 1,
+			})),
+		]);
+
+		const scheduled: Array<Promise<unknown>> = [];
+		try {
+			const res = await deleteVocabDecks(
+				libsql,
+				"org-t1",
+				{ deckIds: [deckDelId] },
+				{
+					mediaStore,
+					runInBackground: (promise) => {
+						scheduled.push(promise);
+					},
+				},
+			);
+			expect(res).toEqual({ ok: true, data: { deleted: 1 } });
+			expect(scheduled).toHaveLength(1);
+			await Promise.all(scheduled);
+
+			expect(mediaStore.objects.has(sharedKey)).toBe(true);
+			for (const key of uniqueAudioKeys) {
+				expect(mediaStore.objects.has(key)).toBe(false);
+			}
+		} finally {
+			mediaStore.objects.delete(sharedKey);
+			for (const key of uniqueAudioKeys) {
+				mediaStore.objects.delete(key);
+			}
+			await libsql
+				.delete(schema.vocabWord)
+				.where(eq(schema.vocabWord.deckId, deckKeepId));
+			await libsql
+				.delete(schema.vocabDeck)
+				.where(eq(schema.vocabDeck.id, deckKeepId));
+		}
 	});
 });

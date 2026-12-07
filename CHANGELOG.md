@@ -13,6 +13,9 @@ Quy ước khi cập nhật:
 
 ## 2026-12-07
 
+### Added
+- **Xóa hàng loạt bộ từ vựng ra khỏi lớp và ngân hàng từ vựng (`packages/api`, `apps/server`, `apps/web`, `apps/e2e`):** bổ sung endpoint `POST /api/kernel/vocab/decks/delete-bulk` (`deleteVocabDecks`, tối đa `50` bộ/lô trong 1 `db.batch` tường minh với kiểm tra quyền sở hữu org, bảo toàn `vocab_review_log`, thẻ thư viện `libword-%`, bản gốc ở Ngân hàng riêng/Thư viện và dọn media R2 không còn tham chiếu theo lô `<= 50` qua `runInBackground`), đồng thời thêm nút xoá ngữ cảnh (`"Xoá khỏi lớp"` / `"Xoá bộ từ"`) trên thanh chọn nhiều của `VocabDeckList` kèm modal xem trước danh sách, tự chia lô `> 50` bộ và đồng bộ modal xoá lẻ (#1188).
+
 ### Changed
 - **Bỏ hàng tag metadata bên dưới câu hỏi trong các khối xem trước phía học viên (`apps/web`):** gỡ hàng `<Tag>` (kỹ năng, phần thi, dạng bài, nguồn, `Chấm tự động`, `+ Writing`, `Có hướng dẫn thêm`, `Bản nháp`/`Sẵn sàng giao`, `Có lời nhắn`) khỏi `StudentPreviewPaper` (`/assignments/preview`), khối xem trước mở rộng trong `AssignClassPromptModal`, và `PromptPreviewAside` để đồng nhất với giao diện làm bài thực tế của học viên; giữ nguyên dòng đếm từ Writing, hàng tag header giáo viên ở `PromptPreviewPanel`, tag trên danh sách chọn đề và Word Bank/lọc `Answer key:` (#1184).
 

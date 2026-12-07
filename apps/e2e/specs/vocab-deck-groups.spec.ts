@@ -1687,3 +1687,299 @@ test.describe("bidirectional vocab group assignment (#1182)", () => {
 		}
 	});
 });
+
+test.describe("teacher bulk remove vocab decks from class (#1188)", () => {
+	test("bulk removes ungrouped decks from class tab, captures 3-viewport light/dark POT, preserves bank deck and review_log", async ({
+		browser,
+	}) => {
+		const context = await browser.newContext();
+		const page = await context.newPage();
+		const token = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+		const email = `bulkremove.teacher.${token}@test.local`;
+
+		try {
+			await signUpViaApi(page, {
+				name: "Bulk Remove Teacher",
+				email,
+				password: PASSWORD,
+			});
+
+			let orgId = "";
+			const classId = crypto.randomUUID();
+			const studentId = crypto.randomUUID();
+			const grpKeepId = crypto.randomUUID();
+			const bankDeckId = crypto.randomUUID();
+			const clsCloneDeckId = crypto.randomUUID();
+			const clsDirectDeckId = crypto.randomUUID();
+			const clsKeepDeckId = crypto.randomUUID();
+			const reviewLogId = crypto.randomUUID();
+			const now = Date.now();
+
+			const db = openDb();
+			try {
+				for (let attempt = 0; attempt < 30; attempt++) {
+					const row = await db.execute({
+						sql: `SELECT m.org_id AS id FROM membership m JOIN user u ON u.id = m.user_id
+						WHERE lower(u.email) = lower(?) ORDER BY m.created_at, m.id LIMIT 1`,
+						args: [email],
+					});
+					const first = row.rows[0];
+					if (first && typeof first.id === "string") {
+						orgId = first.id;
+						break;
+					}
+					await page.waitForTimeout(250);
+				}
+				expect(orgId.length).toBeGreaterThan(0);
+
+				await db.execute({
+					sql: "INSERT INTO class (id, org_id, name, created_at) VALUES (?,?,?,?)",
+					args: [classId, orgId, `IELTS Bulk Remove ${token}`, now],
+				});
+				await db.execute({
+					sql: "INSERT INTO student (id, org_id, name, email, created_at) VALUES (?,?,?,?,?)",
+					args: [
+						studentId,
+						orgId,
+						"Student Bulk Remove",
+						`bulkremove.st.${token}@test.local`,
+						now,
+					],
+				});
+				await db.execute({
+					sql: "INSERT INTO vocab_group (id, org_id, name, normalized_name, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+					args: [grpKeepId, orgId, "Academic Core", "academic core", now, now],
+				});
+
+				// Bank master deck (must survive class bulk remove)
+				await db.execute({
+					sql: "INSERT INTO vocab_deck (id, org_id, class_id, group_id, title, created_at, updated_at) VALUES (?,?,NULL,NULL,?,?,?)",
+					args: [bankDeckId, orgId, "Bank Master Survive", now, now],
+				});
+				await db.execute({
+					sql: "INSERT INTO vocab_word (id, deck_id, word, translation, sort_order, created_at, updated_at) VALUES (?,?,?,?,?,?,?)",
+					args: [
+						crypto.randomUUID(),
+						bankDeckId,
+						"persist",
+						"bền vững",
+						0,
+						now,
+						now,
+					],
+				});
+
+				// 2 ungrouped decks in class (one cloned from bankDeckId, one direct)
+				await db.execute({
+					sql: "INSERT INTO vocab_deck (id, org_id, class_id, group_id, title, source_deck_id, created_at, updated_at) VALUES (?,?,?,NULL,?,?,?,?)",
+					args: [
+						clsCloneDeckId,
+						orgId,
+						classId,
+						"Class Clone Ungrouped",
+						bankDeckId,
+						now + 10,
+						now + 10,
+					],
+				});
+				await db.execute({
+					sql: "INSERT INTO vocab_word (id, deck_id, word, translation, sort_order, created_at, updated_at) VALUES (?,?,?,?,?,?,?)",
+					args: [
+						crypto.randomUUID(),
+						clsCloneDeckId,
+						"persist",
+						"bền vững",
+						0,
+						now + 10,
+						now + 10,
+					],
+				});
+
+				await db.execute({
+					sql: "INSERT INTO vocab_deck (id, org_id, class_id, group_id, title, created_at, updated_at) VALUES (?,?,?,NULL,?,?,?)",
+					args: [
+						clsDirectDeckId,
+						orgId,
+						classId,
+						"Class Direct Ungrouped",
+						now + 20,
+						now + 20,
+					],
+				});
+				const directWordId = crypto.randomUUID();
+				await db.execute({
+					sql: "INSERT INTO vocab_word (id, deck_id, word, translation, sort_order, created_at, updated_at) VALUES (?,?,?,?,?,?,?)",
+					args: [
+						directWordId,
+						clsDirectDeckId,
+						"ephemeral",
+						"ngắn ngủi",
+						0,
+						now + 20,
+						now + 20,
+					],
+				});
+
+				// 1 grouped deck in class (must remain after ungrouped bulk delete)
+				await db.execute({
+					sql: "INSERT INTO vocab_deck (id, org_id, class_id, group_id, title, created_at, updated_at) VALUES (?,?,?,?,?,?,?)",
+					args: [
+						clsKeepDeckId,
+						orgId,
+						classId,
+						grpKeepId,
+						"Class Grouped Keep",
+						now + 30,
+						now + 30,
+					],
+				});
+				await db.execute({
+					sql: "INSERT INTO vocab_word (id, deck_id, word, translation, sort_order, created_at, updated_at) VALUES (?,?,?,?,?,?,?)",
+					args: [
+						crypto.randomUUID(),
+						clsKeepDeckId,
+						"anchor",
+						"mỏ neo",
+						0,
+						now + 30,
+						now + 30,
+					],
+				});
+
+				// Seed vocab_review_log on clsDirectDeckId (must survive bulk delete)
+				await db.execute({
+					sql: "INSERT INTO vocab_review_log (id, student_id, card_id, deck_id, session_kind, grade, duration_ms, reviewed_at, word, translation) VALUES (?,?,?,?,?,?,?,?,?,?)",
+					args: [
+						reviewLogId,
+						studentId,
+						`card-${directWordId}`,
+						clsDirectDeckId,
+						"review",
+						"good",
+						1200,
+						now + 40,
+						"ephemeral",
+						"ngắn ngủi",
+					],
+				});
+			} finally {
+				db.close();
+			}
+
+			await page.goto(`${TEACHER_BASE_URL}/classes/${classId}?tab=vocab`);
+			await expect(
+				page.getByTestId("vocab-folder-select-ungrouped"),
+			).toBeVisible();
+			await expect(
+				page.getByTestId(`vocab-deck-row-${clsKeepDeckId}`),
+			).toBeVisible();
+
+			// Select all ungrouped decks in class -> bulk bar shows "Xoá khỏi lớp"
+			await page.getByTestId("vocab-folder-select-ungrouped").click();
+			await expect(page.getByTestId("vocab-bulk-action-bar")).toContainText(
+				"Đã chọn 2 bộ từ",
+			);
+			await expect(page.getByTestId("vocab-bulk-delete-btn")).toContainText(
+				"Xoá khỏi lớp",
+			);
+
+			// Open bulk delete modal and verify responsive layout + 6 POT screenshots
+			await page.getByTestId("vocab-bulk-delete-btn").click();
+			await expect(page.getByTestId("vocab-bulk-delete-modal")).toBeVisible();
+			await expect(page.getByTestId("vocab-bulk-delete-preview")).toContainText(
+				"Class Clone Ungrouped",
+			);
+			await expect(page.getByTestId("vocab-bulk-delete-preview")).toContainText(
+				"Class Direct Ungrouped",
+			);
+
+			const potDir = CAPTURE_POT_DIR;
+			if (potDir) {
+				mkdirSync(potDir, { recursive: true });
+			}
+			const viewports = [
+				{ width: 1440, height: 900, name: "desktop" },
+				{ width: 768, height: 1024, name: "tablet" },
+				{ width: 375, height: 812, name: "mobile" },
+				{ width: 320, height: 640, name: "reflow" },
+			] as const;
+
+			try {
+				for (const theme of ["light", "dark"] as const) {
+					await page.evaluate(
+						(isDark) =>
+							document.documentElement.classList.toggle("dark", isDark),
+						theme === "dark",
+					);
+					for (const vp of viewports) {
+						await page.setViewportSize({ width: vp.width, height: vp.height });
+						await page.waitForTimeout(200);
+						const metrics = await page.evaluate(() => ({
+							scrollWidth: document.documentElement.scrollWidth,
+							clientWidth: document.documentElement.clientWidth,
+						}));
+						expect(
+							metrics.scrollWidth <= metrics.clientWidth,
+							`bulk-remove-vocab-modal no overflow at ${vp.name}-${theme} (scrollWidth=${metrics.scrollWidth}, clientWidth=${metrics.clientWidth})`,
+						).toBe(true);
+
+						if (potDir && vp.name !== "reflow") {
+							await page.screenshot({
+								path: join(
+									potDir,
+									`1188-bulk-remove-vocab-${vp.name}-${theme}.png`,
+								),
+								fullPage: true,
+							});
+						}
+					}
+				}
+			} finally {
+				await page.evaluate(() =>
+					document.documentElement.classList.remove("dark"),
+				);
+				await page.setViewportSize({ width: 1440, height: 900 });
+			}
+
+			// Confirm bulk delete
+			await page.getByTestId("vocab-bulk-delete-submit").click();
+			await expect(page.getByTestId("vocab-bulk-delete-modal")).toHaveCount(0);
+			await expect(page.getByTestId("vocab-bulk-action-bar")).toHaveCount(0);
+			await expect(
+				page.getByTestId("vocab-folder-section-ungrouped"),
+			).toHaveCount(0);
+			await expect(
+				page.getByTestId(`vocab-deck-row-${clsKeepDeckId}`),
+			).toBeVisible();
+
+			// Persist across reload
+			await page.reload();
+			await expect(
+				page.getByTestId(`vocab-deck-row-${clsKeepDeckId}`),
+			).toBeVisible();
+			await expect(
+				page.getByTestId("vocab-folder-section-ungrouped"),
+			).toHaveCount(0);
+
+			// Bank master deck survives on /vocab
+			await page.goto(`${TEACHER_BASE_URL}/vocab`);
+			await expect(
+				page.getByTestId(`vocab-deck-row-${bankDeckId}`),
+			).toBeVisible();
+
+			// vocab_review_log survives in SQLite
+			const verifyDb = openDb();
+			try {
+				const logRows = await verifyDb.execute({
+					sql: "SELECT id FROM vocab_review_log WHERE id = ?",
+					args: [reviewLogId],
+				});
+				expect(logRows.rows).toHaveLength(1);
+			} finally {
+				verifyDb.close();
+			}
+		} finally {
+			await context.close();
+		}
+	});
+});
