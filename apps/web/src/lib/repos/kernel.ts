@@ -243,6 +243,25 @@ export function kernelCommand(action: KernelAction): KernelRequest {
 						: {}),
 				},
 			};
+		case "assign-class-prompts-bulk":
+			return {
+				path: `/api/classes/${encodeURIComponent(action.payload.classId)}/assignments/bulk`,
+				body: {
+					promptIds: action.payload.promptIds,
+					due: action.payload.due,
+					...(action.payload.dueTime
+						? { dueTime: action.payload.dueTime }
+						: {}),
+					...(action.payload.sessionDate
+						? { sessionDate: action.payload.sessionDate }
+						: {}),
+					note: action.payload.note ?? "",
+					studentIds: action.payload.studentIds,
+					...(action.payload.targetScope
+						? { targetScope: action.payload.targetScope }
+						: {}),
+				},
+			};
 		case "add-class-assignment-targets":
 			return {
 				path: `/api/classes/${encodeURIComponent(action.classId)}/assignments/${encodeURIComponent(action.assignmentId)}/targets`,
@@ -501,6 +520,8 @@ export function mapKernelSnapshot(snapshot: KernelSnapshot): KernelSlice {
  * "x/y học viên" truthfully instead of counting client-side snapshots.
  */
 export interface KernelCommandPayload {
+	ids?: string[];
+	count?: number;
 	updated?: number;
 	skipped?: number;
 	added?: number;
@@ -547,6 +568,8 @@ export function classifyWriteFailure(
  */
 export interface KernelWriteEnvelope {
 	id?: string;
+	ids?: string[];
+	count?: number;
 	updated?: number;
 	skipped?: number;
 	added?: number;
@@ -564,6 +587,13 @@ function parseWriteEnvelope(json: unknown): KernelWriteEnvelope {
 	const record = json as Record<string, unknown>;
 	const envelope: KernelWriteEnvelope = {};
 	if (typeof record.id === "string") envelope.id = record.id;
+	if (
+		Array.isArray(record.ids) &&
+		record.ids.every((item): item is string => typeof item === "string")
+	) {
+		envelope.ids = record.ids;
+	}
+	if (typeof record.count === "number") envelope.count = record.count;
 	if (typeof record.updated === "number") envelope.updated = record.updated;
 	if (typeof record.skipped === "number") envelope.skipped = record.skipped;
 	if (typeof record.added === "number") envelope.added = record.added;
@@ -1003,6 +1033,8 @@ export function createKernelCommandBus(
 		}
 		const {
 			id,
+			ids,
+			count,
 			updated,
 			skipped,
 			added,
@@ -1014,6 +1046,8 @@ export function createKernelCommandBus(
 		} = envelope;
 		const payload: { id?: string } & KernelCommandPayload = {
 			id,
+			...(ids !== undefined ? { ids } : {}),
+			...(count !== undefined ? { count } : {}),
 			updated,
 			skipped,
 			...(added !== undefined ? { added } : {}),

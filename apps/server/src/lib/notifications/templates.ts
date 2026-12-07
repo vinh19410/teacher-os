@@ -241,6 +241,181 @@ export function assignmentPublishedEvents(input: {
 	}));
 }
 
+export interface BulkAssignedPromptItem {
+	id: string;
+	title: string;
+}
+
+function formatAssignmentDueLabel(due: string, dueAt?: string | null): string {
+	const rawDueAtMs = dueAt ? Date.parse(dueAt) : Number.NaN;
+	return Number.isFinite(rawDueAtMs)
+		? `${formatVietnamTimeHHMM(rawDueAtMs)} ${formatViDateDisplay(vietnamDateKeyOf(new Date(rawDueAtMs)))}`
+		: formatViDateDisplay(due);
+}
+
+/**
+ * Render HTML email tổng hợp cho lượt giao nhiều bài tập trong một lần,
+ * liệt kê đầy đủ từng bài kèm link làm bài trực tiếp và CTA chính.
+ */
+export function renderBulkAssignmentsPublishedHtml(input: {
+	className: string;
+	items: readonly BulkAssignedPromptItem[];
+	dueLabel: string;
+	linkPath: string;
+	ctaLabel?: string;
+	studentOrigin?: string;
+}): string {
+	const rawOrigin = input.studentOrigin?.trim().replace(/\/+$/, "") ?? "";
+	const baseOrigin = !rawOrigin || isSafeLinkUrl(rawOrigin) ? rawOrigin : "";
+	const itemRows = input.items
+		.map((item) => {
+			const itemUrl = buildStudentPortalLink(
+				baseOrigin,
+				`/learn/quizzes/${encodeURIComponent(item.id)}`,
+			);
+			const safeItemUrl = isSafeLinkUrl(itemUrl) ? escapeHtml(itemUrl) : "";
+			const actionHtml = safeItemUrl
+				? `<div style="margin-top:8px"><a href="${safeItemUrl}" style="font-size:13px;font-weight:600;color:#2563eb;text-decoration:none">Làm bài →</a></div>`
+				: "";
+			return [
+				'<li style="padding:12px 14px;margin:0 0 8px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc">',
+				`<div style="font-size:14px;font-weight:600;color:#0f172a;margin-bottom:4px">${escapeHtml(item.title)}</div>`,
+				`<div style="font-size:13px;color:#475569">Hạn nộp ${escapeHtml(input.dueLabel)}</div>`,
+				actionHtml,
+				"</li>",
+			].join("");
+		})
+		.join("");
+
+	const primaryUrl = buildStudentPortalLink(baseOrigin, input.linkPath);
+	const safePrimaryUrl = isSafeLinkUrl(primaryUrl)
+		? escapeHtml(primaryUrl)
+		: "";
+	const ctaLabel = input.ctaLabel ?? "Xem tất cả bài tập";
+	const ctaHtml = safePrimaryUrl
+		? `<p style="margin:24px 0"><a href="${safePrimaryUrl}" style="display:inline-block;background:#2563eb;color:#ffffff;padding:10px 20px;border-radius:8px;text-decoration:none;font-size:14px;font-weight:600">${escapeHtml(ctaLabel)}</a></p>`
+		: "";
+
+	return [
+		'<!DOCTYPE html><html lang="vi"><head><meta charset="utf-8"></head><body style="margin:0;font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:#f8fafc;padding:16px">',
+		'<div style="max-width:560px;margin:0 auto;padding:24px;background:#ffffff;border-radius:12px;border:1px solid #e2e8f0">',
+		`<p style="font-size:15px;line-height:1.6;color:#0f172a;margin:0 0 8px">Lớp <strong>${escapeHtml(input.className)}</strong> vừa giao <strong>${input.items.length}</strong> bài tập mới (hạn nộp ${escapeHtml(input.dueLabel)}):</p>`,
+		`<ul style="list-style:none;padding:0;margin:16px 0 0">${itemRows}</ul>`,
+		ctaHtml,
+		`<p style="font-size:12px;color:#64748b;margin:24px 0 0">Email tự động từ ${escapeHtml(BRAND_NAME)}.</p>`,
+		"</div></body></html>",
+	].join("");
+}
+
+/**
+ * Render plain-text email tổng hợp cho lượt giao nhiều bài tập trong một lần.
+ */
+export function renderBulkAssignmentsPublishedText(input: {
+	className: string;
+	items: readonly BulkAssignedPromptItem[];
+	dueLabel: string;
+	linkPath: string;
+	ctaLabel?: string;
+	studentOrigin?: string;
+}): string {
+	const rawOrigin = input.studentOrigin?.trim().replace(/\/+$/, "") ?? "";
+	const baseOrigin = !rawOrigin || isSafeLinkUrl(rawOrigin) ? rawOrigin : "";
+	const lines: string[] = [
+		`Lớp ${input.className} vừa giao ${input.items.length} bài tập mới (hạn nộp ${input.dueLabel}):`,
+		"",
+	];
+	for (const item of input.items) {
+		lines.push(`- ${item.title} — Hạn ${input.dueLabel}`);
+		const itemUrl = buildStudentPortalLink(
+			baseOrigin,
+			`/learn/quizzes/${encodeURIComponent(item.id)}`,
+		);
+		if (isSafeLinkUrl(itemUrl)) {
+			lines.push(`  Làm bài: ${itemUrl}`);
+		}
+	}
+	const primaryUrl = buildStudentPortalLink(baseOrigin, input.linkPath);
+	const ctaLabel = input.ctaLabel ?? "Xem tất cả bài tập";
+	if (isSafeLinkUrl(primaryUrl)) {
+		lines.push("", `${ctaLabel}: ${primaryUrl}`);
+	}
+	lines.push("", `Email tự động từ ${BRAND_NAME}.`);
+	return lines.join("\n");
+}
+
+/**
+ * Sự kiện "giao nhiều bài cho học viên" — phát 1 bản ghi gộp mỗi học viên
+ * (khi `items.length === 1`, tái dùng `assignmentPublishedEvents`).
+ */
+export function assignmentsBulkPublishedEvents(input: {
+	batchId: string;
+	classId: string;
+	className: string;
+	sessionDate: string | null;
+	items: readonly BulkAssignedPromptItem[];
+	due: string;
+	dueAt?: string | null;
+	studentIds: readonly string[];
+	studentOrigin?: string;
+}): NotificationEvent[] {
+	if (input.items.length === 0 || input.studentIds.length === 0) return [];
+	if (input.items.length === 1) {
+		const single = input.items[0];
+		if (!single) return [];
+		return assignmentPublishedEvents({
+			classAssignmentId: single.id,
+			title: single.title,
+			due: input.due,
+			dueAt: input.dueAt,
+			studentIds: [...input.studentIds],
+		});
+	}
+
+	const dueLabel = formatAssignmentDueLabel(input.due, input.dueAt);
+	const linkPath = input.sessionDate
+		? `/classes/${encodeURIComponent(input.classId)}/sessions/${encodeURIComponent(input.sessionDate)}`
+		: "/assignments";
+	const ctaLabel = input.sessionDate
+		? "Xem bài tập buổi học"
+		: "Xem tất cả bài tập";
+	const titles = input.items.map((item) => item.title);
+	const summaryTitles =
+		titles.length <= 3
+			? titles.join(", ")
+			: `${titles.slice(0, 2).join(", ")} và ${titles.length - 2} bài khác`;
+	const title = `${input.items.length} bài tập mới`;
+	const body = `Có ${input.items.length} bài tập mới (${summaryTitles}), hạn nộp ${dueLabel}.`;
+	const htmlBody = renderBulkAssignmentsPublishedHtml({
+		className: input.className,
+		items: input.items,
+		dueLabel,
+		linkPath,
+		ctaLabel,
+		studentOrigin: input.studentOrigin,
+	});
+	const textBody = renderBulkAssignmentsPublishedText({
+		className: input.className,
+		items: input.items,
+		dueLabel,
+		linkPath,
+		ctaLabel,
+		studentOrigin: input.studentOrigin,
+	});
+
+	return input.studentIds.map((studentId) => ({
+		studentId,
+		eventType: "assignment_published",
+		idempotencyKey: `assignment_published_bulk:${input.batchId}:${studentId}`,
+		title,
+		body,
+		htmlBody,
+		textBody,
+		linkPath,
+		refType: "class_assignment_batch",
+		refId: input.batchId,
+	}));
+}
+
 /**
  * Sự kiện "bài đã được chấm" (#454 phase 3) — khóa canonical theo attempt:
  * cả route /api/grading/:attemptId/grade lẫn route fan-out đều phát theo
