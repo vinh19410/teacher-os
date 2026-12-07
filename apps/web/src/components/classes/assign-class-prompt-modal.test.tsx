@@ -1235,4 +1235,122 @@ describe("AssignClassPromptModal", () => {
 			currentDataFixture = prev;
 		}
 	});
+
+	it("bỏ toàn bộ hàng tag metadata bên dưới phần xem trước phía học viên nhưng giữ tag ở danh sách chọn đề", () => {
+		const prev = currentDataFixture;
+		currentDataFixture = {
+			...prev,
+			assignmentPrompts: [
+				...prev.assignmentPrompts,
+				{
+					id: "p-speaking-no-tags",
+					skill: "speaking",
+					part: "part1",
+					type: "hometown",
+					task: "part1",
+					genre: "hometown",
+					title: "Lesson 1 Homework 5.1 — No Preview Tags",
+					band: "6.5",
+					source: "Communication English Level 1 – Lesson 1, Homework 5.1",
+					intro: "<p>Answer the 6 questions.</p>",
+					prompt: "<p>1. Can you introduce yourself?</p>",
+					questions: [],
+					wordBank: ["tell you a little bit about myself"],
+					note: "<p>Send audio to teacher.</p>",
+					status: "ready",
+					createdAt: "2026-09-18T11:30:00.000Z",
+				},
+				{
+					id: "p-hybrid-no-tags",
+					skill: "grammar",
+					part: "tenses",
+					type: "",
+					task: "tenses",
+					genre: "",
+					title: "Hybrid Grammar Essay — No Preview Tags",
+					band: "6.5",
+					source: "Cambridge Grammar",
+					prompt: "",
+					questions: [
+						{
+							stem: "She ____ to school every day.",
+							opts: ["go", "goes"],
+							answer: "B",
+							alts: "",
+						},
+					],
+					writing: {
+						part: "task2",
+						type: "discuss",
+						prompt: "<p>Discuss remote work.</p>",
+					},
+					note: "",
+					status: "ready",
+					createdAt: "2026-09-18T11:35:00.000Z",
+				},
+			],
+		};
+		try {
+			render(
+				<AssignClassPromptModal
+					open
+					onClose={vi.fn()}
+					classGroup={testClass}
+				/>,
+			);
+			const promptRowBtn = screen.getByRole("button", {
+				name: /Lesson 1 Homework 5\.1 — No Preview Tags/,
+			});
+			// Teacher picker row still keeps metadata tags & source
+			expect(promptRowBtn.textContent).toContain("Speaking");
+			expect(promptRowBtn.textContent).toContain("Sẵn sàng");
+			expect(promptRowBtn.textContent).toContain(
+				"Communication English Level 1 – Lesson 1, Homework 5.1",
+			);
+
+			fireEvent.click(promptRowBtn);
+			const noteInput = screen.getByLabelText(/Nhắn học viên/i);
+			fireEvent.change(noteInput, {
+				target: { value: "Nhớ nộp trước 20h" },
+			});
+			const previewTrigger = screen.getByRole("button", {
+				name: /Xem trước phía học viên/,
+			});
+			fireEvent.click(previewTrigger);
+
+			const previewCard = previewTrigger.parentElement;
+			expect(previewCard).not.toBeNull();
+			const text = previewCard?.textContent ?? "";
+			expect(text).toContain("1. Can you introduce yourself?");
+			expect(text).toContain("Send audio to teacher.");
+			expect(text).not.toContain("Speaking");
+			expect(text).not.toContain("Part 1 · Phỏng vấn");
+			expect(text).not.toContain("Hometown");
+			expect(text).not.toContain(
+				"Communication English Level 1 – Lesson 1, Homework 5.1",
+			);
+			expect(text).not.toContain("Có hướng dẫn thêm");
+			expect(text).not.toContain("Có lời nhắn");
+
+			// Auto-graded + hybrid prompt: keeps auto-graded count header while omitting bottom tags
+			const hybridBtn = screen.getByRole("button", {
+				name: /Hybrid Grammar Essay — No Preview Tags/,
+			});
+			fireEvent.click(hybridBtn);
+			const hybridPreviewTrigger = screen.getByRole("button", {
+				name: /Xem trước phía học viên/,
+			});
+			fireEvent.click(hybridPreviewTrigger);
+			const hybridCardText =
+				hybridPreviewTrigger.parentElement?.textContent ?? "";
+			expect(hybridCardText).toContain("Phần 1 · 1 câu hỏi");
+			expect(hybridCardText).toContain("Phần 2 · Writing (Task 2)");
+			expect(hybridCardText).not.toContain("Chấm tự động");
+			expect(hybridCardText).not.toContain("+ Writing");
+			expect(hybridCardText).not.toContain("Chưa chọn dạng");
+			expect(hybridCardText).not.toContain("Cambridge Grammar");
+		} finally {
+			currentDataFixture = prev;
+		}
+	});
 });

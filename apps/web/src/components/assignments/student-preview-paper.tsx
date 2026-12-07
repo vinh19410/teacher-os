@@ -11,7 +11,6 @@ import {
 	resolveAssignmentImageSrc,
 	shouldShowReadingIllustration,
 } from "@teacher-os/ui/lib/study-pack-images";
-import { Tag } from "@/components/ui/tag";
 import { isValidPin } from "@/lib/image-pin";
 import {
 	isAutoSkill,
@@ -19,8 +18,6 @@ import {
 	kindOf,
 	partOf,
 	type QuestionItem,
-	selectedTypeOf,
-	skillOf,
 	wordCount,
 } from "./assignment-presets";
 
@@ -30,10 +27,10 @@ export function StudentPreviewPaper(props: {
 	type?: string;
 	title: string;
 	band?: string;
-	source: string;
+	source?: string;
 	prompt: string;
 	note: string;
-	status: string;
+	status?: string;
 	passage?: string;
 	intro?: string;
 	cueTopic?: string;
@@ -52,9 +49,7 @@ export function StudentPreviewPaper(props: {
 	const skillId = props.skill ?? "writing";
 	const partId = props.part ?? props.task ?? "task2";
 	const typeId = props.type ?? props.genre ?? "";
-	const skill = skillOf(skillId);
 	const part = partOf(skillId, partId);
-	const type = selectedTypeOf(skillId, partId, typeId);
 	const isAuto = isAutoSkill(skillId);
 	const speakingGuidance =
 		skillId === "speaking"
@@ -261,18 +256,6 @@ export function StudentPreviewPaper(props: {
 						className="mt-3 text-sm leading-[1.55]"
 					/>
 				))}
-			<div className="mt-3 flex flex-wrap gap-2">
-				<Tag>{skill.name}</Tag>
-				<Tag>{part.label}</Tag>
-				<Tag>{type?.label ?? "Chưa chọn dạng"}</Tag>
-				{props.source.trim() && <Tag>{props.source.trim()}</Tag>}
-				{isAuto && <Tag>Chấm tự động</Tag>}
-				{isAuto && props.writing != null && <Tag>+ Writing</Tag>}
-				{!isEmptyRichText(
-					speakingGuidance ? speakingGuidance.visibleNote : props.note,
-				) && <Tag>Có hướng dẫn thêm</Tag>}
-				<Tag>{props.status === "draft" ? "Bản nháp" : "Sẵn sàng giao"}</Tag>
-			</div>
 			{!isEmptyRichText(props.prompt) && skillId === "writing" && (
 				<p className="mt-2 text-muted-foreground text-xs">
 					{wordCount(htmlToPlainText(props.prompt))} từ
