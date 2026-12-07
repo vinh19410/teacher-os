@@ -245,13 +245,13 @@ export function ClassAssignmentsTab({
 
 	return (
 		<Section
-			className="max-sm:[&>div:first-child>h2]:min-w-0 max-sm:[&>div:first-child>h2]:flex-wrap max-sm:[&>div:first-child]:flex-wrap"
+			className="@container p-4 sm:p-5 [&>div:first-child>h2]:min-w-0 [&>div:first-child>h2]:flex-wrap [&>div:first-child]:flex-wrap [&>div:first-child]:gap-x-3 [&>div:first-child]:gap-y-2"
 			title={
 				<>
 					Bài đã giao lớp này{" "}
 					<span
 						id="assign-summary"
-						className="font-normal text-muted-foreground text-xs"
+						className="font-normal text-muted-foreground text-xs tabular-nums"
 					>
 						{summaryText}
 					</span>
@@ -264,6 +264,7 @@ export function ClassAssignmentsTab({
 						id="list-assign-btn"
 						variant="outline"
 						size="sm"
+						className="shrink-0"
 						onClick={onOpenAssignModal}
 					>
 						+ Giao bài tập
@@ -325,62 +326,96 @@ export function ClassAssignmentsTab({
 							<article
 								key={ca.id}
 								aria-label={`${doneCount} trên ${ca.targets.length} đã nộp`}
-								className="assign-item rounded-lg border"
+								className="assign-item min-w-0 rounded-lg border"
 							>
 								<button
 									type="button"
 									aria-expanded={open}
 									onClick={() => toggleItem(ca.id)}
-									className="flex w-full flex-wrap items-center gap-x-3 gap-y-2 rounded-lg px-4 py-3 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:flex-nowrap"
+									className={cn(
+										"flex w-full min-w-0 flex-col gap-2.5 p-3 @sm:px-4 @sm:py-3 text-left outline-none transition-colors hover:bg-muted/50 focus-visible:shadow-[var(--focus-ring)]",
+										open ? "rounded-t-lg" : "rounded-lg",
+									)}
 								>
-									<span className="grid size-9 shrink-0 place-items-center rounded-md bg-muted">
-										<SkillIcon aria-hidden="true" className="size-4" />
-									</span>
-									<span className="min-w-0 flex-1 basis-[calc(100%-3.5rem)] sm:basis-0">
-										<span className="block truncate font-medium text-sm">
-											{ca.title}
+									<span className="flex w-full min-w-0 items-start gap-3">
+										<span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-md bg-muted">
+											<SkillIcon aria-hidden="true" className="size-4" />
 										</span>
-										<span className="block text-muted-foreground text-xs">
-											Hạn {fmtDueDisplay(ca.due, ca.dueAt)} ·{" "}
+										<span className="min-w-0 flex-1 space-y-1">
 											<span
-												className={cn(
-													"tabular-nums",
-													doneCount === ca.targets.length
-														? "text-success"
-														: doneCount === 0 && "text-warn",
-												)}
+												data-testid={`assign-title-${ca.id}`}
+												className="block break-words font-medium text-sm leading-snug"
 											>
-												{doneCount}/{ca.targets.length} đã nộp
+												{ca.title}
 											</span>
-											{missingActiveStudentIds.length > 0 && (
-												<span className="tabular-nums">
-													{` · Giao ${activeTargetedCount}/${activeStudentIds.length} HV`}
-												</span>
-											)}
-										</span>
-									</span>
-									<span className="flex flex-wrap items-center gap-2 pl-12 sm:shrink-0 sm:pl-0">
-										{ca.sessionDate && (
-											<Tag>Buổi {formatSessionDate(ca.sessionDate)}</Tag>
-										)}
-										{promptRow?.writing != null && <Tag>+ Writing</Tag>}
-										<StatusTag tone={rollup.tone}>{rollup.label}</StatusTag>
-									</span>
-									<span className="hidden w-24 sm:block">
-										<span className="block h-1.5 overflow-hidden rounded-full bg-muted">
 											<span
-												className="block h-full rounded-full bg-success"
+												data-testid={`assign-meta-${ca.id}`}
+												className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-muted-foreground text-xs leading-relaxed"
+											>
+												<span className="whitespace-nowrap">
+													{`Hạn ${fmtDueDisplay(ca.due, ca.dueAt)}`}
+												</span>
+												<span aria-hidden="true" className="@xs:inline hidden">
+													·
+												</span>
+												<span
+													className={cn(
+														"whitespace-nowrap tabular-nums",
+														doneCount === ca.targets.length
+															? "text-success"
+															: doneCount === 0 && "text-warn",
+													)}
+												>
+													{`${doneCount}/${ca.targets.length} đã nộp`}
+												</span>
+												{missingActiveStudentIds.length > 0 && (
+													<>
+														<span
+															aria-hidden="true"
+															className="@xs:inline hidden"
+														>
+															·
+														</span>
+														<span className="whitespace-nowrap tabular-nums">
+															{`Giao ${activeTargetedCount}/${activeStudentIds.length} HV`}
+														</span>
+													</>
+												)}
+											</span>
+										</span>
+										<ChevronDown
+											aria-hidden="true"
+											className={cn(
+												"mt-1 size-4 shrink-0 text-muted-foreground transition-transform",
+												open && "rotate-180",
+											)}
+										/>
+									</span>
+									<span
+										data-testid={`assign-footer-${ca.id}`}
+										className="flex w-full min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2"
+									>
+										<span
+											data-testid={`assign-tags-${ca.id}`}
+											className="flex min-w-0 flex-wrap items-center gap-1.5"
+										>
+											<StatusTag tone={rollup.tone}>{rollup.label}</StatusTag>
+											{ca.sessionDate && (
+												<Tag>{`Buổi ${formatSessionDate(ca.sessionDate)}`}</Tag>
+											)}
+											{promptRow?.writing != null && <Tag>+ Writing</Tag>}
+										</span>
+										<span
+											aria-hidden="true"
+											data-testid={`assign-progress-${ca.id}`}
+											className="block h-1.5 @sm:w-24 w-full @sm:shrink-0 overflow-hidden rounded-full bg-muted"
+										>
+											<span
+												className="block h-full rounded-full bg-success transition-[width] duration-150"
 												style={{ width: `${pctDone}%` }}
 											/>
 										</span>
 									</span>
-									<ChevronDown
-										aria-hidden="true"
-										className={cn(
-											"ml-auto size-4 shrink-0 text-muted-foreground transition-transform sm:ml-0",
-											open && "rotate-180",
-										)}
-									/>
 								</button>
 								{open && (
 									<div
@@ -411,15 +446,15 @@ export function ClassAssignmentsTab({
 											return (
 												<div
 													key={target.studentId}
-													className="sub-row flex flex-col gap-2 px-4 py-2.5 sm:flex-row sm:items-center sm:justify-between"
+													className="sub-row flex @xl:flex-row flex-col @xl:items-center @xl:justify-between gap-2 @sm:px-4 px-3 py-2.5"
 												>
-													<div className="flex min-w-0 items-center gap-2.5 sm:min-w-[10rem]">
+													<div className="flex @xl:min-w-[10rem] min-w-0 items-center gap-2.5">
 														<Avatar text={s?.avatar ?? "??"} size="sm" />
-														<strong className="truncate font-medium text-foreground text-sm">
+														<strong className="min-w-0 break-words font-medium text-foreground text-sm">
 															{s?.name ?? target.studentId}
 														</strong>
 													</div>
-													<div className="flex min-w-0 flex-wrap items-center gap-2 sm:flex-initial sm:justify-end sm:gap-3">
+													<div className="flex min-w-0 @xl:flex-initial flex-wrap items-center @xl:justify-end @xl:gap-3 gap-x-2.5 gap-y-1.5 @sm:pl-[2.625rem] @xl:pl-0">
 														{(target.submittedAt !== null ||
 															!submitted ||
 															(!gradable && objective !== null)) && (
@@ -479,9 +514,9 @@ export function ClassAssignmentsTab({
 										{missingActiveStudentIds.length > 0 && (
 											<div
 												data-testid={`assign-missing-students-${ca.id}`}
-												className="flex flex-wrap items-center justify-between gap-2 bg-muted/40 px-4 py-2.5 text-xs"
+												className="flex flex-wrap items-center justify-between gap-2 bg-muted/40 @sm:px-4 px-3 py-2.5 text-xs"
 											>
-												<div className="min-w-0 flex-1 text-muted-foreground">
+												<div className="min-w-0 flex-1 basis-[12rem] text-muted-foreground">
 													<span className="font-medium text-foreground">
 														{`Còn ${missingActiveStudentIds.length} học viên chưa được giao`}
 													</span>
