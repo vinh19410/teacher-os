@@ -431,4 +431,92 @@ describe("VocabGroupDetailContent & student ?group= continuity", () => {
 
 		resolveNavigate();
 	});
+
+	it("renders VocabDeckDetailPage examples without Ví dụ prefix and strips Paraphrase metadata defensively", () => {
+		const detailData: VocabSessionData = {
+			deck: {
+				id: "d-para",
+				title: "Week 01 - Paraphrase Pairs",
+				lessonNumber: null,
+				topic: "Reading · Paraphrase",
+				lang: "en",
+			},
+			cards: [
+				{
+					id: "c-p1",
+					wordId: "w-p1",
+					word: "detect a fire",
+					entryType: "chunk",
+					translation: "phát hiện đám cháy",
+					ipa: null,
+					pos: null,
+					example: "Paraphrase: see / hear a fire (Reading)",
+					audioKey: null,
+					hasAudio: false,
+					hasImage: false,
+					synonyms: [],
+					level: 1,
+					isWarning: false,
+					state: "new",
+					intervalDays: 0,
+					dueAt: Date.now(),
+					lapses: 0,
+				},
+				{
+					id: "c-p2",
+					wordId: "w-p2",
+					word: "get along with",
+					entryType: "chunk",
+					translation: "hòa thuận với",
+					ipa: null,
+					pos: "phr. v.",
+					example: "I get along with my new classmates.",
+					audioKey: null,
+					hasAudio: false,
+					hasImage: false,
+					synonyms: [],
+					level: 1,
+					isWarning: false,
+					state: "new",
+					intervalDays: 0,
+					dueAt: Date.now(),
+					lapses: 0,
+				},
+				{
+					id: "c-p3",
+					wordId: "w-p3",
+					word: "blank-ex",
+					entryType: "word",
+					translation: "trống",
+					ipa: null,
+					pos: null,
+					example: "Paraphrase: (Reading)",
+					audioKey: null,
+					hasAudio: false,
+					hasImage: false,
+					synonyms: [],
+					level: 1,
+					isWarning: false,
+					state: "new",
+					intervalDays: 0,
+					dueAt: Date.now(),
+					lapses: 0,
+				},
+			],
+			pool: [],
+		};
+		routerMockState.params = { deckId: "d-para" };
+		routerMockState.search = {};
+		sessionQueryMock = { isLoading: false, data: detailData };
+
+		render(<VocabDeckDetailPage />);
+
+		const examples = screen.getAllByTestId("vocab-card-example");
+		expect(examples.map((el) => el.textContent)).toEqual([
+			"see / hear a fire",
+			"I get along with my new classmates.",
+		]);
+		expect(screen.queryByText(/Ví dụ/i)).toBeNull();
+		expect(screen.queryByText(/Paraphrase:/i)).toBeNull();
+	});
 });

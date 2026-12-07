@@ -502,6 +502,9 @@ test.describe
 			await expect(
 				page.getByTestId(`vocab-deck-word-synonyms-${sociableWordId}`),
 			).toContainText("friendly");
+			await expect(page.getByTestId("vocab-card-example").first()).toHaveText(
+				"Can I introduce my friend Nam?",
+			);
 
 			await captureViewportShots(page, "student-deck", "light");
 			const themeToggle = page.getByRole("switch", { name: "Giao diện tối" });
@@ -534,9 +537,12 @@ test.describe
 			await expect(page.getByTestId("vocab-intro-synonyms")).toHaveCount(0);
 
 			await page.getByTestId("vocab-intro-flip-btn").click();
-			await expect(page.getByTestId("vocab-intro-example")).toContainText(
+			await expect(page.getByTestId("vocab-intro-example")).toHaveText(
 				"Can I introduce my friend Nam?",
 			);
+			await expect(
+				page.getByTestId("vocab-learn-intro").getByText(/^Ví dụ:?$/i),
+			).toHaveCount(0);
 			await expect(page.getByTestId("vocab-intro-synonyms")).toContainText(
 				"present",
 			);
