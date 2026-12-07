@@ -65,6 +65,23 @@ describe("AiDraftPanel (TOS-30 #478)", () => {
 		expect(screen.getByText("Đang rà soát")).toBeTruthy();
 	});
 
+	test("nháp rà có điểm một phần hiển thị điểm đã chấm và '—' cho tiêu chí chưa chấm", () => {
+		render(
+			<AiDraftPanel
+				draft={{
+					...DRAFTED,
+					status: "teacher_reviewing",
+					reviewedScores: { task: 6.5 },
+					reviewedFeedback: "Mới chấm 1 tiêu chí.",
+				}}
+				skill="writing"
+				part="task2"
+			/>,
+		);
+		expect(screen.getByText("6.5")).toBeTruthy();
+		expect(screen.getAllByText("—")).toHaveLength(3);
+	});
+
 	test("manual_pending hiện nhãn lỗi, không hiện điểm", () => {
 		render(
 			<AiDraftPanel

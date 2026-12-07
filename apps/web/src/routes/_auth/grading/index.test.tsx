@@ -32,6 +32,19 @@ const mockSearch = vi.hoisted(() => ({
 const mockParams = vi.hoisted(() => ({
 	attemptId: "att-prac-1",
 }));
+const mockFeatures = vi.hoisted(() => ({
+	aiEnabled: false,
+}));
+
+vi.mock("@/lib/features", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@/lib/features")>();
+	return {
+		...actual,
+		get AI_ENABLED() {
+			return mockFeatures.aiEnabled;
+		},
+	};
+});
 
 vi.mock("@tanstack/react-router", () => ({
 	createFileRoute: () => (options: Record<string, unknown>) => ({
@@ -156,6 +169,7 @@ function renderQueue(items: GradingQueueItemV2[] = QUEUE_ITEMS) {
 beforeEach(() => {
 	mockNavigate.mockReset();
 	mockSearch.current = {};
+	mockFeatures.aiEnabled = false;
 });
 
 afterEach(() => {
@@ -333,6 +347,42 @@ describe("GradingQueueRoute (/grading #383)", () => {
 			screen.getByText("Không có bài nộp nào phù hợp với bộ lọc."),
 		).toBeTruthy();
 	});
+
+	it("hiển thị badge 'Đã lưu nháp' cho bài có nháp thủ công và không trùng badge AI 'Đang rà soát'", () => {
+		const [baseItem] = QUEUE_ITEMS;
+		if (!baseItem) throw new Error("missing base item");
+		renderQueue([
+			{
+				...baseItem,
+				aiStatus: "teacher_reviewing",
+				aiGradingMode: null,
+			},
+		]);
+		expect(screen.getByTestId("grading-draft-badge").textContent).toBe(
+			"Đã lưu nháp",
+		);
+		expect(screen.queryByText("Đang rà soát")).toBeNull();
+	});
+
+	it("khi AI_ENABLED=true, badge 'Đã lưu nháp' và 'Đang rà soát' loại trừ nhau theo aiGradingMode", () => {
+		mockFeatures.aiEnabled = true;
+		const [manualBase, aiBase] = QUEUE_ITEMS;
+		if (!manualBase || !aiBase) throw new Error("missing queue fixtures");
+		renderQueue([
+			{
+				...manualBase,
+				aiStatus: "teacher_reviewing",
+				aiGradingMode: null,
+			},
+			{
+				...aiBase,
+				aiStatus: "teacher_reviewing",
+				aiGradingMode: "standard",
+			},
+		]);
+		expect(screen.getAllByTestId("grading-draft-badge")).toHaveLength(1);
+		expect(screen.getAllByText("Đang rà soát")).toHaveLength(1);
+	});
 });
 
 describe("GradingRoute (/grading/$attemptId) — practice submission support (#383)", () => {
@@ -396,12 +446,232 @@ describe("GradingRoute (/grading/$attemptId) — practice submission support (#3
 		expect(document.body.textContent).toContain("Luyện tập");
 		expect(document.body.textContent).not.toContain("· Hạn");
 
-		fireEvent.click(screen.getByRole("button", { name: "Lưu điểm" }));
+		// Bài đã công bố hiện nút "Cập nhật điểm", bấm mở popup xác nhận trước khi gọi API
+		fireEvent.click(screen.getByRole("button", { name: "Cập nhật điểm" }));
+		expect(screen.getByRole("dialog")).toBeTruthy();
+		fireEvent.click(screen.getByTestId("confirm-publish-grade"));
 		await vi.waitFor(() => {
 			expect(invalidateSpy).toHaveBeenCalledWith({
 				queryKey: gradingQueueQueryKey,
 			});
 		});
+	});
+
+	it("chấm dang dở không có AI draft vẫn Lưu nháp được, ẩn AiDraftPanel và gửi version 0", async () => {
+		mockParams.attemptId = "att-prac-1";
+		const saveDraftSpy = vi.spyOn(gradingRepo, "saveDraft").mockResolvedValue({
+			status: "teacher_reviewing",
+			aiScores: null,
+			aiFeedback: "",
+			reviewedScores: { task: 6.5 },
+			reviewedFeedback: "Nhận xét nháp",
+			gradingMode: "manual",
+			version: 2,
+			errorCode: null,
+			publishedAt: null,
+		});
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		client.setQueryData(gradingQueryKey("att-prac-1"), {
+			...PRACTICE_SUBMISSION,
+			aiDraft: null,
+		});
+		render(
+			<QueryClientProvider client={client}>
+				<GradingRoute />
+			</QueryClientProvider>,
+		);
+
+		expect(screen.queryByTestId("ai-draft-panel")).toBeNull();
+		fireEvent.change(screen.getByRole("slider", { name: "Task Response" }), {
+			target: { value: "6.5" },
+		});
+		fireEvent.change(screen.getByLabelText("Nhận xét cho học viên"), {
+			target: { value: "Nhận xét nháp" },
+		});
+		fireEvent.click(screen.getByTestId("save-draft"));
+
+		await vi.waitFor(() => {
+			expect(saveDraftSpy).toHaveBeenCalledWith("att-prac-1", {
+				scores: { task: 6.5 },
+				feedback: "Nhận xét nháp",
+				version: 0,
+			});
+		});
+		await vi.waitFor(() => {
+			expect(screen.getByTestId("draft-status-banner")).toBeTruthy();
+			expect(screen.getByTestId("grade-saved").textContent).toContain(
+				"Đã lưu nháp",
+			);
+		});
+		expect(screen.queryByTestId("ai-draft-panel")).toBeNull();
+	});
+
+	it("bấm Gửi điểm mở popup xác nhận; Hủy không gọi saveGrade; Xác nhận mới gọi và khi 409 E-011 đóng confirm modal trước khi mở conflict modal", async () => {
+		mockParams.attemptId = "att-prac-1";
+		const saveGradeSpy = vi
+			.spyOn(gradingRepo, "saveGrade")
+			.mockRejectedValueOnce(
+				new HttpError(409, "conflict", { reason: "E-selfomy-alignment-011" }),
+			)
+			.mockResolvedValueOnce({
+				scores: { task: 7, coherence: 7, lexical: 7, grammar: 7 },
+				band: 7,
+				feedback: "Chốt",
+				gradedAt: "2026-10-20T11:00:00.000Z",
+			});
+
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		client.setQueryData(gradingQueryKey("att-prac-1"), {
+			...PRACTICE_SUBMISSION,
+			aiDraft: {
+				status: "teacher_reviewing",
+				aiScores: null,
+				aiFeedback: "",
+				reviewedScores: { task: 7, coherence: 7, lexical: 7, grammar: 7 },
+				reviewedFeedback: "Chốt",
+				gradingMode: "manual",
+				version: 2,
+				errorCode: null,
+				publishedAt: null,
+			},
+		});
+		render(
+			<QueryClientProvider client={client}>
+				<GradingRoute />
+			</QueryClientProvider>,
+		);
+
+		fireEvent.click(screen.getByRole("button", { name: "Gửi điểm" }));
+		expect(screen.getByTestId("confirm-publish-band").textContent).toBe("7.0");
+		fireEvent.click(screen.getByTestId("cancel-publish-grade"));
+		expect(saveGradeSpy).not.toHaveBeenCalled();
+		expect(screen.queryByTestId("confirm-publish-grade")).toBeNull();
+
+		// Bấm lại Gửi điểm -> Xác nhận -> 409 E-011 đóng confirm modal & mở conflict modal (không chồng dialog)
+		fireEvent.click(screen.getByRole("button", { name: "Gửi điểm" }));
+		fireEvent.click(screen.getByTestId("confirm-publish-grade"));
+		await vi.waitFor(() => {
+			expect(
+				screen.getByTestId("conflict-dialog-message").textContent,
+			).toContain("E-selfomy-alignment-011");
+		});
+		expect(screen.queryByTestId("confirm-publish-grade")).toBeNull();
+	});
+
+	it("giữ nguyên version tại thời điểm mở confirm modal ngay cả khi cache nền cập nhật version mới", async () => {
+		mockParams.attemptId = "att-prac-1";
+		const saveGradeSpy = vi.spyOn(gradingRepo, "saveGrade").mockResolvedValue({
+			scores: { task: 7, coherence: 7, lexical: 7, grammar: 7 },
+			band: 7,
+			feedback: "Chốt",
+			gradedAt: "2026-12-07T08:00:00.000Z",
+		});
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		const initialSubmission: TeacherSubmission = {
+			...PRACTICE_SUBMISSION,
+			aiDraft: {
+				status: "teacher_reviewing",
+				aiScores: null,
+				aiFeedback: "",
+				reviewedScores: { task: 7, coherence: 7, lexical: 7, grammar: 7 },
+				reviewedFeedback: "Chốt",
+				gradingMode: "manual",
+				version: 2,
+				errorCode: null,
+				publishedAt: null,
+			},
+		};
+		client.setQueryData(gradingQueryKey("att-prac-1"), initialSubmission);
+		render(
+			<QueryClientProvider client={client}>
+				<GradingRoute />
+			</QueryClientProvider>,
+		);
+
+		fireEvent.click(screen.getByRole("button", { name: "Gửi điểm" }));
+		// Giả lập refetch nền cập nhật aiDraft sang version 3 trong lúc modal xác nhận đang mở
+		client.setQueryData(gradingQueryKey("att-prac-1"), {
+			...initialSubmission,
+			aiDraft: {
+				...initialSubmission.aiDraft,
+				version: 3,
+				reviewedFeedback: "Người khác vừa lưu",
+			},
+		});
+		fireEvent.click(screen.getByTestId("confirm-publish-grade"));
+
+		await vi.waitFor(() => {
+			expect(saveGradeSpy).toHaveBeenCalledWith("att-prac-1", {
+				scores: { task: 7, coherence: 7, lexical: 7, grammar: 7 },
+				feedback: "Chốt",
+				version: 2,
+			});
+		});
+	});
+
+	it("khi AI_ENABLED=true vẫn ẩn AiDraftPanel cho nháp manual và xoá badge xanh khi lần Lưu nháp tiếp theo lỗi", async () => {
+		mockFeatures.aiEnabled = true;
+		mockParams.attemptId = "att-prac-1";
+		const saveDraftSpy = vi
+			.spyOn(gradingRepo, "saveDraft")
+			.mockResolvedValueOnce({
+				status: "teacher_reviewing",
+				aiScores: null,
+				aiFeedback: "",
+				reviewedScores: { task: 6.5 },
+				reviewedFeedback: "Nháp 1",
+				gradingMode: "manual",
+				version: 2,
+				errorCode: null,
+				publishedAt: null,
+			})
+			.mockRejectedValueOnce(new HttpError(500, "save draft failed"));
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		client.setQueryData(gradingQueryKey("att-prac-1"), {
+			...PRACTICE_SUBMISSION,
+			aiDraft: {
+				status: "teacher_reviewing",
+				aiScores: null,
+				aiFeedback: "",
+				reviewedScores: { task: 6 },
+				reviewedFeedback: "Nháp ban đầu",
+				gradingMode: "manual",
+				version: 1,
+				errorCode: null,
+				publishedAt: null,
+			},
+		});
+		render(
+			<QueryClientProvider client={client}>
+				<GradingRoute />
+			</QueryClientProvider>,
+		);
+
+		expect(screen.queryByTestId("ai-draft-panel")).toBeNull();
+		fireEvent.click(screen.getByTestId("save-draft"));
+		await vi.waitFor(() => {
+			expect(screen.getByTestId("grade-saved").textContent).toContain(
+				"Đã lưu nháp",
+			);
+		});
+
+		fireEvent.change(screen.getByLabelText("Nhận xét cho học viên"), {
+			target: { value: "Nháp lỗi" },
+		});
+		fireEvent.click(screen.getByTestId("save-draft"));
+		await vi.waitFor(() => {
+			expect(saveDraftSpy).toHaveBeenCalledTimes(2);
+			expect(screen.getByRole("alert")).toBeTruthy();
+		});
+		expect(screen.queryByTestId("grade-saved")).toBeNull();
 	});
 
 	it("TOS-33: TA thấy nút Chốt trả bài bị khóa nhưng bấm được Lưu bản nháp", async () => {
@@ -446,7 +716,7 @@ describe("GradingRoute (/grading/$attemptId) — practice submission support (#3
 		expect(publishBtn.disabled).toBe(true);
 		expect(draftBtn.disabled).toBe(false);
 
-		fireEvent.change(document.getElementById("grade-feedback")!, {
+		fireEvent.change(screen.getByLabelText("Nhận xét cho học viên"), {
 			target: { value: "TA nhận xét" },
 		});
 		fireEvent.click(draftBtn);
@@ -509,7 +779,7 @@ describe("GradingRoute (/grading/$attemptId) — practice submission support (#3
 			</QueryClientProvider>,
 		);
 
-		fireEvent.change(document.getElementById("grade-feedback")!, {
+		fireEvent.change(screen.getByLabelText("Nhận xét cho học viên"), {
 			target: { value: "Nhận xét đang gõ dở" },
 		});
 		fireEvent.click(screen.getByTestId("save-draft"));
