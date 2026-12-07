@@ -626,6 +626,7 @@ describe("Vocab metadata (entryType, pos, example) across session components", (
 
 		fireEvent.click(screen.getByTestId("vocab-intro-flip-btn"));
 
+		expect(screen.queryByText(/^Ví dụ:?$/i)).toBeNull();
 		expect(screen.getByTestId("vocab-intro-example").textContent).toBe(
 			"I get along with my new classmates very well.",
 		);
@@ -672,12 +673,13 @@ describe("Vocab metadata (entryType, pos, example) across session components", (
 			/>,
 		);
 
+		expect(screen.queryByText(/^Ví dụ:?$/i)).toBeNull();
 		expect(screen.getByTestId("vocab-selfcheck-example").textContent).toBe(
 			"Let's keep in touch after graduation.",
 		);
 	});
 
-	it("VocabFeedbackPanel shows Word/Chunk badge, pos, and example", () => {
+	it("VocabFeedbackPanel shows Word/Chunk badge, pos, and example without Ví dụ label", () => {
 		const { rerender } = render(
 			<VocabFeedbackPanel
 				result="correct"
@@ -698,8 +700,9 @@ describe("Vocab metadata (entryType, pos, example) across session components", (
 			"Word",
 		);
 		expect(screen.getByTestId("vocab-feedback-pos").textContent).toBe("(adj.)");
+		expect(screen.queryByText(/^Ví dụ:?$/i)).toBeNull();
 		expect(screen.getByTestId("vocab-feedback-example").textContent).toBe(
-			"Ví dụ: She is resilient enough to bounce back quickly.",
+			"She is resilient enough to bounce back quickly.",
 		);
 
 		rerender(
@@ -725,7 +728,122 @@ describe("Vocab metadata (entryType, pos, example) across session components", (
 			"(phr. v.)",
 		);
 		expect(screen.getByTestId("vocab-feedback-example").textContent).toBe(
-			"Ví dụ: We usually hang out at the park on Sundays.",
+			"We usually hang out at the park on Sundays.",
+		);
+	});
+
+	it("strips Paraphrase prefix and skill tags defensively across LearnIntroCard, PromptSelfCheck, and VocabFeedbackPanel", () => {
+		const paraphraseLearnData: VocabSessionData = {
+			deck: {
+				id: "deck-para",
+				title: "Week 01 - Paraphrase Pairs",
+				lang: "en",
+			},
+			cards: [
+				{
+					id: "c-para-1",
+					wordId: "w-para-1",
+					word: "detect a fire",
+					entryType: "chunk",
+					translation: "phát hiện đám cháy",
+					ipa: null,
+					pos: null,
+					example: "Paraphrase: see / hear a fire (Reading)",
+					audioKey: null,
+					hasAudio: false,
+					level: 1,
+					isWarning: false,
+					state: "new",
+					intervalDays: 0,
+					dueAt: NOW,
+					lapses: 0,
+				},
+			],
+			pool: [
+				{
+					wordId: "w-para-1",
+					word: "detect a fire",
+					translation: "phát hiện đám cháy",
+					lang: "en",
+					deckId: "deck-para",
+				},
+			],
+		};
+
+		const introView = render(
+			<VocabSessionView
+				sessionData={paraphraseLearnData}
+				rng={new SeededRandom(1)}
+				onExit={() => undefined}
+			/>,
+		);
+		fireEvent.click(screen.getByTestId("vocab-intro-flip-btn"));
+		expect(screen.getByTestId("vocab-intro-word").textContent).toBe(
+			"detect a fire",
+		);
+		expect(screen.getByTestId("vocab-intro-translation").textContent).toBe(
+			"phát hiện đám cháy",
+		);
+		expect(screen.getByTestId("vocab-intro-example").textContent).toBe(
+			"see / hear a fire",
+		);
+		expect(screen.queryByText(/Paraphrase:/i)).toBeNull();
+		expect(screen.queryByText(/\(Reading\)/i)).toBeNull();
+		expect(screen.queryByText(/^Ví dụ:?$/i)).toBeNull();
+		introView.unmount();
+
+		const selfCheckView = render(
+			<PromptSelfCheck
+				word="urged"
+				ipa={null}
+				translation="thúc giục"
+				entryType="word"
+				example="Paraphrase: encouraged (strongly) (Reading)"
+				isRevealed={true}
+				disabled={false}
+				onReveal={() => undefined}
+				onRemembered={() => undefined}
+				onForgot={() => undefined}
+			/>,
+		);
+		expect(screen.getByTestId("vocab-selfcheck-example").textContent).toBe(
+			"encouraged (strongly)",
+		);
+		expect(screen.queryByText(/Paraphrase:/i)).toBeNull();
+		selfCheckView.unmount();
+
+		const emptyAfterStripView = render(
+			<PromptSelfCheck
+				word="empty"
+				ipa={null}
+				translation="trống"
+				example="Paraphrase: (Reading)"
+				isRevealed={true}
+				disabled={false}
+				onReveal={() => undefined}
+				onRemembered={() => undefined}
+				onForgot={() => undefined}
+			/>,
+		);
+		expect(screen.queryByTestId("vocab-selfcheck-example")).toBeNull();
+		emptyAfterStripView.unmount();
+
+		render(
+			<VocabFeedbackPanel
+				result="correct"
+				word="detect a fire"
+				ipa={null}
+				translation="phát hiện đám cháy"
+				entryType="chunk"
+				example="Paraphrase: see / hear a fire (Reading)"
+				persistStatus="idle"
+				onContinue={() => undefined}
+				onRetryPersist={() => undefined}
+				onDiscardPersist={() => undefined}
+			/>,
+		);
+		expect(screen.getByTestId("vocab-feedback-example").textContent).toBe(
+			"see / hear a fire",
 		);
 	});
 

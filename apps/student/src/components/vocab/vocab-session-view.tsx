@@ -20,6 +20,7 @@ import { PromptMeaningChoice } from "./prompt-meaning-choice";
 import { PromptSelfCheck } from "./prompt-self-check";
 import { PromptTyping } from "./prompt-typing";
 import { PromptWordChoice } from "./prompt-word-choice";
+import { formatVocabExample } from "./vocab-example";
 import { VocabFeedbackPanel } from "./vocab-feedback-panel";
 import { VocabWordAudioControl } from "./vocab-pronunciation-buttons";
 import { VocabSummary } from "./vocab-summary";
@@ -719,7 +720,7 @@ function LearnIntroCard({
 	onContinue: () => void;
 }) {
 	const formattedPos = formatPos(card.pos);
-	const trimmedExample = card.example?.trim() || null;
+	const displayExample = formatVocabExample(card.example);
 
 	return (
 		<div data-testid="vocab-learn-intro" className="space-y-6">
@@ -793,18 +794,13 @@ function LearnIntroCard({
 								{card.translation}
 							</p>
 						</div>
-						{trimmedExample ? (
-							<div>
-								<p className="font-mono text-[11px] text-muted-foreground uppercase tracking-[0.15em]">
-									Ví dụ
-								</p>
-								<p
-									data-testid="vocab-intro-example"
-									className="mt-1 text-muted-foreground text-sm italic"
-								>
-									{trimmedExample}
-								</p>
-							</div>
+						{displayExample ? (
+							<p
+								data-testid="vocab-intro-example"
+								className="text-muted-foreground text-sm italic"
+							>
+								{displayExample}
+							</p>
 						) : null}
 						<VocabSynonymsList
 							synonyms={card.synonyms}

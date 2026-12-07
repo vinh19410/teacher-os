@@ -2,6 +2,7 @@ import type { AnswerResult } from "@teacher-os/api/srs/quiz-generator";
 import { Button } from "@teacher-os/ui/components/button";
 import { CheckIcon, XIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { formatVocabExample } from "./vocab-example";
 import { VocabWordAudioControl } from "./vocab-pronunciation-buttons";
 import { VocabSynonymsList } from "./vocab-synonyms-list";
 import { VocabWordImage } from "./vocab-word-image";
@@ -52,7 +53,7 @@ export function VocabFeedbackPanel({
 	const isCorrect = result === "correct";
 	const isContinueBlocked = persistStatus !== "idle";
 	const formattedPos = formatPos(pos);
-	const trimmedExample = example?.trim() || null;
+	const displayExample = formatVocabExample(example);
 
 	return (
 		<div
@@ -124,12 +125,12 @@ export function VocabFeedbackPanel({
 						) : null}
 					</div>
 					<p className="mt-1 text-foreground text-sm">{translation}</p>
-					{trimmedExample ? (
+					{displayExample ? (
 						<p
 							data-testid="vocab-feedback-example"
 							className="mt-1 text-muted-foreground text-xs italic"
 						>
-							Ví dụ: {trimmedExample}
+							{displayExample}
 						</p>
 					) : null}
 					<VocabSynonymsList
