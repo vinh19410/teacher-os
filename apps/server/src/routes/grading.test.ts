@@ -3950,6 +3950,180 @@ describe("teacher auto-graded submission review & v2 queue (/api/grading #978)",
 		expect(studentAudio.status).toBe(403);
 	});
 
+	test("GET /api/grading/:attemptId?v=2 and /audio support Self Study Plan submissions (grammar, listening audio, shadowing) for teacher & TA with IDOR guard", async () => {
+		// Seed TA user + membership in org-1 for this test
+		await libsql
+			.insert(schema.user)
+			.values({
+				id: "ta-u",
+				name: "Anh Tuấn (TA)",
+				email: "ta-sp@test.local",
+				role: "teacher",
+			})
+			.onConflictDoNothing();
+		await libsql
+			.insert(schema.membership)
+			.values({
+				id: "mem-ta-sp",
+				orgId: "org-1",
+				userId: "ta-u",
+				role: "ta",
+			})
+			.onConflictDoNothing();
+
+		await libsql.insert(schema.assignmentPrompt).values({
+			id: "p-sp-shadow",
+			orgId: "org-1",
+			task: "task1",
+			genre: "",
+			skill: "listening",
+			part: "s1",
+			type: "shadowing",
+			title: "Study Pack Shadowing",
+			band: "6.0",
+			prompt: "",
+			transcript: "Hello world.",
+			audioName: "section1.mp3",
+			audioKey: "library-audio/org-1/s1.mp3",
+			questions: JSON.stringify([
+				{
+					stem: "Hello world.",
+					opts: null,
+					answer: "",
+					alts: "",
+					type: "shadowing",
+					pin: null,
+				},
+			]),
+			optionBank: "[]",
+			note: "",
+			status: "ready",
+		});
+
+		await libsql.insert(schema.classAssignment).values([
+			{
+				id: "ca-sp-listen",
+				orgId: "org-1",
+				classId: "class-1",
+				promptId: "p-listening",
+				title: "Study Pack Listening",
+				due: "2026-11-30",
+				classStudyPackId: "csp-1",
+			},
+			{
+				id: "ca-sp-shadow",
+				orgId: "org-1",
+				classId: "class-1",
+				promptId: "p-sp-shadow",
+				title: "Study Pack Shadowing",
+				due: "2026-11-30",
+				classStudyPackId: "csp-1",
+			},
+		]);
+
+		await libsql.insert(schema.quizAttempt).values([
+			{
+				id: "att-sp-listen",
+				orgId: "org-1",
+				assignmentId: "ca-sp-listen",
+				studentId: "student-1",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: JSON.stringify([
+					{
+						stem: "Name: [___]",
+						opts: null,
+						answer: "Anna",
+						alts: "",
+						type: "cloze",
+						pin: null,
+					},
+				]),
+				answers: JSON.stringify({ 0: "Anna" }),
+				correctCount: 1,
+				startedAt: new Date("2026-11-26T08:30:00.000Z"),
+				submittedAt: new Date("2026-11-26T08:41:00.000Z"),
+			},
+			{
+				id: "att-sp-shadow",
+				orgId: "org-1",
+				assignmentId: "ca-sp-shadow",
+				studentId: "student-1",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: JSON.stringify([
+					{
+						stem: "Hello world.",
+						opts: null,
+						answer: "",
+						alts: "",
+						type: "shadowing",
+						pin: null,
+					},
+				]),
+				answers: JSON.stringify({
+					0: '{"v":1,"s":"pass","b":95,"n":1,"l":{"m":"speech","p":true,"sc":95,"t":"hello world"}}',
+				}),
+				correctCount: 1,
+				startedAt: new Date("2026-11-26T08:35:00.000Z"),
+				submittedAt: new Date("2026-11-26T08:42:00.000Z"),
+			},
+		]);
+
+		// Grammar study pack attempt (seeded in beforeAll as att-study-pack)
+		const grammarRes = await app.request("/api/grading/att-study-pack?v=2", {
+			headers: TEACHER,
+		});
+		expect(grammarRes.status).toBe(200);
+		const grammarData = (await grammarRes.json()) as TeacherAutoSubmission;
+		expect(grammarData).toMatchObject({
+			kind: "auto",
+			attemptId: "att-study-pack",
+			classAssignmentId: "ca-study-pack",
+			classId: "class-1",
+			skill: "grammar",
+			correctCount: 1,
+			totalCount: 3,
+		});
+
+		// TA can also review study pack submission
+		const taRes = await app.request("/api/grading/att-study-pack?v=2", {
+			headers: { "x-test-user": "ta-1" },
+		});
+		expect(taRes.status).toBe(200);
+
+		// Cross-org blocked with 404
+		const crossOrg = await app.request("/api/grading/att-study-pack?v=2", {
+			headers: { "x-test-user": "teacher-2" },
+		});
+		expect(crossOrg.status).toBe(404);
+
+		// Study pack Listening v2 + audio stream
+		const listenRes = await app.request("/api/grading/att-sp-listen?v=2", {
+			headers: TEACHER,
+		});
+		expect(listenRes.status).toBe(200);
+		const listenData = (await listenRes.json()) as TeacherAutoSubmission;
+		expect(listenData.detail.hasAudio).toBe(true);
+
+		const audioRes = await app.request("/api/grading/att-sp-listen/audio", {
+			headers: TEACHER,
+		});
+		expect(audioRes.status).toBe(200);
+		expect(audioRes.headers.get("cross-origin-resource-policy")).toBe(
+			"same-site",
+		);
+
+		// Study pack Shadowing v2
+		const shadowRes = await app.request("/api/grading/att-sp-shadow?v=2", {
+			headers: TEACHER,
+		});
+		expect(shadowRes.status).toBe(200);
+		const shadowData = (await shadowRes.json()) as TeacherAutoSubmission;
+		expect(shadowData.questions[0]?.type).toBe("shadowing");
+		expect(shadowData.correctCount).toBe(1);
+	});
+
 	test("GET /api/grading/:attemptId exposes Speaking wordBank (when non-empty), conditional legacy intro, and preserves teacher Answer key note across assignment & practice", async () => {
 		await libsql.insert(schema.assignmentPrompt).values([
 			{

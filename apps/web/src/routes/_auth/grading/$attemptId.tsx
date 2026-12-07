@@ -45,7 +45,11 @@ import {
 } from "@/lib/repos/grading";
 import { kernelQueryKey } from "@/lib/repos/kernel";
 
-export type GradingReturnSource = "grading" | "class" | "student";
+export type GradingReturnSource =
+	| "grading"
+	| "class"
+	| "student"
+	| "study-pack";
 
 function isAutoSubmission(
 	submission: TeacherAttemptReview,
@@ -60,7 +64,8 @@ export function validateGradingAttemptSearch(input: { from?: string }): {
 		from:
 			input.from === "grading" ||
 			input.from === "class" ||
-			input.from === "student"
+			input.from === "student" ||
+			input.from === "study-pack"
 				? input.from
 				: undefined,
 	};
@@ -97,6 +102,24 @@ function renderBackLink(
 			>
 				<BackButtonIcon />
 				Về hàng chờ chấm
+			</Link>
+		);
+	}
+	if (from === "study-pack" && submission.classId) {
+		return (
+			<Link
+				to="/classes/$classId"
+				params={{ classId: submission.classId }}
+				search={{
+					tab: "study-pack",
+					...(submission.classAssignmentId
+						? { assignmentId: submission.classAssignmentId }
+						: {}),
+				}}
+				className={backButtonVariants({ className: "mb-4" })}
+			>
+				<BackButtonIcon />
+				Về Self Study Plan
 			</Link>
 		);
 	}

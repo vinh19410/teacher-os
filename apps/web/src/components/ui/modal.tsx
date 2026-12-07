@@ -7,7 +7,7 @@ export interface ModalProps {
 	onClose: () => void;
 	title: string;
 	description?: ReactNode;
-	size?: "md" | "xl";
+	size?: "md" | "lg" | "xl";
 	scrollableBody?: boolean;
 	children: ReactNode;
 	footer?: ReactNode;
@@ -112,7 +112,8 @@ export function Modal({
 
 	if (!open) return null;
 
-	const maxWidthCls = size === "xl" ? "max-w-4xl" : "max-w-[480px]";
+	const maxWidthCls =
+		size === "xl" ? "max-w-4xl" : size === "lg" ? "max-w-2xl" : "max-w-[480px]";
 
 	return (
 		// biome-ignore lint/a11y/noStaticElementInteractions: overlay click-outside is the mouse equivalent of the global Escape handler; the dialog role element below carries the semantics
