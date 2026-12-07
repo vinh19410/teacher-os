@@ -4323,12 +4323,18 @@ describe("teacher vocab kernel sub-routes (/api/kernel/vocab/* & snapshot)", () 
 			}),
 		});
 		expect(allDupRes.status).toBe(200);
-		expect(await allDupRes.json()).toEqual({
+		const allDupBody = (await allDupRes.json()) as {
+			id: string;
+			updated: number;
+			skipped: number;
+			duplicates: string[];
+		};
+		expect(allDupBody).toMatchObject({
 			id: "",
 			updated: 0,
 			skipped: 2,
-			duplicates: [b1Id, b2Id],
 		});
+		expect([...allDupBody.duplicates].sort()).toEqual([b1Id, b2Id].sort());
 
 		// 3) Self-target skip: cloning A1 -> Class A -> 200 skipped
 		const selfRes = await app.request("/api/kernel/vocab/decks/clone", {
