@@ -2052,12 +2052,12 @@ export function VocabDeckList({
 						>
 							Hủy
 						</Button>
-						{selectedDeckIds.size > 0 || !bulkDeleteError ? (
+						{bulkDeleteCtx.deckCount > 0 || !bulkDeleteError ? (
 							<Button
 								type="button"
 								variant="danger"
 								data-testid="vocab-bulk-delete-submit"
-								disabled={bulkDeleteSaving || selectedDeckIds.size === 0}
+								disabled={bulkDeleteSaving || bulkDeleteCtx.deckCount === 0}
 								onClick={() => void handleBulkDeleteSubmit()}
 							>
 								{bulkDeleteSaving
