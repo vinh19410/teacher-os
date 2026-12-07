@@ -21,6 +21,7 @@ export interface ScheduledControllerLike {
 export interface ScheduledDispatchDeps {
 	db: Db;
 	zoom: ZoomConfig;
+	zoomCredentialsSecret?: string;
 	getRecordingStore?: () => RecordingStore | undefined;
 	getMailer: () => Mailer | undefined;
 	studentOrigin?: string;
@@ -172,6 +173,9 @@ export async function dispatchScheduledCron(
 			await runZoomSync({
 				db: deps.db,
 				zoom: deps.zoom,
+				...(deps.zoomCredentialsSecret
+					? { zoomCredentialsSecret: deps.zoomCredentialsSecret }
+					: {}),
 				...(recordingStore ? { recordingStore } : {}),
 				...(deps.now ? { now: deps.now } : {}),
 			});

@@ -16,10 +16,14 @@ import type { QuizExplanationGenerator } from "./lib/quiz-explanation/generator"
 import type { RecordingStore } from "./lib/recording-store";
 import { createAdminMeRoutes } from "./lib/require-admin";
 import type { SepayContext } from "./lib/sepay/sepay-client";
+
+export type { ZoomPoolMode } from "@teacher-os/api/contracts";
+
 import type { VocabImageGenerator } from "./lib/vocab/image-generator";
 import type { ZoomClient, ZoomConfig } from "./lib/zoom/zoom-client";
 import { redactResetToken } from "./log-redaction";
 import { adminLibraryRoutes } from "./routes/admin-library";
+import { adminZoomRoutes } from "./routes/admin-zoom";
 import { creditRoutes } from "./routes/credits";
 import { examImportRoutes } from "./routes/exam-imports";
 import { githubWebhookRoutes } from "./routes/github-webhooks";
@@ -245,6 +249,8 @@ export interface AppDeps {
 	zoom?: ZoomConfig;
 	zoomFetch?: typeof fetch;
 	getZoomClient?: () => ZoomClient;
+	/** Khóa mã hóa `client_secret_encrypted` của bảng `zoom_account`. */
+	zoomCredentialsSecret?: string;
 	/** Đồng hồ server có thể inject cho test/E2E (mặc định `() => new Date()`). */
 	now?: () => Date;
 }
@@ -542,6 +548,19 @@ export function buildApp(deps: AppDeps) {
 			adminOrigins: deps.adminOrigins ?? [],
 			getLibraryAudioStore: deps.getLibraryAudioStore,
 			runInBackground: deps.runInBackground,
+		}),
+	);
+	app.route(
+		"/api/admin/zoom",
+		adminZoomRoutes({
+			getDb: deps.getDb,
+			getSessionUser: deps.getSessionUser,
+			adminEmails: deps.adminEmails ?? [],
+			adminOrigins: deps.adminOrigins ?? [],
+			zoom: deps.zoom,
+			zoomFetch: deps.zoomFetch,
+			zoomCredentialsSecret: deps.zoomCredentialsSecret,
+			now: deps.now,
 		}),
 	);
 	// Plan #413: GET /api/admin/me — identity admin sau gate, guard _auth của

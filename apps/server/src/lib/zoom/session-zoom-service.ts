@@ -14,6 +14,7 @@ import {
 } from "@teacher-os/api/skeleton";
 import {
 	addDaysISO,
+	vietnamDateTimeMs,
 	vietnamSessionEndMs,
 	vietnamTodayISO,
 } from "@teacher-os/api/vietnam-date";
@@ -42,14 +43,18 @@ import {
 import type { Db } from "../../app";
 import type { RecordingPutResult, RecordingStore } from "../recording-store";
 import {
-	createZoomClient,
 	type FetchFn,
-	isZoomConfigured,
 	type ZoomClient,
 	type ZoomConfig,
 	ZoomIntegrationError,
 	type ZoomRecordingDownloadResult,
 } from "./zoom-client";
+import {
+	assertZoomConfiguredForCreate,
+	createMeetingWithPool,
+	hasAnyZoomSource,
+	resolveZoomClientForMeeting,
+} from "./zoom-pool";
 
 export interface ZoomServiceDeps {
 	db: Db;
@@ -57,6 +62,8 @@ export interface ZoomServiceDeps {
 	fetchFn?: FetchFn;
 	/** Test/E2E injection hook to avoid real Zoom network calls. */
 	getZoomClient?: () => ZoomClient;
+	/** Khóa mã hóa `client_secret_encrypted` của bảng `zoom_account`. */
+	zoomCredentialsSecret?: string;
 	/** Kho lưu trữ video recording R2 (production) hoặc FS (E2E). */
 	recordingStore?: RecordingStore;
 	/** Chạy dọn object R2 bù trừ ngoài vòng đời response (`waitUntil` ở Worker). */
@@ -536,10 +543,17 @@ async function readWinnerSyncResponse(
 	return formatSyncRowResponse(winner, now);
 }
 
-function resolveZoomClient(deps: ZoomServiceDeps): ZoomClient {
-	return deps.getZoomClient
-		? deps.getZoomClient()
-		: createZoomClient(deps.zoom ?? {}, deps.fetchFn);
+function computeScheduledWindowMs(
+	dateISO: string,
+	time: string,
+	durMinutes: number,
+): { startMs: number | null; endMs: number | null } {
+	const rawStart = vietnamDateTimeMs(dateISO, time);
+	const endMs = vietnamSessionEndMs(dateISO, time, durMinutes);
+	return {
+		startMs: Number.isFinite(rawStart) ? rawStart : null,
+		endMs,
+	};
 }
 
 function hhmmToMinutes(hhmm: string): number {
@@ -804,15 +818,23 @@ export async function ensureSessionMeeting(
 		);
 	}
 
-	const client = resolveZoomClient(deps);
-	const created = await client.createMeeting({
-		topic: buildMeetingTopic(timing.className, timing.topic),
-		agenda: buildMeetingAgenda(timing.className, input.dateISO, timing.time),
-		dateISO: input.dateISO,
-		time: timing.time,
-		durMinutes: timing.dur,
+	const windowMs = computeScheduledWindowMs(
+		input.dateISO,
+		timing.time,
+		timing.dur,
+	);
+	const created = await createMeetingWithPool(deps, {
+		meetingInput: {
+			topic: buildMeetingTopic(timing.className, timing.topic),
+			agenda: buildMeetingAgenda(timing.className, input.dateISO, timing.time),
+			dateISO: input.dateISO,
+			time: timing.time,
+			durMinutes: timing.dur,
+		},
+		startMs: windowMs.startMs,
+		endMs: windowMs.endMs,
 	});
-	const { joinUrl, meetingId } = created;
+	const { joinUrl, meetingId, zoomAccountId, warning, client } = created;
 
 	const saveClaimedMeeting = async (
 		winnerId: string,
@@ -823,6 +845,9 @@ export async function ensureSessionMeeting(
 			.set({
 				joinUrl,
 				zoomMeetingId: meetingId,
+				zoomAccountId,
+				scheduledStartMs: windowMs.startMs,
+				scheduledEndMs: windowMs.endMs,
 				recordingStatus: winnerHasRecording ? "ready" : "pending",
 				recordingZoomTrashStatus: sql`CASE WHEN ${classSessionMeeting.recordingZoomTrashStatus} = 'trashed' THEN 'trashed' ELSE 'none' END`,
 				recordingZoomTrashAttempts: sql`CASE WHEN ${classSessionMeeting.recordingZoomTrashStatus} = 'trashed' THEN ${classSessionMeeting.recordingZoomTrashAttempts} ELSE 0 END`,
@@ -916,6 +941,9 @@ export async function ensureSessionMeeting(
 				date: input.dateISO,
 				joinUrl,
 				zoomMeetingId: meetingId,
+				zoomAccountId,
+				scheduledStartMs: windowMs.startMs,
+				scheduledEndMs: windowMs.endMs,
 				recordingUrl: "",
 				recordingStatus: "pending",
 			});
@@ -957,7 +985,7 @@ export async function ensureSessionMeeting(
 		joinUrl,
 	);
 
-	return { joinUrl, zoomMeetingId: meetingId, warning: null };
+	return { joinUrl, zoomMeetingId: meetingId, warning };
 }
 
 function isDailyQuotaError(err: unknown): boolean {
@@ -1133,7 +1161,7 @@ export async function bulkCreateMeetingsForClass(
 	const errors: Array<{ date: string; message: string }> = [];
 
 	// Kiểm tra cấu hình Zoom một lần ngay đầu để trả 503 gọn thay vì lỗi từng buổi.
-	resolveZoomClient(deps);
+	await assertZoomConfiguredForCreate(deps);
 
 	let stopRemaining = false;
 	for (const dateISO of sortedDates) {
@@ -1174,11 +1202,15 @@ export async function bulkCreateMeetingsForClass(
 export async function deleteZoomMeetingBestEffort(
 	deps: ZoomServiceDeps,
 	zoomMeetingId: string,
-	context: { classId: string; date: string },
+	context: { classId: string; date: string; zoomAccountId?: string | null },
 ): Promise<void> {
-	if (!isZoomConfigured(deps.zoom) && !deps.getZoomClient) return;
 	try {
-		await resolveZoomClient(deps).deleteMeeting(zoomMeetingId);
+		const client = await resolveZoomClientForMeeting(
+			deps,
+			context.zoomAccountId,
+		);
+		if (!client) return;
+		await client.deleteMeeting(zoomMeetingId);
 	} catch (err) {
 		console.warn("[zoom] deleteMeeting failed", { ...context, err });
 	}
@@ -1252,6 +1284,7 @@ export async function syncZoomOnSessionEdit(
 			.returning({
 				id: classSessionMeeting.id,
 				zoomMeetingId: classSessionMeeting.zoomMeetingId,
+				zoomAccountId: classSessionMeeting.zoomAccountId,
 				recordingStorageKey: classSessionMeeting.recordingStorageKey,
 			});
 		if (deletedTargets.length === 0) {
@@ -1284,6 +1317,7 @@ export async function syncZoomOnSessionEdit(
 				await deleteZoomMeetingBestEffort(deps, dt.zoomMeetingId, {
 					classId: input.classId,
 					date: input.newDateISO,
+					zoomAccountId: dt.zoomAccountId,
 				});
 			}
 			if (dt.recordingStorageKey) {
@@ -1313,8 +1347,12 @@ export async function syncZoomOnSessionEdit(
 			await deleteZoomMeetingBestEffort(deps, meeting.zoomMeetingId, {
 				classId: input.classId,
 				date: input.oldDateISO,
+				zoomAccountId: meeting.zoomAccountId,
 			});
 			updatePatch.zoomMeetingId = null;
+			updatePatch.zoomAccountId = null;
+			updatePatch.scheduledStartMs = null;
+			updatePatch.scheduledEndMs = null;
 			updatePatch.recordingZoomTrashNextRetryAt = null;
 			if (!hasStoredOrExpiredRecording) {
 				updatePatch.recordingStatus = meeting.recordingUrl ? "ready" : "none";
@@ -1336,7 +1374,6 @@ export async function syncZoomOnSessionEdit(
 	}
 
 	if (!meeting.zoomMeetingId || detachedFromSystemMeeting) return;
-	if (!isZoomConfigured(deps.zoom) && !deps.getZoomClient) return;
 
 	const timing = await resolveOccurrenceTiming(
 		deps.db,
@@ -1346,15 +1383,38 @@ export async function syncZoomOnSessionEdit(
 	);
 	if (!timing) return;
 
+	const time = input.time ?? timing.time;
+	const durMinutes = input.dur ?? timing.dur;
+	const nextWindow = computeScheduledWindowMs(
+		input.newDateISO,
+		time,
+		durMinutes,
+	);
+	if (
+		nextWindow.startMs !== meeting.scheduledStartMs ||
+		nextWindow.endMs !== meeting.scheduledEndMs
+	) {
+		await deps.db
+			.update(classSessionMeeting)
+			.set({
+				scheduledStartMs: nextWindow.startMs,
+				scheduledEndMs: nextWindow.endMs,
+			})
+			.where(eq(classSessionMeeting.id, meeting.id));
+	}
+
 	try {
-		const client = resolveZoomClient(deps);
-		const time = input.time ?? timing.time;
+		const client = await resolveZoomClientForMeeting(
+			deps,
+			meeting.zoomAccountId,
+		);
+		if (!client) return;
 		await client.updateMeeting(meeting.zoomMeetingId, {
 			topic: buildMeetingTopic(timing.className, input.topic ?? timing.topic),
 			agenda: buildMeetingAgenda(timing.className, input.newDateISO, time),
 			dateISO: input.newDateISO,
 			time,
-			durMinutes: input.dur ?? timing.dur,
+			durMinutes,
 		});
 	} catch (err) {
 		console.warn("[zoom] updateMeeting failed", {
@@ -1390,13 +1450,15 @@ export async function syncZoomOnSessionCancelOrDelete(
 
 	if (!meeting) return;
 
-	if (
-		meeting.zoomMeetingId &&
-		(isZoomConfigured(deps.zoom) || Boolean(deps.getZoomClient))
-	) {
+	if (meeting.zoomMeetingId) {
 		try {
-			const client = resolveZoomClient(deps);
-			await client.deleteMeeting(meeting.zoomMeetingId);
+			const client = await resolveZoomClientForMeeting(
+				deps,
+				meeting.zoomAccountId,
+			);
+			if (client) {
+				await client.deleteMeeting(meeting.zoomMeetingId);
+			}
 		} catch (err) {
 			console.warn("[zoom] deleteMeeting failed", {
 				classId: input.classId,
@@ -1411,6 +1473,9 @@ export async function syncZoomOnSessionCancelOrDelete(
 			.update(classSessionMeeting)
 			.set({
 				zoomMeetingId: null,
+				zoomAccountId: null,
+				scheduledStartMs: null,
+				scheduledEndMs: null,
 				joinUrl: "",
 				recordingZoomTrashNextRetryAt: null,
 				recordingStatus: sql`CASE WHEN ${classSessionMeeting.recordingStorageKey} IS NOT NULL OR ${classSessionMeeting.recordingStatus} = 'expired' THEN ${classSessionMeeting.recordingStatus} WHEN ${classSessionMeeting.recordingUrl} != '' THEN 'ready' ELSE 'none' END`,
@@ -1461,6 +1526,7 @@ export async function syncZoomOnSessionCancelOrDelete(
 
 export interface ZoomRescheduleMovedMeeting {
 	zoomMeetingId: string;
+	zoomAccountId?: string | null;
 	newDateISO: string;
 	time: string;
 	dur: number;
@@ -1469,6 +1535,7 @@ export interface ZoomRescheduleMovedMeeting {
 
 export interface ZoomRescheduleDeletedMeeting {
 	zoomMeetingId: string;
+	zoomAccountId?: string | null;
 	dateISO: string;
 }
 
@@ -1496,23 +1563,57 @@ export async function syncZoomMeetingsAfterReschedule(
 		await deleteZoomMeetingBestEffort(deps, deleted.zoomMeetingId, {
 			classId: input.classId,
 			date: deleted.dateISO,
+			zoomAccountId: deleted.zoomAccountId,
 		});
 	}
 
 	if (input.plan.movedMeetings.length === 0) return;
 
-	let client: ZoomClient;
-	try {
-		client = resolveZoomClient(deps);
-	} catch (err) {
-		console.warn("[zoom] reschedule sync skipped: client unavailable", {
-			classId: input.classId,
-			err,
-		});
-		return;
-	}
+	const clientCache = new Map<string, ZoomClient | null>();
+	const getClientForMoved = async (
+		zoomAccountId: string | null | undefined,
+	): Promise<ZoomClient | null> => {
+		const cacheKey = zoomAccountId ?? "__env__";
+		if (clientCache.has(cacheKey)) {
+			return clientCache.get(cacheKey) ?? null;
+		}
+		try {
+			const resolved = await resolveZoomClientForMeeting(deps, zoomAccountId);
+			clientCache.set(cacheKey, resolved);
+			return resolved;
+		} catch (err) {
+			console.warn("[zoom] reschedule sync skipped: client unavailable", {
+				classId: input.classId,
+				zoomAccountId,
+				err,
+			});
+			clientCache.set(cacheKey, null);
+			return null;
+		}
+	};
 
 	for (const moved of input.plan.movedMeetings) {
+		const nextWindow = computeScheduledWindowMs(
+			moved.newDateISO,
+			moved.time,
+			moved.dur,
+		);
+		await deps.db
+			.update(classSessionMeeting)
+			.set({
+				scheduledStartMs: nextWindow.startMs,
+				scheduledEndMs: nextWindow.endMs,
+			})
+			.where(
+				and(
+					eq(classSessionMeeting.orgId, input.orgId),
+					eq(classSessionMeeting.classId, input.classId),
+					eq(classSessionMeeting.date, moved.newDateISO),
+					eq(classSessionMeeting.zoomMeetingId, moved.zoomMeetingId),
+				),
+			);
+		const client = await getClientForMoved(moved.zoomAccountId);
+		if (!client) continue;
 		try {
 			await client.updateMeeting(moved.zoomMeetingId, {
 				topic: buildMeetingTopic(input.className, moved.topic),
@@ -1568,7 +1669,16 @@ export async function syncRecordingForOccurrence(
 		);
 	}
 
-	const client = input.cachedClient ?? resolveZoomClient(deps);
+	const client =
+		input.cachedClient ??
+		(await resolveZoomClientForMeeting(deps, meeting.zoomAccountId));
+	if (!client) {
+		throw new ZoomIntegrationError(
+			ZOOM_ERROR_CODES.NOT_CONFIGURED,
+			"Chưa cấu hình tài khoản Zoom cho buổi học này.",
+			503,
+		);
+	}
 	const now = deps.now ? deps.now() : new Date();
 	const trigger = input.trigger ?? "manual";
 	const reupTimeoutMs = deps.reupTimeoutMs ?? ZOOM_REUP_TOTAL_TIMEOUT_MS;
@@ -2220,7 +2330,7 @@ export async function runRecordingSyncCron(
 		opts,
 	);
 
-	if (!isZoomConfigured(deps.zoom) && !deps.getZoomClient) {
+	if (!(await hasAnyZoomSource(deps))) {
 		return {
 			checked: 0,
 			updated: 0,
@@ -2234,20 +2344,30 @@ export async function runRecordingSyncCron(
 	const todayISO = vietnamTodayISO(now);
 	const minDateISO = addDaysISO(todayISO, -4);
 
-	let cachedClient: ZoomClient | undefined;
-	const getClient = (): ZoomClient | null => {
-		if (cachedClient) return cachedClient;
+	const clientByAccount = new Map<string, ZoomClient | null>();
+	const getClientForAccount = async (
+		zoomAccountId: string | null | undefined,
+	): Promise<ZoomClient | null> => {
+		const cacheKey = zoomAccountId ?? "__env__";
+		if (clientByAccount.has(cacheKey)) {
+			return clientByAccount.get(cacheKey) ?? null;
+		}
 		try {
-			cachedClient = resolveZoomClient(deps);
-			return cachedClient;
+			const resolved = await resolveZoomClientForMeeting(deps, zoomAccountId);
+			clientByAccount.set(cacheKey, resolved);
+			return resolved;
 		} catch (err) {
-			console.warn("[zoom] recording sync cron: client unavailable", err);
+			console.warn("[zoom] recording sync cron: client unavailable", {
+				zoomAccountId,
+				err,
+			});
+			clientByAccount.set(cacheKey, null);
 			return null;
 		}
 	};
 
 	let trashed = 0;
-	let trashRateLimitedThisTick = false;
+	const rateLimitedAccountKeys = new Set<string>();
 	const trashLegacyRetryCutoff = new Date(nowMs - ZOOM_TRASH_BASE_RETRY_MS);
 	const trashWindowCutoff = new Date(nowMs - ZOOM_TRASH_MAX_RETRY_WINDOW_MS);
 	const trashExpiresCutoff = new Date(
@@ -2260,6 +2380,7 @@ export async function runRecordingSyncCron(
 		.select({
 			id: classSessionMeeting.id,
 			zoomMeetingId: classSessionMeeting.zoomMeetingId,
+			zoomAccountId: classSessionMeeting.zoomAccountId,
 			recordingZoomMeetingUuid: classSessionMeeting.recordingZoomMeetingUuid,
 			recordingStorageKey: classSessionMeeting.recordingStorageKey,
 			recordingUploadedAt: classSessionMeeting.recordingUploadedAt,
@@ -2332,25 +2453,25 @@ export async function runRecordingSyncCron(
 	);
 
 	if (dueTrashCandidates.length > 0) {
-		const client = getClient();
-		if (client) {
-			for (const row of dueTrashCandidates) {
-				if (monotonicNow() - tickStartedMs >= tickBudgetMs) break;
-				if (!row.zoomMeetingId || !row.recordingStorageKey) continue;
-				const res = await tryTrashZoomRecording(deps.db, client, {
-					rowId: row.id,
-					targetId: row.recordingZoomMeetingUuid ?? row.zoomMeetingId,
-					expectedStorageKey: row.recordingStorageKey,
-					currentAttempts: row.recordingZoomTrashAttempts,
-					recordingUploadedAt: row.recordingUploadedAt,
-					recordingExpiresAt: row.recordingExpiresAt,
-					now,
-				});
-				if (res.status === "trashed") trashed += 1;
-				if (res.rateLimited) {
-					trashRateLimitedThisTick = true;
-					break;
-				}
+		for (const row of dueTrashCandidates) {
+			if (monotonicNow() - tickStartedMs >= tickBudgetMs) break;
+			if (!row.zoomMeetingId || !row.recordingStorageKey) continue;
+			const accountKey = row.zoomAccountId ?? "__env__";
+			if (rateLimitedAccountKeys.has(accountKey)) continue;
+			const client = await getClientForAccount(row.zoomAccountId);
+			if (!client) continue;
+			const res = await tryTrashZoomRecording(deps.db, client, {
+				rowId: row.id,
+				targetId: row.recordingZoomMeetingUuid ?? row.zoomMeetingId,
+				expectedStorageKey: row.recordingStorageKey,
+				currentAttempts: row.recordingZoomTrashAttempts,
+				recordingUploadedAt: row.recordingUploadedAt,
+				recordingExpiresAt: row.recordingExpiresAt,
+				now,
+			});
+			if (res.status === "trashed") trashed += 1;
+			if (res.rateLimited) {
+				rateLimitedAccountKeys.add(accountKey);
 			}
 		}
 	}
@@ -2364,6 +2485,7 @@ export async function runRecordingSyncCron(
 			classId: classSessionMeeting.classId,
 			date: classSessionMeeting.date,
 			zoomMeetingId: classSessionMeeting.zoomMeetingId,
+			zoomAccountId: classSessionMeeting.zoomAccountId,
 			recordingUrl: classSessionMeeting.recordingUrl,
 			recordingStatus: classSessionMeeting.recordingStatus,
 			recordingSyncedAt: classSessionMeeting.recordingSyncedAt,
@@ -2602,17 +2724,6 @@ export async function runRecordingSyncCron(
 		};
 	}
 
-	const client = getClient();
-	if (!client) {
-		return {
-			checked,
-			updated,
-			failed,
-			expired: expiryRes.expired,
-			trashed,
-		};
-	}
-
 	let reupsAttempted = 0;
 	for (const { row, endMs } of dueCandidates) {
 		if (reupsAttempted >= MAX_CRON_REUP_PER_TICK) break;
@@ -2621,6 +2732,9 @@ export async function runRecordingSyncCron(
 		if (reupsAttempted >= 1 && tickBudgetMs - elapsedWallMs < reupTimeoutMs) {
 			break;
 		}
+		const accountKey = row.zoomAccountId ?? "__env__";
+		const client = await getClientForAccount(row.zoomAccountId);
+		if (!client) continue;
 		checked += 1;
 		try {
 			const res = await syncRecordingForOccurrence(deps, {
@@ -2630,7 +2744,7 @@ export async function runRecordingSyncCron(
 				cachedClient: client,
 				trigger: "cron",
 				sessionEndMs: endMs,
-				...(trashRateLimitedThisTick ? { skipTrash: true } : {}),
+				...(rateLimitedAccountKeys.has(accountKey) ? { skipTrash: true } : {}),
 			});
 			if (res.status === "ready") {
 				updated += 1;

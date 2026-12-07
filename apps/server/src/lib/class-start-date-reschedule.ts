@@ -442,6 +442,7 @@ export async function applyClassStartDateChange(
 					date: classSessionMeeting.date,
 					joinUrl: classSessionMeeting.joinUrl,
 					zoomMeetingId: classSessionMeeting.zoomMeetingId,
+					zoomAccountId: classSessionMeeting.zoomAccountId,
 					recordingUrl: classSessionMeeting.recordingUrl,
 					recordingStorageKey: classSessionMeeting.recordingStorageKey,
 					recordingExpiresAt: classSessionMeeting.recordingExpiresAt,
@@ -803,6 +804,7 @@ export async function applyClassStartDateChange(
 						}
 						movedMeetings.push({
 							zoomMeetingId: m.zoomMeetingId,
+							zoomAccountId: m.zoomAccountId,
 							newDateISO: m.date,
 							time: nextTime,
 							dur: nextDur,
@@ -1403,6 +1405,9 @@ export async function applyClassStartDateChange(
 									.update(classSessionMeeting)
 									.set({
 										zoomMeetingId: null,
+										zoomAccountId: null,
+										scheduledStartMs: null,
+										scheduledEndMs: null,
 										joinUrl: "",
 										recordingZoomTrashNextRetryAt: null,
 										recordingStatus: sql`CASE WHEN ${classSessionMeeting.recordingStorageKey} IS NOT NULL OR ${classSessionMeeting.recordingStatus} = 'expired' THEN ${classSessionMeeting.recordingStatus} WHEN ${classSessionMeeting.recordingUrl} != '' THEN 'ready' ELSE 'none' END`,
@@ -1584,6 +1589,7 @@ export async function applyClassStartDateChange(
 							.select({
 								date: classSessionMeeting.date,
 								zoomMeetingId: classSessionMeeting.zoomMeetingId,
+								zoomAccountId: classSessionMeeting.zoomAccountId,
 								recordingStorageKey: classSessionMeeting.recordingStorageKey,
 								recordingExpiresAt: classSessionMeeting.recordingExpiresAt,
 							})
@@ -1683,6 +1689,7 @@ function simulateZoomSyncPlan(input: {
 	meetings: ReadonlyArray<{
 		date: string;
 		zoomMeetingId: string | null;
+		zoomAccountId?: string | null;
 		recordingStorageKey: string | null;
 		recordingExpiresAt: Date | null;
 	}>;
@@ -1709,6 +1716,7 @@ function simulateZoomSyncPlan(input: {
 	| { ok: false; error: "recording-locked" } {
 	type SimEntry = {
 		zoomMeetingId: string | null;
+		zoomAccountId: string | null;
 		recordingStorageKey: string | null;
 		recordingExpiresAt: Date | null;
 		initialDate: string;
@@ -1749,6 +1757,7 @@ function simulateZoomSyncPlan(input: {
 		const lessonMeta = metaByInitialDate.get(m.date);
 		sim.set(m.date, {
 			zoomMeetingId: m.zoomMeetingId,
+			zoomAccountId: m.zoomAccountId ?? null,
 			recordingStorageKey: m.recordingStorageKey,
 			recordingExpiresAt: m.recordingExpiresAt,
 			initialDate: m.date,
@@ -1777,6 +1786,7 @@ function simulateZoomSyncPlan(input: {
 		if (entry.zoomMeetingId) {
 			deletedZoomMeetingIds.push({
 				zoomMeetingId: entry.zoomMeetingId,
+				zoomAccountId: entry.zoomAccountId,
 				dateISO,
 			});
 		}
@@ -1790,9 +1800,11 @@ function simulateZoomSyncPlan(input: {
 		if (entry.zoomMeetingId) {
 			deletedZoomMeetingIds.push({
 				zoomMeetingId: entry.zoomMeetingId,
+				zoomAccountId: entry.zoomAccountId,
 				dateISO,
 			});
 			entry.zoomMeetingId = null;
+			entry.zoomAccountId = null;
 		}
 	};
 
@@ -1858,6 +1870,7 @@ function simulateZoomSyncPlan(input: {
 		if (finalDate !== entry.initialDate || input.scheduleChanged) {
 			movedMeetings.push({
 				zoomMeetingId: entry.zoomMeetingId,
+				zoomAccountId: entry.zoomAccountId,
 				newDateISO: finalDate,
 				time: entry.time,
 				dur: entry.dur,

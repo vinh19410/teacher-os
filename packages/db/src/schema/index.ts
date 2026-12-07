@@ -40,3 +40,4 @@ export * from "./study-pack";
 export * from "./syllabus";
 export * from "./vocab";
 export * from "./vocab-library";
+export * from "./zoom-account";

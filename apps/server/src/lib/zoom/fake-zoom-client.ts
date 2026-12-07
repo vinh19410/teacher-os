@@ -110,6 +110,16 @@ export function createFakeZoom(): FakeZoomController {
 				);
 			}
 		},
+		async verifyAccount() {
+			return {
+				ok: true,
+				oauthOk: true,
+				userCheckStatus: "verified",
+				zoomLicenseType: "licensed",
+				hostEmail: "fake-pro@e2e.local",
+				warning: null,
+			};
+		},
 	};
 
 	return {

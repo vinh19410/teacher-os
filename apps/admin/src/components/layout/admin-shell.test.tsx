@@ -80,10 +80,12 @@ describe("AdminShell sidemenu & header layout", () => {
 
 		expect(html).toMatch(/<nav class="[^"]*\bmd:w-full\b[^"]*">/);
 		expect(html).toContain('href="/library/tests"');
+		expect(html).toContain('href="/zoom"');
 		expect(html).toContain('data-active="true"');
 		expect(html).toContain("data-[active]:bg-sidebar-accent");
 		expect(html).toContain("data-[active]:font-medium");
 		expect(html).toContain("Thư viện đề");
+		expect(html).toContain("Tài khoản Zoom");
 	});
 
 	it("protects header name truncation and sign-out button against narrow viewports, falling back to email", () => {

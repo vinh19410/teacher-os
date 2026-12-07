@@ -100,6 +100,7 @@ jobs:
           ZOOM_ACCOUNT_ID: ${{ secrets.ZOOM_ACCOUNT_ID }}
           ZOOM_CLIENT_ID: ${{ secrets.ZOOM_CLIENT_ID }}
           ZOOM_CLIENT_SECRET: ${{ secrets.ZOOM_CLIENT_SECRET }}
+          ZOOM_CREDENTIALS_ENCRYPTION_KEY: ${{ secrets.ZOOM_CREDENTIALS_ENCRYPTION_KEY }}
           ZOOM_HOST_USER: ${{ vars.ZOOM_HOST_USER }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           # #730: chấm nháp AI bài test đầu vào (rỗng = tắt; model rỗng = mặc định).

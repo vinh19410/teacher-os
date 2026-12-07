@@ -1,10 +1,17 @@
-import { ZOOM_ERROR_CODES } from "@teacher-os/api/contracts";
+import {
+	isValidZoomHostUser,
+	normalizeZoomHostUserInput,
+	ZOOM_ERROR_CODES,
+	type ZoomAccountLicenseType,
+} from "@teacher-os/api/contracts";
 
 export type FetchFn = typeof fetch;
 
 export interface ZoomIntegrationErrorDetails {
 	upstreamStatus?: number;
 	zoomCode?: number;
+	isDailyRateLimit?: boolean;
+	isAuthError?: boolean;
 }
 
 export class ZoomIntegrationError extends Error {
@@ -12,6 +19,8 @@ export class ZoomIntegrationError extends Error {
 	readonly status: number;
 	readonly upstreamStatus?: number;
 	readonly zoomCode?: number;
+	readonly isDailyRateLimit?: boolean;
+	readonly isAuthError?: boolean;
 
 	constructor(
 		code: (typeof ZOOM_ERROR_CODES)[keyof typeof ZOOM_ERROR_CODES],
@@ -25,7 +34,19 @@ export class ZoomIntegrationError extends Error {
 		this.status = status;
 		this.upstreamStatus = details?.upstreamStatus;
 		this.zoomCode = details?.zoomCode;
+		this.isDailyRateLimit = details?.isDailyRateLimit;
+		this.isAuthError = details?.isAuthError;
 	}
+}
+
+export interface ZoomAccountVerifyResult {
+	ok: boolean;
+	oauthOk: boolean;
+	userCheckStatus: "verified" | "scope_missing" | "failed";
+	zoomLicenseType: ZoomAccountLicenseType | null;
+	hostEmail?: string | null;
+	warning?: string | null;
+	error?: string | null;
 }
 
 export interface ZoomMeetingInput {
@@ -79,6 +100,7 @@ export interface ZoomClient {
 		opts?: { signal?: AbortSignal },
 	): Promise<ZoomRecordingDownloadResult>;
 	trashRecording?(meetingIdOrUuid: string): Promise<void>;
+	verifyAccount?(): Promise<ZoomAccountVerifyResult>;
 }
 
 export type FullZoomClient = Required<ZoomClient>;
@@ -95,34 +117,6 @@ export function isZoomConfigured(cfg: ZoomConfig | undefined): boolean {
 		cfg?.accountId?.trim() &&
 			cfg?.clientId?.trim() &&
 			cfg?.clientSecret?.trim(),
-	);
-}
-
-const ZOOM_EMAIL_LOCAL_REGEX =
-	/^[A-Za-z0-9!#$%&'*+_~-]+(?:\.[A-Za-z0-9!#$%&'*+_~-]+)*$/;
-const ZOOM_EMAIL_DOMAIN_LABEL_REGEX =
-	/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/;
-const ZOOM_USER_ID_REGEX = /^[A-Za-z0-9_-]{16,64}$/;
-
-function isValidZoomEmail(value: string): boolean {
-	if (value.length > 254) return false;
-	const atIndex = value.indexOf("@");
-	if (atIndex <= 0 || atIndex !== value.lastIndexOf("@")) return false;
-	const local = value.slice(0, atIndex);
-	const domain = value.slice(atIndex + 1);
-	if (local.length > 64 || !ZOOM_EMAIL_LOCAL_REGEX.test(local)) return false;
-	const labels = domain.split(".");
-	if (labels.length < 2) return false;
-	const tld = labels[labels.length - 1] ?? "";
-	if (tld.length < 2) return false;
-	return labels.every((label) => ZOOM_EMAIL_DOMAIN_LABEL_REGEX.test(label));
-}
-
-function isValidRuntimeZoomHostUser(value: string): boolean {
-	return (
-		value.toLowerCase() === "me" ||
-		isValidZoomEmail(value) ||
-		ZOOM_USER_ID_REGEX.test(value)
 	);
 }
 
@@ -267,6 +261,25 @@ const TOKEN_4711_REFRESH_COOLDOWN_MS = 60_000;
 const tokenCache = new Map<string, { token: string; expiresAt: number }>();
 const token4711RefreshAt = new Map<string, number>();
 
+export function clearZoomTokenCache(): void {
+	tokenCache.clear();
+	token4711RefreshAt.clear();
+}
+
+/** Hash đồng bộ không đảo ngược của `clientSecret` để vô hiệu token cache ngay khi xoay secret. */
+function secretCacheFingerprint(secret: string): string {
+	let h1 = 0x811c9dc5;
+	let h2 = 0x01000193;
+	for (let i = 0; i < secret.length; i += 1) {
+		const code = secret.charCodeAt(i);
+		h1 ^= code;
+		h1 = Math.imul(h1, 0x01000193) >>> 0;
+		h2 ^= code + i;
+		h2 = Math.imul(h2, 0x85ebca6b) >>> 0;
+	}
+	return `${h1.toString(36)}-${h2.toString(36)}`;
+}
+
 function parseZoomError(
 	res: Response,
 	text: string,
@@ -313,11 +326,9 @@ export function createZoomClient(
 	const accountId = (cfg.accountId as string).trim();
 	const clientId = (cfg.clientId as string).trim();
 	const clientSecret = (cfg.clientSecret as string).trim();
-	const rawHostUser = cfg.hostUser?.trim() || "me";
-	const normalizedHostUser =
-		rawHostUser.toLowerCase() === "me" ? "me" : rawHostUser;
+	const normalizedHostUser = normalizeZoomHostUserInput(cfg.hostUser);
 	const hostUser = encodeURIComponent(normalizedHostUser);
-	const cacheKey = `${accountId}:${clientId}`;
+	const cacheKey = `${accountId}:${clientId}:${secretCacheFingerprint(clientSecret)}`;
 
 	async function withApiTimeout<T>(
 		fn: (signal: AbortSignal) => Promise<T>,
@@ -344,10 +355,14 @@ export function createZoomClient(
 		}
 	}
 
-	async function getToken(): Promise<{ token: string; fromCache: boolean }> {
-		const cached = tokenCache.get(cacheKey);
-		if (cached && cached.expiresAt - TOKEN_SKEW_MS > Date.now()) {
-			return { token: cached.token, fromCache: true };
+	async function getToken(
+		forceRefresh = false,
+	): Promise<{ token: string; fromCache: boolean }> {
+		if (!forceRefresh) {
+			const cached = tokenCache.get(cacheKey);
+			if (cached && cached.expiresAt - TOKEN_SKEW_MS > Date.now()) {
+				return { token: cached.token, fromCache: true };
+			}
 		}
 		const url = `${TOKEN_URL}?grant_type=account_credentials&account_id=${encodeURIComponent(accountId)}`;
 		return withApiTimeout(async (signal) => {
@@ -360,6 +375,8 @@ export function createZoomClient(
 			});
 			if (!res.ok) {
 				const parsedErr = parseZoomError(res, await res.text());
+				const isAuthError =
+					res.status === 400 || res.status === 401 || res.status === 403;
 				throw new ZoomIntegrationError(
 					ZOOM_ERROR_CODES.API_ERROR,
 					`Zoom API lỗi ${res.status}: ${parsedErr.message}`,
@@ -369,6 +386,7 @@ export function createZoomClient(
 						...(parsedErr.code !== undefined
 							? { zoomCode: parsedErr.code }
 							: {}),
+						...(isAuthError ? { isAuthError: true } : {}),
 					},
 				);
 			}
@@ -443,6 +461,7 @@ export function createZoomClient(
 			const errDetails: ZoomIntegrationErrorDetails = {
 				upstreamStatus: res.status,
 				...(parsedErr.code !== undefined ? { zoomCode: parsedErr.code } : {}),
+				...(res.status === 401 ? { isAuthError: true } : {}),
 			};
 			if (res.status === 429) {
 				if (/daily/i.test(text)) {
@@ -450,7 +469,7 @@ export function createZoomClient(
 						ZOOM_ERROR_CODES.RATE_LIMITED,
 						"Zoom đã chạm giới hạn 100 lần tạo/sửa meeting trong ngày. Thử lại sau 07:00 sáng (giờ VN).",
 						429,
-						errDetails,
+						{ ...errDetails, isDailyRateLimit: true },
 					);
 				}
 				throw new ZoomIntegrationError(
@@ -507,7 +526,7 @@ export function createZoomClient(
 
 	return {
 		async createMeeting(input) {
-			if (!isValidRuntimeZoomHostUser(normalizedHostUser)) {
+			if (!isValidZoomHostUser(normalizedHostUser)) {
 				throw new ZoomIntegrationError(
 					ZOOM_ERROR_CODES.INVALID_CONFIG,
 					'Cấu hình ZOOM_HOST_USER không hợp lệ. Liên hệ quản trị để đặt "me", email tài khoản Zoom hoặc Zoom User ID (không dùng tên hiển thị).',
@@ -826,6 +845,119 @@ export function createZoomClient(
 						},
 					);
 				}
+			}
+		},
+		async verifyAccount() {
+			if (!isValidZoomHostUser(normalizedHostUser)) {
+				return {
+					ok: false,
+					oauthOk: false,
+					userCheckStatus: "failed",
+					zoomLicenseType: null,
+					error:
+						'Host User không hợp lệ. Chỉ chấp nhận "me", email tài khoản Zoom hoặc Zoom User ID.',
+				};
+			}
+			let freshToken: string;
+			try {
+				freshToken = (await getToken(true)).token;
+			} catch (err) {
+				return {
+					ok: false,
+					oauthOk: false,
+					userCheckStatus: "failed",
+					zoomLicenseType: null,
+					error:
+						err instanceof Error
+							? err.message
+							: "Xác thực OAuth Zoom thất bại.",
+				};
+			}
+			try {
+				const res = await withApiTimeout(
+					(signal) =>
+						fetchFn(`${API_BASE}/users/${hostUser}`, {
+							method: "GET",
+							signal,
+							headers: {
+								Authorization: `Bearer ${freshToken}`,
+								"Content-Type": "application/json",
+							},
+						}),
+					"Zoom API quá thời gian phản hồi.",
+				);
+				if (res.ok) {
+					const body = (await res.json().catch(() => ({}))) as {
+						type?: unknown;
+						email?: unknown;
+					};
+					const licenseType: ZoomAccountLicenseType =
+						body.type === 2
+							? "licensed"
+							: body.type === 1
+								? "basic"
+								: body.type === 3
+									? "on_prem"
+									: "unknown";
+					const hostEmail = typeof body.email === "string" ? body.email : null;
+					return {
+						ok: true,
+						oauthOk: true,
+						userCheckStatus: "verified",
+						zoomLicenseType: licenseType,
+						hostEmail,
+						warning:
+							licenseType === "basic"
+								? "Tài khoản này là gói Zoom Basic (giới hạn 40 phút và không hỗ trợ cloud recording). Hãy kiểm tra lại gói Workspace Pro."
+								: null,
+					};
+				}
+				const text = await res.text().catch(() => "");
+				const parsed = parseZoomError(res, text);
+				if (
+					(res.status === 400 || res.status === 403) &&
+					(parsed.code === 4711 || /scope|permission/i.test(parsed.message))
+				) {
+					return {
+						ok: true,
+						oauthOk: true,
+						userCheckStatus: "scope_missing",
+						zoomLicenseType: "unknown",
+						warning:
+							"Xác thực OAuth thành công, nhưng app Zoom chưa bật quyền đọc user (user:read:user:admin) nên chưa kiểm tra được gói Pro/Basic.",
+					};
+				}
+				if (
+					res.status === 404 &&
+					(parsed.code === 1001 || /user does not exist/i.test(parsed.message))
+				) {
+					return {
+						ok: false,
+						oauthOk: true,
+						userCheckStatus: "failed",
+						zoomLicenseType: null,
+						error:
+							'Tài khoản Zoom host (ZOOM_HOST_USER) không tồn tại trên Zoom. Kiểm tra lại "me", email tài khoản hoặc Zoom User ID.',
+					};
+				}
+				return {
+					ok: false,
+					oauthOk: true,
+					userCheckStatus: "failed",
+					zoomLicenseType: null,
+					error: `Zoom API lỗi ${res.status}: ${parsed.message}`,
+				};
+			} catch (err) {
+				return {
+					ok: false,
+					oauthOk: true,
+					userCheckStatus: "failed",
+					zoomLicenseType: null,
+					error:
+						err instanceof Error
+							? err.message
+							: "Không kiểm tra được thông tin user trên Zoom.",
+				};
 			}
 		},
 	};

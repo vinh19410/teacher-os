@@ -1020,4 +1020,77 @@ describe("createZoomClient", () => {
 		});
 		expect(after401Fn).toHaveBeenCalledTimes(5);
 	});
+
+	it("vô hiệu token cache ngay lập tức khi đổi clientSecret cho cùng accountId/clientId", async () => {
+		const sharedAccount = `acc-secret-rotate-${Date.now()}`;
+		const fn1 = mockFetch(token("tok-1"), created());
+		await createZoomClient(
+			{ accountId: sharedAccount, clientId: "cid", clientSecret: "sec-old" },
+			fn1,
+		).createMeeting(input);
+
+		const fn2 = mockFetch(token("tok-2"), created());
+		await createZoomClient(
+			{ accountId: sharedAccount, clientId: "cid", clientSecret: "sec-new" },
+			fn2,
+		).createMeeting(input);
+
+		expect(fn2).toHaveBeenCalledTimes(2);
+		expect(String(fn2.mock.calls[0]?.[0])).toContain("/oauth/token");
+	});
+
+	it("verifyAccount phân biệt Pro (type=2), Basic (type=1), thiếu scope (4711), host không tồn tại (404) và lỗi OAuth", async () => {
+		// 1. Pro / Licensed
+		const proRes = await createZoomClient(
+			cfg(),
+			mockFetch(token(), json({ type: 2, email: "pro@msmy.io.vn" })),
+		).verifyAccount();
+		expect(proRes).toEqual({
+			ok: true,
+			oauthOk: true,
+			userCheckStatus: "verified",
+			zoomLicenseType: "licensed",
+			hostEmail: "pro@msmy.io.vn",
+			warning: null,
+		});
+
+		// 2. Basic -> vẫn ok nhưng có cảnh báo 40 phút
+		const basicRes = await createZoomClient(
+			cfg(),
+			mockFetch(token(), json({ type: 1, email: "basic@msmy.io.vn" })),
+		).verifyAccount();
+		expect(basicRes.ok).toBe(true);
+		expect(basicRes.zoomLicenseType).toBe("basic");
+		expect(basicRes.warning).toContain("Basic");
+
+		// 3. Thiếu scope user:read (400/4711) -> xử lý mềm
+		const scopeRes = await createZoomClient(
+			cfg(),
+			mockFetch(token(), json({ code: 4711, message: "Missing scope" }, 400)),
+		).verifyAccount();
+		expect(scopeRes.ok).toBe(true);
+		expect(scopeRes.oauthOk).toBe(true);
+		expect(scopeRes.userCheckStatus).toBe("scope_missing");
+		expect(scopeRes.zoomLicenseType).toBe("unknown");
+
+		// 4. Host không tồn tại (404/1001)
+		const host404Res = await createZoomClient(
+			{ ...cfg(), hostUser: "ghost@example.com" },
+			mockFetch(
+				token(),
+				json({ code: 1001, message: "User does not exist" }, 404),
+			),
+		).verifyAccount();
+		expect(host404Res.ok).toBe(false);
+		expect(host404Res.oauthOk).toBe(true);
+		expect(host404Res.userCheckStatus).toBe("failed");
+
+		// 5. OAuth lỗi 401
+		const oauthFailRes = await createZoomClient(
+			cfg(),
+			mockFetch(json({ message: "Invalid client" }, 401)),
+		).verifyAccount();
+		expect(oauthFailRes.ok).toBe(false);
+		expect(oauthFailRes.oauthOk).toBe(false);
+	});
 });
