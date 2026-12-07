@@ -13,6 +13,7 @@ import {
 	FolderOpen,
 	Link2,
 	Plus,
+	Trash2,
 } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -31,10 +32,12 @@ import { VocabCsvImportDialog } from "./vocab-csv-import-dialog";
 import { VocabDeckEditorDialog } from "./vocab-deck-editor";
 import {
 	areAllSelectedDecksInGroup,
+	chunkBulkDeleteDeckIds,
 	chunkBulkMoveDeckIds,
 	groupTeacherVocabDecks,
 	hasClassId,
 	resolveTeacherVocabSourceScope,
+	resolveVocabBulkDeleteContext,
 } from "./vocab-deck-folders";
 import {
 	VocabGroupManagerModal,
@@ -224,7 +227,11 @@ function DeckListRow({
 	onSuggest: (deck: { id: string; title: string }) => void;
 	onRename: (deck: KernelVocabDeckRow) => void;
 	onEdit: (deckId: string) => void;
-	onDelete: (deck: { id: string; title: string }) => void;
+	onDelete: (deck: {
+		id: string;
+		title: string;
+		classId: string | null;
+	}) => void;
 }) {
 	const lessonMeta = formatDeckLessonMeta(deck.lessonNumber, deck.topic);
 	const canCopyStudentLink = Boolean(onCopyLink) && hasClassId(deck);
@@ -343,7 +350,9 @@ function DeckListRow({
 					size="sm"
 					variant="ghost"
 					data-testid={`vocab-delete-deck-${deck.id}`}
-					onClick={() => onDelete({ id: deck.id, title: deck.title })}
+					onClick={() =>
+						onDelete({ id: deck.id, title: deck.title, classId: deck.classId })
+					}
 				>
 					Xoá
 				</Button>
@@ -555,6 +564,9 @@ export function VocabDeckList({
 	const [bulkMoveTargetGroupId, setBulkMoveTargetGroupId] = useState("");
 	const [bulkMoveSaving, setBulkMoveSaving] = useState(false);
 	const [bulkMoveError, setBulkMoveError] = useState<string | null>(null);
+	const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false);
+	const [bulkDeleteSaving, setBulkDeleteSaving] = useState(false);
+	const [bulkDeleteError, setBulkDeleteError] = useState<string | null>(null);
 	const [newTitle, setNewTitle] = useState("");
 	const [newLessonNumber, setNewLessonNumber] = useState("");
 	const [newTopic, setNewTopic] = useState("");
@@ -576,7 +588,9 @@ export function VocabDeckList({
 	const [deletingDeck, setDeletingDeck] = useState<{
 		id: string;
 		title: string;
+		classId: string | null;
 	} | null>(null);
+	const [deleteSaving, setDeleteSaving] = useState(false);
 	const internalCopy = useVocabCopyLink();
 	const copy = copyController ?? internalCopy;
 	const copiedDeckId =
@@ -660,6 +674,8 @@ export function VocabDeckList({
 		setSelectedDeckIds(new Set());
 		setBulkMoveOpen(false);
 		setBulkMoveError(null);
+		setBulkDeleteOpen(false);
+		setBulkDeleteError(null);
 		setCreateOpen(false);
 		setCsvImportOpen(false);
 		setAssigningGroup(null);
@@ -667,6 +683,7 @@ export function VocabDeckList({
 		setEditingDeckId(null);
 		setSuggestingDeck(null);
 		setDeletingDeck(null);
+		setDeleteSaving(false);
 	}, [targetClassId, normalizedLockedGroupId]);
 
 	const [assigningGroup, setAssigningGroup] = useState<{
@@ -675,9 +692,9 @@ export function VocabDeckList({
 		initialSource: string | null;
 	} | null>(null);
 
-	// Prune selection against visible decks so hidden/filtered decks are never moved implicitly.
+	// Prune selection against visible decks so hidden/filtered decks are never moved or deleted implicitly.
 	useEffect(() => {
-		if (bulkMoveSaving) return;
+		if (bulkMoveSaving || bulkDeleteSaving) return;
 		const visibleIds = new Set(filteredDecks.map((d) => d.id));
 		setSelectedDeckIds((prev) => {
 			if (prev.size === 0) return prev;
@@ -692,13 +709,19 @@ export function VocabDeckList({
 			}
 			return changed ? next : prev;
 		});
-	}, [filteredDecks, bulkMoveSaving]);
+	}, [filteredDecks, bulkMoveSaving, bulkDeleteSaving]);
 
 	useEffect(() => {
 		if (!bulkMoveSaving && !bulkMoveError && selectedDeckIds.size === 0) {
 			setBulkMoveOpen(false);
 		}
 	}, [bulkMoveSaving, bulkMoveError, selectedDeckIds.size]);
+
+	useEffect(() => {
+		if (!bulkDeleteSaving && !bulkDeleteError && selectedDeckIds.size === 0) {
+			setBulkDeleteOpen(false);
+		}
+	}, [bulkDeleteSaving, bulkDeleteError, selectedDeckIds.size]);
 
 	const toggleFolderExpanded = (folderKey: string) => {
 		setCollapsedFolders((prev) => {
@@ -762,10 +785,37 @@ export function VocabDeckList({
 	};
 
 	const openBulkMoveModal = () => {
-		if (selectedDeckIds.size === 0) return;
+		if (bulkMoveSaving || bulkDeleteSaving || selectedDeckIds.size === 0) {
+			return;
+		}
 		setBulkMoveTargetGroupId(activeFilterGroupId);
 		setBulkMoveError(null);
 		setBulkMoveOpen(true);
+	};
+
+	const bulkDeleteCtx = useMemo(
+		() =>
+			resolveVocabBulkDeleteContext({
+				filteredDecks,
+				selectedDeckIds,
+				targetClassId,
+				classNameById,
+			}),
+		[filteredDecks, selectedDeckIds, targetClassId, classNameById],
+	);
+
+	const openBulkDeleteModal = () => {
+		if (bulkMoveSaving || bulkDeleteSaving || selectedDeckIds.size === 0) {
+			return;
+		}
+		setBulkDeleteError(null);
+		setBulkDeleteOpen(true);
+	};
+
+	const clearCopiedIfDeleted = (deletedIds: readonly string[]) => {
+		for (const id of deletedIds) {
+			clearIfMatches("deck", id);
+		}
 	};
 
 	const effectiveBulkMoveGroupId =
@@ -885,6 +935,140 @@ export function VocabDeckList({
 			);
 		} finally {
 			setBulkMoveSaving(false);
+		}
+	};
+
+	const handleBulkDeleteSubmit = async () => {
+		if (bulkDeleteSaving || selectedDeckIds.size === 0) return;
+		const isClassAction = bulkDeleteCtx.isClassContext;
+		const targetDeckIds = filteredDecks
+			.filter((d) => selectedDeckIds.has(d.id))
+			.map((d) => d.id);
+		const batches = chunkBulkDeleteDeckIds(targetDeckIds);
+		if (batches.length === 0) return;
+
+		setBulkDeleteSaving(true);
+		setBulkDeleteError(null);
+		try {
+			if (batches.length === 1 && batches[0]) {
+				const batchIds = batches[0];
+				const res = await dispatch({
+					type: "delete-vocab-decks-bulk",
+					payload: { deckIds: batchIds },
+				});
+				if (res.kind === "refreshed") {
+					clearCopiedIfDeleted(batchIds);
+					setSelectedDeckIds(new Set());
+					setBulkDeleteOpen(false);
+					const count = res.deleted ?? batchIds.length;
+					toast.success(
+						isClassAction
+							? `Đã xoá ${count} bộ từ khỏi lớp.`
+							: `Đã xoá ${count} bộ từ.`,
+					);
+					return;
+				}
+				if (res.kind === "committed") {
+					clearCopiedIfDeleted(batchIds);
+					setSelectedDeckIds(new Set());
+					const msg =
+						"Đã xoá bộ từ nhưng chưa đồng bộ danh sách — vui lòng tải lại trang.";
+					toast.warning(msg);
+					setBulkDeleteError(msg);
+					return;
+				}
+				if (res.kind === "outcome-unknown") {
+					await refresh();
+					const msg =
+						"Không rõ kết quả mạng — hãy kiểm tra danh sách bộ từ trước khi thử lại.";
+					toast.error(msg);
+					setBulkDeleteError(msg);
+					return;
+				}
+				if (res.status === 404) {
+					await refresh();
+					const msg =
+						"Một số bộ từ đã bị xoá hoặc không còn tồn tại — danh sách đã được làm mới. Hãy kiểm tra lại trước khi thử lại.";
+					toast.error(msg);
+					setBulkDeleteError(msg);
+					return;
+				}
+				const msg = res.reason
+					? `Không thể xoá bộ từ (${res.reason}).`
+					: "Không thể xoá bộ từ. Vui lòng thử lại.";
+				toast.error(msg);
+				setBulkDeleteError(msg);
+				return;
+			}
+
+			const remaining = new Set(targetDeckIds);
+			const totalTargetDecks = targetDeckIds.length;
+			let deletedDecks = 0;
+
+			for (const batchIds of batches) {
+				const res = await dispatch(
+					{
+						type: "delete-vocab-decks-bulk",
+						payload: { deckIds: batchIds },
+					},
+					{ skipRefresh: true },
+				);
+
+				if (res.kind === "committed" || res.kind === "refreshed") {
+					clearCopiedIfDeleted(batchIds);
+					for (const id of batchIds) {
+						remaining.delete(id);
+					}
+					deletedDecks += res.deleted ?? batchIds.length;
+					setSelectedDeckIds(new Set(remaining));
+					continue;
+				}
+
+				const isStale404 =
+					res.kind === "definite-failure" && res.status === 404;
+				if (deletedDecks > 0 || res.kind === "outcome-unknown" || isStale404) {
+					await refresh();
+				}
+
+				const msg =
+					deletedDecks > 0
+						? res.kind === "outcome-unknown"
+							? `Đã xoá ${deletedDecks}/${totalTargetDecks} bộ, nhưng không rõ kết quả mạng ở lượt tiếp theo (${remaining.size} bộ còn lại) — hãy kiểm tra danh sách bộ từ trước khi thử lại.`
+							: isStale404
+								? `Đã xoá ${deletedDecks}/${totalTargetDecks} bộ — một số bộ trong ${remaining.size} bộ còn lại đã bị xoá trước đó và danh sách đã được làm mới.`
+								: `Đã xoá ${deletedDecks}/${totalTargetDecks} bộ — còn ${remaining.size} bộ chưa xoá được${
+										res.reason ? ` (${res.reason})` : ""
+									}. Hãy bấm thử lại cho phần còn lại.`
+						: res.kind === "outcome-unknown"
+							? "Không rõ kết quả mạng — hãy kiểm tra danh sách bộ từ trước khi thử lại."
+							: isStale404
+								? "Một số bộ từ đã bị xoá hoặc không còn tồn tại — danh sách đã được làm mới. Hãy kiểm tra lại trước khi thử lại."
+								: res.reason
+									? `Không thể xoá bộ từ (${res.reason}).`
+									: "Không thể xoá bộ từ. Vui lòng thử lại.";
+				toast.error(msg);
+				setBulkDeleteError(msg);
+				return;
+			}
+
+			const refreshed = await refresh();
+			if (!refreshed) {
+				const msg =
+					"Đã xoá bộ từ nhưng chưa xác nhận danh sách — vui lòng tải lại trang.";
+				toast.warning(msg);
+				setBulkDeleteError(msg);
+				return;
+			}
+
+			setSelectedDeckIds(new Set());
+			setBulkDeleteOpen(false);
+			toast.success(
+				isClassAction
+					? `Đã xoá ${deletedDecks} bộ từ khỏi lớp.`
+					: `Đã xoá ${deletedDecks} bộ từ.`,
+			);
+		} finally {
+			setBulkDeleteSaving(false);
 		}
 	};
 
@@ -1010,24 +1194,35 @@ export function VocabDeckList({
 	};
 
 	const handleDeleteConfirm = async () => {
-		if (!deletingDeck) return;
+		if (!deletingDeck || deleteSaving) return;
 		const deletedId = deletingDeck.id;
-		const result = await dispatch({
-			type: "delete-vocab-deck",
-			deckId: deletedId,
-		});
-		if (result.kind === "refreshed") {
-			clearIfMatches("deck", deletedId);
-			toast.success(`Đã xoá bộ từ "${deletingDeck.title}".`);
-		} else if (result.kind === "committed") {
-			clearIfMatches("deck", deletedId);
-			toast.warning(
-				"Đã xoá bộ từ nhưng chưa đồng bộ danh sách — vui lòng tải lại trang.",
-			);
-		} else {
-			toast.error("Không thể xoá bộ từ. Vui lòng thử lại.");
+		const deletedTitle = deletingDeck.title;
+		const isClassDeck = hasClassId({ classId: deletingDeck.classId });
+		setDeleteSaving(true);
+		try {
+			const result = await dispatch({
+				type: "delete-vocab-deck",
+				deckId: deletedId,
+			});
+			if (result.kind === "refreshed") {
+				clearIfMatches("deck", deletedId);
+				toast.success(
+					isClassDeck
+						? `Đã xoá bộ từ "${deletedTitle}" khỏi lớp.`
+						: `Đã xoá bộ từ "${deletedTitle}".`,
+				);
+			} else if (result.kind === "committed") {
+				clearIfMatches("deck", deletedId);
+				toast.warning(
+					"Đã xoá bộ từ nhưng chưa đồng bộ danh sách — vui lòng tải lại trang.",
+				);
+			} else {
+				toast.error("Không thể xoá bộ từ. Vui lòng thử lại.");
+			}
+			setDeletingDeck(null);
+		} finally {
+			setDeleteSaving(false);
 		}
-		setDeletingDeck(null);
 	};
 
 	return (
@@ -1180,6 +1375,7 @@ export function VocabDeckList({
 								type="button"
 								size="sm"
 								variant="secondary"
+								disabled={bulkMoveSaving || bulkDeleteSaving}
 								data-testid="vocab-bulk-select-all"
 								onClick={handleSelectAllFiltered}
 							>
@@ -1190,6 +1386,7 @@ export function VocabDeckList({
 							type="button"
 							size="sm"
 							variant="ghost"
+							disabled={bulkMoveSaving || bulkDeleteSaving}
 							data-testid="vocab-bulk-clear-selection"
 							onClick={handleClearSelection}
 						>
@@ -1198,11 +1395,23 @@ export function VocabDeckList({
 						<Button
 							type="button"
 							size="sm"
+							disabled={bulkMoveSaving || bulkDeleteSaving}
 							data-testid="vocab-bulk-move-btn"
 							onClick={openBulkMoveModal}
 						>
 							<FolderInput aria-hidden="true" className="size-3.5" />
 							Chuyển vào thư mục
+						</Button>
+						<Button
+							type="button"
+							size="sm"
+							variant="danger"
+							disabled={bulkMoveSaving || bulkDeleteSaving}
+							data-testid="vocab-bulk-delete-btn"
+							onClick={openBulkDeleteModal}
+						>
+							<Trash2 aria-hidden="true" className="size-3.5" />
+							{bulkDeleteCtx.isClassContext ? "Xoá khỏi lớp" : "Xoá bộ từ"}
 						</Button>
 					</div>
 				</div>
@@ -1703,12 +1912,19 @@ export function VocabDeckList({
 
 			<Modal
 				open={deletingDeck !== null}
-				onClose={() => setDeletingDeck(null)}
-				title="Xoá bộ từ vựng?"
+				onClose={() => {
+					if (!deleteSaving) setDeletingDeck(null);
+				}}
+				title={
+					deletingDeck && hasClassId({ classId: deletingDeck.classId })
+						? "Xoá bộ từ khỏi lớp?"
+						: "Xoá bộ từ vựng?"
+				}
 				footer={
 					<>
 						<Button
 							variant="secondary"
+							disabled={deleteSaving}
 							onClick={() => setDeletingDeck(null)}
 							type="button"
 						>
@@ -1717,17 +1933,23 @@ export function VocabDeckList({
 						<Button
 							type="button"
 							variant="danger"
+							disabled={deleteSaving}
 							data-testid="vocab-delete-deck-confirm"
 							onClick={() => void handleDeleteConfirm()}
 						>
-							Xoá bộ từ
+							{deleteSaving
+								? "Đang xoá..."
+								: deletingDeck && hasClassId({ classId: deletingDeck.classId })
+									? "Xoá khỏi lớp"
+									: "Xoá bộ từ"}
 						</Button>
 					</>
 				}
 			>
 				<p className="text-muted-foreground text-sm">
-					Bộ từ "{deletingDeck?.title}" và toàn bộ từ vựng, tiến độ học của học
-					sinh trên bộ này sẽ bị xoá vĩnh viễn. Lịch sử ôn tập không bị mất.
+					{deletingDeck && hasClassId({ classId: deletingDeck.classId })
+						? `Bộ từ "${deletingDeck.title}" và tiến độ học của học sinh trên bản sao trong lớp sẽ bị xoá vĩnh viễn. Bản gốc trong Ngân hàng riêng / Thư viện (nếu có) và lịch sử ôn tập không bị mất.`
+						: `Bộ từ "${deletingDeck?.title}" và toàn bộ từ vựng, tiến độ học của học sinh trên bộ này sẽ bị xoá vĩnh viễn. Lịch sử ôn tập không bị mất.`}
 				</p>
 			</Modal>
 
@@ -1794,6 +2016,92 @@ export function VocabDeckList({
 							className="text-destructive text-xs"
 						>
 							{bulkMoveError}
+						</p>
+					) : null}
+				</div>
+			</Modal>
+
+			<Modal
+				open={bulkDeleteOpen}
+				onClose={() => {
+					if (!bulkDeleteSaving) {
+						setBulkDeleteOpen(false);
+					}
+				}}
+				title={
+					bulkDeleteCtx.isClassContext
+						? "Xoá bộ từ khỏi lớp?"
+						: "Xoá bộ từ vựng?"
+				}
+				description={
+					bulkDeleteCtx.deckCount > 0
+						? bulkDeleteCtx.isClassContext
+							? bulkDeleteCtx.className
+								? `Đã chọn ${bulkDeleteCtx.deckCount} bộ từ (${bulkDeleteCtx.totalWords} từ) thuộc lớp ${bulkDeleteCtx.className}.`
+								: `Đã chọn ${bulkDeleteCtx.deckCount} bộ từ (${bulkDeleteCtx.totalWords} từ) thuộc lớp học.`
+							: `Đã chọn ${bulkDeleteCtx.deckCount} bộ từ (${bulkDeleteCtx.totalWords} từ).`
+						: undefined
+				}
+				footer={
+					<>
+						<Button
+							type="button"
+							variant="secondary"
+							disabled={bulkDeleteSaving}
+							onClick={() => setBulkDeleteOpen(false)}
+						>
+							Hủy
+						</Button>
+						{selectedDeckIds.size > 0 || !bulkDeleteError ? (
+							<Button
+								type="button"
+								variant="danger"
+								data-testid="vocab-bulk-delete-submit"
+								disabled={bulkDeleteSaving || selectedDeckIds.size === 0}
+								onClick={() => void handleBulkDeleteSubmit()}
+							>
+								{bulkDeleteSaving
+									? "Đang xoá..."
+									: bulkDeleteCtx.isClassContext
+										? `Xoá ${bulkDeleteCtx.deckCount} bộ từ khỏi lớp`
+										: `Xoá ${bulkDeleteCtx.deckCount} bộ từ`}
+							</Button>
+						) : null}
+					</>
+				}
+			>
+				<div data-testid="vocab-bulk-delete-modal" className="space-y-3">
+					<p className="text-muted-foreground text-sm">
+						{bulkDeleteCtx.isClassContext
+							? "Các bộ từ đã chọn và tiến độ học của học sinh trên bản sao trong lớp sẽ bị xoá vĩnh viễn. Bản gốc trong Ngân hàng riêng / Thư viện (nếu có) và lịch sử ôn tập không bị ảnh hưởng."
+							: "Các bộ từ đã chọn cùng toàn bộ từ vựng và tiến độ học của học sinh trên những bộ này sẽ bị xoá vĩnh viễn. Lịch sử ôn tập không bị mất."}
+					</p>
+					{bulkDeleteCtx.deckCount > 0 ? (
+						<div
+							data-testid="vocab-bulk-delete-preview"
+							className="rounded-md border border-border bg-muted/40 px-3 py-2.5 text-sm"
+						>
+							<ul className="space-y-1 text-foreground">
+								{bulkDeleteCtx.previewDecks.map((d) => (
+									<li key={d.id} className="truncate">
+										• {d.title}
+									</li>
+								))}
+							</ul>
+							{bulkDeleteCtx.remainingPreviewCount > 0 ? (
+								<p className="mt-1.5 text-muted-foreground text-xs tabular-nums">
+									và {bulkDeleteCtx.remainingPreviewCount} bộ từ khác
+								</p>
+							) : null}
+						</div>
+					) : null}
+					{bulkDeleteError ? (
+						<p
+							role="alert"
+							data-testid="vocab-bulk-delete-error"
+							className="text-destructive text-xs"
+						>
+							{bulkDeleteError}
 						</p>
 					) : null}
 				</div>

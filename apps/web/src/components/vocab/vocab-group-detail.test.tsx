@@ -457,4 +457,83 @@ describe("VocabGroupDetail (/vocab/groups/$groupId)", () => {
 			screen.getByTestId("vocab-assign-group-source-summary").textContent,
 		).toContain("Ngân hàng riêng");
 	});
+
+	it("bulk removes all decks in class-scoped group detail and renders empty state with single aria-live", async () => {
+		const snap = snapshotFixture({
+			classes: [classRow({ id: "cl-1", name: "IELTS 6.5" })],
+			vocabGroups: [
+				{
+					id: "grp-1",
+					name: "Group A",
+					createdAt: "2026-12-01T00:00:00.000Z",
+					updatedAt: "2026-12-01T00:00:00.000Z",
+				},
+			],
+			vocabDecks: [
+				{
+					id: "d-1",
+					classId: "cl-1",
+					groupId: "grp-1",
+					title: "Deck 1",
+					lang: "en",
+					wordCount: 5,
+					createdAt: "2026-12-01T00:00:00.000Z",
+					sourceLibraryDeckId: null,
+				},
+				{
+					id: "d-2",
+					classId: "cl-1",
+					groupId: "grp-1",
+					title: "Deck 2",
+					lang: "en",
+					wordCount: 7,
+					createdAt: "2026-12-01T01:00:00.000Z",
+					sourceLibraryDeckId: null,
+				},
+			],
+		});
+		const server = startKernelServer(snap, (req, srv) => {
+			if (
+				req.method === "POST" &&
+				req.path === "/api/kernel/vocab/decks/delete-bulk"
+			) {
+				const body = req.body as { deckIds: string[] };
+				const idSet = new Set(body.deckIds);
+				const before = srv.snapshot.vocabDecks.length;
+				srv.snapshot.vocabDecks = srv.snapshot.vocabDecks.filter(
+					(d) => !idSet.has(d.id),
+				);
+				return {
+					status: 200,
+					body: { deleted: before - srv.snapshot.vocabDecks.length },
+				};
+			}
+			return undefined;
+		});
+
+		const view = renderWithKernel(
+			<VocabGroupDetailHarness
+				groupId="grp-1"
+				initialSearch={{ classId: "cl-1" }}
+			/>,
+		);
+
+		const selectAll = await screen.findByTestId(
+			"vocab-group-detail-select-all",
+		);
+		fireEvent.click(selectAll);
+		expect(screen.getByTestId("vocab-bulk-delete-btn").textContent).toContain(
+			"Xoá khỏi lớp",
+		);
+		fireEvent.click(screen.getByTestId("vocab-bulk-delete-btn"));
+		fireEvent.click(screen.getByTestId("vocab-bulk-delete-submit"));
+
+		await waitFor(() => {
+			expect(screen.getByTestId("vocab-deck-group-filter-empty")).toBeDefined();
+		});
+		expect(server.snapshot.vocabDecks).toHaveLength(0);
+		expect(
+			view.container.querySelectorAll('[aria-live="polite"]'),
+		).toHaveLength(1);
+	});
 });

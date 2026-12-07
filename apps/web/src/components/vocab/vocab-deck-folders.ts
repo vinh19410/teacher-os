@@ -1,6 +1,7 @@
 import {
 	type KernelVocabDeckRow,
 	type KernelVocabGroupRow,
+	VOCAB_DECK_BULK_DELETE_MAX,
 	VOCAB_DECK_BULK_GROUP_MAX,
 } from "@teacher-os/api/contracts";
 
@@ -219,10 +220,9 @@ export function groupTeacherVocabDecks(
 	return sections;
 }
 
-/** Khử trùng `deckIds` và chia thành từng lô tối đa 50 bộ từ (giới hạn `POST /decks/move-group`). */
-export function chunkBulkMoveDeckIds(
+function dedupeAndChunkDeckIds(
 	deckIds: ReadonlyArray<string>,
-	maxPerBatch: number = VOCAB_DECK_BULK_GROUP_MAX,
+	maxPerBatch: number,
 ): string[][] {
 	const limit = Math.max(1, Math.trunc(maxPerBatch));
 	const unique = [...new Set(deckIds)];
@@ -232,6 +232,91 @@ export function chunkBulkMoveDeckIds(
 		chunks.push(unique.slice(i, i + limit));
 	}
 	return chunks;
+}
+
+/** Khử trùng `deckIds` và chia thành từng lô tối đa 50 bộ từ (giới hạn `POST /decks/move-group`). */
+export function chunkBulkMoveDeckIds(
+	deckIds: ReadonlyArray<string>,
+	maxPerBatch: number = VOCAB_DECK_BULK_GROUP_MAX,
+): string[][] {
+	return dedupeAndChunkDeckIds(deckIds, maxPerBatch);
+}
+
+/** Khử trùng `deckIds` và chia thành từng lô tối đa 50 bộ từ (giới hạn `POST /decks/delete-bulk`). */
+export function chunkBulkDeleteDeckIds(
+	deckIds: ReadonlyArray<string>,
+	maxPerBatch: number = VOCAB_DECK_BULK_DELETE_MAX,
+): string[][] {
+	return dedupeAndChunkDeckIds(deckIds, maxPerBatch);
+}
+
+export interface VocabBulkDeleteContext {
+	isClassContext: boolean;
+	className: string | null;
+	deckCount: number;
+	totalWords: number;
+	previewDecks: Array<{ id: string; title: string }>;
+	remainingPreviewCount: number;
+}
+
+/**
+ * Xác định ngữ cảnh xoá hàng loạt (lớp học vs ngân hàng/hỗn hợp), tên lớp (nếu chọn cùng 1 lớp),
+ * tổng số từ và danh sách xem trước tối đa `previewLimit` bộ từ.
+ */
+export function resolveVocabBulkDeleteContext(opts: {
+	filteredDecks: ReadonlyArray<KernelVocabDeckRow>;
+	selectedDeckIds: ReadonlySet<string>;
+	targetClassId: string | null;
+	classNameById: ReadonlyMap<string, string>;
+	previewLimit?: number;
+}): VocabBulkDeleteContext {
+	const {
+		filteredDecks,
+		selectedDeckIds,
+		targetClassId,
+		classNameById,
+		previewLimit = 5,
+	} = opts;
+	const selectedDecks = filteredDecks.filter((d) => selectedDeckIds.has(d.id));
+	let isClassContext = false;
+	let className: string | null = null;
+
+	if (targetClassId !== null) {
+		isClassContext = true;
+		className = classNameById.get(targetClassId) ?? null;
+	} else if (selectedDecks.length > 0 && selectedDecks.every(hasClassId)) {
+		isClassContext = true;
+		const distinctClassIds = new Set(
+			selectedDecks
+				.map((d) => d.classId)
+				.filter((id): id is string => typeof id === "string" && id.length > 0),
+		);
+		if (distinctClassIds.size === 1) {
+			const [onlyClassId] = distinctClassIds;
+			if (onlyClassId) {
+				className = classNameById.get(onlyClassId) ?? null;
+			}
+		}
+	}
+
+	const totalWords = selectedDecks.reduce((sum, d) => sum + d.wordCount, 0);
+	const clampedLimit = Math.max(0, Math.trunc(previewLimit));
+	const previewDecks = selectedDecks
+		.slice(0, clampedLimit)
+		.map((d) => ({ id: d.id, title: d.title }));
+	const remainingPreviewCount = Math.max(
+		0,
+		selectedDecks.length - previewDecks.length,
+	);
+
+	return {
+		isClassContext,
+		className,
+		deckCount: selectedDecks.length,
+		totalWords,
+		previewDecks,
+		remainingPreviewCount,
+	};
 }
 
 /**

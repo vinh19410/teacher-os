@@ -5,8 +5,10 @@ import {
 	serializeVocabSynonyms,
 	VOCAB_CSV_IMPORT_MAX_DECKS,
 	VOCAB_CSV_IMPORT_MAX_WORDS_PER_REQUEST,
+	VOCAB_DECK_BULK_DELETE_MAX,
 	VOCAB_DECK_BULK_GROUP_MAX,
 	VOCAB_ERROR_CODES,
+	type VocabDeckBulkDeleteResponse,
 	type VocabDeckBulkGroupResponse,
 	type VocabDeckCsvImportItem,
 	type VocabEntryType,
@@ -16,8 +18,10 @@ import {
 } from "@teacher-os/api/contracts";
 import {
 	classTable,
+	vocabCard,
 	vocabDeck,
 	vocabGroup,
+	vocabSuggestion,
 	vocabWord,
 } from "@teacher-os/db/schema/index";
 import {
@@ -29,11 +33,15 @@ import {
 	inArray,
 	isNotNull,
 	isNull,
+	notLike,
+	or,
 	type SQL,
 	sql,
 } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import type { Db } from "../../app";
+import type { MediaStore } from "../media-store";
+import { deleteUnreferencedVocabMediaKeys } from "./vocab-media";
 
 /**
  * Giới hạn số dòng `vocab_word` mỗi câu INSERT (6 * 16 = 96 < 100 biến bind của D1).
@@ -1290,6 +1298,130 @@ export async function moveVocabDecksToGroup(
 		data: {
 			updated: updatedRows.length,
 			groupId: input.groupId,
+		},
+	};
+}
+
+/**
+ * Xoá hàng loạt tối đa 50 bộ từ vựng trong org trong 1 `db.batch` tường minh
+ * (`vocab_card` trừ `libword-%`, `vocab_suggestion`, `vocab_word`, `vocab_deck`),
+ * bảo toàn `vocab_review_log`, bản gốc đã clone/cũ, và dọn media R2 không còn tham chiếu.
+ */
+export async function deleteVocabDecks(
+	db: Db,
+	orgId: string,
+	input: {
+		deckIds: readonly string[];
+	},
+	deps?: {
+		mediaStore?: MediaStore;
+		runInBackground?: (promise: Promise<unknown>) => void;
+	},
+): Promise<VocabServiceResult<VocabDeckBulkDeleteResponse>> {
+	const uniqueDeckIds = [
+		...new Set(input.deckIds.map((id) => id.trim())),
+	].filter((id) => id.length > 0);
+	if (
+		uniqueDeckIds.length === 0 ||
+		uniqueDeckIds.length > VOCAB_DECK_BULK_DELETE_MAX
+	) {
+		return {
+			ok: false,
+			status: 400,
+			error: "invalid deckIds",
+		};
+	}
+
+	const existingDecks = await db
+		.select({ id: vocabDeck.id })
+		.from(vocabDeck)
+		.where(
+			and(eq(vocabDeck.orgId, orgId), inArray(vocabDeck.id, uniqueDeckIds)),
+		);
+
+	if (existingDecks.length !== uniqueDeckIds.length) {
+		return {
+			ok: false,
+			status: 404,
+			error: "deck not found",
+			code: VOCAB_ERROR_CODES.DECK_NOT_FOUND,
+		};
+	}
+
+	const mediaWords = await db
+		.select({
+			audioKey: vocabWord.audioKey,
+			imageKey: vocabWord.imageKey,
+		})
+		.from(vocabWord)
+		.where(
+			and(
+				inArray(vocabWord.deckId, uniqueDeckIds),
+				or(isNotNull(vocabWord.audioKey), isNotNull(vocabWord.imageKey)),
+			),
+		);
+
+	const [, , , deletedDecks] = await db.batch([
+		db
+			.delete(vocabCard)
+			.where(
+				and(
+					notLike(vocabCard.wordId, "libword-%"),
+					inArray(
+						vocabCard.wordId,
+						db
+							.select({ id: vocabWord.id })
+							.from(vocabWord)
+							.where(inArray(vocabWord.deckId, uniqueDeckIds)),
+					),
+				),
+			),
+		db
+			.delete(vocabSuggestion)
+			.where(
+				and(
+					eq(vocabSuggestion.orgId, orgId),
+					inArray(vocabSuggestion.deckId, uniqueDeckIds),
+				),
+			),
+		db.delete(vocabWord).where(inArray(vocabWord.deckId, uniqueDeckIds)),
+		db
+			.delete(vocabDeck)
+			.where(
+				and(eq(vocabDeck.orgId, orgId), inArray(vocabDeck.id, uniqueDeckIds)),
+			)
+			.returning({ id: vocabDeck.id }),
+	]);
+
+	if (deletedDecks.length === 0) {
+		return {
+			ok: false,
+			status: 404,
+			error: "deck not found",
+			code: VOCAB_ERROR_CODES.DECK_NOT_FOUND,
+		};
+	}
+
+	if (mediaWords.length > 0 && deps?.mediaStore) {
+		const cleanupPromise = deleteUnreferencedVocabMediaKeys(
+			db,
+			deps.mediaStore,
+			{
+				audioKeys: mediaWords.map((w) => w.audioKey),
+				imageKeys: mediaWords.map((w) => w.imageKey),
+			},
+		);
+		if (deps.runInBackground) {
+			deps.runInBackground(cleanupPromise);
+		} else {
+			await cleanupPromise;
+		}
+	}
+
+	return {
+		ok: true,
+		data: {
+			deleted: deletedDecks.length,
 		},
 	};
 }

@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import {
 	areAllSelectedDecksInGroup,
 	buildTargetVocabDeckProvenance,
+	chunkBulkDeleteDeckIds,
 	chunkBulkMoveDeckIds,
 	groupTeacherVocabDecks,
 	hasClassId,
@@ -13,6 +14,7 @@ import {
 	pickDefaultGroupSourceKey,
 	resolveGroupSourceBuckets,
 	resolveTeacherVocabSourceScope,
+	resolveVocabBulkDeleteContext,
 } from "./vocab-deck-folders";
 
 function makeDeck(
@@ -313,5 +315,129 @@ describe("vocab-deck-folders helpers", () => {
 			),
 		).toBe("independent");
 		expect(pickDefaultGroupSourceKey([])).toBe("");
+	});
+
+	it("dedupes and chunks bulk delete deckIds by 50", () => {
+		const ids = [
+			...Array.from({ length: 60 }, (_, i) => `del-${i + 1}`),
+			"del-1",
+			"del-2",
+		];
+		const chunks = chunkBulkDeleteDeckIds(ids);
+		expect(chunks).toHaveLength(2);
+		expect(chunks[0]).toHaveLength(50);
+		expect(chunks[1]).toHaveLength(10);
+		expect(chunks[1]).toEqual(
+			Array.from({ length: 10 }, (_, i) => `del-${i + 51}`),
+		);
+		expect(chunkBulkDeleteDeckIds([])).toEqual([]);
+	});
+
+	it("resolves bulk delete context across class mode, hub single-class, hub multi-class, independent, mixed, and preview truncation", () => {
+		const classNameById = new Map([
+			["cl-1", "IELTS 6.5"],
+			["cl-2", "TOEIC 750"],
+		]);
+		const decks = [
+			makeDeck({ id: "d1", classId: "cl-1", title: "D1", wordCount: 10 }),
+			makeDeck({ id: "d2", classId: "cl-1", title: "D2", wordCount: 15 }),
+			makeDeck({ id: "d3", classId: "cl-2", title: "D3", wordCount: 20 }),
+			makeDeck({ id: "d4", classId: null, title: "Hub1", wordCount: 5 }),
+			makeDeck({ id: "d5", classId: "cl-1", title: "D5", wordCount: 12 }),
+			makeDeck({ id: "d6", classId: "cl-1", title: "D6", wordCount: 8 }),
+			makeDeck({ id: "d7", classId: "cl-1", title: "D7", wordCount: 7 }),
+		];
+
+		// (a) Class mode (targetClassId != null) with >5 decks -> preview capped at 5
+		const classCtx = resolveVocabBulkDeleteContext({
+			filteredDecks: decks.filter((d) => d.classId === "cl-1"),
+			selectedDeckIds: new Set(["d1", "d2", "d5", "d6", "d7", "hidden-other"]),
+			targetClassId: "cl-1",
+			classNameById,
+		});
+		expect(classCtx).toEqual({
+			isClassContext: true,
+			className: "IELTS 6.5",
+			deckCount: 5,
+			totalWords: 52,
+			previewDecks: [
+				{ id: "d1", title: "D1" },
+				{ id: "d2", title: "D2" },
+				{ id: "d5", title: "D5" },
+				{ id: "d6", title: "D6" },
+				{ id: "d7", title: "D7" },
+			],
+			remainingPreviewCount: 0,
+		});
+
+		const truncatedCtx = resolveVocabBulkDeleteContext({
+			filteredDecks: decks.filter((d) => d.classId === "cl-1"),
+			selectedDeckIds: new Set(["d1", "d2", "d5", "d6", "d7"]),
+			targetClassId: "cl-1",
+			classNameById,
+			previewLimit: 3,
+		});
+		expect(truncatedCtx.previewDecks).toHaveLength(3);
+		expect(truncatedCtx.remainingPreviewCount).toBe(2);
+
+		// (b) Hub mode with all selected decks in 1 class
+		expect(
+			resolveVocabBulkDeleteContext({
+				filteredDecks: decks,
+				selectedDeckIds: new Set(["d1", "d2"]),
+				targetClassId: null,
+				classNameById,
+			}),
+		).toMatchObject({
+			isClassContext: true,
+			className: "IELTS 6.5",
+			deckCount: 2,
+			totalWords: 25,
+		});
+
+		// (c) Hub mode with selected decks across 2 classes -> isClassContext true, className null
+		expect(
+			resolveVocabBulkDeleteContext({
+				filteredDecks: decks,
+				selectedDeckIds: new Set(["d1", "d3"]),
+				targetClassId: null,
+				classNameById,
+			}),
+		).toMatchObject({
+			isClassContext: true,
+			className: null,
+			deckCount: 2,
+			totalWords: 30,
+		});
+
+		// (d) Hub mode with independent decks -> isClassContext false
+		expect(
+			resolveVocabBulkDeleteContext({
+				filteredDecks: decks,
+				selectedDeckIds: new Set(["d4"]),
+				targetClassId: null,
+				classNameById,
+			}),
+		).toMatchObject({
+			isClassContext: false,
+			className: null,
+			deckCount: 1,
+			totalWords: 5,
+		});
+
+		// (e) Hub mode with mixed class + independent decks -> isClassContext false
+		expect(
+			resolveVocabBulkDeleteContext({
+				filteredDecks: decks,
+				selectedDeckIds: new Set(["d1", "d4"]),
+				targetClassId: null,
+				classNameById,
+			}),
+		).toMatchObject({
+			isClassContext: false,
+			className: null,
+			deckCount: 2,
+			totalWords: 15,
+		});
 	});
 });

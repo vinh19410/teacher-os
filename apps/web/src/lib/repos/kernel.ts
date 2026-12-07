@@ -392,6 +392,11 @@ export function kernelCommand(action: KernelAction): KernelRequest {
 				path: "/api/kernel/vocab/decks/delete",
 				body: { deckId: action.deckId },
 			};
+		case "delete-vocab-decks-bulk":
+			return {
+				path: "/api/kernel/vocab/decks/delete-bulk",
+				body: { ...action.payload },
+			};
 		case "upsert-vocab-word":
 			return {
 				path: "/api/kernel/vocab/words/upsert",
@@ -493,6 +498,7 @@ export interface KernelCommandPayload {
 	updated?: number;
 	skipped?: number;
 	added?: number;
+	deleted?: number;
 	duplicates?: string[];
 	inviteEmailSent?: boolean;
 	makeupDate?: string | null;
@@ -537,6 +543,7 @@ export interface KernelWriteEnvelope {
 	updated?: number;
 	skipped?: number;
 	added?: number;
+	deleted?: number;
 	duplicates?: string[];
 	inviteEmailSent?: boolean;
 	makeupDate?: string | null;
@@ -552,6 +559,7 @@ function parseWriteEnvelope(json: unknown): KernelWriteEnvelope {
 	if (typeof record.updated === "number") envelope.updated = record.updated;
 	if (typeof record.skipped === "number") envelope.skipped = record.skipped;
 	if (typeof record.added === "number") envelope.added = record.added;
+	if (typeof record.deleted === "number") envelope.deleted = record.deleted;
 	if (
 		Array.isArray(record.duplicates) &&
 		record.duplicates.every((item): item is string => typeof item === "string")
@@ -987,6 +995,7 @@ export function createKernelCommandBus(
 			updated,
 			skipped,
 			added,
+			deleted,
 			duplicates,
 			inviteEmailSent,
 			makeupDate,
@@ -996,6 +1005,7 @@ export function createKernelCommandBus(
 			updated,
 			skipped,
 			...(added !== undefined ? { added } : {}),
+			...(deleted !== undefined ? { deleted } : {}),
 			duplicates,
 			...(inviteEmailSent !== undefined ? { inviteEmailSent } : {}),
 			...(makeupDate !== undefined ? { makeupDate } : {}),
