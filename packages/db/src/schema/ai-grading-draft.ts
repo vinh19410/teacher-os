@@ -36,12 +36,14 @@ export const aiGradingDraft = sqliteTable(
 		skill: text("skill").notNull(),
 		/** Xem máy trạng thái ở comment đầu file. */
 		status: text("status").notNull().default("ai_processing"),
-		/** Điểm gợi ý AI: JSON `{criterion: band}` theo `criteriaForSkill` —
+		/** Điểm gợi ý AI: JSON `{criterion: score}` theo `criteriaForSkill` —
 		 * cùng key với `quiz_attempt.grade_scores` để publish không đổi shape. */
 		aiScores: text("ai_scores", { mode: "json" }).$type<Record<
 			string,
 			number
 		> | null>(),
+		/** Thang chấm của draft: "ielts" (mặc định) | "communication_100". */
+		gradeScale: text("grade_scale").notNull().default("ielts"),
 		aiFeedback: text("ai_feedback").notNull().default(""),
 		/** Điểm/nhận xét giáo viên đã "Lưu bản nháp" — điền sẵn form chấm. */
 		reviewedScores: text("reviewed_scores", { mode: "json" }).$type<Record<

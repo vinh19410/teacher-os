@@ -1,6 +1,12 @@
 import { z } from "zod";
 import type { KernelEventRow } from "./event-contracts";
-import { AUTO_GRADABLE_SKILLS, isBandStep } from "./lib/ielts-band";
+import {
+	AUTO_GRADABLE_SKILLS,
+	GRADING_SCALES,
+	type GradingScale,
+	isBandStep,
+	isCommunicationScore,
+} from "./lib/ielts-band";
 import { CLOZE_MARKER_SOURCE } from "./lib/infer-question-types";
 import {
 	ASSIGNMENT_WORD_BANK_ITEM_MAX,
@@ -23,6 +29,7 @@ import {
 import { isEmptyRichText, richTextField } from "./rich-text";
 
 export * from "./event-contracts";
+export { GRADING_SCALES, type GradingScale } from "./lib/ielts-band";
 export {
 	ASSIGNMENT_WORD_BANK_ITEM_MAX,
 	ASSIGNMENT_WORD_BANK_MAX,
@@ -2447,8 +2454,10 @@ export interface KernelClassAssignmentRow {
 		attemptId: string | null;
 		/** ISO datetime lần chấm gần nhất — null khi chưa chấm. */
 		gradedAt: string | null;
-		/** Band tổng (ieltsOverallBand) — null khi chưa chấm. */
+		/** Band tổng (ieltsOverallBand) hoặc điểm tổng Giao tiếp (0–100) — null khi chưa chấm. */
 		band: number | null;
+		/** Phương thức chấm của lần chấm hiện tại ("ielts" | "communication_100"); optional cho tương thích ngược. */
+		gradeScale?: GradingScale | null;
 		/** Số câu đúng tự chấm — null khi chưa nộp hoặc đề không có câu trắc nghiệm. */
 		correctCount?: number | null;
 		/** Tổng số câu trong questionsSnapshot lúc làm bài — null khi chưa nộp hoặc đề không có câu trắc nghiệm. */
@@ -2824,6 +2833,12 @@ export const studentAssignmentSchema = z.object({
 	studyPackPosition: z.number().int().min(0).nullable().optional(),
 	/** Loại lớp chứa bài tập ("ielts" | "communication"); optional cho tương thích ngược. */
 	classType: z.enum(CLASS_TYPES).optional(),
+	/** Thang chấm của bài tập ("ielts" | "communication_100"); optional cho tương thích ngược. */
+	gradeScale: z.enum(GRADING_SCALES).optional(),
+	/** Điểm tổng Giao tiếp (0–100) khi lớp Giao tiếp chấm theo thang 100. */
+	gradeScore: z.number().nullable().optional(),
+	/** Điểm từng tiêu chí thang 100 khi lớp Giao tiếp chấm theo thang 100. */
+	gradeCriteria: z.record(z.string(), z.number()).nullable().optional(),
 });
 export type StudentAssignment = z.infer<typeof studentAssignmentSchema>;
 
@@ -3282,10 +3297,15 @@ export type QuizAttemptMedia = z.infer<typeof quizAttemptMediaSchema>;
 
 /** Nhận xét giáo viên cho bài Writing/Speaking — plain text. */
 export const QUIZ_FEEDBACK_MAX = 5000;
+export const gradingScaleSchema = z.enum(GRADING_SCALES);
 /** Điểm một tiêu chí IELTS: 0–9, bước 0.5. */
 export const bandScoreSchema = z
 	.number()
 	.refine(isBandStep, "band step 0.5 in 0..9");
+/** Điểm một tiêu chí Giao tiếp: số nguyên 0–100. */
+export const communicationScoreSchema = z
+	.number()
+	.refine(isCommunicationScore, "communication score integer 0..100");
 
 /**
  * Chấm nháp AI Writing/Speaking (TOS-30 #478). Trạng thái của bảng
@@ -3333,6 +3353,8 @@ export const aiGradingDraftViewSchema = z
 		errorCode: z.string().nullable(),
 		/** ISO datetime "Chốt trả bài"; null khi chưa publish. */
 		publishedAt: z.string().nullable(),
+		/** Thang chấm của draft ("ielts" | "communication_100"); optional khi là IELTS để giữ nguyên payload cũ. */
+		gradeScale: gradingScaleSchema.optional(),
 	})
 	.strict();
 export type AiGradingDraftView = z.infer<typeof aiGradingDraftViewSchema>;
@@ -3365,6 +3387,22 @@ export const speakingGradeScoresSchema = z
 		pronunciation: bandScoreSchema,
 	})
 	.strict();
+export const writingCommunicationScoresSchema = z
+	.object({
+		task: communicationScoreSchema,
+		coherence: communicationScoreSchema,
+		lexical: communicationScoreSchema,
+		grammar: communicationScoreSchema,
+	})
+	.strict();
+export const speakingCommunicationScoresSchema = z
+	.object({
+		fluency: communicationScoreSchema,
+		lexical: communicationScoreSchema,
+		grammar: communicationScoreSchema,
+		pronunciation: communicationScoreSchema,
+	})
+	.strict();
 /** POST /api/grading/:attemptId/grade — scores validate theo skill ở server. */
 export const quizGradeInputSchema = z
 	.object({
@@ -3385,6 +3423,8 @@ export const quizAttemptGradeSchema = z
 		feedback: z.string(),
 		/** ISO datetime lần lưu gần nhất. */
 		gradedAt: z.string(),
+		/** Thang chấm ("ielts" | "communication_100"); optional khi là IELTS để giữ nguyên wire cũ. */
+		scale: gradingScaleSchema.optional(),
 	})
 	.strict();
 export type QuizAttemptGrade = z.infer<typeof quizAttemptGradeSchema>;
@@ -3466,6 +3506,10 @@ export const teacherSubmissionSchema = z
 			})
 			.strict()
 			.optional(),
+		/** Loại lớp ("communication" khi thuộc lớp Giao tiếp); optional để giữ nguyên payload IELTS. */
+		classType: z.enum(CLASS_TYPES).optional(),
+		/** Phương thức chấm của bài này ("communication_100" khi thuộc lớp Giao tiếp). */
+		gradingScale: gradingScaleSchema.optional(),
 	})
 	.strict();
 export type TeacherSubmission = z.infer<typeof teacherSubmissionSchema>;
@@ -3491,6 +3535,8 @@ export const gradingQueueItemSchema = z
 		aiStatus: z.enum(AI_GRADING_STATUSES).nullable().optional(),
 		/** TOS-32: chế độ chấm nháp AI ("standard" | "quick"); `null` khi bài không có draft. */
 		aiGradingMode: z.enum(AI_GRADING_MODES).nullable().optional(),
+		/** Loại lớp ("communication" khi thuộc lớp Giao tiếp); optional để giữ nguyên payload IELTS. */
+		classType: z.enum(CLASS_TYPES).optional(),
 	})
 	.strict();
 export type GradingQueueItem = z.infer<typeof gradingQueueItemSchema>;

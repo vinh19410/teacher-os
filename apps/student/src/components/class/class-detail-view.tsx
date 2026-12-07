@@ -5,6 +5,10 @@ import {
 	type StudentClassDetail,
 } from "@teacher-os/api/contracts";
 import {
+	formatCommunicationScore,
+	isCommunicationScore,
+} from "@teacher-os/api/lib/ielts-band";
+import {
 	BackButtonIcon,
 	backButtonVariants,
 } from "@teacher-os/ui/components/back-button";
@@ -74,6 +78,9 @@ interface ClassRingStats {
 	/** Band trung bình các bài đã chấm (thang 9); null khi chưa có bài chấm. */
 	averageBand: number | null;
 	gradedCount: number;
+	/** Điểm trung bình thang 100 cho lớp giao tiếp; null khi chưa có bài chấm thang 100. */
+	averageCommunicationScore: number | null;
+	commGradedCount: number;
 }
 
 function computeRingStats(detail: StudentClassDetail): ClassRingStats {
@@ -92,7 +99,11 @@ function computeRingStats(detail: StudentClassDetail): ClassRingStats {
 		(l) => l.status !== "holiday" && !isExcusedShift(l),
 	);
 	const submitted = detail.assignments.filter(
-		(a) => a.submittedAt != null || a.gradedAt != null || a.scores != null,
+		(a) =>
+			a.submittedAt != null ||
+			a.gradedAt != null ||
+			a.gradeScore != null ||
+			a.scores != null,
 	);
 	const gradedBands = detail.assignments
 		.map((a) => calculateIeltsBand(a.scores))
@@ -100,6 +111,18 @@ function computeRingStats(detail: StudentClassDetail): ClassRingStats {
 	const averageBand =
 		gradedBands.length > 0
 			? gradedBands.reduce((sum, b) => sum + b, 0) / gradedBands.length
+			: null;
+	const commScores = detail.assignments
+		.filter(
+			(a) =>
+				a.gradeScale === "communication_100" &&
+				a.gradeScore != null &&
+				isCommunicationScore(a.gradeScore),
+		)
+		.map((a) => a.gradeScore as number);
+	const averageCommunicationScore =
+		commScores.length > 0
+			? commScores.reduce((sum, s) => sum + s, 0) / commScores.length
 			: null;
 	return {
 		held: heldLessons.length,
@@ -109,6 +132,8 @@ function computeRingStats(detail: StudentClassDetail): ClassRingStats {
 		assignmentsTotal: detail.assignments.length,
 		averageBand,
 		gradedCount: gradedBands.length,
+		averageCommunicationScore,
+		commGradedCount: commScores.length,
 	};
 }
 
@@ -166,6 +191,7 @@ function TodoBanner({
 				a.source === "class_assignment" &&
 				a.submittedAt == null &&
 				a.gradedAt == null &&
+				a.gradeScore == null &&
 				a.scores == null &&
 				isClassAssignmentDueNow(a, todayISO),
 		)
@@ -364,15 +390,8 @@ export function ClassDetailView({
 			<ClassInfoCard detail={detail} />
 
 			{/* Dải Ring số liệu (design StudentClassDetail): tiến độ vòng tròn
-			 * cho buổi học, chuyên cần, bài tập, band trung bình (chỉ lớp dùng Band). */}
-			<div
-				className={cn(
-					"mb-8 grid gap-4",
-					showBand
-						? "grid-cols-2 lg:grid-cols-4"
-						: "grid-cols-1 sm:grid-cols-3",
-				)}
-			>
+			 * cho buổi học, chuyên cần, bài tập, và band/điểm trung bình. */}
+			<div className="mb-8 grid grid-cols-2 gap-4 lg:grid-cols-4">
 				<RingStat
 					icon={BookOpen}
 					value={stats.held}
@@ -397,7 +416,7 @@ export function ClassDetailView({
 					label="Bài tập"
 					sub="Đã hoàn thành"
 				/>
-				{showBand && (
+				{showBand ? (
 					<RingStat
 						icon={Target}
 						value={stats.averageBand ?? 0}
@@ -407,6 +426,21 @@ export function ClassDetailView({
 						}
 						label="Band trung bình"
 						sub={`Trên ${stats.gradedCount} bài đã chấm`}
+					/>
+				) : (
+					<RingStat
+						icon={Target}
+						value={stats.averageCommunicationScore ?? 0}
+						max={100}
+						display={
+							stats.averageCommunicationScore != null
+								? formatCommunicationScore(
+										Math.round(stats.averageCommunicationScore),
+									)
+								: "—"
+						}
+						label="Điểm trung bình"
+						sub={`Trên ${stats.commGradedCount} bài đã chấm`}
 					/>
 				)}
 			</div>

@@ -9,7 +9,10 @@ import {
 	type HistoryWeekResponse,
 	type HistoryWeekRow,
 } from "@teacher-os/api/contracts";
-import { formatBand } from "@teacher-os/api/lib/ielts-band";
+import {
+	formatOverallGradeBadge,
+	gradeScaleOf,
+} from "@teacher-os/api/lib/ielts-band";
 import {
 	addDaysISO,
 	mondayOfISO,
@@ -20,6 +23,7 @@ import {
 	assignmentPrompt,
 	assignmentTest,
 	classAssignment,
+	classTable,
 	quizAttempt,
 	vocabReviewLog,
 } from "@teacher-os/db/schema/index";
@@ -65,9 +69,11 @@ type AttemptSourceRow = {
 	startedAt: Date;
 	correctCount: number | null;
 	gradeScores: Record<string, number> | null;
+	gradeScale: string;
 	gradedAt: Date | null;
 	questionsSnapshot: string;
 	writingPart: string | null;
+	classType: string | null;
 };
 
 /** Nhóm vocab theo ngày — n thẻ đã ôn + tổng phút trong ngày. */
@@ -123,6 +129,7 @@ function attemptMinutes(row: AttemptSourceRow): number {
 function entryGradeOf(row: AttemptSourceRow): EntryGrade {
 	const graded = toQuizAttemptGrade({
 		gradeScores: row.gradeScores,
+		gradeScale: row.gradeScale,
 		gradeFeedback: "",
 		gradedAt: row.gradedAt,
 	});
@@ -133,17 +140,27 @@ function entryGradeOf(row: AttemptSourceRow): EntryGrade {
 				? `${row.correctCount}/${total}`
 				: null;
 		if (graded) {
-			const band = formatBand(graded.band);
+			const scale = gradeScaleOf(graded);
+			if (row.classType === "communication" && scale !== "communication_100") {
+				return { score: objScore, status: "graded" };
+			}
+			const badge = formatOverallGradeBadge(graded.band, scale);
 			return {
-				score: objScore ? `${objScore} · Band ${band}` : `Band ${band}`,
+				score: objScore ? `${objScore} · ${badge}` : badge,
 				status: "graded",
 			};
 		}
 		return { score: objScore, status: "awaiting" };
 	}
 	if (graded) {
-		const band = formatBand(graded.band);
-		return { score: `Band ${band}`, status: "graded" };
+		const scale = gradeScaleOf(graded);
+		if (row.classType === "communication" && scale !== "communication_100") {
+			return { score: null, status: "graded" };
+		}
+		return {
+			score: formatOverallGradeBadge(graded.band, scale),
+			status: "graded",
+		};
 	}
 	if (row.skill === "writing" || row.skill === "speaking") {
 		return { score: null, status: "awaiting" };
@@ -246,6 +263,7 @@ async function attemptRows(
 		startedAt: quizAttempt.startedAt,
 		correctCount: quizAttempt.correctCount,
 		gradeScores: quizAttempt.gradeScores,
+		gradeScale: quizAttempt.gradeScale,
 		gradedAt: quizAttempt.gradedAt,
 		questionsSnapshot: quizAttempt.questionsSnapshot,
 	};
@@ -258,6 +276,7 @@ async function attemptRows(
 			skill: assignmentTest.skill,
 			title: assignmentTest.title,
 			writingPart: sql<string | null>`NULL`,
+			classType: sql<string | null>`NULL`,
 		})
 		.from(quizAttempt)
 		.innerJoin(
@@ -285,6 +304,7 @@ async function attemptRows(
 			skill: assignmentPrompt.skill,
 			title: classAssignment.title,
 			writingPart: assignmentPrompt.writingPart,
+			classType: classTable.type,
 		})
 		.from(quizAttempt)
 		.innerJoin(
@@ -299,6 +319,13 @@ async function attemptRows(
 			and(
 				eq(assignmentPrompt.id, classAssignment.promptId),
 				eq(assignmentPrompt.orgId, orgId),
+			),
+		)
+		.leftJoin(
+			classTable,
+			and(
+				eq(classTable.id, classAssignment.classId),
+				eq(classTable.orgId, orgId),
 			),
 		)
 		.where(
@@ -327,9 +354,11 @@ async function attemptRows(
 			startedAt: row.startedAt,
 			correctCount: row.correctCount,
 			gradeScores: row.gradeScores,
+			gradeScale: row.gradeScale,
 			gradedAt: row.gradedAt,
 			questionsSnapshot: row.questionsSnapshot,
 			writingPart: row.writingPart,
+			classType: row.classType,
 		}));
 }
 

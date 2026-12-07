@@ -852,4 +852,40 @@ describe("studentAssignmentRows (#317)", () => {
 		expect(byId.get("ca-missing")?.classType).toBeNull();
 		expect(byId.get("leg-1")?.classType).toBeNull();
 	});
+
+	test("preserves gradeScale='communication_100' when target is graded on scale 100", () => {
+		const data = makeData({
+			classes: [
+				{
+					id: "c-comm",
+					name: "Giao tiếp B1",
+					type: "communication",
+				} as SelectorData["classes"][number],
+			],
+			classAssignments: [
+				classAssignment({
+					id: "ca-comm-graded",
+					classId: "c-comm",
+					due: "2026-11-02",
+					targets: [
+						{
+							studentId: "s-1",
+							submittedAt: "2026-11-01T09:00:00.000Z",
+							attemptId: "att-comm-1",
+							gradedAt: "2026-11-01T10:00:00.000Z",
+							band: 86,
+							gradeScale: "communication_100",
+						},
+					],
+				}),
+			],
+		});
+
+		const rows = studentAssignmentRows(data, "s-1");
+		expect(rows[0]).toMatchObject({
+			id: "ca-comm-graded",
+			band: 86,
+			gradeScale: "communication_100",
+		});
+	});
 });

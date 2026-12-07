@@ -160,4 +160,39 @@ describe("PublishGradeConfirmModal", () => {
 			"Chỉ Giáo viên đứng lớp được chốt trả bài.",
 		);
 	});
+
+	test("gradingScale='communication_100' hiển thị Điểm tổng XX/100 và badge Giao tiếp", () => {
+		render(
+			<PublishGradeConfirmModal
+				open={true}
+				isUpdate={false}
+				studentName="Minh Anh"
+				title="Speaking Unit 1"
+				skill="speaking"
+				part="part1"
+				gradingScale="communication_100"
+				payload={{
+					scores: {
+						fluency: 80,
+						lexical: 85,
+						grammar: 75,
+						pronunciation: 80,
+					},
+					feedback: "Phát âm rõ ràng.",
+				}}
+				submitting={false}
+				error={null}
+				onCancel={() => {}}
+				onConfirm={() => {}}
+			/>,
+		);
+
+		expect(screen.getByText("Giao tiếp · Thang 100")).toBeTruthy();
+		expect(screen.getByText("Điểm tổng")).toBeTruthy();
+		expect(screen.getByTestId("confirm-publish-band").textContent).toBe(
+			"80/100",
+		);
+		expect(screen.getByText("Fluency")).toBeTruthy();
+		expect(screen.getByText("85/100")).toBeTruthy();
+	});
 });

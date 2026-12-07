@@ -487,4 +487,75 @@ describe("GradeForm (#319)", () => {
 		expect(screen.queryByTestId("draft-status-banner")).toBeNull();
 		expect(screen.getByRole("button", { name: "Cập nhật điểm" })).toBeTruthy();
 	});
+
+	test("gradingScale='communication_100' hiển thị thang 100, nút Xem bảng Rubric, tính điểm trung bình nguyên và gửi payload 0–100", () => {
+		const onOverallChange = vi.fn();
+		const onSave = vi.fn();
+		render(
+			<GradeForm
+				skill="speaking"
+				part="part1"
+				gradingScale="communication_100"
+				initial={null}
+				saving={false}
+				error={null}
+				savedAt={null}
+				onSave={onSave}
+				onOverallChange={onOverallChange}
+			/>,
+		);
+
+		expect(screen.getByTestId("grade-form-method-badge").textContent).toBe(
+			"Giao tiếp · Thang điểm 100",
+		);
+		expect(screen.getByText("Fluency")).toBeTruthy();
+		expect(onOverallChange).toHaveBeenCalledWith("—");
+
+		fireEvent.click(screen.getByTestId("open-communication-rubric"));
+		expect(screen.getByTestId("communication-rubric-table")).toBeTruthy();
+		fireEvent.click(screen.getByTestId("close-rubric-modal"));
+		expect(screen.queryByTestId("communication-rubric-table")).toBeNull();
+
+		fireEvent.click(screen.getByTestId("grade-fluency-preset-80"));
+		fireEvent.click(screen.getByTestId("grade-lexical-preset-80"));
+		fireEvent.click(screen.getByTestId("grade-grammar-preset-60"));
+		fireEvent.click(screen.getByTestId("grade-pronunciation-preset-100"));
+
+		expect(onOverallChange).toHaveBeenLastCalledWith("80/100");
+		fireEvent.click(screen.getByTestId("publish-grade"));
+		expect(onSave).toHaveBeenCalledWith({
+			scores: {
+				fluency: 80,
+				lexical: 80,
+				grammar: 60,
+				pronunciation: 100,
+			},
+			feedback: "",
+		});
+	});
+
+	test("legacyScaleGrade hiện cảnh báo khi bài cũ từng chấm lệch thang", () => {
+		render(
+			<GradeForm
+				skill="writing"
+				part="task2"
+				gradingScale="communication_100"
+				initial={null}
+				legacyScaleGrade={{
+					scores: { task: 6.5, coherence: 6.5, lexical: 6.5, grammar: 6.5 },
+					band: 6.5,
+					feedback: "Nhận xét cũ",
+					gradedAt: "2026-10-01T00:00:00.000Z",
+					scale: "ielts",
+				}}
+				saving={false}
+				error={null}
+				savedAt={null}
+				onSave={() => {}}
+			/>,
+		);
+		expect(screen.getByTestId("legacy-scale-warning").textContent).toContain(
+			"Band 6.5",
+		);
+	});
 });

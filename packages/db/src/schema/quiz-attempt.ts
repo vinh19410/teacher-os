@@ -69,12 +69,14 @@ export const quizAttempt = sqliteTable(
 		mediaSize: integer("media_size"),
 		mediaUploadedAt: integer("media_uploaded_at", { mode: "timestamp_ms" }),
 		correctCount: integer("correct_count"),
-		/** Điểm giáo viên chấm Writing/Speaking: JSON `{criterion: band}`;
-		 * null = chưa chấm. Band tổng derive (ieltsOverallBand), không lưu. */
+		/** Điểm giáo viên chấm Writing/Speaking: JSON `{criterion: score}`;
+		 * null = chưa chấm. Thang điểm xác định bởi `gradeScale`. */
 		gradeScores: text("grade_scores", { mode: "json" }).$type<Record<
 			string,
 			number
 		> | null>(),
+		/** Phương thức/thang chấm đã lưu: "ielts" (mặc định, 0–9) | "communication_100" (0–100). */
+		gradeScale: text("grade_scale").notNull().default("ielts"),
 		gradeFeedback: text("grade_feedback").notNull().default(""),
 		gradedAt: integer("graded_at", { mode: "timestamp_ms" }),
 		startedAt: integer("started_at", { mode: "timestamp_ms" })

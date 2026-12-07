@@ -6,7 +6,11 @@ import {
 	useSearch,
 } from "@tanstack/react-router";
 import type { GradingQueueItemV2 } from "@teacher-os/api/contracts";
-import { formatBand, isGradableSkill } from "@teacher-os/api/lib/ielts-band";
+import {
+	formatOverallGradeBadge,
+	gradeScaleOf,
+	isGradableSkill,
+} from "@teacher-os/api/lib/ielts-band";
 import { ChevronDown } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { skillOf } from "@/components/assignments/assignment-presets";
@@ -41,6 +45,7 @@ import {
 } from "@/lib/repos/grading";
 
 export type GradingModeFilter = "all" | "assignment" | "practice";
+export type GradingProgramFilter = "all" | "ielts" | "communication";
 export type GradingSkillFilter =
 	| "all"
 	| "writing"
@@ -54,6 +59,7 @@ export type GradingStatusFilter = "all" | "awaiting" | "graded" | "auto";
 export interface GradingSearch {
 	q?: string;
 	mode?: "assignment" | "practice";
+	program?: "ielts" | "communication";
 	skill?:
 		| "writing"
 		| "speaking"
@@ -65,12 +71,13 @@ export interface GradingSearch {
 }
 
 /**
- * Chuẩn hóa search params (?q=&mode=&skill=&status=) cho /grading (#383, #978).
+ * Chuẩn hóa search params (?q=&mode=&program=&skill=&status=) cho /grading (#383, #978).
  * Giá trị lạ hoặc mặc định rơi về `undefined` để URL chia sẻ luôn sạch.
  */
 export function validateGradingSearch(input: {
 	q?: string | number;
 	mode?: string;
+	program?: string;
 	skill?: string;
 	status?: string;
 }): GradingSearch {
@@ -84,6 +91,10 @@ export function validateGradingSearch(input: {
 	const mode =
 		input.mode === "assignment" || input.mode === "practice"
 			? input.mode
+			: undefined;
+	const program =
+		input.program === "ielts" || input.program === "communication"
+			? input.program
 			: undefined;
 	const skill =
 		input.skill === "writing" ||
@@ -100,7 +111,13 @@ export function validateGradingSearch(input: {
 		input.status === "auto"
 			? input.status
 			: undefined;
-	return { q, mode, skill, status };
+	return {
+		q,
+		mode,
+		...(program ? { program } : {}),
+		skill,
+		status,
+	};
 }
 
 export const Route = createFileRoute("/_auth/grading/")({
@@ -123,6 +140,20 @@ const MODE_FILTERS: ReadonlyArray<{
 	{ label: "Luyện tập", id: "practice" },
 ];
 const MODE_OPTIONS = MODE_FILTERS.map((f) => f.label);
+
+const PROGRAM_FILTERS: ReadonlyArray<{
+	label: string;
+	id: GradingProgramFilter;
+}> = [
+	{ label: "Tất cả", id: "all" },
+	{ label: "IELTS", id: "ielts" },
+	{ label: "Giao tiếp", id: "communication" },
+];
+const PROGRAM_OPTIONS = PROGRAM_FILTERS.map((f) => f.label);
+
+function itemProgramOf(item: GradingQueueItemV2): "ielts" | "communication" {
+	return item.classType === "communication" ? "communication" : "ielts";
+}
 
 const SKILL_FILTERS: ReadonlyArray<{
 	label: string;
@@ -159,6 +190,7 @@ const GRADE_LINK_BUTTON_CLASS =
 function filtersToSearch(
 	q: string,
 	mode: GradingModeFilter,
+	program: GradingProgramFilter,
 	skill: GradingSkillFilter,
 	status: GradingStatusFilter,
 ): GradingSearch {
@@ -166,6 +198,7 @@ function filtersToSearch(
 	return {
 		...(trimmed ? { q } : {}),
 		...(mode !== "all" ? { mode } : {}),
+		...(program !== "all" ? { program } : {}),
 		...(skill !== "all" ? { skill } : {}),
 		...(status !== "all" ? { status } : {}),
 	};
@@ -185,6 +218,7 @@ function GradingQueueRoute() {
 	}, [error]);
 
 	const modeFilter: GradingModeFilter = searchParams.mode ?? "all";
+	const programFilter: GradingProgramFilter = searchParams.program ?? "all";
 	const skillFilter: GradingSkillFilter = searchParams.skill ?? "all";
 	const statusFilter: GradingStatusFilter = searchParams.status ?? "all";
 
@@ -193,6 +227,7 @@ function GradingQueueRoute() {
 
 	const activeFilterCount =
 		(modeFilter !== "all" ? 1 : 0) +
+		(programFilter !== "all" ? 1 : 0) +
 		(skillFilter !== "all" ? 1 : 0) +
 		(statusFilter !== "all" ? 1 : 0) +
 		(query.trim() !== "" ? 1 : 0);
@@ -208,13 +243,20 @@ function GradingQueueRoute() {
 	function applyFilters(next: {
 		q: string;
 		mode: GradingModeFilter;
+		program: GradingProgramFilter;
 		skill: GradingSkillFilter;
 		status: GradingStatusFilter;
 	}) {
 		lastEmittedQuery.current = next.q;
 		void navigate({
 			to: "/grading",
-			search: filtersToSearch(next.q, next.mode, next.skill, next.status),
+			search: filtersToSearch(
+				next.q,
+				next.mode,
+				next.program,
+				next.skill,
+				next.status,
+			),
 			replace: true,
 		});
 	}
@@ -233,12 +275,18 @@ function GradingQueueRoute() {
 			lastEmittedQuery.current = query;
 			void navigate({
 				to: "/grading",
-				search: filtersToSearch(query, modeFilter, skillFilter, statusFilter),
+				search: filtersToSearch(
+					query,
+					modeFilter,
+					programFilter,
+					skillFilter,
+					statusFilter,
+				),
 				replace: true,
 			});
 		}, 300);
 		return () => clearTimeout(timer);
-	}, [query, modeFilter, skillFilter, statusFilter, navigate]);
+	}, [query, modeFilter, programFilter, skillFilter, statusFilter, navigate]);
 
 	const items = data?.items ?? [];
 	const hasDemoSample = useMemo(
@@ -278,76 +326,93 @@ function GradingQueueRoute() {
 	const qNorm = useMemo(() => normalizeVi(query.trim()), [query]);
 
 	// Counts chéo nhóm: mỗi nhóm chip đếm trên tập đã áp dụng các bộ lọc của nhóm KHÁC.
-	const { modeChipCounts, skillChipCounts, statusChipCounts, filteredItems } =
-		useMemo(() => {
-			const modeCounts: Record<string, number> = {
-				"Bài tập lớp": 0,
-				"Luyện tập": 0,
-			};
-			const skillCounts: Record<string, number> = {
-				Writing: 0,
-				Speaking: 0,
-				Reading: 0,
-				Listening: 0,
-				Grammar: 0,
-				Vocabulary: 0,
-			};
-			const statusCounts: Record<string, number> = {
-				"Chờ chấm": 0,
-				"Đã chấm": 0,
-				"Tự chấm": 0,
-			};
-			const filtered: GradingQueueItemV2[] = [];
+	const {
+		modeChipCounts,
+		programChipCounts,
+		skillChipCounts,
+		statusChipCounts,
+		filteredItems,
+	} = useMemo(() => {
+		const modeCounts: Record<string, number> = {
+			"Bài tập lớp": 0,
+			"Luyện tập": 0,
+		};
+		const programCounts: Record<string, number> = {
+			IELTS: 0,
+			"Giao tiếp": 0,
+		};
+		const skillCounts: Record<string, number> = {
+			Writing: 0,
+			Speaking: 0,
+			Reading: 0,
+			Listening: 0,
+			Grammar: 0,
+			Vocabulary: 0,
+		};
+		const statusCounts: Record<string, number> = {
+			"Chờ chấm": 0,
+			"Đã chấm": 0,
+			"Tự chấm": 0,
+		};
+		const filtered: GradingQueueItemV2[] = [];
 
-			for (const item of items) {
-				if (
-					qNorm &&
-					!normalizeVi(item.student.name).includes(qNorm) &&
-					!normalizeVi(item.title).includes(qNorm) &&
-					!normalizeVi(item.className).includes(qNorm)
-				) {
-					continue;
-				}
-				const auto = isAutoGradedItem(item);
-				const matchMode = modeFilter === "all" || item.mode === modeFilter;
-				const matchSkill = skillFilter === "all" || item.skill === skillFilter;
-				const matchStatus =
-					statusFilter === "all" ||
-					(statusFilter === "auto"
-						? auto
-						: statusFilter === "graded"
-							? !auto && item.grade !== null
-							: !auto && item.grade === null);
-
-				if (matchSkill && matchStatus) {
-					const modeLabel =
-						item.mode === "practice" ? "Luyện tập" : "Bài tập lớp";
-					modeCounts[modeLabel] = (modeCounts[modeLabel] ?? 0) + 1;
-				}
-				if (matchMode && matchStatus) {
-					const skillLabel = skillOf(item.skill).name;
-					skillCounts[skillLabel] = (skillCounts[skillLabel] ?? 0) + 1;
-				}
-				if (matchMode && matchSkill) {
-					const statusLabel = auto
-						? "Tự chấm"
-						: item.grade !== null
-							? "Đã chấm"
-							: "Chờ chấm";
-					statusCounts[statusLabel] = (statusCounts[statusLabel] ?? 0) + 1;
-				}
-				if (matchMode && matchSkill && matchStatus) {
-					filtered.push(item);
-				}
+		for (const item of items) {
+			if (
+				qNorm &&
+				!normalizeVi(item.student.name).includes(qNorm) &&
+				!normalizeVi(item.title).includes(qNorm) &&
+				!normalizeVi(item.className).includes(qNorm)
+			) {
+				continue;
 			}
+			const auto = isAutoGradedItem(item);
+			const program = itemProgramOf(item);
+			const matchMode = modeFilter === "all" || item.mode === modeFilter;
+			const matchProgram = programFilter === "all" || program === programFilter;
+			const matchSkill = skillFilter === "all" || item.skill === skillFilter;
+			const matchStatus =
+				statusFilter === "all" ||
+				(statusFilter === "auto"
+					? auto
+					: statusFilter === "graded"
+						? !auto && item.grade !== null
+						: !auto && item.grade === null);
 
-			return {
-				modeChipCounts: modeCounts,
-				skillChipCounts: skillCounts,
-				statusChipCounts: statusCounts,
-				filteredItems: filtered,
-			};
-		}, [items, qNorm, modeFilter, skillFilter, statusFilter]);
+			if (matchProgram && matchSkill && matchStatus) {
+				const modeLabel =
+					item.mode === "practice" ? "Luyện tập" : "Bài tập lớp";
+				modeCounts[modeLabel] = (modeCounts[modeLabel] ?? 0) + 1;
+			}
+			if (matchMode && matchSkill && matchStatus) {
+				const programLabel =
+					program === "communication" ? "Giao tiếp" : "IELTS";
+				programCounts[programLabel] = (programCounts[programLabel] ?? 0) + 1;
+			}
+			if (matchMode && matchProgram && matchStatus) {
+				const skillLabel = skillOf(item.skill).name;
+				skillCounts[skillLabel] = (skillCounts[skillLabel] ?? 0) + 1;
+			}
+			if (matchMode && matchProgram && matchSkill) {
+				const statusLabel = auto
+					? "Tự chấm"
+					: item.grade !== null
+						? "Đã chấm"
+						: "Chờ chấm";
+				statusCounts[statusLabel] = (statusCounts[statusLabel] ?? 0) + 1;
+			}
+			if (matchMode && matchProgram && matchSkill && matchStatus) {
+				filtered.push(item);
+			}
+		}
+
+		return {
+			modeChipCounts: modeCounts,
+			programChipCounts: programCounts,
+			skillChipCounts: skillCounts,
+			statusChipCounts: statusCounts,
+			filteredItems: filtered,
+		};
+	}, [items, qNorm, modeFilter, programFilter, skillFilter, statusFilter]);
 
 	const awaitingCount = useMemo(
 		() =>
@@ -358,6 +423,8 @@ function GradingQueueRoute() {
 
 	const selectedModeLabel =
 		MODE_FILTERS.find((f) => f.id === modeFilter)?.label ?? "Tất cả";
+	const selectedProgramLabel =
+		PROGRAM_FILTERS.find((f) => f.id === programFilter)?.label ?? "Tất cả";
 	const selectedSkillLabel =
 		SKILL_FILTERS.find((f) => f.id === skillFilter)?.label ?? "Tất cả";
 	const selectedStatusLabel =
@@ -490,12 +557,37 @@ function GradingQueueRoute() {
 											applyFilters({
 												q: query,
 												mode: next,
+												program: programFilter,
 												skill: skillFilter,
 												status: statusFilter,
 											});
 										}}
 										ariaLabel="Nguồn bài"
 										counts={modeChipCounts}
+									/>
+								</div>
+
+								<div className="flex flex-col gap-1.5">
+									<span className="font-medium text-muted-foreground text-xs">
+										Phương thức
+									</span>
+									<ChipFilter
+										options={PROGRAM_OPTIONS}
+										value={selectedProgramLabel}
+										onChange={(label) => {
+											const next =
+												PROGRAM_FILTERS.find((f) => f.label === label)?.id ??
+												"all";
+											applyFilters({
+												q: query,
+												mode: modeFilter,
+												program: next,
+												skill: skillFilter,
+												status: statusFilter,
+											});
+										}}
+										ariaLabel="Phương thức"
+										counts={programChipCounts}
 									/>
 								</div>
 
@@ -513,6 +605,7 @@ function GradingQueueRoute() {
 											applyFilters({
 												q: query,
 												mode: modeFilter,
+												program: programFilter,
 												skill: next,
 												status: statusFilter,
 											});
@@ -536,6 +629,7 @@ function GradingQueueRoute() {
 											applyFilters({
 												q: query,
 												mode: modeFilter,
+												program: programFilter,
 												skill: skillFilter,
 												status: next,
 											});
@@ -562,6 +656,7 @@ function GradingQueueRoute() {
 											applyFilters({
 												q: "",
 												mode: "all",
+												program: "all",
 												skill: "all",
 												status: "all",
 											});
@@ -628,8 +723,19 @@ function GradingQueueRoute() {
 													<Tag>Luyện tập</Tag>
 												) : (
 													<div>
-														<div className="font-medium text-sm">
-															{item.className}
+														<div className="flex items-center gap-1.5 font-medium text-sm">
+															<span>{item.className}</span>
+															<Badge
+																variant={
+																	item.classType === "communication"
+																		? "secondary"
+																		: "outline"
+																}
+															>
+																{item.classType === "communication"
+																	? "Giao tiếp"
+																	: "IELTS"}
+															</Badge>
 														</div>
 														{item.due && (
 															<div className="text-muted-foreground text-xs">
@@ -657,7 +763,10 @@ function GradingQueueRoute() {
 													</StatusTag>
 												) : item.grade ? (
 													<StatusTag tone="ok">
-														{`Đã chấm · Band ${formatBand(item.grade.band)}`}
+														{item.classType === "communication" &&
+														gradeScaleOf(item.grade) !== "communication_100"
+															? "Đã chấm"
+															: `Đã chấm · ${formatOverallGradeBadge(item.grade.band, gradeScaleOf(item.grade))}`}
 													</StatusTag>
 												) : (
 													<StatusTag tone="warn">Chờ chấm</StatusTag>

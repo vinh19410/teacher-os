@@ -8,7 +8,10 @@ import {
 	criteriaForSkill,
 	essayTaskOf,
 	type GradableSkill,
+	type GradingScale,
+	gradingScaleForClassType,
 	isGradableSkill,
+	roundScoreForScale,
 } from "@teacher-os/api/lib/ielts-band";
 import { htmlToPlainText } from "@teacher-os/api/rich-text";
 import {
@@ -17,6 +20,7 @@ import {
 	assignmentTest,
 	assignmentTestPart,
 	classAssignment,
+	classTable,
 	quizAttempt,
 } from "@teacher-os/db/schema/index";
 import { and, asc, eq } from "drizzle-orm";
@@ -35,7 +39,6 @@ import {
 	type AiGrader,
 	AiGradingFailedError,
 	type AiGradingResult,
-	roundBandStep,
 } from "./grader";
 
 /**
@@ -85,10 +88,11 @@ export interface AiGradingDeps {
 		| undefined;
 }
 
-/** Dữ liệu attempt pipeline cần — skill/prompt từ đề (join theo mode). */
+/** Dữ liệu attempt pipeline cần — skill/prompt/gradingScale từ đề & lớp. */
 interface AttemptForGrading {
 	orgId: string;
 	skill: GradableSkill;
+	gradingScale: GradingScale;
 	part: string;
 	prompt: string;
 	essay: string;
@@ -126,6 +130,7 @@ async function loadAttemptForGrading(
 		prompt: string | null;
 		writingPart?: string | null;
 		writingPrompt?: string | null;
+		classType?: string | null;
 	};
 	const practice = base.mode === "practice";
 	const [header]: PromptHeader[] = practice
@@ -163,6 +168,7 @@ async function loadAttemptForGrading(
 					prompt: assignmentPrompt.prompt,
 					writingPart: assignmentPrompt.writingPart,
 					writingPrompt: assignmentPrompt.writingPrompt,
+					classType: classTable.type,
 				})
 				.from(classAssignment)
 				.innerJoin(
@@ -170,6 +176,13 @@ async function loadAttemptForGrading(
 					and(
 						eq(assignmentPrompt.id, classAssignment.promptId),
 						eq(assignmentPrompt.orgId, base.orgId),
+					),
+				)
+				.leftJoin(
+					classTable,
+					and(
+						eq(classTable.id, classAssignment.classId),
+						eq(classTable.orgId, base.orgId),
 					),
 				)
 				.where(
@@ -181,11 +194,13 @@ async function loadAttemptForGrading(
 				)
 				.limit(1);
 
+	const gradingScale = gradingScaleForClassType(header?.classType);
 	const essayTask = header ? essayTaskOf(header) : null;
 	if (essayTask) {
 		return {
 			orgId: base.orgId,
 			skill: "writing",
+			gradingScale,
 			part: essayTask.part,
 			prompt: essayTask.hybrid
 				? htmlToPlainText(essayTask.prompt)
@@ -200,6 +215,7 @@ async function loadAttemptForGrading(
 	return {
 		orgId: base.orgId,
 		skill,
+		gradingScale,
 		part: header?.part ?? "",
 		prompt: header?.prompt ?? "",
 		essay: base.essay,
@@ -348,11 +364,17 @@ export async function runAiGrading(
 				attemptId,
 				orgId: attempt.orgId,
 				skill: attempt.skill,
+				gradeScale: attempt.gradingScale,
 				creditCost: cost,
 			})
 			.onConflictDoNothing()
 			.returning({ attemptId: aiGradingDraft.attemptId });
 		if (inserted.length === 0) return;
+	} else {
+		await db
+			.update(aiGradingDraft)
+			.set({ gradeScale: attempt.gradingScale })
+			.where(eq(aiGradingDraft.attemptId, attemptId));
 	}
 
 	const settle = {
@@ -451,6 +473,7 @@ export async function runAiGrading(
 	const deadlineAt = Date.now() + budgetMs;
 	const graderInput = {
 		skill: attempt.skill,
+		gradingScale: attempt.gradingScale,
 		prompt: attempt.prompt,
 		part: attempt.part,
 		essay:
@@ -485,7 +508,7 @@ export async function runAiGrading(
 			const scores = Object.fromEntries(
 				Object.entries(result.scores).map(([key, value]) => [
 					key,
-					roundBandStep(value),
+					roundScoreForScale(value, attempt.gradingScale),
 				]),
 			);
 			const checked: Record<string, number> = {};

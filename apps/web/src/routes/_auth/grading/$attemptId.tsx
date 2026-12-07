@@ -9,7 +9,12 @@ import {
 	type TeacherAttemptReview,
 	type TeacherAutoSubmission,
 } from "@teacher-os/api/contracts";
-import { criterionLabel } from "@teacher-os/api/lib/ielts-band";
+import {
+	criterionLabelForScale,
+	formatCriterionScoreForScale,
+	gradeScaleOf,
+	gradingScaleForClassType,
+} from "@teacher-os/api/lib/ielts-band";
 import { canPublishGrade } from "@teacher-os/auth/role";
 import {
 	BackButtonIcon,
@@ -452,26 +457,41 @@ function GradingRoute() {
 			: isHttpError(mutation.error) && mutation.error.status === 403
 				? "Chỉ Giáo viên đứng lớp được chốt trả bài."
 				: saveError;
-	/** GradeForm điền điểm ĐÃ CÔNG BỐ khi có (`data.grade`). Khi đang rà soát
-	 * (`teacher_reviewing`), tin tuyệt đối bản nháp giáo viên đã lưu để không hồi
-	 * sinh nhận xét AI nếu giáo viên đã chủ động xóa trắng. */
+	const gradingScale =
+		data.gradingScale ?? gradingScaleForClassType(data.classType);
+	const isCommScale = gradingScale === "communication_100";
+	/** GradeForm điền điểm ĐÃ CÔNG BỐ khi có (`data.grade`) cùng thang điểm.
+	 * Khi bài cũ từng chấm lệch thang (vd IELTS trên lớp Giao tiếp), không
+	 * prefill điểm số lệch thang mà giữ nhận xét và hiện cảnh báo. */
 	const draft = data.aiDraft ?? null;
-	const draftInitialGrade =
-		data.grade ??
-		(draft
+	const gradeMatchesScale =
+		data.grade !== null && gradeScaleOf(data.grade) === gradingScale;
+	const legacyScaleGrade =
+		data.grade !== null && !gradeMatchesScale ? data.grade : null;
+	const draftMatchesScale =
+		draft !== null && (draft.gradeScale ?? "ielts") === gradingScale;
+	const draftInitialGrade = gradeMatchesScale
+		? data.grade
+		: data.grade !== null
 			? {
-					scores:
-						draft.status === "teacher_reviewing"
-							? (draft.reviewedScores ?? {})
-							: (draft.reviewedScores ?? draft.aiScores ?? {}),
-					feedback:
-						draft.status === "teacher_reviewing"
-							? draft.reviewedFeedback
-							: draft.reviewedFeedback || draft.aiFeedback,
-					band: 0,
-					gradedAt: draft.publishedAt ?? "",
+					...data.grade,
+					scores: {},
 				}
-			: null);
+			: draft
+				? {
+						scores: !draftMatchesScale
+							? {}
+							: draft.status === "teacher_reviewing"
+								? (draft.reviewedScores ?? {})
+								: (draft.reviewedScores ?? draft.aiScores ?? {}),
+						feedback:
+							draft.status === "teacher_reviewing"
+								? draft.reviewedFeedback
+								: draft.reviewedFeedback || draft.aiFeedback,
+						band: 0,
+						gradedAt: draft.publishedAt ?? "",
+					}
+				: null;
 	/** Draft `published` là terminal cho luồng nháp — form hiển thị điểm đã công bố. */
 	const draftActive = draft !== null && draft.status !== "published";
 	const draftError = draftMutation.error
@@ -513,15 +533,23 @@ function GradingRoute() {
 					<>
 						{data.student.name} · {data.className} · Nộp{" "}
 						{fmtWhen(data.submittedAt)}
-						{data.due ? <> · Hạn {fmtDue(data.due)}</> : null}
+						{data.due ? <> · Hạn {fmtDue(data.due)}</> : null} ·{" "}
+						<span data-testid="grading-method-label">
+							{isCommScale
+								? "Giao tiếp · Thang điểm 100"
+								: "IELTS · Thang Band 0–9"}
+						</span>
 					</>
 				}
 				title={data.title}
 				action={
 					<div className="text-right">
-						<div className="mb-1 text-muted-foreground text-sm">Band tổng</div>
+						<div className="mb-1 text-muted-foreground text-sm">
+							{isCommScale ? "Điểm tổng" : "Band tổng"}
+						</div>
 						<div
 							data-testid="grade-overall-band"
+							data-grading-scale={gradingScale}
 							aria-live="polite"
 							className="font-semibold text-5xl tabular-nums leading-none tracking-tight md:text-6xl"
 						>
@@ -564,6 +592,7 @@ function GradingRoute() {
 							draft={draft}
 							skill={data.skill}
 							part={data.part}
+							gradingScale={gradingScale}
 							canRetry={canPublish}
 							retrying={retryMutation.isPending}
 							onRetry={() => retryMutation.mutate()}
@@ -594,10 +623,15 @@ function GradingRoute() {
 									{Object.entries(preservedEdit.scores).map(([key, val]) => (
 										<div key={key} className="flex justify-between gap-2">
 											<dt className="text-muted-foreground">
-												{criterionLabel(data.skill, key as never, data.part)}
+												{criterionLabelForScale(
+													data.skill,
+													key,
+													data.part,
+													gradingScale,
+												)}
 											</dt>
 											<dd className="font-semibold tabular-nums">
-												{val.toFixed(1)}
+												{formatCriterionScoreForScale(val, gradingScale)}
 											</dd>
 										</div>
 									))}
@@ -619,7 +653,9 @@ function GradingRoute() {
 							}
 							skill={data.skill}
 							part={data.part}
+							gradingScale={gradingScale}
 							initial={draftInitialGrade}
+							legacyScaleGrade={legacyScaleGrade}
 							saving={mutation.isPending}
 							error={
 								pendingPublish === null && mutation.error
@@ -658,6 +694,7 @@ function GradingRoute() {
 				title={data.title}
 				skill={data.skill}
 				part={data.part}
+				gradingScale={gradingScale}
 				payload={pendingPublish?.input ?? null}
 				annotationCount={data.annotations?.length ?? 0}
 				submitting={mutation.isPending}
