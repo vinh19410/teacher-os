@@ -6,7 +6,7 @@ import {
 	VOCAB_IMAGE_MAX_BYTES,
 } from "@teacher-os/api/lib/vocab-media";
 import { vocabWord } from "@teacher-os/db/schema/index";
-import { eq } from "drizzle-orm";
+import { inArray } from "drizzle-orm";
 import type { Db } from "../../app";
 import type { MediaStore } from "../media-store";
 
@@ -162,9 +162,55 @@ export async function proxyAllowedLibraryMedia(opts: {
 	}
 }
 
+const MAX_MEDIA_REF_CHUNK = 50;
+const MAX_MEDIA_DELETE_CONCURRENCY = 10;
+
+async function deleteUnreferencedColumnKeys(
+	db: Db,
+	store: MediaStore,
+	column: typeof vocabWord.audioKey | typeof vocabWord.imageKey,
+	rawKeys: readonly (string | null | undefined)[] | undefined,
+): Promise<void> {
+	const uniqueKeys = [
+		...new Set(
+			(rawKeys ?? []).filter(
+				(k): k is string => typeof k === "string" && k.trim().length > 0,
+			),
+		),
+	];
+	if (uniqueKeys.length === 0) return;
+
+	const referenced = new Set<string>();
+	for (let i = 0; i < uniqueKeys.length; i += MAX_MEDIA_REF_CHUNK) {
+		const chunk = uniqueKeys.slice(i, i + MAX_MEDIA_REF_CHUNK);
+		const rows = await db
+			.selectDistinct({ key: column })
+			.from(vocabWord)
+			.where(inArray(column, chunk));
+		for (const row of rows) {
+			if (typeof row.key === "string" && row.key.length > 0) {
+				referenced.add(row.key);
+			}
+		}
+	}
+
+	const toDelete = uniqueKeys.filter((k) => !referenced.has(k));
+	for (let i = 0; i < toDelete.length; i += MAX_MEDIA_DELETE_CONCURRENCY) {
+		const batch = toDelete.slice(i, i + MAX_MEDIA_DELETE_CONCURRENCY);
+		await Promise.allSettled(
+			batch.map((key) =>
+				Promise.resolve()
+					.then(() => store.delete(key))
+					.catch(() => undefined),
+			),
+		);
+	}
+}
+
 /**
  * Xoá các object R2 (`audioKey` / `imageKey`) chỉ khi không còn bản ghi `vocab_word`
  * nào khác (ví dụ từ các bộ từ đã clone) còn tham chiếu tới key đó.
+ * Best-effort post-commit GC: truy vấn theo chunk <= 50 (D1-safe) và không làm fail request.
  */
 export async function deleteUnreferencedVocabMediaKeys(
 	db: Db,
@@ -176,39 +222,20 @@ export async function deleteUnreferencedVocabMediaKeys(
 ): Promise<void> {
 	if (!store) return;
 
-	const uniqueAudioKeys = [
-		...new Set(
-			(keys.audioKeys ?? []).filter(
-				(k): k is string => typeof k === "string" && k.trim().length > 0,
-			),
-		),
-	];
-	for (const key of uniqueAudioKeys) {
-		const [stillReferenced] = await db
-			.select({ id: vocabWord.id })
-			.from(vocabWord)
-			.where(eq(vocabWord.audioKey, key))
-			.limit(1);
-		if (!stillReferenced) {
-			await store.delete(key).catch(() => undefined);
-		}
-	}
-
-	const uniqueImageKeys = [
-		...new Set(
-			(keys.imageKeys ?? []).filter(
-				(k): k is string => typeof k === "string" && k.trim().length > 0,
-			),
-		),
-	];
-	for (const key of uniqueImageKeys) {
-		const [stillReferenced] = await db
-			.select({ id: vocabWord.id })
-			.from(vocabWord)
-			.where(eq(vocabWord.imageKey, key))
-			.limit(1);
-		if (!stillReferenced) {
-			await store.delete(key).catch(() => undefined);
-		}
+	try {
+		await deleteUnreferencedColumnKeys(
+			db,
+			store,
+			vocabWord.audioKey,
+			keys.audioKeys,
+		);
+		await deleteUnreferencedColumnKeys(
+			db,
+			store,
+			vocabWord.imageKey,
+			keys.imageKeys,
+		);
+	} catch {
+		// Best-effort post-commit R2 cleanup; never reject committed deck/word mutations.
 	}
 }
