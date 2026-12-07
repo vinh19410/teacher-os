@@ -2394,7 +2394,7 @@ describe("class detail → assign homework modal (#717)", () => {
 					.getAttribute("aria-expanded"),
 			).toBe("true"),
 		);
-		fireEvent.click(screen.getByRole("button", { name: "Bộ đề tự học" }));
+		fireEvent.click(screen.getByRole("button", { name: "Self Study Plan" }));
 		fireEvent.click(
 			screen.getByRole("button", { name: "Buổi học & bài giao" }),
 		);

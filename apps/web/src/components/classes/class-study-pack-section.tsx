@@ -122,7 +122,9 @@ export function ClassStudyPackSection({ classId }: { classId: string }) {
 			setHolidays(classRes.holidays);
 			setAvailablePacks(packsRes.packs);
 		} catch {
-			setError("Không tải được dữ liệu bộ đề của lớp. Vui lòng thử lại.");
+			setError(
+				"Không tải được dữ liệu Self Study Plan của lớp. Vui lòng thử lại.",
+			);
 		} finally {
 			setLoading(false);
 		}
@@ -165,7 +167,7 @@ export function ClassStudyPackSection({ classId }: { classId: string }) {
 		event.preventDefault();
 		setFormError(null);
 		if (!selectedPackId) {
-			setFormError("Vui lòng chọn một bộ đề sẵn sàng.");
+			setFormError("Vui lòng chọn một Self Study Plan sẵn sàng.");
 			return;
 		}
 		if (!ISO_DATE_RE.test(startDate)) {
@@ -187,7 +189,7 @@ export function ClassStudyPackSection({ classId }: { classId: string }) {
 			setAssignedPacks(res.packs);
 			setHolidays(res.holidays);
 			setAssignOpen(false);
-			toast.success("Đã gán bộ đề tự học cho lớp.");
+			toast.success("Đã gán Self Study Plan cho lớp.");
 		} catch (err) {
 			const status =
 				err && typeof err === "object" && "status" in err ? err.status : null;
@@ -196,7 +198,9 @@ export function ClassStudyPackSection({ classId }: { classId: string }) {
 					? err.studyPackErrorCode
 					: null;
 			if (status === 409 && errorCode === "study pack was cancelled") {
-				setFormError("Bộ đề này vừa bị huỷ. Vui lòng kiểm tra lại danh sách.");
+				setFormError(
+					"Self Study Plan này vừa bị huỷ. Vui lòng kiểm tra lại danh sách.",
+				);
 				fetchClassStudyPacks(classId)
 					.then((fresh) => {
 						setAssignedPacks(fresh.packs);
@@ -204,11 +208,11 @@ export function ClassStudyPackSection({ classId }: { classId: string }) {
 					})
 					.catch(() => {});
 			} else if (status === 409) {
-				setFormError("Bộ đề này đang chạy trên lớp với lịch khác.");
+				setFormError("Self Study Plan này đang chạy trên lớp với lịch khác.");
 			} else {
-				setFormError("Không thể gán bộ đề. Vui lòng kiểm tra lại.");
+				setFormError("Không thể gán Self Study Plan. Vui lòng kiểm tra lại.");
 			}
-			toast.error("Không thể gán bộ đề.");
+			toast.error("Không thể gán Self Study Plan.");
 		} finally {
 			setSubmitting(false);
 		}
@@ -220,9 +224,9 @@ export function ClassStudyPackSection({ classId }: { classId: string }) {
 			const res = await cancelClassStudyPack(classId, classPackId);
 			setAssignedPacks(res.packs);
 			setHolidays(res.holidays);
-			toast.success("Đã huỷ bộ đề tự học.");
+			toast.success("Đã huỷ Self Study Plan.");
 		} catch {
-			toast.error("Không thể huỷ bộ đề. Vui lòng thử lại.");
+			toast.error("Không thể huỷ Self Study Plan. Vui lòng thử lại.");
 		} finally {
 			setCancellingId(null);
 		}
@@ -233,7 +237,7 @@ export function ClassStudyPackSection({ classId }: { classId: string }) {
 			<div className="flex flex-wrap items-center justify-between gap-3">
 				<div>
 					<h2 className="font-semibold text-base text-foreground">
-						Bộ đề tự học theo lịch
+						Self Study Plan theo lịch
 					</h2>
 					<p className="text-muted-foreground text-sm">
 						Các bài tập tự động mở cho học viên theo khung giờ đã hẹn (tự động
@@ -242,14 +246,14 @@ export function ClassStudyPackSection({ classId }: { classId: string }) {
 				</div>
 				<Button size="sm" onClick={openAssignModal}>
 					<Plus className="size-4" />
-					Gán bộ đề
+					Gán Self Study Plan
 				</Button>
 			</div>
 
 			{loading && (
 				<Card variant="white" className="p-6">
 					<p className="text-muted-foreground text-sm">
-						Đang tải danh sách bộ đề tự học…
+						Đang tải danh sách Self Study Plan…
 					</p>
 				</Card>
 			)}
@@ -271,15 +275,15 @@ export function ClassStudyPackSection({ classId }: { classId: string }) {
 			{!loading && !error && assignedPacks.length === 0 && (
 				<Card variant="white" className="p-8 text-center">
 					<h3 className="font-semibold text-base text-foreground">
-						Chưa gán bộ đề tự học nào cho lớp này
+						Chưa gán Self Study Plan nào cho lớp này
 					</h3>
 					<p className="mx-auto mt-1 max-w-md text-muted-foreground text-sm">
-						Chọn một bộ đề từ trung tâm hoặc thư viện hệ thống để lên lịch mở
-						bài tự động cho học viên mỗi ngày.
+						Chọn một Self Study Plan từ trung tâm hoặc thư viện hệ thống để lên
+						lịch mở bài tự động cho học viên mỗi ngày.
 					</p>
 					<div className="mt-4 flex justify-center">
 						<Button size="sm" onClick={openAssignModal}>
-							Gán bộ đề đầu tiên
+							Gán Self Study Plan đầu tiên
 						</Button>
 					</div>
 				</Card>
@@ -320,14 +324,16 @@ export function ClassStudyPackSection({ classId }: { classId: string }) {
 									disabled={cancellingId === pack.id}
 									onClick={() => void handleCancelPack(pack.id)}
 								>
-									{cancellingId === pack.id ? "Đang huỷ…" : "Huỷ bộ đề"}
+									{cancellingId === pack.id
+										? "Đang huỷ…"
+										: "Huỷ Self Study Plan"}
 								</Button>
 							)}
 						</div>
 
 						{pack.assignments.length === 0 ? (
 							<p className="text-muted-foreground text-sm">
-								Không còn bài tập nào trong bộ đề này.
+								Không còn bài tập nào trong Self Study Plan này.
 							</p>
 						) : (
 							<div className="overflow-x-auto rounded-md border bg-card">
@@ -386,17 +392,17 @@ export function ClassStudyPackSection({ classId }: { classId: string }) {
 			<Modal
 				open={assignOpen}
 				onClose={() => setAssignOpen(false)}
-				title="Gán bộ đề tự học"
+				title="Gán Self Study Plan"
 			>
 				<form onSubmit={(e) => void handleAssignSubmit(e)}>
-					<Field label="Chọn bộ đề" required htmlFor="assign-pack-id">
+					<Field label="Chọn Self Study Plan" required htmlFor="assign-pack-id">
 						<Select
 							id="assign-pack-id"
 							value={selectedPackId}
 							onChange={(e) => setSelectedPackId(e.target.value)}
 						>
 							{readyPacks.length === 0 ? (
-								<option value="">Chưa có bộ đề Sẵn sàng</option>
+								<option value="">Chưa có Self Study Plan Sẵn sàng</option>
 							) : (
 								readyPacks.map((p) => (
 									<option key={p.id} value={p.id}>
@@ -479,7 +485,7 @@ export function ClassStudyPackSection({ classId }: { classId: string }) {
 							type="submit"
 							disabled={submitting || readyPacks.length === 0}
 						>
-							{submitting ? "Đang gán…" : "Xác nhận gán bộ đề"}
+							{submitting ? "Đang gán…" : "Xác nhận gán Self Study Plan"}
 						</Button>
 					</div>
 				</form>

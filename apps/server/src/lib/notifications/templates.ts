@@ -562,7 +562,7 @@ export function renderDailyDeadlineReminderHtml(
 		baseOrigin,
 	);
 	const selfStudyHtml = renderReminderSectionHtml(
-		"Bộ đề tự học",
+		"Self Study Plan",
 		digest.selfStudy,
 		baseOrigin,
 	);
@@ -631,7 +631,11 @@ export function renderDailyDeadlineReminderText(
 		`Chào ${greetingName},`,
 		`Bạn có ${totalCount} bài tập cần hoàn thành trong hôm nay (${displayDate}):`,
 		...renderReminderSectionText("Bài tập về nhà", digest.homework, baseOrigin),
-		...renderReminderSectionText("Bộ đề tự học", digest.selfStudy, baseOrigin),
+		...renderReminderSectionText(
+			"Self Study Plan",
+			digest.selfStudy,
+			baseOrigin,
+		),
 	];
 
 	const allAssignmentsUrl = buildStudentPortalLink(baseOrigin, "/assignments");
@@ -674,7 +678,7 @@ export function dailyDeadlineReminderEvent(input: {
 	}
 
 	if (input.selfStudy.length > 0) {
-		lines.push("", `Bộ đề tự học (${input.selfStudy.length}):`);
+		lines.push("", `Self Study Plan (${input.selfStudy.length}):`);
 		for (const item of input.selfStudy) {
 			const trimmedClass = item.className.trim();
 			const classClause = trimmedClass ? ` (${trimmedClass})` : "";

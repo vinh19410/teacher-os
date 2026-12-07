@@ -13,14 +13,14 @@ const VIEWPORTS = [
 	{ name: "mobile-375x812", width: 375, height: 812 },
 ];
 
-test("Issue #829: Chụp screenshots 3 viewports light & dark cho danh sách gộp Bộ đề tự học", async ({
+test("Issue #829: Chụp screenshots 3 viewports light & dark cho danh sách gộp Self Study Plan", async ({
 	page,
 }) => {
 	await signUpViaApi(page);
 
 	await page.goto("/teacher/assignments/packs");
 	await expect(
-		page.getByRole("heading", { name: "Bộ đề tự học" }),
+		page.getByRole("heading", { name: "Self Study Plan" }),
 	).toBeVisible();
 
 	// Verify ChipFilter for scope is visible with all 3 options

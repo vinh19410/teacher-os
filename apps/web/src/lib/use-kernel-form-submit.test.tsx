@@ -100,6 +100,27 @@ describe("useKernelFormSubmit — 409 lock messages (#630)", () => {
 		expect(latest.current?.failureError?.code).toBe("WRITING_SECTION_LOCKED");
 	});
 
+	it("maps DELETE_REFERENCED (409) to Self Study Plan copy and refreshes kernel snapshot", async () => {
+		dataFixture.refresh.mockResolvedValue(true);
+		dataFixture.dispatch.mockResolvedValue({
+			kind: "definite-failure",
+			status: 409,
+			error: new HttpError(409, "referenced", {
+				code: ASSIGNMENT_PROMPT_ERROR_CODES.DELETE_REFERENCED,
+			}),
+		});
+		const { run } = renderHarness();
+
+		await run();
+
+		const expectedMessage =
+			"Bản nháp đang được dùng trong lớp học, bộ đề thi hoặc Self Study Plan nên không thể xóa. Dữ liệu đã được tải lại.";
+		expect(screen.getByTestId("error").textContent).toBe(expectedMessage);
+		expect(latest.current?.error).toBe(expectedMessage);
+		expect(latest.current?.failureError?.code).toBe("PROMPT_DELETE_REFERENCED");
+		expect(dataFixture.refresh).toHaveBeenCalledTimes(1);
+	});
+
 	it("shows the dedicated test-parts-lock message for TEST_PARTS_LOCKED (#633)", async () => {
 		dataFixture.dispatch.mockResolvedValue({
 			kind: "definite-failure",

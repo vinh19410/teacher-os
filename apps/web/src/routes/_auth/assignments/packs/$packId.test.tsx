@@ -281,7 +281,7 @@ describe("StudyPackDetailRoute (/assignments/packs/$packId)", () => {
 
 		expect(
 			await within(dialog).findByText(
-				"Không thể xoá bộ đề đã gán cho lớp học.",
+				"Không thể xoá Self Study Plan đã gán cho lớp học.",
 			),
 		).toBeTruthy();
 
@@ -323,10 +323,12 @@ describe("StudyPackDetailRoute (/assignments/packs/$packId)", () => {
 		renderDetailRoute();
 
 		expect(
-			await screen.findByRole("heading", { name: "Không tìm thấy bộ đề" }),
+			await screen.findByRole("heading", {
+				name: "Không tìm thấy Self Study Plan",
+			}),
 		).toBeTruthy();
 		const backLink = screen.getByRole("link", {
-			name: "Quay lại Bộ đề tự học",
+			name: "Quay lại Self Study Plan",
 		}) as HTMLAnchorElement;
 		expect(backLink.getAttribute("href")).toBe("/assignments/packs");
 	});
@@ -359,7 +361,9 @@ describe("StudyPackDetailRoute (/assignments/packs/$packId)", () => {
 
 		// Debounced search query
 		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-		const searchInput = screen.getByLabelText("Tìm bài tập trong bộ đề");
+		const searchInput = screen.getByLabelText(
+			"Tìm bài tập trong Self Study Plan",
+		);
 		fireEvent.change(searchInput, { target: { value: "Campus" } });
 		expect(screen.getByText("Hiển thị 1/3 bài tập")).toBeTruthy();
 
@@ -407,7 +411,7 @@ describe("StudyPackDetailRoute (/assignments/packs/$packId)", () => {
 		// Type partial search query then navigate to another pack before debounce fires
 		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 		const searchInput = screen.getByLabelText(
-			"Tìm bài tập trong bộ đề",
+			"Tìm bài tập trong Self Study Plan",
 		) as HTMLInputElement;
 		fireEvent.change(searchInput, { target: { value: "Pending" } });
 		routerState.navigate.mockClear();
@@ -454,7 +458,7 @@ describe("StudyPackDetailRoute (/assignments/packs/$packId)", () => {
 		await screen.findByRole("heading", { name: "Bộ đề Trung tâm 14 ngày" });
 		fireEvent.click(screen.getByRole("button", { name: "Chỉnh sửa" }));
 
-		const titleInput = await screen.findByLabelText(/Tiêu đề bộ đề/);
+		const titleInput = await screen.findByLabelText(/Tiêu đề Self Study Plan/);
 		fireEvent.change(titleInput, {
 			target: { value: "Bộ đề Trung tâm đã cập nhật" },
 		});

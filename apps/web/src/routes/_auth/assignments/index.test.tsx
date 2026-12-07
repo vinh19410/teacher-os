@@ -184,7 +184,7 @@ describe("AssignmentsRoute — redesign theo open-design/assignments.html", () =
 		expect(html).toContain(
 			"Ngân hàng đề của bạn. Lọc, xem trước như học viên thấy, rồi giao thẳng cho lớp.",
 		);
-		expect(html).toContain("Bộ đề tự học");
+		expect(html).toContain("Self Study Plan");
 		expect(html).toContain("Tạo bài tập");
 		expect(html).toContain("Đề trong ngân hàng");
 		expect(html).toContain("Đang giao cho lớp");

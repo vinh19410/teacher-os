@@ -105,7 +105,7 @@ test.beforeAll(async ({ browser }) => {
 			},
 		],
 		studyPack: {
-			title: "Bộ đề tự học E2E",
+			title: "Self Study Plan E2E",
 			startDate: today,
 			releaseTime: "00:00",
 			dueTime: "23:59",
@@ -450,7 +450,7 @@ test.describe("Student class card & class detail page", () => {
 			page.getByRole("heading", { level: 1, name: className }),
 		).toBeVisible();
 
-		// Tab Bài tập chỉ hiển thị bộ đề tự học (ẩn homework gắn buổi) và mở làm trước được.
+		// Tab Bài tập chỉ hiển thị Self Study Plan (ẩn homework gắn buổi) và mở làm trước được.
 		await page.getByRole("tab", { name: "Bài tập" }).click();
 		await expect(page.getByText(assignmentTitle)).toHaveCount(0);
 		await expect(

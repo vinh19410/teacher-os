@@ -59,7 +59,7 @@ Tài liệu hướng dẫn giáo viên kết nối **Claude Desktop** với hệ
   - Giao cho **toàn bộ học viên đang học của lớp** (`targetScope = "class"`, từ **1 đến 100 học viên**; lớp `paused`, lớp chưa có học viên hoạt động, lớp `> 100` học viên hoặc lớp legacy chưa đánh ngày buổi học đều bị chặn để tránh sai sót).
   - Chặn trùng cùng một đề trên cùng một buổi học theo mặc định (chỉ giao lại nếu giáo viên yêu cầu rõ `allow_duplicate = true`); nếu đề đã từng giao ở buổi khác trong lớp, hệ thống trả kèm `warnings`.
   - **Thông báo ngay lập tức & không lộ PII học viên:** Thao tác giao bài sẽ tạo thông báo trong cổng học viên và gửi email ngay lập tức giống hệt khi giao trên web, nhưng MCP **không trả danh sách, tên, email hay ID học viên** (chỉ trả số lượng tổng hợp như `activeStudentCount`, `assignedStudentCount`, `submittedCount`).
-- **Giới hạn chung:** MCP **không có tool xoá/gỡ** (đề, Full Test, nhóm, bộ từ hay bài đã giao), **không chỉnh sửa/chuyển buổi** cho bài đã giao, và **không giao bộ từ vựng lớp, bộ đề tự học hay tài liệu mở rộng** qua MCP.
+- **Giới hạn chung:** MCP **không có tool xoá/gỡ** (đề, Full Test, nhóm, bộ từ hay bài đã giao), **không chỉnh sửa/chuyển buổi** cho bài đã giao, và **không giao bộ từ vựng lớp, Self Study Plan hay tài liệu mở rộng** qua MCP.
 
 ## 5. Mô hình bảo mật & xử lý sự cố
 

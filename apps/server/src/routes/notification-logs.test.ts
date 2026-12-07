@@ -896,7 +896,7 @@ describe("POST /api/notification-logs resend (#464)", () => {
 		expect(sentCalls).toHaveLength(1);
 		expect(sentCalls[0]?.to).toBe("minh@gmail.com");
 		expect(sentCalls[0]?.html).toContain("Bài tập về nhà (1)");
-		expect(sentCalls[0]?.html).toContain("Bộ đề tự học (1)");
+		expect(sentCalls[0]?.html).toContain("Self Study Plan (1)");
 		expect(sentCalls[0]?.html).toContain(
 			"https://student.example.com/learn/quizzes/asg-hw-1",
 		);

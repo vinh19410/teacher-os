@@ -1,4 +1,4 @@
-# Workflow audit & promote bộ đề tự học (study_pack, study_pack_exercise,
+# Workflow audit & promote Self Study Plan (study_pack, study_pack_exercise,
 # study_pack_item + R2 audio library-audio) trực tiếp từ Cloudflare D1/R2
 # staging lên production.
 #
@@ -26,10 +26,10 @@ on:
         default: audit-staging
         required: true
       pack_titles:
-        description: "Tiêu đề các study_pack cần promote, phân tách bằng dấu ';' (VD: First Step/GT2 — Mô hình Kỷ luật (15 phút/ngày))"
+        description: "Tiêu đề các study_pack cần promote, phân tách bằng dấu ';' (VD: First Step/GT2 — Self Study Plan (15 phút/ngày))"
         type: string
         required: false
-        default: "First Step/GT2 — Mô hình Kỷ luật (15 phút/ngày)"
+        default: "First Step/GT2 — Self Study Plan (15 phút/ngày)"
       pack_ids:
         description: "ID chính xác các study_pack cần promote nếu cần chọn theo ID, phân tách bằng dấu ';'"
         type: string
