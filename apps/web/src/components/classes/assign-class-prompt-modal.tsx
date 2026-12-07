@@ -766,10 +766,7 @@ export function AssignClassPromptModal({
 							</button>
 							{previewExpanded && (
 								<div className="mt-3 max-h-52 overflow-y-auto border-border border-t pt-3">
-									<SelectedPromptPreviewContent
-										prompt={selectedPrompt}
-										note={note}
-									/>
+									<SelectedPromptPreviewContent prompt={selectedPrompt} />
 								</div>
 							)}
 						</div>
@@ -1113,16 +1110,12 @@ export function AssignClassPromptModal({
 /** Nội dung xem trước phía học viên cho đề đang chọn trong Modal. */
 function SelectedPromptPreviewContent({
 	prompt,
-	note,
 }: {
 	prompt: AssignmentPrompt;
-	note: string;
 }) {
 	const skillId = prompt.skill ?? "writing";
 	const partId = prompt.part ?? prompt.task ?? "task2";
 	const typeId = prompt.type ?? prompt.genre ?? "";
-	const skill = skillOf(skillId);
-	const part = partOf(skillId, partId);
 	const type = selectedTypeOf(skillId, partId, typeId);
 	const isAuto = isAutoSkill(skillId);
 	const isSpeakingPart2 = skillId === "speaking" && partId === "part2";
@@ -1332,19 +1325,6 @@ function SelectedPromptPreviewContent({
 					)}
 				</div>
 			)}
-
-			<div className="mt-3 flex flex-wrap gap-2">
-				<Tag>{skill.name}</Tag>
-				{prompt.writing != null && <Tag>+ Writing</Tag>}
-				<Tag>{part.label}</Tag>
-				<Tag>{type?.label ?? "Chưa chọn dạng"}</Tag>
-				{prompt.source.trim() && <Tag>{prompt.source.trim()}</Tag>}
-				{isAuto && <Tag>Chấm tự động</Tag>}
-				{!isEmptyRichText(
-					speakingGuidance ? speakingGuidance.visibleNote : (prompt.note ?? ""),
-				) && <Tag>Có hướng dẫn thêm</Tag>}
-				{note.trim() && <Tag>Có lời nhắn</Tag>}
-			</div>
 		</>
 	);
 }

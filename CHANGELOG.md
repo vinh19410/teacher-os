@@ -11,6 +11,11 @@ Quy ước khi cập nhật:
 
 ---
 
+## 2026-12-07
+
+### Changed
+- **Bỏ hàng tag metadata bên dưới câu hỏi trong các khối xem trước phía học viên (`apps/web`):** gỡ hàng `<Tag>` (kỹ năng, phần thi, dạng bài, nguồn, `Chấm tự động`, `+ Writing`, `Có hướng dẫn thêm`, `Bản nháp`/`Sẵn sàng giao`, `Có lời nhắn`) khỏi `StudentPreviewPaper` (`/assignments/preview`), khối xem trước mở rộng trong `AssignClassPromptModal`, và `PromptPreviewAside` để đồng nhất với giao diện làm bài thực tế của học viên; giữ nguyên dòng đếm từ Writing, hàng tag header giáo viên ở `PromptPreviewPanel`, tag trên danh sách chọn đề và Word Bank/lọc `Answer key:` (#1184).
+
 ## 2026-12-06
 
 ### Added
