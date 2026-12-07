@@ -1,6 +1,9 @@
 import { Link } from "@tanstack/react-router";
 import { classTypeUsesBand } from "@teacher-os/api/contracts";
-import { formatBand, hasGradableTask } from "@teacher-os/api/lib/ielts-band";
+import {
+	formatOverallGradeBadge,
+	hasGradableTask,
+} from "@teacher-os/api/lib/ielts-band";
 import {
 	formatObjectiveScore,
 	hasValidGradedBand,
@@ -108,10 +111,15 @@ function TargetGradeActions({
 }) {
 	if (!target.attemptId) return null;
 	if (hasValidGradedBand(target)) {
+		const isComm100 = target.gradeScale === "communication_100";
 		return (
 			<>
 				<StatusTag tone="ok">
-					{showBand ? `Đã chấm · Band ${formatBand(target.band)}` : "Đã chấm"}
+					{isComm100
+						? `Đã chấm · ${formatOverallGradeBadge(target.band, "communication_100")}`
+						: showBand
+							? `Đã chấm · ${formatOverallGradeBadge(target.band, "ielts")}`
+							: "Đã chấm"}
 				</StatusTag>
 				<Link
 					to="/grading/$attemptId"

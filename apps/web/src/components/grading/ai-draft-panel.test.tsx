@@ -304,4 +304,48 @@ describe("AiDraftPanel — E-004 và Thử chấm lại AI (TOS-33 #481)", () =>
 		expect(screen.queryByTestId("ai-draft-e004")).toBeNull();
 		expect(screen.queryByTestId("ai-retry-button")).toBeNull();
 	});
+
+	test("draft gradeScale='communication_100' hiển thị điểm tiêu chí dạng XX/100 và nhãn Giao tiếp", () => {
+		render(
+			<AiDraftPanel
+				draft={{
+					...DRAFTED,
+					gradeScale: "communication_100",
+					aiScores: {
+						fluency: 80,
+						lexical: 75,
+						grammar: 82,
+						pronunciation: 85,
+					},
+				}}
+				skill="speaking"
+				part="part1"
+			/>,
+		);
+		expect(screen.getByText("Fluency")).toBeTruthy();
+		expect(screen.getByText("80/100")).toBeTruthy();
+		expect(screen.getByText("82/100")).toBeTruthy();
+	});
+
+	test("draft IELTS cũ trong bài Giao tiếp giữ nguyên hiển thị Band (không ép thành /100) và hiện cảnh báo lệch thang", () => {
+		render(
+			<AiDraftPanel
+				draft={{
+					...DRAFTED,
+					aiScores: {
+						fluency: 6.5,
+						lexical: 6,
+						grammar: 6.5,
+						pronunciation: 7,
+					},
+				}}
+				skill="speaking"
+				part="part1"
+				gradingScale="communication_100"
+			/>,
+		);
+		expect(screen.getByTestId("ai-draft-scale-mismatch")).toBeTruthy();
+		expect(screen.getAllByText("6.5").length).toBeGreaterThan(0);
+		expect(screen.queryByText("7/100")).toBeNull();
+	});
 });

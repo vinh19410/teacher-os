@@ -29,6 +29,8 @@ import {
 	AUTO_GRADABLE_SKILLS,
 	essayTaskOf,
 	type GradableSkill,
+	type GradingScale,
+	gradingScaleForClassType,
 	isAutoGradableSkill,
 	isGradableSkill,
 } from "@teacher-os/api/lib/ielts-band";
@@ -222,12 +224,14 @@ export async function loadGradingQueue(
 					isNotNull(assignmentPrompt.writingPart),
 				),
 				gradeScores: quizAttempt.gradeScores,
+				gradeScale: quizAttempt.gradeScale,
 				gradeFeedback: quizAttempt.gradeFeedback,
 				gradedAt: quizAttempt.gradedAt,
 				aiStatus: aiGradingDraft.status,
 				aiGradingMode: aiGradingDraft.gradingMode,
 				classId: classAssignment.classId,
 				className: classTable.name,
+				classType: classTable.type,
 				title: classAssignment.title,
 				due: classAssignment.due,
 				studentId: student.id,
@@ -291,6 +295,7 @@ export async function loadGradingQueue(
 				correctCount: quizAttempt.correctCount,
 				totalCount: buildQuestionCountExpr(assignmentTest.skill),
 				gradeScores: quizAttempt.gradeScores,
+				gradeScale: quizAttempt.gradeScale,
 				gradeFeedback: quizAttempt.gradeFeedback,
 				gradedAt: quizAttempt.gradedAt,
 				aiStatus: aiGradingDraft.status,
@@ -395,6 +400,9 @@ export async function loadGradingQueue(
 					row.aiGradingMode !== null && isAiGradingMode(row.aiGradingMode)
 						? row.aiGradingMode
 						: null,
+				...(row.classType === "communication"
+					? { classType: "communication" as const }
+					: {}),
 			});
 			continue;
 		}
@@ -420,6 +428,9 @@ export async function loadGradingQueue(
 								totalCount: Math.max(0, Number(row.totalCount ?? 0)),
 							}
 						: null,
+				...(row.classType === "communication"
+					? { classType: "communication" as const }
+					: {}),
 			});
 		}
 	}
@@ -493,6 +504,7 @@ type GradableAttemptRow = {
 	startedAt: Date;
 	submittedAt: Date | null;
 	gradeScores: Record<string, number> | null;
+	gradeScale: string;
 	gradeFeedback: string;
 	gradedAt: Date | null;
 	/** Bài tự luyện (phase 10) không gắn lượt giao — id/classId/due rỗng,
@@ -500,6 +512,7 @@ type GradableAttemptRow = {
 	practice: boolean;
 	caId: string;
 	classId: string;
+	classType?: string | null;
 	title: string;
 	due: string;
 	className: string;
@@ -602,6 +615,9 @@ export function gradingRoutes(deps: {
 			version: row.version,
 			errorCode: row.errorCode,
 			publishedAt: row.publishedAt ? row.publishedAt.toISOString() : null,
+			...(row.gradeScale === "communication_100"
+				? { gradeScale: "communication_100" as const }
+				: {}),
 		});
 	}
 
@@ -633,7 +649,11 @@ export function gradingRoutes(deps: {
 		orgId: string,
 	): Promise<
 		| { error: 404 | 409 | 400 }
-		| { row: GradableAttemptRow; skill: GradableSkill }
+		| {
+				row: GradableAttemptRow;
+				skill: GradableSkill;
+				gradingScale: GradingScale;
+		  }
 	> {
 		// Attempt gốc + học viên trước — nhánh header (lượt giao vs tự luyện
 		// phase 10) chọn query phù hợp; cả hai đều có predicate orgId (chuẩn
@@ -656,6 +676,7 @@ export function gradingRoutes(deps: {
 				startedAt: quizAttempt.startedAt,
 				submittedAt: quizAttempt.submittedAt,
 				gradeScores: quizAttempt.gradeScores,
+				gradeScale: quizAttempt.gradeScale,
 				gradeFeedback: quizAttempt.gradeFeedback,
 				gradedAt: quizAttempt.gradedAt,
 				studentId: student.id,
@@ -678,6 +699,7 @@ export function gradingRoutes(deps: {
 			classId?: string;
 			due?: string;
 			className?: string;
+			classType?: string | null;
 			title: string | null;
 			skill: string | null;
 			part: string | null;
@@ -742,6 +764,7 @@ export function gradingRoutes(deps: {
 							title: classAssignment.title,
 							due: classAssignment.due,
 							className: classTable.name,
+							classType: classTable.type,
 							skill: assignmentPrompt.skill,
 							part: assignmentPrompt.part,
 							intro: assignmentPrompt.intro,
@@ -794,6 +817,7 @@ export function gradingRoutes(deps: {
 			startedAt: base.startedAt,
 			submittedAt: base.submittedAt,
 			gradeScores: base.gradeScores,
+			gradeScale: base.gradeScale,
 			gradeFeedback: base.gradeFeedback,
 			gradedAt: base.gradedAt,
 			practice,
@@ -801,6 +825,7 @@ export function gradingRoutes(deps: {
 			// nhãn "Luyện tập" cho hàng chờ chấm giáo viên (filter riêng).
 			caId: practice ? "" : (header?.caId ?? ""),
 			classId: practice ? "" : (header?.classId ?? ""),
+			classType: practice ? null : (header?.classType ?? null),
 			title: header?.title ?? "",
 			due: practice ? "" : (header?.due ?? ""),
 			className: practice ? "Luyện tập" : (header?.className ?? ""),
@@ -832,7 +857,11 @@ export function gradingRoutes(deps: {
 				: {}),
 		};
 		if (!isGradableSkill(row.skill)) return { error: 400 };
-		return { row, skill: row.skill };
+		return {
+			row,
+			skill: row.skill,
+			gradingScale: gradingScaleForClassType(row.classType),
+		};
 	}
 
 	function errorResponse(c: GradingContext, code: 404 | 409 | 400) {
@@ -897,6 +926,12 @@ export function gradingRoutes(deps: {
 			// (strict) không vỡ với bài nộp lượt giao.
 			...(row.practice ? { practice: true as const } : {}),
 			...(row.objective ? { objective: row.objective } : {}),
+			...(row.classType === "communication"
+				? {
+						classType: "communication" as const,
+						gradingScale: "communication_100" as const,
+					}
+				: {}),
 		};
 	}
 
@@ -1622,7 +1657,11 @@ export function gradingRoutes(deps: {
 			ctx.orgId,
 		);
 		if ("error" in loaded) return errorResponse(c, loaded.error);
-		const scores = parseGradeScores(loaded.skill, body.data.scores);
+		const scores = parseGradeScores(
+			loaded.skill,
+			body.data.scores,
+			loaded.gradingScale,
+		);
 		if (!scores) {
 			return c.json({ error: "invalid scores" }, 400);
 		}
@@ -1645,6 +1684,7 @@ export function gradingRoutes(deps: {
 			.limit(1);
 		const publishInput = {
 			gradeScores: scores,
+			gradeScale: loaded.gradingScale,
 			gradeFeedback: body.data.feedback,
 			gradedAt: now,
 		};
@@ -1670,6 +1710,7 @@ export function gradingRoutes(deps: {
 						.set({
 							status: "published",
 							publishedAt: now,
+							gradeScale: loaded.gradingScale,
 							reviewedScores: scores,
 							reviewedFeedback: body.data.feedback,
 							version: sql`${aiGradingDraft.version} + 1`,
@@ -1703,6 +1744,7 @@ export function gradingRoutes(deps: {
 						.set({
 							status: "published",
 							publishedAt: now,
+							gradeScale: loaded.gradingScale,
 							reviewedScores: scores,
 							reviewedFeedback: body.data.feedback,
 							version: sql`${aiGradingDraft.version} + 1`,
@@ -1741,6 +1783,7 @@ export function gradingRoutes(deps: {
 		}
 		const grade = toQuizAttemptGrade({
 			gradeScores: scores,
+			gradeScale: loaded.gradingScale,
 			gradeFeedback: body.data.feedback,
 			gradedAt: now,
 		});
@@ -1795,7 +1838,11 @@ export function gradingRoutes(deps: {
 			ctx.orgId,
 		);
 		if ("error" in loaded) return errorResponse(c, loaded.error);
-		const scores = parsePartialGradeScores(loaded.skill, body.data.scores);
+		const scores = parsePartialGradeScores(
+			loaded.skill,
+			body.data.scores,
+			loaded.gradingScale,
+		);
 		if (!scores) {
 			return c.json({ error: "invalid scores" }, 400);
 		}
@@ -1826,12 +1873,12 @@ export function gradingRoutes(deps: {
 			const nowMs = Date.now();
 			const inserted = (await db.all(sql`
 				INSERT INTO ai_grading_draft (
-					attempt_id, org_id, skill, status, ai_scores, ai_feedback,
+					attempt_id, org_id, skill, grade_scale, status, ai_scores, ai_feedback,
 					reviewed_scores, reviewed_feedback, grading_mode, credit_cost,
 					version, retry_count, started_at
 				)
 				SELECT
-					${loaded.row.id}, ${ctx.orgId}, ${loaded.skill}, 'teacher_reviewing',
+					${loaded.row.id}, ${ctx.orgId}, ${loaded.skill}, ${loaded.gradingScale}, 'teacher_reviewing',
 					NULL, '', ${JSON.stringify(scores)}, ${body.data.feedback},
 					'manual', 0, 2, 0, ${nowMs}
 				FROM quiz_attempt
@@ -1880,6 +1927,7 @@ export function gradingRoutes(deps: {
 			.update(aiGradingDraft)
 			.set({
 				status: "teacher_reviewing",
+				gradeScale: loaded.gradingScale,
 				reviewedScores: scores,
 				reviewedFeedback: body.data.feedback,
 				version: draft.version + 1,
@@ -1979,6 +2027,7 @@ export function gradingRoutes(deps: {
 			.update(aiGradingDraft)
 			.set({
 				status: "ai_processing",
+				gradeScale: loaded.gradingScale,
 				errorCode: null,
 				retryCount: nextRetryCount,
 				startedAt: new Date(),

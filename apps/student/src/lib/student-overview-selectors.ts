@@ -192,7 +192,12 @@ export function selectNextTaskHero(
 		// Chỉ đưa bài `class_assignment` chưa nộp/chưa chấm vào hero CTA vì chỉ nguồn
 		// này có route `/learn/quizzes/$assignmentId`.
 		if (a.source !== "class_assignment") continue;
-		if (a.submittedAt || a.gradedAt || calculateIeltsBand(a.scores) != null) {
+		if (
+			a.submittedAt ||
+			a.gradedAt ||
+			a.gradeScore != null ||
+			calculateIeltsBand(a.scores) != null
+		) {
 			continue;
 		}
 

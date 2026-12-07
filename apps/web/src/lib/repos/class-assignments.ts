@@ -27,6 +27,7 @@ export function mapClassAssignments(
 			attemptId: target.attemptId ?? null,
 			gradedAt: target.gradedAt ?? null,
 			band: target.band ?? null,
+			...(target.gradeScale ? { gradeScale: target.gradeScale } : {}),
 			correctCount: target.correctCount ?? null,
 			totalQuestions: target.totalQuestions ?? null,
 		})),
