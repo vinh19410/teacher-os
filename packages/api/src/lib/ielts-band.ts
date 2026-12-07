@@ -150,3 +150,135 @@ export function ieltsOverallBand(scores: readonly number[]): number {
 export function formatBand(band: number): string {
 	return band.toFixed(1);
 }
+
+/** Phương thức/thang chấm cho Writing & Speaking. */
+export const GRADING_SCALES = ["ielts", "communication_100"] as const;
+export type GradingScale = (typeof GRADING_SCALES)[number];
+
+export function isGradingScale(value: unknown): value is GradingScale {
+	return value === "ielts" || value === "communication_100";
+}
+
+/** Xác định thang chấm mặc định theo loại lớp (`communication` → thang 100, còn lại → IELTS). */
+export function gradingScaleForClassType(
+	classType: string | null | undefined,
+): GradingScale {
+	return classType === "communication" ? "communication_100" : "ielts";
+}
+
+/** Lấy thang chấm an toàn từ object điểm đã chấm (fallback `"ielts"` cho dữ liệu cũ). */
+export function gradeScaleOf(
+	grade: { scale?: GradingScale | null } | null | undefined,
+): GradingScale {
+	return grade?.scale === "communication_100" ? "communication_100" : "ielts";
+}
+
+/** Điểm một tiêu chí Giao tiếp hợp lệ: số nguyên 0–100. */
+export function isCommunicationScore(value: number): boolean {
+	return (
+		Number.isFinite(value) &&
+		Number.isInteger(value) &&
+		value >= 0 &&
+		value <= 100
+	);
+}
+
+export function isScoreValidForScale(
+	value: number,
+	scale: GradingScale,
+): boolean {
+	return scale === "communication_100"
+		? isCommunicationScore(value)
+		: isBandStep(value);
+}
+
+/** Điểm tổng Giao tiếp (thang 100): trung bình cộng các tiêu chí, làm tròn số nguyên. */
+export function communicationOverallScore(scores: readonly number[]): number {
+	if (scores.length === 0) throw new Error("no scores");
+	const sum = scores.reduce((acc, value) => acc + value, 0);
+	return Math.round(sum / scores.length);
+}
+
+export function overallScoreForScale(
+	scores: readonly number[],
+	scale: GradingScale,
+): number {
+	return scale === "communication_100"
+		? communicationOverallScore(scores)
+		: ieltsOverallBand(scores);
+}
+
+export function roundScoreForScale(value: number, scale: GradingScale): number {
+	if (scale === "communication_100") {
+		if (!Number.isFinite(value)) return 0;
+		return Math.min(100, Math.max(0, Math.round(value)));
+	}
+	if (!Number.isFinite(value)) return 0;
+	const clamped = Math.min(9, Math.max(0, value));
+	return Math.round(clamped * 2) / 2;
+}
+
+export function formatCommunicationScore(score: number): string {
+	return `${Math.round(score)}/100`;
+}
+
+export function formatOverallGrade(
+	score: number,
+	scale: GradingScale = "ielts",
+): string {
+	return scale === "communication_100"
+		? formatCommunicationScore(score)
+		: formatBand(score);
+}
+
+export function formatOverallGradeBadge(
+	score: number,
+	scale: GradingScale = "ielts",
+): string {
+	return scale === "communication_100"
+		? formatCommunicationScore(score)
+		: `Band ${formatBand(score)}`;
+}
+
+export function formatCriterionScoreForScale(
+	score: number,
+	scale: GradingScale = "ielts",
+): string {
+	return scale === "communication_100"
+		? formatCommunicationScore(score)
+		: formatBand(score);
+}
+
+const COMMUNICATION_CRITERION_LABELS: Record<
+	GradableSkill,
+	Record<string, string>
+> = {
+	writing: {
+		task: "Task Response",
+		coherence: "Coherence & Cohesion",
+		lexical: "Lexical Resource",
+		grammar: "Grammatical Range & Accuracy",
+	},
+	speaking: {
+		fluency: "Fluency",
+		lexical: "Lexical Resource",
+		grammar: "Grammatical Range & Accuracy",
+		pronunciation: "Pronunciation",
+	},
+};
+
+/**
+ * Nhãn hiển thị tiêu chí theo thang chấm: IELTS giữ `criterionLabel` (phân biệt
+ * Task Achievement / Task Response theo part), Giao tiếp dùng nhãn chuẩn PDF FOU&FT.
+ */
+export function criterionLabelForScale(
+	skill: GradableSkill,
+	key: string,
+	part: string,
+	scale: GradingScale = "ielts",
+): string {
+	if (scale === "communication_100") {
+		return COMMUNICATION_CRITERION_LABELS[skill][key] ?? key;
+	}
+	return criterionLabel(skill, key, part);
+}

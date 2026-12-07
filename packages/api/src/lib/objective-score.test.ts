@@ -73,4 +73,50 @@ describe("objective-score (#977)", () => {
 			false,
 		);
 	});
+
+	test("validates communication_100 integer score 0..100 in hasValidGradedBand", () => {
+		const validDate = "2026-11-26T08:00:00.000Z";
+		expect(
+			hasValidGradedBand({
+				band: 85,
+				gradedAt: validDate,
+				gradeScale: "communication_100",
+			}),
+		).toBe(true);
+		expect(
+			hasValidGradedBand({
+				band: 0,
+				gradedAt: validDate,
+				gradeScale: "communication_100",
+			}),
+		).toBe(true);
+		expect(
+			hasValidGradedBand({
+				band: 100,
+				gradedAt: validDate,
+				gradeScale: "communication_100",
+			}),
+		).toBe(true);
+		expect(
+			hasValidGradedBand({
+				band: 85.5,
+				gradedAt: validDate,
+				gradeScale: "communication_100",
+			}),
+		).toBe(false);
+		expect(
+			hasValidGradedBand({
+				band: 101,
+				gradedAt: validDate,
+				gradeScale: "communication_100",
+			}),
+		).toBe(false);
+		expect(
+			hasValidGradedBand({
+				band: 85,
+				gradedAt: validDate,
+				gradeScale: "ielts",
+			}),
+		).toBe(false);
+	});
 });

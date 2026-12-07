@@ -632,6 +632,7 @@ export async function loadSnapshot(
 				studentId: quizAttempt.studentId,
 				submittedAt: quizAttempt.submittedAt,
 				gradeScores: quizAttempt.gradeScores,
+				gradeScale: quizAttempt.gradeScale,
 				gradedAt: quizAttempt.gradedAt,
 				correctCount: quizAttempt.correctCount,
 				totalQuestions: sql<number>`CASE
@@ -792,6 +793,7 @@ export async function loadSnapshot(
 		const graded = attempt
 			? toQuizAttemptGrade({
 					gradeScores: attempt.gradeScores,
+					gradeScale: attempt.gradeScale,
 					gradeFeedback: "",
 					gradedAt: attempt.gradedAt,
 				})
@@ -807,6 +809,9 @@ export async function loadSnapshot(
 			attemptId: attempt?.id ?? null,
 			gradedAt: graded?.gradedAt ?? null,
 			band: graded?.band ?? null,
+			...(graded?.scale === "communication_100"
+				? { gradeScale: "communication_100" as const }
+				: {}),
 			correctCount: objective?.correctCount ?? null,
 			totalQuestions: objective?.totalQuestions ?? null,
 		});

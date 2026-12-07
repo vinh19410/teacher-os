@@ -6,6 +6,7 @@ import type {
 	ClassAssignmentTargetScope,
 	ClassStatus,
 	ClassType,
+	GradingScale,
 	KernelAssignmentTestRow,
 	KernelEnrollmentRow,
 	KernelEventRow,
@@ -140,6 +141,7 @@ export interface ClassAssignment {
 		attemptId?: string | null;
 		gradedAt?: string | null;
 		band?: number | null;
+		gradeScale?: GradingScale | null;
 		correctCount?: number | null;
 		totalQuestions?: number | null;
 	}>;

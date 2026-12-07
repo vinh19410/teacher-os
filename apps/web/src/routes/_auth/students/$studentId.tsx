@@ -5,7 +5,10 @@ import {
 	useNavigate,
 } from "@tanstack/react-router";
 import { classTypeUsesBand } from "@teacher-os/api/contracts";
-import { formatBand } from "@teacher-os/api/lib/ielts-band";
+import {
+	formatOverallGrade,
+	formatOverallGradeBadge,
+} from "@teacher-os/api/lib/ielts-band";
 import {
 	formatObjectiveScore,
 	hasValidGradedBand,
@@ -117,7 +120,20 @@ function assignmentRowCells(
 ) {
 	if (row.kind === "class") {
 		const graded = hasValidGradedBand(row);
-		const showBand = row.classType == null || classTypeUsesBand(row.classType);
+		const isComm100 = graded && row.gradeScale === "communication_100";
+		const showBand =
+			!isComm100 && (row.classType == null || classTypeUsesBand(row.classType));
+		const showScore = isComm100 || (graded && showBand);
+		const gradeBadgeText = graded
+			? isComm100
+				? formatOverallGradeBadge(row.band, "communication_100")
+				: formatOverallGradeBadge(row.band, "ielts")
+			: "";
+		const gradeSingleText = graded
+			? isComm100
+				? formatOverallGrade(row.band, "communication_100")
+				: formatOverallGrade(row.band, "ielts")
+			: "";
 		const objective = normalizeObjectiveScore(
 			row.correctCount,
 			row.totalQuestions,
@@ -133,13 +149,13 @@ function assignmentRowCells(
 				? { label: "Đã nộp" as const, tone: "ok" as const }
 				: status;
 		const scoreCell =
-			graded && showBand && objective !== null ? (
+			showScore && objective !== null ? (
 				<span className="font-semibold text-primary tabular-nums">
-					{`Band ${formatBand(row.band)} · ${formatObjectiveScore(objective)}`}
+					{`${gradeBadgeText} · ${formatObjectiveScore(objective)}`}
 				</span>
-			) : graded && showBand ? (
+			) : showScore ? (
 				<span className="font-semibold text-primary tabular-nums">
-					{formatBand(row.band)}
+					{gradeSingleText}
 				</span>
 			) : objective !== null ? (
 				<span className="font-semibold text-primary tabular-nums">

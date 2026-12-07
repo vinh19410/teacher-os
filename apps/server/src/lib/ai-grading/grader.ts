@@ -1,4 +1,7 @@
-import type { GradableSkill } from "@teacher-os/api/lib/ielts-band";
+import type {
+	GradableSkill,
+	GradingScale,
+} from "@teacher-os/api/lib/ielts-band";
 
 /**
  * Đầu vào chấm nháp AI (TOS-30 #478) — interface THUẦN, không tham chiếu
@@ -8,6 +11,8 @@ import type { GradableSkill } from "@teacher-os/api/lib/ielts-band";
  */
 export interface AiGradingInput {
 	skill: GradableSkill;
+	/** Phương thức chấm: "ielts" (mặc định, 0–9) | "communication_100" (0–100). */
+	gradingScale?: GradingScale;
 	/** Đề gốc (prompt của part cho Writing, cue card cho Speaking). */
 	prompt: string;
 	/** Part của đề Writing ("task1"/"task2"/…); rỗng với Speaking/đề cũ. */

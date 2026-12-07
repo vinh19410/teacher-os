@@ -315,4 +315,43 @@ describe("mapClassAssignments (#208)", () => {
 		expect(mapped[0]?.inProgressCount).toBe(2);
 		expect("inProgressCount" in (mapped[1] ?? {})).toBe(false);
 	});
+
+	test("preserves target.gradeScale when present without adding undefined keys for IELTS", () => {
+		const snapshot = {
+			classAssignments: [
+				{
+					id: "ca-comm",
+					classId: "c-comm",
+					promptId: "p-1",
+					title: "Speaking Comm",
+					due: "2026-11-06",
+					note: "",
+					createdAt: "2026-11-01T10:00:00.000Z",
+					targets: [
+						{
+							studentId: "s-1",
+							submittedAt: "2026-11-02T10:00:00.000Z",
+							attemptId: "att-1",
+							gradedAt: "2026-11-03T10:00:00.000Z",
+							band: 84,
+							gradeScale: "communication_100",
+						},
+					],
+				},
+			],
+		} as unknown as KernelSnapshot;
+
+		expect(mapClassAssignments(snapshot)[0]?.targets).toEqual([
+			{
+				studentId: "s-1",
+				submittedAt: "2026-11-02T10:00:00.000Z",
+				attemptId: "att-1",
+				gradedAt: "2026-11-03T10:00:00.000Z",
+				band: 84,
+				gradeScale: "communication_100",
+				correctCount: null,
+				totalQuestions: null,
+			},
+		]);
+	});
 });

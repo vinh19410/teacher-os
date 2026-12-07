@@ -134,4 +134,32 @@ describe("createWorkersAiGrader (TOS-30)", () => {
 		expect(prompts[1]).toContain("Chế độ chấm nhanh");
 		expect(prompts[1]).not.toContain("gợi ý luyện tập cụ thể");
 	});
+
+	test("communication_100: dùng Rubric FOU&FT thang 100 và làm tròn số nguyên 0..100", async () => {
+		const prompts: string[] = [];
+		const grader = createWorkersAiGrader({
+			async run(_model, input) {
+				const msgs = input.messages as Array<{ content: string }>;
+				prompts.push(msgs[0]?.content ?? "");
+				return {
+					response:
+						'{"scores": {"fluency": 82.6, "lexical": 105, "grammar": -4, "pronunciation": 78.2}, "feedback": "Phát âm rõ, giữ tốc độ ổn định."}',
+				};
+			},
+		});
+		const result = await grader.grade({
+			skill: "speaking",
+			gradingScale: "communication_100",
+			prompt: "Describe your favorite hobby.",
+			transcript: "I love reading books every evening.",
+		});
+		expect(prompts[0]).toContain("Rubric Giao tiếp thang điểm 100");
+		expect(prompts[0]).toContain("100 (Band 5)");
+		expect(result.scores).toEqual({
+			fluency: 83,
+			lexical: 100,
+			grammar: 0,
+			pronunciation: 78,
+		});
+	});
 });
