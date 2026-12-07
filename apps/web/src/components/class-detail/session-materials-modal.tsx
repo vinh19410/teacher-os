@@ -924,7 +924,7 @@ export function SessionMaterialsModal({
 									</p>
 								) : (
 									<ul
-										className="grid gap-2"
+										className="grid min-w-0 gap-2"
 										aria-label="Bài tập đã giao cho buổi này"
 									>
 										{sessionAssignments.map((ca) => {
@@ -935,16 +935,18 @@ export function SessionMaterialsModal({
 											return (
 												<li
 													key={ca.id}
-													className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2.5 text-sm"
+													className="flex min-w-0 flex-col gap-2 rounded-lg border bg-card px-3 py-2.5 text-sm sm:flex-row sm:items-center sm:justify-between"
 												>
 													<div className="min-w-0 flex-1">
-														<p className="truncate font-medium">{ca.title}</p>
+														<p className="break-words font-medium sm:truncate">
+															{ca.title}
+														</p>
 														<p className="text-muted-foreground text-xs tabular-nums">
 															Hạn {fmtDueDisplay(ca.due, ca.dueAt)} ·{" "}
 															{doneCount}/{ca.targets.length} đã nộp
 														</p>
 													</div>
-													<div className="flex shrink-0 items-center gap-1.5">
+													<div className="flex flex-wrap items-center justify-between gap-1.5 sm:shrink-0 sm:justify-end">
 														<Badge variant="secondary">Làm trên hệ thống</Badge>
 														{canRecallItem && (
 															<Button
@@ -955,14 +957,14 @@ export function SessionMaterialsModal({
 																data-testid={`session-recall-btn-${ca.id}`}
 																aria-label={`Thu hồi ${ca.title}`}
 																title="Thu hồi bài tập"
-																className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+																className="relative h-7 gap-1 px-2 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
 																onClick={() => setRecallingAssignment(ca)}
 															>
 																<Undo2
 																	aria-hidden="true"
 																	className="size-3.5"
 																/>
-																<span className="max-sm:sr-only">Thu hồi</span>
+																<span>Thu hồi</span>
 															</Button>
 														)}
 													</div>
