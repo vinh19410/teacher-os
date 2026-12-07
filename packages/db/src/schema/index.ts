@@ -38,6 +38,7 @@ export * from "./student";
 export * from "./student-invitation";
 export * from "./study-pack";
 export * from "./syllabus";
+export * from "./teacher-notification";
 export * from "./vocab";
 export * from "./vocab-library";
 export * from "./zoom-account";

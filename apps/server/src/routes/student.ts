@@ -72,6 +72,7 @@ import {
 	formatZoomJoinWindowMessage,
 	ZOOM_JOIN_ERROR_CODES,
 } from "@teacher-os/api/zoom-window";
+import type { Mailer } from "@teacher-os/auth/mail/mailer";
 import {
 	assignment,
 	assignmentPrompt,
@@ -114,6 +115,11 @@ import { scheduleAiGrading } from "../lib/ai-grading/run-grading";
 import { accessibleAssignmentFilter } from "../lib/assignment-visibility";
 import { mediaObjectResponse, toQuizAttemptMedia } from "../lib/media-response";
 import { MediaSizeMismatchError, type MediaStore } from "../lib/media-store";
+import { sanitizeDeliveryError } from "../lib/notifications/deliver";
+import {
+	buildAssignmentSubmissionNotification,
+	emitTeacherSubmissionNotification,
+} from "../lib/notifications/teacher-submission-notify";
 import {
 	ensurePaymentRefs,
 	loadPaymentInstructions,
@@ -211,6 +217,12 @@ export interface StudentRouteDeps {
 	getQuizExplanationGenerator?(): QuizExplanationGenerator | undefined;
 	/** Cooldown thử lại khi job tạo giải thích failed (test inject). */
 	quizExplanationRetryCooldownMs?: number;
+	/** Mailer dùng để báo giáo viên khi có bài nộp mới (#1193). */
+	mailer?: Mailer;
+	/** Origin teacher app để gắn link tuyệt đối trong email thông báo (#1193). */
+	appOrigin?: string;
+	/** Khoảng giãn (ms) giữa hai email liên tiếp (test inject 0). */
+	notificationSendIntervalMs?: number;
 }
 
 export interface StudentContext {
@@ -3420,6 +3432,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			);
 		}
 
+		let selfHealed = false;
 		if (flipped.length > 0) {
 			await db.batch(statements);
 		} else if (isPractice) {
@@ -3446,6 +3459,62 @@ export function studentRoutes(deps: StudentRouteDeps) {
 				);
 			if (target && target.submittedAt === null) {
 				await db.batch(statements);
+				selfHealed = true;
+			}
+		}
+
+		if (
+			!isPractice &&
+			attempt.assignmentId !== null &&
+			(flipped.length > 0 || selfHealed) &&
+			!s.id.startsWith("demo-student:")
+		) {
+			try {
+				const [assignmentMeta] = await db
+					.select({
+						title: classAssignment.title,
+						classStudyPackId: classAssignment.classStudyPackId,
+						className: classTable.name,
+					})
+					.from(classAssignment)
+					.leftJoin(
+						classTable,
+						and(
+							eq(classTable.id, classAssignment.classId),
+							eq(classTable.orgId, classAssignment.orgId),
+						),
+					)
+					.where(
+						and(
+							eq(classAssignment.id, attempt.assignmentId),
+							eq(classAssignment.orgId, orgId),
+						),
+					)
+					.limit(1);
+
+				await emitTeacherSubmissionNotification(
+					deps,
+					buildAssignmentSubmissionNotification({
+						orgId,
+						attemptId,
+						studentId: s.id,
+						studentName: s.name,
+						assignmentTitle: assignmentMeta?.title,
+						className: assignmentMeta?.className,
+						isStudyPack:
+							assignmentMeta?.classStudyPackId !== null &&
+							assignmentMeta?.classStudyPackId !== undefined,
+						needsManualGrading: hasGradableTask(header),
+						correctCount: grade.correctCount,
+						totalCount: grade.totalCount,
+					}),
+				);
+			} catch (err) {
+				const message = err instanceof Error ? err.message : String(err);
+				console.error(
+					"[teacher-notifications] assignment metadata notify failed (submission unaffected):",
+					sanitizeDeliveryError(message).rawError,
+				);
 			}
 		}
 

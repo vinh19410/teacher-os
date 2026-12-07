@@ -203,6 +203,7 @@ import { commentBankRoutes, notifRoutes, reportRoutes } from "./reporting";
 import { loadInvoices, loadSnapshot } from "./snapshot";
 import { studyPackRoutes } from "./study-pack";
 import { backfillStuckEnrollments, syllabusRoutes } from "./syllabus";
+import { teacherNotificationRoutes } from "./teacher-notifications";
 import { vocabLibraryRoutes } from "./vocab-library";
 import { vocabTeacherRoutes } from "./vocab-teacher";
 import { runZoomSyncTask, zoomDepsFrom } from "./zoom-meeting";
@@ -6231,6 +6232,8 @@ export function kernelRoutes(deps: {
 	kernel.route("/grading", gradingRoutes(deps));
 	// #454 phase 5: log thông báo cho teacher — GET /api/notification-logs.
 	kernel.route("/notification-logs", notificationLogRoutes(deps));
+	// #1193: inbox thông báo nộp bài cho giáo viên — GET /api/teacher-notifications.
+	kernel.route("/teacher-notifications", teacherNotificationRoutes(deps));
 	// #506 phase 3: quản lý lead đăng ký — GET/PATCH /api/leads.
 	kernel.route("/leads", leadRoutes(deps));
 	// Danh mục khóa học master data 2 cấp — /api/courses.

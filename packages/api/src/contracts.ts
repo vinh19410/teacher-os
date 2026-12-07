@@ -5364,6 +5364,57 @@ export const studentInboxResponseSchema = z.object({
 });
 export type StudentInboxResponse = z.infer<typeof studentInboxResponseSchema>;
 
+export const TEACHER_NOTIFICATION_EVENT_TYPES = [
+	"assignment_submitted",
+	"study_pack_submitted",
+	"student_placement_submitted",
+	"public_placement_submitted",
+] as const;
+
+export type TeacherNotificationEventType =
+	(typeof TEACHER_NOTIFICATION_EVENT_TYPES)[number];
+
+/** Mục inbox in-app ở teacher mode (GET /api/teacher-notifications). */
+export const teacherNotificationItemSchema = z.object({
+	id: z.string(),
+	eventType: z.enum(TEACHER_NOTIFICATION_EVENT_TYPES),
+	title: z.string(),
+	body: z.string(),
+	linkPath: z.string(),
+	refType: z.string(),
+	refId: z.string(),
+	studentId: z.string().nullable(),
+	dot: z.enum(["accent", "danger", "warn"]),
+	readAt: z.string().nullable(),
+	createdAt: z.string(),
+});
+export type TeacherNotificationItem = z.infer<
+	typeof teacherNotificationItemSchema
+>;
+
+export const teacherNotificationInboxResponseSchema = z.object({
+	items: z.array(teacherNotificationItemSchema),
+	unread: z.number().int().min(0),
+});
+export type TeacherNotificationInboxResponse = z.infer<
+	typeof teacherNotificationInboxResponseSchema
+>;
+
+export const teacherNotificationReadResponseSchema = z.object({
+	ok: z.literal(true),
+});
+export type TeacherNotificationReadResponse = z.infer<
+	typeof teacherNotificationReadResponseSchema
+>;
+
+export const teacherNotificationReadAllResponseSchema = z.object({
+	ok: z.literal(true),
+	updated: z.number().int().min(0),
+});
+export type TeacherNotificationReadAllResponse = z.infer<
+	typeof teacherNotificationReadAllResponseSchema
+>;
+
 /**
  * TOS-18 (#452) — Dòng thời gian hóa đơn & giao dịch thanh toán theo học viên
  * (`GET /api/students/:id/billing-timeline`).

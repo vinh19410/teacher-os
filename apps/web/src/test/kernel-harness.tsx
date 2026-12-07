@@ -211,6 +211,22 @@ export function startKernelServer(
 				}
 				return json(200, structuredClone(server.snapshot));
 			}
+			if (method === "GET" && url.pathname === "/api/teacher-notifications") {
+				return json(200, { items: [], unread: 0 });
+			}
+			if (
+				method === "POST" &&
+				url.pathname === "/api/teacher-notifications/read-all"
+			) {
+				return json(200, { ok: true, updated: 0 });
+			}
+			if (
+				method === "POST" &&
+				url.pathname.startsWith("/api/teacher-notifications/") &&
+				url.pathname.endsWith("/read")
+			) {
+				return json(200, { ok: true });
+			}
 			const req: KernelRequest = {
 				method,
 				path: url.pathname + url.search,

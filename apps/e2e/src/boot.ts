@@ -93,7 +93,12 @@ const recordingMailer: Mailer = {
 						kind: "password-reset",
 						at,
 					})
-				: JSON.stringify({ ...base, error: "no-verify-url", at });
+				: JSON.stringify({
+						...base,
+						text: input.text,
+						error: "no-verify-url",
+						at,
+					});
 		appendFileSync(MAIL_LOG_PATH, `${line}\n`, "utf8");
 	},
 };

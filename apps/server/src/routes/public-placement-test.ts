@@ -21,6 +21,7 @@ import {
 	placementPublicSubmitSchema,
 } from "@teacher-os/api/placement-test-contracts";
 import { vietnamTodayISO } from "@teacher-os/api/vietnam-date";
+import type { Mailer } from "@teacher-os/auth/mail/mailer";
 import { lead } from "@teacher-os/db/schema/lead";
 import {
 	placementTestAudio,
@@ -33,6 +34,10 @@ import { cors } from "hono/cors";
 import type { Db } from "../app";
 import { parseByteRange } from "../lib/byte-range";
 import { MediaSizeMismatchError, type MediaStore } from "../lib/media-store";
+import {
+	buildPublicPlacementNotification,
+	emitTeacherSubmissionNotification,
+} from "../lib/notifications/teacher-submission-notify";
 import { type PeekedStream, peekStream } from "../lib/peek-stream";
 import type { PlacementAiGrader } from "../lib/placement-ai/grader";
 import {
@@ -66,6 +71,9 @@ export interface PublicPlacementTestRouteDeps {
 	runInBackground?(promise: Promise<unknown>): void;
 	/** #730: grader nháp AI Writing/Speaking (chạy nền sau nộp/upload). */
 	getPlacementAiGrader?(): PlacementAiGrader | undefined;
+	mailer?: Mailer;
+	appOrigin?: string;
+	notificationSendIntervalMs?: number;
 }
 
 function parseJsonOr<T>(raw: string | null, fallback: T): T {
@@ -591,6 +599,8 @@ export function publicPlacementTestRoutes(deps: PublicPlacementTestRouteDeps) {
 			.limit(1);
 
 		let leadId = "";
+		let leadName = submit.lead.name;
+		let leadStatus = "new";
 		if (mergeCandidate) {
 			const mergedOk = await tryInsertSubmissionAtomic({
 				db,
@@ -616,6 +626,8 @@ export function publicPlacementTestRoutes(deps: PublicPlacementTestRouteDeps) {
 
 			if (mergedOk) {
 				leadId = mergeCandidate.id;
+				leadName = mergeCandidate.name || submit.lead.name;
+				leadStatus = mergeCandidate.status;
 				await db
 					.update(lead)
 					.set({
@@ -726,6 +738,17 @@ export function publicPlacementTestRoutes(deps: PublicPlacementTestRouteDeps) {
 		if (submit.speakingMode !== "upload") {
 			schedulePlacementAiTask(deps, runPlacementAiGrading(deps, submissionId));
 		}
+
+		await emitTeacherSubmissionNotification(
+			deps,
+			buildPublicPlacementNotification({
+				orgId: leadOrgId,
+				submissionId,
+				leadId,
+				leadName,
+				leadStatus,
+			}),
+		);
 
 		return c.json(
 			{

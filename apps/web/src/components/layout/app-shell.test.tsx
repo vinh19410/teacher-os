@@ -453,7 +453,20 @@ describe("Web AppShell v2", () => {
 		});
 		const fetchSpy = vi
 			.spyOn(globalThis, "fetch")
-			.mockImplementation(async () => {
+			.mockImplementation(async (input) => {
+				const rawUrl =
+					typeof input === "string"
+						? input
+						: input instanceof URL
+							? input.href
+							: input.url;
+				const parsed = new URL(rawUrl, "http://localhost");
+				if (parsed.pathname === "/api/teacher-notifications") {
+					return new Response(JSON.stringify({ items: [], unread: 0 }), {
+						status: 200,
+						headers: { "content-type": "application/json" },
+					});
+				}
 				await blocker;
 				return new Response(JSON.stringify(snapshotFixture()), {
 					status: 200,

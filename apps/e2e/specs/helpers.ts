@@ -128,6 +128,8 @@ export interface VerificationEmailEntry {
 	failed?: boolean;
 	// #570: khóa chống gửi trùng của thư mời / gửi lại lời mời.
 	idempotencyKey?: string | null;
+	// #1193: text body để E2E kiểm tra nội dung email thông báo không rò PII.
+	text?: string;
 }
 
 export async function readVerificationEmails(): Promise<

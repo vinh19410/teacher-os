@@ -619,3 +619,38 @@ test("deploy workflows pass ZOOM_HOST_USER and alchemy.run.ts validates via reso
 		"packages/infra/alchemy.run.ts must not bypass resolveZoomHostUser with raw Config.String('ZOOM_HOST_USER')",
 	);
 });
+
+test("deploy workflows pass CLOUDFLARE_EMAIL_* and alchemy.run.ts wires conditional SendEmail binding", () => {
+	for (const workflow of [
+		"../.github/workflows/deploy.yml",
+		"../.github/workflows/deploy-staging.yml",
+	]) {
+		const content = read(workflow);
+		const deployStep = content
+			.split("- name: Deploy to Cloudflare")[1]
+			?.split("- name:")[0];
+		assert.ok(deployStep, `Deploy to Cloudflare step found in ${workflow}`);
+		assert.match(
+			deployStep,
+			/^\s*CLOUDFLARE_EMAIL_FROM:\s*\$\{\{\s*vars\.CLOUDFLARE_EMAIL_FROM\s*\}\}\s*$/m,
+			`${workflow} Deploy step must pass CLOUDFLARE_EMAIL_FROM`,
+		);
+		assert.match(
+			deployStep,
+			/^\s*CLOUDFLARE_EMAIL_VERIFIED_ADDRESSES:\s*\$\{\{\s*vars\.CLOUDFLARE_EMAIL_VERIFIED_ADDRESSES\s*\}\}\s*$/m,
+			`${workflow} Deploy step must pass CLOUDFLARE_EMAIL_VERIFIED_ADDRESSES`,
+		);
+	}
+
+	const run = read("../packages/infra/alchemy.run.ts");
+	assert.match(
+		run,
+		/resolveCloudflareEmailConfig\(/,
+		"packages/infra/alchemy.run.ts must validate Cloudflare email config via resolveCloudflareEmailConfig",
+	);
+	assert.match(
+		run,
+		/Cloudflare\.Email\.SendEmail\(\s*["']EMAIL["']\s*\)/,
+		"packages/infra/alchemy.run.ts must declare conditional Cloudflare.Email.SendEmail('EMAIL') binding",
+	);
+});

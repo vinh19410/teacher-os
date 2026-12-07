@@ -1087,8 +1087,11 @@ describe("student portal placement test routes (#748)", () => {
 		expect(graded.resultUrl).toContain(
 			`${PROFILE_ORIGIN}/kiem-tra-dau-vao/ket-qua/?t=`,
 		);
-		expect(sentEmails).toHaveLength(1);
-		expect(sentEmails[0]?.to).toBe("hoa@student.local");
+		const studentEmails = sentEmails.filter(
+			(m) => m.to === "hoa@student.local",
+		);
+		expect(studentEmails).toHaveLength(1);
+		expect(studentEmails[0]?.to).toBe("hoa@student.local");
 
 		// Verify student.entryScore updated
 		const [stuRow] = await db
@@ -1477,8 +1480,11 @@ describe("student portal placement test routes (#748)", () => {
 		const submitted =
 			(await submitRes.json()) as StudentPlacementSubmitResponse;
 
-		// In-app only: no email sent on submission
-		expect(sentEmails).toHaveLength(0);
+		// Học viên chỉ nhận in-app (chưa gửi email cho học viên khi nộp); giáo viên nhận email thông báo nộp bài
+		expect(sentEmails.filter((m) => m.to === "hoa@student.local")).toHaveLength(
+			0,
+		);
+		expect(sentEmails.some((m) => m.to === "ct@test.local")).toBe(true);
 
 		const records = await db
 			.select()

@@ -184,6 +184,8 @@ function recordingMailer(fail = false) {
 	const sent: MailInput[] = [];
 	const mailer: Mailer = {
 		async send(input) {
+			// Bỏ qua thư thông báo nộp bài gửi cho giáo viên để kiểm chứng riêng thư kết quả học viên.
+			if (input.subject === "Bài kiểm tra đầu vào mới") return;
 			if (fail) throw new Error("smtp down");
 			sent.push(input);
 		},
@@ -1741,7 +1743,8 @@ describe("chốt kết quả: token và email (#730)", () => {
 	test("chốt lại sau lần gửi lỗi vẫn giữ failed, không gửi lại", async () => {
 		let attempts = 0;
 		const mailer: Mailer = {
-			async send() {
+			async send(input) {
+				if (input.subject === "Bài kiểm tra đầu vào mới") return;
 				attempts += 1;
 				throw new Error("smtp down");
 			},
