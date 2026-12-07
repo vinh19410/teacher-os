@@ -3344,7 +3344,7 @@ export const aiDraftPatchSchema = z
 	.object({
 		scores: z.record(z.string(), z.number()),
 		feedback: z.string().max(QUIZ_FEEDBACK_MAX),
-		version: z.number().int().min(1),
+		version: z.number().int().min(0).optional(),
 	})
 	.strict();
 export type AiDraftPatch = z.infer<typeof aiDraftPatchSchema>;

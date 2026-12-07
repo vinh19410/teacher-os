@@ -18,6 +18,7 @@ import {
 	AiQuickGradeBadge,
 } from "@/components/grading/ai-draft-panel";
 import { Avatar } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ChipFilter } from "@/components/ui/chip-filter";
@@ -664,8 +665,20 @@ function GradingQueueRoute() {
 												{!auto &&
 													AI_ENABLED &&
 													item.aiStatus !== null &&
-													item.aiStatus !== undefined && (
+													item.aiStatus !== undefined &&
+													item.aiGradingMode !== null && (
 														<AiDraftStatusBadge status={item.aiStatus} />
+													)}
+												{!auto &&
+													item.grade === null &&
+													item.aiStatus === "teacher_reviewing" &&
+													(!AI_ENABLED || item.aiGradingMode === null) && (
+														<Badge
+															variant="secondary"
+															data-testid="grading-draft-badge"
+														>
+															Đã lưu nháp
+														</Badge>
 													)}
 												{!auto &&
 													AI_ENABLED &&

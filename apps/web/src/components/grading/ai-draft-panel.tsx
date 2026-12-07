@@ -122,7 +122,7 @@ export function AiDraftPanel({
 	const [topUpOpen, setTopUpOpen] = useState(false);
 	const keys = criteriaForSkill(skill);
 	const scores = draft.reviewedScores ?? draft.aiScores;
-	const hasScores = keys.every((key) => scores?.[key] !== undefined);
+	const hasScores = keys.some((key) => scores?.[key] !== undefined);
 	const errorLabel =
 		draft.status === "manual_pending"
 			? aiDraftErrorLabel(draft.errorCode)
@@ -167,7 +167,7 @@ export function AiDraftPanel({
 								{criterionLabel(skill, key, part)}
 							</dt>
 							<dd className="font-semibold text-sm tabular-nums">
-								{(scores?.[key] ?? 0).toFixed(1)}
+								{scores?.[key] !== undefined ? scores[key].toFixed(1) : "—"}
 							</dd>
 						</div>
 					))}

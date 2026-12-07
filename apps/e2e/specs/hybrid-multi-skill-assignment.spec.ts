@@ -306,6 +306,7 @@ test("hybrid Grammar + Writing assignment: author, preview, assign, student take
 		.locator("#grade-feedback")
 		.fill("Bài viết đúng trọng tâm, cần viết đủ 250 từ.");
 	await teacherPage.getByTestId("publish-grade").click();
+	await teacherPage.getByTestId("confirm-publish-grade").click();
 	await expect(teacherPage.getByTestId("grade-saved")).toBeVisible();
 
 	// 7. Student reloads summary -> sees BOTH 1/2 MCQ score AND Band 6.5 + feedback, and /detail preserves Q1 answer + Band 6.5!
