@@ -107,11 +107,6 @@ export function uploadFailure(error: unknown): UploadFailure {
 	};
 }
 
-/** Nhãn định dạng hiển thị, bỏ trùng theo thứ tự allowlist. */
-export const SPEAKING_FORMAT_LABELS = [
-	...new Set(Object.values(QUIZ_MEDIA_TYPES)),
-].join(", ");
-
 const FORMAT_LIST_SENTENCE = (() => {
 	const labels = [...new Set(Object.values(QUIZ_MEDIA_TYPES))];
 	const last = labels.pop();
@@ -136,15 +131,4 @@ export function rejectMessage(
 		case "name":
 			return "Tên file quá dài hoặc không hợp lệ. Hãy đổi tên file (tối đa 200 ký tự) rồi chọn lại.";
 	}
-}
-
-const PART_GUIDES: Readonly<Record<string, string>> = {
-	part1: "Trả lời lần lượt từng câu hỏi, mỗi câu khoảng 20–30 giây.",
-	part2: "Bạn có 1 phút chuẩn bị, sau đó nói liên tục 1–2 phút theo cue card.",
-	part3: "Trả lời mỗi câu khoảng 30–60 giây, nêu lý do và ví dụ.",
-};
-
-/** Hướng dẫn chuẩn IELTS theo part; part lạ → null (không hiện dòng). */
-export function speakingPartGuide(part: string): string | null {
-	return PART_GUIDES[part] ?? null;
 }

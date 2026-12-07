@@ -2,8 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
 	progressState,
 	rejectMessage,
-	SPEAKING_FORMAT_LABELS,
-	speakingPartGuide,
 	uploadFailure,
 } from "@/components/quiz/speaking-upload-state";
 import { HttpError } from "@/lib/query-client";
@@ -103,20 +101,5 @@ describe("rejectMessage — từ chối ngay ở client", () => {
 		expect(rejectMessage("multiple")).toBe("Chỉ tải lên 1 file.");
 		expect(rejectMessage("none")).toContain("Không đọc được file");
 		expect(rejectMessage("name")).toContain("Tên file quá dài");
-	});
-});
-
-describe("hướng dẫn làm bài theo part", () => {
-	it("part chuẩn có câu hướng dẫn, part lạ thì không", () => {
-		expect(speakingPartGuide("part1")).toContain("20–30 giây");
-		expect(speakingPartGuide("part2")).toContain("1 phút chuẩn bị");
-		expect(speakingPartGuide("part3")).toContain("30–60 giây");
-		expect(speakingPartGuide("custom")).toBeNull();
-	});
-
-	it("nhãn định dạng bỏ trùng theo thứ tự allowlist", () => {
-		expect(SPEAKING_FORMAT_LABELS).toBe(
-			"MP3, M4A, AAC, WAV, WEBM, OGG, MP4, MOV",
-		);
 	});
 });

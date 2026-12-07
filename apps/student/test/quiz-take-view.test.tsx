@@ -1479,6 +1479,79 @@ describe("QuizTakeView — submitDisabledReason & QuizResumeDialog explanation",
 		expect(errorSpy).not.toHaveBeenCalled();
 	});
 
+	it("does not render the instruction guide box on active Speaking take screens (part1 and part2)", () => {
+		const partCases = [
+			{
+				part: "part1",
+				type: "interview",
+				prompt: "<p>1. Where is your hometown?</p>",
+				cueTopic: "",
+				cuePoints: "",
+				expectedText: "Where is your hometown?",
+			},
+			{
+				part: "part2",
+				type: "cue",
+				prompt: "",
+				cueTopic: "a place you like to visit",
+				cuePoints: "where it is\nwhat you do there",
+				expectedText: "Describe a place you like to visit.",
+			},
+		] as const;
+
+		for (const partCase of partCases) {
+			mockDetail = {
+				...mockDetail,
+				assignmentId: `ca-speak-${partCase.part}`,
+				title: `Speaking ${partCase.part}`,
+				skill: "speaking",
+				part: partCase.part,
+				type: partCase.type,
+				passage: "",
+				prompt: partCase.prompt,
+				cueTopic: partCase.cueTopic,
+				cuePoints: partCase.cuePoints,
+				questions: [],
+				writing: undefined,
+				attempt: {
+					id: `att-speak-guide-${partCase.part}`,
+					status: "in_progress",
+					answers: {},
+					essay: "",
+					media: null,
+				},
+			};
+			const qc = new QueryClient({
+				defaultOptions: { queries: { retry: false } },
+			});
+			const { container } = render(
+				<QueryClientProvider client={qc}>
+					<QuizTakeView
+						source={{ kind: "assignment", id: `ca-speak-${partCase.part}` }}
+						serverAnswers={{}}
+					/>
+				</QueryClientProvider>,
+			);
+
+			expect(
+				screen.queryByRole("region", { name: "Hướng dẫn làm bài" }),
+			).toBeNull();
+			expect(container.textContent).not.toContain("Hướng dẫn làm bài");
+			expect(container.textContent).not.toContain("Lưu ý khi quay video");
+			expect(container.textContent).not.toContain("20–30 giây");
+			expect(container.textContent).not.toContain("1 phút chuẩn bị");
+			expect(container.textContent).toContain(partCase.expectedText);
+			expect(
+				screen.getByRole("heading", { name: "Bài nói của bạn" }),
+			).toBeTruthy();
+			expect(screen.getByText("Tải file bài nói lên để nộp bài.")).toBeTruthy();
+			expect(screen.getByTestId("navigator-progress").textContent).toBe(
+				"Chưa tải file bài nói",
+			);
+			cleanup();
+		}
+	});
+
 	it("closes tooltip cleanly and prevents stale reopening across disabled -> enabled -> disabled transitions", async () => {
 		const reasonA = "Lý do khóa ban đầu.";
 		const reasonB = "Lý do khóa mới.";
