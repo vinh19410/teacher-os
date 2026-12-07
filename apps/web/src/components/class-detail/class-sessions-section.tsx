@@ -1013,6 +1013,7 @@ export function ClassSessionsSection({
 						<SessionMaterialsModal
 							key={materialsDateISO}
 							classId={cls.id}
+							className={cls.name}
 							dateISO={materialsDateISO}
 							sessionLabel={formatSessionDate(materialsDateISO)}
 							sliceSessions={sliceableSessions}

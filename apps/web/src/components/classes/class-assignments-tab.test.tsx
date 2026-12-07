@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
@@ -210,9 +216,14 @@ vi.mock("@tanstack/react-router", () => ({
 	},
 }));
 
+const mockDispatch = vi.fn();
+const mockRefresh = vi.fn();
+
 vi.mock("@/lib/data-store", () => ({
 	useData: () => ({
 		data: currentDataFixture,
+		dispatch: mockDispatch,
+		refresh: mockRefresh,
 		studentById: (id: string) =>
 			currentDataFixture.students.find((s) => s.id === id),
 	}),
@@ -232,6 +243,8 @@ beforeAll(() => {
 
 afterEach(() => {
 	cleanup();
+	mockDispatch.mockReset();
+	mockRefresh.mockReset();
 	currentDataFixture = {
 		classAssignments: testAssignments,
 		assignmentPrompts: testPrompts,
@@ -1405,5 +1418,97 @@ describe("ClassAssignmentsTab (#208, #717)", () => {
 		);
 		const missingTextWrap = missingBar.firstElementChild;
 		expect(missingTextWrap?.className).toContain("basis-[12rem]");
+	});
+
+	it("shows Thu hồi only when 0 submitted (including paused class), hides for submitted or TA, and dispatches recall-class-assignment", async () => {
+		const unsubmittedCa: ClassAssignment = {
+			id: "ca-recall-0",
+			classId: testClass.id,
+			promptId: "p-ready",
+			title: "Duplicate Practice 0 Submitted",
+			due: "2030-12-10",
+			inProgressCount: 1,
+			note: "",
+			createdAt: "2026-12-07T10:00:00.000Z",
+			targets: [{ studentId: "st-1", submittedAt: null }],
+		};
+		const submittedCa: ClassAssignment = {
+			id: "ca-recall-1",
+			classId: testClass.id,
+			promptId: "p-writing",
+			title: "Submitted Assignment",
+			due: "2030-12-10",
+			note: "",
+			createdAt: "2026-12-06T10:00:00.000Z",
+			targets: [
+				{
+					studentId: "st-1",
+					submittedAt: null,
+					attemptId: "att-sub-1",
+					gradedAt: null,
+					band: null,
+				},
+			],
+		};
+		currentDataFixture = {
+			classAssignments: [unsubmittedCa, submittedCa],
+			assignmentPrompts: testPrompts,
+			students: testStudents,
+			viewer: { role: "teacher", canAccessFinance: true },
+		};
+		mockDispatch.mockResolvedValue({
+			kind: "refreshed",
+			id: "ca-recall-0",
+			deletedDraftCount: 1,
+		});
+
+		const { rerender } = render(
+			<ClassAssignmentsTab
+				classGroup={{ ...testClass, status: "paused" }}
+				onOpenAssignModal={vi.fn()}
+			/>,
+		);
+
+		expect(
+			screen.getByTestId("recall-assignment-btn-ca-recall-0"),
+		).toBeTruthy();
+		expect(
+			screen.queryByTestId("recall-assignment-btn-ca-recall-1"),
+		).toBeNull();
+
+		// Accordion toggle still matches title regex cleanly without conflict with Thu hồi button
+		const toggleBtn = screen.getByRole("button", {
+			name: /Duplicate Practice 0 Submitted/,
+		});
+		expect(toggleBtn.getAttribute("aria-expanded")).toBeTruthy();
+
+		fireEvent.click(screen.getByTestId("recall-assignment-btn-ca-recall-0"));
+		const dialog = screen.getByRole("dialog", {
+			name: "Thu hồi bài tập đã giao?",
+		});
+		expect(dialog.textContent).toContain("1 học viên đang làm dở");
+		fireEvent.click(screen.getByRole("button", { name: "Thu hồi bài tập" }));
+		await waitFor(() => {
+			expect(mockDispatch).toHaveBeenCalledWith({
+				type: "recall-class-assignment",
+				classId: testClass.id,
+				assignmentId: "ca-recall-0",
+			});
+		});
+
+		// TA role cannot recall
+		currentDataFixture = {
+			...currentDataFixture,
+			viewer: { role: "ta", canAccessFinance: false },
+		};
+		rerender(
+			<ClassAssignmentsTab
+				classGroup={testClass}
+				onOpenAssignModal={vi.fn()}
+			/>,
+		);
+		expect(
+			screen.queryByTestId("recall-assignment-btn-ca-recall-0"),
+		).toBeNull();
 	});
 });
