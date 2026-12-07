@@ -1,4 +1,8 @@
-import { isBandStep } from "./ielts-band";
+import {
+	type GradingScale,
+	isBandStep,
+	isCommunicationScore,
+} from "./ielts-band";
 
 /**
  * Chuẩn hóa & định dạng điểm trắc nghiệm tự chấm (#977) cùng kiểm chuẩn
@@ -43,18 +47,30 @@ export function formatObjectiveScore(score: ObjectiveScore): string {
 }
 
 /**
- * Kiểm chuẩn điểm Band IELTS đã chấm: band hợp lệ (0–9, bước 0.5) đi kèm
- * mốc thời gian `gradedAt` không rỗng và parse được. Dùng chữ ký generic để
- * giữ nguyên các trường đã narrow (như `attemptId`) tại caller.
+ * Kiểm chuẩn điểm đã chấm:
+ * - Mặc định (`ielts`): band hợp lệ (0–9, bước 0.5).
+ * - `communication_100`: điểm nguyên 0–100.
+ * Đi kèm mốc thời gian `gradedAt` không rỗng và parse được. Dùng chữ ký generic
+ * để giữ nguyên các trường đã narrow (như `attemptId`) tại caller.
  */
 export function hasValidGradedBand<
-	T extends { band?: number | null; gradedAt?: string | null },
+	T extends {
+		band?: number | null;
+		gradedAt?: string | null;
+		gradeScale?: GradingScale | null;
+	},
 >(target: T): target is T & { band: number; gradedAt: string } {
+	if (typeof target.band !== "number") return false;
+	const validScore =
+		target.gradeScale === "communication_100"
+			? isCommunicationScore(target.band)
+			: isBandStep(target.band);
 	return (
-		typeof target.band === "number" &&
-		isBandStep(target.band) &&
+		validScore &&
 		typeof target.gradedAt === "string" &&
 		target.gradedAt.trim().length > 0 &&
 		Number.isFinite(Date.parse(target.gradedAt))
 	);
 }
+
+export const hasValidTargetGrade = hasValidGradedBand;

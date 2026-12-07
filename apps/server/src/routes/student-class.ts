@@ -18,6 +18,7 @@ import {
 	studentAssignmentScoresSchema,
 } from "@teacher-os/api/contracts";
 import { formatSchedule } from "@teacher-os/api/format-schedule";
+import { communicationOverallScore } from "@teacher-os/api/lib/ielts-band";
 import { isSafeMaterialUrl } from "@teacher-os/api/material-contracts";
 import {
 	vietnamSessionEndMs,
@@ -264,6 +265,7 @@ export async function loadClassAssignmentItems(
 			// đang chờ (scores luôn null trước PR #482 nên nhãn chờ chấm dính
 			// mãi cả sau publish).
 			gradeScores: quizAttempt.gradeScores,
+			gradeScale: quizAttempt.gradeScale,
 			gradedAt: quizAttempt.gradedAt,
 			attemptStatus: quizAttempt.status,
 			attemptSubmittedAt: quizAttempt.submittedAt,
@@ -469,6 +471,17 @@ export async function loadClassAssignmentItems(
 					? "ielts"
 					: undefined;
 
+		const isComm100 =
+			resolvedClassType === "communication" &&
+			row.gradeScale === "communication_100" &&
+			row.gradeScores !== null &&
+			row.gradedAt !== null &&
+			Object.keys(row.gradeScores).length > 0;
+		const commScore =
+			isComm100 && row.gradeScores
+				? communicationOverallScore(Object.values(row.gradeScores))
+				: null;
+
 		return {
 			id: row.id,
 			title: row.title,
@@ -488,6 +501,13 @@ export async function loadClassAssignmentItems(
 					: null,
 			skill: row.skill,
 			gradedAt: row.gradedAt ? row.gradedAt.toISOString() : null,
+			...(isComm100 && commScore !== null
+				? {
+						gradeScale: "communication_100" as const,
+						gradeScore: commScore,
+						gradeCriteria: row.gradeScores,
+					}
+				: {}),
 			...(row.writingPart !== null ? { hasWriting: true } : {}),
 			...(row.sessionDate != null ? { sessionDate: row.sessionDate } : {}),
 			...(row.classStudyPackId != null

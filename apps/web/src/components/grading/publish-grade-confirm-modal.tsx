@@ -1,11 +1,14 @@
 import type { QuizGradeInput } from "@teacher-os/api/contracts";
 import {
 	criteriaForSkill,
-	criterionLabel,
-	formatBand,
+	criterionLabelForScale,
+	formatCriterionScoreForScale,
+	formatOverallGrade,
 	type GradableSkill,
-	ieltsOverallBand,
+	type GradingScale,
+	overallScoreForScale,
 } from "@teacher-os/api/lib/ielts-band";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 
@@ -21,6 +24,7 @@ export function PublishGradeConfirmModal({
 	title,
 	skill,
 	part,
+	gradingScale = "ielts",
 	payload,
 	annotationCount = 0,
 	submitting,
@@ -34,6 +38,7 @@ export function PublishGradeConfirmModal({
 	title: string;
 	skill: GradableSkill;
 	part: string;
+	gradingScale?: GradingScale;
 	payload: QuizGradeInput | null;
 	annotationCount?: number;
 	submitting: boolean;
@@ -44,8 +49,13 @@ export function PublishGradeConfirmModal({
 	if (!open || !payload) return null;
 
 	const keys = criteriaForSkill(skill);
-	const overallBand = formatBand(
-		ieltsOverallBand(keys.map((key) => payload.scores[key] ?? 0)),
+	const isComm = gradingScale === "communication_100";
+	const overallDisplay = formatOverallGrade(
+		overallScoreForScale(
+			keys.map((key) => payload.scores[key] ?? 0),
+			gradingScale,
+		),
+		gradingScale,
 	);
 	const trimmedFeedback = payload.feedback.trim();
 
@@ -100,18 +110,25 @@ export function PublishGradeConfirmModal({
 			<div className="flex flex-col gap-3 rounded-lg border border-border bg-muted/40 p-4">
 				<div className="flex items-start justify-between gap-3">
 					<div className="min-w-0">
-						<p className="text-muted-foreground text-xs">{studentName}</p>
+						<div className="mb-1 flex flex-wrap items-center gap-1.5">
+							<p className="text-muted-foreground text-xs">{studentName}</p>
+							<Badge variant={isComm ? "secondary" : "outline"}>
+								{isComm ? "Giao tiếp · Thang 100" : "IELTS · Band 0–9"}
+							</Badge>
+						</div>
 						<p className="break-words font-medium text-foreground text-sm">
 							{title}
 						</p>
 					</div>
 					<div className="shrink-0 text-right">
-						<div className="text-muted-foreground text-xs">Band tổng</div>
+						<div className="text-muted-foreground text-xs">
+							{isComm ? "Điểm tổng" : "Band tổng"}
+						</div>
 						<div
 							data-testid="confirm-publish-band"
 							className="font-semibold text-2xl text-foreground tabular-nums leading-tight"
 						>
-							{overallBand}
+							{overallDisplay}
 						</div>
 					</div>
 				</div>
@@ -123,10 +140,13 @@ export function PublishGradeConfirmModal({
 							className="flex items-baseline justify-between gap-2"
 						>
 							<dt className="text-muted-foreground text-xs">
-								{criterionLabel(skill, key, part)}
+								{criterionLabelForScale(skill, key, part, gradingScale)}
 							</dt>
 							<dd className="font-semibold text-foreground tabular-nums">
-								{formatBand(payload.scores[key] ?? 0)}
+								{formatCriterionScoreForScale(
+									payload.scores[key] ?? 0,
+									gradingScale,
+								)}
 							</dd>
 						</div>
 					))}

@@ -7,8 +7,10 @@ import {
 } from "@teacher-os/api/contracts";
 import {
 	criteriaForSkill,
-	criterionLabel,
+	criterionLabelForScale,
+	formatCriterionScoreForScale,
 	type GradableSkill,
+	type GradingScale,
 } from "@teacher-os/api/lib/ielts-band";
 import { useState } from "react";
 import { fmtWhen } from "@/components/assignments/assignment-status";
@@ -103,6 +105,7 @@ export function AiDraftPanel({
 	draft,
 	skill,
 	part,
+	gradingScale,
 	canRetry = true,
 	retrying = false,
 	onRetry,
@@ -111,6 +114,7 @@ export function AiDraftPanel({
 	draft: AiGradingDraftView;
 	skill: GradableSkill;
 	part: string;
+	gradingScale?: GradingScale;
 	/** TOS-33 D3: chỉ vai `canPublishGrade` được bấm retry (tiêu Credit);
 	 * TA vẫn thấy panel E-004 nhưng nút disabled kèm tooltip. */
 	canRetry?: boolean;
@@ -120,6 +124,9 @@ export function AiDraftPanel({
 	topUpHref?: string;
 }) {
 	const [topUpOpen, setTopUpOpen] = useState(false);
+	const effectiveScale: GradingScale = draft.gradeScale ?? "ielts";
+	const scaleMismatch =
+		gradingScale !== undefined && effectiveScale !== gradingScale;
 	const keys = criteriaForSkill(skill);
 	const scores = draft.reviewedScores ?? draft.aiScores;
 	const hasScores = keys.some((key) => scores?.[key] !== undefined);
@@ -156,6 +163,15 @@ export function AiDraftPanel({
 					<AiDraftStatusBadge status={draft.status} />
 				</div>
 			</div>
+			{scaleMismatch && (
+				<p
+					data-testid="ai-draft-scale-mismatch"
+					role="status"
+					className="rounded-md border border-warn/40 bg-warn-soft px-3 py-2 text-foreground text-xs"
+				>
+					{`Gợi ý AI cũ chấm theo thang ${effectiveScale === "communication_100" ? "100 Giao tiếp" : "IELTS 0–9"}, khác phương thức chấm hiện tại.`}
+				</p>
+			)}
 			{hasScores ? (
 				<dl className="grid grid-cols-2 gap-x-4 gap-y-2">
 					{keys.map((key) => (
@@ -164,10 +180,12 @@ export function AiDraftPanel({
 							className="flex items-baseline justify-between gap-2"
 						>
 							<dt className="text-muted-foreground text-xs">
-								{criterionLabel(skill, key, part)}
+								{criterionLabelForScale(skill, key, part, effectiveScale)}
 							</dt>
 							<dd className="font-semibold text-sm tabular-nums">
-								{scores?.[key] !== undefined ? scores[key].toFixed(1) : "—"}
+								{scores?.[key] !== undefined
+									? formatCriterionScoreForScale(scores[key], effectiveScale)
+									: "—"}
 							</dd>
 						</div>
 					))}

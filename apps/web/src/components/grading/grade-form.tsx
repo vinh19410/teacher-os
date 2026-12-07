@@ -5,14 +5,20 @@ import {
 } from "@teacher-os/api/contracts";
 import {
 	criteriaForSkill,
-	criterionLabel,
-	formatBand,
+	criterionLabelForScale,
+	formatOverallGrade,
 	type GradableSkill,
-	ieltsOverallBand,
+	type GradingScale,
+	gradeScaleOf,
+	overallScoreForScale,
 } from "@teacher-os/api/lib/ielts-band";
+import { BookOpen } from "lucide-react";
 import { useEffect, useState } from "react";
 import { fmtWhen } from "@/components/assignments/assignment-status";
 import { BandSlider } from "@/components/grading/band-slider";
+import { CommunicationRubricModal } from "@/components/grading/communication-rubric-modal";
+import { CommunicationScoreInput } from "@/components/grading/communication-score-input";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, Textarea } from "@/components/ui/field";
 
@@ -30,7 +36,9 @@ export const PUBLISH_GRADE_FORBIDDEN_TOOLTIP =
 export function GradeForm({
 	skill,
 	part,
+	gradingScale = "ielts",
 	initial,
+	legacyScaleGrade = null,
 	saving,
 	error,
 	savedAt,
@@ -47,13 +55,17 @@ export function GradeForm({
 }: {
 	skill: GradableSkill;
 	part: string;
+	/** Phương thức/thang chấm của bài này: IELTS (0–9) hoặc Giao tiếp (0–100). */
+	gradingScale?: GradingScale;
 	initial: QuizAttemptGrade | null;
+	/** Điểm đã chấm ở thang khác (vd bài cũ lớp Giao tiếp từng chấm IELTS) để cảnh báo khi sửa. */
+	legacyScaleGrade?: QuizAttemptGrade | null;
 	saving: boolean;
 	error: string | null;
 	savedAt: string | null;
 	savedKind?: "draft" | "published" | "updated";
 	onSave(input: QuizGradeInput): void;
-	/** Band tổng sống đẩy lên PageHead của route — form chỉ tính, không
+	/** Điểm tổng sống đẩy lên PageHead của route — form chỉ tính, không
 	 * tự render con số lớn (design `Grading`). */
 	onOverallChange?(band: string): void;
 	/** Đã gửi điểm chính thức cho học viên — ẩn Lưu nháp, nút chính đổi sang "Cập nhật điểm". */
@@ -70,15 +82,22 @@ export function GradeForm({
 	canPublish?: boolean;
 }) {
 	const keys = criteriaForSkill(skill);
+	const [rubricOpen, setRubricOpen] = useState(false);
 	const [scores, setScores] = useState<Record<string, number | null>>(() =>
 		Object.fromEntries(keys.map((key) => [key, initial?.scores[key] ?? null])),
 	);
 	const [feedback, setFeedback] = useState(initial?.feedback ?? "");
 	const isSaving = saving || Boolean(savingDraft);
+	const isComm = gradingScale === "communication_100";
 
 	const complete = keys.every((key) => scores[key] !== null);
 	const values = complete ? keys.map((key) => scores[key] as number) : [];
-	const overallText = complete ? formatBand(ieltsOverallBand(values)) : "—";
+	const overallText = complete
+		? formatOverallGrade(
+				overallScoreForScale(values, gradingScale),
+				gradingScale,
+			)
+		: "—";
 	const partialScores = Object.fromEntries(
 		keys
 			.filter((key) => scores[key] !== null)
@@ -93,7 +112,7 @@ export function GradeForm({
 		!aiProcessing &&
 		(hasAnyInput || hasExistingDraft);
 
-	// Band tổng sống lên PageHead qua callback — route là nơi render con số.
+	// Điểm tổng sống lên PageHead qua callback — route là nơi render con số.
 	useEffect(() => {
 		onOverallChange?.(overallText);
 	}, [onOverallChange, overallText]);
@@ -101,6 +120,7 @@ export function GradeForm({
 	return (
 		<form
 			data-testid="grade-form"
+			data-grading-scale={gradingScale}
 			aria-busy={isSaving}
 			className="flex flex-col gap-4"
 			onSubmit={(event) => {
@@ -114,6 +134,40 @@ export function GradeForm({
 				});
 			}}
 		>
+			<div className="flex flex-wrap items-center justify-between gap-2 border-border border-b pb-3">
+				<div className="flex items-center gap-2">
+					<span className="font-medium text-muted-foreground text-xs">
+						Phương thức chấm:
+					</span>
+					<Badge
+						variant={isComm ? "secondary" : "outline"}
+						data-testid="grade-form-method-badge"
+					>
+						{isComm ? "Giao tiếp · Thang điểm 100" : "IELTS · Thang Band 0–9"}
+					</Badge>
+				</div>
+				{isComm && (
+					<Button
+						type="button"
+						variant="outline"
+						size="sm"
+						data-testid="open-communication-rubric"
+						onClick={() => setRubricOpen(true)}
+					>
+						<BookOpen aria-hidden="true" className="mr-1.5 size-3.5" />
+						Xem bảng Rubric
+					</Button>
+				)}
+			</div>
+			{legacyScaleGrade && gradeScaleOf(legacyScaleGrade) !== gradingScale && (
+				<p
+					data-testid="legacy-scale-warning"
+					role="status"
+					className="rounded-md border border-warn/40 bg-warn-soft px-3 py-2 text-foreground text-xs"
+				>
+					{`Bài này từng được chấm theo thang ${gradeScaleOf(legacyScaleGrade) === "communication_100" ? `100 (${formatOverallGrade(legacyScaleGrade.band, "communication_100")})` : `IELTS (Band ${formatOverallGrade(legacyScaleGrade.band, "ielts")})`}. Chọn điểm theo thang ${isComm ? "100" : "IELTS 0–9"} để cập nhật sang phương thức hiện tại.`}
+				</p>
+			)}
 			{hasExistingDraft && !isPublished && (
 				<p
 					data-testid="draft-status-banner"
@@ -123,18 +177,37 @@ export function GradeForm({
 					Bản nháp đã lưu — tạm chưa gửi điểm cho học viên.
 				</p>
 			)}
-			{keys.map((key) => (
-				<Field key={key} label={criterionLabel(skill, key, part)}>
-					<BandSlider
-						id={`grade-${key}`}
-						value={scores[key]}
-						disabled={isSaving}
-						onChange={(band) => {
-							if (!isSaving) setScores((prev) => ({ ...prev, [key]: band }));
-						}}
-					/>
-				</Field>
-			))}
+			{keys.map((key) => {
+				const label = criterionLabelForScale(skill, key, part, gradingScale);
+				return (
+					<Field key={key} label={label}>
+						{isComm ? (
+							<CommunicationScoreInput
+								id={`grade-${key}`}
+								skill={skill}
+								criterionKey={key}
+								criterionLabel={label}
+								value={scores[key]}
+								disabled={isSaving}
+								onChange={(score) => {
+									if (!isSaving)
+										setScores((prev) => ({ ...prev, [key]: score }));
+								}}
+							/>
+						) : (
+							<BandSlider
+								id={`grade-${key}`}
+								value={scores[key]}
+								disabled={isSaving}
+								onChange={(band) => {
+									if (!isSaving)
+										setScores((prev) => ({ ...prev, [key]: band }));
+								}}
+							/>
+						)}
+					</Field>
+				);
+			})}
 			<Field label="Nhận xét cho học viên">
 				<Textarea
 					id="grade-feedback"
@@ -229,6 +302,13 @@ export function GradeForm({
 				>
 					{PUBLISH_GRADE_FORBIDDEN_TOOLTIP}
 				</p>
+			)}
+			{isComm && (
+				<CommunicationRubricModal
+					open={rubricOpen}
+					skill={skill}
+					onClose={() => setRubricOpen(false)}
+				/>
 			)}
 		</form>
 	);

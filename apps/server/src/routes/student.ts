@@ -3618,6 +3618,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 					.getDb()
 					.select({
 						title: classAssignment.title,
+						classType: classTable.type,
 						note: assignmentPrompt.note,
 						type: assignmentPrompt.type,
 						skill: assignmentPrompt.skill,
@@ -3630,6 +3631,13 @@ export function studentRoutes(deps: StudentRouteDeps) {
 						writingPrompt: assignmentPrompt.writingPrompt,
 					})
 					.from(classAssignment)
+					.leftJoin(
+						classTable,
+						and(
+							eq(classTable.id, classAssignment.classId),
+							eq(classTable.orgId, orgId),
+						),
+					)
 					.innerJoin(
 						assignmentPrompt,
 						and(
@@ -3663,6 +3671,13 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			questions,
 			answers,
 			grade,
+			classType:
+				attempt.mode !== "practice" &&
+				header[0] &&
+				"classType" in header[0] &&
+				header[0].classType
+					? header[0].classType
+					: null,
 			title: header[0]?.title ?? "",
 			note: header[0]?.note ?? "",
 			promptType: header[0]?.type ?? "",
@@ -3860,8 +3875,13 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			if (attempt.testId) summary.testId = attempt.testId;
 		}
 		// Điểm giáo viên chấm: CHỈ thêm key khi đã chấm — bundle cũ (schema
-		// strict) không vỡ ở attempt chưa chấm.
-		const teacherGrade = toQuizAttemptGrade(attempt);
+		// strict) không vỡ ở attempt chưa chấm. Bài lớp Giao tiếp từng chấm
+		// theo IELTS (legacy) giữ ẩn Band giống danh sách lớp và lịch sử.
+		const teacherGrade =
+			loaded.classType === "communication" &&
+			attempt.gradeScale !== "communication_100"
+				? null
+				: toQuizAttemptGrade(attempt);
 		if (!teacherGrade) return c.json(summary);
 		summary.grade = teacherGrade;
 		summary.part = essayTask ? essayTask.part : part;
@@ -3992,7 +4012,11 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			detail.practice = true;
 			if (attempt.testId) detail.testId = attempt.testId;
 		}
-		const teacherGrade = toQuizAttemptGrade(attempt);
+		const teacherGrade =
+			loaded.classType === "communication" &&
+			attempt.gradeScale !== "communication_100"
+				? null
+				: toQuizAttemptGrade(attempt);
 		if (teacherGrade) {
 			detail.grade = teacherGrade;
 			detail.part = detailEssayTask ? detailEssayTask.part : part;

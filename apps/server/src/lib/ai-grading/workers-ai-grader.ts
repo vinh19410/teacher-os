@@ -1,7 +1,10 @@
 import { AI_GRADING_ERROR_CODES } from "@teacher-os/api/contracts";
+import { formatCommunicationRubricForPrompt } from "@teacher-os/api/lib/communication-rubric";
 import {
 	criteriaForSkill,
-	criterionLabel,
+	criterionLabelForScale,
+	type GradingScale,
+	roundScoreForScale,
 } from "@teacher-os/api/lib/ielts-band";
 import { z } from "zod";
 import {
@@ -9,7 +12,6 @@ import {
 	AiGradingFailedError,
 	type AiGradingInput,
 	type AiGradingResult,
-	roundBandStep,
 } from "./grader";
 
 /**
@@ -30,16 +32,46 @@ export const AI_GRADING_MODEL = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 
 /** Nội dung chấm tách riêng khỏi adapter — chỉnh chất lượng chỉ đụng 1 file. */
 function gradingPrompt(input: AiGradingInput): string {
+	const scale: GradingScale =
+		input.gradingScale === "communication_100" ? "communication_100" : "ielts";
 	const criteria = criteriaForSkill(input.skill)
 		.map(
 			(key) =>
-				`- "${key}": ${criterionLabel(input.skill, key, input.part ?? "")}`,
+				`- "${key}": ${criterionLabelForScale(input.skill, key, input.part ?? "", scale)}`,
 		)
 		.join("\n");
 	const submission =
 		input.skill === "writing"
 			? `BÀI VIẾT CỦA THÍ SINH:\n${input.essay ?? ""}`
 			: `LỜI NÓI CỦA THÍ SINH (đã chuyển văn bản):\n${input.transcript ?? ""}`;
+	const feedbackRule =
+		input.mode === "quick"
+			? "Chế độ chấm nhanh: Nhận xét (tiếng Việt, 1–2 câu ngắn gọn) chỉ nêu đánh giá tổng quan, KHÔNG gợi ý sửa câu chi tiết."
+			: "Nhận xét (tiếng Việt, 2–4 câu): nêu 1 điểm mạnh, 1 điểm cần cải thiện và 1 gợi ý luyện tập cụ thể.";
+
+	if (scale === "communication_100") {
+		return [
+			"Bạn là giảng viên tiếng Anh giao tiếp giàu kinh nghiệm. Chấm bài nộp của học viên theo đúng bảng Rubric Giao tiếp thang điểm 100 (số nguyên từ 0 đến 100 cho mỗi tiêu chí).",
+			"",
+			`KỸ NĂNG: ${input.skill.toUpperCase()}`,
+			`ĐỀ BÀI:\n${input.prompt}`,
+			"",
+			submission,
+			"",
+			"Bảng Rubric tham chiếu (FOU&FT thang 100):",
+			formatCommunicationRubricForPrompt(input.skill),
+			"",
+			"Tiêu chí cần chấm (dùng ĐÚNG key, đủ 4 key, mỗi key một SỐ NGUYÊN từ 0 đến 100):",
+			criteria,
+			"",
+			feedbackRule,
+			"",
+			'Trả về CHỈ MỘT JSON object, không markdown, không chữ nào khác: {"scores": {<4 key trên>: <số nguyên 0..100>}, "feedback": "<chuỗi>"}',
+		]
+			.filter((line) => line !== "")
+			.join("\n");
+	}
+
 	return [
 		"Bạn là giám khảo IELTS giàu kinh nghiệm. Chấm bài nộp của thí sinh theo đúng tiêu chí IELTS chính thức, thang 0–9, chỉ dùng bội số của 0.5.",
 		"",
@@ -52,9 +84,7 @@ function gradingPrompt(input: AiGradingInput): string {
 		"Tiêu chí cần chấm (dùng ĐÚNG key, đủ 4 key, mỗi key một số thang 0–9 bội của 0.5):",
 		criteria,
 		"",
-		input.mode === "quick"
-			? "Chế độ chấm nhanh: Nhận xét (tiếng Việt, 1–2 câu ngắn gọn) chỉ nêu đánh giá tổng quan, KHÔNG gợi ý sửa câu chi tiết."
-			: "Nhận xét (tiếng Việt, 2–4 câu): nêu 1 điểm mạnh, 1 điểm cần cải thiện và 1 gợi ý luyện tập cụ thể.",
+		feedbackRule,
 		"",
 		'Trả về CHỈ MỘT JSON object, không markdown, không chữ nào khác: {"scores": {<4 key trên>: <số>}, "feedback": "<chuỗi>"}',
 	]
@@ -146,9 +176,12 @@ export function createWorkersAiGrader(binding: WorkersAiBinding): AiGrader {
 					{ cause: parsed.error },
 				);
 			}
-			// Chuẩn hoá band bước 0.5 + CHỈ giữ đúng 4 key tiêu chí của skill;
-			// thiếu key coi grader hỏng (FAILED) — không điền 0 thay (shape chấm
-			// tay `parseGradeScores` ở publish là nguồn chuẩn).
+			// Chuẩn hoá điểm theo đúng thang chấm (0–9 bước 0.5 hoặc nguyên 0–100) +
+			// CHỈ giữ đúng 4 key tiêu chí của skill; thiếu key coi grader hỏng (FAILED).
+			const scale: GradingScale =
+				input.gradingScale === "communication_100"
+					? "communication_100"
+					: "ielts";
 			const keys = criteriaForSkill(input.skill);
 			const scores: Record<string, number> = {};
 			for (const key of keys) {
@@ -159,7 +192,7 @@ export function createWorkersAiGrader(binding: WorkersAiBinding): AiGrader {
 						"grader returned incomplete scores",
 					);
 				}
-				scores[key] = roundBandStep(value);
+				scores[key] = roundScoreForScale(value, scale);
 			}
 			return { scores, feedback: parsed.data.feedback.slice(0, 5000) };
 		},

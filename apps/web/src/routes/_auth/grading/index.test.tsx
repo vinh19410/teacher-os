@@ -1046,3 +1046,158 @@ describe("GradingRoute (/grading/$attemptId) — auto-graded review & back links
 		).toBe("/classes/class-1?tab=assignments");
 	});
 });
+
+describe("Grading queue & detail — phân tách phương thức Giao tiếp thang 100 vs IELTS", () => {
+	it("hiển thị bộ lọc Phương thức, tag Giao tiếp/IELTS và điểm Đã chấm · XX/100 trên /grading", () => {
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		client.setQueryData(gradingQueueQueryKey, {
+			items: [
+				{
+					attemptId: "att-comm-1",
+					mode: "assignment",
+					classId: "cls-comm",
+					className: "Giao tiếp FOU",
+					classType: "communication",
+					title: "Speaking Unit 1",
+					due: "2026-12-20",
+					student: { id: "st-1", name: "Ngọc Anh" },
+					skill: "speaking",
+					part: "part1",
+					submittedAt: "2026-12-06T08:00:00.000Z",
+					grade: {
+						scores: {
+							fluency: 80,
+							lexical: 85,
+							grammar: 80,
+							pronunciation: 85,
+						},
+						band: 83,
+						scale: "communication_100",
+						feedback: "Tốt",
+						gradedAt: "2026-12-06T09:00:00.000Z",
+					},
+					aiStatus: null,
+					aiGradingMode: null,
+				},
+				{
+					attemptId: "att-ielts-1",
+					mode: "assignment",
+					classId: "cls-ielts",
+					className: "IELTS 6.5",
+					title: "Writing Task 2",
+					due: "2026-12-20",
+					student: { id: "st-2", name: "Minh Quân" },
+					skill: "writing",
+					part: "task2",
+					submittedAt: "2026-12-06T08:00:00.000Z",
+					grade: {
+						scores: { task: 6.5, coherence: 6.5, lexical: 6.5, grammar: 6.5 },
+						band: 6.5,
+						feedback: "Ổn",
+						gradedAt: "2026-12-06T09:00:00.000Z",
+					},
+					aiStatus: null,
+					aiGradingMode: null,
+				},
+				{
+					attemptId: "att-comm-legacy-queue",
+					mode: "assignment",
+					classId: "cls-comm",
+					className: "Giao tiếp FOU",
+					classType: "communication",
+					title: "Speaking cũ",
+					due: "2026-12-19",
+					student: { id: "st-3", name: "Hải Đăng" },
+					skill: "speaking",
+					part: "part1",
+					submittedAt: "2026-12-05T08:00:00.000Z",
+					grade: {
+						scores: {
+							fluency: 6.5,
+							lexical: 6.5,
+							grammar: 6.5,
+							pronunciation: 6.5,
+						},
+						band: 6.5,
+						feedback: "Ổn",
+						gradedAt: "2026-12-05T09:00:00.000Z",
+					},
+					aiStatus: null,
+					aiGradingMode: null,
+				},
+			],
+		});
+		mockSearch.current = {};
+		render(
+			<QueryClientProvider client={client}>
+				<GradingQueueRoute />
+			</QueryClientProvider>,
+		);
+
+		expect(screen.getByRole("group", { name: "Phương thức" })).toBeTruthy();
+		expect(screen.getByText("Đã chấm · 83/100")).toBeTruthy();
+		expect(screen.getByText("Đã chấm · Band 6.5")).toBeTruthy();
+		const legacyRow = screen.getByText("Hải Đăng").closest("tr") as HTMLElement;
+		expect(legacyRow.textContent).toContain("Đã chấm");
+		expect(legacyRow.textContent).not.toContain("Band 6.5");
+	});
+
+	it("GradingRoute hiển thị phương thức Giao tiếp thang 100 và không prefill điểm IELTS cũ lệch thang", () => {
+		mockParams.attemptId = "att-comm-legacy";
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		client.setQueryData(gradingQueryKey("att-comm-legacy"), {
+			attemptId: "att-comm-legacy",
+			classAssignmentId: "ca-comm-1",
+			classId: "cls-comm",
+			className: "Giao tiếp FOU",
+			classType: "communication",
+			gradingScale: "communication_100",
+			title: "Writing Giao tiếp",
+			due: "2026-12-20",
+			student: { id: "st-1", name: "Ngọc Anh" },
+			skill: "writing",
+			part: "task2",
+			prompt: {
+				prompt: "<p>Write a paragraph about your weekend.</p>",
+				imageUrl: "",
+				cueTopic: "",
+				cuePoints: "",
+				note: "",
+			},
+			startedAt: "2026-12-06T08:00:00.000Z",
+			submittedAt: "2026-12-06T08:15:00.000Z",
+			essay: "<p>On weekends I go to the park.</p>",
+			media: null,
+			grade: {
+				scores: { task: 6.5, coherence: 6.5, lexical: 6.5, grammar: 6.5 },
+				band: 6.5,
+				scale: "ielts",
+				feedback: "Nhận xét cũ",
+				gradedAt: "2026-12-06T09:00:00.000Z",
+			},
+			annotations: [],
+			aiDraft: null,
+		});
+		mockSearch.current = { from: "grading" };
+		render(
+			<QueryClientProvider client={client}>
+				<GradingRoute />
+			</QueryClientProvider>,
+		);
+
+		expect(screen.getByTestId("grading-method-label").textContent).toBe(
+			"Giao tiếp · Thang điểm 100",
+		);
+		expect(screen.getByTestId("grade-overall-band").textContent).toBe("—");
+		expect(screen.getByTestId("legacy-scale-warning")).toBeTruthy();
+		expect(
+			(document.getElementById("grade-task") as HTMLInputElement).getAttribute(
+				"data-unset",
+			),
+		).toBe("true");
+	});
+});
