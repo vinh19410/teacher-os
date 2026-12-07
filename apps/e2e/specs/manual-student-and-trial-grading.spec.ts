@@ -147,7 +147,8 @@ test("manual student creation + instant activation unlocks invoice & assignment,
 	await page
 		.getByRole("link", { name: /Chấm bài của Nguyễn Minh Anh/ })
 		.click();
-	await page.getByRole("button", { name: "Chốt trả bài" }).click();
+	await page.getByRole("button", { name: "Gửi điểm" }).click();
+	await page.getByTestId("confirm-publish-grade").click();
 	await expect(page.getByTestId("grade-saved")).toBeVisible();
 
 	await page.getByRole("link", { name: "Về hàng chờ chấm" }).click();

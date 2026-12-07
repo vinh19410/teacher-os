@@ -1,6 +1,6 @@
-# Runbook: Bộ đề Tự học Built-in (`study_pack*`) & Audio R2 (#702, #814)
+# Runbook: Self Study Plan Built-in (`study_pack*`) & Audio R2 (#702, #814)
 
-Tài liệu vận hành cho pipeline seed bộ đề tự học hệ thống:
+Tài liệu vận hành cho pipeline seed Self Study Plan hệ thống:
 - `packages/db/seed-data/study-packs/foun-gt1-discipline.json` (**Course Foun/GT1** — 69 bài, audio external allowlist `listenaminute.com` / `lingua.com`)
 - `packages/db/seed-data/study-packs/first-step-gt2.json` (**First Step/GT2** — 73 bài: 48 Reading từ `practicewithnews.com` + 25 Listening từ `parroto.app` gồm 13 bài luyện **Shadowing** `type: "shadowing"` và 12 bài nghe hiểu, dùng 14 file MP3 `parroto-<slug>.mp3` lưu trên R2 `library-audio`)
 
@@ -51,13 +51,13 @@ CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... \
 # Bước 2: Dry-run đối chiếu staging -> production cho 1 bộ đề cụ thể (chỉ đọc)
 CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... \
   pnpm --filter @teacher-os/db exec tsx scripts/promote-study-packs-prod.ts --d1 --mode dry-run \
-    --pack "First Step/GT2 — Mô hình Kỷ luật (15 phút/ngày)"
+    --pack "First Step/GT2 — Self Study Plan (15 phút/ngày)"
 
 # Bước 3: Apply lên production (kèm preimage backup, rollback SQL, copy R2 audio & verify SHA-256)
 CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... \
   pnpm --filter @teacher-os/db exec tsx scripts/promote-study-packs-prod.ts --d1 --mode apply \
     --allow-prod --confirm-prod prod \
-    --pack "First Step/GT2 — Mô hình Kỷ luật (15 phút/ngày)"
+    --pack "First Step/GT2 — Self Study Plan (15 phút/ngày)"
 ```
 
 **Lưu ý:**

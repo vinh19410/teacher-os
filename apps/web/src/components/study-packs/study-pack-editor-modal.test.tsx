@@ -98,7 +98,7 @@ describe("StudyPackEditorModal (#720)", () => {
 		);
 
 		const titleInput = screen.getByLabelText(
-			/Tiêu đề bộ đề/,
+			/Tiêu đề Self Study Plan/,
 		) as HTMLInputElement;
 		fireEvent.change(titleInput, { target: { value: "Bộ đề chưa lưu" } });
 
@@ -112,7 +112,8 @@ describe("StudyPackEditorModal (#720)", () => {
 			/>,
 		);
 		expect(
-			(screen.getByLabelText(/Tiêu đề bộ đề/) as HTMLInputElement).value,
+			(screen.getByLabelText(/Tiêu đề Self Study Plan/) as HTMLInputElement)
+				.value,
 		).toBe("Bộ đề chưa lưu");
 
 		const dayInput = screen.getByLabelText(

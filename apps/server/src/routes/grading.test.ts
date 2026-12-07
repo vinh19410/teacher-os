@@ -24,6 +24,7 @@ import {
 	releaseCredits,
 	reserveCredits,
 } from "../lib/credits/wallet";
+import { parsePartialGradeScores } from "../lib/quiz-grade";
 import type { SessionUser } from "../session";
 import { loadGradingQueue } from "./grading";
 import { loadClassAssignmentItems } from "./student-class";
@@ -4107,5 +4108,531 @@ describe("teacher auto-graded submission review & v2 queue (/api/grading #978)",
 		expect("wordBank" in plainData.prompt).toBe(false);
 		expect("intro" in plainData.prompt).toBe(false);
 		expect(plainData.prompt.note).toContain("Đáp án:");
+	});
+});
+
+describe("Manual grading draft (partial scores, student isolation, post-publish edit)", () => {
+	let app: ReturnType<typeof buildApp>;
+	let libsql: Db;
+
+	beforeAll(async () => {
+		const client = createClient({ url: "file::memory:" });
+		const db = drizzle(client, { schema });
+		await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+		libsql = db as unknown as Db;
+
+		await libsql.insert(schema.organization).values({
+			id: "org-1",
+			name: "Academy 1",
+		});
+		await libsql.insert(schema.user).values([
+			{ id: "t-1", name: "Cô Lan", email: "lan@test.local", role: "teacher" },
+			{
+				id: "ta-u",
+				name: "Anh Tuấn",
+				email: "tuan@test.local",
+				role: "teacher",
+			},
+		]);
+		await libsql.insert(schema.membership).values([
+			{ id: "mem-1", orgId: "org-1", userId: "t-1", role: "teacher" },
+			{ id: "mem-2", orgId: "org-1", userId: "ta-u", role: "ta" },
+		]);
+		await libsql.insert(schema.student).values({
+			id: "student-1",
+			orgId: "org-1",
+			name: "Minh Tran",
+			email: "minh@gmail.com",
+			phone: "0901234567",
+		});
+		await libsql.insert(schema.classTable).values({
+			id: "class-1",
+			orgId: "org-1",
+			name: "IELTS Foundation",
+			level: "IELTS 5.0–6.0",
+			mode: "Online",
+			schedule: "T2 & T5 18:30–20:00",
+			sessionsDone: 0,
+			sessionsTotal: 20,
+			status: "active",
+		});
+		await libsql.insert(schema.enrollment).values({
+			id: "enr-1",
+			orgId: "org-1",
+			classId: "class-1",
+			studentId: "student-1",
+			status: "active",
+		});
+		await libsql.insert(schema.assignmentPrompt).values([
+			{
+				id: "prompt-mw",
+				orgId: "org-1",
+				task: "task2",
+				genre: "essay",
+				skill: "writing",
+				part: "task2",
+				type: "essay",
+				title: "Manual Draft Writing",
+				prompt: "<p>Discuss remote work.</p>",
+				questions: "[]",
+				optionBank: "[]",
+				note: "",
+				status: "ready",
+			},
+			{
+				id: "prompt-ms",
+				orgId: "org-1",
+				task: "part2",
+				genre: "",
+				skill: "speaking",
+				part: "part2",
+				type: "place",
+				title: "Manual Draft Speaking",
+				prompt: "Describe a place.",
+				questions: "[]",
+				optionBank: "[]",
+				note: "",
+				status: "ready",
+			},
+		]);
+		for (const [id, promptId] of [
+			["ca-mw-1", "prompt-mw"],
+			["ca-mw-2", "prompt-mw"],
+			["ca-mw-3", "prompt-mw"],
+			["ca-ms-1", "prompt-ms"],
+		] as const) {
+			await libsql.insert(schema.classAssignment).values({
+				id,
+				orgId: "org-1",
+				classId: "class-1",
+				promptId,
+				title: `Assignment ${id}`,
+				due: "2099-01-10",
+			});
+			await libsql.insert(schema.classAssignmentTarget).values({
+				id: `cat-${id}`,
+				orgId: "org-1",
+				assignmentId: id,
+				studentId: "student-1",
+				submittedAt: new Date("2026-10-05T01:00:00Z").toISOString(),
+			});
+		}
+		await libsql.insert(schema.quizAttempt).values([
+			{
+				id: "att-mw-1",
+				orgId: "org-1",
+				assignmentId: "ca-mw-1",
+				studentId: "student-1",
+				status: "submitted",
+				questionsSnapshot: "[]",
+				essay: "Remote work offers flexibility and saves commute time.",
+				submittedAt: new Date("2026-10-05T01:00:00Z"),
+			},
+			{
+				id: "att-mw-2",
+				orgId: "org-1",
+				assignmentId: "ca-mw-2",
+				studentId: "student-1",
+				status: "submitted",
+				questionsSnapshot: "[]",
+				essay: "Already graded directly without draft.",
+				gradeScores: { task: 7, coherence: 7, lexical: 7, grammar: 7 },
+				gradeFeedback: "Đã chấm thẳng.",
+				gradedAt: new Date("2026-10-05T02:00:00Z"),
+				submittedAt: new Date("2026-10-05T01:10:00Z"),
+			},
+			{
+				id: "att-mw-3",
+				orgId: "org-1",
+				assignmentId: "ca-mw-3",
+				studentId: "student-1",
+				status: "submitted",
+				questionsSnapshot: "[]",
+				essay: "Concurrency test essay.",
+				submittedAt: new Date("2026-10-05T01:20:00Z"),
+			},
+			{
+				id: "att-ms-1",
+				orgId: "org-1",
+				assignmentId: "ca-ms-1",
+				studentId: "student-1",
+				status: "submitted",
+				questionsSnapshot: "[]",
+				mediaKey: "quiz-media/org-1/att-ms-1/audio",
+				submittedAt: new Date("2026-10-05T01:30:00Z"),
+			},
+		]);
+		await libsql.insert(schema.quizAttemptAnnotation).values({
+			id: "ann-mw-1",
+			orgId: "org-1",
+			attemptId: "att-mw-1",
+			startOffset: 0,
+			endOffset: 6,
+			note: "Chú thích trong khi chấm nháp",
+		});
+
+		app = buildApp({
+			getDb: () => libsql as unknown as Db,
+			corsOrigin: CORS_ORIGINS,
+			getSessionUser: sessionFor,
+			authHandler: () => new Response("auth OK"),
+		});
+	});
+
+	const teacherHeaders = () => ({
+		...TEACHER,
+		origin: TEACHER_ORIGIN,
+		"content-type": "application/json",
+	});
+	const taHeaders = () => ({
+		"x-test-user": "ta-1",
+		origin: TEACHER_ORIGIN,
+		"content-type": "application/json",
+	});
+	const studentHeaders = () => ({
+		"x-test-user": "student-u",
+		"x-student-org-id": "org-1",
+		origin: "http://localhost:8003",
+	});
+
+	test("parsePartialGradeScores accepts 0..4 criteria, strips undefined keys, and rejects wrong skill or invalid step", () => {
+		expect(parsePartialGradeScores("writing", {})).toEqual({});
+		expect(
+			parsePartialGradeScores("writing", { task: 6.5, lexical: undefined }),
+		).toEqual({ task: 6.5 });
+		expect(
+			parsePartialGradeScores("speaking", { fluency: 7, pronunciation: 6.5 }),
+		).toEqual({ fluency: 7, pronunciation: 6.5 });
+		expect(parsePartialGradeScores("writing", { fluency: 6.5 })).toBeNull();
+		expect(parsePartialGradeScores("writing", { task: 6.3 })).toBeNull();
+		expect(parsePartialGradeScores("writing", { task: 9.5 })).toBeNull();
+	});
+
+	test("PATCH /draft creates manual draft with partial scores (version 2), isolates from student, exposes queue badge metadata, and allows post-publish edit", async () => {
+		// 1) Save partial draft (1 criterion + feedback) with version: 0 when no draft exists
+		const createRes = await app.request("/api/grading/att-mw-1/draft", {
+			method: "PATCH",
+			headers: teacherHeaders(),
+			body: JSON.stringify({
+				scores: { task: 6.5 },
+				feedback: "Mở bài tốt, đang chấm tiếp.",
+				version: 0,
+			}),
+		});
+		expect(createRes.status).toBe(200);
+		const created = (await createRes.json()) as AiGradingDraftView;
+		expect(created).toEqual({
+			status: "teacher_reviewing",
+			aiScores: null,
+			aiFeedback: "",
+			reviewedScores: { task: 6.5 },
+			reviewedFeedback: "Mở bài tốt, đang chấm tiếp.",
+			gradingMode: "manual",
+			version: 2,
+			errorCode: null,
+			publishedAt: null,
+		});
+
+		// 2) quiz_attempt remains ungraded & student APIs expose ZERO grade, feedback, annotations, or draft fields
+		const [attemptRow] = await libsql
+			.select()
+			.from(schema.quizAttempt)
+			.where(eq(schema.quizAttempt.id, "att-mw-1"));
+		expect(attemptRow?.gradeScores).toBeNull();
+		expect(attemptRow?.gradedAt).toBeNull();
+
+		const summaryRes = await app.request("/api/student/attempts/att-mw-1", {
+			headers: studentHeaders(),
+		});
+		expect(summaryRes.status).toBe(200);
+		const summaryText = await summaryRes.text();
+		expect(summaryText).not.toContain("Mở bài tốt");
+		expect(summaryText).not.toContain("Chú thích trong khi chấm nháp");
+		expect(summaryText).not.toContain("teacher_reviewing");
+		expect(JSON.parse(summaryText).grade).toBeUndefined();
+
+		const detailRes = await app.request(
+			"/api/student/attempts/att-mw-1/detail",
+			{ headers: studentHeaders() },
+		);
+		expect(detailRes.status).toBe(200);
+		const detailText = await detailRes.text();
+		expect(detailText).not.toContain("Mở bài tốt");
+		expect(detailText).not.toContain("teacher_reviewing");
+		expect(JSON.parse(detailText).grade).toBeUndefined();
+
+		const classItems = await loadClassAssignmentItems(
+			libsql,
+			"org-1",
+			"student-1",
+		);
+		const studentItem = classItems.find((i) => i.id === "ca-mw-1");
+		expect(studentItem?.gradedAt).toBeNull();
+		expect(studentItem?.scores).toBeNull();
+
+		// 3) Queue returns aiStatus: "teacher_reviewing", aiGradingMode: null, grade: null
+		const queueRes = await app.request("/api/grading?includeAuto=1", {
+			headers: { ...TEACHER, origin: TEACHER_ORIGIN },
+		});
+		expect(queueRes.status).toBe(200);
+		const queue = (await queueRes.json()) as GradingQueueV2Response;
+		const queueItem = queue.items.find((i) => i.attemptId === "att-mw-1");
+		expect(queueItem).toMatchObject({
+			grade: null,
+			aiStatus: "teacher_reviewing",
+			aiGradingMode: null,
+		});
+
+		// 4) Stale PATCH with version: 0 or omitted after draft v2 exists returns 409 E-011
+		const stalePatch = await app.request("/api/grading/att-mw-1/draft", {
+			method: "PATCH",
+			headers: teacherHeaders(),
+			body: JSON.stringify({
+				scores: { task: 7 },
+				feedback: "Ghi đè trễ.",
+				version: 0,
+			}),
+		});
+		expect(stalePatch.status).toBe(409);
+		expect(await stalePatch.json()).toMatchObject({
+			code: "E-selfomy-alignment-011",
+		});
+
+		// 5) Stale POST /grade omitting version (defaults to 1) against v2 manual draft returns 409 E-011
+		const stalePublish = await app.request("/api/grading/att-mw-1/grade", {
+			method: "POST",
+			headers: teacherHeaders(),
+			body: JSON.stringify({
+				scores: { task: 8, coherence: 8, lexical: 8, grammar: 8 },
+				feedback: "Tab cũ chưa reload.",
+			}),
+		});
+		expect(stalePublish.status).toBe(409);
+		expect(await stalePublish.json()).toMatchObject({
+			code: "E-selfomy-alignment-011",
+		});
+		const [stillUngraded] = await libsql
+			.select()
+			.from(schema.quizAttempt)
+			.where(eq(schema.quizAttempt.id, "att-mw-1"));
+		expect(stillUngraded?.gradeScores).toBeNull();
+
+		// 6) Update draft (version 2 -> 3) with 0 scores (feedback-only) works
+		const updateDraftRes = await app.request("/api/grading/att-mw-1/draft", {
+			method: "PATCH",
+			headers: taHeaders(),
+			body: JSON.stringify({
+				scores: {},
+				feedback: "TA chỉ ghi nhận xét trước.",
+				version: 2,
+			}),
+		});
+		expect(updateDraftRes.status).toBe(200);
+		expect(await updateDraftRes.json()).toMatchObject({
+			status: "teacher_reviewing",
+			reviewedScores: {},
+			reviewedFeedback: "TA chỉ ghi nhận xét trước.",
+			version: 3,
+		});
+
+		// 7) Publish with matching version 3 -> published (version 4) + 1 grade_returned notification
+		const publishRes = await app.request("/api/grading/att-mw-1/grade", {
+			method: "POST",
+			headers: teacherHeaders(),
+			body: JSON.stringify({
+				scores: { task: 6.5, coherence: 7, lexical: 6.5, grammar: 6.5 },
+				feedback: "Kết quả lần 1.",
+				version: 3,
+			}),
+		});
+		expect(publishRes.status).toBe(200);
+		expect(await publishRes.json()).toMatchObject({
+			band: 6.5,
+			feedback: "Kết quả lần 1.",
+		});
+		const getAfterPublish = await app.request("/api/grading/att-mw-1", {
+			headers: { ...TEACHER, origin: TEACHER_ORIGIN },
+		});
+		const subAfterPublish = (await getAfterPublish.json()) as TeacherSubmission;
+		expect(subAfterPublish.aiDraft).toMatchObject({
+			status: "published",
+			version: 4,
+			reviewedScores: { task: 6.5, coherence: 7, lexical: 6.5, grammar: 6.5 },
+			reviewedFeedback: "Kết quả lần 1.",
+		});
+
+		// 8) Post-publish edit with version 4 -> succeeds (version 5) and keeps single notification!
+		const editPublishedRes = await app.request("/api/grading/att-mw-1/grade", {
+			method: "POST",
+			headers: teacherHeaders(),
+			body: JSON.stringify({
+				scores: { task: 7.5, coherence: 7.5, lexical: 7.5, grammar: 7.5 },
+				feedback: "Đã điều chỉnh điểm.",
+				version: 4,
+			}),
+		});
+		expect(editPublishedRes.status).toBe(200);
+		expect(await editPublishedRes.json()).toMatchObject({
+			band: 7.5,
+			feedback: "Đã điều chỉnh điểm.",
+		});
+		const notifs = await libsql
+			.select()
+			.from(schema.notificationRecord)
+			.where(
+				eq(schema.notificationRecord.idempotencyKey, "grade_returned:att-mw-1"),
+			);
+		expect(notifs).toHaveLength(1);
+
+		// 9) Stale edit with old version 4 (after bump to 5) returns 409 E-011
+		const staleEdit = await app.request("/api/grading/att-mw-1/grade", {
+			method: "POST",
+			headers: teacherHeaders(),
+			body: JSON.stringify({
+				scores: { task: 5, coherence: 5, lexical: 5, grammar: 5 },
+				feedback: "Cũ.",
+				version: 4,
+			}),
+		});
+		expect(staleEdit.status).toBe(409);
+		expect(await staleEdit.json()).toMatchObject({
+			code: "E-selfomy-alignment-011",
+		});
+	});
+
+	test("PATCH /draft guards: already published no-draft -> 409 DRAFT_NOT_EDITABLE, version >= 1 no-draft -> 404, Speaking partial draft succeeds, and PATCH cannot overwrite ai_processing", async () => {
+		const publishedRes = await app.request("/api/grading/att-mw-2/draft", {
+			method: "PATCH",
+			headers: teacherHeaders(),
+			body: JSON.stringify({
+				scores: { task: 6 },
+				feedback: "Sửa nháp sau publish.",
+				version: 0,
+			}),
+		});
+		expect(publishedRes.status).toBe(409);
+		expect(await publishedRes.json()).toMatchObject({
+			code: "DRAFT_NOT_EDITABLE",
+		});
+
+		const missingVersionRes = await app.request("/api/grading/att-mw-3/draft", {
+			method: "PATCH",
+			headers: teacherHeaders(),
+			body: JSON.stringify({
+				scores: { task: 6 },
+				feedback: "Version không khớp.",
+				version: 1,
+			}),
+		});
+		expect(missingVersionRes.status).toBe(404);
+		expect(await missingVersionRes.json()).toMatchObject({
+			code: "DRAFT_NOT_FOUND",
+		});
+
+		// Speaking partial draft (omitted version)
+		const speakingRes = await app.request("/api/grading/att-ms-1/draft", {
+			method: "PATCH",
+			headers: teacherHeaders(),
+			body: JSON.stringify({
+				scores: { fluency: 7, pronunciation: 6.5 },
+				feedback: "Phát âm rõ.",
+			}),
+		});
+		expect(speakingRes.status).toBe(200);
+		expect(await speakingRes.json()).toMatchObject({
+			status: "teacher_reviewing",
+			gradingMode: "manual",
+			version: 2,
+			reviewedScores: { fluency: 7, pronunciation: 6.5 },
+		});
+
+		// Draft in ai_processing cannot be overwritten via PATCH /draft
+		await libsql.insert(schema.aiGradingDraft).values({
+			attemptId: "att-mw-3",
+			orgId: "org-1",
+			skill: "writing",
+			status: "ai_processing",
+			creditCost: 1,
+			version: 1,
+		});
+		const processingPatch = await app.request("/api/grading/att-mw-3/draft", {
+			method: "PATCH",
+			headers: teacherHeaders(),
+			body: JSON.stringify({
+				scores: { task: 6 },
+				feedback: "Đè khi đang chấm AI.",
+				version: 1,
+			}),
+		});
+		expect(processingPatch.status).toBe(409);
+		expect(await processingPatch.json()).toMatchObject({
+			code: "DRAFT_NOT_EDITABLE",
+		});
+	});
+
+	test("concurrent PATCH /draft race on no-draft attempt allows only one insert (200 v2) and rejects the loser (409 E-011)", async () => {
+		const raceAttemptId = "att-mw-race";
+		const submittedAt = new Date("2026-10-05T01:30:00Z");
+		await libsql.insert(schema.classAssignment).values({
+			id: "ca-mw-race",
+			orgId: "org-1",
+			classId: "class-1",
+			promptId: "prompt-mw",
+			title: "Assignment ca-mw-race",
+			due: "2099-01-10",
+		});
+		await libsql.insert(schema.classAssignmentTarget).values({
+			id: "cat-ca-mw-race",
+			orgId: "org-1",
+			assignmentId: "ca-mw-race",
+			studentId: "student-1",
+			submittedAt: submittedAt.toISOString(),
+		});
+		await libsql.insert(schema.quizAttempt).values({
+			id: raceAttemptId,
+			orgId: "org-1",
+			assignmentId: "ca-mw-race",
+			studentId: "student-1",
+			status: "submitted",
+			questionsSnapshot: "[]",
+			essay: "Concurrent manual draft race.",
+			submittedAt,
+		});
+
+		const [res1, res2] = await Promise.all([
+			app.request(`/api/grading/${raceAttemptId}/draft`, {
+				method: "PATCH",
+				headers: teacherHeaders(),
+				body: JSON.stringify({
+					scores: { task: 6.5 },
+					feedback: "Tab 1",
+					version: 0,
+				}),
+			}),
+			app.request(`/api/grading/${raceAttemptId}/draft`, {
+				method: "PATCH",
+				headers: taHeaders(),
+				body: JSON.stringify({
+					scores: { task: 7 },
+					feedback: "Tab 2",
+					version: 0,
+				}),
+			}),
+		]);
+
+		const statuses = [res1.status, res2.status].sort((a, b) => a - b);
+		expect(statuses).toEqual([200, 409]);
+		const winnerBody =
+			res1.status === 200 ? await res1.json() : await res2.json();
+		const loserBody =
+			res1.status === 409 ? await res1.json() : await res2.json();
+		expect(winnerBody).toMatchObject({
+			status: "teacher_reviewing",
+			gradingMode: "manual",
+			version: 2,
+		});
+		expect(loserBody).toMatchObject({
+			code: "E-selfomy-alignment-011",
+		});
 	});
 });

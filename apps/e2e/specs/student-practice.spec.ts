@@ -552,7 +552,7 @@ test.describe("Student practice catalog (#378 phase 10, #880, #883)", () => {
 		await expect(body).not.toContainText(practiceTestTitle);
 
 		await body.getByTestId("class-tab-assignments").click();
-		await expect(body.getByText("Chưa có bộ đề tự học")).toBeVisible();
+		await expect(body.getByText("Chưa có Self Study Plan")).toBeVisible();
 		await body.getByRole("link", { name: "Xem tất cả bài tập" }).click();
 		await expect(page).toHaveURL(`${STUDENT_BASE_URL}/assignments`);
 

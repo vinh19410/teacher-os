@@ -92,7 +92,7 @@ function AdminLibraryPacksRoute() {
 				setQuickExerciseId((prev) => prev || exRes.exercises[0].id);
 			}
 		} catch {
-			setError("Không tải được dữ liệu bộ đề hệ thống.");
+			setError("Không tải được dữ liệu Self Study Plan hệ thống.");
 		} finally {
 			setLoading(false);
 		}
@@ -129,7 +129,7 @@ function AdminLibraryPacksRoute() {
 	async function handleCreatePack(event: FormEvent) {
 		event.preventDefault();
 		if (!packTitle.trim()) {
-			toast.error("Nhập tiêu đề bộ đề hệ thống.");
+			toast.error("Nhập tiêu đề Self Study Plan hệ thống.");
 			return;
 		}
 		let parsedItems: unknown;
@@ -152,14 +152,16 @@ function AdminLibraryPacksRoute() {
 					items: parsedItems,
 				}),
 			});
-			toast.success("Đã tạo bộ đề hệ thống.");
+			toast.success("Đã tạo Self Study Plan hệ thống.");
 			setPackTitle("");
 			setPackDescription("");
 			setPackLevel("");
 			setPackItemsJson("[]");
 			await loadAll();
 		} catch {
-			toast.error("Không thể tạo bộ đề hệ thống. Kiểm tra lại dữ liệu.");
+			toast.error(
+				"Không thể tạo Self Study Plan hệ thống. Kiểm tra lại dữ liệu.",
+			);
 		} finally {
 			setCreatingPack(false);
 		}
@@ -171,10 +173,10 @@ function AdminLibraryPacksRoute() {
 				`/api/admin/library/packs/${encodeURIComponent(packId)}`,
 				{ method: "DELETE" },
 			);
-			toast.success("Đã xoá bộ đề hệ thống.");
+			toast.success("Đã xoá Self Study Plan hệ thống.");
 			setPacks((prev) => prev.filter((p) => p.id !== packId));
 		} catch {
-			toast.error("Không thể xoá bộ đề hệ thống.");
+			toast.error("Không thể xoá Self Study Plan hệ thống.");
 		}
 	}
 
@@ -221,7 +223,7 @@ function AdminLibraryPacksRoute() {
 
 	return (
 		<section
-			aria-label="Bộ đề tự học hệ thống"
+			aria-label="Self Study Plan hệ thống"
 			className="mx-auto flex w-full max-w-5xl flex-col gap-6 p-6"
 		>
 			<div>
@@ -233,11 +235,11 @@ function AdminLibraryPacksRoute() {
 					Thư viện đề
 				</Link>
 				<h1 className="font-semibold text-xl">
-					Bộ đề tự học &amp; Bài tập thư viện hệ thống
+					Self Study Plan &amp; Bài tập thư viện hệ thống
 				</h1>
 				<p className="text-muted-foreground text-sm">
-					Quản lý bài tập lẻ (Reading, Listening, Grammar, Vocabulary) và bộ đề
-					tự học mẫu dùng chung cho toàn hệ thống.
+					Quản lý bài tập lẻ (Reading, Listening, Grammar, Vocabulary) và Self
+					Study Plan mẫu dùng chung cho toàn hệ thống.
 				</p>
 			</div>
 
@@ -254,14 +256,14 @@ function AdminLibraryPacksRoute() {
 				{/* Left: System Study Packs */}
 				<div className="space-y-4 rounded-xl border bg-card p-5 shadow-sm">
 					<h2 className="font-semibold text-base">
-						Bộ đề hệ thống ({packs.length})
+						Self Study Plan hệ thống ({packs.length})
 					</h2>
 
 					{loading ? (
 						<p className="text-muted-foreground text-sm">Đang tải…</p>
 					) : packs.length === 0 ? (
 						<p className="text-muted-foreground text-sm">
-							Chưa có bộ đề hệ thống nào.
+							Chưa có Self Study Plan hệ thống nào.
 						</p>
 					) : (
 						<ul className="space-y-2">
@@ -296,8 +298,14 @@ function AdminLibraryPacksRoute() {
 						onSubmit={(e) => void handleCreatePack(e)}
 						className="space-y-3 border-t pt-4"
 					>
-						<h3 className="font-medium text-sm">Tạo bộ đề hệ thống mới</h3>
-						<Field label="Tiêu đề bộ đề" required htmlFor="admin-pack-title">
+						<h3 className="font-medium text-sm">
+							Tạo Self Study Plan hệ thống mới
+						</h3>
+						<Field
+							label="Tiêu đề Self Study Plan"
+							required
+							htmlFor="admin-pack-title"
+						>
 							<Input
 								id="admin-pack-title"
 								value={packTitle}
@@ -390,7 +398,7 @@ function AdminLibraryPacksRoute() {
 						</Field>
 
 						<Button type="submit" disabled={creatingPack}>
-							{creatingPack ? "Đang tạo…" : "Lưu bộ đề hệ thống"}
+							{creatingPack ? "Đang tạo…" : "Lưu Self Study Plan hệ thống"}
 						</Button>
 					</form>
 				</div>

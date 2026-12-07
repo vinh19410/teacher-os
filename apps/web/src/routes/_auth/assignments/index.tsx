@@ -478,7 +478,7 @@ function AssignmentsRoute() {
 							variant="outline"
 							onClick={() => navigate({ to: "/assignments/packs" })}
 						>
-							Bộ đề tự học
+							Self Study Plan
 						</Button>
 						<CreateAssignmentMenu
 							onCreateSingle={() => navigate({ to: "/assignments/new" })}

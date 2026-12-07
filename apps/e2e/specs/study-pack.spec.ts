@@ -175,12 +175,14 @@ test("study pack end-to-end: create grammar & reading prompts -> build 2-day pac
 
 	// 5. Teacher creates a 2-day Study Pack at /assignments/packs
 	await page.goto("/teacher/assignments");
-	await page.getByRole("button", { name: "Bộ đề tự học" }).click();
+	await page.getByRole("button", { name: "Self Study Plan" }).click();
 	await expect(page).toHaveURL(/\/assignments\/packs$/);
 
-	await page.getByRole("button", { name: "Tạo bộ đề", exact: true }).click();
+	await page
+		.getByRole("button", { name: "Tạo Self Study Plan", exact: true })
+		.click();
 	const packDialog = page.getByRole("dialog");
-	await packDialog.getByLabel(/Tiêu đề bộ đề/).fill(PACK_TITLE);
+	await packDialog.getByLabel(/Tiêu đề Self Study Plan/).fill(PACK_TITLE);
 
 	// Day 1: Grammar
 	await packDialog.getByLabel("Ngày học").fill("1");
@@ -196,7 +198,7 @@ test("study pack end-to-end: create grammar & reading prompts -> build 2-day pac
 		.selectOption({ label: `[Reading] ${READING_TITLE}` });
 	await packDialog.getByRole("button", { name: "+ Thêm bài vào ngày" }).click();
 
-	await packDialog.getByRole("button", { name: "Lưu bộ đề" }).click();
+	await packDialog.getByRole("button", { name: "Lưu Self Study Plan" }).click();
 	await expect(packDialog).toBeHidden();
 	await expect(page.getByText(PACK_TITLE)).toBeVisible();
 	await expect(page.getByText("2 ngày · 2 bài tập")).toBeVisible();
@@ -206,15 +208,20 @@ test("study pack end-to-end: create grammar & reading prompts -> build 2-day pac
 	// 6. Teacher assigns the 2-day Study Pack to the class starting today (00:00 - 23:59)
 	const todayISO = vietnamTodayISO();
 	await page.goto(`/teacher/classes/${classId}`);
-	await page.getByRole("button", { name: "Bộ đề tự học", exact: true }).click();
-	await page.getByRole("button", { name: "Gán bộ đề" }).first().click();
+	await page
+		.getByRole("button", { name: "Self Study Plan", exact: true })
+		.click();
+	await page
+		.getByRole("button", { name: "Gán Self Study Plan" })
+		.first()
+		.click();
 
 	const assignDialog = page.getByRole("dialog");
 	await assignDialog.getByLabel(/Ngày bắt đầu/).fill(todayISO);
 	await assignDialog.getByLabel(/Giờ mở bài/).fill("00:00");
 	await assignDialog.getByLabel(/Giờ hạn nộp/).fill("23:59");
 	await assignDialog
-		.getByRole("button", { name: "Xác nhận gán bộ đề" })
+		.getByRole("button", { name: "Xác nhận gán Self Study Plan" })
 		.click();
 	await expect(assignDialog).toBeHidden();
 
@@ -405,7 +412,9 @@ test("study pack end-to-end: create grammar & reading prompts -> build 2-day pac
 	await page
 		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
 		.click();
-	await page.getByRole("button", { name: "Bộ đề tự học", exact: true }).click();
+	await page
+		.getByRole("button", { name: "Self Study Plan", exact: true })
+		.click();
 	await expect(page.getByText("1/2 đã nộp")).toHaveCount(2);
 });
 
@@ -419,7 +428,7 @@ test("built-in Course Foun/GT1 IELTS Foundation study pack: filter, detail page 
 	const CLASS_NAME = `E2E 702 Foundation ${runToken}`;
 	const STUDENT_NAME = "Học viên Foundation 702";
 	const STUDENT_EMAIL = `st.702.${runToken}@test.local`;
-	const PACK_TITLE = "Course Foun/GT1 — Mô hình Kỷ luật (15 phút/ngày)";
+	const PACK_TITLE = "Course Foun/GT1 — Self Study Plan (15 phút/ngày)";
 	const DAY_1_TITLE = "Buổi 1 — The Importance of Education";
 
 	// 1. Teacher signs up & seeds + activates a student in a fresh class
@@ -606,7 +615,7 @@ test("built-in Course Foun/GT1 IELTS Foundation study pack: filter, detail page 
 
 	// Test skill filter chip URL sync & reset
 	await page
-		.locator('[aria-label="Lọc kỹ năng trong bộ đề"]')
+		.locator('[aria-label="Lọc kỹ năng trong Self Study Plan"]')
 		.getByRole("button", { name: /^Reading/ })
 		.click();
 	await expect(page).toHaveURL(/skill=reading/);
@@ -616,8 +625,13 @@ test("built-in Course Foun/GT1 IELTS Foundation study pack: filter, detail page 
 	// 3. Assign the 69-day system study pack to the class starting today (00:00 - 23:59)
 	const todayISO = vietnamTodayISO();
 	await page.goto(`/teacher/classes/${classId}`);
-	await page.getByRole("button", { name: "Bộ đề tự học", exact: true }).click();
-	await page.getByRole("button", { name: "Gán bộ đề" }).first().click();
+	await page
+		.getByRole("button", { name: "Self Study Plan", exact: true })
+		.click();
+	await page
+		.getByRole("button", { name: "Gán Self Study Plan" })
+		.first()
+		.click();
 
 	const assignDialog = page.getByRole("dialog");
 	await assignDialog.locator("#assign-pack-id").selectOption({
@@ -627,7 +641,7 @@ test("built-in Course Foun/GT1 IELTS Foundation study pack: filter, detail page 
 	await assignDialog.getByLabel(/Giờ mở bài/).fill("00:00");
 	await assignDialog.getByLabel(/Giờ hạn nộp/).fill("23:59");
 	await assignDialog
-		.getByRole("button", { name: "Xác nhận gán bộ đề" })
+		.getByRole("button", { name: "Xác nhận gán Self Study Plan" })
 		.click();
 	await expect(assignDialog).toBeHidden();
 

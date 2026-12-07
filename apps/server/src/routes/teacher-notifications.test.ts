@@ -753,6 +753,7 @@ describe("Teacher submission notifications & Cloudflare hybrid delivery", () => 
 			linkPath: "/grading/att-pack",
 			refId: "att-pack",
 		});
+		expect(inbox.items[0]?.title).toContain("đã nộp bài Self Study Plan");
 		expect(h.sentEmails).toHaveLength(2);
 	});
 

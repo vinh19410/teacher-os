@@ -715,7 +715,7 @@ describe("dailyDeadlineReminderEvent & digest renderers", () => {
 		);
 		expect(event.body).toContain("Bài tập về nhà (1):");
 		expect(event.body).toContain("- Writing Task 2 (IELTS 6.5) — Hạn 23:59");
-		expect(event.body).toContain("Bộ đề tự học (1):");
+		expect(event.body).toContain("Self Study Plan (1):");
 		expect(event.body).toContain(
 			"- Reading Day 3 (IELTS 6.5) — Hạn 17:00 (mở lúc 08:00)",
 		);
@@ -723,7 +723,7 @@ describe("dailyDeadlineReminderEvent & digest renderers", () => {
 		expect(event.body).not.toContain(">");
 
 		expect(event.htmlBody).toContain("Bài tập về nhà (1)");
-		expect(event.htmlBody).toContain("Bộ đề tự học (1)");
+		expect(event.htmlBody).toContain("Self Study Plan (1)");
 		expect(event.htmlBody).toContain(
 			'href="https://lms.msmy.io.vn/student/learn/quizzes/hw-1"',
 		);
@@ -762,8 +762,8 @@ describe("dailyDeadlineReminderEvent & digest renderers", () => {
 		expect(hwOnly.body).toContain("Chào bạn,");
 		expect(hwOnly.body).toContain("Bài tập về nhà (1):");
 		expect(hwOnly.body).toContain("- Grammar Review — Hạn Trong ngày");
-		expect(hwOnly.body).not.toContain("Bộ đề tự học");
-		expect(hwOnly.htmlBody).not.toContain("Bộ đề tự học");
+		expect(hwOnly.body).not.toContain("Self Study Plan");
+		expect(hwOnly.htmlBody).not.toContain("Self Study Plan");
 
 		const ssOnly = dailyDeadlineReminderEvent({
 			studentId: "stu-3",
@@ -782,7 +782,7 @@ describe("dailyDeadlineReminderEvent & digest renderers", () => {
 		});
 		expect(ssOnly.body).not.toContain("Bài tập về nhà");
 		expect(ssOnly.htmlBody).not.toContain("Bài tập về nhà");
-		expect(ssOnly.body).toContain("Bộ đề tự học (1):");
+		expect(ssOnly.body).toContain("Self Study Plan (1):");
 		expect(ssOnly.body).toContain(
 			"- Listening Day 1 (IELTS Foundation) — Hạn 17:00",
 		);

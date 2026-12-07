@@ -53,7 +53,6 @@ import {
 	inArray,
 	isNotNull,
 	isNull,
-	ne,
 	or,
 	sql,
 } from "drizzle-orm";
@@ -85,7 +84,11 @@ import {
 	type ExplanationPartSource,
 	resolveAttemptExplanations,
 } from "../lib/quiz-explanation/service";
-import { parseGradeScores, toQuizAttemptGrade } from "../lib/quiz-grade";
+import {
+	parseGradeScores,
+	parsePartialGradeScores,
+	toQuizAttemptGrade,
+} from "../lib/quiz-grade";
 import {
 	buildQuizReviewEvaluation,
 	parseStudentQuizGroups,
@@ -1650,25 +1653,37 @@ export function gradingRoutes(deps: {
 			eq(quizAttempt.orgId, ctx.orgId),
 			eq(quizAttempt.status, "submitted"),
 		);
-		const attemptUpdate = db
+		const noDraftAttemptUpdate = db
 			.update(quizAttempt)
 			.set(publishInput)
-			.where(attemptWhere)
+			.where(
+				and(
+					attemptWhere,
+					sql`NOT EXISTS (SELECT 1 FROM ai_grading_draft WHERE attempt_id = ${loaded.row.id} AND version != 1)`,
+				),
+			)
 			.returning({ id: quizAttempt.id });
 		const [updated] = draft
 			? await db.batch([
 					db
 						.update(aiGradingDraft)
-						.set({ status: "published", publishedAt: now })
+						.set({
+							status: "published",
+							publishedAt: now,
+							reviewedScores: scores,
+							reviewedFeedback: body.data.feedback,
+							version: sql`${aiGradingDraft.version} + 1`,
+						})
 						.where(
 							and(
 								eq(aiGradingDraft.attemptId, loaded.row.id),
+								eq(aiGradingDraft.orgId, ctx.orgId),
 								// Caller không gửi `version` (chấm bài vừa nộp ở version 1)
 								// mặc định so với version gốc 1 — ngay khi bất kỳ ai đã Lưu
-								// bản nháp (version ≥ 2), thiếu `version` hoặc gửi version 1
-								// đều trượt CAS → 409 E-011.
+								// nháp (version ≥ 2), thiếu `version` hoặc gửi version 1
+								// đều trượt CAS → 409 E-011. Khi sửa điểm sau publish, version
+								// tăng theo mỗi lần publish để vẫn giữ CAS giữa các tab.
 								eq(aiGradingDraft.version, body.data.version ?? 1),
-								ne(aiGradingDraft.status, "published"),
 							),
 						)
 						.returning({ attemptId: aiGradingDraft.attemptId }),
@@ -1682,19 +1697,26 @@ export function gradingRoutes(deps: {
 						.returning({ id: quizAttempt.id }),
 				])
 			: await db.batch([
-					attemptUpdate,
+					noDraftAttemptUpdate,
 					db
 						.update(aiGradingDraft)
-						.set({ status: "published", publishedAt: now })
+						.set({
+							status: "published",
+							publishedAt: now,
+							reviewedScores: scores,
+							reviewedFeedback: body.data.feedback,
+							version: sql`${aiGradingDraft.version} + 1`,
+						})
 						.where(
 							and(
 								eq(aiGradingDraft.attemptId, loaded.row.id),
+								eq(aiGradingDraft.orgId, ctx.orgId),
 								sql`(SELECT changes() = 1)`,
 							),
 						),
 				]);
 		if (draft && updated.length === 0) {
-			// Draft CAS trượt (lệch version / đã published) → 409 E-011,
+			// Draft CAS trượt (lệch version) → 409 E-011,
 			// quiz_attempt KHÔNG đổi (kongming test R2).
 			return c.json(
 				{
@@ -1704,7 +1726,17 @@ export function gradingRoutes(deps: {
 				409,
 			);
 		}
-		if (updated.length === 0) {
+		if (!draft && updated.length === 0) {
+			const raceDraft = await loadAiDraft(db, loaded.row.id, ctx.orgId);
+			if (raceDraft !== null) {
+				return c.json(
+					{
+						error: "draft version conflict",
+						code: AI_GRADING_CONFLICT_CODE,
+					},
+					409,
+				);
+			}
 			return errorResponse(c, 409);
 		}
 		const grade = toQuizAttemptGrade({
@@ -1763,7 +1795,7 @@ export function gradingRoutes(deps: {
 			ctx.orgId,
 		);
 		if ("error" in loaded) return errorResponse(c, loaded.error);
-		const scores = parseGradeScores(loaded.skill, body.data.scores);
+		const scores = parsePartialGradeScores(loaded.skill, body.data.scores);
 		if (!scores) {
 			return c.json({ error: "invalid scores" }, 400);
 		}
@@ -1779,7 +1811,58 @@ export function gradingRoutes(deps: {
 			)
 			.limit(1);
 		if (!draft) {
-			return c.json({ error: "draft not found", code: "DRAFT_NOT_FOUND" }, 404);
+			if (loaded.row.gradedAt !== null && loaded.row.gradeScores !== null) {
+				return c.json(
+					{ error: "draft not editable", code: "DRAFT_NOT_EDITABLE" },
+					409,
+				);
+			}
+			if (body.data.version !== undefined && body.data.version !== 0) {
+				return c.json(
+					{ error: "draft not found", code: "DRAFT_NOT_FOUND" },
+					404,
+				);
+			}
+			const nowMs = Date.now();
+			const inserted = (await db.all(sql`
+				INSERT INTO ai_grading_draft (
+					attempt_id, org_id, skill, status, ai_scores, ai_feedback,
+					reviewed_scores, reviewed_feedback, grading_mode, credit_cost,
+					version, retry_count, started_at
+				)
+				SELECT
+					${loaded.row.id}, ${ctx.orgId}, ${loaded.skill}, 'teacher_reviewing',
+					NULL, '', ${JSON.stringify(scores)}, ${body.data.feedback},
+					'manual', 0, 2, 0, ${nowMs}
+				FROM quiz_attempt
+				WHERE id = ${loaded.row.id}
+					AND org_id = ${ctx.orgId}
+					AND status = 'submitted'
+					AND graded_at IS NULL
+				ON CONFLICT(attempt_id) DO NOTHING
+				RETURNING attempt_id
+			`)) as Array<{ attempt_id: string }>;
+			if (inserted.length === 0) {
+				const raceDraft = await loadAiDraft(db, loaded.row.id, ctx.orgId);
+				const raceEditable =
+					raceDraft !== null &&
+					EDITABLE_DRAFT_STATUSES.includes(raceDraft.status);
+				if (!raceEditable) {
+					return c.json(
+						{ error: "draft not editable", code: "DRAFT_NOT_EDITABLE" },
+						409,
+					);
+				}
+				return c.json(
+					{ error: "draft version conflict", code: AI_GRADING_CONFLICT_CODE },
+					409,
+				);
+			}
+			const createdView = await loadAiDraft(db, loaded.row.id, ctx.orgId);
+			if (!createdView) {
+				return c.json({ error: "draft persistence failed" }, 500);
+			}
+			return c.json(createdView);
 		}
 		const editable =
 			isAiGradingStatus(draft.status) &&
@@ -1804,13 +1887,11 @@ export function gradingRoutes(deps: {
 			.where(
 				and(
 					eq(aiGradingDraft.attemptId, loaded.row.id),
+					eq(aiGradingDraft.orgId, ctx.orgId),
 					eq(aiGradingDraft.version, draft.version),
-					// Guard trạng thái LẠI ở câu UPDATE: giữa lúc đọc và UPDATE,
-					// "Chốt trả bài" có thể đã set `published` (không đụng
-					// version) — không guard thì draft terminal quay về
-					// `teacher_reviewing` (code review #478). Trượt → 0 dòng →
-					// 409 DRAFT_VERSION_CONFLICT ở dưới.
-					ne(aiGradingDraft.status, "published"),
+					// Chặn cả `published` lẫn `ai_processing` (ai-retry đặt `ai_processing`
+					// mà không tăng version).
+					inArray(aiGradingDraft.status, [...EDITABLE_DRAFT_STATUSES]),
 				),
 			)
 			.returning();

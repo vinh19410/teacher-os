@@ -296,7 +296,7 @@ function StudyPackDetailRoute() {
 		setDeleting(true);
 		try {
 			await deleteStudyPack(pack.id);
-			toast.success("Đã xoá bộ đề.");
+			toast.success("Đã xoá Self Study Plan.");
 			setDeleteOpen(false);
 			void queryClient.removeQueries({
 				queryKey: ["study-pack-detail", pack.id],
@@ -306,8 +306,8 @@ function StudyPackDetailRoute() {
 			const status = getHttpStatus(err);
 			const message =
 				status === 409
-					? "Không thể xoá bộ đề đã gán cho lớp học."
-					: "Không thể xoá bộ đề. Vui lòng thử lại.";
+					? "Không thể xoá Self Study Plan đã gán cho lớp học."
+					: "Không thể xoá Self Study Plan. Vui lòng thử lại.";
 			setDeleteError(message);
 			toast.error(message);
 		} finally {
@@ -340,14 +340,15 @@ function StudyPackDetailRoute() {
 					className={backButtonVariants()}
 				>
 					<BackButtonIcon />
-					Bộ đề tự học
+					Self Study Plan
 				</Link>
 				<Card variant="white" className="space-y-3 p-8 text-center">
 					<h1 className="font-semibold text-foreground text-xl">
-						Không tìm thấy bộ đề
+						Không tìm thấy Self Study Plan
 					</h1>
 					<p className="mx-auto max-w-md text-muted-foreground text-sm">
-						Bộ đề này có thể đã bị xoá hoặc bạn không có quyền truy cập.
+						Self Study Plan này có thể đã bị xoá hoặc bạn không có quyền truy
+						cập.
 					</p>
 					<div className="pt-2">
 						<Link
@@ -355,7 +356,7 @@ function StudyPackDetailRoute() {
 							search={{}}
 							className={buttonVariants({ variant: "default" })}
 						>
-							Quay lại Bộ đề tự học
+							Quay lại Self Study Plan
 						</Link>
 					</div>
 				</Card>
@@ -372,11 +373,11 @@ function StudyPackDetailRoute() {
 					className={backButtonVariants()}
 				>
 					<BackButtonIcon />
-					Bộ đề tự học
+					Self Study Plan
 				</Link>
 				<Card variant="white" className="space-y-3 p-6">
 					<p className="font-medium text-destructive text-sm">
-						Không tải được thông tin bộ đề. Vui lòng thử lại.
+						Không tải được thông tin Self Study Plan. Vui lòng thử lại.
 					</p>
 					<div>
 						<Button variant="outline" size="sm" onClick={() => void refetch()}>
@@ -404,7 +405,7 @@ function StudyPackDetailRoute() {
 					className={backButtonVariants({ className: "mb-4" })}
 				>
 					<BackButtonIcon />
-					Bộ đề tự học
+					Self Study Plan
 				</Link>
 
 				<div className="flex flex-col justify-between gap-4 border-border border-b pb-5 lg:flex-row lg:items-start">
@@ -468,18 +469,18 @@ function StudyPackDetailRoute() {
 			{items.length === 0 ? (
 				<Card variant="white" className="space-y-3 p-8 text-center">
 					<h2 className="font-semibold text-foreground text-lg">
-						Bộ đề chưa có bài tập nào
+						Self Study Plan chưa có bài tập nào
 					</h2>
 					<p className="mx-auto max-w-md text-muted-foreground text-sm">
 						{canManagePacks
-							? "Nhấn Chỉnh sửa để thêm bài tập theo ngày cho bộ đề này."
-							: "Các buổi học trong bộ đề sẽ hiển thị tại đây khi được cập nhật."}
+							? "Nhấn Chỉnh sửa để thêm bài tập theo ngày cho Self Study Plan này."
+							: "Các buổi học trong Self Study Plan sẽ hiển thị tại đây khi được cập nhật."}
 					</p>
 					{canManagePacks && (
 						<div className="pt-1">
 							<Button variant="outline" onClick={() => setEditorOpen(true)}>
 								<Pencil className="size-4" />
-								Chỉnh sửa bộ đề
+								Chỉnh sửa Self Study Plan
 							</Button>
 						</div>
 					)}
@@ -497,7 +498,7 @@ function StudyPackDetailRoute() {
 							<div className="relative">
 								<Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
 								<Input
-									aria-label="Tìm bài tập trong bộ đề"
+									aria-label="Tìm bài tập trong Self Study Plan"
 									value={query}
 									onChange={(e) => setQuery(e.target.value)}
 									placeholder="Tìm theo tên bài, buổi, ghi chú…"
@@ -507,7 +508,7 @@ function StudyPackDetailRoute() {
 
 							{skillOptions.length > 2 && (
 								<ChipFilter
-									ariaLabel="Lọc kỹ năng trong bộ đề"
+									ariaLabel="Lọc kỹ năng trong Self Study Plan"
 									options={skillOptions}
 									value={selectedSkillChipValue}
 									onChange={(label) => {
@@ -690,8 +691,8 @@ function StudyPackDetailRoute() {
 				onClose={() => {
 					if (!deleting) setDeleteOpen(false);
 				}}
-				title="Xoá bộ đề"
-				description={`Bạn có chắc muốn xoá bộ đề "${pack.title}"? Hành động này không thể hoàn tác.`}
+				title="Xoá Self Study Plan"
+				description={`Bạn có chắc muốn xoá Self Study Plan "${pack.title}"? Hành động này không thể hoàn tác.`}
 			>
 				<div className="space-y-4">
 					{deleteError && (

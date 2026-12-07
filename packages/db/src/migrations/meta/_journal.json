@@ -869,6 +869,13 @@
       "when": 1796629000000,
       "tag": "0123_english_only_study_pack_intros",
       "breakpoints": true
+    },
+    {
+      "idx": 124,
+      "version": "6",
+      "when": 1796630000000,
+      "tag": "0124_rename_study_packs_to_self_study_plan",
+      "breakpoints": true
     }
   ]
 }

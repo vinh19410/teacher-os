@@ -174,14 +174,16 @@ describe("StudyPacksRoute (/assignments/packs/)", () => {
 
 		expect(
 			await screen.findByText(
-				/Bạn có chắc muốn xoá bộ đề "Bộ đề Trung tâm B1"/,
+				/Bạn có chắc muốn xoá Self Study Plan "Bộ đề Trung tâm B1"/,
 			),
 		).toBeTruthy();
 		expect(mockDeleteStudyPack).not.toHaveBeenCalled();
 
 		fireEvent.click(screen.getByRole("button", { name: "Xác nhận xoá" }));
 		expect(
-			await screen.findByText("Không thể xoá bộ đề đã gán cho lớp học."),
+			await screen.findByText(
+				"Không thể xoá Self Study Plan đã gán cho lớp học.",
+			),
 		).toBeTruthy();
 		await waitFor(() => {
 			expect(mockDeleteStudyPack).toHaveBeenCalledWith("org-1");
