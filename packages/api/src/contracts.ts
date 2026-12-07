@@ -4525,6 +4525,8 @@ export const vocabLibraryCloneSchema = z
 	.object({
 		classId: z.string().min(1).nullable().optional().default(null),
 		deckIds: z.array(z.string().min(1)).min(1).max(50),
+		groupByCourse: z.boolean().optional(),
+		skipDuplicates: z.boolean().optional(),
 	})
 	.strict();
 export type VocabLibraryCloneInput = z.infer<typeof vocabLibraryCloneSchema>;
@@ -4533,6 +4535,7 @@ export const vocabDeckCloneSchema = z
 	.object({
 		classId: z.string().min(1).nullable().optional().default(null),
 		deckIds: z.array(z.string().min(1)).min(1).max(50),
+		skipDuplicates: z.boolean().optional(),
 	})
 	.strict();
 export type VocabDeckCloneInput = z.infer<typeof vocabDeckCloneSchema>;

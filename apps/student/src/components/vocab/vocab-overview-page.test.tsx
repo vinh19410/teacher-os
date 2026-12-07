@@ -605,4 +605,158 @@ describe("VocabOverviewContent & redesigned components", () => {
 		expect(latestSearch.g).toBeUndefined();
 		expect(screen.getByTestId("vocab-deck-card-d-grp-due")).toBeDefined();
 	});
+
+	it("shows single named folder header without chip bar, caps default preview at 8 decks with 'Xem tất cả N bộ từ' footer, supports inline expand for ungrouped >8, and keeps 1 aria-live", () => {
+		// 1) Single named group hides chip bar yet renders folder + 'Xem chi tiết'
+		const singleGroupOverview = makeOverview({
+			decks: [
+				makeDeck({
+					deckId: "d-single-1",
+					title: "IELTS Lesson 1",
+					groupId: "g-ielts",
+					groupName: "IELTS CƠ BẢN",
+				}),
+			],
+		});
+		const singleView = render(
+			<VocabOverviewContent
+				data={singleGroupOverview}
+				librarySummary={null}
+				busySuggestionId={null}
+				suggestionError={null}
+				onAcceptSuggestion={vi.fn()}
+				onDismissSuggestion={vi.fn()}
+				onExpired={vi.fn()}
+				todayISO="2026-11-27"
+			/>,
+		);
+		expect(screen.queryByTestId("vocab-folder-filter")).toBeNull();
+		expect(
+			screen.getByTestId("vocab-student-folder-group:g-ielts"),
+		).toBeDefined();
+		expect(
+			screen
+				.getByTestId("vocab-student-folder-detail-g-ielts")
+				.getAttribute("href"),
+		).toBe("/practice/vocabulary/groups/g-ielts");
+		expect(
+			singleView.container.querySelectorAll('[aria-live="polite"]'),
+		).toHaveLength(1);
+		singleView.unmount();
+
+		// 2) Large 120-deck group caps at 8 cards by default, shows footer link, expands under search, hides footer when collapsed
+		const largeDecks = Array.from({ length: 120 }, (_, i) =>
+			makeDeck({
+				deckId: `d-large-${i + 1}`,
+				title: `Lesson ${i + 1}`,
+				groupId: "g-large",
+				groupName: "IELTS 120",
+				dueCount: 0,
+				newCount: 3,
+				total: 5,
+			}),
+		);
+		const largeView = render(
+			<VocabOverviewContent
+				data={makeOverview({ decks: largeDecks })}
+				librarySummary={null}
+				busySuggestionId={null}
+				suggestionError={null}
+				onAcceptSuggestion={vi.fn()}
+				onDismissSuggestion={vi.fn()}
+				onExpired={vi.fn()}
+				todayISO="2026-11-27"
+			/>,
+		);
+		const largeFolder = screen.getByTestId(
+			"vocab-student-folder-group:g-large",
+		);
+		expect(
+			largeFolder.querySelectorAll('[data-testid^="vocab-deck-card-"]'),
+		).toHaveLength(8);
+		const moreFooter = screen.getByTestId(
+			"vocab-student-folder-more-group:g-large",
+		);
+		expect(moreFooter.textContent).toContain("Xem tất cả 120 bộ từ");
+		const moreLink = moreFooter.querySelector("a");
+		expect(moreLink?.getAttribute("href")).toBe(
+			"/practice/vocabulary/groups/g-large",
+		);
+		expect(
+			largeView.container.querySelectorAll('[aria-live="polite"]'),
+		).toHaveLength(1);
+
+		// Collapse folder -> hides footer link as well
+		const toggleBtn = largeFolder.querySelector(
+			"button[aria-controls]",
+		) as HTMLButtonElement;
+		fireEvent.click(toggleBtn);
+		expect(
+			screen.queryByTestId("vocab-student-folder-more-group:g-large"),
+		).toBeNull();
+		// Expand again
+		fireEvent.click(toggleBtn);
+
+		// Active filter / search shows all matching results (>8) without truncating
+		const searchInput = screen.getByTestId("vocab-deck-search");
+		fireEvent.change(searchInput, { target: { value: "Lesson 11" } });
+		// Matches "Lesson 11" + "Lesson 110".."Lesson 119" = 11 cards
+		expect(
+			screen
+				.getByTestId("vocab-student-folder-group:g-large")
+				.querySelectorAll('[data-testid^="vocab-deck-card-"]'),
+		).toHaveLength(11);
+		expect(
+			screen.queryByTestId("vocab-student-folder-more-group:g-large"),
+		).toBeNull();
+		largeView.unmount();
+
+		// 3) Ungrouped >8 decks with a named group falls back to inline expand button
+		const inlineOverview = makeOverview({
+			decks: [
+				makeDeck({
+					deckId: "d-grp-one",
+					title: "Named Deck",
+					groupId: "g-one",
+					groupName: "Named",
+				}),
+				...Array.from({ length: 10 }, (_, i) =>
+					makeDeck({
+						deckId: `d-ung-${i + 1}`,
+						title: `Loose ${i + 1}`,
+						groupId: null,
+						groupName: null,
+					}),
+				),
+			],
+		});
+		render(
+			<VocabOverviewContent
+				data={inlineOverview}
+				librarySummary={null}
+				busySuggestionId={null}
+				suggestionError={null}
+				onAcceptSuggestion={vi.fn()}
+				onDismissSuggestion={vi.fn()}
+				onExpired={vi.fn()}
+				todayISO="2026-11-27"
+			/>,
+		);
+		const ungroupedFolder = screen.getByTestId(
+			"vocab-student-folder-ungrouped",
+		);
+		expect(
+			ungroupedFolder.querySelectorAll('[data-testid^="vocab-deck-card-"]'),
+		).toHaveLength(8);
+		const inlineBtn = screen
+			.getByTestId("vocab-student-folder-more-ungrouped")
+			.querySelector("button") as HTMLButtonElement;
+		expect(inlineBtn.textContent).toContain("Xem tất cả 10 bộ từ");
+		fireEvent.click(inlineBtn);
+		expect(
+			screen
+				.getByTestId("vocab-student-folder-ungrouped")
+				.querySelectorAll('[data-testid^="vocab-deck-card-"]'),
+		).toHaveLength(10);
+	});
 });

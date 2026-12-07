@@ -1,10 +1,12 @@
 import {
+	normalizeVocabGroupName,
 	VOCAB_ERROR_CODES,
 	vocabLibraryCloneSchema,
 } from "@teacher-os/api/contracts";
 import {
 	classTable,
 	vocabDeck,
+	vocabGroup,
 	vocabLibraryCourse,
 	vocabLibraryDeck,
 	vocabLibraryWord,
@@ -15,11 +17,14 @@ import type { BatchItem } from "drizzle-orm/batch";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { Db, KernelCtx } from "../app";
+import { chunkItems } from "../lib/vocab/vocab-service";
 
 type Env = { Variables: { kernelCtx: KernelCtx } };
 
 const MAX_CLONE_DECKS = 50;
 const MAX_CLONE_STATEMENTS = 500;
+const MAX_CLONE_WORD_INSERT_CHUNK = 6;
+const MAX_DEDUP_QUERY_CHUNK = 45;
 const DEFAULT_WORDS_PREVIEW_LIMIT = 20;
 const MAX_WORDS_PREVIEW_LIMIT = 50;
 
@@ -27,6 +32,8 @@ const cloneRawEnvelopeSchema = z
 	.object({
 		classId: z.string().min(1).nullable().optional().default(null),
 		deckIds: z.array(z.string().min(1)).min(1),
+		groupByCourse: z.boolean().optional(),
+		skipDuplicates: z.boolean().optional(),
 	})
 	.strict();
 /**
@@ -256,11 +263,20 @@ export function vocabLibraryRoutes(deps: { getDb(): Db }) {
 			);
 		}
 
-		const libDecks = await db
-			.select()
-			.from(vocabLibraryDeck)
-			.where(inArray(vocabLibraryDeck.id, uniqueDeckIds))
-			.orderBy(asc(vocabLibraryDeck.sortOrder), asc(vocabLibraryDeck.id));
+		const libDeckChunks = await Promise.all(
+			chunkItems(uniqueDeckIds, MAX_DEDUP_QUERY_CHUNK).map((chunk) =>
+				db
+					.select()
+					.from(vocabLibraryDeck)
+					.where(inArray(vocabLibraryDeck.id, chunk)),
+			),
+		);
+		const libDecks = libDeckChunks
+			.flat()
+			.sort(
+				(a, b) =>
+					a.sortOrder - b.sortOrder || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+			);
 
 		if (libDecks.length !== uniqueDeckIds.length) {
 			return c.json(
@@ -272,15 +288,68 @@ export function vocabLibraryRoutes(deps: { getDb(): Db }) {
 			);
 		}
 
-		const libWords = await db
-			.select()
-			.from(vocabLibraryWord)
-			.where(inArray(vocabLibraryWord.deckId, uniqueDeckIds))
-			.orderBy(asc(vocabLibraryWord.sortOrder), asc(vocabLibraryWord.id));
+		const existingDeckChunks = await Promise.all(
+			chunkItems(uniqueDeckIds, MAX_DEDUP_QUERY_CHUNK).map((chunk) =>
+				db
+					.select({ sourceLibraryDeckId: vocabDeck.sourceLibraryDeckId })
+					.from(vocabDeck)
+					.where(
+						and(
+							classId === null
+								? isNull(vocabDeck.classId)
+								: eq(vocabDeck.classId, classId),
+							eq(vocabDeck.orgId, ctx.orgId),
+							inArray(vocabDeck.sourceLibraryDeckId, chunk),
+						),
+					),
+			),
+		);
+		const duplicates = [
+			...new Set(
+				existingDeckChunks
+					.flat()
+					.map((d) => d.sourceLibraryDeckId)
+					.filter((id): id is string => id !== null),
+			),
+		];
+		const duplicateSet = new Set(duplicates);
+		const skipDup = baseParsed.data.skipDuplicates ?? false;
+		const groupByCourse = baseParsed.data.groupByCourse ?? false;
+		const decksToClone = skipDup
+			? libDecks.filter((d) => !duplicateSet.has(d.id))
+			: libDecks;
+
+		if (skipDup && decksToClone.length === 0) {
+			return c.json(
+				{
+					id: "",
+					updated: 0,
+					skipped: duplicates.length,
+					duplicates,
+				},
+				200,
+			);
+		}
+
+		const deckIdsToClone = decksToClone.map((d) => d.id);
+		const libWordChunks = await Promise.all(
+			chunkItems(deckIdsToClone, MAX_DEDUP_QUERY_CHUNK).map((chunk) =>
+				db
+					.select()
+					.from(vocabLibraryWord)
+					.where(inArray(vocabLibraryWord.deckId, chunk)),
+			),
+		);
+		const libWords = libWordChunks
+			.flat()
+			.sort(
+				(a, b) =>
+					a.sortOrder - b.sortOrder || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+			);
 
 		if (
-			libDecks.length > MAX_CLONE_DECKS ||
-			libDecks.length + libWords.length > MAX_CLONE_STATEMENTS
+			decksToClone.length > MAX_CLONE_DECKS ||
+			decksToClone.length + libWords.length > MAX_CLONE_STATEMENTS
 		) {
 			return c.json(
 				{
@@ -291,69 +360,120 @@ export function vocabLibraryRoutes(deps: { getDb(): Db }) {
 			);
 		}
 
-		const existingDecks = await db
-			.select({ sourceLibraryDeckId: vocabDeck.sourceLibraryDeckId })
-			.from(vocabDeck)
-			.where(
-				and(
-					classId === null
-						? isNull(vocabDeck.classId)
-						: eq(vocabDeck.classId, classId),
-					eq(vocabDeck.orgId, ctx.orgId),
-					inArray(vocabDeck.sourceLibraryDeckId, uniqueDeckIds),
+		const courseNormNameMap = new Map<string, string>();
+		const groupsToEnsure = new Map<string, string>();
+		if (groupByCourse) {
+			const uniqueCourseIds = [...new Set(decksToClone.map((d) => d.courseId))];
+			const courseChunks = await Promise.all(
+				chunkItems(uniqueCourseIds, MAX_DEDUP_QUERY_CHUNK).map((chunk) =>
+					db
+						.select({
+							id: vocabLibraryCourse.id,
+							name: vocabLibraryCourse.name,
+						})
+						.from(vocabLibraryCourse)
+						.where(inArray(vocabLibraryCourse.id, chunk)),
 				),
 			);
-		const duplicates = [
-			...new Set(
-				existingDecks
-					.map((d) => d.sourceLibraryDeckId)
-					.filter((id): id is string => id !== null),
-			),
-		];
-
-		const now = new Date();
-		const deckIdMap = new Map<string, string>();
-		for (const libDeck of libDecks) {
-			deckIdMap.set(libDeck.id, crypto.randomUUID());
+			for (const course of courseChunks.flat()) {
+				const trimmedName = [...course.name.trim()]
+					.slice(0, 100)
+					.join("")
+					.trim();
+				if (!trimmedName) continue;
+				const normName = normalizeVocabGroupName(trimmedName);
+				courseNormNameMap.set(course.id, normName);
+				if (!groupsToEnsure.has(normName)) {
+					groupsToEnsure.set(normName, trimmedName);
+				}
+			}
 		}
 
-		const firstLibDeck = libDecks[0];
+		const baseNowMs = Date.now();
+		const baseNow = new Date(baseNowMs);
+		const deckIdMap = new Map<string, string>();
+		const deckNowMap = new Map<string, Date>();
+		for (const [idx, libDeck] of decksToClone.entries()) {
+			deckIdMap.set(libDeck.id, crypto.randomUUID());
+			deckNowMap.set(libDeck.id, new Date(baseNowMs + idx));
+		}
+
+		const firstLibDeck = decksToClone[0];
 		const firstDeckId = firstLibDeck
 			? (deckIdMap.get(firstLibDeck.id) ?? "")
 			: "";
 
+		const groupOps: BatchItem<"sqlite">[] = [];
+		for (const [normName, displayName] of groupsToEnsure) {
+			groupOps.push(
+				db
+					.insert(vocabGroup)
+					.values({
+						id: crypto.randomUUID(),
+						orgId: ctx.orgId,
+						name: displayName,
+						normalizedName: normName,
+						createdAt: baseNow,
+						updatedAt: baseNow,
+					})
+					.onConflictDoNothing({
+						target: [vocabGroup.orgId, vocabGroup.normalizedName],
+					}),
+			);
+		}
+
+		const deckOps: BatchItem<"sqlite">[] = decksToClone.map((libDeck) => {
+			const clonedDeckId = deckIdMap.get(libDeck.id) ?? crypto.randomUUID();
+			const deckNow = deckNowMap.get(libDeck.id) ?? baseNow;
+			const normName = groupByCourse
+				? courseNormNameMap.get(libDeck.courseId)
+				: undefined;
+			return db.insert(vocabDeck).values({
+				id: clonedDeckId,
+				orgId: ctx.orgId,
+				classId,
+				groupId: normName
+					? sql<
+							string | null
+						>`(SELECT ${vocabGroup.id} FROM ${vocabGroup} WHERE ${vocabGroup.orgId} = ${ctx.orgId} AND ${vocabGroup.normalizedName} = ${normName} LIMIT 1)`
+					: null,
+				title: libDeck.title,
+				lang: "en",
+				sourceLibraryDeckId: libDeck.id,
+				createdAt: deckNow,
+				updatedAt: deckNow,
+			});
+		});
+
+		const wordValues = libWords.map((libWord, wordIdx) => {
+			const clonedDeckId = deckIdMap.get(libWord.deckId) ?? "";
+			const deckNow = deckNowMap.get(libWord.deckId) ?? baseNow;
+			const wordNow = new Date(deckNow.getTime() + wordIdx);
+			return {
+				id: crypto.randomUUID(),
+				deckId: clonedDeckId,
+				word: libWord.word,
+				entryType: "word" as const,
+				ipa: libWord.ipa ?? null,
+				pos: libWord.pos ?? null,
+				translation: libWord.translation,
+				example: libWord.sentenceEn ?? null,
+				audioKey: null,
+				audioUrl: libWord.audioUrl ?? null,
+				imageKey: null,
+				imageUrl: libWord.pictureUrl ?? null,
+				synonyms: null,
+				sortOrder: libWord.sortOrder,
+				createdAt: wordNow,
+				updatedAt: wordNow,
+			};
+		});
+
 		const batchOps: BatchItem<"sqlite">[] = [
-			...libDecks.map((libDeck) =>
-				db.insert(vocabDeck).values({
-					id: deckIdMap.get(libDeck.id) ?? crypto.randomUUID(),
-					orgId: ctx.orgId,
-					classId,
-					title: libDeck.title,
-					lang: "en",
-					sourceLibraryDeckId: libDeck.id,
-					createdAt: now,
-					updatedAt: now,
-				}),
-			),
-			...libWords.map((libWord) =>
-				db.insert(vocabWord).values({
-					id: crypto.randomUUID(),
-					deckId: deckIdMap.get(libWord.deckId) ?? "",
-					word: libWord.word,
-					entryType: "word",
-					ipa: libWord.ipa ?? null,
-					pos: libWord.pos ?? null,
-					translation: libWord.translation,
-					example: libWord.sentenceEn ?? null,
-					audioKey: null,
-					audioUrl: libWord.audioUrl ?? null,
-					imageKey: null,
-					imageUrl: libWord.pictureUrl ?? null,
-					synonyms: null,
-					sortOrder: libWord.sortOrder,
-					createdAt: now,
-					updatedAt: now,
-				}),
+			...groupOps,
+			...deckOps,
+			...chunkItems(wordValues, MAX_CLONE_WORD_INSERT_CHUNK).map((chunk) =>
+				db.insert(vocabWord).values(chunk),
 			),
 		];
 
@@ -362,7 +482,8 @@ export function vocabLibraryRoutes(deps: { getDb(): Db }) {
 		return c.json(
 			{
 				id: firstDeckId,
-				updated: libDecks.length,
+				updated: decksToClone.length,
+				skipped: skipDup ? duplicates.length : 0,
 				duplicates,
 			},
 			201,

@@ -436,12 +436,21 @@ export type KernelAction =
 	| {
 			/** Built-in Vocab Library (#361, #363): clone các bài từ thư viện về lớp hoặc hub (classId = null). */
 			type: "clone-vocab-library-decks";
-			payload: { classId: string | null; deckIds: string[] };
+			payload: {
+				classId: string | null;
+				deckIds: string[];
+				groupByCourse?: boolean;
+				skipDuplicates?: boolean;
+			};
 	  }
 	| {
 			/** Clone các bộ từ đã tạo bởi giáo viên về lớp đích hoặc hub (classId = null). */
 			type: "clone-vocab-teacher-decks";
-			payload: { classId: string | null; deckIds: string[] };
+			payload: {
+				classId: string | null;
+				deckIds: string[];
+				skipDuplicates?: boolean;
+			};
 	  }
 	| {
 			/** Gợi ý bộ từ vựng cho học viên (#363, idempotent). */

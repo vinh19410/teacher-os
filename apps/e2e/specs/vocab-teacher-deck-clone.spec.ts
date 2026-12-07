@@ -233,13 +233,22 @@ test.describe
 			await expect(teacherTab).toHaveAttribute("aria-selected", "true");
 			await expect(page.getByTestId("vocab-teacher-decks-tab")).toBeVisible();
 
-			// Own class deck excluded; Hub & Alpha decks visible with badges
+			// Own class deck excluded; defaults to "independent" ("Ngân hàng riêng") when Bank decks exist
 			await expect(
 				page.getByTestId(`vocab-teacher-deck-${betaOwnDeckId}`),
 			).toHaveCount(0);
+			await expect(page.getByTestId("vocab-teacher-source-filter")).toHaveValue(
+				"independent",
+			);
 			await expect(
 				page.getByTestId(`vocab-teacher-deck-${hubDeckId}`),
 			).toBeVisible();
+			await expect(
+				page.getByTestId(`vocab-teacher-deck-${alphaDeckId}`),
+			).toHaveCount(0);
+
+			// Switch to "all" so both Bank & Alpha decks are visible with badges + 4-viewport audit
+			await page.getByTestId("vocab-teacher-source-filter").selectOption("all");
 			await expect(
 				page.getByTestId(`vocab-teacher-deck-${alphaDeckId}`),
 			).toBeVisible();
@@ -315,22 +324,7 @@ test.describe
 			});
 			await page.waitForTimeout(200);
 
-			// Test source filter & search & clear filters
-			await page
-				.getByTestId("vocab-teacher-source-filter")
-				.selectOption("independent");
-			await expect(
-				page.getByTestId(`vocab-teacher-deck-${hubDeckId}`),
-			).toBeVisible();
-			await expect(
-				page.getByTestId(`vocab-teacher-deck-${alphaDeckId}`),
-			).toHaveCount(0);
-
-			await page.getByTestId("vocab-teacher-clear-filters").click();
-			await expect(
-				page.getByTestId(`vocab-teacher-deck-${alphaDeckId}`),
-			).toBeVisible();
-
+			// Test search & clear filters back to default ("independent"), then switch "all" before selecting alphaDeckId
 			await page.getByTestId("vocab-teacher-deck-search").fill("Collocations");
 			await expect(
 				page.getByTestId(`vocab-teacher-deck-${alphaDeckId}`),
@@ -340,8 +334,19 @@ test.describe
 			).toHaveCount(0);
 
 			await page.getByTestId("vocab-teacher-clear-filters").click();
+			await expect(page.getByTestId("vocab-teacher-source-filter")).toHaveValue(
+				"independent",
+			);
 			await expect(
 				page.getByTestId(`vocab-teacher-deck-${hubDeckId}`),
+			).toBeVisible();
+			await expect(
+				page.getByTestId(`vocab-teacher-deck-${alphaDeckId}`),
+			).toHaveCount(0);
+
+			await page.getByTestId("vocab-teacher-source-filter").selectOption("all");
+			await expect(
+				page.getByTestId(`vocab-teacher-deck-${alphaDeckId}`),
 			).toBeVisible();
 
 			// Select second deck too and confirm clone into Class Beta
@@ -401,15 +406,22 @@ test.describe
 				page.getByTestId(`vocab-deck-row-${clonedAlphaDeckIdInBeta}`),
 			).toBeVisible();
 
-			// Re-open dialog -> verify "Đã có trong lớp" chips appear for both source decks
+			// Re-open dialog -> verify "Đã có trong lớp" chips + disabled checkboxes appear for both source decks
 			await page.getByTestId("vocab-add-from-library").click();
 			await page.getByRole("tab", { name: "Bộ từ đã tạo" }).click();
 			await expect(
 				page.getByTestId(`vocab-teacher-existing-chip-${hubDeckId}`),
 			).toHaveText("Đã có trong lớp");
 			await expect(
+				page.getByTestId(`vocab-teacher-deck-checkbox-${hubDeckId}`),
+			).toBeDisabled();
+			await page.getByTestId("vocab-teacher-source-filter").selectOption("all");
+			await expect(
 				page.getByTestId(`vocab-teacher-existing-chip-${alphaDeckId}`),
 			).toHaveText("Đã có trong lớp");
+			await expect(
+				page.getByTestId(`vocab-teacher-deck-checkbox-${alphaDeckId}`),
+			).toBeDisabled();
 
 			if (potDir) {
 				await page.screenshot({

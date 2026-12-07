@@ -272,7 +272,48 @@ describe("vocab contracts (.strict() and boundary validation)", () => {
 			vocabLibraryCloneSchema.safeParse({
 				classId: "class-1",
 				deckIds: ["libdeck-1"],
+				groupByCourse: true,
+				skipDuplicates: true,
+			}).success,
+		).toBe(true);
+
+		expect(
+			vocabLibraryCloneSchema.safeParse({
+				classId: "class-1",
+				deckIds: ["libdeck-1"],
+				groupByCourse: "yes",
+			}).success,
+		).toBe(false);
+
+		expect(
+			vocabLibraryCloneSchema.safeParse({
+				classId: "class-1",
+				deckIds: ["libdeck-1"],
 				extraField: true,
+			}).success,
+		).toBe(false);
+
+		expect(
+			vocabDeckCloneSchema.safeParse({
+				classId: "class-1",
+				deckIds: ["deck-1"],
+				skipDuplicates: true,
+			}).success,
+		).toBe(true);
+
+		expect(
+			vocabDeckCloneSchema.safeParse({
+				classId: "class-1",
+				deckIds: ["deck-1"],
+				skipDuplicates: "true",
+			}).success,
+		).toBe(false);
+
+		expect(
+			vocabDeckCloneSchema.safeParse({
+				classId: "class-1",
+				deckIds: ["deck-1"],
+				groupByCourse: true,
 			}).success,
 		).toBe(false);
 	});

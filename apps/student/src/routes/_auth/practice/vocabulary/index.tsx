@@ -42,6 +42,9 @@ import { VocabSuggestionList } from "@/components/vocab/vocab-suggestion-list";
 import { VocabTodayHero } from "@/components/vocab/vocab-today-hero";
 import { cn } from "@/lib/cn";
 import { useStudentMe } from "@/lib/repos/student";
+
+export const FOLDER_OVERVIEW_PREVIEW_LIMIT = 8;
+
 import {
 	acceptVocabSuggestion,
 	dismissVocabSuggestion,
@@ -403,12 +406,16 @@ export function VocabOverviewContent({
 	const [folderOpenOverrides, setFolderOpenOverrides] = useState<
 		Record<string, boolean>
 	>({});
+	const [expandedFolderKeys, setExpandedFolderKeys] = useState<
+		Record<string, boolean>
+	>({});
 	const trimmedDraft = draft.trim();
 
 	// Reset manual expand/collapse overrides whenever active filter criteria change.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: reset folder toggle overrides when filter dimensions change
 	useEffect(() => {
 		setFolderOpenOverrides({});
+		setExpandedFolderKeys({});
 	}, [activeFolderKey, deckFilter, activeLevel, trimmedDraft]);
 
 	const handleFolderFilterChange = useCallback(
@@ -855,21 +862,110 @@ export function VocabOverviewContent({
 													</Link>
 												) : null}
 											</div>
-											{isExpanded ? (
-												<div
-													id={bodyId}
-													className="grid grid-cols-1 gap-4 border-border border-t p-4 md:grid-cols-2"
-												>
-													{folder.decks.map((deck) => (
-														<VocabDeckCard
-															key={deck.deckId}
-															deck={deck}
-															activeLevel={activeLevel}
-															headingAs="h4"
-														/>
-													))}
-												</div>
-											) : null}
+											{isExpanded
+												? (() => {
+														const shouldTruncate =
+															!hasActiveFilter &&
+															folder.decks.length >
+																FOLDER_OVERVIEW_PREVIEW_LIMIT &&
+															!expandedFolderKeys[folder.key];
+														const displayedDecks = shouldTruncate
+															? folder.decks.slice(
+																	0,
+																	FOLDER_OVERVIEW_PREVIEW_LIMIT,
+																)
+															: folder.decks;
+														return (
+															<div
+																id={bodyId}
+																className="border-border border-t"
+															>
+																<div className="grid grid-cols-1 gap-4 p-4 md:grid-cols-2">
+																	{displayedDecks.map((deck) => (
+																		<VocabDeckCard
+																			key={deck.deckId}
+																			deck={deck}
+																			activeLevel={activeLevel}
+																			headingAs="h4"
+																		/>
+																	))}
+																</div>
+																{shouldTruncate ? (
+																	<div
+																		data-testid={`vocab-student-folder-more-${folder.key}`}
+																		className="flex flex-wrap items-center justify-between gap-2 border-border border-t bg-muted/20 px-4 py-2.5 text-xs"
+																	>
+																		<span className="text-muted-foreground tabular-nums">
+																			Đang hiển thị{" "}
+																			{FOLDER_OVERVIEW_PREVIEW_LIMIT}/
+																			{folder.decks.length} bộ từ
+																		</span>
+																		{folder.groupId ? (
+																			<Link
+																				to="/practice/vocabulary/groups/$groupId"
+																				params={{ groupId: folder.groupId }}
+																				className={cn(
+																					buttonVariants({
+																						variant: "ghost",
+																						size: "sm",
+																					}),
+																					"min-h-9 gap-1 font-medium text-foreground",
+																				)}
+																			>
+																				Xem tất cả {folder.decks.length} bộ từ
+																				<ChevronRight
+																					aria-hidden="true"
+																					className="size-3.5"
+																				/>
+																			</Link>
+																		) : folder.courseId ? (
+																			<Link
+																				to="/practice/vocabulary/courses/$courseId"
+																				params={{ courseId: folder.courseId }}
+																				className={cn(
+																					buttonVariants({
+																						variant: "ghost",
+																						size: "sm",
+																					}),
+																					"min-h-9 gap-1 font-medium text-foreground",
+																				)}
+																			>
+																				Xem tất cả {folder.decks.length} bộ từ
+																				<ChevronRight
+																					aria-hidden="true"
+																					className="size-3.5"
+																				/>
+																			</Link>
+																		) : (
+																			<button
+																				type="button"
+																				onClick={() =>
+																					setExpandedFolderKeys((prev) => ({
+																						...prev,
+																						[folder.key]: true,
+																					}))
+																				}
+																				className={cn(
+																					buttonVariants({
+																						variant: "ghost",
+																						size: "sm",
+																					}),
+																					"min-h-9 gap-1 font-medium text-foreground",
+																				)}
+																			>
+																				Xem tất cả {folder.decks.length} bộ từ
+																				<ChevronRight
+																					aria-hidden="true"
+																					className="size-3.5"
+																				/>
+																			</button>
+																		)}
+																	</div>
+																) : null}
+															</div>
+														);
+													})()
+												: null}
 										</section>
 									);
 								})}
