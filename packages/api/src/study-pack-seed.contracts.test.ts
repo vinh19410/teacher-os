@@ -442,4 +442,50 @@ describe("study-packs seed contracts (#702, #814)", () => {
 			"/study-pack-images/first-step-gt2/b01-disney-middle-east.webp",
 		);
 	});
+
+	test("all 142 study-pack exercises across both bundles use single-line English-only intro descriptions (#1200)", () => {
+		const vietnameseDiacriticRe =
+			/[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i;
+
+		let checkedCount = 0;
+		for (const fileName of [
+			"foun-gt1-discipline.json",
+			"first-step-gt2.json",
+		]) {
+			const bundle = loadBundle(fileName);
+			for (const rawExercise of bundle.exercises) {
+				checkedCount += 1;
+				const intro = String(rawExercise.intro ?? "");
+				expect(
+					intro.trim().length,
+					`${rawExercise.id} empty intro`,
+				).toBeGreaterThan(0);
+				expect(intro, `${rawExercise.id} untrimmed intro`).toBe(intro.trim());
+				expect(intro, `${rawExercise.id} multi-line intro`).not.toMatch(
+					/[\r\n]/,
+				);
+				expect(
+					intro,
+					`${rawExercise.id} contains Vietnamese diacritics`,
+				).not.toMatch(vietnameseDiacriticRe);
+				expect(
+					intro,
+					`${rawExercise.id} still contains bilingual ' / ' separator`,
+				).not.toContain(" / ");
+				expect(intro, `${rawExercise.id} missing English text`).toMatch(
+					/[A-Za-z]{3,}/,
+				);
+			}
+		}
+		expect(checkedCount).toBe(142);
+
+		const foun = loadBundle("foun-gt1-discipline.json");
+		const b13 = foun.exercises.find((ex) => ex.id === "sysex-foun-gt1-b13");
+		expect(b13?.intro).toBe(
+			"Complete each sentence with the correct present simple form of 'to be' (am, is, are, 'm not, isn't, or aren't).",
+		);
+		expect(String(b13?.passage ?? "")).toContain(
+			"Grammar Guide — Present Simple of 'to be'",
+		);
+	});
 });
