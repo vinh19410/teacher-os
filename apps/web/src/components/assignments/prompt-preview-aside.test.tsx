@@ -471,4 +471,41 @@ describe("PromptStudentPaper — mixed-type option bank", () => {
 		expect(html).toContain("Hình minh hoạ bài đọc");
 		expect(html).toContain("The Walt Disney Company on Yas Island.");
 	});
+
+	it("PromptPreviewAside omits bottom metadata tags while preserving header, level, student paper, and CTAs", () => {
+		const html = renderToStaticMarkup(
+			<PromptPreviewAside
+				prompt={prompt({
+					skill: "reading",
+					part: "p3",
+					type: "",
+					task: "p3",
+					genre: "",
+					band: "7.0",
+					level: "IELTS Academic",
+					source: "Cambridge 12",
+					note: "<p>Đọc kỹ đoạn 2.</p>",
+					writing: {
+						part: "task2",
+						type: "discuss",
+						prompt: "<p>Write a paragraph.</p>",
+					},
+				})}
+			/>,
+		);
+		expect(html).toContain("Xem trước phía học viên");
+		expect(html).toContain("QC-271 Features");
+		expect(html).toContain(
+			">Academic · Passage 3 · 20 phút · IELTS Academic</p>",
+		);
+		expect(html).toContain("Xem trước</button>");
+		expect(html).toContain("Chỉnh sửa</button>");
+		expect(html).not.toContain(">Reading<");
+		expect(html).not.toContain(">Passage 3<");
+		expect(html).not.toContain("Chưa chọn dạng");
+		expect(html).not.toContain("Cambridge 12");
+		expect(html).not.toContain("Chấm tự động");
+		expect(html).not.toContain("+ Writing");
+		expect(html).not.toContain("Có hướng dẫn thêm");
+	});
 });

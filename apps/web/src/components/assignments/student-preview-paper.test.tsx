@@ -240,7 +240,7 @@ describe("StudentPreviewPaper — rich text render (rich text plan phase 4)", ()
 		expect(html).toContain("whitespace-pre-line");
 	});
 
-	it("tag-only note hides the extra-guidance tag", () => {
+	it("does not render extra-guidance tag regardless of note content", () => {
 		const html = renderToStaticMarkup(
 			<StudentPreviewPaper {...base({ note: "<p></p>" })} />,
 		);
@@ -248,7 +248,7 @@ describe("StudentPreviewPaper — rich text render (rich text plan phase 4)", ()
 		const withNote = renderToStaticMarkup(
 			<StudentPreviewPaper {...base({ note: "<p>Chú ý</p>" })} />,
 		);
-		expect(withNote).toContain("Có hướng dẫn thêm");
+		expect(withNote).not.toContain("Có hướng dẫn thêm");
 	});
 
 	it("word count runs on plain text extracted from HTML", () => {
@@ -357,7 +357,7 @@ describe("StudentPreviewPaper — Speaking Word Bank & Answer key visibility", (
 		expect(html).not.toContain("Có hướng dẫn thêm");
 	});
 
-	it("keeps extra-note tag when visible student guidance remains after filtering Answer key", () => {
+	it("keeps visible student guidance after filtering Teacher's note without rendering extra-note tag", () => {
 		const html = renderToStaticMarkup(
 			<StudentPreviewPaper
 				{...base({
@@ -372,7 +372,107 @@ describe("StudentPreviewPaper — Speaking Word Bank & Answer key visibility", (
 			/>,
 		);
 		expect(html).toContain("Nói rõ ràng từng câu.");
-		expect(html).toContain("Có hướng dẫn thêm");
+		expect(html).not.toContain("Có hướng dẫn thêm");
 		expect(html).not.toContain("Teacher's note:");
+	});
+});
+
+describe("StudentPreviewPaper — omits metadata tag row below questions", () => {
+	it("omits bottom metadata tags on Speaking Part 1 preview while preserving Word Bank and questions", () => {
+		const html = renderToStaticMarkup(
+			<StudentPreviewPaper
+				{...base({
+					skill: "speaking",
+					part: "part1",
+					type: "hometown",
+					title: "Lesson 1 Homework 5.1 – Record your answers",
+					source: "Communication English Level 1 – Lesson 1, Homework 5.1",
+					passage: "",
+					intro: "<p>Record yourself answering the 6 questions below.</p>",
+					prompt: "<p>1. Can you introduce yourself a little bit?</p>",
+					wordBank: [
+						"tell you a little bit about myself",
+						"suit my personality",
+					],
+					note: "<p>Gửi file ghi âm cho giáo viên.</p>",
+					status: "ready",
+				})}
+			/>,
+		);
+		expect(html).toContain("Lesson 1 Homework 5.1 – Record your answers");
+		expect(html).toContain("Part 1 · 4–5 phút");
+		expect(html).toContain("Can you introduce yourself a little bit?");
+		expect(html).toContain('data-testid="speaking-word-bank"');
+		expect(html).not.toContain(">Speaking<");
+		expect(html).not.toContain("Part 1 · Phỏng vấn");
+		expect(html).not.toContain("Hometown");
+		expect(html).not.toContain(
+			"Communication English Level 1 – Lesson 1, Homework 5.1",
+		);
+		expect(html).not.toContain("Sẵn sàng giao");
+		expect(html).not.toContain("Bản nháp");
+		expect(html).not.toContain("Có hướng dẫn thêm");
+	});
+
+	it("omits bottom metadata tags on auto-graded and hybrid prompts while preserving content", () => {
+		const html = renderToStaticMarkup(
+			<StudentPreviewPaper
+				{...base({
+					skill: "grammar",
+					part: "tenses",
+					type: "",
+					title: "Hybrid Grammar Test",
+					source: "Cambridge 12",
+					passage: "",
+					intro: "<p>Choose the best answer.</p>",
+					note: "<p>Chú ý thì quá khứ.</p>",
+					status: "draft",
+					items: [
+						{
+							stem: "She ___ coffee.",
+							opts: ["drink", "drinks"],
+							answer: "B",
+							alts: "",
+						},
+					],
+					writing: {
+						part: "task2",
+						type: "discuss",
+						prompt: "<p>Discuss remote education.</p>",
+					},
+				})}
+			/>,
+		);
+		expect(html).toContain("Hybrid Grammar Test");
+		expect(html).toContain("Phần 2 · Writing");
+		expect(html).not.toContain(">Grammar<");
+		expect(html).not.toContain(">Ngữ pháp<");
+		expect(html).not.toContain("Chấm tự động");
+		expect(html).not.toContain("+ Writing");
+		expect(html).not.toContain("Cambridge 12");
+		expect(html).not.toContain("Bản nháp");
+		expect(html).not.toContain("Có hướng dẫn thêm");
+		expect(html).not.toContain("Chưa chọn dạng");
+	});
+
+	it("preserves Writing word count without rendering bottom metadata tags", () => {
+		const html = renderToStaticMarkup(
+			<StudentPreviewPaper
+				{...base({
+					skill: "writing",
+					part: "task2",
+					type: "discuss",
+					source: "Cambridge 15",
+					passage: undefined,
+					prompt: "<p>one two</p>",
+					note: "<p>Write clearly.</p>",
+					status: "ready",
+				})}
+			/>,
+		);
+		expect(html).toContain("2 từ");
+		expect(html).not.toContain("Cambridge 15");
+		expect(html).not.toContain("Sẵn sàng giao");
+		expect(html).not.toContain("Có hướng dẫn thêm");
 	});
 });

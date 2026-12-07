@@ -97,6 +97,8 @@ describe("PreviewAssignmentRoute (#213)", () => {
 		expect(html).toContain("Học viên sẽ viết bài ở đây…");
 		expect(html).toContain("Bản xem trước — bài làm không được lưu.");
 		expect(html).toContain("Quay lại soạn đề");
+		expect(html).not.toContain("Cambridge 10, Test 2");
+		expect(html).not.toContain("Sẵn sàng giao");
 	});
 
 	it("shows the honest empty state without a snapshot", () => {
@@ -252,6 +254,9 @@ describe("PreviewAssignmentRoute — bank mode ?id= (#282)", () => {
 		expect(html).toContain("Chỉnh sửa");
 		expect(html).not.toContain("Quay lại soạn đề");
 		expect(html).not.toContain("Chưa có bản nháp nào để xem trước.");
+		expect(html).not.toContain("Cambridge 12");
+		expect(html).not.toContain("Chấm tự động");
+		expect(html).not.toContain("Sẵn sàng giao");
 	});
 
 	it("renders Chỉnh sửa in breadcrumb when preview draft carries promptId (#614)", () => {
@@ -260,6 +265,8 @@ describe("PreviewAssignmentRoute — bank mode ?id= (#282)", () => {
 		expect(html).toContain("Chỉnh sửa");
 		expect(html).not.toContain("Tạo mới");
 		expect(html).toContain("Quay lại soạn đề");
+		expect(html).not.toContain("Cambridge 10, Test 2");
+		expect(html).not.toContain("Sẵn sàng giao");
 	});
 	it("?id= wins over a stale composer draft in sessionStorage", () => {
 		mockSearch = { id: "p-bank-1" };
