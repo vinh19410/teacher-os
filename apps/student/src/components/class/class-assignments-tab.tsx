@@ -286,7 +286,7 @@ function StudyPackAssignmentRow({
 							variant="outline"
 							className="border-border bg-muted/40 text-[11px] text-muted-foreground"
 						>
-							Bộ đề đã huỷ
+							Self Study Plan đã huỷ
 						</Badge>
 					)}
 				</span>
@@ -541,14 +541,14 @@ export function ClassAssignmentsTab({
 					<ClipboardList aria-hidden="true" className="size-5" />
 				</div>
 				<p className="font-medium text-[15px] text-foreground">
-					Chưa có bộ đề tự học
+					Chưa có Self Study Plan
 				</p>
 				<p className="mt-1 max-w-[44ch] text-[13px] text-muted-foreground">
 					{hasSessionHomework
 						? "Bài tập về nhà theo buổi đã được hiển thị trực tiếp bên trong từng buổi ở Tab Hành trình học."
 						: hasUnlinkedHomework
-							? "Lớp chưa được gán bộ đề tự học. Các bài tập khác của bạn nằm ở trang Bài tập chung."
-							: "Khi giáo viên gán bộ đề tự học theo ngày cho lớp, toàn bộ bài sẽ hiện ở đây kèm ngày dự kiến."}
+							? "Lớp chưa được gán Self Study Plan. Các bài tập khác của bạn nằm ở trang Bài tập chung."
+							: "Khi giáo viên gán Self Study Plan theo ngày cho lớp, toàn bộ bài sẽ hiện ở đây kèm ngày dự kiến."}
 				</p>
 				{hasSessionHomework ? (
 					<div className="mt-4">

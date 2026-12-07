@@ -175,7 +175,7 @@ export function LibraryTestsRoute() {
 						to="/library/packs"
 						className={buttonVariants({ variant: "outline" })}
 					>
-						Bộ đề tự học
+						Self Study Plan
 					</Link>
 					<Link
 						to="/library/tests/new"

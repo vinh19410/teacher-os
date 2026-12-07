@@ -212,7 +212,7 @@ export function StudyPackEditorModal({
 			})
 			.catch(() => {
 				if (!active) return;
-				toast.error("Không tải được chi tiết bộ đề.");
+				toast.error("Không tải được chi tiết Self Study Plan.");
 				onCloseRef.current();
 			})
 			.finally(() => {
@@ -249,7 +249,7 @@ export function StudyPackEditorModal({
 			return;
 		}
 		if (items.length >= MAX_PACK_TOTAL_ITEMS) {
-			setFormError(`Bộ đề tối đa ${MAX_PACK_TOTAL_ITEMS} bài tập.`);
+			setFormError(`Self Study Plan tối đa ${MAX_PACK_TOTAL_ITEMS} bài tập.`);
 			return;
 		}
 		const dayCount = items.filter((it) => it.dayIndex === itemDayIndex).length;
@@ -367,11 +367,11 @@ export function StudyPackEditorModal({
 		setFormError(null);
 		const trimmedTitle = title.trim();
 		if (!trimmedTitle) {
-			setFormError("Vui lòng nhập tiêu đề bộ đề.");
+			setFormError("Vui lòng nhập tiêu đề Self Study Plan.");
 			return;
 		}
 		if (status === "ready" && items.length === 0) {
-			setFormError("Bộ đề Sẵn sàng cần có ít nhất 1 bài tập.");
+			setFormError("Self Study Plan Sẵn sàng cần có ít nhất 1 bài tập.");
 			return;
 		}
 
@@ -425,7 +425,11 @@ export function StudyPackEditorModal({
 			const res = editingPackId
 				? await updateStudyPack(editingPackId, payload)
 				: await createStudyPack(payload);
-			toast.success(editingPackId ? "Đã cập nhật bộ đề." : "Đã tạo bộ đề mới.");
+			toast.success(
+				editingPackId
+					? "Đã cập nhật Self Study Plan."
+					: "Đã tạo Self Study Plan mới.",
+			);
 			onClose();
 			try {
 				await onSaved(res.pack);
@@ -433,8 +437,10 @@ export function StudyPackEditorModal({
 				// Save already succeeded; parent query/cache refresh handles retry.
 			}
 		} catch {
-			setFormError("Không lưu được bộ đề. Vui lòng kiểm tra lại dữ liệu.");
-			toast.error("Không lưu được bộ đề.");
+			setFormError(
+				"Không lưu được Self Study Plan. Vui lòng kiểm tra lại dữ liệu.",
+			);
+			toast.error("Không lưu được Self Study Plan.");
 		} finally {
 			setSaving(false);
 		}
@@ -444,16 +450,18 @@ export function StudyPackEditorModal({
 		<Modal
 			open={open}
 			onClose={onClose}
-			title={editingPackId ? "Chỉnh sửa bộ đề" : "Tạo bộ đề tự học"}
+			title={
+				editingPackId ? "Chỉnh sửa Self Study Plan" : "Tạo Self Study Plan"
+			}
 			scrollableBody
 		>
 			{loadingDetail ? (
 				<p className="text-muted-foreground text-sm">
-					Đang tải chi tiết bộ đề…
+					Đang tải chi tiết Self Study Plan…
 				</p>
 			) : (
 				<form className="space-y-4" onSubmit={(e) => void handleSavePack(e)}>
-					<Field label="Tiêu đề bộ đề" required htmlFor="pack-title">
+					<Field label="Tiêu đề Self Study Plan" required htmlFor="pack-title">
 						<Input
 							id="pack-title"
 							value={title}
@@ -467,7 +475,7 @@ export function StudyPackEditorModal({
 							id="pack-description"
 							value={description}
 							onChange={(e) => setDescription(e.target.value)}
-							placeholder="Mục tiêu và hướng dẫn ngắn cho bộ đề"
+							placeholder="Mục tiêu và hướng dẫn ngắn cho Self Study Plan"
 						/>
 					</Field>
 
@@ -580,11 +588,11 @@ export function StudyPackEditorModal({
 
 					<div className="space-y-2">
 						<p className="font-medium text-foreground text-sm">
-							Danh sách bài trong bộ đề ({items.length})
+							Danh sách bài trong Self Study Plan ({items.length})
 						</p>
 						{items.length === 0 ? (
 							<p className="text-muted-foreground text-xs">
-								Chưa có bài tập nào được thêm vào bộ đề.
+								Chưa có bài tập nào được thêm vào Self Study Plan.
 							</p>
 						) : (
 							<ul className="max-h-56 space-y-2 overflow-y-auto rounded-md border border-border p-2">
@@ -664,7 +672,7 @@ export function StudyPackEditorModal({
 								? "Đang lưu…"
 								: editingPackId
 									? "Lưu thay đổi"
-									: "Lưu bộ đề"}
+									: "Lưu Self Study Plan"}
 						</Button>
 					</div>
 				</form>

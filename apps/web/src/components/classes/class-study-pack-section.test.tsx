@@ -163,10 +163,10 @@ describe("ClassStudyPackSection", () => {
 		render(<ClassStudyPackSection classId="cl-1" />);
 
 		expect(
-			await screen.findByText("Chưa gán bộ đề tự học nào cho lớp này"),
+			await screen.findByText("Chưa gán Self Study Plan nào cho lớp này"),
 		).toBeTruthy();
 		expect(
-			screen.getByRole("button", { name: "Gán bộ đề đầu tiên" }),
+			screen.getByRole("button", { name: "Gán Self Study Plan đầu tiên" }),
 		).toBeTruthy();
 	});
 
@@ -185,8 +185,10 @@ describe("ClassStudyPackSection", () => {
 
 		render(<ClassStudyPackSection classId="cl-1" />);
 
-		await screen.findByText("Chưa gán bộ đề tự học nào cho lớp này");
-		fireEvent.click(screen.getByRole("button", { name: "Gán bộ đề" }));
+		await screen.findByText("Chưa gán Self Study Plan nào cho lớp này");
+		fireEvent.click(
+			screen.getByRole("button", { name: "Gán Self Study Plan" }),
+		);
 
 		const dialog = screen.getByRole("dialog");
 		fireEvent.change(within(dialog).getByLabelText(/Ngày bắt đầu/), {
@@ -202,7 +204,9 @@ describe("ClassStudyPackSection", () => {
 		expect(within(dialog).getByText(/Ngày 2 → 03\/11\/2026/)).toBeTruthy();
 
 		fireEvent.click(
-			within(dialog).getByRole("button", { name: "Xác nhận gán bộ đề" }),
+			within(dialog).getByRole("button", {
+				name: "Xác nhận gán Self Study Plan",
+			}),
 		);
 
 		await waitFor(() =>
@@ -254,14 +258,18 @@ describe("ClassStudyPackSection", () => {
 		expect(screen.getByText("3/5 đã nộp")).toBeTruthy();
 		expect(screen.getByText("(1 nộp trễ)")).toBeTruthy();
 
-		fireEvent.click(screen.getByRole("button", { name: "Huỷ bộ đề" }));
+		fireEvent.click(
+			screen.getByRole("button", { name: "Huỷ Self Study Plan" }),
+		);
 
 		await waitFor(() =>
 			expect(mockCancelClassStudyPack).toHaveBeenCalledWith("cl-1", "csp-1"),
 		);
 
 		expect(await screen.findByText("Đã huỷ")).toBeTruthy();
-		expect(screen.queryByRole("button", { name: "Huỷ bộ đề" })).toBeNull();
+		expect(
+			screen.queryByRole("button", { name: "Huỷ Self Study Plan" }),
+		).toBeNull();
 	});
 
 	it("displays cancelled error message and refreshes packs when assign fails with 409 'study pack was cancelled' (#554)", async () => {
@@ -281,24 +289,30 @@ describe("ClassStudyPackSection", () => {
 
 		render(<ClassStudyPackSection classId="cl-1" />);
 
-		await screen.findByText("Chưa gán bộ đề tự học nào cho lớp này");
-		fireEvent.click(screen.getByRole("button", { name: "Gán bộ đề" }));
+		await screen.findByText("Chưa gán Self Study Plan nào cho lớp này");
+		fireEvent.click(
+			screen.getByRole("button", { name: "Gán Self Study Plan" }),
+		);
 
 		const dialog = screen.getByRole("dialog");
 		fireEvent.change(within(dialog).getByLabelText(/Ngày bắt đầu/), {
 			target: { value: "2026-11-01" },
 		});
 		fireEvent.click(
-			within(dialog).getByRole("button", { name: "Xác nhận gán bộ đề" }),
+			within(dialog).getByRole("button", {
+				name: "Xác nhận gán Self Study Plan",
+			}),
 		);
 
 		expect(
 			await within(dialog).findByText(
-				"Bộ đề này vừa bị huỷ. Vui lòng kiểm tra lại danh sách.",
+				"Self Study Plan này vừa bị huỷ. Vui lòng kiểm tra lại danh sách.",
 			),
 		).toBeTruthy();
 		expect(
-			within(dialog).queryByText("Bộ đề này đang chạy trên lớp với lịch khác."),
+			within(dialog).queryByText(
+				"Self Study Plan này đang chạy trên lớp với lịch khác.",
+			),
 		).toBeNull();
 		await waitFor(() =>
 			expect(mockFetchClassStudyPacks).toHaveBeenCalledTimes(2),

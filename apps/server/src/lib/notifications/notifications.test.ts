@@ -1227,7 +1227,7 @@ describe("notifications service (#454 phase 2)", () => {
 		expect(email.to).toBe("digest@example.com");
 		expect(email.subject).toBe("Nhắc bài tập đến hạn hôm nay (15/05/2026)");
 		expect(email.html).toContain("Bài tập về nhà (1)");
-		expect(email.html).toContain("Bộ đề tự học (1)");
+		expect(email.html).toContain("Self Study Plan (1)");
 		expect(email.html).toContain(
 			'href="https://lms.msmy.io.vn/student/learn/quizzes/hw-d1"',
 		);
@@ -1459,7 +1459,7 @@ describe("templates builder", () => {
 		);
 		expect(html).toContain("IELTS &quot;Pro&quot; &amp; &lt;A&gt;");
 		expect(html).toContain("Bài tập về nhà (1)");
-		expect(html).not.toContain("Bộ đề tự học");
+		expect(html).not.toContain("Self Study Plan");
 		expect(html).toContain(
 			'href="https://lms.msmy.io.vn/student/learn/quizzes/a%2Fb%3Fc%3D1"',
 		);
@@ -1492,7 +1492,7 @@ describe("templates builder", () => {
 		);
 		expect(relativeText).toContain("Chào bạn,");
 		expect(relativeText).not.toContain("Bài tập về nhà");
-		expect(relativeText).toContain("Bộ đề tự học (1):");
+		expect(relativeText).toContain("Self Study Plan (1):");
 		expect(relativeText).toContain(
 			"- Reading Day 9 (IELTS 6.0) — Hạn 17:00 (mở lúc 08:00)",
 		);

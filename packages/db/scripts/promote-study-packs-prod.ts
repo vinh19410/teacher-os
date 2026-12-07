@@ -1,5 +1,5 @@
 /**
- * Manual CLI để audit & promote bộ đề tự học (`study_pack`, `study_pack_exercise`,
+ * Manual CLI để audit & promote Self Study Plan (`study_pack`, `study_pack_exercise`,
  * `study_pack_item` + R2 audio trong bucket `library-audio`) trực tiếp từ
  * Cloudflare D1/R2 staging lên production.
  *
@@ -10,13 +10,13 @@
  *   # 2. Dry-run xem trước diff giữa staging và production (chỉ đọc):
  *   CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... \
  *     pnpm --filter @teacher-os/db exec tsx scripts/promote-study-packs-prod.ts --d1 --mode dry-run \
- *       --pack "First Step/GT2 — Mô hình Kỷ luật (15 phút/ngày)"
+ *       --pack "First Step/GT2 — Self Study Plan (15 phút/ngày)"
  *
  *   # 3. Apply lên production (preimage backup, rollback SQL, copy R2 audio, upsert & verify SHA-256):
  *   CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... \
  *     pnpm --filter @teacher-os/db exec tsx scripts/promote-study-packs-prod.ts --d1 --mode apply \
  *       --allow-prod --confirm-prod prod \
- *       --pack "First Step/GT2 — Mô hình Kỷ luật (15 phút/ngày)"
+ *       --pack "First Step/GT2 — Self Study Plan (15 phút/ngày)"
  */
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
