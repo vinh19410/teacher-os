@@ -66,7 +66,7 @@ links:
 | NFR-auth-signin-004 | scalability | Khả năng chịu tải đăng nhập giờ cao điểm đầu ca học | P1 | Xử lý ổn định tối thiểu 100 lượt đăng nhập/giờ mà không suy giảm tỷ lệ thành công hoặc vượt ngưỡng phản hồi 2 giây |
 | NFR-auth-signin-005 | security | Bảo vệ tính bất biến của vai trò và chống dò quét tài khoản | P0 | 100% yêu cầu từ bên ngoài cố tình truyền trường vai trò bị bỏ qua/từ chối; phản hồi quên mật khẩu và đăng nhập sai hoàn toàn đồng nhất giữa email tồn tại và không tồn tại |
 | NFR-auth-signin-006 | security | Giới hạn tần suất yêu cầu đặt lại mật khẩu | P0 | Tối đa 3 yêu cầu đặt lại mật khẩu trong 60 giây trên mỗi điểm tiếp nhận ở môi trường chính thức (kèm khóa nút gửi lại 60 giây trên giao diện — xem thêm `OQ-auth-signin-02`) |
-| NFR-auth-signin-007 | security | Vòng đời và bảo vệ phiên đăng nhập trên trình duyệt | P0 | Phiên làm việc có thời hạn mặc định 7 ngày và tự gia hạn sau mỗi 1 ngày hoạt động; phiên truyền qua kênh mã hóa an toàn và không cho phép đọc từ phía giao diện người dùng |
+| NFR-auth-signin-007 | security | Vòng đời và bảo vệ phiên đăng nhập trên trình duyệt | P0 | Phiên làm việc có thời hạn mặc định 30 ngày và tự gia hạn đồng bộ DB + cookie sau mỗi 1 ngày hoạt động qua `/api/auth/get-session`; phiên truyền qua kênh mã hóa an toàn và không cho phép đọc từ phía giao diện người dùng |
 | NFR-auth-signin-008 | privacy | Bảo mật nhật ký lỗi vận hành đối với thông tin nhạy cảm | P0 | 100% bản ghi nhật ký khi gửi thư thất bại hoặc lỗi xác thực KHÔNG được chứa địa chỉ email người dùng, mật khẩu hay mã/liên kết khôi phục (lưu ý lệch chuẩn hiện hành ở nhánh gửi thư xác thực lúc đăng ký — xem `OQ-auth-signin-04`) |
 | NFR-auth-signin-009 | privacy | Chính sách lưu giữ dữ liệu tài khoản và nhật ký phiên | P1 | Hồ sơ tài khoản giữ cho tới khi người dùng có yêu cầu xóa; dữ liệu nhật ký phiên đăng nhập (địa chỉ mạng, thiết bị) quá 90 ngày phải được tự động dọn bỏ định kỳ (theo `project-profile.md` — xem `OQ-auth-signin-05`) |
 | NFR-auth-signin-010 | privacy | Phân quyền tra cứu dữ liệu định danh email | P1 | Không một giao diện công khai hay luồng Học viên nào trong `auth-signin` được phép trả lộ danh sách email người dùng; chỉ Chủ trung tâm (trong trung tâm sở hữu) và Quản trị viên hệ thống được quyền tra cứu |
@@ -141,7 +141,7 @@ links:
 ## 8. Data Entities (tóm tắt — chi tiết ở erd.md)
 
 - **NguoiDung (Người dùng):** Hồ sơ định danh chung trên toàn hệ thống — gồm địa chỉ email (duy nhất), trạng thái đã xác thực email, vai trò cố định (`student` / `teacher` / `admin`), tên hiển thị và ảnh đại diện.
-- **PhienLamViec (Phiên làm việc):** Ghi nhận lần đăng nhập đang có hiệu lực của một người dùng — gồm thời điểm hết hạn (mặc định 7 ngày, gia hạn sau mỗi 1 ngày hoạt động) và thông tin thiết bị/địa chỉ mạng (lưu tối đa 90 ngày).
+- **PhienLamViec (Phiên làm việc):** Ghi nhận lần đăng nhập đang có hiệu lực của một người dùng — gồm thời điểm hết hạn (mặc định 30 ngày, gia hạn đồng bộ DB + cookie sau mỗi 1 ngày hoạt động qua `/api/auth/get-session`) và thông tin thiết bị/địa chỉ mạng (lưu tối đa 90 ngày).
 - **TaiKhoanDinhDanh (Tài khoản định danh):** Phương thức xác thực gắn với người dùng — `1..2` phương thức (mật khẩu nội bộ và/hoặc tài khoản Google).
 - **MaXacThuc (Mã xác thực tạm thời):** Các mã xác thực gắn theo địa chỉ email định danh (liên kết đặt lại mật khẩu 1 giờ dùng một lần và trạng thái giao dịch xác thực tạm thời).
 - **ToChuc (Trung tâm / Tổ chức):** Đơn vị không gian làm việc của giáo viên (tự động khởi tạo theo tên giáo viên đầu tiên trong mô hình một trung tâm).

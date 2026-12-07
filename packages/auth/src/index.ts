@@ -42,6 +42,10 @@ interface RoleLookupDb {
 	};
 }
 
+export const SESSION_EXPIRES_IN_SECONDS = 60 * 60 * 24 * 30;
+/** Ngưỡng làm mới trượt (sliding window): gia hạn thêm 30 ngày sau mỗi 24 giờ hoạt động (giây). */
+export const SESSION_UPDATE_AGE_SECONDS = 60 * 60 * 24;
+
 export interface CreateAuthInput {
 	db: AuthDatabase;
 	corsOrigin: string | string[];
@@ -403,6 +407,10 @@ export function createAuth(input: CreateAuthInput) {
 		},
 		secret: input.secret,
 		baseURL: authBaseURL(input.baseURL),
+		session: {
+			expiresIn: SESSION_EXPIRES_IN_SECONDS,
+			updateAge: SESSION_UPDATE_AGE_SECONDS,
+		},
 		user: {
 			additionalFields: {
 				role: { type: "string", required: false, input: false },

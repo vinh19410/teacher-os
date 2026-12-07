@@ -33,7 +33,7 @@ Người dùng mở ứng dụng giáo viên khi chưa có phiên làm việc (h
 2. Người dùng nhập địa chỉ email và mật khẩu, sau đó bấm nút đăng nhập.
 3. Hệ thống tự động cắt bỏ khoảng trắng thừa hai đầu và chuẩn hóa chữ thường cho địa chỉ email, kiểm tra các trường không bị bỏ trống và địa chỉ email đúng định dạng (không kiểm tra độ dài tối thiểu của mật khẩu tại bước đăng nhập).
 4. Hệ thống đối chiếu thông tin xác thực và kiểm tra vai trò tài khoản khớp với ứng dụng giáo viên.
-5. Hệ thống tạo phiên làm việc mới (thời hạn mặc định 7 ngày, tự gia hạn sau mỗi 1 ngày hoạt động).
+5. Hệ thống tạo phiên làm việc mới (thời hạn mặc định 30 ngày, tự gia hạn đồng bộ DB + cookie sau mỗi 1 ngày hoạt động qua `/api/auth/get-session`).
 6. Ứng dụng thực hiện bước kiểm tra xác nhận thứ hai để đảm bảo phiên làm việc thực sự đã được trình duyệt ghi nhận.
 7. Hệ thống kiểm tra tư cách trung tâm của Giáo viên: nếu Giáo viên chưa thuộc trung tâm nào, hệ thống tự động tạo trung tâm mới mang tên hiển thị của Giáo viên và gắn quyền thành viên Giáo viên.
 8. Hệ thống kiểm duyệt tham số `returnUrl` (chỉ chấp nhận đường dẫn nội bộ hợp lệ trong cùng ứng dụng) và chuyển người dùng tới trang đích (hoặc mặc định về `/dashboard`).

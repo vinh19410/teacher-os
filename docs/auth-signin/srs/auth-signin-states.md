@@ -69,12 +69,12 @@ stateDiagram-v2
     [*] --> KhongPhien : Khoi dau chua dang nhap
     KhongPhien --> CoPhienHoatDong : Dang nhap dung Giao vien hop le hoac tu dang nhap sau xac thuc email
     KhongPhien --> BiChanTrenGiaoDien : Co san phien Hoc vien hoac Giao vien chua xac thuc / ngoai danh sach
-    CoPhienHoatDong --> CoPhienHoatDong : Hoat dong trong han 7 ngay (tu gia han sau 1 ngay, giu on dinh khi mang chap chon <= 5 giay)
+    CoPhienHoatDong --> CoPhienHoatDong : Hoat dong trong han 30 ngay (tu gia han sau 1 ngay, giu on dinh khi mang chap chon <= 5 giay)
     CoPhienHoatDong --> BiChanTrenGiaoDien : Giao vien bi go khoi danh sach email duoc phep
     BiChanTrenGiaoDien --> CoPhienHoatDong : Giao vien xac thuc xong email va bam Kiem tra lai hoac Gui lai
     BiChanTrenGiaoDien --> KhongPhien : Nguoi dung bam nut Dang xuat tren man bi chan
     CoPhienHoatDong --> KhongPhien : Nguoi dung chu dong Dang xuat
-    CoPhienHoatDong --> KhongPhien : Phien qua han 7 ngay -> dang xuat sach ve /login kem returnUrl
+    CoPhienHoatDong --> KhongPhien : Phien qua han 30 ngay -> dang xuat sach ve /login kem returnUrl
     CoPhienHoatDong --> KhongPhien : Tai khoan doi mat khau moi -> thu hoi toan bo phien cu
 ```
 
@@ -83,7 +83,7 @@ stateDiagram-v2
 | Trạng thái | Ý nghĩa nghiệp vụ | Sự kiện đi vào (Trigger In) | Sự kiện đi ra (Trigger Out) | Hành vi hiển thị |
 |------------|-------------------|-----------------------------|-----------------------------|------------------|
 | `KhongPhien` | Trình duyệt không có phiên đăng nhập hiệu lực | Mở ứng dụng lần đầu, bấm Đăng xuất, phiên hết hạn (`E-auth-signin-029`), bị thu hồi do đổi mật khẩu (`BR-auth-signin-008`), hoặc bị từ chối ngay lúc đăng nhập sai vai trò (`E-auth-signin-006`, `E-auth-signin-008`) | Đăng nhập thành công qua kiểm tra bước hai hoặc bấm liên kết xác thực email hợp lệ | Mọi trang nội bộ tự động đưa về `/login` kèm tham số `returnUrl` |
-| `CoPhienHoatDong` | Phiên đăng nhập hợp lệ và thỏa điều kiện truy cập không gian làm việc giáo viên | Xác thực thành công đúng vai Giáo viên hợp lệ và đã xác thực email (hoặc xác thực xong email từ màn bị chặn) | Đăng xuất, hết hạn 7 ngày không hoạt động, đổi mật khẩu, hoặc bị gỡ khỏi danh sách cho phép | Mở đầy đủ không gian làm việc trung tâm; tự giữ ổn định tối đa 5 giây nếu mạng chập chờn thoáng qua (`FR-auth-signin-022`) |
+| `CoPhienHoatDong` | Phiên đăng nhập hợp lệ và thỏa điều kiện truy cập không gian làm việc giáo viên | Xác thực thành công đúng vai Giáo viên hợp lệ và đã xác thực email (hoặc xác thực xong email từ màn bị chặn) | Đăng xuất, hết hạn 30 ngày không hoạt động, đổi mật khẩu, hoặc bị gỡ khỏi danh sách cho phép | Mở đầy đủ không gian làm việc trung tâm; tự giữ ổn định tối đa 5 giây nếu mạng chập chờn thoáng qua (`FR-auth-signin-022`) |
 | `BiChanTrenGiaoDien` | Trình duyệt đang mang phiên (do chia sẻ miền phụ hoặc tài khoản chưa đủ điều kiện) nhưng bị khóa vùng làm việc giáo viên | Cổng dữ liệu giáo viên trả về mã chặn Học viên (`E-auth-signin-010`), ngoài danh sách (`E-auth-signin-012`) hoặc chưa xác thực email (`E-auth-signin-013`) *(riêng phiên Quản trị viên `E-auth-signin-011` hiện chỉ bị chặn dữ liệu mà chưa chuyển sang màn này — xem `OQ-auth-signin-01`)* | Bấm nút Đăng xuất (`KhongPhien`) HOẶC hoàn tất xác thực email rồi bấm kiểm tra lại / bấm gửi lại phát hiện đã xác thực (`CoPhienHoatDong`) | Thay toàn bộ vùng làm việc bằng màn hình bị chặn tương ứng, không gọi lặp yêu cầu dữ liệu |
 
 ---
