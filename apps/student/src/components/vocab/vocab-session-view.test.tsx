@@ -867,4 +867,146 @@ describe("Vocab metadata (entryType, pos, example) across session components", (
 			"adaptable",
 		);
 	});
+
+	it("shows loading state, disables exit controls, ignores double-clicks, and recovers on async exit failure", async () => {
+		const data = makeReviewSessionData(3);
+		let rejectExit!: (err: Error) => void;
+		const onExit = vi.fn(
+			() =>
+				new Promise<void>((_resolve, reject) => {
+					rejectExit = reject;
+				}),
+		);
+
+		render(
+			<VocabSessionView
+				sessionData={data}
+				rng={new SeededRandom(7)}
+				onExit={onExit}
+			/>,
+		);
+
+		fireEvent.click(screen.getByTestId("vocab-session-exit-btn"));
+		expect(screen.getByTestId("vocab-exit-confirm-dialog")).toBeTruthy();
+
+		const confirmBtn = screen.getByTestId(
+			"vocab-confirm-exit-btn",
+		) as HTMLButtonElement;
+		const cancelBtn = screen.getByTestId(
+			"vocab-cancel-exit-btn",
+		) as HTMLButtonElement;
+		expect(confirmBtn.disabled).toBe(false);
+		expect(cancelBtn.disabled).toBe(false);
+
+		fireEvent.click(confirmBtn);
+		fireEvent.click(confirmBtn);
+
+		expect(onExit).toHaveBeenCalledTimes(1);
+		expect(confirmBtn.disabled).toBe(true);
+		expect(cancelBtn.disabled).toBe(true);
+		expect(confirmBtn.getAttribute("aria-busy")).toBe("true");
+		expect(confirmBtn.textContent).toContain("Đang thoát…");
+
+		rejectExit(new Error("navigation failed"));
+
+		await waitFor(() => {
+			expect(confirmBtn.disabled).toBe(false);
+		});
+		expect(cancelBtn.disabled).toBe(false);
+		expect(confirmBtn.getAttribute("aria-busy")).toBeNull();
+		expect(confirmBtn.textContent).toContain("Thoát phiên");
+	});
+
+	it("invokes onCardUpdated with server-returned card after answer and learn-commit", async () => {
+		const reviewData = makeReviewSessionData(2);
+		const firstReviewCard = reviewData.cards[0];
+		if (!firstReviewCard) throw new Error("expected review card");
+		const updatedReviewCard = {
+			...firstReviewCard,
+			level: 2,
+			intervalDays: 3,
+		};
+		vi.mocked(vocabRepo.postVocabAnswer).mockResolvedValueOnce({
+			card: updatedReviewCard,
+		});
+		const onCardUpdated = vi.fn();
+
+		const view1 = render(
+			<VocabSessionView
+				sessionData={reviewData}
+				rng={new SeededRandom(3)}
+				onExit={() => undefined}
+				onCardUpdated={onCardUpdated}
+			/>,
+		);
+
+		fireEvent.click(screen.getByTestId("vocab-forgot-btn"));
+		await waitFor(() => {
+			expect(onCardUpdated).toHaveBeenCalledWith(updatedReviewCard);
+		});
+		view1.unmount();
+
+		const learnData: VocabSessionData = {
+			deck: { id: "deck-learn-upd", title: "Learn Update", lang: "en" },
+			cards: [
+				{
+					id: "c-u1",
+					wordId: "w-u1",
+					word: "resilient",
+					translation: "kiên cường",
+					ipa: null,
+					audioKey: null,
+					hasAudio: false,
+					level: 1,
+					isWarning: false,
+					state: "new",
+					intervalDays: 0,
+					dueAt: NOW,
+					lapses: 0,
+				},
+			],
+			pool: [
+				{
+					wordId: "w-u1",
+					word: "resilient",
+					translation: "kiên cường",
+					lang: "en",
+					deckId: "deck-learn-upd",
+				},
+			],
+		};
+		const firstLearnCard = learnData.cards[0];
+		if (!firstLearnCard) throw new Error("expected learn card");
+		const updatedLearnCard = {
+			...firstLearnCard,
+			state: "review" as const,
+			level: 1,
+			intervalDays: 1,
+		};
+		vi.mocked(vocabRepo.postVocabLearnCommit).mockResolvedValueOnce({
+			card: updatedLearnCard,
+		});
+		const onLearnCardUpdated = vi.fn();
+
+		render(
+			<VocabSessionView
+				sessionData={learnData}
+				rng={new SeededRandom(4)}
+				onExit={() => undefined}
+				onCardUpdated={onLearnCardUpdated}
+			/>,
+		);
+
+		fireEvent.click(screen.getByTestId("vocab-intro-flip-btn"));
+		fireEvent.click(screen.getByTestId("vocab-intro-continue-btn"));
+		fireEvent.change(screen.getByTestId("vocab-typing-input"), {
+			target: { value: "resilient" },
+		});
+		fireEvent.click(screen.getByTestId("vocab-typing-submit"));
+		fireEvent.click(screen.getByTestId("vocab-continue-btn"));
+
+		await waitFor(() => {
+			expect(onLearnCardUpdated).toHaveBeenCalledWith(updatedLearnCard);
+		});
+	});
 });

@@ -1,4 +1,7 @@
-import type { VocabSessionData } from "@teacher-os/api/contracts";
+import type {
+	VocabSessionCard,
+	VocabSessionData,
+} from "@teacher-os/api/contracts";
 import { LearnSession } from "@teacher-os/api/srs/learn-session";
 import {
 	type QuizResponse,
@@ -7,6 +10,7 @@ import {
 import type { RandomSource } from "@teacher-os/api/srs/rng";
 import { BackButton } from "@teacher-os/ui/components/back-button";
 import { Button } from "@teacher-os/ui/components/button";
+import { Loader2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { isHttpError } from "@/lib/query-client";
@@ -42,12 +46,14 @@ export function VocabSessionView({
 	mode,
 	rng,
 	onExit,
+	onCardUpdated,
 }: {
 	sessionData: VocabSessionData;
 	sessionNonce?: number;
 	mode?: "learn" | "review";
 	rng?: RandomSource;
-	onExit: () => void;
+	onExit: () => void | Promise<void>;
+	onCardUpdated?: (card: VocabSessionCard) => void;
 }) {
 	const [, setRenderTick] = useState(0);
 	const bumpRender = useCallback(() => setRenderTick((n) => n + 1), []);
@@ -58,6 +64,43 @@ export function VocabSessionView({
 	>("idle");
 	const [deletedDialogOpen, setDeletedDialogOpen] = useState(false);
 	const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
+	const [isExiting, setIsExiting] = useState(false);
+	const isExitingRef = useRef(false);
+	const mountedRef = useRef(true);
+	const onCardUpdatedRef = useRef(onCardUpdated);
+	onCardUpdatedRef.current = onCardUpdated;
+
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+		};
+	}, []);
+
+	const handleExitAction = useCallback(() => {
+		if (isExitingRef.current) return;
+		isExitingRef.current = true;
+		let result: void | Promise<void>;
+		try {
+			result = onExit();
+		} catch (err) {
+			isExitingRef.current = false;
+			throw err;
+		}
+		if (result && typeof (result as PromiseLike<void>).then === "function") {
+			setIsExiting(true);
+			void Promise.resolve(result)
+				.catch(() => undefined)
+				.finally(() => {
+					isExitingRef.current = false;
+					if (mountedRef.current) {
+						setIsExiting(false);
+					}
+				});
+		} else {
+			isExitingRef.current = false;
+		}
+	}, [onExit]);
 
 	const pendingTasksRef = useRef<PendingPersistTask[]>([]);
 	// Phản hồi người dùng bấm trong lúc POST chưa xong KHÔNG bị bỏ im lặng —
@@ -127,12 +170,15 @@ export function VocabSessionView({
 						clientLogId,
 						cardId: ev.card.id,
 						execute: async () => {
-							await postVocabLearnCommit({
+							const res = await postVocabLearnCommit({
 								clientLogId,
 								cardId: ev.card.id,
 								gradeGood: ev.gradeGood,
 								durationMs: ev.durationMs,
 							});
+							if (res?.card) {
+								onCardUpdatedRef.current?.(res.card);
+							}
 						},
 					});
 				},
@@ -155,12 +201,15 @@ export function VocabSessionView({
 						clientLogId,
 						cardId: ev.card.id,
 						execute: async () => {
-							await postVocabAnswer({
+							const res = await postVocabAnswer({
 								clientLogId,
 								cardId: ev.card.id,
 								correct: ev.result === "correct",
 								durationMs: ev.durationMs,
 							});
+							if (res?.card) {
+								onCardUpdatedRef.current?.(res.card);
+							}
 						},
 					});
 				},
@@ -302,7 +351,7 @@ export function VocabSessionView({
 	// Keyboard shortcuts: Enter advances feedback when unblocked; Escape prompts exit confirm
 	useEffect(() => {
 		const onKeyDown = (e: KeyboardEvent) => {
-			if (deletedDialogOpen || exitConfirmOpen) return;
+			if (deletedDialogOpen || exitConfirmOpen || isExiting) return;
 			if (e.key === "Escape") {
 				if (showEncouragement) return; // overlay chặn mọi input tới khi dismiss
 				if (!finished) {
@@ -329,6 +378,7 @@ export function VocabSessionView({
 		feedback,
 		finished,
 		handleContinue,
+		isExiting,
 		persistStatus,
 		showEncouragement,
 	]);
@@ -342,7 +392,8 @@ export function VocabSessionView({
 				mode={holder.mode}
 				learnSummary={learn?.summary()}
 				reviewSummary={review?.summary()}
-				onBack={onExit}
+				onBack={handleExitAction}
+				exiting={isExiting}
 			/>
 		);
 	}
@@ -372,6 +423,7 @@ export function VocabSessionView({
 				<BackButton
 					size="compact"
 					data-testid="vocab-session-exit-btn"
+					disabled={isExiting}
 					onClick={() => setExitConfirmOpen(true)}
 				>
 					Thoát
@@ -568,9 +620,21 @@ export function VocabSessionView({
 							<Button
 								type="button"
 								data-testid="vocab-deleted-exit-btn"
-								onClick={onExit}
+								disabled={isExiting}
+								aria-busy={isExiting || undefined}
+								onClick={handleExitAction}
 							>
-								Về trang từ vựng
+								{isExiting ? (
+									<>
+										<Loader2
+											aria-hidden="true"
+											className="size-4 shrink-0 animate-spin motion-reduce:animate-none"
+										/>
+										Đang thoát…
+									</>
+								) : (
+									"Về trang từ vựng"
+								)}
 							</Button>
 						</div>
 					</div>
@@ -596,6 +660,8 @@ export function VocabSessionView({
 							<Button
 								type="button"
 								variant="outline"
+								data-testid="vocab-cancel-exit-btn"
+								disabled={isExiting}
 								onClick={() => setExitConfirmOpen(false)}
 							>
 								Tiếp tục học
@@ -603,9 +669,21 @@ export function VocabSessionView({
 							<Button
 								type="button"
 								data-testid="vocab-confirm-exit-btn"
-								onClick={onExit}
+								disabled={isExiting}
+								aria-busy={isExiting || undefined}
+								onClick={handleExitAction}
 							>
-								Thoát phiên
+								{isExiting ? (
+									<>
+										<Loader2
+											aria-hidden="true"
+											className="size-4 shrink-0 animate-spin motion-reduce:animate-none"
+										/>
+										Đang thoát…
+									</>
+								) : (
+									"Thoát phiên"
+								)}
 							</Button>
 						</div>
 					</div>

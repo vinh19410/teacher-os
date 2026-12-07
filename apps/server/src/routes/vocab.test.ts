@@ -2032,4 +2032,87 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 			}
 		}
 	});
+
+	test("ensureDeckCards skips redundant inserts on warm calls and only provisions newly added words", async () => {
+		const deckId = "deck-warm-check";
+		const deckCreatedAt = new Date("2026-10-02T00:00:00Z");
+		await libsql.insert(schema.vocabDeck).values({
+			id: deckId,
+			orgId: "org-1",
+			classId: "class-enrolled",
+			title: "Warm Check Deck",
+			lang: "en",
+			createdAt: deckCreatedAt,
+		});
+		await libsql.insert(schema.vocabWord).values([
+			{
+				id: "w-warm-1",
+				deckId,
+				word: "canopy",
+				translation: "tán cây",
+				sortOrder: 0,
+			},
+			{
+				id: "w-warm-2",
+				deckId,
+				word: "habitat",
+				translation: "môi trường sống",
+				sortOrder: 1,
+			},
+		]);
+
+		try {
+			const initial = await ensureDeckCards(
+				libsql,
+				"student-a",
+				"org-1",
+				deckId,
+			);
+			expect(initial).not.toBeNull();
+			expect(initial?.cards).toHaveLength(2);
+			expect(initial?.cards[0]?.state).toBe("new");
+
+			// Promote first card to review state to confirm warm call preserves existing state
+			const firstCard = initial?.cards[0];
+			if (!firstCard) throw new Error("expected first card");
+			await libsql
+				.update(schema.vocabCard)
+				.set({ state: "review", level: 3, dueAt: 1_800_000_000_000 })
+				.where(eq(schema.vocabCard.id, firstCard.id));
+
+			const warm = await ensureDeckCards(libsql, "student-a", "org-1", deckId);
+			expect(warm).not.toBeNull();
+			expect(warm?.cards).toHaveLength(2);
+			expect(warm?.cards[0]?.state).toBe("review");
+			expect(warm?.cards[0]?.level).toBe(3);
+
+			// Add a 3rd word -> ensureDeckCards provisions only the missing word with idx=2
+			await libsql.insert(schema.vocabWord).values({
+				id: "w-warm-3",
+				deckId,
+				word: "biodiversity",
+				translation: "đa dạng sinh học",
+				sortOrder: 2,
+			});
+
+			const updated = await ensureDeckCards(
+				libsql,
+				"student-a",
+				"org-1",
+				deckId,
+			);
+			expect(updated).not.toBeNull();
+			expect(updated?.cards).toHaveLength(3);
+			expect(updated?.cards[0]?.state).toBe("review");
+			expect(updated?.cards[0]?.level).toBe(3);
+			const extraCard = updated?.cards.find((c) => c.wordId === "w-warm-3");
+			expect(extraCard).toBeDefined();
+			expect(extraCard?.state).toBe("new");
+			expect(extraCard?.dueAt).toBe(deckCreatedAt.getTime());
+		} finally {
+			await libsql
+				.delete(schema.vocabDeck)
+				.where(eq(schema.vocabDeck.id, deckId));
+		}
+	});
 });
