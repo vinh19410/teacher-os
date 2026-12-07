@@ -112,7 +112,7 @@ export function buildAssignmentSubmissionNotification(
 		: "assignment_submitted";
 
 	const actionTitle = params.isStudyPack
-		? `${safeStudent} đã nộp bài bộ đề tự học`
+		? `${safeStudent} đã nộp bài Self Study Plan`
 		: `${safeStudent} đã nộp bài tập`;
 	const title = sanitizeInlineText(
 		actionTitle,

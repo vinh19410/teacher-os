@@ -29,7 +29,7 @@ const MIGRATIONS_DIR = fileURLToPath(
 	new URL("../migrations", import.meta.url).href,
 );
 
-const FIRST_STEP_TITLE = "First Step/GT2 — Mô hình Kỷ luật (15 phút/ngày)";
+const FIRST_STEP_TITLE = "First Step/GT2 — Self Study Plan (15 phút/ngày)";
 
 async function openMigratedDb(dir: string, name: string) {
 	const dbPath = join(dir, name);

@@ -76,7 +76,7 @@ describe("ClassAssignmentsTab (Bộ đề tự học)", () => {
 				onGoToJourney={onGoToJourney}
 			/>,
 		);
-		expect(screen.getByText("Chưa có bộ đề tự học")).toBeTruthy();
+		expect(screen.getByText("Chưa có Self Study Plan")).toBeTruthy();
 		expect(
 			screen.queryByRole("button", { name: "Xem Hành trình học" }),
 		).toBeNull();
@@ -103,7 +103,7 @@ describe("ClassAssignmentsTab (Bộ đề tự học)", () => {
 			/>,
 		);
 		expect(screen.queryByText("Homework buổi 1")).toBeNull();
-		expect(screen.getByText("Chưa có bộ đề tự học")).toBeTruthy();
+		expect(screen.getByText("Chưa có Self Study Plan")).toBeTruthy();
 		fireEvent.click(screen.getByRole("button", { name: "Xem Hành trình học" }));
 		expect(onGoToJourney).toHaveBeenCalledTimes(1);
 
@@ -385,7 +385,7 @@ describe("ClassAssignmentsTab (Bộ đề tự học)", () => {
 			.closest("li") as HTMLElement;
 		expect(cancelledRow.textContent).not.toContain("Pack cũ");
 		expect(cancelledRow.textContent).not.toContain("Ngày 2");
-		expect(cancelledRow.textContent).toContain("Bộ đề đã huỷ");
+		expect(cancelledRow.textContent).toContain("Self Study Plan đã huỷ");
 
 		// Nhóm sắp tới sort chronological (23/11 trước 24/11 dù bài thiếu meta)
 		const upcomingRegion = screen.getByRole("region", {

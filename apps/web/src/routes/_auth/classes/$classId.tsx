@@ -655,7 +655,7 @@ function ClassDetailRoute() {
 									: "text-muted-foreground hover:text-foreground",
 							)}
 						>
-							Bộ đề tự học
+							Self Study Plan
 						</button>
 					</fieldset>
 

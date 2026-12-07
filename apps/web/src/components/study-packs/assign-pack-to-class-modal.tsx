@@ -51,15 +51,15 @@ function getAssignErrorMessage(err: unknown): string {
 			? err.studyPackErrorCode
 			: null;
 	if (status === 409 && code === "study pack was cancelled") {
-		return "Bộ đề này vừa bị huỷ. Vui lòng kiểm tra lại.";
+		return "Self Study Plan này vừa bị huỷ. Vui lòng kiểm tra lại.";
 	}
 	if (status === 409) {
-		return "Bộ đề này đang chạy trên lớp với lịch khác.";
+		return "Self Study Plan này đang chạy trên lớp với lịch khác.";
 	}
 	if (status === 404) {
-		return "Không tìm thấy lớp học hoặc bộ đề đã chọn.";
+		return "Không tìm thấy lớp học hoặc Self Study Plan đã chọn.";
 	}
-	return "Không thể gán bộ đề. Vui lòng kiểm tra lại.";
+	return "Không thể gán Self Study Plan. Vui lòng kiểm tra lại.";
 }
 
 export interface AssignPackToClassModalProps {
@@ -205,7 +205,7 @@ export function AssignPackToClassModal({
 			setAssignedClassId(selectedClassId);
 		} catch (err) {
 			setFormError(getAssignErrorMessage(err));
-			toast.error("Không thể gán bộ đề.");
+			toast.error("Không thể gán Self Study Plan.");
 			setSubmitting(false);
 			return;
 		}
@@ -222,7 +222,7 @@ export function AssignPackToClassModal({
 		<Modal
 			open={open}
 			onClose={onClose}
-			title="Gán bộ đề cho lớp"
+			title="Gán Self Study Plan cho lớp"
 			description={`${pack.title} (${pack.dayCount} ngày · ${pack.itemCount} bài tập)`}
 			scrollableBody
 		>
@@ -232,7 +232,8 @@ export function AssignPackToClassModal({
 						<CheckCircle2 className="mt-0.5 size-5 shrink-0" />
 						<div className="space-y-1 text-sm">
 							<p className="font-medium">
-								Đã gán bộ đề cho lớp {assignedClass?.name ?? assignedClassId}.
+								Đã gán Self Study Plan cho lớp{" "}
+								{assignedClass?.name ?? assignedClassId}.
 							</p>
 							<p className="text-xs opacity-90">
 								Lịch học {pack.dayCount} ngày bắt đầu từ {fmtDue(startDate)} (
@@ -258,7 +259,7 @@ export function AssignPackToClassModal({
 			) : activeClasses.length === 0 ? (
 				<div className="space-y-4">
 					<p className="text-muted-foreground text-sm">
-						Chưa có lớp học nào đang hoạt động để gán bộ đề.
+						Chưa có lớp học nào đang hoạt động để gán Self Study Plan.
 					</p>
 					<div className="flex justify-end gap-2">
 						<Button type="button" variant="outline" onClick={onClose}>
@@ -300,8 +301,8 @@ export function AssignPackToClassModal({
 							role="status"
 							className="rounded-md border border-border bg-muted px-3 py-2 text-muted-foreground text-xs"
 						>
-							Lớp này đang chạy bộ đề này. Để đổi lịch học mới, hãy dừng bản
-							đang chạy tại{" "}
+							Lớp này đang chạy Self Study Plan này. Để đổi lịch học mới, hãy
+							dừng bản đang chạy tại{" "}
 							<Link
 								to="/classes/$classId"
 								params={{ classId: selectedClassId }}
@@ -424,7 +425,7 @@ export function AssignPackToClassModal({
 							}
 							className={cn(submitting && "cursor-wait")}
 						>
-							{submitting ? "Đang gán…" : "Xác nhận gán bộ đề"}
+							{submitting ? "Đang gán…" : "Xác nhận gán Self Study Plan"}
 						</Button>
 					</div>
 				</form>

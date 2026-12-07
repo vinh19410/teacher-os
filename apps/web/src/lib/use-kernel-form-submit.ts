@@ -27,7 +27,7 @@ function lockFailureMessage(error: unknown): string {
 		case ASSIGNMENT_PROMPT_ERROR_CODES.DELETE_NOT_DRAFT:
 			return "Chỉ có thể xóa bản nháp. Đề đã sẵn sàng không xóa được — dữ liệu đã được tải lại.";
 		case ASSIGNMENT_PROMPT_ERROR_CODES.DELETE_REFERENCED:
-			return "Bản nháp đang được dùng trong lớp học, bộ đề thi hoặc bộ đề tự học nên không thể xóa. Dữ liệu đã được tải lại.";
+			return "Bản nháp đang được dùng trong lớp học, bộ đề thi hoặc Self Study Plan nên không thể xóa. Dữ liệu đã được tải lại.";
 		case ASSIGNMENT_TEST_ERROR_CODES.PARTS_LOCKED:
 			return "Bộ đề đã có học viên làm bài nên không thể thay đổi hoặc gỡ part. Bạn vẫn có thể đổi tên, thời gian và trạng thái bộ đề. Muốn thay đổi đề, hãy tạo bộ đề mới.";
 		case CLASS_ERROR_CODES.SCHEDULE_LOCKED:
