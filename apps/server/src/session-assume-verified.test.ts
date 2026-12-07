@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { type Auth, getSessionUser } from "./session";
 
 const authWith = (emailVerified: boolean) =>
@@ -25,5 +25,25 @@ describe("getSessionUser assumeEmailVerified", () => {
 	test("flag reports an existing unverified user as verified", async () => {
 		const user = await getSessionUser(authWith(false), new Headers(), true);
 		expect(user?.emailVerified).toBe(true);
+	});
+
+	test("passes query.disableRefresh=true so API calls never silently mutate DB expiry without forwarding Set-Cookie", async () => {
+		const getSession = vi.fn().mockResolvedValue({
+			user: {
+				id: "u1",
+				name: "Teacher",
+				email: "t@example.com",
+				emailVerified: true,
+				role: "teacher",
+			},
+		});
+		const headers = new Headers({ cookie: "better-auth.session_token=tok" });
+
+		await getSessionUser({ api: { getSession } } as unknown as Auth, headers);
+
+		expect(getSession).toHaveBeenCalledWith({
+			headers,
+			query: { disableRefresh: true },
+		});
 	});
 });
