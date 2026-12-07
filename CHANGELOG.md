@@ -20,6 +20,9 @@ Quy ước khi cập nhật:
 ### Changed
 - **Bỏ hàng tag metadata bên dưới câu hỏi trong các khối xem trước phía học viên (`apps/web`):** gỡ hàng `<Tag>` (kỹ năng, phần thi, dạng bài, nguồn, `Chấm tự động`, `+ Writing`, `Có hướng dẫn thêm`, `Bản nháp`/`Sẵn sàng giao`, `Có lời nhắn`) khỏi `StudentPreviewPaper` (`/assignments/preview`), khối xem trước mở rộng trong `AssignClassPromptModal`, và `PromptPreviewAside` để đồng nhất với giao diện làm bài thực tế của học viên; giữ nguyên dòng đếm từ Writing, hàng tag header giáo viên ở `PromptPreviewPanel`, tag trên danh sách chọn đề và Word Bank/lọc `Answer key:` (#1184).
 
+### Fixed
+- **Phân bổ lại bố cục section `Bài đã giao lớp này` ở cổng giáo viên theo `@container` (`apps/web`, `apps/e2e`, `DESIGN.md`):** chuyển `ClassAssignmentsTab` (`/classes/$classId`, tab *Buổi học & luyện tập*) sang `@container` với nút accordion 2 tầng (tầng 1 hiển thị đầy đủ tiêu đề `break-words` không `truncate`, hạn nộp, tiến độ nộp và `Giao X/Y HV`; tầng 2 hiển thị `StatusTag`, tag `Buổi ...`, `+ Writing` và thanh tiến độ ở mọi kích thước màn hình), chuyển `.sub-row` sang `@xl:flex-row` với tên học viên `break-words` và thêm `basis-[12rem]` cho thanh bổ sung học viên để tránh cắt chữ hoặc chồng lấn ở cột 50% (`1280px`–`1440px`) và màn hình nhỏ (`320px`–`768px`) (#1196).
+
 ## 2026-12-06
 
 ### Added

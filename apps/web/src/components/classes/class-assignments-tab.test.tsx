@@ -1235,4 +1235,126 @@ describe("ClassAssignmentsTab (#208, #717)", () => {
 			screen.getByRole("link", { name: "Xem / sửa điểm" }).getAttribute("href"),
 		).toBe("/grading/att-comm-1?from=class");
 	});
+
+	it("dùng @container và bố cục 2 tầng để hiển thị đầy đủ tiêu đề, metadata, tag và thanh tiến độ ở cột 50% và màn hình nhỏ", () => {
+		const hybridPrompt: AssignmentPrompt = {
+			id: "p-hybrid-layout",
+			skill: "reading",
+			part: "p1",
+			type: "info",
+			task: "p1",
+			genre: "",
+			title:
+				"Lesson 1 Homework 5.1 – Reading Passage & Vocabulary Extended Review",
+			band: "6.5",
+			source: "",
+			prompt: "Read the passage.",
+			questions: [],
+			note: "",
+			status: "ready",
+			writing: {
+				part: "task2",
+				type: "opinion",
+				prompt: "<p>Write a summary.</p>",
+			},
+			createdAt: "2026-12-06T10:00:00.000Z",
+		};
+		const longCa: ClassAssignment = {
+			id: "ca-layout-1",
+			classId: testClass.id,
+			promptId: hybridPrompt.id,
+			title: hybridPrompt.title,
+			due: "2026-12-12",
+			dueAt: new Date(Date.parse("2026-12-12T21:00:00+07:00")).toISOString(),
+			sessionDate: "2026-12-06",
+			note: "",
+			createdAt: "2026-12-06T10:00:00.000Z",
+			targets: [
+				{
+					studentId: "st-1",
+					submittedAt: "2026-12-06T12:00:00.000Z",
+					attemptId: "att-layout-1",
+					gradedAt: null,
+					band: null,
+				},
+			],
+		};
+		const longNamedStudents: Student[] = [
+			{
+				...testStudents[0],
+				name: "Nguyễn Trần Minh Anh Phương Thảo",
+			},
+			testStudents[1],
+		];
+		currentDataFixture = {
+			classAssignments: [longCa],
+			assignmentPrompts: [...testPrompts, hybridPrompt],
+			students: longNamedStudents,
+			viewer: { role: "teacher", canAccessFinance: true },
+		};
+
+		const { container } = render(
+			<ClassAssignmentsTab
+				classGroup={testClass}
+				onOpenAssignModal={vi.fn()}
+				assignmentsFocus
+				run={vi.fn()}
+				isPending={() => false}
+				busy={false}
+			/>,
+		);
+
+		const sectionEl = container.querySelector("section");
+		expect(sectionEl).not.toBeNull();
+		expect(sectionEl?.className).toContain("@container");
+		expect(sectionEl?.className).toContain("[&>div:first-child]:flex-wrap");
+		expect(sectionEl?.className).not.toContain(
+			"max-sm:[&>div:first-child]:flex-wrap",
+		);
+
+		const toggleBtn = container.querySelector(
+			"article.assign-item button[aria-expanded]",
+		) as HTMLButtonElement | null;
+		expect(toggleBtn).not.toBeNull();
+		expect(toggleBtn?.className).toContain("flex-col");
+		expect(toggleBtn?.className).not.toContain("sm:flex-nowrap");
+		expect(toggleBtn?.innerHTML).not.toContain("sm:basis-0");
+
+		const titleEl = screen.getByTestId("assign-title-ca-layout-1");
+		expect(titleEl.textContent).toBe(hybridPrompt.title);
+		expect(titleEl.className).toContain("break-words");
+		expect(titleEl.className).not.toContain("truncate");
+
+		const metaEl = screen.getByTestId("assign-meta-ca-layout-1");
+		expect(metaEl.textContent).toContain("Hạn 21:00 12/12/2026");
+		expect(metaEl.textContent).toContain("1/1 đã nộp");
+		expect(metaEl.textContent).toContain("Giao 1/2 HV");
+
+		const tagsEl = screen.getByTestId("assign-tags-ca-layout-1");
+		expect(tagsEl.textContent).toContain("Đã nộp hết");
+		expect(tagsEl.textContent).toContain("Buổi Chủ Nhật, 06/12");
+		expect(tagsEl.textContent).toContain("+ Writing");
+
+		const progressEl = screen.getByTestId("assign-progress-ca-layout-1");
+		const progressClasses = progressEl.className.split(/\s+/);
+		expect(progressClasses).not.toContain("hidden");
+		expect(progressClasses).toContain("overflow-hidden");
+		expect(progressClasses).toContain("w-full");
+		expect(progressClasses).toContain("@sm:w-24");
+
+		const subRow = container.querySelector(".sub-row");
+		expect(subRow).not.toBeNull();
+		expect(subRow?.className).toContain("@xl:flex-row");
+		expect(subRow?.className).not.toContain("sm:flex-row");
+
+		const studentNameEl = screen.getByText("Nguyễn Trần Minh Anh Phương Thảo");
+		expect(studentNameEl.className).toContain("break-words");
+		expect(studentNameEl.className).not.toContain("truncate");
+
+		const missingBar = screen.getByTestId(
+			"assign-missing-students-ca-layout-1",
+		);
+		const missingTextWrap = missingBar.firstElementChild;
+		expect(missingTextWrap?.className).toContain("basis-[12rem]");
+	});
 });
