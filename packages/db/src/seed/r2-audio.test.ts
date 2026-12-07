@@ -309,7 +309,7 @@ describe("study-pack R2 audio sync & prod promote CLI (#814)", () => {
 				"--mode",
 				"apply",
 				"--pack",
-				"First Step/GT2 — Mô hình Kỷ luật (15 phút/ngày)",
+				"First Step/GT2 — Self Study Plan (15 phút/ngày)",
 			]),
 		).toThrow("requires --allow-prod");
 		expect(
@@ -318,7 +318,7 @@ describe("study-pack R2 audio sync & prod promote CLI (#814)", () => {
 				"--mode",
 				"dry-run",
 				"--pack",
-				"First Step/GT2 — Mô hình Kỷ luật (15 phút/ngày)",
+				"First Step/GT2 — Self Study Plan (15 phút/ngày)",
 			]).mode,
 		).toBe("dry-run");
 
@@ -628,7 +628,7 @@ describe("study-pack R2 audio sync & prod promote CLI (#814)", () => {
 										{
 											id: "syspack-first-step-gt2",
 											org_id: null,
-											title: "First Step/GT2 — Mô hình Kỷ luật (15 phút/ngày)",
+											title: "First Step/GT2 — Self Study Plan (15 phút/ngày)",
 											description: "Desc",
 											level: "IELTS First Step",
 											status: "ready",
@@ -724,7 +724,7 @@ describe("study-pack R2 audio sync & prod promote CLI (#814)", () => {
 				"--mode",
 				"dry-run",
 				"--pack",
-				"First Step/GT2 — Mô hình Kỷ luật (15 phút/ngày)",
+				"First Step/GT2 — Self Study Plan (15 phút/ngày)",
 				"--public-logs",
 			],
 			{

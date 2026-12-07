@@ -1,0 +1,37 @@
+# Phase 2: UI Labels, Profile, Workflows, Docs & Tests
+
+## Files to Modify
+- Teacher Web (`apps/web/src/`):
+  - `components/layout/app-shell.tsx`
+  - `routes/_auth/assignments/index.tsx`
+  - `routes/_auth/classes/$classId.tsx`
+  - `routes/_auth/assignments/packs/index.tsx`
+  - `routes/_auth/assignments/packs/$packId.tsx`
+  - `components/classes/class-study-pack-section.tsx`
+  - `components/study-packs/assign-pack-to-class-modal.tsx`
+  - `components/study-packs/study-pack-editor-modal.tsx`
+  - `lib/use-kernel-form-submit.ts` (chỉ line 30 `DELETE_REFERENCED`)
+- Student Web (`apps/student/src/`):
+  - `components/class/class-assignments-tab.tsx`
+- Admin Web (`apps/admin/src/`):
+  - `routes/_auth/library/tests/index.tsx`
+  - `routes/_auth/library/packs.tsx`
+- Public Profile:
+  - `apps/profile/public/index.html`
+- Workflows, Scripts, Docs:
+  - `.github/workflows/promote-study-packs-prod.yml`
+  - `packages/db/scripts/promote-study-packs-prod.ts`
+  - `docs/study-packs-runbook.md`
+- Unit & E2E Tests:
+  - `apps/web/src/routes/_auth/assignments/index.test.tsx`
+  - `apps/web/src/routes/_auth/classes/$classId.test.tsx`
+  - `apps/web/src/routes/_auth/assignments/packs/index.test.tsx`
+  - `apps/web/src/routes/_auth/assignments/packs/$packId.test.tsx`
+  - `apps/web/src/components/classes/class-study-pack-section.test.tsx`
+  - `apps/web/src/components/study-packs/assign-pack-to-class-modal.test.tsx`
+  - `apps/web/src/components/study-packs/study-pack-editor-modal.test.tsx`
+  - `apps/student/src/components/class/class-assignments-tab.test.tsx`
+  - `apps/e2e/specs/study-pack.spec.ts`
+  - `apps/e2e/specs/829-screenshots.spec.ts`
+  - `apps/e2e/specs/student-classmates.spec.ts`
+  - `apps/e2e/specs/student-practice.spec.ts`

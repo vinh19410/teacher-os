@@ -182,7 +182,9 @@ describe("AssignPackToClassModal", () => {
 		) as HTMLInputElement;
 		fireEvent.change(dateInput, { target: { value: "10/11/2026" } });
 
-		fireEvent.click(screen.getByRole("button", { name: "Xác nhận gán bộ đề" }));
+		fireEvent.click(
+			screen.getByRole("button", { name: "Xác nhận gán Self Study Plan" }),
+		);
 
 		await waitFor(() => {
 			expect(mockAssignStudyPackToClass).toHaveBeenCalledWith("cl-active", {
@@ -231,10 +233,14 @@ describe("AssignPackToClassModal", () => {
 			/>,
 		);
 
-		fireEvent.click(screen.getByRole("button", { name: "Xác nhận gán bộ đề" }));
+		fireEvent.click(
+			screen.getByRole("button", { name: "Xác nhận gán Self Study Plan" }),
+		);
 
 		expect(
-			await screen.findByText("Bộ đề này đang chạy trên lớp với lịch khác."),
+			await screen.findByText(
+				"Self Study Plan này đang chạy trên lớp với lịch khác.",
+			),
 		).toBeTruthy();
 	});
 
@@ -287,7 +293,9 @@ describe("AssignPackToClassModal", () => {
 		fireEvent.change(screen.getByLabelText(/Giờ mở bài/), {
 			target: { value: "18:00" },
 		});
-		fireEvent.click(screen.getByRole("button", { name: "Xác nhận gán bộ đề" }));
+		fireEvent.click(
+			screen.getByRole("button", { name: "Xác nhận gán Self Study Plan" }),
+		);
 		expect(
 			await screen.findByText("Giờ hạn nộp phải sau giờ mở bài."),
 		).toBeTruthy();
@@ -297,11 +305,13 @@ describe("AssignPackToClassModal", () => {
 		fireEvent.change(screen.getByLabelText(/Giờ mở bài/), {
 			target: { value: "07:00" },
 		});
-		fireEvent.click(screen.getByRole("button", { name: "Xác nhận gán bộ đề" }));
+		fireEvent.click(
+			screen.getByRole("button", { name: "Xác nhận gán Self Study Plan" }),
+		);
 		expect(
 			await screen.findByRole("link", { name: /Mở trang lớp học/ }),
 		).toBeTruthy();
-		expect(screen.queryByText("Không thể gán bộ đề.")).toBeNull();
+		expect(screen.queryByText("Không thể gán Self Study Plan.")).toBeNull();
 
 		// Close and reopen -> confirmation resets back to fresh form with default times
 		rerender(

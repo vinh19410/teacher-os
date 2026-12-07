@@ -92,7 +92,7 @@ function StudyPacksRoute() {
 			const res = await fetchStudyPacks();
 			setPacks(res.packs);
 		} catch {
-			setError("Không tải được danh sách bộ đề. Vui lòng thử lại.");
+			setError("Không tải được danh sách Self Study Plan. Vui lòng thử lại.");
 		} finally {
 			setLoading(false);
 		}
@@ -170,7 +170,7 @@ function StudyPacksRoute() {
 		setBusyId(target.id);
 		try {
 			await deleteStudyPack(target.id);
-			toast.success("Đã xoá bộ đề.");
+			toast.success("Đã xoá Self Study Plan.");
 			void queryClient.removeQueries({
 				queryKey: ["study-pack-detail", target.id],
 			});
@@ -181,8 +181,8 @@ function StudyPacksRoute() {
 				err && typeof err === "object" && "status" in err ? err.status : null;
 			const message =
 				status === 409
-					? "Không thể xoá bộ đề đã gán cho lớp học."
-					: "Không thể xoá bộ đề. Vui lòng thử lại.";
+					? "Không thể xoá Self Study Plan đã gán cho lớp học."
+					: "Không thể xoá Self Study Plan. Vui lòng thử lại.";
 			setDeleteError(message);
 			toast.error(message);
 		} finally {
@@ -203,13 +203,13 @@ function StudyPacksRoute() {
 
 			<PageHead
 				kicker="Ngân hàng đề"
-				title="Bộ đề tự học"
-				lead="Sắp xếp các bài Reading, Listening, Grammar, Vocabulary theo từng ngày để gán lịch tự học cho lớp."
+				title="Self Study Plan"
+				lead="Sắp xếp các bài Reading, Listening, Grammar, Vocabulary theo từng ngày để gán lịch Self Study Plan cho lớp."
 				action={
 					canManagePacks ? (
 						<Button onClick={openCreateModal}>
 							<Plus className="size-4" />
-							Tạo bộ đề
+							Tạo Self Study Plan
 						</Button>
 					) : undefined
 				}
@@ -218,7 +218,7 @@ function StudyPacksRoute() {
 			<div className="mb-6 flex flex-col gap-3">
 				<div className="flex flex-wrap items-center justify-between gap-3">
 					<ChipFilter
-						ariaLabel="Nguồn bộ đề"
+						ariaLabel="Nguồn Self Study Plan"
 						options={[...SCOPE_OPTIONS]}
 						value={
 							scope === "org"
@@ -244,14 +244,16 @@ function StudyPacksRoute() {
 						role="status"
 						className="text-muted-foreground text-sm tabular-nums"
 					>
-						{loading ? "Đang tải bộ đề…" : `${filteredPacks.length} bộ đề`}
+						{loading
+							? "Đang tải Self Study Plan…"
+							: `${filteredPacks.length} Self Study Plan`}
 					</p>
 				</div>
 
 				{levelOptions.length > 1 && (
 					<div>
 						<ChipFilter
-							ariaLabel="Trình độ bộ đề"
+							ariaLabel="Trình độ Self Study Plan"
 							options={levelOptions}
 							value={levelFilter === "all" ? ALL_FILTER_LABEL : levelFilter}
 							onChange={(selected) =>
@@ -284,13 +286,13 @@ function StudyPacksRoute() {
 				<Card variant="white" className="p-8 text-center">
 					<h2 className="font-semibold text-foreground text-lg">
 						{packs.length === 0
-							? "Chưa có bộ đề nào"
-							: "Không tìm thấy bộ đề phù hợp với bộ lọc"}
+							? "Chưa có Self Study Plan nào"
+							: "Không tìm thấy Self Study Plan phù hợp với bộ lọc"}
 					</h2>
 					<p className="mx-auto mt-2 max-w-md text-muted-foreground text-sm">
 						{packs.length === 0
-							? "Tạo bộ đề mới từ ngân hàng đề tự chấm để gán cho các lớp học."
-							: "Thử chọn lại Tất cả để xem toàn bộ bộ đề."}
+							? "Tạo Self Study Plan mới từ ngân hàng đề tự chấm để gán cho các lớp học."
+							: "Thử chọn lại Tất cả để xem toàn bộ Self Study Plan."}
 					</p>
 					{packs.length > 0 ? (
 						<div className="mt-5 flex justify-center">
@@ -304,7 +306,9 @@ function StudyPacksRoute() {
 					) : (
 						canManagePacks && (
 							<div className="mt-5 flex justify-center">
-								<Button onClick={openCreateModal}>Tạo bộ đề đầu tiên</Button>
+								<Button onClick={openCreateModal}>
+									Tạo Self Study Plan đầu tiên
+								</Button>
 							</div>
 						)
 					)}
@@ -418,10 +422,10 @@ function StudyPacksRoute() {
 				onClose={() => {
 					if (!deleting) setDeletingPack(null);
 				}}
-				title="Xoá bộ đề"
+				title="Xoá Self Study Plan"
 				description={
 					deletingPack
-						? `Bạn có chắc muốn xoá bộ đề "${deletingPack.title}"? Hành động này không thể hoàn tác.`
+						? `Bạn có chắc muốn xoá Self Study Plan "${deletingPack.title}"? Hành động này không thể hoàn tác.`
 						: undefined
 				}
 			>

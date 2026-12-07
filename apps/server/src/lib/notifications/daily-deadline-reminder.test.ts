@@ -321,7 +321,7 @@ describe("runDailyDeadlineReminderCron", () => {
 		expect(mail.fromName).toBe("IELTS Pro qua Cô Mỹ Dạy Tiếng Anh");
 
 		expect(mail.html).toContain("Bài tập về nhà (1)");
-		expect(mail.html).toContain("Bộ đề tự học (2)");
+		expect(mail.html).toContain("Self Study Plan (2)");
 		expect(mail.html).toContain("Writing Task 2 — Education");
 		expect(mail.html).toContain("Reading Day 1");
 		expect(mail.html).toContain("Listening Day 1");
@@ -353,7 +353,7 @@ describe("runDailyDeadlineReminderCron", () => {
 		expect(rec.status).toBe("sent");
 		expect(rec.sentAt).not.toBeNull();
 		expect(rec.htmlBody).toContain("Bài tập về nhà (1)");
-		expect(rec.htmlBody).toContain("Bộ đề tự học (2)");
+		expect(rec.htmlBody).toContain("Self Study Plan (2)");
 		expect(rec.textBody).toContain(
 			"https://lms.msmy.io.vn/student/assignments",
 		);
@@ -739,7 +739,7 @@ describe("runDailyDeadlineReminderCron", () => {
 		expect(allRecs).toHaveLength(1);
 		expect(allRecs[0]?.studentId).toBe("stu-active");
 		expect(allRecs[0]?.htmlBody).not.toContain("Bài tập về nhà");
-		expect(allRecs[0]?.htmlBody).toContain("Bộ đề tự học (1)");
+		expect(allRecs[0]?.htmlBody).toContain("Self Study Plan (1)");
 		expect(allRecs[0]?.htmlBody).toContain(
 			"/learn/quizzes/ss-released-before-cancel",
 		);
