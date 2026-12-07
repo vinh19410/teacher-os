@@ -108,11 +108,31 @@ export type KernelAction =
 			};
 	  }
 	| {
+			/** Giao nhiều đề ngân hàng cho lớp trong một lần */
+			type: "assign-class-prompts-bulk";
+			payload: {
+				classId: string;
+				promptIds: string[];
+				due: string;
+				dueTime?: string;
+				sessionDate?: string | null;
+				note?: string;
+				studentIds: string[];
+				targetScope?: ClassAssignmentTargetScope;
+			};
+	  }
+	| {
 			/** Giao bổ sung học viên đang học vào lượt giao đề thường đã có */
 			type: "add-class-assignment-targets";
 			classId: string;
 			assignmentId: string;
 			studentIds: string[];
+	  }
+	| {
+			/** Thu hồi lượt giao bài tập chưa có học viên nộp bài. */
+			type: "recall-class-assignment";
+			classId: string;
+			assignmentId: string;
 	  }
 	| {
 			/** Weekly parent report (#173): "sent" requires content server-side;

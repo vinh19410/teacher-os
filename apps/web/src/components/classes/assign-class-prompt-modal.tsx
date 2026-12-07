@@ -1,5 +1,8 @@
 import { Link } from "@tanstack/react-router";
-import { classTypeUsesBand } from "@teacher-os/api/contracts";
+import {
+	CLASS_ASSIGNMENT_BULK_MAX_PROMPTS,
+	classTypeUsesBand,
+} from "@teacher-os/api/contracts";
 import { parseSchedule } from "@teacher-os/api/format-schedule";
 import { parseSpeakingGuidance } from "@teacher-os/api/lib/speaking-word-bank";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
@@ -65,12 +68,16 @@ import type { AssignmentPrompt, ClassGroup, Student } from "@/lib/mock-data";
 import { useKernelFormSubmit } from "@/lib/use-kernel-form-submit";
 
 const MAX_STUDENTS_PER_ASSIGN = 100;
+const CLASS_ASSIGNMENT_LIMIT_PER_CLASS = 200;
 
 export interface AssignedPromptResult {
 	promptId: string;
 	promptTitle: string;
+	promptIds?: string[];
+	promptCount?: number;
 	studentCount: number;
 	assignedId?: string;
+	assignedIds?: string[];
 	baselineIds: ReadonlySet<string>;
 }
 
@@ -154,7 +161,11 @@ export function AssignClassPromptModal({
 		);
 	}, [data.classAssignments, classGroup.id]);
 
-	const [selectedPromptId, setSelectedPromptId] = useState<string | null>(null);
+	const [selectedPromptIds, setSelectedPromptIds] = useState<string[]>([]);
+	const [activePreviewPromptId, setActivePreviewPromptId] = useState<
+		string | null
+	>(null);
+	const [showSelectedOnly, setShowSelectedOnly] = useState(false);
 	const [searchQuery, setSearchQuery] = useState("");
 	const [skillFilter, setSkillFilter] = useState<"all" | SkillId>("all");
 	const [previewExpanded, setPreviewExpanded] = useState(false);
@@ -175,22 +186,32 @@ export function AssignClassPromptModal({
 	const [selectedSessionDate, setSelectedSessionDate] = useState<string>(
 		() => safeDefaultSessionDate,
 	);
+	const effectiveSessionDate =
+		selectedSessionDate &&
+		sessions.some((s) => s.dateISO === selectedSessionDate)
+			? selectedSessionDate
+			: "";
 	const [note, setNote] = useState("");
 	const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>(() =>
 		enrolledStudents.map((s) => s.id).slice(0, MAX_STUDENTS_PER_ASSIGN),
 	);
 	const committedAssignRef = useRef<AssignedPromptResult | null>(null);
 
-	// Reset sạch toàn bộ state khi mở lại Modal (false -> true)
+	// Reset sạch toàn bộ state khi mở lại Modal (false -> true) hoặc đổi lớp khi đang mở
 	const wasOpenRef = useRef(open);
+	const prevClassIdRef = useRef(classGroup.id);
 	useEffect(() => {
-		if (open && !wasOpenRef.current) {
+		const classChangedWhileOpen =
+			open && prevClassIdRef.current !== classGroup.id;
+		if ((open && !wasOpenRef.current) || classChangedWhileOpen) {
 			const freshNowMs = Date.now();
 			const freshTodayVN = vietnamTodayISO(new Date(freshNowMs));
 			resetSubmitRef.current();
 			committedAssignRef.current = null;
 			setValidationNowMs(freshNowMs);
-			setSelectedPromptId(null);
+			setSelectedPromptIds([]);
+			setActivePreviewPromptId(null);
+			setShowSelectedOnly(false);
 			setSearchQuery("");
 			setSkillFilter("all");
 			setPreviewExpanded(false);
@@ -209,11 +230,17 @@ export function AssignClassPromptModal({
 			);
 		}
 		wasOpenRef.current = open;
-	}, [open, enrolledStudents, safeDefaultSessionDate]);
+		prevClassIdRef.current = classGroup.id;
+	}, [open, classGroup.id, enrolledStudents, safeDefaultSessionDate]);
 
 	const allReadyPrompts = useMemo(() => {
 		return (data.assignmentPrompts ?? []).filter((p) => p.status === "ready");
 	}, [data.assignmentPrompts]);
+
+	const readyPromptById = useMemo(
+		() => new Map(allReadyPrompts.map((p) => [p.id, p])),
+		[allReadyPrompts],
+	);
 
 	const searchMatchedPrompts = useMemo(() => {
 		const query = searchQuery.trim().toLowerCase();
@@ -253,20 +280,91 @@ export function AssignClassPromptModal({
 		return new Set(classAssignments.map((ca) => ca.promptId));
 	}, [classAssignments]);
 
-	const selectedPrompt = useMemo(() => {
-		if (!selectedPromptId) return null;
-		return allReadyPrompts.find((p) => p.id === selectedPromptId) ?? null;
-	}, [allReadyPrompts, selectedPromptId]);
+	const visibleSelectedPromptIds = useMemo(
+		() =>
+			selectedPromptIds
+				.filter((id) => readyPromptById.has(id))
+				.slice(0, CLASS_ASSIGNMENT_BULK_MAX_PROMPTS),
+		[selectedPromptIds, readyPromptById],
+	);
+	const selectedPromptIdSet = useMemo(
+		() => new Set(visibleSelectedPromptIds),
+		[visibleSelectedPromptIds],
+	);
+	const selectedPrompts = useMemo(
+		() =>
+			visibleSelectedPromptIds
+				.map((id) => readyPromptById.get(id))
+				.filter((p): p is AssignmentPrompt => p !== undefined),
+		[visibleSelectedPromptIds, readyPromptById],
+	);
+	const activePreviewPrompt = useMemo(() => {
+		if (selectedPrompts.length === 0) return null;
+		if (
+			activePreviewPromptId &&
+			selectedPromptIdSet.has(activePreviewPromptId)
+		) {
+			return readyPromptById.get(activePreviewPromptId) ?? null;
+		}
+		return selectedPrompts[selectedPrompts.length - 1] ?? null;
+	}, [
+		selectedPrompts,
+		activePreviewPromptId,
+		selectedPromptIdSet,
+		readyPromptById,
+	]);
+	const filteredReadyPromptIdSet = useMemo(
+		() => new Set(readyPrompts.map((p) => p.id)),
+		[readyPrompts],
+	);
+	const hiddenSelectedCount = useMemo(
+		() =>
+			selectedPrompts.filter((p) => !filteredReadyPromptIdSet.has(p.id)).length,
+		[selectedPrompts, filteredReadyPromptIdSet],
+	);
+	const displayedPrompts = useMemo(() => {
+		if (showSelectedOnly && selectedPrompts.length > 0) {
+			return selectedPrompts;
+		}
+		return readyPrompts;
+	}, [showSelectedOnly, selectedPrompts, readyPrompts]);
 
-	const previousAssignment = useMemo(() => {
-		if (!selectedPromptId) return null;
-		return (
-			classAssignments.find((ca) => ca.promptId === selectedPromptId) ?? null
-		);
-	}, [classAssignments, selectedPromptId]);
+	const latestAssignmentByPromptId = useMemo(() => {
+		const map = new Map<string, (typeof classAssignments)[number]>();
+		for (const ca of classAssignments) {
+			const prev = map.get(ca.promptId);
+			if (!prev || ca.createdAt > prev.createdAt) {
+				map.set(ca.promptId, ca);
+			}
+		}
+		return map;
+	}, [classAssignments]);
+	const reassignedEntries = useMemo(
+		() =>
+			selectedPrompts
+				.map((prompt) => {
+					const previous = latestAssignmentByPromptId.get(prompt.id);
+					return previous ? { prompt, previous } : null;
+				})
+				.filter(
+					(
+						entry,
+					): entry is {
+						prompt: AssignmentPrompt;
+						previous: (typeof classAssignments)[number];
+					} => entry !== null,
+				),
+		[selectedPrompts, latestAssignmentByPromptId],
+	);
 
 	// Validation
-	const promptOk = Boolean(selectedPrompt);
+	const promptOk = selectedPrompts.length > 0;
+	const remainingClassSlots = Math.max(
+		0,
+		CLASS_ASSIGNMENT_LIMIT_PER_CLASS - classAssignments.length,
+	);
+	const exceedsClassLimit = selectedPrompts.length > remainingClassSlots;
+	const atBulkCap = selectedPrompts.length >= CLASS_ASSIGNMENT_BULK_MAX_PROMPTS;
 	const dueValidDate =
 		!dueDateInvalid && Boolean(due && parseStartDateStrict(due) !== null);
 	const dueTimeValid =
@@ -323,14 +421,31 @@ export function AssignClassPromptModal({
 	}, [isPartiallySelected]);
 	const willAssignWholeClass =
 		allSelectableSelected && enrolledStudents.length <= MAX_STUDENTS_PER_ASSIGN;
-	const isReassign = promptOk && previousAssignment !== null;
-	const canSubmit = promptOk && dueOk && studentsOk;
+	const canSubmit = promptOk && !exceedsClassLimit && dueOk && studentsOk;
+
+	const selectedSummaryTitles = useMemo(() => {
+		if (selectedPrompts.length === 0) return "";
+		if (selectedPrompts.length === 1) return selectedPrompts[0]?.title ?? "";
+		if (selectedPrompts.length === 2) {
+			return `${selectedPrompts[0]?.title ?? ""}, ${selectedPrompts[1]?.title ?? ""}`;
+		}
+		return `${selectedPrompts[0]?.title ?? ""}, ${selectedPrompts[1]?.title ?? ""} và ${selectedPrompts.length - 2} đề khác`;
+	}, [selectedPrompts]);
 
 	const actionState = useMemo(() => {
 		if (!promptOk) {
 			return {
 				title: "Chưa chọn đề",
-				sub: "Chọn đề sẵn sàng, hạn nộp, rồi chọn học viên.",
+				sub: "Chọn ít nhất một đề sẵn sàng, hạn nộp, rồi chọn học viên.",
+			};
+		}
+		if (exceedsClassLimit) {
+			return {
+				title: "Vượt giới hạn bài tập của lớp",
+				sub:
+					remainingClassSlots === 0
+						? "Lớp đã đạt tối đa 200 bài tập."
+						: `Lớp chỉ còn nhận thêm tối đa ${remainingClassSlots} đề (tối đa 200 bài/lớp).`,
 			};
 		}
 		if (!studentsOk) {
@@ -351,12 +466,20 @@ export function AssignClassPromptModal({
 				sub: `Hạn phải từ hôm nay (${fmtDue(todayVN)}) trở đi.`,
 			};
 		}
+		if (selectedPrompts.length === 1) {
+			return {
+				title: `Giao cho ${visibleSelectedStudentIds.length} học viên`,
+				sub: `${selectedSummaryTitles} · hạn ${fmtDueDisplay(due, dueAtPreviewIso)}`,
+			};
+		}
 		return {
-			title: `Giao cho ${visibleSelectedStudentIds.length} học viên`,
-			sub: `${selectedPrompt?.title} · hạn ${fmtDueDisplay(due, dueAtPreviewIso)}`,
+			title: `Giao ${selectedPrompts.length} đề cho ${visibleSelectedStudentIds.length} học viên`,
+			sub: `${selectedSummaryTitles} · hạn ${fmtDueDisplay(due, dueAtPreviewIso)}`,
 		};
 	}, [
 		promptOk,
+		exceedsClassLimit,
+		remainingClassSlots,
 		studentsOk,
 		dueOk,
 		dueDateNotPast,
@@ -364,7 +487,8 @@ export function AssignClassPromptModal({
 		dueTimeNotPast,
 		todayVN,
 		visibleSelectedStudentIds.length,
-		selectedPrompt,
+		selectedPrompts.length,
+		selectedSummaryTitles,
 		due,
 		dueAtPreviewIso,
 	]);
@@ -374,7 +498,41 @@ export function AssignClassPromptModal({
 		onClose();
 	}
 
+	function handleTogglePrompt(promptId: string) {
+		if (!submit.submitBlocked && submit.error) submit.reset();
+		if (selectedPromptIdSet.has(promptId)) {
+			const nextIds = visibleSelectedPromptIds.filter((id) => id !== promptId);
+			setSelectedPromptIds(nextIds);
+			if (nextIds.length === 0) {
+				setShowSelectedOnly(false);
+			}
+			if (activePreviewPrompt?.id === promptId) {
+				setActivePreviewPromptId(nextIds[nextIds.length - 1] ?? null);
+			}
+			setPreviewExpanded(false);
+			return;
+		}
+		if (visibleSelectedPromptIds.length >= CLASS_ASSIGNMENT_BULK_MAX_PROMPTS) {
+			return;
+		}
+		if (visibleSelectedPromptIds.length === 0) {
+			setShowSelectedOnly(false);
+		}
+		setSelectedPromptIds([...visibleSelectedPromptIds, promptId]);
+		setActivePreviewPromptId(promptId);
+		setPreviewExpanded(false);
+	}
+
+	function handleClearSelectedPrompts() {
+		if (!submit.submitBlocked && submit.error) submit.reset();
+		setSelectedPromptIds([]);
+		setActivePreviewPromptId(null);
+		setShowSelectedOnly(false);
+		setPreviewExpanded(false);
+	}
+
 	function handleToggleAllStudents() {
+		if (!submit.submitBlocked && submit.error) submit.reset();
 		if (allSelectableSelected) {
 			setSelectedStudentIds([]);
 		} else {
@@ -385,6 +543,7 @@ export function AssignClassPromptModal({
 	}
 
 	function handleStudentToggle(studentId: string, checked: boolean) {
+		if (!submit.submitBlocked && submit.error) submit.reset();
 		if (checked) {
 			setSelectedStudentIds((prev) => {
 				const normalized = prev.filter((id) => enrolledStudentIdSet.has(id));
@@ -402,6 +561,7 @@ export function AssignClassPromptModal({
 	}
 
 	function handleSkillChipChange(opt: string) {
+		setShowSelectedOnly(false);
 		setSkillFilter(CHIP_TO_SKILL[opt] ?? "all");
 	}
 
@@ -443,8 +603,11 @@ export function AssignClassPromptModal({
 	}
 
 	function finishAssignSuccess(info: AssignedPromptResult) {
+		const count = info.promptCount ?? 1;
 		toast.success(
-			`Đã giao “${info.promptTitle}” cho ${info.studentCount} học viên.`,
+			count > 1
+				? `Đã giao ${count} bài tập cho ${info.studentCount} học viên.`
+				: `Đã giao “${info.promptTitle}” cho ${info.studentCount} học viên.`,
 		);
 		onAssigned?.(info);
 		onClose();
@@ -461,40 +624,82 @@ export function AssignClassPromptModal({
 			(due > clickTodayVN ||
 				dueTime === "23:59" ||
 				(Number.isFinite(dueAtMs) && dueAtMs > clickNowMs));
-		if (!promptOk || !studentsOk || !clickTimeOk || !selectedPrompt) return;
+		if (
+			!promptOk ||
+			exceedsClassLimit ||
+			!studentsOk ||
+			!clickTimeOk ||
+			selectedPrompts.length === 0
+		) {
+			return;
+		}
+
+		const firstPrompt = selectedPrompts[0];
+		if (!firstPrompt) return;
 
 		committedAssignRef.current = null;
 		const assignMeta: AssignedPromptResult = {
-			promptId: selectedPrompt.id,
-			promptTitle: selectedPrompt.title,
+			promptId: firstPrompt.id,
+			promptTitle: firstPrompt.title,
+			promptIds: selectedPrompts.map((p) => p.id),
+			promptCount: selectedPrompts.length,
 			studentCount: visibleSelectedStudentIds.length,
 			// Chụp trước POST để nhận biết bản ghi mới ngay cả khi notifyManager cập nhật chậm 1 nhịp (#717).
 			baselineIds: new Set(classAssignments.map((ca) => ca.id)),
 		};
 
-		const result = await submit.run({
-			type: "assign-class-prompt",
-			payload: {
-				classId: classGroup.id,
-				promptId: assignMeta.promptId,
-				due,
-				dueTime,
-				...(selectedSessionDate ? { sessionDate: selectedSessionDate } : {}),
-				note: note.trim(),
-				studentIds: visibleSelectedStudentIds,
-				targetScope: willAssignWholeClass ? "class" : "selected",
-			},
-		});
+		const commonFields = {
+			classId: classGroup.id,
+			due,
+			dueTime,
+			...(effectiveSessionDate ? { sessionDate: effectiveSessionDate } : {}),
+			note: note.trim(),
+			studentIds: visibleSelectedStudentIds,
+			targetScope: (willAssignWholeClass ? "class" : "selected") as
+				| "class"
+				| "selected",
+		};
+
+		const result = await submit.run(
+			selectedPrompts.length === 1
+				? {
+						type: "assign-class-prompt",
+						payload: {
+							...commonFields,
+							promptId: firstPrompt.id,
+						},
+					}
+				: {
+						type: "assign-class-prompts-bulk",
+						payload: {
+							...commonFields,
+							promptIds: selectedPrompts.map((p) => p.id),
+						},
+					},
+		);
+
+		const assignedId = result
+			? result.kind === "refreshed" || result.kind === "committed"
+				? (result.id ?? result.ids?.[0])
+				: undefined
+			: undefined;
+		const assignedIds = result
+			? result.kind === "refreshed" || result.kind === "committed"
+				? (result.ids ?? (result.id ? [result.id] : undefined))
+				: undefined
+			: undefined;
 
 		if (result?.kind === "refreshed") {
 			finishAssignSuccess({
 				...assignMeta,
-				assignedId: result.id,
+				assignedId,
+				assignedIds,
 			});
 		} else if (result?.kind === "committed") {
 			committedAssignRef.current = {
 				...assignMeta,
-				assignedId: result.id,
+				assignedId,
+				assignedIds,
 			};
 		}
 	}
@@ -510,13 +715,13 @@ export function AssignClassPromptModal({
 	}
 
 	const selectedSkillChip = SKILL_TO_CHIP[skillFilter];
-	const previewSkillId = selectedPrompt
-		? (selectedPrompt.skill ?? "writing")
+	const previewSkillId = activePreviewPrompt
+		? (activePreviewPrompt.skill ?? "writing")
 		: "writing";
-	const previewPartId = selectedPrompt
-		? (selectedPrompt.part ?? selectedPrompt.task ?? "task2")
+	const previewPartId = activePreviewPrompt
+		? (activePreviewPrompt.part ?? activePreviewPrompt.task ?? "task2")
 		: "task2";
-	const previewPart = selectedPrompt
+	const previewPart = activePreviewPrompt
 		? partOf(previewSkillId, previewPartId)
 		: null;
 	const duePreviewText =
@@ -537,7 +742,7 @@ export function AssignClassPromptModal({
 			open={open}
 			onClose={handleRequestClose}
 			title={`Giao bài tập · ${classGroup.name}`}
-			description="Chọn một đề sẵn sàng từ ngân hàng, đặt hạn nộp và chọn học viên nhận bài."
+			description="Chọn một hoặc nhiều đề sẵn sàng từ ngân hàng, đặt hạn nộp và chọn học viên nhận bài."
 			size="xl"
 			scrollableBody
 			footer={
@@ -581,7 +786,13 @@ export function AssignClassPromptModal({
 							onClick={handleSubmit}
 							disabled={!canSubmit || submit.saving || submit.submitBlocked}
 						>
-							{submit.saving ? "Đang giao…" : "Giao bài tập"}
+							{submit.saving
+								? selectedPrompts.length > 1
+									? `Đang giao ${selectedPrompts.length} bài…`
+									: "Đang giao…"
+								: selectedPrompts.length > 1
+									? `Giao ${selectedPrompts.length} bài tập`
+									: "Giao bài tập"}
 						</Button>
 					</div>
 				</div>
@@ -613,7 +824,10 @@ export function AssignClassPromptModal({
 							type="text"
 							aria-label="Tìm đề sẵn sàng"
 							value={searchQuery}
-							onChange={(e) => setSearchQuery(e.target.value)}
+							onChange={(e) => {
+								setShowSelectedOnly(false);
+								setSearchQuery(e.target.value);
+							}}
 							placeholder="Tìm theo tên đề hoặc nguồn..."
 							className={cn(inputCls, "pr-8 pl-9")}
 						/>
@@ -621,7 +835,10 @@ export function AssignClassPromptModal({
 							<button
 								type="button"
 								aria-label="Xoá từ khoá tìm kiếm"
-								onClick={() => setSearchQuery("")}
+								onClick={() => {
+									setShowSelectedOnly(false);
+									setSearchQuery("");
+								}}
 								className="absolute top-1/2 right-1.5 inline-flex size-6 -translate-y-1/2 items-center justify-center rounded-sm text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:shadow-[var(--focus-ring)]"
 							>
 								<X aria-hidden="true" className="size-3.5" />
@@ -638,8 +855,48 @@ export function AssignClassPromptModal({
 						counts={skillCounts}
 					/>
 
+					{/* Thanh tóm tắt các đề đã chọn (giữ nguyên selector thẻ đề & 1 vùng aria-live bên phải) */}
+					{selectedPrompts.length > 0 && (
+						<div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2 text-xs">
+							<span className="font-medium text-foreground tabular-nums">
+								{`Đã chọn ${
+									selectedPrompts.length >= 15
+										? `${selectedPrompts.length}/${CLASS_ASSIGNMENT_BULK_MAX_PROMPTS}`
+										: selectedPrompts.length
+								} đề`}
+								{!showSelectedOnly && hiddenSelectedCount > 0 && (
+									<span className="font-normal text-muted-foreground">
+										{` · ${hiddenSelectedCount} ngoài bộ lọc`}
+									</span>
+								)}
+							</span>
+							<div className="flex flex-wrap items-center gap-2">
+								<button
+									type="button"
+									aria-pressed={showSelectedOnly}
+									onClick={() => setShowSelectedOnly((v) => !v)}
+									className={cn(
+										"rounded-md border px-2 py-1 font-medium text-xs outline-none transition-colors focus-visible:shadow-[var(--focus-ring)]",
+										showSelectedOnly
+											? "border-primary bg-primary text-primary-foreground"
+											: "border-input bg-background text-foreground hover:bg-accent",
+									)}
+								>
+									Chỉ xem đã chọn
+								</button>
+								<button
+									type="button"
+									onClick={handleClearSelectedPrompts}
+									className="rounded-xs font-medium text-muted-foreground text-xs outline-none hover:text-foreground hover:underline focus-visible:shadow-[var(--focus-ring)]"
+								>
+									Bỏ chọn hết
+								</button>
+							</div>
+						</div>
+					)}
+
 					{/* Danh sách thẻ đề */}
-					{readyPrompts.length === 0 ? (
+					{displayedPrompts.length === 0 ? (
 						<div className="rounded-lg border border-border border-dashed bg-muted/40 p-5 text-center text-muted-foreground text-sm">
 							<p>
 								{hasActivePromptFilter
@@ -653,6 +910,7 @@ export function AssignClassPromptModal({
 									size="sm"
 									className="mt-3"
 									onClick={() => {
+										setShowSelectedOnly(false);
 										setSearchQuery("");
 										setSkillFilter("all");
 									}}
@@ -666,8 +924,9 @@ export function AssignClassPromptModal({
 							aria-label="Chọn đề"
 							className="flex max-h-72 min-w-0 flex-col gap-2 overflow-y-auto border-0 p-0.5"
 						>
-							{readyPrompts.map((p) => {
-								const isSelected = selectedPromptId === p.id;
+							{displayedPrompts.map((p) => {
+								const isSelected = selectedPromptIdSet.has(p.id);
+								const isDisabled = !isSelected && atBulkCap;
 								const isAlreadyAssigned = assignedPromptIds.has(p.id);
 								const skill = skillOf(p.skill ?? "writing");
 								const part = partOf(skill.id, p.part ?? p.task);
@@ -677,21 +936,21 @@ export function AssignClassPromptModal({
 										type="button"
 										key={p.id}
 										aria-pressed={isSelected}
-										onClick={() => {
-											setSelectedPromptId(p.id);
-											setPreviewExpanded(false);
-										}}
+										disabled={isDisabled}
+										onClick={() => handleTogglePrompt(p.id)}
 										className={cn(
 											"flex w-full items-start gap-3 rounded-xl border p-3.5 text-left transition-colors duration-150 focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none",
-											isSelected
-												? "border-primary bg-muted text-foreground ring-1 ring-primary"
-												: "border-border bg-card text-foreground hover:bg-accent/60",
+											isDisabled
+												? "cursor-not-allowed border-border bg-card text-foreground opacity-50"
+												: isSelected
+													? "border-primary bg-muted text-foreground ring-1 ring-primary"
+													: "border-border bg-card text-foreground hover:bg-accent/60",
 										)}
 									>
 										<span
 											aria-hidden="true"
 											className={cn(
-												"mt-0.5 grid size-5 shrink-0 place-items-center rounded-full border transition-colors",
+												"mt-0.5 grid size-5 shrink-0 place-items-center rounded-[4px] border transition-colors",
 												isSelected
 													? "border-primary bg-primary text-primary-foreground"
 													: "border-input bg-background",
@@ -731,44 +990,81 @@ export function AssignClassPromptModal({
 						</fieldset>
 					)}
 
-					{/* Xem trước đề thu gọn — chỉ hiện khi đã chọn đề */}
-					{selectedPrompt && (
-						<div className="rounded-lg border border-border bg-muted/40 p-3.5">
-							<button
-								type="button"
-								aria-expanded={previewExpanded}
-								onClick={() => setPreviewExpanded((v) => !v)}
-								className="flex w-full items-center justify-between gap-3 rounded-sm text-left outline-none focus-visible:shadow-[var(--focus-ring)]"
-							>
-								<span className="min-w-0 flex-1">
-									<span className="block text-muted-foreground text-xs">
-										Xem trước phía học viên
-									</span>
-									<span className="mt-0.5 block truncate font-medium text-foreground text-sm">
-										{selectedPrompt.title}
-									</span>
-									<span className="mt-0.5 block text-muted-foreground text-xs">
-										{previewPart
-											? `${previewPart.spec} · hạn ${duePreviewText}`
-											: `hạn ${duePreviewText}`}
-									</span>
-								</span>
-								<span className="flex shrink-0 items-center gap-1.5 font-medium text-foreground text-xs">
-									<span>{previewExpanded ? "Thu gọn" : "Xem nội dung"}</span>
-									<ChevronDown
-										aria-hidden="true"
+					{/* Xem trước đề thu gọn — chỉ hiện khi đã chọn ít nhất 1 đề */}
+					{activePreviewPrompt && (
+						<div className="flex flex-col gap-2">
+							{selectedPrompts.length > 1 && (
+								<div className="flex flex-wrap items-center justify-between gap-2">
+									<label
+										htmlFor="assign-preview-prompt-select"
+										className="font-medium text-muted-foreground text-xs"
+									>
+										{`Đang xem trước (${
+											selectedPrompts.findIndex(
+												(p) => p.id === activePreviewPrompt.id,
+											) + 1
+										}/${selectedPrompts.length})`}
+									</label>
+									<select
+										id="assign-preview-prompt-select"
+										aria-label="Chọn đề để xem trước"
+										value={activePreviewPrompt.id}
+										onChange={(e) => {
+											setActivePreviewPromptId(e.target.value);
+											setPreviewExpanded(false);
+										}}
 										className={cn(
-											"size-4 text-muted-foreground transition-transform duration-150",
-											previewExpanded && "rotate-180",
+											inputCls,
+											"h-8 w-full min-w-0 max-w-full bg-background py-1 text-xs sm:w-auto",
 										)}
-									/>
-								</span>
-							</button>
-							{previewExpanded && (
-								<div className="mt-3 max-h-52 overflow-y-auto border-border border-t pt-3">
-									<SelectedPromptPreviewContent prompt={selectedPrompt} />
+									>
+										{selectedPrompts.map((p, idx) => (
+											<option key={p.id} value={p.id}>
+												{`${idx + 1}. ${p.title}`}
+											</option>
+										))}
+									</select>
 								</div>
 							)}
+							<div className="rounded-lg border border-border bg-muted/40 p-3.5">
+								<button
+									type="button"
+									aria-expanded={previewExpanded}
+									onClick={() => setPreviewExpanded((v) => !v)}
+									className="flex w-full items-center justify-between gap-3 rounded-sm text-left outline-none focus-visible:shadow-[var(--focus-ring)]"
+								>
+									<span className="min-w-0 flex-1">
+										<span className="block text-muted-foreground text-xs">
+											Xem trước phía học viên
+										</span>
+										<span className="mt-0.5 block truncate font-medium text-foreground text-sm">
+											{activePreviewPrompt.title}
+										</span>
+										<span className="mt-0.5 block text-muted-foreground text-xs">
+											{previewPart
+												? `${previewPart.spec} · hạn ${duePreviewText}`
+												: `hạn ${duePreviewText}`}
+										</span>
+									</span>
+									<span className="flex shrink-0 items-center gap-1.5 font-medium text-foreground text-xs">
+										<span>{previewExpanded ? "Thu gọn" : "Xem nội dung"}</span>
+										<ChevronDown
+											aria-hidden="true"
+											className={cn(
+												"size-4 text-muted-foreground transition-transform duration-150",
+												previewExpanded && "rotate-180",
+											)}
+										/>
+									</span>
+								</button>
+								{previewExpanded && (
+									<div className="mt-3 max-h-52 overflow-y-auto border-border border-t pt-3">
+										<SelectedPromptPreviewContent
+											prompt={activePreviewPrompt}
+										/>
+									</div>
+								)}
+							</div>
 						</div>
 					)}
 
@@ -873,11 +1169,20 @@ export function AssignClassPromptModal({
 					</div>
 
 					{/* Cảnh báo giao lại đề đã giao cho lớp */}
-					{isReassign && previousAssignment && (
+					{reassignedEntries.length > 0 && (
 						<div className="rounded-md border border-warn/40 bg-warn-soft p-3 text-foreground text-xs leading-relaxed">
-							Đề này đã giao lớp này, hạn{" "}
-							{fmtDueDisplay(previousAssignment.due, previousAssignment.dueAt)}.
-							Giao lại sẽ thêm lượt mới cho học viên đã chọn.
+							{selectedPrompts.length === 1 && reassignedEntries[0]
+								? `Đề này đã giao lớp này, hạn ${fmtDueDisplay(reassignedEntries[0].previous.due, reassignedEntries[0].previous.dueAt)}. Giao lại sẽ thêm lượt mới cho học viên đã chọn.`
+								: reassignedEntries.length === 1 && reassignedEntries[0]
+									? `Đề “${reassignedEntries[0].prompt.title}” đã giao lớp này, hạn ${fmtDueDisplay(reassignedEntries[0].previous.due, reassignedEntries[0].previous.dueAt)}. Giao lại sẽ thêm lượt mới cho học viên đã chọn.`
+									: `${reassignedEntries.length} đề đã chọn từng được giao lớp này (${reassignedEntries
+											.slice(0, 2)
+											.map((e) => e.prompt.title)
+											.join(", ")}${
+											reassignedEntries.length > 2
+												? ` và +${reassignedEntries.length - 2} đề khác`
+												: ""
+										}). Giao lại sẽ thêm lượt mới cho học viên đã chọn.`}
 						</div>
 					)}
 
@@ -892,8 +1197,11 @@ export function AssignClassPromptModal({
 							</label>
 							<select
 								id="assignment-session-select"
-								value={selectedSessionDate}
-								onChange={(e) => setSelectedSessionDate(e.target.value)}
+								value={effectiveSessionDate}
+								onChange={(e) => {
+									if (!submit.submitBlocked && submit.error) submit.reset();
+									setSelectedSessionDate(e.target.value);
+								}}
 								className={cn(inputCls, "bg-background")}
 							>
 								<option value="">
@@ -920,7 +1228,10 @@ export function AssignClassPromptModal({
 							id="assignment-note-input"
 							rows={2}
 							value={note}
-							onChange={(e) => setNote(e.target.value)}
+							onChange={(e) => {
+								if (!submit.submitBlocked && submit.error) submit.reset();
+								setNote(e.target.value);
+							}}
 							placeholder="Ví dụ: nộp trước buổi T5, lập dàn ý 4 đoạn."
 							className={cn(
 								inputCls,

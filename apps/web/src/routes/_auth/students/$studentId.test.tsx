@@ -1253,6 +1253,112 @@ describe("student detail", () => {
 				"Đã chấm",
 			]);
 		});
+
+		it("hiển thị XX/100 cho bài lớp giao tiếp chấm bằng thang communication_100 và giữ ẩn legacy IELTS", async () => {
+			vi.useFakeTimers({ toFake: ["Date"] });
+			vi.setSystemTime(FIXED_NOW);
+			vi.unstubAllGlobals();
+			startKernelServer(
+				snapshotFixture({
+					classes: [
+						classRow({
+							id: "cl-comm",
+							name: "Giao tiếp B1",
+							type: "communication",
+							level: "",
+							skills: [],
+						}),
+					],
+					students: [studentRow({ id: "st-1", name: "Leah" })],
+					assignmentPrompts: [
+						promptRow({ id: "pr-writing", skill: "writing" }),
+						promptRow({
+							id: "pr-hybrid",
+							skill: "grammar",
+							part: "g1",
+							writing: {
+								part: "task2",
+								type: "opinion",
+								prompt: "<p>Write.</p>",
+							},
+						}),
+					],
+					classAssignments: [
+						classAssignmentRow({
+							id: "ca-comm-legacy",
+							classId: "cl-comm",
+							promptId: "pr-writing",
+							title: "Bài cũ chấm IELTS",
+							due: "2026-11-18",
+							targets: [
+								{
+									studentId: "st-1",
+									submittedAt: "2026-11-17T10:00:00.000Z",
+									attemptId: "att-comm-legacy",
+									gradedAt: "2026-11-18T08:00:00.000Z",
+									band: 6.5,
+								},
+							],
+						}),
+						classAssignmentRow({
+							id: "ca-comm-100-essay",
+							classId: "cl-comm",
+							promptId: "pr-writing",
+							title: "Bài viết thang 100",
+							due: "2026-11-20",
+							targets: [
+								{
+									studentId: "st-1",
+									submittedAt: "2026-11-19T10:00:00.000Z",
+									attemptId: "att-comm-100",
+									gradedAt: "2026-11-21T08:00:00.000Z",
+									band: 82,
+									gradeScale: "communication_100",
+								},
+							],
+						}),
+						classAssignmentRow({
+							id: "ca-comm-100-hybrid",
+							classId: "cl-comm",
+							promptId: "pr-hybrid",
+							title: "Bài hỗn hợp thang 100",
+							due: "2026-11-21",
+							targets: [
+								{
+									studentId: "st-1",
+									submittedAt: "2026-11-20T10:00:00.000Z",
+									attemptId: "att-comm-100-h",
+									gradedAt: "2026-11-21T09:00:00.000Z",
+									band: 80,
+									gradeScale: "communication_100",
+									correctCount: 2,
+									totalQuestions: 3,
+								},
+							],
+						}),
+					],
+				}),
+				notFoundPlacementHandler,
+			);
+			routerState.params = { studentId: "st-1" };
+			routerState.search = { tab: "assign" };
+			renderWithKernel(<StudentDetail />);
+
+			expect(await screen.findByText("Bài viết thang 100")).toBeTruthy();
+
+			expect(rowCellsByTitle("Bài cũ chấm IELTS").slice(3, 5)).toEqual([
+				"—",
+				"Đã chấm",
+			]);
+			expect(rowCellsByTitle("Bài viết thang 100").slice(3, 5)).toEqual([
+				"82/100",
+				"Đã chấm",
+			]);
+			expect(rowCellsByTitle("Bài hỗn hợp thang 100").slice(3, 5)).toEqual([
+				"80/100 · 2/3",
+				"Đã chấm",
+			]);
+		});
 	});
 
 	describe("Student detail template composer trigger", () => {

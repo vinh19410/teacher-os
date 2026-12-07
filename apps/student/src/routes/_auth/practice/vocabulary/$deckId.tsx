@@ -13,6 +13,7 @@ import { buttonVariants } from "@teacher-os/ui/components/button";
 import { StudentShell } from "@/components/layout/student-shell";
 import Loader from "@/components/loader";
 import { Badge } from "@/components/ui/badge";
+import { formatVocabExample } from "@/components/vocab/vocab-example";
 import { parseSafeVocabEntityId } from "@/components/vocab/vocab-overview-helpers";
 import { VocabWordAudioControl } from "@/components/vocab/vocab-pronunciation-buttons";
 import { VocabSynonymsList } from "@/components/vocab/vocab-synonyms-list";
@@ -254,7 +255,7 @@ export function VocabDeckDetailPage() {
 						<div className="divide-y divide-border">
 							{data.cards.map((card) => {
 								const formattedPos = formatPos(card.pos);
-								const trimmedExample = card.example?.trim() || null;
+								const displayExample = formatVocabExample(card.example);
 								return (
 									<div
 										key={card.id}
@@ -318,12 +319,12 @@ export function VocabDeckDetailPage() {
 												<p className="mt-0.5 text-muted-foreground">
 													{card.translation}
 												</p>
-												{trimmedExample ? (
+												{displayExample ? (
 													<p
 														data-testid="vocab-card-example"
 														className="mt-1 text-muted-foreground text-xs italic"
 													>
-														Ví dụ: {trimmedExample}
+														{displayExample}
 													</p>
 												) : null}
 												<VocabSynonymsList

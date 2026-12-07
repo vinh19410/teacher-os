@@ -6,12 +6,15 @@ import {
 	type AiGradingInput,
 	type AiGradingResult,
 } from "./grader";
+
 /** Nhận xét mặc định của fake grader — đủ dùng cho test + e2e AC-001. */
 export const FAKE_AI_FEEDBACK =
 	"Bài viết có ý tưởng rõ ràng, liên kết hợp lý. Cần phát triển thêm ví dụ ở đoạn 2 và đa dạng từ vựng học thuật.";
+export const FAKE_COMM_AI_FEEDBACK =
+	"Diễn đạt tự nhiên, đủ ý chính theo chủ đề giao tiếp. Cần mở rộng thêm ví dụ và kiểm soát thì quá khứ.";
 
 export interface FakeAiGraderOptions {
-	/** Ghi đè điểm theo key tiêu chí (thiếu key lấy mặc định 6.5). */
+	/** Ghi đè điểm theo key tiêu chí (thiếu key lấy mặc định 6.5 hoặc 80). */
 	scores?: Record<string, number>;
 	feedback?: string;
 	/** Trì hoãn trước khi trả kết quả (test timeout — dùng giá trị nhỏ). */
@@ -22,13 +25,14 @@ export interface FakeAiGraderOptions {
 
 /**
  * Fake grader cho test node + e2e (boot.ts inject qua `getAiGrader`).
- * Mặc định trả điểm cố định task 6.5 / coherence 7.0 / lexical 6.0 /
- * grammar 6.5 — đúng kịch bản e2e AC-001 (phase-03).
+ * Mặc định IELTS trả điểm cố định 6.5 / 7.0 / 6.0 / 6.5 (khớp AC-001),
+ * Giao tiếp thang 100 trả 80 / 80 / 75 / 85.
  */
 export function createFakeAiGrader(
 	options: FakeAiGraderOptions = {},
 ): AiGrader {
-	const defaultScores = [6.5, 7, 6, 6.5];
+	const defaultIeltsScores = [6.5, 7, 6, 6.5];
+	const defaultCommScores = [80, 80, 75, 85];
 	return {
 		// Cố ý BỎ QUA `signal` khi delay — mô phỏng AI treo cứng không hợp
 		// tác; pipeline phải tự cắt deadline (kongming #478 follow-up).
@@ -50,14 +54,21 @@ export function createFakeAiGrader(
 					"simulated AI grading failure",
 				);
 			}
+			const isComm = input.gradingScale === "communication_100";
+			const fallbackScores = isComm ? defaultCommScores : defaultIeltsScores;
 			const keys = criteriaForSkill(input.skill);
 			const scores = Object.fromEntries(
 				keys.map((key, index) => {
-					const value = options.scores?.[key] ?? defaultScores[index % 4];
+					const value = options.scores?.[key] ?? fallbackScores[index % 4];
 					return [key, value] as [string, number];
 				}),
 			);
-			return { scores, feedback: options.feedback ?? FAKE_AI_FEEDBACK };
+			return {
+				scores,
+				feedback:
+					options.feedback ??
+					(isComm ? FAKE_COMM_AI_FEEDBACK : FAKE_AI_FEEDBACK),
+			};
 		},
 	};
 }

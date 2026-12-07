@@ -564,4 +564,107 @@ describe("student history (#378 phase 11)", () => {
 		});
 		expect(res.status).toBe(401);
 	});
+
+	test("lớp communication: hiển thị XX/100 cho bài chấm thang 100 và ẩn Band cho bài cũ chấm IELTS", async () => {
+		const submitted = new Date("2026-10-03T08:00:00Z");
+		await libsql.insert(schema.classTable).values({
+			id: "class-comm-hist",
+			orgId: "org-1",
+			name: "Giao tiếp 1",
+			type: "communication",
+			level: "",
+			mode: "Online",
+			schedule: "T2 19:00",
+			sessionsDone: 0,
+			sessionsTotal: 10,
+			status: "active",
+		});
+		await libsql.insert(schema.assignmentPrompt).values({
+			id: "prompt-comm-sp",
+			orgId: "org-1",
+			task: "part1",
+			genre: "",
+			skill: "speaking",
+			part: "part1",
+			type: "speaking",
+			title: "Speaking Comm",
+			prompt: "Introduce yourself",
+			questions: "[]",
+			status: "ready",
+		});
+		await libsql.insert(schema.classAssignment).values([
+			{
+				id: "ca-comm-100",
+				orgId: "org-1",
+				classId: "class-comm-hist",
+				promptId: "prompt-comm-sp",
+				title: "Bài nói thang 100",
+				due: "2026-10-10",
+			},
+			{
+				id: "ca-comm-ielts-legacy",
+				orgId: "org-1",
+				classId: "class-comm-hist",
+				promptId: "prompt-comm-sp",
+				title: "Bài nói cũ chấm IELTS",
+				due: "2026-10-11",
+			},
+		]);
+		await libsql.insert(schema.quizAttempt).values([
+			{
+				id: "attempt-comm-100",
+				orgId: "org-1",
+				assignmentId: "ca-comm-100",
+				studentId: "student-hoa",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: "[]",
+				gradeScores: {
+					fluency: 80,
+					lexical: 85,
+					grammar: 80,
+					pronunciation: 90,
+				},
+				gradeScale: "communication_100",
+				gradedAt: submitted,
+				startedAt: new Date("2026-10-03T07:50:00Z"),
+				submittedAt: submitted,
+			},
+			{
+				id: "attempt-comm-legacy",
+				orgId: "org-1",
+				assignmentId: "ca-comm-ielts-legacy",
+				studentId: "student-hoa",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: "[]",
+				gradeScores: {
+					fluency: 6.5,
+					lexical: 6.5,
+					grammar: 6.5,
+					pronunciation: 6.5,
+				},
+				gradeScale: "ielts",
+				gradedAt: submitted,
+				startedAt: new Date("2026-10-03T07:40:00Z"),
+				submittedAt: new Date("2026-10-03T07:55:00Z"),
+			},
+		]);
+
+		const res = await studentGet("/api/student/history?skill=speaking");
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as HistoryListResponse;
+
+		const comm100 = body.entries.find((e) => e.id === "attempt-comm-100");
+		expect(comm100).toMatchObject({
+			score: "84/100",
+			status: "graded",
+		});
+
+		const commLegacy = body.entries.find((e) => e.id === "attempt-comm-legacy");
+		expect(commLegacy).toMatchObject({
+			score: null,
+			status: "graded",
+		});
+	});
 });

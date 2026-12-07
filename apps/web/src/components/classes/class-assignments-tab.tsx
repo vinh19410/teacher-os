@@ -1,6 +1,9 @@
 import { Link } from "@tanstack/react-router";
 import { classTypeUsesBand } from "@teacher-os/api/contracts";
-import { formatBand, hasGradableTask } from "@teacher-os/api/lib/ielts-band";
+import {
+	formatOverallGradeBadge,
+	hasGradableTask,
+} from "@teacher-os/api/lib/ielts-band";
 import {
 	formatObjectiveScore,
 	hasValidGradedBand,
@@ -8,7 +11,14 @@ import {
 } from "@teacher-os/api/lib/objective-score";
 import { vietnamTodayISO } from "@teacher-os/api/vietnam-date";
 import { canPublishGrade } from "@teacher-os/auth/role";
-import { BookOpen, ChevronDown, Headphones, Mic, PenLine } from "lucide-react";
+import {
+	BookOpen,
+	ChevronDown,
+	Headphones,
+	Mic,
+	PenLine,
+	Undo2,
+} from "lucide-react";
 import {
 	type ComponentType,
 	useEffect,
@@ -22,6 +32,7 @@ import {
 	rollupStatus,
 	studentSubmissionStatus,
 } from "@/components/assignments/assignment-status";
+import { RecallClassAssignmentModal } from "@/components/assignments/recall-class-assignment-modal";
 import { StatusTag } from "@/components/assignments/status-tag";
 import { Avatar } from "@/components/ui/avatar";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -108,10 +119,15 @@ function TargetGradeActions({
 }) {
 	if (!target.attemptId) return null;
 	if (hasValidGradedBand(target)) {
+		const isComm100 = target.gradeScale === "communication_100";
 		return (
 			<>
 				<StatusTag tone="ok">
-					{showBand ? `Đã chấm · Band ${formatBand(target.band)}` : "Đã chấm"}
+					{isComm100
+						? `Đã chấm · ${formatOverallGradeBadge(target.band, "communication_100")}`
+						: showBand
+							? `Đã chấm · ${formatOverallGradeBadge(target.band, "ielts")}`
+							: "Đã chấm"}
 				</StatusTag>
 				<Link
 					to="/grading/$attemptId"
@@ -155,6 +171,13 @@ export function ClassAssignmentsTab({
 		Boolean(run) &&
 		classGroup.status !== "paused" &&
 		(data.viewer?.role === undefined || canPublishGrade(data.viewer.role));
+	const canRecall =
+		data.viewer?.role === undefined || canPublishGrade(data.viewer.role);
+	const [recallingAssignment, setRecallingAssignment] =
+		useState<ClassAssignment | null>(null);
+	const assignedListRef = useRef<HTMLDivElement>(null);
+	const emptyAssignBtnRef = useRef<HTMLButtonElement>(null);
+	const headerAssignBtnRef = useRef<HTMLButtonElement>(null);
 
 	// Bài đã giao cho lớp này, sắp mới nhất lên đầu
 	const classAssignments = useMemo(() => {
@@ -261,6 +284,7 @@ export function ClassAssignmentsTab({
 			action={
 				classAssignments.length > 0 ? (
 					<Button
+						ref={headerAssignBtnRef}
 						id="list-assign-btn"
 						variant="outline"
 						size="sm"
@@ -278,13 +302,21 @@ export function ClassAssignmentsTab({
 						Chưa giao bài nào cho lớp này.
 					</p>
 					<div className="mt-4 flex justify-center">
-						<Button size="sm" onClick={onOpenAssignModal}>
+						<Button
+							ref={emptyAssignBtnRef}
+							size="sm"
+							onClick={onOpenAssignModal}
+						>
 							Giao bài tập
 						</Button>
 					</div>
 				</div>
 			) : (
-				<div id="assigned-list" className="flex flex-col gap-2">
+				<div
+					ref={assignedListRef}
+					id="assigned-list"
+					className="flex flex-col gap-2"
+				>
 					{classAssignments.map((ca) => {
 						const rollup = rollupStatus(ca, todayVN, effectiveNowMs);
 						const doneCount = ca.targets.filter((t) =>
@@ -321,6 +353,9 @@ export function ClassAssignmentsTab({
 						);
 						const addTargetsKey = `add-targets-${ca.id}`;
 						const addingTargets = isPending?.(addTargetsKey) ?? false;
+						const canRecallItem = canRecall && doneCount === 0;
+						const titleId = `assign-title-${ca.id}`;
+						const metaId = `assign-meta-${ca.id}`;
 
 						return (
 							<article
@@ -328,95 +363,132 @@ export function ClassAssignmentsTab({
 								aria-label={`${doneCount} trên ${ca.targets.length} đã nộp`}
 								className="assign-item min-w-0 rounded-lg border"
 							>
-								<button
-									type="button"
-									aria-expanded={open}
-									onClick={() => toggleItem(ca.id)}
+								<div
 									className={cn(
-										"flex w-full min-w-0 flex-col gap-2.5 p-3 @sm:px-4 @sm:py-3 text-left outline-none transition-colors hover:bg-muted/50 focus-visible:shadow-[var(--focus-ring)]",
+										"flex w-full min-w-0 items-start transition-colors hover:bg-muted/50",
 										open ? "rounded-t-lg" : "rounded-lg",
 									)}
 								>
-									<span className="flex w-full min-w-0 items-start gap-3">
-										<span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-md bg-muted">
-											<SkillIcon aria-hidden="true" className="size-4" />
-										</span>
-										<span className="min-w-0 flex-1 space-y-1">
-											<span
-												data-testid={`assign-title-${ca.id}`}
-												className="block break-words font-medium text-sm leading-snug"
-											>
-												{ca.title}
+									<button
+										type="button"
+										aria-expanded={open}
+										onClick={() => toggleItem(ca.id)}
+										className={cn(
+											"flex min-w-0 flex-1 flex-col gap-2.5 p-3 @sm:px-4 @sm:py-3 text-left outline-none focus-visible:shadow-[var(--focus-ring)]",
+											open
+												? "rounded-tl-lg"
+												: canRecallItem
+													? "rounded-l-lg"
+													: "rounded-lg",
+										)}
+									>
+										<span className="flex w-full min-w-0 items-start gap-3">
+											<span className="mt-0.5 grid size-9 shrink-0 place-items-center rounded-md bg-muted">
+												<SkillIcon aria-hidden="true" className="size-4" />
 											</span>
-											<span
-												data-testid={`assign-meta-${ca.id}`}
-												className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-muted-foreground text-xs leading-relaxed"
-											>
-												<span className="whitespace-nowrap">
-													{`Hạn ${fmtDueDisplay(ca.due, ca.dueAt)}`}
-												</span>
-												<span aria-hidden="true" className="@xs:inline hidden">
-													·
+											<span className="min-w-0 flex-1 space-y-1">
+												<span
+													id={titleId}
+													data-testid={`assign-title-${ca.id}`}
+													className="block break-words font-medium text-sm leading-snug"
+												>
+													{ca.title}
 												</span>
 												<span
-													className={cn(
-														"whitespace-nowrap tabular-nums",
-														doneCount === ca.targets.length
-															? "text-success"
-															: doneCount === 0 && "text-warn",
-													)}
+													id={metaId}
+													data-testid={`assign-meta-${ca.id}`}
+													className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-muted-foreground text-xs leading-relaxed"
 												>
-													{`${doneCount}/${ca.targets.length} đã nộp`}
+													<span className="whitespace-nowrap">
+														{`Hạn ${fmtDueDisplay(ca.due, ca.dueAt)}`}
+													</span>
+													<span
+														aria-hidden="true"
+														className="@xs:inline hidden"
+													>
+														·
+													</span>
+													<span
+														className={cn(
+															"whitespace-nowrap tabular-nums",
+															doneCount === ca.targets.length
+																? "text-success"
+																: doneCount === 0 && "text-warn",
+														)}
+													>
+														{`${doneCount}/${ca.targets.length} đã nộp`}
+													</span>
+													{missingActiveStudentIds.length > 0 && (
+														<>
+															<span
+																aria-hidden="true"
+																className="@xs:inline hidden"
+															>
+																·
+															</span>
+															<span className="whitespace-nowrap tabular-nums">
+																{`Giao ${activeTargetedCount}/${activeStudentIds.length} HV`}
+															</span>
+														</>
+													)}
 												</span>
-												{missingActiveStudentIds.length > 0 && (
-													<>
-														<span
-															aria-hidden="true"
-															className="@xs:inline hidden"
-														>
-															·
-														</span>
-														<span className="whitespace-nowrap tabular-nums">
-															{`Giao ${activeTargetedCount}/${activeStudentIds.length} HV`}
-														</span>
-													</>
-												)}
 											</span>
-										</span>
-										<ChevronDown
-											aria-hidden="true"
-											className={cn(
-												"mt-1 size-4 shrink-0 text-muted-foreground transition-transform",
-												open && "rotate-180",
-											)}
-										/>
-									</span>
-									<span
-										data-testid={`assign-footer-${ca.id}`}
-										className="flex w-full min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2"
-									>
-										<span
-											data-testid={`assign-tags-${ca.id}`}
-											className="flex min-w-0 flex-wrap items-center gap-1.5"
-										>
-											<StatusTag tone={rollup.tone}>{rollup.label}</StatusTag>
-											{ca.sessionDate && (
-												<Tag>{`Buổi ${formatSessionDate(ca.sessionDate)}`}</Tag>
-											)}
-											{promptRow?.writing != null && <Tag>+ Writing</Tag>}
-										</span>
-										<span
-											aria-hidden="true"
-											data-testid={`assign-progress-${ca.id}`}
-											className="block h-1.5 @sm:w-24 w-full @sm:shrink-0 overflow-hidden rounded-full bg-muted"
-										>
-											<span
-												className="block h-full rounded-full bg-success transition-[width] duration-150"
-												style={{ width: `${pctDone}%` }}
+											<ChevronDown
+												aria-hidden="true"
+												className={cn(
+													"mt-1 size-4 shrink-0 text-muted-foreground transition-transform",
+													open && "rotate-180",
+												)}
 											/>
 										</span>
-									</span>
-								</button>
+										<span
+											data-testid={`assign-footer-${ca.id}`}
+											className="flex w-full min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2"
+										>
+											<span
+												data-testid={`assign-tags-${ca.id}`}
+												className="flex min-w-0 flex-wrap items-center gap-1.5"
+											>
+												<StatusTag tone={rollup.tone}>{rollup.label}</StatusTag>
+												{ca.sessionDate && (
+													<Tag>{`Buổi ${formatSessionDate(ca.sessionDate)}`}</Tag>
+												)}
+												{promptRow?.writing != null && <Tag>+ Writing</Tag>}
+											</span>
+											<span
+												aria-hidden="true"
+												data-testid={`assign-progress-${ca.id}`}
+												className="block h-1.5 @sm:w-24 w-full @sm:shrink-0 overflow-hidden rounded-full bg-muted"
+											>
+												<span
+													className="block h-full rounded-full bg-success transition-[width] duration-150"
+													style={{ width: `${pctDone}%` }}
+												/>
+											</span>
+										</span>
+									</button>
+									{canRecallItem && (
+										<div className="shrink-0 pt-2.5 @sm:pr-3 pr-2">
+											<Button
+												type="button"
+												variant="ghost"
+												size="sm"
+												data-testid={`recall-assignment-btn-${ca.id}`}
+												aria-describedby={`${titleId} ${metaId}`}
+												title="Thu hồi bài tập"
+												disabled={busy}
+												onClick={() => setRecallingAssignment(ca)}
+												className="h-8 gap-1 px-2 text-muted-foreground hover:bg-destructive/10 hover:text-destructive focus-visible:shadow-[var(--focus-ring)]"
+											>
+												<Undo2
+													aria-hidden="true"
+													className="size-3.5 shrink-0"
+												/>
+												<span className="sr-only @sm:not-sr-only">Thu hồi</span>
+											</Button>
+										</div>
+									)}
+								</div>
 								{open && (
 									<div
 										id={`assign-body-${ca.id}`}
@@ -576,6 +648,45 @@ export function ClassAssignmentsTab({
 					})}
 				</div>
 			)}
+			{recallingAssignment && (
+				<RecallClassAssignmentModal
+					open
+					assignment={recallingAssignment}
+					className={classGroup.name}
+					onClose={() => {
+						setRecallingAssignment(null);
+						requestAnimationFrame(() => {
+							if (
+								!document.activeElement ||
+								document.activeElement === document.body
+							) {
+								focusFirstAssignmentOrTrigger();
+							}
+						});
+					}}
+					onRecalled={(recalledId) => {
+						setRecallingAssignment(null);
+						setUserOpenIds((prev) => {
+							if (!prev) return prev;
+							const next = new Set(prev);
+							next.delete(recalledId);
+							return next;
+						});
+						requestAnimationFrame(focusFirstAssignmentOrTrigger);
+					}}
+				/>
+			)}
 		</Section>
 	);
+
+	function focusFirstAssignmentOrTrigger() {
+		const nextToggle = assignedListRef.current?.querySelector<HTMLElement>(
+			"button[aria-expanded]",
+		);
+		(
+			nextToggle ??
+			emptyAssignBtnRef.current ??
+			headerAssignBtnRef.current
+		)?.focus();
+	}
 }

@@ -19,6 +19,9 @@ export function mapClassAssignments(
 		...(typeof row.hasGradableTask === "boolean"
 			? { hasGradableTask: row.hasGradableTask }
 			: {}),
+		...(typeof row.inProgressCount === "number"
+			? { inProgressCount: row.inProgressCount }
+			: {}),
 		note: row.note,
 		createdAt: row.createdAt,
 		targets: row.targets.map((target) => ({
@@ -27,6 +30,7 @@ export function mapClassAssignments(
 			attemptId: target.attemptId ?? null,
 			gradedAt: target.gradedAt ?? null,
 			band: target.band ?? null,
+			...(target.gradeScale ? { gradeScale: target.gradeScale } : {}),
 			correctCount: target.correctCount ?? null,
 			totalQuestions: target.totalQuestions ?? null,
 		})),

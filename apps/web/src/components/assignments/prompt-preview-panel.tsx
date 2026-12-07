@@ -1,10 +1,18 @@
 import { Link } from "@tanstack/react-router";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
 import { vietnamTodayISO } from "@teacher-os/api/vietnam-date";
-import { Copy, Pencil, Send, Trash2, X } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { Copy, Pencil, Send, Trash2, Undo2, X } from "lucide-react";
+import {
+	type RefObject,
+	useEffect,
+	useId,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { Button } from "@/components/ui/button";
 import { Tag } from "@/components/ui/tag";
+import { formatSessionDate } from "@/lib/class-sessions";
 import { cn } from "@/lib/cn";
 import type {
 	AssignmentPrompt,
@@ -50,6 +58,8 @@ export interface PromptPreviewPanelProps {
 	onPreviewFull: (prompt: AssignmentPrompt) => void;
 	onDuplicate: (prompt: AssignmentPrompt) => void;
 	onDeleteDraft: (prompt: AssignmentPrompt) => void;
+	onRecallAssignment?: (assignment: ClassAssignment, className: string) => void;
+	historyTabRef?: RefObject<HTMLButtonElement | null>;
 }
 
 export function PromptPreviewPanel({
@@ -68,6 +78,8 @@ export function PromptPreviewPanel({
 	onPreviewFull,
 	onDuplicate,
 	onDeleteDraft,
+	onRecallAssignment,
+	historyTabRef: externalHistoryTabRef,
 }: PromptPreviewPanelProps) {
 	const tabPromptId = useId();
 	const tabHistoryId = useId();
@@ -75,7 +87,8 @@ export function PromptPreviewPanel({
 	const drawerRef = useRef<HTMLDivElement>(null);
 	const closeBtnRef = useRef<HTMLButtonElement>(null);
 	const tabPromptRef = useRef<HTMLButtonElement>(null);
-	const tabHistoryRef = useRef<HTMLButtonElement>(null);
+	const internalHistoryTabRef = useRef<HTMLButtonElement>(null);
+	const tabHistoryRef = externalHistoryTabRef ?? internalHistoryTabRef;
 	const wasDrawerOpenRef = useRef(false);
 	const [snapshotNowMs, setSnapshotNowMs] = useState(() => Date.now());
 	const selectedPromptId = prompt?.id ?? null;
@@ -368,6 +381,41 @@ export function PromptPreviewPanel({
 										Hạn {item.dueDisplay}
 									</span>
 								</div>
+								{(item.assignment.sessionDate ||
+									(canManage &&
+										item.submittedCount === 0 &&
+										onRecallAssignment)) && (
+									<div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+										<span className="text-muted-foreground text-xs">
+											{item.assignment.sessionDate
+												? `Buổi ${formatSessionDate(item.assignment.sessionDate)}`
+												: ""}
+										</span>
+										{canManage &&
+											item.submittedCount === 0 &&
+											onRecallAssignment && (
+												<Button
+													type="button"
+													variant="ghost"
+													size="sm"
+													data-testid={`history-recall-btn-${item.assignment.id}`}
+													aria-label={`Thu hồi ${item.className} · Hạn ${item.dueDisplay}${
+														item.assignment.sessionDate
+															? ` · Buổi ${formatSessionDate(item.assignment.sessionDate)}`
+															: ""
+													}`}
+													title="Thu hồi bài tập"
+													onClick={() =>
+														onRecallAssignment(item.assignment, item.className)
+													}
+													className="h-7 gap-1 px-2 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+												>
+													<Undo2 aria-hidden="true" className="size-3.5" />
+													<span>Thu hồi</span>
+												</Button>
+											)}
+									</div>
+								)}
 							</li>
 						))}
 					</ul>

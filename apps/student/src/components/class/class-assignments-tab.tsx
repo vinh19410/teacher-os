@@ -4,7 +4,13 @@ import {
 	classTypeUsesBand,
 	type StudentAssignment,
 } from "@teacher-os/api/contracts";
-import { hasGradableTask } from "@teacher-os/api/lib/ielts-band";
+import {
+	criteriaForSkill,
+	criterionLabelForScale,
+	formatCommunicationScore,
+	hasGradableTask,
+	isCommunicationScore,
+} from "@teacher-os/api/lib/ielts-band";
 import {
 	addDaysISO,
 	evaluateAssignmentDeadline,
@@ -133,7 +139,10 @@ function deriveStudyPackPresentation(
 		hideBandScore: !itemShowBand,
 	});
 	const isSubmitted = Boolean(
-		assignment.submittedAt || assignment.gradedAt || assignment.scores,
+		assignment.submittedAt ||
+			assignment.gradedAt ||
+			assignment.gradeScore != null ||
+			assignment.scores,
 	);
 	const deadline = evaluateAssignmentDeadline({
 		due: expectedDateISO ?? assignment.due,
@@ -264,8 +273,18 @@ function StudyPackAssignmentRow({
 		presentation;
 	const itemShowBand = showBand && classTypeUsesBand(assignment.classType);
 	const band = itemShowBand ? calculateIeltsBand(assignment.scores) : null;
+	const commScore =
+		assignment.gradeScale === "communication_100" &&
+		assignment.gradeScore != null &&
+		isCommunicationScore(assignment.gradeScore)
+			? Math.round(assignment.gradeScore)
+			: null;
+	const commSkill =
+		assignment.skill === "speaking" ? "speaking" : ("writing" as const);
 	const canExpand =
 		assignment.scores != null ||
+		assignment.gradeCriteria != null ||
+		commScore != null ||
 		assignment.gradedAt != null ||
 		assignment.submittedAt != null;
 	const detailId = `assignment-detail-${assignment.id}`;
@@ -320,10 +339,16 @@ function StudyPackAssignmentRow({
 				)}
 
 				<div className="flex shrink-0 flex-wrap items-center gap-2">
-					{band != null && (
+					{commScore != null ? (
 						<span className="rounded-md bg-success-soft px-2 py-0.5 font-semibold text-success text-xs tabular-nums">
-							Band {band.toFixed(1)}
+							{formatCommunicationScore(commScore)}
 						</span>
+					) : (
+						band != null && (
+							<span className="rounded-md bg-success-soft px-2 py-0.5 font-semibold text-success text-xs tabular-nums">
+								Band {band.toFixed(1)}
+							</span>
+						)
 					)}
 					{badgeLabel != null && (
 						<Badge
@@ -373,7 +398,49 @@ function StudyPackAssignmentRow({
 					id={detailId}
 					className="space-y-3 border-border/70 border-t bg-muted/20 px-4 py-3 text-sm"
 				>
-					{itemShowBand && assignment.scores != null ? (
+					{commScore != null && assignment.gradeCriteria != null ? (
+						<div className="space-y-2">
+							<div className="flex items-center justify-between text-xs">
+								<span className="font-medium text-muted-foreground">
+									Điểm từng tiêu chí (thang 100)
+								</span>
+								<span className="font-semibold text-foreground tabular-nums">
+									Tổng điểm {formatCommunicationScore(commScore)}
+								</span>
+							</div>
+							<div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+								{(criteriaForSkill(commSkill).some(
+									(key) => typeof assignment.gradeCriteria?.[key] === "number",
+								)
+									? criteriaForSkill(commSkill)
+									: Object.keys(assignment.gradeCriteria)
+								)
+									.map((key) => [key, assignment.gradeCriteria?.[key]] as const)
+									.filter(
+										(entry): entry is [string, number] =>
+											typeof entry[1] === "number",
+									)
+									.map(([key, score]) => (
+										<div
+											key={key}
+											className="rounded-md border border-border bg-card px-2.5 py-1.5"
+										>
+											<span className="block text-[11px] text-muted-foreground">
+												{criterionLabelForScale(
+													commSkill,
+													key,
+													"",
+													"communication_100",
+												)}
+											</span>
+											<span className="font-semibold text-foreground text-sm tabular-nums">
+												{formatCommunicationScore(score)}
+											</span>
+										</div>
+									))}
+							</div>
+						</div>
+					) : itemShowBand && assignment.scores != null ? (
 						<div className="space-y-2">
 							<div className="flex items-center justify-between text-xs">
 								<span className="font-medium text-muted-foreground">

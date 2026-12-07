@@ -7,6 +7,7 @@ import {
 	MATERIAL_TITLE_MAX,
 	MATERIAL_URL_MAX,
 } from "@teacher-os/api/material-contracts";
+import { canPublishGrade } from "@teacher-os/auth/role";
 import { BackButton } from "@teacher-os/ui/components/back-button";
 import {
 	ArrowLeftRight,
@@ -18,6 +19,7 @@ import {
 	Link2,
 	Plus,
 	Scissors,
+	Undo2,
 	Unlink,
 	Upload,
 } from "lucide-react";
@@ -31,6 +33,7 @@ import {
 } from "react";
 import { toast } from "sonner";
 import { fmtDueDisplay } from "@/components/assignments/assignment-status";
+import { RecallClassAssignmentModal } from "@/components/assignments/recall-class-assignment-modal";
 import {
 	SliceBookModal,
 	type SliceSessionOption,
@@ -54,7 +57,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Field, Input, Textarea } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
+import { isSubmissionTargetSubmitted } from "@/lib/class-card-stats";
 import { cn } from "@/lib/cn";
+import { useData } from "@/lib/data-store";
 import { isHttpError } from "@/lib/kernel-load-state";
 import type { ClassAssignment } from "@/lib/mock-data";
 import { reauth } from "@/lib/reauth";
@@ -91,6 +96,7 @@ function noopClose() {
  */
 export function SessionMaterialsModal({
 	classId,
+	className,
 	dateISO,
 	sessionLabel,
 	sliceSessions,
@@ -100,6 +106,7 @@ export function SessionMaterialsModal({
 	onClose,
 }: {
 	classId: string;
+	className?: string;
 	dateISO: string;
 	sessionLabel: string;
 	sliceSessions?: readonly SliceSessionOption[];
@@ -111,7 +118,10 @@ export function SessionMaterialsModal({
 	const [activeTab, setActiveTab] = useState<LessonMaterialCategory>("lecture");
 	const [view, setView] = useState<"list" | "pick" | "link">("list");
 	const [sliceOpen, setSliceOpen] = useState(false);
+	const [recallingAssignment, setRecallingAssignment] =
+		useState<ClassAssignment | null>(null);
 	const [error, setError] = useState<string | null>(null);
+	const closeBtnRef = useRef<HTMLButtonElement>(null);
 	const [linkTitle, setLinkTitle] = useState("");
 	const [linkUrl, setLinkUrl] = useState("");
 	const [linkDescription, setLinkDescription] = useState("");
@@ -123,7 +133,10 @@ export function SessionMaterialsModal({
 	const extendedPanelId = `${tabIdPrefix}-panel-extended`;
 	const assignedHeadingId = useId();
 	const queryClient = useQueryClient();
+	const { data } = useData();
 	const canWrite = useCanWriteMaterials();
+	const canRecall =
+		data.viewer?.role === undefined || canPublishGrade(data.viewer.role);
 	const activeView = canWrite ? view : "list";
 	const clearLectureQueueRef = useRef<() => void>(() => {});
 	const clearHomeworkQueueRef = useRef<() => void>(() => {});
@@ -425,6 +438,7 @@ export function SessionMaterialsModal({
 						</>
 					) : (
 						<Button
+							ref={closeBtnRef}
 							variant="outline"
 							size="sm"
 							disabled={isAnyUploading}
@@ -910,26 +924,50 @@ export function SessionMaterialsModal({
 									</p>
 								) : (
 									<ul
-										className="grid gap-2"
+										className="grid min-w-0 gap-2"
 										aria-label="Bài tập đã giao cho buổi này"
 									>
 										{sessionAssignments.map((ca) => {
-											const doneCount = ca.targets.filter(
-												(t) => t.submittedAt !== null,
+											const doneCount = ca.targets.filter((t) =>
+												isSubmissionTargetSubmitted(t),
 											).length;
+											const canRecallItem = canRecall && doneCount === 0;
 											return (
 												<li
 													key={ca.id}
-													className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card px-3 py-2.5 text-sm"
+													className="flex min-w-0 flex-col gap-2 rounded-lg border bg-card px-3 py-2.5 text-sm sm:flex-row sm:items-center sm:justify-between"
 												>
 													<div className="min-w-0 flex-1">
-														<p className="truncate font-medium">{ca.title}</p>
+														<p className="break-words font-medium sm:truncate">
+															{ca.title}
+														</p>
 														<p className="text-muted-foreground text-xs tabular-nums">
 															Hạn {fmtDueDisplay(ca.due, ca.dueAt)} ·{" "}
 															{doneCount}/{ca.targets.length} đã nộp
 														</p>
 													</div>
-													<Badge variant="secondary">Làm trên hệ thống</Badge>
+													<div className="flex flex-wrap items-center justify-between gap-1.5 sm:shrink-0 sm:justify-end">
+														<Badge variant="secondary">Làm trên hệ thống</Badge>
+														{canRecallItem && (
+															<Button
+																type="button"
+																variant="ghost"
+																size="sm"
+																disabled={busy}
+																data-testid={`session-recall-btn-${ca.id}`}
+																aria-label={`Thu hồi ${ca.title}`}
+																title="Thu hồi bài tập"
+																className="relative h-7 gap-1 px-2 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+																onClick={() => setRecallingAssignment(ca)}
+															>
+																<Undo2
+																	aria-hidden="true"
+																	className="size-3.5"
+																/>
+																<span>Thu hồi</span>
+															</Button>
+														)}
+													</div>
 												</li>
 											);
 										})}
@@ -948,6 +986,28 @@ export function SessionMaterialsModal({
 					onClose={() => setSliceOpen(false)}
 					onUploaded={() => {
 						void sessionQuery.refetch();
+					}}
+				/>
+			)}
+			{recallingAssignment && (
+				<RecallClassAssignmentModal
+					open
+					assignment={recallingAssignment}
+					className={className}
+					onClose={() => {
+						setRecallingAssignment(null);
+						requestAnimationFrame(() => {
+							if (
+								!document.activeElement ||
+								document.activeElement === document.body
+							) {
+								closeBtnRef.current?.focus();
+							}
+						});
+					}}
+					onRecalled={() => {
+						setRecallingAssignment(null);
+						requestAnimationFrame(() => closeBtnRef.current?.focus());
 					}}
 				/>
 			)}

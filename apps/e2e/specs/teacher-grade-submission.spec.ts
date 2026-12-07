@@ -1049,4 +1049,344 @@ test.describe("Teacher grades Writing/Speaking submissions", () => {
 			);
 		}
 	});
+
+	test("communication class uses 100-point FOU&FT rubric across /grading, draft/publish, class/student tabs, and student portal (#1214)", async ({
+		browser,
+	}) => {
+		test.setTimeout(
+			process.env.CAPTURE_POT_ISSUE === "1214" ? 240_000 : 120_000,
+		);
+
+		async function capturePot1214(page: Page, slug: string): Promise<void> {
+			if (process.env.CAPTURE_POT_ISSUE !== "1214") return;
+			const potDir = new URL("../../../plans/reports", import.meta.url)
+				.pathname;
+			mkdirSync(potDir, { recursive: true });
+			const potViewports: Array<[string, number, number]> = [
+				["desktop", 1440, 900],
+				["tablet", 768, 1024],
+				["phone", 375, 812],
+				["reflow-320", 320, 812],
+			];
+			try {
+				for (const theme of ["light", "dark"] as const) {
+					await page.evaluate((t) => {
+						localStorage.setItem("theme", t);
+						document.documentElement.classList.toggle("dark", t === "dark");
+					}, theme);
+					for (const [label, width, height] of potViewports) {
+						await page.setViewportSize({ width, height });
+						const overflow = await page.evaluate(
+							() =>
+								document.documentElement.scrollWidth >
+								document.documentElement.clientWidth,
+						);
+						expect(
+							overflow,
+							`1214-${slug} overflow at ${label} (${width}x${height}) ${theme}`,
+						).toBe(false);
+						if (label !== "reflow-320") {
+							await page.screenshot({
+								path: `${potDir}/1214-comm-grading-${slug}-${label}-${theme}.png`,
+								animations: "disabled",
+							});
+						}
+					}
+				}
+			} finally {
+				await page.evaluate(() => {
+					localStorage.setItem("theme", "light");
+					document.documentElement.classList.remove("dark");
+				});
+				await page.setViewportSize({ width: 1280, height: 720 });
+			}
+		}
+
+		const db = createClient({
+			url: `file:${new URL("../local.db", import.meta.url).pathname}`,
+		});
+		await db.execute("PRAGMA busy_timeout = 5000;");
+		const now = Date.now();
+		const nowISO = new Date(now).toISOString();
+		const commClassId = crypto.randomUUID();
+		const commPromptWritingId = crypto.randomUUID();
+		const commAssignWritingId = crypto.randomUUID();
+		const commPromptSpeakingId = crypto.randomUUID();
+		const commAssignSpeakingId = crypto.randomUUID();
+		const commWritingAttemptId = crypto.randomUUID();
+		const commSpeakingAttemptId = crypto.randomUUID();
+		const commWritingTitle = "Writing giao tiếp: email xin nghỉ";
+		const commSpeakingTitle = "Speaking giao tiếp: daily routine";
+
+		try {
+			await db.execute({
+				sql: `INSERT INTO class (id, org_id, name, type, level, mode, status, created_at)
+					VALUES (?,?, 'Giao tiếp A2 — Tối 2/4', 'communication', '', 'standard', 'active', ?)`,
+				args: [commClassId, fixture.orgId, now],
+			});
+			await db.execute({
+				sql: `INSERT INTO enrollment (id, org_id, class_id, student_id, status, created_at)
+					VALUES (?,?,?,?,'active',?)`,
+				args: [
+					crypto.randomUUID(),
+					fixture.orgId,
+					commClassId,
+					fixture.studentId,
+					now,
+				],
+			});
+			await db.execute({
+				sql: `INSERT INTO assignment_prompt (
+						id, org_id, task, genre, skill, part, type, title, band, source,
+						prompt, intro, passage, transcript, cue_topic, cue_points,
+						audio_name, image_url, questions, option_bank, groups, note, status, created_at
+					) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'ready', ?)`,
+				args: [
+					commPromptWritingId,
+					fixture.orgId,
+					"task2",
+					"",
+					"writing",
+					"task1",
+					"email",
+					commWritingTitle,
+					"",
+					"",
+					"<p>Write a short email to your manager asking for a day off.</p>",
+					"",
+					"",
+					"",
+					"",
+					"",
+					"",
+					"",
+					"[]",
+					"[]",
+					"[]",
+					"",
+					now,
+				],
+			});
+			await db.execute({
+				sql: `INSERT INTO class_assignment (id, org_id, class_id, prompt_id, title, due, note, created_at)
+					VALUES (?,?,?,?,?,'2030-01-15','',?)`,
+				args: [
+					commAssignWritingId,
+					fixture.orgId,
+					commClassId,
+					commPromptWritingId,
+					commWritingTitle,
+					now,
+				],
+			});
+			await db.execute({
+				sql: `INSERT INTO class_assignment_target (id, org_id, assignment_id, student_id, submitted_at)
+					VALUES (?,?,?,?,?)`,
+				args: [
+					crypto.randomUUID(),
+					fixture.orgId,
+					commAssignWritingId,
+					fixture.studentId,
+					nowISO,
+				],
+			});
+			await db.execute({
+				sql: `INSERT INTO quiz_attempt (
+						id, org_id, assignment_id, student_id, status, questions_snapshot, answers, essay, started_at, submitted_at
+					) VALUES (?,?,?,?,'submitted','[]','{}',?,?,?)`,
+				args: [
+					commWritingAttemptId,
+					fixture.orgId,
+					commAssignWritingId,
+					fixture.studentId,
+					"Dear Ms. Lan, I am writing to request one day of leave tomorrow because of a family matter.",
+					now - 300_000,
+					now,
+				],
+			});
+
+			await db.execute({
+				sql: `INSERT INTO assignment_prompt (
+						id, org_id, task, genre, skill, part, type, title, band, source,
+						prompt, intro, passage, transcript, cue_topic, cue_points,
+						audio_name, image_url, questions, option_bank, groups, note, status, created_at
+					) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'ready', ?)`,
+				args: [
+					commPromptSpeakingId,
+					fixture.orgId,
+					"task2",
+					"",
+					"speaking",
+					"part1",
+					"daily",
+					commSpeakingTitle,
+					"",
+					"",
+					"<p>Talk about your daily routine on weekdays.</p>",
+					"",
+					"",
+					"",
+					"",
+					"",
+					"",
+					"",
+					"[]",
+					"[]",
+					"[]",
+					"",
+					now + 1,
+				],
+			});
+			await db.execute({
+				sql: `INSERT INTO class_assignment (id, org_id, class_id, prompt_id, title, due, note, created_at)
+					VALUES (?,?,?,?,?,'2030-01-16','',?)`,
+				args: [
+					commAssignSpeakingId,
+					fixture.orgId,
+					commClassId,
+					commPromptSpeakingId,
+					commSpeakingTitle,
+					now + 1,
+				],
+			});
+			await db.execute({
+				sql: `INSERT INTO class_assignment_target (id, org_id, assignment_id, student_id, submitted_at)
+					VALUES (?,?,?,?,?)`,
+				args: [
+					crypto.randomUUID(),
+					fixture.orgId,
+					commAssignSpeakingId,
+					fixture.studentId,
+					nowISO,
+				],
+			});
+			await db.execute({
+				sql: `INSERT INTO quiz_attempt (
+						id, org_id, assignment_id, student_id, status, questions_snapshot, answers, essay, started_at, submitted_at
+					) VALUES (?,?,?,?,'submitted','[]','{}','',?,?)`,
+				args: [
+					commSpeakingAttemptId,
+					fixture.orgId,
+					commAssignSpeakingId,
+					fixture.studentId,
+					now - 200_000,
+					now + 1,
+				],
+			});
+		} finally {
+			db.close();
+		}
+
+		// 1) Giáo viên mở /grading: thấy filter Phương thức (IELTS / Giao tiếp) + tag
+		await teacherPage.goto(`${TEACHER_BASE_URL}/grading`);
+		const methodGroup = teacherPage.getByRole("group", { name: "Phương thức" });
+		await expect(methodGroup).toBeVisible();
+		await expect(teacherPage.getByText(commWritingTitle)).toBeVisible();
+		await capturePot1214(teacherPage, "queue");
+
+		await methodGroup.getByRole("button", { name: /Giao tiếp/ }).click();
+		await expect(teacherPage).toHaveURL(/program=communication/);
+		await expect(teacherPage.getByText(commWritingTitle)).toBeVisible();
+		await expect(teacherPage.getByText("Writing chấm: city life")).toHaveCount(
+			0,
+		);
+
+		// 2) Mở trang chấm bài lớp Giao tiếp → mở modal Rubric → lưu nháp → gửi điểm
+		await teacherPage.goto(
+			`${TEACHER_BASE_URL}/grading/${commWritingAttemptId}?from=queue`,
+		);
+		await expect(teacherPage.getByTestId("grading-method-label")).toContainText(
+			"Thang điểm 100",
+		);
+		await expect(
+			teacherPage.getByTestId("grade-form-method-badge"),
+		).toContainText("Giao tiếp");
+
+		await teacherPage.getByTestId("open-communication-rubric").click();
+		const rubricModal = teacherPage.getByTestId("communication-rubric-table");
+		await expect(rubricModal).toBeVisible();
+		await expect(rubricModal).toContainText("90–100 (Band 5)");
+		await expect(rubricModal).toContainText("Task Response");
+		await capturePot1214(teacherPage, "rubric");
+		await teacherPage.getByTestId("close-rubric-modal").click();
+		await expect(rubricModal).toBeHidden();
+
+		// Lưu nháp 2 tiêu chí trước -> reload -> giữ nguyên nháp
+		await teacherPage.getByTestId("grade-task-preset-80").click();
+		await teacherPage.getByTestId("grade-coherence-preset-80").click();
+		await expect(
+			teacherPage.getByTestId("grade-task-rubric-desc"),
+		).toContainText("80 (Band 4)");
+		await teacherPage.getByTestId("save-draft").click();
+		await expect(teacherPage.getByTestId("grade-saved")).toContainText(
+			"Đã lưu nháp",
+		);
+		await teacherPage.reload();
+		await expect(teacherPage.getByTestId("draft-status-banner")).toBeVisible();
+
+		// Nhập đủ 4 tiêu chí (80, 80, 90, 85 -> 84/100) + nhận xét -> gửi điểm
+		await teacherPage.locator("#grade-lexical-number").fill("90");
+		await teacherPage.locator("#grade-grammar-number").fill("85");
+		await expect(teacherPage.getByTestId("grade-overall-band")).toHaveText(
+			"84/100",
+		);
+		await teacherPage
+			.locator("#grade-feedback")
+			.fill("Cấu trúc email rõ ràng, diễn đạt tự nhiên.");
+		await capturePot1214(teacherPage, "form");
+
+		await teacherPage.getByTestId("publish-grade").click();
+		const confirmModal = teacherPage.getByRole("dialog", {
+			name: "Xác nhận gửi điểm cho học viên",
+		});
+		await expect(confirmModal).toBeVisible();
+		await expect(confirmModal.getByTestId("confirm-publish-band")).toHaveText(
+			"84/100",
+		);
+		await confirmModal.getByTestId("confirm-publish-grade").click();
+		await expect(confirmModal).toBeHidden();
+		await expect(teacherPage.getByTestId("grade-saved")).toContainText(
+			"Đã gửi điểm",
+		);
+
+		// 3) Kiểm chứng tab Bài tập lớp & tab Bài tập học viên
+		await teacherPage.goto(
+			`${TEACHER_BASE_URL}/classes/${commClassId}?tab=assignments`,
+		);
+		const commAssignItem = teacherPage.locator("article.assign-item", {
+			hasText: commWritingTitle,
+		});
+		await expect(commAssignItem).toContainText("Đã chấm · 84/100");
+		await expect(commAssignItem).not.toContainText("Band");
+
+		await teacherPage.goto(
+			`${TEACHER_BASE_URL}/students/${fixture.studentId}?tab=assign`,
+		);
+		const studentCommRow = teacherPage
+			.getByRole("row")
+			.filter({ hasText: commWritingTitle });
+		await expect(studentCommRow.locator("td").nth(3)).toHaveText("84/100");
+		await expect(studentCommRow.locator("td").nth(4)).toHaveText("Đã chấm");
+
+		// 4) Cổng học viên: AttemptGradeCard & ClassDetailView hiển thị XX/100
+		const sc = await browser.newContext();
+		const sp = await sc.newPage();
+		await signIn(sp);
+		await sp.goto(
+			`${STUDENT_BASE_URL}/learn/quizzes/attempt/${commWritingAttemptId}`,
+		);
+		await expect(sp.getByText("Giao tiếp · Thang điểm 100")).toBeVisible();
+		await expect(sp.getByText("Điểm tổng")).toBeVisible();
+		await expect(sp.getByTestId("grade-band")).toHaveText("84/100");
+		await expect(sp.getByText("Band tổng")).toHaveCount(0);
+		await capturePot1214(sp, "student-grade");
+
+		await sp.goto(`${STUDENT_BASE_URL}/classes/${commClassId}`);
+		await expect(sp.getByText("Điểm trung bình")).toBeVisible();
+		await expect(sp.getByText("84/100").first()).toBeVisible();
+		await expect(sp.getByText("Trên 1 bài đã chấm")).toBeVisible();
+		await expect(sp.getByText("Band trung bình")).toHaveCount(0);
+		await capturePot1214(sp, "student-class");
+		await sc.close();
+	});
 });

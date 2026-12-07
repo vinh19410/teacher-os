@@ -1268,3 +1268,74 @@ describe("releaseStaleGradings per-occasion (TOS-33 #481 kongming 2.5)", () => {
 		expect((await readWallet(db, ORG))?.held).toBe(0);
 	});
 });
+
+describe("communication_100 grading scale pipeline", () => {
+	test("lớp communication chạy AI grading theo gradingScale='communication_100' và lưu đúng gradeScale vào draft", async () => {
+		await db.insert(classTable).values({
+			id: "class-comm-ag",
+			orgId: ORG,
+			name: "Giao tiếp Foundation",
+			type: "communication",
+			level: "",
+			mode: "Online",
+			schedule: "T2 19:00",
+			sessionsDone: 0,
+			sessionsTotal: 10,
+			status: "active",
+		});
+		await db.insert(classAssignment).values({
+			id: "ca-comm-ag",
+			orgId: ORG,
+			classId: "class-comm-ag",
+			promptId: "prompt-ag",
+			title: "Writing Giao tiếp",
+			due: "2026-11-05",
+		});
+		await db.insert(quizAttempt).values({
+			id: "a-comm-ag",
+			orgId: ORG,
+			assignmentId: "ca-comm-ag",
+			studentId: "s-ag",
+			mode: "assignment",
+			status: "submitted",
+			questionsSnapshot: "[]",
+			answers: "{}",
+			essay: "<p>My daily routine starts at 7am.</p>",
+			submittedAt: new Date(),
+		});
+
+		let receivedScale: string | undefined;
+		await runAiGrading(
+			{
+				getDb: () => db,
+				getAiGrader: () => ({
+					async grade(input) {
+						receivedScale = input.gradingScale;
+						return {
+							scores: {
+								task: 82.4,
+								coherence: 80,
+								lexical: 78.6,
+								grammar: 85,
+							},
+							feedback: "Diễn đạt mạch lạc theo rubric FOU&FT.",
+						};
+					},
+				}),
+				retryDelaysMs: [0, 0],
+			},
+			"a-comm-ag",
+		);
+
+		expect(receivedScale).toBe("communication_100");
+		const row = await draft("a-comm-ag");
+		expect(row?.status).toBe("ai_drafted");
+		expect(row?.gradeScale).toBe("communication_100");
+		expect(row?.aiScores).toEqual({
+			task: 82,
+			coherence: 80,
+			lexical: 79,
+			grammar: 85,
+		});
+	});
+});

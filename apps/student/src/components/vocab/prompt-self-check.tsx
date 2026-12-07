@@ -1,5 +1,6 @@
 import { Button } from "@teacher-os/ui/components/button";
 import { Badge } from "@/components/ui/badge";
+import { formatVocabExample } from "./vocab-example";
 import { VocabWordAudioControl } from "./vocab-pronunciation-buttons";
 import { VocabSynonymsList } from "./vocab-synonyms-list";
 import { VocabWordImage } from "./vocab-word-image";
@@ -48,7 +49,7 @@ export function PromptSelfCheck({
 	onForgot: () => void;
 }) {
 	const formattedPos = formatPos(pos);
-	const trimmedExample = example?.trim() || null;
+	const displayExample = formatVocabExample(example);
 
 	return (
 		<div data-testid="vocab-prompt-selfCheck" className="space-y-6">
@@ -126,18 +127,13 @@ export function PromptSelfCheck({
 								{translation}
 							</p>
 						</div>
-						{trimmedExample ? (
-							<div>
-								<p className="font-mono text-[11px] text-muted-foreground uppercase tracking-[0.15em]">
-									Ví dụ
-								</p>
-								<p
-									data-testid="vocab-selfcheck-example"
-									className="mt-1 text-muted-foreground text-sm italic"
-								>
-									{trimmedExample}
-								</p>
-							</div>
+						{displayExample ? (
+							<p
+								data-testid="vocab-selfcheck-example"
+								className="text-muted-foreground text-sm italic"
+							>
+								{displayExample}
+							</p>
 						) : null}
 						<VocabSynonymsList
 							synonyms={synonyms}

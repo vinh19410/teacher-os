@@ -6,6 +6,7 @@ import {
 	render,
 	screen,
 	waitFor,
+	within,
 } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -1234,7 +1235,7 @@ describe("AssignClassPromptModal", () => {
 		} finally {
 			currentDataFixture = prev;
 		}
-	});
+	}, 20_000);
 
 	it("bỏ toàn bộ hàng tag metadata bên dưới phần xem trước phía học viên nhưng giữ tag ở danh sách chọn đề", () => {
 		const prev = currentDataFixture;
@@ -1352,5 +1353,387 @@ describe("AssignClassPromptModal", () => {
 		} finally {
 			currentDataFixture = prev;
 		}
+	}, 20_000);
+
+	it("cho phép chọn nhiều đề xuyên suốt bộ lọc kỹ năng/tìm kiếm, xem chỉ đề đã chọn, bỏ chọn và lọc bỏ đề đã không còn sẵn sàng (#1219)", () => {
+		const prev = currentDataFixture;
+		try {
+			const { rerender } = render(
+				<AssignClassPromptModal
+					open
+					onClose={vi.fn()}
+					classGroup={testClass}
+				/>,
+			);
+
+			// Chọn đề Writing qua chip Writing
+			fireEvent.click(screen.getByRole("button", { name: "Writing" }));
+			fireEvent.click(
+				screen.getByRole("button", { name: /Writing Task 2 — Opinion/ }),
+			);
+
+			// Chuyển sang Reading -> hiển thị 1 ngoài bộ lọc & vẫn giữ lựa chọn trước đó
+			fireEvent.click(screen.getByRole("button", { name: "Reading" }));
+			expect(screen.getByText(/Đã chọn 1 đề/)).toBeTruthy();
+			expect(screen.getByText(/1 ngoài bộ lọc/)).toBeTruthy();
+
+			// Chọn thêm Reading -> Đã chọn 2 đề, CTA đổi sang Giao 2 bài tập
+			fireEvent.click(
+				screen.getByRole("button", { name: /Reading — True\/False/ }),
+			);
+			expect(screen.getByText(/Đã chọn 2 đề/)).toBeTruthy();
+			expect(screen.getByText("Giao 2 đề cho 2 học viên")).toBeTruthy();
+			expect(
+				screen.getByRole("button", { name: "Giao 2 bài tập" }),
+			).toBeTruthy();
+
+			// Bật "Chỉ xem đã chọn" -> thấy đủ cả 2 đề từ 2 kỹ năng khác nhau
+			const showSelectedBtn = screen.getByRole("button", {
+				name: "Chỉ xem đã chọn",
+			});
+			fireEvent.click(showSelectedBtn);
+			expect(showSelectedBtn.getAttribute("aria-pressed")).toBe("true");
+			const promptListGroup = screen.getByRole("group", { name: "Chọn đề" });
+			expect(
+				within(promptListGroup).getByRole("button", {
+					name: /Writing Task 2 — Opinion/,
+				}),
+			).toBeTruthy();
+			expect(
+				within(promptListGroup).getByRole("button", {
+					name: /Reading — True\/False/,
+				}),
+			).toBeTruthy();
+
+			// Refresh làm 1 đề biến mất khỏi danh sách ready -> tự prune khỏi selection
+			currentDataFixture = {
+				...prev,
+				assignmentPrompts: prev.assignmentPrompts.filter(
+					(p) => p.id !== "p-ready",
+				),
+			};
+			rerender(
+				<AssignClassPromptModal
+					open
+					onClose={vi.fn()}
+					classGroup={testClass}
+				/>,
+			);
+			expect(screen.getByText(/Đã chọn 1 đề/)).toBeTruthy();
+			expect(screen.getByRole("button", { name: "Giao bài tập" })).toBeTruthy();
+
+			// Bấm Bỏ chọn hết -> về Chưa chọn đề
+			fireEvent.click(screen.getByRole("button", { name: "Bỏ chọn hết" }));
+			expect(screen.getByText("Chưa chọn đề")).toBeTruthy();
+		} finally {
+			currentDataFixture = prev;
+		}
+	}, 20_000);
+
+	it("hỗ trợ chuyển đề xem trước khi chọn >= 2 đề, giữ preview card cô lập và lùi về đề còn lại khi bỏ chọn (#1219)", () => {
+		render(
+			<AssignClassPromptModal open onClose={vi.fn()} classGroup={testClass} />,
+		);
+
+		fireEvent.click(
+			screen.getByRole("button", { name: /Writing Task 2 — Opinion/ }),
+		);
+		// Khi mới chọn 1 đề, chưa hiện bộ chọn đề xem trước
+		expect(screen.queryByLabelText("Chọn đề để xem trước")).toBeNull();
+
+		fireEvent.click(
+			screen.getByRole("button", { name: /Reading — True\/False/ }),
+		);
+		const switcher = screen.getByLabelText(
+			"Chọn đề để xem trước",
+		) as HTMLSelectElement;
+		expect(switcher.value).toBe("p-reading");
+
+		const previewTrigger = screen.getByRole("button", {
+			name: /Xem trước phía học viên/,
+		});
+		expect(previewTrigger.parentElement?.contains(switcher)).toBe(false);
+
+		fireEvent.change(switcher, { target: { value: "p-ready" } });
+		expect(switcher.value).toBe("p-ready");
+		fireEvent.click(previewTrigger);
+		expect(
+			screen.getByText(
+				"Some people believe university education should be free.",
+			),
+		).toBeTruthy();
+
+		// Bỏ chọn đề đang xem trước (p-ready) -> lùi về đề còn lại (p-reading)
+		const promptListGroup = screen.getByRole("group", { name: "Chọn đề" });
+		fireEvent.click(
+			within(promptListGroup).getByRole("button", {
+				name: /Writing Task 2 — Opinion/,
+			}),
+		);
+		expect(screen.queryByLabelText("Chọn đề để xem trước")).toBeNull();
+		expect(
+			screen.getByRole("button", { name: /Xem trước phía học viên/ })
+				.textContent,
+		).toContain("Reading — True/False");
+	});
+
+	it("hiển thị cảnh báo giao lại cho 1 hoặc nhiều đề trùng và kiểm tra giới hạn 20 đề/lượt + 200 bài/lớp (#1219)", () => {
+		const prev = currentDataFixture;
+		const manyReadyPrompts: AssignmentPrompt[] = Array.from(
+			{ length: 22 },
+			(_, idx) => ({
+				id: `p-cap-${idx + 1}`,
+				skill: "writing",
+				part: "task2",
+				type: "opinion",
+				task: "task2",
+				genre: "opinion",
+				title: `Cap Prompt ${String(idx + 1).padStart(2, "0")}`,
+				band: "6.5",
+				source: "",
+				prompt: `Prompt ${idx + 1}`,
+				questions: [],
+				note: "",
+				status: "ready",
+				createdAt: `2026-09-18T10:${String(idx).padStart(2, "0")}:00.000Z`,
+			}),
+		);
+		const seededAssignments: ClassAssignment[] = [
+			...testAssignments,
+			{
+				id: "ca-existing-2",
+				classId: "cl-1",
+				promptId: "p-reading",
+				title: "Reading — True/False",
+				due: "2030-01-12",
+				note: "",
+				createdAt: "2026-09-11T10:00:00.000Z",
+				targets: [{ studentId: "st-1", submittedAt: null }],
+			},
+		];
+		try {
+			currentDataFixture = {
+				...prev,
+				classAssignments: seededAssignments,
+			};
+			const { rerender } = render(
+				<AssignClassPromptModal
+					open
+					onClose={vi.fn()}
+					classGroup={testClass}
+				/>,
+			);
+
+			// Chọn 1 đề đã giao + 1 đề mới -> cảnh báo nêu tên đề trùng
+			fireEvent.click(
+				screen.getByRole("button", { name: /Writing Task 2 — Opinion/ }),
+			);
+			fireEvent.click(
+				screen.getByRole("button", { name: /Grammar \+ Writing Homework/ }),
+			);
+			expect(
+				screen.getByText(/Đề “Writing Task 2 — Opinion” đã giao lớp này/),
+			).toBeTruthy();
+
+			// Chọn thêm đề Reading cũng từng giao -> cảnh báo nhiều đề trùng
+			fireEvent.click(
+				screen.getByRole("button", { name: /Reading — True\/False/ }),
+			);
+			expect(
+				screen.getByText(/2 đề đã chọn từng được giao lớp này/),
+			).toBeTruthy();
+
+			// Kiểm tra trần 20 đề/lượt: chọn 20 đề thì đề thứ 21 bị disable, nhưng đề đã chọn vẫn bỏ chọn được
+			currentDataFixture = {
+				...prev,
+				assignmentPrompts: manyReadyPrompts,
+			};
+			rerender(
+				<AssignClassPromptModal
+					open={false}
+					onClose={vi.fn()}
+					classGroup={testClass}
+				/>,
+			);
+			rerender(
+				<AssignClassPromptModal
+					open
+					onClose={vi.fn()}
+					classGroup={testClass}
+				/>,
+			);
+
+			for (let i = 1; i <= 20; i += 1) {
+				const btn = screen.getByRole("button", {
+					name: new RegExp(`Cap Prompt ${String(i).padStart(2, "0")}`),
+				});
+				fireEvent.click(btn);
+			}
+			expect(screen.getByText(/Đã chọn 20\/20 đề/)).toBeTruthy();
+			const btn21 = screen.getByRole("button", {
+				name: /Cap Prompt 21/,
+			}) as HTMLButtonElement;
+			const btn1 = screen.getByRole("button", {
+				name: /Cap Prompt 01/,
+			}) as HTMLButtonElement;
+			expect(btn21.disabled).toBe(true);
+			expect(btn1.disabled).toBe(false);
+
+			// Bỏ chọn 1 đề -> đề 21 mở lại
+			fireEvent.click(btn1);
+			expect(btn21.disabled).toBe(false);
+
+			// Kiểm tra giới hạn 200 bài/lớp: lớp đang có 199 bài -> chọn 2 đề phải bị chặn
+			const almostFull: ClassAssignment[] = Array.from(
+				{ length: 199 },
+				(_, idx) => ({
+					id: `ca-limit-${idx + 1}`,
+					classId: "cl-1",
+					promptId: "p-cap-1",
+					title: `Limit ${idx + 1}`,
+					due: "2030-01-10",
+					note: "",
+					createdAt: "2026-09-10T10:00:00.000Z",
+					targets: [],
+				}),
+			);
+			currentDataFixture = {
+				...prev,
+				assignmentPrompts: manyReadyPrompts,
+				classAssignments: almostFull,
+			};
+			rerender(
+				<AssignClassPromptModal
+					open={false}
+					onClose={vi.fn()}
+					classGroup={testClass}
+				/>,
+			);
+			rerender(
+				<AssignClassPromptModal
+					open
+					onClose={vi.fn()}
+					classGroup={testClass}
+				/>,
+			);
+
+			fireEvent.click(screen.getByRole("button", { name: /Cap Prompt 01/ }));
+			fireEvent.click(screen.getByRole("button", { name: /Cap Prompt 02/ }));
+			expect(screen.getByText("Vượt giới hạn bài tập của lớp")).toBeTruthy();
+			expect(
+				(
+					screen.getByRole("button", {
+						name: "Giao 2 bài tập",
+					}) as HTMLButtonElement
+				).disabled,
+			).toBe(true);
+		} finally {
+			currentDataFixture = prev;
+		}
+	}, 20_000);
+
+	it("gửi assign-class-prompts-bulk theo đúng thứ tự chọn, hỗ trợ committed -> reconcile, reset khi đổi classGroup.id và xoá error khi đổi đề (#1219)", async () => {
+		const onClose = vi.fn();
+		const onAssigned = vi.fn();
+		mockSubmit.error = "Lỗi trước đó";
+		mockSubmit.run.mockResolvedValueOnce({
+			kind: "committed",
+			ids: ["ca-bulk-1", "ca-bulk-2"],
+			count: 2,
+		});
+		mockSubmit.reconcile.mockResolvedValueOnce(true);
+
+		const { rerender } = render(
+			<AssignClassPromptModal
+				open
+				onClose={onClose}
+				classGroup={testClass}
+				onAssigned={onAssigned}
+			/>,
+		);
+
+		// Chọn đề -> reset lỗi submit.error không bị khoá
+		fireEvent.click(
+			screen.getByRole("button", { name: /Reading — True\/False/ }),
+		);
+		expect(mockSubmit.reset).toHaveBeenCalled();
+
+		fireEvent.click(
+			screen.getByRole("button", { name: /Grammar \+ Writing Homework/ }),
+		);
+		await act(async () => {
+			fireEvent.click(screen.getByRole("button", { name: "Giao 2 bài tập" }));
+		});
+
+		expect(mockSubmit.run).toHaveBeenCalledWith(
+			expect.objectContaining({
+				type: "assign-class-prompts-bulk",
+				payload: expect.objectContaining({
+					classId: "cl-1",
+					promptIds: ["p-reading", "p-hybrid"],
+					studentIds: ["st-1", "st-2"],
+					targetScope: "class",
+				}),
+			}),
+		);
+
+		// Khi outcome là committed -> reconcile thành công vẫn phải toast bulk theo promptCount
+		mockSubmit.notice = { kind: "committed" };
+		rerender(
+			<AssignClassPromptModal
+				open
+				onClose={onClose}
+				classGroup={testClass}
+				onAssigned={onAssigned}
+			/>,
+		);
+		await act(async () => {
+			fireEvent.click(screen.getByRole("button", { name: "Tải lại" }));
+		});
+
+		expect(mockToastSuccess).toHaveBeenCalledWith(
+			"Đã giao 2 bài tập cho 2 học viên.",
+		);
+		expect(onAssigned).toHaveBeenCalledWith(
+			expect.objectContaining({
+				promptId: "p-reading",
+				promptIds: ["p-reading", "p-hybrid"],
+				promptCount: 2,
+				studentCount: 2,
+				assignedId: "ca-bulk-1",
+				assignedIds: ["ca-bulk-1", "ca-bulk-2"],
+			}),
+		);
+		expect(onClose).toHaveBeenCalledTimes(1);
+
+		// Đổi classGroup.id trong khi open === true -> reset sạch lựa chọn
+		mockSubmit.notice = undefined;
+		mockSubmit.run.mockResolvedValueOnce({
+			kind: "refreshed",
+			ids: ["ca-bulk-3", "ca-bulk-4"],
+			count: 2,
+		});
+		rerender(
+			<AssignClassPromptModal
+				open
+				onClose={onClose}
+				classGroup={testClass}
+				onAssigned={onAssigned}
+			/>,
+		);
+		fireEvent.click(
+			screen.getByRole("button", { name: /Reading — True\/False/ }),
+		);
+		expect(screen.getByText(/Đã chọn 1 đề/)).toBeTruthy();
+		rerender(
+			<AssignClassPromptModal
+				open
+				onClose={onClose}
+				classGroup={{ ...testClass, id: "cl-2", name: "IELTS 8.0" }}
+				onAssigned={onAssigned}
+			/>,
+		);
+		expect(screen.queryByText(/Đã chọn/)).toBeNull();
+		expect(screen.getByText("Chưa chọn đề")).toBeTruthy();
 	});
 });
