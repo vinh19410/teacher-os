@@ -1748,6 +1748,20 @@ export type ClassAssignmentAddTargets = z.infer<
 	typeof classAssignmentAddTargetsSchema
 >;
 
+export const CLASS_ASSIGNMENT_ERROR_CODES = {
+	/** Lượt giao đã có ít nhất một học viên nộp bài nên không thể thu hồi. */
+	HAS_SUBMISSIONS: "ASSIGNMENT_HAS_SUBMISSIONS",
+	/** Lượt giao không tồn tại hoặc không thuộc lớp/tổ chức. */
+	NOT_FOUND: "ASSIGNMENT_NOT_FOUND",
+} as const;
+export type ClassAssignmentErrorCode =
+	(typeof CLASS_ASSIGNMENT_ERROR_CODES)[keyof typeof CLASS_ASSIGNMENT_ERROR_CODES];
+
+export interface ClassAssignmentRecallResponse {
+	id: string;
+	deletedDraftCount: number;
+}
+
 /** Feedback is teacher-authored and may contain sensitive education data. */
 export const commentBankCreateSchema = z
 	.object({
@@ -2438,6 +2452,8 @@ export interface KernelClassAssignmentRow {
 	note: string;
 	/** Ngày buổi học (yyyy-mm-dd) gắn với lượt giao bài; null nếu giao chung cho lớp. */
 	sessionDate?: string | null;
+	/** Số học viên đang làm dở (quiz_attempt status='in_progress', loại trừ demo-student) để cảnh báo trước khi thu hồi. */
+	inProgressCount?: number;
 	createdAt: string;
 	targets: Array<{
 		studentId: string;

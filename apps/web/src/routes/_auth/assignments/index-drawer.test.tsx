@@ -132,12 +132,12 @@ const classesFixture: ClassGroup[] = [
 
 const originalMatchMedia = window.matchMedia;
 
-function stubNarrowViewport() {
+function stubViewport(matches: boolean) {
 	Object.defineProperty(window, "matchMedia", {
 		configurable: true,
 		writable: true,
 		value: vi.fn().mockImplementation((query: string) => ({
-			matches: false,
+			matches,
 			media: query,
 			onchange: null,
 			addEventListener: vi.fn(),
@@ -148,6 +148,9 @@ function stubNarrowViewport() {
 		})),
 	});
 }
+
+const stubNarrowViewport = () => stubViewport(false);
+const stubWideViewport = () => stubViewport(true);
 
 function TestHost({
 	initialSearch = {},
@@ -454,5 +457,221 @@ describe("AssignmentsRoute — narrow (< 1360px) drawer lifecycle", () => {
 			).toBeTruthy();
 		});
 		expect(screen.queryByRole("dialog", { name: "Xem trước đề" })).toBeNull();
+	});
+
+	it("recalls 0-submitted assignment from Lịch sử giao tab inside mobile drawer with Escape isolation and updates history", async () => {
+		stubNarrowViewport();
+
+		function RecallDrawerHost() {
+			const [search, setSearch] = useState<Record<string, string | undefined>>(
+				{},
+			);
+			const [classAssignments, setClassAssignments] = useState<
+				ClassAssignment[]
+			>([
+				{
+					id: "ca-hist-0",
+					classId: "cl-1",
+					promptId: readyPrompt.id,
+					title: readyPrompt.title,
+					due: "2030-12-08",
+					sessionDate: "2026-12-07",
+					note: "",
+					createdAt: "2026-12-07T08:00:00.000Z",
+					targets: [{ studentId: "st-1", submittedAt: null }],
+				},
+				{
+					id: "ca-hist-sub",
+					classId: "cl-2",
+					promptId: readyPrompt.id,
+					title: readyPrompt.title,
+					due: "2030-12-09",
+					note: "",
+					createdAt: "2026-12-06T08:00:00.000Z",
+					targets: [
+						{
+							studentId: "st-2",
+							submittedAt: "2026-12-06T10:00:00.000Z",
+							attemptId: "att-2",
+						},
+					],
+				},
+			]);
+			routeBridge.search = search;
+			routeBridge.setSearch = setSearch;
+			routeBridge.data = {
+				assignmentPrompts: [readyPrompt],
+				classAssignments,
+				classes: classesFixture,
+				viewer: { role: "teacher", canAccessFinance: true },
+			};
+			routeBridge.dispatch.mockImplementation(
+				async (action: { type: string; assignmentId?: string }) => {
+					if (action.type === "recall-class-assignment") {
+						setClassAssignments((prev) =>
+							prev.filter((ca) => ca.id !== action.assignmentId),
+						);
+						return {
+							kind: "refreshed",
+							id: action.assignmentId,
+							deletedDraftCount: 0,
+						};
+					}
+					return { kind: "refreshed" };
+				},
+			);
+			return <AssignmentsRoute />;
+		}
+
+		render(<RecallDrawerHost />);
+
+		fireEvent.click(
+			screen.getByRole("button", { name: "Opinion Essay Ready" }),
+		);
+		const drawer = screen.getByRole("dialog", { name: "Xem trước đề" });
+		fireEvent.click(within(drawer).getByRole("tab", { name: /Lịch sử giao/ }));
+
+		expect(
+			within(drawer).getByTestId("history-recall-btn-ca-hist-0"),
+		).toBeTruthy();
+		expect(
+			within(drawer).queryByTestId("history-recall-btn-ca-hist-sub"),
+		).toBeNull();
+		expect(drawer.textContent).toContain("Buổi Thứ Hai, 07/12");
+
+		fireEvent.click(within(drawer).getByTestId("history-recall-btn-ca-hist-0"));
+		const confirmModal = await screen.findByRole("dialog", {
+			name: "Thu hồi bài tập đã giao?",
+		});
+		expect(confirmModal).toBeTruthy();
+
+		// Escape while confirm modal open must keep drawer mounted
+		fireEvent.keyDown(document, { key: "Escape" });
+		await waitFor(() => {
+			expect(
+				screen.queryByRole("dialog", { name: "Thu hồi bài tập đã giao?" }),
+			).toBeNull();
+		});
+		expect(screen.getByRole("dialog", { name: "Xem trước đề" })).toBeTruthy();
+
+		// Re-open & confirm recall
+		fireEvent.click(within(drawer).getByTestId("history-recall-btn-ca-hist-0"));
+		const confirmModal2 = await screen.findByRole("dialog", {
+			name: "Thu hồi bài tập đã giao?",
+		});
+		fireEvent.click(
+			within(confirmModal2).getByRole("button", { name: "Thu hồi bài tập" }),
+		);
+
+		await waitFor(() => {
+			expect(routeBridge.dispatch).toHaveBeenCalledWith({
+				type: "recall-class-assignment",
+				classId: "cl-1",
+				assignmentId: "ca-hist-0",
+			});
+		});
+		expect(
+			within(drawer).queryByTestId("history-recall-btn-ca-hist-0"),
+		).toBeNull();
+		expect(
+			within(drawer).getByRole("tab", { name: /Lịch sử giao/ }).textContent,
+		).toContain("(1)");
+	});
+
+	it("under status=used, moves wide selection and focus to the adjacent prompt instead of row 0 when recalling the last assignment of a non-first prompt", async () => {
+		stubWideViewport();
+		const prompts = [
+			{ ...readyPrompt, id: "pr-used-1", title: "Used Prompt 1" },
+			{ ...readyPrompt, id: "pr-used-2", title: "Used Prompt 2" },
+			{ ...readyPrompt, id: "pr-used-3", title: "Used Prompt 3" },
+		];
+		const initialAssignments = [
+			{
+				id: "ca-used-1",
+				classId: "cl-1",
+				promptId: "pr-used-1",
+				title: "Used Prompt 1",
+				due: "2030-12-08",
+				note: "",
+				createdAt: "2026-12-07T08:00:00.000Z",
+				targets: [{ studentId: "st-1", submittedAt: null }],
+			},
+			{
+				id: "ca-used-2",
+				classId: "cl-1",
+				promptId: "pr-used-2",
+				title: "Used Prompt 2",
+				due: "2030-12-09",
+				note: "",
+				createdAt: "2026-12-07T08:00:00.000Z",
+				targets: [{ studentId: "st-1", submittedAt: null }],
+			},
+			{
+				id: "ca-used-3",
+				classId: "cl-2",
+				promptId: "pr-used-3",
+				title: "Used Prompt 3",
+				due: "2030-12-10",
+				note: "",
+				createdAt: "2026-12-07T08:00:00.000Z",
+				targets: [{ studentId: "st-1", submittedAt: null }],
+			},
+		];
+
+		function UsedFilterHost() {
+			const [search, setSearch] = useState<Record<string, string | undefined>>({
+				status: "used",
+			});
+			const [assignments, setAssignments] = useState(initialAssignments);
+			routeBridge.search = search;
+			routeBridge.setSearch = setSearch;
+			routeBridge.data = {
+				assignmentPrompts: prompts,
+				classAssignments: assignments,
+				classes: classesFixture,
+				viewer: { role: "teacher", canAccessFinance: true },
+			};
+			routeBridge.dispatch.mockImplementation(
+				async (action: { type: string; assignmentId?: string }) => {
+					if (action.type === "recall-class-assignment") {
+						setAssignments((prev) =>
+							prev.filter((ca) => ca.id !== action.assignmentId),
+						);
+						return {
+							kind: "refreshed",
+							id: action.assignmentId,
+							deletedDraftCount: 0,
+						};
+					}
+					return { kind: "refreshed" };
+				},
+			);
+			return <AssignmentsRoute />;
+		}
+
+		render(<UsedFilterHost />);
+
+		fireEvent.click(screen.getByRole("button", { name: "Used Prompt 2" }));
+		fireEvent.click(screen.getByRole("tab", { name: /Lịch sử giao/ }));
+		fireEvent.click(screen.getByTestId("history-recall-btn-ca-used-2"));
+
+		const dialog = await screen.findByRole("dialog", {
+			name: "Thu hồi bài tập đã giao?",
+		});
+		fireEvent.click(
+			within(dialog).getByRole("button", { name: "Thu hồi bài tập" }),
+		);
+
+		await waitFor(() => {
+			expect(
+				screen.queryByRole("dialog", { name: "Thu hồi bài tập đã giao?" }),
+			).toBeNull();
+		});
+
+		const prompt3RowBtn = screen.getByRole("button", { name: "Used Prompt 3" });
+		await waitFor(() => {
+			expect(document.activeElement).toBe(prompt3RowBtn);
+		});
+		expect(screen.getByText("Used Prompt 3", { selector: "p" })).toBeTruthy();
 	});
 });

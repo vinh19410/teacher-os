@@ -687,6 +687,38 @@ export async function loadSnapshot(
 			})
 			.from(attendanceAbsenceShift)
 			.where(eq(attendanceAbsenceShift.orgId, orgId)),
+		db
+			.select({
+				assignmentId: quizAttempt.assignmentId,
+				count: sql<number>`count(*)`.mapWith(Number),
+			})
+			.from(quizAttempt)
+			.innerJoin(
+				classAssignment,
+				and(
+					eq(classAssignment.id, quizAttempt.assignmentId),
+					eq(classAssignment.orgId, orgId),
+					isNull(classAssignment.classStudyPackId),
+				),
+			)
+			.innerJoin(
+				classAssignmentTarget,
+				and(
+					eq(classAssignmentTarget.orgId, orgId),
+					eq(classAssignmentTarget.assignmentId, quizAttempt.assignmentId),
+					eq(classAssignmentTarget.studentId, quizAttempt.studentId),
+					isNull(classAssignmentTarget.submittedAt),
+				),
+			)
+			.where(
+				and(
+					eq(quizAttempt.orgId, orgId),
+					eq(quizAttempt.status, "in_progress"),
+					eq(quizAttempt.mode, "assignment"),
+					notLike(quizAttempt.studentId, "demo-student:%"),
+				),
+			)
+			.groupBy(quizAttempt.assignmentId),
 	] as const;
 
 	const batchResult = financeAllowed
@@ -725,6 +757,7 @@ export async function loadSnapshot(
 		classAssignmentTargetRows,
 		submittedAttemptRows,
 		absenceShiftRows,
+		inProgressAttemptCounts,
 	] = batchResult;
 	const invoiceRows = (batchResult[baseQueries.length] ?? []).map(
 		mapInvoiceRow,
@@ -733,6 +766,12 @@ export async function loadSnapshot(
 	const vocabWordCountByDeck = new Map(
 		vocabWordCounts.map((row) => [row.deckId, row.wordCount]),
 	);
+	const inProgressCountByAssignment = new Map<string, number>();
+	for (const row of inProgressAttemptCounts) {
+		if (row.assignmentId) {
+			inProgressCountByAssignment.set(row.assignmentId, row.count);
+		}
+	}
 	const attemptByTarget = new Map(
 		submittedAttemptRows.map((row) => [
 			`${row.assignmentId}:${row.studentId}`,
@@ -1084,6 +1123,7 @@ export async function loadSnapshot(
 			}),
 			note: row.note,
 			sessionDate: row.sessionDate ?? null,
+			inProgressCount: inProgressCountByAssignment.get(row.id) ?? 0,
 			createdAt: row.createdAt.toISOString(),
 			targets: targetsByAssignment.get(row.id) ?? [],
 		})),

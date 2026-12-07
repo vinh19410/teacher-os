@@ -248,6 +248,12 @@ export function kernelCommand(action: KernelAction): KernelRequest {
 				path: `/api/classes/${encodeURIComponent(action.classId)}/assignments/${encodeURIComponent(action.assignmentId)}/targets`,
 				body: { studentIds: action.studentIds },
 			};
+		case "recall-class-assignment":
+			return {
+				path: `/api/classes/${encodeURIComponent(action.classId)}/assignments/${encodeURIComponent(action.assignmentId)}`,
+				method: "DELETE",
+				body: undefined,
+			};
 		case "add-module":
 			return {
 				path: `${curriculumBase(action.target)}/modules`,
@@ -499,6 +505,7 @@ export interface KernelCommandPayload {
 	skipped?: number;
 	added?: number;
 	deleted?: number;
+	deletedDraftCount?: number;
 	duplicates?: string[];
 	inviteEmailSent?: boolean;
 	makeupDate?: string | null;
@@ -544,6 +551,7 @@ export interface KernelWriteEnvelope {
 	skipped?: number;
 	added?: number;
 	deleted?: number;
+	deletedDraftCount?: number;
 	duplicates?: string[];
 	inviteEmailSent?: boolean;
 	makeupDate?: string | null;
@@ -560,6 +568,9 @@ function parseWriteEnvelope(json: unknown): KernelWriteEnvelope {
 	if (typeof record.skipped === "number") envelope.skipped = record.skipped;
 	if (typeof record.added === "number") envelope.added = record.added;
 	if (typeof record.deleted === "number") envelope.deleted = record.deleted;
+	if (typeof record.deletedDraftCount === "number") {
+		envelope.deletedDraftCount = record.deletedDraftCount;
+	}
 	if (
 		Array.isArray(record.duplicates) &&
 		record.duplicates.every((item): item is string => typeof item === "string")
@@ -996,6 +1007,7 @@ export function createKernelCommandBus(
 			skipped,
 			added,
 			deleted,
+			deletedDraftCount,
 			duplicates,
 			inviteEmailSent,
 			makeupDate,
@@ -1006,6 +1018,7 @@ export function createKernelCommandBus(
 			skipped,
 			...(added !== undefined ? { added } : {}),
 			...(deleted !== undefined ? { deleted } : {}),
+			...(deletedDraftCount !== undefined ? { deletedDraftCount } : {}),
 			duplicates,
 			...(inviteEmailSent !== undefined ? { inviteEmailSent } : {}),
 			...(makeupDate !== undefined ? { makeupDate } : {}),

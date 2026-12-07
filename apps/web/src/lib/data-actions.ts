@@ -115,6 +115,12 @@ export type KernelAction =
 			studentIds: string[];
 	  }
 	| {
+			/** Thu hồi lượt giao bài tập chưa có học viên nộp bài. */
+			type: "recall-class-assignment";
+			classId: string;
+			assignmentId: string;
+	  }
+	| {
 			/** Weekly parent report (#173): "sent" requires content server-side;
 			 * drafts persist as-is with an empty `sent` stamp. */
 			type: "create-report";
