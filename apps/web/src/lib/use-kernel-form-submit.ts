@@ -1,6 +1,7 @@
 import {
 	ASSIGNMENT_PROMPT_ERROR_CODES,
 	ASSIGNMENT_TEST_ERROR_CODES,
+	CLASS_ASSIGNMENT_ERROR_CODES,
 	CLASS_ERROR_CODES,
 	RECORDING_ERROR_CODES,
 } from "@teacher-os/api/contracts";
@@ -36,6 +37,10 @@ function lockFailureMessage(error: unknown): string {
 			return "Lớp đã bắt đầu học hoặc lịch không hỗ trợ dời tự động nên không sửa được ngày khai giảng. Dữ liệu lớp đã được tải lại.";
 		case CLASS_ERROR_CODES.CLASS_PAUSED:
 			return "Lớp đang tạm dừng — mở lại lớp để tiếp tục thao tác này.";
+		case CLASS_ASSIGNMENT_ERROR_CODES.HAS_SUBMISSIONS:
+			return "Không thể thu hồi vì đã có học viên nộp bài. Dữ liệu đã được tải lại.";
+		case CLASS_ASSIGNMENT_ERROR_CODES.NOT_FOUND:
+			return "Bài tập đã được thu hồi trước đó hoặc không còn tồn tại. Dữ liệu đã được tải lại.";
 		case RECORDING_ERROR_CODES.LOCKED:
 			return "Buổi học đang có video recording còn hạn lưu trữ nên chưa thể đổi lịch học hoặc ngày khai giảng. Dữ liệu lớp đã được tải lại.";
 		default:
@@ -98,7 +103,9 @@ export function useKernelFormSubmit(): KernelFormSubmitState {
 						httpErr?.code === CLASS_ERROR_CODES.START_DATE_LOCKED ||
 						httpErr?.code === RECORDING_ERROR_CODES.LOCKED ||
 						httpErr?.code === ASSIGNMENT_PROMPT_ERROR_CODES.DELETE_NOT_DRAFT ||
-						httpErr?.code === ASSIGNMENT_PROMPT_ERROR_CODES.DELETE_REFERENCED
+						httpErr?.code === ASSIGNMENT_PROMPT_ERROR_CODES.DELETE_REFERENCED ||
+						httpErr?.code === CLASS_ASSIGNMENT_ERROR_CODES.HAS_SUBMISSIONS ||
+						httpErr?.code === CLASS_ASSIGNMENT_ERROR_CODES.NOT_FOUND
 					) {
 						void refresh();
 					}
