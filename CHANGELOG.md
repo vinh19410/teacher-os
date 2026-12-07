@@ -14,6 +14,7 @@ Quy ước khi cập nhật:
 ## 2026-12-07
 
 ### Added
+- **Tách nút Lưu nháp và Gửi điểm kèm popup xác nhận khi giáo viên chấm bài (`packages/api`, `apps/server`, `apps/web`, `apps/e2e`):** tách hai nút hành động **Lưu nháp** và **Gửi điểm** (chuyển thành **Cập nhật điểm** sau khi đã trả bài) trên `/grading/$attemptId`; cho phép lưu nháp chấm dang dở (0–4 tiêu chí IELTS và nhận xét, kể cả khi `AI_ENABLED=false`) vào `ai_grading_draft` (`gradingMode: "manual"`, guard `INSERT ... SELECT ... WHERE graded_at IS NULL ON CONFLICT DO NOTHING` và CAS `version`, cô lập hoàn toàn với học viên), hiển thị badge **Đã lưu nháp** trên hàng chờ `/grading` không trùng với badge AI, bật `PublishGradeConfirmModal` tóm tắt thông tin điểm trước khi công bố kết quả cuối cùng, và đồng bộ `version + 1` trên `POST /api/grading/:attemptId/grade` để giáo viên vẫn chỉnh sửa điểm sau publish an toàn (#1202).
 - **Xóa hàng loạt bộ từ vựng ra khỏi lớp và ngân hàng từ vựng (`packages/api`, `apps/server`, `apps/web`, `apps/e2e`):** bổ sung endpoint `POST /api/kernel/vocab/decks/delete-bulk` (`deleteVocabDecks`, tối đa `50` bộ/lô trong 1 `db.batch` tường minh với kiểm tra quyền sở hữu org, bảo toàn `vocab_review_log`, thẻ thư viện `libword-%`, bản gốc ở Ngân hàng riêng/Thư viện và dọn media R2 không còn tham chiếu theo lô `<= 50` qua `runInBackground`), đồng thời thêm nút xoá ngữ cảnh (`"Xoá khỏi lớp"` / `"Xoá bộ từ"`) trên thanh chọn nhiều của `VocabDeckList` kèm modal xem trước danh sách, tự chia lô `> 50` bộ và đồng bộ modal xoá lẻ (#1188).
 
 ### Changed

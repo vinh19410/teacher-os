@@ -35,3 +35,29 @@ export function parseGradeScores(
 	const parsed = schema.safeParse(scores);
 	return parsed.success ? parsed.data : null;
 }
+
+const partialWritingGradeScoresSchema = writingGradeScoresSchema
+	.partial()
+	.strict();
+const partialSpeakingGradeScoresSchema = speakingGradeScoresSchema
+	.partial()
+	.strict();
+
+/** Scores một phần cho "Lưu nháp" (0–4 tiêu chí đúng skill, mỗi điểm bước 0.5 trong 0..9). */
+export function parsePartialGradeScores(
+	skill: GradableSkill,
+	scores: unknown,
+): Record<string, number> | null {
+	const schema =
+		skill === "writing"
+			? partialWritingGradeScoresSchema
+			: partialSpeakingGradeScoresSchema;
+	const parsed = schema.safeParse(scores);
+	if (!parsed.success) return null;
+	// Zod v4 partial() có thể giữ key undefined — lọc sạch thành Record<string, number>.
+	return Object.fromEntries(
+		Object.entries(parsed.data).filter(
+			(entry): entry is [string, number] => entry[1] !== undefined,
+		),
+	);
+}

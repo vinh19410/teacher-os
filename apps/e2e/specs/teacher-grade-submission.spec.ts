@@ -237,6 +237,9 @@ test.describe("Teacher grades Writing/Speaking submissions", () => {
 	test("teacher grades a submitted writing essay and the student sees band and feedback", async ({
 		browser,
 	}) => {
+		test.setTimeout(
+			process.env.CAPTURE_POT_ISSUE === "1202" ? 180_000 : 120_000,
+		);
 		await teacherPage.goto(
 			`${TEACHER_BASE_URL}/classes/${fixture.classId}?tab=assignments`,
 		);
@@ -259,10 +262,12 @@ test.describe("Teacher grades Writing/Speaking submissions", () => {
 			"· tối thiểu 250",
 		);
 
-		const save = teacherPage.getByRole("button", { name: "Lưu điểm" });
+		const save = teacherPage.getByRole("button", { name: "Gửi điểm" });
+		const saveDraft = teacherPage.getByTestId("save-draft");
 		await expect(save).toBeDisabled();
+		await expect(saveDraft).toBeDisabled();
 
-		// Bấm giữa track khi chưa chọn vẫn ghi 4.5 (#331); Lưu vẫn khoá.
+		// Bấm giữa track khi chưa chọn vẫn ghi 4.5 (#331); Gửi điểm vẫn khoá nhưng Lưu nháp bật.
 		// aria-valuetext flip "Chưa chấm" → "4.5" mới chứng minh commit xảy
 		// ra — toHaveValue không falsifiable vì placeholder cũng là 4.5.
 		const taskSlider = teacherPage.getByLabel("Task Response");
@@ -270,9 +275,112 @@ test.describe("Teacher grades Writing/Speaking submissions", () => {
 		await expect(taskSlider).toHaveValue("4.5");
 		await expect(taskSlider).toHaveAttribute("aria-valuetext", "4.5");
 		await expect(save).toBeDisabled();
+		await expect(saveDraft).toBeEnabled();
 
+		// Chấm dang dở 2 tiêu chí + nhận xét nháp -> Lưu nháp -> reload giữ nguyên, học viên chưa thấy điểm
 		await setBand(teacherPage, "Task Response", "6");
 		await setBand(teacherPage, "Coherence & Cohesion", "6.5");
+		await teacherPage
+			.locator("#grade-feedback")
+			.fill("Đang chấm dang dở phần mở bài.");
+		await saveDraft.click();
+		await expect(teacherPage.getByTestId("grade-saved")).toContainText(
+			"Đã lưu nháp",
+		);
+		await expect(teacherPage.getByTestId("draft-status-banner")).toBeVisible();
+
+		// Reload trang chấm: 2 tiêu chí đã lưu + nhận xét giữ nguyên, 2 tiêu chí còn lại vẫn "Chưa chấm"
+		await teacherPage.reload();
+		await expect(teacherPage.getByTestId("draft-status-banner")).toBeVisible();
+		await expect(teacherPage.getByLabel("Task Response")).toHaveAttribute(
+			"aria-valuetext",
+			"6.0",
+		);
+		await expect(
+			teacherPage.getByLabel("Coherence & Cohesion"),
+		).toHaveAttribute("aria-valuetext", "6.5");
+		await expect(teacherPage.getByLabel("Lexical Resource")).toHaveAttribute(
+			"aria-valuetext",
+			"Chưa chấm",
+		);
+		await expect(teacherPage.locator("#grade-feedback")).toHaveValue(
+			"Đang chấm dang dở phần mở bài.",
+		);
+
+		if (process.env.CAPTURE_POT_ISSUE === "1202") {
+			const potDir = new URL("../../../plans/reports", import.meta.url)
+				.pathname;
+			mkdirSync(potDir, { recursive: true });
+			const potViewports: Array<[string, number, number]> = [
+				["desktop", 1440, 900],
+				["tablet", 768, 1024],
+				["phone", 375, 812],
+				["reflow-320", 320, 812],
+			];
+			try {
+				for (const theme of ["light", "dark"] as const) {
+					await teacherPage.evaluate((t) => {
+						localStorage.setItem("theme", t);
+						document.documentElement.classList.toggle("dark", t === "dark");
+					}, theme);
+					for (const [label, width, height] of potViewports) {
+						await teacherPage.setViewportSize({ width, height });
+						const overflow = await teacherPage.evaluate(
+							() =>
+								document.documentElement.scrollWidth >
+								document.documentElement.clientWidth,
+						);
+						expect(
+							overflow,
+							`grading draft overflow at ${label} (${width}x${height}) ${theme}`,
+						).toBe(false);
+						if (label !== "reflow-320") {
+							await teacherPage.screenshot({
+								path: `${potDir}/1202-grading-draft-${label}-${theme}.png`,
+								fullPage: true,
+								animations: "disabled",
+							});
+						}
+					}
+				}
+			} finally {
+				await teacherPage.evaluate(() => {
+					localStorage.setItem("theme", "light");
+					document.documentElement.classList.remove("dark");
+				});
+				await teacherPage.setViewportSize({ width: 1280, height: 720 });
+			}
+		}
+
+		// Hàng chờ /grading hiện badge "Đã lưu nháp" hoặc "Đang rà soát" nhưng vẫn ở trạng thái Chờ chấm
+		await teacherPage.goto(`${TEACHER_BASE_URL}/grading`);
+		const draftQueueRow = teacherPage
+			.getByTestId("grading-queue-table")
+			.getByRole("row")
+			.filter({ hasText: "Writing chấm: city life" });
+		await expect(draftQueueRow).toContainText("Chờ chấm");
+		await expect(draftQueueRow.getByTestId("grading-draft-badge")).toHaveText(
+			"Đã lưu nháp",
+		);
+		await expect(draftQueueRow.getByText("Đang rà soát")).toHaveCount(0);
+
+		// Học viên mở bài làm khi giáo viên mới Lưu nháp -> vẫn chỉ thấy Đang chờ giáo viên chấm
+		const draftStudentCtx = await browser.newContext();
+		const draftStudentPage = await draftStudentCtx.newPage();
+		await signIn(draftStudentPage);
+		await draftStudentPage.goto(
+			`${STUDENT_BASE_URL}/learn/quizzes/attempt/${writingAttemptId}`,
+		);
+		await expect(
+			draftStudentPage.getByText("Giáo viên sẽ chấm bài viết của bạn."),
+		).toBeVisible();
+		await expect(draftStudentPage.getByTestId("grade-band")).toHaveCount(0);
+		await draftStudentCtx.close();
+
+		// Quay lại trang chấm để hoàn tất 4 tiêu chí -> bấm Gửi điểm -> kiểm tra popup xác nhận
+		await teacherPage.goto(
+			`${TEACHER_BASE_URL}/grading/${writingAttemptId}?from=class`,
+		);
 		await setBand(teacherPage, "Lexical Resource", "6");
 		await setBand(teacherPage, "Grammatical Range & Accuracy", "6.5");
 		await expect(teacherPage.getByTestId("grade-overall-band")).toHaveText(
@@ -284,7 +392,100 @@ test.describe("Teacher grades Writing/Speaking submissions", () => {
 			.locator("#grade-feedback")
 			.fill("Ý rõ ràng.\nCần thêm ví dụ cụ thể.");
 		await save.click();
-		await expect(teacherPage.getByTestId("grade-saved")).toBeVisible();
+
+		const confirmDialog = teacherPage.getByRole("dialog", {
+			name: "Xác nhận gửi điểm cho học viên",
+		});
+		await expect(confirmDialog).toBeVisible();
+		await expect(confirmDialog.getByTestId("confirm-publish-band")).toHaveText(
+			"6.5",
+		);
+		await expect(confirmDialog).toContainText("Cần thêm ví dụ cụ thể.");
+
+		if (process.env.CAPTURE_POT_ISSUE === "1202") {
+			const potDir = new URL("../../../plans/reports", import.meta.url)
+				.pathname;
+			mkdirSync(potDir, { recursive: true });
+			const potViewports: Array<[string, number, number]> = [
+				["desktop", 1440, 900],
+				["tablet", 768, 1024],
+				["phone", 375, 812],
+				["reflow-320", 320, 812],
+			];
+			try {
+				for (const theme of ["light", "dark"] as const) {
+					await teacherPage.evaluate((t) => {
+						localStorage.setItem("theme", t);
+						document.documentElement.classList.toggle("dark", t === "dark");
+					}, theme);
+					for (const [label, width, height] of potViewports) {
+						await teacherPage.setViewportSize({ width, height });
+						const overflow = await teacherPage.evaluate(
+							() =>
+								document.documentElement.scrollWidth >
+								document.documentElement.clientWidth,
+						);
+						expect(
+							overflow,
+							`grading confirm modal overflow at ${label} (${width}x${height}) ${theme}`,
+						).toBe(false);
+						if (label !== "reflow-320") {
+							await teacherPage.screenshot({
+								path: `${potDir}/1202-grading-confirm-${label}-${theme}.png`,
+								animations: "disabled",
+							});
+						}
+					}
+				}
+			} finally {
+				await teacherPage.evaluate(() => {
+					localStorage.setItem("theme", "light");
+					document.documentElement.classList.remove("dark");
+				});
+				await teacherPage.setViewportSize({ width: 1280, height: 720 });
+			}
+		}
+
+		// Bấm Hủy -> chưa gửi điểm
+		await confirmDialog.getByTestId("cancel-publish-grade").click();
+		await expect(confirmDialog).toBeHidden();
+		await expect(teacherPage.getByTestId("grade-saved")).toHaveCount(0);
+
+		// Bấm lại Gửi điểm -> Xác nhận gửi điểm
+		await save.click();
+		await expect(confirmDialog).toBeVisible();
+		await confirmDialog.getByTestId("confirm-publish-grade").click();
+		await expect(confirmDialog).toBeHidden();
+		await expect(teacherPage.getByTestId("grade-saved")).toContainText(
+			"Đã gửi điểm",
+		);
+		await expect(teacherPage.getByTestId("save-draft")).toHaveCount(0);
+		await expect(
+			teacherPage.getByRole("button", { name: "Cập nhật điểm" }),
+		).toBeVisible();
+
+		// Sửa lại điểm sau khi đã gửi -> popup xác nhận cập nhật -> thành công
+		await setBand(teacherPage, "Task Response", "6.5");
+		await teacherPage.getByRole("button", { name: "Cập nhật điểm" }).click();
+		const updateDialog = teacherPage.getByRole("dialog", {
+			name: "Xác nhận cập nhật kết quả chấm",
+		});
+		await expect(updateDialog).toBeVisible();
+		await updateDialog.getByTestId("confirm-publish-grade").click();
+		await expect(updateDialog).toBeHidden();
+		await expect(teacherPage.getByTestId("grade-saved")).toContainText(
+			"Đã cập nhật điểm",
+		);
+
+		// Khôi phục về 6.0 để giữ nguyên các assertion Band 6.5 ở phần tiếp theo của test
+		await setBand(teacherPage, "Task Response", "6");
+		await teacherPage.getByRole("button", { name: "Cập nhật điểm" }).click();
+		await expect(updateDialog).toBeVisible();
+		await updateDialog.getByTestId("confirm-publish-grade").click();
+		await expect(updateDialog).toBeHidden();
+		await expect(teacherPage.getByTestId("grade-saved")).toContainText(
+			"Đã cập nhật điểm",
+		);
 
 		await teacherPage.getByRole("link", { name: "Về lớp" }).click();
 		await expect(teacherPage).toHaveURL(/tab=assignments/);
@@ -460,9 +661,8 @@ test.describe("Teacher grades Writing/Speaking submissions", () => {
 		await setBand(teacherPage, "Lexical Resource", "7");
 		await setBand(teacherPage, "Grammatical Range & Accuracy", "7");
 		await setBand(teacherPage, "Pronunciation", "7");
-		// TOS-30: submit thật tạo draft `manual_pending` (chưa có STT) →
-		// GradeForm ở draft mode, nút chính là "Chốt trả bài".
-		await teacherPage.getByRole("button", { name: "Chốt trả bài" }).click();
+		await teacherPage.getByRole("button", { name: "Gửi điểm" }).click();
+		await teacherPage.getByTestId("confirm-publish-grade").click();
 		await expect(teacherPage.getByTestId("grade-saved")).toBeVisible();
 		await expect(teacherPage.getByTestId("grade-overall-band")).toHaveText(
 			"7.0",
@@ -562,9 +762,8 @@ test.describe("Teacher grades Writing/Speaking submissions", () => {
 		await teacherPage
 			.locator("#grade-feedback")
 			.fill("Bố cục mạch lạc, từ vựng tự nhiên.");
-		// TOS-30: practice submit thật tạo draft `ai_drafted` (fake grader
-		// boot.ts) → form điền sẵn điểm AI, nút chính là "Chốt trả bài".
-		await teacherPage.getByRole("button", { name: "Chốt trả bài" }).click();
+		await teacherPage.getByRole("button", { name: "Gửi điểm" }).click();
+		await teacherPage.getByTestId("confirm-publish-grade").click();
 		await expect(teacherPage.getByTestId("grade-saved")).toBeVisible();
 
 		await teacherPage.getByRole("link", { name: "Về hàng chờ chấm" }).click();

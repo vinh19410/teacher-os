@@ -200,12 +200,12 @@ test("giáo viên thấy Gợi ý từ AI + badge AI đã chấm nháp, ví gi�
 	await expect(panel.getByText("7.0")).toBeVisible();
 	await expect(panel.getByText("6.0")).toBeVisible();
 
-	// GradeForm điền sẵn từ điểm AI — nút chính là "Chốt trả bài".
+	// GradeForm điền sẵn từ điểm AI — nút chính là "Gửi điểm".
 	await expect(
-		teacherPage.getByRole("button", { name: "Chốt trả bài" }),
+		teacherPage.getByRole("button", { name: "Gửi điểm" }),
 	).toBeVisible();
 	await expect(
-		teacherPage.getByRole("button", { name: "Lưu bản nháp" }),
+		teacherPage.getByRole("button", { name: "Lưu nháp" }),
 	).toBeVisible();
 
 	// Ví org: 30 Credit dùng thử − 1 Writing = 29 (reserve → settle).
@@ -223,7 +223,7 @@ test("Lưu bản nháp → badge Đang rà soát; học viên vẫn không thấ
 	test.setTimeout(60_000);
 	await setBand(teacherPage, "Task Response", "6.5");
 	await setBand(teacherPage, "Lexical Resource", "6.5");
-	await teacherPage.getByRole("button", { name: "Lưu bản nháp" }).click();
+	await teacherPage.getByRole("button", { name: "Lưu nháp" }).click();
 	await expect(
 		teacherPage.getByTestId("ai-draft-panel").getByText("Đang rà soát"),
 	).toBeVisible();
@@ -241,8 +241,9 @@ test("Lưu bản nháp → badge Đang rà soát; học viên vẫn không thấ
 
 test("Chốt trả bài → học viên thấy điểm cuối cùng", async ({ browser }) => {
 	test.setTimeout(60_000);
-	// Điểm đã điền sẵn (nháp rà 6.5/7.0/6.5/6.5) — Chốt trả bài trực tiếp.
-	await teacherPage.getByRole("button", { name: "Chốt trả bài" }).click();
+	// Điểm đã điền sẵn (nháp rà 6.5/7.0/6.5/6.5) — bấm Gửi điểm + xác nhận popup.
+	await teacherPage.getByRole("button", { name: "Gửi điểm" }).click();
+	await teacherPage.getByTestId("confirm-publish-grade").click();
 	await expect(teacherPage.getByTestId("grade-saved")).toBeVisible();
 	await expect(
 		teacherPage.getByTestId("ai-draft-panel").getByText("Đã trả kết quả"),
