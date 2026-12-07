@@ -1010,3 +1010,279 @@ test("#982: checkbox học viên bấm trực tiếp không bị span chặn, ho
 		missingBanner.getByRole("button", { name: "Giao bổ sung", exact: true }),
 	).toBeVisible();
 });
+
+test("assigned homework section displays full titles, metadata, tags, and progress bar without overlap or truncation across narrow and small viewports", async ({
+	page,
+}) => {
+	const CLASS_NAME = "E2E Lớp Bố Cục Bài Tập";
+	const STUDENT_1 = "Nguyễn Trần Minh Anh";
+	const STUDENT_2 = "Lê Hoàng Gia Bảo";
+	const LONG_PROMPT_1 =
+		"Lesson 1 Homework 5.1 – Reading Passage & Vocabulary Extended Review";
+	const LONG_PROMPT_2 =
+		"Mindset Task 2 – Academic Essay & Supporting Arguments Practice";
+	const DAY_LABELS = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"] as const;
+	const todayISO = isoInDaysFromTodayVN(0);
+	const todayLabel = DAY_LABELS[vnWeekdayMon0(todayISO)];
+
+	const teacherEmail = await signUpViaApi(page);
+	await seedStudent({ teacherEmail, name: STUDENT_1 });
+	await seedStudent({ teacherEmail, name: STUDENT_2 });
+
+	// 1. Tạo lớp có lịch hôm nay để có buổi học gắn vào bài giao
+	await page.getByText("Lớp học", { exact: true }).first().click();
+	await page.getByRole("button", { name: "+ Tạo lớp" }).click();
+	const classDialog = page.getByRole("dialog");
+	await classDialog.getByLabel("Tên lớp *").fill(CLASS_NAME);
+	await classDialog
+		.getByRole("button", { name: "Writing", exact: true })
+		.click();
+	await classDialog
+		.getByRole("button", { name: todayLabel, exact: true })
+		.click();
+	await classDialog
+		.getByRole("button", { name: "Tạo lớp", exact: true })
+		.click();
+	await expect(classDialog).toBeHidden();
+
+	// 2. Thêm và kích hoạt 2 học viên
+	await page.getByText(CLASS_NAME).click();
+	await page.getByRole("tab", { name: "Học viên", exact: true }).click();
+	const confirmModal = page
+		.getByRole("dialog")
+		.filter({ hasText: "Kích hoạt học viên?" });
+
+	for (const studentName of [STUDENT_1, STUDENT_2]) {
+		await page.getByRole("button", { name: "+ Thêm học viên vào lớp" }).click();
+		const enrollDialog = page.getByRole("dialog");
+		await enrollDialog.getByRole("option", { name: studentName }).click();
+		await enrollDialog
+			.getByRole("button", { name: "Lưu", exact: true })
+			.click();
+		await expect(enrollDialog).toBeHidden();
+
+		await page.getByRole("button", { name: "Kích hoạt" }).first().click();
+		await expect(confirmModal).toBeVisible();
+		await confirmModal.getByRole("button", { name: "Kích hoạt" }).click();
+		await expect(confirmModal).toBeHidden();
+	}
+
+	// 3. Tạo 2 đề có tiêu đề dài trong ngân hàng
+	for (const promptTitle of [LONG_PROMPT_1, LONG_PROMPT_2]) {
+		await page.goto("/teacher/assignments/new");
+		await selectWritingTask2(page);
+		await page.getByLabel("Tiêu đề").fill(promptTitle);
+		await fillRichEditor(
+			page,
+			"Nội dung đề",
+			`Detailed instructions for ${promptTitle}.`,
+		);
+		await page
+			.getByRole("button", { name: "Lưu vào ngân hàng" })
+			.first()
+			.click();
+		await expect(
+			page.getByRole("heading", { name: "Đã thêm vào ngân hàng" }),
+		).toBeVisible();
+	}
+
+	// 4. Thêm 1 buổi học thủ công để có buổi gắn vào bài tập, rồi giao bài 1 (23:59) và bài 2 (gắn buổi, 21:00, chọn lọc 1/2 HV)
+	await page.goto("/teacher/classes");
+	await page.getByText(CLASS_NAME).click();
+	await page
+		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
+		.click();
+
+	await page
+		.getByRole("button", { name: "+ Thêm buổi học", exact: true })
+		.first()
+		.click();
+	const addSessionDialog = page.getByRole("dialog", {
+		name: "Thêm buổi học thủ công",
+	});
+	await expect(addSessionDialog).toBeVisible();
+	await addSessionDialog
+		.getByLabel("Chủ đề buổi học *")
+		.fill("Buổi 1: Reading & Writing");
+	await addSessionDialog
+		.getByRole("button", { name: "Thêm buổi học", exact: true })
+		.click();
+	await expect(addSessionDialog).toBeHidden();
+
+	await page.getByRole("button", { name: "Giao bài tập", exact: true }).click();
+	const assignDialog = page.getByRole("dialog", {
+		name: new RegExp(`Giao bài tập · ${CLASS_NAME}`),
+	});
+	await expect(assignDialog).toBeVisible();
+	await assignDialog
+		.getByRole("button", { name: new RegExp(LONG_PROMPT_1) })
+		.click();
+	await assignDialog
+		.getByRole("button", { name: "Một tuần", exact: true })
+		.click();
+	await assignDialog.locator("#assignment-due-time-input").fill("23:59");
+	await assignDialog
+		.getByRole("button", { name: "Giao bài tập", exact: true })
+		.click();
+	await expect(assignDialog).toBeHidden();
+
+	await page
+		.getByRole("button", { name: "+ Giao bài tập", exact: true })
+		.click();
+	await expect(assignDialog).toBeVisible();
+	await assignDialog
+		.getByRole("button", { name: new RegExp(LONG_PROMPT_2) })
+		.click();
+	await assignDialog
+		.getByRole("button", { name: "Một tuần", exact: true })
+		.click();
+	await assignDialog.locator("#assignment-due-time-input").fill("21:00");
+	await assignDialog
+		.locator("#assignment-session-select")
+		.selectOption({ index: 1 });
+	await assignDialog
+		.getByRole("checkbox", { name: new RegExp(STUDENT_2) })
+		.uncheck();
+	await assignDialog
+		.getByRole("button", { name: "Giao bài tập", exact: true })
+		.click();
+	await expect(assignDialog).toBeHidden();
+
+	const assignedList = page.locator("#assigned-list");
+	await expect(assignedList.locator("article.assign-item")).toHaveCount(2);
+	await expect(assignedList).toContainText(LONG_PROMPT_1);
+	await expect(assignedList).toContainText(LONG_PROMPT_2);
+	await expect(assignedList).toContainText("Giao 1/2 HV");
+
+	// 5. Kiểm tra hình học trên 5 viewports (bao gồm 1440/1280 cột 50% và 375/320 màn nhỏ) × 2 theme Light/Dark
+	const potDirEnv = process.env.POT_SCREENSHOT_DIR;
+	const potIssueNum = process.env.POT_ISSUE_NUM || "assigned-layout";
+	const potDir = potDirEnv ? resolve(REPO_ROOT, potDirEnv) : null;
+	if (potDir) {
+		mkdirSync(potDir, { recursive: true });
+	}
+
+	const viewports = [
+		{ name: "1440x900", width: 1440, height: 900, capture: true },
+		{ name: "1280x800", width: 1280, height: 800, capture: true },
+		{ name: "768x1024", width: 768, height: 1024, capture: true },
+		{ name: "375x812", width: 375, height: 812, capture: true },
+		{ name: "320x812", width: 320, height: 812, capture: false },
+	] as const;
+
+	const assignedSection = page.locator("section", {
+		hasText: "Bài đã giao lớp này",
+	});
+
+	for (const vp of viewports) {
+		await page.setViewportSize({ width: vp.width, height: vp.height });
+		for (const theme of ["light", "dark"] as const) {
+			await page.evaluate((t) => {
+				if (t === "dark") {
+					window.localStorage.setItem("theme", "dark");
+					document.documentElement.classList.add("dark");
+				} else {
+					window.localStorage.removeItem("theme");
+					document.documentElement.classList.remove("dark");
+				}
+			}, theme);
+
+			await assignedSection.scrollIntoViewIfNeeded();
+
+			const metrics = await page.evaluate(() => {
+				const docOverflow =
+					document.documentElement.scrollWidth > window.innerWidth;
+				const list = document.querySelector("#assigned-list");
+				const listOverflow = list
+					? list.scrollWidth > list.clientWidth + 1
+					: true;
+				const items = Array.from(
+					document.querySelectorAll("article.assign-item"),
+				);
+
+				const overlaps = (a: DOMRect, b: DOMRect) =>
+					a.left < b.right - 1 &&
+					a.right > b.left + 1 &&
+					a.top < b.bottom - 1 &&
+					a.bottom > b.top + 1;
+
+				const itemErrors: string[] = [];
+				for (const item of items) {
+					if (item.scrollWidth > item.clientWidth + 1) {
+						itemErrors.push(
+							`item overflow ${item.scrollWidth} > ${item.clientWidth}`,
+						);
+					}
+					const title = item.querySelector('[data-testid^="assign-title-"]');
+					const meta = item.querySelector('[data-testid^="assign-meta-"]');
+					const tags = item.querySelector('[data-testid^="assign-tags-"]');
+					const progress = item.querySelector(
+						'[data-testid^="assign-progress-"]',
+					);
+					const chevron = item.querySelector("svg.lucide-chevron-down");
+					if (!title || !meta || !tags || !progress || !chevron) {
+						itemErrors.push("missing expected layout element");
+						continue;
+					}
+					const titleStyle = window.getComputedStyle(title);
+					if (titleStyle.textOverflow === "ellipsis") {
+						itemErrors.push("title still has text-overflow: ellipsis");
+					}
+					if (title.scrollWidth > title.clientWidth + 1) {
+						itemErrors.push(
+							`title overflow ${title.scrollWidth} > ${title.clientWidth}`,
+						);
+					}
+					const progressRect = progress.getBoundingClientRect();
+					if (progressRect.height < 4 || progressRect.width <= 20) {
+						itemErrors.push(
+							`progress bar hidden or too small (${progressRect.width}x${progressRect.height})`,
+						);
+					}
+
+					const rects = [
+						{ name: "title", rect: title.getBoundingClientRect() },
+						{ name: "meta", rect: meta.getBoundingClientRect() },
+						{ name: "tags", rect: tags.getBoundingClientRect() },
+						{ name: "progress", rect: progressRect },
+						{ name: "chevron", rect: chevron.getBoundingClientRect() },
+					];
+					for (let i = 0; i < rects.length; i++) {
+						for (let j = i + 1; j < rects.length; j++) {
+							const a = rects[i];
+							const b = rects[j];
+							if (a && b && overlaps(a.rect, b.rect)) {
+								itemErrors.push(`overlap between ${a.name} and ${b.name}`);
+							}
+						}
+					}
+				}
+				return {
+					docOverflow,
+					listOverflow,
+					itemCount: items.length,
+					itemErrors,
+				};
+			});
+
+			expect(metrics.docOverflow).toBe(false);
+			expect(metrics.listOverflow).toBe(false);
+			expect(metrics.itemCount).toBe(2);
+			expect(metrics.itemErrors).toEqual([]);
+
+			if (potDir && vp.capture) {
+				await page.screenshot({
+					path: resolve(
+						potDir,
+						`${potIssueNum}-teacher-assigned-layout-${vp.name}-${theme}.png`,
+					),
+				});
+			}
+		}
+	}
+
+	await page.evaluate(() => {
+		window.localStorage.removeItem("theme");
+		document.documentElement.classList.remove("dark");
+	});
+});
