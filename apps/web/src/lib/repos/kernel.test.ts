@@ -876,6 +876,18 @@ describe("kernelCommand", () => {
 			body: { deckIds: ["d-1"], groupId: null },
 		});
 	});
+
+	test("delete-vocab-decks-bulk posts deckIds to delete-bulk endpoint", () => {
+		expect(
+			kernelCommand({
+				type: "delete-vocab-decks-bulk",
+				payload: { deckIds: ["d-1", "d-2"] },
+			}),
+		).toEqual({
+			path: "/api/kernel/vocab/decks/delete-bulk",
+			body: { deckIds: ["d-1", "d-2"] },
+		});
+	});
 });
 
 describe("classifyWriteFailure", () => {

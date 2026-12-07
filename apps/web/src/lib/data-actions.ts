@@ -398,6 +398,13 @@ export type KernelAction =
 			deckId: string;
 	  }
 	| {
+			/** Xoá hàng loạt tối đa 50 bộ từ vựng (deck + words + cards + suggestions trong 1 db.batch server-side). */
+			type: "delete-vocab-decks-bulk";
+			payload: {
+				deckIds: string[];
+			};
+	  }
+	| {
 			/** Tạo mới hoặc cập nhật một từ vựng trong deck (id optional). */
 			type: "upsert-vocab-word";
 			payload: {

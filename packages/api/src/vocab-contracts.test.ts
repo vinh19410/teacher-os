@@ -2,10 +2,13 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
 	normalizeVocabGroupName,
+	VOCAB_DECK_BULK_DELETE_MAX,
 	VOCAB_DECK_BULK_GROUP_MAX,
 	VOCAB_DURATION_MAX_MS,
 	VOCAB_ERROR_CODES,
 	vocabAnswerSchema,
+	vocabDeckBulkDeleteResponseSchema,
+	vocabDeckBulkDeleteSchema,
 	vocabDeckBulkGroupResponseSchema,
 	vocabDeckBulkGroupSchema,
 	vocabDeckCloneSchema,
@@ -1360,5 +1363,64 @@ describe("vocab contracts (.strict() and boundary validation)", () => {
 		expect(VOCAB_ERROR_CODES.IMAGE_ALREADY_EXISTS).toBe(
 			"VOCAB_IMAGE_ALREADY_EXISTS",
 		);
+	});
+
+	it("validates vocabDeckBulkDeleteSchema and vocabDeckBulkDeleteResponseSchema", () => {
+		expect(VOCAB_DECK_BULK_DELETE_MAX).toBe(50);
+
+		const parsed = vocabDeckBulkDeleteSchema.safeParse({
+			deckIds: [" deck-1 ", "deck-2"],
+		});
+		expect(parsed.success).toBe(true);
+		if (parsed.success) {
+			expect(parsed.data).toEqual({
+				deckIds: ["deck-1", "deck-2"],
+			});
+		}
+
+		expect(
+			vocabDeckBulkDeleteSchema.safeParse({
+				deckIds: Array.from({ length: 50 }, (_, i) => `deck-${i}`),
+			}).success,
+		).toBe(true);
+
+		expect(vocabDeckBulkDeleteSchema.safeParse({ deckIds: [] }).success).toBe(
+			false,
+		);
+		expect(
+			vocabDeckBulkDeleteSchema.safeParse({
+				deckIds: Array.from({ length: 51 }, (_, i) => `deck-${i}`),
+			}).success,
+		).toBe(false);
+		expect(
+			vocabDeckBulkDeleteSchema.safeParse({ deckIds: ["   "] }).success,
+		).toBe(false);
+		expect(
+			vocabDeckBulkDeleteSchema.safeParse({ deckIds: ["a".repeat(129)] })
+				.success,
+		).toBe(false);
+		expect(
+			vocabDeckBulkDeleteSchema.safeParse({
+				deckIds: ["deck-1"],
+				extra: true,
+			}).success,
+		).toBe(false);
+
+		expect(
+			vocabDeckBulkDeleteResponseSchema.safeParse({ deleted: 0 }).success,
+		).toBe(true);
+		expect(
+			vocabDeckBulkDeleteResponseSchema.safeParse({ deleted: 50 }).success,
+		).toBe(true);
+		expect(
+			vocabDeckBulkDeleteResponseSchema.safeParse({ deleted: -1 }).success,
+		).toBe(false);
+		expect(
+			vocabDeckBulkDeleteResponseSchema.safeParse({ deleted: 1.5 }).success,
+		).toBe(false);
+		expect(
+			vocabDeckBulkDeleteResponseSchema.safeParse({ deleted: 1, extra: true })
+				.success,
+		).toBe(false);
 	});
 });
