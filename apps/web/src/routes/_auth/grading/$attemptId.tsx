@@ -21,6 +21,7 @@ import { StatusTag } from "@/components/assignments/status-tag";
 import { AiDraftPanel } from "@/components/grading/ai-draft-panel";
 import { AutoSubmissionView } from "@/components/grading/auto-submission-view";
 import { GradeForm } from "@/components/grading/grade-form";
+import { PublishGradeConfirmModal } from "@/components/grading/publish-grade-confirm-modal";
 import { SubmissionView } from "@/components/grading/submission-view";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -187,7 +188,14 @@ function GradingRoute() {
 		},
 	});
 	const queryClient = useQueryClient();
-	const [savedAt, setSavedAt] = useState<string | null>(null);
+	const [savedState, setSavedState] = useState<{
+		at: string;
+		kind: "draft" | "published" | "updated";
+	} | null>(null);
+	const [pendingPublish, setPendingPublish] = useState<{
+		input: QuizGradeInput;
+		version: number | null;
+	} | null>(null);
 	/** Band tổng sống — GradeForm tính từ 4 slider rồi đẩy lên để PageHead
 	 * render con số lớn (design `Grading`). */
 	const [overall, setOverall] = useState("—");
@@ -220,26 +228,44 @@ function GradingRoute() {
 	const mutation = useMutation({
 		mutationFn: (input: Parameters<typeof saveGrade>[1]) =>
 			saveGrade(attemptId, input),
+		onMutate() {
+			setSavedState(null);
+		},
 		onSuccess(grade) {
+			let wasPublished = false;
+			let hadNullDraft = false;
 			queryClient.setQueryData(
 				gradingQueryKey(attemptId),
-				(old: TeacherAttemptReview | undefined) =>
-					!old || isAutoSubmission(old)
-						? old
-						: {
-								...old,
-								grade,
-								// Chốt trả bài → draft sang published ngay trong cache
-								// (server đã ghi cùng batch).
-								aiDraft: old.aiDraft
-									? {
-											...old.aiDraft,
-											status: "published" as const,
-											publishedAt: new Date().toISOString(),
-										}
-									: null,
-							},
+				(old: TeacherAttemptReview | undefined) => {
+					if (!old || isAutoSubmission(old)) return old;
+					wasPublished = old.grade !== null;
+					hadNullDraft = old.aiDraft === null;
+					return {
+						...old,
+						grade,
+						// Gửi/cập nhật điểm → draft sang published + version + 1 ngay trong cache
+						// (khớp server để lần sửa điểm tiếp theo không bị kẹt 409).
+						aiDraft: old.aiDraft
+							? {
+									...old.aiDraft,
+									status: "published" as const,
+									version: old.aiDraft.version + 1,
+									publishedAt: grade.gradedAt,
+									reviewedScores: grade.scores,
+									reviewedFeedback: grade.feedback,
+								}
+							: null,
+					};
+				},
 			);
+			setPendingPublish(null);
+			if (hadNullDraft) {
+				// Nếu `aiDraft` từng là `null` khi mở trang (nhưng AI vừa chèn v1 trước
+				// khi publish), refetch ngầm để đồng bộ `aiDraft.version` mới nhất.
+				void queryClient.invalidateQueries({
+					queryKey: gradingQueryKey(attemptId),
+				});
+			}
 			// Tab Bài tập (kernel snapshot) phải thấy tag "Đã chấm · Band X" mới.
 			void queryClient.invalidateQueries({
 				queryKey: kernelQueryKey,
@@ -253,11 +279,15 @@ function GradingRoute() {
 			void queryClient.invalidateQueries({
 				queryKey: remindersBaseQueryKey,
 			});
-			setSavedAt(grade.gradedAt);
+			setSavedState({
+				at: grade.gradedAt,
+				kind: wasPublished ? "updated" : "published",
+			});
 		},
 		onError(loadError, variables) {
 			on401Reauth(loadError);
 			if (isVersionConflict(loadError)) {
+				setPendingPublish(null);
 				setPreservedEdit({
 					scores: variables.scores,
 					feedback: variables.feedback,
@@ -267,13 +297,14 @@ function GradingRoute() {
 		},
 	});
 
-	/** "Lưu bản nháp" (TOS-30): PATCH draft với version đang thấy — server
-	 * lệch version → 409 E-011 (chống lưu đè). */
+	/** "Lưu nháp": PATCH draft với version đang thấy (0 khi chưa có draft) —
+	 * server lệch version → 409 E-011 (chống lưu đè). */
 	const draftMutation = useMutation({
-		mutationFn: (input: {
-			patch: Parameters<typeof saveDraft>[1];
-			version: number;
-		}) => saveDraft(attemptId, { ...input.patch, version: input.version }),
+		mutationFn: (input: { patch: Parameters<typeof saveDraft>[1] }) =>
+			saveDraft(attemptId, input.patch),
+		onMutate() {
+			setSavedState(null);
+		},
 		onSuccess(view: AiGradingDraftView) {
 			queryClient.setQueryData(
 				gradingQueryKey(attemptId),
@@ -283,7 +314,7 @@ function GradingRoute() {
 			void queryClient.invalidateQueries({
 				queryKey: gradingQueueQueryKey,
 			});
-			setSavedAt(new Date().toISOString());
+			setSavedState({ at: new Date().toISOString(), kind: "draft" });
 		},
 		onError(loadError, variables) {
 			on401Reauth(loadError);
@@ -421,27 +452,37 @@ function GradingRoute() {
 			: isHttpError(mutation.error) && mutation.error.status === 403
 				? "Chỉ Giáo viên đứng lớp được chốt trả bài."
 				: saveError;
-	/** GradeForm điền điểm ĐÃ CÔNG BỐ khi có (`data.grade`) — chỉ bài chưa
-	 * chốt mới điền sẵn từ nháp rà → điểm gợi ý AI (code review #478: sau
-	 * publish, điền điểm AI sẽ mời giáo viên ghi đè điểm cuối). */
+	/** GradeForm điền điểm ĐÃ CÔNG BỐ khi có (`data.grade`). Khi đang rà soát
+	 * (`teacher_reviewing`), tin tuyệt đối bản nháp giáo viên đã lưu để không hồi
+	 * sinh nhận xét AI nếu giáo viên đã chủ động xóa trắng. */
 	const draft = data.aiDraft ?? null;
 	const draftInitialGrade =
 		data.grade ??
 		(draft
 			? {
-					scores: draft.reviewedScores ?? draft.aiScores ?? {},
-					feedback: draft.reviewedFeedback || draft.aiFeedback,
+					scores:
+						draft.status === "teacher_reviewing"
+							? (draft.reviewedScores ?? {})
+							: (draft.reviewedScores ?? draft.aiScores ?? {}),
+					feedback:
+						draft.status === "teacher_reviewing"
+							? draft.reviewedFeedback
+							: draft.reviewedFeedback || draft.aiFeedback,
 					band: 0,
 					gradedAt: draft.publishedAt ?? "",
 				}
 			: null);
-	/** Draft `published` là terminal — form quay về luồng chấm tay thường. */
+	/** Draft `published` là terminal cho luồng nháp — form hiển thị điểm đã công bố. */
 	const draftActive = draft !== null && draft.status !== "published";
 	const draftError = draftMutation.error
 		? isHttpError(draftMutation.error)
 			? draftMutation.error.status === 409
-				? `${AI_GRADING_CONFLICT_CODE} · ${AI_GRADING_E011_MESSAGE}`
-				: "Bài không có bản nháp AI để lưu."
+				? isVersionConflict(draftMutation.error)
+					? `${AI_GRADING_CONFLICT_CODE} · ${AI_GRADING_E011_MESSAGE}`
+					: "Bài đã được gửi điểm hoặc AI đang chấm — tải lại trang để xem bản mới nhất."
+				: draftMutation.error.status === 403
+					? "Bạn không có quyền lưu bản nháp bài này."
+					: "Không lưu được bản nháp. Thử lại."
 			: (draftMutation.error.message ?? null)
 		: null;
 
@@ -518,7 +559,7 @@ function GradingRoute() {
 					/>
 				</Card>
 				<div className="flex flex-col gap-6">
-					{AI_ENABLED && draft !== null && (
+					{AI_ENABLED && draft !== null && draft.gradingMode !== "manual" && (
 						<AiDraftPanel
 							draft={draft}
 							skill={data.skill}
@@ -548,18 +589,20 @@ function GradingRoute() {
 								Nội dung bạn vừa chỉnh được giữ lại để đối chiếu hoặc chép sang
 								bản mới nhất:
 							</p>
-							<dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
-								{Object.entries(preservedEdit.scores).map(([key, val]) => (
-									<div key={key} className="flex justify-between gap-2">
-										<dt className="text-muted-foreground">
-											{criterionLabel(data.skill, key as never, data.part)}
-										</dt>
-										<dd className="font-semibold tabular-nums">
-											{val.toFixed(1)}
-										</dd>
-									</div>
-								))}
-							</dl>
+							{Object.keys(preservedEdit.scores).length > 0 && (
+								<dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
+									{Object.entries(preservedEdit.scores).map(([key, val]) => (
+										<div key={key} className="flex justify-between gap-2">
+											<dt className="text-muted-foreground">
+												{criterionLabel(data.skill, key as never, data.part)}
+											</dt>
+											<dd className="font-semibold tabular-nums">
+												{val.toFixed(1)}
+											</dd>
+										</div>
+									))}
+								</dl>
+							)}
 							{preservedEdit.feedback.length > 0 && (
 								<blockquote className="border-warn/40 border-l-2 pl-3 text-foreground text-sm">
 									{preservedEdit.feedback}
@@ -578,28 +621,64 @@ function GradingRoute() {
 							part={data.part}
 							initial={draftInitialGrade}
 							saving={mutation.isPending}
-							error={mutation.error ? friendlySaveError : null}
-							savedAt={savedAt}
+							error={
+								pendingPublish === null && mutation.error
+									? friendlySaveError
+									: null
+							}
+							savedAt={savedState?.at ?? null}
+							savedKind={savedState?.kind ?? "published"}
 							onOverallChange={setOverall}
 							canPublish={canPublish}
-							onSave={(input) =>
-								mutation.mutate(
-									draft !== null ? { ...input, version: draft.version } : input,
-								)
-							}
-							draftMode={draftActive}
+							isPublished={data.grade !== null}
+							hasExistingDraft={draft?.status === "teacher_reviewing"}
+							aiProcessing={draft?.status === "ai_processing"}
+							onSave={(input) => {
+								mutation.reset();
+								setPendingPublish({
+									input,
+									version: draft ? draft.version : null,
+								});
+							}}
 							savingDraft={draftMutation.isPending}
 							draftError={draftMutation.error ? draftError : null}
 							onSaveDraft={(input) =>
 								draftMutation.mutate({
-									patch: { ...input, version: draft?.version ?? 1 },
-									version: draft?.version ?? 1,
+									patch: { ...input, version: draft ? draft.version : 0 },
 								})
 							}
 						/>
 					</Card>
 				</div>
 			</div>
+			<PublishGradeConfirmModal
+				open={pendingPublish !== null}
+				isUpdate={data.grade !== null}
+				studentName={data.student.name}
+				title={data.title}
+				skill={data.skill}
+				part={data.part}
+				payload={pendingPublish?.input ?? null}
+				annotationCount={data.annotations?.length ?? 0}
+				submitting={mutation.isPending}
+				error={
+					pendingPublish !== null && mutation.error ? friendlySaveError : null
+				}
+				onCancel={() => {
+					if (!mutation.isPending) {
+						mutation.reset();
+						setPendingPublish(null);
+					}
+				}}
+				onConfirm={() => {
+					if (!pendingPublish || mutation.isPending) return;
+					mutation.mutate(
+						pendingPublish.version !== null
+							? { ...pendingPublish.input, version: pendingPublish.version }
+							: pendingPublish.input,
+					);
+				}}
+			/>
 			<Modal
 				open={conflictOpen}
 				onClose={() => setConflictOpen(false)}

@@ -113,7 +113,7 @@ describe("GradeForm (#319)", () => {
 		}
 		expect(onOverallChange).toHaveBeenCalledWith("—");
 		expect(
-			(screen.getByRole("button", { name: "Lưu điểm" }) as HTMLButtonElement)
+			(screen.getByRole("button", { name: "Gửi điểm" }) as HTMLButtonElement)
 				.disabled,
 		).toBe(true);
 	});
@@ -166,7 +166,7 @@ describe("GradeForm (#319)", () => {
 				onOverallChange={onOverallChange}
 			/>,
 		);
-		const save = screen.getByRole("button", { name: "Lưu điểm" });
+		const save = screen.getByRole("button", { name: "Gửi điểm" });
 		expect((save as HTMLButtonElement).disabled).toBe(true);
 		expect(onOverallChange).toHaveBeenCalledWith("—");
 	});
@@ -187,7 +187,7 @@ describe("GradeForm (#319)", () => {
 		);
 		choose({ task: "6", coherence: "6.5", lexical: "6", grammar: "6.5" });
 		expect(onOverallChange).toHaveBeenLastCalledWith("6.5");
-		const save = screen.getByRole("button", { name: "Lưu điểm" });
+		const save = screen.getByRole("button", { name: "Gửi điểm" });
 		expect((save as HTMLButtonElement).disabled).toBe(false);
 	});
 
@@ -205,7 +205,7 @@ describe("GradeForm (#319)", () => {
 			/>,
 		);
 		choose({ task: "6", coherence: "6.5", lexical: "6", grammar: "6.5" });
-		fireEvent.click(screen.getByRole("button", { name: "Lưu điểm" }));
+		fireEvent.click(screen.getByRole("button", { name: "Gửi điểm" }));
 		expect(onSave).toHaveBeenCalledTimes(1);
 		expect(onSave).toHaveBeenCalledWith({
 			scores: { task: 6, coherence: 6.5, lexical: 6, grammar: 6.5 },
@@ -239,7 +239,7 @@ describe("GradeForm (#319)", () => {
 		expect(
 			(document.getElementById("grade-feedback") as HTMLTextAreaElement).value,
 		).toBe("Tốt");
-		const save = screen.getByRole("button", { name: "Lưu điểm" });
+		const save = screen.getByRole("button", { name: "Gửi điểm" });
 		expect((save as HTMLButtonElement).disabled).toBe(false);
 	});
 
@@ -277,10 +277,10 @@ describe("GradeForm (#319)", () => {
 				onSave={() => {}}
 			/>,
 		);
-		expect(screen.getByRole("button", { name: "Đang lưu…" })).toBeTruthy();
+		expect(screen.getByRole("button", { name: "Đang gửi điểm…" })).toBeTruthy();
 	});
 
-	test("TOS-33: TA (canPublish=false) khóa nút Chốt trả bài kèm tooltip nhưng vẫn Lưu bản nháp được", () => {
+	test("TOS-33: TA (canPublish=false) khóa nút Gửi điểm kèm tooltip nhưng vẫn Lưu nháp dang dở được", () => {
 		const onSave = vi.fn();
 		const onSaveDraft = vi.fn();
 		render(
@@ -288,8 +288,8 @@ describe("GradeForm (#319)", () => {
 				skill="writing"
 				part="task2"
 				initial={{
-					scores: { task: 6, coherence: 6.5, lexical: 6, grammar: 6 },
-					band: 6,
+					scores: { task: 6 },
+					band: 0,
 					feedback: "Nháp",
 					gradedAt: "",
 				}}
@@ -297,7 +297,6 @@ describe("GradeForm (#319)", () => {
 				error={null}
 				savedAt={null}
 				onSave={onSave}
-				draftMode={true}
 				canPublish={false}
 				onSaveDraft={onSaveDraft}
 			/>,
@@ -310,7 +309,10 @@ describe("GradeForm (#319)", () => {
 		);
 		expect(draftBtn.disabled).toBe(false);
 		fireEvent.click(draftBtn);
-		expect(onSaveDraft).toHaveBeenCalledTimes(1);
+		expect(onSaveDraft).toHaveBeenCalledWith({
+			scores: { task: 6 },
+			feedback: "Nháp",
+		});
 		fireEvent.click(publishBtn);
 		expect(onSave).not.toHaveBeenCalled();
 	});
@@ -343,7 +345,7 @@ describe("GradeForm (#319)", () => {
 		expect(form.getAttribute("aria-busy")).toBe("true");
 	});
 
-	test("savingDraft=true khóa inputs và disable nút Chốt trả bài khi draft mode (#615)", () => {
+	test("savingDraft=true khóa inputs và disable nút Gửi điểm (#615)", () => {
 		render(
 			<GradeForm
 				skill="writing"
@@ -355,7 +357,6 @@ describe("GradeForm (#319)", () => {
 					gradedAt: "",
 				}}
 				saving={false}
-				draftMode={true}
 				savingDraft={true}
 				canPublish={true}
 				error={null}
@@ -403,5 +404,87 @@ describe("GradeForm (#319)", () => {
 		const slider = sliderFor("task");
 		fireEvent.change(slider, { target: { value: "8" } });
 		expect(slider.value).toBe("6");
+	});
+
+	test("chấm dang dở (1-3 tiêu chí hoặc chỉ nhận xét) bật nút Lưu nháp nhưng khóa nút Gửi điểm; form trống hoàn toàn khóa Lưu nháp", () => {
+		const onSaveDraft = vi.fn();
+		render(
+			<GradeForm
+				skill="writing"
+				part="task2"
+				initial={null}
+				saving={false}
+				error={null}
+				savedAt={null}
+				onSave={() => {}}
+				onSaveDraft={onSaveDraft}
+			/>,
+		);
+		const draftBtn = screen.getByTestId("save-draft") as HTMLButtonElement;
+		const publishBtn = screen.getByTestId("publish-grade") as HTMLButtonElement;
+		expect(draftBtn.disabled).toBe(true);
+		expect(publishBtn.disabled).toBe(true);
+		expect(screen.getByTestId("publish-incomplete-hint")).toBeTruthy();
+
+		fireEvent.change(sliderFor("task"), { target: { value: "6.5" } });
+		fireEvent.change(screen.getByLabelText("Nhận xét cho học viên"), {
+			target: { value: "Đang chấm phần mở bài." },
+		});
+		expect(draftBtn.disabled).toBe(false);
+		expect(publishBtn.disabled).toBe(true);
+
+		fireEvent.click(draftBtn);
+		expect(onSaveDraft).toHaveBeenCalledWith({
+			scores: { task: 6.5 },
+			feedback: "Đang chấm phần mở bài.",
+		});
+	});
+
+	test("hasExistingDraft hiển thị draft-status-banner và aiProcessing khoá Lưu nháp; isPublished ẩn Lưu nháp và đổi nhãn Cập nhật điểm", () => {
+		render(
+			<GradeForm
+				skill="writing"
+				part="task2"
+				initial={null}
+				saving={false}
+				error={null}
+				savedAt="2026-12-07T08:00:00.000Z"
+				savedKind="draft"
+				hasExistingDraft={true}
+				aiProcessing={true}
+				onSave={() => {}}
+				onSaveDraft={() => {}}
+			/>,
+		);
+		expect(screen.getByTestId("draft-status-banner")).toBeTruthy();
+		expect(screen.getByTestId("grade-saved").textContent).toContain(
+			"Đã lưu nháp",
+		);
+		expect(
+			(screen.getByTestId("save-draft") as HTMLButtonElement).disabled,
+		).toBe(true);
+		cleanup();
+
+		render(
+			<GradeForm
+				skill="writing"
+				part="task2"
+				initial={{
+					scores: { task: 7, coherence: 7, lexical: 7, grammar: 7 },
+					band: 7,
+					feedback: "Đã gửi.",
+					gradedAt: "2026-12-07T08:00:00.000Z",
+				}}
+				saving={false}
+				isPublished={true}
+				error={null}
+				savedAt={null}
+				onSave={() => {}}
+				onSaveDraft={() => {}}
+			/>,
+		);
+		expect(screen.queryByTestId("save-draft")).toBeNull();
+		expect(screen.queryByTestId("draft-status-banner")).toBeNull();
+		expect(screen.getByRole("button", { name: "Cập nhật điểm" })).toBeTruthy();
 	});
 });
