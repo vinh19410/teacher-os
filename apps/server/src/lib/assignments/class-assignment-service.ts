@@ -1,5 +1,7 @@
 import {
+	CLASS_ASSIGNMENT_ERROR_CODES,
 	CLASS_ERROR_CODES,
+	type ClassAssignmentRecallResponse,
 	type ClassAssignmentTargetScope,
 	TIME_REGEX,
 } from "@teacher-os/api/contracts";
@@ -8,6 +10,7 @@ import {
 	vietnamDateTimeMs,
 	vietnamTodayISO,
 } from "@teacher-os/api/vietnam-date";
+import { aiGradingDraft } from "@teacher-os/db/schema/ai-grading-draft";
 import { assignmentPrompt } from "@teacher-os/db/schema/assignment-prompt";
 import { classTable } from "@teacher-os/db/schema/class";
 import {
@@ -17,8 +20,10 @@ import {
 import { classSession } from "@teacher-os/db/schema/class-session";
 import { enrollment } from "@teacher-os/db/schema/enrollment";
 import { lesson } from "@teacher-os/db/schema/lesson";
+import { notificationRecord } from "@teacher-os/db/schema/notification-record";
 import { holidaySessionShift } from "@teacher-os/db/schema/organization-holiday";
 import { quizAttempt } from "@teacher-os/db/schema/quiz-attempt";
+import { quizAttemptAnnotation } from "@teacher-os/db/schema/quiz-attempt-annotation";
 import { syllabusLesson, syllabusModule } from "@teacher-os/db/schema/syllabus";
 import {
 	and,
@@ -29,11 +34,13 @@ import {
 	isNotNull,
 	isNull,
 	notLike,
+	or,
 	type SQL,
 	sql,
 } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import type { Db } from "../../app";
+import type { MediaStore } from "../media-store";
 import {
 	emitNotifications,
 	type NotificationDeps,
@@ -62,6 +69,8 @@ export const CLASS_ASSIGNMENT_SERVICE_CODES = {
 	ROSTER_LIMIT_EXCEEDED: "ROSTER_LIMIT_EXCEEDED",
 	ASSIGNMENT_LIMIT_REACHED: "ASSIGNMENT_LIMIT_REACHED",
 	DUPLICATE_SESSION_ASSIGNMENT: "DUPLICATE_SESSION_ASSIGNMENT",
+	ASSIGNMENT_NOT_FOUND: CLASS_ASSIGNMENT_ERROR_CODES.NOT_FOUND,
+	ASSIGNMENT_HAS_SUBMISSIONS: CLASS_ASSIGNMENT_ERROR_CODES.HAS_SUBMISSIONS,
 } as const;
 
 export type ClassAssignmentAssignabilityStatus =
@@ -1558,6 +1567,214 @@ export async function createClassAssignment(
 			assignedStudentCount: notifiedStudentIds.length,
 			notifiedStudentCount: enqueued.createdIds.length,
 			warnings,
+		},
+	};
+}
+
+/**
+ * Thu hồi một lượt giao bài tập thường (`class_study_pack_id IS NULL`) khi chưa
+ * có học viên nào nộp bài. Chạy toàn bộ xoá bản nháp/target/thông báo/lượt giao
+ * trong 1 `db.batch` gắn `canRecallGuard` để chống TOCTOU nếu học viên vừa nộp
+ * song song; dọn Speaking media trên R2 qua `runInBackground` nếu có.
+ */
+export async function recallClassAssignment(
+	db: Db,
+	orgId: string,
+	classId: string,
+	assignmentId: string,
+	deps?: {
+		getMediaStore?: () => MediaStore | undefined;
+		runInBackground?: (promise: Promise<unknown>) => void;
+	},
+): Promise<ClassAssignmentServiceResult<ClassAssignmentRecallResponse>> {
+	const canRecallGuard = sql`(
+		EXISTS (
+			SELECT 1 FROM ${classAssignment} ca_g
+			WHERE ca_g.id = ${assignmentId}
+				AND ca_g.class_id = ${classId}
+				AND ca_g.org_id = ${orgId}
+				AND ca_g.class_study_pack_id IS NULL
+		)
+		AND NOT EXISTS (
+			SELECT 1 FROM ${classAssignmentTarget} cat_g
+			WHERE cat_g.org_id = ${orgId}
+				AND cat_g.assignment_id = ${assignmentId}
+				AND cat_g.submitted_at IS NOT NULL
+				AND cat_g.student_id NOT LIKE 'demo-student:%'
+		)
+		AND NOT EXISTS (
+			SELECT 1 FROM ${quizAttempt} qa_g
+			WHERE qa_g.org_id = ${orgId}
+				AND qa_g.assignment_id = ${assignmentId}
+				AND qa_g.mode = 'assignment'
+				AND qa_g.status = 'submitted'
+				AND qa_g.student_id NOT LIKE 'demo-student:%'
+		)
+	)`;
+
+	const attemptIdsSubquery = db
+		.select({ id: quizAttempt.id })
+		.from(quizAttempt)
+		.where(
+			and(
+				eq(quizAttempt.orgId, orgId),
+				eq(quizAttempt.assignmentId, assignmentId),
+				eq(quizAttempt.mode, "assignment"),
+			),
+		);
+
+	const batchResults = await db.batch([
+		db
+			.delete(quizAttemptAnnotation)
+			.where(
+				and(
+					eq(quizAttemptAnnotation.orgId, orgId),
+					inArray(quizAttemptAnnotation.attemptId, attemptIdsSubquery),
+					canRecallGuard,
+				),
+			),
+		db
+			.delete(aiGradingDraft)
+			.where(
+				and(
+					eq(aiGradingDraft.orgId, orgId),
+					inArray(aiGradingDraft.attemptId, attemptIdsSubquery),
+					canRecallGuard,
+				),
+			),
+		db
+			.delete(quizAttempt)
+			.where(
+				and(
+					eq(quizAttempt.orgId, orgId),
+					eq(quizAttempt.assignmentId, assignmentId),
+					eq(quizAttempt.mode, "assignment"),
+					canRecallGuard,
+				),
+			)
+			.returning({
+				id: quizAttempt.id,
+				studentId: quizAttempt.studentId,
+				mediaKey: quizAttempt.mediaKey,
+			}),
+		db
+			.delete(classAssignmentTarget)
+			.where(
+				and(
+					eq(classAssignmentTarget.orgId, orgId),
+					eq(classAssignmentTarget.assignmentId, assignmentId),
+					canRecallGuard,
+				),
+			),
+		db
+			.delete(notificationRecord)
+			.where(
+				and(
+					eq(notificationRecord.orgId, orgId),
+					eq(notificationRecord.eventType, "assignment_published"),
+					eq(notificationRecord.refType, "class_assignment"),
+					eq(notificationRecord.refId, assignmentId),
+					or(
+						inArray(notificationRecord.status, ["queued", "failed"]),
+						sql`instr(',' || ${notificationRecord.channels} || ',', ',email,') = 0`,
+					),
+					canRecallGuard,
+				),
+			),
+		db
+			.update(notificationRecord)
+			.set({ channels: "email" })
+			.where(
+				and(
+					eq(notificationRecord.orgId, orgId),
+					eq(notificationRecord.eventType, "assignment_published"),
+					eq(notificationRecord.refType, "class_assignment"),
+					eq(notificationRecord.refId, assignmentId),
+					inArray(notificationRecord.status, ["sent", "read"]),
+					sql`instr(',' || ${notificationRecord.channels} || ',', ',in_app,') > 0`,
+					sql`instr(',' || ${notificationRecord.channels} || ',', ',email,') > 0`,
+					canRecallGuard,
+				),
+			),
+		db
+			.delete(classAssignment)
+			.where(
+				and(
+					eq(classAssignment.id, assignmentId),
+					eq(classAssignment.classId, classId),
+					eq(classAssignment.orgId, orgId),
+					isNull(classAssignment.classStudyPackId),
+					canRecallGuard,
+				),
+			)
+			.returning({ id: classAssignment.id }),
+	]);
+
+	const deletedAssignments =
+		(batchResults[6] as Array<{ id: string }> | undefined) ?? [];
+	if (deletedAssignments.length === 0) {
+		const [existing] = await db
+			.select({ id: classAssignment.id })
+			.from(classAssignment)
+			.where(
+				and(
+					eq(classAssignment.id, assignmentId),
+					eq(classAssignment.classId, classId),
+					eq(classAssignment.orgId, orgId),
+					isNull(classAssignment.classStudyPackId),
+				),
+			)
+			.limit(1);
+		if (!existing) {
+			return {
+				ok: false,
+				status: 404,
+				error: "assignment not found",
+				code: CLASS_ASSIGNMENT_SERVICE_CODES.ASSIGNMENT_NOT_FOUND,
+			};
+		}
+		return {
+			ok: false,
+			status: 409,
+			error: "assignment already has submissions",
+			code: CLASS_ASSIGNMENT_SERVICE_CODES.ASSIGNMENT_HAS_SUBMISSIONS,
+		};
+	}
+
+	const deletedAttempts =
+		(batchResults[2] as
+			| Array<{ id: string; studentId: string; mediaKey: string | null }>
+			| undefined) ?? [];
+	const deletedDraftCount = deletedAttempts.filter(
+		(row) => !row.studentId.startsWith("demo-student:"),
+	).length;
+	const mediaKeys = deletedAttempts
+		.map((row) => row.mediaKey)
+		.filter((key): key is string => typeof key === "string" && key.length > 0);
+	const store = deps?.getMediaStore?.();
+	if (store && mediaKeys.length > 0) {
+		const cleanupWork = Promise.allSettled(
+			mediaKeys.map((key) =>
+				store.delete(key).catch((error: unknown) => {
+					console.error("[class-assignment] recall media cleanup failed", {
+						key,
+						error,
+					});
+				}),
+			),
+		);
+		if (deps?.runInBackground) {
+			deps.runInBackground(cleanupWork);
+		} else {
+			await cleanupWork;
+		}
+	}
+
+	return {
+		ok: true,
+		data: {
+			id: assignmentId,
+			deletedDraftCount,
 		},
 	};
 }

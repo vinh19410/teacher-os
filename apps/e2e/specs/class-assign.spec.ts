@@ -1286,3 +1286,421 @@ test("assigned homework section displays full titles, metadata, tags, and progre
 		document.documentElement.classList.remove("dark");
 	});
 });
+
+test("#1217: recall unsubmitted duplicate assignment from class detail and bank history without blocking submitted or losing prompt", async ({
+	page,
+	browser,
+	request,
+}) => {
+	const CLASS_NAME = "IELTS Bridge W5";
+	const STUDENT_1 = "Minh Anh Recall";
+	const STUDENT_2 = "Gia Bảo Recall";
+	const PROMPT_DUP =
+		"IELTS Bridge W5 · Writing Practice 1 – Advantages of Technology";
+	const PROMPT_SUBMITTED =
+		"IELTS Bridge W5 · Writing Homework – Technology & Education";
+	const DAY_LABELS = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"] as const;
+	const todayLabel = DAY_LABELS[vnWeekdayMon0(isoInDaysFromTodayVN(0))];
+
+	const teacherEmail = await signUpViaApi(page);
+	const st1Email = `recall-st1-${Date.now()}-${Math.random().toString(36).slice(2, 6)}@student.local`;
+	await seedStudent({
+		teacherEmail,
+		name: STUDENT_1,
+		email: st1Email,
+		onboarded: true,
+	});
+	await seedStudent({ teacherEmail, name: STUDENT_2 });
+	await seedUserViaE2e(request, {
+		email: st1Email,
+		name: STUDENT_1,
+		role: "student",
+		emailVerified: true,
+	});
+
+	// 1. Tạo lớp có lịch hôm nay + thêm & kích hoạt 2 học viên
+	await page.getByText("Lớp học", { exact: true }).first().click();
+	await page.getByRole("button", { name: "+ Tạo lớp" }).click();
+	const classDialog = page.getByRole("dialog");
+	await classDialog.getByLabel("Tên lớp *").fill(CLASS_NAME);
+	await classDialog
+		.getByRole("button", { name: "Writing", exact: true })
+		.click();
+	await classDialog
+		.getByRole("button", { name: todayLabel, exact: true })
+		.click();
+	await classDialog
+		.getByRole("button", { name: "Tạo lớp", exact: true })
+		.click();
+	await expect(classDialog).toBeHidden();
+
+	await page.getByText(CLASS_NAME).click();
+	await expect(page).toHaveURL(/\/classes\/[a-zA-Z0-9_-]+$/);
+	const classUrl = page.url();
+
+	await page.getByRole("tab", { name: "Học viên", exact: true }).click();
+	for (const studentName of [STUDENT_1, STUDENT_2]) {
+		await page.getByRole("button", { name: "+ Thêm học viên vào lớp" }).click();
+		const enrollDialog = page.getByRole("dialog");
+		await enrollDialog.getByRole("option", { name: studentName }).click();
+		await enrollDialog
+			.getByRole("button", { name: "Lưu", exact: true })
+			.click();
+		await expect(enrollDialog).toBeHidden();
+	}
+	// Kích hoạt STUDENT_2 (STUDENT_1 onboarded nhưng enrollment vẫn cần kích hoạt 2 lượt nếu chưa active)
+	while ((await page.getByRole("button", { name: "Kích hoạt" }).count()) > 0) {
+		await page.getByRole("button", { name: "Kích hoạt" }).first().click();
+		const confirmModal = page
+			.getByRole("dialog")
+			.filter({ hasText: "Kích hoạt học viên?" });
+		await expect(confirmModal).toBeVisible();
+		await confirmModal.getByRole("button", { name: "Kích hoạt" }).click();
+		await expect(confirmModal).toBeHidden();
+	}
+
+	// 2. Tạo 2 đề sẵn sàng trong Ngân hàng bài tập
+	for (const promptTitle of [PROMPT_DUP, PROMPT_SUBMITTED]) {
+		await page.goto("/teacher/assignments/new");
+		await selectWritingTask2(page);
+		await page.getByLabel("Tiêu đề").fill(promptTitle);
+		await fillRichEditor(
+			page,
+			"Nội dung đề",
+			`Write an academic paragraph for ${promptTitle}.`,
+		);
+		await page
+			.getByRole("button", { name: "Lưu vào ngân hàng" })
+			.first()
+			.click();
+		await expect(
+			page.getByRole("heading", { name: "Đã thêm vào ngân hàng" }),
+		).toBeVisible();
+	}
+
+	// 3. Giao PROMPT_DUP 2 lần (lượt trùng 0/2) + PROMPT_SUBMITTED 1 lần
+	await page.goto(classUrl);
+	await page
+		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
+		.click();
+
+	async function assignPrompt(promptTitle: string, isFirst: boolean) {
+		await page
+			.getByRole("button", {
+				name: isFirst ? "Giao bài tập" : "+ Giao bài tập",
+				exact: true,
+			})
+			.click();
+		const assignDialog = page.getByRole("dialog", {
+			name: new RegExp(`Giao bài tập · ${CLASS_NAME}`),
+		});
+		await expect(assignDialog).toBeVisible();
+		await assignDialog.getByLabel("Tìm đề sẵn sàng").fill(promptTitle);
+		await assignDialog
+			.getByRole("button", { name: new RegExp(promptTitle) })
+			.click();
+		const createResPromise = page.waitForResponse(
+			(r) =>
+				r.url().includes("/api/classes/") &&
+				r.url().endsWith("/assignments") &&
+				r.request().method() === "POST",
+		);
+		await assignDialog
+			.getByRole("button", { name: "Giao bài tập", exact: true })
+			.click();
+		const createRes = await createResPromise;
+		expect(createRes.status()).toBe(201);
+		const body = (await createRes.json()) as { id: string };
+		await expect(assignDialog).toBeHidden();
+		return body.id;
+	}
+
+	const dup1Id = await assignPrompt(PROMPT_DUP, true);
+	const dup2Id = await assignPrompt(PROMPT_DUP, false);
+	const submittedAssignmentId = await assignPrompt(PROMPT_SUBMITTED, false);
+
+	// 4. Học viên tạo bản nháp in_progress ở dup2Id và nộp bài ở submittedAssignmentId
+	const studentContext = await browser.newContext({ baseURL: LMS_ORIGIN });
+	try {
+		const signInRes = await studentContext.request.post(
+			`${API_ORIGIN}/api/auth/sign-in/email`,
+			{
+				headers: {
+					"Content-Type": "application/json",
+					Origin: LMS_ORIGIN,
+				},
+				data: {
+					email: st1Email,
+					password: "password-8chars",
+				},
+			},
+		);
+		expect(signInRes.status()).toBe(200);
+
+		const dup1BeforeRes = await studentContext.request.get(
+			`${API_ORIGIN}/api/student/assignments/${dup1Id}/quiz`,
+			{ headers: { Origin: LMS_ORIGIN } },
+		);
+		expect(dup1BeforeRes.status()).toBe(200);
+
+		const startDraftRes = await studentContext.request.post(
+			`${API_ORIGIN}/api/student/assignments/${dup2Id}/quiz/start`,
+			{
+				headers: {
+					"Content-Type": "application/json",
+					Origin: LMS_ORIGIN,
+				},
+				data: {},
+			},
+		);
+		expect(startDraftRes.status()).toBe(201);
+
+		const startSubmitRes = await studentContext.request.post(
+			`${API_ORIGIN}/api/student/assignments/${submittedAssignmentId}/quiz/start`,
+			{
+				headers: {
+					"Content-Type": "application/json",
+					Origin: LMS_ORIGIN,
+				},
+				data: {},
+			},
+		);
+		expect(startSubmitRes.status()).toBe(201);
+		const { attemptId: submittedAttemptId } = (await startSubmitRes.json()) as {
+			attemptId: string;
+		};
+		const submitRes = await studentContext.request.post(
+			`${API_ORIGIN}/api/student/attempts/${submittedAttemptId}/submit`,
+			{
+				headers: {
+					"Content-Type": "application/json",
+					Origin: LMS_ORIGIN,
+				},
+				data: {},
+			},
+		);
+		expect(submitRes.status()).toBe(200);
+
+		// 5. Reload lớp → kiểm tra nút "Thu hồi" chỉ hiện trên 2 lượt 0/2, ẩn ở 1/2
+		await page.reload();
+		await page
+			.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
+			.click();
+		const assignedList = page.locator("#assigned-list");
+		await expect(assignedList.locator("article.assign-item")).toHaveCount(3);
+		await expect(
+			assignedList.getByTestId(`recall-assignment-btn-${dup1Id}`),
+		).toBeVisible();
+		await expect(
+			assignedList.getByTestId(`recall-assignment-btn-${dup2Id}`),
+		).toBeVisible();
+		await expect(
+			assignedList.getByTestId(
+				`recall-assignment-btn-${submittedAssignmentId}`,
+			),
+		).toHaveCount(0);
+
+		// Kiểm tra reflow 4 viewport × 2 theme Light/Dark + chụp 6 ảnh POT danh sách
+		const capturePot = process.env.CAPTURE_POT_1217 === "1";
+		const potDir = resolve(REPO_ROOT, "plans/reports");
+		if (capturePot) {
+			mkdirSync(potDir, { recursive: true });
+		}
+		const assignedSection = page.locator("section", {
+			hasText: "Bài đã giao lớp này",
+		});
+
+		for (const vp of [
+			{ name: "1440x900", width: 1440, height: 900, capture: true },
+			{ name: "768x1024", width: 768, height: 1024, capture: true },
+			{ name: "375x812", width: 375, height: 812, capture: true },
+			{ name: "320x812", width: 320, height: 812, capture: false },
+		] as const) {
+			await page.setViewportSize({ width: vp.width, height: vp.height });
+			for (const theme of ["light", "dark"] as const) {
+				await page.evaluate((t) => {
+					if (t === "dark") {
+						window.localStorage.setItem("theme", "dark");
+						document.documentElement.classList.add("dark");
+					} else {
+						window.localStorage.removeItem("theme");
+						document.documentElement.classList.remove("dark");
+					}
+				}, theme);
+
+				await assignedSection.scrollIntoViewIfNeeded();
+				const metrics = await page.evaluate(() => {
+					const docOverflow =
+						document.documentElement.scrollWidth > window.innerWidth;
+					const list = document.querySelector("#assigned-list");
+					const listOverflow = list
+						? list.scrollWidth > list.clientWidth + 1
+						: true;
+					const overlaps = (a: DOMRect, b: DOMRect) =>
+						a.left < b.right - 1 &&
+						a.right > b.left + 1 &&
+						a.top < b.bottom - 1 &&
+						a.bottom > b.top + 1;
+
+					const itemErrors: string[] = [];
+					for (const item of document.querySelectorAll("article.assign-item")) {
+						if (item.scrollWidth > item.clientWidth + 1) {
+							itemErrors.push(
+								`item overflow ${item.scrollWidth} > ${item.clientWidth}`,
+							);
+						}
+						const title = item.querySelector('[data-testid^="assign-title-"]');
+						const meta = item.querySelector('[data-testid^="assign-meta-"]');
+						const tags = item.querySelector('[data-testid^="assign-tags-"]');
+						const progress = item.querySelector(
+							'[data-testid^="assign-progress-"]',
+						);
+						const chevron = item.querySelector("svg.lucide-chevron-down");
+						const recallBtn = item.querySelector(
+							'[data-testid^="recall-assignment-btn-"]',
+						);
+						if (!title || !meta || !tags || !progress || !chevron) {
+							itemErrors.push("missing expected layout element");
+							continue;
+						}
+						const rects = [
+							{ name: "title", rect: title.getBoundingClientRect() },
+							{ name: "meta", rect: meta.getBoundingClientRect() },
+							{ name: "tags", rect: tags.getBoundingClientRect() },
+							{ name: "progress", rect: progress.getBoundingClientRect() },
+							{ name: "chevron", rect: chevron.getBoundingClientRect() },
+							...(recallBtn
+								? [{ name: "recall", rect: recallBtn.getBoundingClientRect() }]
+								: []),
+						];
+						for (let i = 0; i < rects.length; i++) {
+							for (let j = i + 1; j < rects.length; j++) {
+								const a = rects[i];
+								const b = rects[j];
+								if (a && b && overlaps(a.rect, b.rect)) {
+									itemErrors.push(`overlap between ${a.name} and ${b.name}`);
+								}
+							}
+						}
+					}
+					return { docOverflow, listOverflow, itemErrors };
+				});
+
+				expect(metrics.docOverflow).toBe(false);
+				expect(metrics.listOverflow).toBe(false);
+				expect(metrics.itemErrors).toEqual([]);
+
+				if (capturePot && vp.capture) {
+					await page.screenshot({
+						path: resolve(potDir, `1217-recall-list-${vp.name}-${theme}.png`),
+					});
+				}
+			}
+		}
+
+		// Reset theme -> mở modal xác nhận thu hồi lượt có bản nháp & chụp ảnh Light/Dark 1440×900
+		await page.evaluate(() => {
+			window.localStorage.removeItem("theme");
+			document.documentElement.classList.remove("dark");
+		});
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await assignedList.getByTestId(`recall-assignment-btn-${dup2Id}`).click();
+		const recallDialog = page.getByRole("dialog", {
+			name: "Thu hồi bài tập đã giao?",
+		});
+		await expect(recallDialog).toBeVisible();
+		await expect(recallDialog).toContainText("1 học viên đang làm dở");
+
+		if (capturePot) {
+			for (const theme of ["light", "dark"] as const) {
+				await page.evaluate((t) => {
+					if (t === "dark") {
+						window.localStorage.setItem("theme", "dark");
+						document.documentElement.classList.add("dark");
+					} else {
+						window.localStorage.removeItem("theme");
+						document.documentElement.classList.remove("dark");
+					}
+				}, theme);
+				await page.screenshot({
+					path: resolve(potDir, `1217-recall-modal-1440x900-${theme}.png`),
+				});
+			}
+			await page.evaluate(() => {
+				window.localStorage.removeItem("theme");
+				document.documentElement.classList.remove("dark");
+			});
+		}
+
+		// 6. Xác nhận thu hồi dup2Id → mất ở danh sách lớp + Student API 404, dup1Id giữ nguyên
+		const deleteDup2Promise = page.waitForResponse(
+			(r) =>
+				r.url().includes(`/assignments/${dup2Id}`) &&
+				r.request().method() === "DELETE",
+		);
+		await recallDialog
+			.getByRole("button", { name: "Thu hồi bài tập", exact: true })
+			.click();
+		const deleteDup2Res = await deleteDup2Promise;
+		expect(deleteDup2Res.status()).toBe(200);
+		await expect(recallDialog).toBeHidden();
+
+		await expect(assignedList.locator("article.assign-item")).toHaveCount(2);
+		await expect(
+			assignedList.getByTestId(`recall-assignment-btn-${dup2Id}`),
+		).toHaveCount(0);
+		await expect(
+			assignedList.getByTestId(`recall-assignment-btn-${dup1Id}`),
+		).toBeVisible();
+		await expect(assignedList).toContainText("1/2 đã nộp");
+
+		const dup2StudentRes = await studentContext.request.get(
+			`${API_ORIGIN}/api/student/assignments/${dup2Id}/quiz`,
+			{ headers: { Origin: LMS_ORIGIN } },
+		);
+		expect(dup2StudentRes.status()).toBe(404);
+		const dup1StudentRes = await studentContext.request.get(
+			`${API_ORIGIN}/api/student/assignments/${dup1Id}/quiz`,
+			{ headers: { Origin: LMS_ORIGIN } },
+		);
+		expect(dup1StudentRes.status()).toBe(200);
+
+		const overviewRes = await studentContext.request.get(
+			`${API_ORIGIN}/api/student/overview`,
+			{ headers: { Origin: LMS_ORIGIN } },
+		);
+		expect(overviewRes.status()).toBe(200);
+		const overviewJson = await overviewRes.text();
+		expect(overviewJson).not.toContain(dup2Id);
+		expect(overviewJson).toContain(dup1Id);
+		expect(overviewJson).toContain(submittedAssignmentId);
+
+		// 7. Thu hồi bản trùng còn lại từ /assignments -> tab Lịch sử giao; đề gốc vẫn còn trong Ngân hàng đề
+		await page.goto("/teacher/assignments");
+		await page.getByRole("button", { name: new RegExp(PROMPT_DUP) }).click();
+		await page.getByRole("tab", { name: /Lịch sử giao/ }).click();
+		const historyRecallBtn = page.getByTestId(`history-recall-btn-${dup1Id}`);
+		await expect(historyRecallBtn).toBeVisible();
+		await historyRecallBtn.click();
+
+		const historyRecallDialog = page.getByRole("dialog", {
+			name: "Thu hồi bài tập đã giao?",
+		});
+		await expect(historyRecallDialog).toBeVisible();
+		const deleteDup1Promise = page.waitForResponse(
+			(r) =>
+				r.url().includes(`/assignments/${dup1Id}`) &&
+				r.request().method() === "DELETE",
+		);
+		await historyRecallDialog
+			.getByRole("button", { name: "Thu hồi bài tập", exact: true })
+			.click();
+		const deleteDup1Res = await deleteDup1Promise;
+		expect(deleteDup1Res.status()).toBe(200);
+		await expect(historyRecallDialog).toBeHidden();
+		await expect(page.getByText("Chưa giao cho lớp nào")).toBeVisible();
+		await expect(page.getByRole("heading", { name: PROMPT_DUP })).toBeVisible();
+	} finally {
+		await studentContext.close();
+	}
+});

@@ -999,5 +999,119 @@ describe("SessionMaterialsModal", () => {
 				name: "Giao bài từ ngân hàng đề",
 			}),
 		).toBeNull();
+		expect(
+			within(taAssigned).queryByTestId("session-recall-btn-ca-ta-1"),
+		).toBeNull();
+	});
+
+	it("shows Thu hồi on 0-submitted session assignment, hides on submitted (incl. flip-first attemptId), stacks confirm modal and sends DELETE", async () => {
+		const deletedRequests: string[] = [];
+		startKernelServer(
+			snapshotFixture({ viewer: { role: "teacher", canAccessFinance: false } }),
+			(req) => {
+				if (
+					req.method === "GET" &&
+					req.path === "/api/classes/cl-1/sessions/2026-11-10/materials"
+				) {
+					return { status: 200, body: { items: [] } };
+				}
+				if (
+					req.method === "DELETE" &&
+					req.path === "/api/classes/cl-1/assignments/ca-sess-0"
+				) {
+					deletedRequests.push(req.path);
+					return {
+						status: 200,
+						body: { id: "ca-sess-0", deletedDraftCount: 0 },
+					};
+				}
+				return undefined;
+			},
+		);
+
+		renderWithKernel(
+			<SessionMaterialsModal
+				classId="cl-1"
+				className="IELTS 7.0 Tối"
+				dateISO="2026-11-10"
+				sessionLabel="10/11"
+				sessionAssignments={[
+					{
+						id: "ca-sess-0",
+						classId: "cl-1",
+						promptId: "p-1",
+						title: "Session Unsubmitted",
+						due: "2026-11-22",
+						sessionDate: "2026-11-10",
+						note: "",
+						createdAt: "2026-11-01T00:00:00Z",
+						targets: [{ studentId: "st-1", submittedAt: null }],
+					},
+					{
+						id: "ca-sess-sub",
+						classId: "cl-1",
+						promptId: "p-2",
+						title: "Session Submitted Flip",
+						due: "2026-11-22",
+						sessionDate: "2026-11-10",
+						note: "",
+						createdAt: "2026-11-01T00:00:00Z",
+						targets: [
+							{
+								studentId: "st-1",
+								submittedAt: null,
+								attemptId: "att-1",
+							},
+						],
+					},
+				]}
+				onClose={vi.fn()}
+			/>,
+		);
+
+		const parentDialog = await screen.findByRole("dialog", {
+			name: "Tài liệu buổi 10/11",
+		});
+		expect(
+			within(parentDialog).getByTestId("session-recall-btn-ca-sess-0"),
+		).toBeTruthy();
+		expect(
+			within(parentDialog).queryByTestId("session-recall-btn-ca-sess-sub"),
+		).toBeNull();
+
+		fireEvent.click(
+			within(parentDialog).getByTestId("session-recall-btn-ca-sess-0"),
+		);
+		const confirmDialog = await screen.findByRole("dialog", {
+			name: "Thu hồi bài tập đã giao?",
+		});
+		expect(confirmDialog.textContent).toContain("Lớp IELTS 7.0 Tối");
+
+		// Escape closes only topmost confirm modal, keeping SessionMaterialsModal open
+		fireEvent.keyDown(document, { key: "Escape" });
+		await waitFor(() => {
+			expect(
+				screen.queryByRole("dialog", { name: "Thu hồi bài tập đã giao?" }),
+			).toBeNull();
+		});
+		expect(
+			screen.getByRole("dialog", { name: "Tài liệu buổi 10/11" }),
+		).toBeTruthy();
+
+		// Re-open and confirm
+		fireEvent.click(
+			within(parentDialog).getByTestId("session-recall-btn-ca-sess-0"),
+		);
+		const confirmDialog2 = await screen.findByRole("dialog", {
+			name: "Thu hồi bài tập đã giao?",
+		});
+		fireEvent.click(
+			within(confirmDialog2).getByRole("button", { name: "Thu hồi bài tập" }),
+		);
+		await waitFor(() => {
+			expect(deletedRequests).toEqual([
+				"/api/classes/cl-1/assignments/ca-sess-0",
+			]);
+		});
 	});
 });

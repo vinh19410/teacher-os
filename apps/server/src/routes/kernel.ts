@@ -103,7 +103,10 @@ import { type Context, Hono } from "hono";
 import type { z } from "zod";
 import type { Db, KernelCtx } from "../app";
 import type { AiGrader } from "../lib/ai-grading/grader";
-import { createClassAssignment } from "../lib/assignments/class-assignment-service";
+import {
+	createClassAssignment,
+	recallClassAssignment,
+} from "../lib/assignments/class-assignment-service";
 import { applyAttendanceChanges } from "../lib/attendance-service";
 import { formatSenderName } from "../lib/brand";
 import { isManualClass } from "../lib/class-mode";
@@ -2400,6 +2403,30 @@ export function kernelRoutes(deps: {
 		}
 
 		return c.json({ id: assignmentId, added: actuallyAddedIds.length });
+	});
+
+	kernel.delete("/classes/:id/assignments/:assignmentId", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		if (ctx.role !== undefined && !canPublishGrade(ctx.role)) {
+			return c.json({ error: "forbidden", code: "FORBIDDEN" }, 403);
+		}
+		const classId = c.req.param("id");
+		const assignmentId = c.req.param("assignmentId");
+		const result = await recallClassAssignment(
+			deps.getDb(),
+			ctx.orgId,
+			classId,
+			assignmentId,
+			{
+				getMediaStore: deps.getMediaStore,
+				runInBackground: deps.runInBackground,
+			},
+		);
+		if (!result.ok) {
+			return c.json({ error: result.error, code: result.code }, result.status);
+		}
+		return c.json(result.data, 200);
 	});
 
 	kernel.get("/classes", async (c) => {
