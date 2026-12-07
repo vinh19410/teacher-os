@@ -10,6 +10,7 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import type { Db } from "../app";
 import { notifyNewLead } from "../lib/lead-notify";
+import { resolveMailer } from "../lib/notifications/emit";
 import { resolveLeadTargetOrg } from "../lib/resolve-lead-org";
 
 /**
@@ -356,7 +357,7 @@ export function publicLeadRoutes(deps: PublicLeadRouteDeps) {
 		};
 		const delivery = notifyNewLead({
 			db,
-			mailer: deps.mailer,
+			mailer: resolveMailer(deps),
 			orgId: leadOrgId,
 			lead: row,
 			appOrigin: deps.appOrigin,

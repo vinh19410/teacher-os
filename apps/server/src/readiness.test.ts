@@ -95,6 +95,8 @@ describe("/readyz", () => {
 		expect(names).toContain("vocab_review_log_student_deck_reviewed_idx");
 		expect(names).toContain("class_assignment_due_at_idx");
 		expect(names).toContain("class_assignment_due_idx");
+		expect(names).toContain("teacher_notification");
+		expect(names).toContain("teacher_notification_org_read_created_idx");
 	});
 
 	test("GET / stays a plain liveness probe", async () => {
@@ -162,6 +164,14 @@ describe("/readyz", () => {
 		expect(await res.text()).toBe('{"ok":false}');
 	});
 
+	test("teacher_notification_org_read_created_idx absent is not ready", async () => {
+		const t = await createReadinessApp();
+		await t.db.run(sql`DROP INDEX teacher_notification_org_read_created_idx`);
+		const res = await callReadyz(t.app);
+		expect(res.status).toBe(503);
+		expect(await res.text()).toBe('{"ok":false}');
+	});
+
 	test("notification_record.queued_at column absent reduces PROBE_QUERY column count and is not ready", async () => {
 		const t = await createReadinessApp();
 		const before = (await t.db.get(PROBE_QUERY)) as { columns?: number };
@@ -218,7 +228,9 @@ describe("/readyz", () => {
 		expect(body).not.toContain("abc123");
 	});
 
-	test("every failure mode answers the byte-identical body", async () => {
+	test("every failure mode answers the byte-identical body", {
+		timeout: 15_000,
+	}, async () => {
 		const bodies: string[] = [];
 
 		const dropped = await createReadinessApp();

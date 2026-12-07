@@ -1,14 +1,11 @@
 import { waitUntil } from "cloudflare:workers";
 import { type Auth, type CreateAuthInput, createAuth } from "@teacher-os/auth";
 import type { Mailer } from "@teacher-os/auth/mail/mailer";
-import {
-	createLogMailer,
-	createResendMailer,
-} from "@teacher-os/auth/mail/mailer";
 import { createDb } from "@teacher-os/db";
 import { env } from "@teacher-os/env/server";
 import { buildApp, type Db, type MediaStore, type RecordingStore } from "./app";
 import { createAiProviders } from "./lib/ai-gate";
+import { resolveServerMailer } from "./lib/mail-factory";
 import type { PlacementAiGrader } from "./lib/placement-ai/grader";
 import { createPlacementAiGrader } from "./lib/placement-ai/openai-grader";
 import type { QuizExplanationGenerator } from "./lib/quiz-explanation/generator";
@@ -69,25 +66,18 @@ let quizExplanationGenerator: QuizExplanationGenerator | null | undefined;
 let vocabImageGenerator: VocabImageGenerator | null | undefined;
 
 // Plan TOS-21 (#454): mailer memoized riêng, dùng chung cho createAuth lẫn
-// buildApp (AppDeps.mailer). Giữ nguyên check MAILER_IMPL + cảnh báo log-only.
+// buildApp (AppDeps.mailer). Giữ nguyên check MAILER_IMPL + hybrid Cloudflare Email.
 let mailer: Mailer | undefined;
 const getMailer = (): Mailer => {
 	if (mailer) return mailer;
-	if (env.MAILER_IMPL === "resend" && !env.RESEND_API_KEY) {
-		throw new Error("RESEND_API_KEY is required when MAILER_IMPL=resend");
-	}
-	if (env.MAILER_IMPL !== "resend") {
-		console.error(
-			"[mail] MAILER is in LOG-ONLY mode — verification emails are NOT being sent. Set MAILER_IMPL=resend + RESEND_API_KEY to enable.",
-		);
-	}
-	mailer =
-		env.MAILER_IMPL === "resend"
-			? createResendMailer({
-					apiKey: env.RESEND_API_KEY,
-					from: env.MAIL_FROM,
-				})
-			: createLogMailer();
+	mailer = resolveServerMailer({
+		mailerImpl: env.MAILER_IMPL,
+		mailFrom: env.MAIL_FROM,
+		resendApiKey: env.RESEND_API_KEY,
+		emailBinding: env.EMAIL,
+		cloudflareEmailFrom: env.CLOUDFLARE_EMAIL_FROM,
+		cloudflareVerifiedAddresses: env.CLOUDFLARE_EMAIL_VERIFIED_ADDRESSES,
+	});
 	return mailer;
 };
 

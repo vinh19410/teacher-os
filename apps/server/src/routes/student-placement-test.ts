@@ -44,6 +44,10 @@ import {
 	emitNotifications,
 	notificationDepsFrom,
 } from "../lib/notifications/emit";
+import {
+	buildStudentPlacementNotification,
+	emitTeacherSubmissionNotification,
+} from "../lib/notifications/teacher-submission-notify";
 import { placementSubmittedEvent } from "../lib/notifications/templates";
 import { type PeekedStream, peekStream } from "../lib/peek-stream";
 import type { PlacementAiGrader } from "../lib/placement-ai/grader";
@@ -80,6 +84,7 @@ export interface StudentPlacementTestRouteDeps extends StudentRouteDeps {
 	getLibraryAudioStore?(): MediaStore | undefined;
 	getPlacementAiGrader?(): PlacementAiGrader | undefined;
 	mailer?: Parameters<typeof emitNotifications>[0]["mailer"];
+	appOrigin?: string;
 	studentOrigin?: Parameters<typeof emitNotifications>[0]["studentOrigin"];
 	notificationRetryDelaysMs?: number[];
 	notificationSendIntervalMs?: number;
@@ -772,6 +777,16 @@ export function studentPlacementTestRoutes(
 		await emitNotifications(notificationDepsFrom(deps), orgId, [
 			placementSubmittedEvent({ submissionId, studentId: s.id }),
 		]);
+
+		await emitTeacherSubmissionNotification(
+			deps,
+			buildStudentPlacementNotification({
+				orgId,
+				submissionId,
+				studentId: s.id,
+				studentName: s.name,
+			}),
+		);
 
 		if (
 			submit.writingText.trim().length > 0 &&

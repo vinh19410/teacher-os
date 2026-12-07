@@ -4,6 +4,7 @@ import {
 	PROD_APP_DOMAIN,
 	PROD_PROFILE_DOMAIN,
 	resolveAssumeEmailVerified,
+	resolveCloudflareEmailConfig,
 	resolveDomainTopology,
 	resolveLeadOrigins,
 	resolveStudentPracticeEnabled,
@@ -386,6 +387,66 @@ describe("resolveZoomHostUser", () => {
 			"teacher@example.com extra",
 		]) {
 			expect(() => resolveZoomHostUser(bad)).toThrow(/Invalid ZOOM_HOST_USER/);
+		}
+	});
+});
+
+describe("resolveCloudflareEmailConfig", () => {
+	test("defaults empty/whitespace mailerImpl to log and disables binding when unconfigured", () => {
+		expect(resolveCloudflareEmailConfig({})).toEqual({
+			mailerImpl: "log",
+			from: "",
+			verifiedAddresses: "",
+			attachSendEmailBinding: false,
+		});
+		expect(
+			resolveCloudflareEmailConfig({
+				mailerImpl: "   ",
+				from: "  ",
+				verifiedAddresses: " , ",
+			}),
+		).toEqual({
+			mailerImpl: "log",
+			from: "",
+			verifiedAddresses: "",
+			attachSendEmailBinding: false,
+		});
+	});
+
+	test("attaches binding and normalizes verified addresses when CLOUDFLARE_EMAIL_FROM is set", () => {
+		expect(
+			resolveCloudflareEmailConfig({
+				mailerImpl: "resend",
+				from: '  "Cô Mỹ" <notify@msmy.io.vn>  ',
+				verifiedAddresses:
+					" Teacher@msmy.io.vn , owner@msmy.io.vn,teacher@msmy.io.vn ",
+			}),
+		).toEqual({
+			mailerImpl: "resend",
+			from: '"Cô Mỹ" <notify@msmy.io.vn>',
+			verifiedAddresses: "teacher@msmy.io.vn,owner@msmy.io.vn",
+			attachSendEmailBinding: true,
+		});
+	});
+
+	test("fails loud when mailerImpl is cloudflare without from, invalid mailerImpl, or malformed from", () => {
+		expect(() =>
+			resolveCloudflareEmailConfig({ mailerImpl: "cloudflare", from: "" }),
+		).toThrow(/CLOUDFLARE_EMAIL_FROM/);
+
+		expect(() =>
+			resolveCloudflareEmailConfig({ mailerImpl: "smtp", from: "" }),
+		).toThrow(/Invalid MAILER_IMPL/);
+
+		for (const badFrom of [
+			"not-an-email",
+			"Cô Mỹ <bad>",
+			"Cô Mỹ <a@b.vn",
+			"a@.b.com",
+		]) {
+			expect(() =>
+				resolveCloudflareEmailConfig({ mailerImpl: "log", from: badFrom }),
+			).toThrow(/CLOUDFLARE_EMAIL_FROM/);
 		}
 	});
 });

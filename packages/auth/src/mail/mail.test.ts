@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { composeFrom, createLogMailer, createResendMailer } from "./mailer";
+import {
+	composeFrom,
+	createCloudflareEmailMailer,
+	createHybridMailer,
+	createLogMailer,
+	createResendMailer,
+	parseCloudflareFrom,
+	parseEmailAddressList,
+} from "./mailer";
 import { resetPasswordEmailTemplate } from "./reset-password-email-template";
 import { verificationEmailTemplate } from "./verification-email-template";
 
@@ -385,5 +393,197 @@ describe("replyTo + fromName (plan TOS-21 D5)", () => {
 			}),
 		).rejects.toThrow("resend send failed: 429 rate limited");
 		expect(fetchMock).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe("Cloudflare Email Service & Hybrid Mailer", () => {
+	test("parseEmailAddressList chuẩn hóa dấu phẩy, khoảng trắng, lowercase và loại trùng", () => {
+		expect(
+			parseEmailAddressList(
+				" Teacher@Example.com , , owner@example.com,teacher@example.com ",
+			),
+		).toEqual(["teacher@example.com", "owner@example.com"]);
+		expect(parseEmailAddressList("")).toEqual([]);
+		expect(parseEmailAddressList(undefined)).toEqual([]);
+	});
+
+	test("parseCloudflareFrom trả plain string khi không có name và object {email,name} khi có name", () => {
+		expect(parseCloudflareFrom("notify@msmy.io.vn")).toBe("notify@msmy.io.vn");
+		expect(parseCloudflareFrom('"Cô Mỹ" <notify@msmy.io.vn>')).toEqual({
+			email: "notify@msmy.io.vn",
+			name: "Cô Mỹ",
+		});
+		expect(
+			parseCloudflareFrom("notify@msmy.io.vn", "Alpha\r\nBcc: evil@x.test"),
+		).toEqual({
+			email: "notify@msmy.io.vn",
+			name: "AlphaBcc: evil@x.test",
+		});
+		expect(
+			parseCloudflareFrom('"Cô Mỹ" <notify@msmy.io.vn>', "Academy qua Cô Mỹ"),
+		).toEqual({
+			email: "notify@msmy.io.vn",
+			name: "Academy qua Cô Mỹ",
+		});
+		expect(() => parseCloudflareFrom("")).toThrow();
+		expect(() => parseCloudflareFrom("not-an-email")).toThrow();
+	});
+
+	test("createCloudflareEmailMailer gửi EmailMessageBuilder với X-Idempotency-Key và sanitize headers", async () => {
+		const sendMock = vi.fn().mockResolvedValue({ messageId: "cf-msg-1" });
+		const mailer = createCloudflareEmailMailer({
+			binding: { send: sendMock },
+			from: '"Cô Mỹ" <notify@msmy.io.vn>',
+			verifiedAddresses: ["teacher@msmy.io.vn"],
+		});
+
+		await mailer.send({
+			to: "Teacher@msmy.io.vn\r\n",
+			subject: "Thông báo\r\nBcc: x@y.z",
+			html: "<p>Bài nộp</p>",
+			text: "Bài nộp",
+			replyTo: "owner@msmy.io.vn\n",
+			fromName: "Trung tâm A\r\n",
+			idempotencyKey: "tn:1\n",
+		});
+
+		expect(sendMock).toHaveBeenCalledTimes(1);
+		const [payload] = sendMock.mock.calls[0];
+		expect(payload).toEqual({
+			from: { email: "notify@msmy.io.vn", name: "Trung tâm A" },
+			to: "Teacher@msmy.io.vn",
+			subject: "Thông báoBcc: x@y.z",
+			html: "<p>Bài nộp</p>",
+			text: "Bài nộp",
+			replyTo: "owner@msmy.io.vn",
+			headers: {
+				"X-Idempotency-Key": "tn:1",
+			},
+		});
+		expect(payload.headers).not.toHaveProperty("Idempotency-Key");
+	});
+
+	test("createCloudflareEmailMailer ném lỗi khi to không nằm trong verifiedAddresses khác rỗng", async () => {
+		const sendMock = vi.fn().mockResolvedValue({ messageId: "cf-msg-2" });
+		const mailer = createCloudflareEmailMailer({
+			binding: { send: sendMock },
+			from: "notify@msmy.io.vn",
+			verifiedAddresses: ["teacher@msmy.io.vn"],
+		});
+
+		await expect(
+			mailer.send({
+				to: "student@example.com",
+				subject: "Test",
+				html: "<p>Test</p>",
+				text: "Test",
+			}),
+		).rejects.toThrow(/verified/i);
+		expect(sendMock).not.toHaveBeenCalled();
+	});
+
+	test("createCloudflareEmailMailer cho phép mọi to khi verifiedAddresses rỗng và wrap lỗi binding", async () => {
+		const sendMock = vi
+			.fn()
+			.mockResolvedValueOnce({ messageId: "cf-msg-3" })
+			.mockRejectedValueOnce(new Error("E_RECIPIENT_PLAN_RESTRICTED"));
+		const mailer = createCloudflareEmailMailer({
+			binding: { send: sendMock },
+			from: "notify@msmy.io.vn",
+			verifiedAddresses: [],
+		});
+
+		await mailer.send({
+			to: "anyone@example.com",
+			subject: "Hello",
+			html: "<p>Hi</p>",
+			text: "Hi",
+		});
+		expect(sendMock).toHaveBeenCalledTimes(1);
+		expect(sendMock.mock.calls[0]?.[0]?.from).toBe("notify@msmy.io.vn");
+
+		await expect(
+			mailer.send({
+				to: "blocked@example.com",
+				subject: "Hello",
+				html: "<p>Hi</p>",
+				text: "Hi",
+			}),
+		).rejects.toThrow(
+			"cloudflare email send failed: E_RECIPIENT_PLAN_RESTRICTED",
+		);
+	});
+
+	test("createHybridMailer định tuyến verified qua Cloudflare, unverified qua primary, fallback=true khi primary thật", async () => {
+		const primarySend = vi.fn().mockResolvedValue(undefined);
+		const cfSend = vi
+			.fn()
+			.mockResolvedValueOnce(undefined)
+			.mockRejectedValueOnce(new Error("Bearer secret_123 re_abc_999 failed"));
+		const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+		const mailer = createHybridMailer({
+			primary: { send: primarySend },
+			cloudflare: { send: cfSend },
+			verifiedAddresses: ["Teacher@msmy.io.vn"],
+			fallbackOnCloudflareError: true,
+		});
+
+		await mailer.send({
+			to: "teacher@msmy.io.vn",
+			subject: "Teacher mail",
+			html: "<p>1</p>",
+			text: "1",
+		});
+		expect(cfSend).toHaveBeenCalledTimes(1);
+		expect(primarySend).not.toHaveBeenCalled();
+
+		await mailer.send({
+			to: "student@example.com",
+			subject: "Student mail",
+			html: "<p>2</p>",
+			text: "2",
+		});
+		expect(primarySend).toHaveBeenCalledTimes(1);
+		expect(cfSend).toHaveBeenCalledTimes(1);
+
+		await mailer.send({
+			to: "teacher@msmy.io.vn",
+			subject: "Fallback mail",
+			html: "<p>3</p>",
+			text: "3",
+		});
+		expect(cfSend).toHaveBeenCalledTimes(2);
+		expect(primarySend).toHaveBeenCalledTimes(2);
+		const logged = errSpy.mock.calls.flat().join(" ");
+		expect(logged).not.toContain("secret_123");
+		expect(logged).not.toContain("re_abc_999");
+		expect(logged).not.toContain("teacher@msmy.io.vn");
+
+		errSpy.mockRestore();
+	});
+
+	test("createHybridMailer với fallbackOnCloudflareError=false không fallback sang primary khi Cloudflare lỗi", async () => {
+		const primarySend = vi.fn().mockResolvedValue(undefined);
+		const cfSend = vi
+			.fn()
+			.mockRejectedValue(new Error("E_SENDER_NOT_VERIFIED"));
+
+		const mailer = createHybridMailer({
+			primary: { send: primarySend },
+			cloudflare: { send: cfSend },
+			verifiedAddresses: ["teacher@msmy.io.vn"],
+			fallbackOnCloudflareError: false,
+		});
+
+		await expect(
+			mailer.send({
+				to: "teacher@msmy.io.vn",
+				subject: "Strict",
+				html: "<p>S</p>",
+				text: "S",
+			}),
+		).rejects.toThrow("E_SENDER_NOT_VERIFIED");
+		expect(primarySend).not.toHaveBeenCalled();
 	});
 });

@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import { prepareFlatMigrations } from "./src/flat-migrations";
 import {
 	resolveAssumeEmailVerified,
+	resolveCloudflareEmailConfig,
 	resolveDomainTopology,
 	resolveLeadOrigins,
 	resolveStudentPracticeEnabled,
@@ -178,6 +179,14 @@ const studentPracticeEnabled = resolveStudentPracticeEnabled(
 // email tài khoản Zoom Pro, hoặc Zoom User ID.
 const zoomHostUser = resolveZoomHostUser(process.env.ZOOM_HOST_USER);
 
+// Cloudflare Email Service: chỉ gắn binding `EMAIL` khi đã đặt
+// CLOUDFLARE_EMAIL_FROM hoặc MAILER_IMPL=cloudflare (fail-open trước khi onboard domain).
+const cloudflareEmail = resolveCloudflareEmailConfig({
+	mailerImpl: process.env.MAILER_IMPL,
+	from: process.env.CLOUDFLARE_EMAIL_FROM,
+	verifiedAddresses: process.env.CLOUDFLARE_EMAIL_VERIFIED_ADDRESSES,
+});
+
 // Alchemy's default date moves with each release. Pinning it keeps runtime
 // behavior changes out of Alchemy upgrades, so bumping it stays its own decision.
 const WORKER_COMPATIBILITY_DATE = "2026-03-17";
@@ -290,7 +299,7 @@ export const server = Cloudflare.Worker("server", {
 		).pipe(Config.withDefault("")),
 		ZOOM_HOST_USER: zoomHostUser,
 		AUTH_ASSUME_EMAIL_VERIFIED: assumeEmailVerified ? "true" : "",
-		MAILER_IMPL: Config.String("MAILER_IMPL").pipe(Config.withDefault("log")),
+		MAILER_IMPL: cloudflareEmail.mailerImpl,
 		MAIL_FROM: Config.String("MAIL_FROM").pipe(
 			Config.withDefault('"Cô Mỹ Dạy Tiếng Anh" <onboarding@resend.dev>'),
 		),
@@ -298,6 +307,12 @@ export const server = Cloudflare.Worker("server", {
 		RESEND_API_KEY: Config.String("RESEND_API_KEY").pipe(
 			Config.withDefault(""),
 		),
+		// Cloudflare Email Service (binding `EMAIL` gắn có điều kiện khi đã cấu hình sender/impl).
+		...(cloudflareEmail.attachSendEmailBinding
+			? { EMAIL: Cloudflare.Email.SendEmail("EMAIL") }
+			: {}),
+		CLOUDFLARE_EMAIL_FROM: cloudflareEmail.from,
+		CLOUDFLARE_EMAIL_VERIFIED_ADDRESSES: cloudflareEmail.verifiedAddresses,
 		// #730: chấm nháp AI bài test đầu vào qua OpenAI. Key rỗng ⇒ grader
 		// tắt (AI_GRADING_DISABLED). Same pattern as RESEND_API_KEY —
 		// redacted conflicts with withDefault. Model rỗng ⇒ mặc định trong code.
