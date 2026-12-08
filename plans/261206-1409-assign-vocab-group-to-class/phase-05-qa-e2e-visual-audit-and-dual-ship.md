@@ -1,7 +1,7 @@
 ---
 phase: 5
 title: "Phase 5: QA Gates, E2E, Visual Audit & Dual-Stage Ship"
-status: in-progress
+status: completed
 priority: P1
 effort: "2h"
 dependencies: [2, 3, 4]

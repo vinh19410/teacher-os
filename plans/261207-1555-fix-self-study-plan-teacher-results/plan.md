@@ -46,14 +46,14 @@ Học viên nộp bài tập trong **Self Study Plan** thành công và API ch�
 | 1 | [Phase 1: Contracts and Server API](./phase-01-start.md) | Done |
 | 2 | [Phase 2: Web Modal and Back Navigation](./phase-02-web-modal-and-back-nav.md) | Done |
 | 3 | [Phase 3: E2E, Visual POT, Docs & Gates](./phase-03-e2e-visual-pot-and-docs.md) | Done |
-| 4 | [Phase 4: Review, Ship Beta PR, Merge & CI](./phase-04-review-ship-merge-and-ci.md) | In Progress |
+| 4 | [Phase 4: Review, Ship Beta PR, Merge & CI](./phase-04-review-ship-merge-and-ci.md) | Done |
 
 ## Success Criteria
 
 - [x] Từ `/classes/$classId` -> "Buổi học & luyện tập" -> "Self Study Plan", giáo viên bấm "Xem kết quả" / "Xem danh sách" mở Modal danh sách học viên với thời gian nộp, trễ hạn, điểm `Tự chấm · X/Y` (hoặc `Đã nộp` nếu flip-first thiếu score) và nút "Xem bài làm" mở `/grading/$attemptId?from=study-pack`.
 - [x] Bấm "Về Self Study Plan" trên `/grading/$attemptId?from=study-pack` quay lại đúng tab Self Study Plan và tự mở lại đúng Modal ngày học vừa xem.
 - [x] `GET /api/classes/:classId/study-packs` giữ payload O(days); số đếm trên bảng khớp 100% với danh sách học viên trong Modal (loại đồng bộ `demo-student:%`).
-- [ ] Pass toàn bộ local gates (`biome check`, `check-types`, `@teacher-os/api`, `server`, `web`), `study-pack.spec.ts` E2E, 0 lỗi reflow 1440/768/375/320px light/dark, `pnpm design:compare`, POT trên issue và merge beta PR vào `develop` với CI xanh.
+- [x] Pass toàn bộ local gates (`biome check`, `check-types`, `@teacher-os/api`, `server`, `web`), `study-pack.spec.ts` E2E, 0 lỗi reflow 1440/768/375/320px light/dark, `pnpm design:compare`, POT trên issue và merge beta PR vào `develop` với CI xanh.
 
 ## Red Team Review
 

@@ -1,7 +1,7 @@
 ---
 title: "Gán cả nhóm bộ từ vựng cho lớp học & hiển thị theo nhóm phía học viên"
 description: "Cho phép giáo viên gán trọn nhóm bộ từ vựng tự tạo (vocab_group) và trọn khóa Thư viện hệ thống (vocab_library_course, tự gom nhóm theo tên khóa) vào lớp học từ cả hai chiều (/classes/$classId và /vocab, /vocab/groups/$groupId), bỏ qua bộ từ đã có theo provenance, và giữ hiển thị gọn theo nhóm phía học viên."
-status: in-progress
+status: completed
 priority: P1
 effort: "6h"
 issue: 1182
@@ -73,7 +73,7 @@ flowchart TD
 | 2 | [Phase 2: Assign Group Modal & Hub/Detail Entry](./phase-02-assign-group-modal-and-hub-entry.md) | Completed |
 | 3 | [Phase 3: Library Dialog & Teacher Group Picker Upgrades](./phase-03-library-dialog-and-teacher-groups.md) | Completed |
 | 4 | [Phase 4: Student Overview Large-Folder Preview Guard](./phase-04-student-overview-large-folder-guard.md) | Completed |
-| 5 | [Phase 5: QA Gates, E2E, Visual Audit & Dual-Stage Ship](./phase-05-qa-e2e-visual-audit-and-dual-ship.md) | In Progress |
+| 5 | [Phase 5: QA Gates, E2E, Visual Audit & Dual-Stage Ship](./phase-05-qa-e2e-visual-audit-and-dual-ship.md) | Completed |
 
 ## Validation Log
 
@@ -122,6 +122,6 @@ flowchart TD
 - [x] Toàn bộ `pnpm exec biome check .`, `VITE_SERVER_URL=http://localhost:8000 pnpm check-types`, `pnpm test`, `VITE_STUDENT_PRACTICE_ENABLED=false pnpm --filter student build`, và `pnpm design:compare` pass 100%.
 - [x] E2E mục tiêu (`vocab-teacher-deck-clone.spec.ts`, `vocab-library-clone.spec.ts`, `vocab-deck-groups.spec.ts`) pass với port override `8100..8105`, sạch overflow 4 viewport Light/Dark.
 - [x] Local `code-reviewer` + các checkpoint `kongming` hoàn tất; `DESIGN.md` & `docs/codebase-summary.md` được cập nhật.
-- [ ] Stage 1 (Beta `develop`: PR + review + merge + CI & Deploy Staging green) hoàn tất; bàn giao `enter_plan_mode` hỏi user xử lý 3 commit ngoài phạm vi trên `origin/develop` trước Stage 2 Stable (`main`), sau đó hoàn tất Stable PR + CI/Prod Deploy + POT comment lên GitHub issue.
+- [x] Stage 1 (Beta `develop`: PR + review + merge + CI & Deploy Staging green) hoàn tất; bàn giao `enter_plan_mode` hỏi user xử lý 3 commit ngoài phạm vi trên `origin/develop` trước Stage 2 Stable (`main`), sau đó hoàn tất Stable PR + CI/Prod Deploy + POT comment lên GitHub issue.
 
 <!-- slug: assign-vocab-group-to-class -->
