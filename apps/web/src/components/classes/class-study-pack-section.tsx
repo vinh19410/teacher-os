@@ -400,29 +400,39 @@ export function ClassStudyPackSection({
 								Không còn bài tập nào trong Self Study Plan này.
 							</p>
 						) : (
-							<div className="overflow-hidden rounded-md border bg-card">
+							<div
+								data-testid="study-pack-assignments-grid"
+								className="overflow-hidden rounded-md border bg-card xl:grid xl:grid-cols-[auto_minmax(0,1fr)_auto_auto_auto_auto] xl:gap-x-4"
+							>
 								<div
 									aria-hidden="true"
-									className="hidden border-border border-b bg-muted/40 px-3 py-2 font-medium text-muted-foreground text-xs xl:grid xl:grid-cols-[minmax(8.5rem,1.1fr)_minmax(10rem,2fr)_5rem_7rem_minmax(8.5rem,1.1fr)_auto] xl:items-center xl:gap-x-3"
+									data-testid="study-pack-assignments-header"
+									className="hidden border-border border-b bg-muted/40 py-2 font-medium text-muted-foreground text-xs xl:col-span-6 xl:grid xl:grid-cols-subgrid xl:items-center"
 								>
-									<span>Ngày học</span>
-									<span>Bài tập</span>
-									<span>Kỹ năng</span>
-									<span>Trạng thái</span>
-									<span>Tiến độ nộp</span>
-									<span className="text-right">Kết quả</span>
+									<span className="whitespace-nowrap pl-3">Ngày học</span>
+									<span className="whitespace-nowrap">Bài tập</span>
+									<span className="whitespace-nowrap">Kỹ năng</span>
+									<span className="whitespace-nowrap">Trạng thái</span>
+									<span className="whitespace-nowrap">Tiến độ nộp</span>
+									<span className="whitespace-nowrap pr-3 text-right">
+										Kết quả
+									</span>
 								</div>
-								<ul className="divide-y divide-border text-sm">
+								<ul className="divide-y divide-border text-sm xl:col-span-6 xl:grid xl:grid-cols-subgrid">
 									{pack.assignments.map((item) => (
 										<li
 											key={item.assignmentId}
-											className="grid grid-cols-1 gap-2 p-3 xl:grid-cols-[minmax(8.5rem,1.1fr)_minmax(10rem,2fr)_5rem_7rem_minmax(8.5rem,1.1fr)_auto] xl:items-center xl:gap-x-3 xl:px-3 xl:py-2.5"
+											data-testid="study-pack-assignment-row"
+											className="grid grid-cols-1 gap-y-2 p-3 xl:col-span-6 xl:grid-cols-subgrid xl:items-center xl:gap-y-0 xl:px-0 xl:py-2.5"
 										>
 											<div className="flex flex-wrap items-center justify-between gap-2 xl:contents">
-												<span className="font-medium tabular-nums xl:whitespace-nowrap">
+												<span
+													data-col="date"
+													className="font-medium tabular-nums xl:whitespace-nowrap xl:pl-3"
+												>
 													Ngày {item.dayIndex} — {fmtDue(item.date)}
 												</span>
-												<span className="xl:order-4">
+												<span data-col="status" className="xl:order-4">
 													<Badge
 														variant={item.isReleased ? "success" : "warn"}
 														dot
@@ -431,25 +441,37 @@ export function ClassStudyPackSection({
 													</Badge>
 												</span>
 											</div>
-											<div className="min-w-0 break-words font-medium text-foreground xl:order-2 xl:font-normal">
+											<div
+												data-col="title"
+												className="min-w-0 break-words font-medium text-foreground xl:order-2 xl:font-normal"
+											>
 												{item.title}
 											</div>
 											<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-xs xl:contents xl:text-sm">
-												<span className="text-muted-foreground xl:order-3">
+												<span
+													data-col="skill"
+													className="text-muted-foreground xl:order-3 xl:whitespace-nowrap"
+												>
 													{formatSkillName(item.skill)}
 												</span>
-												<div className="tabular-nums xl:order-5">
+												<div
+													data-col="progress"
+													className="flex flex-wrap items-baseline justify-end gap-x-1.5 tabular-nums xl:order-5 xl:flex-nowrap xl:justify-start xl:whitespace-nowrap"
+												>
 													<span>
 														{item.submittedCount}/{item.targetsTotal} đã nộp
 													</span>
 													{item.submittedLateCount > 0 && (
-														<span className="ml-2 text-destructive text-xs">
+														<span className="text-destructive text-xs">
 															({item.submittedLateCount} nộp trễ)
 														</span>
 													)}
 												</div>
 											</div>
-											<div className="pt-1 xl:order-6 xl:pt-0 xl:text-right">
+											<div
+												data-col="action"
+												className="pt-1 xl:order-6 xl:flex xl:justify-end xl:pt-0 xl:pr-3"
+											>
 												<Button
 													type="button"
 													variant={
