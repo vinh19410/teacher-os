@@ -1,5 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import {
+	createFileRoute,
+	Link,
+	useNavigate,
+	useSearch,
+} from "@tanstack/react-router";
 import {
 	type LibraryExerciseView,
 	STUDY_PACK_LEVELS,
@@ -17,9 +22,19 @@ import {
 	Select,
 	Textarea,
 } from "@teacher-os/ui/components/web-kit/field";
-import { Plus, Trash2 } from "lucide-react";
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { Image, Plus, Trash2 } from "lucide-react";
+import {
+	type FormEvent,
+	useCallback,
+	useEffect,
+	useMemo,
+	useState,
+} from "react";
 import { toast } from "sonner";
+import {
+	type ImageStatusFilter,
+	SelfStudyIllustrationsPanel,
+} from "@/components/library/self-study-illustrations-panel";
 import {
 	ADMIN_LIBRARY_EXERCISES_QUERY_KEY,
 	ADMIN_LIBRARY_PACKS_QUERY_KEY,
@@ -31,7 +46,32 @@ import {
 	deleteAdminLibraryPack,
 } from "@/lib/repos/library";
 
+export interface AdminPacksSearch {
+	pack?: string;
+	image?: ImageStatusFilter;
+	q?: string;
+}
+
+function parsePacksSearch(raw: Record<string, unknown>): AdminPacksSearch {
+	const pack =
+		typeof raw.pack === "string" && raw.pack.trim().length > 0
+			? raw.pack.trim()
+			: undefined;
+	const image: ImageStatusFilter | undefined =
+		raw.image === "has" || raw.image === "missing" ? raw.image : undefined;
+	const q =
+		typeof raw.q === "string" && raw.q.trim().length > 0
+			? raw.q.trim()
+			: undefined;
+	return {
+		...(pack ? { pack } : {}),
+		...(image ? { image } : {}),
+		...(q ? { q } : {}),
+	};
+}
+
 export const Route = createFileRoute("/_auth/library/packs")({
+	validateSearch: parsePacksSearch,
 	component: AdminLibraryPacksRoute,
 });
 
@@ -63,6 +103,36 @@ const SAMPLE_GRAMMAR_EXERCISE_JSON = JSON.stringify(
 
 export function AdminLibraryPacksRoute() {
 	const queryClient = useQueryClient();
+	const navigate = useNavigate();
+	const searchParams = useSearch({ from: "/_auth/library/packs" });
+	const selectedPackId = searchParams.pack ?? "";
+	const imageFilter: ImageStatusFilter = searchParams.image ?? "all";
+	const searchQuery = searchParams.q ?? "";
+
+	const updateSearch = useCallback(
+		(next: Partial<{ pack: string; image: ImageStatusFilter; q: string }>) => {
+			const mergedPack = "pack" in next ? next.pack : selectedPackId;
+			const mergedImage = "image" in next ? next.image : imageFilter;
+			const mergedQ = "q" in next ? next.q : searchQuery;
+			const nextSearch: AdminPacksSearch = {};
+			if (mergedPack && mergedPack.trim().length > 0) {
+				nextSearch.pack = mergedPack.trim();
+			}
+			if (mergedImage && mergedImage !== "all") {
+				nextSearch.image = mergedImage;
+			}
+			if (mergedQ && mergedQ.trim().length > 0) {
+				nextSearch.q = mergedQ.trim();
+			}
+			void navigate({
+				to: "/library/packs",
+				search: nextSearch,
+				replace: true,
+			});
+		},
+		[navigate, selectedPackId, imageFilter, searchQuery],
+	);
+
 	const packsQuery = useQuery(adminLibraryPacksQueryOptions());
 	const exercisesQuery = useQuery(adminLibraryExercisesQueryOptions());
 
@@ -124,6 +194,9 @@ export function AdminLibraryPacksRoute() {
 		mutationFn: deleteAdminLibraryPack,
 		onSuccess: (_res, packId) => {
 			toast.success("Đã xoá Self Study Plan hệ thống.");
+			if (selectedPackId === packId) {
+				updateSearch({ pack: "" });
+			}
 			queryClient.setQueryData<{ packs: StudyPackSummaryView[] }>(
 				ADMIN_LIBRARY_PACKS_QUERY_KEY,
 				(prev) =>
@@ -236,7 +309,7 @@ export function AdminLibraryPacksRoute() {
 	return (
 		<section
 			aria-label="Self Study Plan hệ thống"
-			className="mx-auto flex w-full max-w-5xl flex-col gap-6 p-6"
+			className="mx-auto flex w-full max-w-7xl flex-col gap-6 p-6"
 		>
 			<div>
 				<Link
@@ -250,14 +323,28 @@ export function AdminLibraryPacksRoute() {
 					Self Study Plan &amp; Bài tập thư viện hệ thống
 				</h1>
 				<p className="text-muted-foreground text-sm">
-					Quản lý bài tập lẻ (Reading, Listening, Grammar, Vocabulary) và Self
-					Study Plan mẫu dùng chung cho toàn hệ thống.
+					Quản lý ảnh minh hoạ Reading, bài tập lẻ (Reading, Listening, Grammar,
+					Vocabulary) và Self Study Plan mẫu dùng chung cho toàn hệ thống.
 				</p>
 			</div>
 
-			<div className="grid gap-6 lg:grid-cols-2">
+			<SelfStudyIllustrationsPanel
+				packs={packs}
+				exercises={exercises}
+				exercisesLoading={exercisesQuery.isPending}
+				exercisesError={exercisesQuery.isError}
+				onRetryExercises={() => void exercisesQuery.refetch()}
+				selectedPackId={selectedPackId}
+				imageFilter={imageFilter}
+				searchQuery={searchQuery}
+				onPackChange={(pack) => updateSearch({ pack })}
+				onImageFilterChange={(image) => updateSearch({ image })}
+				onSearchQueryChange={(q) => updateSearch({ q })}
+			/>
+
+			<div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
 				{/* Left: System Study Packs */}
-				<div className="space-y-4 rounded-xl border bg-card p-5 shadow-sm">
+				<div className="min-w-0 space-y-4 rounded-xl border bg-card p-5 shadow-sm">
 					<h2 className="font-semibold text-base">
 						Self Study Plan hệ thống ({packs.length})
 					</h2>
@@ -288,7 +375,7 @@ export function AdminLibraryPacksRoute() {
 							{packs.map((pack) => (
 								<li
 									key={pack.id}
-									className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm"
+									className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3 text-sm"
 								>
 									<div className="min-w-0">
 										<p className="font-medium text-foreground">{pack.title}</p>
@@ -298,16 +385,35 @@ export function AdminLibraryPacksRoute() {
 											{pack.dayCount} ngày · {pack.itemCount} bài
 										</p>
 									</div>
-									<Button
-										type="button"
-										variant="danger"
-										size="sm"
-										disabled={deletePackMutation.isPending}
-										onClick={() => deletePackMutation.mutate(pack.id)}
-									>
-										<Trash2 className="size-3.5" />
-										Xoá
-									</Button>
+									<div className="flex shrink-0 flex-wrap items-center gap-2">
+										<Button
+											type="button"
+											variant="outline"
+											size="sm"
+											onClick={() => {
+												updateSearch({ pack: pack.id });
+												document
+													.getElementById("self-study-illustrations-workspace")
+													?.scrollIntoView?.({
+														behavior: "smooth",
+														block: "start",
+													});
+											}}
+										>
+											<Image className="size-3.5" />
+											Ảnh bài đọc
+										</Button>
+										<Button
+											type="button"
+											variant="danger"
+											size="sm"
+											disabled={deletePackMutation.isPending}
+											onClick={() => deletePackMutation.mutate(pack.id)}
+										>
+											<Trash2 className="size-3.5" />
+											Xoá
+										</Button>
+									</div>
 								</li>
 							))}
 						</ul>
@@ -369,7 +475,7 @@ export function AdminLibraryPacksRoute() {
 								<p className="font-medium text-xs">
 									Thêm nhanh bài tập thư viện vào JSON
 								</p>
-								<div className="grid grid-cols-[80px_1fr] gap-2">
+								<div className="grid grid-cols-[80px_minmax(0,1fr)] gap-2">
 									<Input
 										type="number"
 										min={1}
@@ -381,6 +487,7 @@ export function AdminLibraryPacksRoute() {
 									/>
 									<Select
 										aria-label="Chọn bài tập thư viện"
+										className="w-full min-w-0"
 										value={quickExerciseId}
 										onChange={(e) => setQuickExerciseId(e.target.value)}
 									>
@@ -422,7 +529,7 @@ export function AdminLibraryPacksRoute() {
 				</div>
 
 				{/* Right: System Library Exercises */}
-				<div className="space-y-4 rounded-xl border bg-card p-5 shadow-sm">
+				<div className="min-w-0 space-y-4 rounded-xl border bg-card p-5 shadow-sm">
 					<h2 className="font-semibold text-base">
 						Bài tập thư viện lẻ ({exercises.length})
 					</h2>
@@ -453,11 +560,11 @@ export function AdminLibraryPacksRoute() {
 							{exercises.map((ex) => (
 								<li
 									key={ex.id}
-									className="flex items-center justify-between gap-3 rounded-md border p-3 text-sm"
+									className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3 text-sm"
 								>
-									<div className="min-w-0">
+									<div className="min-w-0 flex-1">
 										<p className="font-medium text-foreground">{ex.title}</p>
-										<p className="font-mono text-muted-foreground text-xs">
+										<p className="break-all font-mono text-muted-foreground text-xs">
 											{ex.skill} · {ex.part}/{ex.type} · {ex.status} · ID:{" "}
 											{ex.id}
 										</p>

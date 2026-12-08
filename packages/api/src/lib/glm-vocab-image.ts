@@ -147,10 +147,13 @@ export function buildSafeFallbackVocabPrompt(
 /**
  * Chuẩn hóa kích thước ảnh cho GLM Image API (512..2048px, chia hết cho 32).
  */
-export function parseGlmImageSize(raw?: string | null): string {
+export function parseGlmImageSize(
+	raw?: string | null,
+	defaultSize: string = GLM_IMAGE_DEFAULT_SIZE,
+): string {
 	const trimmed = raw?.trim() ?? "";
 	const match = /^(\d+)x(\d+)$/i.exec(trimmed);
-	if (!match) return GLM_IMAGE_DEFAULT_SIZE;
+	if (!match) return defaultSize;
 	const width = Number.parseInt(match[1] ?? "", 10);
 	const height = Number.parseInt(match[2] ?? "", 10);
 	if (
@@ -163,7 +166,7 @@ export function parseGlmImageSize(raw?: string | null): string {
 		width % 32 !== 0 ||
 		height % 32 !== 0
 	) {
-		return GLM_IMAGE_DEFAULT_SIZE;
+		return defaultSize;
 	}
 	return `${width}x${height}`;
 }
@@ -875,13 +878,17 @@ async function requestGlmImageForPrompt(opts: {
 }
 
 /**
- * Gọi GLM Image API (`POST /images/generations`), tải ngay ảnh tạm thời về bộ nhớ
- * (có retry khi CDN trả 404 lan truyền chậm) và xác thực định dạng PNG/JPEG/WEBP + giới hạn dung lượng để lưu vĩnh viễn lên R2.
+ * Helper dùng chung để gọi GLM Image API với prompt chính, tuỳ chọn fallback
+ * an toàn khi gặp mã 1301 content block, tải ảnh kèm chống SSRF + retry CDN
+ * và xác thực magic bytes PNG/JPEG/WEBP.
  */
-export async function generateGlmVocabImage(
-	input: VocabImagePromptInput,
-	options: GlmVocabImageOptions,
-): Promise<GlmVocabImageResult> {
+export async function executeGlmImageGeneration(params: {
+	primaryPrompt: string;
+	fallbackPrompt?: string;
+	options: GlmVocabImageOptions;
+	defaultSize?: string;
+}): Promise<GlmVocabImageResult> {
+	const { options } = params;
 	const apiKey = options.apiKey.trim();
 	if (!apiKey) {
 		throw new GlmVocabImageError(
@@ -894,7 +901,10 @@ export async function generateGlmVocabImage(
 		options.baseUrl?.trim() || GLM_IMAGE_DEFAULT_BASE_URL
 	).replace(/\/+$/, "");
 	const model = options.model?.trim() || GLM_IMAGE_DEFAULT_MODEL;
-	const size = parseGlmImageSize(options.size);
+	const size = parseGlmImageSize(
+		options.size,
+		params.defaultSize ?? GLM_IMAGE_DEFAULT_SIZE,
+	);
 	const quality: GlmImageQuality =
 		options.quality === "standard" ? "standard" : GLM_IMAGE_DEFAULT_QUALITY;
 	const maxBytes = options.maxBytes ?? VOCAB_IMAGE_MAX_BYTES;
@@ -904,14 +914,13 @@ export async function generateGlmVocabImage(
 		options.downloadTimeoutMs ?? GLM_IMAGE_DOWNLOAD_TIMEOUT_MS;
 	const downloadRetryDelaysMs =
 		options.downloadRetryDelaysMs ?? GLM_IMAGE_DOWNLOAD_RETRY_DELAYS_MS;
-	const prompt = buildVocabIllustrationPrompt(input);
 
 	try {
 		return await requestGlmImageForPrompt({
 			apiKey,
 			baseUrl,
 			model,
-			prompt,
+			prompt: params.primaryPrompt,
 			size,
 			quality,
 			watermarkEnabled: options.watermarkEnabled,
@@ -927,27 +936,42 @@ export async function generateGlmVocabImage(
 			error instanceof GlmVocabImageError &&
 			error.code === VOCAB_ERROR_CODES.IMAGE_GEN_CONTENT_BLOCKED &&
 			options.enableContentBlockFallback !== false &&
+			params.fallbackPrompt &&
+			params.fallbackPrompt !== params.primaryPrompt &&
 			!options.signal?.aborted
 		) {
-			const fallbackPrompt = buildSafeFallbackVocabPrompt(input);
-			if (fallbackPrompt !== prompt) {
-				return await requestGlmImageForPrompt({
-					apiKey,
-					baseUrl,
-					model,
-					prompt: fallbackPrompt,
-					size,
-					quality,
-					watermarkEnabled: options.watermarkEnabled,
-					timeoutMs,
-					downloadTimeoutMs,
-					downloadRetryDelaysMs,
-					maxBytes,
-					fetchImpl,
-					signal: options.signal,
-				});
-			}
+			return await requestGlmImageForPrompt({
+				apiKey,
+				baseUrl,
+				model,
+				prompt: params.fallbackPrompt,
+				size,
+				quality,
+				watermarkEnabled: options.watermarkEnabled,
+				timeoutMs,
+				downloadTimeoutMs,
+				downloadRetryDelaysMs,
+				maxBytes,
+				fetchImpl,
+				signal: options.signal,
+			});
 		}
 		throw error;
 	}
+}
+
+/**
+ * Gọi GLM Image API (`POST /images/generations`), tải ngay ảnh tạm thời về bộ nhớ
+ * (có retry khi CDN trả 404 lan truyền chậm) và xác thực định dạng PNG/JPEG/WEBP + giới hạn dung lượng để lưu vĩnh viễn lên R2.
+ */
+export async function generateGlmVocabImage(
+	input: VocabImagePromptInput,
+	options: GlmVocabImageOptions,
+): Promise<GlmVocabImageResult> {
+	return executeGlmImageGeneration({
+		primaryPrompt: buildVocabIllustrationPrompt(input),
+		fallbackPrompt: buildSafeFallbackVocabPrompt(input),
+		options,
+		defaultSize: GLM_IMAGE_DEFAULT_SIZE,
+	});
 }
