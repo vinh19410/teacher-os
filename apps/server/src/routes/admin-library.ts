@@ -1,18 +1,25 @@
-import type {
-	AssignmentQuestion,
-	CreatedResponse,
-	LibraryExerciseSkill,
-	LibraryExerciseView,
-} from "@teacher-os/api/contracts";
 import {
+	type AdminLibraryExerciseImageResponse,
+	ASSIGNMENT_IMAGE_UPLOAD_MAX_BYTES,
 	ASSIGNMENT_TEST_PRESETS,
+	type AssignmentQuestion,
 	assignmentQuestionSchema,
+	type CreatedResponse,
+	EXERCISE_IMAGE_ERROR_CODES,
+	type ExerciseImageErrorCode,
+	isReadingExerciseIllustrationEligible,
 	LIBRARY_EXERCISE_SKILLS,
+	type LibraryExerciseSkill,
+	type LibraryExerciseView,
 	libraryExerciseCreateSchema,
+	libraryExerciseImageGenerateSchema,
+	libraryExerciseImagePatchSchema,
 	libraryExerciseUpdateSchema,
 	studyPackCreateSchema,
 	studyPackUpdateSchema,
+	VOCAB_ERROR_CODES,
 } from "@teacher-os/api/contracts";
+import { GlmVocabImageError } from "@teacher-os/api/lib/glm-vocab-image";
 import {
 	libraryAudioExtensionMatches,
 	matchesLibraryAudioMagic,
@@ -20,6 +27,13 @@ import {
 	QUIZ_MEDIA_MAGIC_PEEK_BYTES,
 	sanitizeMediaFileName,
 } from "@teacher-os/api/lib/quiz-media";
+import {
+	matchesVocabImageMagic,
+	normalizeVocabImageMimeType,
+	VOCAB_IMAGE_MAGIC_PEEK_BYTES,
+	type VocabImageMime,
+	vocabImageExtensionMatches,
+} from "@teacher-os/api/lib/vocab-media";
 import {
 	DEFAULT_LIBRARY_TEST_PAGE_SIZE,
 	isLibrarySkill,
@@ -44,6 +58,7 @@ import {
 	validatePartForReady,
 	validateTestReady,
 } from "@teacher-os/api/library-contracts";
+import { assignmentPrompt } from "@teacher-os/db/schema/assignment-prompt";
 import {
 	libraryTest,
 	libraryTestPart,
@@ -67,6 +82,7 @@ import {
 	sql,
 } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
+import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { type Context, Hono } from "hono";
 import type { z } from "zod";
 import type { Db } from "../app";
@@ -74,6 +90,7 @@ import { mediaObjectResponse } from "../lib/media-response";
 import { MediaSizeMismatchError, type MediaStore } from "../lib/media-store";
 import { type PeekedStream, peekStream } from "../lib/peek-stream";
 import { type AdminEnv, createRequireAdmin } from "../lib/require-admin";
+import type { ReadingIllustrationGenerator } from "../lib/study-pack/reading-image-generator";
 import {
 	buildPackItemTupleKey,
 	buildStudyPackItemInsertStatements,
@@ -82,6 +99,7 @@ import {
 	validateStudyPackItems,
 } from "../lib/study-pack-clone";
 import type { SessionUser } from "../session";
+import { LIBRARY_IMAGE_R2_PREFIX } from "./public-library-images";
 
 /**
  * Route `/api/admin/library` — thư viện đề IELTS toàn hệ thống (plan #413
@@ -105,20 +123,40 @@ export interface AdminLibraryDeps {
 	adminEmails: string[];
 	/** Origin console admin cho CSRF — rỗng thì mọi write bị 403 (fail-closed). */
 	adminOrigins: string | string[];
-	/** Xem `AppDeps.getLibraryAudioStore` — vắng mặt → route audio 503. */
+	/** Xem `AppDeps.getLibraryAudioStore` — vắng mặt → route audio/ảnh 503. */
 	getLibraryAudioStore?(): MediaStore | undefined;
+	/** Xem `AppDeps.getReadingIllustrationGenerator` — vắng mặt → generate 503. */
+	getReadingIllustrationGenerator?(): ReadingIllustrationGenerator | undefined;
 	/** Xem `AppDeps.runInBackground`. */
 	runInBackground?(promise: Promise<unknown>): void;
 }
 
 type LibraryRow = typeof libraryTest.$inferSelect;
 type PartRow = typeof libraryTestPart.$inferSelect;
+type ExerciseRow = typeof libraryExercise.$inferSelect;
 
 const WRITE_METHODS = ["POST", "PUT", "PATCH", "DELETE"];
+const RAW_AUDIO_UPLOAD_PATH_RE =
+	/^(?:\/api\/admin\/library)?\/tests\/[^/]+\/parts\/[^/]+\/audio$/;
+const RAW_EXERCISE_IMAGE_UPLOAD_PATH_RE =
+	/^(?:\/api\/admin\/library)?\/exercises\/[^/]+\/image$/;
+const MANAGED_EXERCISE_IMAGE_RE =
+	/^\/public\/library-images\/(spex-[a-zA-Z0-9_-]{1,120}\.(?:png|jpe?g|webp))$/;
+const IMAGE_EXT_BY_MIME: Readonly<
+	Record<VocabImageMime, "png" | "jpg" | "webp">
+> = {
+	"image/png": "png",
+	"image/jpeg": "jpg",
+	"image/webp": "webp",
+};
 
-/** Audio upload là route raw duy nhất của router này. */
-function isRawAudioUpload(method: string, path: string): boolean {
-	return method === "PUT" && path.endsWith("/audio");
+/** Audio upload & exercise image upload là các route raw binary duy nhất của router này. */
+function isRawBinaryUpload(method: string, path: string): boolean {
+	return (
+		method === "PUT" &&
+		(RAW_AUDIO_UPLOAD_PATH_RE.test(path) ||
+			RAW_EXERCISE_IMAGE_UPLOAD_PATH_RE.test(path))
+	);
 }
 
 /** Mã 503 khi binding LIBRARY_AUDIO vắng — literal vì LIBRARY_ERROR_CODES
@@ -134,6 +172,165 @@ function libraryError(
 	code: LibraryErrorCode | typeof LIBRARY_AUDIO_DISABLED | typeof AUDIO_CHANGED,
 ): Response {
 	return c.json({ error: code, code }, status);
+}
+
+function exerciseImageError(
+	c: Context<AdminEnv>,
+	status: 400 | 404 | 409 | 411 | 413 | 415 | 422 | 429 | 500 | 502 | 503 | 504,
+	code: ExerciseImageErrorCode,
+	message?: string,
+): Response {
+	return c.json({ error: message ?? code, code }, status);
+}
+
+function extractManagedExerciseImageFilename(imageUrl: string): string | null {
+	const match = MANAGED_EXERCISE_IMAGE_RE.exec(imageUrl.trim());
+	return match?.[1] ?? null;
+}
+
+async function cleanupUnreferencedManagedExerciseImage(
+	db: Db,
+	store: MediaStore,
+	oldImageUrl: string,
+): Promise<void> {
+	const filename = extractManagedExerciseImageFilename(oldImageUrl);
+	if (!filename) return;
+	const canonicalPath = `/public/library-images/${filename}`;
+	try {
+		const refs = await db.all(sql`
+			SELECT 1 AS hit FROM ${libraryExercise}
+			WHERE TRIM(${libraryExercise.imageUrl}) = ${canonicalPath}
+				OR INSTR(${libraryExercise.imageUrl}, ${canonicalPath}) > 0
+			UNION ALL
+			SELECT 1 AS hit FROM ${assignmentPrompt}
+			WHERE TRIM(${assignmentPrompt.imageUrl}) = ${canonicalPath}
+				OR INSTR(${assignmentPrompt.imageUrl}, ${canonicalPath}) > 0
+			UNION ALL
+			SELECT 1 AS hit FROM ${libraryTestPart}
+			WHERE TRIM(${libraryTestPart.imageUrl}) = ${canonicalPath}
+				OR INSTR(${libraryTestPart.imageUrl}, ${canonicalPath}) > 0
+			LIMIT 1
+		`);
+		if (refs.length === 0) {
+			await store.delete(`${LIBRARY_IMAGE_R2_PREFIX}${filename}`);
+		}
+	} catch (error) {
+		console.error("[admin-library] ref-count cleanup skipped on error", {
+			filename,
+			error,
+		});
+	}
+}
+
+function safeJsonArraySql(col: SQLiteColumn): SQL {
+	return sql`CASE
+		WHEN ${col} IN ('', '[]') THEN '[]'
+		WHEN json_valid(${col}) = 1 THEN
+			CASE WHEN json_type(${col}) = 'array' THEN ${col} ELSE '[]' END
+		ELSE '[]'
+	END`;
+}
+
+function buildEligibleAssignmentPromptWhere(
+	exerciseId: string,
+	oldImageUrl: string,
+	newImageUrl: string,
+): SQL {
+	const exactRef = `library_exercise:${exerciseId}`;
+	const supersededPrefix = `${exactRef}@superseded:`;
+	const supersededPrefixLen = supersededPrefix.length;
+	const safeQuestions = safeJsonArraySql(assignmentPrompt.questions);
+	const safeGroups = safeJsonArraySql(assignmentPrompt.groups);
+	const trimmedOld = oldImageUrl.trim();
+	const trimmedNew = newImageUrl.trim();
+
+	return sql`(
+		${assignmentPrompt.libraryRef} = ${exactRef}
+		OR (
+			${assignmentPrompt.libraryRef} IS NOT NULL
+			AND SUBSTR(${assignmentPrompt.libraryRef}, 1, ${supersededPrefixLen}) = ${supersededPrefix}
+		)
+	)
+	AND ${assignmentPrompt.skill} = 'reading'
+	AND trim(${assignmentPrompt.type}) <> 'diagram'
+	AND NOT EXISTS (
+		SELECT 1 FROM json_each(${safeQuestions}) AS q
+		WHERE (
+			CASE WHEN q.type = 'object' THEN
+				CASE
+					WHEN json_type(q.value, '$.type') = 'text' AND trim(json_extract(q.value, '$.type')) = 'diagram' THEN 1
+					WHEN json_type(q.value, '$.pin') IS NOT NULL AND json_type(q.value, '$.pin') <> 'null' THEN 1
+					ELSE 0
+				END
+			ELSE 0 END
+		) = 1
+	)
+	AND NOT EXISTS (
+		SELECT 1 FROM json_each(${safeGroups}) AS g
+		WHERE (
+			CASE WHEN g.type = 'object' THEN
+				CASE
+					WHEN json_type(g.value, '$.type') = 'text' AND trim(json_extract(g.value, '$.type')) = 'diagram' THEN 1
+					ELSE 0
+				END
+			ELSE 0 END
+		) = 1
+	)
+	AND (TRIM(${assignmentPrompt.imageUrl}) = '' OR TRIM(${assignmentPrompt.imageUrl}) = ${trimmedOld})
+	AND TRIM(${assignmentPrompt.imageUrl}) <> ${trimmedNew}
+	AND EXISTS (
+		SELECT 1 FROM ${libraryExercise}
+		WHERE ${libraryExercise.id} = ${exerciseId}
+			AND ${libraryExercise.imageUrl} = ${newImageUrl}
+	)`;
+}
+
+async function updateExerciseImageAtomic(
+	db: Db,
+	opts: {
+		exerciseId: string;
+		oldImageUrl: string;
+		newImageUrl: string;
+	},
+): Promise<
+	| { matched: true; exercise: ExerciseRow; propagatedCount: number }
+	| { matched: false }
+> {
+	const [updatedRows, propagatedRows] = await db.batch([
+		db
+			.update(libraryExercise)
+			.set({
+				imageUrl: opts.newImageUrl,
+				updatedAt: new Date(),
+			})
+			.where(
+				and(
+					eq(libraryExercise.id, opts.exerciseId),
+					eq(libraryExercise.imageUrl, opts.oldImageUrl),
+				),
+			)
+			.returning(),
+		db
+			.update(assignmentPrompt)
+			.set({ imageUrl: opts.newImageUrl })
+			.where(
+				buildEligibleAssignmentPromptWhere(
+					opts.exerciseId,
+					opts.oldImageUrl,
+					opts.newImageUrl,
+				),
+			)
+			.returning({ id: assignmentPrompt.id }),
+	]);
+	const updated = updatedRows[0];
+	if (!updated) {
+		return { matched: false };
+	}
+	return {
+		matched: true,
+		exercise: updated,
+		propagatedCount: propagatedRows.length,
+	};
 }
 
 async function readBody<S extends z.ZodType>(
@@ -236,6 +433,44 @@ function parseQuestions(raw: string): AssignmentQuestion[] {
 	return parsed.success
 		? parsed.data.map((q) => ({ ...q, opts: q.opts ?? null }))
 		: [];
+}
+
+/**
+ * Kiểm tra fail-closed xem bài `study_pack_exercise` có đủ điều kiện sửa/tạo ảnh minh hoạ Reading hay không.
+ * Đọc trực tiếp JSON raw trong `existing.questions` thay vì `parseQuestions` (vốn fail-soft về `[]` khi >40 câu
+ * hoặc có field thừa) để tránh bỏ lọt câu diagram/pin khi dữ liệu DB bất thường.
+ */
+function isStoredExerciseIllustrationEligible(existing: ExerciseRow): boolean {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(existing.questions || "[]");
+	} catch {
+		return false;
+	}
+	if (!Array.isArray(parsed)) return false;
+	const questions: Array<{ type?: string | null; pin?: unknown }> = [];
+	for (const item of parsed) {
+		if (!item || typeof item !== "object" || Array.isArray(item)) {
+			return false;
+		}
+		const record = item as Record<string, unknown>;
+		if (
+			record.type !== undefined &&
+			record.type !== null &&
+			typeof record.type !== "string"
+		) {
+			return false;
+		}
+		questions.push({
+			type: typeof record.type === "string" ? record.type : null,
+			pin: record.pin,
+		});
+	}
+	return isReadingExerciseIllustrationEligible({
+		skill: existing.skill,
+		type: existing.type,
+		questions,
+	});
 }
 
 /** Row part → input cho validatePartForReady/validateTestReady. */
@@ -553,9 +788,9 @@ export function adminLibraryRoutes(deps: AdminLibraryDeps) {
 		if (!allowedOrigins.includes(origin)) {
 			return c.json({ error: "origin not allowed" }, 403);
 		}
-		// Upload audio raw + DELETE không có JSON body — bỏ kiểm content-type.
+		// Upload audio/ảnh raw + DELETE không có JSON body — bỏ kiểm content-type.
 		if (
-			isRawAudioUpload(c.req.method, c.req.path) ||
+			isRawBinaryUpload(c.req.method, c.req.path) ||
 			c.req.method === "DELETE"
 		) {
 			return next();
@@ -1228,15 +1463,112 @@ export function adminLibraryRoutes(deps: AdminLibraryDeps) {
 		return c.json({ exercise: toLibraryExerciseView(created) }, 201);
 	});
 
+	async function loadExerciseRow(
+		exerciseId: string,
+	): Promise<ExerciseRow | null> {
+		const [row] = await withDb()
+			.select()
+			.from(libraryExercise)
+			.where(eq(libraryExercise.id, exerciseId));
+		return row ?? null;
+	}
+
+	function scheduleManagedImageCleanup(oldImageUrl: string) {
+		const store = deps.getLibraryAudioStore?.();
+		if (!store) return;
+		if (!extractManagedExerciseImageFilename(oldImageUrl)) return;
+		inBackground("cleanup unreferenced exercise image", () =>
+			cleanupUnreferencedManagedExerciseImage(withDb(), store, oldImageUrl),
+		);
+	}
+
+	async function persistAndApplyGeneratedOrUploadedImage(
+		c: Context<AdminEnv>,
+		opts: {
+			exercise: ExerciseRow;
+			store: MediaStore;
+			contentType: VocabImageMime;
+			size: number;
+			stream: ReadableStream<Uint8Array>;
+			onStoreError?: () => Promise<void>;
+		},
+	): Promise<Response> {
+		const ext = IMAGE_EXT_BY_MIME[opts.contentType];
+		const storedFilename = `spex-${crypto.randomUUID()}.${ext}`;
+		const newKey = `${LIBRARY_IMAGE_R2_PREFIX}${storedFilename}`;
+		const newUrl = `/public/library-images/${storedFilename}`;
+		const discardNew = () =>
+			inBackground("discard new exercise image object", () =>
+				opts.store.delete(newKey),
+			);
+
+		try {
+			await opts.store.put(newKey, opts.stream, {
+				contentType: opts.contentType,
+				size: opts.size,
+			});
+		} catch (error) {
+			await opts.onStoreError?.();
+			discardNew();
+			if (error instanceof MediaSizeMismatchError) {
+				return exerciseImageError(
+					c,
+					400,
+					EXERCISE_IMAGE_ERROR_CODES.INVALID_IMAGE,
+				);
+			}
+			console.error("[admin-library] exercise image store failed", { error });
+			return c.json({ error: "image upload failed" }, 500);
+		}
+
+		let result: Awaited<ReturnType<typeof updateExerciseImageAtomic>>;
+		try {
+			result = await updateExerciseImageAtomic(withDb(), {
+				exerciseId: opts.exercise.id,
+				oldImageUrl: opts.exercise.imageUrl,
+				newImageUrl: newUrl,
+			});
+		} catch (error) {
+			discardNew();
+			console.error("[admin-library] exercise image db update failed", {
+				error,
+			});
+			return c.json({ error: "image update failed" }, 500);
+		}
+
+		if (!result.matched) {
+			discardNew();
+			const reread = await loadExerciseRow(opts.exercise.id);
+			if (!reread) {
+				return exerciseImageError(
+					c,
+					404,
+					EXERCISE_IMAGE_ERROR_CODES.EXERCISE_NOT_FOUND,
+				);
+			}
+			return exerciseImageError(
+				c,
+				409,
+				EXERCISE_IMAGE_ERROR_CODES.IMAGE_CHANGED,
+			);
+		}
+
+		scheduleManagedImageCleanup(opts.exercise.imageUrl);
+		return c.json(
+			{
+				exercise: toLibraryExerciseView(result.exercise),
+				propagatedCount: result.propagatedCount,
+			} satisfies AdminLibraryExerciseImageResponse,
+			200,
+		);
+	}
+
 	router.put("/exercises/:id", async (c) => {
 		const id = c.req.param("id");
 		const body = await readBody(c, libraryExerciseUpdateSchema);
 		if (!body.ok) return body.response;
 
-		const [existing] = await withDb()
-			.select({ id: libraryExercise.id, status: libraryExercise.status })
-			.from(libraryExercise)
-			.where(eq(libraryExercise.id, id));
+		const existing = await loadExerciseRow(id);
 		if (!existing) {
 			return c.json({ error: "exercise not found" }, 404);
 		}
@@ -1255,41 +1587,440 @@ export function adminLibraryRoutes(deps: AdminLibraryDeps) {
 				return c.json({ error: "exercise is referenced by a study pack" }, 409);
 			}
 		}
-		await withDb()
-			.update(libraryExercise)
-			.set({
+
+		const nextImageUrl = body.data.imageUrl;
+		const imageChanged =
+			nextImageUrl !== undefined &&
+			nextImageUrl.trim() !== existing.imageUrl.trim();
+		const shouldPropagateImage =
+			imageChanged &&
+			isReadingExerciseIllustrationEligible({
 				skill: body.data.skill,
-				part: body.data.part,
 				type: body.data.type,
-				title: body.data.title,
-				band: body.data.band,
-				level: body.data.level,
-				intro: body.data.intro,
-				passage: body.data.passage,
-				audioUrl: body.data.audioUrl,
-				...(body.data.imageUrl !== undefined
-					? { imageUrl: body.data.imageUrl }
-					: {}),
-				transcript: body.data.transcript,
-				questions: JSON.stringify(body.data.questions),
-				optionBank: JSON.stringify(body.data.optionBank),
-				note: body.data.note,
-				status: body.data.status,
-				updatedAt: new Date(),
-			})
-			.where(eq(libraryExercise.id, id));
-		const [updated] = await withDb()
-			.select()
-			.from(libraryExercise)
-			.where(eq(libraryExercise.id, id));
+				questions: body.data.questions,
+			});
+
+		const setValues = {
+			skill: body.data.skill,
+			part: body.data.part,
+			type: body.data.type,
+			title: body.data.title,
+			band: body.data.band,
+			level: body.data.level,
+			intro: body.data.intro,
+			passage: body.data.passage,
+			audioUrl: body.data.audioUrl,
+			...(nextImageUrl !== undefined ? { imageUrl: nextImageUrl } : {}),
+			transcript: body.data.transcript,
+			questions: JSON.stringify(body.data.questions),
+			optionBank: JSON.stringify(body.data.optionBank),
+			note: body.data.note,
+			status: body.data.status,
+			updatedAt: new Date(),
+		};
+
+		let updated: ExerciseRow | undefined;
+		if (shouldPropagateImage && nextImageUrl !== undefined) {
+			const [updatedRows] = await withDb().batch([
+				withDb()
+					.update(libraryExercise)
+					.set(setValues)
+					.where(
+						and(
+							eq(libraryExercise.id, id),
+							eq(libraryExercise.imageUrl, existing.imageUrl),
+						),
+					)
+					.returning(),
+				withDb()
+					.update(assignmentPrompt)
+					.set({ imageUrl: nextImageUrl })
+					.where(
+						buildEligibleAssignmentPromptWhere(
+							id,
+							existing.imageUrl,
+							nextImageUrl,
+						),
+					)
+					.returning({ id: assignmentPrompt.id }),
+			]);
+			updated = updatedRows[0];
+			if (!updated) {
+				return exerciseImageError(
+					c,
+					409,
+					EXERCISE_IMAGE_ERROR_CODES.IMAGE_CHANGED,
+				);
+			}
+		} else {
+			const [row] = await withDb()
+				.update(libraryExercise)
+				.set(setValues)
+				.where(eq(libraryExercise.id, id))
+				.returning();
+			updated = row;
+		}
 		if (!updated) return c.json({ error: "exercise not found" }, 404);
+		if (imageChanged) {
+			scheduleManagedImageCleanup(existing.imageUrl);
+		}
 		return c.json({ exercise: toLibraryExerciseView(updated) }, 200);
+	});
+
+	router.patch("/exercises/:id/image", async (c) => {
+		const id = c.req.param("id");
+		const body = await readBody(c, libraryExerciseImagePatchSchema);
+		if (!body.ok) return body.response;
+
+		const existing = await loadExerciseRow(id);
+		if (!existing) {
+			return exerciseImageError(
+				c,
+				404,
+				EXERCISE_IMAGE_ERROR_CODES.EXERCISE_NOT_FOUND,
+			);
+		}
+		if (!isStoredExerciseIllustrationEligible(existing)) {
+			return exerciseImageError(
+				c,
+				422,
+				EXERCISE_IMAGE_ERROR_CODES.NOT_SUPPORTED,
+			);
+		}
+
+		const nextUrl = body.data.imageUrl.trim();
+		if (existing.imageUrl.trim() === nextUrl) {
+			return c.json(
+				{
+					exercise: toLibraryExerciseView(existing),
+					propagatedCount: 0,
+				} satisfies AdminLibraryExerciseImageResponse,
+				200,
+			);
+		}
+
+		const result = await updateExerciseImageAtomic(withDb(), {
+			exerciseId: id,
+			oldImageUrl: existing.imageUrl,
+			newImageUrl: nextUrl,
+		});
+		if (!result.matched) {
+			const reread = await loadExerciseRow(id);
+			if (!reread) {
+				return exerciseImageError(
+					c,
+					404,
+					EXERCISE_IMAGE_ERROR_CODES.EXERCISE_NOT_FOUND,
+				);
+			}
+			return exerciseImageError(
+				c,
+				409,
+				EXERCISE_IMAGE_ERROR_CODES.IMAGE_CHANGED,
+			);
+		}
+
+		scheduleManagedImageCleanup(existing.imageUrl);
+		return c.json(
+			{
+				exercise: toLibraryExerciseView(result.exercise),
+				propagatedCount: result.propagatedCount,
+			} satisfies AdminLibraryExerciseImageResponse,
+			200,
+		);
+	});
+
+	router.put("/exercises/:id/image", async (c) => {
+		const cancelBody = () => c.req.raw.body?.cancel().catch(() => undefined);
+		const store = deps.getLibraryAudioStore?.();
+		if (!store) {
+			await cancelBody();
+			return exerciseImageError(
+				c,
+				503,
+				EXERCISE_IMAGE_ERROR_CODES.STORAGE_DISABLED,
+			);
+		}
+
+		const lengthHeader = c.req.header("Content-Length");
+		const size =
+			lengthHeader !== undefined && /^\d+$/.test(lengthHeader)
+				? Number(lengthHeader)
+				: Number.NaN;
+		if (!Number.isSafeInteger(size)) {
+			await cancelBody();
+			return exerciseImageError(
+				c,
+				411,
+				EXERCISE_IMAGE_ERROR_CODES.INVALID_IMAGE,
+				"Content-Length required",
+			);
+		}
+		if (size <= 0) {
+			await cancelBody();
+			return exerciseImageError(
+				c,
+				400,
+				EXERCISE_IMAGE_ERROR_CODES.INVALID_IMAGE,
+				"Empty image file",
+			);
+		}
+		if (size > ASSIGNMENT_IMAGE_UPLOAD_MAX_BYTES) {
+			await cancelBody();
+			return exerciseImageError(
+				c,
+				413,
+				EXERCISE_IMAGE_ERROR_CODES.IMAGE_TOO_LARGE,
+			);
+		}
+
+		const contentType = normalizeVocabImageMimeType(
+			c.req.header("Content-Type") ?? "",
+		);
+		if (!contentType) {
+			await cancelBody();
+			return exerciseImageError(
+				c,
+				415,
+				EXERCISE_IMAGE_ERROR_CODES.UNSUPPORTED_IMAGE_TYPE,
+			);
+		}
+
+		let fileName: string | null = null;
+		try {
+			fileName = sanitizeMediaFileName(
+				decodeURIComponent(c.req.header("X-File-Name") ?? ""),
+			);
+		} catch {
+			fileName = null;
+		}
+		if (!fileName) {
+			await cancelBody();
+			return exerciseImageError(
+				c,
+				400,
+				EXERCISE_IMAGE_ERROR_CODES.INVALID_IMAGE,
+				"Invalid file name",
+			);
+		}
+		if (!vocabImageExtensionMatches(fileName, contentType)) {
+			await cancelBody();
+			return exerciseImageError(
+				c,
+				415,
+				EXERCISE_IMAGE_ERROR_CODES.UNSUPPORTED_IMAGE_TYPE,
+			);
+		}
+
+		const requestBody = c.req.raw.body;
+		if (requestBody === null) {
+			return exerciseImageError(
+				c,
+				400,
+				EXERCISE_IMAGE_ERROR_CODES.INVALID_IMAGE,
+			);
+		}
+
+		const id = c.req.param("id");
+		const existing = await loadExerciseRow(id);
+		if (!existing) {
+			await cancelBody();
+			return exerciseImageError(
+				c,
+				404,
+				EXERCISE_IMAGE_ERROR_CODES.EXERCISE_NOT_FOUND,
+			);
+		}
+		if (!isStoredExerciseIllustrationEligible(existing)) {
+			await cancelBody();
+			return exerciseImageError(
+				c,
+				422,
+				EXERCISE_IMAGE_ERROR_CODES.NOT_SUPPORTED,
+			);
+		}
+
+		let peeked: PeekedStream;
+		try {
+			peeked = await peekStream(
+				requestBody,
+				Math.min(VOCAB_IMAGE_MAGIC_PEEK_BYTES, size + 1),
+			);
+		} catch (error) {
+			console.error("[admin-library] exercise image stream failed", { error });
+			return c.json({ error: "image upload failed" }, 500);
+		}
+		if (
+			(peeked.ended && peeked.readBytes !== size) ||
+			peeked.readBytes > size
+		) {
+			await peeked.abort("size mismatch");
+			return exerciseImageError(
+				c,
+				400,
+				EXERCISE_IMAGE_ERROR_CODES.INVALID_IMAGE,
+				"Image size mismatch",
+			);
+		}
+		if (!matchesVocabImageMagic(contentType, peeked.head)) {
+			await peeked.abort("unsupported image magic");
+			return exerciseImageError(
+				c,
+				415,
+				EXERCISE_IMAGE_ERROR_CODES.UNSUPPORTED_IMAGE_TYPE,
+			);
+		}
+
+		return persistAndApplyGeneratedOrUploadedImage(c, {
+			exercise: existing,
+			store,
+			contentType,
+			size,
+			stream: peeked.stream,
+			onStoreError: () => peeked.abort("store error"),
+		});
+	});
+
+	router.post("/exercises/:id/image/generate", async (c) => {
+		const id = c.req.param("id");
+		let rawBody: unknown = {};
+		try {
+			const text = await c.req.text();
+			rawBody = text.trim().length > 0 ? JSON.parse(text) : {};
+		} catch {
+			return c.json({ error: "invalid json" }, 400);
+		}
+		const parsedBody = libraryExerciseImageGenerateSchema.safeParse(rawBody);
+		if (!parsedBody.success) {
+			return c.json({ error: "invalid body" }, 400);
+		}
+
+		const store = deps.getLibraryAudioStore?.();
+		if (!store) {
+			return exerciseImageError(
+				c,
+				503,
+				EXERCISE_IMAGE_ERROR_CODES.STORAGE_DISABLED,
+			);
+		}
+		const generator = deps.getReadingIllustrationGenerator?.();
+		if (!generator) {
+			return exerciseImageError(
+				c,
+				503,
+				EXERCISE_IMAGE_ERROR_CODES.GEN_DISABLED,
+			);
+		}
+
+		const existing = await loadExerciseRow(id);
+		if (!existing) {
+			return exerciseImageError(
+				c,
+				404,
+				EXERCISE_IMAGE_ERROR_CODES.EXERCISE_NOT_FOUND,
+			);
+		}
+		if (!isStoredExerciseIllustrationEligible(existing)) {
+			return exerciseImageError(
+				c,
+				422,
+				EXERCISE_IMAGE_ERROR_CODES.NOT_SUPPORTED,
+			);
+		}
+		if (!parsedBody.data.force && existing.imageUrl.trim().length > 0) {
+			return exerciseImageError(
+				c,
+				409,
+				EXERCISE_IMAGE_ERROR_CODES.IMAGE_ALREADY_EXISTS,
+			);
+		}
+
+		let generated: Awaited<
+			ReturnType<ReadingIllustrationGenerator["generate"]>
+		>;
+		try {
+			generated = await generator.generate(
+				{
+					title: existing.title,
+					passage: existing.passage,
+					level: existing.level,
+					customPrompt: parsedBody.data.prompt,
+				},
+				c.req.raw.signal,
+			);
+		} catch (error) {
+			if (error instanceof GlmVocabImageError) {
+				if (
+					error.code === VOCAB_ERROR_CODES.IMAGE_GEN_RATE_LIMITED &&
+					error.retryAfterMs !== undefined
+				) {
+					c.header(
+						"Retry-After",
+						String(Math.max(1, Math.ceil(error.retryAfterMs / 1000))),
+					);
+				}
+				const status =
+					error.code === VOCAB_ERROR_CODES.IMAGE_GEN_RATE_LIMITED
+						? 429
+						: error.code === VOCAB_ERROR_CODES.IMAGE_GEN_CONTENT_BLOCKED
+							? 422
+							: error.code === VOCAB_ERROR_CODES.IMAGE_GEN_TIMEOUT
+								? 504
+								: error.code === VOCAB_ERROR_CODES.IMAGE_GEN_DISABLED
+									? 503
+									: 502;
+				const mappedCode: ExerciseImageErrorCode =
+					error.code === VOCAB_ERROR_CODES.IMAGE_GEN_RATE_LIMITED
+						? EXERCISE_IMAGE_ERROR_CODES.GEN_RATE_LIMITED
+						: error.code === VOCAB_ERROR_CODES.IMAGE_GEN_CONTENT_BLOCKED
+							? EXERCISE_IMAGE_ERROR_CODES.GEN_CONTENT_BLOCKED
+							: error.code === VOCAB_ERROR_CODES.IMAGE_GEN_TIMEOUT
+								? EXERCISE_IMAGE_ERROR_CODES.GEN_TIMEOUT
+								: error.code === VOCAB_ERROR_CODES.IMAGE_GEN_DISABLED
+									? EXERCISE_IMAGE_ERROR_CODES.GEN_DISABLED
+									: EXERCISE_IMAGE_ERROR_CODES.GEN_FAILED;
+				return exerciseImageError(c, status, mappedCode, error.message);
+			}
+			return exerciseImageError(c, 502, EXERCISE_IMAGE_ERROR_CODES.GEN_FAILED);
+		}
+
+		const { bytes, contentType } = generated;
+		if (
+			bytes.byteLength === 0 ||
+			bytes.byteLength > ASSIGNMENT_IMAGE_UPLOAD_MAX_BYTES ||
+			!matchesVocabImageMagic(
+				contentType,
+				bytes.subarray(0, Math.min(64, bytes.byteLength)),
+			)
+		) {
+			return exerciseImageError(
+				c,
+				502,
+				EXERCISE_IMAGE_ERROR_CODES.GEN_FAILED,
+				"Generated image is invalid",
+			);
+		}
+
+		const stream = new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(bytes);
+				controller.close();
+			},
+		});
+
+		return persistAndApplyGeneratedOrUploadedImage(c, {
+			exercise: existing,
+			store,
+			contentType,
+			size: bytes.byteLength,
+			stream,
+		});
 	});
 
 	router.delete("/exercises/:id", async (c) => {
 		const id = c.req.param("id");
 		const [existing] = await withDb()
-			.select({ id: libraryExercise.id })
+			.select({ id: libraryExercise.id, imageUrl: libraryExercise.imageUrl })
 			.from(libraryExercise)
 			.where(eq(libraryExercise.id, id));
 		if (!existing) {
@@ -1309,6 +2040,7 @@ export function adminLibraryRoutes(deps: AdminLibraryDeps) {
 			return c.json({ error: "exercise is referenced by a study pack" }, 409);
 		}
 		await withDb().delete(libraryExercise).where(eq(libraryExercise.id, id));
+		scheduleManagedImageCleanup(existing.imageUrl);
 		return c.json({ ok: true }, 200);
 	});
 

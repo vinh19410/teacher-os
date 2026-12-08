@@ -6,14 +6,18 @@ import {
 	assignmentPromptCreateSchema,
 	assignmentPromptUpdateSchema,
 	assignmentQuestionSchema,
+	EXERCISE_IMAGE_ERROR_CODES,
 	extendedAnswerChoices,
 	isAssignmentImageUrl,
 	isExternalAssignmentImageUrl,
 	isPublicLibraryImagePath,
+	isReadingExerciseIllustrationEligible,
 	isStudyPackImagePath,
 	LIBRARY_ANSWER_CHOICES,
 	LIBRARY_OPTION_BANK_MAX,
 	libraryExerciseCreateSchema,
+	libraryExerciseImageGenerateSchema,
+	libraryExerciseImagePatchSchema,
 	libraryExerciseUpdateSchema,
 	QUIZ_TYPE_DISPLAY,
 } from "./contracts";
@@ -311,6 +315,111 @@ describe("imageUrl policy & libraryExercise create/update schemas", () => {
 			libraryExerciseUpdateSchema.safeParse({
 				...basePayload,
 				imageUrl: "http://insecure.example.com/a.png",
+			}).success,
+		).toBe(false);
+	});
+
+	test("isReadingExerciseIllustrationEligible và image patch/generate schemas hoạt động đúng", () => {
+		expect(EXERCISE_IMAGE_ERROR_CODES.NOT_SUPPORTED).toBe(
+			"EXERCISE_IMAGE_NOT_SUPPORTED",
+		);
+		expect(EXERCISE_IMAGE_ERROR_CODES.GEN_CONTENT_BLOCKED).toBe(
+			"EXERCISE_IMAGE_GEN_CONTENT_BLOCKED",
+		);
+
+		expect(
+			isReadingExerciseIllustrationEligible({
+				skill: "reading",
+				type: "mcq",
+				questions: [{ type: "mcq", pin: null }],
+			}),
+		).toBe(true);
+		expect(
+			isReadingExerciseIllustrationEligible({
+				skill: "listening",
+				type: "mcq",
+			}),
+		).toBe(false);
+		expect(
+			isReadingExerciseIllustrationEligible({
+				skill: "grammar",
+				type: "gap",
+			}),
+		).toBe(false);
+		expect(
+			isReadingExerciseIllustrationEligible({
+				skill: "reading",
+				type: "diagram",
+			}),
+		).toBe(false);
+		expect(
+			isReadingExerciseIllustrationEligible({
+				skill: "reading",
+				type: "mcq",
+				questions: [{ type: "diagram" }],
+			}),
+		).toBe(false);
+		expect(
+			isReadingExerciseIllustrationEligible({
+				skill: "reading",
+				type: "mcq",
+				questions: [{ pin: { x: 10, y: 20 } }],
+			}),
+		).toBe(false);
+		expect(
+			isReadingExerciseIllustrationEligible({
+				skill: "reading",
+				type: "mcq",
+				groups: [{ type: "diagram" }],
+			}),
+		).toBe(false);
+
+		expect(
+			libraryExerciseImagePatchSchema.parse({ imageUrl: "" }).imageUrl,
+		).toBe("");
+		expect(
+			libraryExerciseImagePatchSchema.parse({
+				imageUrl: "  https://cdn.example.com/pic.webp  ",
+			}).imageUrl,
+		).toBe("https://cdn.example.com/pic.webp");
+		expect(
+			libraryExerciseImagePatchSchema.parse({
+				imageUrl: "/public/library-images/spex-123.png",
+			}).imageUrl,
+		).toBe("/public/library-images/spex-123.png");
+		expect(
+			libraryExerciseImagePatchSchema.safeParse({
+				imageUrl: "http://insecure.example.com/a.png",
+			}).success,
+		).toBe(false);
+		expect(
+			libraryExerciseImagePatchSchema.safeParse({
+				imageUrl: "",
+				extra: true,
+			}).success,
+		).toBe(false);
+
+		expect(libraryExerciseImageGenerateSchema.parse({})).toEqual({
+			force: false,
+		});
+		expect(
+			libraryExerciseImageGenerateSchema.parse({
+				prompt: "  Warm editorial beach scene  ",
+				force: true,
+			}),
+		).toEqual({
+			prompt: "Warm editorial beach scene",
+			force: true,
+		});
+		expect(
+			libraryExerciseImageGenerateSchema.safeParse({
+				prompt: "a".repeat(601),
+			}).success,
+		).toBe(false);
+		expect(
+			libraryExerciseImageGenerateSchema.safeParse({
+				force: true,
+				extra: 1,
 			}).success,
 		).toBe(false);
 	});

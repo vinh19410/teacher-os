@@ -1,9 +1,13 @@
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
-import type {
-	LibraryExerciseView,
-	StudyPackDetailView,
-	StudyPackSummaryView,
+import {
+	type AdminLibraryExerciseImageResponse,
+	ASSIGNMENT_IMAGE_UPLOAD_MAX_BYTES,
+	EXERCISE_IMAGE_ERROR_CODES,
+	type LibraryExerciseView,
+	type StudyPackDetailView,
+	type StudyPackSummaryView,
 } from "@teacher-os/api/contracts";
+import { resolveVocabImageMimeType } from "@teacher-os/api/lib/vocab-media";
 import {
 	type LibraryPartAudio,
 	type LibraryPartDto,
@@ -408,6 +412,111 @@ export async function deleteAdminLibraryPack(
 	return apiJson<{ ok: true }>(`/api/admin/library/packs/${enc(packId)}`, {
 		method: "DELETE",
 	});
+}
+
+export const adminLibraryPackDetailQueryKey = (packId: string) =>
+	["admin", "library", "pack", packId] as const;
+
+export const adminLibraryPackDetailQueryOptions = (packId: string) =>
+	queryOptions({
+		queryKey: adminLibraryPackDetailQueryKey(packId),
+		queryFn: ({ signal }) =>
+			apiJson<{ pack: StudyPackDetailView }>(
+				`/api/admin/library/packs/${enc(packId)}`,
+				{ signal },
+			),
+		enabled: packId.trim().length > 0,
+	});
+
+export type AdminLibraryExerciseImageResult = AdminLibraryExerciseImageResponse;
+
+export async function patchAdminLibraryExerciseImage(
+	exerciseId: string,
+	imageUrl: string,
+): Promise<AdminLibraryExerciseImageResult> {
+	return apiJson<AdminLibraryExerciseImageResult>(
+		`/api/admin/library/exercises/${enc(exerciseId)}/image`,
+		{
+			method: "PATCH",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ imageUrl }),
+		},
+	);
+}
+
+export async function generateAdminLibraryExerciseImage(
+	exerciseId: string,
+	input: { prompt?: string; force: boolean },
+): Promise<AdminLibraryExerciseImageResult> {
+	return apiJson<AdminLibraryExerciseImageResult>(
+		`/api/admin/library/exercises/${enc(exerciseId)}/image/generate`,
+		{
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify(input),
+		},
+	);
+}
+
+export async function uploadAdminLibraryExerciseImage(
+	exerciseId: string,
+	file: File,
+): Promise<AdminLibraryExerciseImageResult> {
+	const mime = resolveVocabImageMimeType(file.name, file.type);
+	if (!mime) {
+		throw new HttpError(415, "Định dạng ảnh không hợp lệ.", {
+			code: EXERCISE_IMAGE_ERROR_CODES.UNSUPPORTED_IMAGE_TYPE,
+		});
+	}
+	if (file.size <= 0) {
+		throw new HttpError(400, "File ảnh rỗng.", {
+			code: EXERCISE_IMAGE_ERROR_CODES.INVALID_IMAGE,
+		});
+	}
+	if (file.size > ASSIGNMENT_IMAGE_UPLOAD_MAX_BYTES) {
+		throw new HttpError(413, "Ảnh vượt quá 5 MB.", {
+			code: EXERCISE_IMAGE_ERROR_CODES.IMAGE_TOO_LARGE,
+		});
+	}
+
+	const path = `/api/admin/library/exercises/${enc(exerciseId)}/image`;
+	let res: Response;
+	try {
+		res = await fetch(`${getServerUrl(env.VITE_SERVER_URL)}${path}`, {
+			method: "PUT",
+			credentials: "include",
+			headers: {
+				accept: "application/json",
+				"content-type": mime,
+				"x-file-name": encodeURIComponent(file.name),
+			},
+			body: file,
+		});
+	} catch {
+		throw new HttpError(0, `Lỗi mạng khi gọi ${path}`);
+	}
+
+	if (!res.ok) {
+		const body: unknown = await res.json().catch(() => null);
+		const { code } = errorRecord(body);
+		const serverMessage =
+			body &&
+			typeof body === "object" &&
+			"error" in body &&
+			typeof body.error === "string"
+				? body.error.trim()
+				: undefined;
+		throw new HttpError(
+			res.status,
+			serverMessage ?? `API ${res.status} ${path}`,
+			{
+				code,
+				serverMessage,
+			},
+		);
+	}
+
+	return (await res.json()) as AdminLibraryExerciseImageResult;
 }
 
 export async function createAdminLibraryExercise(
