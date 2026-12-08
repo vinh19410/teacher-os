@@ -19,7 +19,7 @@ import {
 	lesson,
 	student,
 } from "@teacher-os/db/schema/index";
-import { and, eq, inArray, isNotNull, isNull, ne, or } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import type { Db, KernelCtx } from "../app";
 import {
@@ -139,6 +139,24 @@ function coerceDisplayAttendance(
 	return null;
 }
 
+// Cloudflare D1 batch() returns object-keyed rows flattened via Object.keys,
+// so joined columns sharing SQL names (`id`, `name`, `status`) must use unique aliases.
+const DAILY_ATTENDANCE_SELECT_COLS = {
+	lessonId: sql<string>`${lesson.id}`.as("lesson_id"),
+	enrollmentId: lesson.enrollmentId,
+	classId: lesson.classId,
+	className: sql<string>`${classTable.name}`.as("class_name"),
+	classStatus: sql<string>`${classTable.status}`.as("class_status"),
+	studentId: sql<string>`${student.id}`.as("student_id"),
+	studentName: sql<string>`${student.name}`.as("student_name"),
+	time: lesson.time,
+	dur: lesson.dur,
+	date: lesson.date,
+	status: sql<string>`${lesson.status}`.as("lesson_status"),
+	attendance: lesson.attendance,
+	attendanceNote: lesson.attendanceNote,
+};
+
 async function queryDailyRows(
 	db: Db,
 	orgId: string,
@@ -154,21 +172,7 @@ async function queryDailyRows(
 		if (uniqueClassIds.length === 0) return [];
 		const buildSliceQuery = (slice: readonly string[]) =>
 			db
-				.select({
-					lessonId: lesson.id,
-					enrollmentId: lesson.enrollmentId,
-					classId: lesson.classId,
-					className: classTable.name,
-					classStatus: classTable.status,
-					studentId: student.id,
-					studentName: student.name,
-					time: lesson.time,
-					dur: lesson.dur,
-					date: lesson.date,
-					status: lesson.status,
-					attendance: lesson.attendance,
-					attendanceNote: lesson.attendanceNote,
-				})
+				.select(DAILY_ATTENDANCE_SELECT_COLS)
 				.from(lesson)
 				.innerJoin(
 					classTable,
@@ -207,21 +211,7 @@ async function queryDailyRows(
 	}
 
 	return db
-		.select({
-			lessonId: lesson.id,
-			enrollmentId: lesson.enrollmentId,
-			classId: lesson.classId,
-			className: classTable.name,
-			classStatus: classTable.status,
-			studentId: student.id,
-			studentName: student.name,
-			time: lesson.time,
-			dur: lesson.dur,
-			date: lesson.date,
-			status: lesson.status,
-			attendance: lesson.attendance,
-			attendanceNote: lesson.attendanceNote,
-		})
+		.select(DAILY_ATTENDANCE_SELECT_COLS)
 		.from(lesson)
 		.innerJoin(
 			classTable,
@@ -254,21 +244,7 @@ async function queryRowsForBuckets(
 			and(eq(lesson.classId, b.classId), eq(lesson.date, b.date)),
 		);
 		return db
-			.select({
-				lessonId: lesson.id,
-				enrollmentId: lesson.enrollmentId,
-				classId: lesson.classId,
-				className: classTable.name,
-				classStatus: classTable.status,
-				studentId: student.id,
-				studentName: student.name,
-				time: lesson.time,
-				dur: lesson.dur,
-				date: lesson.date,
-				status: lesson.status,
-				attendance: lesson.attendance,
-				attendanceNote: lesson.attendanceNote,
-			})
+			.select(DAILY_ATTENDANCE_SELECT_COLS)
 			.from(lesson)
 			.innerJoin(
 				classTable,
