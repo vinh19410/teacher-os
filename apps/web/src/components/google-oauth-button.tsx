@@ -33,7 +33,11 @@ function GoogleIcon() {
 	);
 }
 
-export default function GoogleOAuthButton() {
+export default function GoogleOAuthButton({
+	rememberMe = true,
+}: {
+	rememberMe?: boolean;
+}) {
 	const [isRedirecting, setIsRedirecting] = useState(false);
 	const { returnUrl } = useSearch({ from: "/login" });
 
@@ -47,9 +51,10 @@ export default function GoogleOAuthButton() {
 			// OAuth callback to a foreign origin.
 			callbackURL: `${window.location.origin}${toTeacherReturnUrl(validateReturnUrl(returnUrl))}`,
 			// Role-mismatch rejections (plan #260) land back on /login, which
-			// reads the ?error= params and toasts the message. No additionalData:
-			// the server stamps the app into the OAuth state itself.
+			// reads the ?error= params and toasts the message. The server stamps
+			// the app into the OAuth state itself; client only forwards rememberMe.
 			errorCallbackURL: `${window.location.origin}/login`,
+			additionalData: { rememberMe },
 		});
 
 		if (error) {

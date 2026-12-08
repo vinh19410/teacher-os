@@ -38,6 +38,7 @@ function RouteComponent() {
 			return "signin";
 		}
 	});
+	const [rememberMe, setRememberMe] = useState(true);
 	const [anySubmitting, setAnySubmitting] = useState(false);
 	const { data: session, isPending } = authClient.useSession();
 
@@ -105,11 +106,13 @@ function RouteComponent() {
 				</span>
 			</div>
 
-			<GoogleOAuthButton />
+			<GoogleOAuthButton rememberMe={rememberMe} />
 
 			<SignInForm
 				hidden={mode !== "signin"}
 				onSubmittingChange={setAnySubmitting}
+				rememberMe={rememberMe}
+				onRememberMeChange={setRememberMe}
 			/>
 			<SignUpForm
 				hidden={mode !== "signup"}

@@ -63,6 +63,7 @@ function LoginRoute() {
 	const [mode, setMode] = useState<AuthMode>(() =>
 		tab === "signup" ? "signup" : "signin",
 	);
+	const [rememberMe, setRememberMe] = useState(true);
 	const [anySubmitting, setAnySubmitting] = useState(false);
 	const { data: session, isPending } = authClient.useSession();
 	const hasBlockedParam = blocked === 1;
@@ -142,11 +143,13 @@ function LoginRoute() {
 				</span>
 			</div>
 
-			<GoogleOAuthButton disabled={anySubmitting} />
+			<GoogleOAuthButton disabled={anySubmitting} rememberMe={rememberMe} />
 
 			<SignInForm
 				hidden={mode !== "signin"}
 				onSubmittingChange={setAnySubmitting}
+				rememberMe={rememberMe}
+				onRememberMeChange={setRememberMe}
 			/>
 			<SignUpForm
 				hidden={mode !== "signup"}

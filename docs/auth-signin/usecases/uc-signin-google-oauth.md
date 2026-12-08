@@ -29,14 +29,14 @@ Người dùng bấm nút đăng nhập bằng Google trên trang `/login`.
 
 ## Main Success Scenario
 
-1. Người dùng bấm nút đăng nhập bằng Google trên trang `/login`.
-2. Hệ thống ghi nhận dấu hiệu cổng ứng dụng hiện tại vào phiên giao dịch xác thực và xác định địa chỉ đích quay về nội bộ hợp lệ.
+1. Người dùng giữ hoặc bỏ chọn tùy chọn **"Ghi nhớ đăng nhập"** (mặc định đang bật sẵn) rồi bấm nút đăng nhập bằng Google trên trang `/login`.
+2. Hệ thống ghi nhận dấu hiệu cổng ứng dụng hiện tại cùng trạng thái **"Ghi nhớ đăng nhập"** vào phiên giao dịch xác thực (OAuth state) và xác định địa chỉ đích quay về nội bộ hợp lệ.
 3. Hệ thống chuyển hướng người dùng sang Dịch vụ định danh Google với yêu cầu bắt buộc hiển thị màn chọn tài khoản Google mỗi lần đăng nhập.
 4. Người dùng chọn tài khoản Google mong muốn và xác nhận đồng ý.
 5. Dịch vụ định danh Google chuyển người dùng quay lại hệ thống kèm kết quả xác thực.
 6. Hệ thống đọc lại dấu hiệu cổng ứng dụng đã ghi nhận ở bước 2 để phân loại đúng cổng (Giáo viên / Học viên / Quản trị).
 7. Nếu đây là lần đầu email này xuất hiện trên hệ thống, hệ thống kiểm tra email thỏa mãn danh sách email được phép của cổng đó và tạo hồ sơ người dùng với vai trò cố định tương ứng; nếu email đã có tài khoản mật khẩu đã xác thực email từ trước và Google xác nhận email đã xác minh, hệ thống tự động liên kết vào cùng một hồ sơ người dùng.
-8. Hệ thống đối chiếu vai trò tài khoản khớp với cổng hiện tại, khởi tạo phiên làm việc và đưa người dùng vào không gian làm việc (tự động tạo trung tâm mặc định nếu là lần đầu Giáo viên truy cập).
+8. Hệ thống đối chiếu vai trò tài khoản khớp với cổng hiện tại, khởi tạo phiên làm việc theo lựa chọn **"Ghi nhớ đăng nhập"** (400 ngày gia hạn trượt 24 giờ tới khi đăng xuất nếu bật, hoặc 30 ngày gia hạn trượt 24 giờ nếu tắt) và đưa người dùng vào không gian làm việc (tự động tạo trung tâm mặc định nếu là lần đầu Giáo viên truy cập).
 
 ## Extensions
 
