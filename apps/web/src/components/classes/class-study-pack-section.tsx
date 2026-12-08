@@ -1,8 +1,14 @@
 import { Link } from "@tanstack/react-router";
 import type {
+	ClassStudyPackAssignmentSubmissionsResponse,
+	ClassStudyPackAssignmentView,
 	ClassStudyPackView,
 	StudyPackSummaryView,
 } from "@teacher-os/api/contracts";
+import {
+	formatObjectiveScore,
+	normalizeObjectiveScore,
+} from "@teacher-os/api/lib/objective-score";
 import { addDaysISO, vietnamTodayISO } from "@teacher-os/api/vietnam-date";
 import { Plus } from "lucide-react";
 import {
@@ -10,19 +16,29 @@ import {
 	useCallback,
 	useEffect,
 	useMemo,
+	useRef,
 	useState,
 } from "react";
 import { toast } from "sonner";
 import { skillOf } from "@/components/assignments/assignment-presets";
-import { fmtDue } from "@/components/assignments/assignment-status";
+import {
+	fmtDue,
+	fmtDueDisplay,
+	fmtWhen,
+	studentSubmissionStatus,
+} from "@/components/assignments/assignment-status";
+import { StatusTag } from "@/components/assignments/status-tag";
+import { Avatar } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Field, Input, Select } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
+import { initialsFromName } from "@/lib/initials";
 import {
 	assignStudyPackToClass,
 	cancelClassStudyPack,
+	fetchClassStudyPackAssignmentSubmissions,
 	fetchClassStudyPacks,
 	fetchStudyPacks,
 } from "@/lib/repos/study-pack";
@@ -84,7 +100,15 @@ function formatSkillName(skill: string): string {
 	return skill;
 }
 
-export function ClassStudyPackSection({ classId }: { classId: string }) {
+export function ClassStudyPackSection({
+	classId,
+	initialAssignmentId,
+	onConsumeInitialAssignment,
+}: {
+	classId: string;
+	initialAssignmentId?: string;
+	onConsumeInitialAssignment?: (assignmentId: string) => void;
+}) {
 	const [assignedPacks, setAssignedPacks] = useState<ClassStudyPackView[]>([]);
 	const [holidays, setHolidays] = useState<{ date: string; name: string }[]>(
 		[],
@@ -105,10 +129,80 @@ export function ClassStudyPackSection({ classId }: { classId: string }) {
 	const [submitting, setSubmitting] = useState(false);
 	const [cancellingId, setCancellingId] = useState<string | null>(null);
 
+	// Submissions modal state
+	const [selectedAssignment, setSelectedAssignment] =
+		useState<ClassStudyPackAssignmentView | null>(null);
+	const [submissionsData, setSubmissionsData] =
+		useState<ClassStudyPackAssignmentSubmissionsResponse | null>(null);
+	const [submissionsLoading, setSubmissionsLoading] = useState(false);
+	const [submissionsError, setSubmissionsError] = useState<string | null>(null);
+	const [submissionsRetryNonce, setSubmissionsRetryNonce] = useState(0);
+	const consumedInitialAssignmentRef = useRef<string | null>(null);
+	const prevClassIdRef = useRef(classId);
+
 	const readyPacks = useMemo(
 		() => availablePacks.filter((p) => p.status === "ready"),
 		[availablePacks],
 	);
+
+	const closeSubmissionsModal = useCallback(() => {
+		setSelectedAssignment(null);
+		setSubmissionsData(null);
+		setSubmissionsError(null);
+		setSubmissionsLoading(false);
+	}, []);
+
+	useEffect(() => {
+		if (prevClassIdRef.current === classId) return;
+		prevClassIdRef.current = classId;
+		consumedInitialAssignmentRef.current = null;
+		closeSubmissionsModal();
+	}, [classId, closeSubmissionsModal]);
+
+	useEffect(() => {
+		if (!initialAssignmentId || loading) return;
+		if (consumedInitialAssignmentRef.current === initialAssignmentId) return;
+		for (const pack of assignedPacks) {
+			const match = pack.assignments.find(
+				(item) => item.assignmentId === initialAssignmentId,
+			);
+			if (match) {
+				consumedInitialAssignmentRef.current = initialAssignmentId;
+				setSelectedAssignment(match);
+				onConsumeInitialAssignment?.(match.assignmentId);
+				return;
+			}
+		}
+	}, [initialAssignmentId, loading, assignedPacks, onConsumeInitialAssignment]);
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: submissionsRetryNonce explicitly triggers retry
+	useEffect(() => {
+		if (!selectedAssignment) return;
+		const controller = new AbortController();
+		setSubmissionsLoading(true);
+		setSubmissionsError(null);
+		setSubmissionsData(null);
+
+		void fetchClassStudyPackAssignmentSubmissions(
+			classId,
+			selectedAssignment.assignmentId,
+			controller.signal,
+		)
+			.then((res) => {
+				if (controller.signal.aborted) return;
+				setSubmissionsData(res);
+				setSubmissionsLoading(false);
+			})
+			.catch(() => {
+				if (controller.signal.aborted) return;
+				setSubmissionsError("Không tải được danh sách bài nộp.");
+				setSubmissionsLoading(false);
+			});
+
+		return () => {
+			controller.abort();
+		};
+	}, [classId, selectedAssignment, submissionsRetryNonce]);
 
 	const loadData = useCallback(async () => {
 		setLoading(true);
@@ -336,41 +430,45 @@ export function ClassStudyPackSection({ classId }: { classId: string }) {
 								Không còn bài tập nào trong Self Study Plan này.
 							</p>
 						) : (
-							<div className="overflow-x-auto rounded-md border bg-card">
-								<table className="w-full text-left text-sm">
-									<thead className="bg-muted/40 text-muted-foreground text-xs">
-										<tr>
-											<th className="px-3 py-2 font-medium">Ngày học</th>
-											<th className="px-3 py-2 font-medium">Bài tập</th>
-											<th className="px-3 py-2 font-medium">Kỹ năng</th>
-											<th className="px-3 py-2 font-medium">Trạng thái</th>
-											<th className="px-3 py-2 font-medium">Tiến độ nộp</th>
-										</tr>
-									</thead>
-									<tbody>
-										{pack.assignments.map((item) => (
-											<tr
-												key={item.assignmentId}
-												className="border-border border-t"
-											>
-												<td className="whitespace-nowrap px-3 py-2.5 font-medium tabular-nums">
+							<div className="overflow-hidden rounded-md border bg-card">
+								<div
+									aria-hidden="true"
+									className="hidden border-border border-b bg-muted/40 px-3 py-2 font-medium text-muted-foreground text-xs xl:grid xl:grid-cols-[minmax(8.5rem,1.1fr)_minmax(10rem,2fr)_5rem_7rem_minmax(8.5rem,1.1fr)_auto] xl:items-center xl:gap-x-3"
+								>
+									<span>Ngày học</span>
+									<span>Bài tập</span>
+									<span>Kỹ năng</span>
+									<span>Trạng thái</span>
+									<span>Tiến độ nộp</span>
+									<span className="text-right">Kết quả</span>
+								</div>
+								<ul className="divide-y divide-border text-sm">
+									{pack.assignments.map((item) => (
+										<li
+											key={item.assignmentId}
+											className="grid grid-cols-1 gap-2 p-3 xl:grid-cols-[minmax(8.5rem,1.1fr)_minmax(10rem,2fr)_5rem_7rem_minmax(8.5rem,1.1fr)_auto] xl:items-center xl:gap-x-3 xl:px-3 xl:py-2.5"
+										>
+											<div className="flex flex-wrap items-center justify-between gap-2 xl:contents">
+												<span className="font-medium tabular-nums xl:whitespace-nowrap">
 													Ngày {item.dayIndex} — {fmtDue(item.date)}
-												</td>
-												<td className="px-3 py-2.5 text-foreground">
-													{item.title}
-												</td>
-												<td className="px-3 py-2.5 text-muted-foreground">
-													{formatSkillName(item.skill)}
-												</td>
-												<td className="px-3 py-2.5">
+												</span>
+												<span className="xl:order-4">
 													<Badge
 														variant={item.isReleased ? "success" : "warn"}
 														dot
 													>
 														{item.isReleased ? "Đã mở" : "Chưa đến giờ"}
 													</Badge>
-												</td>
-												<td className="px-3 py-2.5 tabular-nums">
+												</span>
+											</div>
+											<div className="min-w-0 break-words font-medium text-foreground xl:order-2 xl:font-normal">
+												{item.title}
+											</div>
+											<div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-xs xl:contents xl:text-sm">
+												<span className="text-muted-foreground xl:order-3">
+													{formatSkillName(item.skill)}
+												</span>
+												<div className="tabular-nums xl:order-5">
 													<span>
 														{item.submittedCount}/{item.targetsTotal} đã nộp
 													</span>
@@ -379,15 +477,192 @@ export function ClassStudyPackSection({ classId }: { classId: string }) {
 															({item.submittedLateCount} nộp trễ)
 														</span>
 													)}
-												</td>
-											</tr>
-										))}
-									</tbody>
-								</table>
+												</div>
+											</div>
+											<div className="pt-1 xl:order-6 xl:pt-0 xl:text-right">
+												<Button
+													type="button"
+													variant={
+														item.submittedCount > 0 ? "outline" : "ghost"
+													}
+													size="sm"
+													className="w-full sm:w-auto"
+													aria-label={
+														item.submittedCount > 0
+															? `Xem kết quả ${item.title}`
+															: `Xem danh sách nộp bài ${item.title}`
+													}
+													onClick={() => setSelectedAssignment(item)}
+												>
+													{item.submittedCount > 0
+														? "Xem kết quả"
+														: "Xem danh sách"}
+												</Button>
+											</div>
+										</li>
+									))}
+								</ul>
 							</div>
 						)}
 					</Card>
 				))}
+
+			<Modal
+				open={selectedAssignment !== null}
+				onClose={closeSubmissionsModal}
+				size="lg"
+				scrollableBody
+				title={
+					selectedAssignment
+						? `Ngày ${selectedAssignment.dayIndex} — ${fmtDue(selectedAssignment.date)}`
+						: ""
+				}
+				description={
+					selectedAssignment
+						? `${selectedAssignment.title} · ${formatSkillName(selectedAssignment.skill)} · Hạn ${fmtDueDisplay(selectedAssignment.date, selectedAssignment.dueAt)}`
+						: undefined
+				}
+			>
+				{(() => {
+					const nowMs = Date.now();
+					const todayVN = vietnamTodayISO(new Date(nowMs));
+					const targets = submissionsData?.targets ?? [];
+					const submittedCount = targets.filter(
+						(t) => t.submittedAt !== null || t.attemptId !== null,
+					).length;
+					const unsubmittedStatus = submissionsData
+						? studentSubmissionStatus(
+								{ submittedAt: null },
+								submissionsData.due,
+								todayVN,
+								{
+									dueAt: submissionsData.dueAt,
+									nowMs,
+								},
+							)
+						: null;
+
+					return (
+						<>
+							<div
+								aria-live="polite"
+								className="flex flex-wrap items-center justify-between gap-2 text-sm"
+							>
+								{submissionsLoading ? (
+									<span className="text-muted-foreground">
+										Đang tải danh sách bài nộp…
+									</span>
+								) : submissionsError ? (
+									<div className="flex w-full flex-wrap items-center justify-between gap-2 rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2">
+										<span className="text-destructive">{submissionsError}</span>
+										<Button
+											type="button"
+											variant="outline"
+											size="sm"
+											onClick={() => setSubmissionsRetryNonce((n) => n + 1)}
+										>
+											Thử lại
+										</Button>
+									</div>
+								) : submissionsData ? (
+									<span className="font-medium text-foreground tabular-nums">
+										{submittedCount}/{targets.length} học viên đã nộp
+									</span>
+								) : null}
+							</div>
+
+							{!submissionsLoading &&
+								!submissionsError &&
+								submissionsData &&
+								(targets.length === 0 ? (
+									<p className="rounded-lg border border-border border-dashed px-4 py-6 text-center text-muted-foreground text-sm">
+										Chưa có học viên nào được giao bài này.
+									</p>
+								) : (
+									<ul
+										data-testid="study-pack-submissions-list"
+										className="divide-y divide-border rounded-lg border border-border bg-card"
+									>
+										{targets.map((target) => {
+											const submitted =
+												target.submittedAt !== null ||
+												target.attemptId !== null;
+											const objective = submitted
+												? normalizeObjectiveScore(
+														target.correctCount,
+														target.totalQuestions,
+													)
+												: null;
+											return (
+												<li
+													key={target.studentId}
+													className="flex flex-col gap-2.5 p-3 sm:flex-row sm:items-center sm:justify-between sm:px-4"
+												>
+													<div className="flex min-w-0 items-center gap-2.5">
+														<Avatar
+															text={initialsFromName(target.studentName)}
+															size="sm"
+														/>
+														<div className="min-w-0">
+															<div className="break-words font-medium text-foreground text-sm">
+																{target.studentName}
+															</div>
+															<div className="text-muted-foreground text-xs tabular-nums">
+																{target.submittedAt
+																	? fmtWhen(target.submittedAt)
+																	: submitted
+																		? "Đã nộp"
+																		: "Chưa có bài nộp"}
+															</div>
+														</div>
+													</div>
+													<div className="flex flex-wrap items-center gap-2 sm:justify-end">
+														{submitted ? (
+															<>
+																{target.isLate && (
+																	<StatusTag tone="warn">
+																		Đã nộp · trễ hạn
+																	</StatusTag>
+																)}
+																{objective !== null ? (
+																	<StatusTag tone="ok" className="tabular-nums">
+																		{`Tự chấm · ${formatObjectiveScore(objective)}`}
+																	</StatusTag>
+																) : (
+																	!target.isLate && (
+																		<StatusTag tone="ok">Đã nộp</StatusTag>
+																	)
+																)}
+															</>
+														) : unsubmittedStatus ? (
+															<StatusTag tone={unsubmittedStatus.tone}>
+																{unsubmittedStatus.label}
+															</StatusTag>
+														) : null}
+														{target.attemptId && (
+															<Link
+																to="/grading/$attemptId"
+																params={{ attemptId: target.attemptId }}
+																search={{ from: "study-pack" }}
+																aria-label={`Xem bài làm của ${target.studentName}`}
+																className={buttonVariants({
+																	variant: "outline",
+																	size: "sm",
+																})}
+															>
+																Xem bài làm
+															</Link>
+														)}
+													</div>
+												</li>
+											);
+										})}
+									</ul>
+								))}
+						</>
+					);
+				})()}
+			</Modal>
 
 			<Modal
 				open={assignOpen}

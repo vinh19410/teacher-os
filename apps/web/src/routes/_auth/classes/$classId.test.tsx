@@ -234,6 +234,124 @@ describe("class detail tabs", () => {
 			await screen.findByTestId("class-shared-materials-empty"),
 		).toBeTruthy();
 	});
+
+	it("accepts ?tab=study-pack&assignmentId=, activates Self Study Plan sub-tab, and opens that assignment modal", async () => {
+		expect(
+			validateClassDetailSearch({ tab: "study-pack", assignmentId: "ca-sp-1" }),
+		).toEqual({
+			tab: "study-pack",
+			assignmentId: "ca-sp-1",
+		});
+		routerState.search = { tab: "study-pack", assignmentId: "ca-sp-1" };
+		startKernelServer(twoClasses(), (req) => {
+			if (req.method === "GET" && req.path === "/api/study-packs") {
+				return { status: 200, body: { packs: [] } };
+			}
+			if (
+				req.method === "GET" &&
+				req.path === "/api/classes/cl-1/study-packs"
+			) {
+				return {
+					status: 200,
+					body: {
+						holidays: [],
+						packs: [
+							{
+								id: "csp-1",
+								classId: "cl-1",
+								packId: "sp-1",
+								title: "IELTS Bridge Pack",
+								startDate: "2026-12-07",
+								releaseTime: "06:00",
+								dueTime: "22:00",
+								status: "active",
+								createdAt: "2026-12-07T00:00:00.000Z",
+								cancelledAt: null,
+								assignments: [
+									{
+										assignmentId: "ca-sp-1",
+										promptId: "pr-1",
+										title: "Buổi 1 — An Introduction to Film Sound",
+										skill: "reading",
+										dayIndex: 1,
+										date: "2026-12-07",
+										availableAt: "2026-12-06T23:00:00.000Z",
+										dueAt: "2026-12-07T15:00:00.000Z",
+										isReleased: true,
+										targetsTotal: 1,
+										submittedCount: 1,
+										submittedLateCount: 0,
+										overdueCount: 0,
+										pendingCount: 0,
+									},
+								],
+							},
+						],
+					},
+				};
+			}
+			if (
+				req.method === "GET" &&
+				req.path ===
+					"/api/classes/cl-1/study-packs/assignments/ca-sp-1/submissions"
+			) {
+				return {
+					status: 200,
+					body: {
+						assignmentId: "ca-sp-1",
+						due: "2026-12-07",
+						dueAt: "2026-12-07T15:00:00.000Z",
+						targets: [
+							{
+								studentId: "st-1",
+								studentName: "Học viên Một",
+								submittedAt: "2026-12-07T08:00:00.000Z",
+								isLate: false,
+								attemptId: "att-sp-1",
+								correctCount: 9,
+								totalQuestions: 10,
+							},
+						],
+					},
+				};
+			}
+			return undefined;
+		});
+
+		renderWithKernel(<ClassDetail />);
+
+		const tab = await screen.findByRole("tab", {
+			name: "Buổi học & luyện tập",
+		});
+		expect(tab.getAttribute("aria-selected")).toBe("true");
+		const studyPackBtn = screen.getByRole("button", {
+			name: "Self Study Plan",
+		});
+		expect(studyPackBtn.getAttribute("aria-pressed")).toBe("true");
+
+		const dialog = await screen.findByRole("dialog", {
+			name: "Ngày 1 — 07/12/2026",
+		});
+		expect(await within(dialog).findByText("Tự chấm · 9/10")).toBeTruthy();
+
+		// Closing the modal and switching sub-tabs must not re-open it from stale ?assignmentId=
+		fireEvent.click(within(dialog).getByRole("button", { name: "Đóng" }));
+		expect(
+			screen.queryByRole("dialog", { name: "Ngày 1 — 07/12/2026" }),
+		).toBeNull();
+		fireEvent.click(
+			screen.getByRole("button", { name: "Buổi học & bài giao" }),
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Self Study Plan" }));
+		expect(
+			await screen.findByRole("button", {
+				name: "Xem kết quả Buổi 1 — An Introduction to Film Sound",
+			}),
+		).toBeTruthy();
+		expect(
+			screen.queryByRole("dialog", { name: "Ngày 1 — 07/12/2026" }),
+		).toBeNull();
+	});
 });
 
 describe("class detail → Buổi học tab", () => {

@@ -416,6 +416,125 @@ test("study pack end-to-end: create grammar & reading prompts -> build 2-day pac
 		.getByRole("button", { name: "Self Study Plan", exact: true })
 		.click();
 	await expect(page.getByText("1/2 đã nộp")).toHaveCount(2);
+
+	// 11. Teacher inspects per-student submissions modal, opens student attempt, and returns to Self Study Plan
+	const potIssue = process.env.CAPTURE_POT_ISSUE?.trim();
+	const potThemes =
+		potIssue === "1221" ? (["light", "dark"] as const) : (["light"] as const);
+	const checkAllViewports = async (capturePrefix?: string) => {
+		const viewports = [
+			...REVIEW_VIEWPORTS,
+			{ width: 320, height: 568 },
+		] as const;
+		try {
+			for (const theme of potThemes) {
+				await page.evaluate((t) => {
+					document.documentElement.classList.toggle("dark", t === "dark");
+					window.localStorage.setItem("theme", t);
+				}, theme);
+				for (const vp of viewports) {
+					await page.setViewportSize(vp);
+					if (capturePrefix === "self-study-list") {
+						await page
+							.getByText("Self Study Plan theo lịch")
+							.scrollIntoViewIfNeeded();
+						const actionBtn = page.getByRole("button", {
+							name: `Xem kết quả ${GRAMMAR_TITLE}`,
+						});
+						const box = await actionBtn.boundingBox();
+						expect(
+							box,
+							`missing action button box at ${vp.width}x${vp.height}`,
+						).not.toBeNull();
+						if (box) {
+							expect(
+								box.x >= 0 && box.x + box.width <= vp.width + 1,
+								`action button clipped (${theme}) at ${vp.width}x${vp.height}: x=${box.x}, w=${box.width}`,
+							).toBe(true);
+						}
+					}
+					const overflow = await page.evaluate(
+						() => document.documentElement.scrollWidth > window.innerWidth + 1,
+					);
+					expect(
+						overflow,
+						`horizontal overflow (${theme}) at ${vp.width}x${vp.height}`,
+					).toBe(false);
+					if (potIssue === "1221" && capturePrefix && vp.width >= 375) {
+						await page.screenshot({
+							path: `../../plans/reports/1221-${capturePrefix}-${vp.width}x${vp.height}-${theme}.png`,
+							animations: "disabled",
+						});
+					}
+				}
+			}
+		} finally {
+			await page.evaluate(() => {
+				document.documentElement.classList.remove("dark");
+				window.localStorage.setItem("theme", "light");
+			});
+			await page.setViewportSize({ width: 1440, height: 900 });
+		}
+	};
+
+	await checkAllViewports("self-study-list");
+
+	await page
+		.getByRole("button", { name: `Xem kết quả ${GRAMMAR_TITLE}` })
+		.click();
+	const resultsDialog = page.getByRole("dialog", { name: /^Ngày 1 — / });
+	await expect(resultsDialog).toBeVisible();
+	await expect(resultsDialog.getByText("1/2 học viên đã nộp")).toBeVisible();
+	await expect(resultsDialog.getByText(STUDENT_1_NAME)).toBeVisible();
+	await expect(resultsDialog.getByText("Tự chấm · 1/1")).toBeVisible();
+	await expect(resultsDialog.getByText(STUDENT_2_NAME)).toBeVisible();
+	await expect(resultsDialog.getByText("Chưa nộp")).toBeVisible();
+
+	await checkAllViewports("self-study-results");
+
+	await resultsDialog
+		.getByRole("link", { name: `Xem bài làm của ${STUDENT_1_NAME}` })
+		.click();
+	await expect(page).toHaveURL(/\/teacher\/grading\/[^/?]+\?from=study-pack/);
+	await expect(page.getByTestId("auto-submission-view")).toBeVisible();
+	await expect(page.getByTestId("auto-submission-score")).toHaveText("1/1");
+	await expect(page.getByTestId("quiz-review-chip")).toHaveText("Đúng");
+	await expect(page.getByRole("radio", { name: "B has lived" })).toBeChecked();
+	await expect(
+		page.getByTestId("quiz-review-item").getByText("Đáp án: B"),
+	).toBeVisible();
+	await expect(page.getByText("She ____ in London since 2018.")).toBeVisible();
+
+	if (potIssue === "1221") {
+		await page.setViewportSize({ width: 1440, height: 900 });
+		for (const theme of ["light", "dark"] as const) {
+			await page.evaluate((t) => {
+				document.documentElement.classList.toggle("dark", t === "dark");
+				window.localStorage.setItem("theme", t);
+			}, theme);
+			await page.screenshot({
+				path: `../../plans/reports/1221-self-study-grading-1440x900-${theme}.png`,
+				animations: "disabled",
+			});
+		}
+		await page.evaluate(() => {
+			document.documentElement.classList.remove("dark");
+			window.localStorage.setItem("theme", "light");
+		});
+	}
+
+	await page.getByRole("link", { name: "Về Self Study Plan" }).click();
+	await expect(page).toHaveURL(
+		new RegExp(
+			`/teacher/classes/${classId}\\?tab=study-pack&assignmentId=${day1AssignmentId}`,
+		),
+	);
+	await expect(
+		page.getByRole("button", { name: "Self Study Plan", exact: true }),
+	).toHaveAttribute("aria-pressed", "true");
+	const reopenedDialog = page.getByRole("dialog", { name: /^Ngày 1 — / });
+	await expect(reopenedDialog).toBeVisible();
+	await expect(reopenedDialog.getByText("Tự chấm · 1/1")).toBeVisible();
 });
 
 test("built-in Course Foun/GT1 IELTS Foundation study pack: filter, detail page preview & simulation, assign, class pack link, student listening blob audio & post-submit transcript (#702, #720)", async ({
