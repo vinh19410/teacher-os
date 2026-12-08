@@ -1,6 +1,6 @@
 /**
  * Manual CLI để audit & promote bộ từ vựng giáo viên tạo (`vocab_group`,
- * `vocab_deck`, `vocab_word` + R2 audio) từ staging lên production.
+ * `vocab_deck`, `vocab_word` + R2 audio/image) từ staging lên production.
  *
  *   # 1. Audit read-only toàn bộ vocab_group & vocab_deck trên staging:
  *   CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... \
@@ -39,6 +39,7 @@ import {
 	resolveTargetTeacherOrgId,
 	resolveVocabD1Database,
 	syncVocabAudioToR2,
+	syncVocabImagesToR2,
 	type VocabPromoteSqlRunner,
 	verifyPromotedVocab,
 } from "../src/seed/promote-vocab";
@@ -484,7 +485,7 @@ export async function runPromoteVocabProdCli(
 			`[promote-vocab] Selected groups (${plan.targetGroups.length}): ${plan.targetGroups.map((g) => `"${g.name}"`).join(", ") || "(none)"}\n`,
 		);
 		write(
-			`[promote-vocab] Plan summary: groups=${plan.diff.group.total} (+${plan.diff.group.toInsert} / ~${plan.diff.group.toUpdate} / =${plan.diff.group.unchanged}), decks=${plan.diff.deck.total} (+${plan.diff.deck.toInsert} / ~${plan.diff.deck.toUpdate} / =${plan.diff.deck.unchanged}), words=${plan.diff.word.total} (+${plan.diff.word.toInsert} / ~${plan.diff.word.toUpdate} / =${plan.diff.word.unchanged}), r2Audio=${plan.audioTransfers.length}\n`,
+			`[promote-vocab] Plan summary: groups=${plan.diff.group.total} (+${plan.diff.group.toInsert} / ~${plan.diff.group.toUpdate} / =${plan.diff.group.unchanged}), decks=${plan.diff.deck.total} (+${plan.diff.deck.toInsert} / ~${plan.diff.deck.toUpdate} / =${plan.diff.deck.unchanged}), words=${plan.diff.word.total} (+${plan.diff.word.toInsert} / ~${plan.diff.word.toUpdate} / =${plan.diff.word.unchanged}), r2Audio=${plan.audioTransfers.length}, r2Image=${plan.imageTransfers.length}\n`,
 		);
 		for (const d of plan.targetDecks) {
 			const wordCount = plan.targetWords.filter(
@@ -494,11 +495,11 @@ export async function runPromoteVocabProdCli(
 			write(`  - ${lessonPrefix}"${d.title}": words=${wordCount}\n`);
 		}
 
-		// Check R2 audio (only if selected words actually have audioKey and transport is D1)
+		// Check R2 audio/image (only if selected words actually have audioKey/imageKey and transport is D1)
 		let r2Buckets: { source: string; target: string } | null = null;
 		if (
 			args.d1 &&
-			plan.audioTransfers.length > 0 &&
+			(plan.audioTransfers.length > 0 || plan.imageTransfers.length > 0) &&
 			cfAccountId &&
 			cfApiToken
 		) {
@@ -526,18 +527,34 @@ export async function runPromoteVocabProdCli(
 
 		if (args.mode === "dry-run") {
 			if (r2Buckets && cfAccountId && cfApiToken) {
-				const r2Res = await syncVocabAudioToR2({
-					accountId: cfAccountId,
-					apiToken: cfApiToken,
-					sourceBucket: r2Buckets.source,
-					targetBucket: r2Buckets.target,
-					transfers: plan.audioTransfers,
-					dryRun: true,
-					fetchImpl: deps?.fetchImpl,
-				});
-				write(
-					`[promote-vocab] DRY-RUN R2 audio: total=${r2Res.total}, existing=${r2Res.existing}, toCopy=${r2Res.missingOnTarget - r2Res.missingOnSource}, missingOnSource=${r2Res.missingOnSource}\n`,
-				);
+				if (plan.audioTransfers.length > 0) {
+					const r2Res = await syncVocabAudioToR2({
+						accountId: cfAccountId,
+						apiToken: cfApiToken,
+						sourceBucket: r2Buckets.source,
+						targetBucket: r2Buckets.target,
+						transfers: plan.audioTransfers,
+						dryRun: true,
+						fetchImpl: deps?.fetchImpl,
+					});
+					write(
+						`[promote-vocab] DRY-RUN R2 audio: total=${r2Res.total}, existing=${r2Res.existing}, toCopy=${r2Res.missingOnTarget - r2Res.missingOnSource}, missingOnSource=${r2Res.missingOnSource}\n`,
+					);
+				}
+				if (plan.imageTransfers.length > 0) {
+					const r2ImgRes = await syncVocabImagesToR2({
+						accountId: cfAccountId,
+						apiToken: cfApiToken,
+						sourceBucket: r2Buckets.source,
+						targetBucket: r2Buckets.target,
+						transfers: plan.imageTransfers,
+						dryRun: true,
+						fetchImpl: deps?.fetchImpl,
+					});
+					write(
+						`[promote-vocab] DRY-RUN R2 image: total=${r2ImgRes.total}, existing=${r2ImgRes.existing}, toCopy=${r2ImgRes.missingOnTarget - r2ImgRes.missingOnSource}, missingOnSource=${r2ImgRes.missingOnSource}\n`,
+					);
+				}
 			}
 			write(
 				`[promote-vocab] DRY-RUN complete (read-only, no writes performed). Expected parity hash=${plan.contentHash.slice(0, 12)}...\n`,
@@ -555,24 +572,45 @@ export async function runPromoteVocabProdCli(
 		);
 		write(`[promote-vocab] Rollback SQL saved: ${rollbackSqlFile}\n`);
 
-		// Copy missing R2 audio objects before DB upsert so words never point to dangling keys
+		// Copy missing R2 audio/image objects before DB upsert so words never point to dangling keys
 		if (r2Buckets && cfAccountId && cfApiToken) {
-			const r2Res = await syncVocabAudioToR2({
-				accountId: cfAccountId,
-				apiToken: cfApiToken,
-				sourceBucket: r2Buckets.source,
-				targetBucket: r2Buckets.target,
-				transfers: plan.audioTransfers,
-				dryRun: false,
-				fetchImpl: deps?.fetchImpl,
-			});
-			write(
-				`[promote-vocab] R2 audio synced: total=${r2Res.total}, existing=${r2Res.existing}, copied=${r2Res.copied}, missingOnSource=${r2Res.missingOnSource}, verified=${r2Res.verified}\n`,
-			);
-			if (r2Res.missingOnSource > 0) {
-				throw new Error(
-					`Refusing DB upsert: ${r2Res.missingOnSource} audio object(s) missing on staging R2 bucket.`,
+			if (plan.audioTransfers.length > 0) {
+				const r2Res = await syncVocabAudioToR2({
+					accountId: cfAccountId,
+					apiToken: cfApiToken,
+					sourceBucket: r2Buckets.source,
+					targetBucket: r2Buckets.target,
+					transfers: plan.audioTransfers,
+					dryRun: false,
+					fetchImpl: deps?.fetchImpl,
+				});
+				write(
+					`[promote-vocab] R2 audio synced: total=${r2Res.total}, existing=${r2Res.existing}, copied=${r2Res.copied}, missingOnSource=${r2Res.missingOnSource}, verified=${r2Res.verified}\n`,
 				);
+				if (r2Res.missingOnSource > 0) {
+					throw new Error(
+						`Refusing DB upsert: ${r2Res.missingOnSource} audio object(s) missing on staging R2 bucket.`,
+					);
+				}
+			}
+			if (plan.imageTransfers.length > 0) {
+				const r2ImgRes = await syncVocabImagesToR2({
+					accountId: cfAccountId,
+					apiToken: cfApiToken,
+					sourceBucket: r2Buckets.source,
+					targetBucket: r2Buckets.target,
+					transfers: plan.imageTransfers,
+					dryRun: false,
+					fetchImpl: deps?.fetchImpl,
+				});
+				write(
+					`[promote-vocab] R2 image synced: total=${r2ImgRes.total}, existing=${r2ImgRes.existing}, copied=${r2ImgRes.copied}, missingOnSource=${r2ImgRes.missingOnSource}, verified=${r2ImgRes.verified}\n`,
+				);
+				if (r2ImgRes.missingOnSource > 0) {
+					throw new Error(
+						`Refusing DB upsert: ${r2ImgRes.missingOnSource} image object(s) missing on staging R2 bucket.`,
+					);
+				}
 			}
 		}
 

@@ -1,9 +1,10 @@
 import { Link, Outlet, useRouteContext } from "@tanstack/react-router";
 import { WRONG_ROLE_NOTICE_STORAGE_KEY } from "@teacher-os/auth/wrong-role-notice";
 import { WrongRoleNotice } from "@teacher-os/ui/components/wrong-role-notice";
-import { BookOpenText, LogOut } from "lucide-react";
+import { BookOpenText, LogOut, Video } from "lucide-react";
 import { toast } from "sonner";
 import { authClient } from "@/lib/auth-client";
+import { adminQueryClient } from "@/lib/query-client";
 
 const NAV_ITEMS = [
 	{
@@ -11,10 +12,15 @@ const NAV_ITEMS = [
 		label: "Thư viện đề",
 		icon: BookOpenText,
 	},
+	{
+		to: "/zoom",
+		label: "Tài khoản Zoom",
+		icon: Video,
+	},
 ] as const;
 
 /** Shell admin (DESIGN.md: token packages/ui globals.css, Be Vietnam Pro, light):
- * sidebar một mục "Thư viện đề", header tên admin + nút đăng xuất. */
+ * sidebar gồm "Thư viện đề" và "Tài khoản Zoom", header tên admin + nút đăng xuất. */
 export function AdminShell() {
 	const { admin } = useRouteContext({ from: "/_auth" });
 
@@ -24,6 +30,8 @@ export function AdminShell() {
 			toast.error("Không đăng xuất được. Vui lòng thử lại.");
 			return;
 		}
+		authClient.clearSessionCache?.();
+		adminQueryClient.clear();
 		window.location.assign("/login");
 	};
 
@@ -44,7 +52,7 @@ export function AdminShell() {
 						Cô Mỹ Dạy Tiếng Anh · Quản trị
 					</span>
 				</div>
-				<nav className="flex shrink-0 flex-row gap-1 md:grid md:w-full">
+				<nav className="flex shrink-0 flex-row flex-wrap gap-1 md:grid md:w-full">
 					{NAV_ITEMS.map((item) => (
 						<Link
 							key={item.to}

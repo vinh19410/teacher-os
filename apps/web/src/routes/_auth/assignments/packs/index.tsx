@@ -1,4 +1,4 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
 	createFileRoute,
 	Link,
@@ -15,7 +15,7 @@ import {
 	backButtonVariants,
 } from "@teacher-os/ui/components/back-button";
 import { Eye, Pencil, Plus, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { StudyPackEditorModal } from "@/components/study-packs/study-pack-editor-modal";
 import { Badge } from "@/components/ui/badge";
@@ -25,7 +25,13 @@ import { ChipFilter } from "@/components/ui/chip-filter";
 import { Modal } from "@/components/ui/modal";
 import { PageHead } from "@/components/ui/page-head";
 import { useData } from "@/lib/data-store";
-import { deleteStudyPack, fetchStudyPacks } from "@/lib/repos/study-pack";
+import {
+	deleteStudyPack,
+	studyPackDetailQueryKey,
+	studyPackItemDetailAllQueryKey,
+	studyPacksQueryKey,
+	studyPacksQueryOptions,
+} from "@/lib/repos/study-pack";
 
 export const Route = createFileRoute("/_auth/assignments/packs/")({
 	validateSearch: (
@@ -53,9 +59,12 @@ function StudyPacksRoute() {
 	const { data } = useData();
 	const canManagePacks = canPublishGrade(data.viewer?.role);
 
-	const [packs, setPacks] = useState<StudyPackSummaryView[]>([]);
-	const [loading, setLoading] = useState(true);
-	const [error, setError] = useState<string | null>(null);
+	const packsQuery = useQuery(studyPacksQueryOptions());
+	const packs = packsQuery.data?.packs ?? [];
+	const loading = packsQuery.isPending;
+	const error = packsQuery.isError
+		? "Không tải được danh sách Self Study Plan. Vui lòng thử lại."
+		: null;
 	const scope: "all" | "org" | "system" = searchParams.scope ?? "all";
 	const levelFilter = searchParams.level ?? "all";
 
@@ -84,23 +93,6 @@ function StudyPacksRoute() {
 	const [deleteError, setDeleteError] = useState<string | null>(null);
 	const [deleting, setDeleting] = useState(false);
 	const [busyId, setBusyId] = useState<string | null>(null);
-
-	const loadPacks = useCallback(async () => {
-		setLoading(true);
-		setError(null);
-		try {
-			const res = await fetchStudyPacks();
-			setPacks(res.packs);
-		} catch {
-			setError("Không tải được danh sách Self Study Plan. Vui lòng thử lại.");
-		} finally {
-			setLoading(false);
-		}
-	}, []);
-
-	useEffect(() => {
-		void loadPacks();
-	}, [loadPacks]);
 
 	const scopeFilteredPacks = useMemo(() => {
 		if (scope === "all") return packs;
@@ -171,10 +163,21 @@ function StudyPacksRoute() {
 		try {
 			await deleteStudyPack(target.id);
 			toast.success("Đã xoá Self Study Plan.");
-			void queryClient.removeQueries({
-				queryKey: ["study-pack-detail", target.id],
+			queryClient.removeQueries({
+				queryKey: studyPackDetailQueryKey(target.id),
 			});
-			setPacks((prev) => prev.filter((p) => p.id !== target.id));
+			queryClient.removeQueries({
+				queryKey: studyPackItemDetailAllQueryKey(target.id),
+			});
+			queryClient.setQueryData<{ packs: StudyPackSummaryView[] }>(
+				studyPacksQueryKey,
+				(prev) =>
+					prev ? { packs: prev.packs.filter((p) => p.id !== target.id) } : prev,
+			);
+			void queryClient.invalidateQueries({
+				queryKey: studyPacksQueryKey,
+				refetchType: "none",
+			});
 			setDeletingPack(null);
 		} catch (err) {
 			const status =
@@ -275,7 +278,7 @@ function StudyPacksRoute() {
 						variant="outline"
 						size="sm"
 						className="mt-2"
-						onClick={() => void loadPacks()}
+						onClick={() => void packsQuery.refetch()}
 					>
 						Thử lại
 					</Button>
@@ -410,10 +413,15 @@ function StudyPacksRoute() {
 				onClose={() => setEditorOpen(false)}
 				editingPack={editingPack}
 				onSaved={async (saved) => {
-					queryClient.setQueryData(["study-pack-detail", saved.id], {
+					queryClient.setQueryData(studyPackDetailQueryKey(saved.id), {
 						pack: saved,
 					});
-					await loadPacks();
+					void queryClient.invalidateQueries({
+						queryKey: studyPackItemDetailAllQueryKey(saved.id),
+					});
+					await queryClient.invalidateQueries({
+						queryKey: studyPacksQueryKey,
+					});
 				}}
 			/>
 

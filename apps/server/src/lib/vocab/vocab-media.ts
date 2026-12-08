@@ -21,6 +21,40 @@ const ALLOWED_LIBRARY_MEDIA_REDIRECT_HOSTS: Record<string, true> = {
 
 const LIBRARY_MEDIA_TIMEOUT_MS = 10_000;
 const MAX_MEDIA_REDIRECT_HOPS = 3;
+const ALLOWED_LIBRARY_IMAGE_MIMES = [
+	"image/png",
+	"image/jpeg",
+	"image/webp",
+] as const;
+
+/** Check GIF87a / GIF89a 6-byte file header signature. */
+function isGifMagic(head: Uint8Array): boolean {
+	if (head.length < 6) return false;
+	return (
+		head[0] === 0x47 && // G
+		head[1] === 0x49 && // I
+		head[2] === 0x46 && // F
+		head[3] === 0x38 && // 8
+		(head[4] === 0x37 || head[4] === 0x39) && // 7 or 9
+		head[5] === 0x61 // a
+	);
+}
+
+/**
+ * Sniff actual image format from downloaded bytes among allowlisted safe raster types
+ * (PNG, JPEG, WEBP, GIF). Rejects HTML/SVG/unknown payloads even if headers claim image/*.
+ */
+function detectAllowedLibraryImageMime(head: Uint8Array): string | null {
+	for (const candidate of ALLOWED_LIBRARY_IMAGE_MIMES) {
+		if (matchesVocabImageMagic(candidate, head)) {
+			return candidate;
+		}
+	}
+	if (isGifMagic(head)) {
+		return "image/gif";
+	}
+	return null;
+}
 
 export async function proxyAllowedLibraryMedia(opts: {
 	url: string;
@@ -108,10 +142,12 @@ export async function proxyAllowedLibraryMedia(opts: {
 		}
 
 		const rawContentType = response.headers.get("content-type") ?? "";
+		const normalizedContentType = normalizeMediaType(rawContentType);
 		const mimeType =
 			opts.kind === "audio"
-				? normalizeMediaType(rawContentType)
-				: (normalizeVocabImageMimeType(rawContentType) ?? "");
+				? normalizedContentType
+				: (normalizeVocabImageMimeType(rawContentType) ??
+					(normalizedContentType === "image/gif" ? "image/gif" : ""));
 
 		if (
 			opts.kind === "audio"
@@ -136,21 +172,24 @@ export async function proxyAllowedLibraryMedia(opts: {
 			return notFound();
 		}
 
-		if (
-			opts.kind === "image" &&
-			!matchesVocabImageMagic(
-				mimeType,
+		let resolvedContentType =
+			opts.kind === "audio" ? mimeType || "audio/mpeg" : mimeType;
+		if (opts.kind === "image") {
+			const detectedImageMime = detectAllowedLibraryImageMime(
 				new Uint8Array(buffer.slice(0, Math.min(64, buffer.byteLength))),
-			)
-		) {
-			return notFound();
+			);
+			if (!detectedImageMime) {
+				return notFound();
+			}
+			// Upstream CDN (e.g. Mochi) sometimes serves JPEG/GIF bytes with image/png header.
+			// Override Content-Type to match real bytes so X-Content-Type-Options: nosniff displays cleanly.
+			resolvedContentType = detectedImageMime;
 		}
 
 		return new Response(buffer, {
 			status: 200,
 			headers: {
-				"Content-Type":
-					opts.kind === "audio" ? mimeType || "audio/mpeg" : mimeType,
+				"Content-Type": resolvedContentType,
 				"Content-Length": String(buffer.byteLength),
 				"Cache-Control": "private, max-age=86400",
 				"X-Content-Type-Options": "nosniff",

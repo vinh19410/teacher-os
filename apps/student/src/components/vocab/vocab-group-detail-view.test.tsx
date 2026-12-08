@@ -81,8 +81,12 @@ vi.mock("@/components/layout/student-shell", () => ({
 }));
 
 vi.mock("@/components/vocab/vocab-session-view", () => ({
-	VocabSessionView: ({ onExit }: { onExit: () => void }) => (
-		<button type="button" data-testid="mock-session-exit" onClick={onExit}>
+	VocabSessionView: ({ onExit }: { onExit: () => void | Promise<void> }) => (
+		<button
+			type="button"
+			data-testid="mock-session-exit"
+			onClick={() => void onExit()}
+		>
 			Exit
 		</button>
 	),
@@ -367,5 +371,152 @@ describe("VocabGroupDetailContent & student ?group= continuity", () => {
 				search: { group: "grp-1" },
 			});
 		});
+	});
+
+	it("marks vocab queries stale with refetchType: 'none' and navigates immediately without awaiting refetch", async () => {
+		const qc = new QueryClient();
+		let activeSessionRefetchStarted = false;
+		qc.setQueryData(
+			["student", "vocab-session-data", "d-due"],
+			sampleSessionData,
+		);
+		qc.setQueryDefaults(["student", "vocab-session-data", "d-due"], {
+			queryFn: () => {
+				activeSessionRefetchStarted = true;
+				return new Promise(() => undefined);
+			},
+		});
+		const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
+
+		let resolveNavigate!: () => void;
+		routerMockState.params = { deckId: "d-due" };
+		routerMockState.search = { course: "crs-1", mode: "review" };
+		routerMockState.navigate = vi.fn(
+			() =>
+				new Promise<void>((resolve) => {
+					resolveNavigate = resolve;
+				}),
+		);
+		sessionQueryMock = { isLoading: false, data: sampleSessionData };
+
+		render(
+			<QueryClientProvider client={qc}>
+				<VocabSessionRoutePage />
+			</QueryClientProvider>,
+		);
+
+		fireEvent.click(screen.getByTestId("mock-session-exit"));
+		// Repeated click while navigate is pending must be ignored by exitingRef
+		fireEvent.click(screen.getByTestId("mock-session-exit"));
+
+		expect(routerMockState.navigate).toHaveBeenCalledTimes(1);
+		expect(routerMockState.navigate).toHaveBeenCalledWith({
+			to: "/practice/vocabulary/$deckId",
+			params: { deckId: "d-due" },
+			search: { course: "crs-1" },
+		});
+		expect(activeSessionRefetchStarted).toBe(false);
+		expect(invalidateSpy).toHaveBeenCalledWith({
+			queryKey: ["student", "vocab-overview"],
+			refetchType: "none",
+		});
+		expect(invalidateSpy).toHaveBeenCalledWith({
+			queryKey: ["student", "vocab-library"],
+			refetchType: "none",
+		});
+		expect(invalidateSpy).toHaveBeenCalledWith({
+			queryKey: ["student", "vocab-session-data", "d-due"],
+			refetchType: "none",
+		});
+
+		resolveNavigate();
+	});
+
+	it("renders VocabDeckDetailPage examples without Ví dụ prefix and strips Paraphrase metadata defensively", () => {
+		const detailData: VocabSessionData = {
+			deck: {
+				id: "d-para",
+				title: "Week 01 - Paraphrase Pairs",
+				lessonNumber: null,
+				topic: "Reading · Paraphrase",
+				lang: "en",
+			},
+			cards: [
+				{
+					id: "c-p1",
+					wordId: "w-p1",
+					word: "detect a fire",
+					entryType: "chunk",
+					translation: "phát hiện đám cháy",
+					ipa: null,
+					pos: null,
+					example: "Paraphrase: see / hear a fire (Reading)",
+					audioKey: null,
+					hasAudio: false,
+					hasImage: false,
+					synonyms: [],
+					level: 1,
+					isWarning: false,
+					state: "new",
+					intervalDays: 0,
+					dueAt: Date.now(),
+					lapses: 0,
+				},
+				{
+					id: "c-p2",
+					wordId: "w-p2",
+					word: "get along with",
+					entryType: "chunk",
+					translation: "hòa thuận với",
+					ipa: null,
+					pos: "phr. v.",
+					example: "I get along with my new classmates.",
+					audioKey: null,
+					hasAudio: false,
+					hasImage: false,
+					synonyms: [],
+					level: 1,
+					isWarning: false,
+					state: "new",
+					intervalDays: 0,
+					dueAt: Date.now(),
+					lapses: 0,
+				},
+				{
+					id: "c-p3",
+					wordId: "w-p3",
+					word: "blank-ex",
+					entryType: "word",
+					translation: "trống",
+					ipa: null,
+					pos: null,
+					example: "Paraphrase: (Reading)",
+					audioKey: null,
+					hasAudio: false,
+					hasImage: false,
+					synonyms: [],
+					level: 1,
+					isWarning: false,
+					state: "new",
+					intervalDays: 0,
+					dueAt: Date.now(),
+					lapses: 0,
+				},
+			],
+			pool: [],
+		};
+		routerMockState.params = { deckId: "d-para" };
+		routerMockState.search = {};
+		sessionQueryMock = { isLoading: false, data: detailData };
+
+		render(<VocabDeckDetailPage />);
+
+		const examples = screen.getAllByTestId("vocab-card-example");
+		expect(examples.map((el) => el.textContent)).toEqual([
+			"see / hear a fire",
+			"I get along with my new classmates.",
+		]);
+		expect(screen.queryByText(/Ví dụ/i)).toBeNull();
+		expect(screen.queryByText(/Paraphrase:/i)).toBeNull();
 	});
 });

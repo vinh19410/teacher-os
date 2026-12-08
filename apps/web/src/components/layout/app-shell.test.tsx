@@ -36,9 +36,13 @@ vi.mock("@tanstack/react-router", () => ({
 }));
 
 const mockSignOut = vi.hoisted(() => vi.fn());
+const mockClearSessionCache = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/auth-client", () => ({
-	authClient: { signOut: mockSignOut },
+	authClient: {
+		signOut: mockSignOut,
+		clearSessionCache: mockClearSessionCache,
+	},
 	getServerUrl: (base?: string) => base ?? "http://localhost:8000",
 }));
 
@@ -49,6 +53,7 @@ afterEach(() => {
 	window.localStorage.clear();
 	vi.unstubAllGlobals();
 	mockSignOut.mockReset();
+	mockClearSessionCache.mockReset();
 });
 
 /* ───────── Shell dùng chung (packages/ui) — nav, drawer, focus ───────── */
@@ -360,11 +365,13 @@ function renderWebShell(routeId: string, pathname: string) {
 		},
 	};
 	startKernelServer(snapshotFixture());
-	return render(
-		<QueryClientProvider client={createKernelQueryClient()}>
+	const queryClient = createKernelQueryClient();
+	const rendered = render(
+		<QueryClientProvider client={queryClient}>
 			<AppShell />
 		</QueryClientProvider>,
 	);
+	return { ...rendered, queryClient };
 }
 
 describe("Web AppShell v2", () => {
@@ -422,7 +429,7 @@ describe("Web AppShell v2", () => {
 		expect(screen.getByRole("link", { name: "Doanh thu" })).toBeTruthy();
 	});
 
-	it("signs out to root /login via window.location.assign on success and fallback", async () => {
+	it("signs out to root /login, clears session + query cache on settle (not early), and handles fallback", async () => {
 		const assign = vi.fn();
 		vi.stubGlobal("location", { ...window.location, assign });
 		mockSignOut.mockImplementationOnce(
@@ -431,19 +438,33 @@ describe("Web AppShell v2", () => {
 				return Promise.resolve({ data: { success: true } });
 			},
 		);
-		renderWebShell("/_auth/dashboard", "/teacher/dashboard");
+		const first = renderWebShell("/_auth/dashboard", "/teacher/dashboard");
+		first.queryClient.setQueryData(["sensitive-teacher-data"], { ok: true });
 		const signOutBtn = await screen.findByRole("button", { name: "Đăng xuất" });
 		fireEvent.click(signOutBtn);
 		await waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
 		expect(assign).toHaveBeenCalledWith("/login");
+		expect(mockClearSessionCache).toHaveBeenCalledTimes(1);
+		expect(
+			first.queryClient.getQueryData(["sensitive-teacher-data"]),
+		).toBeUndefined();
 		expect(routerState.navigate).not.toHaveBeenCalled();
 
 		// Fallback when signOut rejects without invoking onSuccess.
+		cleanup();
 		assign.mockClear();
+		mockClearSessionCache.mockClear();
 		mockSignOut.mockRejectedValueOnce(new Error("network"));
-		fireEvent.click(signOutBtn);
+		const second = renderWebShell("/_auth/dashboard", "/teacher/dashboard");
+		second.queryClient.setQueryData(["sensitive-teacher-data"], { ok: true });
+		const secondBtn = await screen.findByRole("button", { name: "Đăng xuất" });
+		fireEvent.click(secondBtn);
 		await waitFor(() => expect(assign).toHaveBeenCalledTimes(1));
 		expect(assign).toHaveBeenCalledWith("/login");
+		expect(mockClearSessionCache).toHaveBeenCalledTimes(1);
+		expect(
+			second.queryClient.getQueryData(["sensitive-teacher-data"]),
+		).toBeUndefined();
 	});
 
 	it("renders a neutral workspace loading skeleton while kernel snapshot is pending without leaking finance nav labels (#960)", async () => {
@@ -453,7 +474,20 @@ describe("Web AppShell v2", () => {
 		});
 		const fetchSpy = vi
 			.spyOn(globalThis, "fetch")
-			.mockImplementation(async () => {
+			.mockImplementation(async (input) => {
+				const rawUrl =
+					typeof input === "string"
+						? input
+						: input instanceof URL
+							? input.href
+							: input.url;
+				const parsed = new URL(rawUrl, "http://localhost");
+				if (parsed.pathname === "/api/teacher-notifications") {
+					return new Response(JSON.stringify({ items: [], unread: 0 }), {
+						status: 200,
+						headers: { "content-type": "application/json" },
+					});
+				}
 				await blocker;
 				return new Response(JSON.stringify(snapshotFixture()), {
 					status: 200,

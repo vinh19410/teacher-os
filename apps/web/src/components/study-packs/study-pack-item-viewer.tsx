@@ -51,7 +51,7 @@ import { cn } from "@/lib/cn";
 import { isValidPin } from "@/lib/image-pin";
 import {
 	fetchStudyPackItemAudio,
-	getStudyPackItemDetail,
+	studyPackItemDetailQueryOptions,
 } from "@/lib/repos/study-pack";
 import { useQuizSimulation } from "@/lib/use-quiz-simulation";
 
@@ -291,10 +291,7 @@ export function StudyPackItemViewer({
 		isPending,
 		isError,
 		refetch,
-	} = useQuery({
-		queryKey: ["study-pack-item-detail", packId, item.id],
-		queryFn: () => getStudyPackItemDetail(packId, item.id),
-	});
+	} = useQuery(studyPackItemDetailQueryOptions(packId, item.id));
 
 	// Revoke any active Blob URL whenever it is replaced or unmounted.
 	useEffect(() => {

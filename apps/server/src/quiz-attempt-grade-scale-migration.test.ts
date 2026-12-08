@@ -27,9 +27,9 @@ async function applyFile(client: Client, fileName: string) {
 	}
 }
 
-async function applyBefore(client: Client, exclusiveTarget: string) {
+async function applyThrough(client: Client, maxInclusive: string) {
 	for (const fileName of migrationFiles()) {
-		if (fileName >= exclusiveTarget) break;
+		if (fileName > maxInclusive) break;
 		await applyFile(client, fileName);
 	}
 }
@@ -44,7 +44,7 @@ describe("migration 0126: add grade_scale to quiz_attempt and ai_grading_draft",
 	test("backfills existing rows with 'ielts' default and accepts 'communication_100' on new rows", async () => {
 		const client = createClient({ url: ":memory:" });
 		try {
-			await applyBefore(client, findMigration("0126_"));
+			await applyThrough(client, findMigration("0125_"));
 
 			await client.execute({
 				sql: "INSERT INTO organization (id, name) VALUES (?, ?)",

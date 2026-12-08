@@ -240,7 +240,9 @@ export async function fetchVocabImageObjectUrl(
 	return fetchVocabMediaObjectUrl({
 		path: `/api/student/vocab/image/${encodeURIComponent(wordId)}`,
 		accept: "image/*",
-		resolveMimeType: (raw) => normalizeVocabImageMimeType(raw),
+		resolveMimeType: (raw) =>
+			normalizeVocabImageMimeType(raw) ??
+			(normalizeMediaType(raw) === "image/gif" ? "image/gif" : null),
 		unexpectedTypeMessage: "Unexpected vocab image content type",
 		signal,
 	});
@@ -345,9 +347,11 @@ export function useVocabSessionData(deckId: string) {
 			const data = await fetchVocabSessionData(deckId);
 			void queryClient.invalidateQueries({
 				queryKey: ["student", "vocab-overview"],
+				refetchType: "none",
 			});
 			void queryClient.invalidateQueries({
 				queryKey: ["student", "vocab-library"],
+				refetchType: "none",
 			});
 			return data;
 		},

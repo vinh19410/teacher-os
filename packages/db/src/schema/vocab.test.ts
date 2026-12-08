@@ -1131,3 +1131,206 @@ describe("vocab migration 0117 (image_key, image_url, synonyms + backfill)", () 
 		}
 	});
 });
+
+describe("vocab migration 0120 (library image backfill for custom decks)", () => {
+	it("backfills vocab_word.image_url for custom/class English decks deterministically and idempotently", async () => {
+		const client = createClient({ url: ":memory:" });
+		try {
+			const files = readdirSync(MIGRATIONS_DIR)
+				.filter((f) => f.endsWith(".sql"))
+				.sort();
+			const idx0120 = files.findIndex((f) => f.startsWith("0120_"));
+			expect(idx0120).toBeGreaterThan(0);
+
+			for (const file of files.slice(0, idx0120)) {
+				const sqlText = readFileSync(join(MIGRATIONS_DIR, file), "utf8");
+				for (const stmt of sqlText
+					.split("--> statement-breakpoint")
+					.map((s) => s.trim())
+					.filter(Boolean)) {
+					await client.execute(stmt);
+				}
+			}
+
+			await client.execute({
+				sql: "INSERT INTO organization (id, name, created_at) VALUES (?, ?, 1700000000000)",
+				args: ["org-0119", "Org 0119"],
+			});
+			await client.execute({
+				sql: "INSERT INTO class (id, org_id, name, created_at) VALUES (?, ?, ?, 1700000000000)",
+				args: ["class-0119", "org-0119", "Class 1"],
+			});
+			await client.execute({
+				sql: "INSERT INTO vocab_library_course (id, name, sort_order, created_at, updated_at) VALUES (?, ?, 1, 1700000000000, 1700000000000)",
+				args: ["libcourse-0119", "Course 0119"],
+			});
+			await client.execute({
+				sql: "INSERT INTO vocab_library_deck (id, course_id, title, sort_order, created_at, updated_at) VALUES (?, ?, ?, 1, 1700000000000, 1700000000000)",
+				args: ["libdeck-0119-a", "libcourse-0119", "Deck A"],
+			});
+			await client.execute({
+				sql: "INSERT INTO vocab_library_deck (id, course_id, title, sort_order, created_at, updated_at) VALUES (?, ?, ?, 2, 1700000000000, 1700000000000)",
+				args: ["libdeck-0119-b", "libcourse-0119", "Deck B"],
+			});
+
+			// Library entries: test same-deck priority, deterministic sort_order/id tiebreak, and allowlist filter
+			await client.execute({
+				sql: "INSERT INTO vocab_library_word (id, deck_id, word, translation, picture_url, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1700000000000, 1700000000000)",
+				args: [
+					"libw-apple-1",
+					"libdeck-0119-a",
+					"Apple",
+					"táo",
+					"https://mochien3.1-api.mochidemy.com/public/images/question/apple-first.png",
+					1,
+				],
+			});
+			await client.execute({
+				sql: "INSERT INTO vocab_library_word (id, deck_id, word, translation, picture_url, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1700000000000, 1700000000000)",
+				args: [
+					"libw-apple-2",
+					"libdeck-0119-b",
+					"apple",
+					"táo B",
+					"https://mochien3.1-api.mochidemy.com/public/images/question/apple-second.png",
+					0,
+				],
+			});
+			await client.execute({
+				sql: "INSERT INTO vocab_library_word (id, deck_id, word, translation, picture_url, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1700000000000, 1700000000000)",
+				args: [
+					"libw-banana-1",
+					"libdeck-0119-b",
+					"banana",
+					"chuối",
+					"https://mochien3.1-api.mochidemy.com/public/images/question/banana.png",
+					2,
+				],
+			});
+			await client.execute({
+				sql: "INSERT INTO vocab_library_word (id, deck_id, word, translation, picture_url, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1700000000000, 1700000000000)",
+				args: [
+					"libw-untrusted",
+					"libdeck-0119-a",
+					"cherry",
+					"anh đào",
+					"https://evil.example.com/cherry.png",
+					1,
+				],
+			});
+
+			// Decks: same-deck cloned, custom bank, class deck, and non-English deck
+			await client.execute({
+				sql: "INSERT INTO vocab_deck (id, org_id, title, lang, source_library_deck_id, created_at, updated_at) VALUES (?, ?, ?, 'en', ?, 1700000000000, 1700000000000)",
+				args: ["deck-same-0119", "org-0119", "Cloned A", "libdeck-0119-a"],
+			});
+			await client.execute({
+				sql: "INSERT INTO vocab_deck (id, org_id, title, lang, created_at, updated_at) VALUES (?, ?, ?, 'en', 1700000000000, 1700000000000)",
+				args: ["deck-custom-0119", "org-0119", "Custom Bank"],
+			});
+			await client.execute({
+				sql: "INSERT INTO vocab_deck (id, org_id, class_id, title, lang, created_at, updated_at) VALUES (?, ?, ?, ?, 'en', 1700000000000, 1700000000000)",
+				args: ["deck-class-0119", "org-0119", "class-0119", "Class Deck"],
+			});
+			await client.execute({
+				sql: "INSERT INTO vocab_deck (id, org_id, title, lang, created_at, updated_at) VALUES (?, ?, ?, 'ja', 1700000000000, 1700000000000)",
+				args: ["deck-ja-0119", "org-0119", "Japanese Deck"],
+			});
+
+			// Words
+			await client.execute({
+				sql: "INSERT INTO vocab_word (id, deck_id, word, translation, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, 0, 1700000000000, 1700000000000)",
+				args: ["w-same-deck", "deck-same-0119", " apple ", "táo"],
+			});
+			await client.execute({
+				sql: "INSERT INTO vocab_word (id, deck_id, word, translation, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, 0, 1700000000000, 1700000000000)",
+				args: ["w-custom-bank", "deck-custom-0119", "  APPLE", "táo"],
+			});
+			await client.execute({
+				sql: "INSERT INTO vocab_word (id, deck_id, word, translation, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, 1, 1700000000000, 1700000000000)",
+				args: ["w-class-deck", "deck-class-0119", "Banana", "chuối"],
+			});
+			await client.execute({
+				sql: "INSERT INTO vocab_word (id, deck_id, word, translation, image_url, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 2, 1700000000000, 1700000000000)",
+				args: [
+					"w-keep-url",
+					"deck-custom-0119",
+					"banana",
+					"chuối",
+					"https://mochien3.1-api.mochidemy.com/public/images/question/custom-existing.png",
+				],
+			});
+			await client.execute({
+				sql: "INSERT INTO vocab_word (id, deck_id, word, translation, image_key, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 3, 1700000000000, 1700000000000)",
+				args: [
+					"w-keep-key",
+					"deck-custom-0119",
+					"banana",
+					"chuối",
+					"vocab-img/org-0119/w-keep-key/existing.png",
+				],
+			});
+			await client.execute({
+				sql: "INSERT INTO vocab_word (id, deck_id, word, translation, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, 4, 1700000000000, 1700000000000)",
+				args: ["w-untrusted", "deck-custom-0119", "cherry", "anh đào"],
+			});
+			await client.execute({
+				sql: "INSERT INTO vocab_word (id, deck_id, word, translation, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, 0, 1700000000000, 1700000000000)",
+				args: ["w-non-en", "deck-ja-0119", "banana", "バナナ"],
+			});
+
+			const sql0119 = readFileSync(
+				join(MIGRATIONS_DIR, files[idx0120] as string),
+				"utf8",
+			);
+			const run0119 = async () => {
+				for (const stmt of sql0119
+					.split("--> statement-breakpoint")
+					.map((s) => s.trim())
+					.filter(Boolean)) {
+					await client.execute(stmt);
+				}
+			};
+			await run0119();
+
+			const db = drizzle(client, { schema });
+			const fetchWord = async (id: string) => {
+				const [row] = await db
+					.select()
+					.from(schema.vocabWord)
+					.where(eq(schema.vocabWord.id, id));
+				return row;
+			};
+
+			// Same-deck match wins over global lower sort_order
+			expect((await fetchWord("w-same-deck"))?.imageUrl).toBe(
+				"https://mochien3.1-api.mochidemy.com/public/images/question/apple-first.png",
+			);
+			// Global fallback picks sort_order 0 (libw-apple-2) deterministically
+			expect((await fetchWord("w-custom-bank"))?.imageUrl).toBe(
+				"https://mochien3.1-api.mochidemy.com/public/images/question/apple-second.png",
+			);
+			expect((await fetchWord("w-class-deck"))?.imageUrl).toBe(
+				"https://mochien3.1-api.mochidemy.com/public/images/question/banana.png",
+			);
+			expect((await fetchWord("w-keep-url"))?.imageUrl).toBe(
+				"https://mochien3.1-api.mochidemy.com/public/images/question/custom-existing.png",
+			);
+			expect((await fetchWord("w-keep-key"))?.imageUrl).toBeNull();
+			expect((await fetchWord("w-keep-key"))?.imageKey).toBe(
+				"vocab-img/org-0119/w-keep-key/existing.png",
+			);
+			expect((await fetchWord("w-untrusted"))?.imageUrl).toBeNull();
+			expect((await fetchWord("w-non-en"))?.imageUrl).toBeNull();
+
+			// Idempotent when executed twice
+			await run0119();
+			expect((await fetchWord("w-custom-bank"))?.imageUrl).toBe(
+				"https://mochien3.1-api.mochidemy.com/public/images/question/apple-second.png",
+			);
+			expect((await fetchWord("w-keep-key"))?.imageUrl).toBeNull();
+		} finally {
+			client.close();
+		}
+	});
+});

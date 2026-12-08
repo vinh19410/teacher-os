@@ -20,13 +20,28 @@ const mockFetchStudyPacks =
 	vi.fn<() => Promise<{ packs: StudyPackSummaryView[] }>>();
 const mockDeleteStudyPack = vi.fn<(id: string) => Promise<{ ok: true }>>();
 
-vi.mock("@/lib/repos/study-pack", () => ({
-	fetchStudyPacks: () => mockFetchStudyPacks(),
-	fetchStudyPackDetail: vi.fn(),
-	createStudyPack: vi.fn(),
-	updateStudyPack: vi.fn(),
-	deleteStudyPack: (id: string) => mockDeleteStudyPack(id),
-}));
+vi.mock("@/lib/repos/study-pack", async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import("@/lib/repos/study-pack")>();
+	return {
+		...actual,
+		fetchStudyPacks: () => mockFetchStudyPacks(),
+		studyPacksQueryOptions: () => ({
+			queryKey: actual.studyPacksQueryKey,
+			queryFn: () => mockFetchStudyPacks(),
+			staleTime: actual.STUDY_PACK_STALE_TIME_MS,
+		}),
+		fetchStudyPackDetail: vi.fn(),
+		studyPackDetailQueryOptions: (packId: string) => ({
+			queryKey: actual.studyPackDetailQueryKey(packId),
+			queryFn: vi.fn(),
+			staleTime: actual.STUDY_PACK_STALE_TIME_MS,
+		}),
+		createStudyPack: vi.fn(),
+		updateStudyPack: vi.fn(),
+		deleteStudyPack: (id: string) => mockDeleteStudyPack(id),
+	};
+});
 
 const mockStore = vi.hoisted(() => ({
 	data: {
@@ -51,15 +66,19 @@ const StudyPacksRoute =
 	(StudyPacksRouteDef as unknown as { component: React.ComponentType })
 		.component;
 
-function renderPacksRoute() {
-	const client = new QueryClient({
+function renderPacksRoute(
+	client = new QueryClient({
 		defaultOptions: { queries: { retry: false } },
-	});
-	return render(
-		<QueryClientProvider client={client}>
-			<StudyPacksRoute />
-		</QueryClientProvider>,
-	);
+	}),
+) {
+	return {
+		client,
+		...render(
+			<QueryClientProvider client={client}>
+				<StudyPacksRoute />
+			</QueryClientProvider>,
+		),
+	};
 }
 
 const orgPackSummary: StudyPackSummaryView = {
@@ -188,5 +207,42 @@ describe("StudyPacksRoute (/assignments/packs/)", () => {
 		await waitFor(() => {
 			expect(mockDeleteStudyPack).toHaveBeenCalledWith("org-1");
 		});
+	});
+
+	it("reuses cached study-packs list across remounts and removes deleted pack from caches", async () => {
+		mockDeleteStudyPack.mockResolvedValueOnce({ ok: true });
+		routerState.search = {};
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		client.setQueryData(["study-pack-detail", "org-1"], {
+			pack: orgPackSummary,
+		});
+		client.setQueryData(["study-pack-item-detail", "org-1", "item-1"], {
+			id: "item-1",
+		});
+
+		const first = renderPacksRoute(client);
+		await screen.findByRole("heading", { name: "Bộ đề Trung tâm B1" });
+		expect(mockFetchStudyPacks).toHaveBeenCalledTimes(1);
+
+		first.unmount();
+		renderPacksRoute(client);
+		await screen.findByRole("heading", { name: "Bộ đề Trung tâm B1" });
+		expect(mockFetchStudyPacks).toHaveBeenCalledTimes(1);
+
+		const deleteButtons = screen.getAllByRole("button", { name: "Xoá" });
+		fireEvent.click(deleteButtons[0] as HTMLButtonElement);
+		fireEvent.click(screen.getByRole("button", { name: "Xác nhận xoá" }));
+
+		await waitFor(() => {
+			expect(
+				screen.queryByRole("heading", { name: "Bộ đề Trung tâm B1" }),
+			).toBeNull();
+		});
+		expect(client.getQueryData(["study-pack-detail", "org-1"])).toBeUndefined();
+		expect(
+			client.getQueryData(["study-pack-item-detail", "org-1", "item-1"]),
+		).toBeUndefined();
 	});
 });

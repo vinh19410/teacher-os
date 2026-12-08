@@ -48,6 +48,7 @@ export type DedupSkipReason =
 	| "has_vocab_suggestions"
 	| "word_content_mismatch"
 	| "has_unique_audio"
+	| "has_unique_image"
 	| "lang_mismatch"
 	| "lesson_number_mismatch";
 
@@ -57,6 +58,7 @@ export interface DedupDeckInspection {
 	words: VocabWordRow[];
 	wordCount: number;
 	audioKeyCount: number;
+	imageKeyCount: number;
 	cardCount: number;
 	suggestionCount: number;
 	cloneRefCount: number;
@@ -298,6 +300,9 @@ function parseWordRow(
 		example: toNullableString(row.example),
 		audioKey: toNullableString(row.audio_key),
 		audioUrl: toNullableString(row.audio_url),
+		imageKey: toNullableString(row.image_key),
+		imageUrl: toNullableString(row.image_url),
+		synonyms: toNullableString(row.synonyms),
 		sortOrder: toNullableNumber(row.sort_order) ?? 0,
 		createdAt: toTimestampMs(row.created_at, nowMs),
 		updatedAt: toTimestampMs(row.updated_at, nowMs),
@@ -362,6 +367,8 @@ export function computeDeckWordsSignature(words: readonly VocabWordRow[]): {
 				normalizeCompareText(w.translation),
 				normalizeOptionalCompareText(w.example),
 				normalizeOptionalCompareText(w.audioUrl),
+				normalizeOptionalCompareText(w.imageUrl),
+				normalizeOptionalCompareText(w.synonyms),
 			]),
 		)
 		.sort();
@@ -419,6 +426,10 @@ export function compareKeeperPriority(
 		return b.audioKeyCount - a.audioKeyCount;
 	}
 
+	if (a.imageKeyCount !== b.imageKeyCount) {
+		return b.imageKeyCount - a.imageKeyCount;
+	}
+
 	if (a.deck.createdAt !== b.deck.createdAt) {
 		return a.deck.createdAt - b.deck.createdAt;
 	}
@@ -448,18 +459,19 @@ async function queryRowsInIdChunks(
 	return rows;
 }
 
-function hasUniqueAudioKey(
+function hasUniqueMediaKey(
 	candidate: DedupDeckInspection,
 	keeper: DedupDeckInspection,
+	pickKey: (word: VocabWordRow) => string | null,
 ): boolean {
-	const keeperAudioKeys = new Set<string>();
+	const keeperKeys = new Set<string>();
 	for (const w of keeper.words) {
-		const key = w.audioKey?.trim();
-		if (key) keeperAudioKeys.add(key);
+		const key = pickKey(w)?.trim();
+		if (key) keeperKeys.add(key);
 	}
 	for (const w of candidate.words) {
-		const key = w.audioKey?.trim();
-		if (key && !keeperAudioKeys.has(key)) {
+		const key = pickKey(w)?.trim();
+		if (key && !keeperKeys.has(key)) {
 			return true;
 		}
 	}
@@ -480,8 +492,11 @@ function evaluateCandidateSkipReasons(
 	if (candidate.wordsSignature !== keeper.wordsSignature) {
 		reasons.push("word_content_mismatch");
 	}
-	if (hasUniqueAudioKey(candidate, keeper)) {
+	if (hasUniqueMediaKey(candidate, keeper, (w) => w.audioKey)) {
 		reasons.push("has_unique_audio");
+	}
+	if (hasUniqueMediaKey(candidate, keeper, (w) => w.imageKey)) {
+		reasons.push("has_unique_image");
 	}
 	if (
 		normalizeVocabLabel(candidate.deck.lang) !==
@@ -624,7 +639,7 @@ export async function auditDedupVocabGroup(
 			runner,
 			allGroupDeckIds,
 			(ph) =>
-				`SELECT id, deck_id, word, entry_type, ipa, pos, translation, example, audio_key, audio_url, sort_order, created_at, updated_at
+				`SELECT id, deck_id, word, entry_type, ipa, pos, translation, example, audio_key, audio_url, image_key, image_url, synonyms, sort_order, created_at, updated_at
 				   FROM vocab_word
 				  WHERE deck_id IN (${ph})
 				  ORDER BY sort_order ASC, created_at ASC, id ASC`,
@@ -738,6 +753,9 @@ export async function auditDedupVocabGroup(
 		const audioKeyCount = words.filter(
 			(w) => w.audioKey !== null && w.audioKey.trim().length > 0,
 		).length;
+		const imageKeyCount = words.filter(
+			(w) => w.imageKey !== null && w.imageKey.trim().length > 0,
+		).length;
 		const { wordsSignature, coreWordsSignature } =
 			computeDeckWordsSignature(words);
 
@@ -747,6 +765,7 @@ export async function auditDedupVocabGroup(
 			words,
 			wordCount: words.length,
 			audioKeyCount,
+			imageKeyCount,
 			cardCount: cardCountByDeckId.get(deck.id) ?? 0,
 			suggestionCount: suggestionCountByDeckId.get(deck.id) ?? 0,
 			cloneRefCount: cloneRefCountBySourceDeckId.get(deck.id) ?? 0,
@@ -1238,6 +1257,9 @@ export function buildDedupVocabGroupPlan(
 				"example",
 				"audio_key",
 				"audio_url",
+				"image_key",
+				"image_url",
+				"synonyms",
 				"sort_order",
 				"created_at",
 				"updated_at",
@@ -1252,6 +1274,9 @@ export function buildDedupVocabGroupPlan(
 				"example",
 				"audio_key",
 				"audio_url",
+				"image_key",
+				"image_url",
+				"synonyms",
 				"sort_order",
 				"created_at",
 				"updated_at",
@@ -1268,6 +1293,9 @@ export function buildDedupVocabGroupPlan(
 				w.example,
 				w.audioKey,
 				w.audioUrl,
+				w.imageKey,
+				w.imageUrl,
+				w.synonyms,
 				w.sortOrder,
 				w.createdAt,
 				w.updatedAt,
@@ -1430,7 +1458,7 @@ export async function verifyDedupVocabGroup(
 			runner,
 			plan.keeperIds,
 			(ph) =>
-				`SELECT id, deck_id, word, entry_type, ipa, pos, translation, example, audio_key, audio_url, sort_order, created_at, updated_at
+				`SELECT id, deck_id, word, entry_type, ipa, pos, translation, example, audio_key, audio_url, image_key, image_url, synonyms, sort_order, created_at, updated_at
 				   FROM vocab_word
 				  WHERE deck_id IN (${ph})`,
 		),
@@ -1595,7 +1623,7 @@ export function formatDedupAuditReport(
 
 			const keeperIdPart = publicLogs ? "" : ` id=${cluster.keeper.deck.id}`;
 			lines.push(
-				`      KEEP:${keeperIdPart} words=${cluster.keeper.wordCount}, audio=${cluster.keeper.audioKeyCount}, cards=${cluster.keeper.cardCount}, suggestions=${cluster.keeper.suggestionCount}, clones=${cluster.keeper.cloneRefCount}, created=${formatTimestampIso(cluster.keeper.deck.createdAt)}`,
+				`      KEEP:${keeperIdPart} words=${cluster.keeper.wordCount}, audio=${cluster.keeper.audioKeyCount}, image=${cluster.keeper.imageKeyCount}, cards=${cluster.keeper.cardCount}, suggestions=${cluster.keeper.suggestionCount}, clones=${cluster.keeper.cloneRefCount}, created=${formatTimestampIso(cluster.keeper.deck.createdAt)}`,
 			);
 
 			for (const [candIdx, decision] of cluster.candidates.entries()) {
@@ -1617,7 +1645,7 @@ export function formatDedupAuditReport(
 						? " (same word+translation, metadata differs)"
 						: "";
 				lines.push(
-					`      ${tag}:${candIdPart} words=${c.wordCount}, audio=${c.audioKeyCount}, cards=${c.cardCount}, suggestions=${c.suggestionCount}, clones=${c.cloneRefCount}${lessonDiffPart}, created=${formatTimestampIso(c.deck.createdAt)}${coreNote}`,
+					`      ${tag}:${candIdPart} words=${c.wordCount}, audio=${c.audioKeyCount}, image=${c.imageKeyCount}, cards=${c.cardCount}, suggestions=${c.suggestionCount}, clones=${c.cloneRefCount}${lessonDiffPart}, created=${formatTimestampIso(c.deck.createdAt)}${coreNote}`,
 				);
 			}
 		}

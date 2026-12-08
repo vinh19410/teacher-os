@@ -425,83 +425,97 @@ export async function ensureDeckCards(
 			.limit(1);
 
 		if (deckRow) {
-			const words = await db
-				.select({
-					id: vocabWord.id,
-					word: vocabWord.word,
-					translation: vocabWord.translation,
-					ipa: vocabWord.ipa,
-					audioKey: vocabWord.audioKey,
-					sortOrder: vocabWord.sortOrder,
-				})
-				.from(vocabWord)
-				.where(eq(vocabWord.deckId, deckId))
-				.orderBy(
-					asc(vocabWord.sortOrder),
-					asc(vocabWord.createdAt),
-					asc(vocabWord.id),
-				);
+			const loadOrgDeckCardRows = () =>
+				db
+					.select({
+						id: vocabCard.id,
+						wordId: vocabWord.id,
+						word: vocabWord.word,
+						entryType: vocabWord.entryType,
+						translation: vocabWord.translation,
+						ipa: vocabWord.ipa,
+						pos: vocabWord.pos,
+						example: vocabWord.example,
+						audioKey: vocabWord.audioKey,
+						audioUrl: vocabWord.audioUrl,
+						imageKey: vocabWord.imageKey,
+						imageUrl: vocabWord.imageUrl,
+						synonyms: vocabWord.synonyms,
+						level: vocabCard.level,
+						isWarning: vocabCard.isWarning,
+						state: vocabCard.state,
+						intervalDays: vocabCard.intervalDays,
+						dueAt: vocabCard.dueAt,
+						lapses: vocabCard.lapses,
+					})
+					.from(vocabCard)
+					.innerJoin(vocabWord, eq(vocabCard.wordId, vocabWord.id))
+					.where(
+						and(
+							eq(vocabCard.studentId, studentId),
+							eq(vocabWord.deckId, deckId),
+						),
+					)
+					.orderBy(
+						asc(vocabWord.sortOrder),
+						asc(vocabWord.createdAt),
+						asc(vocabWord.id),
+					);
 
+			const [words, initialRows] = await Promise.all([
+				db
+					.select({
+						id: vocabWord.id,
+					})
+					.from(vocabWord)
+					.where(eq(vocabWord.deckId, deckId))
+					.orderBy(
+						asc(vocabWord.sortOrder),
+						asc(vocabWord.createdAt),
+						asc(vocabWord.id),
+					),
+				loadOrgDeckCardRows(),
+			]);
+
+			let rows = initialRows;
 			if (words.length > 0) {
+				const existingWordIds = new Set(rows.map((r) => r.wordId));
 				const baseMs =
 					deckRow.createdAt instanceof Date
 						? deckRow.createdAt.getTime()
 						: Number(deckRow.createdAt);
 				const n = words.length;
-				const cardValues = words.map((w, idx) => ({
-					id: crypto.randomUUID(),
-					studentId,
-					wordId: w.id,
-					level: 1,
-					isWarning: false,
-					state: "new" as const,
-					intervalDays: 0,
-					dueAt: baseMs - (n - 1) + idx,
-					lapses: 0,
-				}));
+				const missingCardValues: Array<typeof vocabCard.$inferInsert> = [];
+				for (const [idx, w] of words.entries()) {
+					if (existingWordIds.has(w.id)) continue;
+					missingCardValues.push({
+						id: crypto.randomUUID(),
+						studentId,
+						wordId: w.id,
+						level: 1,
+						isWarning: false,
+						state: "new" as const,
+						intervalDays: 0,
+						dueAt: baseMs - (n - 1) + idx,
+						lapses: 0,
+					});
+				}
 
-				for (const chunk of chunkArray(cardValues, MAX_CARD_INSERT_CHUNK)) {
-					await db
-						.insert(vocabCard)
-						.values(chunk)
-						.onConflictDoNothing({
-							target: [vocabCard.studentId, vocabCard.wordId],
-						});
+				if (missingCardValues.length > 0) {
+					for (const chunk of chunkArray(
+						missingCardValues,
+						MAX_CARD_INSERT_CHUNK,
+					)) {
+						await db
+							.insert(vocabCard)
+							.values(chunk)
+							.onConflictDoNothing({
+								target: [vocabCard.studentId, vocabCard.wordId],
+							});
+					}
+					rows = await loadOrgDeckCardRows();
 				}
 			}
-
-			const rows = await db
-				.select({
-					id: vocabCard.id,
-					wordId: vocabWord.id,
-					word: vocabWord.word,
-					entryType: vocabWord.entryType,
-					translation: vocabWord.translation,
-					ipa: vocabWord.ipa,
-					pos: vocabWord.pos,
-					example: vocabWord.example,
-					audioKey: vocabWord.audioKey,
-					audioUrl: vocabWord.audioUrl,
-					imageKey: vocabWord.imageKey,
-					imageUrl: vocabWord.imageUrl,
-					synonyms: vocabWord.synonyms,
-					level: vocabCard.level,
-					isWarning: vocabCard.isWarning,
-					state: vocabCard.state,
-					intervalDays: vocabCard.intervalDays,
-					dueAt: vocabCard.dueAt,
-					lapses: vocabCard.lapses,
-				})
-				.from(vocabCard)
-				.innerJoin(vocabWord, eq(vocabCard.wordId, vocabWord.id))
-				.where(
-					and(eq(vocabCard.studentId, studentId), eq(vocabWord.deckId, deckId)),
-				)
-				.orderBy(
-					asc(vocabWord.sortOrder),
-					asc(vocabWord.createdAt),
-					asc(vocabWord.id),
-				);
 
 			return {
 				deck: {
@@ -549,70 +563,81 @@ export async function ensureDeckCards(
 		.limit(1);
 	if (!libDeck) return null;
 
-	const libWords = await db
-		.select({
-			id: vocabLibraryWord.id,
-			word: vocabLibraryWord.word,
-			translation: vocabLibraryWord.translation,
-			ipa: vocabLibraryWord.ipa,
-			audioUrl: vocabLibraryWord.audioUrl,
-			sortOrder: vocabLibraryWord.sortOrder,
-		})
-		.from(vocabLibraryWord)
-		.where(eq(vocabLibraryWord.deckId, deckId))
-		.orderBy(asc(vocabLibraryWord.sortOrder), asc(vocabLibraryWord.id));
+	const loadLibDeckCardRows = () =>
+		db
+			.select({
+				id: vocabCard.id,
+				wordId: vocabLibraryWord.id,
+				word: vocabLibraryWord.word,
+				translation: vocabLibraryWord.translation,
+				ipa: vocabLibraryWord.ipa,
+				pos: vocabLibraryWord.pos,
+				sentenceEn: vocabLibraryWord.sentenceEn,
+				pictureUrl: vocabLibraryWord.pictureUrl,
+				audioUrl: vocabLibraryWord.audioUrl,
+				level: vocabCard.level,
+				isWarning: vocabCard.isWarning,
+				state: vocabCard.state,
+				intervalDays: vocabCard.intervalDays,
+				dueAt: vocabCard.dueAt,
+				lapses: vocabCard.lapses,
+			})
+			.from(vocabCard)
+			.innerJoin(vocabLibraryWord, eq(vocabCard.wordId, vocabLibraryWord.id))
+			.where(
+				and(
+					eq(vocabCard.studentId, studentId),
+					eq(vocabLibraryWord.deckId, deckId),
+				),
+			)
+			.orderBy(asc(vocabLibraryWord.sortOrder), asc(vocabLibraryWord.id));
 
+	const [libWords, initialLibRows] = await Promise.all([
+		db
+			.select({
+				id: vocabLibraryWord.id,
+			})
+			.from(vocabLibraryWord)
+			.where(eq(vocabLibraryWord.deckId, deckId))
+			.orderBy(asc(vocabLibraryWord.sortOrder), asc(vocabLibraryWord.id)),
+		loadLibDeckCardRows(),
+	]);
+
+	let libRows = initialLibRows;
 	if (libWords.length > 0) {
+		const existingWordIds = new Set(libRows.map((r) => r.wordId));
 		const n = libWords.length;
-		const cardValues = libWords.map((w, idx) => ({
-			id: crypto.randomUUID(),
-			studentId,
-			wordId: w.id,
-			level: 1,
-			isWarning: false,
-			state: "new" as const,
-			intervalDays: 0,
-			dueAt: LIBRARY_DECK_BASE_MS - (n - 1) + idx,
-			lapses: 0,
-		}));
+		const missingCardValues: Array<typeof vocabCard.$inferInsert> = [];
+		for (const [idx, w] of libWords.entries()) {
+			if (existingWordIds.has(w.id)) continue;
+			missingCardValues.push({
+				id: crypto.randomUUID(),
+				studentId,
+				wordId: w.id,
+				level: 1,
+				isWarning: false,
+				state: "new" as const,
+				intervalDays: 0,
+				dueAt: LIBRARY_DECK_BASE_MS - (n - 1) + idx,
+				lapses: 0,
+			});
+		}
 
-		for (const chunk of chunkArray(cardValues, MAX_CARD_INSERT_CHUNK)) {
-			await db
-				.insert(vocabCard)
-				.values(chunk)
-				.onConflictDoNothing({
-					target: [vocabCard.studentId, vocabCard.wordId],
-				});
+		if (missingCardValues.length > 0) {
+			for (const chunk of chunkArray(
+				missingCardValues,
+				MAX_CARD_INSERT_CHUNK,
+			)) {
+				await db
+					.insert(vocabCard)
+					.values(chunk)
+					.onConflictDoNothing({
+						target: [vocabCard.studentId, vocabCard.wordId],
+					});
+			}
+			libRows = await loadLibDeckCardRows();
 		}
 	}
-
-	const libRows = await db
-		.select({
-			id: vocabCard.id,
-			wordId: vocabLibraryWord.id,
-			word: vocabLibraryWord.word,
-			translation: vocabLibraryWord.translation,
-			ipa: vocabLibraryWord.ipa,
-			pos: vocabLibraryWord.pos,
-			sentenceEn: vocabLibraryWord.sentenceEn,
-			pictureUrl: vocabLibraryWord.pictureUrl,
-			audioUrl: vocabLibraryWord.audioUrl,
-			level: vocabCard.level,
-			isWarning: vocabCard.isWarning,
-			state: vocabCard.state,
-			intervalDays: vocabCard.intervalDays,
-			dueAt: vocabCard.dueAt,
-			lapses: vocabCard.lapses,
-		})
-		.from(vocabCard)
-		.innerJoin(vocabLibraryWord, eq(vocabCard.wordId, vocabLibraryWord.id))
-		.where(
-			and(
-				eq(vocabCard.studentId, studentId),
-				eq(vocabLibraryWord.deckId, deckId),
-			),
-		)
-		.orderBy(asc(vocabLibraryWord.sortOrder), asc(vocabLibraryWord.id));
 
 	return {
 		deck: {

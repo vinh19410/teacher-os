@@ -1979,4 +1979,111 @@ describe("VocabLibraryDialog & VocabDeckList library integration (#361)", () => 
 			).toBe(true),
 		);
 	});
+
+	it("reuses React Query cache across reopen and course reselect while preserving autoSelectAvailable", async () => {
+		let coursesCalls = 0;
+		let decksCalls = 0;
+		const initialSnapshot = snapshotFixture({
+			classes: [classRow({ id: "cl-1", name: "IELTS 6.5" })],
+		});
+		startKernelServer(initialSnapshot, (req) => {
+			if (
+				req.method === "GET" &&
+				req.path === "/api/kernel/vocab-library/courses"
+			) {
+				coursesCalls += 1;
+				return {
+					status: 200,
+					body: {
+						courses: [
+							{
+								id: "course-cached",
+								name: "IELTS Focus",
+								description: "Vocab",
+								target: "6.5",
+								deckCount: 2,
+								sortOrder: 1,
+							},
+						],
+					},
+				};
+			}
+			if (
+				req.method === "GET" &&
+				req.path === "/api/kernel/vocab-library/courses/course-cached/decks"
+			) {
+				decksCalls += 1;
+				return {
+					status: 200,
+					body: {
+						decks: [
+							{
+								id: "deck-c1",
+								courseId: "course-cached",
+								title: "Unit 1",
+								imageUrl: null,
+								wordCount: 5,
+								sortOrder: 1,
+							},
+						],
+					},
+				};
+			}
+			return undefined;
+		});
+
+		renderWithKernel(<VocabDeckList classId="cl-1" />);
+		await waitFor(() =>
+			expect(screen.getByTestId("vocab-add-from-library")).toBeTruthy(),
+		);
+
+		fireEvent.click(screen.getByTestId("vocab-add-from-library"));
+		await screen.findByTestId("vocab-library-course-course-cached");
+		expect(coursesCalls).toBe(1);
+
+		// First: click "Chọn cả khóa" then immediately click Back -> manual "Chọn" must NOT auto-select
+		fireEvent.click(
+			screen.getByTestId("vocab-library-assign-course-course-cached"),
+		);
+		await screen.findByTestId("vocab-library-deck-checkbox-deck-c1");
+		expect(decksCalls).toBe(1);
+		expect(
+			(
+				screen.getByTestId(
+					"vocab-library-deck-checkbox-deck-c1",
+				) as HTMLInputElement
+			).checked,
+		).toBe(true);
+
+		fireEvent.click(screen.getByTestId("vocab-library-back-btn"));
+		fireEvent.click(
+			screen.getByTestId("vocab-library-select-course-course-cached"),
+		);
+		await screen.findByTestId("vocab-library-deck-checkbox-deck-c1");
+		expect(
+			(
+				screen.getByTestId(
+					"vocab-library-deck-checkbox-deck-c1",
+				) as HTMLInputElement
+			).checked,
+		).toBe(false);
+
+		// Close modal & reopen + "Chọn cả khóa" -> cache hit (0 new network calls) AND auto-select works
+		fireEvent.click(screen.getByRole("button", { name: "Hủy" }));
+		fireEvent.click(screen.getByTestId("vocab-add-from-library"));
+		await screen.findByTestId("vocab-library-course-course-cached");
+		fireEvent.click(
+			screen.getByTestId("vocab-library-assign-course-course-cached"),
+		);
+		await screen.findByTestId("vocab-library-deck-checkbox-deck-c1");
+		expect(
+			(
+				screen.getByTestId(
+					"vocab-library-deck-checkbox-deck-c1",
+				) as HTMLInputElement
+			).checked,
+		).toBe(true);
+		expect(coursesCalls).toBe(1);
+		expect(decksCalls).toBe(1);
+	});
 });

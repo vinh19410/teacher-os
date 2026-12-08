@@ -1,3 +1,4 @@
+import type { QueryClient } from "@tanstack/react-query";
 import { createFileRoute, isRedirect, redirect } from "@tanstack/react-router";
 import { resolveUserRole, roleHomePath } from "@teacher-os/auth/role";
 import { isTransientSessionError } from "@teacher-os/auth/session-cache";
@@ -22,6 +23,8 @@ import { beginSessionRevalidation } from "@/lib/role-block";
 
 export { toTeacherReturnUrl };
 
+const lastUserIdByClient = new WeakMap<QueryClient, string>();
+
 function loginRedirectHref(locationHref: string): string {
 	return `/login?returnUrl=${encodeURIComponent(toTeacherReturnUrl(locationHref))}`;
 }
@@ -31,6 +34,10 @@ export const Route = createFileRoute("/_auth")({
 	beforeLoad: async ({ location, preload }) => {
 		const isPreload = Boolean(preload);
 		const queryClient = getAppQueryClient();
+		const clearWebCache = () => {
+			queryClient.clear();
+			lastUserIdByClient.delete(queryClient);
+		};
 		const baseUrl =
 			typeof window !== "undefined" && !isPreload
 				? getServerUrl(env.VITE_SERVER_URL)
@@ -86,6 +93,7 @@ export const Route = createFileRoute("/_auth")({
 								if (freshRole && resolveUserRole(freshRole) !== "teacher") {
 									endRevalidation(true);
 									authClient.clearSessionCache?.();
+									clearWebCache();
 									markWrongRoleNotice("teacher");
 									if (typeof window !== "undefined") {
 										window.location.assign(roleHomePath(freshRole));
@@ -101,7 +109,7 @@ export const Route = createFileRoute("/_auth")({
 								if (prevUserId && freshUserId && freshUserId !== prevUserId) {
 									endRevalidation(true);
 									authClient.clearSessionCache?.();
-									queryClient.clear();
+									clearWebCache();
 									if (typeof window !== "undefined") {
 										window.location.reload();
 									}
@@ -123,6 +131,7 @@ export const Route = createFileRoute("/_auth")({
 			}
 			if (!isPreload) {
 				authClient.clearSessionCache?.();
+				clearWebCache();
 			}
 			throw redirect({
 				href: loginRedirectHref(location.href),
@@ -134,6 +143,7 @@ export const Route = createFileRoute("/_auth")({
 			discardSpeculative();
 			if (!isPreload) {
 				authClient.clearSessionCache?.();
+				clearWebCache();
 			}
 			// Carry the current location with `/teacher` prefix so a re-auth on root
 			// `/login` lands the teacher back where they were. `location.href` is
@@ -151,11 +161,22 @@ export const Route = createFileRoute("/_auth")({
 		if (role && resolveUserRole(role) !== "teacher") {
 			discardSpeculative();
 			authClient.clearSessionCache?.();
+			clearWebCache();
 			if (!isPreload) markWrongRoleNotice("teacher");
 			throw redirect({
 				href: roleHomePath(role),
 				reloadDocument: true,
 			});
+		}
+
+		const currentUserId = (session.data.user as { id?: string } | undefined)
+			?.id;
+		if (!isPreload && currentUserId) {
+			const prevUserId = lastUserIdByClient.get(queryClient);
+			if (prevUserId && prevUserId !== currentUserId) {
+				clearWebCache();
+			}
+			lastUserIdByClient.set(queryClient, currentUserId);
 		}
 
 		if (speculativeToken !== null && baseUrl !== null) {

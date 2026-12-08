@@ -83,6 +83,7 @@ jobs:
           ZOOM_ACCOUNT_ID: ${{ secrets.ZOOM_ACCOUNT_ID }}
           ZOOM_CLIENT_ID: ${{ secrets.ZOOM_CLIENT_ID }}
           ZOOM_CLIENT_SECRET: ${{ secrets.ZOOM_CLIENT_SECRET }}
+          ZOOM_CREDENTIALS_ENCRYPTION_KEY: ${{ secrets.ZOOM_CREDENTIALS_ENCRYPTION_KEY }}
           ZOOM_HOST_USER: ${{ vars.ZOOM_HOST_USER }}
           RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
           # #730: chấm nháp AI bài test đầu vào (rỗng = tắt; model rỗng = mặc định).
@@ -102,6 +103,8 @@ jobs:
           GITHUB_WEBHOOK_SECRET: ${{ secrets.GH_WEBHOOK_SECRET }}
           MAILER_IMPL: ${{ vars.MAILER_IMPL }}
           MAIL_FROM: ${{ vars.MAIL_FROM }}
+          CLOUDFLARE_EMAIL_FROM: ${{ vars.CLOUDFLARE_EMAIL_FROM }}
+          CLOUDFLARE_EMAIL_VERIFIED_ADDRESSES: ${{ vars.CLOUDFLARE_EMAIL_VERIFIED_ADDRESSES }}
           # Cổng quản trị (#413): rỗng = không ai là admin.
           ADMIN_EMAILS: ${{ vars.ADMIN_EMAILS }}
           # Single-org (#513): danh sách email giáo viên chủ app; rỗng trên prod sẽ fail-closed.

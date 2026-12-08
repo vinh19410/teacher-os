@@ -1,16 +1,22 @@
-import { QueryCache, QueryClient } from "@tanstack/react-query";
+import { MutationCache, QueryCache, QueryClient } from "@tanstack/react-query";
 import { authClient } from "@/lib/auth-client";
 import { validateReturnUrl } from "@/lib/validate-return-url";
 
 export class HttpError extends Error {
 	readonly status: number;
 	readonly code?: string;
+	readonly serverMessage?: string;
 
-	constructor(status: number, message: string, options?: { code?: string }) {
+	constructor(
+		status: number,
+		message: string,
+		options?: { code?: string; serverMessage?: string },
+	) {
 		super(message);
 		this.name = "HttpError";
 		this.status = status;
 		this.code = options?.code;
+		this.serverMessage = options?.serverMessage;
 	}
 }
 
@@ -80,6 +86,7 @@ export function reauth(): void {
 			}
 		}
 		if (epoch !== reauthEpoch || typeof window === "undefined") return;
+		adminQueryClient.clear();
 		window.location.assign(targetUrl);
 	})();
 }
@@ -97,6 +104,13 @@ export function createAdminQueryClient(): QueryClient {
 			},
 		},
 		queryCache: new QueryCache({
+			onError: (error) => {
+				if (isHttpError(error) && error.status === 401) {
+					reauth();
+				}
+			},
+		}),
+		mutationCache: new MutationCache({
 			onError: (error) => {
 				if (isHttpError(error) && error.status === 401) {
 					reauth();

@@ -15,6 +15,7 @@ import { Route as LoginRouteImport } from './routes/login'
 import { Route as RegisterRouteImport } from './routes/register'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as AuthIndexRouteImport } from './routes/_auth/index'
+import { Route as AuthZoomRouteImport } from './routes/_auth/zoom'
 import { Route as AuthLibraryPacksRouteImport } from './routes/_auth/library/packs'
 import { Route as AuthLibraryTestsIndexRouteImport } from './routes/_auth/library/tests/index'
 import { Route as AuthLibraryTestsTestIdRouteImport } from './routes/_auth/library/tests/$testId'
@@ -49,6 +50,11 @@ const AuthIndexRoute = AuthIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AuthRouteRoute,
 } as any)
+const AuthZoomRoute = AuthZoomRouteImport.update({
+  id: '/zoom',
+  path: '/zoom',
+  getParentRoute: () => AuthRouteRoute,
+} as any)
 const AuthLibraryPacksRoute = AuthLibraryPacksRouteImport.update({
   id: '/library/packs',
   path: '/library/packs',
@@ -76,6 +82,7 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/register': typeof RegisterRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/zoom': typeof AuthZoomRoute
   '/library/packs': typeof AuthLibraryPacksRoute
   '/library/tests/$testId': typeof AuthLibraryTestsTestIdRoute
   '/library/tests/new': typeof AuthLibraryTestsNewRoute
@@ -86,6 +93,7 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/register': typeof RegisterRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/zoom': typeof AuthZoomRoute
   '/': typeof AuthIndexRoute
   '/library/packs': typeof AuthLibraryPacksRoute
   '/library/tests/$testId': typeof AuthLibraryTestsTestIdRoute
@@ -99,6 +107,7 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/register': typeof RegisterRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/_auth/zoom': typeof AuthZoomRoute
   '/_auth/': typeof AuthIndexRoute
   '/_auth/library/packs': typeof AuthLibraryPacksRoute
   '/_auth/library/tests/$testId': typeof AuthLibraryTestsTestIdRoute
@@ -113,6 +122,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/register'
     | '/reset-password'
+    | '/zoom'
     | '/library/packs'
     | '/library/tests/$testId'
     | '/library/tests/new'
@@ -123,6 +133,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/register'
     | '/reset-password'
+    | '/zoom'
     | '/'
     | '/library/packs'
     | '/library/tests/$testId'
@@ -135,6 +146,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/register'
     | '/reset-password'
+    | '/_auth/zoom'
     | '/_auth/'
     | '/_auth/library/packs'
     | '/_auth/library/tests/$testId'
@@ -194,6 +206,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthIndexRouteImport
       parentRoute: typeof AuthRouteRoute
     }
+    '/_auth/zoom': {
+      id: '/_auth/zoom'
+      path: '/zoom'
+      fullPath: '/zoom'
+      preLoaderRoute: typeof AuthZoomRouteImport
+      parentRoute: typeof AuthRouteRoute
+    }
     '/_auth/library/packs': {
       id: '/_auth/library/packs'
       path: '/library/packs'
@@ -226,6 +245,7 @@ declare module '@tanstack/react-router' {
 }
 
 interface AuthRouteRouteChildren {
+  AuthZoomRoute: typeof AuthZoomRoute
   AuthIndexRoute: typeof AuthIndexRoute
   AuthLibraryPacksRoute: typeof AuthLibraryPacksRoute
   AuthLibraryTestsTestIdRoute: typeof AuthLibraryTestsTestIdRoute
@@ -234,6 +254,7 @@ interface AuthRouteRouteChildren {
 }
 
 const AuthRouteRouteChildren: AuthRouteRouteChildren = {
+  AuthZoomRoute: AuthZoomRoute,
   AuthIndexRoute: AuthIndexRoute,
   AuthLibraryPacksRoute: AuthLibraryPacksRoute,
   AuthLibraryTestsTestIdRoute: AuthLibraryTestsTestIdRoute,

@@ -21,20 +21,32 @@ export async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
 	});
 	if (!res.ok) {
 		let code: string | undefined;
+		let serverMessage: string | undefined;
 		try {
 			const body: unknown = await res.json();
-			if (
-				body &&
-				typeof body === "object" &&
-				"code" in body &&
-				typeof body.code === "string"
-			) {
-				code = body.code;
+			if (body && typeof body === "object") {
+				if ("code" in body && typeof body.code === "string") {
+					code = body.code;
+				}
+				if (
+					"error" in body &&
+					typeof body.error === "string" &&
+					body.error.trim().length > 0
+				) {
+					serverMessage = body.error.trim();
+				}
 			}
 		} catch {
 			// body không phải JSON — bỏ qua, vẫn ném theo status
 		}
-		throw new HttpError(res.status, `API ${res.status} ${path}`, { code });
+		throw new HttpError(
+			res.status,
+			serverMessage ?? `API ${res.status} ${path}`,
+			{
+				code,
+				serverMessage,
+			},
+		);
 	}
 	return (await res.json()) as T;
 }

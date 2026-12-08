@@ -22,7 +22,8 @@ import { cn } from "@/lib/cn";
 import { useData } from "@/lib/data-store";
 import {
 	assignStudyPackToClass,
-	fetchClassStudyPacks,
+	classStudyPacksQueryKey,
+	classStudyPacksQueryOptions,
 } from "@/lib/repos/study-pack";
 
 const MAX_EXPANDED_HOLIDAY_DAYS = 90;
@@ -134,8 +135,7 @@ export function AssignPackToClassModal({
 	}, [open, activeClasses, selectedClassId, assignedClassId]);
 
 	const { data: classPacksData, isFetching: loadingClassSchedule } = useQuery({
-		queryKey: ["class-study-packs", selectedClassId],
-		queryFn: () => fetchClassStudyPacks(selectedClassId),
+		...classStudyPacksQueryOptions(selectedClassId),
 		enabled: open && selectedClassId !== "",
 	});
 
@@ -197,7 +197,7 @@ export function AssignPackToClassModal({
 				dueTime,
 			});
 			await queryClient.invalidateQueries({
-				queryKey: ["class-study-packs", selectedClassId],
+				queryKey: classStudyPacksQueryKey(selectedClassId),
 			});
 			toast.success(
 				`Đã gán "${pack.title}" cho lớp ${selectedClass?.name ?? ""}.`.trim(),

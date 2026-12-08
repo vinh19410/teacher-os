@@ -1785,12 +1785,36 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 		);
 		expect(foreignRes.status).toBe(404);
 
-		// 3) Student proxies allowlisted imageUrl, blocks SVG/evil hosts
+		// 3) Student proxies allowlisted imageUrl (incl. Mochi JPEG/GIF bytes labeled as PNG), blocks HTML/SVG/evil hosts
+		const jpegHeader = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0, 0x10]);
+		const gif89Header = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61]);
+		const htmlPayload = new TextEncoder().encode("<html>bad</html>");
 		const fetchSpy = vi
 			.spyOn(globalThis, "fetch")
 			.mockImplementationOnce(
 				async () =>
 					new Response(pngHeader, {
+						status: 200,
+						headers: { "content-type": "image/png" },
+					}),
+			)
+			.mockImplementationOnce(
+				async () =>
+					new Response(jpegHeader, {
+						status: 200,
+						headers: { "content-type": "image/png" },
+					}),
+			)
+			.mockImplementationOnce(
+				async () =>
+					new Response(gif89Header, {
+						status: 200,
+						headers: { "content-type": "image/png" },
+					}),
+			)
+			.mockImplementationOnce(
+				async () =>
+					new Response(htmlPayload, {
 						status: 200,
 						headers: { "content-type": "image/png" },
 					}),
@@ -1810,6 +1834,29 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 			expect(proxyRes.status).toBe(200);
 			expect(proxyRes.headers.get("Content-Type")).toBe("image/png");
 
+			// Mochi JPEG bytes labeled as image/png -> 200 with detected image/jpeg
+			const jpegAsPngRes = await app.request(
+				"/api/student/vocab/image/w-img-proxy",
+				{ headers: { "x-test-user": "studentA" } },
+			);
+			expect(jpegAsPngRes.status).toBe(200);
+			expect(jpegAsPngRes.headers.get("Content-Type")).toBe("image/jpeg");
+
+			// Mochi GIF89a bytes labeled as image/png -> 200 with detected image/gif
+			const gifAsPngRes = await app.request(
+				"/api/student/vocab/image/w-img-proxy",
+				{ headers: { "x-test-user": "studentA" } },
+			);
+			expect(gifAsPngRes.status).toBe(200);
+			expect(gifAsPngRes.headers.get("Content-Type")).toBe("image/gif");
+
+			// HTML disguised as image/png rejected -> 404
+			const htmlAsPngRes = await app.request(
+				"/api/student/vocab/image/w-img-proxy",
+				{ headers: { "x-test-user": "studentA" } },
+			);
+			expect(htmlAsPngRes.status).toBe(404);
+
 			// SVG upstream rejected -> 404
 			const svgRes = await app.request("/api/student/vocab/image/w-img-proxy", {
 				headers: { "x-test-user": "studentA" },
@@ -1821,7 +1868,7 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 				headers: { "x-test-user": "studentA" },
 			});
 			expect(evilRes.status).toBe(404);
-			expect(fetchSpy).toHaveBeenCalledTimes(2);
+			expect(fetchSpy).toHaveBeenCalledTimes(5);
 		} finally {
 			fetchSpy.mockRestore();
 		}
@@ -1983,6 +2030,89 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 					.delete(schema.vocabGroup)
 					.where(eq(schema.vocabGroup.id, gId));
 			}
+		}
+	});
+
+	test("ensureDeckCards skips redundant inserts on warm calls and only provisions newly added words", async () => {
+		const deckId = "deck-warm-check";
+		const deckCreatedAt = new Date("2026-10-02T00:00:00Z");
+		await libsql.insert(schema.vocabDeck).values({
+			id: deckId,
+			orgId: "org-1",
+			classId: "class-enrolled",
+			title: "Warm Check Deck",
+			lang: "en",
+			createdAt: deckCreatedAt,
+		});
+		await libsql.insert(schema.vocabWord).values([
+			{
+				id: "w-warm-1",
+				deckId,
+				word: "canopy",
+				translation: "tán cây",
+				sortOrder: 0,
+			},
+			{
+				id: "w-warm-2",
+				deckId,
+				word: "habitat",
+				translation: "môi trường sống",
+				sortOrder: 1,
+			},
+		]);
+
+		try {
+			const initial = await ensureDeckCards(
+				libsql,
+				"student-a",
+				"org-1",
+				deckId,
+			);
+			expect(initial).not.toBeNull();
+			expect(initial?.cards).toHaveLength(2);
+			expect(initial?.cards[0]?.state).toBe("new");
+
+			// Promote first card to review state to confirm warm call preserves existing state
+			const firstCard = initial?.cards[0];
+			if (!firstCard) throw new Error("expected first card");
+			await libsql
+				.update(schema.vocabCard)
+				.set({ state: "review", level: 3, dueAt: 1_800_000_000_000 })
+				.where(eq(schema.vocabCard.id, firstCard.id));
+
+			const warm = await ensureDeckCards(libsql, "student-a", "org-1", deckId);
+			expect(warm).not.toBeNull();
+			expect(warm?.cards).toHaveLength(2);
+			expect(warm?.cards[0]?.state).toBe("review");
+			expect(warm?.cards[0]?.level).toBe(3);
+
+			// Add a 3rd word -> ensureDeckCards provisions only the missing word with idx=2
+			await libsql.insert(schema.vocabWord).values({
+				id: "w-warm-3",
+				deckId,
+				word: "biodiversity",
+				translation: "đa dạng sinh học",
+				sortOrder: 2,
+			});
+
+			const updated = await ensureDeckCards(
+				libsql,
+				"student-a",
+				"org-1",
+				deckId,
+			);
+			expect(updated).not.toBeNull();
+			expect(updated?.cards).toHaveLength(3);
+			expect(updated?.cards[0]?.state).toBe("review");
+			expect(updated?.cards[0]?.level).toBe(3);
+			const extraCard = updated?.cards.find((c) => c.wordId === "w-warm-3");
+			expect(extraCard).toBeDefined();
+			expect(extraCard?.state).toBe("new");
+			expect(extraCard?.dueAt).toBe(deckCreatedAt.getTime());
+		} finally {
+			await libsql
+				.delete(schema.vocabDeck)
+				.where(eq(schema.vocabDeck.id, deckId));
 		}
 	});
 });

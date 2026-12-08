@@ -180,4 +180,46 @@ describe("admin reauth", () => {
 		await Promise.resolve();
 		expect(assignMock).not.toHaveBeenCalled();
 	});
+
+	it("clears adminQueryClient right before assign on reauth() and triggers reauth from MutationCache.onError 401", async () => {
+		const callOrder: string[] = [];
+		Object.defineProperty(window, "location", {
+			configurable: true,
+			value: {
+				pathname: "/admin/library/packs",
+				search: "",
+				hash: "",
+				assign: (url: string) => {
+					callOrder.push(`assign:${url}`);
+					assignMock(url);
+				},
+			},
+		});
+
+		const { adminQueryClient, HttpError } = await import("./query-client");
+		adminQueryClient.setQueryData(["admin", "secret"], { data: "sensitive" });
+		const clearSpy = vi
+			.spyOn(adminQueryClient, "clear")
+			.mockImplementation(() => {
+				callOrder.push("clear");
+			});
+
+		const mutation = adminQueryClient
+			.getMutationCache()
+			.build(adminQueryClient, {
+				mutationFn: () => Promise.reject(new HttpError(401, "API 401")),
+			});
+		await mutation.execute(undefined).catch(() => undefined);
+
+		expect(signOutMock).toHaveBeenCalledTimes(1);
+		await vi.waitFor(() => {
+			expect(assignMock).toHaveBeenCalledTimes(1);
+		});
+		expect(clearSpy).toHaveBeenCalledTimes(1);
+		expect(callOrder).toEqual([
+			"clear",
+			"assign:/login?returnUrl=%2Fadmin%2Flibrary%2Fpacks",
+		]);
+		clearSpy.mockRestore();
+	});
 });

@@ -93,7 +93,12 @@ const recordingMailer: Mailer = {
 						kind: "password-reset",
 						at,
 					})
-				: JSON.stringify({ ...base, error: "no-verify-url", at });
+				: JSON.stringify({
+						...base,
+						text: input.text,
+						error: "no-verify-url",
+						at,
+					});
 		appendFileSync(MAIL_LOG_PATH, `${line}\n`, "utf8");
 	},
 };
@@ -225,6 +230,61 @@ const app = buildApp({
 	// Fake generator tạo ảnh minh họa từ vựng offline cho E2E (#1171).
 	getVocabImageGenerator: () => fakeVocabImageGenerator,
 	getZoomClient: () => fakeZoom.client,
+	zoomCredentialsSecret: "e2e-local-secret-0123456789abcdef0123456789abcdef",
+	zoomFetch: async (input, init) => {
+		const url = typeof input === "string" ? input : input.toString();
+		if (url.startsWith("https://zoom.us/oauth/token")) {
+			const auth =
+				(init?.headers as Record<string, string> | undefined)?.Authorization ??
+				"";
+			const rawBasic = auth.replace(/^Basic\s+/i, "");
+			let decoded = "";
+			try {
+				decoded = atob(rawBasic);
+			} catch {
+				decoded = "";
+			}
+			const clientId = decoded.split(":")[0] ?? "";
+			if (clientId === "bad-client") {
+				return new Response(JSON.stringify({ message: "Invalid client" }), {
+					status: 401,
+					headers: { "Content-Type": "application/json" },
+				});
+			}
+			return new Response(
+				JSON.stringify({
+					access_token: `e2e-zoom-tok-${clientId}`,
+					expires_in: 3600,
+				}),
+				{
+					status: 200,
+					headers: { "Content-Type": "application/json" },
+				},
+			);
+		}
+		if (url.startsWith("https://api.zoom.us/v2/users/")) {
+			const userPart = decodeURIComponent(
+				url.replace("https://api.zoom.us/v2/users/", "").split("/")[0] ?? "",
+			);
+			if (userPart === "basic@e2e.local") {
+				return new Response(
+					JSON.stringify({ type: 1, email: "basic@e2e.local" }),
+					{
+						status: 200,
+						headers: { "Content-Type": "application/json" },
+					},
+				);
+			}
+			return new Response(JSON.stringify({ type: 2, email: "pro@e2e.local" }), {
+				status: 200,
+				headers: { "Content-Type": "application/json" },
+			});
+		}
+		return new Response(JSON.stringify({ message: "not mocked" }), {
+			status: 404,
+			headers: { "Content-Type": "application/json" },
+		});
+	},
 	now: () => (runtimeNowMs !== null ? new Date(runtimeNowMs) : new Date()),
 	adminEmails: ADMIN_EMAILS,
 	teacherEmails: runtimeTeacherEmails,

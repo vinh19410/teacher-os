@@ -313,3 +313,74 @@ export function resolveZoomHostUser(raw: string | undefined): string {
 		`Invalid ZOOM_HOST_USER value "${raw}": expected "me", a Zoom account email, or a Zoom User ID (not a display name).`,
 	);
 }
+
+export type MailerImpl = "log" | "resend" | "cloudflare";
+
+export interface CloudflareEmailInfraConfig {
+	mailerImpl: MailerImpl;
+	from: string;
+	verifiedAddresses: string;
+	attachSendEmailBinding: boolean;
+}
+
+function validateCloudflareFromFormat(raw: string): string {
+	const cleaned = raw.replace(/[\r\n\0]/g, "").trim();
+	const angleMatch = cleaned.match(/^(.*?)\s*<([^<>]+)>$/);
+	const bareAddress = (angleMatch ? (angleMatch[2] ?? "") : cleaned).trim();
+	if (!isValidZoomEmail(bareAddress)) {
+		throw new Error(
+			`Invalid CLOUDFLARE_EMAIL_FROM value "${raw}": expected a valid email address or "Display Name <email@domain>".`,
+		);
+	}
+	if (cleaned.includes("<") || cleaned.includes(">")) {
+		if (!angleMatch) {
+			throw new Error(
+				`Invalid CLOUDFLARE_EMAIL_FROM value "${raw}": unbalanced angle brackets.`,
+			);
+		}
+	}
+	return cleaned;
+}
+
+/**
+ * Chuẩn hóa cấu hình Cloudflare Email Service cho deploy (`alchemy.run.ts`):
+ * - `MAILER_IMPL=""` / whitespace rơi về `"log"`; giá trị lạ fail-loud.
+ * - `CLOUDFLARE_EMAIL_FROM` được kiểm tra định dạng ngay lúc deploy khi khác rỗng.
+ * - Chỉ gắn `EMAIL: Cloudflare.Email.SendEmail("EMAIL")` khi đã cấu hình `from` hoặc `MAILER_IMPL=cloudflare` (fail-open khi chưa onboard domain).
+ */
+export function resolveCloudflareEmailConfig(input: {
+	mailerImpl?: string;
+	from?: string;
+	verifiedAddresses?: string;
+}): CloudflareEmailInfraConfig {
+	const impl = (input.mailerImpl ?? "").trim().toLowerCase() || "log";
+	if (impl !== "log" && impl !== "resend" && impl !== "cloudflare") {
+		throw new Error(
+			`Invalid MAILER_IMPL "${input.mailerImpl}": expected "log", "resend", or "cloudflare"`,
+		);
+	}
+	const rawFrom = (input.from ?? "").trim();
+	const from = rawFrom ? validateCloudflareFromFormat(rawFrom) : "";
+	if (impl === "cloudflare" && !from) {
+		throw new Error(
+			"CLOUDFLARE_EMAIL_FROM must be set when MAILER_IMPL=cloudflare",
+		);
+	}
+	const seen = new Set<string>();
+	const verifiedList: string[] = [];
+	for (const part of (input.verifiedAddresses ?? "").split(",")) {
+		const cleaned = part
+			.replace(/[\r\n\0]/g, "")
+			.trim()
+			.toLowerCase();
+		if (!cleaned || seen.has(cleaned)) continue;
+		seen.add(cleaned);
+		verifiedList.push(cleaned);
+	}
+	return {
+		mailerImpl: impl,
+		from,
+		verifiedAddresses: verifiedList.join(","),
+		attachSendEmailBinding: impl === "cloudflare" || from.length > 0,
+	};
+}
