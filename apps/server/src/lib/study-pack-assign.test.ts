@@ -17,6 +17,7 @@ import {
 import { quizAttempt } from "@teacher-os/db/schema/quiz-attempt";
 import { student } from "@teacher-os/db/schema/student";
 import {
+	classStudyPack,
 	libraryExercise,
 	studyPack,
 	studyPackItem,
@@ -32,6 +33,7 @@ import {
 	cancelClassStudyPack,
 	computeStudyPackSchedule,
 	loadClassStudyPacks,
+	loadStudyPackAssignmentSubmissions,
 } from "./study-pack-assign";
 
 const MIGRATIONS_DIR = fileURLToPath(
@@ -896,5 +898,516 @@ describe("study-pack-assign (schedule, assign, cancel, backfill)", () => {
 		expect(cls1Day1Prompt?.title).toBe("Buổi 1 — Old Film Sound");
 		expect(cls1Day1Prompt?.skill).toBe("reading");
 		expect(cls1Day1Prompt?.passage).toBe("<p>Old film sound passage.</p>");
+	});
+
+	test("loadStudyPackAssignmentSubmissions handles guards, sorting, flip-first, late/early, cancelled pack, dropped student, shadowing, and demo-student:% parity", async () => {
+		const orgId = "org-sub-1";
+		const otherOrgId = "org-sub-2";
+		const classId = "cls-sub-1";
+		const otherClassId = "cls-sub-other";
+
+		await db.insert(organization).values([
+			{ id: orgId, name: "Org Sub 1", createdAt: new Date() },
+			{ id: otherOrgId, name: "Org Sub 2", createdAt: new Date() },
+		]);
+
+		await db.insert(classTable).values([
+			{
+				id: classId,
+				orgId,
+				name: "IELTS Bridge",
+				level: "5.5",
+				type: "ielts",
+				skills: '["reading","listening"]',
+				mode: "Online",
+				schedule: '{"days":[1,3],"start":"18:00","end":"20:00"}',
+				sessionsTotal: 12,
+				sessionsDone: 0,
+				status: "active",
+				startDate: "2026-12-01",
+				notes: "",
+			},
+			{
+				id: otherClassId,
+				orgId,
+				name: "Other Class",
+				level: "5.5",
+				type: "ielts",
+				skills: '["reading"]',
+				mode: "Online",
+				schedule: '{"days":[2,4],"start":"18:00","end":"20:00"}',
+				sessionsTotal: 12,
+				sessionsDone: 0,
+				status: "active",
+				startDate: "2026-12-01",
+				notes: "",
+			},
+		]);
+
+		await db.insert(student).values([
+			{
+				id: "stu-sub-1",
+				orgId,
+				name: "An Nguyễn",
+				phone: "0900000001",
+				email: "an@sub.local",
+				zalo: "",
+				parentName: "",
+				parentPhone: "",
+			},
+			{
+				id: "stu-sub-2",
+				orgId,
+				name: "Bình Trần",
+				phone: "0900000002",
+				email: "binh@sub.local",
+				zalo: "",
+				parentName: "",
+				parentPhone: "",
+			},
+			{
+				id: "stu-sub-3",
+				orgId,
+				name: "Cúc Lê",
+				phone: "0900000003",
+				email: "cuc@sub.local",
+				zalo: "",
+				parentName: "",
+				parentPhone: "",
+			},
+			{
+				id: "stu-sub-dropped",
+				orgId,
+				name: "Dũng Phạm",
+				phone: "0900000004",
+				email: "dung@sub.local",
+				zalo: "",
+				parentName: "",
+				parentPhone: "",
+			},
+			{
+				id: `demo-student:${orgId}`,
+				orgId,
+				name: "Demo Học Viên",
+				phone: "",
+				email: "",
+				zalo: "",
+				parentName: "",
+				parentPhone: "",
+			},
+		]);
+
+		await db.insert(enrollment).values([
+			{
+				id: "enr-sub-1",
+				orgId,
+				classId,
+				studentId: "stu-sub-1",
+				status: "active",
+			},
+			{
+				id: "enr-sub-2",
+				orgId,
+				classId,
+				studentId: "stu-sub-2",
+				status: "active",
+			},
+			{
+				id: "enr-sub-3",
+				orgId,
+				classId,
+				studentId: "stu-sub-3",
+				status: "active",
+			},
+			{
+				id: "enr-sub-dropped",
+				orgId,
+				classId,
+				studentId: "stu-sub-dropped",
+				status: "dropped",
+			},
+			{
+				id: "enr-sub-demo",
+				orgId,
+				classId,
+				studentId: `demo-student:${orgId}`,
+				status: "active",
+			},
+		]);
+
+		await db.insert(assignmentPrompt).values([
+			{
+				id: "pr-sub-reading",
+				orgId,
+				task: "task1",
+				genre: "",
+				skill: "reading",
+				part: "p1",
+				type: "tfng",
+				title: "Day 1 Reading",
+				band: "6.0",
+				source: "",
+				prompt: "",
+				questions: JSON.stringify([
+					{ stem: "Q1", opts: null, answer: "TRUE", alts: "" },
+					{ stem: "Q2", opts: null, answer: "FALSE", alts: "" },
+				]),
+				status: "ready",
+			},
+			{
+				id: "pr-sub-shadow",
+				orgId,
+				task: "task1",
+				genre: "",
+				skill: "listening",
+				part: "s1",
+				type: "shadowing",
+				title: "Day 2 Shadowing",
+				band: "6.0",
+				source: "",
+				prompt: "",
+				questions: JSON.stringify([
+					{
+						stem: "Hello world.",
+						opts: null,
+						answer: "",
+						alts: "",
+						type: "shadowing",
+					},
+					{
+						stem: "Good morning.",
+						opts: null,
+						answer: "",
+						alts: "",
+						type: "shadowing",
+					},
+				]),
+				status: "ready",
+			},
+		]);
+
+		await db.insert(studyPack).values({
+			id: "sp-sub-1",
+			orgId,
+			title: "Pack Sub 1",
+			description: "",
+			level: "",
+			status: "ready",
+			createdAt: new Date(),
+			updatedAt: new Date(),
+		});
+		await db.insert(studyPackItem).values([
+			{
+				id: "spi-sub-1",
+				packId: "sp-sub-1",
+				dayIndex: 1,
+				position: 0,
+				sourceKind: "org_prompt",
+				sourceId: "pr-sub-reading",
+				note: "",
+			},
+			{
+				id: "spi-sub-2",
+				packId: "sp-sub-1",
+				dayIndex: 2,
+				position: 0,
+				sourceKind: "org_prompt",
+				sourceId: "pr-sub-shadow",
+				note: "",
+			},
+		]);
+
+		// Assign pack: demo-student:% must NOT receive a target row from assignStudyPackToClass
+		const assigned = await assignStudyPackToClass(db, {
+			orgId,
+			classId,
+			packId: "sp-sub-1",
+			startDate: "2026-12-07",
+			releaseTime: "06:00",
+			dueTime: "17:00",
+			now: new Date(vietnamDateTimeMs("2026-12-07", "07:00")),
+		});
+		expect(assigned.ok).toBe(true);
+		if (!assigned.ok) return;
+
+		// Backfill for demo-student:% returns 0
+		const demoBackfilled = await backfillStudyPackTargetsForStudent(
+			db,
+			orgId,
+			classId,
+			`demo-student:${orgId}`,
+		);
+		expect(demoBackfilled).toBe(0);
+
+		const day1CaId = `ca_pk_${assigned.classPackId}_spi-sub-1`;
+		const day2CaId = `ca_pk_${assigned.classPackId}_spi-sub-2`;
+
+		const existingDay1Targets = await db
+			.select()
+			.from(classAssignmentTarget)
+			.where(eq(classAssignmentTarget.assignmentId, day1CaId));
+		expect(existingDay1Targets.map((t) => t.studentId)).not.toContain(
+			`demo-student:${orgId}`,
+		);
+
+		// Also insert a legacy demo-student target + manual assignment to verify both endpoints filter demo-student:% and guard classStudyPackId
+		await db.insert(classAssignment).values({
+			id: "ca-manual-nonpack",
+			orgId,
+			classId,
+			promptId: "pr-sub-reading",
+			title: "Manual Homework",
+			due: "2026-12-07",
+			classStudyPackId: null,
+		});
+		await db.insert(classAssignmentTarget).values([
+			{
+				id: "cat-dropped-sub-1",
+				orgId,
+				assignmentId: day1CaId,
+				studentId: "stu-sub-dropped",
+				submittedAt: null,
+			},
+			{
+				id: "cat-demo-sub-1",
+				orgId,
+				assignmentId: day1CaId,
+				studentId: `demo-student:${orgId}`,
+				submittedAt: "2026-12-07T04:00:00.000Z",
+			},
+		]);
+
+		const onTimeAt = new Date(vietnamDateTimeMs("2026-12-07", "10:00"));
+		const lateAt = new Date(vietnamDateTimeMs("2026-12-07", "18:30"));
+		const flipFirstAt = new Date(vietnamDateTimeMs("2026-12-07", "09:00"));
+
+		// Update targets for stu-sub-2 (late) & stu-sub-dropped (on time); leave stu-sub-1 (flip-first: target.submittedAt null, correctCount null!) & stu-sub-3 (not submitted)
+		await db
+			.update(classAssignmentTarget)
+			.set({ submittedAt: lateAt.toISOString() })
+			.where(
+				and(
+					eq(classAssignmentTarget.assignmentId, day1CaId),
+					eq(classAssignmentTarget.studentId, "stu-sub-2"),
+				),
+			);
+		await db
+			.update(classAssignmentTarget)
+			.set({ submittedAt: onTimeAt.toISOString() })
+			.where(
+				and(
+					eq(classAssignmentTarget.assignmentId, day1CaId),
+					eq(classAssignmentTarget.studentId, "stu-sub-dropped"),
+				),
+			);
+
+		await db.insert(quizAttempt).values([
+			{
+				id: "att-sub-late",
+				orgId,
+				assignmentId: day1CaId,
+				studentId: "stu-sub-2",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: JSON.stringify([
+					{ stem: "Q1", opts: null, answer: "TRUE", alts: "" },
+					{ stem: "Q2", opts: null, answer: "FALSE", alts: "" },
+				]),
+				answers: '{"0":"TRUE"}',
+				correctCount: 1,
+				startedAt: onTimeAt,
+				submittedAt: lateAt,
+			},
+			{
+				id: "att-sub-dropped",
+				orgId,
+				assignmentId: day1CaId,
+				studentId: "stu-sub-dropped",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: JSON.stringify([
+					{ stem: "Q1", opts: null, answer: "TRUE", alts: "" },
+					{ stem: "Q2", opts: null, answer: "FALSE", alts: "" },
+				]),
+				answers: '{"0":"TRUE","1":"FALSE"}',
+				correctCount: 2,
+				startedAt: onTimeAt,
+				submittedAt: onTimeAt,
+			},
+			{
+				// Flip-first incomplete batch: target.submittedAt=null, correctCount=null
+				id: "att-sub-flip",
+				orgId,
+				assignmentId: day1CaId,
+				studentId: "stu-sub-1",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: JSON.stringify([
+					{ stem: "Q1", opts: null, answer: "TRUE", alts: "" },
+					{ stem: "Q2", opts: null, answer: "FALSE", alts: "" },
+				]),
+				answers: '{"0":"TRUE"}',
+				correctCount: null,
+				startedAt: flipFirstAt,
+				submittedAt: flipFirstAt,
+			},
+			{
+				// Demo attempt should be ignored by both loadClassStudyPacks and loadStudyPackAssignmentSubmissions
+				id: "att-sub-demo",
+				orgId,
+				assignmentId: day1CaId,
+				studentId: `demo-student:${orgId}`,
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: "[]",
+				answers: "{}",
+				correctCount: 0,
+				startedAt: onTimeAt,
+				submittedAt: onTimeAt,
+			},
+			{
+				// Early submission on Day 2 (Shadowing, before availableAt)
+				id: "att-sub-shadow-early",
+				orgId,
+				assignmentId: day2CaId,
+				studentId: "stu-sub-1",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: JSON.stringify([
+					{
+						stem: "Hello world.",
+						opts: null,
+						answer: "",
+						alts: "",
+						type: "shadowing",
+					},
+					{
+						stem: "Good morning.",
+						opts: null,
+						answer: "",
+						alts: "",
+						type: "shadowing",
+					},
+				]),
+				answers: JSON.stringify({
+					0: '{"v":1,"s":"pass","b":92,"n":1,"l":{"m":"speech","p":true,"sc":92,"t":"hello world"}}',
+				}),
+				correctCount: 1,
+				startedAt: onTimeAt,
+				submittedAt: onTimeAt,
+			},
+		]);
+
+		// Cancel the pack after release/attempts -> Day 1 & Day 2 (has attempt) stay readable
+		await db
+			.update(classStudyPack)
+			.set({ status: "cancelled", cancelledAt: lateAt })
+			.where(eq(classStudyPack.id, assigned.classPackId));
+
+		// Guards -> null
+		expect(
+			await loadStudyPackAssignmentSubmissions(
+				db,
+				otherOrgId,
+				classId,
+				day1CaId,
+			),
+		).toBeNull();
+		expect(
+			await loadStudyPackAssignmentSubmissions(
+				db,
+				orgId,
+				otherClassId,
+				day1CaId,
+			),
+		).toBeNull();
+		expect(
+			await loadStudyPackAssignmentSubmissions(
+				db,
+				orgId,
+				classId,
+				"ca-manual-nonpack",
+			),
+		).toBeNull();
+		expect(
+			await loadStudyPackAssignmentSubmissions(
+				db,
+				orgId,
+				classId,
+				"ca-missing",
+			),
+		).toBeNull();
+
+		// Day 1 parity between loadClassStudyPacks and loadStudyPackAssignmentSubmissions
+		const packSummary = await loadClassStudyPacks(db, orgId, classId, lateAt);
+		const day1Summary = packSummary.packs[0]?.assignments.find(
+			(a) => a.assignmentId === day1CaId,
+		);
+		expect(day1Summary?.targetsTotal).toBe(4);
+		expect(day1Summary?.submittedCount).toBe(3);
+		expect(day1Summary?.submittedLateCount).toBe(1);
+
+		const day1Details = await loadStudyPackAssignmentSubmissions(
+			db,
+			orgId,
+			classId,
+			day1CaId,
+		);
+		expect(day1Details).not.toBeNull();
+		expect(day1Details?.assignmentId).toBe(day1CaId);
+		expect(day1Details?.due).toBe("2026-12-07");
+		expect(day1Details?.targets).toHaveLength(4);
+		expect(day1Details?.targets.map((t) => t.studentId)).toEqual([
+			"stu-sub-2", // submitted 18:30 (newest)
+			"stu-sub-dropped", // submitted 10:00 (dropped student preserved)
+			"stu-sub-1", // submitted 09:00 (flip-first)
+			"stu-sub-3", // unsubmitted
+		]);
+		expect(day1Details?.targets[0]).toMatchObject({
+			studentId: "stu-sub-2",
+			studentName: "Bình Trần",
+			isLate: true,
+			attemptId: "att-sub-late",
+			correctCount: 1,
+			totalQuestions: 2,
+		});
+		expect(day1Details?.targets[1]).toMatchObject({
+			studentId: "stu-sub-dropped",
+			isLate: false,
+			attemptId: "att-sub-dropped",
+			correctCount: 2,
+			totalQuestions: 2,
+		});
+		expect(day1Details?.targets[2]).toMatchObject({
+			studentId: "stu-sub-1",
+			isLate: false,
+			attemptId: "att-sub-flip",
+			submittedAt: flipFirstAt.toISOString(),
+			correctCount: null,
+			totalQuestions: null,
+		});
+		expect(day1Details?.targets[3]).toMatchObject({
+			studentId: "stu-sub-3",
+			submittedAt: null,
+			isLate: false,
+			attemptId: null,
+			correctCount: null,
+			totalQuestions: null,
+		});
+
+		// Day 2 early shadowing submission even when isReleased === false
+		const day2Details = await loadStudyPackAssignmentSubmissions(
+			db,
+			orgId,
+			classId,
+			day2CaId,
+		);
+		expect(day2Details?.targets[0]).toMatchObject({
+			studentId: "stu-sub-1",
+			attemptId: "att-sub-shadow-early",
+			correctCount: 1,
+			totalQuestions: 2,
+			isLate: false,
+		});
 	});
 });

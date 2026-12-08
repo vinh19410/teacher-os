@@ -92,7 +92,7 @@ export type ClassDetailTab = (typeof CLASS_DETAIL_TABS)[number];
  * chuỗi này), được map sang tab gộp lúc render, không map trong
  * `validateSearch` để URL không bị normalize.
  */
-const LEGACY_TAB_VALUES = ["sessions", "assignments"] as const;
+const LEGACY_TAB_VALUES = ["sessions", "assignments", "study-pack"] as const;
 export type LegacyClassDetailTab = (typeof LEGACY_TAB_VALUES)[number];
 
 function isClassDetailTab(
@@ -106,9 +106,15 @@ function isClassDetailTab(
 
 export function validateClassDetailSearch(search: Record<string, unknown>): {
 	tab?: ClassDetailTab | LegacyClassDetailTab;
+	assignmentId?: string;
 } {
 	const tab = search.tab;
-	return typeof tab === "string" && isClassDetailTab(tab) ? { tab } : {};
+	const rawAssignmentId =
+		typeof search.assignmentId === "string" ? search.assignmentId.trim() : "";
+	return {
+		...(typeof tab === "string" && isClassDetailTab(tab) ? { tab } : {}),
+		...(rawAssignmentId.length > 0 ? { assignmentId: rawAssignmentId } : {}),
+	};
 }
 
 export const Route = createFileRoute("/_auth/classes/$classId")({
@@ -203,10 +209,12 @@ function ClassDetailRoute() {
 	const { studentById, data } = useData();
 	const { run, isPending, busy } = useDirectKernelAction();
 	const search = Route.useSearch();
-	// Giá trị legacy (sessions/assignments) map sang tab gộp lúc render; URL
+	// Giá trị legacy (sessions/assignments/study-pack) map sang tab gộp lúc render; URL
 	// giữ nguyên giá trị cũ cho tới khi người dùng bấm tab (#391).
 	const activeTab =
-		search.tab === "sessions" || search.tab === "assignments"
+		search.tab === "sessions" ||
+		search.tab === "assignments" ||
+		search.tab === "study-pack"
 			? "sessions-practice"
 			: (search.tab ?? "sessions-practice");
 	// #319: vào bằng ?tab=assignments (nút "← Về lớp" của trang chấm) —
@@ -217,8 +225,17 @@ function ClassDetailRoute() {
 	const [addSessionOpen, setAddSessionOpen] = useState(false);
 	const [importSyllabusOpen, setImportSyllabusOpen] = useState(false);
 	const [practiceMode, setPracticeMode] = useState<"sessions" | "study-pack">(
-		"sessions",
+		() => (search.tab === "study-pack" ? "study-pack" : "sessions"),
 	);
+	const [consumedStudyPackAssignmentKey, setConsumedStudyPackAssignmentKey] =
+		useState<string | null>(null);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: re-focus study-pack sub-tab when navigating to a new target assignmentId
+	useEffect(() => {
+		if (search.tab === "study-pack") {
+			setTab("sessions-practice");
+			setPracticeMode("study-pack");
+		}
+	}, [search.tab, search.assignmentId]);
 	const [assignModalOpen, setAssignModalOpen] = useState(false);
 	const [assignSessionDate, setAssignSessionDate] = useState<string | null>(
 		null,
@@ -663,6 +680,16 @@ function ClassDetailRoute() {
 						<ClassStudyPackSection
 							key={`study-pack-${cls.id}`}
 							classId={cls.id}
+							initialAssignmentId={
+								search.assignmentId &&
+								consumedStudyPackAssignmentKey !==
+									`${cls.id}:${search.assignmentId}`
+									? search.assignmentId
+									: undefined
+							}
+							onConsumeInitialAssignment={(id) =>
+								setConsumedStudyPackAssignmentKey(`${cls.id}:${id}`)
+							}
 						/>
 					) : (
 						<div className="grid grid-cols-1 gap-6 xl:grid-cols-2 xl:items-start [&>*]:min-w-0">

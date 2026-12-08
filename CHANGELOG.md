@@ -11,6 +11,11 @@ Quy ước khi cập nhật:
 
 ---
 
+## 2026-12-08
+
+### Added
+- **Cho phép giáo viên xem kết quả nộp bài và chi tiết bài làm Self Study Plan của từng học viên (`packages/api`, `apps/server`, `apps/web`, `apps/e2e`, `docs`):** bổ sung lazy endpoint `GET /api/classes/:classId/study-packs/assignments/:assignmentId/submissions` (`loadStudyPackAssignmentSubmissions` bảo vệ bởi `canReviewGrade`, khóa `orgId` + `classId` + `isNotNull(classStudyPackId)`, đồng bộ loại `demo-student:%` trên `study-pack-assign.ts`, đếm `totalQuestions` an toàn bằng SQLite JSON1 và hỗ trợ flip-first `score: null`, shadowing, học viên rời lớp và gói đã huỷ), nâng cấp `ClassStudyPackSection` sang danh sách single-DOM responsive (`xl:` lưới 6 cột, `< 1280px` xếp thẻ) kèm nút **Xem kết quả** / **Xem danh sách**, `Modal size="lg"` liệt kê trạng thái từng học viên (`Tự chấm · X/Y` hoặc `Đã nộp`), link mở `/grading/$attemptId?from=study-pack` và nút **Về Self Study Plan** khôi phục đúng sub-tab `?tab=study-pack&assignmentId=` và Modal ngày học vừa xem (#1221).
+
 ## 2026-12-07
 
 ### Added

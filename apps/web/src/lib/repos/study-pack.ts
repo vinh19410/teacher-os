@@ -1,5 +1,6 @@
 import type {
 	AssignStudyPackInput,
+	ClassStudyPackAssignmentSubmissionsResponse,
 	ClassStudyPacksResponse,
 	StudyPackCreateInput,
 	StudyPackDetailView,
@@ -15,10 +16,12 @@ async function requestJson<T>(
 	path: string,
 	body?: unknown,
 	baseUrl: string = getApiBaseUrl(),
+	signal?: AbortSignal,
 ): Promise<T> {
 	const init: RequestInit = {
 		method,
 		credentials: "include",
+		signal,
 	};
 	if (method === "POST" || method === "PUT") {
 		init.headers = { "content-type": "application/json" };
@@ -149,6 +152,21 @@ export async function cancelClassStudyPack(
 		`/api/classes/${encodeURIComponent(classId)}/study-packs/${encodeURIComponent(classPackId)}`,
 		undefined,
 		baseUrl,
+	);
+}
+
+export async function fetchClassStudyPackAssignmentSubmissions(
+	classId: string,
+	assignmentId: string,
+	signal?: AbortSignal,
+	baseUrl?: string,
+): Promise<ClassStudyPackAssignmentSubmissionsResponse> {
+	return requestJson<ClassStudyPackAssignmentSubmissionsResponse>(
+		"GET",
+		`/api/classes/${encodeURIComponent(classId)}/study-packs/assignments/${encodeURIComponent(assignmentId)}/submissions`,
+		undefined,
+		baseUrl,
+		signal,
 	);
 }
 
