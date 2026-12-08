@@ -37,18 +37,38 @@ const mockFetchClassStudyPacks = vi.fn(async () => ({
 }));
 const mockAssignStudyPackToClass = vi.fn();
 
-vi.mock("@/lib/repos/study-pack", () => ({
-	fetchStudyPackDetail: (packId: string) => mockFetchStudyPackDetail(packId),
-	getStudyPackItemDetail: (packId: string, itemId: string) =>
-		mockGetStudyPackItemDetail(packId, itemId),
-	fetchStudyPackItemAudio: () => mockFetchStudyPackItemAudio(),
-	deleteStudyPack: (packId: string) => mockDeleteStudyPack(packId),
-	updateStudyPack: () => mockUpdateStudyPack(),
-	createStudyPack: () => mockCreateStudyPack(),
-	fetchClassStudyPacks: () => mockFetchClassStudyPacks(),
-	assignStudyPackToClass: (...args: unknown[]) =>
-		mockAssignStudyPackToClass(...args),
-}));
+vi.mock("@/lib/repos/study-pack", async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import("@/lib/repos/study-pack")>();
+	return {
+		...actual,
+		fetchStudyPackDetail: (packId: string) => mockFetchStudyPackDetail(packId),
+		studyPackDetailQueryOptions: (packId: string) => ({
+			queryKey: actual.studyPackDetailQueryKey(packId),
+			queryFn: () => mockFetchStudyPackDetail(packId),
+			staleTime: actual.STUDY_PACK_STALE_TIME_MS,
+		}),
+		getStudyPackItemDetail: (packId: string, itemId: string) =>
+			mockGetStudyPackItemDetail(packId, itemId),
+		studyPackItemDetailQueryOptions: (packId: string, itemId: string) => ({
+			queryKey: actual.studyPackItemDetailQueryKey(packId, itemId),
+			queryFn: () => mockGetStudyPackItemDetail(packId, itemId),
+			staleTime: actual.STUDY_PACK_STALE_TIME_MS,
+		}),
+		fetchStudyPackItemAudio: () => mockFetchStudyPackItemAudio(),
+		deleteStudyPack: (packId: string) => mockDeleteStudyPack(packId),
+		updateStudyPack: () => mockUpdateStudyPack(),
+		createStudyPack: () => mockCreateStudyPack(),
+		fetchClassStudyPacks: () => mockFetchClassStudyPacks(),
+		classStudyPacksQueryOptions: (classId: string) => ({
+			queryKey: actual.classStudyPacksQueryKey(classId),
+			queryFn: () => mockFetchClassStudyPacks(),
+			staleTime: actual.STUDY_PACK_STALE_TIME_MS,
+		}),
+		assignStudyPackToClass: (...args: unknown[]) =>
+			mockAssignStudyPackToClass(...args),
+	};
+});
 
 const mockStore = vi.hoisted(() => ({
 	data: {
@@ -477,5 +497,65 @@ describe("StudyPackDetailRoute (/assignments/packs/$packId)", () => {
 			search: {},
 			replace: true,
 		});
+	});
+
+	it("deletes pack, prunes list cache, navigates before removing item-detail cache, and avoids 404 item-detail refetch", async () => {
+		routerState.params = { packId: "org-pack-1" };
+		routerState.search = {};
+		mockFetchStudyPackDetail.mockResolvedValue({ pack: orgPack });
+		mockDeleteStudyPack.mockResolvedValueOnce({ ok: true });
+
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		client.setQueryData(["study-packs"], {
+			packs: [
+				{
+					id: "org-pack-1",
+					orgId: "org-a",
+					scope: "org",
+					sourcePackId: null,
+					title: orgPack.title,
+					description: orgPack.description,
+					level: orgPack.level,
+					status: orgPack.status,
+					dayCount: orgPack.dayCount,
+					itemCount: orgPack.itemCount,
+					createdAt: orgPack.createdAt,
+					updatedAt: orgPack.updatedAt,
+				},
+			],
+		});
+
+		render(
+			<QueryClientProvider client={client}>
+				<StudyPackDetailRoute />
+			</QueryClientProvider>,
+		);
+
+		await screen.findByRole("heading", { name: "Bộ đề Trung tâm 14 ngày" });
+		expect(mockGetStudyPackItemDetail).toHaveBeenCalledTimes(1);
+
+		fireEvent.click(screen.getByRole("button", { name: "Xoá" }));
+		fireEvent.click(screen.getByRole("button", { name: "Xác nhận xoá" }));
+
+		await waitFor(() => {
+			expect(routerState.navigate).toHaveBeenCalledWith({
+				to: "/assignments/packs",
+				search: {},
+			});
+			expect(
+				client.getQueryData(["study-pack-detail", "org-pack-1"]),
+			).toBeUndefined();
+			expect(
+				client.getQueryData(["study-pack-item-detail", "org-pack-1", "item-1"]),
+			).toBeUndefined();
+		});
+
+		expect(mockGetStudyPackItemDetail).toHaveBeenCalledTimes(1);
+		expect(
+			client.getQueryData<{ packs: Array<{ id: string }> }>(["study-packs"])
+				?.packs,
+		).toEqual([]);
 	});
 });

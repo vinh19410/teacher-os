@@ -6,6 +6,14 @@ const REAUTH_SIGNOUT_TIMEOUT_MS = 2_000;
 let started = false;
 let reauthEpoch = 0;
 let activeTimer: ReturnType<typeof setTimeout> | undefined;
+const cacheClearers = new Set<() => void>();
+
+export function registerReauthCacheClearer(clear: () => void): () => void {
+	cacheClearers.add(clear);
+	return () => {
+		cacheClearers.delete(clear);
+	};
+}
 
 function cancelPendingReauth(): void {
 	started = false;
@@ -80,6 +88,13 @@ export function reauth(): void {
 			}
 		}
 		if (epoch !== reauthEpoch || typeof window === "undefined") return;
+		for (const clear of cacheClearers) {
+			try {
+				clear();
+			} catch {
+				// Không để lỗi clear cache chặn redirect đăng nhập lại.
+			}
+		}
 		window.location.assign(targetUrl);
 	})();
 }

@@ -6,7 +6,10 @@ import {
 	useParams,
 	useSearch,
 } from "@tanstack/react-router";
-import type { StudyPackItemView } from "@teacher-os/api/contracts";
+import type {
+	StudyPackItemView,
+	StudyPackSummaryView,
+} from "@teacher-os/api/contracts";
 import { canPublishGrade } from "@teacher-os/auth/role";
 import {
 	BackButton,
@@ -39,7 +42,13 @@ import { Input } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
 import { cn } from "@/lib/cn";
 import { useData } from "@/lib/data-store";
-import { deleteStudyPack, fetchStudyPackDetail } from "@/lib/repos/study-pack";
+import {
+	deleteStudyPack,
+	studyPackDetailQueryKey,
+	studyPackDetailQueryOptions,
+	studyPackItemDetailAllQueryKey,
+	studyPacksQueryKey,
+} from "@/lib/repos/study-pack";
 
 export interface PackDetailSearch {
 	skill?: string;
@@ -105,10 +114,7 @@ function StudyPackDetailRoute() {
 		isError,
 		error,
 		refetch,
-	} = useQuery({
-		queryKey: ["study-pack-detail", packId],
-		queryFn: () => fetchStudyPackDetail(packId),
-	});
+	} = useQuery(studyPackDetailQueryOptions(packId));
 
 	const pack = packRes?.pack ?? null;
 
@@ -298,10 +304,22 @@ function StudyPackDetailRoute() {
 			await deleteStudyPack(pack.id);
 			toast.success("Đã xoá Self Study Plan.");
 			setDeleteOpen(false);
-			void queryClient.removeQueries({
-				queryKey: ["study-pack-detail", pack.id],
+			queryClient.setQueryData<{ packs: StudyPackSummaryView[] }>(
+				studyPacksQueryKey,
+				(prev) =>
+					prev ? { packs: prev.packs.filter((p) => p.id !== pack.id) } : prev,
+			);
+			void queryClient.invalidateQueries({
+				queryKey: studyPacksQueryKey,
+				refetchType: "none",
 			});
 			await navigate({ to: "/assignments/packs", search: {} });
+			queryClient.removeQueries({
+				queryKey: studyPackDetailQueryKey(pack.id),
+			});
+			queryClient.removeQueries({
+				queryKey: studyPackItemDetailAllQueryKey(pack.id),
+			});
 		} catch (err) {
 			const status = getHttpStatus(err);
 			const message =
@@ -674,8 +692,15 @@ function StudyPackDetailRoute() {
 				onClose={() => setEditorOpen(false)}
 				editingPack={pack}
 				onSaved={(updated) => {
-					queryClient.setQueryData(["study-pack-detail", pack.id], {
+					queryClient.setQueryData(studyPackDetailQueryKey(pack.id), {
 						pack: updated,
+					});
+					void queryClient.invalidateQueries({
+						queryKey: studyPackItemDetailAllQueryKey(pack.id),
+					});
+					void queryClient.invalidateQueries({
+						queryKey: studyPacksQueryKey,
+						refetchType: "none",
 					});
 					if (
 						searchParams.item &&

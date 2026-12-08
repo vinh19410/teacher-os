@@ -11,6 +11,7 @@ import {
 	type LibraryPartDto,
 	type LibraryPartInput,
 	type LibrarySkill,
+	type LibraryTestDetail,
 	validateTestReady,
 } from "@teacher-os/api/library-contracts";
 import {
@@ -145,7 +146,25 @@ function EditTestRoute() {
 						headerFromDetail(updated),
 					).nextValue,
 			);
-			void refresh();
+			queryClient.setQueryData<LibraryTestDetail>(
+				["admin", "library", "test", testId],
+				(prev) =>
+					prev
+						? {
+								...prev,
+								title: updated.title,
+								description: updated.description,
+								timeLimitSeconds: updated.timeLimitSeconds,
+								collection: updated.collection,
+								testGroup: updated.testGroup,
+								updatedAt: updated.updatedAt,
+							}
+						: updated,
+			);
+			void queryClient.invalidateQueries({
+				queryKey: ["admin", "library", "tests"],
+				refetchType: "none",
+			});
 		},
 		onError: (error) => {
 			if (error instanceof Error && error.message === "invalid") return;
@@ -371,8 +390,22 @@ function EditTestRoute() {
 	const statusMutation = useMutation({
 		mutationFn: (status: "draft" | "ready") =>
 			setLibraryTestStatus(testId, status),
-		onSuccess: async () => {
-			await refresh();
+		onSuccess: (updated) => {
+			queryClient.setQueryData<LibraryTestDetail>(
+				["admin", "library", "test", testId],
+				(prev) =>
+					prev
+						? {
+								...prev,
+								status: updated.status,
+								updatedAt: updated.updatedAt,
+							}
+						: updated,
+			);
+			void queryClient.invalidateQueries({
+				queryKey: ["admin", "library", "tests"],
+				refetchType: "none",
+			});
 		},
 		onError: (error) => {
 			// Lý do NOT_READY hiển thị trong PublishBar từ error payload.

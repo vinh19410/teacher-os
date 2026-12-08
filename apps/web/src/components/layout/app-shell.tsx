@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import {
 	Outlet,
 	redirect,
@@ -73,6 +74,7 @@ const ROUTE_CRUMBS: Record<string, string[]> = {
 const ORG_NAME = "Cô Mỹ Dạy Tiếng Anh";
 
 export function AppShell() {
+	const queryClient = useQueryClient();
 	const { session } = useRouteContext({ from: "/_auth" });
 	const pathname = useRouterState({ select: (s) => s.location.pathname });
 	const lastRouteId = useRouterState({
@@ -130,6 +132,8 @@ export function AppShell() {
 					const goToLogin = () => {
 						if (redirected) return;
 						redirected = true;
+						authClient.clearSessionCache?.();
+						queryClient.clear();
 						window.location.assign("/login");
 					};
 					void Promise.resolve(

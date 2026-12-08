@@ -2,7 +2,7 @@ import { isRedirect } from "@tanstack/react-router";
 import { MAX_FALLBACK_AGE_MS } from "@teacher-os/auth/session-cache";
 import { WRONG_ROLE_NOTICE_STORAGE_KEY } from "@teacher-os/auth/wrong-role-notice";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { HttpError } from "@/lib/query-client";
+import { adminQueryClient, HttpError } from "@/lib/query-client";
 
 const authMocks = vi.hoisted(() => {
 	const clearListeners = new Set<() => void>();
@@ -127,6 +127,7 @@ describe("admin _auth route beforeLoad", () => {
 		authMocks.getSession.mockReset();
 		authMocks.signOut.mockReset();
 		authMocks.apiJson.mockReset();
+		adminQueryClient.clear();
 		clearAdminGateCache();
 	});
 
@@ -371,5 +372,53 @@ describe("admin _auth route beforeLoad", () => {
 
 		expect(authMocks.apiJson).toHaveBeenCalledWith("/api/admin/me");
 		expect(result).toEqual({ admin });
+	});
+
+	it("clears adminQueryClient on unauthenticated, wrong-role, /api/admin/me 401/403, and cross-account switches", async () => {
+		// Non-preload unauthenticated clears adminQueryClient
+		adminQueryClient.setQueryData(["admin", "data"], { v: 1 });
+		authMocks.getCachedSession.mockResolvedValueOnce({ data: null });
+		await expectRedirectHref("/library/tests");
+		expect(adminQueryClient.getQueryData(["admin", "data"])).toBeUndefined();
+
+		// Wrong role clears adminQueryClient
+		adminQueryClient.setQueryData(["admin", "data"], { v: 2 });
+		authMocks.getCachedSession.mockResolvedValueOnce({
+			data: { user: { id: "u-teacher", role: "teacher" } },
+		});
+		await expectRedirectHref("/library/tests");
+		expect(adminQueryClient.getQueryData(["admin", "data"])).toBeUndefined();
+
+		// /api/admin/me 403 clears adminQueryClient
+		adminQueryClient.setQueryData(["admin", "data"], { v: 3 });
+		authMocks.getCachedSession.mockResolvedValueOnce({
+			data: { user: { id: "u-a1", role: "admin" } },
+		});
+		authMocks.apiJson.mockRejectedValueOnce(new HttpError(403, "Forbidden"));
+		await expectRedirectHref("/library/tests");
+		expect(adminQueryClient.getQueryData(["admin", "data"])).toBeUndefined();
+
+		// Admin 1 -> seed cache -> Admin 2 clears previous admin's cache
+		authMocks.getCachedSession.mockResolvedValueOnce({
+			data: { user: { id: "u-a1", role: "admin" } },
+		});
+		authMocks.apiJson.mockResolvedValueOnce({
+			email: "a1@e2e.local",
+			name: "A1",
+		});
+		await runBeforeLoad("/library/tests");
+		adminQueryClient.setQueryData(["admin", "a1-secret"], { ok: true });
+
+		authMocks.getCachedSession.mockResolvedValueOnce({
+			data: { user: { id: "u-a2", role: "admin" } },
+		});
+		authMocks.apiJson.mockResolvedValueOnce({
+			email: "a2@e2e.local",
+			name: "A2",
+		});
+		await runBeforeLoad("/library/tests");
+		expect(
+			adminQueryClient.getQueryData(["admin", "a1-secret"]),
+		).toBeUndefined();
 	});
 });

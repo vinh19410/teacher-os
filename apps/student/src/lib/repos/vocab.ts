@@ -347,9 +347,11 @@ export function useVocabSessionData(deckId: string) {
 			const data = await fetchVocabSessionData(deckId);
 			void queryClient.invalidateQueries({
 				queryKey: ["student", "vocab-overview"],
+				refetchType: "none",
 			});
 			void queryClient.invalidateQueries({
 				queryKey: ["student", "vocab-library"],
+				refetchType: "none",
 			});
 			return data;
 		},

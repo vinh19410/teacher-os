@@ -32,18 +32,29 @@ const mockAssignStudyPackToClass =
 		) => Promise<ClassStudyPacksResponse>
 	>();
 
-vi.mock("@/lib/repos/study-pack", () => ({
-	fetchClassStudyPacks: (classId: string) => mockFetchClassStudyPacks(classId),
-	assignStudyPackToClass: (
-		classId: string,
-		input: {
-			packId: string;
-			startDate: string;
-			releaseTime: string;
-			dueTime: string;
-		},
-	) => mockAssignStudyPackToClass(classId, input),
-}));
+vi.mock("@/lib/repos/study-pack", async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import("@/lib/repos/study-pack")>();
+	return {
+		...actual,
+		fetchClassStudyPacks: (classId: string) =>
+			mockFetchClassStudyPacks(classId),
+		classStudyPacksQueryOptions: (classId: string) => ({
+			queryKey: actual.classStudyPacksQueryKey(classId),
+			queryFn: () => mockFetchClassStudyPacks(classId),
+			staleTime: actual.STUDY_PACK_STALE_TIME_MS,
+		}),
+		assignStudyPackToClass: (
+			classId: string,
+			input: {
+				packId: string;
+				startDate: string;
+				releaseTime: string;
+				dueTime: string;
+			},
+		) => mockAssignStudyPackToClass(classId, input),
+	};
+});
 
 const mockDataState = {
 	classes: [

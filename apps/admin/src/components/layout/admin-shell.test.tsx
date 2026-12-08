@@ -1,6 +1,9 @@
-import type { ReactNode } from "react";
+// @vitest-environment jsdom
+
+import { act, type ReactNode } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 let mockAdmin: { id: string; name: string; email: string } = {
 	id: "admin-1",
@@ -32,13 +35,27 @@ vi.mock("@tanstack/react-router", () => ({
 	),
 }));
 
-vi.mock("@/lib/auth-client", () => ({
-	authClient: {
-		signOut: vi.fn(),
-	},
+const authClientMock = vi.hoisted(() => ({
+	signOut: vi.fn(),
+	clearSessionCache: vi.fn(),
 }));
+const toastMock = vi.hoisted(() => ({ error: vi.fn() }));
 
+vi.mock("@/lib/auth-client", () => ({
+	authClient: authClientMock,
+}));
+vi.mock("sonner", () => ({ toast: toastMock }));
+
+import { adminQueryClient } from "@/lib/query-client";
 import { AdminShell } from "./admin-shell";
+
+afterEach(() => {
+	adminQueryClient.clear();
+	authClientMock.signOut.mockReset();
+	authClientMock.clearSessionCache.mockReset();
+	toastMock.error.mockReset();
+	vi.unstubAllGlobals();
+});
 
 describe("AdminShell sidemenu & header layout", () => {
 	it("stretches sidebar items on desktop and constrains width without centering overflow", () => {
@@ -103,5 +120,60 @@ describe("AdminShell sidemenu & header layout", () => {
 		expect(html).toMatch(
 			/<button[^>]*class="[^"]*\bshrink-0\b[^"]*"[^>]*>[\s\S]*Đăng xuất<\/button>/,
 		);
+	});
+
+	it("clears session cache and adminQueryClient on successful signOut and preserves cache on signOut error", async () => {
+		mockAdmin = { id: "admin-1", name: "Admin", email: "admin@e2e.local" };
+		const assign = vi.fn();
+		vi.stubGlobal("location", { ...window.location, assign });
+		const container = document.createElement("div");
+		document.body.appendChild(container);
+		const root: Root = createRoot(container);
+
+		try {
+			await act(async () => {
+				root.render(<AdminShell />);
+			});
+			const button = Array.from(container.querySelectorAll("button")).find(
+				(el) => el.textContent?.includes("Đăng xuất"),
+			);
+			expect(button).toBeDefined();
+
+			// Error path preserves cache and does not redirect.
+			adminQueryClient.setQueryData(
+				["admin", "library", "packs"],
+				[{ id: "p1" }],
+			);
+			authClientMock.signOut.mockResolvedValueOnce({
+				error: { message: "failed" },
+			});
+			await act(async () => {
+				button?.click();
+				await Promise.resolve();
+			});
+			expect(toastMock.error).toHaveBeenCalledTimes(1);
+			expect(authClientMock.clearSessionCache).not.toHaveBeenCalled();
+			expect(
+				adminQueryClient.getQueryData(["admin", "library", "packs"]),
+			).toEqual([{ id: "p1" }]);
+			expect(assign).not.toHaveBeenCalled();
+
+			// Success path clears session cache and adminQueryClient before assign.
+			authClientMock.signOut.mockResolvedValueOnce({ error: null });
+			await act(async () => {
+				button?.click();
+				await Promise.resolve();
+			});
+			expect(authClientMock.clearSessionCache).toHaveBeenCalledTimes(1);
+			expect(
+				adminQueryClient.getQueryData(["admin", "library", "packs"]),
+			).toBeUndefined();
+			expect(assign).toHaveBeenCalledWith("/login");
+		} finally {
+			act(() => {
+				root.unmount();
+			});
+			container.remove();
+		}
 	});
 });

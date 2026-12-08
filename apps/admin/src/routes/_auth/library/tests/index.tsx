@@ -78,9 +78,12 @@ export function LibraryTestsRoute() {
 
 	const deleteMutation = useMutation({
 		mutationFn: (testId: string) => deleteLibraryTest(testId),
-		onSuccess: () => {
+		onSuccess: (_data, deletedTestId) => {
 			setDeleting(null);
 			toast.success("Đã xóa bộ đề.");
+			queryClient.removeQueries({
+				queryKey: ["admin", "library", "test", deletedTestId],
+			});
 			void queryClient.invalidateQueries({
 				queryKey: ["admin", "library", "tests"],
 			});

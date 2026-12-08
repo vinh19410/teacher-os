@@ -14,6 +14,7 @@ import {
 	onSessionCacheClear,
 } from "@/lib/auth-client";
 import { adminGateErrorCode } from "@/lib/auth-error";
+import { adminQueryClient } from "@/lib/query-client";
 
 export interface AdminRouteContext {
 	admin: AdminMe;
@@ -33,9 +34,11 @@ let lastKnownAdmin: {
 	admin: AdminMe;
 	verifiedAt: number;
 } | null = null;
+let lastAdminUserId: string | null = null;
 
 export function clearAdminGateCache(): void {
 	lastKnownAdmin = null;
+	lastAdminUserId = null;
 }
 
 onSessionCacheClear?.(clearAdminGateCache);
@@ -95,6 +98,7 @@ export const Route = createFileRoute("/_auth")({
 			if (!isPreload) {
 				clearAdminGateCache();
 				authClient.clearSessionCache?.();
+				adminQueryClient.clear();
 			}
 			throw redirect({
 				href: `/login?returnUrl=${encodeURIComponent(toAdminReturnUrl(location.href))}`,
@@ -109,6 +113,7 @@ export const Route = createFileRoute("/_auth")({
 		if (rawRole && resolveUserRole(rawRole) !== "admin") {
 			clearAdminGateCache();
 			authClient.clearSessionCache?.();
+			adminQueryClient.clear();
 			if (!isPreload) markWrongRoleNotice("admin");
 			throw redirect({
 				href: roleHomePath(rawRole),
@@ -117,6 +122,15 @@ export const Route = createFileRoute("/_auth")({
 		}
 
 		const sessionUserId = typeof user?.id === "string" ? user.id : "";
+		if (
+			!isPreload &&
+			sessionUserId &&
+			lastAdminUserId &&
+			lastAdminUserId !== sessionUserId
+		) {
+			adminQueryClient.clear();
+			clearAdminGateCache();
+		}
 		if (
 			isPreload &&
 			sessionUserId &&
@@ -148,6 +162,7 @@ export const Route = createFileRoute("/_auth")({
 			clearAdminGateCache();
 			if (status === 401 || status === 403) {
 				authClient.clearSessionCache?.();
+				adminQueryClient.clear();
 			}
 			if (status === 401) {
 				throw redirect({
@@ -169,6 +184,7 @@ export const Route = createFileRoute("/_auth")({
 			});
 		}
 		if (sessionUserId) {
+			lastAdminUserId = sessionUserId;
 			lastKnownAdmin = {
 				userId: sessionUserId,
 				admin,

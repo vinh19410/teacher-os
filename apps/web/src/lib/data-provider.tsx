@@ -38,6 +38,7 @@ import {
 	postKernelCommand,
 } from "./repos/kernel";
 import { sessionMaterialsAllQueryKey } from "./repos/materials";
+import { classStudyPacksAllQueryKey } from "./repos/study-pack";
 import { splitSyllabi } from "./repos/syllabus";
 import {
 	isRoleBlocked,
@@ -138,6 +139,9 @@ export function DataProvider({
 					}),
 					queryClient.invalidateQueries({
 						queryKey: sessionMaterialsAllQueryKey,
+					}),
+					queryClient.invalidateQueries({
+						queryKey: classStudyPacksAllQueryKey,
 					}),
 				]);
 			},

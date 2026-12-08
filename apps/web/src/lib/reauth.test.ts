@@ -13,7 +13,11 @@ vi.mock("@/lib/auth-client", () => ({
 	},
 }));
 
-import { reauth, resetReauthForTests } from "@/lib/reauth";
+import {
+	reauth,
+	registerReauthCacheClearer,
+	resetReauthForTests,
+} from "@/lib/reauth";
 
 beforeEach(() => {
 	signOutMock.mockReset().mockResolvedValue(undefined);
@@ -192,4 +196,59 @@ test("reauth() cancels pending continuation on persisted pageshow and pagehide e
 	await Promise.resolve();
 	await Promise.resolve();
 	expect(assign).not.toHaveBeenCalled();
+});
+
+test("reauth() invokes registered cache clearers right before assign, not while signOut is pending or cancelled", async () => {
+	const clearCache = vi.fn();
+	const unregister = registerReauthCacheClearer(clearCache);
+	try {
+		let resolveSignOut!: () => void;
+		signOutMock.mockImplementationOnce(
+			() =>
+				new Promise<void>((resolve) => {
+					resolveSignOut = resolve;
+				}),
+		);
+		const assign = vi.fn();
+		vi.stubGlobal("window", {
+			location: {
+				assign,
+				pathname: "/teacher/classes",
+				search: "",
+				hash: "",
+			},
+		});
+
+		reauth();
+		expect(clearCache).not.toHaveBeenCalled();
+
+		// Cancelled before signOut resolves -> clearer must NOT run.
+		resetReauthForTests();
+		resolveSignOut();
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(clearCache).not.toHaveBeenCalled();
+		expect(assign).not.toHaveBeenCalled();
+
+		// Fresh reauth completes -> clearer runs right before assign.
+		const callOrder: string[] = [];
+		clearCache.mockImplementationOnce(() => callOrder.push("clear"));
+		assign.mockImplementationOnce(() => callOrder.push("assign"));
+		let resolveSecond!: () => void;
+		signOutMock.mockImplementationOnce(
+			() =>
+				new Promise<void>((resolve) => {
+					resolveSecond = resolve;
+				}),
+		);
+		reauth();
+		expect(clearCache).not.toHaveBeenCalled();
+		resolveSecond();
+		await vi.waitFor(() => {
+			expect(assign).toHaveBeenCalledTimes(1);
+		});
+		expect(callOrder).toEqual(["clear", "assign"]);
+	} finally {
+		unregister();
+	}
 });
