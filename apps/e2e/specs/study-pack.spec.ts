@@ -340,6 +340,156 @@ test("study pack end-to-end: create grammar & reading prompts -> build 2-day pac
 	await expect(studentPage.getByTestId("attempt-correct")).toHaveText("1");
 	await expect(studentPage.getByTestId("attempt-wrong")).toHaveText("0");
 
+	// Verify teacher Self Study Plan column alignment with mixed Xem kết quả / Xem danh sách & Đã mở / Chưa đến giờ rows
+	await page.goto(`/teacher/classes/${classId}?tab=study-pack`);
+	await expect(
+		page.getByRole("button", { name: `Xem kết quả ${GRAMMAR_TITLE}` }),
+	).toBeVisible();
+	await expect(
+		page.getByRole("button", {
+			name: `Xem danh sách nộp bài ${READING_TITLE}`,
+		}),
+	).toBeVisible();
+
+	const alignmentPotIssue = process.env.CAPTURE_POT_ISSUE?.trim();
+	try {
+		for (const vp of [
+			{ width: 1440, height: 900 },
+			{ width: 1280, height: 800 },
+		] as const) {
+			await page.setViewportSize(vp);
+			const grid = page.getByTestId("study-pack-assignments-grid");
+			await grid.scrollIntoViewIfNeeded();
+			const header = grid.getByTestId("study-pack-assignments-header");
+			const rows = grid.getByTestId("study-pack-assignment-row");
+			await expect(rows).toHaveCount(2);
+
+			const headerSpans = header.locator("> span");
+			await expect(headerSpans).toHaveCount(6);
+			const headerBoxes = [];
+			for (let i = 0; i < 6; i++) {
+				const box = await headerSpans.nth(i).boundingBox();
+				expect(
+					box,
+					`missing header col ${i} at ${vp.width}x${vp.height}`,
+				).not.toBeNull();
+				if (box) headerBoxes.push(box);
+			}
+			expect(headerBoxes).toHaveLength(6);
+
+			const buttonRightEdges: number[] = [];
+			for (let r = 0; r < 2; r++) {
+				const row = rows.nth(r);
+				const cols = ["date", "title", "skill", "status", "progress", "action"];
+				const colBoxes = [];
+				for (const col of cols) {
+					const box = await row.locator(`[data-col="${col}"]`).boundingBox();
+					expect(
+						box,
+						`missing row ${r} col ${col} at ${vp.width}x${vp.height}`,
+					).not.toBeNull();
+					if (box) colBoxes.push(box);
+				}
+				expect(colBoxes).toHaveLength(6);
+
+				for (let i = 0; i < 5; i++) {
+					const hCurr = headerBoxes[i];
+					const hNext = headerBoxes[i + 1];
+					const cCurr = colBoxes[i];
+					const cNext = colBoxes[i + 1];
+					if (!hCurr || !hNext || !cCurr || !cNext) {
+						throw new Error(
+							`Missing box at col ${i} (${vp.width}x${vp.height})`,
+						);
+					}
+					expect(
+						Math.abs(hCurr.x - cCurr.x),
+						`row ${r} col ${cols[i]} left x mismatch at ${vp.width}x${vp.height}: header=${hCurr.x}, cell=${cCurr.x}`,
+					).toBeLessThanOrEqual(1);
+					expect(
+						cCurr.x + cCurr.width,
+						`row ${r} col ${cols[i]} overlaps ${cols[i + 1]} at ${vp.width}x${vp.height}`,
+					).toBeLessThanOrEqual(cNext.x + 1);
+					expect(
+						hCurr.x + hCurr.width,
+						`header col ${i} overlaps col ${i + 1} at ${vp.width}x${vp.height}`,
+					).toBeLessThanOrEqual(hNext.x + 1);
+				}
+
+				const hAction = headerBoxes[5];
+				const cAction = colBoxes[5];
+				if (!hAction || !cAction) {
+					throw new Error(`Missing action box (${vp.width}x${vp.height})`);
+				}
+				expect(
+					Math.abs(hAction.x + hAction.width - (cAction.x + cAction.width)),
+					`row ${r} action col right edge mismatch at ${vp.width}x${vp.height}`,
+				).toBeLessThanOrEqual(1);
+
+				const btnBox = await row.locator("button").boundingBox();
+				expect(
+					btnBox,
+					`missing button box on row ${r} at ${vp.width}x${vp.height}`,
+				).not.toBeNull();
+				if (btnBox) {
+					buttonRightEdges.push(btnBox.x + btnBox.width);
+				}
+			}
+
+			expect(buttonRightEdges).toHaveLength(2);
+			const [btnRight0, btnRight1] = buttonRightEdges;
+			if (btnRight0 === undefined || btnRight1 === undefined) {
+				throw new Error("Missing button right edges");
+			}
+			expect(
+				Math.abs(btnRight0 - btnRight1),
+				`row buttons right edges misaligned at ${vp.width}x${vp.height}: ${buttonRightEdges.join(" vs ")}`,
+			).toBeLessThanOrEqual(1);
+
+			const overflow = await page.evaluate(
+				() => document.documentElement.scrollWidth > window.innerWidth + 1,
+			);
+			expect(overflow, `horizontal overflow at ${vp.width}x${vp.height}`).toBe(
+				false,
+			);
+		}
+
+		for (const theme of ["light", "dark"] as const) {
+			await page.evaluate((t) => {
+				document.documentElement.classList.toggle("dark", t === "dark");
+				window.localStorage.setItem("theme", t);
+			}, theme);
+			for (const vp of [
+				...REVIEW_VIEWPORTS,
+				{ width: 320, height: 568 },
+			] as const) {
+				await page.setViewportSize(vp);
+				await page
+					.getByTestId("study-pack-assignments-grid")
+					.evaluate((el) => el.scrollIntoView({ block: "center" }));
+				const overflow = await page.evaluate(
+					() => document.documentElement.scrollWidth > window.innerWidth + 1,
+				);
+				expect(
+					overflow,
+					`horizontal overflow (${theme}) at ${vp.width}x${vp.height}`,
+				).toBe(false);
+				if (alignmentPotIssue === "1238" && vp.width >= 375) {
+					await page.screenshot({
+						path: `../../plans/reports/1238-self-study-alignment-${vp.width}x${vp.height}-${theme}.png`,
+						animations: "disabled",
+					});
+				}
+			}
+		}
+	} finally {
+		await page.evaluate(() => {
+			document.documentElement.classList.remove("dark");
+			window.localStorage.setItem("theme", "light");
+		});
+		await page.setViewportSize({ width: 1440, height: 900 });
+	}
+
 	// Làm trước & nộp Day 2 ngay từ tab Bài tập khi chưa đến available_at
 	await studentPage.goto(
 		`${STUDENT_BASE_URL}/classes/${classId}?tab=assignments`,
