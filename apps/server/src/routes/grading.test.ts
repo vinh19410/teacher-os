@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { createClient } from "@libsql/client";
+import { type Client, createClient } from "@libsql/client";
 import type {
 	AiGradingDraftView,
 	GradingQueueResponse,
@@ -9,11 +9,13 @@ import type {
 	TeacherSubmission,
 } from "@teacher-os/api/contracts";
 import {
+	gradingQueueV2ResponseSchema,
 	studentOverviewSchema,
 	TRIAL_CREDITS,
 } from "@teacher-os/api/contracts";
 import * as schema from "@teacher-os/db/schema/index";
 import { eq } from "drizzle-orm";
+import { drizzle as drizzleD1 } from "drizzle-orm/d1";
 import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeAll, beforeEach, describe, expect, test } from "vitest";
@@ -3950,6 +3952,180 @@ describe("teacher auto-graded submission review & v2 queue (/api/grading #978)",
 		expect(studentAudio.status).toBe(403);
 	});
 
+	test("GET /api/grading/:attemptId?v=2 and /audio support Self Study Plan submissions (grammar, listening audio, shadowing) for teacher & TA with IDOR guard", async () => {
+		// Seed TA user + membership in org-1 for this test
+		await libsql
+			.insert(schema.user)
+			.values({
+				id: "ta-u",
+				name: "Anh Tuấn (TA)",
+				email: "ta-sp@test.local",
+				role: "teacher",
+			})
+			.onConflictDoNothing();
+		await libsql
+			.insert(schema.membership)
+			.values({
+				id: "mem-ta-sp",
+				orgId: "org-1",
+				userId: "ta-u",
+				role: "ta",
+			})
+			.onConflictDoNothing();
+
+		await libsql.insert(schema.assignmentPrompt).values({
+			id: "p-sp-shadow",
+			orgId: "org-1",
+			task: "task1",
+			genre: "",
+			skill: "listening",
+			part: "s1",
+			type: "shadowing",
+			title: "Study Pack Shadowing",
+			band: "6.0",
+			prompt: "",
+			transcript: "Hello world.",
+			audioName: "section1.mp3",
+			audioKey: "library-audio/org-1/s1.mp3",
+			questions: JSON.stringify([
+				{
+					stem: "Hello world.",
+					opts: null,
+					answer: "",
+					alts: "",
+					type: "shadowing",
+					pin: null,
+				},
+			]),
+			optionBank: "[]",
+			note: "",
+			status: "ready",
+		});
+
+		await libsql.insert(schema.classAssignment).values([
+			{
+				id: "ca-sp-listen",
+				orgId: "org-1",
+				classId: "class-1",
+				promptId: "p-listening",
+				title: "Study Pack Listening",
+				due: "2026-11-30",
+				classStudyPackId: "csp-1",
+			},
+			{
+				id: "ca-sp-shadow",
+				orgId: "org-1",
+				classId: "class-1",
+				promptId: "p-sp-shadow",
+				title: "Study Pack Shadowing",
+				due: "2026-11-30",
+				classStudyPackId: "csp-1",
+			},
+		]);
+
+		await libsql.insert(schema.quizAttempt).values([
+			{
+				id: "att-sp-listen",
+				orgId: "org-1",
+				assignmentId: "ca-sp-listen",
+				studentId: "student-1",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: JSON.stringify([
+					{
+						stem: "Name: [___]",
+						opts: null,
+						answer: "Anna",
+						alts: "",
+						type: "cloze",
+						pin: null,
+					},
+				]),
+				answers: JSON.stringify({ 0: "Anna" }),
+				correctCount: 1,
+				startedAt: new Date("2026-11-26T08:30:00.000Z"),
+				submittedAt: new Date("2026-11-26T08:41:00.000Z"),
+			},
+			{
+				id: "att-sp-shadow",
+				orgId: "org-1",
+				assignmentId: "ca-sp-shadow",
+				studentId: "student-1",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: JSON.stringify([
+					{
+						stem: "Hello world.",
+						opts: null,
+						answer: "",
+						alts: "",
+						type: "shadowing",
+						pin: null,
+					},
+				]),
+				answers: JSON.stringify({
+					0: '{"v":1,"s":"pass","b":95,"n":1,"l":{"m":"speech","p":true,"sc":95,"t":"hello world"}}',
+				}),
+				correctCount: 1,
+				startedAt: new Date("2026-11-26T08:35:00.000Z"),
+				submittedAt: new Date("2026-11-26T08:42:00.000Z"),
+			},
+		]);
+
+		// Grammar study pack attempt (seeded in beforeAll as att-study-pack)
+		const grammarRes = await app.request("/api/grading/att-study-pack?v=2", {
+			headers: TEACHER,
+		});
+		expect(grammarRes.status).toBe(200);
+		const grammarData = (await grammarRes.json()) as TeacherAutoSubmission;
+		expect(grammarData).toMatchObject({
+			kind: "auto",
+			attemptId: "att-study-pack",
+			classAssignmentId: "ca-study-pack",
+			classId: "class-1",
+			skill: "grammar",
+			correctCount: 1,
+			totalCount: 3,
+		});
+
+		// TA can also review study pack submission
+		const taRes = await app.request("/api/grading/att-study-pack?v=2", {
+			headers: { "x-test-user": "ta-1" },
+		});
+		expect(taRes.status).toBe(200);
+
+		// Cross-org blocked with 404
+		const crossOrg = await app.request("/api/grading/att-study-pack?v=2", {
+			headers: { "x-test-user": "teacher-2" },
+		});
+		expect(crossOrg.status).toBe(404);
+
+		// Study pack Listening v2 + audio stream
+		const listenRes = await app.request("/api/grading/att-sp-listen?v=2", {
+			headers: TEACHER,
+		});
+		expect(listenRes.status).toBe(200);
+		const listenData = (await listenRes.json()) as TeacherAutoSubmission;
+		expect(listenData.detail.hasAudio).toBe(true);
+
+		const audioRes = await app.request("/api/grading/att-sp-listen/audio", {
+			headers: TEACHER,
+		});
+		expect(audioRes.status).toBe(200);
+		expect(audioRes.headers.get("cross-origin-resource-policy")).toBe(
+			"same-site",
+		);
+
+		// Study pack Shadowing v2
+		const shadowRes = await app.request("/api/grading/att-sp-shadow?v=2", {
+			headers: TEACHER,
+		});
+		expect(shadowRes.status).toBe(200);
+		const shadowData = (await shadowRes.json()) as TeacherAutoSubmission;
+		expect(shadowData.questions[0]?.type).toBe("shadowing");
+		expect(shadowData.correctCount).toBe(1);
+	});
+
 	test("GET /api/grading/:attemptId exposes Speaking wordBank (when non-empty), conditional legacy intro, and preserves teacher Answer key note across assignment & practice", async () => {
 		await libsql.insert(schema.assignmentPrompt).values([
 			{
@@ -4889,5 +5065,326 @@ describe("Manual grading draft (partial scores, student isolation, post-publish 
 			grade?: unknown;
 		};
 		expect(legacyDetailBody.grade).toBeUndefined();
+	});
+});
+
+describe("loadGradingQueue on drizzle-orm/d1 batch adapter", () => {
+	function makeD1Shim(sqlite: Client): D1Database {
+		const makePrepared = (query: string, bound: unknown[] = []) => {
+			const execObj = async () => {
+				const rs = await sqlite.execute({
+					sql: query,
+					args: bound as Parameters<Client["execute"]>[0] extends {
+						args?: infer A;
+					}
+						? A
+						: never,
+				});
+				const results = rs.rows.map((row) => {
+					const obj: Record<string, unknown> = {};
+					for (let i = 0; i < rs.columns.length; i++) {
+						const col = rs.columns[i];
+						if (col !== undefined) obj[col] = row[i];
+					}
+					return obj;
+				});
+				return { results, success: true, meta: { changes: rs.rowsAffected } };
+			};
+			const execRaw = async (opts?: { columnNames?: boolean }) => {
+				const rs = await sqlite.execute({
+					sql: query,
+					args: bound as Parameters<Client["execute"]>[0] extends {
+						args?: infer A;
+					}
+						? A
+						: never,
+				});
+				const rows = rs.rows.map((row) => rs.columns.map((_, i) => row[i]));
+				return opts?.columnNames ? [rs.columns, ...rows] : rows;
+			};
+			return {
+				__query: query,
+				__bound: bound,
+				bind: (...params: unknown[]) => makePrepared(query, params),
+				all: execObj,
+				run: execObj,
+				raw: execRaw,
+				first: async (col?: string) => {
+					const res = await execObj();
+					const row = res.results[0];
+					if (!row) return null;
+					return col ? (row[col] ?? null) : row;
+				},
+			};
+		};
+		return {
+			prepare: (query: string) => makePrepared(query),
+			batch: async (stmts: Array<{ all: () => Promise<unknown> }>) => {
+				const out: unknown[] = [];
+				for (const stmt of stmts) {
+					out.push(await stmt.all());
+				}
+				return out;
+			},
+		} as unknown as D1Database;
+	}
+
+	test("preserves attemptId, className, and student fields across object-keyed D1 batch rows", async () => {
+		const client = createClient({ url: "file::memory:" });
+		await client.execute("PRAGMA foreign_keys = ON");
+		const libsql = drizzle(client, { schema });
+		await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+
+		const d1Db = drizzleD1(makeD1Shim(client), { schema }) as unknown as Db;
+
+		await d1Db.insert(schema.organization).values({
+			id: "org-d1",
+			name: "D1 Academy",
+		});
+		await d1Db.insert(schema.user).values({
+			id: "t-d1",
+			name: "Cô Hoa",
+			email: "hoa-d1@test.local",
+			role: "teacher",
+		});
+		await d1Db.insert(schema.membership).values({
+			id: "mem-d1",
+			orgId: "org-d1",
+			userId: "t-d1",
+			role: "teacher",
+		});
+		await d1Db.insert(schema.student).values({
+			id: "student-d1",
+			orgId: "org-d1",
+			name: "Nguyễn Minh Anh",
+			email: "minhanh-d1@test.local",
+		});
+		await d1Db.insert(schema.classTable).values({
+			id: "cls-d1-comm",
+			orgId: "org-d1",
+			name: "Giao tiếp 1",
+			type: "communication",
+			status: "active",
+		});
+		await d1Db.insert(schema.enrollment).values({
+			id: "enr-d1",
+			orgId: "org-d1",
+			classId: "cls-d1-comm",
+			studentId: "student-d1",
+			status: "active",
+		});
+		await d1Db.insert(schema.assignmentPrompt).values([
+			{
+				id: "prompt-d1-writing",
+				orgId: "org-d1",
+				task: "task2",
+				genre: "opinion",
+				skill: "writing",
+				part: "task2",
+				type: "opinion",
+				title: "Comm Writing",
+				prompt: "<p>Write an email.</p>",
+				questions: "[]",
+				optionBank: "[]",
+				note: "",
+				status: "ready",
+			},
+			{
+				id: "prompt-d1-reading",
+				orgId: "org-d1",
+				task: "task1",
+				genre: "",
+				skill: "reading",
+				part: "p1",
+				type: "tfng",
+				title: "Comm Reading",
+				prompt: "Read.",
+				passage: "<p>Passage</p>",
+				questions: JSON.stringify([
+					{ stem: "Q1", opts: null, answer: "TRUE", alts: "", pin: null },
+					{ stem: "Q2", opts: null, answer: "FALSE", alts: "", pin: null },
+					{ stem: "Q3", opts: null, answer: "NOT GIVEN", alts: "", pin: null },
+				]),
+				optionBank: "[]",
+				note: "",
+				status: "ready",
+			},
+		]);
+		await d1Db.insert(schema.classAssignment).values([
+			{
+				id: "ca-d1-writing",
+				orgId: "org-d1",
+				classId: "cls-d1-comm",
+				promptId: "prompt-d1-writing",
+				title: "Bài viết giao tiếp 1",
+				due: "2099-01-10",
+			},
+			{
+				id: "ca-d1-reading",
+				orgId: "org-d1",
+				classId: "cls-d1-comm",
+				promptId: "prompt-d1-reading",
+				title: "Bài đọc hiểu 1",
+				due: "2099-01-12",
+			},
+		]);
+		await d1Db.insert(schema.classAssignmentTarget).values([
+			{
+				id: "cat-d1-writing",
+				orgId: "org-d1",
+				assignmentId: "ca-d1-writing",
+				studentId: "student-d1",
+				submittedAt: "2026-11-20T07:50:00.000Z",
+			},
+			{
+				id: "cat-d1-reading",
+				orgId: "org-d1",
+				assignmentId: "ca-d1-reading",
+				studentId: "student-d1",
+				submittedAt: "2026-11-20T07:52:00.000Z",
+			},
+		]);
+		await d1Db.insert(schema.assignmentTest).values({
+			id: "test-d1-practice",
+			orgId: "org-d1",
+			title: "[Mẫu dùng thử] IELTS Writing Task 2 — AI in Education",
+			skill: "writing",
+			status: "ready",
+		});
+		await d1Db.insert(schema.assignmentTestPart).values({
+			id: "atp-d1-practice",
+			testId: "test-d1-practice",
+			promptId: "prompt-d1-writing",
+			part: "task2",
+			position: 0,
+		});
+		await d1Db.insert(schema.quizAttempt).values([
+			{
+				id: "att-d1-writing",
+				orgId: "org-d1",
+				assignmentId: "ca-d1-writing",
+				studentId: "student-d1",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: "[]",
+				essay: "Dear manager, ...",
+				gradeScores: { task: 80, coherence: 85, lexical: 80, grammar: 75 },
+				gradeScale: "communication_100",
+				gradeFeedback: "Rõ ý, tự nhiên.",
+				gradedAt: new Date("2026-11-20T08:00:00.000Z"),
+				submittedAt: new Date("2026-11-20T07:50:00.000Z"),
+			},
+			{
+				id: "att-d1-reading",
+				orgId: "org-d1",
+				assignmentId: "ca-d1-reading",
+				studentId: "student-d1",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: JSON.stringify([
+					{ stem: "Q1", opts: null, answer: "TRUE", alts: "", pin: null },
+					{ stem: "Q2", opts: null, answer: "FALSE", alts: "", pin: null },
+					{ stem: "Q3", opts: null, answer: "NOT GIVEN", alts: "", pin: null },
+				]),
+				answers: JSON.stringify({ 0: "TRUE", 1: "FALSE", 2: "TRUE" }),
+				correctCount: 2,
+				submittedAt: new Date("2026-11-20T07:52:00.000Z"),
+			},
+			{
+				id: "demo-attempt:org-d1",
+				orgId: "org-d1",
+				assignmentId: null,
+				testId: "test-d1-practice",
+				studentId: "student-d1",
+				mode: "practice",
+				status: "submitted",
+				questionsSnapshot: "[]",
+				essay: "Sample practice essay.",
+				submittedAt: new Date("2026-11-20T07:56:46.360Z"),
+			},
+		]);
+		await d1Db.insert(schema.aiGradingDraft).values({
+			attemptId: "demo-attempt:org-d1",
+			orgId: "org-d1",
+			skill: "writing",
+			status: "ai_drafted",
+			gradingMode: "standard",
+			version: 1,
+		});
+
+		const items = await loadGradingQueue(d1Db, "org-d1", 500, {
+			includeAuto: true,
+		});
+		expect(items).toHaveLength(3);
+
+		const d1App = buildApp({
+			getDb: () => d1Db,
+			corsOrigin: CORS_ORIGINS,
+			getSessionUser: async (headers) =>
+				headers.get("x-test-user") === "t-d1"
+					? { userId: "t-d1", userName: "Cô Hoa", role: "teacher" }
+					: null,
+			authHandler: () => new Response("auth OK"),
+		});
+		const res = await d1App.request("/api/grading?includeAuto=1", {
+			headers: { "x-test-user": "t-d1" },
+		});
+		expect(res.status).toBe(200);
+		const parsed = gradingQueueV2ResponseSchema.parse(await res.json());
+
+		const writingItem = parsed.items.find(
+			(i) => i.attemptId === "att-d1-writing",
+		);
+		expect(writingItem).toMatchObject({
+			attemptId: "att-d1-writing",
+			mode: "assignment",
+			classId: "cls-d1-comm",
+			className: "Giao tiếp 1",
+			classType: "communication",
+			title: "Bài viết giao tiếp 1",
+			student: { id: "student-d1", name: "Nguyễn Minh Anh" },
+			skill: "writing",
+			part: "task2",
+			grade: {
+				scores: { task: 80, coherence: 85, lexical: 80, grammar: 75 },
+				band: 80,
+				feedback: "Rõ ý, tự nhiên.",
+				scale: "communication_100",
+			},
+		});
+
+		const readingItem = parsed.items.find(
+			(i) => i.attemptId === "att-d1-reading",
+		);
+		expect(readingItem).toMatchObject({
+			attemptId: "att-d1-reading",
+			mode: "assignment",
+			classId: "cls-d1-comm",
+			className: "Giao tiếp 1",
+			classType: "communication",
+			title: "Bài đọc hiểu 1",
+			student: { id: "student-d1", name: "Nguyễn Minh Anh" },
+			skill: "reading",
+			part: "p1",
+			grade: null,
+			autoScore: { correctCount: 2, totalCount: 3 },
+		});
+
+		const practiceItem = parsed.items.find(
+			(i) => i.attemptId === "demo-attempt:org-d1",
+		);
+		expect(practiceItem).toMatchObject({
+			attemptId: "demo-attempt:org-d1",
+			mode: "practice",
+			classId: "",
+			className: "Luyện tập",
+			title: "[Mẫu dùng thử] IELTS Writing Task 2 — AI in Education",
+			student: { id: "student-d1", name: "Nguyễn Minh Anh" },
+			skill: "writing",
+			part: "task2",
+			grade: null,
+			aiStatus: "ai_drafted",
+			aiGradingMode: "standard",
+		});
 	});
 });

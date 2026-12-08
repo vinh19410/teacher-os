@@ -116,6 +116,16 @@ describe("Modal", () => {
 		expect(body?.className).toContain("flex-1");
 	});
 
+	it("hỗ trợ size='lg' với max-w-2xl", () => {
+		render(
+			<Modal open onClose={() => {}} title="Modal rộng vừa" size="lg">
+				<div>Nội dung</div>
+			</Modal>,
+		);
+		const dialog = screen.getByRole("dialog", { name: "Modal rộng vừa" });
+		expect(dialog.className).toContain("max-w-2xl");
+	});
+
 	it("Escape không đóng Modal khi có popup con đang mở bên trong hoặc qua portal, nhưng đóng sau khi popup con đã đóng", () => {
 		const onClose = vi.fn();
 		const { rerender } = render(

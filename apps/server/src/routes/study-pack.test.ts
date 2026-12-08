@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import type {
+	ClassStudyPackAssignmentSubmissionsResponse,
 	ClassStudyPacksResponse,
 	StudyPackDetailView,
 	StudyPackItemDetailView,
@@ -2514,5 +2515,125 @@ describe("study pack routes & student scheduled visibility (#533)", () => {
 			},
 		);
 		expect(submitRes.status).toBe(404);
+	});
+
+	test("GET /api/classes/:classId/study-packs/assignments/:assignmentId/submissions enforces RBAC/IDOR and returns per-student results", async () => {
+		const todayISO = vietnamTodayISO();
+		const packCreateRes = await app.request("/api/study-packs", {
+			method: "POST",
+			headers: teacherHeaders("teacher-1"),
+			body: JSON.stringify({
+				title: "Submissions Route Test Pack",
+				description: "",
+				level: "",
+				status: "ready",
+				items: [
+					{
+						dayIndex: 1,
+						sourceKind: "org_prompt",
+						sourceId: "pr-grammar-1",
+						note: "",
+					},
+				],
+			}),
+		});
+		expect(packCreateRes.status).toBe(201);
+		const { pack } = (await packCreateRes.json()) as {
+			pack: StudyPackDetailView;
+		};
+
+		const assignRes = await app.request("/api/classes/class-1/study-packs", {
+			method: "POST",
+			headers: teacherHeaders("teacher-1"),
+			body: JSON.stringify({
+				packId: pack.id,
+				startDate: todayISO,
+				releaseTime: "00:00",
+				dueTime: "23:59",
+			}),
+		});
+		expect(assignRes.status).toBe(201);
+		const assigned = (await assignRes.json()) as ClassStudyPacksResponse;
+		const createdPack = assigned.packs.find((p) => p.packId === pack.id);
+		const assignmentId = createdPack?.assignments[0]?.assignmentId ?? "";
+		expect(assignmentId.length).toBeGreaterThan(0);
+
+		const startRes = await app.request(
+			`/api/student/assignments/${assignmentId}/quiz/start`,
+			{
+				method: "POST",
+				headers: studentHeaders("student-1"),
+				body: "{}",
+			},
+		);
+		expect(startRes.status).toBe(201);
+		const { attemptId } = (await startRes.json()) as { attemptId: string };
+
+		await app.request(`/api/student/attempts/${attemptId}/answer`, {
+			method: "PATCH",
+			headers: studentHeaders("student-1"),
+			body: JSON.stringify({ q: 0, value: "A" }),
+		});
+		const submitRes = await app.request(
+			`/api/student/attempts/${attemptId}/submit`,
+			{
+				method: "POST",
+				headers: studentHeaders("student-1"),
+				body: "{}",
+			},
+		);
+		expect(submitRes.status).toBe(200);
+
+		const endpoint = `/api/classes/class-1/study-packs/assignments/${assignmentId}/submissions`;
+
+		// 401 unauthenticated
+		const unauthRes = await app.request(endpoint);
+		expect(unauthRes.status).toBe(401);
+
+		// 403 student & viewer (below canReviewGrade)
+		const studentRes = await app.request(endpoint, {
+			headers: { "x-test-user": "student-1" },
+		});
+		expect(studentRes.status).toBe(403);
+
+		const viewerRes = await app.request(endpoint, {
+			headers: { "x-test-user": "viewer-1" },
+		});
+		expect(viewerRes.status).toBe(403);
+
+		// 404 cross-org, wrong class, or manual non-pack assignment
+		const crossOrgRes = await app.request(endpoint, {
+			headers: { "x-test-user": "teacher-2" },
+		});
+		expect(crossOrgRes.status).toBe(404);
+
+		const nonPackRes = await app.request(
+			"/api/classes/class-1/study-packs/assignments/ca-manual-future-gate/submissions",
+			{ headers: { "x-test-user": "teacher-1" } },
+		);
+		expect(nonPackRes.status).toBe(404);
+
+		// 200 teacher & TA (canReviewGrade)
+		const taRes = await app.request(endpoint, {
+			headers: { "x-test-user": "ta-1" },
+		});
+		expect(taRes.status).toBe(200);
+
+		const teacherRes = await app.request(endpoint, {
+			headers: { "x-test-user": "teacher-1" },
+		});
+		expect(teacherRes.status).toBe(200);
+		const body =
+			(await teacherRes.json()) as ClassStudyPackAssignmentSubmissionsResponse;
+		expect(body.assignmentId).toBe(assignmentId);
+		expect(body.targets[0]).toMatchObject({
+			studentId: "stu-1",
+			studentName: "Minh",
+			attemptId,
+			isLate: false,
+			correctCount: 1,
+			totalQuestions: 1,
+		});
+		expect(body.targets[0]?.submittedAt).toBeTruthy();
 	});
 });
