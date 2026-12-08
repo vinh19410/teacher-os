@@ -54,4 +54,11 @@ describe("SignInForm (issue #165)", () => {
 		);
 		expect(html).not.toContain("isn't enabled");
 	});
+
+	it("renders Remember me checkbox checked by default inside #panel-signin", () => {
+		const html = renderToStaticMarkup(<SignInForm hidden={false} />);
+		expect(html).toContain('id="si-remember-me"');
+		expect(html).toContain("Remember me");
+		expect(html).toMatch(/id="si-remember-me"[^>]*checked=""/);
+	});
 });

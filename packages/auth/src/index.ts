@@ -13,6 +13,7 @@ import { resetPasswordEmailTemplate } from "./mail/reset-password-email-template
 import { verificationEmailTemplate } from "./mail/verification-email-template";
 import {
 	OAUTH_APP_STATE_KEY,
+	OAUTH_REMEMBER_ME_STATE_KEY,
 	resolveAllowlistRole,
 	resolveRequestApp,
 	resolveUserRole,
@@ -41,6 +42,12 @@ interface RoleLookupDb {
 		};
 	};
 }
+
+export const SESSION_EXPIRES_IN_SECONDS = 60 * 60 * 24 * 30;
+/** Thời hạn phiên khi người dùng chọn "Ghi nhớ đăng nhập" (400 ngày = trần cookie RFC 6265bis, tự gia hạn trượt mỗi 24h). */
+export const REMEMBER_ME_SESSION_EXPIRES_IN_SECONDS = 60 * 60 * 24 * 400;
+/** Ngưỡng làm mới trượt (sliding window): gia hạn thêm sau mỗi 24 giờ hoạt động (giây). */
+export const SESSION_UPDATE_AGE_SECONDS = 60 * 60 * 24;
 
 export interface CreateAuthInput {
 	db: AuthDatabase;
@@ -190,6 +197,84 @@ export function createAuth(input: CreateAuthInput) {
 		if (!state || typeof state !== "object") return null;
 		const value = (state as Record<string, unknown>)[OAUTH_APP_STATE_KEY];
 		return typeof value === "string" ? value : null;
+	}
+
+	async function readOAuthRememberMe(): Promise<boolean> {
+		const state = await (getOAuthState() as Promise<unknown>).catch(() => null);
+		if (!state || typeof state !== "object") return false;
+		return (
+			(state as Record<string, unknown>)[OAUTH_REMEMBER_ME_STATE_KEY] === true
+		);
+	}
+
+	// Cô lập state rememberMe theo từng request (WeakMap trên object request/headers,
+	// tuyệt đối không gắn lên ctx.context vốn dùng chung giữa các request trong cùng Worker isolate).
+	const emailSignInRememberMe = new WeakMap<object, boolean>();
+
+	function getRememberMeRequestKey(
+		ctx:
+			| {
+					request?: Request | null;
+					headers?: Headers | null;
+			  }
+			| null
+			| undefined,
+	): object | null {
+		const candidate = ctx?.request ?? ctx?.headers ?? null;
+		return candidate && typeof candidate === "object" ? candidate : null;
+	}
+
+	function isRefreshDisabled(value: unknown): boolean {
+		return value === true || value === "true";
+	}
+
+	function parseExpiresAtMs(value: unknown): number {
+		if (value instanceof Date) return value.getTime();
+		if (typeof value === "number") return value;
+		if (typeof value === "string") return Date.parse(value);
+		return Number.NaN;
+	}
+
+	async function replaceSessionTokenCookie(
+		ctx: {
+			context: {
+				secret: string;
+				responseHeaders?: Headers;
+				authCookies: {
+					sessionToken: {
+						name: string;
+						attributes: Record<string, unknown>;
+					};
+				};
+			};
+			setSignedCookie: (
+				name: string,
+				value: string,
+				secret: string,
+				attributes?: Record<string, unknown>,
+			) => Promise<unknown>;
+		},
+		token: string,
+		maxAgeSeconds: number,
+	): Promise<void> {
+		const responseHeaders = ctx.context.responseHeaders;
+		if (!responseHeaders) return;
+		const sessionCookie = ctx.context.authCookies.sessionToken;
+		const existing = responseHeaders.getSetCookie?.() ?? [];
+		responseHeaders.delete("set-cookie");
+		for (const header of existing) {
+			if (!header.startsWith(`${sessionCookie.name}=`)) {
+				responseHeaders.append("set-cookie", header);
+			}
+		}
+		const { expires: _ignored, ...baseAttrs } = sessionCookie.attributes as {
+			expires?: unknown;
+			[key: string]: unknown;
+		};
+		await ctx.setSignedCookie(sessionCookie.name, token, ctx.context.secret, {
+			...baseAttrs,
+			maxAge: maxAgeSeconds,
+		});
 	}
 
 	async function getUserRole(userId: string): Promise<string | null> {
@@ -403,6 +488,18 @@ export function createAuth(input: CreateAuthInput) {
 		},
 		secret: input.secret,
 		baseURL: authBaseURL(input.baseURL),
+		session: {
+			expiresIn: SESSION_EXPIRES_IN_SECONDS,
+			updateAge: SESSION_UPDATE_AGE_SECONDS,
+			additionalFields: {
+				rememberMe: {
+					type: "boolean",
+					required: false,
+					defaultValue: false,
+					input: false,
+				},
+			},
+		},
 		user: {
 			additionalFields: {
 				role: { type: "string", required: false, input: false },
@@ -410,6 +507,25 @@ export function createAuth(input: CreateAuthInput) {
 		},
 		hooks: {
 			before: createAuthMiddleware(async (ctx) => {
+				if (ctx.path === "/sign-in/email") {
+					// Ghi nhớ lựa chọn của người dùng theo request, nhưng luôn báo
+					// rememberMe=true cho Better-Auth để không bị rơi vào đường
+					// dont_remember 24h / session-only cookie khi bỏ tích (giữ 30d).
+					const body = (ctx.body ?? {}) as Record<string, unknown>;
+					const wantRemember = body.rememberMe === true;
+					const reqKey = getRememberMeRequestKey(ctx);
+					if (reqKey) {
+						emailSignInRememberMe.set(reqKey, wantRemember);
+					}
+					return {
+						context: {
+							body: {
+								...body,
+								rememberMe: true,
+							},
+						},
+					};
+				}
 				if (ctx.path === "/sign-in/social") {
 					// Server-side stamping (plan #260 D5): the OAuth state records the
 					// app from the initiation POST's Origin so the callback — a GET
@@ -420,7 +536,12 @@ export function createAuth(input: CreateAuthInput) {
 					// middleware context holds a copy, red-team-verified by the
 					// stamping round-trip test).
 					const body = (ctx.body ?? {}) as Record<string, unknown>;
-					const extra = (body.additionalData ?? {}) as Record<string, unknown>;
+					const rawExtra = body.additionalData;
+					const extra =
+						rawExtra && typeof rawExtra === "object" && !Array.isArray(rawExtra)
+							? (rawExtra as Record<string, unknown>)
+							: {};
+					const wantRemember = extra[OAUTH_REMEMBER_ME_STATE_KEY] === true;
 					const origin = ctx.headers?.get("origin") ?? null;
 					const appState = isUnifiedOrigin(origin)
 						? "unified"
@@ -435,8 +556,8 @@ export function createAuth(input: CreateAuthInput) {
 							body: {
 								...body,
 								additionalData: {
-									...extra,
 									[OAUTH_APP_STATE_KEY]: appState,
+									[OAUTH_REMEMBER_ME_STATE_KEY]: wantRemember,
 								},
 							},
 						},
@@ -461,6 +582,92 @@ export function createAuth(input: CreateAuthInput) {
 					validateUpdateUserImage(body.image);
 				if (message) {
 					throw new APIError("BAD_REQUEST", { message });
+				}
+			}),
+			after: createAuthMiddleware(async (ctx) => {
+				if (ctx.path === "/sign-in/email") {
+					const reqKey = getRememberMeRequestKey(ctx);
+					if (reqKey) {
+						emailSignInRememberMe.delete(reqKey);
+					}
+					const newSession = ctx.context.newSession;
+					const sessionRecord = newSession?.session as
+						| (Record<string, unknown> & { token: string })
+						| undefined;
+					if (sessionRecord?.rememberMe === true) {
+						await replaceSessionTokenCookie(
+							ctx as unknown as Parameters<typeof replaceSessionTokenCookie>[0],
+							sessionRecord.token,
+							REMEMBER_ME_SESSION_EXPIRES_IN_SECONDS,
+						);
+					}
+					return;
+				}
+				if (ctx.path === "/callback/:id") {
+					const newSession = ctx.context.newSession;
+					const sessionRecord = newSession?.session as
+						| (Record<string, unknown> & { token: string })
+						| undefined;
+					if (sessionRecord?.rememberMe === true) {
+						await replaceSessionTokenCookie(
+							ctx as unknown as Parameters<typeof replaceSessionTokenCookie>[0],
+							sessionRecord.token,
+							REMEMBER_ME_SESSION_EXPIRES_IN_SECONDS,
+						);
+					}
+					return;
+				}
+				if (ctx.path === "/get-session") {
+					if (isRefreshDisabled(ctx.query?.disableRefresh)) return;
+					const returned = ctx.context.returned;
+					if (
+						!returned ||
+						typeof returned !== "object" ||
+						returned instanceof Response ||
+						returned instanceof Error ||
+						!("session" in returned)
+					) {
+						return;
+					}
+					const returnedSession = (returned as { session?: unknown }).session;
+					if (!returnedSession || typeof returnedSession !== "object") {
+						return;
+					}
+					const sessionObj = returnedSession as Record<string, unknown>;
+					if (
+						sessionObj.rememberMe !== true ||
+						typeof sessionObj.token !== "string" ||
+						sessionObj.token.length === 0
+					) {
+						return;
+					}
+					const nowMs = Date.now();
+					const expiresAtMs = parseExpiresAtMs(sessionObj.expiresAt);
+					if (!Number.isFinite(expiresAtMs) || expiresAtMs <= nowMs) {
+						return;
+					}
+					const dueMs =
+						expiresAtMs -
+						REMEMBER_ME_SESSION_EXPIRES_IN_SECONDS * 1000 +
+						SESSION_UPDATE_AGE_SECONDS * 1000;
+					if (dueMs <= nowMs) {
+						const nextExpiresAt = new Date(
+							nowMs + REMEMBER_ME_SESSION_EXPIRES_IN_SECONDS * 1000,
+						);
+						const updated = await ctx.context.internalAdapter.updateSession(
+							sessionObj.token,
+							{ expiresAt: nextExpiresAt },
+						);
+						if (!updated) {
+							return;
+						}
+						sessionObj.expiresAt = nextExpiresAt;
+						await replaceSessionTokenCookie(
+							ctx as unknown as Parameters<typeof replaceSessionTokenCookie>[0],
+							sessionObj.token,
+							REMEMBER_ME_SESSION_EXPIRES_IN_SECONDS,
+						);
+					}
 				}
 			}),
 		},
@@ -570,41 +777,74 @@ export function createAuth(input: CreateAuthInput) {
 			session: {
 				create: {
 					before: async (session, ctx) => {
-						if (await isUnifiedContext(ctx)) {
-							return;
-						}
-						const requiredApp = await resolveRequestAppForContext(ctx);
-						const userRole = await getUserRole(session.userId);
-						if (userRole !== requiredApp) {
-							// Plan #413: role admin chỉ được vào cổng admin; role khác
-							// không bao giờ vào cổng admin dù Origin có khớp.
-							const message =
-								userRole === "admin"
-									? ROLE_MISMATCH_ADMIN_MESSAGE
-									: requiredApp === "admin"
-										? ROLE_MISMATCH_ADMIN_MESSAGE
-										: userRole === "student"
-											? ROLE_MISMATCH_STUDENT_ON_TEACHER_MESSAGE
-											: ROLE_MISMATCH_TEACHER_ON_PORTAL_MESSAGE;
-							const error = new APIError("FORBIDDEN", {
-								message,
-								code: "ROLE_MISMATCH",
-							});
-							// Link xác thực email (#299): email đã được xác thực trước bước
-							// này; bỏ auto sign-in và đưa người dùng về trang callback kèm
-							// ?error= thay vì 403 JSON trần tại URL của API.
-							const callbackURL = ctx?.query?.callbackURL;
-							if (
-								ctx?.path === "/verify-email" &&
-								typeof callbackURL === "string"
-							) {
-								const separator = callbackURL.includes("?") ? "&" : "?";
-								throw ctx.redirect(
-									`${callbackURL}${separator}error=ROLE_MISMATCH`,
-								);
+						let wantEmailRememberMe = false;
+						if (ctx?.path === "/sign-in/email") {
+							const reqKey = getRememberMeRequestKey(ctx);
+							if (reqKey) {
+								wantEmailRememberMe =
+									emailSignInRememberMe.get(reqKey) === true;
+								emailSignInRememberMe.delete(reqKey);
 							}
-							throw error;
 						}
+
+						if (!(await isUnifiedContext(ctx))) {
+							const requiredApp = await resolveRequestAppForContext(ctx);
+							const userRole = await getUserRole(session.userId);
+							if (userRole !== requiredApp) {
+								// Plan #413: role admin chỉ được vào cổng admin; role khác
+								// không bao giờ vào cổng admin dù Origin có khớp.
+								const message =
+									userRole === "admin"
+										? ROLE_MISMATCH_ADMIN_MESSAGE
+										: requiredApp === "admin"
+											? ROLE_MISMATCH_ADMIN_MESSAGE
+											: userRole === "student"
+												? ROLE_MISMATCH_STUDENT_ON_TEACHER_MESSAGE
+												: ROLE_MISMATCH_TEACHER_ON_PORTAL_MESSAGE;
+								const error = new APIError("FORBIDDEN", {
+									message,
+									code: "ROLE_MISMATCH",
+								});
+								// Link xác thực email (#299): email đã được xác thực trước bước
+								// này; bỏ auto sign-in và đưa người dùng về trang callback kèm
+								// ?error= thay vì 403 JSON trần tại URL của API.
+								const callbackURL = ctx?.query?.callbackURL;
+								if (
+									ctx?.path === "/verify-email" &&
+									typeof callbackURL === "string"
+								) {
+									const separator = callbackURL.includes("?") ? "&" : "?";
+									throw ctx.redirect(
+										`${callbackURL}${separator}error=ROLE_MISMATCH`,
+									);
+								}
+								throw error;
+							}
+						}
+
+						const wantRemember =
+							ctx?.path === "/sign-in/email"
+								? wantEmailRememberMe
+								: ctx?.path === "/callback/:id"
+									? await readOAuthRememberMe()
+									: false;
+						if (wantRemember) {
+							return {
+								data: {
+									...session,
+									rememberMe: true,
+									expiresAt: new Date(
+										Date.now() + REMEMBER_ME_SESSION_EXPIRES_IN_SECONDS * 1000,
+									),
+								},
+							};
+						}
+						return {
+							data: {
+								...session,
+								rememberMe: false,
+							},
+						};
 					},
 				},
 			},

@@ -273,6 +273,7 @@ describe("Unified /login route", () => {
 				provider: "google",
 				callbackURL: `${window.location.origin}/?returnUrl=%2Fteacher%2Fclasses%2Fc-1`,
 				errorCallbackURL: `${window.location.origin}/login`,
+				additionalData: { rememberMe: true },
 			});
 		});
 	});
@@ -301,9 +302,57 @@ describe("Unified /login route", () => {
 			expect(authMock.signInEmail).toHaveBeenCalledWith({
 				email: "admin@example.com",
 				password: "Password123!",
+				rememberMe: true,
 			});
 			expect(authMock.getSession).toHaveBeenCalledTimes(1);
 			expect(navMock.redirectAssign).toHaveBeenCalledWith("/admin/library");
+		});
+	});
+
+	it("defaults Ghi nhớ đăng nhập to checked and propagates unchecked state to both email and Google OAuth", async () => {
+		authMock.signInSocial.mockResolvedValue({ data: {}, error: null });
+		authMock.signInEmail.mockResolvedValue({
+			data: { user: { id: "u4c", role: "student" } },
+			error: null,
+		});
+		authMock.getSession.mockResolvedValue({
+			data: { user: { id: "u4c", role: "student" } },
+			error: null,
+		});
+
+		render(<LoginPage />);
+		const checkbox = requireElement("#signin-remember-me") as HTMLInputElement;
+		expect(checkbox.checked).toBe(true);
+
+		fireEvent.click(checkbox);
+		expect(checkbox.checked).toBe(false);
+
+		fireEvent.click(
+			screen.getByRole("button", { name: /Tiếp tục với Google/i }),
+		);
+		await waitFor(() => {
+			expect(authMock.signInSocial).toHaveBeenCalledWith(
+				expect.objectContaining({
+					provider: "google",
+					additionalData: { rememberMe: false },
+				}),
+			);
+		});
+
+		fireEvent.change(requireElement("#signin-email"), {
+			target: { value: "student@example.com" },
+		});
+		fireEvent.change(requireElement("#signin-password"), {
+			target: { value: "Password123!" },
+		});
+		fireEvent.submit(requireElement("#panel-signin"));
+
+		await waitFor(() => {
+			expect(authMock.signInEmail).toHaveBeenCalledWith({
+				email: "student@example.com",
+				password: "Password123!",
+				rememberMe: false,
+			});
 		});
 	});
 

@@ -30,10 +30,10 @@ Người dùng mở ứng dụng giáo viên khi chưa có phiên làm việc (h
 ## Main Success Scenario
 
 1. Người dùng truy cập trang đăng nhập `/login` của ứng dụng giáo viên (mặc định hệ thống chỉ hiển thị biểu mẫu đăng nhập, ẩn hoàn toàn phần tự đăng ký giáo viên khi cờ mở đăng ký đang tắt).
-2. Người dùng nhập địa chỉ email và mật khẩu, sau đó bấm nút đăng nhập.
+2. Người dùng nhập địa chỉ email và mật khẩu, giữ hoặc bỏ chọn tùy chọn **"Ghi nhớ đăng nhập"** (mặc định đang bật sẵn), sau đó bấm nút đăng nhập.
 3. Hệ thống tự động cắt bỏ khoảng trắng thừa hai đầu và chuẩn hóa chữ thường cho địa chỉ email, kiểm tra các trường không bị bỏ trống và địa chỉ email đúng định dạng (không kiểm tra độ dài tối thiểu của mật khẩu tại bước đăng nhập).
 4. Hệ thống đối chiếu thông tin xác thực và kiểm tra vai trò tài khoản khớp với ứng dụng giáo viên.
-5. Hệ thống tạo phiên làm việc mới (thời hạn mặc định 7 ngày, tự gia hạn sau mỗi 1 ngày hoạt động).
+5. Hệ thống tạo phiên làm việc mới: nếu chọn **"Ghi nhớ đăng nhập"**, phiên có thời hạn 400 ngày (trần cookie RFC 6265bis) và tự gia hạn trượt thêm 400 ngày mỗi 24 giờ hoạt động qua `/api/auth/get-session` cho tới khi người dùng bấm Đăng xuất; nếu bỏ chọn, phiên giữ hạn 30 ngày gia hạn trượt mỗi 24 giờ.
 6. Ứng dụng thực hiện bước kiểm tra xác nhận thứ hai để đảm bảo phiên làm việc thực sự đã được trình duyệt ghi nhận.
 7. Hệ thống kiểm tra tư cách trung tâm của Giáo viên: nếu Giáo viên chưa thuộc trung tâm nào, hệ thống tự động tạo trung tâm mới mang tên hiển thị của Giáo viên và gắn quyền thành viên Giáo viên.
 8. Hệ thống kiểm duyệt tham số `returnUrl` (chỉ chấp nhận đường dẫn nội bộ hợp lệ trong cùng ứng dụng) và chuyển người dùng tới trang đích (hoặc mặc định về `/dashboard`).

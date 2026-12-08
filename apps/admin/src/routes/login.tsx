@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { AdminAuthShell } from "@/components/auth/admin-auth-shell";
 import { GoogleOAuthButton } from "@/components/auth/google-oauth-button";
@@ -30,6 +30,7 @@ export const Route = createFileRoute("/login")({
 function RouteComponent() {
 	const navigate = Route.useNavigate();
 	const { returnUrl, error } = Route.useSearch();
+	const [rememberMe, setRememberMe] = useState(true);
 	const { data: session, isPending } = authClient.useSession();
 
 	useEffect(() => {
@@ -68,9 +69,9 @@ function RouteComponent() {
 				</span>
 			</div>
 
-			<GoogleOAuthButton />
+			<GoogleOAuthButton rememberMe={rememberMe} />
 
-			<SignInForm />
+			<SignInForm rememberMe={rememberMe} onRememberMeChange={setRememberMe} />
 
 			{/* Cổng quản trị KHÔNG có link đăng ký công khai: route /register tồn
 				tại không link, server chặn mọi email ngoài ADMIN_EMAILS (phase 1). */}
