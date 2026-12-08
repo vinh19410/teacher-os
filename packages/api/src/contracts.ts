@@ -6429,6 +6429,33 @@ export interface ClassStudyPacksResponse {
 	holidays: { date: string; name: string }[];
 }
 
+export const classStudyPackSubmissionTargetSchema = z
+	.object({
+		studentId: z.string(),
+		studentName: z.string(),
+		submittedAt: z.string().nullable(),
+		isLate: z.boolean(),
+		attemptId: z.string().nullable(),
+		correctCount: z.number().int().min(0).nullable(),
+		totalQuestions: z.number().int().min(0).nullable(),
+	})
+	.strict();
+export type ClassStudyPackSubmissionTargetView = z.infer<
+	typeof classStudyPackSubmissionTargetSchema
+>;
+
+export const classStudyPackAssignmentSubmissionsResponseSchema = z
+	.object({
+		assignmentId: z.string(),
+		due: z.string(),
+		dueAt: z.string(),
+		targets: z.array(classStudyPackSubmissionTargetSchema),
+	})
+	.strict();
+export type ClassStudyPackAssignmentSubmissionsResponse = z.infer<
+	typeof classStudyPackAssignmentSubmissionsResponseSchema
+>;
+
 export interface KernelSessionMeetingRow {
 	id: string;
 	classId: string;

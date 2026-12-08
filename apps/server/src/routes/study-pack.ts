@@ -21,6 +21,7 @@ import {
 	assignStudyPackToClass,
 	cancelClassStudyPack,
 	loadClassStudyPacks,
+	loadStudyPackAssignmentSubmissions,
 } from "../lib/study-pack-assign";
 import { serveStudyPackAudio } from "../lib/study-pack-audio";
 import {
@@ -522,6 +523,26 @@ export function studyPackRoutes(deps: {
 		const response = await loadClassStudyPacks(db, ctx.orgId, classId);
 		return c.json(response, 200);
 	});
+
+	routes.get(
+		"/classes/:classId/study-packs/assignments/:assignmentId/submissions",
+		async (c) => {
+			const ctx = c.get("kernelCtx");
+			if (!ctx) return unauthorized(c);
+			if (!canReviewGrade(ctx.role)) return forbidden(c);
+
+			const result = await loadStudyPackAssignmentSubmissions(
+				deps.getDb(),
+				ctx.orgId,
+				c.req.param("classId"),
+				c.req.param("assignmentId"),
+			);
+			if (!result) {
+				return c.json({ error: "study pack assignment not found" }, 404);
+			}
+			return c.json(result, 200);
+		},
+	);
 
 	routes.post("/classes/:classId/study-packs", async (c) => {
 		const ctx = c.get("kernelCtx");

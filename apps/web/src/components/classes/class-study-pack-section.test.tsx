@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import type {
+	ClassStudyPackAssignmentSubmissionsResponse,
 	ClassStudyPacksResponse,
 	StudyPackSummaryView,
 } from "@teacher-os/api/contracts";
@@ -38,6 +39,14 @@ const mockCancelClassStudyPack =
 	vi.fn<
 		(classId: string, classPackId: string) => Promise<ClassStudyPacksResponse>
 	>();
+const mockFetchClassStudyPackAssignmentSubmissions =
+	vi.fn<
+		(
+			classId: string,
+			assignmentId: string,
+			signal?: AbortSignal,
+		) => Promise<ClassStudyPackAssignmentSubmissionsResponse>
+	>();
 
 vi.mock("@tanstack/react-router", async () =>
 	(await import("@/test/router-mock")).routerMock(),
@@ -60,6 +69,9 @@ vi.mock("@/lib/repos/study-pack", () => ({
 	) => mockAssignStudyPackToClass(...args),
 	cancelClassStudyPack: (...args: [string, string]) =>
 		mockCancelClassStudyPack(...args),
+	fetchClassStudyPackAssignmentSubmissions: (
+		...args: [string, string, AbortSignal?]
+	) => mockFetchClassStudyPackAssignmentSubmissions(...args),
 }));
 
 const sampleReadyPack: StudyPackSummaryView = {
@@ -129,6 +141,7 @@ beforeEach(() => {
 	mockFetchStudyPacks.mockReset();
 	mockAssignStudyPackToClass.mockReset();
 	mockCancelClassStudyPack.mockReset();
+	mockFetchClassStudyPackAssignmentSubmissions.mockReset();
 });
 
 afterEach(() => {
@@ -316,6 +329,174 @@ describe("ClassStudyPackSection", () => {
 		).toBeNull();
 		await waitFor(() =>
 			expect(mockFetchClassStudyPacks).toHaveBeenCalledTimes(2),
+		);
+	});
+
+	it("opens submissions modal from Xem kết quả, renders on-time/late/flip-first/unsubmitted students and links to /grading/$attemptId?from=study-pack", async () => {
+		mockFetchClassStudyPacks.mockResolvedValue({
+			packs: [sampleActiveClassPack],
+			holidays: [],
+		});
+		mockFetchStudyPacks.mockResolvedValue({
+			packs: [sampleReadyPack],
+		});
+		mockFetchClassStudyPackAssignmentSubmissions.mockResolvedValue({
+			assignmentId: "ca-1",
+			due: "2026-11-01",
+			dueAt: "2026-11-01T10:00:00.000Z",
+			targets: [
+				{
+					studentId: "st-1",
+					studentName: "Nguyễn An",
+					submittedAt: "2026-11-01T08:00:00.000Z",
+					isLate: false,
+					attemptId: "att-1",
+					correctCount: 8,
+					totalQuestions: 10,
+				},
+				{
+					studentId: "st-2",
+					studentName: "Trần Bình",
+					submittedAt: "2026-11-01T11:30:00.000Z",
+					isLate: true,
+					attemptId: "att-2",
+					correctCount: 5,
+					totalQuestions: 10,
+				},
+				{
+					studentId: "st-3",
+					studentName: "Lê Chi",
+					submittedAt: "2026-11-01T07:00:00.000Z",
+					isLate: false,
+					attemptId: "att-3",
+					correctCount: null,
+					totalQuestions: null,
+				},
+				{
+					studentId: "st-4",
+					studentName: "Phạm Dũng",
+					submittedAt: null,
+					isLate: false,
+					attemptId: null,
+					correctCount: null,
+					totalQuestions: null,
+				},
+			],
+		});
+
+		render(<ClassStudyPackSection classId="cl-1" />);
+
+		// Single-DOM: counts appear exactly once each
+		expect(await screen.findAllByText("3/5 đã nộp")).toHaveLength(1);
+		expect(screen.getAllByText("(1 nộp trễ)")).toHaveLength(1);
+
+		fireEvent.click(
+			screen.getByRole("button", {
+				name: "Xem kết quả Grammar: Thì hiện tại hoàn thành",
+			}),
+		);
+
+		await waitFor(() =>
+			expect(mockFetchClassStudyPackAssignmentSubmissions).toHaveBeenCalledWith(
+				"cl-1",
+				"ca-1",
+				expect.any(AbortSignal),
+			),
+		);
+
+		const dialog = await screen.findByRole("dialog", {
+			name: "Ngày 1 — 01/11/2026",
+		});
+		expect(within(dialog).getByText("Nguyễn An")).toBeTruthy();
+		expect(within(dialog).getByText("Tự chấm · 8/10")).toBeTruthy();
+		expect(within(dialog).getByText("Trần Bình")).toBeTruthy();
+		expect(within(dialog).getByText("Đã nộp · trễ hạn")).toBeTruthy();
+		expect(within(dialog).getByText("Tự chấm · 5/10")).toBeTruthy();
+		expect(within(dialog).getByText("Lê Chi")).toBeTruthy();
+		expect(within(dialog).getByText("Đã nộp")).toBeTruthy();
+		expect(within(dialog).queryByText("Tự chấm · 0/0")).toBeNull();
+		expect(within(dialog).getByText("Phạm Dũng")).toBeTruthy();
+
+		const viewLink = within(dialog).getByRole("link", {
+			name: "Xem bài làm của Nguyễn An",
+		}) as HTMLAnchorElement;
+		expect(viewLink.getAttribute("href")).toBe(
+			"/grading/att-1?from=study-pack",
+		);
+	});
+
+	it("opens submissions modal from Xem danh sách on 0-submission rows and retries on error", async () => {
+		mockFetchClassStudyPacks.mockResolvedValue({
+			packs: [sampleActiveClassPack],
+			holidays: [],
+		});
+		mockFetchStudyPacks.mockResolvedValue({
+			packs: [sampleReadyPack],
+		});
+		mockFetchClassStudyPackAssignmentSubmissions
+			.mockRejectedValueOnce(new Error("network"))
+			.mockResolvedValueOnce({
+				assignmentId: "ca-2",
+				due: "2026-11-03",
+				dueAt: "2026-11-03T10:00:00.000Z",
+				targets: [
+					{
+						studentId: "st-4",
+						studentName: "Phạm Dũng",
+						submittedAt: null,
+						isLate: false,
+						attemptId: null,
+						correctCount: null,
+						totalQuestions: null,
+					},
+				],
+			});
+
+		render(<ClassStudyPackSection classId="cl-1" />);
+
+		fireEvent.click(
+			await screen.findByRole("button", {
+				name: "Xem danh sách nộp bài Reading: Passage 1 TFNG",
+			}),
+		);
+
+		const dialog = await screen.findByRole("dialog", {
+			name: "Ngày 2 — 03/11/2026",
+		});
+		expect(
+			await within(dialog).findByText("Không tải được danh sách bài nộp."),
+		).toBeTruthy();
+
+		fireEvent.click(within(dialog).getByRole("button", { name: "Thử lại" }));
+		expect(await within(dialog).findByText("Phạm Dũng")).toBeTruthy();
+	});
+
+	it("auto-opens modal once when initialAssignmentId matches and does not reopen after close", async () => {
+		mockFetchClassStudyPacks.mockResolvedValue({
+			packs: [sampleActiveClassPack],
+			holidays: [],
+		});
+		mockFetchStudyPacks.mockResolvedValue({
+			packs: [sampleReadyPack],
+		});
+		mockFetchClassStudyPackAssignmentSubmissions.mockResolvedValue({
+			assignmentId: "ca-1",
+			due: "2026-11-01",
+			dueAt: "2026-11-01T10:00:00.000Z",
+			targets: [],
+		});
+
+		render(<ClassStudyPackSection classId="cl-1" initialAssignmentId="ca-1" />);
+
+		const dialog = await screen.findByRole("dialog", {
+			name: "Ngày 1 — 01/11/2026",
+		});
+		expect(dialog).toBeTruthy();
+
+		fireEvent.click(within(dialog).getByRole("button", { name: "Đóng" }));
+		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+		expect(mockFetchClassStudyPackAssignmentSubmissions).toHaveBeenCalledTimes(
+			1,
 		);
 	});
 });
