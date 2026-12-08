@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
 	cleanup,
 	fireEvent,
@@ -48,6 +49,26 @@ import { Route } from "./profile";
 const Profile = (Route as unknown as { component: () => React.ReactNode })
 	.component;
 
+function renderProfile() {
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+	const view = render(
+		<QueryClientProvider client={client}>
+			<Profile />
+		</QueryClientProvider>,
+	);
+	return {
+		...view,
+		rerenderProfile: () =>
+			view.rerender(
+				<QueryClientProvider client={client}>
+					<Profile />
+				</QueryClientProvider>,
+			),
+	};
+}
+
 function signIn(user: Record<string, unknown> = {}) {
 	routerState.routeContext = {
 		session: {
@@ -85,7 +106,7 @@ function saveName(name: string) {
 
 describe("profile name", () => {
 	it("saves the trimmed name and refreshes the session", async () => {
-		render(<Profile />);
+		renderProfile();
 		saveName("  Cô Lan Anh  ");
 		await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(1));
 		expect(auth.updateUser).toHaveBeenCalledWith({ name: "Cô Lan Anh" });
@@ -96,7 +117,7 @@ describe("profile name", () => {
 		auth.updateUser.mockResolvedValue({
 			error: { message: "Tên hiển thị không hợp lệ.", statusText: "" },
 		});
-		render(<Profile />);
+		renderProfile();
 		saveName("Cô Lan Anh");
 		await waitFor(() =>
 			expect(toast.error).toHaveBeenCalledWith("Tên hiển thị không hợp lệ."),
@@ -109,7 +130,7 @@ describe("profile name", () => {
 	});
 
 	it("rejects a name shorter than 2 characters before calling the server", () => {
-		render(<Profile />);
+		renderProfile();
 		saveName(" A ");
 		expect(toast.error).toHaveBeenCalledWith(
 			"Tên hiển thị phải từ 2 đến 100 ký tự.",
@@ -118,9 +139,9 @@ describe("profile name", () => {
 	});
 
 	it("follows a rename that arrives through the session", () => {
-		const view = render(<Profile />);
+		const view = renderProfile();
 		signIn({ name: "Tên từ tab khác" });
-		view.rerender(<Profile />);
+		view.rerenderProfile();
 		expect(
 			(screen.getByTestId("profile-name-input") as HTMLInputElement).value,
 		).toBe("Tên từ tab khác");
@@ -130,7 +151,7 @@ describe("profile name", () => {
 describe("Google OAuth return", () => {
 	it("explains the error code from the callback and clears it from the URL path", async () => {
 		routerState.search = { error: "email_doesn't_match" };
-		render(<Profile />);
+		renderProfile();
 		await waitFor(() =>
 			expect(toast.error).toHaveBeenCalledWith(
 				"Email Google không khớp email của tài khoản hiện tại.",
@@ -151,7 +172,7 @@ describe("Google link card", () => {
 			data: [{ providerId: "credential" }, { providerId: "google" }],
 			error: null,
 		});
-		render(<Profile />);
+		renderProfile();
 		expect(await screen.findByText("Đã kết nối")).toBeTruthy();
 		expect(screen.queryByRole("button", { name: "Kết nối Google" })).toBeNull();
 	});
@@ -162,7 +183,7 @@ describe("Google link card", () => {
 			data: [{ providerId: "credential" }],
 			error: null,
 		});
-		render(<Profile />);
+		renderProfile();
 		fireEvent.click(
 			await screen.findByRole("button", { name: "Kết nối Google" }),
 		);
@@ -179,7 +200,7 @@ describe("Google link card", () => {
 		auth.linkSocial.mockResolvedValue({
 			error: { message: "Google tạm thời không phản hồi.", statusText: "" },
 		});
-		render(<Profile />);
+		renderProfile();
 		fireEvent.click(
 			await screen.findByRole("button", { name: "Kết nối Google" }),
 		);
@@ -206,14 +227,14 @@ describe("Google link card", () => {
 			data: [{ providerId: "google" }],
 			error: null,
 		});
-		render(<Profile />);
+		renderProfile();
 		expect(await screen.findByText("Mất kết nối.")).toBeTruthy();
 		fireEvent.click(screen.getByRole("button", { name: "Thử lại" }));
 		expect(await screen.findByText("Đã kết nối")).toBeTruthy();
 	});
 
 	it("sits right before the bank link panel", async () => {
-		render(<Profile />);
+		renderProfile();
 		const google = await screen.findByText("Liên kết tài khoản Google");
 		const bank = screen.getByTestId("bank-link-panel");
 		expect(
@@ -232,7 +253,7 @@ describe("avatar upload", () => {
 	}
 
 	it("uploads the resized image and refreshes the session", async () => {
-		render(<Profile />);
+		renderProfile();
 		pick(jpeg());
 		await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(1));
 		expect(auth.updateUser).toHaveBeenCalledWith({
@@ -242,7 +263,7 @@ describe("avatar upload", () => {
 	});
 
 	it("clears the picker so choosing the same file again uploads again", async () => {
-		render(<Profile />);
+		renderProfile();
 		const input = screen.getByTestId("avatar-input") as HTMLInputElement;
 		// jsdom cannot hold a real file selection, so record what the handler
 		// writes: a browser only fires change again once the value is cleared.
@@ -263,7 +284,7 @@ describe("avatar upload", () => {
 		auth.updateUser.mockResolvedValue({
 			error: { message: "Ảnh vượt giới hạn.", statusText: "" },
 		});
-		render(<Profile />);
+		renderProfile();
 		pick(jpeg());
 		await waitFor(() =>
 			expect(toast.error).toHaveBeenCalledWith("Ảnh vượt giới hạn."),
@@ -273,7 +294,7 @@ describe("avatar upload", () => {
 	});
 
 	it("refuses an unsupported file type before uploading", () => {
-		render(<Profile />);
+		renderProfile();
 		pick(new File(["x"], "me.gif", { type: "image/gif" }));
 		expect(toast.error).toHaveBeenCalledWith(
 			"Ảnh phải ở định dạng JPEG, PNG hoặc WebP.",
@@ -283,7 +304,7 @@ describe("avatar upload", () => {
 
 	it("shows the current avatar image with its e2e hook", () => {
 		signIn({ image: "data:image/png;base64,iVBORw0KGgo=" });
-		render(<Profile />);
+		renderProfile();
 		expect(screen.getByTestId("profile-avatar").getAttribute("src")).toBe(
 			"data:image/png;base64,iVBORw0KGgo=",
 		);

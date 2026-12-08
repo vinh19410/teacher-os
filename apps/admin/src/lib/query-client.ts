@@ -1,4 +1,4 @@
-import { QueryCache, QueryClient } from "@tanstack/react-query";
+import { MutationCache, QueryCache, QueryClient } from "@tanstack/react-query";
 import { authClient } from "@/lib/auth-client";
 import { validateReturnUrl } from "@/lib/validate-return-url";
 
@@ -86,6 +86,7 @@ export function reauth(): void {
 			}
 		}
 		if (epoch !== reauthEpoch || typeof window === "undefined") return;
+		adminQueryClient.clear();
 		window.location.assign(targetUrl);
 	})();
 }
@@ -103,6 +104,13 @@ export function createAdminQueryClient(): QueryClient {
 			},
 		},
 		queryCache: new QueryCache({
+			onError: (error) => {
+				if (isHttpError(error) && error.status === 401) {
+					reauth();
+				}
+			},
+		}),
+		mutationCache: new MutationCache({
 			onError: (error) => {
 				if (isHttpError(error) && error.status === 401) {
 					reauth();

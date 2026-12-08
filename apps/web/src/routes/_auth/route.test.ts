@@ -433,4 +433,54 @@ describe("_auth route beforeLoad guard", () => {
 			resetRoleBlockedForTest();
 		}
 	});
+
+	it("clears QueryClient on non-preload unauthenticated, wrong-role, and cross-account beforeLoad", async () => {
+		const { getAppQueryClient, resetAppQueryClientForTest } = await import(
+			"@/lib/query-client"
+		);
+		try {
+			resetAppQueryClientForTest();
+			const qc = getAppQueryClient();
+
+			// Preload with null session preserves warm cache (no premature clear on hover)
+			qc.setQueryData(["warm"], { a: 1 });
+			mockGetCachedSession.mockResolvedValueOnce({ data: null });
+			await expect(
+				callBeforeLoad({ preload: true } as Partial<BeforeLoadContext>),
+			).rejects.toMatchObject({ options: { reloadDocument: true } });
+			expect(qc.getQueryData(["warm"])).toEqual({ a: 1 });
+
+			// Non-preload with null session clears QueryClient
+			mockGetCachedSession.mockResolvedValueOnce({ data: null });
+			await expect(callBeforeLoad({})).rejects.toMatchObject({
+				options: { reloadDocument: true },
+			});
+			expect(qc.getQueryData(["warm"])).toBeUndefined();
+
+			// Wrong role clears QueryClient
+			qc.setQueryData(["warm"], { a: 2 });
+			mockGetCachedSession.mockResolvedValueOnce({
+				data: { user: { id: "u-stu", role: "student" } },
+			});
+			await expect(callBeforeLoad({})).rejects.toMatchObject({
+				options: { reloadDocument: true },
+			});
+			expect(qc.getQueryData(["warm"])).toBeUndefined();
+
+			// Teacher A -> seed cache -> Teacher B triggers QueryClient clear
+			mockGetCachedSession.mockResolvedValueOnce({
+				data: { user: { id: "u-t1", role: "teacher" } },
+			});
+			await callBeforeLoad({});
+			qc.setQueryData(["teacher-a-cache"], { secret: "a" });
+
+			mockGetCachedSession.mockResolvedValueOnce({
+				data: { user: { id: "u-t2", role: "teacher" } },
+			});
+			await callBeforeLoad({});
+			expect(qc.getQueryData(["teacher-a-cache"])).toBeUndefined();
+		} finally {
+			resetAppQueryClientForTest();
+		}
+	});
 });

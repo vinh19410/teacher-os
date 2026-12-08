@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
 
-import type { StudyPackDetailView } from "@teacher-os/api/contracts";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type {
+	StudyPackDetailView,
+	StudyPackSummaryView,
+} from "@teacher-os/api/contracts";
 import {
 	cleanup,
 	fireEvent,
@@ -8,6 +12,7 @@ import {
 	screen,
 	waitFor,
 } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { StudyPackEditorModal } from "./study-pack-editor-modal";
 
@@ -15,12 +20,35 @@ const mockUpdateStudyPack = vi.fn();
 const mockCreateStudyPack = vi.fn();
 const mockFetchStudyPackDetail = vi.fn();
 
-vi.mock("@/lib/repos/study-pack", () => ({
-	updateStudyPack: (...args: unknown[]) => mockUpdateStudyPack(...args),
-	createStudyPack: (...args: unknown[]) => mockCreateStudyPack(...args),
-	fetchStudyPackDetail: (...args: unknown[]) =>
-		mockFetchStudyPackDetail(...args),
-}));
+vi.mock("@/lib/repos/study-pack", async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import("@/lib/repos/study-pack")>();
+	return {
+		...actual,
+		updateStudyPack: (...args: unknown[]) => mockUpdateStudyPack(...args),
+		createStudyPack: (...args: unknown[]) => mockCreateStudyPack(...args),
+		fetchStudyPackDetail: (...args: unknown[]) =>
+			mockFetchStudyPackDetail(...args),
+		studyPackDetailQueryOptions: (packId: string) => ({
+			queryKey: actual.studyPackDetailQueryKey(packId),
+			queryFn: () => mockFetchStudyPackDetail(packId),
+			staleTime: actual.STUDY_PACK_STALE_TIME_MS,
+		}),
+	};
+});
+
+function createEditorTestClient() {
+	return new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+}
+
+function renderModal(ui: ReactNode, client = createEditorTestClient()) {
+	return {
+		client,
+		...render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>),
+	};
+}
 
 const mockStore = vi.hoisted(() => ({
 	data: {
@@ -88,13 +116,15 @@ describe("StudyPackEditorModal (#720)", () => {
 		});
 		const onSaved = vi.fn();
 
-		const { rerender } = render(
+		const editorClient = createEditorTestClient();
+		const { rerender } = renderModal(
 			<StudyPackEditorModal
 				open={true}
 				onClose={vi.fn()}
 				editingPack={editingPack}
 				onSaved={onSaved}
 			/>,
+			editorClient,
 		);
 
 		const titleInput = screen.getByLabelText(
@@ -104,12 +134,14 @@ describe("StudyPackEditorModal (#720)", () => {
 
 		// Rerender with a new object identity for the same pack ID: unsaved title must survive
 		rerender(
-			<StudyPackEditorModal
-				open={true}
-				onClose={vi.fn()}
-				editingPack={{ ...editingPack }}
-				onSaved={onSaved}
-			/>,
+			<QueryClientProvider client={editorClient}>
+				<StudyPackEditorModal
+					open={true}
+					onClose={vi.fn()}
+					editingPack={{ ...editingPack }}
+					onSaved={onSaved}
+				/>
+			</QueryClientProvider>,
 		);
 		expect(
 			(screen.getByLabelText(/Tiêu đề Self Study Plan/) as HTMLInputElement)
@@ -150,5 +182,52 @@ describe("StudyPackEditorModal (#720)", () => {
 				],
 			});
 		});
+	});
+
+	it("reuses warm study-pack-detail cache without calling fetchStudyPackDetail when editing from summary", async () => {
+		const client = createEditorTestClient();
+		await client.fetchQuery({
+			queryKey: ["study-pack-detail", "pack-1"],
+			queryFn: async () => ({ pack: editingPack }),
+			staleTime: 60_000,
+		});
+
+		const summaryPack: StudyPackSummaryView = {
+			id: editingPack.id,
+			orgId: editingPack.orgId,
+			scope: editingPack.scope,
+			sourcePackId: editingPack.sourcePackId,
+			title: editingPack.title,
+			description: editingPack.description,
+			level: editingPack.level,
+			status: editingPack.status,
+			dayCount: editingPack.dayCount,
+			itemCount: editingPack.itemCount,
+			createdAt: editingPack.createdAt,
+			updatedAt: editingPack.updatedAt,
+		};
+
+		renderModal(
+			<StudyPackEditorModal
+				open={true}
+				onClose={vi.fn()}
+				editingPack={summaryPack}
+				onSaved={vi.fn()}
+			/>,
+			client,
+		);
+
+		expect(
+			(screen.getByLabelText(/Tiêu đề Self Study Plan/) as HTMLInputElement)
+				.value,
+		).toBe("Bộ đề gốc");
+		expect(
+			(
+				screen.getByLabelText(
+					"Ngày học cho Reading: Urban Trees",
+				) as HTMLInputElement
+			).value,
+		).toBe("2");
+		expect(mockFetchStudyPackDetail).not.toHaveBeenCalled();
 	});
 });

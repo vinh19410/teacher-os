@@ -4,6 +4,7 @@ import { WrongRoleNotice } from "@teacher-os/ui/components/wrong-role-notice";
 import { BookOpenText, LogOut, Video } from "lucide-react";
 import { toast } from "sonner";
 import { authClient } from "@/lib/auth-client";
+import { adminQueryClient } from "@/lib/query-client";
 
 const NAV_ITEMS = [
 	{
@@ -29,6 +30,8 @@ export function AdminShell() {
 			toast.error("Không đăng xuất được. Vui lòng thử lại.");
 			return;
 		}
+		authClient.clearSessionCache?.();
+		adminQueryClient.clear();
 		window.location.assign("/login");
 	};
 

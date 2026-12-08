@@ -5,7 +5,18 @@ import Loader from "./components/loader";
 import NotFoundPage from "./components/not-found";
 import { routeTree } from "./routeTree.gen";
 
-const queryClient = new QueryClient();
+const queryClient = new QueryClient({
+	defaultOptions: {
+		queries: {
+			staleTime: 60_000,
+			gcTime: 5 * 60_000,
+			refetchOnWindowFocus: false,
+			refetchOnReconnect: false,
+			retry: false,
+			networkMode: "offlineFirst",
+		},
+	},
+});
 
 const router = createRouter({
 	routeTree,

@@ -1,5 +1,6 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { ACCOUNT_ERROR_CODES } from "@teacher-os/api/contracts";
+import { useSyncExternalStore } from "react";
 import { StudentPageGate } from "@/components/layout/student-page-gate";
 import Loader from "@/components/loader";
 import { StudentErrorView } from "@/components/overview/student-error-view";
@@ -8,7 +9,11 @@ import {
 	StudentScheduleView,
 } from "@/components/schedule/student-schedule-view";
 import { isHttpError } from "@/lib/query-client";
-import { useStudentSchedule } from "@/lib/repos/student";
+import { useStudentMe, useStudentSchedule } from "@/lib/repos/student";
+import {
+	getActiveStudentOrgId,
+	subscribeActiveStudentOrg,
+} from "@/lib/student-org-storage";
 
 export interface ScheduleSearch {
 	tab?: ScheduleTab;
@@ -32,15 +37,29 @@ export const Route = createFileRoute("/_auth/schedule")({
 	component: StudentSchedulePage,
 });
 
-function StudentSchedulePage() {
+export function StudentSchedulePage() {
 	const { session } = Route.useRouteContext();
 	const sessionEmail = session?.data?.user?.email;
 	const { tab, classId } = Route.useSearch();
 	const navigate = useNavigate();
 
+	const meQuery = useStudentMe();
+	const activeOrgId = useSyncExternalStore(
+		subscribeActiveStudentOrg,
+		getActiveStudentOrgId,
+		getActiveStudentOrgId,
+	);
+	const isOrgAligned =
+		!activeOrgId || meQuery.data?.student.orgId === activeOrgId;
+	const resolvedOrgId = activeOrgId ?? meQuery.data?.student.orgId;
+
 	const scheduleQuery = useStudentSchedule({
-		refetchOnMount: "always",
-		refetchOnWindowFocus: "always",
+		enabled:
+			isOrgAligned && meQuery.data?.student.onboardingCompletedAt != null,
+		orgIdOverride: resolvedOrgId,
+		staleTime: 30_000,
+		refetchOnMount: true,
+		refetchOnWindowFocus: true,
 	});
 
 	const handleTabChange = (newTab: ScheduleTab) => {
@@ -72,7 +91,7 @@ function StudentSchedulePage() {
 					return <Loader />;
 				}
 
-				if (scheduleQuery.error) {
+				if (scheduleQuery.error && !scheduleQuery.data) {
 					const err = scheduleQuery.error;
 					const code = isHttpError(err) ? err.code : undefined;
 					if (code === ACCOUNT_ERROR_CODES.TEACHER_ON_STUDENT_PORTAL) {

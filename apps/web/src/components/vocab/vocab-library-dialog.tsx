@@ -1,16 +1,17 @@
-import type {
-	VocabLibraryCourse,
-	VocabLibraryDeck,
-} from "@teacher-os/api/contracts";
+import { useQuery } from "@tanstack/react-query";
+import type { VocabLibraryCourse } from "@teacher-os/api/contracts";
 import { BackButton } from "@teacher-os/ui/components/back-button";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
 import { Tabs } from "@/components/ui/tabs";
 import { useData } from "@/lib/data-store";
-import { getApiBaseUrl } from "@/lib/repos/api-base-url";
+import {
+	vocabLibraryCourseDecksQueryOptions,
+	vocabLibraryCoursesQueryOptions,
+} from "@/lib/repos/vocab-library";
 import {
 	isVocabDeckOversized,
 	MAX_VOCAB_CLONE_STATEMENTS_PER_BATCH,
@@ -73,14 +74,11 @@ export function VocabLibraryDialog({
 
 	const [activeTab, setActiveTab] = useState<DialogTab>("library");
 	const [step, setStep] = useState<"courses" | "decks">("courses");
-	const [courses, setCourses] = useState<VocabLibraryCourse[]>([]);
 	const [selectedCourse, setSelectedCourse] =
 		useState<VocabLibraryCourse | null>(null);
-	const [decks, setDecks] = useState<VocabLibraryDeck[]>([]);
-	const [coursesLoading, setCoursesLoading] = useState(false);
-	const [coursesError, setCoursesError] = useState(false);
-	const [decksLoading, setDecksLoading] = useState(false);
-	const [decksError, setDecksError] = useState(false);
+	const [pendingAutoSelectCourseId, setPendingAutoSelectCourseId] = useState<
+		string | null
+	>(null);
 	const [groupByCourse, setGroupByCourse] = useState(true);
 
 	const [courseQuery, setCourseQuery] = useState("");
@@ -96,16 +94,79 @@ export function VocabLibraryDialog({
 	);
 	const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
-	const coursesReqSeqRef = useRef(0);
-	const decksReqSeqRef = useRef(0);
-	const activeTabRef = useRef<DialogTab>(activeTab);
-	const stepRef = useRef<"courses" | "decks">(step);
 	const existingLibraryDeckIdsRef = useRef<ReadonlySet<string>>(
 		existingLibraryDeckIds,
 	);
-	activeTabRef.current = activeTab;
-	stepRef.current = step;
 	existingLibraryDeckIdsRef.current = existingLibraryDeckIds;
+
+	const selectedCourseId = selectedCourse?.id ?? null;
+
+	const coursesQuery = useQuery({
+		...vocabLibraryCoursesQueryOptions(),
+		enabled: open,
+	});
+	const courses = useMemo(
+		() => coursesQuery.data?.courses ?? [],
+		[coursesQuery.data?.courses],
+	);
+	const coursesLoading =
+		coursesQuery.isPending || (coursesQuery.isFetching && coursesQuery.isError);
+	const coursesError = coursesQuery.isError;
+
+	const decksQuery = useQuery({
+		...vocabLibraryCourseDecksQueryOptions(selectedCourseId ?? ""),
+		enabled:
+			open &&
+			activeTab === "library" &&
+			step === "decks" &&
+			selectedCourseId !== null,
+	});
+	const decks = useMemo(
+		() => (step === "decks" ? (decksQuery.data?.decks ?? []) : []),
+		[step, decksQuery.data?.decks],
+	);
+	const decksLoading =
+		decksQuery.isPending || (decksQuery.isFetching && decksQuery.isError);
+	const decksError = decksQuery.isError;
+
+	useEffect(() => {
+		if (
+			!open ||
+			activeTab !== "library" ||
+			step !== "decks" ||
+			pendingAutoSelectCourseId === null ||
+			pendingAutoSelectCourseId !== selectedCourseId ||
+			!decksQuery.isSuccess ||
+			decksQuery.isFetching ||
+			decksQuery.data === undefined
+		) {
+			return;
+		}
+		const loaded = decksQuery.data.decks ?? [];
+		const existingIds = existingLibraryDeckIdsRef.current;
+		const selectable = loaded.filter(
+			(d) => !existingIds.has(d.id) && !isVocabDeckOversized(d.wordCount),
+		);
+		setSelectedDecks(new Map(selectable.map((d) => [d.id, d.wordCount])));
+		if (loaded.length > 0 && selectable.length === 0) {
+			setStatusNotice(
+				isHubMode
+					? "Tất cả bài học trong khóa này đã có trong hub hoặc vượt giới hạn."
+					: "Tất cả bài học trong khóa này đã có trong lớp hoặc vượt giới hạn.",
+			);
+		}
+		setPendingAutoSelectCourseId(null);
+	}, [
+		open,
+		activeTab,
+		step,
+		pendingAutoSelectCourseId,
+		selectedCourseId,
+		decksQuery.isSuccess,
+		decksQuery.isFetching,
+		decksQuery.data,
+		isHubMode,
+	]);
 
 	const targetTeacherDecks = useMemo(
 		() =>
@@ -131,83 +192,12 @@ export function VocabLibraryDialog({
 		return ids;
 	}, [data.vocabDecks, targetClassId, teacherTargetProvenance]);
 
-	const loadCourses = useCallback(async () => {
-		const seq = ++coursesReqSeqRef.current;
-		setCoursesLoading(true);
-		setCoursesError(false);
-		try {
-			const res = await fetch(
-				`${getApiBaseUrl()}/api/kernel/vocab-library/courses`,
-				{ credentials: "include" },
-			);
-			if (!res.ok) throw new Error(`HTTP ${res.status}`);
-			const body = (await res.json()) as { courses: VocabLibraryCourse[] };
-			if (seq !== coursesReqSeqRef.current) return;
-			setCourses(body.courses ?? []);
-		} catch {
-			if (seq !== coursesReqSeqRef.current) return;
-			setCoursesError(true);
-		} finally {
-			if (seq === coursesReqSeqRef.current) {
-				setCoursesLoading(false);
-			}
-		}
-	}, []);
-
-	const loadDecks = useCallback(
-		async (courseId: string, opts?: { autoSelectAvailable?: boolean }) => {
-			const seq = ++decksReqSeqRef.current;
-			setDecksLoading(true);
-			setDecksError(false);
-			try {
-				const res = await fetch(
-					`${getApiBaseUrl()}/api/kernel/vocab-library/courses/${courseId}/decks`,
-					{ credentials: "include" },
-				);
-				if (!res.ok) throw new Error(`HTTP ${res.status}`);
-				const body = (await res.json()) as { decks: VocabLibraryDeck[] };
-				if (seq !== decksReqSeqRef.current) return;
-				const loaded = body.decks ?? [];
-				setDecks(loaded);
-				if (
-					opts?.autoSelectAvailable &&
-					activeTabRef.current === "library" &&
-					stepRef.current === "decks"
-				) {
-					const existingIds = existingLibraryDeckIdsRef.current;
-					const selectable = loaded.filter(
-						(d) => !existingIds.has(d.id) && !isVocabDeckOversized(d.wordCount),
-					);
-					setSelectedDecks(new Map(selectable.map((d) => [d.id, d.wordCount])));
-					if (loaded.length > 0 && selectable.length === 0) {
-						setStatusNotice(
-							isHubMode
-								? "Tất cả bài học trong khóa này đã có trong hub hoặc vượt giới hạn."
-								: "Tất cả bài học trong khóa này đã có trong lớp hoặc vượt giới hạn.",
-						);
-					}
-				}
-			} catch {
-				if (seq !== decksReqSeqRef.current) return;
-				setDecksError(true);
-			} finally {
-				if (seq === decksReqSeqRef.current) {
-					setDecksLoading(false);
-				}
-			}
-		},
-		[isHubMode],
-	);
-
 	useEffect(() => {
 		if (!open) return;
-		decksReqSeqRef.current += 1;
 		setActiveTab("library");
 		setStep("courses");
 		setSelectedCourse(null);
-		setDecks([]);
-		setDecksLoading(false);
-		setDecksError(false);
+		setPendingAutoSelectCourseId(null);
 		setGroupByCourse(true);
 		setCourseQuery("");
 		setDeckQueryInput("");
@@ -216,8 +206,7 @@ export function VocabLibraryDialog({
 		setStatusNotice(null);
 		setCloneProgress(null);
 		setSubmitting(false);
-		void loadCourses();
-	}, [open, loadCourses]);
+	}, [open]);
 
 	// Automatically prune IDs that already arrived at destination after snapshot refresh
 	useEffect(() => {
@@ -321,9 +310,8 @@ export function VocabLibraryDialog({
 		if (submitting) return;
 		if (nextTabId !== "library" && nextTabId !== "teacher") return;
 		if (nextTabId === activeTab) return;
-		decksReqSeqRef.current += 1;
 		setActiveTab(nextTabId);
-		setDecksLoading(false);
+		setPendingAutoSelectCourseId(null);
 		setSelectedDecks(new Map());
 		setCloneProgress(null);
 		setStatusNotice(null);
@@ -334,15 +322,14 @@ export function VocabLibraryDialog({
 		autoSelectAvailable: boolean,
 	) => {
 		if (submitting) return;
-		stepRef.current = "decks";
 		setSelectedCourse(course);
 		setStep("decks");
+		setPendingAutoSelectCourseId(autoSelectAvailable ? course.id : null);
 		setGroupByCourse(true);
 		setDeckQueryInput("");
 		setDebouncedDeckQuery("");
 		setSelectedDecks(new Map());
 		setStatusNotice(null);
-		void loadDecks(course.id, { autoSelectAvailable });
 	};
 
 	const handleSelectCourse = (course: VocabLibraryCourse) => {
@@ -355,12 +342,9 @@ export function VocabLibraryDialog({
 
 	const handleBackToCourses = () => {
 		if (submitting) return;
-		decksReqSeqRef.current += 1;
 		setStep("courses");
 		setSelectedCourse(null);
-		setDecks([]);
-		setDecksLoading(false);
-		setDecksError(false);
+		setPendingAutoSelectCourseId(null);
 		setDeckQueryInput("");
 		setDebouncedDeckQuery("");
 		setSelectedDecks(new Map());
@@ -678,7 +662,7 @@ export function VocabLibraryDialog({
 									size="sm"
 									variant="secondary"
 									type="button"
-									onClick={() => void loadCourses()}
+									onClick={() => void coursesQuery.refetch()}
 								>
 									Thử lại
 								</Button>
@@ -809,9 +793,7 @@ export function VocabLibraryDialog({
 									variant="secondary"
 									type="button"
 									onClick={() =>
-										selectedCourse
-											? void loadDecks(selectedCourse.id)
-											: undefined
+										selectedCourse ? void decksQuery.refetch() : undefined
 									}
 								>
 									Thử lại

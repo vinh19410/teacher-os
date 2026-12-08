@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type {
 	ClassStudyPackAssignmentSubmissionsResponse,
 	ClassStudyPacksResponse,
@@ -13,6 +14,7 @@ import {
 	waitFor,
 	within,
 } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	buildStudyPackSchedulePreview,
@@ -52,27 +54,71 @@ vi.mock("@tanstack/react-router", async () =>
 	(await import("@/test/router-mock")).routerMock(),
 );
 
-vi.mock("@/lib/repos/study-pack", () => ({
-	fetchClassStudyPacks: (...args: [string]) =>
-		mockFetchClassStudyPacks(...args),
-	fetchStudyPacks: () => mockFetchStudyPacks(),
-	assignStudyPackToClass: (
-		...args: [
-			string,
-			{
-				packId: string;
-				startDate: string;
-				releaseTime: string;
-				dueTime: string;
-			},
-		]
-	) => mockAssignStudyPackToClass(...args),
-	cancelClassStudyPack: (...args: [string, string]) =>
-		mockCancelClassStudyPack(...args),
-	fetchClassStudyPackAssignmentSubmissions: (
-		...args: [string, string, AbortSignal?]
-	) => mockFetchClassStudyPackAssignmentSubmissions(...args),
-}));
+vi.mock("@/lib/repos/study-pack", async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import("@/lib/repos/study-pack")>();
+	return {
+		...actual,
+		fetchClassStudyPacks: (...args: [string]) =>
+			mockFetchClassStudyPacks(...args),
+		fetchStudyPacks: () => mockFetchStudyPacks(),
+		studyPacksQueryOptions: () => ({
+			queryKey: actual.studyPacksQueryKey,
+			queryFn: () => mockFetchStudyPacks(),
+			staleTime: actual.STUDY_PACK_STALE_TIME_MS,
+		}),
+		classStudyPacksQueryOptions: (classId: string) => ({
+			queryKey: actual.classStudyPacksQueryKey(classId),
+			queryFn: () => mockFetchClassStudyPacks(classId),
+			staleTime: actual.STUDY_PACK_STALE_TIME_MS,
+		}),
+		classStudyPackSubmissionsQueryOptions: (
+			classId: string,
+			assignmentId: string,
+		) => ({
+			queryKey: actual.classStudyPackSubmissionsQueryKey(classId, assignmentId),
+			queryFn: ({ signal }: { signal?: AbortSignal }) =>
+				mockFetchClassStudyPackAssignmentSubmissions(
+					classId,
+					assignmentId,
+					signal,
+				),
+			staleTime: actual.STUDY_PACK_SUBMISSIONS_STALE_TIME_MS,
+		}),
+		assignStudyPackToClass: (
+			...args: [
+				string,
+				{
+					packId: string;
+					startDate: string;
+					releaseTime: string;
+					dueTime: string;
+				},
+			]
+		) => mockAssignStudyPackToClass(...args),
+		cancelClassStudyPack: (...args: [string, string]) =>
+			mockCancelClassStudyPack(...args),
+		fetchClassStudyPackAssignmentSubmissions: (
+			...args: [string, string, AbortSignal?]
+		) => mockFetchClassStudyPackAssignmentSubmissions(...args),
+	};
+});
+
+function createTestQueryClient() {
+	return new QueryClient({
+		defaultOptions: { queries: { retry: false } },
+	});
+}
+
+function renderWithClient(
+	ui: ReactNode,
+	client: QueryClient = createTestQueryClient(),
+) {
+	return {
+		client,
+		...render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>),
+	};
+}
 
 const sampleReadyPack: StudyPackSummaryView = {
 	id: "pack-1",
@@ -173,7 +219,7 @@ describe("ClassStudyPackSection", () => {
 			packs: [sampleReadyPack],
 		});
 
-		render(<ClassStudyPackSection classId="cl-1" />);
+		renderWithClient(<ClassStudyPackSection classId="cl-1" />);
 
 		expect(
 			await screen.findByText("Chưa gán Self Study Plan nào cho lớp này"),
@@ -196,7 +242,7 @@ describe("ClassStudyPackSection", () => {
 			holidays: [{ date: "2026-11-02", name: "Nghỉ lễ trung tâm" }],
 		});
 
-		render(<ClassStudyPackSection classId="cl-1" />);
+		renderWithClient(<ClassStudyPackSection classId="cl-1" />);
 
 		await screen.findByText("Chưa gán Self Study Plan nào cho lớp này");
 		fireEvent.click(
@@ -256,7 +302,7 @@ describe("ClassStudyPackSection", () => {
 			holidays: [],
 		});
 
-		render(<ClassStudyPackSection classId="cl-1" />);
+		renderWithClient(<ClassStudyPackSection classId="cl-1" />);
 
 		const packLink = (await screen.findByRole("link", {
 			name: "Bộ đề Grammar & Reading 2 ngày",
@@ -300,7 +346,7 @@ describe("ClassStudyPackSection", () => {
 			}),
 		);
 
-		render(<ClassStudyPackSection classId="cl-1" />);
+		renderWithClient(<ClassStudyPackSection classId="cl-1" />);
 
 		await screen.findByText("Chưa gán Self Study Plan nào cho lớp này");
 		fireEvent.click(
@@ -384,7 +430,7 @@ describe("ClassStudyPackSection", () => {
 			],
 		});
 
-		render(<ClassStudyPackSection classId="cl-1" />);
+		renderWithClient(<ClassStudyPackSection classId="cl-1" />);
 
 		// Single-DOM: counts appear exactly once each
 		expect(await screen.findAllByText("3/5 đã nộp")).toHaveLength(1);
@@ -452,7 +498,7 @@ describe("ClassStudyPackSection", () => {
 				],
 			});
 
-		render(<ClassStudyPackSection classId="cl-1" />);
+		renderWithClient(<ClassStudyPackSection classId="cl-1" />);
 
 		fireEvent.click(
 			await screen.findByRole("button", {
@@ -486,7 +532,9 @@ describe("ClassStudyPackSection", () => {
 			targets: [],
 		});
 
-		render(<ClassStudyPackSection classId="cl-1" initialAssignmentId="ca-1" />);
+		renderWithClient(
+			<ClassStudyPackSection classId="cl-1" initialAssignmentId="ca-1" />,
+		);
 
 		const dialog = await screen.findByRole("dialog", {
 			name: "Ngày 1 — 01/11/2026",
@@ -497,6 +545,52 @@ describe("ClassStudyPackSection", () => {
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 		expect(mockFetchClassStudyPackAssignmentSubmissions).toHaveBeenCalledTimes(
 			1,
+		);
+	});
+
+	it("reuses React Query cache across tab unmount/remount and syncs classStudyPacks cache on cancel", async () => {
+		const cancelledResponse: ClassStudyPacksResponse = {
+			packs: [
+				{
+					...sampleActiveClassPack,
+					status: "cancelled",
+					cancelledAt: "2026-11-01T12:00:00.000Z",
+				},
+			],
+			holidays: [],
+		};
+		mockFetchClassStudyPacks.mockResolvedValue({
+			packs: [sampleActiveClassPack],
+			holidays: [],
+		});
+		mockFetchStudyPacks.mockResolvedValue({
+			packs: [sampleReadyPack],
+		});
+		mockCancelClassStudyPack.mockResolvedValue(cancelledResponse);
+
+		const client = createTestQueryClient();
+		const first = renderWithClient(
+			<ClassStudyPackSection classId="cl-1" />,
+			client,
+		);
+		await screen.findByText("Grammar: Thì hiện tại hoàn thành");
+		expect(mockFetchStudyPacks).toHaveBeenCalledTimes(1);
+		expect(mockFetchClassStudyPacks).toHaveBeenCalledTimes(1);
+
+		// Simulate switching tabs (unmount + remount within staleTime)
+		first.unmount();
+		renderWithClient(<ClassStudyPackSection classId="cl-1" />, client);
+		await screen.findByText("Grammar: Thì hiện tại hoàn thành");
+		expect(mockFetchStudyPacks).toHaveBeenCalledTimes(1);
+		expect(mockFetchClassStudyPacks).toHaveBeenCalledTimes(1);
+
+		// Cancelling updates shared ["class-study-packs", "cl-1"] cache immediately
+		fireEvent.click(
+			screen.getByRole("button", { name: "Huỷ Self Study Plan" }),
+		);
+		await screen.findByText("Đã huỷ");
+		expect(client.getQueryData(["class-study-packs", "cl-1"])).toEqual(
+			cancelledResponse,
 		);
 	});
 });

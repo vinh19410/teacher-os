@@ -1,10 +1,6 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import type {
-	ClassStudyPackAssignmentSubmissionsResponse,
-	ClassStudyPackAssignmentView,
-	ClassStudyPackView,
-	StudyPackSummaryView,
-} from "@teacher-os/api/contracts";
+import type { ClassStudyPackAssignmentView } from "@teacher-os/api/contracts";
 import {
 	formatObjectiveScore,
 	normalizeObjectiveScore,
@@ -38,9 +34,10 @@ import { initialsFromName } from "@/lib/initials";
 import {
 	assignStudyPackToClass,
 	cancelClassStudyPack,
-	fetchClassStudyPackAssignmentSubmissions,
-	fetchClassStudyPacks,
-	fetchStudyPacks,
+	classStudyPackSubmissionsQueryOptions,
+	classStudyPacksQueryKey,
+	classStudyPacksQueryOptions,
+	studyPacksQueryOptions,
 } from "@/lib/repos/study-pack";
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -109,15 +106,27 @@ export function ClassStudyPackSection({
 	initialAssignmentId?: string;
 	onConsumeInitialAssignment?: (assignmentId: string) => void;
 }) {
-	const [assignedPacks, setAssignedPacks] = useState<ClassStudyPackView[]>([]);
-	const [holidays, setHolidays] = useState<{ date: string; name: string }[]>(
-		[],
+	const queryClient = useQueryClient();
+	const classPacksQuery = useQuery(classStudyPacksQueryOptions(classId));
+	const availablePacksQuery = useQuery(studyPacksQueryOptions());
+
+	const assignedPacks = useMemo(
+		() => classPacksQuery.data?.packs ?? [],
+		[classPacksQuery.data?.packs],
 	);
-	const [availablePacks, setAvailablePacks] = useState<StudyPackSummaryView[]>(
-		[],
+	const holidays = useMemo(
+		() => classPacksQuery.data?.holidays ?? [],
+		[classPacksQuery.data?.holidays],
 	);
-	const [loading, setLoading] = useState(true);
-	const [error, setError] = useState<string | null>(null);
+	const availablePacks = useMemo(
+		() => availablePacksQuery.data?.packs ?? [],
+		[availablePacksQuery.data?.packs],
+	);
+	const loading = classPacksQuery.isPending || availablePacksQuery.isPending;
+	const error =
+		classPacksQuery.isError || availablePacksQuery.isError
+			? "Không tải được dữ liệu Self Study Plan của lớp. Vui lòng thử lại."
+			: null;
 
 	// Assign modal state
 	const [assignOpen, setAssignOpen] = useState(false);
@@ -132,11 +141,6 @@ export function ClassStudyPackSection({
 	// Submissions modal state
 	const [selectedAssignment, setSelectedAssignment] =
 		useState<ClassStudyPackAssignmentView | null>(null);
-	const [submissionsData, setSubmissionsData] =
-		useState<ClassStudyPackAssignmentSubmissionsResponse | null>(null);
-	const [submissionsLoading, setSubmissionsLoading] = useState(false);
-	const [submissionsError, setSubmissionsError] = useState<string | null>(null);
-	const [submissionsRetryNonce, setSubmissionsRetryNonce] = useState(0);
 	const consumedInitialAssignmentRef = useRef<string | null>(null);
 	const prevClassIdRef = useRef(classId);
 
@@ -145,11 +149,25 @@ export function ClassStudyPackSection({
 		[availablePacks],
 	);
 
+	const submissionsQuery = useQuery({
+		...classStudyPackSubmissionsQueryOptions(
+			classId,
+			selectedAssignment?.assignmentId ?? "",
+		),
+		enabled: selectedAssignment !== null,
+	});
+	const submissionsData = selectedAssignment
+		? (submissionsQuery.data ?? null)
+		: null;
+	const submissionsLoading =
+		selectedAssignment !== null && submissionsQuery.isPending;
+	const submissionsError =
+		selectedAssignment !== null && submissionsQuery.isError
+			? "Không tải được danh sách bài nộp."
+			: null;
+
 	const closeSubmissionsModal = useCallback(() => {
 		setSelectedAssignment(null);
-		setSubmissionsData(null);
-		setSubmissionsError(null);
-		setSubmissionsLoading(false);
 	}, []);
 
 	useEffect(() => {
@@ -175,58 +193,15 @@ export function ClassStudyPackSection({
 		}
 	}, [initialAssignmentId, loading, assignedPacks, onConsumeInitialAssignment]);
 
-	// biome-ignore lint/correctness/useExhaustiveDependencies: submissionsRetryNonce explicitly triggers retry
-	useEffect(() => {
-		if (!selectedAssignment) return;
-		const controller = new AbortController();
-		setSubmissionsLoading(true);
-		setSubmissionsError(null);
-		setSubmissionsData(null);
-
-		void fetchClassStudyPackAssignmentSubmissions(
-			classId,
-			selectedAssignment.assignmentId,
-			controller.signal,
-		)
-			.then((res) => {
-				if (controller.signal.aborted) return;
-				setSubmissionsData(res);
-				setSubmissionsLoading(false);
-			})
-			.catch(() => {
-				if (controller.signal.aborted) return;
-				setSubmissionsError("Không tải được danh sách bài nộp.");
-				setSubmissionsLoading(false);
-			});
-
-		return () => {
-			controller.abort();
-		};
-	}, [classId, selectedAssignment, submissionsRetryNonce]);
-
-	const loadData = useCallback(async () => {
-		setLoading(true);
-		setError(null);
-		try {
-			const [classRes, packsRes] = await Promise.all([
-				fetchClassStudyPacks(classId),
-				fetchStudyPacks(),
-			]);
-			setAssignedPacks(classRes.packs);
-			setHolidays(classRes.holidays);
-			setAvailablePacks(packsRes.packs);
-		} catch {
-			setError(
-				"Không tải được dữ liệu Self Study Plan của lớp. Vui lòng thử lại.",
-			);
-		} finally {
-			setLoading(false);
+	const retryLoadData = useCallback(async () => {
+		const tasks: Promise<unknown>[] = [];
+		if (classPacksQuery.isError) tasks.push(classPacksQuery.refetch());
+		if (availablePacksQuery.isError) tasks.push(availablePacksQuery.refetch());
+		if (tasks.length === 0) {
+			tasks.push(classPacksQuery.refetch(), availablePacksQuery.refetch());
 		}
-	}, [classId]);
-
-	useEffect(() => {
-		void loadData();
-	}, [loadData]);
+		await Promise.all(tasks);
+	}, [classPacksQuery, availablePacksQuery]);
 
 	useEffect(() => {
 		if (!selectedPackId && readyPacks.length > 0) {
@@ -280,8 +255,7 @@ export function ClassStudyPackSection({
 				releaseTime,
 				dueTime,
 			});
-			setAssignedPacks(res.packs);
-			setHolidays(res.holidays);
+			queryClient.setQueryData(classStudyPacksQueryKey(classId), res);
 			setAssignOpen(false);
 			toast.success("Đã gán Self Study Plan cho lớp.");
 		} catch (err) {
@@ -295,12 +269,9 @@ export function ClassStudyPackSection({
 				setFormError(
 					"Self Study Plan này vừa bị huỷ. Vui lòng kiểm tra lại danh sách.",
 				);
-				fetchClassStudyPacks(classId)
-					.then((fresh) => {
-						setAssignedPacks(fresh.packs);
-						setHolidays(fresh.holidays);
-					})
-					.catch(() => {});
+				void queryClient.invalidateQueries({
+					queryKey: classStudyPacksQueryKey(classId),
+				});
 			} else if (status === 409) {
 				setFormError("Self Study Plan này đang chạy trên lớp với lịch khác.");
 			} else {
@@ -316,8 +287,7 @@ export function ClassStudyPackSection({
 		setCancellingId(classPackId);
 		try {
 			const res = await cancelClassStudyPack(classId, classPackId);
-			setAssignedPacks(res.packs);
-			setHolidays(res.holidays);
+			queryClient.setQueryData(classStudyPacksQueryKey(classId), res);
 			toast.success("Đã huỷ Self Study Plan.");
 		} catch {
 			toast.error("Không thể huỷ Self Study Plan. Vui lòng thử lại.");
@@ -359,7 +329,7 @@ export function ClassStudyPackSection({
 						variant="outline"
 						size="sm"
 						className="mt-2"
-						onClick={() => void loadData()}
+						onClick={() => void retryLoadData()}
 					>
 						Thử lại
 					</Button>
@@ -559,7 +529,7 @@ export function ClassStudyPackSection({
 											type="button"
 											variant="outline"
 											size="sm"
-											onClick={() => setSubmissionsRetryNonce((n) => n + 1)}
+											onClick={() => void submissionsQuery.refetch()}
 										>
 											Thử lại
 										</Button>

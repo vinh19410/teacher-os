@@ -303,6 +303,10 @@ describe("LibraryTestsRoute (phân trang phía server)", () => {
 		await waitUntil(() => {
 			expect(container.textContent).toContain("Last Test On Page 2");
 		});
+		queryClient.setQueryData(["admin", "library", "test", "t11"], {
+			id: "t11",
+			title: "Last Test On Page 2",
+		});
 
 		const deleteBtn = Array.from(container.querySelectorAll("button")).find(
 			(btn) => btn.textContent === "Xóa",
@@ -318,6 +322,9 @@ describe("LibraryTestsRoute (phân trang phía server)", () => {
 		});
 
 		await waitUntil(() => {
+			expect(
+				queryClient.getQueryData(["admin", "library", "test", "t11"]),
+			).toBeUndefined();
 			expect(navigateMock).toHaveBeenCalledWith({
 				to: "/library/tests",
 				search: { pageSize: 10 },

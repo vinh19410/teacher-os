@@ -1,4 +1,9 @@
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
+import type {
+	LibraryExerciseView,
+	StudyPackDetailView,
+	StudyPackSummaryView,
+} from "@teacher-os/api/contracts";
 import {
 	type LibraryPartAudio,
 	type LibraryPartDto,
@@ -20,6 +25,7 @@ import {
 } from "@teacher-os/api/library-contracts";
 import { env } from "@teacher-os/env/web";
 import { z } from "zod";
+import { apiJson } from "@/lib/api";
 import { getServerUrl } from "@/lib/auth-client";
 import { HttpError } from "@/lib/query-client";
 
@@ -350,3 +356,80 @@ export const libraryTestQueryOptions = (testId: string) =>
 		queryKey: ["admin", "library", "test", testId],
 		queryFn: () => getLibraryTest(testId),
 	});
+
+export const ADMIN_LIBRARY_PACKS_QUERY_KEY = [
+	"admin",
+	"library",
+	"packs",
+] as const;
+
+export const ADMIN_LIBRARY_EXERCISES_QUERY_KEY = [
+	"admin",
+	"library",
+	"exercises",
+] as const;
+
+export const adminLibraryPacksQueryOptions = () =>
+	queryOptions({
+		queryKey: ADMIN_LIBRARY_PACKS_QUERY_KEY,
+		queryFn: ({ signal }) =>
+			apiJson<{ packs: StudyPackSummaryView[] }>("/api/admin/library/packs", {
+				signal,
+			}),
+	});
+
+export const adminLibraryExercisesQueryOptions = () =>
+	queryOptions({
+		queryKey: ADMIN_LIBRARY_EXERCISES_QUERY_KEY,
+		queryFn: ({ signal }) =>
+			apiJson<{ exercises: LibraryExerciseView[] }>(
+				"/api/admin/library/exercises",
+				{ signal },
+			),
+	});
+
+export async function createAdminLibraryPack(input: {
+	title: string;
+	description: string;
+	level?: string;
+	status: "draft" | "ready";
+	items: unknown;
+}): Promise<{ pack: StudyPackDetailView }> {
+	return apiJson<{ pack: StudyPackDetailView }>("/api/admin/library/packs", {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(input),
+	});
+}
+
+export async function deleteAdminLibraryPack(
+	packId: string,
+): Promise<{ ok: true }> {
+	return apiJson<{ ok: true }>(`/api/admin/library/packs/${enc(packId)}`, {
+		method: "DELETE",
+	});
+}
+
+export async function createAdminLibraryExercise(
+	input: unknown,
+): Promise<{ exercise: LibraryExerciseView }> {
+	return apiJson<{ exercise: LibraryExerciseView }>(
+		"/api/admin/library/exercises",
+		{
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify(input),
+		},
+	);
+}
+
+export async function deleteAdminLibraryExercise(
+	exerciseId: string,
+): Promise<{ ok: true }> {
+	return apiJson<{ ok: true }>(
+		`/api/admin/library/exercises/${enc(exerciseId)}`,
+		{
+			method: "DELETE",
+		},
+	);
+}

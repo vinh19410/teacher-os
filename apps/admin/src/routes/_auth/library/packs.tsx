@@ -1,8 +1,8 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import {
 	type LibraryExerciseView,
 	STUDY_PACK_LEVELS,
-	type StudyPackDetailView,
 	type StudyPackItemInput,
 	type StudyPackSummaryView,
 } from "@teacher-os/api/contracts";
@@ -18,9 +18,18 @@ import {
 	Textarea,
 } from "@teacher-os/ui/components/web-kit/field";
 import { Plus, Trash2 } from "lucide-react";
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
-import { apiJson } from "@/lib/api";
+import {
+	ADMIN_LIBRARY_EXERCISES_QUERY_KEY,
+	ADMIN_LIBRARY_PACKS_QUERY_KEY,
+	adminLibraryExercisesQueryOptions,
+	adminLibraryPacksQueryOptions,
+	createAdminLibraryExercise,
+	createAdminLibraryPack,
+	deleteAdminLibraryExercise,
+	deleteAdminLibraryPack,
+} from "@/lib/repos/library";
 
 export const Route = createFileRoute("/_auth/library/packs")({
 	component: AdminLibraryPacksRoute,
@@ -52,11 +61,19 @@ const SAMPLE_GRAMMAR_EXERCISE_JSON = JSON.stringify(
 	2,
 );
 
-function AdminLibraryPacksRoute() {
-	const [packs, setPacks] = useState<StudyPackSummaryView[]>([]);
-	const [exercises, setExercises] = useState<LibraryExerciseView[]>([]);
-	const [loading, setLoading] = useState(true);
-	const [error, setError] = useState<string | null>(null);
+export function AdminLibraryPacksRoute() {
+	const queryClient = useQueryClient();
+	const packsQuery = useQuery(adminLibraryPacksQueryOptions());
+	const exercisesQuery = useQuery(adminLibraryExercisesQueryOptions());
+
+	const packs = useMemo(
+		() => packsQuery.data?.packs ?? [],
+		[packsQuery.data?.packs],
+	);
+	const exercises = useMemo(
+		() => exercisesQuery.data?.exercises ?? [],
+		[exercisesQuery.data?.exercises],
+	);
 
 	// System study pack creation state
 	const [packTitle, setPackTitle] = useState("");
@@ -64,7 +81,6 @@ function AdminLibraryPacksRoute() {
 	const [packLevel, setPackLevel] = useState("");
 	const [packStatus, setPackStatus] = useState<"draft" | "ready">("ready");
 	const [packItemsJson, setPackItemsJson] = useState("[]");
-	const [creatingPack, setCreatingPack] = useState(false);
 
 	// Quick item adder for system pack
 	const [quickDayIndex, setQuickDayIndex] = useState(1);
@@ -74,33 +90,90 @@ function AdminLibraryPacksRoute() {
 	const [exerciseJson, setExerciseJson] = useState(
 		SAMPLE_GRAMMAR_EXERCISE_JSON,
 	);
-	const [creatingExercise, setCreatingExercise] = useState(false);
-
-	const loadAll = useCallback(async () => {
-		setLoading(true);
-		setError(null);
-		try {
-			const [packsRes, exRes] = await Promise.all([
-				apiJson<{ packs: StudyPackSummaryView[] }>("/api/admin/library/packs"),
-				apiJson<{ exercises: LibraryExerciseView[] }>(
-					"/api/admin/library/exercises",
-				),
-			]);
-			setPacks(packsRes.packs);
-			setExercises(exRes.exercises);
-			if (exRes.exercises.length > 0) {
-				setQuickExerciseId((prev) => prev || exRes.exercises[0].id);
-			}
-		} catch {
-			setError("Không tải được dữ liệu Self Study Plan hệ thống.");
-		} finally {
-			setLoading(false);
-		}
-	}, []);
 
 	useEffect(() => {
-		void loadAll();
-	}, [loadAll]);
+		if (exercises.length === 0) {
+			if (quickExerciseId !== "") setQuickExerciseId("");
+			return;
+		}
+		if (!exercises.some((ex) => ex.id === quickExerciseId)) {
+			setQuickExerciseId(exercises[0].id);
+		}
+	}, [exercises, quickExerciseId]);
+
+	const createPackMutation = useMutation({
+		mutationFn: createAdminLibraryPack,
+		onSuccess: async () => {
+			toast.success("Đã tạo Self Study Plan hệ thống.");
+			setPackTitle("");
+			setPackDescription("");
+			setPackLevel("");
+			setPackItemsJson("[]");
+			await queryClient.invalidateQueries({
+				queryKey: ADMIN_LIBRARY_PACKS_QUERY_KEY,
+			});
+		},
+		onError: () => {
+			toast.error(
+				"Không thể tạo Self Study Plan hệ thống. Kiểm tra lại dữ liệu.",
+			);
+		},
+	});
+
+	const deletePackMutation = useMutation({
+		mutationFn: deleteAdminLibraryPack,
+		onSuccess: (_res, packId) => {
+			toast.success("Đã xoá Self Study Plan hệ thống.");
+			queryClient.setQueryData<{ packs: StudyPackSummaryView[] }>(
+				ADMIN_LIBRARY_PACKS_QUERY_KEY,
+				(prev) =>
+					prev ? { packs: prev.packs.filter((p) => p.id !== packId) } : prev,
+			);
+			void queryClient.invalidateQueries({
+				queryKey: ADMIN_LIBRARY_PACKS_QUERY_KEY,
+				refetchType: "none",
+			});
+		},
+		onError: () => {
+			toast.error("Không thể xoá Self Study Plan hệ thống.");
+		},
+	});
+
+	const createExerciseMutation = useMutation({
+		mutationFn: createAdminLibraryExercise,
+		onSuccess: async () => {
+			toast.success("Đã tạo bài tập thư viện.");
+			await queryClient.invalidateQueries({
+				queryKey: ADMIN_LIBRARY_EXERCISES_QUERY_KEY,
+			});
+		},
+		onError: () => {
+			toast.error("Không thể tạo bài tập thư viện. Kiểm tra lại JSON.");
+		},
+	});
+
+	const deleteExerciseMutation = useMutation({
+		mutationFn: deleteAdminLibraryExercise,
+		onSuccess: (_res, exerciseId) => {
+			toast.success("Đã xoá bài tập thư viện.");
+			queryClient.setQueryData<{ exercises: LibraryExerciseView[] }>(
+				ADMIN_LIBRARY_EXERCISES_QUERY_KEY,
+				(prev) =>
+					prev
+						? {
+								exercises: prev.exercises.filter((ex) => ex.id !== exerciseId),
+							}
+						: prev,
+			);
+			void queryClient.invalidateQueries({
+				queryKey: ADMIN_LIBRARY_EXERCISES_QUERY_KEY,
+				refetchType: "none",
+			});
+		},
+		onError: () => {
+			toast.error("Không thể xoá bài tập thư viện.");
+		},
+	});
 
 	function handleAppendExerciseToPackJson() {
 		if (!quickExerciseId) {
@@ -126,7 +199,7 @@ function AdminLibraryPacksRoute() {
 		}
 	}
 
-	async function handleCreatePack(event: FormEvent) {
+	function handleCreatePack(event: FormEvent) {
 		event.preventDefault();
 		if (!packTitle.trim()) {
 			toast.error("Nhập tiêu đề Self Study Plan hệ thống.");
@@ -139,48 +212,16 @@ function AdminLibraryPacksRoute() {
 			toast.error("JSON danh sách bài tập không hợp lệ.");
 			return;
 		}
-		setCreatingPack(true);
-		try {
-			await apiJson<{ pack: StudyPackDetailView }>("/api/admin/library/packs", {
-				method: "POST",
-				headers: { "content-type": "application/json" },
-				body: JSON.stringify({
-					title: packTitle.trim(),
-					description: packDescription.trim(),
-					...(packLevel ? { level: packLevel } : {}),
-					status: packStatus,
-					items: parsedItems,
-				}),
-			});
-			toast.success("Đã tạo Self Study Plan hệ thống.");
-			setPackTitle("");
-			setPackDescription("");
-			setPackLevel("");
-			setPackItemsJson("[]");
-			await loadAll();
-		} catch {
-			toast.error(
-				"Không thể tạo Self Study Plan hệ thống. Kiểm tra lại dữ liệu.",
-			);
-		} finally {
-			setCreatingPack(false);
-		}
+		createPackMutation.mutate({
+			title: packTitle.trim(),
+			description: packDescription.trim(),
+			...(packLevel ? { level: packLevel } : {}),
+			status: packStatus,
+			items: parsedItems,
+		});
 	}
 
-	async function handleDeletePack(packId: string) {
-		try {
-			await apiJson<{ ok: true }>(
-				`/api/admin/library/packs/${encodeURIComponent(packId)}`,
-				{ method: "DELETE" },
-			);
-			toast.success("Đã xoá Self Study Plan hệ thống.");
-			setPacks((prev) => prev.filter((p) => p.id !== packId));
-		} catch {
-			toast.error("Không thể xoá Self Study Plan hệ thống.");
-		}
-	}
-
-	async function handleCreateExercise(event: FormEvent) {
+	function handleCreateExercise(event: FormEvent) {
 		event.preventDefault();
 		let parsed: unknown;
 		try {
@@ -189,36 +230,7 @@ function AdminLibraryPacksRoute() {
 			toast.error("JSON bài tập không hợp lệ.");
 			return;
 		}
-		setCreatingExercise(true);
-		try {
-			await apiJson<{ exercise: LibraryExerciseView }>(
-				"/api/admin/library/exercises",
-				{
-					method: "POST",
-					headers: { "content-type": "application/json" },
-					body: JSON.stringify(parsed),
-				},
-			);
-			toast.success("Đã tạo bài tập thư viện.");
-			await loadAll();
-		} catch {
-			toast.error("Không thể tạo bài tập thư viện. Kiểm tra lại JSON.");
-		} finally {
-			setCreatingExercise(false);
-		}
-	}
-
-	async function handleDeleteExercise(exerciseId: string) {
-		try {
-			await apiJson<{ ok: true }>(
-				`/api/admin/library/exercises/${encodeURIComponent(exerciseId)}`,
-				{ method: "DELETE" },
-			);
-			toast.success("Đã xoá bài tập thư viện.");
-			setExercises((prev) => prev.filter((ex) => ex.id !== exerciseId));
-		} catch {
-			toast.error("Không thể xoá bài tập thư viện.");
-		}
+		createExerciseMutation.mutate(parsed);
 	}
 
 	return (
@@ -243,15 +255,6 @@ function AdminLibraryPacksRoute() {
 				</p>
 			</div>
 
-			{error && (
-				<div
-					role="alert"
-					className="rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-destructive text-sm"
-				>
-					{error}
-				</div>
-			)}
-
 			<div className="grid gap-6 lg:grid-cols-2">
 				{/* Left: System Study Packs */}
 				<div className="space-y-4 rounded-xl border bg-card p-5 shadow-sm">
@@ -259,8 +262,23 @@ function AdminLibraryPacksRoute() {
 						Self Study Plan hệ thống ({packs.length})
 					</h2>
 
-					{loading ? (
+					{packsQuery.isPending ? (
 						<p className="text-muted-foreground text-sm">Đang tải…</p>
+					) : packsQuery.isError ? (
+						<div
+							role="alert"
+							className="space-y-2 rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-destructive text-sm"
+						>
+							<p>Không tải được danh sách Self Study Plan hệ thống.</p>
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								onClick={() => void packsQuery.refetch()}
+							>
+								Thử lại
+							</Button>
+						</div>
 					) : packs.length === 0 ? (
 						<p className="text-muted-foreground text-sm">
 							Chưa có Self Study Plan hệ thống nào.
@@ -284,7 +302,8 @@ function AdminLibraryPacksRoute() {
 										type="button"
 										variant="danger"
 										size="sm"
-										onClick={() => void handleDeletePack(pack.id)}
+										disabled={deletePackMutation.isPending}
+										onClick={() => deletePackMutation.mutate(pack.id)}
 									>
 										<Trash2 className="size-3.5" />
 										Xoá
@@ -294,10 +313,7 @@ function AdminLibraryPacksRoute() {
 						</ul>
 					)}
 
-					<form
-						onSubmit={(e) => void handleCreatePack(e)}
-						className="space-y-3 border-t pt-4"
-					>
+					<form onSubmit={handleCreatePack} className="space-y-3 border-t pt-4">
 						<h3 className="font-medium text-sm">
 							Tạo Self Study Plan hệ thống mới
 						</h3>
@@ -397,8 +413,10 @@ function AdminLibraryPacksRoute() {
 							/>
 						</Field>
 
-						<Button type="submit" disabled={creatingPack}>
-							{creatingPack ? "Đang tạo…" : "Lưu Self Study Plan hệ thống"}
+						<Button type="submit" disabled={createPackMutation.isPending}>
+							{createPackMutation.isPending
+								? "Đang tạo…"
+								: "Lưu Self Study Plan hệ thống"}
 						</Button>
 					</form>
 				</div>
@@ -409,8 +427,23 @@ function AdminLibraryPacksRoute() {
 						Bài tập thư viện lẻ ({exercises.length})
 					</h2>
 
-					{loading ? (
+					{exercisesQuery.isPending ? (
 						<p className="text-muted-foreground text-sm">Đang tải…</p>
+					) : exercisesQuery.isError ? (
+						<div
+							role="alert"
+							className="space-y-2 rounded-lg border border-destructive/40 bg-destructive/5 p-4 text-destructive text-sm"
+						>
+							<p>Không tải được danh sách bài tập thư viện.</p>
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								onClick={() => void exercisesQuery.refetch()}
+							>
+								Thử lại
+							</Button>
+						</div>
 					) : exercises.length === 0 ? (
 						<p className="text-muted-foreground text-sm">
 							Chưa có bài tập thư viện nào.
@@ -433,7 +466,8 @@ function AdminLibraryPacksRoute() {
 										type="button"
 										variant="danger"
 										size="sm"
-										onClick={() => void handleDeleteExercise(ex.id)}
+										disabled={deleteExerciseMutation.isPending}
+										onClick={() => deleteExerciseMutation.mutate(ex.id)}
 									>
 										<Trash2 className="size-3.5" />
 										Xoá
@@ -444,7 +478,7 @@ function AdminLibraryPacksRoute() {
 					)}
 
 					<form
-						onSubmit={(e) => void handleCreateExercise(e)}
+						onSubmit={handleCreateExercise}
 						className="space-y-3 border-t pt-4"
 					>
 						<h3 className="font-medium text-sm">
@@ -459,8 +493,10 @@ function AdminLibraryPacksRoute() {
 								onChange={(e) => setExerciseJson(e.target.value)}
 							/>
 						</Field>
-						<Button type="submit" disabled={creatingExercise}>
-							{creatingExercise ? "Đang lưu…" : "Tạo bài tập thư viện"}
+						<Button type="submit" disabled={createExerciseMutation.isPending}>
+							{createExerciseMutation.isPending
+								? "Đang lưu…"
+								: "Tạo bài tập thư viện"}
 						</Button>
 					</form>
 				</div>

@@ -1,3 +1,4 @@
+import { useQueryClient } from "@tanstack/react-query";
 import {
 	MAX_PACK_DAYS,
 	MAX_PACK_ITEMS_PER_DAY,
@@ -17,7 +18,8 @@ import { Modal } from "@/components/ui/modal";
 import { useData } from "@/lib/data-store";
 import {
 	createStudyPack,
-	fetchStudyPackDetail,
+	STUDY_PACK_STALE_TIME_MS,
+	studyPackDetailQueryOptions,
 	updateStudyPack,
 } from "@/lib/repos/study-pack";
 
@@ -97,6 +99,7 @@ export function StudyPackEditorModal({
 	onSaved,
 }: StudyPackEditorModalProps) {
 	const { data } = useData();
+	const queryClient = useQueryClient();
 	const editingPackId = editingPack?.id ?? null;
 
 	const [loadingDetail, setLoadingDetail] = useState(false);
@@ -193,10 +196,37 @@ export function StudyPackEditorModal({
 			};
 		}
 
+		const detailQueryOptions = studyPackDetailQueryOptions(targetPack.id);
+		const cachedDetail = queryClient.getQueryData(detailQueryOptions.queryKey);
+		const cachedState = queryClient.getQueryState(detailQueryOptions.queryKey);
+		const isFresh =
+			Boolean(cachedDetail?.pack) &&
+			cachedState !== undefined &&
+			!cachedState.isInvalidated &&
+			Date.now() - cachedState.dataUpdatedAt < STUDY_PACK_STALE_TIME_MS;
+
+		if (isFresh && cachedDetail?.pack) {
+			setLoadingDetail(false);
+			setTitle(cachedDetail.pack.title);
+			setDescription(cachedDetail.pack.description);
+			setPackLevel(cachedDetail.pack.level ?? "");
+			setStatus(cachedDetail.pack.status);
+			setItems(mapDetailToDraftItems(cachedDetail.pack));
+			const maxDay = cachedDetail.pack.items.reduce(
+				(max, it) => Math.max(max, it.dayIndex),
+				0,
+			);
+			setItemDayIndex(Math.min(MAX_PACK_DAYS, maxDay + 1));
+			return () => {
+				active = false;
+			};
+		}
+
 		setItems([]);
 		setItemDayIndex(1);
 		setLoadingDetail(true);
-		void fetchStudyPackDetail(targetPack.id)
+		void queryClient
+			.fetchQuery(detailQueryOptions)
 			.then((res) => {
 				if (!active) return;
 				setTitle(res.pack.title);
@@ -222,7 +252,7 @@ export function StudyPackEditorModal({
 		return () => {
 			active = false;
 		};
-	}, [open, editingPackId]);
+	}, [open, editingPackId, queryClient]);
 
 	useEffect(() => {
 		if (filteredPrompts.length === 0) {

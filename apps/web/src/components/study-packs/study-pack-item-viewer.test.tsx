@@ -23,15 +23,25 @@ const mockFetchStudyPackItemAudio =
 		(packId: string, itemId: string, signal?: AbortSignal) => Promise<string>
 	>();
 
-vi.mock("@/lib/repos/study-pack", () => ({
-	getStudyPackItemDetail: (packId: string, itemId: string) =>
-		mockGetStudyPackItemDetail(packId, itemId),
-	fetchStudyPackItemAudio: (
-		packId: string,
-		itemId: string,
-		signal?: AbortSignal,
-	) => mockFetchStudyPackItemAudio(packId, itemId, signal),
-}));
+vi.mock("@/lib/repos/study-pack", async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import("@/lib/repos/study-pack")>();
+	return {
+		...actual,
+		getStudyPackItemDetail: (packId: string, itemId: string) =>
+			mockGetStudyPackItemDetail(packId, itemId),
+		studyPackItemDetailQueryOptions: (packId: string, itemId: string) => ({
+			queryKey: actual.studyPackItemDetailQueryKey(packId, itemId),
+			queryFn: () => mockGetStudyPackItemDetail(packId, itemId),
+			staleTime: actual.STUDY_PACK_STALE_TIME_MS,
+		}),
+		fetchStudyPackItemAudio: (
+			packId: string,
+			itemId: string,
+			signal?: AbortSignal,
+		) => mockFetchStudyPackItemAudio(packId, itemId, signal),
+	};
+});
 
 function renderWithQuery(ui: ReactNode) {
 	const client = new QueryClient({

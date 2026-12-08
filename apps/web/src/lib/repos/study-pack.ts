@@ -1,3 +1,4 @@
+import { queryOptions } from "@tanstack/react-query";
 import type {
 	AssignStudyPackInput,
 	ClassStudyPackAssignmentSubmissionsResponse,
@@ -9,7 +10,43 @@ import type {
 	StudyPackUpdateInput,
 } from "@teacher-os/api/contracts";
 import { LIBRARY_AUDIO_MIME } from "@teacher-os/api/library-contracts";
+import { HttpError } from "@/lib/kernel-load-state";
 import { getApiBaseUrl } from "./api-base-url";
+
+export const STUDY_PACK_STALE_TIME_MS = 60_000;
+export const STUDY_PACK_SUBMISSIONS_STALE_TIME_MS = 15_000;
+
+export const studyPacksQueryKey = ["study-packs"] as const;
+export const studyPackDetailQueryKey = (packId: string) =>
+	["study-pack-detail", packId] as const;
+export const studyPackItemDetailAllQueryKey = (packId: string) =>
+	["study-pack-item-detail", packId] as const;
+export const studyPackItemDetailQueryKey = (packId: string, itemId: string) =>
+	["study-pack-item-detail", packId, itemId] as const;
+export const classStudyPacksAllQueryKey = ["class-study-packs"] as const;
+export const classStudyPacksQueryKey = (classId: string) =>
+	["class-study-packs", classId] as const;
+export const classStudyPackSubmissionsQueryKey = (
+	classId: string,
+	assignmentId: string,
+) => ["class-study-pack-submissions", classId, assignmentId] as const;
+
+export class StudyPackApiError extends HttpError {
+	readonly studyPackErrorCode: string;
+
+	constructor(
+		status: number,
+		errorCode: string,
+		options?: { code?: string; reason?: string },
+	) {
+		super(status, errorCode, {
+			code: options?.code ?? errorCode,
+			reason: options?.reason ?? options?.code ?? errorCode,
+		});
+		this.name = "StudyPackApiError";
+		this.studyPackErrorCode = errorCode;
+	}
+}
 
 async function requestJson<T>(
 	method: "GET" | "POST" | "PUT" | "DELETE",
@@ -30,42 +67,64 @@ async function requestJson<T>(
 	const res = await fetch(`${baseUrl}${path}`, init);
 	const raw: unknown = await res.json().catch(() => null);
 	if (!res.ok) {
+		const record =
+			raw != null && typeof raw === "object"
+				? (raw as Record<string, unknown>)
+				: null;
 		const error =
-			raw != null &&
-			typeof raw === "object" &&
-			"error" in raw &&
-			typeof raw.error === "string"
-				? raw.error
+			record && typeof record.error === "string"
+				? record.error
 				: "request-failed";
-		throw Object.assign(new Error(error), {
-			studyPackErrorCode: error,
-			status: res.status,
-		});
+		const code =
+			record && typeof record.code === "string" ? record.code : error;
+		const reason =
+			record && typeof record.reason === "string" ? record.reason : code;
+		throw new StudyPackApiError(res.status, error, { code, reason });
 	}
 	return raw as T;
 }
 
 export async function fetchStudyPacks(
 	baseUrl?: string,
+	signal?: AbortSignal,
 ): Promise<{ packs: StudyPackSummaryView[] }> {
 	return requestJson<{ packs: StudyPackSummaryView[] }>(
 		"GET",
 		"/api/study-packs",
 		undefined,
 		baseUrl,
+		signal,
 	);
+}
+
+export function studyPacksQueryOptions(baseUrl?: string) {
+	return queryOptions({
+		queryKey: studyPacksQueryKey,
+		queryFn: ({ signal }) => fetchStudyPacks(baseUrl, signal),
+		staleTime: STUDY_PACK_STALE_TIME_MS,
+	});
 }
 
 export async function fetchStudyPackDetail(
 	packId: string,
 	baseUrl?: string,
+	signal?: AbortSignal,
 ): Promise<{ pack: StudyPackDetailView }> {
 	return requestJson<{ pack: StudyPackDetailView }>(
 		"GET",
 		`/api/study-packs/${encodeURIComponent(packId)}`,
 		undefined,
 		baseUrl,
+		signal,
 	);
+}
+
+export function studyPackDetailQueryOptions(packId: string, baseUrl?: string) {
+	return queryOptions({
+		queryKey: studyPackDetailQueryKey(packId),
+		queryFn: ({ signal }) => fetchStudyPackDetail(packId, baseUrl, signal),
+		staleTime: STUDY_PACK_STALE_TIME_MS,
+	});
 }
 
 export async function createStudyPack(
@@ -120,13 +179,23 @@ export async function cloneStudyPack(
 export async function fetchClassStudyPacks(
 	classId: string,
 	baseUrl?: string,
+	signal?: AbortSignal,
 ): Promise<ClassStudyPacksResponse> {
 	return requestJson<ClassStudyPacksResponse>(
 		"GET",
 		`/api/classes/${encodeURIComponent(classId)}/study-packs`,
 		undefined,
 		baseUrl,
+		signal,
 	);
+}
+
+export function classStudyPacksQueryOptions(classId: string, baseUrl?: string) {
+	return queryOptions({
+		queryKey: classStudyPacksQueryKey(classId),
+		queryFn: ({ signal }) => fetchClassStudyPacks(classId, baseUrl, signal),
+		staleTime: STUDY_PACK_STALE_TIME_MS,
+	});
 }
 
 export async function assignStudyPackToClass(
@@ -170,6 +239,24 @@ export async function fetchClassStudyPackAssignmentSubmissions(
 	);
 }
 
+export function classStudyPackSubmissionsQueryOptions(
+	classId: string,
+	assignmentId: string,
+	baseUrl?: string,
+) {
+	return queryOptions({
+		queryKey: classStudyPackSubmissionsQueryKey(classId, assignmentId),
+		queryFn: ({ signal }) =>
+			fetchClassStudyPackAssignmentSubmissions(
+				classId,
+				assignmentId,
+				signal,
+				baseUrl,
+			),
+		staleTime: STUDY_PACK_SUBMISSIONS_STALE_TIME_MS,
+	});
+}
+
 async function fetchAudioBlobObjectUrl(
 	url: string,
 	signal?: AbortSignal,
@@ -196,14 +283,29 @@ export async function getStudyPackItemDetail(
 	packId: string,
 	itemId: string,
 	baseUrl?: string,
+	signal?: AbortSignal,
 ): Promise<StudyPackItemDetailView> {
 	const data = await requestJson<{ item: StudyPackItemDetailView }>(
 		"GET",
 		`/api/study-packs/${encodeURIComponent(packId)}/items/${encodeURIComponent(itemId)}`,
 		undefined,
 		baseUrl,
+		signal,
 	);
 	return data.item;
+}
+
+export function studyPackItemDetailQueryOptions(
+	packId: string,
+	itemId: string,
+	baseUrl?: string,
+) {
+	return queryOptions({
+		queryKey: studyPackItemDetailQueryKey(packId, itemId),
+		queryFn: ({ signal }) =>
+			getStudyPackItemDetail(packId, itemId, baseUrl, signal),
+		staleTime: STUDY_PACK_STALE_TIME_MS,
+	});
 }
 
 /**
