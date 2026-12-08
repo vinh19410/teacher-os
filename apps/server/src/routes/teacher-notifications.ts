@@ -10,7 +10,7 @@ import { and, count, desc, eq, isNull, ne, type SQL } from "drizzle-orm";
 import { Hono } from "hono";
 import type { Db, KernelCtx } from "../app";
 
-type Env = { Variables: { kernelCtx: KernelCtx } };
+type Env = { Variables: { kernelCtx?: KernelCtx } };
 
 const INBOX_PAGE_LIMIT = 50;
 
@@ -50,7 +50,9 @@ export function teacherNotificationRoutes(deps: TeacherNotificationRouteDeps) {
 	const routes = new Hono<Env>();
 
 	routes.get("/", async (c) => {
-		const { orgId, role } = c.get("kernelCtx");
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return c.json({ error: "unauthorized" }, 401);
+		const { orgId, role } = ctx;
 		const db = deps.getDb();
 		const where = teacherNotificationVisibilityWhere(orgId, role);
 
@@ -92,7 +94,9 @@ export function teacherNotificationRoutes(deps: TeacherNotificationRouteDeps) {
 	});
 
 	routes.post("/read-all", async (c) => {
-		const { orgId, role } = c.get("kernelCtx");
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return c.json({ error: "unauthorized" }, 401);
+		const { orgId, role } = ctx;
 		const db = deps.getDb();
 		const where = teacherNotificationVisibilityWhere(orgId, role);
 		const now = new Date();
@@ -111,7 +115,9 @@ export function teacherNotificationRoutes(deps: TeacherNotificationRouteDeps) {
 	});
 
 	routes.post("/:id/read", async (c) => {
-		const { orgId, role } = c.get("kernelCtx");
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return c.json({ error: "unauthorized" }, 401);
+		const { orgId, role } = ctx;
 		const id = c.req.param("id");
 		if (!id) {
 			return c.json({ error: "not found" }, 404);

@@ -1225,4 +1225,37 @@ describe("Teacher submission notifications & Cloudflare hybrid delivery", () => 
 		expect(deliveredTo).not.toContain("sysadmin@msmy.io.vn");
 		errSpy.mockRestore();
 	});
+
+	test("trả về 401 thay vì 500 khi chưa đăng nhập trên cả 3 endpoint /api/teacher-notifications/*", async () => {
+		const h = await createTestHarness();
+
+		const getRes = await h.app.request("/api/teacher-notifications");
+		expect(getRes.status).toBe(401);
+
+		const readAllRes = await h.app.request(
+			"/api/teacher-notifications/read-all",
+			{
+				method: "POST",
+				headers: {
+					origin: LMS_ORIGIN,
+					"content-type": "application/json",
+				},
+				body: "{}",
+			},
+		);
+		expect(readAllRes.status).toBe(401);
+
+		const readOneRes = await h.app.request(
+			"/api/teacher-notifications/tn-1/read",
+			{
+				method: "POST",
+				headers: {
+					origin: LMS_ORIGIN,
+					"content-type": "application/json",
+				},
+				body: "{}",
+			},
+		);
+		expect(readOneRes.status).toBe(401);
+	});
 });
