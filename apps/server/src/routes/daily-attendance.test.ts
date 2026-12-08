@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { createClient } from "@libsql/client";
+import { type Client, createClient } from "@libsql/client";
 import {
 	type DailyAttendanceResponse,
 	dailyAttendanceResponseSchema,
@@ -8,6 +8,7 @@ import {
 import { vietnamTodayISO } from "@teacher-os/api/vietnam-date";
 import * as schema from "@teacher-os/db/schema/index";
 import { eq } from "drizzle-orm";
+import { drizzle as drizzleD1 } from "drizzle-orm/d1";
 import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeEach, describe, expect, test } from "vitest";
@@ -1785,6 +1786,172 @@ describe("computeOverdueAttendance — GET /api/attendance/overdue", () => {
 			excusedShiftUsed: 1,
 			excusedShiftLimit: 3,
 			makeupDate: null,
+		});
+	});
+});
+
+describe("daily & overdue attendance on drizzle-orm/d1 batch adapter", () => {
+	function makeD1Shim(sqlite: Client): D1Database {
+		const makePrepared = (query: string, bound: unknown[] = []) => {
+			const execObj = async () => {
+				const rs = await sqlite.execute({
+					sql: query,
+					args: bound as Parameters<Client["execute"]>[0] extends {
+						args?: infer A;
+					}
+						? A
+						: never,
+				});
+				const results = rs.rows.map((row) => {
+					const obj: Record<string, unknown> = {};
+					for (let i = 0; i < rs.columns.length; i++) {
+						const col = rs.columns[i];
+						if (col !== undefined) obj[col] = row[i];
+					}
+					return obj;
+				});
+				return { results, success: true, meta: { changes: rs.rowsAffected } };
+			};
+			const execRaw = async (opts?: { columnNames?: boolean }) => {
+				const rs = await sqlite.execute({
+					sql: query,
+					args: bound as Parameters<Client["execute"]>[0] extends {
+						args?: infer A;
+					}
+						? A
+						: never,
+				});
+				const rows = rs.rows.map((row) => rs.columns.map((_, i) => row[i]));
+				return opts?.columnNames ? [rs.columns, ...rows] : rows;
+			};
+			return {
+				__query: query,
+				__bound: bound,
+				bind: (...params: unknown[]) => makePrepared(query, params),
+				all: execObj,
+				run: execObj,
+				raw: execRaw,
+				first: async (col?: string) => {
+					const res = await execObj();
+					const row = res.results[0];
+					if (!row) return null;
+					return col ? (row[col] ?? null) : row;
+				},
+			};
+		};
+		return {
+			prepare: (query: string) => makePrepared(query),
+			batch: async (stmts: Array<{ all: () => Promise<unknown> }>) => {
+				const out: unknown[] = [];
+				for (const stmt of stmts) {
+					out.push(await stmt.all());
+				}
+				return out;
+			},
+		} as unknown as D1Database;
+	}
+
+	test("preserves lessonId, className, classStatus, studentId, studentName, and status across D1 batch", async () => {
+		const client = createClient({ url: "file::memory:" });
+		await client.execute("PRAGMA foreign_keys = ON");
+		const libsql = drizzle(client, { schema });
+		await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+
+		const d1Db = drizzleD1(makeD1Shim(client), { schema }) as unknown as Db;
+
+		await d1Db.insert(schema.organization).values({
+			id: "org-d1",
+			name: "D1 Academy",
+		});
+		await d1Db.insert(schema.classTable).values({
+			id: "cls-d1",
+			orgId: "org-d1",
+			name: "IELTS Evening",
+			status: "active",
+		});
+		await d1Db.insert(schema.student).values({
+			id: "st-d1",
+			orgId: "org-d1",
+			name: "Trần Hải Nam",
+		});
+		await d1Db.insert(schema.enrollment).values({
+			id: "enr-d1",
+			orgId: "org-d1",
+			classId: "cls-d1",
+			studentId: "st-d1",
+			status: "active",
+		});
+		await d1Db.insert(schema.lesson).values([
+			{
+				id: "les-d1-today",
+				orgId: "org-d1",
+				classId: "cls-d1",
+				enrollmentId: "enr-d1",
+				day: 1,
+				time: "19:00",
+				dur: 90,
+				date: MONDAY_ISO,
+				status: "upcoming",
+			},
+			{
+				id: "les-d1-overdue",
+				orgId: "org-d1",
+				classId: "cls-d1",
+				enrollmentId: "enr-d1",
+				day: 2,
+				time: "18:30",
+				dur: 90,
+				date: "2026-10-20",
+				status: "upcoming",
+			},
+		]);
+
+		const daily = dailyAttendanceResponseSchema.parse(
+			await computeDailyAttendance(
+				d1Db,
+				"org-d1",
+				{ kind: "assigned", classIds: ["cls-d1"], finance: false },
+				MONDAY_ISO,
+			),
+		);
+		expect(daily.sessions).toHaveLength(1);
+		expect(daily.sessions[0]).toMatchObject({
+			classId: "cls-d1",
+			className: "IELTS Evening",
+			students: [
+				{
+					lessonId: "les-d1-today",
+					studentId: "st-d1",
+					studentName: "Trần Hải Nam",
+					attendance: null,
+					note: "",
+				},
+			],
+		});
+
+		const overdue = overdueAttendanceResponseSchema.parse(
+			await computeOverdueAttendance(
+				d1Db,
+				"org-d1",
+				{ kind: "org" },
+				NOW_MONDAY,
+			),
+		);
+		expect(overdue.totalCount).toBe(1);
+		expect(overdue.sessions).toHaveLength(1);
+		expect(overdue.sessions[0]).toMatchObject({
+			classId: "cls-d1",
+			className: "IELTS Evening",
+			date: "2026-10-20",
+			students: [
+				{
+					lessonId: "les-d1-overdue",
+					studentId: "st-d1",
+					studentName: "Trần Hải Nam",
+					attendance: null,
+					note: "",
+				},
+			],
 		});
 	});
 });

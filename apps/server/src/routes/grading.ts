@@ -195,7 +195,7 @@ export async function loadGradingQueue(
 		extraZeroCondition?: ReturnType<typeof isNotNull>,
 	) => {
 		if (!includeAuto) {
-			return sql<number>`0`;
+			return sql<number>`0`.mapWith(Number).as("total_count");
 		}
 		const jsonCountExpr = sql<number>`CASE
 			WHEN ${quizAttempt.questionsSnapshot} IN ('', '[]') THEN 0
@@ -208,11 +208,17 @@ export async function loadGradingQueue(
 			ELSE 0
 		END`;
 		if (extraZeroCondition) {
-			return sql<number>`CASE WHEN ${extraZeroCondition} THEN 0 WHEN ${inArray(skillCol, [...AUTO_GRADABLE_SKILLS])} THEN ${jsonCountExpr} ELSE 0 END`;
+			return sql<number>`CASE WHEN ${extraZeroCondition} THEN 0 WHEN ${inArray(skillCol, [...AUTO_GRADABLE_SKILLS])} THEN ${jsonCountExpr} ELSE 0 END`
+				.mapWith(Number)
+				.as("total_count");
 		}
-		return sql<number>`CASE WHEN ${inArray(skillCol, [...AUTO_GRADABLE_SKILLS])} THEN ${jsonCountExpr} ELSE 0 END`;
+		return sql<number>`CASE WHEN ${inArray(skillCol, [...AUTO_GRADABLE_SKILLS])} THEN ${jsonCountExpr} ELSE 0 END`
+			.mapWith(Number)
+			.as("total_count");
 	};
 
+	// Cloudflare D1 batch() returns object-keyed rows flattened via Object.keys,
+	// so joined columns sharing SQL names (`id`, `name`) need explicit unique aliases.
 	const [assignmentRows, practiceRows] = await db.batch([
 		db
 			.select({
@@ -230,12 +236,12 @@ export async function loadGradingQueue(
 				aiStatus: aiGradingDraft.status,
 				aiGradingMode: aiGradingDraft.gradingMode,
 				classId: classAssignment.classId,
-				className: classTable.name,
+				className: sql<string>`${classTable.name}`.as("class_name"),
 				classType: classTable.type,
 				title: classAssignment.title,
 				due: classAssignment.due,
-				studentId: student.id,
-				studentName: student.name,
+				studentId: sql<string>`${student.id}`.as("student_id"),
+				studentName: sql<string>`${student.name}`.as("student_name"),
 				skill: assignmentPrompt.skill,
 				part: assignmentPrompt.part,
 				writingPart: assignmentPrompt.writingPart,
@@ -302,8 +308,8 @@ export async function loadGradingQueue(
 				aiGradingMode: aiGradingDraft.gradingMode,
 				title: assignmentTest.title,
 				skill: assignmentTest.skill,
-				studentId: student.id,
-				studentName: student.name,
+				studentId: sql<string>`${student.id}`.as("student_id"),
+				studentName: sql<string>`${student.name}`.as("student_name"),
 			})
 			.from(quizAttempt)
 			.leftJoin(aiGradingDraft, eq(aiGradingDraft.attemptId, quizAttempt.id))
