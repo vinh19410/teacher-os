@@ -593,4 +593,58 @@ describe("ClassStudyPackSection", () => {
 			cancelledResponse,
 		);
 	});
+
+	it("renders assignment header and rows inside one shared xl subgrid without column-gap overrides", async () => {
+		mockFetchClassStudyPacks.mockResolvedValue({
+			packs: [sampleActiveClassPack],
+			holidays: [],
+		});
+		mockFetchStudyPacks.mockResolvedValue({
+			packs: [sampleReadyPack],
+		});
+
+		renderWithClient(<ClassStudyPackSection classId="cl-1" />);
+
+		const grid = await screen.findByTestId("study-pack-assignments-grid");
+		expect(grid.className).toContain("xl:grid");
+		expect(grid.className).toContain(
+			"xl:grid-cols-[auto_minmax(0,1fr)_auto_auto_auto_auto]",
+		);
+		expect(grid.className).toContain("xl:gap-x-4");
+
+		const header = within(grid).getByTestId("study-pack-assignments-header");
+		expect(header.className).toContain("xl:col-span-6");
+		expect(header.className).toContain("xl:grid-cols-subgrid");
+
+		const list = within(grid).getByRole("list");
+		expect(list.className).toContain("xl:col-span-6");
+		expect(list.className).toContain("xl:grid-cols-subgrid");
+
+		const rows = within(list).getAllByTestId("study-pack-assignment-row");
+		expect(rows).toHaveLength(2);
+		for (const row of rows) {
+			expect(row.className).toContain("xl:col-span-6");
+			expect(row.className).toContain("xl:grid-cols-subgrid");
+			expect(row.className).toContain("gap-y-2");
+			expect(row.className).toContain("xl:gap-y-0");
+			expect(row.className).toContain("xl:px-0");
+			expect(row.className.split(/\s+/)).not.toContain("gap-2");
+			for (const col of [
+				"date",
+				"title",
+				"skill",
+				"status",
+				"progress",
+				"action",
+			]) {
+				expect(row.querySelector(`[data-col="${col}"]`)).not.toBeNull();
+			}
+			expect(row.querySelectorAll(".xl\\:contents")).toHaveLength(2);
+		}
+
+		// Single-DOM invariant & no hanging indent on late badge
+		expect(screen.getAllByText("3/5 đã nộp")).toHaveLength(1);
+		const lateText = screen.getByText("(1 nộp trễ)");
+		expect(lateText.className.split(/\s+/)).not.toContain("ml-2");
+	});
 });
