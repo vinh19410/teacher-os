@@ -1,11 +1,10 @@
+import { EXERCISE_IMAGE_ERROR_CODES } from "@teacher-os/api/contracts";
 import { isHttpError } from "@/lib/query-client";
-import { isLibraryHttpError } from "@/lib/repos/library";
 
 /**
  * Map lỗi API thư viện → thông báo tiếng Việt cho toast/inline (phase 6).
- * Ngoài `LIBRARY_ERROR_CODES` của contract, server còn trả 2 mã riêng:
- * `LIBRARY_AUDIO_DISABLED` (503 — chưa gắn audio store) và
- * `AUDIO_CHANGED` (409 — thua CAS khi upload thay thế).
+ * Ngoài `LIBRARY_ERROR_CODES` của contract, server còn trả mã riêng cho
+ * audio/R2 và `EXERCISE_IMAGE_ERROR_CODES` cho quản lý ảnh Self Study.
  */
 
 const CODE_MESSAGES: Record<string, string> = {
@@ -24,13 +23,39 @@ const CODE_MESSAGES: Record<string, string> = {
 	GROUPS_CORRUPT:
 		"Part này có nhóm câu hỏng trên server — bấm «Lưu đè nhóm hỏng» nếu muốn thay thế.",
 	GROUPS_NOT_CORRUPT: "Nhóm câu đã được phục hồi trên server — tải lại trang.",
+	[EXERCISE_IMAGE_ERROR_CODES.EXERCISE_NOT_FOUND]:
+		"Bài tập không tồn tại hoặc đã bị xóa.",
+	[EXERCISE_IMAGE_ERROR_CODES.NOT_SUPPORTED]:
+		"Chỉ hỗ trợ chỉnh sửa/tạo ảnh minh họa cho bài Reading không phải dạng diagram.",
+	[EXERCISE_IMAGE_ERROR_CODES.STORAGE_DISABLED]:
+		"Kho lưu trữ ảnh (R2) chưa được kích hoạt — liên hệ quản trị hệ thống.",
+	[EXERCISE_IMAGE_ERROR_CODES.INVALID_IMAGE]:
+		"File ảnh hoặc đường dẫn ảnh không hợp lệ.",
+	[EXERCISE_IMAGE_ERROR_CODES.IMAGE_TOO_LARGE]:
+		"Dung lượng ảnh vượt quá giới hạn 5 MB.",
+	[EXERCISE_IMAGE_ERROR_CODES.UNSUPPORTED_IMAGE_TYPE]:
+		"Định dạng ảnh không hỗ trợ — chỉ nhận PNG, JPG hoặc WebP.",
+	[EXERCISE_IMAGE_ERROR_CODES.IMAGE_CHANGED]:
+		"Ảnh minh họa vừa được cập nhật bởi phiên khác — vui lòng tải lại để xem bản mới nhất.",
+	[EXERCISE_IMAGE_ERROR_CODES.IMAGE_ALREADY_EXISTS]:
+		"Bài tập đã có ảnh minh họa. Hãy chọn Tạo lại ảnh AI nếu muốn thay thế.",
+	[EXERCISE_IMAGE_ERROR_CODES.GEN_DISABLED]:
+		"Tính năng tạo ảnh AI chưa được cấu hình GLM_API_KEY.",
+	[EXERCISE_IMAGE_ERROR_CODES.GEN_RATE_LIMITED]:
+		"Hệ thống tạo ảnh AI đang giới hạn tần suất — vui lòng đợi giây lát rồi thử lại.",
+	[EXERCISE_IMAGE_ERROR_CODES.GEN_CONTENT_BLOCKED]:
+		"Mô tả bị bộ lọc an toàn nội dung từ chối — hãy chỉnh lại gợi ý mô tả ảnh lành mạnh, rõ ràng hơn.",
+	[EXERCISE_IMAGE_ERROR_CODES.GEN_TIMEOUT]:
+		"Quá thời gian chờ tạo ảnh AI — vui lòng thử lại.",
+	[EXERCISE_IMAGE_ERROR_CODES.GEN_FAILED]:
+		"Không thể tạo ảnh minh họa AI lúc này — vui lòng thử lại.",
 };
 
 export function libraryErrorMessage(error: unknown): string {
-	if (isLibraryHttpError(error) && error.code) {
-		return CODE_MESSAGES[error.code] ?? fallbackByStatus(error.status);
-	}
 	if (isHttpError(error)) {
+		if (error.code && Object.hasOwn(CODE_MESSAGES, error.code)) {
+			return CODE_MESSAGES[error.code] ?? fallbackByStatus(error.status);
+		}
 		return fallbackByStatus(error.status);
 	}
 	return "Đã xảy ra lỗi. Vui lòng thử lại.";

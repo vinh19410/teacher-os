@@ -25,7 +25,10 @@ import { createFakeExamExtractor } from "server/lib/exam-import/fake-extractor";
 import { createFakePlacementAiGrader } from "server/lib/placement-ai/fake-grader";
 import { createFakeQuizExplanationGenerator } from "server/lib/quiz-explanation/fake-generator";
 import { isAllowedStudyPackAudioUrl } from "server/lib/study-pack-audio";
-import { createFakeVocabImageGenerator } from "server/lib/vocab/fake-image-generator";
+import {
+	createFakeReadingIllustrationGenerator,
+	createFakeVocabImageGenerator,
+} from "server/lib/vocab/fake-image-generator";
 import { createFakeZoom } from "server/lib/zoom/fake-zoom-client";
 import { runRecordingSyncCron } from "server/lib/zoom/session-zoom-service";
 import { getSessionUser } from "server/session";
@@ -201,6 +204,8 @@ const fakeSepay = createFakeSepay();
 const placementAiGrader = createFakePlacementAiGrader();
 const quizExplanationGenerator = createFakeQuizExplanationGenerator();
 const fakeVocabImageGenerator = createFakeVocabImageGenerator();
+const fakeReadingIllustrationGenerator =
+	createFakeReadingIllustrationGenerator();
 const fakeZoom = createFakeZoom();
 // Đồng hồ máy chủ có thể dịch chuyển tạm thời trong E2E (luôn reset về null ở finally).
 let runtimeNowMs: number | null = null;
@@ -229,6 +234,8 @@ const app = buildApp({
 	getQuizExplanationGenerator: () => quizExplanationGenerator,
 	// Fake generator tạo ảnh minh họa từ vựng offline cho E2E (#1171).
 	getVocabImageGenerator: () => fakeVocabImageGenerator,
+	// Fake generator tạo ảnh minh họa bài Reading Self Study 16:9 offline cho E2E.
+	getReadingIllustrationGenerator: () => fakeReadingIllustrationGenerator,
 	getZoomClient: () => fakeZoom.client,
 	zoomCredentialsSecret: "e2e-local-secret-0123456789abcdef0123456789abcdef",
 	zoomFetch: async (input, init) => {

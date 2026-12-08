@@ -18,6 +18,10 @@ import {
 	type SepayContext,
 } from "./lib/sepay/sepay-client";
 import {
+	createGlmReadingIllustrationGenerator,
+	type ReadingIllustrationGenerator,
+} from "./lib/study-pack/reading-image-generator";
+import {
 	createGlmVocabImageGenerator,
 	type VocabImageGenerator,
 } from "./lib/vocab/image-generator";
@@ -64,6 +68,11 @@ let placementAiGrader: PlacementAiGrader | null | undefined;
 let quizExplanationGenerator: QuizExplanationGenerator | null | undefined;
 // Generator tạo ảnh minh họa từ vựng GLM memoized (null = không có key).
 let vocabImageGenerator: VocabImageGenerator | null | undefined;
+// Generator tạo ảnh minh họa bài đọc Self Study GLM memoized (null = không có key).
+let readingIllustrationGenerator:
+	| ReadingIllustrationGenerator
+	| null
+	| undefined;
 
 // Plan TOS-21 (#454): mailer memoized riêng, dùng chung cho createAuth lẫn
 // buildApp (AppDeps.mailer). Giữ nguyên check MAILER_IMPL + hybrid Cloudflare Email.
@@ -193,6 +202,11 @@ const app = buildApp({
 	getVocabImageGenerator: () => {
 		vocabImageGenerator ??= createGlmVocabImageGenerator(env) ?? null;
 		return vocabImageGenerator ?? undefined;
+	},
+	getReadingIllustrationGenerator: () => {
+		readingIllustrationGenerator ??=
+			createGlmReadingIllustrationGenerator(env) ?? null;
+		return readingIllustrationGenerator ?? undefined;
 	},
 	// Cổng admin — allowlist email + origin console cho CSRF (fail-closed theo exact origin).
 	adminEmails: parseCORSOrigins(env.ADMIN_EMAILS),

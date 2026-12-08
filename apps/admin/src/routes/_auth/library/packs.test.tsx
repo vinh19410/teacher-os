@@ -14,18 +14,29 @@ import { HttpError } from "@/lib/query-client";
 	globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
 
+const navigateMock = vi.fn();
+let currentSearch: {
+	pack?: string;
+	image?: "all" | "has" | "missing";
+	q?: string;
+} = {};
+
 vi.mock("@tanstack/react-router", () => ({
 	Link: ({ to, children }: { to: string; children?: ReactNode }) => (
 		<a href={to}>{children}</a>
 	),
-	createFileRoute: () => () => ({}),
+	createFileRoute: () => (opts: unknown) => opts,
+	useSearch: () => currentSearch,
+	useNavigate: () => navigateMock,
+}));
+
+const toastMock = vi.hoisted(() => ({
+	success: vi.fn(),
+	error: vi.fn(),
 }));
 
 vi.mock("sonner", () => ({
-	toast: {
-		success: vi.fn(),
-		error: vi.fn(),
-	},
+	toast: toastMock,
 }));
 
 import {
@@ -118,6 +129,10 @@ describe("AdminLibraryPacksRoute (/library/packs)", () => {
 
 	beforeEach(() => {
 		vi.restoreAllMocks();
+		currentSearch = {};
+		navigateMock.mockReset();
+		toastMock.success.mockReset();
+		toastMock.error.mockReset();
 		container = document.createElement("div");
 		document.body.appendChild(container);
 		root = createRoot(container);
@@ -338,6 +353,519 @@ describe("AdminLibraryPacksRoute (/library/packs)", () => {
 				'select[aria-label="Chọn bài tập thư viện"]',
 			);
 			expect(updatedSelect?.value).toBe("ex-2");
+		});
+	});
+});
+
+describe("AdminLibraryPacksRoute — Self Study Reading Illustrations workspace", () => {
+	let container: HTMLDivElement;
+	let root: Root;
+
+	const readingIllustrated: LibraryExerciseView = {
+		...sampleExercise1,
+		id: "ex-read-1",
+		skill: "reading",
+		part: "p1",
+		type: "mcq",
+		title: "Buổi 1 — Disney theme park",
+		passage: "<p>Disney plans to build a theme park in Abu Dhabi.</p>",
+		imageUrl: "/study-pack-images/first-step-gt2/b01-disney-middle-east.webp",
+	};
+
+	const readingMissing: LibraryExerciseView = {
+		...sampleExercise1,
+		id: "ex-read-2",
+		skill: "reading",
+		part: "p2",
+		type: "tfng",
+		title: "Buổi 3 — Solar trains",
+		passage: "<p>High speed solar trains connect cities.</p>",
+		imageUrl: "",
+	};
+
+	const readingDiagram: LibraryExerciseView = {
+		...sampleExercise1,
+		id: "ex-read-diagram",
+		skill: "reading",
+		part: "p1",
+		type: "diagram",
+		title: "Diagram labeling",
+		passage: "<p>Label the turbine diagram.</p>",
+		imageUrl: "https://cdn.example.com/diagram.png",
+	};
+
+	beforeEach(() => {
+		vi.restoreAllMocks();
+		currentSearch = {};
+		navigateMock.mockReset();
+		toastMock.success.mockReset();
+		toastMock.error.mockReset();
+		container = document.createElement("div");
+		document.body.appendChild(container);
+		root = createRoot(container);
+	});
+
+	afterEach(() => {
+		act(() => {
+			root.unmount();
+		});
+		container.remove();
+		vi.unstubAllGlobals();
+		vi.useRealTimers();
+	});
+
+	function createClient() {
+		return new QueryClient({
+			defaultOptions: {
+				queries: { staleTime: 60_000, gcTime: 5 * 60_000, retry: false },
+			},
+		});
+	}
+
+	function mount(client: QueryClient) {
+		act(() => {
+			root.render(
+				<QueryClientProvider client={client}>
+					<AdminLibraryPacksRoute />
+				</QueryClientProvider>,
+			);
+		});
+	}
+
+	it("filters only eligible non-diagram Reading exercises, lazily loads pack detail, and supports image status + debounced search", async () => {
+		let packDetailCalls = 0;
+		vi.stubGlobal(
+			"fetch",
+			vi.fn().mockImplementation((url: string) => {
+				if (url.includes("/api/admin/library/packs/sys-pack-1")) {
+					packDetailCalls += 1;
+					return Promise.resolve({
+						ok: true,
+						json: async () => ({
+							pack: {
+								...samplePack,
+								items: [
+									{
+										id: "item-1",
+										dayIndex: 2,
+										position: 0,
+										sourceKind: "library_exercise",
+										sourceId: "ex-read-2",
+										title: readingMissing.title,
+										skill: "reading",
+										part: "p2",
+										type: "tfng",
+										level: "B1",
+										status: "ready",
+										note: "",
+									},
+									{
+										id: "item-2",
+										dayIndex: 2,
+										position: 1,
+										sourceKind: "library_exercise",
+										sourceId: "ex-1",
+										title: sampleExercise1.title,
+										skill: "grammar",
+										part: "g1",
+										type: "mcq",
+										level: "B1",
+										status: "ready",
+										note: "",
+									},
+								],
+							},
+						}),
+					});
+				}
+				if (url.includes("/api/admin/library/packs")) {
+					return Promise.resolve({
+						ok: true,
+						json: async () => ({ packs: [samplePack] }),
+					});
+				}
+				if (url.includes("/api/admin/library/exercises")) {
+					return Promise.resolve({
+						ok: true,
+						json: async () => ({
+							exercises: [
+								sampleExercise1,
+								readingIllustrated,
+								readingMissing,
+								readingDiagram,
+							],
+						}),
+					});
+				}
+				return Promise.resolve({ ok: true, json: async () => ({}) });
+			}),
+		);
+
+		const client = createClient();
+		mount(client);
+
+		await waitUntil(() => {
+			expect(
+				container.querySelector(
+					'[data-testid="self-study-exercise-item-ex-read-1"]',
+				),
+			).not.toBeNull();
+		});
+		expect(packDetailCalls).toBe(0);
+		expect(
+			container.querySelector(
+				'[data-testid="self-study-exercise-item-ex-read-2"]',
+			),
+		).not.toBeNull();
+		expect(
+			container.querySelector('[data-testid="self-study-exercise-item-ex-1"]'),
+		).toBeNull();
+		expect(
+			container.querySelector(
+				'[data-testid="self-study-exercise-item-ex-read-diagram"]',
+			),
+		).toBeNull();
+
+		// Select pack -> triggers lazy pack detail fetch and narrows list to ex-read-2
+		currentSearch = { pack: "sys-pack-1" };
+		mount(client);
+
+		await waitUntil(() => {
+			expect(packDetailCalls).toBe(1);
+			expect(
+				container.querySelector(
+					'[data-testid="self-study-exercise-item-ex-read-1"]',
+				),
+			).toBeNull();
+			expect(
+				container.querySelector(
+					'[data-testid="self-study-exercise-item-ex-read-2"]',
+				),
+			).not.toBeNull();
+		});
+
+		// Image filter + search
+		currentSearch = { image: "has", q: "Disney" };
+		mount(client);
+		await waitUntil(() => {
+			expect(
+				container.querySelector(
+					'[data-testid="self-study-exercise-item-ex-read-1"]',
+				),
+			).not.toBeNull();
+			expect(
+				container.querySelector(
+					'[data-testid="self-study-exercise-item-ex-read-2"]',
+				),
+			).toBeNull();
+		});
+
+		// Typing in search box debounces 300ms before navigating
+		const searchInput = container.querySelector<HTMLInputElement>(
+			'[data-testid="self-study-image-search"]',
+		);
+		expect(searchInput).not.toBeNull();
+		act(() => {
+			if (searchInput) setInputValue(searchInput, "Solar");
+		});
+		await waitUntil(() => {
+			expect(navigateMock).toHaveBeenCalledWith(
+				expect.objectContaining({
+					search: expect.objectContaining({ q: "Solar" }),
+				}),
+			);
+		});
+	});
+
+	it("supports AI generate/regenerate, manual URL save, clear, file upload validation, error mapping, and race-safe exercise switching", async () => {
+		let resolvePendingGen: ((value: Response) => void) | null = null;
+		const fetchCalls: Array<{ url: string; method: string; body?: string }> =
+			[];
+
+		vi.stubGlobal(
+			"fetch",
+			vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+				const method = init?.method ?? "GET";
+				fetchCalls.push({
+					url,
+					method,
+					body: typeof init?.body === "string" ? init.body : undefined,
+				});
+				if (url.includes("/api/admin/library/packs")) {
+					return Promise.resolve({
+						ok: true,
+						json: async () => ({ packs: [] }),
+					});
+				}
+				if (
+					url.includes("/api/admin/library/exercises") &&
+					!url.includes("/image")
+				) {
+					return Promise.resolve({
+						ok: true,
+						json: async () => ({
+							exercises: [readingMissing, readingIllustrated],
+						}),
+					});
+				}
+				if (url.endsWith("/exercises/ex-read-2/image/generate")) {
+					return new Promise<Response>((resolve) => {
+						resolvePendingGen = resolve;
+					});
+				}
+				if (url.endsWith("/exercises/ex-read-1/image") && method === "PATCH") {
+					const parsed = JSON.parse(String(init?.body)) as { imageUrl: string };
+					return Promise.resolve({
+						ok: true,
+						json: async () => ({
+							exercise: { ...readingIllustrated, imageUrl: parsed.imageUrl },
+							propagatedCount: parsed.imageUrl === "" ? 2 : 1,
+						}),
+					});
+				}
+				if (url.endsWith("/exercises/ex-read-1/image") && method === "PUT") {
+					return Promise.resolve({
+						ok: false,
+						status: 422,
+						json: async () => ({
+							error: "blocked",
+							code: "EXERCISE_IMAGE_GEN_CONTENT_BLOCKED",
+						}),
+					});
+				}
+				return Promise.resolve({ ok: true, json: async () => ({}) });
+			}),
+		);
+
+		const client = createClient();
+		mount(client);
+
+		await waitUntil(() => {
+			expect(
+				container.querySelector('[data-testid="exercise-image-ai-generate"]'),
+			).not.toBeNull();
+		});
+
+		// ex-read-2 is selected first (missing image -> force: false)
+		const promptInput = container.querySelector<HTMLTextAreaElement>(
+			'[data-testid="exercise-image-ai-prompt"]',
+		);
+		const genBtn = container.querySelector<HTMLButtonElement>(
+			'[data-testid="exercise-image-ai-generate"]',
+		);
+		expect(genBtn?.textContent).toContain("Tạo ảnh AI");
+		act(() => {
+			if (promptInput) setInputValue(promptInput, "Solar train on viaduct");
+		});
+		act(() => {
+			genBtn?.click();
+		});
+		await waitUntil(() => {
+			expect(resolvePendingGen).not.toBeNull();
+		});
+		const genCall = fetchCalls.find((c) =>
+			c.url.endsWith("/exercises/ex-read-2/image/generate"),
+		);
+		expect(JSON.parse(genCall?.body ?? "{}")).toEqual({
+			prompt: "Solar train on viaduct",
+			force: false,
+		});
+
+		// Switch to ex-read-1 WHILE ex-read-2 generation is still pending
+		const ex1Btn = container.querySelector<HTMLButtonElement>(
+			'[data-testid="self-study-exercise-item-ex-read-1"]',
+		);
+		act(() => {
+			ex1Btn?.click();
+		});
+		await waitUntil(() => {
+			const urlInput = container.querySelector<HTMLInputElement>(
+				'[data-testid="exercise-image-url-input"]',
+			);
+			expect(urlInput?.value).toBe(readingIllustrated.imageUrl);
+		});
+
+		// Resolve ex-read-2 generation -> must update ex-read-2 in cache WITHOUT overwriting ex-read-1's URL input!
+		act(() => {
+			resolvePendingGen?.(
+				new Response(
+					JSON.stringify({
+						exercise: {
+							...readingMissing,
+							imageUrl: "/public/library-images/spex-new-gen.png",
+						},
+						propagatedCount: 3,
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				),
+			);
+		});
+
+		await waitUntil(() => {
+			expect(toastMock.success).toHaveBeenCalledWith(
+				expect.stringContaining("đồng bộ 3"),
+			);
+		});
+		const urlInputAfter = container.querySelector<HTMLInputElement>(
+			'[data-testid="exercise-image-url-input"]',
+		);
+		expect(urlInputAfter?.value).toBe(readingIllustrated.imageUrl);
+
+		// Invalid client upload (e.g. .svg) is rejected without hitting network
+		const fileInput = container.querySelector<HTMLInputElement>(
+			'[data-testid="exercise-image-file-input"]',
+		);
+		const badFile = new File(["<svg/>"], "bad.svg", { type: "image/svg+xml" });
+		const callsBeforeUpload = fetchCalls.length;
+		act(() => {
+			if (fileInput) {
+				Object.defineProperty(fileInput, "files", {
+					value: [badFile],
+					configurable: true,
+				});
+				fileInput.dispatchEvent(new Event("change", { bubbles: true }));
+			}
+		});
+		await waitUntil(() => {
+			expect(toastMock.error).toHaveBeenCalledWith(
+				expect.stringContaining("PNG, JPG hoặc WebP"),
+			);
+		});
+		expect(fetchCalls.length).toBe(callsBeforeUpload);
+
+		// Manual URL save & clear
+		act(() => {
+			if (urlInputAfter) {
+				setInputValue(urlInputAfter, "https://cdn.example.com/custom-new.webp");
+			}
+		});
+		const saveUrlBtn = container.querySelector<HTMLButtonElement>(
+			'[data-testid="exercise-image-url-save"]',
+		);
+		act(() => {
+			saveUrlBtn?.click();
+		});
+		await waitUntil(() => {
+			expect(toastMock.success).toHaveBeenCalledWith(
+				expect.stringContaining("đồng bộ 1"),
+			);
+		});
+
+		const clearBtn = container.querySelector<HTMLButtonElement>(
+			'[data-testid="exercise-image-clear"]',
+		);
+		act(() => {
+			clearBtn?.click();
+		});
+		await waitUntil(() => {
+			expect(toastMock.success).toHaveBeenCalledWith(
+				expect.stringContaining("đồng bộ 2"),
+			);
+		});
+	});
+
+	it("surfaces EXERCISE_IMAGE_GEN_CONTENT_BLOCKED alert and isolates pack-detail error list", async () => {
+		currentSearch = { pack: "pack-broken" };
+		vi.stubGlobal(
+			"fetch",
+			vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+				const url = typeof input === "string" ? input : input.toString();
+				const method = (init?.method ?? "GET").toUpperCase();
+				if (url.endsWith("/api/admin/library/packs")) {
+					return Promise.resolve({
+						ok: true,
+						json: async () => ({
+							packs: [
+								{
+									id: "pack-broken",
+									scope: "system",
+									orgId: null,
+									sourcePackId: null,
+									title: "Broken Pack",
+									description: "",
+									level: "B1",
+									status: "ready",
+									dayCount: 1,
+									itemCount: 1,
+									createdAt: "2026-12-01T00:00:00.000Z",
+									updatedAt: "2026-12-01T00:00:00.000Z",
+								} satisfies StudyPackSummaryView,
+							],
+						}),
+					});
+				}
+				if (url.includes("/api/admin/library/packs/pack-broken")) {
+					return Promise.resolve({
+						ok: false,
+						status: 500,
+						json: async () => ({ error: "boom" }),
+					});
+				}
+				if (
+					url.includes("/api/admin/library/exercises") &&
+					!url.includes("/image")
+				) {
+					return Promise.resolve({
+						ok: true,
+						json: async () => ({ exercises: [readingIllustrated] }),
+					});
+				}
+				if (
+					url.endsWith("/exercises/ex-read-1/image/generate") &&
+					method === "POST"
+				) {
+					return Promise.resolve({
+						ok: false,
+						status: 422,
+						json: async () => ({
+							error: "Content blocked",
+							code: "EXERCISE_IMAGE_GEN_CONTENT_BLOCKED",
+						}),
+					});
+				}
+				return Promise.resolve({ ok: true, json: async () => ({}) });
+			}),
+		);
+
+		const client = createClient();
+		mount(client);
+
+		await waitUntil(() => {
+			expect(container.textContent).toContain(
+				"Không tải được danh sách bài trong bộ Self Study Plan đã chọn.",
+			);
+		});
+		// Pack detail failure must NOT fall back to listing all unfiltered exercises
+		expect(
+			container.querySelector(
+				'[data-testid="self-study-exercise-item-ex-read-1"]',
+			),
+		).toBeNull();
+		expect(container.textContent).not.toContain(
+			"Không có bài Reading đủ điều kiện khớp bộ lọc hiện tại.",
+		);
+
+		// Reset pack filter to all exercises and trigger 422 content-blocked generate error
+		act(() => {
+			currentSearch = {};
+		});
+		mount(createClient());
+
+		await waitUntil(() => {
+			expect(
+				container.querySelector('[data-testid="exercise-image-ai-generate"]'),
+			).not.toBeNull();
+		});
+		act(() => {
+			container
+				.querySelector<HTMLButtonElement>(
+					'[data-testid="exercise-image-ai-generate"]',
+				)
+				?.click();
+		});
+		await waitUntil(() => {
+			const alertEl = container.querySelector('[role="alert"]');
+			expect(alertEl?.textContent).toContain("bộ lọc an toàn nội dung từ chối");
 		});
 	});
 });

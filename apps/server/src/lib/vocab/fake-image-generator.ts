@@ -1,9 +1,17 @@
 import { VOCAB_ERROR_CODES } from "@teacher-os/api/contracts";
 import {
+	buildReadingIllustrationPrompt,
+	type ReadingIllustrationPromptInput,
+} from "@teacher-os/api/lib/glm-reading-image";
+import {
 	buildVocabIllustrationPrompt,
 	GlmVocabImageError,
 	type VocabImagePromptInput,
 } from "@teacher-os/api/lib/glm-vocab-image";
+import type {
+	GeneratedReadingIllustration,
+	ReadingIllustrationGenerator,
+} from "../study-pack/reading-image-generator";
 import type {
 	GeneratedVocabImage,
 	VocabImageGenerator,
@@ -62,12 +70,15 @@ function concatBytes(parts: readonly Uint8Array[]): Uint8Array {
 }
 
 /**
- * Sinh ảnh PNG 64×64 thuần JS (stored zlib block, không cần `node:zlib`)
- * với màu và họa tiết sọc đơn giản tất định theo nội dung từ vựng.
+ * Sinh ảnh PNG thuần JS (stored zlib block, không cần `node:zlib`)
+ * với màu và họa tiết sọc đơn giản tất định theo nội dung.
+ * Mặc định 64×64 (tổng payload ~12.3 KB); hỗ trợ kích thước 16:9 nhỏ (vd 128×72)
+ * miễn `(1 + width * 3) * height <= 65535` (giới hạn 1 stored zlib block).
  */
 export function buildDeterministicTestPng(
 	seedText: string,
 	variant = 0,
+	dimensions?: { width?: number; height?: number },
 ): Uint8Array {
 	let hash = 2166136261 ^ variant;
 	for (let i = 0; i < seedText.length; i += 1) {
@@ -78,16 +89,24 @@ export function buildDeterministicTestPng(
 	const g = 60 + ((hash >>> 8) % 140);
 	const b = 60 + ((hash >>> 16) % 140);
 
-	const width = 64;
-	const height = 64;
+	const width = dimensions?.width ?? 64;
+	const height = dimensions?.height ?? 64;
 	const rowSize = 1 + width * 3;
-	const raw = new Uint8Array(rowSize * height);
+	const rawLength = rowSize * height;
+	if (rawLength > 65535) {
+		throw new Error("buildDeterministicTestPng dimensions exceed 1 zlib block");
+	}
+	const raw = new Uint8Array(rawLength);
+	const xMin = Math.floor(width / 4);
+	const xMax = Math.floor((width * 3) / 4);
+	const yMin = Math.floor(height / 4);
+	const yMax = Math.floor((height * 3) / 4);
 	for (let y = 0; y < height; y += 1) {
 		const rowOffset = y * rowSize;
 		raw[rowOffset] = 0; // filter None
 		for (let x = 0; x < width; x += 1) {
 			const px = rowOffset + 1 + x * 3;
-			const inCenter = x >= 16 && x < 48 && y >= 16 && y < 48;
+			const inCenter = x >= xMin && x < xMax && y >= yMin && y < yMax;
 			raw[px] = inCenter ? Math.min(255, r + 45) : r;
 			raw[px + 1] = inCenter ? Math.min(255, g + 45) : g;
 			raw[px + 2] = inCenter ? Math.min(255, b + 45) : b;
@@ -125,6 +144,38 @@ export function buildDeterministicTestPng(
 	]);
 }
 
+function throwFakeGlmMarkerError(markerSource: string): void {
+	const marker = markerSource.toLowerCase();
+	if (marker.includes("__glm_rate_limit__")) {
+		throw new GlmVocabImageError(
+			VOCAB_ERROR_CODES.IMAGE_GEN_RATE_LIMITED,
+			"fake rate limited",
+			429,
+			5_000,
+		);
+	}
+	if (marker.includes("__glm_blocked__")) {
+		throw new GlmVocabImageError(
+			VOCAB_ERROR_CODES.IMAGE_GEN_CONTENT_BLOCKED,
+			"fake content blocked",
+			400,
+		);
+	}
+	if (marker.includes("__glm_timeout__")) {
+		throw new GlmVocabImageError(
+			VOCAB_ERROR_CODES.IMAGE_GEN_TIMEOUT,
+			"fake timeout",
+		);
+	}
+	if (marker.includes("__glm_fail__")) {
+		throw new GlmVocabImageError(
+			VOCAB_ERROR_CODES.IMAGE_GEN_FAILED,
+			"fake generation failure",
+			502,
+		);
+	}
+}
+
 /**
  * Fake generator offline cho E2E & unit test (#1171).
  * Hỗ trợ trigger lỗi deterministic qua từ khoá trong `input.word`:
@@ -141,39 +192,39 @@ export function createFakeVocabImageGenerator(): VocabImageGenerator & {
 		calls,
 		async generate(input): Promise<GeneratedVocabImage> {
 			calls.push(input);
-			const marker = input.word.toLowerCase();
-			if (marker.includes("__glm_rate_limit__")) {
-				throw new GlmVocabImageError(
-					VOCAB_ERROR_CODES.IMAGE_GEN_RATE_LIMITED,
-					"fake rate limited",
-					429,
-				);
-			}
-			if (marker.includes("__glm_blocked__")) {
-				throw new GlmVocabImageError(
-					VOCAB_ERROR_CODES.IMAGE_GEN_CONTENT_BLOCKED,
-					"fake content blocked",
-					400,
-				);
-			}
-			if (marker.includes("__glm_timeout__")) {
-				throw new GlmVocabImageError(
-					VOCAB_ERROR_CODES.IMAGE_GEN_TIMEOUT,
-					"fake timeout",
-				);
-			}
-			if (marker.includes("__glm_fail__")) {
-				throw new GlmVocabImageError(
-					VOCAB_ERROR_CODES.IMAGE_GEN_FAILED,
-					"fake generation failure",
-					502,
-				);
-			}
+			throwFakeGlmMarkerError(input.word);
 
 			return {
 				bytes: buildDeterministicTestPng(input.word, calls.length),
 				contentType: "image/png",
 				prompt: buildVocabIllustrationPrompt(input),
+			};
+		},
+	};
+}
+
+/**
+ * Fake generator 16:9 (128×72) offline cho ảnh minh hoạ bài Reading Self Study trong E2E & unit test.
+ * Hỗ trợ trigger lỗi deterministic qua từ khoá trong `title` hoặc `customPrompt`.
+ */
+export function createFakeReadingIllustrationGenerator(): ReadingIllustrationGenerator & {
+	calls: ReadingIllustrationPromptInput[];
+} {
+	const calls: ReadingIllustrationPromptInput[] = [];
+	return {
+		calls,
+		async generate(input): Promise<GeneratedReadingIllustration> {
+			calls.push(input);
+			throwFakeGlmMarkerError(`${input.title} ${input.customPrompt ?? ""}`);
+
+			return {
+				bytes: buildDeterministicTestPng(
+					`${input.title}:${input.customPrompt ?? ""}`,
+					calls.length,
+					{ width: 128, height: 72 },
+				),
+				contentType: "image/png",
+				prompt: buildReadingIllustrationPrompt(input),
 			};
 		},
 	};
