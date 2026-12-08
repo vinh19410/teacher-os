@@ -243,10 +243,35 @@ export function kernelCommand(action: KernelAction): KernelRequest {
 						: {}),
 				},
 			};
+		case "assign-class-prompts-bulk":
+			return {
+				path: `/api/classes/${encodeURIComponent(action.payload.classId)}/assignments/bulk`,
+				body: {
+					promptIds: action.payload.promptIds,
+					due: action.payload.due,
+					...(action.payload.dueTime
+						? { dueTime: action.payload.dueTime }
+						: {}),
+					...(action.payload.sessionDate
+						? { sessionDate: action.payload.sessionDate }
+						: {}),
+					note: action.payload.note ?? "",
+					studentIds: action.payload.studentIds,
+					...(action.payload.targetScope
+						? { targetScope: action.payload.targetScope }
+						: {}),
+				},
+			};
 		case "add-class-assignment-targets":
 			return {
 				path: `/api/classes/${encodeURIComponent(action.classId)}/assignments/${encodeURIComponent(action.assignmentId)}/targets`,
 				body: { studentIds: action.studentIds },
+			};
+		case "recall-class-assignment":
+			return {
+				path: `/api/classes/${encodeURIComponent(action.classId)}/assignments/${encodeURIComponent(action.assignmentId)}`,
+				method: "DELETE",
+				body: undefined,
 			};
 		case "add-module":
 			return {
@@ -495,10 +520,13 @@ export function mapKernelSnapshot(snapshot: KernelSnapshot): KernelSlice {
  * "x/y học viên" truthfully instead of counting client-side snapshots.
  */
 export interface KernelCommandPayload {
+	ids?: string[];
+	count?: number;
 	updated?: number;
 	skipped?: number;
 	added?: number;
 	deleted?: number;
+	deletedDraftCount?: number;
 	duplicates?: string[];
 	inviteEmailSent?: boolean;
 	makeupDate?: string | null;
@@ -540,10 +568,13 @@ export function classifyWriteFailure(
  */
 export interface KernelWriteEnvelope {
 	id?: string;
+	ids?: string[];
+	count?: number;
 	updated?: number;
 	skipped?: number;
 	added?: number;
 	deleted?: number;
+	deletedDraftCount?: number;
 	duplicates?: string[];
 	inviteEmailSent?: boolean;
 	makeupDate?: string | null;
@@ -556,10 +587,20 @@ function parseWriteEnvelope(json: unknown): KernelWriteEnvelope {
 	const record = json as Record<string, unknown>;
 	const envelope: KernelWriteEnvelope = {};
 	if (typeof record.id === "string") envelope.id = record.id;
+	if (
+		Array.isArray(record.ids) &&
+		record.ids.every((item): item is string => typeof item === "string")
+	) {
+		envelope.ids = record.ids;
+	}
+	if (typeof record.count === "number") envelope.count = record.count;
 	if (typeof record.updated === "number") envelope.updated = record.updated;
 	if (typeof record.skipped === "number") envelope.skipped = record.skipped;
 	if (typeof record.added === "number") envelope.added = record.added;
 	if (typeof record.deleted === "number") envelope.deleted = record.deleted;
+	if (typeof record.deletedDraftCount === "number") {
+		envelope.deletedDraftCount = record.deletedDraftCount;
+	}
 	if (
 		Array.isArray(record.duplicates) &&
 		record.duplicates.every((item): item is string => typeof item === "string")
@@ -992,20 +1033,26 @@ export function createKernelCommandBus(
 		}
 		const {
 			id,
+			ids,
+			count,
 			updated,
 			skipped,
 			added,
 			deleted,
+			deletedDraftCount,
 			duplicates,
 			inviteEmailSent,
 			makeupDate,
 		} = envelope;
 		const payload: { id?: string } & KernelCommandPayload = {
 			id,
+			...(ids !== undefined ? { ids } : {}),
+			...(count !== undefined ? { count } : {}),
 			updated,
 			skipped,
 			...(added !== undefined ? { added } : {}),
 			...(deleted !== undefined ? { deleted } : {}),
+			...(deletedDraftCount !== undefined ? { deletedDraftCount } : {}),
 			duplicates,
 			...(inviteEmailSent !== undefined ? { inviteEmailSent } : {}),
 			...(makeupDate !== undefined ? { makeupDate } : {}),

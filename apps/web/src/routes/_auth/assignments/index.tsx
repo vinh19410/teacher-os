@@ -45,13 +45,14 @@ import {
 	PromptStatusBadge,
 	type PromptStatusBadgeTone,
 } from "@/components/assignments/prompt-status-badge";
+import { RecallClassAssignmentModal } from "@/components/assignments/recall-class-assignment-modal";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { inputCls } from "@/components/ui/field";
 import { PageHead } from "@/components/ui/page-head";
 import { cn } from "@/lib/cn";
 import { useData } from "@/lib/data-store";
-import type { AssignmentPrompt } from "@/lib/mock-data";
+import type { AssignmentPrompt, ClassAssignment } from "@/lib/mock-data";
 
 export const Route = createFileRoute("/_auth/assignments/")({
 	validateSearch: validateAssignmentsSearch,
@@ -127,6 +128,12 @@ function AssignmentsRoute() {
 		useState<AssignmentPrompt | null>(null);
 	const [deleteModalPrompt, setDeleteModalPrompt] =
 		useState<AssignmentPrompt | null>(null);
+	const [recallTarget, setRecallTarget] = useState<{
+		assignment: ClassAssignment;
+		className: string;
+		fallbackPromptId: string | null;
+	} | null>(null);
+	const historyTabRef = useRef<HTMLButtonElement>(null);
 	const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
 
 	const canManage =
@@ -1073,6 +1080,21 @@ function AssignmentsRoute() {
 							}
 							onDuplicate={(p) => void handleDuplicate(p)}
 							onDeleteDraft={(p) => setDeleteModalPrompt(p)}
+							onRecallAssignment={(assignment, className) => {
+								const idx = filteredPrompts.findIndex(
+									(p) => p.id === assignment.promptId,
+								);
+								const remaining = filteredPrompts.filter(
+									(p) => p.id !== assignment.promptId,
+								);
+								const fallbackPromptId =
+									(idx >= 0 ? remaining[idx] : undefined)?.id ??
+									(idx > 0 ? remaining[idx - 1] : undefined)?.id ??
+									remaining[0]?.id ??
+									null;
+								setRecallTarget({ assignment, className, fallbackPromptId });
+							}}
+							historyTabRef={historyTabRef}
 						/>
 					</div>
 				</>
@@ -1121,6 +1143,65 @@ function AssignmentsRoute() {
 					});
 				}}
 			/>
+
+			{recallTarget && (
+				<RecallClassAssignmentModal
+					open
+					assignment={recallTarget.assignment}
+					className={recallTarget.className}
+					onClose={() => {
+						const fallbackId = recallTarget.fallbackPromptId;
+						setRecallTarget(null);
+						requestAnimationFrame(() => {
+							if (
+								!document.activeElement ||
+								document.activeElement === document.body
+							) {
+								(
+									historyTabRef.current ??
+									(fallbackId ? rowTitleRefs.current.get(fallbackId) : null) ??
+									searchInputRef.current
+								)?.focus();
+							}
+						});
+					}}
+					onRecalled={(recalledId) => {
+						const promptId = recallTarget.assignment.promptId;
+						const fallbackPromptId = recallTarget.fallbackPromptId;
+						const remainingForPrompt = classAssignments.some(
+							(ca) => ca.id !== recalledId && ca.promptId === promptId,
+						);
+						setRecallTarget(null);
+						if (filters.status === "used" && !remainingForPrompt) {
+							const remainingPrompts = filteredPrompts.filter(
+								(p) => p.id !== promptId,
+							);
+							const nextTarget =
+								(fallbackPromptId
+									? remainingPrompts.find((p) => p.id === fallbackPromptId)
+									: undefined) ??
+								remainingPrompts[0] ??
+								null;
+							drawerTriggerIdRef.current = null;
+							if (drawerOpen) setDrawerOpen(false);
+							if (selectedId === promptId) {
+								setSelectedId(isWide && nextTarget ? nextTarget.id : null);
+							}
+							requestAnimationFrame(() => {
+								if (nextTarget) {
+									rowTitleRefs.current.get(nextTarget.id)?.focus();
+								} else {
+									searchInputRef.current?.focus();
+								}
+							});
+							return;
+						}
+						requestAnimationFrame(() => {
+							historyTabRef.current?.focus();
+						});
+					}}
+				/>
+			)}
 		</div>
 	);
 }

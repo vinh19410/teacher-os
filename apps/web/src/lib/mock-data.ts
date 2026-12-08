@@ -131,6 +131,7 @@ export interface ClassAssignment {
 	sessionDate?: string | null;
 	targetScope?: ClassAssignmentTargetScope;
 	hasGradableTask?: boolean;
+	inProgressCount?: number;
 	note: string;
 	createdAt: string;
 	targets: Array<{

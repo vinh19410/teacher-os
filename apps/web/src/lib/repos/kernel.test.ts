@@ -1507,4 +1507,44 @@ describe("bus 4-state through a real QueryClient", () => {
 			onlineManager.setOnline(true);
 		}
 	});
+
+	test("kernelCommand maps recall-class-assignment to DELETE and parses deletedDraftCount", async () => {
+		expect(
+			kernelCommand({
+				type: "recall-class-assignment",
+				classId: "cl-1",
+				assignmentId: "ca-1",
+			}),
+		).toEqual({
+			path: "/api/classes/cl-1/assignments/ca-1",
+			method: "DELETE",
+			body: undefined,
+		});
+
+		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+			if (
+				init?.method === "DELETE" &&
+				String(input).endsWith("/api/classes/cl-1/assignments/ca-1")
+			) {
+				return Promise.resolve(
+					jsonResponse(200, { id: "ca-1", deletedDraftCount: 2 }),
+				);
+			}
+			if (String(input).endsWith("/api/kernel")) {
+				return Promise.resolve(jsonResponse(200, snapshot));
+			}
+			return Promise.resolve(new Response(null, { status: 404 }));
+		}) as typeof fetch;
+		const { bus } = makeBus();
+		const res = await bus.run({
+			type: "recall-class-assignment",
+			classId: "cl-1",
+			assignmentId: "ca-1",
+		});
+		expect(res).toMatchObject({
+			kind: "refreshed",
+			id: "ca-1",
+			deletedDraftCount: 2,
+		});
+	});
 });

@@ -284,6 +284,38 @@ describe("mapClassAssignments (#208)", () => {
 		expect(mapped[1]?.targetScope).toBe("selected");
 	});
 
+	test("preserves inProgressCount when present in snapshot and omits when absent", () => {
+		const snapshot = {
+			classAssignments: [
+				{
+					id: "ca-with-count",
+					classId: "c-1",
+					promptId: "p-1",
+					title: "With Drafts",
+					due: "2026-11-06",
+					inProgressCount: 2,
+					note: "",
+					createdAt: "2026-11-01T10:00:00.000Z",
+					targets: [],
+				},
+				{
+					id: "ca-without-count",
+					classId: "c-1",
+					promptId: "p-1",
+					title: "Without Count",
+					due: "2026-11-06",
+					note: "",
+					createdAt: "2026-11-01T10:00:00.000Z",
+					targets: [],
+				},
+			],
+		} as unknown as KernelSnapshot;
+
+		const mapped = mapClassAssignments(snapshot);
+		expect(mapped[0]?.inProgressCount).toBe(2);
+		expect("inProgressCount" in (mapped[1] ?? {})).toBe(false);
+	});
+
 	test("preserves target.gradeScale when present without adding undefined keys for IELTS", () => {
 		const snapshot = {
 			classAssignments: [

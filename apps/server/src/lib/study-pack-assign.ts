@@ -1,9 +1,12 @@
 import {
+	type ClassStudyPackAssignmentSubmissionsResponse,
 	type ClassStudyPackAssignmentView,
+	type ClassStudyPackSubmissionTargetView,
 	type ClassStudyPacksResponse,
 	type ClassStudyPackView,
 	MAX_PACK_DAYS,
 } from "@teacher-os/api/contracts";
+import { normalizeObjectiveScore } from "@teacher-os/api/lib/objective-score";
 import { addDaysISO, vietnamDateTimeMs } from "@teacher-os/api/vietnam-date";
 import { assignmentPrompt } from "@teacher-os/db/schema/assignment-prompt";
 import { classTable } from "@teacher-os/db/schema/class";
@@ -13,12 +16,23 @@ import {
 } from "@teacher-os/db/schema/class-assignment";
 import { enrollment } from "@teacher-os/db/schema/enrollment";
 import { quizAttempt } from "@teacher-os/db/schema/quiz-attempt";
+import { student } from "@teacher-os/db/schema/student";
 import {
 	classStudyPack,
 	studyPack,
 	studyPackItem,
 } from "@teacher-os/db/schema/study-pack";
-import { and, asc, desc, eq, gt, inArray, sql } from "drizzle-orm";
+import {
+	and,
+	asc,
+	desc,
+	eq,
+	gt,
+	inArray,
+	isNotNull,
+	notLike,
+	sql,
+} from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import type { Db } from "../app";
 import { loadExistingHolidayDates } from "../routes/holidays";
@@ -278,6 +292,7 @@ export async function assignStudyPackToClass(
 				eq(enrollment.orgId, orgId),
 				eq(enrollment.classId, classId),
 				eq(enrollment.status, "active"),
+				notLike(enrollment.studentId, "demo-student:%"),
 			),
 		);
 	const activeStudentIds = [
@@ -579,6 +594,9 @@ export async function backfillStudyPackTargetsForStudent(
 	studentId: string,
 	now: Date = new Date(),
 ): Promise<number> {
+	if (studentId.startsWith("demo-student:")) {
+		return 0;
+	}
 	const nowMs = now.getTime();
 	const result = await db.run(
 		sql`INSERT OR IGNORE INTO ${classAssignmentTarget} (id, org_id, assignment_id, student_id, submitted_at)
@@ -716,6 +734,7 @@ export async function loadClassStudyPacks(
 		submittedAt: string | null;
 	}> = [];
 	const submittedAttemptRows: Array<{
+		id: string;
 		assignmentId: string | null;
 		studentId: string;
 		submittedAt: Date | null;
@@ -735,10 +754,12 @@ export async function loadClassStudyPacks(
 					and(
 						eq(classAssignmentTarget.orgId, orgId),
 						inArray(classAssignmentTarget.assignmentId, slice),
+						notLike(classAssignmentTarget.studentId, "demo-student:%"),
 					),
 				),
 			db
 				.select({
+					id: quizAttempt.id,
 					assignmentId: quizAttempt.assignmentId,
 					studentId: quizAttempt.studentId,
 					submittedAt: quizAttempt.submittedAt,
@@ -748,7 +769,9 @@ export async function loadClassStudyPacks(
 					and(
 						eq(quizAttempt.orgId, orgId),
 						eq(quizAttempt.status, "submitted"),
+						eq(quizAttempt.mode, "assignment"),
 						inArray(quizAttempt.assignmentId, slice),
+						notLike(quizAttempt.studentId, "demo-student:%"),
 					),
 				),
 		]);
@@ -756,27 +779,36 @@ export async function loadClassStudyPacks(
 		submittedAttemptRows.push(...aRows);
 	}
 
-	const attemptSubmittedAtByTarget = new Map<string, string>();
+	const submittedAttemptByTarget = new Map<
+		string,
+		{ attemptId: string; submittedAt: string | null }
+	>();
 	for (const row of submittedAttemptRows) {
-		if (!row.assignmentId || !row.submittedAt) continue;
-		attemptSubmittedAtByTarget.set(
-			`${row.assignmentId}:${row.studentId}`,
-			row.submittedAt.toISOString(),
-		);
+		if (!row.assignmentId) continue;
+		submittedAttemptByTarget.set(`${row.assignmentId}:${row.studentId}`, {
+			attemptId: row.id,
+			submittedAt: row.submittedAt ? row.submittedAt.toISOString() : null,
+		});
 	}
 
 	const targetsByAssignment = new Map<
 		string,
-		Array<{ studentId: string; submittedAt: string | null }>
+		Array<{
+			studentId: string;
+			submittedAt: string | null;
+			hasAttempt: boolean;
+		}>
 	>();
 	for (const row of targetRows) {
 		const list = targetsByAssignment.get(row.assignmentId) ?? [];
-		const effectiveSubmittedAt =
-			attemptSubmittedAtByTarget.get(`${row.assignmentId}:${row.studentId}`) ??
-			row.submittedAt;
+		const attempt = submittedAttemptByTarget.get(
+			`${row.assignmentId}:${row.studentId}`,
+		);
+		const effectiveSubmittedAt = attempt?.submittedAt ?? row.submittedAt;
 		list.push({
 			studentId: row.studentId,
 			submittedAt: effectiveSubmittedAt,
+			hasAttempt: attempt !== undefined,
 		});
 		targetsByAssignment.set(row.assignmentId, list);
 	}
@@ -824,10 +856,13 @@ export async function loadClassStudyPacks(
 			let pendingCount = 0;
 
 			for (const target of targets) {
-				if (target.submittedAt !== null) {
+				if (target.submittedAt !== null || target.hasAttempt) {
 					submittedCount += 1;
-					const submittedMs = Date.parse(target.submittedAt);
-					if (!Number.isNaN(submittedMs) && submittedMs > dueAtMs) {
+					const submittedMs =
+						target.submittedAt !== null
+							? Date.parse(target.submittedAt)
+							: Number.NaN;
+					if (Number.isFinite(submittedMs) && submittedMs > dueAtMs) {
 						submittedLateCount += 1;
 					}
 				} else if (nowMs > dueAtMs) {
@@ -888,5 +923,157 @@ export async function loadClassStudyPacks(
 	return {
 		packs,
 		holidays,
+	};
+}
+
+/**
+ * Load per-student submission status & auto-graded score for a single Self Study Plan
+ * assignment (`classStudyPackId IS NOT NULL`) within an org + class.
+ * Returns `null` when the assignment does not exist, belongs to another org/class,
+ * or is a manual non-study-pack assignment.
+ */
+export async function loadStudyPackAssignmentSubmissions(
+	db: Db,
+	orgId: string,
+	classId: string,
+	assignmentId: string,
+): Promise<ClassStudyPackAssignmentSubmissionsResponse | null> {
+	const [header] = await db
+		.select({
+			id: classAssignment.id,
+			due: classAssignment.due,
+			dueAt: classAssignment.dueAt,
+			packDueTime: classStudyPack.dueTime,
+		})
+		.from(classAssignment)
+		.innerJoin(
+			classTable,
+			and(
+				eq(classTable.id, classAssignment.classId),
+				eq(classTable.orgId, orgId),
+			),
+		)
+		.innerJoin(
+			classStudyPack,
+			and(
+				eq(classStudyPack.id, classAssignment.classStudyPackId),
+				eq(classStudyPack.orgId, orgId),
+				eq(classStudyPack.classId, classId),
+			),
+		)
+		.where(
+			and(
+				eq(classAssignment.id, assignmentId),
+				eq(classAssignment.orgId, orgId),
+				eq(classAssignment.classId, classId),
+				isNotNull(classAssignment.classStudyPackId),
+			),
+		)
+		.limit(1);
+
+	if (!header) {
+		return null;
+	}
+
+	const dueAtDate =
+		header.dueAt ?? new Date(vietnamDateTimeMs(header.due, header.packDueTime));
+	const dueAtMs = dueAtDate.getTime();
+
+	const rows = await db
+		.select({
+			studentId: classAssignmentTarget.studentId,
+			studentName: student.name,
+			targetSubmittedAt: classAssignmentTarget.submittedAt,
+			attemptId: quizAttempt.id,
+			attemptSubmittedAt: quizAttempt.submittedAt,
+			correctCount: quizAttempt.correctCount,
+			totalQuestions: sql<number | null>`CASE
+				WHEN ${quizAttempt.id} IS NULL THEN NULL
+				WHEN ${quizAttempt.questionsSnapshot} IN ('', '[]') THEN 0
+				WHEN json_valid(${quizAttempt.questionsSnapshot}) = 1 AND json_type(${quizAttempt.questionsSnapshot}) = 'array' THEN
+					(SELECT COUNT(*) FROM json_each(${quizAttempt.questionsSnapshot}) AS je WHERE je.type = 'object')
+				ELSE 0
+			END`.as("total_questions"),
+		})
+		.from(classAssignmentTarget)
+		.innerJoin(
+			student,
+			and(
+				eq(student.id, classAssignmentTarget.studentId),
+				eq(student.orgId, orgId),
+			),
+		)
+		.leftJoin(
+			quizAttempt,
+			and(
+				eq(quizAttempt.orgId, orgId),
+				eq(quizAttempt.assignmentId, classAssignmentTarget.assignmentId),
+				eq(quizAttempt.studentId, classAssignmentTarget.studentId),
+				eq(quizAttempt.status, "submitted"),
+				eq(quizAttempt.mode, "assignment"),
+			),
+		)
+		.where(
+			and(
+				eq(classAssignmentTarget.orgId, orgId),
+				eq(classAssignmentTarget.assignmentId, header.id),
+				notLike(classAssignmentTarget.studentId, "demo-student:%"),
+			),
+		);
+
+	const targets: Array<
+		ClassStudyPackSubmissionTargetView & { _submittedMs: number }
+	> = rows.map((row) => {
+		const effectiveSubmittedAt = row.attemptSubmittedAt
+			? row.attemptSubmittedAt.toISOString()
+			: row.targetSubmittedAt;
+		const parsedSubmittedMs =
+			effectiveSubmittedAt !== null
+				? Date.parse(effectiveSubmittedAt)
+				: Number.NaN;
+		const submittedMs = Number.isFinite(parsedSubmittedMs)
+			? parsedSubmittedMs
+			: Number.NEGATIVE_INFINITY;
+		const isLate =
+			effectiveSubmittedAt !== null &&
+			Number.isFinite(parsedSubmittedMs) &&
+			parsedSubmittedMs > dueAtMs;
+		const objective =
+			row.attemptId !== null
+				? normalizeObjectiveScore(
+						row.correctCount,
+						row.totalQuestions === null ? null : Number(row.totalQuestions),
+					)
+				: null;
+
+		return {
+			studentId: row.studentId,
+			studentName: row.studentName,
+			submittedAt: effectiveSubmittedAt,
+			isLate,
+			attemptId: row.attemptId ?? null,
+			correctCount: objective?.correctCount ?? null,
+			totalQuestions: objective?.totalQuestions ?? null,
+			_submittedMs: submittedMs,
+		};
+	});
+
+	targets.sort((a, b) => {
+		const aSubmitted = a.submittedAt !== null || a.attemptId !== null;
+		const bSubmitted = b.submittedAt !== null || b.attemptId !== null;
+		if (aSubmitted !== bSubmitted) return aSubmitted ? -1 : 1;
+		if (aSubmitted && bSubmitted && a._submittedMs !== b._submittedMs) {
+			return b._submittedMs - a._submittedMs;
+		}
+		const nameCmp = a.studentName.localeCompare(b.studentName, "vi");
+		if (nameCmp !== 0) return nameCmp;
+		return a.studentId.localeCompare(b.studentId);
+	});
+
+	return {
+		assignmentId: header.id,
+		due: header.due,
+		dueAt: dueAtDate.toISOString(),
+		targets: targets.map(({ _submittedMs, ...rest }) => rest),
 	};
 }

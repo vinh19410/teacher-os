@@ -180,4 +180,53 @@ describe("grading review v2 contracts (#978)", () => {
 			false,
 		);
 	});
+
+	test("classStudyPackAssignmentSubmissionsResponseSchema parses normal, unsubmitted, and flip-first targets strictly", () => {
+		const valid =
+			contracts.classStudyPackAssignmentSubmissionsResponseSchema.safeParse({
+				assignmentId: "ca_pk_1_spi_1",
+				due: "2026-12-07",
+				dueAt: "2026-12-07T15:00:00.000Z",
+				targets: [
+					{
+						studentId: "stu-1",
+						studentName: "Nguyễn Văn A",
+						submittedAt: "2026-12-07T15:10:00.000Z",
+						isLate: true,
+						attemptId: "att-1",
+						correctCount: 8,
+						totalQuestions: 10,
+					},
+					{
+						studentId: "stu-2",
+						studentName: "Trần Thị B",
+						submittedAt: "2026-12-07T14:00:00.000Z",
+						isLate: false,
+						attemptId: "att-flip",
+						correctCount: null,
+						totalQuestions: null,
+					},
+					{
+						studentId: "stu-3",
+						studentName: "Lê Văn C",
+						submittedAt: null,
+						isLate: false,
+						attemptId: null,
+						correctCount: null,
+						totalQuestions: null,
+					},
+				],
+			});
+		expect(valid.success).toBe(true);
+
+		const extraKey =
+			contracts.classStudyPackAssignmentSubmissionsResponseSchema.safeParse({
+				assignmentId: "ca_pk_1_spi_1",
+				due: "2026-12-07",
+				dueAt: "2026-12-07T15:00:00.000Z",
+				targets: [],
+				unexpected: true,
+			});
+		expect(extraKey.success).toBe(false);
+	});
 });

@@ -1,5 +1,8 @@
 import {
+	CLASS_ASSIGNMENT_BULK_MAX_PROMPTS,
+	CLASS_ASSIGNMENT_ERROR_CODES,
 	CLASS_ERROR_CODES,
+	type ClassAssignmentRecallResponse,
 	type ClassAssignmentTargetScope,
 	TIME_REGEX,
 } from "@teacher-os/api/contracts";
@@ -8,6 +11,7 @@ import {
 	vietnamDateTimeMs,
 	vietnamTodayISO,
 } from "@teacher-os/api/vietnam-date";
+import { aiGradingDraft } from "@teacher-os/db/schema/ai-grading-draft";
 import { assignmentPrompt } from "@teacher-os/db/schema/assignment-prompt";
 import { classTable } from "@teacher-os/db/schema/class";
 import {
@@ -17,8 +21,10 @@ import {
 import { classSession } from "@teacher-os/db/schema/class-session";
 import { enrollment } from "@teacher-os/db/schema/enrollment";
 import { lesson } from "@teacher-os/db/schema/lesson";
+import { notificationRecord } from "@teacher-os/db/schema/notification-record";
 import { holidaySessionShift } from "@teacher-os/db/schema/organization-holiday";
 import { quizAttempt } from "@teacher-os/db/schema/quiz-attempt";
+import { quizAttemptAnnotation } from "@teacher-os/db/schema/quiz-attempt-annotation";
 import { syllabusLesson, syllabusModule } from "@teacher-os/db/schema/syllabus";
 import {
 	and,
@@ -29,39 +35,50 @@ import {
 	isNotNull,
 	isNull,
 	notLike,
+	or,
 	type SQL,
 	sql,
 } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import type { Db } from "../../app";
+import type { MediaStore } from "../media-store";
 import {
 	emitNotifications,
 	type NotificationDeps,
 } from "../notifications/emit";
-import { assignmentPublishedEvents } from "../notifications/templates";
+import {
+	assignmentPublishedEvents,
+	assignmentsBulkPublishedEvents,
+} from "../notifications/templates";
 import { findClassCurriculum } from "../syllabus-curriculum";
 
 export const CLASS_ASSIGNMENT_LIMIT_PER_CLASS = 200;
 export const CLASS_ASSIGNMENT_MAX_STUDENTS = 100;
 /** 15 rows * 5 bind columns = 75 < 100 D1 bind parameter limit. */
 export const TARGET_INSERT_CHUNK_SIZE = 15;
+/** Maximum statements per db.batch call for D1 safety. */
+export const D1_BATCH_STATEMENT_LIMIT = 50;
 /** Keeps `IN (...)` lists comfortably under D1's 100 bind parameter limit. */
 export const MAX_QUERY_CHUNK = 50;
 
 export const CLASS_ASSIGNMENT_SERVICE_CODES = {
 	CLASS_NOT_FOUND: "CLASS_NOT_FOUND",
 	CLASS_PAUSED: CLASS_ERROR_CODES.CLASS_PAUSED,
-	PROMPT_NOT_FOUND: "PROMPT_NOT_FOUND",
-	PROMPT_NOT_READY: "PROMPT_NOT_READY",
-	INVALID_SESSION: "INVALID_SESSION",
+	PROMPT_NOT_FOUND: CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_NOT_FOUND,
+	PROMPT_NOT_READY: CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_NOT_READY,
+	DUPLICATE_PROMPTS: CLASS_ASSIGNMENT_ERROR_CODES.DUPLICATE_PROMPTS,
+	INVALID_SESSION: CLASS_ASSIGNMENT_ERROR_CODES.INVALID_SESSION,
 	INVALID_DATE: "INVALID_DATE",
 	PAST_TIME: "PAST_TIME",
 	DUPLICATE_STUDENTS: "DUPLICATE_STUDENTS",
 	STUDENT_NOT_ENROLLED: "STUDENT_NOT_ENROLLED",
 	NO_ACTIVE_STUDENTS: "NO_ACTIVE_STUDENTS",
 	ROSTER_LIMIT_EXCEEDED: "ROSTER_LIMIT_EXCEEDED",
-	ASSIGNMENT_LIMIT_REACHED: "ASSIGNMENT_LIMIT_REACHED",
+	ASSIGNMENT_LIMIT_REACHED:
+		CLASS_ASSIGNMENT_ERROR_CODES.ASSIGNMENT_LIMIT_REACHED,
 	DUPLICATE_SESSION_ASSIGNMENT: "DUPLICATE_SESSION_ASSIGNMENT",
+	ASSIGNMENT_NOT_FOUND: CLASS_ASSIGNMENT_ERROR_CODES.NOT_FOUND,
+	ASSIGNMENT_HAS_SUBMISSIONS: CLASS_ASSIGNMENT_ERROR_CODES.HAS_SUBMISSIONS,
 } as const;
 
 export type ClassAssignmentAssignabilityStatus =
@@ -198,6 +215,29 @@ export interface CreateClassAssignmentResult {
 	assignedStudentCount: number;
 	notifiedStudentCount: number;
 	warnings: string[];
+}
+
+export interface CreateClassAssignmentsBulkInput {
+	promptIds: string[];
+	due: string;
+	dueTime?: string;
+	note: string;
+	sessionDate: string | null;
+	studentIds: string[];
+	targetScope?: ClassAssignmentTargetScope;
+}
+
+export interface CreateClassAssignmentsBulkResult {
+	ids: string[];
+	count: number;
+	classId: string;
+	className: string;
+	sessionDate: string | null;
+	due: string;
+	dueAt: string;
+	targetScope: ClassAssignmentTargetScope;
+	assignedStudentCount: number;
+	notifiedStudentCount: number;
 }
 
 export function isConstraintError(err: unknown): boolean {
@@ -1012,16 +1052,94 @@ export async function listClassAssignments(
 	};
 }
 
-export async function createClassAssignment(
+interface ValidatedAssignmentTargetContext {
+	cls: { id: string; name: string; status: string };
+	validSessionDate: string | null;
+	now: Date;
+	dueAtDate: Date;
+	normalizedNote: string;
+	resolvedTargetScope: ClassAssignmentTargetScope;
+	effectiveStudentIds: string[];
+}
+
+function buildSessionAssignableSqlGuard(
+	orgId: string,
+	classId: string,
+	validSessionDate: string,
+): SQL {
+	return sql`(
+			EXISTS (
+				SELECT 1 FROM ${lesson}
+				WHERE ${lesson.orgId} = ${orgId}
+					AND ${lesson.classId} = ${classId}
+					AND ${lesson.date} = ${validSessionDate}
+					AND ${lesson.status} NOT IN ('holiday', 'cancelled')
+			)
+			OR (
+				EXISTS (
+					SELECT 1 FROM ${classSession}
+					WHERE ${classSession.orgId} = ${orgId}
+						AND ${classSession.classId} = ${classId}
+						AND ${classSession.date} = ${validSessionDate}
+				)
+				AND NOT EXISTS (
+					SELECT 1 FROM ${holidaySessionShift}
+					WHERE ${holidaySessionShift.orgId} = ${orgId}
+						AND ${holidaySessionShift.classId} = ${classId}
+						AND ${holidaySessionShift.originalDate} = ${validSessionDate}
+				)
+				AND NOT EXISTS (
+					SELECT 1 FROM ${lesson}
+					WHERE ${lesson.orgId} = ${orgId}
+						AND ${lesson.classId} = ${classId}
+						AND ${lesson.date} = ${validSessionDate}
+						AND ${lesson.status} = 'cancelled'
+				)
+			)
+		)`;
+}
+
+function buildTargetInsertStatements(
+	db: Db,
+	orgId: string,
+	pairs: ReadonlyArray<{ assignmentId: string; studentId: string }>,
+): BatchItem<"sqlite">[] {
+	const statements: BatchItem<"sqlite">[] = [];
+	for (const chunk of chunkItems(pairs, TARGET_INSERT_CHUNK_SIZE)) {
+		statements.push(
+			db
+				.insert(classAssignmentTarget)
+				.values(
+					chunk.map((pair) => ({
+						id: `cat_ca_${pair.assignmentId}_${pair.studentId}`,
+						orgId,
+						assignmentId: pair.assignmentId,
+						studentId: pair.studentId,
+						submittedAt: null,
+					})),
+				)
+				.onConflictDoNothing(),
+		);
+	}
+	return statements;
+}
+
+async function validateAssignmentTargetContext(
 	db: Db,
 	orgId: string,
 	classId: string,
-	input: CreateClassAssignmentInput,
-	deps: {
-		getNotificationDeps: () => NotificationDeps;
-		now?: () => Date;
+	input: {
+		due: string;
+		dueTime?: string;
+		note: string;
+		sessionDate: string | null;
+		requireActiveClass: boolean;
+		studentMode: "explicit_students" | "whole_class";
+		studentIds?: string[];
+		targetScope?: ClassAssignmentTargetScope;
 	},
-): Promise<ClassAssignmentServiceResult<CreateClassAssignmentResult>> {
+	now: Date,
+): Promise<ClassAssignmentServiceResult<ValidatedAssignmentTargetContext>> {
 	const [cls] = await db
 		.select({
 			id: classTable.id,
@@ -1077,7 +1195,7 @@ export async function createClassAssignment(
 			};
 		}
 		validSessionDate = parsedSessionDate;
-	} else if (input.mode === "whole_class") {
+	} else if (input.studentMode === "whole_class") {
 		return {
 			ok: false,
 			status: 400,
@@ -1087,38 +1205,6 @@ export async function createClassAssignment(
 		};
 	}
 
-	const [prompt] = await db
-		.select({
-			id: assignmentPrompt.id,
-			title: assignmentPrompt.title,
-			status: assignmentPrompt.status,
-		})
-		.from(assignmentPrompt)
-		.where(
-			and(
-				eq(assignmentPrompt.id, input.promptId),
-				eq(assignmentPrompt.orgId, orgId),
-			),
-		)
-		.limit(1);
-	if (!prompt) {
-		return {
-			ok: false,
-			status: 404,
-			error: "prompt not found",
-			code: CLASS_ASSIGNMENT_SERVICE_CODES.PROMPT_NOT_FOUND,
-		};
-	}
-	if (prompt.status !== "ready") {
-		return {
-			ok: false,
-			status: 400,
-			error: "prompt not ready",
-			code: CLASS_ASSIGNMENT_SERVICE_CODES.PROMPT_NOT_READY,
-		};
-	}
-
-	const now = deps.now ? deps.now() : new Date();
 	const todayVN = vietnamTodayISO(now);
 	if (!parseStartDateStrict(input.due) || input.due < todayVN) {
 		return {
@@ -1165,9 +1251,10 @@ export async function createClassAssignment(
 	const dueAtDate = new Date(dueAtMs);
 	const normalizedNote = input.note.trim().slice(0, 2000);
 
+	const explicitIds = input.studentIds ?? [];
 	if (
-		input.mode === "explicit_students" &&
-		new Set(input.studentIds).size !== input.studentIds.length
+		input.studentMode === "explicit_students" &&
+		new Set(explicitIds).size !== explicitIds.length
 	) {
 		return {
 			ok: false,
@@ -1193,8 +1280,8 @@ export async function createClassAssignment(
 	let resolvedTargetScope: ClassAssignmentTargetScope;
 	let effectiveStudentIds: string[];
 
-	if (input.mode === "explicit_students") {
-		if (input.studentIds.some((sid) => !roster.has(sid))) {
+	if (input.studentMode === "explicit_students") {
+		if (explicitIds.some((sid) => !roster.has(sid))) {
 			return {
 				ok: false,
 				status: 400,
@@ -1209,13 +1296,13 @@ export async function createClassAssignment(
 					? roster.size <= CLASS_ASSIGNMENT_MAX_STUDENTS
 						? "class"
 						: "selected"
-					: input.studentIds.length === roster.size
+					: explicitIds.length === roster.size
 						? "class"
 						: "selected";
 		effectiveStudentIds =
 			resolvedTargetScope === "class" && input.targetScope === "class"
 				? [...roster]
-				: input.studentIds;
+				: explicitIds;
 	} else {
 		if (roster.size === 0) {
 			return {
@@ -1235,6 +1322,91 @@ export async function createClassAssignment(
 		}
 		resolvedTargetScope = "class";
 		effectiveStudentIds = [...roster];
+	}
+
+	return {
+		ok: true,
+		data: {
+			cls,
+			validSessionDate,
+			now,
+			dueAtDate,
+			normalizedNote,
+			resolvedTargetScope,
+			effectiveStudentIds,
+		},
+	};
+}
+
+export async function createClassAssignment(
+	db: Db,
+	orgId: string,
+	classId: string,
+	input: CreateClassAssignmentInput,
+	deps: {
+		getNotificationDeps: () => NotificationDeps;
+		now?: () => Date;
+	},
+): Promise<ClassAssignmentServiceResult<CreateClassAssignmentResult>> {
+	const now = deps.now ? deps.now() : new Date();
+	const contextResult = await validateAssignmentTargetContext(
+		db,
+		orgId,
+		classId,
+		{
+			due: input.due,
+			dueTime: input.dueTime,
+			note: input.note,
+			sessionDate: input.sessionDate,
+			requireActiveClass: input.requireActiveClass,
+			studentMode: input.mode,
+			studentIds:
+				input.mode === "explicit_students" ? input.studentIds : undefined,
+			targetScope:
+				input.mode === "explicit_students" ? input.targetScope : undefined,
+		},
+		now,
+	);
+	if (!contextResult.ok) return contextResult;
+
+	const {
+		cls,
+		validSessionDate,
+		dueAtDate,
+		normalizedNote,
+		resolvedTargetScope,
+		effectiveStudentIds,
+	} = contextResult.data;
+
+	const [prompt] = await db
+		.select({
+			id: assignmentPrompt.id,
+			title: assignmentPrompt.title,
+			status: assignmentPrompt.status,
+		})
+		.from(assignmentPrompt)
+		.where(
+			and(
+				eq(assignmentPrompt.id, input.promptId),
+				eq(assignmentPrompt.orgId, orgId),
+			),
+		)
+		.limit(1);
+	if (!prompt) {
+		return {
+			ok: false,
+			status: 404,
+			error: "prompt not found",
+			code: CLASS_ASSIGNMENT_SERVICE_CODES.PROMPT_NOT_FOUND,
+		};
+	}
+	if (prompt.status !== "ready") {
+		return {
+			ok: false,
+			status: 400,
+			error: "prompt not ready",
+			code: CLASS_ASSIGNMENT_SERVICE_CODES.PROMPT_NOT_READY,
+		};
 	}
 
 	const [existingCountRow] = await db
@@ -1309,36 +1481,9 @@ export async function createClassAssignment(
 	const assignmentId = crypto.randomUUID();
 	const sqlGuards: SQL[] = [];
 	if (validSessionDate) {
-		sqlGuards.push(sql`(
-			EXISTS (
-				SELECT 1 FROM ${lesson}
-				WHERE ${lesson.orgId} = ${orgId}
-					AND ${lesson.classId} = ${classId}
-					AND ${lesson.date} = ${validSessionDate}
-					AND ${lesson.status} NOT IN ('holiday', 'cancelled')
-			)
-			OR (
-				EXISTS (
-					SELECT 1 FROM ${classSession}
-					WHERE ${classSession.orgId} = ${orgId}
-						AND ${classSession.classId} = ${classId}
-						AND ${classSession.date} = ${validSessionDate}
-				)
-				AND NOT EXISTS (
-					SELECT 1 FROM ${holidaySessionShift}
-					WHERE ${holidaySessionShift.orgId} = ${orgId}
-						AND ${holidaySessionShift.classId} = ${classId}
-						AND ${holidaySessionShift.originalDate} = ${validSessionDate}
-				)
-				AND NOT EXISTS (
-					SELECT 1 FROM ${lesson}
-					WHERE ${lesson.orgId} = ${orgId}
-						AND ${lesson.classId} = ${classId}
-						AND ${lesson.date} = ${validSessionDate}
-						AND ${lesson.status} = 'cancelled'
-				)
-			)
-		)`);
+		sqlGuards.push(
+			buildSessionAssignableSqlGuard(orgId, classId, validSessionDate),
+		);
 	}
 	if (input.requireActiveClass) {
 		sqlGuards.push(
@@ -1362,26 +1507,11 @@ export async function createClassAssignment(
 			? sql<string>`CASE WHEN (${sql.join(sqlGuards, sql` AND `)}) THEN ${prompt.title} ELSE NULL END`
 			: prompt.title;
 
-	const targetInsertStatements: BatchItem<"sqlite">[] = [];
-	for (const chunk of chunkItems(
-		effectiveStudentIds,
-		TARGET_INSERT_CHUNK_SIZE,
-	)) {
-		targetInsertStatements.push(
-			db
-				.insert(classAssignmentTarget)
-				.values(
-					chunk.map((studentId) => ({
-						id: `cat_ca_${assignmentId}_${studentId}`,
-						orgId,
-						assignmentId,
-						studentId,
-						submittedAt: null,
-					})),
-				)
-				.onConflictDoNothing(),
-		);
-	}
+	const targetInsertStatements = buildTargetInsertStatements(
+		db,
+		orgId,
+		effectiveStudentIds.map((studentId) => ({ assignmentId, studentId })),
+	);
 
 	const statements: [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]] = [
 		db.insert(classAssignment).values({
@@ -1558,6 +1688,572 @@ export async function createClassAssignment(
 			assignedStudentCount: notifiedStudentIds.length,
 			notifiedStudentCount: enqueued.createdIds.length,
 			warnings,
+		},
+	};
+}
+
+/**
+ * Thu hồi một lượt giao bài tập thường (`class_study_pack_id IS NULL`) khi chưa
+ * có học viên nào nộp bài. Chạy toàn bộ xoá bản nháp/target/thông báo/lượt giao
+ * trong 1 `db.batch` gắn `canRecallGuard` để chống TOCTOU nếu học viên vừa nộp
+ * song song; dọn Speaking media trên R2 qua `runInBackground` nếu có.
+ */
+export async function recallClassAssignment(
+	db: Db,
+	orgId: string,
+	classId: string,
+	assignmentId: string,
+	deps?: {
+		getMediaStore?: () => MediaStore | undefined;
+		runInBackground?: (promise: Promise<unknown>) => void;
+	},
+): Promise<ClassAssignmentServiceResult<ClassAssignmentRecallResponse>> {
+	const canRecallGuard = sql`(
+		EXISTS (
+			SELECT 1 FROM ${classAssignment} ca_g
+			WHERE ca_g.id = ${assignmentId}
+				AND ca_g.class_id = ${classId}
+				AND ca_g.org_id = ${orgId}
+				AND ca_g.class_study_pack_id IS NULL
+		)
+		AND NOT EXISTS (
+			SELECT 1 FROM ${classAssignmentTarget} cat_g
+			WHERE cat_g.org_id = ${orgId}
+				AND cat_g.assignment_id = ${assignmentId}
+				AND cat_g.submitted_at IS NOT NULL
+				AND cat_g.student_id NOT LIKE 'demo-student:%'
+		)
+		AND NOT EXISTS (
+			SELECT 1 FROM ${quizAttempt} qa_g
+			WHERE qa_g.org_id = ${orgId}
+				AND qa_g.assignment_id = ${assignmentId}
+				AND qa_g.mode = 'assignment'
+				AND qa_g.status = 'submitted'
+				AND qa_g.student_id NOT LIKE 'demo-student:%'
+		)
+	)`;
+
+	const attemptIdsSubquery = db
+		.select({ id: quizAttempt.id })
+		.from(quizAttempt)
+		.where(
+			and(
+				eq(quizAttempt.orgId, orgId),
+				eq(quizAttempt.assignmentId, assignmentId),
+				eq(quizAttempt.mode, "assignment"),
+			),
+		);
+
+	const batchResults = await db.batch([
+		db
+			.delete(quizAttemptAnnotation)
+			.where(
+				and(
+					eq(quizAttemptAnnotation.orgId, orgId),
+					inArray(quizAttemptAnnotation.attemptId, attemptIdsSubquery),
+					canRecallGuard,
+				),
+			),
+		db
+			.delete(aiGradingDraft)
+			.where(
+				and(
+					eq(aiGradingDraft.orgId, orgId),
+					inArray(aiGradingDraft.attemptId, attemptIdsSubquery),
+					canRecallGuard,
+				),
+			),
+		db
+			.delete(quizAttempt)
+			.where(
+				and(
+					eq(quizAttempt.orgId, orgId),
+					eq(quizAttempt.assignmentId, assignmentId),
+					eq(quizAttempt.mode, "assignment"),
+					canRecallGuard,
+				),
+			)
+			.returning({
+				id: quizAttempt.id,
+				studentId: quizAttempt.studentId,
+				mediaKey: quizAttempt.mediaKey,
+			}),
+		db
+			.delete(classAssignmentTarget)
+			.where(
+				and(
+					eq(classAssignmentTarget.orgId, orgId),
+					eq(classAssignmentTarget.assignmentId, assignmentId),
+					canRecallGuard,
+				),
+			),
+		db
+			.delete(notificationRecord)
+			.where(
+				and(
+					eq(notificationRecord.orgId, orgId),
+					eq(notificationRecord.eventType, "assignment_published"),
+					eq(notificationRecord.refType, "class_assignment"),
+					eq(notificationRecord.refId, assignmentId),
+					or(
+						inArray(notificationRecord.status, ["queued", "failed"]),
+						sql`instr(',' || ${notificationRecord.channels} || ',', ',email,') = 0`,
+					),
+					canRecallGuard,
+				),
+			),
+		db
+			.update(notificationRecord)
+			.set({ channels: "email" })
+			.where(
+				and(
+					eq(notificationRecord.orgId, orgId),
+					eq(notificationRecord.eventType, "assignment_published"),
+					eq(notificationRecord.refType, "class_assignment"),
+					eq(notificationRecord.refId, assignmentId),
+					inArray(notificationRecord.status, ["sent", "read"]),
+					sql`instr(',' || ${notificationRecord.channels} || ',', ',in_app,') > 0`,
+					sql`instr(',' || ${notificationRecord.channels} || ',', ',email,') > 0`,
+					canRecallGuard,
+				),
+			),
+		db
+			.delete(classAssignment)
+			.where(
+				and(
+					eq(classAssignment.id, assignmentId),
+					eq(classAssignment.classId, classId),
+					eq(classAssignment.orgId, orgId),
+					isNull(classAssignment.classStudyPackId),
+					canRecallGuard,
+				),
+			)
+			.returning({ id: classAssignment.id }),
+	]);
+
+	const deletedAssignments =
+		(batchResults[6] as Array<{ id: string }> | undefined) ?? [];
+	if (deletedAssignments.length === 0) {
+		const [existing] = await db
+			.select({ id: classAssignment.id })
+			.from(classAssignment)
+			.where(
+				and(
+					eq(classAssignment.id, assignmentId),
+					eq(classAssignment.classId, classId),
+					eq(classAssignment.orgId, orgId),
+					isNull(classAssignment.classStudyPackId),
+				),
+			)
+			.limit(1);
+		if (!existing) {
+			return {
+				ok: false,
+				status: 404,
+				error: "assignment not found",
+				code: CLASS_ASSIGNMENT_SERVICE_CODES.ASSIGNMENT_NOT_FOUND,
+			};
+		}
+		return {
+			ok: false,
+			status: 409,
+			error: "assignment already has submissions",
+			code: CLASS_ASSIGNMENT_SERVICE_CODES.ASSIGNMENT_HAS_SUBMISSIONS,
+		};
+	}
+
+	const deletedAttempts =
+		(batchResults[2] as
+			| Array<{ id: string; studentId: string; mediaKey: string | null }>
+			| undefined) ?? [];
+	const deletedDraftCount = deletedAttempts.filter(
+		(row) => !row.studentId.startsWith("demo-student:"),
+	).length;
+	const mediaKeys = deletedAttempts
+		.map((row) => row.mediaKey)
+		.filter((key): key is string => typeof key === "string" && key.length > 0);
+	const store = deps?.getMediaStore?.();
+	if (store && mediaKeys.length > 0) {
+		const cleanupWork = Promise.allSettled(
+			mediaKeys.map((key) =>
+				store.delete(key).catch((error: unknown) => {
+					console.error("[class-assignment] recall media cleanup failed", {
+						key,
+						error,
+					});
+				}),
+			),
+		);
+		if (deps?.runInBackground) {
+			deps.runInBackground(cleanupWork);
+		} else {
+			await cleanupWork;
+		}
+	}
+
+	return {
+		ok: true,
+		data: {
+			id: assignmentId,
+			deletedDraftCount,
+		},
+	};
+}
+
+/**
+ * Giao nhiều đề ngân hàng cho một lớp trong cùng một lượt (tối đa 20 đề/lượt).
+ * Kiểm tra điều kiện all-or-nothing trước khi ghi, đóng gói toàn bộ `K` lệnh
+ * `class_assignment` trong Batch #1 an toàn D1 (`<= 50` stmts/batch, `<= 100`
+ * binds/stmt), chạy dọn bù khi Batch #2+ lỗi, và phát 1 thông báo gộp/học viên.
+ */
+export async function createClassAssignmentsBulk(
+	db: Db,
+	orgId: string,
+	classId: string,
+	input: CreateClassAssignmentsBulkInput,
+	deps: {
+		getNotificationDeps: () => NotificationDeps;
+		now?: () => Date;
+	},
+): Promise<ClassAssignmentServiceResult<CreateClassAssignmentsBulkResult>> {
+	if (
+		input.promptIds.length === 0 ||
+		input.promptIds.length > CLASS_ASSIGNMENT_BULK_MAX_PROMPTS
+	) {
+		return {
+			ok: false,
+			status: 400,
+			error: "invalid promptIds count",
+			code: CLASS_ASSIGNMENT_SERVICE_CODES.PROMPT_NOT_FOUND,
+		};
+	}
+	if (new Set(input.promptIds).size !== input.promptIds.length) {
+		return {
+			ok: false,
+			status: 400,
+			error: "duplicate prompt ids",
+			code: CLASS_ASSIGNMENT_SERVICE_CODES.DUPLICATE_PROMPTS,
+		};
+	}
+
+	const now = deps.now ? deps.now() : new Date();
+	const contextResult = await validateAssignmentTargetContext(
+		db,
+		orgId,
+		classId,
+		{
+			due: input.due,
+			dueTime: input.dueTime,
+			note: input.note,
+			sessionDate: input.sessionDate,
+			requireActiveClass: false,
+			studentMode: "explicit_students",
+			studentIds: input.studentIds,
+			targetScope: input.targetScope,
+		},
+		now,
+	);
+	if (!contextResult.ok) return contextResult;
+
+	const {
+		cls,
+		validSessionDate,
+		dueAtDate,
+		normalizedNote,
+		resolvedTargetScope,
+		effectiveStudentIds,
+	} = contextResult.data;
+
+	const promptRows = await db
+		.select({
+			id: assignmentPrompt.id,
+			title: assignmentPrompt.title,
+			status: assignmentPrompt.status,
+		})
+		.from(assignmentPrompt)
+		.where(
+			and(
+				eq(assignmentPrompt.orgId, orgId),
+				inArray(assignmentPrompt.id, input.promptIds),
+			),
+		);
+	const promptById = new Map(promptRows.map((row) => [row.id, row]));
+
+	const orderedPrompts: Array<{ id: string; title: string; status: string }> =
+		[];
+	for (const promptId of input.promptIds) {
+		const row = promptById.get(promptId);
+		if (!row) {
+			return {
+				ok: false,
+				status: 404,
+				error: "prompt not found",
+				code: CLASS_ASSIGNMENT_SERVICE_CODES.PROMPT_NOT_FOUND,
+			};
+		}
+		if (row.status !== "ready") {
+			return {
+				ok: false,
+				status: 400,
+				error: "prompt not ready",
+				code: CLASS_ASSIGNMENT_SERVICE_CODES.PROMPT_NOT_READY,
+			};
+		}
+		orderedPrompts.push(row);
+	}
+
+	const [existingCountRow] = await db
+		.select({ count: sql<number>`count(*)` })
+		.from(classAssignment)
+		.where(
+			and(
+				eq(classAssignment.classId, classId),
+				eq(classAssignment.orgId, orgId),
+				isNull(classAssignment.classStudyPackId),
+			),
+		);
+	if (
+		Number(existingCountRow?.count ?? 0) + orderedPrompts.length >
+		CLASS_ASSIGNMENT_LIMIT_PER_CLASS
+	) {
+		return {
+			ok: false,
+			status: 400,
+			error: "assignment limit reached",
+			code: CLASS_ASSIGNMENT_SERVICE_CODES.ASSIGNMENT_LIMIT_REACHED,
+		};
+	}
+
+	const assignmentIds = orderedPrompts.map(() => crypto.randomUUID());
+	const baseMs = now.getTime();
+	const promptCount = orderedPrompts.length;
+
+	const assignmentInsertStatements: BatchItem<"sqlite">[] = orderedPrompts.map(
+		(prompt, index) => {
+			const assignmentId = assignmentIds[index] as string;
+			const guards: SQL[] = [];
+			if (index === 0 && validSessionDate) {
+				guards.push(
+					buildSessionAssignableSqlGuard(orgId, classId, validSessionDate),
+				);
+			}
+			// Sequential SQL guard within Batch #1: at statement `index`, `index`
+			// rows have been inserted, so remaining headroom must cover `K - index`.
+			guards.push(
+				sql`(SELECT count(*) FROM ${classAssignment} ca_cap WHERE ca_cap.org_id = ${orgId} AND ca_cap.class_id = ${classId} AND ca_cap.class_study_pack_id IS NULL) <= ${CLASS_ASSIGNMENT_LIMIT_PER_CLASS - (promptCount - index)}`,
+			);
+			guards.push(
+				sql`EXISTS (SELECT 1 FROM ${assignmentPrompt} ap_ready WHERE ap_ready.id = ${prompt.id} AND ap_ready.org_id = ${orgId} AND ap_ready.status = 'ready')`,
+			);
+			const guardedTitle = sql<string>`CASE WHEN (${sql.join(guards, sql` AND `)}) THEN ${prompt.title} ELSE NULL END`;
+
+			return db.insert(classAssignment).values({
+				id: assignmentId,
+				orgId,
+				classId,
+				promptId: prompt.id,
+				title: guardedTitle,
+				due: input.due,
+				dueAt: dueAtDate,
+				note: normalizedNote,
+				sessionDate: validSessionDate,
+				targetScope: resolvedTargetScope,
+				createdAt: new Date(baseMs - index),
+			});
+		},
+	);
+
+	const targetPairs: Array<{ assignmentId: string; studentId: string }> = [];
+	for (const assignmentId of assignmentIds) {
+		for (const studentId of effectiveStudentIds) {
+			targetPairs.push({ assignmentId, studentId });
+		}
+	}
+	const targetInsertStatements = buildTargetInsertStatements(
+		db,
+		orgId,
+		targetPairs,
+	);
+	const allStatements: BatchItem<"sqlite">[] = [
+		...assignmentInsertStatements,
+		...targetInsertStatements,
+	];
+	const batches = chunkItems(allStatements, D1_BATCH_STATEMENT_LIMIT);
+
+	const firstBatch = batches[0];
+	if (firstBatch && firstBatch.length > 0) {
+		const [firstStmt, ...restStmts] = firstBatch;
+		try {
+			if (firstStmt) {
+				await db.batch([firstStmt, ...restStmts]);
+			}
+		} catch (err) {
+			if (isConstraintError(err)) {
+				const [capRowAfter] = await db
+					.select({ count: sql<number>`count(*)` })
+					.from(classAssignment)
+					.where(
+						and(
+							eq(classAssignment.classId, classId),
+							eq(classAssignment.orgId, orgId),
+							isNull(classAssignment.classStudyPackId),
+						),
+					);
+				if (
+					Number(capRowAfter?.count ?? 0) + promptCount >
+					CLASS_ASSIGNMENT_LIMIT_PER_CLASS
+				) {
+					return {
+						ok: false,
+						status: 400,
+						error: "assignment limit reached",
+						code: CLASS_ASSIGNMENT_SERVICE_CODES.ASSIGNMENT_LIMIT_REACHED,
+					};
+				}
+
+				const promptsAfter = await db
+					.select({ id: assignmentPrompt.id, status: assignmentPrompt.status })
+					.from(assignmentPrompt)
+					.where(
+						and(
+							eq(assignmentPrompt.orgId, orgId),
+							inArray(assignmentPrompt.id, input.promptIds),
+						),
+					);
+				const promptAfterById = new Map(
+					promptsAfter.map((row) => [row.id, row]),
+				);
+				for (const promptId of input.promptIds) {
+					const afterRow = promptAfterById.get(promptId);
+					if (!afterRow) {
+						return {
+							ok: false,
+							status: 404,
+							error: "prompt not found",
+							code: CLASS_ASSIGNMENT_SERVICE_CODES.PROMPT_NOT_FOUND,
+						};
+					}
+					if (afterRow.status !== "ready") {
+						return {
+							ok: false,
+							status: 400,
+							error: "prompt not ready",
+							code: CLASS_ASSIGNMENT_SERVICE_CODES.PROMPT_NOT_READY,
+						};
+					}
+				}
+
+				const [clsAfter] = await db
+					.select({ id: classTable.id })
+					.from(classTable)
+					.where(and(eq(classTable.id, classId), eq(classTable.orgId, orgId)))
+					.limit(1);
+				if (!clsAfter) {
+					return {
+						ok: false,
+						status: 404,
+						error: "class not found",
+						code: CLASS_ASSIGNMENT_SERVICE_CODES.CLASS_NOT_FOUND,
+					};
+				}
+
+				if (validSessionDate !== null) {
+					return {
+						ok: false,
+						status: 409,
+						error: "session no longer available",
+						code: CLASS_ASSIGNMENT_SERVICE_CODES.INVALID_SESSION,
+						reason: "invalid-session",
+					};
+				}
+			}
+			throw err;
+		}
+	}
+
+	if (batches.length > 1) {
+		try {
+			for (const batch of batches.slice(1)) {
+				const [firstStmt, ...restStmts] = batch;
+				if (!firstStmt) continue;
+				await db.batch([firstStmt, ...restStmts]);
+			}
+		} catch (err) {
+			try {
+				await db.batch([
+					db
+						.delete(classAssignmentTarget)
+						.where(
+							and(
+								eq(classAssignmentTarget.orgId, orgId),
+								inArray(classAssignmentTarget.assignmentId, assignmentIds),
+							),
+						),
+					db
+						.delete(classAssignment)
+						.where(
+							and(
+								eq(classAssignment.orgId, orgId),
+								inArray(classAssignment.id, assignmentIds),
+							),
+						),
+				]);
+			} catch (cleanupErr) {
+				console.error(
+					"[createClassAssignmentsBulk] compensating cleanup failed",
+					cleanupErr,
+				);
+			}
+			throw err;
+		}
+	}
+
+	let catchUpStudentIds: string[] = [];
+	if (resolvedTargetScope === "class") {
+		const catchUpRows = await db.all<{ student_id: string }>(
+			sql`INSERT OR IGNORE INTO ${classAssignmentTarget} (id, org_id, assignment_id, student_id, submitted_at) SELECT 'cat_ca_' || ${classAssignment.id} || '_' || ${enrollment.studentId}, ${orgId}, ${classAssignment.id}, ${enrollment.studentId}, NULL FROM ${classAssignment} INNER JOIN ${enrollment} ON ${enrollment.orgId} = ${classAssignment.orgId} AND ${enrollment.classId} = ${classAssignment.classId} WHERE ${classAssignment.orgId} = ${orgId} AND ${inArray(classAssignment.id, assignmentIds)} AND ${enrollment.status} = 'active' AND ${enrollment.studentId} NOT LIKE 'demo-student:%' RETURNING student_id`,
+		);
+		catchUpStudentIds = catchUpRows
+			.map((row) => row.student_id)
+			.filter((id): id is string => typeof id === "string");
+	}
+
+	const notifDeps = deps.getNotificationDeps();
+	const notifiedStudentIds = [
+		...new Set([...effectiveStudentIds, ...catchUpStudentIds]),
+	];
+	const enqueued = await emitNotifications(
+		notifDeps,
+		orgId,
+		assignmentsBulkPublishedEvents({
+			batchId: crypto.randomUUID(),
+			classId: cls.id,
+			className: cls.name,
+			sessionDate: validSessionDate,
+			items: orderedPrompts.map((prompt, index) => ({
+				id: assignmentIds[index] as string,
+				title: prompt.title,
+			})),
+			due: input.due,
+			dueAt: dueAtDate.toISOString(),
+			studentIds: notifiedStudentIds,
+			studentOrigin: notifDeps.studentOrigin,
+		}),
+	);
+
+	return {
+		ok: true,
+		data: {
+			ids: assignmentIds,
+			count: assignmentIds.length,
+			classId: cls.id,
+			className: cls.name,
+			sessionDate: validSessionDate,
+			due: input.due,
+			dueAt: dueAtDate.toISOString(),
+			targetScope: resolvedTargetScope,
+			assignedStudentCount: notifiedStudentIds.length,
+			notifiedStudentCount: enqueued.createdIds.length,
 		},
 	};
 }

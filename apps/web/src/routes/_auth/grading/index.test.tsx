@@ -26,7 +26,7 @@ const mockSearch = vi.hoisted(() => ({
 			| "grammar"
 			| "vocabulary";
 		status?: "awaiting" | "graded" | "auto";
-		from?: "grading" | "class" | "student";
+		from?: "grading" | "class" | "student" | "study-pack";
 	},
 }));
 const mockParams = vi.hoisted(() => ({
@@ -1044,6 +1044,18 @@ describe("GradingRoute (/grading/$attemptId) — auto-graded review & back links
 		expect(
 			screen.getByRole("link", { name: "Về lớp" }).getAttribute("href"),
 		).toBe("/classes/class-1?tab=assignments");
+
+		mockSearch.current = { from: "study-pack" };
+		rerender(
+			<QueryClientProvider client={client}>
+				<GradingRoute />
+			</QueryClientProvider>,
+		);
+		expect(
+			screen
+				.getByRole("link", { name: "Về Self Study Plan" })
+				.getAttribute("href"),
+		).toBe("/classes/class-1?tab=study-pack&assignmentId=ca-1");
 	});
 });
 

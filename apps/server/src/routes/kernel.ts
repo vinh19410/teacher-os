@@ -2,6 +2,7 @@ import { resolveClassExpectedEndDate } from "@teacher-os/api/class-opening-email
 import type {
 	BillingTimelineEvent,
 	BillingTimelineResponse,
+	ClassAssignmentBulkCreatedResponse,
 	ClassConfirmOpeningResponse,
 	ClassStatusResponse,
 	CreatedResponse,
@@ -16,6 +17,7 @@ import {
 	addManualSessionSchema,
 	CLASS_ERROR_CODES,
 	classAssignmentAddTargetsSchema,
+	classAssignmentBulkCreateSchema,
 	classAssignmentCreateSchema,
 	classConfirmOpeningSchema,
 	classCreateSchema,
@@ -103,7 +105,11 @@ import { type Context, Hono } from "hono";
 import type { z } from "zod";
 import type { Db, KernelCtx } from "../app";
 import type { AiGrader } from "../lib/ai-grading/grader";
-import { createClassAssignment } from "../lib/assignments/class-assignment-service";
+import {
+	createClassAssignment,
+	createClassAssignmentsBulk,
+	recallClassAssignment,
+} from "../lib/assignments/class-assignment-service";
 import { applyAttendanceChanges } from "../lib/attendance-service";
 import { formatSenderName } from "../lib/brand";
 import { isManualClass } from "../lib/class-mode";
@@ -2244,6 +2250,54 @@ export function kernelRoutes(deps: {
 		return c.json({ id: result.data.id } satisfies CreatedResponse, 201);
 	});
 
+	kernel.post("/classes/:id/assignments/bulk", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		if (ctx.role !== undefined && !canPublishGrade(ctx.role)) {
+			return c.json({ error: "forbidden", code: "FORBIDDEN" }, 403);
+		}
+		const body = await readBody(c, classAssignmentBulkCreateSchema);
+		if (!body.ok) return body.response;
+		const input = body.data;
+		const classId = c.req.param("id");
+
+		const result = await createClassAssignmentsBulk(
+			deps.getDb(),
+			ctx.orgId,
+			classId,
+			{
+				promptIds: input.promptIds,
+				due: input.due,
+				dueTime: input.dueTime,
+				note: input.note,
+				sessionDate: input.sessionDate ?? null,
+				studentIds: input.studentIds,
+				targetScope: input.targetScope,
+			},
+			{
+				getNotificationDeps: () => notificationDepsFrom(deps),
+				now: deps.now,
+			},
+		);
+		if (!result.ok) {
+			return c.json(
+				{
+					error: result.error,
+					code: result.code,
+					...(result.reason ? { reason: result.reason } : {}),
+				},
+				result.status,
+			);
+		}
+		return c.json(
+			{
+				ids: result.data.ids,
+				count: result.data.count,
+			} satisfies ClassAssignmentBulkCreatedResponse,
+			201,
+		);
+	});
+
 	kernel.post("/classes/:id/assignments/:assignmentId/targets", async (c) => {
 		const ctx = c.get("kernelCtx");
 		if (!ctx) return unauthorized(c);
@@ -2401,6 +2455,30 @@ export function kernelRoutes(deps: {
 		}
 
 		return c.json({ id: assignmentId, added: actuallyAddedIds.length });
+	});
+
+	kernel.delete("/classes/:id/assignments/:assignmentId", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		if (ctx.role !== undefined && !canPublishGrade(ctx.role)) {
+			return c.json({ error: "forbidden", code: "FORBIDDEN" }, 403);
+		}
+		const classId = c.req.param("id");
+		const assignmentId = c.req.param("assignmentId");
+		const result = await recallClassAssignment(
+			deps.getDb(),
+			ctx.orgId,
+			classId,
+			assignmentId,
+			{
+				getMediaStore: deps.getMediaStore,
+				runInBackground: deps.runInBackground,
+			},
+		);
+		if (!result.ok) {
+			return c.json({ error: result.error, code: result.code }, result.status);
+		}
+		return c.json(result.data, 200);
 	});
 
 	kernel.get("/classes", async (c) => {
