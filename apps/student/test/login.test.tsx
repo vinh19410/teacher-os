@@ -136,6 +136,13 @@ describe("SignInForm", () => {
 			/<a [^>]*href="\/forgot-password"[^>]*>Quên mật khẩu\?<\/a>/,
 		);
 	});
+
+	it("renders Ghi nhớ đăng nhập checkbox checked by default", () => {
+		const html = renderToStaticMarkup(<SignInForm hidden={false} />);
+		expect(html).toContain('id="signin-remember-me"');
+		expect(html).toContain("Ghi nhớ đăng nhập");
+		expect(html).toMatch(/id="signin-remember-me"[^>]*checked=""/);
+	});
 });
 
 describe("SignUpForm", () => {

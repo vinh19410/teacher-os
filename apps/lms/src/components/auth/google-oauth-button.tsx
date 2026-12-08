@@ -31,7 +31,13 @@ function GoogleIcon() {
 	);
 }
 
-export function GoogleOAuthButton({ disabled }: { disabled?: boolean }) {
+export function GoogleOAuthButton({
+	disabled,
+	rememberMe = true,
+}: {
+	disabled?: boolean;
+	rememberMe?: boolean;
+}) {
 	const [isRedirecting, setIsRedirecting] = useState(false);
 	const search = useSearch({ strict: false }) as { returnUrl?: string };
 	const returnUrl = search.returnUrl;
@@ -46,6 +52,7 @@ export function GoogleOAuthButton({ disabled }: { disabled?: boolean }) {
 				provider: "google",
 				callbackURL,
 				errorCallbackURL: `${window.location.origin}/login`,
+				additionalData: { rememberMe },
 			});
 
 			if (error) {

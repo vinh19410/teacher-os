@@ -11,6 +11,11 @@ Quy ước khi cập nhật:
 
 ---
 
+## 2026-12-08
+
+### Added
+- **Tùy chọn "Ghi nhớ đăng nhập" (`Remember me`) cho cả Email/Mật khẩu và Google OAuth trên toàn bộ 4 cổng đăng nhập (`packages/db`, `packages/auth`, `apps/lms`, `apps/web`, `apps/student`, `apps/admin`, `apps/server`, `apps/e2e`, `docs`):** bổ sung cột `session.remember_me` (`DEFAULT false NOT NULL`) qua migration `0127_session_remember_me.sql` và nút chọn **"Ghi nhớ đăng nhập"** (mặc định bật sẵn, đồng bộ cho cả form Email/Mật khẩu lẫn Google OAuth); khi chọn, phiên có hạn 400 ngày (`Max-Age=34560000`, trần cookie RFC 6265bis) và tự gia hạn trượt đồng bộ DB + cookie mỗi 24 giờ hoạt động qua `GET /api/auth/get-session` cho tới khi người dùng bấm **Đăng xuất** hoặc đặt lại mật khẩu, trong khi bỏ chọn giữ nguyên hạn 30 ngày (`Max-Age=2592000`) mà không rơi về cookie 24h `dont_remember` (#1228).
+
 ## 2026-12-07
 
 ### Added

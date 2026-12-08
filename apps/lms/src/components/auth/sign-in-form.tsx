@@ -14,13 +14,23 @@ import { redirectAfterAuth } from "@/lib/post-auth-redirect";
 export function SignInForm({
 	hidden,
 	onSubmittingChange,
+	rememberMe,
+	onRememberMeChange,
 }: {
 	hidden: boolean;
 	onSubmittingChange?: (submitting: boolean) => void;
+	rememberMe?: boolean;
+	onRememberMeChange?: (next: boolean) => void;
 }) {
 	const search = useSearch({ strict: false }) as { returnUrl?: string };
 	const returnUrl = search.returnUrl;
 	const [signedIn, setSignedIn] = useState(false);
+	const [internalRememberMe, setInternalRememberMe] = useState(true);
+	const isRememberMe = rememberMe ?? internalRememberMe;
+	const handleRememberMeChange = (next: boolean) => {
+		setInternalRememberMe(next);
+		onRememberMeChange?.(next);
+	};
 
 	const form = useForm({
 		defaultValues: {
@@ -35,6 +45,7 @@ export function SignInForm({
 				const result = await authClient.signIn.email({
 					email: value.email.trim(),
 					password: value.password,
+					rememberMe: isRememberMe,
 				});
 				if (result.error) {
 					toast.error(authErrorMessage(result.error, AUTH_FAILED));
@@ -151,12 +162,31 @@ export function SignInForm({
 				selector={(state) => [state.canSubmit, state.isSubmitting] as const}
 			>
 				{([canSubmit, isSubmitting]) => (
-					<SubmitButton
-						disabled={!canSubmit || isSubmitting || signedIn}
-						spinning={isSubmitting}
-						spinningLabel="Đang đăng nhập…"
-						label="Đăng nhập"
-					/>
+					<>
+						<label
+							htmlFor="signin-remember-me"
+							className="flex min-h-6 w-fit cursor-pointer select-none items-center gap-2 text-foreground text-sm leading-snug has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50"
+						>
+							<input
+								id="signin-remember-me"
+								name="rememberMe"
+								type="checkbox"
+								checked={isRememberMe}
+								disabled={isSubmitting || signedIn}
+								onChange={(event) =>
+									handleRememberMeChange(event.target.checked)
+								}
+								className="size-4 shrink-0 rounded border border-input accent-primary focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
+							/>
+							<span>Ghi nhớ đăng nhập</span>
+						</label>
+						<SubmitButton
+							disabled={!canSubmit || isSubmitting || signedIn}
+							spinning={isSubmitting}
+							spinningLabel="Đang đăng nhập…"
+							label="Đăng nhập"
+						/>
+					</>
 				)}
 			</form.Subscribe>
 		</form>

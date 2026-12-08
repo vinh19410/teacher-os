@@ -19,7 +19,10 @@
  */
 import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
-import { createAuth } from "@teacher-os/auth";
+import {
+	createAuth,
+	REMEMBER_ME_SESSION_EXPIRES_IN_SECONDS,
+} from "@teacher-os/auth";
 import { createLogMailer } from "@teacher-os/auth/mail/mailer";
 import * as schema from "@teacher-os/db/schema/index";
 import { drizzle } from "drizzle-orm/libsql";
@@ -125,5 +128,39 @@ describe("stage-scoped auth cookie namespace", () => {
 		const setCookies = res.headers.getSetCookie().join("\n");
 		expect(setCookies).toContain("__Secure-better-auth.session_token=");
 		expect(setCookies).not.toContain("teacheros-staging");
+	});
+
+	test("rememberMe=true emits a single prefixed __Secure-teacheros-staging cookie with 400d Max-Age", async () => {
+		const email = `ns-remember-${crypto.randomUUID()}@test.local`;
+		const signUpRes = await signUp(prefixedAuth, email);
+		expect(signUpRes.status).toBe(200);
+
+		const signInRes = await prefixedAuth.handler(
+			new Request("https://localhost:8000/api/auth/sign-in/email", {
+				method: "POST",
+				headers: {
+					"content-type": "application/json",
+					origin: STAGING_ORIGIN,
+				},
+				body: JSON.stringify({
+					email,
+					password: "password-8chars",
+					rememberMe: true,
+				}),
+			}),
+		);
+		expect(signInRes.status).toBe(200);
+
+		const sessionCookies = signInRes.headers
+			.getSetCookie()
+			.filter((c) => c.startsWith("__Secure-teacheros-staging.session_token="));
+		expect(sessionCookies).toHaveLength(1);
+		expect(sessionCookies[0]).toContain(
+			`Max-Age=${REMEMBER_ME_SESSION_EXPIRES_IN_SECONDS}`,
+		);
+		expect(sessionCookies[0]).not.toContain("__Secure-__Secure-");
+		expect(signInRes.headers.getSetCookie().join("\n")).not.toContain(
+			"better-auth.session_token=",
+		);
 	});
 });

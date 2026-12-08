@@ -15,12 +15,22 @@ import { signInSchema } from "@/lib/sign-in-schema";
 export default function SignInForm({
 	hidden,
 	onSubmittingChange,
+	rememberMe,
+	onRememberMeChange,
 }: {
 	hidden: boolean;
 	onSubmittingChange?: (submitting: boolean) => void;
+	rememberMe?: boolean;
+	onRememberMeChange?: (next: boolean) => void;
 }) {
 	const { returnUrl } = useSearch({ from: "/login" });
 	const [signedIn, setSignedIn] = useState(false);
+	const [internalRememberMe, setInternalRememberMe] = useState(true);
+	const isRememberMe = rememberMe ?? internalRememberMe;
+	const handleRememberMeChange = (next: boolean) => {
+		setInternalRememberMe(next);
+		onRememberMeChange?.(next);
+	};
 
 	const form = useForm({
 		defaultValues: {
@@ -41,6 +51,7 @@ export default function SignInForm({
 				const { error } = await authClient.signIn.email({
 					email: value.email.trim(),
 					password: value.password,
+					rememberMe: isRememberMe,
 				});
 				if (error) {
 					toast.error(authErrorMessage(error, AUTH_FAILED));
@@ -155,12 +166,31 @@ export default function SignInForm({
 				})}
 			>
 				{({ canSubmit, isSubmitting }) => (
-					<SubmitButton
-						disabled={!canSubmit || isSubmitting}
-						spinning={isSubmitting}
-						spinningLabel="Signing in…"
-						label="Sign in"
-					/>
+					<>
+						<label
+							htmlFor="si-remember-me"
+							className="flex min-h-6 w-fit cursor-pointer select-none items-center gap-2 text-foreground text-sm leading-snug has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-50"
+						>
+							<input
+								id="si-remember-me"
+								name="rememberMe"
+								type="checkbox"
+								checked={isRememberMe}
+								disabled={isSubmitting || signedIn}
+								onChange={(event) =>
+									handleRememberMeChange(event.target.checked)
+								}
+								className="size-4 shrink-0 rounded border border-input accent-primary focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
+							/>
+							<span>Remember me</span>
+						</label>
+						<SubmitButton
+							disabled={!canSubmit || isSubmitting}
+							spinning={isSubmitting}
+							spinningLabel="Signing in…"
+							label="Sign in"
+						/>
+					</>
 				)}
 			</form.Subscribe>
 		</form>

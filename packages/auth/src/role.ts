@@ -7,6 +7,7 @@ export type AppRole = "teacher" | "student" | "admin";
  * originating app (plan #260 D5).
  */
 export const OAUTH_APP_STATE_KEY = "app";
+export const OAUTH_REMEMBER_ME_STATE_KEY = "rememberMe";
 
 /** DB role column → AppRole. NULL/unknown falls back to teacher (defensive for
  * out-of-band rows; migration 0024 guarantees no NULL rows after backfill).
