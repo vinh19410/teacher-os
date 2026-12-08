@@ -25,7 +25,8 @@ erDiagram
     }
 
     PhienLamViec {
-        datetime thoi_diem_het_han "Mac dinh 7 ngay va tu gia han sau 1 ngay"
+        boolean ghi_nho_dang_nhap "Ghi nho dang nhap (400 ngay truot 24h vs 30 ngay mac dinh)"
+        datetime thoi_diem_het_han "30 ngay mac dinh hoac 400 ngay khi ghi nho, tu gia han sau 1 ngay"
         string dia_chi_mang "Dia chi mang luc dang nhap (giu toi da 90 ngay)"
         string thiet_bi_trinh_duyet "Thong tin thiet bi trinh duyet (giu toi da 90 ngay)"
     }
@@ -55,7 +56,7 @@ erDiagram
 | Thực thể | Ý nghĩa nghiệp vụ | Các thuộc tính nghiệp vụ chính | Ràng buộc bảo mật / vòng đời |
 |----------|-------------------|--------------------------------|------------------------------|
 | `NguoiDung` | Hồ sơ định danh gốc dùng chung trên cả 3 cổng ứng dụng | `email` (duy nhất toàn hệ thống), `da_xac_thuc_email`, `vai_tro` (`student` / `teacher` / `admin`), `ten_hien_thi`, `anh_dai_dien` | Vai trò gán cố định 1 lần lúc tạo (`BR-auth-signin-001`); lưu giữ cho tới khi người dùng yêu cầu xóa (`NFR-auth-signin-009`); chỉ Chủ trung tâm và Quản trị viên hệ thống được tra cứu email (`NFR-auth-signin-010`) |
-| `PhienLamViec` | Phiên đăng nhập đang có hiệu lực trên một trình duyệt/thiết bị | `thoi_diem_het_han`, `dia_chi_mang`, `thiet_bi_trinh_duyet` | Thời hạn 30 ngày, tự gia hạn đồng bộ DB + cookie sau 1 ngày hoạt động (`NFR-auth-signin-007`); hủy toàn bộ khi đổi mật khẩu (`BR-auth-signin-008`); nhật ký phiên giữ tối đa 90 ngày (`NFR-auth-signin-009`) |
+| `PhienLamViec` | Phiên đăng nhập đang có hiệu lực trên một trình duyệt/thiết bị | `ghi_nho_dang_nhap`, `thoi_diem_het_han`, `dia_chi_mang`, `thiet_bi_trinh_duyet` | Thời hạn 30 ngày khi bỏ chọn hoặc 400 ngày khi chọn "Ghi nhớ đăng nhập" (tự gia hạn đồng bộ DB + cookie sau 1 ngày hoạt động tới khi đăng xuất, `NFR-auth-signin-007`); hủy toàn bộ khi đổi mật khẩu (`BR-auth-signin-008`); nhật ký phiên giữ tối đa 90 ngày (`NFR-auth-signin-009`) |
 | `TaiKhoanDinhDanh` | Nguồn phương thức xác thực gắn với một `NguoiDung` | `loai_dinh_danh` (mật khẩu nội bộ / Google), `thong_tin_xac_thuc` | Từ `1..2` phương thức (mật khẩu và/hoặc Google) đối với Giáo viên, Quản trị viên hoặc Học viên (`BR-auth-signin-012`) |
 | `MaXacThuc` | Mã hoặc trạng thái xác thực tạm thời gắn theo định danh | `loai_ma` (đặt lại mật khẩu / xác thực email / dấu cổng giao dịch), `gia_tri_doi_chieu`, `thoi_diem_het_han` | Liên kết đặt lại mật khẩu có hạn 1 giờ dùng một lần (`BR-auth-signin-008`) |
 | `ToChuc` | Đơn vị trung tâm dạy học của giáo viên | `ten_trung_tam` | Tự động khởi tạo theo tên hiển thị của Giáo viên hợp lệ ở lần truy cập đầu tiên chưa có trung tâm (`FR-auth-signin-021`, `BR-auth-signin-011`) |

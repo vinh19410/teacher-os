@@ -11,7 +11,10 @@
 
 import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
-import { createAuth } from "@teacher-os/auth";
+import {
+	createAuth,
+	REMEMBER_ME_SESSION_EXPIRES_IN_SECONDS,
+} from "@teacher-os/auth";
 import { createLogMailer } from "@teacher-os/auth/mail/mailer";
 import * as schema from "@teacher-os/db/schema/index";
 import { eq } from "drizzle-orm";
@@ -237,5 +240,98 @@ describe("real better-auth round-trip under node", () => {
 			},
 		});
 		expect(kernelRes.status).toBe(401);
+	});
+
+	test("rememberMe=true session is untouched by /api/kernel and slides to 400d on /api/auth/get-session", async () => {
+		const email = `t-remember-${crypto.randomUUID()}@test.local`;
+		const signUp = await app.request("/api/auth/sign-up/email", {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				origin: CORS_ORIGIN,
+			},
+			body: JSON.stringify({
+				name: "Remember Teacher",
+				email,
+				password: "password-8chars",
+			}),
+		});
+		expect(signUp.status).toBe(200);
+
+		const signIn = await app.request("/api/auth/sign-in/email", {
+			method: "POST",
+			headers: {
+				"content-type": "application/json",
+				origin: CORS_ORIGIN,
+			},
+			body: JSON.stringify({
+				email,
+				password: "password-8chars",
+				rememberMe: true,
+			}),
+		});
+		expect(signIn.status).toBe(200);
+		const signInSetCookies = signIn.headers.getSetCookie().join("\n");
+		expect(signInSetCookies).toContain(
+			`Max-Age=${REMEMBER_ME_SESSION_EXPIRES_IN_SECONDS}`,
+		);
+		const token = /better-auth\.session_token=([^;]+)/.exec(
+			signInSetCookies,
+		)?.[1];
+		expect(token).toBeTruthy();
+
+		const [userRow] = await libsql
+			.select()
+			.from(schema.user)
+			.where(eq(schema.user.email, email));
+		if (!userRow) throw new Error("Missing user row");
+		const sessions = await libsql
+			.select()
+			.from(schema.session)
+			.where(eq(schema.session.userId, userRow.id));
+		const rememberedRow = sessions.find((s) => s.rememberMe);
+		if (!rememberedRow) throw new Error("Missing rememberMe session row");
+
+		const shiftedExpiresAt = new Date(
+			rememberedRow.expiresAt.getTime() - 2 * DAY_MS,
+		);
+		await libsql
+			.update(schema.session)
+			.set({ expiresAt: shiftedExpiresAt })
+			.where(eq(schema.session.id, rememberedRow.id));
+
+		const kernelRes = await app.request("/api/kernel", {
+			headers: {
+				origin: CORS_ORIGIN,
+				cookie: `better-auth.session_token=${token}`,
+			},
+		});
+		expect(kernelRes.status).toBe(200);
+		const [afterKernel] = await libsql
+			.select()
+			.from(schema.session)
+			.where(eq(schema.session.id, rememberedRow.id));
+		expect(afterKernel?.expiresAt.getTime()).toBe(shiftedExpiresAt.getTime());
+
+		const beforeGetSession = Date.now();
+		const getSessionRes = await app.request("/api/auth/get-session", {
+			headers: {
+				origin: CORS_ORIGIN,
+				cookie: `better-auth.session_token=${token}`,
+			},
+		});
+		expect(getSessionRes.status).toBe(200);
+		const gsCookies = getSessionRes.headers.getSetCookie().join("\n");
+		expect(gsCookies).toContain(
+			`Max-Age=${REMEMBER_ME_SESSION_EXPIRES_IN_SECONDS}`,
+		);
+
+		const [afterGetSession] = await libsql
+			.select()
+			.from(schema.session)
+			.where(eq(schema.session.id, rememberedRow.id));
+		expect(afterGetSession?.expiresAt.getTime()).toBeGreaterThanOrEqual(
+			beforeGetSession + REMEMBER_ME_SESSION_EXPIRES_IN_SECONDS * 1000 - 5_000,
+		);
 	});
 });

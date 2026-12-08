@@ -19,6 +19,7 @@ const authState = vi.hoisted(() => ({
 	session: null as { user?: Record<string, unknown> } | null,
 	isPending: false,
 	signInEmail: vi.fn(),
+	signInSocial: vi.fn(),
 	signUpEmail: vi.fn(),
 	getSession: vi.fn(),
 	clearSessionCache: vi.fn(),
@@ -50,7 +51,7 @@ vi.mock("@/lib/auth-client", async (importOriginal) => {
 	return {
 		...actual,
 		authClient: {
-			signIn: { email: authState.signInEmail, social: vi.fn() },
+			signIn: { email: authState.signInEmail, social: authState.signInSocial },
 			signUp: { email: authState.signUpEmail },
 			getSession: authState.getSession,
 			clearSessionCache: authState.clearSessionCache,
@@ -73,6 +74,7 @@ beforeEach(() => {
 	authState.session = null;
 	authState.isPending = false;
 	authState.signInEmail.mockReset();
+	authState.signInSocial.mockReset();
 	authState.signUpEmail.mockReset();
 	authState.getSession.mockReset();
 	authState.clearSessionCache.mockReset();
@@ -353,5 +355,62 @@ describe("/login route", () => {
 			target: { value: "password456" },
 		});
 		expect(document.getElementById("signup-confirm-password-error")).toBeNull();
+	});
+
+	it("defaults Ghi nhớ đăng nhập to checked and propagates false to email and Google OAuth", async () => {
+		authState.signInSocial.mockResolvedValue({ error: null });
+		authState.signInEmail.mockResolvedValue({ error: null });
+		authState.getSession.mockResolvedValue({
+			data: {
+				user: { id: "u-stu", email: "hv@example.com", role: "student" },
+			},
+		});
+		const assignSpy = vi.fn();
+		vi.stubGlobal("location", {
+			origin: "http://localhost:8003",
+			assign: assignSpy,
+		});
+
+		try {
+			render(<LoginPage />);
+			const checkbox = document.getElementById(
+				"signin-remember-me",
+			) as HTMLInputElement;
+			expect(checkbox).not.toBeNull();
+			expect(checkbox.checked).toBe(true);
+
+			fireEvent.click(checkbox);
+			expect(checkbox.checked).toBe(false);
+
+			fireEvent.click(
+				screen.getByRole("button", { name: /Tiếp tục với Google/i }),
+			);
+			await waitFor(() => {
+				expect(authState.signInSocial).toHaveBeenCalledWith(
+					expect.objectContaining({
+						provider: "google",
+						additionalData: { rememberMe: false },
+					}),
+				);
+			});
+
+			fireEvent.change(document.getElementById("signin-email") as Element, {
+				target: { value: "hv@example.com" },
+			});
+			fireEvent.change(document.getElementById("signin-password") as Element, {
+				target: { value: "password123" },
+			});
+			fireEvent.submit(document.getElementById("panel-signin") as Element);
+
+			await waitFor(() => {
+				expect(authState.signInEmail).toHaveBeenCalledWith({
+					email: "hv@example.com",
+					password: "password123",
+					rememberMe: false,
+				});
+			});
+		} finally {
+			vi.unstubAllGlobals();
+		}
 	});
 });

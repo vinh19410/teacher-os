@@ -20,6 +20,7 @@ const auth = vi.hoisted(() => ({
 	signUp: { email: vi.fn() },
 	signOut: vi.fn(),
 	getSession: vi.fn(),
+	useSession: () => ({ data: null, isPending: false }),
 }));
 vi.mock("@/lib/auth-client", () => ({
 	authClient: auth,
@@ -166,6 +167,48 @@ describe("Google sign-in returns to where the teacher was", () => {
 
 	it.each(HOSTILE)("never sends Google back off-site for %s", async (url) => {
 		expect(await googleWith(url)).toBe(`${ORIGIN}/teacher/dashboard`);
+	});
+});
+
+describe("web /login Remember me checkbox", () => {
+	const LoginPage = (
+		LoginRoute as unknown as { component: () => React.ReactNode }
+	).component;
+
+	it("defaults Remember me to checked and propagates false to email and Google OAuth", async () => {
+		routerState.search = {};
+		render(<LoginPage />);
+		const checkbox = document.querySelector(
+			"#si-remember-me",
+		) as HTMLInputElement;
+		expect(checkbox).not.toBeNull();
+		expect(checkbox.checked).toBe(true);
+
+		fireEvent.click(checkbox);
+		expect(checkbox.checked).toBe(false);
+
+		fireEvent.click(
+			screen.getByRole("button", { name: "Continue with Google" }),
+		);
+		await waitFor(() =>
+			expect(auth.signIn.social).toHaveBeenCalledWith(
+				expect.objectContaining({
+					provider: "google",
+					additionalData: { rememberMe: false },
+				}),
+			),
+		);
+
+		type("Email", "co.lan@example.com");
+		type("Password", "password123");
+		fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+		await waitFor(() =>
+			expect(auth.signIn.email).toHaveBeenCalledWith({
+				email: "co.lan@example.com",
+				password: "password123",
+				rememberMe: false,
+			}),
+		);
 	});
 });
 
