@@ -6268,6 +6268,89 @@ function validateLibraryExercise(
 	}
 }
 
+export const EXERCISE_IMAGE_CUSTOM_PROMPT_MAX_LENGTH = 600;
+
+export const EXERCISE_IMAGE_ERROR_CODES = {
+	EXERCISE_NOT_FOUND: "EXERCISE_NOT_FOUND",
+	NOT_SUPPORTED: "EXERCISE_IMAGE_NOT_SUPPORTED",
+	STORAGE_DISABLED: "EXERCISE_IMAGE_STORAGE_DISABLED",
+	INVALID_IMAGE: "EXERCISE_INVALID_IMAGE",
+	IMAGE_TOO_LARGE: "EXERCISE_IMAGE_TOO_LARGE",
+	UNSUPPORTED_IMAGE_TYPE: "EXERCISE_UNSUPPORTED_IMAGE_TYPE",
+	IMAGE_CHANGED: "EXERCISE_IMAGE_CHANGED",
+	IMAGE_ALREADY_EXISTS: "EXERCISE_IMAGE_ALREADY_EXISTS",
+	GEN_DISABLED: "EXERCISE_IMAGE_GEN_DISABLED",
+	GEN_RATE_LIMITED: "EXERCISE_IMAGE_GEN_RATE_LIMITED",
+	GEN_CONTENT_BLOCKED: "EXERCISE_IMAGE_GEN_CONTENT_BLOCKED",
+	GEN_TIMEOUT: "EXERCISE_IMAGE_GEN_TIMEOUT",
+	GEN_FAILED: "EXERCISE_IMAGE_GEN_FAILED",
+} as const;
+export type ExerciseImageErrorCode =
+	(typeof EXERCISE_IMAGE_ERROR_CODES)[keyof typeof EXERCISE_IMAGE_ERROR_CODES];
+
+export function isReadingExerciseIllustrationEligible(input: {
+	skill: string;
+	type?: string | null;
+	questions?: ReadonlyArray<{ type?: string | null; pin?: unknown }>;
+	groups?: ReadonlyArray<{ type?: string | null }>;
+}): boolean {
+	if (input.skill.trim() !== "reading") return false;
+	const exerciseType = input.type?.trim() ?? "";
+	if (exerciseType && isImageBasedType("reading", exerciseType)) {
+		return false;
+	}
+	if (
+		input.questions?.some((question) => {
+			const questionType = question.type?.trim() ?? "";
+			return (
+				(questionType !== "" && isImageBasedType("reading", questionType)) ||
+				(question.pin !== null && question.pin !== undefined)
+			);
+		})
+	) {
+		return false;
+	}
+	if (
+		input.groups?.some((group) => {
+			const groupType = group.type?.trim() ?? "";
+			return groupType !== "" && isImageBasedType("reading", groupType);
+		})
+	) {
+		return false;
+	}
+	return true;
+}
+
+export const libraryExerciseImagePatchSchema = z
+	.object({
+		imageUrl: z
+			.string()
+			.trim()
+			.max(ASSIGNMENT_IMAGE_URL_MAX_LENGTH)
+			.refine((value) => value === "" || isAssignmentImageUrl(value), {
+				message:
+					"imageUrl must be empty, an https URL, /public/library-images/..., or /study-pack-images/...",
+			}),
+	})
+	.strict();
+export type LibraryExerciseImagePatchInput = z.infer<
+	typeof libraryExerciseImagePatchSchema
+>;
+
+export const libraryExerciseImageGenerateSchema = z
+	.object({
+		prompt: z
+			.string()
+			.trim()
+			.max(EXERCISE_IMAGE_CUSTOM_PROMPT_MAX_LENGTH)
+			.optional(),
+		force: z.boolean().default(false),
+	})
+	.strict();
+export type LibraryExerciseImageGenerateInput = z.infer<
+	typeof libraryExerciseImageGenerateSchema
+>;
+
 export const libraryExerciseCreateSchema = z
 	.object({
 		...libraryExerciseCoreFields,
@@ -6391,6 +6474,11 @@ export interface LibraryExerciseView {
 	status: "draft" | "ready";
 	createdAt: string;
 	updatedAt: string;
+}
+
+export interface AdminLibraryExerciseImageResponse {
+	exercise: LibraryExerciseView;
+	propagatedCount: number;
 }
 
 export interface ClassStudyPackAssignmentView {

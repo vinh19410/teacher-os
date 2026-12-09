@@ -1,6 +1,10 @@
 import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import {
+	ASSIGNMENT_IMAGE_UPLOAD_MAX_BYTES,
+	EXERCISE_IMAGE_ERROR_CODES,
+} from "@teacher-os/api/contracts";
+import {
 	LIBRARY_ERROR_CODES,
 	LIBRARY_READING_TYPES,
 	type LibraryPartInput,
@@ -19,7 +23,10 @@ import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import { buildApp, type Db, type ServerApp } from "../app";
+import { MediaSizeMismatchError, type MediaStore } from "../lib/media-store";
+import type { ReadingIllustrationGenerator } from "../lib/study-pack/reading-image-generator";
 import { assignStudyPackToClass } from "../lib/study-pack-assign";
+import { createFakeReadingIllustrationGenerator } from "../lib/vocab/fake-image-generator";
 import type { SessionUser } from "../session";
 
 /**
@@ -3677,5 +3684,867 @@ describe("GET /api/admin/library/tests server-side pagination", () => {
 			expect(res.status, `pageSize=${badPageSize}`).toBe(400);
 			expect(await res.json()).toEqual({ error: "invalid pageSize" });
 		}
+	});
+});
+
+function createMemoryMediaStore() {
+	const objects = new Map<string, { bytes: Uint8Array; contentType: string }>();
+	const store: MediaStore = {
+		async put(key, body, meta) {
+			const bytes = new Uint8Array(await new Response(body).arrayBuffer());
+			if (meta.size !== bytes.byteLength) {
+				throw new MediaSizeMismatchError(meta.size);
+			}
+			objects.set(key, { bytes, contentType: meta.contentType });
+		},
+		async get(key) {
+			const obj = objects.get(key);
+			if (!obj) return null;
+			return {
+				body: new Response(obj.bytes).body as ReadableStream,
+				contentType: obj.contentType,
+				size: obj.bytes.byteLength,
+			};
+		},
+		async delete(key) {
+			objects.delete(key);
+		},
+	};
+	return { objects, store };
+}
+
+const VALID_PNG_BYTES = new Uint8Array([
+	0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
+]);
+const VALID_JPEG_BYTES = new Uint8Array([
+	0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01,
+]);
+const VALID_WEBP_BYTES = new TextEncoder().encode(
+	"RIFF\x18\x00\x00\x00WEBPVP8 \x0c\x00\x00\x00",
+);
+
+describe("admin library exercise illustration management (/api/admin/library/exercises/:id/image*)", () => {
+	let db: Db;
+	let app: ServerApp;
+	let appNoGen: ServerApp;
+	let appNoStore: ServerApp;
+	let objects: Map<string, { bytes: Uint8Array; contentType: string }>;
+	let fakeGen: ReturnType<typeof createFakeReadingIllustrationGenerator>;
+	const bgPromises: Promise<unknown>[] = [];
+
+	const drainBg = async () => {
+		while (bgPromises.length > 0) {
+			const batch = bgPromises.splice(0, bgPromises.length);
+			await Promise.allSettled(batch);
+		}
+	};
+
+	beforeAll(async () => {
+		const client = createClient({ url: "file::memory:" });
+		const libsql = drizzle(client, { schema });
+		await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+		db = libsql as unknown as Db;
+
+		await db.insert(schema.organization).values([
+			{ id: "org-1", name: "Org 1" },
+			{ id: "org-2", name: "Org 2" },
+		]);
+
+		const mem = createMemoryMediaStore();
+		objects = mem.objects;
+		fakeGen = createFakeReadingIllustrationGenerator();
+
+		const sessionFor = async (headers: Headers) => {
+			const key = headers.get("x-test-user");
+			return key ? (SESSIONS[key] ?? null) : null;
+		};
+
+		app = buildApp({
+			getDb: () => db,
+			authHandler: () => new Response(null, { status: 404 }),
+			corsOrigin: [TEACHER_ORIGIN],
+			getSessionUser: sessionFor,
+			adminEmails: ADMIN_EMAILS,
+			adminOrigins: [ADMIN_ORIGIN],
+			getLibraryAudioStore: () => mem.store,
+			getReadingIllustrationGenerator: () => fakeGen,
+			runInBackground: (p) => {
+				bgPromises.push(p);
+			},
+		});
+		appNoGen = buildApp({
+			getDb: () => db,
+			authHandler: () => new Response(null, { status: 404 }),
+			corsOrigin: [TEACHER_ORIGIN],
+			getSessionUser: sessionFor,
+			adminEmails: ADMIN_EMAILS,
+			adminOrigins: [ADMIN_ORIGIN],
+			getLibraryAudioStore: () => mem.store,
+		});
+		appNoStore = buildApp({
+			getDb: () => db,
+			authHandler: () => new Response(null, { status: 404 }),
+			corsOrigin: [TEACHER_ORIGIN],
+			getSessionUser: sessionFor,
+			adminEmails: ADMIN_EMAILS,
+			adminOrigins: [ADMIN_ORIGIN],
+			getReadingIllustrationGenerator: () => fakeGen,
+		});
+	});
+
+	async function seedExercise(opts: {
+		id: string;
+		skill?: string;
+		type?: string;
+		title?: string;
+		imageUrl?: string;
+		questions?: unknown[];
+	}) {
+		await db.insert(schema.libraryExercise).values({
+			id: opts.id,
+			skill: opts.skill ?? "reading",
+			part: opts.skill === "grammar" ? "g1" : "p1",
+			type: opts.type ?? "mcq",
+			title: opts.title ?? `Exercise ${opts.id}`,
+			passage: "<p>A rich reading passage for testing illustrations.</p>",
+			questions: JSON.stringify(
+				opts.questions ?? [
+					{ stem: "Question 1?", opts: ["A", "B"], answer: "A", alts: "" },
+				],
+			),
+			imageUrl: opts.imageUrl ?? "",
+			status: "ready",
+		});
+	}
+
+	async function seedAssignmentPrompt(opts: {
+		id: string;
+		orgId: string;
+		libraryRef: string | null;
+		skill?: string;
+		type?: string;
+		imageUrl?: string;
+		questions?: string;
+		groups?: string;
+	}) {
+		await db.insert(schema.assignmentPrompt).values({
+			id: opts.id,
+			orgId: opts.orgId,
+			task: "task2",
+			genre: "",
+			skill: opts.skill ?? "reading",
+			part: "p1",
+			type: opts.type ?? "mcq",
+			title: `Prompt ${opts.id}`,
+			prompt: "",
+			passage: "<p>Passage</p>",
+			imageUrl: opts.imageUrl ?? "",
+			questions:
+				opts.questions ??
+				JSON.stringify([
+					{ stem: "Q1?", opts: ["A", "B"], answer: "A", alts: "" },
+				]),
+			groups: opts.groups ?? "[]",
+			libraryRef: opts.libraryRef,
+			status: "ready",
+		});
+	}
+
+	test("enforces admin auth, CSRF origin, anchored raw upload path check, and reading non-diagram eligibility", async () => {
+		await seedExercise({ id: "ex-auth-read" });
+		await seedExercise({
+			id: "ex-auth-grammar",
+			skill: "grammar",
+			type: "mcq",
+		});
+		await seedExercise({
+			id: "ex-auth-diagram",
+			skill: "reading",
+			type: "diagram",
+		});
+		await seedExercise({
+			id: "ex-auth-pin",
+			skill: "reading",
+			type: "mcq",
+			questions: [
+				{
+					stem: "Pin Q",
+					opts: ["A", "B"],
+					answer: "A",
+					alts: "",
+					pin: { x: 10, y: 20 },
+				},
+			],
+		});
+
+		// Auth & CSRF
+		expect(
+			(
+				await makeRequest(
+					app,
+					"PATCH",
+					"/api/admin/library/exercises/ex-auth-read/image",
+				)({ body: { imageUrl: "" } })
+			).status,
+		).toBe(401);
+		expect(
+			(
+				await makeRequest(
+					app,
+					"PATCH",
+					"/api/admin/library/exercises/ex-auth-read/image",
+				)({ user: "teacher", body: { imageUrl: "" } })
+			).status,
+		).toBe(403);
+		expect(
+			(
+				await makeRequest(
+					app,
+					"PATCH",
+					"/api/admin/library/exercises/ex-auth-read/image",
+				)({ user: "admin", origin: TEACHER_ORIGIN, body: { imageUrl: "" } })
+			).status,
+		).toBe(403);
+		expect(
+			(
+				await makeRequest(
+					app,
+					"PATCH",
+					"/api/admin/library/exercises/ex-auth-read/image",
+				)({
+					user: "admin",
+					contentType: "text/plain",
+					body: { imageUrl: "" },
+				})
+			).status,
+		).toBe(415);
+
+		// Raw binary bypass must NOT match arbitrary paths ending in /image
+		const badPathPut = await app.request(
+			"/api/admin/library/exercises/ex-auth-read/nested/image",
+			{
+				method: "PUT",
+				headers: {
+					origin: ADMIN_ORIGIN,
+					cookie: "better-auth.session_token=t",
+					"x-test-user": "admin",
+					"content-type": "image/png",
+				},
+				body: VALID_PNG_BYTES,
+			},
+		);
+		expect(badPathPut.status).toBe(415);
+
+		// 404 & 422 eligibility checks
+		const notFound = await makeRequest(
+			app,
+			"PATCH",
+			"/api/admin/library/exercises/missing-id/image",
+		)({ user: "admin", body: { imageUrl: "https://cdn.example.com/a.png" } });
+		expect(notFound.status).toBe(404);
+		expect((await notFound.json()) as { code?: string }).toMatchObject({
+			code: EXERCISE_IMAGE_ERROR_CODES.EXERCISE_NOT_FOUND,
+		});
+
+		for (const ineligibleId of [
+			"ex-auth-grammar",
+			"ex-auth-diagram",
+			"ex-auth-pin",
+		]) {
+			const res = await makeRequest(
+				app,
+				"PATCH",
+				`/api/admin/library/exercises/${ineligibleId}/image`,
+			)({ user: "admin", body: { imageUrl: "https://cdn.example.com/a.png" } });
+			expect(res.status, ineligibleId).toBe(422);
+			expect((await res.json()) as { code?: string }).toMatchObject({
+				code: EXERCISE_IMAGE_ERROR_CODES.NOT_SUPPORTED,
+			});
+		}
+	});
+
+	test("PUT /exercises/:id/image validates headers, magic bytes, uploads to R2 library-images/spex-*, and serves publicly", async () => {
+		await seedExercise({ id: "ex-upload" });
+
+		// Missing store -> 503
+		const noStoreRes = await appNoStore.request(
+			"/api/admin/library/exercises/ex-upload/image",
+			{
+				method: "PUT",
+				headers: {
+					origin: ADMIN_ORIGIN,
+					cookie: "better-auth.session_token=t",
+					"x-test-user": "admin",
+					"content-type": "image/png",
+					"content-length": String(VALID_PNG_BYTES.byteLength),
+					"x-file-name": "pic.png",
+				},
+				body: VALID_PNG_BYTES,
+			},
+		);
+		expect(noStoreRes.status).toBe(503);
+
+		// Missing Content-Length -> 411, 0 -> 400, too large -> 413, bad MIME -> 415, polyglot -> 415
+		expect(
+			(
+				await app.request("/api/admin/library/exercises/ex-upload/image", {
+					method: "PUT",
+					headers: {
+						origin: ADMIN_ORIGIN,
+						cookie: "better-auth.session_token=t",
+						"x-test-user": "admin",
+						"content-type": "image/png",
+						"x-file-name": "pic.png",
+					},
+				})
+			).status,
+		).toBe(411);
+
+		expect(
+			(
+				await app.request("/api/admin/library/exercises/ex-upload/image", {
+					method: "PUT",
+					headers: {
+						origin: ADMIN_ORIGIN,
+						cookie: "better-auth.session_token=t",
+						"x-test-user": "admin",
+						"content-type": "image/png",
+						"content-length": String(ASSIGNMENT_IMAGE_UPLOAD_MAX_BYTES + 1),
+						"x-file-name": "big.png",
+					},
+				})
+			).status,
+		).toBe(413);
+
+		expect(
+			(
+				await app.request("/api/admin/library/exercises/ex-upload/image", {
+					method: "PUT",
+					headers: {
+						origin: ADMIN_ORIGIN,
+						cookie: "better-auth.session_token=t",
+						"x-test-user": "admin",
+						"content-type": "image/svg+xml",
+						"content-length": "12",
+						"x-file-name": "xss.svg",
+					},
+					body: new TextEncoder().encode("<svg></svg> "),
+				})
+			).status,
+		).toBe(415);
+
+		expect(
+			(
+				await app.request("/api/admin/library/exercises/ex-upload/image", {
+					method: "PUT",
+					headers: {
+						origin: ADMIN_ORIGIN,
+						cookie: "better-auth.session_token=t",
+						"x-test-user": "admin",
+						"content-type": "image/png",
+						"content-length": "12",
+						"x-file-name": "fake.png",
+					},
+					body: new TextEncoder().encode("<html>nope! "),
+				})
+			).status,
+		).toBe(415);
+
+		// Valid PNG, JPEG (with image/jpg alias), and WebP roundtrips
+		for (const [ct, name, bytes, ext] of [
+			["image/png", "photo.png", VALID_PNG_BYTES, "png"],
+			["image/jpg", "photo.jpg", VALID_JPEG_BYTES, "jpg"],
+			["image/webp", "photo.webp", VALID_WEBP_BYTES, "webp"],
+		] as const) {
+			const res = await app.request(
+				"/api/admin/library/exercises/ex-upload/image",
+				{
+					method: "PUT",
+					headers: {
+						origin: ADMIN_ORIGIN,
+						cookie: "better-auth.session_token=t",
+						"x-test-user": "admin",
+						"content-type": ct,
+						"content-length": String(bytes.byteLength),
+						"x-file-name": encodeURIComponent(name),
+					},
+					body: bytes,
+				},
+			);
+			expect(res.status, name).toBe(200);
+			const payload = (await res.json()) as {
+				exercise: { imageUrl: string };
+				propagatedCount: number;
+			};
+			expect(payload.exercise.imageUrl).toMatch(
+				new RegExp(`^/public/library-images/spex-[a-f0-9-]+\\.${ext}$`),
+			);
+			const publicFetch = await app.request(payload.exercise.imageUrl);
+			expect(publicFetch.status).toBe(200);
+		}
+		await drainBg();
+	});
+
+	test("POST /exercises/:id/image/generate enforces force, maps GLM errors, stores 16:9 PNG, and cleans up old spex-* on replace", async () => {
+		await seedExercise({
+			id: "ex-gen",
+			title: "Buổi 1 — Solar cities",
+		});
+
+		// Generator disabled -> 503 EXERCISE_IMAGE_GEN_DISABLED
+		const disabledRes = await makeRequest(
+			appNoGen,
+			"POST",
+			"/api/admin/library/exercises/ex-gen/image/generate",
+		)({ user: "admin", body: {} });
+		expect(disabledRes.status).toBe(503);
+		expect((await disabledRes.json()) as { code?: string }).toMatchObject({
+			code: EXERCISE_IMAGE_ERROR_CODES.GEN_DISABLED,
+		});
+
+		// Success with empty body / force:false when no existing image
+		const firstGenRes = await makeRequest(
+			app,
+			"POST",
+			"/api/admin/library/exercises/ex-gen/image/generate",
+		)({ user: "admin", body: {} });
+		expect(firstGenRes.status).toBe(200);
+		const firstGen = (await firstGenRes.json()) as {
+			exercise: { imageUrl: string };
+			propagatedCount: number;
+		};
+		expect(firstGen.exercise.imageUrl).toMatch(
+			/^\/public\/library-images\/spex-[a-f0-9-]+\.png$/,
+		);
+		const firstKey = `library-images/${firstGen.exercise.imageUrl.split("/").pop()}`;
+		expect(objects.has(firstKey)).toBe(true);
+
+		// Already exists + force:false -> 409 EXERCISE_IMAGE_ALREADY_EXISTS
+		const conflictRes = await makeRequest(
+			app,
+			"POST",
+			"/api/admin/library/exercises/ex-gen/image/generate",
+		)({ user: "admin", body: { force: false } });
+		expect(conflictRes.status).toBe(409);
+		expect((await conflictRes.json()) as { code?: string }).toMatchObject({
+			code: EXERCISE_IMAGE_ERROR_CODES.IMAGE_ALREADY_EXISTS,
+		});
+
+		// Error mapping via customPrompt markers
+		const rateRes = await makeRequest(
+			app,
+			"POST",
+			"/api/admin/library/exercises/ex-gen/image/generate",
+		)({ user: "admin", body: { prompt: "__glm_rate_limit__", force: true } });
+		expect(rateRes.status).toBe(429);
+		expect(rateRes.headers.get("retry-after")).toBe("5");
+		expect((await rateRes.json()) as { code?: string }).toMatchObject({
+			code: EXERCISE_IMAGE_ERROR_CODES.GEN_RATE_LIMITED,
+		});
+
+		const blockedRes = await makeRequest(
+			app,
+			"POST",
+			"/api/admin/library/exercises/ex-gen/image/generate",
+		)({ user: "admin", body: { prompt: "__glm_blocked__", force: true } });
+		expect(blockedRes.status).toBe(422);
+		expect((await blockedRes.json()) as { code?: string }).toMatchObject({
+			code: EXERCISE_IMAGE_ERROR_CODES.GEN_CONTENT_BLOCKED,
+		});
+
+		const timeoutRes = await makeRequest(
+			app,
+			"POST",
+			"/api/admin/library/exercises/ex-gen/image/generate",
+		)({ user: "admin", body: { prompt: "__glm_timeout__", force: true } });
+		expect(timeoutRes.status).toBe(504);
+
+		const failRes = await makeRequest(
+			app,
+			"POST",
+			"/api/admin/library/exercises/ex-gen/image/generate",
+		)({ user: "admin", body: { prompt: "__glm_fail__", force: true } });
+		expect(failRes.status).toBe(502);
+
+		// Regenerate with force:true + customPrompt -> replaces old unreferenced spex-* in R2
+		const secondGenRes = await makeRequest(
+			app,
+			"POST",
+			"/api/admin/library/exercises/ex-gen/image/generate",
+		)({
+			user: "admin",
+			body: { prompt: "Warm sunlit solar rooftop town", force: true },
+		});
+		expect(secondGenRes.status).toBe(200);
+		const secondGen = (await secondGenRes.json()) as {
+			exercise: { imageUrl: string };
+		};
+		expect(secondGen.exercise.imageUrl).not.toBe(firstGen.exercise.imageUrl);
+		await drainBg();
+		expect(objects.has(firstKey)).toBe(false);
+		expect(
+			objects.has(
+				`library-images/${secondGen.exercise.imageUrl.split("/").pop()}`,
+			),
+		).toBe(true);
+	});
+
+	test("atomically propagates to active and @superseded: assignment_prompt rows, preserves INF-03/diagram/pin/malformed JSON, and protects ref-counted R2 keys", async () => {
+		const initialUrl = "/public/library-images/spex-initial-ref.png";
+		objects.set("library-images/spex-initial-ref.png", {
+			bytes: VALID_PNG_BYTES,
+			contentType: "image/png",
+		});
+		const hwUrl = "/public/library-images/hw-keep-forever.webp";
+		objects.set("library-images/hw-keep-forever.webp", {
+			bytes: VALID_WEBP_BYTES,
+			contentType: "image/webp",
+		});
+
+		await seedExercise({ id: "ex-prop", imageUrl: initialUrl });
+		await seedExercise({ id: "ex-prop0", imageUrl: initialUrl }); // sibling prefix trap
+
+		// 1. Active matching oldUrl -> UPDATED
+		await seedAssignmentPrompt({
+			id: "ap-active-match",
+			orgId: "org-1",
+			libraryRef: "library_exercise:ex-prop",
+			imageUrl: initialUrl,
+		});
+		// 2. Active empty image_url -> UPDATED
+		await seedAssignmentPrompt({
+			id: "ap-active-empty",
+			orgId: "org-2",
+			libraryRef: "library_exercise:ex-prop",
+			imageUrl: "",
+		});
+		// 3. Superseded matching oldUrl -> UPDATED
+		await seedAssignmentPrompt({
+			id: "ap-superseded",
+			orgId: "org-1",
+			libraryRef: "library_exercise:ex-prop@superseded:old-1",
+			imageUrl: initialUrl,
+		});
+		// 4. Teacher-customized imageUrl (INF-03) -> PRESERVED (even if holding initialUrl? Wait: customized holds something else!)
+		await seedAssignmentPrompt({
+			id: "ap-custom",
+			orgId: "org-1",
+			libraryRef: "library_exercise:ex-prop@superseded:custom-1",
+			imageUrl: "https://cdn.example.com/teacher-custom.png",
+		});
+		// 5. Diagram type -> SKIPPED
+		await seedAssignmentPrompt({
+			id: "ap-diagram",
+			orgId: "org-1",
+			libraryRef: "library_exercise:ex-prop@superseded:diag-1",
+			type: "diagram",
+			imageUrl: initialUrl,
+		});
+		// 6. Question with pin -> SKIPPED
+		await seedAssignmentPrompt({
+			id: "ap-pin",
+			orgId: "org-1",
+			libraryRef: "library_exercise:ex-prop@superseded:pin-1",
+			imageUrl: initialUrl,
+			questions: JSON.stringify([
+				{ stem: "Pin", answer: "A", alts: "", pin: { x: 10, y: 20 } },
+			]),
+		});
+		// 7. Group with diagram -> SKIPPED
+		await seedAssignmentPrompt({
+			id: "ap-group-diagram",
+			orgId: "org-1",
+			libraryRef: "library_exercise:ex-prop@superseded:grp-1",
+			imageUrl: initialUrl,
+			groups: JSON.stringify([
+				{
+					id: "g1",
+					type: "diagram",
+					instruction: "Label",
+					startIndex: 0,
+					count: 1,
+					optionBank: [],
+				},
+			]),
+		});
+		// 8. Malformed JSON in questions & groups -> MUST NOT CRASH, and still updates because non-diagram
+		await seedAssignmentPrompt({
+			id: "ap-malformed",
+			orgId: "org-1",
+			libraryRef: "library_exercise:ex-prop@superseded:bad-json",
+			imageUrl: "",
+			questions: "{not-json",
+			groups: "123",
+		});
+		// 9. Sibling prefix & wildcard trap -> UNTOUCHED
+		await seedAssignmentPrompt({
+			id: "ap-sibling",
+			orgId: "org-1",
+			libraryRef: "library_exercise:ex-prop0",
+			imageUrl: initialUrl,
+		});
+		await seedAssignmentPrompt({
+			id: "ap-wildcard",
+			orgId: "org-1",
+			libraryRef: "libraryXexercise:ex-prop",
+			imageUrl: initialUrl,
+		});
+
+		// Replace ex-prop's image via PATCH -> 4 prompts updated (ap-active-match, ap-active-empty, ap-superseded, ap-malformed)
+		const newUrl = "https://cdn.example.com/updated-reading.webp";
+		const patchRes = await makeRequest(
+			app,
+			"PATCH",
+			"/api/admin/library/exercises/ex-prop/image",
+		)({ user: "admin", body: { imageUrl: newUrl } });
+		expect(patchRes.status).toBe(200);
+		const patchBody = (await patchRes.json()) as {
+			exercise: { imageUrl: string };
+			propagatedCount: number;
+		};
+		expect(patchBody.exercise.imageUrl).toBe(newUrl);
+		expect(patchBody.propagatedCount).toBe(4);
+		await drainBg();
+
+		// spex-initial-ref.png MUST STAY in R2 because ex-prop0, ap-diagram, ap-pin, ap-group-diagram, ap-sibling still reference it!
+		expect(objects.has("library-images/spex-initial-ref.png")).toBe(true);
+
+		const promptRows = await db.select().from(schema.assignmentPrompt);
+		const byId = new Map(promptRows.map((r) => [r.id, r.imageUrl]));
+		expect(byId.get("ap-active-match")).toBe(newUrl);
+		expect(byId.get("ap-active-empty")).toBe(newUrl);
+		expect(byId.get("ap-superseded")).toBe(newUrl);
+		expect(byId.get("ap-malformed")).toBe(newUrl);
+		expect(byId.get("ap-custom")).toBe(
+			"https://cdn.example.com/teacher-custom.png",
+		);
+		expect(byId.get("ap-diagram")).toBe(initialUrl);
+		expect(byId.get("ap-pin")).toBe(initialUrl);
+		expect(byId.get("ap-group-diagram")).toBe(initialUrl);
+		expect(byId.get("ap-sibling")).toBe(initialUrl);
+		expect(byId.get("ap-wildcard")).toBe(initialUrl);
+
+		// Clearing image ("") must NOT count already-empty rows (propagatedCount === 4)
+		await seedAssignmentPrompt({
+			id: "ap-already-empty",
+			orgId: "org-1",
+			libraryRef: "library_exercise:ex-prop@superseded:empty-already",
+			imageUrl: "",
+		});
+		const clearRes = await makeRequest(
+			app,
+			"PATCH",
+			"/api/admin/library/exercises/ex-prop/image",
+		)({ user: "admin", body: { imageUrl: "" } });
+		expect(clearRes.status).toBe(200);
+		const clearBody = (await clearRes.json()) as { propagatedCount: number };
+		expect(clearBody.propagatedCount).toBe(4);
+
+		// Idempotent no-op returns propagatedCount: 0
+		const noopRes = await makeRequest(
+			app,
+			"PATCH",
+			"/api/admin/library/exercises/ex-prop/image",
+		)({ user: "admin", body: { imageUrl: "" } });
+		expect(noopRes.status).toBe(200);
+		expect(
+			((await noopRes.json()) as { propagatedCount: number }).propagatedCount,
+		).toBe(0);
+
+		// Replacing hw-* NEVER deletes hw-* from R2
+		await db
+			.update(schema.libraryExercise)
+			.set({ imageUrl: hwUrl })
+			.where(eq(schema.libraryExercise.id, "ex-prop"));
+		await makeRequest(
+			app,
+			"PATCH",
+			"/api/admin/library/exercises/ex-prop/image",
+		)({ user: "admin", body: { imageUrl: "" } });
+		await drainBg();
+		expect(objects.has("library-images/hw-keep-forever.webp")).toBe(true);
+	});
+
+	test("returns 409 EXERCISE_IMAGE_CHANGED and discards new R2 object on concurrent CAS conflict", async () => {
+		await seedExercise({
+			id: "ex-cas",
+			title: "CAS Race Exercise",
+			imageUrl: "",
+		});
+
+		const objectsBefore = new Set(objects.keys());
+		let racedOnce = false;
+		const racingGen: ReadingIllustrationGenerator = {
+			async generate(input) {
+				if (!racedOnce) {
+					racedOnce = true;
+					// Simulate another admin winning the write while GLM was generating
+					await db
+						.update(schema.libraryExercise)
+						.set({ imageUrl: "https://cdn.example.com/winner.webp" })
+						.where(eq(schema.libraryExercise.id, "ex-cas"));
+				}
+				return fakeGen.generate(input);
+			},
+		};
+
+		const raceApp = buildApp({
+			getDb: () => db,
+			authHandler: () => new Response(null, { status: 404 }),
+			corsOrigin: [TEACHER_ORIGIN],
+			getSessionUser: async (headers) => {
+				const key = headers.get("x-test-user");
+				return key ? (SESSIONS[key] ?? null) : null;
+			},
+			adminEmails: ADMIN_EMAILS,
+			adminOrigins: [ADMIN_ORIGIN],
+			getLibraryAudioStore: () => ({
+				async put(key, body, meta) {
+					const bytes = new Uint8Array(await new Response(body).arrayBuffer());
+					objects.set(key, { bytes, contentType: meta.contentType });
+				},
+				async get(key) {
+					const obj = objects.get(key);
+					if (!obj) return null;
+					return {
+						body: new Response(obj.bytes).body as ReadableStream,
+						contentType: obj.contentType,
+						size: obj.bytes.byteLength,
+					};
+				},
+				async delete(key) {
+					objects.delete(key);
+				},
+			}),
+			getReadingIllustrationGenerator: () => racingGen,
+			runInBackground: (p) => {
+				bgPromises.push(p);
+			},
+		});
+
+		const res = await makeRequest(
+			raceApp,
+			"POST",
+			"/api/admin/library/exercises/ex-cas/image/generate",
+		)({ user: "admin", body: {} });
+		expect(res.status).toBe(409);
+		expect((await res.json()) as { code?: string }).toMatchObject({
+			code: EXERCISE_IMAGE_ERROR_CODES.IMAGE_CHANGED,
+		});
+		await drainBg();
+		// Newly uploaded object must be discarded; winner's URL stays in DB
+		expect(new Set(objects.keys())).toEqual(objectsBefore);
+		const [row] = await db
+			.select({ imageUrl: schema.libraryExercise.imageUrl })
+			.from(schema.libraryExercise)
+			.where(eq(schema.libraryExercise.id, "ex-cas"));
+		expect(row?.imageUrl).toBe("https://cdn.example.com/winner.webp");
+	});
+
+	test("fails closed on malformed or over-cap questions JSON in /exercises/:id/image*", async () => {
+		await seedExercise({
+			id: "ex-corrupt-q",
+			title: "Corrupted Questions Reading",
+		});
+		await db
+			.update(schema.libraryExercise)
+			.set({ questions: "{not-valid-json" })
+			.where(eq(schema.libraryExercise.id, "ex-corrupt-q"));
+		const patchCorrupt = await makeRequest(
+			app,
+			"PATCH",
+			"/api/admin/library/exercises/ex-corrupt-q/image",
+		)({ user: "admin", body: { imageUrl: "https://cdn.example.com/a.webp" } });
+		expect(patchCorrupt.status).toBe(422);
+		expect((await patchCorrupt.json()) as { code?: string }).toMatchObject({
+			code: EXERCISE_IMAGE_ERROR_CODES.NOT_SUPPORTED,
+		});
+
+		const fortyOneWithDiagram = [
+			...Array.from({ length: 40 }, (_, i) => ({
+				stem: `Question ${i + 1}`,
+				opts: ["A", "B"],
+				answer: "A",
+				alts: "",
+				type: null,
+				pin: null,
+			})),
+			{
+				stem: "Diagram Q41",
+				opts: null,
+				answer: "bridge",
+				alts: "",
+				type: "diagram",
+				pin: { x: 0.4, y: 0.5 },
+			},
+		];
+		await seedExercise({
+			id: "ex-41-diagram",
+			title: "41 Questions Diagram Reading",
+			questions: fortyOneWithDiagram,
+		});
+		const genOverCap = await makeRequest(
+			app,
+			"POST",
+			"/api/admin/library/exercises/ex-41-diagram/image/generate",
+		)({ user: "admin", body: {} });
+		expect(genOverCap.status).toBe(422);
+		expect((await genOverCap.json()) as { code?: string }).toMatchObject({
+			code: EXERCISE_IMAGE_ERROR_CODES.NOT_SUPPORTED,
+		});
+	});
+
+	test("PUT /exercises/:id propagates imageUrl cleanly while preserving teacher overrides", async () => {
+		const initialUrl = "/study-pack-images/first-step-gt2/initial.webp";
+		const updatedUrl = "/study-pack-images/first-step-gt2/updated.webp";
+		await seedExercise({
+			id: "ex-put-prop",
+			title: "PUT Propagated Reading",
+			imageUrl: initialUrl,
+		});
+		await seedAssignmentPrompt({
+			id: "prompt-put-eligible",
+			orgId: "org-1",
+			libraryRef: "library_exercise:ex-put-prop",
+			imageUrl: initialUrl,
+		});
+		await seedAssignmentPrompt({
+			id: "prompt-put-override",
+			orgId: "org-2",
+			libraryRef: "library_exercise:ex-put-prop",
+			imageUrl: "https://teacher.example.com/custom.webp",
+		});
+
+		const putRes = await makeRequest(
+			app,
+			"PUT",
+			"/api/admin/library/exercises/ex-put-prop",
+		)({
+			user: "admin",
+			body: {
+				skill: "reading",
+				part: "p3",
+				type: "mcq",
+				title: "PUT Propagated Reading",
+				passage: "<p>Passage body</p>",
+				imageUrl: updatedUrl,
+				questions: [{ stem: "Q1?", opts: ["A", "B"], answer: "A", alts: "" }],
+				status: "ready",
+			},
+		});
+		expect(putRes.status).toBe(200);
+
+		const [eligibleRow] = await db
+			.select({ imageUrl: schema.assignmentPrompt.imageUrl })
+			.from(schema.assignmentPrompt)
+			.where(eq(schema.assignmentPrompt.id, "prompt-put-eligible"));
+		const [overrideRow] = await db
+			.select({ imageUrl: schema.assignmentPrompt.imageUrl })
+			.from(schema.assignmentPrompt)
+			.where(eq(schema.assignmentPrompt.id, "prompt-put-override"));
+		expect(eligibleRow?.imageUrl).toBe(updatedUrl);
+		expect(overrideRow?.imageUrl).toBe(
+			"https://teacher.example.com/custom.webp",
+		);
 	});
 });

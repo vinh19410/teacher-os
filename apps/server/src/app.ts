@@ -19,6 +19,7 @@ import type { SepayContext } from "./lib/sepay/sepay-client";
 
 export type { ZoomPoolMode } from "@teacher-os/api/contracts";
 
+import type { ReadingIllustrationGenerator } from "./lib/study-pack/reading-image-generator";
 import type { VocabImageGenerator } from "./lib/vocab/image-generator";
 import type { ZoomClient, ZoomConfig } from "./lib/zoom/zoom-client";
 import { redactResetToken } from "./log-redaction";
@@ -216,6 +217,8 @@ export interface AppDeps {
 	getQuizExplanationGenerator?(): QuizExplanationGenerator | undefined;
 	/** Generator tạo ảnh minh họa từ vựng qua GLM Image API (#1171). */
 	getVocabImageGenerator?(): VocabImageGenerator | undefined;
+	/** Generator tạo ảnh minh họa 16:9 cho bài Reading Self Study qua GLM Image API. */
+	getReadingIllustrationGenerator?(): ReadingIllustrationGenerator | undefined;
 	/** Cooldown thử lại khi job tạo giải thích failed (test inject ngắn hơn). */
 	quizExplanationRetryCooldownMs?: number;
 	/**
@@ -547,6 +550,7 @@ export function buildApp(deps: AppDeps) {
 			adminEmails: deps.adminEmails ?? [],
 			adminOrigins: deps.adminOrigins ?? [],
 			getLibraryAudioStore: deps.getLibraryAudioStore,
+			getReadingIllustrationGenerator: deps.getReadingIllustrationGenerator,
 			runInBackground: deps.runInBackground,
 		}),
 	);
