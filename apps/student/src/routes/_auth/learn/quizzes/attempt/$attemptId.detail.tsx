@@ -24,9 +24,14 @@ import {
 } from "@teacher-os/ui/components/quiz/quiz-reading-layout";
 import { ShadowingLessonWorkspace } from "@teacher-os/ui/components/quiz/shadowing-lesson-workspace";
 import { ThemeToggle } from "@teacher-os/ui/components/theme-toggle";
+import {
+	type ActiveEvidenceFocus,
+	buildAttemptEvidenceTargets,
+	openAndScrollToQuestionReview,
+} from "@teacher-os/ui/lib/evidence-highlights";
 import { shouldShowReadingIllustration } from "@teacher-os/ui/lib/study-pack-images";
 import { Loader2 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AttemptGradeCard } from "@/components/quiz/attempt-grade-card";
 import { AttemptReviewError } from "@/components/quiz/attempt-review-error";
 import { QuizRoutePending } from "@/components/quiz/quiz-route-pending";
@@ -201,6 +206,22 @@ export function AttemptDetailScreen({
 }) {
 	const quizQuery = useStudentQuizDetail(attemptTakeSource(attempt));
 	const [currentQuestion, setCurrentQuestion] = useState<number | null>(null);
+	const [activeEvidence, setActiveEvidence] =
+		useState<ActiveEvidenceFocus | null>(null);
+	const evidenceSeqRef = useRef(0);
+
+	const handleFocusEvidence = useCallback(
+		(focus: Omit<ActiveEvidenceFocus, "scrollSeq">) => {
+			evidenceSeqRef.current += 1;
+			setActiveEvidence({ ...focus, scrollSeq: evidenceSeqRef.current });
+		},
+		[],
+	);
+
+	const handleSelectEvidenceQuestion = useCallback((q: number) => {
+		setCurrentQuestion(q);
+		openAndScrollToQuestionReview(q, scrollToQuestion);
+	}, []);
 	const audioSource: QuizTakeSource | null =
 		attempt.hasAudio || quizQuery.data?.hasAudio
 			? attempt.practice === true
@@ -253,6 +274,10 @@ export function AttemptDetailScreen({
 				: answers,
 		[answers, attempt.essay, attempt.questions.length],
 	);
+	const { passageTargets, transcriptTargets } = useMemo(
+		() => buildAttemptEvidenceTargets(attempt.questions),
+		[attempt.questions],
+	);
 	const review = useMemo(
 		() =>
 			Object.fromEntries(
@@ -264,6 +289,10 @@ export function AttemptDetailScreen({
 						alts: question.alts,
 						answer: question.answer,
 						note: attempt.note,
+						questionIndex: q,
+						questionNumber: q + 1,
+						activeEvidence,
+						onFocusEvidence: handleFocusEvidence,
 						// #358: giải thích riêng của câu (chỉ có sau nộp) — giáo viên soạn
 						// hoặc GPT-6 Luna sinh.
 						...(question.explanation
@@ -271,10 +300,13 @@ export function AttemptDetailScreen({
 							: attempt.explanationStatus === "generating"
 								? { explanationGenerating: true }
 								: {}),
+						...(question.explanationRefs && question.explanationRefs.length > 0
+							? { explanationRefs: question.explanationRefs }
+							: {}),
 					},
 				]),
 			),
-		[attempt],
+		[attempt, activeEvidence, handleFocusEvidence],
 	);
 	const verdicts = useMemo<Record<number, QuizVerdict>>(
 		() =>
@@ -446,6 +478,9 @@ export function AttemptDetailScreen({
 					}
 					navigator={navigator}
 					annotations={{ mode: "readonly", items: readingAnnotations }}
+					evidenceHighlights={passageTargets}
+					activeEvidence={activeEvidence}
+					onSelectEvidenceQuestion={handleSelectEvidenceQuestion}
 				>
 					<div className="mx-auto w-full max-w-[720px]">
 						{explanationBanner}
@@ -465,6 +500,11 @@ export function AttemptDetailScreen({
 							onAudioError={onAudioError}
 							onAudioRetry={retryAudio}
 							transcript={attempt.transcript}
+							activeEvidence={activeEvidence}
+							onFocusEvidence={handleFocusEvidence}
+							onSelectEvidenceQuestion={handleSelectEvidenceQuestion}
+							passageEvidenceTargets={passageTargets}
+							transcriptEvidenceTargets={transcriptTargets}
 						/>
 						{hybridReviewSection}
 					</div>
@@ -488,6 +528,11 @@ export function AttemptDetailScreen({
 							onAudioError={onAudioError}
 							onAudioRetry={retryAudio}
 							transcript={attempt.transcript}
+							activeEvidence={activeEvidence}
+							onFocusEvidence={handleFocusEvidence}
+							onSelectEvidenceQuestion={handleSelectEvidenceQuestion}
+							passageEvidenceTargets={passageTargets}
+							transcriptEvidenceTargets={transcriptTargets}
 						/>
 						{hybridReviewSection}
 					</main>

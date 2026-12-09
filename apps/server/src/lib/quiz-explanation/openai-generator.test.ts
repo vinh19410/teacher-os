@@ -117,7 +117,34 @@ describe("OpenAI quiz explanation generator", () => {
 			store: boolean;
 			input: Array<{ role: string; content: string }>;
 			text: {
-				format: { type: string; strict: boolean; name: string };
+				format: {
+					type: string;
+					strict: boolean;
+					name: string;
+					schema: {
+						properties: {
+							explanations: {
+								items: {
+									required: string[];
+									additionalProperties: boolean;
+									properties: {
+										refs: {
+											items: {
+												required: string[];
+												additionalProperties: boolean;
+												properties: {
+													quote: { type: string; maxLength?: number };
+													source: { enum: string[] };
+												};
+											};
+											maxItems?: number;
+										};
+									};
+								};
+							};
+						};
+					};
+				};
 			};
 		};
 		expect(body.model).toBe("gpt-6-luna");
@@ -126,6 +153,23 @@ describe("OpenAI quiz explanation generator", () => {
 		expect(body.text.format.type).toBe("json_schema");
 		expect(body.text.format.strict).toBe(true);
 		expect(body.text.format.name).toBe("quiz_question_explanations");
+		const itemSchema = body.text.format.schema.properties.explanations.items;
+		expect(itemSchema.additionalProperties).toBe(false);
+		expect(itemSchema.required).toEqual(["index", "explanation", "refs"]);
+		expect(itemSchema.properties.refs.maxItems).toBeUndefined();
+		expect(itemSchema.properties.refs.items.additionalProperties).toBe(false);
+		expect(itemSchema.properties.refs.items.required).toEqual([
+			"quote",
+			"source",
+		]);
+		expect(
+			itemSchema.properties.refs.items.properties.quote.maxLength,
+		).toBeUndefined();
+		expect(itemSchema.properties.refs.items.properties.source.enum).toEqual([
+			"passage",
+			"transcript",
+			"question",
+		]);
 		const serializedPrompt = JSON.stringify(body.input);
 		expect(serializedPrompt).toContain("Bringing Up Baby");
 		expect(serializedPrompt).toContain("KHÔNG đưa đường link URL");
@@ -175,14 +219,31 @@ describe("OpenAI quiz explanation generator", () => {
 		});
 	});
 
-	test("poll chuẩn hóa kết quả, lọc index ngoài danh sách, cắt tối đa độ dài", async () => {
+	test("poll chuẩn hóa kết quả, sanitize HTML/URL, lọc index ngoài danh sách, cắt tối đa độ dài và lọc ref sai", async () => {
 		const longText = "a".repeat(QUIZ_EXPLANATION_MAX_LENGTH + 200);
 		const { fetchImpl } = recordingFetch(() =>
 			completedResponse({
 				explanations: [
-					{ index: 0, explanation: `  ${longText}  ` },
-					{ index: 99, explanation: "Index không hợp lệ" },
-					{ index: 1, explanation: "   " },
+					{
+						index: 0,
+						explanation: `  <strong>${longText}</strong>  `,
+						refs: [
+							{ quote: "rapid-fire dialogue", source: "passage" },
+							{ quote: "https://evil.example/leak", source: "passage" },
+							{ quote: "bài đọc khác", source: "invalid_source" },
+							{ quote: "dialogue 2", source: "passage" },
+							{ quote: "dialogue 3", source: "question" },
+							{ quote: "overflow ref 4", source: "passage" },
+						],
+					},
+					{
+						index: 1,
+						explanation:
+							'Đáp án đúng vì <a href="https://spam.example">xem thêm</a> mini-ielts.com nói "central comic tensions".',
+						refs: [{ quote: "central comic tensions", source: "passage" }],
+					},
+					{ index: 99, explanation: "Index không hợp lệ", refs: [] },
+					{ index: 2, explanation: "   ", refs: [] },
 				],
 			}),
 		);
@@ -190,13 +251,29 @@ describe("OpenAI quiz explanation generator", () => {
 			apiKey: "sk-secret",
 			fetch: fetchImpl,
 		});
-		const result = await generator.poll("resp_exp_1", [0]);
+		const result = await generator.poll("resp_exp_1", [0, 1]);
 		expect(result.state).toBe("ready");
 		if (result.state === "ready") {
-			expect(Object.keys(result.explanations)).toEqual(["0"]);
-			expect(result.explanations["0"]?.length).toBe(
+			expect(Object.keys(result.explanations)).toEqual(["0", "1"]);
+			expect(result.explanations["0"]?.explanation.length).toBe(
 				QUIZ_EXPLANATION_MAX_LENGTH,
 			);
+			expect(result.explanations["0"]?.explanation).not.toContain("<strong>");
+			expect(result.explanations["0"]?.refs).toEqual([
+				{ quote: "rapid-fire dialogue", source: "passage" },
+				{ quote: "dialogue 2", source: "passage" },
+				{ quote: "dialogue 3", source: "question" },
+			]);
+			expect(result.explanations["1"]?.explanation).not.toContain("<a");
+			expect(result.explanations["1"]?.explanation).not.toContain(
+				"spam.example",
+			);
+			expect(result.explanations["1"]?.explanation).not.toContain(
+				"mini-ielts.com",
+			);
+			expect(result.explanations["1"]?.refs).toEqual([
+				{ quote: "central comic tensions", source: "passage" },
+			]);
 		}
 	});
 

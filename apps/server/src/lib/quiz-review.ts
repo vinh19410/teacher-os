@@ -1,5 +1,4 @@
 import {
-	type AssignmentQuestion,
 	type QuizAttemptItem,
 	type StudentQuizGroup,
 	studentQuizGroupSchema,
@@ -11,6 +10,7 @@ import {
 	resolveSummaryAnswerKeys,
 } from "@teacher-os/api/lib/grade-quiz";
 import { inferQuestionTypes } from "@teacher-os/api/lib/infer-question-types";
+import type { ResolvedExplanationQuestion } from "./quiz-explanation/service";
 
 export function parseStudentQuizGroups(
 	raw: string | null | undefined,
@@ -26,10 +26,11 @@ export function parseStudentQuizGroups(
 }
 
 export function buildQuizReviewEvaluation(input: {
-	questions: AssignmentQuestion[];
+	questions: ResolvedExplanationQuestion[];
 	answers: Record<string, string>;
 	promptType: string;
 	isPractice: boolean;
+	includeRefs?: boolean;
 }): {
 	grade: QuizGrade;
 	items: QuizAttemptItem[];
@@ -71,6 +72,11 @@ export function buildQuizReviewEvaluation(input: {
 				verdict: grade.verdicts[index] ?? "skipped",
 				answer: given !== undefined && given.trim().length > 0 ? given : null,
 				...(question.explanation ? { explanation: question.explanation } : {}),
+				...(input.includeRefs &&
+				question.explanationRefs &&
+				question.explanationRefs.length > 0
+					? { explanationRefs: question.explanationRefs }
+					: {}),
 			};
 		},
 	);

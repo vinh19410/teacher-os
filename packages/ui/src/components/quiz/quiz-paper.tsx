@@ -4,6 +4,7 @@ import {
 	answerKindByType,
 	extendedAnswerChoices,
 	QUIZ_ESSAY_MAX,
+	type QuizExplanationRef,
 	type QuizVerdict,
 	quizTypeDisplay,
 	type StudentQuizDetail,
@@ -25,10 +26,12 @@ import {
 	libraryOptionBankKindFor,
 } from "@teacher-os/api/library-contracts";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
+import { renderHighlightedQuestionText } from "@teacher-os/ui/components/assignments/cloze-stem";
 import { OptionBankList } from "@teacher-os/ui/components/assignments/option-bank-list";
 import { PinOverlay } from "@teacher-os/ui/components/assignments/pin-overlay";
 import { RichTextBody } from "@teacher-os/ui/components/assignments/rich-text-body";
 import { SpeakingWordBankCard } from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
+import { EvidencePassageBody } from "@teacher-os/ui/components/quiz/evidence-passage-body";
 import { QuizEssayInput } from "@teacher-os/ui/components/quiz/quiz-essay-input";
 import { QuizInlineInstruction } from "@teacher-os/ui/components/quiz/quiz-inline-instruction";
 import {
@@ -38,6 +41,7 @@ import {
 	questionChoiceRows,
 } from "@teacher-os/ui/components/quiz/quiz-question-item";
 import {
+	QuizExplanationDisclosure,
 	QuizReviewChip,
 	type QuizReviewInfo,
 } from "@teacher-os/ui/components/quiz/quiz-review-item";
@@ -48,6 +52,12 @@ import {
 } from "@teacher-os/ui/components/quiz/quiz-verdict";
 import { ReadingIllustrationFigure } from "@teacher-os/ui/components/quiz/reading-illustration-figure";
 import { TranscriptBody } from "@teacher-os/ui/components/quiz/transcript-body";
+import {
+	type ActiveEvidenceFocus,
+	type EvidenceHighlightTarget,
+	evidenceSpanId,
+	findEvidenceElements,
+} from "@teacher-os/ui/lib/evidence-highlights";
 import {
 	type ParsedInlineInstruction,
 	parseInlineInstruction,
@@ -65,7 +75,13 @@ import {
 	shouldShowReadingIllustration,
 } from "@teacher-os/ui/lib/study-pack-images";
 import { cn } from "@teacher-os/ui/lib/utils";
-import { type SyntheticEvent, useMemo } from "react";
+import {
+	type SyntheticEvent,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 
 /** Các field đề cần để render paper (subset của StudentQuizDetail). */
 export type QuizPaperDetail = Pick<
@@ -251,14 +267,106 @@ function QuizMcqManyCard({
 					: "wrong"
 			: null;
 
-	const ownExplanations = Array.from(
-		new Set(
-			reviewInfos
-				.map((info) => info.explanation?.trim() ?? "")
-				.filter((text) => text.length > 0 && !isEmptyRichText(text)),
-		),
-	);
-	const explanations = ownExplanations;
+	const fieldsetRef = useRef<HTMLFieldSetElement>(null);
+	const questionIdsCsv = questions.map((q) => q.q).join(",");
+
+	interface ResolvedClusterRef {
+		ref: QuizExplanationRef;
+		id: string;
+		questionIndex: number;
+	}
+
+	interface ClusterExplanationEntry {
+		explanation: string;
+		refs: ResolvedClusterRef[];
+		primaryQuestionIndex: number;
+		questionIndices: number[];
+		activeEvidence?: ActiveEvidenceFocus | null;
+		onFocusEvidence?: QuizReviewInfo["onFocusEvidence"];
+	}
+
+	const explanationEntries: ClusterExplanationEntry[] = [];
+	const entryByText = new Map<string, ClusterExplanationEntry>();
+	for (const qItem of questions) {
+		const info = review?.[qItem.q];
+		const text = info?.explanation?.trim() ?? "";
+		if (!text || isEmptyRichText(text)) continue;
+		const resolvedForQuestion: ResolvedClusterRef[] = (
+			info?.explanationRefs ?? []
+		).map((ref, refIndex) => ({
+			ref,
+			id: evidenceSpanId(ref.source, qItem.q, refIndex),
+			questionIndex: qItem.q,
+		}));
+		const existing = entryByText.get(text);
+		if (existing) {
+			if (!existing.questionIndices.includes(qItem.q)) {
+				existing.questionIndices.push(qItem.q);
+			}
+			for (const item of resolvedForQuestion) {
+				const dup = existing.refs.some(
+					(r) =>
+						r.ref.source === item.ref.source && r.ref.quote === item.ref.quote,
+				);
+				if (!dup && existing.refs.length < 3) {
+					existing.refs.push(item);
+				}
+			}
+			continue;
+		}
+		const entry: ClusterExplanationEntry = {
+			explanation: text,
+			refs: [...resolvedForQuestion],
+			primaryQuestionIndex: info?.questionIndex ?? qItem.q,
+			questionIndices: [qItem.q],
+			activeEvidence: info?.activeEvidence,
+			onFocusEvidence: info?.onFocusEvidence,
+		};
+		entryByText.set(text, entry);
+		explanationEntries.push(entry);
+	}
+
+	const clusterQuestionHighlights: EvidenceHighlightTarget[] = [];
+	let clusterActiveEvidence: ActiveEvidenceFocus | null = null;
+	if (reviewMode) {
+		for (const qItem of questions) {
+			const info = review?.[qItem.q];
+			if (!clusterActiveEvidence && info?.activeEvidence) {
+				clusterActiveEvidence = info.activeEvidence;
+			}
+			info?.explanationRefs?.forEach((ref, refIndex) => {
+				if (ref.source !== "question") return;
+				clusterQuestionHighlights.push({
+					id: evidenceSpanId("question", qItem.q, refIndex),
+					questionIndex: qItem.q,
+					questionNumber: qItem.number,
+					quote: ref.quote,
+					source: "question",
+				});
+			});
+		}
+	}
+
+	const lastHandledSeqRef = useRef<number | null>(null);
+	useEffect(() => {
+		if (
+			!reviewMode ||
+			!clusterActiveEvidence ||
+			clusterActiveEvidence.source !== "question" ||
+			clusterActiveEvidence.scrollSeq <= 0 ||
+			!questions.some((q) => q.q === clusterActiveEvidence?.questionIndex)
+		) {
+			return;
+		}
+		if (clusterActiveEvidence.scrollSeq === lastHandledSeqRef.current) return;
+		lastHandledSeqRef.current = clusterActiveEvidence.scrollSeq;
+		const target = findEvidenceElements(
+			fieldsetRef.current,
+			clusterActiveEvidence.id,
+		)[0];
+		target?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+	}, [reviewMode, clusterActiveEvidence, questions]);
+
 	const hasPendingExplanation = reviewInfos.some(
 		(info) =>
 			info.explanationGenerating &&
@@ -293,12 +401,13 @@ function QuizMcqManyCard({
 
 	return (
 		<fieldset
+			ref={fieldsetRef}
 			id={questionAnchorId(firstQ.q)}
 			tabIndex={-1}
 			aria-label={rangeLabel}
 			data-question={firstQ.q}
+			data-questions={questionIdsCsv}
 			data-verdict={clusterVerdict ?? undefined}
-			disabled={reviewMode}
 			className={cn(
 				"scroll-mt-24 rounded-md border px-3 py-2.5 text-sm transition-colors focus-visible:outline-none",
 				frameClass,
@@ -314,137 +423,152 @@ function QuizMcqManyCard({
 					className="sr-only"
 				/>
 			))}
-			<div className="flex flex-wrap items-center justify-between gap-2">
-				<strong className="font-semibold">{rangeLabel}</strong>
-				<span className="rounded-full border border-border px-2 py-0.5 font-medium text-muted-foreground text-xs">
-					Chọn {k} đáp án
-				</span>
-			</div>
-			{reviewMode && reviewInfos.length > 0 && (
-				<div className="mt-1.5 flex flex-wrap items-center gap-2">
-					{questions.map((question) => {
-						const info = review?.[question.q];
-						if (!info) return null;
+			<fieldset disabled={reviewMode} className="m-0 min-w-0 border-0 p-0">
+				<div className="flex flex-wrap items-center justify-between gap-2">
+					<strong className="font-semibold">{rangeLabel}</strong>
+					<span className="rounded-full border border-border px-2 py-0.5 font-medium text-muted-foreground text-xs">
+						Chọn {k} đáp án
+					</span>
+				</div>
+				{reviewMode && reviewInfos.length > 0 && (
+					<div className="mt-1.5 flex flex-wrap items-center gap-2">
+						{questions.map((question) => {
+							const info = review?.[question.q];
+							if (!info) return null;
+							return (
+								<span
+									key={question.q}
+									className="inline-flex items-center gap-1 text-xs"
+								>
+									<strong>{question.number}.</strong>
+									<QuizReviewChip info={info} />
+								</span>
+							);
+						})}
+					</div>
+				)}
+				<p className="mt-1 leading-[1.6]">
+					{renderHighlightedQuestionText(
+						firstQ.stem,
+						clusterQuestionHighlights,
+						clusterActiveEvidence,
+					)}
+				</p>
+				<div className="mt-2 flex flex-col gap-1.5">
+					{opts.map((optText, index) => {
+						const letter = ASSIGNMENT_ANSWER_CHOICES.letter[index];
+						if (!letter) return null;
+						const selected = selectedLetters.has(letter);
+						const isKey = keyLetters.has(letter);
+						const optionDisabled = reviewMode || (!selected && atLimit);
+
+						let reviewStyle: {
+							rowClass: string;
+							textClass: string;
+							accent: string;
+							mark: "check" | "you" | "key" | null;
+						} | null = null;
+						if (reviewMode) {
+							if (selected && isKey) {
+								reviewStyle = {
+									rowClass:
+										"border-verdict-correct/60 bg-verdict-correct-soft text-verdict-correct",
+									textClass: "text-verdict-correct",
+									accent: VERDICT_ACCENT_CLASSES.correct,
+									mark: "check",
+								};
+							} else if (selected && !isKey) {
+								reviewStyle = {
+									rowClass: "border-verdict-wrong/60 bg-verdict-wrong-soft",
+									textClass: "text-verdict-wrong line-through",
+									accent: VERDICT_ACCENT_CLASSES.wrong,
+									mark: "you",
+								};
+							} else if (!selected && isKey) {
+								reviewStyle = {
+									rowClass: "border-2 border-verdict-correct",
+									textClass: "text-verdict-correct",
+									accent: VERDICT_ACCENT_CLASSES.correct,
+									mark: "key",
+								};
+							} else {
+								reviewStyle = {
+									rowClass: "border-transparent text-muted-foreground",
+									textClass: "text-muted-foreground",
+									accent: VERDICT_ACCENT_CLASSES.skipped,
+									mark: null,
+								};
+							}
+						}
+
 						return (
-							<span
-								key={question.q}
-								className="inline-flex items-center gap-1 text-xs"
+							<label
+								key={letter}
+								className={cn(
+									"flex items-center gap-2 rounded-md border px-2.5 py-1.5 transition-colors",
+									reviewMode ? "cursor-default" : "cursor-pointer",
+									reviewStyle
+										? reviewStyle.rowClass
+										: selected
+											? "border-primary bg-muted text-foreground ring-1 ring-primary"
+											: "border-input bg-transparent",
+									!reviewMode &&
+										!selected &&
+										!atLimit &&
+										"hover:border-primary",
+									!reviewMode &&
+										!selected &&
+										atLimit &&
+										"cursor-not-allowed opacity-50",
+								)}
 							>
-								<strong>{question.number}.</strong>
-								<QuizReviewChip info={info} />
-							</span>
+								<input
+									type="checkbox"
+									checked={selected}
+									disabled={optionDisabled}
+									aria-label={`${rangeLabel} lựa chọn ${letter}`}
+									onChange={() => toggleLetter(letter)}
+									className={cn(
+										"size-4 shrink-0",
+										reviewStyle ? reviewStyle.accent : "accent-primary",
+									)}
+								/>
+								<span className="w-5 shrink-0 text-center font-medium font-mono text-muted-foreground">
+									{letter}
+								</span>
+								<span
+									className={cn(
+										selected && "font-medium",
+										reviewStyle
+											? reviewStyle.textClass
+											: !selected && "text-foreground",
+									)}
+								>
+									{renderHighlightedQuestionText(
+										optText,
+										clusterQuestionHighlights,
+										clusterActiveEvidence,
+									)}
+								</span>
+								{reviewStyle?.mark && (
+									<span className="ml-auto inline-flex shrink-0 items-center gap-1 font-mono text-[10px] uppercase tracking-[0.08em]">
+										<VerdictIcon
+											verdict={reviewStyle.mark === "you" ? "wrong" : "correct"}
+											className="size-3"
+										/>
+										{reviewStyle.mark === "check" && "Đúng"}
+										{reviewStyle.mark === "you" && selectedMarkLabel}
+										{reviewStyle.mark === "key" && "Đáp án đúng"}
+									</span>
+								)}
+							</label>
 						);
 					})}
 				</div>
-			)}
-			<p className="mt-1 leading-[1.6]">{firstQ.stem}</p>
-			<div className="mt-2 flex flex-col gap-1.5">
-				{opts.map((optText, index) => {
-					const letter = ASSIGNMENT_ANSWER_CHOICES.letter[index];
-					if (!letter) return null;
-					const selected = selectedLetters.has(letter);
-					const isKey = keyLetters.has(letter);
-					const optionDisabled = reviewMode || (!selected && atLimit);
-
-					let reviewStyle: {
-						rowClass: string;
-						textClass: string;
-						accent: string;
-						mark: "check" | "you" | "key" | null;
-					} | null = null;
-					if (reviewMode) {
-						if (selected && isKey) {
-							reviewStyle = {
-								rowClass:
-									"border-verdict-correct/60 bg-verdict-correct-soft text-verdict-correct",
-								textClass: "text-verdict-correct",
-								accent: VERDICT_ACCENT_CLASSES.correct,
-								mark: "check",
-							};
-						} else if (selected && !isKey) {
-							reviewStyle = {
-								rowClass: "border-verdict-wrong/60 bg-verdict-wrong-soft",
-								textClass: "text-verdict-wrong line-through",
-								accent: VERDICT_ACCENT_CLASSES.wrong,
-								mark: "you",
-							};
-						} else if (!selected && isKey) {
-							reviewStyle = {
-								rowClass: "border-2 border-verdict-correct",
-								textClass: "text-verdict-correct",
-								accent: VERDICT_ACCENT_CLASSES.correct,
-								mark: "key",
-							};
-						} else {
-							reviewStyle = {
-								rowClass: "border-transparent text-muted-foreground",
-								textClass: "text-muted-foreground",
-								accent: VERDICT_ACCENT_CLASSES.skipped,
-								mark: null,
-							};
-						}
-					}
-
-					return (
-						<label
-							key={letter}
-							className={cn(
-								"flex items-center gap-2 rounded-md border px-2.5 py-1.5 transition-colors",
-								reviewMode ? "cursor-default" : "cursor-pointer",
-								reviewStyle
-									? reviewStyle.rowClass
-									: selected
-										? "border-primary bg-muted text-foreground ring-1 ring-primary"
-										: "border-input bg-transparent",
-								!reviewMode && !selected && !atLimit && "hover:border-primary",
-								!reviewMode &&
-									!selected &&
-									atLimit &&
-									"cursor-not-allowed opacity-50",
-							)}
-						>
-							<input
-								type="checkbox"
-								checked={selected}
-								disabled={optionDisabled}
-								aria-label={`${rangeLabel} lựa chọn ${letter}`}
-								onChange={() => toggleLetter(letter)}
-								className={cn(
-									"size-4 shrink-0",
-									reviewStyle ? reviewStyle.accent : "accent-primary",
-								)}
-							/>
-							<span className="w-5 shrink-0 text-center font-medium font-mono text-muted-foreground">
-								{letter}
-							</span>
-							<span
-								className={cn(
-									selected && "font-medium",
-									reviewStyle
-										? reviewStyle.textClass
-										: !selected && "text-foreground",
-								)}
-							>
-								{optText}
-							</span>
-							{reviewStyle?.mark && (
-								<span className="ml-auto inline-flex shrink-0 items-center gap-1 font-mono text-[10px] uppercase tracking-[0.08em]">
-									<VerdictIcon
-										verdict={reviewStyle.mark === "you" ? "wrong" : "correct"}
-										className="size-3"
-									/>
-									{reviewStyle.mark === "check" && "Đúng"}
-									{reviewStyle.mark === "you" && selectedMarkLabel}
-									{reviewStyle.mark === "key" && "Đáp án đúng"}
-								</span>
-							)}
-						</label>
-					);
-				})}
-			</div>
+			</fieldset>
 			{reviewMode &&
 				(keyLetters.size > 0 ||
-					explanations.length > 0 ||
+					explanationEntries.length > 0 ||
 					hasPendingExplanation) && (
 					<div
 						data-testid="quiz-review-item"
@@ -465,21 +589,16 @@ function QuizMcqManyCard({
 								)}
 							</p>
 						)}
-						{explanations.map((text, index) => (
-							<details
-								key={`${index}-${text.slice(0, 20)}`}
-								className="mt-1.5"
-								data-testid="quiz-review-explanation"
-							>
-								<summary className="cursor-pointer select-none rounded-sm font-medium text-primary focus-visible:outline-2 focus-visible:outline-ring">
-									Giải thích
-								</summary>
-								<RichTextBody
-									text={text}
-									legacyWhitespace="pre-wrap"
-									className="mt-1 text-muted-foreground leading-[1.55]"
-								/>
-							</details>
+						{explanationEntries.map((entry, index) => (
+							<QuizExplanationDisclosure
+								key={`${index}-${entry.questionIndices.join("-")}-${entry.explanation.slice(0, 20)}`}
+								explanation={entry.explanation}
+								resolvedRefs={entry.refs}
+								questionIndex={entry.primaryQuestionIndex}
+								activeEvidence={entry.activeEvidence}
+								onFocusEvidence={entry.onFocusEvidence}
+								dataExplanationQuestions={entry.questionIndices.join(",")}
+							/>
 						))}
 						{hasPendingExplanation && (
 							<p
@@ -514,6 +633,11 @@ export function QuizPaper({
 	onAudioError,
 	onAudioRetry,
 	transcript,
+	activeEvidence,
+	onFocusEvidence,
+	onSelectEvidenceQuestion,
+	passageEvidenceTargets,
+	transcriptEvidenceTargets,
 }: {
 	detail: QuizPaperDetail;
 	parts: QuizPart[];
@@ -541,8 +665,32 @@ export function QuizPaper({
 	onAudioRetry?: () => void;
 	/** Transcript bài nghe — chỉ truyền sau khi nộp bài (reviewMode). */
 	transcript?: string;
+	/** Dẫn chứng đang được focus để highlight & cuộn tới. */
+	activeEvidence?: ActiveEvidenceFocus | null;
+	/** Bấm vào cụm dẫn chứng trong phần giải thích. */
+	onFocusEvidence?: (focus: Omit<ActiveEvidenceFocus, "scrollSeq">) => void;
+	/** Bấm vào badge `Câu N` ở passage/transcript để nhảy tới câu. */
+	onSelectEvidenceQuestion?: (questionIndex: number) => void;
+	/** Targets dẫn chứng cho passage thường (khi không split-pane). */
+	passageEvidenceTargets?: readonly EvidenceHighlightTarget[];
+	/** Targets dẫn chứng cho transcript bài nghe. */
+	transcriptEvidenceTargets?: readonly EvidenceHighlightTarget[];
 }) {
 	const reviewMode = mode === "review";
+	const transcriptDetailsRef = useRef<HTMLDetailsElement>(null);
+	const [transcriptOpen, setTranscriptOpen] = useState(true);
+	useEffect(() => {
+		if (
+			reviewMode &&
+			activeEvidence?.source === "transcript" &&
+			activeEvidence.scrollSeq > 0
+		) {
+			if (transcriptDetailsRef.current) {
+				transcriptDetailsRef.current.open = true;
+			}
+			setTranscriptOpen(true);
+		}
+	}, [reviewMode, activeEvidence]);
 	const skill = detail.skill;
 	const typeId = detail.type;
 	const isAuto =
@@ -820,6 +968,47 @@ export function QuizPaper({
 		}
 		return changed ? nextReview : review;
 	}, [reviewMode, review, parts, typeId]);
+
+	const enrichedReview = useMemo(() => {
+		if (
+			!effectiveReview ||
+			(!onFocusEvidence && activeEvidence === undefined)
+		) {
+			return effectiveReview;
+		}
+		const next: Record<number, QuizReviewInfo> = {};
+		for (const question of questions) {
+			const base = effectiveReview[question.q];
+			if (!base) continue;
+			next[question.q] = {
+				...base,
+				questionIndex: base.questionIndex ?? question.q,
+				questionNumber: base.questionNumber ?? question.number,
+				...(onFocusEvidence ? { onFocusEvidence } : {}),
+				...(activeEvidence !== undefined ? { activeEvidence } : {}),
+			};
+		}
+		return next;
+	}, [effectiveReview, questions, onFocusEvidence, activeEvidence]);
+
+	const questionEvidenceTargets = useMemo(() => {
+		if (!reviewMode || !enrichedReview) return [];
+		const out: EvidenceHighlightTarget[] = [];
+		for (const question of questions) {
+			const info = enrichedReview[question.q];
+			info?.explanationRefs?.forEach((ref, refIndex) => {
+				if (ref.source !== "question") return;
+				out.push({
+					id: evidenceSpanId("question", question.q, refIndex),
+					questionIndex: question.q,
+					questionNumber: question.number,
+					quote: ref.quote,
+					source: "question",
+				});
+			});
+		}
+		return out;
+	}, [reviewMode, enrichedReview, questions]);
 	// PinOverlay chỉ ĐỌC `pin` + key answers theo `item.q ?? offset` — truyền
 	// ĐỦ questions (không lọc pin): QuizPartQuestion mang `q`/`number` toàn
 	// cục nên multi-part (#433) không đè đáp án; caller web không có `q` giữ
@@ -890,14 +1079,23 @@ export function QuizPaper({
 
 			{reviewMode && transcript && !isEmptyRichText(transcript) && (
 				<details
+					ref={transcriptDetailsRef}
 					open
+					onToggle={(e) => setTranscriptOpen(e.currentTarget.open)}
 					className="min-w-0 rounded-lg border border-border bg-muted/40 p-4 text-sm"
 					data-testid="quiz-review-transcript"
 				>
 					<summary className="cursor-pointer rounded-sm font-semibold text-foreground focus-visible:outline-2 focus-visible:outline-ring">
 						Transcript bài nghe
 					</summary>
-					<TranscriptBody text={transcript} className="mt-3" />
+					<TranscriptBody
+						text={transcript}
+						className="mt-3"
+						evidenceHighlights={transcriptEvidenceTargets}
+						activeEvidence={activeEvidence}
+						onSelectEvidenceQuestion={onSelectEvidenceQuestion}
+						transcriptOpen={transcriptOpen}
+					/>
 				</details>
 			)}
 
@@ -912,12 +1110,25 @@ export function QuizPaper({
 								className="mb-4"
 							/>
 						)}
-						{!isEmptyRichText(detail.passage) && (
-							<RichTextBody
-								text={detail.passage}
-								className="text-sm leading-[1.85]"
-							/>
-						)}
+						{!isEmptyRichText(detail.passage) &&
+							(reviewMode &&
+							passageEvidenceTargets &&
+							passageEvidenceTargets.length > 0 ? (
+								<EvidencePassageBody
+									text={detail.passage}
+									source="passage"
+									showToggle
+									evidenceHighlights={passageEvidenceTargets}
+									activeEvidence={activeEvidence}
+									onSelectEvidenceQuestion={onSelectEvidenceQuestion}
+									className="text-sm leading-[1.85]"
+								/>
+							) : (
+								<RichTextBody
+									text={detail.passage}
+									className="text-sm leading-[1.85]"
+								/>
+							))}
 					</>
 				)}
 
@@ -941,12 +1152,24 @@ export function QuizPaper({
 				/>
 			) : null}
 
-			{isAuto && !introConsumedByInline && !isEmptyRichText(introPreamble) && (
-				<RichTextBody
-					text={introPreamble}
-					className="text-muted-foreground text-sm"
-				/>
-			)}
+			{isAuto &&
+				!introConsumedByInline &&
+				!isEmptyRichText(introPreamble) &&
+				(reviewMode && questionEvidenceTargets.length > 0 ? (
+					<EvidencePassageBody
+						text={introPreamble}
+						source="question"
+						evidenceHighlights={questionEvidenceTargets}
+						activeEvidence={activeEvidence}
+						onSelectEvidenceQuestion={onSelectEvidenceQuestion}
+						className="text-muted-foreground text-sm"
+					/>
+				) : (
+					<RichTextBody
+						text={introPreamble}
+						className="text-muted-foreground text-sm"
+					/>
+				))}
 
 			{showDetailBank && (
 				<OptionBankList bank={detail.optionBank} kind={bankKind} />
@@ -1109,6 +1332,10 @@ export function QuizPaper({
 									!parsedInline.boundQuestionQs.has(unit.question.q),
 							)
 						: renderUnits;
+					const partQuestionQs = new Set(part.questions.map((pq) => pq.q));
+					const partQuestionEvidenceTargets = questionEvidenceTargets.filter(
+						(target) => partQuestionQs.has(target.questionIndex),
+					);
 					const showPartBank =
 						partBankKind !== undefined &&
 						partBankToRender !== undefined &&
@@ -1125,10 +1352,21 @@ export function QuizPaper({
 								<header className="mb-2 flex flex-col gap-0.5">
 									<h2 className="font-semibold">{part.label}</h2>
 									{parsedInline ? null : hasOwnInstruction ? (
-										<RichTextBody
-											text={instructionToShow ?? ""}
-											className="text-muted-foreground text-sm"
-										/>
+										reviewMode && partQuestionEvidenceTargets.length > 0 ? (
+											<EvidencePassageBody
+												text={instructionToShow ?? ""}
+												source="question"
+												evidenceHighlights={partQuestionEvidenceTargets}
+												activeEvidence={activeEvidence}
+												onSelectEvidenceQuestion={onSelectEvidenceQuestion}
+												className="text-muted-foreground text-sm"
+											/>
+										) : (
+											<RichTextBody
+												text={instructionToShow ?? ""}
+												className="text-muted-foreground text-sm"
+											/>
+										)
 									) : (
 										<>
 											<p className="font-medium text-[13px]">{display.label}</p>
@@ -1165,7 +1403,7 @@ export function QuizPaper({
 									onAnswer={onAnswer}
 									currentQuestion={currentQuestion}
 									mode={mode}
-									review={effectiveReview}
+									review={enrichedReview}
 								/>
 							)}
 							{remainingUnits.length > 0 && (
@@ -1184,7 +1422,7 @@ export function QuizPaper({
 												onAnswer={onAnswer}
 												currentQuestion={currentQuestion}
 												mode={mode}
-												review={review}
+												review={enrichedReview}
 											/>
 										) : (
 											<QuizQuestionItem
@@ -1196,7 +1434,7 @@ export function QuizPaper({
 												onAnswer={onAnswer}
 												current={currentQuestion === unit.question.q}
 												mode={mode}
-												review={effectiveReview?.[unit.question.q]}
+												review={enrichedReview?.[unit.question.q]}
 											/>
 										),
 									)}

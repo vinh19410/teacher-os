@@ -355,7 +355,7 @@ export async function fetchAttemptDetail(
 	attemptId: string,
 ): Promise<QuizAttemptDetail> {
 	return request(
-		`/api/student/attempts/${encodeURIComponent(attemptId)}/detail`,
+		`/api/student/attempts/${encodeURIComponent(attemptId)}/detail?includeRefs=1`,
 		{ method: "GET" },
 		(raw) => quizAttemptDetailSchema.parse(raw),
 	);
