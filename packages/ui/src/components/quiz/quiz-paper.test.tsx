@@ -8,6 +8,12 @@ import {
 	buildQuizPartsFromGroups,
 	type QuizPart,
 } from "@teacher-os/api/lib/quiz-parts";
+import {
+	type ActiveEvidenceFocus,
+	buildAttemptEvidenceTargets,
+	evidenceSpanId,
+	openAndScrollToQuestionReview,
+} from "@teacher-os/ui/lib/evidence-highlights";
 import * as quizInstructionModule from "@teacher-os/ui/lib/quiz-instruction";
 import { isHtmlRichText } from "@teacher-os/ui/lib/reading-annotations";
 import { sanitizeRichText } from "@teacher-os/ui/lib/rich-text-sanitize";
@@ -4020,5 +4026,486 @@ describe("QuizPaper — Foun/GT1 grammar guide rich HTML formatting", () => {
 		);
 		expect(queryByRole("img", { name: "Hình minh hoạ bài đọc" })).toBeNull();
 		expect(queryByRole("img", { name: "Ảnh đề bài" })).toBeTruthy();
+	});
+});
+
+describe("QuizPaper — evidence highlights & navigation", () => {
+	it("hỗ trợ QuizMcqManyCard tách inner disabled fieldset, gộp refs theo questionIndex và mở câu 2 qua openAndScrollToQuestionReview", () => {
+		const origScroll = HTMLElement.prototype.scrollIntoView;
+		HTMLElement.prototype.scrollIntoView = () => undefined;
+		try {
+			const parts = buildQuizPartsFromGroups(
+				[
+					{
+						stem: "Which TWO features does the writer praise?",
+						opts: [
+							"Crisp acoustics",
+							"Rapid comedy pacing",
+							"Extended monologue",
+						],
+						pin: null,
+						type: "mcq_many",
+					},
+					{
+						stem: "Which TWO features does the writer praise?",
+						opts: [
+							"Crisp acoustics",
+							"Rapid comedy pacing",
+							"Extended monologue",
+						],
+						pin: null,
+						type: "mcq_many",
+					},
+				],
+				undefined,
+				"mcq_many",
+				"",
+			);
+			const sharedExp =
+				'Bài đọc nhấn mạnh "Crisp acoustics" và "Rapid comedy pacing".';
+			const onFocus = vi.fn();
+			const review: Record<number, QuizReviewInfo> = {
+				0: {
+					verdict: "correct",
+					key: "A",
+					alts: "",
+					answer: "A",
+					note: "",
+					explanation: sharedExp,
+					explanationRefs: [{ quote: "Crisp acoustics", source: "question" }],
+					onFocusEvidence: onFocus,
+				},
+				1: {
+					verdict: "correct",
+					key: "B",
+					alts: "",
+					answer: "B",
+					note: "",
+					explanation: sharedExp,
+					explanationRefs: [
+						{ quote: "Rapid comedy pacing", source: "question" },
+					],
+					onFocusEvidence: onFocus,
+				},
+			};
+
+			const { container, getAllByTestId } = render(
+				<QuizPaper
+					detail={baseDetail({
+						skill: "reading",
+						type: "mcq_many",
+						passage: "<p>Passage body</p>",
+					})}
+					parts={parts}
+					answers={{ 0: "A", 1: "B" }}
+					onAnswer={vi.fn()}
+					currentQuestion={null}
+					mode="review"
+					review={review}
+				/>,
+			);
+
+			const refBtns = getAllByTestId(
+				"quiz-review-evidence-ref",
+			) as HTMLButtonElement[];
+			expect(refBtns).toHaveLength(2);
+			expect(refBtns[0]?.disabled).toBe(false);
+			expect(refBtns[1]?.disabled).toBe(false);
+
+			fireEvent.click(refBtns[1]!);
+			expect(onFocus).toHaveBeenCalledWith({
+				id: evidenceSpanId("question", 1, 0),
+				source: "question",
+				questionIndex: 1,
+				quote: "Rapid comedy pacing",
+			});
+
+			const detailsEl = container.querySelector(
+				'details[data-testid="quiz-review-explanation"]',
+			) as HTMLDetailsElement;
+			expect(detailsEl.open).toBe(false);
+			openAndScrollToQuestionReview(1, vi.fn(), document);
+			expect(detailsEl.open).toBe(true);
+		} finally {
+			HTMLElement.prototype.scrollIntoView = origScroll;
+		}
+	});
+
+	it("tự mở transcript bị gập khi focus transcript ref và hỗ trợ jump câu gắn trong QuizInlineInstruction", () => {
+		const origScroll = HTMLElement.prototype.scrollIntoView;
+		HTMLElement.prototype.scrollIntoView = () => undefined;
+		try {
+			const inlineParts = buildQuizPartsFromGroups(
+				[
+					{
+						stem: "The ____ archive holds rare recordings.",
+						opts: null,
+						pin: null,
+						type: "summary",
+					},
+				],
+				[
+					{
+						id: "grp-1",
+						startIndex: 0,
+						count: 1,
+						type: "summary",
+						instruction:
+							"<p>The <strong>(1)</strong> ____ archive holds rare recordings.</p>",
+						optionBank: [],
+					},
+				],
+				"summary",
+				"",
+			);
+			const questionsForTargets = [
+				{
+					stem: "The ____ archive holds rare recordings.",
+					explanation: 'Transcript nói rõ "rare recordings".',
+					explanationRefs: [
+						{ quote: "rare recordings", source: "transcript" as const },
+					],
+				},
+			];
+			const targets = buildAttemptEvidenceTargets(questionsForTargets);
+			const focus = {
+				id: evidenceSpanId("transcript", 0, 0),
+				source: "transcript" as const,
+				questionIndex: 0,
+				quote: "rare recordings",
+				scrollSeq: 1,
+			};
+
+			const { container, rerender } = render(
+				<QuizPaper
+					detail={baseDetail({
+						skill: "listening",
+						type: "summary",
+						passage: "",
+					})}
+					parts={inlineParts}
+					answers={{ 0: "sound" }}
+					onAnswer={vi.fn()}
+					currentQuestion={null}
+					mode="review"
+					transcript="Speaker 1: The sound archive holds rare recordings for researchers."
+					transcriptEvidenceTargets={targets.transcriptTargets}
+					activeEvidence={null}
+					review={{
+						0: {
+							verdict: "wrong",
+							key: "sound",
+							alts: "",
+							answer: "music",
+							note: "",
+							explanation: questionsForTargets[0]!.explanation,
+							explanationRefs: questionsForTargets[0]!.explanationRefs,
+						},
+					}}
+				/>,
+			);
+
+			const transcriptDetails = container.querySelector(
+				'details[data-testid="quiz-review-transcript"]',
+			) as HTMLDetailsElement;
+			transcriptDetails.open = false;
+
+			rerender(
+				<QuizPaper
+					detail={baseDetail({
+						skill: "listening",
+						type: "summary",
+						passage: "",
+					})}
+					parts={inlineParts}
+					answers={{ 0: "sound" }}
+					onAnswer={vi.fn()}
+					currentQuestion={null}
+					mode="review"
+					transcript="Speaker 1: The sound archive holds rare recordings for researchers."
+					transcriptEvidenceTargets={targets.transcriptTargets}
+					activeEvidence={focus}
+					review={{
+						0: {
+							verdict: "wrong",
+							key: "sound",
+							alts: "",
+							answer: "music",
+							note: "",
+							explanation: questionsForTargets[0]!.explanation,
+							explanationRefs: questionsForTargets[0]!.explanationRefs,
+							activeEvidence: focus,
+						},
+					}}
+				/>,
+			);
+
+			expect(transcriptDetails.open).toBe(true);
+			expect(
+				container.querySelector('mark.evidence-hl[data-active="true"]')
+					?.textContent,
+			).toBe("rare recordings");
+
+			const outerInlineDetails = container.querySelector(
+				'details[data-testid="quiz-inline-review-details"]',
+			) as HTMLDetailsElement;
+			const innerInlineExp = container.querySelector(
+				'[data-inline-review-q="0"] details[data-testid="quiz-review-explanation"]',
+			) as HTMLDetailsElement;
+			expect(outerInlineDetails.open).toBe(false);
+			expect(innerInlineExp.open).toBe(false);
+			openAndScrollToQuestionReview(0, vi.fn(), document);
+			expect(outerInlineDetails.open).toBe(true);
+			expect(innerInlineExp.open).toBe(true);
+		} finally {
+			HTMLElement.prototype.scrollIntoView = origScroll;
+		}
+	});
+
+	it("QuizInlineInstruction khớp quote bắc qua tag HTML, multi-part instruction lọc theo part, và QuizMcqManyCard không cuộn lặp khi re-render", () => {
+		const scrollSpy = vi.fn();
+		const origScroll = HTMLElement.prototype.scrollIntoView;
+		HTMLElement.prototype.scrollIntoView = scrollSpy;
+		try {
+			// 1) Cross-tag inline instruction highlight: <p>The <strong>sound archive</strong>...</p>
+			const crossIntro =
+				"<p>The <strong>sound archive</strong> preserves rare recordings like <strong>(1)</strong> ____.</p>";
+			const crossQuestions = [
+				{
+					stem: "Complete (1)",
+					opts: null,
+					type: "summary" as const,
+					pin: null,
+				},
+			];
+			const crossInlineDetail = baseDetail({
+				type: "summary",
+				passage: "<p>Passage context.</p>",
+				intro: crossIntro,
+			});
+			const crossParts = buildQuizParts(crossQuestions, "summary", crossIntro);
+			const crossFocus: ActiveEvidenceFocus = {
+				id: evidenceSpanId("question", 0, 0),
+				source: "question",
+				questionIndex: 0,
+				quote: "The sound archive preserves",
+				scrollSeq: 1,
+			};
+			const { container: inlineContainer, unmount: unmountInline } = render(
+				<QuizPaper
+					detail={crossInlineDetail}
+					parts={crossParts}
+					answers={{ 0: "vinyl" }}
+					onAnswer={vi.fn()}
+					currentQuestion={null}
+					mode="review"
+					activeEvidence={crossFocus}
+					review={{
+						0: {
+							verdict: "correct",
+							key: "vinyl",
+							alts: "",
+							answer: "vinyl",
+							note: "",
+							explanation: 'Theo "The sound archive preserves" trong đề bài.',
+							explanationRefs: [
+								{ quote: "The sound archive preserves", source: "question" },
+							],
+							activeEvidence: crossFocus,
+						},
+					}}
+				/>,
+			);
+			const inlineActiveMarks = inlineContainer.querySelectorAll(
+				'[data-testid="quiz-inline-instruction"] mark.evidence-hl[data-active="true"]',
+			);
+			expect(inlineActiveMarks.length).toBeGreaterThanOrEqual(2);
+			expect(
+				Array.from(inlineActiveMarks)
+					.map((m) => m.textContent)
+					.join(""),
+			).toBe("The sound archive preserves");
+			unmountInline();
+
+			// 2) Multi-part shared instruction text scoped theo từng part
+			const multiGroups = [
+				{
+					id: "g1",
+					startIndex: 0,
+					count: 1,
+					type: "mcq" as const,
+					instruction: "<p>Read carefully and answer.</p>",
+					optionBank: [],
+				},
+				{
+					id: "g2",
+					startIndex: 1,
+					count: 1,
+					type: "mcq" as const,
+					instruction: "<p>Read carefully and answer.</p>",
+					optionBank: [],
+				},
+			];
+			const multiQuestions = [
+				{
+					stem: "Q1 stem",
+					opts: ["A", "B"],
+					type: "mcq" as const,
+					pin: null,
+				},
+				{
+					stem: "Q2 stem",
+					opts: ["A", "B"],
+					type: "mcq" as const,
+					pin: null,
+				},
+			];
+			const multiPartDetail = baseDetail({
+				type: "mcq",
+				passage: "<p>Passage</p>",
+			});
+			const multiParts = buildQuizPartsFromGroups(
+				multiQuestions,
+				multiGroups,
+				"mcq",
+				"",
+			);
+			const { container: multiContainer, unmount: unmountMulti } = render(
+				<QuizPaper
+					detail={multiPartDetail}
+					parts={multiParts}
+					answers={{ 0: "A", 1: "B" }}
+					onAnswer={vi.fn()}
+					currentQuestion={null}
+					mode="review"
+					review={{
+						0: {
+							verdict: "correct",
+							key: "A",
+							alts: "",
+							answer: "A",
+							note: "",
+						},
+						1: {
+							verdict: "correct",
+							key: "B",
+							alts: "",
+							answer: "B",
+							note: "",
+							explanation: "Xem hướng dẫn câu 2.",
+							explanationRefs: [
+								{ quote: "Read carefully", source: "question" },
+							],
+						},
+					}}
+				/>,
+			);
+			const sectionHeaders = multiContainer.querySelectorAll("section header");
+			expect(sectionHeaders).toHaveLength(2);
+			expect(
+				sectionHeaders[0]?.querySelectorAll("mark.evidence-hl"),
+			).toHaveLength(0);
+			expect(
+				sectionHeaders[1]?.querySelectorAll("mark.evidence-hl"),
+			).toHaveLength(1);
+			unmountMulti();
+
+			// 3) QuizMcqManyCard chỉ scroll đúng 1 lần cho mỗi scrollSeq dù QuizPaper re-render
+			scrollSpy.mockClear();
+			const mcqManyQuestions = [
+				{
+					stem: "Choose TWO about audio history",
+					opts: ["First", "Second", "Third"],
+					type: "mcq_many" as const,
+					pin: null,
+				},
+				{
+					stem: "Choose TWO about audio history",
+					opts: ["First", "Second", "Third"],
+					type: "mcq_many" as const,
+					pin: null,
+				},
+			];
+			const mcqManyDetail = baseDetail({
+				type: "mcq_many",
+				passage: "<p>Passage</p>",
+			});
+			const mcqManyParts = buildQuizParts(mcqManyQuestions, "mcq_many");
+			const mcqFocus: ActiveEvidenceFocus = {
+				id: evidenceSpanId("question", 0, 0),
+				source: "question",
+				questionIndex: 0,
+				quote: "audio history",
+				scrollSeq: 1,
+			};
+			const reviewObj = {
+				0: {
+					verdict: "correct" as const,
+					key: "A",
+					alts: "",
+					answer: "A",
+					note: "",
+					explanation: 'Cụm "audio history"',
+					explanationRefs: [
+						{ quote: "audio history", source: "question" as const },
+					],
+					activeEvidence: mcqFocus,
+				},
+				1: {
+					verdict: "correct" as const,
+					key: "B",
+					alts: "",
+					answer: "B",
+					note: "",
+				},
+			};
+			const { rerender } = render(
+				<QuizPaper
+					detail={mcqManyDetail}
+					parts={mcqManyParts}
+					answers={{ 0: "A", 1: "B" }}
+					onAnswer={vi.fn()}
+					currentQuestion={0}
+					mode="review"
+					activeEvidence={mcqFocus}
+					review={reviewObj}
+				/>,
+			);
+			expect(scrollSpy).toHaveBeenCalledTimes(1);
+
+			rerender(
+				<QuizPaper
+					detail={mcqManyDetail}
+					parts={mcqManyParts}
+					answers={{ 0: "A", 1: "B" }}
+					onAnswer={vi.fn()}
+					currentQuestion={1}
+					mode="review"
+					activeEvidence={mcqFocus}
+					review={reviewObj}
+				/>,
+			);
+			expect(scrollSpy).toHaveBeenCalledTimes(1);
+
+			const mcqFocus2: ActiveEvidenceFocus = { ...mcqFocus, scrollSeq: 2 };
+			rerender(
+				<QuizPaper
+					detail={mcqManyDetail}
+					parts={mcqManyParts}
+					answers={{ 0: "A", 1: "B" }}
+					onAnswer={vi.fn()}
+					currentQuestion={1}
+					mode="review"
+					activeEvidence={mcqFocus2}
+					review={{
+						...reviewObj,
+						0: { ...reviewObj[0], activeEvidence: mcqFocus2 },
+					}}
+				/>,
+			);
+			expect(scrollSpy).toHaveBeenCalledTimes(2);
+		} finally {
+			HTMLElement.prototype.scrollIntoView = origScroll;
+		}
 	});
 });

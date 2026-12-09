@@ -1,13 +1,17 @@
 import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import type { AssignmentQuestion } from "@teacher-os/api/contracts";
+import { htmlToPlainText } from "@teacher-os/api/rich-text";
 import * as schema from "@teacher-os/db/schema/index";
 import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { Db } from "../../app";
 import { createFakeQuizExplanationGenerator } from "./fake-generator";
-import type { QuizExplanationPartInput } from "./generator";
+import type {
+	QuizExplanationGenerator,
+	QuizExplanationPartInput,
+} from "./generator";
 import {
 	computePartContentHash,
 	EXPLANATION_MISSING_ID_STALE_MS,
@@ -71,11 +75,17 @@ describe("quiz-explanation service", () => {
 		db = await makeTestDb();
 	});
 
-	test("scopeKey dùng libraryRef cho đề thư viện và prompt:<id> cho đề tự soạn", () => {
+	test("scopeKey dùng libraryRef (bỏ hậu tố @superseded:<id>) cho đề thư viện và prompt:<id> cho đề tự soạn", () => {
 		expect(
 			resolveExplanationScopeKey({
 				promptId: "p-1",
 				libraryRef: "library_test_part:ltp-42",
+			}),
+		).toBe("library_test_part:ltp-42");
+		expect(
+			resolveExplanationScopeKey({
+				promptId: "p-1",
+				libraryRef: "library_test_part:ltp-42@superseded:p-old-9",
 			}),
 		).toBe("library_test_part:ltp-42");
 		expect(
@@ -359,5 +369,279 @@ describe("quiz-explanation service", () => {
 		);
 		expect(hIntro).not.toBe(hBase);
 		expect(hGroups).not.toBe(hBase);
+	});
+
+	test("bản @superseded:<id> và bản active dùng chung cache kèm explanationRefs đã grounded", async () => {
+		const calls = {
+			start: 0,
+			poll: 0,
+			inputs: [] as QuizExplanationPartInput[],
+		};
+		const generator = createFakeQuizExplanationGenerator({ calls });
+		const pending: Promise<unknown>[] = [];
+		const deps = {
+			getDb: () => db,
+			getQuizExplanationGenerator: () => generator,
+			runInBackground: (p: Promise<unknown>) => {
+				pending.push(p);
+			},
+		};
+
+		const activePart = makePart({
+			promptId: "p-new",
+			libraryRef: "library_test_part:ltp-superseded-shared",
+		});
+		const supersededPart = makePart({
+			promptId: "p-old",
+			libraryRef: "library_test_part:ltp-superseded-shared@superseded:p-old",
+		});
+
+		await resolveAttemptExplanations(deps, {
+			parts: [activePart],
+			snapshotQuestions: activePart.questions,
+			triggerIfMissing: true,
+		});
+		await Promise.all(pending);
+
+		const activeReady = await resolveAttemptExplanations(deps, {
+			parts: [activePart],
+			snapshotQuestions: activePart.questions,
+			triggerIfMissing: true,
+		});
+		expect(activeReady.questions[0]?.explanationRefs).toEqual([
+			{ quote: "Film sound shapes audience mood.", source: "passage" },
+		]);
+
+		const supersededReady = await resolveAttemptExplanations(deps, {
+			parts: [supersededPart],
+			snapshotQuestions: supersededPart.questions,
+			triggerIfMissing: true,
+		});
+		expect(calls.start).toBe(1);
+		expect(supersededReady.questions[0]?.explanation).toBe(
+			activeReady.questions[0]?.explanation,
+		);
+		expect(supersededReady.questions[0]?.explanationRefs).toEqual(
+			activeReady.questions[0]?.explanationRefs,
+		);
+	});
+
+	test("triggerIfMissing=false fallback về cache v:2 (cả scope @superseded: lẫn khi v:3 đang processing) và trả generating=false", async () => {
+		const part = makePart({
+			promptId: "p-legacy",
+			libraryRef: "library_test_part:ltp-legacy@superseded:p-legacy",
+			passage: "<p>Author&rsquo;s note on comedy.</p>",
+		});
+		const encoder = new TextEncoder();
+		const v2Payload = JSON.stringify({
+			v: 2,
+			skill: part.skill,
+			type: part.type,
+			intro: htmlToPlainText(part.intro),
+			passage: htmlToPlainText(part.passage),
+			transcript: htmlToPlainText(part.transcript),
+			optionBank: part.optionBank,
+			groups: [],
+			missingIndices: [0, 1],
+			questions: part.questions.map((q) => ({
+				stem: htmlToPlainText(q.stem),
+				opts: q.opts,
+				answer: q.answer,
+				alts: q.alts,
+				type: q.type ?? null,
+			})),
+		});
+		const digest = await crypto.subtle.digest(
+			"SHA-256",
+			encoder.encode(v2Payload),
+		);
+		const v2Hash = Array.from(new Uint8Array(digest))
+			.map((b) => b.toString(16).padStart(2, "0"))
+			.join("");
+		const v3Hash = await computePartContentHash(part, [0, 1]);
+		expect(v3Hash).not.toBe(v2Hash);
+
+		// Chèn row v:2 lưu dưới raw libraryRef @superseded: cùng row v:3 đang processing
+		await db.insert(schema.quizExplanationCache).values([
+			{
+				id: "cache-v2-legacy",
+				scopeKey: "library_test_part:ltp-legacy@superseded:p-legacy",
+				contentHash: v2Hash,
+				status: "ready",
+				model: "gpt-6-luna",
+				explanationsJson: JSON.stringify({
+					"0": "Giải thích v2 cũ câu 1",
+					"1": "Giải thích v2 cũ câu 2",
+				}),
+				startedAt: new Date(1000),
+				completedAt: new Date(2000),
+				updatedAt: new Date(2000),
+			},
+			{
+				id: "cache-v3-processing",
+				scopeKey: resolveExplanationScopeKey(part),
+				contentHash: v3Hash,
+				status: "processing",
+				model: "gpt-6-luna",
+				startedAt: new Date(3000),
+				updatedAt: new Date(3000),
+			},
+		]);
+
+		const res = await resolveAttemptExplanations(
+			{
+				getDb: () => db,
+				now: () => new Date(3500),
+			},
+			{
+				parts: [part],
+				snapshotQuestions: part.questions,
+				triggerIfMissing: false,
+			},
+		);
+		expect(res.explanationStatus).toBeUndefined();
+		expect(res.questions[0]?.explanation).toBe("Giải thích v2 cũ câu 1");
+		expect(res.questions[1]?.explanation).toBe("Giải thích v2 cũ câu 2");
+	});
+
+	test("ground + sanitize URL/HTML trước khi lưu cache và khi đọc cache; multi-part chỉ lọc passage/transcript ở output của partIndex > 0", async () => {
+		const customGenerator: QuizExplanationGenerator = {
+			model: "gpt-6-luna",
+			async start() {
+				return "resp-sanitize";
+			},
+			async poll() {
+				return {
+					state: "ready",
+					explanations: {
+						"0": {
+							explanation:
+								'Đáp án đúng vì <strong>nội dung</strong> <a href="https://evil.example">mini-ielts.com</a> khớp "Part one passage evidence".',
+							refs: [
+								{ quote: "part one passage evidence", source: "passage" },
+								{ quote: "fabricated quote", source: "passage" },
+								{ quote: "Question 1 stem", source: "question" },
+							],
+						},
+					},
+				};
+			},
+		};
+		const pending: Promise<unknown>[] = [];
+		const deps = {
+			getDb: () => db,
+			getQuizExplanationGenerator: () => customGenerator,
+			runInBackground: (p: Promise<unknown>) => {
+				pending.push(p);
+			},
+		};
+		const part1 = makePart({
+			promptId: "mp-1",
+			libraryRef: "library_test_part:ltp-mp1",
+			passage: "<p>Part one passage evidence is here.</p>",
+			questions: [
+				{
+					stem: "Question 1 stem",
+					opts: ["A", "B"],
+					answer: "A",
+					alts: "",
+					type: "mcq",
+					pin: null,
+				},
+			],
+		});
+		const part2 = makePart({
+			promptId: "mp-2",
+			libraryRef: "library_test_part:ltp-mp2",
+			passage: "<p>Part one passage evidence is here.</p>",
+			questions: [
+				{
+					stem: "Question 1 stem",
+					opts: ["A", "B"],
+					answer: "A",
+					alts: "",
+					type: "mcq",
+					pin: null,
+				},
+			],
+		});
+
+		await resolveAttemptExplanations(deps, {
+			parts: [part1, part2],
+			snapshotQuestions: [...part1.questions, ...part2.questions],
+			triggerIfMissing: true,
+		});
+		await Promise.all(pending);
+
+		const multiReady = await resolveAttemptExplanations(deps, {
+			parts: [part1, part2],
+			snapshotQuestions: [...part1.questions, ...part2.questions],
+			triggerIfMissing: true,
+		});
+		expect(multiReady.questions[0]?.explanation).not.toContain("<a");
+		expect(multiReady.questions[0]?.explanation).not.toContain("evil.example");
+		expect(multiReady.questions[0]?.explanationRefs).toEqual([
+			{ quote: "Part one passage evidence", source: "passage" },
+			{ quote: "Question 1 stem", source: "question" },
+		]);
+		// partIndex > 0 trong đề nhiều phần chỉ còn question refs khi emit
+		expect(multiReady.questions[1]?.explanationRefs).toEqual([
+			{ quote: "Question 1 stem", source: "question" },
+		]);
+
+		// Khi part2 được dùng độc lập (1 part) cùng libraryRef, DB vẫn còn nguyên passage ref!
+		const soloPart2Ready = await resolveAttemptExplanations(deps, {
+			parts: [part2],
+			snapshotQuestions: part2.questions,
+			triggerIfMissing: true,
+		});
+		expect(soloPart2Ready.questions[0]?.explanationRefs).toEqual([
+			{ quote: "Part one passage evidence", source: "passage" },
+			{ quote: "Question 1 stem", source: "question" },
+		]);
+	});
+
+	test("loại bỏ tag mã hóa entity (&lt;script&gt;/&lt;b&gt;) khỏi explanation và refs khi đọc cache", async () => {
+		const part = makePart({
+			promptId: "encoded-cache-1",
+			libraryRef: "library_test_part:ltp-encoded-cache-1",
+		});
+		const v3Hash = await computePartContentHash(part, [0, 1]);
+		await db.insert(schema.quizExplanationCache).values({
+			id: "cache-encoded-tags",
+			scopeKey: resolveExplanationScopeKey(part),
+			contentHash: v3Hash,
+			status: "ready",
+			model: "gpt-6-luna",
+			explanationsJson: JSON.stringify({
+				"0": {
+					explanation:
+						"Giải thích &lt;script&gt;alert(1)&lt;/script&gt; với &lt;strong&gt;chứng cứ&lt;/strong&gt; khi 5 &lt; 10.",
+					refs: [
+						{ quote: "&lt;b&gt;bad quote&lt;/b&gt;", source: "passage" },
+						{ quote: "Film sound shapes audience mood.", source: "passage" },
+					],
+				},
+			}),
+			startedAt: new Date(1000),
+			completedAt: new Date(2000),
+			updatedAt: new Date(2000),
+		});
+
+		const res = await resolveAttemptExplanations(
+			{ getDb: () => db },
+			{
+				parts: [part],
+				snapshotQuestions: part.questions,
+				triggerIfMissing: false,
+			},
+		);
+		expect(res.questions[0]?.explanation).not.toContain("<script");
+		expect(res.questions[0]?.explanation).not.toContain("<strong>");
+		expect(res.questions[0]?.explanation).toContain("chứng cứ");
+		expect(res.questions[0]?.explanation).toContain("5 < 10.");
+		expect(res.questions[0]?.explanationRefs).toEqual([
+			{ quote: "Film sound shapes audience mood.", source: "passage" },
+		]);
 	});
 });

@@ -669,4 +669,93 @@ describe("AnnotatableReadingPassage", () => {
 		) as HTMLElement;
 		expect(mark.textContent).toBe("Walt");
 	});
+
+	it("chồng lấn student highlight + nhiều AI evidence giữ nguyên data-evidence-overlap, nút Câu N ngoài mark và tự bật lại toggle khi activeEvidence đổi", () => {
+		const scrollSpy = vi.fn();
+		const origScroll = HTMLElement.prototype.scrollIntoView;
+		HTMLElement.prototype.scrollIntoView = scrollSpy;
+		try {
+			const html =
+				"<p>Realistic sounds such as the click of a door may be modified in comedy.</p>";
+			const evidenceHighlights = [
+				{
+					id: "ev-passage-q1-r0",
+					questionIndex: 1,
+					questionNumber: 2,
+					quote: "the click of a door may be modified",
+					source: "passage" as const,
+				},
+				{
+					id: "ev-passage-q2-r0",
+					questionIndex: 2,
+					questionNumber: 3,
+					quote: "Realistic sounds such as the click of a door",
+					source: "passage" as const,
+				},
+			];
+			const onSelect = vi.fn();
+			const { rerender, container } = render(
+				<AnnotatableReadingPassage
+					passage={html}
+					annotations={{
+						mode: "readonly",
+						items: [{ id: "hl-1", start: 0, end: 29, note: "Ghi chú" }],
+					}}
+					evidenceHighlights={evidenceHighlights}
+					activeEvidence={null}
+					onSelectEvidenceQuestion={onSelect}
+				/>,
+			);
+
+			const overlapMark = container.querySelector(
+				'mark.reading-hl[data-evidence-overlap="true"]',
+			) as HTMLElement;
+			expect(overlapMark).not.toBeNull();
+			expect(overlapMark.getAttribute("data-evidence-ids")).toContain(
+				"ev-passage-q2-r0",
+			);
+			expect(
+				overlapMark.querySelector('[data-testid="evidence-question-badge"]'),
+			).toBeNull();
+
+			const badges = screen.getAllByTestId("evidence-question-badge");
+			expect(badges.map((b) => b.textContent)).toEqual(["Câu 3", "Câu 2"]);
+			fireEvent.click(badges[0]!);
+			expect(onSelect).toHaveBeenCalledWith(2);
+
+			const toggle = screen.getByTestId("toggle-evidence-highlights");
+			fireEvent.click(toggle);
+			expect(toggle.getAttribute("aria-pressed")).toBe("false");
+			expect(container.querySelector("[data-evidence-ids]")).toBeNull();
+
+			rerender(
+				<AnnotatableReadingPassage
+					passage={html}
+					annotations={{
+						mode: "readonly",
+						items: [{ id: "hl-1", start: 0, end: 29, note: "Ghi chú" }],
+					}}
+					evidenceHighlights={evidenceHighlights}
+					activeEvidence={{
+						id: "ev-passage-q2-r0",
+						source: "passage",
+						questionIndex: 2,
+						quote: "Realistic sounds such as the click of a door",
+						scrollSeq: 1,
+					}}
+					onSelectEvidenceQuestion={onSelect}
+				/>,
+			);
+
+			expect(toggle.getAttribute("aria-pressed")).toBe("true");
+			expect(
+				container.querySelector(
+					'mark[data-evidence-overlap="true"][data-active="true"]',
+				),
+			).not.toBeNull();
+			expect(scrollSpy).toHaveBeenCalledTimes(1);
+		} finally {
+			HTMLElement.prototype.scrollIntoView = origScroll;
+		}
+	});
 });

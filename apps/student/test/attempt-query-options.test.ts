@@ -2,7 +2,7 @@ import type {
 	QuizAttemptDetail,
 	QuizAttemptSummary,
 } from "@teacher-os/api/contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
 	AWAITING_GRADE_MAX_POLL_COUNT,
 	AWAITING_GRADE_POLL_INTERVAL_MS,
@@ -10,6 +10,7 @@ import {
 	attemptDetailQueryOptions,
 	attemptSummaryQueryOptions,
 	DEFAULT_ATTEMPT_STALE_TIME_MS,
+	fetchAttemptDetail,
 	isAttemptAwaitingGrade,
 } from "../src/lib/repos/quiz";
 
@@ -181,5 +182,60 @@ describe("attemptDetailQueryOptions & attemptSummaryQueryOptions cache configura
 				state: { data: gradedDetail as unknown as QuizAttemptSummary },
 			}),
 		).toBe(false);
+	});
+
+	it("fetchAttemptDetail gửi ?includeRefs=1 opt-in và parse explanationRefs", async () => {
+		const payload: QuizAttemptDetail = {
+			id: "att-1",
+			assignmentId: "ca-1",
+			title: "Reading",
+			status: "submitted",
+			skill: "reading",
+			correctCount: 1,
+			wrongCount: 0,
+			skippedCount: 0,
+			totalCount: 1,
+			startedAt: new Date(0).toISOString(),
+			submittedAt: new Date(1000).toISOString(),
+			note: "",
+			essay: null,
+			media: null,
+			questions: [
+				{
+					stem: "Q1?",
+					opts: ["A", "B"],
+					type: "mcq",
+					pin: null,
+					answer: "A",
+					key: "A",
+					alts: "",
+					verdict: "correct",
+					explanation: "Theo đoạn Passage.",
+					explanationRefs: [{ quote: "Passage", source: "passage" }],
+				},
+			],
+		};
+		let capturedUrl = "";
+		vi.stubGlobal("fetch", (url: string | URL) => {
+			capturedUrl = String(url);
+			return Promise.resolve(
+				new Response(JSON.stringify(payload), {
+					status: 200,
+					headers: { "Content-Type": "application/json" },
+				}),
+			);
+		});
+		try {
+			const res = await fetchAttemptDetail("att-1");
+			const parsed = new URL(capturedUrl);
+			expect(`${parsed.pathname}${parsed.search}`).toBe(
+				"/api/student/attempts/att-1/detail?includeRefs=1",
+			);
+			expect(res.questions[0]?.explanationRefs).toEqual([
+				{ quote: "Passage", source: "passage" },
+			]);
+		} finally {
+			vi.unstubAllGlobals();
+		}
 	});
 });

@@ -138,6 +138,15 @@ const BREAK_RECORD_TAGS: ReadonlySet<string> = new Set([
 	"th",
 	"td",
 ]);
+const UNWRAPPED_BLOCK_TAGS: ReadonlySet<string> = new Set([
+	"div",
+	"section",
+	"article",
+	"header",
+	"footer",
+	"aside",
+	"main",
+]);
 
 const HTML_TAG_RE = /<\/?[a-z][^>]*>/i;
 const PAIRED_OR_VOID_TAG_RE = /<\/[a-z][a-z0-9]*\s*>|<(?:br|hr|img)\b[^>]*>/i;
@@ -356,7 +365,10 @@ export function buildPassageModel(passage: string): PassageModel {
 			const el = child as Element;
 			const tag = el.tagName.toLowerCase();
 			if (!isReadingAllowedTag(tag)) {
+				const isUnwrappedBlock = UNWRAPPED_BLOCK_TAGS.has(tag);
+				if (isUnwrappedBlock) recordBreak();
 				const unwrapped = walkChildren(el, parentTag);
+				if (isUnwrappedBlock) recordBreak();
 				result.push(...unwrapped);
 				continue;
 			}

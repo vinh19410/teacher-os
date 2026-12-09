@@ -72,7 +72,7 @@ describe("grading repo (#319)", () => {
 		);
 		const data = await fetchSubmission("att 1", BASE);
 		stub.restore();
-		expect(stub.url()).toBe(`${BASE}/api/grading/att%201?v=2`);
+		expect(stub.url()).toBe(`${BASE}/api/grading/att%201?v=2&includeRefs=1`);
 		expect(stub.init()?.credentials).toBe("include");
 		expect(data.title).toBe("Writing Task 2");
 		expect(data.student.name).toBe("Minh Tran");
@@ -119,6 +119,8 @@ describe("grading repo (#319)", () => {
 					alts: "",
 					verdict: "correct",
 					answer: "A",
+					explanation: 'Dựa vào "always uses" trong bài.',
+					explanationRefs: [{ quote: "always uses", source: "passage" }],
 				},
 			],
 		};

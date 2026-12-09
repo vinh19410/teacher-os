@@ -19,6 +19,7 @@ import {
 const PASSWORD = "password-8chars";
 const runToken = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 const CAPTURE_POT = process.env.CAPTURE_POT === "1";
+const CAPTURE_POT_ISSUE = process.env.CAPTURE_POT_ISSUE ?? "1244";
 const REPORT_DIR = fileURLToPath(
 	new URL("../../../plans/reports", import.meta.url).href,
 );
@@ -247,6 +248,7 @@ test.describe("AI quiz explanations shared once per exam", () => {
 		// Câu 1 giữ nguyên giải thích thủ công; câu 2 & 3 dùng giải thích AI (hỗ trợ bàn phím)
 		await q1.getByTestId("quiz-review-explanation").locator("summary").click();
 		await expect(q1.getByText(MANUAL_EXPLANATION)).toBeVisible();
+		await expect(q1.getByTestId("quiz-review-evidence-ref")).toHaveCount(0);
 
 		const q2Summary = q2
 			.getByTestId("quiz-review-explanation")
@@ -256,27 +258,78 @@ test.describe("AI quiz explanations shared once per exam", () => {
 		await expect(
 			q2.getByText(/Giải thích AI \(GPT-6 Luna\) cho câu 2/),
 		).toBeVisible();
+		const q2RefChip = q2.getByTestId("quiz-review-evidence-ref").first();
+		await expect(q2RefChip).toBeVisible();
+		await expect(q2RefChip).toBeEnabled();
+		await expect(q2.locator("mark.evidence-hl")).toHaveCount(1);
 
 		await q3.getByTestId("quiz-review-explanation").locator("summary").click();
 		await expect(
 			q3.getByText(/Giải thích AI \(GPT-6 Luna\) cho câu 3/),
 		).toBeVisible();
+		await expect(
+			q3.getByTestId("quiz-review-evidence-ref").first(),
+		).toBeVisible();
 
-		// Kiểm tra 3 viewport + dark mode & chụp POT nếu CAPTURE_POT=1
+		// Kiểm tra highlight chồng lấn Q2 & Q3 trong Reading passage, toggle & nhảy hai chiều
+		const passagePane = s1Page.getByTestId("reading-passage-pane");
+		await expect(passagePane.locator("mark.evidence-hl")).toHaveCount(1);
+		await expect(
+			passagePane.getByTestId("evidence-question-badge"),
+		).toHaveCount(2);
+
+		const toggleBtn = passagePane.getByTestId("toggle-evidence-highlights");
+		await expect(toggleBtn).toHaveAttribute("aria-pressed", "true");
+		await toggleBtn.click();
+		await expect(toggleBtn).toHaveAttribute("aria-pressed", "false");
+		await expect(passagePane.locator("mark.evidence-hl")).toHaveCount(0);
+
+		// Bấm ref chip khi toggle đang tắt → tự bật lại và highlight active
+		await q2RefChip.click();
+		await expect(toggleBtn).toHaveAttribute("aria-pressed", "true");
+		await expect(
+			passagePane.locator('mark.evidence-hl[data-active="true"]'),
+		).toBeVisible();
+
+		// Đóng Q3 rồi bấm badge "Câu 3" ở bài đọc → tự mở Q3
+		await q3.getByTestId("quiz-review-explanation").locator("summary").click();
+		await expect(
+			q3.getByText(/Giải thích AI \(GPT-6 Luna\) cho câu 3/),
+		).toBeHidden();
+		await passagePane
+			.getByTestId("evidence-question-badge")
+			.filter({ hasText: "Câu 3" })
+			.click();
+		await expect(
+			q3.getByText(/Giải thích AI \(GPT-6 Luna\) cho câu 3/),
+		).toBeVisible();
+
+		// Focus lại Q2 ref trước khi chụp POT để nhìn rõ ref chip active + passage highlight
+		await q2RefChip.click();
+		await expect(
+			passagePane.locator('mark.evidence-hl[data-active="true"]'),
+		).toBeVisible();
+
+		// Kiểm tra 3 viewport + 320px + dark mode & chụp POT nếu CAPTURE_POT=1
 		if (CAPTURE_POT) {
 			mkdirSync(REPORT_DIR, { recursive: true });
 		}
-		const viewports: Array<[string, number, number]> = [
-			["desktop", 1440, 900],
-			["tablet", 768, 1024],
-			["mobile", 375, 812],
+		const potPrefix =
+			CAPTURE_POT_ISSUE === "1094"
+				? "1094-ai-explanation"
+				: "1244-answer-explanation-highlight";
+		const viewports: Array<[string, number, number, boolean]> = [
+			["desktop", 1440, 900, true],
+			["tablet", 768, 1024, true],
+			["mobile", 375, 812, true],
+			["mobile-320", 320, 568, false],
 		];
-		for (const [label, width, height] of viewports) {
+		for (const [label, width, height, capture] of viewports) {
 			await s1Page.setViewportSize({ width, height });
 			await expectNoHorizontalOverflow(s1Page, `${label}-light`);
-			if (CAPTURE_POT) {
+			if (CAPTURE_POT && capture) {
 				await s1Page.screenshot({
-					path: `${REPORT_DIR}/1094-ai-explanation-${label}-light.png`,
+					path: `${REPORT_DIR}/${potPrefix}-${label}-light.png`,
 					animations: "disabled",
 				});
 			}
@@ -289,13 +342,13 @@ test.describe("AI quiz explanations shared once per exam", () => {
 		await expectNoHorizontalOverflow(s1Page, "desktop-dark");
 		if (CAPTURE_POT) {
 			await s1Page.screenshot({
-				path: `${REPORT_DIR}/1094-ai-explanation-desktop-dark.png`,
+				path: `${REPORT_DIR}/${potPrefix}-desktop-dark.png`,
 				animations: "disabled",
 			});
 		}
 		await s1Context.close();
 
-		// 2. Học viên 2 nộp cùng đề → nhận ngay giải thích AI đã cache
+		// 2. Học viên 2 nộp cùng đề → nhận ngay giải thích AI + refs đã cache
 		const s2Context = await browser.newContext({ baseURL: LMS_ORIGIN });
 		const s2Page = await s2Context.newPage();
 		await signInStudent(s2Page, student2Email);
@@ -312,10 +365,13 @@ test.describe("AI quiz explanations shared once per exam", () => {
 		await expect(
 			s2q2.getByText(/Giải thích AI \(GPT-6 Luna\) cho câu 2/),
 		).toBeVisible();
+		await expect(
+			s2q2.getByTestId("quiz-review-evidence-ref").first(),
+		).toBeVisible();
 		await expect(s2Page.locator("body")).not.toContainText("mini-ielts.com");
 		await s2Context.close();
 
-		// 3. Giáo viên mở màn xem bài tự chấm → thấy giải thích AI, không lộ nguồn
+		// 3. Giáo viên mở màn xem bài tự chấm → thấy passage highlight, bấm ref chip highlight active, không lộ nguồn
 		await teacherPage.goto(`${TEACHER_BASE_URL}/grading/${attempt1Id}`);
 		await expect(teacherPage.getByTestId("auto-submission-view")).toBeVisible();
 		const tQ2 = teacherPage.locator('fieldset[data-question="1"]');
@@ -323,6 +379,14 @@ test.describe("AI quiz explanations shared once per exam", () => {
 		await tQ2.getByTestId("quiz-review-explanation").locator("summary").click();
 		await expect(
 			tQ2.getByText(/Giải thích AI \(GPT-6 Luna\) cho câu 2/),
+		).toBeVisible();
+		const tQ2Ref = tQ2.getByTestId("quiz-review-evidence-ref").first();
+		await expect(tQ2Ref).toBeVisible();
+		await tQ2Ref.click();
+		await expect(
+			teacherPage.locator(
+				'mark.evidence-hl[data-evidence-ids*="ev-passage-q1-r0"][data-active="true"]',
+			),
 		).toBeVisible();
 		await expect(teacherPage.locator("body")).not.toContainText(
 			"mini-ielts.com",

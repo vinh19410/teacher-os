@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
+import { QuizQuestionItem } from "@teacher-os/ui/components/quiz/quiz-question-item";
 import {
 	type QuizReviewInfo,
 	QuizReviewItem,
 } from "@teacher-os/ui/components/quiz/quiz-review-item";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 afterEach(() => {
 	cleanup();
@@ -63,5 +64,58 @@ describe("QuizReviewItem — giải thích rich text trong DOM (#358)", () => {
 		expect(disclosure.open).toBe(false);
 		fireEvent.click(screen.getByText("Giải thích"));
 		expect(disclosure.open).toBe(true);
+	});
+
+	it("highlight cụm tiếng Anh trong giải thích AI, render an toàn không inject HTML và nút ref trong QuizQuestionItem mode=review bấm được", () => {
+		const onFocusEvidence = vi.fn();
+		render(
+			<QuizQuestionItem
+				question={{
+					q: 0,
+					number: 1,
+					stem: "Realistic sounds help scenes feel authentic.",
+					opts: ["True", "False"],
+					type: "mcq",
+					pin: null,
+				}}
+				choiceRows={[
+					{ label: "A", text: "True", value: "A" },
+					{ label: "B", text: "False", value: "B" },
+				]}
+				type="mcq"
+				answers={{ 0: "A" }}
+				onAnswer={vi.fn()}
+				current={false}
+				mode="review"
+				review={info({
+					questionIndex: 0,
+					questionNumber: 1,
+					explanation:
+						'Đáp án đúng dựa vào cụm "Realistic sounds help" và giữ literal <tag>.',
+					explanationRefs: [
+						{ quote: "Realistic sounds help", source: "question" },
+					],
+					onFocusEvidence,
+				})}
+			/>,
+		);
+
+		const refBtn = screen.getByTestId(
+			"quiz-review-evidence-ref",
+		) as HTMLButtonElement;
+		expect(refBtn.disabled).toBe(false);
+		fireEvent.click(refBtn);
+		expect(onFocusEvidence).toHaveBeenCalledWith({
+			id: "ev-question-q0-r0",
+			source: "question",
+			questionIndex: 0,
+			quote: "Realistic sounds help",
+		});
+
+		const disclosure = screen.getByTestId("quiz-review-explanation");
+		expect(disclosure.querySelector("mark.evidence-hl")?.textContent).toBe(
+			"Realistic sounds help",
+		);
+		expect(disclosure.textContent).toContain("<tag>");
 	});
 });

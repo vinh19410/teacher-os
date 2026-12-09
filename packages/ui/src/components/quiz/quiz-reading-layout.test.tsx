@@ -87,4 +87,26 @@ describe("QuizReadingSplitLayout — reading split-pane (#286)", () => {
 		expect(html).not.toMatch(/[^:]overflow-y-auto/);
 		expect(html.endsWith("</footer></div>")).toBe(true);
 	});
+
+	it("khi không có annotations nhưng có evidenceHighlights vẫn giữ không phát sinh overflow-y-auto trần", () => {
+		const html = renderToStaticMarkup(
+			<QuizReadingSplitLayout
+				passage="<p>Đoạn đọc fallback có dẫn chứng.</p>"
+				navigator={<footer data-testid="nav" />}
+				evidenceHighlights={[
+					{
+						id: "ev-passage-q0-r0",
+						questionIndex: 0,
+						questionNumber: 1,
+						quote: "fallback có dẫn chứng",
+						source: "passage",
+					},
+				]}
+			>
+				<p>paper</p>
+			</QuizReadingSplitLayout>,
+		);
+		expect(html).not.toMatch(/[^:]overflow-y-auto/);
+		expect(html.endsWith("</footer></div>")).toBe(true);
+	});
 });
