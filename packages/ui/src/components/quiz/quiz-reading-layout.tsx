@@ -4,7 +4,12 @@ import {
 	AnnotatableReadingPassage,
 	type ReadingAnnotationConfig,
 } from "@teacher-os/ui/components/quiz/annotatable-reading-passage";
+import { EvidencePassageBody } from "@teacher-os/ui/components/quiz/evidence-passage-body";
 import { ReadingIllustrationFigure } from "@teacher-os/ui/components/quiz/reading-illustration-figure";
+import type {
+	ActiveEvidenceFocus,
+	EvidenceHighlightTarget,
+} from "@teacher-os/ui/lib/evidence-highlights";
 import { cn } from "@teacher-os/ui/lib/utils";
 import type { ReactNode } from "react";
 
@@ -33,6 +38,9 @@ export function QuizReadingSplitLayout({
 	annotations,
 	illustrationUrl,
 	illustrationAlt,
+	evidenceHighlights,
+	activeEvidence,
+	onSelectEvidenceQuestion,
 }: {
 	/** Rich-text HTML của đoạn đọc (đã kiểm tra không rỗng). */
 	passage: string;
@@ -48,6 +56,12 @@ export function QuizReadingSplitLayout({
 	illustrationUrl?: string;
 	/** Mô tả alt của ảnh minh hoạ bài đọc. */
 	illustrationAlt?: string;
+	/** Cụm từ dẫn chứng AI cho từng câu hỏi ở màn review. */
+	evidenceHighlights?: readonly EvidenceHighlightTarget[];
+	/** Dẫn chứng đang được chọn để highlight & cuộn tới. */
+	activeEvidence?: ActiveEvidenceFocus | null;
+	/** Bấm vào badge `Câu N` ở bài đọc để nhảy tới câu hỏi tương ứng. */
+	onSelectEvidenceQuestion?: (questionIndex: number) => void;
 }) {
 	const illustrationNode = illustrationUrl ? (
 		<ReadingIllustrationFigure
@@ -74,6 +88,9 @@ export function QuizReadingSplitLayout({
 							passage={passage}
 							annotations={annotations}
 							beforeContent={illustrationNode}
+							evidenceHighlights={evidenceHighlights}
+							activeEvidence={activeEvidence}
+							onSelectEvidenceQuestion={onSelectEvidenceQuestion}
 						/>
 					) : (
 						<>
@@ -81,10 +98,22 @@ export function QuizReadingSplitLayout({
 								Bài đọc
 							</p>
 							{illustrationNode}
-							<RichTextBody
-								text={passage}
-								className="mt-2 text-sm leading-[1.85]"
-							/>
+							{evidenceHighlights && evidenceHighlights.length > 0 ? (
+								<EvidencePassageBody
+									text={passage}
+									source="passage"
+									showToggle
+									evidenceHighlights={evidenceHighlights}
+									activeEvidence={activeEvidence}
+									onSelectEvidenceQuestion={onSelectEvidenceQuestion}
+									className="mt-2 text-sm leading-[1.85]"
+								/>
+							) : (
+								<RichTextBody
+									text={passage}
+									className="mt-2 text-sm leading-[1.85]"
+								/>
+							)}
 						</>
 					)}
 				</section>

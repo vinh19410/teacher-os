@@ -1,11 +1,29 @@
-import type { QuizVerdict } from "@teacher-os/api/contracts";
+import type {
+	QuizExplanationRef,
+	QuizExplanationRefSource,
+	QuizVerdict,
+} from "@teacher-os/api/contracts";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
 import { RichTextBody } from "@teacher-os/ui/components/assignments/rich-text-body";
 import {
 	VERDICT_CHIP_CLASSES,
 	VerdictIcon,
 } from "@teacher-os/ui/components/quiz/quiz-verdict";
+import {
+	type ActiveEvidenceFocus,
+	evidenceSpanId,
+	splitExplanationWithRefHighlights,
+} from "@teacher-os/ui/lib/evidence-highlights";
 import { cn } from "@teacher-os/ui/lib/utils";
+import { Fragment } from "react";
+
+export type { ActiveEvidenceFocus };
+
+const REF_SOURCE_LABELS: Record<QuizExplanationRefSource, string> = {
+	passage: "Bài đọc",
+	transcript: "Transcript",
+	question: "Đề bài",
+};
 
 /** Dữ liệu review 1 câu (từ detail payload — key/verdict chỉ có sau nộp). */
 export interface QuizReviewInfo {
@@ -22,6 +40,16 @@ export interface QuizReviewInfo {
 	/** Giải thích đáp án riêng của câu (rich text, #358 hoặc GPT-6 Luna) —
 	 * chỉ có ở detail sau nộp. */
 	explanation?: string;
+	/** Dẫn chứng cụm từ tiếng Anh đã được server kiểm chứng (`?includeRefs=1`). */
+	explanationRefs?: QuizExplanationRef[];
+	/** Chỉ số 0-based của câu hỏi dùng làm prefix ID highlight. */
+	questionIndex?: number;
+	/** Số thứ tự 1-based hiển thị cho badge điều hướng. */
+	questionNumber?: number;
+	/** Trạng thái dẫn chứng đang được highlight ở bài đọc/transcript/đề. */
+	activeEvidence?: ActiveEvidenceFocus | null;
+	/** Handler bấm vào cụm tiếng Anh dẫn chứng để nhảy tới bài gốc. */
+	onFocusEvidence?: (focus: Omit<ActiveEvidenceFocus, "scrollSeq">) => void;
 	/** Đang tạo giải thích bằng AI ở nền cho câu hỏi này. */
 	explanationGenerating?: boolean;
 	/** Nhãn tập đáp án hợp lệ (UI-only) cho câu thuộc nhóm chấm không thứ tự. */
@@ -30,6 +58,164 @@ export interface QuizReviewInfo {
 	answerLabel?: string;
 	/** Nhãn badge trên lựa chọn sai (mặc định: "Bạn chọn"). */
 	selectedMarkLabel?: string;
+}
+
+const PAIRED_OR_SINGLE_HTML_TAG_RE = /<\/?[a-z][^>]*>/i;
+
+export function QuizExplanationDisclosure({
+	explanation,
+	explanationRefs = [],
+	resolvedRefs,
+	questionIndex = 0,
+	activeEvidence = null,
+	onFocusEvidence,
+	dataExplanationQuestions,
+}: {
+	explanation: string;
+	explanationRefs?: readonly QuizExplanationRef[];
+	resolvedRefs?: ReadonlyArray<{
+		ref: QuizExplanationRef;
+		id: string;
+		questionIndex: number;
+	}>;
+	questionIndex?: number;
+	activeEvidence?: ActiveEvidenceFocus | null;
+	onFocusEvidence?: (focus: Omit<ActiveEvidenceFocus, "scrollSeq">) => void;
+	dataExplanationQuestions?: string;
+}) {
+	const effectiveRefs =
+		resolvedRefs ??
+		explanationRefs.map((ref, idx) => ({
+			ref,
+			id: evidenceSpanId(ref.source, questionIndex, idx),
+			questionIndex,
+		}));
+	const refsForMatch = effectiveRefs.map((item) => item.ref);
+	// Giải thích AI (hoặc plain text) luôn đi qua React text node an toàn, không qua DOMPurify/HTML sink;
+	// giữ RichTextBody riêng cho giải thích HTML thủ công của giáo viên (không kèm refs).
+	const renderManualRichHtml =
+		effectiveRefs.length === 0 &&
+		PAIRED_OR_SINGLE_HTML_TAG_RE.test(explanation);
+	const segments = renderManualRichHtml
+		? []
+		: splitExplanationWithRefHighlights(explanation, refsForMatch);
+
+	return (
+		<details
+			className="mt-1.5"
+			data-testid="quiz-review-explanation"
+			data-source="question"
+			data-explanation-questions={dataExplanationQuestions}
+		>
+			<summary className="cursor-pointer select-none rounded-sm font-medium text-primary focus-visible:outline-2 focus-visible:outline-ring">
+				Giải thích
+			</summary>
+			{renderManualRichHtml ? (
+				<RichTextBody
+					text={explanation}
+					legacyWhitespace="pre-wrap"
+					className="mt-1 text-muted-foreground leading-[1.55]"
+				/>
+			) : (
+				<p className="mt-1 whitespace-pre-line text-muted-foreground leading-[1.55]">
+					{segments.map((seg, idx) => {
+						if (!seg.ref) {
+							return <Fragment key={`t-${idx}`}>{seg.text}</Fragment>;
+						}
+						const currentRef = seg.ref;
+						const matchedItem = effectiveRefs[seg.refIndex ?? 0];
+						const evId =
+							matchedItem?.id ??
+							evidenceSpanId(
+								currentRef.source,
+								questionIndex,
+								seg.refIndex ?? 0,
+							);
+						const targetQuestionIndex =
+							matchedItem?.questionIndex ?? questionIndex;
+						const isActive = activeEvidence?.id === evId;
+						if (onFocusEvidence) {
+							return (
+								<button
+									key={`r-${idx}-${evId}`}
+									type="button"
+									onClick={() =>
+										onFocusEvidence({
+											id: evId,
+											source: currentRef.source,
+											questionIndex: targetQuestionIndex,
+											quote: currentRef.quote,
+										})
+									}
+									className="inline cursor-pointer rounded-sm text-left focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
+								>
+									<mark
+										className="evidence-hl"
+										data-active={isActive ? "true" : undefined}
+									>
+										{seg.text}
+									</mark>
+								</button>
+							);
+						}
+						return (
+							<mark
+								key={`r-${idx}-${evId}`}
+								className="evidence-hl"
+								data-active={isActive ? "true" : undefined}
+							>
+								{seg.text}
+							</mark>
+						);
+					})}
+				</p>
+			)}
+			{effectiveRefs.length > 0 && (
+				<div
+					data-testid="quiz-review-evidence-list"
+					className="mt-2 flex flex-wrap items-center gap-1.5"
+				>
+					<span className="font-medium text-muted-foreground text-xs">
+						Dẫn chứng:
+					</span>
+					{effectiveRefs.map((item) => {
+						const isActive = activeEvidence?.id === item.id;
+						return (
+							<button
+								key={`${item.id}-${item.ref.quote}`}
+								type="button"
+								data-testid="quiz-review-evidence-ref"
+								data-ref-source={item.ref.source}
+								data-evidence-id={item.id}
+								aria-pressed={isActive}
+								onClick={() =>
+									onFocusEvidence?.({
+										id: item.id,
+										source: item.ref.source,
+										questionIndex: item.questionIndex,
+										quote: item.ref.quote,
+									})
+								}
+								className={cn(
+									"inline-flex max-w-full cursor-pointer flex-wrap items-center gap-1.5 rounded-md border px-2 py-0.5 text-left text-xs transition-colors focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none",
+									isActive
+										? "border-evidence-highlight-border bg-evidence-highlight-active text-foreground ring-1 ring-evidence-highlight-border"
+										: "border-evidence-highlight-border/60 bg-evidence-highlight text-foreground hover:bg-evidence-highlight-active",
+								)}
+							>
+								<span className="min-w-0 break-words font-medium">
+									“{item.ref.quote}”
+								</span>
+								<span className="shrink-0 rounded bg-background/80 px-1 py-0.25 font-mono text-[10px] text-muted-foreground">
+									{REF_SOURCE_LABELS[item.ref.source]}
+								</span>
+							</button>
+						);
+					})}
+				</div>
+			)}
+		</details>
+	);
 }
 
 /** Nội dung disclosure "Giải thích": chỉ dùng giải thích riêng của câu
@@ -127,22 +313,18 @@ export function QuizReviewItem({ info }: { info: QuizReviewInfo }) {
 				</p>
 			)}
 			{explanation !== null ? (
-				<details
-					className="mt-1.5"
-					data-testid="quiz-review-explanation"
-					data-source="question"
-				>
-					<summary className="cursor-pointer select-none rounded-sm font-medium text-primary focus-visible:outline-2 focus-visible:outline-ring">
-						Giải thích
-					</summary>
-					{/* Rich text (#423 soạn bằng editor hoặc AI) — RichTextBody sanitize
-						HTML, dữ liệu plain cũ giữ pre-wrap như trước. */}
-					<RichTextBody
-						text={explanation}
-						legacyWhitespace="pre-wrap"
-						className="mt-1 text-muted-foreground leading-[1.55]"
-					/>
-				</details>
+				<QuizExplanationDisclosure
+					explanation={explanation}
+					explanationRefs={info.explanationRefs}
+					questionIndex={info.questionIndex}
+					activeEvidence={info.activeEvidence}
+					onFocusEvidence={info.onFocusEvidence}
+					dataExplanationQuestions={
+						info.questionIndex !== undefined
+							? String(info.questionIndex)
+							: undefined
+					}
+				/>
 			) : info.explanationGenerating ? (
 				<p
 					data-testid="quiz-review-explanation-pending"

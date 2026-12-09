@@ -720,5 +720,92 @@ describe("student & grading AI quiz explanations (shared cache)", () => {
 		expect(gradingReady.questions[0]?.explanation).not.toContain(
 			"mini-ielts.com",
 		);
+		expect(gradingReady.questions[0]?.explanationRefs).toBeUndefined();
+
+		const gradingWithRefs = teacherAutoSubmissionSchema.parse(
+			await (
+				await localApp.request(`/api/grading/${attemptId}?v=2&includeRefs=1`, {
+					headers: headersFor("teacher"),
+				})
+			).json(),
+		) as TeacherAutoSubmission;
+		expect(gradingWithRefs.questions[0]?.explanationRefs).toEqual([
+			{
+				quote: "In Bringing Up Baby, the dialogue underscores key elements.",
+				source: "passage",
+			},
+		]);
+	});
+
+	test("opt-in ?includeRefs=1 phát explanationRefs cho detail & practice part 1, ẩn khi thiếu cờ và cắt passage ref ở practice part 2", async () => {
+		const startRes = await app.request(
+			"/api/student/practice/test-2parts/attempts",
+			{
+				method: "POST",
+				headers: headersFor("s1", "org-1"),
+				body: "{}",
+			},
+		);
+		const { attemptId } = (await startRes.json()) as { attemptId: string };
+		await app.request(`/api/student/attempts/${attemptId}/submit`, {
+			method: "POST",
+			headers: headersFor("s1", "org-1"),
+			body: "{}",
+		});
+		await drainBackground();
+
+		const withoutRefs = quizAttemptDetailSchema.parse(
+			await (
+				await app.request(`/api/student/attempts/${attemptId}/detail`, {
+					headers: headersFor("s1", "org-1"),
+				})
+			).json(),
+		);
+		expect(withoutRefs.questions[0]?.explanationRefs).toBeUndefined();
+		expect(withoutRefs.questions[2]?.explanationRefs).toBeUndefined();
+
+		const withRefs = quizAttemptDetailSchema.parse(
+			await (
+				await app.request(
+					`/api/student/attempts/${attemptId}/detail?includeRefs=1`,
+					{ headers: headersFor("s1", "org-1") },
+				)
+			).json(),
+		);
+		expect(withRefs.questions[0]?.explanationRefs).toEqual([
+			{
+				quote: "In Bringing Up Baby, the dialogue underscores key elements.",
+				source: "passage",
+			},
+		]);
+		// Practice part 2 (index 2) không có UI passage riêng nên bị cắt passage ref ở wire
+		expect(withRefs.questions[2]?.explanation).toContain("câu 1");
+		expect(withRefs.questions[2]?.explanationRefs).toBeUndefined();
+	});
+
+	test("?includeRefs=1 giữ nguyên giải thích thủ công của giáo viên không gắn explanationRefs", async () => {
+		const attId = await startAndSubmit("s1", "org-1", "ca-custom");
+		await drainBackground();
+
+		const withRefs = quizAttemptDetailSchema.parse(
+			await (
+				await app.request(
+					`/api/student/attempts/${attId}/detail?includeRefs=1`,
+					{
+						headers: headersFor("s1", "org-1"),
+					},
+				)
+			).json(),
+		);
+		expect(withRefs.questions[0]?.explanation).toBe(
+			"<p>Giải thích thủ công từ giáo viên.</p>",
+		);
+		expect(withRefs.questions[0]?.explanationRefs).toBeUndefined();
+		expect(withRefs.questions[1]?.explanationRefs).toEqual([
+			{
+				quote: "In Bringing Up Baby, the dialogue underscores key elements.",
+				source: "passage",
+			},
+		]);
 	});
 });

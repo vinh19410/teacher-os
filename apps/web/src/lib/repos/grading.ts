@@ -83,7 +83,7 @@ export async function fetchSubmission(
 	signal?: AbortSignal,
 ): Promise<TeacherAttemptReview> {
 	const res = await gradingFetch(
-		`/${encodeURIComponent(attemptId)}?v=2`,
+		`/${encodeURIComponent(attemptId)}?v=2&includeRefs=1`,
 		{ signal },
 		"load submission",
 		baseUrl,

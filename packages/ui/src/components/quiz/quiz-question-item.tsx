@@ -6,7 +6,10 @@ import {
 } from "@teacher-os/api/contracts";
 import { isAcceptedAnswer } from "@teacher-os/api/lib/grade-quiz";
 import type { QuizPartQuestion } from "@teacher-os/api/lib/quiz-parts";
-import { ClozeStemText } from "@teacher-os/ui/components/assignments/cloze-stem";
+import {
+	ClozeStemText,
+	renderHighlightedQuestionText,
+} from "@teacher-os/ui/components/assignments/cloze-stem";
 import {
 	QuizReviewChip,
 	type QuizReviewInfo,
@@ -18,7 +21,13 @@ import {
 	VerdictIcon,
 } from "@teacher-os/ui/components/quiz/quiz-verdict";
 import { parseTableStem } from "@teacher-os/ui/lib/cloze";
+import {
+	type EvidenceHighlightTarget,
+	evidenceSpanId,
+	findEvidenceElements,
+} from "@teacher-os/ui/lib/evidence-highlights";
 import { cn } from "@teacher-os/ui/lib/utils";
+import { useEffect, useMemo, useRef } from "react";
 
 /** Một hàng lựa chọn: label vị trí (A/i…) hoặc text thuần (TRUE/FALSE…). */
 export interface QuizChoiceRow {
@@ -152,11 +161,49 @@ export function QuizQuestionItem({
 	review?: QuizReviewInfo;
 }) {
 	const reviewMode = mode === "review";
+	const fieldsetRef = useRef<HTMLFieldSetElement>(null);
 	const value = answers[question.q] ?? "";
 	// Câu pill thuần (TRUE/FALSE/NOT GIVEN, roman headings…) xếp hàng ngang
 	// như design Exam; MCQ có text lựa chọn giữ hàng full-width cho chữ dài.
 	const pillOnly = choiceRows.length > 0 && choiceRows.every((r) => !r.label);
 	const verdict = reviewMode && review ? review.verdict : null;
+	const questionHighlights: EvidenceHighlightTarget[] = useMemo(() => {
+		if (!reviewMode || !review?.explanationRefs) return [];
+		const out: EvidenceHighlightTarget[] = [];
+		review.explanationRefs.forEach((ref, refIndex) => {
+			if (ref.source !== "question") return;
+			out.push({
+				id: evidenceSpanId("question", question.q, refIndex),
+				questionIndex: question.q,
+				questionNumber: question.number,
+				quote: ref.quote,
+				source: "question",
+			});
+		});
+		return out;
+	}, [reviewMode, review?.explanationRefs, question.q, question.number]);
+
+	const activeEvidence = review?.activeEvidence ?? null;
+	const lastHandledSeqRef = useRef<number | null>(null);
+	useEffect(() => {
+		if (
+			!reviewMode ||
+			!activeEvidence ||
+			activeEvidence.source !== "question" ||
+			activeEvidence.questionIndex !== question.q ||
+			activeEvidence.scrollSeq <= 0
+		) {
+			return;
+		}
+		if (activeEvidence.scrollSeq === lastHandledSeqRef.current) return;
+		lastHandledSeqRef.current = activeEvidence.scrollSeq;
+		const target = findEvidenceElements(
+			fieldsetRef.current,
+			activeEvidence.id,
+		)[0];
+		target?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+	}, [reviewMode, activeEvidence, question.q]);
+
 	// Khung câu: review tô theo verdict (viền trong suốt, màu nằm ở viền trái
 	// + nền soft); take giữ selection cam như cũ.
 	const frameClass = verdict
@@ -166,14 +213,12 @@ export function QuizQuestionItem({
 			: "border-transparent bg-transparent";
 	return (
 		<fieldset
+			ref={fieldsetRef}
 			id={questionAnchorId(question.q)}
 			tabIndex={-1}
 			aria-label={`Câu ${question.number}`}
 			data-question={question.q}
 			data-verdict={verdict ?? undefined}
-			// disabled fieldset chặn radio + cloze input của câu mà không cần
-			// đụng vào widget trong @teacher-os/ui (ClozeStemText/PinOverlay).
-			disabled={reviewMode}
 			className={cn(
 				"scroll-mt-24 rounded-md border px-3 py-2.5 text-sm transition-colors focus-visible:outline-none",
 				frameClass,
@@ -183,126 +228,166 @@ export function QuizQuestionItem({
 				reviewMode && current && "outline-2 outline-primary outline-offset-2",
 			)}
 		>
-			<div className="leading-[1.6]">
-				<strong className="font-semibold">{question.number}.</strong>{" "}
-				{verdict && review && <QuizReviewChip info={review} />}{" "}
-				{choiceRows.length === 0 ? (
-					<ClozeStemText
-						stem={question.stem}
-						typeId={type}
-						number={question.number}
-						value={value}
-						onChange={(next) => onAnswer(question.q, next)}
-						verdict={reviewMode ? review?.verdict : undefined}
-					/>
-				) : (
-					(() => {
-						const tableRef =
-							type === "summary" ||
-							type === "fill_blank" ||
-							type === "tablecomp"
-								? parseTableStem(question.stem)
-								: null;
-						if (!tableRef) return question.stem;
-						const titles =
-							tableRef.rowTitle || tableRef.colTitle
-								? ` ${tableRef.rowTitle} / ${tableRef.colTitle}`
-								: "";
-						return `Hàng ${tableRef.row} — Cột ${tableRef.col}:${titles}`;
-					})()
-				)}
-			</div>
-			{choiceRows.length > 0 && (
-				<div
-					role="radiogroup"
-					aria-label={`Câu ${question.number}`}
-					className={cn(
-						"mt-2 flex gap-1.5",
-						pillOnly ? "flex-wrap" : "flex-col",
+			{/* Tách inner fieldset disabled chỉ bọc phần bài làm (stem + choices)
+				để giữ các nút dẫn chứng trong QuizReviewItem bấm được (#1244). */}
+			<fieldset disabled={reviewMode} className="m-0 min-w-0 border-0 p-0">
+				<div className="leading-[1.6]">
+					<strong className="font-semibold">{question.number}.</strong>{" "}
+					{verdict && review && <QuizReviewChip info={review} />}{" "}
+					{choiceRows.length === 0 ? (
+						<ClozeStemText
+							stem={question.stem}
+							typeId={type}
+							number={question.number}
+							value={value}
+							onChange={(next) => onAnswer(question.q, next)}
+							verdict={reviewMode ? review?.verdict : undefined}
+							evidenceHighlights={questionHighlights}
+							activeEvidence={activeEvidence}
+						/>
+					) : (
+						(() => {
+							const tableRef =
+								type === "summary" ||
+								type === "fill_blank" ||
+								type === "tablecomp"
+									? parseTableStem(question.stem)
+									: null;
+							if (!tableRef) {
+								return renderHighlightedQuestionText(
+									question.stem,
+									questionHighlights,
+									activeEvidence,
+								);
+							}
+							const titles =
+								tableRef.rowTitle || tableRef.colTitle ? (
+									<>
+										{" "}
+										{renderHighlightedQuestionText(
+											`${tableRef.rowTitle} / ${tableRef.colTitle}`,
+											questionHighlights,
+											activeEvidence,
+										)}
+									</>
+								) : (
+									""
+								);
+							return (
+								<>
+									Hàng {tableRef.row} — Cột {tableRef.col}:{titles}
+								</>
+							);
+						})()
 					)}
-				>
-					{choiceRows.map((row) => {
-						const selected = value === row.value;
-						const rv =
-							reviewMode && review
-								? choiceRowReview(review, selected, row.value)
-								: null;
-						return (
-							<label
-								key={row.value}
-								className={cn(
-									"items-center gap-2 rounded-md border px-2.5 py-1.5 transition-colors",
-									reviewMode ? "cursor-default" : "cursor-pointer",
-									// Pill thuần (T/F/NG): nút mono nhỏ theo design Exam;
-									// chọn = nền sunk + chữ cam, viền trong suốt để không
-									// đè border-state của rounded-md border border-input bg-transparent.
-									pillOnly &&
-										cn(
-											"inline-flex font-mono text-[10px] uppercase tracking-[0.08em]",
-											rv
-												? rv.rowClass
-												: selected
-													? "border-transparent bg-muted font-medium text-primary"
-													: "rounded-md border border-input bg-transparent hover:text-primary",
-										),
-									// MCQ/heading: hàng full-width, chữ thường.
-									!pillOnly &&
-										cn(
-											"flex",
-											rv
-												? rv.rowClass
-												: selected
-													? "border-transparent bg-muted text-primary"
-													: "rounded-md border border-input bg-transparent",
-											!reviewMode && !rv && !selected && "hover:border-primary",
-										),
-								)}
-							>
-								<input
-									type="radio"
-									name={`quiz-q-${question.q}`}
-									value={row.value}
-									checked={selected}
-									onChange={() => onAnswer(question.q, row.value)}
+				</div>
+				{choiceRows.length > 0 && (
+					<div
+						role="radiogroup"
+						aria-label={`Câu ${question.number}`}
+						className={cn(
+							"mt-2 flex gap-1.5",
+							pillOnly ? "flex-wrap" : "flex-col",
+						)}
+					>
+						{choiceRows.map((row) => {
+							const selected = value === row.value;
+							const rv =
+								reviewMode && review
+									? choiceRowReview(review, selected, row.value)
+									: null;
+							return (
+								<label
+									key={row.value}
 									className={cn(
-										"size-4 shrink-0",
-										rv ? rv.accent : "accent-hot",
-									)}
-								/>
-								{row.label && (
-									<span className="w-5 shrink-0 text-center font-medium font-mono text-muted-foreground">
-										{row.label}
-									</span>
-								)}
-								<span
-									className={cn(
-										selected && "font-medium",
-										rv ? rv.textClass : !selected && "text-foreground",
+										"items-center gap-2 rounded-md border px-2.5 py-1.5 transition-colors",
+										reviewMode ? "cursor-default" : "cursor-pointer",
+										pillOnly &&
+											cn(
+												"inline-flex font-mono text-[10px] uppercase tracking-[0.08em]",
+												rv
+													? rv.rowClass
+													: selected
+														? "border-transparent bg-muted font-medium text-primary"
+														: "rounded-md border border-input bg-transparent hover:text-primary",
+											),
+										!pillOnly &&
+											cn(
+												"flex",
+												rv
+													? rv.rowClass
+													: selected
+														? "border-transparent bg-muted text-primary"
+														: "rounded-md border border-input bg-transparent",
+												!reviewMode &&
+													!rv &&
+													!selected &&
+													"hover:border-primary",
+											),
 									)}
 								>
-									{row.text}
-								</span>
-								{rv?.mark && (
-									<span className="ml-auto inline-flex shrink-0 items-center gap-1 font-mono text-[10px] uppercase tracking-[0.08em]">
-										<VerdictIcon
-											verdict={
-												rv.mark === "key" || rv.mark === "check"
-													? "correct"
-													: (verdict ?? "skipped")
-											}
-											className="size-3"
-										/>
-										{rv.mark === "you" &&
-											(review?.selectedMarkLabel ?? "Bạn chọn")}
-										{rv.mark === "key" && "Đáp án đúng"}
+									<input
+										type="radio"
+										name={`quiz-q-${question.q}`}
+										value={row.value}
+										checked={selected}
+										onChange={() => onAnswer(question.q, row.value)}
+										className={cn(
+											"size-4 shrink-0",
+											rv ? rv.accent : "accent-hot",
+										)}
+									/>
+									{row.label && (
+										<span className="w-5 shrink-0 text-center font-medium font-mono text-muted-foreground">
+											{row.label}
+										</span>
+									)}
+									<span
+										className={cn(
+											selected && "font-medium",
+											rv ? rv.textClass : !selected && "text-foreground",
+										)}
+									>
+										{renderHighlightedQuestionText(
+											row.text,
+											questionHighlights,
+											activeEvidence,
+										)}
 									</span>
-								)}
-							</label>
-						);
-					})}
-				</div>
+									{rv?.mark && (
+										<span className="ml-auto inline-flex shrink-0 items-center gap-1 font-mono text-[10px] uppercase tracking-[0.08em]">
+											<VerdictIcon
+												verdict={
+													rv.mark === "key" || rv.mark === "check"
+														? "correct"
+														: (verdict ?? "skipped")
+												}
+												className="size-3"
+											/>
+											{rv.mark === "you" &&
+												(review?.selectedMarkLabel ?? "Bạn chọn")}
+											{rv.mark === "key" && "Đáp án đúng"}
+										</span>
+									)}
+								</label>
+							);
+						})}
+					</div>
+				)}
+			</fieldset>
+			{reviewMode && review && (
+				<QuizReviewItem
+					info={
+						review.questionIndex === undefined
+							? {
+									...review,
+									questionIndex: question.q,
+									questionNumber: question.number,
+								}
+							: review
+					}
+				/>
 			)}
-			{reviewMode && review && <QuizReviewItem info={review} />}
 		</fieldset>
 	);
 }

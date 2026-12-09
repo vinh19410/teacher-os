@@ -19,13 +19,95 @@ import {
 	VerdictIcon,
 } from "@teacher-os/ui/components/quiz/quiz-verdict";
 import {
+	type ActiveEvidenceFocus,
+	type EvidenceHighlightTarget,
+	evidenceSpanId,
+	findEvidenceElements,
+	type ResolvedEvidenceSpan,
+	resolveEvidenceSpans,
+	splitLeafWithAnnotationsAndEvidence,
+} from "@teacher-os/ui/lib/evidence-highlights";
+import {
 	formatInlineBankOptionLabel,
 	type InlineHtmlNode,
 	type ParsedInlineInstruction,
 } from "@teacher-os/ui/lib/inline-instruction";
 import { RICH_TEXT_CONTENT_CLASSES } from "@teacher-os/ui/lib/rich-text-content-classes";
 import { cn } from "@teacher-os/ui/lib/utils";
-import { Fragment, type ReactNode } from "react";
+import { Fragment, type ReactNode, useEffect, useMemo, useRef } from "react";
+
+const INLINE_BLOCK_TAGS = new Set([
+	"p",
+	"h2",
+	"h3",
+	"h4",
+	"li",
+	"blockquote",
+	"pre",
+	"tr",
+	"th",
+	"td",
+]);
+const EMPTY_ANNOTATION_ENDS = new Map<string, number>();
+const EMPTY_EVIDENCE_ENDS = new Map<string, number>();
+
+function buildInlineEvidenceModel(
+	nodes: readonly InlineHtmlNode[],
+	targets: readonly EvidenceHighlightTarget[],
+): {
+	spans: ResolvedEvidenceSpan[];
+	leafRanges: WeakMap<InlineHtmlNode, { start: number; end: number }>;
+} {
+	const leafRanges = new WeakMap<
+		InlineHtmlNode,
+		{ start: number; end: number }
+	>();
+	if (targets.length === 0) {
+		return { spans: [], leafRanges };
+	}
+	const chunks: string[] = [];
+	const blockBreakOffsets = new Set<number>();
+	let cursor = 0;
+	let pendingBreak = false;
+
+	const recordBreak = () => {
+		if (cursor > 0) {
+			pendingBreak = true;
+		}
+	};
+
+	const walk = (list: readonly InlineHtmlNode[]) => {
+		for (const node of list) {
+			if (node.kind === "text") {
+				if (node.text.length === 0) continue;
+				if (pendingBreak) {
+					blockBreakOffsets.add(cursor);
+					pendingBreak = false;
+				}
+				const start = cursor;
+				cursor += node.text.length;
+				chunks.push(node.text);
+				leafRanges.set(node, { start, end: cursor });
+				continue;
+			}
+			if (node.kind === "slot" || node.tag === "br" || node.tag === "hr") {
+				recordBreak();
+				continue;
+			}
+			const isBlock = INLINE_BLOCK_TAGS.has(node.tag);
+			if (isBlock) recordBreak();
+			walk(node.children);
+			if (isBlock) recordBreak();
+		}
+	};
+
+	walk(nodes);
+	const canonicalText = chunks.join("");
+	const spans = resolveEvidenceSpans(canonicalText, targets, {
+		blockBreakOffsets,
+	});
+	return { spans, leafRanges };
+}
 
 const MAX_INLINE_INPUT_WIDTH_CH = 36;
 
@@ -186,6 +268,9 @@ interface RenderContext {
 	currentQuestion: number | null;
 	reviewMode: boolean;
 	review?: Record<number, QuizReviewInfo>;
+	resolvedSpans: readonly ResolvedEvidenceSpan[];
+	leafRanges: WeakMap<InlineHtmlNode, { start: number; end: number }>;
+	activeEvidence: ActiveEvidenceFocus | null;
 }
 
 function renderInlineNodes(
@@ -201,7 +286,46 @@ function renderInlineNodes(
 		idx += 1;
 
 		if (node.kind === "text") {
-			rendered.push(<Fragment key={key}>{node.text}</Fragment>);
+			const leafRange = ctx.leafRanges.get(node);
+			if (!leafRange || ctx.resolvedSpans.length === 0) {
+				rendered.push(<Fragment key={key}>{node.text}</Fragment>);
+				continue;
+			}
+			const slices = splitLeafWithAnnotationsAndEvidence(
+				{ start: leafRange.start, end: leafRange.end, text: node.text },
+				[],
+				ctx.resolvedSpans,
+				EMPTY_ANNOTATION_ENDS,
+				EMPTY_EVIDENCE_ENDS,
+			);
+			rendered.push(
+				<Fragment key={key}>
+					{slices.map((slice) => {
+						if (slice.evidences.length === 0) {
+							return (
+								<Fragment key={`${key}-t-${slice.start}`}>
+									{slice.text}
+								</Fragment>
+							);
+						}
+						const idsAttr = slice.evidences.map((ev) => ev.id).join(" ");
+						const isActive = Boolean(
+							ctx.activeEvidence &&
+								slice.evidences.some((ev) => ev.id === ctx.activeEvidence?.id),
+						);
+						return (
+							<mark
+								key={`${key}-ev-${slice.start}`}
+								className="evidence-hl"
+								data-evidence-ids={idsAttr}
+								data-active={isActive ? "true" : undefined}
+							>
+								{slice.text}
+							</mark>
+						);
+					})}
+				</Fragment>,
+			);
 			continue;
 		}
 
@@ -324,6 +448,7 @@ export function QuizInlineInstruction({
 	review,
 }: QuizInlineInstructionProps) {
 	const reviewMode = mode === "review";
+	const inlineContainerRef = useRef<HTMLDivElement>(null);
 	const questionsByQ = new Map<
 		number,
 		Pick<QuizPartQuestion, "q" | "number">
@@ -341,9 +466,61 @@ export function QuizInlineInstruction({
 				)
 			: [];
 
+	const { inlineQuestionHighlights, activeEvidence } = useMemo(() => {
+		const targets: EvidenceHighlightTarget[] = [];
+		let active: ActiveEvidenceFocus | null = null;
+		if (reviewMode && review) {
+			for (const question of questions) {
+				if (!parsed.boundQuestionQs.has(question.q)) continue;
+				const info = review[question.q];
+				if (!info) continue;
+				if (!active && info.activeEvidence) {
+					active = info.activeEvidence;
+				}
+				info.explanationRefs?.forEach((ref, refIndex) => {
+					if (ref.source !== "question") return;
+					targets.push({
+						id: evidenceSpanId("question", question.q, refIndex),
+						questionIndex: question.q,
+						questionNumber: question.number,
+						quote: ref.quote,
+						source: "question",
+					});
+				});
+			}
+		}
+		return { inlineQuestionHighlights: targets, activeEvidence: active };
+	}, [reviewMode, review, questions, parsed.boundQuestionQs]);
+
+	const inlineEvidence = useMemo(
+		() => buildInlineEvidenceModel(parsed.nodes, inlineQuestionHighlights),
+		[parsed.nodes, inlineQuestionHighlights],
+	);
+	const lastHandledSeqRef = useRef<number | null>(null);
+
+	useEffect(() => {
+		if (
+			!reviewMode ||
+			!activeEvidence ||
+			activeEvidence.source !== "question" ||
+			!parsed.boundQuestionQs.has(activeEvidence.questionIndex) ||
+			activeEvidence.scrollSeq <= 0
+		) {
+			return;
+		}
+		if (activeEvidence.scrollSeq === lastHandledSeqRef.current) return;
+		lastHandledSeqRef.current = activeEvidence.scrollSeq;
+		const target = findEvidenceElements(
+			inlineContainerRef.current,
+			activeEvidence.id,
+		)[0];
+		target?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+	}, [reviewMode, activeEvidence, parsed.boundQuestionQs]);
+
 	return (
 		<>
 			<div
+				ref={inlineContainerRef}
 				data-testid="quiz-inline-instruction"
 				className={cn(
 					parsed.isHtml ? RICH_TEXT_CONTENT_CLASSES : "whitespace-pre-line",
@@ -359,6 +536,9 @@ export function QuizInlineInstruction({
 					currentQuestion,
 					reviewMode,
 					review,
+					resolvedSpans: inlineEvidence.spans,
+					leafRanges: inlineEvidence.leafRanges,
+					activeEvidence,
 				})}
 			</div>
 
@@ -377,8 +557,10 @@ export function QuizInlineInstruction({
 							return (
 								<div
 									key={question.q}
+									tabIndex={-1}
+									data-inline-review-q={question.q}
 									className={cn(
-										"rounded-md px-3 py-2 text-sm",
+										"scroll-mt-24 rounded-md px-3 py-2 text-sm focus-visible:outline-none",
 										VERDICT_BLOCK_CLASSES[info.verdict],
 									)}
 								>
@@ -388,7 +570,17 @@ export function QuizInlineInstruction({
 										</strong>
 										<QuizReviewChip info={info} />
 									</div>
-									<QuizReviewItem info={info} />
+									<QuizReviewItem
+										info={
+											info.questionIndex === undefined
+												? {
+														...info,
+														questionIndex: question.q,
+														questionNumber: question.number,
+													}
+												: info
+										}
+									/>
 								</div>
 							);
 						})}

@@ -1,5 +1,13 @@
 import { RichTextBody } from "@teacher-os/ui/components/assignments/rich-text-body";
 import {
+	type ActiveEvidenceFocus,
+	computeLastEvidenceEndById,
+	type EvidenceHighlightTarget,
+	findEvidenceElements,
+	resolveEvidenceSpans,
+	splitLeafWithAnnotationsAndEvidence,
+} from "@teacher-os/ui/lib/evidence-highlights";
+import {
 	applyHighlightSpan,
 	buildPassageModel,
 	computeLastSegmentEndById,
@@ -11,12 +19,18 @@ import {
 	readDomSelectionRange,
 	removeHighlightRange,
 	snapPassageSpan,
-	splitLeafByAnnotations,
 	upsertNoteSpan,
 } from "@teacher-os/ui/lib/reading-annotations";
 import { RICH_TEXT_CONTENT_CLASSES } from "@teacher-os/ui/lib/rich-text-content-classes";
 import { cn } from "@teacher-os/ui/lib/utils";
-import { Eraser, Highlighter, StickyNote, Trash2, X } from "lucide-react";
+import {
+	Eraser,
+	Highlighter,
+	Sparkles,
+	StickyNote,
+	Trash2,
+	X,
+} from "lucide-react";
 import {
 	createElement,
 	Fragment,
@@ -196,10 +210,16 @@ export function AnnotatableReadingPassage({
 	passage,
 	annotations,
 	beforeContent,
+	evidenceHighlights = [],
+	activeEvidence = null,
+	onSelectEvidenceQuestion,
 }: {
 	passage: string;
 	annotations: ReadingAnnotationConfig;
 	beforeContent?: ReactNode;
+	evidenceHighlights?: readonly EvidenceHighlightTarget[];
+	activeEvidence?: ActiveEvidenceFocus | null;
+	onSelectEvidenceQuestion?: (questionIndex: number) => void;
 }) {
 	const { mode, items, onChange } = annotations;
 	const isEdit = mode === "edit";
@@ -209,6 +229,8 @@ export function AnnotatableReadingPassage({
 	const draggingRef = useRef(false);
 	const selectionTimerRef = useRef<number | null>(null);
 	const overlayRef = useRef<ActiveOverlay>(null);
+	const pendingScrollSeqRef = useRef<number | null>(null);
+	const lastHandledSeqRef = useRef(0);
 
 	const [overlay, setOverlay] = useState<ActiveOverlay>(null);
 	const [panelOpen, setPanelOpen] = useState(false);
@@ -216,6 +238,7 @@ export function AnnotatableReadingPassage({
 	const [activeHighlightId, setActiveHighlightId] = useState<string | null>(
 		null,
 	);
+	const [evidenceVisible, setEvidenceVisible] = useState(true);
 	overlayRef.current = overlay;
 
 	const isBrowserDom =
@@ -233,6 +256,48 @@ export function AnnotatableReadingPassage({
 		() => computeLastSegmentEndById(model.nodes, normalized),
 		[model.nodes, normalized],
 	);
+	const evidenceSpans = useMemo(
+		() =>
+			evidenceHighlights.length > 0
+				? resolveEvidenceSpans(model.canonicalText, evidenceHighlights, {
+						blockBreakOffsets: model.blockBreakOffsets,
+					})
+				: [],
+		[model.canonicalText, model.blockBreakOffsets, evidenceHighlights],
+	);
+	const lastEvidenceEnds = useMemo(
+		() =>
+			evidenceVisible && evidenceSpans.length > 0
+				? computeLastEvidenceEndById(model.nodes, evidenceSpans)
+				: new Map<string, number>(),
+		[model.nodes, evidenceVisible, evidenceSpans],
+	);
+
+	useEffect(() => {
+		if (
+			!activeEvidence ||
+			activeEvidence.source !== "passage" ||
+			activeEvidence.scrollSeq <= 0
+		) {
+			return;
+		}
+		if (activeEvidence.scrollSeq !== lastHandledSeqRef.current) {
+			pendingScrollSeqRef.current = activeEvidence.scrollSeq;
+			lastHandledSeqRef.current = activeEvidence.scrollSeq;
+			if (!evidenceVisible) {
+				setEvidenceVisible(true);
+				return;
+			}
+		}
+		if (!evidenceVisible) return;
+		if (pendingScrollSeqRef.current === null) return;
+		const target = findEvidenceElements(
+			passageRef.current,
+			activeEvidence.id,
+		)[0];
+		pendingScrollSeqRef.current = null;
+		target?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+	}, [activeEvidence, evidenceVisible]);
 
 	const clearSelectionTimer = useCallback(() => {
 		if (selectionTimerRef.current !== null && typeof window !== "undefined") {
@@ -686,19 +751,93 @@ export function AnnotatableReadingPassage({
 		return nodes.map((node, idx) => {
 			const key = `${keyPrefix}-${idx}`;
 			if (node.kind === "text") {
-				const slices = splitLeafByAnnotations(
+				const slices = splitLeafWithAnnotationsAndEvidence(
 					node,
 					normalized,
+					evidenceVisible ? evidenceSpans : [],
 					lastSegmentEnds,
+					lastEvidenceEnds,
 				);
+				const renderEvidenceBadges = (
+					endingEvidences: (typeof slices)[number]["endingEvidences"],
+				) =>
+					endingEvidences.map((ev) =>
+						insideAnchor ? (
+							// biome-ignore lint/a11y/useSemanticElements: interactive <button> cannot be nested inside <a>
+							<span
+								key={`${ev.id}-badge`}
+								role="button"
+								tabIndex={0}
+								data-reading-ui="true"
+								data-testid="evidence-question-badge"
+								data-question={ev.questionIndex}
+								aria-label={`Đi tới giải thích Câu ${ev.questionNumber}`}
+								onClick={(e) => {
+									e.preventDefault();
+									e.stopPropagation();
+									onSelectEvidenceQuestion?.(ev.questionIndex);
+								}}
+								onKeyDown={(e) => {
+									if (e.key === "Enter" || e.key === " ") {
+										e.preventDefault();
+										e.stopPropagation();
+										onSelectEvidenceQuestion?.(ev.questionIndex);
+									}
+								}}
+								className="ml-1 inline-flex cursor-pointer select-none items-center rounded-full border border-evidence-highlight-border bg-background px-1.5 py-0.5 align-middle font-mono font-semibold text-[10px] text-foreground hover:bg-accent focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
+							>
+								Câu {ev.questionNumber}
+							</span>
+						) : (
+							<button
+								key={`${ev.id}-badge`}
+								type="button"
+								data-reading-ui="true"
+								data-testid="evidence-question-badge"
+								data-question={ev.questionIndex}
+								aria-label={`Đi tới giải thích Câu ${ev.questionNumber}`}
+								onClick={(e) => {
+									e.preventDefault();
+									e.stopPropagation();
+									onSelectEvidenceQuestion?.(ev.questionIndex);
+								}}
+								className="ml-1 inline-flex select-none items-center rounded-full border border-evidence-highlight-border bg-background px-1.5 py-0.5 align-middle font-mono font-semibold text-[10px] text-foreground hover:bg-accent focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
+							>
+								Câu {ev.questionNumber}
+							</button>
+						),
+					);
 				return (
 					<Fragment key={key}>
 						{slices.map((slice) => {
 							const ann = slice.annotation;
+							const hasEvidence = slice.evidences.length > 0;
+							const evIdsAttr = hasEvidence
+								? slice.evidences.map((ev) => ev.id).join(" ")
+								: undefined;
+							const isEvActive = Boolean(
+								activeEvidence &&
+									slice.evidences.some((ev) => ev.id === activeEvidence.id),
+							);
+
 							if (!ann) {
+								if (!hasEvidence) {
+									return (
+										<Fragment key={`${key}-t-${slice.start}`}>
+											{slice.text}
+										</Fragment>
+									);
+								}
 								return (
-									<Fragment key={`${key}-t-${slice.start}`}>
-										{slice.text}
+									<Fragment key={`${key}-ev-${slice.start}`}>
+										<mark
+											className="evidence-hl"
+											data-evidence-ids={evIdsAttr}
+											data-active={isEvActive ? "true" : undefined}
+										>
+											{slice.text}
+										</mark>
+										{renderEvidenceBadges(slice.endingEvidences)}
 									</Fragment>
 								);
 							}
@@ -714,6 +853,9 @@ export function AnnotatableReadingPassage({
 									<mark
 										data-highlight-id={ann.id}
 										data-has-note={hasNote ? "true" : undefined}
+										data-evidence-overlap={hasEvidence ? "true" : undefined}
+										data-evidence-ids={evIdsAttr}
+										data-active={isEvActive ? "true" : undefined}
 										tabIndex={0}
 										// biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: <mark className="reading-hl"> must remain the highlight element and focus() target
 										role="button"
@@ -727,7 +869,7 @@ export function AnnotatableReadingPassage({
 									>
 										{slice.text}
 									</mark>
-									{slice.isLastSegment &&
+									{slice.isLastAnnotationSegment &&
 										hasNote &&
 										(insideAnchor ? (
 											// biome-ignore lint/a11y/useSemanticElements: interactive <button> cannot be nested inside <a>
@@ -759,6 +901,7 @@ export function AnnotatableReadingPassage({
 												<StickyNote aria-hidden="true" className="size-3" />
 											</button>
 										))}
+									{renderEvidenceBadges(slice.endingEvidences)}
 								</Fragment>
 							);
 						})}
@@ -838,6 +981,23 @@ export function AnnotatableReadingPassage({
 				Bài đọc
 			</p>
 			<div className="flex flex-wrap items-center gap-1.5">
+				{evidenceSpans.length > 0 && (
+					<button
+						type="button"
+						data-testid="toggle-evidence-highlights"
+						aria-pressed={evidenceVisible}
+						onClick={() => setEvidenceVisible((prev) => !prev)}
+						className={cn(
+							"inline-flex items-center gap-1.5 rounded-md border px-2 py-1 font-medium text-xs transition-colors focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none",
+							evidenceVisible
+								? "border-evidence-highlight-border bg-evidence-highlight text-foreground"
+								: "border-input bg-background text-muted-foreground hover:bg-accent hover:text-foreground",
+						)}
+					>
+						<Sparkles aria-hidden="true" className="size-3.5" />
+						<span>Dẫn chứng đáp án</span>
+					</button>
+				)}
 				{showNotesToggle && (
 					<button
 						type="button"
