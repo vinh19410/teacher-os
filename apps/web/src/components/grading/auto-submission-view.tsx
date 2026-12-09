@@ -19,9 +19,14 @@ import { scrollToQuestion } from "@teacher-os/ui/components/quiz/quiz-question-i
 import type { QuizReviewInfo } from "@teacher-os/ui/components/quiz/quiz-review-item";
 import { ShadowingSummaryPanel } from "@teacher-os/ui/components/quiz/shadowing-summary-panel";
 import { TranscriptBody } from "@teacher-os/ui/components/quiz/transcript-body";
+import {
+	type ActiveEvidenceFocus,
+	buildAttemptEvidenceTargets,
+	openAndScrollToQuestionReview,
+} from "@teacher-os/ui/lib/evidence-highlights";
 import { cn } from "@teacher-os/ui/lib/utils";
 import { Loader2 } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Card } from "@/components/ui/card";
 import { gradingAudioUrl } from "@/lib/repos/grading";
 
@@ -41,13 +46,30 @@ export function AutoSubmissionView({
 	const [currentQuestion, setCurrentQuestion] = useState<number | null>(null);
 	const [audioError, setAudioError] = useState(false);
 	const [audioRetry, setAudioRetry] = useState(0);
+	const [activeEvidence, setActiveEvidence] =
+		useState<ActiveEvidenceFocus | null>(null);
+	const evidenceSeqRef = useRef(0);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: reset local state when viewing a different attempt
 	useEffect(() => {
 		setCurrentQuestion(null);
 		setAudioError(false);
 		setAudioRetry(0);
+		setActiveEvidence(null);
 	}, [submission.attemptId]);
+
+	const handleFocusEvidence = useCallback(
+		(focus: Omit<ActiveEvidenceFocus, "scrollSeq">) => {
+			evidenceSeqRef.current += 1;
+			setActiveEvidence({ ...focus, scrollSeq: evidenceSeqRef.current });
+		},
+		[],
+	);
+
+	const handleSelectEvidenceQuestion = useCallback((q: number) => {
+		setCurrentQuestion(q);
+		openAndScrollToQuestionReview(q, scrollToQuestion);
+	}, []);
 
 	const hasAudio = submission.detail.hasAudio === true;
 	const baseAudioSrc = hasAudio ? gradingAudioUrl(submission.attemptId) : null;
@@ -84,6 +106,10 @@ export function AutoSubmissionView({
 		[submission.questions],
 	);
 
+	const { passageTargets, transcriptTargets } = useMemo(
+		() => buildAttemptEvidenceTargets(submission.questions),
+		[submission.questions],
+	);
 	const explanationGenerating = submission.explanationStatus === "generating";
 	const review = useMemo<Record<number, QuizReviewInfo>>(
 		() =>
@@ -98,15 +124,28 @@ export function AutoSubmissionView({
 						note: submission.detail.note,
 						answerLabel: TEACHER_ANSWER_LABEL,
 						selectedMarkLabel: "Học viên chọn",
+						questionIndex: index,
+						questionNumber: index + 1,
+						activeEvidence,
+						onFocusEvidence: handleFocusEvidence,
 						...(question.explanation
 							? { explanation: question.explanation }
 							: explanationGenerating
 								? { explanationGenerating: true }
 								: {}),
+						...(question.explanationRefs && question.explanationRefs.length > 0
+							? { explanationRefs: question.explanationRefs }
+							: {}),
 					},
 				]),
 			),
-		[explanationGenerating, submission.questions, submission.detail.note],
+		[
+			explanationGenerating,
+			submission.questions,
+			submission.detail.note,
+			activeEvidence,
+			handleFocusEvidence,
+		],
 	);
 
 	const verdicts = useMemo<Record<number, QuizVerdict>>(
@@ -320,6 +359,7 @@ export function AutoSubmissionView({
 				)}
 				<Card className="min-w-0 overflow-hidden p-4 sm:p-6">
 					<QuizPaper
+						key={submission.attemptId}
 						detail={submission.detail}
 						parts={parts}
 						answers={answers}
@@ -336,6 +376,11 @@ export function AutoSubmissionView({
 							setAudioRetry((count) => count + 1);
 						}}
 						transcript={submission.transcript}
+						activeEvidence={activeEvidence}
+						onFocusEvidence={handleFocusEvidence}
+						onSelectEvidenceQuestion={handleSelectEvidenceQuestion}
+						passageEvidenceTargets={passageTargets}
+						transcriptEvidenceTargets={transcriptTargets}
 					/>
 				</Card>
 				<div className="overflow-hidden rounded-xl border bg-card [&>footer]:static [&>footer]:border-t-0">

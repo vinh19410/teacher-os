@@ -3892,6 +3892,24 @@ export const QUIZ_EXPLANATION_STATUSES = [
 ] as const;
 export type QuizExplanationStatus = (typeof QUIZ_EXPLANATION_STATUSES)[number];
 
+export const QUIZ_EXPLANATION_REF_SOURCES = [
+	"passage",
+	"transcript",
+	"question",
+] as const;
+export type QuizExplanationRefSource =
+	(typeof QUIZ_EXPLANATION_REF_SOURCES)[number];
+export const QUIZ_EXPLANATION_REF_QUOTE_MAX = 240;
+export const QUIZ_EXPLANATION_REFS_MAX = 3;
+
+export const quizExplanationRefSchema = z
+	.object({
+		quote: z.string().trim().min(1).max(QUIZ_EXPLANATION_REF_QUOTE_MAX),
+		source: z.enum(QUIZ_EXPLANATION_REF_SOURCES),
+	})
+	.strict();
+export type QuizExplanationRef = z.infer<typeof quizExplanationRefSchema>;
+
 /**
  * GET /api/student/attempts/:attemptId/detail — review đầy đủ: paper render
  * từ snapshot (stem/opts/pin) + key/alts/verdict/đáp án học viên per câu +
@@ -3919,6 +3937,11 @@ export const quizAttemptDetailSchema = quizAttemptSummarySchema
 					 * bao giờ có field này. Server chỉ gửi key khi câu có giải
 					 * thích — optional để bundle cũ/payload cũ không vỡ. */
 					explanation: z.string().optional(),
+					/** Cụm từ tiếng Anh dẫn chứng đã được server kiểm chứng (chỉ phát khi `?includeRefs=1`). */
+					explanationRefs: z
+						.array(quizExplanationRefSchema)
+						.max(QUIZ_EXPLANATION_REFS_MAX)
+						.optional(),
 				})
 				.strict(),
 		),
@@ -3934,6 +3957,10 @@ export const teacherAutoSubmissionQuestionSchema = studentQuizQuestionSchema
 		verdict: z.enum(QUIZ_VERDICTS),
 		answer: z.string().nullable(),
 		explanation: z.string().optional(),
+		explanationRefs: z
+			.array(quizExplanationRefSchema)
+			.max(QUIZ_EXPLANATION_REFS_MAX)
+			.optional(),
 	})
 	.strict();
 export type TeacherAutoSubmissionQuestion = z.infer<

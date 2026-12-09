@@ -334,4 +334,92 @@ describe("AutoSubmissionView (#978)", () => {
 		expect(screen.queryByTestId("shadowing-submission-list")).toBeNull();
 		expect(screen.getByText("Legacy MCQ Question")).toBeTruthy();
 	});
+
+	it("renders passage evidence highlights + ref chips and jumps bidirectionally on click", () => {
+		const origScroll = HTMLElement.prototype.scrollIntoView;
+		HTMLElement.prototype.scrollIntoView = () => undefined;
+		try {
+			const { container, rerender } = render(
+				<AutoSubmissionView
+					submission={makeAutoSubmission({
+						attemptId: "att-ev-1",
+						skill: "reading",
+						detail: {
+							skill: "reading",
+							type: "mcq",
+							band: "6.5",
+							intro: "",
+							prompt: "",
+							passage:
+								"<p>Realistic sounds such as the click of a door may be modified in comedy.</p>",
+							cueTopic: "",
+							cuePoints: "",
+							audioName: "",
+							imageUrl: "",
+							optionBank: [],
+							note: "",
+						},
+						questions: [
+							{
+								stem: "Why are door clicks modified?",
+								opts: ["To surprise friends", "To manipulate audience mood"],
+								type: "mcq",
+								pin: null,
+								key: "B",
+								alts: "",
+								verdict: "correct",
+								answer: "B",
+								explanation:
+									'Cụm "click of a door may be modified" chứng minh tác dụng.',
+								explanationRefs: [
+									{
+										quote: "click of a door may be modified",
+										source: "passage",
+									},
+								],
+							},
+						],
+						items: [{ verdict: "correct", key: "B", answer: "B" }],
+						correctCount: 1,
+						wrongCount: 0,
+						skippedCount: 0,
+						totalCount: 1,
+					})}
+				/>,
+			);
+
+			const refBtn = screen.getByTestId(
+				"quiz-review-evidence-ref",
+			) as HTMLButtonElement;
+			expect(refBtn.disabled).toBe(false);
+			fireEvent.click(refBtn);
+
+			const activeMark = container.querySelector(
+				'mark.evidence-hl[data-active="true"]',
+			);
+			expect(activeMark?.textContent).toBe("click of a door may be modified");
+
+			const detailsEl = screen.getByTestId(
+				"quiz-review-explanation",
+			) as HTMLDetailsElement;
+			expect(detailsEl.open).toBe(false);
+			const badge = screen.getByTestId("evidence-question-badge");
+			fireEvent.click(badge);
+			expect(detailsEl.open).toBe(true);
+
+			// Chuyển attemptId khác → activeEvidence reset sạch sẽ
+			rerender(
+				<AutoSubmissionView
+					submission={makeAutoSubmission({
+						attemptId: "att-ev-2",
+					})}
+				/>,
+			);
+			expect(
+				container.querySelector('mark.evidence-hl[data-active="true"]'),
+			).toBeNull();
+		} finally {
+			HTMLElement.prototype.scrollIntoView = origScroll;
+		}
+	});
 });

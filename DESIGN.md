@@ -109,6 +109,15 @@ giấy trên nền trắng (shadcn neutral), hành động chính = mực đậm
   (`--verdict-*`); skipped = viền đứt `--border`, không thêm màu; đáp án đã chọn KHÔNG dùng
   `text-primary` ở review — tô theo verdict, hàng đáp án đúng có viền xanh + nhãn "Đáp án đúng";
   chip verdict kèm icon ✓/✗ đặt cạnh số câu. Take mode không có class verdict nào.
+- **Highlight dẫn chứng đáp án AI (`--evidence-highlight*`, #1244):** dùng bộ token teal mát
+  (`--evidence-highlight` `oklch(0.93 0.045 200)` light / `0.33 0.05 205` dark, `--evidence-highlight-active`
+  `0.87 0.08 200` / `0.42 0.07 205` — ≥ 4.5:1 với `--foreground`; `--evidence-highlight-border`
+  `0.52 0.085 205` / `0.74 0.11 200` — ≥ 3.0:1 với `--background`/`--card`) để phân biệt với highlight
+  vàng ấm cá nhân của học viên (`--reading-highlight`). Khi chồng lên `mark.reading-hl` dùng
+  `text-decoration: underline dashed` (`[data-evidence-overlap="true"]`) và `outline` khi active để giữ
+  nguyên `border-bottom` ghi chú học viên; badge `Câu N` (`data-reading-ui="true"`) luôn đặt làm sibling
+  bên ngoài `</mark>`, và `QuizQuestionItem`/`QuizMcqManyCard` tách `<fieldset disabled>` chỉ bọc stem/choices
+  để chip ref tiếng Anh bấm được hai chiều trên Student lẫn Teacher.
 - **Chi tiết lớp học viên (`/classes/$classId`, #389, #967, #998, #1010, #1013, #1023, #1026, #1027):** giữ nguyên khung shell phía trên `<Tabs>` theo design v2 (`StudentClass.tsx`:
   banner việc cần làm, header + badge trạng thái, thẻ thông tin `<dl>` gọn tối đa 4 mục (`Lịch`, `Hình thức`, `Giáo viên`, `Khai giảng`) không còn thanh footer tổng hợp,
   4 vòng ring `stroke-muted`/`stroke-primary`, segmented `Tabs` gồm 3 mục `Hành trình học` | `Bài tập` | `Tài liệu chung`, ẩn tab `Bạn cùng lớp`).

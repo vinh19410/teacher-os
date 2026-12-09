@@ -1,4 +1,4 @@
-import { htmlToPlainText } from "@teacher-os/api/rich-text";
+import { QUIZ_EXPLANATION_REF_SOURCES } from "@teacher-os/api/contracts";
 import {
 	normalizeGeneratedExplanations,
 	QUIZ_EXPLANATION_ERROR_CODES,
@@ -7,6 +7,7 @@ import {
 	type QuizExplanationPartInput,
 	type QuizExplanationPollResult,
 } from "./generator";
+import { extractCanonicalPlainText } from "./grounding";
 
 export const OPENAI_API_BASE = "https://api.openai.com/v1";
 export const DEFAULT_OPENAI_EXPLANATION_MODEL = "gpt-6-luna";
@@ -54,10 +55,25 @@ function buildJsonSchema() {
 					items: {
 						type: "object",
 						additionalProperties: false,
-						required: ["index", "explanation"],
+						required: ["index", "explanation", "refs"],
 						properties: {
 							index: { type: "integer" },
 							explanation: { type: "string" },
+							refs: {
+								type: "array",
+								items: {
+									type: "object",
+									additionalProperties: false,
+									required: ["quote", "source"],
+									properties: {
+										quote: { type: "string" },
+										source: {
+											type: "string",
+											enum: [...QUIZ_EXPLANATION_REF_SOURCES],
+										},
+									},
+								},
+							},
 						},
 					},
 				},
@@ -71,7 +87,7 @@ function formatQuestionBlock(
 ): string {
 	const lines = [
 		`- index=${q.index} (Câu ${q.number}${q.type ? `, dạng: ${q.type}` : ""}):`,
-		`  Đề câu hỏi: ${htmlToPlainText(q.stem) || "(không có nội dung riêng)"}`,
+		`  Đề câu hỏi: ${extractCanonicalPlainText(q.stem) || "(không có nội dung riêng)"}`,
 	];
 	if (q.opts && q.opts.length > 0) {
 		const optText = q.opts
@@ -100,15 +116,15 @@ function buildMessages(
 	if (input.title.trim()) {
 		sections.push(`Tiêu đề: ${input.title.trim()}`);
 	}
-	const plainIntro = htmlToPlainText(input.intro);
+	const plainIntro = extractCanonicalPlainText(input.intro);
 	if (plainIntro) {
 		sections.push(`Hướng dẫn đề:\n${plainIntro}`);
 	}
-	const plainPassage = htmlToPlainText(input.passage);
+	const plainPassage = extractCanonicalPlainText(input.passage);
 	if (plainPassage) {
 		sections.push(`BÀI ĐỌC:\n${plainPassage}`);
 	}
-	const plainTranscript = htmlToPlainText(input.transcript);
+	const plainTranscript = extractCanonicalPlainText(input.transcript);
 	if (plainTranscript) {
 		sections.push(`TRANSCRIPT BÀI NGHE:\n${plainTranscript}`);
 	}
@@ -122,7 +138,7 @@ function buildMessages(
 				const lines = [
 					`- Nhóm ${idx + 1} (${rangeLabel}, dạng: ${group.type})`,
 				];
-				const plainInstruction = htmlToPlainText(group.instruction);
+				const plainInstruction = extractCanonicalPlainText(group.instruction);
 				if (plainInstruction) {
 					lines.push(`  Hướng dẫn nhóm:\n  ${plainInstruction}`);
 				}
@@ -150,15 +166,16 @@ function buildMessages(
 			role: "system",
 			content: [
 				"Bạn là giáo viên tiếng Anh và IELTS giàu kinh nghiệm đang biên soạn giải thích đáp án sau khi nộp bài cho học viên Việt Nam.",
-				"Nhiệm vụ: với MỖI câu hỏi được liệt kê trong danh sách cần giải thích, hãy viết giải thích bằng tiếng Việt rõ ràng, súc tích (2–4 câu/câu hỏi).",
+				"Nhiệm vụ: với MỖI câu hỏi được liệt kê trong danh sách cần giải thích, hãy viết giải thích bằng tiếng Việt rõ ràng, súc tích (2–4 câu/câu hỏi) và trả về danh sách `refs` dẫn chứng tiếng Anh.",
 				"Yêu cầu nội dung:",
 				"- Giải thích trực tiếp vì sao đáp án đúng là chính xác dựa vào bài đọc / transcript / ngữ pháp / từ vựng.",
-				"- Nếu có bài đọc hoặc transcript, hãy trích dẫn ngắn gọn 1 câu/cụm nguyên văn tiếng Anh làm bằng chứng.",
+				'- Khi giải thích, hãy lồng cụm/câu tiếng Anh dẫn chứng nguyên văn trong ngoặc kép `"..."` ngay trong câu tiếng Việt để học viên dễ đối chiếu.',
+				"- Trường `refs` gồm tối đa 3 cụm từ/câu tiếng Anh NGUYÊN VĂN (chép chính xác từ đề, không tự biến đổi ngữ pháp hay sửa chữ), mỗi phần tử gồm `{ quote, source }` với `source` là `passage` (bài đọc / ngữ cảnh văn bản), `transcript` (transcript bài nghe) hoặc `question` (câu hỏi / lựa chọn / hướng dẫn). Trả về `[]` cho câu hỏi gán nhãn sơ đồ pin hoặc khi không có cụm dẫn chứng nguyên văn.",
 				"- Với câu trắc nghiệm nhiều lựa chọn, nêu ngắn gọn lý do loại trừ phương án nhiễu dễ nhầm nếu hữu ích.",
 				"- Giữ nguyên `index` đúng với `index=<số>` của từng câu yêu cầu.",
 				"- Không mở đầu giải thích bằng số thứ tự câu (ví dụ 'Câu 14:') vì giao diện đã hiển thị sẵn số câu.",
-				"- TUYỆT ĐỐI KHÔNG đưa đường link URL, tên miền, hay nhắc tới nguồn website bên ngoài trong lời giải thích.",
-				"- TUYỆT ĐỐI KHÔNG bịa trích dẫn không có trong bài đọc/transcript.",
+				"- TUYỆT ĐỐI KHÔNG đưa đường link URL, tên miền, thẻ HTML, hay nhắc tới nguồn website bên ngoài trong lời giải thích.",
+				"- TUYỆT ĐỐI KHÔNG bịa trích dẫn không có trong bài đọc/transcript/đề bài.",
 			].join("\n"),
 		},
 		{

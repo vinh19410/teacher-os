@@ -1,7 +1,10 @@
-import type {
-	AssignmentQuestion,
-	QuizExplanationStatus,
-	StudentQuizGroup,
+import {
+	type AssignmentQuestion,
+	QUIZ_EXPLANATION_REFS_MAX,
+	type QuizExplanationRef,
+	type QuizExplanationStatus,
+	quizExplanationRefSchema,
+	type StudentQuizGroup,
 } from "@teacher-os/api/contracts";
 import { isAutoGradableSkill } from "@teacher-os/api/lib/ielts-band";
 import { isShadowingQuiz } from "@teacher-os/api/lib/shadowing";
@@ -9,13 +12,22 @@ import { htmlToPlainText, isEmptyRichText } from "@teacher-os/api/rich-text";
 import { quizExplanationCache } from "@teacher-os/db/schema/index";
 import { and, eq, isNull } from "drizzle-orm";
 import type { Db } from "../../app";
+import { SUPERSEDED_LIBRARY_REF_MARKER } from "../study-pack-clone";
 import {
+	type GeneratedQuestionExplanation,
 	QUIZ_EXPLANATION_ERROR_CODES,
 	QuizExplanationError,
 	type QuizExplanationErrorCode,
 	type QuizExplanationGenerator,
 	type QuizExplanationPartInput,
 } from "./generator";
+import {
+	containsForbiddenUrlOrDomain,
+	decodeHtmlEntities,
+	extractCanonicalPlainText,
+	groundPartExplanations,
+	sanitizeExplanationText,
+} from "./grounding";
 
 /** Timeout mỗi lượt poll ngắn ở GET để không làm chậm trang xem bài. */
 export const EXPLANATION_POLL_TIMEOUT_MS = 5_000;
@@ -59,8 +71,12 @@ export interface ResolveAttemptExplanationsInput {
 	triggerIfMissing: boolean;
 }
 
+export interface ResolvedExplanationQuestion extends AssignmentQuestion {
+	explanationRefs?: QuizExplanationRef[];
+}
+
 export interface ResolveAttemptExplanationsResult {
-	questions: AssignmentQuestion[];
+	questions: ResolvedExplanationQuestion[];
 	explanationStatus?: QuizExplanationStatus;
 }
 
@@ -79,8 +95,11 @@ function hasUsableExplanation(value: string | undefined): value is string {
 export function resolveExplanationScopeKey(
 	part: Pick<ExplanationPartSource, "promptId" | "libraryRef">,
 ): string {
-	const ref = part.libraryRef?.trim() ?? "";
-	return ref.length > 0 ? ref : `prompt:${part.promptId}`;
+	const raw = part.libraryRef?.trim() ?? "";
+	if (raw.length === 0) return `prompt:${part.promptId}`;
+	const markerIdx = raw.indexOf(SUPERSEDED_LIBRARY_REF_MARKER);
+	const canonical = markerIdx >= 0 ? raw.slice(0, markerIdx).trim() : raw;
+	return canonical.length > 0 ? canonical : `prompt:${part.promptId}`;
 }
 
 /**
@@ -111,12 +130,19 @@ export function isPartEligibleForAiExplanation(
 	return true;
 }
 
+async function sha256Hex(payload: string): Promise<string> {
+	const bytes = new TextEncoder().encode(payload);
+	const digest = await crypto.subtle.digest("SHA-256", bytes);
+	return Array.from(new Uint8Array(digest))
+		.map((b) => b.toString(16).padStart(2, "0"))
+		.join("");
+}
+
 /**
- * Băm nội dung chuẩn hóa của part (không bao gồm `note` nội bộ, đáp án học
- * viên hay `title` wrapper để bản clone giữa các tổ chức vẫn dùng chung cache)
- * để tự khớp phiên bản khi nội dung đề được chỉnh sửa.
+ * Giữ nguyên bộ băm `v: 2` dùng `htmlToPlainText` cũ để fallback đọc lại cache
+ * cho giao diện giáo viên (`triggerIfMissing: false`) không bị mất dữ liệu sau deploy.
  */
-export async function computePartContentHash(
+async function computeLegacyV2ContentHash(
 	part: Pick<
 		ExplanationPartSource,
 		| "skill"
@@ -154,24 +180,97 @@ export async function computePartContentHash(
 			type: q.type ?? null,
 		})),
 	});
-	const bytes = new TextEncoder().encode(payload);
-	const digest = await crypto.subtle.digest("SHA-256", bytes);
-	return Array.from(new Uint8Array(digest))
-		.map((b) => b.toString(16).padStart(2, "0"))
-		.join("");
+	return sha256Hex(payload);
 }
 
-function parseCachedExplanations(raw: string | null): Record<string, string> {
+/**
+ * Băm nội dung chuẩn hóa của part (không bao gồm `note` nội bộ, đáp án học
+ * viên hay `title` wrapper để bản clone giữa các tổ chức vẫn dùng chung cache)
+ * để tự khớp phiên bản khi nội dung đề được chỉnh sửa.
+ */
+export async function computePartContentHash(
+	part: Pick<
+		ExplanationPartSource,
+		| "skill"
+		| "type"
+		| "intro"
+		| "passage"
+		| "transcript"
+		| "optionBank"
+		| "groups"
+		| "questions"
+	>,
+	missingIndices: readonly number[],
+): Promise<string> {
+	const payload = JSON.stringify({
+		v: 3,
+		skill: part.skill,
+		type: part.type,
+		intro: extractCanonicalPlainText(part.intro),
+		passage: extractCanonicalPlainText(part.passage),
+		transcript: extractCanonicalPlainText(part.transcript),
+		optionBank: part.optionBank,
+		groups: (part.groups ?? []).map((group) => ({
+			startIndex: group.startIndex,
+			count: group.count,
+			type: group.type,
+			instruction: extractCanonicalPlainText(group.instruction),
+			optionBank: group.optionBank,
+		})),
+		missingIndices,
+		questions: part.questions.map((q) => ({
+			stem: extractCanonicalPlainText(q.stem),
+			opts: q.opts,
+			answer: q.answer,
+			alts: q.alts,
+			type: q.type ?? null,
+		})),
+	});
+	return sha256Hex(payload);
+}
+
+function parseCachedExplanations(
+	raw: string | null,
+): Record<string, GeneratedQuestionExplanation> {
 	if (!raw) return {};
 	try {
 		const parsed: unknown = JSON.parse(raw);
 		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
 			return {};
 		}
-		const out: Record<string, string> = {};
+		const out: Record<string, GeneratedQuestionExplanation> = {};
 		for (const [key, value] of Object.entries(parsed)) {
-			if (typeof value === "string" && !isEmptyRichText(value)) {
-				out[key] = value;
+			if (typeof value === "string") {
+				const clean = sanitizeExplanationText(value);
+				if (clean.length > 0 && !isEmptyRichText(clean)) {
+					out[key] = { explanation: clean, refs: [] };
+				}
+				continue;
+			}
+			if (value && typeof value === "object" && !Array.isArray(value)) {
+				const rec = value as { explanation?: unknown; refs?: unknown };
+				if (typeof rec.explanation !== "string") continue;
+				const clean = sanitizeExplanationText(rec.explanation);
+				if (clean.length === 0 || isEmptyRichText(clean)) continue;
+				const refs: QuizExplanationRef[] = [];
+				if (Array.isArray(rec.refs)) {
+					for (const rawRef of rec.refs) {
+						if (refs.length >= QUIZ_EXPLANATION_REFS_MAX) break;
+						const checked = quizExplanationRefSchema.safeParse(rawRef);
+						if (!checked.success) continue;
+						if (
+							/<[^>]+>/.test(checked.data.quote) ||
+							/<\/?[a-z!][^>]*>/i.test(
+								decodeHtmlEntities(checked.data.quote),
+							) ||
+							containsForbiddenUrlOrDomain(checked.data.quote)
+						) {
+							continue;
+						}
+						refs.push(checked.data);
+					}
+				}
+				out[key] = { explanation: clean, refs };
 			}
 		}
 		return out;
@@ -270,12 +369,13 @@ async function loadCacheRow(db: Db, scopeKey: string, contentHash: string) {
 async function finalizeProcessingRow(
 	db: Db,
 	row: typeof quizExplanationCache.$inferSelect,
+	part: ExplanationPartSource,
 	generator: QuizExplanationGenerator | undefined,
 	missingIndices: readonly number[],
 	now: Date,
 ): Promise<{
 	state: "ready" | "processing" | "failed";
-	explanations?: Record<string, string>;
+	explanations?: Record<string, GeneratedQuestionExplanation>;
 	failedUpdatedAt?: Date;
 }> {
 	const age = now.getTime() - row.startedAt.getTime();
@@ -326,7 +426,8 @@ async function finalizeProcessingRow(
 		pollSignal,
 	);
 	if (result.state === "ready") {
-		const serialized = JSON.stringify(result.explanations);
+		const grounded = groundPartExplanations(part, result.explanations);
+		const serialized = JSON.stringify(grounded);
 		const [updated] = await db
 			.update(quizExplanationCache)
 			.set({
@@ -346,7 +447,7 @@ async function finalizeProcessingRow(
 			)
 			.returning();
 		if (updated) {
-			return { state: "ready", explanations: result.explanations };
+			return { state: "ready", explanations: grounded };
 		}
 		const fresh = await loadCacheRow(db, row.scopeKey, row.contentHash);
 		if (fresh?.status === "ready") {
@@ -355,7 +456,7 @@ async function finalizeProcessingRow(
 				explanations: parseCachedExplanations(fresh.explanationsJson),
 			};
 		}
-		return { state: "ready", explanations: result.explanations };
+		return { state: "ready", explanations: grounded };
 	}
 
 	const stale = age > EXPLANATION_STALE_AFTER_MS;
@@ -400,20 +501,48 @@ async function finalizeProcessingRow(
 	return { state: "failed", failedUpdatedAt: fresh?.updatedAt ?? now };
 }
 
+async function loadLegacyV2ReadyExplanations(
+	db: Db,
+	part: ExplanationPartSource,
+	canonicalScopeKey: string,
+	missingIndices: readonly number[],
+): Promise<Record<string, GeneratedQuestionExplanation> | null> {
+	const legacyHash = await computeLegacyV2ContentHash(part, missingIndices);
+	const canonicalRow = await loadCacheRow(db, canonicalScopeKey, legacyHash);
+	if (canonicalRow?.status === "ready") {
+		return parseCachedExplanations(canonicalRow.explanationsJson);
+	}
+	const rawRef = part.libraryRef?.trim() ?? "";
+	if (rawRef && rawRef !== canonicalScopeKey) {
+		const supersededRow = await loadCacheRow(db, rawRef, legacyHash);
+		if (supersededRow?.status === "ready") {
+			return parseCachedExplanations(supersededRow.explanationsJson);
+		}
+	}
+	return null;
+}
+
 function applyCachedExplanations(
-	questions: AssignmentQuestion[],
+	questions: ResolvedExplanationQuestion[],
 	offset: number,
 	missingIndices: readonly number[],
-	explanations: Record<string, string>,
+	explanations: Record<string, GeneratedQuestionExplanation>,
+	stripPassageTranscriptRefs: boolean,
 ): void {
 	for (const localIndex of missingIndices) {
 		const globalIndex = offset + localIndex;
 		const existing = questions[globalIndex];
 		if (!existing || hasUsableExplanation(existing.explanation)) continue;
-		const generated = explanations[String(localIndex)];
-		if (hasUsableExplanation(generated)) {
-			questions[globalIndex] = { ...existing, explanation: generated };
-		}
+		const entry = explanations[String(localIndex)];
+		if (!entry || !hasUsableExplanation(entry.explanation)) continue;
+		const filteredRefs = stripPassageTranscriptRefs
+			? entry.refs.filter((ref) => ref.source === "question")
+			: entry.refs;
+		questions[globalIndex] = {
+			...existing,
+			explanation: entry.explanation,
+			...(filteredRefs.length > 0 ? { explanationRefs: filteredRefs } : {}),
+		};
 	}
 }
 
@@ -442,7 +571,7 @@ export async function resolveAttemptExplanations(
 		return { questions: input.snapshotQuestions };
 	}
 
-	const merged: AssignmentQuestion[] = input.snapshotQuestions.map(
+	const merged: ResolvedExplanationQuestion[] = input.snapshotQuestions.map(
 		(question, index) => {
 			if (hasUsableExplanation(question.explanation)) {
 				return question;
@@ -461,9 +590,10 @@ export async function resolveAttemptExplanations(
 	const now = deps.now?.() ?? new Date();
 	const retryCooldownMs =
 		deps.retryCooldownMs ?? EXPLANATION_FAILED_RETRY_COOLDOWN_MS;
+	const isMultiPart = input.parts.length > 1;
 
 	let offset = 0;
-	const partEntries = input.parts.map((part) => {
+	const partEntries = input.parts.map((part, partIndex) => {
 		const partLength = part.questions.length;
 		const partOffset = offset;
 		offset += partLength;
@@ -473,178 +603,232 @@ export async function resolveAttemptExplanations(
 				missingIndices.push(i);
 			}
 		}
-		return { part, offset: partOffset, missingIndices };
+		return {
+			part,
+			partIndex,
+			offset: partOffset,
+			missingIndices,
+		};
 	});
 
 	const outcomes = await Promise.all(
-		partEntries.map(async ({ part, offset: partOffset, missingIndices }) => {
-			if (!isPartEligibleForAiExplanation(part, missingIndices)) {
-				return {
-					offset: partOffset,
-					missingIndices,
-					explanations: null as Record<string, string> | null,
-					generating: false,
-				};
-			}
-
-			const scopeKey = resolveExplanationScopeKey(part);
-			const contentHash = await computePartContentHash(part, missingIndices);
-			let row = await loadCacheRow(db, scopeKey, contentHash);
-
-			if (row?.status === "ready") {
-				return {
-					offset: partOffset,
-					missingIndices,
-					explanations: parseCachedExplanations(row.explanationsJson),
-					generating: false,
-				};
-			}
-
-			let failedUpdatedAt =
-				row?.status === "failed" ? row.updatedAt : undefined;
-
-			if (row?.status === "processing") {
-				const finalized = await finalizeProcessingRow(
-					db,
-					row,
-					generator,
-					missingIndices,
-					now,
-				);
-				if (finalized.state === "ready" && finalized.explanations) {
+		partEntries.map(
+			async ({ part, partIndex, offset: partOffset, missingIndices }) => {
+				if (!isPartEligibleForAiExplanation(part, missingIndices)) {
 					return {
+						partIndex,
 						offset: partOffset,
 						missingIndices,
-						explanations: finalized.explanations,
+						explanations: null as Record<
+							string,
+							GeneratedQuestionExplanation
+						> | null,
 						generating: false,
 					};
 				}
-				if (finalized.state === "processing") {
+
+				const scopeKey = resolveExplanationScopeKey(part);
+				const contentHash = await computePartContentHash(part, missingIndices);
+				let row = await loadCacheRow(db, scopeKey, contentHash);
+
+				if (row?.status === "ready") {
 					return {
+						partIndex,
 						offset: partOffset,
 						missingIndices,
-						explanations: null,
-						generating: true,
+						explanations: parseCachedExplanations(row.explanationsJson),
+						generating: false,
 					};
 				}
-				failedUpdatedAt = finalized.failedUpdatedAt;
-				row = await loadCacheRow(db, scopeKey, contentHash);
-			}
 
-			const canRetryFailed =
-				row?.status === "failed" &&
-				failedUpdatedAt !== undefined &&
-				now.getTime() - failedUpdatedAt.getTime() >= retryCooldownMs;
+				let failedUpdatedAt =
+					row?.status === "failed" ? row.updatedAt : undefined;
 
-			if (input.triggerIfMissing && generator && (!row || canRetryFailed)) {
-				let claimed: typeof quizExplanationCache.$inferSelect | undefined;
-				if (!row) {
-					const [inserted] = await db
-						.insert(quizExplanationCache)
-						.values({
-							id: crypto.randomUUID(),
-							scopeKey,
-							contentHash,
-							status: "processing",
-							model: generator.model,
-							startedAt: now,
-							updatedAt: now,
-						})
-						.onConflictDoNothing()
-						.returning();
-					claimed = inserted;
-				} else if (canRetryFailed) {
-					const [retried] = await db
-						.update(quizExplanationCache)
-						.set({
-							status: "processing",
-							model: generator.model,
-							openaiResponseId: null,
-							explanationsJson: null,
-							errorCode: null,
-							startedAt: now,
-							completedAt: null,
-							updatedAt: now,
-						})
-						.where(
-							and(
-								eq(quizExplanationCache.id, row.id),
-								eq(quizExplanationCache.status, "failed"),
-								eq(quizExplanationCache.updatedAt, row.updatedAt),
-							),
-						)
-						.returning();
-					claimed = retried;
-				}
-
-				if (claimed) {
-					const jobInput: QuizExplanationPartInput = {
-						skill: part.skill,
-						part: part.part,
-						type: part.type,
-						title: part.title,
-						intro: part.intro,
-						passage: part.passage,
-						transcript: part.transcript,
-						optionBank: part.optionBank,
-						...(part.groups && part.groups.length > 0
-							? { groups: part.groups }
-							: {}),
-						questions: part.questions.map((q, index) => ({
-							index,
-							number: index + 1,
-							stem: q.stem,
-							type: q.type ?? null,
-							opts: q.opts,
-							answer: q.answer,
-							alts: q.alts,
-						})),
+				if (row?.status === "processing") {
+					const finalized = await finalizeProcessingRow(
+						db,
+						row,
+						part,
+						generator,
 						missingIndices,
-					};
-					scheduleBackground(
-						deps,
-						startPartExplanationJob(
-							deps,
-							claimed.id,
-							claimed.startedAt,
-							generator,
-							jobInput,
-						),
+						now,
 					);
-					return {
-						offset: partOffset,
-						missingIndices,
-						explanations: null,
-						generating: true,
-					};
+					if (finalized.state === "ready" && finalized.explanations) {
+						return {
+							partIndex,
+							offset: partOffset,
+							missingIndices,
+							explanations: finalized.explanations,
+							generating: false,
+						};
+					}
+					if (finalized.state === "processing") {
+						if (!input.triggerIfMissing) {
+							const legacy = await loadLegacyV2ReadyExplanations(
+								db,
+								part,
+								scopeKey,
+								missingIndices,
+							);
+							if (legacy) {
+								return {
+									partIndex,
+									offset: partOffset,
+									missingIndices,
+									explanations: legacy,
+									generating: false,
+								};
+							}
+						}
+						return {
+							partIndex,
+							offset: partOffset,
+							missingIndices,
+							explanations: null,
+							generating: true,
+						};
+					}
+					failedUpdatedAt = finalized.failedUpdatedAt;
+					row = await loadCacheRow(db, scopeKey, contentHash);
 				}
 
-				const latest = await loadCacheRow(db, scopeKey, contentHash);
-				if (latest?.status === "ready") {
-					return {
-						offset: partOffset,
+				if (!input.triggerIfMissing) {
+					const legacy = await loadLegacyV2ReadyExplanations(
+						db,
+						part,
+						scopeKey,
 						missingIndices,
-						explanations: parseCachedExplanations(latest.explanationsJson),
-						generating: false,
-					};
+					);
+					if (legacy) {
+						return {
+							partIndex,
+							offset: partOffset,
+							missingIndices,
+							explanations: legacy,
+							generating: false,
+						};
+					}
 				}
-				if (latest?.status === "processing") {
-					return {
-						offset: partOffset,
-						missingIndices,
-						explanations: null,
-						generating: true,
-					};
-				}
-			}
 
-			return {
-				offset: partOffset,
-				missingIndices,
-				explanations: null,
-				generating: false,
-			};
-		}),
+				const canRetryFailed =
+					row?.status === "failed" &&
+					failedUpdatedAt !== undefined &&
+					now.getTime() - failedUpdatedAt.getTime() >= retryCooldownMs;
+
+				if (input.triggerIfMissing && generator && (!row || canRetryFailed)) {
+					let claimed: typeof quizExplanationCache.$inferSelect | undefined;
+					if (!row) {
+						const [inserted] = await db
+							.insert(quizExplanationCache)
+							.values({
+								id: crypto.randomUUID(),
+								scopeKey,
+								contentHash,
+								status: "processing",
+								model: generator.model,
+								startedAt: now,
+								updatedAt: now,
+							})
+							.onConflictDoNothing()
+							.returning();
+						claimed = inserted;
+					} else if (canRetryFailed) {
+						const [retried] = await db
+							.update(quizExplanationCache)
+							.set({
+								status: "processing",
+								model: generator.model,
+								openaiResponseId: null,
+								explanationsJson: null,
+								errorCode: null,
+								startedAt: now,
+								completedAt: null,
+								updatedAt: now,
+							})
+							.where(
+								and(
+									eq(quizExplanationCache.id, row.id),
+									eq(quizExplanationCache.status, "failed"),
+									eq(quizExplanationCache.updatedAt, row.updatedAt),
+								),
+							)
+							.returning();
+						claimed = retried;
+					}
+
+					if (claimed) {
+						const jobInput: QuizExplanationPartInput = {
+							skill: part.skill,
+							part: part.part,
+							type: part.type,
+							title: part.title,
+							intro: part.intro,
+							passage: part.passage,
+							transcript: part.transcript,
+							optionBank: part.optionBank,
+							...(part.groups && part.groups.length > 0
+								? { groups: part.groups }
+								: {}),
+							questions: part.questions.map((q, index) => ({
+								index,
+								number: index + 1,
+								stem: q.stem,
+								type: q.type ?? null,
+								opts: q.opts,
+								answer: q.answer,
+								alts: q.alts,
+							})),
+							missingIndices,
+						};
+						scheduleBackground(
+							deps,
+							startPartExplanationJob(
+								deps,
+								claimed.id,
+								claimed.startedAt,
+								generator,
+								jobInput,
+							),
+						);
+						return {
+							partIndex,
+							offset: partOffset,
+							missingIndices,
+							explanations: null,
+							generating: true,
+						};
+					}
+
+					const latest = await loadCacheRow(db, scopeKey, contentHash);
+					if (latest?.status === "ready") {
+						return {
+							partIndex,
+							offset: partOffset,
+							missingIndices,
+							explanations: parseCachedExplanations(latest.explanationsJson),
+							generating: false,
+						};
+					}
+					if (latest?.status === "processing") {
+						return {
+							partIndex,
+							offset: partOffset,
+							missingIndices,
+							explanations: null,
+							generating: true,
+						};
+					}
+				}
+
+				return {
+					partIndex,
+					offset: partOffset,
+					missingIndices,
+					explanations: null,
+					generating: false,
+				};
+			},
+		),
 	);
 
 	let anyGenerating = false;
@@ -655,6 +839,7 @@ export async function resolveAttemptExplanations(
 				outcome.offset,
 				outcome.missingIndices,
 				outcome.explanations,
+				isMultiPart && outcome.partIndex > 0,
 			);
 		}
 		if (outcome.generating) {

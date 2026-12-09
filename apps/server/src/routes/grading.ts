@@ -1182,6 +1182,7 @@ export function gradingRoutes(deps: {
 		db: Db,
 		attemptId: string,
 		orgId: string,
+		options?: { includeRefs?: boolean },
 	): Promise<
 		{ error: 404 | 409 | 400 } | { submission: TeacherAutoSubmission }
 	> {
@@ -1446,6 +1447,7 @@ export function gradingRoutes(deps: {
 			answers,
 			promptType,
 			isPractice: practice,
+			includeRefs: options?.includeRefs,
 		});
 
 		const payload = teacherAutoSubmissionSchema.parse({
@@ -1505,6 +1507,7 @@ export function gradingRoutes(deps: {
 					db,
 					attemptId,
 					ctx.orgId,
+					{ includeRefs: c.req.query("includeRefs") === "1" },
 				);
 				if ("error" in autoLoaded) return errorResponse(c, autoLoaded.error);
 				return c.json(autoLoaded.submission);

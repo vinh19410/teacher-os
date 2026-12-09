@@ -3949,6 +3949,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 				triggerIfMissing: true,
 			},
 		);
+		const includeRefs = c.req.query("includeRefs") === "1";
 		const reviewQuestions = explanationResult.questions;
 		const detailEssayTask = essayTaskOf({ skill, part, writing });
 		const detailEssayView = detailEssayTask
@@ -4004,6 +4005,11 @@ export function studentRoutes(deps: StudentRouteDeps) {
 					// CHỈ thêm key khi câu có giải thích — câu/đề cũ giữ shape.
 					...(question.explanation
 						? { explanation: question.explanation }
+						: {}),
+					...(includeRefs &&
+					question.explanationRefs &&
+					question.explanationRefs.length > 0
+						? { explanationRefs: question.explanationRefs }
 						: {}),
 				};
 			}),

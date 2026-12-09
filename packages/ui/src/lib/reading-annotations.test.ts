@@ -531,4 +531,18 @@ describe("readDomSelectionRange", () => {
 			root.remove();
 		}
 	});
+
+	it("records blockBreakOffsets across unwrapped div/section/article block elements", () => {
+		const model = buildPassageModel(
+			"<div>First paragraph</div><section><p>Second paragraph</p></section><article>Third line</article>",
+		);
+		expect(model.isHtml).toBe(true);
+		expect(model.canonicalText).toBe(
+			"First paragraphSecond paragraphThird line",
+		);
+		expect(Array.from(model.blockBreakOffsets)).toEqual([
+			"First paragraph".length,
+			"First paragraphSecond paragraph".length,
+		]);
+	});
 });
