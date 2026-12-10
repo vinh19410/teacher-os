@@ -41,6 +41,7 @@ import {
 	questionChoiceRows,
 } from "@teacher-os/ui/components/quiz/quiz-question-item";
 import {
+	QUIZ_EXPLANATION_LOADING_LABEL,
 	QuizExplanationDisclosure,
 	QuizReviewChip,
 	type QuizReviewInfo,
@@ -605,7 +606,7 @@ function QuizMcqManyCard({
 								data-testid="quiz-review-explanation-pending"
 								className="mt-1.5 text-muted-foreground text-xs"
 							>
-								Đang tạo giải thích bằng AI…
+								{QUIZ_EXPLANATION_LOADING_LABEL}
 							</p>
 						)}
 					</div>

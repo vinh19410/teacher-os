@@ -22,6 +22,7 @@ import {
 	isReadingSplitPane,
 	QuizReadingSplitLayout,
 } from "@teacher-os/ui/components/quiz/quiz-reading-layout";
+import { QUIZ_EXPLANATION_LOADING_LABEL } from "@teacher-os/ui/components/quiz/quiz-review-item";
 import { ShadowingLessonWorkspace } from "@teacher-os/ui/components/quiz/shadowing-lesson-workspace";
 import { ThemeToggle } from "@teacher-os/ui/components/theme-toggle";
 import {
@@ -424,11 +425,11 @@ export function AttemptDetailScreen({
 				aria-live="polite"
 				className="mb-4 flex items-center gap-2 rounded-lg border border-border bg-card px-3.5 py-2.5 text-muted-foreground text-sm"
 			>
-				<Loader2 className="size-4 shrink-0 animate-spin motion-reduce:animate-none" />
-				<span>
-					Đang tạo giải thích bằng AI cho đề này… Kết quả sẽ tự động hiển thị
-					sau vài giây.
-				</span>
+				<Loader2
+					aria-hidden="true"
+					className="size-4 shrink-0 animate-spin motion-reduce:animate-none"
+				/>
+				<span>{QUIZ_EXPLANATION_LOADING_LABEL}</span>
 			</div>
 		) : null;
 	return (

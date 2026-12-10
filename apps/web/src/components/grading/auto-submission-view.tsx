@@ -16,7 +16,10 @@ import { AttemptScoreCard } from "@teacher-os/ui/components/quiz/attempt-score-c
 import { QuizNavigator } from "@teacher-os/ui/components/quiz/quiz-navigator";
 import { QuizPaper } from "@teacher-os/ui/components/quiz/quiz-paper";
 import { scrollToQuestion } from "@teacher-os/ui/components/quiz/quiz-question-item";
-import type { QuizReviewInfo } from "@teacher-os/ui/components/quiz/quiz-review-item";
+import {
+	QUIZ_EXPLANATION_LOADING_LABEL,
+	type QuizReviewInfo,
+} from "@teacher-os/ui/components/quiz/quiz-review-item";
 import { ShadowingSummaryPanel } from "@teacher-os/ui/components/quiz/shadowing-summary-panel";
 import { TranscriptBody } from "@teacher-os/ui/components/quiz/transcript-body";
 import {
@@ -350,11 +353,11 @@ export function AutoSubmissionView({
 						aria-live="polite"
 						className="flex items-center gap-2 rounded-lg border border-border bg-card px-3.5 py-2.5 text-muted-foreground text-sm"
 					>
-						<Loader2 className="size-4 shrink-0 animate-spin motion-reduce:animate-none" />
-						<span>
-							Đang tạo giải thích bằng AI cho đề này… Kết quả sẽ tự động hiển
-							thị sau vài giây.
-						</span>
+						<Loader2
+							aria-hidden="true"
+							className="size-4 shrink-0 animate-spin motion-reduce:animate-none"
+						/>
+						<span>{QUIZ_EXPLANATION_LOADING_LABEL}</span>
 					</div>
 				)}
 				<Card className="min-w-0 overflow-hidden p-4 sm:p-6">
