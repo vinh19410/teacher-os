@@ -202,4 +202,69 @@ describe("glm-reading-image", () => {
 			),
 		).rejects.toBeInstanceOf(GlmVocabImageError);
 	});
+
+	it("invokes globalThis.fetch with globalThis receiver when fetchImpl is omitted across POST and GET", async () => {
+		const originalFetch = globalThis.fetch;
+		const seen: Array<{ method: string; url: string; size?: unknown }> = [];
+
+		async function strictWorkersFetch(
+			this: unknown,
+			input: RequestInfo | URL,
+			init?: RequestInit,
+		): Promise<Response> {
+			if (this !== globalThis) {
+				throw new TypeError(
+					"Illegal invocation: function called with incorrect `this` reference. See https://developers.cloudflare.com/workers/observability/errors/#illegal-invocation-errors for details.",
+				);
+			}
+			const url = typeof input === "string" ? input : input.toString();
+			const method = init?.method ?? "GET";
+			if (url.endsWith("/images/generations")) {
+				const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+				seen.push({ method, url, size: body.size });
+				return new Response(
+					JSON.stringify({
+						data: [
+							{ url: "https://sfile.chatglm.cn/generated/reading-b01.png" },
+						],
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			seen.push({ method, url });
+			return new Response(PNG_BYTES, {
+				status: 200,
+				headers: {
+					"Content-Type": "image/png",
+					"Content-Length": String(PNG_BYTES.byteLength),
+				},
+			});
+		}
+
+		globalThis.fetch = strictWorkersFetch as typeof fetch;
+		try {
+			const result = await generateGlmReadingIllustration(
+				{
+					title: "Buổi 1 — IELTS Bridge",
+					passage: "<p>Urban transport reading passage.</p>",
+				},
+				{ apiKey: "glm-secret", downloadRetryDelaysMs: [0] },
+			);
+			expect(result.contentType).toBe("image/png");
+			expect(result.bytes).toEqual(PNG_BYTES);
+			expect(seen).toEqual([
+				{
+					method: "POST",
+					url: "https://api.z.ai/api/paas/v4/images/generations",
+					size: "1728x960",
+				},
+				{
+					method: "GET",
+					url: "https://sfile.chatglm.cn/generated/reading-b01.png",
+				},
+			]);
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
 });

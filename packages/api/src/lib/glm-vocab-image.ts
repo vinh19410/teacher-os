@@ -541,11 +541,23 @@ class RetryableDownloadError extends Error {
 	}
 }
 
+function invokeFetch(
+	fetchImpl: typeof fetch | undefined,
+	input: Parameters<typeof fetch>[0],
+	init?: Parameters<typeof fetch>[1],
+): ReturnType<typeof fetch> {
+	// Gọi trực tiếp qua globalThis.fetch để giữ receiver `this === globalThis` trên Cloudflare Workers.
+	if (!fetchImpl || fetchImpl === globalThis.fetch) {
+		return globalThis.fetch(input, init);
+	}
+	return fetchImpl(input, init);
+}
+
 async function downloadGeneratedImageAttempt(opts: {
 	url: string;
 	maxBytes: number;
 	timeoutMs: number;
-	fetchImpl: typeof fetch;
+	fetchImpl?: typeof fetch;
 	callerSignal?: AbortSignal;
 	bypassCdnCache: boolean;
 }): Promise<{ bytes: Uint8Array; contentType: VocabImageMime }> {
@@ -563,7 +575,7 @@ async function downloadGeneratedImageAttempt(opts: {
 			if (opts.bypassCdnCache) {
 				init.headers = { "Cache-Control": "no-cache" };
 			}
-			const res = await opts.fetchImpl(currentUrl, init);
+			const res = await invokeFetch(opts.fetchImpl, currentUrl, init);
 
 			if (res.status >= 300 && res.status < 400) {
 				await res.body?.cancel().catch(() => undefined);
@@ -694,7 +706,7 @@ async function downloadGeneratedImage(opts: {
 	maxBytes: number;
 	timeoutMs: number;
 	retryDelaysMs: readonly number[];
-	fetchImpl: typeof fetch;
+	fetchImpl?: typeof fetch;
 	callerSignal?: AbortSignal;
 }): Promise<{ bytes: Uint8Array; contentType: VocabImageMime }> {
 	// Xác thực URL upfront nhưng giữ nguyên raw URL string cho hop 0 (tránh làm lệch chữ ký presigned nếu có).
@@ -746,7 +758,7 @@ async function requestGlmImageForPrompt(opts: {
 	downloadTimeoutMs: number;
 	downloadRetryDelaysMs: readonly number[];
 	maxBytes: number;
-	fetchImpl: typeof fetch;
+	fetchImpl?: typeof fetch;
 	signal?: AbortSignal;
 }): Promise<GlmVocabImageResult> {
 	const payload: Record<string, unknown> = {
@@ -766,15 +778,19 @@ async function requestGlmImageForPrompt(opts: {
 	let responseOk: boolean;
 	let retryAfterHeader: string | null;
 	try {
-		const res = await opts.fetchImpl(`${opts.baseUrl}/images/generations`, {
-			method: "POST",
-			headers: {
-				Authorization: `Bearer ${opts.apiKey}`,
-				"Content-Type": "application/json",
+		const res = await invokeFetch(
+			opts.fetchImpl,
+			`${opts.baseUrl}/images/generations`,
+			{
+				method: "POST",
+				headers: {
+					Authorization: `Bearer ${opts.apiKey}`,
+					"Content-Type": "application/json",
+				},
+				body: JSON.stringify(payload),
+				signal: timeout.signal,
 			},
-			body: JSON.stringify(payload),
-			signal: timeout.signal,
-		});
+		);
 		responseStatus = res.status;
 		responseOk = res.ok;
 		retryAfterHeader = res.headers.get("retry-after");
@@ -908,7 +924,6 @@ export async function executeGlmImageGeneration(params: {
 	const quality: GlmImageQuality =
 		options.quality === "standard" ? "standard" : GLM_IMAGE_DEFAULT_QUALITY;
 	const maxBytes = options.maxBytes ?? VOCAB_IMAGE_MAX_BYTES;
-	const fetchImpl = options.fetchImpl ?? fetch;
 	const timeoutMs = options.timeoutMs ?? GLM_IMAGE_TIMEOUT_MS;
 	const downloadTimeoutMs =
 		options.downloadTimeoutMs ?? GLM_IMAGE_DOWNLOAD_TIMEOUT_MS;
@@ -928,7 +943,7 @@ export async function executeGlmImageGeneration(params: {
 			downloadTimeoutMs,
 			downloadRetryDelaysMs,
 			maxBytes,
-			fetchImpl,
+			fetchImpl: options.fetchImpl,
 			signal: options.signal,
 		});
 	} catch (error) {
@@ -952,7 +967,7 @@ export async function executeGlmImageGeneration(params: {
 				downloadTimeoutMs,
 				downloadRetryDelaysMs,
 				maxBytes,
-				fetchImpl,
+				fetchImpl: options.fetchImpl,
 				signal: options.signal,
 			});
 		}
