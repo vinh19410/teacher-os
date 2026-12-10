@@ -6417,7 +6417,8 @@ export const assignStudyPackSchema = z
 					!Number.isNaN(date.getTime()) &&
 					date.toISOString().slice(0, 10) === value
 				);
-			}, "invalid startDate"),
+			}, "invalid startDate")
+			.optional(),
 		releaseTime: z.string().regex(STUDY_PACK_TIME_REGEX).default("06:00"),
 		dueTime: z.string().regex(STUDY_PACK_TIME_REGEX).default("17:00"),
 	})

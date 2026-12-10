@@ -7,7 +7,12 @@ import {
 	MAX_PACK_DAYS,
 } from "@teacher-os/api/contracts";
 import { normalizeObjectiveScore } from "@teacher-os/api/lib/objective-score";
-import { addDaysISO, vietnamDateTimeMs } from "@teacher-os/api/vietnam-date";
+import { resolveDefaultStudyPackStartDate } from "@teacher-os/api/study-pack-start-date";
+import {
+	addDaysISO,
+	vietnamDateTimeMs,
+	vietnamTodayISO,
+} from "@teacher-os/api/vietnam-date";
 import { assignmentPrompt } from "@teacher-os/db/schema/assignment-prompt";
 import { classTable } from "@teacher-os/db/schema/class";
 import {
@@ -132,7 +137,7 @@ export interface AssignStudyPackParams {
 	orgId: string;
 	classId: string;
 	packId: string;
-	startDate: string;
+	startDate?: string;
 	releaseTime: string;
 	dueTime: string;
 	createdBy?: string | null;
@@ -211,16 +216,20 @@ export async function assignStudyPackToClass(
 	db: Db,
 	params: AssignStudyPackParams,
 ): Promise<AssignStudyPackResult> {
-	const { orgId, classId, packId, startDate, releaseTime, dueTime } = params;
+	const { orgId, classId, packId, releaseTime, dueTime } = params;
 	const now = params.now ?? new Date();
 
 	const [cls] = await db
-		.select({ id: classTable.id })
+		.select({ id: classTable.id, startDate: classTable.startDate })
 		.from(classTable)
 		.where(and(eq(classTable.id, classId), eq(classTable.orgId, orgId)));
 	if (!cls) {
 		return { ok: false, status: 404, error: "class not found" };
 	}
+	const startDate =
+		params.startDate ??
+		resolveDefaultStudyPackStartDate(cls.startDate, vietnamTodayISO(now))
+			.startDate;
 
 	const [pack] = await db
 		.select()
