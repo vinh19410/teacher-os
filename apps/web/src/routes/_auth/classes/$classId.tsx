@@ -680,6 +680,7 @@ function ClassDetailRoute() {
 						<ClassStudyPackSection
 							key={`study-pack-${cls.id}`}
 							classId={cls.id}
+							classStartDate={cls.startDate}
 							initialAssignmentId={
 								search.assignmentId &&
 								consumedStudyPackAssignmentKey !==

@@ -6,6 +6,7 @@ import type {
 	ClassStudyPacksResponse,
 	StudyPackSummaryView,
 } from "@teacher-os/api/contracts";
+import { vietnamTodayISO } from "@teacher-os/api/vietnam-date";
 import {
 	cleanup,
 	fireEvent,
@@ -646,5 +647,143 @@ describe("ClassStudyPackSection", () => {
 		expect(screen.getAllByText("3/5 đã nộp")).toHaveLength(1);
 		const lateText = screen.getByText("(1 nộp trễ)");
 		expect(lateText.className.split(/\s+/)).not.toContain("ml-2");
+	});
+
+	it("prefills start date to openingDate + 1 (Friday -> Saturday), keeps Day 2 Sunday consecutive, and allows manual override", async () => {
+		mockFetchClassStudyPacks.mockResolvedValue({
+			packs: [],
+			holidays: [],
+		});
+		mockFetchStudyPacks.mockResolvedValue({
+			packs: [sampleReadyPack],
+		});
+		mockAssignStudyPackToClass.mockResolvedValue({
+			packs: [sampleActiveClassPack],
+			holidays: [],
+		});
+
+		renderWithClient(
+			<ClassStudyPackSection classId="cl-1" classStartDate="2026-11-06" />,
+		);
+
+		await screen.findByText("Chưa gán Self Study Plan nào cho lớp này");
+		fireEvent.click(
+			screen.getByRole("button", { name: "Gán Self Study Plan" }),
+		);
+
+		const dialog = screen.getByRole("dialog");
+		const startDateInput = within(dialog).getByLabelText(
+			/Ngày bắt đầu/,
+		) as HTMLInputElement;
+		expect(startDateInput.value).toBe("2026-11-07");
+		expect(
+			within(dialog).getByText(
+				"Mặc định sau ngày khai giảng (06/11/2026) 1 ngày (07/11/2026).",
+			),
+		).toBeTruthy();
+		expect(within(dialog).getByText(/Ngày 1 → 07\/11\/2026/)).toBeTruthy();
+		expect(within(dialog).getByText(/Ngày 2 → 08\/11\/2026/)).toBeTruthy();
+
+		fireEvent.click(
+			within(dialog).getByRole("button", {
+				name: "Xác nhận gán Self Study Plan",
+			}),
+		);
+		await waitFor(() =>
+			expect(mockAssignStudyPackToClass).toHaveBeenCalledWith("cl-1", {
+				packId: "pack-1",
+				startDate: "2026-11-07",
+				releaseTime: "06:00",
+				dueTime: "17:00",
+			}),
+		);
+
+		// Reopen and manually override start date
+		fireEvent.click(
+			screen.getByRole("button", { name: "Gán Self Study Plan" }),
+		);
+		const reopenedDialog = screen.getByRole("dialog");
+		const reopenedInput = within(reopenedDialog).getByLabelText(
+			/Ngày bắt đầu/,
+		) as HTMLInputElement;
+		expect(reopenedInput.value).toBe("2026-11-07");
+		fireEvent.change(reopenedInput, { target: { value: "2026-11-12" } });
+		fireEvent.click(
+			within(reopenedDialog).getByRole("button", {
+				name: "Xác nhận gán Self Study Plan",
+			}),
+		);
+		await waitFor(() =>
+			expect(mockAssignStudyPackToClass).toHaveBeenLastCalledWith("cl-1", {
+				packId: "pack-1",
+				startDate: "2026-11-12",
+				releaseTime: "06:00",
+				dueTime: "17:00",
+			}),
+		);
+	});
+
+	it("shifts Sunday start date to next Monday (+2 days) when opening date is Saturday and shows Sunday-shift hint", async () => {
+		mockFetchClassStudyPacks.mockResolvedValue({
+			packs: [],
+			holidays: [],
+		});
+		mockFetchStudyPacks.mockResolvedValue({
+			packs: [sampleReadyPack],
+		});
+		mockAssignStudyPackToClass.mockResolvedValue({
+			packs: [sampleActiveClassPack],
+			holidays: [],
+		});
+
+		renderWithClient(
+			<ClassStudyPackSection classId="cl-1" classStartDate="2026-11-07" />,
+		);
+
+		await screen.findByText("Chưa gán Self Study Plan nào cho lớp này");
+		fireEvent.click(
+			screen.getByRole("button", { name: "Gán Self Study Plan" }),
+		);
+
+		const dialog = screen.getByRole("dialog");
+		const startDateInput = within(dialog).getByLabelText(
+			/Ngày bắt đầu/,
+		) as HTMLInputElement;
+		expect(startDateInput.value).toBe("2026-11-09");
+		expect(
+			within(dialog).getByText(
+				"Mặc định sau ngày khai giảng (07/11/2026) 1 ngày — rơi vào Chủ Nhật nên tự đẩy sang Thứ Hai (09/11/2026).",
+			),
+		).toBeTruthy();
+		expect(within(dialog).getByText(/Ngày 1 → 09\/11\/2026/)).toBeTruthy();
+		expect(within(dialog).getByText(/Ngày 2 → 10\/11\/2026/)).toBeTruthy();
+	});
+
+	it("falls back to vietnamTodayISO without opening hint when classStartDate is empty or legacy", async () => {
+		mockFetchClassStudyPacks.mockResolvedValue({
+			packs: [],
+			holidays: [],
+		});
+		mockFetchStudyPacks.mockResolvedValue({
+			packs: [sampleReadyPack],
+		});
+
+		renderWithClient(
+			<ClassStudyPackSection classId="cl-1" classStartDate="19/08" />,
+		);
+
+		await screen.findByText("Chưa gán Self Study Plan nào cho lớp này");
+		fireEvent.click(
+			screen.getByRole("button", { name: "Gán Self Study Plan" }),
+		);
+
+		const dialog = screen.getByRole("dialog");
+		const startDateInput = within(dialog).getByLabelText(
+			/Ngày bắt đầu/,
+		) as HTMLInputElement;
+		expect(startDateInput.value).toBe(vietnamTodayISO());
+		expect(
+			within(dialog).queryByText(/Mặc định sau ngày khai giảng/),
+		).toBeNull();
 	});
 });

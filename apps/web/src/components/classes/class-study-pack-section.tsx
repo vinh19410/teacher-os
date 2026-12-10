@@ -5,6 +5,10 @@ import {
 	formatObjectiveScore,
 	normalizeObjectiveScore,
 } from "@teacher-os/api/lib/objective-score";
+import {
+	type DefaultStudyPackStartDateResult,
+	resolveDefaultStudyPackStartDate,
+} from "@teacher-os/api/study-pack-start-date";
 import { addDaysISO, vietnamTodayISO } from "@teacher-os/api/vietnam-date";
 import { Plus } from "lucide-react";
 import {
@@ -97,12 +101,26 @@ function formatSkillName(skill: string): string {
 	return skill;
 }
 
+export function formatStudyPackStartDateHint(
+	resolved: DefaultStudyPackStartDateResult,
+): string | undefined {
+	if (resolved.source !== "class-opening" || !resolved.openingDate) {
+		return undefined;
+	}
+	if (resolved.shiftedFromSunday) {
+		return `Mặc định sau ngày khai giảng (${fmtDue(resolved.openingDate)}) 1 ngày — rơi vào Chủ Nhật nên tự đẩy sang Thứ Hai (${fmtDue(resolved.startDate)}).`;
+	}
+	return `Mặc định sau ngày khai giảng (${fmtDue(resolved.openingDate)}) 1 ngày (${fmtDue(resolved.startDate)}).`;
+}
+
 export function ClassStudyPackSection({
 	classId,
+	classStartDate,
 	initialAssignmentId,
 	onConsumeInitialAssignment,
 }: {
 	classId: string;
+	classStartDate?: string;
 	initialAssignmentId?: string;
 	onConsumeInitialAssignment?: (assignmentId: string) => void;
 }) {
@@ -131,7 +149,11 @@ export function ClassStudyPackSection({
 	// Assign modal state
 	const [assignOpen, setAssignOpen] = useState(false);
 	const [selectedPackId, setSelectedPackId] = useState("");
-	const [startDate, setStartDate] = useState(() => vietnamTodayISO());
+	const [startDate, setStartDate] = useState(
+		() =>
+			resolveDefaultStudyPackStartDate(classStartDate, vietnamTodayISO())
+				.startDate,
+	);
 	const [releaseTime, setReleaseTime] = useState("06:00");
 	const [dueTime, setDueTime] = useState("17:00");
 	const [formError, setFormError] = useState<string | null>(null);
@@ -223,9 +245,20 @@ export function ClassStudyPackSection({
 		);
 	}, [selectedPack, startDate, holidays]);
 
+	const startDateHint = useMemo(
+		() =>
+			formatStudyPackStartDateHint(
+				resolveDefaultStudyPackStartDate(classStartDate, ""),
+			),
+		[classStartDate],
+	);
+
 	function openAssignModal() {
 		setSelectedPackId(readyPacks[0]?.id ?? "");
-		setStartDate(vietnamTodayISO());
+		setStartDate(
+			resolveDefaultStudyPackStartDate(classStartDate, vietnamTodayISO())
+				.startDate,
+		);
 		setReleaseTime("06:00");
 		setDueTime("17:00");
 		setFormError(null);
@@ -661,7 +694,10 @@ export function ClassStudyPackSection({
 				onClose={() => setAssignOpen(false)}
 				title="Gán Self Study Plan"
 			>
-				<form onSubmit={(e) => void handleAssignSubmit(e)}>
+				<form
+					className="space-y-4"
+					onSubmit={(e) => void handleAssignSubmit(e)}
+				>
 					<Field label="Chọn Self Study Plan" required htmlFor="assign-pack-id">
 						<Select
 							id="assign-pack-id"
@@ -682,7 +718,12 @@ export function ClassStudyPackSection({
 						</Select>
 					</Field>
 
-					<Field label="Ngày bắt đầu" required htmlFor="assign-start-date">
+					<Field
+						label="Ngày bắt đầu"
+						required
+						htmlFor="assign-start-date"
+						help={startDateHint}
+					>
 						<Input
 							id="assign-start-date"
 							type="date"
