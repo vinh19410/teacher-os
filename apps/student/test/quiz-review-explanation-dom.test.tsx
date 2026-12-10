@@ -51,9 +51,10 @@ describe("QuizReviewItem — giải thích rich text trong DOM (#358)", () => {
 
 	it("hiển thị trạng thái chờ khi explanationGenerating=true", () => {
 		render(<QuizReviewItem info={info({ explanationGenerating: true })} />);
-		expect(
-			screen.getByTestId("quiz-review-explanation-pending").textContent,
-		).toContain("Đang tạo giải thích bằng AI");
+		const pendingText =
+			screen.getByTestId("quiz-review-explanation-pending").textContent ?? "";
+		expect(pendingText).toBe("Đang tải phần giải thích…");
+		expect(pendingText).not.toMatch(/\bAI\b/i);
 	});
 
 	it("disclosure đóng mặc định, mở bằng summary 'Giải thích'", () => {

@@ -223,15 +223,107 @@ test.describe("AI quiz explanations shared once per exam", () => {
 			email: student2Email,
 		});
 
-		// 1. Học viên 1 làm bài và mở xem lại
+		// 1. Học viên 1 làm bài và mở xem lại — giữ trạng thái loading giải thích ở lượt tải đầu
+		// để xác minh nhãn loading trung tính (không nhắc AI) trên 3 viewport + dark mode
 		const s1Context = await browser.newContext({ baseURL: LMS_ORIGIN });
 		const s1Page = await s1Context.newPage();
+		let holdLoadingState = true;
+		const detailRoutePattern = "**/api/student/attempts/*/detail*";
+		await s1Page.route(detailRoutePattern, async (route) => {
+			if (!holdLoadingState) {
+				await route.continue();
+				return;
+			}
+			const response = await route.fetch();
+			if (!response.ok()) {
+				await route.fulfill({ response });
+				return;
+			}
+			const json = (await response.json()) as {
+				explanationStatus?: string;
+				questions?: Array<Record<string, unknown>>;
+			};
+			const masked = {
+				...json,
+				explanationStatus: "generating",
+				questions: Array.isArray(json.questions)
+					? json.questions.map((q, idx) => {
+							if (idx === 0) return q;
+							const { explanation: _exp, explanationRefs: _refs, ...rest } = q;
+							return rest;
+						})
+					: [],
+			};
+			await route.fulfill({
+				status: response.status(),
+				contentType: "application/json",
+				body: JSON.stringify(masked),
+			});
+		});
+
 		await signInStudent(s1Page, student1Email);
 		attempt1Id = await submitAndOpenDetail(s1Page, true);
 
 		const q1 = s1Page.locator('fieldset[data-question="0"]');
 		const q2 = s1Page.locator('fieldset[data-question="1"]');
 		const q3 = s1Page.locator('fieldset[data-question="2"]');
+
+		const loadingBanner = s1Page.getByTestId("quiz-explanation-generating");
+		await expect(loadingBanner).toBeVisible();
+		await expect(loadingBanner).toHaveText("Đang tải phần giải thích…");
+		await expect(loadingBanner).not.toContainText(/\bAI\b/i);
+
+		const q2Pending = q2.getByTestId("quiz-review-explanation-pending");
+		const q3Pending = q3.getByTestId("quiz-review-explanation-pending");
+		await expect(q2Pending).toHaveText("Đang tải phần giải thích…");
+		await expect(q2Pending).not.toContainText(/\bAI\b/i);
+		await expect(q3Pending).toHaveText("Đang tải phần giải thích…");
+		await expect(q3Pending).not.toContainText(/\bAI\b/i);
+		await expect(q1.getByTestId("quiz-review-explanation")).toBeVisible();
+
+		const captureLoadingPot =
+			CAPTURE_POT &&
+			CAPTURE_POT_ISSUE !== "1094" &&
+			CAPTURE_POT_ISSUE !== "1244";
+		if (captureLoadingPot) {
+			mkdirSync(REPORT_DIR, { recursive: true });
+		}
+		const loadingViewports: Array<[string, number, number, boolean]> = [
+			["desktop", 1440, 900, true],
+			["tablet", 768, 1024, true],
+			["mobile", 375, 812, true],
+			["mobile-320", 320, 568, false],
+		];
+		for (const [label, width, height, capture] of loadingViewports) {
+			await s1Page.setViewportSize({ width, height });
+			await expectNoHorizontalOverflow(s1Page, `loading-${label}-light`);
+			if (captureLoadingPot && capture) {
+				await s1Page.screenshot({
+					path: `${REPORT_DIR}/${CAPTURE_POT_ISSUE}-explanation-loading-${label}-light.png`,
+					animations: "disabled",
+				});
+			}
+		}
+		if (captureLoadingPot) {
+			await s1Page.setViewportSize({ width: 1440, height: 900 });
+			await s1Page.evaluate(() => {
+				localStorage.setItem("theme", "dark");
+				document.documentElement.classList.add("dark");
+			});
+			await expectNoHorizontalOverflow(s1Page, "loading-desktop-dark");
+			await s1Page.screenshot({
+				path: `${REPORT_DIR}/${CAPTURE_POT_ISSUE}-explanation-loading-desktop-dark.png`,
+				animations: "disabled",
+			});
+			await s1Page.evaluate(() => {
+				localStorage.setItem("theme", "light");
+				document.documentElement.classList.remove("dark");
+			});
+		}
+		await s1Page.setViewportSize({ width: 1280, height: 720 });
+
+		holdLoadingState = false;
+		await s1Page.unroute(detailRoutePattern);
 
 		await expect(q1.getByTestId("quiz-review-explanation")).toBeVisible();
 		await expect(q2.getByTestId("quiz-review-explanation")).toBeVisible({
@@ -240,6 +332,7 @@ test.describe("AI quiz explanations shared once per exam", () => {
 		await expect(q3.getByTestId("quiz-review-explanation")).toBeVisible({
 			timeout: 15_000,
 		});
+		await expect(loadingBanner).toHaveCount(0);
 
 		// Không bao giờ lộ link nguồn ngoài
 		await expect(s1Page.locator("body")).not.toContainText("mini-ielts.com");
@@ -310,8 +403,11 @@ test.describe("AI quiz explanations shared once per exam", () => {
 			passagePane.locator('mark.evidence-hl[data-active="true"]'),
 		).toBeVisible();
 
-		// Kiểm tra 3 viewport + 320px + dark mode & chụp POT nếu CAPTURE_POT=1
-		if (CAPTURE_POT) {
+		// Kiểm tra 3 viewport + 320px + dark mode & chụp POT nếu CAPTURE_POT=1 (1094/1244)
+		const captureHighlightPot =
+			CAPTURE_POT &&
+			(CAPTURE_POT_ISSUE === "1094" || CAPTURE_POT_ISSUE === "1244");
+		if (captureHighlightPot) {
 			mkdirSync(REPORT_DIR, { recursive: true });
 		}
 		const potPrefix =
@@ -327,7 +423,7 @@ test.describe("AI quiz explanations shared once per exam", () => {
 		for (const [label, width, height, capture] of viewports) {
 			await s1Page.setViewportSize({ width, height });
 			await expectNoHorizontalOverflow(s1Page, `${label}-light`);
-			if (CAPTURE_POT && capture) {
+			if (captureHighlightPot && capture) {
 				await s1Page.screenshot({
 					path: `${REPORT_DIR}/${potPrefix}-${label}-light.png`,
 					animations: "disabled",
@@ -340,7 +436,7 @@ test.describe("AI quiz explanations shared once per exam", () => {
 			document.documentElement.classList.add("dark");
 		});
 		await expectNoHorizontalOverflow(s1Page, "desktop-dark");
-		if (CAPTURE_POT) {
+		if (captureHighlightPot) {
 			await s1Page.screenshot({
 				path: `${REPORT_DIR}/${potPrefix}-desktop-dark.png`,
 				animations: "disabled",

@@ -25,6 +25,9 @@ const REF_SOURCE_LABELS: Record<QuizExplanationRefSource, string> = {
 	question: "Đề bài",
 };
 
+/** Nhãn trung tính hiển thị khi phần giải thích đáp án đang tải ở nền. */
+export const QUIZ_EXPLANATION_LOADING_LABEL = "Đang tải phần giải thích…";
+
 /** Dữ liệu review 1 câu (từ detail payload — key/verdict chỉ có sau nộp). */
 export interface QuizReviewInfo {
 	verdict: QuizVerdict;
@@ -330,7 +333,7 @@ export function QuizReviewItem({ info }: { info: QuizReviewInfo }) {
 					data-testid="quiz-review-explanation-pending"
 					className="mt-1.5 text-muted-foreground text-xs"
 				>
-					Đang tạo giải thích bằng AI…
+					{QUIZ_EXPLANATION_LOADING_LABEL}
 				</p>
 			) : null}
 		</div>
