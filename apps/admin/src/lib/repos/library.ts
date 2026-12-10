@@ -1,14 +1,18 @@
 import { keepPreviousData, queryOptions } from "@tanstack/react-query";
 import {
+	type AdminLibraryExerciseAudioResponse,
 	type AdminLibraryExerciseImageResponse,
+	type AdminLibraryExerciseUpdateResponse,
 	ASSIGNMENT_IMAGE_UPLOAD_MAX_BYTES,
 	EXERCISE_IMAGE_ERROR_CODES,
 	type LibraryExerciseView,
 	type StudyPackDetailView,
 	type StudyPackSummaryView,
 } from "@teacher-os/api/contracts";
+import { resolveLibraryAudioMimeType } from "@teacher-os/api/lib/quiz-media";
 import { resolveVocabImageMimeType } from "@teacher-os/api/lib/vocab-media";
 import {
+	LIBRARY_AUDIO_MAX_BYTES,
 	type LibraryPartAudio,
 	type LibraryPartDto,
 	type LibraryPartIssue,
@@ -414,6 +418,20 @@ export async function deleteAdminLibraryPack(
 	});
 }
 
+export async function updateAdminLibraryPack(
+	packId: string,
+	input: unknown,
+): Promise<{ pack: StudyPackDetailView }> {
+	return apiJson<{ pack: StudyPackDetailView }>(
+		`/api/admin/library/packs/${enc(packId)}`,
+		{
+			method: "PUT",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify(input),
+		},
+	);
+}
+
 export const adminLibraryPackDetailQueryKey = (packId: string) =>
 	["admin", "library", "pack", packId] as const;
 
@@ -537,6 +555,159 @@ export async function deleteAdminLibraryExercise(
 ): Promise<{ ok: true }> {
 	return apiJson<{ ok: true }>(
 		`/api/admin/library/exercises/${enc(exerciseId)}`,
+		{
+			method: "DELETE",
+		},
+	);
+}
+
+export const adminLibraryExerciseDetailQueryKey = (exerciseId: string) =>
+	["admin", "library", "exercises", exerciseId] as const;
+
+export async function getAdminLibraryExercise(
+	exerciseId: string,
+	opts?: { signal?: AbortSignal },
+): Promise<{ exercise: LibraryExerciseView }> {
+	return apiJson<{ exercise: LibraryExerciseView }>(
+		`/api/admin/library/exercises/${enc(exerciseId)}`,
+		opts?.signal ? { signal: opts.signal } : undefined,
+	);
+}
+
+export const adminLibraryExerciseDetailQueryOptions = (exerciseId: string) =>
+	queryOptions({
+		queryKey: adminLibraryExerciseDetailQueryKey(exerciseId),
+		queryFn: ({ signal }) => getAdminLibraryExercise(exerciseId, { signal }),
+		enabled: exerciseId.trim().length > 0,
+	});
+
+export async function updateAdminLibraryExercise(
+	exerciseId: string,
+	input: unknown,
+): Promise<AdminLibraryExerciseUpdateResponse> {
+	return apiJson<AdminLibraryExerciseUpdateResponse>(
+		`/api/admin/library/exercises/${enc(exerciseId)}`,
+		{
+			method: "PUT",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify(input),
+		},
+	);
+}
+
+export function adminLibraryExerciseAudioUrl(
+	exerciseId: string,
+	cacheBust?: number | string,
+): string {
+	const base = getServerUrl(env.VITE_SERVER_URL);
+	const qs =
+		cacheBust !== undefined && String(cacheBust).length > 0
+			? `?v=${encodeURIComponent(String(cacheBust))}`
+			: "";
+	return `${base}/api/admin/library/exercises/${enc(exerciseId)}/audio${qs}`;
+}
+
+export function uploadAdminLibraryExerciseAudio(
+	exerciseId: string,
+	file: File,
+	opts?: {
+		onProgress?: (pct: number) => void;
+		signal?: AbortSignal;
+	},
+): Promise<AdminLibraryExerciseAudioResponse> {
+	if (opts?.signal?.aborted) {
+		return Promise.reject(new DOMException("Upload aborted", "AbortError"));
+	}
+	const mime = resolveLibraryAudioMimeType(file.name, file.type);
+	if (!mime) {
+		return Promise.reject(
+			new HttpError(415, "Định dạng audio không hỗ trợ.", {
+				code: "UNSUPPORTED_AUDIO_TYPE",
+			}),
+		);
+	}
+	if (file.size <= 0) {
+		return Promise.reject(
+			new HttpError(400, "File audio không hợp lệ.", {
+				code: "INVALID_AUDIO",
+			}),
+		);
+	}
+	if (file.size > LIBRARY_AUDIO_MAX_BYTES) {
+		return Promise.reject(
+			new HttpError(413, "File audio vượt quá dung lượng cho phép.", {
+				code: "AUDIO_TOO_LARGE",
+			}),
+		);
+	}
+
+	const { promise, resolve, reject } =
+		Promise.withResolvers<AdminLibraryExerciseAudioResponse>();
+	const xhr = new XMLHttpRequest();
+	const path = `/api/admin/library/exercises/${enc(exerciseId)}/audio`;
+	xhr.open("PUT", adminLibraryExerciseAudioUrl(exerciseId));
+	xhr.withCredentials = true;
+	xhr.setRequestHeader("Content-Type", mime);
+	xhr.setRequestHeader("X-File-Name", encodeURIComponent(file.name));
+	xhr.upload.onprogress = (event) => {
+		if (event.lengthComputable && event.total > 0) {
+			opts?.onProgress?.(Math.round((event.loaded / event.total) * 100));
+		}
+	};
+	const onAbort = () => xhr.abort();
+	opts?.signal?.addEventListener("abort", onAbort, { once: true });
+	const cleanup = () => opts?.signal?.removeEventListener("abort", onAbort);
+	xhr.onload = () => {
+		cleanup();
+		let body: unknown = null;
+		try {
+			body = JSON.parse(xhr.responseText);
+		} catch {
+			body = null;
+		}
+		if (xhr.status >= 200 && xhr.status < 300) {
+			if (body && typeof body === "object" && "exercise" in body) {
+				resolve(body as AdminLibraryExerciseAudioResponse);
+			} else {
+				reject(
+					new HttpError(xhr.status, "Phản hồi tải audio bài tập không hợp lệ."),
+				);
+			}
+			return;
+		}
+		const { code } = errorRecord(body);
+		const serverMessage =
+			body &&
+			typeof body === "object" &&
+			"error" in body &&
+			typeof body.error === "string" &&
+			body.error.trim().length > 0
+				? body.error.trim()
+				: undefined;
+		reject(
+			new HttpError(xhr.status, serverMessage ?? `API ${xhr.status} ${path}`, {
+				code,
+				serverMessage,
+			}),
+		);
+	};
+	xhr.onerror = () => {
+		cleanup();
+		reject(new HttpError(0, "Lỗi mạng khi tải audio lên."));
+	};
+	xhr.onabort = () => {
+		cleanup();
+		reject(new DOMException("Upload aborted", "AbortError"));
+	};
+	xhr.send(file);
+	return promise;
+}
+
+export async function deleteAdminLibraryExerciseAudio(
+	exerciseId: string,
+): Promise<AdminLibraryExerciseAudioResponse> {
+	return apiJson<AdminLibraryExerciseAudioResponse>(
+		`/api/admin/library/exercises/${enc(exerciseId)}/audio`,
 		{
 			method: "DELETE",
 		},
