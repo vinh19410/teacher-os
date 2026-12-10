@@ -5,6 +5,11 @@ import {
 	type VocabImagePromptInput,
 } from "@teacher-os/api/lib/glm-vocab-image";
 import type { VocabImageMime } from "@teacher-os/api/lib/vocab-media";
+import {
+	generateWorkersAiVocabImage,
+	resolveActiveImageProvider,
+	type WorkersAiImageBinding,
+} from "@teacher-os/api/lib/workers-ai-image";
 
 export interface GeneratedVocabImage {
 	bytes: Uint8Array;
@@ -26,6 +31,13 @@ export interface GlmVocabImageEnv {
 	GLM_IMAGE_SIZE?: string;
 	GLM_IMAGE_QUALITY?: string;
 	GLM_IMAGE_WATERMARK_ENABLED?: string;
+}
+
+export interface VocabImageEnv extends GlmVocabImageEnv {
+	AI?: WorkersAiImageBinding;
+	IMAGE_GEN_PROVIDER?: string;
+	WORKERS_AI_IMAGE_MODEL?: string;
+	WORKERS_AI_IMAGE_SIZE?: string;
 }
 
 /**
@@ -61,4 +73,42 @@ export function createGlmVocabImageGenerator(
 			});
 		},
 	};
+}
+
+/**
+ * Factory thống nhất cho tạo ảnh minh họa từ vựng:
+ * mặc định ưu tiên Cloudflare Workers AI (`env.AI`, độc lập với `AI_ENABLED`),
+ * giữ fallback GLM khi cấu hình `IMAGE_GEN_PROVIDER=glm` hoặc thiếu `env.AI`.
+ */
+export function createVocabImageGenerator(
+	env: VocabImageEnv,
+): VocabImageGenerator | undefined {
+	const selected = resolveActiveImageProvider({
+		providerRaw: env.IMAGE_GEN_PROVIDER,
+		hasAiBinding: Boolean(env.AI),
+		hasGlmKey: Boolean(env.GLM_API_KEY?.trim()),
+	});
+
+	if (selected === "workers-ai" && env.AI) {
+		const ai = env.AI;
+		const model = env.WORKERS_AI_IMAGE_MODEL?.trim() || undefined;
+		const size = env.WORKERS_AI_IMAGE_SIZE?.trim() || undefined;
+		return {
+			generate(input, signal) {
+				return generateWorkersAiVocabImage({
+					ai,
+					input,
+					model,
+					size,
+					signal,
+				});
+			},
+		};
+	}
+
+	if (selected === "glm") {
+		return createGlmVocabImageGenerator(env);
+	}
+
+	return undefined;
 }

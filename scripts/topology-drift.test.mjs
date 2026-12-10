@@ -654,3 +654,38 @@ test("deploy workflows pass CLOUDFLARE_EMAIL_* and alchemy.run.ts wires conditio
 		"packages/infra/alchemy.run.ts must declare conditional Cloudflare.Email.SendEmail('EMAIL') binding",
 	);
 });
+
+test("deploy workflows pass IMAGE_GEN_* / WORKERS_AI_* and alchemy.run.ts normalizes via resolveImageGenConfig", () => {
+	for (const workflow of [
+		"../.github/workflows/deploy.yml",
+		"../.github/workflows/deploy-staging.yml",
+	]) {
+		const content = read(workflow);
+		const deployStep = content
+			.split("- name: Deploy to Cloudflare")[1]
+			?.split("- name:")[0];
+		assert.ok(deployStep, `Deploy to Cloudflare step found in ${workflow}`);
+		for (const varName of [
+			"IMAGE_GEN_PROVIDER",
+			"WORKERS_AI_IMAGE_MODEL",
+			"WORKERS_AI_IMAGE_SIZE",
+			"WORKERS_AI_READING_IMAGE_SIZE",
+		]) {
+			assert.match(
+				deployStep,
+				new RegExp(
+					`^\\s*${varName}:\\s*\\$\\{\\{\\s*vars\\.${varName}\\s*\\}\\}\\s*$`,
+					"m",
+				),
+				`${workflow} Deploy step must pass ${varName}`,
+			);
+		}
+	}
+
+	const run = read("../packages/infra/alchemy.run.ts");
+	assert.match(
+		run,
+		/resolveImageGenConfig\(/,
+		"packages/infra/alchemy.run.ts must validate image generation config via resolveImageGenConfig",
+	);
+});

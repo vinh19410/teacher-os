@@ -8,6 +8,11 @@ import {
 	parseGlmWatermarkEnv,
 } from "@teacher-os/api/lib/glm-vocab-image";
 import type { VocabImageMime } from "@teacher-os/api/lib/vocab-media";
+import {
+	generateWorkersAiReadingIllustration,
+	resolveActiveImageProvider,
+	type WorkersAiImageBinding,
+} from "@teacher-os/api/lib/workers-ai-image";
 
 export interface GeneratedReadingIllustration {
 	bytes: Uint8Array;
@@ -29,6 +34,13 @@ export interface GlmReadingImageEnv {
 	GLM_READING_IMAGE_SIZE?: string;
 	GLM_IMAGE_QUALITY?: string;
 	GLM_IMAGE_WATERMARK_ENABLED?: string;
+}
+
+export interface ReadingImageEnv extends GlmReadingImageEnv {
+	AI?: WorkersAiImageBinding;
+	IMAGE_GEN_PROVIDER?: string;
+	WORKERS_AI_IMAGE_MODEL?: string;
+	WORKERS_AI_READING_IMAGE_SIZE?: string;
 }
 
 /**
@@ -65,4 +77,42 @@ export function createGlmReadingIllustrationGenerator(
 			});
 		},
 	};
+}
+
+/**
+ * Factory thống nhất cho tạo ảnh minh họa Reading Self Study Plan:
+ * mặc định ưu tiên Cloudflare Workers AI (`env.AI`, 1024x576 tỷ lệ 16:9),
+ * giữ fallback GLM khi cấu hình `IMAGE_GEN_PROVIDER=glm` hoặc thiếu `env.AI`.
+ */
+export function createReadingIllustrationGenerator(
+	env: ReadingImageEnv,
+): ReadingIllustrationGenerator | undefined {
+	const selected = resolveActiveImageProvider({
+		providerRaw: env.IMAGE_GEN_PROVIDER,
+		hasAiBinding: Boolean(env.AI),
+		hasGlmKey: Boolean(env.GLM_API_KEY?.trim()),
+	});
+
+	if (selected === "workers-ai" && env.AI) {
+		const ai = env.AI;
+		const model = env.WORKERS_AI_IMAGE_MODEL?.trim() || undefined;
+		const size = env.WORKERS_AI_READING_IMAGE_SIZE?.trim() || undefined;
+		return {
+			generate(input, signal) {
+				return generateWorkersAiReadingIllustration({
+					ai,
+					input,
+					model,
+					size,
+					signal,
+				});
+			},
+		};
+	}
+
+	if (selected === "glm") {
+		return createGlmReadingIllustrationGenerator(env);
+	}
+
+	return undefined;
 }
