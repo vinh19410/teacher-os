@@ -1,5 +1,16 @@
+import {
+	WORKERS_AI_IMAGE_DEFAULT_MODEL,
+	type WorkersAiImageBinding,
+} from "@teacher-os/api/lib/workers-ai-image";
 import { describe, expect, test } from "vitest";
-import { createGlmReadingIllustrationGenerator } from "./reading-image-generator";
+import {
+	createGlmReadingIllustrationGenerator,
+	createReadingIllustrationGenerator,
+} from "./reading-image-generator";
+
+function toBase64(bytes: Uint8Array): string {
+	return Buffer.from(bytes).toString("base64");
+}
 
 const PNG_BYTES = new Uint8Array([
 	0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
@@ -110,5 +121,111 @@ describe("createGlmReadingIllustrationGenerator", () => {
 		} finally {
 			globalThis.fetch = originalFetch;
 		}
+	});
+});
+
+describe("createReadingIllustrationGenerator", () => {
+	test("defaults to Workers AI 1024x576 (16:9), ignores WORKERS_AI_IMAGE_SIZE, and honors WORKERS_AI_READING_IMAGE_SIZE", async () => {
+		const seenSizes: Array<[unknown, unknown]> = [];
+		const binding: WorkersAiImageBinding = {
+			async run(model, inputs) {
+				if (this !== binding) {
+					throw new TypeError("Illegal invocation");
+				}
+				expect(model).toBe(WORKERS_AI_IMAGE_DEFAULT_MODEL);
+				const multipart = inputs.multipart as {
+					body: ReadableStream<Uint8Array>;
+					contentType: string;
+				};
+				const form = await new Request("http://localhost/ai", {
+					method: "POST",
+					headers: { "content-type": multipart.contentType },
+					body: multipart.body,
+					// @ts-expect-error duplex required by Node undici Request
+					duplex: "half",
+				}).formData();
+				seenSizes.push([form.get("width"), form.get("height")]);
+				return { image: toBase64(PNG_BYTES) };
+			},
+		};
+
+		// Ignores vocab size env key even if passed on merged env object
+		const mergedEnv = {
+			AI: binding,
+			GLM_API_KEY: "glm-secret",
+			WORKERS_AI_IMAGE_SIZE: "1024x1024",
+		};
+		const defaultGen = createReadingIllustrationGenerator(mergedEnv);
+		expect(defaultGen).toBeDefined();
+		const res1 = await defaultGen?.generate({
+			title: "Buổi 1 — Coastal Wetlands",
+			passage: "<p>Mangroves shelter young fish.</p>",
+		});
+		expect(res1?.bytes).toEqual(PNG_BYTES);
+
+		const customSizeGen = createReadingIllustrationGenerator({
+			AI: binding,
+			WORKERS_AI_READING_IMAGE_SIZE: "1280x720",
+		});
+		const res2 = await customSizeGen?.generate({
+			title: "Renewable Grids",
+			passage: "<p>Solar parks power towns.</p>",
+		});
+		expect(res2?.bytes).toEqual(PNG_BYTES);
+
+		expect(seenSizes).toEqual([
+			["1024", "576"],
+			["1280", "720"],
+		]);
+	});
+
+	test("handles provider selection, fail-closed workers-ai without AI, and AbortSignal", async () => {
+		expect(
+			createReadingIllustrationGenerator({ GLM_API_KEY: "glm-secret" }),
+		).toBeDefined();
+		expect(
+			createReadingIllustrationGenerator({
+				IMAGE_GEN_PROVIDER: "workers-ai",
+				GLM_API_KEY: "glm-secret",
+			}),
+		).toBeUndefined();
+
+		const unusedAi: WorkersAiImageBinding = {
+			async run() {
+				return { image: toBase64(PNG_BYTES) };
+			},
+		};
+		expect(
+			createReadingIllustrationGenerator({
+				AI: unusedAi,
+				IMAGE_GEN_PROVIDER: "disabled",
+				GLM_API_KEY: "glm-secret",
+			}),
+		).toBeUndefined();
+		expect(
+			createReadingIllustrationGenerator({
+				AI: unusedAi,
+				IMAGE_GEN_PROVIDER: "off",
+			}),
+		).toBeUndefined();
+		expect(
+			createReadingIllustrationGenerator({
+				AI: unusedAi,
+				IMAGE_GEN_PROVIDER: "glm",
+			}),
+		).toBeUndefined();
+
+		const abortController = new AbortController();
+		const hangingAi: WorkersAiImageBinding = {
+			run() {
+				return new Promise(() => undefined);
+			},
+		};
+		const abortGen = createReadingIllustrationGenerator({ AI: hangingAi });
+		const abortReason = new Error("reading-abort");
+		setTimeout(() => abortController.abort(abortReason), 10);
+		await expect(
+			abortGen?.generate({ title: "Reading" }, abortController.signal),
+		).rejects.toBe(abortReason);
 	});
 });

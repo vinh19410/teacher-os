@@ -1,5 +1,16 @@
+import {
+	WORKERS_AI_IMAGE_DEFAULT_MODEL,
+	type WorkersAiImageBinding,
+} from "@teacher-os/api/lib/workers-ai-image";
 import { describe, expect, test } from "vitest";
-import { createGlmVocabImageGenerator } from "./image-generator";
+import {
+	createGlmVocabImageGenerator,
+	createVocabImageGenerator,
+} from "./image-generator";
+
+function toBase64(bytes: Uint8Array): string {
+	return Buffer.from(bytes).toString("base64");
+}
 
 const PNG_BYTES = new Uint8Array([
 	0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d,
@@ -104,6 +115,158 @@ describe("createGlmVocabImageGenerator", () => {
 			await expect(
 				generator.generate({ word: "resilient" }, abortController.signal),
 			).rejects.toThrow("caller-cancelled");
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
+});
+
+describe("createVocabImageGenerator", () => {
+	test("auto mode prioritizes Workers AI independent of AI_ENABLED and preserves this + AbortSignal", async () => {
+		let seenModel = "";
+		let seenDimensions: [unknown, unknown] = [null, null];
+		const binding: WorkersAiImageBinding = {
+			async run(model, inputs) {
+				if (this !== binding) {
+					throw new TypeError("Illegal invocation");
+				}
+				seenModel = model;
+				const multipart = inputs.multipart as {
+					body: ReadableStream<Uint8Array>;
+					contentType: string;
+				};
+				const form = await new Request("http://localhost/ai", {
+					method: "POST",
+					headers: { "content-type": multipart.contentType },
+					body: multipart.body,
+					// @ts-expect-error duplex required by Node undici Request
+					duplex: "half",
+				}).formData();
+				seenDimensions = [form.get("width"), form.get("height")];
+				return { image: toBase64(PNG_BYTES) };
+			},
+		};
+
+		for (const provider of [undefined, "", "  "]) {
+			const generator = createVocabImageGenerator({
+				AI: binding,
+				IMAGE_GEN_PROVIDER: provider,
+				GLM_API_KEY: "glm-secret",
+			});
+			expect(generator).toBeDefined();
+			if (!generator) throw new Error("expected generator");
+			const res = await generator.generate({
+				word: "harvest",
+				translation: "mùa gặt",
+			});
+			expect(res.contentType).toBe("image/png");
+			expect(res.bytes).toEqual(PNG_BYTES);
+			expect(seenModel).toBe(WORKERS_AI_IMAGE_DEFAULT_MODEL);
+			expect(seenDimensions).toEqual(["1024", "1024"]);
+		}
+
+		// AbortSignal propagation
+		const abortController = new AbortController();
+		const hangingAi: WorkersAiImageBinding = {
+			run() {
+				return new Promise(() => undefined);
+			},
+		};
+		const abortReason = new Error("vocab-abort");
+		const abortGen = createVocabImageGenerator({ AI: hangingAi });
+		expect(abortGen).toBeDefined();
+		setTimeout(() => abortController.abort(abortReason), 10);
+		await expect(
+			abortGen?.generate({ word: "calm" }, abortController.signal),
+		).rejects.toBe(abortReason);
+	});
+
+	test("falls back to GLM only in auto mode without AI binding; fails closed for workers-ai without AI", () => {
+		expect(
+			createVocabImageGenerator({ GLM_API_KEY: "glm-secret" }),
+		).toBeDefined();
+		expect(createVocabImageGenerator({})).toBeUndefined();
+
+		expect(
+			createVocabImageGenerator({
+				IMAGE_GEN_PROVIDER: "workers-ai",
+				GLM_API_KEY: "glm-secret",
+			}),
+		).toBeUndefined();
+	});
+
+	test("respects explicit glm, disabled/off, and invalid provider values", async () => {
+		let aiCalled = false;
+		const unusedAi: WorkersAiImageBinding = {
+			async run() {
+				aiCalled = true;
+				return { image: toBase64(PNG_BYTES) };
+			},
+		};
+
+		expect(
+			createVocabImageGenerator({
+				AI: unusedAi,
+				IMAGE_GEN_PROVIDER: "glm",
+			}),
+		).toBeUndefined();
+
+		expect(
+			createVocabImageGenerator({
+				AI: unusedAi,
+				IMAGE_GEN_PROVIDER: "disabled",
+				GLM_API_KEY: "glm-secret",
+			}),
+		).toBeUndefined();
+
+		expect(
+			createVocabImageGenerator({
+				AI: unusedAi,
+				IMAGE_GEN_PROVIDER: "off",
+				GLM_API_KEY: "glm-secret",
+			}),
+		).toBeUndefined();
+
+		expect(
+			createVocabImageGenerator({
+				AI: unusedAi,
+				IMAGE_GEN_PROVIDER: "deepseek",
+				GLM_API_KEY: "glm-secret",
+			}),
+		).toBeUndefined();
+
+		// Explicit glm when both AI and GLM_API_KEY exist routes to GLM
+		const originalFetch = globalThis.fetch;
+		const glmGen = createVocabImageGenerator({
+			AI: unusedAi,
+			IMAGE_GEN_PROVIDER: "glm",
+			GLM_API_KEY: "glm-secret",
+		});
+		expect(glmGen).toBeDefined();
+		globalThis.fetch = (async (input: RequestInfo | URL) => {
+			const url = typeof input === "string" ? input : input.toString();
+			if (url.endsWith("/images/generations")) {
+				return new Response(
+					JSON.stringify({
+						data: [
+							{ url: "https://sfile.chatglm.cn/generated/vocab-explicit.png" },
+						],
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			return new Response(PNG_BYTES, {
+				status: 200,
+				headers: {
+					"Content-Type": "image/png",
+					"Content-Length": String(PNG_BYTES.byteLength),
+				},
+			});
+		}) as typeof fetch;
+		try {
+			const res = await glmGen?.generate({ word: "bridge" });
+			expect(res?.bytes).toEqual(PNG_BYTES);
+			expect(aiCalled).toBe(false);
 		} finally {
 			globalThis.fetch = originalFetch;
 		}

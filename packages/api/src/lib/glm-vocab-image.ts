@@ -85,7 +85,7 @@ export class GlmVocabImageError extends Error {
 	}
 }
 
-function truncateClean(
+export function truncateClean(
 	raw: string | null | undefined,
 	maxChars: number,
 ): string {
@@ -352,13 +352,13 @@ export function detectVocabImageMime(
 	return null;
 }
 
-function formatMagicHexPrefix(bytes: Uint8Array): string {
+export function formatMagicHexPrefix(bytes: Uint8Array): string {
 	return Array.from(bytes.subarray(0, Math.min(8, bytes.byteLength)), (b) =>
 		b.toString(16).padStart(2, "0"),
 	).join(" ");
 }
 
-function decodeBase64ToBytes(b64: string): Uint8Array {
+export function decodeBase64ToBytes(b64: string): Uint8Array {
 	const cleaned = b64.replace(/^data:[^;]+;base64,/i, "").replace(/\s+/g, "");
 	if (!cleaned) {
 		throw new GlmVocabImageError(
