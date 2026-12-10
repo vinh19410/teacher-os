@@ -11,6 +11,11 @@ Quy ước khi cập nhật:
 
 ---
 
+## 2026-12-09
+
+### Added
+- **Công cụ và workflow vận hành để kiểm tra và khởi tạo tài khoản quản trị đăng nhập bằng Email/Mật khẩu (`packages/auth`, `.github/workflows`, `docs`):** bổ sung module, CLI và workflow thủ công (`audit` / `dry-run` / `apply`) kiểm tra trạng thái tài khoản theo danh sách cho phép, cấp quyền quản trị kèm xác thực email và thu hồi phiên cũ mà vẫn giữ nguyên lớp chặn tự đăng ký công khai (#1248).
+
 ## 2026-12-08
 
 ### Added
