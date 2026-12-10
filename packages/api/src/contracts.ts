@@ -6130,25 +6130,83 @@ type LibraryExerciseCandidate = z.infer<
 	imageUrl?: string;
 };
 
+export function libraryExerciseAllowedTypes(
+	skill: LibraryExerciseSkill,
+): readonly string[] {
+	const config = ASSIGNMENT_PART_TYPES[skill];
+	return [
+		...new Set([
+			...Object.values(config.types).flat(),
+			...(skill === "reading"
+				? ["mcq_many", "fill_blank", "match_names", "matching"]
+				: skill === "listening"
+					? ["mcq_many", "shadowing"]
+					: []),
+		]),
+	];
+}
+
+function libraryExerciseOptionBankKindFor(
+	skill: LibraryExerciseSkill,
+	exerciseType: string,
+	questionTypes: readonly (string | null | undefined)[],
+	optionBank: readonly string[],
+): keyof typeof ASSIGNMENT_ANSWER_CHOICES | undefined {
+	const requiredReading: Readonly<Record<string, "roman" | "letter">> = {
+		headings: "roman",
+		info: "letter",
+		features: "letter",
+		match_names: "letter",
+		matching: "letter",
+		sentend: "letter",
+	};
+	const requiredListening: Readonly<Record<string, "letter">> = {
+		match2: "letter",
+		matching: "letter",
+		info: "letter",
+		match_names: "letter",
+		features: "letter",
+		map: "letter",
+	};
+	if (skill === "reading" || skill === "listening") {
+		const requiredMap =
+			skill === "reading" ? requiredReading : requiredListening;
+		const topKind = requiredMap[exerciseType];
+		if (topKind) return topKind;
+		let hasOptionalWordBank =
+			exerciseType === "summary" ||
+			(skill === "listening" && exerciseType === "flow");
+		for (const type of questionTypes) {
+			const effective = type ?? exerciseType;
+			const kind = requiredMap[effective];
+			if (kind) return kind;
+			if (
+				effective === "summary" ||
+				(skill === "listening" && effective === "flow")
+			) {
+				hasOptionalWordBank = true;
+			}
+		}
+		if (hasOptionalWordBank && optionBank.length > 0) {
+			return "letter";
+		}
+		return undefined;
+	}
+	return optionBankKindFor(skill, exerciseType, questionTypes);
+}
+
 function validateLibraryExercise(
 	value: LibraryExerciseCandidate,
 	ctx: z.RefinementCtx,
+	options: { requireAudioUrlForListeningReady?: boolean } = {},
 ) {
+	const { requireAudioUrlForListeningReady = true } = options;
 	const config = ASSIGNMENT_PART_TYPES[value.skill];
 	if (!config.parts.includes(value.part)) {
 		ctx.addIssue({ code: "custom", path: ["part"], message: "invalid part" });
 		return;
 	}
-	const allowedTypes = [
-		...new Set([
-			...Object.values(config.types).flat(),
-			...(value.skill === "reading"
-				? ["mcq_many", "fill_blank", "match_names", "matching"]
-				: value.skill === "listening"
-					? ["mcq_many", "shadowing"]
-					: []),
-		]),
-	];
+	const allowedTypes = libraryExerciseAllowedTypes(value.skill);
 	if (!allowedTypes.includes(value.type)) {
 		ctx.addIssue({ code: "custom", path: ["type"], message: "invalid type" });
 	}
@@ -6178,6 +6236,7 @@ function validateLibraryExercise(
 	if (value.skill === "listening") {
 		const trimmedAudioUrl = value.audioUrl.trim();
 		if (
+			requireAudioUrlForListeningReady &&
 			value.status === "ready" &&
 			!isAllowedStudyPackAudioUrl(trimmedAudioUrl)
 		) {
@@ -6246,10 +6305,11 @@ function validateLibraryExercise(
 		value.type,
 		value.optionBank.length > 0,
 	);
-	const bankKind = optionBankKindFor(
+	const bankKind = libraryExerciseOptionBankKindFor(
 		value.skill,
 		value.type,
 		value.questions.map((question) => question.type),
+		value.optionBank,
 	);
 	if (!bankKind) {
 		if (value.optionBank.length > 0)
@@ -6259,19 +6319,28 @@ function validateLibraryExercise(
 				message: "optionBank only applies to bankable matching types",
 			});
 	} else if (value.status === "ready") {
+		const isOptionalWordBank =
+			value.optionBank.length > 0 && bankKind === "letter";
 		const bankQuestions = value.questions
 			.map((question, index) => ({ question, index }))
-			.filter(
-				({ question }) =>
-					answerKindByType[question.type ?? value.type] === bankKind,
-			);
+			.filter(({ question }) => {
+				const effective = question.type ?? value.type;
+				return (
+					answerKindByType[effective] === bankKind ||
+					(isOptionalWordBank &&
+						(effective === "summary" ||
+							(value.skill === "listening" && effective === "flow")))
+				);
+			});
 		const reusableTypes = new Set([
 			"info",
 			"features",
 			"match_names",
 			"matching",
 			"match2",
+			"map",
 			"summary",
+			"flow",
 		]);
 		const allowsBankReuse = bankQuestions.every(({ question }) =>
 			reusableTypes.has(question.type ?? value.type),
@@ -6384,6 +6453,22 @@ export type LibraryExerciseImageGenerateInput = z.infer<
 	typeof libraryExerciseImageGenerateSchema
 >;
 
+export const EXERCISE_AUDIO_ERROR_CODES = {
+	EXERCISE_NOT_FOUND: "EXERCISE_NOT_FOUND",
+	EXERCISE_AUDIO_REQUIRED: "EXERCISE_AUDIO_REQUIRED",
+	EXERCISE_AUDIO_NOT_SUPPORTED: "EXERCISE_AUDIO_NOT_SUPPORTED",
+	EXERCISE_AUDIO_READY_LOCKED: "EXERCISE_AUDIO_READY_LOCKED",
+	EXERCISE_CHANGED: "EXERCISE_CHANGED",
+	SKILL_IMMUTABLE: "SKILL_IMMUTABLE",
+	AUDIO_CHANGED: "AUDIO_CHANGED",
+	INVALID_AUDIO: "INVALID_AUDIO",
+	AUDIO_TOO_LARGE: "AUDIO_TOO_LARGE",
+	UNSUPPORTED_AUDIO_TYPE: "UNSUPPORTED_AUDIO_TYPE",
+	LIBRARY_AUDIO_DISABLED: "LIBRARY_AUDIO_DISABLED",
+} as const;
+export type ExerciseAudioErrorCode =
+	(typeof EXERCISE_AUDIO_ERROR_CODES)[keyof typeof EXERCISE_AUDIO_ERROR_CODES];
+
 export const libraryExerciseCreateSchema = z
 	.object({
 		...libraryExerciseCoreFields,
@@ -6394,7 +6479,11 @@ export const libraryExerciseCreateSchema = z
 			.default(""),
 	})
 	.strict()
-	.superRefine(validateLibraryExercise);
+	.superRefine((value, ctx) =>
+		validateLibraryExercise(value, ctx, {
+			requireAudioUrlForListeningReady: true,
+		}),
+	);
 export type LibraryExerciseCreateInput = z.infer<
 	typeof libraryExerciseCreateSchema
 >;
@@ -6405,7 +6494,11 @@ export const libraryExerciseUpdateSchema = z
 		imageUrl: z.string().trim().max(ASSIGNMENT_IMAGE_URL_MAX_LENGTH).optional(),
 	})
 	.strict()
-	.superRefine(validateLibraryExercise);
+	.superRefine((value, ctx) =>
+		validateLibraryExercise(value, ctx, {
+			requireAudioUrlForListeningReady: false,
+		}),
+	);
 export type LibraryExerciseUpdateInput = z.infer<
 	typeof libraryExerciseUpdateSchema
 >;
@@ -6500,6 +6593,9 @@ export interface LibraryExerciseView {
 	intro: string;
 	passage: string;
 	audioUrl: string;
+	hasAudio: boolean;
+	audioName: string;
+	audioSource: "none" | "r2" | "external";
 	imageUrl: string;
 	transcript: string;
 	questions: AssignmentQuestion[];
@@ -6508,6 +6604,16 @@ export interface LibraryExerciseView {
 	status: "draft" | "ready";
 	createdAt: string;
 	updatedAt: string;
+}
+
+export interface AdminLibraryExerciseUpdateResponse {
+	exercise: LibraryExerciseView;
+	propagatedCount: number;
+}
+
+export interface AdminLibraryExerciseAudioResponse {
+	exercise: LibraryExerciseView;
+	propagatedCount: number;
 }
 
 export interface AdminLibraryExerciseImageResponse {
