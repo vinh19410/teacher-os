@@ -3874,6 +3874,11 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			summary.practice = true;
 			if (attempt.testId) summary.testId = attempt.testId;
 		}
+		// CHỈ phát classType khi là lớp Giao tiếp để client ẩn Band IELTS ước tính
+		// mà vẫn an toàn trước `.strict()` ở bundle cũ cho lớp IELTS/tự luyện.
+		if (loaded.classType === "communication") {
+			summary.classType = "communication";
+		}
 		// Điểm giáo viên chấm: CHỈ thêm key khi đã chấm — bundle cũ (schema
 		// strict) không vỡ ở attempt chưa chấm. Bài lớp Giao tiếp từng chấm
 		// theo IELTS (legacy) giữ ẩn Band giống danh sách lớp và lịch sử.

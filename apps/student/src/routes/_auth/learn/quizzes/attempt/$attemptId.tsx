@@ -7,6 +7,7 @@ import {
 	useRouterState,
 } from "@tanstack/react-router";
 import type { QuizAttemptSummary } from "@teacher-os/api/contracts";
+import { estimateObjectiveIeltsBand } from "@teacher-os/api/lib/ielts-band";
 import {
 	formatMediaSize,
 	isVideoMediaType,
@@ -259,6 +260,16 @@ export function AttemptSummaryBody({
 	}
 
 	const hasQuizSection = summary.totalCount > 0 || essay === null;
+	const ieltsBand =
+		essay === null
+			? estimateObjectiveIeltsBand({
+					skill: summary.skill,
+					correctCount: summary.correctCount,
+					totalCount: summary.totalCount,
+					isShadowing: summary.type === "shadowing",
+					classType: summary.classType,
+				})
+			: null;
 	const quizSection = hasQuizSection ? (
 		<>
 			<div className="mt-4">
@@ -267,6 +278,7 @@ export function AttemptSummaryBody({
 					wrongCount={summary.wrongCount}
 					skippedCount={summary.skippedCount}
 					totalCount={summary.totalCount}
+					ieltsBand={ieltsBand}
 					action={
 						<Link
 							to="/learn/quizzes/attempt/$attemptId/detail"

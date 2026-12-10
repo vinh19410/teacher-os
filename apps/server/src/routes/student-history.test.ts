@@ -667,4 +667,280 @@ describe("student history (#378 phase 11)", () => {
 			status: "graded",
 		});
 	});
+
+	test("gắn Band ước tính/chuẩn cho Reading/Listening IELTS và ẩn cho 0/N, communication, shadowing, grammar, hybrid", async () => {
+		const qs = (n: number) =>
+			JSON.stringify(
+				Array.from({ length: n }, (_, i) => ({
+					stem: `Q${i + 1}`,
+					opts: ["A", "B"],
+					answer: "A",
+					alts: "",
+					pin: null,
+				})),
+			);
+		const submittedAt = new Date("2026-10-12T08:00:00Z");
+
+		await libsql.insert(schema.classTable).values({
+			id: "class-comm-auto",
+			orgId: "org-1",
+			name: "Giao tiếp Auto",
+			type: "communication",
+			level: "",
+			mode: "Online",
+			schedule: "T4 19:00",
+			sessionsDone: 0,
+			sessionsTotal: 10,
+			status: "active",
+		});
+
+		await libsql.insert(schema.assignmentPrompt).values([
+			{
+				id: "p-hist-comm-read",
+				orgId: "org-1",
+				task: "task1",
+				genre: "",
+				skill: "reading",
+				part: "p1",
+				type: "mcq",
+				title: "Comm Reading",
+				prompt: "",
+				questions: qs(2),
+				status: "ready",
+			},
+			{
+				id: "p-hist-shadow",
+				orgId: "org-1",
+				task: "task1",
+				genre: "",
+				skill: "listening",
+				part: "s1",
+				type: "shadowing",
+				title: "Shadowing Listening",
+				prompt: "",
+				questions: JSON.stringify([
+					{
+						stem: "Hello.",
+						opts: null,
+						answer: "",
+						alts: "",
+						type: "shadowing",
+						pin: null,
+					},
+					{
+						stem: "World.",
+						opts: null,
+						answer: "",
+						alts: "",
+						type: "shadowing",
+						pin: null,
+					},
+				]),
+				status: "ready",
+			},
+			{
+				id: "p-hist-vocab",
+				orgId: "org-1",
+				task: "task1",
+				genre: "",
+				skill: "vocabulary",
+				part: "v1",
+				type: "mcq",
+				title: "Vocab Check",
+				prompt: "",
+				questions: qs(2),
+				status: "ready",
+			},
+			{
+				id: "p-hist-hybrid",
+				orgId: "org-1",
+				task: "task1",
+				genre: "",
+				skill: "reading",
+				part: "p1",
+				type: "mcq",
+				title: "Hybrid Reading+Writing",
+				prompt: "",
+				questions: qs(13),
+				writingPart: "task1",
+				writingType: "chart",
+				writingPrompt: "<p>Write</p>",
+				status: "ready",
+			},
+		]);
+
+		await libsql.insert(schema.classAssignment).values([
+			{
+				id: "ca-hist-comm-read",
+				orgId: "org-1",
+				classId: "class-comm-auto",
+				promptId: "p-hist-comm-read",
+				title: "Đọc hiểu Giao tiếp",
+				due: "2026-10-20",
+			},
+			{
+				id: "ca-hist-shadow",
+				orgId: "org-1",
+				classId: "class-1",
+				promptId: "p-hist-shadow",
+				title: "Shadowing S1",
+				due: "2026-10-20",
+			},
+			{
+				id: "ca-hist-vocab",
+				orgId: "org-1",
+				classId: "class-1",
+				promptId: "p-hist-vocab",
+				title: "Từ vựng V1",
+				due: "2026-10-20",
+			},
+			{
+				id: "ca-hist-hybrid",
+				orgId: "org-1",
+				classId: "class-1",
+				promptId: "p-hist-hybrid",
+				title: "Bài gộp Reading + Writing",
+				due: "2026-10-20",
+			},
+		]);
+
+		await libsql.insert(schema.assignmentTest).values([
+			{
+				id: "test-read-40",
+				orgId: "org-1",
+				title: "Full Test 40",
+				skill: "reading",
+				status: "ready",
+			},
+			{
+				id: "test-listen-13",
+				orgId: "org-1",
+				title: "Listening 13",
+				skill: "listening",
+				status: "ready",
+			},
+		]);
+
+		await libsql.insert(schema.quizAttempt).values([
+			{
+				id: "att-hist-40",
+				orgId: "org-1",
+				studentId: "student-hoa",
+				testId: "test-read-40",
+				mode: "practice",
+				status: "submitted",
+				questionsSnapshot: qs(40),
+				correctCount: 34,
+				startedAt: new Date("2026-10-12T07:00:00Z"),
+				submittedAt,
+			},
+			{
+				id: "att-hist-low",
+				orgId: "org-1",
+				studentId: "student-hoa",
+				testId: "test-listen-13",
+				mode: "practice",
+				status: "submitted",
+				questionsSnapshot: qs(13),
+				correctCount: 1,
+				startedAt: new Date("2026-10-12T07:05:00Z"),
+				submittedAt,
+			},
+			{
+				id: "att-hist-zero",
+				orgId: "org-1",
+				studentId: "student-hoa",
+				testId: "test-listen-13",
+				mode: "practice",
+				status: "submitted",
+				questionsSnapshot: qs(13),
+				correctCount: 0,
+				startedAt: new Date("2026-10-12T07:10:00Z"),
+				submittedAt,
+			},
+			{
+				id: "att-hist-comm-read",
+				orgId: "org-1",
+				assignmentId: "ca-hist-comm-read",
+				studentId: "student-hoa",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: qs(2),
+				correctCount: 2,
+				startedAt: new Date("2026-10-12T07:15:00Z"),
+				submittedAt,
+			},
+			{
+				id: "att-hist-shadow",
+				orgId: "org-1",
+				assignmentId: "ca-hist-shadow",
+				studentId: "student-hoa",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: JSON.stringify([
+					{
+						stem: "Hello.",
+						opts: null,
+						answer: "",
+						alts: "",
+						type: "shadowing",
+						pin: null,
+					},
+					{
+						stem: "World.",
+						opts: null,
+						answer: "",
+						alts: "",
+						type: "shadowing",
+						pin: null,
+					},
+				]),
+				correctCount: 1,
+				startedAt: new Date("2026-10-12T07:20:00Z"),
+				submittedAt,
+			},
+			{
+				id: "att-hist-vocab",
+				orgId: "org-1",
+				assignmentId: "ca-hist-vocab",
+				studentId: "student-hoa",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: qs(2),
+				correctCount: 2,
+				startedAt: new Date("2026-10-12T07:25:00Z"),
+				submittedAt,
+			},
+			{
+				id: "att-hist-hybrid",
+				orgId: "org-1",
+				assignmentId: "ca-hist-hybrid",
+				studentId: "student-hoa",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: qs(13),
+				correctCount: 11,
+				essay: "Essay body.",
+				startedAt: new Date("2026-10-12T07:30:00Z"),
+				submittedAt,
+			},
+		]);
+
+		const res = await studentGet("/api/student/history?page=1");
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as HistoryListResponse;
+		const byId = new Map(body.entries.map((e) => [e.id, e]));
+
+		// Seed gốc: 2/2 -> ~Band 9.0, 1/2 -> ~Band 5.5
+		expect(byId.get("attempt-practice-read")?.score).toBe("2/2 · ~Band 9.0");
+		expect(byId.get("attempt-assignment-read")?.score).toBe("1/2 · ~Band 5.5");
+
+		expect(byId.get("att-hist-40")?.score).toBe("34/40 · Band 7.5");
+		expect(byId.get("att-hist-low")?.score).toBe("1/13 · ~Band < 4.0");
+		expect(byId.get("att-hist-zero")?.score).toBe("0/13");
+		expect(byId.get("att-hist-comm-read")?.score).toBe("2/2");
+		expect(byId.get("att-hist-shadow")?.score).toBe("1/2");
+		expect(byId.get("att-hist-vocab")?.score).toBe("2/2");
+		expect(byId.get("att-hist-hybrid")?.score).toBe("11/13");
+	});
 });

@@ -11,10 +11,13 @@ import {
 } from "@teacher-os/api/contracts";
 import {
 	criterionLabelForScale,
+	estimateObjectiveIeltsBand,
 	formatCriterionScoreForScale,
+	formatObjectiveIeltsBandValue,
 	gradeScaleOf,
 	gradingScaleForClassType,
 } from "@teacher-os/api/lib/ielts-band";
+import { isShadowingQuiz } from "@teacher-os/api/lib/shadowing";
 import { canPublishGrade } from "@teacher-os/auth/role";
 import {
 	BackButtonIcon,
@@ -440,6 +443,14 @@ function GradingRoute() {
 	}
 
 	if (isAutoSubmission(data)) {
+		const isShadowing = isShadowingQuiz(data.questions, data.detail.type);
+		const ieltsBand = estimateObjectiveIeltsBand({
+			skill: data.detail.skill,
+			correctCount: data.correctCount,
+			totalCount: data.totalCount,
+			isShadowing,
+			classType: data.classType,
+		});
 		return (
 			<div className="flex min-w-0 flex-col">
 				{renderBackLink(data, from)}
@@ -461,6 +472,16 @@ function GradingRoute() {
 							>
 								{data.correctCount}/{data.totalCount}
 							</div>
+							{ieltsBand ? (
+								<div
+									data-testid="auto-submission-band"
+									className="font-medium text-primary text-sm tabular-nums"
+								>
+									{ieltsBand.isExact
+										? `Band ${formatObjectiveIeltsBandValue(ieltsBand)}`
+										: `~Band ${formatObjectiveIeltsBandValue(ieltsBand)} (${ieltsBand.scaledScore}/40)`}
+								</div>
+							) : null}
 							<StatusTag tone="ok">Tự chấm</StatusTag>
 						</div>
 					}

@@ -40,15 +40,23 @@ const SEARCH_LABELS: Record<PracticeSkill, string> = {
 	speaking: "Tìm đề Speaking theo tiêu đề…",
 };
 
-/** Phần trăm thanh điểm: "8/13" → đúng/tổng; "Band 6.5" → band/9. */
+/** Phần trăm thanh điểm: "8/13 · ~Band 7.5" hoặc "8/13" → đúng/tổng; "Band 6.5" → band/9. */
 function scorePercent(score: string): number {
-	if (score.startsWith("Band ")) {
-		return (Number.parseFloat(score.slice(5)) / 9) * 100;
+	const ratioMatch = /^(\d+)\s*\/\s*(\d+)/.exec(score.trim());
+	if (ratioMatch) {
+		const doneN = Number.parseInt(ratioMatch[1] ?? "0", 10);
+		const totalN = Number.parseInt(ratioMatch[2] ?? "0", 10);
+		if (!Number.isFinite(doneN) || !Number.isFinite(totalN) || totalN <= 0) {
+			return 0;
+		}
+		return Math.min(100, Math.max(0, (doneN / totalN) * 100));
 	}
-	const [done, total] = score.split("/");
-	const doneN = Number.parseInt(done ?? "0", 10);
-	const totalN = Number.parseInt(total ?? "1", 10);
-	return totalN > 0 ? (doneN / totalN) * 100 : 0;
+	if (score.startsWith("Band ")) {
+		const band = Number.parseFloat(score.slice(5));
+		if (!Number.isFinite(band)) return 0;
+		return Math.min(100, Math.max(0, (band / 9) * 100));
+	}
+	return 0;
 }
 
 function TestCard({
@@ -108,25 +116,27 @@ function TestCard({
 							: `${item.durationMin} phút`}
 					</li>
 				</ul>
-				<div className="mt-auto flex items-center gap-3 pt-4 text-xs">
-					<span className="text-muted-foreground">
-						{item.lastAttempt?.status === "graded"
-							? "Điểm chấm"
-							: isAwaitingGrade
-								? "Lần gần nhất"
-								: "Kết quả tốt nhất"}
-					</span>
-					<div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
+				<div className="mt-auto flex flex-col gap-1.5 pt-4 text-xs">
+					<div className="flex items-baseline justify-between gap-2">
+						<span className="shrink-0 text-muted-foreground">
+							{item.lastAttempt?.status === "graded"
+								? "Điểm chấm"
+								: isAwaitingGrade
+									? "Lần gần nhất"
+									: "Kết quả tốt nhất"}
+						</span>
+						<span className="text-right font-medium tabular-nums">
+							{isAwaitingGrade
+								? "Đã nộp — Đang chờ giáo viên chấm"
+								: (score ?? "—")}
+						</span>
+					</div>
+					<div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
 						<div
 							className="h-full rounded-full bg-primary transition-[width]"
 							style={{ width: `${score ? scorePercent(score) : 0}%` }}
 						/>
 					</div>
-					<span className="font-medium tabular-nums">
-						{isAwaitingGrade
-							? "Đã nộp — Đang chờ giáo viên chấm"
-							: (score ?? "—")}
-					</span>
 				</div>
 			</div>
 		</button>

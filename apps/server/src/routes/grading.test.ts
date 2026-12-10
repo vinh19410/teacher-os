@@ -3874,6 +3874,7 @@ describe("teacher auto-graded submission review & v2 queue (/api/grading #978)",
 		const readingData = (await v2Reading.json()) as TeacherAutoSubmission;
 		expect(readingData.detail.passage).toContain("Solar power");
 		expect(readingData.groups).toHaveLength(1);
+		expect("classType" in (readingData as Record<string, unknown>)).toBe(false);
 
 		const v2PracticeListen = await app.request(
 			"/api/grading/att-listen-prac?v=2",
@@ -3885,6 +3886,9 @@ describe("teacher auto-graded submission review & v2 queue (/api/grading #978)",
 		expect(practiceListenData.practice).toBe(true);
 		expect(practiceListenData.detail.hasAudio).toBe(true);
 		expect(practiceListenData.transcript).toBe("Speaker: My name is Anna.");
+		expect(
+			"classType" in (practiceListenData as unknown as Record<string, unknown>),
+		).toBe(false);
 
 		// Hybrid still returns TeacherSubmission
 		const v2Hybrid = await app.request("/api/grading/att-hybrid?v=2", {
@@ -5386,5 +5390,13 @@ describe("loadGradingQueue on drizzle-orm/d1 batch adapter", () => {
 			aiStatus: "ai_drafted",
 			aiGradingMode: "standard",
 		});
+
+		// GET /api/grading/:attemptId?v=2 emits classType='communication' ONLY for communication classes
+		const commV2Res = await d1App.request("/api/grading/att-d1-reading?v=2", {
+			headers: { "x-test-user": "t-d1" },
+		});
+		expect(commV2Res.status).toBe(200);
+		const commV2 = (await commV2Res.json()) as Record<string, unknown>;
+		expect(commV2.classType).toBe("communication");
 	});
 });

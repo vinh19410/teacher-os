@@ -16,7 +16,12 @@ import {
 	studentQuizGroupSchema,
 } from "@teacher-os/api/contracts";
 import { resolveAnswerSetGroups } from "@teacher-os/api/lib/grade-quiz";
-import { formatBand, ieltsOverallBand } from "@teacher-os/api/lib/ielts-band";
+import {
+	estimateObjectiveIeltsBand,
+	formatBand,
+	formatObjectiveScoreWithBand,
+	ieltsOverallBand,
+} from "@teacher-os/api/lib/ielts-band";
 import { inferQuestionTypes } from "@teacher-os/api/lib/infer-question-types";
 import {
 	expandPracticeTypeFilter,
@@ -24,6 +29,7 @@ import {
 	sortPracticeParts,
 	sortPracticeTypes,
 } from "@teacher-os/api/lib/practice-type-catalog";
+import { isShadowingQuiz } from "@teacher-os/api/lib/shadowing";
 import { stripSpeakingAnswerKeyLines } from "@teacher-os/api/lib/speaking-word-bank";
 import {
 	assignmentPrompt,
@@ -325,13 +331,25 @@ function practiceScoreLabel(
 		gradedAt: Date | null;
 	},
 	rowId: string,
+	skill: string,
 ): string | null {
 	if (row.gradeScores && row.gradedAt) {
 		return `Band ${formatBand(ieltsOverallBand(Object.values(row.gradeScores)))}`;
 	}
 	if (row.correctCount === null) return null;
-	const total = parseQuizQuestions(row.questionsSnapshot, rowId).length;
-	return `${row.correctCount}/${total}`;
+	const questions = parseQuizQuestions(row.questionsSnapshot, rowId);
+	const isShadowing = isShadowingQuiz(questions);
+	const estimatedBand = estimateObjectiveIeltsBand({
+		skill,
+		correctCount: row.correctCount,
+		totalCount: questions.length,
+		isShadowing,
+	});
+	return formatObjectiveScoreWithBand(
+		row.correctCount,
+		questions.length,
+		estimatedBand,
+	);
 }
 
 function parseStudentQuizGroups(raw: string | undefined): StudentQuizGroup[] {
@@ -716,7 +734,7 @@ export function studentPracticeRoutes(deps: PracticeRouteDeps) {
 								lastAttempt.gradeScores && lastAttempt.gradedAt
 									? ("graded" as const)
 									: ("submitted" as const),
-							score: practiceScoreLabel(lastAttempt, lastAttempt.id),
+							score: practiceScoreLabel(lastAttempt, lastAttempt.id, row.skill),
 						}
 					: null,
 			};

@@ -2214,5 +2214,123 @@ describe("student quiz take & review (/api/student/* quiz attempt domain)", () =
 				"",
 			]);
 		});
+
+		test("GET /attempts/:id emits classType='communication' only for communication class and omits it for IELTS/practice and /detail", async () => {
+			await libsql.insert(schema.classTable).values({
+				id: "class-comm-quiz",
+				orgId: "org-1",
+				name: "Giao tiếp Quiz",
+				type: "communication",
+				level: "",
+				mode: "Online",
+				schedule: "T2 19:00",
+				sessionsDone: 0,
+				sessionsTotal: 10,
+				status: "active",
+			});
+			await libsql.insert(schema.enrollment).values({
+				id: "enr-comm-quiz",
+				orgId: "org-1",
+				classId: "class-comm-quiz",
+				studentId: "student-1",
+				status: "active",
+			});
+			await libsql.insert(schema.classAssignment).values({
+				id: "ca-comm-reading",
+				orgId: "org-1",
+				classId: "class-comm-quiz",
+				promptId: "prompt-quiz",
+				title: "Communication Reading",
+				due: "2099-01-10",
+			});
+			await libsql.insert(schema.classAssignmentTarget).values({
+				id: "cat-comm-reading",
+				orgId: "org-1",
+				assignmentId: "ca-comm-reading",
+				studentId: "student-1",
+				submittedAt: null,
+			});
+
+			const commAttempt = await startAttempt("ca-comm-reading");
+			expect((await patchAnswer(commAttempt, 0, "Paris")).status).toBe(200);
+			expect((await submit(commAttempt)).status).toBe(200);
+
+			const commSummaryRes = await app.request(
+				`/api/student/attempts/${commAttempt}`,
+				{ headers: OWNER },
+			);
+			expect(commSummaryRes.status).toBe(200);
+			const commSummary = (await commSummaryRes.json()) as Record<
+				string,
+				unknown
+			>;
+			expect(commSummary.classType).toBe("communication");
+
+			const commDetailRes = await app.request(
+				`/api/student/attempts/${commAttempt}/detail`,
+				{ headers: OWNER },
+			);
+			expect(commDetailRes.status).toBe(200);
+			const commDetail = (await commDetailRes.json()) as Record<
+				string,
+				unknown
+			>;
+			expect("classType" in commDetail).toBe(false);
+
+			// Lớp IELTS không emit classType
+			await libsql.insert(schema.classAssignment).values({
+				id: "ca-ielts-reading-check",
+				orgId: "org-1",
+				classId: "class-1",
+				promptId: "prompt-quiz",
+				title: "IELTS Reading Check",
+				due: "2099-01-10",
+			});
+			await libsql.insert(schema.classAssignmentTarget).values({
+				id: "cat-ielts-reading-check",
+				orgId: "org-1",
+				assignmentId: "ca-ielts-reading-check",
+				studentId: "student-1",
+				submittedAt: null,
+			});
+			const ieltsAttempt = await startAttempt("ca-ielts-reading-check");
+			expect((await patchAnswer(ieltsAttempt, 0, "Paris")).status).toBe(200);
+			expect((await submit(ieltsAttempt)).status).toBe(200);
+
+			const ieltsSummaryRes = await app.request(
+				`/api/student/attempts/${ieltsAttempt}`,
+				{ headers: OWNER },
+			);
+			expect(ieltsSummaryRes.status).toBe(200);
+			const ieltsSummary = (await ieltsSummaryRes.json()) as Record<
+				string,
+				unknown
+			>;
+			expect("classType" in ieltsSummary).toBe(false);
+
+			// Practice attempt không emit classType
+			await libsql.insert(schema.quizAttempt).values({
+				id: "att-prac-class-check",
+				orgId: "org-1",
+				studentId: "student-1",
+				testId: null,
+				mode: "practice",
+				status: "submitted",
+				questionsSnapshot: JSON.stringify(QUIZ_QUESTIONS),
+				answers: JSON.stringify({ 0: "Paris" }),
+				correctCount: 1,
+				submittedAt: new Date("2026-10-10T01:00:00Z"),
+			});
+			const pracSummaryRes = await app.request(
+				"/api/student/attempts/att-prac-class-check",
+				{ headers: OWNER },
+			);
+			expect(pracSummaryRes.status).toBe(200);
+			const pracSummary = (await pracSummaryRes.json()) as Record<
+				string,
+				unknown
+			>;
+			expect("classType" in pracSummary).toBe(false);
+		});
 	});
 });
