@@ -1,7 +1,7 @@
 ---
 phase: 2
 title: "Phase 2: Review, Quality Gates & Dual-Stage Ship"
-status: pending
+status: completed
 priority: P1
 effort: "30m"
 dependencies: [1]
@@ -30,8 +30,8 @@ Xác minh đầy đủ các gate local, hoàn tất code review độc lập, ph
 - Verify: `pnpm exec biome check . && pnpm check-types && CI=1 pnpm test && pnpm build` exits 0.
 
 ### Task 2.2 — Stage 1: Beta PR into `develop` and wait for Staging CI/Deploy
-- Goal: Commit sạch trên `vinh19410/fix-glm-image-illegal` (không chạm `package.json`/`CHANGELOG.md`), mở Beta PR vào `develop`, review PR, merge và chờ CI + `deploy-staging.yml` xanh.
-- Target files and symbols: Git branch `vinh19410/fix-glm-image-illegal`, Beta PR, GitHub issue.
+- Goal: Commit sạch trên nhánh beta `fix/1258-glm-image-illegal-invocation` (không chạm `package.json`/`CHANGELOG.md`), mở Beta PR vào `develop`, review PR, merge và chờ CI + `deploy-staging.yml` xanh.
+- Target files and symbols: Git branch `fix/1258-glm-image-illegal-invocation`, Beta PR #1259, GitHub issue #1258.
 - Steps:
   1. Hoàn tất đánh dấu plan (`ak plan update --status completed`) và commit tách riêng fix+tests khỏi commit plan.
   2. `git fetch origin develop`, merge nếu `origin/develop` tiến thêm, `git push -u origin vinh19410/fix-glm-image-illegal`.
@@ -43,7 +43,7 @@ Xác minh đầy đủ các gate local, hoàn tất code review độc lập, ph
 
 ### Task 2.3 — Stage 2: Stable cherry-pick PR into `main`, Prod Deploy & POT
 - Goal: Cherry-pick đúng hotfix lên nhánh mới từ `origin/main` mới nhất (không kéo `#1257`), bump patch version + `CHANGELOG.md`, vượt CI + 6-shard E2E + `Deploy Production`, và đăng POT lên issue.
-- Target files and symbols: `package.json`, `CHANGELOG.md` trên nhánh `vinh19410/fix-glm-image-illegal-main`.
+- Target files and symbols: `package.json`, `CHANGELOG.md` trên nhánh `fix/1258-glm-image-illegal-invocation-main`.
 - Steps:
   1. `git fetch origin main develop`; kiểm tra `git show origin/main:package.json` và `git show origin/main:CHANGELOG.md`.
   2. `git checkout -b vinh19410/fix-glm-image-illegal-main origin/main`; `git cherry-pick` các commit của issue này; kiểm tra `git diff origin/main --stat` chỉ chứa file của issue này.

@@ -40,15 +40,15 @@ Giải pháp thêm helper nội bộ `invokeFetch` trong `packages/api/src/lib/g
 
 | # | Phase | Status |
 |---|---|---|
-| 1 | [Phase 1: GLM Fetch Receiver Fix & TDD Tests](./phase-01-glm-fetch-fix-tdd.md) | Pending |
-| 2 | [Phase 2: Review, Quality Gates & Dual-Stage Ship](./phase-02-review-and-dual-stage-ship.md) | Pending |
+| 1 | [Phase 1: GLM Fetch Receiver Fix & TDD Tests](./phase-01-glm-fetch-fix-tdd.md) | Done |
+| 2 | [Phase 2: Review, Quality Gates & Dual-Stage Ship](./phase-02-review-and-dual-stage-ship.md) | Done |
 
 ## Success Criteria
 
 - [x] Unit test mới FAIL đúng chuỗi `GLM network error: Illegal invocation: function called with incorrect \`this\` reference.` trước khi sửa code sản phẩm (RED), và PASS 100% sau khi sửa (GREEN).
 - [x] Cả `createGlmReadingIllustrationGenerator` và `createGlmVocabImageGenerator` gọi `globalThis.fetch` thành công với receiver `globalThis` qua cả `POST` và `GET`.
-- [ ] `pnpm exec biome check .`, `pnpm check-types`, `CI=1 pnpm test`, `pnpm build` đều pass trên cả nhánh beta và nhánh stable.
-- [ ] Beta PR merge vào `develop` với CI + Deploy Staging xanh; Stable PR cherry-pick đúng fix + bump version + `CHANGELOG.md` (không chứa `#1257`) merge vào `main` với CI + 6-shard E2E + Deploy Production xanh và có POT comment trên GitHub issue.
+- [x] `pnpm exec biome check .`, `pnpm check-types`, `CI=1 pnpm test`, `pnpm build` đều pass trên cả nhánh beta và nhánh stable.
+- [x] Beta PR merge vào `develop` với CI + Deploy Staging xanh; Stable PR cherry-pick đúng fix + bump version + `CHANGELOG.md` (không chứa `#1257`) merge vào `main` với CI + 6-shard E2E + Deploy Production xanh và có POT comment trên GitHub issue.
 
 ## Red Team Review
 
