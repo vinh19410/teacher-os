@@ -17,6 +17,9 @@ Quy ước khi cập nhật:
 - **Mặc định ngày bắt đầu khi gán bộ Self Study Plan cho lớp là ngày khai giảng + 1 ngày, đẩy Chủ Nhật sang Thứ Hai tuần kế tiếp (`packages/api`, `apps/server`, `apps/web`, `apps/e2e`, `docs`):** bổ sung hàm dùng chung `resolveDefaultStudyPackStartDate`, cho phép bỏ trống `startDate` trên `POST /api/classes/:classId/study-packs` để tự suy ra từ ngày khai giảng lớp (fallback về hôm nay nếu lớp chưa có ngày khai giảng hợp lệ), điền sẵn kèm giải thích tiếng Việt trên cả `ClassStudyPackSection` và `AssignPackToClassModal` (vẫn cho phép chỉnh tay và giữ Ngày 2+ liên tiếp theo lịch hiện tại) (#1253).
 - **Thay nhãn và trạng thái loading của phần giải thích đáp án sang thông điệp trung tính (`packages/ui`, `apps/student`, `apps/web`):** thống nhất hiển thị `"Đang tải phần giải thích…"` (`QUIZ_EXPLANATION_LOADING_LABEL`) và bỏ mọi đề cập `"AI"` trên banner loading lẫn dòng chờ từng câu hỏi ở cả cổng học viên (`AttemptDetailScreen`) và giao diện xem bài tự chấm giáo viên (`AutoSubmissionView`) (#1247).
 
+### Fixed
+- **Sửa lỗi `Illegal invocation` khi gọi `fetch` tạo và tải ảnh minh họa GLM trên Cloudflare Workers (`packages/api`, `apps/server`):** bổ sung helper `invokeFetch` trong `glm-vocab-image.ts` để giữ đúng ngữ cảnh `globalThis` khi gọi `globalThis.fetch` ở cả pha tạo ảnh (`POST /images/generations`) và tải ảnh (`GET`) cho bài Reading Self Study Plan lẫn thẻ từ vựng tự tạo, đồng thời gọi bare function cho custom `fetchImpl` và bổ sung bộ unit test giả lập strict receiver của Workers (#1258).
+
 ## 2026-12-09
 
 ### Added
