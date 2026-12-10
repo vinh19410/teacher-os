@@ -3,7 +3,9 @@ import {
 	type QuizGrade,
 	resolveSummaryAnswerKeys,
 } from "@teacher-os/api/lib/grade-quiz";
+import { estimateObjectiveIeltsBand } from "@teacher-os/api/lib/ielts-band";
 import { buildQuizParts } from "@teacher-os/api/lib/quiz-parts";
+import { isShadowingQuiz } from "@teacher-os/api/lib/shadowing";
 import { AttemptCompactList } from "@teacher-os/ui/components/quiz/attempt-compact-list";
 import { AttemptScoreCard } from "@teacher-os/ui/components/quiz/attempt-score-card";
 import { QuizNavigator } from "@teacher-os/ui/components/quiz/quiz-navigator";
@@ -92,6 +94,14 @@ export function PreviewQuizSimulation({
 			key: summaryKeys[q] ?? key,
 			answer,
 		}));
+		const ieltsBand = sim.writing
+			? null
+			: estimateObjectiveIeltsBand({
+					skill: sim.detail.skill,
+					correctCount: grade.correctCount,
+					totalCount: grade.totalCount,
+					isShadowing: isShadowingQuiz(sim.fullQuestions, sim.detail.type),
+				});
 		return (
 			<div className="flex flex-col gap-5">
 				<AttemptScoreCard
@@ -99,6 +109,7 @@ export function PreviewQuizSimulation({
 					wrongCount={grade.wrongCount}
 					skippedCount={grade.skippedCount}
 					totalCount={grade.totalCount}
+					ieltsBand={ieltsBand}
 					action={
 						<Button variant="secondary" className="mt-5" onClick={onReset}>
 							Làm lại

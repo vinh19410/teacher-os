@@ -152,7 +152,7 @@ export function HistoryList({
 												{dd}/{mm}
 											</td>
 											<td className="px-3 font-medium">{entry.title}</td>
-											<td className="px-3 font-medium tabular-nums">
+											<td className="whitespace-nowrap px-3 font-medium tabular-nums">
 												{entry.score ?? "—"}
 											</td>
 											<td className="px-3 text-muted-foreground tabular-nums">

@@ -2,6 +2,7 @@ import type {
 	QuizVerdict,
 	TeacherAutoSubmission,
 } from "@teacher-os/api/contracts";
+import { estimateObjectiveIeltsBand } from "@teacher-os/api/lib/ielts-band";
 import { buildQuizPartsFromGroups } from "@teacher-os/api/lib/quiz-parts";
 import {
 	isShadowingQuiz,
@@ -340,6 +341,14 @@ export function AutoSubmissionView({
 		);
 	}
 
+	const ieltsBand = estimateObjectiveIeltsBand({
+		skill: submission.detail.skill,
+		correctCount: submission.correctCount,
+		totalCount: submission.totalCount,
+		isShadowing,
+		classType: submission.classType,
+	});
+
 	return (
 		<div
 			data-testid="auto-submission-view"
@@ -406,6 +415,7 @@ export function AutoSubmissionView({
 					wrongCount={submission.wrongCount}
 					skippedCount={submission.skippedCount}
 					totalCount={submission.totalCount}
+					ieltsBand={ieltsBand}
 				/>
 				<AttemptCompactList items={submission.items} />
 			</aside>

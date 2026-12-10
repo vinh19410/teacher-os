@@ -1116,3 +1116,119 @@ describe("fetchPracticeCatalog & usePracticeCatalog (#884)", () => {
 		);
 	});
 });
+
+describe("SkillCatalog — Band score progress bar & 2-row footer", () => {
+	it("computes bar width via ratio regex for Band-suffixed strings and Band X.X strings", () => {
+		const scores = [
+			{
+				testId: "t-1",
+				score: "11/13 · ~Band 7.5",
+				expectedPct: (11 / 13) * 100,
+			},
+			{
+				testId: "t-2",
+				score: "2/13 · ~Band < 4.0",
+				expectedPct: (2 / 13) * 100,
+			},
+			{
+				testId: "t-3",
+				score: "34/40 · Band 7.5",
+				expectedPct: (34 / 40) * 100,
+			},
+			{ testId: "t-4", score: "0/13", expectedPct: 0 },
+			{ testId: "t-5", score: "Band 6.5", expectedPct: (6.5 / 9) * 100 },
+		];
+		vi.spyOn(repos, "usePracticeCatalog").mockReturnValue({
+			isLoading: false,
+			isError: false,
+			data: {
+				items: scores.map(({ testId, score }) => ({
+					...ITEM,
+					testId,
+					title: `Test ${testId}`,
+					lastAttempt: {
+						status: score.startsWith("Band ") ? "graded" : "submitted",
+						score,
+						submittedAt: "2026-12-10T08:00:00.000Z",
+					},
+				})),
+				page: 1,
+				pages: 1,
+				total: scores.length,
+				facets: { collections: [], types: [], parts: [], bands: [] },
+			},
+		} as never);
+
+		const { container } = renderWithClient(
+			<SkillCatalog
+				skill="reading"
+				collection=""
+				part=""
+				type=""
+				band=""
+				q=""
+				page={1}
+				onFilterChange={vi.fn()}
+				onOpen={vi.fn()}
+			/>,
+		);
+
+		const bars = Array.from(
+			container.querySelectorAll<HTMLElement>(".bg-primary.rounded-full"),
+		);
+		expect(bars).toHaveLength(scores.length);
+		scores.forEach(({ expectedPct }, i) => {
+			const width = Number.parseFloat(bars[i]?.style.width ?? "NaN");
+			expect(width).toBeCloseTo(expectedPct, 4);
+		});
+		expect(screen.getByText("11/13 · ~Band 7.5")).toBeTruthy();
+		expect(screen.getByText("2/13 · ~Band < 4.0")).toBeTruthy();
+		expect(screen.getByText("34/40 · Band 7.5")).toBeTruthy();
+	});
+
+	it("renders 2-row card footer (flex-col gap-1.5 + w-full bar) and allows wrapping for awaiting label", () => {
+		vi.spyOn(repos, "usePracticeCatalog").mockReturnValue({
+			isLoading: false,
+			isError: false,
+			data: {
+				items: [
+					{
+						...ITEM,
+						skill: "writing",
+						lastAttempt: {
+							status: "submitted",
+							score: null,
+							submittedAt: "2026-12-10T08:00:00.000Z",
+						},
+					},
+				],
+				page: 1,
+				pages: 1,
+				total: 1,
+				facets: { collections: [], types: [], parts: [], bands: [] },
+			},
+		} as never);
+
+		renderWithClient(
+			<SkillCatalog
+				skill="writing"
+				collection=""
+				part=""
+				type=""
+				band=""
+				q=""
+				page={1}
+				onFilterChange={vi.fn()}
+				onOpen={vi.fn()}
+			/>,
+		);
+
+		const awaitingEl = screen.getByText("Đã nộp — Đang chờ giáo viên chấm");
+		expect(awaitingEl.className).not.toContain("whitespace-nowrap");
+		const footer = awaitingEl.closest(".mt-auto");
+		expect(footer?.className).toContain("flex-col");
+		expect(footer?.className).toContain("gap-1.5");
+		const track = footer?.querySelector(".h-1\\.5");
+		expect(track?.className).toContain("w-full");
+	});
+});

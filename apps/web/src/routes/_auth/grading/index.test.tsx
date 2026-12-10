@@ -1057,6 +1057,94 @@ describe("GradingRoute (/grading/$attemptId) — auto-graded review & back links
 				.getAttribute("href"),
 		).toBe("/classes/class-1?tab=study-pack&assignmentId=ca-1");
 	});
+
+	it("shows auto-submission-band sibling for Reading IELTS while preserving auto-submission-score, and omits for Grammar/Communication", () => {
+		mockParams.attemptId = "att-rl-head";
+		mockSearch.current = { from: "class" };
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		client.setQueryData(gradingQueryKey("att-rl-head"), {
+			...AUTO_SUBMISSION,
+			attemptId: "att-rl-head",
+			skill: "reading",
+			correctCount: 11,
+			wrongCount: 2,
+			totalCount: 13,
+			detail: {
+				...AUTO_SUBMISSION.detail,
+				skill: "reading",
+			},
+		});
+
+		const { rerender } = render(
+			<QueryClientProvider client={client}>
+				<GradingRoute />
+			</QueryClientProvider>,
+		);
+		expect(screen.getByTestId("auto-submission-score").textContent).toBe(
+			"11/13",
+		);
+		expect(screen.getByTestId("auto-submission-band").textContent).toBe(
+			"~Band 7.5 (34/40)",
+		);
+
+		mockParams.attemptId = "att-rl-exact";
+		client.setQueryData(gradingQueryKey("att-rl-exact"), {
+			...AUTO_SUBMISSION,
+			attemptId: "att-rl-exact",
+			skill: "listening",
+			correctCount: 34,
+			wrongCount: 6,
+			totalCount: 40,
+			detail: {
+				...AUTO_SUBMISSION.detail,
+				skill: "listening",
+			},
+		});
+		rerender(
+			<QueryClientProvider client={client}>
+				<GradingRoute />
+			</QueryClientProvider>,
+		);
+		expect(screen.getByTestId("auto-submission-score").textContent).toBe(
+			"34/40",
+		);
+		expect(screen.getByTestId("auto-submission-band").textContent).toBe(
+			"Band 7.5",
+		);
+
+		mockParams.attemptId = "att-rl-comm";
+		client.setQueryData(gradingQueryKey("att-rl-comm"), {
+			...AUTO_SUBMISSION,
+			attemptId: "att-rl-comm",
+			classType: "communication",
+			skill: "reading",
+			correctCount: 11,
+			wrongCount: 2,
+			totalCount: 13,
+			detail: {
+				...AUTO_SUBMISSION.detail,
+				skill: "reading",
+			},
+		});
+		rerender(
+			<QueryClientProvider client={client}>
+				<GradingRoute />
+			</QueryClientProvider>,
+		);
+		expect(screen.queryByTestId("auto-submission-band")).toBeNull();
+
+		mockParams.attemptId = "att-mc-1";
+		client.setQueryData(gradingQueryKey("att-mc-1"), AUTO_SUBMISSION);
+		rerender(
+			<QueryClientProvider client={client}>
+				<GradingRoute />
+			</QueryClientProvider>,
+		);
+		expect(screen.getByTestId("auto-submission-score").textContent).toBe("3/3");
+		expect(screen.queryByTestId("auto-submission-band")).toBeNull();
+	});
 });
 
 describe("Grading queue & detail — phân tách phương thức Giao tiếp thang 100 vs IELTS", () => {

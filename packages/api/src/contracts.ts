@@ -3881,6 +3881,9 @@ export const quizAttemptSummarySchema = z
 		 * shadowing theo snapshot đã đóng băng để an toàn trước `.strict()` ở
 		 * bundle cũ hơn cho mọi attempt thường. */
 		type: z.string().optional(),
+		/** Loại lớp (vd `"communication"`) — server CHỈ gửi khi là lớp Giao tiếp
+		 * để ẩn Band IELTS ước tính mà vẫn an toàn với `.strict()` ở lớp IELTS/tự luyện. */
+		classType: z.enum(CLASS_TYPES).optional(),
 	})
 	.strict();
 export type QuizAttemptSummary = z.infer<typeof quizAttemptSummarySchema>;
@@ -4016,6 +4019,9 @@ export const teacherAutoSubmissionSchema = z
 		transcript: z.string().optional(),
 		questions: z.array(teacherAutoSubmissionQuestionSchema),
 		explanationStatus: z.enum(QUIZ_EXPLANATION_STATUSES).optional(),
+		/** Loại lớp (vd `"communication"`) — server CHỈ gửi khi là lớp Giao tiếp
+		 * để ẩn Band IELTS ước tính mà vẫn an toàn với `.strict()` ở lớp IELTS/tự luyện. */
+		classType: z.enum(CLASS_TYPES).optional(),
 	})
 	.strict();
 export type TeacherAutoSubmission = z.infer<typeof teacherAutoSubmissionSchema>;

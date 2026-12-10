@@ -4,9 +4,12 @@ import {
 	criterionLabel,
 	criterionLabelForScale,
 	essayTaskOf,
+	estimateObjectiveIeltsBand,
 	formatBand,
 	formatCommunicationScore,
 	formatCriterionScoreForScale,
+	formatObjectiveIeltsBandValue,
+	formatObjectiveScoreWithBand,
 	formatOverallGrade,
 	formatOverallGradeBadge,
 	gradeScaleOf,
@@ -280,5 +283,317 @@ describe("thang điểm Giao tiếp (communication_100) vs IELTS", () => {
 		expect(criterionLabelForScale("writing", "task", "task1", "ielts")).toBe(
 			"Task Achievement",
 		);
+	});
+});
+
+describe("estimateObjectiveIeltsBand — quy đổi Reading/Listening sang Band IELTS", () => {
+	test("khớp toàn bộ 12 ngưỡng bảng quy đổi trên đề 40 câu", () => {
+		const cases: Array<
+			[correct: number, expected: { band: number | null; belowFour: boolean }]
+		> = [
+			[1, { band: null, belowFour: true }],
+			[9, { band: null, belowFour: true }],
+			[10, { band: 4, belowFour: false }],
+			[12, { band: 4, belowFour: false }],
+			[13, { band: 4.5, belowFour: false }],
+			[14, { band: 4.5, belowFour: false }],
+			[15, { band: 5, belowFour: false }],
+			[18, { band: 5, belowFour: false }],
+			[19, { band: 5.5, belowFour: false }],
+			[22, { band: 5.5, belowFour: false }],
+			[23, { band: 6, belowFour: false }],
+			[26, { band: 6, belowFour: false }],
+			[27, { band: 6.5, belowFour: false }],
+			[29, { band: 6.5, belowFour: false }],
+			[30, { band: 7, belowFour: false }],
+			[31, { band: 7, belowFour: false }],
+			[32, { band: 7.5, belowFour: false }],
+			[34, { band: 7.5, belowFour: false }],
+			[35, { band: 8, belowFour: false }],
+			[36, { band: 8, belowFour: false }],
+			[37, { band: 8.5, belowFour: false }],
+			[38, { band: 8.5, belowFour: false }],
+			[39, { band: 9, belowFour: false }],
+			[40, { band: 9, belowFour: false }],
+		];
+
+		for (const [correctCount, expected] of cases) {
+			for (const skill of ["reading", "listening"] as const) {
+				expect(
+					estimateObjectiveIeltsBand({
+						skill,
+						correctCount,
+						totalCount: 40,
+					}),
+				).toEqual({
+					scaledScore: correctCount,
+					band: expected.band,
+					belowFour: expected.belowFour,
+					isExact: true,
+					isShortQuiz: false,
+				});
+			}
+		}
+	});
+
+	test("quy đổi bài lẻ, làm tròn .5 lên và gắn cờ isShortQuiz / belowFour", () => {
+		expect(
+			estimateObjectiveIeltsBand({
+				skill: "reading",
+				correctCount: 11,
+				totalCount: 13,
+			}),
+		).toEqual({
+			scaledScore: 34,
+			band: 7.5,
+			belowFour: false,
+			isExact: false,
+			isShortQuiz: false,
+		});
+
+		expect(
+			estimateObjectiveIeltsBand({
+				skill: "listening",
+				correctCount: 8,
+				totalCount: 10,
+			}),
+		).toEqual({
+			scaledScore: 32,
+			band: 7.5,
+			belowFour: false,
+			isExact: false,
+			isShortQuiz: false,
+		});
+
+		expect(
+			estimateObjectiveIeltsBand({
+				skill: "reading",
+				correctCount: 10,
+				totalCount: 14,
+			}),
+		).toEqual({
+			scaledScore: 29,
+			band: 6.5,
+			belowFour: false,
+			isExact: false,
+			isShortQuiz: false,
+		});
+
+		// 5 * 40 / 16 = 12.5 -> Math.round = 13 -> Band 4.5
+		expect(
+			estimateObjectiveIeltsBand({
+				skill: "reading",
+				correctCount: 5,
+				totalCount: 16,
+			}),
+		).toEqual({
+			scaledScore: 13,
+			band: 4.5,
+			belowFour: false,
+			isExact: false,
+			isShortQuiz: false,
+		});
+
+		// Bài ngắn < 10 câu (Self Study Plan)
+		expect(
+			estimateObjectiveIeltsBand({
+				skill: "reading",
+				correctCount: 5,
+				totalCount: 6,
+			}),
+		).toEqual({
+			scaledScore: 33,
+			band: 7.5,
+			belowFour: false,
+			isExact: false,
+			isShortQuiz: true,
+		});
+
+		// Quá 40 câu vẫn coi là bài ước tính (!isExact)
+		expect(
+			estimateObjectiveIeltsBand({
+				skill: "listening",
+				correctCount: 40,
+				totalCount: 41,
+			}),
+		).toEqual({
+			scaledScore: 39,
+			band: 9,
+			belowFour: false,
+			isExact: false,
+			isShortQuiz: false,
+		});
+
+		// Điểm rất thấp nhưng > 0 -> belowFour
+		expect(
+			estimateObjectiveIeltsBand({
+				skill: "reading",
+				correctCount: 1,
+				totalCount: 100,
+			}),
+		).toEqual({
+			scaledScore: 0,
+			band: null,
+			belowFour: true,
+			isExact: false,
+			isShortQuiz: false,
+		});
+
+		expect(
+			estimateObjectiveIeltsBand({
+				skill: "reading",
+				correctCount: 2,
+				totalCount: 13,
+			}),
+		).toEqual({
+			scaledScore: 6,
+			band: null,
+			belowFour: true,
+			isExact: false,
+			isShortQuiz: false,
+		});
+	});
+
+	test("trả null cho 0 câu đúng, dữ liệu không hợp lệ, skill ngoài reading/listening, shadowing và lớp communication", () => {
+		expect(
+			estimateObjectiveIeltsBand({
+				skill: "reading",
+				correctCount: 0,
+				totalCount: 13,
+			}),
+		).toBeNull();
+		expect(
+			estimateObjectiveIeltsBand({
+				skill: "listening",
+				correctCount: 0,
+				totalCount: 40,
+			}),
+		).toBeNull();
+		expect(
+			estimateObjectiveIeltsBand({
+				skill: "reading",
+				correctCount: 0,
+				totalCount: 0,
+			}),
+		).toBeNull();
+		expect(
+			estimateObjectiveIeltsBand({
+				skill: "reading",
+				correctCount: -1,
+				totalCount: 10,
+			}),
+		).toBeNull();
+		expect(
+			estimateObjectiveIeltsBand({
+				skill: "reading",
+				correctCount: 14,
+				totalCount: 13,
+			}),
+		).toBeNull();
+		expect(
+			estimateObjectiveIeltsBand({
+				skill: "reading",
+				correctCount: 1.5,
+				totalCount: 10,
+			}),
+		).toBeNull();
+		expect(
+			estimateObjectiveIeltsBand({
+				skill: "reading",
+				correctCount: Number.NaN,
+				totalCount: 10,
+			}),
+		).toBeNull();
+		expect(
+			estimateObjectiveIeltsBand({
+				skill: "reading",
+				correctCount: 1,
+				totalCount: Number.POSITIVE_INFINITY,
+			}),
+		).toBeNull();
+
+		for (const skill of [
+			"grammar",
+			"vocabulary",
+			"writing",
+			"speaking",
+			"",
+			null,
+			undefined,
+		]) {
+			expect(
+				estimateObjectiveIeltsBand({
+					skill,
+					correctCount: 8,
+					totalCount: 10,
+				}),
+			).toBeNull();
+		}
+
+		expect(
+			estimateObjectiveIeltsBand({
+				skill: "listening",
+				correctCount: 8,
+				totalCount: 10,
+				isShadowing: true,
+			}),
+		).toBeNull();
+
+		expect(
+			estimateObjectiveIeltsBand({
+				skill: "reading",
+				correctCount: 11,
+				totalCount: 13,
+				classType: "communication",
+			}),
+		).toBeNull();
+	});
+
+	test("formatObjectiveIeltsBandValue và formatObjectiveScoreWithBand định dạng chuẩn", () => {
+		const exact75 = estimateObjectiveIeltsBand({
+			skill: "reading",
+			correctCount: 34,
+			totalCount: 40,
+		});
+		const exact70 = estimateObjectiveIeltsBand({
+			skill: "reading",
+			correctCount: 30,
+			totalCount: 40,
+		});
+		const exactBelowFour = estimateObjectiveIeltsBand({
+			skill: "listening",
+			correctCount: 5,
+			totalCount: 40,
+		});
+		const partial75 = estimateObjectiveIeltsBand({
+			skill: "reading",
+			correctCount: 11,
+			totalCount: 13,
+		});
+		const partialBelowFour = estimateObjectiveIeltsBand({
+			skill: "reading",
+			correctCount: 2,
+			totalCount: 13,
+		});
+
+		expect(exact75 && formatObjectiveIeltsBandValue(exact75)).toBe("7.5");
+		expect(exact70 && formatObjectiveIeltsBandValue(exact70)).toBe("7.0");
+		expect(
+			exactBelowFour && formatObjectiveIeltsBandValue(exactBelowFour),
+		).toBe("< 4.0");
+
+		expect(formatObjectiveScoreWithBand(34, 40, exact75)).toBe(
+			"34/40 · Band 7.5",
+		);
+		expect(formatObjectiveScoreWithBand(5, 40, exactBelowFour)).toBe(
+			"5/40 · Band < 4.0",
+		);
+		expect(formatObjectiveScoreWithBand(11, 13, partial75)).toBe(
+			"11/13 · ~Band 7.5",
+		);
+		expect(formatObjectiveScoreWithBand(2, 13, partialBelowFour)).toBe(
+			"2/13 · ~Band < 4.0",
+		);
+		expect(formatObjectiveScoreWithBand(0, 13, null)).toBe("0/13");
 	});
 });

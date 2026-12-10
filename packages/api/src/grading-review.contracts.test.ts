@@ -175,6 +175,16 @@ describe("grading review v2 contracts (#978)", () => {
 		};
 
 		expect(autoSchema?.safeParse(sampleAuto).success).toBe(true);
+		expect(
+			autoSchema?.safeParse({ ...sampleAuto, classType: "communication" })
+				.success,
+		).toBe(true);
+		expect(
+			autoSchema?.safeParse({ ...sampleAuto, classType: "ielts" }).success,
+		).toBe(true);
+		expect(
+			autoSchema?.safeParse({ ...sampleAuto, classType: "invalid" }).success,
+		).toBe(false);
 		expect(unionSchema?.safeParse(sampleAuto).success).toBe(true);
 		expect(autoSchema?.safeParse({ ...sampleAuto, extra: "bad" }).success).toBe(
 			false,

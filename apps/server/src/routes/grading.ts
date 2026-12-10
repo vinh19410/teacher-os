@@ -1215,6 +1215,7 @@ export function gradingRoutes(deps: {
 		let classId = "";
 		let classAssignmentId = "";
 		let className = "";
+		let classType: string | null = null;
 		let title = "";
 		let due = "";
 		let promptType = "";
@@ -1329,6 +1330,7 @@ export function gradingRoutes(deps: {
 					title: classAssignment.title,
 					due: classAssignment.due,
 					className: classTable.name,
+					classType: classTable.type,
 					promptId: assignmentPrompt.id,
 					libraryRef: assignmentPrompt.libraryRef,
 					promptTitle: assignmentPrompt.title,
@@ -1387,6 +1389,7 @@ export function gradingRoutes(deps: {
 			classId = header.classId;
 			classAssignmentId = header.caId;
 			className = header.className;
+			classType = header.classType ?? null;
 			title = header.title;
 			due = header.due;
 			promptType = header.type ?? "";
@@ -1489,6 +1492,9 @@ export function gradingRoutes(deps: {
 			...(transcript ? { transcript } : {}),
 			questions: evaluated.questions,
 			...(explanationStatus ? { explanationStatus } : {}),
+			...(classType === "communication"
+				? { classType: "communication" as const }
+				: {}),
 		});
 		return { submission: payload };
 	}
