@@ -209,10 +209,17 @@ describe("AutoSubmissionView (#978)", () => {
 			/>,
 		);
 
-		expect(screen.getByTestId("quiz-explanation-generating")).toBeTruthy();
-		expect(
-			screen.getAllByTestId("quiz-review-explanation-pending").length,
-		).toBe(2);
+		const banner = screen.getByTestId("quiz-explanation-generating");
+		expect(banner.textContent?.trim()).toBe("Đang tải phần giải thích…");
+		expect(banner.textContent).not.toMatch(/\bAI\b/i);
+		const pendingItems = screen.getAllByTestId(
+			"quiz-review-explanation-pending",
+		);
+		expect(pendingItems.length).toBe(2);
+		for (const item of pendingItems) {
+			expect(item.textContent?.trim()).toBe("Đang tải phần giải thích…");
+			expect(item.textContent).not.toMatch(/\bAI\b/i);
+		}
 		expect(screen.getByText("Yesterday requires simple past.")).toBeTruthy();
 		expect(screen.queryByText("Xem lại thì quá khứ đơn.")).toBeNull();
 	});

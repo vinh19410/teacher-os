@@ -298,6 +298,8 @@ describe("QuizPaper — Wave 2A (mcq_many, extended banks, summary word bank, di
 		expect(html).not.toContain("mini-ielts.com");
 		expect(html).not.toContain('data-testid="quiz-review-explanation"');
 		expect(html).toContain('data-testid="quiz-review-explanation-pending"');
+		expect(html).toContain("Đang tải phần giải thích…");
+		expect(html).not.toMatch(/\bAI\b/i);
 	});
 
 	it("renders summary with > 8 word bank items (A–J) on grouped part", () => {
