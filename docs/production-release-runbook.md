@@ -934,12 +934,21 @@ ngoài kernel tree.
 
 ### Quy trình cấp admin đầu tiên
 
+#### Đường A — Tài khoản Google Workspace / Gmail (khuyến nghị khi có hộp thư Google)
+
 1. Đặt `ADMIN_EMAILS=<email-vận-hành>` trong môi trường deploy (GitHub Environment `vars.ADMIN_EMAILS`,
    không ghi vào file `.env` cho production) rồi deploy.
 2. Người vận hành mở `https://lms.<domain>/login` và đăng nhập bằng **Google OAuth** với đúng email trong `ADMIN_EMAILS`; role `admin` được cấp tự động theo allowlist (trên unified origin, `POST /api/auth/sign-up/email` chặn `403 ROLE_SIGNUP_FORBIDDEN` đối với email thuộc `ADMIN_EMAILS`/`TEACHER_EMAILS` để chống đăng ký chiếm chỗ, và mọi email ngoài danh sách không thể nhận role admin).
 3. Đảm bảo tài khoản có `email_verified = 1` (Google OAuth xác thực sẵn) — `requireAdmin` đòi `email_verified` bên cạnh `role='admin'`.
 4. Smoke: đăng nhập tại `https://lms.<domain>/login` → tự điều hướng sang `https://lms.<domain>/admin`, shell hiện mục
    "Thư viện đề" và `GET /api/admin/me` trả 200.
+
+#### Đường B — Tài khoản Email/Mật khẩu không dùng Google OAuth (hoặc không có hộp thư nhận mail)
+
+1. Thêm email vào GitHub Environment `vars.ADMIN_EMAILS` (`gh variable set ADMIN_EMAILS --env <staging|production> --body "...,<email>"`) và deploy để Worker `server` nhận allowlist mới.
+2. Đặt secret tạm thời `ADMIN_BOOTSTRAP_PASSWORD` (`>= 8` ký tự) trên GitHub Environment tương ứng (`gh secret set ADMIN_BOOTSTRAP_PASSWORD --env <staging|production>` — không truyền mật khẩu qua workflow input hay tham số CLI).
+3. Chạy workflow thủ công **Provision Admin Account** (`.github/workflows/provision-admin.yml`) theo thứ tự `audit` → `dry-run` → `apply` (với production bắt buộc `confirm_prod=prod`; bước `apply` băm scrypt bằng `better-auth/crypto`, gắn `role='admin'`, `email_verified=1`, thu hồi toàn bộ phiên cũ và verify lại bản ghi).
+4. Xóa ngay secret tạm thời (`gh secret delete ADMIN_BOOTSTRAP_PASSWORD --env <staging|production>`) và kiểm tra đăng nhập bằng Email/Mật khẩu tại `https://lms.<domain>/login`.
 
 ### Single-org allowlist giáo viên (`TEACHER_EMAILS`, #513)
 
