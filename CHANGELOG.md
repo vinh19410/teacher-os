@@ -11,6 +11,11 @@ Quy ước khi cập nhật:
 
 ---
 
+## 2026-12-10
+
+### Changed
+- **Thay nhãn và trạng thái loading của phần giải thích đáp án sang thông điệp trung tính (`packages/ui`, `apps/student`, `apps/web`):** thống nhất hiển thị `"Đang tải phần giải thích…"` (`QUIZ_EXPLANATION_LOADING_LABEL`) và bỏ mọi đề cập `"AI"` trên banner loading lẫn dòng chờ từng câu hỏi ở cả cổng học viên (`AttemptDetailScreen`) và giao diện xem bài tự chấm giáo viên (`AutoSubmissionView`) (#1247).
+
 ## 2026-12-09
 
 ### Added
