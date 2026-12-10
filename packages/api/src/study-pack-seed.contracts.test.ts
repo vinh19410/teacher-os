@@ -5,6 +5,7 @@ import {
 	isAllowedStudyPackAudioUrl,
 	isValidStudyPackAudioKey,
 	libraryExerciseCreateSchema,
+	libraryExerciseUpdateSchema,
 	studyPackCreateSchema,
 } from "./contracts";
 
@@ -487,5 +488,26 @@ describe("study-packs seed contracts (#702, #814)", () => {
 		expect(String(b13?.passage ?? "")).toContain(
 			"Grammar Guide — Present Simple of 'to be'",
 		);
+	});
+
+	test("all 142 seed exercises (including 25 R2 listening exercises without audioUrl) validate cleanly against libraryExerciseUpdateSchema", () => {
+		let checkedCount = 0;
+		for (const fileName of [
+			"foun-gt1-discipline.json",
+			"first-step-gt2.json",
+		]) {
+			const bundle = loadBundle(fileName);
+			for (const rawExercise of bundle.exercises) {
+				checkedCount += 1;
+				const { id, audioKey: _audioKey, ...updatePayload } = rawExercise;
+				const parsed = libraryExerciseUpdateSchema.safeParse(updatePayload);
+				if (!parsed.success) {
+					throw new Error(
+						`Exercise ${id} failed libraryExerciseUpdateSchema: ${JSON.stringify(parsed.error.issues)}`,
+					);
+				}
+			}
+		}
+		expect(checkedCount).toBe(142);
 	});
 });

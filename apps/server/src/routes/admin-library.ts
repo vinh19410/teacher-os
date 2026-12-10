@@ -1,11 +1,15 @@
 import {
+	type AdminLibraryExerciseAudioResponse,
 	type AdminLibraryExerciseImageResponse,
+	type AdminLibraryExerciseUpdateResponse,
 	ASSIGNMENT_IMAGE_UPLOAD_MAX_BYTES,
 	ASSIGNMENT_TEST_PRESETS,
 	type AssignmentQuestion,
 	assignmentQuestionSchema,
 	type CreatedResponse,
+	EXERCISE_AUDIO_ERROR_CODES,
 	EXERCISE_IMAGE_ERROR_CODES,
+	type ExerciseAudioErrorCode,
 	type ExerciseImageErrorCode,
 	isReadingExerciseIllustrationEligible,
 	LIBRARY_EXERCISE_SKILLS,
@@ -59,10 +63,12 @@ import {
 	validateTestReady,
 } from "@teacher-os/api/library-contracts";
 import { assignmentPrompt } from "@teacher-os/db/schema/assignment-prompt";
+import { classAssignment } from "@teacher-os/db/schema/class-assignment";
 import {
 	libraryTest,
 	libraryTestPart,
 } from "@teacher-os/db/schema/library-test";
+import { quizAttempt } from "@teacher-os/db/schema/quiz-attempt";
 import {
 	classStudyPack,
 	libraryExercise,
@@ -91,9 +97,11 @@ import { MediaSizeMismatchError, type MediaStore } from "../lib/media-store";
 import { type PeekedStream, peekStream } from "../lib/peek-stream";
 import { type AdminEnv, createRequireAdmin } from "../lib/require-admin";
 import type { ReadingIllustrationGenerator } from "../lib/study-pack/reading-image-generator";
+import { serveStudyPackAudio } from "../lib/study-pack-audio";
 import {
 	buildPackItemTupleKey,
 	buildStudyPackItemInsertStatements,
+	extractAudioName,
 	loadStudyPackDetailFromRow,
 	loadStudyPackSummaries,
 	validateStudyPackItems,
@@ -127,6 +135,8 @@ export interface AdminLibraryDeps {
 	getLibraryAudioStore?(): MediaStore | undefined;
 	/** Xem `AppDeps.getReadingIllustrationGenerator` — vắng mặt → generate 503. */
 	getReadingIllustrationGenerator?(): ReadingIllustrationGenerator | undefined;
+	/** Xem `AppDeps.fetchExternalAudio` — proxy external audio cho Admin preview. */
+	fetchExternalAudio?: typeof fetch;
 	/** Xem `AppDeps.runInBackground`. */
 	runInBackground?(promise: Promise<unknown>): void;
 }
@@ -138,10 +148,25 @@ type ExerciseRow = typeof libraryExercise.$inferSelect;
 const WRITE_METHODS = ["POST", "PUT", "PATCH", "DELETE"];
 const RAW_AUDIO_UPLOAD_PATH_RE =
 	/^(?:\/api\/admin\/library)?\/tests\/[^/]+\/parts\/[^/]+\/audio$/;
+const RAW_EXERCISE_AUDIO_UPLOAD_PATH_RE =
+	/^(?:\/api\/admin\/library)?\/exercises\/[^/]+\/audio$/;
 const RAW_EXERCISE_IMAGE_UPLOAD_PATH_RE =
 	/^(?:\/api\/admin\/library)?\/exercises\/[^/]+\/image$/;
 const MANAGED_EXERCISE_IMAGE_RE =
 	/^\/public\/library-images\/(spex-[a-zA-Z0-9_-]{1,120}\.(?:png|jpe?g|webp))$/;
+const MANAGED_EXERCISE_AUDIO_KEY_RE =
+	/^study-packs\/admin-exercises\/[a-zA-Z0-9_-]{1,120}\/[0-9a-f-]{36}\.[a-z0-9]{2,5}$/;
+const AUDIO_EXT_BY_MIME: Readonly<Record<string, string>> = {
+	"audio/mpeg": "mp3",
+	"audio/mp4": "m4a",
+	"audio/x-m4a": "m4a",
+	"audio/aac": "aac",
+	"audio/wav": "wav",
+	"audio/x-wav": "wav",
+	"audio/wave": "wav",
+	"audio/webm": "webm",
+	"audio/ogg": "ogg",
+};
 const IMAGE_EXT_BY_MIME: Readonly<
 	Record<VocabImageMime, "png" | "jpg" | "webp">
 > = {
@@ -155,6 +180,7 @@ function isRawBinaryUpload(method: string, path: string): boolean {
 	return (
 		method === "PUT" &&
 		(RAW_AUDIO_UPLOAD_PATH_RE.test(path) ||
+			RAW_EXERCISE_AUDIO_UPLOAD_PATH_RE.test(path) ||
 			RAW_EXERCISE_IMAGE_UPLOAD_PATH_RE.test(path))
 	);
 }
@@ -181,6 +207,65 @@ function exerciseImageError(
 	message?: string,
 ): Response {
 	return c.json({ error: message ?? code, code }, status);
+}
+
+function exerciseAudioError(
+	c: Context<AdminEnv>,
+	status: 400 | 404 | 409 | 413 | 415 | 422 | 500 | 503,
+	code: ExerciseAudioErrorCode,
+	message?: string,
+): Response {
+	return c.json({ error: message ?? code, code }, status);
+}
+
+function buildExerciseRefCondition(exerciseId: string): SQL {
+	const exactRef = `library_exercise:${exerciseId}`;
+	const supersededPrefix = `${exactRef}@superseded:`;
+	const supersededPrefixLen = supersededPrefix.length;
+	return sql`(
+		${assignmentPrompt.libraryRef} = ${exactRef}
+		OR (
+			${assignmentPrompt.libraryRef} IS NOT NULL
+			AND SUBSTR(${assignmentPrompt.libraryRef}, 1, ${supersededPrefixLen}) = ${supersededPrefix}
+		)
+	)`;
+}
+
+function isManagedExerciseAudioKey(
+	audioKey: string | null | undefined,
+): boolean {
+	const trimmed = audioKey?.trim() ?? "";
+	return trimmed.length > 0 && MANAGED_EXERCISE_AUDIO_KEY_RE.test(trimmed);
+}
+
+async function cleanupUnreferencedManagedExerciseAudio(
+	db: Db,
+	store: MediaStore,
+	oldAudioKey: string | null | undefined,
+): Promise<void> {
+	const trimmed = oldAudioKey?.trim() ?? "";
+	if (!isManagedExerciseAudioKey(trimmed)) return;
+	try {
+		const refs = await db.all(sql`
+			SELECT 1 AS hit FROM ${libraryExercise}
+			WHERE TRIM(${libraryExercise.audioKey}) = ${trimmed}
+			UNION ALL
+			SELECT 1 AS hit FROM ${assignmentPrompt}
+			WHERE TRIM(${assignmentPrompt.audioKey}) = ${trimmed}
+			UNION ALL
+			SELECT 1 AS hit FROM ${libraryTestPart}
+			WHERE TRIM(${libraryTestPart.audioKey}) = ${trimmed}
+			LIMIT 1
+		`);
+		if (refs.length === 0) {
+			await store.delete(trimmed);
+		}
+	} catch (error) {
+		console.error("[admin-library] audio ref-count cleanup skipped on error", {
+			audioKey: trimmed,
+			error,
+		});
+	}
 }
 
 function extractManagedExerciseImageFilename(imageUrl: string): string | null {
@@ -672,6 +757,17 @@ function mapLibraryTestListItems(
 function toLibraryExerciseView(
 	row: typeof libraryExercise.$inferSelect,
 ): LibraryExerciseView {
+	const trimmedAudioKey = row.audioKey?.trim() ?? "";
+	const trimmedAudioUrl = row.audioUrl.trim();
+	const audioSource: LibraryExerciseView["audioSource"] = trimmedAudioKey
+		? "r2"
+		: trimmedAudioUrl
+			? "external"
+			: "none";
+	const hasAudio = audioSource !== "none";
+	const audioName = hasAudio
+		? extractAudioName(trimmedAudioUrl || trimmedAudioKey)
+		: "";
 	return {
 		id: row.id,
 		skill: row.skill as LibraryExerciseSkill,
@@ -683,6 +779,9 @@ function toLibraryExerciseView(
 		intro: row.intro,
 		passage: row.passage,
 		audioUrl: row.audioUrl,
+		hasAudio,
+		audioName,
+		audioSource,
 		imageUrl: row.imageUrl,
 		transcript: row.transcript,
 		questions: parseQuestions(row.questions),
@@ -1482,6 +1581,369 @@ export function adminLibraryRoutes(deps: AdminLibraryDeps) {
 		);
 	}
 
+	function scheduleManagedAudioCleanup(oldAudioKey: string | null | undefined) {
+		const store = deps.getLibraryAudioStore?.();
+		if (!store) return;
+		if (!isManagedExerciseAudioKey(oldAudioKey)) return;
+		inBackground("cleanup unreferenced exercise audio", () =>
+			cleanupUnreferencedManagedExerciseAudio(withDb(), store, oldAudioKey),
+		);
+	}
+
+	router.get("/exercises/:id", async (c) => {
+		const existing = await loadExerciseRow(c.req.param("id"));
+		if (!existing) {
+			return exerciseAudioError(
+				c,
+				404,
+				EXERCISE_AUDIO_ERROR_CODES.EXERCISE_NOT_FOUND,
+				"exercise not found",
+			);
+		}
+		return c.json({ exercise: toLibraryExerciseView(existing) });
+	});
+
+	router.get("/exercises/:id/audio", async (c) => {
+		const existing = await loadExerciseRow(c.req.param("id"));
+		if (
+			!existing ||
+			(!existing.audioUrl.trim() && !(existing.audioKey?.trim() ?? ""))
+		) {
+			return c.json({ error: "audio not found" }, 404);
+		}
+		const audioName =
+			extractAudioName(existing.audioUrl.trim() || existing.audioKey || "") ||
+			"listening.mp3";
+		return serveStudyPackAudio({
+			audioKey: existing.audioKey,
+			audioUrl: existing.audioUrl,
+			audioName,
+			rangeHeader: c.req.header("Range"),
+			ifNoneMatch: c.req.header("If-None-Match"),
+			getLibraryAudioStore: deps.getLibraryAudioStore,
+			fetchExternalAudio: deps.fetchExternalAudio,
+		});
+	});
+
+	router.put("/exercises/:id/audio", async (c) => {
+		const cancelBody = () => c.req.raw.body?.cancel().catch(() => undefined);
+		const store = deps.getLibraryAudioStore?.();
+		if (!store) {
+			await cancelBody();
+			return exerciseAudioError(
+				c,
+				503,
+				EXERCISE_AUDIO_ERROR_CODES.LIBRARY_AUDIO_DISABLED,
+			);
+		}
+
+		const lengthHeader = c.req.header("Content-Length");
+		const size =
+			lengthHeader !== undefined && /^\d+$/.test(lengthHeader)
+				? Number(lengthHeader)
+				: Number.NaN;
+		if (!Number.isSafeInteger(size) || size <= 0) {
+			await cancelBody();
+			return exerciseAudioError(
+				c,
+				400,
+				EXERCISE_AUDIO_ERROR_CODES.INVALID_AUDIO,
+			);
+		}
+		if (size > LIBRARY_AUDIO_MAX_BYTES) {
+			await cancelBody();
+			return exerciseAudioError(
+				c,
+				413,
+				EXERCISE_AUDIO_ERROR_CODES.AUDIO_TOO_LARGE,
+			);
+		}
+		const contentType = normalizeMediaType(c.req.header("Content-Type") ?? "");
+		if (!Object.hasOwn(LIBRARY_AUDIO_MIME, contentType)) {
+			await cancelBody();
+			return exerciseAudioError(
+				c,
+				415,
+				EXERCISE_AUDIO_ERROR_CODES.UNSUPPORTED_AUDIO_TYPE,
+			);
+		}
+		let name: string | null = null;
+		try {
+			name = sanitizeMediaFileName(
+				decodeURIComponent(c.req.header("X-File-Name") ?? ""),
+			);
+		} catch {
+			name = null;
+		}
+		if (!name) {
+			await cancelBody();
+			return exerciseAudioError(
+				c,
+				400,
+				EXERCISE_AUDIO_ERROR_CODES.INVALID_AUDIO,
+			);
+		}
+		if (!libraryAudioExtensionMatches(name, contentType)) {
+			await cancelBody();
+			return exerciseAudioError(
+				c,
+				415,
+				EXERCISE_AUDIO_ERROR_CODES.UNSUPPORTED_AUDIO_TYPE,
+			);
+		}
+		const requestBody = c.req.raw.body;
+		if (requestBody === null) {
+			return exerciseAudioError(
+				c,
+				400,
+				EXERCISE_AUDIO_ERROR_CODES.INVALID_AUDIO,
+			);
+		}
+
+		const id = c.req.param("id");
+		const existing = await loadExerciseRow(id);
+		if (!existing) {
+			await cancelBody();
+			return exerciseAudioError(
+				c,
+				404,
+				EXERCISE_AUDIO_ERROR_CODES.EXERCISE_NOT_FOUND,
+			);
+		}
+		if (existing.skill !== "listening") {
+			await cancelBody();
+			return exerciseAudioError(
+				c,
+				422,
+				EXERCISE_AUDIO_ERROR_CODES.EXERCISE_AUDIO_NOT_SUPPORTED,
+			);
+		}
+
+		let peeked: PeekedStream;
+		try {
+			peeked = await peekStream(
+				requestBody,
+				Math.min(QUIZ_MEDIA_MAGIC_PEEK_BYTES, size + 1),
+			);
+		} catch (error) {
+			console.error("[admin-library] exercise audio stream failed", { error });
+			return c.json({ error: "audio upload failed" }, 500);
+		}
+		if (
+			(peeked.ended && peeked.readBytes !== size) ||
+			peeked.readBytes > size
+		) {
+			await peeked.abort("size mismatch");
+			return exerciseAudioError(
+				c,
+				400,
+				EXERCISE_AUDIO_ERROR_CODES.INVALID_AUDIO,
+			);
+		}
+		if (!matchesLibraryAudioMagic(contentType, peeked.head, size)) {
+			await peeked.abort("unsupported audio type");
+			return exerciseAudioError(
+				c,
+				415,
+				EXERCISE_AUDIO_ERROR_CODES.UNSUPPORTED_AUDIO_TYPE,
+			);
+		}
+
+		const safeId = id.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 120) || "ex";
+		const ext = AUDIO_EXT_BY_MIME[contentType] ?? "mp3";
+		const newKey = `study-packs/admin-exercises/${safeId}/${crypto.randomUUID()}.${ext}`;
+		const discardNew = () =>
+			inBackground("discard new exercise audio object", () =>
+				store.delete(newKey),
+			);
+
+		try {
+			await store.put(newKey, peeked.stream, { contentType, size });
+		} catch (error) {
+			await peeked.abort("store error");
+			discardNew();
+			if (error instanceof MediaSizeMismatchError) {
+				return exerciseAudioError(
+					c,
+					400,
+					EXERCISE_AUDIO_ERROR_CODES.INVALID_AUDIO,
+				);
+			}
+			console.error("[admin-library] exercise audio upload failed", { error });
+			return c.json({ error: "audio upload failed" }, 500);
+		}
+
+		const nextUpdatedAt = new Date(
+			Math.max(Date.now(), existing.updatedAt.getTime() + 1),
+		);
+		const nextUpdatedAtMs = nextUpdatedAt.getTime();
+		const nextAudioName = extractAudioName(newKey);
+
+		let updatedRows: ExerciseRow[];
+		let propagatedRows: Array<{ id: string }>;
+		try {
+			[updatedRows, propagatedRows] = await withDb().batch([
+				withDb()
+					.update(libraryExercise)
+					.set({
+						audioKey: newKey,
+						audioUrl: "",
+						updatedAt: nextUpdatedAt,
+					})
+					.where(
+						and(
+							eq(libraryExercise.id, id),
+							eq(libraryExercise.skill, "listening"),
+							existing.audioKey === null
+								? isNull(libraryExercise.audioKey)
+								: eq(libraryExercise.audioKey, existing.audioKey),
+							eq(libraryExercise.audioUrl, existing.audioUrl),
+							eq(libraryExercise.updatedAt, existing.updatedAt),
+						),
+					)
+					.returning(),
+				withDb()
+					.update(assignmentPrompt)
+					.set({
+						audioKey: newKey,
+						audioUrl: "",
+						audioName: nextAudioName,
+					})
+					.where(
+						sql`${buildExerciseRefCondition(id)}
+							AND ${assignmentPrompt.skill} = 'listening'
+							AND EXISTS (
+								SELECT 1 FROM ${libraryExercise}
+								WHERE ${libraryExercise.id} = ${id}
+									AND ${libraryExercise.audioKey} = ${newKey}
+									AND ${libraryExercise.status} = 'ready'
+									AND ${libraryExercise.updatedAt} = ${nextUpdatedAtMs}
+							)`,
+					)
+					.returning({ id: assignmentPrompt.id }),
+			]);
+		} catch (error) {
+			discardNew();
+			console.error("[admin-library] exercise audio db update failed", {
+				error,
+			});
+			return c.json({ error: "audio upload failed" }, 500);
+		}
+
+		const updated = updatedRows[0];
+		if (!updated) {
+			discardNew();
+			const reread = await loadExerciseRow(id);
+			if (!reread) {
+				return exerciseAudioError(
+					c,
+					404,
+					EXERCISE_AUDIO_ERROR_CODES.EXERCISE_NOT_FOUND,
+				);
+			}
+			return exerciseAudioError(
+				c,
+				409,
+				EXERCISE_AUDIO_ERROR_CODES.AUDIO_CHANGED,
+			);
+		}
+
+		scheduleManagedAudioCleanup(existing.audioKey);
+		return c.json(
+			{
+				exercise: toLibraryExerciseView(updated),
+				propagatedCount: propagatedRows.length,
+			} satisfies AdminLibraryExerciseAudioResponse,
+			200,
+		);
+	});
+
+	router.delete("/exercises/:id/audio", async (c) => {
+		const store = deps.getLibraryAudioStore?.();
+		if (!store) {
+			return exerciseAudioError(
+				c,
+				503,
+				EXERCISE_AUDIO_ERROR_CODES.LIBRARY_AUDIO_DISABLED,
+			);
+		}
+		const id = c.req.param("id");
+		const existing = await loadExerciseRow(id);
+		if (!existing) {
+			return exerciseAudioError(
+				c,
+				404,
+				EXERCISE_AUDIO_ERROR_CODES.EXERCISE_NOT_FOUND,
+			);
+		}
+		if (existing.skill !== "listening") {
+			return exerciseAudioError(
+				c,
+				422,
+				EXERCISE_AUDIO_ERROR_CODES.EXERCISE_AUDIO_NOT_SUPPORTED,
+			);
+		}
+		if (existing.status === "ready") {
+			return exerciseAudioError(
+				c,
+				409,
+				EXERCISE_AUDIO_ERROR_CODES.EXERCISE_AUDIO_READY_LOCKED,
+			);
+		}
+		if (!(existing.audioKey?.trim() ?? "") && !existing.audioUrl.trim()) {
+			return c.json({ exercise: toLibraryExerciseView(existing) }, 200);
+		}
+
+		const nextUpdatedAt = new Date(
+			Math.max(Date.now(), existing.updatedAt.getTime() + 1),
+		);
+		const oldAudioKey = existing.audioKey ?? "";
+		const [updated] = await withDb()
+			.update(libraryExercise)
+			.set({
+				audioKey: null,
+				audioUrl: "",
+				updatedAt: nextUpdatedAt,
+			})
+			.where(
+				and(
+					eq(libraryExercise.id, id),
+					eq(libraryExercise.skill, "listening"),
+					eq(libraryExercise.status, "draft"),
+					sql`COALESCE(${libraryExercise.audioKey}, '') = ${oldAudioKey}`,
+					eq(libraryExercise.audioUrl, existing.audioUrl),
+					eq(libraryExercise.updatedAt, existing.updatedAt),
+				),
+			)
+			.returning();
+
+		if (!updated) {
+			const reread = await loadExerciseRow(id);
+			if (!reread) {
+				return exerciseAudioError(
+					c,
+					404,
+					EXERCISE_AUDIO_ERROR_CODES.EXERCISE_NOT_FOUND,
+				);
+			}
+			if (reread.status === "ready") {
+				return exerciseAudioError(
+					c,
+					409,
+					EXERCISE_AUDIO_ERROR_CODES.EXERCISE_AUDIO_READY_LOCKED,
+				);
+			}
+			return exerciseAudioError(
+				c,
+				409,
+				EXERCISE_AUDIO_ERROR_CODES.AUDIO_CHANGED,
+			);
+		}
+
+		scheduleManagedAudioCleanup(existing.audioKey);
+		return c.json({ exercise: toLibraryExerciseView(updated) }, 200);
+	});
+
 	async function persistAndApplyGeneratedOrUploadedImage(
 		c: Context<AdminEnv>,
 		opts: {
@@ -1570,7 +2032,38 @@ export function adminLibraryRoutes(deps: AdminLibraryDeps) {
 
 		const existing = await loadExerciseRow(id);
 		if (!existing) {
-			return c.json({ error: "exercise not found" }, 404);
+			return exerciseAudioError(
+				c,
+				404,
+				EXERCISE_AUDIO_ERROR_CODES.EXERCISE_NOT_FOUND,
+				"exercise not found",
+			);
+		}
+		if (body.data.skill !== existing.skill) {
+			const [refItemRows, refPromptRows] = await withDb().batch([
+				withDb()
+					.select({ id: studyPackItem.id })
+					.from(studyPackItem)
+					.where(
+						and(
+							eq(studyPackItem.sourceKind, "library_exercise"),
+							eq(studyPackItem.sourceId, id),
+						),
+					)
+					.limit(1),
+				withDb()
+					.select({ id: assignmentPrompt.id })
+					.from(assignmentPrompt)
+					.where(buildExerciseRefCondition(id))
+					.limit(1),
+			]);
+			if (refItemRows.length > 0 || refPromptRows.length > 0) {
+				return exerciseAudioError(
+					c,
+					409,
+					EXERCISE_AUDIO_ERROR_CODES.SKILL_IMMUTABLE,
+				);
+			}
 		}
 		if (existing.status === "ready" && body.data.status === "draft") {
 			const [refItem] = await withDb()
@@ -1588,17 +2081,46 @@ export function adminLibraryRoutes(deps: AdminLibraryDeps) {
 			}
 		}
 
+		const trimmedAudioUrl = body.data.audioUrl.trim();
+		const effectiveAudioKey =
+			body.data.skill !== "listening"
+				? null
+				: trimmedAudioUrl
+					? null
+					: existing.audioKey?.trim() || null;
+		if (
+			body.data.skill === "listening" &&
+			body.data.status === "ready" &&
+			!trimmedAudioUrl &&
+			!effectiveAudioKey
+		) {
+			return exerciseAudioError(
+				c,
+				400,
+				EXERCISE_AUDIO_ERROR_CODES.EXERCISE_AUDIO_REQUIRED,
+			);
+		}
+		const effectiveAudioName =
+			trimmedAudioUrl || effectiveAudioKey
+				? extractAudioName(trimmedAudioUrl || effectiveAudioKey || "")
+				: "";
+
 		const nextImageUrl = body.data.imageUrl;
 		const imageChanged =
 			nextImageUrl !== undefined &&
 			nextImageUrl.trim() !== existing.imageUrl.trim();
-		const shouldPropagateImage =
-			imageChanged &&
-			isReadingExerciseIllustrationEligible({
-				skill: body.data.skill,
-				type: body.data.type,
-				questions: body.data.questions,
-			});
+		const isReadingEligible = isReadingExerciseIllustrationEligible({
+			skill: body.data.skill,
+			type: body.data.type,
+			questions: body.data.questions,
+		});
+
+		const nextUpdatedAt = new Date(
+			Math.max(Date.now(), existing.updatedAt.getTime() + 1),
+		);
+		const nextUpdatedAtMs = nextUpdatedAt.getTime();
+		const serializedQuestions = JSON.stringify(body.data.questions);
+		const serializedOptionBank = JSON.stringify(body.data.optionBank);
 
 		const setValues = {
 			skill: body.data.skill,
@@ -1609,62 +2131,214 @@ export function adminLibraryRoutes(deps: AdminLibraryDeps) {
 			level: body.data.level,
 			intro: body.data.intro,
 			passage: body.data.passage,
-			audioUrl: body.data.audioUrl,
+			audioUrl: trimmedAudioUrl,
+			audioKey: effectiveAudioKey,
 			...(nextImageUrl !== undefined ? { imageUrl: nextImageUrl } : {}),
 			transcript: body.data.transcript,
-			questions: JSON.stringify(body.data.questions),
-			optionBank: JSON.stringify(body.data.optionBank),
+			questions: serializedQuestions,
+			optionBank: serializedOptionBank,
 			note: body.data.note,
 			status: body.data.status,
-			updatedAt: new Date(),
+			updatedAt: nextUpdatedAt,
 		};
 
+		const casWhere = and(
+			eq(libraryExercise.id, id),
+			eq(libraryExercise.imageUrl, existing.imageUrl),
+			existing.audioKey === null
+				? isNull(libraryExercise.audioKey)
+				: eq(libraryExercise.audioKey, existing.audioKey),
+			eq(libraryExercise.updatedAt, existing.updatedAt),
+		);
+
 		let updated: ExerciseRow | undefined;
-		if (shouldPropagateImage && nextImageUrl !== undefined) {
-			const [updatedRows] = await withDb().batch([
+		let propagatedCount = 0;
+
+		if (body.data.status === "ready") {
+			const trimmedOldImageUrl = existing.imageUrl.trim();
+			const trimmedNextImageUrl = nextImageUrl?.trim() ?? "";
+			const safePromptQuestions = safeJsonArraySql(assignmentPrompt.questions);
+			const safePromptGroups = safeJsonArraySql(assignmentPrompt.groups);
+			const readingEligibleImageSql =
+				nextImageUrl !== undefined && imageChanged
+					? isReadingEligible
+						? sql`CASE
+								WHEN ${assignmentPrompt.skill} = 'reading'
+									AND trim(${assignmentPrompt.type}) <> 'diagram'
+									AND NOT EXISTS (
+										SELECT 1 FROM json_each(${safePromptQuestions}) AS q
+										WHERE (
+											CASE WHEN q.type = 'object' THEN
+												CASE
+													WHEN json_type(q.value, '$.type') = 'text' AND trim(json_extract(q.value, '$.type')) = 'diagram' THEN 1
+													WHEN json_type(q.value, '$.pin') IS NOT NULL AND json_type(q.value, '$.pin') <> 'null' THEN 1
+													ELSE 0
+												END
+											ELSE 0 END
+										) = 1
+									)
+									AND NOT EXISTS (
+										SELECT 1 FROM json_each(${safePromptGroups}) AS g
+										WHERE (
+											CASE WHEN g.type = 'object' THEN
+												CASE
+													WHEN json_type(g.value, '$.type') = 'text' AND trim(json_extract(g.value, '$.type')) = 'diagram' THEN 1
+													ELSE 0
+												END
+											ELSE 0 END
+										) = 1
+									)
+									AND (TRIM(${assignmentPrompt.imageUrl}) = '' OR TRIM(${assignmentPrompt.imageUrl}) = ${trimmedOldImageUrl})
+									AND TRIM(${assignmentPrompt.imageUrl}) <> ${trimmedNextImageUrl}
+								THEN ${nextImageUrl}
+								ELSE ${assignmentPrompt.imageUrl}
+							END`
+						: nextImageUrl
+					: undefined;
+
+			const promptUpdateSet = {
+				part: body.data.part,
+				type: body.data.type,
+				title: body.data.title,
+				band: body.data.band,
+				level: body.data.level,
+				intro: body.data.intro,
+				passage: body.data.passage,
+				transcript: body.data.transcript,
+				audioUrl: trimmedAudioUrl,
+				audioKey: effectiveAudioKey,
+				audioName: effectiveAudioName,
+				questions: serializedQuestions,
+				optionBank: serializedOptionBank,
+				note: body.data.note,
+				...(readingEligibleImageSql !== undefined
+					? { imageUrl: readingEligibleImageSql }
+					: {}),
+			};
+
+			const promptAttemptGuardSql = sql`(${assignmentPrompt.type} = ${body.data.type} OR NOT EXISTS (
+				SELECT 1 FROM ${classAssignment} ca
+				INNER JOIN ${quizAttempt} qa ON qa.assignment_id = ca.id
+				WHERE ca.prompt_id = ${assignmentPrompt.id}
+			))`;
+
+			const casWinnerGuardSql = sql`EXISTS (
+				SELECT 1 FROM ${libraryExercise}
+				WHERE ${libraryExercise.id} = ${id}
+					AND ${libraryExercise.updatedAt} = ${nextUpdatedAtMs}
+					AND ${libraryExercise.status} = 'ready'
+					AND ${libraryExercise.title} = ${body.data.title}
+					AND ${libraryExercise.part} = ${body.data.part}
+					AND ${libraryExercise.type} = ${body.data.type}
+					AND ${libraryExercise.band} = ${body.data.band}
+					AND ${libraryExercise.level} = ${body.data.level}
+					AND ${libraryExercise.questions} = ${serializedQuestions}
+					AND ${libraryExercise.optionBank} = ${serializedOptionBank}
+					AND ${libraryExercise.passage} = ${body.data.passage}
+					AND ${libraryExercise.transcript} = ${body.data.transcript}
+					AND ${libraryExercise.intro} = ${body.data.intro}
+					AND ${libraryExercise.note} = ${body.data.note}
+					AND ${libraryExercise.audioUrl} = ${trimmedAudioUrl}
+			)`;
+
+			const promptWhereSql = sql`${buildExerciseRefCondition(id)}
+				AND ${assignmentPrompt.skill} = ${body.data.skill}
+				AND ${promptAttemptGuardSql}
+				AND ${casWinnerGuardSql}`;
+
+			const batchStatements: [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]] = [
 				withDb()
 					.update(libraryExercise)
 					.set(setValues)
-					.where(
-						and(
-							eq(libraryExercise.id, id),
-							eq(libraryExercise.imageUrl, existing.imageUrl),
-						),
-					)
+					.where(casWhere)
 					.returning(),
 				withDb()
 					.update(assignmentPrompt)
-					.set({ imageUrl: nextImageUrl })
-					.where(
-						buildEligibleAssignmentPromptWhere(
-							id,
-							existing.imageUrl,
-							nextImageUrl,
-						),
-					)
+					.set(promptUpdateSet)
+					.where(promptWhereSql)
 					.returning({ id: assignmentPrompt.id }),
-			]);
-			updated = updatedRows[0];
-			if (!updated) {
+			];
+
+			if (body.data.title !== existing.title) {
+				batchStatements.push(
+					withDb()
+						.update(classAssignment)
+						.set({ title: body.data.title })
+						.where(
+							sql`${classAssignment.classStudyPackId} IS NOT NULL
+								AND ${classAssignment.title} = ${existing.title}
+								AND ${classAssignment.promptId} IN (
+									SELECT ${assignmentPrompt.id} FROM ${assignmentPrompt}
+									WHERE ${buildExerciseRefCondition(id)}
+										AND ${assignmentPrompt.skill} = ${body.data.skill}
+										AND ${promptAttemptGuardSql}
+								)
+								AND ${casWinnerGuardSql}`,
+						),
+				);
+			}
+
+			const batchResults = await withDb().batch(batchStatements);
+			updated = (batchResults[0] as ExerciseRow[] | undefined)?.[0];
+			const propagatedRows =
+				(batchResults[1] as Array<{ id: string }> | undefined) ?? [];
+			propagatedCount = propagatedRows.length;
+		} else {
+			const [row] = await withDb()
+				.update(libraryExercise)
+				.set(setValues)
+				.where(casWhere)
+				.returning();
+			updated = row;
+		}
+
+		if (!updated) {
+			const reread = await loadExerciseRow(id);
+			if (!reread) {
+				return exerciseAudioError(
+					c,
+					404,
+					EXERCISE_AUDIO_ERROR_CODES.EXERCISE_NOT_FOUND,
+					"exercise not found",
+				);
+			}
+			if (reread.imageUrl !== existing.imageUrl) {
 				return exerciseImageError(
 					c,
 					409,
 					EXERCISE_IMAGE_ERROR_CODES.IMAGE_CHANGED,
 				);
 			}
-		} else {
-			const [row] = await withDb()
-				.update(libraryExercise)
-				.set(setValues)
-				.where(eq(libraryExercise.id, id))
-				.returning();
-			updated = row;
+			if ((reread.audioKey ?? null) !== (existing.audioKey ?? null)) {
+				return exerciseAudioError(
+					c,
+					409,
+					EXERCISE_AUDIO_ERROR_CODES.AUDIO_CHANGED,
+				);
+			}
+			return exerciseAudioError(
+				c,
+				409,
+				EXERCISE_AUDIO_ERROR_CODES.EXERCISE_CHANGED,
+			);
 		}
-		if (!updated) return c.json({ error: "exercise not found" }, 404);
+
 		if (imageChanged) {
 			scheduleManagedImageCleanup(existing.imageUrl);
 		}
-		return c.json({ exercise: toLibraryExerciseView(updated) }, 200);
+		if (
+			existing.audioKey &&
+			(effectiveAudioKey ?? "") !== existing.audioKey.trim()
+		) {
+			scheduleManagedAudioCleanup(existing.audioKey);
+		}
+		return c.json(
+			{
+				exercise: toLibraryExerciseView(updated),
+				propagatedCount,
+			} satisfies AdminLibraryExerciseUpdateResponse,
+			200,
+		);
 	});
 
 	router.patch("/exercises/:id/image", async (c) => {
@@ -2020,7 +2694,11 @@ export function adminLibraryRoutes(deps: AdminLibraryDeps) {
 	router.delete("/exercises/:id", async (c) => {
 		const id = c.req.param("id");
 		const [existing] = await withDb()
-			.select({ id: libraryExercise.id, imageUrl: libraryExercise.imageUrl })
+			.select({
+				id: libraryExercise.id,
+				imageUrl: libraryExercise.imageUrl,
+				audioKey: libraryExercise.audioKey,
+			})
 			.from(libraryExercise)
 			.where(eq(libraryExercise.id, id));
 		if (!existing) {
@@ -2041,6 +2719,7 @@ export function adminLibraryRoutes(deps: AdminLibraryDeps) {
 		}
 		await withDb().delete(libraryExercise).where(eq(libraryExercise.id, id));
 		scheduleManagedImageCleanup(existing.imageUrl);
+		scheduleManagedAudioCleanup(existing.audioKey);
 		return c.json({ ok: true }, 200);
 	});
 

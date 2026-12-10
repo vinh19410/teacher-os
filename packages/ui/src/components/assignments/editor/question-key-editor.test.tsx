@@ -716,4 +716,72 @@ describe("QuestionKeyEditor — Wave 2A (mcq_many & libraryReadingMode)", () => 
 			{ stem: "", opts: ["", "", ""], answer: "", alts: "", pin: null },
 		]);
 	});
+
+	it("allowedTypesOverride: giới hạn đúng dropdown dạng câu cho Reading p3 và Grammar g1 không rơi về Reading", () => {
+		const { getByRole, unmount } = render(
+			<QuestionKeyEditor
+				{...base}
+				skill="reading"
+				partId="p3"
+				typeId="mcq"
+				libraryMode
+				qStartOverride={1}
+				allowedTypesOverride={["mcq", "tfng", "sent"]}
+				items={[
+					{
+						stem: "Q1",
+						opts: ["A", "B", "C", "D"],
+						answer: "A",
+						alts: "",
+					},
+				]}
+			/>,
+		);
+		const readingTypeSelect = getByRole("combobox", {
+			name: "Dạng bài câu 1",
+		}) as HTMLSelectElement;
+		const readingValues = Array.from(readingTypeSelect.options).map(
+			(o) => o.value,
+		);
+		expect(readingValues).toEqual(["", "mcq", "tfng", "sent"]);
+		expect(readingValues).not.toContain("ynng");
+		unmount();
+
+		const grammarRender = render(
+			<QuestionKeyEditor
+				{...base}
+				skill="grammar"
+				partId="g1"
+				typeId="gap"
+				qStartOverride={1}
+				libraryMode={false}
+				allowedTypesOverride={["mcq", "gap", "transform"]}
+				items={[{ stem: "Fill ____", opts: null, answer: "is", alts: "" }]}
+			/>,
+		);
+		const grammarTypeSelect = grammarRender.getByRole("combobox", {
+			name: "Dạng bài câu 1",
+		}) as HTMLSelectElement;
+		const grammarValues = Array.from(grammarTypeSelect.options).map(
+			(o) => o.value,
+		);
+		expect(grammarValues).toEqual(["", "mcq", "gap", "transform"]);
+		expect(grammarValues).not.toContain("tfng");
+		grammarRender.unmount();
+
+		const fallbackRender = render(
+			<QuestionKeyEditor
+				{...base}
+				skill="reading"
+				partId="p1"
+				typeId="tfng"
+				allowedTypesOverride={[]}
+				items={[{ stem: "S1", opts: null, answer: "TRUE", alts: "" }]}
+			/>,
+		);
+		const fallbackSelect = fallbackRender.getByRole("combobox", {
+			name: "Dạng bài câu 1",
+		}) as HTMLSelectElement;
+		expect(fallbackSelect.options.length).toBeGreaterThan(1);
+	});
 });
