@@ -6,7 +6,9 @@ import {
 	signUpViaApi,
 	verifyStudentEmailFromMailLog,
 	vietnamTodayISO,
+	vnWeekdayMon0,
 } from "./helpers";
+import { seedDatedClass } from "./helpers-dated-class";
 import {
 	API_ORIGIN,
 	LMS_ORIGIN,
@@ -1186,4 +1188,143 @@ test("built-in Course Foun/GT1 IELTS Foundation study pack: filter, detail page 
 	}
 
 	await studentContext.close();
+});
+
+function addDaysIso(iso: string, days: number): string {
+	return new Date(Date.parse(`${iso}T00:00:00Z`) + days * 86_400_000)
+		.toISOString()
+		.slice(0, 10);
+}
+
+function formatDdMmYyyy(iso: string): string {
+	const [y, m, d] = iso.split("-");
+	return `${d}/${m}/${y}`;
+}
+
+test("default study pack start date is openingDate + 1 (shifted from Sunday to Monday) across both assign modals (#1253)", async ({
+	page,
+}) => {
+	test.setTimeout(120_000);
+
+	const runToken = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+	const className = `E2E 1253 Lớp Thứ Bảy ${runToken}`;
+
+	let saturdayOpening = addDaysIso(vietnamTodayISO(), 1);
+	while (vnWeekdayMon0(saturdayOpening) !== 5) {
+		saturdayOpening = addDaysIso(saturdayOpening, 1);
+	}
+	const expectedMonday = addDaysIso(saturdayOpening, 2);
+	const expectedOpeningVi = formatDdMmYyyy(saturdayOpening);
+	const expectedMondayVi = formatDdMmYyyy(expectedMonday);
+	const expectedHint = `Mặc định sau ngày khai giảng (${expectedOpeningVi}) 1 ngày — rơi vào Chủ Nhật nên tự đẩy sang Thứ Hai (${expectedMondayVi}).`;
+
+	await signUpViaApi(page);
+	const classId = await seedDatedClass(page, {
+		name: className,
+		startDate: saturdayOpening,
+		sessionsTotal: 4,
+	});
+
+	// 1. ClassStudyPackSection modal on /teacher/classes/$classId
+	await page.goto(`/teacher/classes/${classId}`);
+	await page
+		.getByRole("button", { name: "Self Study Plan", exact: true })
+		.click();
+	await page
+		.getByRole("button", { name: "Gán Self Study Plan" })
+		.first()
+		.click();
+
+	const classModal = page.getByRole("dialog", { name: "Gán Self Study Plan" });
+	await expect(classModal).toBeVisible();
+	await expect(classModal.locator("#assign-start-date")).toHaveValue(
+		expectedMonday,
+	);
+	await expect(classModal.getByText(expectedHint)).toBeVisible();
+
+	const potIssue = process.env.CAPTURE_POT_ISSUE?.trim();
+	const potViewports = [
+		{ key: "desktop", width: 1440, height: 900 },
+		{ key: "tablet", width: 768, height: 1024 },
+		{ key: "mobile", width: 375, height: 812 },
+		{ key: null, width: 320, height: 568 },
+	] as const;
+
+	try {
+		for (const theme of ["light", "dark"] as const) {
+			await page.evaluate((t) => {
+				document.documentElement.classList.toggle("dark", t === "dark");
+				window.localStorage.setItem("theme", t);
+			}, theme);
+			for (const vp of potViewports) {
+				await page.setViewportSize({ width: vp.width, height: vp.height });
+				const overflow = await page.evaluate(
+					() => document.documentElement.scrollWidth > window.innerWidth + 1,
+				);
+				expect(
+					overflow,
+					`assign modal horizontal overflow (${theme}) at ${vp.width}x${vp.height}`,
+				).toBe(false);
+				if (
+					potIssue === "1253" &&
+					vp.key !== null &&
+					(theme === "light" || vp.key === "desktop")
+				) {
+					await page.screenshot({
+						path: `../../plans/reports/1253-study-pack-start-date-${vp.key}-${theme}.png`,
+						animations: "disabled",
+					});
+				}
+			}
+		}
+	} finally {
+		await page.evaluate(() => {
+			document.documentElement.classList.remove("dark");
+			window.localStorage.setItem("theme", "light");
+		});
+		await page.setViewportSize({ width: 1440, height: 900 });
+	}
+
+	await classModal.getByRole("button", { name: "Huỷ" }).click();
+	await expect(classModal).toBeHidden();
+
+	// 2. AssignPackToClassModal on /teacher/assignments/packs/$packId
+	await page.goto("/teacher/assignments/packs/syspack-foun-gt1-discipline");
+	await page.getByRole("button", { name: "Gán cho lớp" }).click();
+
+	const packModal = page.getByRole("dialog", {
+		name: "Gán Self Study Plan cho lớp",
+	});
+	await expect(packModal).toBeVisible();
+	await packModal
+		.locator("#assign-pack-class")
+		.selectOption({ value: classId });
+	await expect(packModal.locator("#assign-pack-start-date")).toHaveValue(
+		expectedMondayVi,
+	);
+	await expect(packModal.getByText(expectedHint)).toBeVisible();
+
+	await packModal
+		.getByRole("button", { name: "Xác nhận gán Self Study Plan" })
+		.click();
+	await expect(
+		packModal.getByText(`Đã gán Self Study Plan cho lớp ${className}.`),
+	).toBeVisible();
+
+	const packsRes = await page.request.get(
+		`${API_ORIGIN}/api/classes/${classId}/study-packs`,
+		{ headers: { Origin: WEB_ORIGIN } },
+	);
+	expect(packsRes.status()).toBe(200);
+	const packsJson = (await packsRes.json()) as {
+		packs?: Array<{
+			startDate?: string;
+			assignments?: Array<{ dayIndex: number; date: string }>;
+		}>;
+	};
+	expect(packsJson.packs?.[0]?.startDate).toBe(expectedMonday);
+	const day1 = packsJson.packs?.[0]?.assignments?.find((a) => a.dayIndex === 1);
+	const day2 = packsJson.packs?.[0]?.assignments?.find((a) => a.dayIndex === 2);
+	expect(day1?.date).toBe(expectedMonday);
+	expect(day2?.date).toBe(addDaysIso(expectedMonday, 1));
 });

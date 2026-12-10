@@ -2636,4 +2636,58 @@ describe("study pack routes & student scheduled visibility (#533)", () => {
 		});
 		expect(body.targets[0]?.submittedAt).toBeTruthy();
 	});
+
+	test("POST /api/classes/:classId/study-packs defaults omitted startDate from class.startDate (Saturday -> Monday)", async () => {
+		await db.insert(schema.classTable).values({
+			id: "class-sat-default",
+			orgId: "org-1",
+			name: "IELTS Saturday Opening",
+			level: "6.5",
+			type: "ielts",
+			skills: '["reading"]',
+			mode: "Online",
+			schedule: '{"days":[6],"start":"09:00","end":"11:00"}',
+			sessionsTotal: 10,
+			sessionsDone: 0,
+			status: "active",
+			startDate: "2026-11-07",
+			notes: "",
+		});
+
+		const createRes = await app.request("/api/study-packs", {
+			method: "POST",
+			headers: teacherHeaders("teacher-1"),
+			body: JSON.stringify({
+				title: "Bộ đề mặc định sau khai giảng",
+				status: "ready",
+				items: [
+					{
+						dayIndex: 1,
+						sourceKind: "org_prompt",
+						sourceId: "pr-grammar-1",
+						note: "",
+					},
+				],
+			}),
+		});
+		expect(createRes.status).toBe(201);
+		const { pack } = (await createRes.json()) as { pack: StudyPackDetailView };
+
+		const assignRes = await app.request(
+			"/api/classes/class-sat-default/study-packs",
+			{
+				method: "POST",
+				headers: teacherHeaders("teacher-1"),
+				body: JSON.stringify({
+					packId: pack.id,
+					releaseTime: "06:00",
+					dueTime: "17:00",
+				}),
+			},
+		);
+		expect(assignRes.status).toBe(201);
+		const assigned = (await assignRes.json()) as ClassStudyPacksResponse;
+		expect(assigned.packs[0]?.startDate).toBe("2026-11-09");
+		expect(assigned.packs[0]?.assignments[0]?.date).toBe("2026-11-09");
+	});
 });

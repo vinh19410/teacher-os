@@ -3206,4 +3206,72 @@ describe("class detail → edit startDate before class starts", () => {
 		expect(srcDoc).not.toContain("Trình độ");
 		expect(srcDoc).not.toContain("Thời lượng");
 	});
+
+	it("passes cls.startDate into ClassStudyPackSection so assign modal defaults to openingDate + 1 (Sunday -> Monday)", async () => {
+		const snapshot = snapshotFixture({
+			classes: [
+				classRow({
+					id: "cl-1",
+					name: "IELTS Saturday Opening",
+					startDate: "2026-11-07",
+				}),
+			],
+		});
+		startKernelServer(snapshot, (req) => {
+			if (req.method === "GET" && req.path === "/api/study-packs") {
+				return {
+					status: 200,
+					body: {
+						packs: [
+							{
+								id: "sp-1",
+								orgId: null,
+								scope: "system",
+								sourcePackId: null,
+								title: "Starter Pack",
+								description: "",
+								level: "",
+								status: "ready",
+								dayCount: 2,
+								itemCount: 2,
+								createdAt: "2026-11-01T00:00:00.000Z",
+								updatedAt: "2026-11-01T00:00:00.000Z",
+							},
+						],
+					},
+				};
+			}
+			if (
+				req.method === "GET" &&
+				req.path === "/api/classes/cl-1/study-packs"
+			) {
+				return { status: 200, body: { packs: [], holidays: [] } };
+			}
+			return undefined;
+		});
+
+		renderWithKernel(<ClassDetail />);
+
+		fireEvent.click(
+			await screen.findByRole("button", { name: "Self Study Plan" }),
+		);
+		fireEvent.click(
+			await screen.findByRole("button", {
+				name: "Gán Self Study Plan đầu tiên",
+			}),
+		);
+
+		const dialog = await screen.findByRole("dialog", {
+			name: "Gán Self Study Plan",
+		});
+		const startInput = within(dialog).getByLabelText(
+			/Ngày bắt đầu/,
+		) as HTMLInputElement;
+		expect(startInput.value).toBe("2026-11-09");
+		expect(
+			within(dialog).getByText(
+				"Mặc định sau ngày khai giảng (07/11/2026) 1 ngày — rơi vào Chủ Nhật nên tự đẩy sang Thứ Hai (09/11/2026).",
+			),
+		).toBeTruthy();
+	});
 });
