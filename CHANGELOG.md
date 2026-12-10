@@ -14,6 +14,7 @@ Quy ước khi cập nhật:
 ## 2026-12-09
 
 ### Added
+- **Công cụ và workflow vận hành để kiểm tra và khởi tạo tài khoản quản trị đăng nhập bằng Email/Mật khẩu (`packages/auth`, `.github/workflows`, `docs`):** bổ sung module, CLI và workflow thủ công (`audit` / `dry-run` / `apply`) kiểm tra trạng thái tài khoản theo danh sách cho phép, cấp quyền quản trị kèm xác thực email và thu hồi phiên cũ mà vẫn giữ nguyên lớp chặn tự đăng ký công khai (#1248).
 - **Giải thích đáp án bài tập tự chấm bằng tiếng Việt kèm dẫn chứng cụm từ tiếng Anh được kiểm chứng, highlight tương tác hai chiều và tái sử dụng cache theo đề (`packages/api`, `packages/ui`, `apps/server`, `apps/student`, `apps/web`, `apps/e2e`, `DESIGN.md`):** mở rộng `quiz_explanation_cache` (`explanations_json`) mà không cần DB migration để lưu giải thích kèm tối đa `3` trích dẫn đã được `groundPartExplanations` kiểm chứng nguyên văn (`passage` / `transcript` / `question`), lọc HTML/URL 2 lượt, chuẩn hóa `resolveExplanationScopeKey` bỏ `@superseded:` để tái sử dụng xuyên học viên/tổ chức, nâng `computePartContentHash` `v: 3` (giữ fallback đọc `v: 2` cho giáo viên), phát `explanationRefs` opt-in qua `?includeRefs=1`, bổ sung token `--evidence-highlight*` đạt chuẩn WCAG AA (Light/Dark), tách inner `<fieldset disabled>` và hỗ trợ bật/tắt `"Dẫn chứng đáp án"` cùng nhảy hai chiều Câu ↔ Bài đọc / Transcript / Đề câu hỏi trên cả cổng học viên lẫn giao diện chấm bài giáo viên (#1244).
 
 ## 2026-12-08

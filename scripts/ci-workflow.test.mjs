@@ -1694,3 +1694,83 @@ test("backfill-vocab-images.yml triggers only on manual workflow_dispatch, enfor
 		"backfill-vocab-images.yml may only reference Cloudflare + GLM_API_KEY environment secrets",
 	);
 });
+
+test("provision-admin.yml triggers only on manual workflow_dispatch, enforces prod & secret-only password gates, and shares deploy concurrency", () => {
+	const raw = readFileSync(
+		join(repoRoot, ".github/workflows/provision-admin.yml"),
+		"utf8",
+	);
+	const code = stripComments(raw);
+
+	assert.doesNotMatch(
+		code,
+		/\bpush:/,
+		"provision-admin.yml must never trigger automatically on push",
+	);
+	assert.doesNotMatch(
+		code,
+		/\bpull_request:/,
+		"provision-admin.yml must never trigger on pull_request",
+	);
+	assert.match(
+		code,
+		/\bworkflow_dispatch:/,
+		"provision-admin.yml must trigger only on workflow_dispatch",
+	);
+	assertReadOnlyWorkflowPermissions(code, "provision-admin.yml");
+	assert.match(
+		code,
+		/group:\s*deploy-\$\{\{\s*inputs\.stage\s*==\s*'staging'\s*&&\s*'staging'\s*\|\|\s*'production'\s*\}\}/,
+		"provision-admin.yml must share deploy-staging/deploy-production concurrency group",
+	);
+	assert.match(
+		code,
+		/cancel-in-progress:\s*false/,
+		"provision-admin.yml must never cancel in-progress runs",
+	);
+	assert.match(
+		code,
+		/environment:\s*\$\{\{\s*inputs\.stage\s*==\s*'staging'\s*&&\s*'staging'\s*\|\|\s*'production'\s*\}\}/,
+		"provision-admin.yml must route staging to staging env and prod to production env",
+	);
+	assert.match(
+		code,
+		/--public-logs/,
+		"provision-admin.yml must always pass --public-logs on this public repo",
+	);
+	assert.match(
+		code,
+		/--allow-prod\s+--confirm-prod\s+"\$CONFIRM_PROD"/,
+		"provision-admin.yml must require explicit --allow-prod and --confirm-prod for prod apply mode",
+	);
+	assert.doesNotMatch(
+		code,
+		/actions\/upload-artifact/,
+		"provision-admin.yml must never upload artifacts containing backup data",
+	);
+	assert.doesNotMatch(
+		code,
+		/inputs\.[a-zA-Z0-9_-]*password/i,
+		"provision-admin.yml must never accept a password as a workflow input",
+	);
+	assert.doesNotMatch(
+		code,
+		/--password/,
+		"provision-admin.yml must never pass a --password CLI flag",
+	);
+	assert.match(
+		code,
+		/display_name:\s*\n(?:[^\n]*\n)*?\s*default:\s*""/,
+		"provision-admin.yml display_name must default to empty string so existing admin names are preserved",
+	);
+	const secretRefs = [...new Set(code.match(/secrets\.[A-Z_]+/g) ?? [])];
+	assert.deepEqual(
+		secretRefs.sort(),
+		[
+			"secrets.ADMIN_BOOTSTRAP_PASSWORD",
+			"secrets.CLOUDFLARE_ACCOUNT_ID",
+			"secrets.CLOUDFLARE_API_TOKEN",
+		],
+		"provision-admin.yml may only reference Cloudflare + ADMIN_BOOTSTRAP_PASSWORD environment secrets",
+	);
+});
