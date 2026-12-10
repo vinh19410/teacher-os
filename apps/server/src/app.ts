@@ -395,6 +395,7 @@ export function buildApp(deps: AppDeps) {
 		"/api/students/:id/placement-submission/media",
 		"/api/exam-imports/:id/file",
 		"/api/admin/library/tests/:testId/parts/:slot/audio",
+		"/api/admin/library/exercises/:id/audio",
 		"/api/student/vocab/audio/:wordId",
 		"/api/student/vocab/image/:wordId",
 		"/api/kernel/vocab/words/:wordId/audio",
@@ -551,6 +552,7 @@ export function buildApp(deps: AppDeps) {
 			adminOrigins: deps.adminOrigins ?? [],
 			getLibraryAudioStore: deps.getLibraryAudioStore,
 			getReadingIllustrationGenerator: deps.getReadingIllustrationGenerator,
+			fetchExternalAudio: deps.fetchExternalAudio,
 			runInBackground: deps.runInBackground,
 		}),
 	);

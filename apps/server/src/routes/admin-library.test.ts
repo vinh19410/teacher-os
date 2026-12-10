@@ -1,10 +1,14 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import {
 	ASSIGNMENT_IMAGE_UPLOAD_MAX_BYTES,
+	EXERCISE_AUDIO_ERROR_CODES,
 	EXERCISE_IMAGE_ERROR_CODES,
 } from "@teacher-os/api/contracts";
 import {
+	LIBRARY_AUDIO_MAX_BYTES,
 	LIBRARY_ERROR_CODES,
 	LIBRARY_READING_TYPES,
 	type LibraryPartInput,
@@ -26,6 +30,8 @@ import { buildApp, type Db, type ServerApp } from "../app";
 import { MediaSizeMismatchError, type MediaStore } from "../lib/media-store";
 import type { ReadingIllustrationGenerator } from "../lib/study-pack/reading-image-generator";
 import { assignStudyPackToClass } from "../lib/study-pack-assign";
+import { materializePrompts } from "../lib/study-pack-clone";
+import { mp3Bytes, mp4Bytes } from "../lib/test-media-fixtures";
 import { createFakeReadingIllustrationGenerator } from "../lib/vocab/fake-image-generator";
 import type { SessionUser } from "../session";
 
@@ -4546,5 +4552,1068 @@ describe("admin library exercise illustration management (/api/admin/library/exe
 		expect(overrideRow?.imageUrl).toBe(
 			"https://teacher.example.com/custom.webp",
 		);
+	});
+});
+
+describe("admin library exercise edit, audio R2 & safe propagation (#1264)", () => {
+	let db: Db;
+	let app: ServerApp;
+	let objects: Map<string, { bytes: Uint8Array; contentType: string }>;
+	let fetchExternalAudioSpy: ReturnType<typeof vi.fn>;
+	const bgPromises: Promise<unknown>[] = [];
+
+	const drainBg = async () => {
+		while (bgPromises.length > 0) {
+			const batch = bgPromises.splice(0, bgPromises.length);
+			await Promise.allSettled(batch);
+		}
+	};
+
+	beforeAll(async () => {
+		const client = createClient({ url: "file::memory:" });
+		await client.execute("PRAGMA foreign_keys = ON");
+		const libsql = drizzle(client, { schema });
+		await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+		db = libsql as unknown as Db;
+
+		await db.insert(schema.organization).values([
+			{ id: "org-edit-1", name: "Org Edit 1" },
+			{ id: "org-edit-2", name: "Org Edit 2" },
+		]);
+		await db.insert(schema.classTable).values({
+			id: "cls-edit-1",
+			orgId: "org-edit-1",
+			name: "Class Edit 1",
+			level: "5.5",
+			type: "ielts",
+			skills: '["reading","listening"]',
+			mode: "Online",
+			schedule: '{"days":[1],"start":"18:00","end":"20:00"}',
+			sessionsTotal: 10,
+			sessionsDone: 0,
+			status: "active",
+			startDate: "2026-12-01",
+			notes: "",
+		});
+		await db.insert(schema.student).values({
+			id: "stu-edit-1",
+			orgId: "org-edit-1",
+			name: "Student One",
+			email: "stu1@test.local",
+		});
+
+		const memObjects = new Map<
+			string,
+			{ bytes: Uint8Array; contentType: string }
+		>();
+		objects = memObjects;
+		const rangeStore: MediaStore = {
+			async put(key, body, meta) {
+				const bytes = new Uint8Array(await new Response(body).arrayBuffer());
+				if (meta.size !== bytes.byteLength) {
+					throw new MediaSizeMismatchError(meta.size);
+				}
+				memObjects.set(key, { bytes, contentType: meta.contentType });
+			},
+			async head(key) {
+				const obj = memObjects.get(key);
+				if (!obj) return null;
+				return {
+					contentType: obj.contentType,
+					size: obj.bytes.byteLength,
+					etag: `etag-${key}-${obj.bytes.byteLength}`,
+				};
+			},
+			async get(key, range) {
+				const obj = memObjects.get(key);
+				if (!obj) return null;
+				const offset = range?.offset ?? 0;
+				const end =
+					range?.length !== undefined
+						? Math.min(obj.bytes.byteLength, offset + range.length)
+						: obj.bytes.byteLength;
+				const sliced = obj.bytes.subarray(offset, end);
+				return {
+					body: new Response(sliced).body as ReadableStream,
+					contentType: obj.contentType,
+					size: obj.bytes.byteLength,
+					etag: `etag-${key}-${obj.bytes.byteLength}`,
+					...(range ? { range: { offset, length: sliced.byteLength } } : {}),
+				};
+			},
+			async delete(key) {
+				memObjects.delete(key);
+			},
+		};
+
+		fetchExternalAudioSpy = vi.fn(async () => {
+			return new Response(mp3Bytes(256), {
+				status: 200,
+				headers: {
+					"content-type": "audio/mpeg",
+					"content-length": "256",
+				},
+			});
+		});
+
+		const sessionFor = async (headers: Headers) => {
+			const key = headers.get("x-test-user");
+			return key ? (SESSIONS[key] ?? null) : null;
+		};
+
+		app = buildApp({
+			getDb: () => db,
+			authHandler: () => new Response(null, { status: 404 }),
+			corsOrigin: [TEACHER_ORIGIN],
+			getSessionUser: sessionFor,
+			adminEmails: ADMIN_EMAILS,
+			adminOrigins: [ADMIN_ORIGIN],
+			getLibraryAudioStore: () => rangeStore,
+			fetchExternalAudio: fetchExternalAudioSpy as unknown as typeof fetch,
+			runInBackground: (p) => {
+				bgPromises.push(p);
+			},
+		});
+	});
+
+	function loadSeedBundle(fileName: string) {
+		const path = resolve(
+			fileURLToPath(import.meta.url),
+			`../../../../../packages/db/seed-data/study-packs/${fileName}`,
+		);
+		return JSON.parse(readFileSync(path, "utf8")) as {
+			pack: { id: string; title: string };
+			exercises: Array<Record<string, unknown> & { id: string }>;
+		};
+	}
+
+	test("Invariant #1: round-trips 100% of 142 seed exercises via PUT /exercises/:id, keeps audioName parity, and protects seed + ref-counted R2 audio", async () => {
+		const bundles = [
+			loadSeedBundle("first-step-gt2.json"),
+			loadSeedBundle("foun-gt1-discipline.json"),
+		];
+		let totalCount = 0;
+
+		for (const bundle of bundles) {
+			for (const rawEx of bundle.exercises) {
+				totalCount += 1;
+				const {
+					id,
+					audioKey = "",
+					imageUrl = "",
+					...rest
+				} = rawEx as Record<string, unknown> & {
+					id: string;
+					audioKey?: string;
+					imageUrl?: string;
+				};
+				const seedAudioKey =
+					typeof audioKey === "string" && audioKey.trim()
+						? audioKey.trim()
+						: null;
+				if (seedAudioKey && !objects.has(seedAudioKey)) {
+					objects.set(seedAudioKey, {
+						bytes: mp3Bytes(512),
+						contentType: "audio/mpeg",
+					});
+				}
+				await db.insert(schema.libraryExercise).values({
+					id,
+					skill: String(rest.skill),
+					part: String(rest.part ?? ""),
+					type: String(rest.type ?? ""),
+					title: String(rest.title),
+					band: String(rest.band ?? "6.0"),
+					level: String(rest.level ?? ""),
+					intro: String(rest.intro ?? ""),
+					passage: String(rest.passage ?? ""),
+					audioUrl: String(rest.audioUrl ?? ""),
+					audioKey: seedAudioKey,
+					imageUrl: String(imageUrl ?? ""),
+					transcript: String(rest.transcript ?? ""),
+					questions: JSON.stringify(rest.questions ?? []),
+					optionBank: JSON.stringify(rest.optionBank ?? []),
+					note: String(rest.note ?? ""),
+					status: rest.status === "ready" ? "ready" : "draft",
+				});
+
+				const putPayload = {
+					skill: rest.skill,
+					part: rest.part,
+					type: rest.type,
+					title: rest.title,
+					band: rest.band,
+					level: rest.level,
+					intro: rest.intro,
+					passage: rest.passage,
+					audioUrl: rest.audioUrl ?? "",
+					transcript: rest.transcript ?? "",
+					questions: rest.questions ?? [],
+					optionBank: rest.optionBank ?? [],
+					note: rest.note ?? "",
+					status: rest.status ?? "ready",
+				};
+
+				const putRes = await makeRequest(
+					app,
+					"PUT",
+					`/api/admin/library/exercises/${id}`,
+				)({ user: "admin", body: putPayload });
+				expect(putRes.status, `seed exercise ${id}`).toBe(200);
+				const data = (await putRes.json()) as {
+					exercise: {
+						id: string;
+						hasAudio: boolean;
+						audioSource: string;
+						audioName: string;
+					};
+				};
+				if (seedAudioKey) {
+					expect(data.exercise.audioSource).toBe("r2");
+					expect(data.exercise.hasAudio).toBe(true);
+					expect(data.exercise.audioName).toBe(seedAudioKey.split("/").pop());
+					// Verify DB audioKey was preserved on empty audioUrl update
+					const [dbRow] = await db
+						.select({ audioKey: schema.libraryExercise.audioKey })
+						.from(schema.libraryExercise)
+						.where(eq(schema.libraryExercise.id, id));
+					expect(dbRow?.audioKey).toBe(seedAudioKey);
+				}
+			}
+		}
+		expect(totalCount).toBe(142);
+
+		// Replacing audio on shared seed key b02 must NEVER delete the seed object used by b13
+		const sharedSeedKey =
+			"study-packs/first-step-gt2/parroto-do-you-speak-english.mp3";
+		expect(objects.has(sharedSeedKey)).toBe(true);
+		const b02UploadRes = await app.request(
+			"/api/admin/library/exercises/sysex-first-step-gt2-b02/audio",
+			{
+				method: "PUT",
+				headers: {
+					origin: ADMIN_ORIGIN,
+					cookie: "better-auth.session_token=t",
+					"x-test-user": "admin",
+					"content-type": "audio/mpeg",
+					"content-length": "512",
+					"x-file-name": "custom-b02.mp3",
+				},
+				body: mp3Bytes(512),
+			},
+		);
+		expect(b02UploadRes.status).toBe(200);
+		await drainBg();
+		expect(objects.has(sharedSeedKey)).toBe(true);
+
+		const b02Payload = (await b02UploadRes.json()) as {
+			exercise: { audioName: string; audioSource: string };
+		};
+		expect(b02Payload.exercise.audioSource).toBe("r2");
+		const [b02After] = await db
+			.select({ audioKey: schema.libraryExercise.audioKey })
+			.from(schema.libraryExercise)
+			.where(eq(schema.libraryExercise.id, "sysex-first-step-gt2-b02"));
+		const firstAdminKey = b02After?.audioKey ?? "";
+		expect(firstAdminKey).toMatch(
+			/^study-packs\/admin-exercises\/sysex-first-step-gt2-b02\/[a-f0-9-]+\.mp3$/,
+		);
+
+		// Materialize b02 into org-edit-1: audioName must match buildDesiredExercisePrompt (0 phantom supersedes!)
+		const mat1 = await materializePrompts(db, "org-edit-1", [
+			{
+				sourceKind: "library_exercise",
+				sourceId: "sysex-first-step-gt2-b02",
+			},
+		]);
+		expect(mat1.ok).toBe(true);
+		if (!mat1.ok) return;
+		const promptId1 = mat1.promptIdBySourceKey.get(
+			"library_exercise:sysex-first-step-gt2-b02",
+		);
+		expect(promptId1).toBeTruthy();
+
+		// Upload a new audio file via PUT /audio -> propagates to promptId1, AND replaces firstAdminKey
+		// Since promptId1 now points to secondAdminKey, firstAdminKey has ref-count 0 -> cleaned up
+		const b02SecondUpload = await app.request(
+			"/api/admin/library/exercises/sysex-first-step-gt2-b02/audio",
+			{
+				method: "PUT",
+				headers: {
+					origin: ADMIN_ORIGIN,
+					cookie: "better-auth.session_token=t",
+					"x-test-user": "admin",
+					"content-type": "audio/mpeg",
+					"content-length": "512",
+					"x-file-name": "custom-b02-v2.mp3",
+				},
+				body: mp3Bytes(512),
+			},
+		);
+		expect(b02SecondUpload.status).toBe(200);
+		expect(
+			((await b02SecondUpload.json()) as { propagatedCount: number })
+				.propagatedCount,
+		).toBe(1);
+		await drainBg();
+		expect(objects.has(firstAdminKey)).toBe(false);
+
+		const [b02After2] = await db
+			.select({ audioKey: schema.libraryExercise.audioKey })
+			.from(schema.libraryExercise)
+			.where(eq(schema.libraryExercise.id, "sysex-first-step-gt2-b02"));
+		const secondAdminKey = b02After2?.audioKey ?? "";
+		expect(objects.has(secondAdminKey)).toBe(true);
+
+		// Re-run materializePrompts -> promptId1 must stay unchanged (isExercisePromptSynced === true)
+		const mat2 = await materializePrompts(db, "org-edit-1", [
+			{
+				sourceKind: "library_exercise",
+				sourceId: "sysex-first-step-gt2-b02",
+			},
+		]);
+		expect(mat2.ok).toBe(true);
+		if (mat2.ok) {
+			expect(
+				mat2.promptIdBySourceKey.get(
+					"library_exercise:sysex-first-step-gt2-b02",
+				),
+			).toBe(promptId1);
+		}
+
+		// Mutual exclusion: if another prompt still references secondAdminKey, switching b02 to external audioUrl keeps secondAdminKey in R2
+		await db.insert(schema.assignmentPrompt).values({
+			id: "ap-audio-hold",
+			orgId: "org-edit-2",
+			task: "task2",
+			genre: "",
+			skill: "listening",
+			part: "s1",
+			type: "shadowing",
+			title: "Hold Audio Key",
+			prompt: "",
+			audioKey: secondAdminKey,
+			status: "ready",
+		});
+		const switchUrlRes = await makeRequest(
+			app,
+			"PUT",
+			"/api/admin/library/exercises/sysex-first-step-gt2-b02",
+		)({
+			user: "admin",
+			body: {
+				skill: "listening",
+				part: "s1",
+				type: "shadowing",
+				title: "Buổi 2 — External Override",
+				audioUrl: "https://listenaminute.com/e/education.mp3",
+				transcript: "Education transcript with enough length.",
+				questions: [
+					{
+						stem: "Excuse me.",
+						opts: null,
+						answer: "PASS",
+						alts: "",
+						type: "shadowing",
+					},
+				],
+				status: "ready",
+			},
+		});
+		expect(switchUrlRes.status).toBe(200);
+		await drainBg();
+		expect(objects.has(secondAdminKey)).toBe(true);
+
+		// Ready listening with empty audioUrl and no audioKey -> 400 EXERCISE_AUDIO_REQUIRED
+		await db.insert(schema.libraryExercise).values({
+			id: "ex-listen-empty",
+			skill: "listening",
+			part: "s1",
+			type: "mcq1",
+			title: "Empty Listening",
+			audioUrl: "",
+			audioKey: null,
+			questions: JSON.stringify([
+				{ stem: "Q1", opts: ["A", "B", "C"], answer: "A", alts: "" },
+			]),
+			status: "draft",
+		});
+		const missingAudioReady = await makeRequest(
+			app,
+			"PUT",
+			"/api/admin/library/exercises/ex-listen-empty",
+		)({
+			user: "admin",
+			body: {
+				skill: "listening",
+				part: "s1",
+				type: "mcq1",
+				title: "Empty Listening",
+				audioUrl: "",
+				questions: [
+					{ stem: "Q1", opts: ["A", "B", "C"], answer: "A", alts: "" },
+				],
+				status: "ready",
+			},
+		});
+		expect(missingAudioReady.status).toBe(400);
+		expect(((await missingAudioReady.json()) as { code?: string }).code).toBe(
+			EXERCISE_AUDIO_ERROR_CODES.EXERCISE_AUDIO_REQUIRED,
+		);
+
+		// DELETE /exercises/:id must clean up unreferenced managed audioKey
+		const uploadForDelete = await app.request(
+			"/api/admin/library/exercises/ex-listen-empty/audio",
+			{
+				method: "PUT",
+				headers: {
+					origin: ADMIN_ORIGIN,
+					cookie: "better-auth.session_token=t",
+					"x-test-user": "admin",
+					"content-type": "audio/mpeg",
+					"content-length": "512",
+					"x-file-name": "del-me.mp3",
+				},
+				body: mp3Bytes(512),
+			},
+		);
+		expect(uploadForDelete.status).toBe(200);
+		const [delRow] = await db
+			.select({ audioKey: schema.libraryExercise.audioKey })
+			.from(schema.libraryExercise)
+			.where(eq(schema.libraryExercise.id, "ex-listen-empty"));
+		const delAudioKey = delRow?.audioKey ?? "";
+		expect(objects.has(delAudioKey)).toBe(true);
+
+		const delExRes = await makeRequest(
+			app,
+			"DELETE",
+			"/api/admin/library/exercises/ex-listen-empty",
+		)({ user: "admin" });
+		expect(delExRes.status).toBe(200);
+		await drainBg();
+		expect(objects.has(delAudioKey)).toBe(false);
+	});
+
+	test("Invariant #2: propagates safely across 6-prompt matrix, protects quiz_attempt across Edit #1 and #2, locks referenced skill, and prevents partial CAS propagation", async () => {
+		const initialImg = "/study-pack-images/first-step-gt2/b01.webp";
+		await db.insert(schema.libraryExercise).values({
+			id: "ex-m",
+			skill: "reading",
+			part: "p1",
+			type: "mcq",
+			title: "Matrix Reading v1",
+			band: "6.0",
+			level: "IELTS First Step",
+			intro: "Original intro",
+			passage: "<p>Original passage</p>",
+			imageUrl: initialImg,
+			questions: JSON.stringify([
+				{ stem: "Q1?", opts: ["Yes", "No"], answer: "A", alts: "" },
+			]),
+			note: "Note v1",
+			status: "ready",
+		});
+
+		const basePromptValues = {
+			task: "task2",
+			genre: "",
+			skill: "reading",
+			part: "p1",
+			type: "mcq",
+			title: "Matrix Reading v1",
+			prompt: "",
+			passage: "<p>Original passage</p>",
+			imageUrl: initialImg,
+			questions: JSON.stringify([
+				{ stem: "Q1?", opts: ["Yes", "No"], answer: "A", alts: "" },
+			]),
+			status: "ready",
+		};
+
+		// 1. Active matching prompt
+		await db.insert(schema.assignmentPrompt).values({
+			id: "ap-m-active",
+			orgId: "org-edit-1",
+			libraryRef: "library_exercise:ex-m",
+			...basePromptValues,
+		});
+		// 2. Superseded prompt
+		await db.insert(schema.assignmentPrompt).values({
+			id: "ap-m-super",
+			orgId: "org-edit-2",
+			libraryRef: "library_exercise:ex-m@superseded:older",
+			...basePromptValues,
+		});
+		// 3. Teacher custom image prompt (#1241)
+		await db.insert(schema.assignmentPrompt).values({
+			id: "ap-m-custom-img",
+			orgId: "org-edit-1",
+			libraryRef: "library_exercise:ex-m@superseded:custom",
+			...basePromptValues,
+			imageUrl: "https://teacher.example.com/custom-pic.webp",
+		});
+		// 4. Hybrid prompt (writing_part IS NOT NULL)
+		await db.insert(schema.assignmentPrompt).values({
+			id: "ap-m-hybrid",
+			orgId: "org-edit-2",
+			libraryRef: "library_exercise:ex-m",
+			...basePromptValues,
+			writingPart: "task2",
+			writingType: "opinion",
+			writingPrompt: "<p>Keep my writing prompt</p>",
+		});
+		// 5. Prompt with submitted quiz_attempt
+		await db.insert(schema.assignmentPrompt).values({
+			id: "ap-m-attempted",
+			orgId: "org-edit-1",
+			libraryRef: "library_exercise:ex-m@superseded:attempted",
+			...basePromptValues,
+		});
+		// 6a & 6b. Sibling + wildcard traps
+		await db.insert(schema.assignmentPrompt).values([
+			{
+				id: "ap-m-sibling",
+				orgId: "org-edit-1",
+				libraryRef: "library_exercise:ex-m0",
+				...basePromptValues,
+			},
+			{
+				id: "ap-m-wildcard",
+				orgId: "org-edit-2",
+				libraryRef: "libraryXexercise:ex-m",
+				...basePromptValues,
+			},
+		]);
+
+		// Class assignments + submitted attempt
+		await db.insert(schema.classAssignment).values([
+			{
+				id: "ca-m-pack",
+				orgId: "org-edit-1",
+				classId: "cls-edit-1",
+				promptId: "ap-m-active",
+				title: "Matrix Reading v1",
+				due: "2026-12-12",
+				classStudyPackId: "csp-1",
+			},
+			{
+				id: "ca-m-attempted",
+				orgId: "org-edit-1",
+				classId: "cls-edit-1",
+				promptId: "ap-m-attempted",
+				title: "Matrix Reading v1",
+				due: "2026-12-13",
+				classStudyPackId: "csp-1",
+			},
+		]);
+		await db.insert(schema.quizAttempt).values({
+			id: "qa-m-1",
+			orgId: "org-edit-1",
+			assignmentId: "ca-m-attempted",
+			studentId: "stu-edit-1",
+			mode: "assignment",
+			status: "submitted",
+			questionsSnapshot: JSON.stringify([
+				{ stem: "Q1?", opts: ["Yes", "No"], answer: "A", alts: "" },
+			]),
+			answers: JSON.stringify({ "0": "A" }),
+			correctCount: 1,
+		});
+
+		// SKILL_IMMUTABLE 409 when changing skill while referenced
+		const changeSkillRes = await makeRequest(
+			app,
+			"PUT",
+			"/api/admin/library/exercises/ex-m",
+		)({
+			user: "admin",
+			body: {
+				skill: "grammar",
+				part: "g1",
+				type: "mcq",
+				title: "Matrix Reading v1",
+				questions: [{ stem: "Q1?", opts: ["A", "B"], answer: "A", alts: "" }],
+				status: "ready",
+			},
+		});
+		expect(changeSkillRes.status).toBe(409);
+		expect(((await changeSkillRes.json()) as { code?: string }).code).toBe(
+			EXERCISE_AUDIO_ERROR_CODES.SKILL_IMMUTABLE,
+		);
+
+		// Edit #1: change type mcq -> tfng, update title + passage + imageUrl
+		const nextImg = "/public/library-images/spex-matrix-new.png";
+		const edit1Res = await makeRequest(
+			app,
+			"PUT",
+			"/api/admin/library/exercises/ex-m",
+		)({
+			user: "admin",
+			body: {
+				skill: "reading",
+				part: "p1",
+				type: "tfng",
+				title: "Matrix Reading v2",
+				band: "6.5",
+				level: "IELTS First Step",
+				intro: "Updated intro",
+				passage: "<p>Updated passage v2</p>",
+				imageUrl: nextImg,
+				questions: [
+					{ stem: "Statement 1", opts: null, answer: "TRUE", alts: "" },
+				],
+				note: "Note v2",
+				status: "ready",
+			},
+		});
+		expect(edit1Res.status).toBe(200);
+		const edit1Data = (await edit1Res.json()) as { propagatedCount: number };
+		expect(edit1Data.propagatedCount).toBe(4); // active, super, custom-img, hybrid
+
+		// Attempted prompt MUST be skipped (stays mcq + v1); siblings untouched; custom-img keeps custom pic; hybrid keeps writing_*
+		const promptsAfterEdit1 = await db.select().from(schema.assignmentPrompt);
+		const byId = new Map(promptsAfterEdit1.map((p) => [p.id, p]));
+		expect(byId.get("ap-m-active")?.type).toBe("tfng");
+		expect(byId.get("ap-m-active")?.title).toBe("Matrix Reading v2");
+		expect(byId.get("ap-m-active")?.imageUrl).toBe(nextImg);
+		expect(byId.get("ap-m-super")?.type).toBe("tfng");
+		expect(byId.get("ap-m-custom-img")?.title).toBe("Matrix Reading v2");
+		expect(byId.get("ap-m-custom-img")?.imageUrl).toBe(
+			"https://teacher.example.com/custom-pic.webp",
+		);
+		expect(byId.get("ap-m-hybrid")?.writingPart).toBe("task2");
+		expect(byId.get("ap-m-hybrid")?.writingPrompt).toBe(
+			"<p>Keep my writing prompt</p>",
+		);
+		expect(byId.get("ap-m-attempted")?.type).toBe("mcq");
+		expect(byId.get("ap-m-attempted")?.title).toBe("Matrix Reading v1");
+		expect(byId.get("ap-m-sibling")?.title).toBe("Matrix Reading v1");
+		expect(byId.get("ap-m-wildcard")?.title).toBe("Matrix Reading v1");
+
+		// class_assignment.title synced for ca-m-pack, NOT for ca-m-attempted
+		const caRows = await db.select().from(schema.classAssignment);
+		const caById = new Map(caRows.map((r) => [r.id, r]));
+		expect(caById.get("ca-m-pack")?.title).toBe("Matrix Reading v2");
+		expect(caById.get("ca-m-attempted")?.title).toBe("Matrix Reading v1");
+
+		// Edit #2: change ONLY title/passage while keeping type="tfng" -> ap-m-attempted MUST STILL BE SKIPPED!
+		const edit2Res = await makeRequest(
+			app,
+			"PUT",
+			"/api/admin/library/exercises/ex-m",
+		)({
+			user: "admin",
+			body: {
+				skill: "reading",
+				part: "p1",
+				type: "tfng",
+				title: "Matrix Reading v3",
+				band: "6.5",
+				level: "IELTS First Step",
+				intro: "Updated intro v3",
+				passage: "<p>Updated passage v3</p>",
+				questions: [
+					{ stem: "Statement 1", opts: null, answer: "TRUE", alts: "" },
+				],
+				note: "Note v3",
+				status: "ready",
+			},
+		});
+		expect(edit2Res.status).toBe(200);
+		const [attemptedAfterEdit2] = await db
+			.select()
+			.from(schema.assignmentPrompt)
+			.where(eq(schema.assignmentPrompt.id, "ap-m-attempted"));
+		expect(attemptedAfterEdit2?.type).toBe("mcq");
+		expect(attemptedAfterEdit2?.title).toBe("Matrix Reading v1");
+
+		// Simulate CAS race: intercept first SELECT/UPDATE or mutate DB concurrently between load and batch
+		// Test via custom db spy that updates updatedAt right before batch runs
+		let raced = false;
+		const raceApp = buildApp({
+			getDb: () => {
+				return new Proxy(db, {
+					get(target, prop, receiver) {
+						if (prop === "batch" && !raced) {
+							raced = true;
+							return async (stmts: Parameters<Db["batch"]>[0]) => {
+								await target
+									.update(schema.libraryExercise)
+									.set({ updatedAt: new Date(Date.now() + 50_000) })
+									.where(eq(schema.libraryExercise.id, "ex-m"));
+								return target.batch(stmts);
+							};
+						}
+						return Reflect.get(target, prop, receiver);
+					},
+				}) as Db;
+			},
+			authHandler: () => new Response(null, { status: 404 }),
+			corsOrigin: [TEACHER_ORIGIN],
+			getSessionUser: async (h) => SESSIONS[h.get("x-test-user") ?? ""] ?? null,
+			adminEmails: ADMIN_EMAILS,
+			adminOrigins: [ADMIN_ORIGIN],
+		});
+
+		const raceRes = await makeRequest(
+			raceApp,
+			"PUT",
+			"/api/admin/library/exercises/ex-m",
+		)({
+			user: "admin",
+			body: {
+				skill: "reading",
+				part: "p1",
+				type: "tfng",
+				title: "Should Never Propagate On CAS Miss",
+				passage: "<p>Should never propagate</p>",
+				questions: [
+					{ stem: "Statement 1", opts: null, answer: "TRUE", alts: "" },
+				],
+				status: "ready",
+			},
+		});
+		expect(raceRes.status).toBe(409);
+		expect(((await raceRes.json()) as { code?: string }).code).toBe(
+			EXERCISE_AUDIO_ERROR_CODES.EXERCISE_CHANGED,
+		);
+		const [activeAfterRace] = await db
+			.select({ title: schema.assignmentPrompt.title })
+			.from(schema.assignmentPrompt)
+			.where(eq(schema.assignmentPrompt.id, "ap-m-active"));
+		expect(activeAfterRace?.title).toBe("Matrix Reading v3");
+
+		// Same-millisecond CAS race: another concurrent winner lands with identical nextUpdatedAtMs
+		const [beforeSameMs] = await db
+			.select({ updatedAt: schema.libraryExercise.updatedAt })
+			.from(schema.libraryExercise)
+			.where(eq(schema.libraryExercise.id, "ex-m"));
+		const prevMs = beforeSameMs?.updatedAt.getTime() ?? Date.now();
+		const frozenNow = prevMs + 2000;
+		const nowSpy = vi.spyOn(Date, "now").mockReturnValue(frozenNow);
+		try {
+			let sameMsRaced = false;
+			const sameMsRaceApp = buildApp({
+				getDb: () => {
+					return new Proxy(db, {
+						get(target, prop, receiver) {
+							if (prop === "batch" && !sameMsRaced) {
+								sameMsRaced = true;
+								return async (stmts: Parameters<Db["batch"]>[0]) => {
+									await target
+										.update(schema.libraryExercise)
+										.set({
+											title: "Same-ms Winner Title",
+											updatedAt: new Date(frozenNow),
+										})
+										.where(eq(schema.libraryExercise.id, "ex-m"));
+									return target.batch(stmts);
+								};
+							}
+							return Reflect.get(target, prop, receiver);
+						},
+					}) as Db;
+				},
+				authHandler: () => new Response(null, { status: 404 }),
+				corsOrigin: [TEACHER_ORIGIN],
+				getSessionUser: async (h) =>
+					SESSIONS[h.get("x-test-user") ?? ""] ?? null,
+				adminEmails: ADMIN_EMAILS,
+				adminOrigins: [ADMIN_ORIGIN],
+			});
+
+			const sameMsLoserRes = await makeRequest(
+				sameMsRaceApp,
+				"PUT",
+				"/api/admin/library/exercises/ex-m",
+			)({
+				user: "admin",
+				body: {
+					skill: "reading",
+					part: "p1",
+					type: "tfng",
+					title: "Loser Same-ms Title",
+					passage: "<p>Loser content</p>",
+					questions: [
+						{ stem: "Statement 1", opts: null, answer: "TRUE", alts: "" },
+					],
+					status: "ready",
+				},
+			});
+			expect(sameMsLoserRes.status).toBe(409);
+			const [activeAfterSameMs] = await db
+				.select({ title: schema.assignmentPrompt.title })
+				.from(schema.assignmentPrompt)
+				.where(eq(schema.assignmentPrompt.id, "ap-m-active"));
+			expect(activeAfterSameMs?.title).toBe("Matrix Reading v3");
+		} finally {
+			nowSpy.mockRestore();
+		}
+	});
+
+	test("Invariant #3: audio streaming security (CORP, Referrer-Policy, Range 206, draft preview), upload guards, and ready delete lock", async () => {
+		const validMp3 = mp3Bytes(1024);
+		await db.insert(schema.libraryExercise).values([
+			{
+				id: "ex-sec-draft",
+				skill: "listening",
+				part: "s1",
+				type: "mcq1",
+				title: "Draft Listening",
+				audioUrl: "",
+				audioKey: null,
+				questions: JSON.stringify([
+					{ stem: "Q1?", opts: ["A", "B", "C"], answer: "A", alts: "" },
+				]),
+				status: "draft",
+			},
+			{
+				id: "ex-sec-read",
+				skill: "reading",
+				part: "p1",
+				type: "mcq",
+				title: "Reading Only",
+				passage: "<p>Passage</p>",
+				questions: JSON.stringify([
+					{ stem: "Q1?", opts: ["A", "B"], answer: "A", alts: "" },
+				]),
+				status: "ready",
+			},
+		]);
+
+		// Auth & CSRF on PUT /audio
+		const noAuth = await app.request(
+			"/api/admin/library/exercises/ex-sec-draft/audio",
+			{
+				method: "PUT",
+				headers: {
+					origin: ADMIN_ORIGIN,
+					"content-type": "audio/mpeg",
+					"content-length": String(validMp3.byteLength),
+					"x-file-name": "a.mp3",
+				},
+				body: validMp3,
+			},
+		);
+		expect(noAuth.status).toBe(401);
+
+		const badOrigin = await app.request(
+			"/api/admin/library/exercises/ex-sec-draft/audio",
+			{
+				method: "PUT",
+				headers: {
+					origin: "https://evil.example.com",
+					cookie: "better-auth.session_token=t",
+					"x-test-user": "admin",
+					"content-type": "audio/mpeg",
+					"content-length": String(validMp3.byteLength),
+					"x-file-name": "a.mp3",
+				},
+				body: validMp3,
+			},
+		);
+		expect(badOrigin.status).toBe(403);
+
+		// Non-listening exercise -> 422 EXERCISE_AUDIO_NOT_SUPPORTED
+		const nonListen = await app.request(
+			"/api/admin/library/exercises/ex-sec-read/audio",
+			{
+				method: "PUT",
+				headers: {
+					origin: ADMIN_ORIGIN,
+					cookie: "better-auth.session_token=t",
+					"x-test-user": "admin",
+					"content-type": "audio/mpeg",
+					"content-length": String(validMp3.byteLength),
+					"x-file-name": "a.mp3",
+				},
+				body: validMp3,
+			},
+		);
+		expect(nonListen.status).toBe(422);
+		expect(((await nonListen.json()) as { code?: string }).code).toBe(
+			EXERCISE_AUDIO_ERROR_CODES.EXERCISE_AUDIO_NOT_SUPPORTED,
+		);
+
+		// Oversized > 50MB -> 413 AUDIO_TOO_LARGE
+		const tooLarge = await app.request(
+			"/api/admin/library/exercises/ex-sec-draft/audio",
+			{
+				method: "PUT",
+				headers: {
+					origin: ADMIN_ORIGIN,
+					cookie: "better-auth.session_token=t",
+					"x-test-user": "admin",
+					"content-type": "audio/mpeg",
+					"content-length": String(LIBRARY_AUDIO_MAX_BYTES + 1),
+					"x-file-name": "big.mp3",
+				},
+				body: validMp3,
+			},
+		);
+		expect(tooLarge.status).toBe(413);
+
+		// Polyglot (MP4 bytes with audio/mpeg + .mp3 name) -> 415 UNSUPPORTED_AUDIO_TYPE
+		const polyglot = mp4Bytes(256);
+		const badMagic = await app.request(
+			"/api/admin/library/exercises/ex-sec-draft/audio",
+			{
+				method: "PUT",
+				headers: {
+					origin: ADMIN_ORIGIN,
+					cookie: "better-auth.session_token=t",
+					"x-test-user": "admin",
+					"content-type": "audio/mpeg",
+					"content-length": String(polyglot.byteLength),
+					"x-file-name": "fake.mp3",
+				},
+				body: polyglot,
+			},
+		);
+		expect(badMagic.status).toBe(415);
+
+		// Valid upload to draft -> GET /exercises/:id + GET /audio (CORP, Referrer, Range 206)
+		const uploadOk = await app.request(
+			"/api/admin/library/exercises/ex-sec-draft/audio",
+			{
+				method: "PUT",
+				headers: {
+					origin: ADMIN_ORIGIN,
+					cookie: "better-auth.session_token=t",
+					"x-test-user": "admin",
+					"content-type": "audio/mpeg",
+					"content-length": String(validMp3.byteLength),
+					"x-file-name": "draft-track.mp3",
+				},
+				body: validMp3,
+			},
+		);
+		expect(uploadOk.status).toBe(200);
+
+		const getDetail = await makeRequest(
+			app,
+			"GET",
+			"/api/admin/library/exercises/ex-sec-draft",
+		)({ user: "admin" });
+		expect(getDetail.status).toBe(200);
+
+		const streamTeacher = await makeRequest(
+			app,
+			"GET",
+			"/api/admin/library/exercises/ex-sec-draft/audio",
+		)({ user: "teacher" });
+		expect(streamTeacher.status).toBe(403);
+
+		const streamRange = await app.request(
+			"/api/admin/library/exercises/ex-sec-draft/audio",
+			{
+				method: "GET",
+				headers: {
+					cookie: "better-auth.session_token=t",
+					"x-test-user": "admin",
+					range: "bytes=0-15",
+				},
+			},
+		);
+		expect(streamRange.status).toBe(206);
+		expect(streamRange.headers.get("cross-origin-resource-policy")).toBe(
+			"same-site",
+		);
+		expect(streamRange.headers.get("referrer-policy")).toBe("no-referrer");
+		expect(streamRange.headers.get("content-range")).toBe(
+			`bytes 0-15/${validMp3.byteLength}`,
+		);
+		expect((await streamRange.arrayBuffer()).byteLength).toBe(16);
+
+		// Promote to ready -> DELETE /audio must fail with 409 EXERCISE_AUDIO_READY_LOCKED
+		const promoteRes = await makeRequest(
+			app,
+			"PUT",
+			"/api/admin/library/exercises/ex-sec-draft",
+		)({
+			user: "admin",
+			body: {
+				skill: "listening",
+				part: "s1",
+				type: "mcq1",
+				title: "Draft Listening",
+				audioUrl: "",
+				questions: [
+					{ stem: "Q1?", opts: ["A", "B", "C"], answer: "A", alts: "" },
+				],
+				status: "ready",
+			},
+		});
+		expect(promoteRes.status).toBe(200);
+
+		const delLocked = await makeRequest(
+			app,
+			"DELETE",
+			"/api/admin/library/exercises/ex-sec-draft/audio",
+		)({ user: "admin" });
+		expect(delLocked.status).toBe(409);
+		expect(((await delLocked.json()) as { code?: string }).code).toBe(
+			EXERCISE_AUDIO_ERROR_CODES.EXERCISE_AUDIO_READY_LOCKED,
+		);
+
+		// Demote back to draft -> DELETE /audio succeeds & cleans R2 object
+		const demoteRes = await makeRequest(
+			app,
+			"PUT",
+			"/api/admin/library/exercises/ex-sec-draft",
+		)({
+			user: "admin",
+			body: {
+				skill: "listening",
+				part: "s1",
+				type: "mcq1",
+				title: "Draft Listening",
+				audioUrl: "",
+				questions: [
+					{ stem: "Q1?", opts: ["A", "B", "C"], answer: "A", alts: "" },
+				],
+				status: "draft",
+			},
+		});
+		expect(demoteRes.status).toBe(200);
+
+		const delAudioOk = await makeRequest(
+			app,
+			"DELETE",
+			"/api/admin/library/exercises/ex-sec-draft/audio",
+		)({ user: "admin" });
+		expect(delAudioOk.status).toBe(200);
+		const delAudioBody = (await delAudioOk.json()) as {
+			exercise: { hasAudio: boolean; audioSource: string };
+		};
+		expect(delAudioBody.exercise.hasAudio).toBe(false);
+		expect(delAudioBody.exercise.audioSource).toBe("none");
+		await drainBg();
+
+		// External audioUrl proxy via fetchExternalAudio
+		await db.insert(schema.libraryExercise).values({
+			id: "ex-sec-ext",
+			skill: "listening",
+			part: "s1",
+			type: "mcq1",
+			title: "External Listening",
+			audioUrl: "https://www.listenaminute.com/e/education.mp3",
+			audioKey: null,
+			questions: JSON.stringify([
+				{ stem: "Q1?", opts: ["A", "B", "C"], answer: "A", alts: "" },
+			]),
+			status: "draft",
+		});
+		const extAudioRes = await makeRequest(
+			app,
+			"GET",
+			"/api/admin/library/exercises/ex-sec-ext/audio",
+		)({ user: "admin" });
+		expect(extAudioRes.status).toBe(200);
+		expect(extAudioRes.headers.get("cross-origin-resource-policy")).toBe(
+			"same-site",
+		);
+		expect(fetchExternalAudioSpy).toHaveBeenCalledTimes(1);
 	});
 });

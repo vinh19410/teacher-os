@@ -1,4 +1,7 @@
-import { EXERCISE_IMAGE_ERROR_CODES } from "@teacher-os/api/contracts";
+import {
+	EXERCISE_AUDIO_ERROR_CODES,
+	EXERCISE_IMAGE_ERROR_CODES,
+} from "@teacher-os/api/contracts";
 import { isHttpError } from "@/lib/query-client";
 
 /**
@@ -49,6 +52,14 @@ const CODE_MESSAGES: Record<string, string> = {
 		"Quá thời gian chờ tạo ảnh AI — vui lòng thử lại.",
 	[EXERCISE_IMAGE_ERROR_CODES.GEN_FAILED]:
 		"Không thể tạo ảnh minh họa AI lúc này — vui lòng thử lại.",
+	[EXERCISE_AUDIO_ERROR_CODES.EXERCISE_AUDIO_REQUIRED]:
+		"Bài Listening ở trạng thái Sẵn sàng cần có file audio (tải lên R2) hoặc link audio hợp lệ.",
+	[EXERCISE_AUDIO_ERROR_CODES.EXERCISE_AUDIO_NOT_SUPPORTED]:
+		"Chỉ bài Listening mới hỗ trợ tải lên hoặc quản lý file audio.",
+	[EXERCISE_AUDIO_ERROR_CODES.EXERCISE_AUDIO_READY_LOCKED]:
+		"Không thể xóa audio khi bài tập đang ở trạng thái Sẵn sàng. Hãy chuyển sang Bản nháp trước hoặc tải file mới thay thế.",
+	[EXERCISE_AUDIO_ERROR_CODES.EXERCISE_CHANGED]:
+		"Bài tập vừa được cập nhật bởi phiên khác — vui lòng tải lại để xem bản mới nhất.",
 };
 
 export function libraryErrorMessage(error: unknown): string {

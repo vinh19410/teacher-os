@@ -69,6 +69,7 @@ export function QuestionKeyEditor({
 	libraryMode = false,
 	maxQuestions = QUESTION_MAX_COUNT,
 	lockAddQuestion = false,
+	allowedTypesOverride,
 }: {
 	skill: string;
 	partId: string;
@@ -108,6 +109,9 @@ export function QuestionKeyEditor({
 	libraryMode?: boolean;
 	maxQuestions?: number;
 	lockAddQuestion?: boolean;
+	/** Ghi đè danh sách dạng câu dùng cho dropdown per-question (ví dụ grammar/vocabulary
+	 * cho phép các dạng tương ứng thay vì fallback về LIBRARY_READING_TYPES). */
+	allowedTypesOverride?: readonly string[];
 }) {
 	const isLibraryMode = libraryMode || libraryReadingMode;
 	const actualImageId = imageId ?? `assignment-field-image-${partId}`;
@@ -471,6 +475,7 @@ export function QuestionKeyEditor({
 							onOpenRowChange={onOpenRowChange}
 							libraryReadingMode={libraryReadingMode}
 							libraryMode={isLibraryMode}
+							allowedTypesOverride={allowedTypesOverride}
 						/>
 						<div className="flex flex-col gap-1">
 							<Button
