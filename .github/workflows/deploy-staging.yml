@@ -108,6 +108,11 @@ jobs:
           OPENAI_GRADING_MODEL: ${{ vars.OPENAI_GRADING_MODEL }}
           OPENAI_EXPLANATION_MODEL: ${{ vars.OPENAI_EXPLANATION_MODEL }}
           OPENAI_TRANSCRIBE_MODEL: ${{ vars.OPENAI_TRANSCRIBE_MODEL }}
+          # #1261: tạo ảnh minh họa Reading & Vocab (mặc định Workers AI; giữ GLM fallback).
+          IMAGE_GEN_PROVIDER: ${{ vars.IMAGE_GEN_PROVIDER }}
+          WORKERS_AI_IMAGE_MODEL: ${{ vars.WORKERS_AI_IMAGE_MODEL }}
+          WORKERS_AI_IMAGE_SIZE: ${{ vars.WORKERS_AI_IMAGE_SIZE }}
+          WORKERS_AI_READING_IMAGE_SIZE: ${{ vars.WORKERS_AI_READING_IMAGE_SIZE }}
           # #1171: tạo ảnh minh họa từ vựng qua GLM Image API (rỗng = tắt).
           GLM_API_KEY: ${{ secrets.GLM_API_KEY }}
           GLM_IMAGE_API_BASE_URL: ${{ vars.GLM_IMAGE_API_BASE_URL }}

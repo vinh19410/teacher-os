@@ -18,11 +18,11 @@ import {
 	type SepayContext,
 } from "./lib/sepay/sepay-client";
 import {
-	createGlmReadingIllustrationGenerator,
+	createReadingIllustrationGenerator,
 	type ReadingIllustrationGenerator,
 } from "./lib/study-pack/reading-image-generator";
 import {
-	createGlmVocabImageGenerator,
+	createVocabImageGenerator,
 	type VocabImageGenerator,
 } from "./lib/vocab/image-generator";
 import { getSessionUser } from "./session";
@@ -66,9 +66,9 @@ let examImportStore: MediaStore | undefined;
 let placementAiGrader: PlacementAiGrader | null | undefined;
 // Generator giải thích đáp án OpenAI memoized (null = không có key).
 let quizExplanationGenerator: QuizExplanationGenerator | null | undefined;
-// Generator tạo ảnh minh họa từ vựng GLM memoized (null = không có key).
+// Generator tạo ảnh minh họa từ vựng memoized (Workers AI mặc định / GLM fallback; null = tắt/chưa cấu hình).
 let vocabImageGenerator: VocabImageGenerator | null | undefined;
-// Generator tạo ảnh minh họa bài đọc Self Study GLM memoized (null = không có key).
+// Generator tạo ảnh minh họa bài đọc Self Study memoized (Workers AI mặc định / GLM fallback; null = tắt/chưa cấu hình).
 let readingIllustrationGenerator:
 	| ReadingIllustrationGenerator
 	| null
@@ -200,12 +200,12 @@ const app = buildApp({
 		return quizExplanationGenerator ?? undefined;
 	},
 	getVocabImageGenerator: () => {
-		vocabImageGenerator ??= createGlmVocabImageGenerator(env) ?? null;
+		vocabImageGenerator ??= createVocabImageGenerator(env) ?? null;
 		return vocabImageGenerator ?? undefined;
 	},
 	getReadingIllustrationGenerator: () => {
 		readingIllustrationGenerator ??=
-			createGlmReadingIllustrationGenerator(env) ?? null;
+			createReadingIllustrationGenerator(env) ?? null;
 		return readingIllustrationGenerator ?? undefined;
 	},
 	// Cổng admin — allowlist email + origin console cho CSRF (fail-closed theo exact origin).
