@@ -11,6 +11,7 @@ import {
 	resolveAssumeEmailVerified,
 	resolveCloudflareEmailConfig,
 	resolveDomainTopology,
+	resolveImageGenConfig,
 	resolveLeadOrigins,
 	resolveStudentPracticeEnabled,
 	resolveTeacherEmails,
@@ -187,6 +188,15 @@ const cloudflareEmail = resolveCloudflareEmailConfig({
 	verifiedAddresses: process.env.CLOUDFLARE_EMAIL_VERIFIED_ADDRESSES,
 });
 
+// Tạo ảnh AI (#1261): mặc định dùng Workers AI FLUX.2 Klein 4B qua env.AI,
+// giữ GLM qua IMAGE_GEN_PROVIDER=glm hoặc fallback tự động khi thiếu binding AI.
+const imageGen = resolveImageGenConfig({
+	provider: process.env.IMAGE_GEN_PROVIDER,
+	workersAiModel: process.env.WORKERS_AI_IMAGE_MODEL,
+	workersAiSize: process.env.WORKERS_AI_IMAGE_SIZE,
+	workersAiReadingSize: process.env.WORKERS_AI_READING_IMAGE_SIZE,
+});
+
 // Alchemy's default date moves with each release. Pinning it keeps runtime
 // behavior changes out of Alchemy upgrades, so bumping it stays its own decision.
 const WORKER_COMPATIBILITY_DATE = "2026-03-17";
@@ -328,6 +338,11 @@ export const server = Cloudflare.Worker("server", {
 		OPENAI_TRANSCRIBE_MODEL: Config.String("OPENAI_TRANSCRIBE_MODEL").pipe(
 			Config.withDefault("gpt-4o-transcribe"),
 		),
+		// #1261: tạo ảnh minh họa từ vựng & Reading qua Workers AI mặc định, giữ GLM fallback.
+		IMAGE_GEN_PROVIDER: imageGen.provider,
+		WORKERS_AI_IMAGE_MODEL: imageGen.workersAiModel,
+		WORKERS_AI_IMAGE_SIZE: imageGen.workersAiSize,
+		WORKERS_AI_READING_IMAGE_SIZE: imageGen.workersAiReadingSize,
 		// #1171: tạo ảnh minh họa từ vựng qua GLM Image API. Key rỗng ⇒ tắt
 		// (503 VOCAB_IMAGE_GEN_DISABLED). Same pattern as OPENAI_API_KEY.
 		GLM_API_KEY: Config.String("GLM_API_KEY").pipe(Config.withDefault("")),

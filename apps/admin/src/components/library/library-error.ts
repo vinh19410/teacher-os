@@ -40,7 +40,7 @@ const CODE_MESSAGES: Record<string, string> = {
 	[EXERCISE_IMAGE_ERROR_CODES.IMAGE_ALREADY_EXISTS]:
 		"Bài tập đã có ảnh minh họa. Hãy chọn Tạo lại ảnh AI nếu muốn thay thế.",
 	[EXERCISE_IMAGE_ERROR_CODES.GEN_DISABLED]:
-		"Tính năng tạo ảnh AI chưa được cấu hình GLM_API_KEY.",
+		"Tính năng tạo ảnh AI chưa được cấu hình trên máy chủ.",
 	[EXERCISE_IMAGE_ERROR_CODES.GEN_RATE_LIMITED]:
 		"Hệ thống tạo ảnh AI đang giới hạn tần suất — vui lòng đợi giây lát rồi thử lại.",
 	[EXERCISE_IMAGE_ERROR_CODES.GEN_CONTENT_BLOCKED]:

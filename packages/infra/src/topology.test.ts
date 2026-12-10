@@ -6,6 +6,7 @@ import {
 	resolveAssumeEmailVerified,
 	resolveCloudflareEmailConfig,
 	resolveDomainTopology,
+	resolveImageGenConfig,
 	resolveLeadOrigins,
 	resolveStudentPracticeEnabled,
 	resolveTeacherEmails,
@@ -447,6 +448,69 @@ describe("resolveCloudflareEmailConfig", () => {
 			expect(() =>
 				resolveCloudflareEmailConfig({ mailerImpl: "log", from: badFrom }),
 			).toThrow(/CLOUDFLARE_EMAIL_FROM/);
+		}
+	});
+});
+
+describe("resolveImageGenConfig", () => {
+	test("defaults empty inputs to Workers AI FLUX.2 Klein defaults", () => {
+		expect(resolveImageGenConfig({})).toEqual({
+			provider: "workers-ai",
+			workersAiModel: "@cf/black-forest-labs/flux-2-klein-4b",
+			workersAiSize: "1024x1024",
+			workersAiReadingSize: "1024x576",
+		});
+		expect(
+			resolveImageGenConfig({
+				provider: "  ",
+				workersAiModel: "",
+				workersAiSize: "",
+				workersAiReadingSize: "",
+			}),
+		).toEqual({
+			provider: "workers-ai",
+			workersAiModel: "@cf/black-forest-labs/flux-2-klein-4b",
+			workersAiSize: "1024x1024",
+			workersAiReadingSize: "1024x576",
+		});
+	});
+
+	test("normalizes valid providers and custom dimensions", () => {
+		expect(
+			resolveImageGenConfig({
+				provider: " OFF ",
+				workersAiModel: " @cf/black-forest-labs/flux-1-schnell ",
+				workersAiSize: "768X768",
+				workersAiReadingSize: "1280X720",
+			}),
+		).toEqual({
+			provider: "disabled",
+			workersAiModel: "@cf/black-forest-labs/flux-1-schnell",
+			workersAiSize: "768x768",
+			workersAiReadingSize: "1280x720",
+		});
+
+		expect(resolveImageGenConfig({ provider: "GLM" }).provider).toBe("glm");
+	});
+
+	test("fails loud on invalid provider or out-of-range / non-16-multiple sizes", () => {
+		expect(() => resolveImageGenConfig({ provider: "deepseek" })).toThrow(
+			/Invalid IMAGE_GEN_PROVIDER/,
+		);
+
+		for (const badSize of [
+			"2048x1024",
+			"128x128",
+			"1000x1000",
+			"1728x965",
+			"bad",
+		]) {
+			expect(() => resolveImageGenConfig({ workersAiSize: badSize })).toThrow(
+				/Invalid WORKERS_AI_IMAGE_SIZE/,
+			);
+			expect(() =>
+				resolveImageGenConfig({ workersAiReadingSize: badSize }),
+			).toThrow(/Invalid WORKERS_AI_READING_IMAGE_SIZE/);
 		}
 	});
 });
