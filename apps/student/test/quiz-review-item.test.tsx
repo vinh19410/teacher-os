@@ -242,7 +242,8 @@ describe("QuizReviewItem — giải thích riêng từng câu (#358)", () => {
 			/>,
 		);
 		expect(html).toContain('data-testid="quiz-review-explanation-pending"');
-		expect(html).toContain("Đang tạo giải thích bằng AI");
+		expect(html).toContain("Đang tải phần giải thích…");
+		expect(html).not.toMatch(/\bAI\b/i);
 		expect(html).not.toContain("mini-ielts.com");
 	});
 
