@@ -276,15 +276,13 @@ export function kernelRoutes(deps: {
 	now?: () => Date;
 }) {
 	const kernel = new Hono<Env>();
+	// Không spread `{ ...deps }` để giữ nguyên các lazy getter (như `deps.mailer`);
+	// truyền `commentSuggestionRateLimiter` qua tham số thứ 2 tới sub-router.
 	const commentSuggestionRateLimiter =
 		deps.commentSuggestionRateLimiter ??
 		createCommentSuggestionRateLimiter({
 			now: deps.now ? () => deps.now?.().getTime() ?? Date.now() : undefined,
 		});
-	const depsWithCommentRateLimiter = {
-		...deps,
-		commentSuggestionRateLimiter,
-	};
 	const allowedOrigins = Array.isArray(deps.corsOrigins)
 		? deps.corsOrigins
 		: typeof deps.corsOrigins === "string"
@@ -6421,13 +6419,16 @@ export function kernelRoutes(deps: {
 	kernel.route("/comment-bank", commentBankRoutes(deps));
 	kernel.route("/bank-link", bankLinkRoutes(deps));
 	kernel.route("/payment-transactions", paymentTransactionRoutes(deps));
-	kernel.route("/grading", gradingRoutes(depsWithCommentRateLimiter));
+	kernel.route(
+		"/grading",
+		gradingRoutes(deps, { commentSuggestionRateLimiter }),
+	);
 	// #454 phase 5: log thông báo cho teacher — GET /api/notification-logs.
 	kernel.route("/notification-logs", notificationLogRoutes(deps));
 	// #1193: inbox thông báo nộp bài cho giáo viên — GET /api/teacher-notifications.
 	kernel.route("/teacher-notifications", teacherNotificationRoutes(deps));
 	// #506 phase 3: quản lý lead đăng ký — GET/PATCH /api/leads.
-	kernel.route("/leads", leadRoutes(depsWithCommentRateLimiter));
+	kernel.route("/leads", leadRoutes(deps, { commentSuggestionRateLimiter }));
 	// Danh mục khóa học master data 2 cấp — /api/courses.
 	kernel.route("/courses", courseRoutes(deps));
 	// Ngân hàng mẫu tin nhắn theo tổ chức — /api/message-templates.

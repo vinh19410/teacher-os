@@ -555,39 +555,47 @@ type GradableAttemptRow = {
  * route GHI (`canReviewGrade` PATCH draft, `canPublishGrade` publish +
  * ai-retry); GET mở cho mọi staff (TA đọc bài để rà).
  */
-export function gradingRoutes(deps: {
-	getDb(): Db;
-	getMediaStore?(): MediaStore | undefined;
-	getLibraryAudioStore?(): MediaStore | undefined;
-	fetchExternalAudio?: typeof fetch;
-	/** #454 phase 3: phát grade_returned sau khi chấm thành công. */
-	mailer?: Parameters<typeof emitNotifications>[0]["mailer"];
-	runInBackground?: Parameters<typeof emitNotifications>[0]["runInBackground"];
-	/** #454: origin cổng học viên cho link tuyệt đối trong thư (notificationDepsFrom). */
-	studentOrigin?: Parameters<typeof emitNotifications>[0]["studentOrigin"];
-	/** #463: khoảng chờ giữa các lượt retry email thông báo (test/E2E truyền [0, 0]). */
-	notificationRetryDelaysMs?: number[];
-	/** #1110: khoảng giãn (ms) giữa hai email liên tiếp khi gửi nền. */
-	notificationSendIntervalMs?: number;
-	/** TOS-33 D3: grader + tham số pipeline cho "Thử chấm lại AI" —
-	 * cùng nguồn DI với submit route (buildApp); `runInBackground` dùng
-	 * chung field #454 ở trên. */
-	getAiGrader?(): AiGrader | undefined;
-	/** Khoảng chờ giữa các lượt retry trong vòng grader (mặc định [1s, 2s];
-	 * test/E2E truyền [0, 0]). */
-	aiRetryDelaysMs?: number[];
-	/** Test đụng: hạ timeout AI cho nhanh. */
-	aiGradingTimeoutMs?: number;
-	/** Giải thích đáp án AI (chỉ đọc/poll từ cache ở màn giáo viên). */
-	getQuizExplanationGenerator?(): QuizExplanationGenerator | undefined;
-	quizExplanationRetryCooldownMs?: number;
-	/** #1180: gợi ý nhận xét tổng quan AI on-demand (zero DB mutation). */
-	getCommentSuggester?(): CommentSuggester | undefined;
-	commentSuggestionRateLimiter?: CommentSuggestionRateLimiter;
-	now?: () => Date;
-}) {
+export function gradingRoutes(
+	deps: {
+		getDb(): Db;
+		getMediaStore?(): MediaStore | undefined;
+		getLibraryAudioStore?(): MediaStore | undefined;
+		fetchExternalAudio?: typeof fetch;
+		/** #454 phase 3: phát grade_returned sau khi chấm thành công. */
+		mailer?: Parameters<typeof emitNotifications>[0]["mailer"];
+		runInBackground?: Parameters<
+			typeof emitNotifications
+		>[0]["runInBackground"];
+		/** #454: origin cổng học viên cho link tuyệt đối trong thư (notificationDepsFrom). */
+		studentOrigin?: Parameters<typeof emitNotifications>[0]["studentOrigin"];
+		/** #463: khoảng chờ giữa các lượt retry email thông báo (test/E2E truyền [0, 0]). */
+		notificationRetryDelaysMs?: number[];
+		/** #1110: khoảng giãn (ms) giữa hai email liên tiếp khi gửi nền. */
+		notificationSendIntervalMs?: number;
+		/** TOS-33 D3: grader + tham số pipeline cho "Thử chấm lại AI" —
+		 * cùng nguồn DI với submit route (buildApp); `runInBackground` dùng
+		 * chung field #454 ở trên. */
+		getAiGrader?(): AiGrader | undefined;
+		/** Khoảng chờ giữa các lượt retry trong vòng grader (mặc định [1s, 2s];
+		 * test/E2E truyền [0, 0]). */
+		aiRetryDelaysMs?: number[];
+		/** Test đụng: hạ timeout AI cho nhanh. */
+		aiGradingTimeoutMs?: number;
+		/** Giải thích đáp án AI (chỉ đọc/poll từ cache ở màn giáo viên). */
+		getQuizExplanationGenerator?(): QuizExplanationGenerator | undefined;
+		quizExplanationRetryCooldownMs?: number;
+		/** #1180: gợi ý nhận xét tổng quan AI on-demand (zero DB mutation). */
+		getCommentSuggester?(): CommentSuggester | undefined;
+		commentSuggestionRateLimiter?: CommentSuggestionRateLimiter;
+		now?: () => Date;
+	},
+	options?: {
+		commentSuggestionRateLimiter?: CommentSuggestionRateLimiter;
+	},
+) {
 	const routes = new Hono<Env>();
 	const commentSuggestionRateLimiter =
+		options?.commentSuggestionRateLimiter ??
 		deps.commentSuggestionRateLimiter ??
 		createCommentSuggestionRateLimiter({
 			now: deps.now ? () => deps.now?.().getTime() ?? Date.now() : undefined,

@@ -62,9 +62,15 @@ export interface LeadRouteDeps {
  * bootstrap, và tự gắn role gate `canAccessFinance(ctx.role)`. Lead org khác ⇒ 404.
  * Response KHÔNG trả `ipHash` hay `uploadTokenHash`.
  */
-export function leadRoutes(deps: LeadRouteDeps) {
+export function leadRoutes(
+	deps: LeadRouteDeps,
+	options?: {
+		commentSuggestionRateLimiter?: CommentSuggestionRateLimiter;
+	},
+) {
 	const routes = new Hono<Env>();
 	const commentSuggestionRateLimiter =
+		options?.commentSuggestionRateLimiter ??
 		deps.commentSuggestionRateLimiter ??
 		createCommentSuggestionRateLimiter({
 			now: deps.now ? () => deps.now?.().getTime() ?? Date.now() : undefined,
