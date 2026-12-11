@@ -21,6 +21,12 @@ import {
 	backButtonVariants,
 } from "@teacher-os/ui/components/back-button";
 import { Button } from "@teacher-os/ui/components/button";
+import {
+	QuickDictionaryPopover,
+	type QuickDictionaryPopoverRequest,
+	QuickDictionaryStatusControl,
+	resolveQuickDictionaryPolicy,
+} from "@teacher-os/ui/components/quiz/quick-dictionary-popover";
 import { QuizEssayFooter } from "@teacher-os/ui/components/quiz/quiz-essay-footer";
 import { QuizNavigator } from "@teacher-os/ui/components/quiz/quiz-navigator";
 import { QuizPaper } from "@teacher-os/ui/components/quiz/quiz-paper";
@@ -37,7 +43,7 @@ import {
 } from "@teacher-os/ui/components/quiz/study-annotation-context";
 import { ThemeToggle } from "@teacher-os/ui/components/theme-toggle";
 import { shouldShowReadingIllustration } from "@teacher-os/ui/lib/study-pack-images";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import Loader from "@/components/loader";
 import { PracticeIntroScreen } from "@/components/quiz/practice-intro-screen";
@@ -75,6 +81,10 @@ import {
 	splitInternalReturnTo,
 } from "@/lib/quiz-exit-target";
 import { useStudyAnnotationsStorage } from "@/lib/reading-annotations-store";
+import {
+	lookupStudentDictionary,
+	resolveStudentDictionaryAudioUrl,
+} from "@/lib/repos/dictionary";
 import {
 	patchQuizAnswer,
 	patchQuizEssay,
@@ -335,6 +345,23 @@ export function QuizTakeView({
 	const submitInFlightRef = useRef(false);
 	const [currentQuestion, setCurrentQuestion] = useState<number | null>(null);
 	const [authBanner, setAuthBanner] = useState(false);
+	const [dictionaryRequest, setDictionaryRequest] =
+		useState<QuickDictionaryPopoverRequest | null>(null);
+	const dictionarySeqRef = useRef(0);
+	const handleLookupDictionaryWord = useCallback(
+		(word: string, anchorRect?: DOMRect | null) => {
+			dictionarySeqRef.current += 1;
+			setDictionaryRequest({
+				word,
+				anchorRect: anchorRect ?? null,
+				seq: dictionarySeqRef.current,
+			});
+		},
+		[],
+	);
+	const handleCloseDictionary = useCallback(() => {
+		setDictionaryRequest(null);
+	}, []);
 	// Dùng identity key thay cho boolean + useEffect reset để tránh race
 	// child-before-parent nuốt mất banner hết giờ khi tải lại bài đã về 00:00.
 	const [expiredTimerKey, setExpiredTimerKey] = useState<string | null>(null);
@@ -1018,7 +1045,13 @@ export function QuizTakeView({
 	// Reading có passage → split-pane: bài đọc trái, bài làm phải, cuộn độc
 	// lập; skill khác / passage rỗng giữ 1 cột như cũ.
 	const splitPane = isReadingSplitPane(detail.skill, detail.passage);
-	const enableStudyAnnotations = detail.skill === "reading" && !isShadowing;
+	const enableStudyAnnotations =
+		(detail.skill === "reading" || detail.skill === "listening") &&
+		!isShadowing;
+	const dictionaryPolicy = resolveQuickDictionaryPolicy({
+		mode: "take",
+		timeLimitSeconds: detail.timeLimitSeconds,
+	});
 
 	const quizContent = isShadowing ? (
 		<main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6">
@@ -1217,9 +1250,34 @@ export function QuizTakeView({
 					}
 					onClearAll={storeActive ? studyAnnotations.clearAll : undefined}
 					totalCount={studyAnnotations.totalCount}
+					dictionaryPolicy={dictionaryPolicy}
+					onLookupWord={
+						dictionaryPolicy === "enabled"
+							? handleLookupDictionaryWord
+							: undefined
+					}
 				>
-					<StudyAnnotationToolbar />
+					<StudyAnnotationToolbar
+						rightSlot={
+							<QuickDictionaryStatusControl
+								policy={dictionaryPolicy}
+								onLookupWord={
+									dictionaryPolicy === "enabled"
+										? handleLookupDictionaryWord
+										: undefined
+								}
+							/>
+						}
+					/>
 					{quizContent}
+					{dictionaryPolicy === "enabled" && (
+						<QuickDictionaryPopover
+							request={dictionaryRequest}
+							onClose={handleCloseDictionary}
+							lookupWord={lookupStudentDictionary}
+							resolveAudioUrl={resolveStudentDictionaryAudioUrl}
+						/>
+					)}
 				</StudyAnnotationProvider>
 			) : (
 				quizContent

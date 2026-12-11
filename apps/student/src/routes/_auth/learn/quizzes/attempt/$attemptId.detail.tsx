@@ -20,6 +20,12 @@ import {
 } from "@teacher-os/ui/components/back-button";
 import { buttonVariants } from "@teacher-os/ui/components/button";
 import { EssayWithHighlights } from "@teacher-os/ui/components/quiz/essay-with-highlights";
+import {
+	QuickDictionaryPopover,
+	type QuickDictionaryPopoverRequest,
+	QuickDictionaryStatusControl,
+	resolveQuickDictionaryPolicy,
+} from "@teacher-os/ui/components/quiz/quick-dictionary-popover";
 import { QuizNavigator } from "@teacher-os/ui/components/quiz/quiz-navigator";
 import { QuizPaper } from "@teacher-os/ui/components/quiz/quiz-paper";
 import { scrollToQuestion } from "@teacher-os/ui/components/quiz/quiz-question-item";
@@ -29,7 +35,10 @@ import {
 } from "@teacher-os/ui/components/quiz/quiz-reading-layout";
 import { QUIZ_EXPLANATION_LOADING_LABEL } from "@teacher-os/ui/components/quiz/quiz-review-item";
 import { ShadowingLessonWorkspace } from "@teacher-os/ui/components/quiz/shadowing-lesson-workspace";
-import { StudyAnnotationProvider } from "@teacher-os/ui/components/quiz/study-annotation-context";
+import {
+	StudyAnnotationProvider,
+	StudyAnnotationToolbar,
+} from "@teacher-os/ui/components/quiz/study-annotation-context";
 import { ThemeToggle } from "@teacher-os/ui/components/theme-toggle";
 import {
 	type ActiveEvidenceFocus,
@@ -52,6 +61,10 @@ import {
 	splitInternalReturnTo,
 } from "@/lib/quiz-exit-target";
 import { useStudyAnnotationsStorage } from "@/lib/reading-annotations-store";
+import {
+	lookupStudentDictionary,
+	resolveStudentDictionaryAudioUrl,
+} from "@/lib/repos/dictionary";
 import {
 	attemptDetailQueryOptions,
 	type QuizTakeSource,
@@ -307,6 +320,23 @@ export function AttemptDetailScreen({
 	const [activeEvidence, setActiveEvidence] =
 		useState<ActiveEvidenceFocus | null>(null);
 	const evidenceSeqRef = useRef(0);
+	const [dictionaryRequest, setDictionaryRequest] =
+		useState<QuickDictionaryPopoverRequest | null>(null);
+	const dictionarySeqRef = useRef(0);
+	const handleLookupDictionaryWord = useCallback(
+		(word: string, anchorRect?: DOMRect | null) => {
+			dictionarySeqRef.current += 1;
+			setDictionaryRequest({
+				word,
+				anchorRect: anchorRect ?? null,
+				seq: dictionarySeqRef.current,
+			});
+		},
+		[],
+	);
+	const handleCloseDictionary = useCallback(() => {
+		setDictionaryRequest(null);
+	}, []);
 
 	const handleFocusEvidence = useCallback(
 		(focus: Omit<ActiveEvidenceFocus, "scrollSeq">) => {
@@ -537,7 +567,9 @@ export function AttemptDetailScreen({
 				<span>{QUIZ_EXPLANATION_LOADING_LABEL}</span>
 			</div>
 		) : null;
-	const enableStudyAnnotations = quizQuery.data.skill === "reading";
+	const enableStudyAnnotations =
+		quizQuery.data.skill === "reading" || quizQuery.data.skill === "listening";
+	const dictionaryPolicy = resolveQuickDictionaryPolicy({ mode: "review" });
 	const detailBody = splitPane ? (
 		<QuizReadingSplitLayout
 			passage={quizQuery.data.passage}
@@ -643,8 +675,24 @@ export function AttemptDetailScreen({
 					mode="readonly"
 					getSurfaceItems={studyAnnotations.getSurfaceItems}
 					totalCount={studyAnnotations.totalCount}
+					dictionaryPolicy={dictionaryPolicy}
+					onLookupWord={handleLookupDictionaryWord}
 				>
+					<StudyAnnotationToolbar
+						rightSlot={
+							<QuickDictionaryStatusControl
+								policy={dictionaryPolicy}
+								onLookupWord={handleLookupDictionaryWord}
+							/>
+						}
+					/>
 					{detailBody}
+					<QuickDictionaryPopover
+						request={dictionaryRequest}
+						onClose={handleCloseDictionary}
+						lookupWord={lookupStudentDictionary}
+						resolveAudioUrl={resolveStudentDictionaryAudioUrl}
+					/>
 				</StudyAnnotationProvider>
 			) : (
 				detailBody

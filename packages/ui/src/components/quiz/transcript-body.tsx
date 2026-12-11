@@ -1,5 +1,7 @@
 import { RichTextBody } from "@teacher-os/ui/components/assignments/rich-text-body";
+import { AnnotatableTextSurface } from "@teacher-os/ui/components/quiz/annotatable-text-surface";
 import { EvidencePassageBody } from "@teacher-os/ui/components/quiz/evidence-passage-body";
+import { useStudyAnnotationContext } from "@teacher-os/ui/components/quiz/study-annotation-context";
 import {
 	type ActiveEvidenceFocus,
 	computeLastEvidenceEndByIdForRanges,
@@ -51,6 +53,7 @@ export function TranscriptBody({
 	showToggle?: boolean;
 	transcriptOpen?: boolean;
 }) {
+	const studyCtx = useStudyAnnotationContext();
 	const containerRef = useRef<HTMLDivElement>(null);
 	const pendingScrollSeqRef = useRef<number | null>(null);
 	const lastHandledSeqRef = useRef(0);
@@ -134,6 +137,26 @@ export function TranscriptBody({
 	}, [model.kind, activeEvidence, evidenceVisible, transcriptOpen]);
 
 	if (model.kind === "html") {
+		if (studyCtx) {
+			return (
+				<AnnotatableTextSurface
+					variant="compact"
+					as="div"
+					surfaceId="transcript"
+					text={text}
+					evidenceSource="transcript"
+					allowSpeakerPrefixStrip
+					showEvidenceBadges
+					evidenceHighlights={evidenceHighlights}
+					activeEvidence={activeEvidence}
+					onSelectEvidenceQuestion={onSelectEvidenceQuestion}
+					className={cn(
+						"min-w-0 break-words text-foreground/90 leading-[1.7] [&_ol]:my-2 [&_p+p]:mt-2.5 [&_table]:block [&_table]:overflow-x-auto [&_ul]:my-2",
+						className,
+					)}
+				/>
+			);
+		}
 		if (evidenceHighlights.length > 0) {
 			return (
 				<EvidencePassageBody
@@ -178,6 +201,22 @@ export function TranscriptBody({
 		pIdx: number,
 		content: string,
 	) => {
+		if (studyCtx) {
+			return (
+				<AnnotatableTextSurface
+					variant="compact"
+					as="span"
+					surfaceId={`transcript-t${turnIdx}-p${pIdx}`}
+					text={content}
+					evidenceSource="transcript"
+					allowSpeakerPrefixStrip
+					showEvidenceBadges
+					evidenceHighlights={evidenceVisible ? evidenceHighlights : []}
+					activeEvidence={activeEvidence}
+					onSelectEvidenceQuestion={onSelectEvidenceQuestion}
+				/>
+			);
+		}
 		if (visibleSpans.length === 0) return content;
 		const meta = paragraphLookup.get(`${turnIdx}:${pIdx}`);
 		if (!meta) return content;

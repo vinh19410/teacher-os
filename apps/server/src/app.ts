@@ -11,6 +11,8 @@ import { secureHeaders } from "hono/secure-headers";
 import type { AiGrader } from "./lib/ai-grading/grader";
 import type { CommentSuggestionRateLimiter } from "./lib/comment-suggestion/rate-limit";
 import type { CommentSuggester } from "./lib/comment-suggestion/suggester";
+import type { DictionaryRateLimiter } from "./lib/dictionary/rate-limit";
+import type { DictionaryUpstreamClient } from "./lib/dictionary/upstream";
 import type { ExamExtractor } from "./lib/exam-import/extractor";
 import type { MediaStore } from "./lib/media-store";
 import type { PlacementAiGrader } from "./lib/placement-ai/grader";
@@ -40,6 +42,7 @@ import { readinessRoute } from "./routes/readiness";
 import { sepayWebhookRoutes } from "./routes/sepay-webhooks";
 import { studentRoutes } from "./routes/student";
 import { studentClassmatesRoutes } from "./routes/student-classmates";
+import { studentDictionaryRoutes } from "./routes/student-dictionary";
 import { studentHistoryRoutes } from "./routes/student-history";
 import { studentMaterialRoutes } from "./routes/student-materials";
 import { studentPlacementTestRoutes } from "./routes/student-placement-test";
@@ -219,6 +222,9 @@ export interface AppDeps {
 	getCommentSuggester?(): CommentSuggester | undefined;
 	/** Rate limiter gợi ý nhận xét AI — test có thể inject để kiểm soát cửa sổ. */
 	commentSuggestionRateLimiter?: CommentSuggestionRateLimiter;
+	/** LMS-FB-24: DI client upstream & rate limiter cho `GET /api/student/dictionary`. */
+	dictionaryUpstream?: DictionaryUpstreamClient;
+	dictionaryRateLimiter?: DictionaryRateLimiter;
 	/**
 	 * Generator giải thích câu hỏi tự chấm (OpenAI `gpt-6-luna` ở production,
 	 * bật khi có OPENAI_API_KEY; fake ở E2E/test). Vắng mặt → bỏ qua sinh mới,
@@ -549,6 +555,8 @@ export function buildApp(deps: AppDeps) {
 	// Kiểm tra đầu vào trong cổng học viên (#748): cùng mount point, guard học viên
 	// + Origin CSRF tự gắn trong router.
 	app.route("/api/student", studentPlacementTestRoutes(deps));
+	// Từ điển nhanh cho học viên (LMS-FB-24): guard học viên + rate limit 60 req/phút.
+	app.route("/api/student", studentDictionaryRoutes(deps));
 	// Plan #413 phase 3: router thật của thư viện đề — requireAdmin +
 	// CSRF Origin(adminOrigins) tự gắn trong router; bootstrapMiddleware vẫn
 	// bypass /api/admin nên không session teacher nào bootstrap org qua

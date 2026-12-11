@@ -10,6 +10,7 @@ export * from "./class-session-meeting";
 export * from "./comment-bank";
 export * from "./course-catalog";
 export * from "./credit-wallet";
+export * from "./dictionary-cache";
 export * from "./enrollment";
 export * from "./exam-import-job";
 export * from "./invoice";

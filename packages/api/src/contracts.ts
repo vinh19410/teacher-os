@@ -7649,3 +7649,89 @@ export const adminZoomAccountTestResponseSchema = z
 export type AdminZoomAccountTestResponse = z.infer<
 	typeof adminZoomAccountTestResponseSchema
 >;
+
+// ─── Quick Dictionary Lookup (LMS-FB-24 / STORY-3.2b) ───────────────────────
+
+export const DICTIONARY_WORD_MAX = 64;
+
+const DICTIONARY_NORMALIZED_WORD_RE = /^[a-z]+(?:['-][a-z]+)*$/;
+
+export const DICTIONARY_ERROR_CODES = {
+	INVALID_WORD: "INVALID_WORD",
+	RATE_LIMITED: "DICTIONARY_RATE_LIMITED",
+	UPSTREAM_UNAVAILABLE: "DICTIONARY_UPSTREAM_UNAVAILABLE",
+	AUDIO_NOT_FOUND: "DICTIONARY_AUDIO_NOT_FOUND",
+} as const;
+
+export type DictionaryErrorCode =
+	(typeof DICTIONARY_ERROR_CODES)[keyof typeof DICTIONARY_ERROR_CODES];
+
+/**
+ * Chuẩn hóa & kiểm tra từ tra cứu từ điển:
+ * - trim, chuẩn hóa dấu nháy cong (`’`/`‘` → `'`), lowercase
+ * - dài 1..64 ký tự, chỉ chữ cái ASCII cùng gạch nối / nháy đơn nội từ hợp lệ.
+ */
+export function normalizeDictionaryWord(raw: string): string | null {
+	const cleaned = raw.trim().replace(/[’‘]/g, "'").toLowerCase();
+	if (cleaned.length < 1 || cleaned.length > DICTIONARY_WORD_MAX) {
+		return null;
+	}
+	if (!DICTIONARY_NORMALIZED_WORD_RE.test(cleaned)) {
+		return null;
+	}
+	return cleaned;
+}
+
+export const dictionaryDefinitionSchema = z
+	.object({
+		definition: z.string().min(1),
+		example: z.string().nullable().optional(),
+	})
+	.strict();
+export type DictionaryDefinition = z.infer<typeof dictionaryDefinitionSchema>;
+
+export const dictionaryMeaningSchema = z
+	.object({
+		partOfSpeech: z.string(),
+		definitions: z.array(dictionaryDefinitionSchema),
+	})
+	.strict();
+export type DictionaryMeaning = z.infer<typeof dictionaryMeaningSchema>;
+
+export const dictionaryExampleSchema = z
+	.object({
+		en: z.string().min(1),
+		vi: z.string().nullable().optional(),
+	})
+	.strict();
+export type DictionaryExample = z.infer<typeof dictionaryExampleSchema>;
+
+export const DICTIONARY_LOOKUP_SOURCES = [
+	"vocab_library",
+	"cache",
+	"upstream",
+	"not_found",
+] as const;
+export type DictionaryLookupSource = (typeof DICTIONARY_LOOKUP_SOURCES)[number];
+
+export const dictionaryLookupResponseSchema = z
+	.object({
+		word: z.string().min(1).max(DICTIONARY_WORD_MAX),
+		found: z.boolean(),
+		source: z.enum(DICTIONARY_LOOKUP_SOURCES),
+		phonetic: z.string().nullable(),
+		translation: z.string().nullable(),
+		meanings: z.array(dictionaryMeaningSchema),
+		examples: z.array(dictionaryExampleSchema),
+		audioUrl: z
+			.string()
+			.refine(
+				(val) => val.startsWith("/api/student/"),
+				"audioUrl must be a first-party student API path",
+			)
+			.nullable(),
+	})
+	.strict();
+export type DictionaryLookupResponse = z.infer<
+	typeof dictionaryLookupResponseSchema
+>;
