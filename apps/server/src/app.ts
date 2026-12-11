@@ -9,6 +9,8 @@ import { cors } from "hono/cors";
 import { logger } from "hono/logger";
 import { secureHeaders } from "hono/secure-headers";
 import type { AiGrader } from "./lib/ai-grading/grader";
+import type { CommentSuggestionRateLimiter } from "./lib/comment-suggestion/rate-limit";
+import type { CommentSuggester } from "./lib/comment-suggestion/suggester";
 import type { ExamExtractor } from "./lib/exam-import/extractor";
 import type { MediaStore } from "./lib/media-store";
 import type { PlacementAiGrader } from "./lib/placement-ai/grader";
@@ -209,6 +211,14 @@ export interface AppDeps {
 	 * e2e/test. Vắng mặt → bài có thứ để chấm bị đánh dấu AI_GRADING_DISABLED.
 	 */
 	getPlacementAiGrader?(): PlacementAiGrader | undefined;
+	/**
+	 * #1180: gợi ý nhận xét tổng quan bằng AI (Human-in-the-Loop) cho cả
+	 * Placement và Grading Writing/Speaking — OpenAI ở production (khi có
+	 * OPENAI_API_KEY), fake ở test/E2E. Vắng mặt → 503 AI_COMMENT_DISABLED.
+	 */
+	getCommentSuggester?(): CommentSuggester | undefined;
+	/** Rate limiter gợi ý nhận xét AI — test có thể inject để kiểm soát cửa sổ. */
+	commentSuggestionRateLimiter?: CommentSuggestionRateLimiter;
 	/**
 	 * Generator giải thích câu hỏi tự chấm (OpenAI `gpt-6-luna` ở production,
 	 * bật khi có OPENAI_API_KEY; fake ở E2E/test). Vắng mặt → bỏ qua sinh mới,
@@ -472,6 +482,7 @@ export function buildApp(deps: AppDeps) {
 			"Content-Range",
 			"Content-Length",
 			"ETag",
+			"Retry-After",
 			"X-Server-Now",
 		],
 		credentials: true,

@@ -11,6 +11,7 @@ import {
 	type GradingQueueItemV2,
 	type GradingQueueResponse,
 	type GradingQueueV2Response,
+	gradingCommentSuggestInputSchema,
 	isAiGradingMode,
 	isAiGradingRetryableError,
 	isAiGradingStatus,
@@ -69,6 +70,15 @@ import {
 } from "../lib/ai-grading/release-stale";
 import { scheduleAiGrading } from "../lib/ai-grading/run-grading";
 import { BRAND_NAME } from "../lib/brand";
+import {
+	type CommentSuggestionRateLimiter,
+	createCommentSuggestionRateLimiter,
+} from "../lib/comment-suggestion/rate-limit";
+import {
+	buildGradingCommentContext,
+	executeCommentSuggestionResponse,
+} from "../lib/comment-suggestion/service";
+import type { CommentSuggester } from "../lib/comment-suggestion/suggester";
 import { mediaObjectResponse, toQuizAttemptMedia } from "../lib/media-response";
 import type { MediaStore } from "../lib/media-store";
 import {
@@ -571,8 +581,17 @@ export function gradingRoutes(deps: {
 	/** Giải thích đáp án AI (chỉ đọc/poll từ cache ở màn giáo viên). */
 	getQuizExplanationGenerator?(): QuizExplanationGenerator | undefined;
 	quizExplanationRetryCooldownMs?: number;
+	/** #1180: gợi ý nhận xét tổng quan AI on-demand (zero DB mutation). */
+	getCommentSuggester?(): CommentSuggester | undefined;
+	commentSuggestionRateLimiter?: CommentSuggestionRateLimiter;
+	now?: () => Date;
 }) {
 	const routes = new Hono<Env>();
+	const commentSuggestionRateLimiter =
+		deps.commentSuggestionRateLimiter ??
+		createCommentSuggestionRateLimiter({
+			now: deps.now ? () => deps.now?.().getTime() ?? Date.now() : undefined,
+		});
 
 	function unauthorized(c: GradingContext) {
 		return c.json({ error: "unauthorized" }, 401);
@@ -2018,6 +2037,84 @@ export function gradingRoutes(deps: {
 			);
 		}
 		return c.json(view);
+	});
+
+	/**
+	 * POST /api/grading/:attemptId/suggest-comment — gợi ý nhận xét tổng quan
+	 * bằng AI on-demand (#1180, Human-in-the-Loop, zero DB mutation).
+	 * Quyền `canReviewGrade` (GV & TA đều được xem/nháp nhận xét; khóa publish
+	 * của TA trên POST /:attemptId/grade giữ nguyên). Hỗ trợ cả thang `ielts`
+	 * lẫn `communication_100`.
+	 */
+	routes.post("/:attemptId/suggest-comment", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		if (!canReviewGrade(ctx.role)) {
+			return c.json(
+				{ error: "grade review forbidden", code: "GRADE_REVIEW_FORBIDDEN" },
+				403,
+			);
+		}
+		const body = await parseJsonBody(c, gradingCommentSuggestInputSchema);
+		if (!body.ok) return body.response;
+		const db = deps.getDb();
+		const loaded = await loadGradableAttempt(
+			db,
+			c.req.param("attemptId"),
+			ctx.orgId,
+		);
+		if ("error" in loaded) return errorResponse(c, loaded.error);
+
+		const [annotations, aiDraft] = await Promise.all([
+			loaded.skill === "writing"
+				? loadEssayAnnotations(db, loaded.row.id, ctx.orgId)
+				: Promise.resolve([]),
+			loadAiDraft(db, loaded.row.id, ctx.orgId),
+		]);
+
+		const draftMatchesScale =
+			aiDraft !== null &&
+			(aiDraft.gradeScale ?? "ielts") === loaded.gradingScale;
+		const aiDraftScores = draftMatchesScale
+			? (aiDraft.reviewedScores ?? aiDraft.aiScores)
+			: null;
+		const aiDraftFeedback =
+			aiDraft !== null ? aiDraft.reviewedFeedback || aiDraft.aiFeedback : "";
+
+		const context = buildGradingCommentContext({
+			skill: loaded.skill,
+			part: loaded.row.part,
+			gradingScale: loaded.gradingScale,
+			title: loaded.row.title,
+			prompt: loaded.row.prompt,
+			cueTopic: loaded.row.cueTopic,
+			cuePoints: loaded.row.cuePoints,
+			essay: loaded.row.essay,
+			hasSpeakingMedia: loaded.row.mediaKey !== null,
+			storedScores: loaded.row.gradeScores,
+			storedFeedback: loaded.row.gradeFeedback,
+			aiDraftScores,
+			aiDraftFeedback,
+			annotations: annotations.map((a) => ({
+				start: a.start,
+				end: a.end,
+				note: a.note,
+			})),
+			input: body.data,
+		});
+
+		return executeCommentSuggestionResponse(
+			c,
+			{
+				getCommentSuggester: deps.getCommentSuggester,
+				commentSuggestionRateLimiter,
+			},
+			{
+				userId: ctx.userId,
+				targetKey: `grading:${loaded.row.id}`,
+				context,
+			},
+		);
 	});
 
 	/**
