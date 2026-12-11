@@ -5,6 +5,8 @@
 import { queryOptions } from "@tanstack/react-query";
 import type {
 	PlacementSubmissionDetail,
+	PlacementSubmissionDraftPatch,
+	PlacementSubmissionDraftResponse,
 	PlacementTeacherGrade,
 } from "@teacher-os/api/placement-test-contracts";
 import { HttpError } from "@/lib/kernel-load-state";
@@ -66,6 +68,27 @@ export function studentPlacementSubmissionQueryOptions(studentId: string) {
 			fetchStudentPlacementSubmission(studentId, undefined, signal),
 		staleTime: 0,
 	});
+}
+
+export async function saveStudentPlacementDraft(
+	studentId: string,
+	input: PlacementSubmissionDraftPatch,
+	baseUrl: string = getApiBaseUrl(),
+): Promise<PlacementSubmissionDraftResponse> {
+	const url = `${baseUrl}/api/students/${encodeURIComponent(studentId)}/placement-submission/draft`;
+	const res = await fetch(url, {
+		method: "PATCH",
+		credentials: "include",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(input),
+	});
+	if (!res.ok) {
+		throw await toApiHttpError(
+			res,
+			`Failed to save student placement draft: ${res.status}`,
+		);
+	}
+	return (await res.json()) as PlacementSubmissionDraftResponse;
 }
 
 export async function gradeStudentPlacementSubmission(

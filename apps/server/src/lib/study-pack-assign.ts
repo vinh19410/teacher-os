@@ -137,6 +137,8 @@ export interface AssignStudyPackParams {
 	orgId: string;
 	classId: string;
 	packId: string;
+	/** Tên hiển thị tuỳ biến theo lớp — tái sử dụng cột `class_study_pack.title`. */
+	title?: string;
 	startDate?: string;
 	releaseTime: string;
 	dueTime: string;
@@ -346,7 +348,7 @@ export async function assignStudyPackToClass(
 					orgId,
 					classId,
 					packId: pack.id,
-					title: pack.title,
+					title: params.title?.trim() || pack.title,
 					startDate,
 					releaseTime,
 					dueTime,

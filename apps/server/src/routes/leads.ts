@@ -6,7 +6,10 @@ import {
 	leadPatchSchema,
 	leadQuerySchema,
 } from "@teacher-os/api/lead-contracts";
-import { placementTeacherGradeSchema } from "@teacher-os/api/placement-test-contracts";
+import {
+	placementSubmissionDraftPatchSchema,
+	placementTeacherGradeSchema,
+} from "@teacher-os/api/placement-test-contracts";
 import type { Mailer } from "@teacher-os/auth/mail/mailer";
 import { canAccessFinance } from "@teacher-os/auth/role";
 import { lead } from "@teacher-os/db/schema/lead";
@@ -22,6 +25,7 @@ import {
 	getPlacementSubmissionMediaResponse,
 	gradePlacementSubmissionResponse,
 	retryPlacementSubmissionAiResponse,
+	savePlacementSubmissionDraftResponse,
 } from "../lib/placement-submission-service";
 
 type Env = { Variables: { kernelCtx: KernelCtx } };
@@ -341,6 +345,50 @@ export function leadRoutes(deps: LeadRouteDeps) {
 		}
 
 		return getPlacementSubmissionMediaResponse(c, deps, loaded.sub);
+	});
+
+	routes.patch("/:id/placement-submission/draft", async (c: LeadContext) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return c.json({ error: "unauthorized" }, 401);
+
+		let rawBody: unknown;
+		try {
+			rawBody = await c.req.raw.json();
+		} catch {
+			return c.json({ error: "invalid body" }, 400);
+		}
+		const parsedBody = placementSubmissionDraftPatchSchema.safeParse(rawBody);
+		if (!parsedBody.success) {
+			return c.json({ error: "invalid body" }, 400);
+		}
+
+		const db = deps.getDb();
+		const leadId = c.req.param("id") ?? "";
+		const loaded = await loadOwnedLeadAndLatestSubmission(
+			db,
+			ctx.orgId,
+			leadId,
+		);
+		if (!loaded) {
+			return c.json({ error: "LEAD_NOT_FOUND", code: "LEAD_NOT_FOUND" }, 404);
+		}
+		if (!loaded.sub) {
+			return c.json(
+				{
+					error: "PLACEMENT_SUBMISSION_NOT_FOUND",
+					code: "PLACEMENT_SUBMISSION_NOT_FOUND",
+				},
+				404,
+			);
+		}
+
+		return savePlacementSubmissionDraftResponse(
+			c,
+			deps,
+			ctx,
+			loaded.sub,
+			parsedBody.data,
+		);
 	});
 
 	routes.patch("/:id/placement-submission", async (c: LeadContext) => {

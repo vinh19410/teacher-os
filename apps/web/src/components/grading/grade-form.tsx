@@ -13,14 +13,22 @@ import {
 	overallScoreForScale,
 } from "@teacher-os/api/lib/ielts-band";
 import { BookOpen } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { fmtWhen } from "@/components/assignments/assignment-status";
 import { BandSlider } from "@/components/grading/band-slider";
 import { CommunicationRubricModal } from "@/components/grading/communication-rubric-modal";
 import { CommunicationScoreInput } from "@/components/grading/communication-score-input";
+import {
+	GradingAutoSaveBadge,
+	GradingDraftRecoveryBanner,
+} from "@/components/grading/grading-auto-save-status";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, Textarea } from "@/components/ui/field";
+import {
+	type SaveDraftResult,
+	useGradingAutoSave,
+} from "@/hooks/use-grading-auto-save";
 
 /**
  * Form chấm 4 tiêu chí IELTS (#319) bằng BandSlider (#331). Mỗi tiêu chí là
@@ -32,6 +40,51 @@ import { Field, Textarea } from "@/components/ui/field";
  */
 export const PUBLISH_GRADE_FORBIDDEN_TOOLTIP =
 	"Chỉ Giáo viên đứng lớp được chốt trả bài";
+
+export interface GradeFormAutoSaveConfig {
+	storageKey: string;
+	serverVersion: number;
+	serverUpdatedAt?: string | null;
+	publishLocked?: boolean;
+	debounceMs?: number;
+	retryDelaysMs?: readonly number[];
+	publishFlushTimeoutMs?: number;
+	saveDraft: (
+		input: QuizGradeInput,
+		version: number,
+	) => Promise<SaveDraftResult>;
+	onSaved?: (result: SaveDraftResult, input: QuizGradeInput) => void;
+	onConflict?: (error: unknown, input: QuizGradeInput) => void;
+	onUnauthorized?: () => void;
+	onReload?: () => void;
+}
+
+const NOOP_SAVE_DRAFT = async (
+	_input: QuizGradeInput,
+	version: number,
+): Promise<SaveDraftResult> => ({ version });
+
+function validateGradeDraftBackup(raw: unknown): QuizGradeInput | null {
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+	const candidate = raw as { scores?: unknown; feedback?: unknown };
+	if (
+		!candidate.scores ||
+		typeof candidate.scores !== "object" ||
+		Array.isArray(candidate.scores) ||
+		typeof candidate.feedback !== "string"
+	) {
+		return null;
+	}
+	const scores: Record<string, number> = {};
+	for (const [k, v] of Object.entries(
+		candidate.scores as Record<string, unknown>,
+	)) {
+		if (typeof v === "number" && Number.isFinite(v)) {
+			scores[k] = v;
+		}
+	}
+	return { scores, feedback: candidate.feedback };
+}
 
 export function GradeForm({
 	skill,
@@ -52,6 +105,7 @@ export function GradeForm({
 	draftError,
 	onSaveDraft,
 	canPublish = true,
+	autoSave,
 }: {
 	skill: GradableSkill;
 	part: string;
@@ -64,7 +118,7 @@ export function GradeForm({
 	error: string | null;
 	savedAt: string | null;
 	savedKind?: "draft" | "published" | "updated";
-	onSave(input: QuizGradeInput): void;
+	onSave(input: QuizGradeInput, latestVersion?: number): void;
 	/** Điểm tổng sống đẩy lên PageHead của route — form chỉ tính, không
 	 * tự render con số lớn (design `Grading`). */
 	onOverallChange?(band: string): void;
@@ -80,6 +134,8 @@ export function GradeForm({
 	/** TOS-33 D1: `canPublishGrade(role)` — `ta` chỉ được Lưu nháp,
 	 * nút Gửi điểm bị khóa kèm tooltip. */
 	canPublish?: boolean;
+	/** #1181: cấu hình tự động lưu nháp qua useGradingAutoSave. */
+	autoSave?: GradeFormAutoSaveConfig;
 }) {
 	const keys = criteriaForSkill(skill);
 	const [rubricOpen, setRubricOpen] = useState(false);
@@ -87,8 +143,56 @@ export function GradeForm({
 		Object.fromEntries(keys.map((key) => [key, initial?.scores[key] ?? null])),
 	);
 	const [feedback, setFeedback] = useState(initial?.feedback ?? "");
-	const isSaving = saving || Boolean(savingDraft);
+	const [manualFlushing, setManualFlushing] = useState(false);
+	const [flushingForPublish, setFlushingForPublish] = useState(false);
+	const flushingForPublishRef = useRef(false);
+
+	const initialBaseline = useMemo<QuizGradeInput | undefined>(() => {
+		if (!autoSave) return undefined;
+		const initialScores = Object.fromEntries(
+			keys
+				.filter((key) => initial?.scores[key] !== undefined)
+				.map((key) => [key, initial?.scores[key] as number]),
+		);
+		return {
+			scores: initialScores,
+			feedback: initial?.feedback ?? "",
+		};
+	}, [autoSave, initial, keys]);
+
+	const autoSaveEnabled = Boolean(autoSave && !isPublished && !aiProcessing);
+	const autoSaveHook = useGradingAutoSave<QuizGradeInput>({
+		storageKey: autoSave?.storageKey ?? "",
+		enabled: autoSaveEnabled,
+		serverVersion: autoSave?.serverVersion ?? 0,
+		serverUpdatedAt: autoSave?.serverUpdatedAt ?? null,
+		serverBaseline: initialBaseline,
+		publishLocked: Boolean(
+			saving || flushingForPublish || autoSave?.publishLocked,
+		),
+		debounceMs: autoSave?.debounceMs,
+		retryDelaysMs: autoSave?.retryDelaysMs,
+		publishFlushTimeoutMs: autoSave?.publishFlushTimeoutMs,
+		validateBackup: validateGradeDraftBackup,
+		saveDraft: autoSave?.saveDraft ?? NOOP_SAVE_DRAFT,
+		onSaved: autoSave?.onSaved,
+		onConflict: autoSave?.onConflict,
+		onUnauthorized: autoSave?.onUnauthorized,
+	});
+
+	const isSaving =
+		saving || Boolean(savingDraft) || manualFlushing || flushingForPublish;
+	const isAutoSaving = autoSaveHook.status === "saving";
 	const isComm = gradingScale === "communication_100";
+
+	const toPartialScores = (
+		map: Record<string, number | null>,
+	): Record<string, number> =>
+		Object.fromEntries(
+			keys
+				.filter((key) => map[key] !== null && map[key] !== undefined)
+				.map((key) => [key, map[key] as number]),
+		);
 
 	const complete = keys.every((key) => scores[key] !== null);
 	const values = complete ? keys.map((key) => scores[key] as number) : [];
@@ -98,19 +202,46 @@ export function GradeForm({
 				gradingScale,
 			)
 		: "—";
-	const partialScores = Object.fromEntries(
-		keys
-			.filter((key) => scores[key] !== null)
-			.map((key) => [key, scores[key] as number]),
-	);
+	const partialScores = toPartialScores(scores);
 	const hasAnyInput =
 		Object.keys(partialScores).length > 0 || feedback.trim().length > 0;
+	const hasDraftAction = Boolean(onSaveDraft || autoSave);
 	const canSaveDraft =
 		!isPublished &&
-		Boolean(onSaveDraft) &&
+		hasDraftAction &&
 		!isSaving &&
+		!isAutoSaving &&
 		!aiProcessing &&
 		(hasAnyInput || hasExistingDraft);
+
+	const triggerAutoSave = (
+		nextScores: Record<string, number | null>,
+		nextFeedback: string,
+	) => {
+		if (!autoSaveEnabled) return;
+		const nextPartial = toPartialScores(nextScores);
+		const nextHasInput =
+			Object.keys(nextPartial).length > 0 || nextFeedback.trim().length > 0;
+		if (!nextHasInput && !hasExistingDraft) return;
+		autoSaveHook.scheduleSave({
+			scores: nextPartial,
+			feedback: nextFeedback,
+		});
+	};
+
+	const handleRestoreBackup = () => {
+		const restored = autoSaveHook.restoreBackup();
+		if (!restored) return;
+		const nextScores = Object.fromEntries(
+			keys.map((key) => [
+				key,
+				typeof restored.scores[key] === "number" ? restored.scores[key] : null,
+			]),
+		);
+		setScores(nextScores);
+		setFeedback(restored.feedback);
+		triggerAutoSave(nextScores, restored.feedback);
+	};
 
 	// Điểm tổng sống lên PageHead qua callback — route là nơi render con số.
 	useEffect(() => {
@@ -125,17 +256,51 @@ export function GradeForm({
 			className="flex flex-col gap-4"
 			onSubmit={(event) => {
 				event.preventDefault();
-				if (!complete || isSaving || !canPublish) return;
-				onSave({
+				if (
+					!complete ||
+					isSaving ||
+					flushingForPublishRef.current ||
+					!canPublish
+				)
+					return;
+				const payload: QuizGradeInput = {
 					scores: Object.fromEntries(
 						keys.map((key) => [key, scores[key] as number]),
 					),
 					feedback,
-				});
+				};
+				if (autoSave && !isPublished) {
+					if (!autoSaveHook.hasInFlight()) {
+						const prep = autoSaveHook.prepareForPublishSync();
+						if (prep.conflict) {
+							autoSaveHook.releasePublishLock();
+							return;
+						}
+						onSave(payload, prep.version);
+						return;
+					}
+					flushingForPublishRef.current = true;
+					setFlushingForPublish(true);
+					void (async () => {
+						try {
+							const prep = await autoSaveHook.prepareForPublish();
+							if (prep.conflict) {
+								autoSaveHook.releasePublishLock();
+								return;
+							}
+							onSave(payload, prep.version);
+						} finally {
+							flushingForPublishRef.current = false;
+							setFlushingForPublish(false);
+						}
+					})();
+					return;
+				}
+				onSave(payload);
 			}}
 		>
 			<div className="flex flex-wrap items-center justify-between gap-2 border-border border-b pb-3">
-				<div className="flex items-center gap-2">
+				<div className="flex flex-wrap items-center gap-2">
 					<span className="font-medium text-muted-foreground text-xs">
 						Phương thức chấm:
 					</span>
@@ -146,19 +311,36 @@ export function GradeForm({
 						{isComm ? "Giao tiếp · Thang điểm 100" : "IELTS · Thang Band 0–9"}
 					</Badge>
 				</div>
-				{isComm && (
-					<Button
-						type="button"
-						variant="outline"
-						size="sm"
-						data-testid="open-communication-rubric"
-						onClick={() => setRubricOpen(true)}
-					>
-						<BookOpen aria-hidden="true" className="mr-1.5 size-3.5" />
-						Xem bảng Rubric
-					</Button>
-				)}
+				<div className="flex flex-wrap items-center gap-2">
+					{autoSave && !isPublished && (
+						<GradingAutoSaveBadge
+							status={autoSaveHook.status}
+							lastSavedAt={autoSaveHook.lastSavedAt}
+							onRetry={() => void autoSaveHook.retryNow()}
+							onReload={autoSave.onReload}
+						/>
+					)}
+					{isComm && (
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							data-testid="open-communication-rubric"
+							onClick={() => setRubricOpen(true)}
+						>
+							<BookOpen aria-hidden="true" className="mr-1.5 size-3.5" />
+							Xem bảng Rubric
+						</Button>
+					)}
+				</div>
 			</div>
+			{autoSave && !isPublished && autoSaveHook.recoveryBackup !== null && (
+				<GradingDraftRecoveryBanner
+					savedAt={autoSaveHook.recoveryBackup.savedAt}
+					onRestore={handleRestoreBackup}
+					onDismiss={autoSaveHook.dismissBackup}
+				/>
+			)}
 			{legacyScaleGrade && gradeScaleOf(legacyScaleGrade) !== gradingScale && (
 				<p
 					data-testid="legacy-scale-warning"
@@ -190,8 +372,10 @@ export function GradeForm({
 								value={scores[key]}
 								disabled={isSaving}
 								onChange={(score) => {
-									if (!isSaving)
-										setScores((prev) => ({ ...prev, [key]: score }));
+									if (isSaving) return;
+									const nextScores = { ...scores, [key]: score };
+									setScores(nextScores);
+									triggerAutoSave(nextScores, feedback);
 								}}
 							/>
 						) : (
@@ -200,8 +384,10 @@ export function GradeForm({
 								value={scores[key]}
 								disabled={isSaving}
 								onChange={(band) => {
-									if (!isSaving)
-										setScores((prev) => ({ ...prev, [key]: band }));
+									if (isSaving) return;
+									const nextScores = { ...scores, [key]: band };
+									setScores(nextScores);
+									triggerAutoSave(nextScores, feedback);
 								}}
 							/>
 						)}
@@ -216,7 +402,10 @@ export function GradeForm({
 					value={feedback}
 					disabled={isSaving}
 					onChange={(event) => {
-						if (!isSaving) setFeedback(event.target.value);
+						if (isSaving) return;
+						const nextFeedback = event.target.value;
+						setFeedback(nextFeedback);
+						triggerAutoSave(scores, nextFeedback);
 					}}
 				/>
 			</Field>
@@ -245,7 +434,7 @@ export function GradeForm({
 			)}
 
 			<div className="flex flex-col gap-2 sm:flex-row">
-				{!isPublished && onSaveDraft && (
+				{!isPublished && hasDraftAction && (
 					<Button
 						type="button"
 						variant="outline"
@@ -254,25 +443,33 @@ export function GradeForm({
 						data-testid="save-draft"
 						onClick={() => {
 							if (!canSaveDraft) return;
-							onSaveDraft({
+							const draftInput = {
 								scores: partialScores,
 								feedback,
-							});
+							};
+							if (autoSave) {
+								setManualFlushing(true);
+								void autoSaveHook
+									.flushNow(draftInput)
+									.finally(() => setManualFlushing(false));
+								return;
+							}
+							onSaveDraft?.(draftInput);
 						}}
 					>
-						{savingDraft ? "Đang lưu nháp…" : "Lưu nháp"}
+						{savingDraft || isAutoSaving ? "Đang lưu nháp…" : "Lưu nháp"}
 					</Button>
 				)}
 				<Button
 					type="submit"
 					className={
-						!isPublished && onSaveDraft ? "w-full sm:flex-1" : "w-full"
+						!isPublished && hasDraftAction ? "w-full sm:flex-1" : "w-full"
 					}
 					data-testid="publish-grade"
 					disabled={!complete || isSaving || !canPublish}
 					title={!canPublish ? PUBLISH_GRADE_FORBIDDEN_TOOLTIP : undefined}
 				>
-					{saving
+					{saving || flushingForPublish
 						? isPublished
 							? "Đang cập nhật…"
 							: "Đang gửi điểm…"
@@ -286,7 +483,7 @@ export function GradeForm({
 					AI đang chấm nháp — chờ vài giây hoặc nhập đủ 4 tiêu chí để gửi điểm.
 				</p>
 			)}
-			{!isPublished && !complete && canPublish && onSaveDraft && (
+			{!isPublished && !complete && canPublish && hasDraftAction && (
 				<p
 					data-testid="publish-incomplete-hint"
 					className="text-muted-foreground text-xs"

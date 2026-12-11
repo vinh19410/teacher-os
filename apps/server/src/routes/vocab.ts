@@ -643,6 +643,7 @@ export function registerVocabRoutes(
 			return {
 				deckId: d.deckId,
 				title: d.title,
+				lessonNumber: d.lessonNumber ?? null,
 				className: d.className,
 				source: d.source,
 				groupId: d.groupId ?? null,

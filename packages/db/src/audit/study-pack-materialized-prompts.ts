@@ -45,6 +45,7 @@ SELECT
 		OR ap.image_url <> TRIM(ex.image_url)
 		OR ap.questions <> ex.questions
 		OR ap.option_bank <> ex.option_bank
+		OR ap.groups <> ex.groups
 		OR ap.note <> ex.note
 		OR ap.status <> 'ready'
 	) THEN 1 ELSE 0 END) AS stale_active_count,

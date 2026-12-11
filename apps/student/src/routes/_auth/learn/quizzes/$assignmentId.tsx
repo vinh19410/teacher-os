@@ -1,4 +1,8 @@
-import { createFileRoute, redirect } from "@tanstack/react-router";
+import {
+	createFileRoute,
+	redirect,
+	useRouterState,
+} from "@tanstack/react-router";
 import { QuizRoutePending } from "@/components/quiz/quiz-route-pending";
 import {
 	attemptSummaryHref,
@@ -10,19 +14,43 @@ import {
 	quizAttemptEssayMirrorKey,
 	quizAttemptMirrorKey,
 } from "@/lib/quiz-attempt-store";
+import {
+	resolveQuizExitTarget,
+	sanitizeReturnTo,
+} from "@/lib/quiz-exit-target";
 import type { QuizTakeSource } from "@/lib/repos/quiz";
 import { quizDetailQueryOptions } from "@/lib/repos/quiz";
 
 function AssignmentQuizRoutePending() {
-	return <QuizRoutePending label="Đang tải bài tập…" exitTo="/" />;
+	const returnTo = useRouterState({
+		select: (s) => (s.location.search as Record<string, unknown>)?.returnTo,
+	});
+	return (
+		<QuizRoutePending
+			label="Đang tải bài tập…"
+			exitTarget={resolveQuizExitTarget({
+				sourceKind: "assignment",
+				returnTo,
+			})}
+		/>
+	);
 }
 
 export const Route = createFileRoute("/_auth/learn/quizzes/$assignmentId")({
+	validateSearch: (search: Record<string, unknown>): { returnTo?: string } => {
+		const safe = sanitizeReturnTo(search.returnTo);
+		return safe ? { returnTo: safe } : {};
+	},
 	preloadStaleTime: 0,
 	pendingMs: 0,
 	pendingMinMs: 0,
 	pendingComponent: AssignmentQuizRoutePending,
-	loader: async ({ params: { assignmentId }, abortController }) => {
+	loaderDeps: ({ search }) => ({ returnTo: search.returnTo }),
+	loader: async ({
+		params: { assignmentId },
+		deps: { returnTo },
+		abortController,
+	}) => {
 		const source: QuizTakeSource = { kind: "assignment", id: assignmentId };
 		const detail = await studentQueryClient.fetchQuery({
 			...quizDetailQueryOptions(source),
@@ -42,7 +70,7 @@ export const Route = createFileRoute("/_auth/learn/quizzes/$assignmentId")({
 				// Storage hỏng/blocked — redirect vẫn ưu tiên.
 			}
 			throw redirect({
-				href: attemptSummaryHref(detail.attempt.id),
+				href: attemptSummaryHref(detail.attempt.id, returnTo),
 				reloadDocument: true,
 			});
 		}
@@ -67,6 +95,7 @@ export const Route = createFileRoute("/_auth/learn/quizzes/$assignmentId")({
 /** Route luồng giao bài — body dùng chung QuizTakeView với route tự luyện. */
 function TakeAssignmentPage() {
 	const { assignmentId } = Route.useParams();
+	const { returnTo } = Route.useSearch();
 	const { serverAnswers, serverEssay } = Route.useLoaderData();
 	return (
 		<QuizTakeView
@@ -74,6 +103,7 @@ function TakeAssignmentPage() {
 			source={{ kind: "assignment", id: assignmentId }}
 			serverAnswers={serverAnswers}
 			serverEssay={serverEssay}
+			returnTo={returnTo}
 		/>
 	);
 }

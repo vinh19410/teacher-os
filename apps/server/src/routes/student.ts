@@ -4,6 +4,7 @@ import {
 	CLASS_ERROR_CODES,
 	type ClassType,
 	CURRENT_LEVEL_OPTIONS,
+	classTypeUsesBand,
 	DAILY_STUDY_HOUR_OPTIONS,
 	ENROLLMENT_ERROR_CODES,
 	type EssayAnnotation,
@@ -21,6 +22,7 @@ import {
 	quizAttemptActionSchema,
 	quizEssayPatchSchema,
 	RECORDING_ERROR_CODES,
+	resolveStudentQuizLevel,
 	STORED_EXAM_INTERESTS,
 	STUDENT_ERROR_CODES,
 	STUDENT_INVITATION_ERROR_CODES,
@@ -35,6 +37,7 @@ import {
 	type StudentSessionDetailResponse,
 	type StudentZoomJoinError,
 	type StudentZoomJoinResponse,
+	sanitizeStudentDisplayTitle,
 	studentOnboardingStructureSchema,
 	studentQuizGroupSchema,
 	validateOnboardingConsistency,
@@ -2561,6 +2564,8 @@ export function studentRoutes(deps: StudentRouteDeps) {
 
 		const [row] = await db
 			.select({
+				classId: classAssignment.classId,
+				classType: classTable.type,
 				title: classAssignment.title,
 				due: classAssignment.due,
 				dueAt: classAssignment.dueAt,
@@ -2582,6 +2587,13 @@ export function studentRoutes(deps: StudentRouteDeps) {
 					eq(enrollment.classId, classAssignment.classId),
 					eq(enrollment.studentId, s.id),
 					eq(enrollment.status, "active"),
+				),
+			)
+			.leftJoin(
+				classTable,
+				and(
+					eq(classTable.id, classAssignment.classId),
+					eq(classTable.orgId, orgId),
 				),
 			)
 			.where(
@@ -2641,9 +2653,13 @@ export function studentRoutes(deps: StudentRouteDeps) {
 				? parseWordBank(prompt.wordBank, prompt.id)
 				: [];
 
+		const usesBand = classTypeUsesBand(row.classType);
+		const effectiveLevel = resolveStudentQuizLevel(prompt.level, row.classType);
+
 		const detail: StudentQuizDetail = {
 			assignmentId,
-			title: row.title,
+			classId: row.classId ?? null,
+			title: sanitizeStudentDisplayTitle(row.title, row.classType),
 			due: row.due,
 			dueAt:
 				row.dueAt instanceof Date && Number.isFinite(row.dueAt.getTime())
@@ -2652,8 +2668,8 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			skill: prompt.skill,
 			part: prompt.part,
 			type: prompt.type,
-			band: prompt.band,
-			...(prompt.level ? { level: prompt.level } : {}),
+			band: usesBand ? prompt.band : "",
+			...(effectiveLevel ? { level: effectiveLevel } : {}),
 			intro:
 				prompt.skill === "speaking"
 					? stripSpeakingAnswerKeyLines(prompt.intro)
@@ -3617,6 +3633,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			: deps
 					.getDb()
 					.select({
+						classId: classAssignment.classId,
 						title: classAssignment.title,
 						classType: classTable.type,
 						note: assignmentPrompt.note,
@@ -3671,6 +3688,13 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			questions,
 			answers,
 			grade,
+			classId:
+				attempt.mode !== "practice" &&
+				header[0] &&
+				"classId" in header[0] &&
+				header[0].classId
+					? header[0].classId
+					: null,
 			classType:
 				attempt.mode !== "practice" &&
 				header[0] &&
@@ -3843,7 +3867,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			// Tự luyện không có lượt giao — chuỗi rỗng; client dùng cặp
 			// practice/testId bên dưới để dựng điều hướng.
 			assignmentId: attempt.assignmentId ?? "",
-			title,
+			title: sanitizeStudentDisplayTitle(title, loaded.classType),
 			status: "submitted",
 			correctCount: grade.correctCount,
 			wrongCount: grade.wrongCount,
@@ -3873,6 +3897,8 @@ export function studentRoutes(deps: StudentRouteDeps) {
 		if (attempt.mode === "practice") {
 			summary.practice = true;
 			if (attempt.testId) summary.testId = attempt.testId;
+		} else if (loaded.classId) {
+			summary.classId = loaded.classId;
 		}
 		// CHỈ phát classType khi là lớp Giao tiếp để client ẩn Band IELTS ước tính
 		// mà vẫn an toàn trước `.strict()` ở bundle cũ cho lớp IELTS/tự luyện.
@@ -3965,7 +3991,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			// Tự luyện không có lượt giao — chuỗi rỗng; cặp practice/testId bên
 			// dưới là nguồn điều hướng của client.
 			assignmentId: attempt.assignmentId ?? "",
-			title,
+			title: sanitizeStudentDisplayTitle(title, loaded.classType),
 			status: "submitted",
 			correctCount: grade.correctCount,
 			wrongCount: grade.wrongCount,

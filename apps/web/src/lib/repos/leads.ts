@@ -10,6 +10,8 @@ import type {
 } from "@teacher-os/api/lead-contracts";
 import type {
 	PlacementSubmissionDetail,
+	PlacementSubmissionDraftPatch,
+	PlacementSubmissionDraftResponse,
 	PlacementTeacherGrade,
 } from "@teacher-os/api/placement-test-contracts";
 import { HttpError } from "@/lib/kernel-load-state";
@@ -99,6 +101,27 @@ export function leadPlacementSubmissionQueryOptions(leadId: string) {
 		queryFn: ({ signal }) =>
 			fetchLeadPlacementSubmission(leadId, undefined, signal),
 	});
+}
+
+export async function saveLeadPlacementDraft(
+	leadId: string,
+	body: PlacementSubmissionDraftPatch,
+	baseUrl: string = getApiBaseUrl(),
+): Promise<PlacementSubmissionDraftResponse> {
+	const url = `${baseUrl}/api/leads/${encodeURIComponent(leadId)}/placement-submission/draft`;
+	const res = await fetch(url, {
+		method: "PATCH",
+		credentials: "include",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(body),
+	});
+	if (!res.ok) {
+		throw await toApiHttpError(
+			res,
+			`Failed to save placement draft: ${res.status}`,
+		);
+	}
+	return (await res.json()) as PlacementSubmissionDraftResponse;
 }
 
 export async function gradeLeadPlacementSubmission(

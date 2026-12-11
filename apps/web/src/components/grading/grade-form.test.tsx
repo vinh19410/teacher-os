@@ -1,14 +1,29 @@
 // @vitest-environment jsdom
-import type {
-	QuizAttemptGrade,
-	QuizGradeInput,
+import {
+	AI_GRADING_CONFLICT_CODE,
+	type QuizAttemptGrade,
+	type QuizGradeInput,
 } from "@teacher-os/api/contracts";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+	act,
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+} from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { writeGradingBackup } from "@/hooks/use-grading-auto-save";
+import { HttpError } from "@/lib/kernel-load-state";
+
+vi.mock("@tanstack/react-router", () => ({
+	useBlocker: vi.fn(),
+}));
+
 import { GradeForm } from "./grade-form";
 
 afterEach(() => {
 	cleanup();
+	localStorage.clear();
 	vi.restoreAllMocks();
 });
 
@@ -557,5 +572,192 @@ describe("GradeForm (#319)", () => {
 		expect(screen.getByTestId("legacy-scale-warning").textContent).toContain(
 			"Band 6.5",
 		);
+	});
+
+	test("auto-save debounces draft save, preserves TA permission, handles 409 E-011 conflict, and flushes before publish (#1181)", async () => {
+		vi.useFakeTimers();
+		const saveDraft = vi.fn(
+			async (_input: QuizGradeInput, version: number) => ({
+				version: version + 1,
+				savedAt: "2026-12-11T07:00:00.000Z",
+			}),
+		);
+		const onSave = vi.fn();
+
+		// TA role (canPublish=false) still auto-saves draft while publish stays disabled
+		render(
+			<GradeForm
+				skill="writing"
+				part="task2"
+				initial={null}
+				saving={false}
+				error={null}
+				savedAt={null}
+				canPublish={false}
+				onSave={onSave}
+				autoSave={{
+					storageKey: "attempt:ta-1",
+					serverVersion: 1,
+					saveDraft,
+				}}
+			/>,
+		);
+		expect(screen.getByTestId("grading-autosave-badge").textContent).toContain(
+			"Chưa có thay đổi",
+		);
+		expect(
+			(screen.getByTestId("publish-grade") as HTMLButtonElement).disabled,
+		).toBe(true);
+
+		fireEvent.change(screen.getByLabelText("Nhận xét cho học viên"), {
+			target: { value: "TA góp ý mở bài" },
+		});
+		expect(screen.getByTestId("grading-autosave-badge").textContent).toContain(
+			"Chưa lưu...",
+		);
+
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(1_500);
+		});
+		expect(saveDraft).toHaveBeenCalledWith(
+			{ scores: {}, feedback: "TA góp ý mở bài" },
+			1,
+		);
+		expect(screen.getByTestId("grading-autosave-badge").textContent).toMatch(
+			/Đã lưu lúc \d{2}:\d{2}/,
+		);
+		cleanup();
+
+		// 409 E-011 conflict triggers onConflict and shows conflict badge with [Tải lại]
+		const onConflict = vi.fn();
+		const onReload = vi.fn();
+		const conflictSave = vi.fn(async () => {
+			throw new HttpError(409, "conflict", {
+				reason: AI_GRADING_CONFLICT_CODE,
+			});
+		});
+		render(
+			<GradeForm
+				skill="writing"
+				part="task2"
+				initial={null}
+				saving={false}
+				error={null}
+				savedAt={null}
+				onSave={onSave}
+				autoSave={{
+					storageKey: "attempt:conflict-form",
+					serverVersion: 2,
+					saveDraft: conflictSave,
+					onConflict,
+					onReload,
+				}}
+			/>,
+		);
+		fireEvent.change(screen.getByLabelText("Nhận xét cho học viên"), {
+			target: { value: "Bản xung đột" },
+		});
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(1_500);
+		});
+		expect(onConflict).toHaveBeenCalledTimes(1);
+		expect(screen.getByTestId("grading-autosave-badge").textContent).toContain(
+			"Xung đột phiên bản",
+		);
+		fireEvent.click(screen.getByTestId("autosave-reload-btn"));
+		expect(onReload).toHaveBeenCalledTimes(1);
+		cleanup();
+
+		// Recovery banner restores localStorage backup on user click
+		writeGradingBackup(
+			"attempt:recover-form",
+			{ scores: { task: 7 }, feedback: "Bản khôi phục" },
+			1,
+			Date.now(),
+		);
+		const recoverSave = vi.fn(async () => ({
+			version: 2,
+			savedAt: "2026-12-11T07:05:00.000Z",
+		}));
+		render(
+			<GradeForm
+				skill="writing"
+				part="task2"
+				initial={null}
+				saving={false}
+				error={null}
+				savedAt={null}
+				onSave={onSave}
+				autoSave={{
+					storageKey: "attempt:recover-form",
+					serverVersion: 1,
+					saveDraft: recoverSave,
+				}}
+			/>,
+		);
+		expect(screen.getByTestId("grading-draft-recovery-banner")).toBeTruthy();
+		fireEvent.click(screen.getByTestId("restore-local-draft-btn"));
+		expect(
+			(screen.getByLabelText("Nhận xét cho học viên") as HTMLTextAreaElement)
+				.value,
+		).toBe("Bản khôi phục");
+		expect(sliderFor("task").getAttribute("aria-valuetext")).toBe("7.0");
+		cleanup();
+
+		// DEFECT-3: prepareForPublish flushes in-flight draft, locks submit against double-click, and passes updated version to onSave
+		const inflightDraft = Promise.withResolvers<{
+			version: number;
+			savedAt: string;
+		}>();
+		const slowDraftSave = vi.fn(() => inflightDraft.promise);
+		const onPublish = vi.fn();
+		render(
+			<GradeForm
+				skill="writing"
+				part="task2"
+				initial={null}
+				saving={false}
+				error={null}
+				savedAt={null}
+				onSave={onPublish}
+				autoSave={{
+					storageKey: "attempt:publish-flush",
+					serverVersion: 1,
+					saveDraft: slowDraftSave,
+				}}
+			/>,
+		);
+		choose({ task: "6.5", coherence: "6.5", lexical: "6", grammar: "6" });
+		fireEvent.change(screen.getByLabelText("Nhận xét cho học viên"), {
+			target: { value: "Đang lưu trước khi gửi" },
+		});
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(1_500);
+		});
+		expect(slowDraftSave).toHaveBeenCalledTimes(1);
+
+		const publishBtn = screen.getByTestId("publish-grade") as HTMLButtonElement;
+		// Rapid double-click while draft is still in-flight
+		fireEvent.click(publishBtn);
+		fireEvent.click(publishBtn);
+		expect(publishBtn.disabled).toBe(true);
+		expect(onPublish).not.toHaveBeenCalled();
+
+		await act(async () => {
+			inflightDraft.resolve({
+				version: 2,
+				savedAt: "2026-12-11T07:10:00.000Z",
+			});
+			await Promise.resolve();
+		});
+		expect(onPublish).toHaveBeenCalledTimes(1);
+		expect(onPublish).toHaveBeenCalledWith(
+			{
+				scores: { task: 6.5, coherence: 6.5, lexical: 6, grammar: 6 },
+				feedback: "Đang lưu trước khi gửi",
+			},
+			2,
+		);
+		vi.useRealTimers();
 	});
 });

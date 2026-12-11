@@ -59,12 +59,29 @@ describe("promote-study-packs staging -> prod pipeline", () => {
 			await seedStudyPacks(staging.client);
 
 			// Simulate a live staging edit on First Step/GT2 (including ? and ' characters to test rollback SQL escaping!)
+			const stagedGroups = JSON.stringify([
+				{
+					id: "g1",
+					type: "tfng",
+					instruction: "Questions 1-5",
+					startIndex: 0,
+					count: 5,
+					optionBank: [],
+					answersInline: false,
+					splitContent: false,
+					dragDrop: false,
+				},
+			]);
 			await staging.client.execute({
-				sql: "UPDATE study_pack_exercise SET title = ?, note = ?, image_url = ? WHERE id = 'sysex-first-step-gt2-b01'",
+				sql: "UPDATE study_pack_exercise SET title = ?, note = ?, image_url = ?, groups = ?, source_url = ?, source_checksum = ?, content_version = ? WHERE id = 'sysex-first-step-gt2-b01'",
 				args: [
 					"Buổi 1 — Edited on staging? It's verified!",
 					"Note with ? and 'quotes'",
 					"https://cdn.example.com/custom-disney.webp",
+					stagedGroups,
+					"https://mini-ielts.com/example/reading",
+					"sha256:staged-checksum",
+					2,
 				],
 			});
 
@@ -80,8 +97,8 @@ describe("promote-study-packs staging -> prod pipeline", () => {
 
 			// 1. Audit staging read-only
 			const audit = await auditStagingStudyPacks(stagingRunner);
-			expect(audit.totalPacks).toBe(2);
-			expect(audit.systemPackCount).toBe(2);
+			expect(audit.totalPacks).toBe(3);
+			expect(audit.systemPackCount).toBe(3);
 			const gt2Audit = audit.packs.find(
 				(p) => p.id === "syspack-first-step-gt2",
 			);
@@ -149,7 +166,7 @@ describe("promote-study-packs staging -> prod pipeline", () => {
 
 			// Verify live staging edit arrived on prod & Course Foun/GT1 was NOT migrated & Prod Custom Pack untouched
 			const editedRow = await prod.client.execute(
-				"SELECT title, note, image_url FROM study_pack_exercise WHERE id = 'sysex-first-step-gt2-b01'",
+				"SELECT title, note, image_url, groups, source_url, source_checksum, content_version FROM study_pack_exercise WHERE id = 'sysex-first-step-gt2-b01'",
 			);
 			expect(editedRow.rows[0]?.title).toBe(
 				"Buổi 1 — Edited on staging? It's verified!",
@@ -157,6 +174,12 @@ describe("promote-study-packs staging -> prod pipeline", () => {
 			expect(editedRow.rows[0]?.image_url).toBe(
 				"https://cdn.example.com/custom-disney.webp",
 			);
+			expect(editedRow.rows[0]?.groups).toBe(stagedGroups);
+			expect(editedRow.rows[0]?.source_url).toBe(
+				"https://mini-ielts.com/example/reading",
+			);
+			expect(editedRow.rows[0]?.source_checksum).toBe("sha256:staged-checksum");
+			expect(Number(editedRow.rows[0]?.content_version)).toBe(2);
 			const founCheck = await prod.client.execute(
 				"SELECT id FROM study_pack WHERE id = 'syspack-foun-gt1-discipline'",
 			);

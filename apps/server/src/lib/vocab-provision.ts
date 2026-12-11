@@ -4,6 +4,7 @@ import {
 	type VocabSessionCard,
 	type VocabSessionDeck,
 } from "@teacher-os/api/contracts";
+import { compareVocabDecksByLesson } from "@teacher-os/api/lib/vocab-sort";
 import {
 	classTable,
 	enrollment,
@@ -48,6 +49,7 @@ export interface EnsuredDeckSession {
 export interface AccessibleStudentDeck {
 	deckId: string;
 	title: string;
+	lessonNumber?: number | null;
 	classId: string | null;
 	className: string;
 	source: "class" | "suggested" | "library";
@@ -126,6 +128,7 @@ export async function loadStudentAccessibleDecks(
 			.select({
 				deckId: vocabDeck.id,
 				title: vocabDeck.title,
+				lessonNumber: vocabDeck.lessonNumber,
 				classId: vocabDeck.classId,
 				className: classTable.name,
 				groupId: vocabGroup.id,
@@ -160,6 +163,7 @@ export async function loadStudentAccessibleDecks(
 			.select({
 				deckId: vocabDeck.id,
 				title: vocabDeck.title,
+				lessonNumber: vocabDeck.lessonNumber,
 				classId: vocabDeck.classId,
 				groupId: vocabGroup.id,
 				groupName: vocabGroup.name,
@@ -227,6 +231,7 @@ export async function loadStudentAccessibleDecks(
 		byId.set(row.deckId, {
 			deckId: row.deckId,
 			title: row.title,
+			lessonNumber: row.lessonNumber ?? null,
 			classId: row.classId,
 			className: row.className,
 			source: "class",
@@ -241,6 +246,7 @@ export async function loadStudentAccessibleDecks(
 		byId.set(row.deckId, {
 			deckId: row.deckId,
 			title: row.title,
+			lessonNumber: row.lessonNumber ?? null,
 			classId: row.classId,
 			className: "",
 			source: "suggested",
@@ -256,6 +262,7 @@ export async function loadStudentAccessibleDecks(
 		byId.set(row.deckId, {
 			deckId: row.deckId,
 			title: row.title,
+			lessonNumber: null,
 			classId: null,
 			className: row.courseName,
 			source: "library",
@@ -272,10 +279,10 @@ export async function loadStudentAccessibleDecks(
 	}
 
 	return Array.from(byId.values()).sort((a, b) => {
+		const lessonCmp = compareVocabDecksByLesson(a, b);
+		if (lessonCmp !== 0) return lessonCmp;
 		const diff = a.createdAt.getTime() - b.createdAt.getTime();
 		if (diff !== 0) return diff;
-		const sortDiff = (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
-		if (sortDiff !== 0) return sortDiff;
 		return a.deckId.localeCompare(b.deckId);
 	});
 }

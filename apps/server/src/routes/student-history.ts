@@ -8,6 +8,7 @@ import {
 	type HistorySkill,
 	type HistoryWeekResponse,
 	type HistoryWeekRow,
+	sanitizeStudentDisplayTitle,
 } from "@teacher-os/api/contracts";
 import {
 	estimateObjectiveIeltsBand,
@@ -370,7 +371,7 @@ async function attemptRows(
 			id: row.id,
 			mode: row.mode,
 			skill: row.skill,
-			title: row.title,
+			title: sanitizeStudentDisplayTitle(row.title, row.classType),
 			submittedAt: row.submittedAt,
 			startedAt: row.startedAt,
 			correctCount: row.correctCount,
