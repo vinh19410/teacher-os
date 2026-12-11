@@ -14,7 +14,10 @@ import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { buildApp, type Db, type ServerApp } from "../app";
 import { createFakeQuizExplanationGenerator } from "../lib/quiz-explanation/fake-generator";
-import type { QuizExplanationPartInput } from "../lib/quiz-explanation/generator";
+import type {
+	QuizExplanationGenerator,
+	QuizExplanationPartInput,
+} from "../lib/quiz-explanation/generator";
 import type { SessionUser } from "../session";
 
 const CORS_ORIGINS = ["http://localhost:8001", "http://localhost:8003"];
@@ -383,7 +386,7 @@ describe("student & grading AI quiz explanations (shared cache)", () => {
 
 		pendingTasks = [];
 		calls = { start: 0, poll: 0, inputs: [] };
-		const generator = createFakeQuizExplanationGenerator({ calls, delayMs: 5 });
+		const generator = createFakeQuizExplanationGenerator({ calls });
 
 		app = buildApp({
 			getDb: () => libsql as unknown as Db,
@@ -575,23 +578,69 @@ describe("student & grading AI quiz explanations (shared cache)", () => {
 		await libsql.delete(schema.quizExplanationCache);
 		calls.start = 0;
 
-		const [res1, res2] = await Promise.all([
-			app.request(`/api/student/attempts/${att1}/detail`, {
-				headers: headersFor("s1", "org-1"),
-			}),
-			app.request(`/api/student/attempts/${att2}/detail`, {
-				headers: headersFor("s2", "org-1"),
-			}),
-		]);
-		expect(res1.status).toBe(200);
-		expect(res2.status).toBe(200);
-		const body1 = (await res1.json()) as QuizAttemptDetail;
-		const body2 = (await res2.json()) as QuizAttemptDetail;
-		expect(body1.explanationStatus).toBe("generating");
-		expect(body2.explanationStatus).toBe("generating");
+		// Giữ job nền ở pha `start()` bằng barrier xác định thay vì sleep ngắn
+		// (`delayMs`), tránh race khi CI chậm khiến lượt 1 xong `start()` trước
+		// lúc lượt 2 đọc cache và poll ra `ready` ngay lập tức.
+		const localPending: Promise<unknown>[] = [];
+		const localCalls = {
+			start: 0,
+			poll: 0,
+			inputs: [] as QuizExplanationPartInput[],
+		};
+		let releaseStart = () => {};
+		const startGate = new Promise<void>((resolve) => {
+			releaseStart = resolve;
+		});
+		const baseGenerator = createFakeQuizExplanationGenerator({
+			calls: localCalls,
+		});
+		const gatedGenerator: QuizExplanationGenerator = {
+			model: baseGenerator.model,
+			async start(input, signal) {
+				await startGate;
+				return baseGenerator.start(input, signal);
+			},
+			poll: baseGenerator.poll.bind(baseGenerator),
+		};
+		const localApp = buildApp({
+			getDb: () => libsql as unknown as Db,
+			corsOrigin: CORS_ORIGINS,
+			getSessionUser: async (headers) => {
+				const key = headers.get("x-test-user");
+				return key ? (USERS[key] ?? null) : null;
+			},
+			authHandler: () => new Response("auth OK"),
+			getQuizExplanationGenerator: () => gatedGenerator,
+			runInBackground: (promise) => {
+				localPending.push(promise);
+			},
+		});
 
-		await drainBackground();
-		expect(calls.start).toBe(1);
+		try {
+			const [res1, res2] = await Promise.all([
+				localApp.request(`/api/student/attempts/${att1}/detail`, {
+					headers: headersFor("s1", "org-1"),
+				}),
+				localApp.request(`/api/student/attempts/${att2}/detail`, {
+					headers: headersFor("s2", "org-1"),
+				}),
+			]);
+			expect(res1.status).toBe(200);
+			expect(res2.status).toBe(200);
+			const body1 = (await res1.json()) as QuizAttemptDetail;
+			const body2 = (await res2.json()) as QuizAttemptDetail;
+			expect(body1.explanationStatus).toBe("generating");
+			expect(body2.explanationStatus).toBe("generating");
+		} finally {
+			releaseStart();
+			while (localPending.length > 0) {
+				const batch = localPending.splice(0, localPending.length);
+				await Promise.all(batch);
+			}
+		}
+
+		expect(localCalls.start).toBe(1);
+		expect(localCalls.poll).toBe(0);
 	});
 
 	test("tự luyện nhiều part (practice) gọi AI 1 lần cho mỗi part và tái sử dụng khi làm lại", async () => {

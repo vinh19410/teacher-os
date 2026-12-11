@@ -244,10 +244,19 @@ describe("quiz-explanation service", () => {
 			poll: 0,
 			inputs: [] as QuizExplanationPartInput[],
 		};
-		const generator = createFakeQuizExplanationGenerator({
-			calls,
-			delayMs: 10,
+		let releaseStart = () => {};
+		const startGate = new Promise<void>((resolve) => {
+			releaseStart = resolve;
 		});
+		const baseGenerator = createFakeQuizExplanationGenerator({ calls });
+		const generator: QuizExplanationGenerator = {
+			model: baseGenerator.model,
+			async start(input, signal) {
+				await startGate;
+				return baseGenerator.start(input, signal);
+			},
+			poll: baseGenerator.poll.bind(baseGenerator),
+		};
 		const pending: Promise<unknown>[] = [];
 		const deps = {
 			getDb: () => db,
@@ -258,22 +267,29 @@ describe("quiz-explanation service", () => {
 		};
 
 		const part = makePart();
-		const [a, b] = await Promise.all([
-			resolveAttemptExplanations(deps, {
-				parts: [part],
-				snapshotQuestions: part.questions,
-				triggerIfMissing: true,
-			}),
-			resolveAttemptExplanations(deps, {
-				parts: [part],
-				snapshotQuestions: part.questions,
-				triggerIfMissing: true,
-			}),
-		]);
-		await Promise.all(pending);
+		let a: Awaited<ReturnType<typeof resolveAttemptExplanations>>;
+		let b: Awaited<ReturnType<typeof resolveAttemptExplanations>>;
+		try {
+			[a, b] = await Promise.all([
+				resolveAttemptExplanations(deps, {
+					parts: [part],
+					snapshotQuestions: part.questions,
+					triggerIfMissing: true,
+				}),
+				resolveAttemptExplanations(deps, {
+					parts: [part],
+					snapshotQuestions: part.questions,
+					triggerIfMissing: true,
+				}),
+			]);
+		} finally {
+			releaseStart();
+			await Promise.all(pending);
+		}
 		expect(a.explanationStatus).toBe("generating");
 		expect(b.explanationStatus).toBe("generating");
 		expect(calls.start).toBe(1);
+		expect(calls.poll).toBe(0);
 	});
 
 	test("tự phục hồi khi job processing mất responseId quá ngưỡng stale hoặc failed qua cooldown", async () => {
