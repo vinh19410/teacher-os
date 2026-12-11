@@ -43,21 +43,57 @@ export const SYSTEM_ITEM_ID_PREFIX = "syspackitem-";
 export const MANAGED_PACK_ID_PREFIXES = [
 	"syspack-foun-gt1-",
 	"syspack-first-step-gt2",
+	"syspack-ielts-bridge",
 ] as const;
 export const MANAGED_EXERCISE_ID_PREFIXES = [
 	"sysex-foun-gt1-",
 	"sysex-first-step-gt2-",
+	"sysex-ielts-bridge-",
 ] as const;
 export const MANAGED_ITEM_ID_PREFIXES = [
 	"syspackitem-foun-gt1-",
 	"syspackitem-first-step-gt2-",
+	"syspackitem-ielts-bridge-",
 ] as const;
 
 export const EXPECTED_STUDY_PACK_COUNTS = {
-	pack: 2,
-	exercise: 142,
-	item: 142,
+	pack: 3,
+	exercise: 204,
+	item: 204,
 } as const;
+
+export function normalizeContentForChecksum(text: string): string {
+	return text
+		.replace(/<[^>]+>/g, " ")
+		.replace(/&nbsp;/gi, " ")
+		.replace(/[\u2018\u2019]/g, "'")
+		.replace(/[\u201C\u201D]/g, '"')
+		.replace(/[\u2013\u2014]/g, "-")
+		.replace(/\s+/g, " ")
+		.trim();
+}
+
+export function computeExerciseSourceChecksum(input: {
+	skill: string;
+	passage: string;
+	transcript: string;
+	questions: ReadonlyArray<{ stem: string; answer: string }>;
+}): string {
+	const primaryText =
+		input.skill === "reading"
+			? normalizeContentForChecksum(input.passage)
+			: normalizeContentForChecksum(input.transcript);
+	const stemsDigest = input.questions
+		.map(
+			(q) =>
+				`${normalizeContentForChecksum(q.stem)}=>${normalizeContentForChecksum(q.answer)}`,
+		)
+		.join("\n");
+	const hash = createHash("sha256")
+		.update(`${input.skill}\n${primaryText}\n---\n${stemsDigest}`)
+		.digest("hex");
+	return `sha256:${hash}`;
+}
 
 export const DEFAULT_STUDY_PACK_DATA_DIR = resolve(
 	dirname(fileURLToPath(import.meta.url)),

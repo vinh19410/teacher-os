@@ -62,6 +62,7 @@ describe("0124 rename study packs to Self Study Plan migration", () => {
 		const client = createClient({ url: "file::memory:" });
 		try {
 			await applyThrough(client, "0123_english_only_study_pack_intros.sql");
+			await applyFile(client, findMigrationFile("0129_"));
 
 			// Seed org + class prerequisites
 			await client.execute({
@@ -79,6 +80,7 @@ describe("0124 rename study packs to Self Study Plan migration", () => {
 			expect(seedData.packs.map((p) => p.title)).toEqual([
 				"First Step/GT2 — Self Study Plan (15 phút/ngày)",
 				"Course Foun/GT1 — Self Study Plan (15 phút/ngày)",
+				"IELTS Bridge — Self Study Plan (15 phút/ngày)",
 			]);
 
 			await client.execute({

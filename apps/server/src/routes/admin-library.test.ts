@@ -4687,10 +4687,11 @@ describe("admin library exercise edit, audio R2 & safe propagation (#1264)", () 
 		};
 	}
 
-	test("Invariant #1: round-trips 100% of 142 seed exercises via PUT /exercises/:id, keeps audioName parity, and protects seed + ref-counted R2 audio", async () => {
+	test("Invariant #1: round-trips 100% of 204 seed exercises via PUT /exercises/:id, keeps audioName/groups parity, and protects seed + ref-counted R2 audio", async () => {
 		const bundles = [
 			loadSeedBundle("first-step-gt2.json"),
 			loadSeedBundle("foun-gt1-discipline.json"),
+			loadSeedBundle("ielts-bridge.json"),
 		];
 		let totalCount = 0;
 
@@ -4733,6 +4734,14 @@ describe("admin library exercise edit, audio R2 & safe propagation (#1264)", () 
 					transcript: String(rest.transcript ?? ""),
 					questions: JSON.stringify(rest.questions ?? []),
 					optionBank: JSON.stringify(rest.optionBank ?? []),
+					groups: JSON.stringify(rest.groups ?? []),
+					sourceUrl: typeof rest.sourceUrl === "string" ? rest.sourceUrl : null,
+					sourceChecksum:
+						typeof rest.sourceChecksum === "string"
+							? rest.sourceChecksum
+							: null,
+					contentVersion:
+						typeof rest.contentVersion === "number" ? rest.contentVersion : 1,
 					note: String(rest.note ?? ""),
 					status: rest.status === "ready" ? "ready" : "draft",
 				});
@@ -4750,6 +4759,14 @@ describe("admin library exercise edit, audio R2 & safe propagation (#1264)", () 
 					transcript: rest.transcript ?? "",
 					questions: rest.questions ?? [],
 					optionBank: rest.optionBank ?? [],
+					groups: rest.groups ?? [],
+					sourceUrl: typeof rest.sourceUrl === "string" ? rest.sourceUrl : null,
+					sourceChecksum:
+						typeof rest.sourceChecksum === "string"
+							? rest.sourceChecksum
+							: null,
+					contentVersion:
+						typeof rest.contentVersion === "number" ? rest.contentVersion : 1,
 					note: rest.note ?? "",
 					status: rest.status ?? "ready",
 				};
@@ -4781,7 +4798,7 @@ describe("admin library exercise edit, audio R2 & safe propagation (#1264)", () 
 				}
 			}
 		}
-		expect(totalCount).toBe(142);
+		expect(totalCount).toBe(204);
 
 		// Replacing audio on shared seed key b02 must NEVER delete the seed object used by b13
 		const sharedSeedKey =

@@ -97,8 +97,8 @@ describe("promote-study-packs staging -> prod pipeline", () => {
 
 			// 1. Audit staging read-only
 			const audit = await auditStagingStudyPacks(stagingRunner);
-			expect(audit.totalPacks).toBe(2);
-			expect(audit.systemPackCount).toBe(2);
+			expect(audit.totalPacks).toBe(3);
+			expect(audit.systemPackCount).toBe(3);
 			const gt2Audit = audit.packs.find(
 				(p) => p.id === "syspack-first-step-gt2",
 			);

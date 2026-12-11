@@ -41,7 +41,7 @@ describe("study-packs seed pipeline (#702)", () => {
 		}
 	});
 
-	it("loads foun-gt1-discipline and first-step-gt2 bundles with 2 packs, 142 exercises, 142 items", () => {
+	it("loads foun-gt1-discipline, first-step-gt2, and ielts-bridge bundles with 3 packs, 204 exercises, 204 items", () => {
 		const data = loadStudyPackSeedData();
 		expect(data.packs).toHaveLength(EXPECTED_STUDY_PACK_COUNTS.pack);
 		expect(data.exercises).toHaveLength(EXPECTED_STUDY_PACK_COUNTS.exercise);
@@ -49,10 +49,12 @@ describe("study-packs seed pipeline (#702)", () => {
 		expect(data.packs.map((p) => p.id)).toEqual([
 			"syspack-first-step-gt2",
 			"syspack-foun-gt1-discipline",
+			"syspack-ielts-bridge",
 		]);
 		expect(data.packs.map((p) => p.level)).toEqual([
 			"IELTS First Step",
 			"IELTS Foundation",
+			"IELTS Bridge",
 		]);
 	});
 
@@ -183,7 +185,7 @@ describe("study-packs seed pipeline (#702)", () => {
 				},
 			);
 			expect(stdout).toContain("already seeded and content-verified");
-			expect(stdout).toContain("pack 2/2, exercise 142/142, item 142/142");
+			expect(stdout).toContain("pack 3/3, exercise 204/204, item 204/204");
 		} finally {
 			client.close();
 		}
