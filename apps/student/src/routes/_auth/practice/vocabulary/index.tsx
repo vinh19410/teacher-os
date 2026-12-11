@@ -33,8 +33,10 @@ import {
 	parseVocabOverviewSearch,
 	resolveVocabHeroState,
 	VOCAB_DECK_FILTERS,
+	VOCAB_DECK_SORT_MODES,
 	VOCAB_MEMORY_LEVELS,
 	type VocabDeckFilter,
+	type VocabDeckSortMode,
 	type VocabMemoryLevel,
 	type VocabOverviewSearchState,
 } from "@/components/vocab/vocab-overview-helpers";
@@ -63,6 +65,11 @@ const DECK_FILTER_LABELS: Record<VocabDeckFilter, string> = {
 	due: "Đến hạn",
 	learning: "Đang học",
 	done: "Đã thuộc hết",
+};
+
+const DECK_SORT_LABELS: Record<VocabDeckSortMode, string> = {
+	lesson: "Theo thứ tự bài",
+	due: "Ưu tiên cần ôn",
 };
 
 export interface VocabOverviewContentProps {
@@ -236,6 +243,7 @@ export function VocabOverviewContent({
 	const [localSearch, setLocalSearch] = useState<VocabOverviewSearchState>({});
 	const activeSearch = searchState ?? localSearch;
 	const deckFilter: VocabDeckFilter = activeSearch.f ?? "all";
+	const deckSort: VocabDeckSortMode = activeSearch.sort ?? "lesson";
 	const activeLevel: VocabMemoryLevel | null = activeSearch.lv ?? null;
 	const urlQuery = activeSearch.q ?? "";
 
@@ -322,6 +330,16 @@ export function VocabOverviewContent({
 		[updateSearch],
 	);
 
+	const handleDeckSortChange = useCallback(
+		(nextSort: VocabDeckSortMode) => {
+			updateSearch((prev) => ({
+				...prev,
+				sort: nextSort === "lesson" ? undefined : nextSort,
+			}));
+		},
+		[updateSearch],
+	);
+
 	const handleClearQuery = useCallback(() => {
 		cancelPendingSearchDebounce();
 		lastEmittedRef.current = "";
@@ -340,13 +358,13 @@ export function VocabOverviewContent({
 
 	const resolvedTodayISO = todayISO ?? vietnamTodayISO();
 	const heroState = useMemo(
-		() => resolveVocabHeroState(data, librarySummary),
-		[data, librarySummary],
+		() => resolveVocabHeroState(data, librarySummary, deckSort),
+		[data, deckSort, librarySummary],
 	);
 
 	const allFoldersInfo = useMemo(
-		() => groupStudentVocabDecks(data.decks),
-		[data.decks],
+		() => groupStudentVocabDecks(data.decks, { sort: deckSort }),
+		[data.decks, deckSort],
 	);
 
 	const activeFolderKey = useMemo(() => {
@@ -372,8 +390,9 @@ export function VocabOverviewContent({
 				filter: deckFilter,
 				level: activeLevel,
 				query: draft,
+				sort: deckSort,
 			}),
-		[activeLevel, data.decks, deckFilter, draft],
+		[activeLevel, data.decks, deckFilter, deckSort, draft],
 	);
 
 	const folderCounts = useMemo(() => {
@@ -399,8 +418,12 @@ export function VocabOverviewContent({
 		activeFolderKey !== null;
 
 	const visibleFoldersInfo = useMemo(
-		() => groupStudentVocabDecks(filteredDecks, { hasActiveFilter }),
-		[filteredDecks, hasActiveFilter],
+		() =>
+			groupStudentVocabDecks(filteredDecks, {
+				hasActiveFilter,
+				sort: deckSort,
+			}),
+		[deckSort, filteredDecks, hasActiveFilter],
 	);
 
 	const [folderOpenOverrides, setFolderOpenOverrides] = useState<
@@ -600,29 +623,55 @@ export function VocabOverviewContent({
 								</div>
 							</div>
 
-							<fieldset className="inline-flex min-w-0 max-w-full flex-wrap gap-0.5 rounded-lg border-0 bg-muted p-1">
-								<legend className="sr-only">Lọc bộ từ</legend>
-								{VOCAB_DECK_FILTERS.map((filterKey) => {
-									const pressed = deckFilter === filterKey;
-									return (
-										<button
-											key={filterKey}
-											type="button"
-											data-testid={`vocab-deck-filter-${filterKey}`}
-											aria-pressed={pressed}
-											onClick={() => handleDeckFilterChange(filterKey)}
-											className={cn(
-												"min-h-9 rounded-md px-3 text-sm transition-colors duration-150 focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none",
-												pressed
-													? "bg-background font-semibold text-foreground shadow-xs"
-													: "text-muted-foreground hover:text-foreground",
-											)}
-										>
-											{DECK_FILTER_LABELS[filterKey]}
-										</button>
-									);
-								})}
-							</fieldset>
+							<div className="flex flex-wrap items-center gap-2">
+								<fieldset className="inline-flex min-w-0 max-w-full flex-wrap gap-0.5 rounded-lg border-0 bg-muted p-1">
+									<legend className="sr-only">Lọc bộ từ</legend>
+									{VOCAB_DECK_FILTERS.map((filterKey) => {
+										const pressed = deckFilter === filterKey;
+										return (
+											<button
+												key={filterKey}
+												type="button"
+												data-testid={`vocab-deck-filter-${filterKey}`}
+												aria-pressed={pressed}
+												onClick={() => handleDeckFilterChange(filterKey)}
+												className={cn(
+													"min-h-9 rounded-md px-3 text-sm transition-colors duration-150 focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none",
+													pressed
+														? "bg-background font-semibold text-foreground shadow-xs"
+														: "text-muted-foreground hover:text-foreground",
+												)}
+											>
+												{DECK_FILTER_LABELS[filterKey]}
+											</button>
+										);
+									})}
+								</fieldset>
+
+								<fieldset className="inline-flex min-w-0 max-w-full flex-wrap gap-0.5 rounded-lg border-0 bg-muted p-1">
+									<legend className="sr-only">Sắp xếp bộ từ</legend>
+									{VOCAB_DECK_SORT_MODES.map((sortKey) => {
+										const pressed = deckSort === sortKey;
+										return (
+											<button
+												key={sortKey}
+												type="button"
+												data-testid={`vocab-deck-sort-${sortKey}`}
+												aria-pressed={pressed}
+												onClick={() => handleDeckSortChange(sortKey)}
+												className={cn(
+													"min-h-9 rounded-md px-2.5 text-sm transition-colors duration-150 focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none",
+													pressed
+														? "bg-background font-semibold text-foreground shadow-xs"
+														: "text-muted-foreground hover:text-foreground",
+												)}
+											>
+												{DECK_SORT_LABELS[sortKey]}
+											</button>
+										);
+									})}
+								</fieldset>
+							</div>
 						</div>
 
 						{activeLevelMeta ? (

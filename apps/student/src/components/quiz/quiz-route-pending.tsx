@@ -4,10 +4,16 @@ import {
 	backButtonVariants,
 } from "@teacher-os/ui/components/back-button";
 import { Loader2 } from "lucide-react";
+import {
+	type QuizRuntimeExitTarget,
+	resolveQuizExitLabel,
+	splitInternalReturnTo,
+} from "@/lib/quiz-exit-target";
 
 export interface QuizRoutePendingProps {
 	label?: string;
 	exitTo?: "/" | "/practice";
+	exitTarget?: QuizRuntimeExitTarget;
 }
 
 /**
@@ -18,7 +24,67 @@ export interface QuizRoutePendingProps {
 export function QuizRoutePending({
 	label = "Đang tải bài tập…",
 	exitTo = "/",
+	exitTarget,
 }: QuizRoutePendingProps) {
+	const resolvedTarget: QuizRuntimeExitTarget = exitTarget ?? { to: exitTo };
+	const exitLabel = resolveQuizExitLabel(resolvedTarget);
+	const exitClassName = backButtonVariants({ size: "compact" });
+
+	const renderExitLink = () => {
+		if (resolvedTarget.to === "/practice/$skill") {
+			return (
+				<Link
+					to="/practice/$skill"
+					params={resolvedTarget.params}
+					className={exitClassName}
+				>
+					<BackButtonIcon />
+					{exitLabel}
+				</Link>
+			);
+		}
+		if (resolvedTarget.to === "/practice") {
+			return (
+				<Link to="/practice" className={exitClassName}>
+					<BackButtonIcon />
+					{exitLabel}
+				</Link>
+			);
+		}
+		if (resolvedTarget.to === "/classes/$classId") {
+			return (
+				<Link
+					to="/classes/$classId"
+					params={resolvedTarget.params}
+					search={resolvedTarget.search}
+					className={exitClassName}
+				>
+					<BackButtonIcon />
+					{exitLabel}
+				</Link>
+			);
+		}
+		if (resolvedTarget.to === "returnTo") {
+			const { pathname, search } = splitInternalReturnTo(resolvedTarget.href);
+			return (
+				<Link
+					to={pathname as "/"}
+					search={search as never}
+					className={exitClassName}
+				>
+					<BackButtonIcon />
+					{exitLabel}
+				</Link>
+			);
+		}
+		return (
+			<Link to="/" className={exitClassName}>
+				<BackButtonIcon />
+				{exitLabel}
+			</Link>
+		);
+	};
+
 	return (
 		<div
 			data-testid="quiz-route-pending"
@@ -26,10 +92,7 @@ export function QuizRoutePending({
 		>
 			<header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-1.5 border-border border-b bg-background/95 px-2 backdrop-blur sm:gap-3 sm:px-4">
 				<div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-3">
-					<Link to={exitTo} className={backButtonVariants({ size: "compact" })}>
-						<BackButtonIcon />
-						Thoát
-					</Link>
+					{renderExitLink()}
 					<div
 						aria-hidden="true"
 						className="h-4 w-36 max-w-full animate-pulse rounded bg-muted motion-reduce:animate-none sm:w-52"

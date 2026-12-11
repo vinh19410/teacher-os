@@ -36,21 +36,16 @@ import { shouldShowReadingIllustration } from "@teacher-os/ui/lib/study-pack-ima
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import Loader from "@/components/loader";
-import {
-	getPracticeExitTarget,
-	PracticeIntroScreen,
-} from "@/components/quiz/practice-intro-screen";
+import { PracticeIntroScreen } from "@/components/quiz/practice-intro-screen";
 import {
 	QuizDialog,
+	QuizExitGuardDialog,
 	QuizResumeDialog,
 	QuizStartDialog,
 	QuizSubmitGuardDialog,
 } from "@/components/quiz/quiz-lifecycle-dialogs";
 import { QuizRoutePending } from "@/components/quiz/quiz-route-pending";
-import {
-	type QuizRuntimeExitTarget,
-	QuizRuntimeHeader,
-} from "@/components/quiz/quiz-runtime-header";
+import { QuizRuntimeHeader } from "@/components/quiz/quiz-runtime-header";
 import { QuizTimerBadge } from "@/components/quiz/quiz-timer-badge";
 import { SpeakingSubmissionPanel } from "@/components/quiz/speaking-submission-panel";
 import { formatQuizDueText } from "@/lib/assignment-status";
@@ -69,6 +64,12 @@ import {
 	useQuizAttemptSnapshot,
 	useQuizAttemptStore,
 } from "@/lib/quiz-attempt-store";
+import {
+	type QuizRuntimeExitTarget,
+	resolveQuizExitTarget,
+	sanitizeReturnTo,
+	splitInternalReturnTo,
+} from "@/lib/quiz-exit-target";
 import { useReadingAnnotationsStorage } from "@/lib/reading-annotations-store";
 import {
 	patchQuizAnswer,
@@ -90,8 +91,16 @@ class QuizSubmitSkippedError extends Error {
 }
 
 /** URL summary của attempt (route Phase 4) — redirect cứng full-document. */
-export const attemptSummaryHref = (attemptId: string): string =>
-	`/student/learn/quizzes/attempt/${encodeURIComponent(attemptId)}`;
+export const attemptSummaryHref = (
+	attemptId: string,
+	returnTo?: string | null,
+): string => {
+	const base = `/student/learn/quizzes/attempt/${encodeURIComponent(attemptId)}`;
+	const safeReturnTo = sanitizeReturnTo(returnTo);
+	return safeReturnTo
+		? `${base}?returnTo=${encodeURIComponent(safeReturnTo)}`
+		: base;
+};
 
 /**
  * Xác định lý do khóa nút "Nộp bài" theo thứ tự ưu tiên cố định; trả `null`
@@ -301,10 +310,13 @@ export function QuizTakeView({
 	source,
 	serverAnswers,
 	serverEssay = "",
+	returnTo,
 }: {
 	source: QuizTakeSource;
 	serverAnswers: Record<string, string>;
 	serverEssay?: string;
+	/** Đường dẫn quay lại nội bộ tùy chọn từ search param `?returnTo=` (được sanitize chống open redirect). */
+	returnTo?: string;
 }) {
 	const queryClient = useQueryClient();
 	const navigate = useNavigate();
@@ -315,6 +327,7 @@ export function QuizTakeView({
 
 	const [resumeConfirmed, setResumeConfirmed] = useState(false);
 	const [guardAttemptId, setGuardAttemptId] = useState<string | null>(null);
+	const [exitGuardOpen, setExitGuardOpen] = useState(false);
 	const submitInFlightRef = useRef(false);
 	const [currentQuestion, setCurrentQuestion] = useState<number | null>(null);
 	const [authBanner, setAuthBanner] = useState(false);
@@ -462,7 +475,9 @@ export function QuizTakeView({
 		},
 		onAlreadySubmitted: () => {
 			essayStoreRef.current?.halt("submitted");
-			if (attemptId) window.location.assign(attemptSummaryHref(attemptId));
+			if (attemptId) {
+				window.location.assign(attemptSummaryHref(attemptId, returnTo));
+			}
 		},
 		onOrgMismatch: () => {
 			essayStoreRef.current?.halt("org_mismatch");
@@ -492,7 +507,9 @@ export function QuizTakeView({
 		},
 		onAlreadySubmitted: () => {
 			storeRef.current?.halt("submitted");
-			if (attemptId) window.location.assign(attemptSummaryHref(attemptId));
+			if (attemptId) {
+				window.location.assign(attemptSummaryHref(attemptId, returnTo));
+			}
 		},
 		onOrgMismatch: () => {
 			storeRef.current?.halt("org_mismatch");
@@ -594,7 +611,7 @@ export function QuizTakeView({
 			storeRef.current?.finalize();
 			essayStoreRef.current?.finalize();
 			void queryClient.invalidateQueries({ queryKey: ["student"] });
-			window.location.assign(attemptSummaryHref(submittedId));
+			window.location.assign(attemptSummaryHref(submittedId, returnTo));
 		},
 		onError: (error) => {
 			submitInFlightRef.current = false;
@@ -762,9 +779,16 @@ export function QuizTakeView({
 	// Attempt đã submitted (refetch phát hiện tab khác nộp) → summary.
 	useEffect(() => {
 		if (attempt?.status === "submitted" && attemptId) {
-			window.location.assign(attemptSummaryHref(attemptId));
+			window.location.assign(attemptSummaryHref(attemptId, returnTo));
 		}
-	}, [attempt?.status, attemptId]);
+	}, [attempt?.status, attemptId, returnTo]);
+
+	const pendingExitTarget = resolveQuizExitTarget({
+		sourceKind: source.kind,
+		skill: detail?.skill,
+		classId: detail?.classId,
+		returnTo,
+	});
 
 	const pendingFallback = (
 		<QuizRoutePending
@@ -773,7 +797,7 @@ export function QuizTakeView({
 					? "Đang tải đề luyện tập…"
 					: "Đang tải bài tập…"
 			}
-			exitTo={source.kind === "practice" ? "/practice" : "/"}
+			exitTarget={pendingExitTarget}
 		/>
 	);
 
@@ -789,14 +813,29 @@ export function QuizTakeView({
 		return pendingFallback;
 	}
 
-	const exitTarget: QuizRuntimeExitTarget =
-		source.kind === "practice"
-			? getPracticeExitTarget(detail.skill)
-			: { to: "/" };
+	const exitTarget: QuizRuntimeExitTarget = resolveQuizExitTarget({
+		sourceKind: source.kind,
+		skill: detail.skill,
+		classId: detail.classId,
+		returnTo,
+	});
 
 	const navigateToExit = () => {
 		if (exitTarget.to === "/practice/$skill") {
 			void navigate({ to: "/practice/$skill", params: exitTarget.params });
+			return;
+		}
+		if (exitTarget.to === "/classes/$classId") {
+			void navigate({
+				to: "/classes/$classId",
+				params: exitTarget.params,
+				search: exitTarget.search,
+			});
+			return;
+		}
+		if (exitTarget.to === "returnTo") {
+			const { pathname, search } = splitInternalReturnTo(exitTarget.href);
+			void navigate({ to: pathname as "/", search: search as never });
 			return;
 		}
 		void navigate({ to: exitTarget.to });
@@ -919,6 +958,33 @@ export function QuizTakeView({
 					(hasHybridWriting && essaySnapshot.saveState === "saving")
 				? "saving"
 				: "saved";
+	const hasUnsavedExitWork = Boolean(
+		store?.isDirty() ||
+			essayStore?.isDirty() ||
+			combinedSaveState === "saving" ||
+			combinedSaveState === "error",
+	);
+	const hasAnsweredWork = Object.values(answers).some((value) =>
+		isAnsweredValue(value),
+	);
+	const hasEssayWork =
+		essayText.trim().length > 0 || hybridEssayText.trim().length > 0;
+	const hasInProgressWork =
+		hasAnsweredWork || hasEssayWork || media !== null || hasUnsavedExitWork;
+	const shouldGuardExit = attempt.status === "in_progress" && hasInProgressWork;
+	const handleExitRequest = () => {
+		if (shouldGuardExit) {
+			setExitGuardOpen(true);
+			return;
+		}
+		navigateToExit();
+	};
+	const handleConfirmExit = () => {
+		store?.flush({ keepalive: true });
+		essayStore?.flush({ keepalive: true });
+		setExitGuardOpen(false);
+		navigateToExit();
+	};
 	const submitDialogCopy = resolveSubmitDialogCopy({
 		unansweredCount,
 		totalQuestions: allQuestions.length,
@@ -966,6 +1032,7 @@ export function QuizTakeView({
 				submitDisabled={submitDisabled}
 				submitDisabledReason={submitDisabledReason}
 				exitTarget={exitTarget}
+				onExitClick={shouldGuardExit ? handleExitRequest : undefined}
 			>
 				{timerKey && detail.timeLimitSeconds && attempt.startedAt ? (
 					<QuizTimerBadge
@@ -1022,6 +1089,7 @@ export function QuizTakeView({
 						shortcutsDisabled={
 							needsResumeDialog ||
 							guardOpen ||
+							exitGuardOpen ||
 							uploadBlocker.status === "blocked"
 						}
 						hasAudio={Boolean(detail.hasAudio)}
@@ -1125,7 +1193,9 @@ export function QuizTakeView({
 									}
 									onUploadingChange={setMediaUploading}
 									onAlreadySubmitted={() =>
-										window.location.assign(attemptSummaryHref(attemptId))
+										window.location.assign(
+											attemptSummaryHref(attemptId, returnTo),
+										)
 									}
 									onAuthError={() => {
 										storeRef.current?.halt("auth");
@@ -1160,6 +1230,12 @@ export function QuizTakeView({
 				tone="danger"
 				onConfirm={() => uploadBlocker.proceed?.()}
 				onCancel={() => uploadBlocker.reset?.()}
+			/>
+			<QuizExitGuardDialog
+				open={exitGuardOpen}
+				hasUnsavedChanges={hasUnsavedExitWork}
+				onContinue={() => setExitGuardOpen(false)}
+				onExit={handleConfirmExit}
 			/>
 			<QuizSubmitGuardDialog
 				open={guardOpen}

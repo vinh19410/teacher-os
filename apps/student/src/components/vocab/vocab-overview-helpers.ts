@@ -2,9 +2,16 @@ import type {
 	VocabOverview,
 	VocabOverviewDeck,
 } from "@teacher-os/api/contracts";
+import {
+	compareVocabDecks,
+	VOCAB_DECK_SORT_MODES,
+	type VocabDeckSortMode,
+} from "@teacher-os/api/lib/vocab-sort";
 import { addDaysISO } from "@teacher-os/api/vietnam-date";
 import { normalizeVietnameseSearch } from "@/components/class/class-detail-helpers";
 import type { VocabLibrarySummary } from "./vocab-courses-cta";
+
+export { VOCAB_DECK_SORT_MODES, type VocabDeckSortMode };
 
 export const SEC_PER_REVIEW_WORD = 15;
 
@@ -58,11 +65,13 @@ export interface VocabOverviewSearchState {
 	lv?: VocabMemoryLevel;
 	q?: string;
 	g?: string;
+	sort?: Exclude<VocabDeckSortMode, "lesson">;
 }
 
 export interface VocabGroupDetailSearchState {
 	f?: Exclude<VocabDeckFilter, "all">;
 	q?: string;
+	sort?: Exclude<VocabDeckSortMode, "lesson">;
 }
 
 const CONTROL_OR_BIDI_RE = /[\p{Cc}\p{Cf}]/gu;
@@ -99,6 +108,15 @@ function parseDeckFilter(
 ): Exclude<VocabDeckFilter, "all"> | undefined {
 	if (raw === "due" || raw === "learning" || raw === "done") {
 		return raw;
+	}
+	return undefined;
+}
+
+function parseDeckSort(
+	raw: unknown,
+): Exclude<VocabDeckSortMode, "lesson"> | undefined {
+	if (raw === "due") {
+		return "due";
 	}
 	return undefined;
 }
@@ -169,6 +187,8 @@ export function parseVocabOverviewSearch(
 	if (q) next.q = q;
 	const g = parseFolderParam(search.g);
 	if (g) next.g = g;
+	const sort = parseDeckSort(search.sort);
+	if (sort) next.sort = sort;
 	return next;
 }
 
@@ -186,6 +206,8 @@ export function parseVocabGroupDetailSearch(
 	if (f) next.f = f;
 	const q = parseSearchQuery(search.q);
 	if (q) next.q = q;
+	const sort = parseDeckSort(search.sort);
+	if (sort) next.sort = sort;
 	return next;
 }
 
@@ -240,10 +262,9 @@ export function getVocabDeckStatus(
 
 export function sortVocabDecks(
 	decks: readonly VocabOverviewDeck[],
+	sort: VocabDeckSortMode = "lesson",
 ): VocabOverviewDeck[] {
-	return [...decks].sort(
-		(a, b) => b.dueCount - a.dueCount || b.newCount - a.newCount,
-	);
+	return [...decks].sort((a, b) => compareVocabDecks(a, b, sort));
 }
 
 export interface StudentVocabDeckFolderMeta {
@@ -326,6 +347,7 @@ export interface StudentVocabGroupDetailData {
 export function resolveStudentVocabGroupDetail(
 	decks: readonly VocabOverviewDeck[],
 	rawGroupId: string,
+	sort: VocabDeckSortMode = "lesson",
 ): StudentVocabGroupDetailData | null {
 	const safeGroupId = parseSafeVocabEntityId(rawGroupId);
 	if (!safeGroupId) return null;
@@ -345,7 +367,7 @@ export function resolveStudentVocabGroupDetail(
 		return null;
 	}
 
-	const sorted = sortVocabDecks(matched);
+	const sorted = sortVocabDecks(matched, sort);
 	let dueCount = 0;
 	let newCount = 0;
 	let learnedWords = 0;
@@ -385,6 +407,7 @@ export function filterVocabDecks(
 		level: VocabMemoryLevel | null;
 		query: string;
 		folderKey?: string | null;
+		sort?: VocabDeckSortMode;
 	},
 ): VocabOverviewDeck[] {
 	const normalizedQuery = normalizeVietnameseSearch(criteria.query);
@@ -413,20 +436,20 @@ export function filterVocabDecks(
 		);
 		return haystack.includes(normalizedQuery);
 	});
-	return sortVocabDecks(filtered);
+	return sortVocabDecks(filtered, criteria.sort ?? "lesson");
 }
 
 /** Gom nhóm danh sách bộ từ học viên theo thư mục và xác định thứ tự/trạng thái mở mặc định. */
 export function groupStudentVocabDecks(
 	decks: readonly VocabOverviewDeck[],
-	opts?: { hasActiveFilter?: boolean },
+	opts?: { hasActiveFilter?: boolean; sort?: VocabDeckSortMode },
 ): StudentVocabDeckGroupResult {
 	const buckets = new Map<
 		string,
 		Omit<StudentVocabDeckFolder, "defaultExpanded">
 	>();
 
-	for (const deck of sortVocabDecks(decks)) {
+	for (const deck of sortVocabDecks(decks, opts?.sort ?? "lesson")) {
 		const meta = getStudentDeckFolderMeta(deck);
 		let bucket = buckets.get(meta.key);
 		if (!bucket) {
@@ -524,6 +547,7 @@ export function resolveVocabHeroState(
 		"dueCount" | "nextDueAt" | "upcomingCount" | "decks" | "suggestions"
 	>,
 	librarySummary: VocabLibrarySummary | null,
+	sort: VocabDeckSortMode = "lesson",
 ): VocabHeroState {
 	if (data.decks.length === 0) {
 		const hasSuggestions = data.suggestions.length > 0;
@@ -543,7 +567,7 @@ export function resolveVocabHeroState(
 		return { kind: "no-decks", subtitle };
 	}
 
-	const sorted = sortVocabDecks(data.decks);
+	const sorted = sortVocabDecks(data.decks, sort);
 	const totalNewCount = data.decks.reduce((sum, d) => sum + d.newCount, 0);
 	const dueDecksCount = data.decks.filter((d) => d.dueCount > 0).length;
 	const newDecksCount = data.decks.filter((d) => d.newCount > 0).length;

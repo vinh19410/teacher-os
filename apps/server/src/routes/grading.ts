@@ -18,6 +18,7 @@ import {
 	quizGradeInputSchema,
 	type TeacherAutoSubmission,
 	type TeacherSubmission,
+	type TeacherSubmissionPromptPart,
 	teacherAutoSubmissionSchema,
 } from "@teacher-os/api/contracts";
 import {
@@ -533,6 +534,7 @@ type GradableAttemptRow = {
 	cuePoints: string;
 	note: string;
 	wordBank: string[];
+	promptParts: TeacherSubmissionPromptPart[];
 	objective?: { correctCount: number; totalCount: number };
 };
 
@@ -707,6 +709,8 @@ export function gradingRoutes(deps: {
 			className?: string;
 			classType?: string | null;
 			title: string | null;
+			promptId?: string | null;
+			promptTitle?: string | null;
 			skill: string | null;
 			part: string | null;
 			intro: string | null;
@@ -719,49 +723,51 @@ export function gradingRoutes(deps: {
 			writingPart?: string | null;
 			writingPrompt?: string | null;
 		};
-		// Tự luyện: title/skill từ assignment_test, prompt fields từ prompt của
-		// part ĐẦU (position thấp nhất). Đề đã xoá (test_id set null) →
-		// FROM assignmentTest không khớp row nào → header undefined, skill=""
-		// → trả 400 SKILL_NOT_GRADABLE (beta chấp nhận: đề đã xoá không còn
-		// chấm được; attempt đã chấm trước đó vẫn giữ nguyên điểm).
+		// Tự luyện: title/skill từ assignment_test, tải đầy đủ tất cả part
+		// (theo thứ tự position) để giữ tương thích ngược cho `prompt` (part đầu)
+		// đồng thời trả trọn bộ `promptParts[]` không bị cắt bởi `.limit(1)`.
+		// Đề đã xoá (test_id set null) → FROM assignmentTest không khớp row nào →
+		// header undefined, skill="" → trả 400 SKILL_NOT_GRADABLE.
+		const practiceRows: GradingHeader[] = practice
+			? await db
+					.select({
+						title: assignmentTest.title,
+						skill: assignmentTest.skill,
+						promptId: assignmentPrompt.id,
+						promptTitle: assignmentPrompt.title,
+						part: assignmentPrompt.part,
+						intro: assignmentPrompt.intro,
+						prompt: assignmentPrompt.prompt,
+						imageUrl: assignmentPrompt.imageUrl,
+						cueTopic: assignmentPrompt.cueTopic,
+						cuePoints: assignmentPrompt.cuePoints,
+						note: assignmentPrompt.note,
+						wordBank: assignmentPrompt.wordBank,
+					})
+					.from(assignmentTest)
+					.leftJoin(
+						assignmentTestPart,
+						eq(assignmentTestPart.testId, assignmentTest.id),
+					)
+					.leftJoin(
+						assignmentPrompt,
+						and(
+							eq(assignmentPrompt.id, assignmentTestPart.promptId),
+							eq(assignmentPrompt.orgId, orgId),
+						),
+					)
+					.where(
+						and(
+							// CHECK DB ép practice ⇒ test_id NOT NULL — `?? ""`
+							// chỉ để thu hẹp kiểu, id "" không bao giờ khớp.
+							eq(assignmentTest.id, base.testId ?? ""),
+							eq(assignmentTest.orgId, orgId),
+						),
+					)
+					.orderBy(asc(assignmentTestPart.position))
+			: [];
 		const header: GradingHeader | undefined = practice
-			? (
-					await db
-						.select({
-							title: assignmentTest.title,
-							skill: assignmentTest.skill,
-							part: assignmentPrompt.part,
-							intro: assignmentPrompt.intro,
-							prompt: assignmentPrompt.prompt,
-							imageUrl: assignmentPrompt.imageUrl,
-							cueTopic: assignmentPrompt.cueTopic,
-							cuePoints: assignmentPrompt.cuePoints,
-							note: assignmentPrompt.note,
-							wordBank: assignmentPrompt.wordBank,
-						})
-						.from(assignmentTest)
-						.leftJoin(
-							assignmentTestPart,
-							eq(assignmentTestPart.testId, assignmentTest.id),
-						)
-						.leftJoin(
-							assignmentPrompt,
-							and(
-								eq(assignmentPrompt.id, assignmentTestPart.promptId),
-								eq(assignmentPrompt.orgId, orgId),
-							),
-						)
-						.where(
-							and(
-								// CHECK DB ép practice ⇒ test_id NOT NULL — `?? ""`
-								// chỉ để thu hẹp kiểu, id "" không bao giờ khớp.
-								eq(assignmentTest.id, base.testId ?? ""),
-								eq(assignmentTest.orgId, orgId),
-							),
-						)
-						.orderBy(asc(assignmentTestPart.position))
-						.limit(1)
-				)[0]
+			? practiceRows[0]
 			: (
 					await db
 						.select({
@@ -771,6 +777,8 @@ export function gradingRoutes(deps: {
 							due: classAssignment.due,
 							className: classTable.name,
 							classType: classTable.type,
+							promptId: assignmentPrompt.id,
+							promptTitle: assignmentPrompt.title,
 							skill: assignmentPrompt.skill,
 							part: assignmentPrompt.part,
 							intro: assignmentPrompt.intro,
@@ -811,6 +819,44 @@ export function gradingRoutes(deps: {
 
 		const hybridWriting =
 			!practice && header !== undefined && essayTaskOf(header)?.hybrid === true;
+		const effectiveSkill = hybridWriting ? "writing" : (header?.skill ?? "");
+		const buildPromptPart = (
+			item: GradingHeader,
+			isHybrid: boolean,
+		): TeacherSubmissionPromptPart => {
+			const partIntro = isHybrid ? "" : (item.intro ?? "");
+			const partWordBank =
+				!isHybrid && effectiveSkill === "speaking"
+					? parseWordBank(item.wordBank)
+					: [];
+			const partLegacyIntro =
+				effectiveSkill === "speaking" &&
+				partWordBank.length === 0 &&
+				partIntro !== "" &&
+				parseSpeakingGuidance({
+					intro: partIntro,
+					hideTeacherAnswerKey: false,
+				}).chunks.length >= 2;
+			const partTitle = item.promptTitle?.trim() ?? "";
+			return {
+				part: isHybrid ? (item.writingPart ?? "") : (item.part ?? ""),
+				...(partTitle !== "" ? { title: partTitle } : {}),
+				...(partLegacyIntro ? { intro: partIntro } : {}),
+				prompt: isHybrid ? (item.writingPrompt ?? "") : (item.prompt ?? ""),
+				imageUrl: item.imageUrl ?? "",
+				cueTopic: item.cueTopic ?? "",
+				cuePoints: item.cuePoints ?? "",
+				note: item.note ?? "",
+				...(partWordBank.length > 0 ? { wordBank: partWordBank } : {}),
+			};
+		};
+		const promptParts: TeacherSubmissionPromptPart[] = practice
+			? practiceRows
+					.filter((item) => item.promptId !== null)
+					.map((item) => buildPromptPart(item, false))
+			: header
+				? [buildPromptPart(header, hybridWriting)]
+				: [];
 		const row: GradableAttemptRow = {
 			id: base.id,
 			status: base.status,
@@ -837,14 +883,14 @@ export function gradingRoutes(deps: {
 			className: practice ? "Luyện tập" : (header?.className ?? ""),
 			studentId: base.studentId,
 			studentName: base.studentName,
-			skill: hybridWriting ? "writing" : (header?.skill ?? ""),
+			skill: effectiveSkill,
 			part: hybridWriting ? (header?.writingPart ?? "") : (header?.part ?? ""),
 			intro: hybridWriting ? "" : (header?.intro ?? ""),
 			// Cột prompt có thể rỗng ở dữ liệu cũ — bọc `?? ""` cho từng field.
 			prompt: hybridWriting
 				? (header?.writingPrompt ?? "")
 				: (header?.prompt ?? ""),
-			imageUrl: hybridWriting ? "" : (header?.imageUrl ?? ""),
+			imageUrl: header?.imageUrl ?? "",
 			cueTopic: header?.cueTopic ?? "",
 			cuePoints: header?.cuePoints ?? "",
 			note: header?.note ?? "",
@@ -852,6 +898,7 @@ export function gradingRoutes(deps: {
 				!hybridWriting && header?.skill === "speaking"
 					? parseWordBank(header?.wordBank)
 					: [],
+			promptParts,
 			...(hybridWriting
 				? {
 						objective: {
@@ -921,6 +968,10 @@ export function gradingRoutes(deps: {
 				note: row.note,
 				...(row.wordBank.length > 0 ? { wordBank: row.wordBank } : {}),
 			},
+			// Chỉ phát `promptParts` cho đề nhiều phần (≥ 2): UI SubmissionView đã
+			// fallback `[sub.prompt]` cho bài 1 phần, giúp tab cũ dùng Zod `.strict()`
+			// không lỗi parse khi deploy `serverWorker` trước `lmsWorker` (LMS-FB-17).
+			...(row.promptParts.length > 1 ? { promptParts: row.promptParts } : {}),
 			startedAt: row.startedAt.toISOString(),
 			submittedAt: row.submittedAt ? row.submittedAt.toISOString() : "",
 			essay: essayView ? essayView.essay : null,

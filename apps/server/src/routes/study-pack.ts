@@ -558,6 +558,7 @@ export function studyPackRoutes(deps: {
 			orgId: ctx.orgId,
 			classId,
 			packId: body.data.packId,
+			title: body.data.title,
 			startDate: body.data.startDate,
 			releaseTime: body.data.releaseTime,
 			dueTime: body.data.dueTime,

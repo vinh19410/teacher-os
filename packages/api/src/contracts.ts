@@ -130,6 +130,48 @@ export function normalizeClassLevel(
 	return classTypeUsesBand(type) ? (level ?? "").trim() : "";
 }
 
+/**
+ * Lọc nhãn `level` bài tập khi trả xuống Student mode (LMS-FB-28):
+ * lớp không dùng Band (Giao tiếp) ẩn hoàn toàn nhãn cấp độ kiểu IELTS (vd "IELTS First Step")
+ * để không hiển thị sai trên ShadowingLessonWorkspace và QuizPaper.
+ */
+export function resolveStudentQuizLevel(
+	level: string | null | undefined,
+	classType: ClassType | string | null | undefined,
+): string | undefined {
+	if (!classTypeUsesBand(classType)) return undefined;
+	const trimmed = level?.trim() ?? "";
+	return trimmed.length > 0 ? trimmed : undefined;
+}
+
+const INTERNAL_PACK_ID_PREFIX_RE =
+	/^(?:syspackitem|syspack|sysex)-[a-z0-9_-]+(?:\s*[-–—:|]\s*|\s+)?/i;
+const SHARED_IELTS_PACK_PREFIX_RE =
+	/^(?:(?:course|homework)\s+)?(?:ielts\s+)?(?:first\s+step(?:\/gt2)?|foun\/gt1|ielts\s+foundation|ielts\s+bridge)\s*[-–—:|]\s*/i;
+
+/**
+ * Chuẩn hoá tiêu đề bài tập / study pack khi hiển thị ở Student mode (LMS-FB-28):
+ * - Luôn ẩn mã gói nội bộ thô (`syspackitem-*`, `syspack-*`, `sysex-*`).
+ * - Với lớp không dùng Band (Giao tiếp), bỏ tiền tố gói dùng chung IELTS như
+ *   `"First Step/GT2 — "` hoặc `"Course Foun/GT1 — "` mà không sửa tên gốc trong Teacher library.
+ */
+export function sanitizeStudentDisplayTitle(
+	rawTitle: string,
+	classType: ClassType | string | null | undefined,
+): string {
+	const original = rawTitle.trim();
+	if (original.length === 0) return "";
+	let cleaned = original.replace(INTERNAL_PACK_ID_PREFIX_RE, "").trim();
+	if (!classTypeUsesBand(classType)) {
+		cleaned = cleaned.replace(SHARED_IELTS_PACK_PREFIX_RE, "").trim();
+	}
+	if (cleaned.length > 0) return cleaned;
+	if (INTERNAL_PACK_ID_PREFIX_RE.test(original)) {
+		return "Self Study Plan";
+	}
+	return original;
+}
+
 export const IELTS_SKILLS = [
 	"Writing",
 	"Speaking",
@@ -3513,6 +3555,24 @@ export const essayAnnotationPatchSchema = z
 	.strict();
 export type EssayAnnotationPatch = z.infer<typeof essayAnnotationPatchSchema>;
 
+/** Một phần đề trong bài nộp Writing/Speaking nhiều phần (LMS-FB-17 / #1179). */
+export const teacherSubmissionPromptPartSchema = z
+	.object({
+		part: z.string(),
+		title: z.string().optional(),
+		prompt: z.string(),
+		imageUrl: z.string(),
+		cueTopic: z.string(),
+		cuePoints: z.string(),
+		note: z.string(),
+		intro: z.string().optional(),
+		wordBank: z.array(z.string()).optional(),
+	})
+	.strict();
+export type TeacherSubmissionPromptPart = z.infer<
+	typeof teacherSubmissionPromptPartSchema
+>;
+
 /** GET /api/grading/:attemptId — bài nộp Writing/Speaking cho giáo viên chấm. */
 export const teacherSubmissionSchema = z
 	.object({
@@ -3536,6 +3596,9 @@ export const teacherSubmissionSchema = z
 				wordBank: z.array(z.string()).optional(),
 			})
 			.strict(),
+		/** Danh sách đầy đủ các phần đề (không bị cắt bởi `.limit(1)` trên đề nhiều phần);
+		 * optional để tương thích ngược với payload cũ. */
+		promptParts: z.array(teacherSubmissionPromptPartSchema).optional(),
 		startedAt: z.string(),
 		submittedAt: z.string(),
 		essay: z.string().nullable(),
@@ -3752,6 +3815,8 @@ export type StudentQuizGroup = z.infer<typeof studentQuizGroupSchema>;
 export const studentQuizDetailSchema = z
 	.object({
 		assignmentId: z.string(),
+		/** ID lớp của lượt giao bài (null/undefined với đề tự luyện hoặc dữ liệu cũ — LMS-FB-29). */
+		classId: z.string().nullable().optional(),
 		title: z.string(),
 		due: z.string(),
 		/** ISO datetime hạn nộp (UTC, tính từ giờ VN lúc giao); null/undefined trên dữ liệu cũ hoặc bài tự luyện (#572, #587). */
@@ -3839,6 +3904,8 @@ export const quizAttemptSummarySchema = z
 	.object({
 		id: z.string(),
 		assignmentId: z.string(),
+		/** ID lớp của lượt giao bài để nút Thoát trên màn kết quả quay đúng lớp (LMS-FB-29). */
+		classId: z.string().nullable().optional(),
 		title: z.string(),
 		status: z.enum(QUIZ_ATTEMPT_STATUSES),
 		correctCount: z.number().int().min(0),
@@ -4911,6 +4978,7 @@ export const vocabOverviewDeckSchema = z
 	.object({
 		deckId: z.string().min(1),
 		title: z.string(),
+		lessonNumber: z.number().int().nullable().optional().catch(null),
 		className: z.string().catch(""),
 		source: z.enum(["class", "suggested", "library"]).catch("class"),
 		groupId: z.string().min(1).nullable().catch(null),
@@ -6914,6 +6982,8 @@ export const assignStudyPackSchema = z
 			.optional(),
 		releaseTime: z.string().regex(STUDY_PACK_TIME_REGEX).default("06:00"),
 		dueTime: z.string().regex(STUDY_PACK_TIME_REGEX).default("17:00"),
+		/** Tên hiển thị tuỳ biến theo lớp (lưu vào `class_study_pack.title`, bỏ trống dùng `study_pack.title`). */
+		title: z.string().trim().min(1).max(200).optional(),
 	})
 	.strict()
 	.superRefine((value, ctx) => {

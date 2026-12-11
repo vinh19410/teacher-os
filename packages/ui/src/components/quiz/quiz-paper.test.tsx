@@ -4510,4 +4510,46 @@ describe("QuizPaper — evidence highlights & navigation", () => {
 			HTMLElement.prototype.scrollIntoView = origScroll;
 		}
 	});
+
+	it("LMS-FB-28: hides 'IELTS First Step' in QuizPaper header when level is omitted (communication class) and displays it for IELTS class", () => {
+		const part: QuizPart = {
+			id: "part-level-28",
+			label: "Questions 1",
+			qStart: 1,
+			typeId: "mcq",
+			source: "group",
+			questions: [
+				{
+					q: 0,
+					number: 1,
+					stem: "Choose the correct answer",
+					opts: ["A", "B"],
+					pin: null,
+					type: "mcq",
+				},
+			],
+		};
+
+		const commHtml = renderToStaticMarkup(
+			<QuizPaper
+				detail={baseDetail({ level: undefined })}
+				parts={[part]}
+				answers={{}}
+				onAnswer={vi.fn()}
+				currentQuestion={null}
+			/>,
+		);
+		expect(commHtml).not.toContain("IELTS First Step");
+
+		const ieltsHtml = renderToStaticMarkup(
+			<QuizPaper
+				detail={baseDetail({ level: "IELTS First Step" })}
+				parts={[part]}
+				answers={{}}
+				onAnswer={vi.fn()}
+				currentQuestion={null}
+			/>,
+		);
+		expect(ieltsHtml).toContain("IELTS First Step");
+	});
 });

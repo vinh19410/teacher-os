@@ -2157,6 +2157,95 @@ describe("PlacementSubmissionPanel — kết quả, thanh hành động & vỏ (
 		expect(within(bar).getByTestId("save-placement-grade-btn")).toBeTruthy();
 		expect(within(bar).getByTestId("save-placement-grade-hint")).toBeTruthy();
 	});
+
+	it("Writing Collapsible Prompt Card: hiển thị mặc định promptTitle, promptBody, minWords và thu gọn/mở rộng hoạt động (LMS-FB-17)", async () => {
+		const sub = makeSub({
+			snapshot: {
+				version: 2,
+				bands: [BAND],
+				parts: [
+					{ id: "listening", title: "Listening", clips: [] },
+					{ id: "vocab-grammar", title: "G&V", questions: [] },
+					{ id: "reading", title: "Reading", passages: [] },
+					{
+						id: "writing",
+						title: "Writing",
+						promptTitle: "Email to a friend",
+						promptBody: "Invite your friend to a weekend picnic in the park.",
+						minWords: 80,
+						maxWords: 120,
+					},
+					{ id: "speaking", title: "Speaking", tasks: [] },
+				],
+			},
+		});
+		stubFetch((url, method) => (isGet(url, method) ? sub : undefined));
+		renderPanel();
+		await screen.findByTestId("placement-submission-panel");
+
+		const card = screen.getByTestId("placement-writing-prompt-card");
+		expect(
+			within(card).getByTestId("placement-writing-prompt-title").textContent,
+		).toBe("Email to a friend");
+		expect(
+			within(card).getByTestId("placement-writing-prompt-text").textContent,
+		).toBe("Invite your friend to a weekend picnic in the park.");
+		expect(
+			within(card).getByTestId("placement-writing-prompt-min-words")
+				.textContent,
+		).toContain("Tối thiểu 80 từ");
+
+		const toggleBtn = within(card).getByTestId(
+			"placement-writing-prompt-toggle",
+		);
+		expect(toggleBtn.getAttribute("aria-expanded")).toBe("true");
+
+		// Thu gọn
+		fireEvent.click(toggleBtn);
+		expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
+		expect(screen.queryByTestId("placement-writing-prompt-body")).toBeNull();
+
+		// Mở rộng lại
+		fireEvent.click(toggleBtn);
+		expect(toggleBtn.getAttribute("aria-expanded")).toBe("true");
+		expect(
+			within(card).getByTestId("placement-writing-prompt-title").textContent,
+		).toBe("Email to a friend");
+	});
+
+	it("Writing Collapsible Prompt Card: hiển thị fallback khi snapshot cũ không có đề bài (LMS-FB-17)", async () => {
+		const sub = makeSub({
+			snapshot: {
+				version: 1,
+				bands: [BAND],
+				parts: [
+					{ id: "listening", title: "Listening", clips: [] },
+					{ id: "vocab-grammar", title: "G&V", questions: [] },
+					{ id: "reading", title: "Reading", passages: [] },
+					{
+						id: "writing",
+						title: "Writing",
+						promptTitle: "",
+						promptBody: "   ",
+						minWords: 0,
+						maxWords: 0,
+					},
+					{ id: "speaking", title: "Speaking", tasks: [] },
+				],
+			},
+		});
+		stubFetch((url, method) => (isGet(url, method) ? sub : undefined));
+		renderPanel();
+		await screen.findByTestId("placement-submission-panel");
+
+		const card = screen.getByTestId("placement-writing-prompt-card");
+		expect(
+			within(card).getByTestId("placement-writing-prompt-empty").textContent,
+		).toContain("Chưa có nội dung đề bài trong bản ghi");
+		expect(
+			within(card).queryByTestId("placement-writing-prompt-min-words"),
+		).toBeNull();
+	});
 });
 
 describe("PlacementSubmissionPanel — Auto-Save & Draft Persistence (#1181)", () => {
@@ -2414,5 +2503,105 @@ describe("PlacementSubmissionPanel — Auto-Save & Draft Persistence (#1181)", (
 			"Xung đột phiên bản",
 		);
 		expect(screen.getByTestId("autosave-reload-btn")).toBeTruthy();
+	});
+
+	it("tích hợp LMS-FB-17 + LMS-FB-19: thu gọn/mở rộng Prompt Card không kích hoạt auto-save, trong khi chỉnh điểm tổng Writing & lỗi Writing vẫn auto-save đúng", async () => {
+		const draftCalls: Array<{ url: string; method: string; body: unknown }> =
+			[];
+		let version = 0;
+		const sub = makeSub({
+			id: "sub-prompt-autosave",
+			draftVersion: 0,
+			draftJson: null,
+			aiStatus: "drafted",
+			aiDraftedAt: "2026-12-11T05:00:00.000Z",
+			aiWriting: {
+				errors: [err("w1", "goes", { correction: "went" })],
+			},
+		});
+		stubFetch((url, method, body) => {
+			if (isGet(url, method)) return sub;
+			if (url.endsWith("/placement-submission/draft") && method === "PATCH") {
+				draftCalls.push({ url, method, body });
+				version += 1;
+				const resp: PlacementSubmissionDraftResponse = {
+					submissionId: sub.id,
+					draftJson: (
+						body as { draft: PlacementSubmissionDraftResponse["draftJson"] }
+					).draft,
+					draftVersion: version,
+					draftUpdatedAt: "2026-12-11T06:45:00.000Z",
+				};
+				return new Response(JSON.stringify(resp), {
+					status: 200,
+					headers: { "content-type": "application/json" },
+				});
+			}
+			return undefined;
+		});
+
+		renderPanel();
+		await screen.findByTestId("placement-submission-panel");
+
+		// Prompt Card hiển thị đầy đủ cùng lúc với Save Status Badge
+		const promptCard = screen.getByTestId("placement-writing-prompt-card");
+		expect(
+			within(promptCard).getByTestId("placement-writing-prompt-title")
+				.textContent,
+		).toBe("Email");
+		expect(screen.getByTestId("grading-autosave-badge").textContent).toContain(
+			"Chưa có thay đổi",
+		);
+
+		vi.useFakeTimers();
+
+		// Thu gọn & mở rộng Prompt Card không được kích hoạt auto-save
+		const toggleBtn = within(promptCard).getByTestId(
+			"placement-writing-prompt-toggle",
+		);
+		fireEvent.click(toggleBtn);
+		expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(1_600);
+		});
+		expect(draftCalls).toHaveLength(0);
+		expect(screen.getByTestId("grading-autosave-badge").textContent).toContain(
+			"Chưa có thay đổi",
+		);
+
+		// Chỉnh điểm tổng Writing (IeltsSkillGradingSection.onOverallChange) -> kích hoạt auto-save
+		setBandInput("writing-overall-input", "7");
+		// Xoá lỗi Writing (PlacementErrorHighlighter.onChange) -> kích hoạt auto-save với writingErrors rỗng
+		fireEvent.click(screen.getAllByLabelText("Xoá lỗi 1")[0] as HTMLElement);
+		expect(screen.getByTestId("grading-autosave-badge").textContent).toContain(
+			"Chưa lưu...",
+		);
+
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(1_500);
+		});
+
+		expect(draftCalls).toHaveLength(1);
+		expect(draftCalls[0]?.body).toMatchObject({
+			expectedDraftVersion: 0,
+			draft: expect.objectContaining({
+				writingScore: 7,
+				writingErrors: [],
+			}),
+		});
+		expect(screen.getByTestId("grading-autosave-badge").textContent).toMatch(
+			/Đã lưu lúc \d{2}:\d{2}/,
+		);
+
+		// Mở rộng lại Prompt Card vẫn giữ nguyên nội dung đề bài & điểm vừa nhập
+		fireEvent.click(toggleBtn);
+		expect(toggleBtn.getAttribute("aria-expanded")).toBe("true");
+		expect(
+			within(promptCard).getByTestId("placement-writing-prompt-text")
+				.textContent,
+		).toBe("Write");
+		expect(
+			(screen.getByTestId("writing-overall-input") as HTMLInputElement).value,
+		).toBe("7.0");
 	});
 });

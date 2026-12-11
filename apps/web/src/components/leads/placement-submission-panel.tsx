@@ -12,6 +12,7 @@ import {
 	PLACEMENT_SPEAKING_RUBRIC,
 	PLACEMENT_TEACHER_FEEDBACK_MAX,
 	PLACEMENT_WRITING_RUBRIC,
+	type PlacementPublishedWritingPart,
 	type PlacementSpeakingCriterionComments,
 	type PlacementSpeakingError,
 	type PlacementSubmissionDetail,
@@ -22,7 +23,13 @@ import {
 	type PlacementWritingError,
 	placementSubmissionDraftDataSchema,
 } from "@teacher-os/api/placement-test-contracts";
-import { FileDown, RefreshCw } from "lucide-react";
+import {
+	ChevronDown,
+	ChevronUp,
+	FileDown,
+	FileText,
+	RefreshCw,
+} from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -637,6 +644,7 @@ function PlacementSubmissionBody({
 	const [mediaError, setMediaError] = useState<string | null>(null);
 	const [mediaRetryTick, setMediaRetryTick] = useState(0);
 	const [copiedZalo, setCopiedZalo] = useState(false);
+	const [writingPromptOpen, setWritingPromptOpen] = useState(true);
 	const [exportingPdf, setExportingPdf] = useState(false);
 	const exportingPdfRef = useRef(false);
 
@@ -1227,74 +1235,180 @@ function PlacementSubmissionBody({
 			/>
 
 			{/* Writing */}
-			<section
-				aria-labelledby="placement-writing-heading"
-				className="flex flex-col gap-4 rounded-xl border border-border bg-card p-4"
-			>
-				<div className="flex flex-wrap items-center justify-between gap-2">
-					<div className="flex flex-wrap items-center gap-2">
-						<h5
-							id="placement-writing-heading"
-							data-testid="placement-writing-heading"
-							className="font-semibold text-base text-foreground tracking-tight"
-						>
-							<span className="mr-1.5 font-normal text-muted-foreground text-sm">
-								Phần 4
-							</span>
-							Writing
-						</h5>
-						<PlacementBandBadge
-							testId="placement-writing-band-badge"
-							done={writingScore !== null}
-						>
-							{writingScore !== null
-								? `Band ${formatBand(writingScore)}/9 • ${previewFinal.writingPct ?? 0}%`
-								: "Chưa chấm"}
-						</PlacementBandBadge>
-					</div>
-					<span
-						data-testid="placement-writing-word-count"
-						className="rounded-md bg-muted px-2 py-0.5 font-mono text-muted-foreground text-xs"
+			{(() => {
+				const writingPart = Array.isArray(submission.snapshot?.parts)
+					? submission.snapshot.parts.find(
+							(part): part is PlacementPublishedWritingPart =>
+								part?.id === "writing",
+						)
+					: undefined;
+				const writingPromptTitle = writingPart?.promptTitle?.trim() ?? "";
+				const writingPromptBody = writingPart?.promptBody?.trim() ?? "";
+				const writingMinWords =
+					typeof writingPart?.minWords === "number" && writingPart.minWords > 0
+						? writingPart.minWords
+						: null;
+				const writingMaxWords =
+					typeof writingPart?.maxWords === "number" && writingPart.maxWords > 0
+						? writingPart.maxWords
+						: null;
+				const hasWritingPrompt =
+					writingPromptTitle.length > 0 || writingPromptBody.length > 0;
+				return (
+					<section
+						aria-labelledby="placement-writing-heading"
+						className="flex flex-col gap-4 rounded-xl border border-border bg-card p-4"
 					>
-						{submission.writingWordCount} từ
-					</span>
-				</div>
-				<div className="grid @3xl:grid-cols-[minmax(0,1fr)_minmax(0,20rem)] @4xl:grid-cols-[minmax(0,1fr)_minmax(0,24rem)] grid-cols-1 gap-4">
-					<div className="flex min-w-0 flex-col gap-3">
-						<PlacementErrorHighlighter
-							skill="writing"
-							text={submission.writingText}
-							emptyText="(Học viên không nhập bài viết)"
-							errors={writingErrors}
-							onChange={(next) => {
-								const normalized = normalizePlacementErrorsForSkill(
-									next,
-									"writing",
-								);
-								setWritingErrors(normalized);
-								touchAndAutoSave({ writingErrors: normalized });
-							}}
-						/>
-					</div>
-					<div className="flex min-w-0 flex-col gap-2">
-						<IeltsSkillGradingSection
-							key={formEpoch}
-							skill="writing"
-							criteria={PLACEMENT_WRITING_RUBRIC}
-							rubric={writingRubric}
-							criterionComments={writingCriterionComments}
-							overall={writingScore}
-							overallLabel="Điểm tổng Writing (IELTS Band)"
-							onCriterionChange={handleWritingCriterionChange}
-							onCriterionCommentChange={handleWritingCriterionCommentChange}
-							onOverallChange={(next) => {
-								setWritingScore(next);
-								touchAndAutoSave({ writingScore: next });
-							}}
-						/>
-					</div>
-				</div>
-			</section>
+						<div className="flex flex-wrap items-center justify-between gap-2">
+							<div className="flex flex-wrap items-center gap-2">
+								<h5
+									id="placement-writing-heading"
+									data-testid="placement-writing-heading"
+									className="font-semibold text-base text-foreground tracking-tight"
+								>
+									<span className="mr-1.5 font-normal text-muted-foreground text-sm">
+										Phần 4
+									</span>
+									Writing
+								</h5>
+								<PlacementBandBadge
+									testId="placement-writing-band-badge"
+									done={writingScore !== null}
+								>
+									{writingScore !== null
+										? `Band ${formatBand(writingScore)}/9 • ${previewFinal.writingPct ?? 0}%`
+										: "Chưa chấm"}
+								</PlacementBandBadge>
+							</div>
+							<span
+								data-testid="placement-writing-word-count"
+								className="rounded-md bg-muted px-2 py-0.5 font-mono text-muted-foreground text-xs"
+							>
+								{submission.writingWordCount} từ
+							</span>
+						</div>
+
+						{/* Collapsible Prompt Card — ghim ngay đầu khu vực chấm Writing (LMS-FB-17 / #1179) */}
+						<div
+							data-testid="placement-writing-prompt-card"
+							className="rounded-lg border border-border bg-muted/30"
+						>
+							<div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
+								<div className="flex flex-wrap items-center gap-2">
+									<FileText
+										aria-hidden="true"
+										className="size-4 shrink-0 text-muted-foreground"
+									/>
+									<span className="font-semibold text-foreground text-xs uppercase tracking-wider">
+										Đề bài Writing
+									</span>
+									{writingMinWords !== null && (
+										<span
+											data-testid="placement-writing-prompt-min-words"
+											className="rounded bg-background px-1.5 py-0.5 font-mono text-muted-foreground text-xs ring-1 ring-border"
+										>
+											Tối thiểu {writingMinWords} từ
+											{writingMaxWords !== null &&
+											writingMaxWords > writingMinWords
+												? ` · tối đa ${writingMaxWords} từ`
+												: ""}
+										</span>
+									)}
+								</div>
+								<button
+									type="button"
+									data-testid="placement-writing-prompt-toggle"
+									aria-expanded={writingPromptOpen}
+									onClick={() => setWritingPromptOpen((open) => !open)}
+									className="inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium text-muted-foreground text-xs transition-colors hover:bg-muted hover:text-foreground focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
+								>
+									{writingPromptOpen ? (
+										<>
+											Thu gọn
+											<ChevronUp aria-hidden="true" className="size-3.5" />
+										</>
+									) : (
+										<>
+											Mở rộng
+											<ChevronDown aria-hidden="true" className="size-3.5" />
+										</>
+									)}
+								</button>
+							</div>
+							{writingPromptOpen && (
+								<div
+									data-testid="placement-writing-prompt-body"
+									className="flex flex-col gap-1.5 border-border border-t px-3.5 py-3 text-sm"
+								>
+									{hasWritingPrompt ? (
+										<>
+											{writingPromptTitle && (
+												<p
+													data-testid="placement-writing-prompt-title"
+													className="font-medium text-foreground"
+												>
+													{writingPromptTitle}
+												</p>
+											)}
+											{writingPromptBody && (
+												<p
+													data-testid="placement-writing-prompt-text"
+													className="whitespace-pre-line text-foreground/90 leading-relaxed"
+												>
+													{writingPromptBody}
+												</p>
+											)}
+										</>
+									) : (
+										<p
+											data-testid="placement-writing-prompt-empty"
+											className="text-muted-foreground italic"
+										>
+											Chưa có nội dung đề bài trong bản ghi
+										</p>
+									)}
+								</div>
+							)}
+						</div>
+
+						<div className="grid @3xl:grid-cols-[minmax(0,1fr)_minmax(0,20rem)] @4xl:grid-cols-[minmax(0,1fr)_minmax(0,24rem)] grid-cols-1 gap-4">
+							<div className="flex min-w-0 flex-col gap-3">
+								<PlacementErrorHighlighter
+									skill="writing"
+									text={submission.writingText}
+									emptyText="(Học viên không nhập bài viết)"
+									errors={writingErrors}
+									onChange={(next) => {
+										const normalized = normalizePlacementErrorsForSkill(
+											next,
+											"writing",
+										);
+										setWritingErrors(normalized);
+										touchAndAutoSave({ writingErrors: normalized });
+									}}
+								/>
+							</div>
+							<div className="flex min-w-0 flex-col gap-2">
+								<IeltsSkillGradingSection
+									key={formEpoch}
+									skill="writing"
+									criteria={PLACEMENT_WRITING_RUBRIC}
+									rubric={writingRubric}
+									criterionComments={writingCriterionComments}
+									overall={writingScore}
+									overallLabel="Điểm tổng Writing (IELTS Band)"
+									onCriterionChange={handleWritingCriterionChange}
+									onCriterionCommentChange={handleWritingCriterionCommentChange}
+									onOverallChange={(next) => {
+										setWritingScore(next);
+										touchAndAutoSave({ writingScore: next });
+									}}
+								/>
+							</div>
+						</div>
+					</section>
+				);
+			})()}
 
 			{/* Speaking */}
 			<section

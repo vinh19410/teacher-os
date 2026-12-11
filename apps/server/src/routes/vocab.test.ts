@@ -333,6 +333,7 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 			{
 				deckId: "deck-1",
 				title: "Environment Vocab",
+				lessonNumber: null,
 				className: "IELTS 6.5",
 				source: "class",
 				groupId: null,
@@ -1103,6 +1104,7 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 		expect(indepOverviewDeck).toEqual({
 			deckId: "deck-indep-1",
 			title: "TOEIC 600 Independent",
+			lessonNumber: null,
 			className: "",
 			source: "suggested",
 			groupId: null,
@@ -1545,6 +1547,7 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 			{
 				deckId: "libdeck-366-1",
 				title: "Bài 1: Môi trường (15 từ)",
+				lessonNumber: null,
 				className: "IELTS Academic Reading",
 				source: "library",
 				groupId: null,
@@ -2113,6 +2116,78 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 			await libsql
 				.delete(schema.vocabDeck)
 				.where(eq(schema.vocabDeck.id, deckId));
+		}
+	});
+
+	test("LMS-FB-5 (#1178): GET /api/student/vocab/overview returns lessonNumber and orders decks by natural lesson order instead of createdAt", async () => {
+		const deckSpecs = [
+			{
+				id: "deck-fb5-18",
+				title: "Lesson 18 — Space",
+				lessonNumber: 18,
+				createdAt: new Date("2026-10-01T01:00:00Z"),
+			},
+			{
+				id: "deck-fb5-08",
+				title: "Lesson 08 — Health",
+				lessonNumber: 8,
+				createdAt: new Date("2026-10-01T02:00:00Z"),
+			},
+			{
+				id: "deck-fb5-11",
+				title: "Lesson 11 — Cities",
+				lessonNumber: 11,
+				createdAt: new Date("2026-10-01T03:00:00Z"),
+			},
+			{
+				id: "deck-fb5-03",
+				title: "Lesson 03 — Travel",
+				lessonNumber: 3,
+				createdAt: new Date("2026-10-01T04:00:00Z"),
+			},
+			{
+				id: "deck-fb5-null-05",
+				title: "Lesson 05 — Nature",
+				lessonNumber: null,
+				createdAt: new Date("2026-10-01T00:30:00Z"),
+			},
+		];
+
+		await libsql.insert(schema.vocabDeck).values(
+			deckSpecs.map((spec) => ({
+				id: spec.id,
+				orgId: "org-1",
+				classId: "class-enrolled",
+				title: spec.title,
+				lessonNumber: spec.lessonNumber,
+				lang: "en",
+				createdAt: spec.createdAt,
+			})),
+		);
+
+		try {
+			const res = await app.request("/api/student/vocab/overview", {
+				headers: { "x-test-user": "studentA" },
+			});
+			expect(res.status).toBe(200);
+			const body = vocabOverviewSchema.parse(await res.json());
+			const fb5Decks = body.decks.filter((d) =>
+				d.deckId.startsWith("deck-fb5-"),
+			);
+			expect(fb5Decks.map((d) => d.deckId)).toEqual([
+				"deck-fb5-03",
+				"deck-fb5-08",
+				"deck-fb5-11",
+				"deck-fb5-18",
+				"deck-fb5-null-05",
+			]);
+			expect(fb5Decks.map((d) => d.lessonNumber)).toEqual([3, 8, 11, 18, null]);
+		} finally {
+			for (const spec of deckSpecs) {
+				await libsql
+					.delete(schema.vocabDeck)
+					.where(eq(schema.vocabDeck.id, spec.id));
+			}
 		}
 	});
 });
