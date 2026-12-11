@@ -24,6 +24,7 @@ export interface McpVocabCatalog {
 		translation: string;
 		example: string;
 		synonyms: string;
+		paraphrasePairs: string;
 	};
 	csv: {
 		headers: readonly string[];
@@ -71,6 +72,8 @@ export function buildVocabCatalog(): McpVocabCatalog {
 			example: "Optional English example sentence (max 1000 chars)",
 			synonyms:
 				"Optional list of up to 10 synonyms (each 1..100 chars; comma/semicolon-separated in CSV)",
+			paraphrasePairs:
+				"Optional list of up to 8 IELTS paraphrase pairs { source, target, note? } (source/target 1..160 chars, optional note 1..120 chars; in CSV use 'source ⇄ target [note]' separated by ';' or newline, or JSON array)",
 		},
 		csv: {
 			headers: [
@@ -84,6 +87,7 @@ export function buildVocabCatalog(): McpVocabCatalog {
 				"Vietnamese",
 				"Example",
 				"Synonyms",
+				"Paraphrase Pairs",
 			],
 			acceptedAliases: {
 				lesson: ["lesson", "buổi", "buoi"],
@@ -101,6 +105,14 @@ export function buildVocabCatalog(): McpVocabCatalog {
 				],
 				example: ["example", "ví dụ", "vi du", "sentence"],
 				synonyms: ["synonyms", "synonym", "từ đồng nghĩa", "tu dong nghia"],
+				paraphrasePairs: [
+					"paraphrase pairs",
+					"paraphrase_pairs",
+					"paraphrases",
+					"paraphrase",
+					"cặp paraphrase",
+					"cap paraphrase",
+				],
 			},
 			sampleCsv: COMPACT_SAMPLE_CSV,
 		},

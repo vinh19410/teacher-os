@@ -1,7 +1,9 @@
 import {
+	deserializeVocabParaphrasePairs,
 	deserializeVocabSynonyms,
 	normalizeVocabGroupName,
 	RESERVED_LIBRARY_ID_PREFIX_REGEX,
+	serializeVocabParaphrasePairs,
 	serializeVocabSynonyms,
 	VOCAB_CSV_IMPORT_MAX_DECKS,
 	VOCAB_CSV_IMPORT_MAX_WORDS_PER_REQUEST,
@@ -12,6 +14,7 @@ import {
 	type VocabDeckBulkGroupResponse,
 	type VocabDeckCsvImportItem,
 	type VocabEntryType,
+	type VocabParaphrasePair,
 	type VocabTeacherWord,
 	type VocabWordImportItem,
 	type VocabWordUpsertInput,
@@ -96,6 +99,7 @@ export interface VocabDeckWordView {
 	translation: string;
 	example: string | null;
 	synonyms: string[];
+	paraphrasePairs: VocabParaphrasePair[];
 	sortOrder: number;
 	hasAudio: boolean;
 	hasImage: boolean;
@@ -157,6 +161,7 @@ export interface VocabBankWordUpsertResult {
 	translation: string;
 	example: string | null;
 	synonyms: string[];
+	paraphrasePairs: VocabParaphrasePair[];
 	sortOrder: number;
 	hasAudio: boolean;
 	hasImage: boolean;
@@ -546,6 +551,7 @@ export async function getVocabDeckWords(
 			imageKey: vocabWord.imageKey,
 			imageUrl: vocabWord.imageUrl,
 			synonyms: vocabWord.synonyms,
+			paraphrasePairs: vocabWord.paraphrasePairs,
 			sortOrder: vocabWord.sortOrder,
 		})
 		.from(vocabWord)
@@ -572,6 +578,7 @@ export async function getVocabDeckWords(
 			imageKey: w.imageKey ?? null,
 			imageUrl: w.imageUrl ?? null,
 			synonyms: deserializeVocabSynonyms(w.synonyms),
+			paraphrasePairs: deserializeVocabParaphrasePairs(w.paraphrasePairs),
 			sortOrder: w.sortOrder,
 		})),
 	};
@@ -798,6 +805,7 @@ export async function getVocabDeckDetail(
 				imageKey: vocabWord.imageKey,
 				imageUrl: vocabWord.imageUrl,
 				synonyms: vocabWord.synonyms,
+				paraphrasePairs: vocabWord.paraphrasePairs,
 				sortOrder: vocabWord.sortOrder,
 			})
 			.from(vocabWord)
@@ -830,6 +838,7 @@ export async function getVocabDeckDetail(
 		translation: w.translation,
 		example: w.example ?? null,
 		synonyms: deserializeVocabSynonyms(w.synonyms),
+		paraphrasePairs: deserializeVocabParaphrasePairs(w.paraphrasePairs),
 		sortOrder: w.sortOrder,
 		hasAudio: Boolean(w.audioKey || w.audioUrl),
 		hasImage: Boolean(w.imageKey || w.imageUrl),
@@ -993,6 +1002,7 @@ export async function importVocabDecks(
 			translation: item.translation,
 			example: normalizeOptionalText(item.example),
 			synonyms: serializeVocabSynonyms(item.synonyms),
+			paraphrasePairs: serializeVocabParaphrasePairs(item.paraphrasePairs),
 			sortOrder: wordIdx,
 			createdAt: deckNow,
 			updatedAt: deckNow,
@@ -1068,6 +1078,7 @@ export async function appendVocabWords(
 		translation: item.translation,
 		example: normalizeOptionalText(item.example),
 		synonyms: serializeVocabSynonyms(item.synonyms),
+		paraphrasePairs: serializeVocabParaphrasePairs(item.paraphrasePairs),
 		sortOrder: startSortOrder + idx,
 		createdAt: now,
 		updatedAt: now,
@@ -1457,6 +1468,7 @@ export async function upsertVocabWordReplace(
 					translation: input.translation,
 					example: normalizeOptionalText(input.example),
 					synonyms: serializeVocabSynonyms(input.synonyms),
+					paraphrasePairs: serializeVocabParaphrasePairs(input.paraphrasePairs),
 					sortOrder: input.sortOrder,
 					updatedAt: now,
 				})
@@ -1476,6 +1488,7 @@ export async function upsertVocabWordReplace(
 		translation: input.translation,
 		example: normalizeOptionalText(input.example),
 		synonyms: serializeVocabSynonyms(input.synonyms),
+		paraphrasePairs: serializeVocabParaphrasePairs(input.paraphrasePairs),
 		sortOrder: input.sortOrder,
 		createdAt: now,
 		updatedAt: now,
@@ -1501,6 +1514,7 @@ export async function upsertBankVocabWord(
 		translation?: string;
 		example?: string | null;
 		synonyms?: string[];
+		paraphrasePairs?: VocabParaphrasePair[];
 		sortOrder?: number;
 	},
 	now: Date = new Date(),
@@ -1537,6 +1551,7 @@ export async function upsertBankVocabWord(
 				imageKey: vocabWord.imageKey,
 				imageUrl: vocabWord.imageUrl,
 				synonyms: vocabWord.synonyms,
+				paraphrasePairs: vocabWord.paraphrasePairs,
 				sortOrder: vocabWord.sortOrder,
 			})
 			.from(vocabWord)
@@ -1595,6 +1610,12 @@ export async function upsertBankVocabWord(
 			updates.synonyms = serializeVocabSynonyms(input.synonyms);
 			changed = true;
 		}
+		if (input.paraphrasePairs !== undefined) {
+			updates.paraphrasePairs = serializeVocabParaphrasePairs(
+				input.paraphrasePairs,
+			);
+			changed = true;
+		}
 		if (input.sortOrder !== undefined) {
 			updates.sortOrder = input.sortOrder;
 			changed = true;
@@ -1620,6 +1641,10 @@ export async function upsertBankVocabWord(
 
 		const nextSynonymsRaw =
 			updates.synonyms !== undefined ? updates.synonyms : existing.synonyms;
+		const nextParaphrasePairsRaw =
+			updates.paraphrasePairs !== undefined
+				? updates.paraphrasePairs
+				: existing.paraphrasePairs;
 
 		return {
 			ok: true,
@@ -1637,6 +1662,9 @@ export async function upsertBankVocabWord(
 						? updates.example
 						: (existing.example ?? null),
 				synonyms: deserializeVocabSynonyms(nextSynonymsRaw),
+				paraphrasePairs: deserializeVocabParaphrasePairs(
+					nextParaphrasePairsRaw,
+				),
 				sortOrder: updates.sortOrder ?? existing.sortOrder,
 				hasAudio: Boolean(existing.audioKey || existing.audioUrl),
 				hasImage: Boolean(existing.imageKey || existing.imageUrl),
@@ -1679,6 +1707,9 @@ export async function upsertBankVocabWord(
 	const pos = normalizeOptionalText(input.pos);
 	const example = normalizeOptionalText(input.example);
 	const serializedSynonyms = serializeVocabSynonyms(input.synonyms);
+	const serializedParaphrasePairs = serializeVocabParaphrasePairs(
+		input.paraphrasePairs,
+	);
 
 	await db.batch([
 		db.insert(vocabWord).values({
@@ -1691,6 +1722,7 @@ export async function upsertBankVocabWord(
 			translation,
 			example,
 			synonyms: serializedSynonyms,
+			paraphrasePairs: serializedParaphrasePairs,
 			sortOrder,
 			createdAt: now,
 			updatedAt: now,
@@ -1714,6 +1746,9 @@ export async function upsertBankVocabWord(
 			translation,
 			example,
 			synonyms: deserializeVocabSynonyms(serializedSynonyms),
+			paraphrasePairs: deserializeVocabParaphrasePairs(
+				serializedParaphrasePairs,
+			),
 			sortOrder,
 			hasAudio: false,
 			hasImage: false,

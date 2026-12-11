@@ -202,6 +202,7 @@ export function VocabDeckEditorDialog({
 				imageKey: null,
 				imageUrl: null,
 				synonyms: [],
+				paraphrasePairs: [],
 				sortOrder: prev.length,
 			},
 		]);
@@ -232,6 +233,7 @@ export function VocabDeckEditorDialog({
 					translation: row.translation,
 					example: cleanExample.length > 0 ? cleanExample : null,
 					synonyms: row.synonyms ?? [],
+					paraphrasePairs: row.paraphrasePairs ?? [],
 					sortOrder: row.sortOrder,
 				},
 			};

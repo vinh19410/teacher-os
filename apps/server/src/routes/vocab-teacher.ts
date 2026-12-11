@@ -816,6 +816,7 @@ export function vocabTeacherRoutes(deps: {
 				imageKey: srcWord.imageKey ?? null,
 				imageUrl: srcWord.imageUrl ?? null,
 				synonyms: srcWord.synonyms ?? null,
+				paraphrasePairs: srcWord.paraphrasePairs ?? null,
 				sortOrder: srcWord.sortOrder,
 				createdAt: wordNow,
 				updatedAt: wordNow,

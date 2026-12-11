@@ -1,9 +1,16 @@
 import {
+	cleanVocabParaphraseText,
+	isSelfParaphrasePair,
+	normalizeVocabParaphrasePairs,
 	QUIZ_MEDIA_MAX_BYTES,
 	splitVocabSynonymsText,
+	VOCAB_PARAPHRASE_NOTE_MAX_LENGTH,
+	VOCAB_PARAPHRASE_PAIRS_MAX_COUNT,
+	VOCAB_PARAPHRASE_SIDE_MAX_LENGTH,
 	VOCAB_SYNONYM_MAX_LENGTH,
 	VOCAB_SYNONYMS_MAX_COUNT,
 	type VocabEntryType,
+	type VocabParaphrasePair,
 	type VocabTeacherWord,
 } from "@teacher-os/api/contracts";
 import {
@@ -20,6 +27,7 @@ import { MediaDropzone } from "@teacher-os/ui/components/quiz/media-dropzone";
 import {
 	ImagePlusIcon,
 	Loader2Icon,
+	PlusIcon,
 	SparklesIcon,
 	SquareIcon,
 	Trash2Icon,
@@ -121,6 +129,88 @@ function synonymsEqual(a: readonly string[], b: readonly string[]): boolean {
 	return a.every((val, idx) => val === b[idx]);
 }
 
+interface ParaphrasePairDraft {
+	key: string;
+	source: string;
+	target: string;
+	note: string;
+}
+
+function paraphrasePairsEqual(
+	a: readonly VocabParaphrasePair[],
+	b: readonly VocabParaphrasePair[],
+): boolean {
+	if (a.length !== b.length) return false;
+	return a.every((pair, idx) => {
+		const other = b[idx];
+		if (!other) return false;
+		return (
+			pair.source === other.source &&
+			pair.target === other.target &&
+			(pair.note ?? "") === (other.note ?? "")
+		);
+	});
+}
+
+function getParaphraseDraftError(draft: ParaphrasePairDraft): string | null {
+	const source = cleanVocabParaphraseText(draft.source);
+	const target = cleanVocabParaphraseText(draft.target);
+	const note = cleanVocabParaphraseText(draft.note);
+	if (source.length === 0 && target.length === 0 && note.length === 0) {
+		return null;
+	}
+	if (source.length === 0 || target.length === 0) {
+		return "Cần nhập đủ cả vế nguồn và vế đích.";
+	}
+	if (
+		source.length > VOCAB_PARAPHRASE_SIDE_MAX_LENGTH ||
+		target.length > VOCAB_PARAPHRASE_SIDE_MAX_LENGTH
+	) {
+		return `Mỗi vế tối đa ${VOCAB_PARAPHRASE_SIDE_MAX_LENGTH} ký tự.`;
+	}
+	if (isSelfParaphrasePair(source, target)) {
+		return "Hai vế paraphrase không được giống nhau.";
+	}
+	if (note.length > VOCAB_PARAPHRASE_NOTE_MAX_LENGTH) {
+		return `Ghi chú tối đa ${VOCAB_PARAPHRASE_NOTE_MAX_LENGTH} ký tự.`;
+	}
+	return null;
+}
+
+function extractParaphrasePairsFromDrafts(
+	drafts: readonly ParaphrasePairDraft[],
+): {
+	pairs: VocabParaphrasePair[];
+	errorsByKey: Record<string, string>;
+	firstError: string | null;
+} {
+	const errorsByKey: Record<string, string> = {};
+	let firstError: string | null = null;
+	const nonEmpty: VocabParaphrasePair[] = [];
+
+	for (const draft of drafts) {
+		const err = getParaphraseDraftError(draft);
+		if (err) {
+			errorsByKey[draft.key] = err;
+			if (!firstError) firstError = err;
+			continue;
+		}
+		const source = cleanVocabParaphraseText(draft.source);
+		const target = cleanVocabParaphraseText(draft.target);
+		if (source.length === 0 && target.length === 0) continue;
+		const note = cleanVocabParaphraseText(draft.note);
+		nonEmpty.push(
+			note.length > 0 ? { source, target, note } : { source, target },
+		);
+	}
+
+	return {
+		pairs: normalizeVocabParaphrasePairs(nonEmpty),
+		errorsByKey,
+		firstError,
+	};
+}
+
 function mergeSynonymDraft(
 	current: readonly string[],
 	draft: string,
@@ -185,6 +275,20 @@ export function VocabWordRow({
 }) {
 	const initialEntryType: VocabEntryType = row.entryType ?? "word";
 	const initialSynonyms = row.synonyms ?? [];
+	const initialParaphrasePairs = row.paraphrasePairs ?? [];
+	const paraphraseKeySeqRef = useRef(0);
+	const makeParaphraseDrafts = (
+		pairs: readonly VocabParaphrasePair[],
+	): ParaphrasePairDraft[] =>
+		pairs.map((pair) => {
+			paraphraseKeySeqRef.current += 1;
+			return {
+				key: `pp-${paraphraseKeySeqRef.current}`,
+				source: pair.source,
+				target: pair.target,
+				note: pair.note ?? "",
+			};
+		});
 	const [prevRow, setPrevRow] = useState(row);
 	const [entryType, setEntryType] = useState<VocabEntryType>(initialEntryType);
 	const [word, setWord] = useState(row.word);
@@ -194,6 +298,9 @@ export function VocabWordRow({
 	const [example, setExample] = useState(row.example ?? "");
 	const [synonyms, setSynonyms] = useState<string[]>(initialSynonyms);
 	const [synonymDraft, setSynonymDraft] = useState("");
+	const [paraphraseDrafts, setParaphraseDrafts] = useState<
+		ParaphrasePairDraft[]
+	>(() => makeParaphraseDrafts(initialParaphrasePairs));
 
 	const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
 	const [imageDragging, setImageDragging] = useState(false);
@@ -214,7 +321,11 @@ export function VocabWordRow({
 		row.pos !== prevRow.pos ||
 		row.translation !== prevRow.translation ||
 		row.example !== prevRow.example ||
-		!synonymsEqual(row.synonyms ?? [], prevRow.synonyms ?? [])
+		!synonymsEqual(row.synonyms ?? [], prevRow.synonyms ?? []) ||
+		!paraphrasePairsEqual(
+			row.paraphrasePairs ?? [],
+			prevRow.paraphrasePairs ?? [],
+		)
 	) {
 		setPrevRow(row);
 		setEntryType(row.entryType ?? "word");
@@ -225,6 +336,7 @@ export function VocabWordRow({
 		setExample(row.example ?? "");
 		setSynonyms(row.synonyms ?? []);
 		setSynonymDraft("");
+		setParaphraseDrafts(makeParaphraseDrafts(row.paraphrasePairs ?? []));
 	}
 
 	const isDraft = row.id.startsWith("draft-");
@@ -405,6 +517,42 @@ export function VocabWordRow({
 		setSynonyms((prev) => prev.filter((item) => item !== target));
 	};
 
+	const handleAddParaphraseDraft = () => {
+		if (paraphraseDrafts.length >= VOCAB_PARAPHRASE_PAIRS_MAX_COUNT) return;
+		paraphraseKeySeqRef.current += 1;
+		setParaphraseDrafts((prev) => [
+			...prev,
+			{
+				key: `pp-${paraphraseKeySeqRef.current}`,
+				source: "",
+				target: "",
+				note: "",
+			},
+		]);
+	};
+
+	const handleUpdateParaphraseDraft = (
+		key: string,
+		field: "source" | "target" | "note",
+		value: string,
+	) => {
+		setParaphraseDrafts((prev) =>
+			prev.map((item) =>
+				item.key === key ? { ...item, [field]: value } : item,
+			),
+		);
+	};
+
+	const handleRemoveParaphraseDraft = (key: string) => {
+		setParaphraseDrafts((prev) => prev.filter((item) => item.key !== key));
+	};
+
+	const evaluatedParaphrases =
+		extractParaphrasePairsFromDrafts(paraphraseDrafts);
+	const paraphraseChanged =
+		!paraphrasePairsEqual(evaluatedParaphrases.pairs, initialParaphrasePairs) ||
+		evaluatedParaphrases.firstError !== null;
+
 	const dirty =
 		entryType !== initialEntryType ||
 		word !== row.word ||
@@ -413,7 +561,8 @@ export function VocabWordRow({
 		translation !== row.translation ||
 		example !== (row.example ?? "") ||
 		!synonymsEqual(synonyms, initialSynonyms) ||
-		synonymDraft.trim().length > 0;
+		synonymDraft.trim().length > 0 ||
+		paraphraseChanged;
 
 	return (
 		<div
@@ -583,6 +732,120 @@ export function VocabWordRow({
 					placeholder="Nhập từ đồng nghĩa, nhấn Enter hoặc dấu phẩy (VD: tough, adaptable)"
 					className="mt-1"
 				/>
+			</div>
+
+			<div
+				data-testid={`vocab-paraphrase-section-${row.id}`}
+				className="space-y-2 border-border border-t pt-3"
+			>
+				<div className="flex flex-wrap items-center justify-between gap-2">
+					<span className="font-medium text-muted-foreground text-xs">
+						Cặp paraphrase IELTS ({paraphraseDrafts.length}/
+						{VOCAB_PARAPHRASE_PAIRS_MAX_COUNT})
+					</span>
+					<Button
+						type="button"
+						size="sm"
+						variant="outline"
+						data-testid={`vocab-add-paraphrase-${row.id}`}
+						disabled={
+							rowBusy ||
+							paraphraseDrafts.length >= VOCAB_PARAPHRASE_PAIRS_MAX_COUNT
+						}
+						onClick={handleAddParaphraseDraft}
+					>
+						<PlusIcon className="size-3" aria-hidden="true" />
+						Thêm cặp
+					</Button>
+				</div>
+				{paraphraseDrafts.length > 0 ? (
+					<div className="space-y-2">
+						{paraphraseDrafts.map((pair, idx) => {
+							const rowError = evaluatedParaphrases.errorsByKey[pair.key];
+							return (
+								<div
+									key={pair.key}
+									data-testid={`vocab-paraphrase-row-${row.id}-${idx}`}
+									className="space-y-1 rounded-md border border-border bg-muted/30 p-2"
+								>
+									<div className="grid grid-cols-1 items-center gap-2 sm:grid-cols-12">
+										<div className="sm:col-span-4">
+											<Input
+												aria-label={`Vế nguồn cặp paraphrase ${idx + 1}`}
+												data-testid={`vocab-paraphrase-source-${row.id}-${idx}`}
+												maxLength={VOCAB_PARAPHRASE_SIDE_MAX_LENGTH}
+												value={pair.source}
+												onChange={(e) =>
+													handleUpdateParaphraseDraft(
+														pair.key,
+														"source",
+														e.target.value,
+													)
+												}
+												placeholder="Vế nguồn (VD: increase sharply)"
+											/>
+										</div>
+										<div className="hidden text-center font-medium text-muted-foreground text-xs sm:col-span-1 sm:block">
+											<span aria-hidden="true">⇄</span>
+										</div>
+										<div className="sm:col-span-4">
+											<Input
+												aria-label={`Vế đích cặp paraphrase ${idx + 1}`}
+												data-testid={`vocab-paraphrase-target-${row.id}-${idx}`}
+												maxLength={VOCAB_PARAPHRASE_SIDE_MAX_LENGTH}
+												value={pair.target}
+												onChange={(e) =>
+													handleUpdateParaphraseDraft(
+														pair.key,
+														"target",
+														e.target.value,
+													)
+												}
+												placeholder="Vế đích (VD: surge)"
+											/>
+										</div>
+										<div className="flex items-center gap-1 sm:col-span-3">
+											<Input
+												aria-label={`Ghi chú cặp paraphrase ${idx + 1}`}
+												data-testid={`vocab-paraphrase-note-${row.id}-${idx}`}
+												maxLength={VOCAB_PARAPHRASE_NOTE_MAX_LENGTH}
+												value={pair.note}
+												onChange={(e) =>
+													handleUpdateParaphraseDraft(
+														pair.key,
+														"note",
+														e.target.value,
+													)
+												}
+												placeholder="Ghi chú (VD: Task 1)"
+											/>
+											<Button
+												type="button"
+												size="icon-sm"
+												variant="ghost"
+												aria-label={`Xoá cặp paraphrase ${idx + 1}`}
+												data-testid={`vocab-remove-paraphrase-${row.id}-${idx}`}
+												disabled={rowBusy}
+												onClick={() => handleRemoveParaphraseDraft(pair.key)}
+											>
+												<XIcon className="size-3.5" aria-hidden="true" />
+											</Button>
+										</div>
+									</div>
+									{rowError ? (
+										<p
+											role="alert"
+											data-testid={`vocab-paraphrase-error-${row.id}-${idx}`}
+											className="text-destructive text-xs"
+										>
+											{rowError}
+										</p>
+									) : null}
+								</div>
+							);
+						})}
+					</div>
+				) : null}
 			</div>
 
 			<div className="grid grid-cols-1 gap-3 border-border border-t pt-3 sm:grid-cols-2">
@@ -788,8 +1051,17 @@ export function VocabWordRow({
 				<Button
 					size="sm"
 					data-testid={`vocab-save-word-${row.id}`}
-					disabled={!dirty || rowBusy || word.trim().length === 0}
+					disabled={
+						!dirty ||
+						rowBusy ||
+						word.trim().length === 0 ||
+						evaluatedParaphrases.firstError !== null
+					}
 					onClick={() => {
+						if (evaluatedParaphrases.firstError) {
+							toast.error(evaluatedParaphrases.firstError);
+							return;
+						}
 						const finalSynonyms = commitSynonymDraft();
 						void onSave({
 							...row,
@@ -800,6 +1072,7 @@ export function VocabWordRow({
 							translation,
 							example: example.trim() ? example.trim() : null,
 							synonyms: finalSynonyms,
+							paraphrasePairs: evaluatedParaphrases.pairs,
 						});
 					}}
 				>

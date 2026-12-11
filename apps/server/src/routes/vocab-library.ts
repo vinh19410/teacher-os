@@ -1,4 +1,5 @@
 import {
+	deserializeVocabParaphrasePairs,
 	normalizeVocabGroupName,
 	VOCAB_ERROR_CODES,
 	vocabLibraryCloneSchema,
@@ -206,6 +207,7 @@ export function vocabLibraryRoutes(deps: { getDb(): Db }) {
 				sentenceEn: w.sentenceEn ?? null,
 				pictureUrl: w.pictureUrl ?? null,
 				audioUrl: w.audioUrl ?? null,
+				paraphrasePairs: deserializeVocabParaphrasePairs(w.paraphrasePairs),
 				sortOrder: w.sortOrder,
 			})),
 		});
@@ -466,6 +468,7 @@ export function vocabLibraryRoutes(deps: { getDb(): Db }) {
 				imageKey: null,
 				imageUrl: libWord.pictureUrl ?? null,
 				synonyms: null,
+				paraphrasePairs: libWord.paraphrasePairs ?? null,
 				sortOrder: libWord.sortOrder,
 				createdAt: wordNow,
 				updatedAt: wordNow,

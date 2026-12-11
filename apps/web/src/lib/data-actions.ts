@@ -13,6 +13,7 @@ import type {
 	SyllabusModuleContent,
 	VocabDeckCsvImportItem,
 	VocabEntryType,
+	VocabParaphrasePair,
 	VocabWordImportItem,
 } from "@teacher-os/api/contracts";
 import type { Scores, SyllabusLesson } from "./mock-data";
@@ -437,6 +438,7 @@ export type KernelAction =
 				translation?: string;
 				example?: string | null;
 				synonyms?: string[];
+				paraphrasePairs?: VocabParaphrasePair[];
 				sortOrder?: number;
 			};
 	  }
