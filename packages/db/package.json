@@ -13,7 +13,8 @@
 		"check-types": "tsc --noEmit",
 		"db:generate": "drizzle-kit generate",
 		"db:migrate:deploy": "drizzle-kit migrate",
-		"test": "vitest run"
+		"test": "vitest run",
+		"validate:study-packs": "tsx scripts/validate-study-pack-content.ts"
 	},
 	"dependencies": {
 		"@libsql/client": "catalog:",

@@ -30,6 +30,7 @@
 		"test:design-compare": "node --test scripts/design-compare.test.mjs",
 		"test:discord-changelog": "node --test scripts/notify-discord-changelog.test.mjs",
 		"test:e2e": "e2e run",
+		"validate:study-packs": "pnpm --filter @teacher-os/db validate:study-packs",
 		"design:compare": "node scripts/design-compare/capture.mjs"
 	},
 	"dependencies": {

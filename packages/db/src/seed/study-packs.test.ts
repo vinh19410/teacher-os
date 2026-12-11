@@ -11,6 +11,7 @@ import {
 	runSeedStudyPacksCli,
 } from "../../scripts/seed-study-packs";
 import * as schema from "../schema/index";
+import { validateStudyPackDirectory } from "./content-quality-gate";
 import {
 	EXPECTED_STUDY_PACK_COUNTS,
 	ensureStudyPacksSeeded,
@@ -141,7 +142,9 @@ describe("study-packs seed pipeline (#702)", () => {
 			const b01ProvRow = await client.execute(
 				"SELECT groups, source_url, source_checksum, content_version FROM study_pack_exercise WHERE id = 'sysex-first-step-gt2-b01';",
 			);
-			expect(b01ProvRow.rows[0]?.groups).toBe("[]");
+			expect(
+				JSON.parse(String(b01ProvRow.rows[0]?.groups ?? "[]")),
+			).toHaveLength(3);
 			expect(b01ProvRow.rows[0]?.source_url).toBeNull();
 			expect(b01ProvRow.rows[0]?.source_checksum).toBeNull();
 			expect(Number(b01ProvRow.rows[0]?.content_version)).toBe(1);
@@ -201,5 +204,13 @@ describe("study-packs seed pipeline (#702)", () => {
 		expect(
 			parseStudyPackArgs(["--d1", "--allow-prod", "--verify"]).allowProd,
 		).toBe(true);
+	});
+
+	it("passes Content Quality Gate (CQG-01..05) fail-closed across all 3 study packs (204 exercises)", () => {
+		const report = validateStudyPackDirectory();
+		expect(report.violations).toEqual([]);
+		expect(report.ok).toBe(true);
+		expect(report.packsChecked).toBe(EXPECTED_STUDY_PACK_COUNTS.pack);
+		expect(report.exercisesChecked).toBe(EXPECTED_STUDY_PACK_COUNTS.exercise);
 	});
 });
