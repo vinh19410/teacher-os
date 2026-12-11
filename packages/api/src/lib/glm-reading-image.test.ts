@@ -4,6 +4,7 @@ import {
 	buildReadingIllustrationPrompt,
 	buildSafeFallbackReadingPrompt,
 	GLM_READING_IMAGE_DEFAULT_SIZE,
+	GLM_READING_IMAGE_MAX_BYTES,
 	generateGlmReadingIllustration,
 	stripReadingTitlePrefix,
 } from "./glm-reading-image";
@@ -266,5 +267,36 @@ describe("glm-reading-image", () => {
 		} finally {
 			globalThis.fetch = originalFetch;
 		}
+	});
+
+	it("allows Reading illustrations between 5 MB and 10 MB (GLM_READING_IMAGE_MAX_BYTES)", async () => {
+		const bigPng = new Uint8Array(6 * 1024 * 1024);
+		bigPng.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+		expect(bigPng.byteLength).toBeLessThan(GLM_READING_IMAGE_MAX_BYTES);
+
+		const bigFetch: typeof fetch = async (input) => {
+			const url = typeof input === "string" ? input : input.toString();
+			if (url.endsWith("/images/generations")) {
+				return new Response(
+					JSON.stringify({
+						data: [{ url: "https://sfile.chatglm.cn/generated/big-hd.png" }],
+					}),
+					{ status: 200 },
+				);
+			}
+			return new Response(bigPng, {
+				status: 200,
+				headers: {
+					"Content-Type": "image/png",
+					"Content-Length": String(bigPng.byteLength),
+				},
+			});
+		};
+
+		const res = await generateGlmReadingIllustration(
+			{ title: "HD Reading" },
+			{ apiKey: "glm-secret", fetchImpl: bigFetch },
+		);
+		expect(res.bytes.byteLength).toBe(bigPng.byteLength);
 	});
 });

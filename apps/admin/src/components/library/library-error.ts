@@ -62,10 +62,28 @@ const CODE_MESSAGES: Record<string, string> = {
 		"Bài tập vừa được cập nhật bởi phiên khác — vui lòng tải lại để xem bản mới nhất.",
 };
 
+const IMAGE_GEN_DETAIL_CODES = new Set<string>([
+	EXERCISE_IMAGE_ERROR_CODES.GEN_FAILED,
+	EXERCISE_IMAGE_ERROR_CODES.GEN_RATE_LIMITED,
+	EXERCISE_IMAGE_ERROR_CODES.GEN_TIMEOUT,
+]);
+
 export function libraryErrorMessage(error: unknown): string {
 	if (isHttpError(error)) {
 		if (error.code && Object.hasOwn(CODE_MESSAGES, error.code)) {
-			return CODE_MESSAGES[error.code] ?? fallbackByStatus(error.status);
+			const base = CODE_MESSAGES[error.code] ?? fallbackByStatus(error.status);
+			const detail = error.serverMessage?.replace(/\s+/g, " ").trim();
+			if (
+				detail &&
+				IMAGE_GEN_DETAIL_CODES.has(error.code) &&
+				detail !== error.code &&
+				detail.toLowerCase() !== "image generation failed"
+			) {
+				const clipped =
+					detail.length > 240 ? `${detail.slice(0, 239).trimEnd()}…` : detail;
+				return `${base} (${clipped})`;
+			}
+			return base;
 		}
 		return fallbackByStatus(error.status);
 	}

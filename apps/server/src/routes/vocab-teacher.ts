@@ -28,7 +28,10 @@ import {
 	vocabWordRemoveSchema,
 	vocabWordUpsertSchema,
 } from "@teacher-os/api/contracts";
-import { GlmVocabImageError } from "@teacher-os/api/lib/glm-vocab-image";
+import {
+	GlmVocabImageError,
+	redactUrlQuery,
+} from "@teacher-os/api/lib/glm-vocab-image";
 import {
 	libraryAudioExtensionMatches,
 	matchesLibraryAudioMagic,
@@ -2716,6 +2719,13 @@ export function vocabTeacherRoutes(deps: {
 				c.req.raw.signal,
 			);
 		} catch (error) {
+			const rawErrMsg = error instanceof Error ? error.message : String(error);
+			console.error("[vocab-teacher] vocab image generation failed", {
+				wordId,
+				code: error instanceof GlmVocabImageError ? error.code : "UNKNOWN",
+				status: error instanceof GlmVocabImageError ? error.status : undefined,
+				message: redactUrlQuery(rawErrMsg).slice(0, 300),
+			});
 			if (error instanceof GlmVocabImageError) {
 				const status =
 					error.code === VOCAB_ERROR_CODES.IMAGE_GEN_RATE_LIMITED
