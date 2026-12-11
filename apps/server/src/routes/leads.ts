@@ -1,3 +1,4 @@
+import { placementCommentSuggestInputSchema } from "@teacher-os/api/contracts";
 import {
 	LEAD_PAGE_SIZE,
 	LEAD_STATUSES,
@@ -11,12 +12,18 @@ import {
 	placementTeacherGradeSchema,
 } from "@teacher-os/api/placement-test-contracts";
 import type { Mailer } from "@teacher-os/auth/mail/mailer";
-import { canAccessFinance } from "@teacher-os/auth/role";
+import { canAccessFinance, canPublishGrade } from "@teacher-os/auth/role";
 import { lead } from "@teacher-os/db/schema/lead";
 import { placementTestSubmission } from "@teacher-os/db/schema/placement-test";
 import { and, count, desc, eq, inArray, sql } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import type { Db, KernelCtx } from "../app";
+import {
+	type CommentSuggestionRateLimiter,
+	createCommentSuggestionRateLimiter,
+} from "../lib/comment-suggestion/rate-limit";
+import { suggestPlacementCommentResponse } from "../lib/comment-suggestion/service";
+import type { CommentSuggester } from "../lib/comment-suggestion/suggester";
 import type { MediaStore } from "../lib/media-store";
 import type { PlacementAiGrader } from "../lib/placement-ai/grader";
 import {
@@ -36,6 +43,10 @@ export interface LeadRouteDeps {
 	getMediaStore?(): MediaStore | undefined;
 	/** #730: grader nháp AI placement (vắng → retry trả 503). */
 	getPlacementAiGrader?(): PlacementAiGrader | undefined;
+	/** #1180: gợi ý nhận xét tổng quan AI on-demand (zero DB mutation). */
+	getCommentSuggester?(): CommentSuggester | undefined;
+	commentSuggestionRateLimiter?: CommentSuggestionRateLimiter;
+	now?: () => Date;
 	runInBackground?(promise: Promise<unknown>): void;
 	/** #730: gửi link kết quả cho học viên khi chốt (vắng → `skipped`). */
 	mailer?: Mailer;
@@ -51,8 +62,19 @@ export interface LeadRouteDeps {
  * bootstrap, và tự gắn role gate `canAccessFinance(ctx.role)`. Lead org khác ⇒ 404.
  * Response KHÔNG trả `ipHash` hay `uploadTokenHash`.
  */
-export function leadRoutes(deps: LeadRouteDeps) {
+export function leadRoutes(
+	deps: LeadRouteDeps,
+	options?: {
+		commentSuggestionRateLimiter?: CommentSuggestionRateLimiter;
+	},
+) {
 	const routes = new Hono<Env>();
+	const commentSuggestionRateLimiter =
+		options?.commentSuggestionRateLimiter ??
+		deps.commentSuggestionRateLimiter ??
+		createCommentSuggestionRateLimiter({
+			now: deps.now ? () => deps.now?.().getTime() ?? Date.now() : undefined,
+		});
 
 	routes.use("*", async (c, next) => {
 		const ctx = c.get("kernelCtx");
@@ -326,6 +348,65 @@ export function leadRoutes(deps: LeadRouteDeps) {
 			loaded.sub,
 		);
 	});
+
+	/**
+	 * #1180: gợi ý nhận xét tổng quan AI on-demand cho bài Placement (zero DB mutation).
+	 */
+	routes.post(
+		"/:id/placement-submission/suggest-comment",
+		async (c: LeadContext) => {
+			const ctx = c.get("kernelCtx");
+			if (!ctx) return c.json({ error: "unauthorized" }, 401);
+			if (!canPublishGrade(ctx.role)) {
+				return c.json(
+					{ error: "placement-forbidden", code: "placement-forbidden" },
+					403,
+				);
+			}
+
+			let rawBody: unknown;
+			try {
+				rawBody = await c.req.raw.json();
+			} catch {
+				return c.json({ error: "invalid body" }, 400);
+			}
+			const parsedBody = placementCommentSuggestInputSchema.safeParse(rawBody);
+			if (!parsedBody.success) {
+				return c.json({ error: "invalid body" }, 400);
+			}
+
+			const loaded = await loadOwnedLeadAndLatestSubmission(
+				deps.getDb(),
+				ctx.orgId,
+				c.req.param("id") ?? "",
+			);
+			if (!loaded) {
+				return c.json({ error: "LEAD_NOT_FOUND", code: "LEAD_NOT_FOUND" }, 404);
+			}
+			if (!loaded.sub) {
+				return c.json(
+					{
+						error: "PLACEMENT_SUBMISSION_NOT_FOUND",
+						code: "PLACEMENT_SUBMISSION_NOT_FOUND",
+					},
+					404,
+				);
+			}
+
+			return suggestPlacementCommentResponse(
+				c,
+				{
+					getCommentSuggester: deps.getCommentSuggester,
+					commentSuggestionRateLimiter,
+				},
+				{
+					userId: ctx.userId,
+					sub: loaded.sub,
+					input: parsedBody.data,
+				},
+			);
+		},
+	);
 
 	routes.get("/:id/placement-submission/media", async (c: LeadContext) => {
 		const ctx = c.get("kernelCtx");

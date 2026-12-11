@@ -24,6 +24,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { QuizPaper, type QuizPaperDetail } from "./quiz-paper";
 import { questionChoiceRows } from "./quiz-question-item";
 import type { QuizReviewInfo } from "./quiz-review-item";
+import { StudyAnnotationProvider } from "./study-annotation-context";
 
 vi.mock("@teacher-os/ui/lib/quiz-instruction", { spy: true });
 
@@ -4551,5 +4552,101 @@ describe("QuizPaper — evidence highlights & navigation", () => {
 			/>,
 		);
 		expect(ieltsHtml).toContain("IELTS First Step");
+	});
+
+	it("DEFECT-W3-01: non-split passage inside StudyAnnotationProvider keeps 'Dẫn chứng đáp án' toggle and scrolls on activeEvidence", () => {
+		const origScroll = HTMLElement.prototype.scrollIntoView;
+		const scrollSpy = vi.fn();
+		HTMLElement.prototype.scrollIntoView = scrollSpy;
+
+		const evId = evidenceSpanId("passage", 0, 0);
+		const passageTargets = [
+			{
+				id: evId,
+				questionIndex: 0,
+				questionNumber: 1,
+				quote: "Solar panels reduce grid demand during peak afternoon hours.",
+				source: "passage" as const,
+			},
+		];
+		const part: QuizPart = {
+			id: "part-nonsplit-ev",
+			label: "Questions 1",
+			qStart: 1,
+			typeId: "mcq",
+			source: "group",
+			questions: [
+				{
+					q: 0,
+					number: 1,
+					stem: "When do solar panels reduce grid demand?",
+					opts: ["Afternoon", "Midnight"],
+					pin: null,
+					type: "mcq",
+				},
+			],
+		};
+		const detail = baseDetail({
+			skill: "reading",
+			passage:
+				"<p>Solar panels reduce grid demand during peak afternoon hours.</p>",
+		});
+
+		try {
+			const { container, getByTestId, rerender } = render(
+				<StudyAnnotationProvider mode="readonly">
+					<QuizPaper
+						detail={detail}
+						parts={[part]}
+						answers={{ 0: "A" }}
+						onAnswer={vi.fn()}
+						currentQuestion={null}
+						mode="review"
+						passageEvidenceTargets={passageTargets}
+						activeEvidence={null}
+					/>
+				</StudyAnnotationProvider>,
+			);
+
+			const toggleBtn = getByTestId("toggle-evidence-highlights");
+			expect(toggleBtn.textContent).toContain("Dẫn chứng đáp án");
+			expect(toggleBtn.getAttribute("aria-pressed")).toBe("true");
+			expect(container.querySelectorAll("mark.evidence-hl")).toHaveLength(1);
+
+			fireEvent.click(toggleBtn);
+			expect(toggleBtn.getAttribute("aria-pressed")).toBe("false");
+			expect(container.querySelectorAll("mark.evidence-hl")).toHaveLength(0);
+
+			const focus: ActiveEvidenceFocus = {
+				id: evId,
+				source: "passage",
+				questionIndex: 0,
+				quote: "Solar panels reduce grid demand during peak afternoon hours.",
+				scrollSeq: 1,
+			};
+			rerender(
+				<StudyAnnotationProvider mode="readonly">
+					<QuizPaper
+						detail={detail}
+						parts={[part]}
+						answers={{ 0: "A" }}
+						onAnswer={vi.fn()}
+						currentQuestion={null}
+						mode="review"
+						passageEvidenceTargets={passageTargets}
+						activeEvidence={focus}
+					/>
+				</StudyAnnotationProvider>,
+			);
+			expect(toggleBtn.getAttribute("aria-pressed")).toBe("true");
+			expect(container.querySelectorAll("mark.evidence-hl")).toHaveLength(1);
+			expect(scrollSpy).toHaveBeenCalledTimes(1);
+			expect(scrollSpy).toHaveBeenCalledWith({
+				behavior: "smooth",
+				block: "center",
+			});
+		} finally {
+			HTMLElement.prototype.scrollIntoView = origScroll;
+		}
 	});
 });

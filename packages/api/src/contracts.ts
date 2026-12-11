@@ -3525,6 +3525,184 @@ export const quizAttemptGradeSchema = z
 	.strict();
 export type QuizAttemptGrade = z.infer<typeof quizAttemptGradeSchema>;
 
+/**
+ * Gợi ý nhận xét tổng quan bằng AI (LMS-FB-18 / #1180 — Human-in-the-Loop).
+ * Dùng chung cho cả bài Placement (max 2000 ký tự) và bài Grading Writing/Speaking
+ * (thang IELTS & Giao tiếp 100, max 5000 ký tự). Endpoint tuyệt đối không mutate DB.
+ */
+export const COMMENT_SUGGESTION_TONES = [
+	"concise",
+	"detailed",
+	"encouraging",
+] as const;
+export type CommentSuggestionTone = (typeof COMMENT_SUGGESTION_TONES)[number];
+export const commentSuggestionToneSchema = z.enum(COMMENT_SUGGESTION_TONES);
+
+export const COMMENT_SUGGESTION_LANGUAGES = ["vi", "bilingual"] as const;
+export type CommentSuggestionLanguage =
+	(typeof COMMENT_SUGGESTION_LANGUAGES)[number];
+export const commentSuggestionLanguageSchema = z.enum(
+	COMMENT_SUGGESTION_LANGUAGES,
+);
+
+export const COMMENT_SUGGESTION_ERROR_CODES = {
+	DISABLED: "AI_COMMENT_DISABLED",
+	TIMEOUT: "AI_COMMENT_TIMEOUT",
+	FAILED: "AI_COMMENT_FAILED",
+	RATE_LIMITED: "AI_COMMENT_RATE_LIMITED",
+} as const;
+export type CommentSuggestionErrorCode =
+	(typeof COMMENT_SUGGESTION_ERROR_CODES)[keyof typeof COMMENT_SUGGESTION_ERROR_CODES];
+
+const PLACEMENT_SUGGEST_RUBRIC_SCORE = z
+	.number()
+	.finite()
+	.min(0)
+	.max(9)
+	.nullable()
+	.optional();
+
+const PLACEMENT_SUGGEST_CRITERION_COMMENT = z.string().max(1000).optional();
+
+export const placementCommentSuggestInputSchema = z
+	.object({
+		tone: commentSuggestionToneSchema.default("concise"),
+		language: commentSuggestionLanguageSchema.default("vi"),
+		writingRubric: z
+			.object({
+				task: PLACEMENT_SUGGEST_RUBRIC_SCORE,
+				coherence: PLACEMENT_SUGGEST_RUBRIC_SCORE,
+				lexical: PLACEMENT_SUGGEST_RUBRIC_SCORE,
+				grammar: PLACEMENT_SUGGEST_RUBRIC_SCORE,
+			})
+			.strict()
+			.optional(),
+		writingScore: PLACEMENT_SUGGEST_RUBRIC_SCORE,
+		writingCriterionComments: z
+			.object({
+				task: PLACEMENT_SUGGEST_CRITERION_COMMENT,
+				coherence: PLACEMENT_SUGGEST_CRITERION_COMMENT,
+				lexical: PLACEMENT_SUGGEST_CRITERION_COMMENT,
+				grammar: PLACEMENT_SUGGEST_CRITERION_COMMENT,
+			})
+			.strict()
+			.optional(),
+		includeSpeaking: z.boolean().optional(),
+		speakingRubric: z
+			.object({
+				fluency: PLACEMENT_SUGGEST_RUBRIC_SCORE,
+				lexical: PLACEMENT_SUGGEST_RUBRIC_SCORE,
+				grammar: PLACEMENT_SUGGEST_RUBRIC_SCORE,
+				pronunciation: PLACEMENT_SUGGEST_RUBRIC_SCORE,
+			})
+			.strict()
+			.nullable()
+			.optional(),
+		speakingScore: PLACEMENT_SUGGEST_RUBRIC_SCORE,
+		speakingCriterionComments: z
+			.object({
+				fluency: PLACEMENT_SUGGEST_CRITERION_COMMENT,
+				lexical: PLACEMENT_SUGGEST_CRITERION_COMMENT,
+				grammar: PLACEMENT_SUGGEST_CRITERION_COMMENT,
+				pronunciation: PLACEMENT_SUGGEST_CRITERION_COMMENT,
+			})
+			.strict()
+			.nullable()
+			.optional(),
+		recommendedCourse: z.string().max(200).nullable().optional(),
+		existingFeedback: z.string().max(2000).optional(),
+	})
+	.strict();
+export type PlacementCommentSuggestInput = z.input<
+	typeof placementCommentSuggestInputSchema
+>;
+export type PlacementCommentSuggestRequest = z.output<
+	typeof placementCommentSuggestInputSchema
+>;
+
+export const gradingCommentSuggestInputSchema = z
+	.object({
+		tone: commentSuggestionToneSchema.default("concise"),
+		language: commentSuggestionLanguageSchema.default("vi"),
+		scores: z
+			.record(z.string(), z.number().finite().min(0).max(100).nullable())
+			.optional(),
+		existingFeedback: z.string().max(QUIZ_FEEDBACK_MAX).optional(),
+	})
+	.strict();
+export type GradingCommentSuggestInput = z.input<
+	typeof gradingCommentSuggestInputSchema
+>;
+export type GradingCommentSuggestRequest = z.output<
+	typeof gradingCommentSuggestInputSchema
+>;
+
+export const commentSuggestionResponseSchema = z
+	.object({
+		comment: z.string().min(1),
+		tone: commentSuggestionToneSchema,
+		language: commentSuggestionLanguageSchema,
+		model: z.string().min(1).optional(),
+		truncated: z.boolean().optional(),
+	})
+	.strict();
+export type CommentSuggestionResponse = z.infer<
+	typeof commentSuggestionResponseSchema
+>;
+
+/**
+ * Chuẩn hóa nhận xét AI trả về: bỏ ký tự điều khiển (giữ `\n`), gộp dòng trống
+ * thừa và cắt an toàn trong giới hạn `maxLength` tại ranh giới câu/từ hợp lý.
+ */
+export function normalizeSuggestedComment(
+	raw: string,
+	maxLength: number,
+): { comment: string; truncated: boolean } {
+	let cleaned = "";
+	const normalizedNewlines = raw.replace(/\r\n?/g, "\n");
+	for (let i = 0; i < normalizedNewlines.length; i += 1) {
+		const code = normalizedNewlines.charCodeAt(i);
+		if (code === 0x0a || code === 0x09 || (code >= 0x20 && code !== 0x7f)) {
+			cleaned += normalizedNewlines[i];
+		}
+	}
+	cleaned = cleaned
+		.replace(/[ \t]+\n/g, "\n")
+		.replace(/\n{3,}/g, "\n\n")
+		.trim();
+
+	if (maxLength <= 0) {
+		return { comment: "", truncated: cleaned.length > 0 };
+	}
+	if (cleaned.length <= maxLength) {
+		return { comment: cleaned, truncated: false };
+	}
+	if (maxLength === 1) {
+		return { comment: "…", truncated: true };
+	}
+	const budget = maxLength - 1;
+	let slice = cleaned.slice(0, budget).trimEnd();
+	const lastSentenceEnd = Math.max(
+		slice.lastIndexOf(". "),
+		slice.lastIndexOf("! "),
+		slice.lastIndexOf("? "),
+		slice.lastIndexOf("\n"),
+	);
+	if (lastSentenceEnd >= Math.floor(budget * 0.6)) {
+		slice = slice.slice(0, lastSentenceEnd + 1).trimEnd();
+	} else {
+		const lastSpace = slice.lastIndexOf(" ");
+		if (lastSpace >= Math.floor(budget * 0.7)) {
+			slice = slice.slice(0, lastSpace).trimEnd();
+		}
+	}
+	const result = `${slice}…`;
+	return {
+		comment: result.length <= maxLength ? result : cleaned.slice(0, maxLength),
+		truncated: true,
+	};
+}
+
 /** Highlight + ghi chú giáo viên trên essay Writing (#332). Offset là index
  * UTF-16 (String.slice) trên essay đã nộp — essay đóng băng sau nộp. */
 export const QUIZ_ANNOTATION_NOTE_MAX = 1000;
@@ -7470,4 +7648,90 @@ export const adminZoomAccountTestResponseSchema = z
 	.strict();
 export type AdminZoomAccountTestResponse = z.infer<
 	typeof adminZoomAccountTestResponseSchema
+>;
+
+// ─── Quick Dictionary Lookup (LMS-FB-24 / STORY-3.2b) ───────────────────────
+
+export const DICTIONARY_WORD_MAX = 64;
+
+const DICTIONARY_NORMALIZED_WORD_RE = /^[a-z]+(?:['-][a-z]+)*$/;
+
+export const DICTIONARY_ERROR_CODES = {
+	INVALID_WORD: "INVALID_WORD",
+	RATE_LIMITED: "DICTIONARY_RATE_LIMITED",
+	UPSTREAM_UNAVAILABLE: "DICTIONARY_UPSTREAM_UNAVAILABLE",
+	AUDIO_NOT_FOUND: "DICTIONARY_AUDIO_NOT_FOUND",
+} as const;
+
+export type DictionaryErrorCode =
+	(typeof DICTIONARY_ERROR_CODES)[keyof typeof DICTIONARY_ERROR_CODES];
+
+/**
+ * Chuẩn hóa & kiểm tra từ tra cứu từ điển:
+ * - trim, chuẩn hóa dấu nháy cong (`’`/`‘` → `'`), lowercase
+ * - dài 1..64 ký tự, chỉ chữ cái ASCII cùng gạch nối / nháy đơn nội từ hợp lệ.
+ */
+export function normalizeDictionaryWord(raw: string): string | null {
+	const cleaned = raw.trim().replace(/[’‘]/g, "'").toLowerCase();
+	if (cleaned.length < 1 || cleaned.length > DICTIONARY_WORD_MAX) {
+		return null;
+	}
+	if (!DICTIONARY_NORMALIZED_WORD_RE.test(cleaned)) {
+		return null;
+	}
+	return cleaned;
+}
+
+export const dictionaryDefinitionSchema = z
+	.object({
+		definition: z.string().min(1),
+		example: z.string().nullable().optional(),
+	})
+	.strict();
+export type DictionaryDefinition = z.infer<typeof dictionaryDefinitionSchema>;
+
+export const dictionaryMeaningSchema = z
+	.object({
+		partOfSpeech: z.string(),
+		definitions: z.array(dictionaryDefinitionSchema),
+	})
+	.strict();
+export type DictionaryMeaning = z.infer<typeof dictionaryMeaningSchema>;
+
+export const dictionaryExampleSchema = z
+	.object({
+		en: z.string().min(1),
+		vi: z.string().nullable().optional(),
+	})
+	.strict();
+export type DictionaryExample = z.infer<typeof dictionaryExampleSchema>;
+
+export const DICTIONARY_LOOKUP_SOURCES = [
+	"vocab_library",
+	"cache",
+	"upstream",
+	"not_found",
+] as const;
+export type DictionaryLookupSource = (typeof DICTIONARY_LOOKUP_SOURCES)[number];
+
+export const dictionaryLookupResponseSchema = z
+	.object({
+		word: z.string().min(1).max(DICTIONARY_WORD_MAX),
+		found: z.boolean(),
+		source: z.enum(DICTIONARY_LOOKUP_SOURCES),
+		phonetic: z.string().nullable(),
+		translation: z.string().nullable(),
+		meanings: z.array(dictionaryMeaningSchema),
+		examples: z.array(dictionaryExampleSchema),
+		audioUrl: z
+			.string()
+			.refine(
+				(val) => val.startsWith("/api/student/"),
+				"audioUrl must be a first-party student API path",
+			)
+			.nullable(),
+	})
+	.strict();
+export type DictionaryLookupResponse = z.infer<
+	typeof dictionaryLookupResponseSchema
 >;

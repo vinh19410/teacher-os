@@ -2605,3 +2605,130 @@ describe("PlacementSubmissionPanel — Auto-Save & Draft Persistence (#1181)", (
 		).toBe("7.0");
 	});
 });
+
+describe("PlacementSubmissionPanel — AI Comment Suggester (#1180)", () => {
+	it("gọi POST suggest-comment với snapshot điểm đang chấm, xác nhận inline khi ghi đè và kích hoạt touchAndAutoSave", async () => {
+		const suggestCalls: Array<{ url: string; body: Record<string, unknown> }> =
+			[];
+		const draftCalls: Array<{ body: Record<string, unknown> }> = [];
+		const sub = makeSub({
+			teacherFeedback: "Ghi chú ban đầu của Cô Mỹ.",
+			draftVersion: 0,
+		});
+
+		stubFetch((url, method, body) => {
+			if (isGet(url, method)) return sub;
+			if (
+				url.includes("/placement-submission/suggest-comment") &&
+				method === "POST"
+			) {
+				const parsedBody = (body ?? {}) as Record<string, unknown>;
+				suggestCalls.push({ url, body: parsedBody });
+				return new Response(
+					JSON.stringify({
+						comment: "Học viên có nền tảng tốt, phù hợp lộ trình IELTS.",
+						tone: parsedBody.tone ?? "concise",
+						language: parsedBody.language ?? "vi",
+						model: "fake-v1",
+						truncated: false,
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			if (url.includes("/placement-submission/draft") && method === "PATCH") {
+				const parsedBody = (body ?? {}) as Record<string, unknown>;
+				draftCalls.push({ body: parsedBody });
+				const resp: PlacementSubmissionDraftResponse = {
+					submissionId: sub.id,
+					draftJson: (
+						parsedBody as {
+							draft: PlacementSubmissionDraftResponse["draftJson"];
+						}
+					).draft,
+					draftVersion: draftCalls.length,
+					draftUpdatedAt: "2026-12-11T09:40:00.000Z",
+				};
+				return new Response(JSON.stringify(resp), {
+					status: 200,
+					headers: { "Content-Type": "application/json" },
+				});
+			}
+			return undefined;
+		});
+
+		renderPanel();
+		await screen.findByTestId("placement-submission-panel");
+
+		// Bảo toàn Collapsible Writing Prompt Card của Wave 1
+		expect(screen.getByTestId("placement-writing-prompt-card")).toBeTruthy();
+
+		// Nhập điểm Writing rồi gọi gợi ý AI
+		setBandInput("writing-overall-input", "6.5");
+		fireEvent.click(screen.getByTestId("ai-comment-suggest-btn"));
+		await screen.findByTestId("ai-comment-preview-card");
+
+		expect(suggestCalls).toHaveLength(1);
+		expect(suggestCalls[0]?.url).toContain(
+			"/api/leads/lead-1/placement-submission/suggest-comment",
+		);
+		expect(suggestCalls[0]?.body).toMatchObject({
+			tone: "concise",
+			language: "vi",
+			writingScore: 6.5,
+			existingFeedback: "Ghi chú ban đầu của Cô Mỹ.",
+		});
+
+		// Bấm Áp dụng khi đã có text -> hiện xác nhận inline, CHƯA ghi đè textarea
+		fireEvent.click(screen.getByTestId("ai-comment-apply-btn"));
+		expect(screen.getByTestId("ai-comment-overwrite-confirm")).toBeTruthy();
+		const textarea = screen.getByLabelText(
+			"Nhận xét bài kiểm tra đầu vào",
+		) as HTMLTextAreaElement;
+		expect(textarea.value).toBe("Ghi chú ban đầu của Cô Mỹ.");
+
+		// Bấm Xác nhận thay thế -> cập nhật textarea và kích hoạt auto-save draft
+		vi.useFakeTimers();
+		fireEvent.click(screen.getByTestId("ai-comment-confirm-replace-btn"));
+		expect(textarea.value).toBe(
+			"Học viên có nền tảng tốt, phù hợp lộ trình IELTS.",
+		);
+
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(1_500);
+		});
+		expect(draftCalls.length).toBeGreaterThanOrEqual(1);
+		expect(draftCalls[draftCalls.length - 1]?.body).toMatchObject({
+			draft: expect.objectContaining({
+				teacherFeedback: "Học viên có nền tảng tốt, phù hợp lộ trình IELTS.",
+			}),
+		});
+	});
+
+	it("ẩn nút gợi ý AI khi bài Placement đã chốt (graded) hoặc user không có quyền publish (TA)", async () => {
+		const gradedSub = makeSub({
+			status: "graded",
+			gradedAt: "2026-12-11T08:00:00.000Z",
+		});
+		stubFetch((url, method) => (isGet(url, method) ? gradedSub : undefined));
+
+		renderPanel();
+		await screen.findByTestId("placement-submission-panel");
+		expect(screen.queryByTestId("ai-comment-suggest-btn")).toBeNull();
+		cleanup();
+
+		// Pending submission nhưng viewer là TA -> cũng ẩn nút
+		const pendingSub = makeSub({ status: "pending_grading", gradedAt: null });
+		stubFetch((url, method) => (isGet(url, method) ? pendingSub : undefined));
+		const qc = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		qc.setQueryData(["kernel"], { viewer: { role: "ta" } });
+		render(
+			<QueryClientProvider client={qc}>
+				<PlacementSubmissionPanel studentId="stu-1" />
+			</QueryClientProvider>,
+		);
+		await screen.findByTestId("placement-submission-panel");
+		expect(screen.queryByTestId("ai-comment-suggest-btn")).toBeNull();
+	});
+});

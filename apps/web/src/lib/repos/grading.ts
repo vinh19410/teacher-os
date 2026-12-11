@@ -3,10 +3,13 @@ import {
 	type AiDraftPatch,
 	type AiGradingDraftView,
 	aiGradingDraftViewSchema,
+	type CommentSuggestionResponse,
+	commentSuggestionResponseSchema,
 	type EssayAnnotation,
 	type EssayAnnotationCreate,
 	type EssayAnnotationPatch,
 	essayAnnotationSchema,
+	type GradingCommentSuggestInput,
 	type GradingQueueV2Response,
 	gradingQueueV2ResponseSchema,
 	QUIZ_MEDIA_TYPES,
@@ -40,10 +43,29 @@ async function gradingFetch(
 	});
 	if (!res.ok) {
 		let reason: string | undefined;
+		let code: string | undefined;
+		let retryAfterSeconds: number | undefined;
+		const retryHeader = res.headers.get("Retry-After");
+		const parsedHeader = retryHeader ? Number(retryHeader) : Number.NaN;
+		if (Number.isFinite(parsedHeader) && parsedHeader > 0) {
+			retryAfterSeconds = Math.ceil(parsedHeader);
+		}
 		try {
-			const payload = (await res.clone().json()) as { code?: unknown };
+			const payload = (await res.clone().json()) as {
+				code?: unknown;
+				retryAfterSeconds?: unknown;
+			};
 			if (typeof payload?.code === "string") {
 				reason = payload.code;
+				code = payload.code;
+			}
+			if (
+				retryAfterSeconds === undefined &&
+				typeof payload?.retryAfterSeconds === "number" &&
+				Number.isFinite(payload.retryAfterSeconds) &&
+				payload.retryAfterSeconds > 0
+			) {
+				retryAfterSeconds = Math.ceil(payload.retryAfterSeconds);
 			}
 		} catch {
 			// Body không phải JSON (proxy/HTML) — giữ reason undefined.
@@ -51,7 +73,9 @@ async function gradingFetch(
 		throw new HttpError(
 			res.status,
 			`Failed to ${action}: ${res.status}`,
-			reason ? { reason } : undefined,
+			reason || code || retryAfterSeconds !== undefined
+				? { reason, code, retryAfterSeconds }
+				: undefined,
 		);
 	}
 	return res;
@@ -152,6 +176,27 @@ export async function retryAiGrading(
 		baseUrl,
 	);
 	return aiGradingDraftViewSchema.parse(await res.json());
+}
+
+/** POST /api/grading/:attemptId/suggest-comment — gợi ý nhận xét tổng quan AI (#1180). */
+export async function suggestGradingComment(
+	attemptId: string,
+	input: GradingCommentSuggestInput,
+	baseUrl: string = getApiBaseUrl(),
+	signal?: AbortSignal,
+): Promise<CommentSuggestionResponse> {
+	const res = await gradingFetch(
+		`/${encodeURIComponent(attemptId)}/suggest-comment`,
+		{
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(input),
+			signal,
+		},
+		"suggest grading comment",
+		baseUrl,
+	);
+	return commentSuggestionResponseSchema.parse(await res.json());
 }
 
 /**

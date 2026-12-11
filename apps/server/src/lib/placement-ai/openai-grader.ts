@@ -170,12 +170,15 @@ function draftJsonSchema(name: string, skill: PlacementErrorSkill) {
 }
 
 /** Gộp signal caller + timeout mỗi lượt. */
-function callSignal(timeoutMs: number, signal?: AbortSignal): AbortSignal {
+export function callSignal(
+	timeoutMs: number,
+	signal?: AbortSignal,
+): AbortSignal {
 	const timeout = AbortSignal.timeout(timeoutMs);
 	return signal ? AbortSignal.any([signal, timeout]) : timeout;
 }
 
-function isAbortLike(error: unknown, signal: AbortSignal): boolean {
+export function isAbortLike(error: unknown, signal: AbortSignal): boolean {
 	if (signal.aborted) return true;
 	return (
 		error instanceof Error &&
@@ -198,7 +201,7 @@ class OpenAiHttpError extends PlacementAiGradingError {
 }
 
 /** Lấy text JSON từ `output[].content[]` (type `output_text`) của Responses. */
-function responseOutputText(data: unknown): string | null {
+export function responseOutputText(data: unknown): string | null {
 	const output = (data as { output?: unknown })?.output;
 	if (!Array.isArray(output)) return null;
 	const parts: string[] = [];

@@ -1,16 +1,25 @@
 // @vitest-environment jsdom
 
-import type { ReadingAnnotation } from "@teacher-os/ui/lib/reading-annotations";
+import {
+	hashPassage,
+	type ReadingAnnotation,
+} from "@teacher-os/ui/lib/reading-annotations";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	clearAllReadingAnnotationsStorage,
+	clearAttemptAnnotations,
+	DEFAULT_PASSAGE_SURFACE_ID,
+	loadAllSurfaceAnnotations,
 	loadReadingAnnotations,
+	loadSurfaceAnnotations,
 	READING_ANNOTATIONS_MAX_BYTES,
 	READING_ANNOTATIONS_MAX_STORED_ATTEMPTS,
 	readingAnnotationsStorageKey,
 	saveReadingAnnotations,
+	saveSurfaceAnnotations,
 	useReadingAnnotationsStorage,
+	useStudyAnnotationsStorage,
 } from "@/lib/reading-annotations-store";
 import { syncActiveStudentUser } from "@/lib/student-org-storage";
 
@@ -94,15 +103,13 @@ describe("reading-annotations-store", () => {
 		storage.setItem(readingAnnotationsStorageKey("att-bad"), "{not-json");
 		expect(loadReadingAnnotations("att-bad", htmlPassage, storage)).toEqual([]);
 
-		// Poisoned payload (selector injection id, __proto__, NaN, float, out-of-canonical-bounds > 20)
-		const rawSaved = JSON.parse(
-			storage.getItem(readingAnnotationsStorageKey("att-1")) ?? "{}",
-		) as { passageHash: string };
+		// Poisoned v1 payload (selector injection id, __proto__, NaN, float, out-of-canonical-bounds > 20)
+		const passageHash = hashPassage(htmlPassage);
 		storage.setItem(
 			readingAnnotationsStorageKey("att-poison"),
 			JSON.stringify({
 				v: 1,
-				passageHash: rawSaved.passageHash,
+				passageHash,
 				updatedAt: Date.now(),
 				items: [
 					{ id: "ok-1", start: 0, end: 5, note: "safe" },
@@ -268,5 +275,147 @@ describe("reading-annotations-store", () => {
 		// Restoring attemptId reloads saved annotations synchronously
 		rerender({ id: "att-sync", text: passage });
 		expect(result.current[0]).toHaveLength(2);
+	});
+
+	it("migrates legacy v1 payloads into v2 surfaces['passage'] without data loss or write-on-read, and preserves sibling surfaces", () => {
+		const storage = createMemoryStorage();
+		const passage = "<p>Climate change affects coastal cities.</p>";
+		const qStem = "Which cities are most affected?";
+		const legacyItems: ReadingAnnotation[] = [
+			{ id: "v1-hl", start: 0, end: 14, note: "Key phrase" },
+		];
+
+		// Seed legacy v1 payload directly
+		storage.setItem(
+			readingAnnotationsStorageKey("att-v1"),
+			JSON.stringify({
+				v: 1,
+				passageHash: hashPassage(passage),
+				updatedAt: 1_700_000_000_000,
+				items: legacyItems,
+			}),
+		);
+		storage.setSpy.mockClear();
+		storage.removeSpy.mockClear();
+
+		// Reading v1 maps seamlessly into surfaces["passage"] and NEVER writes during load
+		expect(loadReadingAnnotations("att-v1", passage, storage)).toEqual(
+			legacyItems,
+		);
+		expect(
+			loadSurfaceAnnotations(
+				"att-v1",
+				DEFAULT_PASSAGE_SURFACE_ID,
+				passage,
+				storage,
+			),
+		).toEqual(legacyItems);
+		const allV1 = loadAllSurfaceAnnotations("att-v1", storage);
+		expect(allV1.passage?.items).toEqual(legacyItems);
+		expect(storage.setSpy).not.toHaveBeenCalled();
+		expect(storage.removeSpy).not.toHaveBeenCalled();
+
+		// Saving a question surface upgrades the stored key to v2 while keeping the legacy passage annotations intact!
+		saveSurfaceAnnotations(
+			"att-v1",
+			"q-0-stem",
+			qStem,
+			[{ id: "q0-hl", start: 6, end: 12, note: "", color: "green" }],
+			storage,
+		);
+		const rawV2 = JSON.parse(
+			storage.getItem(readingAnnotationsStorageKey("att-v1")) ?? "{}",
+		) as { v: number; surfaces: Record<string, unknown> };
+		expect(rawV2.v).toBe(2);
+		expect(Object.keys(rawV2.surfaces).sort()).toEqual(["passage", "q-0-stem"]);
+		expect(loadReadingAnnotations("att-v1", passage, storage)).toEqual(
+			legacyItems,
+		);
+		expect(
+			loadSurfaceAnnotations("att-v1", "q-0-stem", qStem, storage),
+		).toEqual([{ id: "q0-hl", start: 6, end: 12, note: "", color: "green" }]);
+
+		// Clearing only passage keeps q-0-stem alive
+		saveReadingAnnotations("att-v1", passage, [], storage);
+		expect(loadReadingAnnotations("att-v1", passage, storage)).toEqual([]);
+		expect(
+			loadSurfaceAnnotations("att-v1", "q-0-stem", qStem, storage),
+		).toEqual([{ id: "q0-hl", start: 6, end: 12, note: "", color: "green" }]);
+
+		// Clearing last surface deletes the storage key cleanly
+		saveSurfaceAnnotations("att-v1", "q-0-stem", qStem, [], storage);
+		expect(storage.getItem(readingAnnotationsStorageKey("att-v1"))).toBeNull();
+	});
+
+	it("enforces 256 KB cap on multi-surface v2 payloads, blocks prototype-polluting surfaceIds, and supports useStudyAnnotationsStorage", () => {
+		const storage = createMemoryStorage();
+		const bigText = "word ".repeat(6000);
+		// Reject invalid surface IDs
+		saveSurfaceAnnotations(
+			"att-proto",
+			"__proto__",
+			bigText,
+			[{ id: "x1", start: 0, end: 4, note: "" }],
+			storage,
+		);
+		expect(
+			storage.getItem(readingAnnotationsStorageKey("att-proto")),
+		).toBeNull();
+
+		// Enforce 256 KB cap across surfaces
+		const hugeAnnotations: ReadingAnnotation[] = [];
+		for (let i = 0; i < 200; i += 1) {
+			hugeAnnotations.push({
+				id: `h-${i}`,
+				start: i * 5,
+				end: i * 5 + 4,
+				note: "n".repeat(900),
+			});
+		}
+		// 1st surface fits (~185 KB)
+		saveSurfaceAnnotations("att-cap", "s-1", bigText, hugeAnnotations, storage);
+		const firstRaw = storage.getItem(readingAnnotationsStorageKey("att-cap"));
+		expect(firstRaw).not.toBeNull();
+		expect((firstRaw ?? "").length).toBeLessThanOrEqual(
+			READING_ANNOTATIONS_MAX_BYTES,
+		);
+		// 2nd huge surface would push payload > 256 KB -> silently skipped, keeping existing stored payload <= 256 KB
+		saveSurfaceAnnotations("att-cap", "s-2", bigText, hugeAnnotations, storage);
+		const afterRaw = storage.getItem(readingAnnotationsStorageKey("att-cap"));
+		expect(afterRaw).toBe(firstRaw);
+
+		// Hook multi-surface test
+		const passage = "<p>Hook multi-surface text.</p>";
+		const qText = "Question stem text.";
+		saveSurfaceAnnotations("att-hook", "passage", passage, [
+			{ id: "p-1", start: 0, end: 4, note: "P note" },
+		]);
+
+		const { result } = renderHook(() => useStudyAnnotationsStorage("att-hook"));
+		expect(result.current.totalCount).toBe(1);
+		expect(result.current.getSurfaceItems("passage", passage)).toHaveLength(1);
+
+		act(() => {
+			result.current.setSurfaceItems("q-0-stem", qText, [
+				{ id: "q-1", start: 0, end: 8, note: "", color: "blue" },
+			]);
+		});
+		expect(result.current.totalCount).toBe(2);
+		expect(result.current.getSurfaceItems("q-0-stem", qText)).toEqual([
+			{ id: "q-1", start: 0, end: 8, note: "", color: "blue" },
+		]);
+
+		act(() => {
+			result.current.clearAll();
+		});
+		expect(result.current.totalCount).toBe(0);
+		expect(loadAllSurfaceAnnotations("att-hook")).toEqual({});
+
+		// Direct clearAttemptAnnotations helper
+		saveSurfaceAnnotations("att-clear", "q-1", qText, [
+			{ id: "q-2", start: 0, end: 5, note: "" },
+		]);
+		clearAttemptAnnotations("att-clear");
+		expect(loadSurfaceAnnotations("att-clear", "q-1", qText)).toEqual([]);
 	});
 });

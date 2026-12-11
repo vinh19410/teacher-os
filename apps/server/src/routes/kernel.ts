@@ -38,6 +38,7 @@ import {
 	MAX_EMAIL_ATTEMPTS,
 	normalizeClassLevel,
 	occurrenceEditSchema,
+	placementCommentSuggestInputSchema,
 	RECORDING_ERROR_CODES,
 	resendStudentInviteSchema,
 	STUDENT_INVITATION_ERROR_CODES,
@@ -117,6 +118,12 @@ import { applyAttendanceChanges } from "../lib/attendance-service";
 import { formatSenderName } from "../lib/brand";
 import { isManualClass } from "../lib/class-mode";
 import { applyClassStartDateChange } from "../lib/class-start-date-reschedule";
+import {
+	type CommentSuggestionRateLimiter,
+	createCommentSuggestionRateLimiter,
+} from "../lib/comment-suggestion/rate-limit";
+import { suggestPlacementCommentResponse } from "../lib/comment-suggestion/service";
+import type { CommentSuggester } from "../lib/comment-suggestion/suggester";
 import type { MediaStore } from "../lib/media-store";
 import {
 	buildDeliveryIdempotencyKey,
@@ -253,6 +260,9 @@ export function kernelRoutes(deps: {
 	getAiGrader?(): AiGrader | undefined;
 	/** #730: grader nháp AI placement + origin profile cho link kết quả. */
 	getPlacementAiGrader?(): PlacementAiGrader | undefined;
+	/** #1180: gợi ý nhận xét tổng quan AI on-demand + rate limiter dùng chung. */
+	getCommentSuggester?(): CommentSuggester | undefined;
+	commentSuggestionRateLimiter?: CommentSuggestionRateLimiter;
 	getQuizExplanationGenerator?(): QuizExplanationGenerator | undefined;
 	getVocabImageGenerator?(): VocabImageGenerator | undefined;
 	quizExplanationRetryCooldownMs?: number;
@@ -266,6 +276,13 @@ export function kernelRoutes(deps: {
 	now?: () => Date;
 }) {
 	const kernel = new Hono<Env>();
+	// Không spread `{ ...deps }` để giữ nguyên các lazy getter (như `deps.mailer`);
+	// truyền `commentSuggestionRateLimiter` qua tham số thứ 2 tới sub-router.
+	const commentSuggestionRateLimiter =
+		deps.commentSuggestionRateLimiter ??
+		createCommentSuggestionRateLimiter({
+			now: deps.now ? () => deps.now?.().getTime() ?? Date.now() : undefined,
+		});
 	const allowedOrigins = Array.isArray(deps.corsOrigins)
 		? deps.corsOrigins
 		: typeof deps.corsOrigins === "string"
@@ -6050,6 +6067,56 @@ export function kernelRoutes(deps: {
 		);
 	});
 
+	kernel.post(
+		"/students/:id/placement-submission/suggest-comment",
+		async (c) => {
+			const ctx = c.get("kernelCtx");
+			if (!ctx) return unauthorized(c);
+			if (!canGradeStudentPlacement(ctx.role)) {
+				return c.json(
+					{ error: "placement-forbidden", code: "placement-forbidden" },
+					403,
+				);
+			}
+			const body = await readBody(c, placementCommentSuggestInputSchema);
+			if (!body.ok) return body.response;
+
+			const loaded = await loadOwnedStudentAndPlacementSubmission(
+				deps.getDb(),
+				ctx.orgId,
+				c.req.param("id") ?? "",
+			);
+			if (!loaded) {
+				return c.json(
+					{ error: "STUDENT_NOT_FOUND", code: "STUDENT_NOT_FOUND" },
+					404,
+				);
+			}
+			if (!loaded.sub) {
+				return c.json(
+					{
+						error: "PLACEMENT_SUBMISSION_NOT_FOUND",
+						code: "PLACEMENT_SUBMISSION_NOT_FOUND",
+					},
+					404,
+				);
+			}
+
+			return suggestPlacementCommentResponse(
+				c,
+				{
+					getCommentSuggester: deps.getCommentSuggester,
+					commentSuggestionRateLimiter,
+				},
+				{
+					userId: ctx.userId,
+					sub: loaded.sub,
+					input: body.data,
+				},
+			);
+		},
+	);
+
 	kernel.patch("/students/:id/placement-submission/draft", async (c) => {
 		const ctx = c.get("kernelCtx");
 		if (!ctx) return unauthorized(c);
@@ -6352,13 +6419,16 @@ export function kernelRoutes(deps: {
 	kernel.route("/comment-bank", commentBankRoutes(deps));
 	kernel.route("/bank-link", bankLinkRoutes(deps));
 	kernel.route("/payment-transactions", paymentTransactionRoutes(deps));
-	kernel.route("/grading", gradingRoutes(deps));
+	kernel.route(
+		"/grading",
+		gradingRoutes(deps, { commentSuggestionRateLimiter }),
+	);
 	// #454 phase 5: log thông báo cho teacher — GET /api/notification-logs.
 	kernel.route("/notification-logs", notificationLogRoutes(deps));
 	// #1193: inbox thông báo nộp bài cho giáo viên — GET /api/teacher-notifications.
 	kernel.route("/teacher-notifications", teacherNotificationRoutes(deps));
 	// #506 phase 3: quản lý lead đăng ký — GET/PATCH /api/leads.
-	kernel.route("/leads", leadRoutes(deps));
+	kernel.route("/leads", leadRoutes(deps, { commentSuggestionRateLimiter }));
 	// Danh mục khóa học master data 2 cấp — /api/courses.
 	kernel.route("/courses", courseRoutes(deps));
 	// Ngân hàng mẫu tin nhắn theo tổ chức — /api/message-templates.

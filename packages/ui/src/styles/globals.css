@@ -373,6 +373,15 @@
 		box-decoration-break: clone;
 		-webkit-box-decoration-break: clone;
 	}
+	mark.reading-hl[data-hl-color="green"] {
+		background: color-mix(in oklab, #22c55e 28%, transparent);
+	}
+	mark.reading-hl[data-hl-color="pink"] {
+		background: color-mix(in oklab, #ec4899 26%, transparent);
+	}
+	mark.reading-hl[data-hl-color="blue"] {
+		background: color-mix(in oklab, #38bdf8 28%, transparent);
+	}
 	mark.reading-hl[data-has-note="true"] {
 		border-bottom: 2px solid var(--reading-highlight-border);
 	}

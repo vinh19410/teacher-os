@@ -21,6 +21,11 @@ import {
 	CardHeader,
 	CardTitle,
 } from "@teacher-os/ui/components/card";
+import {
+	QUICK_DICTIONARY_LOCKED_REASON_PLACEMENT,
+	QuickDictionaryStatusControl,
+	resolveQuickDictionaryPolicy,
+} from "@teacher-os/ui/components/quiz/quick-dictionary-popover";
 import { Textarea } from "@teacher-os/ui/components/textarea";
 import {
 	ArrowLeft,
@@ -646,26 +651,35 @@ export function PlacementTestRunner({
 						Đã trả lời {progress.answered}/{progress.total} câu
 					</span>
 
-					<span
-						data-testid="placement-timer-badge"
-						className={cn(
-							"inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-medium font-mono text-xs tabular-nums",
-							!isTimedStep
-								? "border-border bg-muted text-muted-foreground"
-								: remainingTimerSeconds === 0
-									? "border-destructive/40 bg-destructive-soft text-destructive"
-									: remainingTimerSeconds <= 300
-										? "border-warn/40 bg-warn-soft text-warn"
-										: "border-border bg-muted/50 text-foreground",
-						)}
-					>
-						<Clock aria-hidden="true" className="size-3.5" />
-						{!isTimedStep
-							? "Speaking · Không tính vào 40 phút"
-							: remainingTimerSeconds > 0
-								? formatPlacementClock(remainingTimerSeconds)
-								: "Đã hết 40:00"}
-					</span>
+					<div className="flex flex-wrap items-center gap-2">
+						<QuickDictionaryStatusControl
+							policy={resolveQuickDictionaryPolicy({
+								mode: "take",
+								isPlacementTest: true,
+							})}
+							lockedReason={QUICK_DICTIONARY_LOCKED_REASON_PLACEMENT}
+						/>
+						<span
+							data-testid="placement-timer-badge"
+							className={cn(
+								"inline-flex items-center gap-1.5 rounded-full border px-3 py-1 font-medium font-mono text-xs tabular-nums",
+								!isTimedStep
+									? "border-border bg-muted text-muted-foreground"
+									: remainingTimerSeconds === 0
+										? "border-destructive/40 bg-destructive-soft text-destructive"
+										: remainingTimerSeconds <= 300
+											? "border-warn/40 bg-warn-soft text-warn"
+											: "border-border bg-muted/50 text-foreground",
+							)}
+						>
+							<Clock aria-hidden="true" className="size-3.5" />
+							{!isTimedStep
+								? "Speaking · Không tính vào 40 phút"
+								: remainingTimerSeconds > 0
+									? formatPlacementClock(remainingTimerSeconds)
+									: "Đã hết 40:00"}
+						</span>
+					</div>
 				</div>
 
 				<Tabs
