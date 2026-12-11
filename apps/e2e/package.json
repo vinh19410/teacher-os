@@ -4,6 +4,7 @@
 	"type": "module",
 	"scripts": {
 		"e2e": "playwright test",
+		"e2e:smoke": "playwright test specs/login.smoke.spec.ts specs/signup-ui-smoke.spec.ts specs/no-service-worker.spec.ts specs/student-portal-provisioning.spec.ts specs/student-wrong-role-redirect.spec.ts specs/student-auth-resilience.spec.ts specs/vocab-srs.spec.ts",
 		"test": "node --import tsx --test src/*.test.ts",
 		"boot:api": "tsx src/boot.ts",
 		"check-types": "tsc --noEmit"
