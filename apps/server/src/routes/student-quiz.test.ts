@@ -2332,5 +2332,42 @@ describe("student quiz take & review (/api/student/* quiz attempt domain)", () =
 			>;
 			expect("classType" in pracSummary).toBe(false);
 		});
+
+		test("LMS-FB-29: GET /assignments/:assignmentId/quiz and GET /attempts/:attemptId return classId for class assignments", async () => {
+			await libsql.insert(schema.classAssignment).values({
+				id: "ca-class-exit-29",
+				orgId: "org-1",
+				classId: "class-1",
+				promptId: "prompt-quiz",
+				title: "Class Exit Check",
+				due: "2099-02-15",
+			});
+			await libsql.insert(schema.classAssignmentTarget).values({
+				id: "cat-class-exit-29",
+				orgId: "org-1",
+				assignmentId: "ca-class-exit-29",
+				studentId: "student-1",
+				submittedAt: null,
+			});
+
+			const quizRes = await app.request(
+				"/api/student/assignments/ca-class-exit-29/quiz",
+				{ headers: OWNER },
+			);
+			expect(quizRes.status).toBe(200);
+			const quizDetail = (await quizRes.json()) as StudentQuizDetail;
+			expect(quizDetail.classId).toBe("class-1");
+
+			// Start + submit -> summary also returns classId
+			const attId = await startAttempt("ca-class-exit-29");
+			expect((await patchAnswer(attId, 0, "Paris")).status).toBe(200);
+			expect((await submit(attId)).status).toBe(200);
+			const sumRes = await app.request(`/api/student/attempts/${attId}`, {
+				headers: OWNER,
+			});
+			expect(sumRes.status).toBe(200);
+			const summary = (await sumRes.json()) as QuizAttemptSummary;
+			expect(summary.classId).toBe("class-1");
+		});
 	});
 });

@@ -3773,6 +3773,8 @@ export type StudentQuizGroup = z.infer<typeof studentQuizGroupSchema>;
 export const studentQuizDetailSchema = z
 	.object({
 		assignmentId: z.string(),
+		/** ID lớp của lượt giao bài (null/undefined với đề tự luyện hoặc dữ liệu cũ — LMS-FB-29). */
+		classId: z.string().nullable().optional(),
 		title: z.string(),
 		due: z.string(),
 		/** ISO datetime hạn nộp (UTC, tính từ giờ VN lúc giao); null/undefined trên dữ liệu cũ hoặc bài tự luyện (#572, #587). */
@@ -3860,6 +3862,8 @@ export const quizAttemptSummarySchema = z
 	.object({
 		id: z.string(),
 		assignmentId: z.string(),
+		/** ID lớp của lượt giao bài để nút Thoát trên màn kết quả quay đúng lớp (LMS-FB-29). */
+		classId: z.string().nullable().optional(),
 		title: z.string(),
 		status: z.enum(QUIZ_ATTEMPT_STATUSES),
 		correctCount: z.number().int().min(0),

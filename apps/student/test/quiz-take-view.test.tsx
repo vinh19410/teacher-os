@@ -66,17 +66,28 @@ vi.mock("@tanstack/react-router", () => ({
 		children,
 		to,
 		params,
+		search,
 	}: {
 		children: React.ReactNode;
 		to: string;
 		params?: Record<string, string>;
+		search?: Record<string, string | undefined>;
 	}) => {
-		const href = params
+		const path = params
 			? Object.entries(params).reduce(
 					(acc, [key, value]) => acc.replace(`$${key}`, value),
 					to,
 				)
 			: to;
+		const qs = search
+			? new URLSearchParams(
+					Object.entries(search).filter(
+						(entry): entry is [string, string] =>
+							typeof entry[1] === "string" && entry[1].length > 0,
+					),
+				).toString()
+			: "";
+		const href = qs ? `${path}?${qs}` : path;
 		return <a href={href}>{children}</a>;
 	},
 }));
@@ -2445,5 +2456,153 @@ describe("QuizTakeView — submit confirmation dialog (#981)", () => {
 		cancelBtn.blur();
 		fireEvent.keyDown(document.body, { key: "Escape" });
 		expect(onCancel).toHaveBeenCalledTimes(1);
+	});
+
+	it("LMS-FB-29: Start Gate thoát thẳng về /classes/$classId?tab=assignments (fallback '/' khi không có classId) và chặn returnTo ngoại lai", () => {
+		const qc = new QueryClient();
+		// 1) Assignment có classId, không có returnTo -> thoát về /classes/cls-42?tab=assignments không hỏi Exit Guard
+		mockDetail = {
+			assignmentId: "a-class-exit",
+			classId: "cls-42",
+			title: "Homework Class 42",
+			due: "2026-12-20",
+			dueAt: null,
+			skill: "reading",
+			part: "p1",
+			type: "mcq",
+			band: "6.0",
+			intro: "",
+			prompt: "",
+			passage: "",
+			cueTopic: "",
+			cuePoints: "",
+			audioName: "",
+			imageUrl: "",
+			optionBank: [],
+			questions: [{ stem: "Q1", opts: ["A", "B"], type: "mcq", pin: null }],
+			attempt: null,
+		};
+		const { rerender } = render(
+			<QueryClientProvider client={qc}>
+				<QuizTakeView
+					source={{ kind: "assignment", id: "a-class-exit" }}
+					serverAnswers={{}}
+					returnTo="https://evil.com"
+				/>
+			</QueryClientProvider>,
+		);
+
+		const headerLink = screen.getByRole("link", {
+			name: "Danh sách bài tập",
+		});
+		expect(headerLink.getAttribute("href")).toBe(
+			"/classes/cls-42?tab=assignments",
+		);
+		// Start Gate: bấm Quay lại trên Start Dialog thoát thẳng tới tab Assignments của lớp
+		fireEvent.click(screen.getByRole("button", { name: "Quay lại" }));
+		expect(navigateMock).toHaveBeenCalledWith({
+			to: "/classes/$classId",
+			params: { classId: "cls-42" },
+			search: { tab: "assignments" },
+		});
+
+		// 2) Assignment không có classId + returnTo //evil.com -> fallback "/"
+		navigateMock.mockClear();
+		mockDetail = { ...mockDetail, classId: null };
+		rerender(
+			<QueryClientProvider client={qc}>
+				<QuizTakeView
+					source={{ kind: "assignment", id: "a-class-exit" }}
+					serverAnswers={{}}
+					returnTo="//evil.com"
+				/>
+			</QueryClientProvider>,
+		);
+		expect(
+			screen.getByRole("link", { name: "Thoát" }).getAttribute("href"),
+		).toBe("/");
+	});
+
+	it("LMS-FB-29: Exit Guard Modal chỉ hiện khi đang in_progress có nội dung làm dở; chọn Tiếp tục làm ở lại, chọn Thoát quay về lớp", async () => {
+		const qc = new QueryClient();
+		mockDetail = {
+			assignmentId: "a-guard-exit",
+			classId: "cls-88",
+			title: "Homework Class 88",
+			due: "2026-12-20",
+			dueAt: null,
+			skill: "reading",
+			part: "p1",
+			type: "mcq",
+			band: "6.0",
+			intro: "",
+			prompt: "",
+			passage: "",
+			cueTopic: "",
+			cuePoints: "",
+			audioName: "",
+			imageUrl: "",
+			optionBank: [],
+			questions: [
+				{ stem: "Q1", opts: ["Alpha", "Beta"], type: "mcq", pin: null },
+			],
+			attempt: {
+				id: "att-guard-88",
+				status: "in_progress",
+				startedAt: "2026-12-01T00:00:00.000Z",
+				answers: {},
+				media: null,
+			},
+		};
+		render(
+			<QueryClientProvider client={qc}>
+				<QuizTakeView
+					source={{ kind: "assignment", id: "a-guard-exit" }}
+					serverAnswers={{}}
+				/>
+			</QueryClientProvider>,
+		);
+
+		// Chưa làm câu nào & đã saved → Link thoát thẳng, không có Exit Guard button
+		expect(screen.queryByTestId("quiz-exit-button")).toBeNull();
+		expect(
+			screen
+				.getByRole("link", { name: "Danh sách bài tập" })
+				.getAttribute("href"),
+		).toBe("/classes/cls-88?tab=assignments");
+
+		// Học viên chọn đáp án câu 1 → chuyển sang nút có Exit Guard
+		fireEvent.click(screen.getByRole("radio", { name: /Alpha/ }));
+		const exitBtn = await screen.findByTestId("quiz-exit-button");
+		fireEvent.click(exitBtn);
+
+		const dialog = screen.getByRole("alertdialog", {
+			name: "Rời khỏi bài làm?",
+		});
+		expect(dialog).toBeTruthy();
+
+		// Bấm "Tiếp tục làm" → đóng dialog, không điều hướng
+		fireEvent.click(
+			within(dialog).getByRole("button", { name: "Tiếp tục làm" }),
+		);
+		expect(
+			screen.queryByRole("alertdialog", { name: "Rời khỏi bài làm?" }),
+		).toBeNull();
+		expect(navigateMock).not.toHaveBeenCalled();
+
+		// Mở lại và bấm nút thoát thứ hai → flush & điều hướng về /classes/cls-88?tab=assignments
+		fireEvent.click(screen.getByTestId("quiz-exit-button"));
+		const dialog2 = screen.getByRole("alertdialog", {
+			name: "Rời khỏi bài làm?",
+		});
+		const confirmExitBtn = within(dialog2).getByRole("button", {
+			name: /^(Lưu & Thoát|Thoát)$/,
+		});
+		fireEvent.click(confirmExitBtn);
+		expect(navigateMock).toHaveBeenCalledWith({
+			to: "/classes/$classId",
+			params: { classId: "cls-88" },
+			search: { tab: "assignments" },
+		});
 	});
 });

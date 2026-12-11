@@ -2561,6 +2561,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 
 		const [row] = await db
 			.select({
+				classId: classAssignment.classId,
 				title: classAssignment.title,
 				due: classAssignment.due,
 				dueAt: classAssignment.dueAt,
@@ -2643,6 +2644,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 
 		const detail: StudentQuizDetail = {
 			assignmentId,
+			classId: row.classId ?? null,
 			title: row.title,
 			due: row.due,
 			dueAt:
@@ -3617,6 +3619,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			: deps
 					.getDb()
 					.select({
+						classId: classAssignment.classId,
 						title: classAssignment.title,
 						classType: classTable.type,
 						note: assignmentPrompt.note,
@@ -3671,6 +3674,13 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			questions,
 			answers,
 			grade,
+			classId:
+				attempt.mode !== "practice" &&
+				header[0] &&
+				"classId" in header[0] &&
+				header[0].classId
+					? header[0].classId
+					: null,
 			classType:
 				attempt.mode !== "practice" &&
 				header[0] &&
@@ -3873,6 +3883,8 @@ export function studentRoutes(deps: StudentRouteDeps) {
 		if (attempt.mode === "practice") {
 			summary.practice = true;
 			if (attempt.testId) summary.testId = attempt.testId;
+		} else if (loaded.classId) {
+			summary.classId = loaded.classId;
 		}
 		// CHỈ phát classType khi là lớp Giao tiếp để client ẩn Band IELTS ước tính
 		// mà vẫn an toàn trước `.strict()` ở bundle cũ cho lớp IELTS/tự luyện.

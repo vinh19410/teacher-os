@@ -48,27 +48,43 @@ import {
 	quizAttemptMirrorKey,
 } from "@/lib/quiz-attempt-store";
 import {
+	resolveQuizExitTarget,
+	sanitizeReturnTo,
+} from "@/lib/quiz-exit-target";
+import {
 	attemptSummaryQueryOptions,
 	isAttemptAwaitingGrade,
 	useAttemptSummary,
 } from "@/lib/repos/quiz";
 
 function AttemptRoutePending() {
-	const isDetail = useRouterState({
-		select: (s) => s.location.pathname.replace(/\/+$/, "").endsWith("/detail"),
+	const { isDetail, returnTo } = useRouterState({
+		select: (s) => ({
+			isDetail: s.location.pathname.replace(/\/+$/, "").endsWith("/detail"),
+			returnTo: (s.location.search as Record<string, unknown>)?.returnTo,
+		}),
 	});
 	return (
 		<QuizRoutePending
 			label={
 				isDetail ? "Đang tải chi tiết bài làm…" : "Đang tải kết quả bài làm…"
 			}
-			exitTo="/"
+			exitTarget={resolveQuizExitTarget({
+				sourceKind: "assignment",
+				returnTo,
+			})}
 		/>
 	);
 }
 
 export const Route = createFileRoute("/_auth/learn/quizzes/attempt/$attemptId")(
 	{
+		validateSearch: (
+			search: Record<string, unknown>,
+		): { returnTo?: string } => {
+			const safe = sanitizeReturnTo(search.returnTo);
+			return safe ? { returnTo: safe } : {};
+		},
 		pendingMs: 0,
 		pendingMinMs: 0,
 		pendingComponent: AttemptRoutePending,
@@ -382,6 +398,7 @@ export function AttemptSummaryBody({
 
 function AttemptSummaryPage() {
 	const { attemptId } = Route.useParams();
+	const { returnTo } = Route.useSearch();
 	const summaryQuery = useAttemptSummary(attemptId);
 	const summary = summaryQuery.data;
 
@@ -394,8 +411,23 @@ function AttemptSummaryPage() {
 	}, [summaryQuery.error]);
 
 	if (summaryQuery.isPending || !summary) {
-		return <QuizRoutePending label="Đang tải kết quả bài làm…" exitTo="/" />;
+		return (
+			<QuizRoutePending
+				label="Đang tải kết quả bài làm…"
+				exitTarget={resolveQuizExitTarget({
+					sourceKind: "assignment",
+					returnTo,
+				})}
+			/>
+		);
 	}
+
+	const summaryExitTarget = resolveQuizExitTarget({
+		sourceKind: summary.practice ? "practice" : "assignment",
+		skill: summary.skill,
+		classId: summary.classId,
+		returnTo,
+	});
 
 	return (
 		<div className="flex min-h-svh flex-col bg-muted/30">
@@ -403,6 +435,7 @@ function AttemptSummaryPage() {
 				title={summary.title}
 				saveState={null}
 				onSubmitClick={null}
+				exitTarget={summaryExitTarget}
 			/>
 			<main
 				className={cn(

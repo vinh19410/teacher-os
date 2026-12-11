@@ -1,5 +1,4 @@
 import { Link } from "@tanstack/react-router";
-import type { PracticeSkill } from "@teacher-os/api/contracts";
 import {
 	BackButtonIcon,
 	backButtonVariants,
@@ -14,11 +13,13 @@ import {
 import { type ReactNode, useId } from "react";
 import { cn } from "@/lib/cn";
 import type { QuizSaveState } from "@/lib/quiz-attempt-store";
+import {
+	type QuizRuntimeExitTarget,
+	resolveQuizExitLabel,
+	splitInternalReturnTo,
+} from "@/lib/quiz-exit-target";
 
-export type QuizRuntimeExitTarget =
-	| { to: "/" }
-	| { to: "/practice" }
-	| { to: "/practice/$skill"; params: { skill: PracticeSkill } };
+export type { QuizRuntimeExitTarget };
 
 export const QUIZ_SAVE_STATE_LABELS: Record<QuizSaveState, string> = {
 	saving: "Đang lưu…",
@@ -33,7 +34,7 @@ const SAVE_STATE_CLASSES: Record<QuizSaveState, string> = {
 };
 
 /**
- * Header runtime của take screen (Selfomy parity): thoát về overview + tiêu
+ * Header runtime của take screen (Selfomy parity): thoát về lớp/overview + tiêu
  * đề đề + trạng thái autosave + nút Nộp bài. `onSubmitClick === null` giấu
  * nút (màn start gate chưa có attempt); khi `submitDisabled` kèm
  * `submitDisabledReason`, nút giữ nguyên DOM node ổn định, nối `aria-describedby`
@@ -47,6 +48,7 @@ export function QuizRuntimeHeader({
 	submitDisabled,
 	submitDisabledReason,
 	exitTarget = { to: "/" },
+	onExitClick,
 	children,
 }: {
 	title: string;
@@ -59,37 +61,90 @@ export function QuizRuntimeHeader({
 	submitDisabled?: boolean;
 	/** Lý do khóa nút Nộp bài để giải thích qua tooltip + aria-describedby. */
 	submitDisabledReason?: string | null;
-	/** Đích nút Thoát — mặc định "/" cho bài giao lớp; tự luyện trỏ về "/practice/$skill" (#883). */
+	/** Đích nút Thoát — ưu tiên returnTo hợp lệ → lớp (/classes/$classId?tab=assignments) → "/" (LMS-FB-29). */
 	exitTarget?: QuizRuntimeExitTarget;
+	/** Khi đang làm dở bài, intercept nút Thoát để mở Exit Guard Modal trước khi rời trang. */
+	onExitClick?: (() => void) | null;
 	children?: ReactNode;
 }) {
 	const submitReasonId = useId();
 	const disabledReason =
 		submitDisabled && submitDisabledReason ? submitDisabledReason : null;
 	const exitClassName = backButtonVariants({ size: "compact" });
+	const exitLabel = resolveQuizExitLabel(exitTarget);
+
+	const renderExitControl = () => {
+		if (onExitClick) {
+			return (
+				<button
+					type="button"
+					data-testid="quiz-exit-button"
+					onClick={onExitClick}
+					className={exitClassName}
+				>
+					<BackButtonIcon />
+					{exitLabel}
+				</button>
+			);
+		}
+		if (exitTarget.to === "/practice/$skill") {
+			return (
+				<Link
+					to="/practice/$skill"
+					params={exitTarget.params}
+					className={exitClassName}
+				>
+					<BackButtonIcon />
+					{exitLabel}
+				</Link>
+			);
+		}
+		if (exitTarget.to === "/practice") {
+			return (
+				<Link to="/practice" className={exitClassName}>
+					<BackButtonIcon />
+					{exitLabel}
+				</Link>
+			);
+		}
+		if (exitTarget.to === "/classes/$classId") {
+			return (
+				<Link
+					to="/classes/$classId"
+					params={exitTarget.params}
+					search={exitTarget.search}
+					className={exitClassName}
+				>
+					<BackButtonIcon />
+					{exitLabel}
+				</Link>
+			);
+		}
+		if (exitTarget.to === "returnTo") {
+			const { pathname, search } = splitInternalReturnTo(exitTarget.href);
+			return (
+				<Link
+					to={pathname as "/"}
+					search={search as never}
+					className={exitClassName}
+				>
+					<BackButtonIcon />
+					{exitLabel}
+				</Link>
+			);
+		}
+		return (
+			<Link to="/" className={exitClassName}>
+				<BackButtonIcon />
+				{exitLabel}
+			</Link>
+		);
+	};
+
 	return (
 		<header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-1.5 border-border border-b bg-background/95 px-2 backdrop-blur sm:gap-3 sm:px-4">
 			<div className="flex min-w-0 items-center gap-1.5 sm:gap-3">
-				{exitTarget.to === "/practice/$skill" ? (
-					<Link
-						to="/practice/$skill"
-						params={exitTarget.params}
-						className={exitClassName}
-					>
-						<BackButtonIcon />
-						Thoát
-					</Link>
-				) : exitTarget.to === "/practice" ? (
-					<Link to="/practice" className={exitClassName}>
-						<BackButtonIcon />
-						Thoát
-					</Link>
-				) : (
-					<Link to="/" className={exitClassName}>
-						<BackButtonIcon />
-						Thoát
-					</Link>
-				)}
+				{renderExitControl()}
 				<div className="flex min-w-0 flex-col justify-center">
 					<h1 className="truncate font-semibold text-[15px] tracking-tight">
 						{title}
