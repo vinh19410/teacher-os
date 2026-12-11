@@ -759,4 +759,80 @@ describe("VocabOverviewContent & redesigned components", () => {
 				.querySelectorAll('[data-testid^="vocab-deck-card-"]'),
 		).toHaveLength(10);
 	});
+
+	it("LMS-FB-5 (#1178): renders decks in Lesson order by default and lets student toggle ?sort=due while syncing ?f=due", () => {
+		const overview = makeOverview({
+			dueCount: 17,
+			decks: [
+				makeDeck({
+					deckId: "d-18",
+					title: "Lesson 18 — Space",
+					lessonNumber: 18,
+					dueCount: 15,
+					newCount: 0,
+				}),
+				makeDeck({
+					deckId: "d-08",
+					title: "Lesson 08 — Health",
+					lessonNumber: 8,
+					dueCount: 0,
+					newCount: 3,
+				}),
+				makeDeck({
+					deckId: "d-03",
+					title: "Lesson 03 — Travel",
+					lessonNumber: 3,
+					dueCount: 2,
+					newCount: 0,
+				}),
+			],
+		});
+
+		render(
+			<VocabOverviewContent
+				data={overview}
+				librarySummary={null}
+				busySuggestionId={null}
+				suggestionError={null}
+				onAcceptSuggestion={vi.fn()}
+				onDismissSuggestion={vi.fn()}
+				onExpired={vi.fn()}
+				todayISO="2026-11-27"
+			/>,
+		);
+
+		const cardIds = () =>
+			Array.from(
+				document.querySelectorAll('[data-testid^="vocab-deck-card-"]'),
+			).map((el) =>
+				el.getAttribute("data-testid")?.replace("vocab-deck-card-", ""),
+			);
+
+		// Mặc định: thứ tự Lesson (03 -> 08 -> 18) và CTA ôn nhanh chọn Lesson 03
+		expect(
+			screen.getByTestId("vocab-deck-sort-lesson").getAttribute("aria-pressed"),
+		).toBe("true");
+		expect(cardIds()).toEqual(["d-03", "d-08", "d-18"]);
+		expect(
+			screen.getByRole("link", { name: "Bắt đầu ôn" }).getAttribute("href"),
+		).toBe("/practice/vocabulary/d-03/session?mode=review");
+
+		// Bấm chuyển sang "Ưu tiên cần ôn" (?sort=due) -> 18 (due=15) -> 03 (due=2) -> 08 (due=0)
+		fireEvent.click(screen.getByTestId("vocab-deck-sort-due"));
+		expect(
+			screen.getByTestId("vocab-deck-sort-due").getAttribute("aria-pressed"),
+		).toBe("true");
+		expect(cardIds()).toEqual(["d-18", "d-03", "d-08"]);
+		expect(
+			screen.getByRole("link", { name: "Bắt đầu ôn" }).getAttribute("href"),
+		).toBe("/practice/vocabulary/d-18/session?mode=review");
+
+		// Kết hợp lọc ?f=due ("Đến hạn") vẫn giữ đúng sort
+		fireEvent.click(screen.getByTestId("vocab-deck-filter-due"));
+		expect(cardIds()).toEqual(["d-18", "d-03"]);
+
+		// Chuyển lại về "Theo thứ tự bài" (?sort=lesson) trong khi giữ filter ?f=due
+		fireEvent.click(screen.getByTestId("vocab-deck-sort-lesson"));
+		expect(cardIds()).toEqual(["d-03", "d-18"]);
+	});
 });

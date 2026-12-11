@@ -4978,6 +4978,7 @@ export const vocabOverviewDeckSchema = z
 	.object({
 		deckId: z.string().min(1),
 		title: z.string(),
+		lessonNumber: z.number().int().nullable().optional().catch(null),
 		className: z.string().catch(""),
 		source: z.enum(["class", "suggested", "library"]).catch("class"),
 		groupId: z.string().min(1).nullable().catch(null),
