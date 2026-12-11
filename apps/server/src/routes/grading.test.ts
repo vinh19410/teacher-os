@@ -5070,6 +5070,171 @@ describe("Manual grading draft (partial scores, student isolation, post-publish 
 		};
 		expect(legacyDetailBody.grade).toBeUndefined();
 	});
+
+	test("LMS-FB-17 (#1179): returns all promptParts[] for multi-part practice test and preserves real imageUrl on hybrid writing", async () => {
+		const submittedAt = new Date("2026-10-22T09:00:00Z");
+		await libsql.insert(schema.assignmentPrompt).values([
+			{
+				id: "prompt-mp-w1",
+				orgId: "org-1",
+				task: "task1",
+				genre: "chart",
+				type: "essay",
+				title: "Writing Task 1 — Energy Chart",
+				skill: "writing",
+				part: "task1",
+				prompt: "<p>Summarise the main features of the energy chart.</p>",
+				imageUrl: "https://cdn.example.com/energy-chart.png",
+				questions: "[]",
+				optionBank: "[]",
+				note: "",
+				status: "ready",
+			},
+			{
+				id: "prompt-mp-w2",
+				orgId: "org-1",
+				task: "task2",
+				genre: "essay",
+				type: "essay",
+				title: "Writing Task 2 — Remote Work",
+				skill: "writing",
+				part: "task2",
+				prompt:
+					"<p>Discuss the advantages and disadvantages of remote work.</p>",
+				imageUrl: "",
+				questions: "[]",
+				optionBank: "[]",
+				note: "",
+				status: "ready",
+			},
+			{
+				id: "prompt-hybrid-img",
+				orgId: "org-1",
+				task: "reading",
+				genre: "",
+				type: "mcq",
+				title: "Hybrid Reading + Writing Task 1",
+				skill: "reading",
+				part: "p1",
+				prompt: "<p>Read the passage.</p>",
+				questions: JSON.stringify([
+					{ stem: "Q1?", opts: ["A", "B"], key: "A", type: "mcq" },
+				]),
+				optionBank: "[]",
+				note: "",
+				writingPart: "task1",
+				writingPrompt: "<p>Describe the chart below in at least 150 words.</p>",
+				imageUrl: "https://cdn.example.com/hybrid-task1.png",
+				status: "ready",
+			},
+		]);
+		await libsql.insert(schema.assignmentTest).values({
+			id: "test-mp-writing",
+			orgId: "org-1",
+			title: "Full Writing Practice Test",
+			skill: "writing",
+			status: "ready",
+		});
+		await libsql.insert(schema.assignmentTestPart).values([
+			{
+				id: "tp-mp-w1",
+				testId: "test-mp-writing",
+				promptId: "prompt-mp-w1",
+				part: "task1",
+				position: 0,
+			},
+			{
+				id: "tp-mp-w2",
+				testId: "test-mp-writing",
+				promptId: "prompt-mp-w2",
+				part: "task2",
+				position: 1,
+			},
+		]);
+		await libsql.insert(schema.classAssignment).values({
+			id: "ca-hybrid-img",
+			orgId: "org-1",
+			classId: "class-1",
+			promptId: "prompt-hybrid-img",
+			title: "Hybrid Task 1 Assignment",
+			due: "2099-03-01",
+		});
+		await libsql.insert(schema.classAssignmentTarget).values({
+			id: "cat-hybrid-img",
+			orgId: "org-1",
+			assignmentId: "ca-hybrid-img",
+			studentId: "student-1",
+			submittedAt: submittedAt.toISOString(),
+		});
+		await libsql.insert(schema.quizAttempt).values([
+			{
+				id: "att-mp-writing",
+				orgId: "org-1",
+				mode: "practice",
+				testId: "test-mp-writing",
+				assignmentId: null,
+				studentId: "student-1",
+				status: "submitted",
+				questionsSnapshot: "[]",
+				essay: "Task 1 and Task 2 response.",
+				submittedAt,
+			},
+			{
+				id: "att-hybrid-img",
+				orgId: "org-1",
+				mode: "assignment",
+				assignmentId: "ca-hybrid-img",
+				studentId: "student-1",
+				status: "submitted",
+				questionsSnapshot: JSON.stringify([
+					{ stem: "Q1?", opts: ["A", "B"], key: "A", type: "mcq" },
+				]),
+				correctCount: 1,
+				essay: "The chart illustrates a steady increase.",
+				submittedAt,
+			},
+		]);
+
+		// 1) Multi-part practice test: keeps backward-compatible `prompt` (part 1) AND returns full `promptParts[]`
+		const mpRes = await app.request("/api/grading/att-mp-writing", {
+			headers: teacherHeaders(),
+		});
+		expect(mpRes.status).toBe(200);
+		const mpSub = (await mpRes.json()) as TeacherSubmission;
+		expect(mpSub.prompt.prompt).toContain("energy chart");
+		expect(mpSub.prompt.imageUrl).toBe(
+			"https://cdn.example.com/energy-chart.png",
+		);
+		expect(mpSub.promptParts).toHaveLength(2);
+		expect(mpSub.promptParts?.[0]).toMatchObject({
+			part: "task1",
+			title: "Writing Task 1 — Energy Chart",
+			prompt: "<p>Summarise the main features of the energy chart.</p>",
+			imageUrl: "https://cdn.example.com/energy-chart.png",
+		});
+		expect(mpSub.promptParts?.[1]).toMatchObject({
+			part: "task2",
+			title: "Writing Task 2 — Remote Work",
+			prompt: "<p>Discuss the advantages and disadvantages of remote work.</p>",
+			imageUrl: "",
+		});
+
+		// 2) Hybrid writing assignment: preserves real imageUrl (not forced to "")
+		const hybridRes = await app.request("/api/grading/att-hybrid-img", {
+			headers: teacherHeaders(),
+		});
+		expect(hybridRes.status).toBe(200);
+		const hybridSub = (await hybridRes.json()) as TeacherSubmission;
+		expect(hybridSub.skill).toBe("writing");
+		expect(hybridSub.prompt.prompt).toContain("Describe the chart below");
+		expect(hybridSub.prompt.imageUrl).toBe(
+			"https://cdn.example.com/hybrid-task1.png",
+		);
+		expect(hybridSub.promptParts).toHaveLength(1);
+		expect(hybridSub.promptParts?.[0]?.imageUrl).toBe(
+			"https://cdn.example.com/hybrid-task1.png",
+		);
+	});
 });
 
 describe("loadGradingQueue on drizzle-orm/d1 batch adapter", () => {

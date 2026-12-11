@@ -2144,4 +2144,93 @@ describe("PlacementSubmissionPanel — kết quả, thanh hành động & vỏ (
 		expect(within(bar).getByTestId("save-placement-grade-btn")).toBeTruthy();
 		expect(within(bar).getByTestId("save-placement-grade-hint")).toBeTruthy();
 	});
+
+	it("Writing Collapsible Prompt Card: hiển thị mặc định promptTitle, promptBody, minWords và thu gọn/mở rộng hoạt động (LMS-FB-17)", async () => {
+		const sub = makeSub({
+			snapshot: {
+				version: 2,
+				bands: [BAND],
+				parts: [
+					{ id: "listening", title: "Listening", clips: [] },
+					{ id: "vocab-grammar", title: "G&V", questions: [] },
+					{ id: "reading", title: "Reading", passages: [] },
+					{
+						id: "writing",
+						title: "Writing",
+						promptTitle: "Email to a friend",
+						promptBody: "Invite your friend to a weekend picnic in the park.",
+						minWords: 80,
+						maxWords: 120,
+					},
+					{ id: "speaking", title: "Speaking", tasks: [] },
+				],
+			},
+		});
+		stubFetch((url, method) => (isGet(url, method) ? sub : undefined));
+		renderPanel();
+		await screen.findByTestId("placement-submission-panel");
+
+		const card = screen.getByTestId("placement-writing-prompt-card");
+		expect(
+			within(card).getByTestId("placement-writing-prompt-title").textContent,
+		).toBe("Email to a friend");
+		expect(
+			within(card).getByTestId("placement-writing-prompt-text").textContent,
+		).toBe("Invite your friend to a weekend picnic in the park.");
+		expect(
+			within(card).getByTestId("placement-writing-prompt-min-words")
+				.textContent,
+		).toContain("Tối thiểu 80 từ");
+
+		const toggleBtn = within(card).getByTestId(
+			"placement-writing-prompt-toggle",
+		);
+		expect(toggleBtn.getAttribute("aria-expanded")).toBe("true");
+
+		// Thu gọn
+		fireEvent.click(toggleBtn);
+		expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
+		expect(screen.queryByTestId("placement-writing-prompt-body")).toBeNull();
+
+		// Mở rộng lại
+		fireEvent.click(toggleBtn);
+		expect(toggleBtn.getAttribute("aria-expanded")).toBe("true");
+		expect(
+			within(card).getByTestId("placement-writing-prompt-title").textContent,
+		).toBe("Email to a friend");
+	});
+
+	it("Writing Collapsible Prompt Card: hiển thị fallback khi snapshot cũ không có đề bài (LMS-FB-17)", async () => {
+		const sub = makeSub({
+			snapshot: {
+				version: 1,
+				bands: [BAND],
+				parts: [
+					{ id: "listening", title: "Listening", clips: [] },
+					{ id: "vocab-grammar", title: "G&V", questions: [] },
+					{ id: "reading", title: "Reading", passages: [] },
+					{
+						id: "writing",
+						title: "Writing",
+						promptTitle: "",
+						promptBody: "   ",
+						minWords: 0,
+						maxWords: 0,
+					},
+					{ id: "speaking", title: "Speaking", tasks: [] },
+				],
+			},
+		});
+		stubFetch((url, method) => (isGet(url, method) ? sub : undefined));
+		renderPanel();
+		await screen.findByTestId("placement-submission-panel");
+
+		const card = screen.getByTestId("placement-writing-prompt-card");
+		expect(
+			within(card).getByTestId("placement-writing-prompt-empty").textContent,
+		).toContain("Chưa có nội dung đề bài trong bản ghi");
+		expect(
+			within(card).queryByTestId("placement-writing-prompt-min-words"),
+		).toBeNull();
+	});
 });

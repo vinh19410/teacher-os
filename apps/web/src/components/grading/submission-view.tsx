@@ -1,6 +1,7 @@
 import {
 	ASSIGNMENT_IMAGE_SRC_PATTERN,
 	type TeacherSubmission,
+	type TeacherSubmissionPromptPart,
 	WRITING_MIN_WORDS,
 } from "@teacher-os/api/contracts";
 import { formatMediaSize } from "@teacher-os/api/lib/quiz-media";
@@ -9,6 +10,9 @@ import { countWords } from "@teacher-os/api/lib/word-count";
 import { RichTextBody } from "@teacher-os/ui/components/assignments/rich-text-body";
 import { SpeakingWordBankCard } from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
 import { EssayWithHighlights } from "@teacher-os/ui/components/quiz/essay-with-highlights";
+import { ChevronDown, ChevronUp, FileText, ZoomIn } from "lucide-react";
+import { useState } from "react";
+import { Modal } from "@/components/ui/modal";
 import { SectionLabel } from "@/components/ui/section-label";
 import {
 	AnnotatableEssay,
@@ -16,9 +20,26 @@ import {
 } from "./annotatable-essay";
 import { SubmissionMediaPlayer } from "./submission-media-player";
 
+function formatPromptPartLabel(part: string, index: number): string {
+	switch (part) {
+		case "task1":
+			return "Task 1";
+		case "task2":
+			return "Task 2";
+		case "part1":
+			return "Part 1";
+		case "part2":
+			return "Part 2";
+		case "part3":
+			return "Part 3";
+		default:
+			return part.trim() !== "" ? part : `Phần ${index + 1}`;
+	}
+}
+
 /**
- * Đề bài + bài làm của một lượt nộp Writing/Speaking (#319). Essay và nhận
- * xét là plain text render qua JSX text node — không dùng
+ * Đề bài + bài làm của một lượt nộp Writing/Speaking (#319, LMS-FB-17/#1179).
+ * Essay và nhận xét là plain text render qua JSX text node — không dùng
  * dangerouslySetInnerHTML, không có bề mặt XSS. Ảnh Task 1 chỉ render khi
  * URL qua pattern allowlist; `referrerPolicy` ngăn URL trang chấm lộ qua
  * Referer tới host ảnh. `annotation` bật công cụ highlight cho bài Writing
@@ -31,8 +52,41 @@ export function SubmissionView({
 	submission: TeacherSubmission;
 	annotation?: Omit<AnnotatableEssayProps, "essay" | "annotations">;
 }) {
+	const [promptOpen, setPromptOpen] = useState(true);
+	const [lightboxImage, setLightboxImage] = useState<{
+		url: string;
+		alt: string;
+	} | null>(null);
+
 	const minWords = WRITING_MIN_WORDS[sub.part];
-	const imageUrl = sub.prompt.imageUrl.trim();
+	const parts: TeacherSubmissionPromptPart[] =
+		sub.promptParts && sub.promptParts.length > 0
+			? sub.promptParts
+			: [
+					{
+						part: sub.part,
+						prompt: sub.prompt.prompt,
+						imageUrl: sub.prompt.imageUrl,
+						cueTopic: sub.prompt.cueTopic,
+						cuePoints: sub.prompt.cuePoints,
+						note: sub.prompt.note,
+						...(sub.prompt.intro !== undefined
+							? { intro: sub.prompt.intro }
+							: {}),
+						...(sub.prompt.wordBank !== undefined
+							? { wordBank: sub.prompt.wordBank }
+							: {}),
+					},
+				];
+	const hasMultipleParts = parts.length > 1;
+	const hasAnyWritingContent = parts.some((p) => {
+		const img = p.imageUrl.trim();
+		return (
+			p.prompt.trim() !== "" ||
+			(img !== "" && ASSIGNMENT_IMAGE_SRC_PATTERN.test(img))
+		);
+	});
+
 	return (
 		<div className="flex flex-col gap-6">
 			{sub.objective && (
@@ -48,62 +102,188 @@ export function SubmissionView({
 					</strong>
 				</div>
 			)}
-			<section aria-label="Đề bài">
-				<SectionLabel>Đề bài</SectionLabel>
-				<div className="flex flex-col gap-3">
-					{sub.skill === "writing" ? (
-						<>
-							<RichTextBody text={sub.prompt.prompt} />
-							{imageUrl !== "" &&
-								ASSIGNMENT_IMAGE_SRC_PATTERN.test(imageUrl) && (
-									<img
-										src={imageUrl}
-										alt="Hình minh hoạ đề Task 1"
-										referrerPolicy="no-referrer"
-										loading="lazy"
-										className="max-h-96 rounded-md border border-border"
-									/>
-								)}
-						</>
-					) : (
-						<>
-							{sub.prompt.prompt !== "" && (
-								<RichTextBody text={sub.prompt.prompt} />
-							)}
-							{sub.prompt.cueTopic !== "" && (
-								<div className="rounded-lg border border-border bg-muted/50 p-4">
-									<p className="font-medium text-foreground text-sm">
-										Describe {sub.prompt.cueTopic}
-									</p>
-									<ul className="mt-2 list-disc pl-5 text-muted-foreground text-sm">
-										{sub.prompt.cuePoints
-											.split("\n")
-											.filter(Boolean)
-											.map((point) => (
-												<li key={point}>{point}</li>
-											))}
-									</ul>
-								</div>
-							)}
-							{sub.skill === "speaking" &&
-								(() => {
-									const guidance = parseSpeakingGuidance({
-										intro: sub.prompt.intro ?? "",
-										note: sub.prompt.note,
-										wordBank: sub.prompt.wordBank,
-										hideTeacherAnswerKey: false,
-									});
-									return guidance.chunks.length > 0 ? (
-										<SpeakingWordBankCard
-											chunks={guidance.chunks}
-											title={guidance.title}
-											subtitle={guidance.subtitle || undefined}
-										/>
-									) : null;
-								})()}
-						</>
-					)}
+			<section
+				aria-label="Đề bài"
+				data-testid="submission-prompt-card"
+				className="rounded-lg border border-border bg-muted/25"
+			>
+				<div className="flex items-center justify-between gap-2 px-4 py-3">
+					<div className="flex flex-wrap items-center gap-2">
+						<FileText
+							aria-hidden="true"
+							className="size-4 shrink-0 text-muted-foreground"
+						/>
+						<span className="font-semibold text-foreground text-xs uppercase tracking-wider">
+							Đề bài
+						</span>
+						{hasMultipleParts && (
+							<span className="rounded bg-muted px-1.5 py-0.5 font-medium text-muted-foreground text-xs">
+								{parts.length} phần
+							</span>
+						)}
+						{sub.skill === "writing" && minWords !== undefined && (
+							<span className="rounded bg-muted px-1.5 py-0.5 font-mono text-muted-foreground text-xs">
+								Tối thiểu {minWords} từ
+							</span>
+						)}
+					</div>
+					<button
+						type="button"
+						data-testid="submission-prompt-toggle"
+						aria-expanded={promptOpen}
+						onClick={() => setPromptOpen((open) => !open)}
+						className="inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium text-muted-foreground text-xs transition-colors hover:bg-muted hover:text-foreground"
+					>
+						{promptOpen ? (
+							<>
+								Thu gọn
+								<ChevronUp aria-hidden="true" className="size-3.5" />
+							</>
+						) : (
+							<>
+								Mở rộng
+								<ChevronDown aria-hidden="true" className="size-3.5" />
+							</>
+						)}
+					</button>
 				</div>
+
+				{promptOpen && (
+					<div
+						data-testid="submission-prompt-body"
+						className="flex flex-col gap-4 border-border border-t px-4 py-3.5"
+					>
+						{sub.skill === "writing" ? (
+							hasAnyWritingContent ? (
+								parts.map((partItem, idx) => {
+									const partImageUrl = partItem.imageUrl.trim();
+									const hasValidImage =
+										partImageUrl !== "" &&
+										ASSIGNMENT_IMAGE_SRC_PATTERN.test(partImageUrl);
+									const partLabel = formatPromptPartLabel(partItem.part, idx);
+									const imageAlt = hasMultipleParts
+										? `Hình minh hoạ đề ${partLabel}`
+										: "Hình minh hoạ đề Task 1";
+									return (
+										<div
+											key={`${partItem.part}-${idx}`}
+											data-testid={`submission-prompt-part-${idx}`}
+											className="flex flex-col gap-3 border-border/60 not-first:border-t not-first:pt-3"
+										>
+											{(hasMultipleParts || partItem.title) && (
+												<div className="flex flex-wrap items-center gap-2">
+													{hasMultipleParts && (
+														<span className="rounded bg-primary/10 px-2 py-0.5 font-semibold text-primary text-xs">
+															{partLabel}
+														</span>
+													)}
+													{partItem.title && (
+														<p className="font-medium text-foreground text-sm">
+															{partItem.title}
+														</p>
+													)}
+												</div>
+											)}
+											{partItem.prompt.trim() !== "" && (
+												<RichTextBody text={partItem.prompt} />
+											)}
+											{hasValidImage && (
+												<button
+													type="button"
+													data-testid="submission-prompt-image-trigger"
+													aria-label={`Phóng to ${imageAlt}`}
+													onClick={() =>
+														setLightboxImage({
+															url: partImageUrl,
+															alt: imageAlt,
+														})
+													}
+													className="group relative w-fit overflow-hidden rounded-md border border-border text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+												>
+													<img
+														src={partImageUrl}
+														alt={imageAlt}
+														referrerPolicy="no-referrer"
+														loading="lazy"
+														className="max-h-96 rounded-md transition-opacity group-hover:opacity-90"
+													/>
+													<span className="pointer-events-none absolute right-2 bottom-2 inline-flex items-center gap-1 rounded-md bg-black/70 px-2 py-1 font-medium text-white text-xs opacity-90 transition-opacity group-hover:opacity-100">
+														<ZoomIn aria-hidden="true" className="size-3.5" />
+														Phóng to
+													</span>
+												</button>
+											)}
+										</div>
+									);
+								})
+							) : (
+								<p
+									data-testid="submission-prompt-empty"
+									className="text-muted-foreground text-sm italic"
+								>
+									Chưa có nội dung đề bài trong bản ghi
+								</p>
+							)
+						) : (
+							parts.map((partItem, idx) => {
+								const partLabel = formatPromptPartLabel(partItem.part, idx);
+								const guidance = parseSpeakingGuidance({
+									intro: partItem.intro ?? "",
+									note: partItem.note,
+									wordBank: partItem.wordBank,
+									hideTeacherAnswerKey: false,
+								});
+								return (
+									<div
+										key={`${partItem.part}-${idx}`}
+										data-testid={`submission-prompt-part-${idx}`}
+										className="flex flex-col gap-3 border-border/60 not-first:border-t not-first:pt-3"
+									>
+										{(hasMultipleParts || partItem.title) && (
+											<div className="flex flex-wrap items-center gap-2">
+												{hasMultipleParts && (
+													<span className="rounded bg-primary/10 px-2 py-0.5 font-semibold text-primary text-xs">
+														{partLabel}
+													</span>
+												)}
+												{partItem.title && (
+													<p className="font-medium text-foreground text-sm">
+														{partItem.title}
+													</p>
+												)}
+											</div>
+										)}
+										{partItem.prompt !== "" && (
+											<RichTextBody text={partItem.prompt} />
+										)}
+										{partItem.cueTopic !== "" && (
+											<div className="rounded-lg border border-border bg-muted/50 p-4">
+												<p className="font-medium text-foreground text-sm">
+													Describe {partItem.cueTopic}
+												</p>
+												<ul className="mt-2 list-disc pl-5 text-muted-foreground text-sm">
+													{partItem.cuePoints
+														.split("\n")
+														.filter(Boolean)
+														.map((point) => (
+															<li key={point}>{point}</li>
+														))}
+												</ul>
+											</div>
+										)}
+										{guidance.chunks.length > 0 ? (
+											<SpeakingWordBankCard
+												chunks={guidance.chunks}
+												title={guidance.title}
+												subtitle={guidance.subtitle || undefined}
+											/>
+										) : null}
+									</div>
+								);
+							})
+						)}
+					</div>
+				)}
 			</section>
 
 			<section aria-label="Bài làm của học viên">
@@ -155,6 +335,28 @@ export function SubmissionView({
 					</p>
 				)}
 			</section>
+
+			<Modal
+				open={lightboxImage !== null}
+				onClose={() => setLightboxImage(null)}
+				title={lightboxImage?.alt ?? "Hình minh hoạ đề bài"}
+				size="xl"
+				scrollableBody
+			>
+				{lightboxImage && (
+					<div
+						data-testid="submission-image-lightbox"
+						className="flex items-center justify-center"
+					>
+						<img
+							src={lightboxImage.url}
+							alt={lightboxImage.alt}
+							referrerPolicy="no-referrer"
+							className="max-h-[75vh] w-auto max-w-full rounded-md object-contain"
+						/>
+					</div>
+				)}
+			</Modal>
 		</div>
 	);
 }

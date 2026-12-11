@@ -3513,6 +3513,24 @@ export const essayAnnotationPatchSchema = z
 	.strict();
 export type EssayAnnotationPatch = z.infer<typeof essayAnnotationPatchSchema>;
 
+/** Một phần đề trong bài nộp Writing/Speaking nhiều phần (LMS-FB-17 / #1179). */
+export const teacherSubmissionPromptPartSchema = z
+	.object({
+		part: z.string(),
+		title: z.string().optional(),
+		prompt: z.string(),
+		imageUrl: z.string(),
+		cueTopic: z.string(),
+		cuePoints: z.string(),
+		note: z.string(),
+		intro: z.string().optional(),
+		wordBank: z.array(z.string()).optional(),
+	})
+	.strict();
+export type TeacherSubmissionPromptPart = z.infer<
+	typeof teacherSubmissionPromptPartSchema
+>;
+
 /** GET /api/grading/:attemptId — bài nộp Writing/Speaking cho giáo viên chấm. */
 export const teacherSubmissionSchema = z
 	.object({
@@ -3536,6 +3554,9 @@ export const teacherSubmissionSchema = z
 				wordBank: z.array(z.string()).optional(),
 			})
 			.strict(),
+		/** Danh sách đầy đủ các phần đề (không bị cắt bởi `.limit(1)` trên đề nhiều phần);
+		 * optional để tương thích ngược với payload cũ. */
+		promptParts: z.array(teacherSubmissionPromptPartSchema).optional(),
 		startedAt: z.string(),
 		submittedAt: z.string(),
 		essay: z.string().nullable(),
