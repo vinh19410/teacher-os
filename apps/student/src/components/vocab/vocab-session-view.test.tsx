@@ -1127,4 +1127,154 @@ describe("Vocab metadata (entryType, pos, example) across session components", (
 			expect(onLearnCardUpdated).toHaveBeenCalledWith(updatedLearnCard);
 		});
 	});
+
+	it("hides paraphrasePairs before card reveal on LearnIntroCard & PromptSelfCheck, shows after reveal & on VocabFeedbackPanel, and omits when empty (STORY-4.1c)", () => {
+		const samplePairs = [
+			{
+				source: "increase sharply",
+				target: "surge",
+				note: "Writing Task 1",
+			},
+			{
+				source: "rise fast",
+				target: "soar",
+			},
+		];
+
+		const learnData: VocabSessionData = {
+			deck: { id: "deck-para", title: "IELTS Paraphrase", lang: "en" },
+			cards: [
+				{
+					id: "c-p1",
+					wordId: "w-p1",
+					word: "surge",
+					entryType: "word",
+					translation: "tăng vọt",
+					ipa: "/sɜːdʒ/",
+					pos: "v.",
+					example: "Sales surged.",
+					audioKey: null,
+					hasAudio: false,
+					hasImage: false,
+					synonyms: ["soar"],
+					paraphrasePairs: samplePairs,
+					level: 1,
+					isWarning: false,
+					state: "new",
+					intervalDays: 0,
+					dueAt: NOW,
+					lapses: 0,
+				},
+			],
+			pool: [
+				{
+					wordId: "w-p1",
+					word: "surge",
+					translation: "tăng vọt",
+					lang: "en",
+					deckId: "deck-para",
+				},
+			],
+		};
+
+		render(
+			<VocabSessionView
+				sessionData={learnData}
+				rng={new SeededRandom(1)}
+				onExit={() => undefined}
+			/>,
+		);
+
+		// Front of LearnIntroCard must NEVER reveal paraphrase pairs
+		expect(screen.queryByTestId("vocab-intro-paraphrase-pairs")).toBeNull();
+
+		// Flip -> paraphrase pairs appear with accessible label and note
+		fireEvent.click(screen.getByTestId("vocab-intro-flip-btn"));
+		const introPara = screen.getByTestId("vocab-intro-paraphrase-pairs");
+		expect(introPara.textContent).toContain("Paraphrase:");
+		expect(introPara.textContent).toContain("increase sharply");
+		expect(introPara.textContent).toContain("surge");
+		expect(introPara.textContent).toContain("Writing Task 1");
+		expect(
+			screen.getByLabelText("increase sharply tương đương surge"),
+		).toBeTruthy();
+
+		// PromptSelfCheck: hidden before reveal, shown after reveal
+		cleanup();
+		const { rerender } = render(
+			<PromptSelfCheck
+				wordId="w-p1"
+				word="surge"
+				ipa="/sɜːdʒ/"
+				translation="tăng vọt"
+				hasAudio={false}
+				paraphrasePairs={samplePairs}
+				isRevealed={false}
+				disabled={false}
+				onReveal={() => undefined}
+				onRemembered={() => undefined}
+				onForgot={() => undefined}
+			/>,
+		);
+		expect(screen.queryByTestId("vocab-selfcheck-paraphrase-pairs")).toBeNull();
+
+		rerender(
+			<PromptSelfCheck
+				wordId="w-p1"
+				word="surge"
+				ipa="/sɜːdʒ/"
+				translation="tăng vọt"
+				hasAudio={false}
+				paraphrasePairs={samplePairs}
+				isRevealed={true}
+				disabled={false}
+				onReveal={() => undefined}
+				onRemembered={() => undefined}
+				onForgot={() => undefined}
+			/>,
+		);
+		expect(
+			screen.getByTestId("vocab-selfcheck-paraphrase-pairs").textContent,
+		).toContain("increase sharply");
+
+		// Empty paraphrasePairs renders null even when revealed
+		rerender(
+			<PromptSelfCheck
+				wordId="w-p1"
+				word="surge"
+				ipa="/sɜːdʒ/"
+				translation="tăng vọt"
+				hasAudio={false}
+				paraphrasePairs={[]}
+				isRevealed={true}
+				disabled={false}
+				onReveal={() => undefined}
+				onRemembered={() => undefined}
+				onForgot={() => undefined}
+			/>,
+		);
+		expect(screen.queryByTestId("vocab-selfcheck-paraphrase-pairs")).toBeNull();
+
+		// VocabFeedbackPanel shows paraphrase pairs
+		cleanup();
+		render(
+			<VocabFeedbackPanel
+				result="correct"
+				wordId="w-p1"
+				word="surge"
+				ipa="/sɜːdʒ/"
+				translation="tăng vọt"
+				hasAudio={false}
+				paraphrasePairs={samplePairs}
+				persistStatus="idle"
+				onContinue={() => undefined}
+				onRetryPersist={() => undefined}
+				onDiscardPersist={() => undefined}
+			/>,
+		);
+		expect(
+			screen.getByTestId("vocab-feedback-paraphrase-pairs").textContent,
+		).toContain("rise fast");
+		expect(screen.getByLabelText("rise fast tương đương soar")).toBeTruthy();
+	});
 });
