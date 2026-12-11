@@ -18,7 +18,7 @@ import {
 	gradingScaleForClassType,
 } from "@teacher-os/api/lib/ielts-band";
 import { isShadowingQuiz } from "@teacher-os/api/lib/shadowing";
-import { canPublishGrade } from "@teacher-os/auth/role";
+import { canPublishGrade, canReviewGrade } from "@teacher-os/auth/role";
 import {
 	BackButtonIcon,
 	backButtonVariants,
@@ -50,6 +50,7 @@ import {
 	saveDraft,
 	saveGrade,
 	submissionQueryOptions,
+	suggestGradingComment,
 	updateAnnotation,
 } from "@/lib/repos/grading";
 import { kernelQueryKey } from "@/lib/repos/kernel";
@@ -248,6 +249,7 @@ function GradingRoute() {
 	}>(kernelQueryKey);
 	const viewerRole = cachedKernel?.viewer?.role ?? "teacher";
 	const canPublish = canPublishGrade(viewerRole);
+	const canSuggestComment = canReviewGrade(viewerRole);
 	/** Cập nhật mảng annotations trong cache submission — dùng chung cho
 	 * create/update/delete, cache cũ (chưa có key) giữ nguyên. */
 	const setAnnotations = (
@@ -735,6 +737,22 @@ function GradingRoute() {
 							savedKind={savedState?.kind ?? "published"}
 							onOverallChange={setOverall}
 							canPublish={canPublish}
+							canSuggestComment={canSuggestComment}
+							suggestResetKey={attemptId}
+							onSuggestComment={({
+								tone,
+								language,
+								scores,
+								existingFeedback,
+								signal,
+							}) =>
+								suggestGradingComment(
+									attemptId,
+									{ tone, language, scores, existingFeedback },
+									undefined,
+									signal,
+								)
+							}
 							isPublished={data.grade !== null}
 							hasExistingDraft={draft?.status === "teacher_reviewing"}
 							aiProcessing={draft?.status === "ai_processing"}

@@ -23,6 +23,7 @@ import {
 	type PlacementWritingError,
 	placementSubmissionDraftDataSchema,
 } from "@teacher-os/api/placement-test-contracts";
+import { canPublishGrade } from "@teacher-os/auth/role";
 import {
 	ChevronDown,
 	ChevronUp,
@@ -32,6 +33,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import { AiCommentSuggester } from "@/components/grading/ai-comment-suggester";
 import {
 	GradingAutoSaveBadge,
 	GradingDraftRecoveryBanner,
@@ -47,6 +49,7 @@ import {
 	activeCourseCatalogQueryOptions,
 	courseErrorMessage,
 } from "@/lib/repos/courses";
+import { kernelQueryKey } from "@/lib/repos/kernel";
 import {
 	fetchLeadPlacementSubmission,
 	gradeLeadPlacementSubmission,
@@ -55,6 +58,7 @@ import {
 	resolvePlacementSubmissionMediaUrl,
 	retryLeadPlacementAi,
 	saveLeadPlacementDraft,
+	suggestLeadPlacementComment,
 } from "@/lib/repos/leads";
 import {
 	fetchStudentPlacementSubmission,
@@ -63,6 +67,7 @@ import {
 	retryStudentPlacementAi,
 	saveStudentPlacementDraft,
 	studentPlacementSubmissionQueryKey,
+	suggestStudentPlacementComment,
 } from "@/lib/repos/student-placement";
 import { PlacementAiStatusBanner } from "./placement-ai-status-banner";
 import { PlacementErrorHighlighter } from "./placement-error-highlighter";
@@ -351,6 +356,7 @@ export type PlacementSubmissionSubject =
 export type PlacementSubmissionPanelProps = {
 	onGraded?: (detail: PlacementSubmissionDetail) => void;
 	emptyFallback?: ReactNode;
+	readOnly?: boolean;
 } & (
 	| { subject: PlacementSubmissionSubject; leadId?: never; studentId?: never }
 	| { leadId: string; studentId?: never; subject?: never }
@@ -426,6 +432,7 @@ export function PlacementSubmissionPanel(props: PlacementSubmissionPanelProps) {
 		<PlacementSubmissionBody
 			subject={resolvedSubject}
 			submission={query.data}
+			readOnly={props.readOnly}
 			onReload={() => query.refetch()}
 			onDraftSynced={(draftJson, draftVersion, draftUpdatedAt) => {
 				const qKey =
@@ -470,12 +477,14 @@ export function PlacementSubmissionPanel(props: PlacementSubmissionPanelProps) {
 function PlacementSubmissionBody({
 	subject,
 	submission,
+	readOnly = false,
 	onSaved,
 	onReload,
 	onDraftSynced,
 }: {
 	subject: PlacementSubmissionSubject;
 	submission: PlacementSubmissionDetail;
+	readOnly?: boolean;
 	onSaved: (
 		updated: PlacementSubmissionDetail,
 		action: "grade" | "retry",
@@ -1766,6 +1775,59 @@ function PlacementSubmissionBody({
 						>
 							Sẽ kèm vào tin nhắn Zalo và phiếu kết quả.
 						</p>
+						{(() => {
+							const cachedKernel = queryClient.getQueryData<{
+								viewer?: { role?: string };
+							}>(kernelQueryKey);
+							const viewerRole = cachedKernel?.viewer?.role;
+							const canSuggestByRole =
+								viewerRole === undefined ? true : canPublishGrade(viewerRole);
+							const isPublished =
+								submission.status === "graded" || submission.gradedAt !== null;
+							return (
+								<AiCommentSuggester
+									currentComment={teacherFeedback}
+									maxLength={PLACEMENT_TEACHER_FEEDBACK_MAX}
+									readOnly={readOnly || isPublished || !canSuggestByRole}
+									disabled={gradeMutation.isPending || flushingForPublish}
+									resetKey={submission.id}
+									onSuggest={({ tone, language, signal }) => {
+										const payload = {
+											tone,
+											language,
+											writingRubric,
+											writingScore,
+											writingCriterionComments,
+											includeSpeaking,
+											speakingRubric: includeSpeaking ? speakingRubric : null,
+											speakingScore: includeSpeaking ? speakingScore : null,
+											speakingCriterionComments: includeSpeaking
+												? speakingCriterionComments
+												: null,
+											recommendedCourse: selectedDisplayCourse ?? null,
+											existingFeedback: teacherFeedback,
+										};
+										return subject.kind === "student"
+											? suggestStudentPlacementComment(
+													subject.id,
+													payload,
+													undefined,
+													signal,
+												)
+											: suggestLeadPlacementComment(
+													subject.id,
+													payload,
+													undefined,
+													signal,
+												);
+									}}
+									onCommitComment={(nextFeedback) => {
+										setTeacherFeedback(nextFeedback);
+										touchAndAutoSave({ teacherFeedback: nextFeedback });
+									}}
+								/>
+							);
+						})()}
 					</div>
 				</div>
 			</section>

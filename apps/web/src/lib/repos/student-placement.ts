@@ -3,6 +3,11 @@
  * cho bài kiểm tra đầu vào của học viên trong /students/$studentId.
  */
 import { queryOptions } from "@tanstack/react-query";
+import {
+	type CommentSuggestionResponse,
+	commentSuggestionResponseSchema,
+	type PlacementCommentSuggestInput,
+} from "@teacher-os/api/contracts";
 import type {
 	PlacementSubmissionDetail,
 	PlacementSubmissionDraftPatch,
@@ -132,6 +137,40 @@ export async function retryStudentPlacementAi(
 		);
 	}
 	return (await res.json()) as PlacementSubmissionDetail;
+}
+
+/** Gợi ý nhận xét tổng quan AI on-demand cho bài Placement của học viên (#1180). */
+export async function suggestStudentPlacementComment(
+	studentId: string,
+	input: PlacementCommentSuggestInput,
+	baseUrl: string = getApiBaseUrl(),
+	signal?: AbortSignal,
+): Promise<CommentSuggestionResponse> {
+	const url = `${baseUrl}/api/students/${encodeURIComponent(studentId)}/placement-submission/suggest-comment`;
+	const res = await fetch(url, {
+		method: "POST",
+		credentials: "include",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify(input),
+		signal,
+	});
+	if (!res.ok) {
+		const retryAfterRaw = res.headers.get("Retry-After");
+		const parsedRetry = retryAfterRaw ? Number(retryAfterRaw) : Number.NaN;
+		const err = await toApiHttpError(
+			res,
+			`Failed to suggest student placement comment: ${res.status}`,
+		);
+		if (Number.isFinite(parsedRetry) && parsedRetry > 0) {
+			throw new HttpError(err.status, err.message, {
+				code: err.code,
+				reason: err.reason,
+				retryAfterSeconds: Math.ceil(parsedRetry),
+			});
+		}
+		throw err;
+	}
+	return commentSuggestionResponseSchema.parse(await res.json());
 }
 
 export function resolveStudentPlacementMediaUrl(

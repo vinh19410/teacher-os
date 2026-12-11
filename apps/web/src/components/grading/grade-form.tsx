@@ -1,4 +1,7 @@
 import {
+	type CommentSuggestionLanguage,
+	type CommentSuggestionResponse,
+	type CommentSuggestionTone,
 	QUIZ_FEEDBACK_MAX,
 	type QuizAttemptGrade,
 	type QuizGradeInput,
@@ -15,6 +18,7 @@ import {
 import { BookOpen } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { fmtWhen } from "@/components/assignments/assignment-status";
+import { AiCommentSuggester } from "@/components/grading/ai-comment-suggester";
 import { BandSlider } from "@/components/grading/band-slider";
 import { CommunicationRubricModal } from "@/components/grading/communication-rubric-modal";
 import { CommunicationScoreInput } from "@/components/grading/communication-score-input";
@@ -105,6 +109,9 @@ export function GradeForm({
 	draftError,
 	onSaveDraft,
 	canPublish = true,
+	canSuggestComment = true,
+	onSuggestComment,
+	suggestResetKey,
 	autoSave,
 }: {
 	skill: GradableSkill;
@@ -134,6 +141,18 @@ export function GradeForm({
 	/** TOS-33 D1: `canPublishGrade(role)` — `ta` chỉ được Lưu nháp,
 	 * nút Gửi điểm bị khóa kèm tooltip. */
 	canPublish?: boolean;
+	/** #1180: quyền gọi gợi ý nhận xét AI (`canReviewGrade` — cho phép GV & TA). */
+	canSuggestComment?: boolean;
+	/** #1180: callback gọi API gợi ý nhận xét tổng quan AI on-demand. */
+	onSuggestComment?: (params: {
+		tone: CommentSuggestionTone;
+		language: CommentSuggestionLanguage;
+		scores: Record<string, number | null>;
+		existingFeedback: string;
+		signal: AbortSignal;
+	}) => Promise<CommentSuggestionResponse>;
+	/** #1180: định danh attempt để hủy stale request khi chuyển bài. */
+	suggestResetKey?: string;
 	/** #1181: cấu hình tự động lưu nháp qua useGradingAutoSave. */
 	autoSave?: GradeFormAutoSaveConfig;
 }) {
@@ -412,6 +431,29 @@ export function GradeForm({
 			<p className="text-muted-foreground text-xs">
 				{feedback.length}/{QUIZ_FEEDBACK_MAX}
 			</p>
+			{onSuggestComment && (
+				<AiCommentSuggester
+					currentComment={feedback}
+					maxLength={QUIZ_FEEDBACK_MAX}
+					readOnly={isPublished || !canSuggestComment}
+					disabled={isSaving || aiProcessing}
+					resetKey={suggestResetKey}
+					onSuggest={({ tone, language, signal }) =>
+						onSuggestComment({
+							tone,
+							language,
+							scores,
+							existingFeedback: feedback,
+							signal,
+						})
+					}
+					onCommitComment={(nextFeedback) => {
+						if (isSaving) return;
+						setFeedback(nextFeedback);
+						triggerAutoSave(scores, nextFeedback);
+					}}
+				/>
+			)}
 
 			{error !== null && (
 				<p role="alert" className="text-destructive text-sm">

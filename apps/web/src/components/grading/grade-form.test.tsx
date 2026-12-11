@@ -761,3 +761,131 @@ describe("GradeForm (#319)", () => {
 		vi.useRealTimers();
 	});
 });
+
+describe("GradeForm — AI Comment Suggester (#1180)", () => {
+	test("Áp dụng & Chèn thêm nhận xét AI kích hoạt đúng auto-save với snapshot điểm hiện tại", async () => {
+		vi.useFakeTimers();
+		const saveDraft = vi.fn(
+			async (_input: QuizGradeInput, version: number) => ({
+				version: version + 1,
+				savedAt: "2026-12-11T09:30:00.000Z",
+			}),
+		);
+		const onSuggestComment = vi.fn(async () => ({
+			comment: "Bài viết có bố cục mạch lạc, cần bổ sung ví dụ cụ thể hơn.",
+			tone: "concise" as const,
+			language: "vi" as const,
+			model: "fake-v1",
+			truncated: false,
+		}));
+
+		render(
+			<GradeForm
+				skill="writing"
+				part="task2"
+				initial={null}
+				saving={false}
+				error={null}
+				savedAt={null}
+				onSave={vi.fn()}
+				onSuggestComment={onSuggestComment}
+				suggestResetKey="att-ai-1"
+				autoSave={{
+					storageKey: "attempt:att-ai-1",
+					serverVersion: 1,
+					saveDraft,
+				}}
+			/>,
+		);
+
+		choose({ task: "6.5", coherence: "6.5" });
+		fireEvent.click(screen.getByTestId("ai-comment-suggest-btn"));
+		await act(async () => {
+			await Promise.resolve();
+		});
+		expect(onSuggestComment).toHaveBeenCalledWith(
+			expect.objectContaining({
+				tone: "concise",
+				language: "vi",
+				scores: { task: 6.5, coherence: 6.5, lexical: null, grammar: null },
+			}),
+		);
+		expect(screen.getByTestId("ai-comment-preview-card")).toBeTruthy();
+
+		// Áp dụng khi ô đang trống -> điền textarea & kích hoạt auto-save sau debounce
+		fireEvent.click(screen.getByTestId("ai-comment-apply-btn"));
+		expect(
+			(screen.getByLabelText("Nhận xét cho học viên") as HTMLTextAreaElement)
+				.value,
+		).toBe("Bài viết có bố cục mạch lạc, cần bổ sung ví dụ cụ thể hơn.");
+
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(1_500);
+		});
+		expect(saveDraft).toHaveBeenCalledWith(
+			{
+				scores: { task: 6.5, coherence: 6.5 },
+				feedback: "Bài viết có bố cục mạch lạc, cần bổ sung ví dụ cụ thể hơn.",
+			},
+			1,
+		);
+		vi.useRealTimers();
+	});
+
+	test("tôn trọng trạng thái published/quyền: ẩn khi isPublished=true hoặc canSuggestComment=false, mở cho TA (canPublish=false, canSuggestComment=true)", () => {
+		const onSuggestComment = vi.fn();
+		const { rerender } = render(
+			<GradeForm
+				skill="speaking"
+				part="part2"
+				gradingScale="communication_100"
+				initial={null}
+				saving={false}
+				error={null}
+				savedAt={null}
+				onSave={vi.fn()}
+				canPublish={false}
+				canSuggestComment={true}
+				onSuggestComment={onSuggestComment}
+			/>,
+		);
+		// TA vẫn thấy nút gợi ý nhận xét AI dù nút Gửi điểm bị khóa
+		expect(screen.getByTestId("ai-comment-suggest-btn")).toBeTruthy();
+		expect(
+			(screen.getByTestId("publish-grade") as HTMLButtonElement).disabled,
+		).toBe(true);
+
+		// Đã publish -> ẩn nút gợi ý AI
+		rerender(
+			<GradeForm
+				skill="speaking"
+				part="part2"
+				gradingScale="communication_100"
+				initial={null}
+				saving={false}
+				error={null}
+				savedAt={null}
+				onSave={vi.fn()}
+				isPublished={true}
+				onSuggestComment={onSuggestComment}
+			/>,
+		);
+		expect(screen.queryByTestId("ai-comment-suggest-btn")).toBeNull();
+
+		// Không có quyền -> ẩn nút gợi ý AI
+		rerender(
+			<GradeForm
+				skill="speaking"
+				part="part2"
+				initial={null}
+				saving={false}
+				error={null}
+				savedAt={null}
+				onSave={vi.fn()}
+				canSuggestComment={false}
+				onSuggestComment={onSuggestComment}
+			/>,
+		);
+		expect(screen.queryByTestId("ai-comment-suggest-btn")).toBeNull();
+	});
+});
