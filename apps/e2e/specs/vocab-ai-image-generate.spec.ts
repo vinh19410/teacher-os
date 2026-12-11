@@ -171,7 +171,9 @@ test.describe
 					.selectOption(item.type);
 				await draftRow.getByLabel("Từ vựng").fill(item.word);
 				await draftRow.getByLabel("Nghĩa tiếng Việt").fill(item.translation);
-				await draftRow.getByRole("button", { name: "Thêm" }).click();
+				await draftRow
+					.locator('[data-testid^="vocab-save-word-draft-"]')
+					.click();
 				await expect(draftRow).toHaveCount(0, { timeout: 10_000 });
 			}
 
