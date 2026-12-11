@@ -55,6 +55,7 @@ vi.mock("@tanstack/react-router", () => ({
 	}),
 	useNavigate: () => mockNavigate,
 	useSearch: () => mockSearch.current,
+	useBlocker: vi.fn(),
 	Link: ({
 		to,
 		params,
@@ -174,6 +175,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
+	localStorage.clear();
 	vi.useRealTimers();
 	vi.restoreAllMocks();
 });

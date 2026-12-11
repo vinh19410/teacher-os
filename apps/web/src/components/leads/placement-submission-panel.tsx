@@ -15,15 +15,22 @@ import {
 	type PlacementSpeakingCriterionComments,
 	type PlacementSpeakingError,
 	type PlacementSubmissionDetail,
+	type PlacementSubmissionDraftData,
 	type PlacementTeacherGrade,
 	type PlacementWritingCriterionComments,
 	type PlacementWritingError,
+	placementSubmissionDraftDataSchema,
 } from "@teacher-os/api/placement-test-contracts";
 import { FileDown, RefreshCw } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
+import {
+	GradingAutoSaveBadge,
+	GradingDraftRecoveryBanner,
+} from "@/components/grading/grading-auto-save-status";
 import { Button } from "@/components/ui/button";
 import { Select, Textarea } from "@/components/ui/field";
+import { useGradingAutoSave } from "@/hooks/use-grading-auto-save";
 import { cn } from "@/lib/cn";
 import { isHttpError } from "@/lib/kernel-load-state";
 import { reauth } from "@/lib/reauth";
@@ -39,12 +46,14 @@ import {
 	leadsAllQueryKey,
 	resolvePlacementSubmissionMediaUrl,
 	retryLeadPlacementAi,
+	saveLeadPlacementDraft,
 } from "@/lib/repos/leads";
 import {
 	fetchStudentPlacementSubmission,
 	gradeStudentPlacementSubmission,
 	resolveStudentPlacementMediaUrl,
 	retryStudentPlacementAi,
+	saveStudentPlacementDraft,
 	studentPlacementSubmissionQueryKey,
 } from "@/lib/repos/student-placement";
 import { PlacementAiStatusBanner } from "./placement-ai-status-banner";
@@ -169,7 +178,7 @@ export function initialPlacementGrading(
 	const ieltsSpeaking = isIeltsSpeakingRubric(submission.speakingRubric)
 		? submission.speakingRubric
 		: null;
-	return {
+	const base: GradingState = {
 		writingRubric: ieltsWriting
 			? {
 					task: ieltsWriting.task,
@@ -212,6 +221,99 @@ export function initialPlacementGrading(
 			),
 			"speaking",
 		),
+	};
+
+	const draft = submission.draftJson;
+	if (!draft) return base;
+
+	return {
+		writingRubric: draft.writingRubric
+			? {
+					task: draft.writingRubric.task ?? null,
+					coherence: draft.writingRubric.coherence ?? null,
+					lexical: draft.writingRubric.lexical ?? null,
+					grammar: draft.writingRubric.grammar ?? null,
+				}
+			: base.writingRubric,
+		writingScore:
+			draft.writingScore !== undefined ? draft.writingScore : base.writingScore,
+		writingCriterionComments: draft.writingCriterionComments
+			? hydrateWritingCriterionComments(draft.writingCriterionComments)
+			: base.writingCriterionComments,
+		speakingRubric:
+			draft.speakingRubric !== undefined
+				? draft.speakingRubric
+					? {
+							fluency: draft.speakingRubric.fluency ?? null,
+							lexical: draft.speakingRubric.lexical ?? null,
+							grammar: draft.speakingRubric.grammar ?? null,
+							pronunciation: draft.speakingRubric.pronunciation ?? null,
+						}
+					: emptySpeakingRubric()
+				: base.speakingRubric,
+		speakingScore:
+			draft.speakingScore !== undefined
+				? draft.speakingScore
+				: base.speakingScore,
+		speakingCriterionComments:
+			draft.speakingCriterionComments !== undefined
+				? hydrateSpeakingCriterionComments(draft.speakingCriterionComments)
+				: base.speakingCriterionComments,
+		includeSpeaking:
+			draft.includeSpeaking !== undefined
+				? draft.includeSpeaking
+				: base.includeSpeaking,
+		writingErrors:
+			draft.writingErrors !== undefined
+				? normalizePlacementErrorsForSkill(
+						locatePlacementErrors(submission.writingText, draft.writingErrors),
+						"writing",
+					)
+				: base.writingErrors,
+		speakingErrors:
+			draft.speakingErrors !== undefined
+				? normalizePlacementErrorsForSkill(
+						locatePlacementErrors(
+							submission.speakingTranscript,
+							draft.speakingErrors,
+						),
+						"speaking",
+					)
+				: base.speakingErrors,
+	};
+}
+
+function validatePlacementDraftBackup(
+	raw: unknown,
+): PlacementSubmissionDraftData | null {
+	const parsed = placementSubmissionDraftDataSchema.safeParse(raw);
+	return parsed.success ? parsed.data : null;
+}
+
+function initialDraftPayloadFromSubmission(
+	submission: PlacementSubmissionDetail,
+): PlacementSubmissionDraftData {
+	const state = initialPlacementGrading(submission);
+	return {
+		writingRubric: state.writingRubric,
+		writingScore: state.writingScore,
+		writingCriterionComments: state.writingCriterionComments,
+		includeSpeaking: state.includeSpeaking,
+		speakingRubric: state.includeSpeaking ? state.speakingRubric : null,
+		speakingScore: state.includeSpeaking ? state.speakingScore : null,
+		speakingCriterionComments: state.includeSpeaking
+			? state.speakingCriterionComments
+			: null,
+		courseId:
+			submission.draftJson?.courseId !== undefined
+				? submission.draftJson.courseId
+				: (submission.finalCourseId ?? null),
+		teacherFeedback:
+			submission.draftJson?.teacherFeedback !== undefined
+				? submission.draftJson.teacherFeedback
+				: submission.teacherFeedback,
+		writingErrors: state.writingErrors,
+		speakingErrors: state.includeSpeaking ? state.speakingErrors : [],
 	};
 }
 
@@ -316,6 +418,23 @@ export function PlacementSubmissionPanel(props: PlacementSubmissionPanelProps) {
 		<PlacementSubmissionBody
 			subject={resolvedSubject}
 			submission={query.data}
+			onReload={() => query.refetch()}
+			onDraftSynced={(draftJson, draftVersion, draftUpdatedAt) => {
+				const qKey =
+					resolvedSubject.kind === "student"
+						? studentPlacementSubmissionQueryKey(resolvedSubject.id)
+						: leadPlacementSubmissionQueryKey(resolvedSubject.id);
+				queryClient.setQueryData<PlacementSubmissionDetail>(qKey, (old) =>
+					old
+						? {
+								...old,
+								draftJson,
+								draftVersion,
+								draftUpdatedAt,
+							}
+						: old,
+				);
+			}}
 			onSaved={(updated, action) => {
 				if (resolvedSubject.kind === "student") {
 					queryClient.setQueryData(
@@ -344,12 +463,20 @@ function PlacementSubmissionBody({
 	subject,
 	submission,
 	onSaved,
+	onReload,
+	onDraftSynced,
 }: {
 	subject: PlacementSubmissionSubject;
 	submission: PlacementSubmissionDetail;
 	onSaved: (
 		updated: PlacementSubmissionDetail,
 		action: "grade" | "retry",
+	) => void;
+	onReload: () => Promise<unknown>;
+	onDraftSynced: (
+		draftJson: PlacementSubmissionDraftData,
+		draftVersion: number,
+		draftUpdatedAt: string,
 	) => void;
 }) {
 	const queryClient = useQueryClient();
@@ -382,10 +509,10 @@ function PlacementSubmissionBody({
 		PlacementSpeakingError[]
 	>(initial.speakingErrors);
 	const [teacherFeedback, setTeacherFeedback] = useState(
-		() => submission.teacherFeedback,
+		() => submission.draftJson?.teacherFeedback ?? submission.teacherFeedback,
 	);
 	const [selectedCourseId, setSelectedCourseId] = useState<string>(
-		() => submission.finalCourseId ?? "",
+		() => submission.draftJson?.courseId ?? submission.finalCourseId ?? "",
 	);
 	const coursesQuery = useQuery(activeCourseCatalogQueryOptions());
 	useEffect(() => {
@@ -394,13 +521,102 @@ function PlacementSubmissionBody({
 		}
 	}, [coursesQuery.error]);
 	// Giáo viên đã sửa form (rubric/điểm/khóa/lỗi/nhận xét) kể từ lần hydrate gần nhất.
-	const [dirty, setDirty] = useState(false);
+	const [dirty, setDirty] = useState(() => submission.draftJson != null);
 	// Danh sách lỗi AI mới về khi form đang sửa → chờ giáo viên bấm "Áp dụng lỗi AI".
 	const [draftPending, setDraftPending] = useState(false);
 	// Tăng mỗi lần re-hydrate form → remount rubric để trạng thái mở/đóng nhận xét
 	// từng tiêu chí trở về canonical (mở chỉ khi có nội dung đã lưu).
 	const [formEpoch, setFormEpoch] = useState(0);
-	const touch = () => setDirty(true);
+	const reloadPendingRef = useRef(false);
+
+	const serverBaseline = useMemo(
+		() => initialDraftPayloadFromSubmission(submission),
+		[submission],
+	);
+
+	const buildDraftPayload = (
+		overrides?: Partial<{
+			writingRubric: NullablePlacementWritingRubric;
+			writingScore: number | null;
+			writingCriterionComments: PlacementWritingCriterionComments;
+			includeSpeaking: boolean;
+			speakingRubric: NullablePlacementSpeakingRubric;
+			speakingScore: number | null;
+			speakingCriterionComments: PlacementSpeakingCriterionComments;
+			writingErrors: PlacementWritingError[];
+			speakingErrors: PlacementSpeakingError[];
+			teacherFeedback: string;
+			selectedCourseId: string;
+		}>,
+	): PlacementSubmissionDraftData => {
+		const nextIncludeSpeaking = overrides?.includeSpeaking ?? includeSpeaking;
+		const nextCourseId = (
+			overrides?.selectedCourseId ?? selectedCourseId
+		).trim();
+		const nextWritingErrors = overrides?.writingErrors ?? writingErrors;
+		const nextSpeakingErrors = overrides?.speakingErrors ?? speakingErrors;
+		return {
+			writingRubric: overrides?.writingRubric ?? writingRubric,
+			writingScore:
+				overrides && "writingScore" in overrides
+					? (overrides.writingScore ?? null)
+					: writingScore,
+			writingCriterionComments:
+				overrides?.writingCriterionComments ?? writingCriterionComments,
+			includeSpeaking: nextIncludeSpeaking,
+			speakingRubric: nextIncludeSpeaking
+				? (overrides?.speakingRubric ?? speakingRubric)
+				: null,
+			speakingScore: nextIncludeSpeaking
+				? overrides && "speakingScore" in overrides
+					? (overrides.speakingScore ?? null)
+					: speakingScore
+				: null,
+			speakingCriterionComments: nextIncludeSpeaking
+				? (overrides?.speakingCriterionComments ?? speakingCriterionComments)
+				: null,
+			courseId: nextCourseId.length > 0 ? nextCourseId : null,
+			teacherFeedback: overrides?.teacherFeedback ?? teacherFeedback,
+			writingErrors: normalizePlacementErrorsForSkill(
+				nextWritingErrors,
+				"writing",
+			),
+			speakingErrors: nextIncludeSpeaking
+				? normalizePlacementErrorsForSkill(nextSpeakingErrors, "speaking")
+				: [],
+		};
+	};
+
+	const autoSave = useGradingAutoSave<PlacementSubmissionDraftData>({
+		storageKey: `placement:${submission.id}`,
+		enabled: true,
+		serverVersion: submission.draftVersion ?? 0,
+		serverUpdatedAt: submission.draftUpdatedAt ?? submission.gradedAt ?? null,
+		serverBaseline,
+		validateBackup: validatePlacementDraftBackup,
+		saveDraft: async (draft, expectedDraftVersion) => {
+			const res =
+				subject.kind === "student"
+					? await saveStudentPlacementDraft(subject.id, {
+							expectedDraftVersion,
+							draft,
+						})
+					: await saveLeadPlacementDraft(subject.id, {
+							expectedDraftVersion,
+							draft,
+						});
+			onDraftSynced(res.draftJson, res.draftVersion, res.draftUpdatedAt);
+			return { version: res.draftVersion, savedAt: res.draftUpdatedAt };
+		},
+		onUnauthorized: () => reauth(),
+	});
+
+	const touchAndAutoSave = (
+		overrides?: Parameters<typeof buildDraftPayload>[0],
+	) => {
+		setDirty(true);
+		autoSave.scheduleSave(buildDraftPayload(overrides));
+	};
 
 	// Media playback qua Blob URL với credentials: "include" (hỗ trợ cross-origin web<->api dev/prod)
 	const [mediaBlobUrl, setMediaBlobUrl] = useState<string | null>(null);
@@ -421,19 +637,23 @@ function PlacementSubmissionBody({
 	useEffect(() => {
 		const hydrationKey = hydrationKeyOf(submission);
 		const prev = hydratedRef.current;
-		if (prev.key === hydrationKey) return;
+		const forceReload = reloadPendingRef.current;
+		if (!forceReload && prev.key === hydrationKey) return;
+		reloadPendingRef.current = false;
 		hydratedRef.current = {
 			key: hydrationKey,
 			id: submission.id,
 			gradedAt: submission.gradedAt,
 		};
 		const onlyNewAiDraft =
-			prev.id === submission.id && prev.gradedAt === submission.gradedAt;
+			!forceReload &&
+			prev.id === submission.id &&
+			prev.gradedAt === submission.gradedAt;
 		if (onlyNewAiDraft && dirty) {
 			setDraftPending(true);
 			return;
 		}
-		setDirty(false);
+		setDirty(submission.draftJson != null);
 		setDraftPending(false);
 		setFormEpoch((n) => n + 1);
 		const next = initialPlacementGrading(submission);
@@ -446,35 +666,97 @@ function PlacementSubmissionBody({
 		setSpeakingCriterionComments(next.speakingCriterionComments);
 		setWritingErrors(next.writingErrors);
 		setSpeakingErrors(next.speakingErrors);
-		setTeacherFeedback(submission.teacherFeedback);
-		setSelectedCourseId(submission.finalCourseId ?? "");
-	}, [submission, dirty]);
+		setTeacherFeedback(
+			submission.draftJson?.teacherFeedback ?? submission.teacherFeedback,
+		);
+		setSelectedCourseId(
+			submission.draftJson?.courseId ?? submission.finalCourseId ?? "",
+		);
+		if (forceReload) {
+			autoSave.reset(submission.draftVersion ?? 0);
+		}
+	}, [submission, dirty, autoSave.reset]);
+
+	const applyLocalBackup = () => {
+		const backup = autoSave.restoreBackup();
+		if (!backup) return;
+		const mergedSubmission: PlacementSubmissionDetail = {
+			...submission,
+			draftJson: backup,
+		};
+		const next = initialPlacementGrading(mergedSubmission);
+		const nextFeedback =
+			backup.teacherFeedback !== undefined
+				? backup.teacherFeedback
+				: teacherFeedback;
+		const nextCourse =
+			backup.courseId !== undefined
+				? (backup.courseId ?? "")
+				: selectedCourseId;
+		setWritingRubric(next.writingRubric);
+		setWritingScore(next.writingScore);
+		setWritingCriterionComments(next.writingCriterionComments);
+		setIncludeSpeaking(next.includeSpeaking);
+		setSpeakingRubric(next.speakingRubric);
+		setSpeakingScore(next.speakingScore);
+		setSpeakingCriterionComments(next.speakingCriterionComments);
+		setWritingErrors(next.writingErrors);
+		setSpeakingErrors(next.speakingErrors);
+		setTeacherFeedback(nextFeedback);
+		setSelectedCourseId(nextCourse);
+		setFormEpoch((n) => n + 1);
+		setDirty(true);
+		autoSave.scheduleSave(
+			buildDraftPayload({
+				writingRubric: next.writingRubric,
+				writingScore: next.writingScore,
+				writingCriterionComments: next.writingCriterionComments,
+				includeSpeaking: next.includeSpeaking,
+				speakingRubric: next.speakingRubric,
+				speakingScore: next.speakingScore,
+				speakingCriterionComments: next.speakingCriterionComments,
+				writingErrors: next.writingErrors,
+				speakingErrors: next.speakingErrors,
+				teacherFeedback: nextFeedback,
+				selectedCourseId: nextCourse,
+			}),
+		);
+	};
+
+	const handleReloadAfterConflict = () => {
+		reloadPendingRef.current = true;
+		void onReload();
+	};
 
 	/** Chỉ cập nhật danh sách lỗi từ AI, KHÔNG chạm vào điểm hay nhận xét. */
 	const applyAiDraft = () => {
+		let nextWritingErrors = writingErrors;
+		let nextSpeakingErrors = speakingErrors;
 		if (submission.aiWriting) {
-			setWritingErrors(
-				normalizePlacementErrorsForSkill(
-					locatePlacementErrors(
-						submission.writingText,
-						submission.aiWriting.errors,
-					),
-					"writing",
+			nextWritingErrors = normalizePlacementErrorsForSkill(
+				locatePlacementErrors(
+					submission.writingText,
+					submission.aiWriting.errors,
 				),
+				"writing",
 			);
+			setWritingErrors(nextWritingErrors);
 		}
 		if (submission.aiSpeaking) {
-			setSpeakingErrors(
-				normalizePlacementErrorsForSkill(
-					locatePlacementErrors(
-						submission.speakingTranscript,
-						submission.aiSpeaking.errors,
-					),
-					"speaking",
+			nextSpeakingErrors = normalizePlacementErrorsForSkill(
+				locatePlacementErrors(
+					submission.speakingTranscript,
+					submission.aiSpeaking.errors,
 				),
+				"speaking",
 			);
+			setSpeakingErrors(nextSpeakingErrors);
 		}
 		setDraftPending(false);
+		touchAndAutoSave({
+			writingErrors: nextWritingErrors,
+			speakingErrors: nextSpeakingErrors,
+		});
 	};
 
 	useEffect(() => {
@@ -531,67 +813,75 @@ function PlacementSubmissionBody({
 	]);
 
 	const handleWritingCriterionChange = (key: string, next: number | null) => {
-		touch();
 		const updated: NullablePlacementWritingRubric = {
 			...writingRubric,
 			[key]: next,
 		};
 		setWritingRubric(updated);
+		let nextWritingScore = writingScore;
 		if (
 			updated.task !== null &&
 			updated.coherence !== null &&
 			updated.lexical !== null &&
 			updated.grammar !== null
 		) {
-			setWritingScore(
-				ieltsOverallBand([
-					updated.task,
-					updated.coherence,
-					updated.lexical,
-					updated.grammar,
-				]),
-			);
+			nextWritingScore = ieltsOverallBand([
+				updated.task,
+				updated.coherence,
+				updated.lexical,
+				updated.grammar,
+			]);
+			setWritingScore(nextWritingScore);
 		}
+		touchAndAutoSave({
+			writingRubric: updated,
+			writingScore: nextWritingScore,
+		});
 	};
 
 	const handleSpeakingCriterionChange = (key: string, next: number | null) => {
-		touch();
 		const updated: NullablePlacementSpeakingRubric = {
 			...speakingRubric,
 			[key]: next,
 		};
 		setSpeakingRubric(updated);
+		let nextSpeakingScore = speakingScore;
 		if (
 			updated.fluency !== null &&
 			updated.lexical !== null &&
 			updated.grammar !== null &&
 			updated.pronunciation !== null
 		) {
-			setSpeakingScore(
-				ieltsOverallBand([
-					updated.fluency,
-					updated.lexical,
-					updated.grammar,
-					updated.pronunciation,
-				]),
-			);
+			nextSpeakingScore = ieltsOverallBand([
+				updated.fluency,
+				updated.lexical,
+				updated.grammar,
+				updated.pronunciation,
+			]);
+			setSpeakingScore(nextSpeakingScore);
 		}
+		touchAndAutoSave({
+			speakingRubric: updated,
+			speakingScore: nextSpeakingScore,
+		});
 	};
 
 	const handleWritingCriterionCommentChange = (key: string, next: string) => {
-		touch();
-		setWritingCriterionComments((prev) => ({
-			...prev,
+		const updated: PlacementWritingCriterionComments = {
+			...writingCriterionComments,
 			[key]: next,
-		}));
+		};
+		setWritingCriterionComments(updated);
+		touchAndAutoSave({ writingCriterionComments: updated });
 	};
 
 	const handleSpeakingCriterionCommentChange = (key: string, next: string) => {
-		touch();
-		setSpeakingCriterionComments((prev) => ({
-			...prev,
+		const updated: PlacementSpeakingCriterionComments = {
+			...speakingCriterionComments,
 			[key]: next,
-		}));
+		};
+		setSpeakingCriterionComments(updated);
+		touchAndAutoSave({ speakingCriterionComments: updated });
 	};
 
 	const hasCompleteWriting =
@@ -701,10 +991,13 @@ function PlacementSubmissionBody({
 				: gradeLeadPlacementSubmission(subject.id, payload);
 		},
 		onSuccess: (updated) => {
+			autoSave.markPublished(updated.draftVersion);
+			setDirty(false);
 			toast.success("Đã lưu kết quả chấm bài kiểm tra đầu vào.");
 			onSaved(updated, "grade");
 		},
 		onError: (err) => {
+			autoSave.releasePublishLock();
 			if (isHttpError(err) && err.status === 401) {
 				reauth();
 				return;
@@ -726,6 +1019,19 @@ function PlacementSubmissionBody({
 			);
 		},
 	});
+
+	const handleFinalSave = async () => {
+		if (gradeMutation.isPending || !canSave) return;
+		const prep = await autoSave.prepareForPublish();
+		if (prep.conflict) {
+			autoSave.releasePublishLock();
+			toast.error(
+				"Phiên bản nháp đã bị thay đổi từ tab hoặc người dùng khác — hãy tải lại trước khi chốt.",
+			);
+			return;
+		}
+		gradeMutation.mutate();
+	};
 
 	const retryMutation = useMutation({
 		mutationFn: () =>
@@ -860,6 +1166,14 @@ function PlacementSubmissionBody({
 				onApplyDraft={draftPending ? applyAiDraft : undefined}
 			/>
 
+			{autoSave.recoveryBackup !== null && (
+				<GradingDraftRecoveryBanner
+					savedAt={autoSave.recoveryBackup.savedAt}
+					onRestore={applyLocalBackup}
+					onDismiss={autoSave.dismissBackup}
+				/>
+			)}
+
 			{isLegacyGraded && (
 				<div
 					role="note"
@@ -928,10 +1242,12 @@ function PlacementSubmissionBody({
 							emptyText="(Học viên không nhập bài viết)"
 							errors={writingErrors}
 							onChange={(next) => {
-								touch();
-								setWritingErrors(
-									normalizePlacementErrorsForSkill(next, "writing"),
+								const normalized = normalizePlacementErrorsForSkill(
+									next,
+									"writing",
 								);
+								setWritingErrors(normalized);
+								touchAndAutoSave({ writingErrors: normalized });
 							}}
 						/>
 					</div>
@@ -947,8 +1263,8 @@ function PlacementSubmissionBody({
 							onCriterionChange={handleWritingCriterionChange}
 							onCriterionCommentChange={handleWritingCriterionCommentChange}
 							onOverallChange={(next) => {
-								touch();
 								setWritingScore(next);
+								touchAndAutoSave({ writingScore: next });
 							}}
 						/>
 					</div>
@@ -988,8 +1304,9 @@ function PlacementSubmissionBody({
 							type="checkbox"
 							checked={includeSpeaking}
 							onChange={(e) => {
-								touch();
-								setIncludeSpeaking(e.target.checked);
+								const checked = e.target.checked;
+								setIncludeSpeaking(checked);
+								touchAndAutoSave({ includeSpeaking: checked });
 							}}
 							data-testid="toggle-speaking-grading"
 							className="size-4 accent-primary"
@@ -1081,10 +1398,12 @@ function PlacementSubmissionBody({
 									emptyText="Chưa có transcript — AI chưa chuyển bài nói thành văn bản."
 									errors={speakingErrors}
 									onChange={(next) => {
-										touch();
-										setSpeakingErrors(
-											normalizePlacementErrorsForSkill(next, "speaking"),
+										const normalized = normalizePlacementErrorsForSkill(
+											next,
+											"speaking",
 										);
+										setSpeakingErrors(normalized);
+										touchAndAutoSave({ speakingErrors: normalized });
 									}}
 								/>
 							</div>
@@ -1114,8 +1433,8 @@ function PlacementSubmissionBody({
 								onCriterionChange={handleSpeakingCriterionChange}
 								onCriterionCommentChange={handleSpeakingCriterionCommentChange}
 								onOverallChange={(next) => {
-									touch();
 									setSpeakingScore(next);
+									touchAndAutoSave({ speakingScore: next });
 								}}
 							/>
 						</div>
@@ -1206,8 +1525,9 @@ function PlacementSubmissionBody({
 							required
 							aria-required="true"
 							onChange={(e) => {
-								touch();
-								setSelectedCourseId(e.target.value);
+								const nextCourseId = e.target.value;
+								setSelectedCourseId(nextCourseId);
+								touchAndAutoSave({ selectedCourseId: nextCourseId });
 							}}
 						>
 							<option value="">
@@ -1294,8 +1614,9 @@ function PlacementSubmissionBody({
 							aria-describedby="placement-feedback-help"
 							value={teacherFeedback}
 							onChange={(e) => {
-								touch();
-								setTeacherFeedback(e.target.value);
+								const nextFeedback = e.target.value;
+								setTeacherFeedback(nextFeedback);
+								touchAndAutoSave({ teacherFeedback: nextFeedback });
 							}}
 							placeholder="Điểm mạnh, lỗi cần khắc phục…"
 							className="h-auto min-h-0"
@@ -1337,7 +1658,15 @@ function PlacementSubmissionBody({
 							? "Cập nhật kết quả đã chốt"
 							: "Chốt kết quả & gửi học viên"
 				}
-				onSave={() => gradeMutation.mutate()}
+				onSave={() => void handleFinalSave()}
+				autoSaveBadge={
+					<GradingAutoSaveBadge
+						status={autoSave.status}
+						lastSavedAt={autoSave.lastSavedAt}
+						onRetry={() => void autoSave.retryNow()}
+						onReload={handleReloadAfterConflict}
+					/>
+				}
 			/>
 
 			{submission.gradedAt !== null && (

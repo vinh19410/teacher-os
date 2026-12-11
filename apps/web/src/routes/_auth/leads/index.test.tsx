@@ -33,6 +33,7 @@ vi.mock("@tanstack/react-router", () => ({
 	}),
 	useNavigate: () => mockNavigate,
 	useSearch: () => mockSearch.current,
+	useBlocker: vi.fn(),
 }));
 vi.mock("sonner", () => ({ toast: toastMock }));
 vi.mock("@/lib/reauth", () => ({ reauth: reauthMock }));

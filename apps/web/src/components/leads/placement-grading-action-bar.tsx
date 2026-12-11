@@ -1,4 +1,5 @@
 import { Check, Circle, CircleCheck, Copy } from "lucide-react";
+import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 
@@ -41,6 +42,7 @@ export function PlacementGradingActionBar({
 	saving,
 	saveLabel,
 	onSave,
+	autoSaveBadge,
 }: {
 	writingFilled: number;
 	writingDone: boolean;
@@ -56,6 +58,7 @@ export function PlacementGradingActionBar({
 	saving: boolean;
 	saveLabel: string;
 	onSave: () => void;
+	autoSaveBadge?: ReactNode;
 }) {
 	return (
 		<div
@@ -93,6 +96,7 @@ export function PlacementGradingActionBar({
 					)}
 				</ul>
 				<div className="flex flex-wrap items-center gap-2">
+					{autoSaveBadge}
 					<Button
 						variant="outline"
 						className="@md:flex-none flex-1"
