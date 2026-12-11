@@ -2657,6 +2657,95 @@ export interface PlacementAiSkillDraft {
 	errors: PlacementError[];
 }
 
+export const PLACEMENT_DRAFT_CONFLICT_CODE = "DRAFT_VERSION_CONFLICT" as const;
+
+export const placementNullableWritingRubricSchema = z
+	.object({
+		task: placementIeltsBandSchema.nullable().default(null),
+		coherence: placementIeltsBandSchema.nullable().default(null),
+		lexical: placementIeltsBandSchema.nullable().default(null),
+		grammar: placementIeltsBandSchema.nullable().default(null),
+	})
+	.strict();
+export type PlacementNullableWritingRubric = z.infer<
+	typeof placementNullableWritingRubricSchema
+>;
+
+export const placementNullableSpeakingRubricSchema = z
+	.object({
+		fluency: placementIeltsBandSchema.nullable().default(null),
+		lexical: placementIeltsBandSchema.nullable().default(null),
+		grammar: placementIeltsBandSchema.nullable().default(null),
+		pronunciation: placementIeltsBandSchema.nullable().default(null),
+	})
+	.strict();
+export type PlacementNullableSpeakingRubric = z.infer<
+	typeof placementNullableSpeakingRubricSchema
+>;
+
+/**
+ * Payload nháp chấm bài kiểm tra đầu vào (#1181) — cho phép lưu từng phần
+ * (điểm tiêu chí đang nhập dở, nhận xét, khóa đề xuất, lỗi tô sáng) mà không
+ * kích hoạt bất kỳ side-effect công bố/email nào.
+ */
+export const placementSubmissionDraftDataSchema = z
+	.object({
+		writingRubric: placementNullableWritingRubricSchema.optional(),
+		writingScore: placementIeltsBandSchema.nullable().optional(),
+		writingCriterionComments:
+			placementWritingCriterionCommentsSchema.optional(),
+		includeSpeaking: z.boolean().optional(),
+		speakingRubric: placementNullableSpeakingRubricSchema.nullable().optional(),
+		speakingScore: placementIeltsBandSchema.nullable().optional(),
+		speakingCriterionComments: placementSpeakingCriterionCommentsSchema
+			.nullable()
+			.optional(),
+		courseId: z.string().trim().max(128).nullable().optional(),
+		teacherFeedback: z.string().max(PLACEMENT_TEACHER_FEEDBACK_MAX).optional(),
+		writingErrors: placementWritingErrorListSchema.optional(),
+		speakingErrors: placementSpeakingErrorListSchema.optional(),
+	})
+	.strict();
+export type PlacementSubmissionDraftData = z.infer<
+	typeof placementSubmissionDraftDataSchema
+>;
+
+export const placementSubmissionDraftPatchSchema = z
+	.object({
+		expectedDraftVersion: z.number().int().min(0),
+		draft: placementSubmissionDraftDataSchema,
+	})
+	.strict();
+export type PlacementSubmissionDraftPatch = z.infer<
+	typeof placementSubmissionDraftPatchSchema
+>;
+
+export interface PlacementSubmissionDraftResponse {
+	submissionId: string;
+	draftJson: PlacementSubmissionDraftData;
+	draftVersion: number;
+	draftUpdatedAt: string;
+}
+
+export interface PlacementDraftConflictResponse {
+	error: typeof PLACEMENT_DRAFT_CONFLICT_CODE;
+	code: typeof PLACEMENT_DRAFT_CONFLICT_CODE;
+	currentDraftVersion: number;
+	draftUpdatedAt: string | null;
+}
+
+export function parseStoredPlacementDraft(
+	raw: string | null | undefined,
+): PlacementSubmissionDraftData | null {
+	if (!raw) return null;
+	const parsed = parseRawJson(raw);
+	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+		return null;
+	}
+	const result = placementSubmissionDraftDataSchema.safeParse(parsed);
+	return result.success ? result.data : null;
+}
+
 export const placementTeacherGradeSchema = z
 	.object({
 		writingRubric: placementWritingRubricSchema,
@@ -2744,6 +2833,12 @@ export interface PlacementSubmissionDetail {
 	/** Link kết quả công khai tuyệt đối (null = chưa chốt). */
 	resultUrl: string | null;
 	resultEmailStatus: "sent" | "failed" | "skipped" | null;
+	/** Nháp chấm điểm giáo viên đang lưu dở (#1181); null khi chưa lưu nháp hoặc đã chốt. */
+	draftJson?: PlacementSubmissionDraftData | null;
+	/** Phiên bản nháp dùng cho optimistic locking (CAS); mặc định 0. */
+	draftVersion?: number;
+	/** Thời điểm lưu nháp gần nhất (ISO); null khi chưa lưu nháp. */
+	draftUpdatedAt?: string | null;
 }
 
 /**

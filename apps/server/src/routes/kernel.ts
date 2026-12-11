@@ -50,7 +50,10 @@ import {
 	generatePaymentCode,
 	generatePayToken,
 } from "@teacher-os/api/lib/payment-code";
-import { placementTeacherGradeSchema } from "@teacher-os/api/placement-test-contracts";
+import {
+	placementSubmissionDraftPatchSchema,
+	placementTeacherGradeSchema,
+} from "@teacher-os/api/placement-test-contracts";
 import {
 	isoToLessonWeekday,
 	parseStartDateStrict,
@@ -156,6 +159,7 @@ import {
 	getPlacementSubmissionMediaResponse,
 	gradePlacementSubmissionResponse,
 	retryPlacementSubmissionAiResponse,
+	savePlacementSubmissionDraftResponse,
 } from "../lib/placement-submission-service";
 import type { QuizExplanationGenerator } from "../lib/quiz-explanation/generator";
 import type { RecordingStore } from "../lib/recording-store";
@@ -6043,6 +6047,47 @@ export function kernelRoutes(deps: {
 			deps,
 			{ kind: "student", row: loaded.studentRow },
 			loaded.sub,
+		);
+	});
+
+	kernel.patch("/students/:id/placement-submission/draft", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		if (!canGradeStudentPlacement(ctx.role)) {
+			return c.json(
+				{ error: "placement-forbidden", code: "placement-forbidden" },
+				403,
+			);
+		}
+		const body = await readBody(c, placementSubmissionDraftPatchSchema);
+		if (!body.ok) return body.response;
+
+		const loaded = await loadOwnedStudentAndPlacementSubmission(
+			deps.getDb(),
+			ctx.orgId,
+			c.req.param("id") ?? "",
+		);
+		if (!loaded) {
+			return c.json(
+				{ error: "STUDENT_NOT_FOUND", code: "STUDENT_NOT_FOUND" },
+				404,
+			);
+		}
+		if (!loaded.sub) {
+			return c.json(
+				{
+					error: "PLACEMENT_SUBMISSION_NOT_FOUND",
+					code: "PLACEMENT_SUBMISSION_NOT_FOUND",
+				},
+				404,
+			);
+		}
+		return savePlacementSubmissionDraftResponse(
+			c,
+			deps,
+			ctx,
+			loaded.sub,
+			body.data,
 		);
 	});
 
