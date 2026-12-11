@@ -475,7 +475,9 @@ export function QuizTakeView({
 		},
 		onAlreadySubmitted: () => {
 			essayStoreRef.current?.halt("submitted");
-			if (attemptId) window.location.assign(attemptSummaryHref(attemptId));
+			if (attemptId) {
+				window.location.assign(attemptSummaryHref(attemptId, returnTo));
+			}
 		},
 		onOrgMismatch: () => {
 			essayStoreRef.current?.halt("org_mismatch");
@@ -505,7 +507,9 @@ export function QuizTakeView({
 		},
 		onAlreadySubmitted: () => {
 			storeRef.current?.halt("submitted");
-			if (attemptId) window.location.assign(attemptSummaryHref(attemptId));
+			if (attemptId) {
+				window.location.assign(attemptSummaryHref(attemptId, returnTo));
+			}
 		},
 		onOrgMismatch: () => {
 			storeRef.current?.halt("org_mismatch");
@@ -607,7 +611,7 @@ export function QuizTakeView({
 			storeRef.current?.finalize();
 			essayStoreRef.current?.finalize();
 			void queryClient.invalidateQueries({ queryKey: ["student"] });
-			window.location.assign(attemptSummaryHref(submittedId));
+			window.location.assign(attemptSummaryHref(submittedId, returnTo));
 		},
 		onError: (error) => {
 			submitInFlightRef.current = false;
@@ -1189,7 +1193,9 @@ export function QuizTakeView({
 									}
 									onUploadingChange={setMediaUploading}
 									onAlreadySubmitted={() =>
-										window.location.assign(attemptSummaryHref(attemptId))
+										window.location.assign(
+											attemptSummaryHref(attemptId, returnTo),
+										)
 									}
 									onAuthError={() => {
 										storeRef.current?.halt("auth");

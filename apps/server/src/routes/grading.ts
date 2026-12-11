@@ -968,7 +968,10 @@ export function gradingRoutes(deps: {
 				note: row.note,
 				...(row.wordBank.length > 0 ? { wordBank: row.wordBank } : {}),
 			},
-			...(row.promptParts.length > 0 ? { promptParts: row.promptParts } : {}),
+			// Chỉ phát `promptParts` cho đề nhiều phần (≥ 2): UI SubmissionView đã
+			// fallback `[sub.prompt]` cho bài 1 phần, giúp tab cũ dùng Zod `.strict()`
+			// không lỗi parse khi deploy `serverWorker` trước `lmsWorker` (LMS-FB-17).
+			...(row.promptParts.length > 1 ? { promptParts: row.promptParts } : {}),
 			startedAt: row.startedAt.toISOString(),
 			submittedAt: row.submittedAt ? row.submittedAt.toISOString() : "",
 			essay: essayView ? essayView.essay : null,

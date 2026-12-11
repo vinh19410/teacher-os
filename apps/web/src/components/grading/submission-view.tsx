@@ -132,7 +132,7 @@ export function SubmissionView({
 						data-testid="submission-prompt-toggle"
 						aria-expanded={promptOpen}
 						onClick={() => setPromptOpen((open) => !open)}
-						className="inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium text-muted-foreground text-xs transition-colors hover:bg-muted hover:text-foreground"
+						className="inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium text-muted-foreground text-xs transition-colors hover:bg-muted hover:text-foreground focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
 					>
 						{promptOpen ? (
 							<>
@@ -198,7 +198,7 @@ export function SubmissionView({
 															alt: imageAlt,
 														})
 													}
-													className="group relative w-fit overflow-hidden rounded-md border border-border text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+													className="group relative w-fit overflow-hidden rounded-md border border-border text-left focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
 												>
 													<img
 														src={partImageUrl}

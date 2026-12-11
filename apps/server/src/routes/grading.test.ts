@@ -5219,7 +5219,8 @@ describe("Manual grading draft (partial scores, student isolation, post-publish 
 			imageUrl: "",
 		});
 
-		// 2) Hybrid writing assignment: preserves real imageUrl (not forced to "")
+		// 2) Hybrid writing assignment (1 phần): preserves real imageUrl and omits
+		// `promptParts` so stale tabs using Zod `.strict()` never fail during deploys.
 		const hybridRes = await app.request("/api/grading/att-hybrid-img", {
 			headers: teacherHeaders(),
 		});
@@ -5230,10 +5231,8 @@ describe("Manual grading draft (partial scores, student isolation, post-publish 
 		expect(hybridSub.prompt.imageUrl).toBe(
 			"https://cdn.example.com/hybrid-task1.png",
 		);
-		expect(hybridSub.promptParts).toHaveLength(1);
-		expect(hybridSub.promptParts?.[0]?.imageUrl).toBe(
-			"https://cdn.example.com/hybrid-task1.png",
-		);
+		expect(hybridSub.promptParts).toBeUndefined();
+		expect("promptParts" in hybridSub).toBe(false);
 	});
 });
 

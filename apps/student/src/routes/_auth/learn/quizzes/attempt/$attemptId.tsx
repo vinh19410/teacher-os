@@ -153,9 +153,11 @@ export function isSplitWritingResult(summary: QuizAttemptSummary): boolean {
 export function AttemptSummaryBody({
 	summary,
 	attemptId,
+	returnTo,
 }: {
 	summary: QuizAttemptSummary;
 	attemptId: string;
+	returnTo?: string;
 }) {
 	const duration = formatAttemptDuration(
 		summary.startedAt,
@@ -264,6 +266,7 @@ export function AttemptSummaryBody({
 							<Link
 								to="/learn/quizzes/attempt/$attemptId/detail"
 								params={{ attemptId }}
+								search={returnTo ? { returnTo } : undefined}
 								className={cn(buttonVariants())}
 							>
 								Xem chi tiết &amp; luyện lại
@@ -299,6 +302,7 @@ export function AttemptSummaryBody({
 						<Link
 							to="/learn/quizzes/attempt/$attemptId/detail"
 							params={{ attemptId }}
+							search={returnTo ? { returnTo } : undefined}
 							className={cn(buttonVariants(), "mt-5")}
 						>
 							Xem chi tiết bài làm
@@ -447,7 +451,11 @@ function AttemptSummaryPage() {
 							: "max-w-[720px]",
 				)}
 			>
-				<AttemptSummaryBody summary={summary} attemptId={attemptId} />
+				<AttemptSummaryBody
+					summary={summary}
+					attemptId={attemptId}
+					returnTo={returnTo}
+				/>
 			</main>
 		</div>
 	);

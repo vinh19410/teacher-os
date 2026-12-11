@@ -981,7 +981,7 @@ function PlacementSubmissionBody({
 									data-testid="placement-writing-prompt-toggle"
 									aria-expanded={writingPromptOpen}
 									onClick={() => setWritingPromptOpen((open) => !open)}
-									className="inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium text-muted-foreground text-xs transition-colors hover:bg-muted hover:text-foreground"
+									className="inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium text-muted-foreground text-xs transition-colors hover:bg-muted hover:text-foreground focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
 								>
 									{writingPromptOpen ? (
 										<>

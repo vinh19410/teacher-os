@@ -2605,4 +2605,102 @@ describe("QuizTakeView — submit confirmation dialog (#981)", () => {
 			search: { tab: "assignments" },
 		});
 	});
+
+	it("LMS-FB-29: giữ ?returnTo= hợp lệ khi nộp bài sang trang Summary và bỏ qua returnTo ngoại lai", async () => {
+		const assignSpy = window.location.assign as ReturnType<typeof vi.fn>;
+		assignSpy.mockClear();
+
+		const qc = new QueryClient();
+		mockDetail = {
+			assignmentId: "a-submit-ret",
+			classId: "cls-99",
+			title: "Submit ReturnTo Quiz",
+			due: "2026-12-20",
+			dueAt: null,
+			skill: "reading",
+			part: "p1",
+			type: "mcq",
+			band: "6.0",
+			intro: "",
+			prompt: "",
+			passage: "",
+			cueTopic: "",
+			cuePoints: "",
+			audioName: "",
+			imageUrl: "",
+			optionBank: [],
+			questions: [
+				{ stem: "Q1", opts: ["Alpha", "Beta"], type: "mcq", pin: null },
+			],
+			attempt: {
+				id: "att-ret-1",
+				status: "in_progress",
+				startedAt: "2026-12-01T00:00:00.000Z",
+				answers: {},
+				media: null,
+			},
+		};
+
+		const { unmount } = render(
+			<QueryClientProvider client={qc}>
+				<QuizTakeView
+					source={{ kind: "assignment", id: "a-submit-ret" }}
+					serverAnswers={{}}
+					returnTo="/classes/cls-99?tab=assignments"
+				/>
+			</QueryClientProvider>,
+		);
+
+		// Chọn 1 đáp án rồi bấm Nộp bài trong header → xác nhận trong modal nộp bài
+		fireEvent.click(screen.getByRole("radio", { name: /Alpha/ }));
+		fireEvent.click(screen.getByRole("button", { name: "Nộp bài" }));
+		const submitDialog = await screen.findByRole("alertdialog", {
+			name: "Xác nhận nộp bài",
+		});
+		fireEvent.click(
+			within(submitDialog).getByRole("button", { name: "Nộp bài" }),
+		);
+
+		await waitFor(() => {
+			expect(assignSpy).toHaveBeenCalledWith(
+				"/student/learn/quizzes/attempt/att-ret-1?returnTo=%2Fclasses%2Fcls-99%3Ftab%3Dassignments",
+			);
+		});
+
+		// Trường hợp returnTo ngoại lai → không gắn query returnTo
+		unmount();
+		assignSpy.mockClear();
+		mockDetail = {
+			...mockDetail,
+			attempt: {
+				id: "att-ret-2",
+				status: "in_progress",
+				startedAt: "2026-12-01T00:00:00.000Z",
+				answers: {},
+				media: null,
+			},
+		};
+		render(
+			<QueryClientProvider client={qc}>
+				<QuizTakeView
+					source={{ kind: "assignment", id: "a-submit-ret" }}
+					serverAnswers={{}}
+					returnTo="https://evil.com/phish"
+				/>
+			</QueryClientProvider>,
+		);
+		fireEvent.click(screen.getByRole("radio", { name: /Alpha/ }));
+		fireEvent.click(screen.getByRole("button", { name: "Nộp bài" }));
+		const submitDialog2 = await screen.findByRole("alertdialog", {
+			name: "Xác nhận nộp bài",
+		});
+		fireEvent.click(
+			within(submitDialog2).getByRole("button", { name: "Nộp bài" }),
+		);
+		await waitFor(() => {
+			expect(assignSpy).toHaveBeenCalledWith(
+				"/student/learn/quizzes/attempt/att-ret-2",
+			);
+		});
+	});
 });

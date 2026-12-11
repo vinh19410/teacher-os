@@ -943,4 +943,115 @@ describe("student history (#378 phase 11)", () => {
 		expect(byId.get("att-hist-vocab")?.score).toBe("2/2");
 		expect(byId.get("att-hist-hybrid")?.score).toBe("11/13");
 	});
+
+	test("LMS-FB-28: sanitize tiền tố gói nội bộ khỏi title lịch sử cho lớp communication, giữ nguyên cho lớp IELTS", async () => {
+		const submittedAt = new Date("2026-10-13T08:00:00Z");
+		const qs = JSON.stringify([
+			{ stem: "Q1", opts: ["A", "B"], answer: "A", alts: "", pin: null },
+		]);
+
+		await libsql.insert(schema.classTable).values({
+			id: "class-comm-title",
+			orgId: "org-1",
+			name: "Giao tiếp Sáng",
+			type: "communication",
+			level: "",
+			mode: "Online",
+			schedule: "T3 19:00",
+			sessionsDone: 0,
+			sessionsTotal: 10,
+			status: "active",
+		});
+
+		await libsql.insert(schema.assignmentPrompt).values({
+			id: "p-hist-title-sanitize",
+			orgId: "org-1",
+			task: "task1",
+			genre: "",
+			skill: "reading",
+			part: "p1",
+			type: "mcq",
+			title: "Lesson 1 Prompt",
+			prompt: "",
+			questions: qs,
+			status: "ready",
+		});
+
+		await libsql.insert(schema.classAssignment).values([
+			{
+				id: "ca-hist-comm-prefix",
+				orgId: "org-1",
+				classId: "class-comm-title",
+				promptId: "p-hist-title-sanitize",
+				title: "First Step/GT2 — Lesson 1 Greetings",
+				due: "2026-10-20",
+			},
+			{
+				id: "ca-hist-comm-syspack",
+				orgId: "org-1",
+				classId: "class-comm-title",
+				promptId: "p-hist-title-sanitize",
+				title: "syspackitem-gt2-l02 — Daily Routine",
+				due: "2026-10-20",
+			},
+			{
+				id: "ca-hist-ielts-prefix",
+				orgId: "org-1",
+				classId: "class-1",
+				promptId: "p-hist-title-sanitize",
+				title: "First Step/GT2 — Academic Reading 1",
+				due: "2026-10-20",
+			},
+		]);
+
+		await libsql.insert(schema.quizAttempt).values([
+			{
+				id: "att-hist-comm-prefix",
+				orgId: "org-1",
+				assignmentId: "ca-hist-comm-prefix",
+				studentId: "student-hoa",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: qs,
+				correctCount: 1,
+				startedAt: new Date("2026-10-13T07:50:00Z"),
+				submittedAt,
+			},
+			{
+				id: "att-hist-comm-syspack",
+				orgId: "org-1",
+				assignmentId: "ca-hist-comm-syspack",
+				studentId: "student-hoa",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: qs,
+				correctCount: 1,
+				startedAt: new Date("2026-10-13T07:52:00Z"),
+				submittedAt,
+			},
+			{
+				id: "att-hist-ielts-prefix",
+				orgId: "org-1",
+				assignmentId: "ca-hist-ielts-prefix",
+				studentId: "student-hoa",
+				mode: "assignment",
+				status: "submitted",
+				questionsSnapshot: qs,
+				correctCount: 1,
+				startedAt: new Date("2026-10-13T07:55:00Z"),
+				submittedAt,
+			},
+		]);
+
+		const res = await studentGet("/api/student/history?page=1");
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as HistoryListResponse;
+		const byId = new Map(body.entries.map((e) => [e.id, e]));
+
+		expect(byId.get("att-hist-comm-prefix")?.title).toBe("Lesson 1 Greetings");
+		expect(byId.get("att-hist-comm-syspack")?.title).toBe("Daily Routine");
+		expect(byId.get("att-hist-ielts-prefix")?.title).toBe(
+			"First Step/GT2 — Academic Reading 1",
+		);
+	});
 });
