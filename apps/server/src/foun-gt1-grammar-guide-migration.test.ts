@@ -243,6 +243,10 @@ describe("migration 0113: format 8 Foun/GT1 plain-text grammar guides", () => {
 		const client = createClient({ url: "file::memory:" });
 		try {
 			await applyThrough(client, "0115_study_pack_exercise_image_url.sql");
+			await applyFile(
+				client,
+				"0129_study_pack_exercise_groups_and_provenance.sql",
+			);
 			await seedStudyPacks(client);
 
 			for (const id of TARGET_IDS) {

@@ -125,6 +125,25 @@ describe("study-packs seed pipeline (#702)", () => {
 				"/study-pack-images/first-step-gt2/b01-disney-middle-east.webp",
 			);
 
+			// Mutate groups and provenance columns (migration 0129) to verify drift detection & repair
+			await client.execute(
+				"UPDATE study_pack_exercise SET groups = '[{\"id\":\"drifted\"}]', source_url = 'https://drifted.example.com', content_version = 9 WHERE id = 'sysex-first-step-gt2-b01';",
+			);
+			expect(await verifyStudyPackContentParity(client)).toBe(false);
+			const repairedGroups = await ensureStudyPacksSeeded(client, {
+				ifNeeded: true,
+				verify: true,
+			});
+			expect(repairedGroups.seeded).toBe(true);
+			expect(await verifyStudyPackContentParity(client)).toBe(true);
+			const b01ProvRow = await client.execute(
+				"SELECT groups, source_url, source_checksum, content_version FROM study_pack_exercise WHERE id = 'sysex-first-step-gt2-b01';",
+			);
+			expect(b01ProvRow.rows[0]?.groups).toBe("[]");
+			expect(b01ProvRow.rows[0]?.source_url).toBeNull();
+			expect(b01ProvRow.rows[0]?.source_checksum).toBeNull();
+			expect(Number(b01ProvRow.rows[0]?.content_version)).toBe(1);
+
 			// Prune only scopes syspackitem-foun-gt1-* / sysex-foun-gt1-*, never custom rows
 			await seedStudyPacks(client, { prune: true });
 			const customCheck = await client.execute(

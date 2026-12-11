@@ -3,6 +3,13 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Client } from "@libsql/client";
+import {
+	LIBRARY_GROUP_MAX,
+	libraryQuestionGroupSchema,
+	STUDY_PACK_CONTENT_VERSION_MAX,
+	STUDY_PACK_SOURCE_CHECKSUM_MAX_LENGTH,
+	STUDY_PACK_SOURCE_URL_MAX_LENGTH,
+} from "@teacher-os/api/contracts";
 import { z } from "zod";
 import {
 	assertNonProdD1Database,
@@ -156,6 +163,32 @@ const seedExerciseSchema = z
 		transcript: z.string(),
 		questions: z.array(seedQuestionSchema).min(1),
 		optionBank: z.array(z.string()),
+		groups: z
+			.array(libraryQuestionGroupSchema)
+			.max(LIBRARY_GROUP_MAX)
+			.optional()
+			.default([]),
+		sourceUrl: z
+			.string()
+			.trim()
+			.max(STUDY_PACK_SOURCE_URL_MAX_LENGTH)
+			.nullable()
+			.optional()
+			.default(null),
+		sourceChecksum: z
+			.string()
+			.trim()
+			.max(STUDY_PACK_SOURCE_CHECKSUM_MAX_LENGTH)
+			.nullable()
+			.optional()
+			.default(null),
+		contentVersion: z
+			.number()
+			.int()
+			.min(1)
+			.max(STUDY_PACK_CONTENT_VERSION_MAX)
+			.optional()
+			.default(1),
 		note: z.string(),
 		status: z.enum(["draft", "ready"]),
 	})
@@ -371,11 +404,11 @@ export function buildStudyPackUpsertStatements(
 
 	statements.push(
 		...chunkInsertStatements(
-			"INSERT INTO study_pack_exercise (id, skill, part, type, title, band, level, intro, passage, audio_url, audio_key, image_url, transcript, questions, option_bank, note, status, created_by, created_at, updated_at) VALUES ",
-			" ON CONFLICT(id) DO UPDATE SET skill = excluded.skill, part = excluded.part, type = excluded.type, title = excluded.title, band = excluded.band, level = excluded.level, intro = excluded.intro, passage = excluded.passage, audio_url = excluded.audio_url, audio_key = excluded.audio_key, image_url = excluded.image_url, transcript = excluded.transcript, questions = excluded.questions, option_bank = excluded.option_bank, note = excluded.note, status = excluded.status, updated_at = (cast(unixepoch('subsecond') * 1000 as integer));",
+			"INSERT INTO study_pack_exercise (id, skill, part, type, title, band, level, intro, passage, audio_url, audio_key, image_url, transcript, questions, option_bank, groups, source_url, source_checksum, content_version, note, status, created_by, created_at, updated_at) VALUES ",
+			" ON CONFLICT(id) DO UPDATE SET skill = excluded.skill, part = excluded.part, type = excluded.type, title = excluded.title, band = excluded.band, level = excluded.level, intro = excluded.intro, passage = excluded.passage, audio_url = excluded.audio_url, audio_key = excluded.audio_key, image_url = excluded.image_url, transcript = excluded.transcript, questions = excluded.questions, option_bank = excluded.option_bank, groups = excluded.groups, source_url = excluded.source_url, source_checksum = excluded.source_checksum, content_version = excluded.content_version, note = excluded.note, status = excluded.status, updated_at = (cast(unixepoch('subsecond') * 1000 as integer));",
 			data.exercises.map(
 				(ex) =>
-					`(${sqlQuoteString(ex.id)}, ${sqlQuoteString(ex.skill)}, ${sqlQuoteString(ex.part)}, ${sqlQuoteString(ex.type)}, ${sqlQuoteString(ex.title)}, ${sqlQuoteString(ex.band)}, ${sqlQuoteString(ex.level)}, ${sqlQuoteString(ex.intro)}, ${sqlQuoteString(ex.passage)}, ${sqlQuoteString(ex.audioUrl)}, ${ex.audioKey ? sqlQuoteString(ex.audioKey) : "NULL"}, ${sqlQuoteString(ex.imageUrl)}, ${sqlQuoteString(ex.transcript)}, ${sqlQuoteString(JSON.stringify(ex.questions))}, ${sqlQuoteString(JSON.stringify(ex.optionBank))}, ${sqlQuoteString(ex.note)}, ${sqlQuoteString(ex.status)}, NULL, ${nowExpr}, ${nowExpr})`,
+					`(${sqlQuoteString(ex.id)}, ${sqlQuoteString(ex.skill)}, ${sqlQuoteString(ex.part)}, ${sqlQuoteString(ex.type)}, ${sqlQuoteString(ex.title)}, ${sqlQuoteString(ex.band)}, ${sqlQuoteString(ex.level)}, ${sqlQuoteString(ex.intro)}, ${sqlQuoteString(ex.passage)}, ${sqlQuoteString(ex.audioUrl)}, ${ex.audioKey ? sqlQuoteString(ex.audioKey) : "NULL"}, ${sqlQuoteString(ex.imageUrl)}, ${sqlQuoteString(ex.transcript)}, ${sqlQuoteString(JSON.stringify(ex.questions))}, ${sqlQuoteString(JSON.stringify(ex.optionBank))}, ${sqlQuoteString(JSON.stringify(ex.groups))}, ${ex.sourceUrl ? sqlQuoteString(ex.sourceUrl) : "NULL"}, ${ex.sourceChecksum ? sqlQuoteString(ex.sourceChecksum) : "NULL"}, ${Math.trunc(ex.contentVersion)}, ${sqlQuoteString(ex.note)}, ${sqlQuoteString(ex.status)}, NULL, ${nowExpr}, ${nowExpr})`,
 			),
 			maxChunkBytes,
 		),
@@ -567,6 +600,10 @@ function canonicalHashOfSeedData(data: ParsedStudyPackSeedData): string {
 				ex.transcript,
 				JSON.stringify(ex.questions),
 				JSON.stringify(ex.optionBank),
+				JSON.stringify(ex.groups),
+				ex.sourceUrl ?? "",
+				ex.sourceChecksum ?? "",
+				ex.contentVersion,
 				ex.note,
 				ex.status,
 			])}\n`,
@@ -623,7 +660,7 @@ export async function verifyStudyPackContentParity(
 	}
 
 	const exerciseRows = await runner.queryRows(
-		`SELECT id, skill, part, type, title, band, level, intro, passage, audio_url, audio_key, image_url, transcript, questions, option_bank, note, status FROM study_pack_exercise WHERE ${buildManagedPrefixClause("id", MANAGED_EXERCISE_ID_PREFIXES)} ORDER BY id ASC;`,
+		`SELECT id, skill, part, type, title, band, level, intro, passage, audio_url, audio_key, image_url, transcript, questions, option_bank, groups, source_url, source_checksum, content_version, note, status FROM study_pack_exercise WHERE ${buildManagedPrefixClause("id", MANAGED_EXERCISE_ID_PREFIXES)} ORDER BY id ASC;`,
 	);
 	for (const r of exerciseRows) {
 		actualHash.update(
@@ -644,6 +681,10 @@ export async function verifyStudyPackContentParity(
 				String(r.transcript),
 				String(r.questions),
 				String(r.option_bank),
+				String(r.groups ?? "[]"),
+				String(r.source_url ?? ""),
+				String(r.source_checksum ?? ""),
+				Number(r.content_version ?? 1),
 				String(r.note),
 				String(r.status),
 			])}\n`,

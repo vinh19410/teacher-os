@@ -5616,4 +5616,261 @@ describe("admin library exercise edit, audio R2 & safe propagation (#1264)", () 
 		);
 		expect(fetchExternalAudioSpy).toHaveBeenCalledTimes(1);
 	});
+
+	test("POST/GET/PUT /exercises preserves groups + provenance and propagates groups only to unattempted prompts", async () => {
+		const groupsV1 = [
+			{
+				id: "g1",
+				type: "tfng",
+				instruction: "Questions 1: TRUE/FALSE/NOT GIVEN",
+				startIndex: 0,
+				count: 1,
+				optionBank: [],
+			},
+			{
+				id: "g2",
+				type: "mcq",
+				instruction: "Questions 2: Choose A, B, or C",
+				startIndex: 1,
+				count: 1,
+				optionBank: [],
+			},
+		];
+		const postRes = await makeRequest(
+			app,
+			"POST",
+			"/api/admin/library/exercises",
+		)({
+			user: "admin",
+			body: {
+				skill: "reading",
+				part: "p2",
+				type: "tfng",
+				title: "Grouped Exercise V1",
+				band: "6.5",
+				level: "IELTS Bridge",
+				intro: "Answer Questions 1-2.",
+				passage: "<p>Passage body for grouped exercise.</p>",
+				questions: [
+					{ stem: "S1", opts: null, answer: "TRUE", alts: "", type: "tfng" },
+					{
+						stem: "S2",
+						opts: ["A", "B", "C"],
+						answer: "B",
+						alts: "",
+						type: "mcq",
+					},
+				],
+				optionBank: [],
+				groups: groupsV1,
+				sourceUrl: "https://mini-ielts.com/1191/reading/neuroaesthetics",
+				sourceChecksum: "sha256:v1",
+				contentVersion: 2,
+				note: "",
+				status: "ready",
+			},
+		});
+		expect(postRes.status).toBe(201);
+		const createdBody = (await postRes.json()) as {
+			exercise: {
+				id: string;
+				groups: Array<{ id: string; type: string; count: number }>;
+				sourceUrl: string | null;
+				sourceChecksum: string | null;
+				contentVersion: number;
+			};
+		};
+		const exId = createdBody.exercise.id;
+		expect(createdBody.exercise.groups).toHaveLength(2);
+		expect(createdBody.exercise.sourceUrl).toBe(
+			"https://mini-ielts.com/1191/reading/neuroaesthetics",
+		);
+		expect(createdBody.exercise.sourceChecksum).toBe("sha256:v1");
+		expect(createdBody.exercise.contentVersion).toBe(2);
+
+		// Create 2 materialized prompts: one without attempts, one with a submitted attempt
+		await db.insert(schema.organization).values({
+			id: "org-grp-prop",
+			name: "Group Prop Org",
+		});
+		await db.insert(schema.classTable).values({
+			id: "cls-grp-prop",
+			orgId: "org-grp-prop",
+			name: "Class Grp",
+			level: "6.0",
+			type: "ielts",
+			skills: '["reading"]',
+			mode: "Online",
+			schedule: '{"days":[1],"start":"18:00","end":"19:00"}',
+			sessionsTotal: 10,
+			sessionsDone: 0,
+			status: "active",
+			startDate: "2026-11-01",
+			notes: "",
+		});
+		await db.insert(schema.student).values({
+			id: "stu-grp-prop",
+			orgId: "org-grp-prop",
+			name: "Student Grp",
+			email: "stu-grp@test.local",
+			phone: "0900000001",
+		});
+		await db.insert(schema.assignmentPrompt).values([
+			{
+				id: "ap-grp-unattempted",
+				orgId: "org-grp-prop",
+				task: "task2",
+				genre: "",
+				skill: "reading",
+				part: "p2",
+				type: "tfng",
+				title: "Grouped Exercise V1",
+				band: "6.5",
+				level: "IELTS Bridge",
+				source: "",
+				prompt: "",
+				intro: "Answer Questions 1-2.",
+				passage: "<p>Passage body for grouped exercise.</p>",
+				transcript: "",
+				cueTopic: "",
+				cuePoints: "",
+				audioName: "",
+				audioUrl: "",
+				imageUrl: "",
+				questions: JSON.stringify([
+					{ stem: "S1", opts: null, answer: "TRUE", alts: "", type: "tfng" },
+					{
+						stem: "S2",
+						opts: ["A", "B", "C"],
+						answer: "B",
+						alts: "",
+						type: "mcq",
+					},
+				]),
+				optionBank: "[]",
+				groups: "[]",
+				note: "",
+				status: "ready",
+				libraryRef: `library_exercise:${exId}`,
+			},
+			{
+				id: "ap-grp-attempted",
+				orgId: "org-grp-prop",
+				task: "task2",
+				genre: "",
+				skill: "reading",
+				part: "p2",
+				type: "tfng",
+				title: "Grouped Exercise V1",
+				band: "6.5",
+				level: "IELTS Bridge",
+				source: "",
+				prompt: "",
+				intro: "Answer Questions 1-2.",
+				passage: "<p>Passage body for grouped exercise.</p>",
+				transcript: "",
+				cueTopic: "",
+				cuePoints: "",
+				audioName: "",
+				audioUrl: "",
+				imageUrl: "",
+				questions: JSON.stringify([
+					{ stem: "S1", opts: null, answer: "TRUE", alts: "", type: "tfng" },
+					{
+						stem: "S2",
+						opts: ["A", "B", "C"],
+						answer: "B",
+						alts: "",
+						type: "mcq",
+					},
+				]),
+				optionBank: "[]",
+				groups: "[]",
+				note: "",
+				status: "ready",
+				libraryRef: `library_exercise:${exId}@superseded:ap-grp-attempted`,
+			},
+		]);
+		await db.insert(schema.classAssignment).values({
+			id: "ca-grp-attempted",
+			orgId: "org-grp-prop",
+			classId: "cls-grp-prop",
+			promptId: "ap-grp-attempted",
+			title: "Grouped Exercise V1",
+			due: "2026-11-15",
+		});
+		await db.insert(schema.quizAttempt).values({
+			id: "qa-grp-attempted",
+			orgId: "org-grp-prop",
+			assignmentId: "ca-grp-attempted",
+			studentId: "stu-grp-prop",
+			mode: "assignment",
+			status: "submitted",
+			questionsSnapshot: JSON.stringify([
+				{ stem: "S1", opts: null, answer: "TRUE", alts: "" },
+			]),
+			answers: '{"0":"TRUE"}',
+		});
+
+		// PUT without groups/provenance fields preserves existing groups & provenance and propagates groups to unattempted prompt
+		const putRes = await makeRequest(
+			app,
+			"PUT",
+			`/api/admin/library/exercises/${exId}`,
+		)({
+			user: "admin",
+			body: {
+				skill: "reading",
+				part: "p2",
+				type: "tfng",
+				title: "Grouped Exercise V2",
+				band: "6.5",
+				level: "IELTS Bridge",
+				intro: "Answer Questions 1-2.",
+				passage: "<p>Passage body updated.</p>",
+				questions: [
+					{ stem: "S1", opts: null, answer: "TRUE", alts: "", type: "tfng" },
+					{
+						stem: "S2",
+						opts: ["A", "B", "C"],
+						answer: "B",
+						alts: "",
+						type: "mcq",
+					},
+				],
+				optionBank: [],
+				note: "",
+				status: "ready",
+			},
+		});
+		expect(putRes.status).toBe(200);
+		const putBody = (await putRes.json()) as {
+			exercise: {
+				groups: Array<{ id: string }>;
+				sourceUrl: string | null;
+				sourceChecksum: string | null;
+				contentVersion: number;
+			};
+			propagatedCount: number;
+		};
+		expect(putBody.exercise.groups.map((g) => g.id)).toEqual(["g1", "g2"]);
+		expect(putBody.exercise.sourceUrl).toBe(
+			"https://mini-ielts.com/1191/reading/neuroaesthetics",
+		);
+		expect(putBody.exercise.sourceChecksum).toBe("sha256:v1");
+		expect(putBody.exercise.contentVersion).toBe(2);
+		expect(putBody.propagatedCount).toBe(1);
+
+		const [unattemptedPrompt] = await db
+			.select({ groups: schema.assignmentPrompt.groups })
+			.from(schema.assignmentPrompt)
+			.where(eq(schema.assignmentPrompt.id, "ap-grp-unattempted"));
+		expect(JSON.parse(unattemptedPrompt?.groups ?? "[]")).toHaveLength(2);
+
+		const [attemptedPrompt] = await db
+			.select({ groups: schema.assignmentPrompt.groups })
+			.from(schema.assignmentPrompt)
+			.where(eq(schema.assignmentPrompt.id, "ap-grp-attempted"));
+		expect(attemptedPrompt?.groups).toBe("[]");
+	});
 });

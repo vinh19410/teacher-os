@@ -5981,6 +5981,7 @@ export type StudyPackSkill = (typeof STUDY_PACK_SKILLS)[number];
 export const STUDY_PACK_LEVELS = [
 	"IELTS Foundation",
 	"IELTS First Step",
+	"IELTS Bridge",
 	"Pre IELTS",
 	"IELTS Advanced",
 ] as const;
@@ -6104,6 +6105,45 @@ export type StudyPackCreateInput = z.infer<typeof studyPackCreateSchema>;
 export const studyPackUpdateSchema = studyPackBaseSchema;
 export type StudyPackUpdateInput = z.infer<typeof studyPackUpdateSchema>;
 
+export const LIBRARY_GROUP_MAX = 20;
+export const libraryQuestionGroupSchema = z
+	.object({
+		id: z.string().trim().min(1).max(40),
+		type: z.string().trim().min(1).max(20),
+		instruction: richTextField(5000),
+		startIndex: z.number().int().min(0),
+		count: z.number().int().min(1).max(40),
+		optionBank: z
+			.array(z.string().trim().min(1).max(200))
+			.max(LIBRARY_OPTION_BANK_MAX)
+			.default([]),
+		answersInline: z.boolean().default(false),
+		splitContent: z.boolean().default(false),
+		dragDrop: z.boolean().default(false),
+	})
+	.strict();
+export type LibraryQuestionGroup = z.infer<typeof libraryQuestionGroupSchema>;
+
+export const STUDY_PACK_SOURCE_URL_MAX_LENGTH = 500;
+export const STUDY_PACK_SOURCE_CHECKSUM_MAX_LENGTH = 128;
+export const STUDY_PACK_CONTENT_VERSION_MAX = 10_000;
+
+export function isValidStudyPackSourceUrl(raw: string): boolean {
+	const trimmed = raw.trim();
+	if (!trimmed) return true;
+	if (trimmed.length > STUDY_PACK_SOURCE_URL_MAX_LENGTH) return false;
+	try {
+		const url = new URL(trimmed);
+		return (
+			(url.protocol === "https:" || url.protocol === "http:") &&
+			url.username === "" &&
+			url.password === ""
+		);
+	} catch {
+		return false;
+	}
+}
+
 const libraryExerciseCoreFields = {
 	skill: z.enum(LIBRARY_EXERCISE_SKILLS),
 	part: z.string().trim().min(1).max(20),
@@ -6128,6 +6168,10 @@ type LibraryExerciseCandidate = z.infer<
 	z.ZodObject<typeof libraryExerciseCoreFields>
 > & {
 	imageUrl?: string;
+	groups?: LibraryQuestionGroup[];
+	sourceUrl?: string | null;
+	sourceChecksum?: string | null;
+	contentVersion?: number;
 };
 
 export function libraryExerciseAllowedTypes(
@@ -6140,7 +6184,20 @@ export function libraryExerciseAllowedTypes(
 			...(skill === "reading"
 				? ["mcq_many", "fill_blank", "match_names", "matching"]
 				: skill === "listening"
-					? ["mcq_many", "shadowing"]
+					? [
+							"mcq",
+							"mcq_many",
+							"shadowing",
+							"tablecomp",
+							"summary",
+							"fill_blank",
+							"shortans",
+							"diagram",
+							"matching",
+							"info",
+							"match_names",
+							"features",
+						]
 					: []),
 		]),
 	];
@@ -6233,6 +6290,13 @@ function validateLibraryExercise(
 			message: "imageUrl must be an https URL or study pack image path",
 		});
 	}
+	if (value.sourceUrl && !isValidStudyPackSourceUrl(value.sourceUrl)) {
+		ctx.addIssue({
+			code: "custom",
+			path: ["sourceUrl"],
+			message: "sourceUrl must be a valid http(s) URL",
+		});
+	}
 	if (value.skill === "listening") {
 		const trimmedAudioUrl = value.audioUrl.trim();
 		if (
@@ -6299,12 +6363,306 @@ function validateLibraryExercise(
 				});
 		}
 	}
+	const groups = value.groups ?? [];
+	const hasRealGroups = groups.length > 0;
+
+	// answerSet >= 2 câu mỗi khóa; nếu có groups thì nằm trọn trong một nhóm.
+	const answerSetIndexes = new Map<string, number[]>();
+	for (const [index, question] of value.questions.entries()) {
+		if (!question.answerSet) continue;
+		const list = answerSetIndexes.get(question.answerSet) ?? [];
+		list.push(index);
+		answerSetIndexes.set(question.answerSet, list);
+	}
+	for (const indexes of answerSetIndexes.values()) {
+		const [firstIndex] = indexes;
+		if (firstIndex === undefined) continue;
+		if (indexes.length < 2) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["questions", firstIndex],
+				message: "answer set needs at least two questions",
+			});
+			continue;
+		}
+		if (
+			hasRealGroups &&
+			!groups.some((group) =>
+				indexes.every(
+					(i) => i >= group.startIndex && i < group.startIndex + group.count,
+				),
+			)
+		) {
+			const gi = groups.findIndex(
+				(group) =>
+					firstIndex >= group.startIndex &&
+					firstIndex < group.startIndex + group.count,
+			);
+			ctx.addIssue({
+				code: "custom",
+				path: gi >= 0 ? ["groups", gi] : ["groups"],
+				message: "answer set must stay inside one group",
+			});
+		}
+	}
+
+	const reusableTypes = new Set([
+		"info",
+		"features",
+		"match_names",
+		"matching",
+		"match2",
+		"map",
+		"summary",
+		"flow",
+	]);
+
+	if (hasRealGroups) {
+		const firstGroup = groups[0];
+		if (firstGroup) {
+			if (firstGroup.startIndex !== 0) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["groups", 0, "startIndex"],
+					message: "first group must start at 0",
+				});
+			}
+			let previous = firstGroup;
+			const seenIds = new Set<string>();
+			for (const [gi, group] of groups.entries()) {
+				if (
+					gi > 0 &&
+					group.startIndex !== previous.startIndex + previous.count
+				) {
+					ctx.addIssue({
+						code: "custom",
+						path: ["groups", gi, "startIndex"],
+						message: "groups must be contiguous",
+					});
+				}
+				previous = group;
+				if (seenIds.has(group.id)) {
+					ctx.addIssue({
+						code: "custom",
+						path: ["groups", gi, "id"],
+						message: "duplicate group id",
+					});
+				}
+				seenIds.add(group.id);
+				if (!allowedTypes.includes(group.type)) {
+					ctx.addIssue({
+						code: "custom",
+						path: ["groups", gi, "type"],
+						message: "invalid type for skill",
+					});
+				}
+			}
+			if (
+				groups.reduce((sum, group) => sum + group.count, 0) !==
+				value.questions.length
+			) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["groups"],
+					message: "group counts must cover every question",
+				});
+			}
+			if (value.optionBank.length > 0) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["optionBank"],
+					message: "optionBank lives on groups when groups exist",
+				});
+			}
+			if (value.type !== firstGroup.type) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["type"],
+					message: "exercise type must equal first group type",
+				});
+			}
+		}
+
+		for (const [gi, group] of groups.entries()) {
+			const groupQuestions = value.questions.slice(
+				group.startIndex,
+				group.startIndex + group.count,
+			);
+			const bankKind = libraryExerciseOptionBankKindFor(
+				value.skill,
+				group.type,
+				groupQuestions.map((question) => question.type),
+				group.optionBank,
+			);
+			const allowExtended = group.optionBank.length > 0;
+			for (const [offset, question] of groupQuestions.entries()) {
+				const absIndex = group.startIndex + offset;
+				if ((question.type ?? group.type) !== group.type) {
+					ctx.addIssue({
+						code: "custom",
+						path: ["questions", absIndex, "type"],
+						message: "question type must match its group",
+					});
+				}
+				const kind = answerKindByType[question.type ?? group.type] ?? null;
+				if (kind) {
+					const optsError = mcqOptionsIssue(kind, question.opts);
+					if (optsError) {
+						ctx.addIssue({
+							code: "custom",
+							path: ["questions", absIndex, "opts"],
+							message: optsError,
+						});
+					}
+					const allowed = allowExtended
+						? extendedAnswerChoices(kind)
+						: effectiveAnswerChoices(kind, question.opts);
+					const validChoices =
+						kind === "mcq4" || kind === "mcq3"
+							? effectiveAnswerChoices(kind, question.opts)
+							: allowed;
+					if (question.answer && !validChoices.includes(question.answer)) {
+						ctx.addIssue({
+							code: "custom",
+							path: ["questions", absIndex, "answer"],
+							message: "invalid answer choice",
+						});
+					}
+				}
+				if (
+					value.status === "ready" &&
+					(question.type ?? group.type) === "mcq_many"
+				) {
+					const opts = question.opts ?? [];
+					if (opts.filter((o) => o.trim().length > 0).length < 2) {
+						ctx.addIssue({
+							code: "custom",
+							path: ["questions", absIndex, "opts"],
+							message: "mcq_many requires at least 2 options",
+						});
+					}
+					const answerIndex = ASSIGNMENT_ANSWER_CHOICES.letter.indexOf(
+						question.answer.trim() as never,
+					);
+					if (
+						answerIndex < 0 ||
+						answerIndex >= opts.length ||
+						(opts[answerIndex] ?? "").trim().length === 0
+					) {
+						ctx.addIssue({
+							code: "custom",
+							path: ["questions", absIndex, "answer"],
+							message:
+								"mcq_many answer must be a non-empty choice A–H within opts",
+						});
+					}
+					if (!question.answerSet) {
+						ctx.addIssue({
+							code: "custom",
+							path: ["questions", absIndex, "answerSet"],
+							message: "mcq_many requires answerSet",
+						});
+					}
+				}
+			}
+
+			if (!bankKind) {
+				if (group.optionBank.length > 0) {
+					ctx.addIssue({
+						code: "custom",
+						path: ["groups", gi, "optionBank"],
+						message: "optionBank only applies to bankable matching types",
+					});
+				}
+			} else if (value.status === "ready") {
+				const isOptionalWordBank =
+					group.optionBank.length > 0 && bankKind === "letter";
+				const bankQuestions = groupQuestions
+					.map((question, offset) => ({
+						question,
+						index: group.startIndex + offset,
+					}))
+					.filter(({ question }) => {
+						const effective = question.type ?? group.type;
+						return (
+							answerKindByType[effective] === bankKind ||
+							(isOptionalWordBank &&
+								(effective === "summary" ||
+									(value.skill === "listening" && effective === "flow")))
+						);
+					});
+				const allowsBankReuse = bankQuestions.every(({ question }) =>
+					reusableTypes.has(question.type ?? group.type),
+				);
+				if (
+					group.optionBank.length < 2 ||
+					(!allowsBankReuse && group.optionBank.length < bankQuestions.length)
+				) {
+					ctx.addIssue({
+						code: "custom",
+						path: ["groups", gi, "optionBank"],
+						message: allowsBankReuse
+							? `bank must have 2–${LIBRARY_OPTION_BANK_MAX} items`
+							: `bank must have 2–${LIBRARY_OPTION_BANK_MAX} items and cover every bankable question`,
+					});
+				}
+				const labels = extendedAnswerChoices(bankKind);
+				for (const { question, index } of bankQuestions) {
+					if (!question.answer.trim()) continue;
+					const labelIndex = labels.indexOf(question.answer as never);
+					if (labelIndex < 0 || labelIndex >= group.optionBank.length) {
+						ctx.addIssue({
+							code: "custom",
+							path: ["questions", index, "answer"],
+							message: "answer must be a label inside the option bank",
+						});
+					}
+				}
+			}
+		}
+		return;
+	}
+
 	validateQuestionChoices(
 		ctx,
 		value.questions,
 		value.type,
 		value.optionBank.length > 0,
 	);
+	if (value.status === "ready") {
+		for (const [index, question] of value.questions.entries()) {
+			if ((question.type ?? value.type) !== "mcq_many") continue;
+			const opts = question.opts ?? [];
+			if (opts.filter((o) => o.trim().length > 0).length < 2) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["questions", index, "opts"],
+					message: "mcq_many requires at least 2 options",
+				});
+			}
+			const answerIndex = ASSIGNMENT_ANSWER_CHOICES.letter.indexOf(
+				question.answer.trim() as never,
+			);
+			if (
+				answerIndex < 0 ||
+				answerIndex >= opts.length ||
+				(opts[answerIndex] ?? "").trim().length === 0
+			) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["questions", index, "answer"],
+					message: "mcq_many answer must be a non-empty choice A–H within opts",
+				});
+			}
+			if (!question.answerSet) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["questions", index, "answerSet"],
+					message: "mcq_many requires answerSet",
+				});
+			}
+		}
+	}
 	const bankKind = libraryExerciseOptionBankKindFor(
 		value.skill,
 		value.type,
@@ -6332,16 +6690,6 @@ function validateLibraryExercise(
 							(value.skill === "listening" && effective === "flow")))
 				);
 			});
-		const reusableTypes = new Set([
-			"info",
-			"features",
-			"match_names",
-			"matching",
-			"match2",
-			"map",
-			"summary",
-			"flow",
-		]);
 		const allowsBankReuse = bankQuestions.every(({ question }) =>
 			reusableTypes.has(question.type ?? value.type),
 		);
@@ -6477,6 +6825,30 @@ export const libraryExerciseCreateSchema = z
 			.trim()
 			.max(ASSIGNMENT_IMAGE_URL_MAX_LENGTH)
 			.default(""),
+		groups: z
+			.array(libraryQuestionGroupSchema)
+			.max(LIBRARY_GROUP_MAX)
+			.default([]),
+		sourceUrl: z
+			.string()
+			.trim()
+			.max(STUDY_PACK_SOURCE_URL_MAX_LENGTH)
+			.nullable()
+			.optional()
+			.default(null),
+		sourceChecksum: z
+			.string()
+			.trim()
+			.max(STUDY_PACK_SOURCE_CHECKSUM_MAX_LENGTH)
+			.nullable()
+			.optional()
+			.default(null),
+		contentVersion: z
+			.number()
+			.int()
+			.min(1)
+			.max(STUDY_PACK_CONTENT_VERSION_MAX)
+			.default(1),
 	})
 	.strict()
 	.superRefine((value, ctx) =>
@@ -6492,6 +6864,28 @@ export const libraryExerciseUpdateSchema = z
 	.object({
 		...libraryExerciseCoreFields,
 		imageUrl: z.string().trim().max(ASSIGNMENT_IMAGE_URL_MAX_LENGTH).optional(),
+		groups: z
+			.array(libraryQuestionGroupSchema)
+			.max(LIBRARY_GROUP_MAX)
+			.optional(),
+		sourceUrl: z
+			.string()
+			.trim()
+			.max(STUDY_PACK_SOURCE_URL_MAX_LENGTH)
+			.nullable()
+			.optional(),
+		sourceChecksum: z
+			.string()
+			.trim()
+			.max(STUDY_PACK_SOURCE_CHECKSUM_MAX_LENGTH)
+			.nullable()
+			.optional(),
+		contentVersion: z
+			.number()
+			.int()
+			.min(1)
+			.max(STUDY_PACK_CONTENT_VERSION_MAX)
+			.optional(),
 	})
 	.strict()
 	.superRefine((value, ctx) =>
@@ -6579,6 +6973,7 @@ export interface StudyPackItemDetailView extends StudyPackItemView {
 	imageUrl: string;
 	questions: AssignmentQuestion[];
 	optionBank: string[];
+	groups?: LibraryQuestionGroup[];
 	exerciseNote: string;
 }
 
@@ -6600,6 +6995,10 @@ export interface LibraryExerciseView {
 	transcript: string;
 	questions: AssignmentQuestion[];
 	optionBank: string[];
+	groups?: LibraryQuestionGroup[];
+	sourceUrl?: string | null;
+	sourceChecksum?: string | null;
+	contentVersion?: number;
 	note: string;
 	status: "draft" | "ready";
 	createdAt: string;

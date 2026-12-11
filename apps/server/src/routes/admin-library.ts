@@ -555,10 +555,18 @@ function isStoredExerciseIllustrationEligible(existing: ExerciseRow): boolean {
 			pin: record.pin,
 		});
 	}
+	const groupsParse = parseGroups(existing.groups, {
+		testId: "study_pack_exercise",
+		part: existing.id,
+	});
+	if (groupsParse.corrupt) {
+		return false;
+	}
 	return isReadingExerciseIllustrationEligible({
 		skill: existing.skill,
 		type: existing.type,
 		questions,
+		groups: groupsParse.groups,
 	});
 }
 
@@ -790,6 +798,13 @@ function toLibraryExerciseView(
 		transcript: row.transcript,
 		questions: parseQuestions(row.questions),
 		optionBank: parseStringArray(row.optionBank),
+		groups: parseGroups(row.groups, {
+			testId: "study_pack_exercise",
+			part: row.id,
+		}).groups,
+		sourceUrl: row.sourceUrl ?? null,
+		sourceChecksum: row.sourceChecksum ?? null,
+		contentVersion: row.contentVersion,
 		note: row.note,
 		status: row.status === "ready" ? "ready" : "draft",
 		createdAt: formatTimestamp(row.createdAt, {
@@ -1552,6 +1567,10 @@ export function adminLibraryRoutes(deps: AdminLibraryDeps) {
 				transcript: body.data.transcript,
 				questions: JSON.stringify(body.data.questions),
 				optionBank: JSON.stringify(body.data.optionBank),
+				groups: JSON.stringify(body.data.groups),
+				sourceUrl: body.data.sourceUrl?.trim() || null,
+				sourceChecksum: body.data.sourceChecksum?.trim() || null,
+				contentVersion: body.data.contentVersion,
 				note: body.data.note,
 				status: body.data.status,
 				createdBy: session.userId,
@@ -2113,10 +2132,34 @@ export function adminLibraryRoutes(deps: AdminLibraryDeps) {
 		const imageChanged =
 			nextImageUrl !== undefined &&
 			nextImageUrl.trim() !== existing.imageUrl.trim();
+		const effectiveGroups =
+			body.data.groups !== undefined
+				? body.data.groups
+				: parseGroups(existing.groups, {
+						testId: "study_pack_exercise",
+						part: id,
+					}).groups;
+		const serializedGroups =
+			body.data.groups !== undefined
+				? JSON.stringify(body.data.groups)
+				: existing.groups;
+		const effectiveSourceUrl =
+			body.data.sourceUrl !== undefined
+				? body.data.sourceUrl?.trim() || null
+				: existing.sourceUrl;
+		const effectiveSourceChecksum =
+			body.data.sourceChecksum !== undefined
+				? body.data.sourceChecksum?.trim() || null
+				: existing.sourceChecksum;
+		const effectiveContentVersion =
+			body.data.contentVersion !== undefined
+				? body.data.contentVersion
+				: existing.contentVersion;
 		const isReadingEligible = isReadingExerciseIllustrationEligible({
 			skill: body.data.skill,
 			type: body.data.type,
 			questions: body.data.questions,
+			groups: effectiveGroups,
 		});
 
 		const nextUpdatedAt = new Date(
@@ -2141,6 +2184,10 @@ export function adminLibraryRoutes(deps: AdminLibraryDeps) {
 			transcript: body.data.transcript,
 			questions: serializedQuestions,
 			optionBank: serializedOptionBank,
+			groups: serializedGroups,
+			sourceUrl: effectiveSourceUrl,
+			sourceChecksum: effectiveSourceChecksum,
+			contentVersion: effectiveContentVersion,
 			note: body.data.note,
 			status: body.data.status,
 			updatedAt: nextUpdatedAt,
@@ -2214,13 +2261,14 @@ export function adminLibraryRoutes(deps: AdminLibraryDeps) {
 				audioName: effectiveAudioName,
 				questions: serializedQuestions,
 				optionBank: serializedOptionBank,
+				groups: serializedGroups,
 				note: body.data.note,
 				...(readingEligibleImageSql !== undefined
 					? { imageUrl: readingEligibleImageSql }
 					: {}),
 			};
 
-			const promptAttemptGuardSql = sql`(${assignmentPrompt.type} = ${body.data.type} OR NOT EXISTS (
+			const promptAttemptGuardSql = sql`((${assignmentPrompt.type} = ${body.data.type} AND ${assignmentPrompt.groups} = ${serializedGroups}) OR NOT EXISTS (
 				SELECT 1 FROM ${classAssignment} ca
 				INNER JOIN ${quizAttempt} qa ON qa.assignment_id = ca.id
 				WHERE ca.prompt_id = ${assignmentPrompt.id}
@@ -2238,6 +2286,7 @@ export function adminLibraryRoutes(deps: AdminLibraryDeps) {
 					AND ${libraryExercise.level} = ${body.data.level}
 					AND ${libraryExercise.questions} = ${serializedQuestions}
 					AND ${libraryExercise.optionBank} = ${serializedOptionBank}
+					AND ${libraryExercise.groups} = ${serializedGroups}
 					AND ${libraryExercise.passage} = ${body.data.passage}
 					AND ${libraryExercise.transcript} = ${body.data.transcript}
 					AND ${libraryExercise.intro} = ${body.data.intro}

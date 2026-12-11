@@ -412,6 +412,10 @@ describe("migration 0123: English-only study-pack exercise intros", () => {
 		const client = createClient({ url: "file::memory:" });
 		try {
 			await applyBefore0123(client);
+			await applyFile(
+				client,
+				"0129_study_pack_exercise_groups_and_provenance.sql",
+			);
 			await seedStudyPacks(client);
 
 			for (const id of TARGET_IDS) {

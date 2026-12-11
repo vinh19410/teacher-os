@@ -32,6 +32,7 @@ import {
 	D1_PROMPT_CLONE_INSERT_CHUNK,
 	D1_PROMPT_REFRESH_BATCH_CHUNK,
 	D1_PROMPT_SUPERSEDE_PAIR_CHUNK,
+	loadStudyPackItemWithAudio,
 	materializePrompts,
 	SUPERSEDED_LIBRARY_REF_MARKER,
 	validateStudyPackItems,
@@ -1096,5 +1097,130 @@ describe("study-pack-clone (validateStudyPackItems & materializePrompts)", () =>
 			loser.promptIdBySourceKey.get("library_exercise:lex-concurrent-race"),
 		).toBe(winnerPromptId);
 		expect(winnerPromptId).not.toBe(v1Id);
+	});
+
+	test("materializePrompts propagates library_exercise.groups, auto-refreshes stale groups in-place, and exposes groups in loadStudyPackItemWithAudio", async () => {
+		const initialGroups = [
+			{
+				id: "g1",
+				type: "tfng",
+				instruction: "Questions 1-1: TRUE/FALSE/NOT GIVEN",
+				startIndex: 0,
+				count: 1,
+				optionBank: [],
+				answersInline: false,
+				splitContent: false,
+				dragDrop: false,
+			},
+			{
+				id: "g2",
+				type: "mcq",
+				instruction: "Questions 2-2: Choose A, B, or C",
+				startIndex: 1,
+				count: 1,
+				optionBank: [],
+				answersInline: false,
+				splitContent: false,
+				dragDrop: false,
+			},
+		];
+		await db.insert(libraryExercise).values({
+			id: "lex-grouped-bridge",
+			skill: "reading",
+			part: "p2",
+			type: "tfng",
+			title: "Neuroaesthetics Grouped",
+			band: "6.5",
+			level: "IELTS Bridge",
+			intro: "Read the passage and answer Questions 1-2.",
+			passage: "<p>Neuroaesthetics studies art and the brain.</p>",
+			audioUrl: "",
+			audioKey: null,
+			transcript: "",
+			questions: JSON.stringify([
+				{
+					stem: "Art affects brain regions.",
+					opts: null,
+					answer: "TRUE",
+					alts: "",
+					type: "tfng",
+				},
+				{
+					stem: "Who led the study?",
+					opts: ["A", "B", "C"],
+					answer: "B",
+					alts: "",
+					type: "mcq",
+				},
+			]),
+			optionBank: "[]",
+			groups: JSON.stringify(initialGroups),
+			sourceUrl: "https://mini-ielts.com/1191/reading/neuroaesthetics",
+			sourceChecksum: "sha256:test-checksum",
+			contentVersion: 2,
+			note: "",
+			status: "ready",
+		});
+
+		const first = await materializePrompts(db, "org-clone-1", [
+			{ sourceKind: "library_exercise", sourceId: "lex-grouped-bridge" },
+		]);
+		expect(first.ok).toBe(true);
+		if (!first.ok) return;
+		const promptId = first.promptIdBySourceKey.get(
+			"library_exercise:lex-grouped-bridge",
+		);
+		expect(promptId).toBeTruthy();
+
+		const [promptRow] = await db
+			.select()
+			.from(assignmentPrompt)
+			.where(eq(assignmentPrompt.id, promptId ?? ""));
+		expect(JSON.parse(promptRow?.groups ?? "[]")).toEqual(initialGroups);
+
+		// Simulate an older materialized prompt that still had groups = "[]" -> auto-refreshes in-place
+		await db
+			.update(assignmentPrompt)
+			.set({ groups: "[]" })
+			.where(eq(assignmentPrompt.id, promptId ?? ""));
+
+		const refreshed = await materializePrompts(db, "org-clone-1", [
+			{ sourceKind: "library_exercise", sourceId: "lex-grouped-bridge" },
+		]);
+		expect(refreshed.ok).toBe(true);
+		if (!refreshed.ok) return;
+		expect(
+			refreshed.promptIdBySourceKey.get("library_exercise:lex-grouped-bridge"),
+		).toBe(promptId);
+
+		const [refreshedRow] = await db
+			.select()
+			.from(assignmentPrompt)
+			.where(eq(assignmentPrompt.id, promptId ?? ""));
+		expect(JSON.parse(refreshedRow?.groups ?? "[]")).toEqual(initialGroups);
+
+		// Preview item detail returns parsed groups
+		await db.insert(studyPack).values({
+			id: "pack-grouped-preview",
+			orgId: null,
+			title: "Grouped Preview Pack",
+			level: "IELTS Bridge",
+			status: "ready",
+		});
+		await db.insert(studyPackItem).values({
+			id: "spi-grouped-preview",
+			packId: "pack-grouped-preview",
+			dayIndex: 1,
+			position: 0,
+			sourceKind: "library_exercise",
+			sourceId: "lex-grouped-bridge",
+			note: "",
+		});
+		const detail = await loadStudyPackItemWithAudio(
+			db,
+			"pack-grouped-preview",
+			"spi-grouped-preview",
+		);
+		expect(detail?.detail.groups).toEqual(initialGroups);
 	});
 });
