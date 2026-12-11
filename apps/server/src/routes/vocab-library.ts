@@ -23,7 +23,10 @@ type Env = { Variables: { kernelCtx: KernelCtx } };
 
 const MAX_CLONE_DECKS = 50;
 const MAX_CLONE_STATEMENTS = 500;
-const MAX_CLONE_WORD_INSERT_CHUNK = 6;
+/**
+ * Giới hạn số dòng `vocab_word` mỗi câu INSERT khi clone từ thư viện (5 * 17 = 85 < 100 biến bind của D1).
+ */
+export const MAX_CLONE_WORD_INSERT_CHUNK = 5;
 const MAX_DEDUP_QUERY_CHUNK = 45;
 const DEFAULT_WORDS_PREVIEW_LIMIT = 20;
 const MAX_WORDS_PREVIEW_LIMIT = 50;

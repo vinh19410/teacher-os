@@ -5,6 +5,7 @@ import {
 	type VocabEntryType,
 	type VocabWordImportItem,
 } from "../contracts";
+import { parseVocabParaphrasePairsCell } from "./vocab-paraphrase-pairs";
 import {
 	splitVocabSynonymsText,
 	VOCAB_SYNONYM_MAX_LENGTH,
@@ -250,6 +251,14 @@ export function parseVocabCsv(
 		"từ đồng nghĩa",
 		"tu dong nghia",
 	]);
+	const colParaphrasePairs = findColumnIndex(headers, [
+		"paraphrase pairs",
+		"paraphrase_pairs",
+		"paraphrases",
+		"paraphrase",
+		"cặp paraphrase",
+		"cap paraphrase",
+	]);
 
 	const missingHeaders: string[] = [];
 	if (colWord === -1) missingHeaders.push("Word / Chunk");
@@ -293,6 +302,7 @@ export function parseVocabCsv(
 		const rawPos = cell(colPos);
 		const rawExample = cell(colExample);
 		const rawSynonyms = cell(colSynonyms);
+		const rawParaphrasePairs = cell(colParaphrasePairs);
 		const rawLesson = cell(colLesson);
 		const rawTopic = cell(colTopic);
 
@@ -341,6 +351,15 @@ export function parseVocabCsv(
 			rowHasError = true;
 		}
 
+		const parsedParaphraseResult =
+			parseVocabParaphrasePairsCell(rawParaphrasePairs);
+		if (!parsedParaphraseResult.ok) {
+			errors.push(
+				`Dòng ${line}: cột "Paraphrase Pairs": ${parsedParaphraseResult.error}`,
+			);
+			rowHasError = true;
+		}
+
 		const typeResult = parseEntryType(rawType, line);
 		if (!typeResult.ok) {
 			errors.push(typeResult.error);
@@ -380,7 +399,7 @@ export function parseVocabCsv(
 			rowHasError = true;
 		}
 
-		if (rowHasError || !typeResult.ok) continue;
+		if (rowHasError || !typeResult.ok || !parsedParaphraseResult.ok) continue;
 
 		const item: VocabWordImportItem = {
 			word: rawWord,
@@ -390,6 +409,7 @@ export function parseVocabCsv(
 			translation: rawTranslation,
 			example: rawExample.length > 0 ? rawExample : null,
 			synonyms: parsedSynonyms,
+			paraphrasePairs: parsedParaphraseResult.pairs,
 		};
 		words.push(item);
 		if (item.entryType === "chunk") {

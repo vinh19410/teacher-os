@@ -13,6 +13,13 @@ import {
 	ASSIGNMENT_WORD_BANK_MAX,
 } from "./lib/speaking-word-bank";
 import {
+	cleanVocabParaphraseText,
+	normalizeVocabParaphrasePairs,
+	VOCAB_PARAPHRASE_NOTE_MAX_LENGTH,
+	VOCAB_PARAPHRASE_PAIRS_MAX_COUNT,
+	VOCAB_PARAPHRASE_SIDE_MAX_LENGTH,
+} from "./lib/vocab-paraphrase-pairs";
+import {
 	normalizeVocabSynonyms,
 	VOCAB_SYNONYM_MAX_LENGTH,
 	VOCAB_SYNONYMS_MAX_COUNT,
@@ -34,6 +41,7 @@ export {
 	ASSIGNMENT_WORD_BANK_ITEM_MAX,
 	ASSIGNMENT_WORD_BANK_MAX,
 } from "./lib/speaking-word-bank";
+export * from "./lib/vocab-paraphrase-pairs";
 export * from "./lib/vocab-synonyms";
 export * from "./onboarding-consistency";
 
@@ -4686,6 +4694,52 @@ export const vocabSynonymsInputSchema = z
 	.max(VOCAB_SYNONYMS_MAX_COUNT)
 	.transform((items) => normalizeVocabSynonyms(items));
 
+export const vocabParaphrasePairSchema = z
+	.object({
+		source: z.string().min(1).max(VOCAB_PARAPHRASE_SIDE_MAX_LENGTH),
+		target: z.string().min(1).max(VOCAB_PARAPHRASE_SIDE_MAX_LENGTH),
+		note: z.string().min(1).max(VOCAB_PARAPHRASE_NOTE_MAX_LENGTH).optional(),
+	})
+	.strict();
+
+export const vocabParaphrasePairInputSchema = z
+	.object({
+		source: z
+			.string()
+			.transform(cleanVocabParaphraseText)
+			.pipe(z.string().min(1).max(VOCAB_PARAPHRASE_SIDE_MAX_LENGTH)),
+		target: z
+			.string()
+			.transform(cleanVocabParaphraseText)
+			.pipe(z.string().min(1).max(VOCAB_PARAPHRASE_SIDE_MAX_LENGTH)),
+		note: z
+			.string()
+			.transform(cleanVocabParaphraseText)
+			.pipe(z.string().max(VOCAB_PARAPHRASE_NOTE_MAX_LENGTH))
+			.nullable()
+			.optional(),
+	})
+	.strict()
+	.refine(
+		(pair) =>
+			pair.source.toLocaleLowerCase("en") !==
+			pair.target.toLocaleLowerCase("en"),
+		{
+			message: "Cặp paraphrase không được có vế nguồn và vế đích giống nhau",
+		},
+	)
+	.transform((pair) => {
+		if (pair.note && pair.note.length > 0) {
+			return { source: pair.source, target: pair.target, note: pair.note };
+		}
+		return { source: pair.source, target: pair.target };
+	});
+
+export const vocabParaphrasePairsInputSchema = z
+	.array(vocabParaphrasePairInputSchema)
+	.max(VOCAB_PARAPHRASE_PAIRS_MAX_COUNT)
+	.transform((items) => normalizeVocabParaphrasePairs(items));
+
 /**
  * Teacher word upsert contract. Note: `audioKey` and `imageKey` are intentionally
  * omitted here (red-team F3) — media keys are generated and set exclusively by the
@@ -4710,6 +4764,7 @@ export const vocabWordUpsertSchema = z
 		translation: z.string().trim().max(500).default(""),
 		example: z.string().trim().max(1000).nullable().optional(),
 		synonyms: vocabSynonymsInputSchema.optional().default([]),
+		paraphrasePairs: vocabParaphrasePairsInputSchema.optional().default([]),
 		sortOrder: z.number().int().min(0).default(0),
 	})
 	.strict();
@@ -4751,6 +4806,7 @@ export const vocabTeacherWordSchema = z
 		imageKey: z.string().nullable().optional(),
 		imageUrl: z.string().nullable().optional(),
 		synonyms: z.array(z.string()).optional(),
+		paraphrasePairs: z.array(vocabParaphrasePairSchema).optional(),
 		sortOrder: z.number().int(),
 	})
 	.strict();
@@ -4768,6 +4824,7 @@ export const vocabWordImportItemSchema = z
 		translation: z.string().trim().max(500).default(""),
 		example: z.string().trim().max(1000).nullable().optional().default(null),
 		synonyms: vocabSynonymsInputSchema.optional().default([]),
+		paraphrasePairs: vocabParaphrasePairsInputSchema.optional().default([]),
 	})
 	.strict();
 export type VocabWordImportItem = z.infer<typeof vocabWordImportItemSchema>;
@@ -4902,6 +4959,7 @@ export const vocabLibraryWordSchema = z
 		sentenceEn: z.string().nullable(),
 		pictureUrl: z.string().nullable(),
 		audioUrl: z.string().nullable(),
+		paraphrasePairs: z.array(vocabParaphrasePairSchema).optional(),
 		sortOrder: z.number().int(),
 	})
 	.strict();
@@ -5256,6 +5314,7 @@ export const vocabSessionCardSchema = z
 		hasAudio: z.boolean().default(false),
 		hasImage: z.boolean().optional(),
 		synonyms: z.array(z.string()).optional(),
+		paraphrasePairs: z.array(vocabParaphrasePairSchema).optional(),
 		level: z.number().int().min(1).max(5),
 		isWarning: z.boolean(),
 		state: z.enum(["new", "review"]),

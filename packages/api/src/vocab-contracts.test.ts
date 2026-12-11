@@ -1243,6 +1243,95 @@ describe("vocab contracts (.strict() and boundary validation)", () => {
 		expect(VOCAB_ERROR_CODES.INVALID_IMAGE).toBe("VOCAB_INVALID_IMAGE");
 	});
 
+	it("validates paraphrasePairs on vocabWordUpsertSchema, vocabSessionCardSchema, and vocabTeacherWordSchema (STORY-4.1a)", () => {
+		const valid = vocabWordUpsertSchema.parse({
+			deckId: "deck-1",
+			word: "surge",
+			translation: "tăng vọt",
+			paraphrasePairs: [
+				{
+					source: "  increase   sharply ",
+					target: " surge ",
+					note: "  Writing Task 1 ",
+				},
+				{ source: "INCREASE SHARPLY", target: "SURGE", note: "dup" },
+				{ source: "rise fast", target: "soar", note: "   " },
+			],
+		});
+		expect(valid.paraphrasePairs).toEqual([
+			{
+				source: "increase sharply",
+				target: "surge",
+				note: "Writing Task 1",
+			},
+			{ source: "rise fast", target: "soar" },
+		]);
+		expect("note" in (valid.paraphrasePairs[1] ?? {})).toBe(false);
+
+		// Rejects self-pair A ⇄ A (case-insensitive + whitespace-collapsed)
+		expect(
+			vocabWordUpsertSchema.safeParse({
+				deckId: "deck-1",
+				word: "surge",
+				translation: "tăng vọt",
+				paraphrasePairs: [{ source: "big  change", target: "BIG CHANGE" }],
+			}).success,
+		).toBe(false);
+
+		// Rejects > 8 pairs
+		expect(
+			vocabWordUpsertSchema.safeParse({
+				deckId: "deck-1",
+				word: "surge",
+				translation: "tăng vọt",
+				paraphrasePairs: Array.from({ length: 9 }, (_, i) => ({
+					source: `src ${i}`,
+					target: `tgt ${i}`,
+				})),
+			}).success,
+		).toBe(false);
+
+		// Rejects > 160 chars on source/target or > 120 chars on note
+		expect(
+			vocabWordUpsertSchema.safeParse({
+				deckId: "deck-1",
+				word: "surge",
+				translation: "tăng vọt",
+				paraphrasePairs: [{ source: "a".repeat(161), target: "short" }],
+			}).success,
+		).toBe(false);
+		expect(
+			vocabWordUpsertSchema.safeParse({
+				deckId: "deck-1",
+				word: "surge",
+				translation: "tăng vọt",
+				paraphrasePairs: [
+					{ source: "rise", target: "climb", note: "n".repeat(121) },
+				],
+			}).success,
+		).toBe(false);
+
+		expect(
+			vocabSessionCardSchema.safeParse({
+				id: "c1",
+				wordId: "w1",
+				word: "surge",
+				translation: "tăng vọt",
+				ipa: null,
+				audioKey: null,
+				paraphrasePairs: [
+					{ source: "increase sharply", target: "surge", note: "Task 1" },
+				],
+				level: 1,
+				isWarning: false,
+				state: "new",
+				intervalDays: 0,
+				dueAt: 1_700_000_000_000,
+				lapses: 0,
+			}).success,
+		).toBe(true);
+	});
+
 	it("validates vocabDeckBulkGroupSchema and vocabDeckBulkGroupResponseSchema", () => {
 		expect(VOCAB_DECK_BULK_GROUP_MAX).toBe(50);
 

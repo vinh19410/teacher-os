@@ -54,6 +54,7 @@ describe("vocab CSV parser & formatter", () => {
 			translation: "hiện tại, lúc này",
 			example: "I'm currently a university student.",
 			synonyms: [],
+			paraphrasePairs: [],
 		});
 		expect(deck.words[4]).toEqual({
 			word: "tell you a little bit about myself",
@@ -63,6 +64,7 @@ describe("vocab CSV parser & formatter", () => {
 			translation: "kể một chút về bản thân",
 			example: "Let me tell you a little bit about myself.",
 			synonyms: [],
+			paraphrasePairs: [],
 		});
 		expect(deck.words[6]).toEqual({
 			word: "be from + (city / country)",
@@ -72,6 +74,7 @@ describe("vocab CSV parser & formatter", () => {
 			translation: "đến từ …",
 			example: "I'm from Hue, in the centre of Vietnam.",
 			synonyms: [],
+			paraphrasePairs: [],
 		});
 		expect(deck.words[11]).toEqual({
 			word: "sociable",
@@ -81,6 +84,7 @@ describe("vocab CSV parser & formatter", () => {
 			translation: "hoà đồng, dễ gần",
 			example: "Nam is sociable and talks to everyone.",
 			synonyms: ["outgoing", "friendly"],
+			paraphrasePairs: [],
 		});
 		expect(deck.words[15]).toEqual({
 			word: "hang out",
@@ -90,6 +94,7 @@ describe("vocab CSV parser & formatter", () => {
 			translation: "đi chơi, tụ tập",
 			example: "We hang out at a café on Sundays.",
 			synonyms: [],
+			paraphrasePairs: [],
 		});
 		expect(deck.words[27]).toEqual({
 			word: "see each other in person",
@@ -99,6 +104,7 @@ describe("vocab CSV parser & formatter", () => {
 			translation: "gặp nhau trực tiếp",
 			example: "We rarely see each other in person.",
 			synonyms: [],
+			paraphrasePairs: [],
 		});
 	});
 
@@ -186,5 +192,53 @@ describe("vocab CSV parser & formatter", () => {
 		);
 		const tooLongRes = parseVocabCsv(tooLong, { mode: "append-words" });
 		expect(tooLongRes.ok).toBe(false);
+	});
+
+	it("parses optional 11th column Paraphrase Pairs (and aliases) with delimiters, operators, notes, and JSON arrays", () => {
+		const csv = [
+			"Lesson,Topic,Type,No,Word / Chunk,IPA,Part of speech,Vietnamese,Example,Synonyms,Paraphrase Pairs",
+			'1,IELTS Trends,Word,1,surge,/sɜːdʒ/,v.,tăng vọt,Sales surged last year.,"soar, jump","increase sharply ⇄ surge [Writing Task 1]; rise rapidly -> soar"',
+			'1,IELTS Trends,Word,2,plummet,/ˈplʌmɪt/,v.,giảm mạnh,Prices plummeted.,,"drop dramatically <=> plummet [Task 1]\nfall <-> decline"',
+		].join("\n");
+		const res = parseVocabCsv(csv, { mode: "create-decks" });
+		expect(res.ok).toBe(true);
+		if (!res.ok) return;
+		expect(res.words[0]?.paraphrasePairs).toEqual([
+			{
+				source: "increase sharply",
+				target: "surge",
+				note: "Writing Task 1",
+			},
+			{ source: "rise rapidly", target: "soar" },
+		]);
+		expect(res.words[1]?.paraphrasePairs).toEqual([
+			{ source: "drop dramatically", target: "plummet", note: "Task 1" },
+			{ source: "fall", target: "decline" },
+		]);
+
+		const aliasJsonCsv = [
+			"Word,Vietnamese,Cặp paraphrase",
+			'mitigate,giảm thiểu,"[{""source"":""reduce harm"",""target"":""mitigate damage"",""note"":""Task 2""}]"',
+		].join("\n");
+		const aliasRes = parseVocabCsv(aliasJsonCsv, { mode: "append-words" });
+		expect(aliasRes.ok).toBe(true);
+		if (!aliasRes.ok) return;
+		expect(aliasRes.words[0]?.paraphrasePairs).toEqual([
+			{
+				source: "reduce harm",
+				target: "mitigate damage",
+				note: "Task 2",
+			},
+		]);
+
+		const selfPairCsv = [
+			"Word,Vietnamese,paraphrases",
+			"surge,tăng vọt,surge ⇄ SURGE",
+		].join("\n");
+		const selfPairRes = parseVocabCsv(selfPairCsv, { mode: "append-words" });
+		expect(selfPairRes.ok).toBe(false);
+		if (!selfPairRes.ok) {
+			expect(selfPairRes.errors[0]).toContain("Paraphrase Pairs");
+		}
 	});
 });

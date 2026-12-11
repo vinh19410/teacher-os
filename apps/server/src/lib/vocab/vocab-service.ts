@@ -44,9 +44,9 @@ import type { MediaStore } from "../media-store";
 import { deleteUnreferencedVocabMediaKeys } from "./vocab-media";
 
 /**
- * Giới hạn số dòng `vocab_word` mỗi câu INSERT (6 * 16 = 96 < 100 biến bind của D1).
+ * Giới hạn số dòng `vocab_word` mỗi câu INSERT (5 * 17 = 85 < 100 biến bind của D1).
  */
-export const MAX_WORD_INSERT_CHUNK = 6;
+export const MAX_WORD_INSERT_CHUNK = 5;
 
 /**
  * Giới hạn số ID mỗi query `IN (...)` trên D1 (< 100 biến bind của D1).
