@@ -432,4 +432,32 @@ describe("ShadowingLessonWorkspace", () => {
 			screen.getByRole("button", { name: /Bắt đầu ghi âm/i }),
 		).toBeTruthy();
 	});
+
+	it("LMS-FB-28: hides 'IELTS First Step' badge when level is omitted (communication class) and displays it when provided (IELTS class)", () => {
+		const { rerender } = render(
+			<ShadowingLessonWorkspace
+				mode="take"
+				title="Buổi 2: Do you speak English?"
+				level={undefined}
+				sentences={SENTENCES}
+				progressByIndex={{}}
+				onCommitProgress={vi.fn()}
+				onResetProgress={vi.fn()}
+			/>,
+		);
+		expect(screen.queryByText("IELTS First Step")).toBeNull();
+
+		rerender(
+			<ShadowingLessonWorkspace
+				mode="take"
+				title="Buổi 2: Do you speak English?"
+				level="IELTS First Step"
+				sentences={SENTENCES}
+				progressByIndex={{}}
+				onCommitProgress={vi.fn()}
+				onResetProgress={vi.fn()}
+			/>,
+		);
+		expect(screen.getByText("IELTS First Step")).toBeTruthy();
+	});
 });

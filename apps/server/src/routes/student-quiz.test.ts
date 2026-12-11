@@ -2369,5 +2369,150 @@ describe("student quiz take & review (/api/student/* quiz attempt domain)", () =
 			const summary = (await sumRes.json()) as QuizAttemptSummary;
 			expect(summary.classId).toBe("class-1");
 		});
+
+		test("LMS-FB-28: hides IELTS First Step level and internal pack prefixes for communication classes while preserving them for IELTS classes", async () => {
+			await libsql.insert(schema.classTable).values({
+				id: "class-comm-thanh",
+				orgId: "org-1",
+				name: "Giao tiếp lớp Thanh",
+				type: "communication",
+				level: "",
+				mode: "Online",
+				schedule: "T3 & T5 19:00–20:30",
+				sessionsDone: 0,
+				sessionsTotal: 20,
+				status: "active",
+			});
+			await libsql.insert(schema.enrollment).values({
+				id: "enr-comm-thanh",
+				orgId: "org-1",
+				classId: "class-comm-thanh",
+				studentId: "student-1",
+				status: "active",
+			});
+			await libsql.insert(schema.assignmentPrompt).values({
+				id: "prompt-fs-gt2-shared",
+				orgId: "org-1",
+				task: "task1",
+				genre: "",
+				skill: "listening",
+				part: "s1",
+				type: "shadowing",
+				title: "Buổi 2 — Do you speak English?",
+				band: "5.5",
+				level: "IELTS First Step",
+				intro: "Listen and repeat.",
+				prompt: "",
+				passage: "",
+				questions: JSON.stringify([
+					{
+						stem: "Do you speak English?",
+						opts: null,
+						answer: "PASS",
+						alts: "",
+						type: "shadowing",
+						pin: null,
+					},
+				]),
+				optionBank: "[]",
+				note: "",
+				status: "ready",
+			});
+			await libsql.insert(schema.studyPack).values({
+				id: "pack-fs-gt2-28",
+				orgId: null,
+				title: "First Step/GT2 — Self Study Plan (15 phút/ngày)",
+				description: "Shared pack",
+				level: "IELTS First Step",
+				status: "ready",
+			});
+			await libsql.insert(schema.classStudyPack).values({
+				id: "csp-comm-thanh",
+				orgId: "org-1",
+				classId: "class-comm-thanh",
+				packId: "pack-fs-gt2-28",
+				title: "First Step/GT2 — Self Study Plan (15 phút/ngày)",
+				startDate: "2026-10-01",
+				status: "active",
+			});
+			await libsql.insert(schema.classAssignment).values([
+				{
+					id: "ca-comm-thanh-fs",
+					orgId: "org-1",
+					classId: "class-comm-thanh",
+					promptId: "prompt-fs-gt2-shared",
+					classStudyPackId: "csp-comm-thanh",
+					title: "First Step/GT2 — Buổi 2: Do you speak English?",
+					due: "2099-02-20",
+				},
+				{
+					id: "ca-ielts-fs",
+					orgId: "org-1",
+					classId: "class-1",
+					promptId: "prompt-fs-gt2-shared",
+					title: "First Step/GT2 — Buổi 2: Do you speak English?",
+					due: "2099-02-20",
+				},
+			]);
+			await libsql.insert(schema.classAssignmentTarget).values([
+				{
+					id: "cat-comm-thanh-fs",
+					orgId: "org-1",
+					assignmentId: "ca-comm-thanh-fs",
+					studentId: "student-1",
+					submittedAt: null,
+				},
+				{
+					id: "cat-ielts-fs",
+					orgId: "org-1",
+					assignmentId: "ca-ielts-fs",
+					studentId: "student-1",
+					submittedAt: null,
+				},
+			]);
+
+			// 1) Lớp Giao tiếp (classTypeUsesBand === false): ẩn level & band IELTS, làm sạch tiêu đề
+			const commQuizRes = await app.request(
+				"/api/student/assignments/ca-comm-thanh-fs/quiz",
+				{ headers: OWNER },
+			);
+			expect(commQuizRes.status).toBe(200);
+			const commQuiz = (await commQuizRes.json()) as StudentQuizDetail;
+			expect(commQuiz.level).toBeUndefined();
+			expect(commQuiz.band).toBe("");
+			expect(commQuiz.title).toBe("Buổi 2: Do you speak English?");
+
+			// 2) Lớp Giao tiếp trên GET /api/student/classes/:classId: studyPackTitle + title không còn tiền tố First Step/GT2
+			const commClassRes = await app.request(
+				"/api/student/classes/class-comm-thanh",
+				{ headers: OWNER },
+			);
+			expect(commClassRes.status).toBe(200);
+			const commClass = (await commClassRes.json()) as {
+				assignments: Array<{
+					id: string;
+					title: string;
+					studyPackTitle?: string | null;
+				}>;
+			};
+			const commAssign = commClass.assignments.find(
+				(a) => a.id === "ca-comm-thanh-fs",
+			);
+			expect(commAssign?.title).toBe("Buổi 2: Do you speak English?");
+			expect(commAssign?.studyPackTitle).toBe("Self Study Plan (15 phút/ngày)");
+
+			// 3) Lớp IELTS (classTypeUsesBand === true): vẫn giữ nguyên level "IELTS First Step" & band
+			const ieltsQuizRes = await app.request(
+				"/api/student/assignments/ca-ielts-fs/quiz",
+				{ headers: OWNER },
+			);
+			expect(ieltsQuizRes.status).toBe(200);
+			const ieltsQuiz = (await ieltsQuizRes.json()) as StudentQuizDetail;
+			expect(ieltsQuiz.level).toBe("IELTS First Step");
+			expect(ieltsQuiz.band).toBe("5.5");
+			expect(ieltsQuiz.title).toBe(
+				"First Step/GT2 — Buổi 2: Do you speak English?",
+			);
+		});
 	});
 });
