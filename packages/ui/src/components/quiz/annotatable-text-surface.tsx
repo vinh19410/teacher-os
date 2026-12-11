@@ -9,6 +9,7 @@ import {
 	computeLastEvidenceEndById,
 	type EvidenceHighlightTarget,
 	findEvidenceElements,
+	type ResolvedEvidenceSpan,
 	resolveEvidenceSpans,
 	splitLeafWithAnnotationsAndEvidence,
 } from "@teacher-os/ui/lib/evidence-highlights";
@@ -238,6 +239,17 @@ export interface AnnotatableTextSurfaceProps {
 	beforeContent?: ReactNode;
 	/** Dẫn chứng AI cần đồng tồn tại với highlight của học viên (#1245). */
 	evidenceHighlights?: readonly EvidenceHighlightTarget[];
+	/**
+	 * Spans dẫn chứng đã được resolve sẵn theo tọa độ cục bộ `0..text.length` của surface này
+	 * (vd. từng đoạn của `<TranscriptBody />` sau khi resolve trên toàn bộ `flatPlain.flatText`).
+	 * Khi truyền (kể cả mảng rỗng `[]`), bỏ qua bước gọi `resolveEvidenceSpans` nội bộ.
+	 */
+	preResolvedEvidenceSpans?: readonly ResolvedEvidenceSpan[];
+	/**
+	 * Map `evidenceId -> endOffset` (tọa độ cục bộ của surface) xác định segment gắn badge `Câu N`,
+	 * dùng chung với `preResolvedEvidenceSpans`.
+	 */
+	preResolvedLastEvidenceEnds?: ReadonlyMap<string, number>;
 	/** Dẫn chứng đang được focus để highlight & cuộn tới. */
 	activeEvidence?: ActiveEvidenceFocus | null;
 	/** Bấm vào badge `Câu N` trên dẫn chứng AI để nhảy tới câu hỏi tương ứng. */
@@ -248,6 +260,14 @@ export interface AnnotatableTextSurfaceProps {
 	allowSpeakerPrefixStrip?: boolean;
 	/** Hiện badge `Câu N` ở cuối dẫn chứng (mặc định `true` cho full, `false` cho compact). */
 	showEvidenceBadges?: boolean;
+	/** Hiện nút bật/tắt `"Dẫn chứng đáp án"` (mặc định `true` cho full, `false` cho compact). */
+	showEvidenceToggle?: boolean;
+	/** Trạng thái mở của container cha (vd. `<details>` transcript) để trì hoãn `scrollIntoView` tới khi mở. */
+	scrollContainerOpen?: boolean;
+	/** Cho phép surface tự cuộn khi `activeEvidence` đổi (mặc định `true` cho `passage`/`transcript`; tắt khi parent tự cuộn). */
+	scrollOnActiveEvidence?: boolean;
+	/** Bắt buộc xem `text` là plain text thuần, không chạy HTML parser/entity decode (giữ khớp offset tuyệt đối). */
+	plainText?: boolean;
 	/** Nhãn header cho `variant="full"` (mặc định `"Bài đọc"`). */
 	headerLabel?: string;
 	/** Cho phép ẩn header bar ở `variant="full"` nếu caller tự render. */
@@ -274,11 +294,17 @@ export function AnnotatableTextSurface({
 	annotations,
 	beforeContent,
 	evidenceHighlights = [],
+	preResolvedEvidenceSpans,
+	preResolvedLastEvidenceEnds,
 	activeEvidence = null,
 	onSelectEvidenceQuestion,
 	evidenceSource,
 	allowSpeakerPrefixStrip = false,
 	showEvidenceBadges,
+	showEvidenceToggle,
+	scrollContainerOpen = true,
+	scrollOnActiveEvidence,
+	plainText = false,
 	headerLabel = "Bài đọc",
 	showHeader,
 	contentTestId,
@@ -288,8 +314,13 @@ export function AnnotatableTextSurface({
 	const isFull = variant === "full";
 	const effectiveShowHeader = showHeader ?? isFull;
 	const effectiveShowBadges = showEvidenceBadges ?? isFull;
+	const effectiveShowEvidenceToggle = showEvidenceToggle ?? isFull;
 	const effectiveEvidenceSource =
 		evidenceSource ?? (isFull ? "passage" : "question");
+	const canAutoScrollEvidence =
+		(scrollOnActiveEvidence ?? true) &&
+		(effectiveEvidenceSource === "passage" ||
+			effectiveEvidenceSource === "transcript");
 	const wrapperTag: "div" | "span" = as ?? (isFull ? "div" : "span");
 
 	// Có kết nối hệ thống annotation hay không (qua prop tường minh hoặc Provider).
@@ -343,7 +374,10 @@ export function AnnotatableTextSurface({
 	const isBrowserDom =
 		typeof document !== "undefined" && typeof DOMParser !== "undefined";
 
-	const model = useMemo(() => buildPassageModel(text), [text]);
+	const model = useMemo(
+		() => buildPassageModel(text, plainText ? { plainText: true } : undefined),
+		[text, plainText],
+	);
 	const normalized = useMemo(
 		() => normalizeReadingAnnotations(rawItems, model.canonicalText.length),
 		[rawItems, model.canonicalText.length],
@@ -355,32 +389,46 @@ export function AnnotatableTextSurface({
 		() => computeLastSegmentEndById(model.nodes, normalized),
 		[model.nodes, normalized],
 	);
-	const evidenceSpans = useMemo(
-		() =>
-			evidenceHighlights.length > 0
-				? resolveEvidenceSpans(model.canonicalText, evidenceHighlights, {
-						blockBreakOffsets: model.blockBreakOffsets,
-						allowSpeakerPrefixStrip,
-					})
-				: [],
-		[
-			model.canonicalText,
-			model.blockBreakOffsets,
-			evidenceHighlights,
-			allowSpeakerPrefixStrip,
-		],
-	);
-	const lastEvidenceEnds = useMemo(
-		() =>
-			evidenceVisible && evidenceSpans.length > 0 && effectiveShowBadges
-				? computeLastEvidenceEndById(model.nodes, evidenceSpans)
-				: new Map<string, number>(),
-		[model.nodes, evidenceVisible, evidenceSpans, effectiveShowBadges],
-	);
+	const evidenceSpans = useMemo(() => {
+		if (preResolvedEvidenceSpans !== undefined) {
+			return preResolvedEvidenceSpans;
+		}
+		return evidenceHighlights.length > 0
+			? resolveEvidenceSpans(model.canonicalText, evidenceHighlights, {
+					blockBreakOffsets: model.blockBreakOffsets,
+					allowSpeakerPrefixStrip,
+				})
+			: [];
+	}, [
+		preResolvedEvidenceSpans,
+		model.canonicalText,
+		model.blockBreakOffsets,
+		evidenceHighlights,
+		allowSpeakerPrefixStrip,
+	]);
+	const lastEvidenceEnds = useMemo(() => {
+		if (
+			!evidenceVisible ||
+			evidenceSpans.length === 0 ||
+			!effectiveShowBadges
+		) {
+			return new Map<string, number>();
+		}
+		if (preResolvedLastEvidenceEnds !== undefined) {
+			return preResolvedLastEvidenceEnds;
+		}
+		return computeLastEvidenceEndById(model.nodes, evidenceSpans);
+	}, [
+		model.nodes,
+		evidenceVisible,
+		evidenceSpans,
+		effectiveShowBadges,
+		preResolvedLastEvidenceEnds,
+	]);
 
 	useEffect(() => {
 		if (
-			!isFull ||
+			!canAutoScrollEvidence ||
 			!activeEvidence ||
 			activeEvidence.source !== effectiveEvidenceSource ||
 			activeEvidence.scrollSeq <= 0
@@ -395,7 +443,7 @@ export function AnnotatableTextSurface({
 				return;
 			}
 		}
-		if (!evidenceVisible) return;
+		if (!evidenceVisible || !scrollContainerOpen) return;
 		if (pendingScrollSeqRef.current === null) return;
 		const target = findEvidenceElements(
 			surfaceRef.current,
@@ -403,7 +451,13 @@ export function AnnotatableTextSurface({
 		)[0];
 		pendingScrollSeqRef.current = null;
 		target?.scrollIntoView?.({ behavior: "smooth", block: "center" });
-	}, [isFull, activeEvidence, effectiveEvidenceSource, evidenceVisible]);
+	}, [
+		canAutoScrollEvidence,
+		activeEvidence,
+		effectiveEvidenceSource,
+		evidenceVisible,
+		scrollContainerOpen,
+	]);
 
 	const clearSelectionTimer = useCallback(() => {
 		if (selectionTimerRef.current !== null && typeof window !== "undefined") {
@@ -1221,7 +1275,7 @@ export function AnnotatableTextSurface({
 				{headerLabel}
 			</p>
 			<div className="flex flex-wrap items-center gap-1.5">
-				{evidenceSpans.length > 0 && (
+				{effectiveShowEvidenceToggle && evidenceSpans.length > 0 && (
 					<button
 						type="button"
 						data-testid="toggle-evidence-highlights"
@@ -1649,6 +1703,33 @@ export function AnnotatableTextSurface({
 					{renderedNodes}
 				</span>
 			);
+		const showCompactEvidenceToggle =
+			effectiveShowEvidenceToggle && evidenceSpans.length > 0;
+		if (showCompactEvidenceToggle) {
+			return (
+				<div className="min-w-0">
+					<div className="mb-2 flex justify-end">
+						<button
+							type="button"
+							data-testid="toggle-evidence-highlights"
+							aria-pressed={evidenceVisible}
+							onClick={() => setEvidenceVisible((prev) => !prev)}
+							className={cn(
+								"inline-flex items-center gap-1.5 rounded-md border px-2 py-1 font-medium text-xs transition-colors focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none",
+								evidenceVisible
+									? "border-evidence-highlight-border bg-evidence-highlight text-foreground"
+									: "border-input bg-background text-muted-foreground hover:bg-accent hover:text-foreground",
+							)}
+						>
+							<Sparkles aria-hidden="true" className="size-3.5" />
+							<span>Dẫn chứng đáp án</span>
+						</button>
+					</div>
+					{compactEl}
+					{portalNode}
+				</div>
+			);
+		}
 		return (
 			<>
 				{compactEl}

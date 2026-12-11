@@ -4,16 +4,33 @@ import {
 } from "@teacher-os/api/contracts";
 import { HttpError } from "@/lib/query-client";
 import { getApiBaseUrl, getStudentHeaders } from "@/lib/repos/student";
+import { getActiveStudentOrgId } from "@/lib/student-org-storage";
 
 /**
  * Chuyển đường dẫn audio first-party (`/api/student/dictionary/audio/:wordId`)
- * thành URL cùng API origin (`VITE_SERVER_URL`). Tuyệt đối không cho phép URL ngoài.
+ * thành URL cùng API origin (`VITE_SERVER_URL`), tự gắn `?org=<orgId>` cho học viên
+ * đa tổ chức vì thẻ `<audio>` không gửi được header `x-student-org-id`.
+ * Tuyệt đối không cho phép URL ngoài prefix `/api/student/`.
  */
 export function resolveStudentDictionaryAudioUrl(audioPath: string): string {
-	if (!audioPath.startsWith("/api/student/")) {
+	const trimmed = audioPath.trim();
+	if (!trimmed.startsWith("/api/student/")) {
 		return "";
 	}
-	return `${getApiBaseUrl()}${audioPath}`;
+	const baseUrl = `${getApiBaseUrl()}${trimmed}`;
+	const orgId = getActiveStudentOrgId();
+	if (!orgId) {
+		return baseUrl;
+	}
+	const [basePart, hashPart] = baseUrl.split("#");
+	const [pathPart, queryPart] = (basePart ?? "").split("?");
+	const params = new URLSearchParams(queryPart ?? "");
+	if (!params.has("org")) {
+		params.set("org", orgId);
+	}
+	const qs = params.toString();
+	const rebuilt = qs ? `${pathPart}?${qs}` : pathPart;
+	return hashPart !== undefined ? `${rebuilt}#${hashPart}` : rebuilt;
 }
 
 /**

@@ -1146,6 +1146,7 @@ export function QuizPaper({
 									text={detail.passage}
 									evidenceSource="passage"
 									showEvidenceBadges={reviewMode}
+									showEvidenceToggle={reviewMode}
 									evidenceHighlights={
 										reviewMode ? passageEvidenceTargets : undefined
 									}

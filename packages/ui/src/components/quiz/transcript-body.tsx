@@ -7,6 +7,7 @@ import {
 	computeLastEvidenceEndByIdForRanges,
 	type EvidenceHighlightTarget,
 	findEvidenceElements,
+	type ResolvedEvidenceSpan,
 	resolveEvidenceSpans,
 	splitPlainTextWithEvidence,
 } from "@teacher-os/ui/lib/evidence-highlights";
@@ -24,6 +25,46 @@ interface FlatTranscriptParagraph {
 	text: string;
 	start: number;
 	end: number;
+}
+
+interface ParagraphEvidenceSlice {
+	spans: readonly ResolvedEvidenceSpan[];
+	lastEnds: ReadonlyMap<string, number>;
+}
+
+const EMPTY_PARAGRAPH_EVIDENCE: ParagraphEvidenceSlice = {
+	spans: [],
+	lastEnds: new Map(),
+};
+
+function sliceEvidenceSpansForParagraph(
+	meta: FlatTranscriptParagraph,
+	spans: readonly ResolvedEvidenceSpan[],
+	globalLastEnds: ReadonlyMap<string, number>,
+): ParagraphEvidenceSlice {
+	const localSpans: ResolvedEvidenceSpan[] = [];
+	const localLastEnds = new Map<string, number>();
+	for (const span of spans) {
+		if (span.end <= meta.start || span.start >= meta.end) continue;
+		const localStart = Math.max(meta.start, span.start) - meta.start;
+		const localEnd = Math.min(meta.end, span.end) - meta.start;
+		if (localEnd <= localStart) continue;
+		localSpans.push({
+			...span,
+			start: localStart,
+			end: localEnd,
+		});
+		const globalEnd = globalLastEnds.get(span.id);
+		if (
+			globalEnd !== undefined &&
+			globalEnd > meta.start &&
+			globalEnd <= meta.end
+		) {
+			localLastEnds.set(span.id, globalEnd - meta.start);
+		}
+	}
+	if (localSpans.length === 0) return EMPTY_PARAGRAPH_EVIDENCE;
+	return { spans: localSpans, lastEnds: localLastEnds };
 }
 
 /**
@@ -109,6 +150,24 @@ export function TranscriptBody({
 		);
 	}, [flatPlain, evidenceVisible, plainSpans]);
 
+	const paragraphEvidenceByKey = useMemo(() => {
+		const map = new Map<string, ParagraphEvidenceSlice>();
+		if (!flatPlain || !evidenceVisible || plainSpans.length === 0) {
+			return map;
+		}
+		for (const p of flatPlain.paragraphs) {
+			const sliced = sliceEvidenceSpansForParagraph(
+				p,
+				plainSpans,
+				lastPlainEvidenceEnds,
+			);
+			if (sliced.spans.length > 0) {
+				map.set(`${p.turnIdx}:${p.pIdx}`, sliced);
+			}
+		}
+		return map;
+	}, [flatPlain, evidenceVisible, plainSpans, lastPlainEvidenceEnds]);
+
 	useEffect(() => {
 		if (
 			model.kind !== "plain" ||
@@ -147,6 +206,8 @@ export function TranscriptBody({
 					evidenceSource="transcript"
 					allowSpeakerPrefixStrip
 					showEvidenceBadges
+					showEvidenceToggle={showToggle}
+					scrollContainerOpen={transcriptOpen}
 					evidenceHighlights={evidenceHighlights}
 					activeEvidence={activeEvidence}
 					onSelectEvidenceQuestion={onSelectEvidenceQuestion}
@@ -202,16 +263,22 @@ export function TranscriptBody({
 		content: string,
 	) => {
 		if (studyCtx) {
+			const sliced =
+				paragraphEvidenceByKey.get(`${turnIdx}:${pIdx}`) ??
+				EMPTY_PARAGRAPH_EVIDENCE;
 			return (
 				<AnnotatableTextSurface
 					variant="compact"
 					as="span"
 					surfaceId={`transcript-t${turnIdx}-p${pIdx}`}
 					text={content}
+					plainText
 					evidenceSource="transcript"
 					allowSpeakerPrefixStrip
 					showEvidenceBadges
-					evidenceHighlights={evidenceVisible ? evidenceHighlights : []}
+					scrollOnActiveEvidence={false}
+					preResolvedEvidenceSpans={sliced.spans}
+					preResolvedLastEvidenceEnds={sliced.lastEnds}
 					activeEvidence={activeEvidence}
 					onSelectEvidenceQuestion={onSelectEvidenceQuestion}
 				/>

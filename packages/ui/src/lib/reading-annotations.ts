@@ -331,9 +331,13 @@ function shouldSkipWhitespaceTextNode(
  * Parse `passage` thành AST React bất biến với offset UTF-16 liên tục.
  * Fail-closed khi thiếu DOM (`DOMParser` hoặc `document` không tồn tại).
  */
-export function buildPassageModel(passage: string): PassageModel {
+export function buildPassageModel(
+	passage: string,
+	options?: { plainText?: boolean },
+): PassageModel {
 	const passageHash = hashPassage(passage);
 	if (
+		options?.plainText ||
 		!isHtmlRichText(passage) ||
 		typeof DOMParser === "undefined" ||
 		typeof document === "undefined"
