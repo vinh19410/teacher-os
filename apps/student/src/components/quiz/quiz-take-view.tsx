@@ -31,6 +31,10 @@ import {
 } from "@teacher-os/ui/components/quiz/quiz-reading-layout";
 import { QuizSpeakingFooter } from "@teacher-os/ui/components/quiz/quiz-speaking-footer";
 import { ShadowingLessonWorkspace } from "@teacher-os/ui/components/quiz/shadowing-lesson-workspace";
+import {
+	StudyAnnotationProvider,
+	StudyAnnotationToolbar,
+} from "@teacher-os/ui/components/quiz/study-annotation-context";
 import { ThemeToggle } from "@teacher-os/ui/components/theme-toggle";
 import { shouldShowReadingIllustration } from "@teacher-os/ui/lib/study-pack-images";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -70,7 +74,7 @@ import {
 	sanitizeReturnTo,
 	splitInternalReturnTo,
 } from "@/lib/quiz-exit-target";
-import { useReadingAnnotationsStorage } from "@/lib/reading-annotations-store";
+import { useStudyAnnotationsStorage } from "@/lib/reading-annotations-store";
 import {
 	patchQuizAnswer,
 	patchQuizEssay,
@@ -713,10 +717,9 @@ export function QuizTakeView({
 		}
 	}, [attemptId]);
 
-	// Audio streaming & reading annotations: gọi hook TRƯỚC mọi early return để
+	// Audio streaming & study annotations: gọi hook TRƯỚC mọi early return để
 	// không đổi số hook khi attempt chuyển từ null -> in_progress (Rules of Hooks).
-	const [readingAnnotations, setReadingAnnotations] =
-		useReadingAnnotationsStorage(attemptId, detail?.passage ?? "");
+	const studyAnnotations = useStudyAnnotationsStorage(attemptId);
 	const {
 		audioSrc,
 		audioLoading,
@@ -1015,6 +1018,145 @@ export function QuizTakeView({
 	// Reading có passage → split-pane: bài đọc trái, bài làm phải, cuộn độc
 	// lập; skill khác / passage rỗng giữ 1 cột như cũ.
 	const splitPane = isReadingSplitPane(detail.skill, detail.passage);
+	const enableStudyAnnotations = detail.skill === "reading" && !isShadowing;
+
+	const quizContent = isShadowing ? (
+		<main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6">
+			<ShadowingLessonWorkspace
+				mode="take"
+				title={detail.title}
+				hideTitle
+				level={detail.level}
+				intro={detail.intro}
+				sentences={shadowingSentences}
+				progressByIndex={shadowingProgressByIndex}
+				onCommitProgress={(index, next) =>
+					handleAnswer(index, serializeShadowingProgress(next))
+				}
+				onResetProgress={() => {
+					for (let i = 0; i < shadowingSentences.length; i += 1) {
+						if (shadowingProgressByIndex[i] || answers[i]) {
+							handleAnswer(i, "");
+						}
+					}
+				}}
+				shortcutsDisabled={
+					needsResumeDialog ||
+					guardOpen ||
+					exitGuardOpen ||
+					uploadBlocker.status === "blocked"
+				}
+				hasAudio={Boolean(detail.hasAudio)}
+				audioSrc={audioSrc}
+				audioLoading={audioLoading}
+				audioError={audioError ? "Không tải được audio toàn bài." : null}
+				onRetryAudio={retryAudio}
+				summaryActions={
+					<Button
+						type="button"
+						size="sm"
+						onClick={handleSubmitClick}
+						disabled={submitDisabled}
+					>
+						Nộp bài
+					</Button>
+				}
+			/>
+		</main>
+	) : splitPane ? (
+		<div className="flex min-h-0 flex-1 flex-col">
+			<QuizReadingSplitLayout
+				fillParent
+				passage={detail.passage}
+				illustrationUrl={
+					shouldShowReadingIllustration({
+						skill: detail.skill,
+						type: detail.type,
+						questions: detail.questions,
+						imageUrl: detail.imageUrl,
+					})
+						? detail.imageUrl
+						: undefined
+				}
+				illustrationAlt={
+					detail.title
+						? `Hình minh hoạ ${detail.title}`
+						: "Hình minh hoạ bài đọc"
+				}
+				navigator={navigator}
+			>
+				<div className="mx-auto w-full max-w-[720px]">
+					<QuizPaper
+						detail={detail}
+						parts={parts}
+						answers={answers}
+						onAnswer={handleAnswer}
+						currentQuestion={currentQuestion}
+						hidePassage
+						audioSrc={audioSrc}
+						audioLoading={audioLoading}
+						audioError={audioError}
+						audioCrossOrigin="use-credentials"
+						onAudioError={onAudioError}
+						onAudioRetry={retryAudio}
+						writingSection={hybridWriting}
+						essay={hybridEssayText}
+						onEssayChange={handleEssayChange}
+					/>
+				</div>
+			</QuizReadingSplitLayout>
+		</div>
+	) : (
+		<>
+			<main className="mx-auto w-full max-w-[720px] flex-1 px-4 py-6">
+				<QuizPaper
+					detail={detail}
+					parts={parts}
+					answers={answers}
+					onAnswer={handleAnswer}
+					currentQuestion={currentQuestion}
+					audioSrc={audioSrc}
+					audioLoading={audioLoading}
+					audioError={audioError}
+					audioCrossOrigin="use-credentials"
+					onAudioError={onAudioError}
+					onAudioRetry={retryAudio}
+					writingSection={hybridWriting}
+					essay={hybridEssayText}
+					onEssayChange={handleEssayChange}
+				/>
+				{isSpeaking && attemptId && (
+					<div className="mt-6 flex flex-col gap-4">
+						<SpeakingSubmissionPanel
+							source={source}
+							attemptId={attemptId}
+							media={media}
+							disabled={
+								submitMutation.isPending ||
+								snapshot.halted !== null ||
+								!storeActive
+							}
+							onUploadingChange={setMediaUploading}
+							onAlreadySubmitted={() =>
+								window.location.assign(attemptSummaryHref(attemptId, returnTo))
+							}
+							onAuthError={() => {
+								storeRef.current?.halt("auth");
+								setAuthBanner(true);
+								reauth();
+							}}
+						/>
+						{media === null && (
+							<p className="text-muted-foreground text-sm">
+								Tải file bài nói lên để nộp bài.
+							</p>
+						)}
+					</div>
+				)}
+			</main>
+			{navigator}
+		</>
+	);
 
 	return (
 		<div
@@ -1066,153 +1208,21 @@ export function QuizTakeView({
 					nộp bài bình thường.
 				</div>
 			)}
-			{isShadowing ? (
-				<main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6">
-					<ShadowingLessonWorkspace
-						mode="take"
-						title={detail.title}
-						hideTitle
-						level={detail.level}
-						intro={detail.intro}
-						sentences={shadowingSentences}
-						progressByIndex={shadowingProgressByIndex}
-						onCommitProgress={(index, next) =>
-							handleAnswer(index, serializeShadowingProgress(next))
-						}
-						onResetProgress={() => {
-							for (let i = 0; i < shadowingSentences.length; i += 1) {
-								if (shadowingProgressByIndex[i] || answers[i]) {
-									handleAnswer(i, "");
-								}
-							}
-						}}
-						shortcutsDisabled={
-							needsResumeDialog ||
-							guardOpen ||
-							exitGuardOpen ||
-							uploadBlocker.status === "blocked"
-						}
-						hasAudio={Boolean(detail.hasAudio)}
-						audioSrc={audioSrc}
-						audioLoading={audioLoading}
-						audioError={audioError ? "Không tải được audio toàn bài." : null}
-						onRetryAudio={retryAudio}
-						summaryActions={
-							<Button
-								type="button"
-								size="sm"
-								onClick={handleSubmitClick}
-								disabled={submitDisabled}
-							>
-								Nộp bài
-							</Button>
-						}
-					/>
-				</main>
-			) : splitPane ? (
-				<div className="flex min-h-0 flex-1 flex-col">
-					<QuizReadingSplitLayout
-						fillParent
-						passage={detail.passage}
-						illustrationUrl={
-							shouldShowReadingIllustration({
-								skill: detail.skill,
-								type: detail.type,
-								questions: detail.questions,
-								imageUrl: detail.imageUrl,
-							})
-								? detail.imageUrl
-								: undefined
-						}
-						illustrationAlt={
-							detail.title
-								? `Hình minh hoạ ${detail.title}`
-								: "Hình minh hoạ bài đọc"
-						}
-						navigator={navigator}
-						annotations={
-							attemptId
-								? {
-										mode: storeActive ? "edit" : "readonly",
-										items: readingAnnotations,
-										onChange: storeActive ? setReadingAnnotations : undefined,
-									}
-								: undefined
-						}
-					>
-						<div className="mx-auto w-full max-w-[720px]">
-							<QuizPaper
-								detail={detail}
-								parts={parts}
-								answers={answers}
-								onAnswer={handleAnswer}
-								currentQuestion={currentQuestion}
-								hidePassage
-								audioSrc={audioSrc}
-								audioLoading={audioLoading}
-								audioError={audioError}
-								audioCrossOrigin="use-credentials"
-								onAudioError={onAudioError}
-								onAudioRetry={retryAudio}
-								writingSection={hybridWriting}
-								essay={hybridEssayText}
-								onEssayChange={handleEssayChange}
-							/>
-						</div>
-					</QuizReadingSplitLayout>
-				</div>
+			{enableStudyAnnotations && attemptId ? (
+				<StudyAnnotationProvider
+					mode={storeActive ? "edit" : "readonly"}
+					getSurfaceItems={studyAnnotations.getSurfaceItems}
+					setSurfaceItems={
+						storeActive ? studyAnnotations.setSurfaceItems : undefined
+					}
+					onClearAll={storeActive ? studyAnnotations.clearAll : undefined}
+					totalCount={studyAnnotations.totalCount}
+				>
+					<StudyAnnotationToolbar />
+					{quizContent}
+				</StudyAnnotationProvider>
 			) : (
-				<>
-					<main className="mx-auto w-full max-w-[720px] flex-1 px-4 py-6">
-						<QuizPaper
-							detail={detail}
-							parts={parts}
-							answers={answers}
-							onAnswer={handleAnswer}
-							currentQuestion={currentQuestion}
-							audioSrc={audioSrc}
-							audioLoading={audioLoading}
-							audioError={audioError}
-							audioCrossOrigin="use-credentials"
-							onAudioError={onAudioError}
-							onAudioRetry={retryAudio}
-							writingSection={hybridWriting}
-							essay={hybridEssayText}
-							onEssayChange={handleEssayChange}
-						/>
-						{isSpeaking && attemptId && (
-							<div className="mt-6 flex flex-col gap-4">
-								<SpeakingSubmissionPanel
-									source={source}
-									attemptId={attemptId}
-									media={media}
-									disabled={
-										submitMutation.isPending ||
-										snapshot.halted !== null ||
-										!storeActive
-									}
-									onUploadingChange={setMediaUploading}
-									onAlreadySubmitted={() =>
-										window.location.assign(
-											attemptSummaryHref(attemptId, returnTo),
-										)
-									}
-									onAuthError={() => {
-										storeRef.current?.halt("auth");
-										setAuthBanner(true);
-										reauth();
-									}}
-								/>
-								{media === null && (
-									<p className="text-muted-foreground text-sm">
-										Tải file bài nói lên để nộp bài.
-									</p>
-								)}
-							</div>
-						)}
-					</main>
-					{navigator}
-				</>
+				quizContent
 			)}
 			{needsResumeDialog && (
 				<QuizResumeDialog

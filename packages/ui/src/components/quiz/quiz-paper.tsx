@@ -31,6 +31,7 @@ import { OptionBankList } from "@teacher-os/ui/components/assignments/option-ban
 import { PinOverlay } from "@teacher-os/ui/components/assignments/pin-overlay";
 import { RichTextBody } from "@teacher-os/ui/components/assignments/rich-text-body";
 import { SpeakingWordBankCard } from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
+import { AnnotatableTextSurface } from "@teacher-os/ui/components/quiz/annotatable-text-surface";
 import { EvidencePassageBody } from "@teacher-os/ui/components/quiz/evidence-passage-body";
 import { QuizEssayInput } from "@teacher-os/ui/components/quiz/quiz-essay-input";
 import { QuizInlineInstruction } from "@teacher-os/ui/components/quiz/quiz-inline-instruction";
@@ -52,6 +53,7 @@ import {
 	VerdictIcon,
 } from "@teacher-os/ui/components/quiz/quiz-verdict";
 import { ReadingIllustrationFigure } from "@teacher-os/ui/components/quiz/reading-illustration-figure";
+import { useStudyAnnotationContext } from "@teacher-os/ui/components/quiz/study-annotation-context";
 import { TranscriptBody } from "@teacher-os/ui/components/quiz/transcript-body";
 import {
 	type ActiveEvidenceFocus,
@@ -221,6 +223,7 @@ function QuizMcqManyCard({
 	review?: Record<number, QuizReviewInfo>;
 }) {
 	const reviewMode = mode === "review";
+	const studyCtx = useStudyAnnotationContext();
 	const firstQ = questions[0];
 	if (!firstQ) return null;
 	const k = questions.length;
@@ -449,10 +452,21 @@ function QuizMcqManyCard({
 					</div>
 				)}
 				<p className="mt-1 leading-[1.6]">
-					{renderHighlightedQuestionText(
-						firstQ.stem,
-						clusterQuestionHighlights,
-						clusterActiveEvidence,
+					{studyCtx ? (
+						<AnnotatableTextSurface
+							variant="compact"
+							as="span"
+							surfaceId={`q-${firstQ.q}-stem`}
+							text={firstQ.stem}
+							evidenceHighlights={clusterQuestionHighlights}
+							activeEvidence={clusterActiveEvidence}
+						/>
+					) : (
+						renderHighlightedQuestionText(
+							firstQ.stem,
+							clusterQuestionHighlights,
+							clusterActiveEvidence,
+						)
 					)}
 				</p>
 				<div className="mt-2 flex flex-col gap-1.5">
@@ -545,10 +559,21 @@ function QuizMcqManyCard({
 											: !selected && "text-foreground",
 									)}
 								>
-									{renderHighlightedQuestionText(
-										optText,
-										clusterQuestionHighlights,
-										clusterActiveEvidence,
+									{studyCtx ? (
+										<AnnotatableTextSurface
+											variant="compact"
+											as="span"
+											surfaceId={`q-${firstQ.q}-opt-${letter}`}
+											text={optText}
+											evidenceHighlights={clusterQuestionHighlights}
+											activeEvidence={clusterActiveEvidence}
+										/>
+									) : (
+										renderHighlightedQuestionText(
+											optText,
+											clusterQuestionHighlights,
+											clusterActiveEvidence,
+										)
 									)}
 								</span>
 								{reviewStyle?.mark && (
@@ -678,6 +703,7 @@ export function QuizPaper({
 	transcriptEvidenceTargets?: readonly EvidenceHighlightTarget[];
 }) {
 	const reviewMode = mode === "review";
+	const studyCtx = useStudyAnnotationContext();
 	const transcriptDetailsRef = useRef<HTMLDetailsElement>(null);
 	const [transcriptOpen, setTranscriptOpen] = useState(true);
 	useEffect(() => {
@@ -1112,9 +1138,24 @@ export function QuizPaper({
 							/>
 						)}
 						{!isEmptyRichText(detail.passage) &&
-							(reviewMode &&
-							passageEvidenceTargets &&
-							passageEvidenceTargets.length > 0 ? (
+							(studyCtx ? (
+								<AnnotatableTextSurface
+									variant="compact"
+									as="div"
+									surfaceId="passage"
+									text={detail.passage}
+									evidenceSource="passage"
+									showEvidenceBadges={reviewMode}
+									evidenceHighlights={
+										reviewMode ? passageEvidenceTargets : undefined
+									}
+									activeEvidence={reviewMode ? activeEvidence : null}
+									onSelectEvidenceQuestion={onSelectEvidenceQuestion}
+									className="text-sm leading-[1.85]"
+								/>
+							) : reviewMode &&
+								passageEvidenceTargets &&
+								passageEvidenceTargets.length > 0 ? (
 								<EvidencePassageBody
 									text={detail.passage}
 									source="passage"
@@ -1156,7 +1197,23 @@ export function QuizPaper({
 			{isAuto &&
 				!introConsumedByInline &&
 				!isEmptyRichText(introPreamble) &&
-				(reviewMode && questionEvidenceTargets.length > 0 ? (
+				(studyCtx ? (
+					<AnnotatableTextSurface
+						variant="compact"
+						as="div"
+						surfaceId="intro"
+						text={introPreamble}
+						evidenceSource="question"
+						evidenceHighlights={
+							reviewMode && questionEvidenceTargets.length > 0
+								? questionEvidenceTargets
+								: undefined
+						}
+						activeEvidence={reviewMode ? activeEvidence : null}
+						onSelectEvidenceQuestion={onSelectEvidenceQuestion}
+						className="text-muted-foreground text-sm"
+					/>
+				) : reviewMode && questionEvidenceTargets.length > 0 ? (
 					<EvidencePassageBody
 						text={introPreamble}
 						source="question"
@@ -1353,7 +1410,23 @@ export function QuizPaper({
 								<header className="mb-2 flex flex-col gap-0.5">
 									<h2 className="font-semibold">{part.label}</h2>
 									{parsedInline ? null : hasOwnInstruction ? (
-										reviewMode && partQuestionEvidenceTargets.length > 0 ? (
+										studyCtx ? (
+											<AnnotatableTextSurface
+												variant="compact"
+												as="div"
+												surfaceId={`part-${part.id}-instruction`}
+												text={instructionToShow ?? ""}
+												evidenceSource="question"
+												evidenceHighlights={
+													reviewMode && partQuestionEvidenceTargets.length > 0
+														? partQuestionEvidenceTargets
+														: undefined
+												}
+												activeEvidence={reviewMode ? activeEvidence : null}
+												onSelectEvidenceQuestion={onSelectEvidenceQuestion}
+												className="text-muted-foreground text-sm"
+											/>
+										) : reviewMode && partQuestionEvidenceTargets.length > 0 ? (
 											<EvidencePassageBody
 												text={instructionToShow ?? ""}
 												source="question"
@@ -1373,7 +1446,16 @@ export function QuizPaper({
 											<p className="font-medium text-[13px]">{display.label}</p>
 											{displayInstruction && (
 												<p className="text-muted-foreground text-sm">
-													{displayInstruction}
+													{studyCtx ? (
+														<AnnotatableTextSurface
+															variant="compact"
+															as="span"
+															surfaceId={`part-${part.id}-default-instruction`}
+															text={displayInstruction}
+														/>
+													) : (
+														displayInstruction
+													)}
 												</p>
 											)}
 										</>

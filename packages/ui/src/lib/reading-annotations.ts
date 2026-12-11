@@ -68,11 +68,34 @@ export interface PassageModel {
 	passageHash: string;
 }
 
+export const READING_HIGHLIGHT_COLORS = [
+	"yellow",
+	"green",
+	"pink",
+	"blue",
+] as const;
+
+export type ReadingHighlightColor = (typeof READING_HIGHLIGHT_COLORS)[number];
+
+const HIGHLIGHT_COLOR_SET: ReadonlySet<string> = new Set(
+	READING_HIGHLIGHT_COLORS,
+);
+
+export function normalizeReadingHighlightColor(
+	color: unknown,
+): ReadingHighlightColor | undefined {
+	if (typeof color !== "string" || !HIGHLIGHT_COLOR_SET.has(color)) {
+		return undefined;
+	}
+	return color === "yellow" ? undefined : (color as ReadingHighlightColor);
+}
+
 export interface ReadingAnnotation {
 	id: string;
 	start: number;
 	end: number;
 	note: string;
+	color?: ReadingHighlightColor;
 }
 
 export interface LeafSlice {
@@ -482,11 +505,13 @@ export function normalizeReadingAnnotations(
 		) {
 			continue;
 		}
+		const normalizedColor = normalizeReadingHighlightColor(item.color);
 		candidates.push({
 			id: item.id,
 			start: item.start,
 			end: item.end,
 			note: item.note.slice(0, READING_ANNOTATION_NOTE_MAX),
+			...(normalizedColor ? { color: normalizedColor } : {}),
 		});
 	}
 	candidates.sort((a, b) => a.start - b.start || a.end - b.end);
@@ -526,12 +551,14 @@ function carvePlainAroundRange(
 	createId: () => string,
 ): ReadingAnnotation[] {
 	const pieces: ReadingAnnotation[] = [];
+	const colorField = plain.color ? { color: plain.color } : {};
 	if (plain.start < cutStart) {
 		pieces.push({
 			id: plain.id,
 			start: plain.start,
 			end: Math.min(plain.end, cutStart),
 			note: "",
+			...colorField,
 		});
 	}
 	if (plain.end > cutEnd) {
@@ -540,6 +567,7 @@ function carvePlainAroundRange(
 			start: Math.max(plain.start, cutEnd),
 			end: plain.end,
 			note: "",
+			...colorField,
 		});
 	}
 	return pieces;
@@ -556,6 +584,7 @@ export function applyHighlightSpan(
 	start: number,
 	end: number,
 	createId: () => string = defaultCreateAnnotationId,
+	color?: ReadingHighlightColor,
 ): ReadingAnnotation[] {
 	if (
 		!Number.isSafeInteger(start) ||
@@ -565,6 +594,8 @@ export function applyHighlightSpan(
 	) {
 		return [...items];
 	}
+	const resolvedColor = normalizeReadingHighlightColor(color);
+	const colorField = resolvedColor ? { color: resolvedColor } : {};
 	const nonOverlapping: ReadingAnnotation[] = [];
 	const plainOverlaps: ReadingAnnotation[] = [];
 	const notedOverlaps: ReadingAnnotation[] = [];
@@ -591,7 +622,7 @@ export function applyHighlightSpan(
 		const id = plainOverlaps[0]?.id ?? createId();
 		return sortAnnotations([
 			...nonOverlapping,
-			{ id, start: mergedStart, end: mergedEnd, note: "" },
+			{ id, start: mergedStart, end: mergedEnd, note: "", ...colorField },
 		]);
 	}
 
@@ -603,6 +634,10 @@ export function applyHighlightSpan(
 			if (p.start < mergedStart) mergedStart = p.start;
 			if (p.end > mergedEnd) mergedEnd = p.end;
 		}
+		const keptColor =
+			color !== undefined
+				? resolvedColor
+				: normalizeReadingHighlightColor(singleNoted.color);
 		return sortAnnotations([
 			...nonOverlapping,
 			{
@@ -610,6 +645,7 @@ export function applyHighlightSpan(
 				start: mergedStart,
 				end: mergedEnd,
 				note: singleNoted.note,
+				...(keptColor ? { color: keptColor } : {}),
 			},
 		]);
 	}
@@ -645,6 +681,7 @@ export function applyHighlightSpan(
 				start: seg.start,
 				end: seg.end,
 				note: "",
+				...colorField,
 			});
 		}
 	}
@@ -734,6 +771,7 @@ export function upsertNoteSpan(
 					start: unionStart,
 					end: unionEnd,
 					note: cleanNote,
+					...(singleExisting.color ? { color: singleExisting.color } : {}),
 				},
 			]),
 		};
@@ -794,18 +832,21 @@ export function removeHighlightRange(
 			out.push(item);
 			continue;
 		}
+		const colorField = item.color ? { color: item.color } : {};
 		if (item.start < start && item.end > end) {
 			out.push({
 				id: item.id,
 				start: item.start,
 				end: start,
 				note: item.note,
+				...colorField,
 			});
 			out.push({
 				id: createId(),
 				start: end,
 				end: item.end,
 				note: "",
+				...colorField,
 			});
 		} else if (item.start < start) {
 			out.push({
@@ -813,6 +854,7 @@ export function removeHighlightRange(
 				start: item.start,
 				end: start,
 				note: item.note,
+				...colorField,
 			});
 		} else if (item.end > end) {
 			out.push({
@@ -820,6 +862,7 @@ export function removeHighlightRange(
 				start: end,
 				end: item.end,
 				note: item.note,
+				...colorField,
 			});
 		}
 	}

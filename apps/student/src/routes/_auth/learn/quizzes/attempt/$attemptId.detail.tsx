@@ -29,6 +29,7 @@ import {
 } from "@teacher-os/ui/components/quiz/quiz-reading-layout";
 import { QUIZ_EXPLANATION_LOADING_LABEL } from "@teacher-os/ui/components/quiz/quiz-review-item";
 import { ShadowingLessonWorkspace } from "@teacher-os/ui/components/quiz/shadowing-lesson-workspace";
+import { StudyAnnotationProvider } from "@teacher-os/ui/components/quiz/study-annotation-context";
 import { ThemeToggle } from "@teacher-os/ui/components/theme-toggle";
 import {
 	type ActiveEvidenceFocus,
@@ -50,7 +51,7 @@ import {
 	sanitizeReturnTo,
 	splitInternalReturnTo,
 } from "@/lib/quiz-exit-target";
-import { useReadingAnnotationsStorage } from "@/lib/reading-annotations-store";
+import { useStudyAnnotationsStorage } from "@/lib/reading-annotations-store";
 import {
 	attemptDetailQueryOptions,
 	type QuizTakeSource,
@@ -413,9 +414,8 @@ export function AttemptDetailScreen({
 		[attempt.questions],
 	);
 
-	const [readingAnnotations] = useReadingAnnotationsStorage(
+	const studyAnnotations = useStudyAnnotationsStorage(
 		quizQuery.data ? attempt.id : null,
-		quizQuery.data?.passage ?? "",
 	);
 
 	// Snapshot-first: ưu tiên type trong câu hỏi + attempt.type trước chrome hiện tại.
@@ -537,6 +537,87 @@ export function AttemptDetailScreen({
 				<span>{QUIZ_EXPLANATION_LOADING_LABEL}</span>
 			</div>
 		) : null;
+	const enableStudyAnnotations = quizQuery.data.skill === "reading";
+	const detailBody = splitPane ? (
+		<QuizReadingSplitLayout
+			passage={quizQuery.data.passage}
+			illustrationUrl={
+				shouldShowReadingIllustration({
+					skill: quizQuery.data.skill,
+					type: quizQuery.data.type,
+					questions: quizQuery.data.questions,
+					imageUrl: quizQuery.data.imageUrl,
+				})
+					? quizQuery.data.imageUrl
+					: undefined
+			}
+			illustrationAlt={
+				quizQuery.data.title
+					? `Hình minh hoạ ${quizQuery.data.title}`
+					: "Hình minh hoạ bài đọc"
+			}
+			navigator={navigator}
+			evidenceHighlights={passageTargets}
+			activeEvidence={activeEvidence}
+			onSelectEvidenceQuestion={handleSelectEvidenceQuestion}
+		>
+			<div className="mx-auto w-full max-w-[720px]">
+				{explanationBanner}
+				<QuizPaper
+					detail={quizQuery.data}
+					parts={parts}
+					answers={reviewAnswers}
+					onAnswer={() => undefined}
+					currentQuestion={currentQuestion}
+					mode="review"
+					review={review}
+					hidePassage
+					audioSrc={audioSrc}
+					audioLoading={audioLoading}
+					audioError={audioError}
+					audioCrossOrigin="use-credentials"
+					onAudioError={onAudioError}
+					onAudioRetry={retryAudio}
+					transcript={attempt.transcript}
+					activeEvidence={activeEvidence}
+					onFocusEvidence={handleFocusEvidence}
+					onSelectEvidenceQuestion={handleSelectEvidenceQuestion}
+					passageEvidenceTargets={passageTargets}
+					transcriptEvidenceTargets={transcriptTargets}
+				/>
+				{hybridReviewSection}
+			</div>
+		</QuizReadingSplitLayout>
+	) : (
+		<>
+			<main className="mx-auto w-full max-w-[720px] flex-1 px-4 py-6">
+				{explanationBanner}
+				<QuizPaper
+					detail={quizQuery.data}
+					parts={parts}
+					answers={reviewAnswers}
+					onAnswer={() => undefined}
+					currentQuestion={currentQuestion}
+					mode="review"
+					review={review}
+					audioSrc={audioSrc}
+					audioLoading={audioLoading}
+					audioError={audioError}
+					audioCrossOrigin="use-credentials"
+					onAudioError={onAudioError}
+					onAudioRetry={retryAudio}
+					transcript={attempt.transcript}
+					activeEvidence={activeEvidence}
+					onFocusEvidence={handleFocusEvidence}
+					onSelectEvidenceQuestion={handleSelectEvidenceQuestion}
+					passageEvidenceTargets={passageTargets}
+					transcriptEvidenceTargets={transcriptTargets}
+				/>
+				{hybridReviewSection}
+			</main>
+			{navigator}
+		</>
+	);
 	return (
 		<div className="flex min-h-svh flex-col bg-muted/30">
 			<header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-border border-b bg-background/95 px-2 backdrop-blur sm:gap-3 sm:px-4">
@@ -557,86 +638,16 @@ export function AttemptDetailScreen({
 					</h1>
 				</div>
 			</header>
-			{splitPane ? (
-				<QuizReadingSplitLayout
-					passage={quizQuery.data.passage}
-					illustrationUrl={
-						shouldShowReadingIllustration({
-							skill: quizQuery.data.skill,
-							type: quizQuery.data.type,
-							questions: quizQuery.data.questions,
-							imageUrl: quizQuery.data.imageUrl,
-						})
-							? quizQuery.data.imageUrl
-							: undefined
-					}
-					illustrationAlt={
-						quizQuery.data.title
-							? `Hình minh hoạ ${quizQuery.data.title}`
-							: "Hình minh hoạ bài đọc"
-					}
-					navigator={navigator}
-					annotations={{ mode: "readonly", items: readingAnnotations }}
-					evidenceHighlights={passageTargets}
-					activeEvidence={activeEvidence}
-					onSelectEvidenceQuestion={handleSelectEvidenceQuestion}
+			{enableStudyAnnotations ? (
+				<StudyAnnotationProvider
+					mode="readonly"
+					getSurfaceItems={studyAnnotations.getSurfaceItems}
+					totalCount={studyAnnotations.totalCount}
 				>
-					<div className="mx-auto w-full max-w-[720px]">
-						{explanationBanner}
-						<QuizPaper
-							detail={quizQuery.data}
-							parts={parts}
-							answers={reviewAnswers}
-							onAnswer={() => undefined}
-							currentQuestion={currentQuestion}
-							mode="review"
-							review={review}
-							hidePassage
-							audioSrc={audioSrc}
-							audioLoading={audioLoading}
-							audioError={audioError}
-							audioCrossOrigin="use-credentials"
-							onAudioError={onAudioError}
-							onAudioRetry={retryAudio}
-							transcript={attempt.transcript}
-							activeEvidence={activeEvidence}
-							onFocusEvidence={handleFocusEvidence}
-							onSelectEvidenceQuestion={handleSelectEvidenceQuestion}
-							passageEvidenceTargets={passageTargets}
-							transcriptEvidenceTargets={transcriptTargets}
-						/>
-						{hybridReviewSection}
-					</div>
-				</QuizReadingSplitLayout>
+					{detailBody}
+				</StudyAnnotationProvider>
 			) : (
-				<>
-					<main className="mx-auto w-full max-w-[720px] flex-1 px-4 py-6">
-						{explanationBanner}
-						<QuizPaper
-							detail={quizQuery.data}
-							parts={parts}
-							answers={reviewAnswers}
-							onAnswer={() => undefined}
-							currentQuestion={currentQuestion}
-							mode="review"
-							review={review}
-							audioSrc={audioSrc}
-							audioLoading={audioLoading}
-							audioError={audioError}
-							audioCrossOrigin="use-credentials"
-							onAudioError={onAudioError}
-							onAudioRetry={retryAudio}
-							transcript={attempt.transcript}
-							activeEvidence={activeEvidence}
-							onFocusEvidence={handleFocusEvidence}
-							onSelectEvidenceQuestion={handleSelectEvidenceQuestion}
-							passageEvidenceTargets={passageTargets}
-							transcriptEvidenceTargets={transcriptTargets}
-						/>
-						{hybridReviewSection}
-					</main>
-					{navigator}
-				</>
+				detailBody
 			)}
 		</div>
 	);
