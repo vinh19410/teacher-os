@@ -118,6 +118,7 @@ jobs:
           GLM_IMAGE_API_BASE_URL: ${{ vars.GLM_IMAGE_API_BASE_URL }}
           GLM_IMAGE_MODEL: ${{ vars.GLM_IMAGE_MODEL }}
           GLM_IMAGE_SIZE: ${{ vars.GLM_IMAGE_SIZE }}
+          GLM_READING_IMAGE_SIZE: ${{ vars.GLM_READING_IMAGE_SIZE }}
           GLM_IMAGE_QUALITY: ${{ vars.GLM_IMAGE_QUALITY }}
           GLM_IMAGE_WATERMARK_ENABLED: ${{ vars.GLM_IMAGE_WATERMARK_ENABLED }}
           # Tên secret Actions là GH_WEBHOOK_SECRET (Actions cấm tiền tố

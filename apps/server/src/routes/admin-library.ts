@@ -23,7 +23,11 @@ import {
 	studyPackUpdateSchema,
 	VOCAB_ERROR_CODES,
 } from "@teacher-os/api/contracts";
-import { GlmVocabImageError } from "@teacher-os/api/lib/glm-vocab-image";
+import { GLM_READING_IMAGE_MAX_BYTES } from "@teacher-os/api/lib/glm-reading-image";
+import {
+	GlmVocabImageError,
+	redactUrlQuery,
+} from "@teacher-os/api/lib/glm-vocab-image";
 import {
 	libraryAudioExtensionMatches,
 	matchesLibraryAudioMagic,
@@ -2623,6 +2627,13 @@ export function adminLibraryRoutes(deps: AdminLibraryDeps) {
 				c.req.raw.signal,
 			);
 		} catch (error) {
+			const rawErrMsg = error instanceof Error ? error.message : String(error);
+			console.error("[admin-library] exercise image generation failed", {
+				exerciseId: id,
+				code: error instanceof GlmVocabImageError ? error.code : "UNKNOWN",
+				status: error instanceof GlmVocabImageError ? error.status : undefined,
+				message: redactUrlQuery(rawErrMsg).slice(0, 300),
+			});
 			if (error instanceof GlmVocabImageError) {
 				if (
 					error.code === VOCAB_ERROR_CODES.IMAGE_GEN_RATE_LIMITED &&
@@ -2661,7 +2672,7 @@ export function adminLibraryRoutes(deps: AdminLibraryDeps) {
 		const { bytes, contentType } = generated;
 		if (
 			bytes.byteLength === 0 ||
-			bytes.byteLength > ASSIGNMENT_IMAGE_UPLOAD_MAX_BYTES ||
+			bytes.byteLength > GLM_READING_IMAGE_MAX_BYTES ||
 			!matchesVocabImageMagic(
 				contentType,
 				bytes.subarray(0, Math.min(64, bytes.byteLength)),

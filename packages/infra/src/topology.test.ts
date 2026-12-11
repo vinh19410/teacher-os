@@ -453,12 +453,13 @@ describe("resolveCloudflareEmailConfig", () => {
 });
 
 describe("resolveImageGenConfig", () => {
-	test("defaults empty inputs to Workers AI FLUX.2 Klein defaults", () => {
+	test("defaults empty inputs to auto mode while preserving Workers AI and GLM size defaults", () => {
 		expect(resolveImageGenConfig({})).toEqual({
-			provider: "workers-ai",
+			provider: "auto",
 			workersAiModel: "@cf/black-forest-labs/flux-2-klein-4b",
 			workersAiSize: "1024x1024",
 			workersAiReadingSize: "1024x576",
+			glmReadingImageSize: "1728x960",
 		});
 		expect(
 			resolveImageGenConfig({
@@ -466,12 +467,14 @@ describe("resolveImageGenConfig", () => {
 				workersAiModel: "",
 				workersAiSize: "",
 				workersAiReadingSize: "",
+				glmReadingImageSize: "",
 			}),
 		).toEqual({
-			provider: "workers-ai",
+			provider: "auto",
 			workersAiModel: "@cf/black-forest-labs/flux-2-klein-4b",
 			workersAiSize: "1024x1024",
 			workersAiReadingSize: "1024x576",
+			glmReadingImageSize: "1728x960",
 		});
 	});
 
@@ -482,18 +485,24 @@ describe("resolveImageGenConfig", () => {
 				workersAiModel: " @cf/black-forest-labs/flux-1-schnell ",
 				workersAiSize: "768X768",
 				workersAiReadingSize: "1280X720",
+				glmReadingImageSize: "1568X1056",
 			}),
 		).toEqual({
 			provider: "disabled",
 			workersAiModel: "@cf/black-forest-labs/flux-1-schnell",
 			workersAiSize: "768x768",
 			workersAiReadingSize: "1280x720",
+			glmReadingImageSize: "1568x1056",
 		});
 
+		expect(resolveImageGenConfig({ provider: "Workers-AI" }).provider).toBe(
+			"workers-ai",
+		);
 		expect(resolveImageGenConfig({ provider: "GLM" }).provider).toBe("glm");
+		expect(resolveImageGenConfig({ provider: "AUTO" }).provider).toBe("auto");
 	});
 
-	test("fails loud on invalid provider or out-of-range / non-16-multiple sizes", () => {
+	test("fails loud on invalid provider or invalid dimensions", () => {
 		expect(() => resolveImageGenConfig({ provider: "deepseek" })).toThrow(
 			/Invalid IMAGE_GEN_PROVIDER/,
 		);
@@ -511,6 +520,12 @@ describe("resolveImageGenConfig", () => {
 			expect(() =>
 				resolveImageGenConfig({ workersAiReadingSize: badSize }),
 			).toThrow(/Invalid WORKERS_AI_READING_IMAGE_SIZE/);
+		}
+
+		for (const badGlmSize of ["256x256", "2080x1024", "1000x1000", "bad"]) {
+			expect(() =>
+				resolveImageGenConfig({ glmReadingImageSize: badGlmSize }),
+			).toThrow(/Invalid GLM_READING_IMAGE_SIZE/);
 		}
 	});
 });

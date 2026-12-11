@@ -122,7 +122,8 @@ describe("createGlmVocabImageGenerator", () => {
 });
 
 describe("createVocabImageGenerator", () => {
-	test("auto mode prioritizes Workers AI independent of AI_ENABLED and preserves this + AbortSignal", async () => {
+	test("auto mode prioritizes GLM when GLM_API_KEY exists and falls back to Workers AI when GLM_API_KEY is missing", async () => {
+		let aiCalls = 0;
 		let seenModel = "";
 		let seenDimensions: [unknown, unknown] = [null, null];
 		const binding: WorkersAiImageBinding = {
@@ -130,6 +131,7 @@ describe("createVocabImageGenerator", () => {
 				if (this !== binding) {
 					throw new TypeError("Illegal invocation");
 				}
+				aiCalls += 1;
 				seenModel = model;
 				const multipart = inputs.multipart as {
 					body: ReadableStream<Uint8Array>;
@@ -147,25 +149,61 @@ describe("createVocabImageGenerator", () => {
 			},
 		};
 
-		for (const provider of [undefined, "", "  "]) {
-			const generator = createVocabImageGenerator({
-				AI: binding,
-				IMAGE_GEN_PROVIDER: provider,
-				GLM_API_KEY: "glm-secret",
+		// 1. Auto mode with both GLM_API_KEY and AI uses GLM by default
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = (async (input: RequestInfo | URL) => {
+			const url = typeof input === "string" ? input : input.toString();
+			if (url.endsWith("/images/generations")) {
+				return new Response(
+					JSON.stringify({
+						data: [
+							{ url: "https://sfile.chatglm.cn/generated/vocab-auto.png" },
+						],
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			return new Response(PNG_BYTES, {
+				status: 200,
+				headers: {
+					"Content-Type": "image/png",
+					"Content-Length": String(PNG_BYTES.byteLength),
+				},
 			});
-			expect(generator).toBeDefined();
-			if (!generator) throw new Error("expected generator");
-			const res = await generator.generate({
-				word: "harvest",
-				translation: "mùa gặt",
-			});
-			expect(res.contentType).toBe("image/png");
-			expect(res.bytes).toEqual(PNG_BYTES);
-			expect(seenModel).toBe(WORKERS_AI_IMAGE_DEFAULT_MODEL);
-			expect(seenDimensions).toEqual(["1024", "1024"]);
+		}) as typeof fetch;
+		try {
+			for (const provider of [undefined, "", "  ", "auto"]) {
+				const autoGlmGen = createVocabImageGenerator({
+					AI: binding,
+					IMAGE_GEN_PROVIDER: provider,
+					GLM_API_KEY: "glm-secret",
+				});
+				expect(autoGlmGen).toBeDefined();
+				const glmRes = await autoGlmGen?.generate({ word: "harvest" });
+				expect(glmRes?.bytes).toEqual(PNG_BYTES);
+				expect(aiCalls).toBe(0);
+			}
+		} finally {
+			globalThis.fetch = originalFetch;
 		}
 
-		// AbortSignal propagation
+		// 2. Auto mode without GLM_API_KEY falls back to Workers AI (independent of AI_ENABLED)
+		const fallbackAiGen = createVocabImageGenerator({
+			AI: binding,
+			IMAGE_GEN_PROVIDER: "auto",
+		});
+		expect(fallbackAiGen).toBeDefined();
+		const aiRes = await fallbackAiGen?.generate({
+			word: "harvest",
+			translation: "mùa gặt",
+		});
+		expect(aiRes?.contentType).toBe("image/png");
+		expect(aiRes?.bytes).toEqual(PNG_BYTES);
+		expect(aiCalls).toBe(1);
+		expect(seenModel).toBe(WORKERS_AI_IMAGE_DEFAULT_MODEL);
+		expect(seenDimensions).toEqual(["1024", "1024"]);
+
+		// 3. Explicit workers-ai overrides GLM_API_KEY and preserves AbortSignal
 		const abortController = new AbortController();
 		const hangingAi: WorkersAiImageBinding = {
 			run() {
@@ -173,15 +211,19 @@ describe("createVocabImageGenerator", () => {
 			},
 		};
 		const abortReason = new Error("vocab-abort");
-		const abortGen = createVocabImageGenerator({ AI: hangingAi });
-		expect(abortGen).toBeDefined();
+		const explicitAiGen = createVocabImageGenerator({
+			AI: hangingAi,
+			IMAGE_GEN_PROVIDER: "workers-ai",
+			GLM_API_KEY: "glm-secret",
+		});
+		expect(explicitAiGen).toBeDefined();
 		setTimeout(() => abortController.abort(abortReason), 10);
 		await expect(
-			abortGen?.generate({ word: "calm" }, abortController.signal),
+			explicitAiGen?.generate({ word: "calm" }, abortController.signal),
 		).rejects.toBe(abortReason);
 	});
 
-	test("falls back to GLM only in auto mode without AI binding; fails closed for workers-ai without AI", () => {
+	test("returns undefined when both providers missing or workers-ai fails closed without AI", () => {
 		expect(
 			createVocabImageGenerator({ GLM_API_KEY: "glm-secret" }),
 		).toBeDefined();

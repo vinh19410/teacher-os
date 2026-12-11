@@ -188,13 +188,14 @@ const cloudflareEmail = resolveCloudflareEmailConfig({
 	verifiedAddresses: process.env.CLOUDFLARE_EMAIL_VERIFIED_ADDRESSES,
 });
 
-// Tạo ảnh AI (#1261): mặc định dùng Workers AI FLUX.2 Klein 4B qua env.AI,
-// giữ GLM qua IMAGE_GEN_PROVIDER=glm hoặc fallback tự động khi thiếu binding AI.
+// Tạo ảnh AI (#1261, #1267): mặc định dùng GLM Image API (tỉ lệ riêng 1728x960 cho Reading),
+// giữ fallback tự động sang Workers AI FLUX.2 Klein 4B khi thiếu GLM_API_KEY hoặc qua IMAGE_GEN_PROVIDER=workers-ai.
 const imageGen = resolveImageGenConfig({
 	provider: process.env.IMAGE_GEN_PROVIDER,
 	workersAiModel: process.env.WORKERS_AI_IMAGE_MODEL,
 	workersAiSize: process.env.WORKERS_AI_IMAGE_SIZE,
 	workersAiReadingSize: process.env.WORKERS_AI_READING_IMAGE_SIZE,
+	glmReadingImageSize: process.env.GLM_READING_IMAGE_SIZE,
 });
 
 // Alchemy's default date moves with each release. Pinning it keeps runtime
@@ -338,7 +339,7 @@ export const server = Cloudflare.Worker("server", {
 		OPENAI_TRANSCRIBE_MODEL: Config.String("OPENAI_TRANSCRIBE_MODEL").pipe(
 			Config.withDefault("gpt-4o-transcribe"),
 		),
-		// #1261: tạo ảnh minh họa từ vựng & Reading qua Workers AI mặc định, giữ GLM fallback.
+		// #1261, #1267: tạo ảnh minh họa từ vựng & Reading ("auto" ưu tiên GLM khi có key, fallback Workers AI).
 		IMAGE_GEN_PROVIDER: imageGen.provider,
 		WORKERS_AI_IMAGE_MODEL: imageGen.workersAiModel,
 		WORKERS_AI_IMAGE_SIZE: imageGen.workersAiSize,
@@ -355,6 +356,7 @@ export const server = Cloudflare.Worker("server", {
 		GLM_IMAGE_SIZE: Config.String("GLM_IMAGE_SIZE").pipe(
 			Config.withDefault("1280x1280"),
 		),
+		GLM_READING_IMAGE_SIZE: imageGen.glmReadingImageSize,
 		GLM_IMAGE_QUALITY: Config.String("GLM_IMAGE_QUALITY").pipe(
 			Config.withDefault("hd"),
 		),
