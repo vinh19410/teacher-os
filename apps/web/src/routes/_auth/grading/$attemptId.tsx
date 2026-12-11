@@ -23,7 +23,7 @@ import {
 	BackButtonIcon,
 	backButtonVariants,
 } from "@teacher-os/ui/components/back-button";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { fmtDue, fmtWhen } from "@/components/assignments/assignment-status";
 import { StatusTag } from "@/components/assignments/status-tag";
 import { AiDraftPanel } from "@/components/grading/ai-draft-panel";
@@ -241,6 +241,7 @@ function GradingRoute() {
 	 * mount GradeForm trong lúc auto-save tăng draft.version liên tục (#1181). */
 	const [formReloadEpoch, setFormReloadEpoch] = useState(0);
 	const [autoDraftError, setAutoDraftError] = useState<unknown>(null);
+	const latestAutoDraftViewRef = useRef<AiGradingDraftView | null>(null);
 
 	const cachedKernel = queryClient.getQueryData<{
 		viewer?: { role?: string };
@@ -588,9 +589,14 @@ function GradingRoute() {
 			setFormReloadEpoch((n) => n + 1);
 		});
 	};
-	const formKey = draftActive
-		? `${attemptId}:${draft.status === "ai_processing" ? "ai-processing" : "draft"}:${formReloadEpoch}`
-		: `${attemptId}:${data.grade?.gradedAt ?? "new"}:${formReloadEpoch}`;
+	// Giữ cùng một formKey ổn định cho mọi trạng thái chưa publish (kể cả khi lần auto-save
+	// đầu tiên tạo aiDraft từ null -> teacher_reviewing), tránh remount GradeForm giữa lúc gõ (#1181).
+	const formKey =
+		data.grade !== null
+			? `${attemptId}:graded:${data.grade.gradedAt}:${formReloadEpoch}`
+			: draftActive && draft.status === "ai_processing"
+				? `${attemptId}:ai-processing:${formReloadEpoch}`
+				: `${attemptId}:editable:${formReloadEpoch}`;
 
 	return (
 		<div className="flex flex-col">
@@ -765,6 +771,17 @@ function GradingRoute() {
 											...input,
 											version,
 										});
+										latestAutoDraftViewRef.current = view;
+										const savedAtIso = new Date().toISOString();
+										return { version: view.version, savedAt: savedAtIso };
+									} catch (err) {
+										setAutoDraftError(err);
+										throw err;
+									}
+								},
+								onSaved: (result) => {
+									const view = latestAutoDraftViewRef.current;
+									if (view && view.version === result.version) {
 										queryClient.setQueryData(
 											gradingQueryKey(attemptId),
 											(old: TeacherAttemptReview | undefined) =>
@@ -775,13 +792,11 @@ function GradingRoute() {
 										void queryClient.invalidateQueries({
 											queryKey: gradingQueueQueryKey,
 										});
-										const savedAtIso = new Date().toISOString();
-										setSavedState({ at: savedAtIso, kind: "draft" });
-										return { version: view.version, savedAt: savedAtIso };
-									} catch (err) {
-										setAutoDraftError(err);
-										throw err;
 									}
+									setSavedState({
+										at: result.savedAt ?? new Date().toISOString(),
+										kind: "draft",
+									});
 								},
 								onConflict: (loadError, input) => {
 									if (isVersionConflict(loadError)) {

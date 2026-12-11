@@ -470,6 +470,135 @@ describe("useGradingAutoSave (#1181)", () => {
 			expect.objectContaining({ disabled: true }),
 		);
 	});
+
+	it("DEFECT-2(a): does not flash recovery banner during single-flight drain or when server normalizes saved data in onSaved", async () => {
+		vi.useFakeTimers();
+		const first = deferred<SaveDraftResult>();
+		const second = deferred<SaveDraftResult>();
+		let calls = 0;
+		const saveDraft = vi.fn(() => {
+			calls += 1;
+			return calls === 1 ? first.promise : second.promise;
+		});
+
+		const { result, rerender } = renderHook(
+			({
+				serverVersion,
+				serverUpdatedAt,
+				serverBaseline,
+			}: {
+				serverVersion: number;
+				serverUpdatedAt: string | null;
+				serverBaseline: SampleDraft;
+			}) =>
+				useGradingAutoSave<SampleDraft>({
+					storageKey: "placement:no-false-banner",
+					enabled: true,
+					serverVersion,
+					serverUpdatedAt,
+					serverBaseline,
+					saveDraft,
+					onSaved: (res, data) => {
+						// Backup must already be cleared before onSaved runs
+						expect(readGradingBackup("placement:no-false-banner")).toBeNull();
+						// Simulate parent updating React Query cache with normalized server payload
+						rerender({
+							serverVersion: res.version,
+							serverUpdatedAt: res.savedAt ?? null,
+							serverBaseline: { ...data, note: `${data.note} [normalized]` },
+						});
+					},
+				}),
+			{
+				initialProps: {
+					serverVersion: 0,
+					serverUpdatedAt: null as string | null,
+					serverBaseline: { score: 0, note: "" },
+				},
+			},
+		);
+
+		act(() => {
+			result.current.scheduleSave({ score: 6, note: "A" });
+		});
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(GRADING_AUTOSAVE_DEBOUNCE_MS);
+		});
+
+		// Edit "AB" while flight 1 is still in-flight
+		act(() => {
+			result.current.scheduleSave({ score: 6.5, note: "AB" });
+		});
+
+		// Simulate parent props changing mid-flight (e.g. from external refetch/sync)
+		rerender({
+			serverVersion: 1,
+			serverUpdatedAt: "2026-12-11T06:00:00.000Z",
+			serverBaseline: { score: 6, note: "A" },
+		});
+		expect(result.current.recoveryBackup).toBeNull();
+
+		// Resolve flight 1 -> drains flight 2 ("AB"); recovery banner must stay null
+		await act(async () => {
+			first.resolve({ version: 1, savedAt: "2026-12-11T06:00:00.000Z" });
+			await Promise.resolve();
+		});
+		expect(result.current.recoveryBackup).toBeNull();
+		expect(saveDraft).toHaveBeenCalledTimes(2);
+
+		// Resolve flight 2 -> onSaved updates baseline with normalized payload -> banner still null
+		await act(async () => {
+			second.resolve({ version: 2, savedAt: "2026-12-11T06:01:00.000Z" });
+			await Promise.resolve();
+		});
+		expect(result.current.status).toBe("saved");
+		expect(result.current.recoveryBackup).toBeNull();
+		expect(readGradingBackup("placement:no-false-banner")).toBeNull();
+	});
+
+	it("DEFECT-2(b): when serverUpdatedAt is null, only surfaces backup if backup.version >= serverVersion", () => {
+		const now = Date.now();
+		// Stale backup from older version (1 < serverVersion 2) -> MUST NOT trigger recovery banner
+		writeGradingBackup(
+			"attempt:stale-ver",
+			{ score: 5, note: "old version local" },
+			1,
+			now,
+		);
+		const { result: staleResult } = renderHook(() =>
+			useGradingAutoSave<SampleDraft>({
+				storageKey: "attempt:stale-ver",
+				enabled: true,
+				serverVersion: 2,
+				serverUpdatedAt: null,
+				serverBaseline: { score: 7, note: "newer server" },
+				saveDraft: vi.fn(async () => ({ version: 3 })),
+			}),
+		);
+		expect(staleResult.current.recoveryBackup).toBeNull();
+
+		// Same-version unsaved local backup (2 >= serverVersion 2) -> MUST surface recovery banner
+		writeGradingBackup(
+			"attempt:same-ver",
+			{ score: 7.5, note: "unsaved local on v2" },
+			2,
+			now,
+		);
+		const { result: freshResult } = renderHook(() =>
+			useGradingAutoSave<SampleDraft>({
+				storageKey: "attempt:same-ver",
+				enabled: true,
+				serverVersion: 2,
+				serverUpdatedAt: null,
+				serverBaseline: { score: 7, note: "server v2" },
+				saveDraft: vi.fn(async () => ({ version: 3 })),
+			}),
+		);
+		expect(freshResult.current.recoveryBackup?.data).toEqual({
+			score: 7.5,
+			note: "unsaved local on v2",
+		});
+	});
 });
 
 describe("GradingAutoSaveBadge & GradingDraftRecoveryBanner (#1181)", () => {

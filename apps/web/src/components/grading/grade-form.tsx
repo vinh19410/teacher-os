@@ -13,7 +13,7 @@ import {
 	overallScoreForScale,
 } from "@teacher-os/api/lib/ielts-band";
 import { BookOpen } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { fmtWhen } from "@/components/assignments/assignment-status";
 import { BandSlider } from "@/components/grading/band-slider";
 import { CommunicationRubricModal } from "@/components/grading/communication-rubric-modal";
@@ -145,6 +145,7 @@ export function GradeForm({
 	const [feedback, setFeedback] = useState(initial?.feedback ?? "");
 	const [manualFlushing, setManualFlushing] = useState(false);
 	const [flushingForPublish, setFlushingForPublish] = useState(false);
+	const flushingForPublishRef = useRef(false);
 
 	const initialBaseline = useMemo<QuizGradeInput | undefined>(() => {
 		if (!autoSave) return undefined;
@@ -255,7 +256,13 @@ export function GradeForm({
 			className="flex flex-col gap-4"
 			onSubmit={(event) => {
 				event.preventDefault();
-				if (!complete || isSaving || !canPublish) return;
+				if (
+					!complete ||
+					isSaving ||
+					flushingForPublishRef.current ||
+					!canPublish
+				)
+					return;
 				const payload: QuizGradeInput = {
 					scores: Object.fromEntries(
 						keys.map((key) => [key, scores[key] as number]),
@@ -272,6 +279,7 @@ export function GradeForm({
 						onSave(payload, prep.version);
 						return;
 					}
+					flushingForPublishRef.current = true;
 					setFlushingForPublish(true);
 					void (async () => {
 						try {
@@ -282,6 +290,7 @@ export function GradeForm({
 							}
 							onSave(payload, prep.version);
 						} finally {
+							flushingForPublishRef.current = false;
 							setFlushingForPublish(false);
 						}
 					})();

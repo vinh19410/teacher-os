@@ -253,7 +253,12 @@ type Handler = (
 	url: string,
 	method: string,
 	body: unknown,
-) => PlacementSubmissionDetail | CourseCatalogResponse | Response | undefined;
+) =>
+	| PlacementSubmissionDetail
+	| CourseCatalogResponse
+	| Response
+	| Promise<Response>
+	| undefined;
 
 function stubFetch(handler: Handler) {
 	const calls: Array<{
@@ -268,6 +273,7 @@ function stubFetch(handler: Handler) {
 		const body = init?.body ? JSON.parse(String(init.body)) : undefined;
 		calls.push({ url, method, body, headers: new Headers(init?.headers) });
 		const data = handler(url, method, body);
+		if (data instanceof Promise) return data;
 		if (data instanceof Response) return Promise.resolve(data);
 		if (data) {
 			return Promise.resolve(
@@ -2248,6 +2254,101 @@ describe("PlacementSubmissionPanel — Auto-Save & Draft Persistence (#1181)", (
 		expect(screen.getByTestId("grading-autosave-badge").textContent).toMatch(
 			/Đã lưu lúc \d{2}:\d{2}/,
 		);
+		// UX bonus: khi nháp đã lưu xong, checklist hiển thị "Đã lưu nháp — chưa chốt điểm" thay vì "Có thay đổi chưa lưu"
+		expect(
+			screen.getByTestId("placement-grading-checklist").textContent,
+		).toContain("Đã lưu nháp — chưa chốt điểm");
+		expect(
+			screen.getByTestId("placement-grading-checklist").textContent,
+		).not.toContain("Có thay đổi chưa lưu");
+	});
+
+	it("DEFECT-3: khóa nút Chốt kết quả trong lúc chờ prepareForPublish() và chống double-click", async () => {
+		const sub = makeSub({
+			id: "sub-flush-lock",
+			speakingStatus: "skipped",
+			draftVersion: 0,
+			draftJson: null,
+		});
+		const draftDeferred = Promise.withResolvers<Response>();
+		let finalGradeCalls = 0;
+
+		stubFetch((url, method) => {
+			if (isGet(url, method)) return sub;
+			if (url.endsWith("/placement-submission/draft") && method === "PATCH") {
+				return draftDeferred.promise;
+			}
+			if (url.endsWith("/placement-submission") && method === "PATCH") {
+				finalGradeCalls += 1;
+				return makeSub({
+					...sub,
+					status: "graded",
+					gradedAt: "2026-12-11T06:40:00.000Z",
+					finalCourseId: "course-ielts-2",
+					draftJson: null,
+					draftVersion: 2,
+				});
+			}
+			return undefined;
+		});
+
+		renderPanel();
+		await screen.findByTestId("placement-submission-panel");
+		await waitFor(() => {
+			expect(
+				(screen.getByTestId("placement-course-select") as HTMLSelectElement)
+					.disabled,
+			).toBe(false);
+		});
+
+		vi.useFakeTimers();
+		for (const key of ["task", "coherence", "lexical", "grammar"]) {
+			fireEvent.change(screen.getByTestId(`writing-${key}-input`), {
+				target: { value: "6.5" },
+			});
+		}
+		fireEvent.change(screen.getByTestId("placement-course-select"), {
+			target: { value: "course-ielts-2" },
+		});
+
+		// Debounce 1500ms fires -> draft save is now in-flight
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(1_500);
+		});
+		expect(screen.getByTestId("grading-autosave-badge").textContent).toContain(
+			"Đang lưu...",
+		);
+
+		const saveBtn = screen.getByTestId(
+			"save-placement-grade-btn",
+		) as HTMLButtonElement;
+		expect(saveBtn.disabled).toBe(false);
+
+		// Double-click while prepareForPublish() is awaiting in-flight draft save
+		fireEvent.click(saveBtn);
+		fireEvent.click(saveBtn);
+		expect(saveBtn.disabled).toBe(true);
+		expect(saveBtn.textContent).toBe("Đang chốt kết quả...");
+		expect(finalGradeCalls).toBe(0);
+
+		// Resolve in-flight draft save -> final grade PATCH fires ONCE
+		const draftResp: PlacementSubmissionDraftResponse = {
+			submissionId: sub.id,
+			draftJson: { courseId: "course-ielts-2" },
+			draftVersion: 1,
+			draftUpdatedAt: "2026-12-11T06:35:00.000Z",
+		};
+		await act(async () => {
+			draftDeferred.resolve(
+				new Response(JSON.stringify(draftResp), {
+					status: 200,
+					headers: { "content-type": "application/json" },
+				}),
+			);
+			await Promise.resolve();
+			await Promise.resolve();
+		});
+		expect(finalGradeCalls).toBe(1);
 	});
 
 	it("hiện banner khôi phục khi localStorage mới hơn server và hiện trạng thái xung đột khi nhận 409 DRAFT_VERSION_CONFLICT", async () => {

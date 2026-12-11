@@ -16,6 +16,7 @@ import {
 	type PlacementSpeakingError,
 	type PlacementSubmissionDetail,
 	type PlacementSubmissionDraftData,
+	type PlacementSubmissionDraftResponse,
 	type PlacementTeacherGrade,
 	type PlacementWritingCriterionComments,
 	type PlacementWritingError,
@@ -528,6 +529,11 @@ function PlacementSubmissionBody({
 	// từng tiêu chí trở về canonical (mở chỉ khi có nội dung đã lưu).
 	const [formEpoch, setFormEpoch] = useState(0);
 	const reloadPendingRef = useRef(false);
+	const [flushingForPublish, setFlushingForPublish] = useState(false);
+	const flushingForPublishRef = useRef(false);
+	const [publishingGrade, setPublishingGrade] = useState(false);
+	const latestDraftResponseRef =
+		useRef<PlacementSubmissionDraftResponse | null>(null);
 
 	const serverBaseline = useMemo(
 		() => initialDraftPayloadFromSubmission(submission),
@@ -593,6 +599,7 @@ function PlacementSubmissionBody({
 		serverVersion: submission.draftVersion ?? 0,
 		serverUpdatedAt: submission.draftUpdatedAt ?? submission.gradedAt ?? null,
 		serverBaseline,
+		publishLocked: flushingForPublish || publishingGrade,
 		validateBackup: validatePlacementDraftBackup,
 		saveDraft: async (draft, expectedDraftVersion) => {
 			const res =
@@ -605,8 +612,14 @@ function PlacementSubmissionBody({
 							expectedDraftVersion,
 							draft,
 						});
-			onDraftSynced(res.draftJson, res.draftVersion, res.draftUpdatedAt);
+			latestDraftResponseRef.current = res;
 			return { version: res.draftVersion, savedAt: res.draftUpdatedAt };
+		},
+		onSaved: (result) => {
+			const res = latestDraftResponseRef.current;
+			if (res && res.draftVersion === result.version) {
+				onDraftSynced(res.draftJson, res.draftVersion, res.draftUpdatedAt);
+			}
 		},
 		onUnauthorized: () => reauth(),
 	});
@@ -991,12 +1004,14 @@ function PlacementSubmissionBody({
 				: gradeLeadPlacementSubmission(subject.id, payload);
 		},
 		onSuccess: (updated) => {
+			setPublishingGrade(false);
 			autoSave.markPublished(updated.draftVersion);
 			setDirty(false);
 			toast.success("Đã lưu kết quả chấm bài kiểm tra đầu vào.");
 			onSaved(updated, "grade");
 		},
 		onError: (err) => {
+			setPublishingGrade(false);
 			autoSave.releasePublishLock();
 			if (isHttpError(err) && err.status === 401) {
 				reauth();
@@ -1021,16 +1036,26 @@ function PlacementSubmissionBody({
 	});
 
 	const handleFinalSave = async () => {
-		if (gradeMutation.isPending || !canSave) return;
-		const prep = await autoSave.prepareForPublish();
-		if (prep.conflict) {
-			autoSave.releasePublishLock();
-			toast.error(
-				"Phiên bản nháp đã bị thay đổi từ tab hoặc người dùng khác — hãy tải lại trước khi chốt.",
-			);
+		if (gradeMutation.isPending || flushingForPublishRef.current || !canSave) {
 			return;
 		}
-		gradeMutation.mutate();
+		flushingForPublishRef.current = true;
+		setFlushingForPublish(true);
+		try {
+			const prep = await autoSave.prepareForPublish();
+			if (prep.conflict) {
+				autoSave.releasePublishLock();
+				toast.error(
+					"Phiên bản nháp đã bị thay đổi từ tab hoặc người dùng khác — hãy tải lại trước khi chốt.",
+				);
+				return;
+			}
+			setPublishingGrade(true);
+			gradeMutation.mutate();
+		} finally {
+			flushingForPublishRef.current = false;
+			setFlushingForPublish(false);
+		}
 	};
 
 	const retryMutation = useMutation({
@@ -1640,6 +1665,7 @@ function PlacementSubmissionBody({
 				speakingDone={hasCompleteSpeaking}
 				courseDone={hasSelectedCourse}
 				dirty={dirty}
+				draftSaved={autoSave.status === "saved"}
 				canSave={canSave}
 				hint={
 					!hasCompleteWriting
@@ -1650,9 +1676,9 @@ function PlacementSubmissionBody({
 				}
 				copiedZalo={copiedZalo}
 				onCopyZalo={() => void handleCopyZalo()}
-				saving={gradeMutation.isPending}
+				saving={gradeMutation.isPending || flushingForPublish}
 				saveLabel={
-					gradeMutation.isPending
+					gradeMutation.isPending || flushingForPublish
 						? "Đang chốt kết quả..."
 						: submission.gradedAt !== null
 							? "Cập nhật kết quả đã chốt"

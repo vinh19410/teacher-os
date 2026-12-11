@@ -702,6 +702,62 @@ describe("GradeForm (#319)", () => {
 				.value,
 		).toBe("Bản khôi phục");
 		expect(sliderFor("task").getAttribute("aria-valuetext")).toBe("7.0");
+		cleanup();
+
+		// DEFECT-3: prepareForPublish flushes in-flight draft, locks submit against double-click, and passes updated version to onSave
+		const inflightDraft = Promise.withResolvers<{
+			version: number;
+			savedAt: string;
+		}>();
+		const slowDraftSave = vi.fn(() => inflightDraft.promise);
+		const onPublish = vi.fn();
+		render(
+			<GradeForm
+				skill="writing"
+				part="task2"
+				initial={null}
+				saving={false}
+				error={null}
+				savedAt={null}
+				onSave={onPublish}
+				autoSave={{
+					storageKey: "attempt:publish-flush",
+					serverVersion: 1,
+					saveDraft: slowDraftSave,
+				}}
+			/>,
+		);
+		choose({ task: "6.5", coherence: "6.5", lexical: "6", grammar: "6" });
+		fireEvent.change(screen.getByLabelText("Nhận xét cho học viên"), {
+			target: { value: "Đang lưu trước khi gửi" },
+		});
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(1_500);
+		});
+		expect(slowDraftSave).toHaveBeenCalledTimes(1);
+
+		const publishBtn = screen.getByTestId("publish-grade") as HTMLButtonElement;
+		// Rapid double-click while draft is still in-flight
+		fireEvent.click(publishBtn);
+		fireEvent.click(publishBtn);
+		expect(publishBtn.disabled).toBe(true);
+		expect(onPublish).not.toHaveBeenCalled();
+
+		await act(async () => {
+			inflightDraft.resolve({
+				version: 2,
+				savedAt: "2026-12-11T07:10:00.000Z",
+			});
+			await Promise.resolve();
+		});
+		expect(onPublish).toHaveBeenCalledTimes(1);
+		expect(onPublish).toHaveBeenCalledWith(
+			{
+				scores: { task: 6.5, coherence: 6.5, lexical: 6, grammar: 6 },
+				feedback: "Đang lưu trước khi gửi",
+			},
+			2,
+		);
 		vi.useRealTimers();
 	});
 });

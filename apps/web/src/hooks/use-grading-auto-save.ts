@@ -291,6 +291,7 @@ export function useGradingAutoSave<TData>(
 	const [currentVersion, setCurrentVersion] = useState<number>(serverVersion);
 	const [recoveryBackup, setRecoveryBackup] =
 		useState<GradingAutoSaveBackup<TData> | null>(null);
+	const [recoveryEpoch, setRecoveryEpoch] = useState(0);
 
 	const mountedRef = useRef(true);
 	const enabledRef = useRef(enabled);
@@ -298,6 +299,11 @@ export function useGradingAutoSave<TData>(
 	const manualPublishLockRef = useRef(false);
 	const storageKeyRef = useRef(storageKey);
 	const versionRef = useRef(serverVersion);
+	const serverVersionPropRef = useRef(serverVersion);
+	const serverUpdatedAtPropRef = useRef(serverUpdatedAt);
+	const serverBaselineSerializedRef = useRef<string | null>(
+		serverBaseline !== undefined ? serialize(serverBaseline) : null,
+	);
 	const statusRef = useRef<GradingAutoSaveStatus>("idle");
 	const saveDraftRef = useRef(saveDraft);
 	const serializeRef = useRef(serialize);
@@ -322,6 +328,10 @@ export function useGradingAutoSave<TData>(
 	enabledRef.current = enabled;
 	publishLockedRef.current = publishLocked;
 	storageKeyRef.current = storageKey;
+	serverVersionPropRef.current = serverVersion;
+	serverUpdatedAtPropRef.current = serverUpdatedAt;
+	serverBaselineSerializedRef.current =
+		serverBaseline !== undefined ? serialize(serverBaseline) : null;
 	saveDraftRef.current = saveDraft;
 	serializeRef.current = serialize;
 	validateBackupRef.current = validateBackup;
@@ -379,12 +389,19 @@ export function useGradingAutoSave<TData>(
 		}
 	}, [storageKey, serverVersion, serverUpdatedAt, clearTimers, setStatusSafe]);
 
-	// Khởi tạo kiểm tra bản sao lưu cục bộ (TTL 7 ngày) khi mở bài hoặc đổi key.
-	const baselineSerialized =
-		serverBaseline !== undefined ? serialize(serverBaseline) : null;
+	// Chỉ kiểm tra bản sao lưu cục bộ khi mount, đổi storageKey, bật enabled, hoặc sau reset() tường minh.
+	// Không re-run trong lúc giáo viên đang gõ / single-flight drain để tránh bật nhầm banner khôi phục.
 	useEffect(() => {
 		if (!enabled || !storageKey) {
 			setRecoveryBackup(null);
+			return;
+		}
+		if (
+			inFlightRef.current !== null ||
+			pendingDataRef.current !== null ||
+			statusRef.current === "dirty" ||
+			statusRef.current === "saving"
+		) {
 			return;
 		}
 		pruneExpiredGradingBackups();
@@ -396,6 +413,7 @@ export function useGradingAutoSave<TData>(
 			return;
 		}
 		const backupSerialized = serializeRef.current(backup.data);
+		const baselineSerialized = serverBaselineSerializedRef.current;
 		if (
 			baselineSerialized !== null &&
 			backupSerialized === baselineSerialized
@@ -404,15 +422,23 @@ export function useGradingAutoSave<TData>(
 			setRecoveryBackup(null);
 			return;
 		}
-		const serverTs = serverUpdatedAt ? Date.parse(serverUpdatedAt) : 0;
-		const isNewerThanServer =
-			!Number.isFinite(serverTs) || serverTs <= 0 || backup.savedAt > serverTs;
+		const rawServerUpdatedAt = serverUpdatedAtPropRef.current;
+		const serverTs = rawServerUpdatedAt
+			? Date.parse(rawServerUpdatedAt)
+			: Number.NaN;
+		const hasValidServerTs = Number.isFinite(serverTs) && serverTs > 0;
+		const knownServerVersion = serverVersionPropRef.current;
+		const isNewerThanServer = hasValidServerTs
+			? backup.savedAt > serverTs
+			: backup.version === null
+				? knownServerVersion === 0
+				: backup.version >= knownServerVersion;
 		if (isNewerThanServer) {
 			setRecoveryBackup(backup);
 		} else {
 			setRecoveryBackup(null);
 		}
-	}, [storageKey, enabled, serverUpdatedAt, baselineSerialized]);
+	}, [storageKey, enabled, recoveryEpoch]);
 
 	// Khi mở khóa publishLocked từ bên ngoài (vd đóng modal xác nhận), nhả lock.
 	useEffect(() => {
@@ -460,15 +486,17 @@ export function useGradingAutoSave<TData>(
 				}
 				retryAttemptRef.current = 0;
 				const savedAtIso = result.savedAt ?? new Date().toISOString();
-				onSavedRef.current?.(result, payload.data);
 
 				if (!pendingDataRef.current) {
+					// Xóa backup cục bộ trước khi đồng bộ cache ngoài (onSaved) để tránh
+					// race khi server chuẩn hóa dữ liệu trả về.
 					clearGradingBackup(storageKeyRef.current);
 					if (mountedRef.current) {
 						setLastSavedAt(savedAtIso);
 						setRecoveryBackup(null);
 					}
 					setStatusSafe("saved");
+					onSavedRef.current?.(result, payload.data);
 				}
 			} catch (error) {
 				// Nếu người dùng chưa sửa thêm bản mới hơn, giữ lại payload để retry/khôi phục.
@@ -700,6 +728,7 @@ export function useGradingAutoSave<TData>(
 			if (mountedRef.current) {
 				setCurrentVersion(nextVersion);
 				setLastError(null);
+				setRecoveryEpoch((n) => n + 1);
 			}
 			setStatusSafe("idle");
 		},
