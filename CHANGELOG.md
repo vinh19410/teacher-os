@@ -11,6 +11,11 @@ Quy ước khi cập nhật:
 
 ---
 
+## 2026-12-12
+
+### Fixed
+- **Giải thích đáp án của đề thư viện hiển thị tiếng Việt và highlight được dẫn chứng (`apps/server`, `packages/ui`):** đoạn trích tiếng Anh đi kèm đề được viết lại thành giải thích tiếng Việt ở cả màn học viên và màn chấm của giáo viên; giải thích tiếng Việt có sẵn được giữ nguyên và thêm highlight từ câu trích (#1275).
+
 ## 2026-12-10
 
 ### Changed
