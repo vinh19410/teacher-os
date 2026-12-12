@@ -831,4 +831,66 @@ describe("built-in vocab library routes (/api/kernel/vocab-library/*, #361)", ()
 		expect(d202Overview?.groupId).toBe(preGroupId);
 		expect(d202Overview?.groupName).toBe("1000 từ cơ bản");
 	});
+
+	test("GET /decks/:deckId/words exposes paraphrasePairs and POST /clone preserves paraphrase_pairs (STORY-4.1b)", async () => {
+		const serializedPairs = JSON.stringify([
+			{ source: "increase sharply", target: "surge", note: "Task 1" },
+		]);
+		await libsql
+			.update(schema.vocabLibraryWord)
+			.set({ paraphrasePairs: serializedPairs })
+			.where(eq(schema.vocabLibraryWord.id, "libword-1"));
+
+		const previewRes = await app.request(
+			"/api/kernel/vocab-library/decks/libdeck-101/words",
+			{ headers: headersFor("teacherA") },
+		);
+		expect(previewRes.status).toBe(200);
+		const previewBody = (await previewRes.json()) as {
+			words: Array<{
+				id: string;
+				paraphrasePairs?: Array<{
+					source: string;
+					target: string;
+					note?: string;
+				}>;
+			}>;
+		};
+		expect(
+			previewBody.words.find((w) => w.id === "libword-1")?.paraphrasePairs,
+		).toEqual([
+			{ source: "increase sharply", target: "surge", note: "Task 1" },
+		]);
+		expect(
+			previewBody.words.find((w) => w.id === "libword-2")?.paraphrasePairs,
+		).toEqual([]);
+
+		const cloneRes = await app.request("/api/kernel/vocab-library/clone", {
+			method: "POST",
+			headers: headersFor("teacherA"),
+			body: JSON.stringify({
+				classId: null,
+				deckIds: ["libdeck-101"],
+			}),
+		});
+		expect(cloneRes.status).toBe(201);
+		const { id: clonedId } = (await cloneRes.json()) as { id: string };
+
+		const clonedWords = vocabTeacherWordsResponseSchema.parse(
+			await (
+				await app.request(`/api/kernel/vocab/decks/${clonedId}/words`, {
+					headers: headersFor("teacherA"),
+				})
+			).json(),
+		);
+		expect(clonedWords.words[0]?.paraphrasePairs).toEqual([
+			{ source: "increase sharply", target: "surge", note: "Task 1" },
+		]);
+		expect(clonedWords.words[1]?.paraphrasePairs).toEqual([]);
+
+		await libsql
+			.update(schema.vocabLibraryWord)
+			.set({ paraphrasePairs: null })
+			.where(eq(schema.vocabLibraryWord.id, "libword-1"));
+	});
 });

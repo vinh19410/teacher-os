@@ -113,9 +113,9 @@ type Env = { Variables: { kernelCtx: KernelCtx } };
 type VocabTeacherContext = Context<Env>;
 
 /**
- * Giới hạn số dòng `vocab_word` mỗi câu INSERT khi clone bộ từ (6 * 16 = 96 < 100 biến bind của D1).
+ * Giới hạn số dòng `vocab_word` mỗi câu INSERT khi clone bộ từ (5 * 17 = 85 < 100 biến bind của D1).
  */
-const MAX_CLONE_WORD_INSERT_CHUNK = 6;
+export const MAX_CLONE_WORD_INSERT_CHUNK = 5;
 const MAX_CLONE_DECKS = 50;
 const MAX_CLONE_STATEMENTS = 500;
 const MAX_DEDUP_QUERY_CHUNK = 45;
@@ -816,6 +816,7 @@ export function vocabTeacherRoutes(deps: {
 				imageKey: srcWord.imageKey ?? null,
 				imageUrl: srcWord.imageUrl ?? null,
 				synonyms: srcWord.synonyms ?? null,
+				paraphrasePairs: srcWord.paraphrasePairs ?? null,
 				sortOrder: srcWord.sortOrder,
 				createdAt: wordNow,
 				updatedAt: wordNow,

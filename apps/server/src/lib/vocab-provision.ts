@@ -1,4 +1,5 @@
 import {
+	deserializeVocabParaphrasePairs,
 	deserializeVocabSynonyms,
 	type VocabPoolItem,
 	type VocabSessionCard,
@@ -448,6 +449,7 @@ export async function ensureDeckCards(
 						imageKey: vocabWord.imageKey,
 						imageUrl: vocabWord.imageUrl,
 						synonyms: vocabWord.synonyms,
+						paraphrasePairs: vocabWord.paraphrasePairs,
 						level: vocabCard.level,
 						isWarning: vocabCard.isWarning,
 						state: vocabCard.state,
@@ -549,6 +551,7 @@ export async function ensureDeckCards(
 						(row.imageKey !== null && row.imageKey.trim().length > 0) ||
 						(row.imageUrl !== null && row.imageUrl.trim().length > 0),
 					synonyms: deserializeVocabSynonyms(row.synonyms),
+					paraphrasePairs: deserializeVocabParaphrasePairs(row.paraphrasePairs),
 					level: row.level,
 					isWarning: Boolean(row.isWarning),
 					state: row.state === "review" ? "review" : "new",
@@ -582,6 +585,7 @@ export async function ensureDeckCards(
 				sentenceEn: vocabLibraryWord.sentenceEn,
 				pictureUrl: vocabLibraryWord.pictureUrl,
 				audioUrl: vocabLibraryWord.audioUrl,
+				paraphrasePairs: vocabLibraryWord.paraphrasePairs,
 				level: vocabCard.level,
 				isWarning: vocabCard.isWarning,
 				state: vocabCard.state,
@@ -667,6 +671,7 @@ export async function ensureDeckCards(
 			hasAudio: row.audioUrl !== null && row.audioUrl.trim().length > 0,
 			hasImage: row.pictureUrl !== null && row.pictureUrl.trim().length > 0,
 			synonyms: [],
+			paraphrasePairs: deserializeVocabParaphrasePairs(row.paraphrasePairs),
 			level: row.level,
 			isWarning: Boolean(row.isWarning),
 			state: row.state === "review" ? "review" : "new",

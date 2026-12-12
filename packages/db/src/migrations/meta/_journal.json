@@ -918,6 +918,13 @@
       "when": 1797072000000,
       "tag": "0130_dictionary_cache",
       "breakpoints": true
+    },
+    {
+      "idx": 131,
+      "version": "6",
+      "when": 1797158400000,
+      "tag": "0131_vocab_paraphrase_pairs",
+      "breakpoints": true
     }
   ]
 }

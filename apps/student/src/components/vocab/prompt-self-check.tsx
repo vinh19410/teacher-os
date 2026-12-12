@@ -1,6 +1,8 @@
+import type { VocabParaphrasePair } from "@teacher-os/api/contracts";
 import { Button } from "@teacher-os/ui/components/button";
 import { Badge } from "@/components/ui/badge";
 import { formatVocabExample } from "./vocab-example";
+import { VocabParaphrasePairsList } from "./vocab-paraphrase-pairs-list";
 import { VocabWordAudioControl } from "./vocab-pronunciation-buttons";
 import { VocabSynonymsList } from "./vocab-synonyms-list";
 import { VocabWordImage } from "./vocab-word-image";
@@ -25,6 +27,7 @@ export function PromptSelfCheck({
 	hasAudio = false,
 	hasImage = false,
 	synonyms,
+	paraphrasePairs,
 	isRevealed,
 	disabled,
 	onReveal,
@@ -42,6 +45,7 @@ export function PromptSelfCheck({
 	hasAudio?: boolean;
 	hasImage?: boolean;
 	synonyms?: readonly string[];
+	paraphrasePairs?: readonly VocabParaphrasePair[];
 	isRevealed: boolean;
 	disabled: boolean;
 	onReveal: () => void;
@@ -139,6 +143,11 @@ export function PromptSelfCheck({
 							synonyms={synonyms}
 							align="center"
 							testId="vocab-selfcheck-synonyms"
+						/>
+						<VocabParaphrasePairsList
+							paraphrasePairs={paraphrasePairs}
+							align="center"
+							testId="vocab-selfcheck-paraphrase-pairs"
 						/>
 					</div>
 				) : null}

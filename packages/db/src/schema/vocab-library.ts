@@ -71,6 +71,7 @@ export const vocabLibraryWord = sqliteTable(
 		sentenceEn: text("sentence_en"),
 		pictureUrl: text("picture_url"),
 		audioUrl: text("audio_url"),
+		paraphrasePairs: text("paraphrase_pairs"),
 		sortOrder: integer("sort_order").notNull().default(0),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)

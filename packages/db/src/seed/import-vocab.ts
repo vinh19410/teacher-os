@@ -19,6 +19,10 @@
 import { createHash } from "node:crypto";
 import { basename, extname } from "node:path";
 import {
+	parseVocabParaphrasePairsCell,
+	serializeVocabParaphrasePairs,
+} from "@teacher-os/api/lib/vocab-paraphrase-pairs";
+import {
 	buildChunkedUpsertStatements,
 	computeVocabContentHash,
 	normalizeVocabLabel,
@@ -45,6 +49,8 @@ export interface ParsedImportWord {
 	pos: string | null;
 	translation: string;
 	example: string | null;
+	/** `undefined` khi file XLSX không có cột Paraphrase Pairs (giữ nguyên giá trị DB khi re-import). */
+	paraphrasePairs?: string | null;
 	sortOrder: number;
 }
 
@@ -226,6 +232,14 @@ export function parseWeekSkillVocabSheet(
 		"ví dụ",
 		"sentence",
 	]);
+	const colParaphrasePairs = findHeaderColumn(headers, [
+		"paraphrase pairs",
+		"paraphrase_pairs",
+		"paraphrases",
+		"paraphrase",
+		"cặp paraphrase",
+		"cap paraphrase",
+	]);
 
 	const missingCols: string[] = [];
 	if (colWeek === -1) missingCols.push("Week");
@@ -273,6 +287,7 @@ export function parseWeekSkillVocabSheet(
 		const translation = cell(colMeaning);
 		const pos = cell(colPos);
 		const example = cell(colExample);
+		const rawParaphrasePairs = cell(colParaphrasePairs);
 
 		if (!/^\d+$/.test(rawWeek)) {
 			errors.push(
@@ -310,6 +325,17 @@ export function parseWeekSkillVocabSheet(
 		if (example.length > 1000) {
 			errors.push(`Row ${excelLine}: Example exceeds 1000 chars.`);
 			continue;
+		}
+		let serializedParaphrasePairs: string | null | undefined;
+		if (colParaphrasePairs !== -1) {
+			const parsedPairs = parseVocabParaphrasePairsCell(rawParaphrasePairs);
+			if (!parsedPairs.ok) {
+				errors.push(`Row ${excelLine}: Paraphrase Pairs: ${parsedPairs.error}`);
+				continue;
+			}
+			serializedParaphrasePairs = serializeVocabParaphrasePairs(
+				parsedPairs.pairs,
+			);
 		}
 
 		const normalizedSkill = normalizeVocabLabel(skill);
@@ -369,6 +395,9 @@ export function parseWeekSkillVocabSheet(
 			pos: pos.length > 0 ? pos : null,
 			translation,
 			example: example.length > 0 ? example : null,
+			...(serializedParaphrasePairs !== undefined
+				? { paraphrasePairs: serializedParaphrasePairs }
+				: {}),
 			sortOrder: draft.words.length,
 		});
 	}
@@ -527,6 +556,7 @@ function parseWordRow(
 		imageKey: toNullableString(row.image_key),
 		imageUrl: toNullableString(row.image_url),
 		synonyms: toNullableString(row.synonyms),
+		paraphrasePairs: toNullableString(row.paraphrase_pairs),
 		sortOrder: toNullableNumber(row.sort_order) ?? 0,
 		createdAt: toTimestampMs(row.created_at, nowMs),
 		updatedAt: toTimestampMs(row.updated_at, nowMs),
@@ -572,6 +602,7 @@ function isWordContentEqual(a: VocabWordRow, b: VocabWordRow): boolean {
 		a.imageKey === b.imageKey &&
 		a.imageUrl === b.imageUrl &&
 		a.synonyms === b.synonyms &&
+		a.paraphrasePairs === b.paraphrasePairs &&
 		a.sortOrder === b.sortOrder
 	);
 }
@@ -714,7 +745,7 @@ export async function buildImportVocabPlan(
 	const existingWordRows = await queryByIdsInChunks(
 		targetRunner,
 		"vocab_word",
-		"id, deck_id, word, entry_type, ipa, pos, translation, example, audio_key, audio_url, image_key, image_url, synonyms, sort_order, created_at, updated_at",
+		"id, deck_id, word, entry_type, ipa, pos, translation, example, audio_key, audio_url, image_key, image_url, synonyms, paraphrase_pairs, sort_order, created_at, updated_at",
 		"id",
 		allParsedWords.map((item) => item.word.id),
 	);
@@ -775,6 +806,12 @@ export async function buildImportVocabPlan(
 				imageKey: existing ? existing.imageKey : null,
 				imageUrl: existing ? existing.imageUrl : null,
 				synonyms: existing ? existing.synonyms : null,
+				paraphrasePairs:
+					word.paraphrasePairs !== undefined
+						? word.paraphrasePairs
+						: existing
+							? existing.paraphrasePairs
+							: null,
 				sortOrder: word.sortOrder,
 				createdAt: existing
 					? existing.createdAt
@@ -894,6 +931,7 @@ export async function buildImportVocabPlan(
 				"image_key",
 				"image_url",
 				"synonyms",
+				"paraphrase_pairs",
 				"sort_order",
 				"created_at",
 				"updated_at",
@@ -911,6 +949,7 @@ export async function buildImportVocabPlan(
 				"image_key",
 				"image_url",
 				"synonyms",
+				"paraphrase_pairs",
 				"sort_order",
 				"updated_at",
 			],
@@ -929,6 +968,7 @@ export async function buildImportVocabPlan(
 				w.imageKey,
 				w.imageUrl,
 				w.synonyms,
+				w.paraphrasePairs,
 				w.sortOrder,
 				w.createdAt,
 				w.updatedAt,
@@ -987,7 +1027,7 @@ export async function buildImportVocabPlan(
 			insertedWordIds.push(w.id);
 		} else if (!isWordContentEqual(prev, w)) {
 			rollbackStatements.push({
-				sql: "UPDATE vocab_word SET deck_id = ?, word = ?, entry_type = ?, ipa = ?, pos = ?, translation = ?, example = ?, audio_key = ?, audio_url = ?, image_key = ?, image_url = ?, synonyms = ?, sort_order = ?, updated_at = ? WHERE id = ?",
+				sql: "UPDATE vocab_word SET deck_id = ?, word = ?, entry_type = ?, ipa = ?, pos = ?, translation = ?, example = ?, audio_key = ?, audio_url = ?, image_key = ?, image_url = ?, synonyms = ?, paraphrase_pairs = ?, sort_order = ?, updated_at = ? WHERE id = ?",
 				args: [
 					prev.deckId,
 					prev.word,
@@ -1001,6 +1041,7 @@ export async function buildImportVocabPlan(
 					prev.imageKey,
 					prev.imageUrl,
 					prev.synonyms,
+					prev.paraphrasePairs,
 					prev.sortOrder,
 					prev.updatedAt,
 					prev.id,

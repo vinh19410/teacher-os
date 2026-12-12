@@ -2,12 +2,15 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import {
 	VOCAB_CSV_IMPORT_MAX_DECKS,
 	VOCAB_CSV_IMPORT_MAX_WORDS_PER_REQUEST,
+	VOCAB_PARAPHRASE_NOTE_MAX_LENGTH,
+	VOCAB_PARAPHRASE_PAIRS_MAX_COUNT,
+	VOCAB_PARAPHRASE_SIDE_MAX_LENGTH,
 	VOCAB_SYNONYM_MAX_LENGTH,
 	VOCAB_SYNONYMS_MAX_COUNT,
-	type VocabDeckCsvImportItem,
 	vocabDeckCsvImportSchema,
 	vocabDeckWordsImportSchema,
 	vocabEntryTypeSchema,
+	vocabParaphrasePairsInputSchema,
 	vocabSynonymsInputSchema,
 } from "@teacher-os/api/contracts";
 import {
@@ -41,6 +44,25 @@ import { buildVocabCatalog } from "./vocab-catalog";
 
 const MAX_CSV_ERROR_LINES = 20;
 
+const mcpParaphrasePairInputSchema = z
+	.object({
+		source: z.string().trim().min(1).max(VOCAB_PARAPHRASE_SIDE_MAX_LENGTH),
+		target: z.string().trim().min(1).max(VOCAB_PARAPHRASE_SIDE_MAX_LENGTH),
+		note: z
+			.string()
+			.trim()
+			.max(VOCAB_PARAPHRASE_NOTE_MAX_LENGTH)
+			.nullable()
+			.optional(),
+	})
+	.strict();
+
+const vocabParaphrasePairOutputSchema = z.object({
+	source: z.string(),
+	target: z.string(),
+	note: z.string().optional(),
+});
+
 const mcpVocabWordInputSchema = z
 	.object({
 		word: z.string().trim().min(1).max(200),
@@ -57,6 +79,11 @@ const mcpVocabWordInputSchema = z
 		synonyms: z
 			.array(z.string().trim().min(1).max(VOCAB_SYNONYM_MAX_LENGTH))
 			.max(VOCAB_SYNONYMS_MAX_COUNT)
+			.optional()
+			.default([]),
+		paraphrasePairs: z
+			.array(mcpParaphrasePairInputSchema)
+			.max(VOCAB_PARAPHRASE_PAIRS_MAX_COUNT)
 			.optional()
 			.default([]),
 	})
@@ -112,6 +139,7 @@ const vocabWordViewOutputSchema = z.object({
 	translation: z.string(),
 	example: z.string().nullable(),
 	synonyms: z.array(z.string()),
+	paraphrasePairs: z.array(vocabParaphrasePairOutputSchema),
 	sortOrder: z.number().int(),
 	hasAudio: z.boolean(),
 	hasImage: z.boolean(),
@@ -546,7 +574,7 @@ export function registerVocabMcpSurface(
 				);
 			}
 
-			let normalizedDecks: VocabDeckCsvImportItem[];
+			let normalizedDecks: unknown[];
 			if (csv !== undefined) {
 				if (csv.trim().length === 0) {
 					return toolError("CSV content cannot be empty.");
@@ -561,7 +589,7 @@ export function registerVocabMcpSurface(
 				normalizedDecks = parsedCsv.decks;
 			} else {
 				const rawDecks = decks ?? [];
-				const built: VocabDeckCsvImportItem[] = [];
+				const built: unknown[] = [];
 				for (const [idx, d] of rawDecks.entries()) {
 					const resolvedTitle = (
 						d.title?.trim() ||
@@ -893,6 +921,13 @@ export function registerVocabMcpSurface(
 						.array(z.string().trim().min(1).max(VOCAB_SYNONYM_MAX_LENGTH))
 						.max(VOCAB_SYNONYMS_MAX_COUNT)
 						.optional(),
+					paraphrasePairs: z
+						.array(mcpParaphrasePairInputSchema)
+						.max(VOCAB_PARAPHRASE_PAIRS_MAX_COUNT)
+						.optional()
+						.describe(
+							"Optional list of up to 8 paraphrase pairs { source, target, note? }. Omit on patch to preserve existing pairs; pass [] to clear.",
+						),
 					sortOrder: z.number().int().min(0).optional(),
 				})
 				.strict(),
@@ -907,6 +942,7 @@ export function registerVocabMcpSurface(
 				translation: z.string(),
 				example: z.string().nullable(),
 				synonyms: z.array(z.string()),
+				paraphrasePairs: z.array(vocabParaphrasePairOutputSchema),
 				sortOrder: z.number().int(),
 				hasAudio: z.boolean(),
 				hasImage: z.boolean(),
@@ -929,6 +965,7 @@ export function registerVocabMcpSurface(
 			translation,
 			example,
 			synonyms,
+			paraphrasePairs,
 			sortOrder,
 		}) => {
 			if (word_id === undefined) {
@@ -945,6 +982,7 @@ export function registerVocabMcpSurface(
 				translation === undefined &&
 				example === undefined &&
 				synonyms === undefined &&
+				paraphrasePairs === undefined &&
 				sortOrder === undefined
 			) {
 				return toolError(
@@ -962,6 +1000,16 @@ export function registerVocabMcpSurface(
 				);
 			}
 
+			const parsedParaphrasePairs =
+				paraphrasePairs !== undefined
+					? vocabParaphrasePairsInputSchema.safeParse(paraphrasePairs)
+					: undefined;
+			if (parsedParaphrasePairs && !parsedParaphrasePairs.success) {
+				return toolError(
+					`Invalid paraphrasePairs: ${formatZodIssues(parsedParaphrasePairs.error.issues)}.`,
+				);
+			}
+
 			const res = await upsertBankVocabWord(
 				deps.getDb(),
 				principal.orgId,
@@ -975,6 +1023,9 @@ export function registerVocabMcpSurface(
 					translation,
 					example,
 					...(parsedSynonyms ? { synonyms: parsedSynonyms.data } : {}),
+					...(parsedParaphrasePairs
+						? { paraphrasePairs: parsedParaphrasePairs.data }
+						: {}),
 					sortOrder,
 				},
 				now(),

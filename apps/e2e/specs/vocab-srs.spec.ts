@@ -287,7 +287,7 @@ test.describe
 				await row
 					.getByLabel("Nghĩa tiếng Việt", { exact: false })
 					.fill(translation);
-				await row.locator("button", { hasText: "Thêm" }).click();
+				await row.getByTestId(`vocab-save-word-${draftId}`).click();
 				// Sau khi lưu, row thật thay thế draft (loadWords refetch).
 				await expect(page.getByTestId(`vocab-word-row-${draftId}`)).toHaveCount(
 					0,

@@ -15,6 +15,7 @@ import Loader from "@/components/loader";
 import { Badge } from "@/components/ui/badge";
 import { formatVocabExample } from "@/components/vocab/vocab-example";
 import { parseSafeVocabEntityId } from "@/components/vocab/vocab-overview-helpers";
+import { VocabParaphrasePairsList } from "@/components/vocab/vocab-paraphrase-pairs-list";
 import { VocabWordAudioControl } from "@/components/vocab/vocab-pronunciation-buttons";
 import { VocabSynonymsList } from "@/components/vocab/vocab-synonyms-list";
 import { VocabWordImage } from "@/components/vocab/vocab-word-image";
@@ -331,6 +332,12 @@ export function VocabDeckDetailPage() {
 													synonyms={card.synonyms}
 													align="left"
 													testId={`vocab-deck-word-synonyms-${card.wordId}`}
+													className="mt-1.5"
+												/>
+												<VocabParaphrasePairsList
+													paraphrasePairs={card.paraphrasePairs}
+													align="left"
+													testId={`vocab-deck-word-paraphrase-pairs-${card.wordId}`}
 													className="mt-1.5"
 												/>
 											</div>

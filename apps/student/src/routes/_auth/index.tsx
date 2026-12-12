@@ -25,6 +25,10 @@ import { OverviewEmptyState } from "@/components/overview/empty-state";
 import { GoalProgressCard } from "@/components/overview/goal-progress-card";
 import { GreetingHeader } from "@/components/overview/greeting-header";
 import { NextTaskHero } from "@/components/overview/next-task-hero";
+import {
+	OnboardingChecklistCard,
+	OnboardingChecklistRestoreButton,
+} from "@/components/overview/onboarding-checklist-card";
 import { StudentErrorView } from "@/components/overview/student-error-view";
 import { TodayScheduleCard } from "@/components/overview/today-schedule-card";
 import { TuitionSummaryCard } from "@/components/overview/tuition-summary-card";
@@ -35,6 +39,7 @@ import {
 	type VocabLibrarySummary,
 } from "@/components/vocab/vocab-courses-cta";
 import { cn } from "@/lib/cn";
+import { useOnboardingChecklist } from "@/lib/onboarding-checklist-store";
 import { isHttpError } from "@/lib/query-client";
 import {
 	useDismissPlacementPrompt,
@@ -176,6 +181,7 @@ export function StudentOverviewPage() {
 			) : (
 				<StudentOverviewContent
 					me={me}
+					userId={session?.data?.user?.id}
 					overview={overview}
 					isOrgAligned={isOrgAligned}
 					scheduleQuery={scheduleQuery}
@@ -190,12 +196,14 @@ export function StudentOverviewPage() {
 
 function StudentOverviewContent({
 	me,
+	userId,
 	overview,
 	isOrgAligned,
 	scheduleQuery,
 	placementStatus,
 }: {
 	me: StudentMe;
+	userId?: string;
 	overview: StudentOverview;
 	isOrgAligned: boolean;
 	scheduleQuery: ReturnType<typeof useStudentSchedule>;
@@ -206,6 +214,8 @@ function StudentOverviewContent({
 	const acceptEnrollmentMutation = useAcceptClassEnrollment();
 	const dismissPromptMutation = useDismissPlacementPrompt();
 	const [promptDismissedLocally, setPromptDismissedLocally] = useState(false);
+	const checklistUserId = userId?.trim() || me.student.id;
+	const onboardingChecklist = useOnboardingChecklist(checklistUserId);
 
 	// Đồng hồ cục bộ cập nhật mỗi phút + khi tab quay lại foreground để mốc
 	// "Bây giờ HH:mm", cửa sổ Zoom và hạn nộp bài luôn khớp thời gian thực.
@@ -343,6 +353,15 @@ function StudentOverviewContent({
 				className="mb-10"
 			/>
 
+			{!onboardingChecklist.state.dismissed ? (
+				<OnboardingChecklistCard
+					userId={checklistUserId}
+					checklist={onboardingChecklist}
+					showInlineRestoreWhenDismissed={false}
+					className="mb-10"
+				/>
+			) : null}
+
 			<AssignmentList
 				id="assignments"
 				assignments={overview.assignments}
@@ -397,6 +416,13 @@ function StudentOverviewContent({
 				<StudentVocabEntrySection className="mt-0" />
 				<TuitionSummaryCard summary={tuitionSummary} />
 			</div>
+
+			{onboardingChecklist.state.dismissed ? (
+				<OnboardingChecklistRestoreButton
+					onRestore={() => onboardingChecklist.setDismissed(false)}
+					className="mt-6"
+				/>
+			) : null}
 		</>
 	);
 }

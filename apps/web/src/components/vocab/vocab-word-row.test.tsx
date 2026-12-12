@@ -275,4 +275,68 @@ describe("VocabWordRow (#1149 synonyms, audio preview/delete, image preview/uplo
 		) as HTMLButtonElement;
 		expect(draftBtn.disabled).toBe(true);
 	});
+
+	it("edits inline IELTS paraphrase pairs with validation, dirty state, and max 8 limit (STORY-4.1b)", async () => {
+		const onSave = vi.fn(async () => undefined);
+		render(
+			<VocabWordRow
+				row={makeWord({
+					paraphrasePairs: [
+						{ source: "increase sharply", target: "surge", note: "Task 1" },
+					],
+				})}
+				saving={false}
+				onSave={onSave}
+				onRemove={async () => undefined}
+				onUploadAudio={async () => "ok"}
+			/>,
+		);
+
+		const saveBtn = screen.getByTestId(
+			"vocab-save-word-w-1",
+		) as HTMLButtonElement;
+		expect(saveBtn.disabled).toBe(true);
+
+		// Add a 2nd pair and test self-pair validation blocks save
+		const addBtn = screen.getByTestId(
+			"vocab-add-paraphrase-w-1",
+		) as HTMLButtonElement;
+		fireEvent.click(addBtn);
+
+		const src1 = screen.getByTestId("vocab-paraphrase-source-w-1-1");
+		const tgt1 = screen.getByTestId("vocab-paraphrase-target-w-1-1");
+		const note1 = screen.getByTestId("vocab-paraphrase-note-w-1-1");
+
+		fireEvent.change(src1, { target: { value: "rise" } });
+		fireEvent.change(tgt1, { target: { value: "RISE" } });
+		expect(
+			screen.getByTestId("vocab-paraphrase-error-w-1-1").textContent,
+		).toContain("không được giống nhau");
+		expect(saveBtn.disabled).toBe(true);
+
+		// Fix 2nd pair -> Save becomes enabled and submits normalized pairs
+		fireEvent.change(tgt1, { target: { value: "  climb   rapidly " } });
+		fireEvent.change(note1, { target: { value: "   " } });
+		expect(screen.queryByTestId("vocab-paraphrase-error-w-1-1")).toBeNull();
+		expect(saveBtn.disabled).toBe(false);
+
+		fireEvent.click(saveBtn);
+		await waitFor(() => {
+			expect(onSave).toHaveBeenCalledTimes(1);
+		});
+		expect(onSave).toHaveBeenCalledWith(
+			expect.objectContaining({
+				paraphrasePairs: [
+					{ source: "increase sharply", target: "surge", note: "Task 1" },
+					{ source: "rise", target: "climb rapidly" },
+				],
+			}),
+		);
+
+		// Add up to max 8 pairs -> add button disables at 8
+		for (let i = 0; i < 6; i++) {
+			fireEvent.click(addBtn);
+		}
+		expect(addBtn.disabled).toBe(true);
+	});
 });
