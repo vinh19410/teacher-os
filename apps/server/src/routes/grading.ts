@@ -1519,7 +1519,7 @@ export function gradingRoutes(
 				{
 					parts: partSources,
 					snapshotQuestions,
-					triggerIfMissing: false,
+					triggerIfMissing: true,
 				},
 			);
 		const answers = parseQuizAnswers(base.answers);

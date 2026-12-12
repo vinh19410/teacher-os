@@ -37,6 +37,42 @@ describe("QuizReviewItem — giải thích rich text trong DOM (#358)", () => {
 		expect(disclosure.textContent).not.toContain("<p>");
 	});
 
+	it("giải thích HTML kèm dẫn chứng vẫn render HTML và giữ chip dẫn chứng", () => {
+		render(
+			<QuizReviewItem
+				info={info({
+					explanation:
+						"<p>Speaker explains.</p><blockquote>Only this summer.</blockquote>",
+					explanationRefs: [
+						{ quote: "Only this summer.", source: "transcript" },
+					],
+				})}
+			/>,
+		);
+		const disclosure = screen.getByTestId("quiz-review-explanation");
+		expect(disclosure.querySelector("blockquote")?.textContent).toBe(
+			"Only this summer.",
+		);
+		expect(disclosure.textContent).not.toContain("<p>");
+		expect(screen.getByTestId("quiz-review-evidence-ref")).toBeTruthy();
+	});
+
+	it("HTML mở đầu bằng thẻ inline kèm dẫn chứng không lộ thẻ nguyên văn", () => {
+		render(
+			<QuizReviewItem
+				info={info({
+					explanation: '<strong>Đáp án B</strong>: "Only this summer."',
+					explanationRefs: [
+						{ quote: "Only this summer.", source: "transcript" },
+					],
+				})}
+			/>,
+		);
+		const disclosure = screen.getByTestId("quiz-review-explanation");
+		expect(disclosure.querySelector("strong")?.textContent).toBe("Đáp án B");
+		expect(disclosure.textContent).not.toContain("<strong>");
+	});
+
 	it("không fallback note HTML hay URL nguồn ngoài vào DOM", () => {
 		render(
 			<QuizReviewItem
