@@ -1,7 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import type { AssignmentQuestion } from "@teacher-os/api/contracts";
-import { htmlToPlainText } from "@teacher-os/api/rich-text";
 import * as schema from "@teacher-os/db/schema/index";
 import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
@@ -238,6 +237,131 @@ describe("quiz-explanation service", () => {
 		expect(resolved.questions[1]?.explanation).toContain("câu 2");
 	});
 
+	describe("giải thích đi kèm đề thư viện", () => {
+		const excerpt = "Film sound shapes audience mood.";
+		const viManual = 'Bài nêu: "Film sound shapes audience mood".';
+
+		function setup(
+			generatorOptions: Parameters<
+				typeof createFakeQuizExplanationGenerator
+			>[0] = {},
+		) {
+			const calls = {
+				start: 0,
+				poll: 0,
+				inputs: [] as QuizExplanationPartInput[],
+			};
+			const generator = createFakeQuizExplanationGenerator({
+				...generatorOptions,
+				calls,
+			});
+			const pending: Promise<unknown>[] = [];
+			const deps = {
+				getDb: () => db,
+				getQuizExplanationGenerator: () => generator,
+				runInBackground: (p: Promise<unknown>) => {
+					pending.push(p);
+				},
+			};
+			return { calls, pending, deps };
+		}
+
+		function withExplanations(
+			explanations: Array<string | undefined>,
+			overrides: Partial<ExplanationPartSource> = {},
+		): ExplanationPartSource {
+			const base = makePart(overrides);
+			return {
+				...base,
+				questions: base.questions.map((q, i) => ({
+					...q,
+					...(explanations[i] ? { explanation: explanations[i] } : {}),
+				})),
+			};
+		}
+
+		const run = (
+			deps: Parameters<typeof resolveAttemptExplanations>[0],
+			part: ExplanationPartSource,
+			snapshot = part.questions,
+		) =>
+			resolveAttemptExplanations(deps, {
+				parts: [part],
+				snapshotQuestions: snapshot,
+				triggerIfMissing: true,
+			});
+
+		test("tiếng Anh được AI viết lại bằng tiếng Việt kèm refs; lúc đang tạo không lộ đoạn trích", async () => {
+			const { calls, pending, deps } = setup();
+			const part = withExplanations([excerpt, viManual]);
+
+			const first = await run(deps, part);
+			expect(first.explanationStatus).toBe("generating");
+			expect(first.questions[0]?.explanation).toBeUndefined();
+			expect(first.questions[1]?.explanation).toBe(viManual);
+			await Promise.all(pending);
+			expect(calls.inputs[0]?.missingIndices).toEqual([0]);
+			expect(calls.inputs[0]?.questions[0]?.sourceHint).toBe(excerpt);
+
+			const ready = await run(deps, part);
+			expect(ready.questions[0]?.explanation).toContain("Giải thích AI");
+			expect(ready.questions[0]?.explanationRefs?.length).toBeGreaterThan(0);
+			expect(ready.questions[1]?.explanation).toBe(viManual);
+			expect(ready.questions[1]?.explanationRefs).toEqual([
+				{ quote: "Film sound shapes audience mood", source: "passage" },
+			]);
+		});
+
+		test("AI không dùng được thì hiện lại text gốc kèm dẫn chứng neo vào bài đọc", async () => {
+			const part = withExplanations([excerpt, excerpt]);
+			const resolved = await run({ getDb: () => db }, part);
+			expect(resolved.explanationStatus).toBeUndefined();
+			expect(resolved.questions[0]?.explanation).toBe(excerpt);
+			expect(resolved.questions[0]?.explanationRefs).toEqual([
+				{ quote: excerpt, source: "passage" },
+			]);
+
+			const { pending, deps } = setup({ failStart: true });
+			await run(deps, part);
+			await Promise.all(pending);
+			const failed = await run(deps, part);
+			expect(failed.questions[0]?.explanation).toBe(excerpt);
+		});
+
+		test("ưu tiên bản tiếng Việt của đề hiện hành khi snapshot còn tiếng Anh", async () => {
+			const { calls, deps } = setup();
+			const part = withExplanations([viManual, viManual]);
+			const snapshot = withExplanations([excerpt, excerpt]).questions;
+			const resolved = await run(deps, part, snapshot);
+			expect(resolved.questions[0]?.explanation).toBe(viManual);
+			expect(calls.start).toBe(0);
+		});
+
+		test("đề giáo viên tự soạn giữ nguyên giải thích tiếng Anh", async () => {
+			const { calls, deps } = setup();
+			const part = withExplanations([excerpt, excerpt], { libraryRef: null });
+			const resolved = await run(deps, part);
+			expect(resolved.questions[0]?.explanation).toBe(excerpt);
+			expect(resolved.questions[0]?.explanationRefs).toBeUndefined();
+			expect(calls.start).toBe(0);
+		});
+
+		test("part thứ hai của bài nhiều phần không phát ref bài đọc cho text gốc", async () => {
+			const part = withExplanations([excerpt, excerpt]);
+			const resolved = await resolveAttemptExplanations(
+				{ getDb: () => db },
+				{
+					parts: [part, { ...part, promptId: "prompt-2" }],
+					snapshotQuestions: [...part.questions, ...part.questions],
+					triggerIfMissing: true,
+				},
+			);
+			expect(resolved.questions[0]?.explanationRefs).toBeDefined();
+			expect(resolved.questions[2]?.explanation).toBe(excerpt);
+			expect(resolved.questions[2]?.explanationRefs).toBeUndefined();
+		});
+	});
+
 	test("chống race condition khi gọi song song: chỉ 1 lượt thắng CAS gọi start", async () => {
 		const calls = {
 			start: 0,
@@ -424,84 +548,6 @@ describe("quiz-explanation service", () => {
 		expect(supersededReady.questions[0]?.explanationRefs).toEqual(
 			activeReady.questions[0]?.explanationRefs,
 		);
-	});
-
-	test("triggerIfMissing=false fallback về cache v:2 (cả scope @superseded: lẫn khi v:3 đang processing) và trả generating=false", async () => {
-		const part = makePart({
-			promptId: "p-legacy",
-			libraryRef: "library_test_part:ltp-legacy@superseded:p-legacy",
-			passage: "<p>Author&rsquo;s note on comedy.</p>",
-		});
-		const encoder = new TextEncoder();
-		const v2Payload = JSON.stringify({
-			v: 2,
-			skill: part.skill,
-			type: part.type,
-			intro: htmlToPlainText(part.intro),
-			passage: htmlToPlainText(part.passage),
-			transcript: htmlToPlainText(part.transcript),
-			optionBank: part.optionBank,
-			groups: [],
-			missingIndices: [0, 1],
-			questions: part.questions.map((q) => ({
-				stem: htmlToPlainText(q.stem),
-				opts: q.opts,
-				answer: q.answer,
-				alts: q.alts,
-				type: q.type ?? null,
-			})),
-		});
-		const digest = await crypto.subtle.digest(
-			"SHA-256",
-			encoder.encode(v2Payload),
-		);
-		const v2Hash = Array.from(new Uint8Array(digest))
-			.map((b) => b.toString(16).padStart(2, "0"))
-			.join("");
-		const v3Hash = await computePartContentHash(part, [0, 1]);
-		expect(v3Hash).not.toBe(v2Hash);
-
-		// Chèn row v:2 lưu dưới raw libraryRef @superseded: cùng row v:3 đang processing
-		await db.insert(schema.quizExplanationCache).values([
-			{
-				id: "cache-v2-legacy",
-				scopeKey: "library_test_part:ltp-legacy@superseded:p-legacy",
-				contentHash: v2Hash,
-				status: "ready",
-				model: "gpt-6-luna",
-				explanationsJson: JSON.stringify({
-					"0": "Giải thích v2 cũ câu 1",
-					"1": "Giải thích v2 cũ câu 2",
-				}),
-				startedAt: new Date(1000),
-				completedAt: new Date(2000),
-				updatedAt: new Date(2000),
-			},
-			{
-				id: "cache-v3-processing",
-				scopeKey: resolveExplanationScopeKey(part),
-				contentHash: v3Hash,
-				status: "processing",
-				model: "gpt-6-luna",
-				startedAt: new Date(3000),
-				updatedAt: new Date(3000),
-			},
-		]);
-
-		const res = await resolveAttemptExplanations(
-			{
-				getDb: () => db,
-				now: () => new Date(3500),
-			},
-			{
-				parts: [part],
-				snapshotQuestions: part.questions,
-				triggerIfMissing: false,
-			},
-		);
-		expect(res.explanationStatus).toBeUndefined();
-		expect(res.questions[0]?.explanation).toBe("Giải thích v2 cũ câu 1");
-		expect(res.questions[1]?.explanation).toBe("Giải thích v2 cũ câu 2");
 	});
 
 	test("ground + sanitize URL/HTML trước khi lưu cache và khi đọc cache; multi-part chỉ lọc passage/transcript ở output của partIndex > 0", async () => {

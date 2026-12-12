@@ -1438,7 +1438,7 @@ export function gradingRoutes(deps: {
 				{
 					parts: partSources,
 					snapshotQuestions,
-					triggerIfMissing: false,
+					triggerIfMissing: true,
 				},
 			);
 		const answers = parseQuizAnswers(base.answers);
