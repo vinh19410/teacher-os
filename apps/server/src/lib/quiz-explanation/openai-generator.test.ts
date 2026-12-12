@@ -203,6 +203,27 @@ describe("OpenAI quiz explanation generator", () => {
 		expect(serializedPrompt).toContain("Howard Hawks");
 	});
 
+	test("start gửi đoạn nguồn tiếng Anh của đề thư viện làm gợi ý dẫn chứng", async () => {
+		const { calls, fetchImpl } = recordingFetch(() =>
+			Response.json({ id: "resp_hint", status: "queued" }),
+		);
+		const generator = createOpenAiQuizExplanationGenerator({
+			apiKey: "sk-secret",
+			fetch: fetchImpl,
+		});
+		const input = samplePart();
+		await generator.start({
+			...input,
+			questions: input.questions.map((q) => ({
+				...q,
+				sourceHint: "Foley artists record footsteps.",
+			})),
+		});
+		expect(String(calls[0]?.init.body)).toContain(
+			"Đoạn nguồn liên quan (tiếng Anh): Foley artists record footsteps.",
+		);
+	});
+
 	test("poll từ chối payload thiếu câu trong expectedIndices thay vì chốt ready thiếu dữ liệu", async () => {
 		const { fetchImpl } = recordingFetch(() =>
 			completedResponse({

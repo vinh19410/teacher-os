@@ -99,6 +99,9 @@ function formatQuestionBlock(
 	if (q.alts.trim().length > 0) {
 		lines.push(`  Đáp án thay thế chấp nhận: ${q.alts}`);
 	}
+	if (q.sourceHint) {
+		lines.push(`  Đoạn nguồn liên quan (tiếng Anh): ${q.sourceHint}`);
+	}
 	return lines.join("\n");
 }
 
@@ -172,6 +175,7 @@ function buildMessages(
 				'- Khi giải thích, hãy lồng cụm/câu tiếng Anh dẫn chứng nguyên văn trong ngoặc kép `"..."` ngay trong câu tiếng Việt để học viên dễ đối chiếu.',
 				"- Trường `refs` gồm tối đa 3 cụm từ/câu tiếng Anh NGUYÊN VĂN (chép chính xác từ đề, không tự biến đổi ngữ pháp hay sửa chữ), mỗi phần tử gồm `{ quote, source }` với `source` là `passage` (bài đọc / ngữ cảnh văn bản), `transcript` (transcript bài nghe) hoặc `question` (câu hỏi / lựa chọn / hướng dẫn). Trả về `[]` cho câu hỏi gán nhãn sơ đồ pin hoặc khi không có cụm dẫn chứng nguyên văn.",
 				"- Với câu trắc nghiệm nhiều lựa chọn, nêu ngắn gọn lý do loại trừ phương án nhiễu dễ nhầm nếu hữu ích.",
+				"- Nếu câu có `Đoạn nguồn liên quan`, dùng nó để định vị dẫn chứng; chỉ trích cụm/câu ngắn cần thiết, không chép lại cả đoạn.",
 				"- Giữ nguyên `index` đúng với `index=<số>` của từng câu yêu cầu.",
 				"- Không mở đầu giải thích bằng số thứ tự câu (ví dụ 'Câu 14:') vì giao diện đã hiển thị sẵn số câu.",
 				"- TUYỆT ĐỐI KHÔNG đưa đường link URL, tên miền, thẻ HTML, hay nhắc tới nguồn website bên ngoài trong lời giải thích.",
