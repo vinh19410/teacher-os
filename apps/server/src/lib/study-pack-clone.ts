@@ -753,7 +753,7 @@ function buildDesiredExercisePrompt(
 		imageUrl: row.imageUrl.trim(),
 		questions: row.questions,
 		optionBank: row.optionBank,
-		groups: "[]",
+		groups: row.groups?.trim() || "[]",
 		note: row.note,
 		status: "ready",
 		writingPart: null,
@@ -1283,6 +1283,7 @@ function buildStudyPackItemDetail(
 		imageUrl: string;
 		questions: AssignmentQuestion[];
 		optionBank: string[];
+		groups?: LibraryQuestionGroup[];
 		exerciseNote: string;
 	},
 ): StudyPackItemWithAudio {
@@ -1306,6 +1307,9 @@ function buildStudyPackItemDetail(
 			imageUrl: content.imageUrl,
 			questions: content.questions,
 			optionBank: content.optionBank,
+			...(content.groups && content.groups.length > 0
+				? { groups: content.groups }
+				: {}),
 			exerciseNote: content.exerciseNote,
 		},
 		audioUrl,
@@ -1365,6 +1369,7 @@ export async function loadStudyPackItemWithAudio(
 				imageUrl: exercise.imageUrl.trim(),
 				questions: parseQuestions(exercise.questions),
 				optionBank: parseStringArray(exercise.optionBank),
+				groups: parseGroups(exercise.groups),
 				exerciseNote: exercise.note ?? "",
 			},
 		);
@@ -1406,6 +1411,7 @@ export async function loadStudyPackItemWithAudio(
 				imageUrl: promptRow.imageUrl,
 				questions: parseQuestions(promptRow.questions),
 				optionBank: parseStringArray(promptRow.optionBank),
+				groups: parseGroups(promptRow.groups),
 				exerciseNote: promptRow.note ?? "",
 			},
 		);
@@ -1448,6 +1454,7 @@ export async function loadStudyPackItemWithAudio(
 				imageUrl: joined.partRow.imageUrl,
 				questions: flattened.questions,
 				optionBank: flattened.optionBank,
+				groups: parseGroups(joined.partRow.groups),
 				exerciseNote: joined.partRow.note ?? "",
 			},
 		);

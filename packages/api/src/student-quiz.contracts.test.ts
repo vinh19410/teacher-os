@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { studentQuizDetailSchema } from "./contracts";
+import { quizAttemptSummarySchema, studentQuizDetailSchema } from "./contracts";
 
 describe("studentQuizDetailSchema — due and dueAt support (#587)", () => {
 	const basePayload = {
@@ -189,5 +189,52 @@ describe("studentQuizDetailSchema — practice intro metadata (#883)", () => {
 		expect(() =>
 			studentQuizDetailSchema.parse({ ...basePayload, extraLeak: true }),
 		).toThrow();
+	});
+});
+
+describe("quizAttemptSummarySchema — optional classType (.strict())", () => {
+	const baseSummary = {
+		id: "att-1",
+		assignmentId: "ca-1",
+		title: "Reading Passage 1",
+		status: "submitted" as const,
+		correctCount: 11,
+		wrongCount: 2,
+		skippedCount: 0,
+		totalCount: 13,
+		startedAt: "2026-12-10T09:00:00.000Z",
+		submittedAt: "2026-12-10T09:20:00.000Z",
+		items: [],
+	};
+
+	test("accepts omitted classType as well as 'ielts' and 'communication'", () => {
+		expect(quizAttemptSummarySchema.safeParse(baseSummary).success).toBe(true);
+		expect(
+			quizAttemptSummarySchema.safeParse({
+				...baseSummary,
+				classType: "ielts",
+			}).success,
+		).toBe(true);
+		expect(
+			quizAttemptSummarySchema.safeParse({
+				...baseSummary,
+				classType: "communication",
+			}).success,
+		).toBe(true);
+	});
+
+	test("rejects invalid classType and unrecognized keys", () => {
+		expect(
+			quizAttemptSummarySchema.safeParse({
+				...baseSummary,
+				classType: "other",
+			}).success,
+		).toBe(false);
+		expect(
+			quizAttemptSummarySchema.safeParse({
+				...baseSummary,
+				extraLeak: true,
+			}).success,
+		).toBe(false);
 	});
 });

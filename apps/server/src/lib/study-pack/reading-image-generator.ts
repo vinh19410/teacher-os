@@ -1,5 +1,6 @@
 import {
 	GLM_READING_IMAGE_DEFAULT_SIZE,
+	GLM_READING_IMAGE_MAX_BYTES,
 	generateGlmReadingIllustration,
 	type ReadingIllustrationPromptInput,
 } from "@teacher-os/api/lib/glm-reading-image";
@@ -81,8 +82,8 @@ export function createGlmReadingIllustrationGenerator(
 
 /**
  * Factory thống nhất cho tạo ảnh minh họa Reading Self Study Plan:
- * mặc định ưu tiên Cloudflare Workers AI (`env.AI`, 1024x576 tỷ lệ 16:9),
- * giữ fallback GLM khi cấu hình `IMAGE_GEN_PROVIDER=glm` hoặc thiếu `env.AI`.
+ * mặc định ưu tiên GLM Image API (`1728x960` qua `GLM_READING_IMAGE_SIZE`, độc lập với `GLM_IMAGE_SIZE`)
+ * khi có `GLM_API_KEY`, fallback Cloudflare Workers AI (`env.AI`, `1024x576`) khi thiếu `GLM_API_KEY`.
  */
 export function createReadingIllustrationGenerator(
 	env: ReadingImageEnv,
@@ -104,6 +105,7 @@ export function createReadingIllustrationGenerator(
 					input,
 					model,
 					size,
+					maxBytes: GLM_READING_IMAGE_MAX_BYTES,
 					signal,
 				});
 			},

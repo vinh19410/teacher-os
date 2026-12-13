@@ -6,6 +6,7 @@ import {
 } from "./glm-vocab-image";
 
 export const GLM_READING_IMAGE_DEFAULT_SIZE = "1728x960";
+export const GLM_READING_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 
 export interface ReadingIllustrationPromptInput {
 	title: string;
@@ -98,9 +99,10 @@ export async function generateGlmReadingIllustration(
 ): Promise<GlmVocabImageResult> {
 	const hasCustomPrompt = cleanText(input.customPrompt, 600).length > 0;
 	const primaryPrompt = buildReadingIllustrationPrompt(input);
+	const maxBytes = options.maxBytes ?? GLM_READING_IMAGE_MAX_BYTES;
 	const effectiveOptions: GlmVocabImageOptions = hasCustomPrompt
-		? { ...options, enableContentBlockFallback: false }
-		: options;
+		? { ...options, maxBytes, enableContentBlockFallback: false }
+		: { ...options, maxBytes };
 
 	return executeGlmImageGeneration({
 		primaryPrompt,

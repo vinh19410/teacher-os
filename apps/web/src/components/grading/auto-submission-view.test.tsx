@@ -429,4 +429,97 @@ describe("AutoSubmissionView (#978)", () => {
 			HTMLElement.prototype.scrollIntoView = origScroll;
 		}
 	});
+
+	it("renders IELTS estimated band for Reading IELTS and snapshot-first MCQ, and hides for communication/grammar", () => {
+		const { rerender } = render(
+			<AutoSubmissionView
+				submission={makeAutoSubmission({
+					attemptId: "att-rl-band",
+					skill: "reading",
+					part: "p1",
+					correctCount: 11,
+					wrongCount: 2,
+					skippedCount: 0,
+					totalCount: 13,
+					detail: {
+						...makeAutoSubmission().detail,
+						skill: "reading",
+					},
+				})}
+			/>,
+		);
+		expect(screen.getByTestId("attempt-estimated-band").textContent).toBe(
+			"7.5",
+		);
+		expect(screen.getByTestId("auto-submission-view").textContent).toContain(
+			"Quy đổi 34/40",
+		);
+
+		rerender(
+			<AutoSubmissionView
+				submission={makeAutoSubmission({
+					attemptId: "att-rl-comm",
+					classType: "communication",
+					skill: "reading",
+					correctCount: 11,
+					wrongCount: 2,
+					skippedCount: 0,
+					totalCount: 13,
+					detail: {
+						...makeAutoSubmission().detail,
+						skill: "reading",
+					},
+				})}
+			/>,
+		);
+		expect(screen.queryByTestId("attempt-estimated-band")).toBeNull();
+
+		rerender(
+			<AutoSubmissionView
+				submission={makeAutoSubmission({
+					attemptId: "att-grammar",
+					skill: "grammar",
+					correctCount: 2,
+					wrongCount: 1,
+					skippedCount: 0,
+					totalCount: 3,
+				})}
+			/>,
+		);
+		expect(screen.queryByTestId("attempt-estimated-band")).toBeNull();
+
+		rerender(
+			<AutoSubmissionView
+				submission={makeAutoSubmission({
+					attemptId: "att-hist-mcq-band",
+					skill: "listening",
+					part: "s1",
+					correctCount: 1,
+					wrongCount: 0,
+					skippedCount: 0,
+					totalCount: 1,
+					detail: {
+						...makeAutoSubmission().detail,
+						skill: "listening",
+						type: "shadowing",
+					},
+					questions: [
+						{
+							stem: "Legacy MCQ Question",
+							opts: ["Alpha", "Beta"],
+							type: "mcq1",
+							pin: null,
+							key: "A",
+							alts: "",
+							verdict: "correct",
+							answer: "A",
+						},
+					],
+				})}
+			/>,
+		);
+		expect(screen.getByTestId("attempt-estimated-band").textContent).toBe(
+			"9.0",
+		);
+	});
 });

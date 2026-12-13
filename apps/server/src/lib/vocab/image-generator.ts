@@ -77,8 +77,8 @@ export function createGlmVocabImageGenerator(
 
 /**
  * Factory thống nhất cho tạo ảnh minh họa từ vựng:
- * mặc định ưu tiên Cloudflare Workers AI (`env.AI`, độc lập với `AI_ENABLED`),
- * giữ fallback GLM khi cấu hình `IMAGE_GEN_PROVIDER=glm` hoặc thiếu `env.AI`.
+ * mặc định ưu tiên GLM Image API khi có `GLM_API_KEY`, fallback Cloudflare Workers AI
+ * (`env.AI`, độc lập với `AI_ENABLED`) khi thiếu `GLM_API_KEY`, hoặc chọn rõ qua `IMAGE_GEN_PROVIDER`.
  */
 export function createVocabImageGenerator(
 	env: VocabImageEnv,

@@ -6,7 +6,13 @@ import type {
 	TeacherAutoSubmission,
 	TeacherSubmission,
 } from "@teacher-os/api/contracts";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+	act,
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+} from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { HttpError } from "@/lib/kernel-load-state";
 import * as gradingRepo from "@/lib/repos/grading";
@@ -55,6 +61,7 @@ vi.mock("@tanstack/react-router", () => ({
 	}),
 	useNavigate: () => mockNavigate,
 	useSearch: () => mockSearch.current,
+	useBlocker: vi.fn(),
 	Link: ({
 		to,
 		params,
@@ -174,6 +181,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
+	localStorage.clear();
 	vi.useRealTimers();
 	vi.restoreAllMocks();
 });
@@ -1057,6 +1065,94 @@ describe("GradingRoute (/grading/$attemptId) — auto-graded review & back links
 				.getAttribute("href"),
 		).toBe("/classes/class-1?tab=study-pack&assignmentId=ca-1");
 	});
+
+	it("shows auto-submission-band sibling for Reading IELTS while preserving auto-submission-score, and omits for Grammar/Communication", () => {
+		mockParams.attemptId = "att-rl-head";
+		mockSearch.current = { from: "class" };
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		client.setQueryData(gradingQueryKey("att-rl-head"), {
+			...AUTO_SUBMISSION,
+			attemptId: "att-rl-head",
+			skill: "reading",
+			correctCount: 11,
+			wrongCount: 2,
+			totalCount: 13,
+			detail: {
+				...AUTO_SUBMISSION.detail,
+				skill: "reading",
+			},
+		});
+
+		const { rerender } = render(
+			<QueryClientProvider client={client}>
+				<GradingRoute />
+			</QueryClientProvider>,
+		);
+		expect(screen.getByTestId("auto-submission-score").textContent).toBe(
+			"11/13",
+		);
+		expect(screen.getByTestId("auto-submission-band").textContent).toBe(
+			"~Band 7.5 (34/40)",
+		);
+
+		mockParams.attemptId = "att-rl-exact";
+		client.setQueryData(gradingQueryKey("att-rl-exact"), {
+			...AUTO_SUBMISSION,
+			attemptId: "att-rl-exact",
+			skill: "listening",
+			correctCount: 34,
+			wrongCount: 6,
+			totalCount: 40,
+			detail: {
+				...AUTO_SUBMISSION.detail,
+				skill: "listening",
+			},
+		});
+		rerender(
+			<QueryClientProvider client={client}>
+				<GradingRoute />
+			</QueryClientProvider>,
+		);
+		expect(screen.getByTestId("auto-submission-score").textContent).toBe(
+			"34/40",
+		);
+		expect(screen.getByTestId("auto-submission-band").textContent).toBe(
+			"Band 7.5",
+		);
+
+		mockParams.attemptId = "att-rl-comm";
+		client.setQueryData(gradingQueryKey("att-rl-comm"), {
+			...AUTO_SUBMISSION,
+			attemptId: "att-rl-comm",
+			classType: "communication",
+			skill: "reading",
+			correctCount: 11,
+			wrongCount: 2,
+			totalCount: 13,
+			detail: {
+				...AUTO_SUBMISSION.detail,
+				skill: "reading",
+			},
+		});
+		rerender(
+			<QueryClientProvider client={client}>
+				<GradingRoute />
+			</QueryClientProvider>,
+		);
+		expect(screen.queryByTestId("auto-submission-band")).toBeNull();
+
+		mockParams.attemptId = "att-mc-1";
+		client.setQueryData(gradingQueryKey("att-mc-1"), AUTO_SUBMISSION);
+		rerender(
+			<QueryClientProvider client={client}>
+				<GradingRoute />
+			</QueryClientProvider>,
+		);
+		expect(screen.getByTestId("auto-submission-score").textContent).toBe("3/3");
+		expect(screen.queryByTestId("auto-submission-band")).toBeNull();
+	});
 });
 
 describe("Grading queue & detail — phân tách phương thức Giao tiếp thang 100 vs IELTS", () => {
@@ -1211,5 +1307,127 @@ describe("Grading queue & detail — phân tách phương thức Giao tiếp tha
 				"data-unset",
 			),
 		).toBe("true");
+	});
+
+	it("DEFECT-1 (#1181): khi aiDraft === null, lần auto-save đầu tiên KHÔNG remount GradeForm và single-flight drain đầy đủ", async () => {
+		vi.useFakeTimers();
+		mockParams.attemptId = "att-first-draft";
+		const firstSave = Promise.withResolvers<AiGradingDraftView>();
+		const secondSave = Promise.withResolvers<AiGradingDraftView>();
+		const saveDraftSpy = vi
+			.spyOn(gradingRepo, "saveDraft")
+			.mockImplementationOnce(() => firstSave.promise)
+			.mockImplementationOnce(() => secondSave.promise);
+
+		const client = new QueryClient({
+			defaultOptions: {
+				queries: { retry: false, staleTime: Number.POSITIVE_INFINITY },
+			},
+		});
+		client.setQueryData(gradingQueryKey("att-first-draft"), {
+			attemptId: "att-first-draft",
+			classAssignmentId: "",
+			classId: "",
+			className: "Luyện tập",
+			practice: true,
+			title: "Writing Mock — First Draft",
+			due: "",
+			student: { id: "s-1", name: "Bảo Ngọc" },
+			skill: "writing",
+			part: "task2",
+			prompt: {
+				prompt: "<p>Write an essay.</p>",
+				imageUrl: "",
+				cueTopic: "",
+				cuePoints: "",
+				note: "",
+			},
+			startedAt: "2026-10-20T09:00:00.000Z",
+			submittedAt: "2026-10-20T10:00:00.000Z",
+			essay: "<p>Student essay content.</p>",
+			media: null,
+			grade: null,
+			annotations: [],
+			aiDraft: null,
+		} satisfies TeacherSubmission);
+
+		render(
+			<QueryClientProvider client={client}>
+				<GradingRoute />
+			</QueryClientProvider>,
+		);
+
+		const textareaBefore = document.getElementById(
+			"grade-feedback",
+		) as HTMLTextAreaElement;
+		textareaBefore.focus();
+		fireEvent.change(textareaBefore, { target: { value: "A" } });
+
+		// Debounce 1500ms fires -> first auto-save (version 0) is in-flight
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(1_500);
+		});
+		expect(saveDraftSpy).toHaveBeenCalledTimes(1);
+		expect(saveDraftSpy).toHaveBeenNthCalledWith(1, "att-first-draft", {
+			scores: {},
+			feedback: "A",
+			version: 0,
+		});
+
+		// Teacher continues typing "AB" while first auto-save is still in-flight
+		fireEvent.change(textareaBefore, { target: { value: "AB" } });
+		expect(textareaBefore.value).toBe("AB");
+
+		// First save resolves creating teacher_reviewing draft (version 2)
+		await act(async () => {
+			firstSave.resolve({
+				status: "teacher_reviewing",
+				aiScores: null,
+				aiFeedback: "",
+				reviewedScores: {},
+				reviewedFeedback: "A",
+				gradingMode: "manual",
+				version: 2,
+				errorCode: null,
+				publishedAt: null,
+			});
+			await Promise.resolve();
+		});
+
+		// GradeForm MUST NOT remount: same DOM node, focus & value "AB" preserved
+		const textareaAfter = document.getElementById(
+			"grade-feedback",
+		) as HTMLTextAreaElement;
+		expect(textareaAfter).toBe(textareaBefore);
+		expect(textareaAfter.value).toBe("AB");
+		expect(screen.queryByTestId("grading-draft-recovery-banner")).toBeNull();
+
+		// Single-flight queue immediately drains "AB" with updated version 2
+		expect(saveDraftSpy).toHaveBeenCalledTimes(2);
+		expect(saveDraftSpy).toHaveBeenNthCalledWith(2, "att-first-draft", {
+			scores: {},
+			feedback: "AB",
+			version: 2,
+		});
+
+		await act(async () => {
+			secondSave.resolve({
+				status: "teacher_reviewing",
+				aiScores: null,
+				aiFeedback: "",
+				reviewedScores: {},
+				reviewedFeedback: "AB",
+				gradingMode: "manual",
+				version: 3,
+				errorCode: null,
+				publishedAt: null,
+			});
+			await Promise.resolve();
+		});
+
+		expect(screen.getByTestId("grading-autosave-badge").textContent).toMatch(
+			/Đã lưu lúc \d{2}:\d{2}/,
+		);
+		expect(screen.queryByTestId("grading-draft-recovery-banner")).toBeNull();
 	});
 });

@@ -929,6 +929,225 @@ describe("student practice (#378 phase 10)", () => {
 			});
 			expect(res.status).toBe(404);
 		});
+
+		test("practiceScoreLabel appends Band for reading/listening and hides for 0/N, shadowing, and writing", async () => {
+			const qs = (n: number, type?: string) =>
+				JSON.stringify(
+					Array.from({ length: n }, (_, i) => ({
+						stem: `Q${i + 1}`,
+						opts: null,
+						answer: "A",
+						alts: "",
+						pin: null,
+						...(type ? { type } : {}),
+					})),
+				);
+
+			await libsql.insert(schema.assignmentPrompt).values([
+				{
+					id: "p-prac-band-13",
+					orgId: "org-1",
+					task: "task1",
+					genre: "",
+					skill: "reading",
+					part: "p1",
+					type: "tfng",
+					title: "Reading 13",
+					prompt: "",
+					questions: qs(13, "tfng"),
+					status: "ready",
+				},
+				{
+					id: "p-prac-band-40",
+					orgId: "org-1",
+					task: "task1",
+					genre: "",
+					skill: "listening",
+					part: "s1",
+					type: "mcq",
+					title: "Listening 40",
+					prompt: "",
+					questions: qs(40, "mcq"),
+					status: "ready",
+				},
+				{
+					id: "p-prac-zero",
+					orgId: "org-1",
+					task: "task1",
+					genre: "",
+					skill: "reading",
+					part: "p1",
+					type: "tfng",
+					title: "Reading Zero",
+					prompt: "",
+					questions: qs(13, "tfng"),
+					status: "ready",
+				},
+				{
+					id: "p-prac-shadow",
+					orgId: "org-1",
+					task: "task1",
+					genre: "",
+					skill: "listening",
+					part: "s1",
+					type: "shadowing",
+					title: "Listening Shadow",
+					prompt: "",
+					questions: qs(2, "shadowing"),
+					status: "ready",
+				},
+			]);
+
+			await libsql.insert(schema.assignmentTest).values([
+				{
+					id: "t-prac-band-13",
+					orgId: "org-1",
+					title: "Practice Band 13",
+					skill: "reading",
+					status: "ready",
+				},
+				{
+					id: "t-prac-band-40",
+					orgId: "org-1",
+					title: "Practice Band 40",
+					skill: "listening",
+					status: "ready",
+				},
+				{
+					id: "t-prac-zero",
+					orgId: "org-1",
+					title: "Practice Band Zero",
+					skill: "reading",
+					status: "ready",
+				},
+				{
+					id: "t-prac-shadow",
+					orgId: "org-1",
+					title: "Practice Shadow",
+					skill: "listening",
+					status: "ready",
+				},
+			]);
+
+			await libsql.insert(schema.assignmentTestPart).values([
+				{
+					id: "atp-pb-13",
+					testId: "t-prac-band-13",
+					promptId: "p-prac-band-13",
+					part: "p1",
+					position: 1,
+				},
+				{
+					id: "atp-pb-40",
+					testId: "t-prac-band-40",
+					promptId: "p-prac-band-40",
+					part: "s1",
+					position: 1,
+				},
+				{
+					id: "atp-pb-zero",
+					testId: "t-prac-zero",
+					promptId: "p-prac-zero",
+					part: "p1",
+					position: 1,
+				},
+				{
+					id: "atp-pb-shadow",
+					testId: "t-prac-shadow",
+					promptId: "p-prac-shadow",
+					part: "s1",
+					position: 1,
+				},
+			]);
+
+			const now = new Date("2026-10-15T10:00:00Z");
+			await libsql.insert(schema.quizAttempt).values([
+				{
+					id: "att-pb-13",
+					orgId: "org-1",
+					studentId: "student-hoa",
+					testId: "t-prac-band-13",
+					mode: "practice",
+					status: "submitted",
+					questionsSnapshot: qs(13, "tfng"),
+					correctCount: 11,
+					submittedAt: now,
+				},
+				{
+					id: "att-pb-40",
+					orgId: "org-1",
+					studentId: "student-hoa",
+					testId: "t-prac-band-40",
+					mode: "practice",
+					status: "submitted",
+					questionsSnapshot: qs(40, "mcq"),
+					correctCount: 34,
+					submittedAt: now,
+				},
+				{
+					id: "att-pb-zero",
+					orgId: "org-1",
+					studentId: "student-hoa",
+					testId: "t-prac-zero",
+					mode: "practice",
+					status: "submitted",
+					questionsSnapshot: qs(13, "tfng"),
+					correctCount: 0,
+					submittedAt: now,
+				},
+				{
+					id: "att-pb-shadow",
+					orgId: "org-1",
+					studentId: "student-hoa",
+					testId: "t-prac-shadow",
+					mode: "practice",
+					status: "submitted",
+					questionsSnapshot: qs(2, "shadowing"),
+					correctCount: 2,
+					submittedAt: now,
+				},
+			]);
+
+			const readRes = await studentGet("/api/student/practice?skill=reading");
+			expect(readRes.status).toBe(200);
+			const readBody = (await readRes.json()) as {
+				items: Array<{
+					testId: string;
+					lastAttempt: { score: string | null } | null;
+				}>;
+			};
+			const readMap = new Map(readBody.items.map((i) => [i.testId, i]));
+			expect(readMap.get("t-prac-band-13")?.lastAttempt?.score).toBe(
+				"11/13 · ~Band 7.5",
+			);
+			expect(readMap.get("t-prac-zero")?.lastAttempt?.score).toBe("0/13");
+
+			const listenRes = await studentGet(
+				"/api/student/practice?skill=listening",
+			);
+			expect(listenRes.status).toBe(200);
+			const listenBody = (await listenRes.json()) as {
+				items: Array<{
+					testId: string;
+					lastAttempt: { score: string | null } | null;
+				}>;
+			};
+			const listenMap = new Map(listenBody.items.map((i) => [i.testId, i]));
+			expect(listenMap.get("t-prac-band-40")?.lastAttempt?.score).toBe(
+				"34/40 · Band 7.5",
+			);
+			expect(listenMap.get("t-prac-shadow")?.lastAttempt?.score).toBe("2/2");
+
+			const writRes = await studentGet("/api/student/practice?skill=writing");
+			expect(writRes.status).toBe(200);
+			const writBody = (await writRes.json()) as {
+				items: Array<{
+					testId: string;
+					lastAttempt: { score: string | null } | null;
+				}>;
+			};
+			expect(writBody.items[0]?.lastAttempt?.score).toBe("Band 6.0");
+		});
 	});
 });
 

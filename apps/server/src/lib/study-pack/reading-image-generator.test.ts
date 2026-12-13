@@ -125,7 +125,7 @@ describe("createGlmReadingIllustrationGenerator", () => {
 });
 
 describe("createReadingIllustrationGenerator", () => {
-	test("defaults to Workers AI 1024x576 (16:9), ignores WORKERS_AI_IMAGE_SIZE, and honors WORKERS_AI_READING_IMAGE_SIZE", async () => {
+	test("auto mode prefers GLM when GLM_API_KEY exists and Workers AI uses 1024x576 / WORKERS_AI_READING_IMAGE_SIZE independently", async () => {
 		const seenSizes: Array<[unknown, unknown]> = [];
 		const binding: WorkersAiImageBinding = {
 			async run(model, inputs) {
@@ -149,9 +149,10 @@ describe("createReadingIllustrationGenerator", () => {
 			},
 		};
 
-		// Ignores vocab size env key even if passed on merged env object
+		// Explicit workers-ai or auto fallback without GLM_API_KEY ignores WORKERS_AI_IMAGE_SIZE
 		const mergedEnv = {
 			AI: binding,
+			IMAGE_GEN_PROVIDER: "workers-ai",
 			GLM_API_KEY: "glm-secret",
 			WORKERS_AI_IMAGE_SIZE: "1024x1024",
 		};
@@ -177,6 +178,47 @@ describe("createReadingIllustrationGenerator", () => {
 			["1024", "576"],
 			["1280", "720"],
 		]);
+
+		// Auto mode with GLM_API_KEY selects GLM 1728x960 without calling Workers AI
+		const originalFetch = globalThis.fetch;
+		let glmSizeSeen: unknown;
+		globalThis.fetch = (async (
+			input: RequestInfo | URL,
+			init?: RequestInit,
+		) => {
+			const url = typeof input === "string" ? input : input.toString();
+			if (url.endsWith("/images/generations")) {
+				glmSizeSeen = (JSON.parse(String(init?.body)) as { size?: unknown })
+					.size;
+				return new Response(
+					JSON.stringify({
+						data: [
+							{ url: "https://sfile.chatglm.cn/generated/reading-auto.png" },
+						],
+					}),
+					{ status: 200 },
+				);
+			}
+			return new Response(PNG_BYTES, {
+				status: 200,
+				headers: { "Content-Type": "image/png" },
+			});
+		}) as typeof fetch;
+		try {
+			const autoGlmGen = createReadingIllustrationGenerator({
+				AI: binding,
+				GLM_API_KEY: "glm-secret",
+			});
+			const glmRes = await autoGlmGen?.generate({
+				title: "Urban Farms",
+				passage: "<p>Green roofs.</p>",
+			});
+			expect(glmRes?.bytes).toEqual(PNG_BYTES);
+			expect(glmSizeSeen).toBe("1728x960");
+			expect(seenSizes).toHaveLength(2);
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
 	});
 
 	test("handles provider selection, fail-closed workers-ai without AI, and AbortSignal", async () => {

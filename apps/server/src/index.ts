@@ -5,6 +5,8 @@ import { createDb } from "@teacher-os/db";
 import { env } from "@teacher-os/env/server";
 import { buildApp, type Db, type MediaStore, type RecordingStore } from "./app";
 import { createAiProviders } from "./lib/ai-gate";
+import { createCommentSuggester } from "./lib/comment-suggestion/openai-suggester";
+import type { CommentSuggester } from "./lib/comment-suggestion/suggester";
 import { resolveServerMailer } from "./lib/mail-factory";
 import type { PlacementAiGrader } from "./lib/placement-ai/grader";
 import { createPlacementAiGrader } from "./lib/placement-ai/openai-grader";
@@ -64,6 +66,8 @@ const getRecordingStore = (): RecordingStore | undefined => {
 let examImportStore: MediaStore | undefined;
 // #730: grader OpenAI memoized (null = đã kiểm tra, không có key).
 let placementAiGrader: PlacementAiGrader | null | undefined;
+// #1180: gợi ý nhận xét tổng quan OpenAI memoized (null = không có key).
+let commentSuggester: CommentSuggester | null | undefined;
 // Generator giải thích đáp án OpenAI memoized (null = không có key).
 let quizExplanationGenerator: QuizExplanationGenerator | null | undefined;
 // Generator tạo ảnh minh họa từ vựng memoized (Workers AI mặc định / GLM fallback; null = tắt/chưa cấu hình).
@@ -194,6 +198,11 @@ const app = buildApp({
 	getPlacementAiGrader: () => {
 		placementAiGrader ??= createPlacementAiGrader(env) ?? null;
 		return placementAiGrader ?? undefined;
+	},
+	// #1180: gợi ý nhận xét tổng quan AI qua OpenAI Responses API (store: false).
+	getCommentSuggester: () => {
+		commentSuggester ??= createCommentSuggester(env) ?? null;
+		return commentSuggester ?? undefined;
 	},
 	getQuizExplanationGenerator: () => {
 		quizExplanationGenerator ??= createQuizExplanationGenerator(env) ?? null;

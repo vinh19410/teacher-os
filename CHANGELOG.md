@@ -16,21 +16,10 @@ Quy ước khi cập nhật:
 ### Fixed
 - **Giải thích đáp án của đề thư viện hiển thị tiếng Việt và highlight được dẫn chứng (`apps/server`, `packages/ui`):** đoạn trích tiếng Anh đi kèm đề được viết lại thành giải thích tiếng Việt ở cả màn học viên và màn chấm của giáo viên; giải thích tiếng Việt có sẵn được giữ nguyên và thêm highlight từ câu trích (#1275).
 
-## 2026-12-10
-
-### Changed
-- **Chuyển tạo ảnh minh họa AI cho Reading Self Study Plan và từ vựng tự tạo sang Cloudflare Workers AI mặc định (`packages/api`, `apps/server`, `packages/infra`, `apps/admin`, `.github/workflows`):** bổ sung generator `workers-ai-image` hỗ trợ `@cf/black-forest-labs/flux-2-klein-4b` (mặc định `1024x576` tỷ lệ 16:9 cho bài đọc và `1024x1024` cho từ vựng, qua binding `env.AI` độc lập với `AI_ENABLED`), thống nhất chọn provider qua `IMAGE_GEN_PROVIDER` (giữ chế độ GLM dự phòng qua `IMAGE_GEN_PROVIDER=glm` hoặc khi thiếu `env.AI`), cập nhật cấu hình hạ tầng/deploy workflow và thông báo lỗi trên Admin UI (#1261).
-- **Mặc định ngày bắt đầu khi gán bộ Self Study Plan cho lớp là ngày khai giảng + 1 ngày, đẩy Chủ Nhật sang Thứ Hai tuần kế tiếp (`packages/api`, `apps/server`, `apps/web`, `apps/e2e`, `docs`):** bổ sung hàm dùng chung `resolveDefaultStudyPackStartDate`, cho phép bỏ trống `startDate` trên `POST /api/classes/:classId/study-packs` để tự suy ra từ ngày khai giảng lớp (fallback về hôm nay nếu lớp chưa có ngày khai giảng hợp lệ), điền sẵn kèm giải thích tiếng Việt trên cả `ClassStudyPackSection` và `AssignPackToClassModal` (vẫn cho phép chỉnh tay và giữ Ngày 2+ liên tiếp theo lịch hiện tại) (#1253).
-- **Thay nhãn và trạng thái loading của phần giải thích đáp án sang thông điệp trung tính (`packages/ui`, `apps/student`, `apps/web`):** thống nhất hiển thị `"Đang tải phần giải thích…"` (`QUIZ_EXPLANATION_LOADING_LABEL`) và bỏ mọi đề cập `"AI"` trên banner loading lẫn dòng chờ từng câu hỏi ở cả cổng học viên (`AttemptDetailScreen`) và giao diện xem bài tự chấm giáo viên (`AutoSubmissionView`) (#1247).
-
-### Fixed
-- **Sửa lỗi `Illegal invocation` khi gọi `fetch` tạo và tải ảnh minh họa GLM trên Cloudflare Workers (`packages/api`, `apps/server`):** bổ sung helper `invokeFetch` trong `glm-vocab-image.ts` để giữ đúng ngữ cảnh `globalThis` khi gọi `globalThis.fetch` ở cả pha tạo ảnh (`POST /images/generations`) và tải ảnh (`GET`) cho bài Reading Self Study Plan lẫn thẻ từ vựng tự tạo, đồng thời gọi bare function cho custom `fetchImpl` và bổ sung bộ unit test giả lập strict receiver của Workers (#1258).
-
 ## 2026-12-09
 
 ### Added
 - **Công cụ và workflow vận hành để kiểm tra và khởi tạo tài khoản quản trị đăng nhập bằng Email/Mật khẩu (`packages/auth`, `.github/workflows`, `docs`):** bổ sung module, CLI và workflow thủ công (`audit` / `dry-run` / `apply`) kiểm tra trạng thái tài khoản theo danh sách cho phép, cấp quyền quản trị kèm xác thực email và thu hồi phiên cũ mà vẫn giữ nguyên lớp chặn tự đăng ký công khai (#1248).
-- **Giải thích đáp án bài tập tự chấm bằng tiếng Việt kèm dẫn chứng cụm từ tiếng Anh được kiểm chứng, highlight tương tác hai chiều và tái sử dụng cache theo đề (`packages/api`, `packages/ui`, `apps/server`, `apps/student`, `apps/web`, `apps/e2e`, `DESIGN.md`):** mở rộng `quiz_explanation_cache` (`explanations_json`) mà không cần DB migration để lưu giải thích kèm tối đa `3` trích dẫn đã được `groundPartExplanations` kiểm chứng nguyên văn (`passage` / `transcript` / `question`), lọc HTML/URL 2 lượt, chuẩn hóa `resolveExplanationScopeKey` bỏ `@superseded:` để tái sử dụng xuyên học viên/tổ chức, nâng `computePartContentHash` `v: 3` (giữ fallback đọc `v: 2` cho giáo viên), phát `explanationRefs` opt-in qua `?includeRefs=1`, bổ sung token `--evidence-highlight*` đạt chuẩn WCAG AA (Light/Dark), tách inner `<fieldset disabled>` và hỗ trợ bật/tắt `"Dẫn chứng đáp án"` cùng nhảy hai chiều Câu ↔ Bài đọc / Transcript / Đề câu hỏi trên cả cổng học viên lẫn giao diện chấm bài giáo viên (#1244).
 
 ## 2026-12-08
 

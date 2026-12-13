@@ -14,6 +14,7 @@ export function QuizDialog({
 	cancelLabel,
 	onConfirm,
 	onCancel,
+	onDismiss,
 	confirmDisabled,
 	tone = "default",
 }: {
@@ -25,6 +26,8 @@ export function QuizDialog({
 	cancelLabel: string;
 	onConfirm: () => void;
 	onCancel: () => void;
+	/** Callback khi nhấn Escape (mặc định dùng `onCancel`). */
+	onDismiss?: () => void;
 	confirmDisabled?: boolean;
 	tone?: "default" | "danger";
 }) {
@@ -32,8 +35,8 @@ export function QuizDialog({
 	const descriptionId = useId();
 	const helperId = useId();
 	const cardRef = useRef<HTMLDivElement>(null);
-	const onCancelRef = useRef(onCancel);
-	onCancelRef.current = onCancel;
+	const onDismissRef = useRef(onDismiss ?? onCancel);
+	onDismissRef.current = onDismiss ?? onCancel;
 
 	useEffect(() => {
 		if (!open) return;
@@ -47,7 +50,7 @@ export function QuizDialog({
 		const handleKeyDown = (event: KeyboardEvent) => {
 			if (event.key === "Escape") {
 				event.preventDefault();
-				onCancelRef.current();
+				onDismissRef.current();
 				return;
 			}
 			if (event.key !== "Tab" || cardRef.current === null) return;
@@ -195,6 +198,36 @@ export function QuizResumeDialog({
 			cancelLabel="Quay lại"
 			onConfirm={onResume}
 			onCancel={onCancel}
+		/>
+	);
+}
+
+/** Xác nhận rời bài làm khi đang `in_progress` và có nội dung đang làm dở / chưa lưu (LMS-FB-29). */
+export function QuizExitGuardDialog({
+	open,
+	hasUnsavedChanges,
+	onContinue,
+	onExit,
+}: {
+	open: boolean;
+	hasUnsavedChanges: boolean;
+	onContinue: () => void;
+	onExit: () => void;
+}) {
+	return (
+		<QuizDialog
+			open={open}
+			title="Rời khỏi bài làm?"
+			description={
+				hasUnsavedChanges
+					? "Bạn đang làm dở bài tập và có thay đổi chưa lưu. Bạn muốn tiếp tục làm hay lưu tiến độ rồi thoát?"
+					: "Bạn đang làm dở bài tập. Tiến độ hiện tại đã được lưu để bạn quay lại tiếp tục sau."
+			}
+			confirmLabel="Tiếp tục làm"
+			cancelLabel={hasUnsavedChanges ? "Lưu & Thoát" : "Thoát"}
+			onConfirm={onContinue}
+			onCancel={onExit}
+			onDismiss={onContinue}
 		/>
 	);
 }

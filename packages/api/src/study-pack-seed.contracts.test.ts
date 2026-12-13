@@ -444,7 +444,135 @@ describe("study-packs seed contracts (#702, #814)", () => {
 		);
 	});
 
-	test("all 142 study-pack exercises across both bundles use single-line English-only intro descriptions (#1200)", () => {
+	test("validates ielts-bridge.json pack, 62 clean exercises (30 reading + 32 listening), 40 multi-type groups, zero leaks/hacks, and 32/32 R2 audioKeys (LMS-FB-23/25/27)", () => {
+		const bundle = loadBundle("ielts-bridge.json");
+		const manifestPath = resolve(
+			import.meta.dirname,
+			"../../db/seed-data/study-packs/ielts-bridge.audio-manifest.json",
+		);
+		const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as Array<{
+			dayIndex: number;
+			exerciseId: string;
+			audioKey: string;
+			youtubeId: string;
+			sourceUrl: string;
+		}>;
+
+		expect(bundle.pack.id).toBe("syspack-ielts-bridge");
+		expect(bundle.pack.level).toBe("IELTS Bridge");
+		expect(bundle.pack.status).toBe("ready");
+		expect(bundle.exercises).toHaveLength(62);
+		expect(bundle.items).toHaveLength(62);
+		expect(bundle.items.map((item) => item.dayIndex)).toEqual(
+			Array.from({ length: 62 }, (_, i) => i + 1),
+		);
+
+		const parsedPack = studyPackCreateSchema.safeParse({
+			title: bundle.pack.title,
+			description: bundle.pack.description,
+			level: bundle.pack.level,
+			status: bundle.pack.status,
+			items: bundle.items.map((item) => ({
+				dayIndex: item.dayIndex,
+				sourceKind: item.sourceKind,
+				sourceId: item.sourceId,
+				note: item.note,
+			})),
+		});
+		expect(parsedPack.success).toBe(true);
+
+		let readingCount = 0;
+		let listeningCount = 0;
+		let multiTypeCount = 0;
+		const listeningKeys = new Map<string, string>();
+
+		for (const rawExercise of bundle.exercises) {
+			const {
+				id,
+				audioKey = "",
+				...createPayload
+			} = rawExercise as Record<string, unknown> & {
+				id: string;
+				audioKey?: string;
+			};
+			expect(id).toMatch(/^sysex-ielts-bridge-b\d{2}$/);
+			const validationInput = { ...createPayload };
+			if (createPayload.skill === "listening") {
+				listeningCount++;
+				expect(typeof audioKey).toBe("string");
+				expect(audioKey).toMatch(
+					/^study-packs\/first-step-gt2\/sysex-first-step-gt2-b\d{2}\.mp3$/,
+				);
+				expect(isValidStudyPackAudioKey(audioKey)).toBe(true);
+				listeningKeys.set(id, audioKey);
+				validationInput.audioUrl =
+					"https://listenaminute.com/a/placeholder.mp3";
+			} else {
+				readingCount++;
+				expect(audioKey).toBe("");
+			}
+
+			const parsedEx = libraryExerciseCreateSchema.safeParse(validationInput);
+			if (!parsedEx.success) {
+				throw new Error(
+					`Exercise ${id} failed libraryExerciseCreateSchema: ${JSON.stringify(parsedEx.error.issues)}`,
+				);
+			}
+			expect(parsedEx.data.level).toBe("IELTS Bridge");
+			expect(parsedEx.data.status).toBe("ready");
+			expect(parsedEx.data.sourceUrl).toMatch(/^https?:\/\//);
+			expect(parsedEx.data.sourceChecksum).toMatch(/^sha256:[a-f0-9]{64}$/);
+			expect(parsedEx.data.contentVersion).toBe(2);
+
+			// Zero answer leaks -->
+			expect(parsedEx.data.passage).not.toContain("-->");
+			expect(parsedEx.data.intro).not.toContain("-->");
+			expect(parsedEx.data.transcript).not.toContain("-->");
+
+			// Multi-type exercises must have >= 2 valid groups
+			const distinctTypes = new Set(
+				parsedEx.data.questions.map((q) => q.type ?? parsedEx.data.type),
+			);
+			if (distinctTypes.size > 1) {
+				multiTypeCount++;
+				expect(
+					parsedEx.data.groups.length,
+					`${id} multi-type missing groups`,
+				).toBeGreaterThanOrEqual(2);
+			}
+
+			// Zero "(lựa chọn X/Y)" hack stems or [Title] • prefixes
+			for (const [qi, q] of parsedEx.data.questions.entries()) {
+				expect(q.stem, `${id} q[${qi}] hack stem`).not.toMatch(
+					/\(lựa chọn \d+\/\d+\)/i,
+				);
+				expect(q.stem, `${id} q[${qi}] [Title] • prefix`).not.toMatch(
+					/^\[[^\]]+\]\s*•/,
+				);
+				expect(q.stem, `${id} q[${qi}] leak -->`).not.toContain("-->");
+			}
+		}
+
+		expect(readingCount).toBe(30);
+		expect(listeningCount).toBe(32);
+		expect(multiTypeCount).toBe(40);
+		expect(listeningKeys.size).toBe(32);
+		expect(manifest).toHaveLength(32);
+		for (const entry of manifest) {
+			expect(listeningKeys.get(entry.exerciseId)).toBe(entry.audioKey);
+		}
+
+		// Verify b32 uses matching + 11-item optionBank + answerSet
+		const b32 = bundle.exercises.find(
+			(ex) => ex.id === "sysex-ielts-bridge-b32",
+		);
+		expect(b32?.type).toBe("matching");
+		const b32Groups = b32?.groups as Array<{ optionBank: string[] }>;
+		expect(b32Groups).toHaveLength(1);
+		expect(b32Groups[0]?.optionBank).toHaveLength(11);
+	});
+
+	test("all 204 study-pack exercises across all 3 bundles use single-line English-only intro descriptions (#1200)", () => {
 		const vietnameseDiacriticRe =
 			/[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i;
 
@@ -452,6 +580,7 @@ describe("study-packs seed contracts (#702, #814)", () => {
 		for (const fileName of [
 			"foun-gt1-discipline.json",
 			"first-step-gt2.json",
+			"ielts-bridge.json",
 		]) {
 			const bundle = loadBundle(fileName);
 			for (const rawExercise of bundle.exercises) {
@@ -478,7 +607,7 @@ describe("study-packs seed contracts (#702, #814)", () => {
 				);
 			}
 		}
-		expect(checkedCount).toBe(142);
+		expect(checkedCount).toBe(204);
 
 		const foun = loadBundle("foun-gt1-discipline.json");
 		const b13 = foun.exercises.find((ex) => ex.id === "sysex-foun-gt1-b13");
@@ -490,11 +619,12 @@ describe("study-packs seed contracts (#702, #814)", () => {
 		);
 	});
 
-	test("all 142 seed exercises (including 25 R2 listening exercises without audioUrl) validate cleanly against libraryExerciseUpdateSchema", () => {
+	test("all 204 seed exercises (including 57 R2 listening exercises without audioUrl) validate cleanly against libraryExerciseUpdateSchema", () => {
 		let checkedCount = 0;
 		for (const fileName of [
 			"foun-gt1-discipline.json",
 			"first-step-gt2.json",
+			"ielts-bridge.json",
 		]) {
 			const bundle = loadBundle(fileName);
 			for (const rawExercise of bundle.exercises) {
@@ -508,6 +638,6 @@ describe("study-packs seed contracts (#702, #814)", () => {
 				}
 			}
 		}
-		expect(checkedCount).toBe(142);
+		expect(checkedCount).toBe(204);
 	});
 });

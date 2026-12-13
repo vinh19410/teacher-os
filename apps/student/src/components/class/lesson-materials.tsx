@@ -1,7 +1,7 @@
 import {
 	isSafeMaterialUrl,
-	type StudentClassMaterialView,
 	type StudentLessonMaterialView,
+	type StudentMaterialBase,
 } from "@teacher-os/api/material-contracts";
 import { isPreviewableDocumentMime } from "@teacher-os/ui/components/document-preview/inline-document-preview";
 import {
@@ -42,11 +42,11 @@ export function formatFileSize(bytes: number | null): string {
 	return `${value < 10 ? value.toFixed(1) : Math.round(value)} ${unit}`;
 }
 
-function isVideo(m: StudentClassMaterialView): boolean {
+function isVideo(m: StudentMaterialBase): boolean {
 	return m.mimeType?.startsWith("video/") ?? false;
 }
 
-function KindIcon({ material }: { material: StudentClassMaterialView }) {
+function KindIcon({ material }: { material: StudentMaterialBase }) {
 	const cls = "size-4";
 	if (material.kind === "link")
 		return <Link2 aria-hidden="true" className={cls} />;
@@ -61,7 +61,7 @@ function KindIcon({ material }: { material: StudentClassMaterialView }) {
 }
 
 export interface StudentMaterialRowProps {
-	material: StudentClassMaterialView | StudentLessonMaterialView;
+	material: StudentMaterialBase | StudentLessonMaterialView;
 	fileUrl: string;
 	downloadUrl: string;
 	preview?: ReactNode;
@@ -69,7 +69,7 @@ export interface StudentMaterialRowProps {
 }
 
 function sliceMetadata(
-	material: StudentClassMaterialView | StudentLessonMaterialView,
+	material: StudentMaterialBase | StudentLessonMaterialView,
 ): { pageLabel: string; sourceTitle: string | null } | null {
 	if (!("sourcePageStart" in material)) return null;
 	if (material.sourcePageStart == null || material.sourcePageEnd == null) {

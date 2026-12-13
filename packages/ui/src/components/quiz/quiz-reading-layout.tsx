@@ -4,8 +4,10 @@ import {
 	AnnotatableReadingPassage,
 	type ReadingAnnotationConfig,
 } from "@teacher-os/ui/components/quiz/annotatable-reading-passage";
+import { AnnotatableTextSurface } from "@teacher-os/ui/components/quiz/annotatable-text-surface";
 import { EvidencePassageBody } from "@teacher-os/ui/components/quiz/evidence-passage-body";
 import { ReadingIllustrationFigure } from "@teacher-os/ui/components/quiz/reading-illustration-figure";
+import { useStudyAnnotationContext } from "@teacher-os/ui/components/quiz/study-annotation-context";
 import type {
 	ActiveEvidenceFocus,
 	EvidenceHighlightTarget,
@@ -63,6 +65,7 @@ export function QuizReadingSplitLayout({
 	/** Bấm vào badge `Câu N` ở bài đọc để nhảy tới câu hỏi tương ứng. */
 	onSelectEvidenceQuestion?: (questionIndex: number) => void;
 }) {
+	const studyCtx = useStudyAnnotationContext();
 	const illustrationNode = illustrationUrl ? (
 		<ReadingIllustrationFigure
 			imageUrl={illustrationUrl}
@@ -91,6 +94,18 @@ export function QuizReadingSplitLayout({
 							evidenceHighlights={evidenceHighlights}
 							activeEvidence={activeEvidence}
 							onSelectEvidenceQuestion={onSelectEvidenceQuestion}
+						/>
+					) : studyCtx ? (
+						<AnnotatableTextSurface
+							surfaceId="passage"
+							variant="full"
+							text={passage}
+							beforeContent={illustrationNode}
+							evidenceHighlights={evidenceHighlights}
+							activeEvidence={activeEvidence}
+							onSelectEvidenceQuestion={onSelectEvidenceQuestion}
+							evidenceSource="passage"
+							showEvidenceBadges
 						/>
 					) : (
 						<>

@@ -2,6 +2,8 @@ import {
 	QUIZ_ANSWER_VALUE_MAX,
 	type QuizVerdict,
 } from "@teacher-os/api/contracts";
+import { AnnotatableTextSurface } from "@teacher-os/ui/components/quiz/annotatable-text-surface";
+import { useStudyAnnotationContext } from "@teacher-os/ui/components/quiz/study-annotation-context";
 import {
 	countBlanks,
 	parseTableStem,
@@ -141,6 +143,7 @@ export function ClozeStemText({
 	verdict,
 	evidenceHighlights,
 	activeEvidence,
+	surfaceIdPrefix,
 }: {
 	stem: string;
 	/** Auto-grading key — preview-mode input width only, never rendered. */
@@ -159,7 +162,30 @@ export function ClozeStemText({
 	evidenceHighlights?: readonly EvidenceHighlightTarget[];
 	/** Dẫn chứng đang được focus từ lời giải thích. */
 	activeEvidence?: ActiveEvidenceFocus | null;
+	/** Prefix cho surfaceId khi bọc text stem bằng AnnotatableTextSurface (LMS-FB-26). */
+	surfaceIdPrefix?: string;
 }) {
+	const studyCtx = useStudyAnnotationContext();
+	const renderSegment = (segText: string, suffix: string) => {
+		if (!segText) return null;
+		if (studyCtx && surfaceIdPrefix) {
+			return (
+				<AnnotatableTextSurface
+					variant="compact"
+					as="span"
+					surfaceId={`${surfaceIdPrefix}-${suffix}`}
+					text={segText}
+					evidenceHighlights={evidenceHighlights}
+					activeEvidence={activeEvidence}
+				/>
+			);
+		}
+		return renderHighlightedQuestionText(
+			segText,
+			evidenceHighlights,
+			activeEvidence,
+		);
+	};
 	const interactive = onChange !== undefined;
 	const widthCh = interactive
 		? Math.max(MIN_BLANK_WIDTH_CH, (value ?? "").length + 2)
@@ -175,11 +201,7 @@ export function ClozeStemText({
 				ref.rowTitle || ref.colTitle ? (
 					<>
 						{" "}
-						{renderHighlightedQuestionText(
-							`${ref.rowTitle} / ${ref.colTitle}`,
-							evidenceHighlights,
-							activeEvidence,
-						)}
+						{renderSegment(`${ref.rowTitle} / ${ref.colTitle}`, "table-title")}
 					</>
 				) : (
 					""
@@ -196,11 +218,7 @@ export function ClozeStemText({
 		// A hand-typed tablecomp stem: fall through to the marker layout.
 	}
 	if (countBlanks(stem) === 0) {
-		const highlighted = renderHighlightedQuestionText(
-			stem,
-			evidenceHighlights,
-			activeEvidence,
-		);
+		const highlighted = renderSegment(stem, "stem");
 		if (interactive) {
 			return (
 				<>
@@ -214,13 +232,9 @@ export function ClozeStemText({
 	const [before, after] = splitStemByMarker(stem);
 	return (
 		<>
-			{renderHighlightedQuestionText(
-				before,
-				evidenceHighlights,
-				activeEvidence,
-			)}
+			{renderSegment(before, "before")}
 			{blankInput({ widthCh, number, value, onChange, verdict })}
-			{renderHighlightedQuestionText(after, evidenceHighlights, activeEvidence)}
+			{renderSegment(after, "after")}
 		</>
 	);
 }

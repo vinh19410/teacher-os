@@ -486,4 +486,103 @@ describe("LibraryExerciseEditor", () => {
 			"set-1",
 		]);
 	});
+
+	it("giữ nguyên groups và provenance (sourceUrl, sourceChecksum, contentVersion) khi sửa bài tập multi-group", async () => {
+		const groupedEx: LibraryExerciseView = {
+			...readingExercise,
+			id: "ex-grouped-bridge",
+			title: "Neuroaesthetics",
+			level: "IELTS Bridge",
+			type: "tfng",
+			groups: [
+				{
+					id: "g1",
+					type: "tfng",
+					instruction: "Questions 1: TRUE/FALSE/NOT GIVEN",
+					startIndex: 0,
+					count: 1,
+					optionBank: [],
+					answersInline: false,
+					splitContent: false,
+					dragDrop: false,
+				},
+				{
+					id: "g2",
+					type: "mcq",
+					instruction: "Questions 2: Choose A, B, or C",
+					startIndex: 1,
+					count: 1,
+					optionBank: [],
+					answersInline: false,
+					splitContent: false,
+					dragDrop: false,
+				},
+			],
+			questions: [
+				{
+					stem: "Art activates reward circuits.",
+					opts: null,
+					answer: "TRUE",
+					alts: "",
+					type: "tfng",
+					pin: null,
+				},
+				{
+					stem: "Which artwork was tested?",
+					opts: ["Monet", "Picasso", "Dali"],
+					answer: "A",
+					alts: "",
+					type: "mcq",
+					pin: null,
+				},
+			],
+			optionBank: [],
+			sourceUrl: "https://mini-ielts.com/1191/reading/neuroaesthetics",
+			sourceChecksum: "sha256:clean-neuro",
+			contentVersion: 2,
+		};
+		mocks.updateAdminLibraryExercise.mockResolvedValue({
+			exercise: { ...groupedEx, title: "Neuroaesthetics (Edited)" },
+			propagatedCount: 1,
+		});
+
+		const host = mount(
+			<LibraryExerciseEditor
+				mode="edit"
+				exerciseId={groupedEx.id}
+				initialExercise={groupedEx}
+			/>,
+		);
+		expect(
+			host.querySelector('[data-testid="exercise-groups-summary"]')
+				?.textContent,
+		).toContain("2 nhóm");
+
+		const titleInput = host.querySelector(
+			'input[placeholder="Ví dụ: Passage 1 — Marine Biology"]',
+		) as HTMLInputElement;
+		setInputValue(titleInput, "Neuroaesthetics (Edited)");
+
+		const form = host.querySelector("form") as HTMLFormElement;
+		await act(async () => {
+			form.dispatchEvent(
+				new Event("submit", { bubbles: true, cancelable: true }),
+			);
+			await Promise.resolve();
+		});
+
+		expect(mocks.updateAdminLibraryExercise).toHaveBeenCalledTimes(1);
+		const payload = mocks.updateAdminLibraryExercise.mock.calls[0]?.[1] as {
+			groups?: Array<{ id: string }>;
+			sourceUrl?: string | null;
+			sourceChecksum?: string | null;
+			contentVersion?: number;
+		};
+		expect(payload.groups?.map((g) => g.id)).toEqual(["g1", "g2"]);
+		expect(payload.sourceUrl).toBe(
+			"https://mini-ielts.com/1191/reading/neuroaesthetics",
+		);
+		expect(payload.sourceChecksum).toBe("sha256:clean-neuro");
+		expect(payload.contentVersion).toBe(2);
+	});
 });

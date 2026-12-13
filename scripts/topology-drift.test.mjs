@@ -670,6 +670,7 @@ test("deploy workflows pass IMAGE_GEN_* / WORKERS_AI_* and alchemy.run.ts normal
 			"WORKERS_AI_IMAGE_MODEL",
 			"WORKERS_AI_IMAGE_SIZE",
 			"WORKERS_AI_READING_IMAGE_SIZE",
+			"GLM_READING_IMAGE_SIZE",
 		]) {
 			assert.match(
 				deployStep,

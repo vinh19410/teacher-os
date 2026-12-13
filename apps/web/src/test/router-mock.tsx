@@ -82,6 +82,7 @@ export function routerMock() {
 		useSearch: () => routerState.search,
 		useRouteContext: () => routerState.routeContext,
 		useRouter: () => ({ invalidate: vi.fn(), navigate: routerState.navigate }),
+		useBlocker: vi.fn(),
 		notFound: () => new Error("not-found"),
 		redirect: (opts: unknown) => opts,
 		isRedirect: (opts: unknown) =>

@@ -1082,4 +1082,108 @@ describe("Quiz route immediate pending transitions (#984)", () => {
 		});
 		expect(screen.queryByTestId("quiz-route-pending")).toBeNull();
 	});
+
+	it("LMS-FB-29: Summary truyền ?returnTo= sang Detail và nút Thoát trên Detail ưu tiên returnTo → classId → '/'", async () => {
+		const returnTo = "/classes/cls-77?tab=assignments";
+		const encodedReturnTo = encodeURIComponent(returnTo);
+		const summary = makeAttemptSummary({
+			id: "att-nav-77",
+			classId: "cls-77",
+		});
+		const detail = makeAttemptDetail({
+			id: "att-nav-77",
+			assignmentId: "asg-77",
+		});
+		const quiz = makeQuizDetail({
+			assignmentId: "asg-77",
+			classId: "cls-77",
+		});
+
+		mockEnsureQueryData.mockImplementation(
+			async (opts: { queryKey: readonly unknown[] }) => {
+				const key = opts.queryKey;
+				if (key[2] === "att-nav-77" && key[3] === "detail") {
+					modulesTrue.studentQueryClient.setQueryData(opts.queryKey, detail);
+					return detail;
+				}
+				if (key[2] === "att-nav-77") {
+					modulesTrue.studentQueryClient.setQueryData(opts.queryKey, summary);
+					return summary;
+				}
+				modulesTrue.studentQueryClient.setQueryData(opts.queryKey, quiz);
+				return quiz;
+			},
+		);
+
+		// 1) Mở Summary kèm ?returnTo= → link "Xem chi tiết bài làm" giữ nguyên returnTo
+		await mountStudentRouter(
+			modulesTrue,
+			`/student/learn/quizzes/attempt/att-nav-77?returnTo=${encodedReturnTo}`,
+		);
+		const detailLink = await screen.findByRole("link", {
+			name: "Xem chi tiết bài làm",
+		});
+		expect(detailLink.getAttribute("href")).toBe(
+			`/student/learn/quizzes/attempt/att-nav-77/detail?returnTo=${encodedReturnTo}`,
+		);
+
+		// 2) Bấm sang Detail → nút Thoát trỏ đúng returnTo và nút Kết quả giữ returnTo
+		fireEvent.click(detailLink);
+		const exitLink = await screen.findByTestId("attempt-detail-exit-link");
+		expect(exitLink.getAttribute("href")).toBe(
+			"/student/classes/cls-77?tab=assignments",
+		);
+		expect(exitLink.textContent).toBe("Danh sách bài tập");
+		const backToSummary = screen.getByRole("link", {
+			name: "Quay lại trang kết quả",
+		});
+		expect(backToSummary.getAttribute("href")).toBe(
+			`/student/learn/quizzes/attempt/att-nav-77?returnTo=${encodedReturnTo}`,
+		);
+
+		// 3) Mở Detail KHÔNG có returnTo nhưng quiz có classId → thoát về /classes/$classId?tab=assignments
+		cleanup();
+		modulesTrue.studentQueryClient.clear();
+		await mountStudentRouter(
+			modulesTrue,
+			"/student/learn/quizzes/attempt/att-nav-77/detail",
+		);
+		const classExitLink = await screen.findByTestId("attempt-detail-exit-link");
+		expect(classExitLink.getAttribute("href")).toBe(
+			"/student/classes/cls-77?tab=assignments",
+		);
+		expect(classExitLink.textContent).toBe("Danh sách bài tập");
+
+		// 4) Mở Detail KHÔNG có returnTo và KHÔNG có classId → fallback "/"
+		cleanup();
+		modulesTrue.studentQueryClient.clear();
+		const quizNoClass = makeQuizDetail({
+			assignmentId: "asg-77",
+			classId: null,
+		});
+		mockEnsureQueryData.mockImplementation(
+			async (opts: { queryKey: readonly unknown[] }) => {
+				const key = opts.queryKey;
+				if (key[2] === "att-nav-77" && key[3] === "detail") {
+					modulesTrue.studentQueryClient.setQueryData(opts.queryKey, detail);
+					return detail;
+				}
+				if (key[2] === "att-nav-77") {
+					modulesTrue.studentQueryClient.setQueryData(opts.queryKey, summary);
+					return summary;
+				}
+				modulesTrue.studentQueryClient.setQueryData(opts.queryKey, quizNoClass);
+				return quizNoClass;
+			},
+		);
+		await mountStudentRouter(
+			modulesTrue,
+			"/student/learn/quizzes/attempt/att-nav-77/detail",
+		);
+		const fallbackExitLink = await screen.findByTestId(
+			"attempt-detail-exit-link",
+		);
+		expect(fallbackExitLink.getAttribute("href")).toBe("/student/");
+		expect(fallbackExitLink.textContent).toBe("Thoát");
+	});
 });

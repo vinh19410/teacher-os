@@ -1932,6 +1932,30 @@ describe("study pack routes & student scheduled visibility (#533)", () => {
 				},
 			],
 			optionBank: ["Ravenscroft", "Faraday"],
+			groups: [
+				{
+					id: "grp-1",
+					type: "tfng",
+					instruction: "<p>Write TRUE, FALSE or NOT GIVEN.</p>",
+					startIndex: 0,
+					count: 1,
+					optionBank: [],
+					dragDrop: false,
+					answersInline: false,
+					splitContent: false,
+				},
+				{
+					id: "grp-2",
+					type: "match_features",
+					instruction: "<p>Match each invention to a scientist.</p>",
+					startIndex: 1,
+					count: 1,
+					optionBank: ["Ravenscroft", "Faraday"],
+					dragDrop: false,
+					answersInline: false,
+					splitContent: false,
+				},
+			],
 			exerciseNote: "Library part note 720",
 		});
 	});

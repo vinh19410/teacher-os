@@ -732,7 +732,7 @@ export function parseImageGenProviderMode(
 	raw: string | undefined,
 ): ImageGenProviderMode {
 	const normalized = raw?.trim().toLowerCase() ?? "";
-	if (!normalized) return "auto";
+	if (!normalized || normalized === "auto") return "auto";
 	if (normalized === "workers-ai") return "workers-ai";
 	if (normalized === "glm") return "glm";
 	if (normalized === "disabled" || normalized === "off") return "disabled";
@@ -754,8 +754,8 @@ export function resolveActiveImageProvider(opts: {
 		case "glm":
 			return opts.hasGlmKey ? "glm" : "none";
 		case "auto":
-			if (opts.hasAiBinding) return "workers-ai";
-			return opts.hasGlmKey ? "glm" : "none";
+			if (opts.hasGlmKey) return "glm";
+			return opts.hasAiBinding ? "workers-ai" : "none";
 	}
 }
 

@@ -1,8 +1,10 @@
+import type { VocabParaphrasePair } from "@teacher-os/api/contracts";
 import type { AnswerResult } from "@teacher-os/api/srs/quiz-generator";
 import { Button } from "@teacher-os/ui/components/button";
 import { CheckIcon, XIcon } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { formatVocabExample } from "./vocab-example";
+import { VocabParaphrasePairsList } from "./vocab-paraphrase-pairs-list";
 import { VocabWordAudioControl } from "./vocab-pronunciation-buttons";
 import { VocabSynonymsList } from "./vocab-synonyms-list";
 import { VocabWordImage } from "./vocab-word-image";
@@ -28,6 +30,7 @@ export function VocabFeedbackPanel({
 	hasAudio = false,
 	hasImage = false,
 	synonyms,
+	paraphrasePairs,
 	persistStatus,
 	onContinue,
 	onRetryPersist,
@@ -45,6 +48,7 @@ export function VocabFeedbackPanel({
 	hasAudio?: boolean;
 	hasImage?: boolean;
 	synonyms?: readonly string[];
+	paraphrasePairs?: readonly VocabParaphrasePair[];
 	persistStatus: "idle" | "saving" | "error";
 	onContinue: () => void;
 	onRetryPersist: () => void;
@@ -137,6 +141,12 @@ export function VocabFeedbackPanel({
 						synonyms={synonyms}
 						align="left"
 						testId="vocab-feedback-synonyms"
+						className="mt-2"
+					/>
+					<VocabParaphrasePairsList
+						paraphrasePairs={paraphrasePairs}
+						align="left"
+						testId="vocab-feedback-paraphrase-pairs"
 						className="mt-2"
 					/>
 					{wordId ? (

@@ -75,7 +75,8 @@ describe("0118 reading passage illustrations backfill migration", () => {
 
 			const seedData = loadStudyPackSeedData();
 			const readingExercises = seedData.exercises.filter(
-				(ex) => ex.skill === "reading",
+				(ex) =>
+					ex.skill === "reading" && !ex.id.startsWith("sysex-ielts-bridge-"),
 			);
 			expect(readingExercises).toHaveLength(73);
 
@@ -170,6 +171,7 @@ describe("0118 reading passage illustrations backfill migration", () => {
 		const client = createClient({ url: "file::memory:" });
 		try {
 			await applyThrough(client, "0117_vocab_word_image_and_synonyms.sql");
+			await applyFile(client, findMigrationFile("0129_"));
 			await seedStudyPacks(client);
 
 			// Simulate pre-0118 state where only b01 has image_url

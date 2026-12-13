@@ -8,6 +8,7 @@ import {
 	LIBRARY_OPTION_BANK_MAX,
 	type LibraryExerciseSkill,
 	type LibraryExerciseView,
+	type LibraryQuestionGroup,
 	libraryExerciseAllowedTypes,
 	libraryExerciseCreateSchema,
 	libraryExerciseUpdateSchema,
@@ -84,6 +85,10 @@ export interface ExerciseEditorDraft {
 	note: string;
 	questions: QuestionItem[];
 	optionBank: string[];
+	groups: LibraryQuestionGroup[];
+	sourceUrl: string | null;
+	sourceChecksum: string | null;
+	contentVersion: number;
 }
 
 function draftFromExercise(ex: LibraryExerciseView): ExerciseEditorDraft {
@@ -106,6 +111,13 @@ function draftFromExercise(ex: LibraryExerciseView): ExerciseEditorDraft {
 				? ex.questions.map((q) => ({ ...q }))
 				: [emptyItem(ex.type)],
 		optionBank: [...ex.optionBank],
+		groups: (ex.groups ?? []).map((g) => ({
+			...g,
+			optionBank: [...g.optionBank],
+		})),
+		sourceUrl: ex.sourceUrl ?? null,
+		sourceChecksum: ex.sourceChecksum ?? null,
+		contentVersion: ex.contentVersion ?? 1,
 	};
 }
 
@@ -130,6 +142,10 @@ function defaultDraft(skill: LibraryExerciseSkill): ExerciseEditorDraft {
 		note: "",
 		questions: [emptyItem(firstType)],
 		optionBank: [],
+		groups: [],
+		sourceUrl: null,
+		sourceChecksum: null,
+		contentVersion: 1,
 	};
 }
 
@@ -326,8 +342,9 @@ export function LibraryExerciseEditor({
 				skill: draft.skill,
 				type: draft.type,
 				questions: draft.questions,
+				groups: draft.groups,
 			}),
-		[draft.skill, draft.type, draft.questions],
+		[draft.skill, draft.type, draft.questions, draft.groups],
 	);
 
 	function patchDraft(patch: Partial<ExerciseEditorDraft>) {
@@ -353,6 +370,7 @@ export function LibraryExerciseEditor({
 			type: nextType,
 			audioUrl: nextSkill === "listening" ? prev.audioUrl : "",
 			optionBank: [],
+			groups: [],
 			questions: cleanedQuestions,
 		}));
 	}
@@ -481,7 +499,16 @@ export function LibraryExerciseEditor({
 						: "",
 			...imageUrlField,
 			questions: cleanedQuestions,
-			optionBank: cleanedBank,
+			optionBank: draft.groups.length > 0 ? [] : cleanedBank,
+			groups: draft.groups.map((group) => ({
+				...group,
+				optionBank: group.optionBank
+					.map((item) => item.trim())
+					.filter((item) => item.length > 0),
+			})),
+			sourceUrl: draft.sourceUrl?.trim() || null,
+			sourceChecksum: draft.sourceChecksum?.trim() || null,
+			contentVersion: draft.contentVersion,
 			note: normalizedNote,
 			status: statusOverride ?? draft.status,
 		};
@@ -907,6 +934,39 @@ export function LibraryExerciseEditor({
 						});
 					}}
 				/>
+			)}
+
+			{draft.groups.length > 0 && (
+				<div
+					data-testid="exercise-groups-summary"
+					className="flex flex-col gap-2 rounded-lg border bg-muted/30 p-3 text-sm"
+				>
+					<div className="flex flex-wrap items-center justify-between gap-2">
+						<span className="font-medium">
+							Cấu trúc nhóm câu hỏi IELTS ({draft.groups.length} nhóm ·{" "}
+							{draft.questions.length} câu)
+						</span>
+						<span className="text-muted-foreground text-xs">
+							v{draft.contentVersion}
+							{draft.sourceUrl ? ` · Nguồn: ${draft.sourceUrl}` : ""}
+						</span>
+					</div>
+					<ul className="flex flex-wrap gap-1.5">
+						{draft.groups.map((group, idx) => (
+							<li
+								key={group.id}
+								className="rounded border bg-background px-2 py-0.5 text-xs"
+							>
+								Nhóm {idx + 1}: Q{group.startIndex + 1}–
+								{group.startIndex + group.count} ·{" "}
+								{quizTypeDisplay(group.type).label}
+								{group.optionBank.length > 0
+									? ` (${group.optionBank.length} lựa chọn)`
+									: ""}
+							</li>
+						))}
+					</ul>
+				</div>
 			)}
 
 			{isShadowing ? (

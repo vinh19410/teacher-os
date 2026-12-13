@@ -81,9 +81,28 @@ describe("vocab-library seed pipeline (#361)", () => {
 				pictureUrl: "https://example.com/pic.png",
 				audioUrl:
 					"https://mochien3.1-api.mochidemy.com/public/audios/question/implement.mp3",
+				paraphrasePairs: null,
 				sortOrder: 0,
 			},
 		]);
+	});
+
+	it("parses optional paraphrasePairs column in lesson_details.csv and includes it in content parity", () => {
+		const parsed = parseVocabLibraryCsvTexts({
+			coursesCsv:
+				"id,courseName,courseDescription,courseTarget,order\n1,IELTS,Desc,7.0,1",
+			lessonsCsv:
+				"id,lessonName,lessonDescription,image,order,courseId\n10,Lesson 1,1.Intro,,1,1",
+			lessonDetailsCsv: [
+				"id,content,phonetic,position,trans,sentenceVi,sentenceEn,picture,audio,lessonId,courseId,paraphrasePairs",
+				'100,surge,/sɜːdʒ/,v,tăng vọt,Doanh số tăng vọt,Sales surged.,,https://a.mp3,10,1,"increase sharply ⇄ surge [Task 1]"',
+			].join("\n"),
+		});
+		expect(parsed.words[0]?.paraphrasePairs).toBe(
+			JSON.stringify([
+				{ source: "increase sharply", target: "surge", note: "Task 1" },
+			]),
+		);
 	});
 
 	it("throws clear error on missing required column or duplicate key id", () => {

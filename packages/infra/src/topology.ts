@@ -386,27 +386,32 @@ export function resolveCloudflareEmailConfig(input: {
 }
 
 export interface ImageGenInfraConfig {
-	provider: "workers-ai" | "glm" | "disabled";
+	provider: "auto" | "workers-ai" | "glm" | "disabled";
 	workersAiModel: string;
 	workersAiSize: string;
 	workersAiReadingSize: string;
+	glmReadingImageSize: string;
 }
 
 const DEFAULT_WORKERS_AI_IMAGE_MODEL = "@cf/black-forest-labs/flux-2-klein-4b";
 const DEFAULT_WORKERS_AI_IMAGE_SIZE = "1024x1024";
 const DEFAULT_WORKERS_AI_READING_IMAGE_SIZE = "1024x576";
+const DEFAULT_GLM_READING_IMAGE_SIZE = "1728x960";
 
-function validateWorkersAiImageSize(
-	raw: string | undefined,
-	envName: string,
-	fallback: string,
-): string {
-	const cleaned = (raw ?? "").trim();
-	if (!cleaned) return fallback;
+function validateImageDimensions(opts: {
+	raw: string | undefined;
+	envName: string;
+	fallback: string;
+	min: number;
+	max: number;
+	step: number;
+}): string {
+	const cleaned = (opts.raw ?? "").trim();
+	if (!cleaned) return opts.fallback;
 	const match = /^(\d{3,4})x(\d{3,4})$/i.exec(cleaned);
 	if (!match) {
 		throw new Error(
-			`Invalid ${envName} "${raw}": expected WxH (e.g. ${fallback})`,
+			`Invalid ${opts.envName} "${opts.raw}": expected WxH (e.g. ${opts.fallback})`,
 		);
 	}
 	const width = Number(match[1]);
@@ -414,15 +419,15 @@ function validateWorkersAiImageSize(
 	if (
 		!Number.isInteger(width) ||
 		!Number.isInteger(height) ||
-		width < 256 ||
-		width > 1920 ||
-		height < 256 ||
-		height > 1920 ||
-		width % 16 !== 0 ||
-		height % 16 !== 0
+		width < opts.min ||
+		width > opts.max ||
+		height < opts.min ||
+		height > opts.max ||
+		width % opts.step !== 0 ||
+		height % opts.step !== 0
 	) {
 		throw new Error(
-			`Invalid ${envName} "${raw}": width and height must be multiples of 16 within 256..1920`,
+			`Invalid ${opts.envName} "${opts.raw}": width and height must be multiples of ${opts.step} within ${opts.min}..${opts.max}`,
 		);
 	}
 	return `${width}x${height}`;
@@ -430,26 +435,29 @@ function validateWorkersAiImageSize(
 
 /**
  * Chuẩn hóa biến tạo ảnh AI từ GitHub Actions (`vars.*`) và môi trường Alchemy:
- * rỗng -> mặc định Workers AI (`@cf/black-forest-labs/flux-2-klein-4b`),
- * không hợp lệ -> fail loud trước khi deploy Worker.
+ * rỗng -> "auto" (ưu tiên GLM khi có `GLM_API_KEY`, fallback Workers AI khi thiếu),
+ * chấp nhận `auto` / `glm` / `workers-ai` / `disabled`, sai -> fail loud.
  */
 export function resolveImageGenConfig(input: {
 	provider?: string;
 	workersAiModel?: string;
 	workersAiSize?: string;
 	workersAiReadingSize?: string;
+	glmReadingImageSize?: string;
 }): ImageGenInfraConfig {
 	const rawProvider = (input.provider ?? "").trim().toLowerCase();
-	let provider: "workers-ai" | "glm" | "disabled";
-	if (!rawProvider || rawProvider === "workers-ai") {
-		provider = "workers-ai";
+	let provider: "auto" | "workers-ai" | "glm" | "disabled";
+	if (!rawProvider || rawProvider === "auto") {
+		provider = "auto";
 	} else if (rawProvider === "glm") {
 		provider = "glm";
+	} else if (rawProvider === "workers-ai") {
+		provider = "workers-ai";
 	} else if (rawProvider === "disabled" || rawProvider === "off") {
 		provider = "disabled";
 	} else {
 		throw new Error(
-			`Invalid IMAGE_GEN_PROVIDER "${input.provider}": expected "workers-ai", "glm", or "disabled"`,
+			`Invalid IMAGE_GEN_PROVIDER "${input.provider}": expected "auto", "glm", "workers-ai", or "disabled"`,
 		);
 	}
 
@@ -459,15 +467,29 @@ export function resolveImageGenConfig(input: {
 	return {
 		provider,
 		workersAiModel,
-		workersAiSize: validateWorkersAiImageSize(
-			input.workersAiSize,
-			"WORKERS_AI_IMAGE_SIZE",
-			DEFAULT_WORKERS_AI_IMAGE_SIZE,
-		),
-		workersAiReadingSize: validateWorkersAiImageSize(
-			input.workersAiReadingSize,
-			"WORKERS_AI_READING_IMAGE_SIZE",
-			DEFAULT_WORKERS_AI_READING_IMAGE_SIZE,
-		),
+		workersAiSize: validateImageDimensions({
+			raw: input.workersAiSize,
+			envName: "WORKERS_AI_IMAGE_SIZE",
+			fallback: DEFAULT_WORKERS_AI_IMAGE_SIZE,
+			min: 256,
+			max: 1920,
+			step: 16,
+		}),
+		workersAiReadingSize: validateImageDimensions({
+			raw: input.workersAiReadingSize,
+			envName: "WORKERS_AI_READING_IMAGE_SIZE",
+			fallback: DEFAULT_WORKERS_AI_READING_IMAGE_SIZE,
+			min: 256,
+			max: 1920,
+			step: 16,
+		}),
+		glmReadingImageSize: validateImageDimensions({
+			raw: input.glmReadingImageSize,
+			envName: "GLM_READING_IMAGE_SIZE",
+			fallback: DEFAULT_GLM_READING_IMAGE_SIZE,
+			min: 512,
+			max: 2048,
+			step: 32,
+		}),
 	};
 }

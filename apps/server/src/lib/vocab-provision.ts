@@ -1,9 +1,11 @@
 import {
+	deserializeVocabParaphrasePairs,
 	deserializeVocabSynonyms,
 	type VocabPoolItem,
 	type VocabSessionCard,
 	type VocabSessionDeck,
 } from "@teacher-os/api/contracts";
+import { compareVocabDecksByLesson } from "@teacher-os/api/lib/vocab-sort";
 import {
 	classTable,
 	enrollment,
@@ -48,6 +50,7 @@ export interface EnsuredDeckSession {
 export interface AccessibleStudentDeck {
 	deckId: string;
 	title: string;
+	lessonNumber?: number | null;
 	classId: string | null;
 	className: string;
 	source: "class" | "suggested" | "library";
@@ -126,6 +129,7 @@ export async function loadStudentAccessibleDecks(
 			.select({
 				deckId: vocabDeck.id,
 				title: vocabDeck.title,
+				lessonNumber: vocabDeck.lessonNumber,
 				classId: vocabDeck.classId,
 				className: classTable.name,
 				groupId: vocabGroup.id,
@@ -160,6 +164,7 @@ export async function loadStudentAccessibleDecks(
 			.select({
 				deckId: vocabDeck.id,
 				title: vocabDeck.title,
+				lessonNumber: vocabDeck.lessonNumber,
 				classId: vocabDeck.classId,
 				groupId: vocabGroup.id,
 				groupName: vocabGroup.name,
@@ -227,6 +232,7 @@ export async function loadStudentAccessibleDecks(
 		byId.set(row.deckId, {
 			deckId: row.deckId,
 			title: row.title,
+			lessonNumber: row.lessonNumber ?? null,
 			classId: row.classId,
 			className: row.className,
 			source: "class",
@@ -241,6 +247,7 @@ export async function loadStudentAccessibleDecks(
 		byId.set(row.deckId, {
 			deckId: row.deckId,
 			title: row.title,
+			lessonNumber: row.lessonNumber ?? null,
 			classId: row.classId,
 			className: "",
 			source: "suggested",
@@ -256,6 +263,7 @@ export async function loadStudentAccessibleDecks(
 		byId.set(row.deckId, {
 			deckId: row.deckId,
 			title: row.title,
+			lessonNumber: null,
 			classId: null,
 			className: row.courseName,
 			source: "library",
@@ -272,10 +280,10 @@ export async function loadStudentAccessibleDecks(
 	}
 
 	return Array.from(byId.values()).sort((a, b) => {
+		const lessonCmp = compareVocabDecksByLesson(a, b);
+		if (lessonCmp !== 0) return lessonCmp;
 		const diff = a.createdAt.getTime() - b.createdAt.getTime();
 		if (diff !== 0) return diff;
-		const sortDiff = (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
-		if (sortDiff !== 0) return sortDiff;
 		return a.deckId.localeCompare(b.deckId);
 	});
 }
@@ -441,6 +449,7 @@ export async function ensureDeckCards(
 						imageKey: vocabWord.imageKey,
 						imageUrl: vocabWord.imageUrl,
 						synonyms: vocabWord.synonyms,
+						paraphrasePairs: vocabWord.paraphrasePairs,
 						level: vocabCard.level,
 						isWarning: vocabCard.isWarning,
 						state: vocabCard.state,
@@ -542,6 +551,7 @@ export async function ensureDeckCards(
 						(row.imageKey !== null && row.imageKey.trim().length > 0) ||
 						(row.imageUrl !== null && row.imageUrl.trim().length > 0),
 					synonyms: deserializeVocabSynonyms(row.synonyms),
+					paraphrasePairs: deserializeVocabParaphrasePairs(row.paraphrasePairs),
 					level: row.level,
 					isWarning: Boolean(row.isWarning),
 					state: row.state === "review" ? "review" : "new",
@@ -575,6 +585,7 @@ export async function ensureDeckCards(
 				sentenceEn: vocabLibraryWord.sentenceEn,
 				pictureUrl: vocabLibraryWord.pictureUrl,
 				audioUrl: vocabLibraryWord.audioUrl,
+				paraphrasePairs: vocabLibraryWord.paraphrasePairs,
 				level: vocabCard.level,
 				isWarning: vocabCard.isWarning,
 				state: vocabCard.state,
@@ -660,6 +671,7 @@ export async function ensureDeckCards(
 			hasAudio: row.audioUrl !== null && row.audioUrl.trim().length > 0,
 			hasImage: row.pictureUrl !== null && row.pictureUrl.trim().length > 0,
 			synonyms: [],
+			paraphrasePairs: deserializeVocabParaphrasePairs(row.paraphrasePairs),
 			level: row.level,
 			isWarning: Boolean(row.isWarning),
 			state: row.state === "review" ? "review" : "new",

@@ -18,6 +18,7 @@ import {
 	MaterialRequestError,
 	materialErrorMessage,
 	prepareMaterialUpload,
+	setClassMaterialPinned,
 	updateSessionMaterialCategory,
 	uploadClassMaterial,
 	uploadMaterialFile,
@@ -416,6 +417,28 @@ describe("material requests", () => {
 			/\/api\/classes\/cl-1\/materials\/m-3$/,
 		);
 		expect(detachMock.mock.calls[0]?.[1]?.method).toBe("DELETE");
+
+		const pinMock = stubFetch(200, { item: { id: "m-1", pinned: true } });
+		const pinned = await setClassMaterialPinned("cl-1", "m-1", true);
+		expect(pinned).toEqual({ id: "m-1", pinned: true });
+		expect(String(pinMock.mock.calls[0]?.[0])).toMatch(
+			/\/api\/classes\/cl-1\/materials\/m-1$/,
+		);
+		expect(pinMock.mock.calls[0]?.[1]?.method).toBe("PATCH");
+		expect(pinMock.mock.calls[0]?.[1]?.credentials).toBe("include");
+		expect(pinMock.mock.calls[0]?.[1]?.headers).toEqual({
+			"content-type": "application/json",
+		});
+		expect(pinMock.mock.calls[0]?.[1]?.body).toBe(
+			JSON.stringify({ pinned: true }),
+		);
+
+		const unpinMock = stubFetch(200, { item: { id: "m-1", pinned: false } });
+		const unpinned = await setClassMaterialPinned("cl-1", "m-1", false);
+		expect(unpinned).toEqual({ id: "m-1", pinned: false });
+		expect(unpinMock.mock.calls[0]?.[1]?.body).toBe(
+			JSON.stringify({ pinned: false }),
+		);
 	});
 });
 

@@ -28,6 +28,13 @@ const DISALLOWED_ACTIVE_IMAGE_MIMES = new Set([
 	"text/javascript",
 	"application/javascript",
 ]);
+// MIME thực sự nguy hiểm — từ chối ngay không retry; HTML/XML/text 200 từ CDN
+// thường là trang stub khi file đang lan truyền và sẽ được retry có giới hạn.
+const HARD_DISALLOWED_ACTIVE_MIMES = new Set([
+	"image/svg+xml",
+	"text/javascript",
+	"application/javascript",
+]);
 const RETRYABLE_DOWNLOAD_HTTP_STATUSES = new Set([
 	404, 408, 429, 500, 502, 503, 504,
 ]);
@@ -387,6 +394,10 @@ function redactKey(text: string, apiKey: string): string {
 	return text.split(apiKey).join("[REDACTED]");
 }
 
+export function redactUrlQuery(text: string): string {
+	return text.replace(/\?[^\s"'<>)]+/g, "?[REDACTED]");
+}
+
 function parseRetryAfterMs(rawHeader: string | null): number | undefined {
 	const trimmed = rawHeader?.trim();
 	if (!trimmed) return undefined;
@@ -436,6 +447,7 @@ function classifyGlmError(
 
 	if (
 		status === 429 ||
+		codeStr === "1113" ||
 		codeStr === "1302" ||
 		codeStr === "1303" ||
 		/rate.?limit|too many requests|quota/i.test(combined)
@@ -634,20 +646,50 @@ async function downloadGeneratedImageAttempt(opts: {
 			const reader = finalResponse.body.getReader();
 			const chunks: Uint8Array[] = [];
 			let total = 0;
-			while (true) {
-				const { done, value } = await reader.read();
-				if (done) break;
-				if (value && value.byteLength > 0) {
-					total += value.byteLength;
-					if (total > opts.maxBytes) {
-						await reader.cancel("payload too large").catch(() => undefined);
-						throw new GlmVocabImageError(
-							VOCAB_ERROR_CODES.IMAGE_GEN_FAILED,
-							`Generated image exceeds ${opts.maxBytes} bytes limit`,
+			try {
+				while (true) {
+					if (timeout.didTimeout()) {
+						await reader.cancel("timeout").catch(() => undefined);
+						throw new RetryableDownloadError(
+							new GlmVocabImageError(
+								VOCAB_ERROR_CODES.IMAGE_GEN_TIMEOUT,
+								"Timed out while downloading generated image",
+							),
 						);
 					}
-					chunks.push(value);
+					if (opts.callerSignal?.aborted) {
+						await reader.cancel("aborted").catch(() => undefined);
+						throw opts.callerSignal.reason ?? new Error("aborted");
+					}
+					const { done, value } = await reader.read();
+					if (timeout.didTimeout()) {
+						if (!done) await reader.cancel("timeout").catch(() => undefined);
+						throw new RetryableDownloadError(
+							new GlmVocabImageError(
+								VOCAB_ERROR_CODES.IMAGE_GEN_TIMEOUT,
+								"Timed out while downloading generated image",
+							),
+						);
+					}
+					if (opts.callerSignal?.aborted) {
+						if (!done) await reader.cancel("aborted").catch(() => undefined);
+						throw opts.callerSignal.reason ?? new Error("aborted");
+					}
+					if (done) break;
+					if (value && value.byteLength > 0) {
+						total += value.byteLength;
+						if (total > opts.maxBytes) {
+							await reader.cancel("payload too large").catch(() => undefined);
+							throw new GlmVocabImageError(
+								VOCAB_ERROR_CODES.IMAGE_GEN_FAILED,
+								`Generated image exceeds ${opts.maxBytes} bytes limit`,
+							);
+						}
+						chunks.push(value);
+					}
 				}
+			} finally {
+				reader.releaseLock();
 			}
 			bytes = new Uint8Array(total);
 			let offset = 0;
@@ -658,21 +700,35 @@ async function downloadGeneratedImageAttempt(opts: {
 		} else {
 			bytes = new Uint8Array(await finalResponse.arrayBuffer());
 		}
-		if (bytes.byteLength === 0 || bytes.byteLength > opts.maxBytes) {
+		if (bytes.byteLength === 0) {
+			throw new RetryableDownloadError(
+				new GlmVocabImageError(
+					VOCAB_ERROR_CODES.IMAGE_GEN_FAILED,
+					"Generated image size 0 is invalid",
+				),
+			);
+		}
+		if (bytes.byteLength > opts.maxBytes) {
 			throw new GlmVocabImageError(
 				VOCAB_ERROR_CODES.IMAGE_GEN_FAILED,
-				`Generated image size ${bytes.byteLength} is invalid`,
+				`Generated image size ${bytes.byteLength} exceeds ${opts.maxBytes} bytes limit`,
 			);
 		}
 
 		const rawContentType = finalResponse.headers.get("content-type");
 		const contentType = detectVocabImageMime(bytes, rawContentType);
 		if (!contentType) {
-			const ctLabel = rawContentType?.split(";")[0]?.trim() || "none";
-			throw new GlmVocabImageError(
+			const trimmedType =
+				rawContentType?.split(";")[0]?.trim().toLowerCase() ?? "";
+			const ctLabel = trimmedType || "none";
+			const err = new GlmVocabImageError(
 				VOCAB_ERROR_CODES.IMAGE_GEN_FAILED,
 				`Generated image content type or magic bytes are unsupported (contentType=${ctLabel}, bytes=${bytes.byteLength}, magic=${formatMagicHexPrefix(bytes)})`,
 			);
+			if (HARD_DISALLOWED_ACTIVE_MIMES.has(trimmedType)) {
+				throw err;
+			}
+			throw new RetryableDownloadError(err);
 		}
 
 		return { bytes, contentType };
@@ -690,10 +746,14 @@ async function downloadGeneratedImageAttempt(opts: {
 		if (opts.callerSignal?.aborted) {
 			throw error;
 		}
+		const safeHost = getSafeHostForLog(currentUrl);
+		const rawMsg = error instanceof Error ? error.message : String(error);
+		const detail =
+			truncateClean(redactUrlQuery(rawMsg), 180) || "unknown error";
 		throw new RetryableDownloadError(
 			new GlmVocabImageError(
 				VOCAB_ERROR_CODES.IMAGE_GEN_FAILED,
-				"Failed to download generated image",
+				`Failed to download generated image (host=${safeHost}): ${detail}`,
 			),
 		);
 	} finally {
