@@ -1,12 +1,17 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
 import { createClient } from "@libsql/client";
 import { describe, expect, test } from "vitest";
-import { parseArgs } from "../../scripts/seed-wiktionary-vi";
+import {
+	parseArgs,
+	runSeedWiktionaryViCli,
+} from "../../scripts/seed-wiktionary-vi";
 import {
 	CANONICAL_VERIFY_WORDS,
+	createD1RestWiktionaryRunner,
 	createLibsqlWiktionaryRunner,
 	ensureWiktionaryViSeeded,
 	extractWiktionaryViEntries,
@@ -334,5 +339,280 @@ describe("wiktionary-vi ETL & seed pipeline", () => {
 		]);
 		expect(validProd.mode).toBe("apply");
 		expect(validProd.publicLogs).toBe(true);
+	});
+
+	test("runSeedWiktionaryViCli executes read-only dry-run, masks dbId, and redacts DB names/UUIDs in --public-logs errors", async () => {
+		const fixtureDataset: WiktionaryViDataset = {
+			manifest: {
+				source: "kaikki-vi",
+				license: "CC BY-SA 4.0",
+				sourceUrl:
+					"https://kaikki.org/dictionary/downloads/vi/vi-extract.jsonl.gz",
+				generatedAt: "2026-12-13T00:00:00.000Z",
+				entryCount: 1,
+				sha256: "c".repeat(64),
+				sourceVersion: "kaikki-vi-cccccccccccc",
+			},
+			entries: [
+				{
+					word: "create",
+					phonetic: "/kɹiˈeɪt/",
+					translation: "Tạo ra.",
+					payload: {
+						meanings: [
+							{
+								partOfSpeech: "verb",
+								definitions: [{ definition: "Tạo ra." }],
+							},
+						],
+						examples: [],
+					},
+				},
+			],
+		};
+
+		const prodDbId = "11111111-2222-3333-4444-555555555555";
+		const prodDbName = "teacher-os-database-prod-abcdefghijklmnop";
+		const sqlQueries: string[] = [];
+		const stdoutChunks: string[] = [];
+
+		const dryRunFetch: typeof fetch = async (input, init) => {
+			const url = String(input);
+			if (url.includes("/d1/database?")) {
+				return new Response(
+					JSON.stringify({
+						success: true,
+						result: [{ uuid: prodDbId, name: prodDbName }],
+						result_info: { total_pages: 1 },
+					}),
+					{ status: 200, headers: { "content-type": "application/json" } },
+				);
+			}
+			const body = JSON.parse(String(init?.body ?? "{}")) as { sql?: string };
+			const sql = body.sql ?? "";
+			sqlQueries.push(sql);
+			if (sql.includes("'organization'")) {
+				return new Response(
+					JSON.stringify({
+						success: true,
+						result: [
+							{
+								success: true,
+								results: [
+									{ name: "organization" },
+									{ name: "vocab_group" },
+									{ name: "vocab_deck" },
+									{ name: "vocab_word" },
+								],
+							},
+						],
+					}),
+					{ status: 200 },
+				);
+			}
+			if (sql.includes("name='dictionary_vi_entry'")) {
+				return new Response(
+					JSON.stringify({
+						success: true,
+						result: [
+							{ success: true, results: [{ name: "dictionary_vi_entry" }] },
+						],
+					}),
+					{ status: 200 },
+				);
+			}
+			if (sql.includes("COUNT(*)")) {
+				return new Response(
+					JSON.stringify({
+						success: true,
+						result: [
+							{
+								success: true,
+								results: [
+									{
+										cnt: 1,
+										min_ver: "kaikki-vi-cccccccccccc",
+										max_ver: "kaikki-vi-cccccccccccc",
+									},
+								],
+							},
+						],
+					}),
+					{ status: 200 },
+				);
+			}
+			return new Response(
+				JSON.stringify({
+					success: true,
+					result: [
+						{
+							success: true,
+							results: [
+								{
+									word: "create",
+									translation: "Tạo ra.",
+									payload_json: JSON.stringify(
+										fixtureDataset.entries[0]?.payload,
+									),
+									source_version: "kaikki-vi-cccccccccccc",
+								},
+							],
+						},
+					],
+				}),
+				{ status: 200 },
+			);
+		};
+
+		await runSeedWiktionaryViCli(
+			["--d1", "--d1-stage", "prod", "--public-logs"],
+			{
+				env: {
+					CLOUDFLARE_ACCOUNT_ID: "cf-acct-secret-id",
+					CLOUDFLARE_API_TOKEN: "cf-api-secret-token",
+					GITHUB_ACTIONS: "true",
+				},
+				fetchImpl: dryRunFetch,
+				writeStdout: (chunk) => stdoutChunks.push(chunk),
+				dataset: fixtureDataset,
+			},
+		);
+
+		const stdoutText = stdoutChunks.join("");
+		expect(stdoutText).toContain(`::add-mask::${prodDbId}`);
+		expect(stdoutText).toContain("DRY-RUN on d1:prod:");
+		expect(stdoutText).not.toContain(prodDbName);
+		expect(
+			sqlQueries.every((q) => q.trimStart().toUpperCase().startsWith("SELECT")),
+		).toBe(true);
+
+		// Error path in resolveVocabD1Database with --public-logs must redact DB names, UUIDs, accountId & token
+		const secondProdId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+		const secondProdName = "teacher-os-database-prod-zzzzzzzzzzzzzzzz";
+		const multiDbFetch: typeof fetch = async () =>
+			new Response(
+				JSON.stringify({
+					success: true,
+					result: [
+						{ uuid: prodDbId, name: prodDbName },
+						{ uuid: secondProdId, name: secondProdName },
+					],
+					result_info: { total_pages: 1 },
+				}),
+				{ status: 200 },
+			);
+
+		let caughtMessage = "";
+		try {
+			await runSeedWiktionaryViCli(
+				["--d1", "--d1-stage", "prod", "--public-logs"],
+				{
+					env: {
+						CLOUDFLARE_ACCOUNT_ID: "cf-acct-secret-id",
+						CLOUDFLARE_API_TOKEN: "cf-api-secret-token",
+					},
+					fetchImpl: multiDbFetch,
+					writeStdout: () => {},
+					dataset: fixtureDataset,
+				},
+			);
+		} catch (err) {
+			caughtMessage = err instanceof Error ? err.message : String(err);
+		}
+		expect(caughtMessage).toContain("[REDACTED_DB]");
+		expect(caughtMessage).not.toContain(prodDbName);
+		expect(caughtMessage).not.toContain(secondProdName);
+		expect(caughtMessage).not.toContain(prodDbId);
+		expect(caughtMessage).not.toContain(secondProdId);
+		expect(caughtMessage).not.toContain("cf-acct-secret-id");
+		expect(caughtMessage).not.toContain("cf-api-secret-token");
+
+		// Missing dictionary_vi_entry table on local SQLite fails cleanly
+		const tempDir = mkdtempSync(join(tmpdir(), "wikt-cli-test-"));
+		const sqlitePath = join(tempDir, "empty.sqlite");
+		try {
+			const c = createClient({ url: `file:${sqlitePath}` });
+			await c.execute("CREATE TABLE other (id TEXT PRIMARY KEY)");
+			c.close();
+			await expect(
+				runSeedWiktionaryViCli(["--file", sqlitePath], {
+					writeStdout: () => {},
+					dataset: fixtureDataset,
+				}),
+			).rejects.toThrow(/migration 0133 not applied/);
+		} finally {
+			rmSync(tempDir, { recursive: true, force: true });
+		}
+	});
+
+	test("createD1RestWiktionaryRunner retries transient 429/503 and fails immediately on 403", async () => {
+		let retryCalls = 0;
+		const retryRunner = createD1RestWiktionaryRunner({
+			accountId: "acct-1",
+			databaseId: "db-1111",
+			apiToken: "token-secret-xyz",
+			retryDelayMs: 0,
+			fetchImpl: async () => {
+				retryCalls += 1;
+				if (retryCalls <= 2) {
+					return new Response(
+						JSON.stringify({
+							success: false,
+							errors: [{ message: "rate limited" }],
+						}),
+						{ status: 429 },
+					);
+				}
+				if (retryCalls === 3) {
+					return new Response(
+						JSON.stringify({
+							success: false,
+							errors: [{ message: "upstream busy" }],
+						}),
+						{ status: 503 },
+					);
+				}
+				return new Response(
+					JSON.stringify({
+						success: true,
+						result: [{ success: true, results: [{ ok: 1 }] }],
+					}),
+					{ status: 200 },
+				);
+			},
+		});
+
+		const rows = await retryRunner.queryRows("SELECT 1 AS ok;");
+		expect(rows).toEqual([{ ok: 1 }]);
+		expect(retryCalls).toBe(4);
+
+		let forbiddenCalls = 0;
+		const forbiddenRunner = createD1RestWiktionaryRunner({
+			accountId: "acct-1",
+			databaseId: "db-1111",
+			apiToken: "token-secret-xyz",
+			retryDelayMs: 0,
+			fetchImpl: async () => {
+				forbiddenCalls += 1;
+				return new Response(
+					JSON.stringify({
+						success: false,
+						errors: [{ message: "forbidden for token-secret-xyz on db-1111" }],
+					}),
+					{ status: 403 },
+				);
+			},
+		});
+
+		let forbiddenMsg = "";
+		try {
+			await forbiddenRunner.queryRows("SELECT 1;");
+		} catch (err) {
+			forbiddenMsg = err instanceof Error ? err.message : String(err);
+		}
+		expect(forbiddenCalls).toBe(1);
+		expect(forbiddenMsg).toContain("403");
+		expect(forbiddenMsg).not.toContain("token-secret-xyz");
+		expect(forbiddenMsg).not.toContain("db-1111");
 	});
 });

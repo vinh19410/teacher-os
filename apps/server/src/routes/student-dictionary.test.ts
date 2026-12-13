@@ -429,12 +429,54 @@ describe("student dictionary API (GET /api/student/dictionary)", () => {
 		);
 		expect(upgradeBody.source).toBe("wiktionary_vi");
 		expect(upgradeBody.translation).toBe("Ở đâu cũng có; phổ biến.");
+
+		// Malformed payload_json with valid translation still returns 200 wiktionary_vi safely
+		await db.insert(schema.dictionaryViEntry).values({
+			word: "corruptwithvi",
+			phonetic: null,
+			translation: "Nghĩa tiếng Việt hợp lệ.",
+			payloadJson: "not-json",
+			sourceVersion: "kaikki-vi-test0001",
+			updatedAt: clockMs,
+		});
+		const corruptWithViRes = await app.request(
+			"/api/student/dictionary?word=corruptwithvi",
+			{ headers: headersFor("student1") },
+		);
+		expect(corruptWithViRes.status).toBe(200);
+		const corruptWithViBody = dictionaryLookupResponseSchema.parse(
+			await corruptWithViRes.json(),
+		);
+		expect(corruptWithViBody.source).toBe("wiktionary_vi");
+		expect(corruptWithViBody.translation).toBe("Nghĩa tiếng Việt hợp lệ.");
+		expect(corruptWithViBody.meanings).toEqual([]);
+		expect(corruptWithViBody.examples).toEqual([]);
+
+		// Malformed payload_json AND blank translation falls through cleanly to Tier 3/4 without 500
+		await db.insert(schema.dictionaryViEntry).values({
+			word: "well-known",
+			phonetic: null,
+			translation: "   ",
+			payloadJson: "not-json",
+			sourceVersion: "kaikki-vi-test0001",
+			updatedAt: clockMs,
+		});
+		const fallthroughRes = await app.request(
+			"/api/student/dictionary?word=well-known",
+			{ headers: headersFor("student1") },
+		);
+		expect(fallthroughRes.status).toBe(200);
+		const fallthroughBody = dictionaryLookupResponseSchema.parse(
+			await fallthroughRes.json(),
+		);
+		expect(fallthroughBody.source).toBe("upstream");
+		expect(fakeUpstream.calls).toEqual(["well-known"]);
 	});
 
-	test("Tier 2 & Tier 3 waterfall caches positive (30d) & negative (24h) results and does not cache upstream timeout", async () => {
+	test("Tier 3 & Tier 4 waterfall caches positive (30d) & negative (24h) results and does not cache upstream timeout", async () => {
 		fakeUpstream.calls.length = 0;
 
-		// Miss -> Tier 3 upstream
+		// Miss -> Tier 4 upstream
 		const first = await app.request("/api/student/dictionary?word=Resilient", {
 			headers: headersFor("student1"),
 		});
@@ -445,7 +487,7 @@ describe("student dictionary API (GET /api/student/dictionary)", () => {
 		expect(firstBody.audioUrl).toBeNull();
 		expect(fakeUpstream.calls).toEqual(["resilient"]);
 
-		// Second call -> Tier 2 cache hit (0 extra upstream calls)
+		// Second call -> Tier 3 cache hit (0 extra upstream calls)
 		const second = await app.request("/api/student/dictionary?word=resilient", {
 			headers: headersFor("student1"),
 		});

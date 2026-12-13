@@ -27,9 +27,28 @@ import {
 	loadWiktionaryViSeedData,
 	resolveVocabD1Database,
 	verifyWiktionaryViSeed,
+	type WiktionaryViDataset,
 	type WiktionaryViSqlRunner,
 	type WiktionaryViVerifyResult,
 } from "../src/seed/wiktionary-vi";
+
+const PUBLIC_D1_NAME_RE = /teacher-os-database-[a-z0-9-]+/gi;
+const PUBLIC_UUID_RE =
+	/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+
+export function sanitizePublicError(
+	message: string,
+	secrets: readonly string[],
+	publicLogs: boolean,
+): string {
+	let output = redactSensitive(message, secrets);
+	if (publicLogs) {
+		output = output
+			.replace(PUBLIC_D1_NAME_RE, "[REDACTED_DB]")
+			.replace(PUBLIC_UUID_RE, "[REDACTED_UUID]");
+	}
+	return output;
+}
 
 export type SeedWiktionaryMode = "dry-run" | "apply";
 export type SeedWiktionaryStage = "staging" | "prod";
@@ -224,6 +243,7 @@ export async function runSeedWiktionaryViCli(
 		writeStdout?: (chunk: string) => void;
 		timeoutMs?: number;
 		retryDelayMs?: number;
+		dataset?: WiktionaryViDataset;
 	},
 ): Promise<void> {
 	const write =
@@ -239,77 +259,81 @@ export async function runSeedWiktionaryViCli(
 	const timeoutMs = deps?.timeoutMs ?? 25_000;
 	const retryDelayMs = deps?.retryDelayMs ?? 1_000;
 
-	const dataset = loadWiktionaryViSeedData(
-		args.dataDir ? resolve(args.dataDir) : undefined,
-	);
+	const dataset =
+		deps?.dataset ??
+		loadWiktionaryViSeedData(args.dataDir ? resolve(args.dataDir) : undefined);
 	write(
 		`[wiktionary-vi-seed] Loaded snapshot ${dataset.manifest.sourceVersion} (${dataset.manifest.entryCount} entries, license=${dataset.manifest.license})\n`,
 	);
 
-	let runner: WiktionaryViSqlRunner;
 	let closeClient: (() => void) | undefined;
-	let targetLabel: string;
 	const secretsToRedact: string[] = [];
 
-	if (args.filePath) {
-		const absPath = resolve(args.filePath);
-		const client = createClient({ url: pathToFileURL(absPath).toString() });
-		closeClient = () => client.close();
-		runner = createLibsqlWiktionaryRunner(client);
-		targetLabel = args.publicLogs ? "sqlite" : absPath;
-	} else {
-		const accountId = env.CLOUDFLARE_ACCOUNT_ID?.trim();
-		const apiToken = env.CLOUDFLARE_API_TOKEN?.trim();
-		if (!accountId || !apiToken) {
-			throw new Error(
-				"Missing required environment variables for --d1: CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN",
-			);
-		}
-		secretsToRedact.push(accountId, apiToken);
-
-		const explicitDbId =
-			args.d1Stage === "prod"
-				? (env.PROD_D1_DATABASE_ID ?? env.D1_DATABASE_ID)
-				: (env.STAGING_D1_DATABASE_ID ?? env.D1_DATABASE_ID);
-
-		const targetDb = await resolveVocabD1Database({
-			stage: args.d1Stage,
-			accountId,
-			apiToken,
-			explicitDatabaseId: explicitDbId,
-			fetchImpl,
-			timeoutMs,
-		});
-		secretsToRedact.push(targetDb.id);
-		if (args.publicLogs) {
-			secretsToRedact.push(targetDb.name);
-		}
-
-		if (env.GITHUB_ACTIONS === "true") {
-			const safeMaskId = targetDb.id.replace(/[\r\n]/g, "");
-			if (safeMaskId.length > 0) {
-				write(`::add-mask::${safeMaskId}\n`);
-			}
-		}
-
-		targetLabel = args.publicLogs
-			? `d1:${args.d1Stage}`
-			: `d1:${args.d1Stage}:${targetDb.name}`;
-		write(
-			`[wiktionary-vi-seed] Verified target ${targetLabel} (mode=${args.mode})\n`,
-		);
-
-		runner = createD1RestWiktionaryRunner({
-			accountId,
-			databaseId: targetDb.id,
-			apiToken,
-			fetchImpl,
-			timeoutMs,
-			retryDelayMs,
-		});
-	}
-
 	try {
+		let runner: WiktionaryViSqlRunner;
+		let targetLabel: string;
+
+		if (args.filePath) {
+			const absPath = resolve(args.filePath);
+			const client = createClient({ url: pathToFileURL(absPath).toString() });
+			closeClient = () => client.close();
+			runner = createLibsqlWiktionaryRunner(client);
+			targetLabel = args.publicLogs ? "sqlite" : absPath;
+		} else {
+			const accountId = env.CLOUDFLARE_ACCOUNT_ID?.trim();
+			const apiToken = env.CLOUDFLARE_API_TOKEN?.trim();
+			if (!accountId || !apiToken) {
+				throw new Error(
+					"Missing required environment variables for --d1: CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN",
+				);
+			}
+			secretsToRedact.push(accountId, apiToken);
+
+			const explicitDbId =
+				args.d1Stage === "prod"
+					? (env.PROD_D1_DATABASE_ID ?? env.D1_DATABASE_ID)
+					: (env.STAGING_D1_DATABASE_ID ?? env.D1_DATABASE_ID);
+			if (explicitDbId?.trim()) {
+				secretsToRedact.push(explicitDbId.trim());
+			}
+
+			const targetDb = await resolveVocabD1Database({
+				stage: args.d1Stage,
+				accountId,
+				apiToken,
+				explicitDatabaseId: explicitDbId,
+				fetchImpl,
+				timeoutMs,
+			});
+			secretsToRedact.push(targetDb.id);
+			if (args.publicLogs) {
+				secretsToRedact.push(targetDb.name);
+			}
+
+			if (env.GITHUB_ACTIONS === "true") {
+				const safeMaskId = targetDb.id.replace(/[\r\n]/g, "");
+				if (safeMaskId.length > 0) {
+					write(`::add-mask::${safeMaskId}\n`);
+				}
+			}
+
+			targetLabel = args.publicLogs
+				? `d1:${args.d1Stage}`
+				: `d1:${args.d1Stage}:${targetDb.name}`;
+			write(
+				`[wiktionary-vi-seed] Verified target ${targetLabel} (mode=${args.mode})\n`,
+			);
+
+			runner = createD1RestWiktionaryRunner({
+				accountId,
+				databaseId: targetDb.id,
+				apiToken,
+				fetchImpl,
+				timeoutMs,
+				retryDelayMs,
+			});
+		}
+
 		await assertDictionaryViTableReady(runner, targetLabel);
 
 		if (args.mode === "dry-run") {
@@ -359,7 +383,7 @@ export async function runSeedWiktionaryViCli(
 		}
 	} catch (err) {
 		const msg = err instanceof Error ? err.message : String(err);
-		throw new Error(redactSensitive(msg, secretsToRedact));
+		throw new Error(sanitizePublicError(msg, secretsToRedact, args.publicLogs));
 	} finally {
 		closeClient?.();
 	}
