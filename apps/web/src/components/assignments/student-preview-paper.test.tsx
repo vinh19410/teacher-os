@@ -476,3 +476,38 @@ describe("StudentPreviewPaper — omits metadata tag row below questions", () =>
 		expect(html).not.toContain("Có hướng dẫn thêm");
 	});
 });
+
+describe("StudentPreviewPaper — Inline Word Bank chips for Vocabulary & Writing", () => {
+	it("renders Vocabulary Gap-fill Word Bank chips instead of squished Chunks line", () => {
+		const html = renderToStaticMarkup(
+			<StudentPreviewPaper
+				{...base({
+					skill: "vocabulary",
+					part: "v1",
+					type: "gap",
+					title: "Lesson 1 · Housing Vocabulary",
+					passage: "",
+					intro: [
+						"1.1 Complete each sentence with a suitable chunk from the Word Bank. Change the verb form if necessary.",
+						"Chunks: live in a large house / an apartment · share the rent and other expenses · be really close to my office · available facilities and services · be an ideal place to focus on my work · expand the dining area · a common space for family members to gather · be aesthetically pleasing · get in touch with the natural world · get a chance to do something",
+					].join("\n"),
+					items: [
+						{
+							...emptyItem("gap"),
+							stem: "1. My flatmate and I ____ every month — we pay half each.",
+						},
+					],
+				})}
+			/>,
+		);
+
+		expect(html).toContain('data-testid="word-bank-card"');
+		expect(html).toContain("10 cụm");
+		expect(html).toContain("live in a large house / an apartment");
+		expect(html).toContain("get a chance to do something");
+		expect(html).toContain(
+			"1.1 Complete each sentence with a suitable chunk from the Word Bank.",
+		);
+		expect(html).not.toContain("Chunks: live in a large house");
+	});
+});

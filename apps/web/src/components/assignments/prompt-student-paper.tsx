@@ -1,11 +1,17 @@
 import { optionBankKindFor } from "@teacher-os/api/contracts";
-import { parseSpeakingGuidance } from "@teacher-os/api/lib/speaking-word-bank";
+import {
+	extractInlineWordBank,
+	parseSpeakingGuidance,
+} from "@teacher-os/api/lib/speaking-word-bank";
 import { htmlToPlainText, isEmptyRichText } from "@teacher-os/api/rich-text";
 import { ClozeStemText } from "@teacher-os/ui/components/assignments/cloze-stem";
 import { OptionBankList } from "@teacher-os/ui/components/assignments/option-bank-list";
 import { PinOverlay } from "@teacher-os/ui/components/assignments/pin-overlay";
 import { RichTextBody } from "@teacher-os/ui/components/assignments/rich-text-body";
-import { SpeakingWordBankCard } from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
+import {
+	SpeakingWordBankCard,
+	WordBankCard,
+} from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
 import { ReadingIllustrationFigure } from "@teacher-os/ui/components/quiz/reading-illustration-figure";
 import {
 	resolveAssignmentImageSrc,
@@ -41,6 +47,24 @@ export function PromptStudentPaper({
 	const part = partOf(skillId, partId);
 	const isAuto = isAutoSkill(skillId);
 	const isSpeakingPart2 = skillId === "speaking" && partId === "part2";
+	const introWordBank = isAuto
+		? extractInlineWordBank(prompt.intro ?? "")
+		: null;
+	const visibleIntro = introWordBank
+		? introWordBank.visibleText
+		: (prompt.intro ?? "");
+	const passageWordBank =
+		skillId === "grammar" || skillId === "vocabulary"
+			? extractInlineWordBank(prompt.passage ?? "")
+			: null;
+	const visiblePassage = passageWordBank
+		? passageWordBank.visibleText
+		: (prompt.passage ?? "");
+	const writingPromptWordBank =
+		skillId === "writing" ? extractInlineWordBank(prompt.prompt) : null;
+	const visibleWritingPrompt = writingPromptWordBank
+		? writingPromptWordBank.visibleText
+		: prompt.prompt;
 	const speakingGuidance =
 		skillId === "speaking"
 			? parseSpeakingGuidance({
@@ -120,11 +144,22 @@ export function PromptStudentPaper({
 				)}
 
 				{(skillId === "grammar" || skillId === "vocabulary") &&
-					!isEmptyRichText(prompt.passage ?? "") && (
-						<RichTextBody
-							text={prompt.passage ?? ""}
-							className="text-foreground text-sm leading-[1.65]"
-						/>
+					(!isEmptyRichText(visiblePassage) ||
+						(passageWordBank?.chunks.length ?? 0) > 0) && (
+						<>
+							{!isEmptyRichText(visiblePassage) && (
+								<RichTextBody
+									text={visiblePassage}
+									className="text-foreground text-sm leading-[1.65]"
+								/>
+							)}
+							{passageWordBank && passageWordBank.chunks.length > 0 && (
+								<WordBankCard
+									chunks={passageWordBank.chunks}
+									subtitle={passageWordBank.subtitle || undefined}
+								/>
+							)}
+						</>
 					)}
 
 				{diagramImageUrl &&
@@ -150,10 +185,16 @@ export function PromptStudentPaper({
 
 				{isAuto && (
 					<div className="flex flex-col gap-2">
-						{!isEmptyRichText(prompt.intro ?? "") && (
+						{!isEmptyRichText(visibleIntro) && (
 							<RichTextBody
-								text={prompt.intro ?? ""}
+								text={visibleIntro}
 								className="text-muted-foreground text-xs"
+							/>
+						)}
+						{introWordBank && introWordBank.chunks.length > 0 && (
+							<WordBankCard
+								chunks={introWordBank.chunks}
+								subtitle={introWordBank.subtitle || undefined}
 							/>
 						)}
 						{bankKind && <OptionBankList bank={bank} kind={bankKind} />}
@@ -257,11 +298,27 @@ export function PromptStudentPaper({
 							</p>
 						) : (
 							<>
-								<RichTextBody
-									text={prompt.prompt}
-									legacyWhitespace="pre-wrap"
-									className="text-foreground text-sm leading-[1.65]"
-								/>
+								{!isEmptyRichText(
+									skillId === "writing" ? visibleWritingPrompt : prompt.prompt,
+								) && (
+									<RichTextBody
+										text={
+											skillId === "writing"
+												? visibleWritingPrompt
+												: prompt.prompt
+										}
+										legacyWhitespace="pre-wrap"
+										className="text-foreground text-sm leading-[1.65]"
+									/>
+								)}
+								{writingPromptWordBank &&
+									writingPromptWordBank.chunks.length > 0 && (
+										<WordBankCard
+											chunks={writingPromptWordBank.chunks}
+											subtitle={writingPromptWordBank.subtitle || undefined}
+											className="mt-2.5"
+										/>
+									)}
 								{skillId === "writing" && (
 									<p className="mt-2 text-muted-foreground text-xs tabular-nums">
 										{wordCount(htmlToPlainText(prompt.prompt))} từ

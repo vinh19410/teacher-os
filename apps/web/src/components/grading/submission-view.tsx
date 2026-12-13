@@ -5,10 +5,17 @@ import {
 	WRITING_MIN_WORDS,
 } from "@teacher-os/api/contracts";
 import { formatMediaSize } from "@teacher-os/api/lib/quiz-media";
-import { parseSpeakingGuidance } from "@teacher-os/api/lib/speaking-word-bank";
+import {
+	extractInlineWordBank,
+	parseSpeakingGuidance,
+} from "@teacher-os/api/lib/speaking-word-bank";
 import { countWords } from "@teacher-os/api/lib/word-count";
+import { isEmptyRichText } from "@teacher-os/api/rich-text";
 import { RichTextBody } from "@teacher-os/ui/components/assignments/rich-text-body";
-import { SpeakingWordBankCard } from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
+import {
+	SpeakingWordBankCard,
+	WordBankCard,
+} from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
 import { EssayWithHighlights } from "@teacher-os/ui/components/quiz/essay-with-highlights";
 import { ChevronDown, ChevronUp, FileText, ZoomIn } from "lucide-react";
 import { useState } from "react";
@@ -164,6 +171,10 @@ export function SubmissionView({
 									const imageAlt = hasMultipleParts
 										? `Hình minh hoạ đề ${partLabel}`
 										: "Hình minh hoạ đề Task 1";
+									const promptWordBank = extractInlineWordBank(partItem.prompt);
+									const hasVisiblePrompt =
+										promptWordBank.visibleText.trim() !== "" &&
+										!isEmptyRichText(promptWordBank.visibleText);
 									return (
 										<div
 											key={`${partItem.part}-${idx}`}
@@ -184,8 +195,14 @@ export function SubmissionView({
 													)}
 												</div>
 											)}
-											{partItem.prompt.trim() !== "" && (
-												<RichTextBody text={partItem.prompt} />
+											{hasVisiblePrompt && (
+												<RichTextBody text={promptWordBank.visibleText} />
+											)}
+											{promptWordBank.chunks.length > 0 && (
+												<WordBankCard
+													chunks={promptWordBank.chunks}
+													subtitle={promptWordBank.subtitle || undefined}
+												/>
 											)}
 											{hasValidImage && (
 												<button

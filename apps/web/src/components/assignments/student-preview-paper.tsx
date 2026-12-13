@@ -1,11 +1,17 @@
 import type { AssignmentWritingSection } from "@teacher-os/api/contracts";
-import { parseSpeakingGuidance } from "@teacher-os/api/lib/speaking-word-bank";
+import {
+	extractInlineWordBank,
+	parseSpeakingGuidance,
+} from "@teacher-os/api/lib/speaking-word-bank";
 import { htmlToPlainText, isEmptyRichText } from "@teacher-os/api/rich-text";
 import { ClozeStemText } from "@teacher-os/ui/components/assignments/cloze-stem";
 import { OptionBankList } from "@teacher-os/ui/components/assignments/option-bank-list";
 import { PinOverlay } from "@teacher-os/ui/components/assignments/pin-overlay";
 import { RichTextBody } from "@teacher-os/ui/components/assignments/rich-text-body";
-import { SpeakingWordBankCard } from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
+import {
+	SpeakingWordBankCard,
+	WordBankCard,
+} from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
 import { ReadingIllustrationFigure } from "@teacher-os/ui/components/quiz/reading-illustration-figure";
 import {
 	resolveAssignmentImageSrc,
@@ -51,6 +57,24 @@ export function StudentPreviewPaper(props: {
 	const typeId = props.type ?? props.genre ?? "";
 	const part = partOf(skillId, partId);
 	const isAuto = isAutoSkill(skillId);
+	const introWordBank = isAuto
+		? extractInlineWordBank(props.intro ?? "")
+		: null;
+	const visibleIntro = introWordBank
+		? introWordBank.visibleText
+		: (props.intro ?? "");
+	const passageWordBank =
+		skillId === "grammar" || skillId === "vocabulary"
+			? extractInlineWordBank(props.passage ?? "")
+			: null;
+	const visiblePassage = passageWordBank
+		? passageWordBank.visibleText
+		: (props.passage ?? "");
+	const writingPromptWordBank =
+		skillId === "writing" ? extractInlineWordBank(props.prompt) : null;
+	const visibleWritingPrompt = writingPromptWordBank
+		? writingPromptWordBank.visibleText
+		: props.prompt;
 	const speakingGuidance =
 		skillId === "speaking"
 			? parseSpeakingGuidance({
@@ -129,11 +153,23 @@ export function StudentPreviewPaper(props: {
 				</>
 			)}
 			{(skillId === "grammar" || skillId === "vocabulary") &&
-				!isEmptyRichText(props.passage ?? "") && (
-					<RichTextBody
-						text={props.passage ?? ""}
-						className="mt-3 text-sm leading-[1.55]"
-					/>
+				(!isEmptyRichText(visiblePassage) ||
+					(passageWordBank?.chunks.length ?? 0) > 0) && (
+					<>
+						{!isEmptyRichText(visiblePassage) && (
+							<RichTextBody
+								text={visiblePassage}
+								className="mt-3 text-sm leading-[1.55]"
+							/>
+						)}
+						{passageWordBank && passageWordBank.chunks.length > 0 && (
+							<WordBankCard
+								chunks={passageWordBank.chunks}
+								subtitle={passageWordBank.subtitle || undefined}
+								className="mt-3"
+							/>
+						)}
+					</>
 				)}
 			{diagramImageUrl &&
 				(pinnedItems.length > 0 ? (
@@ -153,10 +189,16 @@ export function StudentPreviewPaper(props: {
 				))}
 			{isAuto && (
 				<div className="mt-3 flex flex-col gap-2">
-					{!isEmptyRichText(props.intro ?? "") && (
+					{!isEmptyRichText(visibleIntro) && (
 						<RichTextBody
-							text={props.intro ?? ""}
+							text={visibleIntro}
 							className="text-muted-foreground text-sm"
+						/>
+					)}
+					{introWordBank && introWordBank.chunks.length > 0 && (
+						<WordBankCard
+							chunks={introWordBank.chunks}
+							subtitle={introWordBank.subtitle || undefined}
 						/>
 					)}
 					{bankable && <OptionBankList bank={bank} kind={bankKind} />}
@@ -251,10 +293,26 @@ export function StudentPreviewPaper(props: {
 						Đề sẽ hiện ở đây khi bạn soạn.
 					</div>
 				) : (
-					<RichTextBody
-						text={props.prompt}
-						className="mt-3 text-sm leading-[1.55]"
-					/>
+					<>
+						{!isEmptyRichText(
+							skillId === "writing" ? visibleWritingPrompt : props.prompt,
+						) && (
+							<RichTextBody
+								text={
+									skillId === "writing" ? visibleWritingPrompt : props.prompt
+								}
+								className="mt-3 text-sm leading-[1.55]"
+							/>
+						)}
+						{writingPromptWordBank &&
+							writingPromptWordBank.chunks.length > 0 && (
+								<WordBankCard
+									chunks={writingPromptWordBank.chunks}
+									subtitle={writingPromptWordBank.subtitle || undefined}
+									className="mt-3"
+								/>
+							)}
+					</>
 				))}
 			{!isEmptyRichText(props.prompt) && skillId === "writing" && (
 				<p className="mt-2 text-muted-foreground text-xs">

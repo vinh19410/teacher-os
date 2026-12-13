@@ -13,11 +13,13 @@ import {
 	isShadowingQuiz,
 	type ShadowingSentenceProgress,
 } from "@teacher-os/api/lib/shadowing";
+import { extractInlineWordBank } from "@teacher-os/api/lib/speaking-word-bank";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
 import { ClozeStemText } from "@teacher-os/ui/components/assignments/cloze-stem";
 import { OptionBankList } from "@teacher-os/ui/components/assignments/option-bank-list";
 import { PinOverlay } from "@teacher-os/ui/components/assignments/pin-overlay";
 import { RichTextBody } from "@teacher-os/ui/components/assignments/rich-text-body";
+import { WordBankCard } from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
 import {
 	type QuizChoiceRow,
 	questionChoiceRows,
@@ -444,6 +446,7 @@ export function StudyPackItemViewer({
 	const hasTranscript = !isEmptyRichText(detail.transcript);
 	const isShadowing = isShadowingQuiz(detail.questions, detail.type);
 	const canSimulate = isAutoSkill(detail.skill) && sim !== null;
+	const introWordBank = extractInlineWordBank(detail.intro);
 
 	return (
 		<div className="space-y-4">
@@ -533,16 +536,25 @@ export function StudyPackItemViewer({
 						</div>
 					)}
 
-					{!isEmptyRichText(detail.intro) && (
-						<div className="space-y-1">
+					{(!isEmptyRichText(introWordBank.visibleText) ||
+						introWordBank.chunks.length > 0) && (
+						<div className="space-y-2">
 							<p className="font-medium text-muted-foreground text-xs">
 								Hướng dẫn
 							</p>
-							<RichTextBody
-								text={detail.intro}
-								legacyWhitespace="pre-wrap"
-								className="text-foreground text-sm leading-relaxed"
-							/>
+							{!isEmptyRichText(introWordBank.visibleText) && (
+								<RichTextBody
+									text={introWordBank.visibleText}
+									legacyWhitespace="pre-wrap"
+									className="text-foreground text-sm leading-relaxed"
+								/>
+							)}
+							{introWordBank.chunks.length > 0 && (
+								<WordBankCard
+									chunks={introWordBank.chunks}
+									subtitle={introWordBank.subtitle || undefined}
+								/>
+							)}
 						</div>
 					)}
 
