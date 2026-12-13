@@ -305,6 +305,132 @@ describe("student dictionary API (GET /api/student/dictionary)", () => {
 		expect(audioRes.headers.get("content-type")).toBe("audio/mpeg");
 	});
 
+	test("Tier 2 hits dictionary_vi_entry before cache/upstream, and Tier 1 vocab_library_word takes precedence over Tier 2", async () => {
+		fakeUpstream.calls.length = 0;
+
+		// Seed both a Tier-2 Wiktionary entry AND a pre-existing stale cache/not_found entry for the same word
+		await db.insert(schema.dictionaryCache).values({
+			word: "ephemeral",
+			status: "not_found",
+			payloadJson: null,
+			expiresAt: clockMs + DICTIONARY_CACHE_POSITIVE_TTL_MS,
+			updatedAt: clockMs,
+		});
+		await db.insert(schema.dictionaryViEntry).values({
+			word: "ephemeral",
+			phonetic: "/ɪ.ˈfɛm.rəl/",
+			translation: "Phù du, chóng tàn.",
+			payloadJson: JSON.stringify({
+				meanings: [
+					{
+						partOfSpeech: "adjective",
+						definitions: [{ definition: "Phù du, chóng tàn." }],
+					},
+				],
+				examples: [
+					{
+						en: "Fame in the digital age is often ephemeral.",
+						vi: "Danh tiếng trong thời đại số thường chóng tàn.",
+					},
+				],
+			}),
+			sourceVersion: "kaikki-vi-test0001",
+			updatedAt: clockMs,
+		});
+
+		const viRes = await app.request("/api/student/dictionary?word=Ephemeral", {
+			headers: headersFor("student1"),
+		});
+		expect(viRes.status).toBe(200);
+		const viBody = dictionaryLookupResponseSchema.parse(await viRes.json());
+		expect(viBody.word).toBe("ephemeral");
+		expect(viBody.found).toBe(true);
+		expect(viBody.source).toBe("wiktionary_vi");
+		expect(viBody.phonetic).toBe("/ɪ.ˈfɛm.rəl/");
+		expect(viBody.translation).toBe("Phù du, chóng tàn.");
+		expect(viBody.meanings[0]?.partOfSpeech).toBe("adjective");
+		expect(viBody.examples).toEqual([
+			{
+				en: "Fame in the digital age is often ephemeral.",
+				vi: "Danh tiếng trong thời đại số thường chóng tàn.",
+			},
+		]);
+		expect(viBody.audioUrl).toBeNull();
+		expect(fakeUpstream.calls).toEqual([]);
+
+		// Even if dictionary_vi_entry also has "sustainable", Tier 1 vocab_library_word still wins
+		await db.insert(schema.dictionaryViEntry).values({
+			word: "sustainable",
+			phonetic: "/səˈsteɪnəbl/",
+			translation: "Có thể chống đỡ được.",
+			payloadJson: JSON.stringify({
+				meanings: [
+					{
+						partOfSpeech: "adjective",
+						definitions: [{ definition: "Có thể chống đỡ được." }],
+					},
+				],
+				examples: [],
+			}),
+			sourceVersion: "kaikki-vi-test0001",
+			updatedAt: clockMs,
+		});
+		const libRes = await app.request(
+			"/api/student/dictionary?word=sustainable",
+			{ headers: headersFor("student1") },
+		);
+		expect(libRes.status).toBe(200);
+		const libBody = dictionaryLookupResponseSchema.parse(await libRes.json());
+		expect(libBody.source).toBe("vocab_library");
+		expect(libBody.translation).toBe("bền vững");
+		expect(libBody.audioUrl).toBe("/api/student/dictionary/audio/word-org-1");
+		expect(fakeUpstream.calls).toEqual([]);
+
+		// Pre-existing positive English-only cache row is also superseded by dictionary_vi_entry
+		await db.insert(schema.dictionaryCache).values({
+			word: "ubiquitous",
+			status: "found",
+			payloadJson: JSON.stringify({
+				phonetic: "/juːˈbɪk.wɪ.təs/",
+				meanings: [
+					{
+						partOfSpeech: "adjective",
+						definitions: [{ definition: "Present everywhere." }],
+					},
+				],
+				examples: [],
+			}),
+			expiresAt: clockMs + DICTIONARY_CACHE_POSITIVE_TTL_MS,
+			updatedAt: clockMs,
+		});
+		await db.insert(schema.dictionaryViEntry).values({
+			word: "ubiquitous",
+			phonetic: "/juːˈbɪk.wɪ.təs/",
+			translation: "Ở đâu cũng có; phổ biến.",
+			payloadJson: JSON.stringify({
+				meanings: [
+					{
+						partOfSpeech: "adjective",
+						definitions: [{ definition: "Ở đâu cũng có; phổ biến." }],
+					},
+				],
+				examples: [],
+			}),
+			sourceVersion: "kaikki-vi-test0001",
+			updatedAt: clockMs,
+		});
+		const upgradeRes = await app.request(
+			"/api/student/dictionary?word=ubiquitous",
+			{ headers: headersFor("student1") },
+		);
+		expect(upgradeRes.status).toBe(200);
+		const upgradeBody = dictionaryLookupResponseSchema.parse(
+			await upgradeRes.json(),
+		);
+		expect(upgradeBody.source).toBe("wiktionary_vi");
+		expect(upgradeBody.translation).toBe("Ở đâu cũng có; phổ biến.");
+	});
+
 	test("Tier 2 & Tier 3 waterfall caches positive (30d) & negative (24h) results and does not cache upstream timeout", async () => {
 		fakeUpstream.calls.length = 0;
 

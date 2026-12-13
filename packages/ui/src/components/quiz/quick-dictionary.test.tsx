@@ -353,4 +353,100 @@ describe("Quick Dictionary Policy, Portal Popover & Listening Annotation (STORY-
 			container.querySelector('[data-surface-id="q-0-stem"]'),
 		).toBeTruthy();
 	});
+
+	it("renders Wiktionary EN-VI CC BY-SA 4.0 attribution, POS meanings, bilingual examples, and Web Speech fallback without pausing active quiz audio", async () => {
+		const speakSpy = vi.fn();
+		const cancelSpy = vi.fn();
+		const originalSpeech = window.speechSynthesis;
+		const originalUtterance = globalThis.SpeechSynthesisUtterance;
+		Object.defineProperty(window, "speechSynthesis", {
+			configurable: true,
+			value: { speak: speakSpy, cancel: cancelSpy },
+		});
+		Object.defineProperty(globalThis, "SpeechSynthesisUtterance", {
+			configurable: true,
+			value: class FakeUtterance {
+				text: string;
+				lang = "";
+				constructor(text: string) {
+					this.text = text;
+				}
+			},
+		});
+
+		try {
+			const lookupMock = vi.fn(
+				async (word: string): Promise<DictionaryLookupResponse> => ({
+					word,
+					found: true,
+					source: "wiktionary_vi",
+					phonetic: "/əˈbæn.dən/",
+					translation: "từ bỏ; bỏ rơi, ruồng bỏ.",
+					meanings: [
+						{
+							partOfSpeech: "verb",
+							definitions: [
+								{ definition: "từ bỏ; bỏ rơi, ruồng bỏ." },
+								{ definition: "đắm mình vào." },
+							],
+						},
+					],
+					examples: [
+						{
+							en: "to abandon a hope",
+							vi: "từ bỏ hy vọng",
+						},
+					],
+					audioUrl: null,
+				}),
+			);
+
+			render(<ListeningDictionaryHarness lookupWord={lookupMock} />);
+
+			const audioEl = screen.getByTestId(
+				"quiz-audio-player",
+			) as HTMLAudioElement;
+			Object.defineProperty(audioEl, "paused", {
+				configurable: true,
+				get: () => false,
+			});
+			const pauseSpy = vi.spyOn(audioEl, "pause").mockImplementation(() => {});
+
+			fireEvent.change(screen.getByTestId("quick-dictionary-input"), {
+				target: { value: "abandon" },
+			});
+			fireEvent.click(screen.getByTestId("quick-dictionary-submit"));
+
+			await waitFor(() => {
+				expect(screen.getByTestId("quick-dictionary-popover")).toBeTruthy();
+				expect(screen.getByTestId("dictionary-word-heading").textContent).toBe(
+					"abandon",
+				);
+			});
+
+			const popover = screen.getByTestId("quick-dictionary-popover");
+			expect(popover.textContent).toContain(
+				"Nguồn: Từ điển Anh–Việt (Wiktionary, CC BY-SA 4.0)",
+			);
+			expect(popover.textContent).toContain("từ bỏ; bỏ rơi, ruồng bỏ.");
+			expect(popover.textContent).toContain("verb");
+
+			const examplesBlock = screen.getByTestId("dictionary-examples");
+			expect(examplesBlock.textContent).toContain("to abandon a hope");
+			expect(examplesBlock.textContent).toContain("từ bỏ hy vọng");
+
+			fireEvent.click(screen.getByTestId("dictionary-pronounce-btn"));
+			expect(pauseSpy).not.toHaveBeenCalled();
+			expect(speakSpy).toHaveBeenCalledTimes(1);
+		} finally {
+			Object.defineProperty(window, "speechSynthesis", {
+				configurable: true,
+				value: originalSpeech,
+			});
+			Object.defineProperty(globalThis, "SpeechSynthesisUtterance", {
+				configurable: true,
+				value: originalUtterance,
+			});
+		}
+	});
 });

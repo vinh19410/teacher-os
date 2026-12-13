@@ -350,7 +350,9 @@ export function QuickDictionaryPopover({
 						<p className="mt-0.5 text-[11px] text-muted-foreground">
 							{state.data.source === "vocab_library"
 								? "Nguồn: Thư viện từ vựng"
-								: "Nguồn: Từ điển Anh–Anh"}
+								: state.data.source === "wiktionary_vi"
+									? "Nguồn: Từ điển Anh–Việt (Wiktionary, CC BY-SA 4.0)"
+									: "Nguồn: Từ điển Anh–Anh"}
 						</p>
 					)}
 				</div>
@@ -451,8 +453,12 @@ export function QuickDictionaryPopover({
 						))}
 
 						{state.data.examples.length > 0 &&
-							state.data.meanings.length === 0 && (
-								<div className="space-y-1 border-border border-t pt-2 text-xs">
+							(state.data.meanings.length === 0 ||
+								state.data.examples.some((ex) => Boolean(ex.vi))) && (
+								<div
+									data-testid="dictionary-examples"
+									className="space-y-1 border-border border-t pt-2 text-xs"
+								>
 									{state.data.examples.map((ex) => (
 										<p key={ex.en} className="text-muted-foreground italic">
 											“{ex.en}”
