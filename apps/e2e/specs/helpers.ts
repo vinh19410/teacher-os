@@ -612,6 +612,9 @@ export async function seedOrgMember(
 	const name =
 		opts.name ?? (opts.role === "ta" ? "Trợ giảng E2E" : "GV Đứng Lớp E2E");
 
+	// Gỡ SPA cũ đang mount trước khi xóa cookie để tránh query nền nhận 401
+	// và kích hoạt reauth() ghi đè điều hướng tiếp theo của spec.
+	await page.goto("about:blank");
 	await page.context().clearCookies();
 
 	const res = await page.request.post(`${API_ORIGIN}/api/auth/sign-up/email`, {
