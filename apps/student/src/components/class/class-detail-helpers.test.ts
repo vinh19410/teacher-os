@@ -44,6 +44,7 @@ function makeMaterial(
 		sizeBytes: 1024,
 		originalName: "doc.pdf",
 		position: 0,
+		pinned: false,
 		...overrides,
 	};
 }

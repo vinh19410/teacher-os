@@ -16,6 +16,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	classMaterialFileUrl,
+	fetchClassMaterials,
 	setActiveStudentOrgId,
 } from "@/lib/repos/student";
 import {
@@ -117,6 +118,7 @@ function item(
 		sizeBytes: 2_500_000,
 		originalName: "course-guide.pdf",
 		position: 0,
+		pinned: false,
 		...over,
 	};
 }
@@ -802,6 +804,279 @@ describe("ClassMaterialsTab", () => {
 
 		localStorage.removeItem("active_student_org_id");
 		expect(classMaterialFileUrl("c1", "m1")).toMatch(/\/file$/);
+	});
+
+	it.each([
+		[
+			"file" as const,
+			{ mimeType: "application/pdf", originalName: "pinned.pdf" },
+		],
+		["media" as const, { mimeType: "audio/mpeg", originalName: "pinned.mp3" }],
+		[
+			"link" as const,
+			{
+				url: "https://example.com/pinned",
+				mimeType: null,
+				sizeBytes: null,
+				originalName: null,
+			},
+		],
+	])(
+		"renders pinned %s at the absolute top without duplicating in kind group",
+		async (pinnedKind, extra) => {
+			stubFetch(200, {
+				items: [
+					item({
+						id: "m-pinned",
+						title: "Tài liệu ghim hàng đầu",
+						kind: pinnedKind,
+						pinned: true,
+						position: 5,
+						...extra,
+					}),
+					item({
+						id: "m-file",
+						title: "Tài liệu PDF phụ",
+						kind: "file",
+						position: 0,
+					}),
+					item({
+						id: "m-media",
+						title: "Audio luyện nghe",
+						kind: "media",
+						mimeType: "audio/mpeg",
+						position: 1,
+					}),
+					item({
+						id: "m-link",
+						title: "Link từ điển",
+						kind: "link",
+						url: "https://dictionary.cambridge.org/",
+						mimeType: null,
+						sizeBytes: null,
+						originalName: null,
+						position: 2,
+					}),
+				],
+			});
+
+			const { container } = renderTab();
+			const pinnedSection = await screen.findByTestId("class-materials-pinned");
+			expect(
+				within(pinnedSection).getByRole("heading", { name: "Đã ghim" }),
+			).toBeTruthy();
+
+			const sections = Array.from(
+				container.querySelectorAll("section[aria-labelledby^='mat-group-']"),
+			);
+			expect(sections[0]).toBe(pinnedSection);
+
+			const pinnedList = screen.getByTestId("class-materials-pinned-list");
+			expect(pinnedList.getAttribute("aria-label")).toBe("Tài liệu đã ghim");
+			const pinnedRows = within(pinnedList).getAllByTestId("class-material");
+			expect(pinnedRows).toHaveLength(1);
+			expect(pinnedRows[0]?.getAttribute("data-pinned")).toBe("true");
+			expect(pinnedRows[0]?.textContent).toContain("Tài liệu ghim hàng đầu");
+
+			// Not duplicated in lower kind groups; total items remains 4.
+			expect(screen.getAllByTestId("class-material")).toHaveLength(4);
+			const sameKindTitle =
+				pinnedKind === "file"
+					? "Tài liệu"
+					: pinnedKind === "media"
+						? "Audio – Video"
+						: "Liên kết";
+			const sameKindList = screen.getByRole("list", { name: sameKindTitle });
+			expect(
+				within(sameKindList).queryByText("Tài liệu ghim hàng đầu"),
+			).toBeNull();
+			expect(
+				within(sameKindList.parentElement as HTMLElement).getByText("1 mục"),
+			).toBeTruthy();
+
+			// Read-only actions work in pinned block and zero write/pin buttons exist.
+			if (pinnedKind === "file") {
+				expect(
+					within(pinnedList).getByRole("button", {
+						name: "Xem trước Tài liệu ghim hàng đầu",
+					}),
+				).toBeTruthy();
+				expect(pinnedList.querySelector("a[href*='download=1']")).toBeTruthy();
+			} else if (pinnedKind === "media") {
+				expect(pinnedList.querySelector("audio")).toBeTruthy();
+				expect(pinnedList.querySelector("a[href*='download=1']")).toBeTruthy();
+			} else {
+				expect(
+					within(pinnedList).getByRole("link", {
+						name: /Mở liên kết/,
+					}),
+				).toBeTruthy();
+			}
+			expect(
+				screen.queryByRole("button", {
+					name: /^(?:tải lên|chọn từ kho|thêm|sửa|xóa|xoá|gỡ|ghim|bỏ ghim)\b/i,
+				}),
+			).toBeNull();
+		},
+	);
+
+	it("renders only pinned section when class has a single pinned material without 0 mục or empty state", async () => {
+		stubFetch(200, {
+			items: [
+				item({
+					id: "m-only",
+					title: "Tài liệu duy nhất đã ghim",
+					pinned: true,
+				}),
+			],
+		});
+
+		renderTab();
+		const pinnedSection = await screen.findByTestId("class-materials-pinned");
+		expect(
+			within(pinnedSection).getByText("Tài liệu duy nhất đã ghim", {
+				selector: "p",
+			}),
+		).toBeTruthy();
+		expect(screen.queryByTestId("class-materials-empty")).toBeNull();
+		expect(screen.queryByText("0 mục")).toBeNull();
+		expect(screen.queryByRole("list", { name: "Tài liệu" })).toBeNull();
+		expect(screen.queryByRole("list", { name: "Audio – Video" })).toBeNull();
+		expect(screen.queryByRole("list", { name: "Liên kết" })).toBeNull();
+	});
+
+	it("respects kind filter mk, search mq, and visible count with pinned item", async () => {
+		stubFetch(200, {
+			items: [
+				item({
+					id: "m-pinned-link",
+					title: "Quy định lớp học",
+					kind: "link",
+					url: "https://example.com/rules",
+					mimeType: null,
+					sizeBytes: null,
+					originalName: null,
+					pinned: true,
+				}),
+				item({
+					id: "m-pdf",
+					title: "Từ vựng trọng tâm",
+					kind: "file",
+				}),
+				item({
+					id: "m-audio",
+					title: "Nghe phần 1",
+					kind: "media",
+					mimeType: "audio/mpeg",
+				}),
+			],
+		});
+
+		renderTab();
+		await screen.findByTestId("class-materials-pinned");
+
+		const filterGroup = screen.getByRole("group", {
+			name: "Lọc theo loại tài liệu",
+		});
+		// Filter to Tài liệu -> pinned link is hidden, count 1/3.
+		fireEvent.click(
+			within(filterGroup).getByRole("button", { name: "Tài liệu" }),
+		);
+		expect(screen.queryByTestId("class-materials-pinned")).toBeNull();
+		expect(screen.getByText("Hiển thị 1/3 tài liệu")).toBeTruthy();
+
+		// Filter to Liên kết -> pinned link stays in pinned block, no duplicate Liên kết group.
+		fireEvent.click(
+			within(filterGroup).getByRole("button", { name: "Liên kết" }),
+		);
+		expect(screen.getByTestId("class-materials-pinned")).toBeTruthy();
+		expect(screen.queryByRole("list", { name: "Liên kết" })).toBeNull();
+		expect(screen.getByText("Hiển thị 1/3 tài liệu")).toBeTruthy();
+
+		// Reset to Tất cả and search matching only pinned item vs only unpinned item.
+		fireEvent.click(
+			within(filterGroup).getByRole("button", { name: "Tất cả" }),
+		);
+		const searchInput = screen.getByLabelText("Tìm tài liệu");
+		fireEvent.change(searchInput, { target: { value: "quy dinh" } });
+		expect(screen.getByTestId("class-materials-pinned")).toBeTruthy();
+		expect(screen.queryByRole("list", { name: "Tài liệu" })).toBeNull();
+		expect(screen.getByText("Hiển thị 1/3 tài liệu")).toBeTruthy();
+
+		fireEvent.change(searchInput, { target: { value: "trong tam" } });
+		expect(screen.queryByTestId("class-materials-pinned")).toBeNull();
+		expect(screen.getByRole("list", { name: "Tài liệu" })).toBeTruthy();
+		expect(screen.getByText("Hiển thị 1/3 tài liệu")).toBeTruthy();
+	});
+
+	it("updates pinned section cleanly on refetch and normalizes missing pinned flag to false", async () => {
+		let serverItems: Array<Partial<StudentClassMaterialView> & { id: string }> =
+			[
+				item({ id: "m1", title: "Tài liệu 1", pinned: true }),
+				item({ id: "m2", title: "Tài liệu 2", pinned: false }),
+			];
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(
+				async () =>
+					new Response(JSON.stringify({ items: serverItems }), {
+						status: 200,
+						headers: { "Content-Type": "application/json" },
+					}),
+			),
+		);
+
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		render(
+			<QueryClientProvider client={client}>
+				<ClassMaterialsTab classId="class-refetch" />
+			</QueryClientProvider>,
+		);
+
+		expect(
+			within(await screen.findByTestId("class-materials-pinned")).getByText(
+				"Tài liệu 1",
+				{ selector: "p" },
+			),
+		).toBeTruthy();
+
+		// Server unpins m1 and pins m2.
+		serverItems = [
+			item({ id: "m2", title: "Tài liệu 2", pinned: true }),
+			item({ id: "m1", title: "Tài liệu 1", pinned: false }),
+		];
+		await act(async () => {
+			await client.invalidateQueries({
+				queryKey: ["student", "class", "class-refetch", "shared-materials"],
+			});
+		});
+		await waitFor(() =>
+			expect(
+				within(screen.getByTestId("class-materials-pinned")).getByText(
+					"Tài liệu 2",
+					{ selector: "p" },
+				),
+			).toBeTruthy(),
+		);
+
+		// Missing pinned field in raw JSON normalizes to false in fetchClassMaterials.
+		serverItems = [
+			{
+				id: "m-legacy",
+				title: "Legacy",
+				description: "",
+				kind: "file",
+				url: null,
+				mimeType: "application/pdf",
+				sizeBytes: 100,
+				originalName: "legacy.pdf",
+				position: 0,
+			},
+		];
+		const normalized = await fetchClassMaterials("class-refetch");
+		expect(normalized[0]?.pinned).toBe(false);
 	});
 });
 

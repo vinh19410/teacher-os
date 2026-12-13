@@ -113,6 +113,8 @@ export function MaterialItem({
 	detail,
 	actions,
 	leading,
+	titleBadge,
+	pinned,
 	className,
 }: {
 	item: MaterialRowItem;
@@ -121,14 +123,20 @@ export function MaterialItem({
 	actions?: ReactNode;
 	/** Thumbnail xem trước đặt ở đầu hàng thay icon tĩnh (PDF/ảnh). */
 	leading?: ReactNode;
+	/** Badge hiển thị cạnh tiêu đề (vd: Đã ghim). */
+	titleBadge?: ReactNode;
+	/** Đánh dấu hàng đang ghim lên đầu. */
+	pinned?: boolean;
 	className?: string;
 }) {
 	const Icon = KIND_ICONS[item.kind];
 	return (
 		<li
 			data-testid="material-item"
+			data-pinned={pinned ? "true" : undefined}
 			className={cn(
 				"flex min-w-0 flex-wrap items-start gap-3 rounded-lg border bg-card p-3",
+				pinned && "border-primary/50 bg-muted/40",
 				className,
 			)}
 		>
@@ -141,7 +149,14 @@ export function MaterialItem({
 				</span>
 			)}
 			<div className="min-w-[min(12rem,100%)] flex-1">
-				<p className="break-words font-medium text-sm">{item.title}</p>
+				{titleBadge ? (
+					<div className="flex flex-wrap items-center gap-2">
+						<p className="break-words font-medium text-sm">{item.title}</p>
+						{titleBadge}
+					</div>
+				) : (
+					<p className="break-words font-medium text-sm">{item.title}</p>
+				)}
 				{item.description && (
 					<p className="mt-0.5 line-clamp-2 break-words text-muted-foreground text-xs">
 						{item.description}
