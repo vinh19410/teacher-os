@@ -7,6 +7,7 @@ import {
 	checkMaterialUpload,
 	classMaterialAttachSchema,
 	classMaterialLinkCreateSchema,
+	classMaterialPinSchema,
 	hasControlOrBidiChars,
 	isLessonMaterialCategory,
 	isMaterialKind,
@@ -46,7 +47,7 @@ import {
 	syllabusLessonMaterial,
 } from "@teacher-os/db/schema/material";
 import { holidaySessionShift } from "@teacher-os/db/schema/organization-holiday";
-import { and, asc, desc, eq, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import type { z } from "zod";
 import type { Db, KernelCtx } from "../app";
@@ -745,6 +746,7 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 				classUsageCount: classUsageCountColumn,
 				position: classMaterial.position,
 				attachedAt: classMaterial.createdAt,
+				pinnedAt: classMaterial.pinnedAt,
 			})
 			.from(classMaterial)
 			.innerJoin(
@@ -758,6 +760,7 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 				and(eq(classMaterial.orgId, orgId), eq(classMaterial.classId, classId)),
 			)
 			.orderBy(
+				sql`CASE WHEN ${classMaterial.pinnedAt} IS NOT NULL THEN 0 ELSE 1 END`,
 				asc(classMaterial.position),
 				asc(classMaterial.createdAt),
 				asc(material.id),
@@ -766,6 +769,8 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 			...toMaterialView(r.row, r.usageCount, r.classUsageCount),
 			position: r.position,
 			attachedAt: r.attachedAt.toISOString(),
+			pinned: r.pinnedAt !== null,
+			pinnedAt: r.pinnedAt ? r.pinnedAt.toISOString() : null,
 		}));
 	}
 
@@ -1870,6 +1875,69 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 		const item = items.find((i) => i.id === id);
 		if (!item) throw new Error("created class link missing after insert");
 		return c.json({ item }, 201);
+	});
+
+	routes.patch("/classes/:classId/materials/:materialId", async (c) => {
+		const ctx = c.get("kernelCtx");
+		const body = await readBody(c, classMaterialPinSchema);
+		if (!body.ok) return body.response;
+		const db = deps.getDb();
+		const resolved = await resolveClass(c, db, ctx.orgId);
+		if (!resolved.ok) return resolved.response;
+		const { classId } = resolved;
+		const materialId = c.req.param("materialId");
+
+		if (body.data.pinned) {
+			const now = new Date();
+			const [, pinnedRows] = await db.batch([
+				db
+					.update(classMaterial)
+					.set({ pinnedAt: null })
+					.where(
+						and(
+							eq(classMaterial.orgId, ctx.orgId),
+							eq(classMaterial.classId, classId),
+							ne(classMaterial.materialId, materialId),
+							isNotNull(classMaterial.pinnedAt),
+							sql`EXISTS (SELECT 1 FROM ${classMaterial} AS target WHERE target.org_id = ${ctx.orgId} AND target.class_id = ${classId} AND target.material_id = ${materialId})`,
+						),
+					),
+				db
+					.update(classMaterial)
+					.set({ pinnedAt: now })
+					.where(
+						and(
+							eq(classMaterial.orgId, ctx.orgId),
+							eq(classMaterial.classId, classId),
+							eq(classMaterial.materialId, materialId),
+						),
+					)
+					.returning({ materialId: classMaterial.materialId }),
+			]);
+			if (pinnedRows.length === 0) {
+				return materialError(c, 404, "NOT_ATTACHED");
+			}
+		} else {
+			const updated = await db
+				.update(classMaterial)
+				.set({ pinnedAt: null })
+				.where(
+					and(
+						eq(classMaterial.orgId, ctx.orgId),
+						eq(classMaterial.classId, classId),
+						eq(classMaterial.materialId, materialId),
+					),
+				)
+				.returning({ materialId: classMaterial.materialId });
+			if (updated.length === 0) {
+				return materialError(c, 404, "NOT_ATTACHED");
+			}
+		}
+
+		const items = await loadClassMaterials(db, ctx.orgId, classId);
+		const item = items.find((i) => i.id === materialId);
+		if (!item) return materialError(c, 404, "NOT_ATTACHED");
+		return c.json({ item });
 	});
 
 	routes.delete("/classes/:classId/materials/:materialId", async (c) => {

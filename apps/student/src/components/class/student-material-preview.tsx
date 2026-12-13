@@ -1,6 +1,7 @@
 import type {
 	StudentClassMaterialView,
 	StudentLessonMaterialView,
+	StudentMaterialBase,
 } from "@teacher-os/api/material-contracts";
 import { Button, buttonVariants } from "@teacher-os/ui/components/button";
 import {
@@ -208,7 +209,7 @@ export function StudentPreviewDialog({
 }
 
 export interface StudentDocumentPreviewProps {
-	material: StudentClassMaterialView;
+	material: StudentMaterialBase;
 	requestKeyPrefix: string;
 	downloadUrl: string;
 	loadBlobUrl: (signal?: AbortSignal) => Promise<string>;

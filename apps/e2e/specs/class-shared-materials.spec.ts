@@ -1,9 +1,9 @@
 /**
  * End-to-end verification cho tab "Tài liệu chung" cấp lớp học (teacher & student):
- * - Giáo viên chọn tài liệu từ kho, tải file PDF trực tiếp, và thêm liên kết mới.
+ * - Giáo viên chọn tài liệu từ kho, tải file PDF trực tiếp, thêm liên kết mới, ghim/đổi ghim/bỏ ghim.
  * - Trang Ngân hàng tài liệu hiển thị badge "Dùng ở 1 lớp" và chặn xóa 409 khi đang gắn ở lớp.
- * - Học viên mở tab "Tài liệu chung" ở chế độ chỉ đọc: xem trước PDF, tải PDF đủ byte,
- *   nạp audio MP3, mở liên kết ngoài, không có nút ghi/xóa.
+ * - Học viên mở tab "Tài liệu chung" ở chế độ chỉ đọc: thấy khối "Đã ghim" ở trên cùng (không lặp),
+ *   xem trước PDF, tải PDF đủ byte, nạp audio MP3, mở liên kết ngoài, không có nút ghi/ghim/xóa.
  * - Giáo viên gỡ khỏi lớp → tài liệu vẫn còn trong kho và xóa được sau khi gỡ.
  * - Kiểm chứng không tràn ngang ở 1440×900, 768×1024, 375×812 và 320×812 (light + dark).
  */
@@ -215,6 +215,24 @@ test("class shared materials: teacher pick/upload/link, bank protection, student
 		page.getByTestId("material-item").filter({ hasText: LINK_TITLE }),
 	).toBeVisible();
 
+	// 3d. Giáo viên ghim liên kết lên trên cùng trước khi chụp/verify responsive.
+	const pinLinkPromise = page.waitForResponse(
+		(r) =>
+			r.request().method() === "PATCH" &&
+			r.url().includes(`/api/classes/${classId}/materials/`),
+	);
+	await page.getByRole("button", { name: `Ghim ${LINK_TITLE}` }).click();
+	expect((await pinLinkPromise).status()).toBe(200);
+	const firstTeacherRow = page.getByTestId("material-item").first();
+	await expect(firstTeacherRow).toContainText(LINK_TITLE);
+	await expect(firstTeacherRow).toHaveAttribute("data-pinned", "true");
+	await expect(
+		firstTeacherRow.getByTestId("class-material-pinned-badge"),
+	).toContainText("Đã ghim");
+	await expect(
+		firstTeacherRow.getByRole("button", { name: `Bỏ ghim ${LINK_TITLE}` }),
+	).toHaveAttribute("aria-pressed", "true");
+
 	// Đợi thumbnail PDF render ổn định rồi kiểm chứng 3 viewport + dark mode (Teacher).
 	await page.waitForTimeout(600);
 	await verifyResponsiveAndCapture(page, "914-teacher-shared-materials");
@@ -268,16 +286,34 @@ test("class shared materials: teacher pick/upload/link, bank protection, student
 		).toBeVisible();
 
 		await studentPage.getByTestId("class-tab-materials").click();
+		const pinnedSection = studentPage.getByTestId("class-materials-pinned");
+		await expect(pinnedSection).toBeVisible();
+		await expect(
+			pinnedSection.getByRole("heading", { name: "Đã ghim" }),
+		).toBeVisible();
+		await expect(
+			studentPage.locator("section[aria-labelledby^='mat-group-']").first(),
+		).toHaveAttribute("data-testid", "class-materials-pinned");
+		const pinnedRow = studentPage
+			.getByTestId("class-materials-pinned-list")
+			.getByTestId("class-material");
+		await expect(pinnedRow).toHaveCount(1);
+		await expect(pinnedRow).toContainText(LINK_TITLE);
+		await expect(pinnedRow).toHaveAttribute("data-pinned", "true");
+		await expect(
+			studentPage.getByRole("list", { name: "Liên kết" }),
+		).toHaveCount(0);
+
 		const studentRows = studentPage.getByTestId("class-material");
 		await expect(studentRows).toHaveCount(3);
 		await expect(studentRows.filter({ hasText: MP3_NAME })).toBeVisible();
 		await expect(studentRows.filter({ hasText: PDF_NAME })).toBeVisible();
 		await expect(studentRows.filter({ hasText: LINK_TITLE })).toBeVisible();
 
-		// Học viên tuyệt đối không có control ghi/xóa.
+		// Học viên tuyệt đối không có control ghi/ghim/xóa.
 		await expect(
 			studentPage.getByRole("button", {
-				name: /Chọn từ kho|Tải file lên|Thêm liên kết|Gỡ/i,
+				name: /Chọn từ kho|Tải file lên|Thêm liên kết|Gỡ|Ghim|Bỏ ghim/i,
 			}),
 		).toHaveCount(0);
 
@@ -339,6 +375,58 @@ test("class shared materials: teacher pick/upload/link, bank protection, student
 			studentPage,
 			"914-student-shared-materials",
 		);
+
+		// 5b. Giáo viên đổi ghim 1 chạm sang PDF → học viên reload thấy PDF lên khối Đã ghim, Link xuống nhóm Liên kết.
+		await page.goto(`/teacher/classes/${classId}?tab=materials`);
+		const swapPinPromise = page.waitForResponse(
+			(r) =>
+				r.request().method() === "PATCH" &&
+				r.url().includes(`/api/classes/${classId}/materials/`),
+		);
+		await page.getByRole("button", { name: `Ghim ${PDF_NAME}` }).click();
+		await expect(page.getByRole("dialog")).toHaveCount(0);
+		expect((await swapPinPromise).status()).toBe(200);
+		await expect(page.getByTestId("material-item").first()).toContainText(
+			PDF_NAME,
+		);
+		await expect(page.getByTestId("material-item").first()).toHaveAttribute(
+			"data-pinned",
+			"true",
+		);
+		await expect(
+			page.getByTestId("material-item").filter({ hasText: LINK_TITLE }),
+		).not.toHaveAttribute("data-pinned", "true");
+
+		await studentPage.reload();
+		await studentPage.getByTestId("class-tab-materials").click();
+		const swappedPinned = studentPage.getByTestId("class-materials-pinned");
+		await expect(swappedPinned).toContainText(PDF_NAME);
+		await expect(swappedPinned.getByTestId("class-material")).toHaveAttribute(
+			"data-pinned",
+			"true",
+		);
+		await expect(
+			studentPage.getByRole("list", { name: "Liên kết" }),
+		).toContainText(LINK_TITLE);
+
+		// 5c. Giáo viên bỏ ghim → học viên reload thấy khối Đã ghim biến mất.
+		const unpinPromise = page.waitForResponse(
+			(r) =>
+				r.request().method() === "PATCH" &&
+				r.url().includes(`/api/classes/${classId}/materials/`),
+		);
+		await page.getByRole("button", { name: `Bỏ ghim ${PDF_NAME}` }).click();
+		expect((await unpinPromise).status()).toBe(200);
+		await expect(page.getByTestId("class-material-pinned-badge")).toHaveCount(
+			0,
+		);
+
+		await studentPage.reload();
+		await studentPage.getByTestId("class-tab-materials").click();
+		await expect(studentPage.getByTestId("class-materials-pinned")).toHaveCount(
+			0,
+		);
+		await expect(studentPage.getByTestId("class-material")).toHaveCount(3);
 	} finally {
 		await studentContext.close();
 	}

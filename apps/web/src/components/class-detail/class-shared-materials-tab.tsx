@@ -6,7 +6,15 @@ import {
 	MATERIAL_TITLE_MAX,
 	MATERIAL_URL_MAX,
 } from "@teacher-os/api/material-contracts";
-import { Library, Link2, Unlink, Upload } from "lucide-react";
+import {
+	Library,
+	Link2,
+	Loader2,
+	Pin,
+	PinOff,
+	Unlink,
+	Upload,
+} from "lucide-react";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { UPLOAD_HELP } from "@/components/materials/material-dialogs";
@@ -24,10 +32,12 @@ import {
 	MaterialUploadQueueList,
 	useMaterialUploadQueue,
 } from "@/components/materials/material-upload-queue";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Textarea } from "@/components/ui/field";
 import { Modal } from "@/components/ui/modal";
 import { Section } from "@/components/ui/section";
+import { cn } from "@/lib/cn";
 import { isHttpError } from "@/lib/kernel-load-state";
 import { reauth } from "@/lib/reauth";
 import {
@@ -38,6 +48,7 @@ import {
 	fetchClassMaterials,
 	materialErrorMessage,
 	materialsAllQueryKey,
+	setClassMaterialPinned,
 	uploadClassMaterial,
 	useCanWriteMaterials,
 } from "@/lib/repos/materials";
@@ -190,6 +201,10 @@ export function ClassSharedMaterialsTab({ classId }: { classId: string }) {
 	const [pickerError, setPickerError] = useState<string | null>(null);
 	const fileInput = useRef<HTMLInputElement>(null);
 	const clearUploadQueueRef = useRef<() => void>(() => undefined);
+	const pinButtonRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
+	const [focusPinMaterialId, setFocusPinMaterialId] = useState<string | null>(
+		null,
+	);
 
 	const uploadQueue = useMaterialUploadQueue({
 		upload: (input) => uploadClassMaterial({ classId, ...input }),
@@ -225,6 +240,7 @@ export function ClassSharedMaterialsTab({ classId }: { classId: string }) {
 			setLinkModalOpen(false);
 			setError(null);
 			setPickerError(null);
+			setFocusPinMaterialId(null);
 			clearUploadQueue();
 		}
 	}, [canWrite, clearUploadQueue]);
@@ -271,7 +287,40 @@ export function ClassSharedMaterialsTab({ classId }: { classId: string }) {
 		onError: (err) => handleMutationError(err, setError),
 	});
 
-	const busy = attach.isPending || uploadQueue.isUploading || detach.isPending;
+	const togglePin = useMutation({
+		mutationFn: (vars: {
+			materialId: string;
+			pinned: boolean;
+			hadOtherPinned: boolean;
+		}) => setClassMaterialPinned(classId, vars.materialId, vars.pinned),
+		onMutate: () => setError(null),
+		onSuccess: async (_item, vars) => {
+			toast.success(
+				vars.pinned
+					? vars.hadOtherPinned
+						? "Đã ghim tài liệu mới và thay thế ghim cũ."
+						: "Đã ghim tài liệu lên trên cùng."
+					: "Đã bỏ ghim tài liệu.",
+			);
+			await queryClient.invalidateQueries({
+				queryKey: classMaterialsQueryKey(classId),
+			});
+			setFocusPinMaterialId(vars.materialId);
+		},
+		onError: (err) => handleMutationError(err, setError),
+	});
+
+	const busy =
+		attach.isPending ||
+		uploadQueue.isUploading ||
+		detach.isPending ||
+		togglePin.isPending;
+
+	useEffect(() => {
+		if (!focusPinMaterialId || busy) return;
+		pinButtonRefs.current.get(focusPinMaterialId)?.focus();
+		setFocusPinMaterialId(null);
+	}, [focusPinMaterialId, busy]);
 
 	function pickFiles(files: FileList | null) {
 		const picked = files ? Array.from(files) : [];
@@ -396,34 +445,109 @@ export function ClassSharedMaterialsTab({ classId }: { classId: string }) {
 					</div>
 				) : (
 					<ul className="grid gap-2" aria-label="Tài liệu chung của lớp">
-						{items.map((item) => (
-							<MaterialItem
-								key={item.id}
-								item={item}
-								leading={
-									materialPreviewMime(item) ? (
-										<MaterialInlinePreview item={item} />
-									) : undefined
-								}
-								actions={
-									<>
-										<MaterialOpenActions item={item} />
-										{canWrite && (
-											<Button
-												variant="ghost"
-												size="sm"
-												disabled={busy}
-												aria-label={`Gỡ ${item.title}`}
-												onClick={() => detach.mutate(item.id)}
+						{items.map((item) => {
+							const isThisPinPending =
+								togglePin.isPending &&
+								togglePin.variables?.materialId === item.id;
+							return (
+								<MaterialItem
+									key={item.id}
+									item={item}
+									pinned={item.pinned}
+									titleBadge={
+										item.pinned ? (
+											<Badge
+												variant="default"
+												data-testid="class-material-pinned-badge"
 											>
-												<Unlink aria-hidden="true" />
-												<span className="max-sm:sr-only">Gỡ</span>
-											</Button>
-										)}
-									</>
-								}
-							/>
-						))}
+												<Pin aria-hidden="true" className="size-3" />
+												Đã ghim
+											</Badge>
+										) : undefined
+									}
+									leading={
+										materialPreviewMime(item) ? (
+											<MaterialInlinePreview item={item} />
+										) : undefined
+									}
+									actions={
+										<>
+											<MaterialOpenActions item={item} />
+											{canWrite && (
+												<>
+													<Button
+														ref={(el) => {
+															if (el) {
+																pinButtonRefs.current.set(item.id, el);
+															} else {
+																pinButtonRefs.current.delete(item.id);
+															}
+														}}
+														variant="ghost"
+														size="sm"
+														data-testid="class-material-pin-button"
+														className={cn(
+															"max-sm:min-h-11 max-sm:min-w-11 max-sm:px-2.5",
+															item.pinned &&
+																"hover:bg-foreground/10 dark:hover:bg-accent/70",
+														)}
+														disabled={busy}
+														aria-label={
+															item.pinned
+																? `Bỏ ghim ${item.title}`
+																: `Ghim ${item.title}`
+														}
+														aria-pressed={item.pinned}
+														aria-busy={isThisPinPending}
+														onClick={() => {
+															const nextPinned = !item.pinned;
+															const hadOtherPinned =
+																nextPinned &&
+																items.some((m) => m.pinned && m.id !== item.id);
+															togglePin.mutate({
+																materialId: item.id,
+																pinned: nextPinned,
+																hadOtherPinned,
+															});
+														}}
+													>
+														{isThisPinPending ? (
+															<Loader2
+																aria-hidden="true"
+																className="animate-spin motion-reduce:animate-none"
+															/>
+														) : item.pinned ? (
+															<PinOff aria-hidden="true" />
+														) : (
+															<Pin aria-hidden="true" />
+														)}
+														<span className="max-sm:sr-only">
+															{isThisPinPending
+																? togglePin.variables?.pinned
+																	? "Đang ghim…"
+																	: "Đang bỏ ghim…"
+																: item.pinned
+																	? "Bỏ ghim"
+																	: "Ghim"}
+														</span>
+													</Button>
+													<Button
+														variant="ghost"
+														size="sm"
+														disabled={busy}
+														aria-label={`Gỡ ${item.title}`}
+														onClick={() => detach.mutate(item.id)}
+													>
+														<Unlink aria-hidden="true" />
+														<span className="max-sm:sr-only">Gỡ</span>
+													</Button>
+												</>
+											)}
+										</>
+									}
+								/>
+							);
+						})}
 					</ul>
 				)}
 			</div>

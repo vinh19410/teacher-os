@@ -202,6 +202,7 @@ describe("ClassDetailView — shared class materials tab", () => {
 				sizeBytes: null,
 				originalName: null,
 				position: 0,
+				pinned: false,
 			},
 		]);
 
@@ -260,7 +261,7 @@ describe("ClassDetailView — shared class materials tab", () => {
 		expect(modRegion.textContent).toContain("1/2 buổi");
 	});
 
-	it("renders shared class materials when the class is paused", async () => {
+	it("renders shared class materials including pinned section when the class is paused", async () => {
 		stubClassMaterialsFetch([
 			{
 				id: "m-paused-1",
@@ -272,6 +273,7 @@ describe("ClassDetailView — shared class materials tab", () => {
 				sizeBytes: null,
 				originalName: null,
 				position: 0,
+				pinned: true,
 			},
 		]);
 
@@ -280,6 +282,10 @@ describe("ClassDetailView — shared class materials tab", () => {
 
 		expect(
 			await screen.findByText("Tài liệu ôn tập khi tạm dừng"),
+		).toBeTruthy();
+		const pinnedSection = screen.getByTestId("class-materials-pinned");
+		expect(
+			within(pinnedSection).getByText("Tài liệu ôn tập khi tạm dừng"),
 		).toBeTruthy();
 	});
 
@@ -410,6 +416,7 @@ describe("ClassDetailView — shared class materials tab", () => {
 				sizeBytes: 2048,
 				originalName: "cambridge-18.pdf",
 				position: 0,
+				pinned: false,
 			},
 			{
 				id: "m-2",
@@ -421,6 +428,7 @@ describe("ClassDetailView — shared class materials tab", () => {
 				sizeBytes: 4096,
 				originalName: "speaking.mp3",
 				position: 1,
+				pinned: false,
 			},
 		]);
 
@@ -503,6 +511,7 @@ describe("ClassDetailView — shared class materials tab", () => {
 				sizeBytes: 4096,
 				originalName: "cambridge.mp3",
 				position: 0,
+				pinned: false,
 			},
 		]);
 
