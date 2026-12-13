@@ -673,6 +673,18 @@ export async function createClassMaterialLink(
 	return body.item;
 }
 
+export async function setClassMaterialPinned(
+	classId: string,
+	materialId: string,
+	pinned: boolean,
+): Promise<ClassMaterialView> {
+	const body = await request<{ item: ClassMaterialView }>(
+		`${classMaterialsPath(classId)}/${encodeURIComponent(materialId)}`,
+		jsonInit("PATCH", { pinned }),
+	);
+	return body.item;
+}
+
 export async function detachClassMaterial(
 	classId: string,
 	materialId: string,

@@ -74,6 +74,8 @@ function classMaterial(
 		updatedAt: "2026-11-01T00:00:00.000Z",
 		position: 0,
 		attachedAt: "2026-11-02T00:00:00.000Z",
+		pinned: false,
+		pinnedAt: null,
 		...overrides,
 	};
 }
@@ -998,5 +1000,337 @@ describe("ClassSharedMaterialsTab", () => {
 			name: "Hàng đợi tải lên",
 		});
 		expect(within(queueList).getAllByText("Chờ tải").length).toBeGreaterThan(0);
+	});
+
+	it("pins an item to the top, swaps in one click, unpins, and restores focus after reorder", async () => {
+		let itemsState: ClassMaterialView[] = [
+			classMaterial({ id: "m-1", title: "Tài liệu A", position: 0 }),
+			classMaterial({
+				id: "m-2",
+				title: "Tài liệu B",
+				kind: "link",
+				url: "https://example.com/b",
+				mimeType: null,
+				sizeBytes: null,
+				originalName: null,
+				position: 1,
+			}),
+		];
+
+		function sortItems(list: ClassMaterialView[]) {
+			return [...list].sort((a, b) => {
+				if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
+				return a.position - b.position;
+			});
+		}
+
+		renderTab({
+			handler: (method, url, init) => {
+				if (
+					method === "GET" &&
+					url.pathname === "/api/classes/cl-1/materials"
+				) {
+					return { status: 200, body: { items: sortItems(itemsState) } };
+				}
+				const patchMatch = url.pathname.match(
+					/^\/api\/classes\/cl-1\/materials\/([^/]+)$/,
+				);
+				if (method === "PATCH" && patchMatch) {
+					const targetId = patchMatch[1] ?? "";
+					const body = JSON.parse(String(init?.body ?? "{}")) as {
+						pinned: boolean;
+					};
+					itemsState = itemsState.map((it) => {
+						if (it.id === targetId) {
+							return {
+								...it,
+								pinned: body.pinned,
+								pinnedAt: body.pinned ? "2026-12-13T08:00:00.000Z" : null,
+							};
+						}
+						return body.pinned ? { ...it, pinned: false, pinnedAt: null } : it;
+					});
+					const updated = itemsState.find((it) => it.id === targetId);
+					return updated
+						? { status: 200, body: { item: updated } }
+						: { status: 404, body: { code: "NOT_ATTACHED" } };
+				}
+				return null;
+			},
+		});
+
+		const list = await screen.findByRole("list", {
+			name: "Tài liệu chung của lớp",
+		});
+		const pinBtnB = within(list).getByRole("button", {
+			name: "Ghim Tài liệu B",
+		});
+		expect(pinBtnB.getAttribute("aria-pressed")).toBe("false");
+		fireEvent.click(pinBtnB);
+
+		await waitFor(() =>
+			expect(toastMock.success).toHaveBeenCalledWith(
+				"Đã ghim tài liệu lên trên cùng.",
+			),
+		);
+		await waitFor(() => {
+			const rows = within(list).getAllByTestId("material-item");
+			expect(rows[0]?.textContent).toContain("Tài liệu B");
+			expect(rows[0]?.getAttribute("data-pinned")).toBe("true");
+			expect(rows[1]?.getAttribute("data-pinned")).toBeNull();
+		});
+		const unpinBtnB = within(list).getByRole("button", {
+			name: "Bỏ ghim Tài liệu B",
+		});
+		expect(unpinBtnB.getAttribute("aria-pressed")).toBe("true");
+		expect(
+			within(list).getByTestId("class-material-pinned-badge").textContent,
+		).toBe("Đã ghim");
+		await waitFor(() => expect(document.activeElement).toBe(unpinBtnB));
+
+		// 1-click swap from B to A without confirmation dialog.
+		const pinBtnA = within(list).getByRole("button", {
+			name: "Ghim Tài liệu A",
+		});
+		fireEvent.click(pinBtnA);
+		expect(screen.queryByRole("dialog")).toBeNull();
+
+		await waitFor(() =>
+			expect(toastMock.success).toHaveBeenCalledWith(
+				"Đã ghim tài liệu mới và thay thế ghim cũ.",
+			),
+		);
+		await waitFor(() => {
+			const rows = within(list).getAllByTestId("material-item");
+			expect(rows[0]?.textContent).toContain("Tài liệu A");
+			expect(rows[0]?.getAttribute("data-pinned")).toBe("true");
+			expect(rows[1]?.getAttribute("data-pinned")).toBeNull();
+		});
+		const unpinBtnA = within(list).getByRole("button", {
+			name: "Bỏ ghim Tài liệu A",
+		});
+		await waitFor(() => expect(document.activeElement).toBe(unpinBtnA));
+
+		// Unpin A.
+		fireEvent.click(unpinBtnA);
+		await waitFor(() =>
+			expect(toastMock.success).toHaveBeenCalledWith("Đã bỏ ghim tài liệu."),
+		);
+		await waitFor(() => {
+			expect(
+				within(list).queryByTestId("class-material-pinned-badge"),
+			).toBeNull();
+			const rows = within(list).getAllByTestId("material-item");
+			expect(rows[0]?.getAttribute("data-pinned")).toBeNull();
+		});
+		const repinBtnA = within(list).getByRole("button", {
+			name: "Ghim Tài liệu A",
+		});
+		await waitFor(() => expect(document.activeElement).toBe(repinBtnA));
+
+		const patchCalls = writeCalls().filter(
+			([, init]) => (init as RequestInit | undefined)?.method === "PATCH",
+		);
+		expect(patchCalls).toHaveLength(3);
+		expect(
+			JSON.parse(String((patchCalls[0]?.[1] as RequestInit | undefined)?.body)),
+		).toEqual({ pinned: true });
+		expect(
+			JSON.parse(String((patchCalls[2]?.[1] as RequestInit | undefined)?.body)),
+		).toEqual({ pinned: false });
+	});
+
+	it("shows pinned badge for ta without rendering pin buttons", async () => {
+		renderTab({
+			role: "ta",
+			items: [
+				classMaterial({
+					id: "m-pinned",
+					title: "Tài liệu ghim TA",
+					pinned: true,
+					pinnedAt: "2026-12-13T08:00:00.000Z",
+				}),
+			],
+		});
+
+		const list = await screen.findByRole("list", {
+			name: "Tài liệu chung của lớp",
+		});
+		const row = within(list).getByTestId("material-item");
+		expect(row.getAttribute("data-pinned")).toBe("true");
+		expect(
+			within(row).getByTestId("class-material-pinned-badge").textContent,
+		).toBe("Đã ghim");
+		expect(within(list).queryByTestId("class-material-pin-button")).toBeNull();
+	});
+
+	it("disables controls and sets aria-busy while pin mutation is pending, and surfaces 401/403/404/500 errors", async () => {
+		let resolvePatch!: (res: Response) => void;
+		let mode: "pending" | "404" | "403" | "500" | "401" = "pending";
+		let gets = 0;
+
+		renderTab({
+			items: [
+				classMaterial({ id: "m-1", title: "Tài liệu 1", position: 0 }),
+				classMaterial({ id: "m-2", title: "Tài liệu 2", position: 1 }),
+			],
+			handler: (method, url) => {
+				if (
+					method === "GET" &&
+					url.pathname === "/api/classes/cl-1/materials"
+				) {
+					gets += 1;
+					return {
+						status: 200,
+						body: {
+							items: [
+								classMaterial({ id: "m-1", title: "Tài liệu 1", position: 0 }),
+								classMaterial({ id: "m-2", title: "Tài liệu 2", position: 1 }),
+							],
+						},
+					};
+				}
+				if (
+					method === "PATCH" &&
+					url.pathname.startsWith("/api/classes/cl-1/materials/")
+				) {
+					if (mode === "pending") {
+						return new Promise<Response>((resolve) => {
+							resolvePatch = resolve;
+						});
+					}
+					if (mode === "404") {
+						return {
+							status: 404,
+							body: { error: "NOT_ATTACHED", code: "NOT_ATTACHED" },
+						};
+					}
+					if (mode === "403") {
+						return {
+							status: 403,
+							body: { error: "forbidden", code: "FORBIDDEN" },
+						};
+					}
+					if (mode === "401") {
+						return { status: 401, body: { error: "unauthorized" } };
+					}
+					return { status: 500, body: {} };
+				}
+				return null;
+			},
+		});
+
+		const list = await screen.findByRole("list", {
+			name: "Tài liệu chung của lớp",
+		});
+		const pinBtn1 = within(list).getByRole("button", {
+			name: "Ghim Tài liệu 1",
+		}) as HTMLButtonElement;
+		const pinBtn2 = within(list).getByRole("button", {
+			name: "Ghim Tài liệu 2",
+		}) as HTMLButtonElement;
+		const detachBtn1 = within(list).getByRole("button", {
+			name: "Gỡ Tài liệu 1",
+		}) as HTMLButtonElement;
+		const pickBtn = screen.getByRole("button", {
+			name: "Chọn từ kho tài liệu",
+		}) as HTMLButtonElement;
+
+		fireEvent.click(pinBtn1);
+		await waitFor(() => {
+			expect(pinBtn1.getAttribute("aria-busy")).toBe("true");
+			expect(pinBtn1.textContent).toContain("Đang ghim…");
+			expect(pinBtn1.disabled).toBe(true);
+			expect(pinBtn2.disabled).toBe(true);
+			expect(detachBtn1.disabled).toBe(true);
+			expect(pickBtn.disabled).toBe(true);
+		});
+
+		await act(async () => {
+			resolvePatch(
+				new Response(
+					JSON.stringify({
+						item: classMaterial({
+							id: "m-1",
+							title: "Tài liệu 1",
+							pinned: true,
+						}),
+					}),
+					{ status: 200, headers: { "content-type": "application/json" } },
+				),
+			);
+		});
+		await waitFor(() => expect(pinBtn1.disabled).toBe(false));
+
+		const getsBefore404 = gets;
+		mode = "404";
+		fireEvent.click(pinBtn1);
+		expect((await screen.findByRole("alert")).textContent).toBe(
+			"Tài liệu này không còn được gắn.",
+		);
+		await waitFor(() => expect(gets).toBeGreaterThan(getsBefore404));
+
+		mode = "403";
+		fireEvent.click(pinBtn1);
+		expect((await screen.findByRole("alert")).textContent).toBe(
+			"Bạn không có quyền thực hiện thao tác này.",
+		);
+
+		mode = "500";
+		fireEvent.click(pinBtn1);
+		expect((await screen.findByRole("alert")).textContent).toBe(
+			"Không lưu được — vui lòng thử lại.",
+		);
+
+		mode = "401";
+		fireEvent.click(pinBtn1);
+		await waitFor(() => expect(reauthMock).toHaveBeenCalledTimes(1));
+	});
+
+	it("detaches a pinned material and renders single pinned item cleanly", async () => {
+		let currentItems: ClassMaterialView[] = [
+			classMaterial({
+				id: "m-only-pinned",
+				title: "Tài liệu ghim duy nhất",
+				pinned: true,
+				pinnedAt: "2026-12-13T08:00:00.000Z",
+			}),
+		];
+		renderTab({
+			handler: (method, url) => {
+				if (
+					method === "GET" &&
+					url.pathname === "/api/classes/cl-1/materials"
+				) {
+					return { status: 200, body: { items: currentItems } };
+				}
+				if (
+					method === "DELETE" &&
+					url.pathname === "/api/classes/cl-1/materials/m-only-pinned"
+				) {
+					currentItems = [];
+					return { status: 200, body: { ok: true } };
+				}
+				return null;
+			},
+		});
+
+		const list = await screen.findByRole("list", {
+			name: "Tài liệu chung của lớp",
+		});
+		expect(
+			within(list).getByTestId("class-material-pinned-badge"),
+		).toBeTruthy();
+		fireEvent.click(
+			within(list).getByRole("button", { name: "Gỡ Tài liệu ghim duy nhất" }),
+		);
+		await waitFor(() =>
+			expect(toastMock.success).toHaveBeenCalledWith(
+				"Đã gỡ tài liệu khỏi lớp.",
+			),
+		);
+		expect(
+			await screen.findByTestId("class-shared-materials-empty"),
+		).toBeTruthy();
 	});
 });

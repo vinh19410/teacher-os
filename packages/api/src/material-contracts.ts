@@ -506,6 +506,11 @@ export type ClassMaterialLinkCreateInput = z.infer<
 	typeof classMaterialLinkCreateSchema
 >;
 
+export const classMaterialPinSchema = z
+	.object({ pinned: z.boolean() })
+	.strict();
+export type ClassMaterialPinInput = z.infer<typeof classMaterialPinSchema>;
+
 /** Bộ lọc danh sách: `folderId` vắng = mọi thư mục, `"root"` = chỉ gốc. */
 export const MATERIAL_ROOT_FOLDER = "root";
 export const MATERIAL_SEARCH_MAX = 100;
@@ -573,6 +578,8 @@ export interface LessonMaterialView extends MaterialView {
 export interface ClassMaterialView extends MaterialView {
 	position: number;
 	attachedAt: string;
+	pinned: boolean;
+	pinnedAt?: string | null;
 }
 
 /**
@@ -599,11 +606,11 @@ export type StudentLessonMaterialView = z.infer<
 >;
 
 /**
- * Tài liệu chung cấp lớp cho học viên — chỉ đọc, cùng projection an toàn
- * như `StudentLessonMaterialView` (không có objectKey, createdBy, folderId,
- * usageCount, classUsageCount).
+ * Projection tối thiểu chỉ đọc cho tài liệu học viên / tham chiếu ngân hàng
+ * trên giáo trình (9 trường an toàn — không có cột teacher-only như objectKey,
+ * createdBy, folderId, usageCount, classUsageCount, pinnedAt).
  */
-export interface StudentClassMaterialView {
+export interface StudentMaterialBase {
 	id: string;
 	title: string;
 	description: string;
@@ -616,11 +623,22 @@ export interface StudentClassMaterialView {
 }
 
 /**
- * Tham chiếu tài liệu ngân hàng gắn trên một bài học giáo trình (issue #655,
- * template hoặc bản copy của lớp) — tách khỏi `StudentLessonMaterialView` vì
- * `syllabus_lesson_material` không có cột phân loại buổi học hay khoảng trang.
+ * Tài liệu chung cấp lớp cho học viên — chỉ đọc, cùng projection an toàn
+ * như `StudentLessonMaterialView` kèm cờ `pinned` (tuyệt đối không có
+ * `pinnedAt` hay cột teacher-only như objectKey, createdBy, folderId,
+ * usageCount, classUsageCount).
  */
-export type SyllabusBankMaterialRef = StudentClassMaterialView;
+export interface StudentClassMaterialView extends StudentMaterialBase {
+	pinned: boolean;
+}
+
+/**
+ * Tham chiếu tài liệu ngân hàng gắn trên một bài học giáo trình (issue #655,
+ * template hoặc bản copy của lớp) — tách khỏi `StudentLessonMaterialView` và
+ * `StudentClassMaterialView` vì `syllabus_lesson_material` không có cột phân
+ * loại buổi học, khoảng trang hay trạng thái ghim.
+ */
+export type SyllabusBankMaterialRef = StudentMaterialBase;
 
 export interface MaterialFolderListResponse {
 	folders: MaterialFolderView[];

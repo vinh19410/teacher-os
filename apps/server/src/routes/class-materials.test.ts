@@ -1,3 +1,4 @@
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import type {
@@ -173,6 +174,7 @@ describe("class_material schema migration and foreign keys", () => {
 		const indexNames = indexes.rows.map((r) => String(r.name));
 		expect(indexNames).toContain("class_material_material_idx");
 		expect(indexNames).toContain("class_material_org_idx");
+		expect(indexNames).toContain("class_material_class_pinned_uq");
 
 		await db
 			.insert(schema.organization)
@@ -237,6 +239,134 @@ describe("class_material schema migration and foreign keys", () => {
 				.from(schema.material)
 				.where(eq(schema.material.id, "mat-fk")),
 		).toHaveLength(0);
+	});
+
+	test("migration 0132 adds nullable pinned_at and partial unique index enforcing max 1 pinned per class", async () => {
+		const journal = JSON.parse(
+			readFileSync(`${MIGRATIONS_DIR}/meta/_journal.json`, "utf8"),
+		) as { entries: Array<{ idx: number; when: number; tag: string }> };
+		const entry131 = journal.entries.find((e) => e.idx === 131);
+		const entry132 = journal.entries.find((e) => e.idx === 132);
+		expect(entry132?.tag).toBe("0132_class_material_pinned_at");
+		expect(entry132?.when).toBeGreaterThan(entry131?.when ?? 0);
+
+		const snap131 = JSON.parse(
+			readFileSync(`${MIGRATIONS_DIR}/meta/0131_snapshot.json`, "utf8"),
+		) as { id: string };
+		const snap132 = JSON.parse(
+			readFileSync(`${MIGRATIONS_DIR}/meta/0132_snapshot.json`, "utf8"),
+		) as {
+			prevId: string;
+			tables: {
+				class_material?: {
+					columns?: Record<string, { name: string; notNull: boolean }>;
+					indexes?: Record<
+						string,
+						{ isUnique: boolean; where?: string; columns: string[] }
+					>;
+				};
+			};
+		};
+		expect(snap132.prevId).toBe(snap131.id);
+		expect(snap132.tables.class_material?.columns?.pinned_at?.notNull).toBe(
+			false,
+		);
+		expect(
+			snap132.tables.class_material?.indexes?.class_material_class_pinned_uq,
+		).toMatchObject({
+			columns: ["class_id"],
+			isUnique: true,
+		});
+		expect(
+			snap132.tables.class_material?.indexes?.class_material_class_pinned_uq
+				?.where,
+		).toBeTruthy();
+
+		const client = createClient({ url: "file::memory:" });
+		try {
+			await client.execute("PRAGMA foreign_keys = ON");
+			const sqlFiles = readdirSync(MIGRATIONS_DIR)
+				.filter((name) => /^\d{4}_.+\.sql$/.test(name))
+				.sort();
+			const execSqlFile = async (fileName: string) => {
+				const raw = readFileSync(`${MIGRATIONS_DIR}/${fileName}`, "utf8");
+				for (const stmt of raw
+					.split("--> statement-breakpoint")
+					.map((s) => s.trim())
+					.filter(Boolean)) {
+					await client.execute(stmt);
+				}
+			};
+			for (const file of sqlFiles) {
+				if (file >= "0132_") break;
+				await execSqlFile(file);
+			}
+
+			await client.execute({
+				sql: "INSERT INTO organization (id, name) VALUES (?, ?)",
+				args: ["org-m", "Org M"],
+			});
+			await client.execute({
+				sql: "INSERT INTO class (id, org_id, name) VALUES (?, ?, ?), (?, ?, ?)",
+				args: ["cls-m1", "org-m", "Class 1", "cls-m2", "org-m", "Class 2"],
+			});
+			await client.execute({
+				sql: "INSERT INTO material (id, org_id, title, kind, url, created_by) VALUES (?, ?, ?, 'link', 'https://example.com/1', 't-1'), (?, ?, ?, 'link', 'https://example.com/2', 't-1'), (?, ?, ?, 'link', 'https://example.com/3', 't-1')",
+				args: [
+					"mat-1",
+					"org-m",
+					"M1",
+					"mat-2",
+					"org-m",
+					"M2",
+					"mat-3",
+					"org-m",
+					"M3",
+				],
+			});
+			await client.execute({
+				sql: "INSERT INTO class_material (org_id, class_id, material_id, position) VALUES (?, ?, ?, 0), (?, ?, ?, 1)",
+				args: ["org-m", "cls-m1", "mat-1", "org-m", "cls-m1", "mat-2"],
+			});
+
+			const file0132 = sqlFiles.find((f) => f.startsWith("0132_"));
+			expect(file0132).toBe("0132_class_material_pinned_at.sql");
+			await execSqlFile(file0132 as string);
+
+			const cols = (
+				await client.execute("PRAGMA table_info('class_material')")
+			).rows.map((r) => ({ name: String(r.name), notnull: Number(r.notnull) }));
+			expect(cols).toContainEqual({ name: "pinned_at", notnull: 0 });
+
+			const existing = await client.execute(
+				"SELECT material_id, pinned_at FROM class_material WHERE class_id = 'cls-m1' ORDER BY position",
+			);
+			expect(existing.rows.map((r) => r.pinned_at)).toEqual([null, null]);
+
+			// Multiple unpinned (NULL) rows in same class remain valid; pinning 1 succeeds.
+			await client.execute({
+				sql: "INSERT INTO class_material (org_id, class_id, material_id, position, pinned_at) VALUES (?, ?, ?, 2, NULL)",
+				args: ["org-m", "cls-m1", "mat-3"],
+			});
+			await client.execute({
+				sql: "UPDATE class_material SET pinned_at = 1797244800000 WHERE class_id = 'cls-m1' AND material_id = 'mat-1'",
+			});
+
+			// Partial unique index rejects a second non-NULL pinned_at in the same class.
+			await expect(
+				client.execute({
+					sql: "UPDATE class_material SET pinned_at = 1797244801000 WHERE class_id = 'cls-m1' AND material_id = 'mat-2'",
+				}),
+			).rejects.toThrow(/UNIQUE/i);
+
+			// Different class can pin its own material independently.
+			await client.execute({
+				sql: "INSERT INTO class_material (org_id, class_id, material_id, position, pinned_at) VALUES (?, ?, ?, 0, 1797244802000)",
+				args: ["org-m", "cls-m2", "mat-2"],
+			});
+		} finally {
+			client.close();
+		}
 	});
 });
 
@@ -507,7 +637,40 @@ describe("class shared materials routes (teacher and student)", () => {
 				.status,
 		).toBe(403);
 
-		// TA can read class materials but cannot attach, upload, add link, or detach.
+		expect(
+			(
+				await json(
+					`${classPath()}/${bankLink.id}`,
+					"PATCH",
+					{ pinned: true },
+					"susp-1",
+				)
+			).status,
+		).toBe(403);
+		expect(
+			(
+				await app.request(`${classPath()}/${bankLink.id}`, {
+					method: "PATCH",
+					headers: {
+						Origin: TEACHER_ORIGIN,
+						"Content-Type": "application/json",
+					},
+					body: JSON.stringify({ pinned: true }),
+				})
+			).status,
+		).toBe(401);
+		expect(
+			(
+				await json(
+					`${classPath()}/${bankLink.id}`,
+					"PATCH",
+					{ pinned: true },
+					"student-active",
+				)
+			).status,
+		).toBe(403);
+
+		// TA can read class materials but cannot attach, upload, add link, pin/unpin, or detach.
 		expect((await get(classPath(), "ta-1")).status).toBe(200);
 		for (const res of [
 			await json(classPath(), "POST", { materialId: bankLink.id }, "ta-1"),
@@ -516,6 +679,12 @@ describe("class shared materials routes (teacher and student)", () => {
 				`${classPath()}/links`,
 				"POST",
 				{ title: "TA link", url: "https://example.com/ta" },
+				"ta-1",
+			),
+			await json(
+				`${classPath()}/${bankLink.id}`,
+				"PATCH",
+				{ pinned: true },
 				"ta-1",
 			),
 			await del(`${classPath()}/${bankLink.id}`, "ta-1"),
@@ -551,6 +720,27 @@ describe("class shared materials routes (teacher and student)", () => {
 		).item;
 
 		expect((await get(classPath(), "ct-1")).status).toBe(200);
+
+		const ctPin = await json(
+			`${classPath()}/${bankLink.id}`,
+			"PATCH",
+			{ pinned: true },
+			"ct-1",
+		);
+		expect(ctPin.status).toBe(200);
+		expect(
+			((await ctPin.json()) as { item: ClassMaterialView }).item.pinned,
+		).toBe(true);
+		const ctUnpin = await json(
+			`${classPath()}/${bankLink.id}`,
+			"PATCH",
+			{ pinned: false },
+			"ct-1",
+		);
+		expect(ctUnpin.status).toBe(200);
+		expect(
+			((await ctUnpin.json()) as { item: ClassMaterialView }).item.pinned,
+		).toBe(false);
 
 		// Clean up created links and bank entries.
 		expect((await del(`${classPath()}/${bankLink.id}`, "ct-1")).status).toBe(
@@ -993,6 +1183,7 @@ describe("class shared materials routes (teacher and student)", () => {
 			"kind",
 			"mimeType",
 			"originalName",
+			"pinned",
 			"position",
 			"sizeBytes",
 			"title",
@@ -1000,8 +1191,10 @@ describe("class shared materials routes (teacher and student)", () => {
 		];
 		for (const item of listBody.items) {
 			expect(Object.keys(item).sort()).toEqual(expectedKeys);
+			expect(item.pinned).toBe(false);
 		}
 		const rawJson = JSON.stringify(listBody);
+		expect(rawJson).not.toContain("pinnedAt");
 		expect(rawJson).not.toContain("objectKey");
 		expect(rawJson).not.toContain("createdBy");
 		expect(rawJson).not.toContain("folderId");
@@ -1186,5 +1379,339 @@ describe("class shared materials routes (teacher and student)", () => {
 			error: "MATERIALS_DISABLED",
 			code: "MATERIALS_DISABLED",
 		});
+	});
+
+	test("PATCH /api/classes/:classId/materials/:materialId pin, atomic swap, EXISTS guard, unpin, idempotency, detach, paused class, and student safe ordering", async () => {
+		await db.insert(schema.classTable).values([
+			{ ...CLASS_BASE, id: "class-pin-a", name: "Pin Class A" },
+			{ ...CLASS_BASE, id: "class-pin-b", name: "Pin Class B" },
+		]);
+		await db.insert(schema.enrollment).values([
+			{
+				id: "enr-pin-a",
+				orgId: "org-1",
+				classId: "class-pin-a",
+				studentId: "stu-active",
+				status: "active",
+			},
+			{
+				id: "enr-pin-b",
+				orgId: "org-1",
+				classId: "class-pin-b",
+				studentId: "stu-active",
+				status: "active",
+			},
+		]);
+
+		const matA = await createBankLink("Pin Material A");
+		const matB = await createBankLink("Pin Material B");
+		const matC = await createBankLink("Pin Material C");
+		const unattachedBank = await createBankLink("Pin Unattached");
+		const org2Mat = await createBankLink("Org2 Material", "teacher-2");
+
+		for (const id of [matA.id, matB.id, matC.id]) {
+			expect(
+				(await json(classPath("class-pin-a"), "POST", { materialId: id }))
+					.status,
+			).toBe(201);
+		}
+		expect(
+			(await json(classPath("class-pin-b"), "POST", { materialId: matA.id }))
+				.status,
+		).toBe(201);
+
+		// Validation: 415 for non-JSON Content-Type, 400 for malformed JSON / bad body.
+		const wrongCt = await app.request(
+			`${classPath("class-pin-a")}/${matA.id}`,
+			{
+				method: "PATCH",
+				headers: {
+					"x-test-user": "teacher-1",
+					Origin: TEACHER_ORIGIN,
+					"Content-Type": "text/plain",
+				},
+				body: JSON.stringify({ pinned: true }),
+			},
+		);
+		expect(wrongCt.status).toBe(415);
+
+		const badJson = await app.request(
+			`${classPath("class-pin-a")}/${matA.id}`,
+			{
+				method: "PATCH",
+				headers: {
+					"x-test-user": "teacher-1",
+					Origin: TEACHER_ORIGIN,
+					"Content-Type": "application/json",
+				},
+				body: "{broken",
+			},
+		);
+		expect(badJson.status).toBe(400);
+
+		for (const invalidBody of [
+			{},
+			{ pinned: "true" },
+			{ pinned: 1 },
+			{ pinned: true, extra: true },
+		]) {
+			expect(
+				(
+					await json(
+						`${classPath("class-pin-a")}/${matA.id}`,
+						"PATCH",
+						invalidBody,
+					)
+				).status,
+			).toBe(400);
+		}
+
+		// Missing class / cross-org class -> 404 CLASS_NOT_FOUND.
+		for (const badClassId of ["missing-cls", "class-org2"]) {
+			const res = await json(`${classPath(badClassId)}/${matA.id}`, "PATCH", {
+				pinned: true,
+			});
+			expect(res.status).toBe(404);
+			expect(((await res.json()) as { code: string }).code).toBe(
+				"CLASS_NOT_FOUND",
+			);
+		}
+
+		// Pin C (position 2) -> moves to index 0, preserves position/createdAt.
+		const pinCRes = await json(
+			`${classPath("class-pin-a")}/${matC.id}`,
+			"PATCH",
+			{ pinned: true },
+		);
+		expect(pinCRes.status).toBe(200);
+		const pinnedC = ((await pinCRes.json()) as { item: ClassMaterialView })
+			.item;
+		expect(pinnedC.pinned).toBe(true);
+		expect(typeof pinnedC.pinnedAt).toBe("string");
+		expect(pinnedC.position).toBe(2);
+
+		const teacherAfterPinC = (await (
+			await get(classPath("class-pin-a"))
+		).json()) as { items: ClassMaterialView[] };
+		expect(teacherAfterPinC.items.map((i) => i.id)).toEqual([
+			matC.id,
+			matA.id,
+			matB.id,
+		]);
+		expect(teacherAfterPinC.items.map((i) => i.pinned)).toEqual([
+			true,
+			false,
+			false,
+		]);
+
+		const studentAfterPinC = (await (
+			await get(studentClassPath("class-pin-a"), "student-active")
+		).json()) as { items: StudentClassMaterialView[] };
+		expect(studentAfterPinC.items.map((i) => i.id)).toEqual([
+			matC.id,
+			matA.id,
+			matB.id,
+		]);
+		expect(studentAfterPinC.items.map((i) => i.pinned)).toEqual([
+			true,
+			false,
+			false,
+		]);
+		for (const item of studentAfterPinC.items) {
+			expect(Object.keys(item).sort()).toEqual([
+				"description",
+				"id",
+				"kind",
+				"mimeType",
+				"originalName",
+				"pinned",
+				"position",
+				"sizeBytes",
+				"title",
+				"url",
+			]);
+		}
+		expect(JSON.stringify(studentAfterPinC)).not.toContain("pinnedAt");
+
+		// EXISTS guard: pinning unattached/cross-org material returns 404 NOT_ATTACHED
+		// WITHOUT clearing C's existing pin!
+		for (const badMatId of [unattachedBank.id, org2Mat.id, "nonexistent-mat"]) {
+			const notAttachedPin = await json(
+				`${classPath("class-pin-a")}/${badMatId}`,
+				"PATCH",
+				{ pinned: true },
+			);
+			expect(notAttachedPin.status).toBe(404);
+			expect(((await notAttachedPin.json()) as { code: string }).code).toBe(
+				"NOT_ATTACHED",
+			);
+		}
+		const checkCAfterGuard = (await (
+			await get(classPath("class-pin-a"))
+		).json()) as { items: ClassMaterialView[] };
+		expect(checkCAfterGuard.items[0]?.id).toBe(matC.id);
+		expect(checkCAfterGuard.items[0]?.pinned).toBe(true);
+		expect(checkCAfterGuard.items[0]?.pinnedAt).toBe(pinnedC.pinnedAt);
+
+		// Atomic swap C -> A: A becomes pinned at index 0, C returns to position 2 after B.
+		const swapARes = await json(
+			`${classPath("class-pin-a")}/${matA.id}`,
+			"PATCH",
+			{ pinned: true },
+		);
+		expect(swapARes.status).toBe(200);
+		expect(
+			((await swapARes.json()) as { item: ClassMaterialView }).item.pinned,
+		).toBe(true);
+
+		const teacherAfterSwap = (await (
+			await get(classPath("class-pin-a"))
+		).json()) as { items: ClassMaterialView[] };
+		expect(teacherAfterSwap.items.map((i) => i.id)).toEqual([
+			matA.id,
+			matB.id,
+			matC.id,
+		]);
+		expect(teacherAfterSwap.items.map((i) => i.pinned)).toEqual([
+			true,
+			false,
+			false,
+		]);
+		expect(teacherAfterSwap.items.map((i) => i.position)).toEqual([0, 1, 2]);
+
+		// Cross-class isolation: A is pinned in class-pin-a, still unpinned in class-pin-b.
+		const classBItems = (await (
+			await get(classPath("class-pin-b"))
+		).json()) as { items: ClassMaterialView[] };
+		expect(classBItems.items[0]?.pinned).toBe(false);
+
+		// Re-pin A is idempotent; unpinning unpinned B is idempotent and does not touch A.
+		expect(
+			(
+				await json(`${classPath("class-pin-a")}/${matA.id}`, "PATCH", {
+					pinned: true,
+				})
+			).status,
+		).toBe(200);
+		const unpinBRes = await json(
+			`${classPath("class-pin-a")}/${matB.id}`,
+			"PATCH",
+			{ pinned: false },
+		);
+		expect(unpinBRes.status).toBe(200);
+		expect(
+			((await unpinBRes.json()) as { item: ClassMaterialView }).item.pinned,
+		).toBe(false);
+		const afterIdempotent = (await (
+			await get(classPath("class-pin-a"))
+		).json()) as { items: ClassMaterialView[] };
+		expect(afterIdempotent.items[0]?.id).toBe(matA.id);
+		expect(afterIdempotent.items[0]?.pinned).toBe(true);
+
+		// New attach / upload / link keep existing pin A and default to pinned: false.
+		const newAttachRes = await json(classPath("class-pin-a"), "POST", {
+			materialId: unattachedBank.id,
+		});
+		expect(newAttachRes.status).toBe(201);
+		expect(
+			((await newAttachRes.json()) as { item: ClassMaterialView }).item,
+		).toMatchObject({ pinned: false, pinnedAt: null });
+
+		const newUploadRes = await upload(`${classPath("class-pin-a")}/files`, {
+			name: "Extra.pdf",
+		});
+		expect(newUploadRes.status).toBe(201);
+		expect(
+			((await newUploadRes.json()) as { item: ClassMaterialView }).item,
+		).toMatchObject({ pinned: false, pinnedAt: null });
+
+		const newLinkRes = await json(`${classPath("class-pin-a")}/links`, "POST", {
+			title: "Extra Link",
+			url: "https://example.com/extra",
+		});
+		expect(newLinkRes.status).toBe(201);
+		expect(
+			((await newLinkRes.json()) as { item: ClassMaterialView }).item,
+		).toMatchObject({ pinned: false, pinnedAt: null });
+
+		const afterAdditions = (await (
+			await get(classPath("class-pin-a"))
+		).json()) as { items: ClassMaterialView[] };
+		expect(afterAdditions.items[0]?.id).toBe(matA.id);
+		expect(afterAdditions.items[0]?.pinned).toBe(true);
+
+		// Detaching pinned A keeps A in bank and frees pin slot so B can be pinned.
+		expect((await del(`${classPath("class-pin-a")}/${matA.id}`)).status).toBe(
+			200,
+		);
+		expect((await get(`/api/materials/${matA.id}`)).status).toBe(200);
+		expect(
+			(
+				await json(`${classPath("class-pin-a")}/${matB.id}`, "PATCH", {
+					pinned: true,
+				})
+			).status,
+		).toBe(200);
+
+		// Unpinning B sets pinned: false, pinnedAt: null and restores position ASC order.
+		const unpinB = await json(
+			`${classPath("class-pin-a")}/${matB.id}`,
+			"PATCH",
+			{ pinned: false },
+		);
+		expect(unpinB.status).toBe(200);
+		expect(
+			((await unpinB.json()) as { item: ClassMaterialView }).item,
+		).toMatchObject({ pinned: false, pinnedAt: null });
+		const afterUnpinAll = (await (
+			await get(classPath("class-pin-a"))
+		).json()) as { items: ClassMaterialView[] };
+		expect(afterUnpinAll.items.every((i) => !i.pinned)).toBe(true);
+		expect(afterUnpinAll.items.map((i) => i.position)).toEqual([1, 2, 3, 4, 5]);
+
+		// Unpinning unattached material returns 404 NOT_ATTACHED.
+		const unpinMissing = await json(
+			`${classPath("class-pin-a")}/${matA.id}`,
+			"PATCH",
+			{ pinned: false },
+		);
+		expect(unpinMissing.status).toBe(404);
+		expect(((await unpinMissing.json()) as { code: string }).code).toBe(
+			"NOT_ATTACHED",
+		);
+
+		// Paused class allows teacher pin/unpin and student sees pinned first.
+		const pausedItemsBefore = (await (
+			await get(classPath("class-paused"))
+		).json()) as { items: ClassMaterialView[] };
+		expect(pausedItemsBefore.items.length).toBeGreaterThanOrEqual(2);
+		const pausedTarget =
+			pausedItemsBefore.items[pausedItemsBefore.items.length - 1];
+		expect(pausedTarget).toBeDefined();
+		if (pausedTarget) {
+			expect(
+				(
+					await json(
+						`${classPath("class-paused")}/${pausedTarget.id}`,
+						"PATCH",
+						{ pinned: true },
+					)
+				).status,
+			).toBe(200);
+			const studentPaused = (await (
+				await get(studentClassPath("class-paused"), "student-active")
+			).json()) as { items: StudentClassMaterialView[] };
+			expect(studentPaused.items[0]?.id).toBe(pausedTarget.id);
+			expect(studentPaused.items[0]?.pinned).toBe(true);
+			expect(
+				(
+					await json(
+						`${classPath("class-paused")}/${pausedTarget.id}`,
+						"PATCH",
+						{ pinned: false },
+					)
+				).status,
+			).toBe(200);
+		}
 	});
 });

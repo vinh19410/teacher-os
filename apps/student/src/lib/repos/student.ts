@@ -738,7 +738,12 @@ export async function fetchClassMaterials(
 		await throwStudentHttpError(res, sentOrgId);
 	}
 	const data = (await res.json()) as Partial<StudentClassMaterialListResponse>;
-	return Array.isArray(data.items) ? data.items : [];
+	return Array.isArray(data.items)
+		? data.items.map((item) => ({
+				...item,
+				pinned: Boolean(item.pinned),
+			}))
+		: [];
 }
 
 /** Tài liệu chung cấp lớp — chỉ bật khi học viên mở tab Tài liệu chung. */

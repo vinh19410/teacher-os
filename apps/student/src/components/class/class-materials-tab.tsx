@@ -11,6 +11,7 @@ import {
 	Image as ImageIcon,
 	Link2,
 	Music,
+	Pin,
 	Search,
 	X,
 } from "lucide-react";
@@ -109,12 +110,21 @@ function ClassMaterialItemRow({
 		<li
 			data-testid="class-material"
 			data-kind={material.kind}
-			className="flex min-w-0 flex-col gap-3 px-4 py-3.5"
+			data-pinned={material.pinned ? "true" : undefined}
+			className={cn(
+				"flex min-w-0 flex-col gap-3 px-4 py-3.5",
+				material.pinned && "bg-muted/30",
+			)}
 		>
 			<div className="flex min-w-0 flex-wrap items-start gap-3">
 				<span
 					aria-hidden="true"
-					className="grid size-10 shrink-0 place-items-center rounded-lg bg-muted text-foreground"
+					className={cn(
+						"grid size-10 shrink-0 place-items-center rounded-lg",
+						material.pinned
+							? "bg-primary text-primary-foreground"
+							: "bg-muted text-foreground",
+					)}
 				>
 					<MaterialTileIcon material={material} />
 				</span>
@@ -315,13 +325,23 @@ export function ClassMaterialsTab({
 		});
 	}, [items, activeKind, normalizedSearch]);
 
+	const pinnedItems = useMemo(
+		() => visibleItems.filter((m) => m.pinned),
+		[visibleItems],
+	);
+
+	const unpinnedItems = useMemo(
+		() => visibleItems.filter((m) => !m.pinned),
+		[visibleItems],
+	);
+
 	const grouped = useMemo(
 		() =>
 			KIND_GROUPS.map((group) => ({
 				...group,
-				items: visibleItems.filter((m) => m.kind === group.kind),
+				items: unpinnedItems.filter((m) => m.kind === group.kind),
 			})).filter((group) => group.items.length > 0),
-		[visibleItems],
+		[unpinnedItems],
 	);
 
 	if (materialsQuery.isLoading) {
@@ -485,6 +505,34 @@ export function ClassMaterialsTab({
 						>
 							Hiển thị {visibleItems.length}/{items.length} tài liệu
 						</p>
+					)}
+					{pinnedItems.length > 0 && (
+						<section
+							data-testid="class-materials-pinned"
+							aria-labelledby="mat-group-pinned"
+							className="space-y-3"
+						>
+							<h3
+								id="mat-group-pinned"
+								className="flex items-center gap-2 font-semibold text-base text-foreground tracking-tight sm:text-lg"
+							>
+								<Pin aria-hidden="true" className="size-4 text-primary" />
+								Đã ghim
+							</h3>
+							<ul
+								data-testid="class-materials-pinned-list"
+								aria-label="Tài liệu đã ghim"
+								className="divide-y overflow-hidden rounded-xl border border-primary/50 bg-card text-card-foreground shadow-sm"
+							>
+								{pinnedItems.map((m) => (
+									<ClassMaterialItemRow
+										key={m.id}
+										material={m}
+										classId={classId}
+									/>
+								))}
+							</ul>
+						</section>
 					)}
 					{grouped.map((group) => {
 						const headingId = `mat-group-${group.kind}`;
