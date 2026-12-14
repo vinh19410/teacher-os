@@ -88,6 +88,7 @@ const SCHEMA_SQL = [
 		image_key TEXT,
 		image_url TEXT,
 		synonyms TEXT,
+		paraphrase_pairs TEXT,
 		sort_order INTEGER NOT NULL DEFAULT 0,
 		created_at INTEGER NOT NULL,
 		updated_at INTEGER NOT NULL
@@ -154,6 +155,46 @@ describe("import-vocab parsing", () => {
 			title: "Week 08 – Listening: Friends · Alex's Training",
 			topic: "Listening · Friends · Alex's Training",
 		});
+	});
+
+	it("parses optional Paraphrase Pairs column when present and leaves undefined when omitted", () => {
+		const withCol = parseWeekSkillVocabSheet(
+			[
+				[
+					"Week",
+					"Skill",
+					"Topic",
+					"Word / Phrase",
+					"Meaning (Nghĩa)",
+					"Paraphrase Pairs",
+				],
+				[
+					"1",
+					"Reading",
+					"Trends",
+					"surge",
+					"tăng vọt",
+					"increase sharply ⇄ surge [Task 1]",
+				],
+				["1", "Reading", "Trends", "plummet", "giảm mạnh", ""],
+			],
+			{ groupName: "IELTS", sourceKey: "ielts-test" },
+		);
+		expect(withCol.decks[0]?.words[0]?.paraphrasePairs).toBe(
+			JSON.stringify([
+				{ source: "increase sharply", target: "surge", note: "Task 1" },
+			]),
+		);
+		expect(withCol.decks[0]?.words[1]?.paraphrasePairs).toBeNull();
+
+		const withoutCol = parseWeekSkillVocabSheet(
+			[
+				["Week", "Skill", "Topic", "Word / Phrase", "Meaning (Nghĩa)"],
+				["1", "Reading", "Trends", "surge", "tăng vọt"],
+			],
+			{ groupName: "IELTS", sourceKey: "ielts-test" },
+		);
+		expect(withoutCol.decks[0]?.words[0]?.paraphrasePairs).toBeUndefined();
 	});
 
 	it("parses real IELTS_Bridge_Vocabulary.xlsx Tổng hợp into exact 32 decks / 996 words matching Thống kê", async () => {
@@ -339,15 +380,19 @@ describe("import-vocab DB plan, apply, idempotency, rollback, and safety gates",
 				"Week 08 – Listening: Friends · Alex's Training",
 			);
 
-			// 3. Teacher adds audio/image/synonyms to one word; re-run must preserve them and report 0 updates
+			// 3. Teacher adds audio/image/synonyms/paraphrase_pairs to one word; re-run without column must preserve them and report 0 updates
 			const sampleWordId = dataset.decks[0]?.words[0]?.id ?? "";
+			const existingParaphraseJson = JSON.stringify([
+				{ source: "increase sharply", target: "surge", note: "Task 1" },
+			]);
 			await client.execute({
-				sql: "UPDATE vocab_word SET audio_key = ?, image_key = ?, image_url = ?, synonyms = ? WHERE id = ?",
+				sql: "UPDATE vocab_word SET audio_key = ?, image_key = ?, image_url = ?, synonyms = ?, paraphrase_pairs = ? WHERE id = ?",
 				args: [
 					"vocab/org-teacher/sample/audio.mp3",
 					"vocab-img/org-teacher/sample/image.png",
 					"https://mochien3.1-api.mochidemy.com/public/images/question/sample.png",
 					'["alias","synonym"]',
+					existingParaphraseJson,
 					sampleWordId,
 				],
 			});
@@ -389,6 +434,7 @@ describe("import-vocab DB plan, apply, idempotency, rollback, and safety gates",
 				"https://mochien3.1-api.mochidemy.com/public/images/question/sample.png",
 			);
 			expect(preservedWord?.synonyms).toBe('["alias","synonym"]');
+			expect(preservedWord?.paraphrasePairs).toBe(existingParaphraseJson);
 
 			// 4. Rollback statements from initial plan must restore empty state
 			await runner.run(plan.rollbackStatements);

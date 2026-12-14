@@ -3,6 +3,7 @@ import {
 	checkMaterialUpload,
 	classMaterialAttachSchema,
 	classMaterialLinkCreateSchema,
+	classMaterialPinSchema,
 	isSafeMaterialUrl,
 	lessonMaterialAttachSchema,
 	lessonMaterialLinkCreateSchema,
@@ -622,6 +623,26 @@ describe("material schemas", () => {
 				url: "https://example.com",
 				folderId: null,
 			}).success,
+		).toBe(false);
+	});
+
+	test("class material pin validates boolean pinned strictly", () => {
+		expect(classMaterialPinSchema.parse({ pinned: true })).toEqual({
+			pinned: true,
+		});
+		expect(classMaterialPinSchema.parse({ pinned: false })).toEqual({
+			pinned: false,
+		});
+		expect(classMaterialPinSchema.safeParse({}).success).toBe(false);
+		expect(classMaterialPinSchema.safeParse({ pinned: "true" }).success).toBe(
+			false,
+		);
+		expect(classMaterialPinSchema.safeParse({ pinned: 1 }).success).toBe(false);
+		expect(classMaterialPinSchema.safeParse({ pinned: null }).success).toBe(
+			false,
+		);
+		expect(
+			classMaterialPinSchema.safeParse({ pinned: true, extra: 1 }).success,
 		).toBe(false);
 	});
 });

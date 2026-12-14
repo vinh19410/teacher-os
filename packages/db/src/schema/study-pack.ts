@@ -32,6 +32,10 @@ export const libraryExercise = sqliteTable(
 		transcript: text("transcript").notNull().default(""),
 		questions: text("questions").notNull().default("[]"),
 		optionBank: text("option_bank").notNull().default("[]"),
+		groups: text("groups").notNull().default("[]"),
+		sourceUrl: text("source_url"),
+		sourceChecksum: text("source_checksum"),
+		contentVersion: integer("content_version").notNull().default(1),
 		note: text("note").notNull().default(""),
 		status: text("status").notNull().default("draft"), // "draft" | "ready"
 		createdBy: text("created_by"),

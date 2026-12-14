@@ -11,9 +11,14 @@ import {
 	isIeltsWritingRubric,
 	locatePlacementErrors,
 	PLACEMENT_AI_ERROR_CODES,
+	PLACEMENT_DRAFT_CONFLICT_CODE,
 	type PlacementObjectiveResult,
 	type PlacementSnapshot,
 	type PlacementSubmissionDetail,
+	type PlacementSubmissionDraftData,
+	type PlacementSubmissionDraftPatch,
+	type PlacementSubmissionDraftResponse,
+	parseStoredPlacementDraft,
 	parseStoredSpeakingCriterionComments,
 	parseStoredSpeakingRubric,
 	parseStoredWritingCriterionComments,
@@ -409,6 +414,11 @@ export function buildPlacementSubmissionDetail(
 			sub.resultEmailStatus && RESULT_EMAIL_STATUSES.has(sub.resultEmailStatus)
 				? (sub.resultEmailStatus as PlacementResultEmailStatus)
 				: null,
+		draftJson: parseStoredPlacementDraft(sub.draftJson),
+		draftVersion: sub.draftVersion ?? 0,
+		draftUpdatedAt: sub.draftUpdatedAt
+			? sub.draftUpdatedAt.toISOString()
+			: null,
 	};
 }
 
@@ -652,6 +662,11 @@ export async function gradePlacementSubmissionResponse(
 				// Token sinh một lần ở lần chốt đầu, giữ nguyên khi chốt lại —
 				// coalesce trong UPDATE để hai lượt chốt đồng thời dùng chung token.
 				resultToken: sql`coalesce(${placementTestSubmission.resultToken}, ${randomResultToken()})`,
+				// Xóa nháp và tăng draft_version nguyên tử để vô hiệu mọi auto-save cũ đang in-flight (#1181).
+				draftJson: null,
+				draftVersion: sql`${placementTestSubmission.draftVersion} + 1`,
+				draftUpdatedAt: null,
+				draftUpdatedBy: null,
 				gradedBy: ctx.userId,
 				gradedAt: now,
 				updatedAt: now,
@@ -831,6 +846,112 @@ export async function gradePlacementSubmissionResponse(
 			resultOrigin,
 		),
 	);
+}
+
+/**
+ * Lưu nháp chấm bài kiểm tra đầu vào với CAS optimistic locking (#1181).
+ * Bất biến 0 side-effect: tuyệt đối KHÔNG đổi `status`, KHÔNG sinh `resultToken`,
+ * KHÔNG cập nhật bảng `lead`/`student`, KHÔNG gửi email/notification.
+ * Hỗ trợ cả bài `pending_grading` lẫn bài `graded` (re-grade vào `draft_json`).
+ */
+export async function savePlacementSubmissionDraftResponse(
+	c: KernelContext,
+	deps: PlacementSubmissionServiceDeps,
+	ctx: KernelCtx,
+	sub: typeof placementTestSubmission.$inferSelect,
+	parsedBody: PlacementSubmissionDraftPatch,
+): Promise<Response> {
+	const db = deps.getDb();
+	const normalizedDraft: PlacementSubmissionDraftData = {
+		...parsedBody.draft,
+		...(parsedBody.draft.writingErrors !== undefined
+			? {
+					writingErrors: locatePlacementErrors(
+						sub.writingText,
+						parsedBody.draft.writingErrors,
+					) as PlacementSubmissionDraftData["writingErrors"],
+				}
+			: {}),
+		...(parsedBody.draft.speakingErrors !== undefined
+			? {
+					speakingErrors: locatePlacementErrors(
+						sub.speakingTranscript,
+						parsedBody.draft.speakingErrors,
+					) as PlacementSubmissionDraftData["speakingErrors"],
+				}
+			: {}),
+	};
+
+	const now = new Date();
+	const [updated] = await db
+		.update(placementTestSubmission)
+		.set({
+			draftJson: JSON.stringify(normalizedDraft),
+			draftVersion: sql`${placementTestSubmission.draftVersion} + 1`,
+			draftUpdatedAt: now,
+			draftUpdatedBy: ctx.userId,
+			updatedAt: now,
+		})
+		.where(
+			and(
+				eq(placementTestSubmission.id, sub.id),
+				eq(placementTestSubmission.orgId, ctx.orgId),
+				eq(
+					placementTestSubmission.draftVersion,
+					parsedBody.expectedDraftVersion,
+				),
+			),
+		)
+		.returning({
+			id: placementTestSubmission.id,
+			draftVersion: placementTestSubmission.draftVersion,
+			draftUpdatedAt: placementTestSubmission.draftUpdatedAt,
+		});
+
+	c.header("Cache-Control", "no-store");
+	if (!updated) {
+		const [fresh] = await db
+			.select({
+				draftVersion: placementTestSubmission.draftVersion,
+				draftUpdatedAt: placementTestSubmission.draftUpdatedAt,
+			})
+			.from(placementTestSubmission)
+			.where(
+				and(
+					eq(placementTestSubmission.id, sub.id),
+					eq(placementTestSubmission.orgId, ctx.orgId),
+				),
+			)
+			.limit(1);
+		if (!fresh) {
+			return c.json(
+				{
+					error: "PLACEMENT_SUBMISSION_NOT_FOUND",
+					code: "PLACEMENT_SUBMISSION_NOT_FOUND",
+				},
+				404,
+			);
+		}
+		return c.json(
+			{
+				error: PLACEMENT_DRAFT_CONFLICT_CODE,
+				code: PLACEMENT_DRAFT_CONFLICT_CODE,
+				currentDraftVersion: fresh.draftVersion,
+				draftUpdatedAt: fresh.draftUpdatedAt
+					? fresh.draftUpdatedAt.toISOString()
+					: null,
+			},
+			409,
+		);
+	}
+
+	const response: PlacementSubmissionDraftResponse = {
+		submissionId: updated.id,
+		draftJson: normalizedDraft,
+		draftVersion: updated.draftVersion,
+		draftUpdatedAt: (updated.draftUpdatedAt ?? now).toISOString(),
+	};
+	return c.json(response);
 }
 
 /**

@@ -2,6 +2,11 @@
  * Leads repo (#506 phase 4, #721, #730) — fetch GET/PATCH /api/leads, chi tiết/chấm bài test đầu vào và chấm lại AI.
  */
 import { queryOptions } from "@tanstack/react-query";
+import {
+	type CommentSuggestionResponse,
+	commentSuggestionResponseSchema,
+	type PlacementCommentSuggestInput,
+} from "@teacher-os/api/contracts";
 import type {
 	LeadListResponse,
 	LeadPatch,
@@ -10,6 +15,8 @@ import type {
 } from "@teacher-os/api/lead-contracts";
 import type {
 	PlacementSubmissionDetail,
+	PlacementSubmissionDraftPatch,
+	PlacementSubmissionDraftResponse,
 	PlacementTeacherGrade,
 } from "@teacher-os/api/placement-test-contracts";
 import { HttpError } from "@/lib/kernel-load-state";
@@ -101,6 +108,27 @@ export function leadPlacementSubmissionQueryOptions(leadId: string) {
 	});
 }
 
+export async function saveLeadPlacementDraft(
+	leadId: string,
+	body: PlacementSubmissionDraftPatch,
+	baseUrl: string = getApiBaseUrl(),
+): Promise<PlacementSubmissionDraftResponse> {
+	const url = `${baseUrl}/api/leads/${encodeURIComponent(leadId)}/placement-submission/draft`;
+	const res = await fetch(url, {
+		method: "PATCH",
+		credentials: "include",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(body),
+	});
+	if (!res.ok) {
+		throw await toApiHttpError(
+			res,
+			`Failed to save placement draft: ${res.status}`,
+		);
+	}
+	return (await res.json()) as PlacementSubmissionDraftResponse;
+}
+
 export async function gradeLeadPlacementSubmission(
 	leadId: string,
 	body: PlacementTeacherGrade,
@@ -142,6 +170,40 @@ export async function retryLeadPlacementAi(
 		);
 	}
 	return (await res.json()) as PlacementSubmissionDetail;
+}
+
+/** Gợi ý nhận xét tổng quan AI on-demand cho bài Placement của Lead (#1180). */
+export async function suggestLeadPlacementComment(
+	leadId: string,
+	input: PlacementCommentSuggestInput,
+	baseUrl: string = getApiBaseUrl(),
+	signal?: AbortSignal,
+): Promise<CommentSuggestionResponse> {
+	const url = `${baseUrl}/api/leads/${encodeURIComponent(leadId)}/placement-submission/suggest-comment`;
+	const res = await fetch(url, {
+		method: "POST",
+		credentials: "include",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify(input),
+		signal,
+	});
+	if (!res.ok) {
+		const retryAfterRaw = res.headers.get("Retry-After");
+		const parsedRetry = retryAfterRaw ? Number(retryAfterRaw) : Number.NaN;
+		const err = await toApiHttpError(
+			res,
+			`Failed to suggest placement comment: ${res.status}`,
+		);
+		if (Number.isFinite(parsedRetry) && parsedRetry > 0) {
+			throw new HttpError(err.status, err.message, {
+				code: err.code,
+				reason: err.reason,
+				retryAfterSeconds: Math.ceil(parsedRetry),
+			});
+		}
+		throw err;
+	}
+	return commentSuggestionResponseSchema.parse(await res.json());
 }
 
 export function resolvePlacementSubmissionMediaUrl(

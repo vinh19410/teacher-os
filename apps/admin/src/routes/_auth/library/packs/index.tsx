@@ -15,14 +15,17 @@ import {
 	BackButtonIcon,
 	backButtonVariants,
 } from "@teacher-os/ui/components/back-button";
-import { Button } from "@teacher-os/ui/components/web-kit/button";
+import {
+	Button,
+	buttonVariants,
+} from "@teacher-os/ui/components/web-kit/button";
 import {
 	Field,
 	Input,
 	Select,
 	Textarea,
 } from "@teacher-os/ui/components/web-kit/field";
-import { Image, Plus, Trash2 } from "lucide-react";
+import { Image, Pencil, Plus, Trash2 } from "lucide-react";
 import {
 	type FormEvent,
 	useCallback,
@@ -31,10 +34,12 @@ import {
 	useState,
 } from "react";
 import { toast } from "sonner";
+import { LibraryExerciseEditorDialog } from "@/components/library/library-exercise-editor-dialog";
 import {
 	type ImageStatusFilter,
 	SelfStudyIllustrationsPanel,
 } from "@/components/library/self-study-illustrations-panel";
+import { isHttpError } from "@/lib/query-client";
 import {
 	ADMIN_LIBRARY_EXERCISES_QUERY_KEY,
 	ADMIN_LIBRARY_PACKS_QUERY_KEY,
@@ -70,7 +75,7 @@ function parsePacksSearch(raw: Record<string, unknown>): AdminPacksSearch {
 	};
 }
 
-export const Route = createFileRoute("/_auth/library/packs")({
+export const Route = createFileRoute("/_auth/library/packs/")({
 	validateSearch: parsePacksSearch,
 	component: AdminLibraryPacksRoute,
 });
@@ -104,7 +109,9 @@ const SAMPLE_GRAMMAR_EXERCISE_JSON = JSON.stringify(
 export function AdminLibraryPacksRoute() {
 	const queryClient = useQueryClient();
 	const navigate = useNavigate();
-	const searchParams = useSearch({ from: "/_auth/library/packs" });
+	const searchParams = useSearch({ from: "/_auth/library/packs/" });
+	const [editingExercise, setEditingExercise] =
+		useState<LibraryExerciseView | null>(null);
 	const selectedPackId = searchParams.pack ?? "";
 	const imageFilter: ImageStatusFilter = searchParams.image ?? "all";
 	const searchQuery = searchParams.q ?? "";
@@ -207,7 +214,11 @@ export function AdminLibraryPacksRoute() {
 				refetchType: "none",
 			});
 		},
-		onError: () => {
+		onError: (err) => {
+			if (isHttpError(err) && err.status === 409 && !err.code) {
+				toast.error("Không thể xoá bộ đề đang được gán cho lớp học.");
+				return;
+			}
 			toast.error("Không thể xoá Self Study Plan hệ thống.");
 		},
 	});
@@ -243,7 +254,11 @@ export function AdminLibraryPacksRoute() {
 				refetchType: "none",
 			});
 		},
-		onError: () => {
+		onError: (err) => {
+			if (isHttpError(err) && err.status === 409 && !err.code) {
+				toast.error("Không thể xoá bài tập đang nằm trong bộ đề.");
+				return;
+			}
 			toast.error("Không thể xoá bài tập thư viện.");
 		},
 	});
@@ -385,7 +400,18 @@ export function AdminLibraryPacksRoute() {
 											{pack.dayCount} ngày · {pack.itemCount} bài
 										</p>
 									</div>
-									<div className="flex shrink-0 flex-wrap items-center gap-2">
+									<div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+										<Link
+											to="/library/packs/$packId"
+											params={{ packId: pack.id }}
+											className={buttonVariants({
+												variant: "outline",
+												size: "sm",
+											})}
+										>
+											<Pencil className="size-3.5" />
+											Chỉnh sửa
+										</Link>
 										<Button
 											type="button"
 											variant="outline"
@@ -569,16 +595,27 @@ export function AdminLibraryPacksRoute() {
 											{ex.id}
 										</p>
 									</div>
-									<Button
-										type="button"
-										variant="danger"
-										size="sm"
-										disabled={deleteExerciseMutation.isPending}
-										onClick={() => deleteExerciseMutation.mutate(ex.id)}
-									>
-										<Trash2 className="size-3.5" />
-										Xoá
-									</Button>
+									<div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+										<Button
+											type="button"
+											variant="outline"
+											size="sm"
+											onClick={() => setEditingExercise(ex)}
+										>
+											<Pencil className="size-3.5" />
+											Chỉnh sửa
+										</Button>
+										<Button
+											type="button"
+											variant="danger"
+											size="sm"
+											disabled={deleteExerciseMutation.isPending}
+											onClick={() => deleteExerciseMutation.mutate(ex.id)}
+										>
+											<Trash2 className="size-3.5" />
+											Xoá
+										</Button>
+									</div>
 								</li>
 							))}
 						</ul>
@@ -608,6 +645,15 @@ export function AdminLibraryPacksRoute() {
 					</form>
 				</div>
 			</div>
+
+			<LibraryExerciseEditorDialog
+				open={editingExercise !== null}
+				mode="edit"
+				exerciseId={editingExercise?.id}
+				initialExercise={editingExercise}
+				onClose={() => setEditingExercise(null)}
+				onSaved={() => setEditingExercise(null)}
+			/>
 		</section>
 	);
 }

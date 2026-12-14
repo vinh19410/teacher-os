@@ -1,7 +1,13 @@
+// @vitest-environment jsdom
 import type { TeacherSubmission } from "@teacher-os/api/contracts";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { SubmissionView } from "./submission-view";
+
+afterEach(() => {
+	cleanup();
+});
 
 // Player dùng URL.createObjectURL (không có ở node) — mock thành thẻ tĩnh.
 vi.mock("./submission-media-player", () => ({
@@ -264,5 +270,73 @@ describe("SubmissionView (#319)", () => {
 		);
 		expect(plainHtml).not.toContain('data-testid="speaking-word-bank"');
 		expect(plainHtml).not.toContain("Check linking words.");
+	});
+
+	test("Collapsible Prompt Card: thu gọn/mở rộng, hiển thị đủ promptParts[] và mở Lightbox ảnh Task 1 (LMS-FB-17)", () => {
+		render(
+			<SubmissionView
+				submission={buildSubmission({
+					skill: "writing",
+					part: "task1",
+					essay: "The chart shows growth.",
+					prompt: {
+						prompt: "<p>Summarise the chart.</p>",
+						imageUrl: "https://cdn.example.com/task1-chart.png",
+						cueTopic: "",
+						cuePoints: "",
+						note: "",
+					},
+					promptParts: [
+						{
+							part: "task1",
+							title: "Task 1 — Bar Chart",
+							prompt: "<p>Summarise the chart.</p>",
+							imageUrl: "https://cdn.example.com/task1-chart.png",
+							cueTopic: "",
+							cuePoints: "",
+							note: "",
+						},
+						{
+							part: "task2",
+							title: "Task 2 — Opinion Essay",
+							prompt: "<p>Do you agree or disagree?</p>",
+							imageUrl: "",
+							cueTopic: "",
+							cuePoints: "",
+							note: "",
+						},
+					],
+				})}
+			/>,
+		);
+
+		// Mở mặc định và hiện đủ 2 phần đề
+		const toggleBtn = screen.getByTestId("submission-prompt-toggle");
+		expect(toggleBtn.getAttribute("aria-expanded")).toBe("true");
+		expect(screen.getByText("Task 1 — Bar Chart")).toBeTruthy();
+		expect(screen.getByText("Task 2 — Opinion Essay")).toBeTruthy();
+		expect(screen.getByText("Summarise the chart.")).toBeTruthy();
+		expect(screen.getByText("Do you agree or disagree?")).toBeTruthy();
+
+		// Click ảnh Task 1 mở Lightbox phóng to
+		const imgTrigger = screen.getByTestId("submission-prompt-image-trigger");
+		fireEvent.click(imgTrigger);
+		const lightbox = screen.getByTestId("submission-image-lightbox");
+		const lightboxImg = lightbox.querySelector("img");
+		expect(lightboxImg?.getAttribute("src")).toBe(
+			"https://cdn.example.com/task1-chart.png",
+		);
+
+		// Đóng Lightbox
+		fireEvent.click(screen.getByRole("button", { name: "Đóng" }));
+		expect(screen.queryByTestId("submission-image-lightbox")).toBeNull();
+
+		// Thu gọn và mở lại prompt card
+		fireEvent.click(toggleBtn);
+		expect(toggleBtn.getAttribute("aria-expanded")).toBe("false");
+		expect(screen.queryByTestId("submission-prompt-body")).toBeNull();
+		fireEvent.click(toggleBtn);
+		expect(toggleBtn.getAttribute("aria-expanded")).toBe("true");
+		expect(screen.getByTestId("submission-prompt-body")).toBeTruthy();
 	});
 });

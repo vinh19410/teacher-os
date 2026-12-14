@@ -13,6 +13,13 @@ import {
 	ASSIGNMENT_WORD_BANK_MAX,
 } from "./lib/speaking-word-bank";
 import {
+	cleanVocabParaphraseText,
+	normalizeVocabParaphrasePairs,
+	VOCAB_PARAPHRASE_NOTE_MAX_LENGTH,
+	VOCAB_PARAPHRASE_PAIRS_MAX_COUNT,
+	VOCAB_PARAPHRASE_SIDE_MAX_LENGTH,
+} from "./lib/vocab-paraphrase-pairs";
+import {
 	normalizeVocabSynonyms,
 	VOCAB_SYNONYM_MAX_LENGTH,
 	VOCAB_SYNONYMS_MAX_COUNT,
@@ -34,6 +41,7 @@ export {
 	ASSIGNMENT_WORD_BANK_ITEM_MAX,
 	ASSIGNMENT_WORD_BANK_MAX,
 } from "./lib/speaking-word-bank";
+export * from "./lib/vocab-paraphrase-pairs";
 export * from "./lib/vocab-synonyms";
 export * from "./onboarding-consistency";
 
@@ -128,6 +136,48 @@ export function normalizeClassLevel(
 	level: string | null | undefined,
 ): string {
 	return classTypeUsesBand(type) ? (level ?? "").trim() : "";
+}
+
+/**
+ * Lọc nhãn `level` bài tập khi trả xuống Student mode (LMS-FB-28):
+ * lớp không dùng Band (Giao tiếp) ẩn hoàn toàn nhãn cấp độ kiểu IELTS (vd "IELTS First Step")
+ * để không hiển thị sai trên ShadowingLessonWorkspace và QuizPaper.
+ */
+export function resolveStudentQuizLevel(
+	level: string | null | undefined,
+	classType: ClassType | string | null | undefined,
+): string | undefined {
+	if (!classTypeUsesBand(classType)) return undefined;
+	const trimmed = level?.trim() ?? "";
+	return trimmed.length > 0 ? trimmed : undefined;
+}
+
+const INTERNAL_PACK_ID_PREFIX_RE =
+	/^(?:syspackitem|syspack|sysex)-[a-z0-9_-]+(?:\s*[-–—:|]\s*|\s+)?/i;
+const SHARED_IELTS_PACK_PREFIX_RE =
+	/^(?:(?:course|homework)\s+)?(?:ielts\s+)?(?:first\s+step(?:\/gt2)?|foun\/gt1|ielts\s+foundation|ielts\s+bridge)\s*[-–—:|]\s*/i;
+
+/**
+ * Chuẩn hoá tiêu đề bài tập / study pack khi hiển thị ở Student mode (LMS-FB-28):
+ * - Luôn ẩn mã gói nội bộ thô (`syspackitem-*`, `syspack-*`, `sysex-*`).
+ * - Với lớp không dùng Band (Giao tiếp), bỏ tiền tố gói dùng chung IELTS như
+ *   `"First Step/GT2 — "` hoặc `"Course Foun/GT1 — "` mà không sửa tên gốc trong Teacher library.
+ */
+export function sanitizeStudentDisplayTitle(
+	rawTitle: string,
+	classType: ClassType | string | null | undefined,
+): string {
+	const original = rawTitle.trim();
+	if (original.length === 0) return "";
+	let cleaned = original.replace(INTERNAL_PACK_ID_PREFIX_RE, "").trim();
+	if (!classTypeUsesBand(classType)) {
+		cleaned = cleaned.replace(SHARED_IELTS_PACK_PREFIX_RE, "").trim();
+	}
+	if (cleaned.length > 0) return cleaned;
+	if (INTERNAL_PACK_ID_PREFIX_RE.test(original)) {
+		return "Self Study Plan";
+	}
+	return original;
 }
 
 export const IELTS_SKILLS = [
@@ -3483,6 +3533,184 @@ export const quizAttemptGradeSchema = z
 	.strict();
 export type QuizAttemptGrade = z.infer<typeof quizAttemptGradeSchema>;
 
+/**
+ * Gợi ý nhận xét tổng quan bằng AI (LMS-FB-18 / #1180 — Human-in-the-Loop).
+ * Dùng chung cho cả bài Placement (max 2000 ký tự) và bài Grading Writing/Speaking
+ * (thang IELTS & Giao tiếp 100, max 5000 ký tự). Endpoint tuyệt đối không mutate DB.
+ */
+export const COMMENT_SUGGESTION_TONES = [
+	"concise",
+	"detailed",
+	"encouraging",
+] as const;
+export type CommentSuggestionTone = (typeof COMMENT_SUGGESTION_TONES)[number];
+export const commentSuggestionToneSchema = z.enum(COMMENT_SUGGESTION_TONES);
+
+export const COMMENT_SUGGESTION_LANGUAGES = ["vi", "bilingual"] as const;
+export type CommentSuggestionLanguage =
+	(typeof COMMENT_SUGGESTION_LANGUAGES)[number];
+export const commentSuggestionLanguageSchema = z.enum(
+	COMMENT_SUGGESTION_LANGUAGES,
+);
+
+export const COMMENT_SUGGESTION_ERROR_CODES = {
+	DISABLED: "AI_COMMENT_DISABLED",
+	TIMEOUT: "AI_COMMENT_TIMEOUT",
+	FAILED: "AI_COMMENT_FAILED",
+	RATE_LIMITED: "AI_COMMENT_RATE_LIMITED",
+} as const;
+export type CommentSuggestionErrorCode =
+	(typeof COMMENT_SUGGESTION_ERROR_CODES)[keyof typeof COMMENT_SUGGESTION_ERROR_CODES];
+
+const PLACEMENT_SUGGEST_RUBRIC_SCORE = z
+	.number()
+	.finite()
+	.min(0)
+	.max(9)
+	.nullable()
+	.optional();
+
+const PLACEMENT_SUGGEST_CRITERION_COMMENT = z.string().max(1000).optional();
+
+export const placementCommentSuggestInputSchema = z
+	.object({
+		tone: commentSuggestionToneSchema.default("concise"),
+		language: commentSuggestionLanguageSchema.default("vi"),
+		writingRubric: z
+			.object({
+				task: PLACEMENT_SUGGEST_RUBRIC_SCORE,
+				coherence: PLACEMENT_SUGGEST_RUBRIC_SCORE,
+				lexical: PLACEMENT_SUGGEST_RUBRIC_SCORE,
+				grammar: PLACEMENT_SUGGEST_RUBRIC_SCORE,
+			})
+			.strict()
+			.optional(),
+		writingScore: PLACEMENT_SUGGEST_RUBRIC_SCORE,
+		writingCriterionComments: z
+			.object({
+				task: PLACEMENT_SUGGEST_CRITERION_COMMENT,
+				coherence: PLACEMENT_SUGGEST_CRITERION_COMMENT,
+				lexical: PLACEMENT_SUGGEST_CRITERION_COMMENT,
+				grammar: PLACEMENT_SUGGEST_CRITERION_COMMENT,
+			})
+			.strict()
+			.optional(),
+		includeSpeaking: z.boolean().optional(),
+		speakingRubric: z
+			.object({
+				fluency: PLACEMENT_SUGGEST_RUBRIC_SCORE,
+				lexical: PLACEMENT_SUGGEST_RUBRIC_SCORE,
+				grammar: PLACEMENT_SUGGEST_RUBRIC_SCORE,
+				pronunciation: PLACEMENT_SUGGEST_RUBRIC_SCORE,
+			})
+			.strict()
+			.nullable()
+			.optional(),
+		speakingScore: PLACEMENT_SUGGEST_RUBRIC_SCORE,
+		speakingCriterionComments: z
+			.object({
+				fluency: PLACEMENT_SUGGEST_CRITERION_COMMENT,
+				lexical: PLACEMENT_SUGGEST_CRITERION_COMMENT,
+				grammar: PLACEMENT_SUGGEST_CRITERION_COMMENT,
+				pronunciation: PLACEMENT_SUGGEST_CRITERION_COMMENT,
+			})
+			.strict()
+			.nullable()
+			.optional(),
+		recommendedCourse: z.string().max(200).nullable().optional(),
+		existingFeedback: z.string().max(2000).optional(),
+	})
+	.strict();
+export type PlacementCommentSuggestInput = z.input<
+	typeof placementCommentSuggestInputSchema
+>;
+export type PlacementCommentSuggestRequest = z.output<
+	typeof placementCommentSuggestInputSchema
+>;
+
+export const gradingCommentSuggestInputSchema = z
+	.object({
+		tone: commentSuggestionToneSchema.default("concise"),
+		language: commentSuggestionLanguageSchema.default("vi"),
+		scores: z
+			.record(z.string(), z.number().finite().min(0).max(100).nullable())
+			.optional(),
+		existingFeedback: z.string().max(QUIZ_FEEDBACK_MAX).optional(),
+	})
+	.strict();
+export type GradingCommentSuggestInput = z.input<
+	typeof gradingCommentSuggestInputSchema
+>;
+export type GradingCommentSuggestRequest = z.output<
+	typeof gradingCommentSuggestInputSchema
+>;
+
+export const commentSuggestionResponseSchema = z
+	.object({
+		comment: z.string().min(1),
+		tone: commentSuggestionToneSchema,
+		language: commentSuggestionLanguageSchema,
+		model: z.string().min(1).optional(),
+		truncated: z.boolean().optional(),
+	})
+	.strict();
+export type CommentSuggestionResponse = z.infer<
+	typeof commentSuggestionResponseSchema
+>;
+
+/**
+ * Chuẩn hóa nhận xét AI trả về: bỏ ký tự điều khiển (giữ `\n`), gộp dòng trống
+ * thừa và cắt an toàn trong giới hạn `maxLength` tại ranh giới câu/từ hợp lý.
+ */
+export function normalizeSuggestedComment(
+	raw: string,
+	maxLength: number,
+): { comment: string; truncated: boolean } {
+	let cleaned = "";
+	const normalizedNewlines = raw.replace(/\r\n?/g, "\n");
+	for (let i = 0; i < normalizedNewlines.length; i += 1) {
+		const code = normalizedNewlines.charCodeAt(i);
+		if (code === 0x0a || code === 0x09 || (code >= 0x20 && code !== 0x7f)) {
+			cleaned += normalizedNewlines[i];
+		}
+	}
+	cleaned = cleaned
+		.replace(/[ \t]+\n/g, "\n")
+		.replace(/\n{3,}/g, "\n\n")
+		.trim();
+
+	if (maxLength <= 0) {
+		return { comment: "", truncated: cleaned.length > 0 };
+	}
+	if (cleaned.length <= maxLength) {
+		return { comment: cleaned, truncated: false };
+	}
+	if (maxLength === 1) {
+		return { comment: "…", truncated: true };
+	}
+	const budget = maxLength - 1;
+	let slice = cleaned.slice(0, budget).trimEnd();
+	const lastSentenceEnd = Math.max(
+		slice.lastIndexOf(". "),
+		slice.lastIndexOf("! "),
+		slice.lastIndexOf("? "),
+		slice.lastIndexOf("\n"),
+	);
+	if (lastSentenceEnd >= Math.floor(budget * 0.6)) {
+		slice = slice.slice(0, lastSentenceEnd + 1).trimEnd();
+	} else {
+		const lastSpace = slice.lastIndexOf(" ");
+		if (lastSpace >= Math.floor(budget * 0.7)) {
+			slice = slice.slice(0, lastSpace).trimEnd();
+		}
+	}
+	const result = `${slice}…`;
+	return {
+		comment: result.length <= maxLength ? result : cleaned.slice(0, maxLength),
+		truncated: true,
+	};
+}
+
 /** Highlight + ghi chú giáo viên trên essay Writing (#332). Offset là index
  * UTF-16 (String.slice) trên essay đã nộp — essay đóng băng sau nộp. */
 export const QUIZ_ANNOTATION_NOTE_MAX = 1000;
@@ -3513,6 +3741,24 @@ export const essayAnnotationPatchSchema = z
 	.strict();
 export type EssayAnnotationPatch = z.infer<typeof essayAnnotationPatchSchema>;
 
+/** Một phần đề trong bài nộp Writing/Speaking nhiều phần (LMS-FB-17 / #1179). */
+export const teacherSubmissionPromptPartSchema = z
+	.object({
+		part: z.string(),
+		title: z.string().optional(),
+		prompt: z.string(),
+		imageUrl: z.string(),
+		cueTopic: z.string(),
+		cuePoints: z.string(),
+		note: z.string(),
+		intro: z.string().optional(),
+		wordBank: z.array(z.string()).optional(),
+	})
+	.strict();
+export type TeacherSubmissionPromptPart = z.infer<
+	typeof teacherSubmissionPromptPartSchema
+>;
+
 /** GET /api/grading/:attemptId — bài nộp Writing/Speaking cho giáo viên chấm. */
 export const teacherSubmissionSchema = z
 	.object({
@@ -3536,6 +3782,9 @@ export const teacherSubmissionSchema = z
 				wordBank: z.array(z.string()).optional(),
 			})
 			.strict(),
+		/** Danh sách đầy đủ các phần đề (không bị cắt bởi `.limit(1)` trên đề nhiều phần);
+		 * optional để tương thích ngược với payload cũ. */
+		promptParts: z.array(teacherSubmissionPromptPartSchema).optional(),
 		startedAt: z.string(),
 		submittedAt: z.string(),
 		essay: z.string().nullable(),
@@ -3752,6 +4001,8 @@ export type StudentQuizGroup = z.infer<typeof studentQuizGroupSchema>;
 export const studentQuizDetailSchema = z
 	.object({
 		assignmentId: z.string(),
+		/** ID lớp của lượt giao bài (null/undefined với đề tự luyện hoặc dữ liệu cũ — LMS-FB-29). */
+		classId: z.string().nullable().optional(),
 		title: z.string(),
 		due: z.string(),
 		/** ISO datetime hạn nộp (UTC, tính từ giờ VN lúc giao); null/undefined trên dữ liệu cũ hoặc bài tự luyện (#572, #587). */
@@ -3839,6 +4090,8 @@ export const quizAttemptSummarySchema = z
 	.object({
 		id: z.string(),
 		assignmentId: z.string(),
+		/** ID lớp của lượt giao bài để nút Thoát trên màn kết quả quay đúng lớp (LMS-FB-29). */
+		classId: z.string().nullable().optional(),
 		title: z.string(),
 		status: z.enum(QUIZ_ATTEMPT_STATUSES),
 		correctCount: z.number().int().min(0),
@@ -3881,6 +4134,9 @@ export const quizAttemptSummarySchema = z
 		 * shadowing theo snapshot đã đóng băng để an toàn trước `.strict()` ở
 		 * bundle cũ hơn cho mọi attempt thường. */
 		type: z.string().optional(),
+		/** Loại lớp (vd `"communication"`) — server CHỈ gửi khi là lớp Giao tiếp
+		 * để ẩn Band IELTS ước tính mà vẫn an toàn với `.strict()` ở lớp IELTS/tự luyện. */
+		classType: z.enum(CLASS_TYPES).optional(),
 	})
 	.strict();
 export type QuizAttemptSummary = z.infer<typeof quizAttemptSummarySchema>;
@@ -4016,6 +4272,9 @@ export const teacherAutoSubmissionSchema = z
 		transcript: z.string().optional(),
 		questions: z.array(teacherAutoSubmissionQuestionSchema),
 		explanationStatus: z.enum(QUIZ_EXPLANATION_STATUSES).optional(),
+		/** Loại lớp (vd `"communication"`) — server CHỈ gửi khi là lớp Giao tiếp
+		 * để ẩn Band IELTS ước tính mà vẫn an toàn với `.strict()` ở lớp IELTS/tự luyện. */
+		classType: z.enum(CLASS_TYPES).optional(),
 	})
 	.strict();
 export type TeacherAutoSubmission = z.infer<typeof teacherAutoSubmissionSchema>;
@@ -4435,6 +4694,52 @@ export const vocabSynonymsInputSchema = z
 	.max(VOCAB_SYNONYMS_MAX_COUNT)
 	.transform((items) => normalizeVocabSynonyms(items));
 
+export const vocabParaphrasePairSchema = z
+	.object({
+		source: z.string().min(1).max(VOCAB_PARAPHRASE_SIDE_MAX_LENGTH),
+		target: z.string().min(1).max(VOCAB_PARAPHRASE_SIDE_MAX_LENGTH),
+		note: z.string().min(1).max(VOCAB_PARAPHRASE_NOTE_MAX_LENGTH).optional(),
+	})
+	.strict();
+
+export const vocabParaphrasePairInputSchema = z
+	.object({
+		source: z
+			.string()
+			.transform(cleanVocabParaphraseText)
+			.pipe(z.string().min(1).max(VOCAB_PARAPHRASE_SIDE_MAX_LENGTH)),
+		target: z
+			.string()
+			.transform(cleanVocabParaphraseText)
+			.pipe(z.string().min(1).max(VOCAB_PARAPHRASE_SIDE_MAX_LENGTH)),
+		note: z
+			.string()
+			.transform(cleanVocabParaphraseText)
+			.pipe(z.string().max(VOCAB_PARAPHRASE_NOTE_MAX_LENGTH))
+			.nullable()
+			.optional(),
+	})
+	.strict()
+	.refine(
+		(pair) =>
+			pair.source.toLocaleLowerCase("en") !==
+			pair.target.toLocaleLowerCase("en"),
+		{
+			message: "Cặp paraphrase không được có vế nguồn và vế đích giống nhau",
+		},
+	)
+	.transform((pair) => {
+		if (pair.note && pair.note.length > 0) {
+			return { source: pair.source, target: pair.target, note: pair.note };
+		}
+		return { source: pair.source, target: pair.target };
+	});
+
+export const vocabParaphrasePairsInputSchema = z
+	.array(vocabParaphrasePairInputSchema)
+	.max(VOCAB_PARAPHRASE_PAIRS_MAX_COUNT)
+	.transform((items) => normalizeVocabParaphrasePairs(items));
+
 /**
  * Teacher word upsert contract. Note: `audioKey` and `imageKey` are intentionally
  * omitted here (red-team F3) — media keys are generated and set exclusively by the
@@ -4459,6 +4764,7 @@ export const vocabWordUpsertSchema = z
 		translation: z.string().trim().max(500).default(""),
 		example: z.string().trim().max(1000).nullable().optional(),
 		synonyms: vocabSynonymsInputSchema.optional().default([]),
+		paraphrasePairs: vocabParaphrasePairsInputSchema.optional().default([]),
 		sortOrder: z.number().int().min(0).default(0),
 	})
 	.strict();
@@ -4500,6 +4806,7 @@ export const vocabTeacherWordSchema = z
 		imageKey: z.string().nullable().optional(),
 		imageUrl: z.string().nullable().optional(),
 		synonyms: z.array(z.string()).optional(),
+		paraphrasePairs: z.array(vocabParaphrasePairSchema).optional(),
 		sortOrder: z.number().int(),
 	})
 	.strict();
@@ -4517,6 +4824,7 @@ export const vocabWordImportItemSchema = z
 		translation: z.string().trim().max(500).default(""),
 		example: z.string().trim().max(1000).nullable().optional().default(null),
 		synonyms: vocabSynonymsInputSchema.optional().default([]),
+		paraphrasePairs: vocabParaphrasePairsInputSchema.optional().default([]),
 	})
 	.strict();
 export type VocabWordImportItem = z.infer<typeof vocabWordImportItemSchema>;
@@ -4651,6 +4959,7 @@ export const vocabLibraryWordSchema = z
 		sentenceEn: z.string().nullable(),
 		pictureUrl: z.string().nullable(),
 		audioUrl: z.string().nullable(),
+		paraphrasePairs: z.array(vocabParaphrasePairSchema).optional(),
 		sortOrder: z.number().int(),
 	})
 	.strict();
@@ -4905,6 +5214,7 @@ export const vocabOverviewDeckSchema = z
 	.object({
 		deckId: z.string().min(1),
 		title: z.string(),
+		lessonNumber: z.number().int().nullable().optional().catch(null),
 		className: z.string().catch(""),
 		source: z.enum(["class", "suggested", "library"]).catch("class"),
 		groupId: z.string().min(1).nullable().catch(null),
@@ -5004,6 +5314,7 @@ export const vocabSessionCardSchema = z
 		hasAudio: z.boolean().default(false),
 		hasImage: z.boolean().optional(),
 		synonyms: z.array(z.string()).optional(),
+		paraphrasePairs: z.array(vocabParaphrasePairSchema).optional(),
 		level: z.number().int().min(1).max(5),
 		isWarning: z.boolean(),
 		state: z.enum(["new", "review"]),
@@ -5975,6 +6286,7 @@ export type StudyPackSkill = (typeof STUDY_PACK_SKILLS)[number];
 export const STUDY_PACK_LEVELS = [
 	"IELTS Foundation",
 	"IELTS First Step",
+	"IELTS Bridge",
 	"Pre IELTS",
 	"IELTS Advanced",
 ] as const;
@@ -6098,6 +6410,45 @@ export type StudyPackCreateInput = z.infer<typeof studyPackCreateSchema>;
 export const studyPackUpdateSchema = studyPackBaseSchema;
 export type StudyPackUpdateInput = z.infer<typeof studyPackUpdateSchema>;
 
+export const LIBRARY_GROUP_MAX = 20;
+export const libraryQuestionGroupSchema = z
+	.object({
+		id: z.string().trim().min(1).max(40),
+		type: z.string().trim().min(1).max(20),
+		instruction: richTextField(5000),
+		startIndex: z.number().int().min(0),
+		count: z.number().int().min(1).max(40),
+		optionBank: z
+			.array(z.string().trim().min(1).max(200))
+			.max(LIBRARY_OPTION_BANK_MAX)
+			.default([]),
+		answersInline: z.boolean().default(false),
+		splitContent: z.boolean().default(false),
+		dragDrop: z.boolean().default(false),
+	})
+	.strict();
+export type LibraryQuestionGroup = z.infer<typeof libraryQuestionGroupSchema>;
+
+export const STUDY_PACK_SOURCE_URL_MAX_LENGTH = 500;
+export const STUDY_PACK_SOURCE_CHECKSUM_MAX_LENGTH = 128;
+export const STUDY_PACK_CONTENT_VERSION_MAX = 10_000;
+
+export function isValidStudyPackSourceUrl(raw: string): boolean {
+	const trimmed = raw.trim();
+	if (!trimmed) return true;
+	if (trimmed.length > STUDY_PACK_SOURCE_URL_MAX_LENGTH) return false;
+	try {
+		const url = new URL(trimmed);
+		return (
+			(url.protocol === "https:" || url.protocol === "http:") &&
+			url.username === "" &&
+			url.password === ""
+		);
+	} catch {
+		return false;
+	}
+}
+
 const libraryExerciseCoreFields = {
 	skill: z.enum(LIBRARY_EXERCISE_SKILLS),
 	part: z.string().trim().min(1).max(20),
@@ -6122,27 +6473,102 @@ type LibraryExerciseCandidate = z.infer<
 	z.ZodObject<typeof libraryExerciseCoreFields>
 > & {
 	imageUrl?: string;
+	groups?: LibraryQuestionGroup[];
+	sourceUrl?: string | null;
+	sourceChecksum?: string | null;
+	contentVersion?: number;
 };
+
+export function libraryExerciseAllowedTypes(
+	skill: LibraryExerciseSkill,
+): readonly string[] {
+	const config = ASSIGNMENT_PART_TYPES[skill];
+	return [
+		...new Set([
+			...Object.values(config.types).flat(),
+			...(skill === "reading"
+				? ["mcq_many", "fill_blank", "match_names", "matching"]
+				: skill === "listening"
+					? [
+							"mcq",
+							"mcq_many",
+							"shadowing",
+							"tablecomp",
+							"summary",
+							"fill_blank",
+							"shortans",
+							"diagram",
+							"matching",
+							"info",
+							"match_names",
+							"features",
+						]
+					: []),
+		]),
+	];
+}
+
+function libraryExerciseOptionBankKindFor(
+	skill: LibraryExerciseSkill,
+	exerciseType: string,
+	questionTypes: readonly (string | null | undefined)[],
+	optionBank: readonly string[],
+): keyof typeof ASSIGNMENT_ANSWER_CHOICES | undefined {
+	const requiredReading: Readonly<Record<string, "roman" | "letter">> = {
+		headings: "roman",
+		info: "letter",
+		features: "letter",
+		match_names: "letter",
+		matching: "letter",
+		sentend: "letter",
+	};
+	const requiredListening: Readonly<Record<string, "letter">> = {
+		match2: "letter",
+		matching: "letter",
+		info: "letter",
+		match_names: "letter",
+		features: "letter",
+		map: "letter",
+	};
+	if (skill === "reading" || skill === "listening") {
+		const requiredMap =
+			skill === "reading" ? requiredReading : requiredListening;
+		const topKind = requiredMap[exerciseType];
+		if (topKind) return topKind;
+		let hasOptionalWordBank =
+			exerciseType === "summary" ||
+			(skill === "listening" && exerciseType === "flow");
+		for (const type of questionTypes) {
+			const effective = type ?? exerciseType;
+			const kind = requiredMap[effective];
+			if (kind) return kind;
+			if (
+				effective === "summary" ||
+				(skill === "listening" && effective === "flow")
+			) {
+				hasOptionalWordBank = true;
+			}
+		}
+		if (hasOptionalWordBank && optionBank.length > 0) {
+			return "letter";
+		}
+		return undefined;
+	}
+	return optionBankKindFor(skill, exerciseType, questionTypes);
+}
 
 function validateLibraryExercise(
 	value: LibraryExerciseCandidate,
 	ctx: z.RefinementCtx,
+	options: { requireAudioUrlForListeningReady?: boolean } = {},
 ) {
+	const { requireAudioUrlForListeningReady = true } = options;
 	const config = ASSIGNMENT_PART_TYPES[value.skill];
 	if (!config.parts.includes(value.part)) {
 		ctx.addIssue({ code: "custom", path: ["part"], message: "invalid part" });
 		return;
 	}
-	const allowedTypes = [
-		...new Set([
-			...Object.values(config.types).flat(),
-			...(value.skill === "reading"
-				? ["mcq_many", "fill_blank", "match_names", "matching"]
-				: value.skill === "listening"
-					? ["mcq_many", "shadowing"]
-					: []),
-		]),
-	];
+	const allowedTypes = libraryExerciseAllowedTypes(value.skill);
 	if (!allowedTypes.includes(value.type)) {
 		ctx.addIssue({ code: "custom", path: ["type"], message: "invalid type" });
 	}
@@ -6169,9 +6595,17 @@ function validateLibraryExercise(
 			message: "imageUrl must be an https URL or study pack image path",
 		});
 	}
+	if (value.sourceUrl && !isValidStudyPackSourceUrl(value.sourceUrl)) {
+		ctx.addIssue({
+			code: "custom",
+			path: ["sourceUrl"],
+			message: "sourceUrl must be a valid http(s) URL",
+		});
+	}
 	if (value.skill === "listening") {
 		const trimmedAudioUrl = value.audioUrl.trim();
 		if (
+			requireAudioUrlForListeningReady &&
 			value.status === "ready" &&
 			!isAllowedStudyPackAudioUrl(trimmedAudioUrl)
 		) {
@@ -6234,16 +6668,311 @@ function validateLibraryExercise(
 				});
 		}
 	}
+	const groups = value.groups ?? [];
+	const hasRealGroups = groups.length > 0;
+
+	// answerSet >= 2 câu mỗi khóa; nếu có groups thì nằm trọn trong một nhóm.
+	const answerSetIndexes = new Map<string, number[]>();
+	for (const [index, question] of value.questions.entries()) {
+		if (!question.answerSet) continue;
+		const list = answerSetIndexes.get(question.answerSet) ?? [];
+		list.push(index);
+		answerSetIndexes.set(question.answerSet, list);
+	}
+	for (const indexes of answerSetIndexes.values()) {
+		const [firstIndex] = indexes;
+		if (firstIndex === undefined) continue;
+		if (indexes.length < 2) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["questions", firstIndex],
+				message: "answer set needs at least two questions",
+			});
+			continue;
+		}
+		if (
+			hasRealGroups &&
+			!groups.some((group) =>
+				indexes.every(
+					(i) => i >= group.startIndex && i < group.startIndex + group.count,
+				),
+			)
+		) {
+			const gi = groups.findIndex(
+				(group) =>
+					firstIndex >= group.startIndex &&
+					firstIndex < group.startIndex + group.count,
+			);
+			ctx.addIssue({
+				code: "custom",
+				path: gi >= 0 ? ["groups", gi] : ["groups"],
+				message: "answer set must stay inside one group",
+			});
+		}
+	}
+
+	const reusableTypes = new Set([
+		"info",
+		"features",
+		"match_names",
+		"matching",
+		"match2",
+		"map",
+		"summary",
+		"flow",
+	]);
+
+	if (hasRealGroups) {
+		const firstGroup = groups[0];
+		if (firstGroup) {
+			if (firstGroup.startIndex !== 0) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["groups", 0, "startIndex"],
+					message: "first group must start at 0",
+				});
+			}
+			let previous = firstGroup;
+			const seenIds = new Set<string>();
+			for (const [gi, group] of groups.entries()) {
+				if (
+					gi > 0 &&
+					group.startIndex !== previous.startIndex + previous.count
+				) {
+					ctx.addIssue({
+						code: "custom",
+						path: ["groups", gi, "startIndex"],
+						message: "groups must be contiguous",
+					});
+				}
+				previous = group;
+				if (seenIds.has(group.id)) {
+					ctx.addIssue({
+						code: "custom",
+						path: ["groups", gi, "id"],
+						message: "duplicate group id",
+					});
+				}
+				seenIds.add(group.id);
+				if (!allowedTypes.includes(group.type)) {
+					ctx.addIssue({
+						code: "custom",
+						path: ["groups", gi, "type"],
+						message: "invalid type for skill",
+					});
+				}
+			}
+			if (
+				groups.reduce((sum, group) => sum + group.count, 0) !==
+				value.questions.length
+			) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["groups"],
+					message: "group counts must cover every question",
+				});
+			}
+			if (value.optionBank.length > 0) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["optionBank"],
+					message: "optionBank lives on groups when groups exist",
+				});
+			}
+			if (value.type !== firstGroup.type) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["type"],
+					message: "exercise type must equal first group type",
+				});
+			}
+		}
+
+		for (const [gi, group] of groups.entries()) {
+			const groupQuestions = value.questions.slice(
+				group.startIndex,
+				group.startIndex + group.count,
+			);
+			const bankKind = libraryExerciseOptionBankKindFor(
+				value.skill,
+				group.type,
+				groupQuestions.map((question) => question.type),
+				group.optionBank,
+			);
+			const allowExtended = group.optionBank.length > 0;
+			for (const [offset, question] of groupQuestions.entries()) {
+				const absIndex = group.startIndex + offset;
+				if ((question.type ?? group.type) !== group.type) {
+					ctx.addIssue({
+						code: "custom",
+						path: ["questions", absIndex, "type"],
+						message: "question type must match its group",
+					});
+				}
+				const kind = answerKindByType[question.type ?? group.type] ?? null;
+				if (kind) {
+					const optsError = mcqOptionsIssue(kind, question.opts);
+					if (optsError) {
+						ctx.addIssue({
+							code: "custom",
+							path: ["questions", absIndex, "opts"],
+							message: optsError,
+						});
+					}
+					const allowed = allowExtended
+						? extendedAnswerChoices(kind)
+						: effectiveAnswerChoices(kind, question.opts);
+					const validChoices =
+						kind === "mcq4" || kind === "mcq3"
+							? effectiveAnswerChoices(kind, question.opts)
+							: allowed;
+					if (question.answer && !validChoices.includes(question.answer)) {
+						ctx.addIssue({
+							code: "custom",
+							path: ["questions", absIndex, "answer"],
+							message: "invalid answer choice",
+						});
+					}
+				}
+				if (
+					value.status === "ready" &&
+					(question.type ?? group.type) === "mcq_many"
+				) {
+					const opts = question.opts ?? [];
+					if (opts.filter((o) => o.trim().length > 0).length < 2) {
+						ctx.addIssue({
+							code: "custom",
+							path: ["questions", absIndex, "opts"],
+							message: "mcq_many requires at least 2 options",
+						});
+					}
+					const answerIndex = ASSIGNMENT_ANSWER_CHOICES.letter.indexOf(
+						question.answer.trim() as never,
+					);
+					if (
+						answerIndex < 0 ||
+						answerIndex >= opts.length ||
+						(opts[answerIndex] ?? "").trim().length === 0
+					) {
+						ctx.addIssue({
+							code: "custom",
+							path: ["questions", absIndex, "answer"],
+							message:
+								"mcq_many answer must be a non-empty choice A–H within opts",
+						});
+					}
+					if (!question.answerSet) {
+						ctx.addIssue({
+							code: "custom",
+							path: ["questions", absIndex, "answerSet"],
+							message: "mcq_many requires answerSet",
+						});
+					}
+				}
+			}
+
+			if (!bankKind) {
+				if (group.optionBank.length > 0) {
+					ctx.addIssue({
+						code: "custom",
+						path: ["groups", gi, "optionBank"],
+						message: "optionBank only applies to bankable matching types",
+					});
+				}
+			} else if (value.status === "ready") {
+				const isOptionalWordBank =
+					group.optionBank.length > 0 && bankKind === "letter";
+				const bankQuestions = groupQuestions
+					.map((question, offset) => ({
+						question,
+						index: group.startIndex + offset,
+					}))
+					.filter(({ question }) => {
+						const effective = question.type ?? group.type;
+						return (
+							answerKindByType[effective] === bankKind ||
+							(isOptionalWordBank &&
+								(effective === "summary" ||
+									(value.skill === "listening" && effective === "flow")))
+						);
+					});
+				const allowsBankReuse = bankQuestions.every(({ question }) =>
+					reusableTypes.has(question.type ?? group.type),
+				);
+				if (
+					group.optionBank.length < 2 ||
+					(!allowsBankReuse && group.optionBank.length < bankQuestions.length)
+				) {
+					ctx.addIssue({
+						code: "custom",
+						path: ["groups", gi, "optionBank"],
+						message: allowsBankReuse
+							? `bank must have 2–${LIBRARY_OPTION_BANK_MAX} items`
+							: `bank must have 2–${LIBRARY_OPTION_BANK_MAX} items and cover every bankable question`,
+					});
+				}
+				const labels = extendedAnswerChoices(bankKind);
+				for (const { question, index } of bankQuestions) {
+					if (!question.answer.trim()) continue;
+					const labelIndex = labels.indexOf(question.answer as never);
+					if (labelIndex < 0 || labelIndex >= group.optionBank.length) {
+						ctx.addIssue({
+							code: "custom",
+							path: ["questions", index, "answer"],
+							message: "answer must be a label inside the option bank",
+						});
+					}
+				}
+			}
+		}
+		return;
+	}
+
 	validateQuestionChoices(
 		ctx,
 		value.questions,
 		value.type,
 		value.optionBank.length > 0,
 	);
-	const bankKind = optionBankKindFor(
+	if (value.status === "ready") {
+		for (const [index, question] of value.questions.entries()) {
+			if ((question.type ?? value.type) !== "mcq_many") continue;
+			const opts = question.opts ?? [];
+			if (opts.filter((o) => o.trim().length > 0).length < 2) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["questions", index, "opts"],
+					message: "mcq_many requires at least 2 options",
+				});
+			}
+			const answerIndex = ASSIGNMENT_ANSWER_CHOICES.letter.indexOf(
+				question.answer.trim() as never,
+			);
+			if (
+				answerIndex < 0 ||
+				answerIndex >= opts.length ||
+				(opts[answerIndex] ?? "").trim().length === 0
+			) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["questions", index, "answer"],
+					message: "mcq_many answer must be a non-empty choice A–H within opts",
+				});
+			}
+			if (!question.answerSet) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["questions", index, "answerSet"],
+					message: "mcq_many requires answerSet",
+				});
+			}
+		}
+	}
+	const bankKind = libraryExerciseOptionBankKindFor(
 		value.skill,
 		value.type,
 		value.questions.map((question) => question.type),
+		value.optionBank,
 	);
 	if (!bankKind) {
 		if (value.optionBank.length > 0)
@@ -6253,20 +6982,19 @@ function validateLibraryExercise(
 				message: "optionBank only applies to bankable matching types",
 			});
 	} else if (value.status === "ready") {
+		const isOptionalWordBank =
+			value.optionBank.length > 0 && bankKind === "letter";
 		const bankQuestions = value.questions
 			.map((question, index) => ({ question, index }))
-			.filter(
-				({ question }) =>
-					answerKindByType[question.type ?? value.type] === bankKind,
-			);
-		const reusableTypes = new Set([
-			"info",
-			"features",
-			"match_names",
-			"matching",
-			"match2",
-			"summary",
-		]);
+			.filter(({ question }) => {
+				const effective = question.type ?? value.type;
+				return (
+					answerKindByType[effective] === bankKind ||
+					(isOptionalWordBank &&
+						(effective === "summary" ||
+							(value.skill === "listening" && effective === "flow")))
+				);
+			});
 		const allowsBankReuse = bankQuestions.every(({ question }) =>
 			reusableTypes.has(question.type ?? value.type),
 		);
@@ -6378,6 +7106,22 @@ export type LibraryExerciseImageGenerateInput = z.infer<
 	typeof libraryExerciseImageGenerateSchema
 >;
 
+export const EXERCISE_AUDIO_ERROR_CODES = {
+	EXERCISE_NOT_FOUND: "EXERCISE_NOT_FOUND",
+	EXERCISE_AUDIO_REQUIRED: "EXERCISE_AUDIO_REQUIRED",
+	EXERCISE_AUDIO_NOT_SUPPORTED: "EXERCISE_AUDIO_NOT_SUPPORTED",
+	EXERCISE_AUDIO_READY_LOCKED: "EXERCISE_AUDIO_READY_LOCKED",
+	EXERCISE_CHANGED: "EXERCISE_CHANGED",
+	SKILL_IMMUTABLE: "SKILL_IMMUTABLE",
+	AUDIO_CHANGED: "AUDIO_CHANGED",
+	INVALID_AUDIO: "INVALID_AUDIO",
+	AUDIO_TOO_LARGE: "AUDIO_TOO_LARGE",
+	UNSUPPORTED_AUDIO_TYPE: "UNSUPPORTED_AUDIO_TYPE",
+	LIBRARY_AUDIO_DISABLED: "LIBRARY_AUDIO_DISABLED",
+} as const;
+export type ExerciseAudioErrorCode =
+	(typeof EXERCISE_AUDIO_ERROR_CODES)[keyof typeof EXERCISE_AUDIO_ERROR_CODES];
+
 export const libraryExerciseCreateSchema = z
 	.object({
 		...libraryExerciseCoreFields,
@@ -6386,9 +7130,37 @@ export const libraryExerciseCreateSchema = z
 			.trim()
 			.max(ASSIGNMENT_IMAGE_URL_MAX_LENGTH)
 			.default(""),
+		groups: z
+			.array(libraryQuestionGroupSchema)
+			.max(LIBRARY_GROUP_MAX)
+			.default([]),
+		sourceUrl: z
+			.string()
+			.trim()
+			.max(STUDY_PACK_SOURCE_URL_MAX_LENGTH)
+			.nullable()
+			.optional()
+			.default(null),
+		sourceChecksum: z
+			.string()
+			.trim()
+			.max(STUDY_PACK_SOURCE_CHECKSUM_MAX_LENGTH)
+			.nullable()
+			.optional()
+			.default(null),
+		contentVersion: z
+			.number()
+			.int()
+			.min(1)
+			.max(STUDY_PACK_CONTENT_VERSION_MAX)
+			.default(1),
 	})
 	.strict()
-	.superRefine(validateLibraryExercise);
+	.superRefine((value, ctx) =>
+		validateLibraryExercise(value, ctx, {
+			requireAudioUrlForListeningReady: true,
+		}),
+	);
 export type LibraryExerciseCreateInput = z.infer<
 	typeof libraryExerciseCreateSchema
 >;
@@ -6397,9 +7169,35 @@ export const libraryExerciseUpdateSchema = z
 	.object({
 		...libraryExerciseCoreFields,
 		imageUrl: z.string().trim().max(ASSIGNMENT_IMAGE_URL_MAX_LENGTH).optional(),
+		groups: z
+			.array(libraryQuestionGroupSchema)
+			.max(LIBRARY_GROUP_MAX)
+			.optional(),
+		sourceUrl: z
+			.string()
+			.trim()
+			.max(STUDY_PACK_SOURCE_URL_MAX_LENGTH)
+			.nullable()
+			.optional(),
+		sourceChecksum: z
+			.string()
+			.trim()
+			.max(STUDY_PACK_SOURCE_CHECKSUM_MAX_LENGTH)
+			.nullable()
+			.optional(),
+		contentVersion: z
+			.number()
+			.int()
+			.min(1)
+			.max(STUDY_PACK_CONTENT_VERSION_MAX)
+			.optional(),
 	})
 	.strict()
-	.superRefine(validateLibraryExercise);
+	.superRefine((value, ctx) =>
+		validateLibraryExercise(value, ctx, {
+			requireAudioUrlForListeningReady: false,
+		}),
+	);
 export type LibraryExerciseUpdateInput = z.infer<
 	typeof libraryExerciseUpdateSchema
 >;
@@ -6417,9 +7215,12 @@ export const assignStudyPackSchema = z
 					!Number.isNaN(date.getTime()) &&
 					date.toISOString().slice(0, 10) === value
 				);
-			}, "invalid startDate"),
+			}, "invalid startDate")
+			.optional(),
 		releaseTime: z.string().regex(STUDY_PACK_TIME_REGEX).default("06:00"),
 		dueTime: z.string().regex(STUDY_PACK_TIME_REGEX).default("17:00"),
+		/** Tên hiển thị tuỳ biến theo lớp (lưu vào `class_study_pack.title`, bỏ trống dùng `study_pack.title`). */
+		title: z.string().trim().min(1).max(200).optional(),
 	})
 	.strict()
 	.superRefine((value, ctx) => {
@@ -6479,6 +7280,7 @@ export interface StudyPackItemDetailView extends StudyPackItemView {
 	imageUrl: string;
 	questions: AssignmentQuestion[];
 	optionBank: string[];
+	groups?: LibraryQuestionGroup[];
 	exerciseNote: string;
 }
 
@@ -6493,14 +7295,31 @@ export interface LibraryExerciseView {
 	intro: string;
 	passage: string;
 	audioUrl: string;
+	hasAudio: boolean;
+	audioName: string;
+	audioSource: "none" | "r2" | "external";
 	imageUrl: string;
 	transcript: string;
 	questions: AssignmentQuestion[];
 	optionBank: string[];
+	groups?: LibraryQuestionGroup[];
+	sourceUrl?: string | null;
+	sourceChecksum?: string | null;
+	contentVersion?: number;
 	note: string;
 	status: "draft" | "ready";
 	createdAt: string;
 	updatedAt: string;
+}
+
+export interface AdminLibraryExerciseUpdateResponse {
+	exercise: LibraryExerciseView;
+	propagatedCount: number;
+}
+
+export interface AdminLibraryExerciseAudioResponse {
+	exercise: LibraryExerciseView;
+	propagatedCount: number;
 }
 
 export interface AdminLibraryExerciseImageResponse {
@@ -6888,4 +7707,90 @@ export const adminZoomAccountTestResponseSchema = z
 	.strict();
 export type AdminZoomAccountTestResponse = z.infer<
 	typeof adminZoomAccountTestResponseSchema
+>;
+
+// ─── Quick Dictionary Lookup (LMS-FB-24 / STORY-3.2b) ───────────────────────
+
+export const DICTIONARY_WORD_MAX = 64;
+
+const DICTIONARY_NORMALIZED_WORD_RE = /^[a-z]+(?:['-][a-z]+)*$/;
+
+export const DICTIONARY_ERROR_CODES = {
+	INVALID_WORD: "INVALID_WORD",
+	RATE_LIMITED: "DICTIONARY_RATE_LIMITED",
+	UPSTREAM_UNAVAILABLE: "DICTIONARY_UPSTREAM_UNAVAILABLE",
+	AUDIO_NOT_FOUND: "DICTIONARY_AUDIO_NOT_FOUND",
+} as const;
+
+export type DictionaryErrorCode =
+	(typeof DICTIONARY_ERROR_CODES)[keyof typeof DICTIONARY_ERROR_CODES];
+
+/**
+ * Chuẩn hóa & kiểm tra từ tra cứu từ điển:
+ * - trim, chuẩn hóa dấu nháy cong (`’`/`‘` → `'`), lowercase
+ * - dài 1..64 ký tự, chỉ chữ cái ASCII cùng gạch nối / nháy đơn nội từ hợp lệ.
+ */
+export function normalizeDictionaryWord(raw: string): string | null {
+	const cleaned = raw.trim().replace(/[’‘]/g, "'").toLowerCase();
+	if (cleaned.length < 1 || cleaned.length > DICTIONARY_WORD_MAX) {
+		return null;
+	}
+	if (!DICTIONARY_NORMALIZED_WORD_RE.test(cleaned)) {
+		return null;
+	}
+	return cleaned;
+}
+
+export const dictionaryDefinitionSchema = z
+	.object({
+		definition: z.string().min(1),
+		example: z.string().nullable().optional(),
+	})
+	.strict();
+export type DictionaryDefinition = z.infer<typeof dictionaryDefinitionSchema>;
+
+export const dictionaryMeaningSchema = z
+	.object({
+		partOfSpeech: z.string(),
+		definitions: z.array(dictionaryDefinitionSchema),
+	})
+	.strict();
+export type DictionaryMeaning = z.infer<typeof dictionaryMeaningSchema>;
+
+export const dictionaryExampleSchema = z
+	.object({
+		en: z.string().min(1),
+		vi: z.string().nullable().optional(),
+	})
+	.strict();
+export type DictionaryExample = z.infer<typeof dictionaryExampleSchema>;
+
+export const DICTIONARY_LOOKUP_SOURCES = [
+	"vocab_library",
+	"cache",
+	"upstream",
+	"not_found",
+] as const;
+export type DictionaryLookupSource = (typeof DICTIONARY_LOOKUP_SOURCES)[number];
+
+export const dictionaryLookupResponseSchema = z
+	.object({
+		word: z.string().min(1).max(DICTIONARY_WORD_MAX),
+		found: z.boolean(),
+		source: z.enum(DICTIONARY_LOOKUP_SOURCES),
+		phonetic: z.string().nullable(),
+		translation: z.string().nullable(),
+		meanings: z.array(dictionaryMeaningSchema),
+		examples: z.array(dictionaryExampleSchema),
+		audioUrl: z
+			.string()
+			.refine(
+				(val) => val.startsWith("/api/student/"),
+				"audioUrl must be a first-party student API path",
+			)
+			.nullable(),
+	})
+	.strict();
+export type DictionaryLookupResponse = z.infer<
+	typeof dictionaryLookupResponseSchema
 >;

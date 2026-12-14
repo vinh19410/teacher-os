@@ -28,7 +28,10 @@ import {
 	vocabWordRemoveSchema,
 	vocabWordUpsertSchema,
 } from "@teacher-os/api/contracts";
-import { GlmVocabImageError } from "@teacher-os/api/lib/glm-vocab-image";
+import {
+	GlmVocabImageError,
+	redactUrlQuery,
+} from "@teacher-os/api/lib/glm-vocab-image";
 import {
 	libraryAudioExtensionMatches,
 	matchesLibraryAudioMagic,
@@ -110,9 +113,9 @@ type Env = { Variables: { kernelCtx: KernelCtx } };
 type VocabTeacherContext = Context<Env>;
 
 /**
- * Giới hạn số dòng `vocab_word` mỗi câu INSERT khi clone bộ từ (6 * 16 = 96 < 100 biến bind của D1).
+ * Giới hạn số dòng `vocab_word` mỗi câu INSERT khi clone bộ từ (5 * 17 = 85 < 100 biến bind của D1).
  */
-const MAX_CLONE_WORD_INSERT_CHUNK = 6;
+export const MAX_CLONE_WORD_INSERT_CHUNK = 5;
 const MAX_CLONE_DECKS = 50;
 const MAX_CLONE_STATEMENTS = 500;
 const MAX_DEDUP_QUERY_CHUNK = 45;
@@ -813,6 +816,7 @@ export function vocabTeacherRoutes(deps: {
 				imageKey: srcWord.imageKey ?? null,
 				imageUrl: srcWord.imageUrl ?? null,
 				synonyms: srcWord.synonyms ?? null,
+				paraphrasePairs: srcWord.paraphrasePairs ?? null,
 				sortOrder: srcWord.sortOrder,
 				createdAt: wordNow,
 				updatedAt: wordNow,
@@ -2716,6 +2720,13 @@ export function vocabTeacherRoutes(deps: {
 				c.req.raw.signal,
 			);
 		} catch (error) {
+			const rawErrMsg = error instanceof Error ? error.message : String(error);
+			console.error("[vocab-teacher] vocab image generation failed", {
+				wordId,
+				code: error instanceof GlmVocabImageError ? error.code : "UNKNOWN",
+				status: error instanceof GlmVocabImageError ? error.status : undefined,
+				message: redactUrlQuery(rawErrMsg).slice(0, 300),
+			});
 			if (error instanceof GlmVocabImageError) {
 				const status =
 					error.code === VOCAB_ERROR_CODES.IMAGE_GEN_RATE_LIMITED

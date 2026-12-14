@@ -191,4 +191,20 @@ describe("HistoryList (phase 11 #378)", () => {
 		fireEvent.click(screen.getByText("Sau"));
 		expect(onPageChange).toHaveBeenCalledWith(2);
 	});
+
+	it("renders Band-suffixed score labels with whitespace-nowrap", () => {
+		renderList({
+			entries: [
+				{ ...ENTRY_READING, id: "h-1", score: "11/13 · ~Band 7.5" },
+				{ ...ENTRY_READING, id: "h-2", score: "2/13 · ~Band < 4.0" },
+			],
+			page: 1,
+			pages: 1,
+			total: 2,
+		});
+		const highCell = screen.getByText("11/13 · ~Band 7.5");
+		const lowCell = screen.getByText("2/13 · ~Band < 4.0");
+		expect(highCell.className).toContain("whitespace-nowrap");
+		expect(lowCell.className).toContain("whitespace-nowrap");
+	});
 });

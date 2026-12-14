@@ -87,6 +87,7 @@ export interface VocabWordRow {
 	imageKey: string | null;
 	imageUrl: string | null;
 	synonyms: string | null;
+	paraphrasePairs: string | null;
 	sortOrder: number;
 	createdAt: number;
 	updatedAt: number;
@@ -303,6 +304,7 @@ function parseWordRow(
 		imageKey: toNullableString(row.image_key),
 		imageUrl: toNullableString(row.image_url),
 		synonyms: toNullableString(row.synonyms),
+		paraphrasePairs: toNullableString(row.paraphrase_pairs),
 		sortOrder: toNullableNumber(row.sort_order) ?? 0,
 		createdAt: toTimestampMs(row.created_at, nowMs),
 		updatedAt: toTimestampMs(row.updated_at, nowMs),
@@ -392,6 +394,7 @@ export function computeVocabContentHash(input: {
 				w.imageKey,
 				w.imageUrl,
 				w.synonyms,
+				w.paraphrasePairs,
 				w.sortOrder,
 			])}\n`,
 		);
@@ -438,6 +441,7 @@ function isWordContentEqual(a: VocabWordRow, b: VocabWordRow): boolean {
 		a.imageKey === b.imageKey &&
 		a.imageUrl === b.imageUrl &&
 		a.synonyms === b.synonyms &&
+		a.paraphrasePairs === b.paraphrasePairs &&
 		a.sortOrder === b.sortOrder
 	);
 }
@@ -1133,7 +1137,7 @@ export async function loadSelectedStagingVocab(
 	const rawWords = await queryByIdsInChunks(
 		stagingRunner,
 		"vocab_word",
-		"id, deck_id, word, entry_type, ipa, pos, translation, example, audio_key, audio_url, image_key, image_url, synonyms, sort_order, created_at, updated_at",
+		"id, deck_id, word, entry_type, ipa, pos, translation, example, audio_key, audio_url, image_key, image_url, synonyms, paraphrase_pairs, sort_order, created_at, updated_at",
 		"deck_id",
 		decks.map((d) => d.id),
 	);
@@ -1466,7 +1470,7 @@ export async function buildPromoteVocabPlan(
 	const existingWordRows = await queryByIdsInChunks(
 		prodRunner,
 		"vocab_word",
-		"id, deck_id, word, entry_type, ipa, pos, translation, example, audio_key, audio_url, image_key, image_url, synonyms, sort_order, created_at, updated_at",
+		"id, deck_id, word, entry_type, ipa, pos, translation, example, audio_key, audio_url, image_key, image_url, synonyms, paraphrase_pairs, sort_order, created_at, updated_at",
 		"id",
 		targetWords.map((w) => w.id),
 	);
@@ -1594,6 +1598,7 @@ export async function buildPromoteVocabPlan(
 				"image_key",
 				"image_url",
 				"synonyms",
+				"paraphrase_pairs",
 				"sort_order",
 				"created_at",
 				"updated_at",
@@ -1611,6 +1616,7 @@ export async function buildPromoteVocabPlan(
 				"image_key",
 				"image_url",
 				"synonyms",
+				"paraphrase_pairs",
 				"sort_order",
 				"updated_at",
 			],
@@ -1629,6 +1635,7 @@ export async function buildPromoteVocabPlan(
 				w.imageKey,
 				w.imageUrl,
 				w.synonyms,
+				w.paraphrasePairs,
 				w.sortOrder,
 				w.createdAt,
 				w.updatedAt,
@@ -1703,7 +1710,7 @@ export async function buildPromoteVocabPlan(
 		const prev = existingWordById.get(w.id);
 		if (prev && !isWordContentEqual(prev, w)) {
 			rollbackStatements.push({
-				sql: "UPDATE vocab_word SET deck_id = ?, word = ?, entry_type = ?, ipa = ?, pos = ?, translation = ?, example = ?, audio_key = ?, audio_url = ?, image_key = ?, image_url = ?, synonyms = ?, sort_order = ?, updated_at = ? WHERE id = ?",
+				sql: "UPDATE vocab_word SET deck_id = ?, word = ?, entry_type = ?, ipa = ?, pos = ?, translation = ?, example = ?, audio_key = ?, audio_url = ?, image_key = ?, image_url = ?, synonyms = ?, paraphrase_pairs = ?, sort_order = ?, updated_at = ? WHERE id = ?",
 				args: [
 					prev.deckId,
 					prev.word,
@@ -1717,6 +1724,7 @@ export async function buildPromoteVocabPlan(
 					prev.imageKey,
 					prev.imageUrl,
 					prev.synonyms,
+					prev.paraphrasePairs,
 					prev.sortOrder,
 					prev.updatedAt,
 					prev.id,
@@ -2012,7 +2020,7 @@ export async function verifyPromotedVocab(
 		queryByIdsInChunks(
 			prodRunner,
 			"vocab_word",
-			"id, deck_id, word, entry_type, ipa, pos, translation, example, audio_key, audio_url, image_key, image_url, synonyms, sort_order, created_at, updated_at",
+			"id, deck_id, word, entry_type, ipa, pos, translation, example, audio_key, audio_url, image_key, image_url, synonyms, paraphrase_pairs, sort_order, created_at, updated_at",
 			"id",
 			plan.targetWords.map((w) => w.id),
 		),

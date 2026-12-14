@@ -47,6 +47,8 @@ export interface QuizExplanationQuestionInput {
 	opts: string[] | null;
 	answer: string;
 	alts: string;
+	/** Đoạn trích tiếng Anh đi kèm đề thư viện, gợi ý vị trí dẫn chứng. */
+	sourceHint?: string;
 }
 
 export interface QuizExplanationPartInput {

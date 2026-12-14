@@ -5,26 +5,41 @@ import { scrollToQuestion } from "@teacher-os/ui/components/quiz/quiz-question-i
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+	QuizExitGuardDialog,
 	QuizResumeDialog,
 	QuizStartDialog,
 	QuizSubmitGuardDialog,
 } from "@/components/quiz/quiz-lifecycle-dialogs";
 import { QuizRuntimeHeader } from "@/components/quiz/quiz-runtime-header";
+import {
+	resolveQuizExitTarget,
+	sanitizeReturnTo,
+} from "@/lib/quiz-exit-target";
 
-// QuizRuntimeHeader dùng TanStack Link (exit về overview hoặc practice) —
-// stub thành <a> có nội suy $param để renderToStaticMarkup chạy không cần router context.
+// QuizRuntimeHeader dùng TanStack Link (exit về lớp/overview/practice) —
+// stub thành <a> có nội suy $param + query search để renderToStaticMarkup chạy không cần router context.
 vi.mock("@tanstack/react-router", () => ({
 	Link: (props: {
 		to: string;
 		params?: Record<string, string>;
+		search?: Record<string, string | undefined>;
 		children: React.ReactNode;
 	}) => {
-		const href = props.params
+		const path = props.params
 			? Object.entries(props.params).reduce(
 					(acc, [key, value]) => acc.replace(`$${key}`, value),
 					props.to,
 				)
 			: props.to;
+		const qs = props.search
+			? new URLSearchParams(
+					Object.entries(props.search).filter(
+						(entry): entry is [string, string] =>
+							typeof entry[1] === "string" && entry[1].length > 0,
+					),
+				).toString()
+			: "";
+		const href = qs ? `${path}?${qs}` : path;
 		return <a href={href}>{props.children}</a>;
 	},
 }));
@@ -289,6 +304,124 @@ describe("QuizRuntimeHeader — save-state element (RT#7)", () => {
 			/>,
 		);
 		expect(practiceFallbackHtml).toContain('href="/practice"');
+
+		const classExitHtml = renderToStaticMarkup(
+			<QuizRuntimeHeader
+				title="Unit 1 Homework"
+				saveState={null}
+				onSubmitClick={null}
+				exitTarget={{
+					to: "/classes/$classId",
+					params: { classId: "cls-1" },
+					search: { tab: "assignments" },
+				}}
+			/>,
+		);
+		expect(classExitHtml).toContain('href="/classes/cls-1?tab=assignments"');
+		expect(classExitHtml).toContain("Danh sách bài tập");
+
+		const returnToHtml = renderToStaticMarkup(
+			<QuizRuntimeHeader
+				title="Unit 1 Homework"
+				saveState={null}
+				onSubmitClick={null}
+				exitTarget={{
+					to: "returnTo",
+					href: "/classes/cls-2?tab=assignments",
+				}}
+			/>,
+		);
+		expect(returnToHtml).toContain('href="/classes/cls-2?tab=assignments"');
+		expect(returnToHtml).toContain("Danh sách bài tập");
+	});
+
+	it("resolveQuizExitTarget & sanitizeReturnTo: ưu tiên returnTo hợp lệ -> tab Assignments của lớp -> fallback '/' và chặn open redirect (LMS-FB-29)", () => {
+		// Bài của lớp không có returnTo → về /classes/$classId?tab=assignments
+		expect(
+			resolveQuizExitTarget({
+				sourceKind: "assignment",
+				classId: "cls-123",
+			}),
+		).toEqual({
+			to: "/classes/$classId",
+			params: { classId: "cls-123" },
+			search: { tab: "assignments" },
+		});
+
+		// Bài không có classId → fallback "/"
+		expect(
+			resolveQuizExitTarget({
+				sourceKind: "assignment",
+				classId: null,
+			}),
+		).toEqual({ to: "/" });
+
+		// returnTo nội bộ hợp lệ được ưu tiên cao nhất
+		expect(
+			resolveQuizExitTarget({
+				sourceKind: "assignment",
+				classId: "cls-123",
+				returnTo: "/classes/cls-999?tab=assignments",
+			}),
+		).toEqual({
+			to: "returnTo",
+			href: "/classes/cls-999?tab=assignments",
+		});
+
+		// Chuẩn hoá prefix /student/
+		expect(sanitizeReturnTo("/student/classes/cls-1?tab=assignments")).toBe(
+			"/classes/cls-1?tab=assignments",
+		);
+
+		// Chặn tuyệt đối open redirect
+		for (const evil of [
+			"https://evil.com",
+			"http://evil.com/phish",
+			"//evil.com",
+			"//evil.com/classes/1",
+			"/\\evil.com",
+			"javascript:alert(1)",
+			"/student//evil.com",
+		]) {
+			expect(sanitizeReturnTo(evil)).toBeNull();
+			expect(
+				resolveQuizExitTarget({
+					sourceKind: "assignment",
+					classId: "cls-safe",
+					returnTo: evil,
+				}),
+			).toEqual({
+				to: "/classes/$classId",
+				params: { classId: "cls-safe" },
+				search: { tab: "assignments" },
+			});
+		}
+	});
+
+	it("QuizExitGuardDialog: hiển thị nút primary Tiếp tục làm và secondary Lưu & Thoát / Thoát (LMS-FB-29)", () => {
+		const unsavedHtml = renderToStaticMarkup(
+			<QuizExitGuardDialog
+				open
+				hasUnsavedChanges
+				onContinue={() => undefined}
+				onExit={() => undefined}
+			/>,
+		);
+		expect(unsavedHtml).toContain("Rời khỏi bài làm?");
+		expect(unsavedHtml).toContain("Tiếp tục làm");
+		expect(unsavedHtml).toContain("Lưu &amp; Thoát");
+
+		const savedHtml = renderToStaticMarkup(
+			<QuizExitGuardDialog
+				open
+				hasUnsavedChanges={false}
+				onContinue={() => undefined}
+				onExit={() => undefined}
+			/>,
+		);
+		expect(savedHtml).toContain("Tiếp tục làm");
+		expect(savedHtml).toContain("Thoát");
+		expect(savedHtml).not.toContain("Lưu &amp; Thoát");
 	});
 
 	it("giữ h-14 shrink-0 và render children (đồng hồ đếm ngược) trước nút Nộp bài", () => {

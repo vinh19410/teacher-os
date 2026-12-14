@@ -4,6 +4,7 @@ import {
 	buildReadingIllustrationPrompt,
 	buildSafeFallbackReadingPrompt,
 	GLM_READING_IMAGE_DEFAULT_SIZE,
+	GLM_READING_IMAGE_MAX_BYTES,
 	generateGlmReadingIllustration,
 	stripReadingTitlePrefix,
 } from "./glm-reading-image";
@@ -201,5 +202,101 @@ describe("glm-reading-image", () => {
 				{ apiKey: "glm-secret", fetchImpl: ssrfFetch },
 			),
 		).rejects.toBeInstanceOf(GlmVocabImageError);
+	});
+
+	it("invokes globalThis.fetch with globalThis receiver when fetchImpl is omitted across POST and GET", async () => {
+		const originalFetch = globalThis.fetch;
+		const seen: Array<{ method: string; url: string; size?: unknown }> = [];
+
+		async function strictWorkersFetch(
+			this: unknown,
+			input: RequestInfo | URL,
+			init?: RequestInit,
+		): Promise<Response> {
+			if (this !== globalThis) {
+				throw new TypeError(
+					"Illegal invocation: function called with incorrect `this` reference. See https://developers.cloudflare.com/workers/observability/errors/#illegal-invocation-errors for details.",
+				);
+			}
+			const url = typeof input === "string" ? input : input.toString();
+			const method = init?.method ?? "GET";
+			if (url.endsWith("/images/generations")) {
+				const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+				seen.push({ method, url, size: body.size });
+				return new Response(
+					JSON.stringify({
+						data: [
+							{ url: "https://sfile.chatglm.cn/generated/reading-b01.png" },
+						],
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			seen.push({ method, url });
+			return new Response(PNG_BYTES, {
+				status: 200,
+				headers: {
+					"Content-Type": "image/png",
+					"Content-Length": String(PNG_BYTES.byteLength),
+				},
+			});
+		}
+
+		globalThis.fetch = strictWorkersFetch as typeof fetch;
+		try {
+			const result = await generateGlmReadingIllustration(
+				{
+					title: "Buổi 1 — IELTS Bridge",
+					passage: "<p>Urban transport reading passage.</p>",
+				},
+				{ apiKey: "glm-secret", downloadRetryDelaysMs: [0] },
+			);
+			expect(result.contentType).toBe("image/png");
+			expect(result.bytes).toEqual(PNG_BYTES);
+			expect(seen).toEqual([
+				{
+					method: "POST",
+					url: "https://api.z.ai/api/paas/v4/images/generations",
+					size: "1728x960",
+				},
+				{
+					method: "GET",
+					url: "https://sfile.chatglm.cn/generated/reading-b01.png",
+				},
+			]);
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
+
+	it("allows Reading illustrations between 5 MB and 10 MB (GLM_READING_IMAGE_MAX_BYTES)", async () => {
+		const bigPng = new Uint8Array(6 * 1024 * 1024);
+		bigPng.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 0);
+		expect(bigPng.byteLength).toBeLessThan(GLM_READING_IMAGE_MAX_BYTES);
+
+		const bigFetch: typeof fetch = async (input) => {
+			const url = typeof input === "string" ? input : input.toString();
+			if (url.endsWith("/images/generations")) {
+				return new Response(
+					JSON.stringify({
+						data: [{ url: "https://sfile.chatglm.cn/generated/big-hd.png" }],
+					}),
+					{ status: 200 },
+				);
+			}
+			return new Response(bigPng, {
+				status: 200,
+				headers: {
+					"Content-Type": "image/png",
+					"Content-Length": String(bigPng.byteLength),
+				},
+			});
+		};
+
+		const res = await generateGlmReadingIllustration(
+			{ title: "HD Reading" },
+			{ apiKey: "glm-secret", fetchImpl: bigFetch },
+		);
+		expect(res.bytes.byteLength).toBe(bigPng.byteLength);
 	});
 });

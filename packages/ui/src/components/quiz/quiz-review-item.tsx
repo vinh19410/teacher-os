@@ -14,6 +14,7 @@ import {
 	evidenceSpanId,
 	splitExplanationWithRefHighlights,
 } from "@teacher-os/ui/lib/evidence-highlights";
+import { RICH_TEXT_ALLOWED_TAGS } from "@teacher-os/ui/lib/rich-text-sanitize";
 import { cn } from "@teacher-os/ui/lib/utils";
 import { Fragment } from "react";
 
@@ -64,6 +65,10 @@ export interface QuizReviewInfo {
 }
 
 const PAIRED_OR_SINGLE_HTML_TAG_RE = /<\/?[a-z][^>]*>/i;
+const RICH_TEXT_TAG_RE = new RegExp(
+	`</?(?:${[...RICH_TEXT_ALLOWED_TAGS, "b", "i", "span", "div", "img"].join("|")})\\b[^>]*>`,
+	"i",
+);
 
 export function QuizExplanationDisclosure({
 	explanation,
@@ -94,11 +99,12 @@ export function QuizExplanationDisclosure({
 			questionIndex,
 		}));
 	const refsForMatch = effectiveRefs.map((item) => item.ref);
-	// Giải thích AI (hoặc plain text) luôn đi qua React text node an toàn, không qua DOMPurify/HTML sink;
-	// giữ RichTextBody riêng cho giải thích HTML thủ công của giáo viên (không kèm refs).
-	const renderManualRichHtml =
-		effectiveRefs.length === 0 &&
-		PAIRED_OR_SINGLE_HTML_TAG_RE.test(explanation);
+	// Giải thích AI (hoặc plain text) luôn đi qua React text node an toàn, không qua DOMPurify/HTML sink.
+	// Server đã gỡ mọi thẻ khỏi text AI, nên khi có refs thì một thẻ thuộc danh sách của sanitizer
+	// nghĩa là rich text soạn sẵn: render qua RichTextBody, chip bên dưới vẫn dẫn tới bài gốc.
+	const renderManualRichHtml = (
+		effectiveRefs.length > 0 ? RICH_TEXT_TAG_RE : PAIRED_OR_SINGLE_HTML_TAG_RE
+	).test(explanation);
 	const segments = renderManualRichHtml
 		? []
 		: splitExplanationWithRefHighlights(explanation, refsForMatch);

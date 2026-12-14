@@ -22,6 +22,7 @@ import { PromptTyping } from "./prompt-typing";
 import { PromptWordChoice } from "./prompt-word-choice";
 import { formatVocabExample } from "./vocab-example";
 import { VocabFeedbackPanel } from "./vocab-feedback-panel";
+import { VocabParaphrasePairsList } from "./vocab-paraphrase-pairs-list";
 import { VocabWordAudioControl } from "./vocab-pronunciation-buttons";
 import { VocabSummary } from "./vocab-summary";
 import { VocabSynonymsList } from "./vocab-synonyms-list";
@@ -529,6 +530,7 @@ export function VocabSessionView({
 							hasAudio={currentCard.hasAudio === true}
 							hasImage={currentCard.hasImage === true}
 							synonyms={currentCard.synonyms}
+							paraphrasePairs={currentCard.paraphrasePairs}
 							isRevealed={isRevealed}
 							disabled={inputDisabled}
 							onReveal={() => {
@@ -554,6 +556,7 @@ export function VocabSessionView({
 							hasAudio={currentCard.hasAudio === true}
 							hasImage={currentCard.hasImage === true}
 							synonyms={currentCard.synonyms}
+							paraphrasePairs={currentCard.paraphrasePairs}
 							persistStatus={persistStatus}
 							onContinue={handleContinue}
 							onRetryPersist={() => void runPendingTasks(holder)}
@@ -580,6 +583,7 @@ export function VocabSessionView({
 							hasAudio={currentCard.hasAudio === true}
 							hasImage={currentCard.hasImage === true}
 							synonyms={currentCard.synonyms}
+							paraphrasePairs={currentCard.paraphrasePairs}
 							persistStatus={persistStatus}
 							onContinue={handleContinue}
 							onRetryPersist={() => void runPendingTasks(holder)}
@@ -806,6 +810,11 @@ function LearnIntroCard({
 							synonyms={card.synonyms}
 							align="center"
 							testId="vocab-intro-synonyms"
+						/>
+						<VocabParaphrasePairsList
+							paraphrasePairs={card.paraphrasePairs}
+							align="center"
+							testId="vocab-intro-paraphrase-pairs"
 						/>
 					</div>
 				) : (

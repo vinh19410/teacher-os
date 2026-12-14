@@ -12,7 +12,7 @@ import {
 	lessonMaterial,
 	material,
 } from "@teacher-os/db/schema/index";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import type { Db } from "../app";
 import { materialFileResponse } from "../lib/material-file-response";
@@ -295,6 +295,7 @@ export function studentMaterialRoutes(deps: StudentMaterialRouteDeps) {
 				sizeBytes: material.sizeBytes,
 				originalName: material.originalName,
 				position: classMaterial.position,
+				pinnedAt: classMaterial.pinnedAt,
 			})
 			.from(classMaterial)
 			.innerJoin(
@@ -311,13 +312,22 @@ export function studentMaterialRoutes(deps: StudentMaterialRouteDeps) {
 				),
 			)
 			.orderBy(
+				sql`CASE WHEN ${classMaterial.pinnedAt} IS NOT NULL THEN 0 ELSE 1 END`,
 				asc(classMaterial.position),
 				asc(classMaterial.createdAt),
 				asc(material.id),
 			);
 		const items: StudentClassMaterialView[] = rows.map((row) => ({
-			...row,
+			id: row.id,
+			title: row.title,
+			description: row.description,
 			kind: isMaterialKind(row.kind) ? row.kind : "file",
+			url: row.url,
+			mimeType: row.mimeType,
+			sizeBytes: row.sizeBytes,
+			originalName: row.originalName,
+			position: row.position,
+			pinned: row.pinnedAt !== null,
 		}));
 		return c.json({ items });
 	});

@@ -10,6 +10,7 @@ import {
 	ClozeStemText,
 	renderHighlightedQuestionText,
 } from "@teacher-os/ui/components/assignments/cloze-stem";
+import { AnnotatableTextSurface } from "@teacher-os/ui/components/quiz/annotatable-text-surface";
 import {
 	QuizReviewChip,
 	type QuizReviewInfo,
@@ -20,6 +21,7 @@ import {
 	VERDICT_BLOCK_CLASSES,
 	VerdictIcon,
 } from "@teacher-os/ui/components/quiz/quiz-verdict";
+import { useStudyAnnotationContext } from "@teacher-os/ui/components/quiz/study-annotation-context";
 import { parseTableStem } from "@teacher-os/ui/lib/cloze";
 import {
 	type EvidenceHighlightTarget,
@@ -161,6 +163,7 @@ export function QuizQuestionItem({
 	review?: QuizReviewInfo;
 }) {
 	const reviewMode = mode === "review";
+	const studyCtx = useStudyAnnotationContext();
 	const fieldsetRef = useRef<HTMLFieldSetElement>(null);
 	const value = answers[question.q] ?? "";
 	// Câu pill thuần (TRUE/FALSE/NOT GIVEN, roman headings…) xếp hàng ngang
@@ -244,6 +247,7 @@ export function QuizQuestionItem({
 							verdict={reviewMode ? review?.verdict : undefined}
 							evidenceHighlights={questionHighlights}
 							activeEvidence={activeEvidence}
+							surfaceIdPrefix={`q-${question.q}`}
 						/>
 					) : (
 						(() => {
@@ -254,20 +258,42 @@ export function QuizQuestionItem({
 									? parseTableStem(question.stem)
 									: null;
 							if (!tableRef) {
-								return renderHighlightedQuestionText(
-									question.stem,
-									questionHighlights,
-									activeEvidence,
+								return studyCtx ? (
+									<AnnotatableTextSurface
+										variant="compact"
+										as="span"
+										surfaceId={`q-${question.q}-stem`}
+										text={question.stem}
+										evidenceHighlights={questionHighlights}
+										activeEvidence={activeEvidence}
+									/>
+								) : (
+									renderHighlightedQuestionText(
+										question.stem,
+										questionHighlights,
+										activeEvidence,
+									)
 								);
 							}
 							const titles =
 								tableRef.rowTitle || tableRef.colTitle ? (
 									<>
 										{" "}
-										{renderHighlightedQuestionText(
-											`${tableRef.rowTitle} / ${tableRef.colTitle}`,
-											questionHighlights,
-											activeEvidence,
+										{studyCtx ? (
+											<AnnotatableTextSurface
+												variant="compact"
+												as="span"
+												surfaceId={`q-${question.q}-table-title`}
+												text={`${tableRef.rowTitle} / ${tableRef.colTitle}`}
+												evidenceHighlights={questionHighlights}
+												activeEvidence={activeEvidence}
+											/>
+										) : (
+											renderHighlightedQuestionText(
+												`${tableRef.rowTitle} / ${tableRef.colTitle}`,
+												questionHighlights,
+												activeEvidence,
+											)
 										)}
 									</>
 								) : (
@@ -348,10 +374,21 @@ export function QuizQuestionItem({
 											rv ? rv.textClass : !selected && "text-foreground",
 										)}
 									>
-										{renderHighlightedQuestionText(
-											row.text,
-											questionHighlights,
-											activeEvidence,
+										{studyCtx ? (
+											<AnnotatableTextSurface
+												variant="compact"
+												as="span"
+												surfaceId={`q-${question.q}-opt-${row.value}`}
+												text={row.text}
+												evidenceHighlights={questionHighlights}
+												activeEvidence={activeEvidence}
+											/>
+										) : (
+											renderHighlightedQuestionText(
+												row.text,
+												questionHighlights,
+												activeEvidence,
+											)
 										)}
 									</span>
 									{rv?.mark && (

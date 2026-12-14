@@ -11,16 +11,19 @@ import {
 } from "@teacher-os/api/contracts";
 import {
 	criterionLabelForScale,
+	estimateObjectiveIeltsBand,
 	formatCriterionScoreForScale,
+	formatObjectiveIeltsBandValue,
 	gradeScaleOf,
 	gradingScaleForClassType,
 } from "@teacher-os/api/lib/ielts-band";
-import { canPublishGrade } from "@teacher-os/auth/role";
+import { isShadowingQuiz } from "@teacher-os/api/lib/shadowing";
+import { canPublishGrade, canReviewGrade } from "@teacher-os/auth/role";
 import {
 	BackButtonIcon,
 	backButtonVariants,
 } from "@teacher-os/ui/components/back-button";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { fmtDue, fmtWhen } from "@/components/assignments/assignment-status";
 import { StatusTag } from "@/components/assignments/status-tag";
 import { AiDraftPanel } from "@/components/grading/ai-draft-panel";
@@ -33,6 +36,7 @@ import { Card } from "@/components/ui/card";
 import { Modal } from "@/components/ui/modal";
 import { PageHead } from "@/components/ui/page-head";
 import { SectionLabel } from "@/components/ui/section-label";
+import { clearGradingBackup } from "@/hooks/use-grading-auto-save";
 import { AI_ENABLED } from "@/lib/features";
 import { isHttpError } from "@/lib/kernel-load-state";
 import { reauth } from "@/lib/reauth";
@@ -46,6 +50,7 @@ import {
 	saveDraft,
 	saveGrade,
 	submissionQueryOptions,
+	suggestGradingComment,
 	updateAnnotation,
 } from "@/lib/repos/grading";
 import { kernelQueryKey } from "@/lib/repos/kernel";
@@ -233,12 +238,18 @@ function GradingRoute() {
 	const [preservedEdit, setPreservedEdit] = useState<QuizGradeInput | null>(
 		null,
 	);
+	/** Tăng chỉ khi người dùng tải lại sau 409 hoặc reset tường minh — giữ nguyên
+	 * mount GradeForm trong lúc auto-save tăng draft.version liên tục (#1181). */
+	const [formReloadEpoch, setFormReloadEpoch] = useState(0);
+	const [autoDraftError, setAutoDraftError] = useState<unknown>(null);
+	const latestAutoDraftViewRef = useRef<AiGradingDraftView | null>(null);
 
 	const cachedKernel = queryClient.getQueryData<{
 		viewer?: { role?: string };
 	}>(kernelQueryKey);
 	const viewerRole = cachedKernel?.viewer?.role ?? "teacher";
 	const canPublish = canPublishGrade(viewerRole);
+	const canSuggestComment = canReviewGrade(viewerRole);
 	/** Cập nhật mảng annotations trong cache submission — dùng chung cho
 	 * create/update/delete, cache cũ (chưa có key) giữ nguyên. */
 	const setAnnotations = (
@@ -287,6 +298,7 @@ function GradingRoute() {
 				},
 			);
 			setPendingPublish(null);
+			clearGradingBackup(`attempt:${attemptId}`);
 			if (hadNullDraft) {
 				// Nếu `aiDraft` từng là `null` khi mở trang (nhưng AI vừa chèn v1 trước
 				// khi publish), refetch ngầm để đồng bộ `aiDraft.version` mới nhất.
@@ -440,6 +452,14 @@ function GradingRoute() {
 	}
 
 	if (isAutoSubmission(data)) {
+		const isShadowing = isShadowingQuiz(data.questions, data.detail.type);
+		const ieltsBand = estimateObjectiveIeltsBand({
+			skill: data.detail.skill,
+			correctCount: data.correctCount,
+			totalCount: data.totalCount,
+			isShadowing,
+			classType: data.classType,
+		});
 		return (
 			<div className="flex min-w-0 flex-col">
 				{renderBackLink(data, from)}
@@ -461,6 +481,16 @@ function GradingRoute() {
 							>
 								{data.correctCount}/{data.totalCount}
 							</div>
+							{ieltsBand ? (
+								<div
+									data-testid="auto-submission-band"
+									className="font-medium text-primary text-sm tabular-nums"
+								>
+									{ieltsBand.isExact
+										? `Band ${formatObjectiveIeltsBandValue(ieltsBand)}`
+										: `~Band ${formatObjectiveIeltsBandValue(ieltsBand)} (${ieltsBand.scaledScore}/40)`}
+								</div>
+							) : null}
 							<StatusTag tone="ok">Tự chấm</StatusTag>
 						</div>
 					}
@@ -517,16 +547,19 @@ function GradingRoute() {
 				: null;
 	/** Draft `published` là terminal cho luồng nháp — form hiển thị điểm đã công bố. */
 	const draftActive = draft !== null && draft.status !== "published";
-	const draftError = draftMutation.error
-		? isHttpError(draftMutation.error)
-			? draftMutation.error.status === 409
-				? isVersionConflict(draftMutation.error)
+	const effectiveDraftError = draftMutation.error ?? autoDraftError;
+	const draftError = effectiveDraftError
+		? isHttpError(effectiveDraftError)
+			? effectiveDraftError.status === 409
+				? isVersionConflict(effectiveDraftError)
 					? `${AI_GRADING_CONFLICT_CODE} · ${AI_GRADING_E011_MESSAGE}`
 					: "Bài đã được gửi điểm hoặc AI đang chấm — tải lại trang để xem bản mới nhất."
-				: draftMutation.error.status === 403
+				: effectiveDraftError.status === 403
 					? "Bạn không có quyền lưu bản nháp bài này."
 					: "Không lưu được bản nháp. Thử lại."
-			: (draftMutation.error.message ?? null)
+			: effectiveDraftError instanceof Error
+				? effectiveDraftError.message
+				: "Không lưu được bản nháp. Thử lại."
 		: null;
 
 	/** Map lỗi annotation thành message thân thiện rồi ném lại — component
@@ -547,6 +580,25 @@ function GradingRoute() {
 			);
 		}
 	}
+
+	const handleReloadLatest = () => {
+		mutation.reset();
+		draftMutation.reset();
+		retryMutation.reset();
+		setAutoDraftError(null);
+		setConflictOpen(false);
+		void refetch().finally(() => {
+			setFormReloadEpoch((n) => n + 1);
+		});
+	};
+	// Giữ cùng một formKey ổn định cho mọi trạng thái chưa publish (kể cả khi lần auto-save
+	// đầu tiên tạo aiDraft từ null -> teacher_reviewing), tránh remount GradeForm giữa lúc gõ (#1181).
+	const formKey =
+		data.grade !== null
+			? `${attemptId}:graded:${data.grade.gradedAt}:${formReloadEpoch}`
+			: draftActive && draft.status === "ai_processing"
+				? `${attemptId}:ai-processing:${formReloadEpoch}`
+				: `${attemptId}:editable:${formReloadEpoch}`;
 
 	return (
 		<div className="flex flex-col">
@@ -669,11 +721,7 @@ function GradingRoute() {
 					)}
 					<Card className="p-6">
 						<GradeForm
-							key={
-								draftActive
-									? `draft-${draft.version}`
-									: (data.grade?.gradedAt ?? "new")
-							}
+							key={formKey}
 							skill={data.skill}
 							part={data.part}
 							gradingScale={gradingScale}
@@ -689,23 +737,97 @@ function GradingRoute() {
 							savedKind={savedState?.kind ?? "published"}
 							onOverallChange={setOverall}
 							canPublish={canPublish}
+							canSuggestComment={canSuggestComment}
+							suggestResetKey={attemptId}
+							onSuggestComment={({
+								tone,
+								language,
+								scores,
+								existingFeedback,
+								signal,
+							}) =>
+								suggestGradingComment(
+									attemptId,
+									{ tone, language, scores, existingFeedback },
+									undefined,
+									signal,
+								)
+							}
 							isPublished={data.grade !== null}
 							hasExistingDraft={draft?.status === "teacher_reviewing"}
 							aiProcessing={draft?.status === "ai_processing"}
-							onSave={(input) => {
+							onSave={(input, latestVersion) => {
 								mutation.reset();
+								const resolvedVersion =
+									draft !== null
+										? (latestVersion ?? draft.version)
+										: latestVersion !== undefined && latestVersion > 0
+											? latestVersion
+											: null;
 								setPendingPublish({
 									input,
-									version: draft ? draft.version : null,
+									version: resolvedVersion,
 								});
 							}}
 							savingDraft={draftMutation.isPending}
-							draftError={draftMutation.error ? draftError : null}
+							draftError={draftError}
 							onSaveDraft={(input) =>
 								draftMutation.mutate({
 									patch: { ...input, version: draft ? draft.version : 0 },
 								})
 							}
+							autoSave={{
+								storageKey: `attempt:${attemptId}`,
+								serverVersion: draft ? draft.version : 0,
+								serverUpdatedAt: draft?.publishedAt ?? null,
+								publishLocked: pendingPublish !== null || mutation.isPending,
+								saveDraft: async (input, version) => {
+									setSavedState(null);
+									setAutoDraftError(null);
+									try {
+										const view = await saveDraft(attemptId, {
+											...input,
+											version,
+										});
+										latestAutoDraftViewRef.current = view;
+										const savedAtIso = new Date().toISOString();
+										return { version: view.version, savedAt: savedAtIso };
+									} catch (err) {
+										setAutoDraftError(err);
+										throw err;
+									}
+								},
+								onSaved: (result) => {
+									const view = latestAutoDraftViewRef.current;
+									if (view && view.version === result.version) {
+										queryClient.setQueryData(
+											gradingQueryKey(attemptId),
+											(old: TeacherAttemptReview | undefined) =>
+												!old || isAutoSubmission(old)
+													? old
+													: { ...old, aiDraft: view },
+										);
+										void queryClient.invalidateQueries({
+											queryKey: gradingQueueQueryKey,
+										});
+									}
+									setSavedState({
+										at: result.savedAt ?? new Date().toISOString(),
+										kind: "draft",
+									});
+								},
+								onConflict: (loadError, input) => {
+									if (isVersionConflict(loadError)) {
+										setPreservedEdit({
+											scores: input.scores,
+											feedback: input.feedback,
+										});
+										setConflictOpen(true);
+									}
+								},
+								onUnauthorized: () => reauth(),
+								onReload: handleReloadLatest,
+							}}
 						/>
 					</Card>
 				</div>
@@ -747,13 +869,7 @@ function GradingRoute() {
 					<Button
 						type="button"
 						data-testid="reload-latest-draft"
-						onClick={() => {
-							mutation.reset();
-							draftMutation.reset();
-							retryMutation.reset();
-							setConflictOpen(false);
-							void refetch();
-						}}
+						onClick={handleReloadLatest}
 					>
 						Tải lại bản mới nhất
 					</Button>

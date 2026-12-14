@@ -177,6 +177,12 @@ export const placementTestSubmission = sqliteTable(
 		finalDisplayCourse: text("final_display_course"),
 		finalScorePct: integer("final_score_pct"),
 		finalNote: text("final_note").notNull().default(""),
+		/** JSON nháp chấm điểm giáo viên đang lưu dở (auto-save #1181); null khi chưa lưu hoặc đã chốt. */
+		draftJson: text("draft_json"),
+		/** Phiên bản nháp dùng cho optimistic locking (CAS); tăng +1 mỗi lần lưu nháp hoặc chốt điểm. */
+		draftVersion: integer("draft_version").notNull().default(0),
+		draftUpdatedAt: integer("draft_updated_at", { mode: "timestamp_ms" }),
+		draftUpdatedBy: text("draft_updated_by"),
 		gradedBy: text("graded_by"),
 		gradedAt: integer("graded_at", { mode: "timestamp_ms" }),
 		ipHash: text("ip_hash").notNull().default(""),

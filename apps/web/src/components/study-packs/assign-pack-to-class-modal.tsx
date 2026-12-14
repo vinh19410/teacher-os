@@ -5,12 +5,16 @@ import {
 	type KernelHolidaySummary,
 	type StudyPackSummaryView,
 } from "@teacher-os/api/contracts";
+import { resolveDefaultStudyPackStartDate } from "@teacher-os/api/study-pack-start-date";
 import { addDaysISO, vietnamTodayISO } from "@teacher-os/api/vietnam-date";
 import { CheckCircle2, ExternalLink } from "lucide-react";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { fmtDue } from "@/components/assignments/assignment-status";
-import { buildStudyPackSchedulePreview } from "@/components/classes/class-study-pack-section";
+import {
+	buildStudyPackSchedulePreview,
+	formatStudyPackStartDateHint,
+} from "@/components/classes/class-study-pack-section";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
 	DatePickerInput,
@@ -95,6 +99,7 @@ export function AssignPackToClassModal({
 	const [selectedClassId, setSelectedClassId] = useState("");
 	const [startDate, setStartDate] = useState(todayVN);
 	const [startDateInvalid, setStartDateInvalid] = useState(false);
+	const [dateInputResetKey, setDateInputResetKey] = useState(0);
 	const [releaseTime, setReleaseTime] = useState("06:00");
 	const [releaseTimeInvalid, setReleaseTimeInvalid] = useState(false);
 	const [dueTime, setDueTime] = useState("17:00");
@@ -104,6 +109,8 @@ export function AssignPackToClassModal({
 	const [assignedClassId, setAssignedClassId] = useState<string | null>(null);
 
 	const wasOpenRef = useRef(false);
+	const hasUserEditedStartDateRef = useRef(false);
+	const lastAutoStartDateRef = useRef(todayVN);
 
 	// Reset form state only on closed -> open transitions so live store updates
 	// never wipe user inputs or the post-assignment confirmation view.
@@ -111,8 +118,16 @@ export function AssignPackToClassModal({
 		const justOpened = open && !wasOpenRef.current;
 		wasOpenRef.current = open;
 		if (!justOpened) return;
-		setSelectedClassId(activeClasses[0]?.id ?? "");
-		setStartDate(vietnamTodayISO());
+		const initialClass = activeClasses[0];
+		const initialDefault = resolveDefaultStudyPackStartDate(
+			initialClass?.startDate,
+			vietnamTodayISO(),
+		).startDate;
+		setSelectedClassId(initialClass?.id ?? "");
+		setStartDate(initialDefault);
+		lastAutoStartDateRef.current = initialDefault;
+		hasUserEditedStartDateRef.current = false;
+		setDateInputResetKey((k) => k + 1);
 		setStartDateInvalid(false);
 		setReleaseTime("06:00");
 		setReleaseTimeInvalid(false);
@@ -122,16 +137,28 @@ export function AssignPackToClassModal({
 		setAssignedClassId(null);
 	}, [open, activeClasses]);
 
-	// Keep selectedClassId valid if active classes arrive asynchronously or change.
+	// Keep selectedClassId and unedited default startDate synced if active classes arrive asynchronously or change.
 	useEffect(() => {
 		if (!open || assignedClassId) return;
-		if (
-			selectedClassId &&
-			activeClasses.some((c) => c.id === selectedClassId)
-		) {
-			return;
+		const existingClass = selectedClassId
+			? activeClasses.find((c) => c.id === selectedClassId)
+			: undefined;
+		const targetClass = existingClass ?? activeClasses[0];
+		if (!existingClass) {
+			setSelectedClassId(targetClass?.id ?? "");
 		}
-		setSelectedClassId(activeClasses[0]?.id ?? "");
+		if (!hasUserEditedStartDateRef.current) {
+			const nextDefault = resolveDefaultStudyPackStartDate(
+				targetClass?.startDate,
+				vietnamTodayISO(),
+			).startDate;
+			if (lastAutoStartDateRef.current !== nextDefault) {
+				lastAutoStartDateRef.current = nextDefault;
+				setStartDate(nextDefault);
+				setStartDateInvalid(false);
+				setDateInputResetKey((k) => k + 1);
+			}
+		}
 	}, [open, activeClasses, selectedClassId, assignedClassId]);
 
 	const { data: classPacksData, isFetching: loadingClassSchedule } = useQuery({
@@ -166,6 +193,13 @@ export function AssignPackToClassModal({
 
 	const selectedClass = activeClasses.find((c) => c.id === selectedClassId);
 	const assignedClass = activeClasses.find((c) => c.id === assignedClassId);
+	const startDateHint = useMemo(
+		() =>
+			formatStudyPackStartDateHint(
+				resolveDefaultStudyPackStartDate(selectedClass?.startDate, ""),
+			),
+		[selectedClass?.startDate],
+	);
 	const invalidTimeOrder =
 		!releaseTimeInvalid &&
 		!dueTimeInvalid &&
@@ -281,7 +315,18 @@ export function AssignPackToClassModal({
 							id="assign-pack-class"
 							value={selectedClassId}
 							onChange={(e) => {
-								setSelectedClassId(e.target.value);
+								const nextId = e.target.value;
+								const nextClass = activeClasses.find((c) => c.id === nextId);
+								const nextDefault = resolveDefaultStudyPackStartDate(
+									nextClass?.startDate,
+									vietnamTodayISO(),
+								).startDate;
+								setSelectedClassId(nextId);
+								setStartDate(nextDefault);
+								lastAutoStartDateRef.current = nextDefault;
+								hasUserEditedStartDateRef.current = false;
+								setStartDateInvalid(false);
+								setDateInputResetKey((k) => k + 1);
 								setFormError(null);
 							}}
 						>
@@ -323,17 +368,30 @@ export function AssignPackToClassModal({
 							Ngày bắt đầu <span className="text-destructive">*</span>
 						</label>
 						<DatePickerInput
+							key={dateInputResetKey}
 							id="assign-pack-start-date"
 							required
 							todayISO={todayVN}
 							value={startDate}
 							onChange={(nextIso) => {
+								hasUserEditedStartDateRef.current = true;
 								setStartDate(nextIso);
 								setFormError(null);
 							}}
 							onInvalidChange={setStartDateInvalid}
 							aria-invalid={startDateInvalid}
+							aria-describedby={
+								startDateHint ? "assign-pack-start-date-hint" : undefined
+							}
 						/>
+						{startDateHint && (
+							<p
+								id="assign-pack-start-date-hint"
+								className="text-muted-foreground text-xs"
+							>
+								{startDateHint}
+							</p>
+						)}
 					</div>
 
 					<div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

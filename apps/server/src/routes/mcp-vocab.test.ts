@@ -1315,6 +1315,146 @@ describe("Remote MCP vocabulary bank tools (/mcp)", () => {
 				},
 			});
 			expect(rejectedAudioUrl.isError).toBe(true);
+
+			// STORY-4.1b: MCP paraphrasePairs support across catalog, import, append, get_vocab_deck, and partial patch
+			const catalog = parseStructured<{
+				fields: { paraphrasePairs: string };
+				csv: {
+					headers: string[];
+					acceptedAliases: { paraphrasePairs: string[] };
+				};
+			}>(
+				(await client.callTool({
+					name: "get_vocab_catalog",
+					arguments: {},
+				})) as never,
+			);
+			expect(catalog.fields.paraphrasePairs).toContain("8");
+			expect(catalog.csv.headers).toContain("Paraphrase Pairs");
+			expect(catalog.csv.acceptedAliases.paraphrasePairs).toContain(
+				"cặp paraphrase",
+			);
+
+			const importedParaDeck = parseStructured<{
+				decks: Array<{ id: string }>;
+			}>(
+				(await client.callTool({
+					name: "import_vocab_decks",
+					arguments: {
+						decks: [
+							{
+								title: "MCP Paraphrase Deck",
+								words: [
+									{
+										word: "surge",
+										translation: "tăng vọt",
+										paraphrasePairs: [
+											{
+												source: "  increase sharply ",
+												target: " surge ",
+												note: " Task 1 ",
+											},
+										],
+									},
+								],
+							},
+						],
+					},
+				})) as never,
+			);
+			const paraDeckId = importedParaDeck.decks[0]?.id ?? "";
+
+			const appendedPara = parseStructured<{ importedWords: number }>(
+				(await client.callTool({
+					name: "append_vocab_words",
+					arguments: {
+						deck_id: paraDeckId,
+						csv: 'Word / Chunk,Vietnamese,Paraphrase Pairs\nplummet,giảm mạnh,"drop sharply ⇄ plummet [Task 1]"',
+					},
+				})) as never,
+			);
+			expect(appendedPara.importedWords).toBe(1);
+
+			const deckDetail = parseStructured<{
+				words: Array<{
+					id: string;
+					word: string;
+					paraphrasePairs: Array<{
+						source: string;
+						target: string;
+						note?: string;
+					}>;
+				}>;
+			}>(
+				(await client.callTool({
+					name: "get_vocab_deck",
+					arguments: { deck_id: paraDeckId },
+				})) as never,
+			);
+			const surgeWord = deckDetail.words.find((w) => w.word === "surge");
+			const plummetWord = deckDetail.words.find((w) => w.word === "plummet");
+			expect(surgeWord?.paraphrasePairs).toEqual([
+				{ source: "increase sharply", target: "surge", note: "Task 1" },
+			]);
+			expect(plummetWord?.paraphrasePairs).toEqual([
+				{ source: "drop sharply", target: "plummet", note: "Task 1" },
+			]);
+
+			// Partial patch omitting paraphrasePairs preserves existing pairs
+			const patchKeep = parseStructured<{
+				paraphrasePairs: Array<{
+					source: string;
+					target: string;
+					note?: string;
+				}>;
+			}>(
+				(await client.callTool({
+					name: "upsert_vocab_word",
+					arguments: {
+						deck_id: paraDeckId,
+						word_id: surgeWord?.id ?? "",
+						pos: "v.",
+					},
+				})) as never,
+			);
+			expect(patchKeep.paraphrasePairs).toEqual([
+				{ source: "increase sharply", target: "surge", note: "Task 1" },
+			]);
+
+			// Partial patch with paraphrasePairs: [] clears to NULL in DB
+			const patchClear = parseStructured<{
+				paraphrasePairs: Array<{
+					source: string;
+					target: string;
+					note?: string;
+				}>;
+			}>(
+				(await client.callTool({
+					name: "upsert_vocab_word",
+					arguments: {
+						deck_id: paraDeckId,
+						word_id: surgeWord?.id ?? "",
+						paraphrasePairs: [],
+					},
+				})) as never,
+			);
+			expect(patchClear.paraphrasePairs).toEqual([]);
+			const [dbSurge] = await db
+				.select({ paraphrasePairs: schema.vocabWord.paraphrasePairs })
+				.from(schema.vocabWord)
+				.where(eq(schema.vocabWord.id, surgeWord?.id ?? ""));
+			expect(dbSurge?.paraphrasePairs).toBeNull();
+
+			// Self-pair rejected via toolError
+			const patchSelfPair = await client.callTool({
+				name: "upsert_vocab_word",
+				arguments: {
+					deck_id: paraDeckId,
+					word_id: surgeWord?.id ?? "",
+					paraphrasePairs: [{ source: "surge", target: "SURGE" }],
+				},
+			});
+			expect(patchSelfPair.isError).toBe(true);
 		} finally {
 			await close();
 		}

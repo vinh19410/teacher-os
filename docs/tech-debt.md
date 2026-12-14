@@ -18,7 +18,7 @@ Bạn điền vào cột "Trả lời" hoặc trả lời trong chat, mình sẽ
 | # | Câu hỏi | Liên quan | Trả lời |
 |---|---------|-----------|---------|
 | Q1 | Có được nâng `better-auth` lên ≥1.7.7 ngay, trước khi làm #578 không? | TD-01 | Có, nâng ngay (2026-11-04) |
-| Q3 | Có cần bật E2E trên CI cho PR vào `develop` hoặc staging không? Hiện `e2e.yml` đã chạy cho PR vào `main` và `deploy.yml` prod, còn PR vào `develop` và staging chưa chạy E2E. | TD-06 | |
+| Q3 | Có cần bật E2E trên CI cho PR vào `develop` hoặc staging không? Hiện `e2e.yml` đã chạy cho PR vào `main` và `deploy.yml` prod, còn PR vào `develop` và staging chưa chạy E2E. | TD-06 | Đã bật smoke E2E gate độc lập (`.github/workflows/e2e-smoke.yml`, 7 specs / 19 tests, 1 runner) cho PR vào `develop` trong Đợt 4 (`STORY-4.3`); giữ `deploy-staging.yml` không chạy E2E để deploy nhanh. |
 | Q4 | Mỗi tuần hoặc mỗi đợt release, bạn muốn dành bao nhiêu thời gian trả nợ (ví dụ 20%, hay một đợt riêng)? | TD-07, TD-08 | |
 | Q5 | Với repo nặng: chỉ dừng thêm file nặng từ nay, hay chấp nhận viết lại lịch sử git để giảm dung lượng? Viết lại lịch sử sẽ làm đổi hash và ảnh hưởng mọi clone. | TD-12 | |
 | Q6 | Có cần giữ ảnh trong `plans/` và `dogfood-output/` trên git không, hay chuyển ra kho ngoài được? | TD-12 | |
@@ -43,7 +43,7 @@ Mức ưu tiên:
 | TD-03 | P1 | Một số secret không được redact trong cấu hình deploy | Bảo mật | Mở |
 | TD-04 | P1 | Lỗi thanh toán SePay phải sửa trước khi bật (#329) | Thanh toán | Còn H6 |
 | TD-05 | P2 | Chưa thấy test IDOR cho media bài nộp | Test | Cần xác minh |
-| TD-06 | P2 | E2E trên CI chỉ chạy ở PR `main` và deploy prod | Quy trình | Chờ Q3 |
+| TD-06 | P2 | E2E trên CI chỉ chạy ở PR `main` và deploy prod | Quy trình | Đã xử lý (smoke E2E PR `develop`) |
 | TD-07 | P2 | File nguồn quá lớn | Kiến trúc | Chờ Q4 |
 | TD-08 | P2 | Lớp map sang "legacy UI shape" ở web | Kiến trúc | Chờ Q4 |
 | TD-09 | P2 | Tính ngày kết thúc lớp bỏ qua buổi bù | Nghiệp vụ | Cần xác minh |
@@ -109,8 +109,9 @@ SELECT provider_id, account_id, count(*) FROM account GROUP BY 1, 2 HAVING count
 
 ### TD-06: E2E trên CI chỉ chạy ở PR `main` và deploy production
 
-- **Bằng chứng:** `.github/workflows/e2e.yml` (6 shard, `--fully-parallel`) chạy khi mở/cập nhật PR vào `main` và được `.github/workflows/deploy.yml` gọi lại để gate `deploy` prod. `ci.yml`, `quality.yml` và `deploy-staging.yml` (cùng các PR vào `develop`) không chạy E2E.
-- **Rủi ro:** lệch spec tích luỹ trên `develop` không bị chặn ở PR `develop` hay staging mà chỉ lộ khi mở PR release vào `main`; spec mới có test phụ thuộc thứ tự phải nằm trong `describe.serial`, nếu không sẽ vỡ khi bị chia shard.
+- **Trạng thái:** Đã xử lý phần smoke gate ở Đợt 4 (`STORY-4.3`).
+- **Đã triển khai:** Thêm workflow độc lập `.github/workflows/e2e-smoke.yml` kích hoạt duy nhất trên `pull_request` vào `develop` (`paths-ignore: ["plans/**/*.md", "plans/reports/**/*.html"]`, 1 runner `ubuntu-latest`, `timeout-minutes: 12`, `permissions: contents: read`, không dùng secrets, chia sẻ cache `~/.cache/ms-playwright` cùng `e2e.yml`), chạy script single-source `pnpm --filter e2e run e2e:smoke` (7 specs / 19 tests: `login.smoke.spec.ts`, `signup-ui-smoke.spec.ts`, `no-service-worker.spec.ts`, `student-portal-provisioning.spec.ts`, `student-wrong-role-redirect.spec.ts`, `student-auth-resilience.spec.ts`, `vocab-srs.spec.ts`) và được bảo vệ bằng contract test trong `scripts/ci-workflow.test.mjs`.
+- **Giữ nguyên ranh giới:** `.github/workflows/e2e.yml` (full 6 shard, `--fully-parallel`) vẫn chỉ chạy ở PR vào `main` và `deploy.yml` prod; `deploy-staging.yml` (push vào `develop`) không chạy E2E để giữ tốc độ deploy staging.
 
 ### TD-07: File nguồn quá lớn
 

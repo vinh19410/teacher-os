@@ -411,4 +411,57 @@ describe("PreviewQuizSimulation — Choose THREE unordered grading & answerSet c
 		expect(transcriptBox.textContent).toContain("CANARY-SECRET-TRANSCRIPT");
 		expect(transcriptBox.textContent).not.toContain("Speaker 1:");
 	});
+
+	it("renders estimated Band on Reading/Listening sim review and omits for 0/N, hybrid writing, and grammar", () => {
+		const { rerender } = render(
+			<SimHarness
+				sim={simOf(
+					{ ...mcqDraft(), skill: "listening", part: "s1" },
+					"rl-band-ok",
+				)}
+			/>,
+		);
+		fireEvent.click(screen.getByTestId("harness-tab-sim"));
+		fireEvent.click(screen.getByRole("radio", { name: "C Paris" }));
+		fireEvent.click(screen.getByRole("button", { name: /Nộp bài/ }));
+		expect(screen.getByTestId("attempt-estimated-band").textContent).toBe(
+			"9.0",
+		);
+		expect(screen.getByTestId("attempt-band-short-note")).toBeTruthy();
+
+		// 0/N omits Band
+		rerender(<SimHarness sim={simOf(mcqDraft(), "rl-band-zero")} />);
+		fireEvent.click(screen.getByRole("button", { name: /Nộp bài/ }));
+		expect(screen.queryByTestId("attempt-estimated-band")).toBeNull();
+
+		// Hybrid Reading + Writing omits Band
+		rerender(
+			<SimHarness
+				sim={simOf(
+					{
+						...mcqDraft(),
+						writing: {
+							part: "task2",
+							type: "discuss",
+							prompt: "<p>Write an essay.</p>",
+						},
+					},
+					"rl-band-hybrid",
+				)}
+			/>,
+		);
+		fireEvent.click(screen.getByRole("radio", { name: "C Paris" }));
+		fireEvent.click(screen.getByRole("button", { name: /Nộp bài/ }));
+		expect(screen.queryByTestId("attempt-estimated-band")).toBeNull();
+
+		// Grammar omits Band
+		rerender(
+			<SimHarness
+				sim={simOf({ ...mcqDraft(), skill: "grammar", part: "" }, "rl-grammar")}
+			/>,
+		);
+		fireEvent.click(screen.getByRole("radio", { name: "C Paris" }));
+		fireEvent.click(screen.getByRole("button", { name: /Nộp bài/ }));
+		expect(screen.queryByTestId("attempt-estimated-band")).toBeNull();
+	});
 });

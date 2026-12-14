@@ -3,6 +3,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ClassStudyPacksResponse } from "@teacher-os/api/contracts";
 import {
+	formatViDateDisplay,
+	vietnamTodayISO,
+} from "@teacher-os/api/vietnam-date";
+import {
 	cleanup,
 	fireEvent,
 	render,
@@ -56,7 +60,23 @@ vi.mock("@/lib/repos/study-pack", async (importOriginal) => {
 	};
 });
 
-const mockDataState = {
+const mockDataState: {
+	classes: Array<{
+		id: string;
+		name: string;
+		level: string;
+		type: string;
+		skills: string[];
+		mode: string;
+		syllabusId: null;
+		schedule: string;
+		sessionsTotal: number;
+		sessionsDone: number;
+		status: string;
+		startDate?: string;
+	}>;
+	holidays: never[];
+} = {
 	classes: [
 		{
 			id: "cl-active",
@@ -349,5 +369,203 @@ describe("AssignPackToClassModal", () => {
 		expect(
 			(screen.getByLabelText(/Giờ mở bài/) as HTMLInputElement).value,
 		).toBe("06:00");
+	});
+
+	it("prefills openingDate + 1 (Sunday -> Monday), updates on class change, resets invalid draft, and preserves manual edits across store refresh", async () => {
+		const originalClasses = mockDataState.classes;
+		const [firstClass, secondClass] = originalClasses;
+		if (!firstClass || !secondClass) {
+			throw new Error("Expected fixture classes");
+		}
+		mockDataState.classes = [
+			{
+				...firstClass,
+				startDate: "2026-11-07", // Saturday -> Monday 2026-11-09
+			},
+			{
+				...secondClass,
+				startDate: "2026-11-10", // Tuesday -> Wednesday 2026-11-11
+			},
+			{
+				id: "cl-no-date",
+				name: "IELTS Legacy No Date",
+				level: "6.0",
+				type: "ielts",
+				skills: ["Reading"],
+				mode: "Online",
+				syllabusId: null,
+				schedule: "T2",
+				sessionsTotal: 10,
+				sessionsDone: 0,
+				status: "active",
+				startDate: "",
+			},
+			{
+				id: "cl-sun-open",
+				name: "IELTS Sunday Opening",
+				level: "6.0",
+				type: "ielts",
+				skills: ["Reading"],
+				mode: "Online",
+				syllabusId: null,
+				schedule: "T2",
+				sessionsTotal: 10,
+				sessionsDone: 0,
+				status: "active",
+				startDate: "2026-11-08", // Sunday -> also resolves to Monday 2026-11-09
+			},
+		];
+
+		try {
+			mockAssignStudyPackToClass.mockResolvedValue({
+				packs: [],
+				holidays: [],
+			});
+
+			const client = new QueryClient({
+				defaultOptions: { queries: { retry: false } },
+			});
+			const { rerender } = render(
+				<QueryClientProvider client={client}>
+					<AssignPackToClassModal
+						open={true}
+						onClose={vi.fn()}
+						pack={samplePack}
+					/>
+				</QueryClientProvider>,
+			);
+
+			const getDateInput = () =>
+				document.getElementById("assign-pack-start-date") as HTMLInputElement;
+
+			expect(getDateInput().value).toBe("09/11/2026");
+			expect(
+				screen.getByText(
+					"Mặc định sau ngày khai giảng (07/11/2026) 1 ngày — rơi vào Chủ Nhật nên tự đẩy sang Thứ Hai (09/11/2026).",
+				),
+			).toBeTruthy();
+
+			// Type invalid text so DatePickerInput marks draft invalid, then switch to another class
+			// whose default resolves to the SAME ISO date (2026-11-09) — invalid draft must still reset!
+			fireEvent.change(getDateInput(), { target: { value: "invalid-date" } });
+			expect(getDateInput().getAttribute("aria-invalid")).toBe("true");
+
+			fireEvent.change(screen.getByLabelText(/Chọn lớp học/), {
+				target: { value: "cl-sun-open" },
+			});
+			expect(getDateInput().value).toBe("09/11/2026");
+			expect(getDateInput().getAttribute("aria-invalid")).toBeNull();
+			expect(
+				screen.getByText(
+					"Mặc định sau ngày khai giảng (08/11/2026) 1 ngày (09/11/2026).",
+				),
+			).toBeTruthy();
+
+			// Switch to Tuesday-opening class -> updates to 11/11/2026 + skips holiday 11/11/2026
+			fireEvent.change(screen.getByLabelText(/Chọn lớp học/), {
+				target: { value: "cl-comm" },
+			});
+			expect(getDateInput().value).toBe("11/11/2026");
+			expect(
+				screen.getByText(
+					"Mặc định sau ngày khai giảng (10/11/2026) 1 ngày (11/11/2026).",
+				),
+			).toBeTruthy();
+
+			// Switch to class without startDate -> falls back to todayVN with no hint
+			fireEvent.change(screen.getByLabelText(/Chọn lớp học/), {
+				target: { value: "cl-no-date" },
+			});
+			expect(getDateInput().value).toBe(formatViDateDisplay(vietnamTodayISO()));
+			expect(screen.queryByText(/Mặc định sau ngày khai giảng/)).toBeNull();
+
+			// Manual edit must survive data.classes reference refresh
+			fireEvent.change(getDateInput(), { target: { value: "15/11/2026" } });
+			mockDataState.classes = [...mockDataState.classes];
+			rerender(
+				<QueryClientProvider client={client}>
+					<AssignPackToClassModal
+						open={true}
+						onClose={vi.fn()}
+						pack={samplePack}
+					/>
+				</QueryClientProvider>,
+			);
+			expect(getDateInput().value).toBe("15/11/2026");
+
+			fireEvent.click(
+				screen.getByRole("button", { name: "Xác nhận gán Self Study Plan" }),
+			);
+			await waitFor(() => {
+				expect(mockAssignStudyPackToClass).toHaveBeenCalledWith("cl-no-date", {
+					packId: "pack-1",
+					startDate: "2026-11-15",
+					releaseTime: "06:00",
+					dueTime: "17:00",
+				});
+			});
+		} finally {
+			mockDataState.classes = originalClasses;
+		}
+	});
+
+	it("updates startDate when active class startDate hydrates after modal opens before manual edit", async () => {
+		const originalClasses = mockDataState.classes;
+		const [firstClass] = originalClasses;
+		if (!firstClass) {
+			throw new Error("Expected fixture class");
+		}
+		mockDataState.classes = [
+			{
+				...firstClass,
+				startDate: "",
+			},
+		];
+
+		try {
+			const client = new QueryClient({
+				defaultOptions: { queries: { retry: false } },
+			});
+			const { rerender } = render(
+				<QueryClientProvider client={client}>
+					<AssignPackToClassModal
+						open={true}
+						onClose={vi.fn()}
+						pack={samplePack}
+					/>
+				</QueryClientProvider>,
+			);
+
+			const getDateInput = () =>
+				document.getElementById("assign-pack-start-date") as HTMLInputElement;
+			expect(getDateInput().value).toBe(formatViDateDisplay(vietnamTodayISO()));
+
+			mockDataState.classes = [
+				{
+					...firstClass,
+					startDate: "2026-11-07",
+				},
+			];
+			rerender(
+				<QueryClientProvider client={client}>
+					<AssignPackToClassModal
+						open={true}
+						onClose={vi.fn()}
+						pack={samplePack}
+					/>
+				</QueryClientProvider>,
+			);
+
+			await waitFor(() => {
+				expect(getDateInput().value).toBe("09/11/2026");
+			});
+			expect(
+				screen.getByText(
+					"Mặc định sau ngày khai giảng (07/11/2026) 1 ngày — rơi vào Chủ Nhật nên tự đẩy sang Thứ Hai (09/11/2026).",
+				),
+			).toBeTruthy();
+		} finally {
+			mockDataState.classes = originalClasses;
+		}
 	});
 });

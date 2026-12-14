@@ -3,6 +3,10 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Client } from "@libsql/client";
+import {
+	parseVocabParaphrasePairsCell,
+	serializeVocabParaphrasePairs,
+} from "@teacher-os/api/lib/vocab-paraphrase-pairs";
 import Papa from "papaparse";
 
 export const EXPECTED_COUNTS = {
@@ -58,6 +62,7 @@ export interface VocabLibraryWordSeedRow {
 	sentenceEn: string | null;
 	pictureUrl: string | null;
 	audioUrl: string | null;
+	paraphrasePairs?: string | null;
 	sortOrder: number;
 }
 
@@ -230,6 +235,21 @@ export function parseVocabLibraryCsvTexts(input: {
 		}
 		const nextIdx = perDeckCounter.get(deckId) ?? 0;
 		perDeckCounter.set(deckId, nextIdx + 1);
+		const rawParaphraseCell =
+			row.paraphrasePairs ??
+			row.paraphrase_pairs ??
+			row["Paraphrase Pairs"] ??
+			"";
+		let paraphrasePairs: string | null = null;
+		if (rawParaphraseCell.trim().length > 0) {
+			const parsedPairs = parseVocabParaphrasePairsCell(rawParaphraseCell);
+			if (!parsedPairs.ok) {
+				throw new Error(
+					`[lesson_details.csv] invalid paraphrasePairs on word id "${row.id}": ${parsedPairs.error}`,
+				);
+			}
+			paraphrasePairs = serializeVocabParaphrasePairs(parsedPairs.pairs);
+		}
 		return {
 			id: `libword-${(row.id ?? "").trim()}`,
 			deckId,
@@ -241,6 +261,7 @@ export function parseVocabLibraryCsvTexts(input: {
 			sentenceEn: nullIfEmpty(row.sentenceEn),
 			pictureUrl: nullIfEmpty(row.picture),
 			audioUrl: nullIfEmpty(row.audio),
+			paraphrasePairs,
 			sortOrder: parseIntOrFallback(row.order, nextIdx),
 		};
 	});
@@ -342,12 +363,12 @@ export function buildVocabLibraryUpsertStatements(
 
 	const wordTuples = data.words.map(
 		(w) =>
-			`(${sqlLiteral(w.id)},${sqlLiteral(w.deckId)},${sqlLiteral(w.word)},${sqlLiteral(w.ipa)},${sqlLiteral(w.pos)},${sqlLiteral(w.translation)},${sqlLiteral(w.sentenceVi)},${sqlLiteral(w.sentenceEn)},${sqlLiteral(w.pictureUrl)},${sqlLiteral(w.audioUrl)},${sqlLiteral(w.sortOrder)})`,
+			`(${sqlLiteral(w.id)},${sqlLiteral(w.deckId)},${sqlLiteral(w.word)},${sqlLiteral(w.ipa)},${sqlLiteral(w.pos)},${sqlLiteral(w.translation)},${sqlLiteral(w.sentenceVi)},${sqlLiteral(w.sentenceEn)},${sqlLiteral(w.pictureUrl)},${sqlLiteral(w.audioUrl)},${sqlLiteral(w.paraphrasePairs ?? null)},${sqlLiteral(w.sortOrder)})`,
 	);
 	statements.push(
 		...chunkInsertStatements(
-			"INSERT INTO vocab_library_word (id, deck_id, word, ipa, pos, translation, sentence_vi, sentence_en, picture_url, audio_url, sort_order) VALUES ",
-			" ON CONFLICT(id) DO UPDATE SET deck_id = excluded.deck_id, word = excluded.word, ipa = excluded.ipa, pos = excluded.pos, translation = excluded.translation, sentence_vi = excluded.sentence_vi, sentence_en = excluded.sentence_en, picture_url = excluded.picture_url, audio_url = excluded.audio_url, sort_order = excluded.sort_order, updated_at = (cast(unixepoch('subsecond') * 1000 as integer));",
+			"INSERT INTO vocab_library_word (id, deck_id, word, ipa, pos, translation, sentence_vi, sentence_en, picture_url, audio_url, paraphrase_pairs, sort_order) VALUES ",
+			" ON CONFLICT(id) DO UPDATE SET deck_id = excluded.deck_id, word = excluded.word, ipa = excluded.ipa, pos = excluded.pos, translation = excluded.translation, sentence_vi = excluded.sentence_vi, sentence_en = excluded.sentence_en, picture_url = excluded.picture_url, audio_url = excluded.audio_url, paraphrase_pairs = excluded.paraphrase_pairs, sort_order = excluded.sort_order, updated_at = (cast(unixepoch('subsecond') * 1000 as integer));",
 			wordTuples,
 			maxChunkBytes,
 		),
@@ -517,7 +538,7 @@ export async function verifyContentParity(
 	}
 	for (const w of [...data.words].sort(compareCodeUnitId)) {
 		expectedHash.update(
-			`${JSON.stringify(["word", w.id, w.deckId, w.word, w.ipa, w.pos, w.translation, w.sentenceVi, w.sentenceEn, w.pictureUrl, w.audioUrl, w.sortOrder])}\n`,
+			`${JSON.stringify(["word", w.id, w.deckId, w.word, w.ipa, w.pos, w.translation, w.sentenceVi, w.sentenceEn, w.pictureUrl, w.audioUrl, w.paraphrasePairs ?? null, w.sortOrder])}\n`,
 		);
 	}
 
@@ -559,7 +580,7 @@ export async function verifyContentParity(
 
 	for (let offset = 0; ; offset += WORD_PARITY_PAGE_SIZE) {
 		const wordRows = await runner.queryRows(
-			`SELECT id, deck_id, word, ipa, pos, translation, sentence_vi, sentence_en, picture_url, audio_url, sort_order FROM vocab_library_word ORDER BY id ASC LIMIT ${WORD_PARITY_PAGE_SIZE} OFFSET ${offset};`,
+			`SELECT id, deck_id, word, ipa, pos, translation, sentence_vi, sentence_en, picture_url, audio_url, paraphrase_pairs, sort_order FROM vocab_library_word ORDER BY id ASC LIMIT ${WORD_PARITY_PAGE_SIZE} OFFSET ${offset};`,
 		);
 		for (const r of wordRows) {
 			actualHash.update(
@@ -575,6 +596,7 @@ export async function verifyContentParity(
 					toNullableString(r.sentence_en),
 					toNullableString(r.picture_url),
 					toNullableString(r.audio_url),
+					toNullableString(r.paraphrase_pairs),
 					Number(r.sort_order),
 				])}\n`,
 			);

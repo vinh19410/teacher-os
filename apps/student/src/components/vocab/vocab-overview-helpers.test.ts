@@ -721,4 +721,117 @@ describe("vocab-overview-helpers", () => {
 		expect(resolveStudentVocabGroupDetail(decks, "grp-missing")).toBeNull();
 		expect(resolveStudentVocabGroupDetail(decks, "grp/bad")).toBeNull();
 	});
+
+	it("LMS-FB-5 (#1178): sorts Lesson 18, 08, 11, 03 as 03 -> 08 -> 11 -> 18 by default across overview, folders, and topDueDeck; supports ?sort=due and null lessonNumber fallback", () => {
+		const lessons = [
+			makeDeck({
+				deckId: "d-18",
+				title: "Lesson 18 — Space",
+				lessonNumber: 18,
+				groupId: "grp-ielts",
+				groupName: "IELTS Vocab",
+				dueCount: 15,
+				newCount: 2,
+			}),
+			makeDeck({
+				deckId: "d-08",
+				title: "Lesson 08 — Health",
+				lessonNumber: 8,
+				groupId: "grp-ielts",
+				groupName: "IELTS Vocab",
+				dueCount: 0,
+				newCount: 5,
+			}),
+			makeDeck({
+				deckId: "d-11",
+				title: "Lesson 11 — Cities",
+				lessonNumber: 11,
+				groupId: "grp-ielts",
+				groupName: "IELTS Vocab",
+				dueCount: 7,
+				newCount: 1,
+			}),
+			makeDeck({
+				deckId: "d-03",
+				title: "Lesson 03 — Travel",
+				lessonNumber: 3,
+				groupId: "grp-ielts",
+				groupName: "IELTS Vocab",
+				dueCount: 2,
+				newCount: 0,
+			}),
+		];
+
+		// 1) Mặc định (?sort=lesson): thứ tự Lesson tự nhiên dù dueCount khác nhau
+		expect(sortVocabDecks(lessons).map((d) => d.deckId)).toEqual([
+			"d-03",
+			"d-08",
+			"d-11",
+			"d-18",
+		]);
+
+		// 2) Bên trong thư mục (groupStudentVocabDecks & resolveStudentVocabGroupDetail)
+		const grouped = groupStudentVocabDecks(lessons);
+		expect(grouped.folders[0]?.decks.map((d) => d.deckId)).toEqual([
+			"d-03",
+			"d-08",
+			"d-11",
+			"d-18",
+		]);
+		const groupDetail = resolveStudentVocabGroupDetail(lessons, "grp-ielts");
+		expect(groupDetail?.decks.map((d) => d.deckId)).toEqual([
+			"d-03",
+			"d-08",
+			"d-11",
+			"d-18",
+		]);
+		// topDueDeck ở chế độ mặc định chọn deck đầu tiên còn từ đến hạn theo thứ tự Lesson (d-03, không phải d-18)
+		expect(groupDetail?.topDueDeck?.deckId).toBe("d-03");
+
+		const heroDefault = resolveVocabHeroState(
+			makeOverview({ dueCount: 24, decks: lessons }),
+			null,
+		);
+		expect(heroDefault.kind).toBe("due");
+		if (heroDefault.kind === "due") {
+			expect(heroDefault.topDueDeck.deckId).toBe("d-03");
+		}
+
+		// 3) Chuyển sang ?sort=due: đưa deck nhiều dueCount nhất lên đầu
+		expect(sortVocabDecks(lessons, "due").map((d) => d.deckId)).toEqual([
+			"d-18",
+			"d-11",
+			"d-03",
+			"d-08",
+		]);
+		const groupDetailDue = resolveStudentVocabGroupDetail(
+			lessons,
+			"grp-ielts",
+			"due",
+		);
+		expect(groupDetailDue?.topDueDeck?.deckId).toBe("d-18");
+
+		// 4) lessonNumber null fallback sang natural numeric title
+		const nullLessons = lessons.map((d) => ({ ...d, lessonNumber: null }));
+		expect(sortVocabDecks(nullLessons).map((d) => d.deckId)).toEqual([
+			"d-03",
+			"d-08",
+			"d-11",
+			"d-18",
+		]);
+
+		// 5) URL search param ?sort=lesson|due đồng bộ với ?f=due
+		expect(parseVocabOverviewSearch({ sort: "due", f: "due" })).toEqual({
+			sort: "due",
+			f: "due",
+		});
+		expect(parseVocabOverviewSearch({ sort: "lesson", f: "due" })).toEqual({
+			f: "due",
+		});
+		expect(parseVocabGroupDetailSearch({ sort: "due", f: "due" })).toEqual({
+			sort: "due",
+			f: "due",
+		});
+		expect(parseVocabGroupDetailSearch({ sort: "lesson" })).toEqual({});
+	});
 });

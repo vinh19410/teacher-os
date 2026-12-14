@@ -22,9 +22,23 @@ let currentSearch: {
 } = {};
 
 vi.mock("@tanstack/react-router", () => ({
-	Link: ({ to, children }: { to: string; children?: ReactNode }) => (
-		<a href={to}>{children}</a>
-	),
+	Link: ({
+		to,
+		params,
+		children,
+	}: {
+		to: string;
+		params?: Record<string, string>;
+		children?: ReactNode;
+	}) => {
+		const href = params
+			? Object.entries(params).reduce(
+					(acc, [k, v]) => acc.replace(`$${k}`, encodeURIComponent(v)),
+					to,
+				)
+			: to;
+		return <a href={href}>{children}</a>;
+	},
 	createFileRoute: () => (opts: unknown) => opts,
 	useSearch: () => currentSearch,
 	useNavigate: () => navigateMock,
@@ -43,7 +57,7 @@ import {
 	ADMIN_LIBRARY_EXERCISES_QUERY_KEY,
 	ADMIN_LIBRARY_PACKS_QUERY_KEY,
 } from "@/lib/repos/library";
-import { AdminLibraryPacksRoute } from "./packs";
+import { AdminLibraryPacksRoute } from "./index";
 
 const samplePack: StudyPackSummaryView = {
 	id: "sys-pack-1",
@@ -71,6 +85,9 @@ const sampleExercise1: LibraryExerciseView = {
 	intro: "",
 	passage: "",
 	audioUrl: "",
+	hasAudio: false,
+	audioName: "",
+	audioSource: "none",
 	imageUrl: "",
 	transcript: "",
 	questions: [],
@@ -867,5 +884,98 @@ describe("AdminLibraryPacksRoute — Self Study Reading Illustrations workspace"
 			const alertEl = container.querySelector('[role="alert"]');
 			expect(alertEl?.textContent).toContain("bộ lọc an toàn nội dung từ chối");
 		});
+	});
+
+	it("hiển thị link Chỉnh sửa tới /library/packs/$packId và mở LibraryExerciseEditorDialog cho bài tập lẻ", async () => {
+		const updatedExercise: LibraryExerciseView = {
+			...sampleExercise1,
+			title: "Exercise One Edited",
+			questions: [
+				{
+					stem: "She ____ here.",
+					opts: ["live", "lives", "lived", "living"],
+					answer: "B",
+					alts: "",
+					type: null,
+					pin: null,
+				},
+			],
+		};
+		const fetchSpy = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+			const url = typeof input === "string" ? input : input.toString();
+			const method = (init?.method ?? "GET").toUpperCase();
+			if (url.endsWith("/api/admin/library/packs")) {
+				return Promise.resolve({
+					ok: true,
+					json: async () => ({ packs: [samplePack] }),
+				});
+			}
+			if (url.endsWith("/api/admin/library/exercises")) {
+				return Promise.resolve({
+					ok: true,
+					json: async () => ({
+						exercises: [
+							{
+								...sampleExercise1,
+								questions: updatedExercise.questions,
+							},
+						],
+					}),
+				});
+			}
+			if (
+				url.endsWith("/api/admin/library/exercises/ex-1") &&
+				method === "GET"
+			) {
+				return Promise.resolve({
+					ok: true,
+					json: async () => ({
+						exercise: {
+							...sampleExercise1,
+							questions: updatedExercise.questions,
+						},
+					}),
+				});
+			}
+			if (
+				url.endsWith("/api/admin/library/exercises/ex-1") &&
+				method === "PUT"
+			) {
+				return Promise.resolve({
+					ok: true,
+					json: async () => ({
+						exercise: updatedExercise,
+						propagatedCount: 1,
+					}),
+				});
+			}
+			return Promise.resolve({ ok: true, json: async () => ({}) });
+		});
+		vi.stubGlobal("fetch", fetchSpy);
+
+		const client = createClient();
+		mount(client);
+
+		await waitUntil(() => {
+			expect(
+				container.querySelector('a[href="/library/packs/sys-pack-1"]'),
+			).not.toBeNull();
+		});
+
+		const editButtons = Array.from(
+			container.querySelectorAll<HTMLButtonElement>("button"),
+		).filter((btn) => btn.textContent?.trim() === "Chỉnh sửa");
+		expect(editButtons.length).toBeGreaterThanOrEqual(1);
+
+		act(() => {
+			editButtons[0]?.click();
+		});
+
+		await waitUntil(() => {
+			expect(container.querySelector('[role="dialog"]')).not.toBeNull();
+		});
+		expect(container.querySelector('[role="dialog"]')?.textContent).toContain(
+			"Chỉnh sửa bài tập",
+		);
 	});
 });

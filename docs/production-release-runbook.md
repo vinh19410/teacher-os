@@ -207,7 +207,12 @@ within ~10 minutes or the run is marked failed. The full Playwright E2E suite
 (`.github/workflows/e2e.yml`, 6 shards with `--fully-parallel`) runs on pull
 requests to `main` so a red suite is caught on the PR before merge, and
 `deploy.yml` calls the same reusable workflow (`deploy` needs both `quality` and
-`e2e`) before shipping production. Staging and `develop` PRs do not run it.
+`e2e`) before shipping production. Pull requests targeting `develop` run the
+lightweight 1-runner smoke E2E gate (`.github/workflows/e2e-smoke.yml` calling
+`pnpm --filter e2e run e2e:smoke`, 7 core specs / 19 tests, `timeout-minutes: 12`,
+no `push` trigger) so auth, role-redirect, service-worker, student-provisioning,
+and vocab SRS regressions are caught before merge without slowing down
+`deploy-staging.yml` on push.
 Deploys are serialized
 (`cancel-in-progress: false`) so forward-only D1 migrations never race.
 After every smoke check passes (and not in `dry_run`), `Notify Discord release changelog` runs `node scripts/notify-discord-changelog.mjs --stage prod` using `DISCORD_WEBHOOK_URL` to post an `Official Release` embed to Discord (non-blocking if unset or Discord fails).

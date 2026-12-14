@@ -897,6 +897,41 @@
       "when": 1796691947377,
       "tag": "0127_session_remember_me",
       "breakpoints": true
+    },
+    {
+      "idx": 128,
+      "version": "6",
+      "when": 1796968304858,
+      "tag": "0128_placement_submission_draft",
+      "breakpoints": true
+    },
+    {
+      "idx": 129,
+      "version": "6",
+      "when": 1796971552164,
+      "tag": "0129_study_pack_exercise_groups_and_provenance",
+      "breakpoints": true
+    },
+    {
+      "idx": 130,
+      "version": "6",
+      "when": 1797072000000,
+      "tag": "0130_dictionary_cache",
+      "breakpoints": true
+    },
+    {
+      "idx": 131,
+      "version": "6",
+      "when": 1797158400000,
+      "tag": "0131_vocab_paraphrase_pairs",
+      "breakpoints": true
+    },
+    {
+      "idx": 132,
+      "version": "6",
+      "when": 1797244800000,
+      "tag": "0132_class_material_pinned_at",
+      "breakpoints": true
     }
   ]
 }

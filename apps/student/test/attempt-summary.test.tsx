@@ -1045,3 +1045,145 @@ describe("AttemptSummaryBody — Shadowing summary panel", () => {
 		expect(html).not.toContain("Bảng đáp án");
 	});
 });
+
+describe("AttemptSummaryBody — IELTS objective Band", () => {
+	const baseSummary: QuizAttemptSummary = {
+		id: "att-band-1",
+		assignmentId: "asg-band-1",
+		title: "Reading Passage 1",
+		status: "submitted",
+		skill: "reading",
+		correctCount: 11,
+		wrongCount: 2,
+		skippedCount: 0,
+		totalCount: 13,
+		startedAt: "2026-12-10T08:00:00.000Z",
+		submittedAt: "2026-12-10T08:15:00.000Z",
+		items: [],
+	};
+
+	it("renders Band ước tính and Quy đổi 34/40 for Reading 11/13 without %", () => {
+		const html = renderToStaticMarkup(
+			<AttemptSummaryBody summary={baseSummary} attemptId="att-band-1" />,
+		);
+		expect(html).toContain('data-testid="attempt-estimated-band"');
+		expect(html).toContain(">7.5<");
+		expect(html).toContain("Band ước tính");
+		expect(html).toContain("Quy đổi 34/40");
+		expect(html).not.toContain("%");
+	});
+
+	it("renders Band IELTS without Quy đổi for Listening 34/40", () => {
+		const html = renderToStaticMarkup(
+			<AttemptSummaryBody
+				summary={{
+					...baseSummary,
+					skill: "listening",
+					correctCount: 34,
+					wrongCount: 6,
+					totalCount: 40,
+				}}
+				attemptId="att-band-40"
+			/>,
+		);
+		expect(html).toContain('data-testid="attempt-estimated-band"');
+		expect(html).toContain("Band IELTS");
+		expect(html).toContain(">7.5<");
+		expect(html).not.toContain("Quy đổi");
+	});
+
+	it("renders short-quiz caveat note for Reading 5/6", () => {
+		const html = renderToStaticMarkup(
+			<AttemptSummaryBody
+				summary={{
+					...baseSummary,
+					correctCount: 5,
+					wrongCount: 1,
+					totalCount: 6,
+				}}
+				attemptId="att-band-short"
+			/>,
+		);
+		expect(html).toContain('data-testid="attempt-estimated-band"');
+		expect(html).toContain('data-testid="attempt-band-short-note"');
+	});
+
+	it("renders < 4.0 and Quy đổi 6/40 for Reading 2/13", () => {
+		const html = renderToStaticMarkup(
+			<AttemptSummaryBody
+				summary={{
+					...baseSummary,
+					correctCount: 2,
+					wrongCount: 11,
+					totalCount: 13,
+				}}
+				attemptId="att-band-low"
+			/>,
+		);
+		expect(html).toContain('data-testid="attempt-estimated-band"');
+		expect(html).toContain("&lt; 4.0");
+		expect(html).toContain("Quy đổi 6/40");
+	});
+
+	it("omits Band for 0/13, communication class, grammar, and hybrid Reading+Writing", () => {
+		const zeroHtml = renderToStaticMarkup(
+			<AttemptSummaryBody
+				summary={{
+					...baseSummary,
+					correctCount: 0,
+					wrongCount: 13,
+				}}
+				attemptId="att-band-zero"
+			/>,
+		);
+		expect(zeroHtml).not.toContain('data-testid="attempt-estimated-band"');
+
+		const commHtml = renderToStaticMarkup(
+			<AttemptSummaryBody
+				summary={{
+					...baseSummary,
+					classType: "communication",
+				}}
+				attemptId="att-band-comm"
+			/>,
+		);
+		expect(commHtml).not.toContain('data-testid="attempt-estimated-band"');
+
+		const grammarHtml = renderToStaticMarkup(
+			<AttemptSummaryBody
+				summary={{
+					...baseSummary,
+					skill: "grammar",
+				}}
+				attemptId="att-band-grammar"
+			/>,
+		);
+		expect(grammarHtml).not.toContain('data-testid="attempt-estimated-band"');
+
+		const hybridEssayHtml = renderToStaticMarkup(
+			<AttemptSummaryBody
+				summary={{
+					...baseSummary,
+					essay: "Some essay response...",
+				}}
+				attemptId="att-band-hybrid-1"
+			/>,
+		);
+		expect(hybridEssayHtml).not.toContain(
+			'data-testid="attempt-estimated-band"',
+		);
+
+		const hybridEmptyEssayHtml = renderToStaticMarkup(
+			<AttemptSummaryBody
+				summary={{
+					...baseSummary,
+					essay: "",
+				}}
+				attemptId="att-band-hybrid-2"
+			/>,
+		);
+		expect(hybridEmptyEssayHtml).not.toContain(
+			'data-testid="attempt-estimated-band"',
+		);
+	});
+});

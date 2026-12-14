@@ -1124,6 +1124,7 @@ describe("teacher vocab kernel sub-routes (/api/kernel/vocab/* & snapshot)", () 
 				imageKey: null,
 				imageUrl: null,
 				synonyms: [],
+				paraphrasePairs: [],
 				sortOrder: 0,
 			},
 		]);
@@ -5077,6 +5078,165 @@ describe("teacher vocab kernel sub-routes (/api/kernel/vocab/* & snapshot)", () 
 			await libsql
 				.delete(schema.vocabDeck)
 				.where(eq(schema.vocabDeck.id, deckKeepId));
+		}
+	});
+
+	test("paraphrasePairs CRUD, validation, CSV chunk (>5 words D1 boundary), and deck clone preservation (STORY-4.1b)", async () => {
+		const deckRes = await app.request("/api/kernel/vocab/decks", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({
+				classId: null,
+				title: "IELTS Paraphrase Deck",
+				lang: "en",
+			}),
+		});
+		expect(deckRes.status).toBe(201);
+		const { id: deckId } = (await deckRes.json()) as { id: string };
+
+		let clonedDeckId = "";
+		let csvDeckId = "";
+		try {
+			// 1) Create word with paraphrasePairs (whitespace collapsed, deduped, empty note omitted)
+			const upsertRes = await app.request("/api/kernel/vocab/words/upsert", {
+				method: "POST",
+				headers: teacherHeaders,
+				body: JSON.stringify({
+					deckId,
+					word: "surge",
+					translation: "tăng vọt",
+					paraphrasePairs: [
+						{
+							source: "  increase   sharply ",
+							target: " surge ",
+							note: " Writing Task 1 ",
+						},
+						{ source: "INCREASE SHARPLY", target: "SURGE", note: "dup" },
+						{ source: "rise fast", target: "soar", note: "   " },
+					],
+					sortOrder: 0,
+				}),
+			});
+			expect(upsertRes.status).toBe(201);
+
+			// 2) Reject self-pair and >8 pairs
+			const selfPairRes = await app.request("/api/kernel/vocab/words/upsert", {
+				method: "POST",
+				headers: teacherHeaders,
+				body: JSON.stringify({
+					deckId,
+					word: "bad",
+					translation: "sai",
+					paraphrasePairs: [{ source: "surge", target: "SURGE" }],
+					sortOrder: 1,
+				}),
+			});
+			expect(selfPairRes.status).toBe(400);
+
+			const tooManyRes = await app.request("/api/kernel/vocab/words/upsert", {
+				method: "POST",
+				headers: teacherHeaders,
+				body: JSON.stringify({
+					deckId,
+					word: "many",
+					translation: "nhiều",
+					paraphrasePairs: Array.from({ length: 9 }, (_, i) => ({
+						source: `s${i}`,
+						target: `t${i}`,
+					})),
+					sortOrder: 1,
+				}),
+			});
+			expect(tooManyRes.status).toBe(400);
+
+			const wordsBody = vocabTeacherWordsResponseSchema.parse(
+				await (
+					await app.request(`/api/kernel/vocab/decks/${deckId}/words`, {
+						headers: { "x-test-user": "teacher" },
+					})
+				).json(),
+			);
+			expect(wordsBody.words[0]?.paraphrasePairs).toEqual([
+				{
+					source: "increase sharply",
+					target: "surge",
+					note: "Writing Task 1",
+				},
+				{ source: "rise fast", target: "soar" },
+			]);
+
+			// 3) Clone deck preserves paraphrase_pairs
+			const cloneRes = await app.request("/api/kernel/vocab/decks/clone", {
+				method: "POST",
+				headers: teacherHeaders,
+				body: JSON.stringify({ classId: "class-t1", deckIds: [deckId] }),
+			});
+			expect(cloneRes.status).toBe(201);
+			clonedDeckId = ((await cloneRes.json()) as { id: string }).id;
+
+			const clonedWords = vocabTeacherWordsResponseSchema.parse(
+				await (
+					await app.request(`/api/kernel/vocab/decks/${clonedDeckId}/words`, {
+						headers: { "x-test-user": "teacher" },
+					})
+				).json(),
+			);
+			expect(clonedWords.words[0]?.paraphrasePairs).toEqual([
+				{
+					source: "increase sharply",
+					target: "surge",
+					note: "Writing Task 1",
+				},
+				{ source: "rise fast", target: "soar" },
+			]);
+
+			// 4) CSV import > 5 words (7 words) persists paraphrasePairs cleanly across D1 chunks
+			const csvRes = await app.request("/api/kernel/vocab/decks/import-csv", {
+				method: "POST",
+				headers: teacherHeaders,
+				body: JSON.stringify({
+					classId: null,
+					decks: [
+						{
+							title: "CSV Paraphrase Chunk Deck",
+							lang: "en",
+							words: Array.from({ length: 7 }, (_, idx) => ({
+								word: `para${idx + 1}`,
+								entryType: "word",
+								translation: `nghĩa ${idx + 1}`,
+								paraphrasePairs: [
+									{
+										source: `src ${idx + 1}`,
+										target: `tgt ${idx + 1}`,
+										note: `Note ${idx + 1}`,
+									},
+								],
+							})),
+						},
+					],
+				}),
+			});
+			expect(csvRes.status).toBe(201);
+			csvDeckId = ((await csvRes.json()) as { id: string }).id;
+			const csvWords = vocabTeacherWordsResponseSchema.parse(
+				await (
+					await app.request(`/api/kernel/vocab/decks/${csvDeckId}/words`, {
+						headers: { "x-test-user": "teacher" },
+					})
+				).json(),
+			);
+			expect(csvWords.words).toHaveLength(7);
+			expect(csvWords.words[6]?.paraphrasePairs).toEqual([
+				{ source: "src 7", target: "tgt 7", note: "Note 7" },
+			]);
+		} finally {
+			for (const dId of [deckId, clonedDeckId, csvDeckId].filter(Boolean)) {
+				await app.request("/api/kernel/vocab/decks/delete", {
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({ deckId: dId }),
+				});
+			}
 		}
 	});
 });

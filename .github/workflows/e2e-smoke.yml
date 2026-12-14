@@ -1,0 +1,47 @@
+# Lightweight Playwright smoke E2E gate for PRs targeting develop (TD-06).
+# Catches auth, role-redirect, service-worker, student-provisioning, and vocab
+# SRS regressions before merge into develop without slowing down deploy-staging.yml
+# (no push trigger) or paying the 6-shard cost of full e2e.yml (reserved for
+# main PRs and production deploys).
+#
+# Security & concurrency invariants (enforced by scripts/ci-workflow.test.mjs):
+# - Never accepts or reads GitHub secrets.
+# - Top-level permissions stay read-only (contents: read).
+# - Triggers only on pull_request to develop (never push, never pull_request_target).
+# - Cancels stale PR runs early via cancel-in-progress: true.
+name: E2E Smoke
+
+on:
+  pull_request:
+    branches: [develop]
+    paths-ignore: ["plans/**/*.md", "plans/reports/**/*.html"]
+
+concurrency:
+  group: e2e-smoke-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  e2e-smoke:
+    name: e2e smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-workspace
+      - uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-1.62.1-ubuntu-latest
+      - run: pnpm --filter e2e exec playwright install --with-deps chromium
+      - run: pnpm --filter e2e run e2e:smoke
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: playwright-smoke-report
+          path: |
+            apps/e2e/playwright-report/
+            apps/e2e/test-results/
+          retention-days: 7

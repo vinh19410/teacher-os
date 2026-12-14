@@ -8,11 +8,15 @@ import {
 	type HistorySkill,
 	type HistoryWeekResponse,
 	type HistoryWeekRow,
+	sanitizeStudentDisplayTitle,
 } from "@teacher-os/api/contracts";
 import {
+	estimateObjectiveIeltsBand,
+	formatObjectiveScoreWithBand,
 	formatOverallGradeBadge,
 	gradeScaleOf,
 } from "@teacher-os/api/lib/ielts-band";
+import { isShadowingQuiz } from "@teacher-os/api/lib/shadowing";
 import {
 	addDaysISO,
 	mondayOfISO,
@@ -74,6 +78,7 @@ type AttemptSourceRow = {
 	questionsSnapshot: string;
 	writingPart: string | null;
 	classType: string | null;
+	promptType: string | null;
 };
 
 /** Nhóm vocab theo ngày — n thẻ đã ôn + tổng phút trong ngày. */
@@ -168,8 +173,23 @@ function entryGradeOf(row: AttemptSourceRow): EntryGrade {
 	if (row.correctCount === null) {
 		return { score: null, status: "auto" };
 	}
-	const total = parseQuizQuestions(row.questionsSnapshot, row.id).length;
-	return { score: `${row.correctCount}/${total}`, status: "auto" };
+	const questions = parseQuizQuestions(row.questionsSnapshot, row.id);
+	const isShadowing = isShadowingQuiz(questions, row.promptType || undefined);
+	const estimatedBand = estimateObjectiveIeltsBand({
+		skill: row.skill,
+		correctCount: row.correctCount,
+		totalCount: questions.length,
+		isShadowing,
+		classType: row.classType,
+	});
+	return {
+		score: formatObjectiveScoreWithBand(
+			row.correctCount,
+			questions.length,
+			estimatedBand,
+		),
+		status: "auto",
+	};
 }
 
 function attemptToEntry(row: AttemptSourceRow): HistoryEntry {
@@ -277,6 +297,7 @@ async function attemptRows(
 			title: assignmentTest.title,
 			writingPart: sql<string | null>`NULL`,
 			classType: sql<string | null>`NULL`,
+			promptType: sql<string | null>`NULL`,
 		})
 		.from(quizAttempt)
 		.innerJoin(
@@ -305,6 +326,7 @@ async function attemptRows(
 			title: classAssignment.title,
 			writingPart: assignmentPrompt.writingPart,
 			classType: classTable.type,
+			promptType: assignmentPrompt.type,
 		})
 		.from(quizAttempt)
 		.innerJoin(
@@ -349,7 +371,7 @@ async function attemptRows(
 			id: row.id,
 			mode: row.mode,
 			skill: row.skill,
-			title: row.title,
+			title: sanitizeStudentDisplayTitle(row.title, row.classType),
 			submittedAt: row.submittedAt,
 			startedAt: row.startedAt,
 			correctCount: row.correctCount,
@@ -359,6 +381,7 @@ async function attemptRows(
 			questionsSnapshot: row.questionsSnapshot,
 			writingPart: row.writingPart,
 			classType: row.classType,
+			promptType: row.promptType,
 		}));
 }
 

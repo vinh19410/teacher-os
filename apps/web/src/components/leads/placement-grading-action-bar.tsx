@@ -1,4 +1,5 @@
 import { Check, Circle, CircleCheck, Copy } from "lucide-react";
+import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
 
@@ -34,6 +35,7 @@ export function PlacementGradingActionBar({
 	speakingDone,
 	courseDone,
 	dirty,
+	draftSaved = false,
 	canSave,
 	hint,
 	copiedZalo,
@@ -41,6 +43,7 @@ export function PlacementGradingActionBar({
 	saving,
 	saveLabel,
 	onSave,
+	autoSaveBadge,
 }: {
 	writingFilled: number;
 	writingDone: boolean;
@@ -49,6 +52,7 @@ export function PlacementGradingActionBar({
 	speakingDone: boolean;
 	courseDone: boolean;
 	dirty: boolean;
+	draftSaved?: boolean;
 	canSave: boolean;
 	hint: string;
 	copiedZalo: boolean;
@@ -56,6 +60,7 @@ export function PlacementGradingActionBar({
 	saving: boolean;
 	saveLabel: string;
 	onSave: () => void;
+	autoSaveBadge?: ReactNode;
 }) {
 	return (
 		<div
@@ -86,13 +91,19 @@ export function PlacementGradingActionBar({
 						<li className="inline-flex items-center gap-1.5 whitespace-nowrap text-muted-foreground">
 							<span
 								aria-hidden="true"
-								className="size-2 rounded-full bg-warn"
+								className={cn(
+									"size-2 rounded-full",
+									draftSaved ? "bg-muted-foreground/60" : "bg-warn",
+								)}
 							/>
-							Có thay đổi chưa lưu
+							{draftSaved
+								? "Đã lưu nháp — chưa chốt điểm"
+								: "Có thay đổi chưa lưu"}
 						</li>
 					)}
 				</ul>
 				<div className="flex flex-wrap items-center gap-2">
+					{autoSaveBadge}
 					<Button
 						variant="outline"
 						className="@md:flex-none flex-1"

@@ -333,6 +333,7 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 			{
 				deckId: "deck-1",
 				title: "Environment Vocab",
+				lessonNumber: null,
 				className: "IELTS 6.5",
 				source: "class",
 				groupId: null,
@@ -1103,6 +1104,7 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 		expect(indepOverviewDeck).toEqual({
 			deckId: "deck-indep-1",
 			title: "TOEIC 600 Independent",
+			lessonNumber: null,
 			className: "",
 			source: "suggested",
 			groupId: null,
@@ -1545,6 +1547,7 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 			{
 				deckId: "libdeck-366-1",
 				title: "Bài 1: Môi trường (15 từ)",
+				lessonNumber: null,
 				className: "IELTS Academic Reading",
 				source: "library",
 				groupId: null,
@@ -2110,6 +2113,200 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 			expect(extraCard?.state).toBe("new");
 			expect(extraCard?.dueAt).toBe(deckCreatedAt.getTime());
 		} finally {
+			await libsql
+				.delete(schema.vocabDeck)
+				.where(eq(schema.vocabDeck.id, deckId));
+		}
+	});
+
+	test("LMS-FB-5 (#1178): GET /api/student/vocab/overview returns lessonNumber and orders decks by natural lesson order instead of createdAt", async () => {
+		const deckSpecs = [
+			{
+				id: "deck-fb5-18",
+				title: "Lesson 18 — Space",
+				lessonNumber: 18,
+				createdAt: new Date("2026-10-01T01:00:00Z"),
+			},
+			{
+				id: "deck-fb5-08",
+				title: "Lesson 08 — Health",
+				lessonNumber: 8,
+				createdAt: new Date("2026-10-01T02:00:00Z"),
+			},
+			{
+				id: "deck-fb5-11",
+				title: "Lesson 11 — Cities",
+				lessonNumber: 11,
+				createdAt: new Date("2026-10-01T03:00:00Z"),
+			},
+			{
+				id: "deck-fb5-03",
+				title: "Lesson 03 — Travel",
+				lessonNumber: 3,
+				createdAt: new Date("2026-10-01T04:00:00Z"),
+			},
+			{
+				id: "deck-fb5-null-05",
+				title: "Lesson 05 — Nature",
+				lessonNumber: null,
+				createdAt: new Date("2026-10-01T00:30:00Z"),
+			},
+		];
+
+		await libsql.insert(schema.vocabDeck).values(
+			deckSpecs.map((spec) => ({
+				id: spec.id,
+				orgId: "org-1",
+				classId: "class-enrolled",
+				title: spec.title,
+				lessonNumber: spec.lessonNumber,
+				lang: "en",
+				createdAt: spec.createdAt,
+			})),
+		);
+
+		try {
+			const res = await app.request("/api/student/vocab/overview", {
+				headers: { "x-test-user": "studentA" },
+			});
+			expect(res.status).toBe(200);
+			const body = vocabOverviewSchema.parse(await res.json());
+			const fb5Decks = body.decks.filter((d) =>
+				d.deckId.startsWith("deck-fb5-"),
+			);
+			expect(fb5Decks.map((d) => d.deckId)).toEqual([
+				"deck-fb5-03",
+				"deck-fb5-08",
+				"deck-fb5-11",
+				"deck-fb5-18",
+				"deck-fb5-null-05",
+			]);
+			expect(fb5Decks.map((d) => d.lessonNumber)).toEqual([3, 8, 11, 18, null]);
+		} finally {
+			for (const spec of deckSpecs) {
+				await libsql
+					.delete(schema.vocabDeck)
+					.where(eq(schema.vocabDeck.id, spec.id));
+			}
+		}
+	});
+
+	test("Student session-data, learn-commit, and answer always return paraphrasePairs array for org and library decks (STORY-4.1b)", async () => {
+		const deckId = "deck-paraphrase-student";
+		const pairsJson = JSON.stringify([
+			{ source: "increase sharply", target: "surge", note: "Writing Task 1" },
+		]);
+		await libsql.insert(schema.vocabDeck).values({
+			id: deckId,
+			orgId: "org-1",
+			classId: "class-enrolled",
+			title: "Paraphrase Deck",
+			lang: "en",
+		});
+		await libsql.insert(schema.vocabWord).values([
+			{
+				id: "w-para-with",
+				deckId,
+				word: "surge",
+				translation: "tăng vọt",
+				paraphrasePairs: pairsJson,
+				sortOrder: 0,
+			},
+			{
+				id: "w-para-empty",
+				deckId,
+				word: "steady",
+				translation: "ổn định",
+				paraphrasePairs: null,
+				sortOrder: 1,
+			},
+			{
+				id: "w-para-corrupt",
+				deckId,
+				word: "stable",
+				translation: "vững chắc",
+				paraphrasePairs: "{corrupt-json",
+				sortOrder: 2,
+			},
+		]);
+
+		try {
+			const res = await app.request(
+				`/api/student/vocab/decks/${deckId}/session-data`,
+				{ headers: { "x-test-user": "studentA" } },
+			);
+			expect(res.status).toBe(200);
+			const session = vocabSessionDataSchema.parse(await res.json());
+
+			const withCard = session.cards.find((c) => c.wordId === "w-para-with");
+			const emptyCard = session.cards.find((c) => c.wordId === "w-para-empty");
+			const corruptCard = session.cards.find(
+				(c) => c.wordId === "w-para-corrupt",
+			);
+
+			expect(withCard?.paraphrasePairs).toEqual([
+				{ source: "increase sharply", target: "surge", note: "Writing Task 1" },
+			]);
+			expect(emptyCard?.paraphrasePairs).toEqual([]);
+			expect(corruptCard?.paraphrasePairs).toEqual([]);
+
+			// learn-commit & answer preserve paraphrasePairs
+			const learnRes = await app.request("/api/student/vocab/learn-commit", {
+				method: "POST",
+				headers: headersFor("studentA"),
+				body: JSON.stringify({
+					clientLogId: crypto.randomUUID(),
+					cardId: withCard?.id ?? "",
+					gradeGood: true,
+					durationMs: 1200,
+				}),
+			});
+			expect(learnRes.status).toBe(200);
+			const learnBody = (await learnRes.json()) as {
+				card: { paraphrasePairs: unknown };
+			};
+			expect(learnBody.card.paraphrasePairs).toEqual([
+				{ source: "increase sharply", target: "surge", note: "Writing Task 1" },
+			]);
+
+			const answerRes = await app.request("/api/student/vocab/answer", {
+				method: "POST",
+				headers: headersFor("studentA"),
+				body: JSON.stringify({
+					clientLogId: crypto.randomUUID(),
+					cardId: withCard?.id ?? "",
+					correct: true,
+					durationMs: 900,
+				}),
+			});
+			expect(answerRes.status).toBe(200);
+			const answerBody = (await answerRes.json()) as {
+				card: { paraphrasePairs: unknown };
+			};
+			expect(answerBody.card.paraphrasePairs).toEqual([
+				{ source: "increase sharply", target: "surge", note: "Writing Task 1" },
+			]);
+
+			// Library deck card also returns paraphrasePairs array
+			await libsql
+				.update(schema.vocabLibraryWord)
+				.set({ paraphrasePairs: pairsJson })
+				.where(eq(schema.vocabLibraryWord.id, "libword-366-1"));
+			const libSessionRes = await app.request(
+				"/api/student/vocab/decks/libdeck-366-1/session-data",
+				{ headers: { "x-test-user": "studentZero" } },
+			);
+			const libSession = vocabSessionDataSchema.parse(
+				await libSessionRes.json(),
+			);
+			expect(libSession.cards[0]?.paraphrasePairs).toEqual([
+				{ source: "increase sharply", target: "surge", note: "Writing Task 1" },
+			]);
+		} finally {
+			await libsql
+				.update(schema.vocabLibraryWord)
+				.set({ paraphrasePairs: null })
+				.where(eq(schema.vocabLibraryWord.id, "libword-366-1"));
 			await libsql
 				.delete(schema.vocabDeck)
 				.where(eq(schema.vocabDeck.id, deckId));

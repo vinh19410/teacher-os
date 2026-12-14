@@ -8,6 +8,7 @@ const repoRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const ciPath = join(repoRoot, ".github/workflows/ci.yml");
 const qualityPath = join(repoRoot, ".github/workflows/quality.yml");
 const e2ePath = join(repoRoot, ".github/workflows/e2e.yml");
+const e2eSmokePath = join(repoRoot, ".github/workflows/e2e-smoke.yml");
 const setupActionPath = join(
 	repoRoot,
 	".github/actions/setup-workspace/action.yml",
@@ -833,6 +834,176 @@ test("reusable e2e workflow gates PRs to main and workflow_call with 6-shard ful
 			stripComments(readFileSync(join(repoRoot, path), "utf8")),
 			/playwright|--shard|apps\/e2e|filter e2e|e2e\.yml/i,
 			`${path} must not run the e2e suite (main PRs and production deploy only)`,
+		);
+	}
+});
+
+test("e2e-smoke workflow gates PRs to develop on 1 runner without secrets and every e2e:smoke spec exists", () => {
+	assert.equal(
+		existsSync(e2eSmokePath),
+		true,
+		"missing .github/workflows/e2e-smoke.yml",
+	);
+	const raw = readFileSync(e2eSmokePath, "utf8");
+	const code = stripComments(raw);
+
+	assert.match(
+		code,
+		/pull_request:\s*\n\s*branches:\s*\[develop\]\s*\n\s*paths-ignore:\s*\["plans\/\*\*\/\*\.md",\s*"plans\/reports\/\*\*\/\*\.html"\]/,
+		"e2e-smoke.yml pull_request must target [develop] and ignore only plans markdown/html reports",
+	);
+	assert.doesNotMatch(
+		code,
+		/branches:\s*\[[^\]]*\b(main|staging)\b/,
+		"e2e-smoke.yml must target only develop (never main or staging)",
+	);
+	assert.doesNotMatch(
+		code,
+		/paths-ignore:[^\n]*(?:\bdocs\/|["'\s]\*\*\/\*\.md|["'\s]\*\.md)/,
+		"e2e-smoke.yml paths-ignore must never ignore docs/** or generic *.md",
+	);
+	assert.doesNotMatch(
+		code,
+		/pull_request_target/,
+		"e2e-smoke.yml must never use pull_request_target (fork PR escalation)",
+	);
+	assert.doesNotMatch(
+		code,
+		/^\s*push:/m,
+		"e2e-smoke.yml must not declare a push trigger (keep deploy-staging.yml fast)",
+	);
+	assertReadOnlyWorkflowPermissions(code, "e2e-smoke.yml");
+	assert.match(
+		code,
+		/^concurrency:\s*\n\s*group:\s*e2e-smoke-\$\{\{\s*github\.workflow\s*\}\}-\$\{\{\s*github\.ref\s*\}\}\s*\n\s*cancel-in-progress:\s*true\s*$/m,
+		"e2e-smoke.yml concurrency must cancel superseded PR runs",
+	);
+	assert.doesNotMatch(
+		code,
+		/\bsecrets\b/,
+		"e2e-smoke.yml must never reference or accept secrets",
+	);
+	assert.doesNotMatch(
+		code,
+		/continue-on-error/,
+		"e2e-smoke.yml must never use continue-on-error",
+	);
+
+	const smokeJob = extractJobBlock(code, "e2e-smoke");
+	assert.ok(smokeJob, "e2e-smoke.yml must declare an e2e-smoke job");
+	assert.doesNotMatch(
+		smokeJob,
+		/^ {4}if:/m,
+		"e2e-smoke job must never declare job-level if:",
+	);
+	assert.match(
+		smokeJob,
+		/^\s*runs-on:\s*ubuntu-latest\s*$/m,
+		"e2e-smoke job must run on ubuntu-latest",
+	);
+	assert.match(
+		smokeJob,
+		/^\s*timeout-minutes:\s*12\s*$/m,
+		"e2e-smoke job must enforce timeout-minutes: 12",
+	);
+	assert.doesNotMatch(
+		smokeJob,
+		/\bmatrix:|--shard\b/,
+		"e2e-smoke job must run on a single runner without sharding",
+	);
+	assert.match(
+		smokeJob,
+		/uses:\s*\.\/\.github\/actions\/setup-workspace/,
+		"e2e-smoke job must reuse setup-workspace composite action",
+	);
+
+	const fullE2eCacheKey = stripComments(readFileSync(e2ePath, "utf8")).match(
+		/^\s*key:\s*(playwright-\S+)\s*$/m,
+	)?.[1];
+	const smokeCacheKey = smokeJob.match(/^\s*key:\s*(playwright-\S+)\s*$/m)?.[1];
+	assert.ok(
+		fullE2eCacheKey,
+		"e2e.yml must declare a playwright browser cache key",
+	);
+	assert.equal(
+		smokeCacheKey,
+		fullE2eCacheKey,
+		"e2e-smoke.yml must share the exact ~/.cache/ms-playwright cache key with e2e.yml",
+	);
+	assert.match(
+		smokeJob,
+		/path:\s*~\/\.cache\/ms-playwright/,
+		"e2e-smoke.yml must cache ~/.cache/ms-playwright",
+	);
+	assert.match(
+		smokeJob,
+		/playwright install --with-deps chromium/,
+		"e2e-smoke job must install playwright chromium",
+	);
+
+	const steps = splitJobSteps(smokeJob);
+	const smokeRunStep = steps.find((s) =>
+		/pnpm --filter e2e (?:run )?e2e:smoke\b/.test(s),
+	);
+	assert.ok(
+		smokeRunStep,
+		"e2e-smoke job must invoke pnpm --filter e2e run e2e:smoke",
+	);
+	assert.doesNotMatch(
+		smokeRunStep,
+		/^\s*if:/m,
+		"e2e-smoke run step must never be conditional",
+	);
+
+	const uploadStep = steps.find((s) => /actions\/upload-artifact@v7\b/.test(s));
+	assert.ok(
+		uploadStep,
+		"e2e-smoke job must upload Playwright report artifacts on failure",
+	);
+	assert.match(
+		uploadStep,
+		/^\s*if:\s*failure\(\)\s*$/m,
+		"e2e-smoke upload-artifact step must run only on failure()",
+	);
+	assert.match(
+		uploadStep,
+		/^\s*retention-days:\s*7\s*$/m,
+		"e2e-smoke upload-artifact retention-days must be 7",
+	);
+
+	const e2ePkg = JSON.parse(
+		readFileSync(join(repoRoot, "apps/e2e/package.json"), "utf8"),
+	);
+	const smokeScript = String(e2ePkg.scripts?.["e2e:smoke"] ?? "");
+	assert.match(
+		smokeScript,
+		/^playwright test\s+/,
+		"apps/e2e/package.json must define single-source e2e:smoke script starting with 'playwright test '",
+	);
+	const specArgs = smokeScript
+		.replace(/^playwright test\s+/, "")
+		.trim()
+		.split(/\s+/)
+		.filter((token) => !token.startsWith("-"));
+	const expectedSmokeSpecs = [
+		"specs/login.smoke.spec.ts",
+		"specs/signup-ui-smoke.spec.ts",
+		"specs/no-service-worker.spec.ts",
+		"specs/student-portal-provisioning.spec.ts",
+		"specs/student-wrong-role-redirect.spec.ts",
+		"specs/student-auth-resilience.spec.ts",
+		"specs/vocab-srs.spec.ts",
+	];
+	assert.deepEqual(
+		specArgs,
+		expectedSmokeSpecs,
+		"apps/e2e/package.json e2e:smoke must list the exact 7 smoke specs",
+	);
+	for (const specRelPath of specArgs) {
+		assert.equal(
+			existsSync(join(repoRoot, "apps/e2e", specRelPath)),
+			true,
+			`e2e:smoke spec missing on disk: apps/e2e/${specRelPath}`,
 		);
 	}
 });

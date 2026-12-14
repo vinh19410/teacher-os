@@ -527,4 +527,307 @@ describe("glm-vocab-image", () => {
 			expect((err as GlmVocabImageError).retryAfterMs).toBe(12_000);
 		}
 	});
+
+	it("invokes globalThis.fetch with globalThis receiver when fetchImpl is omitted across POST, 1301 fallback, redirect, and CDN 404 retry", async () => {
+		const originalFetch = globalThis.fetch;
+		const observedSteps: string[] = [];
+		let postAttempts = 0;
+		let cdnGetAttempts = 0;
+
+		async function strictWorkersFetch(
+			this: unknown,
+			input: RequestInfo | URL,
+			init?: RequestInit,
+		): Promise<Response> {
+			if (this !== globalThis) {
+				throw new TypeError(
+					"Illegal invocation: function called with incorrect `this` reference. See https://developers.cloudflare.com/workers/observability/errors/#illegal-invocation-errors for details.",
+				);
+			}
+			const url = typeof input === "string" ? input : input.toString();
+			observedSteps.push(`${init?.method ?? "GET"} ${url}`);
+			if (url.endsWith("/images/generations")) {
+				postAttempts += 1;
+				if (postAttempts === 1) {
+					return new Response(
+						JSON.stringify({
+							error: { code: "1301", message: "Content filtered" },
+						}),
+						{ status: 400, headers: { "Content-Type": "application/json" } },
+					);
+				}
+				return new Response(
+					JSON.stringify({
+						data: [{ url: "https://sfile.chatglm.cn/generated/apple.png" }],
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			if (url === "https://sfile.chatglm.cn/generated/apple.png") {
+				return new Response(null, {
+					status: 302,
+					headers: { location: "https://cdn.z.ai/generated/apple.png" },
+				});
+			}
+			cdnGetAttempts += 1;
+			if (cdnGetAttempts === 1) {
+				return new Response("Not Found", { status: 404 });
+			}
+			return new Response(PNG_BYTES, {
+				status: 200,
+				headers: {
+					"Content-Type": "image/png",
+					"Content-Length": String(PNG_BYTES.byteLength),
+				},
+			});
+		}
+
+		globalThis.fetch = strictWorkersFetch as typeof fetch;
+		try {
+			const result = await generateGlmVocabImage(
+				{ word: "resilient", translation: "kiên cường" },
+				{ apiKey: "glm-secret", downloadRetryDelaysMs: [0] },
+			);
+			expect(result.contentType).toBe("image/png");
+			expect(result.bytes).toEqual(PNG_BYTES);
+			expect(observedSteps).toEqual([
+				`POST ${GLM_IMAGE_DEFAULT_BASE_URL}/images/generations`,
+				`POST ${GLM_IMAGE_DEFAULT_BASE_URL}/images/generations`,
+				"GET https://sfile.chatglm.cn/generated/apple.png",
+				"GET https://cdn.z.ai/generated/apple.png",
+				"GET https://sfile.chatglm.cn/generated/apple.png",
+				"GET https://cdn.z.ai/generated/apple.png",
+			]);
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
+
+	it("supports explicit globalThis.fetch with globalThis receiver and does not leak opts via this to custom fetchImpl", async () => {
+		const originalFetch = globalThis.fetch;
+
+		async function strictWorkersFetch(
+			this: unknown,
+			input: RequestInfo | URL,
+		): Promise<Response> {
+			if (this !== globalThis) {
+				throw new TypeError(
+					"Illegal invocation: function called with incorrect `this` reference.",
+				);
+			}
+			const url = typeof input === "string" ? input : input.toString();
+			if (url.endsWith("/images/generations")) {
+				return new Response(
+					JSON.stringify({
+						data: [{ url: "https://sfile.chatglm.cn/generated/explicit.png" }],
+					}),
+					{ status: 200 },
+				);
+			}
+			return new Response(PNG_BYTES, {
+				status: 200,
+				headers: { "Content-Type": "image/png" },
+			});
+		}
+
+		globalThis.fetch = strictWorkersFetch as typeof fetch;
+		try {
+			const explicitRes = await generateGlmVocabImage(
+				{ word: "apple" },
+				{ apiKey: "glm-secret", fetchImpl: globalThis.fetch },
+			);
+			expect(explicitRes.contentType).toBe("image/png");
+			expect(explicitRes.bytes).toEqual(PNG_BYTES);
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+
+		const customReceivers: unknown[] = [];
+		async function customFetch(
+			this: unknown,
+			input: RequestInfo | URL,
+		): Promise<Response> {
+			customReceivers.push(this);
+			const url = typeof input === "string" ? input : input.toString();
+			if (url.endsWith("/images/generations")) {
+				return new Response(
+					JSON.stringify({
+						data: [{ url: "https://sfile.chatglm.cn/generated/custom.png" }],
+					}),
+					{ status: 200 },
+				);
+			}
+			return new Response(PNG_BYTES, {
+				status: 200,
+				headers: { "Content-Type": "image/png" },
+			});
+		}
+
+		const customRes = await generateGlmVocabImage(
+			{ word: "apple" },
+			{ apiKey: "glm-secret", fetchImpl: customFetch as typeof fetch },
+		);
+		expect(customRes.bytes).toEqual(PNG_BYTES);
+		expect(customReceivers).toHaveLength(2);
+		for (const receiver of customReceivers) {
+			expect(receiver).toBeUndefined();
+		}
+
+		const boundClient = {
+			receivers: [] as unknown[],
+			async doFetch(input: RequestInfo | URL): Promise<Response> {
+				this.receivers.push(this);
+				const url = typeof input === "string" ? input : input.toString();
+				if (url.endsWith("/images/generations")) {
+					return new Response(
+						JSON.stringify({
+							data: [{ url: "https://sfile.chatglm.cn/generated/bound.png" }],
+						}),
+						{ status: 200 },
+					);
+				}
+				return new Response(PNG_BYTES, {
+					status: 200,
+					headers: { "Content-Type": "image/png" },
+				});
+			},
+		};
+		const boundRes = await generateGlmVocabImage(
+			{ word: "apple" },
+			{
+				apiKey: "glm-secret",
+				fetchImpl: boundClient.doFetch.bind(boundClient) as typeof fetch,
+			},
+		);
+		expect(boundRes.bytes).toEqual(PNG_BYTES);
+		expect(boundClient.receivers).toEqual([boundClient, boundClient]);
+	});
+
+	it("retries CDN 200 HTML/XML or 0-byte stubs, never retries svg+xml, preserves redacted download error, and maps code 1113", async () => {
+		// 1. CDN 200 HTML/XML stub then 0-byte then PNG succeeds
+		let getAttempt = 0;
+		const cdnPropagationFetch: typeof fetch = async (input) => {
+			const url = typeof input === "string" ? input : input.toString();
+			if (url.endsWith("/images/generations")) {
+				return new Response(
+					JSON.stringify({
+						data: [{ url: "https://cdn.bigmodel.cn/image.png?token=secret-t" }],
+					}),
+					{ status: 200 },
+				);
+			}
+			getAttempt += 1;
+			if (getAttempt === 1) {
+				return new Response("<Error><Code>NoSuchKey</Code></Error>", {
+					status: 200,
+					headers: { "Content-Type": "application/xml" },
+				});
+			}
+			if (getAttempt === 2) {
+				return new Response(new Uint8Array(0), {
+					status: 200,
+					headers: { "Content-Type": "image/png" },
+				});
+			}
+			return new Response(PNG_BYTES, {
+				status: 200,
+				headers: { "Content-Type": "image/png" },
+			});
+		};
+		const recovered = await generateGlmVocabImage(
+			{ word: "stub" },
+			{
+				apiKey: "glm-secret",
+				downloadRetryDelaysMs: [0, 0],
+				fetchImpl: cdnPropagationFetch,
+			},
+		);
+		expect(recovered.bytes).toEqual(PNG_BYTES);
+		expect(getAttempt).toBe(3);
+
+		// 2. image/svg+xml is hard-disallowed and never retried
+		let svgGets = 0;
+		const svgFetch: typeof fetch = async (input) => {
+			const url = typeof input === "string" ? input : input.toString();
+			if (url.endsWith("/images/generations")) {
+				return new Response(
+					JSON.stringify({
+						data: [{ url: "https://cdn.z.ai/bad.svg" }],
+					}),
+					{ status: 200 },
+				);
+			}
+			svgGets += 1;
+			return new Response("<svg/>", {
+				status: 200,
+				headers: { "Content-Type": "image/svg+xml" },
+			});
+		};
+		await expect(
+			generateGlmVocabImage(
+				{ word: "svg" },
+				{
+					apiKey: "glm-secret",
+					downloadRetryDelaysMs: [0, 0],
+					fetchImpl: svgFetch,
+				},
+			),
+		).rejects.toBeInstanceOf(GlmVocabImageError);
+		expect(svgGets).toBe(1);
+
+		// 3. Thrown download network error keeps host and redacts query token
+		const networkErrFetch: typeof fetch = async (input) => {
+			const url = typeof input === "string" ? input : input.toString();
+			if (url.endsWith("/images/generations")) {
+				return new Response(
+					JSON.stringify({
+						data: [
+							{ url: "https://sfile.chatglm.cn/a.png?Signature=top-secret" },
+						],
+					}),
+					{ status: 200 },
+				);
+			}
+			throw new TypeError(
+				"fetch failed for https://sfile.chatglm.cn/a.png?Signature=top-secret",
+			);
+		};
+		try {
+			await generateGlmVocabImage(
+				{ word: "net" },
+				{
+					apiKey: "glm-secret",
+					downloadRetryDelaysMs: [],
+					fetchImpl: networkErrFetch,
+				},
+			);
+			expect.unreachable();
+		} catch (err) {
+			expect(err).toBeInstanceOf(GlmVocabImageError);
+			const msg = (err as Error).message;
+			expect(msg).toContain("host=sfile.chatglm.cn");
+			expect(msg).toContain("fetch failed");
+			expect(msg).not.toContain("top-secret");
+		}
+
+		// 4. Error code 1113 (insufficient balance) even on HTTP 400 maps to rate-limited
+		const balance1113Fetch: typeof fetch = async () =>
+			new Response(
+				JSON.stringify({
+					error: {
+						code: "1113",
+						message: "Insufficient balance or no resource package",
+					},
+				}),
+				{ status: 400, headers: { "Content-Type": "application/json" } },
+			);
+		await expect(
+			generateGlmVocabImage(
+				{ word: "quota" },
+				{ apiKey: "glm-secret", fetchImpl: balance1113Fetch },
+			),
+		).rejects.toMatchObject({
+			code: VOCAB_ERROR_CODES.IMAGE_GEN_RATE_LIMITED,
+		});
+	});
 });

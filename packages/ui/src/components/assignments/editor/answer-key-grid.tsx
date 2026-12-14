@@ -199,6 +199,7 @@ export function AnswerKeyGrid({
 	rowIdPrefix,
 	libraryReadingMode = false,
 	libraryMode = false,
+	allowedTypesOverride,
 }: {
 	typeId: string;
 	skill: string;
@@ -234,18 +235,30 @@ export function AnswerKeyGrid({
 	rowIdPrefix?: string;
 	libraryReadingMode?: boolean;
 	libraryMode?: boolean;
+	allowedTypesOverride?: readonly string[];
 }) {
 	const isLibraryMode = libraryMode || libraryReadingMode;
 	// Per-question type: widget của TỪNG hàng key theo `item.type ?? typeId`
 	// (đề trộn dạng) — câu không khai type đi theo dạng đề như cũ.
-	const typeCatalog = isLibraryMode
-		? (isLibrarySkill(skill) ? librarySkillTypes(skill) : LIBRARY_READING_TYPES)
-				.filter((id) => id !== "mcq_many")
-				.map((id) => ({
-					id,
-					label: quizTypeDisplay(id).label,
-				}))
-		: partOf(skill, partId).types;
+	const typeCatalog =
+		allowedTypesOverride && allowedTypesOverride.length > 0
+			? allowedTypesOverride
+					.filter((id) => id !== "mcq_many")
+					.map((id) => ({
+						id,
+						label: quizTypeDisplay(id).label,
+					}))
+			: isLibraryMode
+				? (isLibrarySkill(skill)
+						? librarySkillTypes(skill)
+						: LIBRARY_READING_TYPES
+					)
+						.filter((id) => id !== "mcq_many")
+						.map((id) => ({
+							id,
+							label: quizTypeDisplay(id).label,
+						}))
+				: partOf(skill, partId).types;
 	const rowTypeOf = (item: QuestionItem) => item.type ?? typeId;
 	const effectiveKind = (item: QuestionItem): AnswerKind => {
 		const rowType = rowTypeOf(item);

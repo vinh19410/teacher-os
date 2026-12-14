@@ -22,6 +22,7 @@ export interface HttpErrorOptions {
 	manualSessionCount?: number;
 	overwriteHash?: string;
 	completedDates?: string[];
+	retryAfterSeconds?: number;
 }
 
 export class HttpError extends Error {
@@ -36,6 +37,7 @@ export class HttpError extends Error {
 	readonly manualSessionCount?: number;
 	readonly overwriteHash?: string;
 	readonly completedDates?: string[];
+	readonly retryAfterSeconds?: number;
 
 	constructor(status: number, message: string, options?: HttpErrorOptions) {
 		super(message);
@@ -51,6 +53,7 @@ export class HttpError extends Error {
 		this.manualSessionCount = options?.manualSessionCount;
 		this.overwriteHash = options?.overwriteHash;
 		this.completedDates = options?.completedDates;
+		this.retryAfterSeconds = options?.retryAfterSeconds;
 	}
 }
 

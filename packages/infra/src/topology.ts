@@ -384,3 +384,112 @@ export function resolveCloudflareEmailConfig(input: {
 		attachSendEmailBinding: impl === "cloudflare" || from.length > 0,
 	};
 }
+
+export interface ImageGenInfraConfig {
+	provider: "auto" | "workers-ai" | "glm" | "disabled";
+	workersAiModel: string;
+	workersAiSize: string;
+	workersAiReadingSize: string;
+	glmReadingImageSize: string;
+}
+
+const DEFAULT_WORKERS_AI_IMAGE_MODEL = "@cf/black-forest-labs/flux-2-klein-4b";
+const DEFAULT_WORKERS_AI_IMAGE_SIZE = "1024x1024";
+const DEFAULT_WORKERS_AI_READING_IMAGE_SIZE = "1024x576";
+const DEFAULT_GLM_READING_IMAGE_SIZE = "1728x960";
+
+function validateImageDimensions(opts: {
+	raw: string | undefined;
+	envName: string;
+	fallback: string;
+	min: number;
+	max: number;
+	step: number;
+}): string {
+	const cleaned = (opts.raw ?? "").trim();
+	if (!cleaned) return opts.fallback;
+	const match = /^(\d{3,4})x(\d{3,4})$/i.exec(cleaned);
+	if (!match) {
+		throw new Error(
+			`Invalid ${opts.envName} "${opts.raw}": expected WxH (e.g. ${opts.fallback})`,
+		);
+	}
+	const width = Number(match[1]);
+	const height = Number(match[2]);
+	if (
+		!Number.isInteger(width) ||
+		!Number.isInteger(height) ||
+		width < opts.min ||
+		width > opts.max ||
+		height < opts.min ||
+		height > opts.max ||
+		width % opts.step !== 0 ||
+		height % opts.step !== 0
+	) {
+		throw new Error(
+			`Invalid ${opts.envName} "${opts.raw}": width and height must be multiples of ${opts.step} within ${opts.min}..${opts.max}`,
+		);
+	}
+	return `${width}x${height}`;
+}
+
+/**
+ * Chuẩn hóa biến tạo ảnh AI từ GitHub Actions (`vars.*`) và môi trường Alchemy:
+ * rỗng -> "auto" (ưu tiên GLM khi có `GLM_API_KEY`, fallback Workers AI khi thiếu),
+ * chấp nhận `auto` / `glm` / `workers-ai` / `disabled`, sai -> fail loud.
+ */
+export function resolveImageGenConfig(input: {
+	provider?: string;
+	workersAiModel?: string;
+	workersAiSize?: string;
+	workersAiReadingSize?: string;
+	glmReadingImageSize?: string;
+}): ImageGenInfraConfig {
+	const rawProvider = (input.provider ?? "").trim().toLowerCase();
+	let provider: "auto" | "workers-ai" | "glm" | "disabled";
+	if (!rawProvider || rawProvider === "auto") {
+		provider = "auto";
+	} else if (rawProvider === "glm") {
+		provider = "glm";
+	} else if (rawProvider === "workers-ai") {
+		provider = "workers-ai";
+	} else if (rawProvider === "disabled" || rawProvider === "off") {
+		provider = "disabled";
+	} else {
+		throw new Error(
+			`Invalid IMAGE_GEN_PROVIDER "${input.provider}": expected "auto", "glm", "workers-ai", or "disabled"`,
+		);
+	}
+
+	const workersAiModel =
+		(input.workersAiModel ?? "").trim() || DEFAULT_WORKERS_AI_IMAGE_MODEL;
+
+	return {
+		provider,
+		workersAiModel,
+		workersAiSize: validateImageDimensions({
+			raw: input.workersAiSize,
+			envName: "WORKERS_AI_IMAGE_SIZE",
+			fallback: DEFAULT_WORKERS_AI_IMAGE_SIZE,
+			min: 256,
+			max: 1920,
+			step: 16,
+		}),
+		workersAiReadingSize: validateImageDimensions({
+			raw: input.workersAiReadingSize,
+			envName: "WORKERS_AI_READING_IMAGE_SIZE",
+			fallback: DEFAULT_WORKERS_AI_READING_IMAGE_SIZE,
+			min: 256,
+			max: 1920,
+			step: 16,
+		}),
+		glmReadingImageSize: validateImageDimensions({
+			raw: input.glmReadingImageSize,
+			envName: "GLM_READING_IMAGE_SIZE",
+			fallback: DEFAULT_GLM_READING_IMAGE_SIZE,
+			min: 512,
+			max: 2048,
+			step: 32,
+		}),
+	};
+}

@@ -8,6 +8,8 @@ import {
 	classUpdateSchema,
 	dailyAttendanceResponseSchema,
 	normalizeClassLevel,
+	resolveStudentQuizLevel,
+	sanitizeStudentDisplayTitle,
 	studentAssignmentSchema,
 	studentClassSchema,
 } from "./contracts";
@@ -233,5 +235,57 @@ describe("class status contracts (#694)", () => {
 			classType: "communication",
 		});
 		expect(parsedAssignment.classType).toBe("communication");
+	});
+
+	test("LMS-FB-28: resolveStudentQuizLevel và sanitizeStudentDisplayTitle lọc nhãn IELTS First Step & tiền tố nội bộ cho lớp Giao tiếp", () => {
+		// Lớp Giao tiếp (classTypeUsesBand === false): ẩn hoàn toàn level IELTS
+		expect(resolveStudentQuizLevel("IELTS First Step", "communication")).toBe(
+			undefined,
+		);
+		expect(resolveStudentQuizLevel("IELTS Foundation", "communication")).toBe(
+			undefined,
+		);
+		// Lớp IELTS (classTypeUsesBand === true): giữ nguyên level
+		expect(resolveStudentQuizLevel("IELTS First Step", "ielts")).toBe(
+			"IELTS First Step",
+		);
+		expect(resolveStudentQuizLevel("  IELTS 5.5  ", undefined)).toBe(
+			"IELTS 5.5",
+		);
+		expect(resolveStudentQuizLevel("   ", "ielts")).toBe(undefined);
+
+		// Sanitize tiêu đề bài tập / study pack cho lớp Giao tiếp
+		expect(
+			sanitizeStudentDisplayTitle(
+				"First Step/GT2 — Self Study Plan (15 phút/ngày)",
+				"communication",
+			),
+		).toBe("Self Study Plan (15 phút/ngày)");
+		expect(
+			sanitizeStudentDisplayTitle(
+				"Course Foun/GT1 — Self Study Plan (15 phút/ngày)",
+				"communication",
+			),
+		).toBe("Self Study Plan (15 phút/ngày)");
+		expect(
+			sanitizeStudentDisplayTitle(
+				"syspackitem-abc123 — Buổi 2: Do you speak English?",
+				"communication",
+			),
+		).toBe("Buổi 2: Do you speak English?");
+		expect(
+			sanitizeStudentDisplayTitle("syspackitem-only", "communication"),
+		).toBe("Self Study Plan");
+
+		// Lớp IELTS vẫn giữ tiền tố gói IELTS, nhưng vẫn ẩn mã máy syspackitem-*
+		expect(
+			sanitizeStudentDisplayTitle(
+				"First Step/GT2 — Self Study Plan (15 phút/ngày)",
+				"ielts",
+			),
+		).toBe("First Step/GT2 — Self Study Plan (15 phút/ngày)");
+		expect(
+			sanitizeStudentDisplayTitle("syspackitem-xyz — Reading 1", "ielts"),
+		).toBe("Reading 1");
 	});
 });

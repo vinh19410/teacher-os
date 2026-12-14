@@ -22,12 +22,17 @@ import {
 	type QuizExplanationPartInput,
 } from "./generator";
 import {
+	buildQuestionGroundingSegments,
 	containsForbiddenUrlOrDomain,
 	decodeHtmlEntities,
 	extractCanonicalPlainText,
 	groundPartExplanations,
 	sanitizeExplanationText,
 } from "./grounding";
+import {
+	deriveExplanationRefs,
+	isVietnameseExplanation,
+} from "./library-explanation";
 
 /** Timeout mỗi lượt poll ngắn ở GET để không làm chậm trang xem bài. */
 export const EXPLANATION_POLL_TIMEOUT_MS = 5_000;
@@ -82,6 +87,30 @@ export interface ResolveAttemptExplanationsResult {
 
 function hasUsableExplanation(value: string | undefined): value is string {
 	return typeof value === "string" && !isEmptyRichText(value);
+}
+
+const SOURCE_HINT_MAX_LENGTH = 1_000;
+
+function isLibraryPart(
+	part: Pick<ExplanationPartSource, "libraryRef">,
+): boolean {
+	return Boolean(part.libraryRef?.trim());
+}
+
+/** Đoạn trích tiếng Anh đi kèm đề thư viện, gửi cho AI làm gợi ý vị trí. */
+function sourceHintOf(
+	part: Pick<ExplanationPartSource, "libraryRef">,
+	question: AssignmentQuestion,
+): string | undefined {
+	const stored = question.explanation;
+	if (
+		!isLibraryPart(part) ||
+		!hasUsableExplanation(stored) ||
+		isVietnameseExplanation(stored)
+	) {
+		return undefined;
+	}
+	return extractCanonicalPlainText(stored).slice(0, SOURCE_HINT_MAX_LENGTH);
 }
 
 /**
@@ -139,51 +168,6 @@ async function sha256Hex(payload: string): Promise<string> {
 }
 
 /**
- * Giữ nguyên bộ băm `v: 2` dùng `htmlToPlainText` cũ để fallback đọc lại cache
- * cho giao diện giáo viên (`triggerIfMissing: false`) không bị mất dữ liệu sau deploy.
- */
-async function computeLegacyV2ContentHash(
-	part: Pick<
-		ExplanationPartSource,
-		| "skill"
-		| "type"
-		| "intro"
-		| "passage"
-		| "transcript"
-		| "optionBank"
-		| "groups"
-		| "questions"
-	>,
-	missingIndices: readonly number[],
-): Promise<string> {
-	const payload = JSON.stringify({
-		v: 2,
-		skill: part.skill,
-		type: part.type,
-		intro: htmlToPlainText(part.intro),
-		passage: htmlToPlainText(part.passage),
-		transcript: htmlToPlainText(part.transcript),
-		optionBank: part.optionBank,
-		groups: (part.groups ?? []).map((group) => ({
-			startIndex: group.startIndex,
-			count: group.count,
-			type: group.type,
-			instruction: htmlToPlainText(group.instruction),
-			optionBank: group.optionBank,
-		})),
-		missingIndices,
-		questions: part.questions.map((q) => ({
-			stem: htmlToPlainText(q.stem),
-			opts: q.opts,
-			answer: q.answer,
-			alts: q.alts,
-			type: q.type ?? null,
-		})),
-	});
-	return sha256Hex(payload);
-}
-
-/**
  * Băm nội dung chuẩn hóa của part (không bao gồm `note` nội bộ, đáp án học
  * viên hay `title` wrapper để bản clone giữa các tổ chức vẫn dùng chung cache)
  * để tự khớp phiên bản khi nội dung đề được chỉnh sửa.
@@ -199,6 +183,7 @@ export async function computePartContentHash(
 		| "optionBank"
 		| "groups"
 		| "questions"
+		| "libraryRef"
 	>,
 	missingIndices: readonly number[],
 ): Promise<string> {
@@ -224,6 +209,8 @@ export async function computePartContentHash(
 			answer: q.answer,
 			alts: q.alts,
 			type: q.type ?? null,
+			// `undefined` bị JSON bỏ qua nên hash của đề không có gợi ý giữ nguyên.
+			sourceHint: sourceHintOf(part, q),
 		})),
 	});
 	return sha256Hex(payload);
@@ -501,27 +488,6 @@ async function finalizeProcessingRow(
 	return { state: "failed", failedUpdatedAt: fresh?.updatedAt ?? now };
 }
 
-async function loadLegacyV2ReadyExplanations(
-	db: Db,
-	part: ExplanationPartSource,
-	canonicalScopeKey: string,
-	missingIndices: readonly number[],
-): Promise<Record<string, GeneratedQuestionExplanation> | null> {
-	const legacyHash = await computeLegacyV2ContentHash(part, missingIndices);
-	const canonicalRow = await loadCacheRow(db, canonicalScopeKey, legacyHash);
-	if (canonicalRow?.status === "ready") {
-		return parseCachedExplanations(canonicalRow.explanationsJson);
-	}
-	const rawRef = part.libraryRef?.trim() ?? "";
-	if (rawRef && rawRef !== canonicalScopeKey) {
-		const supersededRow = await loadCacheRow(db, rawRef, legacyHash);
-		if (supersededRow?.status === "ready") {
-			return parseCachedExplanations(supersededRow.explanationsJson);
-		}
-	}
-	return null;
-}
-
 function applyCachedExplanations(
 	questions: ResolvedExplanationQuestion[],
 	offset: number,
@@ -547,8 +513,53 @@ function applyCachedExplanations(
 }
 
 /**
+ * Đề thư viện: giải thích lưu sẵn được highlight bằng chính câu trích của nó.
+ * Đoạn tiếng Anh bị gỡ ra để AI viết lại chỉ quay về khi không có kết quả AI
+ * và không còn job nào đang chạy.
+ */
+function applySourceExplanations(
+	questions: ResolvedExplanationQuestion[],
+	entry: {
+		part: ExplanationPartSource;
+		offset: number;
+		missingIndices: readonly number[];
+	},
+	replaced: ReadonlyMap<number, string>,
+	generating: boolean,
+	stripPassageTranscriptRefs: boolean,
+): void {
+	const { part, offset, missingIndices } = entry;
+	if (!isLibraryPart(part)) return;
+	part.questions.forEach((_, localIndex) => {
+		const globalIndex = offset + localIndex;
+		const existing = questions[globalIndex];
+		if (!existing) return;
+		let explanation = existing.explanation;
+		if (missingIndices.includes(localIndex)) {
+			if (generating || hasUsableExplanation(explanation)) return;
+			explanation = replaced.get(globalIndex);
+		}
+		if (!hasUsableExplanation(explanation)) return;
+		const refs = deriveExplanationRefs(explanation, {
+			skill: part.skill,
+			passage: part.passage,
+			transcript: part.transcript,
+			questionSegments: buildQuestionGroundingSegments(part, localIndex),
+		}).filter(
+			(ref) => !stripPassageTranscriptRefs || ref.source === "question",
+		);
+		questions[globalIndex] = {
+			...existing,
+			explanation,
+			...(refs.length > 0 ? { explanationRefs: refs } : {}),
+		};
+	});
+}
+
+/**
  * Ghép giải thích cho một attempt sau nộp:
- * 1. Giữ nguyên mọi `explanation` thủ công (snapshot hoặc từ đề hiện hành nếu snapshot khớp).
+ * 1. Giữ `explanation` thủ công (snapshot, rồi đề hiện hành nếu snapshot khớp).
+ *    Với đề thư viện chỉ giữ bản tiếng Việt; đoạn trích tiếng Anh được AI viết lại.
  * 2. Với từng part còn câu thiếu giải thích (và hợp lệ cho AI): đọc cache
  *    `(scopeKey, contentHash)`.
  * 3. Nếu đang `processing` → poll ngắn; nếu `ready` → ghép ngay; nếu chưa có
@@ -571,16 +582,22 @@ export async function resolveAttemptExplanations(
 		return { questions: input.snapshotQuestions };
 	}
 
+	const fromLibrary = input.parts.flatMap((part) =>
+		part.questions.map(() => isLibraryPart(part)),
+	);
+	/** Đoạn tiếng Anh của đề thư viện đã gỡ khỏi `merged`, theo chỉ số câu. */
+	const replaced = new Map<number, string>();
 	const merged: ResolvedExplanationQuestion[] = input.snapshotQuestions.map(
 		(question, index) => {
-			if (hasUsableExplanation(question.explanation)) {
-				return question;
-			}
-			const currentExplanation = currentFlat[index]?.explanation;
-			if (hasUsableExplanation(currentExplanation)) {
-				return { ...question, explanation: currentExplanation };
-			}
-			const { explanation: _empty, ...rest } = question;
+			const { explanation: own, ...rest } = question;
+			const candidates = [own, currentFlat[index]?.explanation].filter(
+				hasUsableExplanation,
+			);
+			const kept = fromLibrary[index]
+				? candidates.find(isVietnameseExplanation)
+				: candidates[0];
+			if (kept !== undefined) return { ...rest, explanation: kept };
+			if (candidates[0] !== undefined) replaced.set(index, candidates[0]);
 			return rest;
 		},
 	);
@@ -663,23 +680,6 @@ export async function resolveAttemptExplanations(
 						};
 					}
 					if (finalized.state === "processing") {
-						if (!input.triggerIfMissing) {
-							const legacy = await loadLegacyV2ReadyExplanations(
-								db,
-								part,
-								scopeKey,
-								missingIndices,
-							);
-							if (legacy) {
-								return {
-									partIndex,
-									offset: partOffset,
-									missingIndices,
-									explanations: legacy,
-									generating: false,
-								};
-							}
-						}
 						return {
 							partIndex,
 							offset: partOffset,
@@ -690,24 +690,6 @@ export async function resolveAttemptExplanations(
 					}
 					failedUpdatedAt = finalized.failedUpdatedAt;
 					row = await loadCacheRow(db, scopeKey, contentHash);
-				}
-
-				if (!input.triggerIfMissing) {
-					const legacy = await loadLegacyV2ReadyExplanations(
-						db,
-						part,
-						scopeKey,
-						missingIndices,
-					);
-					if (legacy) {
-						return {
-							partIndex,
-							offset: partOffset,
-							missingIndices,
-							explanations: legacy,
-							generating: false,
-						};
-					}
 				}
 
 				const canRetryFailed =
@@ -777,6 +759,7 @@ export async function resolveAttemptExplanations(
 								opts: q.opts,
 								answer: q.answer,
 								alts: q.alts,
+								sourceHint: sourceHintOf(part, q),
 							})),
 							missingIndices,
 						};
@@ -832,13 +815,23 @@ export async function resolveAttemptExplanations(
 	);
 
 	let anyGenerating = false;
-	for (const outcome of outcomes) {
+	for (const [position, outcome] of outcomes.entries()) {
 		if (outcome.explanations) {
 			applyCachedExplanations(
 				merged,
 				outcome.offset,
 				outcome.missingIndices,
 				outcome.explanations,
+				isMultiPart && outcome.partIndex > 0,
+			);
+		}
+		const entry = partEntries[position];
+		if (entry) {
+			applySourceExplanations(
+				merged,
+				entry,
+				replaced,
+				outcome.generating,
 				isMultiPart && outcome.partIndex > 0,
 			);
 		}

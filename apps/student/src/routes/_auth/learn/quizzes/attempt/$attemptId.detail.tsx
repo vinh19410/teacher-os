@@ -1,4 +1,9 @@
-import { createFileRoute, Link, redirect } from "@tanstack/react-router";
+import {
+	createFileRoute,
+	Link,
+	redirect,
+	useRouterState,
+} from "@tanstack/react-router";
 import type { QuizAttemptDetail, QuizVerdict } from "@teacher-os/api/contracts";
 import { buildQuizPartsFromGroups } from "@teacher-os/api/lib/quiz-parts";
 import {
@@ -15,6 +20,12 @@ import {
 } from "@teacher-os/ui/components/back-button";
 import { buttonVariants } from "@teacher-os/ui/components/button";
 import { EssayWithHighlights } from "@teacher-os/ui/components/quiz/essay-with-highlights";
+import {
+	QuickDictionaryPopover,
+	type QuickDictionaryPopoverRequest,
+	QuickDictionaryStatusControl,
+	resolveQuickDictionaryPolicy,
+} from "@teacher-os/ui/components/quiz/quick-dictionary-popover";
 import { QuizNavigator } from "@teacher-os/ui/components/quiz/quiz-navigator";
 import { QuizPaper } from "@teacher-os/ui/components/quiz/quiz-paper";
 import { scrollToQuestion } from "@teacher-os/ui/components/quiz/quiz-question-item";
@@ -24,6 +35,10 @@ import {
 } from "@teacher-os/ui/components/quiz/quiz-reading-layout";
 import { QUIZ_EXPLANATION_LOADING_LABEL } from "@teacher-os/ui/components/quiz/quiz-review-item";
 import { ShadowingLessonWorkspace } from "@teacher-os/ui/components/quiz/shadowing-lesson-workspace";
+import {
+	StudyAnnotationProvider,
+	StudyAnnotationToolbar,
+} from "@teacher-os/ui/components/quiz/study-annotation-context";
 import { ThemeToggle } from "@teacher-os/ui/components/theme-toggle";
 import {
 	type ActiveEvidenceFocus,
@@ -38,7 +53,18 @@ import { AttemptReviewError } from "@/components/quiz/attempt-review-error";
 import { QuizRoutePending } from "@/components/quiz/quiz-route-pending";
 import { cn } from "@/lib/cn";
 import { isHttpError, studentQueryClient } from "@/lib/query-client";
-import { useReadingAnnotationsStorage } from "@/lib/reading-annotations-store";
+import {
+	type QuizRuntimeExitTarget,
+	resolveQuizExitLabel,
+	resolveQuizExitTarget,
+	sanitizeReturnTo,
+	splitInternalReturnTo,
+} from "@/lib/quiz-exit-target";
+import { useStudyAnnotationsStorage } from "@/lib/reading-annotations-store";
+import {
+	lookupStudentDictionary,
+	resolveStudentDictionaryAudioUrl,
+} from "@/lib/repos/dictionary";
 import {
 	attemptDetailQueryOptions,
 	type QuizTakeSource,
@@ -59,12 +85,90 @@ function attemptTakeSource(
 }
 
 function AttemptDetailRoutePending() {
-	return <QuizRoutePending label="Đang tải chi tiết bài làm…" exitTo="/" />;
+	const returnTo = useRouterState({
+		select: (s) => (s.location.search as Record<string, unknown>)?.returnTo,
+	});
+	return (
+		<QuizRoutePending
+			label="Đang tải chi tiết bài làm…"
+			exitTarget={resolveQuizExitTarget({
+				sourceKind: "assignment",
+				returnTo,
+			})}
+		/>
+	);
+}
+
+function AttemptDetailExitLink({ target }: { target: QuizRuntimeExitTarget }) {
+	const label = resolveQuizExitLabel(target);
+	const className = cn(
+		buttonVariants({ variant: "ghost" }),
+		"min-h-10 shrink-0 px-2.5 focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none focus-visible:ring-0 sm:min-h-9 sm:px-3",
+	);
+
+	if (target.to === "/practice/$skill") {
+		return (
+			<Link
+				to="/practice/$skill"
+				params={target.params}
+				data-testid="attempt-detail-exit-link"
+				className={className}
+			>
+				{label}
+			</Link>
+		);
+	}
+	if (target.to === "/practice") {
+		return (
+			<Link
+				to="/practice"
+				data-testid="attempt-detail-exit-link"
+				className={className}
+			>
+				{label}
+			</Link>
+		);
+	}
+	if (target.to === "/classes/$classId") {
+		return (
+			<Link
+				to="/classes/$classId"
+				params={target.params}
+				search={target.search}
+				data-testid="attempt-detail-exit-link"
+				className={className}
+			>
+				{label}
+			</Link>
+		);
+	}
+	if (target.to === "returnTo") {
+		const { pathname, search } = splitInternalReturnTo(target.href);
+		return (
+			<Link
+				to={pathname as "/"}
+				search={search as never}
+				data-testid="attempt-detail-exit-link"
+				className={className}
+			>
+				{label}
+			</Link>
+		);
+	}
+	return (
+		<Link to="/" data-testid="attempt-detail-exit-link" className={className}>
+			{label}
+		</Link>
+	);
 }
 
 export const Route = createFileRoute(
 	"/_auth/learn/quizzes/attempt/$attemptId/detail",
 )({
+	validateSearch: (search: Record<string, unknown>): { returnTo?: string } => {
+		const safe = sanitizeReturnTo(search.returnTo);
+		return safe ? { returnTo: safe } : {};
+	},
 	pendingMs: 0,
 	pendingMinMs: 0,
 	pendingComponent: AttemptDetailRoutePending,
@@ -98,6 +202,7 @@ export const Route = createFileRoute(
 
 function AttemptDetailPage() {
 	const { attemptId } = Route.useParams();
+	const { returnTo } = Route.useSearch();
 	const attemptQuery = useAttemptDetail(attemptId);
 	const attempt = attemptQuery.data;
 
@@ -111,12 +216,20 @@ function AttemptDetailPage() {
 	if (attemptQuery.isPending || !attempt) {
 		return <AttemptDetailRoutePending />;
 	}
-	return <AttemptDetailScreen key={attempt.id} attempt={attempt} />;
+	return (
+		<AttemptDetailScreen
+			key={attempt.id}
+			attempt={attempt}
+			returnTo={returnTo}
+		/>
+	);
 }
 
 function ShadowingDetailBody({
 	attempt,
 	quizData,
+	exitTarget,
+	returnTo,
 	audioSrc,
 	audioLoading,
 	audioError,
@@ -124,6 +237,8 @@ function ShadowingDetailBody({
 }: {
 	attempt: QuizAttemptDetail;
 	quizData: NonNullable<ReturnType<typeof useStudentQuizDetail>["data"]>;
+	exitTarget: QuizRuntimeExitTarget;
+	returnTo?: string;
 	audioSrc: string | null;
 	audioLoading: boolean;
 	audioError: boolean;
@@ -150,18 +265,11 @@ function ShadowingDetailBody({
 		<div className="flex min-h-svh flex-col bg-muted/30">
 			<header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-border border-b bg-background/95 px-2 backdrop-blur sm:gap-3 sm:px-4">
 				<div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
-					<Link
-						to="/"
-						className={cn(
-							buttonVariants({ variant: "ghost" }),
-							"min-h-10 shrink-0 px-2.5 focus-visible:shadow-[var(--focus-ring)] focus-visible:ring-0 sm:min-h-9 sm:px-3",
-						)}
-					>
-						Thoát
-					</Link>
+					<AttemptDetailExitLink target={exitTarget} />
 					<Link
 						to="/learn/quizzes/attempt/$attemptId"
 						params={{ attemptId: attempt.id }}
+						search={returnTo ? { returnTo } : undefined}
 						aria-label="Quay lại trang kết quả"
 						className={backButtonVariants({ size: "compact" })}
 					>
@@ -202,14 +310,33 @@ function ShadowingDetailBody({
 
 export function AttemptDetailScreen({
 	attempt,
+	returnTo,
 }: {
 	attempt: QuizAttemptDetail;
+	returnTo?: string;
 }) {
 	const quizQuery = useStudentQuizDetail(attemptTakeSource(attempt));
 	const [currentQuestion, setCurrentQuestion] = useState<number | null>(null);
 	const [activeEvidence, setActiveEvidence] =
 		useState<ActiveEvidenceFocus | null>(null);
 	const evidenceSeqRef = useRef(0);
+	const [dictionaryRequest, setDictionaryRequest] =
+		useState<QuickDictionaryPopoverRequest | null>(null);
+	const dictionarySeqRef = useRef(0);
+	const handleLookupDictionaryWord = useCallback(
+		(word: string, anchorRect?: DOMRect | null) => {
+			dictionarySeqRef.current += 1;
+			setDictionaryRequest({
+				word,
+				anchorRect: anchorRect ?? null,
+				seq: dictionarySeqRef.current,
+			});
+		},
+		[],
+	);
+	const handleCloseDictionary = useCallback(() => {
+		setDictionaryRequest(null);
+	}, []);
 
 	const handleFocusEvidence = useCallback(
 		(focus: Omit<ActiveEvidenceFocus, "scrollSeq">) => {
@@ -317,9 +444,8 @@ export function AttemptDetailScreen({
 		[attempt.questions],
 	);
 
-	const [readingAnnotations] = useReadingAnnotationsStorage(
+	const studyAnnotations = useStudyAnnotationsStorage(
 		quizQuery.data ? attempt.id : null,
-		quizQuery.data?.passage ?? "",
 	);
 
 	// Snapshot-first: ưu tiên type trong câu hỏi + attempt.type trước chrome hiện tại.
@@ -332,12 +458,21 @@ export function AttemptDetailScreen({
 		return <AttemptDetailRoutePending />;
 	}
 
+	const exitTarget = resolveQuizExitTarget({
+		sourceKind: attempt.practice ? "practice" : "assignment",
+		skill: attempt.skill,
+		classId: quizQuery.data.classId,
+		returnTo,
+	});
+
 	if (isShadowing) {
 		return (
 			<ShadowingDetailBody
 				key={attempt.id}
 				attempt={attempt}
 				quizData={quizQuery.data}
+				exitTarget={exitTarget}
+				returnTo={returnTo}
 				audioSrc={audioSrc}
 				audioLoading={audioLoading}
 				audioError={audioError}
@@ -432,22 +567,98 @@ export function AttemptDetailScreen({
 				<span>{QUIZ_EXPLANATION_LOADING_LABEL}</span>
 			</div>
 		) : null;
+	const enableStudyAnnotations =
+		quizQuery.data.skill === "reading" || quizQuery.data.skill === "listening";
+	const dictionaryPolicy = resolveQuickDictionaryPolicy({ mode: "review" });
+	const detailBody = splitPane ? (
+		<QuizReadingSplitLayout
+			passage={quizQuery.data.passage}
+			illustrationUrl={
+				shouldShowReadingIllustration({
+					skill: quizQuery.data.skill,
+					type: quizQuery.data.type,
+					questions: quizQuery.data.questions,
+					imageUrl: quizQuery.data.imageUrl,
+				})
+					? quizQuery.data.imageUrl
+					: undefined
+			}
+			illustrationAlt={
+				quizQuery.data.title
+					? `Hình minh hoạ ${quizQuery.data.title}`
+					: "Hình minh hoạ bài đọc"
+			}
+			navigator={navigator}
+			evidenceHighlights={passageTargets}
+			activeEvidence={activeEvidence}
+			onSelectEvidenceQuestion={handleSelectEvidenceQuestion}
+		>
+			<div className="mx-auto w-full max-w-[720px]">
+				{explanationBanner}
+				<QuizPaper
+					detail={quizQuery.data}
+					parts={parts}
+					answers={reviewAnswers}
+					onAnswer={() => undefined}
+					currentQuestion={currentQuestion}
+					mode="review"
+					review={review}
+					hidePassage
+					audioSrc={audioSrc}
+					audioLoading={audioLoading}
+					audioError={audioError}
+					audioCrossOrigin="use-credentials"
+					onAudioError={onAudioError}
+					onAudioRetry={retryAudio}
+					transcript={attempt.transcript}
+					activeEvidence={activeEvidence}
+					onFocusEvidence={handleFocusEvidence}
+					onSelectEvidenceQuestion={handleSelectEvidenceQuestion}
+					passageEvidenceTargets={passageTargets}
+					transcriptEvidenceTargets={transcriptTargets}
+				/>
+				{hybridReviewSection}
+			</div>
+		</QuizReadingSplitLayout>
+	) : (
+		<>
+			<main className="mx-auto w-full max-w-[720px] flex-1 px-4 py-6">
+				{explanationBanner}
+				<QuizPaper
+					detail={quizQuery.data}
+					parts={parts}
+					answers={reviewAnswers}
+					onAnswer={() => undefined}
+					currentQuestion={currentQuestion}
+					mode="review"
+					review={review}
+					audioSrc={audioSrc}
+					audioLoading={audioLoading}
+					audioError={audioError}
+					audioCrossOrigin="use-credentials"
+					onAudioError={onAudioError}
+					onAudioRetry={retryAudio}
+					transcript={attempt.transcript}
+					activeEvidence={activeEvidence}
+					onFocusEvidence={handleFocusEvidence}
+					onSelectEvidenceQuestion={handleSelectEvidenceQuestion}
+					passageEvidenceTargets={passageTargets}
+					transcriptEvidenceTargets={transcriptTargets}
+				/>
+				{hybridReviewSection}
+			</main>
+			{navigator}
+		</>
+	);
 	return (
 		<div className="flex min-h-svh flex-col bg-muted/30">
 			<header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-border border-b bg-background/95 px-2 backdrop-blur sm:gap-3 sm:px-4">
 				<div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
-					<Link
-						to="/"
-						className={cn(
-							buttonVariants({ variant: "ghost" }),
-							"min-h-10 shrink-0 px-2.5 focus-visible:shadow-[var(--focus-ring)] focus-visible:ring-0 sm:min-h-9 sm:px-3",
-						)}
-					>
-						Thoát
-					</Link>
+					<AttemptDetailExitLink target={exitTarget} />
 					<Link
 						to="/learn/quizzes/attempt/$attemptId"
 						params={{ attemptId: attempt.id }}
+						search={returnTo ? { returnTo } : undefined}
 						aria-label="Quay lại trang kết quả"
 						className={backButtonVariants({ size: "compact" })}
 					>
@@ -459,86 +670,32 @@ export function AttemptDetailScreen({
 					</h1>
 				</div>
 			</header>
-			{splitPane ? (
-				<QuizReadingSplitLayout
-					passage={quizQuery.data.passage}
-					illustrationUrl={
-						shouldShowReadingIllustration({
-							skill: quizQuery.data.skill,
-							type: quizQuery.data.type,
-							questions: quizQuery.data.questions,
-							imageUrl: quizQuery.data.imageUrl,
-						})
-							? quizQuery.data.imageUrl
-							: undefined
-					}
-					illustrationAlt={
-						quizQuery.data.title
-							? `Hình minh hoạ ${quizQuery.data.title}`
-							: "Hình minh hoạ bài đọc"
-					}
-					navigator={navigator}
-					annotations={{ mode: "readonly", items: readingAnnotations }}
-					evidenceHighlights={passageTargets}
-					activeEvidence={activeEvidence}
-					onSelectEvidenceQuestion={handleSelectEvidenceQuestion}
+			{enableStudyAnnotations ? (
+				<StudyAnnotationProvider
+					mode="readonly"
+					getSurfaceItems={studyAnnotations.getSurfaceItems}
+					totalCount={studyAnnotations.totalCount}
+					dictionaryPolicy={dictionaryPolicy}
+					onLookupWord={handleLookupDictionaryWord}
 				>
-					<div className="mx-auto w-full max-w-[720px]">
-						{explanationBanner}
-						<QuizPaper
-							detail={quizQuery.data}
-							parts={parts}
-							answers={reviewAnswers}
-							onAnswer={() => undefined}
-							currentQuestion={currentQuestion}
-							mode="review"
-							review={review}
-							hidePassage
-							audioSrc={audioSrc}
-							audioLoading={audioLoading}
-							audioError={audioError}
-							audioCrossOrigin="use-credentials"
-							onAudioError={onAudioError}
-							onAudioRetry={retryAudio}
-							transcript={attempt.transcript}
-							activeEvidence={activeEvidence}
-							onFocusEvidence={handleFocusEvidence}
-							onSelectEvidenceQuestion={handleSelectEvidenceQuestion}
-							passageEvidenceTargets={passageTargets}
-							transcriptEvidenceTargets={transcriptTargets}
-						/>
-						{hybridReviewSection}
-					</div>
-				</QuizReadingSplitLayout>
+					<StudyAnnotationToolbar
+						rightSlot={
+							<QuickDictionaryStatusControl
+								policy={dictionaryPolicy}
+								onLookupWord={handleLookupDictionaryWord}
+							/>
+						}
+					/>
+					{detailBody}
+					<QuickDictionaryPopover
+						request={dictionaryRequest}
+						onClose={handleCloseDictionary}
+						lookupWord={lookupStudentDictionary}
+						resolveAudioUrl={resolveStudentDictionaryAudioUrl}
+					/>
+				</StudyAnnotationProvider>
 			) : (
-				<>
-					<main className="mx-auto w-full max-w-[720px] flex-1 px-4 py-6">
-						{explanationBanner}
-						<QuizPaper
-							detail={quizQuery.data}
-							parts={parts}
-							answers={reviewAnswers}
-							onAnswer={() => undefined}
-							currentQuestion={currentQuestion}
-							mode="review"
-							review={review}
-							audioSrc={audioSrc}
-							audioLoading={audioLoading}
-							audioError={audioError}
-							audioCrossOrigin="use-credentials"
-							onAudioError={onAudioError}
-							onAudioRetry={retryAudio}
-							transcript={attempt.transcript}
-							activeEvidence={activeEvidence}
-							onFocusEvidence={handleFocusEvidence}
-							onSelectEvidenceQuestion={handleSelectEvidenceQuestion}
-							passageEvidenceTargets={passageTargets}
-							transcriptEvidenceTargets={transcriptTargets}
-						/>
-						{hybridReviewSection}
-					</main>
-					{navigator}
-				</>
+				detailBody
 			)}
 		</div>
 	);

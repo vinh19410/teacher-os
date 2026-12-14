@@ -11,7 +11,10 @@ import {
 	extendedAnswerChoices,
 	isExternalAssignmentImageUrl,
 	isImageBasedType,
+	LIBRARY_GROUP_MAX,
 	LIBRARY_OPTION_BANK_MAX,
+	type LibraryQuestionGroup,
+	libraryQuestionGroupSchema,
 	mcqOptionsIssue,
 	optionBankKindFor,
 } from "./contracts";
@@ -302,27 +305,14 @@ export function librarySkillTypes(skill: LibrarySkill): readonly string[] {
 	return skill === "reading" ? LIBRARY_READING_TYPES : LIBRARY_LISTENING_TYPES;
 }
 
-/** Upsert một slot part. Câu hỏi/optionBank/imageUrl tái dùng schema của
- * ngân hàng assignment — không nhân bản rule. `audioName` do route set sau
- * khi upload R2 (client không tự khai key). */
-export const LIBRARY_GROUP_MAX = 20;
-export const libraryQuestionGroupSchema = z
-	.object({
-		id: z.string().trim().min(1).max(40),
-		type: z.string().trim().min(1).max(20),
-		instruction: richTextField(5000),
-		startIndex: z.number().int().min(0),
-		count: z.number().int().min(1).max(40),
-		optionBank: z
-			.array(z.string().trim().min(1).max(200))
-			.max(LIBRARY_OPTION_BANK_MAX)
-			.default([]),
-		answersInline: z.boolean().default(false),
-		splitContent: z.boolean().default(false),
-		dragDrop: z.boolean().default(false),
-	})
-	.strict();
-export type LibraryQuestionGroup = z.infer<typeof libraryQuestionGroupSchema>;
+/** Upsert một slot part. Câu hỏi/optionBank/imageUrl/groups tái dùng schema
+ * từ `contracts.ts` — một nguồn sự thật. `audioName` do route set sau khi
+ * upload R2 (client không tự khai key). */
+export {
+	LIBRARY_GROUP_MAX,
+	type LibraryQuestionGroup,
+	libraryQuestionGroupSchema,
+};
 
 /** Validate `opts` bounds and `answer` membership for single-choice MCQ (`mcq4`/`mcq3`). */
 function mcqQuestionIssues(

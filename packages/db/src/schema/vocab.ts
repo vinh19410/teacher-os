@@ -105,6 +105,8 @@ export const vocabDeck = sqliteTable(
  * - `imageUrl` chỉ được ghi bởi luồng clone từ `vocab_library_word.pictureUrl`
  *   (URL CDN được allowlist), KHÔNG bao giờ nhận trực tiếp từ input của giáo viên/client.
  * - `synonyms` lưu chuỗi JSON array các từ đồng nghĩa đã chuẩn hoá (hoặc null khi rỗng).
+ * - `paraphrasePairs` lưu chuỗi JSON array các cặp paraphrase `{ source, target, note? }[]`
+ *   đã chuẩn hoá (hoặc null khi rỗng).
  * - Khi cả `audioKey` và `audioUrl` đều null, minigame `listeningChoice` tự động không eligible.
  */
 export const vocabWord = sqliteTable(
@@ -128,6 +130,7 @@ export const vocabWord = sqliteTable(
 		imageKey: text("image_key"),
 		imageUrl: text("image_url"),
 		synonyms: text("synonyms"),
+		paraphrasePairs: text("paraphrase_pairs"),
 		sortOrder: integer("sort_order").notNull().default(0),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)

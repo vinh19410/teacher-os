@@ -16,7 +16,8 @@ import { Route as RegisterRouteImport } from './routes/register'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as AuthIndexRouteImport } from './routes/_auth/index'
 import { Route as AuthZoomRouteImport } from './routes/_auth/zoom'
-import { Route as AuthLibraryPacksRouteImport } from './routes/_auth/library/packs'
+import { Route as AuthLibraryPacksIndexRouteImport } from './routes/_auth/library/packs/index'
+import { Route as AuthLibraryPacksPackIdRouteImport } from './routes/_auth/library/packs/$packId'
 import { Route as AuthLibraryTestsIndexRouteImport } from './routes/_auth/library/tests/index'
 import { Route as AuthLibraryTestsTestIdRouteImport } from './routes/_auth/library/tests/$testId'
 import { Route as AuthLibraryTestsNewRouteImport } from './routes/_auth/library/tests/new'
@@ -55,9 +56,14 @@ const AuthZoomRoute = AuthZoomRouteImport.update({
   path: '/zoom',
   getParentRoute: () => AuthRouteRoute,
 } as any)
-const AuthLibraryPacksRoute = AuthLibraryPacksRouteImport.update({
-  id: '/library/packs',
-  path: '/library/packs',
+const AuthLibraryPacksIndexRoute = AuthLibraryPacksIndexRouteImport.update({
+  id: '/library/packs/',
+  path: '/library/packs/',
+  getParentRoute: () => AuthRouteRoute,
+} as any)
+const AuthLibraryPacksPackIdRoute = AuthLibraryPacksPackIdRouteImport.update({
+  id: '/library/packs/$packId',
+  path: '/library/packs/$packId',
   getParentRoute: () => AuthRouteRoute,
 } as any)
 const AuthLibraryTestsIndexRoute = AuthLibraryTestsIndexRouteImport.update({
@@ -83,9 +89,10 @@ export interface FileRoutesByFullPath {
   '/register': typeof RegisterRoute
   '/reset-password': typeof ResetPasswordRoute
   '/zoom': typeof AuthZoomRoute
-  '/library/packs': typeof AuthLibraryPacksRoute
+  '/library/packs/$packId': typeof AuthLibraryPacksPackIdRoute
   '/library/tests/$testId': typeof AuthLibraryTestsTestIdRoute
   '/library/tests/new': typeof AuthLibraryTestsNewRoute
+  '/library/packs/': typeof AuthLibraryPacksIndexRoute
   '/library/tests/': typeof AuthLibraryTestsIndexRoute
 }
 export interface FileRoutesByTo {
@@ -95,9 +102,10 @@ export interface FileRoutesByTo {
   '/reset-password': typeof ResetPasswordRoute
   '/zoom': typeof AuthZoomRoute
   '/': typeof AuthIndexRoute
-  '/library/packs': typeof AuthLibraryPacksRoute
+  '/library/packs/$packId': typeof AuthLibraryPacksPackIdRoute
   '/library/tests/$testId': typeof AuthLibraryTestsTestIdRoute
   '/library/tests/new': typeof AuthLibraryTestsNewRoute
+  '/library/packs': typeof AuthLibraryPacksIndexRoute
   '/library/tests': typeof AuthLibraryTestsIndexRoute
 }
 export interface FileRoutesById {
@@ -109,9 +117,10 @@ export interface FileRoutesById {
   '/reset-password': typeof ResetPasswordRoute
   '/_auth/zoom': typeof AuthZoomRoute
   '/_auth/': typeof AuthIndexRoute
-  '/_auth/library/packs': typeof AuthLibraryPacksRoute
+  '/_auth/library/packs/$packId': typeof AuthLibraryPacksPackIdRoute
   '/_auth/library/tests/$testId': typeof AuthLibraryTestsTestIdRoute
   '/_auth/library/tests/new': typeof AuthLibraryTestsNewRoute
+  '/_auth/library/packs/': typeof AuthLibraryPacksIndexRoute
   '/_auth/library/tests/': typeof AuthLibraryTestsIndexRoute
 }
 export interface FileRouteTypes {
@@ -123,9 +132,10 @@ export interface FileRouteTypes {
     | '/register'
     | '/reset-password'
     | '/zoom'
-    | '/library/packs'
+    | '/library/packs/$packId'
     | '/library/tests/$testId'
     | '/library/tests/new'
+    | '/library/packs/'
     | '/library/tests/'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -135,9 +145,10 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/zoom'
     | '/'
-    | '/library/packs'
+    | '/library/packs/$packId'
     | '/library/tests/$testId'
     | '/library/tests/new'
+    | '/library/packs'
     | '/library/tests'
   id:
     | '__root__'
@@ -148,9 +159,10 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/_auth/zoom'
     | '/_auth/'
-    | '/_auth/library/packs'
+    | '/_auth/library/packs/$packId'
     | '/_auth/library/tests/$testId'
     | '/_auth/library/tests/new'
+    | '/_auth/library/packs/'
     | '/_auth/library/tests/'
   fileRoutesById: FileRoutesById
 }
@@ -213,11 +225,18 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthZoomRouteImport
       parentRoute: typeof AuthRouteRoute
     }
-    '/_auth/library/packs': {
-      id: '/_auth/library/packs'
+    '/_auth/library/packs/': {
+      id: '/_auth/library/packs/'
       path: '/library/packs'
-      fullPath: '/library/packs'
-      preLoaderRoute: typeof AuthLibraryPacksRouteImport
+      fullPath: '/library/packs/'
+      preLoaderRoute: typeof AuthLibraryPacksIndexRouteImport
+      parentRoute: typeof AuthRouteRoute
+    }
+    '/_auth/library/packs/$packId': {
+      id: '/_auth/library/packs/$packId'
+      path: '/library/packs/$packId'
+      fullPath: '/library/packs/$packId'
+      preLoaderRoute: typeof AuthLibraryPacksPackIdRouteImport
       parentRoute: typeof AuthRouteRoute
     }
     '/_auth/library/tests/': {
@@ -247,18 +266,20 @@ declare module '@tanstack/react-router' {
 interface AuthRouteRouteChildren {
   AuthZoomRoute: typeof AuthZoomRoute
   AuthIndexRoute: typeof AuthIndexRoute
-  AuthLibraryPacksRoute: typeof AuthLibraryPacksRoute
+  AuthLibraryPacksPackIdRoute: typeof AuthLibraryPacksPackIdRoute
   AuthLibraryTestsTestIdRoute: typeof AuthLibraryTestsTestIdRoute
   AuthLibraryTestsNewRoute: typeof AuthLibraryTestsNewRoute
+  AuthLibraryPacksIndexRoute: typeof AuthLibraryPacksIndexRoute
   AuthLibraryTestsIndexRoute: typeof AuthLibraryTestsIndexRoute
 }
 
 const AuthRouteRouteChildren: AuthRouteRouteChildren = {
   AuthZoomRoute: AuthZoomRoute,
   AuthIndexRoute: AuthIndexRoute,
-  AuthLibraryPacksRoute: AuthLibraryPacksRoute,
+  AuthLibraryPacksPackIdRoute: AuthLibraryPacksPackIdRoute,
   AuthLibraryTestsTestIdRoute: AuthLibraryTestsTestIdRoute,
   AuthLibraryTestsNewRoute: AuthLibraryTestsNewRoute,
+  AuthLibraryPacksIndexRoute: AuthLibraryPacksIndexRoute,
   AuthLibraryTestsIndexRoute: AuthLibraryTestsIndexRoute,
 }
 

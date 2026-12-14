@@ -6,6 +6,7 @@ import {
 	resolveAssumeEmailVerified,
 	resolveCloudflareEmailConfig,
 	resolveDomainTopology,
+	resolveImageGenConfig,
 	resolveLeadOrigins,
 	resolveStudentPracticeEnabled,
 	resolveTeacherEmails,
@@ -447,6 +448,84 @@ describe("resolveCloudflareEmailConfig", () => {
 			expect(() =>
 				resolveCloudflareEmailConfig({ mailerImpl: "log", from: badFrom }),
 			).toThrow(/CLOUDFLARE_EMAIL_FROM/);
+		}
+	});
+});
+
+describe("resolveImageGenConfig", () => {
+	test("defaults empty inputs to auto mode while preserving Workers AI and GLM size defaults", () => {
+		expect(resolveImageGenConfig({})).toEqual({
+			provider: "auto",
+			workersAiModel: "@cf/black-forest-labs/flux-2-klein-4b",
+			workersAiSize: "1024x1024",
+			workersAiReadingSize: "1024x576",
+			glmReadingImageSize: "1728x960",
+		});
+		expect(
+			resolveImageGenConfig({
+				provider: "  ",
+				workersAiModel: "",
+				workersAiSize: "",
+				workersAiReadingSize: "",
+				glmReadingImageSize: "",
+			}),
+		).toEqual({
+			provider: "auto",
+			workersAiModel: "@cf/black-forest-labs/flux-2-klein-4b",
+			workersAiSize: "1024x1024",
+			workersAiReadingSize: "1024x576",
+			glmReadingImageSize: "1728x960",
+		});
+	});
+
+	test("normalizes valid providers and custom dimensions", () => {
+		expect(
+			resolveImageGenConfig({
+				provider: " OFF ",
+				workersAiModel: " @cf/black-forest-labs/flux-1-schnell ",
+				workersAiSize: "768X768",
+				workersAiReadingSize: "1280X720",
+				glmReadingImageSize: "1568X1056",
+			}),
+		).toEqual({
+			provider: "disabled",
+			workersAiModel: "@cf/black-forest-labs/flux-1-schnell",
+			workersAiSize: "768x768",
+			workersAiReadingSize: "1280x720",
+			glmReadingImageSize: "1568x1056",
+		});
+
+		expect(resolveImageGenConfig({ provider: "Workers-AI" }).provider).toBe(
+			"workers-ai",
+		);
+		expect(resolveImageGenConfig({ provider: "GLM" }).provider).toBe("glm");
+		expect(resolveImageGenConfig({ provider: "AUTO" }).provider).toBe("auto");
+	});
+
+	test("fails loud on invalid provider or invalid dimensions", () => {
+		expect(() => resolveImageGenConfig({ provider: "deepseek" })).toThrow(
+			/Invalid IMAGE_GEN_PROVIDER/,
+		);
+
+		for (const badSize of [
+			"2048x1024",
+			"128x128",
+			"1000x1000",
+			"1728x965",
+			"bad",
+		]) {
+			expect(() => resolveImageGenConfig({ workersAiSize: badSize })).toThrow(
+				/Invalid WORKERS_AI_IMAGE_SIZE/,
+			);
+			expect(() =>
+				resolveImageGenConfig({ workersAiReadingSize: badSize }),
+			).toThrow(/Invalid WORKERS_AI_READING_IMAGE_SIZE/);
+		}
+
+		for (const badGlmSize of ["256x256", "2080x1024", "1000x1000", "bad"]) {
+			expect(() =>
+				resolveImageGenConfig({ glmReadingImageSize: badGlmSize }),
+			).toThrow(/Invalid GLM_READING_IMAGE_SIZE/);
 		}
 	});
 });

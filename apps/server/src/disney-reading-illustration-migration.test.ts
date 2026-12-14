@@ -155,6 +155,7 @@ describe("0115 & 0116 reading passage illustration migrations", () => {
 		const client = createClient({ url: "file::memory:" });
 		try {
 			await applyThrough(client, "0115_study_pack_exercise_image_url.sql");
+			await applyFile(client, findMigrationFile("0129_"));
 			await seedStudyPacks(client);
 
 			// Simulate pre-0116 state where b01 had empty image_url

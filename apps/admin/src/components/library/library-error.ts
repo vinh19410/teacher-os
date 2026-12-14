@@ -1,4 +1,7 @@
-import { EXERCISE_IMAGE_ERROR_CODES } from "@teacher-os/api/contracts";
+import {
+	EXERCISE_AUDIO_ERROR_CODES,
+	EXERCISE_IMAGE_ERROR_CODES,
+} from "@teacher-os/api/contracts";
 import { isHttpError } from "@/lib/query-client";
 
 /**
@@ -40,7 +43,7 @@ const CODE_MESSAGES: Record<string, string> = {
 	[EXERCISE_IMAGE_ERROR_CODES.IMAGE_ALREADY_EXISTS]:
 		"Bài tập đã có ảnh minh họa. Hãy chọn Tạo lại ảnh AI nếu muốn thay thế.",
 	[EXERCISE_IMAGE_ERROR_CODES.GEN_DISABLED]:
-		"Tính năng tạo ảnh AI chưa được cấu hình GLM_API_KEY.",
+		"Tính năng tạo ảnh AI chưa được cấu hình trên máy chủ.",
 	[EXERCISE_IMAGE_ERROR_CODES.GEN_RATE_LIMITED]:
 		"Hệ thống tạo ảnh AI đang giới hạn tần suất — vui lòng đợi giây lát rồi thử lại.",
 	[EXERCISE_IMAGE_ERROR_CODES.GEN_CONTENT_BLOCKED]:
@@ -49,12 +52,38 @@ const CODE_MESSAGES: Record<string, string> = {
 		"Quá thời gian chờ tạo ảnh AI — vui lòng thử lại.",
 	[EXERCISE_IMAGE_ERROR_CODES.GEN_FAILED]:
 		"Không thể tạo ảnh minh họa AI lúc này — vui lòng thử lại.",
+	[EXERCISE_AUDIO_ERROR_CODES.EXERCISE_AUDIO_REQUIRED]:
+		"Bài Listening ở trạng thái Sẵn sàng cần có file audio (tải lên R2) hoặc link audio hợp lệ.",
+	[EXERCISE_AUDIO_ERROR_CODES.EXERCISE_AUDIO_NOT_SUPPORTED]:
+		"Chỉ bài Listening mới hỗ trợ tải lên hoặc quản lý file audio.",
+	[EXERCISE_AUDIO_ERROR_CODES.EXERCISE_AUDIO_READY_LOCKED]:
+		"Không thể xóa audio khi bài tập đang ở trạng thái Sẵn sàng. Hãy chuyển sang Bản nháp trước hoặc tải file mới thay thế.",
+	[EXERCISE_AUDIO_ERROR_CODES.EXERCISE_CHANGED]:
+		"Bài tập vừa được cập nhật bởi phiên khác — vui lòng tải lại để xem bản mới nhất.",
 };
+
+const IMAGE_GEN_DETAIL_CODES = new Set<string>([
+	EXERCISE_IMAGE_ERROR_CODES.GEN_FAILED,
+	EXERCISE_IMAGE_ERROR_CODES.GEN_RATE_LIMITED,
+	EXERCISE_IMAGE_ERROR_CODES.GEN_TIMEOUT,
+]);
 
 export function libraryErrorMessage(error: unknown): string {
 	if (isHttpError(error)) {
 		if (error.code && Object.hasOwn(CODE_MESSAGES, error.code)) {
-			return CODE_MESSAGES[error.code] ?? fallbackByStatus(error.status);
+			const base = CODE_MESSAGES[error.code] ?? fallbackByStatus(error.status);
+			const detail = error.serverMessage?.replace(/\s+/g, " ").trim();
+			if (
+				detail &&
+				IMAGE_GEN_DETAIL_CODES.has(error.code) &&
+				detail !== error.code &&
+				detail.toLowerCase() !== "image generation failed"
+			) {
+				const clipped =
+					detail.length > 240 ? `${detail.slice(0, 239).trimEnd()}…` : detail;
+				return `${base} (${clipped})`;
+			}
+			return base;
 		}
 		return fallbackByStatus(error.status);
 	}

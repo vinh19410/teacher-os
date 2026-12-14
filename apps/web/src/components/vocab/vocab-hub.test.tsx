@@ -764,16 +764,17 @@ describe("Teacher Vocab Hub, Suggestions & Progress (#363)", () => {
 				translation: "giới thiệu",
 				example: "Let me introduce my best friend.",
 				synonyms: [],
+				paraphrasePairs: [],
 				sortOrder: 0,
 			});
 		});
 
-		// 3) Import CSV inside editor (append-words mode)
+		// 3) Import CSV inside editor (append-words mode, including Paraphrase Pairs preview)
 		fireEvent.click(screen.getByTestId("vocab-editor-import-csv-btn"));
 		const appendCsv = [
-			"Type,Word / Chunk,IPA,Part of speech,Vietnamese,Example",
-			"Word,hometown,/ˈhəʊmtaʊn/,n.,quê nhà,My hometown is Da Nang.",
-			"Chunk,make friends with sb,,,kết bạn với ai,I make friends easily.",
+			"Type,Word / Chunk,IPA,Part of speech,Vietnamese,Example,Paraphrase Pairs",
+			'Word,hometown,/ˈhəʊmtaʊn/,n.,quê nhà,My hometown is Da Nang.,"birthplace ⇄ hometown [Speaking]"',
+			"Chunk,make friends with sb,,,kết bạn với ai,I make friends easily.,",
 		].join("\n");
 		const appendFile = new File([appendCsv], "append.csv", {
 			type: "text/csv",
@@ -788,6 +789,9 @@ describe("Teacher Vocab Hub, Suggestions & Progress (#363)", () => {
 		expect(screen.getByTestId("vocab-csv-preview").textContent).toContain(
 			"1 Word · 1 Chunk",
 		);
+		expect(
+			screen.getByTestId("vocab-csv-preview-paraphrase-0").textContent,
+		).toContain("birthplace ⇄ hometown [Speaking]");
 		fireEvent.click(screen.getByTestId("vocab-csv-submit-btn"));
 
 		await waitFor(() => {
@@ -809,6 +813,9 @@ describe("Teacher Vocab Hub, Suggestions & Progress (#363)", () => {
 					translation: "quê nhà",
 					example: "My hometown is Da Nang.",
 					synonyms: [],
+					paraphrasePairs: [
+						{ source: "birthplace", target: "hometown", note: "Speaking" },
+					],
 				},
 				{
 					word: "make friends with sb",
@@ -818,6 +825,7 @@ describe("Teacher Vocab Hub, Suggestions & Progress (#363)", () => {
 					translation: "kết bạn với ai",
 					example: "I make friends easily.",
 					synonyms: [],
+					paraphrasePairs: [],
 				},
 			],
 		});

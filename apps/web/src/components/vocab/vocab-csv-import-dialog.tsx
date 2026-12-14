@@ -1,3 +1,4 @@
+import { formatVocabParaphrasePairsText } from "@teacher-os/api/contracts";
 import {
 	formatVocabLessonDeckTitle,
 	parseVocabCsv,
@@ -413,6 +414,7 @@ export function VocabCsvImportDialog(props: VocabCsvImportDialogProps) {
 									<th className="px-3 py-2 font-medium">Nghĩa tiếng Việt</th>
 									<th className="px-3 py-2 font-medium">Ví dụ</th>
 									<th className="px-3 py-2 font-medium">Từ đồng nghĩa</th>
+									<th className="px-3 py-2 font-medium">Paraphrase Pairs</th>
 								</tr>
 							</thead>
 							<tbody>
@@ -447,6 +449,14 @@ export function VocabCsvImportDialog(props: VocabCsvImportDialogProps) {
 										<td className="px-3 py-2 text-muted-foreground">
 											{item.synonyms && item.synonyms.length > 0
 												? item.synonyms.join(", ")
+												: "—"}
+										</td>
+										<td
+											data-testid={`vocab-csv-preview-paraphrase-${idx}`}
+											className="px-3 py-2 text-muted-foreground"
+										>
+											{item.paraphrasePairs && item.paraphrasePairs.length > 0
+												? formatVocabParaphrasePairsText(item.paraphrasePairs)
 												: "—"}
 										</td>
 									</tr>

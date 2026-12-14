@@ -101,6 +101,18 @@ async function assertLocalSchemaReady(filePath: string): Promise<void> {
 				`Target SQLite file "${filePath}" is missing "study_pack_exercise.image_url" (migration 0115 not applied).`,
 			);
 		}
+		for (const col of [
+			"groups",
+			"source_url",
+			"source_checksum",
+			"content_version",
+		]) {
+			if (!exColsRes.rows.some((r) => String(r.name) === col)) {
+				throw new Error(
+					`Target SQLite file "${filePath}" is missing "study_pack_exercise.${col}" (migration 0129 not applied).`,
+				);
+			}
+		}
 	} finally {
 		client.close();
 	}

@@ -304,6 +304,8 @@ describe("promote-vocab staging -> prod pipeline", () => {
 					imageUrl:
 						"https://mochien3.1-api.mochidemy.com/public/images/question/introduce.png",
 					synonyms: '["present","acquaint"]',
+					paraphrasePairs:
+						'[{"source":"introduce oneself","target":"present oneself","note":"Speaking"}]',
 					sortOrder: 0,
 				},
 				{
@@ -434,13 +436,15 @@ describe("promote-vocab staging -> prod pipeline", () => {
 				word: { expected: 3, actual: 3 },
 			});
 			const [promotedWord1] = await prodRunner.queryRows(
-				"SELECT image_key, image_url, synonyms FROM vocab_word WHERE id = 'word-1'",
+				"SELECT image_key, image_url, synonyms, paraphrase_pairs FROM vocab_word WHERE id = 'word-1'",
 			);
 			expect(promotedWord1).toEqual({
 				image_key: "vocab-img/org-prod/word-1/img-1.png",
 				image_url:
 					"https://mochien3.1-api.mochidemy.com/public/images/question/introduce.png",
 				synonyms: '["present","acquaint"]',
+				paraphrase_pairs:
+					'[{"source":"introduce oneself","target":"present oneself","note":"Speaking"}]',
 			});
 
 			// Unrelated prod data & student card remain completely untouched
@@ -466,12 +470,13 @@ describe("promote-vocab staging -> prod pipeline", () => {
 
 			// 5. Update staging word + add new word -> apply -> then execute rollbackStatements to restore exact prior state
 			await staging.client.execute({
-				sql: "UPDATE vocab_word SET translation = ?, image_key = ?, image_url = ?, synonyms = ? WHERE id = ?",
+				sql: "UPDATE vocab_word SET translation = ?, image_key = ?, image_url = ?, synonyms = ?, paraphrase_pairs = ? WHERE id = ?",
 				args: [
 					"giới thiệu (cập nhật)",
 					"vocab-img/org-stg/word-1/img-2.webp",
 					null,
 					'["present"]',
+					'[{"source":"make known","target":"introduce"}]',
 					"word-1",
 				],
 			});
@@ -507,7 +512,7 @@ describe("promote-vocab staging -> prod pipeline", () => {
 			// Execute rollback statements from plan3 -> restores word-1 & removes word-4-new
 			await prodRunner.run(plan3.rollbackStatements);
 			const afterRollbackWords = await prodRunner.queryRows(
-				"SELECT id, translation, image_key, image_url, synonyms FROM vocab_word WHERE deck_id IN ('deck-1', 'deck-2') ORDER BY id ASC",
+				"SELECT id, translation, image_key, image_url, synonyms, paraphrase_pairs FROM vocab_word WHERE deck_id IN ('deck-1', 'deck-2') ORDER BY id ASC",
 			);
 			expect(afterRollbackWords).toEqual([
 				{
@@ -517,6 +522,8 @@ describe("promote-vocab staging -> prod pipeline", () => {
 					image_url:
 						"https://mochien3.1-api.mochidemy.com/public/images/question/introduce.png",
 					synonyms: '["present","acquaint"]',
+					paraphrase_pairs:
+						'[{"source":"introduce oneself","target":"present oneself","note":"Speaking"}]',
 				},
 				{
 					id: "word-2",
@@ -524,6 +531,7 @@ describe("promote-vocab staging -> prod pipeline", () => {
 					image_key: null,
 					image_url: null,
 					synonyms: null,
+					paraphrase_pairs: null,
 				},
 				{
 					id: "word-3",
@@ -531,6 +539,7 @@ describe("promote-vocab staging -> prod pipeline", () => {
 					image_key: null,
 					image_url: null,
 					synonyms: null,
+					paraphrase_pairs: null,
 				},
 			]);
 

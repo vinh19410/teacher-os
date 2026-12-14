@@ -303,6 +303,7 @@ function parseWordRow(
 		imageKey: toNullableString(row.image_key),
 		imageUrl: toNullableString(row.image_url),
 		synonyms: toNullableString(row.synonyms),
+		paraphrasePairs: toNullableString(row.paraphrase_pairs),
 		sortOrder: toNullableNumber(row.sort_order) ?? 0,
 		createdAt: toTimestampMs(row.created_at, nowMs),
 		updatedAt: toTimestampMs(row.updated_at, nowMs),
@@ -369,6 +370,7 @@ export function computeDeckWordsSignature(words: readonly VocabWordRow[]): {
 				normalizeOptionalCompareText(w.audioUrl),
 				normalizeOptionalCompareText(w.imageUrl),
 				normalizeOptionalCompareText(w.synonyms),
+				normalizeOptionalCompareText(w.paraphrasePairs),
 			]),
 		)
 		.sort();
@@ -639,7 +641,7 @@ export async function auditDedupVocabGroup(
 			runner,
 			allGroupDeckIds,
 			(ph) =>
-				`SELECT id, deck_id, word, entry_type, ipa, pos, translation, example, audio_key, audio_url, image_key, image_url, synonyms, sort_order, created_at, updated_at
+				`SELECT id, deck_id, word, entry_type, ipa, pos, translation, example, audio_key, audio_url, image_key, image_url, synonyms, paraphrase_pairs, sort_order, created_at, updated_at
 				   FROM vocab_word
 				  WHERE deck_id IN (${ph})
 				  ORDER BY sort_order ASC, created_at ASC, id ASC`,
@@ -1260,6 +1262,7 @@ export function buildDedupVocabGroupPlan(
 				"image_key",
 				"image_url",
 				"synonyms",
+				"paraphrase_pairs",
 				"sort_order",
 				"created_at",
 				"updated_at",
@@ -1277,6 +1280,7 @@ export function buildDedupVocabGroupPlan(
 				"image_key",
 				"image_url",
 				"synonyms",
+				"paraphrase_pairs",
 				"sort_order",
 				"created_at",
 				"updated_at",
@@ -1296,6 +1300,7 @@ export function buildDedupVocabGroupPlan(
 				w.imageKey,
 				w.imageUrl,
 				w.synonyms,
+				w.paraphrasePairs,
 				w.sortOrder,
 				w.createdAt,
 				w.updatedAt,
@@ -1458,7 +1463,7 @@ export async function verifyDedupVocabGroup(
 			runner,
 			plan.keeperIds,
 			(ph) =>
-				`SELECT id, deck_id, word, entry_type, ipa, pos, translation, example, audio_key, audio_url, image_key, image_url, synonyms, sort_order, created_at, updated_at
+				`SELECT id, deck_id, word, entry_type, ipa, pos, translation, example, audio_key, audio_url, image_key, image_url, synonyms, paraphrase_pairs, sort_order, created_at, updated_at
 				   FROM vocab_word
 				  WHERE deck_id IN (${ph})`,
 		),

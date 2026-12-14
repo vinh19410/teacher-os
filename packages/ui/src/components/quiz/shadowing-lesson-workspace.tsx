@@ -544,9 +544,9 @@ export function ShadowingLessonWorkspace({
 									{title}
 								</h2>
 							) : null}
-							{level ? (
+							{level?.trim() ? (
 								<span className="shrink-0 rounded-md border border-border bg-muted/60 px-2 py-0.5 font-mono text-[11px] text-muted-foreground">
-									{level}
+									{level.trim()}
 								</span>
 							) : null}
 						</div>

@@ -15,6 +15,7 @@ import {
 	type StudentClassLesson,
 	type StudentNextSession,
 	type StudentTeacher,
+	sanitizeStudentDisplayTitle,
 	studentAssignmentScoresSchema,
 } from "@teacher-os/api/contracts";
 import { formatSchedule } from "@teacher-os/api/format-schedule";
@@ -484,7 +485,7 @@ export async function loadClassAssignmentItems(
 
 		return {
 			id: row.id,
-			title: row.title,
+			title: sanitizeStudentDisplayTitle(row.title, resolvedClassType),
 			source: "class_assignment" as const,
 			classId: row.classId,
 			className: row.className ?? null,
@@ -513,7 +514,12 @@ export async function loadClassAssignmentItems(
 			...(row.classStudyPackId != null
 				? {
 						classStudyPackId: row.classStudyPackId,
-						studyPackTitle: row.studyPackTitle ?? null,
+						studyPackTitle: row.studyPackTitle
+							? sanitizeStudentDisplayTitle(
+									row.studyPackTitle,
+									resolvedClassType,
+								)
+							: null,
 						studyPackStatus: normalizedPackStatus,
 					}
 				: {}),

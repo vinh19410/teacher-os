@@ -386,7 +386,7 @@ describe("Study Pack & Library Exercise Zod contracts (#533)", () => {
 		).toBe(false);
 	});
 
-	test("assignStudyPackSchema kiểm tra startDate hợp lệ và dueTime > releaseTime", () => {
+	test("assignStudyPackSchema kiểm tra startDate hợp lệ (tuỳ chọn) và dueTime > releaseTime", () => {
 		expect(
 			assignStudyPackSchema.safeParse({
 				packId: "pack-1",
@@ -395,6 +395,21 @@ describe("Study Pack & Library Exercise Zod contracts (#533)", () => {
 				dueTime: "17:00",
 			}).success,
 		).toBe(true);
+
+		expect(
+			assignStudyPackSchema.safeParse({
+				packId: "pack-1",
+				releaseTime: "06:00",
+				dueTime: "17:00",
+			}).success,
+		).toBe(true);
+
+		expect(
+			assignStudyPackSchema.safeParse({
+				packId: "pack-1",
+				startDate: "",
+			}).success,
+		).toBe(false);
 
 		expect(
 			assignStudyPackSchema.safeParse({

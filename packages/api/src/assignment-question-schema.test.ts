@@ -6,6 +6,7 @@ import {
 	assignmentPromptCreateSchema,
 	assignmentPromptUpdateSchema,
 	assignmentQuestionSchema,
+	EXERCISE_AUDIO_ERROR_CODES,
 	EXERCISE_IMAGE_ERROR_CODES,
 	extendedAnswerChoices,
 	isAssignmentImageUrl,
@@ -15,6 +16,7 @@ import {
 	isStudyPackImagePath,
 	LIBRARY_ANSWER_CHOICES,
 	LIBRARY_OPTION_BANK_MAX,
+	libraryExerciseAllowedTypes,
 	libraryExerciseCreateSchema,
 	libraryExerciseImageGenerateSchema,
 	libraryExerciseImagePatchSchema,
@@ -422,5 +424,318 @@ describe("imageUrl policy & libraryExercise create/update schemas", () => {
 				extra: 1,
 			}).success,
 		).toBe(false);
+	});
+
+	test("libraryExerciseAllowedTypes, EXERCISE_AUDIO_ERROR_CODES và nới audioUrl trên libraryExerciseUpdateSchema", () => {
+		expect(EXERCISE_AUDIO_ERROR_CODES.EXERCISE_AUDIO_READY_LOCKED).toBe(
+			"EXERCISE_AUDIO_READY_LOCKED",
+		);
+		expect(libraryExerciseAllowedTypes("reading")).toContain("mcq_many");
+		expect(libraryExerciseAllowedTypes("reading")).toContain("fill_blank");
+		expect(libraryExerciseAllowedTypes("listening")).toContain("shadowing");
+		expect(libraryExerciseAllowedTypes("grammar")).toEqual([
+			"mcq",
+			"gap",
+			"transform",
+		]);
+		expect(libraryExerciseAllowedTypes("vocabulary")).toEqual([
+			"mcq",
+			"match",
+			"gap",
+		]);
+
+		const listeningWithoutUrl = {
+			skill: "listening" as const,
+			part: "s1",
+			type: "mcq1",
+			title: "Listening R2",
+			audioUrl: "",
+			questions: [
+				{
+					stem: "Q1?",
+					opts: ["A", "B", "C"],
+					answer: "A",
+					alts: "",
+				},
+			],
+			status: "ready" as const,
+		};
+		expect(
+			libraryExerciseCreateSchema.safeParse(listeningWithoutUrl).success,
+		).toBe(false);
+		expect(
+			libraryExerciseUpdateSchema.safeParse(listeningWithoutUrl).success,
+		).toBe(true);
+		expect(
+			libraryExerciseUpdateSchema.safeParse({
+				...listeningWithoutUrl,
+				audioUrl: "https://evil.example.com/a.mp3",
+			}).success,
+		).toBe(false);
+		expect(
+			libraryExerciseUpdateSchema.safeParse({
+				skill: "reading" as const,
+				part: "p1",
+				type: "mcq",
+				title: "Reading with audioUrl",
+				passage: "<p>Passage</p>",
+				audioUrl: "https://listenaminute.com/a/test.mp3",
+				questions: [{ stem: "Q1?", opts: ["A", "B"], answer: "A" }],
+				status: "ready" as const,
+			}).success,
+		).toBe(false);
+	});
+
+	test("validateLibraryExercise cho phép optionBank trên match_names/matching và word bank tuỳ chọn trên summary/listening flow", () => {
+		const readingMatching = libraryExerciseUpdateSchema.safeParse({
+			skill: "reading" as const,
+			part: "p2",
+			type: "match_names" as const,
+			title: "Match researchers",
+			passage: "<p>Passage content</p>",
+			optionBank: ["Smith", "Jones"],
+			questions: [{ stem: "Claim 1", opts: null, answer: "A", alts: "" }],
+			status: "ready" as const,
+		});
+		expect(readingMatching.success).toBe(true);
+
+		const readingSummaryWithBank = libraryExerciseUpdateSchema.safeParse({
+			skill: "reading" as const,
+			part: "p1",
+			type: "summary" as const,
+			title: "Summary with word bank",
+			passage: "<p>Passage content</p>",
+			optionBank: ["alpha", "beta", "gamma"],
+			questions: [
+				{ stem: "The ____ grows.", opts: null, answer: "B", alts: "" },
+			],
+			status: "ready" as const,
+		});
+		expect(readingSummaryWithBank.success).toBe(true);
+
+		const readingSummaryInvalidLabel = libraryExerciseUpdateSchema.safeParse({
+			skill: "reading" as const,
+			part: "p1",
+			type: "summary" as const,
+			title: "Summary bad bank answer",
+			passage: "<p>Passage content</p>",
+			optionBank: ["alpha", "beta"],
+			questions: [
+				{ stem: "The ____ grows.", opts: null, answer: "D", alts: "" },
+			],
+			status: "ready" as const,
+		});
+		expect(readingSummaryInvalidLabel.success).toBe(false);
+
+		const listeningFlowWithBank = libraryExerciseUpdateSchema.safeParse({
+			skill: "listening" as const,
+			part: "s2",
+			type: "flow" as const,
+			title: "Listening flow with word bank",
+			audioUrl: "",
+			optionBank: ["first", "second"],
+			questions: [{ stem: "Step 1 ____", opts: null, answer: "A", alts: "" }],
+			status: "ready" as const,
+		});
+		expect(listeningFlowWithBank.success).toBe(true);
+
+		const readingSummaryWithoutBank = libraryExerciseUpdateSchema.safeParse({
+			skill: "reading" as const,
+			part: "p1",
+			type: "summary" as const,
+			title: "Summary no bank",
+			passage: "<p>Passage content</p>",
+			optionBank: [],
+			questions: [
+				{ stem: "The ____ grows.", opts: null, answer: "tree", alts: "" },
+			],
+			status: "ready" as const,
+		});
+		expect(readingSummaryWithoutBank.success).toBe(true);
+	});
+
+	test("libraryExerciseCreateSchema & UpdateSchema validate IELTS groups, provenance, mcq_many answerSet, and listening matching bank", () => {
+		const validGrouped = libraryExerciseCreateSchema.safeParse({
+			skill: "reading" as const,
+			part: "p2",
+			type: "tfng" as const,
+			title: "Neuroaesthetics",
+			level: "IELTS Bridge",
+			passage: "<p>Passage about art and neuroscience.</p>",
+			optionBank: [],
+			sourceUrl: "https://mini-ielts.com/1191/reading/neuroaesthetics",
+			sourceChecksum: "sha256:abc123",
+			contentVersion: 2,
+			groups: [
+				{
+					id: "g1",
+					type: "tfng",
+					instruction: "Questions 1-2: TRUE, FALSE, or NOT GIVEN.",
+					startIndex: 0,
+					count: 2,
+					optionBank: [],
+				},
+				{
+					id: "g2",
+					type: "mcq_many",
+					instruction: "Questions 3-4: Choose TWO letters, A-E.",
+					startIndex: 2,
+					count: 2,
+					optionBank: [],
+				},
+			],
+			questions: [
+				{ stem: "Statement 1", opts: null, answer: "TRUE", type: "tfng" },
+				{ stem: "Statement 2", opts: null, answer: "FALSE", type: "tfng" },
+				{
+					stem: "Choose TWO factors.",
+					opts: ["A1", "B1", "C1", "D1", "E1"],
+					answer: "A",
+					type: "mcq_many",
+					answerSet: "g2-set-1",
+				},
+				{
+					stem: "Choose TWO factors.",
+					opts: ["A1", "B1", "C1", "D1", "E1"],
+					answer: "D",
+					type: "mcq_many",
+					answerSet: "g2-set-1",
+				},
+			],
+			status: "ready" as const,
+		});
+		expect(validGrouped.success).toBe(true);
+
+		// Rejects non-contiguous groups
+		const nonContiguous = libraryExerciseCreateSchema.safeParse({
+			skill: "reading" as const,
+			part: "p2",
+			type: "tfng" as const,
+			title: "Broken groups",
+			passage: "<p>Passage</p>",
+			groups: [
+				{
+					id: "g1",
+					type: "tfng",
+					instruction: "Q1",
+					startIndex: 0,
+					count: 1,
+					optionBank: [],
+				},
+				{
+					id: "g2",
+					type: "mcq",
+					instruction: "Q3",
+					startIndex: 2,
+					count: 1,
+					optionBank: [],
+				},
+			],
+			questions: [
+				{ stem: "S1", opts: null, answer: "TRUE", type: "tfng" },
+				{ stem: "S2", opts: ["A", "B"], answer: "A", type: "mcq" },
+			],
+			status: "ready" as const,
+		});
+		expect(nonContiguous.success).toBe(false);
+
+		// Rejects top-level optionBank when groups exist
+		const topBankWithGroups = libraryExerciseUpdateSchema.safeParse({
+			skill: "reading" as const,
+			part: "p2",
+			type: "matching" as const,
+			title: "Bank conflict",
+			passage: "<p>Passage</p>",
+			optionBank: ["A", "B"],
+			groups: [
+				{
+					id: "g1",
+					type: "matching",
+					instruction: "Match",
+					startIndex: 0,
+					count: 1,
+					optionBank: ["A", "B"],
+				},
+			],
+			questions: [{ stem: "S1", opts: null, answer: "A", type: "matching" }],
+			status: "ready" as const,
+		});
+		expect(topBankWithGroups.success).toBe(false);
+
+		// Supports listening matching with 11-item optionBank + answerSet (e.g., b32)
+		const listening11Bank = libraryExerciseUpdateSchema.safeParse({
+			skill: "listening" as const,
+			part: "s2",
+			type: "matching" as const,
+			title: "Choose FOUR letters A-K",
+			audioUrl: "",
+			groups: [
+				{
+					id: "g1",
+					type: "matching",
+					instruction: "Choose FOUR letters, A-K.",
+					startIndex: 0,
+					count: 4,
+					optionBank: [
+						"Opt A",
+						"Opt B",
+						"Opt C",
+						"Opt D",
+						"Opt E",
+						"Opt F",
+						"Opt G",
+						"Opt H",
+						"Opt I",
+						"Opt J",
+						"Opt K",
+					],
+				},
+			],
+			questions: [
+				{
+					stem: "Item 1",
+					opts: null,
+					answer: "B",
+					type: "matching",
+					answerSet: "g1-set-1",
+				},
+				{
+					stem: "Item 2",
+					opts: null,
+					answer: "E",
+					type: "matching",
+					answerSet: "g1-set-1",
+				},
+				{
+					stem: "Item 3",
+					opts: null,
+					answer: "H",
+					type: "matching",
+					answerSet: "g1-set-1",
+				},
+				{
+					stem: "Item 4",
+					opts: null,
+					answer: "K",
+					type: "matching",
+					answerSet: "g1-set-1",
+				},
+			],
+			status: "ready" as const,
+		});
+		expect(listening11Bank.success).toBe(true);
+
+		// Rejects invalid sourceUrl
+		const badSourceUrl = libraryExerciseUpdateSchema.safeParse({
+			skill: "reading" as const,
+			part: "p1",
+			type: "tfng" as const,
+			title: "Bad URL",
+			passage: "<p>Passage</p>",
+			sourceUrl: "javascript:alert(1)",
+			questions: [{ stem: "S1", opts: null, answer: "TRUE" }],
+			status: "ready" as const,
+		});
+		expect(badSourceUrl.success).toBe(false);
 	});
 });

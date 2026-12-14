@@ -11,6 +11,7 @@ import {
 	type GradingQueueItemV2,
 	type GradingQueueResponse,
 	type GradingQueueV2Response,
+	gradingCommentSuggestInputSchema,
 	isAiGradingMode,
 	isAiGradingRetryableError,
 	isAiGradingStatus,
@@ -18,6 +19,7 @@ import {
 	quizGradeInputSchema,
 	type TeacherAutoSubmission,
 	type TeacherSubmission,
+	type TeacherSubmissionPromptPart,
 	teacherAutoSubmissionSchema,
 } from "@teacher-os/api/contracts";
 import {
@@ -68,6 +70,15 @@ import {
 } from "../lib/ai-grading/release-stale";
 import { scheduleAiGrading } from "../lib/ai-grading/run-grading";
 import { BRAND_NAME } from "../lib/brand";
+import {
+	type CommentSuggestionRateLimiter,
+	createCommentSuggestionRateLimiter,
+} from "../lib/comment-suggestion/rate-limit";
+import {
+	buildGradingCommentContext,
+	executeCommentSuggestionResponse,
+} from "../lib/comment-suggestion/service";
+import type { CommentSuggester } from "../lib/comment-suggestion/suggester";
 import { mediaObjectResponse, toQuizAttemptMedia } from "../lib/media-response";
 import type { MediaStore } from "../lib/media-store";
 import {
@@ -533,6 +544,7 @@ type GradableAttemptRow = {
 	cuePoints: string;
 	note: string;
 	wordBank: string[];
+	promptParts: TeacherSubmissionPromptPart[];
 	objective?: { correctCount: number; totalCount: number };
 };
 
@@ -543,34 +555,51 @@ type GradableAttemptRow = {
  * route GHI (`canReviewGrade` PATCH draft, `canPublishGrade` publish +
  * ai-retry); GET mở cho mọi staff (TA đọc bài để rà).
  */
-export function gradingRoutes(deps: {
-	getDb(): Db;
-	getMediaStore?(): MediaStore | undefined;
-	getLibraryAudioStore?(): MediaStore | undefined;
-	fetchExternalAudio?: typeof fetch;
-	/** #454 phase 3: phát grade_returned sau khi chấm thành công. */
-	mailer?: Parameters<typeof emitNotifications>[0]["mailer"];
-	runInBackground?: Parameters<typeof emitNotifications>[0]["runInBackground"];
-	/** #454: origin cổng học viên cho link tuyệt đối trong thư (notificationDepsFrom). */
-	studentOrigin?: Parameters<typeof emitNotifications>[0]["studentOrigin"];
-	/** #463: khoảng chờ giữa các lượt retry email thông báo (test/E2E truyền [0, 0]). */
-	notificationRetryDelaysMs?: number[];
-	/** #1110: khoảng giãn (ms) giữa hai email liên tiếp khi gửi nền. */
-	notificationSendIntervalMs?: number;
-	/** TOS-33 D3: grader + tham số pipeline cho "Thử chấm lại AI" —
-	 * cùng nguồn DI với submit route (buildApp); `runInBackground` dùng
-	 * chung field #454 ở trên. */
-	getAiGrader?(): AiGrader | undefined;
-	/** Khoảng chờ giữa các lượt retry trong vòng grader (mặc định [1s, 2s];
-	 * test/E2E truyền [0, 0]). */
-	aiRetryDelaysMs?: number[];
-	/** Test đụng: hạ timeout AI cho nhanh. */
-	aiGradingTimeoutMs?: number;
-	/** Giải thích đáp án AI (chỉ đọc/poll từ cache ở màn giáo viên). */
-	getQuizExplanationGenerator?(): QuizExplanationGenerator | undefined;
-	quizExplanationRetryCooldownMs?: number;
-}) {
+export function gradingRoutes(
+	deps: {
+		getDb(): Db;
+		getMediaStore?(): MediaStore | undefined;
+		getLibraryAudioStore?(): MediaStore | undefined;
+		fetchExternalAudio?: typeof fetch;
+		/** #454 phase 3: phát grade_returned sau khi chấm thành công. */
+		mailer?: Parameters<typeof emitNotifications>[0]["mailer"];
+		runInBackground?: Parameters<
+			typeof emitNotifications
+		>[0]["runInBackground"];
+		/** #454: origin cổng học viên cho link tuyệt đối trong thư (notificationDepsFrom). */
+		studentOrigin?: Parameters<typeof emitNotifications>[0]["studentOrigin"];
+		/** #463: khoảng chờ giữa các lượt retry email thông báo (test/E2E truyền [0, 0]). */
+		notificationRetryDelaysMs?: number[];
+		/** #1110: khoảng giãn (ms) giữa hai email liên tiếp khi gửi nền. */
+		notificationSendIntervalMs?: number;
+		/** TOS-33 D3: grader + tham số pipeline cho "Thử chấm lại AI" —
+		 * cùng nguồn DI với submit route (buildApp); `runInBackground` dùng
+		 * chung field #454 ở trên. */
+		getAiGrader?(): AiGrader | undefined;
+		/** Khoảng chờ giữa các lượt retry trong vòng grader (mặc định [1s, 2s];
+		 * test/E2E truyền [0, 0]). */
+		aiRetryDelaysMs?: number[];
+		/** Test đụng: hạ timeout AI cho nhanh. */
+		aiGradingTimeoutMs?: number;
+		/** Giải thích đáp án AI (chỉ đọc/poll từ cache ở màn giáo viên). */
+		getQuizExplanationGenerator?(): QuizExplanationGenerator | undefined;
+		quizExplanationRetryCooldownMs?: number;
+		/** #1180: gợi ý nhận xét tổng quan AI on-demand (zero DB mutation). */
+		getCommentSuggester?(): CommentSuggester | undefined;
+		commentSuggestionRateLimiter?: CommentSuggestionRateLimiter;
+		now?: () => Date;
+	},
+	options?: {
+		commentSuggestionRateLimiter?: CommentSuggestionRateLimiter;
+	},
+) {
 	const routes = new Hono<Env>();
+	const commentSuggestionRateLimiter =
+		options?.commentSuggestionRateLimiter ??
+		deps.commentSuggestionRateLimiter ??
+		createCommentSuggestionRateLimiter({
+			now: deps.now ? () => deps.now?.().getTime() ?? Date.now() : undefined,
+		});
 
 	function unauthorized(c: GradingContext) {
 		return c.json({ error: "unauthorized" }, 401);
@@ -707,6 +736,8 @@ export function gradingRoutes(deps: {
 			className?: string;
 			classType?: string | null;
 			title: string | null;
+			promptId?: string | null;
+			promptTitle?: string | null;
 			skill: string | null;
 			part: string | null;
 			intro: string | null;
@@ -719,49 +750,51 @@ export function gradingRoutes(deps: {
 			writingPart?: string | null;
 			writingPrompt?: string | null;
 		};
-		// Tự luyện: title/skill từ assignment_test, prompt fields từ prompt của
-		// part ĐẦU (position thấp nhất). Đề đã xoá (test_id set null) →
-		// FROM assignmentTest không khớp row nào → header undefined, skill=""
-		// → trả 400 SKILL_NOT_GRADABLE (beta chấp nhận: đề đã xoá không còn
-		// chấm được; attempt đã chấm trước đó vẫn giữ nguyên điểm).
+		// Tự luyện: title/skill từ assignment_test, tải đầy đủ tất cả part
+		// (theo thứ tự position) để giữ tương thích ngược cho `prompt` (part đầu)
+		// đồng thời trả trọn bộ `promptParts[]` không bị cắt bởi `.limit(1)`.
+		// Đề đã xoá (test_id set null) → FROM assignmentTest không khớp row nào →
+		// header undefined, skill="" → trả 400 SKILL_NOT_GRADABLE.
+		const practiceRows: GradingHeader[] = practice
+			? await db
+					.select({
+						title: assignmentTest.title,
+						skill: assignmentTest.skill,
+						promptId: assignmentPrompt.id,
+						promptTitle: assignmentPrompt.title,
+						part: assignmentPrompt.part,
+						intro: assignmentPrompt.intro,
+						prompt: assignmentPrompt.prompt,
+						imageUrl: assignmentPrompt.imageUrl,
+						cueTopic: assignmentPrompt.cueTopic,
+						cuePoints: assignmentPrompt.cuePoints,
+						note: assignmentPrompt.note,
+						wordBank: assignmentPrompt.wordBank,
+					})
+					.from(assignmentTest)
+					.leftJoin(
+						assignmentTestPart,
+						eq(assignmentTestPart.testId, assignmentTest.id),
+					)
+					.leftJoin(
+						assignmentPrompt,
+						and(
+							eq(assignmentPrompt.id, assignmentTestPart.promptId),
+							eq(assignmentPrompt.orgId, orgId),
+						),
+					)
+					.where(
+						and(
+							// CHECK DB ép practice ⇒ test_id NOT NULL — `?? ""`
+							// chỉ để thu hẹp kiểu, id "" không bao giờ khớp.
+							eq(assignmentTest.id, base.testId ?? ""),
+							eq(assignmentTest.orgId, orgId),
+						),
+					)
+					.orderBy(asc(assignmentTestPart.position))
+			: [];
 		const header: GradingHeader | undefined = practice
-			? (
-					await db
-						.select({
-							title: assignmentTest.title,
-							skill: assignmentTest.skill,
-							part: assignmentPrompt.part,
-							intro: assignmentPrompt.intro,
-							prompt: assignmentPrompt.prompt,
-							imageUrl: assignmentPrompt.imageUrl,
-							cueTopic: assignmentPrompt.cueTopic,
-							cuePoints: assignmentPrompt.cuePoints,
-							note: assignmentPrompt.note,
-							wordBank: assignmentPrompt.wordBank,
-						})
-						.from(assignmentTest)
-						.leftJoin(
-							assignmentTestPart,
-							eq(assignmentTestPart.testId, assignmentTest.id),
-						)
-						.leftJoin(
-							assignmentPrompt,
-							and(
-								eq(assignmentPrompt.id, assignmentTestPart.promptId),
-								eq(assignmentPrompt.orgId, orgId),
-							),
-						)
-						.where(
-							and(
-								// CHECK DB ép practice ⇒ test_id NOT NULL — `?? ""`
-								// chỉ để thu hẹp kiểu, id "" không bao giờ khớp.
-								eq(assignmentTest.id, base.testId ?? ""),
-								eq(assignmentTest.orgId, orgId),
-							),
-						)
-						.orderBy(asc(assignmentTestPart.position))
-						.limit(1)
-				)[0]
+			? practiceRows[0]
 			: (
 					await db
 						.select({
@@ -771,6 +804,8 @@ export function gradingRoutes(deps: {
 							due: classAssignment.due,
 							className: classTable.name,
 							classType: classTable.type,
+							promptId: assignmentPrompt.id,
+							promptTitle: assignmentPrompt.title,
 							skill: assignmentPrompt.skill,
 							part: assignmentPrompt.part,
 							intro: assignmentPrompt.intro,
@@ -811,6 +846,44 @@ export function gradingRoutes(deps: {
 
 		const hybridWriting =
 			!practice && header !== undefined && essayTaskOf(header)?.hybrid === true;
+		const effectiveSkill = hybridWriting ? "writing" : (header?.skill ?? "");
+		const buildPromptPart = (
+			item: GradingHeader,
+			isHybrid: boolean,
+		): TeacherSubmissionPromptPart => {
+			const partIntro = isHybrid ? "" : (item.intro ?? "");
+			const partWordBank =
+				!isHybrid && effectiveSkill === "speaking"
+					? parseWordBank(item.wordBank)
+					: [];
+			const partLegacyIntro =
+				effectiveSkill === "speaking" &&
+				partWordBank.length === 0 &&
+				partIntro !== "" &&
+				parseSpeakingGuidance({
+					intro: partIntro,
+					hideTeacherAnswerKey: false,
+				}).chunks.length >= 2;
+			const partTitle = item.promptTitle?.trim() ?? "";
+			return {
+				part: isHybrid ? (item.writingPart ?? "") : (item.part ?? ""),
+				...(partTitle !== "" ? { title: partTitle } : {}),
+				...(partLegacyIntro ? { intro: partIntro } : {}),
+				prompt: isHybrid ? (item.writingPrompt ?? "") : (item.prompt ?? ""),
+				imageUrl: item.imageUrl ?? "",
+				cueTopic: item.cueTopic ?? "",
+				cuePoints: item.cuePoints ?? "",
+				note: item.note ?? "",
+				...(partWordBank.length > 0 ? { wordBank: partWordBank } : {}),
+			};
+		};
+		const promptParts: TeacherSubmissionPromptPart[] = practice
+			? practiceRows
+					.filter((item) => item.promptId !== null)
+					.map((item) => buildPromptPart(item, false))
+			: header
+				? [buildPromptPart(header, hybridWriting)]
+				: [];
 		const row: GradableAttemptRow = {
 			id: base.id,
 			status: base.status,
@@ -837,14 +910,14 @@ export function gradingRoutes(deps: {
 			className: practice ? "Luyện tập" : (header?.className ?? ""),
 			studentId: base.studentId,
 			studentName: base.studentName,
-			skill: hybridWriting ? "writing" : (header?.skill ?? ""),
+			skill: effectiveSkill,
 			part: hybridWriting ? (header?.writingPart ?? "") : (header?.part ?? ""),
 			intro: hybridWriting ? "" : (header?.intro ?? ""),
 			// Cột prompt có thể rỗng ở dữ liệu cũ — bọc `?? ""` cho từng field.
 			prompt: hybridWriting
 				? (header?.writingPrompt ?? "")
 				: (header?.prompt ?? ""),
-			imageUrl: hybridWriting ? "" : (header?.imageUrl ?? ""),
+			imageUrl: header?.imageUrl ?? "",
 			cueTopic: header?.cueTopic ?? "",
 			cuePoints: header?.cuePoints ?? "",
 			note: header?.note ?? "",
@@ -852,6 +925,7 @@ export function gradingRoutes(deps: {
 				!hybridWriting && header?.skill === "speaking"
 					? parseWordBank(header?.wordBank)
 					: [],
+			promptParts,
 			...(hybridWriting
 				? {
 						objective: {
@@ -921,6 +995,10 @@ export function gradingRoutes(deps: {
 				note: row.note,
 				...(row.wordBank.length > 0 ? { wordBank: row.wordBank } : {}),
 			},
+			// Chỉ phát `promptParts` cho đề nhiều phần (≥ 2): UI SubmissionView đã
+			// fallback `[sub.prompt]` cho bài 1 phần, giúp tab cũ dùng Zod `.strict()`
+			// không lỗi parse khi deploy `serverWorker` trước `lmsWorker` (LMS-FB-17).
+			...(row.promptParts.length > 1 ? { promptParts: row.promptParts } : {}),
 			startedAt: row.startedAt.toISOString(),
 			submittedAt: row.submittedAt ? row.submittedAt.toISOString() : "",
 			essay: essayView ? essayView.essay : null,
@@ -1215,6 +1293,7 @@ export function gradingRoutes(deps: {
 		let classId = "";
 		let classAssignmentId = "";
 		let className = "";
+		let classType: string | null = null;
 		let title = "";
 		let due = "";
 		let promptType = "";
@@ -1329,6 +1408,7 @@ export function gradingRoutes(deps: {
 					title: classAssignment.title,
 					due: classAssignment.due,
 					className: classTable.name,
+					classType: classTable.type,
 					promptId: assignmentPrompt.id,
 					libraryRef: assignmentPrompt.libraryRef,
 					promptTitle: assignmentPrompt.title,
@@ -1387,6 +1467,7 @@ export function gradingRoutes(deps: {
 			classId = header.classId;
 			classAssignmentId = header.caId;
 			className = header.className;
+			classType = header.classType ?? null;
 			title = header.title;
 			due = header.due;
 			promptType = header.type ?? "";
@@ -1438,7 +1519,7 @@ export function gradingRoutes(deps: {
 				{
 					parts: partSources,
 					snapshotQuestions,
-					triggerIfMissing: false,
+					triggerIfMissing: true,
 				},
 			);
 		const answers = parseQuizAnswers(base.answers);
@@ -1489,6 +1570,9 @@ export function gradingRoutes(deps: {
 			...(transcript ? { transcript } : {}),
 			questions: evaluated.questions,
 			...(explanationStatus ? { explanationStatus } : {}),
+			...(classType === "communication"
+				? { classType: "communication" as const }
+				: {}),
 		});
 		return { submission: payload };
 	}
@@ -1961,6 +2045,84 @@ export function gradingRoutes(deps: {
 			);
 		}
 		return c.json(view);
+	});
+
+	/**
+	 * POST /api/grading/:attemptId/suggest-comment — gợi ý nhận xét tổng quan
+	 * bằng AI on-demand (#1180, Human-in-the-Loop, zero DB mutation).
+	 * Quyền `canReviewGrade` (GV & TA đều được xem/nháp nhận xét; khóa publish
+	 * của TA trên POST /:attemptId/grade giữ nguyên). Hỗ trợ cả thang `ielts`
+	 * lẫn `communication_100`.
+	 */
+	routes.post("/:attemptId/suggest-comment", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		if (!canReviewGrade(ctx.role)) {
+			return c.json(
+				{ error: "grade review forbidden", code: "GRADE_REVIEW_FORBIDDEN" },
+				403,
+			);
+		}
+		const body = await parseJsonBody(c, gradingCommentSuggestInputSchema);
+		if (!body.ok) return body.response;
+		const db = deps.getDb();
+		const loaded = await loadGradableAttempt(
+			db,
+			c.req.param("attemptId"),
+			ctx.orgId,
+		);
+		if ("error" in loaded) return errorResponse(c, loaded.error);
+
+		const [annotations, aiDraft] = await Promise.all([
+			loaded.skill === "writing"
+				? loadEssayAnnotations(db, loaded.row.id, ctx.orgId)
+				: Promise.resolve([]),
+			loadAiDraft(db, loaded.row.id, ctx.orgId),
+		]);
+
+		const draftMatchesScale =
+			aiDraft !== null &&
+			(aiDraft.gradeScale ?? "ielts") === loaded.gradingScale;
+		const aiDraftScores = draftMatchesScale
+			? (aiDraft.reviewedScores ?? aiDraft.aiScores)
+			: null;
+		const aiDraftFeedback =
+			aiDraft !== null ? aiDraft.reviewedFeedback || aiDraft.aiFeedback : "";
+
+		const context = buildGradingCommentContext({
+			skill: loaded.skill,
+			part: loaded.row.part,
+			gradingScale: loaded.gradingScale,
+			title: loaded.row.title,
+			prompt: loaded.row.prompt,
+			cueTopic: loaded.row.cueTopic,
+			cuePoints: loaded.row.cuePoints,
+			essay: loaded.row.essay,
+			hasSpeakingMedia: loaded.row.mediaKey !== null,
+			storedScores: loaded.row.gradeScores,
+			storedFeedback: loaded.row.gradeFeedback,
+			aiDraftScores,
+			aiDraftFeedback,
+			annotations: annotations.map((a) => ({
+				start: a.start,
+				end: a.end,
+				note: a.note,
+			})),
+			input: body.data,
+		});
+
+		return executeCommentSuggestionResponse(
+			c,
+			{
+				getCommentSuggester: deps.getCommentSuggester,
+				commentSuggestionRateLimiter,
+			},
+			{
+				userId: ctx.userId,
+				targetKey: `grading:${loaded.row.id}`,
+				context,
+			},
+		);
 	});
 
 	/**

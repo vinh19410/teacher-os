@@ -193,6 +193,7 @@ export const classMaterial = sqliteTable(
 		createdAt: integer("created_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
+		pinnedAt: integer("pinned_at", { mode: "timestamp_ms" }),
 	},
 	(table) => [
 		primaryKey({
@@ -201,5 +202,8 @@ export const classMaterial = sqliteTable(
 		}),
 		index("class_material_material_idx").on(table.materialId),
 		index("class_material_org_idx").on(table.orgId),
+		uniqueIndex("class_material_class_pinned_uq")
+			.on(table.classId)
+			.where(sql`${table.pinnedAt} is not null`),
 	],
 );

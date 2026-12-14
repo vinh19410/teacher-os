@@ -1410,4 +1410,216 @@ describe("study-pack-assign (schedule, assign, cancel, backfill)", () => {
 			isLate: false,
 		});
 	});
+
+	test("assignStudyPackToClass defaults startDate to openingDate + 1 (skipping Sunday to Monday), keeps Day 2+ consecutive, and falls back to today", async () => {
+		const orgId = "org-default-start";
+		await db.insert(organization).values({
+			id: orgId,
+			name: "Org Default Start",
+			createdAt: new Date(),
+		});
+
+		await db.insert(classTable).values([
+			{
+				id: "cls-fri-open",
+				orgId,
+				name: "Friday Opening",
+				level: "6.5",
+				type: "ielts",
+				skills: '["reading"]',
+				mode: "Online",
+				schedule: '{"days":[1,3],"start":"18:00","end":"20:00"}',
+				sessionsTotal: 10,
+				sessionsDone: 0,
+				status: "active",
+				startDate: "2026-11-06", // Friday -> Day 1: 2026-11-07 (Sat), Day 2: 2026-11-08 (Sun)
+				notes: "",
+			},
+			{
+				id: "cls-sat-open",
+				orgId,
+				name: "Saturday Opening",
+				level: "6.5",
+				type: "ielts",
+				skills: '["reading"]',
+				mode: "Online",
+				schedule: '{"days":[1,3],"start":"18:00","end":"20:00"}',
+				sessionsTotal: 10,
+				sessionsDone: 0,
+				status: "active",
+				startDate: "2026-11-07", // Saturday -> +1 Sun -> shifted to Monday 2026-11-09
+				notes: "",
+			},
+			{
+				id: "cls-empty-open",
+				orgId,
+				name: "No Opening Date",
+				level: "6.5",
+				type: "ielts",
+				skills: '["reading"]',
+				mode: "Online",
+				schedule: '{"days":[1,3],"start":"18:00","end":"20:00"}',
+				sessionsTotal: 10,
+				sessionsDone: 0,
+				status: "active",
+				startDate: "",
+				notes: "",
+			},
+		]);
+
+		await db.insert(libraryExercise).values([
+			{
+				id: "lex-def-1",
+				skill: "reading",
+				part: "p1",
+				type: "tfng",
+				title: "Reading Day 1",
+				status: "ready",
+				passage: "Text 1",
+				questions: JSON.stringify([
+					{ stem: "Q1", opts: ["TRUE", "FALSE", "NOT GIVEN"], answer: "TRUE" },
+				]),
+			},
+			{
+				id: "lex-def-2",
+				skill: "reading",
+				part: "p1",
+				type: "tfng",
+				title: "Reading Day 2",
+				status: "ready",
+				passage: "Text 2",
+				questions: JSON.stringify([
+					{ stem: "Q1", opts: ["TRUE", "FALSE", "NOT GIVEN"], answer: "FALSE" },
+				]),
+			},
+		]);
+
+		await db.insert(studyPack).values({
+			id: "pack-def-2d",
+			orgId,
+			title: "Default Start 2d",
+			status: "ready",
+		});
+
+		await db.insert(studyPackItem).values([
+			{
+				id: "spi-def-1",
+				packId: "pack-def-2d",
+				dayIndex: 1,
+				position: 0,
+				sourceKind: "library_exercise",
+				sourceId: "lex-def-1",
+				note: "",
+			},
+			{
+				id: "spi-def-2",
+				packId: "pack-def-2d",
+				dayIndex: 2,
+				position: 0,
+				sourceKind: "library_exercise",
+				sourceId: "lex-def-2",
+				note: "",
+			},
+		]);
+
+		const fixedNow = new Date(vietnamDateTimeMs("2026-11-15", "09:00")); // Sunday VN
+
+		// 1. Friday opening -> Day 1 Sat 2026-11-07, Day 2 Sun 2026-11-08 (Day 2+ NOT skipped on Sunday)
+		const friAssign = await assignStudyPackToClass(db, {
+			orgId,
+			classId: "cls-fri-open",
+			packId: "pack-def-2d",
+			releaseTime: "06:00",
+			dueTime: "17:00",
+			now: fixedNow,
+		});
+		expect(friAssign.ok).toBe(true);
+		const friView = await loadClassStudyPacks(
+			db,
+			orgId,
+			"cls-fri-open",
+			fixedNow,
+		);
+		expect(friView.packs[0]?.startDate).toBe("2026-11-07");
+		expect(
+			friView.packs[0]?.assignments.map((a) => [a.dayIndex, a.date]),
+		).toEqual([
+			[1, "2026-11-07"],
+			[2, "2026-11-08"],
+		]);
+
+		// 2. Saturday opening -> Day 1 Monday 2026-11-09, Day 2 Tuesday 2026-11-10
+		const satAssign = await assignStudyPackToClass(db, {
+			orgId,
+			classId: "cls-sat-open",
+			packId: "pack-def-2d",
+			releaseTime: "06:00",
+			dueTime: "17:00",
+			now: fixedNow,
+		});
+		expect(satAssign.ok).toBe(true);
+		const satView = await loadClassStudyPacks(
+			db,
+			orgId,
+			"cls-sat-open",
+			fixedNow,
+		);
+		expect(satView.packs[0]?.startDate).toBe("2026-11-09");
+		expect(
+			satView.packs[0]?.assignments.map((a) => [a.dayIndex, a.date]),
+		).toEqual([
+			[1, "2026-11-09"],
+			[2, "2026-11-10"],
+		]);
+
+		// Idempotent retry omitting startDate returns reused: true; explicit different startDate returns 409
+		const satRetry = await assignStudyPackToClass(db, {
+			orgId,
+			classId: "cls-sat-open",
+			packId: "pack-def-2d",
+			releaseTime: "06:00",
+			dueTime: "17:00",
+			now: fixedNow,
+		});
+		expect(satRetry).toMatchObject({ ok: true, reused: true });
+
+		const satConflict = await assignStudyPackToClass(db, {
+			orgId,
+			classId: "cls-sat-open",
+			packId: "pack-def-2d",
+			startDate: "2026-11-12",
+			releaseTime: "06:00",
+			dueTime: "17:00",
+			now: fixedNow,
+		});
+		expect(satConflict).toEqual({
+			ok: false,
+			status: 409,
+			error: "study pack already active on class",
+		});
+
+		// 3. Empty opening date -> falls back to today VN (2026-11-15 even though it's Sunday)
+		const emptyAssign = await assignStudyPackToClass(db, {
+			orgId,
+			classId: "cls-empty-open",
+			packId: "pack-def-2d",
+			releaseTime: "06:00",
+			dueTime: "17:00",
+			now: fixedNow,
+		});
+		expect(emptyAssign.ok).toBe(true);
+		const emptyView = await loadClassStudyPacks(
+			db,
+			orgId,
+			"cls-empty-open",
+			fixedNow,
+		);
+		expect(emptyView.packs[0]?.startDate).toBe("2026-11-15");
+		expect(
+			emptyView.packs[0]?.assignments.map((a) => [a.dayIndex, a.date]),
+		).toEqual([
+			[1, "2026-11-15"],
+			[2, "2026-11-16"],
+		]);
+	});
 });

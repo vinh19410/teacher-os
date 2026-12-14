@@ -302,6 +302,20 @@ describe("vocab_card polymorphic word_id & migration 0039 (#366)", () => {
 				await client.execute(stmt);
 			}
 
+			// Apply 0131 migration (vocab_library_word.paraphrase_pairs)
+			const file0131 = files.find((f) => f.startsWith("0131_"));
+			expect(file0131).toBeDefined();
+			const sql0131 = readFileSync(
+				join(MIGRATIONS_DIR, file0131 as string),
+				"utf8",
+			);
+			for (const stmt of sql0131
+				.split("--> statement-breakpoint")
+				.map((s) => s.trim())
+				.filter(Boolean)) {
+				await client.execute(stmt);
+			}
+
 			// Explicitly enable FK outside transaction (reflecting Cloudflare D1)
 			await client.execute("PRAGMA foreign_keys = ON;");
 			const fkRes = await client.execute("PRAGMA foreign_keys;");
@@ -1110,7 +1124,11 @@ describe("vocab migration 0117 (image_key, image_url, synonyms + backfill)", () 
 
 			const db = drizzle(client, { schema });
 			const [clonedWord] = await db
-				.select()
+				.select({
+					imageUrl: schema.vocabWord.imageUrl,
+					imageKey: schema.vocabWord.imageKey,
+					synonyms: schema.vocabWord.synonyms,
+				})
 				.from(schema.vocabWord)
 				.where(eq(schema.vocabWord.id, "word-cloned-1"));
 			expect(clonedWord?.imageUrl).toBe(
@@ -1120,7 +1138,11 @@ describe("vocab migration 0117 (image_key, image_url, synonyms + backfill)", () 
 			expect(clonedWord?.synonyms).toBeNull();
 
 			const [customWord] = await db
-				.select()
+				.select({
+					imageUrl: schema.vocabWord.imageUrl,
+					imageKey: schema.vocabWord.imageKey,
+					synonyms: schema.vocabWord.synonyms,
+				})
 				.from(schema.vocabWord)
 				.where(eq(schema.vocabWord.id, "word-custom-1"));
 			expect(customWord?.imageUrl).toBeNull();
@@ -1296,7 +1318,11 @@ describe("vocab migration 0120 (library image backfill for custom decks)", () =>
 			const db = drizzle(client, { schema });
 			const fetchWord = async (id: string) => {
 				const [row] = await db
-					.select()
+					.select({
+						id: schema.vocabWord.id,
+						imageUrl: schema.vocabWord.imageUrl,
+						imageKey: schema.vocabWord.imageKey,
+					})
 					.from(schema.vocabWord)
 					.where(eq(schema.vocabWord.id, id));
 				return row;
