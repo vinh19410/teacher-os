@@ -932,6 +932,13 @@
       "when": 1797244800000,
       "tag": "0132_class_material_pinned_at",
       "breakpoints": true
+    },
+    {
+      "idx": 133,
+      "version": "6",
+      "when": 1797331200000,
+      "tag": "0133_dictionary_vi_entries",
+      "breakpoints": true
     }
   ]
 }

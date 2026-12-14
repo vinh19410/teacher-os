@@ -6,6 +6,7 @@ import {
 } from "@teacher-os/api/contracts";
 import {
 	dictionaryCache,
+	dictionaryViEntry,
 	vocabDeck,
 	vocabLibraryWord,
 	vocabWord,
@@ -54,11 +55,36 @@ function parseCachedPayload(
 	}
 }
 
+function parseWiktionaryViPayload(raw: string | null): {
+	meanings: DictionaryMeaning[];
+	examples: DictionaryExample[];
+} | null {
+	if (!raw) return null;
+	try {
+		const parsed = JSON.parse(raw) as {
+			meanings?: unknown;
+			examples?: unknown;
+		} | null;
+		if (!parsed || typeof parsed !== "object") return null;
+		return {
+			meanings: Array.isArray(parsed.meanings)
+				? (parsed.meanings as DictionaryMeaning[])
+				: [],
+			examples: Array.isArray(parsed.examples)
+				? (parsed.examples as DictionaryExample[])
+				: [],
+		};
+	} catch {
+		return null;
+	}
+}
+
 /**
- * Waterfall 3 tầng tra từ điển cho học viên (LMS-FB-24):
+ * Waterfall 4 tầng tra từ điển cho học viên (LMS-FB-24):
  * 1. D1 `vocab_library_word` (ưu tiên kèm R2 `audio_key` first-party nếu có trong `vocab_word` của org).
- * 2. D1 `dictionary_cache` (TTL 30 ngày cho `found`, 24 giờ cho `not_found`).
- * 3. Upstream server-side (`api.dictionaryapi.dev`, timeout 4s, có DI fake offline) rồi ghi cache.
+ * 2. D1 `dictionary_vi_entry` (từ điển Anh–Việt Wiktionary/Kaikki, CC BY-SA 4.0).
+ * 3. D1 `dictionary_cache` (TTL 30 ngày cho `found`, 24 giờ cho `not_found`).
+ * 4. Upstream server-side (`api.dictionaryapi.dev`, timeout 4s, có DI fake offline) rồi ghi cache.
  */
 export async function lookupStudentDictionaryWord(opts: {
 	db: Db;
@@ -167,7 +193,41 @@ export async function lookupStudentDictionaryWord(opts: {
 		};
 	}
 
-	// Tầng 2: Tra `dictionary_cache` (còn hạn TTL).
+	// Tầng 2: Từ điển Anh–Việt nội bộ trên D1 (`dictionary_vi_entry`, Wiktionary/Kaikki CC BY-SA 4.0).
+	const [viMatch] = await db
+		.select({
+			word: dictionaryViEntry.word,
+			phonetic: dictionaryViEntry.phonetic,
+			translation: dictionaryViEntry.translation,
+			payloadJson: dictionaryViEntry.payloadJson,
+		})
+		.from(dictionaryViEntry)
+		.where(eq(dictionaryViEntry.word, word))
+		.limit(1);
+
+	if (viMatch) {
+		const parsed = parseWiktionaryViPayload(viMatch.payloadJson);
+		const translation = viMatch.translation.trim() || null;
+		const meanings = parsed?.meanings ?? [];
+		const examples = parsed?.examples ?? [];
+		if (translation || meanings.length > 0) {
+			return {
+				ok: true,
+				data: {
+					word,
+					found: true,
+					source: "wiktionary_vi",
+					phonetic: viMatch.phonetic?.trim() || null,
+					translation,
+					meanings,
+					examples,
+					audioUrl: null,
+				},
+			};
+		}
+	}
+
+	// Tầng 3: Tra `dictionary_cache` (còn hạn TTL).
 	const [cached] = await db
 		.select({
 			word: dictionaryCache.word,
@@ -213,7 +273,7 @@ export async function lookupStudentDictionaryWord(opts: {
 		}
 	}
 
-	// Tầng 3: Fallback upstream server-side (`api.dictionaryapi.dev`) + ghi cache D1.
+	// Tầng 4: Fallback upstream server-side (`api.dictionaryapi.dev`) + ghi cache D1.
 	const upstreamResult = await upstream.lookup(word);
 	if (upstreamResult.status === "error") {
 		return {
