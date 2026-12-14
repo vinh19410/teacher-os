@@ -7767,6 +7767,7 @@ export type DictionaryExample = z.infer<typeof dictionaryExampleSchema>;
 
 export const DICTIONARY_LOOKUP_SOURCES = [
 	"vocab_library",
+	"wiktionary_vi",
 	"cache",
 	"upstream",
 	"not_found",

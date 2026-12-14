@@ -41,7 +41,7 @@ export interface StudentDictionaryRouteDeps
  * `GET /api/student/dictionary?word=...` & `GET /api/student/dictionary/audio/:wordId` (LMS-FB-24):
  * - Guard quyền học viên qua `createStudentGuard`.
  * - Rate limit 60 req/phút/user (`429` + `Retry-After`).
- * - Waterfall 3 tầng: `vocab_library_word` → `dictionary_cache` → `api.dictionaryapi.dev`.
+ * - Waterfall 4 tầng: `vocab_library_word` → `dictionary_vi_entry` → `dictionary_cache` → `api.dictionaryapi.dev`.
  * - Chỉ trả `audioUrl` first-party (R2 / same-origin proxy); giữ nguyên CSP nghiêm ngặt.
  */
 export function studentDictionaryRoutes(deps: StudentDictionaryRouteDeps) {

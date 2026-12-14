@@ -1,0 +1,97 @@
+# Workflow nạp từ điển Anh–Việt Wiktionary (Kaikki.org, CC BY-SA 4.0)
+# vào bảng `dictionary_vi_entry` trên Cloudflare D1 staging hoặc production.
+#
+# Ràng buộc an toàn (test gate: scripts/ci-workflow.test.mjs):
+# - Chỉ chạy bằng manual workflow_dispatch; không trigger tự động.
+# - Mặc định ở chế độ dry-run (read-only).
+# - Chế độ apply lên production yêu cầu gõ xác nhận chính xác "prod" vào confirm_prod
+#   và chạy dưới GitHub Environment "production".
+# - Serialize với deploy qua cùng concurrency group deploy-staging / deploy-production.
+# - Quyền contents: read ở cấp top-level; không upload artifact.
+# - Repo PUBLIC: luôn truyền --public-logs để không lộ UUID/tên DB ra log.
+name: Seed Wiktionary EN-VI Dictionary
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: "Môi trường đích: staging hoặc prod"
+        type: choice
+        options:
+          - staging
+          - prod
+        default: staging
+        required: true
+      mode:
+        description: "Chế độ: dry-run (chỉ đọc & kiểm tra) hoặc apply (nạp snapshot lên D1 & verify)"
+        type: choice
+        options:
+          - dry-run
+          - apply
+        default: dry-run
+        required: true
+      if_needed:
+        description: "Bỏ qua upsert nếu count và source_version trên D1 đã khớp snapshot"
+        type: boolean
+        default: true
+      confirm_prod:
+        description: "Gõ đúng chữ 'prod' để xác nhận khi chạy stage=prod & mode=apply"
+        type: string
+        required: false
+        default: ""
+
+concurrency:
+  group: deploy-${{ inputs.stage == 'staging' && 'staging' || 'production' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  seed-wiktionary-vi:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: ${{ inputs.stage == 'staging' && 'staging' || 'production' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-workspace
+
+      - name: Validate inputs and safety gate
+        env:
+          STAGE: ${{ inputs.stage }}
+          SEED_MODE: ${{ inputs.mode }}
+          CONFIRM_PROD: ${{ inputs.confirm_prod }}
+        run: |
+          if [ "$STAGE" = "prod" ] && [ "$SEED_MODE" = "apply" ]; then
+            if [ "$CONFIRM_PROD" != "prod" ]; then
+              echo "::error::Mode 'apply' lên prod bắt buộc phải gõ đúng chữ 'prod' trong confirm_prod."
+              exit 1
+            fi
+            echo "Đã xác nhận chính xác 'prod'. Tiếp tục thực thi apply."
+          fi
+
+      - name: Seed Wiktionary EN-VI dictionary to Cloudflare D1
+        working-directory: packages/db
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          STAGE: ${{ inputs.stage }}
+          SEED_MODE: ${{ inputs.mode }}
+          IF_NEEDED: ${{ inputs.if_needed }}
+          CONFIRM_PROD: ${{ inputs.confirm_prod }}
+        run: |
+          set -euo pipefail
+          args=(
+            --d1
+            --d1-stage "$STAGE"
+            --mode "$SEED_MODE"
+            --verify
+            --public-logs
+          )
+          if [ "$IF_NEEDED" = "true" ] && [ "$SEED_MODE" = "apply" ]; then
+            args+=(--if-needed)
+          fi
+          if [ "$STAGE" = "prod" ] && [ "$SEED_MODE" = "apply" ]; then
+            args+=(--allow-prod --confirm-prod "$CONFIRM_PROD")
+          fi
+          pnpm exec tsx scripts/seed-wiktionary-vi.ts "${args[@]}"

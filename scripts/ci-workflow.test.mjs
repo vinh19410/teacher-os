@@ -650,6 +650,11 @@ test("staging deploy workflow deploys only from develop and gates deploy on unca
 	const studyPackSeedIdx = steps.findIndex((s) =>
 		/name:\s*Seed built-in study packs \(staging only\)/.test(s),
 	);
+	const wiktionarySeedIdx = steps.findIndex((s) =>
+		/name:\s*Seed built-in Wiktionary EN-VI dictionary \(staging only\)/.test(
+			s,
+		),
+	);
 	const authIdx = steps.findIndex((s) =>
 		/name:\s*Smoke check auth \(sign-up/.test(s),
 	);
@@ -658,8 +663,33 @@ test("staging deploy workflow deploys only from develop and gates deploy on unca
 			readyzIdx > deployIdx &&
 			seedIdx > readyzIdx &&
 			studyPackSeedIdx > seedIdx &&
-			authIdx > studyPackSeedIdx,
-		"staging vocab & study-pack seed steps must run after /readyz and before auth smoke",
+			wiktionarySeedIdx > studyPackSeedIdx &&
+			authIdx > wiktionarySeedIdx,
+		"staging vocab, study-pack & wiktionary seed steps must run after /readyz and before auth smoke",
+	);
+	const wiktionaryStep = steps[wiktionarySeedIdx];
+	assert.match(
+		wiktionaryStep,
+		/timeout-minutes:\s*\d+/,
+		"staging wiktionary seed step must declare timeout-minutes",
+	);
+	assert.match(
+		wiktionaryStep,
+		/pnpm --filter @teacher-os\/db exec tsx scripts\/seed-wiktionary-vi\.ts --d1 --d1-stage staging --mode apply --if-needed --verify --public-logs/,
+		"staging wiktionary seed step must run locked tsx with --d1-stage staging --mode apply --if-needed --verify --public-logs",
+	);
+	assert.doesNotMatch(
+		wiktionaryStep,
+		/D1_DATABASE_ID/,
+		"staging wiktionary seed step must resolve staging DB fail-closed via --d1-stage staging without D1_DATABASE_ID",
+	);
+	const wiktionaryEnvKeys = [
+		...wiktionaryStep.matchAll(/^ {10}([A-Z0-9_]+):/gm),
+	].map((m) => m[1]);
+	assert.deepEqual(
+		wiktionaryEnvKeys.sort(),
+		["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN"],
+		"staging wiktionary seed step must follow least-privilege and receive only CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN",
 	);
 	for (const [label, step, scriptName] of [
 		["vocab", steps[seedIdx], "seed-vocab-library\\.ts"],
@@ -1943,5 +1973,71 @@ test("provision-admin.yml triggers only on manual workflow_dispatch, enforces pr
 			"secrets.CLOUDFLARE_API_TOKEN",
 		],
 		"provision-admin.yml may only reference Cloudflare + ADMIN_BOOTSTRAP_PASSWORD environment secrets",
+	);
+});
+
+test("seed-wiktionary-vi.yml triggers only on manual workflow_dispatch, enforces prod confirmation gate, and shares deploy concurrency", () => {
+	const raw = readFileSync(
+		join(repoRoot, ".github/workflows/seed-wiktionary-vi.yml"),
+		"utf8",
+	);
+	const code = stripComments(raw);
+
+	assert.doesNotMatch(
+		code,
+		/\bpush:/,
+		"seed-wiktionary-vi.yml must never trigger automatically on push",
+	);
+	assert.doesNotMatch(
+		code,
+		/\bpull_request:/,
+		"seed-wiktionary-vi.yml must never trigger on pull_request",
+	);
+	assert.match(
+		code,
+		/\bworkflow_dispatch:/,
+		"seed-wiktionary-vi.yml must trigger only on workflow_dispatch",
+	);
+	assertReadOnlyWorkflowPermissions(code, "seed-wiktionary-vi.yml");
+	assert.match(
+		code,
+		/group:\s*deploy-\$\{\{\s*inputs\.stage\s*==\s*'staging'\s*&&\s*'staging'\s*\|\|\s*'production'\s*\}\}/,
+		"seed-wiktionary-vi.yml must share deploy-staging/deploy-production concurrency group",
+	);
+	assert.match(
+		code,
+		/cancel-in-progress:\s*false/,
+		"seed-wiktionary-vi.yml must never cancel in-progress runs",
+	);
+	assert.match(
+		code,
+		/environment:\s*\$\{\{\s*inputs\.stage\s*==\s*'staging'\s*&&\s*'staging'\s*\|\|\s*'production'\s*\}\}/,
+		"seed-wiktionary-vi.yml must route staging to staging env and prod to production env",
+	);
+	assert.match(
+		code,
+		/mode:\s*\n(?:[^\n]*\n)*?\s*default:\s*dry-run/,
+		"seed-wiktionary-vi.yml must default to dry-run mode",
+	);
+	assert.match(
+		code,
+		/--public-logs/,
+		"seed-wiktionary-vi.yml must always pass --public-logs on this public repo",
+	);
+	assert.match(
+		code,
+		/--allow-prod\s+--confirm-prod\s+"\$CONFIRM_PROD"/,
+		"seed-wiktionary-vi.yml must require explicit --allow-prod and --confirm-prod for prod apply mode",
+	);
+	assert.doesNotMatch(
+		code,
+		/actions\/upload-artifact/,
+		"seed-wiktionary-vi.yml must never upload artifacts",
+	);
+	const secretRefs = [...new Set(code.match(/secrets\.[A-Z_]+/g) ?? [])];
+	assert.deepEqual(
+		secretRefs.sort(),
+		["secrets.CLOUDFLARE_ACCOUNT_ID", "secrets.CLOUDFLARE_API_TOKEN"],
+		"seed-wiktionary-vi.yml may only reference the two Cloudflare environment secrets",
 	);
 });
