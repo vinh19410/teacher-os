@@ -21,9 +21,11 @@ import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import { buildApp, type Db } from "server/app";
 import { createFakeAiGrader } from "server/lib/ai-grading/fake-grader";
+import { createFakeCommentSuggester } from "server/lib/comment-suggestion/fake-comment-suggester";
 import { createFakeExamExtractor } from "server/lib/exam-import/fake-extractor";
 import { createFakePlacementAiGrader } from "server/lib/placement-ai/fake-grader";
 import { createFakeQuizExplanationGenerator } from "server/lib/quiz-explanation/fake-generator";
+import { createFakeSpeakingAnalyzer } from "server/lib/speaking-analysis/fake-analyzer";
 import { isAllowedStudyPackAudioUrl } from "server/lib/study-pack-audio";
 import {
 	createFakeReadingIllustrationGenerator,
@@ -202,6 +204,8 @@ const examImportStore = createFsMediaStore(EXAM_IMPORT_DIR);
 const fakeSepay = createFakeSepay();
 
 const placementAiGrader = createFakePlacementAiGrader();
+const fakeCommentSuggester = createFakeCommentSuggester();
+const fakeSpeakingAnalyzer = createFakeSpeakingAnalyzer();
 const quizExplanationGenerator = createFakeQuizExplanationGenerator();
 const fakeVocabImageGenerator = createFakeVocabImageGenerator();
 const fakeReadingIllustrationGenerator =
@@ -232,6 +236,10 @@ const app = buildApp({
 	getPlacementAiGrader: () => placementAiGrader,
 	// Generator giải thích đáp án fake offline cho E2E.
 	getQuizExplanationGenerator: () => quizExplanationGenerator,
+	// #1180 + Speaking transcript: gợi ý nhận xét AI & phân tích bài nói offline cho E2E.
+	getCommentSuggester: () => fakeCommentSuggester,
+	getSpeakingTranscriptAnalyzer: () => fakeSpeakingAnalyzer,
+	speakingAnalysisRetryCooldownMs: 0,
 	// Fake generator tạo ảnh minh họa từ vựng offline cho E2E (#1171).
 	getVocabImageGenerator: () => fakeVocabImageGenerator,
 	// Fake generator tạo ảnh minh họa bài Reading Self Study 16:9 offline cho E2E.
@@ -764,6 +772,47 @@ app.post("/__e2e/clock", async (c) => {
 		}
 	}
 	return c.json({ error: "invalid-now-iso" }, 400);
+});
+
+// Speaking Transcript & Grammar/Idea E2E helper (loopback-only): đặt/reset cấu
+// hình fakeSpeakingAnalyzer để test partial failure, retry hoặc transcript tuỳ chỉnh.
+app.post("/__e2e/speaking-analysis", async (c) => {
+	if (!isLoopbackRequest(c)) {
+		return c.json({ error: "forbidden" }, 403);
+	}
+	const raw: unknown = await c.req.json().catch(() => null);
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+		return c.json({ error: "invalid-body" }, 400);
+	}
+	const rec = raw as Record<string, unknown>;
+	if (rec.reset === true) {
+		fakeSpeakingAnalyzer.resetRuntimeConfig();
+		return c.json({ ok: true, reset: true });
+	}
+	type ConfigPatch = Parameters<
+		typeof fakeSpeakingAnalyzer.setRuntimeConfig
+	>[0];
+	const patch: ConfigPatch = {};
+	if ("failStart" in rec) {
+		patch.failStart = rec.failStart === true;
+	}
+	if ("failPoll" in rec) {
+		patch.failPoll = rec.failPoll === true;
+	}
+	if ("pendingPolls" in rec && typeof rec.pendingPolls === "number") {
+		patch.pendingPolls = Math.max(0, Math.trunc(rec.pendingPolls));
+	}
+	if ("transcript" in rec && typeof rec.transcript === "string") {
+		patch.transcript = rec.transcript;
+	}
+	if ("transcribeError" in rec) {
+		patch.transcribeError =
+			typeof rec.transcribeError === "string" && rec.transcribeError.length > 0
+				? (rec.transcribeError as ConfigPatch["transcribeError"])
+				: undefined;
+	}
+	fakeSpeakingAnalyzer.setRuntimeConfig(patch);
+	return c.json({ ok: true });
 });
 
 const server = serve(

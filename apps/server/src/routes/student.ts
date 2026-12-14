@@ -143,6 +143,8 @@ import { parseStudentQuizGroups } from "../lib/quiz-review";
 import type { RecordingStore } from "../lib/recording-store";
 import { recordingVideoResponse } from "../lib/recording-video-response";
 import { loadClassCurriculumSummary } from "../lib/session-curriculum-materials";
+import type { SpeakingTranscriptAnalyzer } from "../lib/speaking-analysis/analyzer";
+import { triggerSpeakingAnalysisOnSubmit } from "../lib/speaking-analysis/service";
 import { serveStudyPackAudio } from "../lib/study-pack-audio";
 import type { SessionUser } from "../session";
 import { provisionStudentForUser } from "../student-provisioning";
@@ -218,6 +220,8 @@ export interface StudentRouteDeps {
 	now?: () => Date;
 	/** Generator giải thích đáp án AI cho câu hỏi tự chấm (gpt-6-luna / fake). */
 	getQuizExplanationGenerator?(): QuizExplanationGenerator | undefined;
+	/** Speaking Transcript & Grammar/Idea Analysis. */
+	getSpeakingTranscriptAnalyzer?(): SpeakingTranscriptAnalyzer | undefined;
 	/** Cooldown thử lại khi job tạo giải thích failed (test inject). */
 	quizExplanationRetryCooldownMs?: number;
 	/** Mailer dùng để báo giáo viên khi có bài nộp mới (#1193). */
@@ -3371,7 +3375,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 					activeAssignmentAccessGuard(s.id, orgId),
 				),
 			)
-			.returning({ id: quizAttempt.id });
+			.returning({ id: quizAttempt.id, mediaKey: quizAttempt.mediaKey });
 
 		// TOS-30: nộp Writing/Speaking → chấm nháp AI chạy nền (waitUntil).
 		// CHỈ flip thắng mới kích hoạt — double-submit không dựng draft lần 2
@@ -3379,6 +3383,17 @@ export function studentRoutes(deps: StudentRouteDeps) {
 		// đã normalize (practice → skill của đề tự luyện).
 		if (flipped.length > 0 && header !== undefined && hasGradableTask(header)) {
 			void scheduleAiGrading(deps, attemptId);
+		}
+		if (
+			flipped.length > 0 &&
+			header?.skill === "speaking" &&
+			flipped[0]?.mediaKey
+		) {
+			void triggerSpeakingAnalysisOnSubmit(deps, {
+				attemptId,
+				orgId,
+				mediaKey: flipped[0].mediaKey,
+			});
 		}
 		if (flipped.length === 0) {
 			const accessible = await loadOwnedAttemptWithSkill(

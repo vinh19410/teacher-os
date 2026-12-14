@@ -171,6 +171,11 @@ import {
 import type { QuizExplanationGenerator } from "../lib/quiz-explanation/generator";
 import type { RecordingStore } from "../lib/recording-store";
 import { requireFinanceRole } from "../lib/require-finance-role";
+import type { SpeakingTranscriptAnalyzer } from "../lib/speaking-analysis/analyzer";
+import {
+	createSpeakingAnalysisRateLimiter,
+	type SpeakingAnalysisRateLimiter,
+} from "../lib/speaking-analysis/rate-limit";
 import {
 	buildImportBatch,
 	findClassCurriculum,
@@ -263,6 +268,10 @@ export function kernelRoutes(deps: {
 	/** #1180: gợi ý nhận xét tổng quan AI on-demand + rate limiter dùng chung. */
 	getCommentSuggester?(): CommentSuggester | undefined;
 	commentSuggestionRateLimiter?: CommentSuggestionRateLimiter;
+	/** Speaking Transcript & Grammar/Idea Analysis. */
+	getSpeakingTranscriptAnalyzer?(): SpeakingTranscriptAnalyzer | undefined;
+	speakingAnalysisRateLimiter?: SpeakingAnalysisRateLimiter;
+	speakingAnalysisRetryCooldownMs?: number;
 	getQuizExplanationGenerator?(): QuizExplanationGenerator | undefined;
 	getVocabImageGenerator?(): VocabImageGenerator | undefined;
 	quizExplanationRetryCooldownMs?: number;
@@ -281,6 +290,11 @@ export function kernelRoutes(deps: {
 	const commentSuggestionRateLimiter =
 		deps.commentSuggestionRateLimiter ??
 		createCommentSuggestionRateLimiter({
+			now: deps.now ? () => deps.now?.().getTime() ?? Date.now() : undefined,
+		});
+	const speakingAnalysisRateLimiter =
+		deps.speakingAnalysisRateLimiter ??
+		createSpeakingAnalysisRateLimiter({
 			now: deps.now ? () => deps.now?.().getTime() ?? Date.now() : undefined,
 		});
 	const allowedOrigins = Array.isArray(deps.corsOrigins)
@@ -6421,7 +6435,10 @@ export function kernelRoutes(deps: {
 	kernel.route("/payment-transactions", paymentTransactionRoutes(deps));
 	kernel.route(
 		"/grading",
-		gradingRoutes(deps, { commentSuggestionRateLimiter }),
+		gradingRoutes(deps, {
+			commentSuggestionRateLimiter,
+			speakingAnalysisRateLimiter,
+		}),
 	);
 	// #454 phase 5: log thông báo cho teacher — GET /api/notification-logs.
 	kernel.route("/notification-logs", notificationLogRoutes(deps));

@@ -83,7 +83,11 @@ function buildDeterministicComment(ctx: CommentSuggestionContext): string {
 		? ` Điểm tổng hiện tại: ${ctx.overallFormatted}.`
 		: "";
 	const skillLabel = ctx.skill === "writing" ? "Writing" : "Speaking";
-	const viBody = `${tonePrefix} Bài ${skillLabel} (${scaleTag}) thể hiện ý tưởng rõ ràng.${overallPart} Học viên nên rà lại độ chính xác ngữ pháp và mở rộng diễn đạt tự nhiên hơn.`;
+	const transcriptNote =
+		ctx.skill === "speaking" && ctx.speakingTranscriptExcerpt
+			? ` Dựa trên transcript bài nói${ctx.speakingGrammarIssues?.length ? ` (${ctx.speakingGrammarIssues.length} điểm ngữ pháp)` : ""}${ctx.speakingIdeaSuggestions?.length ? ` và ${ctx.speakingIdeaSuggestions.length} hướng mở rộng ý` : ""},`
+			: "";
+	const viBody = `${tonePrefix} Bài ${skillLabel} (${scaleTag}) thể hiện ý tưởng rõ ràng.${overallPart}${transcriptNote} Học viên nên rà lại độ chính xác ngữ pháp và mở rộng diễn đạt tự nhiên hơn.`;
 	if (ctx.language === "bilingual") {
 		return `${viBody}\n\nEnglish summary: Clear ideas in ${skillLabel} (${ctx.gradingScale}). Focus on accuracy and more natural phrasing.`;
 	}

@@ -19,6 +19,8 @@ import {
 	createSepayContext,
 	type SepayContext,
 } from "./lib/sepay/sepay-client";
+import type { SpeakingTranscriptAnalyzer } from "./lib/speaking-analysis/analyzer";
+import { createSpeakingTranscriptAnalyzer } from "./lib/speaking-analysis/openai-analyzer";
 import {
 	createReadingIllustrationGenerator,
 	type ReadingIllustrationGenerator,
@@ -68,6 +70,8 @@ let examImportStore: MediaStore | undefined;
 let placementAiGrader: PlacementAiGrader | null | undefined;
 // #1180: gợi ý nhận xét tổng quan OpenAI memoized (null = không có key).
 let commentSuggester: CommentSuggester | null | undefined;
+// Speaking Transcript & Insights OpenAI memoized (null = không có key).
+let speakingTranscriptAnalyzer: SpeakingTranscriptAnalyzer | null | undefined;
 // Generator giải thích đáp án OpenAI memoized (null = không có key).
 let quizExplanationGenerator: QuizExplanationGenerator | null | undefined;
 // Generator tạo ảnh minh họa từ vựng memoized (Workers AI mặc định / GLM fallback; null = tắt/chưa cấu hình).
@@ -203,6 +207,11 @@ const app = buildApp({
 	getCommentSuggester: () => {
 		commentSuggester ??= createCommentSuggester(env) ?? null;
 		return commentSuggester ?? undefined;
+	},
+	getSpeakingTranscriptAnalyzer: () => {
+		speakingTranscriptAnalyzer ??=
+			createSpeakingTranscriptAnalyzer(env) ?? null;
+		return speakingTranscriptAnalyzer ?? undefined;
 	},
 	getQuizExplanationGenerator: () => {
 		quizExplanationGenerator ??= createQuizExplanationGenerator(env) ?? null;
