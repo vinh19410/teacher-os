@@ -428,7 +428,11 @@ describe("Quick Dictionary Policy, Portal Popover & Listening Annotation (STORY-
 			expect(popover.textContent).toContain(
 				"Nguồn: Từ điển Anh–Việt (Wiktionary, CC BY-SA 4.0)",
 			);
+			expect(screen.queryByTestId("dictionary-translation-summary")).toBeNull();
 			expect(popover.textContent).toContain("từ bỏ; bỏ rơi, ruồng bỏ.");
+			expect(
+				popover.textContent?.match(/từ bỏ; bỏ rơi, ruồng bỏ\./g),
+			).toHaveLength(1);
 			expect(popover.textContent).toContain("verb");
 
 			const examplesBlock = screen.getByTestId("dictionary-examples");
@@ -448,5 +452,157 @@ describe("Quick Dictionary Policy, Portal Popover & Listening Annotation (STORY-
 				value: originalUtterance,
 			});
 		}
+	});
+
+	it("hides redundant translation summary when duplicated in meanings, and keeps it only when meanings are empty or distinct", async () => {
+		const entries: Record<string, DictionaryLookupResponse> = {
+			house: {
+				word: "house",
+				found: true,
+				source: "wiktionary_vi",
+				phonetic: "/haʊs/",
+				translation: "  Đón tiếp (ai) ở nhà;  CHO Ở  ",
+				meanings: [
+					{
+						partOfSpeech: "verb",
+						definitions: [
+							{ definition: "Đón tiếp (ai) ở nhà; cho ở" },
+							{ definition: "Cung cấp nhà ở cho." },
+						],
+					},
+				],
+				examples: [],
+				audioUrl: null,
+			},
+			resilient: {
+				word: "resilient",
+				found: true,
+				source: "vocab_library",
+				phonetic: "/rɪˈzɪl.jənt/",
+				translation: "bền bỉ",
+				meanings: [
+					{
+						partOfSpeech: "adj",
+						definitions: [
+							{
+								definition: "bền bỉ",
+								example: "A resilient bike frame.",
+							},
+						],
+					},
+				],
+				examples: [
+					{
+						en: "A resilient bike frame.",
+						vi: "Khung xe chịu lực rất tốt.",
+					},
+				],
+				audioUrl: "/api/student/dictionary/audio/word-1",
+			},
+			corruptwithvi: {
+				word: "corruptwithvi",
+				found: true,
+				source: "wiktionary_vi",
+				phonetic: null,
+				translation: "Nghĩa tiếng Việt hợp lệ.",
+				meanings: [],
+				examples: [],
+				audioUrl: null,
+			},
+			dwelling: {
+				word: "dwelling",
+				found: true,
+				source: "vocab_library",
+				phonetic: "/ˈdwel.ɪŋ/",
+				translation: "ngôi nhà",
+				meanings: [
+					{
+						partOfSpeech: "noun",
+						definitions: [{ definition: "A building for human habitation." }],
+					},
+				],
+				examples: [],
+				audioUrl: null,
+			},
+		};
+
+		const lookupMock = vi.fn(
+			async (word: string): Promise<DictionaryLookupResponse> => {
+				const hit = entries[word];
+				if (!hit) {
+					throw new Error(`Unexpected word: ${word}`);
+				}
+				return hit;
+			},
+		);
+
+		const onClose = vi.fn();
+		const { rerender } = render(
+			<QuickDictionaryPopover
+				request={{ word: "house", anchorRect: null, seq: 1 }}
+				onClose={onClose}
+				lookupWord={lookupMock}
+			/>,
+		);
+
+		await waitFor(() => {
+			expect(screen.getByTestId("dictionary-word-heading").textContent).toBe(
+				"house",
+			);
+		});
+		const popover = screen.getByTestId("quick-dictionary-popover");
+		expect(screen.queryByTestId("dictionary-translation-summary")).toBeNull();
+		expect(
+			popover.textContent?.match(/Đón tiếp \(ai\) ở nhà; cho ở/gi),
+		).toHaveLength(1);
+
+		rerender(
+			<QuickDictionaryPopover
+				request={{ word: "resilient", anchorRect: null, seq: 2 }}
+				onClose={onClose}
+				lookupWord={lookupMock}
+			/>,
+		);
+		await waitFor(() => {
+			expect(screen.getByTestId("dictionary-word-heading").textContent).toBe(
+				"resilient",
+			);
+		});
+		expect(screen.queryByTestId("dictionary-translation-summary")).toBeNull();
+		expect(popover.textContent).toContain("adj");
+		expect(popover.textContent?.match(/bền bỉ/g)).toHaveLength(1);
+
+		rerender(
+			<QuickDictionaryPopover
+				request={{ word: "corruptwithvi", anchorRect: null, seq: 3 }}
+				onClose={onClose}
+				lookupWord={lookupMock}
+			/>,
+		);
+		await waitFor(() => {
+			expect(screen.getByTestId("dictionary-word-heading").textContent).toBe(
+				"corruptwithvi",
+			);
+		});
+		expect(
+			screen.getByTestId("dictionary-translation-summary").textContent,
+		).toBe("Nghĩa tiếng Việt hợp lệ.");
+
+		rerender(
+			<QuickDictionaryPopover
+				request={{ word: "dwelling", anchorRect: null, seq: 4 }}
+				onClose={onClose}
+				lookupWord={lookupMock}
+			/>,
+		);
+		await waitFor(() => {
+			expect(screen.getByTestId("dictionary-word-heading").textContent).toBe(
+				"dwelling",
+			);
+		});
+		expect(
+			screen.getByTestId("dictionary-translation-summary").textContent,
+		).toBe("ngôi nhà");
+		expect(popover.textContent).toContain("A building for human habitation.");
 	});
 });

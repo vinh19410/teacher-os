@@ -163,6 +163,25 @@ export interface QuickDictionaryPopoverProps {
 	createAudio?: (src: string) => HTMLAudioElement;
 }
 
+function normalizeComparableDictionaryText(text: string): string {
+	return text.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+function shouldShowStandaloneTranslation(
+	data: DictionaryLookupResponse,
+): boolean {
+	const trimmed = data.translation?.trim();
+	if (!trimmed) return false;
+	const normalizedTranslation = normalizeComparableDictionaryText(trimmed);
+	return !data.meanings.some((meaning) =>
+		meaning.definitions.some(
+			(def) =>
+				normalizeComparableDictionaryText(def.definition) ===
+				normalizedTranslation,
+		),
+	);
+}
+
 /**
  * Quick Dictionary Popover (LMS-FB-24) render qua `createPortal`:
  * - Tuyệt đối không unmount, reset hay ngắt `<audio>` bài nghe đang phát.
@@ -419,8 +438,11 @@ export function QuickDictionaryPopover({
 
 				{state.status === "loaded" && state.data.found && (
 					<>
-						{state.data.translation && (
-							<div className="rounded-md border border-primary/25 bg-primary/5 px-2.5 py-1.5">
+						{shouldShowStandaloneTranslation(state.data) && (
+							<div
+								data-testid="dictionary-translation-summary"
+								className="rounded-md border border-primary/25 bg-primary/5 px-2.5 py-1.5"
+							>
 								<p className="font-medium text-foreground text-sm">
 									{state.data.translation}
 								</p>
