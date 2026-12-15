@@ -6,6 +6,7 @@ import {
 	normalizeSuggestedComment,
 	type PlacementCommentSuggestRequest,
 	QUIZ_FEEDBACK_MAX,
+	type SpeakingTranscriptAnalysisView,
 } from "@teacher-os/api/contracts";
 import { essayToPlain } from "@teacher-os/api/lib/essay-plain";
 import {
@@ -264,6 +265,7 @@ export function buildGradingCommentContext(params: {
 	aiDraftScores: Record<string, number> | null;
 	aiDraftFeedback: string;
 	annotations: Array<{ start: number; end: number; note: string }>;
+	speakingAnalysis?: SpeakingTranscriptAnalysisView | null;
 	input: GradingCommentSuggestRequest;
 }): GradingCommentSuggestionContext {
 	const { skill, gradingScale, input } = params;
@@ -317,6 +319,44 @@ export function buildGradingCommentContext(params: {
 			? input.existingFeedback
 			: params.storedFeedback;
 
+	const speakingTranscriptRaw =
+		skill === "speaking"
+			? (params.speakingAnalysis?.transcript.trim() ?? "")
+			: "";
+	const hasSpeakingTranscript = speakingTranscriptRaw.length > 0;
+	const speakingTranscriptExcerpt = hasSpeakingTranscript
+		? clipText(speakingTranscriptRaw, MAX_EXCERPT_CHARS)
+		: undefined;
+	const speakingGrammarIssues =
+		hasSpeakingTranscript && params.speakingAnalysis
+			? [...params.speakingAnalysis.grammarIssues]
+					.sort((a, b) => {
+						if (a.source === b.source) return 0;
+						return a.source === "teacher" ? -1 : 1;
+					})
+					.slice(0, 10)
+					.map((issue) => ({
+						category: issue.category,
+						quote: clipText(issue.quote, 120),
+						correction: clipText(issue.correction, 120),
+						explanation: clipText(issue.explanation, 180),
+					}))
+			: undefined;
+	const speakingIdeaSuggestions =
+		hasSpeakingTranscript && params.speakingAnalysis
+			? [...params.speakingAnalysis.ideaSuggestions]
+					.sort((a, b) => {
+						if (a.source === b.source) return 0;
+						return a.source === "teacher" ? -1 : 1;
+					})
+					.slice(0, 5)
+					.map((idea) => ({
+						category: idea.category,
+						title: clipText(idea.title, 100),
+						suggestion: clipText(idea.suggestion, 220),
+					}))
+			: undefined;
+
 	return {
 		kind: "grading",
 		tone: input.tone,
@@ -332,6 +372,15 @@ export function buildGradingCommentContext(params: {
 		scores: effectiveScores,
 		overallFormatted,
 		teacherAnnotations,
+		...(speakingTranscriptExcerpt !== undefined
+			? { speakingTranscriptExcerpt }
+			: {}),
+		...(speakingGrammarIssues && speakingGrammarIssues.length > 0
+			? { speakingGrammarIssues }
+			: {}),
+		...(speakingIdeaSuggestions && speakingIdeaSuggestions.length > 0
+			? { speakingIdeaSuggestions }
+			: {}),
 		aiDraftFeedbackExcerpt: clipText(params.aiDraftFeedback, 1200),
 		existingFeedback: clipText(existingFeedback, QUIZ_FEEDBACK_MAX),
 	};

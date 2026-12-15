@@ -339,4 +339,38 @@ describe("SubmissionView (#319)", () => {
 		expect(toggleBtn.getAttribute("aria-expanded")).toBe("true");
 		expect(screen.getByTestId("submission-prompt-body")).toBeTruthy();
 	});
+
+	test("Speaking player dùng sticky cho Audio trên desktop (lg:sticky) và KHÔNG sticky cho Video", () => {
+		const audioHtml = renderToStaticMarkup(
+			<SubmissionView
+				submission={buildSubmission({
+					skill: "speaking",
+					part: "part2",
+					media: {
+						name: "voice.mp3",
+						type: "audio/mpeg",
+						size: 2048,
+						uploadedAt: "2026-12-14T10:00:00.000Z",
+					},
+				})}
+			/>,
+		);
+		expect(audioHtml).toContain("lg:sticky");
+
+		const videoHtml = renderToStaticMarkup(
+			<SubmissionView
+				submission={buildSubmission({
+					skill: "speaking",
+					part: "part2",
+					media: {
+						name: "clip.mp4",
+						type: "video/mp4",
+						size: 4096,
+						uploadedAt: "2026-12-14T10:00:00.000Z",
+					},
+				})}
+			/>,
+		);
+		expect(videoHtml).not.toContain("lg:sticky");
+	});
 });

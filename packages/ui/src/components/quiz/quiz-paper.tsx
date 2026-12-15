@@ -20,7 +20,10 @@ import type {
 	QuizPart,
 	QuizPartQuestion,
 } from "@teacher-os/api/lib/quiz-parts";
-import { parseSpeakingGuidance } from "@teacher-os/api/lib/speaking-word-bank";
+import {
+	extractInlineWordBank,
+	parseSpeakingGuidance,
+} from "@teacher-os/api/lib/speaking-word-bank";
 import {
 	isLibraryImageBasedType,
 	libraryOptionBankKindFor,
@@ -30,7 +33,10 @@ import { renderHighlightedQuestionText } from "@teacher-os/ui/components/assignm
 import { OptionBankList } from "@teacher-os/ui/components/assignments/option-bank-list";
 import { PinOverlay } from "@teacher-os/ui/components/assignments/pin-overlay";
 import { RichTextBody } from "@teacher-os/ui/components/assignments/rich-text-body";
-import { SpeakingWordBankCard } from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
+import {
+	SpeakingWordBankCard,
+	WordBankCard,
+} from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
 import { AnnotatableTextSurface } from "@teacher-os/ui/components/quiz/annotatable-text-surface";
 import { EvidencePassageBody } from "@teacher-os/ui/components/quiz/evidence-passage-body";
 import { QuizEssayInput } from "@teacher-os/ui/components/quiz/quiz-essay-input";
@@ -779,6 +785,50 @@ export function QuizPaper({
 		skill,
 		introPreamble,
 	]);
+	const introWordBank = useMemo(
+		() => (isAuto ? extractInlineWordBank(introPreamble) : null),
+		[isAuto, introPreamble],
+	);
+	const visibleIntroPreamble = introWordBank
+		? introWordBank.visibleText
+		: introPreamble;
+	const passageWordBank = useMemo(
+		() =>
+			(skill === "grammar" || skill === "vocabulary") && !hidePassage
+				? extractInlineWordBank(detail.passage)
+				: null,
+		[skill, hidePassage, detail.passage],
+	);
+	const visiblePassage = passageWordBank
+		? passageWordBank.visibleText
+		: detail.passage;
+	const writingPromptWordBank = useMemo(
+		() => (skill === "writing" ? extractInlineWordBank(detail.prompt) : null),
+		[skill, detail.prompt],
+	);
+	const visibleWritingPrompt = writingPromptWordBank
+		? writingPromptWordBank.visibleText
+		: detail.prompt;
+	const partWordBankByPartId = useMemo(() => {
+		const map = new Map<string, ReturnType<typeof extractInlineWordBank>>();
+		if (!isAuto) return map;
+		for (const part of parts) {
+			const matchedInstruction = matchedInstructionsByPartId.get(part.id);
+			const rawInstruction = !isEffectivelyEmptyInstruction(
+				part.instructionHtml,
+			)
+				? (part.instructionHtml ?? "")
+				: !isEffectivelyEmptyInstruction(matchedInstruction)
+					? (matchedInstruction ?? "")
+					: "";
+			if (!rawInstruction) continue;
+			const extracted = extractInlineWordBank(rawInstruction);
+			if (extracted.chunks.length > 0) {
+				map.set(part.id, extracted);
+			}
+		}
+		return map;
+	}, [isAuto, parts, matchedInstructionsByPartId]);
 	const partitionedBanks = scopedBankResult.partitioned;
 	const hasPartitionedBanks = partitionedBanks !== null;
 	const isBankScoped = scopedBankResult.isBankScoped;
@@ -834,7 +884,7 @@ export function QuizPaper({
 		}
 
 		const hasIntroCandidate =
-			parts.length === 1 && !isEmptyRichText(introPreamble);
+			parts.length === 1 && !isEmptyRichText(visibleIntroPreamble);
 
 		for (const part of parts) {
 			const hasOwnInstruction = !isEffectivelyEmptyInstruction(
@@ -843,14 +893,19 @@ export function QuizPaper({
 			const matchedInstruction = matchedInstructionsByPartId.get(part.id);
 			const hasMatchedInstruction =
 				!isEffectivelyEmptyInstruction(matchedInstruction);
+			const partWordBank = partWordBankByPartId.get(part.id);
 			let candidateHtml = "";
 			let usesIntro = false;
 			if (hasOwnInstruction) {
-				candidateHtml = part.instructionHtml ?? "";
+				candidateHtml = partWordBank
+					? partWordBank.visibleText
+					: (part.instructionHtml ?? "");
 			} else if (hasMatchedInstruction) {
-				candidateHtml = matchedInstruction ?? "";
+				candidateHtml = partWordBank
+					? partWordBank.visibleText
+					: (matchedInstruction ?? "");
 			} else if (hasIntroCandidate) {
-				candidateHtml = introPreamble;
+				candidateHtml = visibleIntroPreamble;
 				usesIntro = true;
 			}
 			if (!candidateHtml) continue;
@@ -884,8 +939,9 @@ export function QuizPaper({
 	}, [
 		isAuto,
 		parts,
-		introPreamble,
+		visibleIntroPreamble,
 		matchedInstructionsByPartId,
+		partWordBankByPartId,
 		typeId,
 		usePinOverlay,
 	]);
@@ -1128,7 +1184,9 @@ export function QuizPaper({
 
 			{(skill === "reading" || skill === "grammar" || skill === "vocabulary") &&
 				!hidePassage &&
-				(readingIllustrationUrl || !isEmptyRichText(detail.passage)) && (
+				(readingIllustrationUrl ||
+					!isEmptyRichText(visiblePassage) ||
+					(passageWordBank?.chunks.length ?? 0) > 0) && (
 					<>
 						{readingIllustrationUrl && (
 							<ReadingIllustrationFigure
@@ -1137,13 +1195,13 @@ export function QuizPaper({
 								className="mb-4"
 							/>
 						)}
-						{!isEmptyRichText(detail.passage) &&
+						{!isEmptyRichText(visiblePassage) &&
 							(studyCtx ? (
 								<AnnotatableTextSurface
 									variant="compact"
 									as="div"
 									surfaceId="passage"
-									text={detail.passage}
+									text={visiblePassage}
 									evidenceSource="passage"
 									showEvidenceBadges={reviewMode}
 									showEvidenceToggle={reviewMode}
@@ -1158,7 +1216,7 @@ export function QuizPaper({
 								passageEvidenceTargets &&
 								passageEvidenceTargets.length > 0 ? (
 								<EvidencePassageBody
-									text={detail.passage}
+									text={visiblePassage}
 									source="passage"
 									showToggle
 									evidenceHighlights={passageEvidenceTargets}
@@ -1168,10 +1226,16 @@ export function QuizPaper({
 								/>
 							) : (
 								<RichTextBody
-									text={detail.passage}
+									text={visiblePassage}
 									className="text-sm leading-[1.85]"
 								/>
 							))}
+						{passageWordBank && passageWordBank.chunks.length > 0 && (
+							<WordBankCard
+								chunks={passageWordBank.chunks}
+								subtitle={passageWordBank.subtitle || undefined}
+							/>
+						)}
 					</>
 				)}
 
@@ -1197,13 +1261,13 @@ export function QuizPaper({
 
 			{isAuto &&
 				!introConsumedByInline &&
-				!isEmptyRichText(introPreamble) &&
+				!isEmptyRichText(visibleIntroPreamble) &&
 				(studyCtx ? (
 					<AnnotatableTextSurface
 						variant="compact"
 						as="div"
 						surfaceId="intro"
-						text={introPreamble}
+						text={visibleIntroPreamble}
 						evidenceSource="question"
 						evidenceHighlights={
 							reviewMode && questionEvidenceTargets.length > 0
@@ -1216,7 +1280,7 @@ export function QuizPaper({
 					/>
 				) : reviewMode && questionEvidenceTargets.length > 0 ? (
 					<EvidencePassageBody
-						text={introPreamble}
+						text={visibleIntroPreamble}
 						source="question"
 						evidenceHighlights={questionEvidenceTargets}
 						activeEvidence={activeEvidence}
@@ -1225,10 +1289,17 @@ export function QuizPaper({
 					/>
 				) : (
 					<RichTextBody
-						text={introPreamble}
+						text={visibleIntroPreamble}
 						className="text-muted-foreground text-sm"
 					/>
 				))}
+
+			{isAuto && introWordBank && introWordBank.chunks.length > 0 && (
+				<WordBankCard
+					chunks={introWordBank.chunks}
+					subtitle={introWordBank.subtitle || undefined}
+				/>
+			)}
 
 			{showDetailBank && (
 				<OptionBankList bank={detail.optionBank} kind={bankKind} />
@@ -1289,8 +1360,23 @@ export function QuizPaper({
 
 			{/* Part 2 có cue card thì không hiện `prompt`: composer ẩn ô câu hỏi
 			 * ở Part 2 nhưng vẫn lưu prompt cũ khi giáo viên đổi part. */}
-			{!isAuto && !hasCueCard && !isEmptyRichText(detail.prompt) && (
-				<RichTextBody text={detail.prompt} className="text-sm leading-[1.55]" />
+			{!isAuto && !hasCueCard && (
+				<>
+					{!isEmptyRichText(
+						skill === "writing" ? visibleWritingPrompt : detail.prompt,
+					) && (
+						<RichTextBody
+							text={skill === "writing" ? visibleWritingPrompt : detail.prompt}
+							className="text-sm leading-[1.55]"
+						/>
+					)}
+					{writingPromptWordBank && writingPromptWordBank.chunks.length > 0 && (
+						<WordBankCard
+							chunks={writingPromptWordBank.chunks}
+							subtitle={writingPromptWordBank.subtitle || undefined}
+						/>
+					)}
+				</>
 			)}
 
 			{isWritingEssay && (
@@ -1357,6 +1443,10 @@ export function QuizPaper({
 						: hasMatchedInstruction
 							? matchedInstruction
 							: undefined;
+					const partWordBank = partWordBankByPartId.get(part.id) ?? null;
+					const visiblePartInstruction = partWordBank
+						? partWordBank.visibleText
+						: instructionToShow;
 					// Part nhóm (#433): header không kèm nhãn dạng bài khi có
 					// instruction riêng — cùng ngôn ngữ với section intro.
 					const fromOwnSource =
@@ -1411,37 +1501,40 @@ export function QuizPaper({
 								<header className="mb-2 flex flex-col gap-0.5">
 									<h2 className="font-semibold">{part.label}</h2>
 									{parsedInline ? null : hasOwnInstruction ? (
-										studyCtx ? (
-											<AnnotatableTextSurface
-												variant="compact"
-												as="div"
-												surfaceId={`part-${part.id}-instruction`}
-												text={instructionToShow ?? ""}
-												evidenceSource="question"
-												evidenceHighlights={
-													reviewMode && partQuestionEvidenceTargets.length > 0
-														? partQuestionEvidenceTargets
-														: undefined
-												}
-												activeEvidence={reviewMode ? activeEvidence : null}
-												onSelectEvidenceQuestion={onSelectEvidenceQuestion}
-												className="text-muted-foreground text-sm"
-											/>
-										) : reviewMode && partQuestionEvidenceTargets.length > 0 ? (
-											<EvidencePassageBody
-												text={instructionToShow ?? ""}
-												source="question"
-												evidenceHighlights={partQuestionEvidenceTargets}
-												activeEvidence={activeEvidence}
-												onSelectEvidenceQuestion={onSelectEvidenceQuestion}
-												className="text-muted-foreground text-sm"
-											/>
-										) : (
-											<RichTextBody
-												text={instructionToShow ?? ""}
-												className="text-muted-foreground text-sm"
-											/>
-										)
+										!isEmptyRichText(visiblePartInstruction ?? "") ? (
+											studyCtx ? (
+												<AnnotatableTextSurface
+													variant="compact"
+													as="div"
+													surfaceId={`part-${part.id}-instruction`}
+													text={visiblePartInstruction ?? ""}
+													evidenceSource="question"
+													evidenceHighlights={
+														reviewMode && partQuestionEvidenceTargets.length > 0
+															? partQuestionEvidenceTargets
+															: undefined
+													}
+													activeEvidence={reviewMode ? activeEvidence : null}
+													onSelectEvidenceQuestion={onSelectEvidenceQuestion}
+													className="text-muted-foreground text-sm"
+												/>
+											) : reviewMode &&
+												partQuestionEvidenceTargets.length > 0 ? (
+												<EvidencePassageBody
+													text={visiblePartInstruction ?? ""}
+													source="question"
+													evidenceHighlights={partQuestionEvidenceTargets}
+													activeEvidence={activeEvidence}
+													onSelectEvidenceQuestion={onSelectEvidenceQuestion}
+													className="text-muted-foreground text-sm"
+												/>
+											) : (
+												<RichTextBody
+													text={visiblePartInstruction ?? ""}
+													className="text-muted-foreground text-sm"
+												/>
+											)
+										) : null
 									) : (
 										<>
 											<p className="font-medium text-[13px]">{display.label}</p>
@@ -1462,6 +1555,13 @@ export function QuizPaper({
 										</>
 									)}
 								</header>
+							)}
+							{partWordBank && partWordBank.chunks.length > 0 && (
+								<WordBankCard
+									chunks={partWordBank.chunks}
+									subtitle={partWordBank.subtitle || undefined}
+									className="mb-3"
+								/>
 							)}
 							{showPartBank &&
 								(parsedInline ? (

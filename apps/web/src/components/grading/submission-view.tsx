@@ -4,11 +4,21 @@ import {
 	type TeacherSubmissionPromptPart,
 	WRITING_MIN_WORDS,
 } from "@teacher-os/api/contracts";
-import { formatMediaSize } from "@teacher-os/api/lib/quiz-media";
-import { parseSpeakingGuidance } from "@teacher-os/api/lib/speaking-word-bank";
+import {
+	formatMediaSize,
+	isVideoMediaType,
+} from "@teacher-os/api/lib/quiz-media";
+import {
+	extractInlineWordBank,
+	parseSpeakingGuidance,
+} from "@teacher-os/api/lib/speaking-word-bank";
 import { countWords } from "@teacher-os/api/lib/word-count";
+import { isEmptyRichText } from "@teacher-os/api/rich-text";
 import { RichTextBody } from "@teacher-os/ui/components/assignments/rich-text-body";
-import { SpeakingWordBankCard } from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
+import {
+	SpeakingWordBankCard,
+	WordBankCard,
+} from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
 import { EssayWithHighlights } from "@teacher-os/ui/components/quiz/essay-with-highlights";
 import { ChevronDown, ChevronUp, FileText, ZoomIn } from "lucide-react";
 import { useState } from "react";
@@ -18,6 +28,10 @@ import {
 	AnnotatableEssay,
 	type AnnotatableEssayProps,
 } from "./annotatable-essay";
+import {
+	SpeakingTranscriptPanel,
+	type SpeakingTranscriptPanelProps,
+} from "./speaking-transcript-panel";
 import { SubmissionMediaPlayer } from "./submission-media-player";
 
 function formatPromptPartLabel(part: string, index: number): string {
@@ -48,9 +62,11 @@ function formatPromptPartLabel(part: string, index: number): string {
 export function SubmissionView({
 	submission: sub,
 	annotation,
+	speakingTranscript,
 }: {
 	submission: TeacherSubmission;
 	annotation?: Omit<AnnotatableEssayProps, "essay" | "annotations">;
+	speakingTranscript?: SpeakingTranscriptPanelProps;
 }) {
 	const [promptOpen, setPromptOpen] = useState(true);
 	const [lightboxImage, setLightboxImage] = useState<{
@@ -164,6 +180,10 @@ export function SubmissionView({
 									const imageAlt = hasMultipleParts
 										? `Hình minh hoạ đề ${partLabel}`
 										: "Hình minh hoạ đề Task 1";
+									const promptWordBank = extractInlineWordBank(partItem.prompt);
+									const hasVisiblePrompt =
+										promptWordBank.visibleText.trim() !== "" &&
+										!isEmptyRichText(promptWordBank.visibleText);
 									return (
 										<div
 											key={`${partItem.part}-${idx}`}
@@ -184,8 +204,14 @@ export function SubmissionView({
 													)}
 												</div>
 											)}
-											{partItem.prompt.trim() !== "" && (
-												<RichTextBody text={partItem.prompt} />
+											{hasVisiblePrompt && (
+												<RichTextBody text={promptWordBank.visibleText} />
+											)}
+											{promptWordBank.chunks.length > 0 && (
+												<WordBankCard
+													chunks={promptWordBank.chunks}
+													subtitle={promptWordBank.subtitle || undefined}
+												/>
 											)}
 											{hasValidImage && (
 												<button
@@ -323,11 +349,22 @@ export function SubmissionView({
 						<p className="text-muted-foreground text-xs">
 							{sub.media.name} · {formatMediaSize(sub.media.size)}
 						</p>
-						<SubmissionMediaPlayer
-							key={sub.media.uploadedAt}
-							media={sub.media}
-							attemptId={sub.attemptId}
-						/>
+						<div
+							className={
+								isVideoMediaType(sub.media.type)
+									? "rounded-lg border border-border bg-card p-3"
+									: "rounded-lg border border-border bg-card/95 p-3 shadow-xs backdrop-blur-xs lg:sticky lg:top-3 lg:z-10"
+							}
+						>
+							<SubmissionMediaPlayer
+								key={sub.media.uploadedAt}
+								media={sub.media}
+								attemptId={sub.attemptId}
+							/>
+						</div>
+						{speakingTranscript && (
+							<SpeakingTranscriptPanel {...speakingTranscript} />
+						)}
 					</div>
 				) : (
 					<p className="text-muted-foreground text-sm">

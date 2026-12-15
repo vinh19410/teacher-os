@@ -79,6 +79,13 @@ const LIST_TAG_RE = /^<(ul|ol)\b/i;
 const LIST_ITEM_RE = /<li\b[^>]*>([\s\S]*?)<\/li>/gi;
 const HR_BLOCK_RE = /^<hr\b/i;
 
+export interface ExtractedInlineWordBank {
+	chunks: string[];
+	subtitle: string;
+	visibleText: string;
+}
+
+const PLAIN_BULLET_LINE_RE = /^[-*•·–—]\s+\S/u;
 const LEADING_BULLET_RE = /^(?:[-*•·–—]\s*)+/u;
 const ANSWER_KEY_COLON_RE =
 	/^(?:answer\s+key|đáp\s+án(?:\s+gợi\s+ý)?|hướng\s+dẫn\s+chấm|teacher(?:['’]s)?\s+note)\s*:(.*)$/isu;
@@ -87,9 +94,9 @@ const ANSWER_KEY_HEADING_RE =
 const STUDENT_SECTION_HEADER_RE =
 	/^(?:hướng\s+dẫn|yêu\s+cầu|lưu\s+ý|instructions?|task|recording|câu\s+hỏi|questions?)\s*:/iu;
 const WORD_BANK_HEADER_RE =
-	/^(?:chunks?\s+gợi\s+ý|suggested\s+chunks?|word\s+bank|cụm\s+từ\s+gợi\s+ý|từ\s+vựng\s+gợi\s+ý)(?:\s*\(([^)]{1,80})\))?\s*:\s*(.*)$/isu;
+	/^(?:chunks?(?:\s+gợi\s+ý)?|suggested\s+chunks?|useful\s+(?:chunks?|phrases?|expressions?|vocabulary)|word\s+bank|vocab(?:ulary)?\s+bank|chunk\s+bank|phrase\s+bank|ngân\s+hàng\s+(?:từ(?:\s+vựng)?|cụm\s+từ)|cụm\s+từ(?:\s+gợi\s+ý)?|từ\s+vựng\s+gợi\s+ý|từ\s+gợi\s+ý)(?:\s*\(([^)]{1,80})\))?(?:\s*[:：—–]\s*(.*)|\s*)$/isu;
 
-const CHUNK_SPLIT_RE = /\s*[·•|;]\s*/u;
+const CHUNK_SPLIT_RE = /\s*[·•∙|;]\s*/u;
 
 const ENTITY_MAP: Record<string, string> = {
 	"&nbsp;": " ",
@@ -554,6 +561,30 @@ function extractLegacyWordBankFromKept(
 					consumedIndices: [i, nextIndex],
 				};
 			}
+			if (PLAIN_BULLET_LINE_RE.test(follower.plainText.trim())) {
+				const bulletLines: string[] = [];
+				const bulletIndices: number[] = [];
+				for (let k = nextIndex; k < segments.length; k += 1) {
+					if (!kept[k]) break;
+					const candidateText = (segments[k]?.plainText ?? "").trim();
+					if (!PLAIN_BULLET_LINE_RE.test(candidateText)) break;
+					const cleanedLine = candidateText
+						.replace(LEADING_BULLET_RE, "")
+						.trim();
+					if (cleanedLine) {
+						bulletLines.push(cleanedLine);
+						bulletIndices.push(k);
+					}
+				}
+				const bulletChunks = splitChunksList(bulletLines);
+				if (bulletChunks.length >= 2) {
+					return {
+						chunks: bulletChunks,
+						subtitle,
+						consumedIndices: [i, ...bulletIndices],
+					};
+				}
+			}
 		}
 	}
 	return null;
@@ -769,6 +800,27 @@ export function parseSpeakingGuidance(input: {
 	};
 }
 
+export function extractInlineWordBank(
+	text: string | null | undefined,
+): ExtractedInlineWordBank {
+	const raw = text ?? "";
+	if (!raw) {
+		return { chunks: [], subtitle: "", visibleText: raw };
+	}
+	const result = processGuidanceField(raw, {
+		hideTeacherAnswerKey: false,
+		extractWordBank: true,
+	});
+	if (!result.extracted) {
+		return { chunks: [], subtitle: "", visibleText: raw };
+	}
+	return {
+		chunks: result.extracted.chunks,
+		subtitle: result.extracted.subtitle,
+		visibleText: result.visible,
+	};
+}
+
 const PLACEHOLDER_TOKEN_RE =
 	/(?:…|\.{3}|\+\s*[\p{L}\p{N}_-]+(?:\s*\/\s*[\p{L}\p{N}_-]+)*(?:\s+(?:phrase|period|time|place|person|noun|verb|adj|adv|clause|sentence|number|amount|reason|activity|topic|hobby|country|city))?|(?<![\p{L}\p{N}])(?:s\.b\.|s\.th\.)(?![\p{L}\p{N}])|(?<![\p{L}\p{N}_-])(?:sb|sth|V-ing|V-ed|V0|V1|V2|V3|N\/V-ing)(?![\p{L}\p{N}_-])|\[[^\]]+\]|<[^<>\s][^<>]*>|_{2,})/gu;
 
@@ -803,7 +855,7 @@ export function tokenizeSpeakingChunk(chunk: string): SpeakingChunkToken[] {
 export function splitWordBankInput(raw: string): string[] {
 	if (!raw.trim()) return [];
 	const segments = raw
-		.split(/\r?\n|[·•|;]/u)
+		.split(/\r?\n|[·•∙|;]/u)
 		.map((s) => s.trim())
 		.filter(Boolean);
 	return splitChunksList(segments);

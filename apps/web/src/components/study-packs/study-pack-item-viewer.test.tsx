@@ -654,4 +654,53 @@ describe("StudyPackItemViewer", () => {
 		expect(img).toBeTruthy();
 		expect(screen.getAllByRole("img")).toHaveLength(1);
 	});
+
+	it("renders WordBankCard in Hướng dẫn when Vocabulary Gap-fill intro contains Chunks:", async () => {
+		const vocabItem: StudyPackItemView = {
+			...readingItem,
+			id: "item-vocab-chunks",
+			title: "Vocabulary Gap-fill: Housing",
+			skill: "vocabulary",
+			part: "v1",
+			type: "gap",
+		};
+		mockGetStudyPackItemDetail.mockResolvedValueOnce({
+			...readingDetail,
+			...vocabItem,
+			passage: "",
+			optionBank: [],
+			intro: [
+				"1.1 Complete each sentence with a suitable chunk from the Word Bank.",
+				"Chunks: live in a large house / an apartment · share the rent and other expenses · expand the dining area",
+			].join("\n"),
+			questions: [
+				{
+					stem: "My flatmate and I ____ every month.",
+					opts: null,
+					answer: "share the rent and other expenses",
+					alts: "",
+					type: "gap",
+				},
+			],
+		});
+
+		renderWithQuery(
+			<StudyPackItemViewer
+				packId="pack-1"
+				item={vocabItem}
+				activeTab="key"
+				onTabChange={vi.fn()}
+			/>,
+		);
+
+		const card = await screen.findByTestId("word-bank-card");
+		expect(card.textContent).toContain("3 cụm");
+		expect(card.textContent).toContain("live in a large house / an apartment");
+		expect(
+			screen.getByText(
+				"1.1 Complete each sentence with a suitable chunk from the Word Bank.",
+			),
+		).toBeTruthy();
+		expect(screen.queryByText(/Chunks: live in a large house/)).toBeNull();
+	});
 });

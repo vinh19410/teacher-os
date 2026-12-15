@@ -4,7 +4,10 @@ import {
 	classTypeUsesBand,
 } from "@teacher-os/api/contracts";
 import { parseSchedule } from "@teacher-os/api/format-schedule";
-import { parseSpeakingGuidance } from "@teacher-os/api/lib/speaking-word-bank";
+import {
+	extractInlineWordBank,
+	parseSpeakingGuidance,
+} from "@teacher-os/api/lib/speaking-word-bank";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
 import { parseStartDateStrict } from "@teacher-os/api/skeleton";
 import {
@@ -18,7 +21,10 @@ import { ClozeStemText } from "@teacher-os/ui/components/assignments/cloze-stem"
 import { OptionBankList } from "@teacher-os/ui/components/assignments/option-bank-list";
 import { PinOverlay } from "@teacher-os/ui/components/assignments/pin-overlay";
 import { RichTextBody } from "@teacher-os/ui/components/assignments/rich-text-body";
-import { SpeakingWordBankCard } from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
+import {
+	SpeakingWordBankCard,
+	WordBankCard,
+} from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
 import { ReadingIllustrationFigure } from "@teacher-os/ui/components/quiz/reading-illustration-figure";
 import {
 	resolveAssignmentImageSrc,
@@ -1430,6 +1436,24 @@ function SelectedPromptPreviewContent({
 	const type = selectedTypeOf(skillId, partId, typeId);
 	const isAuto = isAutoSkill(skillId);
 	const isSpeakingPart2 = skillId === "speaking" && partId === "part2";
+	const introWordBank = isAuto
+		? extractInlineWordBank(prompt.intro ?? "")
+		: null;
+	const visibleIntro = introWordBank
+		? introWordBank.visibleText
+		: (prompt.intro ?? "");
+	const passageWordBank =
+		skillId === "grammar" || skillId === "vocabulary"
+			? extractInlineWordBank(prompt.passage ?? "")
+			: null;
+	const visiblePassage = passageWordBank
+		? passageWordBank.visibleText
+		: (prompt.passage ?? "");
+	const writingPromptWordBank =
+		skillId === "writing" ? extractInlineWordBank(prompt.prompt) : null;
+	const visibleWritingPrompt = writingPromptWordBank
+		? writingPromptWordBank.visibleText
+		: prompt.prompt;
 	const speakingGuidance =
 		skillId === "speaking"
 			? parseSpeakingGuidance({
@@ -1483,7 +1507,11 @@ function SelectedPromptPreviewContent({
 			{(skillId === "reading" ||
 				skillId === "grammar" ||
 				skillId === "vocabulary") &&
-				(readingIllustrationUrl || !isEmptyRichText(prompt.passage ?? "")) && (
+				(readingIllustrationUrl ||
+					!isEmptyRichText(
+						skillId === "reading" ? (prompt.passage ?? "") : visiblePassage,
+					) ||
+					(passageWordBank?.chunks.length ?? 0) > 0) && (
 					<>
 						{readingIllustrationUrl && (
 							<ReadingIllustrationFigure
@@ -1492,10 +1520,23 @@ function SelectedPromptPreviewContent({
 								className="mt-2"
 							/>
 						)}
-						{!isEmptyRichText(prompt.passage ?? "") && (
+						{!isEmptyRichText(
+							skillId === "reading" ? (prompt.passage ?? "") : visiblePassage,
+						) && (
 							<RichTextBody
-								text={prompt.passage ?? ""}
+								text={
+									skillId === "reading"
+										? (prompt.passage ?? "")
+										: visiblePassage
+								}
 								className="mt-2 text-foreground text-sm leading-[1.55]"
+							/>
+						)}
+						{passageWordBank && passageWordBank.chunks.length > 0 && (
+							<WordBankCard
+								chunks={passageWordBank.chunks}
+								subtitle={passageWordBank.subtitle || undefined}
+								className="mt-2"
 							/>
 						)}
 					</>
@@ -1532,10 +1573,16 @@ function SelectedPromptPreviewContent({
 						{questions.length} câu hỏi
 						{type ? ` · ${type.label}` : ""}
 					</p>
-					{!isEmptyRichText(prompt.intro ?? "") && (
+					{!isEmptyRichText(visibleIntro) && (
 						<RichTextBody
-							text={prompt.intro ?? ""}
+							text={visibleIntro}
 							className="text-muted-foreground text-xs"
+						/>
+					)}
+					{introWordBank && introWordBank.chunks.length > 0 && (
+						<WordBankCard
+							chunks={introWordBank.chunks}
+							subtitle={introWordBank.subtitle || undefined}
 						/>
 					)}
 					{bankable && (
@@ -1614,12 +1661,27 @@ function SelectedPromptPreviewContent({
 				</div>
 			)}
 
-			{!isAuto && !isSpeakingPart2 && !isEmptyRichText(prompt.prompt) && (
-				<RichTextBody
-					text={prompt.prompt}
-					legacyWhitespace="pre-wrap"
-					className="mt-2 text-foreground text-sm leading-[1.55]"
-				/>
+			{!isAuto && !isSpeakingPart2 && (
+				<>
+					{!isEmptyRichText(
+						skillId === "writing" ? visibleWritingPrompt : prompt.prompt,
+					) && (
+						<RichTextBody
+							text={
+								skillId === "writing" ? visibleWritingPrompt : prompt.prompt
+							}
+							legacyWhitespace="pre-wrap"
+							className="mt-2 text-foreground text-sm leading-[1.55]"
+						/>
+					)}
+					{writingPromptWordBank && writingPromptWordBank.chunks.length > 0 && (
+						<WordBankCard
+							chunks={writingPromptWordBank.chunks}
+							subtitle={writingPromptWordBank.subtitle || undefined}
+							className="mt-2"
+						/>
+					)}
+				</>
 			)}
 
 			{prompt.writing != null && (

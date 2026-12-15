@@ -1,7 +1,9 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { PreviewQuizSimulation } from "@/components/assignments/preview-quiz-simulation";
 import { PREVIEW_DRAFT_KEY } from "@/lib/assignment-preview-draft";
+import { buildQuizSim } from "@/lib/assignment-quiz-sim";
 import type { AssignmentPrompt } from "@/lib/mock-data";
 
 let mockSearch: { id?: string } = {};
@@ -390,5 +392,59 @@ describe("PreviewAssignmentRoute — segmented control cho đề auto-graded (#2
 		const html = renderToStaticMarkup(<PreviewAssignmentRoute />);
 		expect(html).toContain("<img");
 		expect(html).toContain('alt="Hình minh hoạ bài đọc"');
+	});
+
+	it("đề Vocabulary Gap-fill có Chunks: render WordBankCard 10 cụm ở cả tab Đề bài và Làm thử & Soi bài", () => {
+		const vocabDraft = {
+			task: "v1",
+			genre: "gap",
+			title: "Vocabulary Gap-fill Word Bank",
+			band: "6.0",
+			source: "",
+			prompt: "",
+			note: "",
+			status: "ready" as const,
+			skill: "vocabulary",
+			part: "v1",
+			type: "gap",
+			passage: "",
+			intro: [
+				"1.1 Complete each sentence with a suitable chunk from the Word Bank. Change the verb form if necessary.",
+				"Chunks: live in a large house / an apartment · share the rent and other expenses · be really close to my office · available facilities and services · be an ideal place to focus on my work · expand the dining area · a common space for family members to gather · be aesthetically pleasing · get in touch with the natural world · get a chance to do something",
+			].join("\n"),
+			items: [
+				{
+					stem: "My flatmate and I ____ every month — we pay half each.",
+					opts: null,
+					answer: "share the rent and other expenses",
+					alts: "",
+				},
+			],
+		};
+
+		stubStorageWith(JSON.stringify(vocabDraft));
+		const paperHtml = renderToStaticMarkup(<PreviewAssignmentRoute />);
+		expect(paperHtml).toContain('data-testid="word-bank-card"');
+		expect(paperHtml).toContain("10 cụm");
+		expect(paperHtml).toContain("live in a large house / an apartment");
+		expect(paperHtml).not.toContain("Chunks: live in a large house");
+
+		const sim = buildQuizSim(vocabDraft);
+		expect(sim).not.toBeNull();
+		if (!sim) throw new Error("expected quiz simulation");
+		const simHtml = renderToStaticMarkup(
+			<PreviewQuizSimulation
+				sim={sim}
+				answers={{}}
+				grade={null}
+				onAnswer={vi.fn()}
+				onSubmit={vi.fn()}
+				onReset={vi.fn()}
+			/>,
+		);
+		expect(simHtml).toContain('data-testid="word-bank-card"');
+		expect(simHtml).toContain("10 cụm");
+		expect(simHtml).toContain("live in a large house / an apartment");
+		expect(simHtml).not.toContain("Chunks: live in a large house");
 	});
 });

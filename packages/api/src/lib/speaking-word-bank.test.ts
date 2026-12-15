@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
 	ASSIGNMENT_WORD_BANK_ITEM_MAX,
 	ASSIGNMENT_WORD_BANK_MAX,
+	extractInlineWordBank,
 	parseSpeakingGuidance,
 	splitWordBankInput,
 	stripSpeakingAnswerKeyLines,
@@ -316,6 +317,123 @@ describe("speaking-word-bank", () => {
 			expect(res.chunks).toEqual(["structured chunk"]);
 			expect(res.visibleIntro).toBe("<p>Instructions.</p>");
 			expect(res.visibleNote).toBe("<p>Keep talking.</p>");
+		});
+	});
+
+	describe("extractInlineWordBank", () => {
+		const VOCAB_SCREENSHOT_INTRO = [
+			"1.1 Complete each sentence with a suitable chunk from the Word Bank. Change the verb form if necessary.",
+			"Chunks: live in a large house / an apartment · share the rent and other expenses · be really close to my office · available facilities and services · be an ideal place to focus on my work · expand the dining area · a common space for family members to gather · be aesthetically pleasing · get in touch with the natural world · get a chance to do something",
+		].join("\n");
+
+		it("extracts the exact Vocabulary Gap-fill Word Bank fixture, keeping slash alternatives intact inside chunk 1", () => {
+			const res = extractInlineWordBank(VOCAB_SCREENSHOT_INTRO);
+			expect(res.subtitle).toBe("Word Bank");
+			expect(res.chunks).toEqual([
+				"live in a large house / an apartment",
+				"share the rent and other expenses",
+				"be really close to my office",
+				"available facilities and services",
+				"be an ideal place to focus on my work",
+				"expand the dining area",
+				"a common space for family members to gather",
+				"be aesthetically pleasing",
+				"get in touch with the natural world",
+				"get a chance to do something",
+			]);
+			expect(res.visibleText).toBe(
+				"1.1 Complete each sentence with a suitable chunk from the Word Bank. Change the verb form if necessary.",
+			);
+			expect(res.visibleText).not.toContain("Chunks:");
+		});
+
+		it("supports HTML <br>, two-<p>, and colon-less bullet-list formats", () => {
+			const brHtml =
+				"<p>1.1 Complete each sentence.<br><strong>Chunks:</strong> live in a large house / an apartment &middot; share the rent and other expenses</p>";
+			const brRes = extractInlineWordBank(brHtml);
+			expect(brRes.chunks).toEqual([
+				"live in a large house / an apartment",
+				"share the rent and other expenses",
+			]);
+			expect(brRes.visibleText).toBe("<p>1.1 Complete each sentence.</p>");
+
+			const twoBlocks =
+				"<p>Choose from the box.</p><p>Chunks: expand the dining area · be aesthetically pleasing</p>";
+			const twoRes = extractInlineWordBank(twoBlocks);
+			expect(twoRes.chunks).toEqual([
+				"expand the dining area",
+				"be aesthetically pleasing",
+			]);
+			expect(twoRes.visibleText).toBe("<p>Choose from the box.</p>");
+
+			const bulletList = [
+				"Complete the sentences.",
+				"Word Bank",
+				"- expand the dining area",
+				"- be aesthetically pleasing",
+			].join("\n");
+			const bulletRes = extractInlineWordBank(bulletList);
+			expect(bulletRes.chunks).toEqual([
+				"expand the dining area",
+				"be aesthetically pleasing",
+			]);
+			expect(bulletRes.visibleText).toBe("Complete the sentences.");
+		});
+
+		it("recognizes Vietnamese, Vocabulary/Useful headers, and em-dash separators", () => {
+			expect(
+				extractInlineWordBank("Ngân hàng từ: alpha · beta · gamma").chunks,
+			).toEqual(["alpha", "beta", "gamma"]);
+
+			const viSub = extractInlineWordBank(
+				"Ngân hàng từ vựng (Bài 2): flatmate · rent",
+			);
+			expect(viSub.subtitle).toBe("Bài 2");
+			expect(viSub.chunks).toEqual(["flatmate", "rent"]);
+
+			expect(
+				extractInlineWordBank("Ngân hàng cụm từ: take up · put off").chunks,
+			).toEqual(["take up", "put off"]);
+			expect(
+				extractInlineWordBank("Vocabulary bank: urban · rural").chunks,
+			).toEqual(["urban", "rural"]);
+			expect(
+				extractInlineWordBank(
+					"Useful expressions: on the other hand · moreover",
+				).chunks,
+			).toEqual(["on the other hand", "moreover"]);
+			expect(
+				extractInlineWordBank("Word Bank — scenic view · local food").chunks,
+			).toEqual(["scenic view", "local food"]);
+		});
+
+		it("never strips auto-graded Đáp án: notes, ignores prose mentions, and stays byte-for-byte on no-op", () => {
+			const withAnswerRule =
+				"Đáp án: viết tối đa 2 từ.\nChunks: option one · option two";
+			const res = extractInlineWordBank(withAnswerRule);
+			expect(res.chunks).toEqual(["option one", "option two"]);
+			expect(res.visibleText).toBe("Đáp án: viết tối đa 2 từ.");
+
+			const prose1 = "Word Bank: choose one from below.";
+			expect(extractInlineWordBank(prose1)).toEqual({
+				chunks: [],
+				subtitle: "",
+				visibleText: prose1,
+			});
+
+			const prose2 = "Chunks from Lesson 1 are used below.";
+			expect(extractInlineWordBank(prose2)).toEqual({
+				chunks: [],
+				subtitle: "",
+				visibleText: prose2,
+			});
+
+			const plain = "<p>Complete each sentence below.</p>";
+			expect(extractInlineWordBank(plain)).toEqual({
+				chunks: [],
+				subtitle: "",
+				visibleText: plain,
+			});
 		});
 	});
 });

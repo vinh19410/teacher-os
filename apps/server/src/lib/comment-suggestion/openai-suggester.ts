@@ -187,9 +187,39 @@ function buildGradingUserPrompt(ctx: GradingCommentSuggestionContext): string {
 		lines.push(`- Trích đoạn bài viết:\n  ${ctx.essayExcerpt}`);
 	}
 	if (ctx.skill === "speaking") {
-		lines.push(
-			`- File bài nói: ${ctx.hasSpeakingMedia ? "học viên đã nộp bản ghi âm/video (AI không nghe audio trực tiếp, bám sát điểm và ghi chú của giáo viên)" : "chưa có file ghi âm"}.`,
-		);
+		if (ctx.speakingTranscriptExcerpt) {
+			lines.push(
+				`- Transcript bài nói của học viên:\n  ${ctx.speakingTranscriptExcerpt}`,
+			);
+			if (ctx.speakingGrammarIssues && ctx.speakingGrammarIssues.length > 0) {
+				lines.push("- Các lỗi ngữ pháp / diễn đạt cần lưu ý:");
+				for (const item of ctx.speakingGrammarIssues) {
+					const fixPart = item.correction ? ` → "${item.correction}"` : "";
+					const explainPart = item.explanation ? ` (${item.explanation})` : "";
+					lines.push(
+						`  + [${item.category}] "${item.quote}"${fixPart}${explainPart}`,
+					);
+				}
+			}
+			if (
+				ctx.speakingIdeaSuggestions &&
+				ctx.speakingIdeaSuggestions.length > 0
+			) {
+				lines.push("- Các gợi ý mở rộng ý:");
+				for (const item of ctx.speakingIdeaSuggestions) {
+					lines.push(
+						`  + [${item.category}] ${item.title}: ${item.suggestion}`,
+					);
+				}
+			}
+			lines.push(
+				"Lưu ý: AI phân tích dựa trên transcript văn bản (không đánh giá ngữ điệu/âm sắc trực tiếp từ audio).",
+			);
+		} else {
+			lines.push(
+				`- File bài nói: ${ctx.hasSpeakingMedia ? "học viên đã nộp bản ghi âm/video (AI không nghe audio trực tiếp, bám sát điểm và ghi chú của giáo viên)" : "chưa có file ghi âm"}.`,
+			);
+		}
 	}
 	if (ctx.teacherAnnotations.length > 0) {
 		lines.push("- Ghi chú bôi màu trên bài làm:");
