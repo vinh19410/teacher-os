@@ -20,6 +20,8 @@ import type { QuizExplanationGenerator } from "./lib/quiz-explanation/generator"
 import type { RecordingStore } from "./lib/recording-store";
 import { createAdminMeRoutes } from "./lib/require-admin";
 import type { SepayContext } from "./lib/sepay/sepay-client";
+import type { SpeakingTranscriptAnalyzer } from "./lib/speaking-analysis/analyzer";
+import type { SpeakingAnalysisRateLimiter } from "./lib/speaking-analysis/rate-limit";
 
 export type { ZoomPoolMode } from "@teacher-os/api/contracts";
 
@@ -222,6 +224,10 @@ export interface AppDeps {
 	getCommentSuggester?(): CommentSuggester | undefined;
 	/** Rate limiter gợi ý nhận xét AI — test có thể inject để kiểm soát cửa sổ. */
 	commentSuggestionRateLimiter?: CommentSuggestionRateLimiter;
+	/** Speaking Transcript & Grammar/Idea Analysis (OpenAI STT + Responses API). */
+	getSpeakingTranscriptAnalyzer?(): SpeakingTranscriptAnalyzer | undefined;
+	speakingAnalysisRateLimiter?: SpeakingAnalysisRateLimiter;
+	speakingAnalysisRetryCooldownMs?: number;
 	/** LMS-FB-24: DI client upstream & rate limiter cho `GET /api/student/dictionary`. */
 	dictionaryUpstream?: DictionaryUpstreamClient;
 	dictionaryRateLimiter?: DictionaryRateLimiter;

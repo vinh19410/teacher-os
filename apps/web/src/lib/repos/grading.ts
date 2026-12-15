@@ -16,6 +16,10 @@ import {
 	type QuizAttemptGrade,
 	type QuizGradeInput,
 	quizAttemptGradeSchema,
+	type SpeakingAnalysisPatchInput,
+	type SpeakingAnalysisTriggerInput,
+	type SpeakingTranscriptAnalysisView,
+	speakingTranscriptAnalysisViewSchema,
 	type TeacherAttemptReview,
 	teacherAttemptReviewSchema,
 } from "@teacher-os/api/contracts";
@@ -294,6 +298,44 @@ export async function deleteAnnotation(
 		"delete annotation",
 		baseUrl,
 	);
+}
+
+/** POST /api/grading/:attemptId/speaking-analysis — tạo hoặc phân tích lại transcript & gợi ý Speaking. */
+export async function triggerSpeakingAnalysis(
+	attemptId: string,
+	input: SpeakingAnalysisTriggerInput = { mode: "reanalyze" },
+	baseUrl: string = getApiBaseUrl(),
+): Promise<SpeakingTranscriptAnalysisView> {
+	const res = await gradingFetch(
+		`/${encodeURIComponent(attemptId)}/speaking-analysis`,
+		{
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(input),
+		},
+		"trigger speaking analysis",
+		baseUrl,
+	);
+	return speakingTranscriptAnalysisViewSchema.parse(await res.json());
+}
+
+/** PATCH /api/grading/:attemptId/speaking-analysis — lưu chỉnh sửa lỗi ngữ pháp & gợi ý mở rộng ý. */
+export async function patchSpeakingAnalysis(
+	attemptId: string,
+	input: SpeakingAnalysisPatchInput,
+	baseUrl: string = getApiBaseUrl(),
+): Promise<SpeakingTranscriptAnalysisView> {
+	const res = await gradingFetch(
+		`/${encodeURIComponent(attemptId)}/speaking-analysis`,
+		{
+			method: "PATCH",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(input),
+		},
+		"patch speaking analysis",
+		baseUrl,
+	);
+	return speakingTranscriptAnalysisViewSchema.parse(await res.json());
 }
 
 export async function createDemoGradingSample(

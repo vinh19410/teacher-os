@@ -77,6 +77,18 @@ export interface GradingCommentSuggestionContext {
 	scores: Record<string, number>;
 	overallFormatted: string | null;
 	teacherAnnotations: Array<{ quote: string; note: string }>;
+	speakingTranscriptExcerpt?: string;
+	speakingGrammarIssues?: Array<{
+		category: string;
+		quote: string;
+		correction: string;
+		explanation: string;
+	}>;
+	speakingIdeaSuggestions?: Array<{
+		category: string;
+		title: string;
+		suggestion: string;
+	}>;
 	aiDraftFeedbackExcerpt: string;
 	existingFeedback: string;
 }

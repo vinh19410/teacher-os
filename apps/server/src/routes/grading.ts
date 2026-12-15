@@ -17,6 +17,9 @@ import {
 	isAiGradingStatus,
 	QUIZ_ANNOTATIONS_MAX,
 	quizGradeInputSchema,
+	SPEAKING_ANALYSIS_ERROR_CODES,
+	speakingAnalysisPatchInputSchema,
+	speakingAnalysisTriggerInputSchema,
 	type TeacherAutoSubmission,
 	type TeacherSubmission,
 	type TeacherSubmissionPromptPart,
@@ -106,6 +109,17 @@ import {
 	buildQuizReviewEvaluation,
 	parseStudentQuizGroups,
 } from "../lib/quiz-review";
+import type { SpeakingTranscriptAnalyzer } from "../lib/speaking-analysis/analyzer";
+import {
+	createSpeakingAnalysisRateLimiter,
+	type SpeakingAnalysisRateLimiter,
+} from "../lib/speaking-analysis/rate-limit";
+import {
+	loadSpeakingAnalysis,
+	patchSpeakingAnalysis,
+	resolveSpeakingAnalysisForGrading,
+	retriggerSpeakingAnalysis,
+} from "../lib/speaking-analysis/service";
 import { serveStudyPackAudio } from "../lib/study-pack-audio";
 import { parseWordBank } from "./snapshot";
 import {
@@ -587,10 +601,15 @@ export function gradingRoutes(
 		/** #1180: gợi ý nhận xét tổng quan AI on-demand (zero DB mutation). */
 		getCommentSuggester?(): CommentSuggester | undefined;
 		commentSuggestionRateLimiter?: CommentSuggestionRateLimiter;
+		/** Speaking Transcript & Grammar/Idea Analysis. */
+		getSpeakingTranscriptAnalyzer?(): SpeakingTranscriptAnalyzer | undefined;
+		speakingAnalysisRateLimiter?: SpeakingAnalysisRateLimiter;
+		speakingAnalysisRetryCooldownMs?: number;
 		now?: () => Date;
 	},
 	options?: {
 		commentSuggestionRateLimiter?: CommentSuggestionRateLimiter;
+		speakingAnalysisRateLimiter?: SpeakingAnalysisRateLimiter;
 	},
 ) {
 	const routes = new Hono<Env>();
@@ -598,6 +617,12 @@ export function gradingRoutes(
 		options?.commentSuggestionRateLimiter ??
 		deps.commentSuggestionRateLimiter ??
 		createCommentSuggestionRateLimiter({
+			now: deps.now ? () => deps.now?.().getTime() ?? Date.now() : undefined,
+		});
+	const speakingAnalysisRateLimiter =
+		options?.speakingAnalysisRateLimiter ??
+		deps.speakingAnalysisRateLimiter ??
+		createSpeakingAnalysisRateLimiter({
 			now: deps.now ? () => deps.now?.().getTime() ?? Date.now() : undefined,
 		});
 
@@ -1598,16 +1623,170 @@ export function gradingRoutes(
 			}
 			return errorResponse(c, loaded.error);
 		}
-		const annotations =
+		const [annotations, aiDraft, speakingAnalysis] = await Promise.all([
 			loaded.skill === "writing"
-				? await loadEssayAnnotations(db, loaded.row.id, ctx.orgId)
-				: [];
-		// TOS-30: draft chấm AI đính kèm submission — chỉ cổng giáo viên.
-		const aiDraft = await loadAiDraft(db, loaded.row.id, ctx.orgId);
+				? loadEssayAnnotations(db, loaded.row.id, ctx.orgId)
+				: Promise.resolve([]),
+			loadAiDraft(db, loaded.row.id, ctx.orgId),
+			loaded.skill === "speaking"
+				? resolveSpeakingAnalysisForGrading(
+						{
+							getDb: deps.getDb,
+							getMediaStore: deps.getMediaStore,
+							getSpeakingTranscriptAnalyzer: deps.getSpeakingTranscriptAnalyzer,
+							speakingAnalysisRateLimiter,
+							speakingAnalysisRetryCooldownMs:
+								deps.speakingAnalysisRetryCooldownMs,
+							runInBackground: deps.runInBackground,
+							now: deps.now,
+						},
+						{
+							id: loaded.row.id,
+							mediaKey: loaded.row.mediaKey,
+							gradedAt: loaded.row.gradedAt,
+						},
+						ctx.orgId,
+						{ autoTrigger: c.req.query("autoAnalyze") !== "0" },
+					)
+				: Promise.resolve(undefined),
+		]);
+		if (
+			speakingAnalysis &&
+			(speakingAnalysis.status === "processing" ||
+				speakingAnalysis.status === "transcribed")
+		) {
+			c.header("Cache-Control", "no-store");
+		}
 		return c.json({
 			...toSubmission(loaded.row, loaded.skill, annotations),
 			aiDraft,
+			...(loaded.skill === "speaking" ? { speakingAnalysis } : {}),
 		});
+	});
+
+	/**
+	 * POST /api/grading/:attemptId/speaking-analysis — khởi chạy / phân tích lại
+	 * transcript & gợi ý Speaking (quyền `canReviewGrade`, khoá `409` nếu đã chốt điểm).
+	 */
+	routes.post("/:attemptId/speaking-analysis", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		if (!canReviewGrade(ctx.role)) {
+			return c.json(
+				{ error: "grade review forbidden", code: "GRADE_REVIEW_FORBIDDEN" },
+				403,
+			);
+		}
+		const body = await parseJsonBody(c, speakingAnalysisTriggerInputSchema);
+		if (!body.ok) return body.response;
+		const loaded = await loadGradableAttempt(
+			deps.getDb(),
+			c.req.param("attemptId"),
+			ctx.orgId,
+		);
+		if ("error" in loaded) return errorResponse(c, loaded.error);
+		if (loaded.skill !== "speaking") {
+			return c.json(
+				{ error: "skill not speaking", code: "SKILL_NOT_SPEAKING" },
+				400,
+			);
+		}
+
+		const result = await retriggerSpeakingAnalysis(
+			{
+				getDb: deps.getDb,
+				getMediaStore: deps.getMediaStore,
+				getSpeakingTranscriptAnalyzer: deps.getSpeakingTranscriptAnalyzer,
+				speakingAnalysisRateLimiter,
+				speakingAnalysisRetryCooldownMs: deps.speakingAnalysisRetryCooldownMs,
+				runInBackground: deps.runInBackground,
+				now: deps.now,
+			},
+			{
+				id: loaded.row.id,
+				mediaKey: loaded.row.mediaKey,
+				gradedAt: loaded.row.gradedAt,
+				gradeScores: loaded.row.gradeScores,
+			},
+			ctx.orgId,
+			ctx.userId,
+			body.data.mode,
+		);
+
+		if (!result.ok) {
+			if (result.status === 429 && result.retryAfterSeconds !== undefined) {
+				c.header("Retry-After", String(result.retryAfterSeconds));
+				return c.json(
+					{
+						error: result.error,
+						code: result.code,
+						retryAfterSeconds: result.retryAfterSeconds,
+					},
+					429,
+				);
+			}
+			return c.json({ error: result.error, code: result.code }, result.status);
+		}
+
+		c.header("Cache-Control", "no-store");
+		return c.json(result.view, 202);
+	});
+
+	/**
+	 * PATCH /api/grading/:attemptId/speaking-analysis — lưu chỉnh sửa/thêm/xoá
+	 * lỗi ngữ pháp và gợi ý mở rộng ý Speaking (tuyệt đối không đụng `ai_grading_draft`).
+	 */
+	routes.patch("/:attemptId/speaking-analysis", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		if (!canReviewGrade(ctx.role)) {
+			return c.json(
+				{ error: "grade review forbidden", code: "GRADE_REVIEW_FORBIDDEN" },
+				403,
+			);
+		}
+		const body = await parseJsonBody(c, speakingAnalysisPatchInputSchema);
+		if (!body.ok) return body.response;
+		const loaded = await loadGradableAttempt(
+			deps.getDb(),
+			c.req.param("attemptId"),
+			ctx.orgId,
+		);
+		if ("error" in loaded) return errorResponse(c, loaded.error);
+		if (loaded.skill !== "speaking") {
+			return c.json(
+				{ error: "skill not speaking", code: "SKILL_NOT_SPEAKING" },
+				400,
+			);
+		}
+		if (loaded.row.gradedAt !== null && loaded.row.gradeScores !== null) {
+			return c.json(
+				{
+					error: "speaking analysis locked after publish",
+					code: SPEAKING_ANALYSIS_ERROR_CODES.LOCKED,
+				},
+				409,
+			);
+		}
+
+		const result = await patchSpeakingAnalysis(
+			{
+				getDb: deps.getDb,
+				now: deps.now,
+			},
+			{
+				id: loaded.row.id,
+				gradedAt: loaded.row.gradedAt,
+				gradeScores: loaded.row.gradeScores,
+			},
+			ctx.orgId,
+			body.data,
+		);
+
+		if (!result.ok) {
+			return c.json({ error: result.error, code: result.code }, result.status);
+		}
+		return c.json(result.view);
 	});
 
 	/**
@@ -2073,11 +2252,14 @@ export function gradingRoutes(
 		);
 		if ("error" in loaded) return errorResponse(c, loaded.error);
 
-		const [annotations, aiDraft] = await Promise.all([
+		const [annotations, aiDraft, speakingAnalysis] = await Promise.all([
 			loaded.skill === "writing"
 				? loadEssayAnnotations(db, loaded.row.id, ctx.orgId)
 				: Promise.resolve([]),
 			loadAiDraft(db, loaded.row.id, ctx.orgId),
+			loaded.skill === "speaking"
+				? loadSpeakingAnalysis(db, loaded.row.id, ctx.orgId)
+				: Promise.resolve(null),
 		]);
 
 		const draftMatchesScale =
@@ -2108,6 +2290,7 @@ export function gradingRoutes(
 				end: a.end,
 				note: a.note,
 			})),
+			speakingAnalysis,
 			input: body.data,
 		});
 

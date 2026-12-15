@@ -3716,6 +3716,191 @@ export function normalizeSuggestedComment(
 export const QUIZ_ANNOTATION_NOTE_MAX = 1000;
 export const QUIZ_ANNOTATIONS_MAX = 200;
 export const QUIZ_ANNOTATION_SPAN_MAX = 1000;
+
+// ─── Speaking Transcript, Grammar Highlights & Idea Expansion ───────────────
+
+export const SPEAKING_ANALYSIS_STATUSES = [
+	"processing",
+	"transcribed",
+	"ready",
+	"failed",
+] as const;
+export type SpeakingAnalysisStatus =
+	(typeof SPEAKING_ANALYSIS_STATUSES)[number];
+
+export const SPEAKING_ANALYSIS_ERROR_CODES = {
+	DISABLED: "SPEAKING_ANALYSIS_DISABLED",
+	MEDIA_MISSING: "SPEAKING_ANALYSIS_MEDIA_MISSING",
+	MEDIA_TOO_LARGE: "SPEAKING_ANALYSIS_MEDIA_TOO_LARGE",
+	UNSUPPORTED_MEDIA: "SPEAKING_ANALYSIS_UNSUPPORTED_MEDIA",
+	NO_TRANSCRIPT: "SPEAKING_ANALYSIS_NO_TRANSCRIPT",
+	TIMEOUT: "SPEAKING_ANALYSIS_TIMEOUT",
+	FAILED: "SPEAKING_ANALYSIS_FAILED",
+	RATE_LIMITED: "SPEAKING_ANALYSIS_RATE_LIMITED",
+	LOCKED: "SPEAKING_ANALYSIS_LOCKED",
+} as const;
+export type SpeakingAnalysisErrorCode =
+	(typeof SPEAKING_ANALYSIS_ERROR_CODES)[keyof typeof SPEAKING_ANALYSIS_ERROR_CODES];
+
+const SPEAKING_ANALYSIS_RETRYABLE_ERROR_CODES = new Set<string>([
+	SPEAKING_ANALYSIS_ERROR_CODES.MEDIA_MISSING,
+	SPEAKING_ANALYSIS_ERROR_CODES.NO_TRANSCRIPT,
+	SPEAKING_ANALYSIS_ERROR_CODES.TIMEOUT,
+	SPEAKING_ANALYSIS_ERROR_CODES.FAILED,
+	SPEAKING_ANALYSIS_ERROR_CODES.RATE_LIMITED,
+]);
+
+export function isSpeakingAnalysisRetryableError(
+	code: string | null | undefined,
+): boolean {
+	return (
+		typeof code === "string" &&
+		SPEAKING_ANALYSIS_RETRYABLE_ERROR_CODES.has(code)
+	);
+}
+
+export const SPEAKING_GRAMMAR_CATEGORIES = [
+	"grammar",
+	"lexical",
+	"fluency",
+	"pronunciation",
+] as const;
+export type SpeakingGrammarCategory =
+	(typeof SPEAKING_GRAMMAR_CATEGORIES)[number];
+
+export const SPEAKING_IDEA_CATEGORIES = [
+	"expand",
+	"example",
+	"follow_up",
+	"vocabulary",
+	"structure",
+] as const;
+export type SpeakingIdeaCategory = (typeof SPEAKING_IDEA_CATEGORIES)[number];
+
+export const SPEAKING_ITEM_SOURCES = ["ai", "teacher"] as const;
+export type SpeakingItemSource = (typeof SPEAKING_ITEM_SOURCES)[number];
+
+export const SPEAKING_TRANSCRIPT_MAX = 20_000;
+export const SPEAKING_ANALYSIS_MIN_WORDS_FOR_AI = 15;
+export const SPEAKING_GRAMMAR_ISSUES_AI_MAX = 20;
+export const SPEAKING_GRAMMAR_ISSUES_MAX = 60;
+export const SPEAKING_IDEA_SUGGESTIONS_AI_MAX = 8;
+export const SPEAKING_IDEA_SUGGESTIONS_MAX = 20;
+export const SPEAKING_QUOTE_MAX = 300;
+export const SPEAKING_CORRECTION_MAX = 300;
+export const SPEAKING_EXPLANATION_MAX = 600;
+export const SPEAKING_IDEA_TITLE_MAX = 160;
+export const SPEAKING_IDEA_GAP_MAX = 400;
+export const SPEAKING_IDEA_SUGGESTION_MAX = 800;
+export const SPEAKING_IDEA_SAMPLE_MAX = 400;
+
+export const speakingGrammarIssueSchema = z
+	.object({
+		id: z.string().trim().min(1).max(64),
+		category: z.enum(SPEAKING_GRAMMAR_CATEGORIES).default("grammar"),
+		quote: z.string().trim().min(1).max(SPEAKING_QUOTE_MAX),
+		start: z.number().int().min(0).nullable().default(null),
+		end: z.number().int().min(1).nullable().default(null),
+		correction: z.string().max(SPEAKING_CORRECTION_MAX).default(""),
+		explanation: z.string().max(SPEAKING_EXPLANATION_MAX).default(""),
+		source: z.enum(SPEAKING_ITEM_SOURCES).default("ai"),
+	})
+	.strict()
+	.refine(
+		(v) =>
+			(v.start === null && v.end === null) ||
+			(v.start !== null && v.end !== null && v.end > v.start),
+		"start and end must both be null or form a valid non-empty span",
+	);
+export type SpeakingGrammarIssue = z.infer<typeof speakingGrammarIssueSchema>;
+
+export const speakingIdeaSuggestionSchema = z
+	.object({
+		id: z.string().trim().min(1).max(64),
+		category: z.enum(SPEAKING_IDEA_CATEGORIES).default("expand"),
+		title: z.string().trim().min(1).max(SPEAKING_IDEA_TITLE_MAX),
+		currentGap: z.string().max(SPEAKING_IDEA_GAP_MAX).default(""),
+		suggestion: z.string().trim().min(1).max(SPEAKING_IDEA_SUGGESTION_MAX),
+		samplePhrase: z.string().max(SPEAKING_IDEA_SAMPLE_MAX).default(""),
+		targetQuote: z
+			.string()
+			.trim()
+			.min(1)
+			.max(SPEAKING_QUOTE_MAX)
+			.nullable()
+			.default(null),
+		start: z.number().int().min(0).nullable().default(null),
+		end: z.number().int().min(1).nullable().default(null),
+		source: z.enum(SPEAKING_ITEM_SOURCES).default("ai"),
+	})
+	.strict()
+	.refine(
+		(v) =>
+			(v.start === null && v.end === null) ||
+			(v.start !== null && v.end !== null && v.end > v.start),
+		"start and end must both be null or form a valid non-empty span",
+	)
+	.refine(
+		(v) => v.targetQuote !== null || (v.start === null && v.end === null),
+		"start and end must be null when targetQuote is null",
+	);
+export type SpeakingIdeaSuggestion = z.infer<
+	typeof speakingIdeaSuggestionSchema
+>;
+
+export const speakingTranscriptAnalysisViewSchema = z
+	.object({
+		status: z.enum(SPEAKING_ANALYSIS_STATUSES),
+		transcript: z.string(),
+		wordCount: z.number().int().min(0),
+		grammarIssues: z.array(speakingGrammarIssueSchema),
+		ideaSuggestions: z.array(speakingIdeaSuggestionSchema),
+		errorCode: z.string().nullable(),
+		transcribeModel: z.string().nullable().optional(),
+		analysisModel: z.string().nullable().optional(),
+		startedAt: z.string(),
+		completedAt: z.string().nullable(),
+		updatedAt: z.string(),
+	})
+	.strict();
+export type SpeakingTranscriptAnalysisView = z.infer<
+	typeof speakingTranscriptAnalysisViewSchema
+>;
+
+export const speakingAnalysisTriggerInputSchema = z
+	.object({
+		mode: z.enum(["reanalyze", "full"]).default("reanalyze"),
+	})
+	.strict();
+export type SpeakingAnalysisTriggerInput = z.input<
+	typeof speakingAnalysisTriggerInputSchema
+>;
+
+export const speakingAnalysisPatchInputSchema = z
+	.object({
+		grammarIssues: z
+			.array(
+				speakingGrammarIssueSchema.refine(
+					(v) =>
+						v.correction.trim().length > 0 || v.explanation.trim().length > 0,
+					"grammar issue requires correction or explanation",
+				),
+			)
+			.max(SPEAKING_GRAMMAR_ISSUES_MAX)
+			.optional(),
+		ideaSuggestions: z
+			.array(speakingIdeaSuggestionSchema)
+			.max(SPEAKING_IDEA_SUGGESTIONS_MAX)
+			.optional(),
+	})
+	.strict()
+	.refine(
+		(v) => v.grammarIssues !== undefined || v.ideaSuggestions !== undefined,
+		"at least one field must be provided",
+	);
+export type SpeakingAnalysisPatchInput = z.infer<
+	typeof speakingAnalysisPatchInputSchema
+>;
 export const essayAnnotationSchema = z
 	.object({
 		id: z.string(),
@@ -3813,6 +3998,10 @@ export const teacherSubmissionSchema = z
 		classType: z.enum(CLASS_TYPES).optional(),
 		/** Phương thức chấm của bài này ("communication_100" khi thuộc lớp Giao tiếp). */
 		gradingScale: gradingScaleSchema.optional(),
+		/** Transcript & phân tích Speaking cho giáo viên (chỉ serialize khi skill === "speaking"). */
+		speakingAnalysis: speakingTranscriptAnalysisViewSchema
+			.nullable()
+			.optional(),
 	})
 	.strict();
 export type TeacherSubmission = z.infer<typeof teacherSubmissionSchema>;

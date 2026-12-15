@@ -16,9 +16,18 @@ import {
 	overallScoreForScale,
 } from "@teacher-os/api/lib/ielts-band";
 import { BookOpen } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+	type MutableRefObject,
+	useEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import { fmtWhen } from "@/components/assignments/assignment-status";
-import { AiCommentSuggester } from "@/components/grading/ai-comment-suggester";
+import {
+	AiCommentSuggester,
+	appendSuggestedComment,
+} from "@/components/grading/ai-comment-suggester";
 import { BandSlider } from "@/components/grading/band-slider";
 import { CommunicationRubricModal } from "@/components/grading/communication-rubric-modal";
 import { CommunicationScoreInput } from "@/components/grading/communication-score-input";
@@ -113,6 +122,9 @@ export function GradeForm({
 	onSuggestComment,
 	suggestResetKey,
 	autoSave,
+	appendFeedbackRef,
+	onFeedbackLengthChange,
+	hasSpeakingTranscript = false,
 }: {
 	skill: GradableSkill;
 	part: string;
@@ -155,6 +167,14 @@ export function GradeForm({
 	suggestResetKey?: string;
 	/** #1181: cấu hình tự động lưu nháp qua useGradingAutoSave. */
 	autoSave?: GradeFormAutoSaveConfig;
+	/** Speaking Transcript: nối thêm nhận xét 1 chạm vào #grade-feedback mà không remount form. */
+	appendFeedbackRef?: MutableRefObject<
+		((snippet: string) => { inserted: boolean; truncated: boolean }) | null
+	>;
+	/** Báo độ dài hiện tại của #grade-feedback cho nút Chèn vào nhận xét. */
+	onFeedbackLengthChange?: (length: number) => void;
+	/** Hiển thị ghi chú nhỏ dưới AiCommentSuggester khi đã có transcript Speaking. */
+	hasSpeakingTranscript?: boolean;
 }) {
 	const keys = criteriaForSkill(skill);
 	const [rubricOpen, setRubricOpen] = useState(false);
@@ -165,6 +185,10 @@ export function GradeForm({
 	const [manualFlushing, setManualFlushing] = useState(false);
 	const [flushingForPublish, setFlushingForPublish] = useState(false);
 	const flushingForPublishRef = useRef(false);
+	const [feedbackFlash, setFeedbackFlash] = useState(false);
+	const feedbackFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+		null,
+	);
 
 	const initialBaseline = useMemo<QuizGradeInput | undefined>(() => {
 		if (!autoSave) return undefined;
@@ -266,6 +290,73 @@ export function GradeForm({
 	useEffect(() => {
 		onOverallChange?.(overallText);
 	}, [onOverallChange, overallText]);
+
+	useEffect(() => {
+		onFeedbackLengthChange?.(feedback.length);
+	}, [onFeedbackLengthChange, feedback.length]);
+
+	useEffect(() => {
+		return () => {
+			if (feedbackFlashTimerRef.current) {
+				clearTimeout(feedbackFlashTimerRef.current);
+			}
+		};
+	}, []);
+
+	const latestFeedbackActionRef = useRef<
+		((snippet: string) => { inserted: boolean; truncated: boolean }) | null
+	>(null);
+	latestFeedbackActionRef.current = (snippet: string) => {
+		if (isSaving) return { inserted: false, truncated: false };
+		const clean = snippet.trim();
+		if (clean.length === 0 || feedback.length >= QUIZ_FEEDBACK_MAX) {
+			return { inserted: false, truncated: false };
+		}
+		const trimmedRightLen =
+			feedback.trim().length === 0 ? 0 : feedback.trimEnd().length;
+		const sepLen = trimmedRightLen > 0 ? 2 : 0;
+		const remaining = QUIZ_FEEDBACK_MAX - trimmedRightLen - sepLen;
+		if (remaining <= 0) {
+			return { inserted: false, truncated: false };
+		}
+		const nextFeedback = appendSuggestedComment(
+			feedback,
+			clean,
+			QUIZ_FEEDBACK_MAX,
+		);
+		if (nextFeedback === feedback) {
+			return { inserted: false, truncated: false };
+		}
+		setFeedback(nextFeedback);
+		triggerAutoSave(scores, nextFeedback);
+		const reducedMotion =
+			typeof window !== "undefined" &&
+			typeof window.matchMedia === "function" &&
+			window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+		if (!reducedMotion) {
+			setFeedbackFlash(true);
+			if (feedbackFlashTimerRef.current) {
+				clearTimeout(feedbackFlashTimerRef.current);
+			}
+			feedbackFlashTimerRef.current = setTimeout(
+				() => setFeedbackFlash(false),
+				200,
+			);
+		}
+		return { inserted: true, truncated: clean.length > remaining };
+	};
+
+	useEffect(() => {
+		if (!appendFeedbackRef) return;
+		appendFeedbackRef.current = (snippet: string) =>
+			latestFeedbackActionRef.current?.(snippet) ?? {
+				inserted: false,
+				truncated: false,
+			};
+		return () => {
+			appendFeedbackRef.current = null;
+		};
+	}, [appendFeedbackRef]);
 
 	return (
 		<form
@@ -420,6 +511,11 @@ export function GradeForm({
 					placeholder="Tuỳ chọn…"
 					value={feedback}
 					disabled={isSaving}
+					className={
+						feedbackFlash
+							? "ring-2 ring-primary/40 transition-shadow duration-200"
+							: undefined
+					}
 					onChange={(event) => {
 						if (isSaving) return;
 						const nextFeedback = event.target.value;
@@ -432,27 +528,37 @@ export function GradeForm({
 				{feedback.length}/{QUIZ_FEEDBACK_MAX}
 			</p>
 			{onSuggestComment && (
-				<AiCommentSuggester
-					currentComment={feedback}
-					maxLength={QUIZ_FEEDBACK_MAX}
-					readOnly={isPublished || !canSuggestComment}
-					disabled={isSaving || aiProcessing}
-					resetKey={suggestResetKey}
-					onSuggest={({ tone, language, signal }) =>
-						onSuggestComment({
-							tone,
-							language,
-							scores,
-							existingFeedback: feedback,
-							signal,
-						})
-					}
-					onCommitComment={(nextFeedback) => {
-						if (isSaving) return;
-						setFeedback(nextFeedback);
-						triggerAutoSave(scores, nextFeedback);
-					}}
-				/>
+				<div className="flex flex-col gap-1.5">
+					<AiCommentSuggester
+						currentComment={feedback}
+						maxLength={QUIZ_FEEDBACK_MAX}
+						readOnly={isPublished || !canSuggestComment}
+						disabled={isSaving || aiProcessing}
+						resetKey={suggestResetKey}
+						onSuggest={({ tone, language, signal }) =>
+							onSuggestComment({
+								tone,
+								language,
+								scores,
+								existingFeedback: feedback,
+								signal,
+							})
+						}
+						onCommitComment={(nextFeedback) => {
+							if (isSaving) return;
+							setFeedback(nextFeedback);
+							triggerAutoSave(scores, nextFeedback);
+						}}
+					/>
+					{hasSpeakingTranscript && !isPublished && canSuggestComment && (
+						<p
+							data-testid="ai-comment-speaking-context-hint"
+							className="text-muted-foreground text-xs"
+						>
+							Sẽ tự động tham chiếu transcript và ghi chú bài nói hiện có.
+						</p>
+					)}
+				</div>
 			)}
 
 			{error !== null && (

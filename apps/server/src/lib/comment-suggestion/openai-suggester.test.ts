@@ -188,6 +188,72 @@ describe("openai comment suggester (#1180)", () => {
 		expect(result.comment).toBe("Phát âm rõ, đạt 80/100.");
 		expect(capturedUserContent).toContain("Giao tiếp (thang điểm 0–100)");
 		expect(capturedUserContent).toContain("80/100");
+		expect(capturedUserContent).toContain("AI không nghe audio trực tiếp");
+	});
+
+	test("speaking grading context có transcript nạp Speaking transcript + grammar + idea và bỏ câu fallback không nghe audio", async () => {
+		let capturedUserContent = "";
+		const fakeFetch: typeof fetch = vi.fn(async (_input, init) => {
+			const body = JSON.parse(String(init?.body ?? "{}")) as {
+				input: Array<{ role: string; content: string }>;
+			};
+			capturedUserContent = body.input[1]?.content ?? "";
+			return new Response(
+				JSON.stringify({
+					status: "completed",
+					model: "gpt-6-luna",
+					output: [
+						{
+							content: [
+								{
+									type: "output_text",
+									text: JSON.stringify({
+										comment: "Bài nói có ý rõ, chú ý thì quá khứ.",
+									}),
+								},
+							],
+						},
+					],
+				}),
+				{ status: 200, headers: { "Content-Type": "application/json" } },
+			);
+		});
+
+		const suggester = createOpenAiCommentSuggester({
+			apiKey: "sk-test",
+			fetch: fakeFetch,
+		});
+		const ctx: GradingCommentSuggestionContext = {
+			...sampleGradingContext(),
+			speakingTranscriptExcerpt:
+				"I enjoy go to the coffee shop with my friends yesterday.",
+			speakingGrammarIssues: [
+				{
+					category: "grammar",
+					quote: "enjoy go",
+					correction: "enjoy going",
+					explanation: "Sau enjoy dùng V-ing.",
+				},
+			],
+			speakingIdeaSuggestions: [
+				{
+					category: "expand",
+					title: "Thêm lý do",
+					suggestion: "Giải thích vì sao thích không khí quán cà phê.",
+				},
+			],
+		};
+
+		const result = await suggester.suggest(ctx);
+		expect(result.comment).toBe("Bài nói có ý rõ, chú ý thì quá khứ.");
+		expect(capturedUserContent).toContain("Transcript bài nói của học viên");
+		expect(capturedUserContent).toContain("enjoy go");
+		expect(capturedUserContent).toContain("enjoy going");
+		expect(capturedUserContent).toContain("Thêm lý do");
+		expect(capturedUserContent).not.toContain("AI không nghe audio trực tiếp");
+		expect(capturedUserContent).toContain(
+			"AI phân tích dựa trên transcript văn bản",
+		);
 	});
 
 	test("maps upstream HTTP failure without leaking API key or raw body", async () => {

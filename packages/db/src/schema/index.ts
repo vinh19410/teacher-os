@@ -36,6 +36,7 @@ export * from "./quiz-explanation-cache";
 export * from "./report";
 export * from "./session-package";
 export * from "./settings";
+export * from "./speaking-transcript-analysis";
 export * from "./student";
 export * from "./student-invitation";
 export * from "./study-pack";

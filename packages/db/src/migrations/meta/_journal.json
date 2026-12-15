@@ -939,6 +939,13 @@
       "when": 1797331200000,
       "tag": "0133_dictionary_vi_entries",
       "breakpoints": true
+    },
+    {
+      "idx": 134,
+      "version": "6",
+      "when": 1797417600000,
+      "tag": "0134_speaking_transcript_analysis",
+      "breakpoints": true
     }
   ]
 }

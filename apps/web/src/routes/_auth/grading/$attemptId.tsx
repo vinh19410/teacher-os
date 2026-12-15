@@ -6,6 +6,9 @@ import {
 	type AiGradingDraftView,
 	type EssayAnnotation,
 	type QuizGradeInput,
+	SPEAKING_ANALYSIS_ERROR_CODES,
+	type SpeakingAnalysisPatchInput,
+	type SpeakingTranscriptAnalysisView,
 	type TeacherAttemptReview,
 	type TeacherAutoSubmission,
 } from "@teacher-os/api/contracts";
@@ -46,11 +49,13 @@ import {
 	deleteAnnotation,
 	gradingQueryKey,
 	gradingQueueQueryKey,
+	patchSpeakingAnalysis,
 	retryAiGrading,
 	saveDraft,
 	saveGrade,
 	submissionQueryOptions,
 	suggestGradingComment,
+	triggerSpeakingAnalysis,
 	updateAnnotation,
 } from "@/lib/repos/grading";
 import { kernelQueryKey } from "@/lib/repos/kernel";
@@ -197,8 +202,47 @@ function isVersionConflict(error: unknown): boolean {
 	);
 }
 
+function speakingErrorMessage(err: unknown): string {
+	if (!isHttpError(err)) {
+		return "Không lưu được thay đổi bài nói. Thử lại.";
+	}
+	if (err.code === SPEAKING_ANALYSIS_ERROR_CODES.LOCKED) {
+		return "Bài đã chốt điểm — không thể chỉnh sửa ghi chú Speaking.";
+	}
+	if (err.code === "OVERLAP") {
+		return "Đoạn đã chọn trùng với ghi chú cùng loại khác.";
+	}
+	if (err.code === "INVALID_SPAN") {
+		return "Không định vị được trích đoạn hợp lệ trên transcript.";
+	}
+	if (err.code === "SPEAKING_ANALYSIS_IN_PROGRESS") {
+		return "Hệ thống đang phân tích bài nói, vui lòng đợi giây lát.";
+	}
+	if (
+		err.status === 429 ||
+		err.code === SPEAKING_ANALYSIS_ERROR_CODES.RATE_LIMITED
+	) {
+		const secs = err.retryAfterSeconds;
+		return secs && secs > 0
+			? `Bạn thao tác quá nhanh. Vui lòng thử lại sau ${secs} giây.`
+			: "Bạn thao tác quá nhanh. Vui lòng thử lại sau ít giây.";
+	}
+	if (
+		err.status === 503 ||
+		err.code === SPEAKING_ANALYSIS_ERROR_CODES.DISABLED
+	) {
+		return "Tính năng transcript AI chưa được cấu hình.";
+	}
+	if (err.status === 403) {
+		return "Bạn không có quyền chỉnh sửa phân tích bài nói này.";
+	}
+	return "Không xử lý được yêu cầu phân tích bài nói. Thử lại.";
+}
+
 const AUTO_EXPLANATION_POLL_INTERVAL_MS = 3_500;
 const AUTO_EXPLANATION_MAX_POLL_COUNT = 35;
+const SPEAKING_ANALYSIS_POLL_INTERVAL_MS = 3_000;
+const SPEAKING_ANALYSIS_MAX_POLL_COUNT = 60;
 
 function GradingRoute() {
 	const { attemptId } = Route.useParams();
@@ -207,6 +251,7 @@ function GradingRoute() {
 		...submissionQueryOptions(attemptId),
 		// TOS-33 D3/D5: khi draft đang `ai_processing` (sau khi bấm "Thử chấm
 		// lại AI" hoặc vừa nộp), tự poll 1s/lần tới khi rời `ai_processing`.
+		// Với bài Speaking đang `processing`/`transcribed`, poll nhẹ 3s (tối đa 60 lần).
 		// Với bài tự chấm, poll nhẹ tới khi giải thích AI hoàn tất.
 		refetchInterval: (query) => {
 			const current = query.state.data;
@@ -217,7 +262,16 @@ function GradingRoute() {
 					? AUTO_EXPLANATION_POLL_INTERVAL_MS
 					: false;
 			}
-			return current.aiDraft?.status === "ai_processing" ? 1_000 : false;
+			if (current.aiDraft?.status === "ai_processing") return 1_000;
+			if (
+				current.skill === "speaking" &&
+				(current.speakingAnalysis?.status === "processing" ||
+					current.speakingAnalysis?.status === "transcribed") &&
+				query.state.dataUpdateCount <= SPEAKING_ANALYSIS_MAX_POLL_COUNT
+			) {
+				return SPEAKING_ANALYSIS_POLL_INTERVAL_MS;
+			}
+			return false;
 		},
 	});
 	const queryClient = useQueryClient();
@@ -243,6 +297,10 @@ function GradingRoute() {
 	const [formReloadEpoch, setFormReloadEpoch] = useState(0);
 	const [autoDraftError, setAutoDraftError] = useState<unknown>(null);
 	const latestAutoDraftViewRef = useRef<AiGradingDraftView | null>(null);
+	const appendFeedbackRef = useRef<
+		((snippet: string) => { inserted: boolean; truncated: boolean }) | null
+	>(null);
+	const [feedbackLength, setFeedbackLength] = useState(0);
 
 	const cachedKernel = queryClient.getQueryData<{
 		viewer?: { role?: string };
@@ -416,6 +474,30 @@ function GradingRoute() {
 		onSuccess(_result, annotationId) {
 			setAnnotations((list) => list.filter((a) => a.id !== annotationId));
 		},
+		onError: on401Reauth,
+	});
+
+	const setSpeakingAnalysisCache = (view: SpeakingTranscriptAnalysisView) => {
+		queryClient.setQueryData(
+			gradingQueryKey(attemptId),
+			(old: TeacherAttemptReview | undefined) =>
+				!old || isAutoSubmission(old)
+					? old
+					: { ...old, speakingAnalysis: view },
+		);
+	};
+
+	const triggerSpeakingMutation = useMutation({
+		mutationFn: (mode: "full" | "reanalyze") =>
+			triggerSpeakingAnalysis(attemptId, { mode }),
+		onSuccess: setSpeakingAnalysisCache,
+		onError: on401Reauth,
+	});
+
+	const patchSpeakingMutation = useMutation({
+		mutationFn: (patch: SpeakingAnalysisPatchInput) =>
+			patchSpeakingAnalysis(attemptId, patch),
+		onSuccess: setSpeakingAnalysisCache,
 		onError: on401Reauth,
 	});
 
@@ -634,8 +716,8 @@ function GradingRoute() {
 				}
 			/>
 
-			<div className="grid gap-6 lg:grid-cols-[1.3fr_1fr]">
-				<Card className="p-6">
+			<div className="grid gap-6 lg:grid-cols-[1.3fr_1fr] lg:items-start">
+				<Card className="min-w-0 p-4 sm:p-6">
 					<SubmissionView
 						submission={data}
 						annotation={
@@ -656,6 +738,42 @@ function GradingRoute() {
 												deleteMutation.mutateAsync(id),
 												"Không xoá được highlight. Thử lại.",
 											),
+									}
+								: undefined
+						}
+						speakingTranscript={
+							data.skill === "speaking" && data.media !== null
+								? {
+										attemptId: data.attemptId,
+										analysis: data.speakingAnalysis ?? null,
+										readOnly: data.grade !== null || !canSuggestComment,
+										mutating:
+											triggerSpeakingMutation.isPending ||
+											patchSpeakingMutation.isPending,
+										insertDisabled: mutation.isPending,
+										insertDisabledReason: mutation.isPending
+											? "Đang lưu điểm cho học viên…"
+											: undefined,
+										feedbackLength,
+										onTriggerAnalysis: async (mode) => {
+											try {
+												await triggerSpeakingMutation.mutateAsync(mode);
+											} catch (err) {
+												throw new Error(speakingErrorMessage(err));
+											}
+										},
+										onSaveChanges: async (patch) => {
+											try {
+												await patchSpeakingMutation.mutateAsync(patch);
+											} catch (err) {
+												throw new Error(speakingErrorMessage(err));
+											}
+										},
+										onInsertFeedback: (snippet) =>
+											appendFeedbackRef.current?.(snippet) ?? {
+												inserted: false,
+												truncated: false,
+											},
 									}
 								: undefined
 						}
@@ -739,6 +857,12 @@ function GradingRoute() {
 							canPublish={canPublish}
 							canSuggestComment={canSuggestComment}
 							suggestResetKey={attemptId}
+							appendFeedbackRef={appendFeedbackRef}
+							onFeedbackLengthChange={setFeedbackLength}
+							hasSpeakingTranscript={
+								data.skill === "speaking" &&
+								Boolean(data.speakingAnalysis?.transcript.trim().length)
+							}
 							onSuggestComment={({
 								tone,
 								language,
