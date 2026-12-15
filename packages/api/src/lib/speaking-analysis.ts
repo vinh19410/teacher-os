@@ -40,6 +40,36 @@ export function overlapsSpeakingSpan(
 	return null;
 }
 
+function sortBySpeakingStart<T extends { start: number | null }>(
+	items: ReadonlyArray<T>,
+): T[] {
+	return items
+		.map((item, i) => ({ item, i }))
+		.sort((a, b) => {
+			const as = a.item.start ?? Number.POSITIVE_INFINITY;
+			const bs = b.item.start ?? Number.POSITIVE_INFINITY;
+			return as === bs ? a.i - b.i : as - bs;
+		})
+		.map(({ item }) => item);
+}
+
+function capPreservingTeacher<
+	T extends { source: "ai" | "teacher"; start: number | null },
+>(items: ReadonlyArray<T>, max: number): T[] {
+	const teacherItems: T[] = [];
+	const aiItems: T[] = [];
+	for (const item of items) {
+		if (item.source === "teacher") {
+			teacherItems.push(item);
+		} else {
+			aiItems.push(item);
+		}
+	}
+	const keptTeacher = teacherItems.slice(0, max);
+	const keptAi = aiItems.slice(0, Math.max(0, max - keptTeacher.length));
+	return sortBySpeakingStart([...keptTeacher, ...keptAi]);
+}
+
 function locateQuotes<T extends { start: number | null; end: number | null }>(
 	transcript: string,
 	items: ReadonlyArray<T>,
@@ -96,14 +126,7 @@ function locateQuotes<T extends { start: number | null; end: number | null }>(
 		};
 	});
 
-	return located
-		.map((item, i) => ({ item, i }))
-		.sort((a, b) => {
-			const as = a.item.start ?? Number.POSITIVE_INFINITY;
-			const bs = b.item.start ?? Number.POSITIVE_INFINITY;
-			return as === bs ? a.i - b.i : as - bs;
-		})
-		.map(({ item }) => item);
+	return sortBySpeakingStart(located);
 }
 
 /**
@@ -167,7 +190,7 @@ export function mergeTeacherAndAiGrammarIssues(
 		return !overlapsTaken(teacherTaken, item.start, item.end);
 	});
 
-	return filtered.slice(0, SPEAKING_GRAMMAR_ISSUES_MAX);
+	return capPreservingTeacher(filtered, SPEAKING_GRAMMAR_ISSUES_MAX);
 }
 
 /**
@@ -233,7 +256,7 @@ export function mergeTeacherAndAiIdeaSuggestions(
 		return true;
 	});
 
-	return filtered.slice(0, SPEAKING_IDEA_SUGGESTIONS_MAX);
+	return capPreservingTeacher(filtered, SPEAKING_IDEA_SUGGESTIONS_MAX);
 }
 
 export interface SpeakingTranscriptSegment {

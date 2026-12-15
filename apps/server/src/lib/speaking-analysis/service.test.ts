@@ -117,6 +117,53 @@ beforeEach(async () => {
 	await migrate(db as never, { migrationsFolder: MIGRATIONS_DIR });
 });
 
+function wrapDbInsertReturning(
+	realDb: Db,
+	onReturning: (execute: () => Promise<unknown>) => Promise<unknown>,
+): Db {
+	const wrapBuilder = <T extends object>(builder: T): T =>
+		new Proxy(builder, {
+			get(obj, prop) {
+				const value = Reflect.get(obj, prop, obj);
+				if (prop === "returning" && typeof value === "function") {
+					return (...args: unknown[]) =>
+						onReturning(() =>
+							Promise.resolve(
+								(value as (...a: unknown[]) => unknown).apply(obj, args),
+							),
+						);
+				}
+				if (typeof value === "function") {
+					return (...args: unknown[]) => {
+						const next = (value as (...a: unknown[]) => unknown).apply(
+							obj,
+							args,
+						);
+						return next !== null && typeof next === "object"
+							? wrapBuilder(next)
+							: next;
+					};
+				}
+				return value;
+			},
+		});
+
+	return new Proxy(realDb as unknown as object, {
+		get(obj, prop) {
+			const value = Reflect.get(obj, prop, obj);
+			if (prop === "insert" && typeof value === "function") {
+				return (...args: unknown[]) =>
+					wrapBuilder((value as (...a: unknown[]) => object).apply(obj, args));
+			}
+			if (typeof value === "function") {
+				return (...args: unknown[]) =>
+					(value as (...a: unknown[]) => unknown).apply(obj, args);
+			}
+			return value;
+		},
+	}) as Db;
+}
+
 describe("speaking-analysis service", () => {
 	test("media guard 3 tầng: > 25MB hoặc .mov chặn trước store.get; fallback hủy stream khi metadata DB null", async () => {
 		let storeGetCalls = 0;
@@ -626,5 +673,178 @@ describe("speaking-analysis service", () => {
 			expect(retriggerRes.view.transcript).toBe("");
 		}
 		await Promise.all(tasks);
+	});
+
+	test("triggerSpeakingAnalysisOnSubmit đăng ký đồng bộ 1 promise duy nhất vào runInBackground trước khi db.insert hoàn tất và bọc cả runClaimedSpeakingAnalysis", async () => {
+		await seedSpeakingAttempt();
+
+		const disabledTasks: Promise<unknown>[] = [];
+		await triggerSpeakingAnalysisOnSubmit(
+			{
+				getDb: () => db,
+				getSpeakingTranscriptAnalyzer: () => undefined,
+				runInBackground: (p) => {
+					disabledTasks.push(p);
+				},
+			},
+			{ attemptId: "att-1", orgId: "org-1", mediaKey: "speaking/att-1.mp3" },
+		);
+		expect(disabledTasks).toHaveLength(0);
+
+		const bytes = mp3Bytes(64);
+		const store: MediaStore = {
+			async put() {},
+			async get() {
+				return {
+					body: new Response(bytes).body as ReadableStream<Uint8Array>,
+					contentType: "audio/mpeg",
+					size: bytes.byteLength,
+				};
+			},
+			async delete() {},
+		};
+		const calls = { transcribe: 0, start: 0, poll: 0 };
+		const analyzer = createFakeSpeakingAnalyzer({ calls });
+
+		let insertStarted = false;
+		let insertSettled = false;
+		let releaseInsert!: () => void;
+		const insertGate = new Promise<void>((resolve) => {
+			releaseInsert = resolve;
+		});
+
+		const gatedDb = wrapDbInsertReturning(db, async (execute) => {
+			insertStarted = true;
+			await insertGate;
+			const result = await execute();
+			insertSettled = true;
+			return result;
+		});
+
+		const registered: Promise<unknown>[] = [];
+		const returnedPromise = triggerSpeakingAnalysisOnSubmit(
+			{
+				getDb: () => gatedDb,
+				getMediaStore: () => store,
+				getSpeakingTranscriptAnalyzer: () => analyzer,
+				runInBackground: (p) => {
+					registered.push(p);
+				},
+				now: () => new Date(fakeNowMs),
+			},
+			{ attemptId: "att-1", orgId: "org-1", mediaKey: "speaking/att-1.mp3" },
+		);
+
+		// Đồng bộ ngay trong cùng tick: db.insert đã bắt đầu nhưng chưa xong,
+		// và 1 promise duy nhất đã được đăng ký vào runInBackground.
+		expect(insertStarted).toBe(true);
+		expect(insertSettled).toBe(false);
+		expect(registered).toHaveLength(1);
+		expect(registered[0]).toBe(returnedPromise);
+		expect(calls.transcribe).toBe(0);
+		expect(calls.start).toBe(0);
+
+		const raceState = await Promise.race([
+			registered[0]?.then(() => "settled"),
+			Promise.resolve("pending"),
+		]);
+		expect(raceState).toBe("pending");
+
+		releaseInsert();
+		await registered[0];
+
+		expect(insertSettled).toBe(true);
+		expect(registered).toHaveLength(1);
+		expect(calls.transcribe).toBe(1);
+		expect(calls.start).toBe(1);
+
+		const [row] = await db
+			.select()
+			.from(schema.speakingTranscriptAnalysis)
+			.where(eq(schema.speakingTranscriptAnalysis.attemptId, "att-1"));
+		expect(row?.status).toBe("transcribed");
+		expect(row?.transcript).toBe(FAKE_SPEAKING_TRANSCRIPT);
+		expect(row?.aiResponseId).toBeTruthy();
+	});
+
+	test("triggerSpeakingAnalysisOnSubmit bắt lỗi db.insert không gây unhandled rejection và log cảnh báo an toàn không lộ PII/secret", async () => {
+		const analyzer = createFakeSpeakingAnalyzer();
+		const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+		try {
+			const rejectingDb = wrapDbInsertReturning(db, async () => {
+				throw new Error("D1_ERROR: sk-secret-token-12345 minh@test.local");
+			});
+			const registeredReject: Promise<unknown>[] = [];
+			const rejectPromise = triggerSpeakingAnalysisOnSubmit(
+				{
+					getDb: () => rejectingDb,
+					getSpeakingTranscriptAnalyzer: () => analyzer,
+					runInBackground: (p) => {
+						registeredReject.push(p);
+					},
+					now: () => new Date(fakeNowMs),
+				},
+				{ attemptId: "att-1", orgId: "org-1", mediaKey: "speaking/att-1.mp3" },
+			);
+
+			expect(registeredReject).toHaveLength(1);
+			await expect(rejectPromise).resolves.toBeUndefined();
+
+			const throwingDb = new Proxy(db as unknown as object, {
+				get(obj, prop) {
+					if (prop === "insert") {
+						return () => {
+							throw new Error(
+								"D1_SYNC_ERROR: sk-secret-token-12345 minh@test.local",
+							);
+						};
+					}
+					const value = Reflect.get(obj, prop, obj);
+					return typeof value === "function"
+						? (...args: unknown[]) =>
+								(value as (...a: unknown[]) => unknown).apply(obj, args)
+						: value;
+				},
+			}) as Db;
+			const registeredThrow: Promise<unknown>[] = [];
+			const throwPromise = triggerSpeakingAnalysisOnSubmit(
+				{
+					getDb: () => throwingDb,
+					getSpeakingTranscriptAnalyzer: () => analyzer,
+					runInBackground: (p) => {
+						registeredThrow.push(p);
+					},
+					now: () => new Date(fakeNowMs),
+				},
+				{ attemptId: "att-1", orgId: "org-1", mediaKey: "speaking/att-1.mp3" },
+			);
+
+			expect(registeredThrow).toHaveLength(1);
+			await expect(throwPromise).resolves.toBeUndefined();
+
+			expect(warnSpy).toHaveBeenCalledTimes(2);
+			expect(warnSpy).toHaveBeenNthCalledWith(
+				1,
+				"[speaking-analysis] background submit task failed",
+				{
+					attemptId: "att-1",
+					code: SPEAKING_ANALYSIS_ERROR_CODES.FAILED,
+				},
+			);
+			expect(warnSpy).toHaveBeenNthCalledWith(
+				2,
+				"[speaking-analysis] background submit task failed",
+				{
+					attemptId: "att-1",
+					code: SPEAKING_ANALYSIS_ERROR_CODES.FAILED,
+				},
+			);
+			const serializedLogs = JSON.stringify(warnSpy.mock.calls);
+			expect(serializedLogs).not.toContain("sk-secret-token-12345");
+			expect(serializedLogs).not.toContain("minh@test.local");
+		} finally {
+			warnSpy.mockRestore();
+		}
 	});
 });

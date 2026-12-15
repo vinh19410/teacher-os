@@ -204,6 +204,163 @@ describe("speaking-analysis pure helpers & contracts", () => {
 		expect(mergedIdeas.map((i) => i.id)).toEqual(["i-t-1", "i-ai-ok"]);
 	});
 
+	test("mergeTeacherAndAiGrammarIssues bảo toàn 100% mục source='teacher' ở cuối transcript khi tổng vượt trần 60", () => {
+		const words = Array.from(
+			{ length: 65 },
+			(_, i) => `word${String(i).padStart(2, "0")}`,
+		);
+		const transcript = words.join(" ");
+
+		const aiGrammar = words.slice(0, 60).map((word, i) =>
+			makeGrammar({
+				id: `g-ai-${i}`,
+				quote: word,
+				source: "ai",
+			}),
+		);
+		const teacherGrammar: SpeakingGrammarIssue[] = [
+			...words.slice(60, 64).map((word, i) =>
+				makeGrammar({
+					id: `g-teacher-tail-${i}`,
+					quote: word,
+					source: "teacher",
+				}),
+			),
+			makeGrammar({
+				id: "g-teacher-unanchored",
+				quote: "missing quote not in transcript",
+				source: "teacher",
+			}),
+		];
+
+		const merged = mergeTeacherAndAiGrammarIssues(
+			transcript,
+			teacherGrammar,
+			aiGrammar,
+		);
+
+		expect(merged.length).toBe(SPEAKING_GRAMMAR_ISSUES_MAX);
+		expect(merged.length).toBeLessThanOrEqual(SPEAKING_GRAMMAR_ISSUES_MAX);
+
+		for (const t of teacherGrammar) {
+			expect(merged.some((item) => item.id === t.id)).toBe(true);
+		}
+		const keptAi = merged.filter((item) => item.source === "ai");
+		expect(keptAi).toHaveLength(
+			SPEAKING_GRAMMAR_ISSUES_MAX - teacherGrammar.length,
+		);
+		expect(keptAi.map((item) => item.id)).toEqual(
+			Array.from(
+				{ length: SPEAKING_GRAMMAR_ISSUES_MAX - teacherGrammar.length },
+				(_, i) => `g-ai-${i}`,
+			),
+		);
+
+		const anchoredStarts = merged
+			.map((item) => item.start)
+			.filter((s): s is number => s !== null);
+		for (let i = 1; i < anchoredStarts.length; i += 1) {
+			const prev = anchoredStarts[i - 1];
+			const curr = anchoredStarts[i];
+			if (prev === undefined || curr === undefined) {
+				throw new Error("unexpected undefined start");
+			}
+			expect(curr).toBeGreaterThanOrEqual(prev);
+		}
+		expect(merged.at(-1)?.id).toBe("g-teacher-unanchored");
+		expect(merged.at(-1)?.start).toBeNull();
+	});
+
+	test("mergeTeacherAndAiIdeaSuggestions bảo toàn 100% mục source='teacher' (kể cả whole-answer targetQuote=null) khi tổng vượt trần 20", () => {
+		const phrases = Array.from(
+			{ length: 25 },
+			(_, i) => `phrase${String(i).padStart(2, "0")}`,
+		);
+		const transcript = phrases.join(" ");
+
+		const aiIdeas = phrases.slice(0, 20).map((phrase, i) =>
+			makeIdea({
+				id: `i-ai-${i}`,
+				title: `AI Idea ${i}`,
+				targetQuote: phrase,
+				source: "ai",
+			}),
+		);
+		const teacherIdeas: SpeakingIdeaSuggestion[] = [
+			makeIdea({
+				id: "i-teacher-tail",
+				title: "Teacher Tail Note",
+				targetQuote: phrases[24] ?? null,
+				source: "teacher",
+			}),
+			makeIdea({
+				id: "i-teacher-whole-1",
+				title: "Whole Answer Note 1",
+				targetQuote: null,
+				start: null,
+				end: null,
+				source: "teacher",
+			}),
+			makeIdea({
+				id: "i-teacher-whole-2",
+				title: "Whole Answer Note 2",
+				targetQuote: null,
+				start: null,
+				end: null,
+				source: "teacher",
+			}),
+			makeIdea({
+				id: "i-teacher-whole-3",
+				title: "Whole Answer Note 3",
+				targetQuote: null,
+				start: null,
+				end: null,
+				source: "teacher",
+			}),
+		];
+
+		const merged = mergeTeacherAndAiIdeaSuggestions(
+			transcript,
+			teacherIdeas,
+			aiIdeas,
+		);
+
+		expect(merged.length).toBe(SPEAKING_IDEA_SUGGESTIONS_MAX);
+		expect(merged.length).toBeLessThanOrEqual(SPEAKING_IDEA_SUGGESTIONS_MAX);
+
+		for (const t of teacherIdeas) {
+			expect(merged.some((item) => item.id === t.id)).toBe(true);
+		}
+		const keptAi = merged.filter((item) => item.source === "ai");
+		expect(keptAi).toHaveLength(
+			SPEAKING_IDEA_SUGGESTIONS_MAX - teacherIdeas.length,
+		);
+		expect(keptAi.map((item) => item.id)).toEqual(
+			Array.from(
+				{ length: SPEAKING_IDEA_SUGGESTIONS_MAX - teacherIdeas.length },
+				(_, i) => `i-ai-${i}`,
+			),
+		);
+
+		const anchoredStarts = merged
+			.map((item) => item.start)
+			.filter((s): s is number => s !== null);
+		for (let i = 1; i < anchoredStarts.length; i += 1) {
+			const prev = anchoredStarts[i - 1];
+			const curr = anchoredStarts[i];
+			if (prev === undefined || curr === undefined) {
+				throw new Error("unexpected undefined start");
+			}
+			expect(curr).toBeGreaterThanOrEqual(prev);
+		}
+		expect(merged.slice(-3).map((item) => item.id)).toEqual([
+			"i-teacher-whole-1",
+			"i-teacher-whole-2",
+			"i-teacher-whole-3",
+		]);
+		expect(merged.slice(-3).every((item) => item.start === null)).toBe(true);
+	});
+
 	test("segmentSpeakingTranscript chia phân đoạn atomic hỗ trợ giao cắt grammar + idea và gắn badge cuối span", () => {
 		const transcript = "I go to school with my friend yesterday.";
 		// grammar: "go to school" [2, 14)

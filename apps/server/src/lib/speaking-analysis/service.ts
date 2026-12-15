@@ -383,37 +383,53 @@ export function scheduleSpeakingAnalysisTask(
 
 /**
  * Gọi ngay sau khi `POST /api/student/attempts/:attemptId/submit` thắng CAS flip
- * cho bài Speaking có media. Nếu thiếu `OPENAI_API_KEY`, thoát im lặng không ghi DB rác.
+ * cho bài Speaking có media. Đăng ký đồng bộ 1 promise duy nhất vào
+ * `deps.runInBackground` (Cloudflare Workers `waitUntil`) bọc cả `db.insert`
+ * lẫn `runClaimedSpeakingAnalysis` kèm `.catch()` an toàn. Nếu thiếu
+ * `OPENAI_API_KEY`, thoát im lặng không ghi DB rác.
  */
-export async function triggerSpeakingAnalysisOnSubmit(
+export function triggerSpeakingAnalysisOnSubmit(
 	deps: SpeakingAnalysisServiceDeps,
 	input: { attemptId: string; orgId: string; mediaKey: string },
 ): Promise<void> {
-	if (!deps.getSpeakingTranscriptAnalyzer?.()) return;
-	const db = deps.getDb();
-	const now = getNow(deps);
+	if (!deps.getSpeakingTranscriptAnalyzer?.()) return Promise.resolve();
 
-	const inserted = await db
-		.insert(speakingTranscriptAnalysis)
-		.values({
-			attemptId: input.attemptId,
-			orgId: input.orgId,
-			mediaKey: input.mediaKey,
-			status: "processing",
-			startedAt: now,
-			updatedAt: now,
-		})
-		.onConflictDoNothing()
-		.returning({ attemptId: speakingTranscriptAnalysis.attemptId });
+	const promise = (async () => {
+		const db = deps.getDb();
+		const now = getNow(deps);
 
-	if (inserted.length > 0) {
-		scheduleSpeakingAnalysisTask(deps, {
+		const inserted = await db
+			.insert(speakingTranscriptAnalysis)
+			.values({
+				attemptId: input.attemptId,
+				orgId: input.orgId,
+				mediaKey: input.mediaKey,
+				status: "processing",
+				startedAt: now,
+				updatedAt: now,
+			})
+			.onConflictDoNothing()
+			.returning({ attemptId: speakingTranscriptAnalysis.attemptId });
+
+		if (inserted.length > 0) {
+			await runClaimedSpeakingAnalysis(deps, {
+				attemptId: input.attemptId,
+				orgId: input.orgId,
+				startedAt: now,
+				mode: "full",
+			});
+		}
+	})().catch((error: unknown) => {
+		console.warn("[speaking-analysis] background submit task failed", {
 			attemptId: input.attemptId,
-			orgId: input.orgId,
-			startedAt: now,
-			mode: "full",
+			code: errorCodeOf(error),
 		});
+	});
+
+	if (deps.runInBackground) {
+		deps.runInBackground(promise);
 	}
+	return promise;
 }
 
 /**
