@@ -107,6 +107,9 @@ export function buildQuizSim(
 		cueTopic: draft.cueTopic ?? "",
 		cuePoints: draft.cuePoints ?? "",
 		audioName: draft.audioName ?? "",
+		hasAudio: Boolean(
+			draft.audioFileId || (draft.hasSavedAudio && draft.audioFileId !== null),
+		),
 		imageUrl: draft.imageUrl ?? "",
 		optionBank: draft.optionBank ?? [],
 	};

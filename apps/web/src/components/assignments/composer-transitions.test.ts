@@ -859,4 +859,36 @@ describe("Speaking Word Bank transitions & validation", () => {
 			),
 		).toContain("1–200");
 	});
+
+	test("giữ listening audio fields khi đổi part/type cùng listening và reset khi đổi skill", () => {
+		const listening = composer({
+			skill: "listening",
+			part: "s1",
+			type: "form",
+			audioFileId: "123e4567-e89b-12d3-a456-426614174000.mp3",
+			audioName: "section1.mp3",
+			hasSavedAudio: true,
+			savedPromptId: "prompt-listening-1",
+		});
+
+		const switchedPart = applyComposerFieldChange(listening, {
+			part: "s2",
+			type: "map",
+		});
+		expect(switchedPart.audioFileId).toBe(
+			"123e4567-e89b-12d3-a456-426614174000.mp3",
+		);
+		expect(switchedPart.audioName).toBe("section1.mp3");
+		expect(switchedPart.hasSavedAudio).toBe(true);
+		expect(switchedPart.savedPromptId).toBe("prompt-listening-1");
+
+		const switchedSkill = applyComposerFieldChange(listening, {
+			skill: "reading",
+			type: "tfng",
+		});
+		expect(switchedSkill.audioFileId).toBeUndefined();
+		expect(switchedSkill.audioName).toBe("");
+		expect(switchedSkill.hasSavedAudio).toBeUndefined();
+		expect(switchedSkill.savedPromptId).toBeUndefined();
+	});
 });

@@ -354,6 +354,7 @@ function missingMediaForReady(
 		type: string;
 		audioName: string;
 		audioUrl?: string;
+		hasAudio?: boolean;
 		imageUrl: string;
 		questions: ReadonlyArray<{ pin?: unknown }>;
 	},
@@ -361,7 +362,7 @@ function missingMediaForReady(
 ): string | null {
 	if (
 		input.skill === "listening" &&
-		!input.audioName.trim() &&
+		!input.hasAudio &&
 		!(input.audioUrl ?? "").trim()
 	) {
 		return mode === "create"
@@ -749,6 +750,7 @@ export function buildTeacherMcpServer(
 						type: effectiveType,
 						audioName: effectiveAudioName,
 						audioUrl: effectiveAudioUrl,
+						hasAudio: Boolean(existing.hasAudio),
 						imageUrl: effectiveImageUrl,
 						questions: effectiveQuestions,
 					},
@@ -777,6 +779,11 @@ export function buildTeacherMcpServer(
 						cuePoints: parsed.data.cuePoints ?? existing.cuePoints,
 						audioName: effectiveAudioName,
 						...(effectiveAudioUrl ? { audioUrl: effectiveAudioUrl } : {}),
+						...(existing.skill === "listening" &&
+						existing.hasAudio &&
+						!effectiveAudioUrl
+							? { copyAudioFromPromptId: existing.id }
+							: {}),
 						imageUrl: effectiveImageUrl,
 						questions: effectiveQuestions,
 						optionBank: parsed.data.optionBank ?? existing.optionBank,

@@ -29,6 +29,10 @@ function lockFailureMessage(error: unknown): string {
 			return "Chỉ có thể xóa bản nháp. Đề đã sẵn sàng không xóa được — dữ liệu đã được tải lại.";
 		case ASSIGNMENT_PROMPT_ERROR_CODES.DELETE_REFERENCED:
 			return "Bản nháp đang được dùng trong lớp học, bộ đề thi hoặc Self Study Plan nên không thể xóa. Dữ liệu đã được tải lại.";
+		case ASSIGNMENT_PROMPT_ERROR_CODES.INVALID_AUDIO_FILE:
+			return "File nghe không hợp lệ hoặc chưa được tải lên thành công. Vui lòng chọn và tải lại file nghe.";
+		case ASSIGNMENT_PROMPT_ERROR_CODES.AUDIO_STORAGE_UNAVAILABLE:
+			return "Kho lưu trữ file nghe tạm thời chưa sẵn sàng. Vui lòng thử lại sau.";
 		case ASSIGNMENT_TEST_ERROR_CODES.PARTS_LOCKED:
 			return "Bộ đề đã có học viên làm bài nên không thể thay đổi hoặc gỡ part. Bạn vẫn có thể đổi tên, thời gian và trạng thái bộ đề. Muốn thay đổi đề, hãy tạo bộ đề mới.";
 		case CLASS_ERROR_CODES.SCHEDULE_LOCKED:

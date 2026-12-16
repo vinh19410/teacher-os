@@ -42,6 +42,8 @@ export function StudentPreviewPaper(props: {
 	cueTopic?: string;
 	cuePoints?: string;
 	audioName?: string;
+	audioSrc?: string | null;
+	hasAudio?: boolean;
 	imageUrl?: string;
 	/** Phase-02 FR6 — structured option bank, rendered as a labeled list. */
 	optionBank?: string[];
@@ -126,11 +128,35 @@ export function StudentPreviewPaper(props: {
 				{props.title.trim() || "Chưa đặt tên đề"}
 			</p>
 			<p className="mt-1.5 text-muted-foreground text-xs">{part.spec}</p>
-			{skillId === "listening" && (
-				<p className="mt-3 rounded-md rounded-md bg-muted p-3 text-sm">
-					🔊 {props.audioName?.trim() || "Chưa đính file nghe"}
-				</p>
-			)}
+			{skillId === "listening" &&
+				(props.audioSrc ? (
+					<div className="mt-3 flex flex-col gap-2 rounded-md border border-border bg-muted p-3 text-sm">
+						{props.audioName?.trim() && (
+							<span className="font-medium text-foreground text-xs">
+								🔊 {props.audioName.trim()}
+							</span>
+						)}
+						{/* biome-ignore lint/a11y/useMediaCaption: Listening exam preview audio has no caption track */}
+						<audio
+							controls
+							preload="metadata"
+							src={props.audioSrc}
+							aria-label="Bài nghe"
+							className="w-full"
+						/>
+					</div>
+				) : !props.hasAudio && props.audioName?.trim() ? (
+					<p
+						role="alert"
+						className="mt-3 rounded-md border border-warn/40 bg-warn-soft p-3 text-foreground text-sm"
+					>
+						🔊 {props.audioName.trim()} — File nghe chưa có trên hệ thống.
+					</p>
+				) : (
+					<p className="mt-3 rounded-md rounded-md bg-muted p-3 text-sm">
+						🔊 {props.audioName?.trim() || "Chưa đính file nghe"}
+					</p>
+				))}
 			{skillId === "reading" && (
 				<>
 					{readingIllustrationUrl && (

@@ -2,14 +2,24 @@ import type { CreatedResponse } from "@teacher-os/api/contracts";
 import {
 	ASSIGNMENT_IMAGE_UPLOAD_MAX_BYTES,
 	ASSIGNMENT_IMAGE_UPLOAD_MIME,
+	ASSIGNMENT_PROMPT_ERROR_CODES,
 	assignmentGradeSchema,
 	assignmentPromptCreateSchema,
 	assignmentPromptUpdateSchema,
+	buildAssignmentAudioKey,
+	isValidAssignmentAudioFileId,
 } from "@teacher-os/api/contracts";
 import {
+	libraryAudioExtensionMatches,
+	matchesLibraryAudioMagic,
 	normalizeMediaType,
+	QUIZ_MEDIA_MAGIC_PEEK_BYTES,
 	sanitizeMediaFileName,
 } from "@teacher-os/api/lib/quiz-media";
+import {
+	LIBRARY_AUDIO_MAX_BYTES,
+	LIBRARY_AUDIO_MIME,
+} from "@teacher-os/api/library-contracts";
 import {
 	MATERIAL_MAGIC_PEEK_BYTES,
 	matchesMaterialMagic,
@@ -42,6 +52,18 @@ import { testsRoutes } from "./tests";
 
 type Env = { Variables: { kernelCtx: KernelCtx } };
 type AssignmentContext = Context<Env>;
+
+const ASSIGNMENT_AUDIO_EXT_BY_MIME: Readonly<Record<string, string>> = {
+	"audio/mpeg": "mp3",
+	"audio/mp4": "m4a",
+	"audio/x-m4a": "m4a",
+	"audio/aac": "aac",
+	"audio/wav": "wav",
+	"audio/x-wav": "wav",
+	"audio/wave": "wav",
+	"audio/webm": "webm",
+	"audio/ogg": "ogg",
+};
 
 /**
  * Wave 6 assignments router. Mounted INSIDE kernelRoutes via
@@ -126,9 +148,19 @@ export function assignmentRoutes(deps: {
 			deps.getDb(),
 			ctx.orgId,
 			body.data,
+			{
+				getLibraryAudioStore: deps.getLibraryAudioStore,
+				runInBackground: deps.runInBackground,
+			},
 		);
 		if (!result.ok) {
-			return c.json({ error: result.error }, result.status);
+			return c.json(
+				{
+					error: result.error,
+					...(result.code ? { code: result.code } : {}),
+				},
+				result.status,
+			);
 		}
 		return c.json<CreatedResponse>(result.data, 201);
 	});
@@ -188,6 +220,10 @@ export function assignmentRoutes(deps: {
 			ctx.orgId,
 			promptId,
 			body.data,
+			{
+				getLibraryAudioStore: deps.getLibraryAudioStore,
+				runInBackground: deps.runInBackground,
+			},
 		);
 		if (!result.ok) {
 			return c.json(
@@ -215,6 +251,10 @@ export function assignmentRoutes(deps: {
 			deps.getDb(),
 			ctx.orgId,
 			promptId,
+			{
+				getLibraryAudioStore: deps.getLibraryAudioStore,
+				runInBackground: deps.runInBackground,
+			},
 		);
 		if (!result.ok) {
 			return c.json(
@@ -226,6 +266,142 @@ export function assignmentRoutes(deps: {
 			);
 		}
 		return c.json(result.data satisfies CreatedResponse);
+	});
+
+	routes.put("/audio", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		if (ctx.role !== undefined && !canPublishGrade(ctx.role)) {
+			return c.json({ error: "forbidden", code: "FORBIDDEN" }, 403);
+		}
+		const cancelBody = () => c.req.raw.body?.cancel().catch(() => undefined);
+		const store = deps.getLibraryAudioStore?.();
+		if (!store) {
+			await cancelBody();
+			return c.json(
+				{
+					error: "audio storage unavailable",
+					code: ASSIGNMENT_PROMPT_ERROR_CODES.AUDIO_STORAGE_UNAVAILABLE,
+				},
+				503,
+			);
+		}
+
+		const lengthHeader = c.req.header("Content-Length");
+		const size =
+			lengthHeader !== undefined && /^\d+$/.test(lengthHeader)
+				? Number(lengthHeader)
+				: Number.NaN;
+		if (!Number.isSafeInteger(size)) {
+			await cancelBody();
+			return c.json({ error: "length required" }, 411);
+		}
+		if (size === 0) {
+			await cancelBody();
+			return c.json({ error: "empty file" }, 400);
+		}
+		if (size > LIBRARY_AUDIO_MAX_BYTES) {
+			await cancelBody();
+			return c.json({ error: "payload too large" }, 413);
+		}
+
+		const contentType = normalizeMediaType(c.req.header("Content-Type") ?? "");
+		const ext = Object.hasOwn(LIBRARY_AUDIO_MIME, contentType)
+			? ASSIGNMENT_AUDIO_EXT_BY_MIME[contentType]
+			: undefined;
+		if (!ext) {
+			await cancelBody();
+			return c.json({ error: "unsupported audio type" }, 415);
+		}
+
+		let fileName: string | null = null;
+		try {
+			fileName = sanitizeMediaFileName(
+				decodeURIComponent(c.req.header("X-File-Name") ?? ""),
+			);
+		} catch {
+			fileName = null;
+		}
+		const body = c.req.raw.body;
+		if (!fileName || body === null) {
+			await body?.cancel().catch(() => undefined);
+			return c.json({ error: "invalid file name" }, 400);
+		}
+		if (!libraryAudioExtensionMatches(fileName, contentType)) {
+			await body.cancel().catch(() => undefined);
+			return c.json({ error: "unsupported audio extension" }, 415);
+		}
+
+		let peeked: PeekedStream;
+		try {
+			peeked = await peekStream(
+				body,
+				Math.min(QUIZ_MEDIA_MAGIC_PEEK_BYTES, size + 1),
+			);
+		} catch (error) {
+			console.error("[assignments] audio upload stream failed", { error });
+			return c.json({ error: "upload failed" }, 500);
+		}
+		if (
+			(peeked.ended && peeked.readBytes !== size) ||
+			peeked.readBytes > size
+		) {
+			await peeked.abort("size mismatch");
+			return c.json({ error: "size mismatch" }, 400);
+		}
+		if (!matchesLibraryAudioMagic(contentType, peeked.head, size)) {
+			await peeked.abort("unsupported audio magic");
+			return c.json({ error: "unsupported audio magic" }, 415);
+		}
+
+		const fileId = `${crypto.randomUUID()}.${ext}`;
+		const key = buildAssignmentAudioKey(ctx.orgId, fileId);
+		try {
+			await store.put(key, peeked.stream, { size, contentType });
+		} catch (error) {
+			await peeked.abort("store error");
+			await store.delete(key).catch(() => undefined);
+			if (error instanceof MediaSizeMismatchError) {
+				return c.json({ error: "size mismatch" }, 400);
+			}
+			console.error("[assignments] store audio failed", { error, key });
+			return c.json({ error: "upload failed" }, 500);
+		}
+
+		return c.json(
+			{
+				audioFileId: fileId,
+				audioName: fileName,
+				contentType,
+				sizeBytes: size,
+			},
+			201,
+		);
+	});
+
+	routes.get("/audio/:fileId", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		const fileId = c.req.param("fileId");
+		if (!isValidAssignmentAudioFileId(fileId)) {
+			return c.json(
+				{
+					error: "invalid audio file id",
+					code: ASSIGNMENT_PROMPT_ERROR_CODES.INVALID_AUDIO_FILE,
+				},
+				400,
+			);
+		}
+		return serveStudyPackAudio({
+			audioKey: buildAssignmentAudioKey(ctx.orgId, fileId),
+			audioName: fileId,
+			rangeHeader: c.req.header("Range"),
+			ifNoneMatch: c.req.header("If-None-Match"),
+			cacheControl: "private, no-store",
+			vary: "Cookie",
+			getLibraryAudioStore: deps.getLibraryAudioStore,
+			fetchExternalAudio: deps.fetchExternalAudio,
+		});
 	});
 
 	routes.get("/prompts/:id/audio", async (c) => {
@@ -254,6 +430,10 @@ export function assignmentRoutes(deps: {
 			audioKey: row.audioKey,
 			audioUrl: row.audioUrl,
 			audioName: row.audioName,
+			rangeHeader: c.req.header("Range"),
+			ifNoneMatch: c.req.header("If-None-Match"),
+			cacheControl: "private, no-store",
+			vary: "Cookie",
 			getLibraryAudioStore: deps.getLibraryAudioStore,
 			fetchExternalAudio: deps.fetchExternalAudio,
 		});
