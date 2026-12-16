@@ -1,4 +1,7 @@
-import { EXERCISE_IMAGE_ERROR_CODES } from "@teacher-os/api/contracts";
+import {
+	EXERCISE_IMAGE_ERROR_CODES,
+	EXERCISE_STATUS_ERROR_CODES,
+} from "@teacher-os/api/contracts";
 import { describe, expect, it } from "vitest";
 import { HttpError } from "@/lib/query-client";
 import { libraryErrorMessage } from "./library-error";
@@ -52,5 +55,21 @@ describe("libraryErrorMessage", () => {
 			serverMessage: "raw filter reason",
 		});
 		expect(libraryErrorMessage(blocked)).not.toContain("raw filter reason");
+	});
+
+	it("maps exercise status patch errors to Vietnamese messages", () => {
+		const notReady = new HttpError(400, "API 400", {
+			code: EXERCISE_STATUS_ERROR_CODES.EXERCISE_NOT_READY,
+		});
+		expect(libraryErrorMessage(notReady)).toBe(
+			"Bài tập chưa đủ điều kiện chuyển sang Sẵn sàng — hãy mở Chỉnh sửa để hoàn thiện.",
+		);
+
+		const referenced = new HttpError(409, "API 409", {
+			code: EXERCISE_STATUS_ERROR_CODES.EXERCISE_REFERENCED_BY_PACK,
+		});
+		expect(libraryErrorMessage(referenced)).toBe(
+			"Không thể hạ về bản nháp vì bài tập đang nằm trong Self Study Plan.",
+		);
 	});
 });

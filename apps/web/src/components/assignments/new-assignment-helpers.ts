@@ -1,4 +1,5 @@
 import {
+	DEFAULT_ASSIGNMENT_BAND,
 	isAssignmentImageUrl,
 	isExternalAssignmentImageUrl,
 } from "@teacher-os/api/contracts";
@@ -16,6 +17,11 @@ import {
 } from "@/components/assignments/composer-transitions";
 import type { ComposerValue } from "@/components/assignments/prompt-composer";
 import type { PreviewDraft } from "@/lib/assignment-preview-draft";
+import type { AssignmentPrompt } from "@/lib/mock-data";
+import {
+	normalizeDraftItems,
+	normalizeLegacyRichText,
+} from "@/lib/rich-text-legacy";
 
 export type MissingRequirement = {
 	id: string;
@@ -405,4 +411,45 @@ export function previewDraftFrom(
 		status,
 		writing: value.writing ?? null,
 	};
+}
+
+export function promptToComposerValue(prompt: AssignmentPrompt): ComposerValue {
+	const restore = (text: string | undefined) =>
+		normalizeLegacyRichText(text ?? "");
+	return {
+		skill: prompt.skill ?? "writing",
+		part: prompt.part ?? prompt.task ?? "task2",
+		type: prompt.type ?? prompt.genre ?? "",
+		title: prompt.title ?? "",
+		band: prompt.band || DEFAULT_ASSIGNMENT_BAND,
+		source: prompt.source ?? "",
+		prompt: restore(prompt.prompt),
+		passage: restore(prompt.passage),
+		intro: restore(prompt.intro),
+		transcript: restore(prompt.transcript),
+		note: restore(prompt.note),
+		cueTopic: prompt.cueTopic ?? "",
+		cuePoints: prompt.cuePoints ?? "",
+		audioName: prompt.audioName ?? "",
+		audioFileId: undefined,
+		hasSavedAudio: Boolean(prompt.hasAudio || prompt.audioUrl?.trim()),
+		savedPromptId: prompt.id,
+		imageUrl: prompt.imageUrl ?? "",
+		optionBank: prompt.optionBank ?? [],
+		wordBank: prompt.wordBank ?? [],
+		items: normalizeDraftItems(prompt.questions ?? []),
+		writing: prompt.writing
+			? {
+					...prompt.writing,
+					prompt: restore(prompt.writing.prompt),
+				}
+			: null,
+	};
+}
+
+export function missingRequirementsForPrompt(
+	prompt: AssignmentPrompt,
+	status: "draft" | "ready",
+): MissingRequirement[] {
+	return missingRequirementsFor(promptToComposerValue(prompt), status);
 }

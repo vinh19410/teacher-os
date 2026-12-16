@@ -13,6 +13,13 @@ import type {
 const MESSAGE_LABELS: ReadonlyArray<[RegExp, string]> = [
 	[/passage required/i, "Cần có đoạn văn (passage)."],
 	[/at least one question/i, "Cần ít nhất một câu hỏi có nội dung câu hỏi."],
+	[/question stem required/i, "Cần ít nhất một câu hỏi có nội dung."],
+	[/stem required when ready/i, "Câu hỏi chưa có nội dung."],
+	[/answer required when ready/i, "Thiếu đáp án cho câu hỏi."],
+	[
+		/gap question requires exactly one blank/i,
+		"Câu điền từ cần đúng một ô trống (____).",
+	],
 	[/audio required/i, "Chưa có file audio cho part này."],
 	[/https image required/i, "Ảnh diagram/map bắt buộc là URL https hợp lệ."],
 	[/pin required/i, "Câu này chưa đặt ghim trên ảnh."],

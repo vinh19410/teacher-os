@@ -9,6 +9,7 @@ import {
 	within,
 } from "@testing-library/react";
 import { useState } from "react";
+import { toast } from "sonner";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
 	AssignmentPrompt,
@@ -210,6 +211,9 @@ afterEach(() => {
 	cleanup();
 	routeBridge.dispatch.mockReset();
 	routeBridge.refresh.mockReset();
+	vi.mocked(toast.success).mockReset();
+	vi.mocked(toast.info).mockReset();
+	vi.mocked(toast.error).mockReset();
 	routeBridge.setSearch = null;
 	routeBridge.search = {};
 	Object.defineProperty(window, "matchMedia", {
@@ -673,5 +677,208 @@ describe("AssignmentsRoute — narrow (< 1360px) drawer lifecycle", () => {
 			expect(document.activeElement).toBe(prompt3RowBtn);
 		});
 		expect(screen.getByText("Used Prompt 3", { selector: "p" })).toBeTruthy();
+	});
+});
+
+describe("AssignmentsRoute — quick publish & unpublish actions", () => {
+	function renderQuickStatusHost({
+		prompts,
+		assignments = [],
+	}: {
+		prompts: AssignmentPrompt[];
+		assignments?: ClassAssignment[];
+	}) {
+		function QuickStatusHost() {
+			const [search, setSearch] = useState<Record<string, string | undefined>>(
+				{},
+			);
+			const [list, setList] = useState(prompts);
+			routeBridge.search = search;
+			routeBridge.setSearch = setSearch;
+			routeBridge.data = {
+				assignmentPrompts: list,
+				classAssignments: assignments,
+				classes: classesFixture,
+				viewer: { role: "teacher", canAccessFinance: true },
+			};
+			routeBridge.dispatch.mockImplementation(
+				async (action: {
+					type: string;
+					promptId?: string;
+					payload?: { status?: "draft" | "ready" };
+				}) => {
+					if (
+						action.type === "update-assignment-prompt" &&
+						action.promptId &&
+						action.payload?.status
+					) {
+						const nextStatus = action.payload.status;
+						setList((prev) =>
+							prev.map((item) =>
+								item.id === action.promptId
+									? { ...item, status: nextStatus }
+									: item,
+							),
+						);
+						return { kind: "refreshed", id: action.promptId };
+					}
+					return { kind: "refreshed" };
+				},
+			);
+			return <AssignmentsRoute />;
+		}
+
+		render(<QuickStatusHost />);
+	}
+
+	it("publishes a complete draft quickly from row action", async () => {
+		stubWideViewport();
+		const completeDraft: AssignmentPrompt = {
+			...readyPrompt,
+			id: "ap-complete-draft",
+			title: "Complete Draft Essay",
+			status: "draft",
+		};
+		renderQuickStatusHost({ prompts: [completeDraft] });
+
+		const publishBtn = screen.getByRole("button", {
+			name: "Chuyển sang Sẵn sàng",
+			description: "Complete Draft Essay",
+		});
+		fireEvent.click(publishBtn);
+
+		await waitFor(() => {
+			expect(routeBridge.dispatch).toHaveBeenCalledWith({
+				type: "update-assignment-prompt",
+				promptId: "ap-complete-draft",
+				payload: { status: "ready" },
+			});
+		});
+		expect(toast.success).toHaveBeenCalledWith("Đã chuyển đề sang Sẵn sàng.");
+		expect(
+			screen.queryByRole("button", {
+				name: "Chuyển sang Sẵn sàng",
+				description: "Complete Draft Essay",
+			}),
+		).toBeNull();
+	});
+
+	it("blocks publishing an incomplete draft and shows actionable error toast", async () => {
+		stubWideViewport();
+		const incompleteReadingDraft: AssignmentPrompt = {
+			...readyPrompt,
+			id: "ap-incomplete-reading",
+			skill: "reading",
+			part: "p1",
+			type: "tfng",
+			task: "task2",
+			genre: "tfng",
+			title: "Incomplete Reading Draft",
+			prompt: "",
+			passage: "<p>Passage body</p>",
+			questions: [{ stem: "Q1?", opts: null, answer: "", alts: "" }],
+			status: "draft",
+		};
+		const incompleteNoTypeDraft: AssignmentPrompt = {
+			...readyPrompt,
+			id: "ap-no-type-draft",
+			type: "",
+			genre: "",
+			title: "Draft Missing Type",
+			status: "draft",
+		};
+		renderQuickStatusHost({
+			prompts: [incompleteReadingDraft, incompleteNoTypeDraft],
+		});
+
+		const readingBtn = screen.getByRole("button", {
+			name: "Chuyển sang Sẵn sàng",
+			description: "Incomplete Reading Draft",
+		});
+		fireEvent.click(readingBtn);
+		expect(routeBridge.dispatch).not.toHaveBeenCalled();
+		expect(toast.error).toHaveBeenCalledWith(
+			expect.stringContaining("Chưa thể chuyển sang Sẵn sàng:"),
+			expect.objectContaining({
+				action: expect.objectContaining({ label: "Mở chỉnh sửa" }),
+			}),
+		);
+
+		vi.mocked(toast.error).mockReset();
+		const noTypeBtn = screen.getByRole("button", {
+			name: "Chuyển sang Sẵn sàng",
+			description: "Draft Missing Type",
+		});
+		fireEvent.click(noTypeBtn);
+		expect(routeBridge.dispatch).not.toHaveBeenCalled();
+		expect(toast.error).toHaveBeenCalledWith(
+			expect.stringContaining("Chọn dạng đề"),
+			expect.objectContaining({
+				action: expect.objectContaining({ label: "Mở chỉnh sửa" }),
+			}),
+		);
+	});
+
+	it("reverts ready prompt to draft from row and preview panel (with assigned-class notice)", async () => {
+		stubWideViewport();
+		const unassignedReady: AssignmentPrompt = {
+			...readyPrompt,
+			id: "ap-unassigned",
+			title: "Unassigned Ready",
+		};
+		const assignedReady: AssignmentPrompt = {
+			...readyPrompt,
+			id: "ap-assigned",
+			title: "Assigned Ready",
+		};
+		renderQuickStatusHost({
+			prompts: [unassignedReady, assignedReady],
+			assignments: [
+				{
+					id: "ca-1",
+					classId: "cl-1",
+					promptId: "ap-assigned",
+					title: "Assigned Ready",
+					due: "2026-12-20",
+					note: "",
+					createdAt: "2026-11-30T09:00:00.000Z",
+					targets: [{ studentId: "st-1", submittedAt: null }],
+				},
+			],
+		});
+
+		// Revert unassigned prompt from row quick action
+		const rowRevertBtn = screen.getByRole("button", {
+			name: "Hạ về bản nháp",
+			description: "Unassigned Ready",
+		});
+		fireEvent.click(rowRevertBtn);
+		await waitFor(() => {
+			expect(routeBridge.dispatch).toHaveBeenCalledWith({
+				type: "update-assignment-prompt",
+				promptId: "ap-unassigned",
+				payload: { status: "draft" },
+			});
+		});
+		expect(toast.success).toHaveBeenCalledWith("Đã hạ đề về bản nháp.");
+
+		// Select assigned prompt and revert from preview panel footer
+		fireEvent.click(screen.getByRole("button", { name: "Assigned Ready" }));
+		const previewAside = screen.getByRole("complementary", {
+			name: "Xem trước đề",
+		});
+		fireEvent.click(
+			within(previewAside).getByRole("button", { name: "Hạ về bản nháp" }),
+		);
+		await waitFor(() => {
+			expect(routeBridge.dispatch).toHaveBeenCalledWith({
+				type: "update-assignment-prompt",
+				promptId: "ap-assigned",
+				payload: { status: "draft" },
+			});
+		});
+		expect(toast.success).toHaveBeenCalledWith(
+			"Đã hạ đề về bản nháp. Các lớp đã giao trước đó vẫn giữ bài bình thường.",
+		);
 	});
 });
