@@ -273,6 +273,18 @@ export function kernelCommand(action: KernelAction): KernelRequest {
 				method: "DELETE",
 				body: undefined,
 			};
+		case "update-class-assignment-deadline":
+			return {
+				path: `/api/classes/${encodeURIComponent(action.classId)}/assignments/${encodeURIComponent(action.assignmentId)}`,
+				method: "PATCH",
+				body: {
+					due: action.due,
+					...(action.dueTime ? { dueTime: action.dueTime } : {}),
+					...(action.notifyStudents !== undefined
+						? { notifyStudents: action.notifyStudents }
+						: {}),
+				},
+			};
 		case "add-module":
 			return {
 				path: `${curriculumBase(action.target)}/modules`,
@@ -530,6 +542,10 @@ export interface KernelCommandPayload {
 	duplicates?: string[];
 	inviteEmailSent?: boolean;
 	makeupDate?: string | null;
+	due?: string;
+	dueAt?: string;
+	changed?: boolean;
+	notifiedStudentCount?: number;
 }
 export type KernelCommandResult =
 	| ({ kind: "refreshed"; id?: string } & KernelCommandPayload)
@@ -578,6 +594,10 @@ export interface KernelWriteEnvelope {
 	duplicates?: string[];
 	inviteEmailSent?: boolean;
 	makeupDate?: string | null;
+	due?: string;
+	dueAt?: string;
+	changed?: boolean;
+	notifiedStudentCount?: number;
 }
 
 function parseWriteEnvelope(json: unknown): KernelWriteEnvelope {
@@ -612,6 +632,12 @@ function parseWriteEnvelope(json: unknown): KernelWriteEnvelope {
 	}
 	if (typeof record.makeupDate === "string" || record.makeupDate === null) {
 		envelope.makeupDate = record.makeupDate;
+	}
+	if (typeof record.due === "string") envelope.due = record.due;
+	if (typeof record.dueAt === "string") envelope.dueAt = record.dueAt;
+	if (typeof record.changed === "boolean") envelope.changed = record.changed;
+	if (typeof record.notifiedStudentCount === "number") {
+		envelope.notifiedStudentCount = record.notifiedStudentCount;
 	}
 	return envelope;
 }
@@ -1043,6 +1069,10 @@ export function createKernelCommandBus(
 			duplicates,
 			inviteEmailSent,
 			makeupDate,
+			due,
+			dueAt,
+			changed,
+			notifiedStudentCount,
 		} = envelope;
 		const payload: { id?: string } & KernelCommandPayload = {
 			id,
@@ -1056,6 +1086,10 @@ export function createKernelCommandBus(
 			duplicates,
 			...(inviteEmailSent !== undefined ? { inviteEmailSent } : {}),
 			...(makeupDate !== undefined ? { makeupDate } : {}),
+			...(due !== undefined ? { due } : {}),
+			...(dueAt !== undefined ? { dueAt } : {}),
+			...(changed !== undefined ? { changed } : {}),
+			...(notifiedStudentCount !== undefined ? { notifiedStudentCount } : {}),
 		};
 		if (options?.skipRefresh) {
 			return { kind: "committed", ...payload };

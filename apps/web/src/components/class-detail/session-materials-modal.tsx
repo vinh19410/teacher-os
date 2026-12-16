@@ -12,6 +12,7 @@ import { BackButton } from "@teacher-os/ui/components/back-button";
 import {
 	ArrowLeftRight,
 	BookOpen,
+	CalendarClock,
 	ClipboardList,
 	Download,
 	FileText,
@@ -33,6 +34,7 @@ import {
 } from "react";
 import { toast } from "sonner";
 import { fmtDueDisplay } from "@/components/assignments/assignment-status";
+import { EditAssignmentDeadlineModal } from "@/components/assignments/edit-assignment-deadline-modal";
 import { RecallClassAssignmentModal } from "@/components/assignments/recall-class-assignment-modal";
 import {
 	SliceBookModal,
@@ -118,10 +120,16 @@ export function SessionMaterialsModal({
 	const [activeTab, setActiveTab] = useState<LessonMaterialCategory>("lecture");
 	const [view, setView] = useState<"list" | "pick" | "link">("list");
 	const [sliceOpen, setSliceOpen] = useState(false);
+	const [editingAssignment, setEditingAssignment] =
+		useState<ClassAssignment | null>(null);
 	const [recallingAssignment, setRecallingAssignment] =
 		useState<ClassAssignment | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const closeBtnRef = useRef<HTMLButtonElement>(null);
+	const sessionEditBtnRefs = useRef<Map<string, HTMLButtonElement | null>>(
+		new Map(),
+	);
+	const lastEditedTriggerIdRef = useRef<string | null>(null);
 	const [linkTitle, setLinkTitle] = useState("");
 	const [linkUrl, setLinkUrl] = useState("");
 	const [linkDescription, setLinkDescription] = useState("");
@@ -135,8 +143,9 @@ export function SessionMaterialsModal({
 	const queryClient = useQueryClient();
 	const { data } = useData();
 	const canWrite = useCanWriteMaterials();
-	const canRecall =
+	const canManageAssignments =
 		data.viewer?.role === undefined || canPublishGrade(data.viewer.role);
+	const currentClass = (data.classes ?? []).find((c) => c.id === classId);
 	const activeView = canWrite ? view : "list";
 	const clearLectureQueueRef = useRef<() => void>(() => {});
 	const clearHomeworkQueueRef = useRef<() => void>(() => {});
@@ -931,7 +940,8 @@ export function SessionMaterialsModal({
 											const doneCount = ca.targets.filter((t) =>
 												isSubmissionTargetSubmitted(t),
 											).length;
-											const canRecallItem = canRecall && doneCount === 0;
+											const canRecallItem =
+												canManageAssignments && doneCount === 0;
 											return (
 												<li
 													key={ca.id}
@@ -948,24 +958,62 @@ export function SessionMaterialsModal({
 													</div>
 													<div className="flex flex-wrap items-center justify-between gap-1.5 sm:shrink-0 sm:justify-end">
 														<Badge variant="secondary">Làm trên hệ thống</Badge>
-														{canRecallItem && (
-															<Button
-																type="button"
-																variant="ghost"
-																size="sm"
-																disabled={busy}
-																data-testid={`session-recall-btn-${ca.id}`}
-																aria-label={`Thu hồi ${ca.title}`}
-																title="Thu hồi bài tập"
-																className="relative h-7 gap-1 px-2 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-																onClick={() => setRecallingAssignment(ca)}
-															>
-																<Undo2
-																	aria-hidden="true"
-																	className="size-3.5"
-																/>
-																<span>Thu hồi</span>
-															</Button>
+														{(canManageAssignments || canRecallItem) && (
+															<div className="flex flex-wrap items-center gap-1">
+																{canManageAssignments && (
+																	<Button
+																		ref={(el) => {
+																			if (el) {
+																				sessionEditBtnRefs.current.set(
+																					ca.id,
+																					el,
+																				);
+																			} else {
+																				sessionEditBtnRefs.current.delete(
+																					ca.id,
+																				);
+																			}
+																		}}
+																		type="button"
+																		variant="ghost"
+																		size="sm"
+																		disabled={busy}
+																		data-testid={`session-edit-deadline-btn-${ca.id}`}
+																		aria-label={`Đổi hạn nộp ${ca.title}`}
+																		title="Đổi hạn nộp"
+																		className="relative h-8 gap-1 px-2 text-muted-foreground hover:bg-accent hover:text-foreground sm:h-7"
+																		onClick={() => {
+																			lastEditedTriggerIdRef.current = ca.id;
+																			setEditingAssignment(ca);
+																		}}
+																	>
+																		<CalendarClock
+																			aria-hidden="true"
+																			className="size-3.5 shrink-0"
+																		/>
+																		<span>Đổi hạn</span>
+																	</Button>
+																)}
+																{canRecallItem && (
+																	<Button
+																		type="button"
+																		variant="ghost"
+																		size="sm"
+																		disabled={busy}
+																		data-testid={`session-recall-btn-${ca.id}`}
+																		aria-label={`Thu hồi ${ca.title}`}
+																		title="Thu hồi bài tập"
+																		className="relative h-7 gap-1 px-2 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+																		onClick={() => setRecallingAssignment(ca)}
+																	>
+																		<Undo2
+																			aria-hidden="true"
+																			className="size-3.5"
+																		/>
+																		<span>Thu hồi</span>
+																	</Button>
+																)}
+															</div>
 														)}
 													</div>
 												</li>
@@ -986,6 +1034,29 @@ export function SessionMaterialsModal({
 					onClose={() => setSliceOpen(false)}
 					onUploaded={() => {
 						void sessionQuery.refetch();
+					}}
+				/>
+			)}
+			{editingAssignment && (
+				<EditAssignmentDeadlineModal
+					open
+					assignment={editingAssignment}
+					className={className ?? currentClass?.name}
+					classSchedule={currentClass?.schedule}
+					activeStudentIds={currentClass?.studentIds}
+					onClose={() => {
+						const triggerId = lastEditedTriggerIdRef.current;
+						setEditingAssignment(null);
+						requestAnimationFrame(() => {
+							const triggerBtn = triggerId
+								? sessionEditBtnRefs.current.get(triggerId)
+								: null;
+							if (triggerBtn?.isConnected) {
+								triggerBtn.focus();
+							} else {
+								closeBtnRef.current?.focus();
+							}
+						});
 					}}
 				/>
 			)}

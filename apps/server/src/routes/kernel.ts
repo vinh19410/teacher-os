@@ -3,6 +3,7 @@ import type {
 	BillingTimelineEvent,
 	BillingTimelineResponse,
 	ClassAssignmentBulkCreatedResponse,
+	ClassAssignmentDeadlineUpdateResponse,
 	ClassConfirmOpeningResponse,
 	ClassStatusResponse,
 	CreatedResponse,
@@ -19,6 +20,7 @@ import {
 	classAssignmentAddTargetsSchema,
 	classAssignmentBulkCreateSchema,
 	classAssignmentCreateSchema,
+	classAssignmentDeadlineUpdateSchema,
 	classConfirmOpeningSchema,
 	classCreateSchema,
 	classNotesSchema,
@@ -114,6 +116,7 @@ import {
 	createClassAssignment,
 	createClassAssignmentsBulk,
 	recallClassAssignment,
+	updateClassAssignmentDeadline,
 } from "../lib/assignments/class-assignment-service";
 import { applyAttendanceChanges } from "../lib/attendance-service";
 import { formatSenderName } from "../lib/brand";
@@ -2556,6 +2559,44 @@ export function kernelRoutes(deps: {
 			return c.json({ error: result.error, code: result.code }, result.status);
 		}
 		return c.json(result.data, 200);
+	});
+
+	kernel.patch("/classes/:id/assignments/:assignmentId", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		if (ctx.role !== undefined && !canPublishGrade(ctx.role)) {
+			return c.json({ error: "forbidden", code: "FORBIDDEN" }, 403);
+		}
+		const body = await readBody(c, classAssignmentDeadlineUpdateSchema);
+		if (!body.ok) return body.response;
+		const classId = c.req.param("id");
+		const assignmentId = c.req.param("assignmentId");
+
+		const result = await updateClassAssignmentDeadline(
+			deps.getDb(),
+			ctx.orgId,
+			classId,
+			assignmentId,
+			body.data,
+			{
+				getNotificationDeps: () => notificationDepsFrom(deps),
+				now: deps.now,
+			},
+		);
+		if (!result.ok) {
+			return c.json(
+				{
+					error: result.error,
+					code: result.code,
+					...(result.reason ? { reason: result.reason } : {}),
+				},
+				result.status,
+			);
+		}
+		return c.json(
+			result.data satisfies ClassAssignmentDeadlineUpdateResponse,
+			200,
+		);
 	});
 
 	kernel.get("/classes", async (c) => {

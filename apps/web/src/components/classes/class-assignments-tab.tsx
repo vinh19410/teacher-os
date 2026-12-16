@@ -13,6 +13,7 @@ import { vietnamTodayISO } from "@teacher-os/api/vietnam-date";
 import { canPublishGrade } from "@teacher-os/auth/role";
 import {
 	BookOpen,
+	CalendarClock,
 	ChevronDown,
 	Headphones,
 	Mic,
@@ -32,6 +33,7 @@ import {
 	rollupStatus,
 	studentSubmissionStatus,
 } from "@/components/assignments/assignment-status";
+import { EditAssignmentDeadlineModal } from "@/components/assignments/edit-assignment-deadline-modal";
 import { RecallClassAssignmentModal } from "@/components/assignments/recall-class-assignment-modal";
 import { StatusTag } from "@/components/assignments/status-tag";
 import { Avatar } from "@/components/ui/avatar";
@@ -171,13 +173,17 @@ export function ClassAssignmentsTab({
 		Boolean(run) &&
 		classGroup.status !== "paused" &&
 		(data.viewer?.role === undefined || canPublishGrade(data.viewer.role));
-	const canRecall =
+	const canManageAssignments =
 		data.viewer?.role === undefined || canPublishGrade(data.viewer.role);
+	const [editingAssignment, setEditingAssignment] =
+		useState<ClassAssignment | null>(null);
 	const [recallingAssignment, setRecallingAssignment] =
 		useState<ClassAssignment | null>(null);
 	const assignedListRef = useRef<HTMLDivElement>(null);
 	const emptyAssignBtnRef = useRef<HTMLButtonElement>(null);
 	const headerAssignBtnRef = useRef<HTMLButtonElement>(null);
+	const editBtnRefs = useRef<Map<string, HTMLButtonElement | null>>(new Map());
+	const lastEditedTriggerIdRef = useRef<string | null>(null);
 
 	// Bài đã giao cho lớp này, sắp mới nhất lên đầu
 	const classAssignments = useMemo(() => {
@@ -353,7 +359,8 @@ export function ClassAssignmentsTab({
 						);
 						const addTargetsKey = `add-targets-${ca.id}`;
 						const addingTargets = isPending?.(addTargetsKey) ?? false;
-						const canRecallItem = canRecall && doneCount === 0;
+						const hasRowActions = canManageAssignments;
+						const canRecallItem = canManageAssignments && doneCount === 0;
 						const titleId = `assign-title-${ca.id}`;
 						const metaId = `assign-meta-${ca.id}`;
 
@@ -376,8 +383,10 @@ export function ClassAssignmentsTab({
 										className={cn(
 											"flex min-w-0 flex-1 flex-col gap-2.5 p-3 @sm:px-4 @sm:py-3 text-left outline-none focus-visible:shadow-[var(--focus-ring)]",
 											open
-												? "rounded-tl-lg"
-												: canRecallItem
+												? hasRowActions
+													? "rounded-tl-lg"
+													: "rounded-t-lg"
+												: hasRowActions
 													? "rounded-l-lg"
 													: "rounded-lg",
 										)}
@@ -467,25 +476,57 @@ export function ClassAssignmentsTab({
 											</span>
 										</span>
 									</button>
-									{canRecallItem && (
-										<div className="shrink-0 pt-2.5 @sm:pr-3 pr-2">
+									{hasRowActions && (
+										<div className="flex shrink-0 items-center gap-1 pt-2.5 @sm:pr-3 pr-2">
 											<Button
+												ref={(el) => {
+													if (el) {
+														editBtnRefs.current.set(ca.id, el);
+													} else {
+														editBtnRefs.current.delete(ca.id);
+													}
+												}}
 												type="button"
 												variant="ghost"
 												size="sm"
-												data-testid={`recall-assignment-btn-${ca.id}`}
-												aria-describedby={`${titleId} ${metaId}`}
-												title="Thu hồi bài tập"
+												data-testid={`edit-deadline-btn-${ca.id}`}
+												aria-label={`Đổi hạn nộp bài ${ca.title}`}
+												aria-describedby={metaId}
+												title="Đổi hạn nộp"
 												disabled={busy}
-												onClick={() => setRecallingAssignment(ca)}
-												className="h-8 gap-1 px-2 text-muted-foreground hover:bg-destructive/10 hover:text-destructive focus-visible:shadow-[var(--focus-ring)]"
+												onClick={() => {
+													lastEditedTriggerIdRef.current = ca.id;
+													setEditingAssignment(ca);
+												}}
+												className="h-8 gap-1 px-2 text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:shadow-[var(--focus-ring)]"
 											>
-												<Undo2
+												<CalendarClock
 													aria-hidden="true"
 													className="size-3.5 shrink-0"
 												/>
-												<span className="sr-only @sm:not-sr-only">Thu hồi</span>
+												<span className="sr-only @sm:not-sr-only">Đổi hạn</span>
 											</Button>
+											{canRecallItem && (
+												<Button
+													type="button"
+													variant="ghost"
+													size="sm"
+													data-testid={`recall-assignment-btn-${ca.id}`}
+													aria-describedby={`${titleId} ${metaId}`}
+													title="Thu hồi bài tập"
+													disabled={busy}
+													onClick={() => setRecallingAssignment(ca)}
+													className="h-8 gap-1 px-2 text-muted-foreground hover:bg-destructive/10 hover:text-destructive focus-visible:shadow-[var(--focus-ring)]"
+												>
+													<Undo2
+														aria-hidden="true"
+														className="size-3.5 shrink-0"
+													/>
+													<span className="sr-only @sm:not-sr-only">
+														Thu hồi
+													</span>
+												</Button>
+											)}
 										</div>
 									)}
 								</div>
@@ -647,6 +688,29 @@ export function ClassAssignmentsTab({
 						);
 					})}
 				</div>
+			)}
+			{editingAssignment && (
+				<EditAssignmentDeadlineModal
+					open
+					assignment={editingAssignment}
+					className={classGroup.name}
+					classSchedule={classGroup.schedule}
+					activeStudentIds={classGroup.studentIds}
+					onClose={() => {
+						const triggerId = lastEditedTriggerIdRef.current;
+						setEditingAssignment(null);
+						requestAnimationFrame(() => {
+							const triggerBtn = triggerId
+								? editBtnRefs.current.get(triggerId)
+								: null;
+							if (triggerBtn?.isConnected) {
+								triggerBtn.focus();
+							} else {
+								focusFirstAssignmentOrTrigger();
+							}
+						});
+					}}
+				/>
 			)}
 			{recallingAssignment && (
 				<RecallClassAssignmentModal

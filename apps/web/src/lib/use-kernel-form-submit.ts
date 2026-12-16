@@ -55,6 +55,10 @@ function lockFailureMessage(error: unknown): string {
 			return "Có đề đã chọn không còn tồn tại trong ngân hàng. Dữ liệu đã được tải lại.";
 		case CLASS_ASSIGNMENT_ERROR_CODES.INVALID_SESSION:
 			return "Buổi học đã chọn không còn khả dụng để gắn bài tập. Dữ liệu đã được tải lại.";
+		case CLASS_ASSIGNMENT_ERROR_CODES.INVALID_DATE:
+			return "Chọn hạn nộp từ hôm nay trở đi.";
+		case CLASS_ASSIGNMENT_ERROR_CODES.PAST_TIME:
+			return "Giờ hạn nộp hôm nay phải sau thời điểm hiện tại.";
 		default:
 			return GENERIC_FAILURE_MESSAGE;
 	}

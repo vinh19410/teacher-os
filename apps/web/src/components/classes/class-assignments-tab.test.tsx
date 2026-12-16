@@ -507,7 +507,7 @@ describe("ClassAssignmentsTab (#208, #717)", () => {
 		);
 
 		const newestBtn = screen.getByRole("button", {
-			name: /Bài mới vừa giao/,
+			name: /^Bài mới vừa giao/,
 		});
 		expect(newestBtn.getAttribute("aria-expanded")).toBe("true");
 	});
@@ -582,7 +582,7 @@ describe("ClassAssignmentsTab (#208, #717)", () => {
 		);
 
 		const newestBtn = screen.getByRole("button", {
-			name: /Bài mới đến sau một nhịp/,
+			name: /^Bài mới đến sau một nhịp/,
 		});
 		expect(newestBtn.getAttribute("aria-expanded")).toBe("true");
 	});
@@ -1194,10 +1194,10 @@ describe("ClassAssignmentsTab (#208, #717)", () => {
 		);
 
 		const mcqBtn = screen.getByRole("button", {
-			name: /Bài MCQ tự chấm mới hơn/,
+			name: /^Bài MCQ tự chấm mới hơn/,
 		});
 		const writingBtn = screen.getByRole("button", {
-			name: /Bài Writing chờ chấm cũ hơn/,
+			name: /^Bài Writing chờ chấm cũ hơn/,
 		});
 		expect(mcqBtn.getAttribute("aria-expanded")).toBe("false");
 		expect(writingBtn.getAttribute("aria-expanded")).toBe("true");
@@ -1476,9 +1476,9 @@ describe("ClassAssignmentsTab (#208, #717)", () => {
 			screen.queryByTestId("recall-assignment-btn-ca-recall-1"),
 		).toBeNull();
 
-		// Accordion toggle still matches title regex cleanly without conflict with Thu hồi button
+		// Accordion toggle still matches title regex cleanly without conflict with Thu hồi / Đổi hạn button
 		const toggleBtn = screen.getByRole("button", {
-			name: /Duplicate Practice 0 Submitted/,
+			name: /^Duplicate Practice 0 Submitted/,
 		});
 		expect(toggleBtn.getAttribute("aria-expanded")).toBeTruthy();
 
@@ -1510,5 +1510,130 @@ describe("ClassAssignmentsTab (#208, #717)", () => {
 		expect(
 			screen.queryByTestId("recall-assignment-btn-ca-recall-0"),
 		).toBeNull();
+		expect(screen.queryByTestId("edit-deadline-btn-ca-recall-0")).toBeNull();
+	});
+
+	it("shows Đổi hạn even when doneCount > 0 and on paused class, hides for TA, keeps button outside aria-expanded, preserves userOpenIds, and restores focus", async () => {
+		const caUnsubmitted: ClassAssignment = {
+			id: "ca-dl-0",
+			classId: testClass.id,
+			promptId: "p-ready",
+			title: "Deadline Target 0 Submitted",
+			due: "2030-12-20",
+			dueAt: "2030-12-20T16:59:00.000Z",
+			note: "",
+			createdAt: "2026-09-12T10:00:00.000Z",
+			targets: [{ studentId: "st-1", submittedAt: null }],
+		};
+		const caSubmitted: ClassAssignment = {
+			id: "ca-dl-1",
+			classId: testClass.id,
+			promptId: "p-writing",
+			title: "Deadline Target With Submission",
+			due: "2030-12-20",
+			dueAt: "2030-12-20T16:59:00.000Z",
+			note: "",
+			createdAt: "2026-09-10T10:00:00.000Z",
+			targets: [
+				{
+					studentId: "st-1",
+					submittedAt: "2026-09-11T10:00:00.000Z",
+					attemptId: "att-dl-1",
+				},
+				{ studentId: "st-2", submittedAt: null },
+			],
+		};
+
+		currentDataFixture = {
+			classAssignments: [caUnsubmitted, caSubmitted],
+			assignmentPrompts: testPrompts,
+			students: testStudents,
+			viewer: { role: "class_teacher", canAccessFinance: false },
+		};
+		mockDispatch.mockResolvedValue({
+			kind: "refreshed",
+			id: "ca-dl-1",
+			due: "2030-12-28",
+			dueAt: "2030-12-28T14:00:00.000Z",
+			changed: true,
+			notifiedStudentCount: 1,
+		});
+
+		const { rerender } = render(
+			<ClassAssignmentsTab
+				classGroup={{ ...testClass, status: "paused" }}
+				onOpenAssignModal={vi.fn()}
+			/>,
+		);
+
+		const editUnsubmitted = screen.getByTestId("edit-deadline-btn-ca-dl-0");
+		const editSubmitted = screen.getByTestId("edit-deadline-btn-ca-dl-1");
+		expect(editUnsubmitted).toBeTruthy();
+		expect(editSubmitted).toBeTruthy();
+		expect(screen.queryByTestId("recall-assignment-btn-ca-dl-1")).toBeNull();
+
+		// A11y: Edit deadline button must sit outside <button aria-expanded>, and toggle keeps rounded-l-lg when closed
+		const toggleSubmitted = screen.getByRole("button", {
+			name: /^Deadline Target With Submission/,
+		});
+		expect(toggleSubmitted.contains(editSubmitted)).toBe(false);
+		fireEvent.click(toggleSubmitted);
+		expect(toggleSubmitted.getAttribute("aria-expanded")).toBe("false");
+		expect(toggleSubmitted.className).toContain("rounded-l-lg");
+
+		// Open accordion via userOpenIds and ensure it stays open after editing deadline
+		fireEvent.click(toggleSubmitted);
+		expect(toggleSubmitted.getAttribute("aria-expanded")).toBe("true");
+
+		editSubmitted.focus();
+		fireEvent.click(editSubmitted);
+		const dialog = screen.getByRole("dialog", { name: "Đổi hạn nộp bài tập" });
+		expect(dialog.textContent).toContain("1/2 đã nộp");
+
+		fireEvent.change(screen.getByTestId("edit-deadline-date-input"), {
+			target: { value: "28/12/2030" },
+		});
+		fireEvent.change(screen.getByTestId("edit-deadline-time-input"), {
+			target: { value: "21:00" },
+		});
+		fireEvent.click(screen.getByTestId("edit-deadline-submit-btn"));
+
+		await waitFor(() => {
+			expect(mockDispatch).toHaveBeenCalledWith({
+				type: "update-class-assignment-deadline",
+				classId: testClass.id,
+				assignmentId: "ca-dl-1",
+				due: "2030-12-28",
+				dueTime: "21:00",
+				notifyStudents: true,
+			});
+		});
+
+		await waitFor(() => {
+			expect(
+				screen.queryByRole("dialog", { name: "Đổi hạn nộp bài tập" }),
+			).toBeNull();
+		});
+		// Accordion open state preserved and focus returned to edit-deadline trigger
+		expect(toggleSubmitted.getAttribute("aria-expanded")).toBe("true");
+		await waitFor(() => {
+			expect(document.activeElement).toBe(
+				screen.getByTestId("edit-deadline-btn-ca-dl-1"),
+			);
+		});
+
+		// TA role must NOT see Đổi hạn
+		currentDataFixture = {
+			...currentDataFixture,
+			viewer: { role: "ta", canAccessFinance: false },
+		};
+		rerender(
+			<ClassAssignmentsTab
+				classGroup={testClass}
+				onOpenAssignModal={vi.fn()}
+			/>,
+		);
+		expect(screen.queryByTestId("edit-deadline-btn-ca-dl-0")).toBeNull();
+		expect(screen.queryByTestId("edit-deadline-btn-ca-dl-1")).toBeNull();
 	});
 });
