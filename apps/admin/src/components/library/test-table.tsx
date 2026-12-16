@@ -13,11 +13,19 @@ import { fmtDateTime, SKILL_LABELS, STATUS_LABELS } from "./library-filters";
 export function TestTable({
 	items,
 	deletingId,
+	togglingStatusId = null,
+	onToggleStatus,
 	onDelete,
 }: {
 	items: LibraryTestListItem[];
 	/** Đang xóa — khóa nút Xóa của đúng dòng đó. */
 	deletingId: string | null;
+	/** Đang đổi trạng thái — khóa thao tác dòng đó. */
+	togglingStatusId?: string | null;
+	onToggleStatus?: (
+		item: LibraryTestListItem,
+		nextStatus: "draft" | "ready",
+	) => void;
 	onDelete: (item: LibraryTestListItem) => void;
 }) {
 	return (
@@ -92,6 +100,34 @@ export function TestTable({
 							</td>
 							<td className="whitespace-nowrap px-3 py-2">
 								<div className="flex justify-end gap-2">
+									{onToggleStatus && (
+										<button
+											type="button"
+											disabled={
+												togglingStatusId === item.id || deletingId === item.id
+											}
+											onClick={() =>
+												onToggleStatus(
+													item,
+													item.status === "draft" ? "ready" : "draft",
+												)
+											}
+											className={buttonVariants({
+												variant: "outline",
+												size: "sm",
+												className:
+													item.status === "draft"
+														? "border-emerald-300 text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800 dark:border-emerald-800 dark:text-emerald-300 dark:hover:bg-emerald-950"
+														: undefined,
+											})}
+										>
+											{togglingStatusId === item.id
+												? "Đang xử lý…"
+												: item.status === "draft"
+													? "Xuất bản"
+													: "Hạ về nháp"}
+										</button>
+									)}
 									<Link
 										to="/library/tests/$testId"
 										params={{ testId: item.id }}
@@ -104,7 +140,9 @@ export function TestTable({
 									</Link>
 									<button
 										type="button"
-										disabled={deletingId === item.id}
+										disabled={
+											deletingId === item.id || togglingStatusId === item.id
+										}
 										onClick={() => onDelete(item)}
 										className={buttonVariants({
 											variant: "ghost",

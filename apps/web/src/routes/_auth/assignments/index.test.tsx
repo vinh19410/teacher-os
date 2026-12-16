@@ -330,6 +330,20 @@ describe("AssignmentsRoute — redesign theo open-design/assignments.html", () =
 		const html = renderToStaticMarkup(<AssignmentsRoute />);
 		expect(html).not.toContain("Xóa nháp");
 		expect(html).not.toContain(">Giao cho lớp<");
+		expect(html).not.toContain("Chuyển sang Sẵn sàng");
+		expect(html).not.toContain("Hạ về bản nháp");
+	});
+
+	it("renders quick publish and quick unpublish controls for teacher role", () => {
+		mockStoreData = {
+			assignmentPrompts: bankFixture,
+			classAssignments: classAssignmentsFixture,
+			classes: classesFixture,
+			viewer: { role: "teacher", canAccessFinance: true },
+		};
+		const html = renderToStaticMarkup(<AssignmentsRoute />);
+		expect(html).toContain("Chuyển sang Sẵn sàng");
+		expect(html).toContain("Hạ về bản nháp");
 	});
 
 	it("renders 'Chưa chọn dạng' for draft prompts without a type (#577)", () => {

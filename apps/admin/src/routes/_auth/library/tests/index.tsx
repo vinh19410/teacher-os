@@ -6,6 +6,8 @@ import {
 	useSearch,
 } from "@tanstack/react-router";
 import type {
+	LibraryPartIssue,
+	LibrarySkill,
 	LibraryTestListItem,
 	LibraryTestPageSize,
 } from "@teacher-os/api/library-contracts";
@@ -31,10 +33,13 @@ import {
 	type StatusFilter,
 } from "@/components/library/library-filters";
 import { PaginationBar } from "@/components/library/pagination-bar";
+import { formatIssue } from "@/components/library/part-issues";
 import { TestTable } from "@/components/library/test-table";
 import {
 	deleteLibraryTest,
+	libraryIssuesOf,
 	libraryTestsPageQueryOptions,
+	setLibraryTestStatus,
 } from "@/lib/repos/library";
 
 /**
@@ -74,6 +79,11 @@ export function LibraryTestsRoute() {
 		filters.page > query.data.totalPages;
 
 	const [deleting, setDeleting] = useState<LibraryTestListItem | null>(null);
+	const [togglingTestId, setTogglingTestId] = useState<string | null>(null);
+	const [publishFailure, setPublishFailure] = useState<{
+		test: LibraryTestListItem;
+		issues: LibraryPartIssue[];
+	} | null>(null);
 	const tableTopRef = useRef<HTMLDivElement>(null);
 
 	const deleteMutation = useMutation({
@@ -81,6 +91,9 @@ export function LibraryTestsRoute() {
 		onSuccess: (_data, deletedTestId) => {
 			setDeleting(null);
 			toast.success("Đã xóa bộ đề.");
+			setPublishFailure((current) =>
+				current?.test.id === deletedTestId ? null : current,
+			);
 			queryClient.removeQueries({
 				queryKey: ["admin", "library", "test", deletedTestId],
 			});
@@ -90,6 +103,43 @@ export function LibraryTestsRoute() {
 		},
 		onError: (error) => {
 			toast.error(libraryErrorMessage(error));
+		},
+	});
+
+	const statusMutation = useMutation({
+		mutationFn: ({
+			item,
+			status,
+		}: {
+			item: LibraryTestListItem;
+			status: "draft" | "ready";
+		}) => setLibraryTestStatus(item.id, status),
+		onMutate: ({ item }) => {
+			setTogglingTestId(item.id);
+			setPublishFailure(null);
+		},
+		onSuccess: (detail, { item, status }) => {
+			toast.success(
+				status === "ready" ? "Đã xuất bản bộ đề." : "Đã hạ bộ đề về bản nháp.",
+			);
+			queryClient.setQueryData(["admin", "library", "test", item.id], detail);
+			void queryClient.invalidateQueries({
+				queryKey: ["admin", "library", "tests"],
+			});
+		},
+		onError: (error, { item }) => {
+			const issues = libraryIssuesOf(error);
+			if (issues && issues.length > 0) {
+				setPublishFailure({ test: item, issues });
+				toast.error(
+					`Chưa xuất bản được “${item.title}” — xem ${issues.length} lý do bên dưới.`,
+				);
+				return;
+			}
+			toast.error(libraryErrorMessage(error));
+		},
+		onSettled: () => {
+			setTogglingTestId(null);
 		},
 	});
 
@@ -281,11 +331,58 @@ export function LibraryTestsRoute() {
 
 			{query.isSuccess && !isClamping && tests.length > 0 && (
 				<>
+					{publishFailure && (
+						<div
+							role="alert"
+							className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/5 p-4"
+						>
+							<p className="font-medium text-destructive text-sm">
+								Chưa xuất bản được “{publishFailure.test.title}” —{" "}
+								{publishFailure.issues.length} lý do:
+							</p>
+							<ul className="list-disc space-y-0.5 pl-5 text-destructive text-xs">
+								{publishFailure.issues.map((issue) => (
+									<li key={`${issue.path}:${issue.message}`}>
+										{formatIssue(
+											issue,
+											publishFailure.test.skill as LibrarySkill,
+										)}
+									</li>
+								))}
+							</ul>
+							<div className="flex flex-wrap gap-2 pt-1">
+								<Link
+									to="/library/tests/$testId"
+									params={{ testId: publishFailure.test.id }}
+									className={buttonVariants({
+										variant: "outline",
+										size: "sm",
+									})}
+								>
+									Mở trang sửa
+								</Link>
+								<button
+									type="button"
+									onClick={() => setPublishFailure(null)}
+									className={buttonVariants({
+										variant: "ghost",
+										size: "sm",
+									})}
+								>
+									Đóng
+								</button>
+							</div>
+						</div>
+					)}
 					<div ref={tableTopRef}>
 						<TestTable
 							items={tests}
 							deletingId={
 								deleteMutation.isPending ? (deleting?.id ?? null) : null
+							}
+							togglingStatusId={togglingTestId}
+							onToggleStatus={(item, status) =>
+								statusMutation.mutate({ item, status })
 							}
 							onDelete={setDeleting}
 						/>

@@ -6,6 +6,7 @@ import {
 	ASSIGNMENT_IMAGE_UPLOAD_MAX_BYTES,
 	EXERCISE_AUDIO_ERROR_CODES,
 	EXERCISE_IMAGE_ERROR_CODES,
+	EXERCISE_STATUS_ERROR_CODES,
 } from "@teacher-os/api/contracts";
 import {
 	LIBRARY_AUDIO_MAX_BYTES,
@@ -6080,5 +6081,245 @@ describe("admin library exercise edit, audio R2 & safe propagation (#1264)", () 
 			"/eɪ/\tplace",
 			"/ɒ/\thot",
 		]);
+	});
+});
+
+describe("PATCH /api/admin/library/exercises/:id/status", () => {
+	let db: Db;
+	let app: ServerApp;
+
+	beforeAll(async () => {
+		const client = createClient({ url: "file::memory:" });
+		await client.execute("PRAGMA foreign_keys = ON");
+		const libsql = drizzle(client, { schema });
+		await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+		db = libsql as unknown as Db;
+
+		const sessionFor = async (headers: Headers) => {
+			const key = headers.get("x-test-user");
+			return key ? (SESSIONS[key] ?? null) : null;
+		};
+
+		app = buildApp({
+			getDb: () => db,
+			authHandler: () => new Response(null, { status: 404 }),
+			corsOrigin: [TEACHER_ORIGIN],
+			getSessionUser: sessionFor,
+			adminEmails: ADMIN_EMAILS,
+			adminOrigins: [ADMIN_ORIGIN],
+		});
+	});
+
+	test("enforces admin auth, CSRF origin, and 404 for unknown exercise", async () => {
+		const unauth = await makeRequest(
+			app,
+			"PATCH",
+			"/api/admin/library/exercises/missing/status",
+		)({ body: { status: "ready" } });
+		expect(unauth.status).toBe(401);
+
+		const nonAdmin = await makeRequest(
+			app,
+			"PATCH",
+			"/api/admin/library/exercises/missing/status",
+		)({ user: "teacher", body: { status: "ready" } });
+		expect(nonAdmin.status).toBe(403);
+
+		const badOrigin = await makeRequest(
+			app,
+			"PATCH",
+			"/api/admin/library/exercises/missing/status",
+		)({ user: "admin", origin: TEACHER_ORIGIN, body: { status: "ready" } });
+		expect(badOrigin.status).toBe(403);
+
+		const notFound = await makeRequest(
+			app,
+			"PATCH",
+			"/api/admin/library/exercises/missing/status",
+		)({ user: "admin", body: { status: "ready" } });
+		expect(notFound.status).toBe(404);
+		expect(await notFound.json()).toMatchObject({
+			code: EXERCISE_STATUS_ERROR_CODES.EXERCISE_NOT_FOUND,
+		});
+	});
+
+	test("publishes valid draft, blocks incomplete draft & missing audio, and guards ready -> draft by pack references", async () => {
+		const validDraftRes = await makeRequest(
+			app,
+			"POST",
+			"/api/admin/library/exercises",
+		)({
+			user: "admin",
+			body: {
+				skill: "grammar",
+				part: "g1",
+				type: "mcq",
+				title: "Valid Grammar Draft",
+				questions: [
+					{
+						stem: "She ____ here.",
+						opts: ["live", "lives", "lived", "living"],
+						answer: "B",
+						alts: "",
+					},
+				],
+				status: "draft",
+			},
+		});
+		expect(validDraftRes.status).toBe(201);
+		const validDraftId = (
+			(await validDraftRes.json()) as { exercise: { id: string } }
+		).exercise.id;
+
+		// Valid draft -> ready succeeds and persists
+		const publishRes = await makeRequest(
+			app,
+			"PATCH",
+			`/api/admin/library/exercises/${validDraftId}/status`,
+		)({ user: "admin", body: { status: "ready" } });
+		expect(publishRes.status).toBe(200);
+		expect(await publishRes.json()).toMatchObject({
+			exercise: { id: validDraftId, status: "ready" },
+			propagatedCount: 0,
+		});
+
+		// Idempotent same-status PATCH returns 200
+		const idempotentRes = await makeRequest(
+			app,
+			"PATCH",
+			`/api/admin/library/exercises/${validDraftId}/status`,
+		)({ user: "admin", body: { status: "ready" } });
+		expect(idempotentRes.status).toBe(200);
+		expect(await idempotentRes.json()).toMatchObject({
+			exercise: { id: validDraftId, status: "ready" },
+		});
+
+		// Unreferenced ready -> draft succeeds
+		const revertRes = await makeRequest(
+			app,
+			"PATCH",
+			`/api/admin/library/exercises/${validDraftId}/status`,
+		)({ user: "admin", body: { status: "draft" } });
+		expect(revertRes.status).toBe(200);
+		expect(await revertRes.json()).toMatchObject({
+			exercise: { id: validDraftId, status: "draft" },
+		});
+
+		// Publish again and link to a study pack -> ready -> draft returns 409 EXERCISE_REFERENCED_BY_PACK
+		expect(
+			(
+				await makeRequest(
+					app,
+					"PATCH",
+					`/api/admin/library/exercises/${validDraftId}/status`,
+				)({ user: "admin", body: { status: "ready" } })
+			).status,
+		).toBe(200);
+
+		const packRes = await makeRequest(
+			app,
+			"POST",
+			"/api/admin/library/packs",
+		)({
+			user: "admin",
+			body: {
+				title: "Pack Using Exercise",
+				status: "ready",
+				items: [
+					{
+						dayIndex: 1,
+						sourceKind: "library_exercise",
+						sourceId: validDraftId,
+						note: "",
+					},
+				],
+			},
+		});
+		expect(packRes.status).toBe(201);
+
+		const blockedRevert = await makeRequest(
+			app,
+			"PATCH",
+			`/api/admin/library/exercises/${validDraftId}/status`,
+		)({ user: "admin", body: { status: "draft" } });
+		expect(blockedRevert.status).toBe(409);
+		expect(await blockedRevert.json()).toMatchObject({
+			code: EXERCISE_STATUS_ERROR_CODES.EXERCISE_REFERENCED_BY_PACK,
+		});
+
+		// Incomplete draft (blank answer) -> 400 EXERCISE_NOT_READY with issues
+		const incompleteDraftRes = await makeRequest(
+			app,
+			"POST",
+			"/api/admin/library/exercises",
+		)({
+			user: "admin",
+			body: {
+				skill: "reading",
+				part: "p1",
+				type: "tfng",
+				title: "Incomplete Reading Draft",
+				passage: "<p>Some reading text</p>",
+				questions: [{ stem: "Q1?", opts: null, answer: "", alts: "" }],
+				status: "draft",
+			},
+		});
+		expect(incompleteDraftRes.status).toBe(201);
+		const incompleteId = (
+			(await incompleteDraftRes.json()) as { exercise: { id: string } }
+		).exercise.id;
+
+		const publishIncomplete = await makeRequest(
+			app,
+			"PATCH",
+			`/api/admin/library/exercises/${incompleteId}/status`,
+		)({ user: "admin", body: { status: "ready" } });
+		expect(publishIncomplete.status).toBe(400);
+		const incompleteJson = (await publishIncomplete.json()) as {
+			code?: string;
+			issues?: Array<{ path: string; message: string }>;
+		};
+		expect(incompleteJson.code).toBe(
+			EXERCISE_STATUS_ERROR_CODES.EXERCISE_NOT_READY,
+		);
+		expect(incompleteJson.issues?.length).toBeGreaterThan(0);
+
+		// Listening draft without audio -> 400 EXERCISE_AUDIO_REQUIRED
+		const listeningDraftRes = await makeRequest(
+			app,
+			"POST",
+			"/api/admin/library/exercises",
+		)({
+			user: "admin",
+			body: {
+				skill: "listening",
+				part: "s1",
+				type: "mcq",
+				title: "Listening Without Audio",
+				questions: [
+					{
+						stem: "Q1?",
+						opts: ["A1", "B1", "C1"],
+						answer: "A",
+						alts: "",
+					},
+				],
+				status: "draft",
+			},
+		});
+		expect(listeningDraftRes.status).toBe(201);
+		const listeningId = (
+			(await listeningDraftRes.json()) as { exercise: { id: string } }
+		).exercise.id;
+
+		const publishNoAudio = await makeRequest(
+			app,
+			"PATCH",
+			`/api/admin/library/exercises/${listeningId}/status`,
+		)({ user: "admin", body: { status: "ready" } });
+		expect(publishNoAudio.status).toBe(400);
+		expect(await publishNoAudio.json()).toMatchObject({
+			code: EXERCISE_STATUS_ERROR_CODES.EXERCISE_AUDIO_REQUIRED,
+		});
 	});
 });

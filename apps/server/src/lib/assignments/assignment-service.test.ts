@@ -574,4 +574,157 @@ describe("assignment-service speaking wordBank round-trip", () => {
 			error: "wordBank only applies to speaking prompts",
 		});
 	});
+
+	test("updateAssignmentPrompt validates readiness on draft -> ready and permits ready -> draft", async () => {
+		const client = createClient({ url: "file::memory:" });
+		const rawDb = drizzle(client, { schema });
+		await migrate(rawDb, { migrationsFolder: MIGRATIONS_DIR });
+		const db = rawDb as unknown as Db;
+
+		await db.insert(schema.organization).values({
+			id: "org-status",
+			name: "Status Org",
+		});
+
+		const readingDraft = await createAssignmentPrompt(db, "org-status", {
+			skill: "reading",
+			part: "p1",
+			type: "tfng",
+			title: "Incomplete Reading Draft",
+			band: "6.5",
+			source: "",
+			prompt: "",
+			passage: "<p>Passage</p>",
+			intro: "",
+			transcript: "",
+			cueTopic: "",
+			cuePoints: "",
+			audioName: "",
+			imageUrl: "",
+			questions: [{ stem: "S1", opts: null, answer: "", alts: "" }],
+			optionBank: [],
+			note: "",
+			status: "draft",
+		});
+		expect(readingDraft.ok).toBe(true);
+		if (!readingDraft.ok) return;
+
+		const missingAnswerRes = await updateAssignmentPrompt(
+			db,
+			"org-status",
+			readingDraft.data.id,
+			{ status: "ready" },
+		);
+		expect(missingAnswerRes).toEqual({
+			ok: false,
+			status: 400,
+			error: "answer required when ready",
+			question: 0,
+		});
+
+		// Add answer and publish in same or separate PATCH
+		const publishReadingRes = await updateAssignmentPrompt(
+			db,
+			"org-status",
+			readingDraft.data.id,
+			{
+				questions: [{ stem: "S1", opts: null, answer: "TRUE", alts: "" }],
+				status: "ready",
+			},
+		);
+		expect(publishReadingRes.ok).toBe(true);
+
+		// Revert ready -> draft succeeds
+		const revertRes = await updateAssignmentPrompt(
+			db,
+			"org-status",
+			readingDraft.data.id,
+			{ status: "draft" },
+		);
+		expect(revertRes.ok).toBe(true);
+
+		const snapAfterRevert = await loadSnapshot(db, "org-status");
+		expect(
+			snapAfterRevert.assignmentPrompts.find(
+				(p) => p.id === readingDraft.data.id,
+			)?.status,
+		).toBe("draft");
+
+		// Complete draft -> ready via status-only PATCH succeeds
+		const republishRes = await updateAssignmentPrompt(
+			db,
+			"org-status",
+			readingDraft.data.id,
+			{ status: "ready" },
+		);
+		expect(republishRes.ok).toBe(true);
+
+		// Incomplete writing draft (no type) and speaking part2 draft (no cueTopic) blocked on draft -> ready
+		const writingDraftNoType = await createAssignmentPrompt(db, "org-status", {
+			skill: "writing",
+			part: "task2",
+			type: "",
+			title: "Writing Draft No Type",
+			band: "6.5",
+			source: "",
+			prompt: "<p>Discuss both views.</p>",
+			passage: "",
+			intro: "",
+			transcript: "",
+			cueTopic: "",
+			cuePoints: "",
+			audioName: "",
+			imageUrl: "",
+			questions: [],
+			optionBank: [],
+			note: "",
+			status: "draft",
+		});
+		expect(writingDraftNoType.ok).toBe(true);
+		if (!writingDraftNoType.ok) return;
+		expect(
+			await updateAssignmentPrompt(
+				db,
+				"org-status",
+				writingDraftNoType.data.id,
+				{
+					status: "ready",
+				},
+			),
+		).toEqual({
+			ok: false,
+			status: 400,
+			error: "invalid type",
+		});
+
+		// Bypass create validation via direct DB insert to verify cueTopic guard on draft -> ready
+		await db.insert(schema.assignmentPrompt).values({
+			id: "sp-p2-missing-cue",
+			orgId: "org-status",
+			task: "part2",
+			genre: "",
+			skill: "speaking",
+			part: "part2",
+			type: "place",
+			title: "Speaking Part 2 Missing Cue",
+			band: "6.5",
+			source: "",
+			prompt: "",
+			passage: "",
+			cueTopic: "",
+			questions: "[]",
+			optionBank: "[]",
+			note: "",
+			status: "draft",
+		});
+		expect(
+			await updateAssignmentPrompt(db, "org-status", "sp-p2-missing-cue", {
+				status: "ready",
+			}),
+		).toEqual({
+			ok: false,
+			status: 400,
+			error: "cue topic required",
+		});
+	});
 });
