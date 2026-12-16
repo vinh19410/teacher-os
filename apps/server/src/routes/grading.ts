@@ -7,6 +7,8 @@ import {
 	type EssayAnnotation,
 	essayAnnotationCreateSchema,
 	essayAnnotationPatchSchema,
+	GRADING_FEEDBACK_AUDIO_ERROR_CODES,
+	type GradingFeedbackAudioDraftView,
 	type GradingQueueItem,
 	type GradingQueueItemV2,
 	type GradingQueueResponse,
@@ -31,6 +33,14 @@ import {
 } from "@teacher-os/api/lib/essay-annotations";
 import { essayToPlain, plainToRaw } from "@teacher-os/api/lib/essay-plain";
 import {
+	extensionForFeedbackAudioMime,
+	feedbackAudioDownloadFilename,
+	GRADING_FEEDBACK_AUDIO_MAX_BYTES,
+	GRADING_FEEDBACK_AUDIO_MAX_DURATION_SEC,
+	GRADING_FEEDBACK_AUDIO_MIN_DURATION_SEC,
+	normalizeFeedbackAudioMime,
+} from "@teacher-os/api/lib/feedback-audio";
+import {
 	AUTO_GRADABLE_SKILLS,
 	essayTaskOf,
 	type GradableSkill,
@@ -39,6 +49,10 @@ import {
 	isAutoGradableSkill,
 	isGradableSkill,
 } from "@teacher-os/api/lib/ielts-band";
+import {
+	matchesLibraryAudioMagic,
+	QUIZ_MEDIA_MAGIC_PEEK_BYTES,
+} from "@teacher-os/api/lib/quiz-media";
 import { parseSpeakingGuidance } from "@teacher-os/api/lib/speaking-word-bank";
 import { canPublishGrade, canReviewGrade } from "@teacher-os/auth/role";
 import {
@@ -48,6 +62,7 @@ import {
 	assignmentTestPart,
 	classAssignment,
 	classTable,
+	gradingFeedbackAudioDraft,
 	quizAttempt,
 	quizAttemptAnnotation,
 	student,
@@ -82,13 +97,15 @@ import {
 	executeCommentSuggestionResponse,
 } from "../lib/comment-suggestion/service";
 import type { CommentSuggester } from "../lib/comment-suggestion/suggester";
+import { servePrivateAudioObject } from "../lib/feedback-audio-response";
 import { mediaObjectResponse, toQuizAttemptMedia } from "../lib/media-response";
-import type { MediaStore } from "../lib/media-store";
+import { MediaSizeMismatchError, type MediaStore } from "../lib/media-store";
 import {
 	emitNotifications,
 	notificationDepsFrom,
 } from "../lib/notifications/emit";
 import { gradeReturnedEvent } from "../lib/notifications/templates";
+import { peekStream } from "../lib/peek-stream";
 import {
 	loadEssayAnnotations,
 	toEssayAnnotation,
@@ -540,6 +557,11 @@ type GradableAttemptRow = {
 	gradeScale: string;
 	gradeFeedback: string;
 	gradedAt: Date | null;
+	feedbackAudioKey: string | null;
+	feedbackAudioType: string | null;
+	feedbackAudioSize: number | null;
+	feedbackAudioDurationSec: number | null;
+	feedbackAudioUploadedAt: Date | null;
 	/** Bài tự luyện (phase 10) không gắn lượt giao — id/classId/due rỗng,
 	 * className là nhãn "Luyện tập" cho hàng chờ chấm. */
 	practice: boolean;
@@ -627,6 +649,105 @@ export function gradingRoutes(
 		createSpeakingAnalysisRateLimiter({
 			now: deps.now ? () => deps.now?.().getTime() ?? Date.now() : undefined,
 		});
+
+	const inBackground = (label: string, work: () => Promise<unknown>) => {
+		const promise = work().catch((error: unknown) => {
+			console.error(`[grading] ${label} failed`, { error });
+		});
+		if (deps.runInBackground) deps.runInBackground(promise);
+	};
+
+	const STALE_POST_PUBLISH_AUDIO_MS = 24 * 60 * 60 * 1000;
+	const STALE_POST_PUBLISH_AUDIO_LIMIT = 20;
+
+	async function sweepStalePostPublishAudioDrafts(
+		db: Db,
+		orgId: string,
+	): Promise<void> {
+		const store = deps.getMediaStore?.();
+		const nowMs = (deps.now?.() ?? new Date()).getTime();
+		const cutoff = new Date(nowMs - STALE_POST_PUBLISH_AUDIO_MS);
+		const staleRows = await db
+			.select({
+				attemptId: gradingFeedbackAudioDraft.attemptId,
+				version: gradingFeedbackAudioDraft.version,
+			})
+			.from(gradingFeedbackAudioDraft)
+			.innerJoin(
+				quizAttempt,
+				and(
+					eq(quizAttempt.id, gradingFeedbackAudioDraft.attemptId),
+					eq(quizAttempt.orgId, orgId),
+				),
+			)
+			.where(
+				and(
+					eq(gradingFeedbackAudioDraft.orgId, orgId),
+					isNotNull(quizAttempt.gradedAt),
+					sql`${gradingFeedbackAudioDraft.updatedAt} < ${cutoff.getTime()}`,
+				),
+			)
+			.limit(STALE_POST_PUBLISH_AUDIO_LIMIT);
+
+		if (staleRows.length === 0) return;
+
+		for (const stale of staleRows) {
+			const [deleted] = await db
+				.delete(gradingFeedbackAudioDraft)
+				.where(
+					and(
+						eq(gradingFeedbackAudioDraft.attemptId, stale.attemptId),
+						eq(gradingFeedbackAudioDraft.orgId, orgId),
+						eq(gradingFeedbackAudioDraft.version, stale.version),
+						sql`EXISTS (SELECT 1 FROM ${quizAttempt} qa WHERE qa.id = ${stale.attemptId} AND qa.org_id = ${orgId} AND qa.graded_at IS NOT NULL)`,
+					),
+				)
+				.returning({ audioKey: gradingFeedbackAudioDraft.audioKey });
+			if (store && deleted?.audioKey) {
+				await store.delete(deleted.audioKey);
+			}
+		}
+	}
+
+	function toFeedbackAudioDraftView(
+		row: typeof gradingFeedbackAudioDraft.$inferSelect,
+	): GradingFeedbackAudioDraftView {
+		const hasAudio =
+			row.action === "replace" &&
+			typeof row.audioKey === "string" &&
+			row.audioKey.length > 0;
+		return {
+			action: row.action,
+			audio: hasAudio
+				? {
+						type: row.audioType ?? "",
+						size: row.audioSize ?? 0,
+						durationSec: row.durationSec ?? null,
+						uploadedAt: row.uploadedAt ? row.uploadedAt.toISOString() : "",
+					}
+				: null,
+			version: row.version,
+			updatedAt: row.updatedAt.toISOString(),
+		};
+	}
+
+	async function loadFeedbackAudioDraft(
+		db: Db,
+		attemptId: string,
+		orgId: string,
+	): Promise<typeof gradingFeedbackAudioDraft.$inferSelect | null> {
+		const [row] = await db
+			.select()
+			.from(gradingFeedbackAudioDraft)
+			.where(
+				and(
+					eq(gradingFeedbackAudioDraft.attemptId, attemptId),
+					eq(gradingFeedbackAudioDraft.orgId, orgId),
+				),
+			)
+			.limit(1);
+		return row ?? null;
+	}
 
 	function unauthorized(c: GradingContext) {
 		return c.json({ error: "unauthorized" }, 401);
@@ -741,6 +862,11 @@ export function gradingRoutes(
 				gradeScale: quizAttempt.gradeScale,
 				gradeFeedback: quizAttempt.gradeFeedback,
 				gradedAt: quizAttempt.gradedAt,
+				feedbackAudioKey: quizAttempt.feedbackAudioKey,
+				feedbackAudioType: quizAttempt.feedbackAudioType,
+				feedbackAudioSize: quizAttempt.feedbackAudioSize,
+				feedbackAudioDurationSec: quizAttempt.feedbackAudioDurationSec,
+				feedbackAudioUploadedAt: quizAttempt.feedbackAudioUploadedAt,
 				studentId: student.id,
 				studentName: student.name,
 			})
@@ -926,6 +1052,11 @@ export function gradingRoutes(
 			gradeScale: base.gradeScale,
 			gradeFeedback: base.gradeFeedback,
 			gradedAt: base.gradedAt,
+			feedbackAudioKey: base.feedbackAudioKey,
+			feedbackAudioType: base.feedbackAudioType,
+			feedbackAudioSize: base.feedbackAudioSize,
+			feedbackAudioDurationSec: base.feedbackAudioDurationSec,
+			feedbackAudioUploadedAt: base.feedbackAudioUploadedAt,
 			practice,
 			// Tự luyện: id lớp/lượt giao + hạn không tồn tại → rỗng; className là
 			// nhãn "Luyện tập" cho hàng chờ chấm giáo viên (filter riêng).
@@ -1053,6 +1184,9 @@ export function gradingRoutes(
 		// Dọn lười draft `ai_processing` treo (TOS-30) — mở hàng chờ là cơ
 		// hội giải tỏa Credit giữ bởi runner chết.
 		await releaseStaleGradings(db, ctx.orgId);
+		inBackground("sweep stale post-publish feedback audio drafts", () =>
+			sweepStalePostPublishAudioDrafts(db, ctx.orgId),
+		);
 		const includeAuto = c.req.query("includeAuto") === "1";
 		if (includeAuto) {
 			const items = await loadGradingQueue(
@@ -1078,6 +1212,37 @@ export function gradingRoutes(
 		const ids = demoIdsForOrg(ctx.orgId);
 		const now = new Date();
 		const db = deps.getDb();
+		const store = deps.getMediaStore?.();
+		const [existingAttemptAudio, existingDraftAudio] = await Promise.all([
+			db
+				.select({ feedbackAudioKey: quizAttempt.feedbackAudioKey })
+				.from(quizAttempt)
+				.where(
+					and(
+						eq(quizAttempt.id, ids.attemptId),
+						eq(quizAttempt.orgId, ctx.orgId),
+					),
+				)
+				.limit(1),
+			db
+				.select({ audioKey: gradingFeedbackAudioDraft.audioKey })
+				.from(gradingFeedbackAudioDraft)
+				.where(
+					and(
+						eq(gradingFeedbackAudioDraft.attemptId, ids.attemptId),
+						eq(gradingFeedbackAudioDraft.orgId, ctx.orgId),
+					),
+				)
+				.limit(1),
+		]);
+		const keysToDelete = Array.from(
+			new Set(
+				[
+					existingAttemptAudio[0]?.feedbackAudioKey,
+					existingDraftAudio[0]?.audioKey,
+				].filter((k): k is string => typeof k === "string" && k.length > 0),
+			),
+		);
 		const demoScores = {
 			task: 6.5,
 			coherence: 6.5,
@@ -1179,9 +1344,22 @@ export function gradingRoutes(
 						gradeScores: null,
 						gradeFeedback: "",
 						gradedAt: null,
+						feedbackAudioKey: null,
+						feedbackAudioType: null,
+						feedbackAudioSize: null,
+						feedbackAudioDurationSec: null,
+						feedbackAudioUploadedAt: null,
 						submittedAt: now,
 					},
 				}),
+			db
+				.delete(gradingFeedbackAudioDraft)
+				.where(
+					and(
+						eq(gradingFeedbackAudioDraft.attemptId, ids.attemptId),
+						eq(gradingFeedbackAudioDraft.orgId, ctx.orgId),
+					),
+				),
 			db
 				.insert(aiGradingDraft)
 				.values({
@@ -1217,6 +1395,12 @@ export function gradingRoutes(
 				}),
 		]);
 
+		if (store && keysToDelete.length > 0) {
+			inBackground("cleanup demo-sample reset feedback audio", () =>
+				Promise.allSettled(keysToDelete.map((key) => store.delete(key))),
+			);
+		}
+
 		return c.json({ attemptId: ids.attemptId }, 201);
 	});
 
@@ -1228,8 +1412,9 @@ export function gradingRoutes(
 		}
 		const ids = demoIdsForOrg(ctx.orgId);
 		const db = deps.getDb();
+		const store = deps.getMediaStore?.();
 
-		await db.batch([
+		const batchResults = await db.batch([
 			db
 				.delete(quizAttemptAnnotation)
 				.where(
@@ -1238,6 +1423,15 @@ export function gradingRoutes(
 						eq(quizAttemptAnnotation.orgId, ctx.orgId),
 					),
 				),
+			db
+				.delete(gradingFeedbackAudioDraft)
+				.where(
+					and(
+						eq(gradingFeedbackAudioDraft.attemptId, ids.attemptId),
+						eq(gradingFeedbackAudioDraft.orgId, ctx.orgId),
+					),
+				)
+				.returning({ audioKey: gradingFeedbackAudioDraft.audioKey }),
 			db
 				.delete(aiGradingDraft)
 				.where(
@@ -1253,7 +1447,8 @@ export function gradingRoutes(
 						eq(quizAttempt.id, ids.attemptId),
 						eq(quizAttempt.orgId, ctx.orgId),
 					),
-				),
+				)
+				.returning({ feedbackAudioKey: quizAttempt.feedbackAudioKey }),
 			db
 				.delete(assignmentTestPart)
 				.where(eq(assignmentTestPart.id, ids.partId)),
@@ -1279,6 +1474,26 @@ export function gradingRoutes(
 					and(eq(student.id, ids.studentId), eq(student.orgId, ctx.orgId)),
 				),
 		]);
+
+		const deletedDrafts =
+			(batchResults[1] as Array<{ audioKey: string | null }> | undefined) ?? [];
+		const deletedAttempts =
+			(batchResults[3] as
+				| Array<{ feedbackAudioKey: string | null }>
+				| undefined) ?? [];
+		const keysToDelete = Array.from(
+			new Set(
+				[
+					...deletedDrafts.map((r) => r.audioKey),
+					...deletedAttempts.map((r) => r.feedbackAudioKey),
+				].filter((k): k is string => typeof k === "string" && k.length > 0),
+			),
+		);
+		if (store && keysToDelete.length > 0) {
+			inBackground("cleanup demo-sample delete feedback audio", () =>
+				Promise.allSettled(keysToDelete.map((key) => store.delete(key))),
+			);
+		}
 
 		return c.json({ ok: true });
 	});
@@ -1634,33 +1849,36 @@ export function gradingRoutes(
 			}
 			return errorResponse(c, loaded.error);
 		}
-		const [annotations, aiDraft, speakingAnalysis] = await Promise.all([
-			loaded.skill === "writing"
-				? loadEssayAnnotations(db, loaded.row.id, ctx.orgId)
-				: Promise.resolve([]),
-			loadAiDraft(db, loaded.row.id, ctx.orgId),
-			loaded.skill === "speaking"
-				? resolveSpeakingAnalysisForGrading(
-						{
-							getDb: deps.getDb,
-							getMediaStore: deps.getMediaStore,
-							getSpeakingTranscriptAnalyzer: deps.getSpeakingTranscriptAnalyzer,
-							speakingAnalysisRateLimiter,
-							speakingAnalysisRetryCooldownMs:
-								deps.speakingAnalysisRetryCooldownMs,
-							runInBackground: deps.runInBackground,
-							now: deps.now,
-						},
-						{
-							id: loaded.row.id,
-							mediaKey: loaded.row.mediaKey,
-							gradedAt: loaded.row.gradedAt,
-						},
-						ctx.orgId,
-						{ autoTrigger: c.req.query("autoAnalyze") !== "0" },
-					)
-				: Promise.resolve(undefined),
-		]);
+		const [annotations, aiDraft, audioDraft, speakingAnalysis] =
+			await Promise.all([
+				loaded.skill === "writing"
+					? loadEssayAnnotations(db, loaded.row.id, ctx.orgId)
+					: Promise.resolve([]),
+				loadAiDraft(db, loaded.row.id, ctx.orgId),
+				loadFeedbackAudioDraft(db, loaded.row.id, ctx.orgId),
+				loaded.skill === "speaking"
+					? resolveSpeakingAnalysisForGrading(
+							{
+								getDb: deps.getDb,
+								getMediaStore: deps.getMediaStore,
+								getSpeakingTranscriptAnalyzer:
+									deps.getSpeakingTranscriptAnalyzer,
+								speakingAnalysisRateLimiter,
+								speakingAnalysisRetryCooldownMs:
+									deps.speakingAnalysisRetryCooldownMs,
+								runInBackground: deps.runInBackground,
+								now: deps.now,
+							},
+							{
+								id: loaded.row.id,
+								mediaKey: loaded.row.mediaKey,
+								gradedAt: loaded.row.gradedAt,
+							},
+							ctx.orgId,
+							{ autoTrigger: c.req.query("autoAnalyze") !== "0" },
+						)
+					: Promise.resolve(undefined),
+			]);
 		if (
 			speakingAnalysis &&
 			(speakingAnalysis.status === "processing" ||
@@ -1671,6 +1889,9 @@ export function gradingRoutes(
 		return c.json({
 			...toSubmission(loaded.row, loaded.skill, annotations),
 			aiDraft,
+			...(loaded.row.gradedAt === null && audioDraft !== null
+				? { feedbackAudioDraft: toFeedbackAudioDraftView(audioDraft) }
+				: {}),
 			...(loaded.skill === "speaking" ? { speakingAnalysis } : {}),
 		});
 	});
@@ -1921,6 +2142,590 @@ export function gradingRoutes(
 		return mediaObjectResponse(object, loaded.row);
 	});
 
+	/**
+	 * GET /api/grading/:attemptId/feedback-audio — phát lại bản ghi âm nhận xét
+	 * giáo viên (`?source=effective|draft|published`, hỗ trợ HTTP Range `206`).
+	 */
+	routes.get("/:attemptId/feedback-audio", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		const store = deps.getMediaStore?.();
+		if (!store) {
+			return c.json(
+				{
+					error: "media storage unavailable",
+					code: GRADING_FEEDBACK_AUDIO_ERROR_CODES.MEDIA_STORAGE_UNAVAILABLE,
+				},
+				503,
+			);
+		}
+		const db = deps.getDb();
+		const loaded = await loadGradableAttempt(
+			db,
+			c.req.param("attemptId"),
+			ctx.orgId,
+		);
+		if ("error" in loaded) return errorResponse(c, loaded.error);
+
+		const sourceParam = c.req.query("source");
+		const source =
+			sourceParam === "draft" || sourceParam === "published"
+				? sourceParam
+				: "effective";
+		const isPublished =
+			loaded.row.gradedAt !== null && loaded.row.gradeScores !== null;
+		const stagingRow =
+			source === "published"
+				? null
+				: await loadFeedbackAudioDraft(db, loaded.row.id, ctx.orgId);
+
+		let key: string | null = null;
+		let mediaType: string | null = null;
+		let totalSize: number | null = null;
+		if (source === "draft") {
+			if (stagingRow?.action === "replace" && stagingRow.audioKey) {
+				key = stagingRow.audioKey;
+				mediaType = stagingRow.audioType;
+				totalSize = stagingRow.audioSize;
+			}
+		} else if (source === "published") {
+			if (loaded.row.feedbackAudioKey) {
+				key = loaded.row.feedbackAudioKey;
+				mediaType = loaded.row.feedbackAudioType;
+				totalSize = loaded.row.feedbackAudioSize;
+			}
+		} else if (!isPublished) {
+			if (stagingRow?.action === "replace" && stagingRow.audioKey) {
+				key = stagingRow.audioKey;
+				mediaType = stagingRow.audioType;
+				totalSize = stagingRow.audioSize;
+			}
+		} else if (stagingRow) {
+			if (stagingRow.action === "replace" && stagingRow.audioKey) {
+				key = stagingRow.audioKey;
+				mediaType = stagingRow.audioType;
+				totalSize = stagingRow.audioSize;
+			}
+		} else if (loaded.row.feedbackAudioKey) {
+			key = loaded.row.feedbackAudioKey;
+			mediaType = loaded.row.feedbackAudioType;
+			totalSize = loaded.row.feedbackAudioSize;
+		}
+
+		if (!key) {
+			return c.json({ error: "feedback audio not found" }, 404);
+		}
+		return servePrivateAudioObject({
+			store,
+			key,
+			mediaType,
+			mediaName: feedbackAudioDownloadFilename(mediaType ?? ""),
+			totalSize,
+			rangeHeader: c.req.header("Range"),
+			vary: "Cookie",
+		});
+	});
+
+	/**
+	 * PUT /api/grading/:attemptId/feedback-audio — tải bản ghi âm nhận xét lên
+	 * vùng staging (`grading_feedback_audio_draft`), tách biệt khỏi `ai_grading_draft`
+	 * và tuyệt đối cô lập khỏi cổng học viên (`BR-AUDIO-01`).
+	 */
+	routes.put("/:attemptId/feedback-audio", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		const store = deps.getMediaStore?.();
+		if (!store) {
+			return c.json(
+				{
+					error: "media storage unavailable",
+					code: GRADING_FEEDBACK_AUDIO_ERROR_CODES.MEDIA_STORAGE_UNAVAILABLE,
+				},
+				503,
+			);
+		}
+
+		const abortIncomingBody = async () => {
+			await c.req.raw.body?.cancel().catch(() => undefined);
+		};
+
+		const lengthHeader = c.req.header("Content-Length");
+		const size =
+			lengthHeader !== undefined && /^\d+$/.test(lengthHeader)
+				? Number(lengthHeader)
+				: Number.NaN;
+		if (!Number.isSafeInteger(size)) {
+			await abortIncomingBody();
+			return c.json({ error: "length required" }, 411);
+		}
+		if (size === 0) {
+			await abortIncomingBody();
+			return c.json({ error: "empty audio" }, 400);
+		}
+		if (size > GRADING_FEEDBACK_AUDIO_MAX_BYTES) {
+			await abortIncomingBody();
+			return c.json(
+				{
+					error: "audio too large",
+					code: GRADING_FEEDBACK_AUDIO_ERROR_CODES.AUDIO_TOO_LARGE,
+				},
+				413,
+			);
+		}
+
+		const contentType = normalizeFeedbackAudioMime(
+			c.req.header("Content-Type") ?? "",
+		);
+		if (!contentType) {
+			await abortIncomingBody();
+			return c.json(
+				{
+					error: "unsupported audio type",
+					code: GRADING_FEEDBACK_AUDIO_ERROR_CODES.UNSUPPORTED_AUDIO_TYPE,
+				},
+				415,
+			);
+		}
+
+		let durationSec: number | null = null;
+		const rawDuration = c.req.header("X-Audio-Duration");
+		if (rawDuration !== undefined) {
+			const trimmedDuration = rawDuration.trim();
+			if (!/^\d+$/.test(trimmedDuration)) {
+				await abortIncomingBody();
+				return c.json(
+					{
+						error: "invalid audio duration",
+						code: GRADING_FEEDBACK_AUDIO_ERROR_CODES.INVALID_AUDIO_DURATION,
+					},
+					400,
+				);
+			}
+			const parsedDuration = Number(trimmedDuration);
+			if (
+				!Number.isSafeInteger(parsedDuration) ||
+				parsedDuration < GRADING_FEEDBACK_AUDIO_MIN_DURATION_SEC
+			) {
+				await abortIncomingBody();
+				return c.json(
+					{
+						error: "audio too short",
+						code: GRADING_FEEDBACK_AUDIO_ERROR_CODES.AUDIO_TOO_SHORT,
+					},
+					400,
+				);
+			}
+			if (parsedDuration > GRADING_FEEDBACK_AUDIO_MAX_DURATION_SEC) {
+				await abortIncomingBody();
+				return c.json(
+					{
+						error: "audio too long",
+						code: GRADING_FEEDBACK_AUDIO_ERROR_CODES.AUDIO_TOO_LONG,
+					},
+					400,
+				);
+			}
+			durationSec = parsedDuration;
+		}
+
+		const db = deps.getDb();
+		const loaded = await loadGradableAttempt(
+			db,
+			c.req.param("attemptId"),
+			ctx.orgId,
+		);
+		if ("error" in loaded) {
+			await abortIncomingBody();
+			return errorResponse(c, loaded.error);
+		}
+
+		const isPublished =
+			loaded.row.gradedAt !== null && loaded.row.gradeScores !== null;
+		if (!isPublished && !canReviewGrade(ctx.role)) {
+			await abortIncomingBody();
+			return c.json(
+				{ error: "grade review forbidden", code: "GRADE_REVIEW_FORBIDDEN" },
+				403,
+			);
+		}
+		if (isPublished && !canPublishGrade(ctx.role)) {
+			await abortIncomingBody();
+			return c.json(
+				{ error: "grade publish forbidden", code: "GRADE_PUBLISH_FORBIDDEN" },
+				403,
+			);
+		}
+
+		const body = c.req.raw.body;
+		if (!body) {
+			return c.json({ error: "empty audio" }, 400);
+		}
+
+		const oldStaging = await loadFeedbackAudioDraft(
+			db,
+			loaded.row.id,
+			ctx.orgId,
+		);
+		const peeked = await peekStream(
+			body,
+			Math.min(QUIZ_MEDIA_MAGIC_PEEK_BYTES, size + 1),
+		);
+		if (
+			(peeked.ended && peeked.readBytes !== size) ||
+			peeked.readBytes > size
+		) {
+			await peeked.abort("size mismatch");
+			return c.json(
+				{
+					error: "size mismatch",
+					code: GRADING_FEEDBACK_AUDIO_ERROR_CODES.SIZE_MISMATCH,
+				},
+				400,
+			);
+		}
+		if (!matchesLibraryAudioMagic(contentType, peeked.head, size)) {
+			await peeked.abort("unsupported audio type");
+			return c.json(
+				{
+					error: "unsupported audio type",
+					code: GRADING_FEEDBACK_AUDIO_ERROR_CODES.UNSUPPORTED_AUDIO_TYPE,
+				},
+				415,
+			);
+		}
+
+		const ext = extensionForFeedbackAudioMime(contentType);
+		const newKey = `grading-feedback-audio/${ctx.orgId}/${loaded.row.id}/${crypto.randomUUID()}.${ext}`;
+		const discardNew = () =>
+			inBackground("discard grading feedback audio object", () =>
+				store.delete(newKey),
+			);
+		try {
+			await store.put(newKey, peeked.stream, { contentType, size });
+		} catch (error) {
+			discardNew();
+			if (error instanceof MediaSizeMismatchError) {
+				return c.json(
+					{
+						error: "size mismatch",
+						code: GRADING_FEEDBACK_AUDIO_ERROR_CODES.SIZE_MISMATCH,
+					},
+					400,
+				);
+			}
+			throw error;
+		}
+
+		const now = deps.now?.() ?? new Date();
+		const publishedGuardSql = isPublished
+			? sql`EXISTS (SELECT 1 FROM ${quizAttempt} qa WHERE qa.id = ${loaded.row.id} AND qa.org_id = ${ctx.orgId} AND qa.status = 'submitted' AND qa.graded_at IS NOT NULL)`
+			: sql`EXISTS (SELECT 1 FROM ${quizAttempt} qa WHERE qa.id = ${loaded.row.id} AND qa.org_id = ${ctx.orgId} AND qa.status = 'submitted' AND qa.graded_at IS NULL)`;
+
+		let savedRow: typeof gradingFeedbackAudioDraft.$inferSelect | undefined;
+		try {
+			if (!oldStaging) {
+				const [insertedRows, rolledBackRows] = await db.batch([
+					db
+						.insert(gradingFeedbackAudioDraft)
+						.values({
+							attemptId: loaded.row.id,
+							orgId: ctx.orgId,
+							action: "replace",
+							audioKey: newKey,
+							audioType: contentType,
+							audioSize: size,
+							durationSec,
+							uploadedAt: now,
+							version: 1,
+							updatedAt: now,
+							updatedBy: ctx.userId,
+						})
+						.onConflictDoNothing()
+						.returning(),
+					db
+						.delete(gradingFeedbackAudioDraft)
+						.where(
+							and(
+								eq(gradingFeedbackAudioDraft.attemptId, loaded.row.id),
+								eq(gradingFeedbackAudioDraft.orgId, ctx.orgId),
+								eq(gradingFeedbackAudioDraft.audioKey, newKey),
+								sql`NOT ${publishedGuardSql}`,
+							),
+						)
+						.returning({ attemptId: gradingFeedbackAudioDraft.attemptId }),
+				]);
+				if (insertedRows.length === 1 && rolledBackRows.length === 0) {
+					savedRow = insertedRows[0];
+				}
+			} else {
+				const updatedRows = await db
+					.update(gradingFeedbackAudioDraft)
+					.set({
+						action: "replace",
+						audioKey: newKey,
+						audioType: contentType,
+						audioSize: size,
+						durationSec,
+						uploadedAt: now,
+						version: oldStaging.version + 1,
+						updatedAt: now,
+						updatedBy: ctx.userId,
+					})
+					.where(
+						and(
+							eq(gradingFeedbackAudioDraft.attemptId, loaded.row.id),
+							eq(gradingFeedbackAudioDraft.orgId, ctx.orgId),
+							eq(gradingFeedbackAudioDraft.version, oldStaging.version),
+							publishedGuardSql,
+						),
+					)
+					.returning();
+				if (updatedRows.length === 1) {
+					savedRow = updatedRows[0];
+				}
+			}
+		} catch (error) {
+			discardNew();
+			throw error;
+		}
+
+		if (!savedRow) {
+			discardNew();
+			const [rereadAttempt] = await db
+				.select({ gradedAt: quizAttempt.gradedAt })
+				.from(quizAttempt)
+				.where(
+					and(
+						eq(quizAttempt.id, loaded.row.id),
+						eq(quizAttempt.orgId, ctx.orgId),
+					),
+				)
+				.limit(1);
+			if (!isPublished && rereadAttempt?.gradedAt !== null) {
+				if (!canPublishGrade(ctx.role)) {
+					return c.json(
+						{
+							error: "grade publish forbidden",
+							code: "GRADE_PUBLISH_FORBIDDEN",
+						},
+						403,
+					);
+				}
+				return c.json(
+					{
+						error: "attempt already published",
+						code: GRADING_FEEDBACK_AUDIO_ERROR_CODES.FEEDBACK_AUDIO_LOCKED_PUBLISHED,
+					},
+					409,
+				);
+			}
+			return c.json(
+				{
+					error: "feedback audio conflict",
+					code: GRADING_FEEDBACK_AUDIO_ERROR_CODES.FEEDBACK_AUDIO_CONFLICT,
+				},
+				409,
+			);
+		}
+
+		if (oldStaging?.audioKey && oldStaging.audioKey !== newKey) {
+			const oldKey = oldStaging.audioKey;
+			inBackground("delete replaced feedback audio draft", () =>
+				store.delete(oldKey),
+			);
+		}
+		return c.json({ draft: toFeedbackAudioDraftView(savedRow) });
+	});
+
+	/**
+	 * DELETE /api/grading/:attemptId/feedback-audio — xoá bản ghi staging hoặc
+	 * đánh dấu gỡ (`action = 'delete'`) khi bài đã công bố (`?scope=effective|draft`).
+	 */
+	routes.delete("/:attemptId/feedback-audio", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		const db = deps.getDb();
+		const loaded = await loadGradableAttempt(
+			db,
+			c.req.param("attemptId"),
+			ctx.orgId,
+		);
+		if ("error" in loaded) return errorResponse(c, loaded.error);
+
+		const isPublished =
+			loaded.row.gradedAt !== null && loaded.row.gradeScores !== null;
+		if (!isPublished && !canReviewGrade(ctx.role)) {
+			return c.json(
+				{ error: "grade review forbidden", code: "GRADE_REVIEW_FORBIDDEN" },
+				403,
+			);
+		}
+		if (isPublished && !canPublishGrade(ctx.role)) {
+			return c.json(
+				{ error: "grade publish forbidden", code: "GRADE_PUBLISH_FORBIDDEN" },
+				403,
+			);
+		}
+
+		const scope = c.req.query("scope") === "draft" ? "draft" : "effective";
+		const store = deps.getMediaStore?.();
+		const oldStaging = await loadFeedbackAudioDraft(
+			db,
+			loaded.row.id,
+			ctx.orgId,
+		);
+		const publishedGuardSql = isPublished
+			? sql`EXISTS (SELECT 1 FROM ${quizAttempt} qa WHERE qa.id = ${loaded.row.id} AND qa.org_id = ${ctx.orgId} AND qa.status = 'submitted' AND qa.graded_at IS NOT NULL)`
+			: sql`EXISTS (SELECT 1 FROM ${quizAttempt} qa WHERE qa.id = ${loaded.row.id} AND qa.org_id = ${ctx.orgId} AND qa.status = 'submitted' AND qa.graded_at IS NULL)`;
+
+		if (
+			!isPublished ||
+			scope === "draft" ||
+			loaded.row.feedbackAudioKey === null
+		) {
+			if (!oldStaging) {
+				return c.json({ draft: null });
+			}
+			const deletedRows = await db
+				.delete(gradingFeedbackAudioDraft)
+				.where(
+					and(
+						eq(gradingFeedbackAudioDraft.attemptId, loaded.row.id),
+						eq(gradingFeedbackAudioDraft.orgId, ctx.orgId),
+						eq(gradingFeedbackAudioDraft.version, oldStaging.version),
+						publishedGuardSql,
+					),
+				)
+				.returning({ audioKey: gradingFeedbackAudioDraft.audioKey });
+			if (deletedRows.length === 0) {
+				const [rereadAttempt] = await db
+					.select({ gradedAt: quizAttempt.gradedAt })
+					.from(quizAttempt)
+					.where(
+						and(
+							eq(quizAttempt.id, loaded.row.id),
+							eq(quizAttempt.orgId, ctx.orgId),
+						),
+					)
+					.limit(1);
+				if (!isPublished && rereadAttempt?.gradedAt !== null) {
+					return c.json(
+						{
+							error: "attempt already published",
+							code: GRADING_FEEDBACK_AUDIO_ERROR_CODES.FEEDBACK_AUDIO_LOCKED_PUBLISHED,
+						},
+						409,
+					);
+				}
+				const rereadDraft = await loadFeedbackAudioDraft(
+					db,
+					loaded.row.id,
+					ctx.orgId,
+				);
+				if (!rereadDraft) {
+					return c.json({ draft: null });
+				}
+				return c.json(
+					{
+						error: "feedback audio conflict",
+						code: GRADING_FEEDBACK_AUDIO_ERROR_CODES.FEEDBACK_AUDIO_CONFLICT,
+					},
+					409,
+				);
+			}
+			const removedKey = deletedRows[0]?.audioKey;
+			if (store && removedKey) {
+				inBackground("delete removed feedback audio draft", () =>
+					store.delete(removedKey),
+				);
+			}
+			return c.json({ draft: null });
+		}
+
+		// Bài đã publish + scope=effective + đang có audio công bố -> stage action='delete'.
+		const now = deps.now?.() ?? new Date();
+		let savedRow: typeof gradingFeedbackAudioDraft.$inferSelect | undefined;
+		if (!oldStaging) {
+			const [insertedRows, rolledBackRows] = await db.batch([
+				db
+					.insert(gradingFeedbackAudioDraft)
+					.values({
+						attemptId: loaded.row.id,
+						orgId: ctx.orgId,
+						action: "delete",
+						audioKey: null,
+						audioType: null,
+						audioSize: null,
+						durationSec: null,
+						uploadedAt: null,
+						version: 1,
+						updatedAt: now,
+						updatedBy: ctx.userId,
+					})
+					.onConflictDoNothing()
+					.returning(),
+				db
+					.delete(gradingFeedbackAudioDraft)
+					.where(
+						and(
+							eq(gradingFeedbackAudioDraft.attemptId, loaded.row.id),
+							eq(gradingFeedbackAudioDraft.orgId, ctx.orgId),
+							eq(gradingFeedbackAudioDraft.action, "delete"),
+							sql`NOT ${publishedGuardSql}`,
+						),
+					)
+					.returning({ attemptId: gradingFeedbackAudioDraft.attemptId }),
+			]);
+			if (insertedRows.length === 1 && rolledBackRows.length === 0) {
+				savedRow = insertedRows[0];
+			}
+		} else {
+			const updatedRows = await db
+				.update(gradingFeedbackAudioDraft)
+				.set({
+					action: "delete",
+					audioKey: null,
+					audioType: null,
+					audioSize: null,
+					durationSec: null,
+					uploadedAt: null,
+					version: oldStaging.version + 1,
+					updatedAt: now,
+					updatedBy: ctx.userId,
+				})
+				.where(
+					and(
+						eq(gradingFeedbackAudioDraft.attemptId, loaded.row.id),
+						eq(gradingFeedbackAudioDraft.orgId, ctx.orgId),
+						eq(gradingFeedbackAudioDraft.version, oldStaging.version),
+						publishedGuardSql,
+					),
+				)
+				.returning();
+			if (updatedRows.length === 1) {
+				savedRow = updatedRows[0];
+			}
+		}
+
+		if (!savedRow) {
+			return c.json(
+				{
+					error: "feedback audio conflict",
+					code: GRADING_FEEDBACK_AUDIO_ERROR_CODES.FEEDBACK_AUDIO_CONFLICT,
+				},
+				409,
+			);
+		}
+		if (store && oldStaging?.audioKey) {
+			const oldKey = oldStaging.audioKey;
+			inBackground(
+				"delete superseded feedback audio draft on delete-mark",
+				() => store.delete(oldKey),
+			);
+		}
+		return c.json({ draft: toFeedbackAudioDraftView(savedRow) });
+	});
+
 	routes.post("/:attemptId/grade", async (c) => {
 		const ctx = c.get("kernelCtx");
 		if (!ctx) return unauthorized(c);
@@ -1948,44 +2753,153 @@ export function gradingRoutes(
 		if (!scores) {
 			return c.json({ error: "invalid scores" }, 400);
 		}
-		const now = new Date();
+		const now = deps.now?.() ?? new Date();
 		const db = deps.getDb();
-		// TOS-33 D4 (kongming advisory 2.2/2.3): CÓ draft → CAS draft TRƯỚC
-		// (`version = ? AND status != 'published'`), rồi `quiz_attempt` với
-		// `(SELECT changes() = 1)` — lệch version thì điểm KHÔNG đụng
-		// `quiz_attempt` (không "409 nhưng vẫn ghi đè"). KHÔNG draft (chấm
-		// tay cũ) → luồng TOS-30 nguyên: quiz_attempt trước, draft đuổi theo.
-		const [draft] = await db
-			.select({ version: aiGradingDraft.version })
-			.from(aiGradingDraft)
-			.where(
-				and(
-					eq(aiGradingDraft.attemptId, loaded.row.id),
-					eq(aiGradingDraft.orgId, ctx.orgId),
-				),
-			)
-			.limit(1);
+		const [[draft], stagingRow] = await Promise.all([
+			db
+				.select({ version: aiGradingDraft.version })
+				.from(aiGradingDraft)
+				.where(
+					and(
+						eq(aiGradingDraft.attemptId, loaded.row.id),
+						eq(aiGradingDraft.orgId, ctx.orgId),
+					),
+				)
+				.limit(1),
+			loadFeedbackAudioDraft(db, loaded.row.id, ctx.orgId),
+		]);
+
+		const requestedAction = body.data.feedbackAudioAction;
+		const audioAction: "keep" | "commit_draft" | "delete" =
+			requestedAction ??
+			(stagingRow?.action === "replace"
+				? "commit_draft"
+				: stagingRow?.action === "delete"
+					? "delete"
+					: "keep");
+
+		if (audioAction === "commit_draft") {
+			if (stagingRow?.action !== "replace" || !stagingRow.audioKey) {
+				return c.json(
+					{
+						error: "feedback audio conflict",
+						code: GRADING_FEEDBACK_AUDIO_ERROR_CODES.FEEDBACK_AUDIO_CONFLICT,
+					},
+					409,
+				);
+			}
+			if (
+				body.data.feedbackAudioVersion !== undefined &&
+				body.data.feedbackAudioVersion !== stagingRow.version
+			) {
+				return c.json(
+					{
+						error: "feedback audio conflict",
+						code: GRADING_FEEDBACK_AUDIO_ERROR_CODES.FEEDBACK_AUDIO_CONFLICT,
+					},
+					409,
+				);
+			}
+		} else if (
+			audioAction === "delete" &&
+			stagingRow?.action === "delete" &&
+			body.data.feedbackAudioVersion !== undefined &&
+			body.data.feedbackAudioVersion !== null &&
+			body.data.feedbackAudioVersion !== stagingRow.version
+		) {
+			return c.json(
+				{
+					error: "feedback audio conflict",
+					code: GRADING_FEEDBACK_AUDIO_ERROR_CODES.FEEDBACK_AUDIO_CONFLICT,
+				},
+				409,
+			);
+		} else if (
+			audioAction === "keep" &&
+			requestedAction === "keep" &&
+			loaded.row.gradedAt === null &&
+			stagingRow !== null
+		) {
+			return c.json(
+				{
+					error: "feedback audio conflict",
+					code: GRADING_FEEDBACK_AUDIO_ERROR_CODES.FEEDBACK_AUDIO_CONFLICT,
+				},
+				409,
+			);
+		}
+
+		const oldPublishedKey = loaded.row.feedbackAudioKey;
+		const effectiveAudioCols =
+			audioAction === "commit_draft" && stagingRow
+				? {
+						feedbackAudioKey: stagingRow.audioKey,
+						feedbackAudioType: stagingRow.audioType,
+						feedbackAudioSize: stagingRow.audioSize,
+						feedbackAudioDurationSec: stagingRow.durationSec,
+						feedbackAudioUploadedAt: stagingRow.uploadedAt,
+					}
+				: audioAction === "delete"
+					? {
+							feedbackAudioKey: null,
+							feedbackAudioType: null,
+							feedbackAudioSize: null,
+							feedbackAudioDurationSec: null,
+							feedbackAudioUploadedAt: null,
+						}
+					: {
+							feedbackAudioKey: loaded.row.feedbackAudioKey,
+							feedbackAudioType: loaded.row.feedbackAudioType,
+							feedbackAudioSize: loaded.row.feedbackAudioSize,
+							feedbackAudioDurationSec: loaded.row.feedbackAudioDurationSec,
+							feedbackAudioUploadedAt: loaded.row.feedbackAudioUploadedAt,
+						};
+
 		const publishInput = {
 			gradeScores: scores,
 			gradeScale: loaded.gradingScale,
 			gradeFeedback: body.data.feedback,
 			gradedAt: now,
+			...(audioAction === "keep" ? {} : effectiveAudioCols),
 		};
+
+		const publishedAudioGuard =
+			oldPublishedKey === null
+				? isNull(quizAttempt.feedbackAudioKey)
+				: eq(quizAttempt.feedbackAudioKey, oldPublishedKey);
+		const publishedAudioGuardSubquery =
+			oldPublishedKey === null
+				? sql`EXISTS (SELECT 1 FROM ${quizAttempt} qa WHERE qa.id = ${loaded.row.id} AND qa.org_id = ${ctx.orgId} AND qa.status = 'submitted' AND qa.feedback_audio_key IS NULL)`
+				: sql`EXISTS (SELECT 1 FROM ${quizAttempt} qa WHERE qa.id = ${loaded.row.id} AND qa.org_id = ${ctx.orgId} AND qa.status = 'submitted' AND qa.feedback_audio_key = ${oldPublishedKey})`;
+		const stagingGuardSql = stagingRow
+			? sql`EXISTS (SELECT 1 FROM ${gradingFeedbackAudioDraft} gfad WHERE gfad.attempt_id = ${loaded.row.id} AND gfad.org_id = ${ctx.orgId} AND gfad.version = ${stagingRow.version} AND gfad.action = ${stagingRow.action})`
+			: sql`NOT EXISTS (SELECT 1 FROM ${gradingFeedbackAudioDraft} gfad WHERE gfad.attempt_id = ${loaded.row.id} AND gfad.org_id = ${ctx.orgId})`;
+
 		const attemptWhere = and(
 			eq(quizAttempt.id, loaded.row.id),
 			eq(quizAttempt.orgId, ctx.orgId),
 			eq(quizAttempt.status, "submitted"),
 		);
-		const noDraftAttemptUpdate = db
-			.update(quizAttempt)
-			.set(publishInput)
-			.where(
-				and(
-					attemptWhere,
-					sql`NOT EXISTS (SELECT 1 FROM ai_grading_draft WHERE attempt_id = ${loaded.row.id} AND version != 1)`,
-				),
-			)
-			.returning({ id: quizAttempt.id });
+
+		const deleteStagingStatement = stagingRow
+			? [
+					db
+						.delete(gradingFeedbackAudioDraft)
+						.where(
+							and(
+								eq(gradingFeedbackAudioDraft.attemptId, loaded.row.id),
+								eq(gradingFeedbackAudioDraft.orgId, ctx.orgId),
+								eq(gradingFeedbackAudioDraft.version, stagingRow.version),
+								sql`(SELECT changes() = 1)`,
+							),
+						)
+						.returning({ attemptId: gradingFeedbackAudioDraft.attemptId }),
+				]
+			: [];
+
+		// BẮT BUỘC: Ở nhánh `draft === null`, `DELETE FROM grading_feedback_audio_draft`
+		// với `(SELECT changes() = 1)` phải đặt TRƯỚC `UPDATE ai_grading_draft` vì
+		// statement catch-up đó có thể trả 0 dòng làm reset `changes()` về 0.
 		const [updated] = draft
 			? await db.batch([
 					db
@@ -2002,26 +2916,33 @@ export function gradingRoutes(
 							and(
 								eq(aiGradingDraft.attemptId, loaded.row.id),
 								eq(aiGradingDraft.orgId, ctx.orgId),
-								// Caller không gửi `version` (chấm bài vừa nộp ở version 1)
-								// mặc định so với version gốc 1 — ngay khi bất kỳ ai đã Lưu
-								// nháp (version ≥ 2), thiếu `version` hoặc gửi version 1
-								// đều trượt CAS → 409 E-011. Khi sửa điểm sau publish, version
-								// tăng theo mỗi lần publish để vẫn giữ CAS giữa các tab.
 								eq(aiGradingDraft.version, body.data.version ?? 1),
+								publishedAudioGuardSubquery,
+								stagingGuardSql,
 							),
 						)
 						.returning({ attemptId: aiGradingDraft.attemptId }),
-					// `changes()` đọc kết quả statement TRƯỚC trong cùng batch —
-					// draft CAS trượt (0 dòng) thì quiz_attempt KHÔNG ghi điểm
-					// (kongming advisory 2.2 + R2; precedent wallet.ts).
 					db
 						.update(quizAttempt)
 						.set(publishInput)
 						.where(and(attemptWhere, sql`(SELECT changes() = 1)`))
 						.returning({ id: quizAttempt.id }),
+					...deleteStagingStatement,
 				])
 			: await db.batch([
-					noDraftAttemptUpdate,
+					db
+						.update(quizAttempt)
+						.set(publishInput)
+						.where(
+							and(
+								attemptWhere,
+								publishedAudioGuard,
+								stagingGuardSql,
+								sql`NOT EXISTS (SELECT 1 FROM ai_grading_draft WHERE attempt_id = ${loaded.row.id} AND version != 1)`,
+							),
+						)
+						.returning({ id: quizAttempt.id }),
+					...deleteStagingStatement,
 					db
 						.update(aiGradingDraft)
 						.set({
@@ -2040,20 +2961,68 @@ export function gradingRoutes(
 							),
 						),
 				]);
-		if (draft && updated.length === 0) {
-			// Draft CAS trượt (lệch version) → 409 E-011,
-			// quiz_attempt KHÔNG đổi (kongming test R2).
-			return c.json(
-				{
-					error: "draft version conflict",
-					code: AI_GRADING_CONFLICT_CODE,
-				},
-				409,
-			);
-		}
-		if (!draft && updated.length === 0) {
-			const raceDraft = await loadAiDraft(db, loaded.row.id, ctx.orgId);
-			if (raceDraft !== null) {
+
+		if (updated.length === 0) {
+			const [[rereadAiDraft], rereadStaging, [rereadAttempt]] =
+				await Promise.all([
+					db
+						.select({ version: aiGradingDraft.version })
+						.from(aiGradingDraft)
+						.where(
+							and(
+								eq(aiGradingDraft.attemptId, loaded.row.id),
+								eq(aiGradingDraft.orgId, ctx.orgId),
+							),
+						)
+						.limit(1),
+					loadFeedbackAudioDraft(db, loaded.row.id, ctx.orgId),
+					db
+						.select({ feedbackAudioKey: quizAttempt.feedbackAudioKey })
+						.from(quizAttempt)
+						.where(
+							and(
+								eq(quizAttempt.id, loaded.row.id),
+								eq(quizAttempt.orgId, ctx.orgId),
+							),
+						)
+						.limit(1),
+				]);
+			if (
+				draft &&
+				rereadAiDraft &&
+				rereadAiDraft.version !== (body.data.version ?? 1)
+			) {
+				return c.json(
+					{
+						error: "draft version conflict",
+						code: AI_GRADING_CONFLICT_CODE,
+					},
+					409,
+				);
+			}
+			if (!draft && rereadAiDraft !== undefined) {
+				return c.json(
+					{
+						error: "draft version conflict",
+						code: AI_GRADING_CONFLICT_CODE,
+					},
+					409,
+				);
+			}
+			if (
+				(rereadAttempt?.feedbackAudioKey ?? null) !== oldPublishedKey ||
+				(rereadStaging?.version ?? null) !== (stagingRow?.version ?? null) ||
+				(rereadStaging?.action ?? null) !== (stagingRow?.action ?? null)
+			) {
+				return c.json(
+					{
+						error: "feedback audio conflict",
+						code: GRADING_FEEDBACK_AUDIO_ERROR_CODES.FEEDBACK_AUDIO_CONFLICT,
+					},
+					409,
+				);
+			}
+			if (draft) {
 				return c.json(
 					{
 						error: "draft version conflict",
@@ -2064,11 +3033,31 @@ export function gradingRoutes(
 			}
 			return errorResponse(c, 409);
 		}
+
+		const store = deps.getMediaStore?.();
+		const newPublishedKey = effectiveAudioCols.feedbackAudioKey;
+		if (store) {
+			const keysToClean = Array.from(
+				new Set(
+					[oldPublishedKey, stagingRow?.audioKey].filter(
+						(k): k is string =>
+							typeof k === "string" && k.length > 0 && k !== newPublishedKey,
+					),
+				),
+			);
+			if (keysToClean.length > 0) {
+				inBackground("cleanup superseded feedback audio on grade publish", () =>
+					Promise.allSettled(keysToClean.map((k) => store.delete(k))),
+				);
+			}
+		}
+
 		const grade = toQuizAttemptGrade({
 			gradeScores: scores,
 			gradeScale: loaded.gradingScale,
 			gradeFeedback: body.data.feedback,
 			gradedAt: now,
+			...effectiveAudioCols,
 		});
 		if (!grade) {
 			return c.json({ error: "grade persistence failed" }, 500);

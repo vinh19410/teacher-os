@@ -28,7 +28,9 @@ import { student } from "./student";
  * R2 `MEDIA`, null = chưa có file. Mỗi lần upload sinh key mới và ghi CAS
  * theo key cũ, nên DB không bao giờ trỏ vào object đang bị ghi đè.
  * `grade_*` là điểm + nhận xét giáo viên chấm bài Writing/Speaking; lưu là
- * ghi đè (học viên thấy ngay).
+ * ghi đè (học viên thấy ngay). `feedback_audio_*` là metadata bản ghi âm
+ * nhận xét đã công bố chính thức cho học viên (bản nháp/chờ cập nhật nằm
+ * riêng ở bảng `grading_feedback_audio_draft`).
  *
  * Phase 10 (#378) thêm tự luyện: `assignmentId` nullable vì attempt
  * `mode='practice'` KHÔNG gắn lượt giao — `testId` trỏ đề trong thư viện
@@ -81,6 +83,13 @@ export const quizAttempt = sqliteTable(
 		gradeScale: text("grade_scale").notNull().default("ielts"),
 		gradeFeedback: text("grade_feedback").notNull().default(""),
 		gradedAt: integer("graded_at", { mode: "timestamp_ms" }),
+		feedbackAudioKey: text("feedback_audio_key"),
+		feedbackAudioType: text("feedback_audio_type"),
+		feedbackAudioSize: integer("feedback_audio_size"),
+		feedbackAudioDurationSec: integer("feedback_audio_duration_sec"),
+		feedbackAudioUploadedAt: integer("feedback_audio_uploaded_at", {
+			mode: "timestamp_ms",
+		}),
 		startedAt: integer("started_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),

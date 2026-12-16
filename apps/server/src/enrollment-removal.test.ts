@@ -425,6 +425,20 @@ describe("DELETE /api/enrollments/:id soft removal & isolation", () => {
 					.body as ReadableStream<Uint8Array>,
 				{ contentType: "audio/webm", size: 3 },
 			);
+			const draftFeedbackKey = "grading-feedback-audio/org-1/qa-draft/fb.m4a";
+			const subFeedbackKey = "grading-feedback-audio/org-1/qa-sub/fb.m4a";
+			await h.media.store.put(
+				draftFeedbackKey,
+				new Response(new Uint8Array([7, 8, 9]))
+					.body as ReadableStream<Uint8Array>,
+				{ contentType: "audio/mp4", size: 3 },
+			);
+			await h.media.store.put(
+				subFeedbackKey,
+				new Response(new Uint8Array([10, 11, 12]))
+					.body as ReadableStream<Uint8Array>,
+				{ contentType: "audio/mp4", size: 3 },
+			);
 			await h.libsql.insert(schema.quizAttempt).values([
 				{
 					id: "qa-draft",
@@ -435,6 +449,9 @@ describe("DELETE /api/enrollments/:id soft removal & isolation", () => {
 					status: "in_progress",
 					questionsSnapshot: "[]",
 					mediaKey: draftKey,
+					feedbackAudioKey: draftFeedbackKey,
+					feedbackAudioType: "audio/mp4",
+					feedbackAudioSize: 3,
 				},
 				{
 					id: "qa-sub",
@@ -445,6 +462,9 @@ describe("DELETE /api/enrollments/:id soft removal & isolation", () => {
 					status: "submitted",
 					questionsSnapshot: "[]",
 					mediaKey: subKey,
+					feedbackAudioKey: subFeedbackKey,
+					feedbackAudioType: "audio/mp4",
+					feedbackAudioSize: 3,
 					submittedAt: new Date("2026-11-28T07:00:00.000Z"),
 				},
 				{
@@ -458,6 +478,19 @@ describe("DELETE /api/enrollments/:id soft removal & isolation", () => {
 					submittedAt: new Date("2026-11-28T07:30:00.000Z"),
 				},
 			]);
+			await h.libsql.insert(schema.gradingFeedbackAudioDraft).values({
+				attemptId: "qa-sub",
+				orgId: "org-1",
+				action: "replace",
+				audioKey: subFeedbackKey,
+				audioType: "audio/mp4",
+				audioSize: 3,
+				durationSec: 2,
+				uploadedAt: new Date("2026-11-28T07:10:00.000Z"),
+				version: 1,
+				updatedAt: new Date("2026-11-28T07:10:00.000Z"),
+				updatedBy: h.teacher.userId,
+			});
 
 			const delRes = await h.call(
 				h.teacher.key,
@@ -499,7 +532,9 @@ describe("DELETE /api/enrollments/:id soft removal & isolation", () => {
 				"qa-sub",
 			]);
 			expect(h.media.objects.has(draftKey)).toBe(false);
+			expect(h.media.objects.has(draftFeedbackKey)).toBe(false);
 			expect(h.media.objects.has(subKey)).toBe(true);
+			expect(h.media.objects.has(subFeedbackKey)).toBe(true);
 
 			const keptTargets = await h.libsql
 				.select()

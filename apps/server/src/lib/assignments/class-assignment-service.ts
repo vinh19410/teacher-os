@@ -20,6 +20,7 @@ import {
 } from "@teacher-os/db/schema/class-assignment";
 import { classSession } from "@teacher-os/db/schema/class-session";
 import { enrollment } from "@teacher-os/db/schema/enrollment";
+import { gradingFeedbackAudioDraft } from "@teacher-os/db/schema/grading-feedback-audio-draft";
 import { lesson } from "@teacher-os/db/schema/lesson";
 import { notificationRecord } from "@teacher-os/db/schema/notification-record";
 import { holidaySessionShift } from "@teacher-os/db/schema/organization-holiday";
@@ -1764,6 +1765,16 @@ export async function recallClassAssignment(
 				),
 			),
 		db
+			.delete(gradingFeedbackAudioDraft)
+			.where(
+				and(
+					eq(gradingFeedbackAudioDraft.orgId, orgId),
+					inArray(gradingFeedbackAudioDraft.attemptId, attemptIdsSubquery),
+					canRecallGuard,
+				),
+			)
+			.returning({ audioKey: gradingFeedbackAudioDraft.audioKey }),
+		db
 			.delete(quizAttempt)
 			.where(
 				and(
@@ -1777,6 +1788,7 @@ export async function recallClassAssignment(
 				id: quizAttempt.id,
 				studentId: quizAttempt.studentId,
 				mediaKey: quizAttempt.mediaKey,
+				feedbackAudioKey: quizAttempt.feedbackAudioKey,
 			}),
 		db
 			.delete(classAssignmentTarget)
@@ -1832,7 +1844,7 @@ export async function recallClassAssignment(
 	]);
 
 	const deletedAssignments =
-		(batchResults[6] as Array<{ id: string }> | undefined) ?? [];
+		(batchResults[7] as Array<{ id: string }> | undefined) ?? [];
 	if (deletedAssignments.length === 0) {
 		const [existing] = await db
 			.select({ id: classAssignment.id })
@@ -1862,16 +1874,33 @@ export async function recallClassAssignment(
 		};
 	}
 
+	const deletedAudioDrafts =
+		(batchResults[2] as Array<{ audioKey: string | null }> | undefined) ?? [];
 	const deletedAttempts =
-		(batchResults[2] as
-			| Array<{ id: string; studentId: string; mediaKey: string | null }>
+		(batchResults[3] as
+			| Array<{
+					id: string;
+					studentId: string;
+					mediaKey: string | null;
+					feedbackAudioKey: string | null;
+			  }>
 			| undefined) ?? [];
 	const deletedDraftCount = deletedAttempts.filter(
 		(row) => !row.studentId.startsWith("demo-student:"),
 	).length;
-	const mediaKeys = deletedAttempts
-		.map((row) => row.mediaKey)
-		.filter((key): key is string => typeof key === "string" && key.length > 0);
+	const mediaKeys = Array.from(
+		new Set(
+			[
+				...deletedAudioDrafts.map((row) => row.audioKey),
+				...deletedAttempts.flatMap((row) => [
+					row.mediaKey,
+					row.feedbackAudioKey,
+				]),
+			].filter(
+				(key): key is string => typeof key === "string" && key.length > 0,
+			),
+		),
+	);
 	const store = deps?.getMediaStore?.();
 	if (store && mediaKeys.length > 0) {
 		const cleanupWork = Promise.allSettled(

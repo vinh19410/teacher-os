@@ -17,18 +17,37 @@ export function toQuizAttemptGrade(row: {
 	gradeScale?: string | null;
 	gradeFeedback: string;
 	gradedAt: Date | null;
+	feedbackAudioKey?: string | null;
+	feedbackAudioType?: string | null;
+	feedbackAudioSize?: number | null;
+	feedbackAudioDurationSec?: number | null;
+	feedbackAudioUploadedAt?: Date | null;
 }): QuizAttemptGrade | null {
 	if (!row.gradeScores || !row.gradedAt) return null;
 	const values = Object.values(row.gradeScores);
 	if (values.length === 0) return null;
 	const scale: GradingScale =
 		row.gradeScale === "communication_100" ? "communication_100" : "ielts";
+	const hasAudio =
+		typeof row.feedbackAudioKey === "string" && row.feedbackAudioKey.length > 0;
 	return {
 		scores: row.gradeScores,
 		band: overallScoreForScale(values, scale),
 		feedback: row.gradeFeedback,
 		gradedAt: row.gradedAt.toISOString(),
 		...(scale === "communication_100" ? { scale } : {}),
+		...(hasAudio
+			? {
+					feedbackAudio: {
+						type: row.feedbackAudioType ?? "",
+						size: row.feedbackAudioSize ?? 0,
+						durationSec: row.feedbackAudioDurationSec ?? null,
+						uploadedAt: row.feedbackAudioUploadedAt
+							? row.feedbackAudioUploadedAt.toISOString()
+							: "",
+					},
+				}
+			: {}),
 	};
 }
 
