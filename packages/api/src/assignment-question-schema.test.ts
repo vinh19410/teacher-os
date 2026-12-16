@@ -9,6 +9,7 @@ import {
 	assignmentQuestionSchema,
 	EXERCISE_AUDIO_ERROR_CODES,
 	EXERCISE_IMAGE_ERROR_CODES,
+	EXERCISE_STATUS_ERROR_CODES,
 	extendedAnswerChoices,
 	isAssignmentImageUrl,
 	isExternalAssignmentImageUrl,
@@ -21,6 +22,7 @@ import {
 	libraryExerciseCreateSchema,
 	libraryExerciseImageGenerateSchema,
 	libraryExerciseImagePatchSchema,
+	libraryExerciseStatusPatchSchema,
 	libraryExerciseUpdateSchema,
 	QUIZ_TYPE_DISPLAY,
 } from "./contracts";
@@ -938,5 +940,32 @@ describe("classify type contracts — bank reuse, column bounds, \\t guard, alts
 				status: "draft",
 			}).success,
 		).toBe(false);
+	});
+});
+
+describe("libraryExerciseStatusPatchSchema", () => {
+	test("accepts draft and ready status values and rejects invalid values or extra fields", () => {
+		expect(
+			libraryExerciseStatusPatchSchema.safeParse({ status: "ready" }).success,
+		).toBe(true);
+		expect(
+			libraryExerciseStatusPatchSchema.safeParse({ status: "draft" }).success,
+		).toBe(true);
+		expect(
+			libraryExerciseStatusPatchSchema.safeParse({ status: "published" })
+				.success,
+		).toBe(false);
+		expect(
+			libraryExerciseStatusPatchSchema.safeParse({
+				status: "ready",
+				extra: true,
+			}).success,
+		).toBe(false);
+		expect(EXERCISE_STATUS_ERROR_CODES.EXERCISE_NOT_READY).toBe(
+			"EXERCISE_NOT_READY",
+		);
+		expect(EXERCISE_STATUS_ERROR_CODES.EXERCISE_REFERENCED_BY_PACK).toBe(
+			"EXERCISE_REFERENCED_BY_PACK",
+		);
 	});
 });

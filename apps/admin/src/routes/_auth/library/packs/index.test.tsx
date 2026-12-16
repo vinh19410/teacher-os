@@ -979,3 +979,235 @@ describe("AdminLibraryPacksRoute — Self Study Reading Illustrations workspace"
 		);
 	});
 });
+
+describe("AdminLibraryPacksRoute — quick publish & unpublish exercises", () => {
+	let container: HTMLDivElement;
+	let root: Root;
+
+	beforeEach(() => {
+		vi.restoreAllMocks();
+		currentSearch = {};
+		navigateMock.mockReset();
+		toastMock.success.mockReset();
+		toastMock.error.mockReset();
+		container = document.createElement("div");
+		document.body.appendChild(container);
+		root = createRoot(container);
+	});
+
+	afterEach(() => {
+		act(() => {
+			root.unmount();
+		});
+		container.remove();
+		vi.unstubAllGlobals();
+	});
+
+	function createClient() {
+		return new QueryClient({
+			defaultOptions: {
+				queries: { staleTime: 60_000, gcTime: 5 * 60_000, retry: false },
+			},
+		});
+	}
+
+	function mount(client: QueryClient) {
+		act(() => {
+			root.render(
+				<QueryClientProvider client={client}>
+					<AdminLibraryPacksRoute />
+				</QueryClientProvider>,
+			);
+		});
+	}
+
+	it("toggles draft -> ready and ready -> draft in cache without refetching packs, and surfaces 409/400 errors with quick edit", async () => {
+		let packsCalls = 0;
+		const draftEx: LibraryExerciseView = {
+			...sampleExercise1,
+			id: "ex-draft",
+			title: "Draft Grammar Exercise",
+			status: "draft",
+		};
+		const readyEx: LibraryExerciseView = {
+			...sampleExercise2,
+			id: "ex-ready-in-pack",
+			title: "Ready In Pack Exercise",
+			status: "ready",
+		};
+		const incompleteDraft: LibraryExerciseView = {
+			...sampleExercise1,
+			id: "ex-incomplete",
+			title: "Incomplete Draft Exercise",
+			status: "draft",
+		};
+
+		const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+			const url = typeof input === "string" ? input : input.toString();
+			const method = (init?.method ?? "GET").toUpperCase();
+			if (url.endsWith("/api/admin/library/packs")) {
+				packsCalls += 1;
+				return Promise.resolve({
+					ok: true,
+					json: async () => ({ packs: [samplePack] }),
+				});
+			}
+			if (url.endsWith("/api/admin/library/exercises")) {
+				return Promise.resolve({
+					ok: true,
+					json: async () => ({
+						exercises: [draftEx, readyEx, incompleteDraft],
+					}),
+				});
+			}
+			if (
+				url.endsWith("/api/admin/library/exercises/ex-draft/status") &&
+				method === "PATCH"
+			) {
+				const parsed = JSON.parse(String(init?.body)) as {
+					status: "draft" | "ready";
+				};
+				return Promise.resolve({
+					ok: true,
+					json: async () => ({
+						exercise: { ...draftEx, status: parsed.status },
+						propagatedCount: 0,
+					}),
+				});
+			}
+			if (
+				url.endsWith("/api/admin/library/exercises/ex-ready-in-pack/status") &&
+				method === "PATCH"
+			) {
+				return Promise.resolve({
+					ok: false,
+					status: 409,
+					json: async () => ({
+						error: "exercise is referenced by a study pack",
+						code: "EXERCISE_REFERENCED_BY_PACK",
+					}),
+				});
+			}
+			if (
+				url.endsWith("/api/admin/library/exercises/ex-incomplete/status") &&
+				method === "PATCH"
+			) {
+				return Promise.resolve({
+					ok: false,
+					status: 400,
+					json: async () => ({
+						error: "answer required when ready",
+						code: "EXERCISE_NOT_READY",
+						issues: [
+							{
+								path: "questions.0.answer",
+								message: "answer required when ready",
+							},
+						],
+					}),
+				});
+			}
+			if (
+				url.endsWith("/api/admin/library/exercises/ex-incomplete") &&
+				method === "GET"
+			) {
+				return Promise.resolve({
+					ok: true,
+					json: async () => ({ exercise: incompleteDraft }),
+				});
+			}
+			return Promise.resolve({ ok: true, json: async () => ({}) });
+		});
+		vi.stubGlobal("fetch", fetchMock);
+
+		const client = createClient();
+		mount(client);
+
+		await waitUntil(() => {
+			expect(container.textContent).toContain("Draft Grammar Exercise");
+		});
+		expect(packsCalls).toBe(1);
+
+		// 1. Draft -> Ready
+		const publishBtns = Array.from(
+			container.querySelectorAll<HTMLButtonElement>("button"),
+		).filter((btn) => btn.textContent?.includes("Đặt Sẵn sàng"));
+		expect(publishBtns).toHaveLength(2);
+		act(() => {
+			publishBtns[0]?.click();
+		});
+
+		await waitUntil(() => {
+			expect(toastMock.success).toHaveBeenCalledWith(
+				"Đã chuyển bài tập sang Sẵn sàng.",
+			);
+			const row = Array.from(container.querySelectorAll("li")).find((li) =>
+				li.textContent?.includes("Draft Grammar Exercise"),
+			);
+			expect(row?.textContent).toContain("Sẵn sàng");
+		});
+		expect(packsCalls).toBe(1);
+
+		// 2. Ready -> Draft on ex-draft succeeds
+		const draftRow = Array.from(container.querySelectorAll("li")).find((li) =>
+			li.textContent?.includes("Draft Grammar Exercise"),
+		);
+		const revertDraftBtn = Array.from(
+			draftRow?.querySelectorAll<HTMLButtonElement>("button") ?? [],
+		).find((btn) => btn.textContent?.includes("Hạ về nháp"));
+		act(() => {
+			revertDraftBtn?.click();
+		});
+		await waitUntil(() => {
+			expect(toastMock.success).toHaveBeenCalledWith(
+				"Đã hạ bài tập về bản nháp.",
+			);
+			const row = Array.from(container.querySelectorAll("li")).find((li) =>
+				li.textContent?.includes("Draft Grammar Exercise"),
+			);
+			expect(row?.textContent).toContain("Nháp");
+		});
+
+		// 3. Ready -> Draft on referenced exercise returns 409 Vietnamese toast
+		const packRow = Array.from(container.querySelectorAll("li")).find((li) =>
+			li.textContent?.includes("Ready In Pack Exercise"),
+		);
+		const packRevertBtn = Array.from(
+			packRow?.querySelectorAll<HTMLButtonElement>("button") ?? [],
+		).find((btn) => btn.textContent?.includes("Hạ về nháp"));
+		act(() => {
+			packRevertBtn?.click();
+		});
+		await waitUntil(() => {
+			expect(toastMock.error).toHaveBeenCalledWith(
+				"Không thể hạ về bản nháp vì bài tập đang nằm trong Self Study Plan.",
+			);
+		});
+
+		// 4. Draft -> Ready on incomplete exercise shows inline alert + opens edit dialog
+		const incompleteRow = Array.from(container.querySelectorAll("li")).find(
+			(li) => li.textContent?.includes("Incomplete Draft Exercise"),
+		);
+		const incompletePublishBtn = Array.from(
+			incompleteRow?.querySelectorAll<HTMLButtonElement>("button") ?? [],
+		).find((btn) => btn.textContent?.includes("Đặt Sẵn sàng"));
+		act(() => {
+			incompletePublishBtn?.click();
+		});
+		await waitUntil(() => {
+			const alertEl = container.querySelector('[role="alert"]');
+			expect(alertEl?.textContent).toContain("Incomplete Draft Exercise");
+			expect(alertEl?.textContent).toContain("Thiếu đáp án cho câu hỏi.");
+		});
+
+		const openEditBtn = Array.from(
+			container.querySelectorAll<HTMLButtonElement>('[role="alert"] button'),
+		).find((btn) => btn.textContent?.includes("Mở chỉnh sửa"));
+		act(() => {
+			openEditBtn?.click();
+		});
+		await waitUntil(() => {
+			expect(container.querySelector('[role="dialog"]')).not.toBeNull();
+		});
+	});
+});

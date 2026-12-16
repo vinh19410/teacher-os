@@ -1,5 +1,6 @@
 import {
 	ASSIGNMENT_ANSWER_CHOICES,
+	ASSIGNMENT_OPTION_BANK_MAX,
 	ASSIGNMENT_PART_TYPES,
 	ASSIGNMENT_PROMPT_ERROR_CODES,
 	ASSIGNMENT_TEST_ERROR_CODES,
@@ -10,15 +11,18 @@ import {
 	type AssignmentTestCreate,
 	type AssignmentTestPartsSet,
 	type AssignmentTestUpdate,
+	allowsOptionBankReuse,
 	answerKindByType,
 	assignmentQuestionSchema,
 	buildAssignmentAudioKey,
 	effectiveAnswerChoices,
+	isImageBasedType,
 	isManagedAssignmentAudioKey,
 	type KernelAssignmentPromptRow,
 	type KernelAssignmentTestPartRow,
 	type KernelAssignmentTestRow,
 	mcqOptionsIssue,
+	optionBankKindFor,
 } from "@teacher-os/api/contracts";
 import {
 	CLASSIFY_COLUMN_MAX,
@@ -32,6 +36,7 @@ import {
 	validateClassifyAlts,
 } from "@teacher-os/api/lib/classify";
 import { isAutoGradableSkill } from "@teacher-os/api/lib/ielts-band";
+import { CLOZE_MARKER_SOURCE } from "@teacher-os/api/lib/infer-question-types";
 import {
 	isLibrarySkill,
 	librarySkillTypes,
@@ -470,6 +475,7 @@ export async function updateAssignmentPrompt(
 			part: assignmentPrompt.part,
 			type: assignmentPrompt.type,
 			genre: assignmentPrompt.genre,
+			title: assignmentPrompt.title,
 			status: assignmentPrompt.status,
 			prompt: assignmentPrompt.prompt,
 			intro: assignmentPrompt.intro,
@@ -971,6 +977,205 @@ export async function updateAssignmentPrompt(
 					status: 400,
 					error: altsError,
 					question: index,
+				};
+			}
+		}
+	}
+
+	if (data.status === "ready" && row.status !== "ready") {
+		if (!(data.title ?? row.title).trim()) {
+			return { ok: false, status: 400, error: "title required when ready" };
+		}
+		if (row.skill === "writing") {
+			if (isEmptyRichText(data.prompt ?? row.prompt)) {
+				return { ok: false, status: 400, error: "prompt required when ready" };
+			}
+		} else if (row.skill === "speaking") {
+			if (row.part === "part2") {
+				if (!(data.cueTopic ?? row.cueTopic).trim()) {
+					return { ok: false, status: 400, error: "cue topic required" };
+				}
+			} else if (isEmptyRichText(data.prompt ?? row.prompt)) {
+				return { ok: false, status: 400, error: "prompt required when ready" };
+			}
+		} else if (row.skill === "reading") {
+			if (isEmptyRichText(data.passage ?? row.passage)) {
+				return { ok: false, status: 400, error: "passage required when ready" };
+			}
+		}
+
+		if (isAutoGradableSkill(row.skill)) {
+			if (effectiveQuestions.length < 1) {
+				return {
+					ok: false,
+					status: 400,
+					error: "at least one question required when ready",
+				};
+			}
+			const effectiveImageUrl = (data.imageUrl ?? row.imageUrl).trim();
+			let needsImage = isImageBasedType(row.skill, effectiveType);
+			for (const [index, question] of effectiveQuestions.entries()) {
+				const qType = question.type ?? effectiveType;
+				if (
+					!question.stem.trim() ||
+					(qType === CLASSIFY_TYPE && isEmptyRichText(question.stem))
+				) {
+					return {
+						ok: false,
+						status: 400,
+						error: "stem required when ready",
+						question: index,
+					};
+				}
+				if (!question.answer.trim()) {
+					return {
+						ok: false,
+						status: 400,
+						error: "answer required when ready",
+						question: index,
+					};
+				}
+				if (
+					qType === "gap" &&
+					question.stem.split(new RegExp(CLOZE_MARKER_SOURCE)).length - 1 !== 1
+				) {
+					return {
+						ok: false,
+						status: 400,
+						error: "gap question requires exactly one blank (____)",
+						question: index,
+					};
+				}
+				const kind = answerKindByType[qType] ?? null;
+				if (kind) {
+					if (mcqOptionsIssue(kind, question.opts)) {
+						return {
+							ok: false,
+							status: 400,
+							error: "invalid mcq options",
+							question: index,
+						};
+					}
+					if (
+						!isLibraryClone &&
+						!effectiveAnswerChoices(kind, question.opts).includes(
+							question.answer,
+						)
+					) {
+						return {
+							ok: false,
+							status: 400,
+							error: "invalid answer choice",
+							question: index,
+						};
+					}
+				}
+				if (isImageBasedType(row.skill, qType)) {
+					needsImage = true;
+					if (question.pin == null) {
+						return {
+							ok: false,
+							status: 400,
+							error: "pin required when ready",
+							question: index,
+						};
+					}
+				}
+			}
+			if (needsImage && !effectiveImageUrl) {
+				return {
+					ok: false,
+					status: 400,
+					error: "imageUrl required when ready",
+				};
+			}
+
+			if (!isLibraryClone && effectiveType !== CLASSIFY_TYPE) {
+				const bankKind = optionBankKindFor(
+					row.skill,
+					effectiveType,
+					effectiveQuestions.map((question) => question.type),
+				);
+				if (bankKind) {
+					const bankQuestions = effectiveQuestions
+						.map((question, index) => ({ question, index }))
+						.filter(
+							({ question }) =>
+								answerKindByType[question.type ?? effectiveType] === bankKind,
+						);
+					const reuseAllowed =
+						bankQuestions.length > 0 &&
+						bankQuestions.every(({ question }) =>
+							allowsOptionBankReuse(question.type ?? effectiveType),
+						);
+					if (
+						effectiveOptionBank.length < CLASSIFY_COLUMN_MIN ||
+						effectiveOptionBank.length > ASSIGNMENT_OPTION_BANK_MAX ||
+						(!reuseAllowed && effectiveOptionBank.length < bankQuestions.length)
+					) {
+						return {
+							ok: false,
+							status: 400,
+							error: reuseAllowed
+								? `bank must have ${CLASSIFY_COLUMN_MIN}–${ASSIGNMENT_OPTION_BANK_MAX} items`
+								: `bank must have ${CLASSIFY_COLUMN_MIN}–${ASSIGNMENT_OPTION_BANK_MAX} items and cover every bankable question`,
+						};
+					}
+					if (
+						!reuseAllowed &&
+						bankQuestions.length > ASSIGNMENT_OPTION_BANK_MAX
+					) {
+						return {
+							ok: false,
+							status: 400,
+							error: `bankable types allow at most ${ASSIGNMENT_OPTION_BANK_MAX} questions`,
+						};
+					}
+					const labels = ASSIGNMENT_ANSWER_CHOICES[bankKind];
+					const used = new Set<string>();
+					for (const { question, index } of bankQuestions) {
+						const labelIndex = labels.indexOf(question.answer as never);
+						if (labelIndex < 0 || labelIndex >= effectiveOptionBank.length) {
+							return {
+								ok: false,
+								status: 400,
+								error: "answer must be a label inside the option bank",
+								question: index,
+							};
+						}
+						if ((question.type ?? effectiveType) === "sentend") {
+							if (used.has(question.answer)) {
+								return {
+									ok: false,
+									status: 400,
+									error: "duplicate answer — each option is used once",
+									question: index,
+								};
+							}
+							used.add(question.answer);
+						}
+					}
+				}
+			}
+
+			const effectiveWriting =
+				data.writing !== undefined
+					? data.writing
+					: row.writingPart
+						? {
+								part: row.writingPart,
+								type: row.writingType ?? "",
+								prompt: row.writingPrompt ?? "",
+							}
+						: null;
+			if (
+				effectiveWriting != null &&
+				isEmptyRichText(effectiveWriting.prompt)
+			) {
+				return {
+					ok: false,
+					status: 400,
+					error: "writing prompt required when ready",
 				};
 			}
 		}

@@ -7718,6 +7718,25 @@ export type LibraryExerciseUpdateInput = z.infer<
 	typeof libraryExerciseUpdateSchema
 >;
 
+export const EXERCISE_STATUS_ERROR_CODES = {
+	EXERCISE_NOT_FOUND: EXERCISE_AUDIO_ERROR_CODES.EXERCISE_NOT_FOUND,
+	EXERCISE_NOT_READY: "EXERCISE_NOT_READY",
+	EXERCISE_AUDIO_REQUIRED: EXERCISE_AUDIO_ERROR_CODES.EXERCISE_AUDIO_REQUIRED,
+	EXERCISE_REFERENCED_BY_PACK: "EXERCISE_REFERENCED_BY_PACK",
+	EXERCISE_CHANGED: EXERCISE_AUDIO_ERROR_CODES.EXERCISE_CHANGED,
+} as const;
+export type ExerciseStatusErrorCode =
+	(typeof EXERCISE_STATUS_ERROR_CODES)[keyof typeof EXERCISE_STATUS_ERROR_CODES];
+
+export const libraryExerciseStatusPatchSchema = z
+	.object({
+		status: z.enum(["draft", "ready"]),
+	})
+	.strict();
+export type LibraryExerciseStatusPatchInput = z.infer<
+	typeof libraryExerciseStatusPatchSchema
+>;
+
 export const assignStudyPackSchema = z
 	.object({
 		packId: z.string().trim().min(1).max(100),
