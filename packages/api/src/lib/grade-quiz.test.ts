@@ -4,6 +4,7 @@ import {
 	assignmentPromptCreateSchema,
 	assignmentTestCreateSchema,
 } from "../contracts";
+import { formatClassifyAnswerDisplay } from "./classify";
 import {
 	canClusterImplicitMcqMany,
 	gradeQuiz,
@@ -713,5 +714,106 @@ describe("gradeQuiz — shadowing type", () => {
 			skippedCount: 0,
 			totalCount: 1,
 		});
+	});
+});
+
+describe("gradeQuiz — classify fixture 4.2 Vowel sounds (po-spec §6.2)", () => {
+	const vowelColumns = ["/eɪ/\tplace", "/ɒ/\thot", "/ɪ/\tquick", "/ʌ/\tup"];
+	const vowelQuestions = [
+		question({ stem: "built", answer: "C", type: "classify" }),
+		question({ stem: "hundreds", answer: "D", type: "classify" }),
+		question({ stem: "long", answer: "B", type: "classify" }),
+		question({ stem: "say", answer: "A", type: "classify" }),
+		question({ stem: "under", answer: "D", type: "classify" }),
+		question({ stem: "space", answer: "A", type: "classify" }),
+		question({ stem: "rock", answer: "B", type: "classify" }),
+		question({ stem: "bridge", answer: "C", type: "classify" }),
+		question({ stem: "lunch", answer: "D", type: "classify" }),
+		question({ stem: "strange", answer: "A", type: "classify" }),
+	];
+
+	test("Scenario A: 7 correct, 2 wrong, 1 skipped with clean column labels", () => {
+		const answers = {
+			"0": "C",
+			"1": "D",
+			"2": "B",
+			"3": "A",
+			"4": "B",
+			"5": "A",
+			"6": "D",
+			"7": "C",
+			"8": "D",
+			"9": "",
+		};
+		const graded = gradeQuiz(vowelQuestions, answers, {
+			promptType: "classify",
+		});
+		expect(graded).toEqual({
+			verdicts: [
+				"correct",
+				"correct",
+				"correct",
+				"correct",
+				"wrong",
+				"correct",
+				"wrong",
+				"correct",
+				"correct",
+				"skipped",
+			],
+			correctCount: 7,
+			wrongCount: 2,
+			skippedCount: 1,
+			totalCount: 10,
+		});
+		expect(formatClassifyAnswerDisplay(answers["4"], vowelColumns)).toBe("/ɒ/");
+		expect(
+			formatClassifyAnswerDisplay(
+				vowelQuestions[4]?.answer ?? null,
+				vowelColumns,
+			),
+		).toBe("/ʌ/");
+		expect(formatClassifyAnswerDisplay(answers["9"], vowelColumns)).toBeNull();
+	});
+
+	test("Scenario B: order-invariant inside columns yields 10/10 correct", () => {
+		const answers = {
+			"0": "C",
+			"1": "D",
+			"2": "B",
+			"3": "A",
+			"4": "D",
+			"5": "A",
+			"6": "B",
+			"7": "C",
+			"8": "D",
+			"9": "A",
+		};
+		const graded = gradeQuiz(vowelQuestions, answers, {
+			promptType: "classify",
+		});
+		expect(graded).toEqual({
+			verdicts: new Array(10).fill("correct"),
+			correctCount: 10,
+			wrongCount: 0,
+			skippedCount: 0,
+			totalCount: 10,
+		});
+	});
+
+	test("Scenario C: accepts alts across multiple valid columns and formats combined display", () => {
+		const multiBank = ["/iː/\tsee", "/aɪ/\tmy"];
+		const multiQuestions = [
+			question({ stem: "either", answer: "A", alts: "B", type: "classify" }),
+		];
+		expect(
+			gradeQuiz(multiQuestions, { "0": "A" }, { promptType: "classify" })
+				.correctCount,
+		).toBe(1);
+		expect(
+			gradeQuiz(multiQuestions, { "0": "B" }, { promptType: "classify" })
+				.correctCount,
+		).toBe(1);
+		expect(formatClassifyAnswerDisplay("A / B", multiBank)).toBe("/iː/ / /aɪ/");
 	});
 });

@@ -11,6 +11,10 @@ import {
 	WRITING_MIN_WORDS,
 } from "@teacher-os/api/contracts";
 import {
+	isClassifyType,
+	parseClassifyColumns,
+} from "@teacher-os/api/lib/classify";
+import {
 	canClusterImplicitMcqMany,
 	resolveAnswerSetGroups,
 	resolveSummaryAnswerKeys,
@@ -38,6 +42,10 @@ import {
 	WordBankCard,
 } from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
 import { AnnotatableTextSurface } from "@teacher-os/ui/components/quiz/annotatable-text-surface";
+import {
+	type ClassifyBoardQuestion,
+	QuizClassifyBoard,
+} from "@teacher-os/ui/components/quiz/classify-board";
 import { EvidencePassageBody } from "@teacher-os/ui/components/quiz/evidence-passage-body";
 import { QuizEssayInput } from "@teacher-os/ui/components/quiz/quiz-essay-input";
 import { QuizInlineInstruction } from "@teacher-os/ui/components/quiz/quiz-inline-instruction";
@@ -110,6 +118,7 @@ export type QuizPaperDetail = Pick<
 	| "optionBank"
 	| "wordBank"
 	| "note"
+	| "groups"
 >;
 
 function isPositionalOnlyBank(
@@ -150,6 +159,7 @@ const NON_INLINE_QUESTION_TYPES = new Set([
 	"mcq_many",
 	"tfng",
 	"ynng",
+	"classify",
 ]);
 
 const REQUIRED_BANK_QUESTION_TYPES = new Set([
@@ -162,6 +172,7 @@ const REQUIRED_BANK_QUESTION_TYPES = new Set([
 	"map",
 	"match2",
 	"match",
+	"classify",
 ]);
 
 const EMPTY_MATCHED_INSTRUCTIONS: ReadonlyMap<string, string> = new Map();
@@ -670,6 +681,8 @@ export function QuizPaper({
 	onSelectEvidenceQuestion,
 	passageEvidenceTargets,
 	transcriptEvidenceTargets,
+	shuffleSeed,
+	perspective,
 }: {
 	detail: QuizPaperDetail;
 	parts: QuizPart[];
@@ -707,6 +720,10 @@ export function QuizPaper({
 	passageEvidenceTargets?: readonly EvidenceHighlightTarget[];
 	/** Targets dẫn chứng cho transcript bài nghe. */
 	transcriptEvidenceTargets?: readonly EvidenceHighlightTarget[];
+	/** Seed ổn định để xáo trộn Word Bank cho dạng bài `classify`. */
+	shuffleSeed?: string;
+	/** Góc nhìn hiển thị cho Review Mode của `classify`. */
+	perspective?: "student" | "teacher";
 }) {
 	const reviewMode = mode === "review";
 	const studyCtx = useStudyAnnotationContext();
@@ -842,10 +859,22 @@ export function QuizPaper({
 		questions.map((question) => question.type),
 		detail.optionBank,
 	);
+	const isClassifyPart = (part: QuizPart): boolean =>
+		isClassifyType(part.typeId) ||
+		(part.questions.length > 0 &&
+			part.questions.every((question) =>
+				isClassifyType(
+					question.type ?? (part.source === "group" ? part.typeId : typeId),
+				),
+			));
+	const allPartsClassify =
+		parts.length > 0 && parts.every((part) => isClassifyPart(part));
 	const showDetailBank =
 		!hasGroupSource &&
 		!hasPartitionedBanks &&
 		bankKind !== undefined &&
+		!isClassifyType(typeId) &&
+		!allPartsClassify &&
 		!isPositionalOnlyBank(detail.optionBank, bankKind);
 	const hasPins = questions.some((question) => question.pin != null);
 	// PinOverlay chỉ khả dụng khi ảnh đề hợp lệ — thiếu ảnh thì câu pin fallback
@@ -1490,11 +1519,44 @@ export function QuizPaper({
 					const partQuestionEvidenceTargets = questionEvidenceTargets.filter(
 						(target) => partQuestionQs.has(target.questionIndex),
 					);
+					const partIsClassify = isClassifyPart(part);
 					const showPartBank =
+						!partIsClassify &&
 						partBankKind !== undefined &&
 						partBankToRender !== undefined &&
 						partBankToRender.length > 0 &&
 						!isPositionalOnlyBank(partBankToRender, partBankKind);
+					const classifyColumns = partIsClassify
+						? parseClassifyColumns(effectivePartBank)
+						: [];
+					const classifyQuestions: ClassifyBoardQuestion[] = partIsClassify
+						? part.questions.map((question) => {
+								const rev = enrichedReview?.[question.q];
+								return {
+									q: question.q,
+									number: question.number,
+									stem: question.stem,
+									...(rev
+										? {
+												key: rev.key,
+												alts: rev.alts,
+												verdict: rev.verdict,
+												explanation: rev.explanation,
+												explanationRefs: rev.explanationRefs,
+												explanationGenerating: rev.explanationGenerating,
+												activeEvidence: rev.activeEvidence,
+												onFocusEvidence: rev.onFocusEvidence,
+												answerLabel: rev.answerLabel,
+												selectedMarkLabel: rev.selectedMarkLabel,
+											}
+										: {}),
+								};
+							})
+						: [];
+					const partShuffleSeed =
+						parts.length > 1
+							? `${shuffleSeed ?? "classify"}:${part.id}`
+							: (shuffleSeed ?? "classify");
 					return (
 						<section
 							key={part.id}
@@ -1582,52 +1644,79 @@ export function QuizPaper({
 										kind={partBankKind}
 									/>
 								))}
-							{parsedInline && (
-								<QuizInlineInstruction
-									parsed={parsedInline}
-									questions={part.questions}
-									choiceRowsByQ={choiceRowsByQ}
-									optionBankByQ={optionBankByQ}
-									answers={answers}
-									onAnswer={onAnswer}
-									currentQuestion={currentQuestion}
+							{partIsClassify ? (
+								<QuizClassifyBoard
 									mode={mode}
-									review={enrichedReview}
+									perspective={perspective}
+									columns={classifyColumns}
+									questions={classifyQuestions}
+									answers={answers}
+									shuffleSeed={partShuffleSeed}
+									disabled={reviewMode}
+									currentQuestion={currentQuestion}
+									onAnswer={onAnswer}
+									onResetPart={() => {
+										for (const question of part.questions) {
+											if ((answers[question.q] ?? "").trim()) {
+												onAnswer(question.q, "");
+											}
+										}
+									}}
+									activeEvidence={activeEvidence}
+									onEvidenceClick={onFocusEvidence}
 								/>
-							)}
-							{remainingUnits.length > 0 && (
-								<div
-									className={cn(
-										"flex flex-col gap-2.5",
-										parsedInline && "mt-2.5",
+							) : (
+								<>
+									{parsedInline && (
+										<QuizInlineInstruction
+											parsed={parsedInline}
+											questions={part.questions}
+											choiceRowsByQ={choiceRowsByQ}
+											optionBankByQ={optionBankByQ}
+											answers={answers}
+											onAnswer={onAnswer}
+											currentQuestion={currentQuestion}
+											mode={mode}
+											review={enrichedReview}
+										/>
 									)}
-								>
-									{remainingUnits.map((unit) =>
-										unit.kind === "mcq_many" ? (
-											<QuizMcqManyCard
-												key={`mcq-many-${unit.questions[0]?.q ?? 0}`}
-												questions={unit.questions}
-												answers={answers}
-												onAnswer={onAnswer}
-												currentQuestion={currentQuestion}
-												mode={mode}
-												review={enrichedReview}
-											/>
-										) : (
-											<QuizQuestionItem
-												key={unit.question.q}
-												question={unit.question}
-												choiceRows={choiceRowsByQ.get(unit.question.q) ?? []}
-												type={unit.effectiveType}
-												answers={answers}
-												onAnswer={onAnswer}
-												current={currentQuestion === unit.question.q}
-												mode={mode}
-												review={enrichedReview?.[unit.question.q]}
-											/>
-										),
+									{remainingUnits.length > 0 && (
+										<div
+											className={cn(
+												"flex flex-col gap-2.5",
+												parsedInline && "mt-2.5",
+											)}
+										>
+											{remainingUnits.map((unit) =>
+												unit.kind === "mcq_many" ? (
+													<QuizMcqManyCard
+														key={`mcq-many-${unit.questions[0]?.q ?? 0}`}
+														questions={unit.questions}
+														answers={answers}
+														onAnswer={onAnswer}
+														currentQuestion={currentQuestion}
+														mode={mode}
+														review={enrichedReview}
+													/>
+												) : (
+													<QuizQuestionItem
+														key={unit.question.q}
+														question={unit.question}
+														choiceRows={
+															choiceRowsByQ.get(unit.question.q) ?? []
+														}
+														type={unit.effectiveType}
+														answers={answers}
+														onAnswer={onAnswer}
+														current={currentQuestion === unit.question.q}
+														mode={mode}
+														review={enrichedReview?.[unit.question.q]}
+													/>
+												),
+											)}
+										</div>
 									)}
-								</div>
+								</>
 							)}
 						</section>
 					);

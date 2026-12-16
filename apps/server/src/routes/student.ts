@@ -31,7 +31,6 @@ import {
 	type StudentOrgItem,
 	type StudentOverview,
 	type StudentQuizDetail,
-	type StudentQuizGroup,
 	type StudentScheduleLesson,
 	type StudentScheduleResponse,
 	type StudentSessionDetailResponse,
@@ -39,9 +38,13 @@ import {
 	type StudentZoomJoinResponse,
 	sanitizeStudentDisplayTitle,
 	studentOnboardingStructureSchema,
-	studentQuizGroupSchema,
 	validateOnboardingConsistency,
 } from "@teacher-os/api/contracts";
+import {
+	CLASSIFY_TYPE,
+	hasClassifyQuestion,
+	isClassifyQuiz,
+} from "@teacher-os/api/lib/classify";
 import { essayToPlain } from "@teacher-os/api/lib/essay-plain";
 import {
 	gradeQuiz,
@@ -139,7 +142,13 @@ import {
 	scheduleAttemptExplanations,
 } from "../lib/quiz-explanation/service";
 import { toQuizAttemptGrade } from "../lib/quiz-grade";
-import { parseStudentQuizGroups } from "../lib/quiz-review";
+import {
+	applyOptionBankSnapshot,
+	buildPromptOptionBankSnapshot,
+	buildQuizReviewItems,
+	createOptionBankResolver,
+	parseStudentQuizGroups,
+} from "../lib/quiz-review";
 import type { RecordingStore } from "../lib/recording-store";
 import { recordingVideoResponse } from "../lib/recording-video-response";
 import { loadClassCurriculumSummary } from "../lib/session-curriculum-materials";
@@ -2641,16 +2650,16 @@ export function studentRoutes(deps: StudentRouteDeps) {
 		);
 
 		const effectiveTypes = inferQuestionTypes(questions, prompt.type);
-		const promptGroups: StudentQuizGroup[] = (() => {
-			if (!prompt.groups) return [];
-			try {
-				const parsed: unknown = JSON.parse(prompt.groups);
-				const checked = studentQuizGroupSchema.array().safeParse(parsed);
-				return checked.success ? checked.data : [];
-			} catch {
-				return [];
-			}
-		})();
+		const liveGroups = parseStudentQuizGroups(prompt.groups);
+		const liveOptionBank = parseQuizOptionBank(prompt.optionBank);
+		const resolvedBanks = attempt
+			? applyOptionBankSnapshot(
+					liveOptionBank,
+					liveGroups,
+					attempt.optionBankSnapshot,
+				)
+			: { optionBank: liveOptionBank, groups: liveGroups };
+		const promptGroups = resolvedBanks.groups;
 
 		const wordBank =
 			prompt.skill === "speaking"
@@ -2685,7 +2694,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			audioName: prompt.audioName,
 			...(prompt.audioUrl || prompt.audioKey ? { hasAudio: true } : {}),
 			imageUrl: prompt.imageUrl,
-			optionBank: parseQuizOptionBank(prompt.optionBank),
+			optionBank: resolvedBanks.optionBank,
 			...(wordBank.length > 0 ? { wordBank } : {}),
 			// Speaking (#305) không có đáp án — "Hướng dẫn thêm" là hướng dẫn
 			// cho học viên. Skill khác giữ kín note tới sau khi nộp (RT#6).
@@ -2855,7 +2864,11 @@ export function studentRoutes(deps: StudentRouteDeps) {
 		}
 
 		const [prompt] = await db
-			.select({ questions: assignmentPrompt.questions })
+			.select({
+				questions: assignmentPrompt.questions,
+				optionBank: assignmentPrompt.optionBank,
+				groups: assignmentPrompt.groups,
+			})
 			.from(assignmentPrompt)
 			.where(
 				and(
@@ -2866,6 +2879,11 @@ export function studentRoutes(deps: StudentRouteDeps) {
 		if (!prompt) {
 			return c.json({ error: "assignment not found" }, 404);
 		}
+
+		const optionBankSnapshot = buildPromptOptionBankSnapshot(
+			parseQuizOptionBank(prompt.optionBank),
+			parseStudentQuizGroups(prompt.groups),
+		);
 
 		const attemptId = crypto.randomUUID();
 		try {
@@ -2878,6 +2896,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 				questionsSnapshot: JSON.stringify(
 					parseQuizQuestions(prompt.questions, target.promptId),
 				),
+				optionBankSnapshot,
 				answers: "{}",
 				startedAt: getNow(),
 			});
@@ -3622,6 +3641,8 @@ export function studentRoutes(deps: StudentRouteDeps) {
 						audioUrl: assignmentPrompt.audioUrl,
 						audioKey: assignmentPrompt.audioKey,
 						transcript: assignmentPrompt.transcript,
+						optionBank: assignmentPrompt.optionBank,
+						groups: assignmentPrompt.groups,
 					})
 					.from(assignmentTest)
 					.leftJoin(
@@ -3658,6 +3679,8 @@ export function studentRoutes(deps: StudentRouteDeps) {
 						audioUrl: assignmentPrompt.audioUrl,
 						audioKey: assignmentPrompt.audioKey,
 						transcript: assignmentPrompt.transcript,
+						optionBank: assignmentPrompt.optionBank,
+						groups: assignmentPrompt.groups,
 						writingPart: assignmentPrompt.writingPart,
 						writingType: assignmentPrompt.writingType,
 						writingPrompt: assignmentPrompt.writingPrompt,
@@ -3698,11 +3721,17 @@ export function studentRoutes(deps: StudentRouteDeps) {
 		const grade = gradeQuiz(questions, answers, {
 			promptType: gradingPromptType,
 		});
+		const resolvedBanks = applyOptionBankSnapshot(
+			parseQuizOptionBank(header[0]?.optionBank ?? "[]"),
+			parseStudentQuizGroups(header[0]?.groups),
+			attempt.optionBankSnapshot,
+		);
 		return {
 			attempt,
 			questions,
 			answers,
 			grade,
+			resolvedBanks,
 			classId:
 				attempt.mode !== "practice" &&
 				header[0] &&
@@ -3875,6 +3904,11 @@ export function studentRoutes(deps: StudentRouteDeps) {
 		const summaryKeys = resolveSummaryAnswerKeys(questions, {
 			promptType: gradingPromptType,
 		});
+		const detailPromptType = attempt.mode === "practice" ? "" : promptType;
+		const effectiveTypes = inferQuestionTypes(questions, detailPromptType);
+		const resolveOptionBankForQuestion = createOptionBankResolver(
+			loaded.resolvedBanks,
+		);
 		const essayTask = essayTaskOf({ skill, part, writing });
 		const essayView = essayTask ? essayToPlain(attempt.essay) : null;
 		const summary: QuizAttemptSummary = {
@@ -3890,13 +3924,14 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			totalCount: grade.totalCount,
 			startedAt: attempt.startedAt.toISOString(),
 			submittedAt: attempt.submittedAt ? attempt.submittedAt.toISOString() : "",
-			items: questions.map((question, index) => {
-				const given = answers[String(index)];
-				return {
-					verdict: grade.verdicts[index] ?? "skipped",
-					key: summaryKeys[index] ?? question.answer,
-					answer: given !== undefined && given.trim().length > 0 ? given : null,
-				};
+			items: buildQuizReviewItems({
+				questions,
+				answers,
+				verdicts: grade.verdicts,
+				summaryKeys,
+				effectiveTypes,
+				fallbackType: detailPromptType,
+				resolveOptionBankForQuestion,
 			}),
 			// Bài Writing lộ kèm số từ ở summary (#304); đề khác luôn null.
 			essay: essayView ? essayView.text : null,
@@ -3906,6 +3941,8 @@ export function studentRoutes(deps: StudentRouteDeps) {
 		};
 		if (isShadowingQuiz(questions, gradingPromptType)) {
 			summary.type = "shadowing";
+		} else if (isClassifyQuiz(questions, gradingPromptType)) {
+			summary.type = CLASSIFY_TYPE;
 		}
 		// Tự luyện (phase 10): CHỈ thêm cặp key khi là attempt practice —
 		// bundle cũ (strict) không vỡ với attempt assignment.
@@ -4001,6 +4038,14 @@ export function studentRoutes(deps: StudentRouteDeps) {
 		const detailEssayView = detailEssayTask
 			? essayToPlain(attempt.essay)
 			: null;
+		const gradingPromptType =
+			attempt.mode === "practice" ? undefined : promptType || undefined;
+		const pureShadowing = isShadowingQuiz(questions, gradingPromptType);
+		const pureClassify =
+			!pureShadowing && isClassifyQuiz(questions, gradingPromptType);
+		const containsClassify =
+			hasClassifyQuestion(questions, gradingPromptType) ||
+			effectiveTypes.includes(CLASSIFY_TYPE);
 		const detail: QuizAttemptDetail = {
 			id: attempt.id,
 			// Tự luyện không có lượt giao — chuỗi rỗng; cặp practice/testId bên
@@ -4019,15 +4064,22 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			essay: detailEssayView ? detailEssayView.text : null,
 			skill,
 			media: skill === "speaking" ? toQuizAttemptMedia(attempt) : null,
-			...(isShadowingQuiz(
-				questions,
-				attempt.mode === "practice" ? undefined : promptType,
-			)
+			...(pureShadowing
 				? { type: "shadowing" }
-				: {}),
+				: pureClassify
+					? { type: CLASSIFY_TYPE }
+					: {}),
 			...(hasAudio ? { hasAudio: true } : {}),
 			...(transcript ? { transcript } : {}),
 			...(writing ? { writing } : {}),
+			...(containsClassify
+				? {
+						optionBank: loaded.resolvedBanks.optionBank,
+						...(loaded.resolvedBanks.groups.length > 0
+							? { groups: loaded.resolvedBanks.groups }
+							: {}),
+					}
+				: {}),
 			...(explanationResult.explanationStatus
 				? { explanationStatus: explanationResult.explanationStatus }
 				: {}),

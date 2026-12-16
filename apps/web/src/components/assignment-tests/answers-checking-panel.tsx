@@ -1,4 +1,10 @@
 import type { AssignmentQuestion } from "@teacher-os/api/contracts";
+import {
+	formatClassifyAnswerDisplay,
+	isClassifyType,
+} from "@teacher-os/api/lib/classify";
+import { ALT_SEPARATOR } from "@teacher-os/api/lib/grade-quiz";
+import { htmlToPlainText } from "@teacher-os/api/rich-text";
 import { useMemo, useState } from "react";
 import { kindOf } from "@/components/assignments/assignment-presets";
 import { Button } from "@/components/ui/button";
@@ -41,6 +47,8 @@ export interface AnswersPanelSlot {
 	qStart: number;
 	/** kindOf(prompt.type ?? genre) — quyết định chuẩn hóa đáp án. */
 	kind: TestAnswerKind;
+	type?: string;
+	optionBank?: string[];
 	questions: AssignmentQuestion[];
 }
 
@@ -125,6 +133,38 @@ export function AnswersCheckingPanel({
 		(sum, change) => sum + change.numbers.length,
 		0,
 	);
+	const classifyCellInfoByNumber = useMemo(() => {
+		const map = new Map<
+			number,
+			{ stem: string; displayAnswer: string | null }
+		>();
+		for (const slot of slots) {
+			const bank = slot.optionBank ?? [];
+			for (const [offset, question] of slot.questions.entries()) {
+				const qType = question.type ?? slot.type;
+				if (!isClassifyType(qType)) continue;
+				const number = slot.qStart + offset;
+				const rawAnswer = question.answer.trim();
+				const combined = [
+					rawAnswer,
+					...question.alts
+						.split(ALT_SEPARATOR)
+						.map((part) => part.trim())
+						.filter(Boolean),
+				]
+					.filter(Boolean)
+					.join(ALT_SEPARATOR);
+				const displayAnswer = combined
+					? (formatClassifyAnswerDisplay(combined, bank) ?? combined)
+					: null;
+				map.set(number, {
+					stem: htmlToPlainText(question.stem).trim(),
+					displayAnswer,
+				});
+			}
+		}
+		return map;
+	}, [slots]);
 
 	async function handleApply() {
 		if (
@@ -168,7 +208,11 @@ export function AnswersCheckingPanel({
 				) : (
 					<div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-5">
 						{cells.map((cell) => (
-							<AnswerCellView key={cell.number} cell={cell} />
+							<AnswerCellView
+								key={cell.number}
+								cell={cell}
+								classifyInfo={classifyCellInfoByNumber.get(cell.number)}
+							/>
 						))}
 					</div>
 				)}
@@ -273,9 +317,47 @@ export function AnswersCheckingPanel({
 	);
 }
 
-function AnswerCellView({ cell }: { cell: TestAnswerCell }) {
+function AnswerCellView({
+	cell,
+	classifyInfo,
+}: {
+	cell: TestAnswerCell;
+	classifyInfo?: { stem: string; displayAnswer: string | null };
+}) {
 	const answered = cell.answer.trim().length > 0;
 	const full = cell.alts ? `${cell.answer} / ${cell.alts}` : cell.answer;
+	if (classifyInfo) {
+		const display = classifyInfo.displayAnswer ?? full;
+		return (
+			<div
+				title={
+					answered
+						? `${classifyInfo.stem} → ${display}`
+						: `${classifyInfo.stem} — Chưa có đáp án`
+				}
+				className={`flex flex-col gap-0.5 rounded-md border px-2 py-1.5 ${
+					answered ? "border-border" : "border-primary/40 bg-accent"
+				}`}
+			>
+				<span className="flex items-center justify-between gap-1">
+					<span className="font-mono text-xs">Q{cell.number}</span>
+					<span className="text-[10px] text-muted-foreground">Phân loại</span>
+				</span>
+				{classifyInfo.stem && (
+					<span className="truncate font-medium font-sans text-foreground text-xs">
+						{classifyInfo.stem}
+					</span>
+				)}
+				<span className="truncate font-sans text-xs">
+					{answered ? (
+						display
+					) : (
+						<span className="text-primary">Chưa có đáp án</span>
+					)}
+				</span>
+			</div>
+		);
+	}
 	return (
 		<div
 			title={answered ? full : "Chưa có đáp án"}

@@ -1,4 +1,5 @@
 import type { LibraryPartInput, LibrarySkill } from "../library-contracts";
+import { CLASSIFY_TYPE } from "./classify";
 import { inferQuestionTypes } from "./infer-question-types";
 import type { QuizPart } from "./quiz-parts";
 import { buildQuizParts } from "./quiz-parts";
@@ -142,7 +143,9 @@ export function libraryPartToQuizView(
 		const flags: UnsupportedGroupFlag[] = [];
 		if (group.answersInline) flags.push("answersInline");
 		if (group.splitContent) flags.push("splitContent");
-		if (group.dragDrop) flags.push("dragDrop");
+		if (group.dragDrop && group.type !== CLASSIFY_TYPE) {
+			flags.push("dragDrop");
+		}
 		if (flags.length > 0) {
 			unsupportedGroupFlags.push({ groupLabel: label, flags });
 		}

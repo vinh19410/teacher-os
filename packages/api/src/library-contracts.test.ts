@@ -647,8 +647,8 @@ describe("library question groups", () => {
 	});
 });
 
-describe("Issue #762 — 15 IELTS Reading types & validation rules", () => {
-	test("LIBRARY_READING_TYPES gồm đúng 15 dạng bắt đầu từ tfng và loại bỏ note/tablecomp/flowchart", () => {
+describe("Issue #762 — 16 IELTS Reading types & validation rules", () => {
+	test("LIBRARY_READING_TYPES gồm đúng 16 dạng bắt đầu từ tfng và loại bỏ note/tablecomp/flowchart", () => {
 		expect(LIBRARY_READING_TYPES).toEqual([
 			"tfng",
 			"summary",
@@ -665,13 +665,15 @@ describe("Issue #762 — 15 IELTS Reading types & validation rules", () => {
 			"shortans",
 			"diagram",
 			"matching",
+			"classify",
 		]);
-		expect(LIBRARY_READING_TYPES).toHaveLength(15);
+		expect(LIBRARY_READING_TYPES).toHaveLength(16);
 		expect(librarySkillTypes("reading")).toEqual(LIBRARY_READING_TYPES);
 		expect(librarySkillTypes("listening")).toEqual(LIBRARY_LISTENING_TYPES);
 		expect(librarySkillTypes("listening")).toEqual([
 			"form",
 			"mcq1",
+			"classify",
 			"map",
 			"match2",
 			"mcq3",
@@ -1633,5 +1635,107 @@ describe("Extended IELTS Listening library types & rules", () => {
 				}),
 			),
 		).toEqual([]);
+	});
+});
+
+describe("Library classify validation — pure part & mixed groups", () => {
+	test("supports classify in reading & listening, enforces 2..8 cap, rejects leading tab, duplicates, and invalid alts", () => {
+		expect(isLibraryBankableType("reading", "classify")).toBe(true);
+		expect(isLibraryBankableType("listening", "classify")).toBe(true);
+		expect(libraryOptionBankKindFor("reading", "classify", [])).toBe("letter");
+		expect(libraryOptionBankKindFor("listening", "classify", [])).toBe(
+			"letter",
+		);
+
+		const readyClassify = libraryPartUpsertSchema.parse(
+			listeningPart({
+				type: "classify",
+				optionBank: ["/eɪ/\tplace", "/ɒ/\thot", "/ɪ/\tquick", "/ʌ/\tup"],
+				questions: [
+					{ stem: "say", answer: "A", alts: "" },
+					{ stem: "space", answer: "A", alts: "" },
+					{ stem: "strange", answer: "A", alts: "" },
+					{ stem: "long", answer: "B", alts: "" },
+					{ stem: "rock", answer: "B", alts: "" },
+					{ stem: "built", answer: "C", alts: "" },
+					{ stem: "bridge", answer: "C", alts: "" },
+					{ stem: "hundreds", answer: "D", alts: "" },
+					{ stem: "under", answer: "D", alts: "" },
+					{ stem: "lunch", answer: "D", alts: "A" },
+				],
+			}),
+		);
+		expect(validatePartForReady("listening", readyClassify)).toEqual([]);
+
+		// Mixed groups [tfng + classify] inside one reading part
+		const mixedGrouped = libraryPartUpsertSchema.parse(
+			readingPart({
+				type: "tfng",
+				questions: [
+					{ stem: "Statement 1", answer: "TRUE", alts: "", type: "tfng" },
+					{ stem: "word 1", answer: "A", alts: "", type: "classify" },
+					{ stem: "word 2", answer: "B", alts: "A", type: "classify" },
+				],
+				groups: [
+					{
+						id: "g1",
+						type: "tfng",
+						instruction: "TFNG",
+						startIndex: 0,
+						count: 1,
+						optionBank: [],
+						answersInline: false,
+						splitContent: false,
+						dragDrop: false,
+					},
+					{
+						id: "g2",
+						type: "classify",
+						instruction: "Classify",
+						startIndex: 1,
+						count: 2,
+						optionBank: ["Pros\tbenefit", "Cons\trisk"],
+						answersInline: false,
+						splitContent: false,
+						dragDrop: false,
+					},
+				],
+			}),
+		);
+		expect(validatePartForReady("reading", mixedGrouped)).toEqual([]);
+
+		// >8 columns rejected at upsert schema level even for draft
+		expect(
+			libraryPartUpsertSchema.safeParse(
+				readingPart({
+					type: "classify",
+					optionBank: Array.from({ length: 9 }, (_, i) => `Col ${i + 1}`),
+					questions: [{ stem: "w", answer: "A", alts: "" }],
+				}),
+			).success,
+		).toBe(false);
+
+		// Leading tab rejected before trim
+		expect(
+			libraryPartUpsertSchema.safeParse(
+				readingPart({
+					type: "classify",
+					optionBank: ["\tplace", "Col B"],
+					questions: [{ stem: "w", answer: "A", alts: "" }],
+				}),
+			).success,
+		).toBe(false);
+
+		// Duplicate NFC column title and invalid alts caught by validatePartForReady
+		const dupAndBadAlt = libraryPartUpsertSchema.parse(
+			readingPart({
+				type: "classify",
+				optionBank: ["Noun", "noun"],
+				questions: [{ stem: "work", answer: "A", alts: "A" }],
+			}),
+		);
+		const issues = validatePartForReady("reading", dupAndBadAlt);
+		expect(issues.some((i) => i.path === "optionBank.1")).toBe(true);
+		expect(issues.some((i) => i.path === "questions.0.alts")).toBe(true);
 	});
 });

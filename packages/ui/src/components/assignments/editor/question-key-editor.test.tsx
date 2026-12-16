@@ -784,4 +784,73 @@ describe("QuestionKeyEditor — Wave 2A (mcq_many & libraryReadingMode)", () => 
 		}) as HTMLSelectElement;
 		expect(fallbackSelect.options.length).toBeGreaterThan(1);
 	});
+
+	it("renders ClassifyBoardEditor instead of OptionBankEditor/AnswerKeyGrid when typeId is classify and honors view", () => {
+		const onItemsChange = vi.fn();
+		const onBankChange = vi.fn();
+		const { container, getByTestId, queryByText, rerender } = render(
+			<QuestionKeyEditor
+				{...base}
+				skill="listening"
+				partId="s1"
+				typeId="classify"
+				intro="<p>Listen to Track 1.1</p>"
+				optionBank={["/eɪ/\tplace", "/ɒ/\thot"]}
+				items={[
+					{ stem: "say", answer: "A", alts: "", opts: null, pin: null },
+					{ stem: "long", answer: "B", alts: "", opts: null, pin: null },
+				]}
+				onItemsChange={onItemsChange}
+				onBankChange={onBankChange}
+				view="all"
+			/>,
+		);
+
+		expect(getByTestId("classify-editor")).toBeTruthy();
+		expect(queryByText("Ngân hàng lựa chọn")).toBeNull();
+		expect(queryByText("Thêm key hàng loạt")).toBeNull();
+		expect(queryByText("Thêm câu")).toBeNull();
+		expect(container.textContent).toContain("Chèn câu lệnh chuẩn");
+
+		rerender(
+			<QuestionKeyEditor
+				{...base}
+				skill="listening"
+				partId="s1"
+				typeId="classify"
+				intro="<p>Listen to Track 1.1</p>"
+				optionBank={["/eɪ/\tplace", "/ɒ/\thot"]}
+				items={[
+					{ stem: "say", answer: "A", alts: "", opts: null, pin: null },
+					{ stem: "long", answer: "B", alts: "", opts: null, pin: null },
+				]}
+				onItemsChange={onItemsChange}
+				onBankChange={onBankChange}
+				view="intro"
+			/>,
+		);
+		const editorHiddenWrapper = getByTestId("classify-editor").parentElement;
+		expect(editorHiddenWrapper?.hasAttribute("hidden")).toBe(true);
+
+		rerender(
+			<QuestionKeyEditor
+				{...base}
+				skill="listening"
+				partId="s1"
+				typeId="classify"
+				intro="<p>Listen to Track 1.1</p>"
+				optionBank={["/eɪ/\tplace", "/ɒ/\thot"]}
+				items={[
+					{ stem: "say", answer: "A", alts: "", opts: null, pin: null },
+					{ stem: "long", answer: "B", alts: "", opts: null, pin: null },
+				]}
+				onItemsChange={onItemsChange}
+				onBankChange={onBankChange}
+				view="questions"
+			/>,
+		);
+		expect(
+			getByTestId("classify-editor").parentElement?.hasAttribute("hidden"),
+		).toBe(false);
+	});
 });

@@ -5,6 +5,7 @@ import {
 	QUIZ_ESSAY_MAX,
 	WRITING_MIN_WORDS,
 } from "@teacher-os/api/contracts";
+import { hasClassifyQuestion } from "@teacher-os/api/lib/classify";
 import {
 	buildQuizPartsFromGroups,
 	isAnsweredValue,
@@ -395,6 +396,8 @@ export function QuizTakeView({
 	const isSpeaking = detail?.skill === "speaking";
 	const isShadowing =
 		detail !== null && isShadowingQuiz(detail.questions, detail.type);
+	const hasClassify =
+		detail !== null && hasClassifyQuestion(detail.questions, detail.type);
 	const hybridWriting = detail?.writing ?? null;
 	const hasHybridWriting = hybridWriting !== null;
 
@@ -1125,6 +1128,7 @@ export function QuizTakeView({
 						answers={answers}
 						onAnswer={handleAnswer}
 						currentQuestion={currentQuestion}
+						shuffleSeed={attemptId ?? detail.assignmentId}
 						hidePassage
 						audioSrc={audioSrc}
 						audioLoading={audioLoading}
@@ -1141,13 +1145,16 @@ export function QuizTakeView({
 		</div>
 	) : (
 		<>
-			<main className="mx-auto w-full max-w-[720px] flex-1 px-4 py-6">
+			<main
+				className={`mx-auto w-full flex-1 px-4 py-6 ${hasClassify ? "max-w-[960px]" : "max-w-[720px]"}`}
+			>
 				<QuizPaper
 					detail={detail}
 					parts={parts}
 					answers={answers}
 					onAnswer={handleAnswer}
 					currentQuestion={currentQuestion}
+					shuffleSeed={attemptId ?? detail.assignmentId}
 					audioSrc={audioSrc}
 					audioLoading={audioLoading}
 					audioError={audioError}

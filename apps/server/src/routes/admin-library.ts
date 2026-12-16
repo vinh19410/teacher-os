@@ -2268,7 +2268,7 @@ export function adminLibraryRoutes(deps: AdminLibraryDeps) {
 					: {}),
 			};
 
-			const promptAttemptGuardSql = sql`((${assignmentPrompt.type} = ${body.data.type} AND ${assignmentPrompt.groups} = ${serializedGroups}) OR NOT EXISTS (
+			const promptAttemptGuardSql = sql`((${assignmentPrompt.type} = ${body.data.type} AND ${assignmentPrompt.groups} = ${serializedGroups} AND ${assignmentPrompt.optionBank} = ${serializedOptionBank}) OR NOT EXISTS (
 				SELECT 1 FROM ${classAssignment} ca
 				INNER JOIN ${quizAttempt} qa ON qa.assignment_id = ca.id
 				WHERE ca.prompt_id = ${assignmentPrompt.id}

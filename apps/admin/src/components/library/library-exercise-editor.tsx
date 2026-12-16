@@ -15,6 +15,11 @@ import {
 	quizTypeDisplay,
 	STUDY_PACK_LEVELS,
 } from "@teacher-os/api/contracts";
+import {
+	CLASSIFY_COLUMN_MAX,
+	hasLeadingEmptyClassifyTitle,
+	isClassifyType,
+} from "@teacher-os/api/lib/classify";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
 import {
 	emptyItem,
@@ -318,7 +323,10 @@ export function LibraryExerciseEditor({
 	const allowedTypesForGrid = useMemo(
 		() =>
 			allowedTypes.filter(
-				(typeId) => typeId !== "mcq_many" && typeId !== "shadowing",
+				(typeId) =>
+					typeId !== "mcq_many" &&
+					typeId !== "shadowing" &&
+					typeId !== "classify",
 			),
 		[allowedTypes],
 	);
@@ -388,6 +396,8 @@ export function LibraryExerciseEditor({
 			return;
 		}
 		const prevType = draft.type;
+		const crossingClassify =
+			isClassifyType(prevType) !== isClassifyType(nextType);
 		const nextTemplate = emptyItem(nextType);
 		const isNextMcq =
 			nextType === "mcq" ||
@@ -397,6 +407,7 @@ export function LibraryExerciseEditor({
 		setDraft((prev) => ({
 			...prev,
 			type: nextType,
+			optionBank: crossingClassify ? [] : prev.optionBank,
 			questions: prev.questions.map((q) => {
 				// Chuyển từ shadowing sang dạng khác -> xoá type: "shadowing" trên từng câu.
 				if (prevType === "shadowing" || q.type === "shadowing") {
@@ -422,13 +433,14 @@ export function LibraryExerciseEditor({
 							: null
 					: null;
 				const keepAnswer =
-					(isNextMcq &&
+					!crossingClassify &&
+					((isNextMcq &&
 						["mcq", "mcq1", "mcq3"].includes(prevType) &&
 						nextType !== "mcq_many") ||
-					(!isNextMcq &&
-						prevType !== "mcq_many" &&
-						prevType !== "tfng" &&
-						prevType !== "ynng");
+						(!isNextMcq &&
+							prevType !== "mcq_many" &&
+							prevType !== "tfng" &&
+							prevType !== "ynng"));
 				return {
 					stem: q.stem,
 					opts,
@@ -445,14 +457,27 @@ export function LibraryExerciseEditor({
 		}));
 	}
 
+	function normalizeOptionBankForSubmit(
+		optionBank: readonly string[],
+		typeId: string,
+	): string[] {
+		const isClassify = isClassifyType(typeId);
+		return optionBank
+			.map((item) =>
+				isClassify && hasLeadingEmptyClassifyTitle(item) ? item : item.trim(),
+			)
+			.filter((item) => item.length > 0);
+	}
+
 	function buildPayload(
 		statusOverride?: "draft" | "ready",
 		audioUrlOverride?: string,
 	) {
 		const cleanedQuestions = cleanQuestionsForSubmit(draft);
-		const cleanedBank = draft.optionBank
-			.map((item) => item.trim())
-			.filter((item) => item.length > 0);
+		const cleanedBank = normalizeOptionBankForSubmit(
+			draft.optionBank,
+			draft.type,
+		);
 		const normalizedPassage = isEmptyRichText(draft.passage)
 			? ""
 			: draft.passage;
@@ -502,9 +527,7 @@ export function LibraryExerciseEditor({
 			optionBank: draft.groups.length > 0 ? [] : cleanedBank,
 			groups: draft.groups.map((group) => ({
 				...group,
-				optionBank: group.optionBank
-					.map((item) => item.trim())
-					.filter((item) => item.length > 0),
+				optionBank: normalizeOptionBankForSubmit(group.optionBank, group.type),
 			})),
 			sourceUrl: draft.sourceUrl?.trim() || null,
 			sourceChecksum: draft.sourceChecksum?.trim() || null,
@@ -960,9 +983,11 @@ export function LibraryExerciseEditor({
 								Nhóm {idx + 1}: Q{group.startIndex + 1}–
 								{group.startIndex + group.count} ·{" "}
 								{quizTypeDisplay(group.type).label}
-								{group.optionBank.length > 0
-									? ` (${group.optionBank.length} lựa chọn)`
-									: ""}
+								{isClassifyType(group.type)
+									? ` (${group.optionBank.length} cột · ${group.count} từ)`
+									: group.optionBank.length > 0
+										? ` (${group.optionBank.length} lựa chọn)`
+										: ""}
 							</li>
 						))}
 					</ul>
@@ -1011,7 +1036,11 @@ export function LibraryExerciseEditor({
 					collapsibleRows
 					openRow={openRow}
 					onOpenRowChange={setOpenRow}
-					maxBank={LIBRARY_OPTION_BANK_MAX}
+					maxBank={
+						isClassifyType(draft.type)
+							? CLASSIFY_COLUMN_MAX
+							: LIBRARY_OPTION_BANK_MAX
+					}
 					libraryMode={draft.skill === "reading" || draft.skill === "listening"}
 					allowedTypesOverride={allowedTypesForGrid}
 				/>

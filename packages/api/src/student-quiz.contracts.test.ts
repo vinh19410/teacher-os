@@ -1,5 +1,10 @@
 import { describe, expect, test } from "vitest";
-import { quizAttemptSummarySchema, studentQuizDetailSchema } from "./contracts";
+import {
+	quizAttemptDetailSchema,
+	quizAttemptItemSchema,
+	quizAttemptSummarySchema,
+	studentQuizDetailSchema,
+} from "./contracts";
 
 describe("studentQuizDetailSchema — due and dueAt support (#587)", () => {
 	const basePayload = {
@@ -233,6 +238,87 @@ describe("quizAttemptSummarySchema — optional classType (.strict())", () => {
 		expect(
 			quizAttemptSummarySchema.safeParse({
 				...baseSummary,
+				extraLeak: true,
+			}).success,
+		).toBe(false);
+	});
+});
+
+describe("quizAttemptItemSchema & quizAttemptDetailSchema — classify optional fields (.strict())", () => {
+	test("quizAttemptItemSchema allows optional stem while keeping .strict()", () => {
+		expect(
+			quizAttemptItemSchema.safeParse({
+				verdict: "correct",
+				key: "A",
+				answer: "A",
+			}).success,
+		).toBe(true);
+		expect(
+			quizAttemptItemSchema.safeParse({
+				verdict: "correct",
+				key: "/eɪ/",
+				answer: "/eɪ/",
+				stem: "say",
+			}).success,
+		).toBe(true);
+		expect(
+			quizAttemptItemSchema.safeParse({
+				verdict: "correct",
+				key: "A",
+				answer: "A",
+				extra: 1,
+			}).success,
+		).toBe(false);
+	});
+
+	test("quizAttemptDetailSchema allows optional optionBank and groups while keeping .strict()", () => {
+		const baseDetail = {
+			id: "att-1",
+			assignmentId: "ca-1",
+			title: "Classify quiz",
+			status: "submitted" as const,
+			correctCount: 1,
+			wrongCount: 0,
+			skippedCount: 0,
+			totalCount: 1,
+			startedAt: "2026-12-16T00:00:00.000Z",
+			submittedAt: "2026-12-16T00:05:00.000Z",
+			note: "",
+			questions: [
+				{
+					stem: "say",
+					opts: null,
+					type: "classify",
+					pin: null,
+					key: "A",
+					alts: "",
+					verdict: "correct" as const,
+					answer: "A",
+				},
+			],
+		};
+
+		expect(quizAttemptDetailSchema.safeParse(baseDetail).success).toBe(true);
+		expect(
+			quizAttemptDetailSchema.safeParse({
+				...baseDetail,
+				type: "classify",
+				optionBank: ["/eɪ/\tplace", "/ɒ/\thot"],
+				groups: [
+					{
+						id: "g1",
+						type: "classify",
+						instruction: "Sort",
+						startIndex: 0,
+						count: 1,
+						optionBank: ["/eɪ/\tplace", "/ɒ/\thot"],
+					},
+				],
+			}).success,
+		).toBe(true);
+		expect(
+			quizAttemptDetailSchema.safeParse({
+				...baseDetail,
 				extraLeak: true,
 			}).success,
 		).toBe(false);

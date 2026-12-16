@@ -175,4 +175,47 @@ describe("GroupCard (render tĩnh)", () => {
 		expect(hasQuestionsTabError("tfng")).toBe(false);
 		expect(hasQuestionsTabError("diagram")).toBe(true);
 	});
+
+	it("classify: disables answersInline & dragDrop with note while keeping saved dragDrop value, and renders ClassifyBoardEditor with 8-col cap", () => {
+		const html = renderCard(() => undefined, {
+			group: {
+				type: "classify",
+				optionBank: ["/eɪ/\tplace", "/ɒ/\thot"],
+				answersInline: false,
+				dragDrop: true,
+			},
+			items: [
+				{
+					stem: "say",
+					opts: null,
+					answer: "A",
+					alts: "",
+					type: null,
+					pin: null,
+				},
+			],
+			activeTab: "settings",
+		});
+		expect(html).toContain('data-testid="classify-editor"');
+		expect(html).toContain(
+			"Dạng Phân loại cột tích hợp sẵn kéo thả và chạm chọn.",
+		);
+
+		const dom = document.createElement("div");
+		dom.innerHTML = html;
+		expect(
+			dom.querySelector('[data-testid="classify-editor-summary"]')?.textContent,
+		).toContain("2/8 cột");
+		const labels = [...dom.querySelectorAll("label")];
+		const inlineBox = labels
+			.find((el) => el.textContent?.includes("Ô trả lời nằm trong hướng dẫn"))
+			?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+		const dragDropBox = labels
+			.find((el) => el.textContent?.includes("Cho phép kéo thả đáp án"))
+			?.querySelector<HTMLInputElement>('input[type="checkbox"]');
+		expect(inlineBox?.hasAttribute("disabled")).toBe(true);
+		expect(inlineBox?.checked).toBe(false);
+		expect(dragDropBox?.hasAttribute("disabled")).toBe(true);
+		expect(dragDropBox?.checked).toBe(true);
+	});
 });

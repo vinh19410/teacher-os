@@ -1,4 +1,5 @@
 import {
+	ASSIGNMENT_ANSWER_CHOICES,
 	ASSIGNMENT_PART_TYPES,
 	ASSIGNMENT_PROMPT_ERROR_CODES,
 	ASSIGNMENT_TEST_ERROR_CODES,
@@ -19,11 +20,23 @@ import {
 	type KernelAssignmentTestRow,
 	mcqOptionsIssue,
 } from "@teacher-os/api/contracts";
+import {
+	CLASSIFY_COLUMN_MAX,
+	CLASSIFY_COLUMN_MIN,
+	CLASSIFY_EXAMPLE_MAX,
+	CLASSIFY_TITLE_MAX,
+	CLASSIFY_TYPE,
+	hasLeadingEmptyClassifyTitle,
+	normalizeClassifyColumnTitle,
+	parseClassifyColumn,
+	validateClassifyAlts,
+} from "@teacher-os/api/lib/classify";
 import { isAutoGradableSkill } from "@teacher-os/api/lib/ielts-band";
 import {
 	isLibrarySkill,
 	librarySkillTypes,
 } from "@teacher-os/api/library-contracts";
+import { isEmptyRichText } from "@teacher-os/api/rich-text";
 import { assignmentPrompt } from "@teacher-os/db/schema/assignment-prompt";
 import {
 	assignmentTest,
@@ -493,6 +506,7 @@ export async function updateAssignmentPrompt(
 			: slotTypes;
 	const effectiveStatus = data.status ?? row.status;
 	const effectiveType = data.type !== undefined ? data.type : row.type;
+	const isLibraryClone = (row.libraryRef ?? "").trim().length > 0;
 	if (effectiveStatus === "ready") {
 		if (!effectiveType || !partTypes.includes(effectiveType)) {
 			return { ok: false, status: 400, error: "invalid type" };
@@ -503,6 +517,86 @@ export async function updateAssignmentPrompt(
 		}
 	} else if (!effectiveType || !partTypes.includes(effectiveType)) {
 		return { ok: false, status: 400, error: "invalid type" };
+	}
+
+	const storedQuestions = (() => {
+		try {
+			const parsedJson: unknown = row.questions
+				? JSON.parse(row.questions)
+				: [];
+			const parsed = promptQuestionsSchema.safeParse(parsedJson);
+			return parsed.success ? parsed.data : [];
+		} catch {
+			return [];
+		}
+	})();
+	const effectiveQuestions = data.questions ?? storedQuestions;
+	const effectiveOptionBank =
+		data.optionBank ?? parseOptionBank(row.optionBank, promptId);
+
+	if (
+		!isLibraryClone &&
+		(data.questions !== undefined || data.type !== undefined)
+	) {
+		for (const [index, question] of effectiveQuestions.entries()) {
+			if (effectiveType === CLASSIFY_TYPE) {
+				if (question.type && question.type !== CLASSIFY_TYPE) {
+					return {
+						ok: false,
+						status: 400,
+						error: "classify prompts cannot mix with other question types",
+						question: index,
+					};
+				}
+			} else if (question.type === CLASSIFY_TYPE) {
+				return {
+					ok: false,
+					status: 400,
+					error: "classify questions require prompt type classify",
+					question: index,
+				};
+			}
+		}
+	}
+
+	if (
+		effectiveType === CLASSIFY_TYPE &&
+		(data.optionBank !== undefined || data.type !== undefined)
+	) {
+		if (effectiveOptionBank.length > CLASSIFY_COLUMN_MAX) {
+			return {
+				ok: false,
+				status: 400,
+				error: `classify supports at most ${CLASSIFY_COLUMN_MAX} columns`,
+			};
+		}
+		for (const rawCol of effectiveOptionBank) {
+			if (hasLeadingEmptyClassifyTitle(rawCol)) {
+				return {
+					ok: false,
+					status: 400,
+					error: "column title is required before example",
+				};
+			}
+			const col = parseClassifyColumn(rawCol);
+			if (!col.title) {
+				return { ok: false, status: 400, error: "column title required" };
+			}
+			if (col.title.length > CLASSIFY_TITLE_MAX) {
+				return {
+					ok: false,
+					status: 400,
+					error: `column title must be at most ${CLASSIFY_TITLE_MAX} characters`,
+				};
+			}
+			if (col.example.length > CLASSIFY_EXAMPLE_MAX) {
+				return {
+					ok: false,
+					status: 400,
+					error: `column example must be at most ${CLASSIFY_EXAMPLE_MAX} characters`,
+				};
+			}
+		}
 	}
 
 	if (data.questions !== undefined) {
@@ -782,6 +876,104 @@ export async function updateAssignmentPrompt(
 			error: "audio required when ready",
 			code: ASSIGNMENT_PROMPT_ERROR_CODES.INVALID_AUDIO_FILE,
 		};
+	}
+
+	if (effectiveStatus === "ready" && effectiveType === CLASSIFY_TYPE) {
+		if (
+			row.skill === "reading" &&
+			isEmptyRichText(data.passage ?? row.passage)
+		) {
+			return { ok: false, status: 400, error: "passage required" };
+		}
+		if (
+			effectiveOptionBank.length < CLASSIFY_COLUMN_MIN ||
+			effectiveOptionBank.length > CLASSIFY_COLUMN_MAX
+		) {
+			return {
+				ok: false,
+				status: 400,
+				error: `classify requires ${CLASSIFY_COLUMN_MIN}–${CLASSIFY_COLUMN_MAX} columns when ready`,
+			};
+		}
+		const seenTitles = new Set<string>();
+		for (const rawCol of effectiveOptionBank) {
+			if (hasLeadingEmptyClassifyTitle(rawCol)) {
+				return {
+					ok: false,
+					status: 400,
+					error: "column title is required before example",
+				};
+			}
+			const col = parseClassifyColumn(rawCol);
+			if (!col.title) {
+				return { ok: false, status: 400, error: "column title required" };
+			}
+			if (col.title.length > CLASSIFY_TITLE_MAX) {
+				return {
+					ok: false,
+					status: 400,
+					error: `column title must be at most ${CLASSIFY_TITLE_MAX} characters`,
+				};
+			}
+			if (col.example.length > CLASSIFY_EXAMPLE_MAX) {
+				return {
+					ok: false,
+					status: 400,
+					error: `column example must be at most ${CLASSIFY_EXAMPLE_MAX} characters`,
+				};
+			}
+			const norm = normalizeClassifyColumnTitle(col.title);
+			if (seenTitles.has(norm)) {
+				return {
+					ok: false,
+					status: 400,
+					error: "duplicate classify column title",
+				};
+			}
+			seenTitles.add(norm);
+		}
+		if (effectiveQuestions.length < 1 || effectiveQuestions.length > 40) {
+			return {
+				ok: false,
+				status: 400,
+				error: "classify requires 1–40 questions when ready",
+			};
+		}
+		const validLabels = ASSIGNMENT_ANSWER_CHOICES.letter.slice(
+			0,
+			effectiveOptionBank.length,
+		);
+		for (const [index, question] of effectiveQuestions.entries()) {
+			if (!question.stem.trim() || isEmptyRichText(question.stem)) {
+				return {
+					ok: false,
+					status: 400,
+					error: "stem required when ready",
+					question: index,
+				};
+			}
+			if (!validLabels.includes(question.answer as never)) {
+				return {
+					ok: false,
+					status: 400,
+					error: "answer must be a label inside the option bank",
+					question: index,
+				};
+			}
+			const altsError = validateClassifyAlts(
+				question.answer,
+				question.alts,
+				effectiveOptionBank.length,
+			);
+			if (altsError) {
+				return {
+					ok: false,
+					status: 400,
+					error: altsError,
+					question: index,
+				};
+			}
+		}
 	}
 
 	const updates: Partial<typeof assignmentPrompt.$inferInsert> = {};

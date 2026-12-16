@@ -2061,6 +2061,13 @@ describe("15 IELTS Reading types & validation (#762)", () => {
 					questions: [{ stem: `Stem for ${type}`, answer: "A", alts: "" }],
 					...overrides,
 				};
+			case "classify":
+				return {
+					...base,
+					optionBank: ["/eɪ/\tplace", "/ɒ/\thot"],
+					questions: [{ stem: "say", answer: "A", alts: "" }],
+					...overrides,
+				};
 			case "diagram":
 				return {
 					...base,
@@ -2102,7 +2109,7 @@ describe("15 IELTS Reading types & validation (#762)", () => {
 		});
 	}
 
-	test("tất cả 15 LIBRARY_READING_TYPES được chấp nhận ở draft và ready", async () => {
+	test("tất cả 16 LIBRARY_READING_TYPES được chấp nhận ở draft và ready", async () => {
 		expect(LIBRARY_READING_TYPES).toEqual([
 			"tfng",
 			"summary",
@@ -2119,8 +2126,9 @@ describe("15 IELTS Reading types & validation (#762)", () => {
 			"shortans",
 			"diagram",
 			"matching",
+			"classify",
 		]);
-		expect(LIBRARY_READING_TYPES).toHaveLength(15);
+		expect(LIBRARY_READING_TYPES).toHaveLength(16);
 
 		await createReadingTest("lt-r15-draft", "draft");
 		await createReadingTest("lt-r15-ready", "ready");
@@ -5889,5 +5897,188 @@ describe("admin library exercise edit, audio R2 & safe propagation (#1264)", () 
 			.from(schema.assignmentPrompt)
 			.where(eq(schema.assignmentPrompt.id, "ap-grp-attempted"));
 		expect(attemptedPrompt?.groups).toBe("[]");
+	});
+
+	test("POST/PUT /exercises classify preserves tab examples and propagates optionBank only to unattempted prompts", async () => {
+		const postRes = await makeRequest(
+			app,
+			"POST",
+			"/api/admin/library/exercises",
+		)({
+			user: "admin",
+			body: {
+				skill: "vocabulary",
+				part: "v1",
+				type: "classify",
+				title: "Classify V1",
+				optionBank: ["/eɪ/\tplace", "/ɒ/\thot"],
+				questions: [
+					{ stem: "say", opts: null, answer: "A", alts: "" },
+					{ stem: "rock", opts: null, answer: "B", alts: "" },
+				],
+				note: "",
+				status: "ready",
+			},
+		});
+		expect(postRes.status).toBe(201);
+		const created = (await postRes.json()) as {
+			exercise: { id: string; optionBank: string[] };
+		};
+		expect(created.exercise.optionBank).toEqual(["/eɪ/\tplace", "/ɒ/\thot"]);
+		const exId = created.exercise.id;
+
+		await db
+			.insert(schema.organization)
+			.values({ id: "org-cls-prop", name: "Cls Prop Org" });
+		await db.insert(schema.classTable).values({
+			id: "cls-cls-prop",
+			orgId: "org-cls-prop",
+			name: "Class Cls",
+			level: "5.5",
+			type: "communication",
+			skills: '["vocabulary"]',
+			mode: "Online",
+			schedule: '{"days":[1],"start":"18:00","end":"19:00"}',
+			sessionsTotal: 10,
+			sessionsDone: 0,
+			status: "active",
+			startDate: "2026-11-01",
+			notes: "",
+		});
+		await db.insert(schema.student).values({
+			id: "stu-cls-prop",
+			orgId: "org-cls-prop",
+			name: "Student Cls",
+			email: "stu-cls@test.local",
+			phone: "0900000002",
+		});
+		await db.insert(schema.assignmentPrompt).values([
+			{
+				id: "ap-cls-unattempted",
+				orgId: "org-cls-prop",
+				task: "task2",
+				genre: "",
+				skill: "vocabulary",
+				part: "v1",
+				type: "classify",
+				title: "Classify V1",
+				band: "7.0",
+				source: "",
+				prompt: "",
+				intro: "",
+				passage: "",
+				transcript: "",
+				cueTopic: "",
+				cuePoints: "",
+				audioName: "",
+				audioUrl: "",
+				imageUrl: "",
+				questions: JSON.stringify([
+					{ stem: "say", opts: null, answer: "A", alts: "" },
+					{ stem: "rock", opts: null, answer: "B", alts: "" },
+				]),
+				optionBank: JSON.stringify(["/eɪ/\tplace", "/ɒ/\thot"]),
+				groups: "[]",
+				note: "",
+				status: "ready",
+				libraryRef: `library_exercise:${exId}`,
+			},
+			{
+				id: "ap-cls-attempted",
+				orgId: "org-cls-prop",
+				task: "task2",
+				genre: "",
+				skill: "vocabulary",
+				part: "v1",
+				type: "classify",
+				title: "Classify V1",
+				band: "7.0",
+				source: "",
+				prompt: "",
+				intro: "",
+				passage: "",
+				transcript: "",
+				cueTopic: "",
+				cuePoints: "",
+				audioName: "",
+				audioUrl: "",
+				imageUrl: "",
+				questions: JSON.stringify([
+					{ stem: "say", opts: null, answer: "A", alts: "" },
+					{ stem: "rock", opts: null, answer: "B", alts: "" },
+				]),
+				optionBank: JSON.stringify(["/eɪ/\tplace", "/ɒ/\thot"]),
+				groups: "[]",
+				note: "",
+				status: "ready",
+				libraryRef: `library_exercise:${exId}@superseded:ap-cls-attempted`,
+			},
+		]);
+		await db.insert(schema.classAssignment).values({
+			id: "ca-cls-attempted",
+			orgId: "org-cls-prop",
+			classId: "cls-cls-prop",
+			promptId: "ap-cls-attempted",
+			title: "Classify V1",
+			due: "2026-11-15",
+		});
+		await db.insert(schema.quizAttempt).values({
+			id: "qa-cls-attempted",
+			orgId: "org-cls-prop",
+			assignmentId: "ca-cls-attempted",
+			studentId: "stu-cls-prop",
+			mode: "assignment",
+			status: "submitted",
+			questionsSnapshot: JSON.stringify([
+				{ stem: "say", opts: null, answer: "A", alts: "" },
+			]),
+			answers: '{"0":"A"}',
+		});
+
+		const putRes = await makeRequest(
+			app,
+			"PUT",
+			`/api/admin/library/exercises/${exId}`,
+		)({
+			user: "admin",
+			body: {
+				skill: "vocabulary",
+				part: "v1",
+				type: "classify",
+				title: "Classify V1",
+				optionBank: ["/eɪ/\tmake", "/ɒ/\tdog"],
+				questions: [
+					{ stem: "say", opts: null, answer: "A", alts: "" },
+					{ stem: "rock", opts: null, answer: "B", alts: "" },
+				],
+				note: "",
+				status: "ready",
+			},
+		});
+		expect(putRes.status).toBe(200);
+		const putBody = (await putRes.json()) as {
+			exercise: { optionBank: string[] };
+			propagatedCount: number;
+		};
+		expect(putBody.exercise.optionBank).toEqual(["/eɪ/\tmake", "/ɒ/\tdog"]);
+		expect(putBody.propagatedCount).toBe(1);
+
+		const [unattemptedPrompt] = await db
+			.select({ optionBank: schema.assignmentPrompt.optionBank })
+			.from(schema.assignmentPrompt)
+			.where(eq(schema.assignmentPrompt.id, "ap-cls-unattempted"));
+		expect(JSON.parse(unattemptedPrompt?.optionBank ?? "[]")).toEqual([
+			"/eɪ/\tmake",
+			"/ɒ/\tdog",
+		]);
+
+		const [attemptedPrompt] = await db
+			.select({ optionBank: schema.assignmentPrompt.optionBank })
+			.from(schema.assignmentPrompt)
+			.where(eq(schema.assignmentPrompt.id, "ap-cls-attempted"));
+		expect(JSON.parse(attemptedPrompt?.optionBank ?? "[]")).toEqual([
+			"/eɪ/\tplace",
+			"/ɒ/\thot",
+		]);
 	});
 });

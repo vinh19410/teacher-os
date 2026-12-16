@@ -12,6 +12,7 @@ import {
 	type TeacherAttemptReview,
 	type TeacherAutoSubmission,
 } from "@teacher-os/api/contracts";
+import { isClassifyQuiz } from "@teacher-os/api/lib/classify";
 import {
 	criterionLabelForScale,
 	estimateObjectiveIeltsBand,
@@ -535,11 +536,13 @@ function GradingRoute() {
 
 	if (isAutoSubmission(data)) {
 		const isShadowing = isShadowingQuiz(data.questions, data.detail.type);
+		const isClassify = isClassifyQuiz(data.questions, data.detail.type);
 		const ieltsBand = estimateObjectiveIeltsBand({
 			skill: data.detail.skill,
 			correctCount: data.correctCount,
 			totalCount: data.totalCount,
 			isShadowing,
+			isClassify,
 			classType: data.classType,
 		});
 		return (

@@ -248,4 +248,42 @@ describe("bulk key paste — map by parsed question number (FR7)", () => {
 			reason: "invalid-choice",
 		});
 	});
+
+	test("classify: allows duplicate column labels, caps at 8 columns even with maxBank=20, and validates alts", () => {
+		const tenCols = Array.from({ length: 10 }, (_, i) => `Col ${i + 1}`);
+		const result = applyBulkKeyPaste({
+			raw: "1. a\n2. A / c\n3. B / D",
+			typeId: "classify",
+			qStart: 1,
+			items: items("classify", 3),
+			optionBank: tenCols,
+			maxBank: 20,
+		});
+		expect(result.errors).toEqual([]);
+		expect(result.appliedCount).toBe(3);
+		expect(result.items[0].answer).toBe("A");
+		expect(result.items[1].answer).toBe("A");
+		expect(result.items[1].alts).toBe("C");
+		expect(result.items[2].answer).toBe("B");
+		expect(result.items[2].alts).toBe("D");
+
+		const overCapResult = applyBulkKeyPaste({
+			raw: "1. I\n2. A / I",
+			typeId: "classify",
+			qStart: 1,
+			items: items("classify", 2),
+			optionBank: tenCols,
+			maxBank: 20,
+		});
+		expect(overCapResult.appliedCount).toBe(0);
+		expect(overCapResult.errors).toHaveLength(2);
+		expect(overCapResult.errors[0]).toMatchObject({
+			line: 1,
+			reason: "invalid-choice",
+		});
+		expect(overCapResult.errors[1]).toMatchObject({
+			line: 2,
+			reason: "invalid-choice",
+		});
+	});
 });

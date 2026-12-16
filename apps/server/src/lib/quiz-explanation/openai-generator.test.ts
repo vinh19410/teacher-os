@@ -356,4 +356,52 @@ describe("OpenAI quiz explanation generator", () => {
 		);
 		expect((error as Error).message).not.toContain("sk-super-secret");
 	});
+
+	test("classify prompt và classify group format cột A, B, C... kèm ví dụ mẫu sạch, không lộ raw \\t", async () => {
+		const { calls, fetchImpl } = recordingFetch(() =>
+			Response.json({ id: "resp_cls", status: "queued" }),
+		);
+		const generator = createOpenAiQuizExplanationGenerator({
+			apiKey: "sk-cls",
+			fetch: fetchImpl,
+		});
+		await generator.start(
+			samplePart({
+				skill: "listening",
+				part: "s1",
+				type: "classify",
+				transcript: "<p>say, rock</p>",
+				optionBank: ["/eɪ/\tplace", "/ɒ/\thot", "/ʌ/"],
+				groups: [
+					{
+						id: "g1",
+						type: "classify",
+						instruction: "<p>Sort words</p>",
+						startIndex: 0,
+						count: 1,
+						optionBank: ["/eɪ/\tplace", "/ɒ/\thot"],
+					},
+				],
+				questions: [
+					{
+						index: 0,
+						number: 1,
+						stem: "say",
+						type: "classify",
+						opts: null,
+						answer: "A",
+						alts: "",
+					},
+				],
+			}),
+		);
+		const body = JSON.parse(String(calls[0]?.init.body)) as {
+			input: Array<{ role: string; content: string }>;
+		};
+		const userPrompt = body.input[1]?.content ?? "";
+		expect(userPrompt).toContain("A. /eɪ/ (ví dụ mẫu: place)");
+		expect(userPrompt).toContain("B. /ɒ/ (ví dụ mẫu: hot)");
+		expect(userPrompt).toContain("C. /ʌ/");
+		expect(userPrompt).not.toContain("\t");
+	});
 });

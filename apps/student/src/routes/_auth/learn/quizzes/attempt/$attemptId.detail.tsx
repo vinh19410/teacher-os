@@ -5,6 +5,7 @@ import {
 	useRouterState,
 } from "@tanstack/react-router";
 import type { QuizAttemptDetail, QuizVerdict } from "@teacher-os/api/contracts";
+import { hasClassifyQuestion } from "@teacher-os/api/lib/classify";
 import { buildQuizPartsFromGroups } from "@teacher-os/api/lib/quiz-parts";
 import {
 	isShadowingQuiz,
@@ -369,18 +370,20 @@ export function AttemptDetailScreen({
 	} = useQuizAudioStream(audioSource);
 
 	// Attempt detail đã mang type từng câu (server resolve fallback
-	// prompt.type); promptType ở đây là fallback kép khi payload cũ thiếu.
+	// prompt.type); ưu tiên snapshot `attempt.groups` trước quiz chrome hiện tại.
+	const resolvedGroups = attempt.groups ?? quizQuery.data?.groups;
 	const parts = useMemo(
 		() =>
 			buildQuizPartsFromGroups(
 				attempt.questions,
-				quizQuery.data?.groups,
-				quizQuery.data?.type ?? "",
+				resolvedGroups,
+				attempt.type ?? quizQuery.data?.type ?? "",
 				quizQuery.data?.intro ?? "",
 			),
 		[
 			attempt.questions,
-			quizQuery.data?.groups,
+			resolvedGroups,
+			attempt.type,
 			quizQuery.data?.type,
 			quizQuery.data?.intro,
 		],
@@ -457,6 +460,14 @@ export function AttemptDetailScreen({
 	if (quizQuery.isPending || !quizQuery.data) {
 		return <AttemptDetailRoutePending />;
 	}
+
+	const paperDetail = {
+		...quizQuery.data,
+		type: attempt.type ?? quizQuery.data.type,
+		optionBank: attempt.optionBank ?? quizQuery.data.optionBank ?? [],
+		groups: attempt.groups ?? quizQuery.data.groups,
+	};
+	const hasClassify = hasClassifyQuestion(attempt.questions, paperDetail.type);
 
 	const exitTarget = resolveQuizExitTarget({
 		sourceKind: attempt.practice ? "practice" : "assignment",
@@ -596,13 +607,15 @@ export function AttemptDetailScreen({
 			<div className="mx-auto w-full max-w-[720px]">
 				{explanationBanner}
 				<QuizPaper
-					detail={quizQuery.data}
+					detail={paperDetail}
 					parts={parts}
 					answers={reviewAnswers}
 					onAnswer={() => undefined}
 					currentQuestion={currentQuestion}
 					mode="review"
 					review={review}
+					shuffleSeed={attempt.id}
+					perspective="student"
 					hidePassage
 					audioSrc={audioSrc}
 					audioLoading={audioLoading}
@@ -622,16 +635,20 @@ export function AttemptDetailScreen({
 		</QuizReadingSplitLayout>
 	) : (
 		<>
-			<main className="mx-auto w-full max-w-[720px] flex-1 px-4 py-6">
+			<main
+				className={`mx-auto w-full flex-1 px-4 py-6 ${hasClassify ? "max-w-[960px]" : "max-w-[720px]"}`}
+			>
 				{explanationBanner}
 				<QuizPaper
-					detail={quizQuery.data}
+					detail={paperDetail}
 					parts={parts}
 					answers={reviewAnswers}
 					onAnswer={() => undefined}
 					currentQuestion={currentQuestion}
 					mode="review"
 					review={review}
+					shuffleSeed={attempt.id}
+					perspective="student"
 					audioSrc={audioSrc}
 					audioLoading={audioLoading}
 					audioError={audioError}

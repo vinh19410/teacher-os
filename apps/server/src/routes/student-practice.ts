@@ -10,11 +10,10 @@ import {
 	quizAttemptActionSchema,
 	type StartPracticeResponse,
 	type StudentQuizDetail,
-	type StudentQuizGroup,
 	startPracticeResponseSchema,
 	studentQuizDetailSchema,
-	studentQuizGroupSchema,
 } from "@teacher-os/api/contracts";
+import { CLASSIFY_TYPE, isClassifyQuiz } from "@teacher-os/api/lib/classify";
 import { resolveAnswerSetGroups } from "@teacher-os/api/lib/grade-quiz";
 import {
 	estimateObjectiveIeltsBand,
@@ -43,6 +42,12 @@ import { type Context, Hono } from "hono";
 import type { Db } from "../app";
 import { syncLibraryTestsToOrg } from "../lib/library-test-sync";
 import { toQuizAttemptMedia } from "../lib/media-response";
+import {
+	applyOptionBankSnapshot,
+	buildFlattenedPracticeGroups,
+	buildPracticeOptionBankSnapshot,
+	parseStudentQuizGroups,
+} from "../lib/quiz-review";
 import { serveStudyPackAudio } from "../lib/study-pack-audio";
 import { parseWordBank } from "./snapshot";
 import {
@@ -339,11 +344,13 @@ function practiceScoreLabel(
 	if (row.correctCount === null) return null;
 	const questions = parseQuizQuestions(row.questionsSnapshot, rowId);
 	const isShadowing = isShadowingQuiz(questions);
+	const isClassify = isClassifyQuiz(questions);
 	const estimatedBand = estimateObjectiveIeltsBand({
 		skill,
 		correctCount: row.correctCount,
 		totalCount: questions.length,
 		isShadowing,
+		isClassify,
 	});
 	return formatObjectiveScoreWithBand(
 		row.correctCount,
@@ -352,21 +359,6 @@ function practiceScoreLabel(
 	);
 }
 
-function parseStudentQuizGroups(raw: string | undefined): StudentQuizGroup[] {
-	if (!raw) return [];
-	try {
-		const parsed: unknown = JSON.parse(raw);
-		const checked = studentQuizGroupSchema.array().safeParse(parsed);
-		return checked.success ? checked.data : [];
-	} catch {
-		return [];
-	}
-}
-
-/** Query take/review dùng chung shape với đề luồng assignment. Chrome
- * (passage/prompt/cue/audio/optionBank) lấy từ prompt của part ĐẦU — đề
- * luyện tập nhiều part dùng chung một khung giấy như flow assignment
- * (StudentQuizDetail chỉ có một passage), câu hỏi vẫn gộp ĐỦ mọi part. */
 function toPracticeQuizDetail(
 	loaded: PracticeTestWithParts,
 	questions: AssignmentQuestion[],
@@ -377,8 +369,28 @@ function toPracticeQuizDetail(
 		type: header?.type ?? "",
 		band: header?.band ?? "7.0",
 	};
+	const hasClassify = questions.some((q) => q.type === CLASSIFY_TYPE);
+	const liveOptionBank = parseQuizOptionBank(header?.optionBank ?? "[]");
+	const liveGroups =
+		loaded.parts.length === 1
+			? parseStudentQuizGroups(header?.groups)
+			: hasClassify
+				? buildFlattenedPracticeGroups(
+						loaded.parts,
+						parseQuizOptionBank,
+						parseQuizQuestions,
+						loaded.test.id,
+					)
+				: [];
+	const resolvedBanks = attempt
+		? applyOptionBankSnapshot(
+				liveOptionBank,
+				liveGroups,
+				attempt.optionBankSnapshot,
+			)
+		: { optionBank: liveOptionBank, groups: liveGroups };
 	const groups =
-		loaded.parts.length === 1 ? parseStudentQuizGroups(header?.groups) : [];
+		loaded.parts.length === 1 || hasClassify ? resolvedBanks.groups : [];
 	const timeLimitSeconds = normalizeTimeLimitSeconds(
 		loaded.test.timeLimitSeconds,
 	);
@@ -411,7 +423,7 @@ function toPracticeQuizDetail(
 		audioName: header?.audioName ?? "",
 		...(header?.audioUrl || header?.audioKey ? { hasAudio: true } : {}),
 		imageUrl: header?.imageUrl ?? "",
-		optionBank: parseQuizOptionBank(header?.optionBank ?? "[]"),
+		optionBank: resolvedBanks.optionBank,
 		...(speakingWordBank.length > 0 ? { wordBank: speakingWordBank } : {}),
 		// Speaking (#305) không có đáp án — note là hướng dẫn cho học viên;
 		// lọc ẩn dòng Answer key / Teacher's note khỏi học viên.
@@ -876,6 +888,12 @@ export function studentPracticeRoutes(deps: PracticeRouteDeps) {
 		}
 
 		const attemptId = crypto.randomUUID();
+		const optionBankSnapshot = buildPracticeOptionBankSnapshot(
+			loaded.parts,
+			parseQuizOptionBank,
+			parseQuizQuestions,
+			testId,
+		);
 		try {
 			await db.insert(quizAttempt).values({
 				id: attemptId,
@@ -887,6 +905,7 @@ export function studentPracticeRoutes(deps: PracticeRouteDeps) {
 				questionsSnapshot: JSON.stringify(
 					buildMergedQuestions(loaded.parts, testId),
 				),
+				optionBankSnapshot,
 				answers: "{}",
 				startedAt: getNow(),
 			});

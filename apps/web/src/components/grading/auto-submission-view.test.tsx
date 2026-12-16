@@ -522,4 +522,75 @@ describe("AutoSubmissionView (#978)", () => {
 			"9.0",
 		);
 	});
+
+	it("renders classify review with teacher perspective tab, clean AttemptCompactList, and hides IELTS band even for listening", () => {
+		render(
+			<AutoSubmissionView
+				submission={makeAutoSubmission({
+					attemptId: "att-classify-1",
+					skill: "listening",
+					part: "s1",
+					classType: "ielts",
+					correctCount: 1,
+					wrongCount: 1,
+					skippedCount: 0,
+					totalCount: 2,
+					detail: {
+						skill: "listening",
+						type: "classify",
+						band: "6.0",
+						intro: "<p>Listen and sort.</p>",
+						prompt: "",
+						passage: "",
+						cueTopic: "",
+						cuePoints: "",
+						audioName: "",
+						imageUrl: "",
+						optionBank: ["/eɪ/\tplace", "/ɒ/\thot"],
+						note: "",
+					},
+					questions: [
+						{
+							stem: "say",
+							opts: null,
+							type: "classify",
+							pin: null,
+							key: "A",
+							alts: "",
+							verdict: "correct",
+							answer: "A",
+						},
+						{
+							stem: "under",
+							opts: null,
+							type: "classify",
+							pin: null,
+							key: "B",
+							alts: "",
+							verdict: "wrong",
+							answer: "A",
+						},
+					],
+					items: [
+						{ verdict: "correct", key: "/eɪ/", answer: "/eɪ/", stem: "say" },
+						{ verdict: "wrong", key: "/ɒ/", answer: "/eɪ/", stem: "under" },
+					],
+				})}
+			/>,
+		);
+
+		expect(screen.getByTestId("classify-board")).toBeTruthy();
+		expect(
+			screen.getByRole("tab", { name: "Bài làm của học viên" }),
+		).toBeTruthy();
+		expect(screen.queryByRole("tab", { name: "Bài làm của bạn" })).toBeNull();
+		expect(screen.queryByTestId("attempt-estimated-band")).toBeNull();
+		const compactText =
+			screen.getByTestId("attempt-compact-list").textContent ?? "";
+		expect(compactText).toContain("say");
+		expect(compactText).toContain("under");
+		expect(compactText).toContain("/eɪ/");
+		expect(compactText).toContain("/ɒ/");
+		expect(compactText).not.toContain("\t");
+	});
 });

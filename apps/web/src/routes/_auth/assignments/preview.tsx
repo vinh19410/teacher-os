@@ -282,10 +282,12 @@ function PreviewAssignmentRoute() {
 						onEssayChange={quiz.onEssayChange}
 						onSubmit={quiz.submit}
 						onReset={quiz.reset}
+						resetCount={quiz.resetCount}
 						audioSrc={previewAudioSrc}
 					/>
 				) : (
 					<StudentPreviewPaper
+						promptId={bankPrompt?.id ?? draft.promptId}
 						task={draft.task}
 						genre={draft.genre}
 						skill={draft.skill}

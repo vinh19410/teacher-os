@@ -703,4 +703,331 @@ describe("StudyPackItemViewer", () => {
 		).toBeTruthy();
 		expect(screen.queryByText(/Chunks: live in a large house/)).toBeNull();
 	});
+
+	it("renders classify StudyPackItemViewer with ClassifyPreviewBoard in Đề & Đáp án tab without raw tabs", async () => {
+		const classifyItem: StudyPackItemView = {
+			...readingItem,
+			id: "item-classify",
+			title: "4.2 Vowel sounds /eɪ/ /ɒ/",
+			skill: "vocabulary",
+			part: "v1",
+			type: "classify",
+		};
+		mockGetStudyPackItemDetail.mockResolvedValueOnce({
+			...readingDetail,
+			...classifyItem,
+			passage: "",
+			optionBank: ["/eɪ/\tplace", "/ɒ/\thot"],
+			questions: [
+				{
+					stem: "say",
+					opts: null,
+					answer: "A",
+					alts: "",
+					type: "classify",
+					explanation: "<p>Chứa nguyên âm đôi /eɪ/.</p>",
+				},
+				{
+					stem: "rock",
+					opts: null,
+					answer: "B",
+					alts: "",
+					type: "classify",
+				},
+			],
+		});
+
+		renderWithQuery(
+			<StudyPackItemViewer
+				packId="pack-1"
+				item={classifyItem}
+				activeTab="key"
+				onTabChange={vi.fn()}
+			/>,
+		);
+
+		const board = await screen.findByTestId("classify-board");
+		expect(board.textContent).toContain("place");
+		expect(board.textContent).toContain("say");
+		expect(board.textContent).not.toContain("\t");
+		expect(screen.getByText("Chứa nguyên âm đôi /eɪ/.")).toBeTruthy();
+	});
+
+	it("renders flat mixed-type library_test_part starting with classify without pulling tfng questions into Từ chưa gán cột", async () => {
+		const mixedFlatItem: StudyPackItemView = {
+			...readingItem,
+			id: "item-mixed-flat",
+			sourceKind: "library_test_part",
+			sourceId: "lib-part-flat-1",
+			title: "Part 1: Mixed Classify + TFNG (Flat)",
+			skill: "reading",
+			part: "p1",
+			type: "classify",
+		};
+		mockGetStudyPackItemDetail.mockResolvedValueOnce({
+			...readingDetail,
+			...mixedFlatItem,
+			passage: "",
+			optionBank: ["/eɪ/\tplace", "/ɒ/\thot"],
+			questions: [
+				{
+					stem: "say",
+					opts: null,
+					answer: "A",
+					alts: "",
+					type: "classify",
+				},
+				{
+					stem: "rock",
+					opts: null,
+					answer: "B",
+					alts: "",
+					type: "classify",
+				},
+				{
+					stem: "The earth orbits the sun.",
+					opts: null,
+					answer: "TRUE",
+					alts: "",
+					type: "tfng",
+				},
+				{
+					stem: "Water freezes at 100°C.",
+					opts: null,
+					answer: "FALSE",
+					alts: "",
+					type: "tfng",
+				},
+			],
+		});
+
+		const { container } = renderWithQuery(
+			<StudyPackItemViewer
+				packId="pack-1"
+				item={mixedFlatItem}
+				activeTab="key"
+				onTabChange={vi.fn()}
+			/>,
+		);
+
+		expect(
+			await screen.findByText("Part 1: Mixed Classify + TFNG (Flat)"),
+		).toBeTruthy();
+		expect(screen.queryByText(/Từ chưa gán cột/)).toBeNull();
+		expect(screen.queryByTestId("classify-board")).toBeNull();
+		const questionSection = screen.getByRole("region", {
+			name: "Danh sách câu hỏi và đáp án",
+		});
+		expect(questionSection.textContent).toContain("say");
+		expect(questionSection.textContent).toContain("/eɪ/");
+		expect(questionSection.textContent).toContain("rock");
+		expect(questionSection.textContent).toContain("/ɒ/");
+		expect(questionSection.textContent).toContain("The earth orbits the sun.");
+		expect(questionSection.textContent).toContain("TRUE");
+		expect(questionSection.textContent).toContain("Water freezes at 100°C.");
+		expect(questionSection.textContent).toContain("FALSE");
+		expect(container.textContent).not.toContain("\t");
+		expect(screen.getAllByText("Đáp án đúng:")).toHaveLength(2);
+		expect(screen.getAllByText("Đáp án đúng")).toHaveLength(2);
+	});
+
+	it("renders grouped mixed library_test_part (classify + tfng) per group without leaking tfng into Từ chưa gán cột", async () => {
+		const mixedGroupedItem: StudyPackItemView = {
+			...readingItem,
+			id: "item-mixed-grouped",
+			sourceKind: "library_test_part",
+			sourceId: "lib-part-grouped-1",
+			title: "Part 1: Mixed Classify + TFNG (Grouped)",
+			skill: "reading",
+			part: "p1",
+			type: "classify",
+		};
+		mockGetStudyPackItemDetail.mockResolvedValueOnce({
+			...readingDetail,
+			...mixedGroupedItem,
+			passage: "",
+			optionBank: ["/eɪ/\tplace", "/ɒ/\thot"],
+			questions: [
+				{
+					stem: "say",
+					opts: null,
+					answer: "A",
+					alts: "",
+					type: "classify",
+				},
+				{
+					stem: "rock",
+					opts: null,
+					answer: "B",
+					alts: "",
+					type: "classify",
+				},
+				{
+					stem: "The sky is blue.",
+					opts: null,
+					answer: "TRUE",
+					alts: "",
+					type: "tfng",
+				},
+				{
+					stem: "Fish breathe fire.",
+					opts: null,
+					answer: "FALSE",
+					alts: "",
+					type: "tfng",
+				},
+			],
+			groups: [
+				{
+					id: "g-classify",
+					type: "classify",
+					instruction: "Sort words into vowel columns.",
+					startIndex: 0,
+					count: 2,
+					optionBank: ["/eɪ/\tplace", "/ɒ/\thot"],
+					answersInline: false,
+					splitContent: false,
+					dragDrop: true,
+				},
+				{
+					id: "g-tfng",
+					type: "tfng",
+					instruction: "Decide TRUE or FALSE.",
+					startIndex: 2,
+					count: 2,
+					optionBank: [],
+					answersInline: false,
+					splitContent: false,
+					dragDrop: false,
+				},
+			],
+		});
+
+		renderWithQuery(
+			<StudyPackItemViewer
+				packId="pack-1"
+				item={mixedGroupedItem}
+				activeTab="key"
+				onTabChange={vi.fn()}
+			/>,
+		);
+
+		const board = await screen.findByTestId("classify-board");
+		expect(board.textContent).toContain("say");
+		expect(board.textContent).toContain("rock");
+		expect(board.textContent).not.toContain("The sky is blue.");
+		expect(board.textContent).not.toContain("Fish breathe fire.");
+		expect(screen.queryByText(/Từ chưa gán cột/)).toBeNull();
+		expect(screen.getByText("The sky is blue.")).toBeTruthy();
+		expect(screen.getByText("Fish breathe fire.")).toBeTruthy();
+	});
+
+	it("renders grouped library_exercise with empty top-level optionBank in both Đề & Đáp án and Làm thử simulation", async () => {
+		const groupedExItem: StudyPackItemView = {
+			...readingItem,
+			id: "item-grouped-ex-classify",
+			sourceKind: "library_exercise",
+			sourceId: "lib-ex-grouped-1",
+			title: "Grouped Classify Exercise",
+			skill: "vocabulary",
+			part: "v1",
+			type: "classify",
+		};
+		const groupedExDetail: StudyPackItemDetailView = {
+			...readingDetail,
+			...groupedExItem,
+			passage: "",
+			intro: "",
+			prompt: "",
+			optionBank: [],
+			questions: [
+				{
+					stem: "say",
+					opts: null,
+					answer: "A",
+					alts: "",
+					type: "classify",
+					explanation: "<p>Có âm /eɪ/.</p>",
+				},
+				{
+					stem: "rock",
+					opts: null,
+					answer: "B",
+					alts: "",
+					type: "classify",
+				},
+			],
+			groups: [
+				{
+					id: "g1",
+					type: "classify",
+					instruction: "<p>Xếp từ vào cột phù hợp.</p>",
+					startIndex: 0,
+					count: 2,
+					optionBank: ["/eɪ/\tplace", "/ɒ/\thot"],
+					answersInline: false,
+					splitContent: false,
+					dragDrop: true,
+				},
+			],
+		};
+		mockGetStudyPackItemDetail.mockResolvedValue(groupedExDetail);
+
+		const client = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		const { rerender } = render(
+			<QueryClientProvider client={client}>
+				<StudyPackItemViewer
+					packId="pack-1"
+					item={groupedExItem}
+					activeTab="key"
+					onTabChange={vi.fn()}
+				/>
+			</QueryClientProvider>,
+		);
+
+		const keyBoard = await screen.findByTestId("classify-board");
+		expect(keyBoard.textContent).toContain("/eɪ/");
+		expect(keyBoard.textContent).toContain("place");
+		expect(keyBoard.textContent).toContain("say");
+		expect(keyBoard.textContent).toContain("/ɒ/");
+		expect(keyBoard.textContent).toContain("hot");
+		expect(keyBoard.textContent).toContain("rock");
+		expect(keyBoard.textContent).not.toContain("\t");
+		expect(screen.queryByText("Chưa có cột phân loại.")).toBeNull();
+		expect(screen.getByText("→ /eɪ/")).toBeTruthy();
+
+		rerender(
+			<QueryClientProvider client={client}>
+				<StudyPackItemViewer
+					packId="pack-1"
+					item={groupedExItem}
+					activeTab="sim"
+					onTabChange={vi.fn()}
+				/>
+			</QueryClientProvider>,
+		);
+
+		const simBoard = await screen.findByTestId("classify-board");
+		expect(simBoard.textContent).toContain("/eɪ/");
+		expect(simBoard.textContent).toContain("/ɒ/");
+		expect(screen.queryByText("Chưa có cột phân loại.")).toBeNull();
+
+		fireEvent.click(screen.getByTestId("classify-word-chip-0"));
+		fireEvent.click(screen.getByTestId("classify-col-place-btn-A"));
+		fireEvent.click(screen.getByTestId("classify-word-chip-1"));
+		fireEvent.click(screen.getByTestId("classify-col-place-btn-B"));
+		fireEvent.click(screen.getByRole("button", { name: /Nộp bài/ }));
+
+		expect(
+			(await screen.findByTestId("attempt-correct-count")).textContent,
+		).toBe("2");
+		const compactText =
+			screen.getByTestId("attempt-compact-list").textContent ?? "";
+		expect(compactText).toContain("/eɪ/");
+		expect(compactText).toContain("/ɒ/");
+		expect(compactText).not.toContain("\t");
+		expect(compactText).not.toMatch(/\bĐáp án:\s*[AB]\b/);
+	});
 });

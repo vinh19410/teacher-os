@@ -3,10 +3,22 @@ import {
 	ASSIGNMENT_OPTION_BANK_MAX,
 	ASSIGNMENT_WORD_BANK_ITEM_MAX,
 	ASSIGNMENT_WORD_BANK_MAX,
+	allowsOptionBankReuse,
 	answerKindByType,
 	effectiveAnswerChoices,
 	mcqOptionsIssue,
 } from "@teacher-os/api/contracts";
+import {
+	CLASSIFY_COLUMN_MAX,
+	CLASSIFY_COLUMN_MIN,
+	CLASSIFY_EXAMPLE_MAX,
+	CLASSIFY_TITLE_MAX,
+	hasLeadingEmptyClassifyTitle,
+	isClassifyType,
+	normalizeClassifyColumnTitle,
+	parseClassifyColumn,
+	validateClassifyAlts,
+} from "@teacher-os/api/lib/classify";
 import {
 	collapseWhitespace,
 	htmlToPlainText,
@@ -77,6 +89,7 @@ export function hasPrimaryAuthoringContent(value: ComposerValue): boolean {
 			(item) =>
 				item.stem.trim() ||
 				item.answer.trim() ||
+				item.alts.trim() ||
 				item.pin != null ||
 				Boolean(item.explanation && !isEmptyRichText(item.explanation)),
 		)
@@ -156,7 +169,8 @@ export function applyComposerFieldChange(
 		const merged = { ...current, ...patch };
 		const keepBank =
 			isBankableType(current.skill, current.type) &&
-			isBankableType(merged.skill, merged.type);
+			isBankableType(merged.skill, merged.type) &&
+			isClassifyType(current.type) === isClassifyType(merged.type);
 		const keepReadingIllustration =
 			current.skill === "reading" &&
 			merged.skill === "reading" &&
@@ -218,6 +232,18 @@ export function optionBankIssue(
 	value: ComposerValue,
 	status: "draft" | "ready",
 ): string | null {
+	if (isClassifyType(value.type)) {
+		if (
+			value.items.some(
+				(item) => Boolean(item.type) && !isClassifyType(item.type),
+			)
+		) {
+			return "Đề phân loại cột không thể trộn với dạng câu hỏi khác.";
+		}
+	} else if (value.items.some((item) => isClassifyType(item.type))) {
+		return "Câu phân loại cột chỉ dùng được trong đề phân loại cột.";
+	}
+
 	// #286 đề trộn dạng: bank áp khi type ĐỀ hoặc bất kỳ CÂU bankable —
 	// mirror `optionBankKindFor` của contract (prompt-first, rồi câu đầu).
 	const bankTypeId = isBankableType(value.skill, value.type)
@@ -226,6 +252,71 @@ export function optionBankIssue(
 				(item) => item.type && isBankableType(value.skill, item.type),
 			)?.type ?? null);
 	if (!bankTypeId) return null;
+
+	const kind = kindOf(bankTypeId);
+	const bankItems = value.items.filter(
+		(item) => kindOf(item.type ?? value.type) === kind,
+	);
+	const reuseAllowed = allowsOptionBankReuse(bankTypeId);
+
+	if (isClassifyType(bankTypeId)) {
+		if (value.optionBank.length > CLASSIFY_COLUMN_MAX) {
+			return `Dạng phân loại cột hỗ trợ tối đa ${CLASSIFY_COLUMN_MAX} cột.`;
+		}
+		for (const row of value.optionBank) {
+			if (hasLeadingEmptyClassifyTitle(row) || !row.trim()) {
+				return "Nhập tên cho mọi cột phân loại.";
+			}
+			const col = parseClassifyColumn(row);
+			if (!col.title) {
+				return "Nhập tên cho mọi cột phân loại.";
+			}
+			if (col.title.length > CLASSIFY_TITLE_MAX) {
+				return `Tên cột phân loại tối đa ${CLASSIFY_TITLE_MAX} ký tự.`;
+			}
+			if (col.example.length > CLASSIFY_EXAMPLE_MAX) {
+				return `Ví dụ mẫu của cột tối đa ${CLASSIFY_EXAMPLE_MAX} ký tự.`;
+			}
+			if (row.trim().length > 200) {
+				return "Mỗi cột phân loại (kể cả ví dụ mẫu) tối đa 200 ký tự.";
+			}
+		}
+		if (status !== "ready") return null;
+		if (value.optionBank.length < CLASSIFY_COLUMN_MIN) {
+			return `Dạng phân loại cột cần tối thiểu ${CLASSIFY_COLUMN_MIN} cột trước khi lưu sẵn sàng giao.`;
+		}
+		const seenTitles = new Set<string>();
+		for (const row of value.optionBank) {
+			const normTitle = normalizeClassifyColumnTitle(
+				parseClassifyColumn(row).title,
+			);
+			if (seenTitles.has(normTitle)) {
+				return "Tên các cột phân loại không được trùng nhau.";
+			}
+			seenTitles.add(normTitle);
+		}
+		const labels = ASSIGNMENT_ANSWER_CHOICES.letter;
+		for (const item of bankItems) {
+			if (item.answer.trim()) {
+				const labelIndex = labels.indexOf(item.answer as never);
+				if (labelIndex < 0 || labelIndex >= value.optionBank.length) {
+					return `Đáp án “${item.answer}” nằm ngoài Ngân hàng lựa chọn — khóa lại theo nhãn hiện có.`;
+				}
+			}
+			if (item.alts.trim()) {
+				const altsError = validateClassifyAlts(
+					item.answer,
+					item.alts,
+					value.optionBank.length,
+				);
+				if (altsError) {
+					return `Cột chấp nhận thêm “${item.alts}” không hợp lệ hoặc trùng đáp án chính.`;
+				}
+			}
+		}
+		return null;
+	}
+
 	if (value.optionBank.length > ASSIGNMENT_OPTION_BANK_MAX)
 		return `Ngân hàng lựa chọn tối đa ${ASSIGNMENT_OPTION_BANK_MAX} mục.`;
 	if (value.optionBank.some((row) => !row.trim() || row.trim().length > 200))
@@ -233,16 +324,12 @@ export function optionBankIssue(
 	if (status !== "ready") return null;
 	// Chỉ các câu có kind hiệu dụng trùng bank mới dùng bank này — câu tự do
 	// trong đề trộn không bị ép nhãn.
-	const kind = kindOf(bankTypeId);
-	const bankItems = value.items.filter(
-		(item) => kindOf(item.type ?? value.type) === kind,
-	);
 	if (value.optionBank.length < 2)
 		return "Ngân hàng lựa chọn cần tối thiểu 2 mục trước khi lưu sẵn sàng giao.";
-	if (bankItems.length > ASSIGNMENT_OPTION_BANK_MAX)
+	if (!reuseAllowed && bankItems.length > ASSIGNMENT_OPTION_BANK_MAX)
 		// Root cause first: more questions than labels can never be covered.
 		return `Dạng này tối đa ${ASSIGNMENT_OPTION_BANK_MAX} câu — số nhãn chỉ có ${ASSIGNMENT_OPTION_BANK_MAX} giá trị.`;
-	if (value.optionBank.length < bankItems.length)
+	if (!reuseAllowed && value.optionBank.length < bankItems.length)
 		return `Ngân hàng lựa chọn phải phủ đủ ${bankItems.length} câu.`;
 	const labels =
 		kind === "letter" || kind === "roman"
@@ -288,6 +375,13 @@ export function clozeStemIssue(
 		const number = qStart + index;
 		const issue = clozeRowIssue(item, number);
 		if (issue) return issue;
+		if (
+			status === "ready" &&
+			isClassifyType(item.type ?? value.type) &&
+			!item.stem.trim()
+		) {
+			return `Câu ${number} dạng phân loại cột cần có nội dung từ/cụm từ.`;
+		}
 		if (
 			status === "ready" &&
 			(item.type ?? value.type) === "gap" &&
