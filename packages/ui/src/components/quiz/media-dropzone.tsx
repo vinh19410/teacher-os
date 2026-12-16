@@ -1,5 +1,6 @@
 import {
 	type QuizMediaRejectReason,
+	type ValidateQuizMediaOptions,
 	validateQuizMediaFiles,
 } from "@teacher-os/api/lib/quiz-media";
 import { buttonVariants } from "@teacher-os/ui/components/button";
@@ -21,8 +22,9 @@ export function handlePickedFiles(
 	maxBytes: number,
 	onFile: (file: File, type: string) => void,
 	onReject: (reason: QuizMediaRejectReason, file?: File) => void,
+	options?: ValidateQuizMediaOptions,
 ): void {
-	const result = validateQuizMediaFiles(files, maxBytes);
+	const result = validateQuizMediaFiles(files, maxBytes, options);
 	if (result.ok) {
 		onFile(result.file, result.type);
 	} else {
@@ -38,6 +40,7 @@ export function handlePickedFiles(
 export function MediaDropzone({
 	accept,
 	maxBytes,
+	videoMaxBytes,
 	disabled = false,
 	onFile,
 	onReject,
@@ -45,6 +48,7 @@ export function MediaDropzone({
 }: {
 	accept: string;
 	maxBytes: number;
+	videoMaxBytes?: number;
 	disabled?: boolean;
 	onFile: (file: File, type: string) => void;
 	onReject: (reason: QuizMediaRejectReason, file?: File) => void;
@@ -74,17 +78,25 @@ export function MediaDropzone({
 		dragDepth.current = Math.max(0, dragDepth.current - 1);
 		if (dragDepth.current === 0) setDragging(false);
 	};
+	const pickOptions: ValidateQuizMediaOptions | undefined =
+		videoMaxBytes !== undefined ? { videoMaxBytes } : undefined;
 	const handleDrop = (event: DragEvent<HTMLDivElement>) => {
 		event.preventDefault();
 		dragDepth.current = 0;
 		setDragging(false);
 		if (disabled) return;
-		handlePickedFiles(event.dataTransfer.files, maxBytes, onFile, onReject);
+		handlePickedFiles(
+			event.dataTransfer.files,
+			maxBytes,
+			onFile,
+			onReject,
+			pickOptions,
+		);
 	};
 	const handleChange = (event: ChangeEvent<HTMLInputElement>) => {
 		const files = event.target.files;
 		if (files && files.length > 0) {
-			handlePickedFiles(files, maxBytes, onFile, onReject);
+			handlePickedFiles(files, maxBytes, onFile, onReject, pickOptions);
 		}
 		// Reset để chọn lại đúng file đó vẫn bắn change.
 		event.target.value = "";

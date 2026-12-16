@@ -188,6 +188,51 @@ function decodeAudioBuffer(
 }
 
 /**
+ * Giải mã 1 Blob audio/video qua Web Audio `decodeAudioData`, trộn xuống mono
+ * 16 kHz và đóng gói WAV PCM 16-bit để fallback tách âm thanh trên trình duyệt.
+ */
+export async function decodeAudioBlobToMono16kWav(
+	blob: Blob,
+	options?: { signal?: AbortSignal },
+): Promise<{ blob: Blob; durationSec: number }> {
+	if (options?.signal?.aborted) {
+		throw new DOMException("Aborted", "AbortError");
+	}
+	const AudioCtx = resolveAudioContextConstructor();
+	if (!AudioCtx) {
+		throw new Error("AudioContext unavailable");
+	}
+	let ctx: AudioContext | null = null;
+	try {
+		ctx = new AudioCtx();
+		const arrayBuffer = await readBlobAsArrayBuffer(blob);
+		if (options?.signal?.aborted) {
+			throw new DOMException("Aborted", "AbortError");
+		}
+		const audioBuffer = await decodeAudioBuffer(ctx, arrayBuffer);
+		if (options?.signal?.aborted) {
+			throw new DOMException("Aborted", "AbortError");
+		}
+		const mono = mixAudioBufferToMono(audioBuffer);
+		const resampled = resampleMono(
+			mono,
+			audioBuffer.sampleRate,
+			SPEAKING_TARGET_SAMPLE_RATE,
+		);
+		const wavBlob = encodePcm16Wav(resampled, SPEAKING_TARGET_SAMPLE_RATE);
+		const durationSec = Math.max(
+			1,
+			Math.round(resampled.length / SPEAKING_TARGET_SAMPLE_RATE),
+		);
+		return { blob: wavBlob, durationSec };
+	} finally {
+		if (ctx && typeof ctx.close === "function") {
+			await ctx.close().catch(() => {});
+		}
+	}
+}
+
+/**
  * Ghép các đoạn ghi âm từng câu theo đúng thứ tự thành 1 file WAV 16 kHz mono 16-bit PCM.
  * Nếu trình duyệt không hỗ trợ AudioContext hoặc decodeAudioData lỗi, fallback an toàn sang nối blob gốc.
  */

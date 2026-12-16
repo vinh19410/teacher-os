@@ -21,7 +21,7 @@ import {
 } from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
 import { EssayWithHighlights } from "@teacher-os/ui/components/quiz/essay-with-highlights";
 import { ChevronDown, ChevronUp, FileText, ZoomIn } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Modal } from "@/components/ui/modal";
 import { SectionLabel } from "@/components/ui/section-label";
 import {
@@ -73,6 +73,61 @@ export function SubmissionView({
 		url: string;
 		alt: string;
 	} | null>(null);
+	const mediaIsVideo = sub.media !== null && isVideoMediaType(sub.media.type);
+	const playerKey = sub.media
+		? `${sub.media.uploadedAt}:${sub.media.type}:${sub.media.size}:${sub.media.name}`
+		: null;
+	const mediaContainerRef = useRef<HTMLDivElement>(null);
+	const hadFocusInMediaRef = useRef(false);
+	const prevMediaSnapshotRef = useRef<{
+		attemptId: string;
+		wasVideo: boolean;
+		playerKey: string | null;
+	}>({
+		attemptId: sub.attemptId,
+		wasVideo: mediaIsVideo,
+		playerKey,
+	});
+	const [convertedFromVideo, setConvertedFromVideo] = useState(false);
+
+	useEffect(() => {
+		const prev = prevMediaSnapshotRef.current;
+		if (prev.attemptId !== sub.attemptId) {
+			prevMediaSnapshotRef.current = {
+				attemptId: sub.attemptId,
+				wasVideo: mediaIsVideo,
+				playerKey,
+			};
+			hadFocusInMediaRef.current = false;
+			setConvertedFromVideo(false);
+			return;
+		}
+
+		if (prev.wasVideo && sub.media !== null && !mediaIsVideo) {
+			setConvertedFromVideo(true);
+		}
+
+		const keyChanged = prev.playerKey !== null && prev.playerKey !== playerKey;
+		prevMediaSnapshotRef.current = {
+			attemptId: sub.attemptId,
+			wasVideo: prev.wasVideo || mediaIsVideo,
+			playerKey,
+		};
+
+		if (keyChanged && hadFocusInMediaRef.current && mediaContainerRef.current) {
+			const active = document.activeElement;
+			const focusLostToBodyOrMedia =
+				active === null ||
+				active === document.body ||
+				mediaContainerRef.current.contains(active);
+			if (focusLostToBodyOrMedia) {
+				const target = mediaContainerRef.current.querySelector<HTMLElement>(
+					'button:not([disabled]), a[href], audio[controls], video[controls], [tabindex]:not([tabindex="-1"])',
+				);
+				target?.focus({ preventScroll: true });
+			}
+		}
+	}, [sub.attemptId, sub.media, mediaIsVideo, playerKey]);
 
 	const minWords = WRITING_MIN_WORDS[sub.part];
 	const parts: TeacherSubmissionPromptPart[] =
@@ -346,24 +401,58 @@ export function SubmissionView({
 					)
 				) : sub.media !== null ? (
 					<div className="flex flex-col gap-2">
-						<p className="text-muted-foreground text-xs">
+						<p
+							data-testid="submission-media-meta"
+							className="break-words text-muted-foreground text-xs"
+						>
 							{sub.media.name} · {formatMediaSize(sub.media.size)}
 						</p>
 						<div
+							ref={mediaContainerRef}
+							data-testid="submission-media-container"
+							data-media-kind={mediaIsVideo ? "video" : "audio"}
+							onFocusCapture={() => {
+								hadFocusInMediaRef.current = true;
+							}}
+							onBlurCapture={(event) => {
+								if (
+									!mediaContainerRef.current?.contains(
+										event.relatedTarget as Node | null,
+									)
+								) {
+									hadFocusInMediaRef.current = false;
+								}
+							}}
 							className={
-								isVideoMediaType(sub.media.type)
+								mediaIsVideo
 									? "rounded-lg border border-border bg-card p-3"
 									: "rounded-lg border border-border bg-card/95 p-3 shadow-xs backdrop-blur-xs lg:sticky lg:top-3 lg:z-10"
 							}
 						>
 							<SubmissionMediaPlayer
-								key={sub.media.uploadedAt}
+								key={playerKey ?? sub.media.uploadedAt}
 								media={sub.media}
 								attemptId={sub.attemptId}
 							/>
+							{convertedFromVideo && !mediaIsVideo && (
+								<p
+									data-testid="submission-media-converted-note"
+									className="mt-2 text-muted-foreground text-xs"
+								>
+									Đã tự động tách riêng phần âm thanh từ video.
+								</p>
+							)}
 						</div>
 						{speakingTranscript && (
-							<SpeakingTranscriptPanel {...speakingTranscript} />
+							<SpeakingTranscriptPanel
+								{...speakingTranscript}
+								mediaIsVideo={mediaIsVideo}
+								externalLiveAnnouncement={
+									convertedFromVideo && !mediaIsVideo
+										? "Đã tự động tách riêng phần âm thanh từ video. Trình phát đã chuyển sang định dạng âm thanh."
+										: speakingTranscript.externalLiveAnnouncement
+								}
+							/>
 						)}
 					</div>
 				) : (

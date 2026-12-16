@@ -19,7 +19,11 @@ import {
 } from "../lib/speaking-analysis/fake-analyzer";
 import { SPEAKING_ANALYSIS_AUDIO_MAX_BYTES } from "../lib/speaking-analysis/media";
 import { createSpeakingAnalysisRateLimiter } from "../lib/speaking-analysis/rate-limit";
-import { mp3Bytes } from "../lib/test-media-fixtures";
+import {
+	minimalVideoMp4WithAacBytes,
+	minimalVideoMp4WithoutAudioBytes,
+	mp3Bytes,
+} from "../lib/test-media-fixtures";
 import type { SessionUser } from "../session";
 
 const TEACHER_ORIGIN = "http://localhost:8001";
@@ -1103,9 +1107,16 @@ describe("Speaking Transcript Analysis API integration", () => {
 		);
 	});
 
-	test("edge cases trên API: > 25MB -> MEDIA_TOO_LARGE, .mov -> UNSUPPORTED_MEDIA, < 15 từ -> ready không qua LLM, LLM lỗi giữ nguyên transcript", async () => {
+	test("edge cases trên API: audio > 25MB -> MEDIA_TOO_LARGE, .mov hỏng -> AUDIO_EXTRACT_FAILED, < 15 từ -> ready không qua LLM, LLM lỗi giữ nguyên transcript", async () => {
 		const mp3 = mp3Bytes(128);
 		await putSampleMedia(memoryStore.store, "speaking/short.mp3", mp3);
+		const corruptMov = new TextEncoder().encode("corrupt mov header bytes");
+		await putSampleMedia(
+			memoryStore.store,
+			"speaking/clip.mov",
+			corruptMov,
+			"video/quicktime",
+		);
 
 		await insertSubmittedSpeakingAttempt("att-big", {
 			mediaKey: "speaking/big.mp3",
@@ -1115,7 +1126,7 @@ describe("Speaking Transcript Analysis API integration", () => {
 		await insertSubmittedSpeakingAttempt("att-mov", {
 			mediaKey: "speaking/clip.mov",
 			mediaType: "video/quicktime",
-			mediaSize: 1024,
+			mediaSize: corruptMov.byteLength,
 		});
 		await insertSubmittedSpeakingAttempt("att-short", {
 			mediaKey: "speaking/short.mp3",
@@ -1142,7 +1153,7 @@ describe("Speaking Transcript Analysis API integration", () => {
 		).json()) as TeacherSubmission;
 		expect(movAfter.speakingAnalysis?.status).toBe("failed");
 		expect(movAfter.speakingAnalysis?.errorCode).toBe(
-			SPEAKING_ANALYSIS_ERROR_CODES.UNSUPPORTED_MEDIA,
+			SPEAKING_ANALYSIS_ERROR_CODES.AUDIO_EXTRACT_FAILED,
 		);
 
 		// < 15 từ
@@ -1175,5 +1186,341 @@ describe("Speaking Transcript Analysis API integration", () => {
 			FAKE_SPEAKING_TRANSCRIPT,
 		);
 		expect(failAfter.speakingAnalysis?.wordCount).toBe(27);
+	});
+
+	test("auto-recovery bài video cũ (MEDIA_TOO_LARGE / UNSUPPORTED_MEDIA) khi GV mở bài: tách audio, giữ ai_grading_draft.version, BR-001 zero student leak", async () => {
+		const now = new Date(fakeNowMs);
+		const uploadedAt = new Date("2026-12-09T09:30:00.000Z");
+
+		// 1. Legacy video/mp4 từng lỗi MEDIA_TOO_LARGE + có sẵn ai_grading_draft version=3
+		const mp4OldKey = "speaking/legacy-mp4.mp4";
+		const mp4Bytes = minimalVideoMp4WithAacBytes({ videoPayloadSize: 2048 });
+		await putSampleMedia(memoryStore.store, mp4OldKey, mp4Bytes, "video/mp4");
+		await insertSubmittedSpeakingAttempt("att-legacy-mp4", {
+			mediaKey: mp4OldKey,
+			mediaName: "bai-noi.mp4",
+			mediaType: "video/mp4",
+			mediaSize: SPEAKING_ANALYSIS_AUDIO_MAX_BYTES + 100, // giả lập metadata > 25MB
+			mediaUploadedAt: uploadedAt,
+		});
+		await db.insert(schema.speakingTranscriptAnalysis).values({
+			attemptId: "att-legacy-mp4",
+			orgId: "org-1",
+			mediaKey: mp4OldKey,
+			status: "failed",
+			errorCode: SPEAKING_ANALYSIS_ERROR_CODES.MEDIA_TOO_LARGE,
+			startedAt: now,
+			updatedAt: now,
+		});
+		await db.insert(schema.aiGradingDraft).values({
+			attemptId: "att-legacy-mp4",
+			orgId: "org-1",
+			skill: "speaking",
+			status: "manual_pending",
+			creditCost: 1,
+			version: 3,
+		});
+
+		// 2. Legacy video/quicktime từng lỗi UNSUPPORTED_MEDIA
+		const movOldKey = "speaking/legacy-mov.mov";
+		const movBytes = minimalVideoMp4WithAacBytes({
+			brand: "qt  ",
+			qtV1Wave: true,
+		});
+		await putSampleMedia(
+			memoryStore.store,
+			movOldKey,
+			movBytes,
+			"video/quicktime",
+		);
+		await insertSubmittedSpeakingAttempt("att-legacy-mov", {
+			mediaKey: movOldKey,
+			mediaName: "clip-iphone.mov",
+			mediaType: "video/quicktime",
+			mediaSize: movBytes.byteLength,
+			mediaUploadedAt: uploadedAt,
+		});
+		await db.insert(schema.speakingTranscriptAnalysis).values({
+			attemptId: "att-legacy-mov",
+			orgId: "org-1",
+			mediaKey: movOldKey,
+			status: "failed",
+			errorCode: SPEAKING_ANALYSIS_ERROR_CODES.UNSUPPORTED_MEDIA,
+			startedAt: now,
+			updatedAt: now,
+		});
+
+		const app = createTestApp();
+		const res1 = await teacherReq(app, "GET", "/api/grading/att-legacy-mp4");
+		const res2 = await teacherReq(app, "GET", "/api/grading/att-legacy-mov");
+		expect(res1.status).toBe(200);
+		expect(res2.status).toBe(200);
+		expect(
+			((await res1.json()) as TeacherSubmission).speakingAnalysis?.status,
+		).toBe("processing");
+		await flushBackground();
+
+		const mp4After = (await (
+			await teacherReq(app, "GET", "/api/grading/att-legacy-mp4")
+		).json()) as TeacherSubmission;
+		expect(mp4After.speakingAnalysis?.status).toBe("ready");
+		expect(mp4After.media?.type).toBe("audio/mp4");
+		expect(mp4After.media?.name).toBe("bai-noi.m4a");
+		expect(mp4After.media?.uploadedAt).toBe(uploadedAt.toISOString());
+		expect(memoryStore.objects.has(mp4OldKey)).toBe(false);
+
+		const movAfter = (await (
+			await teacherReq(app, "GET", "/api/grading/att-legacy-mov")
+		).json()) as TeacherSubmission;
+		expect(movAfter.speakingAnalysis?.status).toBe("ready");
+		expect(movAfter.media?.type).toBe("audio/mp4");
+		expect(movAfter.media?.name).toBe("clip-iphone.m4a");
+		expect(memoryStore.objects.has(movOldKey)).toBe(false);
+
+		// ai_grading_draft.version không bị đụng
+		const [draft] = await db
+			.select()
+			.from(schema.aiGradingDraft)
+			.where(eq(schema.aiGradingDraft.attemptId, "att-legacy-mp4"));
+		expect(draft?.version).toBe(3);
+
+		// BR-001: student GET detail không lộ speakingAnalysis sau auto-recovery
+		const stuDetail = await studentReq(
+			app,
+			"GET",
+			"/api/student/attempts/att-legacy-mp4/detail",
+		);
+		expect(stuDetail.status).toBe(200);
+		const stuBody = (await stuDetail.json()) as Record<string, unknown>;
+		expect("speakingAnalysis" in stuBody).toBe(false);
+	});
+
+	test("auto-recovery guardrails: concurrent GET chỉ tách 1 lần; 3 mã lỗi mới không lặp; audio > 25MB / video đã chốt điểm / autoAnalyze=0 / thiếu key không recovery", async () => {
+		const now = new Date(fakeNowMs);
+		const mp4Bytes = minimalVideoMp4WithAacBytes();
+
+		// 1. Concurrent GETs chỉ chạy 1 lần
+		const concKey = "speaking/concurrent.mp4";
+		await putSampleMedia(memoryStore.store, concKey, mp4Bytes, "video/mp4");
+		await insertSubmittedSpeakingAttempt("att-conc", {
+			mediaKey: concKey,
+			mediaName: "conc.mp4",
+			mediaType: "video/mp4",
+			mediaSize: mp4Bytes.byteLength,
+		});
+		await db.insert(schema.speakingTranscriptAnalysis).values({
+			attemptId: "att-conc",
+			orgId: "org-1",
+			mediaKey: concKey,
+			status: "failed",
+			errorCode: SPEAKING_ANALYSIS_ERROR_CODES.MEDIA_TOO_LARGE,
+			startedAt: now,
+			updatedAt: now,
+		});
+		const origPut = memoryStore.store.put.bind(memoryStore.store);
+		let putCount = 0;
+		memoryStore.store.put = async (...args) => {
+			putCount += 1;
+			return origPut(...args);
+		};
+		const app = createTestApp();
+		await Promise.all([
+			teacherReq(app, "GET", "/api/grading/att-conc"),
+			teacherReq(app, "GET", "/api/grading/att-conc"),
+		]);
+		await flushBackground();
+		expect(putCount).toBe(1);
+
+		// 2. Video câm -> NO_AUDIO_TRACK & các GET sau không auto-retrigger
+		const muteKey = "speaking/mute.mp4";
+		const muteBytes = minimalVideoMp4WithoutAudioBytes();
+		await putSampleMedia(memoryStore.store, muteKey, muteBytes, "video/mp4");
+		await insertSubmittedSpeakingAttempt("att-mute", {
+			mediaKey: muteKey,
+			mediaName: "mute.mp4",
+			mediaType: "video/mp4",
+			mediaSize: muteBytes.byteLength,
+		});
+		await teacherReq(app, "GET", "/api/grading/att-mute");
+		await flushBackground();
+		const mute1 = (await (
+			await teacherReq(app, "GET", "/api/grading/att-mute")
+		).json()) as TeacherSubmission;
+		expect(mute1.speakingAnalysis?.errorCode).toBe(
+			SPEAKING_ANALYSIS_ERROR_CODES.NO_AUDIO_TRACK,
+		);
+		const updatedAt1 = mute1.speakingAnalysis?.updatedAt;
+		fakeNowMs += 60_000;
+		await teacherReq(app, "GET", "/api/grading/att-mute");
+		await flushBackground();
+		const mute2 = (await (
+			await teacherReq(app, "GET", "/api/grading/att-mute")
+		).json()) as TeacherSubmission;
+		expect(mute2.speakingAnalysis?.errorCode).toBe(
+			SPEAKING_ANALYSIS_ERROR_CODES.NO_AUDIO_TRACK,
+		);
+		expect(mute2.speakingAnalysis?.updatedAt).toBe(updatedAt1);
+
+		// AUDIO_EXTRACT_FAILED và AUDIO_TOO_LARGE cũng không auto-retrigger
+		for (const termCode of [
+			SPEAKING_ANALYSIS_ERROR_CODES.AUDIO_EXTRACT_FAILED,
+			SPEAKING_ANALYSIS_ERROR_CODES.AUDIO_TOO_LARGE,
+		]) {
+			const id = `att-term-${termCode}`;
+			await insertSubmittedSpeakingAttempt(id, {
+				mediaKey: `speaking/${id}.mp4`,
+				mediaName: `${id}.mp4`,
+				mediaType: "video/mp4",
+				mediaSize: 2048,
+			});
+			await db.insert(schema.speakingTranscriptAnalysis).values({
+				attemptId: id,
+				orgId: "org-1",
+				mediaKey: `speaking/${id}.mp4`,
+				status: "failed",
+				errorCode: termCode,
+				startedAt: new Date(fakeNowMs),
+				updatedAt: new Date(fakeNowMs),
+			});
+			const r = (await (
+				await teacherReq(app, "GET", `/api/grading/${id}`)
+			).json()) as TeacherSubmission;
+			expect(r.speakingAnalysis?.status).toBe("failed");
+			expect(r.speakingAnalysis?.errorCode).toBe(termCode);
+			expect(backgroundTasks).toHaveLength(0);
+		}
+
+		// 3. Pure audio > 25MB (MEDIA_TOO_LARGE) KHÔNG auto-recover
+		await insertSubmittedSpeakingAttempt("att-audio-big", {
+			mediaKey: "speaking/audio-big.mp3",
+			mediaName: "audio-big.mp3",
+			mediaType: "audio/mpeg",
+			mediaSize: SPEAKING_ANALYSIS_AUDIO_MAX_BYTES + 1024,
+		});
+		await db.insert(schema.speakingTranscriptAnalysis).values({
+			attemptId: "att-audio-big",
+			orgId: "org-1",
+			mediaKey: "speaking/audio-big.mp3",
+			status: "failed",
+			errorCode: SPEAKING_ANALYSIS_ERROR_CODES.MEDIA_TOO_LARGE,
+			startedAt: now,
+			updatedAt: now,
+		});
+		const audioBig = (await (
+			await teacherReq(app, "GET", "/api/grading/att-audio-big")
+		).json()) as TeacherSubmission;
+		expect(audioBig.speakingAnalysis?.status).toBe("failed");
+		expect(audioBig.speakingAnalysis?.errorCode).toBe(
+			SPEAKING_ANALYSIS_ERROR_CODES.MEDIA_TOO_LARGE,
+		);
+		expect(backgroundTasks).toHaveLength(0);
+
+		// 4. BR-002: Graded legacy video KHÔNG auto-recover
+		const gradedKey = "speaking/graded-legacy.mp4";
+		await putSampleMedia(memoryStore.store, gradedKey, mp4Bytes, "video/mp4");
+		await insertSubmittedSpeakingAttempt("att-graded-vid", {
+			mediaKey: gradedKey,
+			mediaName: "graded.mp4",
+			mediaType: "video/mp4",
+			mediaSize: mp4Bytes.byteLength,
+			gradedAt: now,
+		});
+		await db.insert(schema.speakingTranscriptAnalysis).values({
+			attemptId: "att-graded-vid",
+			orgId: "org-1",
+			mediaKey: gradedKey,
+			status: "failed",
+			errorCode: SPEAKING_ANALYSIS_ERROR_CODES.MEDIA_TOO_LARGE,
+			startedAt: now,
+			updatedAt: now,
+		});
+		const gradedRes = (await (
+			await teacherReq(app, "GET", "/api/grading/att-graded-vid")
+		).json()) as TeacherSubmission;
+		expect(gradedRes.speakingAnalysis?.status).toBe("failed");
+		expect(gradedRes.speakingAnalysis?.errorCode).toBe(
+			SPEAKING_ANALYSIS_ERROR_CODES.MEDIA_TOO_LARGE,
+		);
+		expect(memoryStore.objects.has(gradedKey)).toBe(true);
+		expect(backgroundTasks).toHaveLength(0);
+
+		// 5. autoAnalyze=0 & analyzer disabled KHÔNG auto-recover
+		const skipKey = "speaking/skip-recovery.mp4";
+		await putSampleMedia(memoryStore.store, skipKey, mp4Bytes, "video/mp4");
+		await insertSubmittedSpeakingAttempt("att-skip-rec", {
+			mediaKey: skipKey,
+			mediaName: "skip.mp4",
+			mediaType: "video/mp4",
+			mediaSize: mp4Bytes.byteLength,
+		});
+		await db.insert(schema.speakingTranscriptAnalysis).values({
+			attemptId: "att-skip-rec",
+			orgId: "org-1",
+			mediaKey: skipKey,
+			status: "failed",
+			errorCode: SPEAKING_ANALYSIS_ERROR_CODES.MEDIA_TOO_LARGE,
+			startedAt: now,
+			updatedAt: now,
+		});
+		const noAutoRes = (await (
+			await teacherReq(app, "GET", "/api/grading/att-skip-rec?autoAnalyze=0")
+		).json()) as TeacherSubmission;
+		expect(noAutoRes.speakingAnalysis?.status).toBe("failed");
+		expect(backgroundTasks).toHaveLength(0);
+
+		analyzerEnabled = false;
+		const appNoKey = createTestApp();
+		const disabledRes = (await (
+			await teacherReq(appNoKey, "GET", "/api/grading/att-skip-rec")
+		).json()) as TeacherSubmission;
+		expect(disabledRes.speakingAnalysis?.status).toBe("failed");
+		expect(backgroundTasks).toHaveLength(0);
+	});
+
+	test("bài in_progress có sẵn video trước khi khóa PUT /media khi học viên POST /submit sẽ tự tách audio trong background", async () => {
+		const app = createTestApp();
+		const now = new Date(fakeNowMs);
+		const preDeployKey = "quiz-media/org-1/att-predeploy/clip.mp4";
+		const mp4Bytes = minimalVideoMp4WithAacBytes();
+		await putSampleMedia(
+			memoryStore.store,
+			preDeployKey,
+			mp4Bytes,
+			"video/mp4",
+		);
+		await db.insert(schema.quizAttempt).values({
+			id: "att-predeploy",
+			orgId: "org-1",
+			assignmentId: "ca-spk",
+			studentId: "stu-1",
+			mode: "assignment",
+			status: "in_progress",
+			questionsSnapshot: "[]",
+			answers: "{}",
+			essay: "",
+			mediaKey: preDeployKey,
+			mediaName: "predeploy.mp4",
+			mediaType: "video/mp4",
+			mediaSize: mp4Bytes.byteLength,
+			mediaUploadedAt: now,
+			startedAt: now,
+		});
+
+		const submitRes = await studentReq(
+			app,
+			"POST",
+			"/api/student/attempts/att-predeploy/submit",
+			{ body: "{}" },
+		);
+		expect(submitRes.status).toBe(200);
+		await flushBackground();
+
+		const subRes = await teacherReq(app, "GET", "/api/grading/att-predeploy");
+		expect(subRes.status).toBe(200);
+		const sub = (await subRes.json()) as TeacherSubmission;
+		expect(sub.media?.type).toBe("audio/mp4");
+		expect(sub.media?.name).toBe("predeploy.m4a");
+		expect(memoryStore.objects.has(preDeployKey)).toBe(false);
+		expect(sub.speakingAnalysis?.status).toBe("ready");
 	});
 });

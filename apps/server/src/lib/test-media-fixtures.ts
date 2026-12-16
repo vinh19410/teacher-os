@@ -141,3 +141,508 @@ export const m4aFtypBytes = (length = 16, fill = 7): Uint8Array =>
 /** QuickTime `ftypqt  ` MOV (`movQtFtypBytes`). */
 export const movQtFtypBytes = (length = 20, fill = 6): Uint8Array =>
 	mp4Bytes(length, fill, "qt  ");
+
+// ─── Real Parseable Video Container Builders (for extraction & E2E tests) ─────
+
+const FIXTURE_ENC = new TextEncoder();
+
+function fxU16be(n: number): Uint8Array {
+	return new Uint8Array([(n >>> 8) & 0xff, n & 0xff]);
+}
+
+function fxU32be(n: number): Uint8Array {
+	return new Uint8Array([
+		(n >>> 24) & 0xff,
+		(n >>> 16) & 0xff,
+		(n >>> 8) & 0xff,
+		n & 0xff,
+	]);
+}
+
+function fxConcat(parts: readonly Uint8Array[]): Uint8Array<ArrayBuffer> {
+	let len = 0;
+	for (const p of parts) len += p.byteLength;
+	const out = new Uint8Array(len);
+	let off = 0;
+	for (const p of parts) {
+		out.set(p, off);
+		off += p.byteLength;
+	}
+	return out;
+}
+
+function fxBox(type: string, ...parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
+	const body = fxConcat(parts);
+	return fxConcat([
+		fxU32be(8 + body.byteLength),
+		FIXTURE_ENC.encode(type),
+		body,
+	]);
+}
+
+function fxFullBox(
+	type: string,
+	version: number,
+	flags: number,
+	...parts: Uint8Array[]
+): Uint8Array<ArrayBuffer> {
+	const vf = new Uint8Array([
+		version & 0xff,
+		(flags >>> 16) & 0xff,
+		(flags >>> 8) & 0xff,
+		flags & 0xff,
+	]);
+	return fxBox(type, vf, ...parts);
+}
+
+function fxMvhd(timescale = 1000, duration = 2000): Uint8Array {
+	const b = new Uint8Array(96);
+	b.set(fxU32be(timescale), 8);
+	b.set(fxU32be(duration), 12);
+	b.set(fxU32be(0x00010000), 16);
+	b.set(fxU16be(0x0100), 20);
+	b.set(fxU32be(0x00010000), 32);
+	b.set(fxU32be(0x00010000), 48);
+	b.set(fxU32be(0x40000000), 64);
+	b.set(fxU32be(3), 92);
+	return fxFullBox("mvhd", 0, 0, b);
+}
+
+function fxTkhd(trackId: number, duration = 2000): Uint8Array {
+	const b = new Uint8Array(80);
+	b.set(fxU32be(trackId), 8);
+	b.set(fxU32be(duration), 16);
+	b.set(fxU16be(0x0100), 32);
+	b.set(fxU32be(0x00010000), 36);
+	b.set(fxU32be(0x00010000), 52);
+	b.set(fxU32be(0x40000000), 68);
+	return fxFullBox("tkhd", 0, 3, b);
+}
+
+function fxMdhd(timescale = 44100, duration = 88200): Uint8Array {
+	const b = new Uint8Array(20);
+	b.set(fxU32be(timescale), 8);
+	b.set(fxU32be(duration), 12);
+	b.set(fxU16be(0x55c4), 16);
+	return fxFullBox("mdhd", 0, 0, b);
+}
+
+function fxHdlr(handler: "vide" | "soun"): Uint8Array {
+	const b = new Uint8Array(24);
+	b.set(FIXTURE_ENC.encode(handler), 4);
+	return fxFullBox("hdlr", 0, 0, b);
+}
+
+function fxEsdsAac(): Uint8Array {
+	const dsi = new Uint8Array([0x05, 0x02, 0x12, 0x10]);
+	const dcdBody = fxConcat([
+		new Uint8Array([0x40, 0x15, 0x00, 0x08, 0x00]),
+		fxU32be(128000),
+		fxU32be(64000),
+		dsi,
+	]);
+	const dcd = fxConcat([new Uint8Array([0x04, dcdBody.byteLength]), dcdBody]);
+	const sl = new Uint8Array([0x06, 0x01, 0x02]);
+	const esBody = fxConcat([new Uint8Array([0x00, 0x01, 0x00]), dcd, sl]);
+	return fxFullBox(
+		"esds",
+		0,
+		0,
+		fxConcat([new Uint8Array([0x03, esBody.byteLength]), esBody]),
+	);
+}
+
+function fxMp4aSampleEntry(qtV1Wave = false): Uint8Array {
+	if (!qtV1Wave) {
+		const base = new Uint8Array(28);
+		base.set(fxU16be(1), 6);
+		base.set(fxU16be(2), 16);
+		base.set(fxU16be(16), 18);
+		base.set(fxU32be(44100 << 16), 24);
+		return fxBox("mp4a", base, fxEsdsAac());
+	}
+	const v1Base = new Uint8Array(44);
+	v1Base.set(fxU16be(1), 6);
+	v1Base.set(fxU16be(1), 8);
+	v1Base.set(fxU16be(2), 16);
+	v1Base.set(fxU16be(16), 18);
+	v1Base.set(fxU32be(44100 << 16), 24);
+	v1Base.set(fxU32be(1024), 28);
+	v1Base.set(fxU32be(2), 32);
+	v1Base.set(fxU32be(4), 36);
+	v1Base.set(fxU32be(2), 40);
+	const wave = fxBox(
+		"wave",
+		fxBox("frma", FIXTURE_ENC.encode("mp4a")),
+		fxEsdsAac(),
+	);
+	return fxBox("mp4a", v1Base, wave);
+}
+
+function fxTrak(params: {
+	trackId: number;
+	handler: "vide" | "soun";
+	stsd: Uint8Array;
+	stts: Uint8Array;
+	stsc: Uint8Array;
+	stsz: Uint8Array;
+	stco: Uint8Array;
+}): Uint8Array {
+	const stbl = fxBox(
+		"stbl",
+		params.stsd,
+		params.stts,
+		params.stsc,
+		params.stsz,
+		params.stco,
+	);
+	const minf = fxBox(
+		"minf",
+		params.handler === "soun"
+			? fxFullBox("smhd", 0, 0, new Uint8Array(4))
+			: fxFullBox("vmhd", 0, 1, new Uint8Array(8)),
+		fxBox("dinf", fxFullBox("dref", 0, 0, fxU32be(1), fxFullBox("url ", 0, 1))),
+		stbl,
+	);
+	return fxBox(
+		"trak",
+		fxTkhd(params.trackId),
+		fxBox("mdia", fxMdhd(), fxHdlr(params.handler), minf),
+	);
+}
+
+/**
+ * MP4 hoặc MOV (`brand: "isom" | "qt  "`) hợp lệ có track video + audio AAC thật.
+ */
+export function minimalVideoMp4WithAacBytes(opts?: {
+	brand?: "isom" | "qt  ";
+	videoPayloadSize?: number;
+	audioPayloadSize?: number;
+	qtV1Wave?: boolean;
+	moovAtEnd?: boolean;
+}): Uint8Array<ArrayBuffer> {
+	const brand = opts?.brand ?? "isom";
+	const videoBytes = new Uint8Array(opts?.videoPayloadSize ?? 4096).fill(0x55);
+	const audioBytes = new Uint8Array(opts?.audioPayloadSize ?? 128).fill(0x21);
+	const ftypBox = fxBox(
+		"ftyp",
+		FIXTURE_ENC.encode(brand),
+		fxU32be(512),
+		FIXTURE_ENC.encode(brand),
+		FIXTURE_ENC.encode("isom"),
+	);
+	const mdatBox = fxBox("mdat", videoBytes, audioBytes);
+
+	const makeMoov = (mdatOffset: number) =>
+		fxBox(
+			"moov",
+			fxMvhd(),
+			fxTrak({
+				trackId: 1,
+				handler: "vide",
+				stsd: fxFullBox(
+					"stsd",
+					0,
+					0,
+					fxU32be(1),
+					fxBox("avc1", new Uint8Array(78)),
+				),
+				stts: fxFullBox("stts", 0, 0, fxU32be(1), fxU32be(1), fxU32be(1000)),
+				stsc: fxFullBox(
+					"stsc",
+					0,
+					0,
+					fxU32be(1),
+					fxU32be(1),
+					fxU32be(1),
+					fxU32be(1),
+				),
+				stsz: fxFullBox(
+					"stsz",
+					0,
+					0,
+					fxU32be(videoBytes.byteLength),
+					fxU32be(1),
+				),
+				stco: fxFullBox("stco", 0, 0, fxU32be(1), fxU32be(mdatOffset + 8)),
+			}),
+			fxTrak({
+				trackId: 2,
+				handler: "soun",
+				stsd: fxFullBox(
+					"stsd",
+					0,
+					0,
+					fxU32be(1),
+					fxMp4aSampleEntry(opts?.qtV1Wave ?? brand === "qt  "),
+				),
+				stts: fxFullBox("stts", 0, 0, fxU32be(1), fxU32be(1), fxU32be(1024)),
+				stsc: fxFullBox(
+					"stsc",
+					0,
+					0,
+					fxU32be(1),
+					fxU32be(1),
+					fxU32be(1),
+					fxU32be(1),
+				),
+				stsz: fxFullBox(
+					"stsz",
+					0,
+					0,
+					fxU32be(audioBytes.byteLength),
+					fxU32be(1),
+				),
+				stco: fxFullBox(
+					"stco",
+					0,
+					0,
+					fxU32be(1),
+					fxU32be(mdatOffset + 8 + videoBytes.byteLength),
+				),
+			}),
+		);
+
+	if (opts?.moovAtEnd) {
+		const mdatOff = ftypBox.byteLength;
+		return fxConcat([ftypBox, mdatBox, makeMoov(mdatOff)]);
+	}
+	const probe = makeMoov(0);
+	const mdatOff = ftypBox.byteLength + probe.byteLength;
+	return fxConcat([ftypBox, makeMoov(mdatOff), mdatBox]);
+}
+
+/** Video MP4 chỉ có track hình ảnh (`no_audio_track`). */
+export function minimalVideoMp4WithoutAudioBytes(
+	videoPayloadSize = 1024,
+): Uint8Array<ArrayBuffer> {
+	const videoBytes = new Uint8Array(videoPayloadSize).fill(0x44);
+	const ftypBox = fxBox(
+		"ftyp",
+		FIXTURE_ENC.encode("isom"),
+		fxU32be(512),
+		FIXTURE_ENC.encode("isom"),
+	);
+	const mdatBox = fxBox("mdat", videoBytes);
+	const makeMoov = (mdatOffset: number) =>
+		fxBox(
+			"moov",
+			fxMvhd(),
+			fxTrak({
+				trackId: 1,
+				handler: "vide",
+				stsd: fxFullBox(
+					"stsd",
+					0,
+					0,
+					fxU32be(1),
+					fxBox("avc1", new Uint8Array(78)),
+				),
+				stts: fxFullBox("stts", 0, 0, fxU32be(1), fxU32be(1), fxU32be(1000)),
+				stsc: fxFullBox(
+					"stsc",
+					0,
+					0,
+					fxU32be(1),
+					fxU32be(1),
+					fxU32be(1),
+					fxU32be(1),
+				),
+				stsz: fxFullBox(
+					"stsz",
+					0,
+					0,
+					fxU32be(videoBytes.byteLength),
+					fxU32be(1),
+				),
+				stco: fxFullBox("stco", 0, 0, fxU32be(1), fxU32be(mdatOffset + 8)),
+			}),
+		);
+	const probe = makeMoov(0);
+	return fxConcat([
+		ftypBox,
+		makeMoov(ftypBox.byteLength + probe.byteLength),
+		mdatBox,
+	]);
+}
+
+/** Fragmented MP4 (`mvex` + `moof/mdat`) có cả video & audio AAC. */
+export function minimalFmp4WithAacBytes(): Uint8Array<ArrayBuffer> {
+	const ftypBox = fxBox(
+		"ftyp",
+		FIXTURE_ENC.encode("iso5"),
+		fxU32be(512),
+		FIXTURE_ENC.encode("iso5"),
+		FIXTURE_ENC.encode("isom"),
+	);
+	const mvex = fxBox(
+		"mvex",
+		fxFullBox(
+			"trex",
+			0,
+			0,
+			fxU32be(1),
+			fxU32be(1),
+			fxU32be(1000),
+			fxU32be(0),
+			fxU32be(0),
+		),
+		fxFullBox(
+			"trex",
+			0,
+			0,
+			fxU32be(2),
+			fxU32be(1),
+			fxU32be(1024),
+			fxU32be(0),
+			fxU32be(0),
+		),
+	);
+	const emptyStts = fxFullBox("stts", 0, 0, fxU32be(0));
+	const emptyStsc = fxFullBox("stsc", 0, 0, fxU32be(0));
+	const emptyStsz = fxFullBox("stsz", 0, 0, fxU32be(0), fxU32be(0));
+	const emptyStco = fxFullBox("stco", 0, 0, fxU32be(0));
+	const moov = fxBox(
+		"moov",
+		fxMvhd(),
+		fxTrak({
+			trackId: 1,
+			handler: "vide",
+			stsd: fxFullBox(
+				"stsd",
+				0,
+				0,
+				fxU32be(1),
+				fxBox("avc1", new Uint8Array(78)),
+			),
+			stts: emptyStts,
+			stsc: emptyStsc,
+			stsz: emptyStsz,
+			stco: emptyStco,
+		}),
+		fxTrak({
+			trackId: 2,
+			handler: "soun",
+			stsd: fxFullBox("stsd", 0, 0, fxU32be(1), fxMp4aSampleEntry(false)),
+			stts: emptyStts,
+			stsc: emptyStsc,
+			stsz: emptyStsz,
+			stco: emptyStco,
+		}),
+		mvex,
+	);
+	const videoSample = new Uint8Array(512).fill(0x66);
+	const audioSample = new Uint8Array(96).fill(0x21);
+	const buildMoof = (audioDataOff: number) =>
+		fxBox(
+			"moof",
+			fxFullBox("mfhd", 0, 0, fxU32be(1)),
+			fxBox(
+				"traf",
+				fxFullBox("tfhd", 0, 0x020000, fxU32be(1)),
+				fxFullBox(
+					"trun",
+					0,
+					0x000201,
+					fxU32be(1),
+					fxU32be(0),
+					fxU32be(videoSample.byteLength),
+				),
+			),
+			fxBox(
+				"traf",
+				fxFullBox("tfhd", 0, 0x020000, fxU32be(2)),
+				fxFullBox(
+					"trun",
+					0,
+					0x000301,
+					fxU32be(1),
+					fxU32be(audioDataOff),
+					fxU32be(1024),
+					fxU32be(audioSample.byteLength),
+				),
+			),
+		);
+	const probe = buildMoof(0);
+	const realMoof = buildMoof(probe.byteLength + 8 + videoSample.byteLength);
+	const mdat = fxBox("mdat", videoSample, audioSample);
+	return fxConcat([ftypBox, moov, realMoof, mdat]);
+}
+
+function fxEbml(id: number, payload: Uint8Array): Uint8Array<ArrayBuffer> {
+	const idBytes =
+		id <= 0xff
+			? new Uint8Array([id])
+			: id <= 0xffff
+				? new Uint8Array([(id >>> 8) & 0xff, id & 0xff])
+				: id <= 0xffffff
+					? new Uint8Array([(id >>> 16) & 0xff, (id >>> 8) & 0xff, id & 0xff])
+					: new Uint8Array([
+							(id >>> 24) & 0xff,
+							(id >>> 16) & 0xff,
+							(id >>> 8) & 0xff,
+							id & 0xff,
+						]);
+	const len = payload.byteLength;
+	const sizeBytes =
+		len <= 126
+			? new Uint8Array([0x80 | len])
+			: new Uint8Array([0x40 | ((len >>> 8) & 0x3f), len & 0xff]);
+	return fxConcat([idBytes, sizeBytes, payload]);
+}
+
+/** WebM hợp lệ có track video VP8 + track audio Opus. */
+export function minimalVideoWebmWithOpusBytes(): Uint8Array<ArrayBuffer> {
+	const ebmlHeader = new Uint8Array([
+		0x1a, 0x45, 0xdf, 0xa3, 0x9f, 0x42, 0x86, 0x81, 0x01, 0x42, 0xf7, 0x81,
+		0x01, 0x42, 0xf2, 0x81, 0x04, 0x42, 0xf3, 0x81, 0x08, 0x42, 0x82, 0x84,
+		0x77, 0x65, 0x62, 0x6d, 0x42, 0x87, 0x81, 0x04, 0x42, 0x85, 0x81, 0x02,
+	]);
+	const info = fxEbml(
+		0x1549a966,
+		fxEbml(0x2ad7b1, new Uint8Array([0x0f, 0x42, 0x40])),
+	);
+	const tracks = fxEbml(
+		0x1654ae6b,
+		fxConcat([
+			fxEbml(
+				0xae,
+				fxConcat([
+					fxEbml(0xd7, new Uint8Array([1])),
+					fxEbml(0x83, new Uint8Array([1])),
+					fxEbml(0x86, FIXTURE_ENC.encode("V_VP8")),
+				]),
+			),
+			fxEbml(
+				0xae,
+				fxConcat([
+					fxEbml(0xd7, new Uint8Array([2])),
+					fxEbml(0x83, new Uint8Array([2])),
+					fxEbml(0x86, FIXTURE_ENC.encode("A_OPUS")),
+				]),
+			),
+		]),
+	);
+	const videoBlock = fxEbml(
+		0xa3,
+		fxConcat([
+			new Uint8Array([0x81, 0x00, 0x00, 0x80]),
+			new Uint8Array(512).fill(0x77),
+		]),
+	);
+	const audioBlock = fxEbml(
+		0xa3,
+		fxConcat([
+			new Uint8Array([0x82, 0x00, 0x00, 0x80]),
+			new Uint8Array([0xf8, 0xaa, 0xbb, 0xcc]),
+		]),
+	);
+	const cluster = fxEbml(
+		0x1f43b675,
+		fxConcat([fxEbml(0xe7, new Uint8Array([0])), videoBlock, audioBlock]),
+	);
+	return fxConcat([
+		ebmlHeader,
+		fxEbml(0x18538067, fxConcat([info, tracks, cluster])),
+	]);
+}

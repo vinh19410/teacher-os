@@ -1,6 +1,7 @@
 import {
 	EXERCISE_AUDIO_ERROR_CODES,
 	EXERCISE_IMAGE_ERROR_CODES,
+	EXERCISE_STATUS_ERROR_CODES,
 } from "@teacher-os/api/contracts";
 import { isHttpError } from "@/lib/query-client";
 
@@ -60,6 +61,10 @@ const CODE_MESSAGES: Record<string, string> = {
 		"Không thể xóa audio khi bài tập đang ở trạng thái Sẵn sàng. Hãy chuyển sang Bản nháp trước hoặc tải file mới thay thế.",
 	[EXERCISE_AUDIO_ERROR_CODES.EXERCISE_CHANGED]:
 		"Bài tập vừa được cập nhật bởi phiên khác — vui lòng tải lại để xem bản mới nhất.",
+	[EXERCISE_STATUS_ERROR_CODES.EXERCISE_NOT_READY]:
+		"Bài tập chưa đủ điều kiện chuyển sang Sẵn sàng — hãy mở Chỉnh sửa để hoàn thiện.",
+	[EXERCISE_STATUS_ERROR_CODES.EXERCISE_REFERENCED_BY_PACK]:
+		"Không thể hạ về bản nháp vì bài tập đang nằm trong Self Study Plan.",
 };
 
 const IMAGE_GEN_DETAIL_CODES = new Set<string>([

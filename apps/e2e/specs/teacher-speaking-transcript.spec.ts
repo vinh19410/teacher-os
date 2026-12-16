@@ -20,6 +20,8 @@ const PASSWORD = "password-8chars";
 const runToken = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 const studentEmail = `speaking.transcript.${runToken}@test.local`;
 const speakingTitle = `Speaking Transcript E2E ${runToken}`;
+const speakingClientVideoTitle = `Speaking Client Video E2E ${runToken}`;
+const speakingLegacyVideoTitle = `Speaking Legacy Video E2E ${runToken}`;
 const EXPECTED_FAKE_TRANSCRIPT =
 	"In my free time, I really enjoy go to the coffee shop with my friends. Yesterday we talk about our favorite travel plans and share many stories.";
 const SPEAKING_SAMPLE = readFileSync(
@@ -31,6 +33,210 @@ test.describe.configure({ mode: "serial" });
 let teacherContext: BrowserContext;
 let teacherPage: Page;
 let attemptId = "";
+let seededOrgId = "";
+
+const MP4_ENC = new TextEncoder();
+const mp4U16 = (n: number) => new Uint8Array([(n >>> 8) & 0xff, n & 0xff]);
+const mp4U32 = (n: number) =>
+	new Uint8Array([
+		(n >>> 24) & 0xff,
+		(n >>> 16) & 0xff,
+		(n >>> 8) & 0xff,
+		n & 0xff,
+	]);
+function mp4Cat(...parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
+	const out = new Uint8Array(parts.reduce((acc, p) => acc + p.byteLength, 0));
+	let off = 0;
+	for (const p of parts) {
+		out.set(p, off);
+		off += p.byteLength;
+	}
+	return out;
+}
+function mp4Box(type: string, ...parts: Uint8Array[]): Uint8Array<ArrayBuffer> {
+	const body = mp4Cat(...parts);
+	return mp4Cat(mp4U32(8 + body.byteLength), MP4_ENC.encode(type), body);
+}
+function mp4FullBox(
+	type: string,
+	version: number,
+	flags: number,
+	...parts: Uint8Array[]
+): Uint8Array<ArrayBuffer> {
+	return mp4Box(
+		type,
+		new Uint8Array([
+			version & 0xff,
+			(flags >>> 16) & 0xff,
+			(flags >>> 8) & 0xff,
+			flags & 0xff,
+		]),
+		...parts,
+	);
+}
+function buildMinimalVideoMp4WithAacBytes(): Uint8Array<ArrayBuffer> {
+	const videoBytes = new Uint8Array(4096).fill(0x55);
+	const audioBytes = new Uint8Array(128).fill(0x21);
+	const ftypBox = mp4Box(
+		"ftyp",
+		MP4_ENC.encode("isom"),
+		mp4U32(512),
+		MP4_ENC.encode("isom"),
+	);
+	const mdatBox = mp4Box("mdat", videoBytes, audioBytes);
+
+	const mvhdBody = new Uint8Array(96);
+	mvhdBody.set(mp4U32(1000), 8);
+	mvhdBody.set(mp4U32(2000), 12);
+	mvhdBody.set(mp4U32(0x00010000), 16);
+	mvhdBody.set(mp4U16(0x0100), 20);
+	mvhdBody.set(mp4U32(0x00010000), 32);
+	mvhdBody.set(mp4U32(0x00010000), 48);
+	mvhdBody.set(mp4U32(0x40000000), 64);
+	mvhdBody.set(mp4U32(3), 92);
+
+	const makeTkhd = (trackId: number) => {
+		const b = new Uint8Array(80);
+		b.set(mp4U32(trackId), 8);
+		b.set(mp4U32(2000), 16);
+		b.set(mp4U16(0x0100), 32);
+		b.set(mp4U32(0x00010000), 36);
+		b.set(mp4U32(0x00010000), 52);
+		b.set(mp4U32(0x40000000), 68);
+		return mp4FullBox("tkhd", 0, 3, b);
+	};
+	const mdhdBody = new Uint8Array(20);
+	mdhdBody.set(mp4U32(44100), 8);
+	mdhdBody.set(mp4U32(88200), 12);
+	mdhdBody.set(mp4U16(0x55c4), 16);
+
+	const makeHdlr = (handler: "vide" | "soun") => {
+		const b = new Uint8Array(24);
+		b.set(MP4_ENC.encode(handler), 4);
+		return mp4FullBox("hdlr", 0, 0, b);
+	};
+	const dcdBody = mp4Cat(
+		new Uint8Array([0x40, 0x15, 0x00, 0x08, 0x00]),
+		mp4U32(128000),
+		mp4U32(64000),
+		new Uint8Array([0x05, 0x02, 0x12, 0x10]),
+	);
+	const esBody = mp4Cat(
+		new Uint8Array([0x00, 0x01, 0x00, 0x04, dcdBody.byteLength]),
+		dcdBody,
+		new Uint8Array([0x06, 0x01, 0x02]),
+	);
+	const mp4aBase = new Uint8Array(28);
+	mp4aBase.set(mp4U16(1), 6);
+	mp4aBase.set(mp4U16(2), 16);
+	mp4aBase.set(mp4U16(16), 18);
+	mp4aBase.set(mp4U32(44100 << 16), 24);
+	const mp4aBox = mp4Box(
+		"mp4a",
+		mp4aBase,
+		mp4FullBox("esds", 0, 0, new Uint8Array([0x03, esBody.byteLength]), esBody),
+	);
+
+	const makeMoov = (mdatOffset: number) =>
+		mp4Box(
+			"moov",
+			mp4FullBox("mvhd", 0, 0, mvhdBody),
+			mp4Box(
+				"trak",
+				makeTkhd(1),
+				mp4Box(
+					"mdia",
+					mp4FullBox("mdhd", 0, 0, mdhdBody),
+					makeHdlr("vide"),
+					mp4Box(
+						"minf",
+						mp4FullBox("vmhd", 0, 1, new Uint8Array(8)),
+						mp4Box(
+							"dinf",
+							mp4FullBox("dref", 0, 0, mp4U32(1), mp4FullBox("url ", 0, 1)),
+						),
+						mp4Box(
+							"stbl",
+							mp4FullBox(
+								"stsd",
+								0,
+								0,
+								mp4U32(1),
+								mp4Box("avc1", new Uint8Array(78)),
+							),
+							mp4FullBox("stts", 0, 0, mp4U32(1), mp4U32(1), mp4U32(1000)),
+							mp4FullBox(
+								"stsc",
+								0,
+								0,
+								mp4U32(1),
+								mp4U32(1),
+								mp4U32(1),
+								mp4U32(1),
+							),
+							mp4FullBox(
+								"stsz",
+								0,
+								0,
+								mp4U32(videoBytes.byteLength),
+								mp4U32(1),
+							),
+							mp4FullBox("stco", 0, 0, mp4U32(1), mp4U32(mdatOffset + 8)),
+						),
+					),
+				),
+			),
+			mp4Box(
+				"trak",
+				makeTkhd(2),
+				mp4Box(
+					"mdia",
+					mp4FullBox("mdhd", 0, 0, mdhdBody),
+					makeHdlr("soun"),
+					mp4Box(
+						"minf",
+						mp4FullBox("smhd", 0, 0, new Uint8Array(4)),
+						mp4Box(
+							"dinf",
+							mp4FullBox("dref", 0, 0, mp4U32(1), mp4FullBox("url ", 0, 1)),
+						),
+						mp4Box(
+							"stbl",
+							mp4FullBox("stsd", 0, 0, mp4U32(1), mp4aBox),
+							mp4FullBox("stts", 0, 0, mp4U32(1), mp4U32(1), mp4U32(1024)),
+							mp4FullBox(
+								"stsc",
+								0,
+								0,
+								mp4U32(1),
+								mp4U32(1),
+								mp4U32(1),
+								mp4U32(1),
+							),
+							mp4FullBox(
+								"stsz",
+								0,
+								0,
+								mp4U32(audioBytes.byteLength),
+								mp4U32(1),
+							),
+							mp4FullBox(
+								"stco",
+								0,
+								0,
+								mp4U32(1),
+								mp4U32(mdatOffset + 8 + videoBytes.byteLength),
+							),
+						),
+					),
+				),
+			),
+		);
+
+	const probe = makeMoov(0);
+	const mdatOff = ftypBox.byteLength + probe.byteLength;
+	return mp4Cat(ftypBox, makeMoov(mdatOff), mdatBox);
+}
 
 async function expectTranscriptBodyText(
 	panel: ReturnType<Page["getByTestId"]>,
@@ -103,6 +309,7 @@ test.beforeAll(async ({ browser }) => {
 		name: "Cô Speaking E2E",
 	});
 	const orgId = await orgIdForTeacherEmail(teacherEmail);
+	seededOrgId = orgId;
 
 	await seedQuizFixture({
 		orgId,
@@ -118,6 +325,28 @@ test.beforeAll(async ({ browser }) => {
 				type: "speaking",
 				cueTopic: "what you like doing in your free time",
 				cuePoints: "where you go\nwho you are with\nwhy you enjoy it",
+				note: "",
+				passage: "",
+				questions: [],
+			},
+			{
+				title: speakingClientVideoTitle,
+				skill: "speaking",
+				part: "part2",
+				type: "speaking",
+				cueTopic: "a memorable trip",
+				cuePoints: "where it was\nwho joined",
+				note: "",
+				passage: "",
+				questions: [],
+			},
+			{
+				title: speakingLegacyVideoTitle,
+				skill: "speaking",
+				part: "part2",
+				type: "speaking",
+				cueTopic: "your favorite book",
+				cuePoints: "what it is about\nwhy you like it",
 				note: "",
 				passage: "",
 				questions: [],
@@ -464,4 +693,125 @@ test("6. Chốt trả bài → học viên chỉ thấy nhận xét chính thứ
 	} finally {
 		await teacherPage.setViewportSize({ width: 1280, height: 720 });
 	}
+});
+
+test("7. Học viên chọn video .mp4 → client tách audio trước PUT /media (audio/mp4, .m4a) → giáo viên thấy sticky <audio> & transcript ready", async ({
+	browser,
+}) => {
+	test.setTimeout(60_000);
+	const sc = await browser.newContext();
+	const sp = await sc.newPage();
+	sp.on("dialog", (dialog) => void dialog.accept());
+
+	const putRequests: Array<{ contentType: string; fileName: string }> = [];
+	await sp.route("**/api/student/attempts/*/media", async (route) => {
+		const req = route.request();
+		if (req.method() === "PUT") {
+			const headers = req.headers();
+			putRequests.push({
+				contentType: headers["content-type"] ?? "",
+				fileName: decodeURIComponent(headers["x-file-name"] ?? ""),
+			});
+		}
+		await route.continue();
+	});
+
+	await signInStudent(sp);
+	await openPaper(sp, speakingClientVideoTitle);
+
+	await sp.getByTestId("media-dropzone-input").setInputFiles({
+		name: "client-video.mp4",
+		mimeType: "video/mp4",
+		buffer: Buffer.from(buildMinimalVideoMp4WithAacBytes()),
+	});
+
+	await expect(sp.getByTestId("speaking-media-name")).toHaveText(
+		"client-video.m4a",
+		{ timeout: 20_000 },
+	);
+	await expect(sp.getByTestId("speaking-extracted-hint")).toBeVisible();
+	expect(putRequests).toEqual([
+		{ contentType: "audio/mp4", fileName: "client-video.m4a" },
+	]);
+
+	await sp.getByRole("button", { name: "Nộp bài" }).click();
+	const confirmDialog = sp.getByRole("alertdialog", {
+		name: "Xác nhận nộp bài",
+	});
+	await expect(confirmDialog).toBeVisible();
+	await confirmDialog.getByRole("button", { name: "Nộp bài" }).click();
+	await expect(sp).toHaveURL(/\/learn\/quizzes\/attempt\//, {
+		timeout: 30_000,
+	});
+	const clientAttemptId = new URL(sp.url()).pathname.split("/").pop() ?? "";
+	expect(clientAttemptId).not.toBe("");
+	await sc.close();
+
+	await teacherPage.goto(`${TEACHER_BASE_URL}/grading/${clientAttemptId}`);
+	const container = teacherPage.getByTestId("submission-media-container");
+	await expect(container).toHaveAttribute("data-media-kind", "audio", {
+		timeout: 20_000,
+	});
+	await expect(teacherPage.getByTestId("submission-media-meta")).toContainText(
+		"client-video.m4a",
+	);
+	await teacherPage.getByRole("button", { name: "Nghe bài nói" }).click();
+	await expect(teacherPage.locator('audio[src^="blob:"]')).toBeAttached();
+	await expect(teacherPage.locator("video")).toHaveCount(0);
+
+	const panel = teacherPage.getByTestId("speaking-transcript-panel");
+	await expect(panel).toHaveAttribute("data-status", "ready", {
+		timeout: 30_000,
+	});
+});
+
+test("8. Giáo viên mở bài video cũ lỗi MEDIA_TOO_LARGE chưa chốt điểm → server tự tách audio, cập nhật sticky <audio>, xoá video cũ & transcript ready", async () => {
+	test.setTimeout(60_000);
+	const seedRes = await teacherPage.request.post(
+		`${API_ORIGIN}/__e2e/speaking-legacy-video`,
+		{
+			data: {
+				orgId: seededOrgId,
+				title: speakingLegacyVideoTitle,
+				studentEmail,
+				mediaName: "legacy-speaking.mp4",
+				base64Bytes: Buffer.from(buildMinimalVideoMp4WithAacBytes()).toString(
+					"base64",
+				),
+			},
+			headers: { Origin: LMS_ORIGIN, "Content-Type": "application/json" },
+		},
+	);
+	expect(seedRes.ok()).toBe(true);
+	const { attemptId: legacyAttemptId, oldKey } = (await seedRes.json()) as {
+		attemptId: string;
+		oldKey: string;
+	};
+
+	await teacherPage.goto(`${TEACHER_BASE_URL}/grading/${legacyAttemptId}`);
+
+	const container = teacherPage.getByTestId("submission-media-container");
+	await expect(container).toHaveAttribute("data-media-kind", "audio", {
+		timeout: 30_000,
+	});
+	await expect(teacherPage.getByTestId("submission-media-meta")).toContainText(
+		"legacy-speaking.m4a",
+	);
+
+	const panel = teacherPage.getByTestId("speaking-transcript-panel");
+	await expect(panel).toHaveAttribute("data-status", "ready", {
+		timeout: 30_000,
+	});
+
+	await teacherPage.getByRole("button", { name: "Nghe bài nói" }).click();
+	await expect(teacherPage.locator('audio[src^="blob:"]')).toBeAttached();
+	await expect(teacherPage.locator("video")).toHaveCount(0);
+
+	const existsRes = await teacherPage.request.get(
+		`${API_ORIGIN}/__e2e/speaking-media-exists?key=${encodeURIComponent(oldKey)}`,
+	);
+	expect(existsRes.ok()).toBe(true);
+	expect((await existsRes.json()) as { exists: boolean }).toEqual({
+		exists: false,
+	});
 });

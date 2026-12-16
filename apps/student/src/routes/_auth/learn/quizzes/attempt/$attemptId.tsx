@@ -224,7 +224,11 @@ export function AttemptSummaryBody({
 								</AttachmentDescription>
 							</AttachmentContent>
 						</Attachment>
-						<QuizMediaPlayer media={media} attemptId={attemptId} />
+						<QuizMediaPlayer
+							key={`${media.uploadedAt}:${media.type}:${media.size}:${media.name}`}
+							media={media}
+							attemptId={attemptId}
+						/>
 					</div>
 				) : (
 					<p className="text-muted-foreground text-sm">

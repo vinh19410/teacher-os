@@ -83,6 +83,10 @@ export function isAllowedQuizMediaType(raw: string): boolean {
 	return Object.hasOwn(QUIZ_MEDIA_TYPES, normalizeMediaType(raw));
 }
 
+export function isAllowedSpeakingAudioMediaType(raw: string): boolean {
+	return isAllowedQuizMediaType(raw) && !isVideoMediaType(raw);
+}
+
 /**
  * MIME gửi lên server cho file bài nói (#681): tên file sau sanitize phải có
  * thân + đuôi thuộc `EXTENSION_TYPES`; chỉ fallback tự do khi `browserType`
@@ -161,6 +165,74 @@ export function isVideoMediaType(type: string): boolean {
 	return normalizeMediaType(type).startsWith("video/");
 }
 
+const AUDIO_EXTENSION_BY_MIME: Readonly<Record<string, string>> = {
+	"audio/mp4": "m4a",
+	"audio/x-m4a": "m4a",
+	"audio/webm": "webm",
+	"audio/wav": "wav",
+	"audio/x-wav": "wav",
+	"audio/wave": "wav",
+	"audio/mpeg": "mp3",
+	"audio/aac": "aac",
+	"audio/ogg": "ogg",
+};
+
+/**
+ * Đổi phần mở rộng tên file gốc sang đuôi audio tương ứng (`m4a`/`webm`/`wav`/`mp3`),
+ * bảo đảm luôn vượt qua `sanitizeMediaFileName` & `quizMediaExtensionMatches`,
+ * đồng thời cắt ngắn an toàn không gãy UTF-16 surrogate pair ở ngưỡng `QUIZ_MEDIA_NAME_MAX` (200).
+ */
+export function replaceMediaFileExtension(
+	originalName: string | null | undefined,
+	targetAudioMime: string,
+	fallbackBaseName = "speaking",
+): string {
+	const mime = normalizeMediaType(targetAudioMime);
+	const ext = AUDIO_EXTENSION_BY_MIME[mime] ?? "m4a";
+	const rawSafeFallback = sanitizeMediaFileName(fallbackBaseName) ?? "speaking";
+	const safeFallback =
+		rawSafeFallback
+			.replace(/^\.+/, "")
+			.replace(/[\s.]+$/, "")
+			.trim() || "speaking";
+
+	const raw = originalName ?? "";
+	const base = raw.slice(
+		Math.max(raw.lastIndexOf("/"), raw.lastIndexOf("\\")) + 1,
+	);
+	const cleaned = base.replace(/[\p{Cc}\p{Cf}]/gu, "").trim();
+
+	let stem = "";
+	if (cleaned !== "") {
+		const dot = cleaned.lastIndexOf(".");
+		stem = dot > 0 ? cleaned.slice(0, dot) : cleaned;
+		stem = stem
+			.replace(/^\.+/, "")
+			.replace(/[\s.]+$/, "")
+			.trim();
+	}
+	if (stem === "") {
+		stem = safeFallback;
+	}
+
+	const maxStemLen = Math.max(1, QUIZ_MEDIA_NAME_MAX - 1 - ext.length);
+	if (stem.length > maxStemLen) {
+		let end = maxStemLen;
+		const lastCode = stem.charCodeAt(end - 1);
+		if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
+			end -= 1;
+		}
+		stem = stem
+			.slice(0, Math.max(0, end))
+			.replace(/[\s.]+$/, "")
+			.trim();
+		if (stem === "") {
+			stem = safeFallback.slice(0, maxStemLen);
+		}
+	}
+	return `${stem}.${ext}`;
+}
+
 /** Dung lượng hiển thị theo vi-VN: "820 KB", "12,4 MB". */
 export function formatMediaSize(bytes: number): string {
 	if (bytes < 1024) return `${bytes} B`;
@@ -198,6 +270,11 @@ export type QuizMediaRejectReason =
 	| "empty"
 	| "name";
 
+export interface ValidateQuizMediaOptions {
+	/** Trần dung lượng riêng cho `video/*`; bỏ trống thì dùng `maxBytes`. */
+	videoMaxBytes?: number;
+}
+
 /**
  * Validate file học viên chọn/thả — một đường validate duy nhất cho
  * dropzone và nút "Thay file", khớp các bước kiểm của server: đúng 1 file
@@ -207,6 +284,7 @@ export type QuizMediaRejectReason =
 export function validateQuizMediaFiles(
 	files: ArrayLike<File>,
 	maxBytes: number,
+	options?: ValidateQuizMediaOptions,
 ):
 	| { ok: true; file: File; type: string }
 	| { ok: false; reason: "none" | "multiple" }
@@ -220,6 +298,10 @@ export function validateQuizMediaFiles(
 	const type = resolveQuizMediaType(file.name, file.type);
 	if (type === null) return { ok: false, reason: "type", file };
 	if (file.size === 0) return { ok: false, reason: "empty", file };
-	if (file.size > maxBytes) return { ok: false, reason: "size", file };
+	const effectiveMax =
+		options?.videoMaxBytes !== undefined && isVideoMediaType(type)
+			? options.videoMaxBytes
+			: maxBytes;
+	if (file.size > effectiveMax) return { ok: false, reason: "size", file };
 	return { ok: true, file, type };
 }

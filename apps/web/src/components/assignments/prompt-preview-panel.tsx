@@ -1,7 +1,17 @@
 import { Link } from "@tanstack/react-router";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
 import { vietnamTodayISO } from "@teacher-os/api/vietnam-date";
-import { Copy, Pencil, Send, Trash2, Undo2, X } from "lucide-react";
+import {
+	Copy,
+	EyeOff,
+	Globe,
+	Loader2,
+	Pencil,
+	Send,
+	Trash2,
+	Undo2,
+	X,
+} from "lucide-react";
 import {
 	type RefObject,
 	useEffect,
@@ -53,11 +63,16 @@ export interface PromptPreviewPanelProps {
 	onCloseDrawer: () => void;
 	canManage: boolean;
 	duplicating: boolean;
+	togglingStatus?: boolean;
 	onAssign: (prompt: AssignmentPrompt) => void;
 	onEdit: (prompt: AssignmentPrompt) => void;
 	onPreviewFull: (prompt: AssignmentPrompt) => void;
 	onDuplicate: (prompt: AssignmentPrompt) => void;
 	onDeleteDraft: (prompt: AssignmentPrompt) => void;
+	onToggleStatus?: (
+		prompt: AssignmentPrompt,
+		nextStatus: "ready" | "draft",
+	) => void;
 	onRecallAssignment?: (assignment: ClassAssignment, className: string) => void;
 	historyTabRef?: RefObject<HTMLButtonElement | null>;
 }
@@ -73,11 +88,13 @@ export function PromptPreviewPanel({
 	onCloseDrawer,
 	canManage,
 	duplicating,
+	togglingStatus = false,
 	onAssign,
 	onEdit,
 	onPreviewFull,
 	onDuplicate,
 	onDeleteDraft,
+	onToggleStatus,
 	onRecallAssignment,
 	historyTabRef: externalHistoryTabRef,
 }: PromptPreviewPanelProps) {
@@ -426,14 +443,44 @@ export function PromptPreviewPanel({
 			<div className="grid gap-2 border-border border-t px-5 py-4">
 				{isDraft ? (
 					<>
-						<Button
-							type="button"
-							className="w-full"
-							onClick={() => onEdit(prompt)}
-						>
-							<Pencil aria-hidden="true" className="size-4" />
-							Hoàn thiện bản nháp
-						</Button>
+						{canManage && onToggleStatus ? (
+							<>
+								<Button
+									type="button"
+									className="w-full"
+									disabled={togglingStatus}
+									onClick={() => onToggleStatus(prompt, "ready")}
+								>
+									{togglingStatus ? (
+										<Loader2
+											aria-hidden="true"
+											className="size-4 animate-spin"
+										/>
+									) : (
+										<Globe aria-hidden="true" className="size-4" />
+									)}
+									{togglingStatus ? "Đang cập nhật…" : "Chuyển sang Sẵn sàng"}
+								</Button>
+								<Button
+									type="button"
+									variant="outline"
+									className="w-full"
+									onClick={() => onEdit(prompt)}
+								>
+									<Pencil aria-hidden="true" className="size-4" />
+									Hoàn thiện bản nháp
+								</Button>
+							</>
+						) : (
+							<Button
+								type="button"
+								className="w-full"
+								onClick={() => onEdit(prompt)}
+							>
+								<Pencil aria-hidden="true" className="size-4" />
+								Hoàn thiện bản nháp
+							</Button>
+						)}
 						<p className="text-muted-foreground text-xs">
 							Đề cần ở trạng thái “Sẵn sàng” mới giao được cho lớp.
 						</p>
@@ -510,6 +557,22 @@ export function PromptPreviewPanel({
 								Nhân bản
 							</Button>
 						</div>
+						{canManage && onToggleStatus && (
+							<Button
+								type="button"
+								variant="ghost"
+								className="w-full text-muted-foreground hover:text-foreground"
+								disabled={togglingStatus}
+								onClick={() => onToggleStatus(prompt, "draft")}
+							>
+								{togglingStatus ? (
+									<Loader2 aria-hidden="true" className="size-4 animate-spin" />
+								) : (
+									<EyeOff aria-hidden="true" className="size-4" />
+								)}
+								{togglingStatus ? "Đang cập nhật…" : "Hạ về bản nháp"}
+							</Button>
+						)}
 					</>
 				)}
 			</div>

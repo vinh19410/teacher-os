@@ -13,7 +13,6 @@ import {
 	type LearningGoalOption,
 	normalizeClassLevel,
 	QUIZ_ESSAY_BODY_MAX,
-	QUIZ_MEDIA_MAX_BYTES,
 	type QuizAttemptDetail,
 	type QuizAttemptMedia,
 	type QuizAttemptStatus,
@@ -23,6 +22,7 @@ import {
 	quizEssayPatchSchema,
 	RECORDING_ERROR_CODES,
 	resolveStudentQuizLevel,
+	SPEAKING_AUDIO_MAX_BYTES,
 	STORED_EXAM_INTERESTS,
 	STUDENT_ERROR_CODES,
 	STUDENT_INVITATION_ERROR_CODES,
@@ -60,6 +60,7 @@ import {
 import { inferQuestionTypes } from "@teacher-os/api/lib/infer-question-types";
 import {
 	isAllowedQuizMediaType,
+	isAllowedSpeakingAudioMediaType,
 	matchesQuizMediaMagic,
 	normalizeMediaType,
 	QUIZ_MEDIA_MAGIC_PEEK_BYTES,
@@ -3096,7 +3097,8 @@ export function studentRoutes(deps: StudentRouteDeps) {
 	 * transaction): DB không bao giờ trỏ vào object đang bị ghi đè; thua CAS
 	 * thì object mới bị xoá bù, thắng thì object cũ bị xoá (best-effort, qua
 	 * runInBackground). quizWriteGuard đã kiểm Origin và cố ý bỏ qua
-	 * bodyLimit cho route này — cap 50MB đo trên byte thật trong store.
+	 * Upload là raw body stream thẳng vào R2 — cap 25MB audio-only đo trên
+	 * byte thật trong store.
 	 */
 	router.put("/attempts/:attemptId/media", async (c) => {
 		const { student: s, orgId } = c.get("studentCtx");
@@ -3117,7 +3119,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 		if (size === 0) {
 			return c.json({ error: "empty file" }, 400);
 		}
-		if (size > QUIZ_MEDIA_MAX_BYTES) {
+		if (size > SPEAKING_AUDIO_MAX_BYTES) {
 			return c.json({ error: "payload too large" }, 413);
 		}
 		const contentTypeRaw = normalizeMediaType(
@@ -3139,9 +3141,13 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			return c.json({ error: "invalid file name" }, 400);
 		}
 		// #681: client cũ (SPA đã cache) vẫn có thể gửi `.m4a` với MIME
-		// `video/mp4` — chuẩn hoá về `audio/mp4` trước khi kiểm đuôi file.
+		// `video/mp4` — chuẩn hoá về `audio/mp4` trước khi kiểm audio-only & đuôi file.
 		if (contentType === "video/mp4" && name.toLowerCase().endsWith(".m4a")) {
 			contentType = "audio/mp4";
+		}
+		if (!isAllowedSpeakingAudioMediaType(contentType)) {
+			await c.req.raw.body?.cancel().catch(() => undefined);
+			return c.json({ error: "unsupported media type" }, 415);
 		}
 		if (!quizMediaExtensionMatches(name, contentType)) {
 			await c.req.raw.body?.cancel().catch(() => undefined);

@@ -66,6 +66,8 @@ export interface SpeakingTranscriptPanelProps {
 	insertDisabled?: boolean;
 	insertDisabledReason?: string;
 	feedbackLength?: number;
+	mediaIsVideo?: boolean;
+	externalLiveAnnouncement?: string;
 	onTriggerAnalysis: (mode: "full" | "reanalyze") => Promise<void>;
 	onSaveChanges: (patch: SpeakingAnalysisPatchInput) => Promise<void>;
 	onInsertFeedback?: (snippet: string) => {
@@ -144,11 +146,29 @@ function errorCopyFor(code: string | null): {
 				message:
 					"Tệp bài nói vượt quá giới hạn 25 MB để tạo transcript tự động. Vui lòng nghe trực tiếp bài nói qua trình phát phía trên để chấm.",
 			};
+		case SPEAKING_ANALYSIS_ERROR_CODES.NO_AUDIO_TRACK:
+			return {
+				tone: "warn",
+				message:
+					"Tệp video bài nộp không có âm thanh nên không thể tách audio và tạo transcript tự động. Vui lòng kiểm tra trực tiếp tệp bài nói qua trình phát phía trên.",
+			};
+		case SPEAKING_ANALYSIS_ERROR_CODES.AUDIO_EXTRACT_FAILED:
+			return {
+				tone: "warn",
+				message:
+					"Không thể tách phần âm thanh từ tệp video này (tệp có thể bị lỗi hoặc codec chưa hỗ trợ). Vui lòng xem hoặc tải tệp gốc qua trình phát phía trên để chấm thủ công.",
+			};
+		case SPEAKING_ANALYSIS_ERROR_CODES.AUDIO_TOO_LARGE:
+			return {
+				tone: "warn",
+				message:
+					"Phần âm thanh của bài nói (sau khi tách khỏi video) vẫn vượt quá giới hạn 25 MB để tạo transcript tự động. Vui lòng nghe trực tiếp bài nói qua trình phát phía trên để chấm.",
+			};
 		case SPEAKING_ANALYSIS_ERROR_CODES.UNSUPPORTED_MEDIA:
 			return {
 				tone: "warn",
 				message:
-					"Định dạng tệp ghi âm hiện chưa được hỗ trợ chuyển văn bản tự động. Vui lòng dùng trình phát phía trên hoặc tải tệp về để chấm.",
+					"Định dạng tệp bài nói hiện chưa được hỗ trợ chuyển văn bản tự động. Vui lòng dùng trình phát phía trên hoặc tải tệp về để chấm.",
 			};
 		case SPEAKING_ANALYSIS_ERROR_CODES.NO_TRANSCRIPT:
 			return {
@@ -196,6 +216,8 @@ export function SpeakingTranscriptPanel({
 	insertDisabled = false,
 	insertDisabledReason,
 	feedbackLength = 0,
+	mediaIsVideo = false,
+	externalLiveAnnouncement,
 	onTriggerAnalysis,
 	onSaveChanges,
 	onInsertFeedback,
@@ -238,6 +260,7 @@ export function SpeakingTranscriptPanel({
 	const [activeHighlight, setActiveHighlight] =
 		useState<ActiveHighlight | null>(null);
 	const [liveMessage, setLiveMessage] = useState("");
+	const lastExternalAnnouncementRef = useRef<string | undefined>(undefined);
 	const [copied, setCopied] = useState(false);
 	const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const [actionError, setActionError] = useState<string | null>(null);
@@ -317,6 +340,7 @@ export function SpeakingTranscriptPanel({
 		setActiveHighlight(null);
 		setActiveTab("grammar");
 		smartDefaultAppliedForRef.current = "";
+		lastExternalAnnouncementRef.current = undefined;
 		setLiveMessage("");
 		setActionError(null);
 		setReanalyzeConfirmOpen(false);
@@ -342,6 +366,16 @@ export function SpeakingTranscriptPanel({
 			}
 		};
 	}, []);
+
+	useEffect(() => {
+		if (
+			externalLiveAnnouncement &&
+			externalLiveAnnouncement !== lastExternalAnnouncementRef.current
+		) {
+			lastExternalAnnouncementRef.current = externalLiveAnnouncement;
+			setLiveMessage(externalLiveAnnouncement);
+		}
+	}, [externalLiveAnnouncement]);
 
 	// Smart default tab: khi ready lần đầu cho attemptId mà 0 grammar & >0 idea -> mở Mở rộng ý
 	useEffect(() => {
@@ -986,12 +1020,20 @@ export function SpeakingTranscriptPanel({
 					>
 						{uiStatus === "loading-transcribing" ? (
 							<>
-								<Loader2 aria-hidden="true" className="size-3 animate-spin" />
-								Đang chuyển giọng nói…
+								<Loader2
+									aria-hidden="true"
+									className="size-3 animate-spin motion-reduce:animate-none"
+								/>
+								{mediaIsVideo
+									? "Đang tách âm thanh…"
+									: "Đang chuyển giọng nói…"}
 							</>
 						) : uiStatus === "loading-analyzing" ? (
 							<>
-								<Loader2 aria-hidden="true" className="size-3 animate-spin" />
+								<Loader2
+									aria-hidden="true"
+									className="size-3 animate-spin motion-reduce:animate-none"
+								/>
 								Đang phân tích…
 							</>
 						) : uiStatus === "ready" && isShortSpeech ? (
@@ -1014,7 +1056,14 @@ export function SpeakingTranscriptPanel({
 							<>
 								<span
 									aria-hidden="true"
-									className="size-1.5 rounded-full bg-destructive"
+									className={cn(
+										"size-1.5 rounded-full",
+										failedMeta?.tone === "warn"
+											? "bg-warn"
+											: failedMeta?.tone === "neutral"
+												? "bg-muted-foreground"
+												: "bg-destructive",
+									)}
 								/>
 								Chưa phân tích được
 							</>
@@ -1179,7 +1228,7 @@ export function SpeakingTranscriptPanel({
 							{uiStatus === "loading-transcribing" ? (
 								<Loader2
 									aria-hidden="true"
-									className="size-3.5 animate-spin text-primary"
+									className="size-3.5 animate-spin text-primary motion-reduce:animate-none"
 								/>
 							) : (
 								<CheckCircle2
@@ -1187,7 +1236,9 @@ export function SpeakingTranscriptPanel({
 									className="size-3.5 text-success"
 								/>
 							)}
-							1. Chuyển giọng nói thành văn bản
+							{uiStatus === "loading-transcribing" && mediaIsVideo
+								? "1. Tách âm thanh từ video & chuyển thành văn bản"
+								: "1. Chuyển giọng nói thành văn bản"}
 						</li>
 						<li
 							className={cn(
@@ -1200,7 +1251,7 @@ export function SpeakingTranscriptPanel({
 							{uiStatus === "loading-analyzing" && (
 								<Loader2
 									aria-hidden="true"
-									className="size-3.5 animate-spin text-primary"
+									className="size-3.5 animate-spin text-primary motion-reduce:animate-none"
 								/>
 							)}
 							2. Phân tích ngữ pháp &amp; ý tưởng
@@ -1213,8 +1264,9 @@ export function SpeakingTranscriptPanel({
 						<Skeleton className="h-4 w-2/3 rounded" />
 					</div>
 					<p className="text-muted-foreground text-xs">
-						Thường mất 10–30 giây. Bạn vẫn có thể nghe bài nói và chấm điểm
-						trong lúc chờ.
+						{uiStatus === "loading-transcribing" && mediaIsVideo
+							? "Hệ thống đang tự động tách riêng phần âm thanh từ video để tạo transcript. Quá trình có thể mất 15–45 giây; bạn vẫn có thể chấm điểm trong lúc chờ."
+							: "Thường mất 10–30 giây. Bạn vẫn có thể nghe bài nói và chấm điểm trong lúc chờ."}
 					</p>
 				</div>
 			)}

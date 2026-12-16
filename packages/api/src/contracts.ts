@@ -3608,6 +3608,13 @@ export type QuizEssayPatch = z.infer<typeof quizEssayPatchSchema>;
 export const QUIZ_MEDIA_MAX_BYTES = 50 * 1024 * 1024;
 export const QUIZ_MEDIA_NAME_MAX = 200;
 
+/** Trần file audio Speaking (đầu vào, sau tách, upload PUT /media, OpenAI STT — 25 MB). */
+export const SPEAKING_AUDIO_MAX_BYTES = 25 * 1024 * 1024;
+/** Trần file video Speaking đầu vào trên trình duyệt học viên (200 MB). */
+export const SPEAKING_VIDEO_INPUT_MAX_BYTES = 200 * 1024 * 1024;
+/** Trần file video cho nhánh fallback Web Audio decode trên trình duyệt (100 MB). */
+export const SPEAKING_VIDEO_WEBAUDIO_FALLBACK_MAX_BYTES = 100 * 1024 * 1024;
+
 /** Allowlist MIME bài nói → nhãn định dạng hiển thị. Server chỉ nhận
  * Content-Type trong map này; client chuẩn hoá theo đuôi file trước khi gửi
  * (`resolveQuizMediaType`). */
@@ -4031,6 +4038,9 @@ export const SPEAKING_ANALYSIS_ERROR_CODES = {
 	MEDIA_MISSING: "SPEAKING_ANALYSIS_MEDIA_MISSING",
 	MEDIA_TOO_LARGE: "SPEAKING_ANALYSIS_MEDIA_TOO_LARGE",
 	UNSUPPORTED_MEDIA: "SPEAKING_ANALYSIS_UNSUPPORTED_MEDIA",
+	NO_AUDIO_TRACK: "SPEAKING_ANALYSIS_NO_AUDIO_TRACK",
+	AUDIO_EXTRACT_FAILED: "SPEAKING_ANALYSIS_AUDIO_EXTRACT_FAILED",
+	AUDIO_TOO_LARGE: "SPEAKING_ANALYSIS_AUDIO_TOO_LARGE",
 	NO_TRANSCRIPT: "SPEAKING_ANALYSIS_NO_TRANSCRIPT",
 	TIMEOUT: "SPEAKING_ANALYSIS_TIMEOUT",
 	FAILED: "SPEAKING_ANALYSIS_FAILED",
@@ -7783,6 +7793,25 @@ export const libraryExerciseUpdateSchema = z
 	);
 export type LibraryExerciseUpdateInput = z.infer<
 	typeof libraryExerciseUpdateSchema
+>;
+
+export const EXERCISE_STATUS_ERROR_CODES = {
+	EXERCISE_NOT_FOUND: EXERCISE_AUDIO_ERROR_CODES.EXERCISE_NOT_FOUND,
+	EXERCISE_NOT_READY: "EXERCISE_NOT_READY",
+	EXERCISE_AUDIO_REQUIRED: EXERCISE_AUDIO_ERROR_CODES.EXERCISE_AUDIO_REQUIRED,
+	EXERCISE_REFERENCED_BY_PACK: "EXERCISE_REFERENCED_BY_PACK",
+	EXERCISE_CHANGED: EXERCISE_AUDIO_ERROR_CODES.EXERCISE_CHANGED,
+} as const;
+export type ExerciseStatusErrorCode =
+	(typeof EXERCISE_STATUS_ERROR_CODES)[keyof typeof EXERCISE_STATUS_ERROR_CODES];
+
+export const libraryExerciseStatusPatchSchema = z
+	.object({
+		status: z.enum(["draft", "ready"]),
+	})
+	.strict();
+export type LibraryExerciseStatusPatchInput = z.infer<
+	typeof libraryExerciseStatusPatchSchema
 >;
 
 export const assignStudyPackSchema = z

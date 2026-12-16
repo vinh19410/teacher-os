@@ -1,9 +1,10 @@
 import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
-import type {
-	QuizAttemptDetail,
-	QuizAttemptSummary,
-	StudentQuizDetail,
+import {
+	type QuizAttemptDetail,
+	type QuizAttemptSummary,
+	SPEAKING_AUDIO_MAX_BYTES,
+	type StudentQuizDetail,
 } from "@teacher-os/api/contracts";
 import * as schema from "@teacher-os/db/schema/index";
 import { and, eq } from "drizzle-orm";
@@ -19,6 +20,7 @@ import {
 } from "../app";
 import {
 	aacAdtsBytes,
+	m4aFtypBytes,
 	movLegacyWideMdatBytes,
 	movQtFtypBytes,
 	mp3Bytes,
@@ -374,10 +376,10 @@ describe("student speaking media (/api/student/attempts/:id/media)", () => {
 		expect(takeBody.note).toBe("<p>Nói tự nhiên, không đọc giấy.</p>");
 
 		// Thay file: key mới, object cũ bị xoá → store chỉ còn 1 object.
-		const replacedBytes = mp4Bytes(3000, 7);
+		const replacedBytes = m4aFtypBytes(3000, 7);
 		const replaced = await putMedia(attemptId, replacedBytes, {
-			"Content-Type": "video/mp4",
-			"X-File-Name": "answer-v2.mp4",
+			"Content-Type": "audio/mp4",
+			"X-File-Name": "answer-v2.m4a",
 		});
 		expect(replaced.status).toBe(200);
 		await settle();
@@ -385,7 +387,7 @@ describe("student speaking media (/api/student/attempts/:id/media)", () => {
 
 		const played = await getMedia(attemptId);
 		expect(played.status).toBe(200);
-		expect(played.headers.get("content-type")).toBe("video/mp4");
+		expect(played.headers.get("content-type")).toBe("audio/mp4");
 		expect(played.headers.get("x-content-type-options")).toBe("nosniff");
 		expect(played.headers.get("content-security-policy")).toContain("sandbox");
 		expect(played.headers.get("cross-origin-resource-policy")).toBe(
@@ -393,7 +395,7 @@ describe("student speaking media (/api/student/attempts/:id/media)", () => {
 		);
 		expect(played.headers.get("cache-control")).toBe("private, no-store");
 		expect(played.headers.get("content-disposition")).toContain(
-			"filename*=UTF-8''answer-v2.mp4",
+			"filename*=UTF-8''answer-v2.m4a",
 		);
 		const playedBytes = new Uint8Array(await played.arrayBuffer());
 		expect(playedBytes).toEqual(replacedBytes);
@@ -408,8 +410,8 @@ describe("student speaking media (/api/student/attempts/:id/media)", () => {
 		const summaryBody = (await summary.json()) as QuizAttemptSummary;
 		expect(summaryBody.skill).toBe("speaking");
 		expect(summaryBody.media).toMatchObject({
-			name: "answer-v2.mp4",
-			type: "video/mp4",
+			name: "answer-v2.m4a",
+			type: "audio/mp4",
 			size: 3000,
 		});
 		expect(summaryBody.totalCount).toBe(0);
@@ -420,7 +422,7 @@ describe("student speaking media (/api/student/attempts/:id/media)", () => {
 		);
 		const detailBody = (await detail.json()) as QuizAttemptDetail;
 		expect(detailBody.skill).toBe("speaking");
-		expect(detailBody.media?.name).toBe("answer-v2.mp4");
+		expect(detailBody.media?.name).toBe("answer-v2.m4a");
 
 		// Sau nộp: vẫn phát lại được, nhưng không thay/xoá được nữa.
 		expect((await getMedia(attemptId)).status).toBe(200);
@@ -508,10 +510,10 @@ describe("student speaking media (/api/student/attempts/:id/media)", () => {
 				error: "empty file",
 			},
 			{
-				name: "declared size above 50MB",
+				name: "declared size above 25MB",
 				res: () =>
 					putMedia(attemptId, body, {
-						"Content-Length": String(50 * 1024 * 1024 + 1),
+						"Content-Length": String(SPEAKING_AUDIO_MAX_BYTES + 1),
 					}),
 				status: 413,
 				error: "payload too large",
@@ -891,22 +893,18 @@ describe("student speaking media (/api/student/attempts/:id/media)", () => {
 		await settle();
 		expect(memory.objects.size).toBe(before);
 
-		// 3. Genuine containers accepted: WAV / OGG / WebM / AAC / MOV
+		// 3. Genuine 9 audio MIMEs accepted (plus Safari .m4a + video/mp4 normalized to audio/mp4)
 		for (const validCase of [
-			{ name: "voice.wav", type: "audio/wav", bytes: wavBytes(2048, 2) },
-			{ name: "voice.ogg", type: "audio/ogg", bytes: oggBytes(28, 3) },
-			{ name: "voice.webm", type: "audio/webm", bytes: webmBytes(36, 4) },
+			{ name: "voice.mp3", type: "audio/mpeg", bytes: mp3Bytes(64, 1) },
+			{ name: "voice.m4a", type: "audio/mp4", bytes: m4aFtypBytes(64, 7) },
+			{ name: "voice-x.m4a", type: "audio/x-m4a", bytes: m4aFtypBytes(64, 7) },
+			{ name: "safari.m4a", type: "video/mp4", bytes: m4aFtypBytes(64, 7) },
 			{ name: "voice.aac", type: "audio/aac", bytes: aacAdtsBytes(16, 5) },
-			{
-				name: "clip.mov",
-				type: "video/quicktime",
-				bytes: movQtFtypBytes(20, 6),
-			},
-			{
-				name: "legacy.mov",
-				type: "video/quicktime",
-				bytes: movLegacyWideMdatBytes(24, 8),
-			},
+			{ name: "voice.wav", type: "audio/wav", bytes: wavBytes(2048, 2) },
+			{ name: "voice-x.wav", type: "audio/x-wav", bytes: wavBytes(2048, 2) },
+			{ name: "voice-w.wav", type: "audio/wave", bytes: wavBytes(2048, 2) },
+			{ name: "voice.weba", type: "audio/webm", bytes: webmBytes(36, 4) },
+			{ name: "voice.ogg", type: "audio/ogg", bytes: oggBytes(28, 3) },
 		] as Array<{ name: string; type: string; bytes: Uint8Array }>) {
 			const okRes = await putMedia(attemptId, validCase.bytes, {
 				"X-File-Name": encodeURIComponent(validCase.name),
@@ -914,7 +912,92 @@ describe("student speaking media (/api/student/attempts/:id/media)", () => {
 				"Content-Length": String(validCase.bytes.byteLength),
 			});
 			expect(okRes.status, validCase.name).toBe(200);
+			if (validCase.name === "safari.m4a") {
+				expect(await okRes.json()).toMatchObject({
+					media: { type: "audio/mp4" },
+				});
+			}
 		}
+
+		// 4. PUT /media locks out raw video/* containers -> 415 without touching store
+		await settle();
+		const objectsAfterAudio = memory.objects.size;
+		for (const videoCase of [
+			{ name: "clip.mp4", type: "video/mp4", bytes: mp4Bytes(32, 7, "isom") },
+			{
+				name: "clip.mov",
+				type: "video/quicktime",
+				bytes: movQtFtypBytes(24, 6),
+			},
+			{
+				name: "legacy.mov",
+				type: "video/quicktime",
+				bytes: movLegacyWideMdatBytes(24, 8),
+			},
+			{ name: "clip.webm", type: "video/webm", bytes: webmBytes(36, 4) },
+		] as Array<{ name: string; type: string; bytes: Uint8Array }>) {
+			const rejRes = await putMedia(attemptId, videoCase.bytes, {
+				"X-File-Name": encodeURIComponent(videoCase.name),
+				"Content-Type": videoCase.type,
+				"Content-Length": String(videoCase.bytes.byteLength),
+			});
+			expect(rejRes.status, videoCase.name).toBe(415);
+			expect(await rejRes.json()).toMatchObject({
+				error: "unsupported media type",
+			});
+		}
+		await settle();
+		expect(memory.objects.size).toBe(objectsAfterAudio);
+	});
+
+	test("GET /attempts/:id/media vẫn phát lại legacy video/* đã lưu sẵn trong DB/store", async () => {
+		const legacyKey = "quiz-media/org-1/att-legacy-video/clip.mp4";
+		const legacyBytes = mp4Bytes(48, 9, "isom");
+		memory.objects.set(legacyKey, {
+			bytes: legacyBytes,
+			contentType: "video/mp4",
+		});
+		const now = new Date("2026-12-10T10:00:00.000Z");
+		await libsql.insert(schema.classAssignment).values({
+			id: "ca-legacy-video",
+			orgId: "org-1",
+			classId: "class-1",
+			promptId: "prompt-speaking",
+			title: "Legacy Video Quiz",
+			due: "2099-01-10",
+		});
+		await libsql.insert(schema.classAssignmentTarget).values({
+			id: "cat-legacy-video",
+			orgId: "org-1",
+			assignmentId: "ca-legacy-video",
+			studentId: "student-1",
+			submittedAt: now.toISOString(),
+		});
+		await libsql.insert(schema.quizAttempt).values({
+			id: "att-legacy-video",
+			orgId: "org-1",
+			assignmentId: "ca-legacy-video",
+			studentId: "student-1",
+			mode: "assignment",
+			status: "submitted",
+			questionsSnapshot: "[]",
+			answers: "{}",
+			essay: "",
+			mediaKey: legacyKey,
+			mediaName: "legacy-clip.mp4",
+			mediaType: "video/mp4",
+			mediaSize: legacyBytes.byteLength,
+			mediaUploadedAt: now,
+			startedAt: now,
+			submittedAt: now,
+		});
+
+		const res = await getMedia("att-legacy-video");
+		expect(res.status).toBe(200);
+		expect(res.headers.get("content-type")).toBe("video/mp4");
+		expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+		expect(res.headers.get("content-security-policy")).toContain("sandbox");
+		expect(new Uint8Array(await res.arrayBuffer())).toEqual(legacyBytes);
 	});
 
 	test("media GET encodes the file name per RFC 8187", async () => {
