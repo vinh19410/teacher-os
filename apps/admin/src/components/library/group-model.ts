@@ -1,3 +1,4 @@
+import { isClassifyType } from "@teacher-os/api/lib/classify";
 import type { LibraryQuestionGroup } from "@teacher-os/api/library-contracts";
 import {
 	emptyItem,
@@ -280,8 +281,20 @@ export function patchGroup(
 		};
 	}
 
+	const crossingClassify =
+		patch.type !== undefined &&
+		isClassifyType(group.type) !== isClassifyType(patch.type);
+	const effectivePatch = crossingClassify
+		? {
+				...patch,
+				optionBank: patch.optionBank ?? [],
+				...(patch.type !== undefined && isClassifyType(patch.type)
+					? { answersInline: false }
+					: {}),
+			}
+		: patch;
 	const groups = value.groups.map((entry, index) =>
-		index === gi ? { ...entry, ...patch } : entry,
+		index === gi ? { ...entry, ...effectivePatch } : entry,
 	);
 	const questions =
 		patch.type === undefined

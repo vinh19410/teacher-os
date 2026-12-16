@@ -485,3 +485,65 @@ describe("PromptComposer — reading passage illustration input", () => {
 		});
 	});
 });
+
+describe("PromptComposer — classify skill & hybrid writing coverage", () => {
+	it("shows Phân loại cột chip on all 4 auto-gradable skills, hides on writing/speaking, and preserves hybrid writing (#574)", () => {
+		for (const [skill, part] of [
+			["listening", "s1"],
+			["vocabulary", "v1"],
+			["grammar", "g1"],
+			["reading", "p1"],
+		] as const) {
+			cleanup();
+			render(
+				<PromptComposer
+					value={{
+						skill,
+						part,
+						type: "classify",
+						band: "6.5",
+						...emptyComposer(skill, "classify"),
+						optionBank: ["/eɪ/\tplace", "/ɒ/\thot"],
+						writing: {
+							part: "task2",
+							type: "discuss",
+							prompt: "<p>Write a summary.</p>",
+						},
+					}}
+					showErrors={false}
+					status="ready"
+					onFieldChange={vi.fn()}
+				/>,
+			);
+			expect(
+				screen.getByRole("button", { name: "Phân loại cột" }),
+			).toBeTruthy();
+			expect(screen.getByTestId("classify-editor")).toBeTruthy();
+			expect(screen.getByTestId("composer-writing-section")).toBeTruthy();
+		}
+
+		for (const [skill, part, type] of [
+			["writing", "task2", "discuss"],
+			["speaking", "part1", "hometown"],
+		] as const) {
+			cleanup();
+			render(
+				<PromptComposer
+					value={{
+						skill,
+						part,
+						type,
+						band: "6.5",
+						...emptyComposer(skill, type),
+					}}
+					showErrors={false}
+					status="ready"
+					onFieldChange={vi.fn()}
+				/>,
+			);
+			expect(
+				screen.queryByRole("button", { name: "Phân loại cột" }),
+			).toBeNull();
+		}
+	});
+});

@@ -6,6 +6,10 @@ import {
 	quizTypeDisplay,
 } from "@teacher-os/api/contracts";
 import {
+	CLASSIFY_COLUMN_MAX,
+	isClassifyType,
+} from "@teacher-os/api/lib/classify";
+import {
 	type LibraryPartDto,
 	type LibraryPartInput,
 	type LibraryPartIssue,
@@ -880,10 +884,16 @@ export const PartForm = forwardRef<PartFormHandle, PartFormProps>(
 										// Đổi dạng: câu giữ nội dung (stem/answer), chỉ câu
 										// rỗng mới nhận shape của dạng mới (same as web composer);
 										// rời `mcq_many` dọn `answerSet` ẩn để tránh kẹt save.
+										const crossingClassify =
+											isClassifyType(value.type) !== isClassifyType(type);
 										patch({
 											type,
+											...(crossingClassify ? { optionBank: [] } : {}),
 											questions: value.questions.map((question) => {
 												if (question.stem || question.answer) {
+													if (crossingClassify) {
+														return { ...question, answer: "", alts: "" };
+													}
 													if (!switchingFromMcqMany) return question;
 													return normalizeQuestionAfterMcqMany(question, type);
 												}
@@ -922,7 +932,11 @@ export const PartForm = forwardRef<PartFormHandle, PartFormProps>(
 								}
 								qStartOverride={partQStart}
 								showExplanation
-								maxBank={LIBRARY_OPTION_BANK_MAX}
+								maxBank={
+									isClassifyType(value.type)
+										? CLASSIFY_COLUMN_MAX
+										: LIBRARY_OPTION_BANK_MAX
+								}
 								libraryReadingMode={skill === "reading"}
 								libraryMode
 							/>

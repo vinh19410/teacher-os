@@ -243,6 +243,8 @@ export function TestBuilderShell({
 					promptId: assigned[slot.part] as string,
 					qStart: slot.qStart,
 					kind: kindOf(slot.prompt?.type ?? slot.prompt?.genre ?? ""),
+					type: slot.prompt?.type ?? slot.prompt?.genre ?? "",
+					optionBank: slot.prompt?.optionBank ?? [],
 					questions: slot.prompt?.questions ?? [],
 				})),
 		[slotViews, assigned],

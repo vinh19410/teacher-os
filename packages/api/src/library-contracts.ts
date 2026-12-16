@@ -16,8 +16,20 @@ import {
 	type LibraryQuestionGroup,
 	libraryQuestionGroupSchema,
 	mcqOptionsIssue,
+	optionBankItemSchema,
 	optionBankKindFor,
 } from "./contracts";
+import {
+	CLASSIFY_COLUMN_MAX,
+	CLASSIFY_COLUMN_MIN,
+	CLASSIFY_EXAMPLE_MAX,
+	CLASSIFY_TITLE_MAX,
+	CLASSIFY_TYPE,
+	hasLeadingEmptyClassifyTitle,
+	normalizeClassifyColumnTitle,
+	parseClassifyColumn,
+	validateClassifyAlts,
+} from "./lib/classify";
 import {
 	CLOZE_EDITOR_TYPES,
 	CLOZE_MARKER_SOURCE,
@@ -120,7 +132,7 @@ export function countClozeMarkers(stem: string): number {
 	return stem.split(new RegExp(CLOZE_MARKER_SOURCE)).length - 1;
 }
 
-/** 15 dạng bài IELTS Reading cho thư viện đề Admin (loại note/tablecomp/flowchart). */
+/** 16 dạng bài IELTS Reading cho thư viện đề Admin (loại note/tablecomp/flowchart). */
 export const LIBRARY_READING_TYPES = [
 	"tfng",
 	"summary",
@@ -137,6 +149,7 @@ export const LIBRARY_READING_TYPES = [
 	"shortans",
 	"diagram",
 	"matching",
+	CLASSIFY_TYPE,
 ] as const;
 
 /** Dạng bài dùng được inline cloze trong thư viện (`CLOZE_EDITOR_TYPES` + `fill_blank`, `diagram`, `tablecomp`). */
@@ -171,6 +184,7 @@ const READING_REQUIRED_BANK_KIND: Readonly<Record<string, "roman" | "letter">> =
 		match_names: "letter",
 		matching: "letter",
 		sentend: "letter",
+		[CLASSIFY_TYPE]: "letter",
 	};
 
 const LISTENING_REQUIRED_BANK_KIND: Readonly<Record<string, "letter">> = {
@@ -180,6 +194,7 @@ const LISTENING_REQUIRED_BANK_KIND: Readonly<Record<string, "letter">> = {
 	match_names: "letter",
 	features: "letter",
 	map: "letter",
+	[CLASSIFY_TYPE]: "letter",
 };
 
 const REUSABLE_READING_BANK_TYPES: ReadonlySet<string> = new Set([
@@ -188,6 +203,7 @@ const REUSABLE_READING_BANK_TYPES: ReadonlySet<string> = new Set([
 	"match_names",
 	"matching",
 	"summary",
+	CLASSIFY_TYPE,
 ]);
 
 const REUSABLE_LISTENING_BANK_TYPES: ReadonlySet<string> = new Set([
@@ -199,6 +215,7 @@ const REUSABLE_LISTENING_BANK_TYPES: ReadonlySet<string> = new Set([
 	"map",
 	"summary",
 	"flow",
+	CLASSIFY_TYPE,
 ]);
 
 /** Dạng bài hỗ trợ optionBank trong thư viện (reading gồm `summary` tuỳ chọn; listening gồm matching, map và `summary`/`flow` tuỳ chọn). */
@@ -214,6 +231,7 @@ export const LIBRARY_OPTION_BANK_TYPES: Record<
 		"matching",
 		"sentend",
 		"summary",
+		CLASSIFY_TYPE,
 	],
 	listening: [
 		...ASSIGNMENT_OPTION_BANK_TYPES.listening,
@@ -281,7 +299,7 @@ export function libraryOptionBankKindFor(
 	return optionBankKindFor(skill, groupType, questionTypes);
 }
 
-/** Dạng bài IELTS Listening cho thư viện đề Admin (đầy đủ 20 dạng, bao gồm 8 dạng section gốc + mcq_many + các dạng bổ sung từ bộ đề IELTS Listening). */
+/** Dạng bài IELTS Listening cho thư viện đề Admin (đầy đủ 21 dạng, bao gồm các dạng section gốc + mcq_many + các dạng bổ sung từ bộ đề IELTS Listening). */
 export const LIBRARY_LISTENING_TYPES = [
 	...new Set([
 		...Object.values(ASSIGNMENT_PART_TYPES.listening.types).flat(),
@@ -338,6 +356,54 @@ function mcqQuestionIssues(
 	return out;
 }
 
+function collectClassifyOptionBankIssues(
+	optionBank: readonly string[],
+	checkDuplicates: boolean,
+): Array<{ index?: number; message: string }> {
+	const found: Array<{ index?: number; message: string }> = [];
+	if (optionBank.length > CLASSIFY_COLUMN_MAX) {
+		found.push({
+			message: `classify supports at most ${CLASSIFY_COLUMN_MAX} columns`,
+		});
+	}
+	const seenTitles = new Set<string>();
+	for (const [index, raw] of optionBank.entries()) {
+		if (hasLeadingEmptyClassifyTitle(raw)) {
+			found.push({
+				index,
+				message: "column title is required before example",
+			});
+			continue;
+		}
+		const col = parseClassifyColumn(raw, index);
+		if (!col.title) {
+			found.push({ index, message: "column title required" });
+			continue;
+		}
+		if (col.title.length > CLASSIFY_TITLE_MAX) {
+			found.push({
+				index,
+				message: `column title must be at most ${CLASSIFY_TITLE_MAX} characters`,
+			});
+		}
+		if (col.example.length > CLASSIFY_EXAMPLE_MAX) {
+			found.push({
+				index,
+				message: `column example must be at most ${CLASSIFY_EXAMPLE_MAX} characters`,
+			});
+		}
+		if (checkDuplicates) {
+			const normalized = normalizeClassifyColumnTitle(col.title);
+			if (seenTitles.has(normalized)) {
+				found.push({ index, message: "duplicate classify column title" });
+			} else {
+				seenTitles.add(normalized);
+			}
+		}
+	}
+	return found;
+}
+
 export const libraryPartUpsertSchema = z
 	.object({
 		part: z.string().trim().min(1).max(20),
@@ -351,7 +417,7 @@ export const libraryPartUpsertSchema = z
 		imageUrl: z.string().trim().max(500).default(""),
 		questions: z.array(assignmentQuestionSchema).max(40),
 		optionBank: z
-			.array(z.string().trim().min(1).max(200))
+			.array(optionBankItemSchema)
 			.max(LIBRARY_OPTION_BANK_MAX)
 			.default([]),
 		note: richTextField(2000),
@@ -426,7 +492,47 @@ export const libraryPartUpsertSchema = z
 			}
 		}
 
-		if (value.groups.length === 0) return; // nhóm ngầm — đề cũ, không kiểm tiếp.
+		if (value.groups.length === 0) {
+			for (const [index, question] of value.questions.entries()) {
+				if (value.type === CLASSIFY_TYPE) {
+					if (question.type && question.type !== CLASSIFY_TYPE) {
+						addIssue(
+							["questions", index, "type"],
+							"classify parts cannot mix with other question types",
+						);
+					}
+					const trimmed = question.answer.trim();
+					if (
+						trimmed &&
+						!ASSIGNMENT_ANSWER_CHOICES.letter.includes(trimmed as never)
+					) {
+						addIssue(
+							["questions", index, "answer"],
+							"classify answer must be A–H",
+						);
+					}
+				} else if (question.type === CLASSIFY_TYPE) {
+					addIssue(
+						["questions", index, "type"],
+						"classify questions require part type or group type classify",
+					);
+				}
+			}
+			if (value.type === CLASSIFY_TYPE) {
+				for (const issue of collectClassifyOptionBankIssues(
+					value.optionBank,
+					false,
+				)) {
+					addIssue(
+						issue.index !== undefined
+							? ["optionBank", issue.index]
+							: ["optionBank"],
+						issue.message,
+					);
+				}
+			}
+			return; // nhóm ngầm — đề cũ, không kiểm tiếp.
+		}
 
 		const firstGroup = value.groups[0];
 		if (!firstGroup) return;
@@ -460,6 +566,38 @@ export const libraryPartUpsertSchema = z
 		}
 		if (value.type !== firstGroup.type) {
 			addIssue(["type"], "part type must equal first group type");
+		}
+		for (const [gi, group] of value.groups.entries()) {
+			if (group.type !== CLASSIFY_TYPE) continue;
+			for (const issue of collectClassifyOptionBankIssues(
+				group.optionBank,
+				false,
+			)) {
+				addIssue(
+					issue.index !== undefined
+						? ["groups", gi, "optionBank", issue.index]
+						: ["groups", gi, "optionBank"],
+					issue.message,
+				);
+			}
+			const end = Math.min(
+				value.questions.length,
+				group.startIndex + group.count,
+			);
+			for (let index = Math.max(0, group.startIndex); index < end; index += 1) {
+				const question = value.questions[index];
+				if (!question) continue;
+				const trimmed = question.answer.trim();
+				if (
+					trimmed &&
+					!ASSIGNMENT_ANSWER_CHOICES.letter.includes(trimmed as never)
+				) {
+					addIssue(
+						["questions", index, "answer"],
+						"classify answer must be A–H",
+					);
+				}
+			}
 		}
 	});
 
@@ -581,19 +719,50 @@ function partIssues(
 					bankQuestions.every(({ question }) =>
 						REUSABLE_LISTENING_BANK_TYPES.has(question.type ?? group.type),
 					));
+			const isClassifyGroup = group.type === CLASSIFY_TYPE;
+			const maxBank = isClassifyGroup
+				? CLASSIFY_COLUMN_MAX
+				: LIBRARY_OPTION_BANK_MAX;
+			if (isClassifyGroup) {
+				for (const issue of collectClassifyOptionBankIssues(
+					group.optionBank,
+					true,
+				)) {
+					add(
+						issue.index !== undefined ? `${bankPath}.${issue.index}` : bankPath,
+						issue.message,
+					);
+				}
+			}
 			if (
-				group.optionBank.length < 2 ||
+				group.optionBank.length < CLASSIFY_COLUMN_MIN ||
+				group.optionBank.length > maxBank ||
 				(!allowsBankReuse && group.optionBank.length < bankQuestions.length)
 			) {
 				add(
 					bankPath,
 					allowsBankReuse
-						? `bank must have 2–${LIBRARY_OPTION_BANK_MAX} items`
-						: `bank must have 2–${LIBRARY_OPTION_BANK_MAX} items and cover every bankable question`,
+						? `bank must have ${CLASSIFY_COLUMN_MIN}–${maxBank} items`
+						: `bank must have ${CLASSIFY_COLUMN_MIN}–${maxBank} items and cover every bankable question`,
 				);
 			}
-			const labels = extendedAnswerChoices(bankKind);
+			const labels = isClassifyGroup
+				? ASSIGNMENT_ANSWER_CHOICES.letter
+				: extendedAnswerChoices(bankKind);
 			bankQuestions.forEach(({ question, offset }) => {
+				const effectiveType = question.type ?? group.type;
+				if (effectiveType === CLASSIFY_TYPE) {
+					if (!question.stem.trim() || isEmptyRichText(question.stem)) {
+						add(`questions.${abs(offset)}.stem`, "stem required when ready");
+					}
+					if (!question.answer.trim()) {
+						add(
+							`questions.${abs(offset)}.answer`,
+							"answer required when ready",
+						);
+						return;
+					}
+				}
 				if (!question.answer.trim()) return;
 				const labelIndex = labels.indexOf(question.answer as never);
 				if (labelIndex < 0 || labelIndex >= group.optionBank.length) {
@@ -601,6 +770,16 @@ function partIssues(
 						`questions.${abs(offset)}.answer`,
 						`offset ${offset}: answer must be a label inside the option bank`,
 					);
+				}
+				if (effectiveType === CLASSIFY_TYPE && question.alts.trim()) {
+					const altsError = validateClassifyAlts(
+						question.answer,
+						question.alts,
+						group.optionBank.length,
+					);
+					if (altsError) {
+						add(`questions.${abs(offset)}.alts`, altsError);
+					}
 				}
 			});
 		}

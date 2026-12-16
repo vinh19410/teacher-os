@@ -243,7 +243,10 @@ export function AnswerKeyGrid({
 	const typeCatalog =
 		allowedTypesOverride && allowedTypesOverride.length > 0
 			? allowedTypesOverride
-					.filter((id) => id !== "mcq_many")
+					.filter(
+						(id) =>
+							id !== "mcq_many" && (typeId === "classify" || id !== "classify"),
+					)
 					.map((id) => ({
 						id,
 						label: quizTypeDisplay(id).label,
@@ -253,12 +256,18 @@ export function AnswerKeyGrid({
 						? librarySkillTypes(skill)
 						: LIBRARY_READING_TYPES
 					)
-						.filter((id) => id !== "mcq_many")
+						.filter(
+							(id) =>
+								id !== "mcq_many" &&
+								(typeId === "classify" || id !== "classify"),
+						)
 						.map((id) => ({
 							id,
 							label: quizTypeDisplay(id).label,
 						}))
-				: partOf(skill, partId).types;
+				: partOf(skill, partId).types.filter(
+						(entry) => typeId === "classify" || entry.id !== "classify",
+					);
 	const rowTypeOf = (item: QuestionItem) => item.type ?? typeId;
 	const effectiveKind = (item: QuestionItem): AnswerKind => {
 		const rowType = rowTypeOf(item);

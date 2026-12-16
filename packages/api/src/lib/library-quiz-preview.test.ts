@@ -319,4 +319,32 @@ describe("libraryPartToQuizView — part có nhóm (groups)", () => {
 		expect(json).not.toContain("CANARY-TRANSCRIPT");
 		expect(json).not.toContain("CANARY-NOTE");
 	});
+
+	it("omits dragDrop from unsupportedGroupFlags when group.type === 'classify'", () => {
+		const view = libraryPartToQuizView(
+			partInput({
+				type: "classify",
+				questions: [
+					question("say", { type: "classify" }),
+					question("hot", { type: "classify" }),
+				],
+				groups: [
+					{
+						id: "g1",
+						type: "classify",
+						instruction: "<p>Classify</p>",
+						startIndex: 0,
+						count: 2,
+						optionBank: ["/eɪ/\tplace", "/ɒ/\thot"],
+						answersInline: false,
+						splitContent: false,
+						dragDrop: true,
+					},
+				],
+			}),
+			{ skill: "listening", qOffset: 0 },
+		);
+		expect(view.unsupportedGroupFlags).toEqual([]);
+		expect(view.parts[0]?.optionBank).toEqual(["/eɪ/\tplace", "/ɒ/\thot"]);
+	});
 });

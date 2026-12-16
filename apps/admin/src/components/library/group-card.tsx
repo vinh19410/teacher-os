@@ -6,6 +6,10 @@ import {
 	quizTypeDisplay,
 } from "@teacher-os/api/contracts";
 import {
+	CLASSIFY_COLUMN_MAX,
+	isClassifyType,
+} from "@teacher-os/api/lib/classify";
+import {
 	countClozeMarkers,
 	isLibraryImageBasedType,
 	LIBRARY_CLOZE_TYPES,
@@ -142,6 +146,7 @@ export function GroupCard({
 	).length;
 	const blanksMismatch = group.answersInline && blankCount !== items.length;
 	const isImageGroup = isLibraryImageBasedType(skill, group.type);
+	const isClassifyGroup = isClassifyType(group.type);
 	const questionsTabError =
 		optionBankError !== undefined ||
 		(isImageGroup && errorFor("imageUrl") !== undefined) ||
@@ -279,7 +284,9 @@ export function GroupCard({
 						collapsibleRows
 						openRow={openRow}
 						onOpenRowChange={onOpenRowChange}
-						maxBank={LIBRARY_OPTION_BANK_MAX}
+						maxBank={
+							isClassifyGroup ? CLASSIFY_COLUMN_MAX : LIBRARY_OPTION_BANK_MAX
+						}
 						libraryReadingMode={skill === "reading"}
 						libraryMode
 						maxQuestions={maxQuestions}
@@ -324,8 +331,10 @@ export function GroupCard({
 						<label className="flex items-center gap-2">
 							<input
 								type="checkbox"
-								checked={group.answersInline}
-								disabled={!LIBRARY_CLOZE_TYPES.has(group.type)}
+								checked={isClassifyGroup ? false : group.answersInline}
+								disabled={
+									isClassifyGroup || !LIBRARY_CLOZE_TYPES.has(group.type)
+								}
 								onChange={(event) =>
 									onPatch({ answersInline: event.target.checked })
 								}
@@ -349,12 +358,18 @@ export function GroupCard({
 							<input
 								type="checkbox"
 								checked={group.dragDrop}
+								disabled={isClassifyGroup}
 								onChange={(event) =>
 									onPatch({ dragDrop: event.target.checked })
 								}
 							/>
 							Cho phép kéo thả đáp án
 						</label>
+						{isClassifyGroup && (
+							<p className="text-muted-foreground text-xs">
+								Dạng Phân loại cột tích hợp sẵn kéo thả và chạm chọn.
+							</p>
+						)}
 						{answersInlineError && (
 							<p role="alert" className="text-destructive text-xs">
 								{answersInlineError}

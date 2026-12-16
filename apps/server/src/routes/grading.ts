@@ -106,7 +106,9 @@ import {
 	toQuizAttemptGrade,
 } from "../lib/quiz-grade";
 import {
+	applyOptionBankSnapshot,
 	buildQuizReviewEvaluation,
+	createOptionBankResolver,
 	parseStudentQuizGroups,
 } from "../lib/quiz-review";
 import type { SpeakingTranscriptAnalyzer } from "../lib/speaking-analysis/analyzer";
@@ -1297,6 +1299,7 @@ export function gradingRoutes(
 				testId: quizAttempt.testId,
 				assignmentId: quizAttempt.assignmentId,
 				questionsSnapshot: quizAttempt.questionsSnapshot,
+				optionBankSnapshot: quizAttempt.optionBankSnapshot,
 				answers: quizAttempt.answers,
 				startedAt: quizAttempt.startedAt,
 				submittedAt: quizAttempt.submittedAt,
@@ -1547,6 +1550,13 @@ export function gradingRoutes(
 					triggerIfMissing: true,
 				},
 			);
+		const resolvedBanks = applyOptionBankSnapshot(
+			optionBank,
+			groups,
+			base.optionBankSnapshot,
+		);
+		optionBank = resolvedBanks.optionBank;
+		groups = resolvedBanks.groups;
 		const answers = parseQuizAnswers(base.answers);
 		const evaluated = buildQuizReviewEvaluation({
 			questions: reviewQuestions,
@@ -1554,6 +1564,7 @@ export function gradingRoutes(
 			promptType,
 			isPractice: practice,
 			includeRefs: options?.includeRefs,
+			resolveOptionBankForQuestion: createOptionBankResolver(resolvedBanks),
 		});
 
 		const payload = teacherAutoSubmissionSchema.parse({

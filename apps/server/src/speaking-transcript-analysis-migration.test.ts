@@ -51,6 +51,16 @@ async function applyMigrationsUpTo(client: Client, maxPrefix: string) {
 	}
 }
 
+async function applyMigrationsAfter(client: Client, afterFileName: string) {
+	for (const fileName of migrationFiles()) {
+		if (fileName <= afterFileName) continue;
+		const sql = readFileSync(`${MIGRATIONS_DIR}/${fileName}`, "utf8");
+		for (const statement of statements(sql)) {
+			await client.execute(statement);
+		}
+	}
+}
+
 describe("0134_speaking_transcript_analysis.sql migration & /readyz", () => {
 	test("journal và snapshot 0134 nối đúng prevId từ 0133", () => {
 		const journal = JSON.parse(
@@ -226,6 +236,9 @@ describe("0134_speaking_transcript_analysis.sql migration & /readyz", () => {
 			"SELECT attempt_id FROM speaking_transcript_analysis WHERE attempt_id = 'att-2'",
 		);
 		expect(afterOrgDel.rows).toHaveLength(0);
+
+		// Apply forward migrations after 0134 before checking current /readyz contract
+		await applyMigrationsAfter(client, "0134_speaking_transcript_analysis.sql");
 
 		// /readyz -> 200 { ok: true }
 		const libsql = drizzle(client, { schema });

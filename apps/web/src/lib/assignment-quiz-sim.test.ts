@@ -411,3 +411,23 @@ describe("simKey — bank id | draft fingerprint", () => {
 		expect(draftSimKey(changed)).not.toBe(draftSimKey(a));
 	});
 });
+
+it("draftSimKey changes when optionBank (including classify example after tab) changes", () => {
+	const a = draft({
+		skill: "listening",
+		part: "s1",
+		type: "classify",
+		optionBank: ["/eɪ/\tplace", "/ɒ/\thot"],
+		items: [{ stem: "say", opts: null, answer: "A", alts: "" }],
+	});
+	const b = draft({
+		skill: "listening",
+		part: "s1",
+		type: "classify",
+		optionBank: ["/eɪ/\tmake", "/ɒ/\thot"],
+		items: [{ stem: "say", opts: null, answer: "A", alts: "" }],
+	});
+	expect(draftSimKey(a)).not.toBe(draftSimKey(b));
+	const sim = buildQuizSim(a, "sim-classify");
+	expect(sim?.detail.optionBank).toEqual(["/eɪ/\tplace", "/ɒ/\thot"]);
+});

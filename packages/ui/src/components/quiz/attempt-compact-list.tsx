@@ -21,34 +21,64 @@ export function AttemptCompactList({
 			aria-label="Bảng đáp án theo câu"
 			className="overflow-hidden rounded-md rounded-xl border bg-card shadow-sm"
 		>
-			{items.map((item, index) => (
-				<li
-					key={index}
-					className="flex items-center gap-3 border-border border-b px-4 py-2 text-sm last:border-b-0"
-				>
-					<span className="w-6 shrink-0 text-right font-mono text-muted-foreground">
-						{index + 1}
-					</span>
-					<span
-						data-verdict={item.verdict}
-						className={cn(
-							"inline-flex min-w-0 flex-1 items-center gap-1.5 font-medium",
-							VERDICT_TEXT_CLASSES[item.verdict],
-							item.verdict === "wrong" && "line-through",
-						)}
+			{items.map((item, index) =>
+				item.stem ? (
+					<li
+						key={index}
+						className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-border border-b px-4 py-2.5 text-sm last:border-b-0"
 					>
-						<VerdictIcon verdict={item.verdict} className="size-3" />
-						{/* truncate phải nằm trên text node (flex item ẩn danh không
+						<div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2.5 gap-y-1">
+							<span className="w-5 shrink-0 text-right font-mono text-muted-foreground text-xs tabular-nums">
+								{index + 1}
+							</span>
+							<span className="min-w-0 break-words font-sans font-semibold text-foreground">
+								{item.stem}
+							</span>
+							<span
+								data-verdict={item.verdict}
+								className={cn(
+									"inline-flex min-w-0 items-center gap-1 break-words font-medium font-sans",
+									VERDICT_TEXT_CLASSES[item.verdict],
+									item.verdict === "wrong" && "line-through",
+								)}
+							>
+								<VerdictIcon verdict={item.verdict} className="size-3" />
+								<span>{item.answer ?? "Chưa xếp"}</span>
+							</span>
+						</div>
+						<span className="min-w-0 max-w-full break-words font-medium font-sans text-[13px] text-verdict-correct">
+							Đáp án: {item.key}
+						</span>
+					</li>
+				) : (
+					<li
+						key={index}
+						className="flex items-center gap-3 border-border border-b px-4 py-2 text-sm last:border-b-0"
+					>
+						<span className="w-6 shrink-0 text-right font-mono text-muted-foreground">
+							{index + 1}
+						</span>
+						<span
+							data-verdict={item.verdict}
+							className={cn(
+								"inline-flex min-w-0 flex-1 items-center gap-1.5 font-medium",
+								VERDICT_TEXT_CLASSES[item.verdict],
+								item.verdict === "wrong" && "line-through",
+							)}
+						>
+							<VerdictIcon verdict={item.verdict} className="size-3" />
+							{/* truncate phải nằm trên text node (flex item ẩn danh không
 							có ellipsis) — giữ hành vi cắt "…" như trước #351. */}
-						<span className="truncate">{item.answer ?? "—"}</span>
-					</span>
-					{/* Key luôn xanh — cùng rule với dòng "Đáp án:" ở màn detail
+							<span className="truncate">{item.answer ?? "—"}</span>
+						</span>
+						{/* Key luôn xanh — cùng rule với dòng "Đáp án:" ở màn detail
 						(review PR #355 F5: một ngôn ngữ cho cùng datum). */}
-					<span className="min-w-0 max-w-[55%] break-words text-right font-mono text-[13px] text-verdict-correct sm:max-w-[50%]">
-						Đáp án: {item.key}
-					</span>
-				</li>
-			))}
+						<span className="min-w-0 max-w-[55%] break-words text-right font-mono text-[13px] text-verdict-correct sm:max-w-[50%]">
+							Đáp án: {item.key}
+						</span>
+					</li>
+				),
+			)}
 			{items.length === 0 && (
 				<li className="px-4 py-3 text-muted-foreground text-sm">
 					Đề này không có câu hỏi tự chấm.

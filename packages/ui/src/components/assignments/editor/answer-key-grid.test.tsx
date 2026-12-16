@@ -1147,4 +1147,34 @@ describe("AnswerKeyGrid — bảo vệ bàn phím và trần explanation (#571)"
 		});
 		expect(htmlOver).not.toContain("undefined");
 	});
+
+	it("AC-8: excludes classify from per-question type dropdown on non-classify prompts in both org and library modes", () => {
+		const orgHtml = renderGrid({
+			typeId: "mcq",
+			skill: "reading",
+			partId: "p3",
+			items: [
+				{ stem: "Q1", opts: ["A", "B", "C", "D"], answer: "A", alts: "" },
+			],
+		});
+		expect(orgHtml).not.toContain('value="classify"');
+
+		const libHtml = renderGrid({
+			typeId: "tfng",
+			skill: "reading",
+			partId: "p1",
+			libraryMode: true,
+			items: [{ stem: "Q1", opts: null, answer: "TRUE", alts: "" }],
+		});
+		expect(libHtml).not.toContain('value="classify"');
+
+		const overrideHtml = renderGrid({
+			typeId: "gap",
+			skill: "grammar",
+			partId: "g1",
+			allowedTypesOverride: ["mcq", "gap", "transform", "classify"],
+			items: [{ stem: "Q1", opts: null, answer: "is", alts: "" }],
+		});
+		expect(overrideHtml).not.toContain('value="classify"');
+	});
 });

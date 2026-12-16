@@ -511,3 +511,36 @@ describe("StudentPreviewPaper — Inline Word Bank chips for Vocabulary & Writin
 		expect(html).not.toContain("Chunks: live in a large house");
 	});
 });
+
+describe("StudentPreviewPaper — classify board", () => {
+	it("renders ClassifyPreviewBoard with deterministic shuffle, no raw tab, and no answer leak", () => {
+		const html = renderToStaticMarkup(
+			<StudentPreviewPaper
+				{...base({
+					promptId: "prompt-classify-1",
+					skill: "listening",
+					part: "s1",
+					type: "classify",
+					title: "4.2 Vowel sounds /eɪ/ /ɒ/ /ɪ/ /ʌ/",
+					passage: undefined,
+					intro: "<p>Listen to Track 1.1.</p>",
+					optionBank: ["/eɪ/\tplace", "/ɒ/\thot", "/ɪ/\tquick", "/ʌ/\tup"],
+					items: [
+						{ ...emptyItem("classify"), stem: "built", answer: "C" },
+						{ ...emptyItem("classify"), stem: "hundreds", answer: "D" },
+						{ ...emptyItem("classify"), stem: "long", answer: "B" },
+						{ ...emptyItem("classify"), stem: "say", answer: "A" },
+					],
+				})}
+			/>,
+		);
+		expect(html).toContain('data-testid="classify-board"');
+		expect(html).toContain('data-testid="classify-word-bank"');
+		expect(html).toContain('data-testid="classify-col-header-A"');
+		expect(html).toContain("/eɪ/");
+		expect(html).toContain("place");
+		expect(html).toContain("built");
+		expect(html).not.toContain("\t");
+		expect(html).not.toContain("Ngân hàng lựa chọn");
+	});
+});

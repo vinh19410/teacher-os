@@ -1,3 +1,4 @@
+import { hasClassifyQuestion } from "@teacher-os/api/lib/classify";
 import { QuizNavigator } from "@teacher-os/ui/components/quiz/quiz-navigator";
 import { QuizPaper } from "@teacher-os/ui/components/quiz/quiz-paper";
 import { scrollToQuestion } from "@teacher-os/ui/components/quiz/quiz-question-item";
@@ -77,6 +78,7 @@ export function TestPreviewOverlay({
 	useEffect(() => {
 		closeRef.current?.focus();
 		const onKeyDown = (event: globalThis.KeyboardEvent) => {
+			if (event.defaultPrevented) return;
 			if (event.key === "Escape") onCloseRef.current();
 		};
 		document.addEventListener("keydown", onKeyDown);
@@ -94,6 +96,13 @@ export function TestPreviewOverlay({
 	if (!tab) return null;
 	const view = tab.view;
 	const answers = answersByTab[tab.part] ?? {};
+	const hasClassify =
+		view !== null &&
+		hasClassifyQuestion(
+			view.parts.flatMap((part) => part.questions),
+			view.detail.type,
+		);
+	const shuffleSeed = `${testTitle}:${tab.part}`;
 	const splitPane =
 		view !== null && isReadingSplitPane(view.detail.skill, view.detail.passage);
 	const navigator =
@@ -320,19 +329,23 @@ export function TestPreviewOverlay({
 								answers={answers}
 								onAnswer={handleAnswer}
 								currentQuestion={currentQuestion}
+								shuffleSeed={shuffleSeed}
 								hidePassage
 							/>
 						</div>
 					</QuizReadingSplitLayout>
 				) : (
 					<>
-						<main className="mx-auto w-full max-w-[720px] flex-1 px-4 py-6">
+						<main
+							className={`mx-auto w-full flex-1 px-4 py-6 ${hasClassify ? "max-w-[960px]" : "max-w-[720px]"}`}
+						>
 							<QuizPaper
 								detail={view.detail}
 								parts={view.parts}
 								answers={answers}
 								onAnswer={handleAnswer}
 								currentQuestion={currentQuestion}
+								shuffleSeed={shuffleSeed}
 							/>
 						</main>
 						{navigator}

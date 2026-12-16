@@ -45,6 +45,7 @@ export function draftSimKey(draft: PreviewDraft): string {
 		draft.task,
 		draft.genre,
 		draft.items ?? null,
+		draft.optionBank ?? null,
 		draft.writing ?? null,
 	]);
 }
