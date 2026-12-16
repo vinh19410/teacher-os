@@ -782,9 +782,11 @@ describe("AssignmentsRoute — narrow (< 1360px) drawer lifecycle", () => {
 		expect(screen.getByRole("dialog", { name: "Xem trước đề" })).toBeTruthy();
 
 		// Re-open, update deadline, save -> drawer + history tab stay open and focus returns
-		fireEvent.click(
-			within(drawer).getByTestId("history-edit-deadline-btn-ca-hist-sub-1"),
+		const reopenEditBtn = within(drawer).getByTestId(
+			"history-edit-deadline-btn-ca-hist-sub-1",
 		);
+		reopenEditBtn.focus();
+		fireEvent.click(reopenEditBtn);
 		await screen.findByRole("dialog", { name: "Đổi hạn nộp bài tập" });
 		fireEvent.change(screen.getByTestId("edit-deadline-date-input"), {
 			target: { value: "25/12/2030" },
@@ -806,11 +808,20 @@ describe("AssignmentsRoute — narrow (< 1360px) drawer lifecycle", () => {
 				.getAttribute("aria-selected"),
 		).toBe("true");
 		expect(drawer.textContent).toContain("25/12/2030");
+		const editDeadlineBtnAfterSave = within(drawer).getByTestId(
+			"history-edit-deadline-btn-ca-hist-sub-1",
+		);
 		await waitFor(() => {
-			expect(document.activeElement).toBe(
-				within(drawer).getByTestId("history-edit-deadline-btn-ca-hist-sub-1"),
-			);
+			expect(document.activeElement).toBe(editDeadlineBtnAfterSave);
 		});
+		// Wait past the 60ms narrow-drawer initial-focus timer to confirm focus stays on Đổi hạn
+		await new Promise<void>((resolve) => {
+			setTimeout(resolve, 90);
+		});
+		expect(document.activeElement).toBe(editDeadlineBtnAfterSave);
+		expect(document.activeElement).not.toBe(
+			within(drawer).getByRole("button", { name: "Đóng xem trước" }),
+		);
 
 		// TA role must hide Đổi hạn while drawer stays open on Lịch sử giao tab
 		rerender(<EditDeadlineDrawerHost viewerRole="ta" />);
@@ -825,6 +836,51 @@ describe("AssignmentsRoute — narrow (< 1360px) drawer lifecycle", () => {
 		expect(
 			within(taDrawer).queryByTestId("history-edit-deadline-btn-ca-hist-sub-1"),
 		).toBeNull();
+	});
+
+	it("focuses close button after 60ms when opening narrow drawer with external focus", async () => {
+		stubNarrowViewport();
+		render(<TestHost initialSearch={{}} />);
+
+		const rowBtn = screen.getByRole("button", { name: "Opinion Essay Ready" });
+		rowBtn.focus();
+		fireEvent.click(rowBtn);
+
+		const drawer = screen.getByRole("dialog", { name: "Xem trước đề" });
+		const closeBtn = within(drawer).getByRole("button", {
+			name: "Đóng xem trước",
+		});
+		await waitFor(() => {
+			expect(document.activeElement).toBe(closeBtn);
+		});
+	});
+
+	it("does not steal focus to close button when a stacked dialog is opened within 60ms of opening narrow drawer", async () => {
+		stubNarrowViewport();
+		render(<TestHost initialSearch={{}} />);
+
+		fireEvent.click(
+			screen.getByRole("button", { name: "Opinion Essay Ready" }),
+		);
+		const drawer = screen.getByRole("dialog", { name: "Xem trước đề" });
+		fireEvent.click(
+			within(drawer).getByRole("button", { name: "Giao cho lớp" }),
+		);
+		const assignDialog = screen.getByRole("dialog", {
+			name: "Giao đề cho lớp",
+		});
+
+		await waitFor(() => {
+			expect(assignDialog.contains(document.activeElement)).toBe(true);
+		});
+		// Wait past the 60ms drawer initial-focus timer to verify focus stays inside the stacked modal
+		await new Promise<void>((resolve) => {
+			setTimeout(resolve, 90);
+		});
+		expect(assignDialog.contains(document.activeElement)).toBe(true);
+		expect(document.activeElement).not.toBe(
+			within(drawer).getByRole("button", { name: "Đóng xem trước" }),
+		);
 	});
 });
 

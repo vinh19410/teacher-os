@@ -123,7 +123,22 @@ export function PromptPreviewPanel({
 
 	useEffect(() => {
 		if (isDrawerVisible && !wasDrawerOpenRef.current) {
-			const timer = setTimeout(() => closeBtnRef.current?.focus(), 60);
+			const timer = setTimeout(() => {
+				if (
+					document.querySelector('[role="dialog"]:not([data-preview-drawer])')
+				) {
+					return;
+				}
+				const active = document.activeElement;
+				if (
+					active &&
+					active !== document.body &&
+					drawerRef.current?.contains(active)
+				) {
+					return;
+				}
+				closeBtnRef.current?.focus();
+			}, 60);
 			wasDrawerOpenRef.current = true;
 			return () => clearTimeout(timer);
 		}
