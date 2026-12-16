@@ -44,7 +44,10 @@ vi.mock(
 );
 
 import { SessionMaterialsModal } from "@/components/class-detail/session-materials-modal";
+import { useData } from "@/lib/data-store";
 import {
+	classRow,
+	enrollmentRow,
 	renderWithKernel,
 	snapshotFixture,
 	startKernelServer,
@@ -1002,6 +1005,9 @@ describe("SessionMaterialsModal", () => {
 		expect(
 			within(taAssigned).queryByTestId("session-recall-btn-ca-ta-1"),
 		).toBeNull();
+		expect(
+			within(taAssigned).queryByTestId("session-edit-deadline-btn-ca-ta-1"),
+		).toBeNull();
 	});
 
 	it("shows Thu hồi on 0-submitted session assignment, hides on submitted (incl. flip-first attemptId), stacks confirm modal and sends DELETE", async () => {
@@ -1112,6 +1118,195 @@ describe("SessionMaterialsModal", () => {
 			expect(deletedRequests).toEqual([
 				"/api/classes/cl-1/assignments/ca-sess-0",
 			]);
+		});
+	});
+
+	it("shows Đổi hạn even when doneCount > 0, stacks modal with Escape isolation, sends PATCH, keeps SessionMaterialsModal open with updated due, and restores focus", async () => {
+		const initialAssignment = {
+			id: "ca-sess-dl",
+			classId: "cl-1",
+			promptId: "p-1",
+			title: "Session Submitted Deadline",
+			due: "2026-11-22",
+			dueAt: new Date(Date.parse("2026-11-22T23:59:00+07:00")).toISOString(),
+			sessionDate: "2026-11-10",
+			note: "",
+			createdAt: "2026-11-01T00:00:00Z",
+			targets: [
+				{
+					studentId: "st-1",
+					submittedAt: "2026-11-20T10:00:00.000Z",
+					attemptId: "att-1",
+					gradedAt: null,
+					band: null,
+				},
+				{
+					studentId: "st-2",
+					submittedAt: null,
+					attemptId: null,
+					gradedAt: null,
+					band: null,
+				},
+			],
+		};
+		let currentDue = initialAssignment.due;
+		let currentDueAt = initialAssignment.dueAt;
+		const patchBodies: Array<{ path: string; body: unknown }> = [];
+
+		startKernelServer(
+			snapshotFixture({
+				viewer: { role: "teacher", canAccessFinance: false },
+				classes: [
+					classRow({
+						id: "cl-1",
+						name: "IELTS 7.0 Tối",
+					}),
+				],
+				enrollments: [
+					enrollmentRow({
+						id: "en-1",
+						classId: "cl-1",
+						studentId: "st-1",
+						status: "active",
+					}),
+					enrollmentRow({
+						id: "en-2",
+						classId: "cl-1",
+						studentId: "st-2",
+						status: "active",
+					}),
+				],
+				classAssignments: [initialAssignment],
+			}),
+			(req, server) => {
+				if (
+					req.method === "GET" &&
+					req.path === "/api/classes/cl-1/sessions/2026-11-10/materials"
+				) {
+					return { status: 200, body: { items: [] } };
+				}
+				if (
+					req.method === "PATCH" &&
+					req.path === "/api/classes/cl-1/assignments/ca-sess-dl"
+				) {
+					patchBodies.push({ path: req.path, body: req.body });
+					const parsed = req.body as { due: string; dueTime?: string };
+					currentDue = parsed.due;
+					currentDueAt = new Date(
+						Date.parse(`${parsed.due}T${parsed.dueTime ?? "23:59"}:00+07:00`),
+					).toISOString();
+					server.snapshot.classAssignments = [
+						{
+							...initialAssignment,
+							due: currentDue,
+							dueAt: currentDueAt,
+						},
+					];
+					return {
+						status: 200,
+						body: {
+							id: "ca-sess-dl",
+							classId: "cl-1",
+							due: currentDue,
+							dueAt: currentDueAt,
+							previousDue: initialAssignment.due,
+							previousDueAt: initialAssignment.dueAt,
+							changed: true,
+							notifiedStudentCount: 1,
+						},
+					};
+				}
+				return undefined;
+			},
+		);
+
+		function ReactiveSessionModalHost() {
+			const { data } = useData();
+			return (
+				<SessionMaterialsModal
+					classId="cl-1"
+					className="IELTS 7.0 Tối"
+					dateISO="2026-11-10"
+					sessionLabel="10/11"
+					sessionAssignments={data.classAssignments ?? []}
+					onClose={vi.fn()}
+				/>
+			);
+		}
+
+		renderWithKernel(<ReactiveSessionModalHost />);
+
+		const parentDialog = await screen.findByRole("dialog", {
+			name: "Tài liệu buổi 10/11",
+		});
+		expect(
+			within(parentDialog).queryByTestId("session-recall-btn-ca-sess-dl"),
+		).toBeNull();
+		const editBtn = within(parentDialog).getByTestId(
+			"session-edit-deadline-btn-ca-sess-dl",
+		);
+		expect(editBtn).toBeTruthy();
+
+		editBtn.focus();
+		fireEvent.click(editBtn);
+
+		await screen.findByRole("dialog", { name: "Đổi hạn nộp bài tập" });
+		// Escape closes only topmost edit modal, keeping SessionMaterialsModal open
+		fireEvent.keyDown(document, { key: "Escape" });
+		await waitFor(() => {
+			expect(
+				screen.queryByRole("dialog", { name: "Đổi hạn nộp bài tập" }),
+			).toBeNull();
+		});
+		expect(
+			screen.getByRole("dialog", { name: "Tài liệu buổi 10/11" }),
+		).toBeTruthy();
+
+		// Re-open, update to future date 25/12/2030 21:00, submit
+		fireEvent.click(
+			within(parentDialog).getByTestId("session-edit-deadline-btn-ca-sess-dl"),
+		);
+		await screen.findByRole("dialog", { name: "Đổi hạn nộp bài tập" });
+		fireEvent.change(screen.getByTestId("edit-deadline-date-input"), {
+			target: { value: "25/12/2030" },
+		});
+		fireEvent.change(screen.getByTestId("edit-deadline-time-input"), {
+			target: { value: "21:00" },
+		});
+		fireEvent.click(screen.getByTestId("edit-deadline-submit-btn"));
+
+		await waitFor(() => {
+			expect(patchBodies).toEqual([
+				{
+					path: "/api/classes/cl-1/assignments/ca-sess-dl",
+					body: {
+						due: "2030-12-25",
+						dueTime: "21:00",
+						notifyStudents: true,
+					},
+				},
+			]);
+		});
+
+		await waitFor(() => {
+			expect(
+				screen.queryByRole("dialog", { name: "Đổi hạn nộp bài tập" }),
+			).toBeNull();
+		});
+
+		// SessionMaterialsModal remains open and reflects new deadline in place, focus restored
+		const stillOpenDialog = screen.getByRole("dialog", {
+			name: "Tài liệu buổi 10/11",
+		});
+		await waitFor(() => {
+			expect(stillOpenDialog.textContent).toContain("21:00 25/12/2030");
+		});
+		await waitFor(() => {
+			expect(document.activeElement).toBe(
+				within(stillOpenDialog).getByTestId(
+					"session-edit-deadline-btn-ca-sess-dl",
+				),
+			);
 		});
 	});
 });

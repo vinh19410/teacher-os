@@ -23,6 +23,7 @@ import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Db } from "../../app";
+import { updateClassAssignmentDeadline } from "../assignments/class-assignment-service";
 import { runDailyDeadlineReminderCron } from "./daily-deadline-reminder";
 import { deliverNotifications } from "./deliver";
 import { requeueSingleFailedNotification } from "./requeue";
@@ -1326,5 +1327,71 @@ describe("runDailyDeadlineReminderCron", () => {
 		} finally {
 			localClient.close();
 		}
+	});
+
+	test("dời hạn nộp sang ngày D mới → cron ngày hạn cũ không nhắc, cron ngày D nhắc đúng giờ mới (ST-EAD-03 AC 6)", async () => {
+		await seedOrgWithOwner("org-move", "Org Move", "owner@move.local");
+		await seedClass("org-move", "cls-move", "IELTS Move");
+		await seedStudent("org-move", "stu-move", "An", "an@move.local");
+		await seedEnrollment("org-move", "cls-move", "stu-move");
+		await seedPrompt("org-move", "prm-move");
+		await libsql.insert(classAssignment).values({
+			id: "asg-move",
+			orgId: "org-move",
+			classId: "cls-move",
+			promptId: "prm-move",
+			title: "Essay Move",
+			due: "2026-05-15",
+			dueAt: vnDate("2026-05-15T18:00:00"),
+		});
+		await libsql.insert(classAssignmentTarget).values({
+			id: "tgt-move",
+			orgId: "org-move",
+			assignmentId: "asg-move",
+			studentId: "stu-move",
+		});
+
+		const updateRes = await updateClassAssignmentDeadline(
+			db,
+			"org-move",
+			"cls-move",
+			"asg-move",
+			{
+				due: "2026-05-16",
+				dueTime: "21:00",
+				notifyStudents: false,
+			},
+			{
+				now: () => vnDate("2026-05-15T05:00:00"),
+			},
+		);
+		expect(updateRes.ok).toBe(true);
+
+		const sentBodies: string[] = [];
+		const day15Res = await runDailyDeadlineReminderCron({
+			db,
+			mailer: fakeMailer(async (msg) => {
+				sentBodies.push(msg.text ?? msg.html ?? "");
+			}),
+			now: () => CRON_6AM_VN_2026_05_15,
+			retryDelaysMs: [0],
+			sendIntervalMs: 0,
+		});
+		expect(day15Res.studentsMatched).toBe(0);
+		expect(sentBodies).toHaveLength(0);
+
+		const day16Res = await runDailyDeadlineReminderCron({
+			db,
+			mailer: fakeMailer(async (msg) => {
+				sentBodies.push(msg.text ?? msg.html ?? "");
+			}),
+			now: () => CRON_6AM_VN_2026_05_16,
+			retryDelaysMs: [0],
+			sendIntervalMs: 0,
+		});
+		expect(day16Res.studentsMatched).toBe(1);
+		expect(day16Res.emailsQueued).toBe(1);
+		expect(sentBodies[0]).toContain("Essay Move");
+		expect(sentBodies[0]).toContain("21:00");
 	});
 });

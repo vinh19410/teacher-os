@@ -393,6 +393,10 @@ describe("DELETE /api/classes/:id/assignments/:assignmentId & snapshot inProgres
 			},
 		]);
 		media.objects.set("quiz-media/org-1/att-draft-1/audio.webm", "audio");
+		media.objects.set(
+			"grading-feedback-audio/org-1/att-draft-1/draft.m4a",
+			"fb-audio",
+		);
 		await db.insert(schema.quizAttempt).values([
 			{
 				id: "att-draft-1",
@@ -430,6 +434,19 @@ describe("DELETE /api/classes/:id/assignments/:assignmentId & snapshot inProgres
 			status: "manual_pending",
 			aiFeedback: "",
 		});
+		await db.insert(schema.gradingFeedbackAudioDraft).values({
+			attemptId: "att-draft-1",
+			orgId: "org-1",
+			action: "replace",
+			audioKey: "grading-feedback-audio/org-1/att-draft-1/draft.m4a",
+			audioType: "audio/mp4",
+			audioSize: 8,
+			durationSec: 2,
+			uploadedAt: new Date("2026-10-10T02:00:00.000Z"),
+			version: 1,
+			updatedAt: new Date("2026-10-10T02:00:00.000Z"),
+			updatedBy: "t-1",
+		});
 
 		// Snapshot must show exact inProgressCount = 1 (not multiplied by targets, excludes demo-student)
 		const snapBefore = (await (
@@ -445,9 +462,13 @@ describe("DELETE /api/classes/:id/assignments/:assignmentId & snapshot inProgres
 		// Background R2 cleanup dispatched & completes
 		expect(bgPromises).toHaveLength(1);
 		await Promise.all(bgPromises);
-		expect(media.deletedKeys).toEqual([
+		expect(media.deletedKeys.sort()).toEqual([
+			"grading-feedback-audio/org-1/att-draft-1/draft.m4a",
 			"quiz-media/org-1/att-draft-1/audio.webm",
 		]);
+		expect(
+			await db.select().from(schema.gradingFeedbackAudioDraft),
+		).toHaveLength(0);
 
 		// All child rows cleaned
 		expect(await db.select().from(schema.quizAttempt)).toHaveLength(0);

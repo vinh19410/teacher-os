@@ -88,4 +88,80 @@ describe("AttemptGradeCard", () => {
 		expect(screen.getByText("Task Response")).toBeTruthy();
 		expect(screen.queryByText("Task Achievement")).toBeNull();
 	});
+
+	it("hiển thị đủ 4 tổ hợp nhận xét (a/b/c/d) trên cả bản thường và scrollable", () => {
+		const feedbackAudio = {
+			type: "audio/mp4",
+			size: 20_480,
+			durationSec: 70,
+			uploadedAt: "2026-12-16T09:00:00.000Z",
+		};
+
+		// (c) Cả ghi âm và text (scrollable=true): audio đặt TRÊN, nhãn Nhận xét văn bản + text đặt DƯỚI
+		const { rerender } = render(
+			<AttemptGradeCard
+				grade={{ ...IELTS_WRITING_GRADE, feedbackAudio }}
+				skill="writing"
+				part="task2"
+				attemptId="att-1"
+				scrollable
+			/>,
+		);
+		const player = screen.getByTestId("student-audio-feedback-player");
+		const textLabel = screen.getByTestId("student-text-feedback-label");
+		const textBody = screen.getByTestId("grade-feedback");
+		expect(textLabel.textContent).toBe("Nhận xét văn bản");
+		expect(
+			Boolean(
+				player.compareDocumentPosition(textLabel) &
+					Node.DOCUMENT_POSITION_FOLLOWING,
+			),
+		).toBe(true);
+		expect(
+			Boolean(
+				textLabel.compareDocumentPosition(textBody) &
+					Node.DOCUMENT_POSITION_FOLLOWING,
+			),
+		).toBe(true);
+
+		// (b) Chỉ ghi âm (scrollable=false): không hiện grade-feedback hay nhãn Nhận xét văn bản
+		rerender(
+			<AttemptGradeCard
+				grade={{ ...IELTS_WRITING_GRADE, feedback: "   ", feedbackAudio }}
+				skill="speaking"
+				part="part2"
+				attemptId="att-1"
+			/>,
+		);
+		expect(screen.getByText("Nhận xét")).toBeTruthy();
+		expect(screen.getByTestId("student-audio-feedback-player")).toBeTruthy();
+		expect(screen.queryByTestId("student-text-feedback-label")).toBeNull();
+		expect(screen.queryByTestId("grade-feedback")).toBeNull();
+
+		// (a) Chỉ text: không hiện player và không gắn nhãn thừa
+		rerender(
+			<AttemptGradeCard
+				grade={IELTS_WRITING_GRADE}
+				skill="writing"
+				part="task2"
+				attemptId="att-1"
+			/>,
+		);
+		expect(screen.queryByTestId("student-audio-feedback-player")).toBeNull();
+		expect(screen.queryByTestId("student-text-feedback-label")).toBeNull();
+		expect(screen.getByTestId("grade-feedback")).toBeTruthy();
+
+		// (d) Không có cả 2: ẩn hoàn toàn vùng Nhận xét
+		rerender(
+			<AttemptGradeCard
+				grade={{ ...IELTS_WRITING_GRADE, feedback: "" }}
+				skill="writing"
+				part="task2"
+				attemptId="att-1"
+			/>,
+		);
+		expect(screen.queryByText("Nhận xét")).toBeNull();
+		expect(screen.queryByTestId("student-audio-feedback-player")).toBeNull();
+		expect(screen.queryByTestId("grade-feedback")).toBeNull();
+	});
 });

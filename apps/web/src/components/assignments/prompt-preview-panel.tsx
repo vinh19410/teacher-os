@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
 import { vietnamTodayISO } from "@teacher-os/api/vietnam-date";
 import {
+	CalendarClock,
 	Copy,
 	EyeOff,
 	Globe,
@@ -73,7 +74,9 @@ export interface PromptPreviewPanelProps {
 		prompt: AssignmentPrompt,
 		nextStatus: "ready" | "draft",
 	) => void;
+	onEditDeadline?: (assignment: ClassAssignment, className: string) => void;
 	onRecallAssignment?: (assignment: ClassAssignment, className: string) => void;
+	editDeadlineBtnRefs?: RefObject<Map<string, HTMLButtonElement | null>>;
 	historyTabRef?: RefObject<HTMLButtonElement | null>;
 }
 
@@ -95,7 +98,9 @@ export function PromptPreviewPanel({
 	onDuplicate,
 	onDeleteDraft,
 	onToggleStatus,
+	onEditDeadline,
 	onRecallAssignment,
+	editDeadlineBtnRefs,
 	historyTabRef: externalHistoryTabRef,
 }: PromptPreviewPanelProps) {
 	const tabPromptId = useId();
@@ -118,7 +123,22 @@ export function PromptPreviewPanel({
 
 	useEffect(() => {
 		if (isDrawerVisible && !wasDrawerOpenRef.current) {
-			const timer = setTimeout(() => closeBtnRef.current?.focus(), 60);
+			const timer = setTimeout(() => {
+				if (
+					document.querySelector('[role="dialog"]:not([data-preview-drawer])')
+				) {
+					return;
+				}
+				const active = document.activeElement;
+				if (
+					active &&
+					active !== document.body &&
+					drawerRef.current?.contains(active)
+				) {
+					return;
+				}
+				closeBtnRef.current?.focus();
+			}, 60);
 			wasDrawerOpenRef.current = true;
 			return () => clearTimeout(timer);
 		}
@@ -400,8 +420,9 @@ export function PromptPreviewPanel({
 								</div>
 								{(item.assignment.sessionDate ||
 									(canManage &&
-										item.submittedCount === 0 &&
-										onRecallAssignment)) && (
+										(Boolean(onEditDeadline) ||
+											(item.submittedCount === 0 &&
+												Boolean(onRecallAssignment))))) && (
 									<div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
 										<span className="text-muted-foreground text-xs">
 											{item.assignment.sessionDate
@@ -409,27 +430,71 @@ export function PromptPreviewPanel({
 												: ""}
 										</span>
 										{canManage &&
-											item.submittedCount === 0 &&
-											onRecallAssignment && (
-												<Button
-													type="button"
-													variant="ghost"
-													size="sm"
-													data-testid={`history-recall-btn-${item.assignment.id}`}
-													aria-label={`Thu hồi ${item.className} · Hạn ${item.dueDisplay}${
-														item.assignment.sessionDate
-															? ` · Buổi ${formatSessionDate(item.assignment.sessionDate)}`
-															: ""
-													}`}
-													title="Thu hồi bài tập"
-													onClick={() =>
-														onRecallAssignment(item.assignment, item.className)
-													}
-													className="h-7 gap-1 px-2 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-												>
-													<Undo2 aria-hidden="true" className="size-3.5" />
-													<span>Thu hồi</span>
-												</Button>
+											(onEditDeadline ||
+												(item.submittedCount === 0 && onRecallAssignment)) && (
+												<div className="ml-auto flex flex-wrap items-center justify-end gap-1">
+													{onEditDeadline && (
+														<Button
+															ref={(el) => {
+																if (!editDeadlineBtnRefs) return;
+																if (el) {
+																	editDeadlineBtnRefs.current.set(
+																		item.assignment.id,
+																		el,
+																	);
+																} else {
+																	editDeadlineBtnRefs.current.delete(
+																		item.assignment.id,
+																	);
+																}
+															}}
+															type="button"
+															variant="ghost"
+															size="sm"
+															data-testid={`history-edit-deadline-btn-${item.assignment.id}`}
+															aria-label={`Đổi hạn nộp ${item.className} · Hạn ${item.dueDisplay}${
+																item.assignment.sessionDate
+																	? ` · Buổi ${formatSessionDate(item.assignment.sessionDate)}`
+																	: ""
+															}`}
+															title="Đổi hạn nộp"
+															onClick={() =>
+																onEditDeadline(item.assignment, item.className)
+															}
+															className="h-8 gap-1 px-2 text-muted-foreground hover:bg-accent hover:text-foreground sm:h-7"
+														>
+															<CalendarClock
+																aria-hidden="true"
+																className="size-3.5 shrink-0"
+															/>
+															<span>Đổi hạn</span>
+														</Button>
+													)}
+													{item.submittedCount === 0 && onRecallAssignment && (
+														<Button
+															type="button"
+															variant="ghost"
+															size="sm"
+															data-testid={`history-recall-btn-${item.assignment.id}`}
+															aria-label={`Thu hồi ${item.className} · Hạn ${item.dueDisplay}${
+																item.assignment.sessionDate
+																	? ` · Buổi ${formatSessionDate(item.assignment.sessionDate)}`
+																	: ""
+															}`}
+															title="Thu hồi bài tập"
+															onClick={() =>
+																onRecallAssignment(
+																	item.assignment,
+																	item.className,
+																)
+															}
+															className="h-7 gap-1 px-2 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+														>
+															<Undo2 aria-hidden="true" className="size-3.5" />
+															<span>Thu hồi</span>
+														</Button>
+													)}
+												</div>
 											)}
 									</div>
 								)}

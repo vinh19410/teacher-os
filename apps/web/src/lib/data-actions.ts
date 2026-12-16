@@ -136,6 +136,15 @@ export type KernelAction =
 			assignmentId: string;
 	  }
 	| {
+			/** Điều chỉnh hạn nộp (ngày/giờ VN) cho lượt giao bài tập thường. */
+			type: "update-class-assignment-deadline";
+			classId: string;
+			assignmentId: string;
+			due: string;
+			dueTime?: string;
+			notifyStudents?: boolean;
+	  }
+	| {
 			/** Weekly parent report (#173): "sent" requires content server-side;
 			 * drafts persist as-is with an empty `sent` stamp. */
 			type: "create-report";

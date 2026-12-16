@@ -555,6 +555,7 @@ export function AttemptDetailScreen({
 					grade={hybridGrade}
 					skill="writing"
 					part={attempt.part ?? hybridWriting?.part ?? ""}
+					attemptId={attempt.id}
 				/>
 			) : (
 				<p className="text-muted-foreground text-sm">

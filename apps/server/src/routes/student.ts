@@ -13,7 +13,6 @@ import {
 	type LearningGoalOption,
 	normalizeClassLevel,
 	QUIZ_ESSAY_BODY_MAX,
-	QUIZ_MEDIA_MAX_BYTES,
 	type QuizAttemptDetail,
 	type QuizAttemptMedia,
 	type QuizAttemptStatus,
@@ -23,6 +22,7 @@ import {
 	quizEssayPatchSchema,
 	RECORDING_ERROR_CODES,
 	resolveStudentQuizLevel,
+	SPEAKING_AUDIO_MAX_BYTES,
 	STORED_EXAM_INTERESTS,
 	STUDENT_ERROR_CODES,
 	STUDENT_INVITATION_ERROR_CODES,
@@ -46,6 +46,7 @@ import {
 	isClassifyQuiz,
 } from "@teacher-os/api/lib/classify";
 import { essayToPlain } from "@teacher-os/api/lib/essay-plain";
+import { feedbackAudioDownloadFilename } from "@teacher-os/api/lib/feedback-audio";
 import {
 	gradeQuiz,
 	resolveSummaryAnswerKeys,
@@ -59,6 +60,7 @@ import {
 import { inferQuestionTypes } from "@teacher-os/api/lib/infer-question-types";
 import {
 	isAllowedQuizMediaType,
+	isAllowedSpeakingAudioMediaType,
 	matchesQuizMediaMagic,
 	normalizeMediaType,
 	QUIZ_MEDIA_MAGIC_PEEK_BYTES,
@@ -119,6 +121,7 @@ import type { Db } from "../app";
 import type { AiGrader } from "../lib/ai-grading/grader";
 import { scheduleAiGrading } from "../lib/ai-grading/run-grading";
 import { accessibleAssignmentFilter } from "../lib/assignment-visibility";
+import { servePrivateAudioObject } from "../lib/feedback-audio-response";
 import { mediaObjectResponse, toQuizAttemptMedia } from "../lib/media-response";
 import { MediaSizeMismatchError, type MediaStore } from "../lib/media-store";
 import { sanitizeDeliveryError } from "../lib/notifications/deliver";
@@ -3094,7 +3097,8 @@ export function studentRoutes(deps: StudentRouteDeps) {
 	 * transaction): DB không bao giờ trỏ vào object đang bị ghi đè; thua CAS
 	 * thì object mới bị xoá bù, thắng thì object cũ bị xoá (best-effort, qua
 	 * runInBackground). quizWriteGuard đã kiểm Origin và cố ý bỏ qua
-	 * bodyLimit cho route này — cap 50MB đo trên byte thật trong store.
+	 * Upload là raw body stream thẳng vào R2 — cap 25MB audio-only đo trên
+	 * byte thật trong store.
 	 */
 	router.put("/attempts/:attemptId/media", async (c) => {
 		const { student: s, orgId } = c.get("studentCtx");
@@ -3115,7 +3119,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 		if (size === 0) {
 			return c.json({ error: "empty file" }, 400);
 		}
-		if (size > QUIZ_MEDIA_MAX_BYTES) {
+		if (size > SPEAKING_AUDIO_MAX_BYTES) {
 			return c.json({ error: "payload too large" }, 413);
 		}
 		const contentTypeRaw = normalizeMediaType(
@@ -3137,9 +3141,13 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			return c.json({ error: "invalid file name" }, 400);
 		}
 		// #681: client cũ (SPA đã cache) vẫn có thể gửi `.m4a` với MIME
-		// `video/mp4` — chuẩn hoá về `audio/mp4` trước khi kiểm đuôi file.
+		// `video/mp4` — chuẩn hoá về `audio/mp4` trước khi kiểm audio-only & đuôi file.
 		if (contentType === "video/mp4" && name.toLowerCase().endsWith(".m4a")) {
 			contentType = "audio/mp4";
+		}
+		if (!isAllowedSpeakingAudioMediaType(contentType)) {
+			await c.req.raw.body?.cancel().catch(() => undefined);
+			return c.json({ error: "unsupported media type" }, 415);
 		}
 		if (!quizMediaExtensionMatches(name, contentType)) {
 			await c.req.raw.body?.cancel().catch(() => undefined);
@@ -3347,6 +3355,99 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			return c.json({ error: "media not found" }, 404);
 		}
 		return mediaObjectResponse(object, attempt);
+	});
+
+	/**
+	 * GET /api/student/attempts/:attemptId/feedback-audio — phát lại bản ghi âm
+	 * nhận xét của giáo viên sau khi đã công bố điểm (BR-AUDIO-01: tuyệt đối
+	 * chỉ đọc cột đã công bố trên `quiz_attempt`, không chạm bảng staging).
+	 */
+	router.get("/attempts/:attemptId/feedback-audio", async (c) => {
+		const { student: s, orgId } = c.get("studentCtx");
+		const attemptId = c.req.param("attemptId");
+		const db = deps.getDb();
+
+		const [attempt] = await db
+			.select({
+				id: quizAttempt.id,
+				mode: quizAttempt.mode,
+				assignmentId: quizAttempt.assignmentId,
+				gradeScores: quizAttempt.gradeScores,
+				gradeScale: quizAttempt.gradeScale,
+				gradedAt: quizAttempt.gradedAt,
+				feedbackAudioKey: quizAttempt.feedbackAudioKey,
+				feedbackAudioType: quizAttempt.feedbackAudioType,
+				feedbackAudioSize: quizAttempt.feedbackAudioSize,
+			})
+			.from(quizAttempt)
+			.where(
+				and(
+					ownedAttempt(attemptId, s.id, orgId),
+					eq(quizAttempt.status, "submitted"),
+				),
+			)
+			.limit(1);
+
+		if (!attempt) {
+			return c.json({ error: "feedback audio not found" }, 404);
+		}
+
+		let classType: string | null = null;
+		if (attempt.mode !== "practice") {
+			const [header] = await db
+				.select({ classType: classTable.type })
+				.from(classAssignment)
+				.leftJoin(
+					classTable,
+					and(
+						eq(classTable.id, classAssignment.classId),
+						eq(classTable.orgId, orgId),
+					),
+				)
+				.where(
+					and(
+						eq(classAssignment.id, attempt.assignmentId ?? ""),
+						eq(classAssignment.orgId, orgId),
+						accessibleAssignmentFilter(getNow()),
+					),
+				)
+				.limit(1);
+			if (!header) {
+				return c.json({ error: "feedback audio not found" }, 404);
+			}
+			classType = header.classType ?? null;
+		}
+
+		const hasScores =
+			attempt.gradeScores !== null &&
+			Object.values(attempt.gradeScores).length > 0;
+		const hiddenLegacyComm =
+			classType === "communication" &&
+			attempt.gradeScale !== "communication_100";
+		if (
+			attempt.gradedAt === null ||
+			!hasScores ||
+			hiddenLegacyComm ||
+			attempt.feedbackAudioKey === null
+		) {
+			return c.json({ error: "feedback audio not found" }, 404);
+		}
+
+		const store = deps.getMediaStore?.();
+		if (!store) {
+			return c.json({ error: "media storage unavailable" }, 503);
+		}
+
+		return servePrivateAudioObject({
+			store,
+			key: attempt.feedbackAudioKey,
+			mediaType: attempt.feedbackAudioType,
+			mediaName: feedbackAudioDownloadFilename(attempt.feedbackAudioType ?? ""),
+			totalSize: attempt.feedbackAudioSize,
+			rangeHeader: c.req.header("Range"),
+			vary: "Cookie, x-student-org-id",
+			notFoundMessage: "feedback audio not found",
+		});
 	});
 
 	/**

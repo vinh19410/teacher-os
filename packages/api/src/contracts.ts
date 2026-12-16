@@ -11,6 +11,7 @@ import {
 	parseClassifyColumn,
 	validateClassifyAlts,
 } from "./lib/classify";
+import { GRADING_FEEDBACK_AUDIO_MAX_DURATION_SEC } from "./lib/feedback-audio";
 import {
 	AUTO_GRADABLE_SKILLS,
 	GRADING_SCALES,
@@ -47,6 +48,11 @@ import {
 import { isEmptyRichText, richTextField } from "./rich-text";
 
 export * from "./event-contracts";
+export {
+	GRADING_FEEDBACK_AUDIO_MAX_BYTES,
+	GRADING_FEEDBACK_AUDIO_MAX_DURATION_SEC,
+	GRADING_FEEDBACK_AUDIO_MIN_DURATION_SEC,
+} from "./lib/feedback-audio";
 export { GRADING_SCALES, type GradingScale } from "./lib/ielts-band";
 export {
 	ASSIGNMENT_WORD_BANK_ITEM_MAX,
@@ -2012,6 +2018,10 @@ export const CLASS_ASSIGNMENT_ERROR_CODES = {
 	PROMPT_NOT_FOUND: "PROMPT_NOT_FOUND",
 	DUPLICATE_PROMPTS: "DUPLICATE_PROMPTS",
 	INVALID_SESSION: "INVALID_SESSION",
+	/** Ngày hạn nộp không hợp lệ lịch, sai định dạng hoặc ở quá khứ theo giờ VN. */
+	INVALID_DATE: "INVALID_DATE",
+	/** Giờ hạn nộp trong ngày hôm nay đã trôi qua so với thời điểm hiện tại (trừ 23:59). */
+	PAST_TIME: "PAST_TIME",
 	/** Lượt giao đã có ít nhất một học viên nộp bài nên không thể thu hồi. */
 	HAS_SUBMISSIONS: "ASSIGNMENT_HAS_SUBMISSIONS",
 	/** Lượt giao không tồn tại hoặc không thuộc lớp/tổ chức. */
@@ -2088,6 +2098,40 @@ export interface ClassAssignmentRecallResponse {
 	id: string;
 	deletedDraftCount: number;
 }
+
+/**
+ * Cập nhật hạn nộp (ngày + giờ VN) cho lượt giao bài tập thường (`class_study_pack_id IS NULL`).
+ * - `due`: ISO `yyyy-mm-dd` bắt buộc; kiểm tra ngày lịch thực & >= todayVN ở service.
+ * - `dueTime`: giờ 24h `HH:MM` theo múi giờ Việt Nam (tùy chọn, mặc định `"23:59"`).
+ * - `notifyStudents`: tùy chọn, mặc định `true` — gửi thông báo `assignment_deadline_updated`
+ *   cho học viên đang học chưa nộp bài khi có thay đổi thực sự.
+ */
+export const classAssignmentDeadlineUpdateSchema = z
+	.object({
+		due: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+		dueTime: z.string().regex(TIME_REGEX).optional(),
+		notifyStudents: z.boolean().optional(),
+	})
+	.strict();
+export type ClassAssignmentDeadlineUpdate = z.infer<
+	typeof classAssignmentDeadlineUpdateSchema
+>;
+
+export const classAssignmentDeadlineUpdateResponseSchema = z
+	.object({
+		id: z.string().min(1),
+		classId: z.string().min(1),
+		due: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+		dueAt: z.string().datetime(),
+		previousDue: z.string(),
+		previousDueAt: z.string().datetime().nullable(),
+		changed: z.boolean(),
+		notifiedStudentCount: z.number().int().min(0),
+	})
+	.strict();
+export type ClassAssignmentDeadlineUpdateResponse = z.infer<
+	typeof classAssignmentDeadlineUpdateResponseSchema
+>;
 
 /** Feedback is teacher-authored and may contain sensitive education data. */
 export const commentBankCreateSchema = z
@@ -3602,6 +3646,13 @@ export type QuizEssayPatch = z.infer<typeof quizEssayPatchSchema>;
 export const QUIZ_MEDIA_MAX_BYTES = 50 * 1024 * 1024;
 export const QUIZ_MEDIA_NAME_MAX = 200;
 
+/** Trần file audio Speaking (đầu vào, sau tách, upload PUT /media, OpenAI STT — 25 MB). */
+export const SPEAKING_AUDIO_MAX_BYTES = 25 * 1024 * 1024;
+/** Trần file video Speaking đầu vào trên trình duyệt học viên (200 MB). */
+export const SPEAKING_VIDEO_INPUT_MAX_BYTES = 200 * 1024 * 1024;
+/** Trần file video cho nhánh fallback Web Audio decode trên trình duyệt (100 MB). */
+export const SPEAKING_VIDEO_WEBAUDIO_FALLBACK_MAX_BYTES = 100 * 1024 * 1024;
+
 /** Allowlist MIME bài nói → nhãn định dạng hiển thị. Server chỉ nhận
  * Content-Type trong map này; client chuẩn hoá theo đuôi file trước khi gửi
  * (`resolveQuizMediaType`). */
@@ -3740,6 +3791,61 @@ export const speakingCommunicationScoresSchema = z
 		pronunciation: communicationScoreSchema,
 	})
 	.strict();
+export const GRADING_FEEDBACK_AUDIO_ERROR_CODES = {
+	MEDIA_STORAGE_UNAVAILABLE: "MEDIA_STORAGE_UNAVAILABLE",
+	AUDIO_TOO_LARGE: "AUDIO_TOO_LARGE",
+	AUDIO_TOO_SHORT: "AUDIO_TOO_SHORT",
+	AUDIO_TOO_LONG: "AUDIO_TOO_LONG",
+	INVALID_AUDIO_DURATION: "INVALID_AUDIO_DURATION",
+	UNSUPPORTED_AUDIO_TYPE: "UNSUPPORTED_AUDIO_TYPE",
+	SIZE_MISMATCH: "SIZE_MISMATCH",
+	FEEDBACK_AUDIO_CONFLICT: "FEEDBACK_AUDIO_CONFLICT",
+	FEEDBACK_AUDIO_LOCKED_PUBLISHED: "FEEDBACK_AUDIO_LOCKED_PUBLISHED",
+	FEEDBACK_AUDIO_DRAFT_NOT_FOUND: "FEEDBACK_AUDIO_DRAFT_NOT_FOUND",
+} as const;
+export type GradingFeedbackAudioErrorCode =
+	(typeof GRADING_FEEDBACK_AUDIO_ERROR_CODES)[keyof typeof GRADING_FEEDBACK_AUDIO_ERROR_CODES];
+
+export const gradingFeedbackAudioSchema = z
+	.object({
+		type: z.string(),
+		size: z.number().int().min(0),
+		durationSec: z
+			.number()
+			.int()
+			.min(0)
+			.max(GRADING_FEEDBACK_AUDIO_MAX_DURATION_SEC)
+			.nullable(),
+		/** ISO datetime lần tải bản ghi lên server. */
+		uploadedAt: z.string(),
+	})
+	.strict();
+export type GradingFeedbackAudio = z.infer<typeof gradingFeedbackAudioSchema>;
+
+export const gradingFeedbackAudioDraftViewSchema = z
+	.object({
+		action: z.enum(["replace", "delete"]),
+		audio: gradingFeedbackAudioSchema.nullable(),
+		version: z.number().int().min(1),
+		updatedAt: z.string(),
+	})
+	.strict();
+export type GradingFeedbackAudioDraftView = z.infer<
+	typeof gradingFeedbackAudioDraftViewSchema
+>;
+
+export const gradingFeedbackAudioUploadResponseSchema = z
+	.object({
+		draft: gradingFeedbackAudioDraftViewSchema,
+	})
+	.strict();
+
+export const gradingFeedbackAudioDeleteResponseSchema = z
+	.object({
+		draft: gradingFeedbackAudioDraftViewSchema.nullable(),
+	})
+	.strict();
+
 /** POST /api/grading/:attemptId/grade — scores validate theo skill ở server. */
 export const quizGradeInputSchema = z
 	.object({
@@ -3749,6 +3855,8 @@ export const quizGradeInputSchema = z
 		 * có draft AI (thiếu → 409 E-011); bài chấm tay cũ không draft thì bỏ
 		 * qua. Đặt ở đây thay vì schema riêng để giữ shape POST /grade. */
 		version: z.number().int().min(1).optional(),
+		feedbackAudioAction: z.enum(["keep", "commit_draft", "delete"]).optional(),
+		feedbackAudioVersion: z.number().int().min(1).nullable().optional(),
 	})
 	.strict();
 export type QuizGradeInput = z.infer<typeof quizGradeInputSchema>;
@@ -3762,6 +3870,8 @@ export const quizAttemptGradeSchema = z
 		gradedAt: z.string(),
 		/** Thang chấm ("ielts" | "communication_100"); optional khi là IELTS để giữ nguyên wire cũ. */
 		scale: gradingScaleSchema.optional(),
+		/** Bản ghi âm nhận xét giáo viên đã công bố; optional để giữ tương thích ngược wire cũ. */
+		feedbackAudio: gradingFeedbackAudioSchema.optional(),
 	})
 	.strict();
 export type QuizAttemptGrade = z.infer<typeof quizAttemptGradeSchema>;
@@ -3966,6 +4076,9 @@ export const SPEAKING_ANALYSIS_ERROR_CODES = {
 	MEDIA_MISSING: "SPEAKING_ANALYSIS_MEDIA_MISSING",
 	MEDIA_TOO_LARGE: "SPEAKING_ANALYSIS_MEDIA_TOO_LARGE",
 	UNSUPPORTED_MEDIA: "SPEAKING_ANALYSIS_UNSUPPORTED_MEDIA",
+	NO_AUDIO_TRACK: "SPEAKING_ANALYSIS_NO_AUDIO_TRACK",
+	AUDIO_EXTRACT_FAILED: "SPEAKING_ANALYSIS_AUDIO_EXTRACT_FAILED",
+	AUDIO_TOO_LARGE: "SPEAKING_ANALYSIS_AUDIO_TOO_LARGE",
 	NO_TRANSCRIPT: "SPEAKING_ANALYSIS_NO_TRANSCRIPT",
 	TIMEOUT: "SPEAKING_ANALYSIS_TIMEOUT",
 	FAILED: "SPEAKING_ANALYSIS_FAILED",
@@ -4235,6 +4348,8 @@ export const teacherSubmissionSchema = z
 		speakingAnalysis: speakingTranscriptAnalysisViewSchema
 			.nullable()
 			.optional(),
+		/** Bản ghi âm nhận xét đang ở staging/nháp; chỉ serialize khi bài chưa publish và có dòng staging. */
+		feedbackAudioDraft: gradingFeedbackAudioDraftViewSchema.optional(),
 	})
 	.strict();
 export type TeacherSubmission = z.infer<typeof teacherSubmissionSchema>;
@@ -6084,6 +6199,7 @@ export const LESSON_STATUS_LABEL: Record<string, string> = {
 export const NOTIFICATION_EVENT_TYPES = [
 	"class_enrolled",
 	"assignment_published",
+	"assignment_deadline_updated",
 	"grade_returned",
 	"placement_submitted",
 	"daily_deadline_reminder",
@@ -6113,6 +6229,7 @@ export const NOTIFICATION_EVENT_GROUP_BY_TYPE: Record<
 > = {
 	class_enrolled: "class_invite",
 	assignment_published: "assignment",
+	assignment_deadline_updated: "assignment",
 	grade_returned: "assignment",
 	placement_submitted: "assignment",
 	daily_deadline_reminder: "assignment",

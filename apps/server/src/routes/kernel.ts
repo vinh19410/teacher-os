@@ -3,6 +3,7 @@ import type {
 	BillingTimelineEvent,
 	BillingTimelineResponse,
 	ClassAssignmentBulkCreatedResponse,
+	ClassAssignmentDeadlineUpdateResponse,
 	ClassConfirmOpeningResponse,
 	ClassStatusResponse,
 	CreatedResponse,
@@ -19,6 +20,7 @@ import {
 	classAssignmentAddTargetsSchema,
 	classAssignmentBulkCreateSchema,
 	classAssignmentCreateSchema,
+	classAssignmentDeadlineUpdateSchema,
 	classConfirmOpeningSchema,
 	classCreateSchema,
 	classNotesSchema,
@@ -71,6 +73,7 @@ import {
 import { classSession } from "@teacher-os/db/schema/class-session";
 import { classSessionMeeting } from "@teacher-os/db/schema/class-session-meeting";
 import { enrollment } from "@teacher-os/db/schema/enrollment";
+import { gradingFeedbackAudioDraft } from "@teacher-os/db/schema/grading-feedback-audio-draft";
 import { invoice } from "@teacher-os/db/schema/invoice";
 import { attendanceAbsenceShift, lesson } from "@teacher-os/db/schema/lesson";
 import { lessonMaterial } from "@teacher-os/db/schema/material";
@@ -113,6 +116,7 @@ import {
 	createClassAssignment,
 	createClassAssignmentsBulk,
 	recallClassAssignment,
+	updateClassAssignmentDeadline,
 } from "../lib/assignments/class-assignment-service";
 import { applyAttendanceChanges } from "../lib/attendance-service";
 import { formatSenderName } from "../lib/brand";
@@ -2088,6 +2092,18 @@ export function kernelRoutes(deps: {
 					eq(classAssignment.classId, row.classId),
 				),
 			);
+		const removedAttemptIdsSubquery = db
+			.select({ id: quizAttempt.id })
+			.from(quizAttempt)
+			.where(
+				and(
+					eq(quizAttempt.orgId, ctx.orgId),
+					eq(quizAttempt.studentId, row.studentId),
+					eq(quizAttempt.mode, "assignment"),
+					eq(quizAttempt.status, "in_progress"),
+					inArray(quizAttempt.assignmentId, classAssignmentIdsSubquery),
+				),
+			);
 		const removedGuardSql = sql`EXISTS (SELECT 1 FROM ${enrollment} WHERE ${enrollment.id} = ${enrollmentId} AND ${enrollment.orgId} = ${ctx.orgId} AND ${enrollment.status} = 'removed')`;
 
 		let batchResults: unknown[];
@@ -2152,6 +2168,19 @@ export function kernelRoutes(deps: {
 						),
 					),
 				db
+					.delete(gradingFeedbackAudioDraft)
+					.where(
+						and(
+							eq(gradingFeedbackAudioDraft.orgId, ctx.orgId),
+							inArray(
+								gradingFeedbackAudioDraft.attemptId,
+								removedAttemptIdsSubquery,
+							),
+							removedGuardSql,
+						),
+					)
+					.returning({ audioKey: gradingFeedbackAudioDraft.audioKey }),
+				db
 					.delete(quizAttempt)
 					.where(
 						and(
@@ -2163,7 +2192,10 @@ export function kernelRoutes(deps: {
 							removedGuardSql,
 						),
 					)
-					.returning({ mediaKey: quizAttempt.mediaKey }),
+					.returning({
+						mediaKey: quizAttempt.mediaKey,
+						feedbackAudioKey: quizAttempt.feedbackAudioKey,
+					}),
 				db
 					.delete(classAssignmentTarget)
 					.where(
@@ -2219,13 +2251,26 @@ export function kernelRoutes(deps: {
 			return c.json({ error: "enrollment not found" }, 404);
 		}
 
+		const deletedAudioDrafts =
+			(batchResults[4] as Array<{ audioKey: string | null }> | undefined) ?? [];
 		const deletedAttempts =
-			(batchResults[4] as Array<{ mediaKey: string | null }> | undefined) ?? [];
+			(batchResults[5] as
+				| Array<{
+						mediaKey: string | null;
+						feedbackAudioKey: string | null;
+				  }>
+				| undefined) ?? [];
 		const store = deps.getMediaStore?.();
 		if (store) {
-			for (const attemptRow of deletedAttempts) {
-				if (!attemptRow.mediaKey) continue;
-				const key = attemptRow.mediaKey;
+			const keysToClean = Array.from(
+				new Set(
+					[
+						...deletedAudioDrafts.map((r) => r.audioKey),
+						...deletedAttempts.flatMap((r) => [r.mediaKey, r.feedbackAudioKey]),
+					].filter((k): k is string => typeof k === "string" && k.length > 0),
+				),
+			);
+			for (const key of keysToClean) {
 				const work = store.delete(key).catch((error: unknown) => {
 					console.error("[kernel] cleanup removed enrollment media failed", {
 						key,
@@ -2514,6 +2559,44 @@ export function kernelRoutes(deps: {
 			return c.json({ error: result.error, code: result.code }, result.status);
 		}
 		return c.json(result.data, 200);
+	});
+
+	kernel.patch("/classes/:id/assignments/:assignmentId", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		if (ctx.role !== undefined && !canPublishGrade(ctx.role)) {
+			return c.json({ error: "forbidden", code: "FORBIDDEN" }, 403);
+		}
+		const body = await readBody(c, classAssignmentDeadlineUpdateSchema);
+		if (!body.ok) return body.response;
+		const classId = c.req.param("id");
+		const assignmentId = c.req.param("assignmentId");
+
+		const result = await updateClassAssignmentDeadline(
+			deps.getDb(),
+			ctx.orgId,
+			classId,
+			assignmentId,
+			body.data,
+			{
+				getNotificationDeps: () => notificationDepsFrom(deps),
+				now: deps.now,
+			},
+		);
+		if (!result.ok) {
+			return c.json(
+				{
+					error: result.error,
+					code: result.code,
+					...(result.reason ? { reason: result.reason } : {}),
+				},
+				result.status,
+			);
+		}
+		return c.json(
+			result.data satisfies ClassAssignmentDeadlineUpdateResponse,
+			200,
+		);
 	});
 
 	kernel.get("/classes", async (c) => {

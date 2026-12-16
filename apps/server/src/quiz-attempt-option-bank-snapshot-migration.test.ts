@@ -40,6 +40,16 @@ async function applySingleMigration(client: Client, fileName: string) {
 	}
 }
 
+async function applyMigrationsAfter(client: Client, afterFileName: string) {
+	for (const fileName of migrationFiles()) {
+		if (fileName <= afterFileName) continue;
+		const sql = readFileSync(`${MIGRATIONS_DIR}/${fileName}`, "utf8");
+		for (const statement of statements(sql)) {
+			await client.execute(statement);
+		}
+	}
+}
+
 describe("0135_quiz_attempt_option_bank_snapshot.sql migration & /readyz", () => {
 	test("journal và snapshot 0135 nối đúng prevId từ 0134 với timestamp tăng dần", () => {
 		const journal = JSON.parse(
@@ -140,6 +150,12 @@ describe("0135_quiz_attempt_option_bank_snapshot.sql migration & /readyz", () =>
 		);
 		expect(legacyRow.rows).toHaveLength(1);
 		expect(legacyRow.rows[0]?.option_bank_snapshot).toBeNull();
+
+		// Apply forward migrations after 0135 before checking current /readyz contract
+		await applyMigrationsAfter(
+			client,
+			"0135_quiz_attempt_option_bank_snapshot.sql",
+		);
 
 		const afterRes = await app.request("/readyz", {
 			headers: { origin: "http://localhost:8001" },

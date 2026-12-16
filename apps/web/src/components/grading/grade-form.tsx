@@ -1,7 +1,9 @@
+import { useBlocker } from "@tanstack/react-router";
 import {
 	type CommentSuggestionLanguage,
 	type CommentSuggestionResponse,
 	type CommentSuggestionTone,
+	type GradingFeedbackAudio,
 	QUIZ_FEEDBACK_MAX,
 	type QuizAttemptGrade,
 	type QuizGradeInput,
@@ -15,7 +17,7 @@ import {
 	gradeScaleOf,
 	overallScoreForScale,
 } from "@teacher-os/api/lib/ielts-band";
-import { BookOpen } from "lucide-react";
+import { AlertCircle, BookOpen, CheckCircle2 } from "lucide-react";
 import {
 	type MutableRefObject,
 	useEffect,
@@ -32,6 +34,12 @@ import { BandSlider } from "@/components/grading/band-slider";
 import { CommunicationRubricModal } from "@/components/grading/communication-rubric-modal";
 import { CommunicationScoreInput } from "@/components/grading/communication-score-input";
 import {
+	FeedbackAudioRecorder,
+	type FeedbackAudioRecorderStatus,
+	type FeedbackAudioSyncState,
+	type FeedbackAudioUploadInput,
+} from "@/components/grading/feedback-audio-recorder";
+import {
 	GradingAutoSaveBadge,
 	GradingDraftRecoveryBanner,
 } from "@/components/grading/grading-auto-save-status";
@@ -42,6 +50,7 @@ import {
 	type SaveDraftResult,
 	useGradingAutoSave,
 } from "@/hooks/use-grading-auto-save";
+import { cn } from "@/lib/cn";
 
 /**
  * Form chấm 4 tiêu chí IELTS (#319) bằng BandSlider (#331). Mỗi tiêu chí là
@@ -71,6 +80,28 @@ export interface GradeFormAutoSaveConfig {
 	onUnauthorized?: () => void;
 	onReload?: () => void;
 }
+
+export interface GradeFormAudioFeedbackConfig {
+	audio: GradingFeedbackAudio | null;
+	syncState?: FeedbackAudioSyncState;
+	hasPublishedPrevious?: boolean;
+	pendingDelete?: boolean;
+	resetKey?: string;
+	externalLocalUrl?: string | null;
+	hasPendingPostPublishChange?: boolean;
+	onUpload: (
+		input: FeedbackAudioUploadInput,
+		opts: { signal: AbortSignal },
+	) => Promise<void>;
+	onDelete: () => Promise<void>;
+	onUndo?: () => void;
+	onFetchAudioUrl: (signal: AbortSignal) => Promise<string>;
+	onLocalUrlChange?: (url: string | null) => void;
+	onUnauthorized?: () => void;
+}
+
+const AUDIO_LEAVE_CONFIRM_MESSAGE =
+	"Bạn đang có nhận xét ghi âm chưa lưu hoặc chưa cập nhật cho học viên. Rời trang bây giờ sẽ làm mất thay đổi âm thanh này — bạn có chắc muốn rời đi?";
 
 const NOOP_SAVE_DRAFT = async (
 	_input: QuizGradeInput,
@@ -125,6 +156,7 @@ export function GradeForm({
 	appendFeedbackRef,
 	onFeedbackLengthChange,
 	hasSpeakingTranscript = false,
+	audioFeedback,
 }: {
 	skill: GradableSkill;
 	part: string;
@@ -175,6 +207,8 @@ export function GradeForm({
 	onFeedbackLengthChange?: (length: number) => void;
 	/** Hiển thị ghi chú nhỏ dưới AiCommentSuggester khi đã có transcript Speaking. */
 	hasSpeakingTranscript?: boolean;
+	/** Nhận xét ghi âm song song văn bản (`ux-spec.md` Mục 1). */
+	audioFeedback?: GradeFormAudioFeedbackConfig;
 }) {
 	const keys = criteriaForSkill(skill);
 	const [rubricOpen, setRubricOpen] = useState(false);
@@ -189,6 +223,9 @@ export function GradeForm({
 	const feedbackFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
 		null,
 	);
+	const [recorderState, setRecorderState] =
+		useState<FeedbackAudioRecorderStatus>("idle");
+	const stopRecordBtnRef = useRef<HTMLButtonElement | null>(null);
 
 	const initialBaseline = useMemo<QuizGradeInput | undefined>(() => {
 		if (!autoSave) return undefined;
@@ -228,6 +265,45 @@ export function GradeForm({
 	const isAutoSaving = autoSaveHook.status === "saving";
 	const isComm = gradingScale === "communication_100";
 
+	const hasAudioFeedback = Boolean(
+		audioFeedback &&
+			audioFeedback.audio !== null &&
+			!audioFeedback.pendingDelete,
+	);
+	const hasTextFeedback = feedback.trim().length > 0;
+	const isAudioRecordingOrRequesting =
+		recorderState === "recording" || recorderState === "requesting_mic";
+	const isAudioUploading = recorderState === "uploading";
+	const isAudioUploadError = recorderState === "upload_error";
+	const isAudioActionBlocked =
+		isAudioRecordingOrRequesting || isAudioUploading || isAudioUploadError;
+	const hasPendingPostPublishAudio = Boolean(
+		isPublished && audioFeedback?.hasPendingPostPublishChange,
+	);
+	const shouldGuardAudioLeave =
+		isAudioActionBlocked || hasPendingPostPublishAudio;
+	const shouldGuardAudioLeaveRef = useRef(shouldGuardAudioLeave);
+	shouldGuardAudioLeaveRef.current = shouldGuardAudioLeave;
+
+	useBlocker({
+		disabled: !shouldGuardAudioLeave,
+		enableBeforeUnload: false,
+		shouldBlockFn: async () => {
+			if (!shouldGuardAudioLeaveRef.current) return false;
+			return !window.confirm(AUDIO_LEAVE_CONFIRM_MESSAGE);
+		},
+	});
+
+	useEffect(() => {
+		if (!shouldGuardAudioLeave || typeof window === "undefined") return;
+		const onBeforeUnload = (event: BeforeUnloadEvent) => {
+			event.preventDefault();
+			event.returnValue = "";
+		};
+		window.addEventListener("beforeunload", onBeforeUnload);
+		return () => window.removeEventListener("beforeunload", onBeforeUnload);
+	}, [shouldGuardAudioLeave]);
+
 	const toPartialScores = (
 		map: Record<string, number | null>,
 	): Record<string, number> =>
@@ -247,7 +323,9 @@ export function GradeForm({
 		: "—";
 	const partialScores = toPartialScores(scores);
 	const hasAnyInput =
-		Object.keys(partialScores).length > 0 || feedback.trim().length > 0;
+		Object.keys(partialScores).length > 0 ||
+		feedback.trim().length > 0 ||
+		(!isPublished && hasAudioFeedback);
 	const hasDraftAction = Boolean(onSaveDraft || autoSave);
 	const canSaveDraft =
 		!isPublished &&
@@ -255,6 +333,7 @@ export function GradeForm({
 		!isSaving &&
 		!isAutoSaving &&
 		!aiProcessing &&
+		!isAudioActionBlocked &&
 		(hasAnyInput || hasExistingDraft);
 
 	const triggerAutoSave = (
@@ -366,7 +445,12 @@ export function GradeForm({
 			className="flex flex-col gap-4"
 			onSubmit={(event) => {
 				event.preventDefault();
+				if (isAudioRecordingOrRequesting) {
+					stopRecordBtnRef.current?.focus();
+					return;
+				}
 				if (
+					isAudioActionBlocked ||
 					!complete ||
 					isSaving ||
 					flushingForPublishRef.current ||
@@ -460,15 +544,18 @@ export function GradeForm({
 					{`Bài này từng được chấm theo thang ${gradeScaleOf(legacyScaleGrade) === "communication_100" ? `100 (${formatOverallGrade(legacyScaleGrade.band, "communication_100")})` : `IELTS (Band ${formatOverallGrade(legacyScaleGrade.band, "ielts")})`}. Chọn điểm theo thang ${isComm ? "100" : "IELTS 0–9"} để cập nhật sang phương thức hiện tại.`}
 				</p>
 			)}
-			{hasExistingDraft && !isPublished && (
-				<p
-					data-testid="draft-status-banner"
-					role="status"
-					className="rounded-md border border-warn/40 bg-warn-soft px-3 py-2 text-foreground text-xs"
-				>
-					Bản nháp đã lưu — tạm chưa gửi điểm cho học viên.
-				</p>
-			)}
+			{(hasExistingDraft || (!isPublished && hasAudioFeedback)) &&
+				!isPublished && (
+					<p
+						data-testid="draft-status-banner"
+						role="status"
+						className="rounded-md border border-warn/40 bg-warn-soft px-3 py-2 text-foreground text-xs"
+					>
+						{hasAudioFeedback
+							? "Bản nháp đã lưu (gồm nhận xét ghi âm) — tạm chưa gửi điểm cho học viên."
+							: "Bản nháp đã lưu — tạm chưa gửi điểm cho học viên."}
+					</p>
+				)}
 			{keys.map((key) => {
 				const label = criterionLabelForScale(skill, key, part, gradingScale);
 				return (
@@ -504,60 +591,138 @@ export function GradeForm({
 					</Field>
 				);
 			})}
-			<Field label="Nhận xét cho học viên">
-				<Textarea
-					id="grade-feedback"
-					maxLength={QUIZ_FEEDBACK_MAX}
-					placeholder="Tuỳ chọn…"
-					value={feedback}
-					disabled={isSaving}
-					className={
-						feedbackFlash
-							? "ring-2 ring-primary/40 transition-shadow duration-200"
-							: undefined
-					}
-					onChange={(event) => {
-						if (isSaving) return;
-						const nextFeedback = event.target.value;
-						setFeedback(nextFeedback);
-						triggerAutoSave(scores, nextFeedback);
-					}}
-				/>
-			</Field>
-			<p className="text-muted-foreground text-xs">
-				{feedback.length}/{QUIZ_FEEDBACK_MAX}
-			</p>
-			{onSuggestComment && (
-				<div className="flex flex-col gap-1.5">
-					<AiCommentSuggester
-						currentComment={feedback}
+			<div className="flex flex-col gap-3 border-border border-t pt-4">
+				<Field label="Nhận xét cho học viên">
+					<Textarea
+						id="grade-feedback"
 						maxLength={QUIZ_FEEDBACK_MAX}
-						readOnly={isPublished || !canSuggestComment}
-						disabled={isSaving || aiProcessing}
-						resetKey={suggestResetKey}
-						onSuggest={({ tone, language, signal }) =>
-							onSuggestComment({
-								tone,
-								language,
-								scores,
-								existingFeedback: feedback,
-								signal,
-							})
+						placeholder="Tuỳ chọn…"
+						value={feedback}
+						disabled={isSaving}
+						className={
+							feedbackFlash
+								? "ring-2 ring-primary/40 transition-shadow duration-200"
+								: undefined
 						}
-						onCommitComment={(nextFeedback) => {
+						onChange={(event) => {
 							if (isSaving) return;
+							const nextFeedback = event.target.value;
 							setFeedback(nextFeedback);
 							triggerAutoSave(scores, nextFeedback);
 						}}
 					/>
-					{hasSpeakingTranscript && !isPublished && canSuggestComment && (
-						<p
-							data-testid="ai-comment-speaking-context-hint"
-							className="text-muted-foreground text-xs"
-						>
-							Sẽ tự động tham chiếu transcript và ghi chú bài nói hiện có.
-						</p>
+				</Field>
+				<p className="text-muted-foreground text-xs">
+					{feedback.length}/{QUIZ_FEEDBACK_MAX}
+				</p>
+				{onSuggestComment && (
+					<div className="flex flex-col gap-1.5">
+						<AiCommentSuggester
+							currentComment={feedback}
+							maxLength={QUIZ_FEEDBACK_MAX}
+							readOnly={isPublished || !canSuggestComment}
+							disabled={isSaving || aiProcessing}
+							resetKey={suggestResetKey}
+							onSuggest={({ tone, language, signal }) =>
+								onSuggestComment({
+									tone,
+									language,
+									scores,
+									existingFeedback: feedback,
+									signal,
+								})
+							}
+							onCommitComment={(nextFeedback) => {
+								if (isSaving) return;
+								setFeedback(nextFeedback);
+								triggerAutoSave(scores, nextFeedback);
+							}}
+						/>
+						{hasSpeakingTranscript && !isPublished && canSuggestComment && (
+							<p
+								data-testid="ai-comment-speaking-context-hint"
+								className="text-muted-foreground text-xs"
+							>
+								Sẽ tự động tham chiếu transcript và ghi chú bài nói hiện có.
+							</p>
+						)}
+					</div>
+				)}
+				{audioFeedback && (
+					<FeedbackAudioRecorder
+						audio={audioFeedback.audio}
+						syncState={audioFeedback.syncState}
+						isPublished={isPublished}
+						hasPublishedPrevious={audioFeedback.hasPublishedPrevious}
+						pendingDelete={audioFeedback.pendingDelete}
+						readOnly={isPublished && !canPublish}
+						disabled={isSaving || aiProcessing}
+						disabledReason={
+							aiProcessing
+								? "Đang khoá ghi âm trong lúc AI chấm nháp — chờ vài giây để tiếp tục."
+								: null
+						}
+						resetKey={audioFeedback.resetKey}
+						externalLocalUrl={audioFeedback.externalLocalUrl}
+						onUpload={audioFeedback.onUpload}
+						onDelete={audioFeedback.onDelete}
+						onUndo={audioFeedback.onUndo}
+						onFetchAudioUrl={audioFeedback.onFetchAudioUrl}
+						onStateChange={setRecorderState}
+						onLocalUrlChange={audioFeedback.onLocalUrlChange}
+						onUnauthorized={audioFeedback.onUnauthorized}
+						stopButtonRef={stopRecordBtnRef}
+					/>
+				)}
+				{audioFeedback && hasTextFeedback && hasAudioFeedback && (
+					<p
+						data-testid="audio-feedback-both-hint"
+						className="flex items-start gap-1.5 text-muted-foreground text-xs"
+					>
+						<CheckCircle2
+							aria-hidden="true"
+							className="mt-0.5 size-3.5 shrink-0 text-success"
+						/>
+						<span>Học viên sẽ xem được cả nhận xét văn bản và bản ghi âm.</span>
+					</p>
+				)}
+				{hasPendingPostPublishAudio && !isAudioActionBlocked && canPublish && (
+					<p
+						data-testid="audio-feedback-pending-publish-hint"
+						className="text-muted-foreground text-xs"
+					>
+						Bạn có thay đổi nhận xét ghi âm chưa gửi — bấm “Cập nhật điểm” để áp
+						dụng cho học viên.
+					</p>
+				)}
+			</div>
+
+			{isAudioActionBlocked && (
+				<div
+					id="audio-feedback-action-guard"
+					data-testid="audio-feedback-action-guard"
+					role={isAudioUploadError ? "alert" : "status"}
+					className={cn(
+						"flex items-start gap-2 rounded-md border px-3 py-2 text-foreground text-xs",
+						isAudioUploadError
+							? "border-destructive/50 bg-destructive-soft"
+							: "border-warn/60 bg-warn-soft",
 					)}
+				>
+					<AlertCircle
+						aria-hidden="true"
+						className={cn(
+							"mt-0.5 size-3.5 shrink-0",
+							isAudioUploadError ? "text-destructive" : "text-warn",
+						)}
+					/>
+					<span>
+						{isAudioRecordingOrRequesting
+							? "Đang ghi âm nhận xét — hãy bấm “Dừng & lưu” hoặc “Huỷ” trước khi lưu nháp hoặc gửi điểm."
+							: isAudioUploading
+								? "Đang tải bản ghi âm lên máy chủ — vui lòng đợi hoàn tất trước khi lưu hoặc gửi điểm."
+								: "Bản ghi âm chưa tải lên được máy chủ. Hãy bấm “Thử tải lại” hoặc “Huỷ bản ghi này” trước khi gửi điểm."}
+					</span>
 				</div>
 			)}
 
@@ -588,6 +753,9 @@ export function GradeForm({
 						variant="outline"
 						className="w-full sm:flex-1"
 						disabled={!canSaveDraft}
+						aria-describedby={
+							isAudioActionBlocked ? "audio-feedback-action-guard" : undefined
+						}
 						data-testid="save-draft"
 						onClick={() => {
 							if (!canSaveDraft) return;
@@ -614,7 +782,12 @@ export function GradeForm({
 						!isPublished && hasDraftAction ? "w-full sm:flex-1" : "w-full"
 					}
 					data-testid="publish-grade"
-					disabled={!complete || isSaving || !canPublish}
+					disabled={
+						!complete || isSaving || !canPublish || isAudioActionBlocked
+					}
+					aria-describedby={
+						isAudioActionBlocked ? "audio-feedback-action-guard" : undefined
+					}
 					title={!canPublish ? PUBLISH_GRADE_FORBIDDEN_TOOLTIP : undefined}
 				>
 					{saving || flushingForPublish

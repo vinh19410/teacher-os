@@ -1,13 +1,22 @@
 import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
-import { SPEAKING_ANALYSIS_ERROR_CODES } from "@teacher-os/api/contracts";
+import {
+	QUIZ_MEDIA_MAX_BYTES,
+	SPEAKING_ANALYSIS_ERROR_CODES,
+} from "@teacher-os/api/contracts";
 import * as schema from "@teacher-os/db/schema/index";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { Db, MediaStore } from "../../app";
-import { mp3Bytes } from "../test-media-fixtures";
+import {
+	minimalFmp4WithAacBytes,
+	minimalVideoMp4WithAacBytes,
+	minimalVideoMp4WithoutAudioBytes,
+	minimalVideoWebmWithOpusBytes,
+	mp3Bytes,
+} from "../test-media-fixtures";
 import {
 	createFakeSpeakingAnalyzer,
 	FAKE_SPEAKING_TRANSCRIPT,
@@ -33,8 +42,10 @@ let fakeNowMs: number;
 
 async function seedSpeakingAttempt(opts?: {
 	mediaKey?: string | null;
+	mediaName?: string;
 	mediaType?: string | null;
 	mediaSize?: number | null;
+	mediaUploadedAt?: Date | null;
 	gradedAt?: Date | null;
 }) {
 	const now = new Date(fakeNowMs);
@@ -102,8 +113,11 @@ async function seedSpeakingAttempt(opts?: {
 		answers: "{}",
 		essay: "",
 		mediaKey: opts && "mediaKey" in opts ? opts.mediaKey : "speaking/att-1.mp3",
+		mediaName: opts?.mediaName ?? "att-1.mp3",
 		mediaType: opts && "mediaType" in opts ? opts.mediaType : "audio/mpeg",
 		mediaSize: opts && "mediaSize" in opts ? opts.mediaSize : 1024,
+		mediaUploadedAt:
+			opts && "mediaUploadedAt" in opts ? opts.mediaUploadedAt : now,
 		startedAt: now,
 		submittedAt: now,
 		gradedAt: opts?.gradedAt ?? null,
@@ -165,9 +179,10 @@ function wrapDbInsertReturning(
 }
 
 describe("speaking-analysis service", () => {
-	test("media guard 3 tầng: > 25MB hoặc .mov chặn trước store.get; fallback hủy stream khi metadata DB null", async () => {
+	test("media guard 3 tầng: audio > 25MB -> MEDIA_TOO_LARGE, video không hỗ trợ -> AUDIO_EXTRACT_FAILED, non-video -> UNSUPPORTED_MEDIA", async () => {
 		let storeGetCalls = 0;
 		let streamCancelled = false;
+		let streamContentType = "video/x-msvideo";
 
 		const fakeStore: MediaStore = {
 			async put() {},
@@ -179,7 +194,7 @@ describe("speaking-analysis service", () => {
 							streamCancelled = true;
 						},
 					}),
-					contentType: "video/quicktime",
+					contentType: streamContentType,
 					size: 100,
 				};
 			},
@@ -221,10 +236,10 @@ describe("speaking-analysis service", () => {
 		expect(row?.status).toBe("failed");
 		expect(row?.errorCode).toBe(SPEAKING_ANALYSIS_ERROR_CODES.MEDIA_TOO_LARGE);
 
-		// Case 2: video/quicktime (.mov) ở metadata DB -> chặn trước store.get
+		// Case 2: video/x-msvideo không hỗ trợ ở metadata DB -> AUDIO_EXTRACT_FAILED trước store.get
 		await db
 			.update(schema.quizAttempt)
-			.set({ mediaSize: 1024, mediaType: "video/quicktime" })
+			.set({ mediaSize: 1024, mediaType: "video/x-msvideo" })
 			.where(eq(schema.quizAttempt.id, "att-1"));
 		const t2 = new Date(fakeNowMs + 60_000);
 		await db
@@ -243,10 +258,37 @@ describe("speaking-analysis service", () => {
 			.from(schema.speakingTranscriptAnalysis)
 			.where(eq(schema.speakingTranscriptAnalysis.attemptId, "att-1"));
 		expect(row?.errorCode).toBe(
+			SPEAKING_ANALYSIS_ERROR_CODES.AUDIO_EXTRACT_FAILED,
+		);
+
+		// Case 2b: non-video (application/pdf) -> UNSUPPORTED_MEDIA trước store.get
+		await db
+			.update(schema.quizAttempt)
+			.set({ mediaSize: 1024, mediaType: "application/pdf" })
+			.where(eq(schema.quizAttempt.id, "att-1"));
+		const t2b = new Date(fakeNowMs + 90_000);
+		await db
+			.update(schema.speakingTranscriptAnalysis)
+			.set({ status: "processing", errorCode: null, startedAt: t2b })
+			.where(eq(schema.speakingTranscriptAnalysis.attemptId, "att-1"));
+		await runClaimedSpeakingAnalysis(deps, {
+			attemptId: "att-1",
+			orgId: "org-1",
+			startedAt: t2b,
+			mode: "full",
+		});
+		expect(storeGetCalls).toBe(0);
+		[row] = await db
+			.select()
+			.from(schema.speakingTranscriptAnalysis)
+			.where(eq(schema.speakingTranscriptAnalysis.attemptId, "att-1"));
+		expect(row?.errorCode).toBe(
 			SPEAKING_ANALYSIS_ERROR_CODES.UNSUPPORTED_MEDIA,
 		);
 
-		// Case 3: DB mediaType null, object.contentType = video/quicktime -> hủy stream & failed
+		// Case 3: DB mediaType null, object.contentType = video/x-msvideo -> hủy stream & AUDIO_EXTRACT_FAILED
+		streamContentType = "video/x-msvideo";
+		streamCancelled = false;
 		await db
 			.update(schema.quizAttempt)
 			.set({ mediaSize: null, mediaType: null })
@@ -263,6 +305,30 @@ describe("speaking-analysis service", () => {
 			mode: "full",
 		});
 		expect(storeGetCalls).toBe(1);
+		expect(streamCancelled).toBe(true);
+		[row] = await db
+			.select()
+			.from(schema.speakingTranscriptAnalysis)
+			.where(eq(schema.speakingTranscriptAnalysis.attemptId, "att-1"));
+		expect(row?.errorCode).toBe(
+			SPEAKING_ANALYSIS_ERROR_CODES.AUDIO_EXTRACT_FAILED,
+		);
+
+		// Case 3b: DB mediaType null, object.contentType = application/pdf -> hủy stream & UNSUPPORTED_MEDIA
+		streamContentType = "application/pdf";
+		streamCancelled = false;
+		const t3b = new Date(fakeNowMs + 150_000);
+		await db
+			.update(schema.speakingTranscriptAnalysis)
+			.set({ status: "processing", errorCode: null, startedAt: t3b })
+			.where(eq(schema.speakingTranscriptAnalysis.attemptId, "att-1"));
+		await runClaimedSpeakingAnalysis(deps, {
+			attemptId: "att-1",
+			orgId: "org-1",
+			startedAt: t3b,
+			mode: "full",
+		});
+		expect(storeGetCalls).toBe(2);
 		expect(streamCancelled).toBe(true);
 		[row] = await db
 			.select()
@@ -846,5 +912,517 @@ describe("speaking-analysis service", () => {
 		} finally {
 			warnSpy.mockRestore();
 		}
+	});
+
+	test("server streaming tách audio cho MP4/MOV/fMP4/WebM -> put R2 key mới, CAS DB giữ mediaUploadedAt, xóa key cũ & gọi thẳng STT", async () => {
+		const originalUploadedAt = new Date("2026-12-10T08:15:30.000Z");
+		const cases = [
+			{
+				label: "MP4 AAC",
+				bytes: minimalVideoMp4WithAacBytes({ videoPayloadSize: 2048 }),
+				name: "speaking-clip.mp4",
+				mime: "video/mp4",
+				expectedMime: "audio/mp4",
+				expectedExt: ".m4a",
+			},
+			{
+				label: "MOV QT v1+wave",
+				bytes: minimalVideoMp4WithAacBytes({ brand: "qt  ", qtV1Wave: true }),
+				name: "speaking-clip.mov",
+				mime: "video/quicktime",
+				expectedMime: "audio/mp4",
+				expectedExt: ".m4a",
+			},
+			{
+				label: "fMP4 AAC",
+				bytes: minimalFmp4WithAacBytes(),
+				name: "speaking-frag.mp4",
+				mime: "video/mp4",
+				expectedMime: "audio/mp4",
+				expectedExt: ".m4a",
+			},
+			{
+				label: "WebM Opus",
+				bytes: minimalVideoWebmWithOpusBytes(),
+				name: "speaking-rec.webm",
+				mime: "video/webm",
+				expectedMime: "audio/webm",
+				expectedExt: ".webm",
+			},
+		];
+
+		for (const item of cases) {
+			// Reset DB tables per iteration cleanly
+			const client = createClient({ url: ":memory:" });
+			db = drizzle(client, { schema }) as unknown as Db;
+			await migrate(db as never, { migrationsFolder: MIGRATIONS_DIR });
+
+			const oldKey = `quiz-media/org-1/att-1/old-${item.label}`;
+			await seedSpeakingAttempt({
+				mediaKey: oldKey,
+				mediaName: item.name,
+				mediaType: item.mime,
+				mediaSize: item.bytes.byteLength,
+				mediaUploadedAt: originalUploadedAt,
+			});
+			const startedAt = new Date(fakeNowMs);
+			await db.insert(schema.speakingTranscriptAnalysis).values({
+				attemptId: "att-1",
+				orgId: "org-1",
+				mediaKey: oldKey,
+				status: "processing",
+				startedAt,
+				updatedAt: startedAt,
+			});
+
+			const objects = new Map<
+				string,
+				{ bytes: Uint8Array; contentType: string }
+			>([[oldKey, { bytes: item.bytes, contentType: item.mime }]]);
+			const getKeys: string[] = [];
+			const putKeys: string[] = [];
+			const deletedKeys: string[] = [];
+			const bg: Promise<unknown>[] = [];
+
+			const store: MediaStore = {
+				async head(key) {
+					const o = objects.get(key);
+					return o
+						? { size: o.bytes.byteLength, contentType: o.contentType }
+						: null;
+				},
+				async put(key, body, { contentType }) {
+					putKeys.push(key);
+					const b = new Uint8Array(await new Response(body).arrayBuffer());
+					objects.set(key, { bytes: b, contentType });
+				},
+				async get(key, range) {
+					getKeys.push(key);
+					const o = objects.get(key);
+					if (!o) return null;
+					const start = range?.offset ?? 0;
+					const end =
+						range?.length !== undefined
+							? Math.min(o.bytes.byteLength, start + range.length)
+							: o.bytes.byteLength;
+					const slice = o.bytes.subarray(start, end);
+					return {
+						body: new Response(slice).body as ReadableStream<Uint8Array>,
+						contentType: o.contentType,
+						size: o.bytes.byteLength,
+						range: range
+							? { offset: start, length: slice.byteLength }
+							: undefined,
+					};
+				},
+				async delete(key) {
+					deletedKeys.push(key);
+					objects.delete(key);
+				},
+			};
+
+			let transcribedAudioBytes = 0;
+			let transcribedMime = "";
+			const baseAnalyzer = createFakeSpeakingAnalyzer({
+				transcript: "Short reply under fifteen words.",
+			});
+			const analyzer = {
+				...baseAnalyzer,
+				async transcribe(
+					audio: Parameters<typeof baseAnalyzer.transcribe>[0],
+					signal?: AbortSignal,
+				) {
+					transcribedAudioBytes = audio.bytes.byteLength;
+					transcribedMime = audio.mime;
+					return baseAnalyzer.transcribe(audio, signal);
+				},
+			};
+
+			await runClaimedSpeakingAnalysis(
+				{
+					getDb: () => db,
+					getMediaStore: () => store,
+					getSpeakingTranscriptAnalyzer: () => analyzer,
+					runInBackground: (p) => {
+						bg.push(p);
+					},
+					now: () => new Date(fakeNowMs),
+				},
+				{ attemptId: "att-1", orgId: "org-1", startedAt, mode: "full" },
+			);
+			await Promise.all(bg);
+
+			expect(putKeys, item.label).toHaveLength(1);
+			const newKey = putKeys[0] ?? "";
+			expect(newKey, item.label).not.toBe("");
+			expect(newKey, item.label).not.toBe(oldKey);
+			// Không tải lại newKey từ R2 trước STT
+			expect(getKeys.includes(newKey), item.label).toBe(false);
+			expect(deletedKeys, item.label).toEqual([oldKey]);
+			expect(objects.has(oldKey), item.label).toBe(false);
+			expect(objects.has(newKey), item.label).toBe(true);
+			expect(transcribedMime, item.label).toBe(item.expectedMime);
+			expect(transcribedAudioBytes, item.label).toBeGreaterThan(0);
+
+			const [attemptRow] = await db
+				.select()
+				.from(schema.quizAttempt)
+				.where(eq(schema.quizAttempt.id, "att-1"));
+			expect(attemptRow?.mediaKey, item.label).toBe(newKey);
+			expect(
+				attemptRow?.mediaName?.endsWith(item.expectedExt),
+				item.label,
+			).toBe(true);
+			expect(attemptRow?.mediaType, item.label).toBe(item.expectedMime);
+			expect(attemptRow?.mediaSize, item.label).toBe(transcribedAudioBytes);
+			expect(attemptRow?.mediaUploadedAt?.toISOString(), item.label).toBe(
+				originalUploadedAt.toISOString(),
+			);
+
+			const [analysisRow] = await db
+				.select()
+				.from(schema.speakingTranscriptAnalysis)
+				.where(eq(schema.speakingTranscriptAnalysis.attemptId, "att-1"));
+			expect(analysisRow?.mediaKey, item.label).toBe(newKey);
+			expect(analysisRow?.status, item.label).toBe("ready");
+		}
+	});
+
+	test("BR-002 early guard: video đã chốt điểm -> LOCKED, 0 R2/DB mutation", async () => {
+		const videoBytes = minimalVideoMp4WithAacBytes();
+		const oldKey = "quiz-media/org-1/att-1/graded.mp4";
+		await seedSpeakingAttempt({
+			mediaKey: oldKey,
+			mediaName: "graded.mp4",
+			mediaType: "video/mp4",
+			mediaSize: videoBytes.byteLength,
+			gradedAt: new Date("2026-12-12T10:00:00.000Z"),
+		});
+		const startedAt = new Date(fakeNowMs);
+		await db.insert(schema.speakingTranscriptAnalysis).values({
+			attemptId: "att-1",
+			orgId: "org-1",
+			mediaKey: oldKey,
+			status: "processing",
+			startedAt,
+			updatedAt: startedAt,
+		});
+
+		let storeReads = 0;
+		let storePuts = 0;
+		let storeDeletes = 0;
+		const store: MediaStore = {
+			async put() {
+				storePuts += 1;
+			},
+			async get() {
+				storeReads += 1;
+				return null;
+			},
+			async delete() {
+				storeDeletes += 1;
+			},
+		};
+		let transcribeCalls = 0;
+		const baseAnalyzer = createFakeSpeakingAnalyzer();
+		await runClaimedSpeakingAnalysis(
+			{
+				getDb: () => db,
+				getMediaStore: () => store,
+				getSpeakingTranscriptAnalyzer: () => ({
+					...baseAnalyzer,
+					async transcribe(audio, signal) {
+						transcribeCalls += 1;
+						return baseAnalyzer.transcribe(audio, signal);
+					},
+				}),
+				now: () => new Date(fakeNowMs),
+			},
+			{ attemptId: "att-1", orgId: "org-1", startedAt, mode: "full" },
+		);
+
+		expect(storeReads).toBe(0);
+		expect(storePuts).toBe(0);
+		expect(storeDeletes).toBe(0);
+		expect(transcribeCalls).toBe(0);
+		const [att] = await db
+			.select()
+			.from(schema.quizAttempt)
+			.where(eq(schema.quizAttempt.id, "att-1"));
+		expect(att?.mediaKey).toBe(oldKey);
+		expect(att?.mediaType).toBe("video/mp4");
+		const [an] = await db
+			.select()
+			.from(schema.speakingTranscriptAnalysis)
+			.where(eq(schema.speakingTranscriptAnalysis.attemptId, "att-1"));
+		expect(an?.status).toBe("failed");
+		expect(an?.errorCode).toBe(SPEAKING_ANALYSIS_ERROR_CODES.LOCKED);
+	});
+
+	test("BR-002 race & CAS loss: chốt điểm hoặc worker khác thắng CAS giữa lúc tách -> xóa bù newKey, giữ oldKey, 0 STT", async () => {
+		// Case A: GV chốt điểm đúng lúc worker đang put(newKey)
+		const videoBytes = minimalVideoMp4WithAacBytes();
+		const oldKey = "quiz-media/org-1/att-1/race.mp4";
+		await seedSpeakingAttempt({
+			mediaKey: oldKey,
+			mediaName: "race.mp4",
+			mediaType: "video/mp4",
+			mediaSize: videoBytes.byteLength,
+		});
+		const startedAt = new Date(fakeNowMs);
+		await db.insert(schema.speakingTranscriptAnalysis).values({
+			attemptId: "att-1",
+			orgId: "org-1",
+			mediaKey: oldKey,
+			status: "processing",
+			startedAt,
+			updatedAt: startedAt,
+		});
+
+		const objects = new Map<string, { bytes: Uint8Array; contentType: string }>(
+			[[oldKey, { bytes: videoBytes, contentType: "video/mp4" }]],
+		);
+		const deleted: string[] = [];
+		const bg: Promise<unknown>[] = [];
+		let putKey = "";
+		let transcribeCalls = 0;
+
+		const store: MediaStore = {
+			async put(key, body, { contentType }) {
+				putKey = key;
+				objects.set(key, {
+					bytes: new Uint8Array(await new Response(body).arrayBuffer()),
+					contentType,
+				});
+				// Simulate teacher publishing grade concurrently right as put completes
+				await db
+					.update(schema.quizAttempt)
+					.set({ gradedAt: new Date(fakeNowMs + 500) })
+					.where(eq(schema.quizAttempt.id, "att-1"));
+			},
+			async get(key) {
+				const o = objects.get(key);
+				if (!o) return null;
+				return {
+					body: new Response(o.bytes).body as ReadableStream<Uint8Array>,
+					contentType: o.contentType,
+					size: o.bytes.byteLength,
+				};
+			},
+			async delete(key) {
+				deleted.push(key);
+				objects.delete(key);
+			},
+		};
+		const baseAnalyzer = createFakeSpeakingAnalyzer();
+		await runClaimedSpeakingAnalysis(
+			{
+				getDb: () => db,
+				getMediaStore: () => store,
+				getSpeakingTranscriptAnalyzer: () => ({
+					...baseAnalyzer,
+					async transcribe(audio, signal) {
+						transcribeCalls += 1;
+						return baseAnalyzer.transcribe(audio, signal);
+					},
+				}),
+				runInBackground: (p) => {
+					bg.push(p);
+				},
+				now: () => new Date(fakeNowMs),
+			},
+			{ attemptId: "att-1", orgId: "org-1", startedAt, mode: "full" },
+		);
+		await Promise.all(bg);
+
+		expect(transcribeCalls).toBe(0);
+		expect(deleted).toEqual([putKey]);
+		expect(objects.has(oldKey)).toBe(true);
+		const [att] = await db
+			.select()
+			.from(schema.quizAttempt)
+			.where(eq(schema.quizAttempt.id, "att-1"));
+		expect(att?.mediaKey).toBe(oldKey);
+		const [an] = await db
+			.select()
+			.from(schema.speakingTranscriptAnalysis)
+			.where(eq(schema.speakingTranscriptAnalysis.attemptId, "att-1"));
+		expect(an?.status).toBe("failed");
+		expect(an?.errorCode).toBe(SPEAKING_ANALYSIS_ERROR_CODES.LOCKED);
+
+		// Case B: CAS thua do worker khác đã đổi mediaKey trước
+		const client2 = createClient({ url: ":memory:" });
+		db = drizzle(client2, { schema }) as unknown as Db;
+		await migrate(db as never, { migrationsFolder: MIGRATIONS_DIR });
+		await seedSpeakingAttempt({
+			mediaKey: oldKey,
+			mediaName: "race.mp4",
+			mediaType: "video/mp4",
+			mediaSize: videoBytes.byteLength,
+		});
+		await db.insert(schema.speakingTranscriptAnalysis).values({
+			attemptId: "att-1",
+			orgId: "org-1",
+			mediaKey: oldKey,
+			status: "processing",
+			startedAt,
+			updatedAt: startedAt,
+		});
+		const objects2 = new Map<
+			string,
+			{ bytes: Uint8Array; contentType: string }
+		>([[oldKey, { bytes: videoBytes, contentType: "video/mp4" }]]);
+		const deleted2: string[] = [];
+		const bg2: Promise<unknown>[] = [];
+		let putKey2 = "";
+		let transcribeCalls2 = 0;
+
+		await runClaimedSpeakingAnalysis(
+			{
+				getDb: () => db,
+				getMediaStore: () => ({
+					async put(key, body, { contentType }) {
+						putKey2 = key;
+						objects2.set(key, {
+							bytes: new Uint8Array(await new Response(body).arrayBuffer()),
+							contentType,
+						});
+						await db
+							.update(schema.quizAttempt)
+							.set({ mediaKey: "quiz-media/org-1/att-1/winner-key" })
+							.where(eq(schema.quizAttempt.id, "att-1"));
+					},
+					async get(key) {
+						const o = objects2.get(key);
+						if (!o) return null;
+						return {
+							body: new Response(o.bytes).body as ReadableStream<Uint8Array>,
+							contentType: o.contentType,
+							size: o.bytes.byteLength,
+						};
+					},
+					async delete(key) {
+						deleted2.push(key);
+						objects2.delete(key);
+					},
+				}),
+				getSpeakingTranscriptAnalyzer: () => ({
+					...baseAnalyzer,
+					async transcribe(audio, signal) {
+						transcribeCalls2 += 1;
+						return baseAnalyzer.transcribe(audio, signal);
+					},
+				}),
+				runInBackground: (p) => {
+					bg2.push(p);
+				},
+				now: () => new Date(fakeNowMs),
+			},
+			{ attemptId: "att-1", orgId: "org-1", startedAt, mode: "full" },
+		);
+		await Promise.all(bg2);
+		expect(transcribeCalls2).toBe(0);
+		expect(deleted2).toEqual([putKey2]);
+		expect(objects2.has(oldKey)).toBe(true);
+	});
+
+	test("error mapping server extraction: video câm -> NO_AUDIO_TRACK, corrupt -> AUDIO_EXTRACT_FAILED, audio > 25MB hoặc raw > 50MB -> AUDIO_TOO_LARGE", async () => {
+		const analyzer = createFakeSpeakingAnalyzer();
+		const runWithMedia = async (opts: {
+			bytes: Uint8Array;
+			mime: string;
+			declaredSize?: number;
+		}) => {
+			const client = createClient({ url: ":memory:" });
+			db = drizzle(client, { schema }) as unknown as Db;
+			await migrate(db as never, { migrationsFolder: MIGRATIONS_DIR });
+			const key = "quiz-media/org-1/att-1/test.mp4";
+			await seedSpeakingAttempt({
+				mediaKey: key,
+				mediaName: "test.mp4",
+				mediaType: opts.mime,
+				mediaSize: opts.declaredSize ?? opts.bytes.byteLength,
+			});
+			const startedAt = new Date(fakeNowMs);
+			await db.insert(schema.speakingTranscriptAnalysis).values({
+				attemptId: "att-1",
+				orgId: "org-1",
+				mediaKey: key,
+				status: "processing",
+				startedAt,
+				updatedAt: startedAt,
+			});
+			let storeGetCalls = 0;
+			const store: MediaStore = {
+				async put() {},
+				async get() {
+					storeGetCalls += 1;
+					return {
+						body: new Response(opts.bytes).body as ReadableStream<Uint8Array>,
+						contentType: opts.mime,
+						size: opts.bytes.byteLength,
+					};
+				},
+				async delete() {},
+			};
+			await runClaimedSpeakingAnalysis(
+				{
+					getDb: () => db,
+					getMediaStore: () => store,
+					getSpeakingTranscriptAnalyzer: () => analyzer,
+					now: () => new Date(fakeNowMs),
+				},
+				{ attemptId: "att-1", orgId: "org-1", startedAt, mode: "full" },
+			);
+			const [an] = await db
+				.select()
+				.from(schema.speakingTranscriptAnalysis)
+				.where(eq(schema.speakingTranscriptAnalysis.attemptId, "att-1"));
+			return { code: an?.errorCode ?? null, storeGetCalls };
+		};
+
+		// Video không có audio track
+		expect(
+			(
+				await runWithMedia({
+					bytes: minimalVideoMp4WithoutAudioBytes(),
+					mime: "video/mp4",
+				})
+			).code,
+		).toBe(SPEAKING_ANALYSIS_ERROR_CODES.NO_AUDIO_TRACK);
+
+		// Video corrupt container
+		expect(
+			(
+				await runWithMedia({
+					bytes: new TextEncoder().encode("not a valid mp4 container"),
+					mime: "video/mp4",
+				})
+			).code,
+		).toBe(SPEAKING_ANALYSIS_ERROR_CODES.AUDIO_EXTRACT_FAILED);
+
+		// Video có audio track vượt 25 MB (fake stsz size > 25 MB)
+		expect(
+			(
+				await runWithMedia({
+					bytes: minimalVideoMp4WithAacBytes({
+						audioPayloadSize: SPEAKING_ANALYSIS_AUDIO_MAX_BYTES + 1024,
+						videoPayloadSize: 64,
+					}),
+					mime: "video/mp4",
+				})
+			).code,
+		).toBe(SPEAKING_ANALYSIS_ERROR_CODES.AUDIO_TOO_LARGE);
+
+		// Raw legacy video > 50 MB bị chặn trước khi đọc store
+		const oversizedRaw = await runWithMedia({
+			bytes: new Uint8Array(64),
+			mime: "video/mp4",
+			declaredSize: QUIZ_MEDIA_MAX_BYTES + 1,
+		});
+		expect(oversizedRaw.code).toBe(
+			SPEAKING_ANALYSIS_ERROR_CODES.AUDIO_TOO_LARGE,
+		);
+		expect(oversizedRaw.storeGetCalls).toBe(0);
 	});
 });

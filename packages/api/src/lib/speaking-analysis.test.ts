@@ -512,6 +512,21 @@ describe("speaking-analysis pure helpers & contracts", () => {
 			),
 		).toBe(false);
 		expect(
+			isSpeakingAnalysisRetryableError(
+				SPEAKING_ANALYSIS_ERROR_CODES.NO_AUDIO_TRACK,
+			),
+		).toBe(false);
+		expect(
+			isSpeakingAnalysisRetryableError(
+				SPEAKING_ANALYSIS_ERROR_CODES.AUDIO_EXTRACT_FAILED,
+			),
+		).toBe(false);
+		expect(
+			isSpeakingAnalysisRetryableError(
+				SPEAKING_ANALYSIS_ERROR_CODES.AUDIO_TOO_LARGE,
+			),
+		).toBe(false);
+		expect(
 			isSpeakingAnalysisRetryableError(SPEAKING_ANALYSIS_ERROR_CODES.DISABLED),
 		).toBe(false);
 		expect(

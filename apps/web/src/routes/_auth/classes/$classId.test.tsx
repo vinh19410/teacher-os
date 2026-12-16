@@ -2465,7 +2465,7 @@ describe("class detail → assign homework modal (#717)", () => {
 		await waitFor(() =>
 			expect(
 				screen
-					.getByRole("button", { name: /Ready Writing Prompt/ })
+					.getByRole("button", { name: /^Ready Writing Prompt/ })
 					.getAttribute("aria-expanded"),
 			).toBe("true"),
 		);
@@ -2476,12 +2476,12 @@ describe("class detail → assign homework modal (#717)", () => {
 		await screen.findByRole("heading", { name: "IELTS Speaking" });
 		expect(
 			screen
-				.getByRole("button", { name: /CL2 Top Unsubmitted/ })
+				.getByRole("button", { name: /^CL2 Top Unsubmitted/ })
 				.getAttribute("aria-expanded"),
 		).toBe("false");
 		expect(
 			screen
-				.getByRole("button", { name: /CL2 Older Pending/ })
+				.getByRole("button", { name: /^CL2 Older Pending/ })
 				.getAttribute("aria-expanded"),
 		).toBe("true");
 
@@ -2491,7 +2491,7 @@ describe("class detail → assign homework modal (#717)", () => {
 		await screen.findByRole("heading", { name: "IELTS Writing" });
 		expect(
 			screen
-				.getByRole("button", { name: /Ready Writing Prompt/ })
+				.getByRole("button", { name: /^Ready Writing Prompt/ })
 				.getAttribute("aria-expanded"),
 		).toBe("false");
 
@@ -2508,7 +2508,7 @@ describe("class detail → assign homework modal (#717)", () => {
 		await waitFor(() =>
 			expect(
 				screen
-					.getByRole("button", { name: /Second Ready Prompt/ })
+					.getByRole("button", { name: /^Second Ready Prompt/ })
 					.getAttribute("aria-expanded"),
 			).toBe("true"),
 		);
@@ -2518,7 +2518,7 @@ describe("class detail → assign homework modal (#717)", () => {
 		);
 		expect(
 			screen
-				.getByRole("button", { name: /Second Ready Prompt/ })
+				.getByRole("button", { name: /^Second Ready Prompt/ })
 				.getAttribute("aria-expanded"),
 		).toBe("false");
 
@@ -2535,7 +2535,7 @@ describe("class detail → assign homework modal (#717)", () => {
 		await waitFor(() =>
 			expect(
 				screen
-					.getByRole("button", { name: /Third Ready Prompt/ })
+					.getByRole("button", { name: /^Third Ready Prompt/ })
 					.getAttribute("aria-expanded"),
 			).toBe("true"),
 		);
@@ -2543,7 +2543,7 @@ describe("class detail → assign homework modal (#717)", () => {
 		fireEvent.click(screen.getByRole("tab", { name: "Buổi học & luyện tập" }));
 		expect(
 			screen
-				.getByRole("button", { name: /Third Ready Prompt/ })
+				.getByRole("button", { name: /^Third Ready Prompt/ })
 				.getAttribute("aria-expanded"),
 		).toBe("false");
 	}, 15_000);

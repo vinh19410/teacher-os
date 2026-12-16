@@ -254,6 +254,39 @@ function formatAssignmentDueLabel(due: string, dueAt?: string | null): string {
 }
 
 /**
+ * Sự kiện "đổi hạn nộp bài tập" — 1 sự kiện mỗi học viên đang active chưa nộp bài.
+ * `editedAtMs` gắn vào `idempotencyKey` (giống `scheduleChangedEvents`) để các lần
+ * chỉnh sửa hợp lệ kế tiếp không bị chặn trùng khóa với lần sửa trước hoặc `assignment_published`.
+ */
+export function assignmentDeadlineUpdatedEvents(input: {
+	classAssignmentId: string;
+	title: string;
+	previousDue: string;
+	previousDueAt?: string | null;
+	due: string;
+	dueAt?: string | null;
+	editedAtMs: number;
+	studentIds: readonly string[];
+}): NotificationEvent[] {
+	const oldDueLabel = formatAssignmentDueLabel(
+		input.previousDue,
+		input.previousDueAt,
+	);
+	const newDueLabel = formatAssignmentDueLabel(input.due, input.dueAt);
+
+	return input.studentIds.map((studentId) => ({
+		studentId,
+		eventType: "assignment_deadline_updated",
+		idempotencyKey: `assignment_deadline_updated:${input.classAssignmentId}:${input.editedAtMs}:${studentId}`,
+		title: "Cập nhật hạn nộp bài tập",
+		body: `Hạn nộp bài tập “${input.title}” đã được giáo viên điều chỉnh từ ${oldDueLabel} sang ${newDueLabel}.`,
+		linkPath: `/learn/quizzes/${input.classAssignmentId}`,
+		refType: "class_assignment",
+		refId: input.classAssignmentId,
+	}));
+}
+
+/**
  * Render HTML email tổng hợp cho lượt giao nhiều bài tập trong một lần,
  * liệt kê đầy đủ từng bài kèm link làm bài trực tiếp và CTA chính.
  */

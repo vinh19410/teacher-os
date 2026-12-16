@@ -76,7 +76,7 @@ function buildGeneralInstructions(
 			return [
 				commonStart,
 				"Chuẩn bị micro hoặc thiết bị ghi âm/quay video trước khi vào bài.",
-				"Bạn sẽ tải lên 1 tệp audio/video (tối đa 50 MB) và giáo viên sẽ chấm sau khi nộp.",
+				"Bạn có thể chọn file âm thanh (tối đa 25 MB) hoặc video quay bằng điện thoại (tối đa 200 MB). Với video, hệ thống tự động chỉ tách phần âm thanh (tối đa 25 MB) để tải nhanh hơn và hỗ trợ giáo viên chấm bài.",
 			];
 		default:
 			return [commonStart, "Bài làm được lưu tự động trong khi bạn làm bài."];
@@ -123,7 +123,7 @@ export function PracticeIntroScreen({
 	const instructions = buildGeneralInstructions(detail.skill, minWords);
 
 	const scopeLabel = isSpeaking
-		? `Bài nói${speakingPartLabel ? ` · ${speakingPartLabel}` : ""} · nộp 1 file audio/video (tối đa 50 MB)`
+		? `Bài nói${speakingPartLabel ? ` · ${speakingPartLabel}` : ""} · nộp 1 file âm thanh (≤ 25 MB) hoặc video (≤ 200 MB)`
 		: isWriting
 			? `Bài viết${minWords !== null ? ` · tối thiểu ${minWords} từ` : ""}`
 			: hasHybridWriting

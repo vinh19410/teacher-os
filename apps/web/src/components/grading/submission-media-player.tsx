@@ -11,8 +11,8 @@ import { fetchSubmissionMediaObjectUrl } from "@/lib/repos/grading";
  * Phát lại file bài nói học viên cho giáo viên chấm (#319). Nút tải blob
  * qua `/api/grading/:attemptId/media` khi bấm (header cùng route học viên,
  * xem `fetchSubmissionMediaObjectUrl`). Blob tự tải được revoke khi
- * unmount; caller key component theo `media.uploadedAt` để file mới luôn
- * có player mới.
+ * unmount; caller key component theo `` `${media.uploadedAt}:${media.type}:${media.size}:${media.name}` ``
+ * để file mới luôn có player mới.
  */
 export function SubmissionMediaPlayer({
 	media,
@@ -122,7 +122,7 @@ export function SubmissionMediaPlayer({
 					<a
 						href={fetchedUrl}
 						download={media.name}
-						className="text-primary underline-offset-4 hover:underline"
+						className="rounded-xs text-primary underline-offset-4 hover:underline focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
 					>
 						Tải file về
 					</a>

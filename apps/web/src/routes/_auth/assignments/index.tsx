@@ -48,6 +48,7 @@ import {
 } from "@/components/assignments/assignment-status";
 import { CreateAssignmentMenu } from "@/components/assignments/create-assignment-menu";
 import { DeleteDraftPromptModal } from "@/components/assignments/delete-draft-prompt-modal";
+import { EditAssignmentDeadlineModal } from "@/components/assignments/edit-assignment-deadline-modal";
 import { missingRequirementsForPrompt } from "@/components/assignments/new-assignment-helpers";
 import {
 	type PreviewTabKey,
@@ -145,6 +146,15 @@ function AssignmentsRoute() {
 		className: string;
 		fallbackPromptId: string | null;
 	} | null>(null);
+	const [deadlineTarget, setDeadlineTarget] = useState<{
+		assignment: ClassAssignment;
+		className: string;
+		classSchedule?: string;
+		activeStudentIds?: readonly string[];
+	} | null>(null);
+	const editDeadlineBtnRefs = useRef<Map<string, HTMLButtonElement | null>>(
+		new Map(),
+	);
 	const historyTabRef = useRef<HTMLButtonElement>(null);
 	const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
 	const [togglingStatusId, setTogglingStatusId] = useState<string | null>(null);
@@ -1222,6 +1232,15 @@ function AssignmentsRoute() {
 							}
 							onDuplicate={(p) => void handleDuplicate(p)}
 							onDeleteDraft={(p) => setDeleteModalPrompt(p)}
+							onEditDeadline={(assignment, className) => {
+								const cls = classes.find((c) => c.id === assignment.classId);
+								setDeadlineTarget({
+									assignment,
+									className,
+									classSchedule: cls?.schedule,
+									activeStudentIds: cls?.studentIds,
+								});
+							}}
 							onRecallAssignment={(assignment, className) => {
 								const idx = filteredPrompts.findIndex(
 									(p) => p.id === assignment.promptId,
@@ -1236,6 +1255,7 @@ function AssignmentsRoute() {
 									null;
 								setRecallTarget({ assignment, className, fallbackPromptId });
 							}}
+							editDeadlineBtnRefs={editDeadlineBtnRefs}
 							historyTabRef={historyTabRef}
 						/>
 					</div>
@@ -1340,6 +1360,29 @@ function AssignmentsRoute() {
 						}
 						requestAnimationFrame(() => {
 							historyTabRef.current?.focus();
+						});
+					}}
+				/>
+			)}
+
+			{deadlineTarget && (
+				<EditAssignmentDeadlineModal
+					open
+					assignment={deadlineTarget.assignment}
+					className={deadlineTarget.className}
+					classSchedule={deadlineTarget.classSchedule}
+					activeStudentIds={deadlineTarget.activeStudentIds}
+					onClose={() => {
+						const targetAssignmentId = deadlineTarget.assignment.id;
+						setDeadlineTarget(null);
+						requestAnimationFrame(() => {
+							const triggerBtn =
+								editDeadlineBtnRefs.current.get(targetAssignmentId);
+							if (triggerBtn?.isConnected) {
+								triggerBtn.focus();
+							} else {
+								(historyTabRef.current ?? searchInputRef.current)?.focus();
+							}
 						});
 					}}
 				/>

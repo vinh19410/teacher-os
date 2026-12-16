@@ -619,6 +619,7 @@ describe("GradingRoute (/grading/$attemptId) — practice submission support (#3
 				scores: { task: 7, coherence: 7, lexical: 7, grammar: 7 },
 				feedback: "Chốt",
 				version: 2,
+				feedbackAudioAction: "keep",
 			});
 		});
 	});

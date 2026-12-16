@@ -1,4 +1,5 @@
 import type { QuizAttemptMedia } from "@teacher-os/api/contracts";
+import { pauseOtherMediaElements } from "@teacher-os/api/lib/feedback-audio";
 import { isVideoMediaType } from "@teacher-os/api/lib/quiz-media";
 import { Button } from "@teacher-os/ui/components/button";
 import { Loader2Icon, PlayIcon } from "lucide-react";
@@ -11,7 +12,8 @@ import { fetchQuizMediaObjectUrl } from "@/lib/repos/quiz";
  * File) → phát ngay, không tốn mạng. Không có → nút "Nghe lại bài nói"
  * tải blob qua API khi học viên bấm (có header org, xem
  * `fetchQuizMediaObjectUrl`). Blob tự tải được revoke khi unmount; caller
- * key component theo `media.uploadedAt` để file mới luôn có player mới.
+ * key component theo `` `${media.uploadedAt}:${media.type}:${media.size}:${media.name}` ``
+ * để file mới luôn có player mới.
  */
 export function QuizMediaPlayer({
 	media,
@@ -105,6 +107,7 @@ export function QuizMediaPlayer({
 					playsInline
 					preload="metadata"
 					aria-label="Bản ghi bài nói"
+					onPlay={(e) => pauseOtherMediaElements(e.currentTarget)}
 					onError={() => setPlaybackError(true)}
 					className="max-h-80 w-full rounded-md border border-border bg-primary/5"
 				/>
@@ -115,6 +118,7 @@ export function QuizMediaPlayer({
 					controls
 					preload="metadata"
 					aria-label="Bản ghi bài nói"
+					onPlay={(e) => pauseOtherMediaElements(e.currentTarget)}
 					onError={() => setPlaybackError(true)}
 					className="w-full"
 				/>
@@ -125,7 +129,7 @@ export function QuizMediaPlayer({
 					<a
 						href={url}
 						download={media.name}
-						className="text-primary underline-offset-4 hover:underline"
+						className="rounded-xs text-primary underline-offset-4 hover:underline focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
 					>
 						Tải file về
 					</a>

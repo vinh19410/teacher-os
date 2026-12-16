@@ -2,13 +2,16 @@ import { describe, expect, test } from "vitest";
 import { QUIZ_MEDIA_MAX_BYTES, QUIZ_MEDIA_TYPES } from "../contracts";
 import { LIBRARY_AUDIO_MIME } from "../library-contracts";
 import {
+	isAllowedSpeakingAudioMediaType,
 	libraryAudioExtensionMatches,
 	matchesLibraryAudioMagic,
 	matchesQuizMediaMagic,
 	QUIZ_MEDIA_MAGIC_PEEK_BYTES,
 	quizMediaExtensionMatches,
+	replaceMediaFileExtension,
 	resolveLibraryAudioMimeType,
 	resolveQuizMediaType,
+	sanitizeMediaFileName,
 	validateQuizMediaFiles,
 } from "./quiz-media";
 
@@ -407,5 +410,86 @@ describe("matchesQuizMediaMagic & matchesLibraryAudioMagic", () => {
 		const heic = hexToBytes("000000186674797068656963000000006d69663168656963");
 		expect(matchesQuizMediaMagic("video/quicktime", heic, 1024)).toBe(false);
 		expect(matchesQuizMediaMagic("video/mp4", heic, 1024)).toBe(false);
+	});
+});
+
+describe("isAllowedSpeakingAudioMediaType, replaceMediaFileExtension & validateQuizMediaFiles videoMaxBytes", () => {
+	test("isAllowedSpeakingAudioMediaType allows exactly the 9 audio MIME types and rejects video/*", () => {
+		const audioMimes = Object.keys(QUIZ_MEDIA_TYPES).filter(
+			(m) => !m.startsWith("video/"),
+		);
+		expect(audioMimes).toHaveLength(9);
+		for (const mime of audioMimes) {
+			expect(isAllowedSpeakingAudioMediaType(mime)).toBe(true);
+		}
+		expect(isAllowedSpeakingAudioMediaType("audio/mp4; codecs=mp4a.40.2")).toBe(
+			true,
+		);
+		expect(isAllowedSpeakingAudioMediaType("video/mp4")).toBe(false);
+		expect(isAllowedSpeakingAudioMediaType("video/quicktime")).toBe(false);
+		expect(isAllowedSpeakingAudioMediaType("video/webm")).toBe(false);
+		expect(isAllowedSpeakingAudioMediaType("application/pdf")).toBe(false);
+	});
+
+	test("replaceMediaFileExtension swaps extension safely <= 200 chars without splitting surrogate pairs", () => {
+		expect(replaceMediaFileExtension("clip.mp4", "audio/mp4")).toBe("clip.m4a");
+		expect(replaceMediaFileExtension("CLIP.MOV", "audio/wav")).toBe("CLIP.wav");
+		expect(replaceMediaFileExtension("my.video.clip.qt", "audio/webm")).toBe(
+			"my.video.clip.webm",
+		);
+		expect(replaceMediaFileExtension(".hidden.qt", "audio/mpeg")).toBe(
+			"hidden.mp3",
+		);
+		expect(replaceMediaFileExtension(null, "audio/mp4")).toBe("speaking.m4a");
+		expect(replaceMediaFileExtension("\u200B\u0000", "audio/mp4")).toBe(
+			"speaking.m4a",
+		);
+
+		// 197 chars + emoji (2 UTF-16 code units = 199) + .qt -> changing to .webm must truncate without orphan high surrogate
+		const emoji = "😀"; // 2 UTF-16 units
+		const nearLimit = `${"a".repeat(194)}${emoji}.qt`;
+		const replaced = replaceMediaFileExtension(nearLimit, "audio/webm");
+		expect(replaced.length).toBeLessThanOrEqual(200);
+		expect(replaced.endsWith(".webm")).toBe(true);
+		expect(sanitizeMediaFileName(replaced)).toBe(replaced);
+		expect(quizMediaExtensionMatches(replaced, "audio/webm")).toBe(true);
+		// Ensure no lone high surrogate in replaced string
+		for (let i = 0; i < replaced.length; i += 1) {
+			const c = replaced.charCodeAt(i);
+			if (c >= 0xd800 && c <= 0xdbff) {
+				const next = replaced.charCodeAt(i + 1);
+				expect(next).toBeGreaterThanOrEqual(0xdc00);
+				expect(next).toBeLessThanOrEqual(0xdfff);
+			}
+		}
+	});
+
+	test("validateQuizMediaFiles applies videoMaxBytes only to video/* while keeping audio at maxBytes", () => {
+		const video80 = fileOfSize("vid.mp4", "video/mp4", 80 * 1024 * 1024);
+		const video201 = fileOfSize("huge.mp4", "video/mp4", 201 * 1024 * 1024);
+		const audio30 = fileOfSize("aud.mp3", "audio/mpeg", 30 * 1024 * 1024);
+		const opts = { videoMaxBytes: 200 * 1024 * 1024 };
+		const audioCap = 25 * 1024 * 1024;
+
+		expect(validateQuizMediaFiles([video80], audioCap, opts)).toMatchObject({
+			ok: true,
+			type: "video/mp4",
+		});
+		expect(validateQuizMediaFiles([video201], audioCap, opts)).toEqual({
+			ok: false,
+			reason: "size",
+			file: video201,
+		});
+		expect(validateQuizMediaFiles([audio30], audioCap, opts)).toEqual({
+			ok: false,
+			reason: "size",
+			file: audio30,
+		});
+		// Without options: preserves old behavior
+		expect(validateQuizMediaFiles([video80], QUIZ_MEDIA_MAX_BYTES)).toEqual({
+			ok: false,
+			reason: "size",
+			file: video80,
+		});
 	});
 });

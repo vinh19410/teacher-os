@@ -14,6 +14,7 @@ export * from "./dictionary-cache";
 export * from "./dictionary-vi-entry";
 export * from "./enrollment";
 export * from "./exam-import-job";
+export * from "./grading-feedback-audio-draft";
 export * from "./invoice";
 export * from "./lead";
 export * from "./lesson";
