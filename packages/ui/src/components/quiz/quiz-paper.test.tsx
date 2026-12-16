@@ -4866,3 +4866,198 @@ describe("QuizPaper — Inline Word Bank extraction across skills", () => {
 		expect(html).not.toContain('data-testid="quiz-audio-player"');
 	});
 });
+
+describe("QuizPaper — classify", () => {
+	const vowelColumns = ["/eɪ/\tplace", "/ɒ/\thot", "/ɪ/\tquick", "/ʌ/\tup"];
+	const vowelQuestions = [
+		{ stem: "built", opts: null, pin: null, type: "classify" },
+		{ stem: "hundreds", opts: null, pin: null, type: "classify" },
+		{ stem: "long", opts: null, pin: null, type: "classify" },
+		{ stem: "say", opts: null, pin: null, type: "classify" },
+	];
+
+	it("renders QuizClassifyBoard for classify prompt, hides OptionBankList, keeps audio/intro, and stays outside AnnotatableTextSurface", () => {
+		const parts = buildQuizParts(vowelQuestions, "classify");
+		const { container, getByTestId, queryByText } = render(
+			<StudyAnnotationProvider mode="edit">
+				<QuizPaper
+					detail={baseDetail({
+						skill: "listening",
+						type: "classify",
+						passage: "",
+						intro: "<p>Listen to Track 1.1 and sort each word.</p>",
+						optionBank: vowelColumns,
+					})}
+					parts={parts}
+					answers={{}}
+					onAnswer={vi.fn()}
+					currentQuestion={null}
+					shuffleSeed="attempt-1"
+					audioSrc="/api/audio/1"
+				/>
+			</StudyAnnotationProvider>,
+		);
+
+		const board = getByTestId("classify-board");
+		expect(board).toBeTruthy();
+		// Outside AnnotatableTextSurface
+		expect(board.closest("[data-surface-id]")).toBeNull();
+		// Intro still uses AnnotatableTextSurface
+		expect(container.querySelector("[data-surface-id]")).toBeTruthy();
+		// Hides redundant OptionBankList
+		expect(queryByText("Ngân hàng lựa chọn")).toBeNull();
+		// Audio player preserved
+		expect(getByTestId("quiz-audio-player")).toBeTruthy();
+		// Question anchors #quiz-q-1..#quiz-q-4 exist
+		expect(container.querySelector("#quiz-q-1")).toBeTruthy();
+		expect(container.querySelector("#quiz-q-4")).toBeTruthy();
+	});
+
+	it("supports multi-group quiz (matching + classify + tfng) keeping OptionBankList only for matching and scoping Reset to classify part", () => {
+		const groupParts = buildQuizPartsFromGroups(
+			[
+				{ stem: "Statement 1", opts: null, pin: null, type: "matching" },
+				{ stem: "say", opts: null, pin: null, type: "classify" },
+				{ stem: "hotdog", opts: null, pin: null, type: "classify" },
+				{ stem: "True or false?", opts: null, pin: null, type: "tfng" },
+			],
+			[
+				{
+					id: "g-match",
+					type: "matching",
+					startIndex: 0,
+					count: 1,
+					instruction: "<p>Match item</p>",
+					optionBank: ["Alpha option", "Beta option"],
+					dragDrop: false,
+				},
+				{
+					id: "g-classify",
+					type: "classify",
+					startIndex: 1,
+					count: 2,
+					instruction: "<p>Sort words</p>",
+					optionBank: ["/eɪ/\tplace", "/ɒ/\thot"],
+					dragDrop: true,
+				},
+				{
+					id: "g-tfng",
+					type: "tfng",
+					startIndex: 3,
+					count: 1,
+					instruction: "<p>TFNG</p>",
+					optionBank: [],
+					dragDrop: false,
+				},
+			],
+			"matching",
+		);
+
+		function MultiGroupHarness() {
+			const [answers, setAnswers] = useState<Record<number, string>>({
+				0: "A",
+				1: "A",
+				2: "B",
+				3: "TRUE",
+			});
+			return (
+				<div>
+					<QuizPaper
+						detail={baseDetail({
+							skill: "reading",
+							type: "matching",
+							passage: "<p>Passage text.</p>",
+						})}
+						parts={groupParts}
+						answers={answers}
+						onAnswer={(q, val) => setAnswers((prev) => ({ ...prev, [q]: val }))}
+						currentQuestion={null}
+						shuffleSeed="multi-seed"
+					/>
+					<pre data-testid="multi-answers">{JSON.stringify(answers)}</pre>
+				</div>
+			);
+		}
+
+		const { container, getAllByText, getByTestId } = render(
+			<MultiGroupHarness />,
+		);
+
+		// OptionBankList shown once (for matching group), not for classify group
+		expect(getAllByText("Ngân hàng lựa chọn")).toHaveLength(1);
+		expect(container.textContent).toContain("Alpha option");
+		expect(getByTestId("classify-board")).toBeTruthy();
+
+		// Clicking reset on classify part clears only q=1 and q=2, leaving q=0 and q=3 intact
+		fireEvent.click(getByTestId("classify-reset-btn"));
+		expect(
+			JSON.parse(getByTestId("multi-answers").textContent ?? "{}"),
+		).toEqual({
+			"0": "A",
+			"1": "",
+			"2": "",
+			"3": "TRUE",
+		});
+	});
+
+	it("renders classify review mode with teacher perspective and forwards evidence click callback", () => {
+		const onFocusEvidence = vi.fn();
+		const parts = buildQuizParts(
+			[
+				{ stem: "say", opts: null, pin: null, type: "classify" },
+				{ stem: "under", opts: null, pin: null, type: "classify" },
+			],
+			"classify",
+		);
+		const review: Record<number, QuizReviewInfo> = {
+			0: {
+				verdict: "correct",
+				key: "A",
+				alts: "",
+				answer: "A",
+				note: "",
+			},
+			1: {
+				verdict: "wrong",
+				key: "B",
+				alts: "",
+				answer: "A",
+				note: "",
+				explanation: "<p>Check transcript: short vowel /ʌ/.</p>",
+				explanationRefs: [{ source: "transcript", quote: "under" }],
+			},
+		};
+
+		const { getByTestId, getByRole } = render(
+			<QuizPaper
+				detail={baseDetail({
+					skill: "listening",
+					type: "classify",
+					passage: "",
+					optionBank: ["/eɪ/\tplace", "/ʌ/\tup"],
+				})}
+				parts={parts}
+				answers={{ 0: "A", 1: "A" }}
+				onAnswer={vi.fn()}
+				currentQuestion={null}
+				mode="review"
+				perspective="teacher"
+				review={review}
+				shuffleSeed="review-seed"
+				transcript="<p>Track 1.1: say, under.</p>"
+				onFocusEvidence={onFocusEvidence}
+			/>,
+		);
+
+		expect(getByRole("tab", { name: "Bài làm của học viên" })).toBeTruthy();
+		expect(getByTestId("classify-review-explanations")).toBeTruthy();
+		fireEvent.click(getByTestId("quiz-review-evidence-ref"));
+		expect(onFocusEvidence).toHaveBeenCalledWith(
+			expect.objectContaining({
+				source: "transcript",
+				questionIndex: 1,
+				quote: "under",
+			}),
+		);
+	});
+});

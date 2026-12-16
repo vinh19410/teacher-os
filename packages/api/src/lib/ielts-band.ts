@@ -293,6 +293,8 @@ export interface ObjectiveIeltsBandInput {
 	totalCount: number;
 	/** Snapshot-first flag từ `isShadowingQuiz`; tuyệt đối không dùng raw `detail.type`. */
 	isShadowing?: boolean;
+	/** Snapshot-first flag từ `isClassifyQuiz`; bài `classify` thuần không quy đổi Band IELTS. */
+	isClassify?: boolean;
 	classType?: string | null;
 }
 
@@ -333,7 +335,11 @@ export function estimateObjectiveIeltsBand(
 	if (input.skill !== "reading" && input.skill !== "listening") {
 		return null;
 	}
-	if (input.isShadowing === true || input.classType === "communication") {
+	if (
+		input.isShadowing === true ||
+		input.isClassify === true ||
+		input.classType === "communication"
+	) {
 		return null;
 	}
 	const { correctCount, totalCount } = input;

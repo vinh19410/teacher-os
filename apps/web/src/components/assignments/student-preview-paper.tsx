@@ -1,4 +1,5 @@
 import type { AssignmentWritingSection } from "@teacher-os/api/contracts";
+import { isClassifyType } from "@teacher-os/api/lib/classify";
 import {
 	extractInlineWordBank,
 	parseSpeakingGuidance,
@@ -12,6 +13,7 @@ import {
 	SpeakingWordBankCard,
 	WordBankCard,
 } from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
+import { ClassifyPreviewBoard } from "@teacher-os/ui/components/quiz/classify-preview-board";
 import { ReadingIllustrationFigure } from "@teacher-os/ui/components/quiz/reading-illustration-figure";
 import {
 	resolveAssignmentImageSrc,
@@ -28,6 +30,7 @@ import {
 } from "./assignment-presets";
 
 export function StudentPreviewPaper(props: {
+	promptId?: string;
 	skill?: string;
 	part?: string;
 	type?: string;
@@ -95,6 +98,7 @@ export function StudentPreviewPaper(props: {
 				(item) => item.type && isBankableType(skillId, item.type),
 			)?.type ?? null);
 	const bankable = bankTypeId !== null;
+	const isClassify = isClassifyType(typeId);
 	const bank = props.optionBank ?? [];
 	const bankKind = kindOf(bankTypeId ?? typeId);
 	// The preview draft never passes the server contract — this renderer is
@@ -227,29 +231,49 @@ export function StudentPreviewPaper(props: {
 							subtitle={introWordBank.subtitle || undefined}
 						/>
 					)}
-					{bankable && <OptionBankList bank={bank} kind={bankKind} />}
-					{(props.items ?? []).map((item, index) => (
-						<div key={index} className="text-sm">
-							<strong>{(part.qStart ?? 1) + index}.</strong>{" "}
-							{item.stem.trim() ? (
-								<ClozeStemText
-									stem={item.stem}
-									answer={item.answer}
-									// Widget theo type TỪNG CÂU (đề trộn dạng) — câu không
-									// khai type đi theo dạng đề.
-									typeId={item.type ?? typeId}
-									number={(part.qStart ?? 1) + index}
-								/>
-							) : (
-								"Câu hỏi sẽ hiện ở đây."
-							)}
-							{item.opts?.map((option, optionIndex) => (
-								<div key={optionIndex} className="ml-5 text-muted-foreground">
-									{String.fromCharCode(65 + optionIndex)} {option}
+					{isClassify ? (
+						<ClassifyPreviewBoard
+							optionBank={bank}
+							questions={(props.items ?? [])
+								.filter((item) => item.stem.trim().length > 0)
+								.map((item, idx) => ({
+									stem: item.stem,
+									q: idx,
+									number: (part.qStart ?? 1) + idx,
+								}))}
+							shuffleSeed={props.promptId ?? (props.title.trim() || "preview")}
+							showAnswers={false}
+						/>
+					) : (
+						<>
+							{bankable && <OptionBankList bank={bank} kind={bankKind} />}
+							{(props.items ?? []).map((item, index) => (
+								<div key={index} className="text-sm">
+									<strong>{(part.qStart ?? 1) + index}.</strong>{" "}
+									{item.stem.trim() ? (
+										<ClozeStemText
+											stem={item.stem}
+											answer={item.answer}
+											// Widget theo type TỪNG CÂU (đề trộn dạng) — câu không
+											// khai type đi theo dạng đề.
+											typeId={item.type ?? typeId}
+											number={(part.qStart ?? 1) + index}
+										/>
+									) : (
+										"Câu hỏi sẽ hiện ở đây."
+									)}
+									{item.opts?.map((option, optionIndex) => (
+										<div
+											key={optionIndex}
+											className="ml-5 text-muted-foreground"
+										>
+											{String.fromCharCode(65 + optionIndex)} {option}
+										</div>
+									))}
 								</div>
 							))}
-						</div>
-					))}
+						</>
+					)}
 				</div>
 			)}
 			{isAuto && props.writing != null && (

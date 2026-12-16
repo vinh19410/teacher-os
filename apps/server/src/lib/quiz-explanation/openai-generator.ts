@@ -1,5 +1,9 @@
 import { QUIZ_EXPLANATION_REF_SOURCES } from "@teacher-os/api/contracts";
 import {
+	CLASSIFY_TYPE,
+	parseClassifyColumns,
+} from "@teacher-os/api/lib/classify";
+import {
 	normalizeGeneratedExplanations,
 	QUIZ_EXPLANATION_ERROR_CODES,
 	QuizExplanationError,
@@ -105,6 +109,23 @@ function formatQuestionBlock(
 	return lines.join("\n");
 }
 
+function formatOptionBankForPrompt(
+	items: readonly string[],
+	isClassify: boolean,
+	separator: string,
+): string {
+	if (!isClassify) {
+		return items.map((item, idx) => `${idx + 1}. ${item}`).join(separator);
+	}
+	return parseClassifyColumns(items)
+		.map((col) =>
+			col.example
+				? `${col.label}. ${col.title} (ví dụ mẫu: ${col.example})`
+				: `${col.label}. ${col.title}`,
+		)
+		.join(separator);
+}
+
 function buildMessages(
 	input: QuizExplanationPartInput,
 ): Array<{ role: string; content: string }> {
@@ -147,7 +168,7 @@ function buildMessages(
 				}
 				if (group.optionBank.length > 0) {
 					lines.push(
-						`  Ngân hàng lựa chọn nhóm: ${group.optionBank.map((item, optIdx) => `${optIdx + 1}. ${item}`).join(" | ")}`,
+						`  Ngân hàng lựa chọn nhóm: ${formatOptionBankForPrompt(group.optionBank, group.type === CLASSIFY_TYPE, " | ")}`,
 					);
 				}
 				return lines.join("\n");
@@ -156,8 +177,11 @@ function buildMessages(
 		sections.push(`CÁC NHÓM CÂU HỎI:\n${groupBlocks}`);
 	}
 	if (input.optionBank.length > 0) {
+		const isClassifyPrompt =
+			input.type === CLASSIFY_TYPE ||
+			input.questions.some((q) => q.type === CLASSIFY_TYPE);
 		sections.push(
-			`NGÂN HÀNG LỰA CHỌN:\n${input.optionBank.map((item, idx) => `${idx + 1}. ${item}`).join("\n")}`,
+			`NGÂN HÀNG LỰA CHỌN:\n${formatOptionBankForPrompt(input.optionBank, isClassifyPrompt, "\n")}`,
 		);
 	}
 	sections.push(

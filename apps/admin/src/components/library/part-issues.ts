@@ -86,6 +86,27 @@ const MESSAGE_LABELS: ReadonlyArray<[RegExp, string]> = [
 		"Cần ít nhất 1 part có nội dung để xuất bản bộ đề.",
 	],
 	[/duplicate part/i, "Part bị trùng lặp trong bộ đề."],
+	[/classify supports at most/i, "Dạng phân loại cột hỗ trợ tối đa 8 cột."],
+	[
+		/column title is required before example/i,
+		"Tên cột không được để trống khi đã nhập ví dụ mẫu.",
+	],
+	[/column title required/i, "Tên cột không được để trống."],
+	[/column title must be at most/i, "Tên cột tối đa 120 ký tự."],
+	[/column example must be at most/i, "Ví dụ mẫu của cột tối đa 79 ký tự."],
+	[/duplicate classify column title/i, "Tên cột bị trùng nhau."],
+	[
+		/classify (parts|prompts|exercises) cannot mix/i,
+		"Dạng phân loại cột không thể trộn với dạng câu hỏi khác trong cùng một nhóm/phần.",
+	],
+	[
+		/classify questions require/i,
+		"Câu phân loại cột chỉ dùng trong nhóm/phần dạng Phân loại cột.",
+	],
+	[
+		/classify answer must be/i,
+		"Đáp án phân loại cột phải nằm trong danh sách cột A–H hiện có.",
+	],
 ];
 
 /** Dịch message thô của schema sang tiếng Việt; null khi không khớp rule nào. */

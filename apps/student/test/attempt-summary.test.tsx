@@ -1185,5 +1185,39 @@ describe("AttemptSummaryBody — IELTS objective Band", () => {
 		expect(hybridEmptyEssayHtml).not.toContain(
 			'data-testid="attempt-estimated-band"',
 		);
+
+		const classifyHtml = renderToStaticMarkup(
+			<AttemptSummaryBody
+				summary={{
+					...baseSummary,
+					skill: "listening",
+					type: "classify",
+					correctCount: 7,
+					wrongCount: 2,
+					skippedCount: 1,
+					totalCount: 10,
+					items: [
+						{
+							stem: "say",
+							answer: "/eɪ/",
+							key: "/eɪ/",
+							verdict: "correct",
+						},
+						{
+							stem: "up",
+							answer: null,
+							key: "/ʌ/",
+							verdict: "skipped",
+						},
+					],
+				}}
+				attemptId="att-band-classify"
+			/>,
+		);
+		expect(classifyHtml).not.toContain('data-testid="attempt-estimated-band"');
+		expect(classifyHtml).toContain("say");
+		expect(classifyHtml).toContain("/eɪ/");
+		expect(classifyHtml).toContain("Chưa xếp");
+		expect(classifyHtml).not.toContain("\t");
 	});
 });

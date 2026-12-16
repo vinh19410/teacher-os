@@ -557,4 +557,184 @@ describe("TestPreviewOverlay (#433)", () => {
 			await rendered.unmount();
 		}
 	});
+
+	it("render classify tương tác không hiện cảnh báo kéo thả, nới 960px và truyền shuffleSeed ổn định", async () => {
+		const classifyView = libraryPartToQuizView(
+			{
+				part: "p1",
+				type: "classify",
+				title: "Phonetics Preview",
+				band: "6.5",
+				source: "",
+				intro: "<p>Sort words by vowel sound</p>",
+				passage: "",
+				transcript: "",
+				imageUrl: "",
+				questions: [
+					{
+						stem: "say",
+						opts: null,
+						answer: "A",
+						alts: "",
+						type: "classify",
+						pin: null,
+					},
+					{
+						stem: "top",
+						opts: null,
+						answer: "B",
+						alts: "",
+						type: "classify",
+						pin: null,
+					},
+				],
+				groups: [
+					{
+						id: "g1",
+						type: "classify",
+						instruction: "<p>Sort words</p>",
+						startIndex: 0,
+						count: 2,
+						optionBank: ["/eɪ/\tplace", "/ɒ/\thot"],
+						answersInline: false,
+						splitContent: false,
+						dragDrop: true,
+					},
+				],
+				optionBank: [],
+				note: "",
+				audioName: "",
+			},
+			{ skill: "reading", qOffset: 0 },
+		);
+
+		const classifyTab = tab(1, {
+			view: {
+				detail: classifyView.detail,
+				parts: classifyView.parts,
+				unsupportedGroupFlags: classifyView.unsupportedGroupFlags,
+			},
+		});
+		const rendered = await setup([classifyTab], "p1");
+		try {
+			const main = rendered.container.querySelector("main");
+			expect(main?.className).toContain("max-w-[960px]");
+			expect(
+				rendered.container.querySelector('[data-testid="classify-board"]'),
+			).not.toBeNull();
+			expect(rendered.container.textContent).not.toContain("kéo thả");
+			expect(rendered.container.textContent).toContain("/eɪ/");
+			expect(rendered.container.textContent).toContain("place");
+			expect(rendered.container.textContent).not.toContain("\t");
+		} finally {
+			await rendered.unmount();
+		}
+	});
+
+	it("Escape lần 1 chỉ hủy chọn chip classify đang chọn, lần 2 mới đóng overlay", async () => {
+		const classifyView = libraryPartToQuizView(
+			{
+				part: "p1",
+				type: "classify",
+				title: "Phonetics Preview",
+				band: "6.5",
+				source: "",
+				intro: "<p>Sort words by vowel sound</p>",
+				passage: "",
+				transcript: "",
+				imageUrl: "",
+				questions: [
+					{
+						stem: "say",
+						opts: null,
+						answer: "A",
+						alts: "",
+						type: "classify",
+						pin: null,
+					},
+					{
+						stem: "top",
+						opts: null,
+						answer: "B",
+						alts: "",
+						type: "classify",
+						pin: null,
+					},
+				],
+				groups: [
+					{
+						id: "g1",
+						type: "classify",
+						instruction: "<p>Sort words</p>",
+						startIndex: 0,
+						count: 2,
+						optionBank: ["/eɪ/\tplace", "/ɒ/\thot"],
+						answersInline: false,
+						splitContent: false,
+						dragDrop: true,
+					},
+				],
+				optionBank: [],
+				note: "",
+				audioName: "",
+			},
+			{ skill: "reading", qOffset: 0 },
+		);
+
+		const classifyTab = tab(1, {
+			view: {
+				detail: classifyView.detail,
+				parts: classifyView.parts,
+				unsupportedGroupFlags: classifyView.unsupportedGroupFlags,
+			},
+		});
+		const rendered = await setup([classifyTab], "p1");
+		try {
+			const chip = rendered.container.querySelector<HTMLButtonElement>(
+				'[data-testid="classify-word-chip-0"]',
+			);
+			if (!chip) throw new Error("không tìm thấy chip classify-word-chip-0");
+
+			await act(async () => {
+				chip.focus();
+				chip.click();
+			});
+			expect(chip.getAttribute("data-selected")).toBe("true");
+			expect(
+				rendered.container.querySelector(
+					'[data-testid="classify-selection-banner"]',
+				),
+			).not.toBeNull();
+
+			await act(async () => {
+				chip.dispatchEvent(
+					new KeyboardEvent("keydown", {
+						key: "Escape",
+						bubbles: true,
+						cancelable: true,
+					}),
+				);
+			});
+			expect(rendered.onClose).toHaveBeenCalledTimes(0);
+			expect(chip.getAttribute("data-selected")).toBe("false");
+			expect(
+				rendered.container.querySelector(
+					'[data-testid="classify-selection-banner"]',
+				),
+			).toBeNull();
+
+			await act(async () => {
+				chip.dispatchEvent(
+					new KeyboardEvent("keydown", {
+						key: "Escape",
+						bubbles: true,
+						cancelable: true,
+					}),
+				);
+			});
+			expect(rendered.onClose).toHaveBeenCalledTimes(1);
+		} finally {
+			await rendered.unmount();
+		}
+	});
 });

@@ -1,3 +1,4 @@
+import { isClassifyType } from "@teacher-os/api/lib/classify";
 import {
 	extractInlineWordBank,
 	parseSpeakingGuidance,
@@ -10,6 +11,7 @@ import {
 	SpeakingWordBankCard,
 	WordBankCard,
 } from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
+import { ClassifyPreviewBoard } from "@teacher-os/ui/components/quiz/classify-preview-board";
 import {
 	isBankableType,
 	kindOf,
@@ -249,30 +251,47 @@ export function TestPreviewPaper({ draft }: { draft: TestPreviewDraft }) {
 										subtitle={introWordBank.subtitle || undefined}
 									/>
 								)}
-								{bankable && <OptionBankList bank={bank} kind={bankKind} />}
-								{part.items.map((item, index) => (
-									<div key={index} className="text-sm">
-										<strong>{qStart + index}.</strong>{" "}
-										{item.stem.trim() ? (
-											<ClozeStemText
-												stem={item.stem}
-												answer={item.answer}
-												typeId={part.type}
-												number={qStart + index}
-											/>
-										) : (
-											"Câu hỏi sẽ hiện ở đây."
-										)}
-										{item.opts?.map((option, optionIndex) => (
-											<div
-												key={optionIndex}
-												className="ml-5 text-muted-foreground"
-											>
-												{String.fromCharCode(65 + optionIndex)} {option}
+								{isClassifyType(part.type) ? (
+									<ClassifyPreviewBoard
+										optionBank={bank}
+										questions={part.items
+											.filter((item) => item.stem.trim().length > 0)
+											.map((item, idx) => ({
+												stem: item.stem,
+												q: qStart - 1 + idx,
+												number: qStart + idx,
+											}))}
+										shuffleSeed={`${draft.test.title || "test"}:${part.part}`}
+										showAnswers={false}
+									/>
+								) : (
+									<>
+										{bankable && <OptionBankList bank={bank} kind={bankKind} />}
+										{part.items.map((item, index) => (
+											<div key={index} className="text-sm">
+												<strong>{qStart + index}.</strong>{" "}
+												{item.stem.trim() ? (
+													<ClozeStemText
+														stem={item.stem}
+														answer={item.answer}
+														typeId={part.type}
+														number={qStart + index}
+													/>
+												) : (
+													"Câu hỏi sẽ hiện ở đây."
+												)}
+												{item.opts?.map((option, optionIndex) => (
+													<div
+														key={optionIndex}
+														className="ml-5 text-muted-foreground"
+													>
+														{String.fromCharCode(65 + optionIndex)} {option}
+													</div>
+												))}
 											</div>
 										))}
-									</div>
-								))}
+									</>
+								)}
 							</div>
 						)}
 					</section>

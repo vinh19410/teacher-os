@@ -74,6 +74,7 @@ const catalogOutputSchema = z.object({
 	rules: z.object({
 		defaultStatus: z.literal("draft"),
 		gapBlankMarker: z.string(),
+		classifyOptionBankFormat: z.string(),
 		richTextFields: z.array(z.string()),
 		plainTextFields: z.array(z.string()),
 		imageUrlPattern: z.string(),
@@ -262,11 +263,11 @@ const createPromptInputSchema = z
 			.default([])
 			.describe("Questions array for reading/listening/grammar/vocabulary."),
 		optionBank: z
-			.array(z.string().trim().min(1).max(200))
+			.array(z.string().min(1).max(200))
 			.max(ASSIGNMENT_OPTION_BANK_MAX)
 			.default([])
 			.describe(
-				"Shared option bank (2-8 items) for matching/headings/map types.",
+				"Shared option bank (2-8 items) for matching/headings/map/classify types. For 'classify', each item is 'Title' or 'Title\\tExample' (max 120 chars title, optional max 79 chars example after tab).",
 			),
 		wordBank: z
 			.array(z.string().trim().min(1).max(ASSIGNMENT_WORD_BANK_ITEM_MAX))
@@ -319,9 +320,12 @@ const updatePromptInputSchema = z
 		imageUrl: z.string().trim().max(500).optional(),
 		questions: z.array(mcpQuestionInputSchema).max(40).optional(),
 		optionBank: z
-			.array(z.string().trim().min(1).max(200))
+			.array(z.string().min(1).max(200))
 			.max(ASSIGNMENT_OPTION_BANK_MAX)
-			.optional(),
+			.optional()
+			.describe(
+				"Shared option bank (2-8 items) for matching/headings/map/classify types. For 'classify', each item is 'Title' or 'Title\\tExample' (max 120 chars title, optional max 79 chars example after tab).",
+			),
 		wordBank: z
 			.array(z.string().trim().min(1).max(ASSIGNMENT_WORD_BANK_ITEM_MAX))
 			.max(ASSIGNMENT_WORD_BANK_MAX)

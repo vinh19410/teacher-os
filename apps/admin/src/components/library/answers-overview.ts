@@ -1,8 +1,13 @@
+import {
+	formatClassifyAnswerDisplay,
+	isClassifyType,
+} from "@teacher-os/api/lib/classify";
 import { ALT_SEPARATOR } from "@teacher-os/api/lib/grade-quiz";
 import type {
 	LibraryPartDto,
 	LibrarySkill,
 } from "@teacher-os/api/library-contracts";
+import { htmlToPlainText } from "@teacher-os/api/rich-text";
 import { effectiveGroups } from "./group-model";
 import {
 	computeLibraryTestRanges,
@@ -29,6 +34,8 @@ export interface AnswerOverviewRow {
 	answer: string;
 	alts: string[];
 	missing: boolean;
+	stem?: string;
+	isClassify?: boolean;
 }
 export interface AnswersOverviewSource {
 	skill: LibrarySkill;
@@ -60,19 +67,37 @@ export function buildAnswersOverview(
 			for (const [offset, question] of entry.value.questions
 				.slice(group.startIndex, group.startIndex + group.count)
 				.entries()) {
-				const answer = question.answer.trim();
+				const qType = question.type ?? group.type;
+				const isClassify = isClassifyType(qType);
+				const rawAnswer = question.answer.trim();
+				const rawAlts = question.alts
+					.split(ALT_SEPARATOR)
+					.map((alt) => alt.trim())
+					.filter((alt) => alt.length > 0);
 				rows.push({
 					number: qStart + group.startIndex + offset,
 					part: entry.part,
 					partLabel: entry.label,
 					groupIndex: gi,
 					questionOffset: offset,
-					answer,
-					alts: question.alts
-						.split(ALT_SEPARATOR)
-						.map((alt) => alt.trim())
-						.filter((alt) => alt.length > 0),
-					missing: answer.length === 0,
+					...(isClassify
+						? {
+								stem: htmlToPlainText(question.stem).trim(),
+								isClassify: true,
+							}
+						: {}),
+					answer:
+						isClassify && rawAnswer
+							? (formatClassifyAnswerDisplay(rawAnswer, group.optionBank) ??
+								rawAnswer)
+							: rawAnswer,
+					alts: isClassify
+						? rawAlts.map(
+								(alt) =>
+									formatClassifyAnswerDisplay(alt, group.optionBank) ?? alt,
+							)
+						: rawAlts,
+					missing: rawAnswer.length === 0,
 				});
 			}
 		}

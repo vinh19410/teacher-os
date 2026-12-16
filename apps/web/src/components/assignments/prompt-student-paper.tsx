@@ -1,4 +1,5 @@
 import { optionBankKindFor } from "@teacher-os/api/contracts";
+import { isClassifyType } from "@teacher-os/api/lib/classify";
 import {
 	extractInlineWordBank,
 	parseSpeakingGuidance,
@@ -12,6 +13,7 @@ import {
 	SpeakingWordBankCard,
 	WordBankCard,
 } from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
+import { ClassifyPreviewBoard } from "@teacher-os/ui/components/quiz/classify-preview-board";
 import { ReadingIllustrationFigure } from "@teacher-os/ui/components/quiz/reading-illustration-figure";
 import {
 	resolveAssignmentImageSrc,
@@ -76,6 +78,7 @@ export function PromptStudentPaper({
 				})
 			: null;
 	const questions = prompt.questions ?? [];
+	const isClassify = isClassifyType(typeId);
 	const bankKind = optionBankKindFor(
 		skillId,
 		typeId,
@@ -239,27 +242,48 @@ export function PromptStudentPaper({
 								subtitle={introWordBank.subtitle || undefined}
 							/>
 						)}
-						{bankKind && <OptionBankList bank={bank} kind={bankKind} />}
-						{questions.map((item, index) => (
-							<div key={index} className="text-sm">
-								<strong>{qStartOf(skillId, partId) + index}.</strong>{" "}
-								{item.stem.trim() ? (
-									<ClozeStemText
-										stem={item.stem}
-										answer={item.answer}
-										typeId={item.type ?? typeId}
-										number={qStartOf(skillId, partId) + index}
-									/>
-								) : (
-									"Câu hỏi sẽ hiện ở đây."
-								)}
-								{item.opts?.map((option, optionIndex) => (
-									<div key={optionIndex} className="ml-5 text-muted-foreground">
-										{String.fromCharCode(65 + optionIndex)} {option}
+						{isClassify ? (
+							<ClassifyPreviewBoard
+								optionBank={bank}
+								questions={questions
+									.filter((item) => item.stem.trim().length > 0)
+									.map((item, idx) => ({
+										stem: item.stem,
+										q: idx,
+										number: qStartOf(skillId, partId) + idx,
+									}))}
+								shuffleSeed={prompt.id || prompt.title.trim() || "preview"}
+								compact
+								showAnswers={false}
+							/>
+						) : (
+							<>
+								{bankKind && <OptionBankList bank={bank} kind={bankKind} />}
+								{questions.map((item, index) => (
+									<div key={index} className="text-sm">
+										<strong>{qStartOf(skillId, partId) + index}.</strong>{" "}
+										{item.stem.trim() ? (
+											<ClozeStemText
+												stem={item.stem}
+												answer={item.answer}
+												typeId={item.type ?? typeId}
+												number={qStartOf(skillId, partId) + index}
+											/>
+										) : (
+											"Câu hỏi sẽ hiện ở đây."
+										)}
+										{item.opts?.map((option, optionIndex) => (
+											<div
+												key={optionIndex}
+												className="ml-5 text-muted-foreground"
+											>
+												{String.fromCharCode(65 + optionIndex)} {option}
+											</div>
+										))}
 									</div>
 								))}
-							</div>
-						))}
+							</>
+						)}
 					</div>
 				)}
 

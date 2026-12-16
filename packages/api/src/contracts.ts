@@ -1,6 +1,17 @@
 import { z } from "zod";
 import type { KernelEventRow } from "./event-contracts";
 import {
+	CLASSIFY_COLUMN_MAX,
+	CLASSIFY_COLUMN_MIN,
+	CLASSIFY_EXAMPLE_MAX,
+	CLASSIFY_TITLE_MAX,
+	CLASSIFY_TYPE,
+	hasLeadingEmptyClassifyTitle,
+	normalizeClassifyColumnTitle,
+	parseClassifyColumn,
+	validateClassifyAlts,
+} from "./lib/classify";
+import {
 	AUTO_GRADABLE_SKILLS,
 	GRADING_SCALES,
 	type GradingScale,
@@ -635,18 +646,18 @@ export const ASSIGNMENT_PART_TYPES: Record<
 	reading: {
 		parts: ["p1", "p2", "p3"],
 		types: {
-			p1: ["tfng", "sent", "note", "shortans", "diagram"],
-			p2: ["headings", "info", "summary", "sentend", "tablecomp"],
-			p3: ["ynng", "mcq", "features", "flowchart"],
+			p1: ["tfng", "sent", "note", "shortans", "diagram", "classify"],
+			p2: ["headings", "info", "summary", "sentend", "tablecomp", "classify"],
+			p3: ["ynng", "mcq", "features", "flowchart", "classify"],
 		},
 	},
 	listening: {
 		parts: ["s1", "s2", "s3", "s4"],
 		types: {
-			s1: ["form", "mcq1"],
-			s2: ["map", "match2"],
-			s3: ["mcq3", "flow"],
-			s4: ["notes", "sent4"],
+			s1: ["form", "mcq1", "classify"],
+			s2: ["map", "match2", "classify"],
+			s3: ["mcq3", "flow", "classify"],
+			s4: ["notes", "sent4", "classify"],
 		},
 	},
 	speaking: {
@@ -660,13 +671,13 @@ export const ASSIGNMENT_PART_TYPES: Record<
 	grammar: {
 		parts: ["g1"],
 		types: {
-			g1: ["mcq", "gap", "transform"],
+			g1: ["mcq", "gap", "transform", "classify"],
 		},
 	},
 	vocabulary: {
 		parts: ["v1"],
 		types: {
-			v1: ["mcq", "match", "gap"],
+			v1: ["mcq", "match", "gap", "classify"],
 		},
 	},
 };
@@ -806,6 +817,7 @@ export const answerKindByType: Record<
 	features: "letter",
 	sentend: "letter",
 	match: "letter",
+	classify: "letter",
 };
 
 /**
@@ -853,12 +865,32 @@ export const ASSIGNMENT_OPTION_BANK_TYPES: Record<
 	readonly string[]
 > = {
 	writing: [],
-	reading: ["headings", "info", "sentend", "features"],
-	listening: ["match2", "map"],
+	reading: ["headings", "info", "sentend", "features", "classify"],
+	listening: ["match2", "map", "classify"],
 	speaking: [],
-	grammar: [],
-	vocabulary: ["match"],
+	grammar: ["classify"],
+	vocabulary: ["match", "classify"],
 };
+
+export const REUSABLE_ASSIGNMENT_BANK_TYPES: ReadonlySet<string> = new Set([
+	CLASSIFY_TYPE,
+]);
+
+export function allowsOptionBankReuse(type: string): boolean {
+	return REUSABLE_ASSIGNMENT_BANK_TYPES.has(type);
+}
+
+/**
+ * Option-bank item schema: guards against leading empty title before `\t`
+ * (e.g. `"\tplace"`) BEFORE Zod `.trim()` strips leading whitespace/tabs.
+ */
+export const optionBankItemSchema = z
+	.string()
+	.refine((raw) => !hasLeadingEmptyClassifyTitle(raw), {
+		message: "column title is required before example",
+	})
+	.transform((raw) => raw.trim())
+	.pipe(z.string().min(1).max(200));
 export function isOptionBankable(skill: string, type: string): boolean {
 	return (
 		ASSIGNMENT_OPTION_BANK_TYPES[skill as AssignmentSkill] ?? []
@@ -1036,6 +1068,10 @@ export const QUIZ_TYPE_DISPLAY: Record<
 		label: "Shadowing",
 		instruction:
 			"Listen carefully to each sentence and shadow aloud clearly. Nghe kỹ từng câu và đọc nhại lại theo nhịp điệu tự nhiên.",
+	},
+	classify: {
+		label: "Classify into columns",
+		instruction: "Drag and drop each word into the correct column.",
 	},
 };
 
@@ -1315,7 +1351,7 @@ const assignmentPromptBaseSchema = z
 		 * see the superRefine below.
 		 */
 		optionBank: z
-			.array(z.string().trim().min(1).max(200))
+			.array(optionBankItemSchema)
 			.max(ASSIGNMENT_OPTION_BANK_MAX)
 			.default([]),
 		/**
@@ -1336,6 +1372,67 @@ const assignmentPromptBaseSchema = z
 	})
 	.strict();
 
+function validateClassifyOptionBankItems(
+	ctx: z.RefinementCtx,
+	optionBank: readonly string[],
+	pathPrefix: readonly (string | number)[],
+	checkDuplicates: boolean,
+) {
+	if (optionBank.length > CLASSIFY_COLUMN_MAX) {
+		ctx.addIssue({
+			code: "custom",
+			path: [...pathPrefix],
+			message: `classify supports at most ${CLASSIFY_COLUMN_MAX} columns`,
+		});
+	}
+	const seenTitles = new Map<string, number>();
+	for (const [index, raw] of optionBank.entries()) {
+		if (hasLeadingEmptyClassifyTitle(raw)) {
+			ctx.addIssue({
+				code: "custom",
+				path: [...pathPrefix, index],
+				message: "column title is required before example",
+			});
+			continue;
+		}
+		const col = parseClassifyColumn(raw, index);
+		if (!col.title) {
+			ctx.addIssue({
+				code: "custom",
+				path: [...pathPrefix, index],
+				message: "column title required",
+			});
+			continue;
+		}
+		if (col.title.length > CLASSIFY_TITLE_MAX) {
+			ctx.addIssue({
+				code: "custom",
+				path: [...pathPrefix, index],
+				message: `column title must be at most ${CLASSIFY_TITLE_MAX} characters`,
+			});
+		}
+		if (col.example.length > CLASSIFY_EXAMPLE_MAX) {
+			ctx.addIssue({
+				code: "custom",
+				path: [...pathPrefix, index],
+				message: `column example must be at most ${CLASSIFY_EXAMPLE_MAX} characters`,
+			});
+		}
+		if (checkDuplicates) {
+			const normalized = normalizeClassifyColumnTitle(col.title);
+			if (seenTitles.has(normalized)) {
+				ctx.addIssue({
+					code: "custom",
+					path: [...pathPrefix, index],
+					message: "duplicate classify column title",
+				});
+			} else {
+				seenTitles.set(normalized, index);
+			}
+		}
+	}
+}
+
 function validateQuestionChoices(
 	ctx: z.RefinementCtx,
 	questions: ReadonlyArray<{
@@ -1347,7 +1444,8 @@ function validateQuestionChoices(
 	allowExtendedBankChoices = false,
 ) {
 	for (const [index, question] of questions.entries()) {
-		const kind = answerKindByType[question.type ?? fallbackType] ?? null;
+		const effectiveType = question.type ?? fallbackType;
+		const kind = answerKindByType[effectiveType] ?? null;
 		if (!kind) continue;
 		const optsError = mcqOptionsIssue(kind, question.opts);
 		if (optsError) {
@@ -1357,9 +1455,10 @@ function validateQuestionChoices(
 				message: optsError,
 			});
 		}
-		const allowed = allowExtendedBankChoices
-			? extendedAnswerChoices(kind)
-			: effectiveAnswerChoices(kind, question.opts);
+		const allowed =
+			allowExtendedBankChoices && effectiveType !== CLASSIFY_TYPE
+				? extendedAnswerChoices(kind)
+				: effectiveAnswerChoices(kind, question.opts);
 		const validChoices =
 			kind === "mcq4" || kind === "mcq3"
 				? effectiveAnswerChoices(kind, question.opts)
@@ -1405,7 +1504,8 @@ export const assignmentPromptCreateSchema = assignmentPromptBaseSchema
 		} else if (!value.type || !partTypes.includes(value.type)) {
 			ctx.addIssue({ code: "custom", path: ["type"], message: "invalid type" });
 		}
-		// Đề trộn dạng: type riêng của câu phải thuộc catalog type của part.
+		// Đề trộn dạng: type riêng của câu phải thuộc catalog type của part,
+		// đồng thời cô lập hoàn toàn `classify` khỏi các dạng bài khác (AC-8).
 		for (const [index, question] of value.questions.entries()) {
 			if (question.type && !partTypes.includes(question.type)) {
 				ctx.addIssue({
@@ -1414,6 +1514,29 @@ export const assignmentPromptCreateSchema = assignmentPromptBaseSchema
 					message: "invalid type",
 				});
 			}
+			if (value.type === CLASSIFY_TYPE) {
+				if (question.type && question.type !== CLASSIFY_TYPE) {
+					ctx.addIssue({
+						code: "custom",
+						path: ["questions", index, "type"],
+						message: "classify prompts cannot mix with other question types",
+					});
+				}
+			} else if (question.type === CLASSIFY_TYPE) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["questions", index, "type"],
+					message: "classify questions require prompt type classify",
+				});
+			}
+		}
+		if (value.type === CLASSIFY_TYPE) {
+			validateClassifyOptionBankItems(
+				ctx,
+				value.optionBank,
+				["optionBank"],
+				value.status === "ready",
+			);
 		}
 		const auto =
 			value.skill === "reading" ||
@@ -1548,13 +1671,16 @@ export const assignmentPromptCreateSchema = assignmentPromptBaseSchema
 		}
 		if (auto && value.status === "ready") {
 			for (const [index, question] of value.questions.entries()) {
-				if (!question.stem.trim())
+				const effectiveType = question.type ?? value.type;
+				if (
+					!question.stem.trim() ||
+					(effectiveType === CLASSIFY_TYPE && isEmptyRichText(question.stem))
+				)
 					ctx.addIssue({
 						code: "custom",
 						path: ["questions", index, "stem"],
 						message: "stem required when ready",
 					});
-				const effectiveType = question.type ?? value.type;
 				if (
 					effectiveType === "gap" &&
 					question.stem.trim() &&
@@ -1630,13 +1756,26 @@ export const assignmentPromptCreateSchema = assignmentPromptBaseSchema
 					({ question }) =>
 						answerKindByType[question.type ?? value.type] === bankKind,
 				);
-			if (optionBank.length < 2 || optionBank.length < bankQuestions.length)
+			const isClassifyPrompt = value.type === CLASSIFY_TYPE;
+			const reuseAllowed =
+				isClassifyPrompt ||
+				(bankQuestions.length > 0 &&
+					bankQuestions.every(({ question }) =>
+						allowsOptionBankReuse(question.type ?? value.type),
+					));
+			if (
+				optionBank.length < CLASSIFY_COLUMN_MIN ||
+				optionBank.length > ASSIGNMENT_OPTION_BANK_MAX ||
+				(!reuseAllowed && optionBank.length < bankQuestions.length)
+			)
 				ctx.addIssue({
 					code: "custom",
 					path: ["optionBank"],
-					message: `bank must have 2–${ASSIGNMENT_OPTION_BANK_MAX} items and cover every bankable question`,
+					message: reuseAllowed
+						? `bank must have ${CLASSIFY_COLUMN_MIN}–${ASSIGNMENT_OPTION_BANK_MAX} items`
+						: `bank must have ${CLASSIFY_COLUMN_MIN}–${ASSIGNMENT_OPTION_BANK_MAX} items and cover every bankable question`,
 				});
-			if (bankQuestions.length > ASSIGNMENT_OPTION_BANK_MAX)
+			if (!reuseAllowed && bankQuestions.length > ASSIGNMENT_OPTION_BANK_MAX)
 				ctx.addIssue({
 					code: "custom",
 					path: ["questions"],
@@ -1653,7 +1792,22 @@ export const assignmentPromptCreateSchema = assignmentPromptBaseSchema
 						path: ["questions", index, "answer"],
 						message: "answer must be a label inside the option bank",
 					});
-				if ((question.type ?? value.type) === "sentend") {
+				const effectiveType = question.type ?? value.type;
+				if (effectiveType === CLASSIFY_TYPE && question.alts.trim()) {
+					const altsError = validateClassifyAlts(
+						question.answer,
+						question.alts,
+						optionBank.length,
+					);
+					if (altsError) {
+						ctx.addIssue({
+							code: "custom",
+							path: ["questions", index, "alts"],
+							message: altsError,
+						});
+					}
+				}
+				if (effectiveType === "sentend") {
 					// Formal-format rule: sentend uses each option exactly once;
 					// features and the other matching kinds may reuse labels.
 					if (used.has(question.answer))
@@ -1700,7 +1854,35 @@ export const assignmentPromptUpdateSchema = assignmentPromptBaseSchema
 				message: "invalid listening audioUrl",
 			});
 		if (value.questions) {
+			if (value.type !== undefined) {
+				for (const [index, question] of value.questions.entries()) {
+					if (value.type === CLASSIFY_TYPE) {
+						if (question.type && question.type !== CLASSIFY_TYPE) {
+							ctx.addIssue({
+								code: "custom",
+								path: ["questions", index, "type"],
+								message:
+									"classify prompts cannot mix with other question types",
+							});
+						}
+					} else if (question.type === CLASSIFY_TYPE) {
+						ctx.addIssue({
+							code: "custom",
+							path: ["questions", index, "type"],
+							message: "classify questions require prompt type classify",
+						});
+					}
+				}
+			}
 			validateQuestionChoices(ctx, value.questions, value.type ?? "");
+		}
+		if (value.type === CLASSIFY_TYPE && value.optionBank !== undefined) {
+			validateClassifyOptionBankItems(
+				ctx,
+				value.optionBank,
+				["optionBank"],
+				value.status === "ready",
+			);
 		}
 	});
 export type AssignmentPromptUpdate = z.infer<
@@ -4318,6 +4500,8 @@ export const quizAttemptItemSchema = z
 		verdict: z.enum(QUIZ_VERDICTS),
 		key: z.string(),
 		answer: z.string().nullable(),
+		/** Plain-text từ/cụm từ của câu `classify` — CHỈ phát cho câu classify để giữ `.strict()` ở attempt thường. */
+		stem: z.string().optional(),
 	})
 	.strict();
 export type QuizAttemptItem = z.infer<typeof quizAttemptItemSchema>;
@@ -4419,6 +4603,9 @@ export const quizAttemptDetailSchema = quizAttemptSummarySchema
 		transcript: z.string().optional(),
 		hasAudio: z.boolean().optional(),
 		writing: studentWritingSectionSchema.optional(),
+		/** Đóng băng cột phân loại (`classify`) — CHỈ phát khi attempt có câu `classify` để bảo toàn `.strict()`. */
+		optionBank: z.array(z.string()).optional(),
+		groups: z.array(studentQuizGroupSchema).optional(),
 		explanationStatus: z.enum(QUIZ_EXPLANATION_STATUSES).optional(),
 		questions: z.array(
 			studentQuizQuestionSchema
@@ -6659,7 +6846,7 @@ export const libraryQuestionGroupSchema = z
 		startIndex: z.number().int().min(0),
 		count: z.number().int().min(1).max(40),
 		optionBank: z
-			.array(z.string().trim().min(1).max(200))
+			.array(optionBankItemSchema)
 			.max(LIBRARY_OPTION_BANK_MAX)
 			.default([]),
 		answersInline: z.boolean().default(false),
@@ -6702,7 +6889,7 @@ const libraryExerciseCoreFields = {
 	transcript: richTextField(10000).default(""),
 	questions: z.array(assignmentQuestionSchema).max(40).default([]),
 	optionBank: z
-		.array(z.string().trim().min(1).max(200))
+		.array(optionBankItemSchema)
 		.max(LIBRARY_OPTION_BANK_MAX)
 		.default([]),
 	note: richTextField(2000).default(""),
@@ -6761,6 +6948,7 @@ function libraryExerciseOptionBankKindFor(
 		match_names: "letter",
 		matching: "letter",
 		sentend: "letter",
+		classify: "letter",
 	};
 	const requiredListening: Readonly<Record<string, "letter">> = {
 		match2: "letter",
@@ -6769,6 +6957,7 @@ function libraryExerciseOptionBankKindFor(
 		match_names: "letter",
 		features: "letter",
 		map: "letter",
+		classify: "letter",
 	};
 	if (skill === "reading" || skill === "listening") {
 		const requiredMap =
@@ -6883,13 +7072,16 @@ function validateLibraryExercise(
 	}
 	if (value.status === "ready") {
 		for (const [index, question] of value.questions.entries()) {
-			if (!question.stem.trim())
+			const effectiveType = question.type ?? value.type;
+			if (
+				!question.stem.trim() ||
+				(effectiveType === CLASSIFY_TYPE && isEmptyRichText(question.stem))
+			)
 				ctx.addIssue({
 					code: "custom",
 					path: ["questions", index, "stem"],
 					message: "stem required when ready",
 				});
-			const effectiveType = question.type ?? value.type;
 			if (
 				effectiveType === "gap" &&
 				question.stem.trim() &&
@@ -6960,6 +7152,7 @@ function validateLibraryExercise(
 		"map",
 		"summary",
 		"flow",
+		CLASSIFY_TYPE,
 	]);
 
 	if (hasRealGroups) {
@@ -7059,9 +7252,11 @@ function validateLibraryExercise(
 							message: optsError,
 						});
 					}
-					const allowed = allowExtended
-						? extendedAnswerChoices(kind)
-						: effectiveAnswerChoices(kind, question.opts);
+					const effectiveType = question.type ?? group.type;
+					const allowed =
+						allowExtended && effectiveType !== CLASSIFY_TYPE
+							? extendedAnswerChoices(kind)
+							: effectiveAnswerChoices(kind, question.opts);
 					const validChoices =
 						kind === "mcq4" || kind === "mcq3"
 							? effectiveAnswerChoices(kind, question.opts)
@@ -7111,6 +7306,14 @@ function validateLibraryExercise(
 				}
 			}
 
+			if (group.type === CLASSIFY_TYPE) {
+				validateClassifyOptionBankItems(
+					ctx,
+					group.optionBank,
+					["groups", gi, "optionBank"],
+					value.status === "ready",
+				);
+			}
 			if (!bankKind) {
 				if (group.optionBank.length > 0) {
 					ctx.addIssue({
@@ -7139,19 +7342,26 @@ function validateLibraryExercise(
 				const allowsBankReuse = bankQuestions.every(({ question }) =>
 					reusableTypes.has(question.type ?? group.type),
 				);
+				const isClassifyGroup = group.type === CLASSIFY_TYPE;
+				const maxBank = isClassifyGroup
+					? CLASSIFY_COLUMN_MAX
+					: LIBRARY_OPTION_BANK_MAX;
 				if (
-					group.optionBank.length < 2 ||
+					group.optionBank.length < CLASSIFY_COLUMN_MIN ||
+					group.optionBank.length > maxBank ||
 					(!allowsBankReuse && group.optionBank.length < bankQuestions.length)
 				) {
 					ctx.addIssue({
 						code: "custom",
 						path: ["groups", gi, "optionBank"],
 						message: allowsBankReuse
-							? `bank must have 2–${LIBRARY_OPTION_BANK_MAX} items`
-							: `bank must have 2–${LIBRARY_OPTION_BANK_MAX} items and cover every bankable question`,
+							? `bank must have ${CLASSIFY_COLUMN_MIN}–${maxBank} items`
+							: `bank must have ${CLASSIFY_COLUMN_MIN}–${maxBank} items and cover every bankable question`,
 					});
 				}
-				const labels = extendedAnswerChoices(bankKind);
+				const labels = isClassifyGroup
+					? ASSIGNMENT_ANSWER_CHOICES.letter
+					: extendedAnswerChoices(bankKind);
 				for (const { question, index } of bankQuestions) {
 					if (!question.answer.trim()) continue;
 					const labelIndex = labels.indexOf(question.answer as never);
@@ -7162,12 +7372,54 @@ function validateLibraryExercise(
 							message: "answer must be a label inside the option bank",
 						});
 					}
+					if (
+						(question.type ?? group.type) === CLASSIFY_TYPE &&
+						question.alts.trim()
+					) {
+						const altsError = validateClassifyAlts(
+							question.answer,
+							question.alts,
+							group.optionBank.length,
+						);
+						if (altsError) {
+							ctx.addIssue({
+								code: "custom",
+								path: ["questions", index, "alts"],
+								message: altsError,
+							});
+						}
+					}
 				}
 			}
 		}
 		return;
 	}
 
+	for (const [index, question] of value.questions.entries()) {
+		if (value.type === CLASSIFY_TYPE) {
+			if (question.type && question.type !== CLASSIFY_TYPE) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["questions", index, "type"],
+					message: "classify exercises cannot mix with other question types",
+				});
+			}
+		} else if (question.type === CLASSIFY_TYPE) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["questions", index, "type"],
+				message: "classify questions require exercise type classify",
+			});
+		}
+	}
+	if (value.type === CLASSIFY_TYPE) {
+		validateClassifyOptionBankItems(
+			ctx,
+			value.optionBank,
+			["optionBank"],
+			value.status === "ready",
+		);
+	}
 	validateQuestionChoices(
 		ctx,
 		value.questions,
@@ -7238,18 +7490,25 @@ function validateLibraryExercise(
 		const allowsBankReuse = bankQuestions.every(({ question }) =>
 			reusableTypes.has(question.type ?? value.type),
 		);
+		const isClassifyExercise = value.type === CLASSIFY_TYPE;
+		const maxBank = isClassifyExercise
+			? CLASSIFY_COLUMN_MAX
+			: LIBRARY_OPTION_BANK_MAX;
 		if (
-			value.optionBank.length < 2 ||
+			value.optionBank.length < CLASSIFY_COLUMN_MIN ||
+			value.optionBank.length > maxBank ||
 			(!allowsBankReuse && value.optionBank.length < bankQuestions.length)
 		)
 			ctx.addIssue({
 				code: "custom",
 				path: ["optionBank"],
 				message: allowsBankReuse
-					? `bank must have 2–${LIBRARY_OPTION_BANK_MAX} items`
-					: `bank must have 2–${LIBRARY_OPTION_BANK_MAX} items and cover every bankable question`,
+					? `bank must have ${CLASSIFY_COLUMN_MIN}–${maxBank} items`
+					: `bank must have ${CLASSIFY_COLUMN_MIN}–${maxBank} items and cover every bankable question`,
 			});
-		const labels = extendedAnswerChoices(bankKind);
+		const labels = isClassifyExercise
+			? ASSIGNMENT_ANSWER_CHOICES.letter
+			: extendedAnswerChoices(bankKind);
 		for (const { question, index } of bankQuestions) {
 			if (!question.answer.trim()) continue;
 			const labelIndex = labels.indexOf(question.answer as never);
@@ -7259,6 +7518,23 @@ function validateLibraryExercise(
 					path: ["questions", index, "answer"],
 					message: "answer must be a label inside the option bank",
 				});
+			if (
+				(question.type ?? value.type) === CLASSIFY_TYPE &&
+				question.alts.trim()
+			) {
+				const altsError = validateClassifyAlts(
+					question.answer,
+					question.alts,
+					value.optionBank.length,
+				);
+				if (altsError) {
+					ctx.addIssue({
+						code: "custom",
+						path: ["questions", index, "alts"],
+						message: altsError,
+					});
+				}
+			}
 		}
 	}
 }

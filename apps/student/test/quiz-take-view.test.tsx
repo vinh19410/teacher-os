@@ -2703,4 +2703,61 @@ describe("QuizTakeView — submit confirmation dialog (#981)", () => {
 			);
 		});
 	});
+
+	it("renders classify board with widened 960px main container and deterministic shuffleSeed", () => {
+		mockDetail = {
+			...mockDetail,
+			assignmentId: "a-cls-1",
+			skill: "listening",
+			part: "s1",
+			type: "classify",
+			band: "6.5",
+			intro: "<p>Sort words by vowel sound</p>",
+			prompt: "",
+			passage: "",
+			cueTopic: "",
+			cuePoints: "",
+			audioName: "",
+			hasAudio: false,
+			imageUrl: "",
+			optionBank: ["/eɪ/\tplace", "/ɒ/\thot"],
+			questions: [
+				{ stem: "say", opts: null, type: "classify", pin: null },
+				{ stem: "top", opts: null, type: "classify", pin: null },
+			],
+			attempt: {
+				id: "att-cls-1",
+				status: "in_progress",
+				startedAt: "2026-12-01T00:00:00.000Z",
+				answers: {},
+				media: null,
+			},
+		};
+		const qc = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		const { container } = render(
+			<QueryClientProvider client={qc}>
+				<QuizTakeView
+					source={{ kind: "assignment", id: "a-cls-1" }}
+					serverAnswers={{}}
+				/>
+			</QueryClientProvider>,
+		);
+
+		const main = container.querySelector("main");
+		expect(main?.className).toContain("max-w-[960px]");
+		expect(screen.getByTestId("classify-board")).toBeTruthy();
+		expect(screen.getByTestId("classify-col-header-A").textContent).toBe(
+			"/eɪ/",
+		);
+		expect(screen.getByTestId("classify-col-example-A").textContent).toContain(
+			"place",
+		);
+		expect(screen.getByTestId("classify-col-example-A").textContent).toContain(
+			"Ví dụ",
+		);
+		expect(screen.getByTestId("classify-col-header-B").textContent).toBe("/ɒ/");
+		expect(container.textContent).not.toContain("\t");
+	});
 });

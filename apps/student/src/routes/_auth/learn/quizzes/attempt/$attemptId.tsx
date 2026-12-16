@@ -286,6 +286,7 @@ export function AttemptSummaryBody({
 					correctCount: summary.correctCount,
 					totalCount: summary.totalCount,
 					isShadowing: summary.type === "shadowing",
+					isClassify: summary.type === "classify",
 					classType: summary.classType,
 				})
 			: null;

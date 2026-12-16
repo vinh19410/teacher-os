@@ -3,6 +3,10 @@ import {
 	extendedAnswerChoices,
 } from "@teacher-os/api/contracts";
 import {
+	CLASSIFY_COLUMN_MAX,
+	CLASSIFY_TYPE,
+} from "@teacher-os/api/lib/classify";
+import {
 	kindOf,
 	OPTION_BANK_MAX,
 	type QuestionItem,
@@ -62,6 +66,16 @@ export function applyBulkKeyPaste(
 			effectiveType === "summary" && bankSize > 0
 				? "letter"
 				: kindOf(effectiveType);
+		if (effectiveType === CLASSIFY_TYPE) {
+			const classifyLimit = Math.min(
+				bankSize > 0 ? bankSize : CLASSIFY_COLUMN_MAX,
+				CLASSIFY_COLUMN_MAX,
+			);
+			return {
+				kind,
+				choices: extendedAnswerChoices("letter").slice(0, classifyLimit),
+			};
+		}
 		if (kind === "letter" || kind === "roman") {
 			return {
 				kind,
@@ -130,10 +144,8 @@ export function applyBulkKeyPaste(
 		}
 
 		const target = next[index];
-		const { kind, choices } = choicesForType(
-			target?.type ?? typeId,
-			target?.opts,
-		);
+		const effectiveType = target?.type ?? typeId;
+		const { kind, choices } = choicesForType(effectiveType, target?.opts);
 		if (kind === "text") {
 			next[index] = {
 				...target,
@@ -154,7 +166,40 @@ export function applyBulkKeyPaste(
 				});
 				continue;
 			}
-			next[index] = { ...target, answer: canonical };
+			if (effectiveType === CLASSIFY_TYPE && segments.length > 1) {
+				const altTokens: string[] = [];
+				const seenAlts = new Set<string>();
+				let altError: string | null = null;
+				for (const rawAlt of segments.slice(1)) {
+					const canonicalAlt = choices?.find(
+						(choice) => choice.toLowerCase() === rawAlt.toLowerCase(),
+					);
+					if (!canonicalAlt) {
+						altError = `Q${number}: “${rawAlt}” không thuộc bộ đáp án (${choices?.join(", ")}).`;
+						break;
+					}
+					if (canonicalAlt !== canonical && !seenAlts.has(canonicalAlt)) {
+						seenAlts.add(canonicalAlt);
+						altTokens.push(canonicalAlt);
+					}
+				}
+				if (altError) {
+					errors.push({
+						line: lineNumber,
+						raw: line,
+						reason: "invalid-choice",
+						message: altError,
+					});
+					continue;
+				}
+				next[index] = {
+					...target,
+					answer: canonical,
+					alts: altTokens.join(" / "),
+				};
+			} else {
+				next[index] = { ...target, answer: canonical };
+			}
 		}
 		// Mark only lines that actually applied — an errored line for Qn must
 		// not block a later valid line for the same number (review #6).

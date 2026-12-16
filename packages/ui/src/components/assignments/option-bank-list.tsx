@@ -2,6 +2,10 @@ import {
 	type ASSIGNMENT_ANSWER_CHOICES,
 	extendedAnswerChoices,
 } from "@teacher-os/api/contracts";
+import {
+	CLASSIFY_EXAMPLE_DELIMITER,
+	classifyColumnTitle,
+} from "@teacher-os/api/lib/classify";
 
 /** Label kinds with positional bank labels (`text` rows carry none). */
 export type OptionBankKind = keyof typeof ASSIGNMENT_ANSWER_CHOICES | "text";
@@ -51,7 +55,9 @@ export function OptionBankList({
 						<span className="font-medium font-mono">
 							{bankLabel(kind, index)}
 						</span>{" "}
-						{row}
+						{row.includes(CLASSIFY_EXAMPLE_DELIMITER)
+							? classifyColumnTitle(row)
+							: row}
 					</li>
 				))}
 			</ol>

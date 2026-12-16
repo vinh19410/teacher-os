@@ -61,6 +61,8 @@ export const quizAttempt = sqliteTable(
 		mode: text("mode").notNull().default("assignment"),
 		status: text("status").notNull().default("in_progress"), // "in_progress" | "submitted"
 		questionsSnapshot: text("questions_snapshot").notNull(),
+		/** Bản chụp đóng băng optionBank + groups tại lúc start attempt (JSON `QuizOptionBankSnapshot`); null cho attempt cũ hoặc đề không dùng optionBank. */
+		optionBankSnapshot: text("option_bank_snapshot"),
 		answers: text("answers").notNull().default("{}"),
 		essay: text("essay").notNull().default(""),
 		mediaKey: text("media_key"),

@@ -305,6 +305,7 @@ describe("QUIZ_TYPE_DISPLAY — shared display metadata", () => {
 			...Object.keys(answerKindByType),
 			...ASSIGNMENT_OPTION_BANK_TYPES.reading,
 			...ASSIGNMENT_OPTION_BANK_TYPES.listening,
+			...ASSIGNMENT_OPTION_BANK_TYPES.grammar,
 			...ASSIGNMENT_OPTION_BANK_TYPES.vocabulary,
 			...LIBRARY_READING_TYPES,
 			"gap",

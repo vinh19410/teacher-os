@@ -2,6 +2,7 @@ import type {
 	QuizVerdict,
 	TeacherAutoSubmission,
 } from "@teacher-os/api/contracts";
+import { isClassifyQuiz } from "@teacher-os/api/lib/classify";
 import { estimateObjectiveIeltsBand } from "@teacher-os/api/lib/ielts-band";
 import { buildQuizPartsFromGroups } from "@teacher-os/api/lib/quiz-parts";
 import {
@@ -341,11 +342,16 @@ export function AutoSubmissionView({
 		);
 	}
 
+	const isClassify = isClassifyQuiz(
+		submission.questions,
+		submission.detail.type,
+	);
 	const ieltsBand = estimateObjectiveIeltsBand({
 		skill: submission.detail.skill,
 		correctCount: submission.correctCount,
 		totalCount: submission.totalCount,
 		isShadowing,
+		isClassify,
 		classType: submission.classType,
 	});
 
@@ -393,6 +399,8 @@ export function AutoSubmissionView({
 						onSelectEvidenceQuestion={handleSelectEvidenceQuestion}
 						passageEvidenceTargets={passageTargets}
 						transcriptEvidenceTargets={transcriptTargets}
+						shuffleSeed={submission.attemptId}
+						perspective="teacher"
 					/>
 				</Card>
 				<div className="overflow-hidden rounded-xl border bg-card [&>footer]:static [&>footer]:border-t-0">

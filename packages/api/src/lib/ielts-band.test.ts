@@ -542,6 +542,23 @@ describe("estimateObjectiveIeltsBand — quy đổi Reading/Listening sang Band 
 		expect(
 			estimateObjectiveIeltsBand({
 				skill: "reading",
+				correctCount: 8,
+				totalCount: 10,
+				isClassify: true,
+			}),
+		).toBeNull();
+		expect(
+			estimateObjectiveIeltsBand({
+				skill: "listening",
+				correctCount: 10,
+				totalCount: 10,
+				isClassify: true,
+			}),
+		).toBeNull();
+
+		expect(
+			estimateObjectiveIeltsBand({
+				skill: "reading",
 				correctCount: 11,
 				totalCount: 13,
 				classType: "communication",
