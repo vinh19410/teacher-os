@@ -236,7 +236,12 @@ export function AttemptSummaryBody({
 					</p>
 				)}
 				{grade ? (
-					<AttemptGradeCard grade={grade} skill="speaking" part={part} />
+					<AttemptGradeCard
+						grade={grade}
+						skill="speaking"
+						part={part}
+						attemptId={attemptId}
+					/>
 				) : (
 					<p className="mt-3 text-muted-foreground text-sm">
 						Giáo viên sẽ chấm bài nói của bạn.
@@ -373,6 +378,7 @@ export function AttemptSummaryBody({
 						<AttemptGradeCard
 							grade={grade}
 							part={part}
+							attemptId={attemptId}
 							scrollable
 							skill="writing"
 							className="app:sticky app:top-20 min-w-0"
@@ -387,7 +393,12 @@ export function AttemptSummaryBody({
 				{quizSection}
 				{essayFrame}
 				{grade ? (
-					<AttemptGradeCard grade={grade} skill="writing" part={part} />
+					<AttemptGradeCard
+						grade={grade}
+						skill="writing"
+						part={part}
+						attemptId={attemptId}
+					/>
 				) : (
 					<p className="mt-3 text-muted-foreground text-sm">
 						Giáo viên sẽ chấm bài viết của bạn.

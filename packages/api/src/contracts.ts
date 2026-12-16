@@ -11,6 +11,7 @@ import {
 	parseClassifyColumn,
 	validateClassifyAlts,
 } from "./lib/classify";
+import { GRADING_FEEDBACK_AUDIO_MAX_DURATION_SEC } from "./lib/feedback-audio";
 import {
 	AUTO_GRADABLE_SKILLS,
 	GRADING_SCALES,
@@ -47,6 +48,11 @@ import {
 import { isEmptyRichText, richTextField } from "./rich-text";
 
 export * from "./event-contracts";
+export {
+	GRADING_FEEDBACK_AUDIO_MAX_BYTES,
+	GRADING_FEEDBACK_AUDIO_MAX_DURATION_SEC,
+	GRADING_FEEDBACK_AUDIO_MIN_DURATION_SEC,
+} from "./lib/feedback-audio";
 export { GRADING_SCALES, type GradingScale } from "./lib/ielts-band";
 export {
 	ASSIGNMENT_WORD_BANK_ITEM_MAX,
@@ -3747,6 +3753,61 @@ export const speakingCommunicationScoresSchema = z
 		pronunciation: communicationScoreSchema,
 	})
 	.strict();
+export const GRADING_FEEDBACK_AUDIO_ERROR_CODES = {
+	MEDIA_STORAGE_UNAVAILABLE: "MEDIA_STORAGE_UNAVAILABLE",
+	AUDIO_TOO_LARGE: "AUDIO_TOO_LARGE",
+	AUDIO_TOO_SHORT: "AUDIO_TOO_SHORT",
+	AUDIO_TOO_LONG: "AUDIO_TOO_LONG",
+	INVALID_AUDIO_DURATION: "INVALID_AUDIO_DURATION",
+	UNSUPPORTED_AUDIO_TYPE: "UNSUPPORTED_AUDIO_TYPE",
+	SIZE_MISMATCH: "SIZE_MISMATCH",
+	FEEDBACK_AUDIO_CONFLICT: "FEEDBACK_AUDIO_CONFLICT",
+	FEEDBACK_AUDIO_LOCKED_PUBLISHED: "FEEDBACK_AUDIO_LOCKED_PUBLISHED",
+	FEEDBACK_AUDIO_DRAFT_NOT_FOUND: "FEEDBACK_AUDIO_DRAFT_NOT_FOUND",
+} as const;
+export type GradingFeedbackAudioErrorCode =
+	(typeof GRADING_FEEDBACK_AUDIO_ERROR_CODES)[keyof typeof GRADING_FEEDBACK_AUDIO_ERROR_CODES];
+
+export const gradingFeedbackAudioSchema = z
+	.object({
+		type: z.string(),
+		size: z.number().int().min(0),
+		durationSec: z
+			.number()
+			.int()
+			.min(0)
+			.max(GRADING_FEEDBACK_AUDIO_MAX_DURATION_SEC)
+			.nullable(),
+		/** ISO datetime lần tải bản ghi lên server. */
+		uploadedAt: z.string(),
+	})
+	.strict();
+export type GradingFeedbackAudio = z.infer<typeof gradingFeedbackAudioSchema>;
+
+export const gradingFeedbackAudioDraftViewSchema = z
+	.object({
+		action: z.enum(["replace", "delete"]),
+		audio: gradingFeedbackAudioSchema.nullable(),
+		version: z.number().int().min(1),
+		updatedAt: z.string(),
+	})
+	.strict();
+export type GradingFeedbackAudioDraftView = z.infer<
+	typeof gradingFeedbackAudioDraftViewSchema
+>;
+
+export const gradingFeedbackAudioUploadResponseSchema = z
+	.object({
+		draft: gradingFeedbackAudioDraftViewSchema,
+	})
+	.strict();
+
+export const gradingFeedbackAudioDeleteResponseSchema = z
+	.object({
+		draft: gradingFeedbackAudioDraftViewSchema.nullable(),
+	})
+	.strict();
+
 /** POST /api/grading/:attemptId/grade — scores validate theo skill ở server. */
 export const quizGradeInputSchema = z
 	.object({
@@ -3756,6 +3817,8 @@ export const quizGradeInputSchema = z
 		 * có draft AI (thiếu → 409 E-011); bài chấm tay cũ không draft thì bỏ
 		 * qua. Đặt ở đây thay vì schema riêng để giữ shape POST /grade. */
 		version: z.number().int().min(1).optional(),
+		feedbackAudioAction: z.enum(["keep", "commit_draft", "delete"]).optional(),
+		feedbackAudioVersion: z.number().int().min(1).nullable().optional(),
 	})
 	.strict();
 export type QuizGradeInput = z.infer<typeof quizGradeInputSchema>;
@@ -3769,6 +3832,8 @@ export const quizAttemptGradeSchema = z
 		gradedAt: z.string(),
 		/** Thang chấm ("ielts" | "communication_100"); optional khi là IELTS để giữ nguyên wire cũ. */
 		scale: gradingScaleSchema.optional(),
+		/** Bản ghi âm nhận xét giáo viên đã công bố; optional để giữ tương thích ngược wire cũ. */
+		feedbackAudio: gradingFeedbackAudioSchema.optional(),
 	})
 	.strict();
 export type QuizAttemptGrade = z.infer<typeof quizAttemptGradeSchema>;
@@ -4245,6 +4310,8 @@ export const teacherSubmissionSchema = z
 		speakingAnalysis: speakingTranscriptAnalysisViewSchema
 			.nullable()
 			.optional(),
+		/** Bản ghi âm nhận xét đang ở staging/nháp; chỉ serialize khi bài chưa publish và có dòng staging. */
+		feedbackAudioDraft: gradingFeedbackAudioDraftViewSchema.optional(),
 	})
 	.strict();
 export type TeacherSubmission = z.infer<typeof teacherSubmissionSchema>;

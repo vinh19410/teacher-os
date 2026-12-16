@@ -407,9 +407,11 @@ export function buildApp(deps: AppDeps) {
 	// `secureHeaders` và ghi SAU `await next()` vì `secureHeaders` ghi đè cuối.
 	for (const path of [
 		"/api/student/attempts/:attemptId/media",
+		"/api/student/attempts/:attemptId/feedback-audio",
 		"/api/student/assignments/:assignmentId/audio",
 		"/api/student/practice/:testId/audio",
 		"/api/grading/:attemptId/media",
+		"/api/grading/:attemptId/feedback-audio",
 		"/api/grading/:attemptId/audio",
 		"/api/placement-test/audio/:id",
 		"/api/student/placement-test/audio/:id",
@@ -489,6 +491,7 @@ export function buildApp(deps: AppDeps) {
 			"X-Upload-Token",
 			"X-Media-Filename",
 			"X-Speaking-Duration",
+			"X-Audio-Duration",
 		],
 		exposeHeaders: [
 			"Accept-Ranges",

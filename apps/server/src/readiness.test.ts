@@ -97,6 +97,8 @@ describe("/readyz", () => {
 		expect(names).toContain("class_assignment_due_idx");
 		expect(names).toContain("teacher_notification");
 		expect(names).toContain("teacher_notification_org_read_created_idx");
+		expect(names).toContain("grading_feedback_audio_draft");
+		expect(names).toContain("grading_feedback_audio_draft_org_idx");
 	});
 
 	test("GET / stays a plain liveness probe", async () => {
@@ -170,6 +172,30 @@ describe("/readyz", () => {
 		const res = await callReadyz(t.app);
 		expect(res.status).toBe(503);
 		expect(await res.text()).toBe('{"ok":false}');
+	});
+
+	test("grading_feedback_audio_draft table, index, or quiz_attempt.feedback_audio_key absent is not ready", async () => {
+		const missingIdx = await createReadinessApp();
+		await missingIdx.db.run(
+			sql`DROP INDEX grading_feedback_audio_draft_org_idx`,
+		);
+		const resIdx = await callReadyz(missingIdx.app);
+		expect(resIdx.status).toBe(503);
+		expect(await resIdx.text()).toBe('{"ok":false}');
+
+		const missingTable = await createReadinessApp();
+		await missingTable.db.run(sql`DROP TABLE grading_feedback_audio_draft`);
+		const resTable = await callReadyz(missingTable.app);
+		expect(resTable.status).toBe(503);
+		expect(await resTable.text()).toBe('{"ok":false}');
+
+		const missingCol = await createReadinessApp();
+		await missingCol.db.run(
+			sql`ALTER TABLE quiz_attempt DROP COLUMN feedback_audio_key`,
+		);
+		const resCol = await callReadyz(missingCol.app);
+		expect(resCol.status).toBe(503);
+		expect(await resCol.text()).toBe('{"ok":false}');
 	});
 
 	test("notification_record.queued_at column absent reduces PROBE_QUERY column count and is not ready", async () => {
