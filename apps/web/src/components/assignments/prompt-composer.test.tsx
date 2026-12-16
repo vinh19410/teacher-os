@@ -1,5 +1,29 @@
+// @vitest-environment jsdom
+
+import {
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const uploadAudioMock = vi.fn();
+vi.mock("@/lib/repos/assignment-audio", async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import("@/lib/repos/assignment-audio")>();
+	return {
+		...actual,
+		uploadAssignmentAudio: (...args: unknown[]) => uploadAudioMock(...args),
+	};
+});
+
+afterEach(() => {
+	cleanup();
+	uploadAudioMock.mockReset();
+});
 
 import { emptyComposer } from "./assignment-presets";
 import { PromptComposer } from "./prompt-composer";
@@ -325,5 +349,139 @@ describe("PromptComposer — reading passage illustration input", () => {
 		expect(listeningHtml).not.toContain(
 			'data-testid="composer-reading-illustration-section"',
 		);
+	});
+
+	it("uploads Listening audio via composer-audio-input and calls onFieldChange with audioFileId + audioName", async () => {
+		const fileId = "123e4567-e89b-12d3-a456-426614174000.mp3";
+		uploadAudioMock.mockImplementation(
+			async (
+				file: File,
+				options?: { onProgress?: (percent: number) => void },
+			) => {
+				options?.onProgress?.(60);
+				return {
+					audioFileId: fileId,
+					audioName: file.name,
+					contentType: "audio/mpeg",
+					sizeBytes: file.size,
+				};
+			},
+		);
+		const onFieldChange = vi.fn();
+
+		render(
+			<PromptComposer
+				value={{
+					skill: "listening",
+					part: "s1",
+					type: "form",
+					band: "6.5",
+					...emptyComposer("listening", "form"),
+					title: "Listening upload test",
+				}}
+				showErrors={false}
+				status="ready"
+				onFieldChange={onFieldChange}
+			/>,
+		);
+
+		const input = screen.getByTestId(
+			"composer-audio-input",
+		) as HTMLInputElement;
+		const file = new File(["ID3"], "section1-real.mp3", { type: "audio/mpeg" });
+		fireEvent.change(input, { target: { files: [file] } });
+
+		await waitFor(() => {
+			expect(onFieldChange).toHaveBeenCalledWith({
+				audioFileId: fileId,
+				audioName: "section1-real.mp3",
+			});
+		});
+	});
+
+	it("renders composer-listening-audio-player for uploaded audioFileId and for savedPromptId + hasSavedAudio", () => {
+		const tempHtml = renderToStaticMarkup(
+			<PromptComposer
+				value={{
+					skill: "listening",
+					part: "s1",
+					type: "form",
+					band: "6.5",
+					...emptyComposer("listening", "form"),
+					title: "Temp audio",
+					audioFileId: "123e4567-e89b-12d3-a456-426614174000.mp3",
+					audioName: "temp.mp3",
+				}}
+				showErrors={false}
+				status="ready"
+				onFieldChange={vi.fn()}
+			/>,
+		);
+		expect(tempHtml).toContain('data-testid="composer-listening-audio-player"');
+		expect(tempHtml).toContain(
+			"/api/assignments/audio/123e4567-e89b-12d3-a456-426614174000.mp3",
+		);
+		expect(tempHtml).not.toContain(
+			'data-testid="composer-missing-audio-warning"',
+		);
+
+		const savedHtml = renderToStaticMarkup(
+			<PromptComposer
+				value={{
+					skill: "listening",
+					part: "s1",
+					type: "form",
+					band: "6.5",
+					...emptyComposer("listening", "form"),
+					title: "Saved audio",
+					audioName: "saved.mp3",
+					hasSavedAudio: true,
+					savedPromptId: "prompt-listen-1",
+				}}
+				showErrors={false}
+				status="ready"
+				onFieldChange={vi.fn()}
+			/>,
+		);
+		expect(savedHtml).toContain(
+			'data-testid="composer-listening-audio-player"',
+		);
+		expect(savedHtml).toContain(
+			"/api/assignments/prompts/prompt-listen-1/audio",
+		);
+	});
+
+	it("renders composer-missing-audio-warning when audioName exists without real audio and clears fields on Gỡ file", () => {
+		const onFieldChange = vi.fn();
+
+		render(
+			<PromptComposer
+				value={{
+					skill: "listening",
+					part: "s1",
+					type: "form",
+					band: "6.5",
+					...emptyComposer("listening", "form"),
+					title: "Broken legacy",
+					audioName: "missing.mp3",
+					hasSavedAudio: false,
+				}}
+				showErrors={false}
+				status="ready"
+				onFieldChange={onFieldChange}
+			/>,
+		);
+
+		expect(
+			screen.getByTestId("composer-missing-audio-warning").textContent,
+		).toContain("chưa có file âm thanh trên hệ thống");
+		expect(screen.queryByTestId("composer-listening-audio-player")).toBeNull();
+
+		fireEvent.click(screen.getByRole("button", { name: "Gỡ file" }));
+		expect(onFieldChange).toHaveBeenCalledWith({
+			audioFileId: null,
+			audioName: "",
+			hasSavedAudio: false,
+		});
 	});
 });

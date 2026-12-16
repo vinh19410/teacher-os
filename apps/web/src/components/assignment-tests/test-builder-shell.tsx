@@ -37,6 +37,7 @@ import {
 	structuralChangeLosesContent,
 	wordBankIssue,
 } from "@/components/assignments/composer-transitions";
+import { hasComposerListeningAudio } from "@/components/assignments/new-assignment-helpers";
 import {
 	type ComposerValue,
 	PromptComposer,
@@ -179,6 +180,7 @@ export function TestBuilderShell({
 	const [answersOpen, setAnswersOpen] = useState(false);
 	const [answersKeyText, setAnswersKeyText] = useState("");
 	const [showComposerErrors, setShowComposerErrors] = useState(false);
+	const [composerAudioUploading, setComposerAudioUploading] = useState(false);
 	const [savedNotice, setSavedNotice] = useState<string | null>(null);
 
 	const slots = useMemo(() => {
@@ -435,6 +437,7 @@ export function TestBuilderShell({
 	function closeComposer() {
 		setComposer(null);
 		setShowComposerErrors(false);
+		setComposerAudioUploading(false);
 	}
 
 	function handleComposerFieldChange(patch: Partial<ComposerValue>) {
@@ -472,7 +475,7 @@ export function TestBuilderShell({
 		: false;
 
 	async function handleComposerSave() {
-		if (!composer || !composerCanSave) {
+		if (!composer || !composerCanSave || composerAudioUploading) {
 			setShowComposerErrors(true);
 			return;
 		}
@@ -768,6 +771,7 @@ export function TestBuilderShell({
 							showErrors={showComposerErrors}
 							status={composer.status}
 							lockPart
+							onAudioUploadingChange={setComposerAudioUploading}
 							onFieldChange={handleComposerFieldChange}
 						/>
 						<div className="flex flex-wrap items-center justify-between gap-3 border-border border-t pt-3">
@@ -798,14 +802,18 @@ export function TestBuilderShell({
 								</Button>
 								<Button
 									type="button"
-									disabled={!composerCanSave || submit.saving}
+									disabled={
+										!composerCanSave || submit.saving || composerAudioUploading
+									}
 									onClick={() => void handleComposerSave()}
 								>
-									{submit.saving
-										? "Đang lưu…"
-										: composer.promptId
-											? "Cập nhật đề"
-											: "Lưu vào ngân hàng"}
+									{composerAudioUploading
+										? "Đang tải file nghe…"
+										: submit.saving
+											? "Đang lưu…"
+											: composer.promptId
+												? "Cập nhật đề"
+												: "Lưu vào ngân hàng"}
 								</Button>
 							</div>
 						</div>
@@ -915,9 +923,9 @@ function composerFieldErrors(
 	if (
 		value.skill === "listening" &&
 		status === "ready" &&
-		!value.audioName.trim()
+		!hasComposerListeningAudio(value)
 	)
-		errors.audioName = "Đính file nghe (MP3 hoặc WAV).";
+		errors.audioName = "Đính file nghe (MP3, WAV, M4A…).";
 	const trimmedImageUrl = value.imageUrl.trim();
 	if (isImageBased(value.skill, value.type)) {
 		if (trimmedImageUrl && !isExternalAssignmentImageUrl(trimmedImageUrl))
@@ -984,6 +992,7 @@ interface ComposerPromptPayload {
 	cueTopic: string;
 	cuePoints: string;
 	audioName: string;
+	audioFileId?: string | null;
 	imageUrl: string;
 	questions: QuestionItem[];
 	optionBank: string[];
@@ -1012,6 +1021,11 @@ function composerToPromptPayload(
 		cueTopic: value.cueTopic.trim(),
 		cuePoints: value.cuePoints,
 		audioName: value.audioName.trim(),
+		...(value.skill === "listening" &&
+		typeof value.audioFileId === "string" &&
+		value.audioFileId.length > 0
+			? { audioFileId: value.audioFileId }
+			: {}),
 		imageUrl: value.imageUrl.trim(),
 		questions: value.items,
 		optionBank: value.optionBank,
@@ -1064,8 +1078,22 @@ function composerUpdatePromptPayload(
 		payload.cueTopic = full.cueTopic;
 	if (!sameText(value.cuePoints, baseline.cuePoints))
 		payload.cuePoints = full.cuePoints;
-	if (!sameText(value.audioName, baseline.audioName))
+	if (value.skill === "listening") {
+		if (typeof value.audioFileId === "string" && value.audioFileId.length > 0) {
+			payload.audioFileId = value.audioFileId;
+			payload.audioName = full.audioName;
+		} else if (
+			value.audioFileId === null &&
+			(baseline.hasSavedAudio || baseline.audioName.trim().length > 0)
+		) {
+			payload.audioFileId = null;
+			payload.audioName = "";
+		} else if (!sameText(value.audioName, baseline.audioName)) {
+			payload.audioName = full.audioName;
+		}
+	} else if (!sameText(value.audioName, baseline.audioName)) {
 		payload.audioName = full.audioName;
+	}
 	if (!sameText(value.imageUrl, baseline.imageUrl))
 		payload.imageUrl = full.imageUrl;
 	if (!sameText(value.note, baseline.note)) payload.note = full.note;

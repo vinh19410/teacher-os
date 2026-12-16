@@ -1097,6 +1097,32 @@ export const ASSIGNMENT_IMAGE_UPLOAD_MIME: Readonly<
 	"image/webp": "webp",
 };
 
+export const ASSIGNMENT_AUDIO_R2_PREFIX = "assignment-audio/";
+export const ASSIGNMENT_AUDIO_FILE_ID_RE =
+	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(mp3|m4a|aac|wav|webm|ogg)$/i;
+
+export function isValidAssignmentAudioFileId(id: string): boolean {
+	return ASSIGNMENT_AUDIO_FILE_ID_RE.test(id);
+}
+
+export const assignmentAudioFileIdSchema = z
+	.string()
+	.trim()
+	.regex(ASSIGNMENT_AUDIO_FILE_ID_RE, "invalid audioFileId");
+
+export function buildAssignmentAudioKey(orgId: string, fileId: string): string {
+	return `${ASSIGNMENT_AUDIO_R2_PREFIX}${orgId}/${fileId}`;
+}
+
+export function isManagedAssignmentAudioKey(
+	key: string | null | undefined,
+): boolean {
+	const trimmed = key?.trim() ?? "";
+	return (
+		trimmed.startsWith(ASSIGNMENT_AUDIO_R2_PREFIX) && !trimmed.includes("..")
+	);
+}
+
 export function isExternalAssignmentImageUrl(value: string): boolean {
 	const trimmed = value.trim();
 	return (
@@ -1278,6 +1304,7 @@ const assignmentPromptBaseSchema = z
 		cuePoints: z.string().max(2000),
 		audioName: z.string().trim().max(200),
 		audioUrl: z.string().trim().max(500).optional(),
+		audioFileId: assignmentAudioFileIdSchema.nullable().optional(),
 		imageUrl: z.string().trim().max(500).default(""),
 		questions: z.array(assignmentQuestionSchema).max(40),
 		/**
@@ -1347,8 +1374,12 @@ function validateQuestionChoices(
 	}
 }
 
-export const assignmentPromptCreateSchema =
-	assignmentPromptBaseSchema.superRefine((value, ctx) => {
+export const assignmentPromptCreateSchema = assignmentPromptBaseSchema
+	.extend({
+		copyAudioFromPromptId: z.string().trim().min(1).max(128).optional(),
+	})
+	.strict()
+	.superRefine((value, ctx) => {
 		const config = ASSIGNMENT_PART_TYPES[value.skill];
 		if (!config.parts.includes(value.part)) {
 			ctx.addIssue({ code: "custom", path: ["part"], message: "invalid part" });
@@ -1434,11 +1465,12 @@ export const assignmentPromptCreateSchema =
 					path: ["questions"],
 					message: "question stem required",
 				});
-			if (
-				value.status === "ready" &&
-				!value.audioName.trim() &&
-				!(value.audioUrl ?? "").trim()
-			)
+			const hasRealAudio = Boolean(
+				value.audioFileId ||
+					(value.audioUrl ?? "").trim() ||
+					value.copyAudioFromPromptId,
+			);
+			if (value.status === "ready" && !hasRealAudio)
 				ctx.addIssue({
 					code: "custom",
 					path: ["audioName"],
@@ -1499,6 +1531,20 @@ export const assignmentPromptCreateSchema =
 					message: "invalid listening audioUrl",
 				});
 			}
+		}
+		if (value.audioFileId != null && value.skill !== "listening") {
+			ctx.addIssue({
+				code: "custom",
+				path: ["audioFileId"],
+				message: "audioFileId only applies to listening prompts",
+			});
+		}
+		if (value.copyAudioFromPromptId && value.skill !== "listening") {
+			ctx.addIssue({
+				code: "custom",
+				path: ["copyAudioFromPromptId"],
+				message: "copyAudioFromPromptId only applies to listening prompts",
+			});
 		}
 		if (auto && value.status === "ready") {
 			for (const [index, question] of value.questions.entries()) {
@@ -1674,6 +1720,10 @@ export const ASSIGNMENT_PROMPT_ERROR_CODES = {
 	DELETE_NOT_DRAFT: "PROMPT_DELETE_NOT_DRAFT",
 	/** Đề đang được tham chiếu ở lớp học, bộ đề thi hoặc bộ đề tự học. */
 	DELETE_REFERENCED: "PROMPT_DELETE_REFERENCED",
+	/** File nghe upload không hợp lệ hoặc không còn tồn tại trong kho lưu trữ. */
+	INVALID_AUDIO_FILE: "INVALID_AUDIO_FILE",
+	/** Kho lưu trữ file nghe tạm thời chưa sẵn sàng. */
+	AUDIO_STORAGE_UNAVAILABLE: "AUDIO_STORAGE_UNAVAILABLE",
 } as const;
 export type AssignmentPromptErrorCode =
 	(typeof ASSIGNMENT_PROMPT_ERROR_CODES)[keyof typeof ASSIGNMENT_PROMPT_ERROR_CODES];
@@ -2516,6 +2566,7 @@ export interface KernelAssignmentPromptRow {
 	cuePoints: string;
 	audioName: string;
 	audioUrl?: string;
+	hasAudio?: boolean;
 	imageUrl: string;
 	questions: AssignmentQuestion[];
 	/** Phase-02 FR7 — structured option bank (labeled choice list). */

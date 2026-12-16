@@ -1154,8 +1154,13 @@ export function QuizPaper({
 						/>
 					) : audioLoading || detail.hasAudio ? (
 						<p className="text-muted-foreground text-sm">Đang tải file nghe…</p>
+					) : detail.audioName.trim() ? (
+						<p role="alert" className="text-foreground text-sm">
+							🔊 {detail.audioName.trim()} — File nghe chưa có trên hệ thống,
+							vui lòng báo giáo viên kiểm tra lại đề bài.
+						</p>
 					) : (
-						<p>🔊 {detail.audioName.trim() || "Chưa đính file nghe"}</p>
+						<p>🔊 Chưa đính file nghe</p>
 					)}
 				</div>
 			)}

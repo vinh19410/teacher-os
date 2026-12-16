@@ -11,7 +11,9 @@ import {
 	type AssignmentTestUpdate,
 	answerKindByType,
 	assignmentQuestionSchema,
+	buildAssignmentAudioKey,
 	effectiveAnswerChoices,
+	isManagedAssignmentAudioKey,
 	type KernelAssignmentPromptRow,
 	type KernelAssignmentTestPartRow,
 	type KernelAssignmentTestRow,
@@ -46,6 +48,7 @@ import {
 import type { BatchItem } from "drizzle-orm/batch";
 import { z } from "zod";
 import type { Db } from "../../app";
+import type { MediaStore } from "../../lib/media-store";
 import {
 	parseOptionBank,
 	parseQuestions,
@@ -54,9 +57,14 @@ import {
 
 const promptQuestionsSchema = z.array(assignmentQuestionSchema);
 
+export interface AssignmentPromptMediaDeps {
+	getLibraryAudioStore?: () => MediaStore | undefined;
+	runInBackground?: (promise: Promise<unknown>) => void;
+}
+
 export type AssignmentServiceFailure = {
 	ok: false;
-	status: 400 | 404 | 409 | 500;
+	status: 400 | 404 | 409 | 500 | 503;
 	error: string;
 	code?: string;
 	question?: number;
@@ -118,6 +126,47 @@ export interface AssignmentTestSummary {
 	slotsFilled: string[];
 }
 
+async function mediaObjectExists(
+	store: MediaStore,
+	key: string,
+): Promise<boolean> {
+	if (store.head) {
+		const head = await store.head(key);
+		return head !== null;
+	}
+	const obj = await store.get(key);
+	if (!obj) return false;
+	await obj.body.cancel().catch(() => undefined);
+	return true;
+}
+
+function scheduleUnreferencedAudioCleanup(
+	db: Db,
+	oldAudioKey: string | null | undefined,
+	deps?: AssignmentPromptMediaDeps,
+): void {
+	const trimmed = oldAudioKey?.trim() ?? "";
+	if (!isManagedAssignmentAudioKey(trimmed)) return;
+	const store = deps?.getLibraryAudioStore?.();
+	if (!store) return;
+
+	const task = async () => {
+		const refs = await db
+			.select({ id: assignmentPrompt.id })
+			.from(assignmentPrompt)
+			.where(sql`TRIM(COALESCE(${assignmentPrompt.audioKey}, '')) = ${trimmed}`)
+			.limit(1);
+		if (refs.length === 0) {
+			await store.delete(trimmed);
+		}
+	};
+
+	const job = task().catch(() => undefined);
+	if (deps?.runInBackground) {
+		deps.runInBackground(job);
+	}
+}
+
 function mapPromptRow(row: {
 	id: string;
 	task: string;
@@ -137,6 +186,7 @@ function mapPromptRow(row: {
 	cuePoints: string;
 	audioName: string;
 	audioUrl: string;
+	audioKey?: string | null;
 	imageUrl: string;
 	questions: string;
 	optionBank: string;
@@ -167,6 +217,7 @@ function mapPromptRow(row: {
 		cuePoints: row.cuePoints,
 		audioName: row.audioName,
 		audioUrl: typeof row.audioUrl === "string" ? row.audioUrl : "",
+		hasAudio: Boolean(row.audioKey?.trim() || row.audioUrl.trim()),
 		imageUrl: typeof row.imageUrl === "string" ? row.imageUrl : "",
 		questions: parseQuestions(row.questions, row.id),
 		optionBank: parseOptionBank(row.optionBank, row.id),
@@ -269,7 +320,89 @@ export async function createAssignmentPrompt(
 	db: Db,
 	orgId: string,
 	data: AssignmentPromptCreate,
+	deps?: AssignmentPromptMediaDeps,
 ): Promise<AssignmentServiceResult<{ id: string }>> {
+	let audioKey: string | null = null;
+	let audioUrl = data.audioUrl ?? "";
+	let audioName = data.audioName;
+
+	if (data.audioFileId) {
+		if (data.skill !== "listening") {
+			return {
+				ok: false,
+				status: 400,
+				error: "audioFileId only applies to listening prompts",
+				code: ASSIGNMENT_PROMPT_ERROR_CODES.INVALID_AUDIO_FILE,
+			};
+		}
+		const store = deps?.getLibraryAudioStore?.();
+		if (!store) {
+			return {
+				ok: false,
+				status: 503,
+				error: "audio storage unavailable",
+				code: ASSIGNMENT_PROMPT_ERROR_CODES.AUDIO_STORAGE_UNAVAILABLE,
+			};
+		}
+		const key = buildAssignmentAudioKey(orgId, data.audioFileId);
+		if (!(await mediaObjectExists(store, key))) {
+			return {
+				ok: false,
+				status: 400,
+				error: "audio file not found",
+				code: ASSIGNMENT_PROMPT_ERROR_CODES.INVALID_AUDIO_FILE,
+			};
+		}
+		audioKey = key;
+		audioUrl = "";
+		audioName = data.audioName.trim() || data.audioFileId;
+	} else if (data.copyAudioFromPromptId) {
+		if (data.skill !== "listening") {
+			return {
+				ok: false,
+				status: 400,
+				error: "copyAudioFromPromptId only applies to listening prompts",
+				code: ASSIGNMENT_PROMPT_ERROR_CODES.INVALID_AUDIO_FILE,
+			};
+		}
+		const [source] = await db
+			.select({
+				audioKey: assignmentPrompt.audioKey,
+				audioUrl: assignmentPrompt.audioUrl,
+				audioName: assignmentPrompt.audioName,
+			})
+			.from(assignmentPrompt)
+			.where(
+				and(
+					eq(assignmentPrompt.id, data.copyAudioFromPromptId),
+					eq(assignmentPrompt.orgId, orgId),
+					eq(assignmentPrompt.skill, "listening"),
+				),
+			)
+			.limit(1);
+		if (!source) {
+			return {
+				ok: false,
+				status: 400,
+				error: "source audio prompt not found",
+				code: ASSIGNMENT_PROMPT_ERROR_CODES.INVALID_AUDIO_FILE,
+			};
+		}
+		const srcKey = source.audioKey?.trim() || null;
+		const srcUrl = source.audioUrl?.trim() || "";
+		if (!srcKey && !srcUrl && data.status === "ready") {
+			return {
+				ok: false,
+				status: 400,
+				error: "audio required when ready",
+				code: ASSIGNMENT_PROMPT_ERROR_CODES.INVALID_AUDIO_FILE,
+			};
+		}
+		audioKey = srcKey;
+		audioUrl = srcUrl;
+		audioName = source.audioName.trim() || data.audioName.trim();
+	}
+
 	const [created] = await db
 		.insert(assignmentPrompt)
 		.values({
@@ -290,8 +423,9 @@ export async function createAssignmentPrompt(
 			transcript: data.transcript,
 			cueTopic: data.cueTopic,
 			cuePoints: data.cuePoints,
-			audioName: data.audioName,
-			audioUrl: data.audioUrl ?? "",
+			audioName,
+			audioUrl,
+			audioKey,
 			imageUrl: data.imageUrl,
 			questions: JSON.stringify(data.questions),
 			optionBank: JSON.stringify(data.optionBank),
@@ -315,6 +449,7 @@ export async function updateAssignmentPrompt(
 	orgId: string,
 	promptId: string,
 	data: AssignmentPromptUpdate,
+	deps?: AssignmentPromptMediaDeps,
 ): Promise<AssignmentServiceResult<{ id: string }>> {
 	const [row] = await db
 		.select({
@@ -331,6 +466,7 @@ export async function updateAssignmentPrompt(
 			cuePoints: assignmentPrompt.cuePoints,
 			audioName: assignmentPrompt.audioName,
 			audioUrl: assignmentPrompt.audioUrl,
+			audioKey: assignmentPrompt.audioKey,
 			imageUrl: assignmentPrompt.imageUrl,
 			note: assignmentPrompt.note,
 			questions: assignmentPrompt.questions,
@@ -424,6 +560,14 @@ export async function updateAssignmentPrompt(
 			error: "audioUrl only applies to listening prompts",
 		};
 	}
+	if (data.audioFileId != null && row.skill !== "listening") {
+		return {
+			ok: false,
+			status: 400,
+			error: "audioFileId only applies to listening prompts",
+			code: ASSIGNMENT_PROMPT_ERROR_CODES.INVALID_AUDIO_FILE,
+		};
+	}
 	if ((data.wordBank?.length ?? 0) > 0 && row.skill !== "speaking") {
 		return {
 			ok: false,
@@ -473,6 +617,21 @@ export async function updateAssignmentPrompt(
 		}
 	}
 
+	const currentAudioKey = row.audioKey?.trim() || null;
+	const currentAudioUrl = row.audioUrl?.trim() || "";
+	const hadRealAudio = Boolean(currentAudioKey || currentAudioUrl);
+	const incomingAudioKey =
+		typeof data.audioFileId === "string" && data.audioFileId.length > 0
+			? buildAssignmentAudioKey(orgId, data.audioFileId)
+			: null;
+	const isMissingAudioRepair =
+		row.skill === "listening" && !hadRealAudio && incomingAudioKey !== null;
+	const replacingAudioKeyWithUrl =
+		incomingAudioKey === null &&
+		data.audioUrl !== undefined &&
+		data.audioUrl.trim().length > 0 &&
+		currentAudioKey !== null;
+
 	let contentChanged = writingChanged;
 	for (const [stored, incoming] of [
 		[row.type, data.type],
@@ -482,8 +641,6 @@ export async function updateAssignmentPrompt(
 		[row.transcript, data.transcript],
 		[row.cueTopic, data.cueTopic],
 		[row.cuePoints, data.cuePoints],
-		[row.audioName, data.audioName],
-		[row.audioUrl, data.audioUrl],
 		[row.imageUrl, data.imageUrl],
 		[row.note, data.note],
 	] as const) {
@@ -493,6 +650,30 @@ export async function updateAssignmentPrompt(
 		) {
 			contentChanged = true;
 			break;
+		}
+	}
+	const audioUrlChanged =
+		data.audioUrl !== undefined && data.audioUrl.trim() !== currentAudioUrl;
+	const audioNameChanged =
+		data.audioName !== undefined &&
+		data.audioName.trim() !== row.audioName.trim();
+	const removingAudio = data.audioFileId === null && hadRealAudio;
+	const replacingAudio =
+		incomingAudioKey !== null && incomingAudioKey !== currentAudioKey;
+
+	if (!contentChanged) {
+		if (isMissingAudioRepair) {
+			if (audioUrlChanged && (data.audioUrl ?? "").trim().length > 0) {
+				contentChanged = true;
+			}
+		} else if (
+			removingAudio ||
+			replacingAudio ||
+			replacingAudioKeyWithUrl ||
+			audioUrlChanged ||
+			audioNameChanged
+		) {
+			contentChanged = true;
 		}
 	}
 	if (!contentChanged && data.questions !== undefined) {
@@ -548,12 +729,81 @@ export async function updateAssignmentPrompt(
 		}
 	}
 
+	let nextAudioKey = currentAudioKey;
+	let nextAudioUrl = row.audioUrl;
+	let nextAudioName =
+		data.audioName !== undefined ? data.audioName : row.audioName;
+
+	if (incomingAudioKey !== null) {
+		const store = deps?.getLibraryAudioStore?.();
+		if (!store) {
+			return {
+				ok: false,
+				status: 503,
+				error: "audio storage unavailable",
+				code: ASSIGNMENT_PROMPT_ERROR_CODES.AUDIO_STORAGE_UNAVAILABLE,
+			};
+		}
+		if (!(await mediaObjectExists(store, incomingAudioKey))) {
+			return {
+				ok: false,
+				status: 400,
+				error: "audio file not found",
+				code: ASSIGNMENT_PROMPT_ERROR_CODES.INVALID_AUDIO_FILE,
+			};
+		}
+		nextAudioKey = incomingAudioKey;
+		nextAudioUrl = "";
+		nextAudioName =
+			(data.audioName !== undefined
+				? data.audioName.trim()
+				: row.audioName.trim()) ||
+			data.audioFileId ||
+			"";
+	} else if (data.audioFileId === null) {
+		nextAudioKey = null;
+		nextAudioUrl = data.audioUrl !== undefined ? data.audioUrl : "";
+		nextAudioName = data.audioName !== undefined ? data.audioName : "";
+	} else if (data.audioUrl !== undefined) {
+		if (replacingAudioKeyWithUrl) {
+			nextAudioKey = null;
+		}
+		nextAudioUrl = data.audioUrl;
+	}
+
+	if (
+		row.skill === "listening" &&
+		effectiveStatus === "ready" &&
+		!(nextAudioKey || nextAudioUrl.trim())
+	) {
+		return {
+			ok: false,
+			status: 400,
+			error: "audio required when ready",
+			code: ASSIGNMENT_PROMPT_ERROR_CODES.INVALID_AUDIO_FILE,
+		};
+	}
+
 	const updates: Partial<typeof assignmentPrompt.$inferInsert> = {};
 	if (data.title !== undefined) updates.title = data.title;
 	if (data.band !== undefined) updates.band = data.band;
 	if (data.level !== undefined) updates.level = data.level;
 	if (data.source !== undefined) updates.source = data.source;
 	if (data.status !== undefined) updates.status = data.status;
+
+	if (incomingAudioKey !== null) {
+		updates.audioKey = nextAudioKey;
+		updates.audioUrl = "";
+		updates.audioName = nextAudioName;
+	} else if (data.audioFileId === null && (contentChanged || !hadRealAudio)) {
+		updates.audioKey = null;
+		updates.audioUrl = nextAudioUrl;
+		updates.audioName = nextAudioName;
+	} else if (replacingAudioKeyWithUrl) {
+		updates.audioKey = null;
+		updates.audioUrl = nextAudioUrl;
+		if (data.audioName !== undefined) updates.audioName = nextAudioName;
+	}
 
 	if (contentChanged) {
 		if (data.type !== undefined) {
@@ -566,8 +816,10 @@ export async function updateAssignmentPrompt(
 		if (data.transcript !== undefined) updates.transcript = data.transcript;
 		if (data.cueTopic !== undefined) updates.cueTopic = data.cueTopic;
 		if (data.cuePoints !== undefined) updates.cuePoints = data.cuePoints;
-		if (data.audioName !== undefined) updates.audioName = data.audioName;
-		if (data.audioUrl !== undefined) updates.audioUrl = data.audioUrl;
+		if (incomingAudioKey === null && data.audioFileId !== null) {
+			if (data.audioName !== undefined) updates.audioName = data.audioName;
+			if (data.audioUrl !== undefined) updates.audioUrl = data.audioUrl;
+		}
 		if (data.imageUrl !== undefined) updates.imageUrl = data.imageUrl;
 		if (data.note !== undefined) updates.note = data.note;
 		if (data.questions !== undefined)
@@ -602,6 +854,9 @@ export async function updateAssignmentPrompt(
 	if (!updated[0]) {
 		return { ok: false, status: 404, error: "prompt not found" };
 	}
+	if (currentAudioKey && nextAudioKey !== currentAudioKey) {
+		scheduleUnreferencedAudioCleanup(db, currentAudioKey, deps);
+	}
 	return { ok: true, data: { id: promptId } };
 }
 
@@ -616,6 +871,7 @@ export async function deleteAssignmentPrompt(
 	db: Db,
 	orgId: string,
 	promptId: string,
+	deps?: AssignmentPromptMediaDeps,
 ): Promise<AssignmentServiceResult<{ id: string }>> {
 	const deleted = await db
 		.delete(assignmentPrompt)
@@ -631,9 +887,15 @@ export async function deleteAssignmentPrompt(
 				sql`NOT EXISTS (SELECT 1 FROM ${studyPackItem} WHERE ${studyPackItem.sourceKind} = 'org_prompt' AND ${studyPackItem.sourceId} = ${assignmentPrompt.id})`,
 			),
 		)
-		.returning({ id: assignmentPrompt.id });
+		.returning({
+			id: assignmentPrompt.id,
+			audioKey: assignmentPrompt.audioKey,
+		});
 
 	if (deleted[0]) {
+		if (deleted[0].audioKey) {
+			scheduleUnreferencedAudioCleanup(db, deleted[0].audioKey, deps);
+		}
 		return { ok: true, data: { id: deleted[0].id } };
 	}
 
@@ -761,6 +1023,7 @@ export async function listAssignmentPrompts(
 				writingPart: assignmentPrompt.writingPart,
 				audioName: assignmentPrompt.audioName,
 				audioUrl: assignmentPrompt.audioUrl,
+				audioKey: assignmentPrompt.audioKey,
 				imageUrl: assignmentPrompt.imageUrl,
 				createdAt: assignmentPrompt.createdAt,
 			})
@@ -784,7 +1047,7 @@ export async function listAssignmentPrompts(
 		status: row.status,
 		questionCount: parseQuestions(row.questions, row.id).length,
 		hasWritingSection: Boolean(row.writingPart),
-		hasAudio: Boolean(row.audioName.trim() || row.audioUrl.trim()),
+		hasAudio: Boolean(row.audioKey?.trim() || row.audioUrl.trim()),
 		hasImage: Boolean(row.imageUrl.trim()),
 		createdAt: row.createdAt.toISOString(),
 	}));

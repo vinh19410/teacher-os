@@ -4830,4 +4830,39 @@ describe("QuizPaper — Inline Word Bank extraction across skills", () => {
 		expect(writingHtml).toContain("Discuss urban housing.");
 		expect(writingHtml).not.toContain("Useful expressions:");
 	});
+
+	it("hiện thông báo lỗi rõ ràng khi đề Listening có audioName nhưng thiếu file thật", () => {
+		const html = renderToStaticMarkup(
+			<QuizPaper
+				detail={baseDetail({
+					skill: "listening",
+					type: "form",
+					passage: "",
+					hasAudio: false,
+					audioName: "legacy-missing.mp3",
+				})}
+				parts={buildQuizParts(
+					[
+						{
+							stem: "Speaker phone: ____",
+							opts: null,
+							pin: null,
+							type: "form",
+						},
+					],
+					"form",
+				)}
+				answers={{}}
+				onAnswer={vi.fn()}
+				currentQuestion={null}
+				audioSrc={null}
+				audioLoading={false}
+			/>,
+		);
+
+		expect(html).toContain('role="alert"');
+		expect(html).toContain("legacy-missing.mp3");
+		expect(html).toContain("File nghe chưa có trên hệ thống");
+		expect(html).not.toContain('data-testid="quiz-audio-player"');
+	});
 });

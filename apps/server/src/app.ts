@@ -429,6 +429,7 @@ export function buildApp(deps: AppDeps) {
 		"/api/student/classes/:classId/sessions/:date/recording/video",
 		"/api/study-packs/exercises/:id/audio",
 		"/api/study-packs/:packId/items/:itemId/audio",
+		"/api/assignments/audio/:fileId",
 		"/api/assignments/prompts/:id/audio",
 	]) {
 		app.use(path, async (c, next) => {

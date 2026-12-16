@@ -24,6 +24,7 @@ export function mapAssignmentPrompts(
 		cuePoints: row.cuePoints,
 		audioName: row.audioName,
 		audioUrl: row.audioUrl ?? "",
+		hasAudio: Boolean(row.hasAudio || row.audioUrl?.trim()),
 		imageUrl: row.imageUrl ?? "",
 		questions: row.questions,
 		// Legacy rows predate option_bank — collapse to [] like imageUrl (#269).

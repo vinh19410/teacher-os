@@ -74,6 +74,16 @@ vi.mock("@/lib/data-store", () => ({
 	useData: () => dataFixture,
 }));
 
+const uploadAudioMock = vi.fn();
+vi.mock("@/lib/repos/assignment-audio", async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import("@/lib/repos/assignment-audio")>();
+	return {
+		...actual,
+		uploadAssignmentAudio: (...args: unknown[]) => uploadAudioMock(...args),
+	};
+});
+
 import type { PreviewDraft } from "@/lib/assignment-preview-draft";
 import { kernelQueryKey } from "@/lib/repos/kernel";
 import { Route } from "./new";
@@ -93,6 +103,7 @@ beforeEach(() => {
 	reconcileClient = new QueryClient();
 	submitFixture.run.mockReset();
 	submitFixture.reconcile.mockReset();
+	uploadAudioMock.mockReset();
 	submitFixture.saving = false;
 	submitFixture.error = undefined;
 	submitFixture.notice = undefined;
@@ -832,5 +843,152 @@ describe("NewAssignmentRoute — field-diff edit payload + honest reconcile (#63
 			"born and raised in …",
 			"vibrant metropolis",
 		]);
+	});
+
+	it("uploads Listening audio and submits audioFileId + audioName on create", async () => {
+		const uploadedId = "123e4567-e89b-12d3-a456-426614174000.mp3";
+		uploadAudioMock.mockResolvedValueOnce({
+			audioFileId: uploadedId,
+			audioName: "sec1-upload.mp3",
+			contentType: "audio/mpeg",
+			sizeBytes: 512,
+		});
+
+		renderRoute();
+		fireEvent.click(screen.getByRole("button", { name: /^Listening$/ }));
+		fireEvent.click(screen.getByRole("button", { name: /^Form completion$/ }));
+		fireEvent.change(
+			document.getElementById("assignment-field-title") as HTMLInputElement,
+			{ target: { value: "Listening E2E Unit" } },
+		);
+		fireEvent.change(screen.getByLabelText("Nội dung câu hỏi phía học viên"), {
+			target: { value: "Phone: ____" },
+		});
+		fireEvent.change(screen.getByLabelText("Đáp án chấm tự động"), {
+			target: { value: "0901234" },
+		});
+
+		const audioInput = screen.getByTestId(
+			"composer-audio-input",
+		) as HTMLInputElement;
+		const file = new File(["ID3"], "sec1-upload.mp3", { type: "audio/mpeg" });
+		fireEvent.change(audioInput, { target: { files: [file] } });
+		await waitFor(() => {
+			expect(
+				screen.getByTestId("composer-listening-audio-player"),
+			).toBeTruthy();
+		});
+
+		fireEvent.click(
+			screen.getAllByRole("button", {
+				name: "Lưu vào ngân hàng",
+			})[0] as HTMLElement,
+		);
+		expect(submitFixture.run).toHaveBeenCalledTimes(1);
+		const action = submitFixture.run.mock.calls[0]?.[0] as {
+			type: string;
+			payload: Record<string, unknown>;
+		};
+		expect(action.type).toBe("create-assignment-prompt");
+		expect(action.payload.audioFileId).toBe(uploadedId);
+		expect(action.payload.audioName).toBe("sec1-upload.mp3");
+	});
+
+	it("repairs legacy missing-audio Listening prompt sending audioFileId and reconciles against hasAudio", async () => {
+		const repairFileId = "223e4567-e89b-12d3-a456-426614174000.mp3";
+		uploadAudioMock.mockResolvedValueOnce({
+			audioFileId: repairFileId,
+			audioName: "repaired.mp3",
+			contentType: "audio/mpeg",
+			sizeBytes: 640,
+		});
+		const legacyPrompt = {
+			id: "prompt-legacy-missing",
+			task: "s1",
+			genre: "form",
+			skill: "listening",
+			part: "s1",
+			type: "form",
+			title: "Legacy Listening",
+			band: "6.5",
+			source: "",
+			prompt: "",
+			passage: "",
+			intro: "",
+			transcript: "",
+			cueTopic: "",
+			cuePoints: "",
+			audioName: "old-broken.mp3",
+			audioUrl: "",
+			hasAudio: false,
+			imageUrl: "",
+			questions: [
+				{
+					stem: "Name: ____",
+					opts: null,
+					answer: "Alice",
+					alts: "",
+					type: "form",
+					pin: null,
+				},
+			],
+			optionBank: [],
+			wordBank: [],
+			writing: null,
+			note: "",
+			level: "6.5",
+			status: "ready",
+			createdAt: "2026-09-01T00:00:00Z",
+		};
+		dataFixture.data.assignmentPrompts = [legacyPrompt];
+		searchFixture.current = { promptId: "prompt-legacy-missing" };
+		submitFixture.run.mockResolvedValueOnce(undefined);
+		submitFixture.reconcile.mockResolvedValue(true);
+
+		const { rerenderRoute } = renderRoute();
+		expect(screen.getByTestId("composer-missing-audio-warning")).toBeTruthy();
+
+		const audioInput = screen.getByTestId(
+			"composer-audio-input",
+		) as HTMLInputElement;
+		const file = new File(["ID3"], "repaired.mp3", { type: "audio/mpeg" });
+		fireEvent.change(audioInput, { target: { files: [file] } });
+		await waitFor(() => {
+			expect(
+				screen.getByTestId("composer-listening-audio-player"),
+			).toBeTruthy();
+		});
+
+		fireEvent.click(
+			screen.getAllByRole("button", { name: "Lưu thay đổi" })[0] as HTMLElement,
+		);
+		expect(submitFixture.run).toHaveBeenCalledTimes(1);
+		const action = submitFixture.run.mock.calls[0]?.[0] as {
+			type: string;
+			payload: Record<string, unknown>;
+		};
+		expect(action.type).toBe("update-assignment-prompt");
+		expect(action.payload.audioFileId).toBe(repairFileId);
+		expect(action.payload.audioName).toBe("repaired.mp3");
+
+		// Simulate outcome-unknown reconcile check against kernel snapshot hasAudio
+		reconcileClient.setQueryData(kernelQueryKey, {
+			assignmentPrompts: [
+				{
+					...legacyPrompt,
+					audioName: "repaired.mp3",
+					hasAudio: true,
+				},
+			],
+		});
+		submitFixture.notice = { kind: "committed" };
+		rerenderRoute();
+		fireEvent.click(screen.getByRole("button", { name: "Tải lại" }));
+
+		expect(await screen.findByText("Đã cập nhật bài tập")).toBeTruthy();
+		expect(submitFixture.error).toBeUndefined();
+
+		searchFixture.current = {};
+		dataFixture.data.assignmentPrompts = [];
 	});
 });
