@@ -2018,6 +2018,10 @@ export const CLASS_ASSIGNMENT_ERROR_CODES = {
 	PROMPT_NOT_FOUND: "PROMPT_NOT_FOUND",
 	DUPLICATE_PROMPTS: "DUPLICATE_PROMPTS",
 	INVALID_SESSION: "INVALID_SESSION",
+	/** Ngày hạn nộp không hợp lệ lịch, sai định dạng hoặc ở quá khứ theo giờ VN. */
+	INVALID_DATE: "INVALID_DATE",
+	/** Giờ hạn nộp trong ngày hôm nay đã trôi qua so với thời điểm hiện tại (trừ 23:59). */
+	PAST_TIME: "PAST_TIME",
 	/** Lượt giao đã có ít nhất một học viên nộp bài nên không thể thu hồi. */
 	HAS_SUBMISSIONS: "ASSIGNMENT_HAS_SUBMISSIONS",
 	/** Lượt giao không tồn tại hoặc không thuộc lớp/tổ chức. */
@@ -2094,6 +2098,40 @@ export interface ClassAssignmentRecallResponse {
 	id: string;
 	deletedDraftCount: number;
 }
+
+/**
+ * Cập nhật hạn nộp (ngày + giờ VN) cho lượt giao bài tập thường (`class_study_pack_id IS NULL`).
+ * - `due`: ISO `yyyy-mm-dd` bắt buộc; kiểm tra ngày lịch thực & >= todayVN ở service.
+ * - `dueTime`: giờ 24h `HH:MM` theo múi giờ Việt Nam (tùy chọn, mặc định `"23:59"`).
+ * - `notifyStudents`: tùy chọn, mặc định `true` — gửi thông báo `assignment_deadline_updated`
+ *   cho học viên đang học chưa nộp bài khi có thay đổi thực sự.
+ */
+export const classAssignmentDeadlineUpdateSchema = z
+	.object({
+		due: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+		dueTime: z.string().regex(TIME_REGEX).optional(),
+		notifyStudents: z.boolean().optional(),
+	})
+	.strict();
+export type ClassAssignmentDeadlineUpdate = z.infer<
+	typeof classAssignmentDeadlineUpdateSchema
+>;
+
+export const classAssignmentDeadlineUpdateResponseSchema = z
+	.object({
+		id: z.string().min(1),
+		classId: z.string().min(1),
+		due: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+		dueAt: z.string().datetime(),
+		previousDue: z.string(),
+		previousDueAt: z.string().datetime().nullable(),
+		changed: z.boolean(),
+		notifiedStudentCount: z.number().int().min(0),
+	})
+	.strict();
+export type ClassAssignmentDeadlineUpdateResponse = z.infer<
+	typeof classAssignmentDeadlineUpdateResponseSchema
+>;
 
 /** Feedback is teacher-authored and may contain sensitive education data. */
 export const commentBankCreateSchema = z
@@ -6161,6 +6199,7 @@ export const LESSON_STATUS_LABEL: Record<string, string> = {
 export const NOTIFICATION_EVENT_TYPES = [
 	"class_enrolled",
 	"assignment_published",
+	"assignment_deadline_updated",
 	"grade_returned",
 	"placement_submitted",
 	"daily_deadline_reminder",
@@ -6190,6 +6229,7 @@ export const NOTIFICATION_EVENT_GROUP_BY_TYPE: Record<
 > = {
 	class_enrolled: "class_invite",
 	assignment_published: "assignment",
+	assignment_deadline_updated: "assignment",
 	grade_returned: "assignment",
 	placement_submitted: "assignment",
 	daily_deadline_reminder: "assignment",

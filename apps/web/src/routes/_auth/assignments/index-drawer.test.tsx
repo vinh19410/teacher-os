@@ -678,6 +678,154 @@ describe("AssignmentsRoute — narrow (< 1360px) drawer lifecycle", () => {
 		});
 		expect(screen.getByText("Used Prompt 3", { selector: "p" })).toBeTruthy();
 	});
+
+	it("edits deadline from Lịch sử giao tab (even with submissions), preserves drawer/tab/selection and focus, and hides for TA", async () => {
+		stubNarrowViewport();
+		function EditDeadlineDrawerHost({
+			viewerRole = "teacher",
+		}: {
+			viewerRole?: KernelViewer["role"];
+		}) {
+			const [search, setSearch] = useState<Record<string, string | undefined>>(
+				{},
+			);
+			const [classAssignments, setClassAssignments] = useState<
+				ClassAssignment[]
+			>([
+				{
+					id: "ca-hist-sub-1",
+					classId: "cl-1",
+					promptId: "ap-ready",
+					title: "Opinion Essay Ready",
+					due: "2030-12-08",
+					dueAt: "2030-12-08T16:59:00.000Z",
+					sessionDate: "2026-12-07",
+					note: "",
+					createdAt: "2026-12-07T08:00:00.000Z",
+					targets: [
+						{ studentId: "st-1", submittedAt: "2026-12-08T10:00:00.000Z" },
+					],
+				},
+			]);
+			routeBridge.search = search;
+			routeBridge.setSearch = setSearch;
+			routeBridge.data = {
+				assignmentPrompts: [readyPrompt],
+				classAssignments,
+				classes: classesFixture,
+				viewer: {
+					role: viewerRole,
+					canAccessFinance: viewerRole !== "ta",
+				},
+			};
+			routeBridge.dispatch.mockImplementation(
+				async (action: {
+					type: string;
+					assignmentId?: string;
+					due?: string;
+					dueTime?: string;
+				}) => {
+					if (action.type === "update-class-assignment-deadline") {
+						const newDue = action.due ?? "2030-12-20";
+						const newDueAt = `${newDue}T14:00:00.000Z`;
+						setClassAssignments((prev) =>
+							prev.map((ca) =>
+								ca.id === action.assignmentId
+									? { ...ca, due: newDue, dueAt: newDueAt }
+									: ca,
+							),
+						);
+						return {
+							kind: "refreshed",
+							id: action.assignmentId,
+							due: newDue,
+							dueAt: newDueAt,
+							changed: true,
+							notifiedStudentCount: 0,
+						};
+					}
+					return { kind: "refreshed" };
+				},
+			);
+			return <AssignmentsRoute />;
+		}
+
+		const { rerender } = render(
+			<EditDeadlineDrawerHost viewerRole="teacher" />,
+		);
+		fireEvent.click(
+			screen.getByRole("button", { name: "Opinion Essay Ready" }),
+		);
+		const drawer = screen.getByRole("dialog", { name: "Xem trước đề" });
+		fireEvent.click(within(drawer).getByRole("tab", { name: /Lịch sử giao/ }));
+
+		// Even with 1/1 submitted (recall hidden), Đổi hạn button is visible
+		expect(
+			within(drawer).queryByTestId("history-recall-btn-ca-hist-sub-1"),
+		).toBeNull();
+		const editBtn = within(drawer).getByTestId(
+			"history-edit-deadline-btn-ca-hist-sub-1",
+		);
+		editBtn.focus();
+		fireEvent.click(editBtn);
+
+		await screen.findByRole("dialog", {
+			name: "Đổi hạn nộp bài tập",
+		});
+		// Escape closes only edit modal, keeping drawer open
+		fireEvent.keyDown(document, { key: "Escape" });
+		await waitFor(() => {
+			expect(
+				screen.queryByRole("dialog", { name: "Đổi hạn nộp bài tập" }),
+			).toBeNull();
+		});
+		expect(screen.getByRole("dialog", { name: "Xem trước đề" })).toBeTruthy();
+
+		// Re-open, update deadline, save -> drawer + history tab stay open and focus returns
+		fireEvent.click(
+			within(drawer).getByTestId("history-edit-deadline-btn-ca-hist-sub-1"),
+		);
+		await screen.findByRole("dialog", { name: "Đổi hạn nộp bài tập" });
+		fireEvent.change(screen.getByTestId("edit-deadline-date-input"), {
+			target: { value: "25/12/2030" },
+		});
+		fireEvent.change(screen.getByTestId("edit-deadline-time-input"), {
+			target: { value: "21:00" },
+		});
+		fireEvent.click(screen.getByTestId("edit-deadline-submit-btn"));
+
+		await waitFor(() => {
+			expect(
+				screen.queryByRole("dialog", { name: "Đổi hạn nộp bài tập" }),
+			).toBeNull();
+		});
+		expect(screen.getByRole("dialog", { name: "Xem trước đề" })).toBeTruthy();
+		expect(
+			within(drawer)
+				.getByRole("tab", { name: /Lịch sử giao/ })
+				.getAttribute("aria-selected"),
+		).toBe("true");
+		expect(drawer.textContent).toContain("25/12/2030");
+		await waitFor(() => {
+			expect(document.activeElement).toBe(
+				within(drawer).getByTestId("history-edit-deadline-btn-ca-hist-sub-1"),
+			);
+		});
+
+		// TA role must hide Đổi hạn while drawer stays open on Lịch sử giao tab
+		rerender(<EditDeadlineDrawerHost viewerRole="ta" />);
+		const taDrawer = screen.getByRole("dialog", { name: "Xem trước đề" });
+		expect(
+			within(taDrawer)
+				.getByRole("tab", { name: /Lịch sử giao/ })
+				.getAttribute("aria-selected"),
+		).toBe("true");
+		expect(within(taDrawer).getByText("IELTS 6.5 · K12")).toBeTruthy();
+		expect(taDrawer.textContent).toContain("25/12/2030");
+		expect(
+			within(taDrawer).queryByTestId("history-edit-deadline-btn-ca-hist-sub-1"),
+		).toBeNull();
+	});
 });
 
 describe("AssignmentsRoute — quick publish & unpublish actions", () => {

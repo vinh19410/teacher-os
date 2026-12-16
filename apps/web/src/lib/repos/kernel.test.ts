@@ -1547,4 +1547,66 @@ describe("bus 4-state through a real QueryClient", () => {
 			deletedDraftCount: 2,
 		});
 	});
+
+	test("kernelCommand maps update-class-assignment-deadline to PATCH and preserves due, dueAt, changed, notifiedStudentCount", async () => {
+		expect(
+			kernelCommand({
+				type: "update-class-assignment-deadline",
+				classId: "cl-1",
+				assignmentId: "ca-1",
+				due: "2026-12-20",
+				dueTime: "21:30",
+				notifyStudents: false,
+			}),
+		).toEqual({
+			path: "/api/classes/cl-1/assignments/ca-1",
+			method: "PATCH",
+			body: {
+				due: "2026-12-20",
+				dueTime: "21:30",
+				notifyStudents: false,
+			},
+		});
+
+		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+			if (
+				init?.method === "PATCH" &&
+				String(input).endsWith("/api/classes/cl-1/assignments/ca-1")
+			) {
+				return Promise.resolve(
+					jsonResponse(200, {
+						id: "ca-1",
+						classId: "cl-1",
+						due: "2026-12-20",
+						dueAt: "2026-12-20T14:30:00.000Z",
+						previousDue: "2026-12-10",
+						previousDueAt: "2026-12-10T16:59:00.000Z",
+						changed: false,
+						notifiedStudentCount: 0,
+					}),
+				);
+			}
+			if (String(input).endsWith("/api/kernel")) {
+				return Promise.resolve(jsonResponse(200, snapshot));
+			}
+			return Promise.resolve(new Response(null, { status: 404 }));
+		}) as typeof fetch;
+
+		const { bus } = makeBus();
+		const res = await bus.run({
+			type: "update-class-assignment-deadline",
+			classId: "cl-1",
+			assignmentId: "ca-1",
+			due: "2026-12-20",
+			dueTime: "21:30",
+		});
+		expect(res).toMatchObject({
+			kind: "refreshed",
+			id: "ca-1",
+			due: "2026-12-20",
+			dueAt: "2026-12-20T14:30:00.000Z",
+			changed: false,
+			notifiedStudentCount: 0,
+		});
+	});
 });

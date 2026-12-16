@@ -137,6 +137,7 @@ const STATUS_OPTIONS = NOTIFICATION_STATUS_FILTERS.map((f) => f.label);
 const EVENT_TYPE_LABELS: Record<NotificationEventType, string> = {
 	class_enrolled: "Mời vào lớp",
 	assignment_published: "Giao bài",
+	assignment_deadline_updated: "Đổi hạn nộp",
 	grade_returned: "Trả điểm",
 	placement_submitted: "Nộp bài đầu vào",
 	daily_deadline_reminder: "Nhắc bài hằng ngày",
