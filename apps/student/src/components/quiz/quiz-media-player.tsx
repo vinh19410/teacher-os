@@ -1,4 +1,5 @@
 import type { QuizAttemptMedia } from "@teacher-os/api/contracts";
+import { pauseOtherMediaElements } from "@teacher-os/api/lib/feedback-audio";
 import { isVideoMediaType } from "@teacher-os/api/lib/quiz-media";
 import { Button } from "@teacher-os/ui/components/button";
 import { Loader2Icon, PlayIcon } from "lucide-react";
@@ -105,6 +106,7 @@ export function QuizMediaPlayer({
 					playsInline
 					preload="metadata"
 					aria-label="Bản ghi bài nói"
+					onPlay={(e) => pauseOtherMediaElements(e.currentTarget)}
 					onError={() => setPlaybackError(true)}
 					className="max-h-80 w-full rounded-md border border-border bg-primary/5"
 				/>
@@ -115,6 +117,7 @@ export function QuizMediaPlayer({
 					controls
 					preload="metadata"
 					aria-label="Bản ghi bài nói"
+					onPlay={(e) => pauseOtherMediaElements(e.currentTarget)}
 					onError={() => setPlaybackError(true)}
 					className="w-full"
 				/>

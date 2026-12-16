@@ -15,6 +15,7 @@ import {
 	type StudentQuizDetail,
 	studentQuizDetailSchema,
 } from "@teacher-os/api/contracts";
+import { isLibraryAudioMime } from "@teacher-os/api/lib/feedback-audio";
 import { normalizeMediaType } from "@teacher-os/api/lib/quiz-media";
 import { LIBRARY_AUDIO_MIME } from "@teacher-os/api/library-contracts";
 import {
@@ -555,6 +556,71 @@ export async function fetchQuizMediaObjectUrl(
 		throw new HttpError(res.status, "Unexpected media content type");
 	}
 	// Blob bọc blob gốc (không copy byte) chỉ để ép type đã kiểm.
+	const blob = new Blob([await res.blob()], { type });
+	return URL.createObjectURL(blob);
+}
+
+/**
+ * Tải file âm thanh nhận xét giáo viên về `blob:` URL để phát lại an toàn
+ * cho học viên (kèm `x-student-org-id`, tự chữa 403 `STUDENT_ORG_MISMATCH`
+ * 1 lần, và kiểm `Content-Type` thuộc `GRADING_FEEDBACK_AUDIO_MIMES`).
+ */
+export async function fetchStudentFeedbackAudioObjectUrl(
+	attemptId: string,
+	signal?: AbortSignal,
+): Promise<string> {
+	const url = `${getApiBaseUrl()}/api/student/attempts/${encodeURIComponent(attemptId)}/feedback-audio`;
+	const headers = getStudentHeaders({ Accept: "*/*" });
+	const sentOrgId = headers["x-student-org-id"];
+	let res = await fetch(url, {
+		method: "GET",
+		credentials: "include",
+		headers,
+		signal,
+	});
+	if (!res.ok) {
+		let { code } = await parseErrorBody(res);
+		if (
+			res.status === 403 &&
+			code === STUDENT_ERROR_CODES.ORG_MISMATCH &&
+			sentOrgId
+		) {
+			if (getActiveStudentOrgId() === sentOrgId) {
+				clearActiveStudentOrgId();
+				void studentQueryClient.invalidateQueries({
+					queryKey: ["student", "orgs"],
+					exact: true,
+				});
+			}
+			res = await fetch(url, {
+				method: "GET",
+				credentials: "include",
+				headers: getStudentHeaders({ Accept: "*/*" }, null),
+				signal,
+			});
+			if (!res.ok) {
+				({ code } = await parseErrorBody(res));
+				throw createQuizHttpError(
+					res.status,
+					`Request failed with status ${res.status}`,
+					{ code },
+				);
+			}
+		} else {
+			throw createQuizHttpError(
+				res.status,
+				`Request failed with status ${res.status}`,
+				{
+					code,
+					sentOrgId,
+				},
+			);
+		}
+	}
+	const type = normalizeMediaType(res.headers.get("Content-Type") ?? "");
+	if (!isLibraryAudioMime(type)) {
+		throw new HttpError(res.status, "Unexpected feedback audio content type");
+	}
 	const blob = new Blob([await res.blob()], { type });
 	return URL.createObjectURL(blob);
 }
