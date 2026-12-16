@@ -529,6 +529,7 @@ describe("FeedbackAudioRecorder", () => {
 			<FeedbackAudioRecorder
 				audio={BASE_AUDIO}
 				isPublished={true}
+				hasPublishedPrevious={true}
 				pendingDelete={true}
 				onUpload={vi.fn()}
 				onDelete={vi.fn()}
@@ -632,7 +633,7 @@ describe("FeedbackAudioRecorder", () => {
 	});
 
 	test("readOnly (TA trên bài đã chốt) ẩn nút ghi/xoá và cleanup không revoke externalLocalUrl", () => {
-		const { rerender, unmount } = render(
+		const { unmount } = render(
 			<FeedbackAudioRecorder
 				audio={BASE_AUDIO}
 				isPublished={true}
@@ -667,5 +668,63 @@ describe("FeedbackAudioRecorder", () => {
 		expect(
 			screen.getByText("Bài đã chốt điểm — không có nhận xét ghi âm."),
 		).toBeTruthy();
+	});
+
+	test("hiển thị đúng microcopy xác nhận xoá cho nháp, staged mới (chưa có bản cũ), và bản đã gửi (P2-3)", () => {
+		// 1. Pre-publish draft
+		render(
+			<FeedbackAudioRecorder
+				audio={BASE_AUDIO}
+				isPublished={false}
+				syncState="draft"
+				onUpload={vi.fn()}
+				onDelete={vi.fn()}
+				onFetchAudioUrl={vi.fn()}
+			/>,
+		);
+		fireEvent.click(screen.getByTestId("audio-feedback-delete-btn"));
+		expect(
+			screen.getByTestId("audio-feedback-delete-confirm").textContent,
+		).toContain("Xoá bản ghi âm nhận xét nháp này?");
+		cleanup();
+
+		// 2. Post-publish staged new audio without previous published audio
+		render(
+			<FeedbackAudioRecorder
+				audio={BASE_AUDIO}
+				isPublished={true}
+				hasPublishedPrevious={false}
+				syncState="staged"
+				onUpload={vi.fn()}
+				onDelete={vi.fn()}
+				onFetchAudioUrl={vi.fn()}
+			/>,
+		);
+		fireEvent.click(screen.getByTestId("audio-feedback-delete-btn"));
+		const stagedConfirmText = screen.getByTestId(
+			"audio-feedback-delete-confirm",
+		).textContent;
+		expect(stagedConfirmText).toContain("Xoá bản ghi âm chưa lưu này?");
+		expect(stagedConfirmText).not.toContain("Đánh dấu gỡ");
+		cleanup();
+
+		// 3. Post-publish with existing published audio
+		render(
+			<FeedbackAudioRecorder
+				audio={BASE_AUDIO}
+				isPublished={true}
+				hasPublishedPrevious={true}
+				syncState="published"
+				onUpload={vi.fn()}
+				onDelete={vi.fn()}
+				onFetchAudioUrl={vi.fn()}
+			/>,
+		);
+		fireEvent.click(screen.getByTestId("audio-feedback-delete-btn"));
+		expect(
+			screen.getByTestId("audio-feedback-delete-confirm").textContent,
+		).toContain(
+			"Đánh dấu gỡ bản ghi âm này? Bản ghi sẽ bị xoá khỏi kết quả học viên sau khi bạn bấm “Cập nhật điểm”.",
+		);
 	});
 });

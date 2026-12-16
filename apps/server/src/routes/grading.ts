@@ -2609,6 +2609,15 @@ export function gradingRoutes(
 					)
 					.limit(1);
 				if (!isPublished && rereadAttempt?.gradedAt !== null) {
+					if (!canPublishGrade(ctx.role)) {
+						return c.json(
+							{
+								error: "grade publish forbidden",
+								code: "GRADE_PUBLISH_FORBIDDEN",
+							},
+							403,
+						);
+					}
 					return c.json(
 						{
 							error: "attempt already published",
@@ -2772,11 +2781,13 @@ export function gradingRoutes(
 		const requestedAction = body.data.feedbackAudioAction;
 		const audioAction: "keep" | "commit_draft" | "delete" =
 			requestedAction ??
-			(stagingRow?.action === "replace"
-				? "commit_draft"
-				: stagingRow?.action === "delete"
-					? "delete"
-					: "keep");
+			(loaded.row.gradedAt !== null
+				? "keep"
+				: stagingRow?.action === "replace"
+					? "commit_draft"
+					: stagingRow?.action === "delete"
+						? "delete"
+						: "keep");
 
 		if (audioAction === "commit_draft") {
 			if (stagingRow?.action !== "replace" || !stagingRow.audioKey) {

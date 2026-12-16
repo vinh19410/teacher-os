@@ -531,6 +531,9 @@ function GradingRoute() {
 						? { ...prev, stagedDraft: undefined }
 						: prev,
 				);
+				void queryClient.invalidateQueries({
+					queryKey: gradingQueryKey(attemptId),
+				});
 			}
 		},
 	});
@@ -1294,7 +1297,9 @@ function GradingRoute() {
 							});
 							return;
 						}
-						mutation.mutate({ input: baseInput });
+						mutation.mutate({
+							input: { ...baseInput, feedbackAudioAction: "keep" },
+						});
 						return;
 					}
 					if (postPublishAudioChange?.kind === "replace") {
@@ -1316,9 +1321,7 @@ function GradingRoute() {
 						return;
 					}
 					mutation.mutate({
-						input: data.feedbackAudioDraft
-							? { ...baseInput, feedbackAudioAction: "keep" }
-							: baseInput,
+						input: { ...baseInput, feedbackAudioAction: "keep" },
 					});
 				}}
 			/>

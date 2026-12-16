@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { type Client, createClient } from "@libsql/client";
 import * as schema from "@teacher-os/db/schema/index";
 import { drizzle } from "drizzle-orm/libsql";
+import { migrate } from "drizzle-orm/libsql/migrator";
 import { describe, expect, test } from "vitest";
 import { PROBE_QUERY } from "./routes/readiness";
 
@@ -195,6 +196,105 @@ describe("migration 0136: grading feedback audio columns & draft staging table",
 
 			// PROBE_QUERY kiểm schema đồng bộ readiness (/readyz)
 			const libsql = drizzle(client, { schema });
+			const probe = (await libsql.get(PROBE_QUERY)) as {
+				present?: number;
+				columns?: number;
+			};
+			expect(Number(probe.present)).toBeGreaterThan(0);
+			expect(Number(probe.columns)).toBeGreaterThan(0);
+		} finally {
+			client.close();
+		}
+	});
+
+	test("giữ thứ tự tăng dần khi trong _journal.json và nối liền prevId từ 0135 -> 0136", () => {
+		const journal = JSON.parse(
+			readFileSync(`${MIGRATIONS_DIR}/meta/_journal.json`, "utf8"),
+		) as { entries: Array<{ idx: number; tag: string; when: number }> };
+		const entry135 = journal.entries.find((e) => e.idx === 135);
+		const entry136 = journal.entries.find((e) => e.idx === 136);
+		expect(entry135).toBeDefined();
+		expect(entry136).toBeDefined();
+		expect(entry135?.tag).toBe("0135_quiz_attempt_option_bank_snapshot");
+		expect(entry136?.tag).toBe("0136_grading_feedback_audio");
+		expect(entry136?.when).toBeGreaterThan(entry135?.when ?? 0);
+
+		for (let i = 1; i < journal.entries.length; i++) {
+			const prev = journal.entries[i - 1];
+			const curr = journal.entries[i];
+			expect(curr?.when, `${curr?.tag} vs ${prev?.tag}`).toBeGreaterThan(
+				prev?.when ?? 0,
+			);
+		}
+
+		const snap135 = JSON.parse(
+			readFileSync(`${MIGRATIONS_DIR}/meta/0135_snapshot.json`, "utf8"),
+		) as { id: string; prevId: string };
+		const snap136 = JSON.parse(
+			readFileSync(`${MIGRATIONS_DIR}/meta/0136_snapshot.json`, "utf8"),
+		) as { id: string; prevId: string };
+		expect(snap136.prevId).toBe(snap135.id);
+	});
+
+	test("Drizzle migrate() nâng cấp gia tăng sạch từ DB đã ở 0135 lên 0136", async () => {
+		const journal = JSON.parse(
+			readFileSync(`${MIGRATIONS_DIR}/meta/_journal.json`, "utf8"),
+		) as { entries: Array<{ idx: number; tag: string; when: number }> };
+		const entry135 = journal.entries.find((e) => e.idx === 135);
+		const entry136 = journal.entries.find((e) => e.idx === 136);
+		expect(entry135).toBeDefined();
+		expect(entry136).toBeDefined();
+
+		const client = createClient({ url: ":memory:" });
+		try {
+			await client.execute("PRAGMA foreign_keys = ON;");
+			await applyThrough(client, findMigration("0135_"));
+
+			await client.execute(`
+				CREATE TABLE IF NOT EXISTS "__drizzle_migrations" (
+					id SERIAL PRIMARY KEY,
+					hash text NOT NULL,
+					created_at numeric
+				)
+			`);
+			await client.execute({
+				sql: 'INSERT INTO "__drizzle_migrations" (hash, created_at) VALUES (?, ?)',
+				args: ["0135-baseline", entry135?.when ?? 0],
+			});
+
+			const beforeTable = await client.execute(
+				"SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'grading_feedback_audio_draft'",
+			);
+			expect(beforeTable.rows).toHaveLength(0);
+
+			const libsql = drizzle(client, { schema });
+			await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+
+			const afterTable = await client.execute(
+				"SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'grading_feedback_audio_draft'",
+			);
+			expect(afterTable.rows).toHaveLength(1);
+
+			const attemptCols = await client.execute(
+				"SELECT name FROM pragma_table_info('quiz_attempt')",
+			);
+			const colNames = attemptCols.rows.map((r) => String(r.name));
+			for (const col of [
+				"feedback_audio_key",
+				"feedback_audio_type",
+				"feedback_audio_size",
+				"feedback_audio_duration_sec",
+				"feedback_audio_uploaded_at",
+			]) {
+				expect(colNames).toContain(col);
+			}
+
+			const applied136 = await client.execute({
+				sql: 'SELECT created_at FROM "__drizzle_migrations" WHERE created_at = ?',
+				args: [entry136?.when ?? 0],
+			});
+			expect(applied136.rows).toHaveLength(1);
+
 			const probe = (await libsql.get(PROBE_QUERY)) as {
 				present?: number;
 				columns?: number;

@@ -1618,7 +1618,9 @@ export function FeedbackAudioRecorder({
 									<p className="leading-relaxed">
 										{!isPublished
 											? "Xoá bản ghi âm nhận xét nháp này?"
-											: "Đánh dấu gỡ bản ghi âm này? Bản ghi sẽ bị xoá khỏi kết quả học viên sau khi bạn bấm “Cập nhật điểm”."}
+											: hasPublishedPrevious
+												? "Đánh dấu gỡ bản ghi âm này? Bản ghi sẽ bị xoá khỏi kết quả học viên sau khi bạn bấm “Cập nhật điểm”."
+												: "Xoá bản ghi âm chưa lưu này?"}
 									</p>
 									<div className="flex shrink-0 flex-wrap gap-2">
 										<Button

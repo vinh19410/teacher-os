@@ -77,6 +77,12 @@ function makeValidM4aBytes(extraLength = 32): Uint8Array {
 	return out;
 }
 
+function bytesToStream(bytes: Uint8Array): ReadableStream<Uint8Array> {
+	const body = new Response(bytes).body;
+	if (!body) throw new Error("Expected ReadableStream body");
+	return body;
+}
+
 function makeMemoryMediaStore() {
 	const objects = new Map<string, { bytes: Uint8Array; contentType: string }>();
 	const deletedKeys: string[] = [];
@@ -780,7 +786,7 @@ describe("grading feedback audio endpoints & invariants", () => {
 
 			// Scheduled assignment in future with published audio -> still 404 to student
 			const futureKey = "grading-feedback-audio/org-1/att-future/f.webm";
-			await h.media.store.put(futureKey, new Response(webm).body!, {
+			await h.media.store.put(futureKey, bytesToStream(webm), {
 				contentType: "audio/webm",
 				size: webm.byteLength,
 			});
@@ -812,7 +818,7 @@ describe("grading feedback audio endpoints & invariants", () => {
 			// Legacy IELTS grade on communication class -> hidden (404)
 			const legacyCommKey =
 				"grading-feedback-audio/org-1/att-speaking-comm/legacy.webm";
-			await h.media.store.put(legacyCommKey, new Response(webm).body!, {
+			await h.media.store.put(legacyCommKey, bytesToStream(webm), {
 				contentType: "audio/webm",
 				size: webm.byteLength,
 			});
@@ -1311,6 +1317,255 @@ describe("grading feedback audio endpoints & invariants", () => {
 						),
 					),
 			).toHaveLength(1);
+		} finally {
+			h.client.close();
+		}
+	});
+
+	test("post-publish keep (and omitted feedbackAudioAction) preserves Audio v1 and cleans orphan staging keys (AC-19)", async () => {
+		const h = await setupHarness();
+		try {
+			const v1 = makeValidWebmBytes(16);
+			const v2 = makeValidM4aBytes(24);
+			const v2b = makeValidM4aBytes(28);
+
+			// Publish initial Audio v1 on att-hybrid
+			expect(
+				(await h.uploadAudio("att-hybrid", v1, { duration: "5" })).status,
+			).toBe(200);
+			expect(
+				(
+					await h.req("POST", "/api/grading/att-hybrid/grade", {
+						user: "teacher",
+						headers: { "Content-Type": "application/json" },
+						body: JSON.stringify({
+							scores: { task: 6, coherence: 6, lexical: 6, grammar: 6 },
+							feedback: "V1 text",
+							feedbackAudioAction: "commit_draft",
+							feedbackAudioVersion: 1,
+						}),
+					})
+				).status,
+			).toBe(200);
+
+			const [rowV1] = await h.db
+				.select({ key: schema.quizAttempt.feedbackAudioKey })
+				.from(schema.quizAttempt)
+				.where(eq(schema.quizAttempt.id, "att-hybrid"));
+			const keyV1 = rowV1?.key ?? "";
+			expect(keyV1).toBeTruthy();
+			expect(h.media.objects.has(keyV1)).toBe(true);
+
+			// Simulate crash before POST /grade leaving orphan post-publish staging v2
+			expect(
+				(
+					await h.uploadAudio("att-hybrid", v2, {
+						contentType: "audio/mp4",
+						duration: "15",
+					})
+				).status,
+			).toBe(200);
+			const [orphanRow1] = await h.db
+				.select({ key: schema.gradingFeedbackAudioDraft.audioKey })
+				.from(schema.gradingFeedbackAudioDraft)
+				.where(eq(schema.gradingFeedbackAudioDraft.attemptId, "att-hybrid"));
+			const keyV2 = orphanRow1?.key ?? "";
+			expect(keyV2).toBeTruthy();
+			expect(keyV2).not.toBe(keyV1);
+			expect(h.media.objects.has(keyV2)).toBe(true);
+
+			// Teacher updates scores/text with explicit feedbackAudioAction: "keep" -> keeps Audio v1, deletes staging + keyV2
+			const keepExplicitRes = await h.req(
+				"POST",
+				"/api/grading/att-hybrid/grade",
+				{
+					user: "teacher",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						scores: { task: 7, coherence: 7, lexical: 7, grammar: 7 },
+						feedback: "Updated text keep explicit",
+						feedbackAudioAction: "keep",
+					}),
+				},
+			);
+			expect(keepExplicitRes.status).toBe(200);
+			const keepExplicitGrade =
+				(await keepExplicitRes.json()) as QuizAttemptGrade;
+			expect(keepExplicitGrade.feedbackAudio?.durationSec).toBe(5);
+			expect(keepExplicitGrade.feedbackAudio?.type).toBe("audio/webm");
+			await h.flushBackground();
+
+			const [afterKeepExplicit] = await h.db
+				.select({ key: schema.quizAttempt.feedbackAudioKey })
+				.from(schema.quizAttempt)
+				.where(eq(schema.quizAttempt.id, "att-hybrid"));
+			expect(afterKeepExplicit?.key).toBe(keyV1);
+			expect(
+				await h.db
+					.select()
+					.from(schema.gradingFeedbackAudioDraft)
+					.where(eq(schema.gradingFeedbackAudioDraft.attemptId, "att-hybrid")),
+			).toHaveLength(0);
+			expect(h.media.objects.has(keyV1)).toBe(true);
+			expect(h.media.objects.has(keyV2)).toBe(false);
+
+			const stuRes = await h.req(
+				"GET",
+				"/api/student/attempts/att-hybrid/feedback-audio",
+				{ user: "student1" },
+			);
+			expect(stuRes.status).toBe(200);
+			expect(new Uint8Array(await stuRes.arrayBuffer())).toEqual(v1);
+
+			// Defense-in-depth: omitted feedbackAudioAction post-publish with orphan replace staging also defaults to "keep"
+			expect(
+				(
+					await h.uploadAudio("att-hybrid", v2b, {
+						contentType: "audio/mp4",
+						duration: "18",
+					})
+				).status,
+			).toBe(200);
+			const [orphanRow2] = await h.db
+				.select({ key: schema.gradingFeedbackAudioDraft.audioKey })
+				.from(schema.gradingFeedbackAudioDraft)
+				.where(eq(schema.gradingFeedbackAudioDraft.attemptId, "att-hybrid"));
+			const keyV2b = orphanRow2?.key ?? "";
+			expect(keyV2b).toBeTruthy();
+			expect(h.media.objects.has(keyV2b)).toBe(true);
+
+			const omitActionRes = await h.req(
+				"POST",
+				"/api/grading/att-hybrid/grade",
+				{
+					user: "teacher",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						scores: { task: 7.5, coherence: 7, lexical: 7, grammar: 7 },
+						feedback: "Updated text omit action",
+					}),
+				},
+			);
+			expect(omitActionRes.status).toBe(200);
+			const omitActionGrade = (await omitActionRes.json()) as QuizAttemptGrade;
+			expect(omitActionGrade.feedbackAudio?.durationSec).toBe(5);
+			await h.flushBackground();
+
+			const [afterOmitAction] = await h.db
+				.select({ key: schema.quizAttempt.feedbackAudioKey })
+				.from(schema.quizAttempt)
+				.where(eq(schema.quizAttempt.id, "att-hybrid"));
+			expect(afterOmitAction?.key).toBe(keyV1);
+			expect(
+				await h.db
+					.select()
+					.from(schema.gradingFeedbackAudioDraft)
+					.where(eq(schema.gradingFeedbackAudioDraft.attemptId, "att-hybrid")),
+			).toHaveLength(0);
+			expect(h.media.objects.has(keyV1)).toBe(true);
+			expect(h.media.objects.has(keyV2b)).toBe(false);
+
+			// Defense-in-depth: omitted feedbackAudioAction post-publish with orphan delete staging also keeps Audio v1
+			expect(
+				(
+					await h.req(
+						"DELETE",
+						"/api/grading/att-hybrid/feedback-audio?scope=effective",
+						{ user: "teacher" },
+					)
+				).status,
+			).toBe(200);
+			const omitAfterDelStage = await h.req(
+				"POST",
+				"/api/grading/att-hybrid/grade",
+				{
+					user: "teacher",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						scores: { task: 8, coherence: 7, lexical: 7, grammar: 7 },
+						feedback: "Updated text after orphan delete stage",
+					}),
+				},
+			);
+			expect(omitAfterDelStage.status).toBe(200);
+			const afterDelStageGrade =
+				(await omitAfterDelStage.json()) as QuizAttemptGrade;
+			expect(afterDelStageGrade.feedbackAudio?.durationSec).toBe(5);
+			await h.flushBackground();
+			const [afterOrphanDel] = await h.db
+				.select({ key: schema.quizAttempt.feedbackAudioKey })
+				.from(schema.quizAttempt)
+				.where(eq(schema.quizAttempt.id, "att-hybrid"));
+			expect(afterOrphanDel?.key).toBe(keyV1);
+			expect(h.media.objects.has(keyV1)).toBe(true);
+			expect(
+				await h.db
+					.select()
+					.from(schema.gradingFeedbackAudioDraft)
+					.where(eq(schema.gradingFeedbackAudioDraft.attemptId, "att-hybrid")),
+			).toHaveLength(0);
+		} finally {
+			h.client.close();
+		}
+	});
+
+	test("pre-publish PUT audio draft followed by POST /grade with feedbackAudioAction: keep returns 409 FEEDBACK_AUDIO_CONFLICT", async () => {
+		const h = await setupHarness();
+		try {
+			const webm = makeValidWebmBytes();
+			expect(
+				(
+					await h.uploadAudio("att-writing", webm, {
+						user: "ta",
+						duration: "7",
+					})
+				).status,
+			).toBe(200);
+
+			const [draftRow] = await h.db
+				.select({ key: schema.gradingFeedbackAudioDraft.audioKey })
+				.from(schema.gradingFeedbackAudioDraft)
+				.where(eq(schema.gradingFeedbackAudioDraft.attemptId, "att-writing"));
+			const draftKey = draftRow?.key ?? "";
+			expect(draftKey).toBeTruthy();
+			expect(h.media.objects.has(draftKey)).toBe(true);
+
+			const conflictRes = await h.req(
+				"POST",
+				"/api/grading/att-writing/grade",
+				{
+					user: "teacher",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({
+						scores: { task: 7, coherence: 7, lexical: 7, grammar: 7 },
+						feedback: "Stale client sending keep",
+						version: 1,
+						feedbackAudioAction: "keep",
+					}),
+				},
+			);
+			expect(conflictRes.status).toBe(409);
+			expect(await conflictRes.json()).toMatchObject({
+				code: GRADING_FEEDBACK_AUDIO_ERROR_CODES.FEEDBACK_AUDIO_CONFLICT,
+			});
+
+			const [att] = await h.db
+				.select({
+					gradedAt: schema.quizAttempt.gradedAt,
+					feedbackAudioKey: schema.quizAttempt.feedbackAudioKey,
+				})
+				.from(schema.quizAttempt)
+				.where(eq(schema.quizAttempt.id, "att-writing"));
+			expect(att?.gradedAt).toBeNull();
+			expect(att?.feedbackAudioKey).toBeNull();
+
+			const drafts = await h.db
+				.select()
+				.from(schema.gradingFeedbackAudioDraft)
+				.where(eq(schema.gradingFeedbackAudioDraft.attemptId, "att-writing"));
+			expect(drafts).toHaveLength(1);
+			expect(drafts[0]?.audioKey).toBe(draftKey);
+			expect(h.media.objects.has(draftKey)).toBe(true);
 		} finally {
 			h.client.close();
 		}
