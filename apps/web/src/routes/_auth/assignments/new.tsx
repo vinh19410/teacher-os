@@ -40,6 +40,7 @@ import {
 import { CreateSuccessCard } from "@/components/assignments/create-success-card";
 import {
 	actionCopyFor,
+	hasComposerListeningAudio,
 	missingRequirementsFor,
 	previewDraftFrom,
 } from "@/components/assignments/new-assignment-helpers";
@@ -192,6 +193,14 @@ function editSubmissionPersisted(
 	payload: Record<string, unknown>,
 ): boolean {
 	for (const [key, sent] of Object.entries(payload)) {
+		if (key === "audioFileId") {
+			if (sent === null) {
+				if (row.hasAudio === true) return false;
+			} else if (row.hasAudio !== true) {
+				return false;
+			}
+			continue;
+		}
 		if (key === "writing") {
 			const next = sent as {
 				part: string;
@@ -288,6 +297,9 @@ function NewAssignmentRoute() {
 				cueTopic: restored.cueTopic ?? "",
 				cuePoints: restored.cuePoints ?? "",
 				audioName: restored.audioName ?? "",
+				audioFileId: restored.audioFileId,
+				hasSavedAudio: restored.hasSavedAudio,
+				savedPromptId: restored.savedPromptId ?? promptId,
 				imageUrl: restored.imageUrl ?? "",
 				optionBank: restored.optionBank ?? [],
 				wordBank: restored.wordBank ?? [],
@@ -324,6 +336,11 @@ function NewAssignmentRoute() {
 				cueTopic: existingPrompt.cueTopic ?? "",
 				cuePoints: existingPrompt.cuePoints ?? "",
 				audioName: existingPrompt.audioName ?? "",
+				audioFileId: undefined,
+				hasSavedAudio: Boolean(
+					existingPrompt.hasAudio || existingPrompt.audioUrl?.trim(),
+				),
+				savedPromptId: existingPrompt.id,
 				imageUrl: existingPrompt.imageUrl ?? "",
 				optionBank: existingPrompt.optionBank ?? [],
 				wordBank: existingPrompt.wordBank ?? [],
@@ -367,6 +384,7 @@ function NewAssignmentRoute() {
 		() => !promptId && bannerDraft !== null,
 	);
 	const [showErrors, setShowErrors] = useState(false);
+	const [audioUploading, setAudioUploading] = useState(false);
 	const [saved, setSaved] = useState<SavedPrompt | null>(null);
 	const draftSuspendedRef = useRef(false);
 	const [pendingConfirm, setPendingConfirm] = useState<
@@ -426,9 +444,9 @@ function NewAssignmentRoute() {
 	if (
 		value.skill === "listening" &&
 		status === "ready" &&
-		!value.audioName.trim()
+		!hasComposerListeningAudio(value)
 	)
-		fieldErrors.audioName = "Đính file nghe (MP3 hoặc WAV).";
+		fieldErrors.audioName = "Đính file nghe (MP3, WAV, M4A…).";
 	const trimmedImageUrl = value.imageUrl.trim();
 	if (isImageBased(value.skill, value.type)) {
 		if (trimmedImageUrl && !isExternalAssignmentImageUrl(trimmedImageUrl))
@@ -553,7 +571,7 @@ function NewAssignmentRoute() {
 
 	async function handleSubmit(event: FormEvent) {
 		event.preventDefault();
-		if (submit.saving) return;
+		if (submit.saving || audioUploading) return;
 		// Notice (committed/unknown) chưa clear: run() sẽ no-op và payload của
 		// lượt bấm này không được gửi — không được ghi đè lastSubmittedRef
 		// (reconcile phải chứng minh đúng payload thật sự đã submit, #630).
@@ -626,8 +644,28 @@ function NewAssignmentRoute() {
 				payload.cueTopic = value.cueTopic.trim();
 			if (trimmedNotEqual(value.cuePoints, baseline.cuePoints))
 				payload.cuePoints = value.cuePoints;
-			if (trimmedNotEqual(value.audioName, baseline.audioName))
+			if (value.skill === "listening") {
+				if (
+					typeof value.audioFileId === "string" &&
+					value.audioFileId.length > 0
+				) {
+					payload.audioFileId = value.audioFileId;
+					payload.audioName = value.audioName.trim();
+				} else if (
+					value.audioFileId === null &&
+					(Boolean(
+						existingPrompt.hasAudio || existingPrompt.audioUrl?.trim(),
+					) ||
+						trimmedNotEqual("", baseline.audioName))
+				) {
+					payload.audioFileId = null;
+					payload.audioName = "";
+				} else if (trimmedNotEqual(value.audioName, baseline.audioName)) {
+					payload.audioName = value.audioName.trim();
+				}
+			} else if (trimmedNotEqual(value.audioName, baseline.audioName)) {
 				payload.audioName = value.audioName.trim();
+			}
 			if (trimmedNotEqual(value.imageUrl, baseline.imageUrl))
 				payload.imageUrl = value.imageUrl.trim();
 			if (trimmedNotEqual(value.note, baseline.note))
@@ -688,6 +726,11 @@ function NewAssignmentRoute() {
 					cueTopic: value.cueTopic.trim(),
 					cuePoints: value.cuePoints,
 					audioName: value.audioName.trim(),
+					...(value.skill === "listening" &&
+					typeof value.audioFileId === "string" &&
+					value.audioFileId.length > 0
+						? { audioFileId: value.audioFileId }
+						: {}),
 					imageUrl: value.imageUrl.trim(),
 					questions: value.items,
 					optionBank: value.optionBank,
@@ -899,6 +942,7 @@ function NewAssignmentRoute() {
 						status={status}
 						lockPart={isEditing}
 						allowWriting={true}
+						onAudioUploadingChange={setAudioUploading}
 						onFieldChange={handleFieldChange}
 					/>
 					<div className="sticky bottom-0 z-20 mt-5 border-border border-t bg-background/95 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-sm backdrop-blur">
@@ -1001,14 +1045,19 @@ function NewAssignmentRoute() {
 								>
 									Hủy
 								</Button>
-								<Button type="submit" disabled={submit.saving}>
-									{submit.saving
-										? "Đang lưu…"
-										: status === "draft"
-											? "Lưu bản nháp"
-											: isEditing
-												? "Lưu thay đổi"
-												: "Lưu vào ngân hàng"}
+								<Button
+									type="submit"
+									disabled={submit.saving || audioUploading}
+								>
+									{audioUploading
+										? "Đang tải file nghe…"
+										: submit.saving
+											? "Đang lưu…"
+											: status === "draft"
+												? "Lưu bản nháp"
+												: isEditing
+													? "Lưu thay đổi"
+													: "Lưu vào ngân hàng"}
 								</Button>
 							</div>
 						</div>

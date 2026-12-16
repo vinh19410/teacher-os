@@ -21,6 +21,10 @@ import {
 import { buildQuizSim } from "@/lib/assignment-quiz-sim";
 import { useData } from "@/lib/data-store";
 import type { AssignmentPrompt } from "@/lib/mock-data";
+import {
+	assignmentPromptAudioUrl,
+	assignmentTempAudioUrl,
+} from "@/lib/repos/assignment-audio";
 import { useQuizSimulation } from "@/lib/use-quiz-simulation";
 
 export const Route = createFileRoute("/_auth/assignments/preview")({
@@ -52,6 +56,8 @@ function previewDraftFromPrompt(p: AssignmentPrompt): PreviewDraft {
 		cueTopic: p.cueTopic,
 		cuePoints: p.cuePoints,
 		audioName: p.audioName,
+		hasSavedAudio: Boolean(p.hasAudio || p.audioUrl?.trim()),
+		savedPromptId: p.id,
 		imageUrl: p.imageUrl,
 		optionBank: p.optionBank,
 		wordBank: p.wordBank ?? [],
@@ -99,6 +105,19 @@ function PreviewAssignmentRoute() {
 		: storageDraft
 			? sanitizeComposerDraftImageUrl(storageDraft)
 			: null;
+	const savedAudioPromptId =
+		bankPrompt?.id ?? draft?.savedPromptId ?? draft?.promptId;
+	const previewAudioSrc = draft
+		? typeof draft.audioFileId === "string" &&
+			draft.audioFileId.trim().length > 0
+			? assignmentTempAudioUrl(draft.audioFileId.trim())
+			: draft.audioFileId !== null && draft.hasSavedAudio && savedAudioPromptId
+				? assignmentPromptAudioUrl(savedAudioPromptId)
+				: null
+		: null;
+	const previewHasAudio = Boolean(
+		previewAudioSrc || (draft?.hasSavedAudio && draft?.audioFileId !== null),
+	);
 	const [answer, setAnswer] = useState("");
 	// Simulation chỉ tồn tại với đề auto-graded (reading/listening) có items —
 	// resolver/gating khớp khối isAuto của StudentPreviewPaper. simKey là
@@ -263,6 +282,7 @@ function PreviewAssignmentRoute() {
 						onEssayChange={quiz.onEssayChange}
 						onSubmit={quiz.submit}
 						onReset={quiz.reset}
+						audioSrc={previewAudioSrc}
 					/>
 				) : (
 					<StudentPreviewPaper
@@ -282,6 +302,8 @@ function PreviewAssignmentRoute() {
 						cueTopic={draft.cueTopic}
 						cuePoints={draft.cuePoints}
 						audioName={draft.audioName}
+						audioSrc={previewAudioSrc}
+						hasAudio={previewHasAudio}
 						imageUrl={draft.imageUrl}
 						optionBank={draft.optionBank}
 						wordBank={draft.wordBank}

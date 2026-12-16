@@ -5803,6 +5803,7 @@ describe("assignment prompt bank (issue #202)", () => {
 			cueTopic: "",
 			cuePoints: "",
 			audioName: "section2.mp3",
+			audioUrl: "https://www.listenaminute.com/s/section2.mp3",
 			optionBank: ["Reception", "Cafe", "Gym"],
 			questions: [
 				{ stem: "Q11", opts: null, answer: "A", alts: "" },

@@ -453,5 +453,39 @@ describe("assignment-bank-helpers", () => {
 				expect("wordBank" in writingRes.payload).toBe(false);
 			}
 		});
+
+		test("sets copyAudioFromPromptId when duplicating R2-backed Listening prompt without external audioUrl", () => {
+			const res = buildDuplicatePromptPayload(
+				makePrompt({
+					id: "prompt-listen-r2",
+					skill: "listening",
+					part: "s1",
+					type: "form",
+					task: "s1",
+					genre: "form",
+					audioName: "track1.mp3",
+					audioUrl: "",
+					hasAudio: true,
+					questions: [
+						{
+							stem: "Name: ____",
+							opts: null,
+							answer: "Alice",
+							alts: "",
+							type: "form",
+							pin: null,
+						},
+					],
+				}),
+			);
+			expect(res.ok).toBe(true);
+			if (res.ok) {
+				expect(res.payload.copyAudioFromPromptId).toBe("prompt-listen-r2");
+				expect(res.payload.audioUrl).toBeUndefined();
+				expect(
+					assignmentPromptCreateSchema.safeParse(res.payload).success,
+				).toBe(true);
+			}
+		});
 	});
 });

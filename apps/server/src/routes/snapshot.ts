@@ -1063,6 +1063,7 @@ export async function loadSnapshot(
 				cuePoints,
 				audioName,
 				audioUrl,
+				audioKey,
 				imageUrl,
 				questions,
 				optionBank,
@@ -1092,6 +1093,10 @@ export async function loadSnapshot(
 				cuePoints,
 				audioName,
 				audioUrl: typeof audioUrl === "string" ? audioUrl : "",
+				hasAudio: Boolean(
+					audioKey?.trim() ||
+						(typeof audioUrl === "string" ? audioUrl.trim() : ""),
+				),
 				// Legacy rows predate image_url; defensive default matches the
 				// parseQuestions style for corrupted/missing values.
 				imageUrl: typeof imageUrl === "string" ? imageUrl : "",

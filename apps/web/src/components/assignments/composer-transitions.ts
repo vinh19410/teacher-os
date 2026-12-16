@@ -91,7 +91,8 @@ export function hasPrimaryAuthoringContent(value: ComposerValue): boolean {
 			!isEmptyRichText(value.intro) ||
 			!isEmptyRichText(value.transcript) ||
 			value.cueTopic.trim() ||
-			value.cuePoints.trim(),
+			value.cuePoints.trim() ||
+			Boolean(value.audioFileId),
 	);
 }
 
@@ -135,10 +136,17 @@ export function applyComposerFieldChange(
 			isAutoSkill(current.skill) && isAutoSkill(patch.skill)
 				? (current.writing ?? null)
 				: null;
+		const {
+			audioFileId: _audioFileId,
+			hasSavedAudio: _hasSavedAudio,
+			savedPromptId: _savedPromptId,
+			...cleanCurrent
+		} = current;
 		return {
-			...current,
+			...cleanCurrent,
 			...patch,
 			...emptyComposer(patch.skill, patch.type ?? current.type),
+			audioName: "",
 			writing: keepWriting,
 		};
 	}
@@ -154,14 +162,36 @@ export function applyComposerFieldChange(
 			merged.skill === "reading" &&
 			!isImageBased(current.skill, current.type) &&
 			!isImageBased(merged.skill, merged.type);
+		const keepListeningAudio =
+			current.skill === "listening" && merged.skill === "listening";
+		const {
+			audioFileId: _audioFileId,
+			hasSavedAudio: _hasSavedAudio,
+			savedPromptId: _savedPromptId,
+			...cleanMerged
+		} = merged;
 		return {
-			...merged,
+			...cleanMerged,
 			intro: "",
 			// Transcript is a shared listening resource — carried across
 			// part/type changes within the same skill (FR5).
 			transcript: merged.transcript,
 			cueTopic: "",
 			cuePoints: "",
+			audioName: keepListeningAudio ? merged.audioName : "",
+			...(keepListeningAudio
+				? {
+						...(merged.audioFileId !== undefined
+							? { audioFileId: merged.audioFileId }
+							: {}),
+						...(merged.hasSavedAudio !== undefined
+							? { hasSavedAudio: merged.hasSavedAudio }
+							: {}),
+						...(merged.savedPromptId !== undefined
+							? { savedPromptId: merged.savedPromptId }
+							: {}),
+					}
+				: {}),
 			// Diagram/map URLs belong to one prompt — never let them leak
 			// into the next type (#269 red-team #5), while non-diagram
 			// reading passage illustrations carry across reading types.

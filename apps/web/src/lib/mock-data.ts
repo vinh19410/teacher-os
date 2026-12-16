@@ -104,6 +104,7 @@ export interface AssignmentPrompt {
 	cuePoints?: string;
 	audioName?: string;
 	audioUrl?: string;
+	hasAudio?: boolean;
 	/** Diagram image URL (https-only) — diagram prompts render it (#269). */
 	imageUrl?: string;
 	questions?: AssignmentQuestion[];

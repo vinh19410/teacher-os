@@ -4,7 +4,7 @@ import { htmlToPlainText } from "@teacher-os/api/rich-text";
 import { SpeakingWordBankEditor } from "@teacher-os/ui/components/assignments/editor/speaking-word-bank-editor";
 import { ReadingIllustrationFigure } from "@teacher-os/ui/components/quiz/reading-illustration-figure";
 import { resolveAssignmentImageSrc } from "@teacher-os/ui/lib/study-pack-images";
-import { ImageUp, Trash2 } from "lucide-react";
+import { AlertTriangle, AudioLines, ImageUp, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -12,6 +12,12 @@ import { ChipFilter } from "@/components/ui/chip-filter";
 import { Field, Input, Textarea } from "@/components/ui/field";
 import { RichTextEditor } from "@/components/ui/rich-text-editor";
 import { SectionLabel } from "@/components/ui/section-label";
+import {
+	ASSIGNMENT_AUDIO_ACCEPT,
+	assignmentPromptAudioUrl,
+	assignmentTempAudioUrl,
+	uploadAssignmentAudio,
+} from "@/lib/repos/assignment-audio";
 import { uploadAssignmentImage } from "@/lib/repos/assignment-images";
 import {
 	isAutoSkill,
@@ -40,6 +46,9 @@ export interface ComposerValue {
 	cueTopic: string;
 	cuePoints: string;
 	audioName: string;
+	audioFileId?: string | null;
+	hasSavedAudio?: boolean;
+	savedPromptId?: string;
 	imageUrl: string;
 	/** Phase-02 FR3 — structured option bank rows for bankable matching types. */
 	optionBank: string[];
@@ -58,6 +67,7 @@ export function PromptComposer({
 	status,
 	lockPart = false,
 	allowWriting,
+	onAudioUploadingChange,
 	onFieldChange,
 }: {
 	value: ComposerValue;
@@ -73,6 +83,7 @@ export function PromptComposer({
 	 */
 	lockPart?: boolean;
 	allowWriting?: boolean;
+	onAudioUploadingChange?: (uploading: boolean) => void;
 	onFieldChange: (patch: Partial<ComposerValue>) => void;
 }) {
 	const skill = skillOf(value.skill);
@@ -98,6 +109,57 @@ export function PromptComposer({
 			setUploadImageError(null);
 		}
 	}, [showReadingIllustrationInput]);
+	const isListeningSkill = value.skill === "listening";
+	const isListeningSkillRef = useRef(isListeningSkill);
+	isListeningSkillRef.current = isListeningSkill;
+	const audioUploadSeqRef = useRef(0);
+	const audioAbortRef = useRef<AbortController | null>(null);
+	const onAudioUploadingChangeRef = useRef(onAudioUploadingChange);
+	onAudioUploadingChangeRef.current = onAudioUploadingChange;
+	const [uploadingAudio, setUploadingAudio] = useState(false);
+	const [audioUploadProgress, setAudioUploadProgress] = useState(0);
+	const [uploadAudioError, setUploadAudioError] = useState<string | null>(null);
+	const cancelPendingAudioUpload = () => {
+		audioUploadSeqRef.current += 1;
+		audioAbortRef.current?.abort();
+		audioAbortRef.current = null;
+		setUploadingAudio(false);
+		setAudioUploadProgress(0);
+		onAudioUploadingChangeRef.current?.(false);
+	};
+	useEffect(() => {
+		if (!isListeningSkill) {
+			audioUploadSeqRef.current += 1;
+			audioAbortRef.current?.abort();
+			audioAbortRef.current = null;
+			setUploadingAudio(false);
+			setAudioUploadProgress(0);
+			setUploadAudioError(null);
+			onAudioUploadingChangeRef.current?.(false);
+		}
+	}, [isListeningSkill]);
+	useEffect(() => {
+		return () => {
+			audioUploadSeqRef.current += 1;
+			audioAbortRef.current?.abort();
+			audioAbortRef.current = null;
+			onAudioUploadingChangeRef.current?.(false);
+		};
+	}, []);
+	const audioPreviewSrc =
+		typeof value.audioFileId === "string" && value.audioFileId.trim().length > 0
+			? assignmentTempAudioUrl(value.audioFileId.trim())
+			: value.audioFileId !== null && value.hasSavedAudio && value.savedPromptId
+				? assignmentPromptAudioUrl(value.savedPromptId)
+				: null;
+	const hasRealAudio = Boolean(
+		audioPreviewSrc || (value.hasSavedAudio && value.audioFileId !== null),
+	);
+	const showMissingAudioWarning =
+		isListeningSkill &&
+		!uploadingAudio &&
+		!hasRealAudio &&
+		value.audioName.trim().length > 0;
 	const writingSpec = skillOf("writing");
 	const activeWriting = value.writing ?? null;
 	const activeWritingPart = activeWriting
@@ -371,44 +433,189 @@ export function PromptComposer({
 			{value.skill === "listening" && (
 				<div
 					id="assignment-field-audio"
-					className="scroll-mt-24 scroll-mb-28 rounded-md rounded-md bg-muted p-3"
+					tabIndex={-1}
+					className="scroll-mt-24 scroll-mb-28 rounded-lg border border-border bg-muted/30 p-3.5 outline-none"
 				>
-					<p className="font-medium text-muted-foreground text-xs">File nghe</p>
-					<div className="mt-2 flex flex-wrap items-center gap-2">
-						<label className="inline-flex cursor-pointer rounded-md rounded-md border border-input bg-transparent px-3 py-2 font-medium text-xs transition-colors hover:text-primary">
+					<div className="flex flex-wrap items-center justify-between gap-2">
+						<div>
+							<p className="font-medium text-foreground text-xs">File nghe</p>
+							<p className="mt-0.5 text-muted-foreground text-xs">
+								Hỗ trợ MP3, M4A, AAC, WAV, OGG, WebM (tối đa 50 MB)
+							</p>
+						</div>
+						{(value.audioName || hasRealAudio || uploadingAudio) && (
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								onClick={() => {
+									cancelPendingAudioUpload();
+									setUploadAudioError(null);
+									onFieldChange({
+										audioFileId: null,
+										audioName: "",
+										hasSavedAudio: false,
+									});
+								}}
+							>
+								Gỡ file
+							</Button>
+						)}
+					</div>
+					{showMissingAudioWarning && (
+						<div
+							role="alert"
+							data-testid="composer-missing-audio-warning"
+							className="mt-2.5 flex items-start gap-2 rounded-md border border-warn/40 bg-warn-soft px-3 py-2 text-foreground text-xs"
+						>
+							<AlertTriangle
+								aria-hidden="true"
+								className="mt-0.5 size-4 shrink-0 text-warn"
+							/>
+							<span>
+								Đề nghe này chưa có file âm thanh trên hệ thống — học viên hiện
+								không thể nghe. Vui lòng chọn và tải lại file nghe (MP3, WAV,
+								M4A…).
+							</span>
+						</div>
+					)}
+					<div className="mt-2.5 flex flex-wrap items-center gap-2">
+						<label className="inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-md border border-input bg-background px-3 py-1.5 font-medium text-foreground text-xs transition-colors focus-within:shadow-[var(--focus-ring)] hover:border-primary hover:text-primary">
+							<AudioLines className="h-3.5 w-3.5" aria-hidden="true" />
 							<input
 								type="file"
 								className="sr-only"
-								accept=".mp3,.wav,audio/mpeg,audio/wav"
-								onChange={(event) =>
-									onFieldChange({
-										audioName: event.target.files?.[0]?.name ?? "",
-									})
-								}
+								data-testid="composer-audio-input"
+								accept={ASSIGNMENT_AUDIO_ACCEPT}
+								disabled={uploadingAudio}
+								onChange={async (event) => {
+									const file = event.target.files?.[0];
+									event.target.value = "";
+									if (!file) return;
+									cancelPendingAudioUpload();
+									const requestSeq = audioUploadSeqRef.current;
+									const controller = new AbortController();
+									audioAbortRef.current = controller;
+									setUploadAudioError(null);
+									setUploadingAudio(true);
+									setAudioUploadProgress(0);
+									onAudioUploadingChangeRef.current?.(true);
+									try {
+										const uploaded = await uploadAssignmentAudio(file, {
+											signal: controller.signal,
+											onProgress: (pct) => {
+												if (
+													audioUploadSeqRef.current === requestSeq &&
+													isListeningSkillRef.current
+												) {
+													setAudioUploadProgress(pct);
+												}
+											},
+										});
+										if (
+											audioUploadSeqRef.current !== requestSeq ||
+											!isListeningSkillRef.current
+										) {
+											return;
+										}
+										onFieldChange({
+											audioFileId: uploaded.audioFileId,
+											audioName: uploaded.audioName,
+										});
+									} catch (error) {
+										if (
+											error instanceof DOMException &&
+											error.name === "AbortError"
+										) {
+											return;
+										}
+										if (
+											audioUploadSeqRef.current !== requestSeq ||
+											!isListeningSkillRef.current
+										) {
+											return;
+										}
+										setUploadAudioError(
+											error instanceof Error
+												? error.message
+												: "Tải file nghe lên thất bại.",
+										);
+									} finally {
+										if (audioUploadSeqRef.current === requestSeq) {
+											audioAbortRef.current = null;
+											setUploadingAudio(false);
+											setAudioUploadProgress(0);
+											onAudioUploadingChangeRef.current?.(false);
+										}
+									}
+								}}
 							/>
-							Đính file nghe / MP3 hoặc WAV
+							<span>
+								{uploadingAudio
+									? `Đang tải file nghe (${audioUploadProgress}%)…`
+									: hasRealAudio
+										? "Thay file nghe"
+										: "Đính file nghe / MP3 hoặc WAV"}
+							</span>
 						</label>
 						{value.audioName ? (
-							<>
-								<span className="text-sm">{value.audioName}</span>
-								<button
-									type="button"
-									className="text-primary text-xs"
-									onClick={() => onFieldChange({ audioName: "" })}
-								>
-									Gỡ file
-								</button>
-							</>
+							<span className="truncate font-medium text-foreground text-sm">
+								{value.audioName}
+							</span>
 						) : null}
 					</div>
-					<p className="mt-1 text-[11px] text-muted-foreground">
-						{value.audioName
+					{uploadingAudio && (
+						<div className="mt-2.5 flex items-center gap-2.5">
+							<div
+								role="progressbar"
+								aria-valuemin={0}
+								aria-valuemax={100}
+								aria-valuenow={audioUploadProgress}
+								aria-label="Tiến độ tải file nghe"
+								className="h-2 flex-1 overflow-hidden rounded-full bg-muted"
+							>
+								<div
+									className="h-full bg-primary transition-[width] duration-150"
+									style={{ width: `${audioUploadProgress}%` }}
+								/>
+							</div>
+							<span className="text-muted-foreground text-xs tabular-nums">
+								{audioUploadProgress}%
+							</span>
+							<Button
+								type="button"
+								variant="ghost"
+								size="sm"
+								onClick={() => {
+									cancelPendingAudioUpload();
+									setUploadAudioError(null);
+								}}
+							>
+								Huỷ
+							</Button>
+						</div>
+					)}
+					{audioPreviewSrc && (
+						<div className="mt-2.5">
+							{/* biome-ignore lint/a11y/useMediaCaption: Listening audio preview has no caption track */}
+							<audio
+								controls
+								preload="metadata"
+								src={audioPreviewSrc}
+								aria-label="Nghe thử file nghe"
+								className="w-full"
+								data-testid="composer-listening-audio-player"
+							/>
+						</div>
+					)}
+					<p className="mt-1.5 text-[11px] text-muted-foreground">
+						{hasRealAudio
 							? "Sẽ phát cho học viên khi được giao"
 							: "Section này khoảng 8–10 phút"}
 					</p>
-					{showErrors && errors.audioName && (
+					{(uploadAudioError || (showErrors && errors.audioName)) && (
 						<p role="alert" className="mt-1 text-destructive text-xs">
-							{errors.audioName}
+							{uploadAudioError ?? errors.audioName}
 						</p>
 					)}
 				</div>

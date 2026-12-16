@@ -22,16 +22,26 @@ const submitFixture = {
 	reset: vi.fn(),
 };
 
+const uploadAudioMock = vi.fn();
 vi.mock("@tanstack/react-router", () => ({
 	useNavigate: () => vi.fn(),
 }));
 vi.mock("@/lib/use-kernel-form-submit", () => ({
 	useKernelFormSubmit: () => submitFixture,
 }));
+vi.mock("@/lib/repos/assignment-audio", async (importOriginal) => {
+	const actual =
+		await importOriginal<typeof import("@/lib/repos/assignment-audio")>();
+	return {
+		...actual,
+		uploadAssignmentAudio: (...args: unknown[]) => uploadAudioMock(...args),
+	};
+});
 
 afterEach(() => {
 	cleanup();
 	submitFixture.run.mockReset();
+	uploadAudioMock.mockReset();
 });
 
 const questions = (count: number) =>
@@ -85,11 +95,26 @@ const promptEdit = {
 		index === 0 ? { ...q, explanation: "<p>Giải thích gốc câu 1</p>" } : q,
 	),
 };
+const promptL1 = {
+	...promptP1,
+	id: "prompt-l1",
+	skill: "listening",
+	part: "s1",
+	task: "s1",
+	type: "form",
+	genre: "form",
+	title: "Section 1 — Booking",
+	passage: "",
+	audioName: "sec1.mp3",
+	audioUrl: "",
+	hasAudio: true,
+	questions: questions(2),
+};
 
 vi.mock("@/lib/data-store", () => ({
 	useData: () => ({
 		data: {
-			assignmentPrompts: [promptP1, promptP2, promptP3, promptEdit],
+			assignmentPrompts: [promptP1, promptP2, promptP3, promptEdit, promptL1],
 			assignmentTests: [
 				{
 					id: "at-x",
@@ -512,5 +537,107 @@ describe("TestBuilderShell — rollback state khi persistParts thất bại (#63
 		expect(
 			screen.getByTestId("speaking-word-bank-editor-list").textContent,
 		).toContain("born and raised in");
+	});
+
+	it("tạo và sửa đề Listening trong TestBuilderShell gửi audioFileId và giữ hasSavedAudio", async () => {
+		const fileId = "323e4567-e89b-12d3-a456-426614174000.mp3";
+		uploadAudioMock.mockResolvedValueOnce({
+			audioFileId: fileId,
+			audioName: "slot1.mp3",
+			contentType: "audio/mpeg",
+			sizeBytes: 512,
+		});
+
+		// 1. Edit existing saved Listening prompt -> preserves hasSavedAudio + player, no warning
+		const { unmount } = render(
+			<TestBuilderShell
+				mode="edit"
+				test={{
+					id: "at-listen",
+					title: "IELTS Listening Mock",
+					description: null,
+					skill: "listening",
+					timeLimitSeconds: 1800,
+					collection: "Cambridge 18",
+					testGroup: "TEST 1",
+					status: "draft",
+					parts: [
+						{
+							testId: "at-listen",
+							promptId: "prompt-l1",
+							part: "s1",
+							position: 0,
+							qStartOverride: null,
+						},
+					],
+				}}
+			/>,
+		);
+		fireEvent.click(screen.getByRole("button", { name: "Chỉnh sửa" }));
+		expect(screen.getByTestId("composer-listening-audio-player")).toBeTruthy();
+		expect(screen.queryByTestId("composer-missing-audio-warning")).toBeNull();
+		fireEvent.click(screen.getByRole("button", { name: "Cập nhật đề" }));
+		expect(submitFixture.run).toHaveBeenCalledTimes(1);
+		const updateAction = submitFixture.run.mock.calls[0]?.[0] as {
+			type: string;
+			payload: Record<string, unknown>;
+		};
+		expect(updateAction.type).toBe("update-assignment-prompt");
+		expect("audioFileId" in updateAction.payload).toBe(false);
+		unmount();
+		submitFixture.run.mockReset();
+
+		// 2. Create new Listening prompt from slot -> upload MP3 -> Lưu vào ngân hàng sends audioFileId
+		render(
+			<TestBuilderShell
+				mode="edit"
+				test={{
+					id: "at-listen-empty",
+					title: "IELTS Listening Empty",
+					description: null,
+					skill: "listening",
+					timeLimitSeconds: 1800,
+					collection: "Cambridge 18",
+					testGroup: "TEST 1",
+					status: "draft",
+					parts: [],
+				}}
+			/>,
+		);
+		fireEvent.click(
+			screen.getAllByRole("button", { name: "Soạn mới" })[0] as HTMLElement,
+		);
+		fireEvent.click(screen.getByRole("button", { name: /^Form completion$/ }));
+		fireEvent.change(
+			document.getElementById("assignment-field-title") as HTMLInputElement,
+			{ target: { value: "Listening Slot 1" } },
+		);
+		fireEvent.change(screen.getByLabelText("Nội dung câu hỏi phía học viên"), {
+			target: { value: "Code: ____" },
+		});
+		fireEvent.change(screen.getByLabelText("Đáp án chấm tự động"), {
+			target: { value: "XY99" },
+		});
+		const input = screen.getByTestId(
+			"composer-audio-input",
+		) as HTMLInputElement;
+		const file = new File(["ID3"], "slot1.mp3", { type: "audio/mpeg" });
+		fireEvent.change(input, { target: { files: [file] } });
+		await waitFor(() => {
+			expect(
+				screen.getByTestId("composer-listening-audio-player"),
+			).toBeTruthy();
+		});
+		fireEvent.click(screen.getByRole("button", { name: "Lưu vào ngân hàng" }));
+		await waitFor(() => {
+			expect(submitFixture.run).toHaveBeenCalledTimes(1);
+		});
+		const createAction = submitFixture.run.mock.calls[0]?.[0] as {
+			type: string;
+			payload: Record<string, unknown>;
+		};
+		expect(createAction.type).toBe("create-assignment-prompt");
+		expect(createAction.payload.audioFileId).toBe(fileId);
+		expect(createAction.payload.audioName).toBe("slot1.mp3");
 	});
 });

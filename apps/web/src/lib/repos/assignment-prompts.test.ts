@@ -37,6 +37,7 @@ describe("mapAssignmentPrompts (#202)", () => {
 				prompt: "Some people think…",
 				audioName: "section1.mp3",
 				audioUrl: "",
+				hasAudio: false,
 				imageUrl: "https://example.com/diagram.png",
 				optionBank: [],
 				wordBank: [],
@@ -209,5 +210,71 @@ describe("mapAssignmentPrompts (#202)", () => {
 			method: "DELETE",
 			body: undefined,
 		});
+	});
+
+	test("mapAssignmentPrompts tính hasAudio từ row.hasAudio hoặc row.audioUrl", () => {
+		const mapped = mapAssignmentPrompts({
+			assignmentPrompts: [
+				{
+					id: "ap-r2",
+					task: "s1",
+					genre: "form",
+					type: "form",
+					skill: "listening",
+					title: "R2 audio",
+					band: "6.5",
+					source: "",
+					prompt: "",
+					passage: "",
+					intro: "",
+					transcript: "",
+					cueTopic: "",
+					cuePoints: "",
+					audioName: "track.mp3",
+					audioUrl: "",
+					hasAudio: true,
+					imageUrl: "",
+					questions: [],
+					optionBank: [],
+					wordBank: [],
+					writing: null,
+					note: "",
+					level: "6.5",
+					status: "ready",
+					createdAt: "2026-09-01T00:00:00Z",
+				},
+				{
+					id: "ap-missing",
+					task: "s1",
+					genre: "form",
+					type: "form",
+					skill: "listening",
+					title: "Missing audio",
+					band: "6.5",
+					source: "",
+					prompt: "",
+					passage: "",
+					intro: "",
+					transcript: "",
+					cueTopic: "",
+					cuePoints: "",
+					audioName: "legacy.mp3",
+					audioUrl: "",
+					hasAudio: false,
+					imageUrl: "",
+					questions: [],
+					optionBank: [],
+					wordBank: [],
+					writing: null,
+					note: "",
+					level: "6.5",
+					status: "ready",
+					createdAt: "2026-09-01T00:00:00Z",
+				},
+			],
+		} as unknown as KernelSnapshot);
+
+		expect(mapped.find((p) => p.id === "ap-r2")?.hasAudio).toBe(true);
+		expect(mapped.find((p) => p.id === "ap-missing")?.hasAudio).toBe(false);
 	});
 });

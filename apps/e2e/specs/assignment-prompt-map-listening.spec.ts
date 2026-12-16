@@ -1,6 +1,10 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
-
 import { fillRichEditor, signUpViaApi } from "./helpers";
+
+const SAMPLE_MP3 = readFileSync(
+	new URL("../fixtures/speaking-sample.mp3", import.meta.url),
+);
 
 /**
  * Phase-04 (image pins): the listening `map` pair is image-gated AND
@@ -72,8 +76,11 @@ test("create a ready listening map with bank, pins and audio; round-trip through
 	await page.getByLabel("Đính file nghe / MP3 hoặc WAV").setInputFiles({
 		name: "section2.mp3",
 		mimeType: "audio/mpeg",
-		buffer: Buffer.from("fake-audio"),
+		buffer: SAMPLE_MP3,
 	});
+	await expect(page.getByTestId("composer-listening-audio-player")).toBeVisible(
+		{ timeout: 20_000 },
+	);
 	await page.getByRole("button", { name: "Lưu vào ngân hàng" }).first().click();
 	await expect(page.getByTestId("assignment-save-missing-alert")).toBeVisible();
 	await expect(

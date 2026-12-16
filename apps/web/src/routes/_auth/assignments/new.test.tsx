@@ -638,10 +638,25 @@ describe("NewAssignmentRoute (#218 v5)", () => {
 						type: "form",
 						title: "Listening Section 1",
 						audioName: "section1.mp3",
+						audioFileId: "123e4567-e89b-12d3-a456-426614174000.mp3",
 						items: [{ stem: "Q1", answer: "A", opts: null, alts: "" }],
 					},
 					status: "ready",
 					expectedValid: true,
+				},
+				{
+					desc: "listening ready with only audioName (no audioFileId/hasSavedAudio) is invalid",
+					value: {
+						...blankWritingReady,
+						skill: "listening",
+						part: "s1",
+						type: "form",
+						title: "Listening Section 1 Legacy",
+						audioName: "section1.mp3",
+						items: [{ stem: "Q1", answer: "A", opts: null, alts: "" }],
+					},
+					status: "ready",
+					expectedValid: false,
 				},
 				{
 					desc: "listening ready missing audio is invalid",
@@ -821,6 +836,19 @@ describe("previewDraftFrom — preview payload parity (phase-01 FR6 bug fix)", (
 	it("carries transcript so the preview round trip cannot drop it", () => {
 		const draft = previewDraftFrom(full, "draft");
 		expect(draft.transcript).toBe("W: Good morning…");
+	});
+
+	it("carries listening audioFileId, hasSavedAudio, and savedPromptId through previewDraftFrom", () => {
+		const withAudio: ComposerValue = {
+			...full,
+			audioFileId: "123e4567-e89b-12d3-a456-426614174000.mp3",
+			hasSavedAudio: true,
+			savedPromptId: "prompt-listen-1",
+		};
+		const draft = previewDraftFrom(withAudio, "ready");
+		expect(draft.audioFileId).toBe("123e4567-e89b-12d3-a456-426614174000.mp3");
+		expect(draft.hasSavedAudio).toBe(true);
+		expect(draft.savedPromptId).toBe("prompt-listen-1");
 	});
 
 	it("carries the option bank so the preview round trip cannot drop it (phase-02 FR7)", () => {

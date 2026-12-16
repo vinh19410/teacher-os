@@ -68,6 +68,16 @@ function composerValueShape(value: unknown): value is ComposerValue {
 	// missing falls back to [] via the freshComposer spread in new.tsx, but a
 	// corrupted non-string-array value must be dropped, not crash the editor.
 	if (
+		v.audioFileId !== undefined &&
+		v.audioFileId !== null &&
+		typeof v.audioFileId !== "string"
+	)
+		return false;
+	if (v.hasSavedAudio !== undefined && typeof v.hasSavedAudio !== "boolean")
+		return false;
+	if (v.savedPromptId !== undefined && typeof v.savedPromptId !== "string")
+		return false;
+	if (
 		v.optionBank !== undefined &&
 		(!Array.isArray(v.optionBank) ||
 			v.optionBank.some((row) => typeof row !== "string"))
@@ -229,6 +239,7 @@ export function composerDraftHasContent(value: ComposerValue): boolean {
 		value.cueTopic.trim() ||
 		value.cuePoints.trim() ||
 		value.audioName.trim() ||
+		value.audioFileId ||
 		value.imageUrl.trim() ||
 		!isEmptyRichText(value.note)
 	)

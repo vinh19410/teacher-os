@@ -23,6 +23,21 @@ export type MissingRequirement = {
 	fieldId?: string;
 };
 
+export function hasComposerListeningAudio(
+	value: Pick<ComposerValue, "audioFileId" | "hasSavedAudio">,
+): boolean {
+	if (
+		typeof value.audioFileId === "string" &&
+		value.audioFileId.trim().length > 0
+	) {
+		return true;
+	}
+	if (value.audioFileId === null) {
+		return false;
+	}
+	return Boolean(value.hasSavedAudio);
+}
+
 function countAnswers(value: ComposerValue) {
 	return value.items.filter((item) => item.answer.trim()).length;
 }
@@ -147,11 +162,11 @@ export function missingRequirementsFor(
 	if (
 		value.skill === "listening" &&
 		status === "ready" &&
-		!value.audioName.trim()
+		!hasComposerListeningAudio(value)
 	) {
 		missing.push({
 			id: "audioName",
-			label: "Đính file nghe (MP3 hoặc WAV).",
+			label: "Đính file nghe (MP3, WAV, M4A…).",
 			fieldId: "assignment-field-audio",
 		});
 	}
@@ -260,7 +275,7 @@ export function actionCopyFor(value: ComposerValue, status: "draft" | "ready") {
 	if (
 		value.skill === "listening" &&
 		status === "ready" &&
-		!value.audioName.trim()
+		!hasComposerListeningAudio(value)
 	)
 		return {
 			title: "Thiếu file nghe",
@@ -373,6 +388,15 @@ export function previewDraftFrom(
 		cueTopic: value.cueTopic,
 		cuePoints: value.cuePoints,
 		audioName: value.audioName,
+		...(value.audioFileId !== undefined
+			? { audioFileId: value.audioFileId }
+			: {}),
+		...(value.hasSavedAudio !== undefined
+			? { hasSavedAudio: value.hasSavedAudio }
+			: {}),
+		...(value.savedPromptId !== undefined
+			? { savedPromptId: value.savedPromptId }
+			: {}),
 		imageUrl: value.imageUrl,
 		optionBank: value.optionBank,
 		wordBank: value.wordBank,

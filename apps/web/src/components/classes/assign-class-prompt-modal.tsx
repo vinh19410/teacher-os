@@ -71,6 +71,7 @@ import {
 import { cn } from "@/lib/cn";
 import { useData } from "@/lib/data-store";
 import type { AssignmentPrompt, ClassGroup, Student } from "@/lib/mock-data";
+import { assignmentPromptAudioUrl } from "@/lib/repos/assignment-audio";
 import { useKernelFormSubmit } from "@/lib/use-kernel-form-submit";
 
 const MAX_STUDENTS_PER_ASSIGN = 100;
@@ -1491,18 +1492,35 @@ function SelectedPromptPreviewContent({
 			(skillId === "listening" && typeId === "map"));
 	const showPinOverlay =
 		hasValidImage && hasPins && isImageBased(skillId, typeId);
+	const hasRealAudio = Boolean(prompt.hasAudio || prompt.audioUrl?.trim());
 
 	return (
 		<>
-			{skillId === "listening" && (
-				<p className="rounded-md bg-muted p-2.5 text-xs">
-					🔊{" "}
-					{prompt.audioName?.trim() ||
-						(prompt.audioUrl?.trim()
-							? "Đã đính file nghe"
-							: "Chưa đính file nghe")}
-				</p>
-			)}
+			{skillId === "listening" &&
+				(hasRealAudio && prompt.id ? (
+					<div className="flex flex-col gap-2 rounded-md bg-muted p-2.5 text-xs">
+						<span>🔊 {prompt.audioName?.trim() || "Đã đính file nghe"}</span>
+						{/* biome-ignore lint/a11y/useMediaCaption: Listening audio preview has no caption track */}
+						<audio
+							controls
+							preload="metadata"
+							src={assignmentPromptAudioUrl(prompt.id)}
+							aria-label="Bài nghe"
+							className="w-full"
+						/>
+					</div>
+				) : prompt.audioName?.trim() ? (
+					<p
+						role="alert"
+						className="rounded-md border border-warn/40 bg-warn-soft p-2.5 text-foreground text-xs"
+					>
+						🔊 {prompt.audioName.trim()} — File nghe chưa có trên hệ thống.
+					</p>
+				) : (
+					<p className="rounded-md bg-muted p-2.5 text-xs">
+						🔊 Chưa đính file nghe
+					</p>
+				))}
 
 			{(skillId === "reading" ||
 				skillId === "grammar" ||
