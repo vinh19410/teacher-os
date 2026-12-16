@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import {
 	expectReadySaveBlocked,
@@ -9,6 +10,10 @@ import {
 } from "./helpers";
 import { seedQuizFixture } from "./helpers-quiz";
 import { LMS_ORIGIN, STUDENT_BASE_URL } from "./origins";
+
+const SAMPLE_MP3 = readFileSync(
+	new URL("../fixtures/speaking-sample.mp3", import.meta.url),
+);
 
 /**
  * Issue #202 — bank-first assignment prompt creation: compose → save to the
@@ -228,8 +233,11 @@ test("create a listening draft without audio; ready is blocked", async ({
 	await page.locator('input[type="file"]').setInputFiles({
 		name: "qc-218-listening.mp3",
 		mimeType: "audio/mpeg",
-		buffer: Buffer.from("fake audio bytes"),
+		buffer: SAMPLE_MP3,
 	});
+	await expect(page.getByTestId("composer-listening-audio-player")).toBeVisible(
+		{ timeout: 20_000 },
+	);
 
 	// Audio alone is not enough: the blank question still blocks ready —
 	// the answer-key gate outranks the core-content copy.
