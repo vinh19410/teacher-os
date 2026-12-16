@@ -545,7 +545,7 @@ describe("QuizTakeView — hybrid MCQ + Writing dual-store runtime (#574)", () =
 		);
 		expect(
 			screen.getByText(
-				"Bài nói · Part 2 · nộp 1 file audio/video (tối đa 50 MB)",
+				"Bài nói · Part 2 · nộp 1 file âm thanh (≤ 25 MB) hoặc video (≤ 200 MB)",
 				{ exact: true },
 			),
 		).toBeTruthy();
@@ -1365,6 +1365,15 @@ describe("QuizTakeView — submitDisabledReason & QuizResumeDialog explanation",
 				mediaUploading: true,
 			}),
 		).toBe("Đang tải file bài nói lên — vui lòng chờ hoàn tất.");
+		expect(
+			resolveSubmitDisabledReason({
+				...base,
+				isSpeaking: true,
+				hasMedia: false,
+				mediaUploading: true,
+				mediaExtracting: true,
+			}),
+		).toBe("Đang tách âm thanh từ video — vui lòng chờ hoàn tất.");
 		expect(
 			resolveSubmitDisabledReason({
 				...base,

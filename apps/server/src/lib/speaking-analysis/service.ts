@@ -15,6 +15,10 @@ import {
 } from "@teacher-os/api/contracts";
 import { gradingScaleForClassType } from "@teacher-os/api/lib/ielts-band";
 import {
+	isVideoMediaType,
+	replaceMediaFileExtension,
+} from "@teacher-os/api/lib/quiz-media";
+import {
 	locateSpeakingGrammarIssues,
 	locateSpeakingIdeaSuggestions,
 	mergeTeacherAndAiGrammarIssues,
@@ -42,8 +46,40 @@ import {
 	type SpeakingAnalysisPromptPartContext,
 	type SpeakingTranscriptAnalyzer,
 } from "./analyzer";
-import { loadSpeakingMediaForTranscription } from "./media";
+import { prepareSpeakingMediaForTranscription } from "./media";
 import type { SpeakingAnalysisRateLimiter } from "./rate-limit";
+
+const LEGACY_VIDEO_AUTO_RECOVERY_ERROR_CODES: readonly string[] = [
+	SPEAKING_ANALYSIS_ERROR_CODES.MEDIA_TOO_LARGE,
+	SPEAKING_ANALYSIS_ERROR_CODES.UNSUPPORTED_MEDIA,
+];
+
+function uint8ArrayToReadableStream(
+	bytes: Uint8Array,
+): ReadableStream<Uint8Array> {
+	return new ReadableStream<Uint8Array>({
+		start(controller) {
+			controller.enqueue(bytes);
+			controller.close();
+		},
+	});
+}
+
+function scheduleStoreDeleteBestEffort(
+	deps: Pick<SpeakingAnalysisServiceDeps, "runInBackground">,
+	store: MediaStore | undefined,
+	key: string,
+): void {
+	if (!store) return;
+	const cleanup = store.delete(key).catch(() => {
+		console.warn("[speaking-analysis] failed to cleanup media object");
+	});
+	if (deps.runInBackground) {
+		deps.runInBackground(cleanup);
+	} else {
+		void cleanup;
+	}
+}
 
 export const SPEAKING_ANALYSIS_BACKGROUND_BUDGET_MS = 22_000;
 export const SPEAKING_ANALYSIS_POLL_TIMEOUT_MS = 5_000;
@@ -460,8 +496,10 @@ export async function runClaimedSpeakingAnalysis(
 		.select({
 			id: quizAttempt.id,
 			mediaKey: quizAttempt.mediaKey,
+			mediaName: quizAttempt.mediaName,
 			mediaType: quizAttempt.mediaType,
 			mediaSize: quizAttempt.mediaSize,
+			gradedAt: quizAttempt.gradedAt,
 		})
 		.from(quizAttempt)
 		.where(
@@ -494,6 +532,24 @@ export async function runClaimedSpeakingAnalysis(
 		return;
 	}
 
+	if (
+		params.mode === "full" &&
+		attemptRow.gradedAt !== null &&
+		attemptRow.mediaType !== null &&
+		isVideoMediaType(attemptRow.mediaType)
+	) {
+		await db
+			.update(speakingTranscriptAnalysis)
+			.set({
+				status: "failed",
+				errorCode: SPEAKING_ANALYSIS_ERROR_CODES.LOCKED,
+				aiResponseId: null,
+				updatedAt: getNow(deps),
+			})
+			.where(casWhere);
+		return;
+	}
+
 	const budget = AbortSignal.timeout(SPEAKING_ANALYSIS_BACKGROUND_BUDGET_MS);
 
 	try {
@@ -501,11 +557,122 @@ export async function runClaimedSpeakingAnalysis(
 		let wordCount = analysisRow.wordCount;
 
 		if (params.mode === "full") {
-			const audio = await loadSpeakingMediaForTranscription(
-				deps.getMediaStore?.(),
+			const store = deps.getMediaStore?.();
+			const prepared = await prepareSpeakingMediaForTranscription(
+				store,
 				attemptRow,
+				{ signal: budget },
 			);
-			const rawText = await analyzer.transcribe(audio, budget);
+
+			if (prepared.extractedReplacement && attemptRow.mediaKey !== null) {
+				if (attemptRow.gradedAt !== null) {
+					await db
+						.update(speakingTranscriptAnalysis)
+						.set({
+							status: "failed",
+							errorCode: SPEAKING_ANALYSIS_ERROR_CODES.LOCKED,
+							aiResponseId: null,
+							updatedAt: getNow(deps),
+						})
+						.where(casWhere);
+					return;
+				}
+				if (!store) {
+					throw new SpeakingAnalysisError(
+						SPEAKING_ANALYSIS_ERROR_CODES.MEDIA_MISSING,
+						"speaking media store missing for video replacement",
+					);
+				}
+
+				const oldKey = attemptRow.mediaKey;
+				const newKey = `quiz-media/${params.orgId}/${params.attemptId}/${crypto.randomUUID()}`;
+				const nextName = replaceMediaFileExtension(
+					attemptRow.mediaName,
+					prepared.extractedReplacement.mime,
+				);
+				const replacementBytes = new Uint8Array(
+					prepared.extractedReplacement.bytes,
+				);
+
+				try {
+					await store.put(
+						newKey,
+						uint8ArrayToReadableStream(replacementBytes),
+						{
+							contentType: prepared.extractedReplacement.mime,
+							size: replacementBytes.byteLength,
+						},
+					);
+				} catch (putError) {
+					scheduleStoreDeleteBestEffort(deps, store, newKey);
+					throw putError;
+				}
+
+				let updatedAttempt: Array<{ id: string }> = [];
+				try {
+					updatedAttempt = await db
+						.update(quizAttempt)
+						.set({
+							mediaKey: newKey,
+							mediaName: nextName,
+							mediaType: prepared.extractedReplacement.mime,
+							mediaSize: replacementBytes.byteLength,
+						})
+						.where(
+							and(
+								eq(quizAttempt.id, params.attemptId),
+								eq(quizAttempt.orgId, params.orgId),
+								eq(quizAttempt.mediaKey, oldKey),
+								isNull(quizAttempt.gradedAt),
+							),
+						)
+						.returning({ id: quizAttempt.id });
+				} catch (dbErr) {
+					scheduleStoreDeleteBestEffort(deps, store, newKey);
+					throw dbErr;
+				}
+
+				if (updatedAttempt.length === 0) {
+					scheduleStoreDeleteBestEffort(deps, store, newKey);
+					const [rereadAttempt] = await db
+						.select({
+							gradedAt: quizAttempt.gradedAt,
+							mediaKey: quizAttempt.mediaKey,
+						})
+						.from(quizAttempt)
+						.where(
+							and(
+								eq(quizAttempt.id, params.attemptId),
+								eq(quizAttempt.orgId, params.orgId),
+							),
+						)
+						.limit(1);
+					if (rereadAttempt && rereadAttempt.gradedAt !== null) {
+						await db
+							.update(speakingTranscriptAnalysis)
+							.set({
+								status: "failed",
+								errorCode: SPEAKING_ANALYSIS_ERROR_CODES.LOCKED,
+								aiResponseId: null,
+								updatedAt: getNow(deps),
+							})
+							.where(casWhere);
+					}
+					return;
+				}
+
+				await db
+					.update(speakingTranscriptAnalysis)
+					.set({
+						mediaKey: newKey,
+						updatedAt: getNow(deps),
+					})
+					.where(casWhere);
+
+				scheduleStoreDeleteBestEffort(deps, store, oldKey);
+			}
+
+			const rawText = await analyzer.transcribe(prepared.audio, budget);
 			const trimmed = rawText.trim().slice(0, SPEAKING_TRANSCRIPT_MAX);
 			if (trimmed.length === 0) {
 				throw new SpeakingAnalysisError(
@@ -814,7 +981,12 @@ export async function finalizeSpeakingAnalysis(
  */
 export async function resolveSpeakingAnalysisForGrading(
 	deps: SpeakingAnalysisServiceDeps,
-	attempt: { id: string; mediaKey: string | null; gradedAt: Date | null },
+	attempt: {
+		id: string;
+		mediaKey: string | null;
+		mediaType?: string | null;
+		gradedAt: Date | null;
+	},
 	orgId: string,
 	options?: { autoTrigger?: boolean },
 ): Promise<SpeakingTranscriptAnalysisView | null> {
@@ -823,13 +995,74 @@ export async function resolveSpeakingAnalysisForGrading(
 	const db = deps.getDb();
 	const existing = await selectAnalysisRow(db, attempt.id, orgId);
 	if (existing) {
-		const finalized = await finalizeSpeakingAnalysis(
-			deps,
-			attempt.id,
-			orgId,
-			existing,
-		);
-		return toSpeakingAnalysisView(finalized);
+		if (existing.status === "processing" || existing.status === "transcribed") {
+			const finalized = await finalizeSpeakingAnalysis(
+				deps,
+				attempt.id,
+				orgId,
+				existing,
+			);
+			return toSpeakingAnalysisView(finalized);
+		}
+
+		if (
+			existing.status === "failed" &&
+			existing.errorCode !== null &&
+			LEGACY_VIDEO_AUTO_RECOVERY_ERROR_CODES.includes(existing.errorCode) &&
+			attempt.mediaType !== undefined &&
+			attempt.mediaType !== null &&
+			isVideoMediaType(attempt.mediaType) &&
+			attempt.gradedAt === null &&
+			options?.autoTrigger !== false &&
+			deps.getSpeakingTranscriptAnalyzer?.() !== undefined
+		) {
+			const now = getNow(deps);
+			const [recovered] = await db
+				.update(speakingTranscriptAnalysis)
+				.set({
+					mediaKey: attempt.mediaKey,
+					status: "processing",
+					transcript: "",
+					wordCount: 0,
+					grammarIssuesJson: null,
+					ideaSuggestionsJson: null,
+					aiResponseId: null,
+					errorCode: null,
+					startedAt: now,
+					completedAt: null,
+					updatedAt: now,
+				})
+				.where(
+					and(
+						eq(speakingTranscriptAnalysis.attemptId, attempt.id),
+						eq(speakingTranscriptAnalysis.orgId, orgId),
+						eq(speakingTranscriptAnalysis.status, "failed"),
+						inArray(
+							speakingTranscriptAnalysis.errorCode,
+							LEGACY_VIDEO_AUTO_RECOVERY_ERROR_CODES,
+						),
+					),
+				)
+				.returning();
+
+			if (recovered) {
+				scheduleSpeakingAnalysisTask(deps, {
+					attemptId: attempt.id,
+					orgId,
+					startedAt: now,
+					mode: "full",
+				});
+				return toSpeakingAnalysisView(recovered);
+			}
+
+			const raced = await selectAnalysisRow(db, attempt.id, orgId);
+			if (!raced) return null;
+			return toSpeakingAnalysisView(
+				await finalizeSpeakingAnalysis(deps, attempt.id, orgId, raced),
+			);
+		}
+
+		return toSpeakingAnalysisView(existing);
 	}
 
 	if (attempt.gradedAt !== null) {

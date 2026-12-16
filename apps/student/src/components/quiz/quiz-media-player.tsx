@@ -11,7 +11,8 @@ import { fetchQuizMediaObjectUrl } from "@/lib/repos/quiz";
  * File) → phát ngay, không tốn mạng. Không có → nút "Nghe lại bài nói"
  * tải blob qua API khi học viên bấm (có header org, xem
  * `fetchQuizMediaObjectUrl`). Blob tự tải được revoke khi unmount; caller
- * key component theo `media.uploadedAt` để file mới luôn có player mới.
+ * key component theo `` `${media.uploadedAt}:${media.type}:${media.size}:${media.name}` ``
+ * để file mới luôn có player mới.
  */
 export function QuizMediaPlayer({
 	media,
@@ -125,7 +126,7 @@ export function QuizMediaPlayer({
 					<a
 						href={url}
 						download={media.name}
-						className="text-primary underline-offset-4 hover:underline"
+						className="rounded-xs text-primary underline-offset-4 hover:underline focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
 					>
 						Tải file về
 					</a>

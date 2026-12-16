@@ -9,9 +9,22 @@ afterEach(() => {
 	cleanup();
 });
 
-// Player dùng URL.createObjectURL (không có ở node) — mock thành thẻ tĩnh.
+// Player dùng URL.createObjectURL (không có ở node) — mock kèm nút có thể focus để kiểm key 4-tuple & focus preservation.
 vi.mock("./submission-media-player", () => ({
-	SubmissionMediaPlayer: () => <div data-testid="media-player" />,
+	SubmissionMediaPlayer: ({
+		media,
+	}: {
+		media: { name: string; type: string; size: number; uploadedAt: string };
+	}) => (
+		<div
+			data-testid="media-player"
+			data-key={`${media.uploadedAt}:${media.type}:${media.size}:${media.name}`}
+		>
+			<button type="button" data-testid="media-player-play-btn">
+				{media.type.startsWith("video/") ? "Xem bài nói" : "Nghe bài nói"}
+			</button>
+		</div>
+	),
 }));
 
 function buildSubmission(
@@ -372,5 +385,131 @@ describe("SubmissionView (#319)", () => {
 			/>,
 		);
 		expect(videoHtml).not.toContain("lg:sticky");
+	});
+
+	test("tách audio server tự động (cùng uploadedAt, đổi type/size/name): cập nhật sticky, hiện note & live announcement, không cướp focus khỏi GradeForm và giữ focus khi đang trong media", () => {
+		const noopAsync = vi.fn(async () => {});
+		const videoMedia = {
+			name: "clip.mp4",
+			type: "video/mp4",
+			size: 4096,
+			uploadedAt: "2026-12-14T10:00:00.000Z",
+		};
+		const audioMedia = {
+			name: "clip.m4a",
+			type: "audio/mp4",
+			size: 512,
+			uploadedAt: "2026-12-14T10:00:00.000Z",
+		};
+		const transcriptProps = {
+			attemptId: "att-1",
+			analysis: {
+				status: "processing" as const,
+				transcript: "",
+				wordCount: 0,
+				grammarIssues: [],
+				ideaSuggestions: [],
+				errorCode: null,
+				transcribeModel: null,
+				analysisModel: null,
+				startedAt: "2026-12-14T10:00:00.000Z",
+				completedAt: null,
+				updatedAt: "2026-12-14T10:00:00.000Z",
+			},
+			readOnly: false,
+			onTriggerAnalysis: noopAsync,
+			onSaveChanges: noopAsync,
+		};
+
+		// Case A: GV đang gõ nhận xét ở GradeForm (#grade-feedback) -> remount sang audio không được cướp focus
+		const { rerender } = render(
+			<div>
+				<SubmissionView
+					submission={buildSubmission({
+						skill: "speaking",
+						part: "part2",
+						media: videoMedia,
+					})}
+					speakingTranscript={transcriptProps}
+				/>
+				<textarea id="grade-feedback" />
+			</div>,
+		);
+		const feedbackEl = document.getElementById(
+			"grade-feedback",
+		) as HTMLTextAreaElement;
+		feedbackEl.focus();
+		expect(document.activeElement).toBe(feedbackEl);
+		expect(
+			screen
+				.getByTestId("submission-media-container")
+				.getAttribute("data-media-kind"),
+		).toBe("video");
+
+		rerender(
+			<div>
+				<SubmissionView
+					submission={buildSubmission({
+						skill: "speaking",
+						part: "part2",
+						media: audioMedia,
+					})}
+					speakingTranscript={{
+						...transcriptProps,
+						analysis: {
+							...transcriptProps.analysis,
+							status: "ready",
+							transcript:
+								"I enjoy talking about photography with my friends every weekend.",
+							wordCount: 10,
+						},
+					}}
+				/>
+				<textarea id="grade-feedback" />
+			</div>,
+		);
+
+		expect(document.activeElement).toBe(feedbackEl);
+		const container = screen.getByTestId("submission-media-container");
+		expect(container.getAttribute("data-media-kind")).toBe("audio");
+		expect(container.className).toContain("lg:sticky");
+		expect(screen.getByTestId("submission-media-meta").textContent).toContain(
+			"clip.m4a",
+		);
+		expect(screen.getByTestId("submission-media-converted-note")).toBeTruthy();
+		expect(
+			screen.getByTestId("speaking-transcript-live-status").textContent,
+		).toContain("Đã tự động tách riêng phần âm thanh từ video");
+
+		cleanup();
+
+		// Case B: GV đang focus trong media container -> sau khi player key đổi vẫn giữ focus trong media
+		const renderedB = render(
+			<SubmissionView
+				submission={buildSubmission({
+					attemptId: "att-2",
+					skill: "speaking",
+					part: "part2",
+					media: videoMedia,
+				})}
+			/>,
+		);
+		const playBtnBefore = screen.getByTestId("media-player-play-btn");
+		playBtnBefore.focus();
+		expect(document.activeElement).toBe(playBtnBefore);
+
+		renderedB.rerender(
+			<SubmissionView
+				submission={buildSubmission({
+					attemptId: "att-2",
+					skill: "speaking",
+					part: "part2",
+					media: audioMedia,
+				})}
+			/>,
+		);
+		const playBtnAfter = screen.getByTestId("media-player-play-btn");
+		expect(playBtnAfter).not.toBe(playBtnBefore);
+		expect(document.activeElement).toBe(playBtnAfter);
 	});
 });

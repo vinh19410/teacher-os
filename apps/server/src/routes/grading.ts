@@ -1654,6 +1654,7 @@ export function gradingRoutes(
 						{
 							id: loaded.row.id,
 							mediaKey: loaded.row.mediaKey,
+							mediaType: loaded.row.mediaType,
 							gradedAt: loaded.row.gradedAt,
 						},
 						ctx.orgId,

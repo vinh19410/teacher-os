@@ -130,6 +130,7 @@ export function resolveSubmitDisabledReason({
 	isSpeaking,
 	hasMedia,
 	mediaUploading,
+	mediaExtracting = false,
 	hasPrimaryStore,
 	hasHybridWriting,
 	hasEssayStore,
@@ -141,6 +142,7 @@ export function resolveSubmitDisabledReason({
 	isSpeaking: boolean;
 	hasMedia: boolean;
 	mediaUploading: boolean;
+	mediaExtracting?: boolean;
 	hasPrimaryStore: boolean;
 	hasHybridWriting: boolean;
 	hasEssayStore: boolean;
@@ -162,6 +164,9 @@ export function resolveSubmitDisabledReason({
 			return "Tổ chức học tập vừa thay đổi — vui lòng tải lại trang.";
 		}
 		return "Bài làm không còn ở trạng thái đang làm.";
+	}
+	if (isSpeaking && mediaExtracting) {
+		return "Đang tách âm thanh từ video — vui lòng chờ hoàn tất.";
 	}
 	if (isSpeaking && mediaUploading) {
 		return "Đang tải file bài nói lên — vui lòng chờ hoàn tất.";
@@ -375,8 +380,9 @@ export function QuizTakeView({
 			? `${attemptId}:${detail.timeLimitSeconds}:${attempt.startedAt}`
 			: null;
 	const timeExpired = timerKey !== null && expiredTimerKey === timerKey;
-	// Speaking (#305): đang upload/xử lý file → chặn nộp.
+	// Speaking (#305): đang tách/upload/xử lý file → chặn nộp.
 	const [mediaUploading, setMediaUploading] = useState(false);
+	const [mediaExtracting, setMediaExtracting] = useState(false);
 	const mediaUploadingRef = useRef(false);
 	mediaUploadingRef.current = mediaUploading;
 	// Rời take screen bằng điều hướng trong app (Thoát, Back) unmount panel
@@ -709,6 +715,7 @@ export function QuizTakeView({
 					isSpeaking,
 					hasMedia: media !== null,
 					mediaUploading,
+					mediaExtracting,
 					hasPrimaryStore: store !== null,
 					hasHybridWriting,
 					hasEssayStore: essayStore !== null,
@@ -952,7 +959,7 @@ export function QuizTakeView({
 								<>
 									Bài nói
 									{speakingPartLabel && ` · ${speakingPartLabel}`} · nộp 1 file
-									audio/video (tối đa 50 MB)
+									âm thanh (≤ 25 MB) hoặc video (≤ 200 MB)
 								</>
 							) : isWriting ? (
 								<>
@@ -969,7 +976,9 @@ export function QuizTakeView({
 							)}
 						</p>
 						<p className="mt-1 text-muted-foreground text-sm">
-							Bài làm được lưu tự động trong khi bạn làm.
+							{isSpeaking
+								? "Nếu chọn video quay bằng điện thoại, hệ thống sẽ tự động chỉ tách lấy phần âm thanh (tối đa 25 MB) để tải nhanh hơn và hỗ trợ chấm bài."
+								: "Bài làm được lưu tự động trong khi bạn làm."}
 						</p>
 					</div>
 				</main>
@@ -1177,6 +1186,7 @@ export function QuizTakeView({
 								!storeActive
 							}
 							onUploadingChange={setMediaUploading}
+							onExtractingChange={setMediaExtracting}
 							onAlreadySubmitted={() =>
 								window.location.assign(attemptSummaryHref(attemptId, returnTo))
 							}
@@ -1299,7 +1309,7 @@ export function QuizTakeView({
 			<QuizDialog
 				open={uploadBlocker.status === "blocked"}
 				title="Đang tải file bài nói"
-				description="Rời trang bây giờ sẽ hủy việc tải file. Bạn có chắc muốn rời trang?"
+				description="Rời trang bây giờ sẽ hủy việc xử lý và tải file bài nói. Bạn có chắc muốn rời trang?"
 				confirmLabel="Rời trang"
 				cancelLabel="Ở lại"
 				tone="danger"
