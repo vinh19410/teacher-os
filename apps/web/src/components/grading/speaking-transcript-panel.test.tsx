@@ -223,11 +223,32 @@ describe("SpeakingTranscriptPanel", () => {
 		).toBe("5 từ");
 		cleanup();
 
-		// 6. failed non-retryable (MEDIA_TOO_LARGE, UNSUPPORTED_MEDIA, DISABLED) -> ẩn retry btn & không dùng role=alert
-		for (const code of [
-			SPEAKING_ANALYSIS_ERROR_CODES.MEDIA_TOO_LARGE,
-			SPEAKING_ANALYSIS_ERROR_CODES.UNSUPPORTED_MEDIA,
-			SPEAKING_ANALYSIS_ERROR_CODES.DISABLED,
+		// 6. failed non-retryable (MEDIA_TOO_LARGE, UNSUPPORTED_MEDIA, DISABLED, NO_AUDIO_TRACK, AUDIO_EXTRACT_FAILED, AUDIO_TOO_LARGE) -> ẩn retry btn & không dùng role=alert
+		for (const { code, text } of [
+			{
+				code: SPEAKING_ANALYSIS_ERROR_CODES.MEDIA_TOO_LARGE,
+				text: "vượt quá giới hạn 25 MB",
+			},
+			{
+				code: SPEAKING_ANALYSIS_ERROR_CODES.UNSUPPORTED_MEDIA,
+				text: "Định dạng tệp bài nói hiện chưa được hỗ trợ chuyển văn bản tự động. Vui lòng dùng trình phát phía trên hoặc tải tệp về để chấm.",
+			},
+			{
+				code: SPEAKING_ANALYSIS_ERROR_CODES.NO_AUDIO_TRACK,
+				text: "Tệp video bài nộp không có âm thanh nên không thể tách audio và tạo transcript tự động. Vui lòng kiểm tra trực tiếp tệp bài nói qua trình phát phía trên.",
+			},
+			{
+				code: SPEAKING_ANALYSIS_ERROR_CODES.AUDIO_EXTRACT_FAILED,
+				text: "Không thể tách phần âm thanh từ tệp video này (tệp có thể bị lỗi hoặc codec chưa hỗ trợ). Vui lòng xem hoặc tải tệp gốc qua trình phát phía trên để chấm thủ công.",
+			},
+			{
+				code: SPEAKING_ANALYSIS_ERROR_CODES.AUDIO_TOO_LARGE,
+				text: "Phần âm thanh của bài nói (sau khi tách khỏi video) vẫn vượt quá giới hạn 25 MB để tạo transcript tự động. Vui lòng nghe trực tiếp bài nói qua trình phát phía trên để chấm.",
+			},
+			{
+				code: SPEAKING_ANALYSIS_ERROR_CODES.DISABLED,
+				text: "chưa được cấu hình cho hệ thống",
+			},
 		]) {
 			renderPanel({
 				analysis: buildView({
@@ -243,9 +264,39 @@ describe("SpeakingTranscriptPanel", () => {
 			expect(errBox.getAttribute("data-error-code")).toBe(code);
 			expect(errBox.getAttribute("data-retryable")).toBe("false");
 			expect(errBox.getAttribute("role")).toBeNull();
+			expect(errBox.textContent).toContain(text);
 			expect(screen.queryByTestId("speaking-transcript-retry-btn")).toBeNull();
+			if (
+				code === SPEAKING_ANALYSIS_ERROR_CODES.NO_AUDIO_TRACK ||
+				code === SPEAKING_ANALYSIS_ERROR_CODES.AUDIO_EXTRACT_FAILED ||
+				code === SPEAKING_ANALYSIS_ERROR_CODES.AUDIO_TOO_LARGE
+			) {
+				const dot = screen
+					.getByTestId("speaking-transcript-status-badge")
+					.querySelector("span.rounded-full");
+				expect(dot?.className).toContain("bg-warn");
+			}
 			cleanup();
 		}
+
+		// 6b. loading-transcribing với mediaIsVideo = true hiển thị copy tách âm thanh
+		renderPanel({
+			mediaIsVideo: true,
+			analysis: buildView({
+				status: "processing",
+				transcript: "",
+				wordCount: 0,
+				grammarIssues: [],
+				ideaSuggestions: [],
+			}),
+		});
+		expect(
+			screen.getByTestId("speaking-transcript-status-badge").textContent,
+		).toContain("Đang tách âm thanh…");
+		expect(
+			screen.getByTestId("speaking-transcript-loading").textContent,
+		).toContain("1. Tách âm thanh từ video & chuyển thành văn bản");
+		cleanup();
 
 		// 7. failed retryable với partial transcript -> giữ transcript, Copy, selection bar & nút Thử phân tích lại
 		const partialFail = renderPanel({

@@ -1,3 +1,4 @@
+import { SPEAKING_VIDEO_INPUT_MAX_BYTES } from "@teacher-os/api/contracts";
 import { describe, expect, it } from "vitest";
 import {
 	progressState,
@@ -9,12 +10,15 @@ import { HttpError } from "@/lib/query-client";
 const file = new File(["x"], "part2.m4a", { type: "audio/mp4" });
 
 describe("progressState — thanh tiến trình upload bài nói (#305)", () => {
-	it("dưới 100% là uploading với phần trăm", () => {
-		expect(progressState(file, "audio/mp4", 0.5)).toEqual({
+	it("dưới 100% là uploading với phần trăm và giữ extractedFrom", () => {
+		expect(
+			progressState(file, "audio/mp4", 0.5, { name: "clip.mp4", size: 5000 }),
+		).toEqual({
 			kind: "uploading",
 			file,
 			type: "audio/mp4",
 			progress: 0.5,
+			extractedFrom: { name: "clip.mp4", size: 5000 },
 		});
 	});
 
@@ -28,16 +32,18 @@ describe("progressState — thanh tiến trình upload bài nói (#305)", () => 
 });
 
 describe("uploadFailure — lỗi upload → thông điệp + hành động", () => {
-	it("413/415/400 hiện lỗi, không cho thử lại cùng file", () => {
+	it("413/415/400 hiện lỗi chuẩn 25 MB / audio-only, không cho thử lại cùng file", () => {
 		expect(uploadFailure(new HttpError(413, "x"))).toEqual({
 			action: "show",
-			message: "File vượt quá 50 MB.",
+			message:
+				"File âm thanh vượt quá giới hạn 25 MB. Hãy cắt ngắn phần bài nói hoặc ghi âm trực tiếp thành file MP3/M4A.",
 			refetch: false,
 			retryable: false,
 		});
 		expect(uploadFailure(new HttpError(415, "x"))).toMatchObject({
 			action: "show",
-			message: "Định dạng không hỗ trợ.",
+			message:
+				"Định dạng file âm thanh không được hỗ trợ. Hãy chọn file MP3, M4A, WAV hoặc video MP4/MOV chuẩn.",
 			retryable: false,
 		});
 		expect(uploadFailure(new HttpError(400, "x"))).toMatchObject({
@@ -87,16 +93,35 @@ describe("uploadFailure — lỗi upload → thông điệp + hành động", ()
 	});
 });
 
-describe("rejectMessage — từ chối ngay ở client", () => {
-	it("định dạng, dung lượng, file rỗng, nhiều file", () => {
-		expect(rejectMessage("type")).toBe(
-			"Định dạng không hỗ trợ. Hãy chọn file MP3, M4A, AAC, WAV, WEBM, OGG, MP4 hoặc MOV.",
+describe("rejectMessage — từ chối ngay ở client (phân biệt audio 25 MB vs video 200 MB)", () => {
+	it("định dạng, dung lượng audio/video, file rỗng, nhiều file, không chứa 50 MB hay 720p", () => {
+		const typeMsg = rejectMessage("type");
+		expect(typeMsg).toBe(
+			"Định dạng không hỗ trợ. Hãy chọn file âm thanh (MP3, M4A, AAC, WAV, WEBM, OGG) hoặc video (MP4, MOV, WEBM).",
 		);
-		const big = new File(["x"], "big.mp4");
-		Object.defineProperty(big, "size", { value: 60 * 1024 * 1024 });
-		expect(rejectMessage("size", big)).toBe(
-			"File 60 MB vượt quá 50 MB. Hãy cắt ngắn hoặc quay lại ở 720p.",
+
+		const bigVideo = new File(["x"], "big.mp4", { type: "video/mp4" });
+		Object.defineProperty(bigVideo, "size", { value: 210 * 1024 * 1024 });
+		const videoMsg = rejectMessage("size", bigVideo, {
+			videoMaxBytes: SPEAKING_VIDEO_INPUT_MAX_BYTES,
+		});
+		expect(videoMsg).toBe(
+			"Video 210 MB vượt quá giới hạn 200 MB. Hãy cắt ngắn video hoặc chọn file ghi âm (tối đa 25 MB).",
 		);
+		expect(videoMsg).not.toContain("50 MB");
+		expect(videoMsg).not.toContain("720p");
+
+		const bigAudio = new File(["x"], "long.mp3", { type: "audio/mpeg" });
+		Object.defineProperty(bigAudio, "size", { value: 30 * 1024 * 1024 });
+		const audioMsg = rejectMessage("size", bigAudio, {
+			videoMaxBytes: SPEAKING_VIDEO_INPUT_MAX_BYTES,
+		});
+		expect(audioMsg).toBe(
+			"File âm thanh 30 MB vượt quá giới hạn 25 MB. Hãy cắt ngắn bài nói hoặc lưu ở định dạng nhẹ hơn (MP3/M4A).",
+		);
+		expect(audioMsg).not.toContain("50 MB");
+		expect(audioMsg).not.toContain("720p");
+
 		expect(rejectMessage("empty")).toBe("File rỗng. Hãy chọn file khác.");
 		expect(rejectMessage("multiple")).toBe("Chỉ tải lên 1 file.");
 		expect(rejectMessage("none")).toContain("Không đọc được file");

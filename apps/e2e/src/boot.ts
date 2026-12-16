@@ -17,6 +17,7 @@ import type { Mailer } from "@teacher-os/auth/mail/mailer";
 import * as schema from "@teacher-os/db/schema/index";
 import { seedStudyPacks } from "@teacher-os/db/seed/study-packs";
 import { seedVocabLibrary } from "@teacher-os/db/seed/vocab-library";
+import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import { buildApp, type Db } from "server/app";
@@ -813,6 +814,144 @@ app.post("/__e2e/speaking-analysis", async (c) => {
 	}
 	fakeSpeakingAnalyzer.setRuntimeConfig(patch);
 	return c.json({ ok: true });
+});
+
+app.post("/__e2e/speaking-legacy-video", async (c) => {
+	if (!isLoopbackRequest(c)) {
+		return c.json({ error: "forbidden" }, 403);
+	}
+	const raw: unknown = await c.req.json().catch(() => null);
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+		return c.json({ error: "invalid-body" }, 400);
+	}
+	const rec = raw as Record<string, unknown>;
+	const orgId = typeof rec.orgId === "string" ? rec.orgId.trim() : "";
+	const title = typeof rec.title === "string" ? rec.title.trim() : "";
+	const studentEmail =
+		typeof rec.studentEmail === "string"
+			? rec.studentEmail.trim().toLowerCase()
+			: "";
+	const base64Bytes =
+		typeof rec.base64Bytes === "string" ? rec.base64Bytes : "";
+	const mediaName =
+		typeof rec.mediaName === "string" && rec.mediaName.trim()
+			? rec.mediaName.trim()
+			: "legacy-speaking.mp4";
+	const mediaType =
+		typeof rec.mediaType === "string" && rec.mediaType.trim()
+			? rec.mediaType.trim()
+			: "video/mp4";
+	if (!orgId || !title || !studentEmail || !base64Bytes) {
+		return c.json({ error: "missing-required-fields" }, 400);
+	}
+
+	const [assignment] = await libsql
+		.select({ id: schema.classAssignment.id })
+		.from(schema.classAssignment)
+		.where(
+			and(
+				eq(schema.classAssignment.orgId, orgId),
+				eq(schema.classAssignment.title, title),
+			),
+		)
+		.limit(1);
+	const [student] = await libsql
+		.select({ id: schema.student.id })
+		.from(schema.student)
+		.where(
+			and(
+				eq(schema.student.orgId, orgId),
+				eq(schema.student.email, studentEmail),
+			),
+		)
+		.limit(1);
+	if (!assignment || !student) {
+		return c.json({ error: "fixture-not-found" }, 404);
+	}
+
+	const bytes = new Uint8Array(Buffer.from(base64Bytes, "base64"));
+	const attemptId = crypto.randomUUID();
+	const oldKey = `quiz-media/${orgId}/${attemptId}/legacy-video.mp4`;
+	const now = new Date();
+	await mediaStore.put(
+		oldKey,
+		new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(bytes);
+				controller.close();
+			},
+		}),
+		{ contentType: mediaType, size: bytes.byteLength },
+	);
+
+	const fakeMediaSize =
+		typeof rec.fakeMediaSize === "number" && Number.isFinite(rec.fakeMediaSize)
+			? Math.trunc(rec.fakeMediaSize)
+			: 26 * 1024 * 1024;
+	const errorCode =
+		typeof rec.errorCode === "string" && rec.errorCode.length > 0
+			? rec.errorCode
+			: "SPEAKING_ANALYSIS_MEDIA_TOO_LARGE";
+
+	await libsql.insert(schema.quizAttempt).values({
+		id: attemptId,
+		orgId,
+		assignmentId: assignment.id,
+		studentId: student.id,
+		mode: "assignment",
+		status: "submitted",
+		questionsSnapshot: "[]",
+		answers: "{}",
+		essay: "",
+		mediaKey: oldKey,
+		mediaName,
+		mediaType,
+		mediaSize: fakeMediaSize,
+		mediaUploadedAt: now,
+		startedAt: now,
+		submittedAt: now,
+		gradedAt: null,
+	});
+	await libsql
+		.update(schema.classAssignmentTarget)
+		.set({ submittedAt: now.toISOString() })
+		.where(
+			and(
+				eq(schema.classAssignmentTarget.orgId, orgId),
+				eq(schema.classAssignmentTarget.assignmentId, assignment.id),
+				eq(schema.classAssignmentTarget.studentId, student.id),
+			),
+		);
+	await libsql.insert(schema.speakingTranscriptAnalysis).values({
+		attemptId,
+		orgId,
+		mediaKey: oldKey,
+		status: "failed",
+		errorCode,
+		startedAt: now,
+		updatedAt: now,
+	});
+
+	return c.json({ ok: true, attemptId, oldKey });
+});
+
+app.get("/__e2e/speaking-media-exists", async (c) => {
+	if (!isLoopbackRequest(c)) {
+		return c.json({ error: "forbidden" }, 403);
+	}
+	const key = c.req.query("key") ?? "";
+	if (!key) {
+		return c.json({ exists: false });
+	}
+	if (mediaStore.head) {
+		const meta = await mediaStore.head(key);
+		return c.json({ exists: Boolean(meta) });
+	}
+	const obj = await mediaStore.get(key);
+	if (obj) {
+		await obj.body.cancel().catch(() => {});
+	}
+	return c.json({ exists: Boolean(obj) });
 });
 
 const server = serve(
