@@ -6,6 +6,10 @@ import {
 	request as playwrightRequest,
 	test,
 } from "@playwright/test";
+import {
+	SESSION_CACHE_TTL_MS,
+	SESSION_FALLBACK_CACHE_TTL_MS,
+} from "@teacher-os/auth/session-cache";
 import { seedQuizFixture } from "./helpers-quiz";
 import { API_ORIGIN, LMS_ORIGIN, STUDENT_BASE_URL } from "./origins";
 
@@ -80,6 +84,7 @@ test.describe("Student auth resilience on transient session failures", () => {
 		page,
 	}) => {
 		test.setTimeout(60_000);
+		await page.clock.install();
 		await signInAsStudent(page);
 
 		await page.goto(`${STUDENT_BASE_URL}/practice/listening`);
@@ -97,9 +102,11 @@ test.describe("Student auth resilience on transient session failures", () => {
 			}
 		});
 
-		// Wait past the 15s fresh session cache TTL so the next real SPA navigation
+		// Advance past the fresh session cache TTL so the next real SPA navigation
 		// must revalidate against /api/auth/get-session.
-		await page.waitForTimeout(15_500);
+		await page.clock.setSystemTime(
+			(await page.evaluate(() => Date.now())) + SESSION_CACHE_TTL_MS + 500,
+		);
 
 		const interceptedStatuses: number[] = [];
 		await page.route("**/api/auth/get-session*", async (route) => {
@@ -118,9 +125,13 @@ test.describe("Student auth resilience on transient session failures", () => {
 		await expect(page).toHaveURL(/\/student\/schedule/, { timeout: 15_000 });
 		expect(interceptedStatuses).toContain(503);
 
-		// Wait past the 5s fallback cache TTL so the next navigation exercises a
+		// Advance past the fallback cache TTL so the next navigation exercises a
 		// second transient failure (429) without falling back to /login.
-		await page.waitForTimeout(5_500);
+		await page.clock.setSystemTime(
+			(await page.evaluate(() => Date.now())) +
+				SESSION_FALLBACK_CACHE_TTL_MS +
+				500,
+		);
 
 		await assignmentsLink.click();
 		await expect(page).toHaveURL(/\/student\/assignments/, { timeout: 15_000 });
