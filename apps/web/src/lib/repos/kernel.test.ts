@@ -15,15 +15,19 @@ import { HttpError, MalformedSnapshotError } from "@/lib/kernel-load-state";
 import { createKernelQueryClient } from "@/lib/query-client";
 import { mapClasses } from "./classes";
 import {
+	applyKernelWritePatch,
 	classifyWriteFailure,
 	createKernelCommandBus,
 	fetchKernelSnapshot,
+	isSideQueryExemptAction,
+	isSnapshotShape,
 	type KernelWriteEnvelope,
 	kernelCommand,
 	kernelQueryKey,
 	kernelQueryOptions,
 	mapKernelSnapshot,
 	postKernelCommand,
+	SIDE_QUERY_EXEMPT_ACTION_TYPES,
 } from "./kernel";
 import { mapStudents } from "./students";
 import { mapSyllabi } from "./syllabus";
@@ -1608,5 +1612,336 @@ describe("bus 4-state through a real QueryClient", () => {
 			changed: false,
 			notifiedStudentCount: 0,
 		});
+	});
+});
+
+describe("applyKernelWritePatch & SIDE_QUERY_EXEMPT_ACTION_TYPES", () => {
+	const basePrompt = (
+		id = "p-1",
+		status: "draft" | "ready" = "ready",
+	): KernelSnapshot["assignmentPrompts"][number] => ({
+		id,
+		task: "task2",
+		genre: "",
+		skill: "reading",
+		part: "p1",
+		type: "tfng",
+		title: "Prompt 1",
+		band: "7.0",
+		level: "",
+		source: "Cam 18",
+		prompt: "",
+		intro: "",
+		passage: "<p>Passage</p>",
+		transcript: "",
+		cueTopic: "",
+		cuePoints: "",
+		audioName: "",
+		audioUrl: "",
+		hasAudio: false,
+		imageUrl: "",
+		questions: [{ stem: "Q1", opts: null, answer: "TRUE", alts: "" }],
+		optionBank: [],
+		wordBank: [],
+		note: "",
+		status,
+		writing: null,
+		createdAt: "2026-12-17T00:00:00.000Z",
+	});
+
+	const basePatchSnapshot = (): KernelSnapshot => ({
+		...snapshot,
+		assignmentPrompts: [basePrompt("p-1", "ready"), basePrompt("p-2", "draft")],
+		assignmentTests: [
+			{
+				id: "t-1",
+				title: "Test 1",
+				description: null,
+				skill: "reading",
+				timeLimitSeconds: 3600,
+				collection: null,
+				testGroup: null,
+				status: "draft",
+				parts: [
+					{
+						testId: "t-1",
+						promptId: "p-1",
+						part: "p1",
+						position: 0,
+						qStartOverride: null,
+					},
+				],
+			},
+		],
+		vocabGroups: [
+			{
+				id: "g-1",
+				name: "Group 1",
+				createdAt: "2026-12-17T00:00:00.000Z",
+				updatedAt: "2026-12-17T00:00:00.000Z",
+			},
+		],
+		vocabDecks: [
+			{
+				id: "d-1",
+				classId: null,
+				groupId: "g-1",
+				title: "Deck 1",
+				lessonNumber: 1,
+				topic: "Education",
+				lang: "en",
+				wordCount: 10,
+				createdAt: "2026-12-17T00:00:00.000Z",
+				sourceLibraryDeckId: null,
+			},
+			{
+				id: "d-2",
+				classId: null,
+				groupId: "g-1",
+				title: "Deck 2",
+				lessonNumber: null,
+				topic: null,
+				lang: "en",
+				wordCount: 5,
+				createdAt: "2026-12-17T00:00:00.000Z",
+				sourceLibraryDeckId: null,
+			},
+		],
+		vocabSuggestions: [
+			{
+				id: "sug-1",
+				deckId: "d-1",
+				studentId: "st-1",
+				note: null,
+				createdAt: "2026-12-17T00:00:00.000Z",
+			},
+			{
+				id: "sug-2",
+				deckId: "d-2",
+				studentId: "st-1",
+				note: null,
+				createdAt: "2026-12-17T00:00:00.000Z",
+			},
+		],
+	});
+
+	test("applies all 11 KernelWritePatch variants immutably and preserves isSnapshotShape", () => {
+		const base = basePatchSnapshot();
+
+		const s1 = applyKernelWritePatch(base, {
+			kind: "prompt-status",
+			id: "p-1",
+			status: "draft",
+		});
+		expect(s1).not.toBeNull();
+		expect(s1).not.toBe(base);
+		expect(isSnapshotShape(s1)).toBe(true);
+		expect(s1?.assignmentPrompts.find((p) => p.id === "p-1")?.status).toBe(
+			"draft",
+		);
+		expect(base.assignmentPrompts[0]?.status).toBe("ready");
+
+		const updatedPrompt = { ...basePrompt("p-1", "ready"), title: "New Title" };
+		const s2 = applyKernelWritePatch(base, {
+			kind: "prompt",
+			prompt: updatedPrompt,
+		});
+		expect(s2?.assignmentPrompts[0]?.title).toBe("New Title");
+
+		const s3 = applyKernelWritePatch(base, {
+			kind: "prompt-deleted",
+			id: "p-2",
+		});
+		expect(s3?.assignmentPrompts.map((p) => p.id)).toEqual(["p-1"]);
+
+		const s4 = applyKernelWritePatch(base, {
+			kind: "test-meta",
+			id: "t-1",
+			title: "Updated Test",
+			description: "Desc",
+			timeLimitSeconds: 1800,
+			collection: "Cam",
+			testGroup: "T1",
+			status: "ready",
+		});
+		expect(s4?.assignmentTests[0]).toMatchObject({
+			id: "t-1",
+			title: "Updated Test",
+			description: "Desc",
+			timeLimitSeconds: 1800,
+			status: "ready",
+			parts: base.assignmentTests[0]?.parts,
+		});
+
+		const s5 = applyKernelWritePatch(base, {
+			kind: "test-deleted",
+			id: "t-1",
+		});
+		expect(s5?.assignmentTests).toEqual([]);
+
+		const s6 = applyKernelWritePatch(base, {
+			kind: "vocab-group-renamed",
+			id: "g-1",
+			name: "Renamed Group",
+			updatedAt: "2026-12-17T05:00:00.000Z",
+		});
+		expect(s6?.vocabGroups?.[0]).toMatchObject({
+			name: "Renamed Group",
+			updatedAt: "2026-12-17T05:00:00.000Z",
+		});
+
+		const s7 = applyKernelWritePatch(base, {
+			kind: "vocab-group-deleted",
+			id: "g-1",
+		});
+		expect(s7?.vocabGroups).toEqual([]);
+		expect(s7?.vocabDecks.every((d) => d.groupId === null)).toBe(true);
+
+		const s8 = applyKernelWritePatch(base, {
+			kind: "vocab-deck-meta",
+			id: "d-1",
+			title: "Renamed Deck",
+			groupId: null,
+			lessonNumber: 2,
+			topic: "Work",
+			lang: "vi",
+		});
+		expect(s8?.vocabDecks[0]).toMatchObject({
+			title: "Renamed Deck",
+			groupId: null,
+			lessonNumber: 2,
+			topic: "Work",
+			lang: "vi",
+			wordCount: 10,
+		});
+
+		const s9 = applyKernelWritePatch(base, {
+			kind: "vocab-decks-group-moved",
+			deckIds: ["d-1", "d-2"],
+			groupId: "g-2",
+		});
+		expect(s9?.vocabDecks.map((d) => d.groupId)).toEqual(["g-2", "g-2"]);
+
+		const s10 = applyKernelWritePatch(base, {
+			kind: "vocab-decks-deleted",
+			deckIds: ["d-1"],
+		});
+		expect(s10?.vocabDecks.map((d) => d.id)).toEqual(["d-2"]);
+		expect(s10?.vocabSuggestions?.map((s) => s.id)).toEqual(["sug-2"]);
+
+		const s11 = applyKernelWritePatch(base, {
+			kind: "vocab-suggestion-revoked",
+			id: "sug-1",
+		});
+		expect(s11?.vocabSuggestions?.map((s) => s.id)).toEqual(["sug-2"]);
+	});
+
+	test("returns null (fail-closed) when target row is missing or vocabGroups absent", () => {
+		const base = basePatchSnapshot();
+		expect(
+			applyKernelWritePatch(base, {
+				kind: "prompt-status",
+				id: "missing",
+				status: "draft",
+			}),
+		).toBeNull();
+		expect(
+			applyKernelWritePatch(base, {
+				kind: "prompt",
+				prompt: basePrompt("missing"),
+			}),
+		).toBeNull();
+		expect(
+			applyKernelWritePatch(base, {
+				kind: "test-meta",
+				id: "missing",
+				title: "T",
+				description: null,
+				timeLimitSeconds: null,
+				collection: null,
+				testGroup: null,
+				status: "draft",
+			}),
+		).toBeNull();
+		expect(
+			applyKernelWritePatch(
+				{ ...base, vocabGroups: undefined },
+				{
+					kind: "vocab-group-renamed",
+					id: "g-1",
+					name: "X",
+					updatedAt: "2026-12-17T00:00:00.000Z",
+				},
+			),
+		).toBeNull();
+		expect(
+			applyKernelWritePatch(base, {
+				kind: "vocab-group-renamed",
+				id: "missing",
+				name: "X",
+				updatedAt: "2026-12-17T00:00:00.000Z",
+			}),
+		).toBeNull();
+		expect(
+			applyKernelWritePatch(base, {
+				kind: "vocab-deck-meta",
+				id: "missing",
+				title: "D",
+				groupId: null,
+				lessonNumber: null,
+				topic: null,
+				lang: "en",
+			}),
+		).toBeNull();
+		expect(
+			applyKernelWritePatch(base, {
+				kind: "vocab-decks-group-moved",
+				deckIds: ["d-1", "missing"],
+				groupId: null,
+			}),
+		).toBeNull();
+	});
+
+	test("SIDE_QUERY_EXEMPT_ACTION_TYPES covers the exact 24 bank actions and excludes class/lesson/assignment actions", () => {
+		expect(SIDE_QUERY_EXEMPT_ACTION_TYPES.size).toBe(24);
+		expect(isSideQueryExemptAction(undefined)).toBe(false);
+		expect(
+			isSideQueryExemptAction({
+				type: "update-assignment-prompt",
+				promptId: "p-1",
+				payload: { status: "draft" },
+			}),
+		).toBe(true);
+		expect(
+			isSideQueryExemptAction({
+				type: "rename-vocab-deck",
+				payload: { deckId: "d-1", title: "New" },
+			}),
+		).toBe(true);
+		expect(
+			isSideQueryExemptAction({
+				type: "update-class-notes",
+				classId: "cl-1",
+				notes: "x",
+			}),
+		).toBe(false);
+		expect(
+			isSideQueryExemptAction({
+				type: "update-class-status",
+				classId: "cl-1",
+				status: "paused",
+			}),
+		).toBe(false);
+		expect(
+			isSideQueryExemptAction({
+				type: "assign-class-prompt",
+				payload: {
+					classId: "cl-1",
+					promptId: "p-1",
+					due: "2026-12-20",
+					studentIds: ["st-1"],
+				},
+			}),
+		).toBe(false);
 	});
 });

@@ -15,6 +15,7 @@ import {
 	answerKindByType,
 	assignmentQuestionSchema,
 	buildAssignmentAudioKey,
+	type CreatedResponse,
 	effectiveAnswerChoices,
 	isImageBasedType,
 	isManagedAssignmentAudioKey,
@@ -468,7 +469,76 @@ export async function updateAssignmentPrompt(
 	promptId: string,
 	data: AssignmentPromptUpdate,
 	deps?: AssignmentPromptMediaDeps,
-): Promise<AssignmentServiceResult<{ id: string }>> {
+): Promise<AssignmentServiceResult<CreatedResponse>> {
+	const definedKeys = (
+		Object.keys(data) as Array<keyof AssignmentPromptUpdate>
+	).filter((key) => data[key] !== undefined);
+	const isStatusOnly = definedKeys.length === 1 && definedKeys[0] === "status";
+	const isDemoPrompt = promptId.startsWith("demo-prompt:");
+
+	if (isStatusOnly && data.status === "draft") {
+		const [fastRow] = await db
+			.select({
+				skill: assignmentPrompt.skill,
+				part: assignmentPrompt.part,
+				type: assignmentPrompt.type,
+				status: assignmentPrompt.status,
+				libraryRef: assignmentPrompt.libraryRef,
+			})
+			.from(assignmentPrompt)
+			.where(
+				and(
+					eq(assignmentPrompt.id, promptId),
+					eq(assignmentPrompt.orgId, orgId),
+				),
+			)
+			.limit(1);
+		if (!fastRow) {
+			return { ok: false, status: 404, error: "prompt not found" };
+		}
+		const slotTypes =
+			ASSIGNMENT_PART_TYPES[fastRow.skill as AssignmentSkill]?.types[
+				fastRow.part
+			] ?? [];
+		const isLibraryClone = (fastRow.libraryRef ?? "").trim().length > 0;
+		const partTypes =
+			isLibraryClone && isLibrarySkill(fastRow.skill)
+				? [...new Set([...slotTypes, ...librarySkillTypes(fastRow.skill)])]
+				: slotTypes;
+		if (fastRow.skill === "writing") {
+			if (fastRow.type && !partTypes.includes(fastRow.type)) {
+				return { ok: false, status: 400, error: "invalid type" };
+			}
+		} else if (!fastRow.type || !partTypes.includes(fastRow.type)) {
+			return { ok: false, status: 400, error: "invalid type" };
+		}
+		if (fastRow.status !== "draft") {
+			const updated = await db
+				.update(assignmentPrompt)
+				.set({ status: "draft" })
+				.where(
+					and(
+						eq(assignmentPrompt.id, promptId),
+						eq(assignmentPrompt.orgId, orgId),
+					),
+				)
+				.returning({ id: assignmentPrompt.id });
+			if (!updated[0]) {
+				return { ok: false, status: 404, error: "prompt not found" };
+			}
+		}
+		return {
+			ok: true,
+			data:
+				!isLibraryClone && !isDemoPrompt
+					? {
+							id: promptId,
+							patch: { kind: "prompt-status", id: promptId, status: "draft" },
+						}
+					: { id: promptId },
+		};
+	}
+
 	const [row] = await db
 		.select({
 			skill: assignmentPrompt.skill,
@@ -1238,8 +1308,91 @@ export async function updateAssignmentPrompt(
 		}
 	}
 
+	if (isStatusOnly && data.status === "ready") {
+		if (row.status !== "ready") {
+			const updated = await db
+				.update(assignmentPrompt)
+				.set({ status: "ready" })
+				.where(
+					and(
+						eq(assignmentPrompt.id, promptId),
+						eq(assignmentPrompt.orgId, orgId),
+					),
+				)
+				.returning({ id: assignmentPrompt.id });
+			if (!updated[0]) {
+				return { ok: false, status: 404, error: "prompt not found" };
+			}
+		}
+		return {
+			ok: true,
+			data:
+				!isLibraryClone && !isDemoPrompt
+					? {
+							id: promptId,
+							patch: { kind: "prompt-status", id: promptId, status: "ready" },
+						}
+					: { id: promptId },
+		};
+	}
+
 	if (Object.keys(updates).length === 0) {
 		return { ok: true, data: { id: promptId } };
+	}
+	if (!isLibraryClone && !isDemoPrompt) {
+		const updated = await db
+			.update(assignmentPrompt)
+			.set(updates)
+			.where(
+				and(
+					eq(assignmentPrompt.id, promptId),
+					eq(assignmentPrompt.orgId, orgId),
+				),
+			)
+			.returning({
+				id: assignmentPrompt.id,
+				task: assignmentPrompt.task,
+				genre: assignmentPrompt.genre,
+				skill: assignmentPrompt.skill,
+				part: assignmentPrompt.part,
+				type: assignmentPrompt.type,
+				title: assignmentPrompt.title,
+				band: assignmentPrompt.band,
+				level: assignmentPrompt.level,
+				source: assignmentPrompt.source,
+				prompt: assignmentPrompt.prompt,
+				intro: assignmentPrompt.intro,
+				passage: assignmentPrompt.passage,
+				transcript: assignmentPrompt.transcript,
+				cueTopic: assignmentPrompt.cueTopic,
+				cuePoints: assignmentPrompt.cuePoints,
+				audioName: assignmentPrompt.audioName,
+				audioUrl: assignmentPrompt.audioUrl,
+				audioKey: assignmentPrompt.audioKey,
+				imageUrl: assignmentPrompt.imageUrl,
+				questions: assignmentPrompt.questions,
+				optionBank: assignmentPrompt.optionBank,
+				wordBank: assignmentPrompt.wordBank,
+				note: assignmentPrompt.note,
+				status: assignmentPrompt.status,
+				writingPart: assignmentPrompt.writingPart,
+				writingType: assignmentPrompt.writingType,
+				writingPrompt: assignmentPrompt.writingPrompt,
+				createdAt: assignmentPrompt.createdAt,
+			});
+		if (!updated[0]) {
+			return { ok: false, status: 404, error: "prompt not found" };
+		}
+		if (currentAudioKey && nextAudioKey !== currentAudioKey) {
+			scheduleUnreferencedAudioCleanup(db, currentAudioKey, deps);
+		}
+		return {
+			ok: true,
+			data: {
+				id: promptId,
+				patch: { kind: "prompt", prompt: mapPromptRow(updated[0]) },
+			},
+		};
 	}
 	const updated = await db
 		.update(assignmentPrompt)
@@ -1269,7 +1422,7 @@ export async function deleteAssignmentPrompt(
 	orgId: string,
 	promptId: string,
 	deps?: AssignmentPromptMediaDeps,
-): Promise<AssignmentServiceResult<{ id: string }>> {
+): Promise<AssignmentServiceResult<CreatedResponse>> {
 	const deleted = await db
 		.delete(assignmentPrompt)
 		.where(
@@ -1293,7 +1446,13 @@ export async function deleteAssignmentPrompt(
 		if (deleted[0].audioKey) {
 			scheduleUnreferencedAudioCleanup(db, deleted[0].audioKey, deps);
 		}
-		return { ok: true, data: { id: deleted[0].id } };
+		return {
+			ok: true,
+			data: {
+				id: deleted[0].id,
+				patch: { kind: "prompt-deleted", id: deleted[0].id },
+			},
+		};
 	}
 
 	const [existing] = await db
@@ -1378,7 +1537,7 @@ export async function listAssignmentPrompts(
 }> {
 	const conditions: SQL[] = [
 		eq(assignmentPrompt.orgId, orgId),
-		isNull(assignmentPrompt.libraryRef),
+		sql`likely(${assignmentPrompt.libraryRef} IS NULL)`,
 		notLike(assignmentPrompt.id, "demo-prompt:%"),
 	];
 	if (opts.skill) conditions.push(eq(assignmentPrompt.skill, opts.skill));
@@ -1609,7 +1768,7 @@ export async function updateAssignmentTest(
 	orgId: string,
 	testId: string,
 	data: AssignmentTestUpdate,
-): Promise<AssignmentServiceResult<{ id: string }>> {
+): Promise<AssignmentServiceResult<CreatedResponse>> {
 	const [row] = await db
 		.select({ skill: assignmentTest.skill })
 		.from(assignmentTest)
@@ -1637,11 +1796,38 @@ export async function updateAssignmentTest(
 		.update(assignmentTest)
 		.set(updates)
 		.where(and(eq(assignmentTest.id, testId), eq(assignmentTest.orgId, orgId)))
-		.returning({ id: assignmentTest.id });
+		.returning({
+			id: assignmentTest.id,
+			title: assignmentTest.title,
+			description: assignmentTest.description,
+			timeLimitSeconds: assignmentTest.timeLimitSeconds,
+			collection: assignmentTest.collection,
+			testGroup: assignmentTest.testGroup,
+			status: assignmentTest.status,
+		});
 	if (!updated[0]) {
 		return { ok: false, status: 404, error: "test not found" };
 	}
-	return { ok: true, data: { id: testId } };
+	if (testId.startsWith("demo-test:")) {
+		return { ok: true, data: { id: testId } };
+	}
+	const rowMeta = updated[0];
+	return {
+		ok: true,
+		data: {
+			id: testId,
+			patch: {
+				kind: "test-meta",
+				id: rowMeta.id,
+				title: rowMeta.title,
+				description: rowMeta.description ?? null,
+				timeLimitSeconds: rowMeta.timeLimitSeconds ?? null,
+				collection: rowMeta.collection ?? null,
+				testGroup: rowMeta.testGroup ?? null,
+				status: rowMeta.status,
+			},
+		},
+	};
 }
 
 export async function setAssignmentTestParts(

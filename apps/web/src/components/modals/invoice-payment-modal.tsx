@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
 import { SectionTitle } from "@/components/ui/section-label";
 import { getApiBaseUrl } from "@/lib/repos/api-base-url";
+import { remindersBaseQueryKey } from "@/lib/repos/dashboard-reminders";
 import {
 	fetchUnmatchedTransactions,
 	ignoreTransaction,
@@ -92,7 +93,8 @@ export function usePaidAmountWatch(
 		void queryClient.invalidateQueries({
 			queryKey: invoiceTransactionsQueryKey(invoiceId),
 		});
-		void queryClient.invalidateQueries({ queryKey: ["kernel"] });
+		void queryClient.invalidateQueries({ queryKey: ["kernel"], exact: true });
+		void queryClient.invalidateQueries({ queryKey: remindersBaseQueryKey });
 	};
 	useEffect(() => {
 		if (invoiceId === null || paidAmount === undefined) return;
@@ -289,7 +291,8 @@ export function UnmatchedTransactions({
 		void queryClient.invalidateQueries({
 			queryKey: unmatchedTransactionsQueryKey,
 		});
-		void queryClient.invalidateQueries({ queryKey: ["kernel"] });
+		void queryClient.invalidateQueries({ queryKey: ["kernel"], exact: true });
+		void queryClient.invalidateQueries({ queryKey: remindersBaseQueryKey });
 	};
 
 	const runReconcile = async () => {

@@ -73,6 +73,10 @@ export const quizAttempt = sqliteTable(
 		mediaSize: integer("media_size"),
 		mediaUploadedAt: integer("media_uploaded_at", { mode: "timestamp_ms" }),
 		correctCount: integer("correct_count"),
+		/** Tổng số câu hỏi tự chấm đã đóng băng từ questions_snapshot lúc tạo attempt.
+		 * Nullable để giữ an toàn deploy-skew và tương thích các test insert raw quiz_attempt;
+		 * các read-path SQL short-circuit sang cột này khi NOT NULL và fallback sang json_each khi NULL. */
+		totalQuestions: integer("total_questions"),
 		/** Điểm giáo viên chấm Writing/Speaking: JSON `{criterion: score}`;
 		 * null = chưa chấm. Thang điểm xác định bởi `gradeScale`. */
 		gradeScores: text("grade_scores", { mode: "json" }).$type<Record<

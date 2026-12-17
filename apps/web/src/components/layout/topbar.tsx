@@ -22,6 +22,7 @@ import { NotifPanel } from "./notif-panel";
 /** Selector nhận diện modal/dialog đang mở theo đúng convention UserFooter. */
 const OPEN_DIALOG_SELECTOR =
 	'[role="dialog"][aria-modal="true"], [role="dialog"][data-open], [role="alertdialog"][aria-modal="true"], [role="alertdialog"][data-open]';
+const BELL_REFETCH_MIN_AGE_MS = 5_000;
 
 /**
  * Actions bên phải header shell v2: trigger ⌘K mở command palette,
@@ -89,14 +90,20 @@ export function TopbarActions() {
 
 			if (target.to.startsWith("/grading")) {
 				void queryClient.invalidateQueries({ queryKey: gradingQueueQueryKey });
-				void queryClient.invalidateQueries({ queryKey: ["kernel"] });
+				void queryClient.invalidateQueries({
+					queryKey: ["kernel"],
+					exact: true,
+				});
 			} else if (target.to.startsWith("/leads")) {
 				void queryClient.invalidateQueries({ queryKey: leadsAllQueryKey });
 			} else if (target.to.startsWith("/students/")) {
 				void queryClient.invalidateQueries({
 					queryKey: studentPlacementAllQueryKey,
 				});
-				void queryClient.invalidateQueries({ queryKey: ["kernel"] });
+				void queryClient.invalidateQueries({
+					queryKey: ["kernel"],
+					exact: true,
+				});
 			}
 
 			void navigate({
@@ -105,6 +112,18 @@ export function TopbarActions() {
 			});
 		} finally {
 			selectingItemRef.current = false;
+		}
+	};
+
+	const handleToggleNotif = () => {
+		const nextOpen = !notifOpen;
+		setNotifOpen(nextOpen);
+		if (
+			nextOpen &&
+			!inboxQuery.isFetching &&
+			Date.now() - inboxQuery.dataUpdatedAt > BELL_REFETCH_MIN_AGE_MS
+		) {
+			void inboxQuery.refetch();
 		}
 	};
 
@@ -122,7 +141,7 @@ export function TopbarActions() {
 					aria-expanded={notifOpen}
 					aria-haspopup="dialog"
 					data-testid="teacher-notif-bell"
-					onClick={() => setNotifOpen((v) => !v)}
+					onClick={handleToggleNotif}
 				>
 					<Bell aria-hidden="true" />
 					{unread > 0 && (

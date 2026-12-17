@@ -1938,7 +1938,15 @@ describe("teacher vocab kernel sub-routes (/api/kernel/vocab/* & snapshot)", () 
 			},
 		);
 		expect(selfCaseRenameRes.status).toBe(200);
-		expect(await selfCaseRenameRes.json()).toEqual({ id: g1Id });
+		expect(await selfCaseRenameRes.json()).toEqual({
+			id: g1Id,
+			patch: {
+				kind: "vocab-group-renamed",
+				id: g1Id,
+				name: "Giao tiếp",
+				updatedAt: expect.any(String),
+			},
+		});
 
 		const renameG2Res = await app.request("/api/kernel/vocab/groups/rename", {
 			method: "POST",
@@ -2212,7 +2220,10 @@ describe("teacher vocab kernel sub-routes (/api/kernel/vocab/* & snapshot)", () 
 			body: JSON.stringify({ groupId: g1Id }),
 		});
 		expect(deleteG1Res.status).toBe(200);
-		expect(await deleteG1Res.json()).toEqual({ id: g1Id });
+		expect(await deleteG1Res.json()).toEqual({
+			id: g1Id,
+			patch: { kind: "vocab-group-deleted", id: g1Id },
+		});
 
 		const [deletedGroup] = await libsql
 			.select()
@@ -3857,7 +3868,16 @@ describe("teacher vocab kernel sub-routes (/api/kernel/vocab/* & snapshot)", () 
 			const moveBody = vocabDeckBulkGroupResponseSchema.parse(
 				await moveRes.json(),
 			);
-			expect(moveBody).toEqual({ updated: 2, groupId: g2Id });
+			expect(moveBody).toEqual({
+				updated: 2,
+				groupId: g2Id,
+				patch: {
+					kind: "vocab-decks-group-moved",
+					deckIds: expect.arrayContaining([d1Id, d2Id]),
+					groupId: g2Id,
+				},
+			});
+			expect(moveBody.patch?.deckIds).toHaveLength(2);
 
 			// Verify snapshot reflects updated groupId
 			const snapRes = await app.request("/api/kernel", {
@@ -3883,7 +3903,15 @@ describe("teacher vocab kernel sub-routes (/api/kernel/vocab/* & snapshot)", () 
 			expect(ungroupRes.status).toBe(200);
 			expect(
 				vocabDeckBulkGroupResponseSchema.parse(await ungroupRes.json()),
-			).toEqual({ updated: 2, groupId: null });
+			).toEqual({
+				updated: 2,
+				groupId: null,
+				patch: {
+					kind: "vocab-decks-group-moved",
+					deckIds: expect.arrayContaining([d1Id, d2Id]),
+					groupId: null,
+				},
+			});
 
 			const [d1Row] = await libsql
 				.select({ groupId: schema.vocabDeck.groupId })
@@ -4874,7 +4902,18 @@ describe("teacher vocab kernel sub-routes (/api/kernel/vocab/* & snapshot)", () 
 			const delBody = vocabDeckBulkDeleteResponseSchema.parse(
 				await delRes.json(),
 			);
-			expect(delBody).toEqual({ deleted: 3 });
+			expect(delBody).toEqual({
+				deleted: 3,
+				patch: {
+					kind: "vocab-decks-deleted",
+					deckIds: expect.arrayContaining([
+						clsClone1Id,
+						clsClone2Id,
+						clsDirectId,
+					]),
+				},
+			});
+			expect(delBody.patch?.deckIds).toHaveLength(3);
 
 			// Deleted decks, their words, their class cards, and suggestions are gone
 			for (const dId of [clsClone1Id, clsClone2Id, clsDirectId]) {
@@ -4966,9 +5005,17 @@ describe("teacher vocab kernel sub-routes (/api/kernel/vocab/* & snapshot)", () 
 				},
 			);
 			expect(batch50Res.status).toBe(200);
-			expect(
-				vocabDeckBulkDeleteResponseSchema.parse(await batch50Res.json()),
-			).toEqual({ deleted: 50 });
+			const batch50Body = vocabDeckBulkDeleteResponseSchema.parse(
+				await batch50Res.json(),
+			);
+			expect(batch50Body).toEqual({
+				deleted: 50,
+				patch: {
+					kind: "vocab-decks-deleted",
+					deckIds: expect.arrayContaining(batch50Ids),
+				},
+			});
+			expect(batch50Body.patch?.deckIds).toHaveLength(50);
 		} finally {
 			await app.request("/api/kernel/vocab/decks/delete", {
 				method: "POST",
@@ -5059,7 +5106,16 @@ describe("teacher vocab kernel sub-routes (/api/kernel/vocab/* & snapshot)", () 
 					},
 				},
 			);
-			expect(res).toEqual({ ok: true, data: { deleted: 1 } });
+			expect(res).toEqual({
+				ok: true,
+				data: {
+					deleted: 1,
+					patch: {
+						kind: "vocab-decks-deleted",
+						deckIds: [deckDelId],
+					},
+				},
+			});
 			expect(scheduled).toHaveLength(1);
 			await Promise.all(scheduled);
 
@@ -5238,5 +5294,92 @@ describe("teacher vocab kernel sub-routes (/api/kernel/vocab/* & snapshot)", () 
 				});
 			}
 		}
+	});
+
+	test("rename-vocab-deck, delete-vocab-deck, and revoke-vocab-suggestion return exact KernelWritePatch envelopes", async () => {
+		const deckRes = await app.request("/api/kernel/vocab/decks", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({
+				classId: null,
+				title: "Original Deck",
+				lang: "en",
+			}),
+		});
+		expect(deckRes.status).toBe(201);
+		const { id: deckId } = (await deckRes.json()) as { id: string };
+
+		const renameRes = await app.request("/api/kernel/vocab/decks/rename", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({
+				deckId,
+				title: "Renamed Deck",
+				topic: "Technology",
+				lessonNumber: 4,
+				lang: "vi",
+			}),
+		});
+		expect(renameRes.status).toBe(200);
+		expect(await renameRes.json()).toEqual({
+			id: deckId,
+			patch: {
+				kind: "vocab-deck-meta",
+				id: deckId,
+				title: "Renamed Deck",
+				groupId: null,
+				lessonNumber: 4,
+				topic: "Technology",
+				lang: "vi",
+			},
+		});
+
+		const wordRes = await app.request("/api/kernel/vocab/words/upsert", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({
+				deckId,
+				word: "resilient",
+				translation: "kiên cường",
+			}),
+		});
+		expect(wordRes.status).toBe(201);
+
+		const suggestRes = await app.request("/api/kernel/vocab/suggestions", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({
+				deckId,
+				studentId: "student-t1",
+				note: "Học kỹ",
+			}),
+		});
+		expect(suggestRes.status).toBe(201);
+		const { id: suggestionId } = (await suggestRes.json()) as { id: string };
+
+		const revokeRes = await app.request(
+			"/api/kernel/vocab/suggestions/revoke",
+			{
+				method: "POST",
+				headers: teacherHeaders,
+				body: JSON.stringify({ suggestionId }),
+			},
+		);
+		expect(revokeRes.status).toBe(200);
+		expect(await revokeRes.json()).toEqual({
+			id: suggestionId,
+			patch: { kind: "vocab-suggestion-revoked", id: suggestionId },
+		});
+
+		const deleteRes = await app.request("/api/kernel/vocab/decks/delete", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({ deckId }),
+		});
+		expect(deleteRes.status).toBe(200);
+		expect(await deleteRes.json()).toEqual({
+			id: deckId,
+			patch: { kind: "vocab-decks-deleted", deckIds: [deckId] },
+		});
 	});
 });

@@ -64,6 +64,9 @@ describe("Speaking Word Bank contracts", () => {
 		const parsed = assignmentPromptUpdateSchema.parse({ title: "Renamed" });
 		expect(parsed.wordBank).toBeUndefined();
 		expect("wordBank" in parsed).toBe(false);
+		expect(assignmentPromptUpdateSchema.parse({ status: "draft" })).toEqual({
+			status: "draft",
+		});
 	});
 
 	it("accepts studentQuizDetailSchema and teacherSubmissionSchema with and without optional wordBank/intro", () => {

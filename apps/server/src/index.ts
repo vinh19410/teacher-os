@@ -261,6 +261,14 @@ const app = buildApp({
 	zoom: zoomConfig,
 	zoomCredentialsSecret,
 	runInBackground: (promise) => waitUntil(promise),
+	apiCtxCookie: {
+		secret: env.BETTER_AUTH_SECRET,
+		...(env.COOKIE_DOMAIN ? { cookieDomain: env.COOKIE_DOMAIN } : {}),
+		...(env.BETTER_AUTH_COOKIE_PREFIX
+			? { cookiePrefix: env.BETTER_AUTH_COOKIE_PREFIX }
+			: {}),
+		secure: env.BETTER_AUTH_URL.startsWith("https://"),
+	},
 });
 
 export default {

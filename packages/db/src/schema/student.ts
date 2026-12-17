@@ -72,5 +72,6 @@ export const student = sqliteTable(
 		uniqueIndex("student_org_email_uq")
 			.on(table.orgId, sql`lower(trim(${table.email}))`)
 			.where(sql`trim(${table.email}) != ''`),
+		index("student_email_normalized_idx").on(sql`lower(trim(${table.email}))`),
 	],
 );

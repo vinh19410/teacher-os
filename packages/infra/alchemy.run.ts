@@ -260,6 +260,7 @@ export const server = Cloudflare.Worker("server", {
 		date: WORKER_COMPATIBILITY_DATE,
 		flags: ["nodejs_compat"],
 	},
+	placement: { mode: "smart" },
 	// Single 10-minute cron trigger running daily deadline reminder emails during
 	// 23:00–23:09 UTC (06:00 VN), 2-hour-before Online session link emails, and Zoom
 	// recording sync/reup/expiry on every tick.
