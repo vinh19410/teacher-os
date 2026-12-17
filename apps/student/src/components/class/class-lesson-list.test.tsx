@@ -1197,7 +1197,8 @@ describe("ClassLessonList — redesign Hành trình học", () => {
 		expect(screen.getAllByText("2 bài tập")).toHaveLength(1);
 		expect(screen.queryByText("3 bài tập")).toBeNull();
 		expect(screen.getAllByTestId("session-link-2026-11-24")).toHaveLength(1);
-		expect(screen.getByText("Nắm chắc dạng True/False/Not Given")).toBeTruthy();
+		expect(screen.queryByText("Mục tiêu buổi học")).toBeNull();
+		expect(screen.queryByText("Nắm chắc dạng True/False/Not Given")).toBeNull();
 		expect(screen.getByText("Bài đọc hiểu buổi 2")).toBeTruthy();
 		expect(screen.queryByText("Bài trùng ngày nghỉ lễ")).toBeNull();
 		expect(screen.queryByText("Bài không gắn buổi")).toBeNull();
@@ -1441,5 +1442,52 @@ describe("ClassLessonList — redesign Hành trình học", () => {
 		expect(within(cancelledLi).queryByText(/bài giảng/)).toBeNull();
 		expect(within(cancelledLi).queryByText(/tài liệu mở rộng/)).toBeNull();
 		expect(within(cancelledLi).getByText("1 bài tập")).toBeTruthy();
+	});
+
+	test("buổi sắp tới chỉ có objectives không hiển thị mục tiêu buổi học và rơi về empty detail state", () => {
+		render(
+			<ClassLessonList
+				classId="c1"
+				lessons={[
+					lesson({
+						id: "l-next",
+						date: "2026-11-24",
+						status: "upcoming",
+						topic: "Buổi tới",
+					}),
+					lesson({
+						id: "l-future-obj-only",
+						date: "2026-11-28",
+						status: "upcoming",
+						topic: "Buổi sắp tới chỉ có mục tiêu",
+						objectives: "Hoàn thành dàn ý Task 2 trong 10 phút",
+						lectureCount: 0,
+						homeworkCount: 0,
+						assignmentCount: 0,
+						hasZoom: false,
+						joinUrl: null,
+						recordingUrl: null,
+						hasRecordingVideo: false,
+					}),
+				]}
+				todayISO={TODAY}
+				now={NOW}
+			/>,
+		);
+
+		const futureLi = screen
+			.getByText("Buổi sắp tới chỉ có mục tiêu")
+			.closest("li") as HTMLElement;
+		fireEvent.click(within(futureLi).getByRole("button", { expanded: false }));
+
+		expect(within(futureLi).queryByText("Mục tiêu buổi học")).toBeNull();
+		expect(
+			within(futureLi).queryByText("Hoàn thành dàn ý Task 2 trong 10 phút"),
+		).toBeNull();
+		expect(
+			within(futureLi).getByText(
+				"Giáo viên sẽ đăng tài liệu chuẩn bị trước buổi học. Bạn sẽ thấy chúng tại đây.",
+			),
+		).toBeTruthy();
 	});
 });

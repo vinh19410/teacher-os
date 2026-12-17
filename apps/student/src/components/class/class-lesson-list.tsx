@@ -523,7 +523,6 @@ function LessonDetailPanel({
 	open,
 	displayStatus,
 	isNext,
-	objectives,
 	showZoomLink,
 	hasR2Video,
 	recordingExpiryLabel,
@@ -546,7 +545,6 @@ function LessonDetailPanel({
 	open: boolean;
 	displayStatus: string;
 	isNext: boolean;
-	objectives: string;
 	showZoomLink: boolean;
 	hasR2Video: boolean;
 	recordingExpiryLabel: string | null;
@@ -567,7 +565,6 @@ function LessonDetailPanel({
 		showPendingRecording;
 	const hasDetailContent =
 		displayStatus === "absent" ||
-		objectives.length > 0 ||
 		showZoomLink ||
 		hasRecordingBlock ||
 		(showSessionMaterialsBlock && lesson.date != null) ||
@@ -592,15 +589,6 @@ function LessonDetailPanel({
 								hụt tiến độ.
 							</span>
 						</p>
-					)}
-
-					{objectives && (
-						<div className="space-y-1">
-							<p className={DETAIL_LABEL_CLASS}>Mục tiêu buổi học</p>
-							<p className="whitespace-pre-line break-words text-foreground text-sm">
-								{objectives}
-							</p>
-						</div>
 					)}
 
 					{showZoomLink &&
@@ -917,7 +905,6 @@ function LessonRow({
 	const assignmentCount =
 		lesson.status !== "holiday" ? (lesson.assignmentCount ?? 0) : 0;
 	const detailId = `lesson-detail-${lesson.id}`;
-	const objectives = lesson.objectives?.trim() ?? "";
 
 	const showSessionMaterialsBlock =
 		isClickable &&
@@ -1128,7 +1115,6 @@ function LessonRow({
 							open={open}
 							displayStatus={displayStatus}
 							isNext={isNext}
-							objectives={objectives}
 							showZoomLink={showZoomLink}
 							hasR2Video={hasR2Video}
 							recordingExpiryLabel={recordingExpiryLabel}
