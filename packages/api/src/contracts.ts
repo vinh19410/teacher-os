@@ -1841,6 +1841,10 @@ export type AssignmentPromptCreate = z.infer<
  */
 export const assignmentPromptUpdateSchema = assignmentPromptBaseSchema
 	.omit({ skill: true, part: true })
+	.extend({
+		imageUrl: z.string().trim().max(500),
+		optionBank: z.array(optionBankItemSchema).max(ASSIGNMENT_OPTION_BANK_MAX),
+	})
 	.partial()
 	.strict()
 	.superRefine((value, ctx) => {
@@ -2951,8 +2955,70 @@ export interface KernelSnapshot {
 	sessionMeetings?: KernelSessionMeetingRow[];
 }
 
+export type KernelWritePatch =
+	| {
+			kind: "prompt-status";
+			id: string;
+			status: "draft" | "ready";
+	  }
+	| {
+			kind: "prompt";
+			prompt: KernelAssignmentPromptRow;
+	  }
+	| {
+			kind: "prompt-deleted";
+			id: string;
+	  }
+	| {
+			kind: "test-meta";
+			id: string;
+			title: string;
+			description: string | null;
+			timeLimitSeconds: number | null;
+			collection: string | null;
+			testGroup: string | null;
+			status: "draft" | "ready" | string;
+	  }
+	| {
+			kind: "test-deleted";
+			id: string;
+	  }
+	| {
+			kind: "vocab-group-renamed";
+			id: string;
+			name: string;
+			updatedAt: string;
+	  }
+	| {
+			kind: "vocab-group-deleted";
+			id: string;
+	  }
+	| {
+			kind: "vocab-deck-meta";
+			id: string;
+			title: string;
+			groupId: string | null;
+			lessonNumber: number | null;
+			topic: string | null;
+			lang: string;
+	  }
+	| {
+			kind: "vocab-decks-group-moved";
+			deckIds: string[];
+			groupId: string | null;
+	  }
+	| {
+			kind: "vocab-decks-deleted";
+			deckIds: string[];
+	  }
+	| {
+			kind: "vocab-suggestion-revoked";
+			id: string;
+	  };
+
 export interface CreatedResponse {
 	id: string;
+	patch?: KernelWritePatch;
 }
 
 /**
@@ -5198,10 +5264,19 @@ export const vocabDeckBulkGroupSchema = z
 	.strict();
 export type VocabDeckBulkGroupInput = z.infer<typeof vocabDeckBulkGroupSchema>;
 
+export const vocabDecksGroupMovedPatchSchema = z
+	.object({
+		kind: z.literal("vocab-decks-group-moved"),
+		deckIds: z.array(z.string().min(1)),
+		groupId: z.string().min(1).nullable(),
+	})
+	.strict();
+
 export const vocabDeckBulkGroupResponseSchema = z
 	.object({
 		updated: z.number().int().min(0),
 		groupId: z.string().min(1).nullable(),
+		patch: vocabDecksGroupMovedPatchSchema.optional(),
 	})
 	.strict();
 export type VocabDeckBulkGroupResponse = z.infer<
@@ -5222,9 +5297,17 @@ export type VocabDeckBulkDeleteInput = z.infer<
 	typeof vocabDeckBulkDeleteSchema
 >;
 
+export const vocabDecksDeletedPatchSchema = z
+	.object({
+		kind: z.literal("vocab-decks-deleted"),
+		deckIds: z.array(z.string().min(1)),
+	})
+	.strict();
+
 export const vocabDeckBulkDeleteResponseSchema = z
 	.object({
 		deleted: z.number().int().min(0),
+		patch: vocabDecksDeletedPatchSchema.optional(),
 	})
 	.strict();
 export type VocabDeckBulkDeleteResponse = z.infer<

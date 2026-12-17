@@ -71,5 +71,8 @@ export const assignmentPrompt = sqliteTable(
 			table.orgId,
 			table.libraryRef,
 		),
+		index("assignment_prompt_org_manual_created_idx")
+			.on(table.orgId, table.createdAt, table.id)
+			.where(sql`${table.libraryRef} IS NULL`),
 	],
 );

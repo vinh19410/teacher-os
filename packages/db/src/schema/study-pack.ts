@@ -113,6 +113,7 @@ export const studyPackItem = sqliteTable(
 			table.dayIndex,
 			table.position,
 		),
+		index("study_pack_item_source_idx").on(table.sourceKind, table.sourceId),
 	],
 );
 

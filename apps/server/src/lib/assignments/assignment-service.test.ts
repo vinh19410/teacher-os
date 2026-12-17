@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import * as schema from "@teacher-os/db/schema/index";
+import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeAll, describe, expect, test } from "vitest";
@@ -725,6 +726,276 @@ describe("assignment-service speaking wordBank round-trip", () => {
 			ok: false,
 			status: 400,
 			error: "cue topic required",
+		});
+	});
+
+	test("updateAssignmentPrompt status-only draft uses 5-column fast-path, validates type, omits patch for library/demo, and keeps ready validation intact", async () => {
+		const client = createClient({ url: "file::memory:" });
+		const executedSql: string[] = [];
+		const baseExecute = client.execute.bind(client);
+		const rawDb = drizzle(client, { schema });
+		await migrate(rawDb, { migrationsFolder: MIGRATIONS_DIR });
+
+		await rawDb.insert(schema.organization).values({
+			id: "org-fp",
+			name: "FastPath Org",
+		});
+		const created = await createAssignmentPrompt(
+			rawDb as unknown as Db,
+			"org-fp",
+			{
+				skill: "listening",
+				part: "s1",
+				type: "form",
+				title: "Listening Form Ready",
+				band: "6.5",
+				source: "",
+				prompt: "",
+				passage: "<p>Should not be selected on draft fast-path</p>",
+				intro: "",
+				transcript: "",
+				cueTopic: "",
+				cuePoints: "",
+				audioName: "a.mp3",
+				audioUrl: "https://cdn.example.com/a.mp3",
+				imageUrl: "",
+				questions: [{ stem: "Fill", opts: null, answer: "one", alts: "" }],
+				optionBank: [],
+				note: "",
+				status: "ready",
+			},
+		);
+		expect(created.ok).toBe(true);
+		if (!created.ok) return;
+		const promptId = created.data.id;
+
+		// Library clone & demo prompt + invalid-type prompt for fast-path edge coverage
+		await rawDb.insert(schema.assignmentPrompt).values([
+			{
+				id: "lib-clone-fp",
+				orgId: "org-fp",
+				task: "task2",
+				genre: "",
+				skill: "reading",
+				part: "p1",
+				type: "tfng",
+				title: "Lib Clone",
+				prompt: "",
+				passage: "<p>Lib</p>",
+				questions: JSON.stringify([
+					{ stem: "Q1", opts: null, answer: "TRUE", alts: "" },
+				]),
+				optionBank: "[]",
+				note: "",
+				status: "ready",
+				libraryRef: "lib-ref-fp",
+			},
+			{
+				id: "demo-prompt:org-fp:1",
+				orgId: "org-fp",
+				task: "task2",
+				genre: "",
+				skill: "reading",
+				part: "p1",
+				type: "tfng",
+				title: "Demo Prompt",
+				prompt: "",
+				passage: "<p>Demo</p>",
+				questions: JSON.stringify([
+					{ stem: "Q1", opts: null, answer: "TRUE", alts: "" },
+				]),
+				optionBank: "[]",
+				note: "",
+				status: "ready",
+			},
+			{
+				id: "invalid-type-reading",
+				orgId: "org-fp",
+				task: "task2",
+				genre: "",
+				skill: "reading",
+				part: "p1",
+				type: "invalid_type",
+				title: "Bad Type Reading",
+				prompt: "",
+				passage: "<p>P</p>",
+				questions: "[]",
+				optionBank: "[]",
+				note: "",
+				status: "ready",
+			},
+			{
+				id: "writing-empty-type-ready",
+				orgId: "org-fp",
+				task: "task2",
+				genre: "",
+				skill: "writing",
+				part: "task2",
+				type: "",
+				title: "Writing Empty Type",
+				prompt: "<p>Discuss</p>",
+				passage: "",
+				questions: "[]",
+				optionBank: "[]",
+				note: "",
+				status: "ready",
+			},
+		]);
+
+		const trackedClient = new Proxy(client, {
+			get(target, prop, receiver) {
+				if (prop === "execute") {
+					return (...args: unknown[]) => {
+						const stmt = args[0] as string | { sql?: string };
+						const sqlStr = typeof stmt === "string" ? stmt : (stmt?.sql ?? "");
+						executedSql.push(sqlStr);
+						return (baseExecute as (...a: unknown[]) => unknown)(...args);
+					};
+				}
+				return Reflect.get(target, prop, receiver);
+			},
+		});
+		const trackedDb = drizzle(trackedClient, { schema }) as unknown as Db;
+
+		// 1. ready -> draft fast-path: only selects 5 lightweight columns, returns prompt-status patch
+		executedSql.length = 0;
+		const draftRes = await updateAssignmentPrompt(
+			trackedDb,
+			"org-fp",
+			promptId,
+			{
+				status: "draft",
+			},
+		);
+		expect(draftRes).toEqual({
+			ok: true,
+			data: {
+				id: promptId,
+				patch: { kind: "prompt-status", id: promptId, status: "draft" },
+			},
+		});
+		const selectSql = executedSql.find((s) =>
+			s.toLowerCase().startsWith("select "),
+		);
+		expect(selectSql).toBeDefined();
+		expect(selectSql).not.toContain("passage");
+		expect(selectSql).not.toContain("questions");
+		expect(selectSql).not.toContain("option_bank");
+		expect(selectSql).not.toContain("transcript");
+		expect(selectSql).toContain("library_ref");
+		expect(executedSql.some((s) => s.toLowerCase().startsWith("update "))).toBe(
+			true,
+		);
+
+		// 2. idempotent draft -> draft skips UPDATE
+		executedSql.length = 0;
+		const draftNoopRes = await updateAssignmentPrompt(
+			trackedDb,
+			"org-fp",
+			promptId,
+			{
+				status: "draft",
+			},
+		);
+		expect(draftNoopRes).toEqual({
+			ok: true,
+			data: {
+				id: promptId,
+				patch: { kind: "prompt-status", id: promptId, status: "draft" },
+			},
+		});
+		expect(executedSql.some((s) => s.toLowerCase().startsWith("update "))).toBe(
+			false,
+		);
+
+		// 3. invalid type still rejected on fast-path, while writing with empty type is allowed to draft
+		expect(
+			await updateAssignmentPrompt(
+				trackedDb,
+				"org-fp",
+				"invalid-type-reading",
+				{
+					status: "draft",
+				},
+			),
+		).toEqual({ ok: false, status: 400, error: "invalid type" });
+		expect(
+			await updateAssignmentPrompt(
+				trackedDb,
+				"org-fp",
+				"writing-empty-type-ready",
+				{
+					status: "draft",
+				},
+			),
+		).toEqual({
+			ok: true,
+			data: {
+				id: "writing-empty-type-ready",
+				patch: {
+					kind: "prompt-status",
+					id: "writing-empty-type-ready",
+					status: "draft",
+				},
+			},
+		});
+
+		// 4. library clone & demo prompt omit patch
+		expect(
+			await updateAssignmentPrompt(trackedDb, "org-fp", "lib-clone-fp", {
+				status: "draft",
+			}),
+		).toEqual({ ok: true, data: { id: "lib-clone-fp" } });
+		expect(
+			await updateAssignmentPrompt(
+				trackedDb,
+				"org-fp",
+				"demo-prompt:org-fp:1",
+				{
+					status: "draft",
+				},
+			),
+		).toEqual({ ok: true, data: { id: "demo-prompt:org-fp:1" } });
+
+		// 5. status-only -> ready MUST still read full columns & validate readiness (e.g. listening audio)
+		await rawDb
+			.update(schema.assignmentPrompt)
+			.set({ audioUrl: "", audioKey: null })
+			.where(eq(schema.assignmentPrompt.id, promptId));
+		executedSql.length = 0;
+		const missingAudioReady = await updateAssignmentPrompt(
+			trackedDb,
+			"org-fp",
+			promptId,
+			{ status: "ready" },
+		);
+		expect(missingAudioReady).toMatchObject({
+			ok: false,
+			status: 400,
+			error: "audio required when ready",
+		});
+		expect(
+			executedSql.find((s) => s.toLowerCase().startsWith("select ")),
+		).toContain("questions");
+
+		await rawDb
+			.update(schema.assignmentPrompt)
+			.set({ audioUrl: "https://cdn.example.com/a.mp3" })
+			.where(eq(schema.assignmentPrompt.id, promptId));
+		const validReady = await updateAssignmentPrompt(
+			trackedDb,
+			"org-fp",
+			promptId,
+			{
+				status: "ready",
+			},
+		);
+		expect(validReady).toEqual({
+			ok: true,
+			data: {
+				id: promptId,
+				patch: { kind: "prompt-status", id: promptId, status: "ready" },
+			},
 		});
 	});
 });

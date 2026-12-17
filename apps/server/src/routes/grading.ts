@@ -242,6 +242,7 @@ export async function loadGradingQueue(
 			return sql<number>`0`.mapWith(Number).as("total_count");
 		}
 		const jsonCountExpr = sql<number>`CASE
+			WHEN ${quizAttempt.totalQuestions} IS NOT NULL THEN ${quizAttempt.totalQuestions}
 			WHEN ${quizAttempt.questionsSnapshot} IN ('', '[]') THEN 0
 			WHEN json_valid(${quizAttempt.questionsSnapshot}) = 1 THEN
 				CASE
@@ -1328,6 +1329,7 @@ export function gradingRoutes(
 					mode: "practice",
 					status: "submitted",
 					questionsSnapshot: "[]",
+					totalQuestions: 0,
 					answers: "{}",
 					essay: DEMO_SAMPLE_ESSAY,
 					gradeScores: null,
@@ -1340,6 +1342,7 @@ export function gradingRoutes(
 					target: quizAttempt.id,
 					set: {
 						status: "submitted",
+						totalQuestions: 0,
 						essay: DEMO_SAMPLE_ESSAY,
 						gradeScores: null,
 						gradeFeedback: "",

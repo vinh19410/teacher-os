@@ -1412,6 +1412,28 @@ describe("vocab contracts (.strict() and boundary validation)", () => {
 		).toBe(true);
 		expect(
 			vocabDeckBulkGroupResponseSchema.safeParse({
+				updated: 3,
+				groupId: "grp-1",
+				patch: {
+					kind: "vocab-decks-group-moved",
+					deckIds: ["deck-1", "deck-2", "deck-3"],
+					groupId: "grp-1",
+				},
+			}).success,
+		).toBe(true);
+		expect(
+			vocabDeckBulkGroupResponseSchema.safeParse({
+				updated: 3,
+				groupId: "grp-1",
+				patch: {
+					kind: "vocab-decks-group-moved",
+					deckIds: [""],
+					groupId: "grp-1",
+				},
+			}).success,
+		).toBe(false);
+		expect(
+			vocabDeckBulkGroupResponseSchema.safeParse({
 				updated: -1,
 				groupId: null,
 			}).success,
@@ -1498,6 +1520,25 @@ describe("vocab contracts (.strict() and boundary validation)", () => {
 		expect(
 			vocabDeckBulkDeleteResponseSchema.safeParse({ deleted: 0 }).success,
 		).toBe(true);
+		expect(
+			vocabDeckBulkDeleteResponseSchema.safeParse({
+				deleted: 2,
+				patch: {
+					kind: "vocab-decks-deleted",
+					deckIds: ["deck-1", "deck-2"],
+				},
+			}).success,
+		).toBe(true);
+		expect(
+			vocabDeckBulkDeleteResponseSchema.safeParse({
+				deleted: 1,
+				patch: {
+					kind: "vocab-decks-deleted",
+					deckIds: ["deck-1"],
+					extra: true,
+				},
+			}).success,
+		).toBe(false);
 		expect(
 			vocabDeckBulkDeleteResponseSchema.safeParse({ deleted: 50 }).success,
 		).toBe(true);

@@ -122,7 +122,14 @@ export function testsRoutes(deps: { getDb(): Db }) {
 					),
 				),
 		]);
-		return c.json({ id: testId } satisfies CreatedResponse);
+		return c.json(
+			(!testId.startsWith("demo-test:")
+				? {
+						id: testId,
+						patch: { kind: "test-deleted", id: testId },
+					}
+				: { id: testId }) satisfies CreatedResponse,
+		);
 	});
 
 	// Replace-all parts: contract chặn slot lạ/trùng/qua 4 mục (union mọi
