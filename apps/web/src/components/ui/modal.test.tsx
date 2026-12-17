@@ -1,10 +1,20 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+	cleanup,
+	fireEvent,
+	render,
+	screen,
+	waitFor,
+} from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Modal } from "./modal";
 
-afterEach(cleanup);
+afterEach(() => {
+	cleanup();
+	vi.restoreAllMocks();
+});
 
 describe("Modal", () => {
 	it("không render khi open={false}", () => {
@@ -208,5 +218,184 @@ describe("Modal", () => {
 		fireEvent.pointerDown(overlay);
 		fireEvent.click(overlay);
 		expect(onClose).toHaveBeenCalledTimes(1);
+	});
+
+	it("gỡ modal con khỏi openModalStack đồng bộ ngay khi đóng bất đồng bộ ngoài act() để Escape đóng được modal cha", async () => {
+		const onCloseParent = vi.fn();
+		let resolveClose: (() => void) | undefined;
+
+		function Harness() {
+			const [childOpen, setChildOpen] = useState(false);
+			const [saving, setSaving] = useState(false);
+
+			return (
+				<>
+					<Modal open onClose={onCloseParent} title="Modal cha">
+						<button type="button" onClick={() => setChildOpen(true)}>
+							Mở modal con
+						</button>
+					</Modal>
+					<Modal
+						open={childOpen}
+						onClose={saving ? () => {} : () => setChildOpen(false)}
+						title="Modal con"
+					>
+						<button
+							type="button"
+							onClick={() => {
+								setSaving(true);
+								void new Promise<void>((resolve) => {
+									resolveClose = resolve;
+								}).then(() => {
+									setSaving(false);
+									setChildOpen(false);
+								});
+							}}
+						>
+							Lưu và đóng
+						</button>
+					</Modal>
+				</>
+			);
+		}
+
+		render(<Harness />);
+
+		for (let cycle = 0; cycle < 10; cycle += 1) {
+			onCloseParent.mockClear();
+			resolveClose = undefined;
+			fireEvent.click(screen.getByRole("button", { name: "Mở modal con" }));
+			expect(screen.getByRole("dialog", { name: "Modal con" })).not.toBeNull();
+
+			fireEvent.click(screen.getByRole("button", { name: "Lưu và đóng" }));
+			fireEvent.keyDown(document, { key: "Escape" });
+			expect(screen.getByRole("dialog", { name: "Modal con" })).not.toBeNull();
+			expect(onCloseParent).toHaveBeenCalledTimes(0);
+
+			resolveClose?.();
+			let escapeFired = false;
+			await waitFor(() => {
+				expect(screen.queryByRole("dialog", { name: "Modal con" })).toBeNull();
+				if (!escapeFired) {
+					escapeFired = true;
+					fireEvent.keyDown(document, { key: "Escape" });
+				}
+			});
+
+			expect(onCloseParent).toHaveBeenCalledTimes(1);
+		}
+	});
+
+	it("gỡ modal con khỏi openModalStack đồng bộ khi unmount trực tiếp bất đồng bộ ngoài act() để Escape đóng được modal cha", async () => {
+		const onCloseParent = vi.fn();
+		let resolveClose: (() => void) | undefined;
+
+		function Harness() {
+			const [childOpen, setChildOpen] = useState(false);
+
+			return (
+				<>
+					<Modal open onClose={onCloseParent} title="Modal cha">
+						<button type="button" onClick={() => setChildOpen(true)}>
+							Mở modal con
+						</button>
+					</Modal>
+					{childOpen ? (
+						<Modal open onClose={() => setChildOpen(false)} title="Modal con">
+							<button
+								type="button"
+								onClick={() => {
+									void new Promise<void>((resolve) => {
+										resolveClose = resolve;
+									}).then(() => {
+										setChildOpen(false);
+									});
+								}}
+							>
+								Đóng và unmount
+							</button>
+						</Modal>
+					) : null}
+				</>
+			);
+		}
+
+		render(<Harness />);
+
+		for (let cycle = 0; cycle < 10; cycle += 1) {
+			onCloseParent.mockClear();
+			resolveClose = undefined;
+			fireEvent.click(screen.getByRole("button", { name: "Mở modal con" }));
+			expect(screen.getByRole("dialog", { name: "Modal con" })).not.toBeNull();
+
+			fireEvent.click(screen.getByRole("button", { name: "Đóng và unmount" }));
+			resolveClose?.();
+			let escapeFired = false;
+			await waitFor(() => {
+				expect(screen.queryByRole("dialog", { name: "Modal con" })).toBeNull();
+				if (!escapeFired) {
+					escapeFired = true;
+					fireEvent.keyDown(document, { key: "Escape" });
+				}
+			});
+
+			expect(onCloseParent).toHaveBeenCalledTimes(1);
+		}
+	});
+
+	it("huỷ requestAnimationFrame chờ focus khi modal đóng trước lúc rAF chạy", () => {
+		let nextFrameId = 0;
+		const queuedFrames = new Map<number, FrameRequestCallback>();
+		const rafSpy = vi
+			.spyOn(globalThis, "requestAnimationFrame")
+			.mockImplementation((cb) => {
+				nextFrameId += 1;
+				queuedFrames.set(nextFrameId, cb);
+				return nextFrameId;
+			});
+		const cancelRafSpy = vi
+			.spyOn(globalThis, "cancelAnimationFrame")
+			.mockImplementation((id) => {
+				queuedFrames.delete(id);
+			});
+
+		const { rerender } = render(
+			<>
+				<button type="button">Ngoài modal</button>
+				<Modal open={false} onClose={() => {}} title="Modal rAF">
+					<input aria-label="Ô nhập" />
+				</Modal>
+			</>,
+		);
+
+		const outsideBtn = screen.getByRole("button", { name: "Ngoài modal" });
+		outsideBtn.focus();
+		expect(document.activeElement).toBe(outsideBtn);
+
+		rerender(
+			<>
+				<button type="button">Ngoài modal</button>
+				<Modal open onClose={() => {}} title="Modal rAF">
+					<input aria-label="Ô nhập" />
+				</Modal>
+			</>,
+		);
+
+		expect(rafSpy).toHaveBeenCalledTimes(1);
+		const scheduledId = rafSpy.mock.results[0]?.value as number;
+		expect(queuedFrames.has(scheduledId)).toBe(true);
+
+		rerender(
+			<>
+				<button type="button">Ngoài modal</button>
+				<Modal open={false} onClose={() => {}} title="Modal rAF">
+					<input aria-label="Ô nhập" />
+				</Modal>
+			</>,
+		);
+
+		expect(cancelRafSpy).toHaveBeenCalledWith(scheduledId);
+		expect(queuedFrames.size).toBe(0);
+		expect(document.activeElement).toBe(outsideBtn);
 	});
 });
