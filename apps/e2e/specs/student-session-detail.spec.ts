@@ -458,6 +458,10 @@ test("#998: giáo viên cắt PDF sách gốc & giao bài theo buổi → học 
 		await expect(studentPage.locator("body")).not.toContainText(
 			"Ghi chú nội bộ GV",
 		);
+		await expect(studentPage.getByText("Mục tiêu buổi học")).toHaveCount(0);
+		await expect(studentPage.locator("body")).not.toContainText(
+			"Phân tích đề bài và viết mở bài đủ 2 câu rõ lập trường.",
+		);
 
 		// Kiểm tra tràn ngang & chụp POT tab Hành trình học (3 viewport + Dark)
 		if (process.env.CAPTURE_POT === "1") {
@@ -496,11 +500,10 @@ test("#998: giáo viên cắt PDF sách gốc & giao bài theo buổi → học 
 		await expect(
 			studentPage.getByText("Module 1: Nền tảng Task 2"),
 		).toBeVisible();
-		await expect(
-			studentPage.getByText(
-				"Phân tích đề bài và viết mở bài đủ 2 câu rõ lập trường.",
-			),
-		).toBeVisible();
+		await expect(studentPage.getByText("Mục tiêu buổi học")).toHaveCount(0);
+		await expect(studentPage.locator("body")).not.toContainText(
+			"Phân tích đề bài và viết mở bài đủ 2 câu rõ lập trường.",
+		);
 
 		// Xác minh Bài giảng cắt đúng trang 2–4 (chỉ chứa 3 trang trong file PDF tải về)
 		const lecturesSection = studentPage.getByTestId("session-lectures-section");
