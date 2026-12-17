@@ -275,6 +275,7 @@ export function vocabTeacherRoutes(deps: {
 			);
 		}
 
+		const now = new Date();
 		let updated: Array<{ id: string }>;
 		try {
 			updated = await db
@@ -282,7 +283,7 @@ export function vocabTeacherRoutes(deps: {
 				.set({
 					name: body.data.name,
 					normalizedName,
-					updatedAt: new Date(),
+					updatedAt: now,
 				})
 				.where(
 					and(eq(vocabGroup.id, found.id), eq(vocabGroup.orgId, ctx.orgId)),
@@ -311,7 +312,15 @@ export function vocabTeacherRoutes(deps: {
 			);
 		}
 
-		return c.json({ id: found.id } satisfies CreatedResponse);
+		return c.json({
+			id: found.id,
+			patch: {
+				kind: "vocab-group-renamed",
+				id: found.id,
+				name: body.data.name,
+				updatedAt: now.toISOString(),
+			},
+		} satisfies CreatedResponse);
 	});
 
 	/**
@@ -344,7 +353,10 @@ export function vocabTeacherRoutes(deps: {
 				),
 		]);
 
-		return c.json({ id: found.id } satisfies CreatedResponse);
+		return c.json({
+			id: found.id,
+			patch: { kind: "vocab-group-deleted", id: found.id },
+		} satisfies CreatedResponse);
 	});
 
 	routes.get("/decks/:deckId/words", async (c) => {
@@ -418,7 +430,18 @@ export function vocabTeacherRoutes(deps: {
 			bankOnly: false,
 		});
 		if (!res.ok) return respondServiceFailure(c, res);
-		return c.json({ id: res.data.id } satisfies CreatedResponse);
+		return c.json({
+			id: res.data.id,
+			patch: {
+				kind: "vocab-deck-meta",
+				id: res.data.id,
+				title: res.data.title,
+				groupId: res.data.groupId,
+				lessonNumber: res.data.lessonNumber,
+				topic: res.data.topic,
+				lang: res.data.lang,
+			},
+		} satisfies CreatedResponse);
 	});
 
 	routes.post(
@@ -969,7 +992,10 @@ export function vocabTeacherRoutes(deps: {
 				imageKeys: words.map((w) => w.imageKey),
 			});
 		}
-		return c.json({ id: deck.id } satisfies CreatedResponse);
+		return c.json({
+			id: deck.id,
+			patch: { kind: "vocab-decks-deleted", deckIds: [deck.id] },
+		} satisfies CreatedResponse);
 	});
 
 	routes.post(
@@ -1210,7 +1236,10 @@ export function vocabTeacherRoutes(deps: {
 				),
 			);
 
-		return c.json({ id: existing.id } satisfies CreatedResponse);
+		return c.json({
+			id: existing.id,
+			patch: { kind: "vocab-suggestion-revoked", id: existing.id },
+		} satisfies CreatedResponse);
 	});
 
 	routes.get("/progress", async (c) => {

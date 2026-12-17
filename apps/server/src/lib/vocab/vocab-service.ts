@@ -1309,6 +1309,11 @@ export async function moveVocabDecksToGroup(
 		data: {
 			updated: updatedRows.length,
 			groupId: input.groupId,
+			patch: {
+				kind: "vocab-decks-group-moved",
+				deckIds: updatedRows.map((r) => r.id),
+				groupId: input.groupId,
+			},
 		},
 	};
 }
@@ -1433,6 +1438,10 @@ export async function deleteVocabDecks(
 		ok: true,
 		data: {
 			deleted: deletedDecks.length,
+			patch: {
+				kind: "vocab-decks-deleted",
+				deckIds: deletedDecks.map((d) => d.id),
+			},
 		},
 	};
 }

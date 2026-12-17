@@ -20,6 +20,7 @@ import {
 	formatBand,
 	formatObjectiveScoreWithBand,
 	ieltsOverallBand,
+	isAutoGradableSkill,
 } from "@teacher-os/api/lib/ielts-band";
 import { inferQuestionTypes } from "@teacher-os/api/lib/infer-question-types";
 import {
@@ -894,6 +895,7 @@ export function studentPracticeRoutes(deps: PracticeRouteDeps) {
 			parseQuizQuestions,
 			testId,
 		);
+		const mergedQuestions = buildMergedQuestions(loaded.parts, testId);
 		try {
 			await db.insert(quizAttempt).values({
 				id: attemptId,
@@ -902,9 +904,10 @@ export function studentPracticeRoutes(deps: PracticeRouteDeps) {
 				studentId: s.id,
 				testId,
 				mode: "practice",
-				questionsSnapshot: JSON.stringify(
-					buildMergedQuestions(loaded.parts, testId),
-				),
+				questionsSnapshot: JSON.stringify(mergedQuestions),
+				totalQuestions: isAutoGradableSkill(loaded.test.skill)
+					? mergedQuestions.length
+					: 0,
 				optionBankSnapshot,
 				answers: "{}",
 				startedAt: getNow(),

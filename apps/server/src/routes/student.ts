@@ -2868,6 +2868,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 
 		const [prompt] = await db
 			.select({
+				skill: assignmentPrompt.skill,
 				questions: assignmentPrompt.questions,
 				optionBank: assignmentPrompt.optionBank,
 				groups: assignmentPrompt.groups,
@@ -2887,6 +2888,10 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			parseQuizOptionBank(prompt.optionBank),
 			parseStudentQuizGroups(prompt.groups),
 		);
+		const parsedQuestions = parseQuizQuestions(
+			prompt.questions,
+			target.promptId,
+		);
 
 		const attemptId = crypto.randomUUID();
 		try {
@@ -2896,9 +2901,10 @@ export function studentRoutes(deps: StudentRouteDeps) {
 				assignmentId,
 				studentId: s.id,
 				mode: sql<string>`CASE WHEN EXISTS (SELECT 1 FROM ${enrollment} WHERE ${enrollment.orgId} = ${orgId} AND ${enrollment.classId} = ${target.classId} AND ${enrollment.studentId} = ${s.id} AND ${enrollment.status} = 'active') AND EXISTS (SELECT 1 FROM ${classAssignmentTarget} WHERE ${classAssignmentTarget.orgId} = ${orgId} AND ${classAssignmentTarget.assignmentId} = ${assignmentId} AND ${classAssignmentTarget.studentId} = ${s.id}) THEN 'assignment' ELSE NULL END`,
-				questionsSnapshot: JSON.stringify(
-					parseQuizQuestions(prompt.questions, target.promptId),
-				),
+				questionsSnapshot: JSON.stringify(parsedQuestions),
+				totalQuestions: isAutoGradableSkill(prompt.skill)
+					? parsedQuestions.length
+					: 0,
 				optionBankSnapshot,
 				answers: "{}",
 				startedAt: getNow(),

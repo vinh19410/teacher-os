@@ -171,7 +171,10 @@ describe("DELETE /api/assignments/prompts/:id — xóa bản nháp nguyên tử"
 			"DELETE",
 		);
 		expect(delRes.status).toBe(200);
-		expect(await delRes.json()).toEqual({ id: promptId });
+		expect(await delRes.json()).toEqual({
+			id: promptId,
+			patch: { kind: "prompt-deleted", id: promptId },
+		});
 
 		const rows = await db
 			.select({ id: schema.assignmentPrompt.id })

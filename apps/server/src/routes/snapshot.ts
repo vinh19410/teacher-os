@@ -406,7 +406,7 @@ export async function loadSnapshot(
 				and(
 					eq(assignmentPrompt.orgId, orgId),
 					notLike(assignmentPrompt.id, "demo-prompt:%"),
-					isNull(assignmentPrompt.libraryRef),
+					sql`likely(${assignmentPrompt.libraryRef} IS NULL)`,
 				),
 			)
 			.orderBy(asc(assignmentPrompt.createdAt), asc(assignmentPrompt.id)),
@@ -638,6 +638,7 @@ export async function loadSnapshot(
 				totalQuestions: sql<number>`CASE
 				WHEN ${inArray(assignmentPrompt.skill, [...AUTO_GRADABLE_SKILLS])} THEN
 					CASE
+						WHEN ${quizAttempt.totalQuestions} IS NOT NULL THEN ${quizAttempt.totalQuestions}
 						WHEN ${quizAttempt.questionsSnapshot} IN ('', '[]') THEN 0
 						WHEN json_valid(${quizAttempt.questionsSnapshot}) = 1 THEN
 							CASE

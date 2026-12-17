@@ -771,12 +771,33 @@ describe("PATCH /assignments/prompts/:id (full-test builder phase-2)", () => {
 			},
 		});
 		expect(res.status).toBe(200);
-		expect(await res.json()).toEqual({ id: promptId });
+		const body = await res.json();
+		expect(body).toEqual({
+			id: promptId,
+			patch: {
+				kind: "prompt",
+				prompt: expect.objectContaining({
+					id: promptId,
+					note: "đã sửa đáp án",
+					questions: [
+						expect.objectContaining({
+							stem: "Railways appeared before cars.",
+							opts: null,
+							answer: "FALSE",
+							alts: "",
+						}),
+					],
+				}),
+			},
+		});
 
 		const snapshot = await t.kernel(orgA);
 		const row = snapshot.assignmentPrompts.find((r) => r.id === promptId);
 		expect(row?.questions[0]?.answer).toBe("FALSE");
 		expect(row?.note).toBe("đã sửa đáp án");
+		expect((body as { patch?: { prompt?: unknown } }).patch?.prompt).toEqual(
+			row,
+		);
 	});
 
 	test("PATCH re-derives legacy genre on type change, task stays put", async () => {
@@ -894,5 +915,85 @@ describe("PATCH /assignments/prompts/:id (full-test builder phase-2)", () => {
 			},
 		);
 		expect(resInvalidType.status).toBe(400);
+	});
+
+	test("PATCH/DELETE test & status-only prompt endpoints return compact KernelWritePatch envelopes", async () => {
+		const promptId = await createPrompt(t, orgA, { status: "ready" });
+		const toDraftRes = await t.call(`/api/assignments/prompts/${promptId}`, {
+			session: orgA,
+			method: "PATCH",
+			body: { status: "draft" },
+		});
+		expect(toDraftRes.status).toBe(200);
+		expect(await toDraftRes.json()).toEqual({
+			id: promptId,
+			patch: { kind: "prompt-status", id: promptId, status: "draft" },
+		});
+
+		const toReadyRes = await t.call(`/api/assignments/prompts/${promptId}`, {
+			session: orgA,
+			method: "PATCH",
+			body: { status: "ready" },
+		});
+		expect(toReadyRes.status).toBe(200);
+		expect(await toReadyRes.json()).toEqual({
+			id: promptId,
+			patch: { kind: "prompt-status", id: promptId, status: "ready" },
+		});
+
+		const createTestRes = await t.call("/api/assignments/tests", {
+			session: orgA,
+			method: "POST",
+			body: {
+				title: "Full Reading Test",
+				skill: "reading",
+				timeLimitSeconds: 3600,
+			},
+		});
+		expect(createTestRes.status).toBe(201);
+		const { id: testId } = (await createTestRes.json()) as { id: string };
+
+		const patchTestRes = await t.call(`/api/assignments/tests/${testId}`, {
+			session: orgA,
+			method: "PATCH",
+			body: {
+				title: "Updated Test",
+				collection: "Cam 18",
+				testGroup: "TEST 1",
+				status: "ready",
+			},
+		});
+		expect(patchTestRes.status).toBe(200);
+		expect(await patchTestRes.json()).toEqual({
+			id: testId,
+			patch: {
+				kind: "test-meta",
+				id: testId,
+				title: "Updated Test",
+				description: null,
+				timeLimitSeconds: 3600,
+				collection: "Cam 18",
+				testGroup: "TEST 1",
+				status: "ready",
+			},
+		});
+
+		const noopTestRes = await t.call(`/api/assignments/tests/${testId}`, {
+			session: orgA,
+			method: "PATCH",
+			body: {},
+		});
+		expect(noopTestRes.status).toBe(200);
+		expect(await noopTestRes.json()).toEqual({ id: testId });
+
+		const delTestRes = await t.call(`/api/assignments/tests/${testId}`, {
+			session: orgA,
+			method: "DELETE",
+		});
+		expect(delTestRes.status).toBe(200);
+		expect(await delTestRes.json()).toEqual({
+			id: testId,
+			patch: { kind: "test-deleted", id: testId },
+		});
 	});
 });

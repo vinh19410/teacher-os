@@ -60,6 +60,7 @@ export const classAssignment = sqliteTable(
 		// Tối ưu truy vấn lọc bài tập đến hạn trong ngày cho cả due_at lẫn legacy due.
 		index("class_assignment_due_at_idx").on(table.dueAt),
 		index("class_assignment_due_idx").on(table.due),
+		index("class_assignment_org_prompt_idx").on(table.promptId, table.orgId),
 	],
 );
 

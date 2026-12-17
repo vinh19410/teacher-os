@@ -12,6 +12,7 @@ import {
 	createKernelCommandBus,
 	fetchKernelSnapshot,
 	isStudentRoleRejected,
+	parseKernelWritePatch,
 	postKernelCommand,
 } from "./kernel";
 
@@ -333,5 +334,126 @@ describe("bus threads payload through refreshed/committed", () => {
 		expect(result.kind === "definite-failure" && result.reason).toBe(
 			"use-occurrence-endpoint",
 		);
+	});
+});
+
+describe("KernelWritePatch defensive parsing & command bus applyPatch seam", () => {
+	test("postKernelCommand parses valid KernelWritePatch and ignores malformed/unknown patches", async () => {
+		const validRes = stubFetchOnce(
+			200,
+			JSON.stringify({
+				id: "p-1",
+				patch: { kind: "prompt-status", id: "p-1", status: "draft" },
+			}),
+		);
+		const validEnv = await postKernelCommand(BASE, {
+			type: "update-assignment-prompt",
+			promptId: "p-1",
+			payload: { status: "draft" },
+		} as KernelAction);
+		validRes();
+		expect(validEnv.patch).toEqual({
+			kind: "prompt-status",
+			id: "p-1",
+			status: "draft",
+		});
+
+		for (const badPatch of [
+			null,
+			[],
+			{ kind: "unknown-kind", id: "p-1" },
+			{ kind: "prompt-status", id: "", status: "draft" },
+			{ kind: "prompt-status", id: "p-1", status: "archived" },
+			{ kind: "prompt", prompt: { id: "p-1" } },
+			{
+				kind: "test-meta",
+				id: "t-1",
+				title: "T",
+				status: "draft",
+				description: null,
+				timeLimitSeconds: "not-a-number",
+				collection: null,
+				testGroup: null,
+			},
+			{ kind: "vocab-decks-deleted", deckIds: ["d-1", ""] },
+		]) {
+			const badRes = stubFetchOnce(
+				200,
+				JSON.stringify({ id: "p-1", patch: badPatch }),
+			);
+			const env = await postKernelCommand(BASE, {
+				type: "check-in",
+				lessonId: "l",
+			} as KernelAction);
+			badRes();
+			expect(env).toEqual({ id: "p-1" });
+			expect(env.patch).toBeUndefined();
+		}
+		expect(
+			parseKernelWritePatch({
+				kind: "test-meta",
+				id: "t-1",
+				title: "T",
+				status: "draft",
+				description: null,
+				timeLimitSeconds: Number.NaN,
+				collection: null,
+				testGroup: null,
+			}),
+		).toBeUndefined();
+	});
+
+	test("createKernelCommandBus skips refetch when applyPatch returns true and falls back to refetch(action) when false or absent", async () => {
+		const refetchedActions: Array<KernelAction | undefined> = [];
+		const appliedPatches: Array<{ action: KernelAction; kind: string }> = [];
+		let shouldApply = true;
+		const bus = createKernelCommandBus({
+			postCommand: async (action) =>
+				action.type === "update-assignment-prompt"
+					? {
+							id: "p-1",
+							patch: { kind: "prompt-status", id: "p-1", status: "draft" },
+						}
+					: { id: "l-1" },
+			applyPatch: async (action, patch) => {
+				appliedPatches.push({ action, kind: patch.kind });
+				return shouldApply;
+			},
+			refetch: async (action) => {
+				refetchedActions.push(action);
+			},
+			onAuthLost: () => {},
+		});
+
+		const patched = await bus.run({
+			type: "update-assignment-prompt",
+			promptId: "p-1",
+			payload: { status: "draft" },
+		});
+		expect(patched).toMatchObject({ kind: "refreshed", id: "p-1" });
+		expect(appliedPatches).toHaveLength(1);
+		expect(refetchedActions).toHaveLength(0);
+
+		shouldApply = false;
+		const fallbackMissingRow = await bus.run({
+			type: "update-assignment-prompt",
+			promptId: "p-1",
+			payload: { status: "ready" },
+		});
+		expect(fallbackMissingRow).toMatchObject({ kind: "refreshed", id: "p-1" });
+		expect(refetchedActions).toHaveLength(1);
+		expect(refetchedActions[0]?.type).toBe("update-assignment-prompt");
+
+		const noPatchAction = await bus.run({
+			type: "check-in",
+			lessonId: "l-1",
+		});
+		expect(noPatchAction).toMatchObject({ kind: "refreshed", id: "l-1" });
+		expect(refetchedActions).toHaveLength(2);
+		expect(refetchedActions[1]?.type).toBe("check-in");
+
+		await bus.refresh();
+		expect(refetchedActions).toHaveLength(3);
+		expect(refetchedActions[2]).toBeUndefined();
 	});
 });
