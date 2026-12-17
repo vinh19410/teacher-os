@@ -20,7 +20,11 @@ test("Issue #829: Chụp screenshots 3 viewports light & dark cho danh sách g�
 
 	await page.goto("/teacher/assignments/packs");
 	await expect(
-		page.getByRole("heading", { name: "Self Study Plan" }),
+		page.getByRole("heading", {
+			name: "Self Study Plan",
+			exact: true,
+			level: 1,
+		}),
 	).toBeVisible();
 
 	// Verify ChipFilter for scope is visible with all 3 options
