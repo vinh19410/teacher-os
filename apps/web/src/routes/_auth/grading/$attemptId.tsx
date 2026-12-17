@@ -23,6 +23,7 @@ import {
 	gradeScaleOf,
 	gradingScaleForClassType,
 } from "@teacher-os/api/lib/ielts-band";
+import { resolveAttemptMediaItems } from "@teacher-os/api/lib/quiz-media";
 import { isShadowingQuiz } from "@teacher-os/api/lib/shadowing";
 import { canPublishGrade, canReviewGrade } from "@teacher-os/auth/role";
 import {
@@ -961,7 +962,12 @@ function GradingRoute() {
 								: undefined
 						}
 						speakingTranscript={
-							data.skill === "speaking" && data.media !== null
+							data.skill === "speaking" &&
+							resolveAttemptMediaItems({
+								attemptId: data.attemptId,
+								media: data.media,
+								mediaItems: data.mediaItems,
+							}).length > 0
 								? {
 										attemptId: data.attemptId,
 										analysis: data.speakingAnalysis ?? null,

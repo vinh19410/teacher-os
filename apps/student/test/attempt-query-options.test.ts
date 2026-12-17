@@ -229,7 +229,7 @@ describe("attemptDetailQueryOptions & attemptSummaryQueryOptions cache configura
 			const res = await fetchAttemptDetail("att-1");
 			const parsed = new URL(capturedUrl);
 			expect(`${parsed.pathname}${parsed.search}`).toBe(
-				"/api/student/attempts/att-1/detail?includeRefs=1",
+				"/api/student/attempts/att-1/detail?includeRefs=1&mediaV=2",
 			);
 			expect(res.questions[0]?.explanationRefs).toEqual([
 				{ quote: "Passage", source: "passage" },

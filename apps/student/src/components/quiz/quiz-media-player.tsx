@@ -8,21 +8,30 @@ import { isHttpError, reauth } from "@/lib/query-client";
 import { fetchQuizMediaObjectUrl } from "@/lib/repos/quiz";
 
 /**
- * Phát lại file bài nói (#305). `localUrl` (file vừa chọn, blob của chính
- * File) → phát ngay, không tốn mạng. Không có → nút "Nghe lại bài nói"
- * tải blob qua API khi học viên bấm (có header org, xem
- * `fetchQuizMediaObjectUrl`). Blob tự tải được revoke khi unmount; caller
- * key component theo `` `${media.uploadedAt}:${media.type}:${media.size}:${media.name}` ``
- * để file mới luôn có player mới.
+ * Phát lại file bài nói (#305, multi-upload). `localUrl` (file vừa chọn,
+ * blob của chính File) → phát ngay, không tốn mạng. Không có → nút
+ * "Nghe lại bài nói" tải blob qua API khi học viên bấm (có header org,
+ * xem `fetchQuizMediaObjectUrl`). Blob tự tải được revoke khi unmount;
+ * caller key component theo 5-tuple
+ * `` `${media.id}:${media.uploadedAt}:${media.type}:${media.size}:${media.name}` ``
+ * để mỗi file luôn có player riêng biệt.
  */
 export function QuizMediaPlayer({
 	media,
 	attemptId,
+	mediaId,
 	localUrl = null,
+	playButtonAriaLabel,
+	onObjectUrlLoaded,
+	onObjectUrlRevoked,
 }: {
 	media: QuizAttemptMedia;
 	attemptId: string;
+	mediaId?: string;
 	localUrl?: string | null;
+	playButtonAriaLabel?: string;
+	onObjectUrlLoaded?: (url: string) => void;
+	onObjectUrlRevoked?: () => void;
 }) {
 	const [fetchedUrl, setFetchedUrl] = useState<string | null>(null);
 	const [loading, setLoading] = useState(false);
@@ -30,7 +39,12 @@ export function QuizMediaPlayer({
 	const [playbackError, setPlaybackError] = useState(false);
 	const isVideo = isVideoMediaType(media.type);
 
-	// Tải dở khi unmount (Thay file/Xoá đổi key, rời trang trong app): hủy
+	const onLoadedRef = useRef(onObjectUrlLoaded);
+	onLoadedRef.current = onObjectUrlLoaded;
+	const onRevokedRef = useRef(onObjectUrlRevoked);
+	onRevokedRef.current = onObjectUrlRevoked;
+
+	// Tải dở khi unmount (Xoá đổi key, rời trang trong app): hủy
 	// request và không tạo URL mới — blob tới sau unmount sẽ không ai revoke.
 	const loadController = useRef<AbortController | null>(null);
 	useEffect(() => {
@@ -39,7 +53,10 @@ export function QuizMediaPlayer({
 
 	useEffect(() => {
 		return () => {
-			if (fetchedUrl) URL.revokeObjectURL(fetchedUrl);
+			if (fetchedUrl) {
+				onRevokedRef.current?.();
+				URL.revokeObjectURL(fetchedUrl);
+			}
 		};
 	}, [fetchedUrl]);
 
@@ -53,13 +70,16 @@ export function QuizMediaPlayer({
 		try {
 			const objectUrl = await fetchQuizMediaObjectUrl(
 				attemptId,
-				controller.signal,
+				mediaId
+					? { mediaId, signal: controller.signal }
+					: { signal: controller.signal },
 			);
 			if (controller.signal.aborted) {
 				URL.revokeObjectURL(objectUrl);
 				return;
 			}
 			setFetchedUrl(objectUrl);
+			onLoadedRef.current?.(objectUrl);
 		} catch (error) {
 			if (controller.signal.aborted) return;
 			if (isHttpError(error) && error.status === 401) {
@@ -78,18 +98,23 @@ export function QuizMediaPlayer({
 				<Button
 					type="button"
 					variant="outline"
+					size="sm"
+					aria-label={playButtonAriaLabel}
 					onClick={() => void load()}
 					disabled={loading}
 				>
 					{loading ? (
-						<Loader2Icon aria-hidden className="animate-spin" />
+						<Loader2Icon
+							aria-hidden
+							className="animate-spin motion-reduce:animate-none"
+						/>
 					) : (
 						<PlayIcon aria-hidden />
 					)}
 					{isVideo ? "Xem lại bài nói" : "Nghe lại bài nói"}
 				</Button>
 				{loadError && (
-					<p role="alert" className="text-danger text-sm">
+					<p role="alert" className="text-destructive text-sm">
 						Không tải được file. Thử lại.
 					</p>
 				)}
@@ -106,7 +131,11 @@ export function QuizMediaPlayer({
 					controls
 					playsInline
 					preload="metadata"
-					aria-label="Bản ghi bài nói"
+					aria-label={
+						playButtonAriaLabel
+							? `Bản ghi bài nói — ${media.name}`
+							: "Bản ghi bài nói"
+					}
 					onPlay={(e) => pauseOtherMediaElements(e.currentTarget)}
 					onError={() => setPlaybackError(true)}
 					className="max-h-80 w-full rounded-md border border-border bg-primary/5"
@@ -117,7 +146,11 @@ export function QuizMediaPlayer({
 					src={url}
 					controls
 					preload="metadata"
-					aria-label="Bản ghi bài nói"
+					aria-label={
+						playButtonAriaLabel
+							? `Bản ghi bài nói — ${media.name}`
+							: "Bản ghi bài nói"
+					}
 					onPlay={(e) => pauseOtherMediaElements(e.currentTarget)}
 					onError={() => setPlaybackError(true)}
 					className="w-full"

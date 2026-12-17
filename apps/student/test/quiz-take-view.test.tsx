@@ -150,9 +150,15 @@ vi.mock("@/lib/repos/quiz", () => ({
 	patchQuizEssay: (...args: unknown[]) => patchEssayMock(...args),
 	submitQuizAttempt: (...args: unknown[]) => submitMock(...args),
 	deleteQuizMedia: (...args: unknown[]) => deleteQuizMediaMock(...args),
+	deleteQuizMediaItem: (...args: unknown[]) => deleteQuizMediaMock(...args),
 	uploadQuizMedia: vi.fn(),
+	uploadQuizMediaItem: vi.fn(),
 	setQuizDetailMedia: vi.fn(),
-	quizDetailQueryOptions: vi.fn(),
+	appendQuizDetailMediaItem: vi.fn(),
+	removeQuizDetailMediaItem: vi.fn(),
+	quizDetailQueryOptions: (s: unknown) => ({
+		queryKey: ["quiz-detail", s],
+	}),
 }));
 
 import { AttemptReviewError } from "@/components/quiz/attempt-review-error";
@@ -545,7 +551,7 @@ describe("QuizTakeView — hybrid MCQ + Writing dual-store runtime (#574)", () =
 		);
 		expect(
 			screen.getByText(
-				"Bài nói · Part 2 · nộp 1 file âm thanh (≤ 25 MB) hoặc video (≤ 200 MB)",
+				"Bài nói · Part 2 · nộp tối đa 10 file âm thanh (≤ 50 MB/file) hoặc video (≤ 200 MB/file)",
 				{ exact: true },
 			),
 		).toBeTruthy();
@@ -2003,6 +2009,35 @@ describe("QuizTakeView — submit confirmation dialog (#981)", () => {
 			description:
 				"File bài nói đã tải lên sẽ được gửi đi. Sau khi nộp, bạn không thể thay đổi bài nói. Bạn có muốn nộp bài không?",
 			tone: "default",
+		});
+
+		expect(
+			resolveSubmitDialogCopy({
+				...base,
+				totalQuestions: 0,
+				isSpeaking: true,
+				mediaCount: 3,
+			}),
+		).toEqual({
+			title: "Xác nhận nộp bài",
+			description:
+				"3 file bài nói đã tải lên sẽ được gửi đi. Sau khi nộp, bạn không thể thay đổi bài nói. Bạn có muốn nộp bài không?",
+			tone: "default",
+		});
+
+		expect(
+			resolveSubmitDialogCopy({
+				...base,
+				totalQuestions: 0,
+				isSpeaking: true,
+				mediaCount: 2,
+				failedUploadCount: 1,
+			}),
+		).toEqual({
+			title: "Một số file chưa được tải lên",
+			description:
+				"Hiện có 2 file bài nói đã tải lên thành công và 1 file bị lỗi sẽ không được gửi đi. Sau khi nộp, bạn không thể thay đổi bài nói. Bạn có muốn nộp bài ngay không?",
+			tone: "danger",
 		});
 
 		expect(

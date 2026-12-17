@@ -1,6 +1,7 @@
 import {
 	isSpeakingAnalysisRetryableError,
 	QUIZ_FEEDBACK_MAX,
+	type QuizAttemptMediaItem,
 	SPEAKING_ANALYSIS_ERROR_CODES,
 	SPEAKING_ANALYSIS_MIN_WORDS_FOR_AI,
 	SPEAKING_CORRECTION_MAX,
@@ -12,7 +13,10 @@ import {
 	SPEAKING_IDEA_SUGGESTIONS_MAX,
 	SPEAKING_IDEA_TITLE_MAX,
 	SPEAKING_QUOTE_MAX,
+	SPEAKING_STT_MAX_BYTES,
 	type SpeakingAnalysisPatchInput,
+	type SpeakingAnalysisSkippedFile,
+	type SpeakingAnalysisSkippedReason,
 	type SpeakingGrammarCategory,
 	type SpeakingGrammarIssue,
 	type SpeakingIdeaCategory,
@@ -20,12 +24,15 @@ import {
 	type SpeakingTranscriptAnalysisView,
 } from "@teacher-os/api/contracts";
 import { excerpt } from "@teacher-os/api/lib/essay-annotations";
+import { formatMediaSize } from "@teacher-os/api/lib/quiz-media";
 import {
 	formatSpeakingGrammarFeedback,
 	formatSpeakingIdeaFeedback,
 	overlapsSpeakingSpan,
+	type SpeakingTranscriptSegment,
 	segmentSpeakingTranscript,
 } from "@teacher-os/api/lib/speaking-analysis";
+import { countWords } from "@teacher-os/api/lib/word-count";
 import { Skeleton } from "@teacher-os/ui/components/skeleton";
 import {
 	Check,
@@ -34,6 +41,7 @@ import {
 	CornerDownRight,
 	Loader2,
 	Pencil,
+	Play,
 	Plus,
 	Quote,
 	RefreshCw,
@@ -67,6 +75,8 @@ export interface SpeakingTranscriptPanelProps {
 	insertDisabledReason?: string;
 	feedbackLength?: number;
 	mediaIsVideo?: boolean;
+	mediaItems?: readonly QuizAttemptMediaItem[];
+	onSelectMediaFile?: (index: number) => void;
 	externalLiveAnnouncement?: string;
 	onTriggerAnalysis: (mode: "full" | "reanalyze") => Promise<void>;
 	onSaveChanges: (patch: SpeakingAnalysisPatchInput) => Promise<void>;
@@ -74,6 +84,302 @@ export interface SpeakingTranscriptPanelProps {
 		inserted: boolean;
 		truncated: boolean;
 	};
+}
+
+export type MultiFileSectionStatus =
+	| "ready"
+	| "too_large"
+	| "error"
+	| "processing"
+	| "empty";
+
+export interface ParsedMultiFileSection {
+	ordinal: number;
+	media: QuizAttemptMediaItem;
+	status: MultiFileSectionStatus;
+	text: string;
+	contentStart: number | null;
+	contentEnd: number | null;
+	wordCount: number;
+	skipReason: SpeakingAnalysisSkippedReason | null;
+	retryable: boolean;
+}
+
+export interface ParsedMultiFileTranscript {
+	sections: ParsedMultiFileSection[];
+	transcribedCount: number;
+	skippedCount: number;
+	retryableSkippedCount: number;
+	formatFallback: boolean;
+}
+
+const FILE_SECTION_HEADER_RE = /^\[File (\d+)\]\n/gm;
+
+function isSkippedReasonRetryable(
+	reason: SpeakingAnalysisSkippedReason | null | undefined,
+): boolean {
+	return reason === "failed" || reason === "no_transcript";
+}
+
+function shortReasonForSkipped(
+	reason: SpeakingAnalysisSkippedReason | null | undefined,
+): string {
+	switch (reason) {
+		case "media_too_large":
+			return "vượt quá giới hạn 25 MB";
+		case "no_audio_track":
+			return "video không có âm thanh";
+		case "audio_extract_failed":
+			return "không tách được âm thanh từ video";
+		case "unsupported_media":
+			return "định dạng chưa được hỗ trợ";
+		case "no_transcript":
+			return "không nhận diện được lời nói";
+		case "failed":
+			return "lỗi xử lý tạm thời";
+		default:
+			return "chưa có dữ liệu transcript";
+	}
+}
+
+function perFileSkippedMessage(
+	media: QuizAttemptMediaItem,
+	reason: SpeakingAnalysisSkippedReason | null,
+): { tone: "warn" | "destructive"; message: string; retryable: boolean } {
+	switch (reason) {
+		case "media_too_large":
+			return {
+				tone: "warn",
+				retryable: false,
+				message: `Tệp này (${formatMediaSize(media.size)}) vượt quá giới hạn 25 MB để tạo transcript tự động. Vui lòng bấm Nghe để nghe trực tiếp và chấm thủ công.`,
+			};
+		case "no_audio_track":
+			return {
+				tone: "warn",
+				retryable: false,
+				message:
+					"Tệp video bài nộp không có âm thanh nên không thể tách audio và tạo transcript tự động. Vui lòng kiểm tra trực tiếp tệp bài nói bằng nút Nghe ở góc trên hoặc trình phát phía trên.",
+			};
+		case "audio_extract_failed":
+			return {
+				tone: "warn",
+				retryable: false,
+				message:
+					"Không thể tách phần âm thanh từ tệp video này (tệp có thể bị lỗi hoặc codec chưa hỗ trợ). Vui lòng xem hoặc tải tệp gốc bằng nút Nghe ở góc trên hoặc trình phát phía trên để chấm thủ công.",
+			};
+		case "unsupported_media":
+			return {
+				tone: "warn",
+				retryable: false,
+				message:
+					"Định dạng tệp bài nói hiện chưa được hỗ trợ chuyển văn bản tự động. Vui lòng dùng nút Nghe ở góc trên hoặc trình phát phía trên để chấm.",
+			};
+		case "no_transcript":
+			return {
+				tone: "destructive",
+				retryable: true,
+				message:
+					"Không nhận diện được lời nói rõ ràng trong tệp ghi âm. Hãy nghe lại bằng nút Nghe ở góc trên hoặc thử lại.",
+			};
+		default:
+			return {
+				tone: "destructive",
+				retryable: true,
+				message:
+					"Không hoàn tất được phân tích AI cho tệp này. Bạn có thể bấm Thử lại hoặc nghe trực tiếp để chấm thủ công.",
+			};
+	}
+}
+
+/**
+ * Tách chuỗi transcript ghép `[File k]\n...` từ server thành từng phân đoạn
+ * khớp với `mediaItems` (ưu tiên `mediaId` rồi mới `ordinal` — KHÔNG dùng raw `position`).
+ */
+export function parseMultiFileTranscriptSections(
+	transcriptText: string,
+	mediaItems: readonly QuizAttemptMediaItem[],
+	skippedFiles: readonly SpeakingAnalysisSkippedFile[] | undefined,
+	uiStatus: UiPanelStatus,
+): ParsedMultiFileTranscript {
+	const rawBlocks: Array<{
+		ordinal: number;
+		contentStart: number;
+		contentEnd: number;
+		text: string;
+	}> = [];
+	const matches: Array<{
+		ordinal: number;
+		matchStart: number;
+		contentStart: number;
+	}> = [];
+
+	FILE_SECTION_HEADER_RE.lastIndex = 0;
+	let match = FILE_SECTION_HEADER_RE.exec(transcriptText);
+	while (match !== null) {
+		const ordinal = Number(match[1]);
+		if (Number.isInteger(ordinal) && ordinal >= 1) {
+			matches.push({
+				ordinal,
+				matchStart: match.index,
+				contentStart: match.index + match[0].length,
+			});
+		}
+		match = FILE_SECTION_HEADER_RE.exec(transcriptText);
+	}
+
+	for (let i = 0; i < matches.length; i += 1) {
+		const curr = matches[i];
+		if (!curr) continue;
+		const next = matches[i + 1];
+		let contentEnd = next ? next.matchStart : transcriptText.length;
+		if (
+			next &&
+			transcriptText.slice(curr.contentStart, contentEnd).endsWith("\n\n")
+		) {
+			contentEnd -= 2;
+		} else if (
+			next &&
+			transcriptText.slice(curr.contentStart, contentEnd).endsWith("\n")
+		) {
+			contentEnd -= 1;
+		}
+		contentEnd = Math.max(curr.contentStart, contentEnd);
+		rawBlocks.push({
+			ordinal: curr.ordinal,
+			contentStart: curr.contentStart,
+			contentEnd,
+			text: transcriptText.slice(curr.contentStart, contentEnd),
+		});
+	}
+
+	const blockByOrdinal = new Map<number, (typeof rawBlocks)[number]>();
+	for (const block of rawBlocks) {
+		if (!blockByOrdinal.has(block.ordinal)) {
+			blockByOrdinal.set(block.ordinal, block);
+		}
+	}
+
+	const skippedByMediaId = new Map<string, SpeakingAnalysisSkippedFile>();
+	const skippedByOrdinal = new Map<number, SpeakingAnalysisSkippedFile>();
+	for (const sf of skippedFiles ?? []) {
+		skippedByMediaId.set(sf.mediaId, sf);
+		skippedByOrdinal.set(sf.ordinal, sf);
+	}
+
+	let transcribedCount = 0;
+	let skippedCount = 0;
+	let retryableSkippedCount = 0;
+
+	const sections: ParsedMultiFileSection[] = mediaItems.map((media, idx) => {
+		const ordinal = idx + 1;
+		const skipped =
+			skippedByMediaId.get(media.id) ?? skippedByOrdinal.get(ordinal);
+		const block = blockByOrdinal.get(ordinal);
+
+		if (skipped) {
+			skippedCount += 1;
+			const retryable = isSkippedReasonRetryable(skipped.reason);
+			if (retryable) retryableSkippedCount += 1;
+			return {
+				ordinal,
+				media,
+				status: skipped.reason === "media_too_large" ? "too_large" : "error",
+				text: "",
+				contentStart: null,
+				contentEnd: null,
+				wordCount: 0,
+				skipReason: skipped.reason,
+				retryable,
+			};
+		}
+
+		if (block && block.text.trim().length > 0) {
+			transcribedCount += 1;
+			return {
+				ordinal,
+				media,
+				status: "ready",
+				text: block.text,
+				contentStart: block.contentStart,
+				contentEnd: block.contentEnd,
+				wordCount: countWords(block.text),
+				skipReason: null,
+				retryable: false,
+			};
+		}
+
+		if (uiStatus === "loading-transcribing") {
+			return {
+				ordinal,
+				media,
+				status: "processing",
+				text: "",
+				contentStart: null,
+				contentEnd: null,
+				wordCount: 0,
+				skipReason: null,
+				retryable: false,
+			};
+		}
+
+		if (media.size > SPEAKING_STT_MAX_BYTES) {
+			skippedCount += 1;
+			return {
+				ordinal,
+				media,
+				status: "too_large",
+				text: "",
+				contentStart: null,
+				contentEnd: null,
+				wordCount: 0,
+				skipReason: "media_too_large",
+				retryable: false,
+			};
+		}
+
+		return {
+			ordinal,
+			media,
+			status: "empty",
+			text: "",
+			contentStart: null,
+			contentEnd: null,
+			wordCount: 0,
+			skipReason: null,
+			retryable: false,
+		};
+	});
+
+	const formatFallback =
+		mediaItems.length >= 2 &&
+		transcriptText.trim().length > 0 &&
+		rawBlocks.length === 0;
+
+	return {
+		sections,
+		transcribedCount,
+		skippedCount,
+		retryableSkippedCount,
+		formatFallback,
+	};
+}
+
+function findSectionOrdinalForOffset(
+	sections: readonly ParsedMultiFileSection[],
+	offset: number | null,
+): number | null {
+	if (offset === null) return null;
+	for (const sec of sections) {
+		if (
+			sec.contentStart !== null &&
+			sec.contentEnd !== null &&
+			offset >= sec.contentStart &&
+			offset < sec.contentEnd
+		) {
+			return sec.ordinal;
+		}
+	}
+	return null;
 }
 
 type UiPanelStatus =
@@ -217,6 +523,8 @@ export function SpeakingTranscriptPanel({
 	insertDisabledReason,
 	feedbackLength = 0,
 	mediaIsVideo = false,
+	mediaItems,
+	onSelectMediaFile,
 	externalLiveAnnouncement,
 	onTriggerAnalysis,
 	onSaveChanges,
@@ -233,6 +541,21 @@ export function SpeakingTranscriptPanel({
 		uiStatus === "ready" &&
 		wordCount > 0 &&
 		wordCount < SPEAKING_ANALYSIS_MIN_WORDS_FOR_AI;
+	const isMultiFile = (mediaItems?.length ?? 0) >= 2;
+	const parsedMultiFile = useMemo(() => {
+		if (!mediaItems || mediaItems.length < 2) return null;
+		return parseMultiFileTranscriptSections(
+			transcriptText,
+			mediaItems,
+			analysis?.skippedFiles,
+			uiStatus,
+		);
+	}, [mediaItems, transcriptText, analysis?.skippedFiles, uiStatus]);
+	const isPartialReady =
+		parsedMultiFile !== null &&
+		uiStatus === "ready" &&
+		parsedMultiFile.transcribedCount >= 1 &&
+		parsedMultiFile.skippedCount >= 1;
 
 	const grammarIssues = analysis?.grammarIssues ?? [];
 	const ideaSuggestions = analysis?.ideaSuggestions ?? [];
@@ -472,6 +795,29 @@ export function SpeakingTranscriptPanel({
 		) {
 			return;
 		}
+		if (parsedMultiFile && !parsedMultiFile.formatFallback) {
+			const startEl =
+				range.startContainer.nodeType === Node.ELEMENT_NODE
+					? (range.startContainer as Element)
+					: range.startContainer.parentElement;
+			const endEl =
+				range.endContainer.nodeType === Node.ELEMENT_NODE
+					? (range.endContainer as Element)
+					: range.endContainer.parentElement;
+			const startSection = startEl?.closest(
+				'[data-testid="speaking-transcript-file-section"]',
+			);
+			const endSection = endEl?.closest(
+				'[data-testid="speaking-transcript-file-section"]',
+			);
+			if (startSection && endSection && startSection !== endSection) {
+				setSelection(null);
+				setSelectionError(
+					"Vui lòng chỉ bôi đen văn bản trong cùng một file bài nói.",
+				);
+				return;
+			}
+		}
 		const start = domPointToOffset(
 			container,
 			transcriptText.length,
@@ -495,6 +841,27 @@ export function SpeakingTranscriptPanel({
 			setSelectionError(null);
 			return;
 		}
+		if (parsedMultiFile && !parsedMultiFile.formatFallback) {
+			const startOrdinal = findSectionOrdinalForOffset(
+				parsedMultiFile.sections,
+				span.start,
+			);
+			const endOrdinal = findSectionOrdinalForOffset(
+				parsedMultiFile.sections,
+				span.end - 1,
+			);
+			if (
+				startOrdinal === null ||
+				endOrdinal === null ||
+				startOrdinal !== endOrdinal
+			) {
+				setSelection(null);
+				setSelectionError(
+					"Vui lòng chỉ bôi đen văn bản trong cùng một file bài nói.",
+				);
+				return;
+			}
+		}
 		if (span.quote.length > SPEAKING_QUOTE_MAX) {
 			setSelection(null);
 			setSelectionError(
@@ -504,7 +871,7 @@ export function SpeakingTranscriptPanel({
 		}
 		setSelection(span);
 		setSelectionError(null);
-	}, [canEditNotes, transcriptText]);
+	}, [canEditNotes, parsedMultiFile, transcriptText]);
 
 	useEffect(() => {
 		const container = bodyRef.current;
@@ -541,11 +908,21 @@ export function SpeakingTranscriptPanel({
 
 	const handleCopyTranscript = async () => {
 		if (!hasTranscript) return;
+		const copyPayload =
+			parsedMultiFile && !parsedMultiFile.formatFallback
+				? parsedMultiFile.sections
+						.map((sec) =>
+							sec.status === "ready"
+								? `[File ${sec.ordinal}: ${sec.media.name}]\n${sec.text}`
+								: `[File ${sec.ordinal}: ${sec.media.name} — Không có transcript: ${shortReasonForSkipped(sec.skipReason)}]`,
+						)
+						.join("\n\n")
+				: transcriptText;
 		try {
 			if (!navigator.clipboard?.writeText) {
 				throw new Error("clipboard unavailable");
 			}
-			await navigator.clipboard.writeText(transcriptText);
+			await navigator.clipboard.writeText(copyPayload);
 			setCopied(true);
 			setLiveMessage("Đã sao chép transcript vào bộ nhớ tạm.");
 			if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
@@ -975,6 +1352,153 @@ export function SpeakingTranscriptPanel({
 	const failedMeta =
 		uiStatus === "failed" ? errorCopyFor(analysis?.errorCode ?? null) : null;
 
+	const renderSegment = (
+		seg: SpeakingTranscriptSegment,
+		bounds?: { start: number; end: number },
+	) => {
+		const sliceStart = bounds ? Math.max(seg.start, bounds.start) : seg.start;
+		const sliceEnd = bounds ? Math.min(seg.end, bounds.end) : seg.end;
+		if (sliceEnd <= sliceStart) return null;
+		const textSlice =
+			sliceStart === seg.start && sliceEnd === seg.end
+				? seg.text
+				: seg.text.slice(sliceStart - seg.start, sliceEnd - seg.start);
+
+		if (!seg.grammar && !seg.idea) {
+			return (
+				<span key={sliceStart} data-start={sliceStart}>
+					{textSlice}
+				</span>
+			);
+		}
+
+		const g = seg.grammar;
+		const id = seg.idea;
+		const isGrammarFirst = g !== null && g.issue.start === seg.start;
+		const isIdeaFirst = id !== null && id.idea.start === seg.start;
+		const showGrammarEnd =
+			seg.grammarEnd !== null && (!bounds || sliceEnd === seg.end);
+		const showIdeaEnd =
+			seg.ideaEnd !== null && (!bounds || sliceEnd === seg.end);
+
+		const targetType: SuggestionTab = g ? "grammar" : "idea";
+		const targetId = g ? g.issue.id : (id?.idea.id ?? "");
+		const isActive =
+			(g &&
+				activeHighlight?.type === "grammar" &&
+				activeHighlight.id === g.issue.id) ||
+			(id &&
+				activeHighlight?.type === "idea" &&
+				activeHighlight.id === id.idea.id);
+
+		const markLabel = g
+			? `Lỗi ngữ pháp G${g.n}: “${g.issue.quote}”${g.issue.correction ? ` → “${g.issue.correction}”` : ""}`
+			: id
+				? `Mở rộng ý Ý${id.n}: ${id.idea.title}`
+				: "";
+
+		return (
+			<span key={sliceStart}>
+				{/* biome-ignore lint/a11y/useSemanticElements: <button> chặn bôi đen văn bản bên trong — mark cần vừa chọn được chữ vừa bấm/Enter để nhảy tới thẻ lỗi */}
+				<span
+					ref={(el) => {
+						if (el) {
+							if (g && isGrammarFirst) {
+								markRefs.current.set(`grammar:${g.issue.id}`, el);
+							}
+							if (id && isIdeaFirst) {
+								markRefs.current.set(`idea:${id.idea.id}`, el);
+							}
+						} else {
+							if (g && isGrammarFirst) {
+								markRefs.current.delete(`grammar:${g.issue.id}`);
+							}
+							if (id && isIdeaFirst) {
+								markRefs.current.delete(`idea:${id.idea.id}`);
+							}
+						}
+					}}
+					role="button"
+					tabIndex={0}
+					data-start={sliceStart}
+					data-testid={g ? "speaking-grammar-mark" : "speaking-idea-mark"}
+					data-item-id={targetId}
+					data-active={isActive ? "true" : "false"}
+					data-overlap={seg.overlap ? "true" : "false"}
+					aria-label={markLabel}
+					onClick={() => jumpToCard(targetType, targetId)}
+					onKeyDown={(e) => {
+						if (e.key === "Enter" || e.key === " ") {
+							e.preventDefault();
+							jumpToCard(targetType, targetId);
+						}
+					}}
+					className={cn(
+						"cursor-pointer rounded-xs focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none",
+						seg.overlap
+							? "border-class-1 border-b-2 border-dashed bg-class-5-soft underline decoration-2 decoration-class-5 decoration-wavy underline-offset-4"
+							: g
+								? "bg-class-5-soft underline decoration-2 decoration-class-5 decoration-wavy underline-offset-4"
+								: "bg-class-1-soft underline decoration-2 decoration-class-1 decoration-dashed underline-offset-4",
+						isActive && "ring-2 ring-ring",
+					)}
+				>
+					{textSlice}
+				</span>
+				{showGrammarEnd && seg.grammarEnd && (
+					<sup
+						data-at={seg.grammarEnd.at}
+						aria-hidden="true"
+						onClick={() =>
+							jumpToCard("grammar", seg.grammarEnd?.issue.id ?? "")
+						}
+						className="ml-0.5 inline-flex cursor-pointer select-none items-center rounded-full border border-class-5/60 bg-class-5-soft px-1 py-0 font-sans font-semibold text-[10px] text-foreground tabular-nums leading-tight"
+					>
+						G{seg.grammarEnd.n}
+					</sup>
+				)}
+				{showIdeaEnd && seg.ideaEnd && (
+					<sup
+						data-at={seg.ideaEnd.at}
+						aria-hidden="true"
+						onClick={() => jumpToCard("idea", seg.ideaEnd?.idea.id ?? "")}
+						className="ml-0.5 inline-flex cursor-pointer select-none items-center rounded border border-class-1/60 bg-class-1-soft px-1 py-0 font-sans font-semibold text-[10px] text-foreground tabular-nums leading-tight"
+					>
+						Ý{seg.ideaEnd.n}
+					</sup>
+				)}
+			</span>
+		);
+	};
+
+	const skippedFileSummaries =
+		isMultiFile && mediaItems && (analysis?.skippedFiles?.length ?? 0) > 0
+			? (analysis?.skippedFiles ?? []).map((sf) => {
+					const matchedIdx = mediaItems.findIndex((m) => m.id === sf.mediaId);
+					const displayOrd = matchedIdx >= 0 ? matchedIdx + 1 : sf.ordinal;
+					const displayName =
+						matchedIdx >= 0
+							? (mediaItems[matchedIdx]?.name ?? sf.name)
+							: sf.name;
+					return `File ${displayOrd} (${displayName}): ${shortReasonForSkipped(sf.reason)}`;
+				})
+			: [];
+
+	const partialWarningText =
+		isPartialReady && parsedMultiFile && mediaItems
+			? (() => {
+					const skippedSections = parsedMultiFile.sections.filter(
+						(sec) => sec.status === "too_large" || sec.status === "error",
+					);
+					if (skippedSections.length === 1) {
+						const only = skippedSections[0];
+						if (!only) return "";
+						return `1/${mediaItems.length} file không tạo được transcript tự động (File ${only.ordinal} · ${only.media.name}: ${shortReasonForSkipped(only.skipReason)}). Các file còn lại đã được phân tích bên dưới — vui lòng nghe trực tiếp File ${only.ordinal} qua trình phát phía trên.`;
+					}
+					return `${parsedMultiFile.skippedCount}/${mediaItems.length} file không tạo được transcript tự động. Các file còn lại đã được phân tích bình thường bên dưới — xem chi tiết lý do từng file và nghe trực tiếp qua trình phát phía trên.`;
+				})()
+			: null;
+
 	return (
 		<section
 			aria-label="Transcript và phân tích bài nói"
@@ -1017,6 +1541,7 @@ export function SpeakingTranscriptPanel({
 						}
 						data-testid="speaking-transcript-status-badge"
 						data-status={uiStatus}
+						data-partial={isPartialReady ? "true" : undefined}
 					>
 						{uiStatus === "loading-transcribing" ? (
 							<>
@@ -1035,6 +1560,14 @@ export function SpeakingTranscriptPanel({
 									className="size-3 animate-spin motion-reduce:animate-none"
 								/>
 								Đang phân tích…
+							</>
+						) : isPartialReady && parsedMultiFile && mediaItems ? (
+							<>
+								<span
+									aria-hidden="true"
+									className="size-1.5 rounded-full bg-warn"
+								/>
+								{`Đã phân tích (${parsedMultiFile.transcribedCount}/${mediaItems.length} file)`}
 							</>
 						) : uiStatus === "ready" && isShortSpeech ? (
 							<>
@@ -1266,7 +1799,9 @@ export function SpeakingTranscriptPanel({
 					<p className="text-muted-foreground text-xs">
 						{uiStatus === "loading-transcribing" && mediaIsVideo
 							? "Hệ thống đang tự động tách riêng phần âm thanh từ video để tạo transcript. Quá trình có thể mất 15–45 giây; bạn vẫn có thể chấm điểm trong lúc chờ."
-							: "Thường mất 10–30 giây. Bạn vẫn có thể nghe bài nói và chấm điểm trong lúc chờ."}
+							: isMultiFile
+								? "Thường mất 15–45 giây cho nhiều file. Bạn vẫn có thể nghe bài nói và chấm điểm trong lúc chờ."
+								: "Thường mất 10–30 giây. Bạn vẫn có thể nghe bài nói và chấm điểm trong lúc chờ."}
 					</p>
 				</div>
 			)}
@@ -1289,7 +1824,11 @@ export function SpeakingTranscriptPanel({
 								: "border-border bg-muted/40",
 					)}
 				>
-					<span>{failedMeta.message}</span>
+					<span className="min-w-0 flex-1 whitespace-normal break-words">
+						{skippedFileSummaries.length > 0
+							? `${skippedFileSummaries.join("; ")}. Vui lòng nghe trực tiếp các tệp bài nói qua trình phát phía trên để chấm thủ công.`
+							: failedMeta.message}
+					</span>
 					{isRetryable && !readOnly && (
 						<Button
 							type="button"
@@ -1305,6 +1844,41 @@ export function SpeakingTranscriptPanel({
 						</Button>
 					)}
 				</div>
+			)}
+
+			{/* Partial multi-file warning banner */}
+			{partialWarningText && parsedMultiFile && (
+				<div
+					data-testid="speaking-transcript-partial-warning"
+					className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warn/50 bg-warn-soft px-3.5 py-2.5 text-foreground text-xs"
+				>
+					<span className="min-w-0 flex-1 whitespace-normal break-words">
+						{partialWarningText}
+					</span>
+					{parsedMultiFile.retryableSkippedCount > 0 && !readOnly && (
+						<Button
+							type="button"
+							variant="outline"
+							size="sm"
+							disabled={mutating}
+							data-testid="speaking-transcript-retry-failed-btn"
+							onClick={() => void runTrigger("full")}
+						>
+							<RefreshCw aria-hidden="true" className="size-3.5" />
+							Thử lại file lỗi
+						</Button>
+					)}
+				</div>
+			)}
+
+			{parsedMultiFile?.formatFallback && (
+				<p
+					data-testid="speaking-transcript-partial-warning"
+					className="rounded-lg border border-warn/50 bg-warn-soft px-3.5 py-2.5 text-foreground text-xs"
+				>
+					Không thể tách phân đoạn theo từng file cho bản transcript này — đang
+					hiển thị toàn bộ transcript gốc.
+				</p>
 			)}
 
 			{/* Short speech banner */}
@@ -1382,115 +1956,151 @@ export function SpeakingTranscriptPanel({
 						tabIndex={-1}
 						lang="en"
 						data-testid="speaking-transcript-body"
-						className="max-h-[260px] overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-muted/30 p-3.5 text-foreground text-sm leading-[1.85] [overflow-wrap:anywhere] focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none sm:max-h-[320px] sm:p-4 sm:text-[15px]"
+						className={cn(
+							"overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-muted/30 p-3.5 text-foreground text-sm leading-[1.85] [overflow-wrap:anywhere] focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none sm:p-4 sm:text-[15px]",
+							isMultiFile
+								? "max-h-[340px] sm:max-h-[420px]"
+								: "max-h-[260px] sm:max-h-[320px]",
+						)}
 					>
-						{segments.map((seg) => {
-							if (!seg.grammar && !seg.idea) {
-								return (
-									<span key={seg.start} data-start={seg.start}>
-										{seg.text}
-									</span>
-								);
-							}
-
-							const g = seg.grammar;
-							const id = seg.idea;
-							const isGrammarFirst = g !== null && g.issue.start === seg.start;
-							const isIdeaFirst = id !== null && id.idea.start === seg.start;
-
-							const targetType: SuggestionTab = g ? "grammar" : "idea";
-							const targetId = g ? g.issue.id : (id?.idea.id ?? "");
-							const isActive =
-								(g &&
-									activeHighlight?.type === "grammar" &&
-									activeHighlight.id === g.issue.id) ||
-								(id &&
-									activeHighlight?.type === "idea" &&
-									activeHighlight.id === id.idea.id);
-
-							const markLabel = g
-								? `Lỗi ngữ pháp G${g.n}: “${g.issue.quote}”${g.issue.correction ? ` → “${g.issue.correction}”` : ""}`
-								: id
-									? `Mở rộng ý Ý${id.n}: ${id.idea.title}`
-									: "";
-
-							return (
-								<span key={seg.start}>
-									{/* biome-ignore lint/a11y/useSemanticElements: <button> chặn bôi đen văn bản bên trong — mark cần vừa chọn được chữ vừa bấm/Enter để nhảy tới thẻ lỗi */}
-									<span
-										ref={(el) => {
-											if (el) {
-												if (g && isGrammarFirst) {
-													markRefs.current.set(`grammar:${g.issue.id}`, el);
-												}
-												if (id && isIdeaFirst) {
-													markRefs.current.set(`idea:${id.idea.id}`, el);
-												}
-											} else {
-												if (g && isGrammarFirst) {
-													markRefs.current.delete(`grammar:${g.issue.id}`);
-												}
-												if (id && isIdeaFirst) {
-													markRefs.current.delete(`idea:${id.idea.id}`);
-												}
-											}
-										}}
-										role="button"
-										tabIndex={0}
-										data-start={seg.start}
-										data-testid={
-											g ? "speaking-grammar-mark" : "speaking-idea-mark"
-										}
-										data-item-id={targetId}
-										data-active={isActive ? "true" : "false"}
-										data-overlap={seg.overlap ? "true" : "false"}
-										aria-label={markLabel}
-										onClick={() => jumpToCard(targetType, targetId)}
-										onKeyDown={(e) => {
-											if (e.key === "Enter" || e.key === " ") {
-												e.preventDefault();
-												jumpToCard(targetType, targetId);
-											}
-										}}
-										className={cn(
-											"cursor-pointer rounded-xs focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none",
-											seg.overlap
-												? "border-class-1 border-b-2 border-dashed bg-class-5-soft underline decoration-2 decoration-class-5 decoration-wavy underline-offset-4"
-												: g
-													? "bg-class-5-soft underline decoration-2 decoration-class-5 decoration-wavy underline-offset-4"
-													: "bg-class-1-soft underline decoration-2 decoration-class-1 decoration-dashed underline-offset-4",
-											isActive && "ring-2 ring-ring",
-										)}
-									>
-										{seg.text}
-									</span>
-									{seg.grammarEnd && (
-										<sup
-											data-at={seg.grammarEnd.at}
-											aria-hidden="true"
-											onClick={() =>
-												jumpToCard("grammar", seg.grammarEnd?.issue.id ?? "")
-											}
-											className="ml-0.5 inline-flex cursor-pointer select-none items-center rounded-full border border-class-5/60 bg-class-5-soft px-1 py-0 font-sans font-semibold text-[10px] text-foreground tabular-nums leading-tight"
+						{parsedMultiFile && !parsedMultiFile.formatFallback ? (
+							<div className="flex flex-col gap-4">
+								{parsedMultiFile.sections.map((section) => {
+									const totalFiles = parsedMultiFile.sections.length;
+									const skippedUi =
+										section.status === "error"
+											? perFileSkippedMessage(section.media, section.skipReason)
+											: null;
+									return (
+										<div
+											key={section.media.id}
+											data-testid="speaking-transcript-file-section"
+											data-file-index={section.ordinal}
+											data-file-status={section.status}
+											className="flex flex-col gap-2 rounded-lg border border-border/80 bg-card/60 p-3"
 										>
-											G{seg.grammarEnd.n}
-										</sup>
-									)}
-									{seg.ideaEnd && (
-										<sup
-											data-at={seg.ideaEnd.at}
-											aria-hidden="true"
-											onClick={() =>
-												jumpToCard("idea", seg.ideaEnd?.idea.id ?? "")
-											}
-											className="ml-0.5 inline-flex cursor-pointer select-none items-center rounded border border-class-1/60 bg-class-1-soft px-1 py-0 font-sans font-semibold text-[10px] text-foreground tabular-nums leading-tight"
-										>
-											Ý{seg.ideaEnd.n}
-										</sup>
-									)}
-								</span>
-							);
-						})}
+											<div
+												data-testid="speaking-transcript-file-header"
+												data-transcript-chrome="true"
+												lang="vi"
+												className="flex select-none flex-wrap items-center justify-between gap-2 border-border/70 border-b pb-1.5"
+											>
+												<div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+													<span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono font-semibold text-[11px] text-foreground tabular-nums">
+														File {section.ordinal}/{totalFiles}
+													</span>
+													<span
+														className="min-w-0 truncate font-sans text-muted-foreground text-xs"
+														title={section.media.name}
+													>
+														{section.media.name}
+													</span>
+													{section.status === "ready" && (
+														<span className="shrink-0 font-sans text-muted-foreground text-xs tabular-nums">
+															{section.wordCount} từ
+														</span>
+													)}
+													{section.status === "too_large" && (
+														<span className="shrink-0 rounded border border-warn/50 bg-warn-soft px-1.5 py-0.5 font-medium font-sans text-[11px] text-foreground">
+															&gt; 25 MB · Không hỗ trợ transcript
+														</span>
+													)}
+												</div>
+												<Button
+													type="button"
+													variant="ghost"
+													size="sm"
+													data-testid="speaking-transcript-play-file-btn"
+													aria-label={`Nghe File ${section.ordinal}: ${section.media.name}`}
+													className="h-7 shrink-0 px-2 font-sans text-xs"
+													onClick={() => {
+														onSelectMediaFile?.(section.ordinal - 1);
+														setLiveMessage(
+															`Đã chọn File ${section.ordinal}: ${section.media.name} trên trình phát.`,
+														);
+													}}
+												>
+													<Play aria-hidden="true" className="size-3" />
+													Nghe
+												</Button>
+											</div>
+
+											{section.status === "ready" &&
+											section.contentStart !== null &&
+											section.contentEnd !== null ? (
+												<div>
+													{segments.map((seg) =>
+														renderSegment(seg, {
+															start: section.contentStart as number,
+															end: section.contentEnd as number,
+														}),
+													)}
+												</div>
+											) : section.status === "too_large" ? (
+												<div
+													data-testid="speaking-transcript-file-warning"
+													data-transcript-chrome="true"
+													lang="vi"
+													className="select-none rounded-md border border-warn/50 bg-warn-soft px-3 py-2 font-sans text-foreground text-xs leading-relaxed"
+												>
+													{`Tệp này (${formatMediaSize(section.media.size)}) vượt quá giới hạn 25 MB để tạo transcript tự động. Vui lòng bấm Nghe để nghe trực tiếp và chấm thủ công.`}
+												</div>
+											) : section.status === "error" && skippedUi ? (
+												<div
+													data-testid="speaking-transcript-file-warning"
+													data-transcript-chrome="true"
+													lang="vi"
+													className={cn(
+														"flex select-none flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 font-sans text-foreground text-xs leading-relaxed",
+														skippedUi.tone === "destructive"
+															? "border-destructive/40 bg-destructive-soft"
+															: "border-warn/50 bg-warn-soft",
+													)}
+												>
+													<span className="min-w-0 flex-1 whitespace-normal break-words">
+														{skippedUi.message}
+													</span>
+													{skippedUi.retryable && !readOnly && (
+														<Button
+															type="button"
+															variant="outline"
+															size="sm"
+															disabled={mutating}
+															className="h-7 shrink-0 px-2 text-xs"
+															onClick={() => void runTrigger("full")}
+														>
+															<RefreshCw
+																aria-hidden="true"
+																className="size-3"
+															/>
+															Thử lại
+														</Button>
+													)}
+												</div>
+											) : section.status === "processing" ? (
+												<div
+													data-transcript-chrome="true"
+													className="flex select-none flex-col gap-1.5 py-1"
+												>
+													<Skeleton className="h-3.5 w-4/5 rounded" />
+													<Skeleton className="h-3.5 w-2/3 rounded" />
+												</div>
+											) : (
+												<p
+													data-transcript-chrome="true"
+													lang="vi"
+													className="select-none font-sans text-muted-foreground text-xs"
+												>
+													Chưa có nội dung transcript cho tệp này.
+												</p>
+											)}
+										</div>
+									);
+								})}
+							</div>
+						) : (
+							segments.map((seg) => renderSegment(seg))
+						)}
 					</div>
 
 					{/* Selection bar */}
@@ -1875,6 +2485,14 @@ export function SpeakingTranscriptPanel({
 											confirmDelete?.type === "grammar" &&
 											confirmDelete.id === issue.id;
 
+										const fileOrdinal =
+											parsedMultiFile && !parsedMultiFile.formatFallback
+												? findSectionOrdinalForOffset(
+														parsedMultiFile.sections,
+														issue.start,
+													)
+												: null;
+
 										return (
 											<li
 												key={issue.id}
@@ -1907,6 +2525,14 @@ export function SpeakingTranscriptPanel({
 														>
 															G{n}
 														</button>
+														{fileOrdinal !== null && (
+															<span
+																data-testid="speaking-item-file-badge"
+																className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums"
+															>
+																File {fileOrdinal}
+															</span>
+														)}
 														<Badge
 															variant={
 																issue.source === "ai" ? "secondary" : "outline"
@@ -2333,6 +2959,14 @@ export function SpeakingTranscriptPanel({
 											confirmDelete?.type === "idea" &&
 											confirmDelete.id === idea.id;
 
+										const fileOrdinal =
+											parsedMultiFile && !parsedMultiFile.formatFallback
+												? findSectionOrdinalForOffset(
+														parsedMultiFile.sections,
+														idea.start,
+													)
+												: null;
+
 										return (
 											<li
 												key={idea.id}
@@ -2368,6 +3002,14 @@ export function SpeakingTranscriptPanel({
 														) : (
 															<span className="inline-flex min-h-7 items-center rounded border border-class-1/60 bg-class-1-soft px-2 font-sans font-semibold text-foreground text-xs tabular-nums">
 																Ý{n}
+															</span>
+														)}
+														{fileOrdinal !== null && (
+															<span
+																data-testid="speaking-item-file-badge"
+																className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums"
+															>
+																File {fileOrdinal}
 															</span>
 														)}
 														<h4 className="break-words font-semibold text-foreground text-sm">

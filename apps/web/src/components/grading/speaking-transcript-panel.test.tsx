@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import {
+	type QuizAttemptMediaItem,
 	SPEAKING_ANALYSIS_ERROR_CODES,
 	SPEAKING_QUOTE_MAX,
 	type SpeakingAnalysisPatchInput,
+	type SpeakingAnalysisSkippedFile,
 	type SpeakingGrammarIssue,
 	type SpeakingIdeaSuggestion,
 	type SpeakingTranscriptAnalysisView,
@@ -16,6 +18,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
+	parseMultiFileTranscriptSections,
 	SpeakingTranscriptPanel,
 	type SpeakingTranscriptPanelProps,
 } from "./speaking-transcript-panel";
@@ -631,5 +634,335 @@ describe("SpeakingTranscriptPanel", () => {
 			screen.getByTestId("speaking-transcript-reanalyze-confirm-btn"),
 		);
 		expect(onTriggerAnalysis).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe("SpeakingTranscriptPanel — multi-file", () => {
+	const media3: QuizAttemptMediaItem[] = [
+		{
+			id: "qam-1",
+			position: 1,
+			name: "part1-intro.mp3",
+			type: "audio/mpeg",
+			size: 512 * 1024,
+			uploadedAt: "2026-12-17T08:00:00.000Z",
+		},
+		{
+			id: "qam-2",
+			position: 3,
+			name: "part2-long.wav",
+			type: "audio/wav",
+			size: 30 * 1024 * 1024,
+			uploadedAt: "2026-12-17T08:01:00.000Z",
+		},
+		{
+			id: "qam-3",
+			position: 4,
+			name: "part3-discussion.m4a",
+			type: "audio/mp4",
+			size: 2 * 1024 * 1024,
+			uploadedAt: "2026-12-17T08:02:00.000Z",
+		},
+	];
+
+	test("parseMultiFileTranscriptSections tách [File k], khớp skippedFiles theo mediaId/ordinal (không dùng raw position) và fallback khi thiếu header", () => {
+		const normalText =
+			"[File 1]\nHello world.\n\n[File 2]\nGood morning everyone.";
+		const normal = parseMultiFileTranscriptSections(
+			normalText,
+			media3.slice(0, 2),
+			undefined,
+			"ready",
+		);
+		expect(normal.formatFallback).toBe(false);
+		expect(normal.transcribedCount).toBe(2);
+		expect(normal.skippedCount).toBe(0);
+		expect(normal.sections[0]).toMatchObject({
+			ordinal: 1,
+			status: "ready",
+			text: "Hello world.",
+			contentStart: "[File 1]\n".length,
+		});
+		expect(normal.sections[1]).toMatchObject({
+			ordinal: 2,
+			status: "ready",
+			text: "Good morning everyone.",
+		});
+
+		// Position không liên tục [1, 3, 4], ordinal=2 khớp qam-2 (mặc dù position=3)
+		const skipped: SpeakingAnalysisSkippedFile[] = [
+			{
+				mediaId: "qam-other-id",
+				position: 99,
+				ordinal: 2,
+				name: "part2-long.wav",
+				size: 30 * 1024 * 1024,
+				reason: "media_too_large",
+			},
+			{
+				mediaId: "qam-3",
+				position: 4,
+				ordinal: 3,
+				name: "part3-discussion.m4a",
+				size: 2 * 1024 * 1024,
+				reason: "failed",
+			},
+		];
+		const partial = parseMultiFileTranscriptSections(
+			"[File 1]\nWell, I live in Da Nang.",
+			media3,
+			skipped,
+			"ready",
+		);
+		expect(partial.formatFallback).toBe(false);
+		expect(partial.transcribedCount).toBe(1);
+		expect(partial.skippedCount).toBe(2);
+		expect(partial.retryableSkippedCount).toBe(1);
+		expect(partial.sections[0]?.status).toBe("ready");
+		expect(partial.sections[1]?.status).toBe("too_large");
+		expect(partial.sections[2]?.status).toBe("error");
+		expect(partial.sections[2]?.retryable).toBe(true);
+
+		const fallback = parseMultiFileTranscriptSections(
+			"Plain combined transcript without file headers.",
+			media3.slice(0, 2),
+			undefined,
+			"ready",
+		);
+		expect(fallback.formatFallback).toBe(true);
+	});
+
+	test("render partial multi-file, nhảy Nghe, Thử lại file lỗi, badge File k, chặn bôi đen chéo file, highlight đúng offset và sao chép theo file", async () => {
+		const transcriptText =
+			"[File 1]\nI really enjoy go to the coffee shop.\n\n[File 3]\nPublic transport should be free.";
+		const grammarStart = transcriptText.indexOf("enjoy go");
+		const ideaStart = transcriptText.indexOf("Public transport");
+		const skipped: SpeakingAnalysisSkippedFile[] = [
+			{
+				mediaId: "qam-2",
+				position: 3,
+				ordinal: 2,
+				name: "part2-long.wav",
+				size: 30 * 1024 * 1024,
+				reason: "media_too_large",
+			},
+			{
+				mediaId: "qam-failed-temp",
+				position: 99,
+				ordinal: 3,
+				name: "part3-discussion.m4a",
+				size: 2 * 1024 * 1024,
+				reason: "failed",
+			},
+		];
+		// Khi File 3 thực sự bị skip (không có [File 3]) ta dùng case 2 file ready + 1 file > 25MB hoặc 1 ready + 1 >25MB + 1 failed:
+		// Để test cả 3 section (1 ready, 2 > 25 MB, 3 skipped-error + grammar/idea trên File 1/3) ta kiểm tra partial với File 1 & File 3 ready, File 2 > 25 MB; và 1 render riêng cho nút Thử lại file lỗi.
+		const partialTwoReady = parseMultiFileTranscriptSections(
+			transcriptText,
+			media3,
+			[skipped[0]!],
+			"ready",
+		);
+		expect(partialTwoReady.transcribedCount).toBe(2);
+
+		const onSelectMediaFile = vi.fn();
+		const onTriggerAnalysis = vi.fn().mockResolvedValue(undefined);
+		const onSaveChanges = vi.fn().mockResolvedValue(undefined);
+
+		const writeTextMock = vi.fn().mockResolvedValue(undefined);
+		Object.defineProperty(navigator, "clipboard", {
+			value: { writeText: writeTextMock },
+			configurable: true,
+		});
+
+		const { rerender } = render(
+			<SpeakingTranscriptPanel
+				attemptId="att-multi-1"
+				mediaItems={media3}
+				onSelectMediaFile={onSelectMediaFile}
+				analysis={buildView({
+					transcript: transcriptText,
+					wordCount: 14,
+					skippedFiles: [skipped[0]!],
+					grammarIssues: [
+						buildGrammarIssue({
+							id: "g-f1",
+							quote: "enjoy go",
+							start: grammarStart,
+							end: grammarStart + "enjoy go".length,
+						}),
+					],
+					ideaSuggestions: [
+						buildIdeaSuggestion({
+							id: "i-f3",
+							targetQuote: "Public transport",
+							start: ideaStart,
+							end: ideaStart + "Public transport".length,
+						}),
+					],
+				})}
+				readOnly={false}
+				feedbackLength={0}
+				onTriggerAnalysis={onTriggerAnalysis}
+				onSaveChanges={onSaveChanges}
+				onInsertFeedback={vi.fn()}
+			/>,
+		);
+
+		// Status badge partial + banner partial warning
+		const badge = screen.getByTestId("speaking-transcript-status-badge");
+		expect(badge.getAttribute("data-partial")).toBe("true");
+		expect(badge.textContent).toContain("Đã phân tích (2/3 file)");
+		expect(
+			screen.getByTestId("speaking-transcript-partial-warning"),
+		).toBeTruthy();
+
+		// 3 sections & headers mang data-transcript-chrome="true" + select-none
+		const sections = screen.getAllByTestId("speaking-transcript-file-section");
+		expect(sections).toHaveLength(3);
+		const headers = screen.getAllByTestId("speaking-transcript-file-header");
+		expect(headers).toHaveLength(3);
+		for (const h of headers) {
+			expect(h.getAttribute("data-transcript-chrome")).toBe("true");
+			expect(h.className).toContain("select-none");
+		}
+		expect(
+			screen.getByTestId("speaking-transcript-file-warning").textContent,
+		).toContain("30 MB");
+
+		// Bấm Nghe trên File 3 -> gọi onSelectMediaFile(2)
+		const playBtns = screen.getAllByTestId("speaking-transcript-play-file-btn");
+		fireEvent.click(playBtns[2]!);
+		expect(onSelectMediaFile).toHaveBeenCalledWith(2);
+
+		// Badge File k trên thẻ grammar & idea
+		const itemBadges = screen.getAllByTestId("speaking-item-file-badge");
+		expect(itemBadges.map((el) => el.textContent)).toContain("File 1");
+		fireEvent.click(screen.getByTestId("speaking-suggestions-tab-idea"));
+		expect(
+			screen
+				.getAllByTestId("speaking-item-file-badge")
+				.map((el) => el.textContent),
+		).toContain("File 3");
+
+		// Bôi đen xuyên File 1 -> File 3: báo lỗi alert và vô hiệu hoá nút Thêm ghi chú
+		const body = screen.getByTestId("speaking-transcript-body");
+		const f1Text = within(sections[0]!).getByText(/coffee shop/).firstChild!;
+		const f3Text = within(sections[2]!).getByText(/should be free/).firstChild!;
+		vi.spyOn(window, "getSelection").mockReturnValue({
+			rangeCount: 1,
+			isCollapsed: false,
+			getRangeAt: () =>
+				({
+					startContainer: f1Text,
+					startOffset: 0,
+					endContainer: f3Text,
+					endOffset: 5,
+				}) as unknown as Range,
+			removeAllRanges: vi.fn(),
+		} as unknown as Selection);
+		fireEvent.mouseUp(body);
+		expect(screen.getByRole("alert").textContent).toBe(
+			"Vui lòng chỉ bôi đen văn bản trong cùng một file bài nói.",
+		);
+		expect(
+			(
+				screen.getByTestId(
+					"speaking-transcript-add-highlight-btn",
+				) as HTMLButtonElement
+			).disabled,
+		).toBe(true);
+
+		// Bôi đen trong cùng File 3 ("be free"): offset chính xác vào transcriptText & lưu highlight
+		const beFreeStr = "be free";
+		const f3NodeText = f3Text.textContent ?? "";
+		const localIdx = f3NodeText.indexOf(beFreeStr);
+		expect(localIdx).toBeGreaterThanOrEqual(0);
+		vi.spyOn(window, "getSelection").mockReturnValue({
+			rangeCount: 1,
+			isCollapsed: false,
+			getRangeAt: () =>
+				({
+					startContainer: f3Text,
+					startOffset: localIdx,
+					endContainer: f3Text,
+					endOffset: localIdx + beFreeStr.length,
+				}) as unknown as Range,
+			removeAllRanges: vi.fn(),
+		} as unknown as Selection);
+		fireEvent.mouseUp(body);
+		const addBtn = screen.getByTestId(
+			"speaking-transcript-add-highlight-btn",
+		) as HTMLButtonElement;
+		expect(addBtn.disabled).toBe(false);
+		fireEvent.click(addBtn);
+
+		const form = screen.getByTestId("speaking-transcript-highlight-form");
+		fireEvent.change(within(form).getByLabelText(/Cách sửa/), {
+			target: { value: "be free of charge" },
+		});
+		fireEvent.click(screen.getByTestId("speaking-transcript-form-save-btn"));
+		await vi.waitFor(() => {
+			expect(onSaveChanges).toHaveBeenCalledTimes(1);
+		});
+		const savedGrammar = onSaveChanges.mock.calls[0]?.[0]?.grammarIssues?.[1];
+		expect(savedGrammar).toMatchObject({
+			quote: "be free",
+			start: transcriptText.indexOf("be free"),
+			end: transcriptText.indexOf("be free") + "be free".length,
+			source: "teacher",
+		});
+
+		// Sao chép theo từng file
+		fireEvent.click(screen.getByTestId("speaking-transcript-copy-btn"));
+		await vi.waitFor(() => {
+			expect(writeTextMock).toHaveBeenCalledTimes(1);
+		});
+		const copied = writeTextMock.mock.calls[0]?.[0] as string;
+		expect(copied).toContain(
+			"[File 1: part1-intro.mp3]\nI really enjoy go to the coffee shop.",
+		);
+		expect(copied).toContain(
+			"[File 2: part2-long.wav — Không có transcript: vượt quá giới hạn 25 MB]",
+		);
+		expect(copied).toContain(
+			"[File 3: part3-discussion.m4a]\nPublic transport should be free.",
+		);
+
+		// Nút "Thử lại file lỗi" khi có file skipped retryable (failed)
+		rerender(
+			<SpeakingTranscriptPanel
+				attemptId="att-multi-2"
+				mediaItems={media3}
+				onSelectMediaFile={onSelectMediaFile}
+				analysis={buildView({
+					transcript: "[File 1]\nHello world.",
+					wordCount: 2,
+					skippedFiles: [
+						skipped[0]!,
+						{
+							mediaId: "qam-3",
+							position: 4,
+							ordinal: 3,
+							name: "part3-discussion.m4a",
+							size: 2 * 1024 * 1024,
+							reason: "failed",
+						},
+					],
+					grammarIssues: [],
+					ideaSuggestions: [],
+				})}
+				readOnly={false}
+				feedbackLength={0}
+				onTriggerAnalysis={onTriggerAnalysis}
+				onSaveChanges={onSaveChanges}
+				onInsertFeedback={vi.fn()}
+			/>,
+		);
+		expect(
+			screen.getByTestId("speaking-transcript-status-badge").textContent,
+		).toContain("Đã phân tích (1/3 file)");
+		fireEvent.click(screen.getByTestId("speaking-transcript-retry-failed-btn"));
+		expect(onTriggerAnalysis).toHaveBeenCalledWith("full");
 	});
 });
