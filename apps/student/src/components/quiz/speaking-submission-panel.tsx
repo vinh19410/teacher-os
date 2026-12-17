@@ -969,11 +969,11 @@ export function SpeakingSubmissionPanel({
 						`Đã tải xong ${succeeded}/${total} file. Hiện có ${savedCountNow}/${SPEAKING_MEDIA_MAX_FILES} file.`,
 					);
 				}
-				if (total === 1 && errorCount === 1) {
+				if (total === 1 && succeeded === 0 && errorCount === 1) {
 					pendingFocusRef.current = {
 						kind: "selector",
 						selector:
-							'[data-testid="speaking-retry-btn"], [data-testid="speaking-dismiss-error-btn"]',
+							'[data-testid="speaking-retry-btn"]:not(:disabled), [data-testid="speaking-dismiss-error-btn"]',
 					};
 					return;
 				}

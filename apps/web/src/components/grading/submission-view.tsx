@@ -743,7 +743,7 @@ export function SubmissionView({
 										data-testid="submission-media-meta"
 										className="flex min-w-0 flex-wrap items-center justify-between gap-2"
 									>
-										<div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+										<div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 lg:flex-nowrap">
 											<span className="shrink-0 rounded bg-muted px-1.5 py-0.5 font-mono font-semibold text-foreground text-xs tabular-nums">
 												File {safeIndex + 1}/{mediaItems.length}
 											</span>
