@@ -1,4 +1,7 @@
-import { ACCOUNT_ERROR_CODES } from "@teacher-os/api/contracts";
+import {
+	ACCOUNT_ERROR_CODES,
+	STUDENT_ERROR_CODES,
+} from "@teacher-os/api/contracts";
 import type { Mailer } from "@teacher-os/auth/mail/mailer";
 import { crossSubDomainCookieDomain } from "@teacher-os/auth/topology";
 import { membership } from "@teacher-os/db/schema/membership";
@@ -320,7 +323,40 @@ const AUTH_CLEAR_POST_PATHS = new Set([
 	"/api/auth/verify-email",
 	"/api/auth/revoke-session",
 	"/api/auth/revoke-sessions",
+	"/api/auth/revoke-other-sessions",
+	"/api/auth/delete-user",
+	"/api/auth/change-email",
 ]);
+
+const PUBLIC_CACHE_CONTROL_RE = /\bpublic\b/i;
+const PRIVATE_OR_NO_STORE_RE = /\b(?:private|no-store)\b/i;
+
+function isAuthGateForbiddenCode(code: unknown): boolean {
+	if (typeof code !== "string") return false;
+	return (
+		code.startsWith("ACCOUNT_") ||
+		code.startsWith("ADMIN_") ||
+		code === STUDENT_ERROR_CODES.EMAIL_UNVERIFIED
+	);
+}
+
+function attachApiCtxSetCookieWithCacheGuard(
+	c: Context,
+	cookieHeader: string,
+): void {
+	const existingCacheControl = c.res.headers.get("cache-control") ?? "";
+	if (PUBLIC_CACHE_CONTROL_RE.test(existingCacheControl)) {
+		return;
+	}
+	const needsPrivateNoStore =
+		!existingCacheControl || !PRIVATE_OR_NO_STORE_RE.test(existingCacheControl);
+	mutateResponseHeaders(c, (headers) => {
+		headers.append("Set-Cookie", cookieHeader);
+		if (needsPrivateNoStore) {
+			headers.set("Cache-Control", "private, no-store");
+		}
+	});
+}
 
 function isMcpTokenPath(pathname: string): boolean {
 	return (
@@ -482,14 +518,21 @@ function bootstrapMiddleware(
 				return next(); // 0 D1 queries when session_token cookie is absent
 			}
 			if (rawApiCtx) {
-				hitPayload = await verifyApiCtxCookie(
+				const verified = await verifyApiCtxCookie(
 					rawApiCtx,
 					rawSessionToken,
 					apiCtxRuntime.config,
 					getNowMs(),
 				);
-				if (hitPayload) {
-					session = payloadToSessionUser(hitPayload);
+				if (verified) {
+					if (
+						(verified.oid && verified.mr) ||
+						verified.ur === "student" ||
+						verified.ur === "admin"
+					) {
+						hitPayload = verified;
+						session = payloadToSessionUser(verified);
+					}
 				}
 			}
 			if (!session) {
@@ -515,7 +558,7 @@ function bootstrapMiddleware(
 			deps.teacherEmails,
 		);
 		if (guardFailure) {
-			if (state && apiCtxRuntime && rawApiCtx && !hitPayload) {
+			if (state && apiCtxRuntime && rawApiCtx) {
 				state.pendingApiCtxAction = "clear";
 				state.pendingApiCtxSetCookie = serializeClearApiCtxCookie(
 					apiCtxRuntime.config,
@@ -564,7 +607,7 @@ function bootstrapMiddleware(
 		}
 		const first = rows[0];
 		if (!first) {
-			if (state && apiCtxRuntime && rawApiCtx && !hitPayload) {
+			if (state && apiCtxRuntime && rawApiCtx) {
 				state.pendingApiCtxAction = "clear";
 				state.pendingApiCtxSetCookie = serializeClearApiCtxCookie(
 					apiCtxRuntime.config,
@@ -836,32 +879,48 @@ export function buildApp(deps: AppDeps) {
 		requestStateByHeaders.set(c.req.raw.headers, state);
 		await next();
 
-		if (apiCtxRuntime) {
+		if (apiCtxRuntime && !isAuthPath(c.req.path)) {
+			let shouldClear =
+				state.pendingApiCtxAction === "clear" ||
+				(c.res.status === 401 && Boolean(state.hadRawApiCtx));
+
 			if (
-				state.pendingApiCtxAction === "clear" &&
-				state.pendingApiCtxSetCookie
-			) {
-				mutateResponseHeaders(c, (headers) => {
-					headers.append("Set-Cookie", state.pendingApiCtxSetCookie as string);
-				});
-			} else if (
-				c.res.status === 401 &&
+				!shouldClear &&
+				c.res.status === 403 &&
 				state.hadRawApiCtx &&
-				!isAuthPath(c.req.path)
+				(c.res.headers.get("content-type") ?? "")
+					.toLowerCase()
+					.includes("application/json")
 			) {
-				const clearCookie = serializeClearApiCtxCookie(apiCtxRuntime.config);
-				mutateResponseHeaders(c, (headers) => {
-					headers.append("Set-Cookie", clearCookie);
-				});
+				try {
+					const body = (await c.res.clone().json()) as {
+						code?: unknown;
+						error?: unknown;
+					} | null;
+					if (
+						isAuthGateForbiddenCode(body?.code) ||
+						isAuthGateForbiddenCode(body?.error)
+					) {
+						shouldClear = true;
+					}
+				} catch {
+					// Ignore unreadable or non-JSON 403 body
+				}
+			}
+
+			if (shouldClear) {
+				const clearCookie =
+					state.pendingApiCtxAction === "clear" && state.pendingApiCtxSetCookie
+						? state.pendingApiCtxSetCookie
+						: serializeClearApiCtxCookie(apiCtxRuntime.config);
+				attachApiCtxSetCookieWithCacheGuard(c, clearCookie);
 			} else if (
 				state.pendingApiCtxAction === "set" &&
 				state.pendingApiCtxSetCookie &&
-				c.res.status !== 401 &&
-				c.res.status < 500
+				c.res.status >= 200 &&
+				c.res.status < 400
 			) {
-				mutateResponseHeaders(c, (headers) => {
-					headers.append("Set-Cookie", state.pendingApiCtxSetCookie as string);
-				});
+				attachApiCtxSetCookieWithCacheGuard(c, state.pendingApiCtxSetCookie);
 			}
 		}
 
@@ -893,9 +952,13 @@ export function buildApp(deps: AppDeps) {
 		}
 		const normalizedPath = c.req.path.replace(/\/+$/, "");
 		const method = c.req.method.toUpperCase();
+		const isResetPasswordPath =
+			normalizedPath === "/api/auth/reset-password" ||
+			normalizedPath.startsWith("/api/auth/reset-password/");
 		let shouldClear =
 			(method === "POST" && AUTH_CLEAR_POST_PATHS.has(normalizedPath)) ||
-			(method === "GET" && normalizedPath === "/api/auth/verify-email");
+			(method === "GET" && normalizedPath === "/api/auth/verify-email") ||
+			((method === "GET" || method === "POST") && isResetPasswordPath);
 		if (
 			!shouldClear &&
 			method === "GET" &&
@@ -917,11 +980,21 @@ export function buildApp(deps: AppDeps) {
 		if (!shouldClear) {
 			return res;
 		}
+		const existingCacheControl = res.headers.get("cache-control") ?? "";
+		if (PUBLIC_CACHE_CONTROL_RE.test(existingCacheControl)) {
+			return res;
+		}
 		const headers = new Headers(res.headers);
 		headers.append(
 			"Set-Cookie",
 			serializeClearApiCtxCookie(apiCtxRuntime.config),
 		);
+		if (
+			!existingCacheControl ||
+			!PRIVATE_OR_NO_STORE_RE.test(existingCacheControl)
+		) {
+			headers.set("Cache-Control", "private, no-store");
+		}
 		return new Response(res.body, {
 			status: res.status,
 			statusText: res.statusText,

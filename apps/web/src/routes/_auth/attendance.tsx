@@ -30,6 +30,7 @@ import {
 	overdueAttendanceQueryKey,
 	saveSessionAttendance,
 } from "@/lib/repos/daily-attendance";
+import { remindersBaseQueryKey } from "@/lib/repos/dashboard-reminders";
 import { isValidISODate, todayISOVietnam } from "@/lib/week-grid";
 
 const STATUS_VALUES = ["all", "pending", "completed", "overdue"] as const;
@@ -282,6 +283,7 @@ function AttendanceRoute() {
 			await Promise.all([
 				queryClient.invalidateQueries({ queryKey: ["kernel"], exact: true }),
 				queryClient.invalidateQueries({ queryKey: attendanceBaseQueryKey }),
+				queryClient.invalidateQueries({ queryKey: remindersBaseQueryKey }),
 			]);
 
 			// CR-Bugs F3: D3 chỉ áp dụng luồng điểm danh lần đầu. Sửa một ca đã
@@ -430,6 +432,9 @@ function AttendanceRoute() {
 						queryClient.invalidateQueries({
 							queryKey: ["kernel"],
 							exact: true,
+						}),
+						queryClient.invalidateQueries({
+							queryKey: remindersBaseQueryKey,
 						}),
 					);
 				}

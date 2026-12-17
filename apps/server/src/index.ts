@@ -267,8 +267,7 @@ const app = buildApp({
 		...(env.BETTER_AUTH_COOKIE_PREFIX
 			? { cookiePrefix: env.BETTER_AUTH_COOKIE_PREFIX }
 			: {}),
-		secure:
-			env.BETTER_AUTH_URL.startsWith("https://") || Boolean(env.COOKIE_DOMAIN),
+		secure: env.BETTER_AUTH_URL.startsWith("https://"),
 	},
 });
 

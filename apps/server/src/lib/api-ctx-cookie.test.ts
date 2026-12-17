@@ -5,6 +5,7 @@ import {
 	type ApiCtxCookieConfig,
 	buildApiCtxSetCookie,
 	computeSessionTokenHash,
+	MAX_CLOCK_SKEW_SECONDS,
 	payloadToSessionUser,
 	readExactCookie,
 	resolveApiCtxCookieNames,
@@ -12,6 +13,47 @@ import {
 	signApiCtxToken,
 	verifyApiCtxCookie,
 } from "./api-ctx-cookie";
+
+async function signArbitraryPayload(
+	rawPayloadText: string,
+	secret: string,
+): Promise<string> {
+	const enc = new TextEncoder();
+	const toB64Url = (bytes: Uint8Array) => {
+		let binary = "";
+		for (const byte of bytes) {
+			binary += String.fromCharCode(byte);
+		}
+		return btoa(binary)
+			.replace(/\+/g, "-")
+			.replace(/\//g, "_")
+			.replace(/=+$/g, "");
+	};
+	const baseKey = await crypto.subtle.importKey(
+		"raw",
+		enc.encode(secret),
+		{ name: "HMAC", hash: "SHA-256" },
+		false,
+		["sign"],
+	);
+	const derivedBits = await crypto.subtle.sign(
+		"HMAC",
+		baseKey,
+		enc.encode("teacher-os:api-ctx:v1"),
+	);
+	const signingKey = await crypto.subtle.importKey(
+		"raw",
+		derivedBits,
+		{ name: "HMAC", hash: "SHA-256" },
+		false,
+		["sign"],
+	);
+	const payloadB64 = toB64Url(enc.encode(rawPayloadText));
+	const sig = new Uint8Array(
+		await crypto.subtle.sign("HMAC", signingKey, enc.encode(payloadB64)),
+	);
+	return `${payloadB64}.${toB64Url(sig)}`;
+}
 
 const SECRET = "test-api-ctx-secret-0123456789abcdef0123456789";
 
@@ -82,6 +124,30 @@ describe("api-ctx-cookie", () => {
 			cookie: "better-auth.api_ctx=; better-auth.api_ctx=later",
 		});
 		expect(readExactCookie(emptyFirst, "better-auth.api_ctx")).toBeNull();
+
+		// Suffix collision: evil_teacheros-staging.api_ctx must NOT match
+		const suffixCollisionStaging = new Headers({
+			cookie:
+				"evil_teacheros-staging.api_ctx=forged; __Secure-teacheros-staging.api_ctx=real",
+		});
+		expect(
+			readExactCookie(
+				suffixCollisionStaging,
+				"__Secure-teacheros-staging.api_ctx",
+			),
+		).toBe("real");
+
+		const suffixCollisionInsecure = new Headers({
+			cookie: "evil_better-auth.api_ctx=forged; better-auth.api_ctx=real",
+		});
+		expect(
+			readExactCookie(suffixCollisionInsecure, "better-auth.api_ctx"),
+		).toBe("real");
+	});
+
+	test("computeSessionTokenHash returns 43-char SHA-256 base64url digest", async () => {
+		const digest = await computeSessionTokenHash("sample-session-token");
+		expect(digest).toMatch(/^[A-Za-z0-9_-]{43}$/);
 	});
 
 	test("signs and verifies teacher and student payloads including Unicode names", async () => {
@@ -256,6 +322,112 @@ describe("api-ctx-cookie", () => {
 		).not.toBeNull();
 	});
 
+	test("rejects validly signed payloads with bad version, non-integer/excessive exp, malformed JSON, or missing fields", async () => {
+		const nowMs = 1_750_000_000_000;
+		const nowSec = Math.floor(nowMs / 1000);
+		const sessionToken = "session-token-valid";
+		const th = await computeSessionTokenHash(sessionToken);
+
+		const badVersion = await signArbitraryPayload(
+			JSON.stringify({
+				v: 2,
+				th,
+				uid: "u-1",
+				un: "User",
+				ur: "teacher",
+				exp: nowSec + 60,
+			}),
+			SECRET,
+		);
+		expect(
+			await verifyApiCtxCookie(badVersion, sessionToken, PROD_CONFIG, nowMs),
+		).toBeNull();
+
+		const floatExp = await signArbitraryPayload(
+			JSON.stringify({
+				v: 1,
+				th,
+				uid: "u-1",
+				un: "User",
+				ur: "teacher",
+				exp: nowSec + 60.5,
+			}),
+			SECRET,
+		);
+		expect(
+			await verifyApiCtxCookie(floatExp, sessionToken, PROD_CONFIG, nowMs),
+		).toBeNull();
+
+		const tooFarExp = await signArbitraryPayload(
+			JSON.stringify({
+				v: 1,
+				th,
+				uid: "u-1",
+				un: "User",
+				ur: "teacher",
+				exp: nowSec + API_CTX_TTL_SECONDS + MAX_CLOCK_SKEW_SECONDS + 1,
+			}),
+			SECRET,
+		);
+		expect(
+			await verifyApiCtxCookie(tooFarExp, sessionToken, PROD_CONFIG, nowMs),
+		).toBeNull();
+
+		const boundarySkewExp = await signArbitraryPayload(
+			JSON.stringify({
+				v: 1,
+				th,
+				uid: "u-1",
+				un: "User",
+				ur: "teacher",
+				exp: nowSec + API_CTX_TTL_SECONDS + MAX_CLOCK_SKEW_SECONDS,
+			}),
+			SECRET,
+		);
+		expect(
+			await verifyApiCtxCookie(
+				boundarySkewExp,
+				sessionToken,
+				PROD_CONFIG,
+				nowMs,
+			),
+		).not.toBeNull();
+
+		const badJson = await signArbitraryPayload("{broken-json", SECRET);
+		expect(
+			await verifyApiCtxCookie(badJson, sessionToken, PROD_CONFIG, nowMs),
+		).toBeNull();
+
+		const missingUid = await signArbitraryPayload(
+			JSON.stringify({
+				v: 1,
+				th,
+				un: "User",
+				ur: "teacher",
+				exp: nowSec + 60,
+			}),
+			SECRET,
+		);
+		expect(
+			await verifyApiCtxCookie(missingUid, sessionToken, PROD_CONFIG, nowMs),
+		).toBeNull();
+
+		const invalidRole = await signArbitraryPayload(
+			JSON.stringify({
+				v: 1,
+				th,
+				uid: "u-1",
+				un: "User",
+				ur: "superadmin",
+				exp: nowSec + 60,
+			}),
+			SECRET,
+		);
+		expect(
+			await verifyApiCtxCookie(invalidRole, sessionToken, PROD_CONFIG, nowMs),
+		).toBeNull();
+	});
+
 	test("serializes Set-Cookie attributes and Max-Age=0 clear cookie cleanly", async () => {
 		const nowMs = 1_750_000_000_000;
 		const prodCookie = await buildApiCtxSetCookie(
@@ -279,13 +451,16 @@ describe("api-ctx-cookie", () => {
 			nowMs,
 		);
 		expect(localCookie).toContain("better-auth.api_ctx=");
+		expect(localCookie).not.toContain("__Secure-");
+		expect(localCookie).toContain("HttpOnly");
+		expect(localCookie).toContain("SameSite=None");
+		expect(localCookie).toContain("Secure");
 		expect(localCookie).toContain(`Max-Age=${API_CTX_TTL_SECONDS}`);
-		expect(localCookie).not.toContain("Secure");
 		expect(localCookie).not.toContain("Domain=");
 
 		const clearStaging = serializeClearApiCtxCookie(STAGING_CONFIG);
 		expect(clearStaging).toBe(
-			"__Secure-teacheros-staging.api_ctx=; HttpOnly; SameSite=None; Path=/; Max-Age=0; Secure; Domain=.staging.teacheros.io.vn",
+			"__Secure-teacheros-staging.api_ctx=; HttpOnly; SameSite=None; Secure; Path=/; Max-Age=0; Domain=.staging.teacheros.io.vn",
 		);
 	});
 });

@@ -3,8 +3,10 @@ import {
 	crossSubDomainCookieDomain,
 } from "@teacher-os/auth/topology";
 import type { SessionUser } from "../session";
+import { safeEqual } from "./safe-equal";
 
 export const API_CTX_TTL_SECONDS = 300;
+export const MAX_CLOCK_SKEW_SECONDS = 5;
 const DEFAULT_AUTH_COOKIE_PREFIX = "better-auth";
 const DOMAIN_SEPARATION_LABEL = "teacher-os:api-ctx:v1";
 
@@ -151,12 +153,7 @@ export async function computeSessionTokenHash(
 		"SHA-256",
 		encoder.encode(rawSessionToken),
 	);
-	const bytes = new Uint8Array(digest);
-	let hex = "";
-	for (const byte of bytes) {
-		hex += byte.toString(16).padStart(2, "0");
-	}
-	return hex.slice(0, 24);
+	return toBase64Url(new Uint8Array(digest));
 }
 
 export async function signApiCtxToken(
@@ -244,7 +241,7 @@ export async function verifyApiCtxCookie(
 	}
 	const record = parsed as Record<string, unknown>;
 	if (record.v !== 1) return null;
-	if (typeof record.th !== "string" || record.th.length !== 24) return null;
+	if (typeof record.th !== "string" || record.th.length !== 43) return null;
 	if (typeof record.uid !== "string" || record.uid.length === 0) return null;
 	if (typeof record.un !== "string") return null;
 	if (record.em !== undefined && typeof record.em !== "string") return null;
@@ -268,15 +265,17 @@ export async function verifyApiCtxCookie(
 	) {
 		return null;
 	}
+	const nowSec = Math.floor(nowMs / 1000);
 	if (
 		typeof record.exp !== "number" ||
-		!Number.isFinite(record.exp) ||
-		record.exp <= Math.floor(nowMs / 1000)
+		!Number.isInteger(record.exp) ||
+		record.exp <= nowSec ||
+		record.exp > nowSec + API_CTX_TTL_SECONDS + MAX_CLOCK_SKEW_SECONDS
 	) {
 		return null;
 	}
 	const expectedTh = await computeSessionTokenHash(rawSessionToken);
-	if (record.th !== expectedTh) {
+	if (!safeEqual(record.th, expectedTh)) {
 		return null;
 	}
 	return {
@@ -304,12 +303,10 @@ export function serializeApiCtxSetCookie(
 		`${apiCtxCookieName}=${value}`,
 		"HttpOnly",
 		"SameSite=None",
+		"Secure",
 		"Path=/",
 		`Max-Age=${maxAgeSeconds}`,
 	];
-	if (config.secure) {
-		parts.push("Secure");
-	}
 	if (domain) {
 		parts.push(`Domain=${domain}`);
 	}
