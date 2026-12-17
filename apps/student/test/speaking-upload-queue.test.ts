@@ -439,14 +439,31 @@ describe("SpeakingUploadQueueManager — 2-tier Strict FIFO & Partial Acceptance
 		expect(queueSubmitted.getSnapshot().items).toHaveLength(0);
 	});
 
-	it("409 MEDIA_LIMIT_EXCEEDED dừng các item queued phía sau & trigger refetch", async () => {
+	it("409 MEDIA_LIMIT_EXCEEDED xóa head, hủy các item đang chờ/đang tách phía sau, không giữ dòng error & trigger refetch", async () => {
 		const onRefetch = vi.fn();
 		const onNotice = vi.fn();
 		const uploadNames: string[] = [];
 
 		const queue = new SpeakingUploadQueueManager({
-			getSavedCount: () => 9,
-			extractAudio: vi.fn(),
+			getSavedCount: () => 8,
+			extractAudio: vi.fn(
+				(_file: File, _mime: string, opts?: { signal?: AbortSignal }) =>
+					new Promise<{
+						ok: false;
+						code: "aborted";
+						message: string;
+						retryable: false;
+					}>((resolve) => {
+						opts?.signal?.addEventListener("abort", () => {
+							resolve({
+								ok: false,
+								code: "aborted",
+								message: "",
+								retryable: false,
+							});
+						});
+					}),
+			),
 			uploadFile: vi.fn(async (file) => {
 				uploadNames.push(file.name);
 				throw new HttpError(409, "media limit exceeded", {
@@ -458,18 +475,24 @@ describe("SpeakingUploadQueueManager — 2-tier Strict FIFO & Partial Acceptance
 		});
 
 		queue.enqueueFiles([
-			makeAudioFile("slot10.mp3"),
-			makeAudioFile("slot11.mp3"),
+			makeAudioFile("slot9.mp3"),
+			makeVideoFile("slot10.mp4"),
 		]);
 
-		// Lưu ý tại 9/10 enqueueFiles chỉ nhận 1 file (slot10.mp3); nếu tab khác vừa đẩy file 10 lên
-		// thì slot10.mp3 nhận 409 MEDIA_LIMIT_EXCEEDED.
 		await vi.waitFor(() => {
 			expect(onRefetch).toHaveBeenCalledTimes(1);
 		});
+		expect(uploadNames).toEqual(["slot9.mp3"]);
+		const snap = queue.getSnapshot();
+		expect(snap.items).toHaveLength(0);
+		expect(snap.errorCount).toBe(0);
+		expect(snap.inFlightCount).toBe(0);
+		expect(snap.busy).toBe(false);
+		expect(onNotice).toHaveBeenCalledTimes(1);
 		expect(onNotice).toHaveBeenCalledWith(
 			expect.objectContaining({
 				tone: "destructive",
+				message: expect.stringContaining("10 file"),
 			}),
 		);
 	});

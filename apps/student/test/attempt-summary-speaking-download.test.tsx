@@ -122,9 +122,20 @@ describe("AttemptSummaryBody — Speaking per-file download with x-student-org-i
 			}),
 		);
 
-		render(
+		const { container } = render(
 			<AttemptSummaryBody summary={multiSummary} attemptId={multiSummary.id} />,
 		);
+
+		const mediaRow = container.querySelector(
+			'[data-testid="attempt-speaking-media-item"] > div',
+		);
+		expect(mediaRow?.className).toContain("flex-wrap");
+		expect(mediaRow?.className).toContain("sm:flex-nowrap");
+		const attachmentContent = container.querySelector(
+			'[data-testid="attempt-speaking-media-item"] [data-slot="attachment-content"]',
+		);
+		expect(attachmentContent?.className).toContain("min-w-[140px]");
+		expect(attachmentContent?.className).toContain("basis-36");
 
 		const downloadBtns = screen.getAllByTestId("attempt-speaking-download-btn");
 		expect(downloadBtns).toHaveLength(2);

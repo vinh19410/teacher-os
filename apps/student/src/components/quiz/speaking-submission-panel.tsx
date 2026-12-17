@@ -736,13 +736,13 @@ function QueueItemRow({
 				<AttachmentMedia>
 					<AlertTriangleIcon aria-hidden />
 				</AttachmentMedia>
-				<AttachmentContent>
+				<AttachmentContent className="min-w-[140px] basis-36">
 					<AttachmentTitle title={item.displayName}>
 						{item.displayName}
 					</AttachmentTitle>
 					<AttachmentDescription
 						role={useInlineAlert ? "alert" : undefined}
-						className="whitespace-normal break-words text-destructive"
+						className="whitespace-normal break-words text-destructive group-data-[state=error]/attachment:text-destructive"
 					>
 						{`${formatMediaSize(item.displaySize)} · ${item.errorMessage ?? "Không tải lên được file."}`}
 					</AttachmentDescription>
@@ -962,12 +962,20 @@ export function SpeakingSubmissionPanel({
 				busyRef.current = false;
 				onAlreadySubmittedRef.current();
 			},
-			onBatchFinished: ({ succeeded, total }) => {
+			onBatchFinished: ({ succeeded, total, errorCount }) => {
 				if (total > 1) {
 					const savedCountNow = getLiveSavedCount();
 					setAnnouncement(
 						`Đã tải xong ${succeeded}/${total} file. Hiện có ${savedCountNow}/${SPEAKING_MEDIA_MAX_FILES} file.`,
 					);
+				}
+				if (total === 1 && errorCount === 1) {
+					pendingFocusRef.current = {
+						kind: "selector",
+						selector:
+							'[data-testid="speaking-retry-btn"], [data-testid="speaking-dismiss-error-btn"]',
+					};
+					return;
 				}
 				if (
 					occupiedSlotsRef.current >= SPEAKING_MEDIA_MAX_FILES &&

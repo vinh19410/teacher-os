@@ -233,7 +233,7 @@ function AttemptSpeakingMediaItemRow({
 			data-index={index + 1}
 			className="flex min-w-0 flex-col gap-2.5 rounded-lg border border-border bg-card p-3"
 		>
-			<div className="flex min-w-0 items-start gap-2.5">
+			<div className="flex min-w-0 flex-wrap items-start gap-2.5 sm:flex-nowrap">
 				{totalCount > 1 && (
 					<span className="mt-1 shrink-0 rounded bg-muted px-2 py-0.5 font-medium font-mono text-muted-foreground text-xs tabular-nums">
 						File {index + 1}
@@ -241,12 +241,12 @@ function AttemptSpeakingMediaItemRow({
 				)}
 				<Attachment
 					state="done"
-					className="min-w-0 flex-1 rounded-md bg-background"
+					className="min-w-[220px] flex-1 basis-56 flex-wrap rounded-md bg-background sm:min-w-0 sm:flex-nowrap"
 				>
 					<AttachmentMedia>
 						{isVideo ? <VideoIcon aria-hidden /> : <MusicIcon aria-hidden />}
 					</AttachmentMedia>
-					<AttachmentContent>
+					<AttachmentContent className="min-w-[140px] basis-36">
 						<AttachmentTitle
 							data-testid="speaking-media-name"
 							title={item.name}

@@ -688,4 +688,57 @@ describe("SubmissionView — Speaking multi-file Sticky Audio Dock", () => {
 
 		playingAudio.remove();
 	});
+
+	test("hiển thị badge 'Không có transcript (> 25 MB)' khi skippedFiles có reason 'media_too_large' dù size <= 25 MB", () => {
+		const noopAsync = vi.fn(async () => {});
+		render(
+			<SubmissionView
+				submission={buildSubmission({
+					attemptId: "att-skipped-large",
+					skill: "speaking",
+					part: "part2",
+					media: {
+						name: "part1-intro.mp3",
+						type: "audio/mpeg",
+						size: 512 * 1024,
+						uploadedAt: "2026-12-17T08:00:00.000Z",
+					},
+					mediaItems: multiMediaItems,
+				})}
+				speakingTranscript={{
+					attemptId: "att-skipped-large",
+					analysis: {
+						status: "ready",
+						transcript: "[File 3]\nShort video audio.",
+						wordCount: 3,
+						grammarIssues: [],
+						ideaSuggestions: [],
+						skippedFiles: [
+							{
+								mediaId: "qam-1",
+								position: 0,
+								ordinal: 1,
+								name: "part1-intro.mp3",
+								size: 512 * 1024,
+								reason: "media_too_large",
+							},
+						],
+						errorCode: null,
+						transcribeModel: "gpt-4o-transcribe",
+						analysisModel: "gpt-6-luna",
+						startedAt: "2026-12-17T08:05:00.000Z",
+						completedAt: "2026-12-17T08:06:00.000Z",
+						updatedAt: "2026-12-17T08:06:00.000Z",
+					},
+					readOnly: false,
+					onTriggerAnalysis: noopAsync,
+					onSaveChanges: noopAsync,
+				}}
+			/>,
+		);
+
+		expect(screen.getByTestId("submission-media-meta").textContent).toContain(
+			"Không có transcript (> 25 MB)",
+		);
+	});
 });

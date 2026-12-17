@@ -308,7 +308,7 @@ export function SubmissionView({
 				}
 			}
 		},
-		[downloadingId, storeCachedUrl, sub.attemptId],
+		[downloadingId, isMultiFile, storeCachedUrl, sub.attemptId, sub.mediaItems],
 	);
 
 	const skippedByMediaId = useMemo(() => {
@@ -353,7 +353,8 @@ export function SubmissionView({
 		? (skippedByMediaId.get(activeFile.id) ?? null)
 		: null;
 	const activeTooLargeForStt =
-		activeFile !== null && activeFile.size > SPEAKING_STT_MAX_BYTES;
+		(activeFile !== null && activeFile.size > SPEAKING_STT_MAX_BYTES) ||
+		activeSkipped?.reason === "media_too_large";
 
 	return (
 		<div className="flex flex-col gap-6">

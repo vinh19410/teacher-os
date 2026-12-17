@@ -832,18 +832,17 @@ export class SpeakingUploadQueueManager {
 						return;
 
 					case "limit": {
-						head.status = "error";
-						head.retryable = false;
-						head.errorMessage = failure.message;
 						head.sourceFile = null;
 						head.preparedFile = null;
-						// Hủy các file đang chờ hoặc đang tách gối đầu phía sau khi server báo đã đạt trần 10 file.
-						const droppedIds = new Set<string>();
+						// Xóa head và hủy các file đang chờ hoặc đang tách gối đầu phía sau khi server báo đã đạt trần 10 file.
+						const droppedIds = new Set<string>([head.id]);
 						for (const item of this.items) {
 							if (item.id === head.id) continue;
 							if (item.status === "extracting") {
 								item.controller?.abort();
 								item.controller = null;
+								item.sourceFile = null;
+								item.preparedFile = null;
 								droppedIds.add(item.id);
 							} else if (item.status === "queued") {
 								item.sourceFile = null;
@@ -851,13 +850,12 @@ export class SpeakingUploadQueueManager {
 								droppedIds.add(item.id);
 							}
 						}
-						if (droppedIds.size > 0) {
-							this.items = this.items.filter(
-								(entry) => !droppedIds.has(entry.id),
-							);
-							this.activeExtractId = null;
-						}
-						this.batchTotal = this.batchCompleted;
+						this.items = this.items.filter(
+							(entry) => !droppedIds.has(entry.id),
+						);
+						this.activeExtractId = null;
+						this.batchTotal = 0;
+						this.batchCompleted = 0;
 						this.wasBusy = false;
 						this.deps.onNotice?.({
 							tone: "destructive",

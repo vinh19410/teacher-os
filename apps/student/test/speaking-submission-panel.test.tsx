@@ -16,6 +16,7 @@ import {
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+	type SpeakingQueueStatus,
 	SpeakingSubmissionPanel,
 	SpeakingSubmissionView,
 	speakingMediaItemKey,
@@ -261,7 +262,7 @@ describe("SpeakingSubmissionView — 3 trạng thái & 6 stage hàng đợi mult
 		expect(processingHtml).toContain("Đang xử lý…");
 		expect(processingHtml).not.toContain(">Hủy<");
 
-		// 1 lỗi → gắn role="alert" trực tiếp lên dòng lỗi
+		// 1 lỗi → gắn role="alert" trực tiếp lên dòng lỗi, text-destructive 100% opacity & reflow 320px
 		const singleErrHtml = renderView({
 			queueSnapshot: makeSnapshot([
 				makeQueueItem({
@@ -274,6 +275,14 @@ describe("SpeakingSubmissionView — 3 trạng thái & 6 stage hàng đợi mult
 		expect(singleErrHtml).toContain('data-testid="speaking-upload-error"');
 		expect(singleErrHtml).toContain('data-retryable="true"');
 		expect(singleErrHtml).toContain('role="alert"');
+		expect(singleErrHtml).toContain(
+			"group-data-[state=error]/attachment:text-destructive",
+		);
+		expect(singleErrHtml).not.toContain(
+			"group-data-[state=error]/attachment:text-destructive/80",
+		);
+		expect(singleErrHtml).toContain("min-w-[140px]");
+		expect(singleErrHtml).toContain("basis-36");
 		expect(singleErrHtml).toContain('data-testid="speaking-retry-btn"');
 		expect(singleErrHtml).toContain('data-testid="speaking-dismiss-error-btn"');
 
@@ -370,9 +379,11 @@ describe("SpeakingSubmissionPanel — tích hợp queue, retry video không tác
 	function ReactivePanelWrapper({
 		source,
 		attemptId,
+		onQueueStatusChange,
 	}: {
 		source: { kind: "assignment"; id: string };
 		attemptId: string;
+		onQueueStatusChange?: (status: SpeakingQueueStatus) => void;
 	}) {
 		const q = useStudentQuizDetail(source);
 		const items = q.data?.attempt?.mediaItems ?? [];
@@ -382,6 +393,7 @@ describe("SpeakingSubmissionPanel — tích hợp queue, retry video không tác
 				attemptId={attemptId}
 				mediaItems={items}
 				disabled={false}
+				onQueueStatusChange={onQueueStatusChange}
 				onAlreadySubmitted={noop}
 				onAuthError={noop}
 			/>
@@ -524,6 +536,135 @@ describe("SpeakingSubmissionPanel — tích hợp queue, retry video không tác
 			expect(screen.queryByTestId("speaking-upload-attachment")).toBeNull();
 		});
 		expect(uploadQuizMediaItemMock).not.toHaveBeenCalled();
+	});
+
+	it("409 MEDIA_LIMIT_EXCEEDED chỉ phát 1 role='alert' (speaking-batch-notice), không giữ thẻ lỗi & failedCount = 0", async () => {
+		const initial8 = Array.from({ length: 8 }, (_, idx) =>
+			makeItem(idx + 1, { id: `m-${idx + 1}`, name: `p${idx + 1}.mp3` }),
+		);
+		const { qc, source } = createPanelQc(initial8);
+		const queueStatuses: SpeakingQueueStatus[] = [];
+
+		uploadQuizMediaItemMock.mockRejectedValue(
+			new HttpError(409, "media limit exceeded", {
+				code: "MEDIA_LIMIT_EXCEEDED",
+			}),
+		);
+
+		render(
+			<QueryClientProvider client={qc}>
+				<ReactivePanelWrapper
+					source={source}
+					attemptId="att-1"
+					onQueueStatusChange={(status) => queueStatuses.push(status)}
+				/>
+			</QueryClientProvider>,
+		);
+
+		fireEvent.change(screen.getByTestId("media-dropzone-input"), {
+			target: {
+				files: [
+					new File([new Uint8Array(1024)], "slot9.mp3", { type: "audio/mpeg" }),
+					new File([new Uint8Array(1024)], "slot10.mp3", {
+						type: "audio/mpeg",
+					}),
+				],
+			},
+		});
+
+		await waitFor(() => {
+			const notice = screen.getByTestId("speaking-batch-notice");
+			expect(notice.getAttribute("data-tone")).toBe("destructive");
+			expect(notice.getAttribute("role")).toBe("alert");
+		});
+		expect(screen.getAllByRole("alert")).toHaveLength(1);
+		expect(screen.queryByTestId("speaking-upload-error")).toBeNull();
+		expect(uploadQuizMediaItemMock).toHaveBeenCalledTimes(1);
+		expect(queueStatuses.at(-1)).toEqual({
+			uploading: false,
+			extracting: false,
+			inFlightCount: 0,
+			failedCount: 0,
+		});
+	});
+
+	it("đợt 1 file lỗi bất đồng bộ chuyển focus từ nút Hủy vừa unmount sang Thử lại / Xoá", async () => {
+		const { qc, source } = createPanelQc();
+		let rejectFirst!: (err: unknown) => void;
+		let rejectSecond!: (err: unknown) => void;
+
+		uploadQuizMediaItemMock
+			.mockImplementationOnce(
+				() =>
+					new Promise((_res, rej) => {
+						rejectFirst = rej;
+					}),
+			)
+			.mockImplementationOnce(
+				() =>
+					new Promise((_res, rej) => {
+						rejectSecond = rej;
+					}),
+			);
+
+		render(
+			<QueryClientProvider client={qc}>
+				<ReactivePanelWrapper source={source} attemptId="att-1" />
+			</QueryClientProvider>,
+		);
+
+		// Lỗi retryable -> focus về speaking-retry-btn
+		fireEvent.change(screen.getByTestId("media-dropzone-input"), {
+			target: {
+				files: [
+					new File([new Uint8Array(1024)], "retry-me.mp3", {
+						type: "audio/mpeg",
+					}),
+				],
+			},
+		});
+		await waitFor(() => {
+			expect(screen.getByTestId("speaking-cancel-btn")).toBeTruthy();
+		});
+		const cancelBtn1 = screen.getByTestId("speaking-cancel-btn");
+		cancelBtn1.focus();
+		expect(document.activeElement).toBe(cancelBtn1);
+
+		rejectFirst(new HttpError(0, "network down"));
+		await waitFor(() => {
+			expect(document.activeElement).toBe(
+				screen.getByTestId("speaking-retry-btn"),
+			);
+		});
+
+		fireEvent.click(screen.getByTestId("speaking-dismiss-error-btn"));
+		await waitFor(() => {
+			expect(screen.queryByTestId("speaking-upload-error")).toBeNull();
+		});
+
+		// Lỗi non-retryable -> focus về speaking-dismiss-error-btn
+		fireEvent.change(screen.getByTestId("media-dropzone-input"), {
+			target: {
+				files: [
+					new File([new Uint8Array(1024)], "bad-codec.mp3", {
+						type: "audio/mpeg",
+					}),
+				],
+			},
+		});
+		await waitFor(() => {
+			expect(screen.getByTestId("speaking-cancel-btn")).toBeTruthy();
+		});
+		const cancelBtn2 = screen.getByTestId("speaking-cancel-btn");
+		cancelBtn2.focus();
+		expect(document.activeElement).toBe(cancelBtn2);
+
+		rejectSecond(new HttpError(415, "unsupported media"));
+		await waitFor(() => {
+			expect(document.activeElement).toBe(
+				screen.getByTestId("speaking-dismiss-error-btn"),
+			);
+		});
 	});
 });
 

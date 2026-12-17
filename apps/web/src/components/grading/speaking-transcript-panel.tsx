@@ -795,6 +795,8 @@ export function SpeakingTranscriptPanel({
 		) {
 			return;
 		}
+		let offsetContainer: HTMLElement = container;
+		let offsetMaxLength = transcriptText.length;
 		if (parsedMultiFile && !parsedMultiFile.formatFallback) {
 			const startEl =
 				range.startContainer.nodeType === Node.ELEMENT_NODE
@@ -817,16 +819,28 @@ export function SpeakingTranscriptPanel({
 				);
 				return;
 			}
+			if (startSection && startSection === endSection) {
+				const ordinalAttr = Number(
+					startSection.getAttribute("data-file-index"),
+				);
+				const activeSection = Number.isInteger(ordinalAttr)
+					? parsedMultiFile.sections.find((sec) => sec.ordinal === ordinalAttr)
+					: undefined;
+				if (activeSection && activeSection.contentEnd !== null) {
+					offsetContainer = startSection as HTMLElement;
+					offsetMaxLength = activeSection.contentEnd;
+				}
+			}
 		}
 		const start = domPointToOffset(
-			container,
-			transcriptText.length,
+			offsetContainer,
+			offsetMaxLength,
 			range.startContainer,
 			range.startOffset,
 		);
 		const end = domPointToOffset(
-			container,
-			transcriptText.length,
+			offsetContainer,
+			offsetMaxLength,
 			range.endContainer,
 			range.endOffset,
 		);
@@ -1903,7 +1917,7 @@ export function SpeakingTranscriptPanel({
 						>
 							<Loader2
 								aria-hidden="true"
-								className="size-3.5 animate-spin text-primary"
+								className="size-3.5 animate-spin text-primary motion-reduce:animate-none"
 							/>
 							<span>
 								Đã có transcript. Đang phân tích lỗi ngữ pháp và gợi ý mở rộng
@@ -2066,6 +2080,7 @@ export function SpeakingTranscriptPanel({
 															variant="outline"
 															size="sm"
 															disabled={mutating}
+															aria-label={`Thử lại phân tích File ${section.ordinal}: ${section.media.name}`}
 															className="h-7 shrink-0 px-2 text-xs"
 															onClick={() => void runTrigger("full")}
 														>

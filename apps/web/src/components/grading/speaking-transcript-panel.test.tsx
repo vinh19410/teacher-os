@@ -184,6 +184,12 @@ describe("SpeakingTranscriptPanel", () => {
 		});
 		expect(screen.getByTestId("speaking-transcript-body")).toBeTruthy();
 		expect(screen.getByTestId("speaking-transcript-copy-btn")).toBeTruthy();
+		const analyzingSpinner = screen
+			.getByTestId("speaking-transcript-loading")
+			.querySelector("svg");
+		expect(analyzingSpinner?.getAttribute("class")).toContain(
+			"motion-reduce:animate-none",
+		);
 		expect(
 			(
 				screen.getByTestId(
@@ -962,7 +968,112 @@ describe("SpeakingTranscriptPanel — multi-file", () => {
 		expect(
 			screen.getByTestId("speaking-transcript-status-badge").textContent,
 		).toContain("Đã phân tích (1/3 file)");
-		fireEvent.click(screen.getByTestId("speaking-transcript-retry-failed-btn"));
+		const localRetryBtn = screen.getByRole("button", {
+			name: "Thử lại phân tích File 3: part3-discussion.m4a",
+		});
+		expect(localRetryBtn).toBeTruthy();
+		fireEvent.click(localRetryBtn);
 		expect(onTriggerAnalysis).toHaveBeenCalledWith("full");
+
+		fireEvent.click(screen.getByTestId("speaking-transcript-retry-failed-btn"));
+		expect(onTriggerAnalysis).toHaveBeenCalledTimes(2);
+		expect(onTriggerAnalysis).toHaveBeenLastCalledWith("full");
+	});
+
+	test("bôi đen tới cuối dòng trong File 1 (endContainer là element cha, boundary === null) vẫn giữ đúng span trong File 1 không báo lỗi xuyên file", async () => {
+		const media2 = media3.slice(0, 2).map((item, idx) => ({
+			...item,
+			position: idx,
+			size: 512 * 1024,
+		}));
+		const transcriptText =
+			"[File 1]\nHello world from file one.\n\n[File 2]\nSecond file starts here.";
+		const onSaveChanges = vi.fn().mockResolvedValue(undefined);
+
+		render(
+			<SpeakingTranscriptPanel
+				attemptId="att-multi-boundary"
+				mediaItems={media2}
+				analysis={buildView({
+					transcript: transcriptText,
+					wordCount: 9,
+					grammarIssues: [],
+					ideaSuggestions: [],
+				})}
+				readOnly={false}
+				feedbackLength={0}
+				onTriggerAnalysis={vi.fn().mockResolvedValue(undefined)}
+				onSaveChanges={onSaveChanges}
+				onInsertFeedback={vi.fn()}
+			/>,
+		);
+
+		const sections = screen.getAllByTestId("speaking-transcript-file-section");
+		expect(sections).toHaveLength(2);
+		const section1 = sections[0]!;
+		const f1Span = section1.querySelector("[data-start]")!;
+		const f1TextNode = f1Span.firstChild!;
+		const f1Wrapper = f1Span.parentElement!;
+		const body = screen.getByTestId("speaking-transcript-body");
+
+		// Case 1: triple-click / kéo hết dòng khiến endContainer là wrapper <div> bao ngoài đoạn File 1 (boundary === null)
+		vi.spyOn(window, "getSelection").mockReturnValue({
+			rangeCount: 1,
+			isCollapsed: false,
+			getRangeAt: () =>
+				({
+					startContainer: f1TextNode,
+					startOffset: 0,
+					endContainer: f1Wrapper,
+					endOffset: f1Wrapper.childNodes.length,
+				}) as unknown as Range,
+			removeAllRanges: vi.fn(),
+		} as unknown as Selection);
+		fireEvent.mouseUp(body);
+
+		expect(screen.queryByRole("alert")).toBeNull();
+		const addBtn = screen.getByTestId(
+			"speaking-transcript-add-highlight-btn",
+		) as HTMLButtonElement;
+		expect(addBtn.disabled).toBe(false);
+		const selBar = screen.getByTestId("speaking-transcript-selection-bar");
+		expect(selBar.textContent).toContain("Hello world from file one.");
+		expect(selBar.textContent).not.toContain("Second file");
+
+		// Case 2: endContainer là chính phần tử section1 tại cuối childNodes (boundary === null)
+		vi.spyOn(window, "getSelection").mockReturnValue({
+			rangeCount: 1,
+			isCollapsed: false,
+			getRangeAt: () =>
+				({
+					startContainer: f1TextNode,
+					startOffset: 0,
+					endContainer: section1,
+					endOffset: section1.childNodes.length,
+				}) as unknown as Range,
+			removeAllRanges: vi.fn(),
+		} as unknown as Selection);
+		fireEvent.mouseUp(body);
+
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(addBtn.disabled).toBe(false);
+		expect(selBar.textContent).toContain("Hello world from file one.");
+
+		fireEvent.click(addBtn);
+		const form = screen.getByTestId("speaking-transcript-highlight-form");
+		fireEvent.change(within(form).getByLabelText(/Cách sửa/), {
+			target: { value: "Hello everyone from file one." },
+		});
+		fireEvent.click(screen.getByTestId("speaking-transcript-form-save-btn"));
+		await vi.waitFor(() => {
+			expect(onSaveChanges).toHaveBeenCalledTimes(1);
+		});
+		const expectedStart = transcriptText.indexOf("Hello world from file one.");
+		expect(onSaveChanges.mock.calls[0]?.[0]?.grammarIssues?.[0]).toMatchObject({
+			quote: "Hello world from file one.",
+			start: expectedStart,
+			end: expectedStart + "Hello world from file one.".length,
+			source: "teacher",
+		});
 	});
 });
