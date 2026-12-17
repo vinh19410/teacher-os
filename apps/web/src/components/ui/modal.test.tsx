@@ -222,7 +222,12 @@ describe("Modal", () => {
 
 	it("gỡ modal con khỏi openModalStack đồng bộ ngay khi đóng bất đồng bộ ngoài act() để Escape đóng được modal cha", async () => {
 		const onCloseParent = vi.fn();
-		let resolveClose: (() => void) | undefined;
+		const closeRef: { current: (() => void) | undefined } = {
+			current: undefined,
+		};
+		const resetClose = () => {
+			closeRef.current = undefined;
+		};
 
 		function Harness() {
 			const [childOpen, setChildOpen] = useState(false);
@@ -245,7 +250,7 @@ describe("Modal", () => {
 							onClick={() => {
 								setSaving(true);
 								void new Promise<void>((resolve) => {
-									resolveClose = resolve;
+									closeRef.current = resolve;
 								}).then(() => {
 									setSaving(false);
 									setChildOpen(false);
@@ -263,7 +268,7 @@ describe("Modal", () => {
 
 		for (let cycle = 0; cycle < 10; cycle += 1) {
 			onCloseParent.mockClear();
-			resolveClose = undefined;
+			resetClose();
 			fireEvent.click(screen.getByRole("button", { name: "Mở modal con" }));
 			expect(screen.getByRole("dialog", { name: "Modal con" })).not.toBeNull();
 
@@ -272,7 +277,8 @@ describe("Modal", () => {
 			expect(screen.getByRole("dialog", { name: "Modal con" })).not.toBeNull();
 			expect(onCloseParent).toHaveBeenCalledTimes(0);
 
-			resolveClose?.();
+			expect(closeRef.current).toBeTypeOf("function");
+			closeRef.current?.();
 			let escapeFired = false;
 			await waitFor(() => {
 				expect(screen.queryByRole("dialog", { name: "Modal con" })).toBeNull();
@@ -288,7 +294,12 @@ describe("Modal", () => {
 
 	it("gỡ modal con khỏi openModalStack đồng bộ khi unmount trực tiếp bất đồng bộ ngoài act() để Escape đóng được modal cha", async () => {
 		const onCloseParent = vi.fn();
-		let resolveClose: (() => void) | undefined;
+		const closeRef: { current: (() => void) | undefined } = {
+			current: undefined,
+		};
+		const resetClose = () => {
+			closeRef.current = undefined;
+		};
 
 		function Harness() {
 			const [childOpen, setChildOpen] = useState(false);
@@ -306,7 +317,7 @@ describe("Modal", () => {
 								type="button"
 								onClick={() => {
 									void new Promise<void>((resolve) => {
-										resolveClose = resolve;
+										closeRef.current = resolve;
 									}).then(() => {
 										setChildOpen(false);
 									});
@@ -324,12 +335,13 @@ describe("Modal", () => {
 
 		for (let cycle = 0; cycle < 10; cycle += 1) {
 			onCloseParent.mockClear();
-			resolveClose = undefined;
+			resetClose();
 			fireEvent.click(screen.getByRole("button", { name: "Mở modal con" }));
 			expect(screen.getByRole("dialog", { name: "Modal con" })).not.toBeNull();
 
 			fireEvent.click(screen.getByRole("button", { name: "Đóng và unmount" }));
-			resolveClose?.();
+			expect(closeRef.current).toBeTypeOf("function");
+			closeRef.current?.();
 			let escapeFired = false;
 			await waitFor(() => {
 				expect(screen.queryByRole("dialog", { name: "Modal con" })).toBeNull();
