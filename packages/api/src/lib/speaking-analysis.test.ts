@@ -1,7 +1,13 @@
 import { describe, expect, test } from "vitest";
 import {
 	isSpeakingAnalysisRetryableError,
+	QUIZ_MEDIA_MAX_BYTES,
+	quizAttemptMediaItemSchema,
+	quizAttemptSummarySchema,
+	quizMediaItemDeleteResponseSchema,
+	quizMediaItemUploadResponseSchema,
 	SPEAKING_ANALYSIS_ERROR_CODES,
+	SPEAKING_AUDIO_MAX_BYTES,
 	SPEAKING_CORRECTION_MAX,
 	SPEAKING_EXPLANATION_MAX,
 	SPEAKING_GRAMMAR_ISSUES_MAX,
@@ -10,12 +16,22 @@ import {
 	SPEAKING_IDEA_SUGGESTION_MAX,
 	SPEAKING_IDEA_SUGGESTIONS_MAX,
 	SPEAKING_IDEA_TITLE_MAX,
+	SPEAKING_MEDIA_MAX_FILES,
 	SPEAKING_QUOTE_MAX,
+	SPEAKING_STT_MAX_BYTES,
+	SPEAKING_TRANSCRIPT_MAX,
+	SPEAKING_VIDEO_INPUT_MAX_BYTES,
+	SPEAKING_VIDEO_WEBAUDIO_FALLBACK_MAX_BYTES,
 	type SpeakingGrammarIssue,
 	type SpeakingIdeaSuggestion,
+	STUDENT_MEDIA_ERROR_CODES,
 	speakingAnalysisPatchInputSchema,
+	speakingAnalysisSkippedFileSchema,
 	speakingGrammarIssueSchema,
 	speakingIdeaSuggestionSchema,
+	speakingTranscriptAnalysisViewSchema,
+	studentQuizDetailSchema,
+	teacherSubmissionSchema,
 } from "../contracts";
 import {
 	formatSpeakingGrammarFeedback,
@@ -676,5 +692,106 @@ describe("speaking-analysis pure helpers & contracts", () => {
 				),
 			}).success,
 		).toBe(false);
+	});
+
+	test("speaking multi-upload constants & wire contracts match reconciled-decisions", () => {
+		expect(SPEAKING_MEDIA_MAX_FILES).toBe(10);
+		expect(SPEAKING_AUDIO_MAX_BYTES).toBe(50 * 1024 * 1024);
+		expect(SPEAKING_STT_MAX_BYTES).toBe(25 * 1024 * 1024);
+		expect(SPEAKING_VIDEO_INPUT_MAX_BYTES).toBe(200 * 1024 * 1024);
+		expect(SPEAKING_VIDEO_WEBAUDIO_FALLBACK_MAX_BYTES).toBe(100 * 1024 * 1024);
+		expect(QUIZ_MEDIA_MAX_BYTES).toBe(50 * 1024 * 1024);
+		expect(SPEAKING_TRANSCRIPT_MAX).toBe(40_000);
+		expect(STUDENT_MEDIA_ERROR_CODES).toEqual({
+			ATTEMPT_SUBMITTED: "ATTEMPT_SUBMITTED",
+			MEDIA_CONFLICT: "MEDIA_CONFLICT",
+			MEDIA_LIMIT_EXCEEDED: "MEDIA_LIMIT_EXCEEDED",
+			MEDIA_REQUIRED: "MEDIA_REQUIRED",
+		});
+
+		const item = {
+			id: "m-1",
+			position: 1,
+			name: "part1.mp3",
+			type: "audio/mpeg",
+			size: 1024,
+			uploadedAt: "2026-12-17T00:00:00.000Z",
+		};
+		expect(quizAttemptMediaItemSchema.safeParse(item).success).toBe(true);
+		expect(
+			quizAttemptMediaItemSchema.safeParse({ ...item, position: 0 }).success,
+		).toBe(false);
+
+		expect(
+			quizMediaItemUploadResponseSchema.safeParse({
+				item,
+				media: {
+					name: item.name,
+					type: item.type,
+					size: item.size,
+					uploadedAt: item.uploadedAt,
+				},
+				count: 1,
+			}).success,
+		).toBe(true);
+		expect(
+			quizMediaItemDeleteResponseSchema.safeParse({
+				ok: true,
+				media: null,
+				count: 0,
+			}).success,
+		).toBe(true);
+
+		const skipped = {
+			mediaId: "m-2",
+			position: 3,
+			ordinal: 2,
+			name: "big.wav",
+			size: 35 * 1024 * 1024,
+			reason: "media_too_large" as const,
+		};
+		expect(speakingAnalysisSkippedFileSchema.safeParse(skipped).success).toBe(
+			true,
+		);
+		expect(
+			speakingAnalysisSkippedFileSchema.safeParse({
+				mediaId: "m-2",
+				position: 3,
+				name: "big.wav",
+				size: 100,
+				reason: "media_too_large",
+			}).success,
+		).toBe(false);
+
+		const viewOk = speakingTranscriptAnalysisViewSchema.safeParse({
+			status: "ready",
+			transcript: "[File 1]\nHello",
+			wordCount: 1,
+			grammarIssues: [],
+			ideaSuggestions: [],
+			errorCode: null,
+			startedAt: "2026-12-17T00:00:00.000Z",
+			completedAt: "2026-12-17T00:00:05.000Z",
+			updatedAt: "2026-12-17T00:00:05.000Z",
+			skippedFiles: [skipped],
+		});
+		expect(viewOk.success).toBe(true);
+
+		// Confirm optional mediaItems accepted on all DTOs
+		expect(
+			studentQuizDetailSchema.shape.attempt.safeParse({
+				id: "att-1",
+				status: "in_progress",
+				answers: {},
+				media: null,
+				mediaItems: [item],
+			}).success,
+		).toBe(true);
+		expect(
+			quizAttemptSummarySchema.shape.mediaItems.safeParse([item]).success,
+		).toBe(true);
+		expect(
+			teacherSubmissionSchema.shape.mediaItems.safeParse([item]).success,
+		).toBe(true);
 	});
 });

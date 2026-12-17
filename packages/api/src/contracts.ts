@@ -3712,12 +3712,26 @@ export type QuizEssayPatch = z.infer<typeof quizEssayPatchSchema>;
 export const QUIZ_MEDIA_MAX_BYTES = 50 * 1024 * 1024;
 export const QUIZ_MEDIA_NAME_MAX = 200;
 
-/** Trần file audio Speaking (đầu vào, sau tách, upload PUT /media, OpenAI STT — 25 MB). */
-export const SPEAKING_AUDIO_MAX_BYTES = 25 * 1024 * 1024;
+/** Tổng số file bài nói Speaking tối đa cho mỗi attempt. */
+export const SPEAKING_MEDIA_MAX_FILES = 10;
+/** Trần file audio Speaking (đầu vào client, sau tách video, và upload POST/PUT /media — 50 MB). */
+export const SPEAKING_AUDIO_MAX_BYTES = 50 * 1024 * 1024;
+/** Trần cứng OpenAI Audio Transcriptions (/v1/audio/transcriptions) & guard RAM Workers (25 MB). */
+export const SPEAKING_STT_MAX_BYTES = 25 * 1024 * 1024;
 /** Trần file video Speaking đầu vào trên trình duyệt học viên (200 MB). */
 export const SPEAKING_VIDEO_INPUT_MAX_BYTES = 200 * 1024 * 1024;
 /** Trần file video cho nhánh fallback Web Audio decode trên trình duyệt (100 MB). */
 export const SPEAKING_VIDEO_WEBAUDIO_FALLBACK_MAX_BYTES = 100 * 1024 * 1024;
+
+/** Mã lỗi chuẩn cho luồng upload/xoá/nộp bài nói Speaking của học viên. */
+export const STUDENT_MEDIA_ERROR_CODES = {
+	ATTEMPT_SUBMITTED: "ATTEMPT_SUBMITTED",
+	MEDIA_CONFLICT: "MEDIA_CONFLICT",
+	MEDIA_LIMIT_EXCEEDED: "MEDIA_LIMIT_EXCEEDED",
+	MEDIA_REQUIRED: "MEDIA_REQUIRED",
+} as const;
+export type StudentMediaErrorCode =
+	(typeof STUDENT_MEDIA_ERROR_CODES)[keyof typeof STUDENT_MEDIA_ERROR_CODES];
 
 /** Allowlist MIME bài nói → nhãn định dạng hiển thị. Server chỉ nhận
  * Content-Type trong map này; client chuẩn hoá theo đuôi file trước khi gửi
@@ -3748,6 +3762,46 @@ export const quizAttemptMediaSchema = z
 	})
 	.strict();
 export type QuizAttemptMedia = z.infer<typeof quizAttemptMediaSchema>;
+
+/** Phần tử bài nói Speaking có định danh & thứ tự ổn định (multi-upload). */
+export const quizAttemptMediaItemSchema = z
+	.object({
+		id: z.string(),
+		position: z.number().int().min(1),
+		name: z.string(),
+		type: z.string(),
+		size: z.number().int().min(0),
+		/** ISO datetime. */
+		uploadedAt: z.string(),
+	})
+	.strict();
+export type QuizAttemptMediaItem = z.infer<typeof quizAttemptMediaItemSchema>;
+
+/** Response 201 của POST /api/student/attempts/:attemptId/media. */
+export const quizMediaItemUploadResponseSchema = z
+	.object({
+		item: quizAttemptMediaItemSchema,
+		/** Mirror file đầu tiên (giữ đồng bộ cache/legacy consumers). */
+		media: quizAttemptMediaSchema,
+		count: z.number().int().min(1).max(SPEAKING_MEDIA_MAX_FILES),
+	})
+	.strict();
+export type QuizMediaItemUploadResponse = z.infer<
+	typeof quizMediaItemUploadResponseSchema
+>;
+
+/** Response 200 của DELETE /api/student/attempts/:attemptId/media/:mediaId. */
+export const quizMediaItemDeleteResponseSchema = z
+	.object({
+		ok: z.literal(true),
+		/** Mirror file đầu tiên còn lại, hoặc null nếu đã xoá hết. */
+		media: quizAttemptMediaSchema.nullable(),
+		count: z.number().int().min(0).max(SPEAKING_MEDIA_MAX_FILES),
+	})
+	.strict();
+export type QuizMediaItemDeleteResponse = z.infer<
+	typeof quizMediaItemDeleteResponseSchema
+>;
 
 /** Nhận xét giáo viên cho bài Writing/Speaking — plain text. */
 export const QUIZ_FEEDBACK_MAX = 5000;
@@ -4192,7 +4246,7 @@ export type SpeakingIdeaCategory = (typeof SPEAKING_IDEA_CATEGORIES)[number];
 export const SPEAKING_ITEM_SOURCES = ["ai", "teacher"] as const;
 export type SpeakingItemSource = (typeof SPEAKING_ITEM_SOURCES)[number];
 
-export const SPEAKING_TRANSCRIPT_MAX = 20_000;
+export const SPEAKING_TRANSCRIPT_MAX = 40_000;
 export const SPEAKING_ANALYSIS_MIN_WORDS_FOR_AI = 15;
 export const SPEAKING_GRAMMAR_ISSUES_AI_MAX = 20;
 export const SPEAKING_GRAMMAR_ISSUES_MAX = 60;
@@ -4260,6 +4314,31 @@ export type SpeakingIdeaSuggestion = z.infer<
 	typeof speakingIdeaSuggestionSchema
 >;
 
+export const SPEAKING_ANALYSIS_SKIPPED_REASONS = [
+	"media_too_large",
+	"unsupported_media",
+	"no_audio_track",
+	"audio_extract_failed",
+	"no_transcript",
+	"failed",
+] as const;
+export type SpeakingAnalysisSkippedReason =
+	(typeof SPEAKING_ANALYSIS_SKIPPED_REASONS)[number];
+
+export const speakingAnalysisSkippedFileSchema = z
+	.object({
+		mediaId: z.string(),
+		position: z.number().int().min(1),
+		ordinal: z.number().int().min(1),
+		name: z.string(),
+		size: z.number().int().min(0),
+		reason: z.enum(SPEAKING_ANALYSIS_SKIPPED_REASONS),
+	})
+	.strict();
+export type SpeakingAnalysisSkippedFile = z.infer<
+	typeof speakingAnalysisSkippedFileSchema
+>;
+
 export const speakingTranscriptAnalysisViewSchema = z
 	.object({
 		status: z.enum(SPEAKING_ANALYSIS_STATUSES),
@@ -4273,6 +4352,7 @@ export const speakingTranscriptAnalysisViewSchema = z
 		startedAt: z.string(),
 		completedAt: z.string().nullable(),
 		updatedAt: z.string(),
+		skippedFiles: z.array(speakingAnalysisSkippedFileSchema).optional(),
 	})
 	.strict();
 export type SpeakingTranscriptAnalysisView = z.infer<
@@ -4386,6 +4466,10 @@ export const teacherSubmissionSchema = z
 		submittedAt: z.string(),
 		essay: z.string().nullable(),
 		media: quizAttemptMediaSchema.nullable(),
+		mediaItems: z
+			.array(quizAttemptMediaItemSchema)
+			.max(SPEAKING_MEDIA_MAX_FILES)
+			.optional(),
 		grade: quizAttemptGradeSchema.nullable(),
 		/** Highlight + ghi chú trên essay (#332) — server luôn gửi; optional
 		 * để bundle mới + server cũ không throw. Speaking luôn `[]`. */
@@ -4656,6 +4740,11 @@ export const studentQuizDetailSchema = z
 				/** File bài nói Speaking đã tải lên (#305) — optional cùng lý
 				 * do với `essay`. */
 				media: quizAttemptMediaSchema.nullable().optional(),
+				/** Danh sách file bài nói Speaking theo thứ tự (opt-in qua `?mediaV=2` hoặc khi `>= 2` file). */
+				mediaItems: z
+					.array(quizAttemptMediaItemSchema)
+					.max(SPEAKING_MEDIA_MAX_FILES)
+					.optional(),
 				/** ISO datetime thời điểm bắt đầu lượt làm bài (server-authored) để neo đồng hồ đếm ngược. */
 				startedAt: z.string().optional(),
 			})
@@ -4722,6 +4811,11 @@ export const quizAttemptSummarySchema = z
 		/** File bài nói đã nộp — null khi đề không phải Speaking hoặc bài
 		 * Speaking cũ nộp trước #305. */
 		media: quizAttemptMediaSchema.nullable().optional(),
+		/** Danh sách file bài nói Speaking đã nộp theo thứ tự (opt-in qua `?mediaV=2` hoặc khi `>= 2` file). */
+		mediaItems: z
+			.array(quizAttemptMediaItemSchema)
+			.max(SPEAKING_MEDIA_MAX_FILES)
+			.optional(),
 		/** Điểm giáo viên chấm (Writing/Speaking). Server CHỈ gửi key khi đã
 		 * chấm — bundle cũ (strict) chỉ lỗi parse ở attempt đã chấm. */
 		grade: quizAttemptGradeSchema.nullable().optional(),

@@ -752,10 +752,12 @@ export function buildApp(deps: AppDeps) {
 	// `secureHeaders` và ghi SAU `await next()` vì `secureHeaders` ghi đè cuối.
 	for (const path of [
 		"/api/student/attempts/:attemptId/media",
+		"/api/student/attempts/:attemptId/media/:mediaId",
 		"/api/student/attempts/:attemptId/feedback-audio",
 		"/api/student/assignments/:assignmentId/audio",
 		"/api/student/practice/:testId/audio",
 		"/api/grading/:attemptId/media",
+		"/api/grading/:attemptId/media/:mediaId",
 		"/api/grading/:attemptId/feedback-audio",
 		"/api/grading/:attemptId/audio",
 		"/api/placement-test/audio/:id",

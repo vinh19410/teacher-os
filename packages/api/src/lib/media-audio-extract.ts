@@ -42,7 +42,7 @@ export interface RandomAccessMediaSource {
 
 export interface ExtractAudioOptions {
 	mimeHint?: string | null;
-	/** Mặc định `SPEAKING_AUDIO_MAX_BYTES` (25 MB). */
+	/** Mặc định `SPEAKING_AUDIO_MAX_BYTES` (50 MB). */
 	maxOutputBytes?: number;
 	/** Trần dung lượng metadata (`moov` / `moof` / `Tracks`), mặc định 8 MB. */
 	maxMetadataBytes?: number;

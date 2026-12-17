@@ -22,6 +22,7 @@ import {
 	classAssignment,
 	classTable,
 	quizAttempt,
+	quizAttemptMedia,
 } from "@teacher-os/db/schema/index";
 import { and, asc, eq } from "drizzle-orm";
 import type { Db } from "../../app";
@@ -97,6 +98,7 @@ interface AttemptForGrading {
 	prompt: string;
 	essay: string;
 	mediaKey: string | null;
+	mediaKeys: string[];
 	hybrid?: boolean;
 }
 
@@ -195,6 +197,26 @@ async function loadAttemptForGrading(
 				.limit(1);
 
 	const gradingScale = gradingScaleForClassType(header?.classType);
+	const attemptMediaRows = await db
+		.select({ mediaKey: quizAttemptMedia.mediaKey })
+		.from(quizAttemptMedia)
+		.where(
+			and(
+				eq(quizAttemptMedia.orgId, base.orgId),
+				eq(quizAttemptMedia.attemptId, attemptId),
+			),
+		)
+		.orderBy(
+			asc(quizAttemptMedia.position),
+			asc(quizAttemptMedia.uploadedAt),
+			asc(quizAttemptMedia.id),
+		);
+	const mediaKeys =
+		attemptMediaRows.length > 0
+			? attemptMediaRows.map((r) => r.mediaKey)
+			: base.mediaKey
+				? [base.mediaKey]
+				: [];
 	const essayTask = header ? essayTaskOf(header) : null;
 	if (essayTask) {
 		return {
@@ -207,6 +229,7 @@ async function loadAttemptForGrading(
 				: essayTask.prompt,
 			essay: base.essay,
 			mediaKey: base.mediaKey,
+			mediaKeys,
 			hybrid: essayTask.hybrid,
 		};
 	}
@@ -220,6 +243,7 @@ async function loadAttemptForGrading(
 		prompt: header?.prompt ?? "",
 		essay: base.essay,
 		mediaKey: base.mediaKey,
+		mediaKeys,
 	};
 }
 
@@ -391,9 +415,41 @@ export async function runAiGrading(
 	// nội dung thật, không phải chuỗi rỗng (code review #478).
 	let transcript: string | undefined;
 	if (attempt.skill === "speaking") {
-		const text = attempt.mediaKey
-			? ((await deps.getTranscriber?.()?.transcribe(attempt.mediaKey)) ?? "")
-			: "";
+		const transcriber = deps.getTranscriber?.();
+		const keys =
+			attempt.mediaKeys.length > 0
+				? attempt.mediaKeys
+				: attempt.mediaKey
+					? [attempt.mediaKey]
+					: [];
+		let text = "";
+		if (transcriber && keys.length > 0) {
+			if (keys.length === 1) {
+				const onlyKey = keys[0];
+				if (onlyKey) {
+					try {
+						text = await transcriber.transcribe(onlyKey);
+					} catch {
+						text = "";
+					}
+				}
+			} else {
+				const blocks: string[] = [];
+				for (let i = 0; i < keys.length; i += 1) {
+					const key = keys[i];
+					if (!key) continue;
+					try {
+						const part = (await transcriber.transcribe(key)).trim();
+						if (part.length > 0) {
+							blocks.push(`[File ${i + 1}]\n${part}`);
+						}
+					} catch {
+						// Cô lập lỗi per-file để không đánh rớt các file còn lại.
+					}
+				}
+				text = blocks.join("\n\n");
+			}
+		}
 		if (text.length === 0) {
 			await casDraftFromProcessing(db, attemptId, {
 				status: "manual_pending",

@@ -41,6 +41,13 @@ import { and, asc, count, desc, eq, inArray, type SQL, sql } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { type Context, Hono } from "hono";
 import type { Db } from "../app";
+import {
+	type AttemptMediaRow,
+	loadAttemptMediaList,
+	shouldSerializeMediaItems,
+	toQuizAttemptMediaFromRow,
+	toQuizAttemptMediaItem,
+} from "../lib/attempt-media";
 import { syncLibraryTestsToOrg } from "../lib/library-test-sync";
 import { toQuizAttemptMedia } from "../lib/media-response";
 import {
@@ -364,6 +371,10 @@ function toPracticeQuizDetail(
 	loaded: PracticeTestWithParts,
 	questions: AssignmentQuestion[],
 	attempt: typeof quizAttempt.$inferSelect | null,
+	speakingMedia?: {
+		rows: AttemptMediaRow[];
+		includeMediaItems: boolean;
+	},
 ): StudentQuizDetail {
 	const header = loaded.parts[0]?.prompt;
 	const effectiveDefaults = {
@@ -448,7 +459,13 @@ function toPracticeQuizDetail(
 					status: attempt.status as "in_progress" | "submitted",
 					answers: parseQuizAnswers(attempt.answers),
 					essay: attempt.essay,
-					media: toQuizAttemptMedia(attempt),
+					media:
+						isSpeaking && speakingMedia?.rows[0]
+							? toQuizAttemptMediaFromRow(speakingMedia.rows[0])
+							: toQuizAttemptMedia(attempt),
+					...(isSpeaking && speakingMedia?.includeMediaItems
+						? { mediaItems: speakingMedia.rows.map(toQuizAttemptMediaItem) }
+						: {}),
 					startedAt: attempt.startedAt.toISOString(),
 				}
 			: null,
@@ -802,7 +819,19 @@ export function studentPracticeRoutes(deps: PracticeRouteDeps) {
 		const questions = attempt
 			? parseQuizQuestions(attempt.questionsSnapshot, attempt.id)
 			: buildMergedQuestions(loaded.parts, testId);
-		const detail = toPracticeQuizDetail(loaded, questions, attempt ?? null);
+		const speakingMediaRows =
+			attempt && loaded.test.skill === "speaking"
+				? await loadAttemptMediaList(db, orgId, attempt)
+				: [];
+		const includeMediaItems = shouldSerializeMediaItems(
+			loaded.test.skill,
+			c.req.query("mediaV"),
+			speakingMediaRows.length,
+		);
+		const detail = toPracticeQuizDetail(loaded, questions, attempt ?? null, {
+			rows: speakingMediaRows,
+			includeMediaItems,
+		});
 		const verified = assertValidDetail(detail);
 		if (!verified) {
 			// Snapshot/đề hỏng không bao giờ xuống wire dưới shape sai — cùng
