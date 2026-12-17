@@ -1093,7 +1093,10 @@ describe("/attendance paused class sessions (#694)", () => {
 			),
 		);
 		await waitFor(() => expect(getCalls).toBeGreaterThanOrEqual(2));
-		expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["kernel"] });
+		expect(invalidateSpy).toHaveBeenCalledWith({
+			queryKey: ["kernel"],
+			exact: true,
+		});
 	});
 });
 

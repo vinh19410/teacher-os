@@ -92,7 +92,7 @@ export function usePaidAmountWatch(
 		void queryClient.invalidateQueries({
 			queryKey: invoiceTransactionsQueryKey(invoiceId),
 		});
-		void queryClient.invalidateQueries({ queryKey: ["kernel"] });
+		void queryClient.invalidateQueries({ queryKey: ["kernel"], exact: true });
 	};
 	useEffect(() => {
 		if (invoiceId === null || paidAmount === undefined) return;
@@ -289,7 +289,7 @@ export function UnmatchedTransactions({
 		void queryClient.invalidateQueries({
 			queryKey: unmatchedTransactionsQueryKey,
 		});
-		void queryClient.invalidateQueries({ queryKey: ["kernel"] });
+		void queryClient.invalidateQueries({ queryKey: ["kernel"], exact: true });
 	};
 
 	const runReconcile = async () => {
