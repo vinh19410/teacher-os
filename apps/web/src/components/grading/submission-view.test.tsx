@@ -9,18 +9,32 @@ afterEach(() => {
 	cleanup();
 });
 
-// Player dùng URL.createObjectURL (không có ở node) — mock kèm nút có thể focus để kiểm key 4-tuple & focus preservation.
+// Player dùng URL.createObjectURL (không có ở node) — mock kèm nút có thể focus để kiểm key 4/5-tuple, mediaId & focus preservation.
 vi.mock("./submission-media-player", () => ({
 	SubmissionMediaPlayer: ({
 		media,
+		mediaId,
+		cachedUrl,
+		playButtonAriaLabel,
 	}: {
 		media: { name: string; type: string; size: number; uploadedAt: string };
+		attemptId?: string;
+		mediaId?: string;
+		cachedUrl?: string | null;
+		onUrlLoaded?: (url: string) => void;
+		playButtonAriaLabel?: string;
 	}) => (
 		<div
 			data-testid="media-player"
 			data-key={`${media.uploadedAt}:${media.type}:${media.size}:${media.name}`}
+			data-media-id={mediaId ?? ""}
+			data-cached-url={cachedUrl ?? ""}
 		>
-			<button type="button" data-testid="media-player-play-btn">
+			<button
+				type="button"
+				data-testid="media-player-play-btn"
+				aria-label={playButtonAriaLabel}
+			>
 				{media.type.startsWith("video/") ? "Xem bài nói" : "Nghe bài nói"}
 			</button>
 		</div>
@@ -511,5 +525,220 @@ describe("SubmissionView (#319)", () => {
 		const playBtnAfter = screen.getByTestId("media-player-play-btn");
 		expect(playBtnAfter).not.toBe(playBtnBefore);
 		expect(document.activeElement).toBe(playBtnAfter);
+	});
+});
+
+describe("SubmissionView — Speaking multi-file Sticky Audio Dock", () => {
+	const multiMediaItems = [
+		{
+			id: "qam-1",
+			position: 0,
+			name: "part1-intro.mp3",
+			type: "audio/mpeg",
+			size: 512 * 1024,
+			uploadedAt: "2026-12-17T08:00:00.000Z",
+		},
+		{
+			id: "qam-2",
+			position: 1,
+			name: "part2-long.wav",
+			type: "audio/wav",
+			size: 30 * 1024 * 1024,
+			uploadedAt: "2026-12-17T08:01:00.000Z",
+		},
+		{
+			id: "qam-3",
+			position: 2,
+			name: "part3-video.mp4",
+			type: "video/mp4",
+			size: 2 * 1024 * 1024,
+			uploadedAt: "2026-12-17T08:02:00.000Z",
+		},
+	];
+
+	test("render Sticky Audio Dock 2 lớp, tabs File 1..3, chấm warn cho file > 25 MB và chuyển tab mượt không cướp focus #grade-feedback", () => {
+		const playingAudio = document.createElement("audio");
+		Object.defineProperty(playingAudio, "paused", {
+			value: false,
+			configurable: true,
+		});
+		const pauseSpy = vi.fn();
+		playingAudio.pause = pauseSpy;
+		document.body.appendChild(playingAudio);
+
+		const multiSub = buildSubmission({
+			attemptId: "att-multi-dock",
+			skill: "speaking",
+			part: "part2",
+			media: {
+				name: "part1-intro.mp3",
+				type: "audio/mpeg",
+				size: 512 * 1024,
+				uploadedAt: "2026-12-17T08:00:00.000Z",
+			},
+			mediaItems: multiMediaItems,
+		});
+
+		const { rerender } = render(
+			<>
+				<SubmissionView submission={multiSub} />
+				<textarea id="grade-feedback" aria-label="Nhận xét giáo viên" />
+			</>,
+		);
+
+		const summary = screen.getByTestId("submission-media-summary");
+		expect(summary.textContent).toContain("3 file · Tổng 32,5 MB");
+
+		const container = screen.getByTestId("submission-media-container");
+		expect(container.className).toContain("lg:sticky");
+		expect(container.getAttribute("data-media-count")).toBe("3");
+
+		expect(screen.getByTestId("submission-media-switcher")).toBeTruthy();
+		const tabs = screen.getAllByTestId("submission-media-tab");
+		expect(tabs).toHaveLength(3);
+		expect(tabs[0]?.getAttribute("aria-pressed")).toBe("true");
+		expect(tabs[1]?.getAttribute("aria-pressed")).toBe("false");
+		// Tab 2 (> 25 MB) có chấm bg-warn
+		expect(tabs[1]?.querySelector(".bg-warn")).toBeTruthy();
+		expect(tabs[0]?.querySelector(".bg-warn")).toBeNull();
+
+		expect(
+			(screen.getByTestId("submission-media-prev-btn") as HTMLButtonElement)
+				.disabled,
+		).toBe(true);
+		const nextBtn = screen.getByTestId(
+			"submission-media-next-btn",
+		) as HTMLButtonElement;
+		expect(nextBtn.disabled).toBe(false);
+
+		expect(screen.getByTestId("submission-media-meta").textContent).toContain(
+			"File 1/3",
+		);
+		expect(screen.getByTestId("submission-media-meta").textContent).toContain(
+			"part1-intro.mp3",
+		);
+		expect(
+			screen.getByTestId("media-player").getAttribute("data-media-id"),
+		).toBe("qam-1");
+		expect(screen.getByTestId("submission-media-download-btn")).toBeTruthy();
+
+		// Rerender khi giáo viên đang focus #grade-feedback -> không bị cướp focus
+		const feedback = document.getElementById(
+			"grade-feedback",
+		) as HTMLTextAreaElement;
+		feedback.focus();
+		expect(document.activeElement).toBe(feedback);
+
+		rerender(
+			<>
+				<SubmissionView
+					submission={{
+						...multiSub,
+						mediaItems: multiMediaItems,
+					}}
+				/>
+				<textarea id="grade-feedback" aria-label="Nhận xét giáo viên" />
+			</>,
+		);
+		expect(document.activeElement).toBe(feedback);
+
+		// Chuyển sang File 2 (> 25 MB) qua nextBtn -> gọi pauseOtherMediaElements & hiện badge > 25 MB
+		// Khi #grade-feedback đang focus: chuyển tab không cướp focus sang media-player-play-btn
+		fireEvent.click(nextBtn);
+		expect(pauseSpy).toHaveBeenCalledTimes(1);
+		expect(tabs[1]?.getAttribute("aria-pressed")).toBe("true");
+		expect(
+			screen.getByTestId("media-player").getAttribute("data-media-id"),
+		).toBe("qam-2");
+		const metaAfter = screen.getByTestId("submission-media-meta");
+		expect(metaAfter.textContent).toContain("File 2/3");
+		expect(metaAfter.textContent).toContain("part2-long.wav");
+		expect(metaAfter.textContent).toContain("Không có transcript (> 25 MB)");
+		expect(document.activeElement).toBe(feedback);
+
+		// Khi GV chủ động focus nút nextBtn rồi bấm chuyển tab, focus không bị kéo vào media-player-play-btn
+		nextBtn.focus();
+		fireEvent.click(nextBtn);
+		expect(document.activeElement).toBe(nextBtn);
+		fireEvent.click(screen.getByTestId("submission-media-prev-btn"));
+
+		// Toggle mở danh sách đầy đủ bên ngoài sticky dock & bấm Nghe File 3
+		const toggle = screen.getByTestId("submission-media-list-toggle");
+		expect(toggle.getAttribute("aria-expanded")).toBe("false");
+		expect(screen.queryByTestId("submission-media-all-list")).toBeNull();
+
+		fireEvent.click(toggle);
+		expect(toggle.getAttribute("aria-expanded")).toBe("true");
+		const allList = screen.getByTestId("submission-media-all-list");
+		expect(allList.textContent).toContain("part1-intro.mp3");
+		expect(allList.textContent).toContain("part2-long.wav");
+		expect(allList.textContent).toContain("part3-video.mp4");
+
+		fireEvent.click(
+			screen.getByRole("button", { name: "Nghe File 3: part3-video.mp4" }),
+		);
+		expect(
+			screen.getByTestId("media-player").getAttribute("data-media-id"),
+		).toBe("qam-3");
+		expect(
+			screen
+				.getByTestId("submission-media-container")
+				.getAttribute("data-media-kind"),
+		).toBe("video");
+
+		playingAudio.remove();
+	});
+
+	test("hiển thị badge 'Không có transcript (> 25 MB)' khi skippedFiles có reason 'media_too_large' dù size <= 25 MB", () => {
+		const noopAsync = vi.fn(async () => {});
+		render(
+			<SubmissionView
+				submission={buildSubmission({
+					attemptId: "att-skipped-large",
+					skill: "speaking",
+					part: "part2",
+					media: {
+						name: "part1-intro.mp3",
+						type: "audio/mpeg",
+						size: 512 * 1024,
+						uploadedAt: "2026-12-17T08:00:00.000Z",
+					},
+					mediaItems: multiMediaItems,
+				})}
+				speakingTranscript={{
+					attemptId: "att-skipped-large",
+					analysis: {
+						status: "ready",
+						transcript: "[File 3]\nShort video audio.",
+						wordCount: 3,
+						grammarIssues: [],
+						ideaSuggestions: [],
+						skippedFiles: [
+							{
+								mediaId: "qam-1",
+								position: 0,
+								ordinal: 1,
+								name: "part1-intro.mp3",
+								size: 512 * 1024,
+								reason: "media_too_large",
+							},
+						],
+						errorCode: null,
+						transcribeModel: "gpt-4o-transcribe",
+						analysisModel: "gpt-6-luna",
+						startedAt: "2026-12-17T08:05:00.000Z",
+						completedAt: "2026-12-17T08:06:00.000Z",
+						updatedAt: "2026-12-17T08:06:00.000Z",
+					},
+					readOnly: false,
+					onTriggerAnalysis: noopAsync,
+					onSaveChanges: noopAsync,
+				}}
+			/>,
+		);
+
+		expect(screen.getByTestId("submission-media-meta").textContent).toContain(
+			"Không có transcript (> 25 MB)",
+		);
 	});
 });

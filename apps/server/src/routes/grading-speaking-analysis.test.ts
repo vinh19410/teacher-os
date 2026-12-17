@@ -4,6 +4,7 @@ import {
 	SPEAKING_ANALYSIS_ERROR_CODES,
 	SPEAKING_GRAMMAR_ISSUES_MAX,
 	SPEAKING_IDEA_SUGGESTIONS_MAX,
+	SPEAKING_STT_MAX_BYTES,
 	type TeacherSubmission,
 } from "@teacher-os/api/contracts";
 import * as schema from "@teacher-os/db/schema/index";
@@ -11,7 +12,12 @@ import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeEach, describe, expect, test } from "vitest";
-import { buildApp, type Db, type MediaStore } from "../app";
+import {
+	buildApp,
+	type Db,
+	type MediaByteRange,
+	type MediaStore,
+} from "../app";
 import {
 	createFakeSpeakingAnalyzer,
 	FAKE_SPEAKING_TRANSCRIPT,
@@ -47,13 +53,40 @@ function createMemoryMediaStore() {
 			const bytes = new Uint8Array(await new Response(body).arrayBuffer());
 			objects.set(key, { bytes, contentType });
 		},
-		async get(key) {
+		async head(key) {
 			const obj = objects.get(key);
 			if (!obj) return null;
+			return { contentType: obj.contentType, size: obj.bytes.byteLength };
+		},
+		async get(key, range?: MediaByteRange) {
+			const obj = objects.get(key);
+			if (!obj) return null;
+			const validRange =
+				range &&
+				Number.isInteger(range.offset) &&
+				Number.isInteger(range.length) &&
+				range.offset >= 0 &&
+				range.length > 0 &&
+				range.offset < obj.bytes.byteLength
+					? {
+							offset: range.offset,
+							length: Math.min(
+								range.length,
+								obj.bytes.byteLength - range.offset,
+							),
+						}
+					: undefined;
+			const slice = validRange
+				? obj.bytes.subarray(
+						validRange.offset,
+						validRange.offset + validRange.length,
+					)
+				: obj.bytes;
 			return {
-				body: new Response(obj.bytes).body as ReadableStream<Uint8Array>,
+				body: new Response(slice).body as ReadableStream<Uint8Array>,
 				contentType: obj.contentType,
 				size: obj.bytes.byteLength,
+				...(validRange ? { range: validRange } : {}),
 			};
 		},
 		async delete(key) {
@@ -341,9 +374,9 @@ function studentReq(
 
 function teacherReq(
 	app: ReturnType<typeof buildApp>,
-	method: "GET" | "POST" | "PATCH",
+	method: "GET" | "POST" | "PATCH" | "DELETE",
 	path: string,
-	options?: { user?: string; body?: unknown },
+	options?: { user?: string; body?: unknown; headers?: Record<string, string> },
 ) {
 	return app.request(path, {
 		method,
@@ -353,6 +386,7 @@ function teacherReq(
 			...(options?.body !== undefined
 				? { "Content-Type": "application/json" }
 				: {}),
+			...options?.headers,
 		},
 		body:
 			options?.body !== undefined ? JSON.stringify(options.body) : undefined,
@@ -1522,5 +1556,259 @@ describe("Speaking Transcript Analysis API integration", () => {
 		expect(sub.media?.name).toBe("predeploy.m4a");
 		expect(memoryStore.objects.has(preDeployKey)).toBe(false);
 		expect(sub.speakingAnalysis?.status).toBe("ready");
+	});
+
+	test("GET /api/grading/:attemptId/media/:mediaId supports 200, 206 Range, 416, cross-org IDOR 404, CORP same-site & Referrer-Policy no-referrer", async () => {
+		const app = createTestApp();
+		const now = new Date(fakeNowMs);
+		const bytes1 = mp3Bytes(64, 1);
+		const bytes2 = mp3Bytes(96, 8);
+		await putSampleMedia(
+			memoryStore.store,
+			"speaking/att-g-range/1.mp3",
+			bytes1,
+		);
+		await putSampleMedia(
+			memoryStore.store,
+			"speaking/att-g-range/2.mp3",
+			bytes2,
+		);
+		await insertSubmittedSpeakingAttempt("att-g-range", {
+			mediaKey: "speaking/att-g-range/1.mp3",
+			mediaName: "first.mp3",
+			mediaType: "audio/mpeg",
+			mediaSize: bytes1.byteLength,
+		});
+		await db.insert(schema.quizAttemptMedia).values([
+			{
+				id: "gm-1",
+				attemptId: "att-g-range",
+				orgId: "org-1",
+				position: 1,
+				mediaKey: "speaking/att-g-range/1.mp3",
+				mediaName: "first.mp3",
+				mediaType: "audio/mpeg",
+				mediaSize: bytes1.byteLength,
+				uploadedAt: now,
+			},
+			{
+				id: "gm-2",
+				attemptId: "att-g-range",
+				orgId: "org-1",
+				position: 2,
+				mediaKey: "speaking/att-g-range/2.mp3",
+				mediaName: "second.mp3",
+				mediaType: "audio/mpeg",
+				mediaSize: bytes2.byteLength,
+				uploadedAt: now,
+			},
+		]);
+
+		// 200 full
+		const fullRes = await teacherReq(
+			app,
+			"GET",
+			"/api/grading/att-g-range/media/gm-2",
+		);
+		expect(fullRes.status).toBe(200);
+		expect(fullRes.headers.get("cross-origin-resource-policy")).toBe(
+			"same-site",
+		);
+		expect(fullRes.headers.get("referrer-policy")).toBe("no-referrer");
+		expect(fullRes.headers.get("x-content-type-options")).toBe("nosniff");
+		expect(fullRes.headers.get("accept-ranges")).toBe("bytes");
+		expect(new Uint8Array(await fullRes.arrayBuffer())).toEqual(bytes2);
+
+		// 206 Partial Content
+		const partialRes = await teacherReq(
+			app,
+			"GET",
+			"/api/grading/att-g-range/media/gm-2",
+			{ headers: { Range: "bytes=0-9" } },
+		);
+		expect(partialRes.status).toBe(206);
+		expect(partialRes.headers.get("content-range")).toBe(
+			`bytes 0-9/${bytes2.byteLength}`,
+		);
+		expect(partialRes.headers.get("cross-origin-resource-policy")).toBe(
+			"same-site",
+		);
+		expect(partialRes.headers.get("referrer-policy")).toBe("no-referrer");
+		expect(new Uint8Array(await partialRes.arrayBuffer())).toEqual(
+			bytes2.subarray(0, 10),
+		);
+
+		// 416 out of range
+		const oobRes = await teacherReq(
+			app,
+			"GET",
+			"/api/grading/att-g-range/media/gm-1",
+			{ headers: { Range: "bytes=99999-" } },
+		);
+		expect(oobRes.status).toBe(416);
+
+		// Cross-org teacher IDOR -> 404
+		const idorRes = await teacherReq(
+			app,
+			"GET",
+			"/api/grading/att-g-range/media/gm-2",
+			{ user: "other-org" },
+		);
+		expect(idorRes.status).toBe(404);
+	});
+
+	test("GET /api/grading/:attemptId ?mediaV=2 deploy-skew serialization and skippedFiles with ordinal", async () => {
+		const app = createTestApp();
+		const now = new Date(fakeNowMs);
+		const small = mp3Bytes(64, 2);
+		await putSampleMedia(memoryStore.store, "speaking/att-g-one/1.mp3", small);
+		await insertSubmittedSpeakingAttempt("att-g-one", {
+			mediaKey: "speaking/att-g-one/1.mp3",
+			mediaName: "one.mp3",
+			mediaType: "audio/mpeg",
+			mediaSize: small.byteLength,
+		});
+
+		const oneNoV2 = (await (
+			await teacherReq(app, "GET", "/api/grading/att-g-one?autoAnalyze=0")
+		).json()) as TeacherSubmission;
+		expect("mediaItems" in oneNoV2).toBe(false);
+
+		const oneWithV2 = (await (
+			await teacherReq(
+				app,
+				"GET",
+				"/api/grading/att-g-one?autoAnalyze=0&mediaV=2",
+			)
+		).json()) as TeacherSubmission;
+		expect(oneWithV2.mediaItems).toHaveLength(1);
+		expect(oneWithV2.mediaItems?.[0]?.id).toBe("qam_att-g-one");
+
+		// Multi-file với 1 file > 25MB -> luôn serialize mediaItems (không cần ?mediaV=2) và trả skippedFiles kèm ordinal
+		await putSampleMedia(
+			memoryStore.store,
+			"speaking/att-g-multi/1.mp3",
+			small,
+		);
+		await putSampleMedia(
+			memoryStore.store,
+			"speaking/att-g-multi/3.mp3",
+			small,
+		);
+		await insertSubmittedSpeakingAttempt("att-g-multi", {
+			mediaKey: "speaking/att-g-multi/1.mp3",
+			mediaName: "part1.mp3",
+			mediaType: "audio/mpeg",
+			mediaSize: small.byteLength,
+		});
+		const oversized = SPEAKING_STT_MAX_BYTES + 1024;
+		await db.insert(schema.quizAttemptMedia).values([
+			{
+				id: "gmm-1",
+				attemptId: "att-g-multi",
+				orgId: "org-1",
+				position: 1,
+				mediaKey: "speaking/att-g-multi/1.mp3",
+				mediaName: "part1.mp3",
+				mediaType: "audio/mpeg",
+				mediaSize: small.byteLength,
+				uploadedAt: now,
+			},
+			{
+				id: "gmm-2",
+				attemptId: "att-g-multi",
+				orgId: "org-1",
+				position: 2,
+				mediaKey: "speaking/att-g-multi/2-big.mp3",
+				mediaName: "part2-big.mp3",
+				mediaType: "audio/mpeg",
+				mediaSize: oversized,
+				uploadedAt: now,
+			},
+			{
+				id: "gmm-3",
+				attemptId: "att-g-multi",
+				orgId: "org-1",
+				position: 3,
+				mediaKey: "speaking/att-g-multi/3.mp3",
+				mediaName: "part3.mp3",
+				mediaType: "audio/mpeg",
+				mediaSize: small.byteLength,
+				uploadedAt: now,
+			},
+		]);
+
+		await teacherReq(app, "GET", "/api/grading/att-g-multi");
+		await flushBackground();
+		const multiRes = (await (
+			await teacherReq(app, "GET", "/api/grading/att-g-multi")
+		).json()) as TeacherSubmission;
+		expect(multiRes.mediaItems).toHaveLength(3);
+		expect(multiRes.speakingAnalysis?.status).toBe("ready");
+		expect(multiRes.speakingAnalysis?.skippedFiles).toEqual([
+			{
+				mediaId: "gmm-2",
+				position: 2,
+				ordinal: 2,
+				name: "part2-big.mp3",
+				size: oversized,
+				reason: "media_too_large",
+			},
+		]);
+	});
+
+	test("DELETE /api/grading/demo-sample cleans up quiz_attempt_media rows and their R2 objects", async () => {
+		const app = createTestApp();
+		const now = new Date(fakeNowMs);
+		const createRes = await teacherReq(
+			app,
+			"POST",
+			"/api/grading/demo-sample",
+			{ body: {} },
+		);
+		expect(createRes.status).toBe(201);
+		const { attemptId } = (await createRes.json()) as { attemptId: string };
+
+		const k1 = "quiz-media/org-1/demo/f1.mp3";
+		const k2 = "quiz-media/org-1/demo/f2.mp3";
+		await putSampleMedia(memoryStore.store, k1, mp3Bytes(32, 1));
+		await putSampleMedia(memoryStore.store, k2, mp3Bytes(32, 2));
+		await db.insert(schema.quizAttemptMedia).values([
+			{
+				id: "demo-m1",
+				attemptId,
+				orgId: "org-1",
+				position: 1,
+				mediaKey: k1,
+				mediaName: "f1.mp3",
+				mediaType: "audio/mpeg",
+				mediaSize: 32,
+				uploadedAt: now,
+			},
+			{
+				id: "demo-m2",
+				attemptId,
+				orgId: "org-1",
+				position: 2,
+				mediaKey: k2,
+				mediaName: "f2.mp3",
+				mediaType: "audio/mpeg",
+				mediaSize: 32,
+				uploadedAt: now,
+			},
+		]);
+
+		const delRes = await teacherReq(app, "DELETE", "/api/grading/demo-sample");
+		expect(delRes.status).toBe(200);
+		await flushBackground();
+
+		expect(
+			await db
+				.select()
+				.from(schema.quizAttemptMedia)
+				.where(eq(schema.quizAttemptMedia.attemptId, attemptId)),
+		).toHaveLength(0);
+		expect(memoryStore.objects.has(k1)).toBe(false);
+		expect(memoryStore.objects.has(k2)).toBe(false);
 	});
 });

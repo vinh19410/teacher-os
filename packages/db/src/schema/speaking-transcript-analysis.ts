@@ -48,6 +48,8 @@ export const speakingTranscriptAnalysis = sqliteTable(
 		updatedAt: integer("updated_at", { mode: "timestamp_ms" })
 			.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 			.notNull(),
+		/** JSON `SpeakingFileAnalysisProgress` lưu checkpoint STT từng file & danh sách file bỏ qua (> 25 MB / lỗi). */
+		fileResultsJson: text("file_results_json"),
 	},
 	(table) => [
 		index("speaking_transcript_analysis_org_status_idx").on(

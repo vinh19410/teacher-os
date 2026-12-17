@@ -1091,4 +1091,74 @@ describe("DELETE /api/classes/:id/assignments/:assignmentId & snapshot inProgres
 		);
 		expect(res409.status).toBe(409);
 	});
+
+	test("recalling class assignment cleans up all multi-file R2 objects from quiz_attempt_media", async () => {
+		const bgPromises: Promise<unknown>[] = [];
+		const { db, media, recall } = await createTestHarness({
+			runInBackground: (p) => {
+				bgPromises.push(p);
+			},
+		});
+
+		await db.insert(schema.classAssignment).values({
+			id: "ca-spk-multi-recall",
+			orgId: "org-1",
+			classId: "cl-1",
+			promptId: "pr-speaking",
+			title: "Speaking Multi Recall",
+			due: "2026-10-20",
+			note: "",
+		});
+		await db.insert(schema.classAssignmentTarget).values({
+			id: "cat-multi-recall",
+			orgId: "org-1",
+			assignmentId: "ca-spk-multi-recall",
+			studentId: "st-1",
+			submittedAt: null,
+		});
+
+		const keys = [
+			"quiz-media/org-1/att-multi-recall/1.mp3",
+			"quiz-media/org-1/att-multi-recall/2.mp3",
+			"quiz-media/org-1/att-multi-recall/3.mp3",
+		];
+		for (const k of keys) {
+			media.objects.set(k, "audio");
+		}
+		const now = new Date("2026-10-10T02:00:00.000Z");
+		await db.insert(schema.quizAttempt).values({
+			id: "att-multi-recall",
+			orgId: "org-1",
+			assignmentId: "ca-spk-multi-recall",
+			studentId: "st-1",
+			mode: "assignment",
+			status: "in_progress",
+			questionsSnapshot: "[]",
+			mediaKey: keys[0] ?? null,
+		});
+		await db.insert(schema.quizAttemptMedia).values(
+			keys.map((k, idx) => ({
+				id: `rec-m-${idx + 1}`,
+				attemptId: "att-multi-recall",
+				orgId: "org-1",
+				position: idx + 1,
+				mediaKey: k,
+				mediaName: `${idx + 1}.mp3`,
+				mediaType: "audio/mpeg",
+				mediaSize: 5,
+				uploadedAt: now,
+			})),
+		);
+
+		const res = await recall("cl-1", "ca-spk-multi-recall");
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({
+			id: "ca-spk-multi-recall",
+			deletedDraftCount: 1,
+		});
+
+		await Promise.all(bgPromises);
+		expect(media.deletedKeys.sort()).toEqual([...keys].sort());
+		expect(await db.select().from(schema.quizAttemptMedia)).toHaveLength(0);
+	});
 });

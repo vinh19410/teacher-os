@@ -241,11 +241,23 @@ export function buildHighlightSegments(
 	return segments;
 }
 
+function isInsideTranscriptChrome(container: HTMLElement, node: Node): boolean {
+	const el =
+		node.nodeType === Node.ELEMENT_NODE
+			? (node as Element)
+			: node.parentElement;
+	if (!el) return false;
+	const chrome = el.closest('[data-transcript-chrome="true"]');
+	return chrome !== null && container.contains(chrome);
+}
+
 /**
  * Quy đổi một điểm DOM (node + offset của Selection/Range) về offset trong văn
  * bản nguồn. Mỗi đoạn văn bản render với `data-start` và chứa đúng một text
- * node; badge số thứ tự mang `data-at` (offset cuối lỗi) và không được tính
- * vào văn bản. Trả về null khi điểm nằm ngoài `container`.
+ * node; badge số thứ tự mang `data-at` (offset cuối lỗi) và các phần tử
+ * `[data-transcript-chrome="true"]` (header/cảnh báo phân đoạn nhiều file)
+ * không được tính vào văn bản. Trả về null khi điểm nằm ngoài `container`
+ * hoặc nằm trong chrome UI.
  */
 export function domPointToOffset(
 	container: HTMLElement,
@@ -254,16 +266,25 @@ export function domPointToOffset(
 	offset: number,
 ): number | null {
 	if (node !== container && !container.contains(node)) return null;
+	if (isInsideTranscriptChrome(container, node)) return null;
 	if (node.nodeType === Node.TEXT_NODE) {
 		const parent = node.parentElement;
 		const seg = parent?.closest<HTMLElement>("[data-start]");
-		if (seg && container.contains(seg)) {
+		if (
+			seg &&
+			container.contains(seg) &&
+			!isInsideTranscriptChrome(container, seg)
+		) {
 			const start = Number(seg.dataset.start);
 			if (Number.isNaN(start)) return null;
 			return Math.min(start + offset, textLength);
 		}
 		const badge = parent?.closest<HTMLElement>("[data-at]");
-		if (badge && container.contains(badge)) {
+		if (
+			badge &&
+			container.contains(badge) &&
+			!isInsideTranscriptChrome(container, badge)
+		) {
 			const at = Number(badge.dataset.at);
 			return Number.isNaN(at) ? null : at;
 		}
@@ -271,11 +292,12 @@ export function domPointToOffset(
 	}
 	if (node.nodeType !== Node.ELEMENT_NODE) return null;
 	// Điểm giữa các con của một element: lấy đầu đoạn văn bản đầu tiên nằm
-	// tại/sau điểm đó; hết đoạn → cuối văn bản.
+	// tại/sau điểm đó; bỏ qua node trong chrome; hết đoạn → cuối văn bản.
 	const el = node as Element;
 	const boundary = el.childNodes[offset] ?? null;
 	const segments = container.querySelectorAll<HTMLElement>("[data-start]");
 	for (const seg of segments) {
+		if (isInsideTranscriptChrome(container, seg)) continue;
 		const isAfter = boundary
 			? boundary === seg ||
 				boundary.contains(seg) ||

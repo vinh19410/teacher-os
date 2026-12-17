@@ -16,8 +16,14 @@ import {
 	resetServerClockForTests,
 } from "@/lib/attempt-format";
 import {
+	appendQuizDetailMediaItem,
+	fetchAttemptDetail,
+	fetchAttemptSummary,
+	fetchQuizMediaObjectUrl,
 	fetchStudentQuizDetail,
+	isAttemptAwaitingGrade,
 	quizDetailQueryOptions,
+	removeQuizDetailMediaItem,
 	setQuizDetailMedia,
 } from "@/lib/repos/quiz";
 
@@ -337,5 +343,229 @@ describe("repos/quiz — X-Server-Now sync & setQuizDetailMedia cache timestamp"
 		const refreshed = await qc.fetchQuery(quizDetailQueryOptions(source));
 		expect(refreshed.attempt?.answers).toEqual({ "0": "TRUE" });
 		expect(fetchMock).toHaveBeenCalledTimes(2);
+	});
+
+	it("gắn ?mediaV=2 lên fetchStudentQuizDetail, fetchAttemptSummary và fetchAttemptDetail", async () => {
+		const seenUrls: string[] = [];
+		const fetchMock = vi.fn(async (url: string | URL) => {
+			const urlStr = String(url);
+			seenUrls.push(urlStr);
+			if (urlStr.includes("/detail")) {
+				return new Response(
+					JSON.stringify({
+						id: "att-1",
+						assignmentId: "asg-1",
+						title: "Speaking Part 2",
+						status: "submitted",
+						correctCount: 0,
+						wrongCount: 0,
+						skippedCount: 0,
+						totalCount: 0,
+						startedAt: "2026-11-24T10:00:00.000Z",
+						submittedAt: "2026-11-24T10:05:00.000Z",
+						note: "",
+						questions: [],
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			if (urlStr.includes("/attempts/")) {
+				return new Response(
+					JSON.stringify({
+						id: "att-1",
+						assignmentId: "asg-1",
+						title: "Speaking Part 2",
+						status: "submitted",
+						correctCount: 0,
+						wrongCount: 0,
+						skippedCount: 0,
+						totalCount: 0,
+						startedAt: "2026-11-24T10:00:00.000Z",
+						submittedAt: "2026-11-24T10:05:00.000Z",
+						items: [],
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			return new Response(
+				JSON.stringify({
+					assignmentId: "",
+					title: "Practice Speaking",
+					due: "",
+					dueAt: null,
+					timeLimitSeconds: null,
+					skill: "speaking",
+					part: "part2",
+					type: "cue",
+					band: "7.0",
+					intro: "",
+					prompt: "",
+					passage: "",
+					cueTopic: "",
+					cuePoints: "",
+					audioName: "",
+					imageUrl: "",
+					optionBank: [],
+					questions: [],
+					attempt: null,
+				}),
+				{ status: 200, headers: { "Content-Type": "application/json" } },
+			);
+		});
+		vi.stubGlobal("fetch", fetchMock);
+
+		await fetchStudentQuizDetail({ kind: "practice", testId: "p-1" });
+		await fetchStudentQuizDetail({ kind: "assignment", id: "a-1" });
+		await fetchAttemptSummary("att-1");
+		await fetchAttemptDetail("att-1");
+
+		expect(seenUrls[0]).toContain("/api/student/practice/p-1/quiz?mediaV=2");
+		expect(seenUrls[1]).toContain("/api/student/assignments/a-1/quiz?mediaV=2");
+		expect(seenUrls[2]).toContain("/api/student/attempts/att-1?mediaV=2");
+		expect(seenUrls[3]).toContain(
+			"/api/student/attempts/att-1/detail?includeRefs=1&mediaV=2",
+		);
+	});
+
+	it("appendQuizDetailMediaItem & removeQuizDetailMediaItem cập nhật mediaItems/media và bảo toàn dataUpdatedAt", async () => {
+		const qc = new QueryClient();
+		const source = { kind: "practice" as const, testId: "speak-multi" };
+		const { queryKey } = quizDetailQueryOptions(source);
+		const initialUpdatedAt = 1_700_000_000_000;
+		const initialDetail: StudentQuizDetail = {
+			assignmentId: "",
+			title: "Speaking Part 2",
+			due: "",
+			dueAt: null,
+			timeLimitSeconds: 600,
+			skill: "speaking",
+			part: "part2",
+			type: "cue",
+			band: "7.0",
+			intro: "",
+			prompt: "",
+			passage: "",
+			cueTopic: "",
+			cuePoints: "",
+			audioName: "",
+			imageUrl: "",
+			optionBank: [],
+			questions: [],
+			attempt: {
+				id: "att-speak-multi",
+				status: "in_progress",
+				answers: {},
+				media: null,
+				mediaItems: [],
+				startedAt: "2026-11-24T10:00:00.000Z",
+			},
+		};
+		qc.setQueryData(queryKey, initialDetail, { updatedAt: initialUpdatedAt });
+
+		const item1 = {
+			id: "qam-1",
+			position: 0,
+			name: "p1.mp3",
+			type: "audio/mpeg",
+			size: 10_000,
+			uploadedAt: "2026-11-24T10:01:00.000Z",
+		};
+		const item2 = {
+			id: "qam-2",
+			position: 1,
+			name: "p2.mp3",
+			type: "audio/mpeg",
+			size: 20_000,
+			uploadedAt: "2026-11-24T10:02:00.000Z",
+		};
+
+		await appendQuizDetailMediaItem(qc, source, item2, {
+			name: item2.name,
+			type: item2.type,
+			size: item2.size,
+			uploadedAt: item2.uploadedAt,
+		});
+		await appendQuizDetailMediaItem(qc, source, item1, {
+			name: item1.name,
+			type: item1.type,
+			size: item1.size,
+			uploadedAt: item1.uploadedAt,
+		});
+
+		let state = qc.getQueryState<StudentQuizDetail>(queryKey);
+		expect(state?.data?.attempt?.mediaItems?.map((m) => m.id)).toEqual([
+			"qam-1",
+			"qam-2",
+		]);
+		expect(state?.dataUpdatedAt).toBe(initialUpdatedAt);
+
+		await removeQuizDetailMediaItem(qc, source, "qam-1", {
+			name: item2.name,
+			type: item2.type,
+			size: item2.size,
+			uploadedAt: item2.uploadedAt,
+		});
+		state = qc.getQueryState<StudentQuizDetail>(queryKey);
+		expect(state?.data?.attempt?.mediaItems?.map((m) => m.id)).toEqual([
+			"qam-2",
+		]);
+		expect(state?.data?.attempt?.media?.name).toBe("p2.mp3");
+		expect(state?.dataUpdatedAt).toBe(initialUpdatedAt);
+	});
+
+	it("fetchQuizMediaObjectUrl hỗ trợ { mediaId, signal } và legacy AbortSignal", async () => {
+		const createSpy = vi
+			.spyOn(URL, "createObjectURL")
+			.mockReturnValue("blob:http://localhost/student-media-1");
+		const seenUrls: string[] = [];
+		const fetchMock = vi.fn(async (url: string | URL) => {
+			seenUrls.push(String(url));
+			return new Response(new Uint8Array([1, 2, 3]), {
+				status: 200,
+				headers: { "Content-Type": "audio/mpeg" },
+			});
+		});
+		vi.stubGlobal("fetch", fetchMock);
+
+		const ctrl = new AbortController();
+		const url1 = await fetchQuizMediaObjectUrl("att-1", {
+			mediaId: "qam/1",
+			signal: ctrl.signal,
+		});
+		const url2 = await fetchQuizMediaObjectUrl("att-1", ctrl.signal);
+
+		expect(url1).toBe("blob:http://localhost/student-media-1");
+		expect(url2).toBe("blob:http://localhost/student-media-1");
+		expect(seenUrls[0]).toContain("/api/student/attempts/att-1/media/qam%2F1");
+		expect(seenUrls[1]).toMatch(/\/api\/student\/attempts\/att-1\/media$/);
+		createSpy.mockRestore();
+	});
+
+	it("isAttemptAwaitingGrade trả true khi attempt có mediaItems không rỗng", () => {
+		expect(
+			isAttemptAwaitingGrade({
+				grade: null,
+				essay: null,
+				media: null,
+				mediaItems: [
+					{
+						id: "qam-1",
+						position: 0,
+						name: "a.mp3",
+						type: "audio/mpeg",
+						size: 1000,
+						uploadedAt: "2026-11-24T10:00:00.000Z",
+					},
+				],
+			}),
+		).toBe(true);
+		expect(
+			isAttemptAwaitingGrade({
+				grade: null,
+				essay: null,
+				media: null,
+				mediaItems: [],
+			}),
+		).toBe(false);
 	});
 });

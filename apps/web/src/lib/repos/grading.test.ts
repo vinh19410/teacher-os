@@ -72,7 +72,9 @@ describe("grading repo (#319)", () => {
 		);
 		const data = await fetchSubmission("att 1", BASE);
 		stub.restore();
-		expect(stub.url()).toBe(`${BASE}/api/grading/att%201?v=2&includeRefs=1`);
+		expect(stub.url()).toBe(
+			`${BASE}/api/grading/att%201?v=2&includeRefs=1&mediaV=2`,
+		);
 		expect(stub.init()?.credentials).toBe("include");
 		expect(data.title).toBe("Writing Task 2");
 		expect(data.student.name).toBe("Minh Tran");
@@ -198,6 +200,54 @@ describe("grading repo (#319)", () => {
 			fetchSubmissionMediaObjectUrl("att-1", undefined, BASE),
 		).rejects.toBeInstanceOf(HttpError);
 		stub.restore();
+	});
+
+	test("fetchSubmissionMediaObjectUrl hỗ trợ cả options { mediaId, signal, baseUrl } lẫn signature cũ (signal, baseUrl)", async () => {
+		const realCreateObjectUrl = URL.createObjectURL;
+		const createSpy = vi
+			.spyOn(URL, "createObjectURL")
+			.mockReturnValue("blob:http://localhost/sub-media-1");
+		const controller = new AbortController();
+
+		try {
+			const stubItem = stubFetchOnce(
+				() =>
+					new Response(new Uint8Array([1, 2, 3]), {
+						status: 200,
+						headers: { "content-type": "audio/mpeg" },
+					}),
+			);
+			const itemUrl = await fetchSubmissionMediaObjectUrl("att 1", {
+				mediaId: "qam/1",
+				signal: controller.signal,
+				baseUrl: BASE,
+			});
+			expect(stubItem.url()).toBe(`${BASE}/api/grading/att%201/media/qam%2F1`);
+			expect(stubItem.init()?.signal).toBe(controller.signal);
+			expect(stubItem.init()?.credentials).toBe("include");
+			expect(itemUrl).toBe("blob:http://localhost/sub-media-1");
+			stubItem.restore();
+
+			const stubLegacy = stubFetchOnce(
+				() =>
+					new Response(new Uint8Array([4, 5, 6]), {
+						status: 200,
+						headers: { "content-type": "video/mp4" },
+					}),
+			);
+			const legacyUrl = await fetchSubmissionMediaObjectUrl(
+				"att 1",
+				controller.signal,
+				BASE,
+			);
+			expect(stubLegacy.url()).toBe(`${BASE}/api/grading/att%201/media`);
+			expect(stubLegacy.init()?.signal).toBe(controller.signal);
+			expect(legacyUrl).toBe("blob:http://localhost/sub-media-1");
+			stubLegacy.restore();
+		} finally {
+			createSpy.mockRestore();
+			URL.createObjectURL = realCreateObjectUrl;
+		}
 	});
 
 	test("query options: key đúng và retry false", () => {

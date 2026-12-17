@@ -6,6 +6,7 @@ import {
 	WRITING_MIN_WORDS,
 } from "@teacher-os/api/contracts";
 import { hasClassifyQuestion } from "@teacher-os/api/lib/classify";
+import { resolveAttemptMediaItems } from "@teacher-os/api/lib/quiz-media";
 import {
 	buildQuizPartsFromGroups,
 	isAnsweredValue,
@@ -58,7 +59,10 @@ import {
 import { QuizRoutePending } from "@/components/quiz/quiz-route-pending";
 import { QuizRuntimeHeader } from "@/components/quiz/quiz-runtime-header";
 import { QuizTimerBadge } from "@/components/quiz/quiz-timer-badge";
-import { SpeakingSubmissionPanel } from "@/components/quiz/speaking-submission-panel";
+import {
+	type SpeakingQueueStatus,
+	SpeakingSubmissionPanel,
+} from "@/components/quiz/speaking-submission-panel";
 import { formatQuizDueText } from "@/lib/assignment-status";
 import { cn } from "@/lib/cn";
 import {
@@ -202,6 +206,8 @@ export function resolveSubmitDialogCopy({
 	essayEmpty,
 	wordCount,
 	minWords,
+	mediaCount = 1,
+	failedUploadCount = 0,
 }: {
 	unansweredCount: number;
 	totalQuestions: number;
@@ -213,6 +219,8 @@ export function resolveSubmitDialogCopy({
 	essayEmpty: boolean;
 	wordCount: number;
 	minWords: number | null;
+	mediaCount?: number;
+	failedUploadCount?: number;
 }): SubmitDialogCopy {
 	if (isShadowing) {
 		if (unansweredCount > 0) {
@@ -256,6 +264,20 @@ export function resolveSubmitDialogCopy({
 		};
 	}
 	if (isSpeaking) {
+		if (failedUploadCount > 0) {
+			return {
+				title: "Một số file chưa được tải lên",
+				description: `Hiện có ${mediaCount} file bài nói đã tải lên thành công và ${failedUploadCount} file bị lỗi sẽ không được gửi đi. Sau khi nộp, bạn không thể thay đổi bài nói. Bạn có muốn nộp bài ngay không?`,
+				tone: "danger",
+			};
+		}
+		if (mediaCount > 1) {
+			return {
+				title: "Xác nhận nộp bài",
+				description: `${mediaCount} file bài nói đã tải lên sẽ được gửi đi. Sau khi nộp, bạn không thể thay đổi bài nói. Bạn có muốn nộp bài không?`,
+				tone: "default",
+			};
+		}
 		return {
 			title: "Xác nhận nộp bài",
 			description:
@@ -380,11 +402,19 @@ export function QuizTakeView({
 			? `${attemptId}:${detail.timeLimitSeconds}:${attempt.startedAt}`
 			: null;
 	const timeExpired = timerKey !== null && expiredTimerKey === timerKey;
-	// Speaking (#305): đang tách/upload/xử lý file → chặn nộp.
-	const [mediaUploading, setMediaUploading] = useState(false);
-	const [mediaExtracting, setMediaExtracting] = useState(false);
+	// Speaking (#305, multi-upload): đang tách/upload/xử lý file → chặn nộp & cảnh báo rời trang.
+	const [mediaQueueStatus, setMediaQueueStatus] = useState<SpeakingQueueStatus>(
+		{
+			uploading: false,
+			extracting: false,
+			inFlightCount: 0,
+			failedCount: 0,
+		},
+	);
+	const mediaUploading = mediaQueueStatus.uploading;
+	const mediaExtracting = mediaQueueStatus.extracting;
 	const mediaUploadingRef = useRef(false);
-	mediaUploadingRef.current = mediaUploading;
+	mediaUploadingRef.current = mediaUploading || mediaExtracting;
 	// Rời take screen bằng điều hướng trong app (Thoát, Back) unmount panel
 	// và hủy upload dở — beforeunload không bắt được, nên hỏi xác nhận.
 	// Reload/đóng tab do beforeunload của panel lo.
@@ -488,9 +518,13 @@ export function QuizTakeView({
 	// store giữ sai sender/clamp (red-team K).
 	const storeActive =
 		attempt !== null && attempt.status === "in_progress" && !needsResumeDialog;
-	// File bài nói đọc thẳng từ cache take payload — panel ghi cache khi
-	// upload/xoá, không giữ bản sao state dễ lệch server (#305).
-	const media = attempt?.media ?? null;
+	// Danh sách file bài nói đọc thẳng từ cache take payload — panel ghi cache khi
+	// upload/xoá, không giữ bản sao state dễ lệch server (#305, multi-upload).
+	const mediaItems = useMemo(
+		() => resolveAttemptMediaItems(attempt),
+		[attempt],
+	);
+	const hasMedia = mediaItems.length > 0;
 	const speakingPartLabel = isSpeaking
 		? (ASSIGNMENT_TEST_PRESETS.speaking?.slots.find(
 				(slot) => slot.part === detail?.part,
@@ -713,7 +747,7 @@ export function QuizTakeView({
 					isSubmitting: submitMutation.isPending,
 					haltedReason,
 					isSpeaking,
-					hasMedia: media !== null,
+					hasMedia,
 					mediaUploading,
 					mediaExtracting,
 					hasPrimaryStore: store !== null,
@@ -751,6 +785,14 @@ export function QuizTakeView({
 	useEffect(() => {
 		if (attemptId !== null || submitInFlightRef.current) {
 			submitInFlightRef.current = false;
+		}
+		if (attemptId === null) {
+			setMediaQueueStatus({
+				uploading: false,
+				extracting: false,
+				inFlightCount: 0,
+				failedCount: 0,
+			});
 		}
 	}, [attemptId]);
 
@@ -958,8 +1000,8 @@ export function QuizTakeView({
 							{isSpeaking ? (
 								<>
 									Bài nói
-									{speakingPartLabel && ` · ${speakingPartLabel}`} · nộp 1 file
-									âm thanh (≤ 25 MB) hoặc video (≤ 200 MB)
+									{speakingPartLabel && ` · ${speakingPartLabel}`} · nộp tối đa
+									10 file âm thanh (≤ 50 MB/file) hoặc video (≤ 200 MB/file)
 								</>
 							) : isWriting ? (
 								<>
@@ -977,7 +1019,7 @@ export function QuizTakeView({
 						</p>
 						<p className="mt-1 text-muted-foreground text-sm">
 							{isSpeaking
-								? "Nếu chọn video quay bằng điện thoại, hệ thống sẽ tự động chỉ tách lấy phần âm thanh (tối đa 25 MB) để tải nhanh hơn và hỗ trợ chấm bài."
+								? "Bạn có thể chọn nhiều file cùng lúc (tối đa 10 file, mỗi file tối đa 50 MB). Nếu chọn video quay bằng điện thoại, hệ thống tự động chỉ tách lấy phần âm thanh để tải nhanh hơn và hỗ trợ chấm bài."
 								: "Bài làm được lưu tự động trong khi bạn làm."}
 						</p>
 					</div>
@@ -1012,8 +1054,15 @@ export function QuizTakeView({
 	const hasEssayWork =
 		essayText.trim().length > 0 || hybridEssayText.trim().length > 0;
 	const hasInProgressWork =
-		hasAnsweredWork || hasEssayWork || media !== null || hasUnsavedExitWork;
-	const shouldGuardExit = attempt.status === "in_progress" && hasInProgressWork;
+		hasAnsweredWork || hasEssayWork || hasMedia || hasUnsavedExitWork;
+	// Khi đang tải lên/tách file Speaking, nhường hoàn toàn cho `uploadBlocker`
+	// ("Đang tải file bài nói") để tránh hiện 2 dialog xác nhận chồng nhau và
+	// giữ nguyên <Link> Thoát đi qua router blocker (#305, multi-upload).
+	const shouldGuardExit =
+		attempt.status === "in_progress" &&
+		hasInProgressWork &&
+		!mediaUploading &&
+		!mediaExtracting;
 	const handleExitRequest = () => {
 		if (shouldGuardExit) {
 			setExitGuardOpen(true);
@@ -1038,11 +1087,17 @@ export function QuizTakeView({
 		essayEmpty,
 		wordCount,
 		minWords,
+		mediaCount: mediaItems.length,
+		failedUploadCount: mediaQueueStatus.failedCount,
 	});
 	// Writing thay navigator số câu bằng footer đếm từ (#304) — giữ testid
 	// navigator-progress nên helper e2e openPaper dùng chung được.
 	const navigator = isSpeaking ? (
-		<QuizSpeakingFooter hasMedia={media !== null} />
+		<QuizSpeakingFooter
+			hasMedia={hasMedia}
+			mediaCount={mediaItems.length}
+			inFlightCount={mediaQueueStatus.inFlightCount}
+		/>
 	) : isWriting ? (
 		<QuizEssayFooter text={essayText} minWords={minWords} />
 	) : (
@@ -1179,14 +1234,13 @@ export function QuizTakeView({
 						<SpeakingSubmissionPanel
 							source={source}
 							attemptId={attemptId}
-							media={media}
+							mediaItems={mediaItems}
 							disabled={
 								submitMutation.isPending ||
 								snapshot.halted !== null ||
 								!storeActive
 							}
-							onUploadingChange={setMediaUploading}
-							onExtractingChange={setMediaExtracting}
+							onQueueStatusChange={setMediaQueueStatus}
 							onAlreadySubmitted={() =>
 								window.location.assign(attemptSummaryHref(attemptId, returnTo))
 							}
@@ -1196,7 +1250,7 @@ export function QuizTakeView({
 								reauth();
 							}}
 						/>
-						{media === null && (
+						{!hasMedia && (
 							<p className="text-muted-foreground text-sm">
 								Tải file bài nói lên để nộp bài.
 							</p>
@@ -1309,7 +1363,11 @@ export function QuizTakeView({
 			<QuizDialog
 				open={uploadBlocker.status === "blocked"}
 				title="Đang tải file bài nói"
-				description="Rời trang bây giờ sẽ hủy việc xử lý và tải file bài nói. Bạn có chắc muốn rời trang?"
+				description={
+					hasMedia
+						? "Rời trang bây giờ sẽ hủy việc xử lý và tải các file bài nói đang dở. Các file đã tải lên xong vẫn được giữ lại. Bạn có chắc muốn rời trang?"
+						: "Rời trang bây giờ sẽ hủy việc xử lý và tải file bài nói. Bạn có chắc muốn rời trang?"
+				}
 				confirmLabel="Rời trang"
 				cancelLabel="Ở lại"
 				tone="danger"

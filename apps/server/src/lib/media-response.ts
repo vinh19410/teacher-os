@@ -1,4 +1,7 @@
-import type { QuizAttemptMedia } from "@teacher-os/api/contracts";
+import type {
+	QuizAttemptMedia,
+	QuizAttemptMediaItem,
+} from "@teacher-os/api/contracts";
 import { normalizeMediaType } from "@teacher-os/api/lib/quiz-media";
 import type { StoredMedia } from "./media-store";
 
@@ -25,6 +28,40 @@ export function toQuizAttemptMedia(row: {
 		type: row.mediaType ?? "",
 		size: row.mediaSize ?? 0,
 		uploadedAt: row.mediaUploadedAt ? row.mediaUploadedAt.toISOString() : "",
+	};
+}
+
+/** Dòng trong `quiz_attempt_media` → item wire multi-upload (không lộ `mediaKey`). */
+export function toQuizAttemptMediaItem(row: {
+	id: string;
+	position: number;
+	mediaName: string;
+	mediaType: string;
+	mediaSize: number;
+	uploadedAt: Date;
+}): QuizAttemptMediaItem {
+	return {
+		id: row.id,
+		position: row.position,
+		name: row.mediaName,
+		type: row.mediaType,
+		size: row.mediaSize,
+		uploadedAt: row.uploadedAt.toISOString(),
+	};
+}
+
+/** Dòng đầu tiên trong `quiz_attempt_media` → mirror `QuizAttemptMedia` (không lộ `mediaKey`). */
+export function toQuizAttemptMediaFromRow(row: {
+	mediaName: string;
+	mediaType: string;
+	mediaSize: number;
+	uploadedAt: Date;
+}): QuizAttemptMedia {
+	return {
+		name: row.mediaName,
+		type: row.mediaType,
+		size: row.mediaSize,
+		uploadedAt: row.uploadedAt.toISOString(),
 	};
 }
 

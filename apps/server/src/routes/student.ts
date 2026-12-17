@@ -17,15 +17,19 @@ import {
 	type QuizAttemptMedia,
 	type QuizAttemptStatus,
 	type QuizAttemptSummary,
+	type QuizMediaItemDeleteResponse,
+	type QuizMediaItemUploadResponse,
 	quizAnswerPatchSchema,
 	quizAttemptActionSchema,
 	quizEssayPatchSchema,
 	RECORDING_ERROR_CODES,
 	resolveStudentQuizLevel,
 	SPEAKING_AUDIO_MAX_BYTES,
+	SPEAKING_MEDIA_MAX_FILES,
 	STORED_EXAM_INTERESTS,
 	STUDENT_ERROR_CODES,
 	STUDENT_INVITATION_ERROR_CODES,
+	STUDENT_MEDIA_ERROR_CODES,
 	type StudentClassDetail,
 	type StudentMe,
 	type StudentOrgItem,
@@ -99,21 +103,12 @@ import {
 	notificationRecord,
 	organization,
 	quizAttempt,
+	quizAttemptMedia,
 	student,
 	studentInvitation,
 	user,
 } from "@teacher-os/db/schema/index";
-import {
-	and,
-	asc,
-	desc,
-	eq,
-	inArray,
-	isNotNull,
-	isNull,
-	notLike,
-	sql,
-} from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, notLike, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -121,8 +116,18 @@ import type { Db } from "../app";
 import type { AiGrader } from "../lib/ai-grading/grader";
 import { scheduleAiGrading } from "../lib/ai-grading/run-grading";
 import { accessibleAssignmentFilter } from "../lib/assignment-visibility";
+import {
+	buildPromoteLegacyMediaStmt,
+	buildSyncAttemptMediaMirrorStmt,
+	computeSpeakingMediaFingerprint,
+	loadAttemptMediaList,
+	serveSpeakingMediaObject,
+	shouldSerializeMediaItems,
+	toQuizAttemptMediaFromRow,
+	toQuizAttemptMediaItem,
+} from "../lib/attempt-media";
 import { servePrivateAudioObject } from "../lib/feedback-audio-response";
-import { mediaObjectResponse, toQuizAttemptMedia } from "../lib/media-response";
+import { toQuizAttemptMedia } from "../lib/media-response";
 import { MediaSizeMismatchError, type MediaStore } from "../lib/media-store";
 import { sanitizeDeliveryError } from "../lib/notifications/deliver";
 import {
@@ -583,10 +588,11 @@ export function createQuizWriteGuard(allowedOrigins: string[]) {
 			if (!allowedOrigins.includes(origin)) {
 				return c.json({ error: "origin not allowed" }, 403);
 			}
-			if (
-				(method === "PUT" || method === "DELETE") &&
-				QUIZ_MEDIA_ROUTE_PATH.test(c.req.path)
-			) {
+			const isRawOrEmptyMediaWrite =
+				((method === "POST" || method === "PUT" || method === "DELETE") &&
+					QUIZ_MEDIA_COLLECTION_PATH.test(c.req.path)) ||
+				(method === "DELETE" && QUIZ_MEDIA_ITEM_PATH.test(c.req.path));
+			if (isRawOrEmptyMediaWrite) {
 				return next();
 			}
 			const contentType = c.req.header("Content-Type") ?? "";
@@ -604,7 +610,8 @@ export function createQuizWriteGuard(allowedOrigins: string[]) {
 	};
 }
 
-const QUIZ_MEDIA_ROUTE_PATH = /^\/api\/student\/attempts\/[^/]+\/media$/;
+const QUIZ_MEDIA_COLLECTION_PATH = /^\/api\/student\/attempts\/[^/]+\/media$/;
+const QUIZ_MEDIA_ITEM_PATH = /^\/api\/student\/attempts\/[^/]+\/media\/[^/]+$/;
 
 export function studentRoutes(deps: StudentRouteDeps) {
 	const router = new Hono<StudentEnv>();
@@ -1106,6 +1113,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 				mediaType: quizAttempt.mediaType,
 				mediaSize: quizAttempt.mediaSize,
 				mediaUploadedAt: quizAttempt.mediaUploadedAt,
+				startedAt: quizAttempt.startedAt,
 			})
 			.from(quizAttempt)
 			.leftJoin(
@@ -1188,12 +1196,135 @@ export function studentRoutes(deps: StudentRouteDeps) {
 
 	const ATTEMPT_SUBMITTED = {
 		error: "attempt already submitted",
-		code: "ATTEMPT_SUBMITTED",
+		code: STUDENT_MEDIA_ERROR_CODES.ATTEMPT_SUBMITTED,
 	} as const;
 	const MEDIA_CONFLICT = {
 		error: "media changed",
-		code: "MEDIA_CONFLICT",
+		code: STUDENT_MEDIA_ERROR_CODES.MEDIA_CONFLICT,
 	} as const;
+	const MEDIA_LIMIT_EXCEEDED = {
+		error: "media limit exceeded",
+		code: STUDENT_MEDIA_ERROR_CODES.MEDIA_LIMIT_EXCEEDED,
+	} as const;
+
+	const validateSpeakingAudioUploadHeaders = async (c: Context<StudentEnv>) => {
+		const lengthHeader = c.req.header("Content-Length");
+		const size =
+			lengthHeader !== undefined && /^\d+$/.test(lengthHeader)
+				? Number(lengthHeader)
+				: Number.NaN;
+		if (!Number.isSafeInteger(size)) {
+			return {
+				ok: false as const,
+				response: c.json({ error: "length required" }, 411),
+			};
+		}
+		if (size === 0) {
+			return {
+				ok: false as const,
+				response: c.json({ error: "empty file" }, 400),
+			};
+		}
+		if (size > SPEAKING_AUDIO_MAX_BYTES) {
+			return {
+				ok: false as const,
+				response: c.json({ error: "payload too large" }, 413),
+			};
+		}
+		const contentTypeRaw = normalizeMediaType(
+			c.req.header("Content-Type") ?? "",
+		);
+		if (!isAllowedQuizMediaType(contentTypeRaw)) {
+			return {
+				ok: false as const,
+				response: c.json({ error: "unsupported media type" }, 415),
+			};
+		}
+		let contentType: string = contentTypeRaw;
+		let name: string | null = null;
+		try {
+			name = sanitizeMediaFileName(
+				decodeURIComponent(c.req.header("X-File-Name") ?? ""),
+			);
+		} catch {
+			name = null;
+		}
+		if (name === null) {
+			return {
+				ok: false as const,
+				response: c.json({ error: "invalid file name" }, 400),
+			};
+		}
+		// #681: client cũ (SPA đã cache) vẫn có thể gửi `.m4a` với MIME
+		// `video/mp4` — chuẩn hoá về `audio/mp4` trước khi kiểm audio-only & đuôi file.
+		if (contentType === "video/mp4" && name.toLowerCase().endsWith(".m4a")) {
+			contentType = "audio/mp4";
+		}
+		if (!isAllowedSpeakingAudioMediaType(contentType)) {
+			await c.req.raw.body?.cancel().catch(() => undefined);
+			return {
+				ok: false as const,
+				response: c.json({ error: "unsupported media type" }, 415),
+			};
+		}
+		if (!quizMediaExtensionMatches(name, contentType)) {
+			await c.req.raw.body?.cancel().catch(() => undefined);
+			return {
+				ok: false as const,
+				response: c.json({ error: "unsupported media type" }, 415),
+			};
+		}
+		return { ok: true as const, size, contentType, name };
+	};
+
+	const streamValidatedSpeakingAudioToStore = async (
+		c: Context<StudentEnv>,
+		store: MediaStore,
+		newKey: string,
+		contentType: string,
+		size: number,
+		discardNew: () => void,
+	): Promise<Response | null> => {
+		const body = c.req.raw.body;
+		if (body === null) {
+			return c.json({ error: "empty file" }, 400);
+		}
+		// #681: đọc sớm tối đa 64 byte đầu (không đệm RAM) để kiểm chữ ký
+		// nhị phân chống polyglot trước khi ghi kho; phát lại nguyên vẹn qua
+		// `peeked.stream` với backpressure pull-based.
+		let peeked: PeekedStream;
+		try {
+			peeked = await peekStream(
+				body,
+				Math.min(QUIZ_MEDIA_MAGIC_PEEK_BYTES, size + 1),
+			);
+		} catch (error) {
+			console.error("[student] speaking media stream failed", { error });
+			return c.json({ error: "upload failed" }, 500);
+		}
+		if (
+			(peeked.ended && peeked.readBytes !== size) ||
+			peeked.readBytes > size
+		) {
+			await peeked.abort("size mismatch");
+			return c.json({ error: "size mismatch" }, 400);
+		}
+		if (!matchesQuizMediaMagic(contentType, peeked.head, size)) {
+			await peeked.abort("unsupported media type");
+			return c.json({ error: "unsupported media type" }, 415);
+		}
+		try {
+			await store.put(newKey, peeked.stream, { contentType, size });
+		} catch (error) {
+			await peeked.abort("store error");
+			discardNew();
+			if (error instanceof MediaSizeMismatchError) {
+				return c.json({ error: "size mismatch" }, 400);
+			}
+			throw error;
+		}
+		return null;
+	};
 
 	router.get("/me", (c) => {
 		const { student: s, sessionUser } = c.get("studentCtx");
@@ -2672,6 +2803,16 @@ export function studentRoutes(deps: StudentRouteDeps) {
 		const usesBand = classTypeUsesBand(row.classType);
 		const effectiveLevel = resolveStudentQuizLevel(prompt.level, row.classType);
 
+		const speakingMediaRows =
+			attempt && prompt.skill === "speaking"
+				? await loadAttemptMediaList(db, orgId, attempt)
+				: [];
+		const includeMediaItems = shouldSerializeMediaItems(
+			prompt.skill,
+			c.req.query("mediaV"),
+			speakingMediaRows.length,
+		);
+
 		const detail: StudentQuizDetail = {
 			assignmentId,
 			classId: row.classId ?? null,
@@ -2736,7 +2877,15 @@ export function studentRoutes(deps: StudentRouteDeps) {
 							prompt.skill === "writing"
 								? essayToPlain(attempt.essay).text
 								: attempt.essay,
-						media: toQuizAttemptMedia(attempt),
+						media:
+							prompt.skill === "speaking" && speakingMediaRows[0]
+								? toQuizAttemptMediaFromRow(speakingMediaRows[0])
+								: toQuizAttemptMedia(attempt),
+						...(includeMediaItems
+							? {
+									mediaItems: speakingMediaRows.map(toQuizAttemptMediaItem),
+								}
+							: {}),
 						startedAt: attempt.startedAt.toISOString(),
 					}
 				: null,
@@ -3095,18 +3244,13 @@ export function studentRoutes(deps: StudentRouteDeps) {
 	});
 
 	/**
-	 * PUT /api/student/attempts/:attemptId/media — tải lên file bài nói
-	 * Speaking (#305), 1 file mỗi attempt. Raw body (không multipart) stream
-	 * thẳng vào MediaStore; tên file qua header `X-File-Name`
-	 * (encodeURIComponent). Kiểm rẻ trước (header), DB sau, R2 cuối. Mỗi lần
-	 * upload sinh object key mới rồi ghi CAS theo key cũ (D1 không có
-	 * transaction): DB không bao giờ trỏ vào object đang bị ghi đè; thua CAS
-	 * thì object mới bị xoá bù, thắng thì object cũ bị xoá (best-effort, qua
-	 * runInBackground). quizWriteGuard đã kiểm Origin và cố ý bỏ qua
-	 * Upload là raw body stream thẳng vào R2 — cap 25MB audio-only đo trên
-	 * byte thật trong store.
+	 * POST /api/student/attempts/:attemptId/media — tải lên thêm 1 file bài nói
+	 * Speaking (tối đa 10 file/attempt, mỗi file audio-only tối đa 50 MB).
+	 * Dùng atomic 3-statement `db.batch` (promote legacy → conditional
+	 * `INSERT ... SELECT ... WHERE COUNT < 10` → sync mirror `quiz_attempt.media_*`),
+	 * thua race thì xoá bù object R2 vừa put qua `runInBackground`.
 	 */
-	router.put("/attempts/:attemptId/media", async (c) => {
+	router.post("/attempts/:attemptId/media", async (c) => {
 		const { student: s, orgId } = c.get("studentCtx");
 		const attemptId = c.req.param("attemptId");
 		const store = deps.getMediaStore?.();
@@ -3114,52 +3258,179 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			return c.json({ error: "media storage unavailable" }, 503);
 		}
 
-		const lengthHeader = c.req.header("Content-Length");
-		const size =
-			lengthHeader !== undefined && /^\d+$/.test(lengthHeader)
-				? Number(lengthHeader)
-				: Number.NaN;
-		if (!Number.isSafeInteger(size)) {
-			return c.json({ error: "length required" }, 411);
-		}
-		if (size === 0) {
-			return c.json({ error: "empty file" }, 400);
-		}
-		if (size > SPEAKING_AUDIO_MAX_BYTES) {
-			return c.json({ error: "payload too large" }, 413);
-		}
-		const contentTypeRaw = normalizeMediaType(
-			c.req.header("Content-Type") ?? "",
-		);
-		if (!isAllowedQuizMediaType(contentTypeRaw)) {
-			return c.json({ error: "unsupported media type" }, 415);
-		}
-		let contentType: string = contentTypeRaw;
-		let name: string | null = null;
-		try {
-			name = sanitizeMediaFileName(
-				decodeURIComponent(c.req.header("X-File-Name") ?? ""),
-			);
-		} catch {
-			name = null;
-		}
-		if (name === null) {
-			return c.json({ error: "invalid file name" }, 400);
-		}
-		// #681: client cũ (SPA đã cache) vẫn có thể gửi `.m4a` với MIME
-		// `video/mp4` — chuẩn hoá về `audio/mp4` trước khi kiểm audio-only & đuôi file.
-		if (contentType === "video/mp4" && name.toLowerCase().endsWith(".m4a")) {
-			contentType = "audio/mp4";
-		}
-		if (!isAllowedSpeakingAudioMediaType(contentType)) {
+		const headerCheck = await validateSpeakingAudioUploadHeaders(c);
+		if (!headerCheck.ok) return headerCheck.response;
+		const { size, contentType, name } = headerCheck;
+
+		const attempt = await loadOwnedAttemptWithSkill(attemptId, s.id, orgId);
+		if (!attempt) {
 			await c.req.raw.body?.cancel().catch(() => undefined);
-			return c.json({ error: "unsupported media type" }, 415);
+			return c.json({ error: "attempt not found" }, 404);
 		}
-		if (!quizMediaExtensionMatches(name, contentType)) {
+		if (attempt.status === "submitted") {
 			await c.req.raw.body?.cancel().catch(() => undefined);
-			return c.json({ error: "unsupported media type" }, 415);
+			return c.json(ATTEMPT_SUBMITTED, 409);
+		}
+		if (attempt.skill !== "speaking") {
+			await c.req.raw.body?.cancel().catch(() => undefined);
+			return c.json({ error: "media not allowed" }, 400);
 		}
 
+		const db = deps.getDb();
+		const existingMedia = await loadAttemptMediaList(db, orgId, {
+			id: attemptId,
+			mediaKey: attempt.mediaKey,
+			mediaName: attempt.mediaName,
+			mediaType: attempt.mediaType,
+			mediaSize: attempt.mediaSize,
+			mediaUploadedAt: attempt.mediaUploadedAt,
+			startedAt: attempt.startedAt,
+		});
+		if (existingMedia.length >= SPEAKING_MEDIA_MAX_FILES) {
+			await c.req.raw.body?.cancel().catch(() => undefined);
+			return c.json(MEDIA_LIMIT_EXCEEDED, 409);
+		}
+
+		const mediaId = crypto.randomUUID();
+		const newKey = `quiz-media/${orgId}/${attemptId}/${mediaId}`;
+		const discardNew = () =>
+			inBackground("discard new object", () => store.delete(newKey));
+		const streamErr = await streamValidatedSpeakingAudioToStore(
+			c,
+			store,
+			newKey,
+			contentType,
+			size,
+			discardNew,
+		);
+		if (streamErr) return streamErr;
+
+		const owner = ownedAttempt(attemptId, s.id, orgId);
+		const uploadedAt = getNow();
+		let insertedRows: Array<typeof quizAttemptMedia.$inferSelect>;
+		try {
+			const [, inserted] = await db.batch([
+				buildPromoteLegacyMediaStmt(
+					db,
+					orgId,
+					attemptId,
+					eq(quizAttempt.status, "in_progress"),
+				),
+				db
+					.insert(quizAttemptMedia)
+					.select(
+						db
+							.select({
+								id: sql<string>`${mediaId}`.as("id"),
+								attemptId: quizAttempt.id,
+								orgId: quizAttempt.orgId,
+								position:
+									sql<number>`COALESCE((SELECT MAX(m.position) FROM ${quizAttemptMedia} m WHERE m.attempt_id = ${attemptId}), 0) + 1`.as(
+										"position",
+									),
+								mediaKey: sql<string>`${newKey}`.as("media_key"),
+								mediaName: sql<string>`${name}`.as("media_name"),
+								mediaType: sql<string>`${contentType}`.as("media_type"),
+								mediaSize: sql<number>`${size}`.as("media_size"),
+								uploadedAt: sql<Date>`${uploadedAt.getTime()}`.as(
+									"uploaded_at",
+								),
+							})
+							.from(quizAttempt)
+							.where(
+								and(
+									owner,
+									eq(quizAttempt.status, "in_progress"),
+									activeAssignmentAccessGuard(s.id, orgId),
+									sql`(SELECT COUNT(*) FROM ${quizAttemptMedia} m WHERE m.attempt_id = ${attemptId}) < ${SPEAKING_MEDIA_MAX_FILES}`,
+								),
+							),
+					)
+					.returning(),
+				buildSyncAttemptMediaMirrorStmt(
+					db,
+					orgId,
+					attemptId,
+					and(
+						eq(quizAttempt.status, "in_progress"),
+						sql`EXISTS (SELECT 1 FROM ${quizAttemptMedia} m WHERE m.attempt_id = ${attemptId} AND m.org_id = ${orgId})`,
+					),
+				),
+			]);
+			insertedRows = inserted;
+		} catch (error) {
+			discardNew();
+			throw error;
+		}
+
+		const inserted = insertedRows[0];
+		if (!inserted) {
+			discardNew();
+			const reread = await loadOwnedAttemptWithSkill(attemptId, s.id, orgId);
+			if (!reread) {
+				return c.json({ error: "attempt not found" }, 404);
+			}
+			if (reread.status === "submitted") {
+				return c.json(ATTEMPT_SUBMITTED, 409);
+			}
+			const currentMedia = await loadAttemptMediaList(db, orgId, {
+				id: attemptId,
+				mediaKey: reread.mediaKey,
+				mediaName: reread.mediaName,
+				mediaType: reread.mediaType,
+				mediaSize: reread.mediaSize,
+				mediaUploadedAt: reread.mediaUploadedAt,
+				startedAt: reread.startedAt,
+			});
+			if (currentMedia.length >= SPEAKING_MEDIA_MAX_FILES) {
+				return c.json(MEDIA_LIMIT_EXCEEDED, 409);
+			}
+			return c.json({ error: "attempt not found" }, 404);
+		}
+
+		const allRows = await db
+			.select({
+				id: quizAttemptMedia.id,
+				position: quizAttemptMedia.position,
+				mediaName: quizAttemptMedia.mediaName,
+				mediaType: quizAttemptMedia.mediaType,
+				mediaSize: quizAttemptMedia.mediaSize,
+				uploadedAt: quizAttemptMedia.uploadedAt,
+			})
+			.from(quizAttemptMedia)
+			.where(
+				and(
+					eq(quizAttemptMedia.orgId, orgId),
+					eq(quizAttemptMedia.attemptId, attemptId),
+				),
+			)
+			.orderBy(
+				asc(quizAttemptMedia.position),
+				asc(quizAttemptMedia.uploadedAt),
+				asc(quizAttemptMedia.id),
+			);
+		const firstRow = allRows[0] ?? inserted;
+		const payload: QuizMediaItemUploadResponse = {
+			item: toQuizAttemptMediaItem(inserted),
+			media: toQuizAttemptMediaFromRow(firstRow),
+			count: Math.max(1, allRows.length),
+		};
+		return c.json(payload, 201);
+	});
+
+	/**
+	 * DELETE /api/student/attempts/:attemptId/media/:mediaId — xoá 1 file bài nói
+	 * trước khi nộp (idempotent khi double-click, đồng bộ mirror sang file nhỏ nhất
+	 * kế tiếp hoặc NULL).
+	 */
+	router.delete("/attempts/:attemptId/media/:mediaId", async (c) => {
+		const { student: s, orgId } = c.get("studentCtx");
+		const attemptId = c.req.param("attemptId");
+		const mediaId = c.req.param("mediaId");
+		const store = deps.getMediaStore?.();
+		if (!store) {
+			return c.json({ error: "media storage unavailable" }, 503);
+		}
 		const attempt = await loadOwnedAttemptWithSkill(attemptId, s.id, orgId);
 		if (!attempt) {
 			return c.json({ error: "attempt not found" }, 404);
@@ -3170,75 +3441,227 @@ export function studentRoutes(deps: StudentRouteDeps) {
 		if (attempt.skill !== "speaking") {
 			return c.json({ error: "media not allowed" }, 400);
 		}
-		const body = c.req.raw.body;
-		if (body === null) {
-			return c.json({ error: "empty file" }, 400);
+
+		const db = deps.getDb();
+		const owner = ownedAttempt(attemptId, s.id, orgId);
+		const [, deleted] = await db.batch([
+			buildPromoteLegacyMediaStmt(
+				db,
+				orgId,
+				attemptId,
+				eq(quizAttempt.status, "in_progress"),
+			),
+			db
+				.delete(quizAttemptMedia)
+				.where(
+					and(
+						eq(quizAttemptMedia.id, mediaId),
+						eq(quizAttemptMedia.attemptId, attemptId),
+						eq(quizAttemptMedia.orgId, orgId),
+						sql`EXISTS (SELECT 1 FROM ${quizAttempt} WHERE ${owner} AND ${quizAttempt.status} = 'in_progress' AND ${activeAssignmentAccessGuard(s.id, orgId)})`,
+					),
+				)
+				.returning({ mediaKey: quizAttemptMedia.mediaKey }),
+			buildSyncAttemptMediaMirrorStmt(
+				db,
+				orgId,
+				attemptId,
+				eq(quizAttempt.status, "in_progress"),
+			),
+		]);
+
+		const deletedRow = deleted[0];
+		if (deletedRow) {
+			inBackground("delete removed speaking media", () =>
+				store.delete(deletedRow.mediaKey),
+			);
+		} else {
+			const reread = await loadOwnedAttemptWithSkill(attemptId, s.id, orgId);
+			if (!reread) {
+				return c.json({ error: "attempt not found" }, 404);
+			}
+			if (reread.status === "submitted") {
+				return c.json(ATTEMPT_SUBMITTED, 409);
+			}
+		}
+
+		const remaining = await db
+			.select({
+				id: quizAttemptMedia.id,
+				position: quizAttemptMedia.position,
+				mediaName: quizAttemptMedia.mediaName,
+				mediaType: quizAttemptMedia.mediaType,
+				mediaSize: quizAttemptMedia.mediaSize,
+				uploadedAt: quizAttemptMedia.uploadedAt,
+			})
+			.from(quizAttemptMedia)
+			.where(
+				and(
+					eq(quizAttemptMedia.orgId, orgId),
+					eq(quizAttemptMedia.attemptId, attemptId),
+				),
+			)
+			.orderBy(
+				asc(quizAttemptMedia.position),
+				asc(quizAttemptMedia.uploadedAt),
+				asc(quizAttemptMedia.id),
+			);
+		const payload: QuizMediaItemDeleteResponse = {
+			ok: true,
+			media: remaining[0] ? toQuizAttemptMediaFromRow(remaining[0]) : null,
+			count: remaining.length,
+		};
+		return c.json(payload);
+	});
+
+	/**
+	 * GET /api/student/attempts/:attemptId/media/:mediaId — stream phát lại
+	 * 1 file bài nói cụ thể (hỗ trợ HTTP `Range` 206/416 cho Safari/iOS).
+	 */
+	router.get("/attempts/:attemptId/media/:mediaId", async (c) => {
+		const { student: s, orgId } = c.get("studentCtx");
+		const attemptId = c.req.param("attemptId");
+		const mediaId = c.req.param("mediaId");
+		const store = deps.getMediaStore?.();
+		if (!store) {
+			return c.json({ error: "media storage unavailable" }, 503);
+		}
+		const attempt = await loadOwnedAttemptWithSkill(attemptId, s.id, orgId, {
+			allowSubmittedWithoutEnrollment: true,
+		});
+		if (!attempt) {
+			return c.json({ error: "attempt not found" }, 404);
+		}
+		if (attempt.skill !== "speaking") {
+			return c.json({ error: "media not found" }, 404);
+		}
+		const mediaRows = await loadAttemptMediaList(deps.getDb(), orgId, {
+			id: attemptId,
+			mediaKey: attempt.mediaKey,
+			mediaName: attempt.mediaName,
+			mediaType: attempt.mediaType,
+			mediaSize: attempt.mediaSize,
+			mediaUploadedAt: attempt.mediaUploadedAt,
+			startedAt: attempt.startedAt,
+		});
+		const target = mediaRows.find((row) => row.id === mediaId);
+		if (!target) {
+			return c.json({ error: "media not found" }, 404);
+		}
+		return serveSpeakingMediaObject({
+			store,
+			key: target.mediaKey,
+			mediaType: target.mediaType,
+			mediaName: target.mediaName,
+			totalSize: target.mediaSize,
+			rangeHeader: c.req.header("Range"),
+			vary: "Cookie, x-student-org-id",
+		});
+	});
+
+	/**
+	 * PUT /api/student/attempts/:attemptId/media — route legacy (tab SPA cũ)
+	 * tải lên/thay thế file bài nói Speaking (#305). Đồng bộ cả `quiz_attempt_media`
+	 * lẫn 5 cột mirror `quiz_attempt.media_*` trong 1 `db.batch`, giới hạn 50 MB audio-only.
+	 */
+	router.put("/attempts/:attemptId/media", async (c) => {
+		const { student: s, orgId } = c.get("studentCtx");
+		const attemptId = c.req.param("attemptId");
+		const store = deps.getMediaStore?.();
+		if (!store) {
+			return c.json({ error: "media storage unavailable" }, 503);
+		}
+
+		const headerCheck = await validateSpeakingAudioUploadHeaders(c);
+		if (!headerCheck.ok) return headerCheck.response;
+		const { size, contentType, name } = headerCheck;
+
+		const attempt = await loadOwnedAttemptWithSkill(attemptId, s.id, orgId);
+		if (!attempt) {
+			await c.req.raw.body?.cancel().catch(() => undefined);
+			return c.json({ error: "attempt not found" }, 404);
+		}
+		if (attempt.status === "submitted") {
+			await c.req.raw.body?.cancel().catch(() => undefined);
+			return c.json(ATTEMPT_SUBMITTED, 409);
+		}
+		if (attempt.skill !== "speaking") {
+			await c.req.raw.body?.cancel().catch(() => undefined);
+			return c.json({ error: "media not allowed" }, 400);
 		}
 
 		const oldKey = attempt.mediaKey;
-		const newKey = `quiz-media/${orgId}/${attemptId}/${crypto.randomUUID()}`;
+		const mediaId = crypto.randomUUID();
+		const newKey = `quiz-media/${orgId}/${attemptId}/${mediaId}`;
 		const discardNew = () =>
 			inBackground("discard new object", () => store.delete(newKey));
-		// #681: đọc sớm tối đa 64 byte đầu (không đệm RAM) để kiểm chữ ký
-		// nhị phân chống polyglot trước khi ghi kho; phát lại nguyên vẹn qua
-		// `peeked.stream` với backpressure pull-based.
-		let peeked: PeekedStream;
-		try {
-			peeked = await peekStream(
-				body,
-				Math.min(QUIZ_MEDIA_MAGIC_PEEK_BYTES, size + 1),
-			);
-		} catch (error) {
-			console.error("[student] speaking media stream failed", { error });
-			return c.json({ error: "upload failed" }, 500);
-		}
-		if (
-			(peeked.ended && peeked.readBytes !== size) ||
-			peeked.readBytes > size
-		) {
-			await peeked.abort("size mismatch");
-			return c.json({ error: "size mismatch" }, 400);
-		}
-		if (!matchesQuizMediaMagic(contentType, peeked.head, size)) {
-			await peeked.abort("unsupported media type");
-			return c.json({ error: "unsupported media type" }, 415);
-		}
-		try {
-			await store.put(newKey, peeked.stream, { contentType, size });
-		} catch (error) {
-			await peeked.abort("store error");
-			discardNew();
-			if (error instanceof MediaSizeMismatchError) {
-				return c.json({ error: "size mismatch" }, 400);
-			}
-			throw error;
-		}
+		const streamErr = await streamValidatedSpeakingAudioToStore(
+			c,
+			store,
+			newKey,
+			contentType,
+			size,
+			discardNew,
+		);
+		if (streamErr) return streamErr;
 
+		const db = deps.getDb();
 		const owner = ownedAttempt(attemptId, s.id, orgId);
+		const oldKeyPred =
+			oldKey === null
+				? isNull(quizAttempt.mediaKey)
+				: eq(quizAttempt.mediaKey, oldKey);
+		const casWhere = and(
+			owner,
+			eq(quizAttempt.status, "in_progress"),
+			oldKeyPred,
+			activeAssignmentAccessGuard(s.id, orgId),
+		);
 		const uploadedAt = getNow();
+		let deletedRows: Array<{ mediaKey: string }>;
 		let updated: { id: string }[];
 		try {
-			updated = await deps
-				.getDb()
-				.update(quizAttempt)
-				.set({
-					mediaKey: newKey,
-					mediaName: name,
-					mediaType: contentType,
-					mediaSize: size,
-					mediaUploadedAt: uploadedAt,
-				})
-				.where(
-					and(
-						owner,
-						eq(quizAttempt.status, "in_progress"),
-						oldKey === null
-							? isNull(quizAttempt.mediaKey)
-							: eq(quizAttempt.mediaKey, oldKey),
-						activeAssignmentAccessGuard(s.id, orgId),
-					),
-				)
-				.returning({ id: quizAttempt.id });
+			const [deleted, , mirrorUpdated] = await db.batch([
+				db
+					.delete(quizAttemptMedia)
+					.where(
+						and(
+							eq(quizAttemptMedia.attemptId, attemptId),
+							eq(quizAttemptMedia.orgId, orgId),
+							sql`EXISTS (SELECT 1 FROM ${quizAttempt} WHERE ${casWhere})`,
+						),
+					)
+					.returning({ mediaKey: quizAttemptMedia.mediaKey }),
+				db.insert(quizAttemptMedia).select(
+					db
+						.select({
+							id: sql<string>`${mediaId}`.as("id"),
+							attemptId: quizAttempt.id,
+							orgId: quizAttempt.orgId,
+							position: sql<number>`1`.as("position"),
+							mediaKey: sql<string>`${newKey}`.as("media_key"),
+							mediaName: sql<string>`${name}`.as("media_name"),
+							mediaType: sql<string>`${contentType}`.as("media_type"),
+							mediaSize: sql<number>`${size}`.as("media_size"),
+							uploadedAt: sql<Date>`${uploadedAt.getTime()}`.as("uploaded_at"),
+						})
+						.from(quizAttempt)
+						.where(casWhere),
+				),
+				db
+					.update(quizAttempt)
+					.set({
+						mediaKey: newKey,
+						mediaName: name,
+						mediaType: contentType,
+						mediaSize: size,
+						mediaUploadedAt: uploadedAt,
+					})
+					.where(casWhere)
+					.returning({ id: quizAttempt.id }),
+			]);
+			deletedRows = deleted;
+			updated = mirrorUpdated;
 		} catch (error) {
 			discardNew();
 			throw error;
@@ -3256,8 +3679,16 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			return c.json(MEDIA_CONFLICT, 409);
 		}
 
-		if (oldKey !== null) {
-			inBackground("delete replaced object", () => store.delete(oldKey));
+		const oldKeysToDelete = Array.from(
+			new Set(
+				[oldKey, ...deletedRows.map((row) => row.mediaKey)].filter(
+					(key): key is string =>
+						typeof key === "string" && key.length > 0 && key !== newKey,
+				),
+			),
+		);
+		for (const key of oldKeysToDelete) {
+			inBackground("delete replaced object", () => store.delete(key));
 		}
 		const media: QuizAttemptMedia = {
 			name,
@@ -3269,9 +3700,8 @@ export function studentRoutes(deps: StudentRouteDeps) {
 	});
 
 	/**
-	 * DELETE /api/student/attempts/:attemptId/media — gỡ file bài nói trước
-	 * khi nộp (#305). Idempotent khi chưa có file; CAS theo key hiện tại như
-	 * PUT, object bị xoá best-effort sau khi DB đã gỡ tham chiếu.
+	 * DELETE /api/student/attempts/:attemptId/media — route legacy gỡ toàn bộ
+	 * file bài nói trước khi nộp (#305). Idempotent khi chưa có file.
 	 */
 	router.delete("/attempts/:attemptId/media", async (c) => {
 		const { student: s, orgId } = c.get("studentCtx");
@@ -3290,30 +3720,55 @@ export function studentRoutes(deps: StudentRouteDeps) {
 		if (attempt.skill !== "speaking") {
 			return c.json({ error: "media not allowed" }, 400);
 		}
+
+		const db = deps.getDb();
+		const existingMedia = await loadAttemptMediaList(db, orgId, {
+			id: attemptId,
+			mediaKey: attempt.mediaKey,
+			mediaName: attempt.mediaName,
+			mediaType: attempt.mediaType,
+			mediaSize: attempt.mediaSize,
+			mediaUploadedAt: attempt.mediaUploadedAt,
+			startedAt: attempt.startedAt,
+		});
 		const oldKey = attempt.mediaKey;
-		if (oldKey === null) {
+		if (oldKey === null && existingMedia.length === 0) {
 			return c.json({ ok: true });
 		}
 
-		const updated = await deps
-			.getDb()
-			.update(quizAttempt)
-			.set({
-				mediaKey: null,
-				mediaName: null,
-				mediaType: null,
-				mediaSize: null,
-				mediaUploadedAt: null,
-			})
-			.where(
-				and(
-					ownedAttempt(attemptId, s.id, orgId),
-					eq(quizAttempt.status, "in_progress"),
-					eq(quizAttempt.mediaKey, oldKey),
-					activeAssignmentAccessGuard(s.id, orgId),
-				),
-			)
-			.returning({ id: quizAttempt.id });
+		const oldKeyPred =
+			oldKey === null
+				? isNull(quizAttempt.mediaKey)
+				: eq(quizAttempt.mediaKey, oldKey);
+		const casWhere = and(
+			ownedAttempt(attemptId, s.id, orgId),
+			eq(quizAttempt.status, "in_progress"),
+			oldKeyPred,
+			activeAssignmentAccessGuard(s.id, orgId),
+		);
+		const [deletedRows, updated] = await db.batch([
+			db
+				.delete(quizAttemptMedia)
+				.where(
+					and(
+						eq(quizAttemptMedia.attemptId, attemptId),
+						eq(quizAttemptMedia.orgId, orgId),
+						sql`EXISTS (SELECT 1 FROM ${quizAttempt} WHERE ${casWhere})`,
+					),
+				)
+				.returning({ mediaKey: quizAttemptMedia.mediaKey }),
+			db
+				.update(quizAttempt)
+				.set({
+					mediaKey: null,
+					mediaName: null,
+					mediaType: null,
+					mediaSize: null,
+					mediaUploadedAt: null,
+				})
+				.where(casWhere)
+				.returning({ id: quizAttempt.id }),
+		]);
 		if (updated.length === 0) {
 			const reread = await loadOwnedAttemptWithSkill(attemptId, s.id, orgId);
 			if (!reread) {
@@ -3322,23 +3777,38 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			if (reread.status === "submitted") {
 				return c.json(ATTEMPT_SUBMITTED, 409);
 			}
+			const remainingMedia = await loadAttemptMediaList(db, orgId, {
+				id: attemptId,
+				mediaKey: reread.mediaKey,
+				mediaName: reread.mediaName,
+				mediaType: reread.mediaType,
+				mediaSize: reread.mediaSize,
+				mediaUploadedAt: reread.mediaUploadedAt,
+				startedAt: reread.startedAt,
+			});
 			// DELETE song song (2 tab / double-click) đã gỡ file — trạng thái
 			// mong muốn đã đạt, giữ idempotent thay vì báo conflict.
-			if (reread.mediaKey === null) {
+			if (remainingMedia.length === 0 && reread.mediaKey === null) {
 				return c.json({ ok: true });
 			}
 			return c.json(MEDIA_CONFLICT, 409);
 		}
-		inBackground("delete removed object", () => store.delete(oldKey));
+		const keysToDelete = Array.from(
+			new Set(
+				[oldKey, ...deletedRows.map((row) => row.mediaKey)].filter(
+					(key): key is string => typeof key === "string" && key.length > 0,
+				),
+			),
+		);
+		for (const key of keysToDelete) {
+			inBackground("delete removed object", () => store.delete(key));
+		}
 		return c.json({ ok: true });
 	});
 
 	/**
-	 * GET /api/student/attempts/:attemptId/media — phát lại file bài nói cho
-	 * chủ attempt ở mọi trạng thái (#305). Content-Type lấy từ DB (đã kiểm
-	 * allowlist lúc upload); `nosniff` + CSP sandbox để file giả MIME không
-	 * chạy được như HTML. CORP `same-site` được set ở app.ts (secureHeaders
-	 * global ghi đè header của handler).
+	 * GET /api/student/attempts/:attemptId/media — phát lại file bài nói đầu tiên
+	 * cho chủ attempt ở mọi trạng thái (#305), hỗ trợ HTTP `Range` (206/416).
 	 */
 	router.get("/attempts/:attemptId/media", async (c) => {
 		const { student: s, orgId } = c.get("studentCtx");
@@ -3353,14 +3823,28 @@ export function studentRoutes(deps: StudentRouteDeps) {
 		if (!attempt) {
 			return c.json({ error: "attempt not found" }, 404);
 		}
-		if (attempt.mediaKey === null) {
+		const mediaRows = await loadAttemptMediaList(deps.getDb(), orgId, {
+			id: attemptId,
+			mediaKey: attempt.mediaKey,
+			mediaName: attempt.mediaName,
+			mediaType: attempt.mediaType,
+			mediaSize: attempt.mediaSize,
+			mediaUploadedAt: attempt.mediaUploadedAt,
+			startedAt: attempt.startedAt,
+		});
+		const first = mediaRows[0];
+		if (!first) {
 			return c.json({ error: "media not found" }, 404);
 		}
-		const object = await store.get(attempt.mediaKey);
-		if (!object) {
-			return c.json({ error: "media not found" }, 404);
-		}
-		return mediaObjectResponse(object, attempt);
+		return serveSpeakingMediaObject({
+			store,
+			key: first.mediaKey,
+			mediaType: first.mediaType,
+			mediaName: first.mediaName,
+			totalSize: first.mediaSize,
+			rangeHeader: c.req.header("Range"),
+			vary: "Cookie, x-student-org-id",
+		});
 	});
 
 	/**
@@ -3489,6 +3973,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			return c.json({ error: "attempt not found" }, 404);
 		}
 		const requiresMedia = header.skill === "speaking";
+		const hasAnyMediaSql = sql`(${quizAttempt.mediaKey} IS NOT NULL OR EXISTS (SELECT 1 FROM ${quizAttemptMedia} m WHERE m.attempt_id = ${attemptId} AND m.org_id = ${orgId}))`;
 		const submittedAt = getNow();
 		const flipped = await db
 			.update(quizAttempt)
@@ -3497,11 +3982,19 @@ export function studentRoutes(deps: StudentRouteDeps) {
 				and(
 					owner,
 					eq(quizAttempt.status, "in_progress"),
-					requiresMedia ? isNotNull(quizAttempt.mediaKey) : undefined,
+					requiresMedia ? hasAnyMediaSql : undefined,
 					activeAssignmentAccessGuard(s.id, orgId),
 				),
 			)
-			.returning({ id: quizAttempt.id, mediaKey: quizAttempt.mediaKey });
+			.returning({
+				id: quizAttempt.id,
+				mediaKey: quizAttempt.mediaKey,
+				mediaName: quizAttempt.mediaName,
+				mediaType: quizAttempt.mediaType,
+				mediaSize: quizAttempt.mediaSize,
+				mediaUploadedAt: quizAttempt.mediaUploadedAt,
+				startedAt: quizAttempt.startedAt,
+			});
 
 		// TOS-30: nộp Writing/Speaking → chấm nháp AI chạy nền (waitUntil).
 		// CHỈ flip thắng mới kích hoạt — double-submit không dựng draft lần 2
@@ -3510,16 +4003,17 @@ export function studentRoutes(deps: StudentRouteDeps) {
 		if (flipped.length > 0 && header !== undefined && hasGradableTask(header)) {
 			void scheduleAiGrading(deps, attemptId);
 		}
-		if (
-			flipped.length > 0 &&
-			header?.skill === "speaking" &&
-			flipped[0]?.mediaKey
-		) {
-			void triggerSpeakingAnalysisOnSubmit(deps, {
-				attemptId,
-				orgId,
-				mediaKey: flipped[0].mediaKey,
-			});
+		if (flipped.length > 0 && header?.skill === "speaking" && flipped[0]) {
+			const submittedMedia = await loadAttemptMediaList(db, orgId, flipped[0]);
+			if (submittedMedia.length > 0) {
+				const fingerprint =
+					await computeSpeakingMediaFingerprint(submittedMedia);
+				void triggerSpeakingAnalysisOnSubmit(deps, {
+					attemptId,
+					orgId,
+					mediaKey: fingerprint,
+				});
+			}
 		}
 		if (flipped.length === 0) {
 			const accessible = await loadOwnedAttemptWithSkill(
@@ -3536,6 +4030,11 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			.select({
 				status: quizAttempt.status,
 				mediaKey: quizAttempt.mediaKey,
+				mediaName: quizAttempt.mediaName,
+				mediaType: quizAttempt.mediaType,
+				mediaSize: quizAttempt.mediaSize,
+				mediaUploadedAt: quizAttempt.mediaUploadedAt,
+				startedAt: quizAttempt.startedAt,
 				mode: quizAttempt.mode,
 				testId: quizAttempt.testId,
 				assignmentId: quizAttempt.assignmentId,
@@ -3551,8 +4050,23 @@ export function studentRoutes(deps: StudentRouteDeps) {
 		// trả lỗi TRƯỚC nhánh self-heal — nhánh đó stamp submittedAt của lượt
 		// giao và chỉ đúng khi attempt thật sự đã submitted.
 		if (flipped.length === 0 && attempt.status !== "submitted") {
-			return attempt.mediaKey === null
-				? c.json({ error: "media required", code: "MEDIA_REQUIRED" }, 400)
+			const remainingMedia = await loadAttemptMediaList(db, orgId, {
+				id: attemptId,
+				mediaKey: attempt.mediaKey,
+				mediaName: attempt.mediaName,
+				mediaType: attempt.mediaType,
+				mediaSize: attempt.mediaSize,
+				mediaUploadedAt: attempt.mediaUploadedAt,
+				startedAt: attempt.startedAt,
+			});
+			return remainingMedia.length === 0
+				? c.json(
+						{
+							error: "media required",
+							code: STUDENT_MEDIA_ERROR_CODES.MEDIA_REQUIRED,
+						},
+						400,
+					)
 				: c.json(MEDIA_CONFLICT, 409);
 		}
 
@@ -4018,6 +4532,15 @@ export function studentRoutes(deps: StudentRouteDeps) {
 		);
 		const essayTask = essayTaskOf({ skill, part, writing });
 		const essayView = essayTask ? essayToPlain(attempt.essay) : null;
+		const speakingMedia =
+			skill === "speaking"
+				? await loadAttemptMediaList(deps.getDb(), orgId, attempt)
+				: [];
+		const includeMediaItems = shouldSerializeMediaItems(
+			skill,
+			c.req.query("mediaV"),
+			speakingMedia.length,
+		);
 		const summary: QuizAttemptSummary = {
 			id: attempt.id,
 			// Tự luyện không có lượt giao — chuỗi rỗng; client dùng cặp
@@ -4044,7 +4567,15 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			essay: essayView ? essayView.text : null,
 			// Bài nói Speaking (#305) — summary rẽ nhánh theo skill.
 			skill,
-			media: skill === "speaking" ? toQuizAttemptMedia(attempt) : null,
+			media:
+				skill === "speaking"
+					? speakingMedia[0]
+						? toQuizAttemptMediaFromRow(speakingMedia[0])
+						: toQuizAttemptMedia(attempt)
+					: null,
+			...(includeMediaItems
+				? { mediaItems: speakingMedia.map(toQuizAttemptMediaItem) }
+				: {}),
 		};
 		if (isShadowingQuiz(questions, gradingPromptType)) {
 			summary.type = "shadowing";
@@ -4153,6 +4684,15 @@ export function studentRoutes(deps: StudentRouteDeps) {
 		const containsClassify =
 			hasClassifyQuestion(questions, gradingPromptType) ||
 			effectiveTypes.includes(CLASSIFY_TYPE);
+		const speakingMedia =
+			skill === "speaking"
+				? await loadAttemptMediaList(deps.getDb(), orgId, attempt)
+				: [];
+		const includeMediaItems = shouldSerializeMediaItems(
+			skill,
+			c.req.query("mediaV"),
+			speakingMedia.length,
+		);
 		const detail: QuizAttemptDetail = {
 			id: attempt.id,
 			// Tự luyện không có lượt giao — chuỗi rỗng; cặp practice/testId bên
@@ -4170,7 +4710,15 @@ export function studentRoutes(deps: StudentRouteDeps) {
 			// Bài Writing lộ ở review-detail (#304); đề khác luôn null.
 			essay: detailEssayView ? detailEssayView.text : null,
 			skill,
-			media: skill === "speaking" ? toQuizAttemptMedia(attempt) : null,
+			media:
+				skill === "speaking"
+					? speakingMedia[0]
+						? toQuizAttemptMediaFromRow(speakingMedia[0])
+						: toQuizAttemptMedia(attempt)
+					: null,
+			...(includeMediaItems
+				? { mediaItems: speakingMedia.map(toQuizAttemptMediaItem) }
+				: {}),
 			...(pureShadowing
 				? { type: "shadowing" }
 				: pureClassify

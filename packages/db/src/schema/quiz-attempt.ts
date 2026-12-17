@@ -23,10 +23,13 @@ import { student } from "./student";
  * luôn derive được từ snapshot + answers đã freeze. `essay` là bài viết
  * Writing (#304) — tách khỏi `answers` vì map đó gắn index câu hỏi (đề
  * Writing không có câu nào), cap 500 ký tự và đi vào gradeQuiz; cap riêng
- * 10.000 ký tự qua PATCH /attempts/:id/essay. `media_*` là file bài nói
- * Speaking học viên tải lên (#305): `mediaKey` trỏ vào object trong bucket
- * R2 `MEDIA`, null = chưa có file. Mỗi lần upload sinh key mới và ghi CAS
- * theo key cũ, nên DB không bao giờ trỏ vào object đang bị ghi đè.
+ * 10.000 ký tự qua PATCH /attempts/:id/essay. `media_*` là mirror tương thích ngược
+ * trỏ vào file bài nói đầu tiên (`ORDER BY position ASC, uploaded_at ASC, id ASC LIMIT 1`,
+ * hoặc `NULL` khi chưa có file) — nguồn chân lý đa tệp Speaking (1..10 file,
+ * tối đa 50 MB/file) nằm tại bảng con `quiz_attempt_media` và được cập nhật
+ * nguyên tử cùng `quiz_attempt.media_*` trong `db.batch`. Mỗi lần upload sinh
+ * object key mới trong bucket R2 `MEDIA` để DB không bao giờ trỏ vào object
+ * đang bị ghi đè.
  * `grade_*` là điểm + nhận xét giáo viên chấm bài Writing/Speaking; lưu là
  * ghi đè (học viên thấy ngay). `feedback_audio_*` là metadata bản ghi âm
  * nhận xét đã công bố chính thức cho học viên (bản nháp/chờ cập nhật nằm

@@ -56,8 +56,8 @@ function isAbortError(error: unknown, signal?: AbortSignal): boolean {
 
 function formatAudioTooLargeMessage(extractedSize?: number): string {
 	return extractedSize !== undefined && extractedSize > 0
-		? `Phần âm thanh tách ra (${formatMediaSize(extractedSize)}) vẫn vượt quá giới hạn 25 MB. Hãy cắt ngắn phần bài nói hoặc ghi âm trực tiếp thành file MP3/M4A.`
-		: "Phần âm thanh tách ra vẫn vượt quá giới hạn 25 MB. Hãy cắt ngắn phần bài nói hoặc ghi âm trực tiếp thành file MP3/M4A.";
+		? `Phần âm thanh tách ra (${formatMediaSize(extractedSize)}) vẫn vượt quá giới hạn 50 MB. Hãy cắt ngắn phần bài nói hoặc ghi âm trực tiếp thành file MP3/M4A.`
+		: "Phần âm thanh tách ra vẫn vượt quá giới hạn 50 MB. Hãy cắt ngắn phần bài nói hoặc ghi âm trực tiếp thành file MP3/M4A.";
 }
 
 const NO_AUDIO_TRACK_MESSAGE =

@@ -149,6 +149,7 @@ function buildSpeakingAnalysisMessages(
 		'   - "suggestion": hướng dẫn mở rộng ý cụ thể bằng tiếng Việt theo trục lý do, ví dụ, trải nghiệm cá nhân hoặc nâng cấp từ vựng (≤ 800 ký tự).',
 		'   - "samplePhrase": 1–2 câu hoặc cụm từ tiếng Anh mẫu tự nhiên để học viên áp dụng (≤ 400 ký tự).',
 		'   - "targetQuote": trích đoạn nguyên văn ngắn trong transcript nơi có thể mở rộng ý, hoặc null nếu là ý học viên chưa đề cập / góp ý toàn bài.',
+		'- Nếu transcript được chia theo các đoạn đánh dấu [File 1], [File 2]..., hãy phân tích tổng thể toàn bài và KHÔNG trích các nhãn [File N] làm "quote" hay "targetQuote".',
 		"",
 		"CẤM TUYỆT ĐỐI:",
 		"- KHÔNG chấm điểm, KHÔNG dự đoán band hay điểm số.",

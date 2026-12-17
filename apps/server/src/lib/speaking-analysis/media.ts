@@ -1,7 +1,7 @@
 import {
 	QUIZ_MEDIA_MAX_BYTES,
 	SPEAKING_ANALYSIS_ERROR_CODES,
-	SPEAKING_AUDIO_MAX_BYTES,
+	SPEAKING_STT_MAX_BYTES,
 } from "@teacher-os/api/contracts";
 import {
 	createBytesMediaSource,
@@ -16,8 +16,8 @@ import {
 import type { MediaStore, StoredMedia } from "../media-store";
 import { type SpeakingAnalysisAudio, SpeakingAnalysisError } from "./analyzer";
 
-/** Trần file media gửi OpenAI Audio Transcriptions (25 MB), khớp SPEAKING_AUDIO_MAX_BYTES. */
-export const SPEAKING_ANALYSIS_AUDIO_MAX_BYTES = SPEAKING_AUDIO_MAX_BYTES;
+/** Trần file media gửi OpenAI Audio Transcriptions (25 MB), tách rời trần upload 50 MB. */
+export const SPEAKING_ANALYSIS_AUDIO_MAX_BYTES = SPEAKING_STT_MAX_BYTES;
 
 const EXTRACTABLE_SPEAKING_VIDEO_MIMES = new Set([
 	"video/mp4",
