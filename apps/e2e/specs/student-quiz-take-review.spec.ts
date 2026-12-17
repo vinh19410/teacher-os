@@ -1148,18 +1148,17 @@ test.describe("Student quiz take & review", () => {
 		await resume.getByRole("button", { name: "Tiếp tục" }).click();
 		await expect(textarea).toHaveValue(draft);
 
-		// SPA-return (RT red-team G): Thoát về lớp rồi vào lại đề trong
-		// cửa sổ staleTime 60s — query bị invalidate sau dispose nên loader
-		// đọc essay MỚI từ server, vẫn hiện resume dialog và giữ nguyên bài.
-		await page.getByTestId("quiz-exit-button").click();
-		const exitGuard = page.getByRole("alertdialog", {
-			name: "Rời khỏi bài làm?",
-		});
-		await expect(exitGuard).toBeVisible();
-		await exitGuard
-			.getByRole("button", { name: /^(Lưu & Thoát|Thoát)$/ })
+		// SPA-return (RT red-team G): thoát về danh sách bài tập của lớp rồi vào
+		// lại đề trong cửa sổ staleTime 60s — query bị invalidate sau dispose nên
+		// loader đọc essay MỚI từ server, vẫn hiện resume dialog và giữ nguyên bài.
+		// Đang làm dở nên nút thoát đi qua hộp xác nhận.
+		await page.getByRole("button", { name: "Danh sách bài tập" }).click();
+		await page
+			.getByRole("alertdialog", { name: "Rời khỏi bài làm?" })
+			.getByRole("button", { name: "Thoát" })
 			.click();
-		await page.getByRole("link", { name: "Trang chủ" }).click();
+		// Bài lẻ (ngoài Self Study Plan) không nằm trong tab của lớp.
+		await page.getByRole("link", { name: "Xem tất cả bài tập" }).click();
 		await page.getByRole("link", { name: `Làm bài: ${titleWriting}` }).click();
 		const resumeAgain = page.getByRole("alertdialog", {
 			name: "Tiếp tục bài làm",
