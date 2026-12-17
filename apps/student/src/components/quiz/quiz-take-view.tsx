@@ -414,7 +414,7 @@ export function QuizTakeView({
 	const mediaUploading = mediaQueueStatus.uploading;
 	const mediaExtracting = mediaQueueStatus.extracting;
 	const mediaUploadingRef = useRef(false);
-	mediaUploadingRef.current = mediaUploading;
+	mediaUploadingRef.current = mediaUploading || mediaExtracting;
 	// Rời take screen bằng điều hướng trong app (Thoát, Back) unmount panel
 	// và hủy upload dở — beforeunload không bắt được, nên hỏi xác nhận.
 	// Reload/đóng tab do beforeunload của panel lo.
@@ -1054,13 +1054,15 @@ export function QuizTakeView({
 	const hasEssayWork =
 		essayText.trim().length > 0 || hybridEssayText.trim().length > 0;
 	const hasInProgressWork =
-		hasAnsweredWork ||
-		hasEssayWork ||
-		hasMedia ||
-		mediaUploading ||
-		mediaExtracting ||
-		hasUnsavedExitWork;
-	const shouldGuardExit = attempt.status === "in_progress" && hasInProgressWork;
+		hasAnsweredWork || hasEssayWork || hasMedia || hasUnsavedExitWork;
+	// Khi đang tải lên/tách file Speaking, nhường hoàn toàn cho `uploadBlocker`
+	// ("Đang tải file bài nói") để tránh hiện 2 dialog xác nhận chồng nhau và
+	// giữ nguyên <Link> Thoát đi qua router blocker (#305, multi-upload).
+	const shouldGuardExit =
+		attempt.status === "in_progress" &&
+		hasInProgressWork &&
+		!mediaUploading &&
+		!mediaExtracting;
 	const handleExitRequest = () => {
 		if (shouldGuardExit) {
 			setExitGuardOpen(true);

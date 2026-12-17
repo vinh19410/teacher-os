@@ -950,24 +950,36 @@ export async function runClaimedSpeakingAnalysis(
 
 			const queueCheckpoint = (extra?: {
 				passState?: SpeakingFileAnalysisProgress["passState"];
-				mediaKey?: string;
+				recomputeMediaKey?: boolean;
 			}) => {
-				if (mediaItems.length < 2 && !extra?.mediaKey) return checkpointChain;
+				if (mediaItems.length < 2 && !extra?.recomputeMediaKey) {
+					return checkpointChain;
+				}
 				if (extra?.passState) progress.passState = extra.passState;
-				const serialized =
-					mediaItems.length >= 2 ? JSON.stringify(progress) : null;
-				const nextMediaKey = extra?.mediaKey ?? currentAnalysisMediaKey;
-				currentAnalysisMediaKey = nextMediaKey;
-				checkpointChain = checkpointChain.then(async () => {
-					await db
-						.update(speakingTranscriptAnalysis)
-						.set({
-							mediaKey: nextMediaKey,
-							...(serialized !== null ? { fileResultsJson: serialized } : {}),
-							updatedAt: getNow(deps),
-						})
-						.where(casWhere);
-				});
+				const recomputeMediaKey = Boolean(extra?.recomputeMediaKey);
+				checkpointChain = checkpointChain
+					.then(async () => {
+						if (recomputeMediaKey) {
+							currentAnalysisMediaKey =
+								await computeSpeakingMediaFingerprint(mediaItems);
+						}
+						const serialized =
+							mediaItems.length >= 2 ? JSON.stringify(progress) : null;
+						await db
+							.update(speakingTranscriptAnalysis)
+							.set({
+								mediaKey: currentAnalysisMediaKey,
+								...(serialized !== null ? { fileResultsJson: serialized } : {}),
+								updatedAt: getNow(deps),
+							})
+							.where(casWhere);
+					})
+					.catch((checkpointErr: unknown) => {
+						console.warn(
+							"[speaking-analysis] intermediate checkpoint update failed; continuing pass",
+							checkpointErr,
+						);
+					});
 				return checkpointChain;
 			};
 
@@ -993,8 +1005,7 @@ export async function runClaimedSpeakingAnalysis(
 						{
 							mediaKey: item.mediaKey,
 							mediaType: item.mediaType || null,
-							mediaSize:
-								item.mediaSize > 0 ? item.mediaSize : attemptRow.mediaSize,
+							mediaSize: item.mediaSize > 0 ? item.mediaSize : null,
 						},
 						{ signal: budget },
 					);
@@ -1127,9 +1138,7 @@ export async function runClaimedSpeakingAnalysis(
 						state.name = nextName;
 						state.size = replacementBytes.byteLength;
 
-						const nextFingerprint =
-							await computeSpeakingMediaFingerprint(mediaItems);
-						await queueCheckpoint({ mediaKey: nextFingerprint });
+						await queueCheckpoint({ recomputeMediaKey: true });
 						scheduleStoreDeleteBestEffort(deps, store, oldKey);
 					}
 
@@ -1195,10 +1204,17 @@ export async function runClaimedSpeakingAnalysis(
 						inFlightCount += 1;
 						inFlightBytes += reserveBytes;
 
-						const task = processOneIndex(nextIdx, reserveBytes).finally(() => {
-							running.delete(task);
-							pump();
-						});
+						const task = processOneIndex(nextIdx, reserveBytes)
+							.catch((unexpectedErr: unknown) => {
+								console.warn(
+									"[speaking-analysis] unexpected per-file worker error",
+									unexpectedErr,
+								);
+							})
+							.finally(() => {
+								running.delete(task);
+								pump();
+							});
 						running.add(task);
 					}
 
@@ -1229,6 +1245,7 @@ export async function runClaimedSpeakingAnalysis(
 					await db
 						.update(speakingTranscriptAnalysis)
 						.set({
+							mediaKey: currentAnalysisMediaKey,
 							fileResultsJson: JSON.stringify(progress),
 							updatedAt: getNow(deps),
 						})
@@ -1266,6 +1283,7 @@ export async function runClaimedSpeakingAnalysis(
 				await db
 					.update(speakingTranscriptAnalysis)
 					.set({
+						mediaKey: currentAnalysisMediaKey,
 						status: "failed",
 						errorCode: aggregateCode,
 						aiResponseId: null,
@@ -1284,6 +1302,7 @@ export async function runClaimedSpeakingAnalysis(
 				await db
 					.update(speakingTranscriptAnalysis)
 					.set({
+						mediaKey: currentAnalysisMediaKey,
 						status: "ready",
 						transcript,
 						wordCount,
@@ -1304,6 +1323,7 @@ export async function runClaimedSpeakingAnalysis(
 			const savedTranscript = await db
 				.update(speakingTranscriptAnalysis)
 				.set({
+					mediaKey: currentAnalysisMediaKey,
 					status: "transcribed",
 					transcript,
 					wordCount,
@@ -1672,6 +1692,7 @@ export async function resolveSpeakingAnalysisForGrading(
 		if (
 			existing.status === "failed" &&
 			existing.errorCode !== null &&
+			existing.fileResultsJson === null &&
 			LEGACY_VIDEO_AUTO_RECOVERY_ERROR_CODES.includes(existing.errorCode) &&
 			hasLegacyVideo &&
 			attempt.gradedAt === null &&
@@ -1700,6 +1721,7 @@ export async function resolveSpeakingAnalysisForGrading(
 						eq(speakingTranscriptAnalysis.attemptId, attempt.id),
 						eq(speakingTranscriptAnalysis.orgId, orgId),
 						eq(speakingTranscriptAnalysis.status, "failed"),
+						isNull(speakingTranscriptAnalysis.fileResultsJson),
 						inArray(
 							speakingTranscriptAnalysis.errorCode,
 							LEGACY_VIDEO_AUTO_RECOVERY_ERROR_CODES,

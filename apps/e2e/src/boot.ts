@@ -206,7 +206,10 @@ const fakeSepay = createFakeSepay();
 
 const placementAiGrader = createFakePlacementAiGrader();
 const fakeCommentSuggester = createFakeCommentSuggester();
-const fakeSpeakingAnalyzer = createFakeSpeakingAnalyzer();
+const fakeSpeakingAnalyzerCalls = { transcribe: 0, start: 0, poll: 0 };
+const fakeSpeakingAnalyzer = createFakeSpeakingAnalyzer({
+	calls: fakeSpeakingAnalyzerCalls,
+});
 const quizExplanationGenerator = createFakeQuizExplanationGenerator();
 const fakeVocabImageGenerator = createFakeVocabImageGenerator();
 const fakeReadingIllustrationGenerator =
@@ -777,6 +780,13 @@ app.post("/__e2e/clock", async (c) => {
 
 // Speaking Transcript & Grammar/Idea E2E helper (loopback-only): đặt/reset cấu
 // hình fakeSpeakingAnalyzer để test partial failure, retry hoặc transcript tuỳ chỉnh.
+app.get("/__e2e/speaking-analysis", (c) => {
+	if (!isLoopbackRequest(c)) {
+		return c.json({ error: "forbidden" }, 403);
+	}
+	return c.json({ calls: { ...fakeSpeakingAnalyzerCalls } });
+});
+
 app.post("/__e2e/speaking-analysis", async (c) => {
 	if (!isLoopbackRequest(c)) {
 		return c.json({ error: "forbidden" }, 403);
@@ -786,6 +796,11 @@ app.post("/__e2e/speaking-analysis", async (c) => {
 		return c.json({ error: "invalid-body" }, 400);
 	}
 	const rec = raw as Record<string, unknown>;
+	if (rec.resetCalls === true) {
+		fakeSpeakingAnalyzerCalls.transcribe = 0;
+		fakeSpeakingAnalyzerCalls.start = 0;
+		fakeSpeakingAnalyzerCalls.poll = 0;
+	}
 	if (rec.reset === true) {
 		fakeSpeakingAnalyzer.resetRuntimeConfig();
 		return c.json({ ok: true, reset: true });
@@ -933,6 +948,197 @@ app.post("/__e2e/speaking-legacy-video", async (c) => {
 	});
 
 	return c.json({ ok: true, attemptId, oldKey });
+});
+
+app.post("/__e2e/speaking-multi-attempt", async (c) => {
+	if (!isLoopbackRequest(c)) {
+		return c.json({ error: "forbidden" }, 403);
+	}
+	const raw: unknown = await c.req.json().catch(() => null);
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+		return c.json({ error: "invalid-body" }, 400);
+	}
+	const rec = raw as Record<string, unknown>;
+	const orgId = typeof rec.orgId === "string" ? rec.orgId.trim() : "";
+	const title = typeof rec.title === "string" ? rec.title.trim() : "";
+	const studentEmail =
+		typeof rec.studentEmail === "string"
+			? rec.studentEmail.trim().toLowerCase()
+			: "";
+	const filesRaw = Array.isArray(rec.files) ? rec.files : [];
+	if (
+		!orgId ||
+		!title ||
+		!studentEmail ||
+		filesRaw.length < 1 ||
+		filesRaw.length > 10
+	) {
+		return c.json({ error: "missing-required-fields" }, 400);
+	}
+
+	const [assignment] = await libsql
+		.select({ id: schema.classAssignment.id })
+		.from(schema.classAssignment)
+		.where(
+			and(
+				eq(schema.classAssignment.orgId, orgId),
+				eq(schema.classAssignment.title, title),
+			),
+		)
+		.limit(1);
+	const [student] = await libsql
+		.select({ id: schema.student.id })
+		.from(schema.student)
+		.where(
+			and(
+				eq(schema.student.orgId, orgId),
+				eq(schema.student.email, studentEmail),
+			),
+		)
+		.limit(1);
+	if (!assignment || !student) {
+		return c.json({ error: "fixture-not-found" }, 404);
+	}
+
+	const attemptId = crypto.randomUUID();
+	const now = new Date();
+	const usedPositions = new Set<number>();
+	const builtRows: Array<{
+		id: string;
+		attemptId: string;
+		orgId: string;
+		position: number;
+		mediaKey: string;
+		mediaName: string;
+		mediaType: string;
+		mediaSize: number;
+		uploadedAt: Date;
+	}> = [];
+
+	for (let i = 0; i < filesRaw.length; i += 1) {
+		const entry = filesRaw[i];
+		if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+			return c.json({ error: "invalid-file-entry" }, 400);
+		}
+		const item = entry as Record<string, unknown>;
+		const mediaName =
+			typeof item.name === "string" && item.name.trim() ? item.name.trim() : "";
+		if (!mediaName) {
+			return c.json({ error: "missing-file-name" }, 400);
+		}
+		const mediaType =
+			typeof item.type === "string" && item.type.trim()
+				? item.type.trim()
+				: "audio/mpeg";
+		const position =
+			typeof item.position === "number" &&
+			Number.isInteger(item.position) &&
+			item.position >= 1
+				? item.position
+				: i + 1;
+		if (usedPositions.has(position)) {
+			return c.json({ error: "duplicate-position" }, 400);
+		}
+		usedPositions.add(position);
+
+		const skipStorePut = item.skipStorePut === true;
+		const base64Bytes =
+			typeof item.base64Bytes === "string" ? item.base64Bytes : "";
+		let realByteLength = 0;
+		const id = crypto.randomUUID();
+		const mediaKey = `quiz-media/${orgId}/${attemptId}/${id}`;
+
+		if (!skipStorePut) {
+			if (!base64Bytes) {
+				return c.json({ error: "missing-file-bytes" }, 400);
+			}
+			const bytes = new Uint8Array(Buffer.from(base64Bytes, "base64"));
+			realByteLength = bytes.byteLength;
+			await mediaStore.put(
+				mediaKey,
+				new ReadableStream<Uint8Array>({
+					start(controller) {
+						controller.enqueue(bytes);
+						controller.close();
+					},
+				}),
+				{ contentType: mediaType, size: bytes.byteLength },
+			);
+		}
+
+		const mediaSize =
+			typeof item.fakeMediaSize === "number" &&
+			Number.isFinite(item.fakeMediaSize) &&
+			item.fakeMediaSize >= 0
+				? Math.trunc(item.fakeMediaSize)
+				: realByteLength;
+
+		builtRows.push({
+			id,
+			attemptId,
+			orgId,
+			position,
+			mediaKey,
+			mediaName,
+			mediaType,
+			mediaSize,
+			uploadedAt: new Date(now.getTime() + i * 1000),
+		});
+	}
+
+	const sorted = [...builtRows].sort((a, b) => {
+		if (a.position !== b.position) return a.position - b.position;
+		const tDiff = a.uploadedAt.getTime() - b.uploadedAt.getTime();
+		if (tDiff !== 0) return tDiff;
+		return a.id.localeCompare(b.id);
+	});
+	const mirror = sorted[0];
+	if (!mirror) {
+		return c.json({ error: "empty-media" }, 400);
+	}
+
+	await libsql.insert(schema.quizAttempt).values({
+		id: attemptId,
+		orgId,
+		assignmentId: assignment.id,
+		studentId: student.id,
+		mode: "assignment",
+		status: "submitted",
+		questionsSnapshot: "[]",
+		answers: "{}",
+		essay: "",
+		mediaKey: mirror.mediaKey,
+		mediaName: mirror.mediaName,
+		mediaType: mirror.mediaType,
+		mediaSize: mirror.mediaSize,
+		mediaUploadedAt: mirror.uploadedAt,
+		startedAt: now,
+		submittedAt: now,
+		gradedAt: null,
+	});
+	await libsql.insert(schema.quizAttemptMedia).values(sorted);
+	await libsql
+		.update(schema.classAssignmentTarget)
+		.set({ submittedAt: now.toISOString() })
+		.where(
+			and(
+				eq(schema.classAssignmentTarget.orgId, orgId),
+				eq(schema.classAssignmentTarget.assignmentId, assignment.id),
+				eq(schema.classAssignmentTarget.studentId, student.id),
+			),
+		);
+
+	return c.json({
+		ok: true,
+		attemptId,
+		items: sorted.map((r) => ({
+			id: r.id,
+			position: r.position,
+			mediaKey: r.mediaKey,
+			name: r.mediaName,
+			size: r.mediaSize,
+		})),
+	});
 });
 
 app.get("/__e2e/speaking-media-exists", async (c) => {
