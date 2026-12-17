@@ -22,6 +22,7 @@ import {
 } from "@/lib/attendance-draft";
 import { getAppQueryClient } from "@/lib/query-client";
 import {
+	attendanceBaseQueryKey,
 	DailyAttendanceApiError,
 	dailyAttendanceQuery,
 	dailyAttendanceQueryKey,
@@ -29,6 +30,7 @@ import {
 	overdueAttendanceQueryKey,
 	saveSessionAttendance,
 } from "@/lib/repos/daily-attendance";
+import { remindersBaseQueryKey } from "@/lib/repos/dashboard-reminders";
 import { isValidISODate, todayISOVietnam } from "@/lib/week-grid";
 
 const STATUS_VALUES = ["all", "pending", "completed", "overdue"] as const;
@@ -278,7 +280,11 @@ function AttendanceRoute() {
 				return next;
 			});
 			const savedAt = Date.now();
-			await queryClient.invalidateQueries({ queryKey: ["kernel"] });
+			await Promise.all([
+				queryClient.invalidateQueries({ queryKey: ["kernel"], exact: true }),
+				queryClient.invalidateQueries({ queryKey: attendanceBaseQueryKey }),
+				queryClient.invalidateQueries({ queryKey: remindersBaseQueryKey }),
+			]);
 
 			// CR-Bugs F3: D3 chỉ áp dụng luồng điểm danh lần đầu. Sửa một ca đã
 			// recorded (chip completed/all) không auto-advance, không thông báo
@@ -422,7 +428,15 @@ function AttendanceRoute() {
 					tasks.push(overdueQuery.refetch());
 				}
 				if (invalidateKernel) {
-					tasks.push(queryClient.invalidateQueries({ queryKey: ["kernel"] }));
+					tasks.push(
+						queryClient.invalidateQueries({
+							queryKey: ["kernel"],
+							exact: true,
+						}),
+						queryClient.invalidateQueries({
+							queryKey: remindersBaseQueryKey,
+						}),
+					);
 				}
 				await Promise.all(tasks);
 			};

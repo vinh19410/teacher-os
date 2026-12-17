@@ -252,7 +252,10 @@ export function useResendStudentInvite(baseUrl: string = getApiBaseUrl()) {
 				void queryClient.invalidateQueries({
 					queryKey: pendingInvitationsQueryKey,
 				});
-				void queryClient.invalidateQueries({ queryKey: ["kernel"] });
+				void queryClient.invalidateQueries({
+					queryKey: ["kernel"],
+					exact: true,
+				});
 			}
 		},
 	});

@@ -237,6 +237,51 @@ describe("TopbarActions notifications", () => {
 			String(u).endsWith("/read"),
 		).length;
 		expect(callsAfterSecondClick).toBe(1);
+		expect(invalidateSpy).toHaveBeenCalledWith({
+			queryKey: ["kernel"],
+			exact: true,
+		});
+	});
+
+	it("does not refetch teacher-notifications when kernel query is invalidated", async () => {
+		const { client, fetchMock } = renderActions({ items: [], unread: 0 });
+		const countNotifFetches = () =>
+			fetchMock.mock.calls.filter(([u]) =>
+				String(u).endsWith("/api/teacher-notifications"),
+			).length;
+
+		await waitFor(() => expect(countNotifFetches()).toBe(1));
+
+		await client.invalidateQueries({ queryKey: ["kernel"] });
+		await client.invalidateQueries({ queryKey: ["kernel"], exact: true });
+		await new Promise((resolve) => setTimeout(resolve, 20));
+
+		expect(countNotifFetches()).toBe(1);
+	});
+
+	it("refetches notifications on bell open only when cached data is older than 5_000ms", async () => {
+		const baseNow = Date.now();
+		const nowSpy = vi.spyOn(Date, "now").mockReturnValue(baseNow);
+		const { fetchMock } = renderActions({ items: [], unread: 0 });
+		const countNotifFetches = () =>
+			fetchMock.mock.calls.filter(([u]) =>
+				String(u).endsWith("/api/teacher-notifications"),
+			).length;
+
+		await waitFor(() => expect(countNotifFetches()).toBe(1));
+
+		const bell = screen.getByTestId("teacher-notif-bell");
+		// Open within 5_000ms -> no refetch
+		nowSpy.mockReturnValue(baseNow + 3_000);
+		fireEvent.click(bell);
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(countNotifFetches()).toBe(1);
+
+		// Close, advance past 5_000ms, then open -> triggers refetch
+		fireEvent.click(bell);
+		nowSpy.mockReturnValue(baseNow + 6_000);
+		fireEvent.click(bell);
+		await waitFor(() => expect(countNotifFetches()).toBe(2));
 	});
 
 	it("handles 401 on mark read by calling reauth() and blocking navigation", async () => {

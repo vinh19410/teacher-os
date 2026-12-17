@@ -11,13 +11,10 @@ import { HttpError, isHttpError } from "@/lib/kernel-load-state";
 import { reauth } from "@/lib/reauth";
 import { getApiBaseUrl } from "./api-base-url";
 
-export const teacherNotificationsQueryKey = [
-	"kernel",
-	"teacher-notifications",
-] as const;
+export const teacherNotificationsQueryKey = ["teacher-notifications"] as const;
 
-export const TEACHER_NOTIF_STALE_MS = 10_000;
-export const TEACHER_NOTIF_POLL_MS = 15_000;
+export const TEACHER_NOTIF_STALE_MS = 30_000;
+export const TEACHER_NOTIF_POLL_MS = 60_000;
 
 export interface ParsedTeacherNotificationTarget {
 	to: string;

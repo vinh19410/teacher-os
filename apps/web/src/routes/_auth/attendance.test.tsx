@@ -496,8 +496,20 @@ describe("/attendance TOS-8 auto-advance", () => {
 		const { mock } = statefulFetch([TWO_PENDING, SAVED_CLS1]);
 		vi.stubGlobal("fetch", mock);
 
-		renderAttendance();
+		const { queryClient } = renderAttendance();
+		const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
 		await saveFirstPendingSession();
+
+		expect(invalidateSpy).toHaveBeenCalledWith({
+			queryKey: ["kernel"],
+			exact: true,
+		});
+		expect(invalidateSpy).toHaveBeenCalledWith({
+			queryKey: ["kernel", "attendance"],
+		});
+		expect(invalidateSpy).toHaveBeenCalledWith({
+			queryKey: ["kernel", "dashboard", "reminders"],
+		});
 
 		const group2 = await screen.findByRole("radiogroup", {
 			name: /Trạng thái điểm danh của Trần Hoàng Nam/,
@@ -1093,7 +1105,13 @@ describe("/attendance paused class sessions (#694)", () => {
 			),
 		);
 		await waitFor(() => expect(getCalls).toBeGreaterThanOrEqual(2));
-		expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ["kernel"] });
+		expect(invalidateSpy).toHaveBeenCalledWith({
+			queryKey: ["kernel"],
+			exact: true,
+		});
+		expect(invalidateSpy).toHaveBeenCalledWith({
+			queryKey: ["kernel", "dashboard", "reminders"],
+		});
 	});
 });
 
