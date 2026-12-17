@@ -22,7 +22,6 @@ import {
 	Clock,
 	FileText,
 	PlayCircle,
-	Target,
 } from "lucide-react";
 import { useState, useSyncExternalStore } from "react";
 import { ClassAssignmentTable } from "@/components/class/class-assignment-table";
@@ -269,18 +268,6 @@ export function SessionDetailView({
 								Đang chờ recording
 							</Badge>
 						)}
-					</div>
-				)}
-
-				{curriculum?.objectives?.trim() && (
-					<div className="mt-4 rounded-lg border bg-muted/40 p-3.5">
-						<div className="flex items-center gap-1.5 font-medium text-foreground text-xs">
-							<Target aria-hidden="true" className="size-3.5 text-primary" />
-							Mục tiêu buổi học
-						</div>
-						<p className="mt-1 whitespace-pre-line text-muted-foreground text-sm leading-relaxed">
-							{curriculum.objectives}
-						</p>
 					</div>
 				)}
 			</header>

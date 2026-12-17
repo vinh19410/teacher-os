@@ -144,7 +144,7 @@ function makeSessionDetail(
 }
 
 describe("SessionDetailView", () => {
-	it("renders session header, curriculum objectives, sliced lecture with page range, extended materials, assigned exercises as 3 independent sections, and prev/next navigation", () => {
+	it("renders session header without curriculum objectives, sliced lecture with page range, extended materials, assigned exercises as 3 independent sections, and prev/next navigation", () => {
 		render(
 			<SessionDetailView
 				detail={makeSessionDetail()}
@@ -163,9 +163,10 @@ describe("SessionDetailView", () => {
 		).toBeTruthy();
 		expect(screen.getByText("Buổi 1/6")).toBeTruthy();
 		expect(screen.getByText("Module 1: Foundation")).toBeTruthy();
+		expect(screen.queryByText("Mục tiêu buổi học")).toBeNull();
 		expect(
-			screen.getByText("Viết câu luận điểm mạch lạc trong 5 phút."),
-		).toBeTruthy();
+			screen.queryByText("Viết câu luận điểm mạch lạc trong 5 phút."),
+		).toBeNull();
 
 		const lecturesSection = screen.getByTestId("session-lectures-section");
 		const extendedSection = screen.getByTestId(
