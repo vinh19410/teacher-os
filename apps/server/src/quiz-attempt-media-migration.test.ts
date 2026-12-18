@@ -39,6 +39,13 @@ async function applyThrough(client: Client, maxInclusive: string) {
 	}
 }
 
+async function applyAfter(client: Client, afterExclusive: string) {
+	for (const fileName of migrationFiles()) {
+		if (fileName <= afterExclusive) continue;
+		await applyFile(client, fileName);
+	}
+}
+
 function findMigration(prefix: string): string {
 	const file = migrationFiles().find((name) => name.startsWith(prefix));
 	if (!file) throw new Error(`migration ${prefix} not found`);
@@ -292,7 +299,10 @@ describe("migration 0138: quiz_attempt_media & speaking_transcript_analysis.file
 			});
 			expect(cascaded.rows).toHaveLength(0);
 
-			// Sau 0138: PROBE_QUERY & GET /readyz phải trả 200 {"ok":true}
+			// Áp dụng các migration tiếp theo sau 0138 trước khi kiểm tra contract /readyz hiện hành
+			await applyAfter(client, findMigration("0138_"));
+
+			// Sau 0138 (và mọi migration kế tiếp): PROBE_QUERY & GET /readyz phải trả 200 {"ok":true}
 			const readyAfter = await app.request("/readyz");
 			expect(readyAfter.status).toBe(200);
 			expect(await readyAfter.json()).toEqual({ ok: true });

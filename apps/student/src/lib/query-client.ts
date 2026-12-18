@@ -5,6 +5,7 @@ import {
 } from "@teacher-os/api/contracts";
 import { markWrongRoleNotice } from "@teacher-os/auth/wrong-role-notice";
 import { authClient } from "@/lib/auth-client";
+import { clearAllFeedbackSnoozeStorage } from "@/lib/feedback-snooze-storage";
 import {
 	ACTIVE_STUDENT_USER_KEY,
 	clearActiveStudentOrgId,
@@ -90,6 +91,7 @@ export function syncStudentSessionUser(
 	const trimmed = userId?.trim() || null;
 	syncActiveStudentUser(trimmed);
 	if (trimmed === null) {
+		clearAllFeedbackSnoozeStorage();
 		if (lastAuthenticatedUserId !== null) {
 			lastAuthenticatedUserId = null;
 			client.clear();
@@ -97,6 +99,7 @@ export function syncStudentSessionUser(
 		return;
 	}
 	if (lastAuthenticatedUserId !== null && lastAuthenticatedUserId !== trimmed) {
+		clearAllFeedbackSnoozeStorage();
 		client.clear();
 	}
 	lastAuthenticatedUserId = trimmed;
@@ -146,6 +149,7 @@ if (
 	window.addEventListener("storage", (event) => {
 		if (event.key === null || event.key === ACTIVE_STUDENT_USER_KEY) {
 			lastAuthenticatedUserId = null;
+			clearAllFeedbackSnoozeStorage();
 			studentQueryClient.clear();
 		}
 	});

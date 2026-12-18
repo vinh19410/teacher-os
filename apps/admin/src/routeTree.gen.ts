@@ -16,6 +16,9 @@ import { Route as RegisterRouteImport } from './routes/register'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as AuthIndexRouteImport } from './routes/_auth/index'
 import { Route as AuthZoomRouteImport } from './routes/_auth/zoom'
+import { Route as AuthFeedbackIndexRouteImport } from './routes/_auth/feedback/index'
+import { Route as AuthFeedbackFormIdRouteImport } from './routes/_auth/feedback/$formId'
+import { Route as AuthFeedbackNewRouteImport } from './routes/_auth/feedback/new'
 import { Route as AuthLibraryPacksIndexRouteImport } from './routes/_auth/library/packs/index'
 import { Route as AuthLibraryPacksPackIdRouteImport } from './routes/_auth/library/packs/$packId'
 import { Route as AuthLibraryTestsIndexRouteImport } from './routes/_auth/library/tests/index'
@@ -56,6 +59,21 @@ const AuthZoomRoute = AuthZoomRouteImport.update({
   path: '/zoom',
   getParentRoute: () => AuthRouteRoute,
 } as any)
+const AuthFeedbackIndexRoute = AuthFeedbackIndexRouteImport.update({
+  id: '/feedback/',
+  path: '/feedback/',
+  getParentRoute: () => AuthRouteRoute,
+} as any)
+const AuthFeedbackFormIdRoute = AuthFeedbackFormIdRouteImport.update({
+  id: '/feedback/$formId',
+  path: '/feedback/$formId',
+  getParentRoute: () => AuthRouteRoute,
+} as any)
+const AuthFeedbackNewRoute = AuthFeedbackNewRouteImport.update({
+  id: '/feedback/new',
+  path: '/feedback/new',
+  getParentRoute: () => AuthRouteRoute,
+} as any)
 const AuthLibraryPacksIndexRoute = AuthLibraryPacksIndexRouteImport.update({
   id: '/library/packs/',
   path: '/library/packs/',
@@ -89,6 +107,9 @@ export interface FileRoutesByFullPath {
   '/register': typeof RegisterRoute
   '/reset-password': typeof ResetPasswordRoute
   '/zoom': typeof AuthZoomRoute
+  '/feedback/$formId': typeof AuthFeedbackFormIdRoute
+  '/feedback/new': typeof AuthFeedbackNewRoute
+  '/feedback/': typeof AuthFeedbackIndexRoute
   '/library/packs/$packId': typeof AuthLibraryPacksPackIdRoute
   '/library/tests/$testId': typeof AuthLibraryTestsTestIdRoute
   '/library/tests/new': typeof AuthLibraryTestsNewRoute
@@ -102,6 +123,9 @@ export interface FileRoutesByTo {
   '/reset-password': typeof ResetPasswordRoute
   '/zoom': typeof AuthZoomRoute
   '/': typeof AuthIndexRoute
+  '/feedback/$formId': typeof AuthFeedbackFormIdRoute
+  '/feedback/new': typeof AuthFeedbackNewRoute
+  '/feedback': typeof AuthFeedbackIndexRoute
   '/library/packs/$packId': typeof AuthLibraryPacksPackIdRoute
   '/library/tests/$testId': typeof AuthLibraryTestsTestIdRoute
   '/library/tests/new': typeof AuthLibraryTestsNewRoute
@@ -117,6 +141,9 @@ export interface FileRoutesById {
   '/reset-password': typeof ResetPasswordRoute
   '/_auth/zoom': typeof AuthZoomRoute
   '/_auth/': typeof AuthIndexRoute
+  '/_auth/feedback/$formId': typeof AuthFeedbackFormIdRoute
+  '/_auth/feedback/new': typeof AuthFeedbackNewRoute
+  '/_auth/feedback/': typeof AuthFeedbackIndexRoute
   '/_auth/library/packs/$packId': typeof AuthLibraryPacksPackIdRoute
   '/_auth/library/tests/$testId': typeof AuthLibraryTestsTestIdRoute
   '/_auth/library/tests/new': typeof AuthLibraryTestsNewRoute
@@ -132,6 +159,9 @@ export interface FileRouteTypes {
     | '/register'
     | '/reset-password'
     | '/zoom'
+    | '/feedback/$formId'
+    | '/feedback/new'
+    | '/feedback/'
     | '/library/packs/$packId'
     | '/library/tests/$testId'
     | '/library/tests/new'
@@ -145,6 +175,9 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/zoom'
     | '/'
+    | '/feedback/$formId'
+    | '/feedback/new'
+    | '/feedback'
     | '/library/packs/$packId'
     | '/library/tests/$testId'
     | '/library/tests/new'
@@ -159,6 +192,9 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/_auth/zoom'
     | '/_auth/'
+    | '/_auth/feedback/$formId'
+    | '/_auth/feedback/new'
+    | '/_auth/feedback/'
     | '/_auth/library/packs/$packId'
     | '/_auth/library/tests/$testId'
     | '/_auth/library/tests/new'
@@ -225,6 +261,27 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthZoomRouteImport
       parentRoute: typeof AuthRouteRoute
     }
+    '/_auth/feedback/': {
+      id: '/_auth/feedback/'
+      path: '/feedback'
+      fullPath: '/feedback/'
+      preLoaderRoute: typeof AuthFeedbackIndexRouteImport
+      parentRoute: typeof AuthRouteRoute
+    }
+    '/_auth/feedback/$formId': {
+      id: '/_auth/feedback/$formId'
+      path: '/feedback/$formId'
+      fullPath: '/feedback/$formId'
+      preLoaderRoute: typeof AuthFeedbackFormIdRouteImport
+      parentRoute: typeof AuthRouteRoute
+    }
+    '/_auth/feedback/new': {
+      id: '/_auth/feedback/new'
+      path: '/feedback/new'
+      fullPath: '/feedback/new'
+      preLoaderRoute: typeof AuthFeedbackNewRouteImport
+      parentRoute: typeof AuthRouteRoute
+    }
     '/_auth/library/packs/': {
       id: '/_auth/library/packs/'
       path: '/library/packs'
@@ -266,6 +323,9 @@ declare module '@tanstack/react-router' {
 interface AuthRouteRouteChildren {
   AuthZoomRoute: typeof AuthZoomRoute
   AuthIndexRoute: typeof AuthIndexRoute
+  AuthFeedbackFormIdRoute: typeof AuthFeedbackFormIdRoute
+  AuthFeedbackNewRoute: typeof AuthFeedbackNewRoute
+  AuthFeedbackIndexRoute: typeof AuthFeedbackIndexRoute
   AuthLibraryPacksPackIdRoute: typeof AuthLibraryPacksPackIdRoute
   AuthLibraryTestsTestIdRoute: typeof AuthLibraryTestsTestIdRoute
   AuthLibraryTestsNewRoute: typeof AuthLibraryTestsNewRoute
@@ -276,6 +336,9 @@ interface AuthRouteRouteChildren {
 const AuthRouteRouteChildren: AuthRouteRouteChildren = {
   AuthZoomRoute: AuthZoomRoute,
   AuthIndexRoute: AuthIndexRoute,
+  AuthFeedbackFormIdRoute: AuthFeedbackFormIdRoute,
+  AuthFeedbackNewRoute: AuthFeedbackNewRoute,
+  AuthFeedbackIndexRoute: AuthFeedbackIndexRoute,
   AuthLibraryPacksPackIdRoute: AuthLibraryPacksPackIdRoute,
   AuthLibraryTestsTestIdRoute: AuthLibraryTestsTestIdRoute,
   AuthLibraryTestsNewRoute: AuthLibraryTestsNewRoute,

@@ -1,6 +1,12 @@
-import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
+import {
+	createFileRoute,
+	Outlet,
+	redirect,
+	useRouterState,
+} from "@tanstack/react-router";
 import { roleHomePath } from "@teacher-os/auth/role";
 import { markWrongRoleNotice } from "@teacher-os/auth/wrong-role-notice";
+import { StudentFeedbackPopupHost } from "@/components/feedback/student-feedback-popup-host";
 import {
 	authClient,
 	getSessionUserRole,
@@ -63,5 +69,22 @@ export const Route = createFileRoute("/_auth")({
 });
 
 function AuthLayout() {
-	return <Outlet />;
+	const { session } = Route.useRouteContext();
+	const isNotFound = useRouterState({
+		select: (s) =>
+			s.matches.some(
+				(m) =>
+					m.status === "notFound" ||
+					Boolean((m as { globalNotFound?: unknown }).globalNotFound) ||
+					Boolean((m as { _notFound?: unknown })._notFound),
+			),
+	});
+	return (
+		<>
+			<Outlet />
+			{!isNotFound && (
+				<StudentFeedbackPopupHost userId={session?.data?.user?.id} />
+			)}
+		</>
+	);
 }

@@ -129,6 +129,7 @@ import {
 } from "../lib/comment-suggestion/rate-limit";
 import { suggestPlacementCommentResponse } from "../lib/comment-suggestion/service";
 import type { CommentSuggester } from "../lib/comment-suggestion/suggester";
+import { runFeedbackAutoTriggerHook } from "../lib/feedback/trigger-engine";
 import type { MediaStore } from "../lib/media-store";
 import {
 	buildDeliveryIdempotencyKey,
@@ -620,6 +621,7 @@ export function kernelRoutes(deps: {
 				classSchedule: classTable.schedule,
 				classSchedulingMode: classTable.schedulingMode,
 				studentId: enrollment.studentId,
+				enrollmentId: lesson.enrollmentId,
 				enrollmentClassId: enrollment.classId,
 				enrollmentStatus: enrollment.status,
 				day: lesson.day,
@@ -3946,7 +3948,7 @@ export function kernelRoutes(deps: {
 						: []),
 				),
 			)
-			.returning({ id: lesson.id });
+			.returning({ id: lesson.id, enrollmentId: lesson.enrollmentId });
 	}
 
 	/**
@@ -4012,7 +4014,8 @@ export function kernelRoutes(deps: {
 			}
 		}
 		// Undated legacy rows carry no date to compare — the web UI gates them.
-		const today = vietnamTodayISO();
+		const now = deps.now ? deps.now() : new Date();
+		const today = vietnamTodayISO(now);
 		if (checkingIn && row.date !== null && row.date > today) {
 			return futureSession(c);
 		}
@@ -4022,7 +4025,11 @@ export function kernelRoutes(deps: {
 		// pre-read and race past the transition matrix.
 		const updated = await db
 			.update(lesson)
-			.set({ status: nextStatus })
+			.set(
+				checkingIn
+					? { status: nextStatus, completedAt: now }
+					: { status: nextStatus },
+			)
 			.where(
 				and(
 					eq(lesson.id, lessonId),
@@ -4109,6 +4116,14 @@ export function kernelRoutes(deps: {
 						dateISO: cancelledDate,
 					});
 				}
+			});
+		}
+		if (checkingIn) {
+			await runFeedbackAutoTriggerHook(deps, {
+				orgId: ctx.orgId,
+				classId: row.classId,
+				completedEnrollmentIds: [row.enrollmentId],
+				now,
 			});
 		}
 		return c.json({ ok: true });
@@ -5432,12 +5447,15 @@ export function kernelRoutes(deps: {
 				: [];
 		const requireActiveClass = nextStatus === "completed";
 		const blockAbsenceMakeup = nextStatus === "cancelled";
+		const now = deps.now ? deps.now() : new Date();
 		const rows = await occurrenceUpdate(
 			db,
 			classId,
 			dateISO,
 			orgId,
-			{ status: nextStatus },
+			nextStatus === "completed"
+				? { status: nextStatus, completedAt: now }
+				: { status: nextStatus },
 			true,
 			requireActiveClass,
 			blockAbsenceMakeup,
@@ -5509,6 +5527,14 @@ export function kernelRoutes(deps: {
 				}),
 			);
 		}
+		if (nextStatus === "completed" && rows.length > 0) {
+			await runFeedbackAutoTriggerHook(deps, {
+				orgId,
+				classId,
+				completedEnrollmentIds: rows.map((r) => r.enrollmentId),
+				now,
+			});
+		}
 		// Skipped = bucket rows this action did NOT touch — i.e. the ones
 		// already settled. Advisory number, not transactional truth (RT5).
 		return c.json({
@@ -5578,6 +5604,7 @@ export function kernelRoutes(deps: {
 			return c.json({ error: "class not found", reason: "not-found" }, 404);
 		}
 
+		const now = deps.now ? deps.now() : new Date();
 		const result = await applyAttendanceChanges({
 			db,
 			orgId: ctx.orgId,
@@ -5591,11 +5618,18 @@ export function kernelRoutes(deps: {
 			entries: body.data.entries,
 			mode: "session",
 			preserveExcusedShift: c.req.query("v") !== "2",
-			now: deps.now ? deps.now() : new Date(),
+			now,
 		});
 		if (!result.ok) {
 			return c.json(result.body, result.status);
 		}
+		await runFeedbackAutoTriggerHook(deps, {
+			orgId: ctx.orgId,
+			classId,
+			completedEnrollmentIds: result.completedEnrollmentIds,
+			revertedEnrollmentIds: result.revertedEnrollmentIds,
+			now,
+		});
 		return c.json({
 			updated: result.updated,
 			recorded: true,
@@ -5647,6 +5681,7 @@ export function kernelRoutes(deps: {
 			);
 		}
 
+		const now = deps.now ? deps.now() : new Date();
 		const result = await applyAttendanceChanges({
 			db,
 			orgId: ctx.orgId,
@@ -5665,11 +5700,18 @@ export function kernelRoutes(deps: {
 				},
 			],
 			mode: "single",
-			now: deps.now ? deps.now() : new Date(),
+			now,
 		});
 		if (!result.ok) {
 			return c.json(result.body, result.status);
 		}
+		await runFeedbackAutoTriggerHook(deps, {
+			orgId: ctx.orgId,
+			classId: row.classId,
+			completedEnrollmentIds: result.completedEnrollmentIds,
+			revertedEnrollmentIds: result.revertedEnrollmentIds,
+			now,
+		});
 		return c.json({
 			updated: result.updated,
 			recorded: true,

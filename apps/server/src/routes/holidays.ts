@@ -584,6 +584,7 @@ function shiftStatements(
 					status: sql<string>`'upcoming'`.as("status"),
 					attendance: sql`null`.as("attendance"),
 					attendanceNote: sql`null`.as("attendance_note"),
+					completedAt: sql`null`.as("completed_at"),
 					topic: sql<string>`''`.as("topic"),
 					zoom: lesson.zoom,
 					createdAt: sql`(cast(unixepoch('subsecond') * 1000 as integer))`.as(

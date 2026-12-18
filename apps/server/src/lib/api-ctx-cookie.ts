@@ -27,6 +27,7 @@ export interface ApiCtxPayload {
 	ur: "teacher" | "student" | "admin";
 	oid?: string;
 	mr?: string;
+	sid?: string;
 	exp: number;
 }
 
@@ -183,6 +184,7 @@ export async function signApiCtxToken(
 		ur: input.session.role,
 		...(input.orgId ? { oid: input.orgId } : {}),
 		...(input.memberRole ? { mr: input.memberRole } : {}),
+		...(input.session.sessionId ? { sid: input.session.sessionId } : {}),
 		exp,
 	};
 	const payloadB64 = toBase64Url(encoder.encode(JSON.stringify(payload)));
@@ -265,6 +267,12 @@ export async function verifyApiCtxCookie(
 	) {
 		return null;
 	}
+	if (
+		record.sid !== undefined &&
+		(typeof record.sid !== "string" || record.sid.length === 0)
+	) {
+		return null;
+	}
 	const nowSec = Math.floor(nowMs / 1000);
 	if (
 		typeof record.exp !== "number" ||
@@ -288,6 +296,7 @@ export async function verifyApiCtxCookie(
 		ur: record.ur,
 		...(record.oid !== undefined ? { oid: record.oid } : {}),
 		...(record.mr !== undefined ? { mr: record.mr } : {}),
+		...(record.sid !== undefined ? { sid: record.sid } : {}),
 		exp: record.exp,
 	};
 }
@@ -338,5 +347,6 @@ export function payloadToSessionUser(payload: ApiCtxPayload): SessionUser {
 		...(payload.em !== undefined ? { email: payload.em } : {}),
 		...(payload.ev !== undefined ? { emailVerified: payload.ev } : {}),
 		role: payload.ur,
+		sessionId: payload.sid ?? payload.th,
 	};
 }

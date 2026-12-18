@@ -62,6 +62,8 @@ export type ApplyAttendanceResult =
 			updated: number;
 			recorded: true;
 			makeupDatesByLessonId: Record<string, string | null>;
+			completedEnrollmentIds: string[];
+			revertedEnrollmentIds: string[];
 	  }
 	| {
 			ok: false;
@@ -411,6 +413,8 @@ export async function applyAttendanceChanges(input: {
 		];
 
 		const makeupDatesByLessonId: Record<string, string | null> = {};
+		const completedEnrollmentIds = new Set<string>();
+		const revertedEnrollmentIds = new Set<string>();
 		let hasShiftMutation = false;
 
 		for (const entry of entries) {
@@ -419,6 +423,15 @@ export async function applyAttendanceChanges(input: {
 			const oldAttendance = row.attendance as AttendanceStatus | null;
 			const newAttendance = entry.attendance;
 			const targetStatus = lessonStatusForAttendance(newAttendance);
+			if (row.status !== "completed" && targetStatus === "completed") {
+				completedEnrollmentIds.add(row.enrollmentId);
+			} else if (row.status === "completed" && targetStatus !== "completed") {
+				revertedEnrollmentIds.add(row.enrollmentId);
+			}
+			const completedAtValue =
+				targetStatus === "completed"
+					? sql`COALESCE(${lesson.completedAt}, ${nowMs})`
+					: null;
 
 			const activeEnrollmentSql = sql`EXISTS (SELECT 1 FROM ${enrollment} e WHERE e.id = ${row.enrollmentId} AND e.org_id = ${orgId} AND e.class_id = ${cls.id} AND e.status = 'active')`;
 
@@ -436,6 +449,7 @@ export async function applyAttendanceChanges(input: {
 							status: sql`CASE WHEN ${activeEnrollmentSql} AND ${lesson.attendance} = 'excused_shift' AND ${lesson.status} = 'absent' THEN 'absent' ELSE NULL END`,
 							attendance: "excused_shift",
 							attendanceNote: entry.note,
+							completedAt: null,
 						})
 						.where(
 							and(
@@ -538,6 +552,7 @@ export async function applyAttendanceChanges(input: {
 							status: guardCase,
 							attendance: "excused_shift",
 							attendanceNote: entry.note,
+							completedAt: null,
 						})
 						.where(
 							and(
@@ -661,6 +676,7 @@ export async function applyAttendanceChanges(input: {
 								status: reverseGuard,
 								attendance: newAttendance,
 								attendanceNote: entry.note,
+								completedAt: completedAtValue,
 							})
 							.where(
 								and(
@@ -706,6 +722,7 @@ export async function applyAttendanceChanges(input: {
 								status: sql`CASE WHEN ${activeEnrollmentSql} THEN ${targetStatus} ELSE NULL END`,
 								attendance: newAttendance,
 								attendanceNote: entry.note,
+								completedAt: completedAtValue,
 							})
 							.where(
 								and(
@@ -744,6 +761,7 @@ export async function applyAttendanceChanges(input: {
 						status: sql`CASE WHEN ${activeEnrollmentSql} AND (${lesson.attendance} IS NULL OR ${lesson.attendance} != 'excused_shift') THEN ${targetStatus} ELSE NULL END`,
 						attendance: newAttendance,
 						attendanceNote: entry.note,
+						completedAt: completedAtValue,
 					})
 					.where(
 						and(
@@ -766,6 +784,8 @@ export async function applyAttendanceChanges(input: {
 				updated: entries.length,
 				recorded: true,
 				makeupDatesByLessonId,
+				completedEnrollmentIds: [...completedEnrollmentIds],
+				revertedEnrollmentIds: [...revertedEnrollmentIds],
 			};
 		} catch (err: unknown) {
 			const isConstraintErr =

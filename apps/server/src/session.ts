@@ -8,6 +8,8 @@ export interface SessionUser {
 	emailVerified?: boolean;
 	/** Auth app-role resolved from `user.role` (plan #260, admin ở plan #413). */
 	role: "teacher" | "student" | "admin";
+	/** ID phiên Better-Auth (`session.session.id`), phục vụ snooze popup theo từng lần đăng nhập. */
+	sessionId?: string;
 }
 
 export type { Auth };
@@ -38,11 +40,18 @@ export async function getSessionUser(
 	if (!session?.user) {
 		return null;
 	}
+	const rawSessionId = (session as { session?: { id?: string | null } }).session
+		?.id;
+	const sessionId =
+		typeof rawSessionId === "string" && rawSessionId.length > 0
+			? rawSessionId
+			: undefined;
 	return {
 		userId: session.user.id,
 		userName: session.user.name,
 		email: session.user.email,
 		emailVerified: assumeEmailVerified || Boolean(session.user.emailVerified),
 		role: resolveUserRole((session.user as { role?: string | null }).role),
+		...(sessionId ? { sessionId } : {}),
 	};
 }

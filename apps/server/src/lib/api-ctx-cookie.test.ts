@@ -185,7 +185,10 @@ describe("api-ctx-cookie", () => {
 		if (!verifiedTeacher) {
 			throw new Error("expected verified teacher payload");
 		}
-		expect(payloadToSessionUser(verifiedTeacher)).toEqual(TEACHER_SESSION);
+		expect(payloadToSessionUser(verifiedTeacher)).toEqual({
+			...TEACHER_SESSION,
+			sessionId: verifiedTeacher.th,
+		});
 
 		const studentToken = await signApiCtxToken(
 			{ session: STUDENT_SESSION },
@@ -204,7 +207,73 @@ describe("api-ctx-cookie", () => {
 		if (!verifiedStudent) {
 			throw new Error("expected verified student payload");
 		}
-		expect(payloadToSessionUser(verifiedStudent)).toEqual(STUDENT_SESSION);
+		expect(payloadToSessionUser(verifiedStudent)).toEqual({
+			...STUDENT_SESSION,
+			sessionId: verifiedStudent.th,
+		});
+	});
+
+	test("round-trips optional sid and falls back to th when legacy cookie omits sid", async () => {
+		const nowMs = 1_750_000_000_000;
+		const sessionToken = "raw-session-token.sid-test";
+		const withSid: SessionUser = {
+			...STUDENT_SESSION,
+			sessionId: "better-auth-session-42",
+		};
+		const token = await signApiCtxToken(
+			{ session: withSid },
+			sessionToken,
+			PROD_CONFIG,
+			nowMs,
+		);
+		const verified = await verifyApiCtxCookie(
+			token,
+			sessionToken,
+			PROD_CONFIG,
+			nowMs + 1000,
+		);
+		expect(verified?.sid).toBe("better-auth-session-42");
+		if (!verified) throw new Error("expected verified payload");
+		expect(payloadToSessionUser(verified)).toEqual(withSid);
+
+		const nowSec = Math.floor(nowMs / 1000);
+		const th = await computeSessionTokenHash(sessionToken);
+		const emptySidToken = await signArbitraryPayload(
+			JSON.stringify({
+				v: 1,
+				th,
+				uid: "u-1",
+				un: "User",
+				ur: "student",
+				sid: "",
+				exp: nowSec + 60,
+			}),
+			SECRET,
+		);
+		expect(
+			await verifyApiCtxCookie(emptySidToken, sessionToken, PROD_CONFIG, nowMs),
+		).toBeNull();
+
+		const numericSidToken = await signArbitraryPayload(
+			JSON.stringify({
+				v: 1,
+				th,
+				uid: "u-1",
+				un: "User",
+				ur: "student",
+				sid: 12345,
+				exp: nowSec + 60,
+			}),
+			SECRET,
+		);
+		expect(
+			await verifyApiCtxCookie(
+				numericSidToken,
+				sessionToken,
+				PROD_CONFIG,
+				nowMs,
+			),
+		).toBeNull();
 	});
 
 	test("uses domain-separated key derivation (raw secret HMAC is rejected)", async () => {

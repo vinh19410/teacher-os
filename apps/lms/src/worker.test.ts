@@ -378,7 +378,13 @@ describe("apps/lms worker fetch handler", () => {
 	it("serves /admin routes with admin shell for HTML GET/HEAD and 404 plain text for non-HTML", async () => {
 		const env = createMockEnv();
 
-		for (const path of ["/admin", "/admin/", "/admin/library/tests"]) {
+		for (const path of [
+			"/admin",
+			"/admin/",
+			"/admin/library/tests",
+			"/admin/feedback",
+			"/admin/feedback/form-123",
+		]) {
 			const res = await handleLmsRequest(
 				new Request(`https://lms.msmy.io.vn${path}`, {
 					headers: { Accept: "text/html", "If-None-Match": '"a1"' },

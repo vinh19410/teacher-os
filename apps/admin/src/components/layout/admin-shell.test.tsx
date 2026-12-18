@@ -101,12 +101,15 @@ describe("AdminShell sidemenu & header layout", () => {
 		expect(html).toContain('href="/library/tests"');
 		expect(html).toContain('href="/library/packs"');
 		expect(html).toContain('href="/zoom"');
+		expect(html).toContain('href="/feedback"');
+		expect(html).toContain('data-testid="admin-nav-feedback"');
 		expect(html).toContain('data-active="true"');
 		expect(html).toContain("data-[active]:bg-sidebar-accent");
 		expect(html).toContain("data-[active]:font-medium");
 		expect(html).toContain("Thư viện đề");
 		expect(html).toContain("Self Study Plan");
 		expect(html).toContain("Tài khoản Zoom");
+		expect(html).toContain("Khảo sát học viên");
 	});
 
 	it("protects header name truncation and sign-out button against narrow viewports, falling back to email", () => {
@@ -124,6 +127,8 @@ describe("AdminShell sidemenu & header layout", () => {
 		expect(html).toMatch(
 			/<button[^>]*class="[^"]*\bshrink-0\b[^"]*"[^>]*>[\s\S]*Đăng xuất<\/button>/,
 		);
+		expect(html).toContain('aria-label="Giao diện tối"');
+		expect(html).toContain('role="switch"');
 	});
 
 	it("clears session cache and adminQueryClient on successful signOut and preserves cache on signOut error", async () => {
