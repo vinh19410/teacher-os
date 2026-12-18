@@ -20,7 +20,7 @@ import { seedVocabLibrary } from "@teacher-os/db/seed/vocab-library";
 import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
-import { buildApp, type Db } from "server/app";
+import { buildApp, type Db, type MediaStore } from "server/app";
 import { createFakeAiGrader } from "server/lib/ai-grading/fake-grader";
 import { createFakeCommentSuggester } from "server/lib/comment-suggestion/fake-comment-suggester";
 import { createFakeExamExtractor } from "server/lib/exam-import/fake-extractor";
@@ -173,7 +173,15 @@ const LEAD_ORIGIN = `http://localhost:${Number(process.env.E2E_PROFILE_PORT ?? 8
 // File bài nói Speaking (#305) ghi xuống thư mục tạm mỗi lần boot — adapter
 // lưu trữ thật cho runtime Node, giống libsql thay D1.
 const MEDIA_DIR = mkdtempSync(join(tmpdir(), "teacher-os-e2e-media-"));
-const mediaStore = createFsMediaStore(MEDIA_DIR);
+const rawMediaStore = createFsMediaStore(MEDIA_DIR);
+const mediaStoreGetCounts = new Map<string, number>();
+const mediaStore: MediaStore = {
+	...rawMediaStore,
+	async get(key, range) {
+		mediaStoreGetCounts.set(key, (mediaStoreGetCounts.get(key) ?? 0) + 1);
+		return rawMediaStore.get(key, range);
+	},
+};
 
 // Kho audio thư viện đề (#413 phase 3) — thư mục tạm RIÊNG để xoá sạch
 // không đụng media bài nói; cùng adapter FS.
@@ -783,6 +791,24 @@ app.post("/__e2e/clock", async (c) => {
 app.get("/__e2e/speaking-analysis", (c) => {
 	if (!isLoopbackRequest(c)) {
 		return c.json({ error: "forbidden" }, 403);
+	}
+	const attemptId = (c.req.query("attemptId") ?? "").trim();
+	if (attemptId) {
+		let mediaGetsForAttempt = 0;
+		for (const [key, count] of mediaStoreGetCounts) {
+			const segments = key.split("/");
+			if (
+				segments.length >= 4 &&
+				segments[0] === "quiz-media" &&
+				segments[2] === attemptId
+			) {
+				mediaGetsForAttempt += count;
+			}
+		}
+		return c.json({
+			calls: { ...fakeSpeakingAnalyzerCalls },
+			mediaGetsForAttempt,
+		});
 	}
 	return c.json({ calls: { ...fakeSpeakingAnalyzerCalls } });
 });

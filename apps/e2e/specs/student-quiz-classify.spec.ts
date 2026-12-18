@@ -296,13 +296,15 @@ test("1. Leak-check 3 lớp, anti-spoiler, deterministic shuffle & ổn định 
 	const quizGet = await expect
 		.poll(() =>
 			jsonGets.find(
-				(entry) => entry.status === 200 && entry.url.endsWith("/quiz"),
+				(entry) =>
+					entry.status === 200 && new URL(entry.url).pathname.endsWith("/quiz"),
 			),
 		)
 		.toBeDefined()
 		.then(() =>
 			jsonGets.find(
-				(entry) => entry.status === 200 && entry.url.endsWith("/quiz"),
+				(entry) =>
+					entry.status === 200 && new URL(entry.url).pathname.endsWith("/quiz"),
 			),
 		);
 	expect(quizGet).toBeDefined();
