@@ -746,7 +746,7 @@ test("author answer explanation, preserve through preview and test-builder updat
 		studentPage.on("response", (res) => {
 			if (
 				res.request().method() === "GET" &&
-				/\/api\/student\/assignments\/[^/]+\/quiz$/.test(res.url())
+				/\/api\/student\/assignments\/[^/]+\/quiz(?:\?|$)/.test(res.url())
 			) {
 				quizPayloadPromises.push(res.text().catch(() => ""));
 			}

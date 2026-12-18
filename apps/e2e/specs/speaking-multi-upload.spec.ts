@@ -1769,18 +1769,39 @@ test("E2E-07: partial >25 MB warning (ordinal vs position gap), retryable failed
 			req.method() === "POST" &&
 			req.url().includes(`/api/grading/${seed7b.attemptId}/speaking-analysis`),
 	);
+	const retryResPromise = teacherPage.waitForResponse(
+		(res) =>
+			res.request().method() === "POST" &&
+			res.url().includes(`/api/grading/${seed7b.attemptId}/speaking-analysis`),
+	);
 	await panel7b.getByTestId("speaking-transcript-retry-failed-btn").click();
-	const retryReq = await retryReqPromise;
+	const [retryReq, retryRes] = await Promise.all([
+		retryReqPromise,
+		retryResPromise,
+	]);
 	expect(retryReq.postDataJSON()).toEqual({ mode: "full" });
+	expect(retryRes.status()).toBe(202);
+
+	await expect
+		.poll(
+			async () => {
+				const res = await teacherPage.request.get(
+					`${API_ORIGIN}/api/grading/${seed7b.attemptId}?mediaV=2`,
+				);
+				if (res.status() !== 200) return null;
+				const body = (await res.json()) as {
+					speakingAnalysis?: { status?: string } | null;
+				};
+				return body.speakingAnalysis?.status ?? null;
+			},
+			{ timeout: 30_000 },
+		)
+		.toBe("ready");
+	await expect(
+		panel7b.getByTestId("speaking-transcript-status-badge"),
+	).toContainText("Đã phân tích (1/2 file)", { timeout: 30_000 });
 
 	// (7C) Toàn bộ > 25 MB (1 file 42 MB và 2 file 35 MB): 0 lần gọi STT, chấm tay bình thường
-	const callsBeforeRes = await teacherPage.request.get(
-		`${API_ORIGIN}/__e2e/speaking-analysis`,
-	);
-	expect(callsBeforeRes.status()).toBe(200);
-	const callsBefore = (
-		(await callsBeforeRes.json()) as { calls: { transcribe: number } }
-	).calls.transcribe;
 
 	const seed7cSingleRes = await teacherPage.request.post(
 		`${API_ORIGIN}/__e2e/speaking-multi-attempt`,
@@ -1867,6 +1888,81 @@ test("E2E-07: partial >25 MB warning (ordinal vs position gap), retryable failed
 		panel7c2.getByTestId("speaking-transcript-retry-btn"),
 	).toHaveCount(0);
 
+	// Trước khi bấm "Nghe bài nói": 0 lần đọc mediaStore cho cả 2 attempt (pre-skip >25 MB không gọi STT)
+	const [
+		mediaGets7cSingleRes,
+		mediaGets7cMultiBeforeRes,
+		grading7cSingleRes,
+		grading7cMultiRes,
+	] = await Promise.all([
+		teacherPage.request.get(
+			`${API_ORIGIN}/__e2e/speaking-analysis?attemptId=${encodeURIComponent(seed7cSingle.attemptId)}`,
+		),
+		teacherPage.request.get(
+			`${API_ORIGIN}/__e2e/speaking-analysis?attemptId=${encodeURIComponent(seed7cMulti.attemptId)}`,
+		),
+		teacherPage.request.get(
+			`${API_ORIGIN}/api/grading/${seed7cSingle.attemptId}?mediaV=2`,
+		),
+		teacherPage.request.get(
+			`${API_ORIGIN}/api/grading/${seed7cMulti.attemptId}?mediaV=2`,
+		),
+	]);
+	expect(mediaGets7cSingleRes.status()).toBe(200);
+	expect(
+		((await mediaGets7cSingleRes.json()) as { mediaGetsForAttempt: number })
+			.mediaGetsForAttempt,
+	).toBe(0);
+	expect(mediaGets7cMultiBeforeRes.status()).toBe(200);
+	expect(
+		(
+			(await mediaGets7cMultiBeforeRes.json()) as {
+				mediaGetsForAttempt: number;
+			}
+		).mediaGetsForAttempt,
+	).toBe(0);
+
+	expect(grading7cSingleRes.status()).toBe(200);
+	const grading7cSingle = (await grading7cSingleRes.json()) as {
+		speakingAnalysis?: {
+			status: string;
+			errorCode: string | null;
+			transcript: string;
+			wordCount: number;
+			skippedFiles?: Array<{ reason: string }>;
+		} | null;
+	};
+	expect(grading7cSingle.speakingAnalysis?.status).toBe("failed");
+	expect(grading7cSingle.speakingAnalysis?.errorCode).toBe(
+		"SPEAKING_ANALYSIS_MEDIA_TOO_LARGE",
+	);
+	expect(grading7cSingle.speakingAnalysis?.transcript).toBe("");
+	expect(grading7cSingle.speakingAnalysis?.wordCount).toBe(0);
+	expect(grading7cSingle.speakingAnalysis?.skippedFiles).toBeUndefined();
+
+	expect(grading7cMultiRes.status()).toBe(200);
+	const grading7cMulti = (await grading7cMultiRes.json()) as {
+		speakingAnalysis?: {
+			status: string;
+			errorCode: string | null;
+			transcript: string;
+			wordCount: number;
+			skippedFiles?: Array<{ reason: string }>;
+		} | null;
+	};
+	expect(grading7cMulti.speakingAnalysis?.status).toBe("failed");
+	expect(grading7cMulti.speakingAnalysis?.errorCode).toBe(
+		"SPEAKING_ANALYSIS_MEDIA_TOO_LARGE",
+	);
+	expect(grading7cMulti.speakingAnalysis?.transcript).toBe("");
+	expect(grading7cMulti.speakingAnalysis?.wordCount).toBe(0);
+	expect(grading7cMulti.speakingAnalysis?.skippedFiles).toHaveLength(2);
+	expect(
+		grading7cMulti.speakingAnalysis?.skippedFiles?.every(
+			(file) => file.reason === "media_too_large",
+		),
+	).toBe(true);
+
 	// Nghe cả 2 file & chấm điểm thủ công thành công
 	const dock7c = teacherPage.getByTestId("submission-media-container");
 	await dock7c.getByRole("button", { name: /Nghe bài nói/ }).click();
@@ -1874,6 +1970,18 @@ test("E2E-07: partial >25 MB warning (ordinal vs position gap), retryable failed
 	await dock7c.getByTestId("submission-media-tab").nth(1).click();
 	await dock7c.getByRole("button", { name: /Nghe bài nói/ }).click();
 	await expect(dock7c.locator('audio[src^="blob:"]')).toBeAttached();
+
+	const mediaGets7cMultiAfterRes = await teacherPage.request.get(
+		`${API_ORIGIN}/__e2e/speaking-analysis?attemptId=${encodeURIComponent(seed7cMulti.attemptId)}`,
+	);
+	expect(mediaGets7cMultiAfterRes.status()).toBe(200);
+	expect(
+		(
+			(await mediaGets7cMultiAfterRes.json()) as {
+				mediaGetsForAttempt: number;
+			}
+		).mediaGetsForAttempt,
+	).toBeGreaterThanOrEqual(2);
 
 	await setBand(teacherPage, "Fluency & Coherence", "6.5");
 	await setBand(teacherPage, "Lexical Resource", "6.5");
@@ -1884,13 +1992,4 @@ test("E2E-07: partial >25 MB warning (ordinal vs position gap), retryable failed
 	await expect(teacherPage.getByTestId("grade-saved")).toContainText(
 		"Đã gửi điểm",
 	);
-
-	const callsAfterRes = await teacherPage.request.get(
-		`${API_ORIGIN}/__e2e/speaking-analysis`,
-	);
-	expect(callsAfterRes.status()).toBe(200);
-	const callsAfter = (
-		(await callsAfterRes.json()) as { calls: { transcribe: number } }
-	).calls.transcribe;
-	expect(callsAfter).toBe(callsBefore);
 });
