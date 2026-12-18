@@ -1,7 +1,14 @@
 import { Link, Outlet, useRouteContext } from "@tanstack/react-router";
 import { WRONG_ROLE_NOTICE_STORAGE_KEY } from "@teacher-os/auth/wrong-role-notice";
+import { ThemeToggle } from "@teacher-os/ui/components/theme-toggle";
 import { WrongRoleNotice } from "@teacher-os/ui/components/wrong-role-notice";
-import { BookOpenText, Images, LogOut, Video } from "lucide-react";
+import {
+	BookOpenText,
+	Images,
+	LogOut,
+	MessageSquareText,
+	Video,
+} from "lucide-react";
 import { toast } from "sonner";
 import { authClient } from "@/lib/auth-client";
 import { adminQueryClient } from "@/lib/query-client";
@@ -22,10 +29,17 @@ const NAV_ITEMS = [
 		label: "Tài khoản Zoom",
 		icon: Video,
 	},
+	{
+		to: "/feedback",
+		label: "Khảo sát học viên",
+		icon: MessageSquareText,
+		testId: "admin-nav-feedback",
+	},
 ] as const;
 
 /** Shell admin (DESIGN.md: token packages/ui globals.css, Be Vietnam Pro, light):
- * sidebar gồm "Thư viện đề", "Self Study Plan" và "Tài khoản Zoom", header tên admin + nút đăng xuất. */
+ * sidebar gồm "Thư viện đề", "Self Study Plan", "Tài khoản Zoom" và "Khảo sát học viên",
+ * header tên admin + ThemeToggle + nút đăng xuất. */
 export function AdminShell() {
 	const { admin } = useRouteContext({ from: "/_auth" });
 
@@ -62,6 +76,7 @@ export function AdminShell() {
 						<Link
 							key={item.to}
 							to={item.to}
+							data-testid={"testId" in item ? item.testId : undefined}
 							activeProps={{ "data-active": true }}
 							className="flex items-center gap-2 rounded-md px-2 py-2 text-sm outline-none transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 data-[active]:bg-sidebar-accent data-[active]:font-medium data-[active]:text-sidebar-accent-foreground"
 						>
@@ -76,14 +91,17 @@ export function AdminShell() {
 					<div className="min-w-0 truncate font-medium text-sm">
 						{admin?.name || admin?.email}
 					</div>
-					<button
-						type="button"
-						onClick={() => void handleSignOut()}
-						className="inline-flex h-9 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md border bg-background px-3 font-medium text-sm shadow-xs outline-none transition-all hover:bg-accent hover:text-accent-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
-					>
-						<LogOut aria-hidden="true" className="size-4" />
-						Đăng xuất
-					</button>
+					<div className="flex shrink-0 items-center gap-2">
+						<ThemeToggle />
+						<button
+							type="button"
+							onClick={() => void handleSignOut()}
+							className="inline-flex h-9 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md border bg-background px-3 font-medium text-sm shadow-xs outline-none transition-all hover:bg-accent hover:text-accent-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+						>
+							<LogOut aria-hidden="true" className="size-4" />
+							Đăng xuất
+						</button>
+					</div>
 				</header>
 				<main className="min-w-0 flex-1">
 					<WrongRoleNotice
