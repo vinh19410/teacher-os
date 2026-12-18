@@ -9,6 +9,7 @@ import {
 	within,
 } from "@testing-library/react";
 import ExcelJS from "exceljs";
+import { useState } from "react";
 import {
 	afterEach,
 	beforeAll,
@@ -321,5 +322,162 @@ describe("syllabus template → overwrite in flight", () => {
 		expect(
 			screen.queryByRole("button", { name: "Ghi đè nội dung" }),
 		).toBeNull();
+	});
+});
+
+describe("syllabus template → duplicate", () => {
+	it("shows Nhân bản button in PageHead even when inUse > 0, duplicates, and resets local state via key={sy.id}", async () => {
+		vi.unstubAllGlobals();
+		const duplicatedRow = syllabusRow({
+			id: "sy-dup",
+			name: "Template Writing (Bản sao)",
+			modules: [
+				{
+					// Giữ trùng module id để chứng minh key={sy.id} remount reset state collapsed
+					id: "m-1",
+					title: "Module 1",
+					description: "",
+					lessons: [lesson("l-dup-1")],
+				},
+			],
+		});
+		const srv = startKernelServer(
+			snapshotFixture({
+				syllabi: [
+					syllabusRow({
+						id: "sy-t",
+						name: "Template Writing",
+						modules: [
+							{
+								id: "m-1",
+								title: "Module 1",
+								description: "",
+								lessons: [lesson("l-1")],
+							},
+						],
+					}),
+					syllabusRow({
+						id: "sy-c",
+						name: "Bản sao lớp",
+						classId: "cl-1",
+						sourceTemplateId: "sy-t",
+					}),
+				],
+				classes: [
+					classRow({ id: "cl-1", name: "Lớp K12", syllabusId: "sy-c" }),
+				],
+			}),
+			(req, serverState) => {
+				if (req.path === "/api/syllabus-templates/sy-t/duplicate") {
+					serverState.snapshot.syllabi.push(duplicatedRow);
+					return { status: 201, body: { ok: true, id: "sy-dup" } };
+				}
+				return undefined;
+			},
+		);
+
+		function RouteSwitchHarness() {
+			const [, setTick] = useState(0);
+			return (
+				<>
+					<button
+						type="button"
+						onClick={() => {
+							routerState.params = { syllabusId: "sy-dup" };
+							setTick((t) => t + 1);
+						}}
+					>
+						Switch to duplicated
+					</button>
+					<SyllabusDetail />
+				</>
+			);
+		}
+
+		renderWithKernel(<RouteSwitchHarness />);
+		await screen.findByRole("heading", { level: 1, name: "Template Writing" });
+
+		// Collapse Module 1 trên template gốc trước khi nhân bản
+		fireEvent.click(screen.getByRole("button", { name: "Module 1" }));
+		expect(screen.queryByText("Buổi l-1")).toBeNull();
+
+		const dupBtn = screen.getByTestId(
+			"syllabus-detail-duplicate-btn",
+		) as HTMLButtonElement;
+		expect(dupBtn.disabled).toBe(false);
+		fireEvent.click(dupBtn);
+
+		const dialog = await screen.findByRole("dialog", {
+			name: "Nhân bản syllabus",
+		});
+		fireEvent.click(
+			within(dialog).getByTestId("duplicate-syllabus-submit-btn"),
+		);
+
+		await waitFor(() =>
+			expect(routerState.navigate).toHaveBeenCalledWith({
+				to: "/syllabus/$syllabusId",
+				params: { syllabusId: "sy-dup" },
+			}),
+		);
+		expect(srv.writes).toHaveLength(1);
+
+		// Khi route đổi sang sy-dup, key={sy.id} phải reset sạch state collapsed
+		fireEvent.click(
+			screen.getByRole("button", { name: "Switch to duplicated" }),
+		);
+		expect(
+			await screen.findByRole("heading", {
+				level: 1,
+				name: "Template Writing (Bản sao)",
+			}),
+		).toBeTruthy();
+		expect(screen.getByText("Buổi l-dup-1")).toBeTruthy();
+	});
+
+	it("disables Nhân bản button in PageHead while overwrite is in flight", async () => {
+		vi.unstubAllGlobals();
+		let land: () => void = () => {};
+		const held = startKernelServer(
+			snapshotFixture({
+				syllabi: [syllabusRow({ id: "sy-t", name: "Template Writing" })],
+			}),
+			() =>
+				new Promise((resolve) => {
+					land = () => resolve(undefined);
+				}),
+		);
+
+		const view = renderWithKernel(<SyllabusDetail />);
+		await screen.findByRole("heading", { level: 1, name: "Template Writing" });
+		fireEvent.change(
+			view.container.querySelector('input[type="file"]') as HTMLInputElement,
+			{
+				target: {
+					files: [
+						new NodeFile([sampleUploadBytes], "sample.xlsx", {
+							type: SYLLABUS_SAMPLE_MIME,
+						}),
+					],
+				},
+			},
+		);
+		fireEvent.click(
+			await screen.findByRole("button", { name: "Ghi đè nội dung" }),
+		);
+		fireEvent.click(
+			within(await screen.findByRole("dialog")).getByRole("button", {
+				name: "Ghi đè",
+			}),
+		);
+		await waitFor(() => expect(held.writes).toHaveLength(1));
+
+		const dupBtn = screen.getByTestId(
+			"syllabus-detail-duplicate-btn",
+		) as HTMLButtonElement;
+		expect(dupBtn.disabled).toBe(true);
+
+		land();
+		await waitFor(() => expect(dupBtn.disabled).toBe(false));
 	});
 });

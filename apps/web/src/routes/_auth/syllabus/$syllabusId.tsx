@@ -9,9 +9,11 @@ import {
 	BackButtonIcon,
 	backButtonVariants,
 } from "@teacher-os/ui/components/back-button";
+import { CopyPlus } from "lucide-react";
 import { type ChangeEvent, useRef, useState } from "react";
 import { AddLessonModal } from "@/components/modals/add-lesson-modal";
 import { AddModuleModal } from "@/components/modals/add-module-modal";
+import { DuplicateSyllabusModal } from "@/components/modals/duplicate-syllabus-modal";
 import { EditLessonModal } from "@/components/modals/edit-lesson-modal";
 import { EditModuleModal } from "@/components/modals/edit-module-modal";
 import { SyllabusImportPreview } from "@/components/syllabus/import-preview";
@@ -36,7 +38,7 @@ import { Tag } from "@/components/ui/tag";
 import { classSessionProgress } from "@/lib/class-card-stats";
 import { cn } from "@/lib/cn";
 import { useData } from "@/lib/data-store";
-import { CLASS_TYPE_LABELS, type Syllabus } from "@/lib/mock-data";
+import { CLASS_TYPE_LABELS, type SyllabusTemplate } from "@/lib/mock-data";
 import { useTemplates } from "@/lib/repos/use-syllabus";
 import {
 	downloadSyllabusSampleXlsx,
@@ -77,14 +79,14 @@ function SyllabusDetailRoute() {
 	if (!sy) {
 		throw notFound();
 	}
-	return <SyllabusDetail sy={sy} kernel={kernel} />;
+	return <SyllabusDetail key={sy.id} sy={sy} kernel={kernel} />;
 }
 
 function SyllabusDetail({
 	sy,
 	kernel,
 }: {
-	sy: Syllabus;
+	sy: SyllabusTemplate;
 	kernel: DirectKernelAction;
 }) {
 	const navigate = useNavigate();
@@ -106,6 +108,7 @@ function SyllabusDetail({
 	);
 	const [parsing, setParsing] = useState(false);
 	const [confirmOverwriteOpen, setConfirmOverwriteOpen] = useState(false);
+	const [duplicateOpen, setDuplicateOpen] = useState(false);
 	const mutations = useSyllabusMutations({
 		target: { kind: "template", syllabusId: sy.id },
 		syllabus: sy,
@@ -175,6 +178,19 @@ function SyllabusDetail({
 				}
 				title={sy.name}
 				lead={`${sy.description} · Đang dùng ${assigned.length} lớp`}
+				action={
+					<Button
+						type="button"
+						variant="outline"
+						data-testid="syllabus-detail-duplicate-btn"
+						aria-label={`Nhân bản giáo trình ${sy.name}`}
+						disabled={busy || parsing}
+						onClick={() => setDuplicateOpen(true)}
+					>
+						<CopyPlus aria-hidden="true" className="size-4" />
+						Nhân bản
+					</Button>
+				}
 			/>
 
 			<div className="mb-6 grid grid-cols-2 gap-4">
@@ -484,6 +500,18 @@ function SyllabusDetail({
 					</Button>
 				</div>
 			</Modal>
+			<DuplicateSyllabusModal
+				open={duplicateOpen}
+				source={sy}
+				inUse={assigned.length}
+				onClose={() => setDuplicateOpen(false)}
+				onDuplicated={(newId) =>
+					navigate({
+						to: "/syllabus/$syllabusId",
+						params: { syllabusId: newId },
+					})
+				}
+			/>
 			{mutations.confirmModal}
 		</div>
 	);
