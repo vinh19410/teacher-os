@@ -104,6 +104,19 @@ describe("/readyz", () => {
 		expect(names).toContain("study_pack_item_source_idx");
 		expect(names).toContain("assignment_prompt_org_manual_created_idx");
 		expect(names).toContain("student_email_normalized_idx");
+		expect(names).toContain("feedback_form");
+		expect(names).toContain("feedback_question");
+		expect(names).toContain("feedback_trigger_rule");
+		expect(names).toContain("feedback_manual_batch");
+		expect(names).toContain("feedback_dispatch");
+		expect(names).toContain("feedback_response");
+		expect(names).toContain("feedback_response_answer");
+		expect(names).toContain("feedback_trigger_rule_active_scope_idx");
+		expect(names).toContain("feedback_dispatch_auto_dedupe_uq");
+		expect(names).toContain("feedback_dispatch_pending_manual_uq");
+		expect(names).toContain("feedback_dispatch_student_pending_idx");
+		expect(names).toContain("feedback_response_answer_form_q_rating_idx");
+		expect(names).toContain("feedback_response_answer_form_q_opt_idx");
 	});
 
 	test("GET / stays a plain liveness probe", async () => {
@@ -249,6 +262,28 @@ describe("/readyz", () => {
 		const res = await callReadyz(t.app);
 		expect(res.status).toBe(503);
 		expect(await res.text()).toBe('{"ok":false}');
+	});
+
+	test("student feedback tables, partial index, or lesson.completed_at absent is not ready", async () => {
+		const missingTable = await createReadinessApp();
+		await missingTable.db.run(sql`DROP TABLE feedback_response_answer`);
+		await missingTable.db.run(sql`DROP TABLE feedback_response`);
+		await missingTable.db.run(sql`DROP TABLE feedback_dispatch`);
+		await missingTable.db.run(sql`DROP TABLE feedback_manual_batch`);
+		await missingTable.db.run(sql`DROP TABLE feedback_trigger_rule`);
+		await missingTable.db.run(sql`DROP TABLE feedback_question`);
+		await missingTable.db.run(sql`DROP TABLE feedback_form`);
+		expect((await callReadyz(missingTable.app)).status).toBe(503);
+
+		const missingIndex = await createReadinessApp();
+		await missingIndex.db.run(
+			sql`DROP INDEX feedback_dispatch_pending_manual_uq`,
+		);
+		expect((await callReadyz(missingIndex.app)).status).toBe(503);
+
+		const missingCol = await createReadinessApp();
+		await missingCol.db.run(sql`ALTER TABLE lesson DROP COLUMN completed_at`);
+		expect((await callReadyz(missingCol.app)).status).toBe(503);
 	});
 
 	test("database error (getDb throws) returns the same generic 503", async () => {

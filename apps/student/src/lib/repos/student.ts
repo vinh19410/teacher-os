@@ -91,7 +91,7 @@ export function getStudentHeaders(
 	return headers;
 }
 
-async function throwStudentHttpError(
+export async function throwStudentHttpError(
 	res: Response,
 	sentOrgId: string | undefined,
 	fallbackMessage = `Request failed with status ${res.status}`,

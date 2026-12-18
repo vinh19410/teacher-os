@@ -48,6 +48,7 @@ import {
 import { isEmptyRichText, richTextField } from "./rich-text";
 
 export * from "./event-contracts";
+export * from "./feedback-contracts";
 export {
 	GRADING_FEEDBACK_AUDIO_MAX_BYTES,
 	GRADING_FEEDBACK_AUDIO_MAX_DURATION_SEC,
