@@ -3,8 +3,14 @@ import { createClient } from "@libsql/client";
 import {
 	type QuizAttemptDetail,
 	type QuizAttemptSummary,
+	quizAttemptMediaItemSchema,
+	quizMediaItemDeleteResponseSchema,
+	quizMediaItemUploadResponseSchema,
 	SPEAKING_AUDIO_MAX_BYTES,
+	SPEAKING_MEDIA_MAX_FILES,
+	STUDENT_MEDIA_ERROR_CODES,
 	type StudentQuizDetail,
+	studentQuizDetailSchema,
 } from "@teacher-os/api/contracts";
 import * as schema from "@teacher-os/db/schema/index";
 import { and, eq } from "drizzle-orm";
@@ -15,6 +21,7 @@ import {
 	buildApp,
 	type Db,
 	enforceDeclaredSize,
+	type MediaByteRange,
 	type MediaStore,
 	type ServerApp,
 } from "../app";
@@ -42,8 +49,12 @@ const OWNER = { "x-test-user": "google-verified" };
  * R2 nguyên vẹn" (không middleware nào được đọc mất stream upload). */
 function createMemoryMediaStore() {
 	const objects = new Map<string, { bytes: Uint8Array; contentType: string }>();
+	const deletedKeys: string[] = [];
 	/** Chạy sau khi object đã ghi, trước khi handler CAS — ép race tất định. */
-	const hooks: { afterPut: (() => Promise<void>) | null } = { afterPut: null };
+	const hooks: {
+		afterPut: (() => Promise<void>) | null;
+		afterPutBarrier: ((key: string) => Promise<void>) | null;
+	} = { afterPut: null, afterPutBarrier: null };
 	const store: MediaStore = {
 		async put(key, body, { contentType, size }) {
 			const counted = enforceDeclaredSize(body, size);
@@ -54,21 +65,53 @@ function createMemoryMediaStore() {
 			const afterPut = hooks.afterPut;
 			hooks.afterPut = null;
 			if (afterPut) await afterPut();
+			if (hooks.afterPutBarrier) await hooks.afterPutBarrier(key);
 		},
-		async get(key) {
+		async head(key) {
 			const object = objects.get(key);
 			if (!object) return null;
 			return {
-				body: new Response(object.bytes).body as ReadableStream<Uint8Array>,
 				contentType: object.contentType,
 				size: object.bytes.byteLength,
 			};
 		},
+		async get(key, range?: MediaByteRange) {
+			const object = objects.get(key);
+			if (!object) return null;
+			const validRange =
+				range &&
+				Number.isInteger(range.offset) &&
+				Number.isInteger(range.length) &&
+				range.offset >= 0 &&
+				range.length > 0 &&
+				range.offset < object.bytes.byteLength
+					? {
+							offset: range.offset,
+							length: Math.min(
+								range.length,
+								object.bytes.byteLength - range.offset,
+							),
+						}
+					: undefined;
+			const slice = validRange
+				? object.bytes.subarray(
+						validRange.offset,
+						validRange.offset + validRange.length,
+					)
+				: object.bytes;
+			return {
+				body: new Response(slice).body as ReadableStream<Uint8Array>,
+				contentType: object.contentType,
+				size: object.bytes.byteLength,
+				...(validRange ? { range: validRange } : {}),
+			};
+		},
 		async delete(key) {
+			deletedKeys.push(key);
 			objects.delete(key);
 		},
 	};
-	return { store, objects, hooks };
+	return { store, objects, deletedKeys, hooks };
 }
 
 const sessionFor = async (headers: Headers): Promise<SessionUser | null> => {
@@ -97,10 +140,11 @@ const sessionFor = async (headers: Headers): Promise<SessionUser | null> => {
 describe("student speaking media (/api/student/attempts/:id/media)", () => {
 	let app: ServerApp;
 	let appWithoutStore: ServerApp;
-	/** App có db chạy hook ngay trước câu UPDATE kế tiếp — ép race tất định
+	/** App có db chạy hook ngay trước câu UPDATE/batch kế tiếp — ép race tất định
 	 * giữa bước đọc và CAS của handler. */
 	let racingApp: ServerApp;
 	let beforeNextUpdate: (() => Promise<void>) | null = null;
+	let beforeNextBatch: (() => Promise<void>) | null = null;
 	let libsql: Db;
 	const memory = createMemoryMediaStore();
 	const background: Promise<unknown>[] = [];
@@ -236,6 +280,14 @@ describe("student speaking media (/api/student/attempts/:id/media)", () => {
 		appWithoutStore = buildApp(baseDeps);
 		const racingDb = new Proxy(libsql, {
 			get(target, prop, receiver) {
+				if (prop === "batch" && beforeNextBatch !== null) {
+					const hook = beforeNextBatch;
+					beforeNextBatch = null;
+					return async (items: Parameters<Db["batch"]>[0]) => {
+						await hook();
+						return target.batch(items);
+					};
+				}
 				const hook = beforeNextUpdate;
 				if (prop !== "update" || hook === null) {
 					return Reflect.get(target, prop, receiver);
@@ -312,8 +364,42 @@ describe("student speaking media (/api/student/attempts/:id/media)", () => {
 		});
 	}
 
+	async function postMedia(
+		attemptId: string,
+		body: Uint8Array,
+		overrides: Record<string, string | null> = {},
+		target: ServerApp = app,
+	): Promise<Response> {
+		const headers: Record<string, string> = {
+			...OWNER,
+			Origin: STUDENT_ORIGIN,
+			"Content-Type": "audio/mpeg",
+			"Content-Length": String(body.byteLength),
+			"X-File-Name": encodeURIComponent("bài nói part2.mp3"),
+		};
+		for (const [name, value] of Object.entries(overrides)) {
+			if (value === null) delete headers[name];
+			else headers[name] = value;
+		}
+		return target.request(`/api/student/attempts/${attemptId}/media`, {
+			method: "POST",
+			headers,
+			body,
+		});
+	}
+
 	async function deleteMedia(attemptId: string): Promise<Response> {
 		return app.request(`/api/student/attempts/${attemptId}/media`, {
+			method: "DELETE",
+			headers: { ...OWNER, Origin: STUDENT_ORIGIN },
+		});
+	}
+
+	async function deleteMediaItem(
+		attemptId: string,
+		mediaId: string,
+	): Promise<Response> {
+		return app.request(`/api/student/attempts/${attemptId}/media/${mediaId}`, {
 			method: "DELETE",
 			headers: { ...OWNER, Origin: STUDENT_ORIGIN },
 		});
@@ -322,6 +408,16 @@ describe("student speaking media (/api/student/attempts/:id/media)", () => {
 	async function getMedia(attemptId: string): Promise<Response> {
 		return app.request(`/api/student/attempts/${attemptId}/media`, {
 			headers: OWNER,
+		});
+	}
+
+	async function getMediaItem(
+		attemptId: string,
+		mediaId: string,
+		headers: Record<string, string> = OWNER,
+	): Promise<Response> {
+		return app.request(`/api/student/attempts/${attemptId}/media/${mediaId}`, {
+			headers,
 		});
 	}
 
@@ -510,7 +606,7 @@ describe("student speaking media (/api/student/attempts/:id/media)", () => {
 				error: "empty file",
 			},
 			{
-				name: "declared size above 25MB",
+				name: "declared size above 50MB",
 				res: () =>
 					putMedia(attemptId, body, {
 						"Content-Length": String(SPEAKING_AUDIO_MAX_BYTES + 1),
@@ -644,10 +740,13 @@ describe("student speaking media (/api/student/attempts/:id/media)", () => {
 		}
 	});
 
-	test("POST/PATCH to a media path still go through the JSON guard", async () => {
-		for (const method of ["POST", "PATCH"]) {
-			const res = await app.request("/api/student/attempts/any/media", {
-				method,
+	test("PATCH /media and POST /media/:mediaId still go through the JSON guard", async () => {
+		for (const reqCase of [
+			{ method: "PATCH", path: "/api/student/attempts/any/media" },
+			{ method: "POST", path: "/api/student/attempts/any/media/item-1" },
+		]) {
+			const res = await app.request(reqCase.path, {
+				method: reqCase.method,
 				headers: {
 					...OWNER,
 					Origin: STUDENT_ORIGIN,
@@ -655,12 +754,12 @@ describe("student speaking media (/api/student/attempts/:id/media)", () => {
 				},
 				body: "hello",
 			});
-			expect(res.status, method).toBe(415);
+			expect(res.status, `${reqCase.method} ${reqCase.path}`).toBe(415);
 		}
 	});
 
-	test("CORS preflight allows media upload headers for PUT and DELETE", async () => {
-		for (const method of ["PUT", "DELETE"]) {
+	test("CORS preflight allows media upload headers for POST, PUT and DELETE", async () => {
+		for (const method of ["POST", "PUT", "DELETE"]) {
 			const res = await app.request("/api/student/attempts/x/media", {
 				method: "OPTIONS",
 				headers: {
@@ -1044,8 +1143,11 @@ describe("student speaking media (/api/student/attempts/:id/media)", () => {
 		expect((await putMedia(attemptId, mp3Bytes(10, 6))).status).toBe(200);
 		await settle();
 
-		// Tab khác gỡ file đúng lúc request này đã đọc key nhưng chưa CAS.
-		beforeNextUpdate = async () => {
+		// Tab khác gỡ file đúng lúc request này đã đọc key nhưng chưa chạy batch CAS.
+		beforeNextBatch = async () => {
+			await libsql
+				.delete(schema.quizAttemptMedia)
+				.where(eq(schema.quizAttemptMedia.attemptId, attemptId));
 			await libsql
 				.update(schema.quizAttempt)
 				.set({
@@ -1061,7 +1163,7 @@ describe("student speaking media (/api/student/attempts/:id/media)", () => {
 			`/api/student/attempts/${attemptId}/media`,
 			{ method: "DELETE", headers: { ...OWNER, Origin: STUDENT_ORIGIN } },
 		);
-		expect(beforeNextUpdate).toBeNull();
+		expect(beforeNextBatch).toBeNull();
 		expect(res.status).toBe(200);
 		expect(await res.json()).toEqual({ ok: true });
 		expect((await getMedia(attemptId)).status).toBe(404);
@@ -1195,5 +1297,517 @@ describe("student speaking media (/api/student/attempts/:id/media)", () => {
 		expect(readingDetail.status).toBe(200);
 		const readingBody = (await readingDetail.json()) as { note: string };
 		expect(readingBody.note).toContain("chỉ lộ sau khi nộp");
+	});
+
+	async function seedSpeakingAssignment(id: string) {
+		await libsql.insert(schema.classAssignment).values({
+			id,
+			orgId: "org-1",
+			classId: "class-1",
+			promptId: "prompt-speaking",
+			title: `Quiz ${id}`,
+			due: "2099-01-10",
+		});
+		await libsql.insert(schema.classAssignmentTarget).values({
+			id: `cat-${id}`,
+			orgId: "org-1",
+			assignmentId: id,
+			studentId: "student-1",
+			submittedAt: null,
+		});
+	}
+
+	test("POST /attempts/:id/media uploads 1..10 files, rejects 11th with 409 MEDIA_LIMIT_EXCEEDED, accepts 50 MB boundary and guards invalid files", async () => {
+		await seedSpeakingAssignment("ca-multi-10");
+		const attemptId = await startAttempt("ca-multi-10");
+
+		const uploadedIds: string[] = [];
+		for (let i = 1; i <= SPEAKING_MEDIA_MAX_FILES; i += 1) {
+			const res = await postMedia(attemptId, mp3Bytes(32 + i, i), {
+				"X-File-Name": encodeURIComponent(`part-${i}.mp3`),
+			});
+			expect(res.status, `file #${i}`).toBe(201);
+			const parsed = quizMediaItemUploadResponseSchema.parse(await res.json());
+			expect(parsed.item.position).toBe(i);
+			expect(parsed.item.name).toBe(`part-${i}.mp3`);
+			expect(parsed.media.name).toBe("part-1.mp3");
+			expect(parsed.count).toBe(i);
+			uploadedIds.push(parsed.item.id);
+		}
+
+		// File thứ 11 bị chặn ở fast-fail check với 409 MEDIA_LIMIT_EXCEEDED, không gọi store.put
+		const objectsBefore11 = memory.objects.size;
+		const res11 = await postMedia(attemptId, mp3Bytes(48, 11), {
+			"X-File-Name": encodeURIComponent("part-11.mp3"),
+		});
+		expect(res11.status).toBe(409);
+		expect(await res11.json()).toEqual({
+			error: "media limit exceeded",
+			code: STUDENT_MEDIA_ERROR_CODES.MEDIA_LIMIT_EXCEEDED,
+		});
+		await settle();
+		expect(memory.objects.size).toBe(objectsBefore11);
+
+		// Kiểm tra biên 50 MB (chấp nhận đúng 50 MB, từ chối 50 MB + 1) + video/spoof/origin
+		await seedSpeakingAssignment("ca-multi-boundary");
+		const boundaryAttempt = await startAttempt("ca-multi-boundary");
+
+		const over50Res = await postMedia(boundaryAttempt, mp3Bytes(64, 1), {
+			"Content-Length": String(SPEAKING_AUDIO_MAX_BYTES + 1),
+			"X-File-Name": encodeURIComponent("too-big.mp3"),
+		});
+		expect(over50Res.status).toBe(413);
+
+		const videoRes = await postMedia(boundaryAttempt, mp4Bytes(32, 7, "isom"), {
+			"Content-Type": "video/mp4",
+			"X-File-Name": encodeURIComponent("clip.mp4"),
+		});
+		expect(videoRes.status).toBe(415);
+
+		const spoofRes = await postMedia(
+			boundaryAttempt,
+			new TextEncoder().encode("<!doctype html><html>bad</html>"),
+			{
+				"Content-Type": "audio/mpeg",
+				"X-File-Name": encodeURIComponent("spoof.mp3"),
+			},
+		);
+		expect(spoofRes.status).toBe(415);
+
+		const originRes = await postMedia(boundaryAttempt, mp3Bytes(32, 1), {
+			Origin: "https://evil.example",
+		});
+		expect(originRes.status).toBe(403);
+
+		const exact50Mb = new Uint8Array(SPEAKING_AUDIO_MAX_BYTES);
+		exact50Mb.set(mp3Bytes(64, 9), 0);
+		const exactRes = await postMedia(boundaryAttempt, exact50Mb, {
+			"X-File-Name": encodeURIComponent("exact-50mb.mp3"),
+		});
+		expect(exactRes.status).toBe(201);
+		expect(
+			quizMediaItemUploadResponseSchema.parse(await exactRes.json()).item.size,
+		).toBe(SPEAKING_AUDIO_MAX_BYTES);
+	});
+
+	test("3 concurrent POST /attempts/:id/media at 9 existing files -> exactly 1x201, 2x409 MEDIA_LIMIT_EXCEEDED and deletes both losing R2 objects", async () => {
+		await seedSpeakingAssignment("ca-multi-race");
+		const attemptId = await startAttempt("ca-multi-race");
+
+		for (let i = 1; i <= 9; i += 1) {
+			const r = await postMedia(attemptId, mp3Bytes(24, i), {
+				"X-File-Name": encodeURIComponent(`pre-${i}.mp3`),
+			});
+			expect(r.status).toBe(201);
+		}
+		await settle();
+		const objectsAt9 = new Set(memory.objects.keys());
+
+		// Ép cả 3 request đều vượt qua fast-fail count check và ghi xong vào R2
+		// trước khi bất kỳ request nào chạy db.batch.
+		let arrived = 0;
+		const releaseBarrier = Promise.withResolvers<void>();
+		memory.hooks.afterPutBarrier = async () => {
+			arrived += 1;
+			if (arrived === 3) releaseBarrier.resolve();
+			await releaseBarrier.promise;
+		};
+
+		let responses: Response[];
+		try {
+			responses = await Promise.all([
+				postMedia(attemptId, mp3Bytes(30, 1), { "X-File-Name": "race-a.mp3" }),
+				postMedia(attemptId, mp3Bytes(30, 2), { "X-File-Name": "race-b.mp3" }),
+				postMedia(attemptId, mp3Bytes(30, 3), { "X-File-Name": "race-c.mp3" }),
+			]);
+		} finally {
+			memory.hooks.afterPutBarrier = null;
+			releaseBarrier.resolve();
+		}
+
+		const statuses = responses.map((r) => r.status).sort((a, b) => a - b);
+		expect(statuses).toEqual([201, 409, 409]);
+
+		for (const r of responses) {
+			if (r.status === 409) {
+				expect(await r.json()).toEqual({
+					error: "media limit exceeded",
+					code: STUDENT_MEDIA_ERROR_CODES.MEDIA_LIMIT_EXCEEDED,
+				});
+			}
+		}
+
+		const dbRows = await libsql
+			.select()
+			.from(schema.quizAttemptMedia)
+			.where(eq(schema.quizAttemptMedia.attemptId, attemptId));
+		expect(dbRows).toHaveLength(10);
+
+		await settle();
+		const newKeys = [...memory.objects.keys()].filter(
+			(k) => !objectsAt9.has(k),
+		);
+		expect(newKeys).toHaveLength(1);
+	});
+
+	test("DELETE /attempts/:id/media/:mediaId shifts mirror to next file, clears mirror on last file, is idempotent, and blocks submitted attempts", async () => {
+		await seedSpeakingAssignment("ca-multi-del");
+		const attemptId = await startAttempt("ca-multi-del");
+
+		const r1 = quizMediaItemUploadResponseSchema.parse(
+			await (
+				await postMedia(attemptId, mp3Bytes(20, 1), { "X-File-Name": "a.mp3" })
+			).json(),
+		);
+		const r2 = quizMediaItemUploadResponseSchema.parse(
+			await (
+				await postMedia(attemptId, mp3Bytes(22, 2), { "X-File-Name": "b.mp3" })
+			).json(),
+		);
+		const r3 = quizMediaItemUploadResponseSchema.parse(
+			await (
+				await postMedia(attemptId, mp3Bytes(24, 3), { "X-File-Name": "c.mp3" })
+			).json(),
+		);
+
+		// Xoá file #1 -> mirror chuyển sang file #2 ("b.mp3"), R2 của #1 bị xoá
+		const del1 = await deleteMediaItem(attemptId, r1.item.id);
+		expect(del1.status).toBe(200);
+		const del1Body = quizMediaItemDeleteResponseSchema.parse(await del1.json());
+		expect(del1Body).toEqual({
+			ok: true,
+			media: expect.objectContaining({ name: "b.mp3" }),
+			count: 2,
+		});
+		await settle();
+		expect(memory.deletedKeys.some((k) => k.endsWith(`/${r1.item.id}`))).toBe(
+			true,
+		);
+
+		// Xoá lặp lại cùng ID -> 200 idempotent
+		const del1Again = await deleteMediaItem(attemptId, r1.item.id);
+		expect(del1Again.status).toBe(200);
+		expect(
+			quizMediaItemDeleteResponseSchema.parse(await del1Again.json()).count,
+		).toBe(2);
+
+		// Xoá #2 -> mirror chuyển sang "c.mp3"
+		const del2 = await deleteMediaItem(attemptId, r2.item.id);
+		expect(del2.status).toBe(200);
+		expect(quizMediaItemDeleteResponseSchema.parse(await del2.json())).toEqual({
+			ok: true,
+			media: expect.objectContaining({ name: "c.mp3" }),
+			count: 1,
+		});
+
+		// Xoá file cuối #3 -> mirror về NULL, submit bị 400 MEDIA_REQUIRED
+		const del3 = await deleteMediaItem(attemptId, r3.item.id);
+		expect(del3.status).toBe(200);
+		expect(quizMediaItemDeleteResponseSchema.parse(await del3.json())).toEqual({
+			ok: true,
+			media: null,
+			count: 0,
+		});
+		const [clearedAttempt] = await libsql
+			.select()
+			.from(schema.quizAttempt)
+			.where(eq(schema.quizAttempt.id, attemptId));
+		expect(clearedAttempt?.mediaKey).toBeNull();
+		expect(clearedAttempt?.mediaName).toBeNull();
+
+		const subEmpty = await submit(attemptId);
+		expect(subEmpty.status).toBe(400);
+		expect(await subEmpty.json()).toEqual({
+			error: "media required",
+			code: STUDENT_MEDIA_ERROR_CODES.MEDIA_REQUIRED,
+		});
+
+		// Upload lại 1 file, nộp bài -> xoá theo mediaId trả 409 ATTEMPT_SUBMITTED
+		const r4 = quizMediaItemUploadResponseSchema.parse(
+			await (
+				await postMedia(attemptId, mp3Bytes(26, 4), { "X-File-Name": "d.mp3" })
+			).json(),
+		);
+		expect((await submit(attemptId)).status).toBe(200);
+		const lateDel = await deleteMediaItem(attemptId, r4.item.id);
+		expect(lateDel.status).toBe(409);
+		expect(await lateDel.json()).toEqual({
+			error: "attempt already submitted",
+			code: STUDENT_MEDIA_ERROR_CODES.ATTEMPT_SUBMITTED,
+		});
+	});
+
+	test("GET /attempts/:id/media/:mediaId supports 200, 206 Range, 416, IDOR 404, CORP same-site and Referrer-Policy no-referrer", async () => {
+		await seedSpeakingAssignment("ca-multi-get");
+		const attemptId = await startAttempt("ca-multi-get");
+		const f1 = mp3Bytes(48, 1);
+		const f2 = mp3Bytes(80, 9);
+
+		const up1 = quizMediaItemUploadResponseSchema.parse(
+			await (
+				await postMedia(attemptId, f1, { "X-File-Name": "first.mp3" })
+			).json(),
+		);
+		const up2 = quizMediaItemUploadResponseSchema.parse(
+			await (
+				await postMedia(attemptId, f2, { "X-File-Name": "second.mp3" })
+			).json(),
+		);
+
+		// 200 full file 2
+		const full2 = await getMediaItem(attemptId, up2.item.id);
+		expect(full2.status).toBe(200);
+		expect(full2.headers.get("cross-origin-resource-policy")).toBe("same-site");
+		expect(full2.headers.get("referrer-policy")).toBe("no-referrer");
+		expect(full2.headers.get("x-content-type-options")).toBe("nosniff");
+		expect(full2.headers.get("content-security-policy")).toBe(
+			"default-src 'none'; sandbox",
+		);
+		expect(full2.headers.get("accept-ranges")).toBe("bytes");
+		expect(full2.headers.get("vary")).toContain("x-student-org-id");
+		expect(new Uint8Array(await full2.arrayBuffer())).toEqual(f2);
+
+		// 206 Partial Content Range bytes=0-9
+		const partial = await getMediaItem(attemptId, up2.item.id, {
+			...OWNER,
+			Range: "bytes=0-9",
+		});
+		expect(partial.status).toBe(206);
+		expect(partial.headers.get("content-range")).toBe("bytes 0-9/80");
+		expect(partial.headers.get("cross-origin-resource-policy")).toBe(
+			"same-site",
+		);
+		expect(partial.headers.get("referrer-policy")).toBe("no-referrer");
+		expect(new Uint8Array(await partial.arrayBuffer())).toEqual(
+			f2.subarray(0, 10),
+		);
+
+		// 416 Out-of-range
+		const badRange = await getMediaItem(attemptId, up1.item.id, {
+			...OWNER,
+			Range: "bytes=9999-",
+		});
+		expect(badRange.status).toBe(416);
+
+		// Cross-student IDOR & sai mediaId -> 404
+		expect(
+			(
+				await getMediaItem(attemptId, up2.item.id, {
+					"x-test-user": "ambiguous",
+				})
+			).status,
+		).toBe(404);
+		expect((await getMediaItem(attemptId, "nonexistent-media")).status).toBe(
+			404,
+		);
+	});
+
+	test("POST /submit race with concurrent last-file delete returns 400 MEDIA_REQUIRED", async () => {
+		await seedSpeakingAssignment("ca-submit-race");
+		const attemptId = await startAttempt("ca-submit-race");
+		expect((await postMedia(attemptId, mp3Bytes(16, 1))).status).toBe(201);
+
+		beforeNextUpdate = async () => {
+			await libsql
+				.delete(schema.quizAttemptMedia)
+				.where(eq(schema.quizAttemptMedia.attemptId, attemptId));
+			await libsql
+				.update(schema.quizAttempt)
+				.set({
+					mediaKey: null,
+					mediaName: null,
+					mediaType: null,
+					mediaSize: null,
+					mediaUploadedAt: null,
+				})
+				.where(eq(schema.quizAttempt.id, attemptId));
+		};
+
+		const res = await racingApp.request(
+			`/api/student/attempts/${attemptId}/submit`,
+			{
+				method: "POST",
+				headers: {
+					...OWNER,
+					Origin: STUDENT_ORIGIN,
+					"Content-Type": "application/json",
+				},
+				body: "{}",
+			},
+		);
+		expect(beforeNextUpdate).toBeNull();
+		expect(res.status).toBe(400);
+		expect(await res.json()).toEqual({
+			error: "media required",
+			code: STUDENT_MEDIA_ERROR_CODES.MEDIA_REQUIRED,
+		});
+	});
+
+	test("deploy-skew ?mediaV=2 opt-in serialization across assignment quiz, summary, detail and practice quiz", async () => {
+		await seedSpeakingAssignment("ca-skew-1");
+		const attempt1 = await startAttempt("ca-skew-1");
+		expect(
+			(
+				await postMedia(attempt1, mp3Bytes(24, 1), {
+					"X-File-Name": "one.mp3",
+				})
+			).status,
+		).toBe(201);
+
+		// 1 file Speaking: không có ?mediaV=2 -> ẩn key mediaItems; có ?mediaV=2 -> có mediaItems
+		const q1NoV2 = (await (
+			await app.request("/api/student/assignments/ca-skew-1/quiz", {
+				headers: OWNER,
+			})
+		).json()) as StudentQuizDetail;
+		expect("mediaItems" in (q1NoV2.attempt ?? {})).toBe(false);
+
+		const q1WithV2 = (await (
+			await app.request("/api/student/assignments/ca-skew-1/quiz?mediaV=2", {
+				headers: OWNER,
+			})
+		).json()) as StudentQuizDetail;
+		expect(q1WithV2.attempt?.mediaItems).toHaveLength(1);
+
+		expect((await submit(attempt1)).status).toBe(200);
+
+		const sum1NoV2 = (await (
+			await app.request(`/api/student/attempts/${attempt1}`, {
+				headers: OWNER,
+			})
+		).json()) as QuizAttemptSummary;
+		expect("mediaItems" in sum1NoV2).toBe(false);
+		const sum1WithV2 = (await (
+			await app.request(`/api/student/attempts/${attempt1}?mediaV=2`, {
+				headers: OWNER,
+			})
+		).json()) as QuizAttemptSummary;
+		expect(sum1WithV2.mediaItems).toHaveLength(1);
+
+		const detail1NoV2 = (await (
+			await app.request(`/api/student/attempts/${attempt1}/detail`, {
+				headers: OWNER,
+			})
+		).json()) as QuizAttemptDetail;
+		expect("mediaItems" in detail1NoV2).toBe(false);
+		const detail1WithV2 = (await (
+			await app.request(`/api/student/attempts/${attempt1}/detail?mediaV=2`, {
+				headers: OWNER,
+			})
+		).json()) as QuizAttemptDetail;
+		expect(detail1WithV2.mediaItems).toHaveLength(1);
+
+		// 2 file Speaking -> cả khi KHÔNG có ?mediaV=2 vẫn trả mediaItems
+		await seedSpeakingAssignment("ca-skew-2");
+		const attempt2 = await startAttempt("ca-skew-2");
+		expect(
+			(
+				await postMedia(attempt2, mp3Bytes(24, 1), {
+					"X-File-Name": "first.mp3",
+				})
+			).status,
+		).toBe(201);
+		expect(
+			(
+				await postMedia(attempt2, mp3Bytes(28, 2), {
+					"X-File-Name": "two.mp3",
+				})
+			).status,
+		).toBe(201);
+		const q2NoV2 = (await (
+			await app.request("/api/student/assignments/ca-skew-2/quiz", {
+				headers: OWNER,
+			})
+		).json()) as StudentQuizDetail;
+		expect(q2NoV2.attempt?.mediaItems).toHaveLength(2);
+		expect(
+			quizAttemptMediaItemSchema.safeParse(q2NoV2.attempt?.mediaItems?.[0])
+				.success,
+		).toBe(true);
+
+		expect((await submit(attempt2)).status).toBe(200);
+		const sum2NoV2 = (await (
+			await app.request(`/api/student/attempts/${attempt2}`, {
+				headers: OWNER,
+			})
+		).json()) as QuizAttemptSummary;
+		expect(sum2NoV2.mediaItems).toHaveLength(2);
+		const detail2NoV2 = (await (
+			await app.request(`/api/student/attempts/${attempt2}/detail`, {
+				headers: OWNER,
+			})
+		).json()) as QuizAttemptDetail;
+		expect(detail2NoV2.mediaItems).toHaveLength(2);
+
+		// Reading kể cả ?mediaV=2 KHÔNG bao giờ có key mediaItems
+		const [readingAtt] = await libsql
+			.select({ id: schema.quizAttempt.id })
+			.from(schema.quizAttempt)
+			.where(eq(schema.quizAttempt.assignmentId, "ca-r1"));
+		const readingSumV2 = (await (
+			await app.request(
+				`/api/student/attempts/${readingAtt?.id ?? ""}?mediaV=2`,
+				{ headers: OWNER },
+			)
+		).json()) as Record<string, unknown>;
+		expect("mediaItems" in readingSumV2).toBe(false);
+
+		// Practice Speaking quiz ?mediaV=2
+		await libsql.insert(schema.assignmentTest).values({
+			id: "test-spk-skew",
+			orgId: "org-1",
+			title: "Practice Speaking",
+			description: "",
+			skill: "speaking",
+			status: "ready",
+		});
+		await libsql.insert(schema.assignmentTestPart).values({
+			id: "part-spk-skew",
+			testId: "test-spk-skew",
+			promptId: "prompt-speaking",
+			part: "part2",
+			position: 1,
+		});
+		const startPractice = await app.request(
+			"/api/student/practice/test-spk-skew/attempts",
+			{
+				method: "POST",
+				headers: {
+					...OWNER,
+					Origin: STUDENT_ORIGIN,
+					"Content-Type": "application/json",
+				},
+				body: "{}",
+			},
+		);
+		expect([200, 201]).toContain(startPractice.status);
+		const practiceAttemptId = (
+			(await startPractice.json()) as { attemptId: string }
+		).attemptId;
+		expect(
+			(
+				await postMedia(practiceAttemptId, mp3Bytes(20, 3), {
+					"X-File-Name": "practice-1.mp3",
+				})
+			).status,
+		).toBe(201);
+
+		const pNoV2 = studentQuizDetailSchema.parse(
+			await (
+				await app.request("/api/student/practice/test-spk-skew/quiz", {
+					headers: OWNER,
+				})
+			).json(),
+		);
+		expect("mediaItems" in (pNoV2.attempt ?? {})).toBe(false);
+
+		const pWithV2 = studentQuizDetailSchema.parse(
+			await (
+				await app.request("/api/student/practice/test-spk-skew/quiz?mediaV=2", {
+					headers: OWNER,
+				})
+			).json(),
+		);
+		expect(pWithV2.attempt?.mediaItems).toHaveLength(1);
 	});
 });

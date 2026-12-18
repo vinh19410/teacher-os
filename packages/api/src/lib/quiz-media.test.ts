@@ -9,9 +9,12 @@ import {
 	QUIZ_MEDIA_MAGIC_PEEK_BYTES,
 	quizMediaExtensionMatches,
 	replaceMediaFileExtension,
+	resolveAttemptMediaItems,
 	resolveLibraryAudioMimeType,
 	resolveQuizMediaType,
 	sanitizeMediaFileName,
+	validateQuizMediaBatch,
+	validateQuizMediaFile,
 	validateQuizMediaFiles,
 } from "./quiz-media";
 
@@ -491,5 +494,169 @@ describe("isAllowedSpeakingAudioMediaType, replaceMediaFileExtension & validateQ
 			reason: "size",
 			file: video80,
 		});
+	});
+});
+
+describe("validateQuizMediaFile, validateQuizMediaBatch & resolveAttemptMediaItems", () => {
+	test("validateQuizMediaFile validates a single file preserving order name -> type -> empty -> size", () => {
+		const validAudio = fileOfSize("part1.mp3", "audio/mpeg", 30 * 1024 * 1024);
+		const emptyAudio = fileOfSize("empty.mp3", "audio/mpeg", 0);
+		const overAudio = fileOfSize("big.mp3", "audio/mpeg", 50 * 1024 * 1024 + 1);
+		const validVideo = fileOfSize("clip.mp4", "video/mp4", 150 * 1024 * 1024);
+		const overVideo = fileOfSize(
+			"huge.mp4",
+			"video/mp4",
+			200 * 1024 * 1024 + 1,
+		);
+		const opts = { videoMaxBytes: 200 * 1024 * 1024 };
+
+		expect(validateQuizMediaFile(validAudio, 50 * 1024 * 1024, opts)).toEqual({
+			ok: true,
+			file: validAudio,
+			type: "audio/mpeg",
+		});
+		expect(validateQuizMediaFile(emptyAudio, 50 * 1024 * 1024, opts)).toEqual({
+			ok: false,
+			reason: "empty",
+			file: emptyAudio,
+		});
+		expect(validateQuizMediaFile(overAudio, 50 * 1024 * 1024, opts)).toEqual({
+			ok: false,
+			reason: "size",
+			file: overAudio,
+		});
+		expect(validateQuizMediaFile(validVideo, 50 * 1024 * 1024, opts)).toEqual({
+			ok: true,
+			file: validVideo,
+			type: "video/mp4",
+		});
+		expect(validateQuizMediaFile(overVideo, 50 * 1024 * 1024, opts)).toEqual({
+			ok: false,
+			reason: "size",
+			file: overVideo,
+		});
+	});
+
+	test("validateQuizMediaBatch applies Partial Acceptance so invalid files never burn slots", () => {
+		const f1 = fileOfSize("1.mp3", "audio/mpeg", 1024);
+		const badType = fileOfSize("notes.pdf", "application/pdf", 1024);
+		const badEmpty = fileOfSize("blank.wav", "audio/wav", 0);
+		const badSize = fileOfSize("huge.mp3", "audio/mpeg", 50 * 1024 * 1024 + 1);
+		const f2 = fileOfSize("2.m4a", "audio/mp4", 2048);
+		const f3 = fileOfSize("3.mp3", "audio/mpeg", 3072);
+		const f4 = fileOfSize("4.mp3", "audio/mpeg", 4096);
+
+		const result = validateQuizMediaBatch(
+			[badType, f1, badEmpty, f2, badSize, f3, f4],
+			50 * 1024 * 1024,
+			{
+				maxFiles: 10,
+				existingCount: 8,
+				videoMaxBytes: 200 * 1024 * 1024,
+			},
+		);
+
+		expect(result.remainingSlots).toBe(2);
+		expect(result.limitExceeded).toBe(true);
+		expect(result.accepted).toEqual([
+			{ file: f1, type: "audio/mpeg" },
+			{ file: f2, type: "audio/mp4" },
+		]);
+		expect(result.rejected).toEqual([
+			{ file: badType, reason: "type" },
+			{ file: badEmpty, reason: "empty" },
+			{ file: badSize, reason: "size" },
+			{ file: f3, reason: "limit" },
+			{ file: f4, reason: "limit" },
+		]);
+	});
+
+	test("validateQuizMediaBatch rejects all valid files with reason 'limit' when remainingSlots === 0", () => {
+		const f1 = fileOfSize("1.mp3", "audio/mpeg", 1024);
+		const bad = fileOfSize("bad.txt", "text/plain", 1024);
+		const result = validateQuizMediaBatch([bad, f1], 50 * 1024 * 1024, {
+			maxFiles: 10,
+			existingCount: 10,
+		});
+		expect(result.remainingSlots).toBe(0);
+		expect(result.limitExceeded).toBe(true);
+		expect(result.accepted).toEqual([]);
+		expect(result.rejected).toEqual([
+			{ file: bad, reason: "type" },
+			{ file: f1, reason: "limit" },
+		]);
+	});
+
+	test("resolveAttemptMediaItems handles explicit mediaItems, legacy fallback & empty inputs", () => {
+		expect(resolveAttemptMediaItems(null)).toEqual([]);
+		expect(resolveAttemptMediaItems(undefined)).toEqual([]);
+		expect(resolveAttemptMediaItems({ id: "att-0", media: null })).toEqual([]);
+
+		const explicit = [
+			{
+				id: "m-1",
+				position: 1,
+				name: "a.mp3",
+				type: "audio/mpeg",
+				size: 100,
+				uploadedAt: "2026-12-17T00:00:00.000Z",
+			},
+			{
+				id: "m-2",
+				position: 2,
+				name: "b.m4a",
+				type: "audio/mp4",
+				size: 200,
+				uploadedAt: "2026-12-17T00:01:00.000Z",
+			},
+		];
+		expect(
+			resolveAttemptMediaItems({
+				id: "att-1",
+				media: {
+					name: "a.mp3",
+					type: "audio/mpeg",
+					size: 100,
+					uploadedAt: "2026-12-17T00:00:00.000Z",
+				},
+				mediaItems: explicit,
+			}),
+		).toEqual(explicit);
+
+		expect(
+			resolveAttemptMediaItems({
+				id: "att-1",
+				mediaItems: [],
+				media: {
+					name: "stale.mp3",
+					type: "audio/mpeg",
+					size: 10,
+					uploadedAt: "2026-12-17T00:00:00.000Z",
+				},
+			}),
+		).toEqual([]);
+
+		expect(
+			resolveAttemptMediaItems({
+				attemptId: "att-legacy",
+				media: {
+					name: "legacy.mp3",
+					type: "audio/mpeg",
+					size: 555,
+					uploadedAt: "2026-12-17T00:00:00.000Z",
+				},
+			}),
+		).toEqual(
+			[
+				{
+					id: "qam_qam_base_placeholder".replace("qam_base_placeholder", ""), // dummy replaced below
+					position: 1,
+					name: "legacy.mp3",
+					type: "audio/mpeg",
+					size: 555,
+					uploadedAt: "2026-12-17T00:00:00.000Z",
+				},
+			].map((item) => ({ ...item, id: "qam_att-legacy" })),
+		);
 	});
 });

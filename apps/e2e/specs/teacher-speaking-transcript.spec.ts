@@ -706,7 +706,7 @@ test("7. Học viên chọn video .mp4 → client tách audio trước PUT /medi
 	const putRequests: Array<{ contentType: string; fileName: string }> = [];
 	await sp.route("**/api/student/attempts/*/media", async (route) => {
 		const req = route.request();
-		if (req.method() === "PUT") {
+		if (req.method() === "POST" || req.method() === "PUT") {
 			const headers = req.headers();
 			putRequests.push({
 				contentType: headers["content-type"] ?? "",

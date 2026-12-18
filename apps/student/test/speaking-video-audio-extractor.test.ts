@@ -121,12 +121,12 @@ describe("extractAudioFileFromVideo — 2-tier client extractor", () => {
 		}
 	});
 
-	it("video > 100 MB không demux được hoặc audio > 25 MB trả lỗi non-retryable (kèm extractedSize), không bao giờ gửi video gốc", async () => {
+	it("video > 100 MB không demux được hoặc audio > 50 MB trả lỗi non-retryable (kèm extractedSize), không bao giờ gửi video gốc", async () => {
 		extractAudioFromVideoSourceMock.mockResolvedValueOnce({
 			ok: false,
 			code: "audio_too_large",
 			reason: "too big",
-			extractedSize: 28 * 1024 * 1024,
+			extractedSize: 55 * 1024 * 1024,
 		});
 		const bigVid = new File([new Uint8Array(64)], "long.mp4", {
 			type: "video/mp4",
@@ -139,12 +139,12 @@ describe("extractAudioFileFromVideo — 2-tier client extractor", () => {
 		if (!res.ok) {
 			expect(res.code).toBe("audio_too_large");
 			expect(res.retryable).toBe(false);
-			expect(res.extractedSize).toBe(28 * 1024 * 1024);
-			expect(res.message).toContain("28 MB");
-			expect(res.message).toContain("25 MB");
+			expect(res.extractedSize).toBe(55 * 1024 * 1024);
+			expect(res.message).toContain("55 MB");
+			expect(res.message).toContain("50 MB");
 		}
 
-		// Web Audio fallback WAV > 25 MB -> audio_too_large với extractedSize
+		// Web Audio fallback WAV > 50 MB -> audio_too_large với extractedSize
 		extractAudioFromVideoSourceMock.mockResolvedValueOnce({
 			ok: false,
 			code: "unsupported_container",

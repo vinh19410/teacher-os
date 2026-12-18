@@ -27,6 +27,7 @@ import { notificationRecord } from "@teacher-os/db/schema/notification-record";
 import { holidaySessionShift } from "@teacher-os/db/schema/organization-holiday";
 import { quizAttempt } from "@teacher-os/db/schema/quiz-attempt";
 import { quizAttemptAnnotation } from "@teacher-os/db/schema/quiz-attempt-annotation";
+import { quizAttemptMedia } from "@teacher-os/db/schema/quiz-attempt-media";
 import { syllabusLesson, syllabusModule } from "@teacher-os/db/schema/syllabus";
 import {
 	and,
@@ -1803,6 +1804,16 @@ export async function recallClassAssignment(
 			)
 			.returning({ audioKey: gradingFeedbackAudioDraft.audioKey }),
 		db
+			.delete(quizAttemptMedia)
+			.where(
+				and(
+					eq(quizAttemptMedia.orgId, orgId),
+					inArray(quizAttemptMedia.attemptId, attemptIdsSubquery),
+					canRecallGuard,
+				),
+			)
+			.returning({ mediaKey: quizAttemptMedia.mediaKey }),
+		db
 			.delete(quizAttempt)
 			.where(
 				and(
@@ -1877,8 +1888,19 @@ export async function recallClassAssignment(
 			.returning({ id: classAssignment.id }),
 	]);
 
+	const [
+		,
+		,
+		deletedAudioDraftsRaw,
+		deletedAttemptMediaRaw,
+		deletedAttemptsRaw,
+		,
+		,
+		,
+		deletedAssignmentsRaw,
+	] = batchResults;
 	const deletedAssignments =
-		(batchResults[7] as Array<{ id: string }> | undefined) ?? [];
+		(deletedAssignmentsRaw as Array<{ id: string }> | undefined) ?? [];
 	if (deletedAssignments.length === 0) {
 		const [existing] = await db
 			.select({ id: classAssignment.id })
@@ -1909,9 +1931,12 @@ export async function recallClassAssignment(
 	}
 
 	const deletedAudioDrafts =
-		(batchResults[2] as Array<{ audioKey: string | null }> | undefined) ?? [];
+		(deletedAudioDraftsRaw as Array<{ audioKey: string | null }> | undefined) ??
+		[];
+	const deletedAttemptMedia =
+		(deletedAttemptMediaRaw as Array<{ mediaKey: string }> | undefined) ?? [];
 	const deletedAttempts =
-		(batchResults[3] as
+		(deletedAttemptsRaw as
 			| Array<{
 					id: string;
 					studentId: string;
@@ -1926,6 +1951,7 @@ export async function recallClassAssignment(
 		new Set(
 			[
 				...deletedAudioDrafts.map((row) => row.audioKey),
+				...deletedAttemptMedia.map((row) => row.mediaKey),
 				...deletedAttempts.flatMap((row) => [
 					row.mediaKey,
 					row.feedbackAudioKey,

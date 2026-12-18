@@ -6,11 +6,15 @@ import {
 	useChildMatches,
 	useRouterState,
 } from "@tanstack/react-router";
-import type { QuizAttemptSummary } from "@teacher-os/api/contracts";
+import type {
+	QuizAttemptMediaItem,
+	QuizAttemptSummary,
+} from "@teacher-os/api/contracts";
 import { estimateObjectiveIeltsBand } from "@teacher-os/api/lib/ielts-band";
 import {
 	formatMediaSize,
 	isVideoMediaType,
+	resolveAttemptMediaItems,
 } from "@teacher-os/api/lib/quiz-media";
 import {
 	parseShadowingProgress,
@@ -20,6 +24,8 @@ import {
 import { countWords } from "@teacher-os/api/lib/word-count";
 import {
 	Attachment,
+	AttachmentAction,
+	AttachmentActions,
 	AttachmentContent,
 	AttachmentDescription,
 	AttachmentMedia,
@@ -30,19 +36,20 @@ import { AttemptCompactList } from "@teacher-os/ui/components/quiz/attempt-compa
 import { AttemptScoreCard } from "@teacher-os/ui/components/quiz/attempt-score-card";
 import { EssayWithHighlights } from "@teacher-os/ui/components/quiz/essay-with-highlights";
 import { ShadowingSummaryPanel } from "@teacher-os/ui/components/quiz/shadowing-summary-panel";
-import { MusicIcon, VideoIcon } from "lucide-react";
-import { useEffect } from "react";
+import { DownloadIcon, Loader2Icon, MusicIcon, VideoIcon } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { AttemptGradeCard } from "@/components/quiz/attempt-grade-card";
 import { AttemptReviewError } from "@/components/quiz/attempt-review-error";
 import { QuizMediaPlayer } from "@/components/quiz/quiz-media-player";
 import { QuizRoutePending } from "@/components/quiz/quiz-route-pending";
 import { QuizRuntimeHeader } from "@/components/quiz/quiz-runtime-header";
+import { speakingMediaItemKey } from "@/components/quiz/speaking-submission-panel";
 import {
 	formatAttemptDuration,
 	formatVietnamSubmittedAt,
 } from "@/lib/attempt-format";
 import { cn } from "@/lib/cn";
-import { isHttpError, studentQueryClient } from "@/lib/query-client";
+import { isHttpError, reauth, studentQueryClient } from "@/lib/query-client";
 import {
 	quizAttemptEssayMirrorKey,
 	quizAttemptMirrorKey,
@@ -53,6 +60,7 @@ import {
 } from "@/lib/quiz-exit-target";
 import {
 	attemptSummaryQueryOptions,
+	fetchQuizMediaObjectUrl,
 	isAttemptAwaitingGrade,
 	useAttemptSummary,
 } from "@/lib/repos/quiz";
@@ -141,6 +149,169 @@ export function isSplitWritingResult(summary: QuizAttemptSummary): boolean {
 	);
 }
 
+function triggerBlobDownload(blobUrl: string, fileName: string): void {
+	const anchor = document.createElement("a");
+	anchor.href = blobUrl;
+	anchor.download = fileName;
+	anchor.style.display = "none";
+	document.body.appendChild(anchor);
+	anchor.click();
+	anchor.remove();
+}
+
+function AttemptSpeakingMediaItemRow({
+	item,
+	index,
+	totalCount,
+	attemptId,
+}: {
+	item: QuizAttemptMediaItem;
+	index: number;
+	totalCount: number;
+	attemptId: string;
+}) {
+	const [downloading, setDownloading] = useState(false);
+	const [downloadError, setDownloadError] = useState(false);
+	const playerBlobUrlRef = useRef<string | null>(null);
+	const downloadControllerRef = useRef<AbortController | null>(null);
+
+	useEffect(() => {
+		return () => {
+			downloadControllerRef.current?.abort();
+		};
+	}, []);
+
+	const isVideo = isVideoMediaType(item.type);
+	const playerLabel = isVideo ? "Xem lại bài nói" : "Nghe lại bài nói";
+
+	const handleDownload = async () => {
+		if (downloading) return;
+		setDownloadError(false);
+
+		const existingBlobUrl = playerBlobUrlRef.current;
+		if (existingBlobUrl) {
+			triggerBlobDownload(existingBlobUrl, item.name);
+			return;
+		}
+
+		const controller = new AbortController();
+		downloadControllerRef.current = controller;
+		setDownloading(true);
+		try {
+			const objectUrl = await fetchQuizMediaObjectUrl(attemptId, {
+				mediaId: item.id,
+				signal: controller.signal,
+			});
+			if (controller.signal.aborted) {
+				URL.revokeObjectURL(objectUrl);
+				return;
+			}
+			triggerBlobDownload(objectUrl, item.name);
+			setTimeout(() => {
+				URL.revokeObjectURL(objectUrl);
+			}, 0);
+		} catch (error) {
+			if (controller.signal.aborted) return;
+			if (isHttpError(error) && error.status === 401) {
+				reauth();
+				return;
+			}
+			setDownloadError(true);
+		} finally {
+			if (downloadControllerRef.current === controller) {
+				downloadControllerRef.current = null;
+			}
+			if (!controller.signal.aborted) {
+				setDownloading(false);
+			}
+		}
+	};
+
+	return (
+		<li
+			data-testid="attempt-speaking-media-item"
+			data-index={index + 1}
+			className="flex min-w-0 flex-col gap-2.5 rounded-lg border border-border bg-card p-3"
+		>
+			<div className="flex min-w-0 flex-wrap items-start gap-2.5 sm:flex-nowrap">
+				{totalCount > 1 && (
+					<span className="mt-1 shrink-0 rounded bg-muted px-2 py-0.5 font-medium font-mono text-muted-foreground text-xs tabular-nums">
+						File {index + 1}
+					</span>
+				)}
+				<Attachment
+					state="done"
+					className="min-w-[220px] flex-1 basis-56 flex-wrap rounded-md bg-background sm:min-w-0 sm:flex-nowrap"
+				>
+					<AttachmentMedia>
+						{isVideo ? <VideoIcon aria-hidden /> : <MusicIcon aria-hidden />}
+					</AttachmentMedia>
+					<AttachmentContent className="min-w-[140px] basis-36">
+						<AttachmentTitle
+							data-testid="speaking-media-name"
+							title={item.name}
+						>
+							{item.name}
+						</AttachmentTitle>
+						<AttachmentDescription className="tabular-nums">
+							{formatMediaSize(item.size)}
+						</AttachmentDescription>
+					</AttachmentContent>
+					<AttachmentActions>
+						<AttachmentAction
+							size="sm"
+							variant="outline"
+							data-testid="attempt-speaking-download-btn"
+							aria-label={`Tải về ${item.name}`}
+							disabled={downloading}
+							onClick={() => void handleDownload()}
+						>
+							{downloading ? (
+								<>
+									<Loader2Icon
+										aria-hidden="true"
+										className="size-3.5 animate-spin motion-reduce:animate-none"
+									/>
+									Đang tải…
+								</>
+							) : (
+								<>
+									<DownloadIcon aria-hidden="true" className="size-3.5" />
+									Tải về
+								</>
+							)}
+						</AttachmentAction>
+					</AttachmentActions>
+				</Attachment>
+			</div>
+
+			{downloadError && (
+				<p role="alert" className="text-destructive text-xs">
+					Không tải được file. Thử lại.
+				</p>
+			)}
+
+			<QuizMediaPlayer
+				key={speakingMediaItemKey(item)}
+				media={item}
+				mediaId={item.id}
+				attemptId={attemptId}
+				playButtonAriaLabel={
+					totalCount > 1
+						? `${playerLabel} — File ${index + 1}: ${item.name}`
+						: undefined
+				}
+				onObjectUrlLoaded={(url) => {
+					playerBlobUrlRef.current = url;
+				}}
+				onObjectUrlRevoked={() => {
+					playerBlobUrlRef.current = null;
+				}}
+			/>
+		</li>
+	);
+}
+
 /**
  * Body màn kết quả — export để unit test các nhánh (#304, red-team I):
  * Speaking (`skill === "speaking"`, #305) hiện bài nói đã nộp + nghe lại;
@@ -195,41 +366,42 @@ export function AttemptSummaryBody({
 
 	// Field `skill` optional (server cũ vắng mặt) → rơi về nhánh khác.
 	if (summary.skill === "speaking") {
-		const media = summary.media ?? null;
+		const mediaItems = resolveAttemptMediaItems({
+			id: attemptId,
+			media: summary.media ?? null,
+			mediaItems: summary.mediaItems,
+		});
+		const totalSize = mediaItems.reduce((sum, item) => sum + item.size, 0);
 		return (
 			<>
 				{submittedLine}
-				<h2 className="mt-6 mb-2 font-semibold text-foreground">
-					Bài nói của bạn
-				</h2>
-				{media ? (
-					<div className="flex flex-col gap-3">
-						<Attachment
-							state="done"
-							className="w-full rounded-md bg-background"
+				<div className="mt-6 mb-2 flex flex-wrap items-baseline justify-between gap-2">
+					<h2 className="font-semibold text-foreground">Bài nói của bạn</h2>
+					{mediaItems.length > 1 && (
+						<p
+							data-testid="attempt-speaking-summary-meta"
+							className="font-mono text-muted-foreground text-xs tabular-nums"
 						>
-							<AttachmentMedia>
-								{isVideoMediaType(media.type) ? (
-									<VideoIcon aria-hidden />
-								) : (
-									<MusicIcon aria-hidden />
-								)}
-							</AttachmentMedia>
-							<AttachmentContent>
-								<AttachmentTitle data-testid="speaking-media-name">
-									{media.name}
-								</AttachmentTitle>
-								<AttachmentDescription>
-									{formatMediaSize(media.size)}
-								</AttachmentDescription>
-							</AttachmentContent>
-						</Attachment>
-						<QuizMediaPlayer
-							key={`${media.uploadedAt}:${media.type}:${media.size}:${media.name}`}
-							media={media}
-							attemptId={attemptId}
-						/>
-					</div>
+							{mediaItems.length} file · Tổng {formatMediaSize(totalSize)}
+						</p>
+					)}
+				</div>
+				{mediaItems.length > 0 ? (
+					<ol
+						aria-label="Danh sách file bài nói đã nộp"
+						data-testid="attempt-speaking-media-list"
+						className="flex flex-col gap-3"
+					>
+						{mediaItems.map((item, idx) => (
+							<AttemptSpeakingMediaItemRow
+								key={speakingMediaItemKey(item)}
+								item={item}
+								index={idx}
+								totalCount={mediaItems.length}
+								attemptId={attemptId}
+							/>
+						))}
+					</ol>
 				) : (
 					<p className="text-muted-foreground text-sm">
 						Bài này được nộp khi chưa có file bài nói.

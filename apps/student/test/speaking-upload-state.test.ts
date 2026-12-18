@@ -1,6 +1,8 @@
 import { SPEAKING_VIDEO_INPUT_MAX_BYTES } from "@teacher-os/api/contracts";
 import { describe, expect, it } from "vitest";
 import {
+	formatDuplicateBatchNotice,
+	formatOverflowBatchNotice,
 	progressState,
 	rejectMessage,
 	uploadFailure,
@@ -32,11 +34,11 @@ describe("progressState — thanh tiến trình upload bài nói (#305)", () => 
 });
 
 describe("uploadFailure — lỗi upload → thông điệp + hành động", () => {
-	it("413/415/400 hiện lỗi chuẩn 25 MB / audio-only, không cho thử lại cùng file", () => {
+	it("413/415/400 hiện lỗi chuẩn 50 MB / audio-only, không cho thử lại cùng file", () => {
 		expect(uploadFailure(new HttpError(413, "x"))).toEqual({
 			action: "show",
 			message:
-				"File âm thanh vượt quá giới hạn 25 MB. Hãy cắt ngắn phần bài nói hoặc ghi âm trực tiếp thành file MP3/M4A.",
+				"File âm thanh vượt quá giới hạn 50 MB. Hãy cắt ngắn phần bài nói hoặc ghi âm trực tiếp thành file MP3/M4A.",
 			refetch: false,
 			retryable: false,
 		});
@@ -60,12 +62,24 @@ describe("uploadFailure — lỗi upload → thông điệp + hành động", ()
 		});
 	});
 
-	it("409 MEDIA_CONFLICT: thông báo + refetch, về dropzone", () => {
+	it("409 MEDIA_CONFLICT: thông báo + refetch; 409 MEDIA_LIMIT_EXCEEDED: limit + refetch", () => {
 		expect(
 			uploadFailure(new HttpError(409, "x", { code: "MEDIA_CONFLICT" })),
 		).toEqual({
 			action: "notice",
-			message: "File vừa được thay ở tab khác — đã tải lại.",
+			message: "Danh sách file vừa thay đổi ở tab khác — đã tải lại.",
+			refetch: true,
+		});
+		expect(
+			uploadFailure(
+				new HttpError(409, "media limit exceeded", {
+					code: "MEDIA_LIMIT_EXCEEDED",
+				}),
+			),
+		).toEqual({
+			action: "limit",
+			message:
+				"Đã đạt tối đa 10 file cho bài nói này — đã tải lại danh sách mới nhất.",
 			refetch: true,
 		});
 	});
@@ -93,8 +107,8 @@ describe("uploadFailure — lỗi upload → thông điệp + hành động", ()
 	});
 });
 
-describe("rejectMessage — từ chối ngay ở client (phân biệt audio 25 MB vs video 200 MB)", () => {
-	it("định dạng, dung lượng audio/video, file rỗng, nhiều file, không chứa 50 MB hay 720p", () => {
+describe("rejectMessage — từ chối ngay ở client (Phương án A: audio 50 MB vs video 200 MB)", () => {
+	it("định dạng, dung lượng audio/video, file rỗng, limit, nhiều file", () => {
 		const typeMsg = rejectMessage("type");
 		expect(typeMsg).toBe(
 			"Định dạng không hỗ trợ. Hãy chọn file âm thanh (MP3, M4A, AAC, WAV, WEBM, OGG) hoặc video (MP4, MOV, WEBM).",
@@ -106,25 +120,60 @@ describe("rejectMessage — từ chối ngay ở client (phân biệt audio 25 M
 			videoMaxBytes: SPEAKING_VIDEO_INPUT_MAX_BYTES,
 		});
 		expect(videoMsg).toBe(
-			"Video 210 MB vượt quá giới hạn 200 MB. Hãy cắt ngắn video hoặc chọn file ghi âm (tối đa 25 MB).",
+			"Video 210 MB vượt quá giới hạn 200 MB. Hãy cắt ngắn video hoặc chọn file ghi âm (tối đa 50 MB).",
 		);
-		expect(videoMsg).not.toContain("50 MB");
+		expect(videoMsg).not.toContain("25 MB");
 		expect(videoMsg).not.toContain("720p");
 
 		const bigAudio = new File(["x"], "long.mp3", { type: "audio/mpeg" });
-		Object.defineProperty(bigAudio, "size", { value: 30 * 1024 * 1024 });
+		Object.defineProperty(bigAudio, "size", { value: 55 * 1024 * 1024 });
 		const audioMsg = rejectMessage("size", bigAudio, {
 			videoMaxBytes: SPEAKING_VIDEO_INPUT_MAX_BYTES,
 		});
 		expect(audioMsg).toBe(
-			"File âm thanh 30 MB vượt quá giới hạn 25 MB. Hãy cắt ngắn bài nói hoặc lưu ở định dạng nhẹ hơn (MP3/M4A).",
+			"File âm thanh 55 MB vượt quá giới hạn 50 MB. Hãy cắt ngắn bài nói hoặc lưu ở định dạng nhẹ hơn (MP3/M4A).",
 		);
-		expect(audioMsg).not.toContain("50 MB");
+		expect(audioMsg).not.toContain("25 MB");
 		expect(audioMsg).not.toContain("720p");
 
 		expect(rejectMessage("empty")).toBe("File rỗng. Hãy chọn file khác.");
 		expect(rejectMessage("multiple")).toBe("Chỉ tải lên 1 file.");
 		expect(rejectMessage("none")).toContain("Không đọc được file");
 		expect(rejectMessage("name")).toContain("Tên file quá dài");
+		expect(rejectMessage("limit")).toBe(
+			"Đã đạt tối đa 10 file. Hãy xoá bớt file trước khi thêm file mới.",
+		);
+	});
+
+	it("formatOverflowBatchNotice và formatDuplicateBatchNotice tạo copy đúng giới hạn 3 tên file", () => {
+		const msg0 = formatOverflowBatchNotice({
+			occupiedBefore: 0,
+			remainingSlots: 10,
+			acceptedCount: 10,
+			overflowFiles: [{ name: "s11.mp3" }, { name: "s12.mp3" }],
+		});
+		expect(msg0).toBe(
+			"Chỉ được tải lên tối đa 10 file. Đã nhận 10 file đầu tiên và bỏ qua 2 file dư (s11.mp3, s12.mp3).",
+		);
+
+		const msgMany = formatOverflowBatchNotice({
+			occupiedBefore: 7,
+			remainingSlots: 3,
+			acceptedCount: 3,
+			overflowFiles: [
+				{ name: "f4.mp3" },
+				{ name: "f5.mp3" },
+				{ name: "f6.mp3" },
+				{ name: "f7.mp3" },
+				{ name: "f8.mp3" },
+			],
+		});
+		expect(msgMany).toBe(
+			"Chỉ thêm được tối đa 3 file nữa (giới hạn 10 file). Đã nhận 3 file và bỏ qua 5 file dư (f4.mp3, f5.mp3, f6.mp3 và 2 file khác).",
+		);
+
+		expect(formatDuplicateBatchNotice(2)).toBe(
+			"Đã bỏ qua 2 file trùng đang có trong hàng đợi.",
+		);
 	});
 });

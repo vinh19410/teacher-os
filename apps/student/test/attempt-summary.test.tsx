@@ -550,6 +550,54 @@ describe("AttemptSummaryBody — Speaking hiện bài nói thay score card (#305
 		);
 		expect(html).toContain("Xem chi tiết bài làm");
 	});
+
+	it("nhiều file Speaking (2..10): hiện meta tổng dung lượng, nhãn File 1..N, nút Nghe/Tải về và không rò 25 MB / transcript (BR-001)", () => {
+		const multiSpeaking: QuizAttemptSummary = {
+			...speaking,
+			media: {
+				name: "part1.mp3",
+				type: "audio/mpeg",
+				size: 30 * 1024 * 1024,
+				uploadedAt: "2026-09-30T10:20:00.000Z",
+			},
+			mediaItems: [
+				{
+					id: "qam-1",
+					position: 0,
+					name: "part1.mp3",
+					type: "audio/mpeg",
+					size: 30 * 1024 * 1024,
+					uploadedAt: "2026-09-30T10:20:00.000Z",
+				},
+				{
+					id: "qam-2",
+					position: 1,
+					name: "part2.mp4",
+					type: "video/mp4",
+					size: 12 * 1024 * 1024,
+					uploadedAt: "2026-09-30T10:21:00.000Z",
+				},
+			],
+		};
+		const html = renderToStaticMarkup(
+			<AttemptSummaryBody summary={multiSpeaking} attemptId="att-multi-1" />,
+		);
+		expect(html).toContain('data-testid="attempt-speaking-summary-meta"');
+		expect(html).toContain("2 file · Tổng 42 MB");
+		expect(html).toContain('data-testid="attempt-speaking-media-list"');
+		expect(html).toContain("File 1");
+		expect(html).toContain("File 2");
+		expect(html).toContain("part1.mp3");
+		expect(html).toContain("part2.mp4");
+		expect(html).toContain("Nghe lại bài nói");
+		expect(html).toContain("Xem lại bài nói");
+		expect(html).toContain('data-testid="attempt-speaking-download-btn"');
+		expect(html).toContain("Tải về");
+		// BR-001: student view never mentions 25 MB / STT transcript limits.
+		expect(html).not.toContain("25 MB");
+		expect(html.toLowerCase()).not.toContain("transcript");
+		expect(html).not.toContain("Xem chi tiết bài làm");
+	});
 });
 
 describe("AttemptSummaryBody — Kết quả chấm của giáo viên (#319)", () => {

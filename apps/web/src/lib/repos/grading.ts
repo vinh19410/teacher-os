@@ -115,7 +115,7 @@ export async function fetchSubmission(
 	signal?: AbortSignal,
 ): Promise<TeacherAttemptReview> {
 	const res = await gradingFetch(
-		`/${encodeURIComponent(attemptId)}?v=2&includeRefs=1`,
+		`/${encodeURIComponent(attemptId)}?v=2&includeRefs=1&mediaV=2`,
 		{ signal },
 		"load submission",
 		baseUrl,
@@ -207,26 +207,43 @@ export async function suggestGradingComment(
 	return commentSuggestionResponseSchema.parse(await res.json());
 }
 
+function isAbortSignalLike(value: unknown): value is AbortSignal {
+	return typeof value === "object" && value !== null && "aborted" in value;
+}
+
 /**
- * Tải file bài nói của học viên thành blob URL cho player (#319). Same
- * nguồn với route học viên: Content-Type phải nằm trong allowlist và dựng
+ * Tải file bài nói của học viên thành blob URL cho player (#319, multi-upload).
+ * Same nguồn với route học viên: Content-Type phải nằm trong allowlist và dựng
  * Blob với đúng type đã kiểm — blob URL thuộc origin web nên không được
  * phép mang nội dung kiểu khác (HTML, SVG…).
  */
 export async function fetchSubmissionMediaObjectUrl(
 	attemptId: string,
-	signal?: AbortSignal,
-	baseUrl: string = getApiBaseUrl(),
+	signalOrOpts?:
+		| AbortSignal
+		| { mediaId?: string; signal?: AbortSignal; baseUrl?: string },
+	baseUrlArg?: string,
 ): Promise<string> {
-	const res = await fetch(
-		`${baseUrl}/api/grading/${encodeURIComponent(attemptId)}/media`,
-		{
-			method: "GET",
-			credentials: "include",
-			headers: { Accept: "*/*" },
-			signal,
-		},
-	);
+	const { mediaId, signal, baseUrl } = isAbortSignalLike(signalOrOpts)
+		? {
+				mediaId: undefined,
+				signal: signalOrOpts,
+				baseUrl: baseUrlArg ?? getApiBaseUrl(),
+			}
+		: {
+				mediaId: signalOrOpts?.mediaId,
+				signal: signalOrOpts?.signal,
+				baseUrl: signalOrOpts?.baseUrl ?? baseUrlArg ?? getApiBaseUrl(),
+			};
+	const path = mediaId
+		? `${baseUrl}/api/grading/${encodeURIComponent(attemptId)}/media/${encodeURIComponent(mediaId)}`
+		: `${baseUrl}/api/grading/${encodeURIComponent(attemptId)}/media`;
+	const res = await fetch(path, {
+		method: "GET",
+		credentials: "include",
+		headers: { Accept: "*/*" },
+		signal,
+	});
 	if (!res.ok) {
 		throw new HttpError(res.status, `Request failed with status ${res.status}`);
 	}

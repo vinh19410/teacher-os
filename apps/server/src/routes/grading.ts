@@ -65,6 +65,7 @@ import {
 	gradingFeedbackAudioDraft,
 	quizAttempt,
 	quizAttemptAnnotation,
+	quizAttemptMedia,
 	student,
 } from "@teacher-os/db/schema/index";
 import {
@@ -87,6 +88,14 @@ import {
 	releaseUnsettledOccasions,
 } from "../lib/ai-grading/release-stale";
 import { scheduleAiGrading } from "../lib/ai-grading/run-grading";
+import {
+	type AttemptMediaRow,
+	loadAttemptMediaList,
+	serveSpeakingMediaObject,
+	shouldSerializeMediaItems,
+	toQuizAttemptMediaFromRow,
+	toQuizAttemptMediaItem,
+} from "../lib/attempt-media";
 import { BRAND_NAME } from "../lib/brand";
 import {
 	type CommentSuggestionRateLimiter,
@@ -98,7 +107,7 @@ import {
 } from "../lib/comment-suggestion/service";
 import type { CommentSuggester } from "../lib/comment-suggestion/suggester";
 import { servePrivateAudioObject } from "../lib/feedback-audio-response";
-import { mediaObjectResponse, toQuizAttemptMedia } from "../lib/media-response";
+import { toQuizAttemptMedia } from "../lib/media-response";
 import { MediaSizeMismatchError, type MediaStore } from "../lib/media-store";
 import {
 	emitNotifications,
@@ -1124,6 +1133,10 @@ export function gradingRoutes(
 		row: GradableAttemptRow,
 		skill: GradableSkill,
 		annotations: EssayAnnotation[],
+		speakingMedia?: {
+			rows: AttemptMediaRow[];
+			includeMediaItems: boolean;
+		},
 	): TeacherSubmission {
 		const essayView =
 			skill === "writing" ? toEssayView(row.essay, annotations) : null;
@@ -1161,7 +1174,15 @@ export function gradingRoutes(
 			startedAt: row.startedAt.toISOString(),
 			submittedAt: row.submittedAt ? row.submittedAt.toISOString() : "",
 			essay: essayView ? essayView.essay : null,
-			media: skill === "speaking" ? toQuizAttemptMedia(row) : null,
+			media:
+				skill === "speaking"
+					? speakingMedia?.rows[0]
+						? toQuizAttemptMediaFromRow(speakingMedia.rows[0])
+						: toQuizAttemptMedia(row)
+					: null,
+			...(skill === "speaking" && speakingMedia?.includeMediaItems
+				? { mediaItems: speakingMedia.rows.map(toQuizAttemptMediaItem) }
+				: {}),
 			grade: toQuizAttemptGrade(row),
 			// Speaking không có highlight (#332) — luôn rỗng.
 			annotations: essayView ? essayView.annotations : [],
@@ -1444,6 +1465,15 @@ export function gradingRoutes(
 					),
 				),
 			db
+				.delete(quizAttemptMedia)
+				.where(
+					and(
+						eq(quizAttemptMedia.attemptId, ids.attemptId),
+						eq(quizAttemptMedia.orgId, ctx.orgId),
+					),
+				)
+				.returning({ mediaKey: quizAttemptMedia.mediaKey }),
+			db
 				.delete(quizAttempt)
 				.where(
 					and(
@@ -1451,7 +1481,10 @@ export function gradingRoutes(
 						eq(quizAttempt.orgId, ctx.orgId),
 					),
 				)
-				.returning({ feedbackAudioKey: quizAttempt.feedbackAudioKey }),
+				.returning({
+					mediaKey: quizAttempt.mediaKey,
+					feedbackAudioKey: quizAttempt.feedbackAudioKey,
+				}),
 			db
 				.delete(assignmentTestPart)
 				.where(eq(assignmentTestPart.id, ids.partId)),
@@ -1478,17 +1511,26 @@ export function gradingRoutes(
 				),
 		]);
 
+		const [, deletedDraftsRaw, , deletedAttemptMediaRaw, deletedAttemptsRaw] =
+			batchResults;
 		const deletedDrafts =
-			(batchResults[1] as Array<{ audioKey: string | null }> | undefined) ?? [];
+			(deletedDraftsRaw as Array<{ audioKey: string | null }> | undefined) ??
+			[];
+		const deletedAttemptMedia =
+			(deletedAttemptMediaRaw as Array<{ mediaKey: string }> | undefined) ?? [];
 		const deletedAttempts =
-			(batchResults[3] as
-				| Array<{ feedbackAudioKey: string | null }>
+			(deletedAttemptsRaw as
+				| Array<{
+						mediaKey: string | null;
+						feedbackAudioKey: string | null;
+				  }>
 				| undefined) ?? [];
 		const keysToDelete = Array.from(
 			new Set(
 				[
 					...deletedDrafts.map((r) => r.audioKey),
-					...deletedAttempts.map((r) => r.feedbackAudioKey),
+					...deletedAttemptMedia.map((r) => r.mediaKey),
+					...deletedAttempts.flatMap((r) => [r.mediaKey, r.feedbackAudioKey]),
 				].filter((k): k is string => typeof k === "string" && k.length > 0),
 			),
 		);
@@ -1852,6 +1894,15 @@ export function gradingRoutes(
 			}
 			return errorResponse(c, loaded.error);
 		}
+		const mediaRows =
+			loaded.skill === "speaking"
+				? await loadAttemptMediaList(db, ctx.orgId, loaded.row)
+				: [];
+		const includeMediaItems = shouldSerializeMediaItems(
+			loaded.skill,
+			c.req.query("mediaV"),
+			mediaRows.length,
+		);
 		const [annotations, aiDraft, audioDraft, speakingAnalysis] =
 			await Promise.all([
 				loaded.skill === "writing"
@@ -1877,6 +1928,7 @@ export function gradingRoutes(
 								mediaKey: loaded.row.mediaKey,
 								mediaType: loaded.row.mediaType,
 								gradedAt: loaded.row.gradedAt,
+								mediaItems: mediaRows,
 							},
 							ctx.orgId,
 							{ autoTrigger: c.req.query("autoAnalyze") !== "0" },
@@ -1891,7 +1943,10 @@ export function gradingRoutes(
 			c.header("Cache-Control", "no-store");
 		}
 		return c.json({
-			...toSubmission(loaded.row, loaded.skill, annotations),
+			...toSubmission(loaded.row, loaded.skill, annotations, {
+				rows: mediaRows,
+				includeMediaItems,
+			}),
 			aiDraft,
 			...(loaded.row.gradedAt === null && audioDraft !== null
 				? { feedbackAudioDraft: toFeedbackAudioDraftView(audioDraft) }
@@ -1928,6 +1983,11 @@ export function gradingRoutes(
 			);
 		}
 
+		const mediaRows = await loadAttemptMediaList(
+			deps.getDb(),
+			ctx.orgId,
+			loaded.row,
+		);
 		const result = await retriggerSpeakingAnalysis(
 			{
 				getDb: deps.getDb,
@@ -1943,6 +2003,7 @@ export function gradingRoutes(
 				mediaKey: loaded.row.mediaKey,
 				gradedAt: loaded.row.gradedAt,
 				gradeScores: loaded.row.gradeScores,
+				mediaItems: mediaRows,
 			},
 			ctx.orgId,
 			ctx.userId,
@@ -2119,9 +2180,9 @@ export function gradingRoutes(
 	});
 
 	/**
-	 * GET /api/grading/:attemptId/media — phát lại file bài nói cho giáo viên
-	 * chấm. Header dựng từ cùng helper với route học viên; CORP `same-site`
-	 * được set ở app.ts (secureHeaders global ghi đè header của handler).
+	 * GET /api/grading/:attemptId/media — phát lại file bài nói đầu tiên cho giáo viên
+	 * chấm (hỗ trợ `Range` 206/416). Header dựng từ cùng helper với route học viên;
+	 * CORP `same-site` được set ở app.ts (secureHeaders global ghi đè header của handler).
 	 */
 	routes.get("/:attemptId/media", async (c) => {
 		const ctx = c.get("kernelCtx");
@@ -2130,20 +2191,67 @@ export function gradingRoutes(
 		if (!store) {
 			return c.json({ error: "media storage unavailable" }, 503);
 		}
+		const db = deps.getDb();
 		const loaded = await loadGradableAttempt(
-			deps.getDb(),
+			db,
 			c.req.param("attemptId"),
 			ctx.orgId,
 		);
 		if ("error" in loaded) return errorResponse(c, loaded.error);
-		if (loaded.skill !== "speaking" || loaded.row.mediaKey === null) {
+		if (loaded.skill !== "speaking") {
 			return c.json({ error: "media not found" }, 404);
 		}
-		const object = await store.get(loaded.row.mediaKey);
-		if (!object) {
+		const mediaRows = await loadAttemptMediaList(db, ctx.orgId, loaded.row);
+		const first = mediaRows[0];
+		if (!first) {
 			return c.json({ error: "media not found" }, 404);
 		}
-		return mediaObjectResponse(object, loaded.row);
+		return serveSpeakingMediaObject({
+			store,
+			key: first.mediaKey,
+			mediaType: first.mediaType,
+			mediaName: first.mediaName,
+			totalSize: first.mediaSize,
+			rangeHeader: c.req.header("Range"),
+			vary: "Cookie",
+		});
+	});
+
+	/**
+	 * GET /api/grading/:attemptId/media/:mediaId — phát lại từng file bài nói
+	 * cho giáo viên chấm (hỗ trợ HTTP `Range` 206/416).
+	 */
+	routes.get("/:attemptId/media/:mediaId", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		const store = deps.getMediaStore?.();
+		if (!store) {
+			return c.json({ error: "media storage unavailable" }, 503);
+		}
+		const db = deps.getDb();
+		const loaded = await loadGradableAttempt(
+			db,
+			c.req.param("attemptId"),
+			ctx.orgId,
+		);
+		if ("error" in loaded) return errorResponse(c, loaded.error);
+		if (loaded.skill !== "speaking") {
+			return c.json({ error: "media not found" }, 404);
+		}
+		const mediaRows = await loadAttemptMediaList(db, ctx.orgId, loaded.row);
+		const target = mediaRows.find((row) => row.id === c.req.param("mediaId"));
+		if (!target) {
+			return c.json({ error: "media not found" }, 404);
+		}
+		return serveSpeakingMediaObject({
+			store,
+			key: target.mediaKey,
+			mediaType: target.mediaType,
+			mediaName: target.mediaName,
+			totalSize: target.mediaSize,
+			rangeHeader: c.req.header("Range"),
+			vary: "Cookie",
+		});
 	});
 
 	/**
@@ -3267,15 +3375,19 @@ export function gradingRoutes(
 		);
 		if ("error" in loaded) return errorResponse(c, loaded.error);
 
-		const [annotations, aiDraft, speakingAnalysis] = await Promise.all([
-			loaded.skill === "writing"
-				? loadEssayAnnotations(db, loaded.row.id, ctx.orgId)
-				: Promise.resolve([]),
-			loadAiDraft(db, loaded.row.id, ctx.orgId),
-			loaded.skill === "speaking"
-				? loadSpeakingAnalysis(db, loaded.row.id, ctx.orgId)
-				: Promise.resolve(null),
-		]);
+		const [annotations, aiDraft, speakingAnalysis, speakingMedia] =
+			await Promise.all([
+				loaded.skill === "writing"
+					? loadEssayAnnotations(db, loaded.row.id, ctx.orgId)
+					: Promise.resolve([]),
+				loadAiDraft(db, loaded.row.id, ctx.orgId),
+				loaded.skill === "speaking"
+					? loadSpeakingAnalysis(db, loaded.row.id, ctx.orgId)
+					: Promise.resolve(null),
+				loaded.skill === "speaking"
+					? loadAttemptMediaList(db, ctx.orgId, loaded.row)
+					: Promise.resolve([]),
+			]);
 
 		const draftMatchesScale =
 			aiDraft !== null &&
@@ -3295,7 +3407,7 @@ export function gradingRoutes(
 			cueTopic: loaded.row.cueTopic,
 			cuePoints: loaded.row.cuePoints,
 			essay: loaded.row.essay,
-			hasSpeakingMedia: loaded.row.mediaKey !== null,
+			hasSpeakingMedia: speakingMedia.length > 0,
 			storedScores: loaded.row.gradeScores,
 			storedFeedback: loaded.row.gradeFeedback,
 			aiDraftScores,

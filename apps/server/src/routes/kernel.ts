@@ -86,6 +86,7 @@ import {
 } from "@teacher-os/db/schema/organization-holiday";
 import { paymentTransaction } from "@teacher-os/db/schema/payment-transaction";
 import { quizAttempt } from "@teacher-os/db/schema/quiz-attempt";
+import { quizAttemptMedia } from "@teacher-os/db/schema/quiz-attempt-media";
 import { sessionPackage } from "@teacher-os/db/schema/session-package";
 import { student } from "@teacher-os/db/schema/student";
 import { studentInvitation } from "@teacher-os/db/schema/student-invitation";
@@ -2181,6 +2182,16 @@ export function kernelRoutes(deps: {
 					)
 					.returning({ audioKey: gradingFeedbackAudioDraft.audioKey }),
 				db
+					.delete(quizAttemptMedia)
+					.where(
+						and(
+							eq(quizAttemptMedia.orgId, ctx.orgId),
+							inArray(quizAttemptMedia.attemptId, removedAttemptIdsSubquery),
+							removedGuardSql,
+						),
+					)
+					.returning({ mediaKey: quizAttemptMedia.mediaKey }),
+				db
 					.delete(quizAttempt)
 					.where(
 						and(
@@ -2246,15 +2257,28 @@ export function kernelRoutes(deps: {
 			throw err;
 		}
 
-		const updatedEnr = batchResults[0] as Array<{ id: string }> | undefined;
+		const [
+			updatedEnrRaw,
+			,
+			,
+			,
+			deletedAudioDraftsRaw,
+			deletedAttemptMediaRaw,
+			deletedAttemptsRaw,
+		] = batchResults;
+		const updatedEnr = updatedEnrRaw as Array<{ id: string }> | undefined;
 		if (!updatedEnr || updatedEnr.length === 0) {
 			return c.json({ error: "enrollment not found" }, 404);
 		}
 
 		const deletedAudioDrafts =
-			(batchResults[4] as Array<{ audioKey: string | null }> | undefined) ?? [];
+			(deletedAudioDraftsRaw as
+				| Array<{ audioKey: string | null }>
+				| undefined) ?? [];
+		const deletedAttemptMedia =
+			(deletedAttemptMediaRaw as Array<{ mediaKey: string }> | undefined) ?? [];
 		const deletedAttempts =
-			(batchResults[5] as
+			(deletedAttemptsRaw as
 				| Array<{
 						mediaKey: string | null;
 						feedbackAudioKey: string | null;
@@ -2266,6 +2290,7 @@ export function kernelRoutes(deps: {
 				new Set(
 					[
 						...deletedAudioDrafts.map((r) => r.audioKey),
+						...deletedAttemptMedia.map((r) => r.mediaKey),
 						...deletedAttempts.flatMap((r) => [r.mediaKey, r.feedbackAudioKey]),
 					].filter((k): k is string => typeof k === "string" && k.length > 0),
 				),

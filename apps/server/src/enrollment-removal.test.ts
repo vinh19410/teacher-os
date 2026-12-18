@@ -1526,4 +1526,107 @@ describe("DELETE /api/enrollments/:id soft removal & isolation", () => {
 			h.client.close();
 		}
 	});
+
+	test("removing active enrollment cleans up all multi-file R2 objects in quiz_attempt_media for draft Speaking attempts", async () => {
+		const h = await setupHarness();
+		try {
+			const classId = await h.createAutoClass({
+				sessionsTotal: 2,
+				name: "Multi-Media Cleanup Class",
+			});
+			const { studentId, enrollmentId } = await h.createStudentAndEnroll(
+				"HV Multi",
+				"multi@student.local",
+				classId,
+			);
+			await h.libsql.insert(schema.assignmentPrompt).values({
+				id: "prm-multi-enr",
+				orgId: "org-1",
+				task: "part2",
+				genre: "",
+				skill: "speaking",
+				part: "part2",
+				type: "cue",
+				title: "Speaking Multi Cleanup",
+				prompt: "Describe.",
+				questions: "[]",
+				optionBank: "[]",
+				note: "",
+				status: "ready",
+			});
+			await h.libsql.insert(schema.classAssignment).values({
+				id: "ca-multi-enr",
+				orgId: "org-1",
+				classId,
+				promptId: "prm-multi-enr",
+				title: "HW Multi",
+				due: "2099-01-10",
+			});
+			await h.libsql.insert(schema.classAssignmentTarget).values({
+				id: "cat-multi-enr",
+				orgId: "org-1",
+				assignmentId: "ca-multi-enr",
+				studentId,
+				submittedAt: null,
+			});
+
+			const keys = [
+				"quiz-media/org-1/qa-multi-enr/1.mp3",
+				"quiz-media/org-1/qa-multi-enr/2.mp3",
+				"quiz-media/org-1/qa-multi-enr/3.mp3",
+			];
+			for (const k of keys) {
+				await h.media.store.put(
+					k,
+					new Response(new Uint8Array([1, 2, 3]))
+						.body as ReadableStream<Uint8Array>,
+					{ contentType: "audio/mpeg", size: 3 },
+				);
+			}
+			const now = new Date();
+			await h.libsql.insert(schema.quizAttempt).values({
+				id: "qa-multi-enr",
+				orgId: "org-1",
+				assignmentId: "ca-multi-enr",
+				studentId,
+				mode: "assignment",
+				status: "in_progress",
+				questionsSnapshot: "[]",
+				mediaKey: keys[0] ?? null,
+			});
+			await h.libsql.insert(schema.quizAttemptMedia).values(
+				keys.map((k, idx) => ({
+					id: `enr-m-${idx + 1}`,
+					attemptId: "qa-multi-enr",
+					orgId: "org-1",
+					position: idx + 1,
+					mediaKey: k,
+					mediaName: `${idx + 1}.mp3`,
+					mediaType: "audio/mpeg",
+					mediaSize: 3,
+					uploadedAt: now,
+				})),
+			);
+
+			const delRes = await h.call(
+				h.teacher.key,
+				`/api/enrollments/${enrollmentId}`,
+				{ method: "DELETE" },
+			);
+			expect(delRes.status).toBe(200);
+			await h.flushBackground();
+
+			expect(
+				await h.libsql
+					.select()
+					.from(schema.quizAttemptMedia)
+					.where(eq(schema.quizAttemptMedia.attemptId, "qa-multi-enr")),
+			).toHaveLength(0);
+			for (const k of keys) {
+				expect(h.media.objects.has(k), k).toBe(false);
+			}
+		} finally {
+			h.client.close();
+		}
+	});
 });
