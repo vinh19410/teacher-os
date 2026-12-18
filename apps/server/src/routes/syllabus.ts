@@ -2,10 +2,17 @@ import {
 	chunkDateMappings,
 	DATE_ONLY_REMAP_CHUNK,
 } from "@teacher-os/api/class-start-date";
-import type { CreatedResponse } from "@teacher-os/api/contracts";
+import type {
+	ClassType,
+	CreatedResponse,
+	DuplicateSyllabusInput,
+	DuplicateSyllabusResponse,
+} from "@teacher-os/api/contracts";
 import {
 	CURRICULUM_IMPORT_ERROR_CODES,
 	deleteSyllabusSchema,
+	duplicateSyllabusSchema,
+	IELTS_SKILLS,
 	importSyllabusSchema,
 	normalizeClassLevel,
 	removeCurriculumSchema,
@@ -47,16 +54,20 @@ import { bodyLimit } from "hono/body-limit";
 import type { z } from "zod";
 
 import type { Db, KernelCtx } from "../app";
+import { isSqliteForeignKeyError } from "../lib/course-catalog";
 import {
+	buildDuplicateTemplateBatch,
 	buildImportBatch,
 	buildSyncBatch,
 	clearPointersTo,
+	type DuplicateTemplateMetadata,
 	findClassCurriculum,
 	findExistingMaterialIds,
 	findTemplate,
 	flattenSyllabusLessons,
 	MAX_IMPORT_NODES,
 	selectTemplateTree,
+	selectTemplateWithTree,
 	setClassCurriculumPointer,
 } from "../lib/syllabus-curriculum";
 import {
@@ -82,6 +93,60 @@ const MANUAL_DATE_CAS_CHUNK = 50;
 
 function canManageClassStatusInKernel(role: string | undefined): boolean {
 	return role === undefined ? true : canManageClassStatus(role);
+}
+
+function parseStoredIeltsSkills(raw: string): string[] {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(raw);
+	} catch {
+		return [];
+	}
+	if (!Array.isArray(parsed)) return [];
+	const valid = new Set<string>(IELTS_SKILLS);
+	const seen = new Set<string>();
+	const result: string[] = [];
+	for (const item of parsed) {
+		if (typeof item === "string" && valid.has(item) && !seen.has(item)) {
+			seen.add(item);
+			result.push(item);
+		}
+	}
+	return result;
+}
+
+function resolveDuplicateMetadata(
+	tpl: typeof syllabus.$inferSelect,
+	input: DuplicateSyllabusInput,
+): DuplicateTemplateMetadata | null {
+	const sourceType: ClassType =
+		tpl.type === "communication" ? "communication" : "ielts";
+	const resolvedType: ClassType = input.type ?? sourceType;
+	const resolvedSkills =
+		input.skills !== undefined
+			? [...input.skills]
+			: resolvedType === "communication"
+				? []
+				: parseStoredIeltsSkills(tpl.skills);
+	if (
+		(resolvedType === "ielts" && resolvedSkills.length === 0) ||
+		(resolvedType === "communication" && resolvedSkills.length > 0)
+	) {
+		return null;
+	}
+	const resolvedLevel = normalizeClassLevel(
+		resolvedType,
+		input.level !== undefined ? input.level : tpl.level,
+	);
+	const resolvedDescription =
+		input.description !== undefined ? input.description : tpl.description;
+	return {
+		name: input.name,
+		type: resolvedType,
+		level: resolvedLevel,
+		skills: resolvedSkills,
+		description: resolvedDescription,
+	};
 }
 
 async function computeOverwriteHash(input: {
@@ -1768,6 +1833,111 @@ export function syllabusRoutes(deps: ZoomRouteDeps) {
 		return c.json({ ok: true, id: copy.id }, 200);
 	};
 
+	/**
+	 * Nhân bản một syllabus template (`class_id IS NULL`) thành template độc lập
+	 * mới (`class_id = NULL`, `source_template_id = NULL`) trong một batch nguyên
+	 * tử (Gap-3). Đọc nguồn + cây qua `selectTemplateWithTree` trong 1 `db.batch`
+	 * để chống TOCTOU nếu template gốc vừa bị xóa đồng thời.
+	 */
+	const duplicateTemplateHandler = async (c: SyllabusContext) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		const body = await readBody(c, duplicateSyllabusSchema);
+		if (!body.ok) return body.response;
+		const id = c.req.param("id");
+		if (id === undefined) return c.json({ error: "syllabus not found" }, 404);
+
+		const db = deps.getDb();
+		const source = await selectTemplateWithTree(db, id, ctx.orgId);
+		if (!source) return c.json({ error: "syllabus not found" }, 404);
+
+		const metadata = resolveDuplicateMetadata(source.template, body.data);
+		if (!metadata) {
+			return c.json({ error: "invalid body" }, 400);
+		}
+
+		const orderedLessons = flattenSyllabusLessons(
+			source.modules,
+			source.lessons,
+		);
+		const copiedLessonIdSet = new Set(orderedLessons.map((l) => l.id));
+		const validLinks = source.links.filter((link) =>
+			copiedLessonIdSet.has(link.syllabusLessonId),
+		);
+
+		if (
+			source.modules.length + orderedLessons.length + validLinks.length >
+			MAX_IMPORT_NODES
+		) {
+			return c.json(
+				{
+					error: "Template quá lớn để nhân bản.",
+					code: CURRICULUM_IMPORT_ERROR_CODES.CURRICULUM_TEMPLATE_TOO_LARGE,
+				},
+				422,
+			);
+		}
+
+		const missingMaterial = await findMissingLinkedMaterial(
+			db,
+			ctx.orgId,
+			validLinks,
+		);
+		if (missingMaterial !== undefined) {
+			return c.json(
+				{
+					error: "material-not-found",
+					materialId: missingMaterial,
+					code: CURRICULUM_IMPORT_ERROR_CODES.CURRICULUM_MATERIAL_NOT_FOUND,
+				},
+				422,
+			);
+		}
+
+		const { syllabusId, statements } = buildDuplicateTemplateBatch(db, {
+			metadata,
+			modules: source.modules,
+			lessons: orderedLessons,
+			links: validLinks,
+			orgId: ctx.orgId,
+			now: deps.now ? deps.now() : new Date(),
+		});
+
+		try {
+			await db.batch(statements);
+		} catch (err: unknown) {
+			const isFk =
+				isSqliteForeignKeyError(err) ||
+				(isRollbackableConstraintError(err) &&
+					/FOREIGN KEY/i.test(
+						err instanceof Error ? err.message : String(err),
+					));
+			if (isFk && validLinks.length > 0) {
+				const missing = await findMissingLinkedMaterial(
+					db,
+					ctx.orgId,
+					validLinks,
+				);
+				if (missing !== undefined) {
+					return c.json(
+						{
+							error: "material-not-found",
+							materialId: missing,
+							code: CURRICULUM_IMPORT_ERROR_CODES.CURRICULUM_MATERIAL_NOT_FOUND,
+						},
+						422,
+					);
+				}
+			}
+			throw err;
+		}
+
+		return c.json(
+			{ ok: true, id: syllabusId } satisfies DuplicateSyllabusResponse,
+			201,
+		);
+	};
+
 	//
 	// Registration: mỗi operation một path ngữ cảnh duy nhất — alias cũ
 	// (/syllabi, import-syllabus, remove-curriculum) đã gỡ ở phase 8 (#401).
@@ -1786,6 +1956,9 @@ export function syllabusRoutes(deps: ZoomRouteDeps) {
 	);
 	routes.post("/syllabus-templates", (c) => createTemplateHandler(c));
 
+	routes.post("/syllabus-templates/:id/duplicate", (c) =>
+		duplicateTemplateHandler(c),
+	);
 	routes.post("/syllabus-templates/:id/replace-content", (c) =>
 		replaceContentHandler(c),
 	);

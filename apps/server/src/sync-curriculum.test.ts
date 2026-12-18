@@ -1149,12 +1149,19 @@ describe("POST /api/classes/:id/curriculum/sync (#700)", () => {
 			},
 		);
 
+		const isWriteBatch = (stmts: readonly unknown[]) =>
+			stmts.some((stmt) => {
+				const sqlText =
+					(stmt as { toSQL?: () => { sql: string } })?.toSQL?.().sql ?? "";
+				return !/^\s*select\b/i.test(sqlText);
+			});
+
 		const origBatch = t.db.batch.bind(t.db);
 		let raced = false;
 		(t.db as unknown as { batch: Db["batch"] }).batch = ((
 			stmts: Parameters<Db["batch"]>[0],
 		) => {
-			if (!raced) {
+			if (!raced && isWriteBatch(stmts)) {
 				raced = true;
 				return t.db
 					.insert(schema.classSession)

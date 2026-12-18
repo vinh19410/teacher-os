@@ -233,3 +233,107 @@ describe("syllabus gallery header and filters", () => {
 		expect(within(commCard).queryByText("Band 6.5")).toBeNull();
 	});
 });
+
+describe("duplicate syllabus from the gallery", () => {
+	it("enables Nhân bản on every card (including inUse > 0) and opens modal without triggering card navigation", async () => {
+		renderWithKernel(<SyllabusRoute />);
+		await screen.findByText("Template Writing");
+
+		const usedCard = card("Template Writing");
+		const usedDupBtn = within(usedCard).getByTestId(
+			"duplicate-syllabus-btn-sy-t",
+		) as HTMLButtonElement;
+		expect(usedDupBtn.disabled).toBe(false);
+		expect(
+			(
+				within(usedCard).getByRole("button", {
+					name: "Xóa",
+				}) as HTMLButtonElement
+			).disabled,
+		).toBe(true);
+
+		fireEvent.click(usedDupBtn);
+		expect(routerState.navigate).not.toHaveBeenCalled();
+
+		const dialog = await screen.findByRole("dialog", {
+			name: "Nhân bản syllabus",
+		});
+		expect(
+			within(dialog).getByTestId("duplicate-syllabus-source-summary")
+				.textContent,
+		).toContain("không ảnh hưởng 1 lớp đang dùng giáo trình gốc");
+
+		const nameInput = within(dialog).getByTestId(
+			"duplicate-syllabus-name-input",
+		) as HTMLInputElement;
+		expect(nameInput.value).toBe("Template Writing (Bản sao)");
+
+		// Gõ Space / Enter trong modal hoisted ngoài Card không trigger Card.onKeyDown
+		fireEvent.keyDown(nameInput, { key: " " });
+		fireEvent.keyDown(nameInput, { key: "Enter" });
+		fireEvent.change(nameInput, {
+			target: { value: "Template Writing Custom" },
+		});
+		expect(routerState.navigate).not.toHaveBeenCalled();
+	});
+
+	it("stops Enter and Space key propagation from the Nhân bản button to the Card", async () => {
+		renderWithKernel(<SyllabusRoute />);
+		await screen.findByText("Template Speaking");
+
+		const freeDupBtn = within(card("Template Speaking")).getByTestId(
+			"duplicate-syllabus-btn-sy-unused",
+		);
+		fireEvent.keyDown(freeDupBtn, { key: "Enter" });
+		fireEvent.keyDown(freeDupBtn, { key: " " });
+		expect(routerState.navigate).not.toHaveBeenCalled();
+	});
+
+	it("duplicates from gallery and navigates to /syllabus/$newId after snapshot refresh", async () => {
+		vi.unstubAllGlobals();
+		const server = startKernelServer(
+			snapshotFixture({
+				syllabi: [
+					syllabusRow({
+						id: "sy-t",
+						name: "Template Writing",
+						skills: ["Writing"],
+					}),
+				],
+			}),
+			(req, srv) => {
+				if (req.path === "/api/syllabus-templates/sy-t/duplicate") {
+					srv.snapshot.syllabi.push(
+						syllabusRow({
+							id: "sy-dup",
+							name: "Template Writing (Bản sao)",
+							skills: ["Writing"],
+						}),
+					);
+					return { status: 201, body: { ok: true, id: "sy-dup" } };
+				}
+				return undefined;
+			},
+		);
+
+		renderWithKernel(<SyllabusRoute />);
+		fireEvent.click(await screen.findByTestId("duplicate-syllabus-btn-sy-t"));
+		const dialog = await screen.findByRole("dialog", {
+			name: "Nhân bản syllabus",
+		});
+		fireEvent.click(
+			within(dialog).getByTestId("duplicate-syllabus-submit-btn"),
+		);
+
+		await waitFor(() =>
+			expect(routerState.navigate).toHaveBeenCalledWith({
+				to: "/syllabus/$syllabusId",
+				params: { syllabusId: "sy-dup" },
+			}),
+		);
+		expect(server.writes).toHaveLength(1);
+		expect(server.writes[0]?.path).toBe(
+			"/api/syllabus-templates/sy-t/duplicate",
+		);
+	});
+});
