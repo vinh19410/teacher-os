@@ -74,6 +74,8 @@ export const lesson = sqliteTable(
 		attendance: text("attendance"),
 		/** Ghi chú học vụ của giáo viên (≤255). Teacher-only — không bao giờ chiếu vào /api/student. */
 		attendanceNote: text("attendance_note"),
+		/** Thời điểm buổi học chuyển sang `completed` (dùng so sánh với `feedback_trigger_rule.effective_from` chống spam ngược; NULL với dòng cũ trước 0139 và đặt lại NULL khi đảo về `absent`). */
+		completedAt: integer("completed_at", { mode: "timestamp_ms" }),
 		topic: text("topic").notNull().default(""),
 		zoom: text("zoom").notNull().default(""),
 		createdAt: integer("created_at", { mode: "timestamp_ms" })

@@ -42,6 +42,7 @@ import type { ReadingIllustrationGenerator } from "./lib/study-pack/reading-imag
 import type { VocabImageGenerator } from "./lib/vocab/image-generator";
 import type { ZoomClient, ZoomConfig } from "./lib/zoom/zoom-client";
 import { redactResetToken } from "./log-redaction";
+import { adminFeedbackRoutes } from "./routes/admin-feedback";
 import { adminLibraryRoutes } from "./routes/admin-library";
 import { adminZoomRoutes } from "./routes/admin-zoom";
 import { creditRoutes } from "./routes/credits";
@@ -58,6 +59,7 @@ import { sepayWebhookRoutes } from "./routes/sepay-webhooks";
 import { studentRoutes } from "./routes/student";
 import { studentClassmatesRoutes } from "./routes/student-classmates";
 import { studentDictionaryRoutes } from "./routes/student-dictionary";
+import { studentFeedbackRoutes } from "./routes/student-feedback";
 import { studentHistoryRoutes } from "./routes/student-history";
 import { studentMaterialRoutes } from "./routes/student-materials";
 import { studentPlacementTestRoutes } from "./routes/student-placement-test";
@@ -1049,6 +1051,8 @@ export function buildApp(deps: AppDeps) {
 	app.route("/api/student", studentPlacementTestRoutes(cachedSessionDeps));
 	// Từ điển nhanh cho học viên (LMS-FB-24): guard học viên + rate limit 60 req/phút.
 	app.route("/api/student", studentDictionaryRoutes(cachedSessionDeps));
+	// Hệ thống Form Feedback Học viên: hàng đợi pending, nộp & để sau/bỏ qua.
+	app.route("/api/student", studentFeedbackRoutes(cachedSessionDeps));
 	// Plan #413 phase 3: router thật của thư viện đề — requireAdmin +
 	// CSRF Origin(adminOrigins) tự gắn trong router; bootstrapMiddleware vẫn
 	// bypass /api/admin nên không session teacher nào bootstrap org qua
@@ -1077,6 +1081,16 @@ export function buildApp(deps: AppDeps) {
 			zoom: deps.zoom,
 			zoomFetch: deps.zoomFetch,
 			zoomCredentialsSecret: deps.zoomCredentialsSecret,
+			now: deps.now,
+		}),
+	);
+	app.route(
+		"/api/admin/feedback",
+		adminFeedbackRoutes({
+			getDb: deps.getDb,
+			getSessionUser: wrappedGetSessionUser,
+			adminEmails: deps.adminEmails ?? [],
+			adminOrigins: deps.adminOrigins ?? [],
 			now: deps.now,
 		}),
 	);
