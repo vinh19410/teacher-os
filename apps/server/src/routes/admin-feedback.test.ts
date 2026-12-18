@@ -18,6 +18,7 @@ import {
 	feedbackDispatch,
 	feedbackResponse,
 	feedbackResponseAnswer,
+	lesson,
 	organization,
 	student,
 } from "@teacher-os/db/schema/index";
@@ -26,6 +27,7 @@ import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeEach, describe, expect, test } from "vitest";
 import { buildApp, type Db, type ServerApp } from "../app";
+import { reconcileStudentAutoFeedbackDispatches } from "../lib/feedback/trigger-engine";
 import type { SessionUser } from "../session";
 
 const ADMIN_ORIGIN = "http://localhost:8004";
@@ -1116,5 +1118,487 @@ describe("Admin feedback API (/api/admin/feedback/*)", () => {
 		expect(respListBody.total).toBe(1);
 		expect(respListBody.items[0]?.formSnapshot.version).toBe(1);
 		expect(respListBody.items[0]?.formSnapshot.questions).toHaveLength(4);
+	});
+
+	test("P1-1: activating draft/archived form resets effectiveFrom on enabled rules for forward-only evaluation", async () => {
+		const tDraft = nowMs;
+		const draftRes = await adminReq("/forms", {
+			method: "POST",
+			body: JSON.stringify({
+				orgId: "org-1",
+				title: "Form Draft Forward-Only",
+				status: "draft",
+				questions: BASE_QUESTIONS,
+			}),
+		});
+		expect(draftRes.status).toBe(201);
+		const { form } = (await draftRes.json()) as {
+			form: AdminFeedbackFormDetail;
+		};
+
+		const ruleEnabledRes = await adminReq(`/forms/${form.id}/rules`, {
+			method: "POST",
+			body: JSON.stringify({
+				triggerType: "session_milestone",
+				milestoneSessionNumber: 3,
+				scope: "class",
+				orgId: "org-1",
+				classId: "cls-1",
+				enabled: true,
+			}),
+		});
+		expect(ruleEnabledRes.status).toBe(201);
+		const ruleEnabled = (
+			(await ruleEnabledRes.json()) as { rule: AdminFeedbackRuleView }
+		).rule;
+
+		const ruleDisabledRes = await adminReq(`/forms/${form.id}/rules`, {
+			method: "POST",
+			body: JSON.stringify({
+				triggerType: "session_milestone",
+				milestoneSessionNumber: 5,
+				scope: "class",
+				orgId: "org-1",
+				classId: "cls-1",
+				enabled: false,
+			}),
+		});
+		expect(ruleDisabledRes.status).toBe(201);
+		const ruleDisabled = (
+			(await ruleDisabledRes.json()) as { rule: AdminFeedbackRuleView }
+		).rule;
+
+		// 3 buổi đã hoàn thành trước khi kích hoạt form -> không được backfill spam ngược
+		await db.insert(lesson).values([
+			{
+				id: "l-p11-1",
+				orgId: "org-1",
+				classId: "cls-1",
+				enrollmentId: "enr-1a",
+				day: 1,
+				time: "19:00",
+				dur: 90,
+				date: "2026-12-01",
+				status: "completed",
+				completedAt: new Date(tDraft + 1_000),
+			},
+			{
+				id: "l-p11-2",
+				orgId: "org-1",
+				classId: "cls-1",
+				enrollmentId: "enr-1a",
+				day: 3,
+				time: "19:00",
+				dur: 90,
+				date: "2026-12-03",
+				status: "completed",
+				completedAt: new Date(tDraft + 2_000),
+			},
+			{
+				id: "l-p11-3",
+				orgId: "org-1",
+				classId: "cls-1",
+				enrollmentId: "enr-1a",
+				day: 5,
+				time: "19:00",
+				dur: 90,
+				date: "2026-12-05",
+				status: "completed",
+				completedAt: new Date(tDraft + 3_000),
+			},
+		]);
+
+		nowMs += 20_000;
+		const tActivate = nowMs;
+		const actRes = await adminReq(`/forms/${form.id}/status`, {
+			method: "PATCH",
+			body: JSON.stringify({ status: "active" }),
+		});
+		expect(actRes.status).toBe(200);
+
+		const rulesRes = await adminReq(`/forms/${form.id}/rules`);
+		const { rules } = (await rulesRes.json()) as {
+			rules: AdminFeedbackRuleView[];
+		};
+		const enabledAfter = rules.find((r) => r.id === ruleEnabled.id);
+		const disabledAfter = rules.find((r) => r.id === ruleDisabled.id);
+		expect(enabledAfter?.effectiveFrom).toBe(new Date(tActivate).toISOString());
+		expect(disabledAfter?.effectiveFrom).toBe(new Date(tDraft).toISOString());
+
+		const rec = await reconcileStudentAutoFeedbackDispatches(db, {
+			orgId: "org-1",
+			studentId: "stu-1",
+			now: new Date(tActivate + 1_000),
+		});
+		expect(rec.createdCount).toBe(0);
+	});
+
+	test("P1-3: POST /forms/:formId/rules/batch loads >50 inserted rules in chunked queries without N+1", async () => {
+		const classIds: string[] = [];
+		for (let i = 1; i <= 6; i += 1) {
+			const cid = `cls-batch-${i}`;
+			classIds.push(cid);
+			await db.insert(classTable).values({
+				id: cid,
+				orgId: "org-1",
+				name: `Batch Class ${i}`,
+				type: "ielts",
+				status: "active",
+				schedulingMode: "auto",
+				sessionsTotal: 20,
+			});
+		}
+
+		const formRes = await adminReq("/forms", {
+			method: "POST",
+			body: JSON.stringify({
+				orgId: "org-1",
+				title: "Form Batch 60 Rules",
+				status: "active",
+				questions: BASE_QUESTIONS,
+			}),
+		});
+		const { form } = (await formRes.json()) as {
+			form: AdminFeedbackFormDetail;
+		};
+
+		const batchRes = await adminReq(`/forms/${form.id}/rules/batch`, {
+			method: "POST",
+			body: JSON.stringify({
+				triggerType: "session_milestone",
+				milestoneSessionNumbers: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+				scopeType: "specific_classes",
+				orgId: "org-1",
+				classIds,
+				enabled: true,
+			}),
+		});
+		expect(batchRes.status).toBe(201);
+		const body =
+			(await batchRes.json()) as AdminFeedbackRuleBatchCreateResponse;
+		expect(body.createdCount).toBe(60);
+		expect(body.skippedDuplicateCount).toBe(0);
+		expect(body.rules).toHaveLength(60);
+		expect(body.rules.every((r) => r.triggeredCount === 0)).toBe(true);
+		expect(
+			body.rules.every(
+				(r) => r.orgName === "Cô Mỹ IELTS" && Boolean(r.className),
+			),
+		).toBe(true);
+	});
+
+	test("P1-4: GET /forms/:formId/summary caps textarea entries at 100, preserves exact answeredCount, and groups snapshots by formVersion", async () => {
+		const formRes = await adminReq("/forms", {
+			method: "POST",
+			body: JSON.stringify({
+				orgId: "org-1",
+				title: "Summary Bounded Form",
+				status: "active",
+				questions: [
+					{
+						id: "q-mc-bound",
+						type: "multiple_choice",
+						label: "Chọn mục",
+						required: false,
+						options: [
+							{ id: "m-old", label: "Phương án cũ" },
+							{ id: "m-keep", label: "Phương án giữ lại" },
+						],
+					},
+					{
+						id: "q-txt-bound",
+						type: "textarea",
+						label: "Ý kiến tự luận",
+						required: false,
+					},
+				],
+			}),
+		});
+		const { form: v1Form } = (await formRes.json()) as {
+			form: AdminFeedbackFormDetail;
+		};
+		const v1Snap = JSON.stringify({
+			id: v1Form.id,
+			version: 1,
+			title: v1Form.title,
+			description: "",
+			allowSkip: true,
+			questions: v1Form.questions,
+		});
+
+		const extraStudents = Array.from({ length: 105 }, (_, i) => ({
+			id: `sum-stu-${i + 1}`,
+			orgId: "org-1",
+			name: `Học viên ${i + 1}`,
+			email: `sum${i + 1}@test.local`,
+		}));
+		await db.insert(student).values(extraStudents);
+
+		const dispatches = extraStudents.map((st, i) => ({
+			id: `sum-d-${i + 1}`,
+			orgId: "org-1",
+			formId: v1Form.id,
+			studentId: st.id,
+			classId: "cls-1",
+			source: "manual" as const,
+			manualDedupeKey: `manual:${v1Form.id}:${st.id}:cls-1`,
+			status: "submitted" as const,
+			createdAt: new Date(nowMs + i * 1_000),
+			submittedAt: new Date(nowMs + (i + 1) * 1_000),
+		}));
+		const responses = extraStudents.map((st, i) => ({
+			id: `sum-r-${i + 1}`,
+			dispatchId: `sum-d-${i + 1}`,
+			orgId: "org-1",
+			formId: v1Form.id,
+			formVersion: 1,
+			studentId: st.id,
+			classId: "cls-1",
+			source: "manual" as const,
+			formSnapshotJson: v1Snap,
+			answersJson: JSON.stringify([
+				{
+					questionId: "q-mc-bound",
+					type: "multiple_choice",
+					optionIds: ["m-old"],
+				},
+				{
+					questionId: "q-txt-bound",
+					type: "textarea",
+					text: `Ý kiến thứ ${i + 1}`,
+				},
+			]),
+			submittedAt: new Date(nowMs + (i + 1) * 1_000),
+		}));
+		const answers = extraStudents.flatMap((_, i) => [
+			{
+				id: `sum-a-mc-${i + 1}`,
+				responseId: `sum-r-${i + 1}`,
+				orgId: "org-1",
+				formId: v1Form.id,
+				questionId: "q-mc-bound",
+				questionType: "multiple_choice" as const,
+				questionLabelSnapshot: "Chọn mục",
+				selectedOptionsJson: JSON.stringify(["m-old"]),
+				submittedAt: new Date(nowMs + (i + 1) * 1_000),
+			},
+			{
+				id: `sum-a-txt-${i + 1}`,
+				responseId: `sum-r-${i + 1}`,
+				orgId: "org-1",
+				formId: v1Form.id,
+				questionId: "q-txt-bound",
+				questionType: "textarea" as const,
+				questionLabelSnapshot: "Ý kiến tự luận",
+				textValue: `Ý kiến thứ ${i + 1}`,
+				submittedAt: new Date(nowMs + (i + 1) * 1_000),
+			},
+		]);
+
+		for (let i = 0; i < dispatches.length; i += 40) {
+			await db.insert(feedbackDispatch).values(dispatches.slice(i, i + 40));
+			await db.insert(feedbackResponse).values(responses.slice(i, i + 40));
+		}
+		for (let i = 0; i < answers.length; i += 40) {
+			await db.insert(feedbackResponseAnswer).values(answers.slice(i, i + 40));
+		}
+
+		// Cập nhật form lên v2: xóa option m-old và xóa câu q-txt-bound để kiểm tra cả archived question & historical option
+		const updRes = await adminReq(`/forms/${v1Form.id}`, {
+			method: "PUT",
+			body: JSON.stringify({
+				expectedVersion: 1,
+				orgId: "org-1",
+				title: "Summary Bounded Form v2",
+				allowSkip: true,
+				questions: [
+					{
+						id: "q-mc-bound",
+						type: "multiple_choice",
+						label: "Chọn mục",
+						required: false,
+						options: [
+							{ id: "m-keep", label: "Phương án giữ lại" },
+							{ id: "m-new", label: "Phương án mới" },
+						],
+					},
+				],
+			}),
+		});
+		expect(updRes.status).toBe(200);
+
+		const sumRes = await adminReq(`/forms/${v1Form.id}/summary`);
+		expect(sumRes.status).toBe(200);
+		const summary = (await sumRes.json()) as AdminFeedbackSummaryResponse;
+		expect(summary.submittedCount).toBe(105);
+
+		const mcStat = summary.questions.find((q) => q.questionId === "q-mc-bound");
+		expect(mcStat?.type).toBe("multiple_choice");
+		if (mcStat?.type === "multiple_choice") {
+			const oldOpt = mcStat.options.find((o) => o.id === "m-old");
+			expect(oldOpt).toMatchObject({
+				label: "Phương án cũ",
+				count: 105,
+				isArchivedOption: true,
+			});
+		}
+
+		const txtStat = summary.questions.find(
+			(q) => q.questionId === "q-txt-bound",
+		);
+		expect(txtStat?.type).toBe("textarea");
+		expect(txtStat?.isArchivedQuestion).toBe(true);
+		if (txtStat?.type === "textarea") {
+			expect(txtStat.answeredCount).toBe(105);
+			expect(txtStat.entries).toHaveLength(100);
+			expect(txtStat.entries[0]?.text).toBe("Ý kiến thứ 105");
+			expect(txtStat.entries[99]?.text).toBe("Ý kiến thứ 6");
+		}
+	});
+
+	test("P2-1: duplicate question ID across forms returns 400 instead of 500 or 409 FORM_VERSION_CONFLICT", async () => {
+		const resA = await adminReq("/forms", {
+			method: "POST",
+			body: JSON.stringify({
+				orgId: "org-1",
+				title: "Form A",
+				status: "active",
+				questions: [
+					{
+						id: "q-unique-a",
+						type: "textarea",
+						label: "Câu hỏi form A",
+					},
+				],
+			}),
+		});
+		expect(resA.status).toBe(201);
+		const { form: formA } = (await resA.json()) as {
+			form: AdminFeedbackFormDetail;
+		};
+
+		// POST /forms trùng question.id của Form A -> 400
+		const dupCreateRes = await adminReq("/forms", {
+			method: "POST",
+			body: JSON.stringify({
+				orgId: "org-1",
+				title: "Form Trùng ID",
+				status: "draft",
+				questions: [
+					{
+						id: "q-unique-a",
+						type: "textarea",
+						label: "Trùng ID câu hỏi",
+					},
+				],
+			}),
+		});
+		expect(dupCreateRes.status).toBe(400);
+		expect(await dupCreateRes.json()).toEqual({
+			error: "ID câu hỏi đã tồn tại ở biểu mẫu khác.",
+		});
+
+		// Tạo Form B hợp lệ rồi PUT dùng lại question.id của Form A -> 400 (không phải 409 FORM_VERSION_CONFLICT)
+		const resB = await adminReq("/forms", {
+			method: "POST",
+			body: JSON.stringify({
+				orgId: "org-1",
+				title: "Form B",
+				status: "draft",
+				questions: [
+					{
+						id: "q-unique-b",
+						type: "textarea",
+						label: "Câu hỏi form B",
+					},
+				],
+			}),
+		});
+		expect(resB.status).toBe(201);
+		const { form: formB } = (await resB.json()) as {
+			form: AdminFeedbackFormDetail;
+		};
+
+		const dupUpdateRes = await adminReq(`/forms/${formB.id}`, {
+			method: "PUT",
+			body: JSON.stringify({
+				expectedVersion: 1,
+				orgId: "org-1",
+				title: "Form B sửa",
+				allowSkip: true,
+				questions: [
+					{
+						id: "q-unique-a",
+						type: "textarea",
+						label: "Chiếm ID từ form A",
+					},
+				],
+			}),
+		});
+		expect(dupUpdateRes.status).toBe(400);
+		expect(await dupUpdateRes.json()).toEqual({
+			error: "ID câu hỏi đã tồn tại ở biểu mẫu khác.",
+		});
+
+		// PUT trên chính Form A giữ nguyên q-unique-a vẫn hợp lệ 200
+		const selfUpdateRes = await adminReq(`/forms/${formA.id}`, {
+			method: "PUT",
+			body: JSON.stringify({
+				expectedVersion: 1,
+				orgId: "org-1",
+				title: "Form A v2",
+				allowSkip: true,
+				questions: [
+					{
+						id: "q-unique-a",
+						type: "textarea",
+						label: "Câu hỏi form A đã sửa",
+					},
+				],
+			}),
+		});
+		expect(selfUpdateRes.status).toBe(200);
+	});
+
+	test("P2-2: blocks reverting active or archived form back to draft with 409", async () => {
+		const res = await adminReq("/forms", {
+			method: "POST",
+			body: JSON.stringify({
+				orgId: "org-1",
+				title: "Form Status Guard",
+				status: "active",
+				questions: BASE_QUESTIONS,
+			}),
+		});
+		expect(res.status).toBe(201);
+		const { form } = (await res.json()) as {
+			form: AdminFeedbackFormDetail;
+		};
+
+		const activeToDraft = await adminReq(`/forms/${form.id}/status`, {
+			method: "PATCH",
+			body: JSON.stringify({ status: "draft" }),
+		});
+		expect(activeToDraft.status).toBe(409);
+		expect(await activeToDraft.json()).toEqual({
+			error:
+				"Không thể chuyển biểu mẫu đã kích hoạt hoặc lưu trữ về trạng thái nháp.",
+		});
+
+		const toArchived = await adminReq(`/forms/${form.id}/status`, {
+			method: "PATCH",
+			body: JSON.stringify({ status: "archived" }),
+		});
+		expect(toArchived.status).toBe(200);
+
+		const archivedToDraft = await adminReq(`/forms/${form.id}/status`, {
+			method: "PATCH",
+			body: JSON.stringify({ status: "draft" }),
+		});
+		expect(archivedToDraft.status).toBe(409);
+		expect(await archivedToDraft.json()).toEqual({
+			error:
+				"Không thể chuyển biểu mẫu đã kích hoạt hoặc lưu trữ về trạng thái nháp.",
+		});
 	});
 });

@@ -341,7 +341,7 @@ export function AdminFeedbackListRoute() {
 			data-testid="admin-feedback-list-page"
 			className="mx-auto flex w-full max-w-7xl flex-col gap-5 p-4 md:p-6"
 		>
-			<div className="flex flex-wrap items-start justify-between gap-3">
+			<div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
 				<div className="min-w-0 flex-1">
 					<h1 className="font-semibold text-2xl text-foreground tracking-tight md:text-3xl">
 						Khảo sát học viên
@@ -352,7 +352,7 @@ export function AdminFeedbackListRoute() {
 					</p>
 				</div>
 
-				<div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center">
+				<div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center lg:shrink-0">
 					<div className="flex flex-col items-stretch sm:items-end">
 						<Button
 							type="button"

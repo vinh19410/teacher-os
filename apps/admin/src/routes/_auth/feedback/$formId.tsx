@@ -416,10 +416,10 @@ export function AdminFeedbackDetailRoute() {
 				</Link>
 			</div>
 
-			<div className="flex flex-wrap items-start justify-between gap-3">
+			<div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
 				<div className="min-w-0 flex-1 space-y-1">
 					<div className="flex flex-wrap items-center gap-2.5">
-						<h1 className="break-words font-semibold text-2xl text-foreground tracking-tight">
+						<h1 className="min-w-0 max-w-full break-words font-semibold text-2xl text-foreground tracking-tight">
 							{form.title}
 						</h1>
 						<FeedbackStatusBadge status={form.status} />
@@ -442,7 +442,7 @@ export function AdminFeedbackDetailRoute() {
 					</div>
 				</div>
 
-				<div className="flex flex-wrap items-center gap-2">
+				<div className="flex flex-wrap items-center gap-2 lg:shrink-0">
 					{search.tab === "builder" && !isXl && (
 						<Button
 							type="button"

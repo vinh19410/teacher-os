@@ -64,6 +64,7 @@ import {
 	isNotNull,
 	isNull,
 	lte,
+	ne,
 	notLike,
 	or,
 	type SQL,
@@ -93,6 +94,7 @@ export interface AdminFeedbackDeps {
 const WRITE_METHODS = ["POST", "PUT", "PATCH", "DELETE"];
 const MAX_SEARCH_QUERY_LEN = 100;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const SUMMARY_TEXTAREA_ENTRIES_LIMIT = 100;
 
 function toIsoRequired(value: Date | number | null | undefined): string {
 	const ms = toEpochMs(value);
@@ -648,7 +650,22 @@ export function adminFeedbackRoutes(deps: AdminFeedbackDeps) {
 			}
 		}
 
-		return rows.map((r) => ({
+		return rows.map((r) =>
+			toAdminFeedbackRuleView(r, triggeredCounts.get(r.rule.id) ?? 0),
+		);
+	}
+
+	function toAdminFeedbackRuleView(
+		r: {
+			rule: typeof feedbackTriggerRule.$inferSelect;
+			formTitle: string;
+			formStatus: FeedbackFormStatus;
+			orgName: string | null;
+			className: string | null;
+		},
+		triggeredCount: number,
+	): AdminFeedbackRuleView {
+		return {
 			id: r.rule.id,
 			formId: r.rule.formId,
 			formTitle: r.formTitle,
@@ -664,11 +681,11 @@ export function adminFeedbackRoutes(deps: AdminFeedbackDeps) {
 			uniquenessKey: r.rule.uniquenessKey,
 			enabled: Boolean(r.rule.enabled),
 			effectiveFrom: toIsoRequired(r.rule.effectiveFrom),
-			triggeredCount: triggeredCounts.get(r.rule.id) ?? 0,
+			triggeredCount,
 			createdByEmail: r.rule.createdByEmail,
 			createdAt: toIsoRequired(r.rule.createdAt),
 			updatedAt: toIsoRequired(r.rule.updatedAt),
-		}));
+		};
 	}
 
 	async function loadRuleViewById(
@@ -701,27 +718,114 @@ export function adminFeedbackRoutes(deps: AdminFeedbackDeps) {
 				),
 			);
 
-		return {
-			id: row.rule.id,
-			formId: row.rule.formId,
-			formTitle: row.formTitle,
-			formStatus: row.formStatus,
-			triggerType: row.rule.triggerType,
-			milestoneSessionNumber: row.rule.milestoneSessionNumber,
-			scope: row.rule.scope,
-			orgId: row.rule.orgId,
-			orgName: row.orgName ?? null,
-			classId: row.rule.classId,
-			className: row.className ?? null,
-			classType: row.rule.classType ?? null,
-			uniquenessKey: row.rule.uniquenessKey,
-			enabled: Boolean(row.rule.enabled),
-			effectiveFrom: toIsoRequired(row.rule.effectiveFrom),
-			triggeredCount: Number(agg?.count ?? 0),
-			createdByEmail: row.rule.createdByEmail,
-			createdAt: toIsoRequired(row.rule.createdAt),
-			updatedAt: toIsoRequired(row.rule.updatedAt),
-		};
+		return toAdminFeedbackRuleView(row, Number(agg?.count ?? 0));
+	}
+
+	async function loadRulesByIds(
+		db: Db,
+		ruleIds: readonly string[],
+		options?: { defaultTriggeredCountZero?: boolean },
+	): Promise<AdminFeedbackRuleView[]> {
+		const uniqueIds = [...new Set(ruleIds.filter(Boolean))];
+		if (uniqueIds.length === 0) return [];
+
+		const rowById = new Map<
+			string,
+			{
+				rule: typeof feedbackTriggerRule.$inferSelect;
+				formTitle: string;
+				formStatus: FeedbackFormStatus;
+				orgName: string | null;
+				className: string | null;
+			}
+		>();
+		for (let i = 0; i < uniqueIds.length; i += FEEDBACK_D1_IN_ARRAY_CHUNK) {
+			const slice = uniqueIds.slice(i, i + FEEDBACK_D1_IN_ARRAY_CHUNK);
+			const rows = await db
+				.select({
+					rule: feedbackTriggerRule,
+					formTitle: feedbackForm.title,
+					formStatus: feedbackForm.status,
+					orgName: organization.name,
+					className: classTable.name,
+				})
+				.from(feedbackTriggerRule)
+				.innerJoin(
+					feedbackForm,
+					eq(feedbackTriggerRule.formId, feedbackForm.id),
+				)
+				.leftJoin(organization, eq(feedbackTriggerRule.orgId, organization.id))
+				.leftJoin(classTable, eq(feedbackTriggerRule.classId, classTable.id))
+				.where(inArray(feedbackTriggerRule.id, slice));
+			for (const r of rows) {
+				rowById.set(r.rule.id, r);
+			}
+		}
+
+		const triggeredCounts = new Map<string, number>();
+		if (!options?.defaultTriggeredCountZero) {
+			for (let i = 0; i < uniqueIds.length; i += FEEDBACK_D1_IN_ARRAY_CHUNK) {
+				const slice = uniqueIds.slice(i, i + FEEDBACK_D1_IN_ARRAY_CHUNK);
+				const agg = await db
+					.select({
+						triggerRuleId: feedbackDispatch.triggerRuleId,
+						count: sql<number>`count(*)`,
+					})
+					.from(feedbackDispatch)
+					.where(
+						and(
+							inArray(feedbackDispatch.triggerRuleId, slice),
+							sql`${feedbackDispatch.status} != 'cancelled'`,
+						),
+					)
+					.groupBy(feedbackDispatch.triggerRuleId);
+				for (const a of agg) {
+					if (a.triggerRuleId) {
+						triggeredCounts.set(a.triggerRuleId, Number(a.count ?? 0));
+					}
+				}
+			}
+		}
+
+		const views: AdminFeedbackRuleView[] = [];
+		for (const id of ruleIds) {
+			const row = rowById.get(id);
+			if (!row) continue;
+			views.push(
+				toAdminFeedbackRuleView(
+					row,
+					options?.defaultTriggeredCountZero
+						? 0
+						: (triggeredCounts.get(row.rule.id) ?? 0),
+				),
+			);
+		}
+		return views;
+	}
+
+	async function findConflictingForeignQuestionId(
+		db: Db,
+		questionIds: readonly string[],
+		excludeFormId?: string,
+	): Promise<string | null> {
+		const uniqueIds = [...new Set(questionIds.filter(Boolean))];
+		for (let i = 0; i < uniqueIds.length; i += FEEDBACK_D1_IN_ARRAY_CHUNK) {
+			const slice = uniqueIds.slice(i, i + FEEDBACK_D1_IN_ARRAY_CHUNK);
+			const whereClause =
+				excludeFormId !== undefined
+					? and(
+							inArray(feedbackQuestion.id, slice),
+							ne(feedbackQuestion.formId, excludeFormId),
+						)
+					: inArray(feedbackQuestion.id, slice);
+			const [conflict] = await db
+				.select({ id: feedbackQuestion.id })
+				.from(feedbackQuestion)
+				.where(whereClause)
+				.limit(1);
+			if (conflict) return conflict.id;
+		}
+		return null;
 	}
 
 	async function loadBatchViews(
@@ -972,6 +1076,14 @@ export function adminFeedbackRoutes(deps: AdminFeedbackDeps) {
 			}
 		}
 
+		const conflictingQuestionId = await findConflictingForeignQuestionId(
+			db,
+			parsed.data.questions.map((q) => q.id),
+		);
+		if (conflictingQuestionId) {
+			return c.json({ error: "ID câu hỏi đã tồn tại ở biểu mẫu khác." }, 400);
+		}
+
 		const now = getNow();
 		const formId = crypto.randomUUID();
 		const adminEmail = adminSession.email ?? "";
@@ -1144,6 +1256,15 @@ export function adminFeedbackRoutes(deps: AdminFeedbackDeps) {
 			}
 		}
 
+		const conflictingQuestionId = await findConflictingForeignQuestionId(
+			db,
+			parsed.data.questions.map((q) => q.id),
+			formId,
+		);
+		if (conflictingQuestionId) {
+			return c.json({ error: "ID câu hỏi đã tồn tại ở biểu mẫu khác." }, 400);
+		}
+
 		const now = getNow();
 		const adminEmail = adminSession.email ?? "";
 		const nextVersion = parsed.data.expectedVersion + 1;
@@ -1187,6 +1308,15 @@ export function adminFeedbackRoutes(deps: AdminFeedbackDeps) {
 							code: FEEDBACK_ERROR_CODES.FORM_NOT_FOUND,
 						},
 						404,
+					);
+				}
+				if (
+					after.version === parsed.data.expectedVersion &&
+					isUniqueConstraintError(err)
+				) {
+					return c.json(
+						{ error: "ID câu hỏi đã tồn tại ở biểu mẫu khác." },
+						400,
 					);
 				}
 				return c.json(
@@ -1316,6 +1446,16 @@ export function adminFeedbackRoutes(deps: AdminFeedbackDeps) {
 			);
 		}
 
+		if (existing.status !== "draft" && parsed.data.status === "draft") {
+			return c.json(
+				{
+					error:
+						"Không thể chuyển biểu mẫu đã kích hoạt hoặc lưu trữ về trạng thái nháp.",
+				},
+				409,
+			);
+		}
+
 		if (parsed.data.status === "active") {
 			const [qCountRow] = await db
 				.select({ count: sql<number>`count(*)` })
@@ -1367,6 +1507,34 @@ export function adminFeedbackRoutes(deps: AdminFeedbackDeps) {
 						and(
 							eq(feedbackDispatch.formId, formId),
 							eq(feedbackDispatch.status, "pending"),
+						),
+					),
+			]);
+		} else if (
+			existing.status !== "active" &&
+			parsed.data.status === "active"
+		) {
+			// P1-1: Forward-only khi kích hoạt draft/archived -> active: reset effectiveFrom cho các rule đang bật.
+			await db.batch([
+				db
+					.update(feedbackForm)
+					.set({
+						status: "active",
+						updatedByUserId: adminSession.userId,
+						updatedByEmail: adminEmail,
+						updatedAt: now,
+					})
+					.where(eq(feedbackForm.id, formId)),
+				db
+					.update(feedbackTriggerRule)
+					.set({
+						effectiveFrom: now,
+						updatedAt: now,
+					})
+					.where(
+						and(
+							eq(feedbackTriggerRule.formId, formId),
+							eq(feedbackTriggerRule.enabled, true),
 						),
 					),
 			]);
@@ -1887,11 +2055,9 @@ export function adminFeedbackRoutes(deps: AdminFeedbackDeps) {
 			);
 		}
 
-		const rules: AdminFeedbackRuleView[] = [];
-		for (const id of insertedIds) {
-			const view = await loadRuleViewById(db, id);
-			if (view) rules.push(view);
-		}
+		const rules = await loadRulesByIds(db, insertedIds, {
+			defaultTriggeredCountZero: true,
+		});
 
 		const body: AdminFeedbackRuleBatchCreateResponse = {
 			rules,
@@ -3243,6 +3409,7 @@ export function adminFeedbackRoutes(deps: AdminFeedbackDeps) {
 			singleChoiceRows,
 			multiAnsweredRows,
 			multiOptionRows,
+			textareaCountRows,
 			textareaRows,
 		] = await Promise.all([
 			db
@@ -3343,6 +3510,26 @@ export function adminFeedbackRoutes(deps: AdminFeedbackDeps) {
 			>,
 			db
 				.select({
+					questionId: feedbackResponseAnswer.questionId,
+					labelSnapshot: sql<string>`max(${feedbackResponseAnswer.questionLabelSnapshot})`,
+					answeredCount: sql<number>`count(*)`,
+				})
+				.from(feedbackResponseAnswer)
+				.innerJoin(
+					feedbackResponse,
+					eq(feedbackResponseAnswer.responseId, feedbackResponse.id),
+				)
+				.innerJoin(
+					feedbackDispatch,
+					eq(feedbackResponse.dispatchId, feedbackDispatch.id),
+				)
+				.innerJoin(student, eq(feedbackResponse.studentId, student.id))
+				.where(
+					and(answerWhere, eq(feedbackResponseAnswer.questionType, "textarea")),
+				)
+				.groupBy(feedbackResponseAnswer.questionId),
+			db
+				.select({
 					responseId: feedbackResponseAnswer.responseId,
 					questionId: feedbackResponseAnswer.questionId,
 					labelSnapshot: feedbackResponseAnswer.questionLabelSnapshot,
@@ -3375,13 +3562,14 @@ export function adminFeedbackRoutes(deps: AdminFeedbackDeps) {
 				.orderBy(
 					desc(feedbackResponseAnswer.submittedAt),
 					desc(feedbackResponseAnswer.id),
-				),
+				)
+				.limit(SUMMARY_TEXTAREA_ENTRIES_LIMIT),
 		]);
 
 		const currentById = new Map(currentQuestions.map((q) => [q.id, q]));
 
 		// Khi có lựa chọn cũ trong `multiple_choice` không còn trên câu hỏi hiện hành,
-		// đọc `formSnapshotJson` của các phản hồi đã lọc để lấy đúng nhãn lịch sử.
+		// đọc `formSnapshotJson` theo từng version để lấy đúng nhãn lịch sử.
 		const missingMultiOptionLabels = new Map<string, string>();
 		const needHistoricalMultiLabel = multiOptionRows.some((row) => {
 			const curQ = currentById.get(row.question_id);
@@ -3395,14 +3583,19 @@ export function adminFeedbackRoutes(deps: AdminFeedbackDeps) {
 		});
 		if (needHistoricalMultiLabel) {
 			const snapshotRows = await db
-				.select({ formSnapshotJson: feedbackResponse.formSnapshotJson })
+				.select({
+					formVersion: feedbackResponse.formVersion,
+					formSnapshotJson: sql<string>`max(${feedbackResponse.formSnapshotJson})`,
+				})
 				.from(feedbackResponse)
 				.innerJoin(
 					feedbackDispatch,
 					eq(feedbackResponse.dispatchId, feedbackDispatch.id),
 				)
 				.innerJoin(student, eq(feedbackResponse.studentId, student.id))
-				.where(and(...responseConditions));
+				.where(and(...responseConditions))
+				.groupBy(feedbackResponse.formVersion)
+				.orderBy(asc(feedbackResponse.formVersion));
 			for (const sr of snapshotRows) {
 				try {
 					const snap = JSON.parse(sr.formSnapshotJson) as FeedbackFormSnapshot;
@@ -3468,6 +3661,15 @@ export function adminFeedbackRoutes(deps: AdminFeedbackDeps) {
 			});
 			multiOptionsByQuestion.set(row.question_id, list);
 		}
+		const textareaAnsweredMap = new Map(
+			textareaCountRows.map((r) => [
+				r.questionId,
+				{
+					labelSnapshot: r.labelSnapshot,
+					answeredCount: Number(r.answeredCount ?? 0),
+				},
+			]),
+		);
 		const textareaByQuestion = new Map<
 			string,
 			{
@@ -3642,13 +3844,15 @@ export function adminFeedbackRoutes(deps: AdminFeedbackDeps) {
 
 			const txtBucket = textareaByQuestion.get(questionId);
 			const entries = txtBucket?.entries ?? [];
+			const answeredCount =
+				textareaAnsweredMap.get(questionId)?.answeredCount ?? entries.length;
 			return {
 				questionId,
 				type: "textarea",
 				label,
 				position,
 				isArchivedQuestion,
-				answeredCount: entries.length,
+				answeredCount,
 				entries,
 			};
 		};
@@ -3711,14 +3915,14 @@ export function adminFeedbackRoutes(deps: AdminFeedbackDeps) {
 				),
 			);
 		}
-		for (const [qId, bucket] of textareaByQuestion) {
+		for (const [qId, meta] of textareaAnsweredMap) {
 			if (seenArchived.has(qId)) continue;
 			seenArchived.add(qId);
 			questionsSummary.push(
 				buildQuestionStat(
 					qId,
 					"textarea",
-					bucket.labelSnapshot,
+					meta.labelSnapshot,
 					archivedPos++,
 					true,
 				),

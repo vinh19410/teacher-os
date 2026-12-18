@@ -14,7 +14,7 @@ import { lesson } from "@teacher-os/db/schema/lesson";
 import { organization } from "@teacher-os/db/schema/organization";
 import { sessionPackage } from "@teacher-os/db/schema/session-package";
 import { student } from "@teacher-os/db/schema/student";
-import { and, asc, eq, inArray, isNotNull, notLike, or } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, ne, notLike, or } from "drizzle-orm";
 import type { Db } from "../../app";
 
 export const FEEDBACK_D1_IN_ARRAY_CHUNK = 50;
@@ -193,6 +193,7 @@ export function ruleMatchesClass(
 function buildAutoTriggerContextJson(input: {
 	triggerType: FeedbackTriggerType;
 	milestoneSessionNumber: number | null;
+	completedSessionCount: number;
 	className: string;
 	orgName: string;
 }): string {
@@ -202,6 +203,7 @@ function buildAutoTriggerContextJson(input: {
 		input.milestoneSessionNumber !== null
 			? { milestoneSessionNumber: input.milestoneSessionNumber }
 			: {}),
+		completedSessionCount: input.completedSessionCount,
 		className: input.className,
 		orgName: input.orgName,
 	});
@@ -315,6 +317,74 @@ async function loadExistingPendingFormClassKeys(
 			);
 		for (const row of rows) {
 			existing.add(`${row.formId}:${row.studentId}:${row.classId ?? "direct"}`);
+		}
+	}
+	return existing;
+}
+
+function parseCompletedSessionCountFromContext(
+	rawJson: string | null,
+): number | null {
+	if (!rawJson) return null;
+	try {
+		const parsed: unknown = JSON.parse(rawJson);
+		if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+			return null;
+		}
+		const rec = parsed as Record<string, unknown>;
+		if (
+			typeof rec.completedSessionCount === "number" &&
+			Number.isInteger(rec.completedSessionCount) &&
+			rec.completedSessionCount >= 0
+		) {
+			return rec.completedSessionCount;
+		}
+		if (
+			rec.triggerType === "session_milestone" &&
+			typeof rec.milestoneSessionNumber === "number" &&
+			Number.isInteger(rec.milestoneSessionNumber) &&
+			rec.milestoneSessionNumber >= 1
+		) {
+			return rec.milestoneSessionNumber;
+		}
+		return null;
+	} catch {
+		return null;
+	}
+}
+
+async function loadExistingAutoFormEnrollmentCountKeys(
+	db: Db,
+	orgId: string,
+	enrollmentIds: readonly string[],
+): Promise<Set<string>> {
+	const existing = new Set<string>();
+	const uniqueIds = [...new Set(enrollmentIds.filter(Boolean))];
+	for (let i = 0; i < uniqueIds.length; i += FEEDBACK_D1_IN_ARRAY_CHUNK) {
+		const slice = uniqueIds.slice(i, i + FEEDBACK_D1_IN_ARRAY_CHUNK);
+		const rows = await db
+			.select({
+				formId: feedbackDispatch.formId,
+				enrollmentId: feedbackDispatch.enrollmentId,
+				triggerContextJson: feedbackDispatch.triggerContextJson,
+			})
+			.from(feedbackDispatch)
+			.where(
+				and(
+					eq(feedbackDispatch.orgId, orgId),
+					inArray(feedbackDispatch.enrollmentId, slice),
+					eq(feedbackDispatch.source, "auto"),
+					ne(feedbackDispatch.status, "cancelled"),
+				),
+			);
+		for (const row of rows) {
+			if (!row.enrollmentId) continue;
+			const count = parseCompletedSessionCountFromContext(
+				row.triggerContextJson,
+			);
+			if (count !== null) {
+				existing.add(`${row.formId}:${row.enrollmentId}:${count}`);
+			}
 		}
 	}
 	return existing;
@@ -490,10 +560,12 @@ export async function evaluateFeedbackAutoTriggersForEnrollments(
 					{ lessonsByEnrollment, packageTotalByEnrollment },
 					existingAutoKeys,
 					existingPendingKeys,
+					existingAutoSessionCountKeys,
 				] = await Promise.all([
 					loadLessonsAndPackagesByEnrollment(db, params.orgId, enrIds),
 					loadExistingAutoDedupeKeys(db, candidateAutoKeys),
 					loadExistingPendingFormClassKeys(db, params.orgId, studentIds),
+					loadExistingAutoFormEnrollmentCountKeys(db, params.orgId, enrIds),
 				]);
 
 				const stagedDispatches: Array<typeof feedbackDispatch.$inferInsert> =
@@ -528,8 +600,14 @@ export async function evaluateFeedbackAutoTriggersForEnrollments(
 							continue;
 						}
 
+						const sessionCountKey = `${rule.formId}:${enr.id}:${evalRes.completedTotal}`;
+						if (existingAutoSessionCountKeys.has(sessionCountKey)) {
+							continue;
+						}
+
 						existingAutoKeys.add(autoDedupeKey);
 						existingPendingKeys.add(pendingKey);
+						existingAutoSessionCountKeys.add(sessionCountKey);
 						stagedDispatches.push({
 							id: crypto.randomUUID(),
 							orgId: params.orgId,
@@ -545,6 +623,7 @@ export async function evaluateFeedbackAutoTriggersForEnrollments(
 							triggerContextJson: buildAutoTriggerContextJson({
 								triggerType: rule.triggerType,
 								milestoneSessionNumber: rule.milestoneSessionNumber,
+								completedSessionCount: evalRes.completedTotal,
 								className: classRow.name,
 								orgName: classRow.orgName,
 							}),
@@ -593,6 +672,7 @@ export async function evaluateFeedbackAutoTriggersForEnrollments(
 				.where(
 					and(
 						eq(feedbackDispatch.orgId, params.orgId),
+						eq(feedbackDispatch.classId, params.classId),
 						inArray(feedbackDispatch.enrollmentId, slice),
 						eq(feedbackDispatch.source, "auto"),
 						eq(feedbackDispatch.status, "pending"),
@@ -677,6 +757,7 @@ export async function evaluateFeedbackAutoTriggersForEnrollments(
 					.where(
 						and(
 							eq(feedbackDispatch.orgId, params.orgId),
+							eq(feedbackDispatch.classId, params.classId),
 							inArray(feedbackDispatch.id, slice),
 							eq(feedbackDispatch.source, "auto"),
 							eq(feedbackDispatch.status, "pending"),
@@ -893,9 +974,15 @@ export async function reconcileStudentAutoFeedbackDispatches(
 	const [
 		{ lessonsByEnrollment, packageTotalByEnrollment },
 		existingPendingKeys,
+		existingAutoSessionCountKeys,
 	] = await Promise.all([
 		loadLessonsAndPackagesByEnrollment(db, params.orgId, missingEnrollmentIds),
 		loadExistingPendingFormClassKeys(db, params.orgId, [params.studentId]),
+		loadExistingAutoFormEnrollmentCountKeys(
+			db,
+			params.orgId,
+			missingEnrollmentIds,
+		),
 	]);
 
 	const now = params.now ?? new Date();
@@ -930,7 +1017,13 @@ export async function reconcileStudentAutoFeedbackDispatches(
 			continue;
 		}
 
+		const sessionCountKey = `${rule.formId}:${enr.id}:${evalRes.completedTotal}`;
+		if (existingAutoSessionCountKeys.has(sessionCountKey)) {
+			continue;
+		}
+
 		existingPendingKeys.add(pendingKey);
+		existingAutoSessionCountKeys.add(sessionCountKey);
 		stagedDispatches.push({
 			id: crypto.randomUUID(),
 			orgId: params.orgId,
@@ -946,6 +1039,7 @@ export async function reconcileStudentAutoFeedbackDispatches(
 			triggerContextJson: buildAutoTriggerContextJson({
 				triggerType: rule.triggerType,
 				milestoneSessionNumber: rule.milestoneSessionNumber,
+				completedSessionCount: evalRes.completedTotal,
 				className: enr.className,
 				orgName: enr.orgName,
 			}),

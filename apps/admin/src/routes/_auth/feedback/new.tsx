@@ -110,7 +110,7 @@ export function AdminFeedbackNewRoute() {
 				</Link>
 			</div>
 
-			<div className="flex flex-wrap items-start justify-between gap-3">
+			<div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
 				<div className="min-w-0 flex-1 space-y-1">
 					<div className="flex flex-wrap items-center gap-2.5">
 						<h1 className="font-semibold text-2xl text-foreground tracking-tight">
@@ -129,7 +129,7 @@ export function AdminFeedbackNewRoute() {
 					</div>
 				</div>
 
-				<div className="flex flex-wrap items-center gap-2">
+				<div className="flex flex-wrap items-center gap-2 lg:shrink-0">
 					{!isXl && (
 						<Button
 							type="button"

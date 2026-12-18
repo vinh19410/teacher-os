@@ -473,6 +473,378 @@ describe("feedback trigger-engine DB Layer 1 & Layer 2", () => {
 		expect(rec.createdCount).toBe(0);
 	});
 
+	test("P1-2 (EC-11 Layer 2 after submit): blocks re-trigger for same (formId, enrollmentId, completedSessionCount) but allows different milestones", async () => {
+		await db.insert(feedbackTriggerRule).values([
+			{
+				id: "rule-m3",
+				formId: "form-1",
+				triggerType: "session_milestone",
+				milestoneSessionNumber: 3,
+				scope: "org",
+				orgId: "org-1",
+				classId: null,
+				classType: "ielts",
+				uniquenessKey: "form-1:org:org-1:all:ielts:session_milestone:3",
+				enabled: true,
+				effectiveFrom: new Date(T_RULE),
+				createdByUserId: "u-adm",
+				createdByEmail: "adm@test.local",
+				createdAt: new Date(T_RULE),
+				updatedAt: new Date(T_RULE),
+			},
+			{
+				id: "rule-end",
+				formId: "form-1",
+				triggerType: "course_end",
+				milestoneSessionNumber: null,
+				scope: "class",
+				orgId: "org-1",
+				classId: "cls-1",
+				classType: null,
+				uniquenessKey: "form-1:class:org-1:cls-1:all:course_end:end",
+				enabled: true,
+				effectiveFrom: new Date(T_RULE),
+				createdByUserId: "u-adm",
+				createdByEmail: "adm@test.local",
+				createdAt: new Date(T_RULE + 1000),
+				updatedAt: new Date(T_RULE + 1000),
+			},
+		]);
+
+		await db.insert(lesson).values([
+			{
+				id: "l-1",
+				orgId: "org-1",
+				classId: "cls-1",
+				enrollmentId: "enr-1",
+				day: 1,
+				time: "19:00",
+				dur: 90,
+				date: "2026-12-01",
+				status: "completed",
+				completedAt: new Date(T0),
+			},
+			{
+				id: "l-2",
+				orgId: "org-1",
+				classId: "cls-1",
+				enrollmentId: "enr-1",
+				day: 3,
+				time: "19:00",
+				dur: 90,
+				date: "2026-12-03",
+				status: "completed",
+				completedAt: new Date(T0 + 1000),
+			},
+			{
+				id: "l-3",
+				orgId: "org-1",
+				classId: "cls-1",
+				enrollmentId: "enr-1",
+				day: 5,
+				time: "19:00",
+				dur: 90,
+				date: "2026-12-05",
+				status: "completed",
+				completedAt: new Date(T_AFTER),
+			},
+		]);
+
+		// Buổi 3 khớp đồng thời rule-m3 và rule-end -> tạo đúng 1 dispatch d1 có completedSessionCount: 3
+		const res1 = await evaluateFeedbackAutoTriggersForEnrollments(db, {
+			orgId: "org-1",
+			classId: "cls-1",
+			completedEnrollmentIds: ["enr-1"],
+			now: new Date(T_AFTER),
+		});
+		expect(res1.createdCount).toBe(1);
+
+		const [d1] = await db.select().from(feedbackDispatch);
+		expect(d1).toBeDefined();
+		expect(JSON.parse(d1?.triggerContextJson ?? "{}")).toMatchObject({
+			completedSessionCount: 3,
+		});
+
+		// Học viên nộp d1 -> không còn dispatch pending nào
+		await db
+			.update(feedbackDispatch)
+			.set({ status: "submitted", submittedAt: new Date(T_AFTER + 2000) })
+			.where(eq(feedbackDispatch.id, d1?.id ?? ""));
+
+		// Layer 2 & Layer 1 chạy lại ở cùng completedSessionCount = 3 -> 0 dispatch mới!
+		const recAfterSubmit = await reconcileStudentAutoFeedbackDispatches(db, {
+			orgId: "org-1",
+			studentId: "stu-1",
+			now: new Date(T_AFTER + 3000),
+		});
+		expect(recAfterSubmit.createdCount).toBe(0);
+
+		const evalAfterSubmit = await evaluateFeedbackAutoTriggersForEnrollments(
+			db,
+			{
+				orgId: "org-1",
+				classId: "cls-1",
+				completedEnrollmentIds: ["enr-1"],
+				now: new Date(T_AFTER + 3000),
+			},
+		);
+		expect(evalAfterSubmit.createdCount).toBe(0);
+
+		// Cùng 1 form vẫn cho phép bắn lại ở mốc buổi KHÁC (buổi 3 vs buổi 6)
+		await db.insert(classTable).values({
+			id: "cls-6",
+			orgId: "org-1",
+			name: "Giao tiếp 6 buổi",
+			type: "communication",
+			status: "active",
+			schedulingMode: "auto",
+			sessionsTotal: 6,
+		});
+		await db.insert(enrollment).values({
+			id: "enr-6",
+			orgId: "org-1",
+			classId: "cls-6",
+			studentId: "stu-1",
+			status: "active",
+		});
+		await db.insert(feedbackForm).values({
+			id: "form-2",
+			orgId: "org-1",
+			title: "Khảo sát nhiều mốc",
+			status: "active",
+			allowSkip: true,
+			version: 1,
+			questionCount: 1,
+			createdByUserId: "u-adm",
+			createdByEmail: "adm@test.local",
+			updatedByUserId: "u-adm",
+			updatedByEmail: "adm@test.local",
+		});
+		await db.insert(feedbackTriggerRule).values([
+			{
+				id: "rule-f2-m3",
+				formId: "form-2",
+				triggerType: "session_milestone",
+				milestoneSessionNumber: 3,
+				scope: "class",
+				orgId: "org-1",
+				classId: "cls-6",
+				classType: null,
+				uniquenessKey: "form-2:class:org-1:cls-6:all:session_milestone:3",
+				enabled: true,
+				effectiveFrom: new Date(T_RULE),
+				createdByUserId: "u-adm",
+				createdByEmail: "adm@test.local",
+				createdAt: new Date(T_RULE),
+				updatedAt: new Date(T_RULE),
+			},
+			{
+				id: "rule-f2-m6",
+				formId: "form-2",
+				triggerType: "session_milestone",
+				milestoneSessionNumber: 6,
+				scope: "class",
+				orgId: "org-1",
+				classId: "cls-6",
+				classType: null,
+				uniquenessKey: "form-2:class:org-1:cls-6:all:session_milestone:6",
+				enabled: true,
+				effectiveFrom: new Date(T_RULE),
+				createdByUserId: "u-adm",
+				createdByEmail: "adm@test.local",
+				createdAt: new Date(T_RULE + 1000),
+				updatedAt: new Date(T_RULE + 1000),
+			},
+		]);
+
+		await db.insert(lesson).values([
+			{
+				id: "l6-1",
+				orgId: "org-1",
+				classId: "cls-6",
+				enrollmentId: "enr-6",
+				day: 1,
+				time: "19:00",
+				dur: 90,
+				date: "2026-12-01",
+				status: "completed",
+				completedAt: new Date(T_AFTER),
+			},
+			{
+				id: "l6-2",
+				orgId: "org-1",
+				classId: "cls-6",
+				enrollmentId: "enr-6",
+				day: 2,
+				time: "19:00",
+				dur: 90,
+				date: "2026-12-02",
+				status: "completed",
+				completedAt: new Date(T_AFTER + 1000),
+			},
+			{
+				id: "l6-3",
+				orgId: "org-1",
+				classId: "cls-6",
+				enrollmentId: "enr-6",
+				day: 3,
+				time: "19:00",
+				dur: 90,
+				date: "2026-12-03",
+				status: "completed",
+				completedAt: new Date(T_AFTER + 2000),
+			},
+		]);
+
+		const recM3 = await reconcileStudentAutoFeedbackDispatches(db, {
+			orgId: "org-1",
+			studentId: "stu-1",
+			now: new Date(T_AFTER + 4000),
+		});
+		expect(recM3.createdCount).toBe(1);
+
+		const [dM3] = await db
+			.select()
+			.from(feedbackDispatch)
+			.where(eq(feedbackDispatch.formId, "form-2"));
+		expect(dM3?.triggerRuleId).toBe("rule-f2-m3");
+		await db
+			.update(feedbackDispatch)
+			.set({ status: "submitted", submittedAt: new Date(T_AFTER + 5000) })
+			.where(eq(feedbackDispatch.id, dM3?.id ?? ""));
+
+		await db.insert(lesson).values([
+			{
+				id: "l6-4",
+				orgId: "org-1",
+				classId: "cls-6",
+				enrollmentId: "enr-6",
+				day: 4,
+				time: "19:00",
+				dur: 90,
+				date: "2026-12-04",
+				status: "completed",
+				completedAt: new Date(T_AFTER + 6000),
+			},
+			{
+				id: "l6-5",
+				orgId: "org-1",
+				classId: "cls-6",
+				enrollmentId: "enr-6",
+				day: 5,
+				time: "19:00",
+				dur: 90,
+				date: "2026-12-05",
+				status: "completed",
+				completedAt: new Date(T_AFTER + 7000),
+			},
+			{
+				id: "l6-6",
+				orgId: "org-1",
+				classId: "cls-6",
+				enrollmentId: "enr-6",
+				day: 6,
+				time: "19:00",
+				dur: 90,
+				date: "2026-12-06",
+				status: "completed",
+				completedAt: new Date(T_AFTER + 8000),
+			},
+		]);
+
+		const recM6 = await reconcileStudentAutoFeedbackDispatches(db, {
+			orgId: "org-1",
+			studentId: "stu-1",
+			now: new Date(T_AFTER + 9000),
+		});
+		expect(recM6.createdCount).toBe(1);
+
+		const f2Dispatches = await db
+			.select()
+			.from(feedbackDispatch)
+			.where(eq(feedbackDispatch.formId, "form-2"));
+		expect(f2Dispatches).toHaveLength(2);
+		expect(
+			f2Dispatches
+				.map((d) => JSON.parse(d.triggerContextJson).completedSessionCount)
+				.sort((a, b) => a - b),
+		).toEqual([3, 6]);
+	});
+
+	test("P2-3: revertedEnrollmentIds scopes deletion strictly to params.classId", async () => {
+		await db.insert(classTable).values({
+			id: "cls-2",
+			orgId: "org-1",
+			name: "IELTS 7.0",
+			type: "ielts",
+			status: "active",
+			schedulingMode: "auto",
+			sessionsTotal: 3,
+		});
+		await db.insert(enrollment).values({
+			id: "enr-2",
+			orgId: "org-1",
+			classId: "cls-2",
+			studentId: "stu-1",
+			status: "active",
+		});
+		await db.insert(feedbackTriggerRule).values({
+			id: "rule-m3",
+			formId: "form-1",
+			triggerType: "session_milestone",
+			milestoneSessionNumber: 3,
+			scope: "org",
+			orgId: "org-1",
+			classId: null,
+			classType: null,
+			uniquenessKey: "form-1:org:org-1:all:all:session_milestone:3",
+			enabled: true,
+			effectiveFrom: new Date(T_RULE),
+			createdByUserId: "u-adm",
+			createdByEmail: "adm@test.local",
+		});
+		await db.insert(feedbackDispatch).values([
+			{
+				id: "d-cls1-pending",
+				orgId: "org-1",
+				formId: "form-1",
+				studentId: "stu-1",
+				classId: "cls-1",
+				enrollmentId: "enr-1",
+				source: "auto",
+				triggerRuleId: "rule-m3",
+				autoDedupeKey: "auto:rule-m3:enr-1",
+				status: "pending",
+			},
+			{
+				id: "d-cls2-pending",
+				orgId: "org-1",
+				formId: "form-1",
+				studentId: "stu-1",
+				classId: "cls-2",
+				enrollmentId: "enr-2",
+				source: "auto",
+				triggerRuleId: "rule-m3",
+				autoDedupeKey: "auto:rule-m3:enr-2",
+				status: "pending",
+			},
+		]);
+
+		const revRes = await evaluateFeedbackAutoTriggersForEnrollments(db, {
+			orgId: "org-1",
+			classId: "cls-1",
+			revertedEnrollmentIds: ["enr-1", "enr-2"],
+			now: new Date(T_AFTER),
+		});
+		expect(revRes.deletedCount).toBe(1);
+
+		const remaining = await db
+			.select()
+			.from(feedbackDispatch)
+			.where(eq(feedbackDispatch.orgId, "org-1"));
+		expect(remaining.map((r) => r.id)).toEqual(["d-cls2-pending"]);
+	});
+
 	test("revertedEnrollmentIds deletes ONLY auto+pending dispatches and preserves submitted/dismissed/manual", async () => {
 		await db.insert(feedbackTriggerRule).values({
 			id: "rule-m3",
