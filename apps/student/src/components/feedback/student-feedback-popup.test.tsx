@@ -152,6 +152,7 @@ describe("StudentFeedbackPopupHost & StudentFeedbackModal", () => {
 		window.sessionStorage.clear();
 		window.localStorage.clear();
 		resetFeedbackModalGateForTests();
+		setFeedbackPlacementBlocking(false);
 		resetStudentSessionUserForTests();
 	});
 
@@ -585,5 +586,138 @@ describe("StudentFeedbackPopupHost & StudentFeedbackModal", () => {
 			expect(pendingCalls).toBeGreaterThan(callsBeforeSkip);
 			expect(screen.queryByTestId("student-feedback-modal")).toBeNull();
 		});
+	});
+
+	it("FE P1-1: bấm Để sau trên màn thank_you chỉ snooze và dismiss dispatch pending còn lại, không dismiss dispatch đã nộp", async () => {
+		const fetchSpy = setupDefaultFetch(() => ({
+			orgId: "org-1",
+			orgName: "Cô Mỹ IELTS",
+			sessionKey: "sess-1",
+			items: [
+				makeItem({ dispatchId: "disp-1" }),
+				makeItem({
+					dispatchId: "disp-2",
+					form: {
+						...makeItem().form,
+						id: "form-2",
+						title: "Khảo sát số 2",
+					},
+				}),
+			],
+		}));
+
+		renderHost();
+		await waitFor(() => {
+			expect(screen.getByTestId("student-feedback-modal")).toBeTruthy();
+		});
+
+		fireEvent.click(screen.getByTestId("student-feedback-rating-q-rate-5"));
+		fireEvent.click(screen.getByTestId("student-feedback-option-q-single-0"));
+		fireEvent.change(screen.getByTestId("student-feedback-textarea-q-text"), {
+			target: { value: "Phản hồi hoàn tất disp-1" },
+		});
+		fireEvent.click(screen.getByTestId("student-feedback-submit-btn"));
+
+		await waitFor(() => {
+			expect(screen.getByTestId("student-feedback-thank-you")).toBeTruthy();
+		});
+
+		fireEvent.click(screen.getByTestId("student-feedback-defer-btn"));
+
+		await waitFor(() => {
+			expect(screen.queryByTestId("student-feedback-modal")).toBeNull();
+		});
+
+		const dismissCalls = fetchSpy.mock.calls.filter(([u]) =>
+			String(u).includes("/dismiss"),
+		);
+		expect(dismissCalls).toHaveLength(1);
+		expect(String(dismissCalls[0]?.[0])).toContain("/disp-2/dismiss");
+		expect(String(dismissCalls[0]?.[0])).not.toContain("/disp-1/dismiss");
+		expect(JSON.parse(String(dismissCalls[0]?.[1]?.body))).toEqual({
+			scope: "session",
+		});
+		expect(getSnoozedFeedbackDispatchIds("user-1", "org-1", "sess-1")).toEqual([
+			"disp-2",
+		]);
+	});
+
+	it("FE P1-2: gate ở trạng thái unknown tự chặn an toàn trên '/' cho tới khi StudentOverviewPage xác nhận clear, nhưng không chặn ở route khác", async () => {
+		resetFeedbackModalGateForTests();
+		mockPathname.current = "/";
+		const fetchSpy = setupDefaultFetch(() => ({
+			orgId: "org-1",
+			orgName: "Cô Mỹ IELTS",
+			sessionKey: "sess-1",
+			items: [makeItem()],
+		}));
+
+		renderHost();
+		await waitFor(() => {
+			expect(
+				fetchSpy.mock.calls.some(([u]) =>
+					String(u).endsWith("/api/student/me"),
+				),
+			).toBe(true);
+		});
+
+		expect(
+			fetchSpy.mock.calls.some(([u]) =>
+				String(u).endsWith("/api/student/feedback/pending"),
+			),
+		).toBe(false);
+		expect(screen.queryByTestId("student-feedback-modal")).toBeNull();
+
+		setFeedbackPlacementBlocking(false);
+		await waitFor(() => {
+			expect(screen.getByTestId("student-feedback-modal")).toBeTruthy();
+		});
+
+		cleanup();
+		resetFeedbackModalGateForTests();
+		mockPathname.current = "/classes/cls-1";
+
+		renderHost();
+		await waitFor(() => {
+			expect(screen.getByTestId("student-feedback-modal")).toBeTruthy();
+		});
+	});
+
+	it("FE P1-6: giữ focus trap khi bấm Shift+Tab ngay lúc mở modal và có focus-ring trên radio/checkbox sr-only", async () => {
+		setupDefaultFetch(() => ({
+			orgId: "org-1",
+			orgName: "Cô Mỹ IELTS",
+			sessionKey: "sess-1",
+			items: [makeItem({ allowSkip: true })],
+		}));
+
+		renderHost();
+		const modal = await waitFor(() =>
+			screen.getByTestId("student-feedback-modal"),
+		);
+
+		expect(document.activeElement).toBe(modal);
+
+		const singleOptLabel = screen.getByTestId(
+			"student-feedback-option-q-single-0",
+		);
+		const multiOptLabel = screen.getByTestId(
+			"student-feedback-option-q-multi-0",
+		);
+		expect(singleOptLabel.className).toContain(
+			"has-[:focus-visible]:shadow-[var(--focus-ring)]",
+		);
+		expect(multiOptLabel.className).toContain(
+			"has-[:focus-visible]:shadow-[var(--focus-ring)]",
+		);
+
+		const skipBtn = screen.getByTestId("student-feedback-skip-btn");
+		const closeBtn = screen.getByTestId("student-feedback-close-btn");
+
+		fireEvent.keyDown(modal, { key: "Tab", shiftKey: true });
+		expect(document.activeElement).toBe(skipBtn);
+
+		fireEvent.keyDown(skipBtn, { key: "Tab", shiftKey: false });
+		expect(document.activeElement).toBe(closeBtn);
 	});
 });

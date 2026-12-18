@@ -880,7 +880,7 @@ export function FeedbackFormBuilder({
 													setPendingDeleteQuestionId(q.id);
 												}
 											}}
-											className="min-h-11 min-w-11 px-2 text-destructive hover:bg-destructive-soft hover:text-destructive sm:min-h-8 sm:min-w-8"
+											className="min-h-11 min-w-11 px-2 text-destructive hover:bg-destructive-soft hover:text-foreground sm:min-h-8 sm:min-w-8"
 										>
 											<Trash2 aria-hidden="true" className="size-3.5" />
 										</Button>
@@ -1028,7 +1028,7 @@ export function FeedbackFormBuilder({
 																onClick={() =>
 																	handleRemoveOption(index, optIdx)
 																}
-																className="min-h-11 min-w-11 shrink-0 px-2 text-muted-foreground hover:text-destructive sm:min-h-8 sm:min-w-8"
+																className="min-h-11 min-w-11 shrink-0 px-2 text-muted-foreground hover:bg-destructive-soft hover:text-foreground sm:min-h-8 sm:min-w-8"
 															>
 																<X aria-hidden="true" className="size-4" />
 															</Button>

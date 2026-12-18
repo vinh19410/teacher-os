@@ -82,6 +82,29 @@ export function useIsDesktop(): boolean {
 	return useMediaQuery("(min-width: 1024px)", true);
 }
 
+const FOCUSABLE_SELECTOR =
+	"button:not([disabled]), [href], input:not([disabled]):not([type='hidden']), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
+
+function isElementVisibleForFocus(el: HTMLElement, root: HTMLElement): boolean {
+	if (el === document.activeElement) return true;
+	if (el.hidden) return false;
+	let cur: HTMLElement | null = el;
+	while (cur && cur !== root) {
+		if (cur.hidden || cur.hasAttribute("inert")) return false;
+		if (
+			typeof window !== "undefined" &&
+			typeof window.getComputedStyle === "function"
+		) {
+			const style = window.getComputedStyle(cur);
+			if (style.display === "none" || style.visibility === "hidden") {
+				return false;
+			}
+		}
+		cur = cur.parentElement;
+	}
+	return true;
+}
+
 export function useFocusTrap(
 	open: boolean,
 	containerRef: RefObject<HTMLElement | null>,
@@ -108,22 +131,30 @@ export function useFocusTrap(
 				onEscapeRef.current?.();
 				return;
 			}
-			if (event.key !== "Tab" || !containerRef.current) return;
+			const panel = containerRef.current;
+			if (event.key !== "Tab" || !panel) return;
 			const focusables = Array.from(
-				containerRef.current.querySelectorAll<HTMLElement>(
-					"button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])",
-				),
-			).filter(
-				(el) => el.offsetParent !== null || el === document.activeElement,
-			);
-			if (focusables.length === 0) return;
+				panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+			).filter((el) => isElementVisibleForFocus(el, panel));
+			if (focusables.length === 0) {
+				event.preventDefault();
+				panel.focus();
+				return;
+			}
 			const first = focusables[0];
 			const last = focusables[focusables.length - 1];
 			if (!first || !last) return;
-			if (event.shiftKey && document.activeElement === first) {
+			const active = document.activeElement;
+			if (
+				event.shiftKey &&
+				(active === first || active === panel || !panel.contains(active))
+			) {
 				event.preventDefault();
 				last.focus();
-			} else if (!event.shiftKey && document.activeElement === last) {
+			} else if (
+				!event.shiftKey &&
+				(active === last || !panel.contains(active))
+			) {
 				event.preventDefault();
 				first.focus();
 			}

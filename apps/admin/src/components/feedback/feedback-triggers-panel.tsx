@@ -512,7 +512,7 @@ export function FeedbackTriggersPanel({
 												setCancelError(null);
 												setCancellingBatch(entry.manualBatch ?? null);
 											}}
-											className="min-h-11 text-destructive hover:bg-destructive-soft"
+											className="min-h-11 text-destructive hover:bg-destructive-soft hover:text-foreground"
 										>
 											Thu hồi phần đang chờ
 										</Button>
@@ -631,7 +631,7 @@ function FragmentRow({
 								size="sm"
 								data-testid={`feedback-trigger-batch-cancel-${entry.id}`}
 								onClick={onRequestCancel}
-								className="text-destructive hover:bg-destructive-soft"
+								className="text-destructive hover:bg-destructive-soft hover:text-foreground"
 							>
 								<Ban aria-hidden="true" className="size-3.5" />
 								Thu hồi phần đang chờ

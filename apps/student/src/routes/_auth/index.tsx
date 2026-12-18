@@ -14,7 +14,13 @@ import {
 import { vietnamTodayISO } from "@teacher-os/api/vietnam-date";
 import { buttonVariants } from "@teacher-os/ui/components/button";
 import { ArrowRight } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+	useSyncExternalStore,
+} from "react";
 import { toast } from "sonner";
 import { StudentShell } from "@/components/layout/student-shell";
 import Loader from "@/components/loader";
@@ -38,7 +44,10 @@ import {
 	type VocabLibrarySummary,
 } from "@/components/vocab/vocab-courses-cta";
 import { cn } from "@/lib/cn";
-import { setFeedbackPlacementBlocking } from "@/lib/feedback-modal-gate";
+import {
+	resetFeedbackPlacementBlocking,
+	setFeedbackPlacementBlocking,
+} from "@/lib/feedback-modal-gate";
 import { useOnboardingChecklist } from "@/lib/onboarding-checklist-store";
 import { isHttpError } from "@/lib/query-client";
 import {
@@ -85,6 +94,7 @@ export function StudentOverviewPage() {
 	const placementStatusQuery = useStudentPlacementStatus(canFetchPlacement);
 	const isLoading = meQuery.isLoading || overviewQuery.isLoading;
 	const [promptDismissedLocally, setPromptDismissedLocally] = useState(false);
+	const [navigatingToPlacement, setNavigatingToPlacement] = useState(false);
 
 	const placementStatus = placementStatusQuery.isError
 		? undefined
@@ -99,14 +109,18 @@ export function StudentOverviewPage() {
 	const placementBlocking =
 		isLoading ||
 		(canFetchPlacement && placementStatusQuery.isPending) ||
-		showPlacementModal;
+		showPlacementModal ||
+		navigatingToPlacement;
 
-	useEffect(() => {
+	useLayoutEffect(() => {
 		setFeedbackPlacementBlocking(placementBlocking);
-		return () => {
-			setFeedbackPlacementBlocking(false);
-		};
 	}, [placementBlocking]);
+
+	useLayoutEffect(() => {
+		return () => {
+			resetFeedbackPlacementBlocking();
+		};
+	}, []);
 	const activeOrgId = useSyncExternalStore(
 		subscribeActiveStudentOrg,
 		getActiveStudentOrgId,
@@ -211,6 +225,10 @@ export function StudentOverviewPage() {
 					showPlacementHighlight={showPlacementHighlight}
 					showPlacementModal={showPlacementModal}
 					onDismissPlacementLocally={() => setPromptDismissedLocally(true)}
+					onStartPlacementTest={() => {
+						setNavigatingToPlacement(true);
+						setPromptDismissedLocally(true);
+					}}
 				/>
 			)}
 		</StudentShell>
@@ -226,6 +244,7 @@ function StudentOverviewContent({
 	showPlacementHighlight,
 	showPlacementModal,
 	onDismissPlacementLocally,
+	onStartPlacementTest,
 }: {
 	me: StudentMe;
 	userId?: string;
@@ -235,6 +254,7 @@ function StudentOverviewContent({
 	showPlacementHighlight: boolean;
 	showPlacementModal: boolean;
 	onDismissPlacementLocally: () => void;
+	onStartPlacementTest: () => void;
 }) {
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
@@ -318,7 +338,7 @@ function StudentOverviewContent({
 	};
 
 	const handleStartPlacementTest = () => {
-		onDismissPlacementLocally();
+		onStartPlacementTest();
 		void navigate({ to: "/placement-test" });
 	};
 

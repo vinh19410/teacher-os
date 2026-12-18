@@ -432,7 +432,7 @@ test.describe("Student Feedback Form & Popup Trigger E2E", () => {
 			expect(formId).toBeTruthy();
 
 			await expect(
-				adminPage.getByRole("heading", { name: formTitle }),
+				adminPage.getByRole("heading", { name: formTitle, level: 1 }),
 			).toBeVisible();
 
 			// Chụp POT Admin Builder (3 viewport Light/Dark)

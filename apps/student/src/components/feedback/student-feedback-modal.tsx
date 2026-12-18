@@ -47,6 +47,29 @@ export interface StudentFeedbackModalProps {
 	onDoneThankYou: () => void;
 }
 
+const FOCUSABLE_SELECTOR =
+	"button:not([disabled]), [href], input:not([disabled]):not([type='hidden']), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
+
+function isElementVisibleForFocus(el: HTMLElement, root: HTMLElement): boolean {
+	if (el === document.activeElement) return true;
+	if (el.hidden) return false;
+	let cur: HTMLElement | null = el;
+	while (cur && cur !== root) {
+		if (cur.hidden || cur.hasAttribute("inert")) return false;
+		if (
+			typeof window !== "undefined" &&
+			typeof window.getComputedStyle === "function"
+		) {
+			const style = window.getComputedStyle(cur);
+			if (style.display === "none" || style.visibility === "hidden") {
+				return false;
+			}
+		}
+		cur = cur.parentElement;
+	}
+	return true;
+}
+
 export function formatStudentFeedbackContext(
 	item: StudentFeedbackPendingItem,
 	multiOrg: boolean,
@@ -251,19 +274,29 @@ export function StudentFeedbackModal({
 			return;
 		}
 		if (event.key !== "Tab" || panelRef.current === null) return;
+		const panel = panelRef.current;
 		const focusables = Array.from(
-			panelRef.current.querySelectorAll<HTMLElement>(
-				"button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])",
-			),
-		).filter((el) => el.offsetParent !== null || el === document.activeElement);
-		if (focusables.length === 0) return;
+			panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+		).filter((el) => isElementVisibleForFocus(el, panel));
+		if (focusables.length === 0) {
+			event.preventDefault();
+			panel.focus();
+			return;
+		}
 		const first = focusables[0];
 		const last = focusables[focusables.length - 1];
 		if (!first || !last) return;
-		if (event.shiftKey && document.activeElement === first) {
+		const active = document.activeElement;
+		if (
+			event.shiftKey &&
+			(active === first || active === panel || !panel.contains(active))
+		) {
 			event.preventDefault();
 			last.focus();
-		} else if (!event.shiftKey && document.activeElement === last) {
+		} else if (
+			!event.shiftKey &&
+			(active === last || !panel.contains(active))
+		) {
 			event.preventDefault();
 			first.focus();
 		}
@@ -412,7 +445,11 @@ export function StudentFeedbackModal({
 						<button
 							type="button"
 							data-testid="student-feedback-close-btn"
-							aria-label="Để sau và đóng hộp thoại"
+							aria-label={
+								remainingAfterCurrent > 0
+									? "Để sau và đóng hộp thoại"
+									: "Đóng hộp thoại"
+							}
 							onClick={() =>
 								remainingAfterCurrent > 0 ? onDefer() : onDoneThankYou()
 							}
@@ -606,7 +643,7 @@ export function StudentFeedbackModal({
 															key={opt.id}
 															data-testid={`student-feedback-option-${q.id}-${optIdx}`}
 															className={cn(
-																"flex min-h-11 cursor-pointer items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-sm transition-colors duration-150",
+																"flex min-h-11 cursor-pointer items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-sm transition-colors duration-150 has-[:focus-visible]:shadow-[var(--focus-ring)]",
 																checked
 																	? "border-primary bg-muted text-foreground ring-1 ring-primary"
 																	: "border-input bg-background text-foreground hover:bg-accent dark:bg-input/30",
@@ -704,7 +741,7 @@ export function StudentFeedbackModal({
 															key={opt.id}
 															data-testid={`student-feedback-option-${q.id}-${optIdx}`}
 															className={cn(
-																"flex min-h-11 cursor-pointer items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-sm transition-colors duration-150",
+																"flex min-h-11 cursor-pointer items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-sm transition-colors duration-150 has-[:focus-visible]:shadow-[var(--focus-ring)]",
 																checked
 																	? "border-primary bg-muted text-foreground ring-1 ring-primary"
 																	: "border-input bg-background text-foreground hover:bg-accent dark:bg-input/30",

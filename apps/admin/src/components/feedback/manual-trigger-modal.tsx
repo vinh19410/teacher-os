@@ -60,6 +60,7 @@ export function ManualTriggerModal({
 	const [studentSearchQ, setStudentSearchQ] = useState("");
 	const [orgFilterId, setOrgFilterId] = useState("");
 	const [studentClassFilterId, setStudentClassFilterId] = useState("");
+	const [contextClassId, setContextClassId] = useState("");
 
 	const [selectedClasses, setSelectedClasses] = useState<
 		AdminFeedbackTargetClassItem[]
@@ -95,6 +96,7 @@ export function ManualTriggerModal({
 		setStudentSearchQ("");
 		setOrgFilterId(preselectedForm?.orgId ?? "");
 		setStudentClassFilterId("");
+		setContextClassId("");
 		setSelectedClasses([]);
 		setSelectedStudents([]);
 		setNote("");
@@ -157,6 +159,31 @@ export function ManualTriggerModal({
 		[targetTab, selectedClasses, selectedStudents],
 	);
 
+	const sharedActiveClasses = useMemo(() => {
+		if (selectedStudents.length === 0) return [];
+		const [first, ...rest] = selectedStudents;
+		if (!first) return [];
+		return first.activeClasses.filter((cls) =>
+			rest.every(
+				(stu) =>
+					stu.orgId === first.orgId &&
+					stu.activeClasses.some((c) => c.id === cls.id),
+			),
+		);
+	}, [selectedStudents]);
+
+	const effectiveContextClassId = sharedActiveClasses.some(
+		(cls) => cls.id === contextClassId,
+	)
+		? contextClassId
+		: "";
+
+	useEffect(() => {
+		if (contextClassId && !effectiveContextClassId) {
+			setContextClassId("");
+		}
+	}, [contextClassId, effectiveContextClassId]);
+
 	useEffect(() => {
 		if (!open || !selectedFormId || activeSelectionIds.length === 0) {
 			setDryRunPreview(null);
@@ -179,7 +206,7 @@ export function ManualTriggerModal({
 						formId: selectedFormId,
 						targetType: "students" as const,
 						studentIds: activeSelectionIds,
-						classId: studentClassFilterId || null,
+						classId: effectiveContextClassId || null,
 						note: note.trim(),
 					};
 
@@ -205,7 +232,7 @@ export function ManualTriggerModal({
 		selectedFormId,
 		targetTab,
 		activeSelectionIds,
-		studentClassFilterId,
+		effectiveContextClassId,
 		note,
 	]);
 
@@ -260,16 +287,26 @@ export function ManualTriggerModal({
 						formId: selectedFormId,
 						targetType: "students" as const,
 						studentIds: activeSelectionIds,
-						classId: studentClassFilterId || null,
+						classId: effectiveContextClassId || null,
 						note: note.trim(),
 					};
 
 		try {
 			const res = await executeMutation.mutateAsync(payload);
-			const recipientCount = res.batch.targetedCount;
-			toast.success(
-				`Đã gửi khảo sát cho ${recipientCount} lượt học viên. Popup sẽ hiện ở lần đăng nhập kế tiếp.`,
-			);
+			const { createdCount, skippedExistingCount } = res.batch;
+			if (createdCount === 0 && skippedExistingCount > 0) {
+				toast.info(
+					"0 lượt gửi mới — toàn bộ học viên đã chọn đang có khảo sát này chờ hoàn thành.",
+				);
+			} else if (createdCount > 0 && skippedExistingCount > 0) {
+				toast.success(
+					`Đã gửi tới ${createdCount} học viên (bỏ qua ${skippedExistingCount} lượt đang có khảo sát này chờ hoàn thành).`,
+				);
+			} else {
+				toast.success(
+					`Đã gửi khảo sát cho ${createdCount} lượt học viên. Popup sẽ hiện ở lần đăng nhập kế tiếp.`,
+				);
+			}
 			onSuccess?.(res.batch);
 			onClose();
 		} catch (err) {
@@ -385,6 +422,7 @@ export function ManualTriggerModal({
 										setSelectedStudents([]);
 										setOrgFilterId(nextForm?.orgId ?? "");
 										setStudentClassFilterId("");
+										setContextClassId("");
 									}}
 								>
 									<option value="">-- Chọn biểu mẫu đang hoạt động --</option>
@@ -631,6 +669,7 @@ export function ManualTriggerModal({
 									)}
 									<Select
 										aria-label="Lọc học viên theo lớp"
+										data-testid="manual-trigger-student-class-filter"
 										value={studentClassFilterId}
 										onChange={(event) =>
 											setStudentClassFilterId(event.target.value)
@@ -734,6 +773,32 @@ export function ManualTriggerModal({
 										})
 									)}
 								</div>
+
+								<Field
+									label="Ngữ cảnh lớp học (tuỳ chọn)"
+									help={
+										selectedStudents.length === 0
+											? "Chọn học viên trước để gắn ngữ cảnh lớp học chung (nếu có)."
+											: sharedActiveClasses.length === 0
+												? "Các học viên đã chọn không có lớp đang học chung — sẽ gửi dạng Khảo sát chung."
+												: "Chỉ hiển thị các lớp mà toàn bộ học viên đã chọn đều đang học."
+									}
+								>
+									<Select
+										aria-label="Ngữ cảnh lớp học (tuỳ chọn)"
+										data-testid="manual-trigger-context-class-select"
+										value={effectiveContextClassId}
+										disabled={sharedActiveClasses.length === 0}
+										onChange={(event) => setContextClassId(event.target.value)}
+									>
+										<option value="">Khảo sát chung</option>
+										{sharedActiveClasses.map((cls) => (
+											<option key={cls.id} value={cls.id}>
+												{cls.name}
+											</option>
+										))}
+									</Select>
+								</Field>
 							</div>
 						)}
 					</div>

@@ -1,6 +1,8 @@
 import { useSyncExternalStore } from "react";
 
-let placementBlocking = false;
+type PlacementGateState = "unknown" | "blocking" | "clear";
+
+let placementGateState: PlacementGateState = "unknown";
 const listeners = new Set<() => void>();
 
 function notify(): void {
@@ -9,14 +11,37 @@ function notify(): void {
 	}
 }
 
+export function isStudentOverviewHomePath(pathname: string): boolean {
+	const normalized = pathname.replace(/^\/student(?=\/|$)/, "") || "/";
+	return normalized === "/";
+}
+
+function resolveEffectiveBlocking(
+	state: PlacementGateState,
+	pathname?: string,
+): boolean {
+	if (state === "blocking") return true;
+	if (state === "clear") return false;
+	const effectivePath =
+		pathname ?? (typeof window !== "undefined" ? window.location.pathname : "");
+	return effectivePath ? isStudentOverviewHomePath(effectivePath) : false;
+}
+
 export function setFeedbackPlacementBlocking(blocking: boolean): void {
-	if (placementBlocking === blocking) return;
-	placementBlocking = blocking;
+	const next: PlacementGateState = blocking ? "blocking" : "clear";
+	if (placementGateState === next) return;
+	placementGateState = next;
 	notify();
 }
 
-export function getFeedbackPlacementBlocking(): boolean {
-	return placementBlocking;
+export function resetFeedbackPlacementBlocking(): void {
+	if (placementGateState === "unknown") return;
+	placementGateState = "unknown";
+	notify();
+}
+
+export function getFeedbackPlacementBlocking(pathname?: string): boolean {
+	return resolveEffectiveBlocking(placementGateState, pathname);
 }
 
 export function subscribeFeedbackModalGate(listener: () => void): () => void {
@@ -26,16 +51,19 @@ export function subscribeFeedbackModalGate(listener: () => void): () => void {
 	};
 }
 
-export function useFeedbackPlacementBlocking(): boolean {
-	return useSyncExternalStore(
+function getPlacementGateState(): PlacementGateState {
+	return placementGateState;
+}
+
+export function useFeedbackPlacementBlocking(pathname?: string): boolean {
+	const state = useSyncExternalStore(
 		subscribeFeedbackModalGate,
-		getFeedbackPlacementBlocking,
-		getFeedbackPlacementBlocking,
+		getPlacementGateState,
+		getPlacementGateState,
 	);
+	return resolveEffectiveBlocking(state, pathname);
 }
 
 export function resetFeedbackModalGateForTests(): void {
-	if (!placementBlocking) return;
-	placementBlocking = false;
-	notify();
+	resetFeedbackPlacementBlocking();
 }

@@ -136,6 +136,27 @@ describe("FeedbackFormBuilder + Live Preview", () => {
 			"textarea",
 		]);
 
+		// FE P1-5 & FE P1-6: nút xóa câu hỏi đổi text-foreground khi hover destructive-soft
+		// và option radio/checkbox sr-only trong preview có focus-ring khi focus-visible
+		const deleteQuestionBtn = container.querySelector(
+			'[data-testid="feedback-question-delete-0"]',
+		) as HTMLButtonElement;
+		expect(deleteQuestionBtn.className).toContain("hover:bg-destructive-soft");
+		expect(deleteQuestionBtn.className).toContain("hover:text-foreground");
+		expect(deleteQuestionBtn.className).not.toContain("hover:text-destructive");
+
+		const previewLabels = Array.from(
+			container.querySelectorAll(
+				'[data-testid="feedback-live-preview"] label:has(input.sr-only)',
+			),
+		);
+		expect(previewLabels.length).toBeGreaterThanOrEqual(4);
+		for (const lbl of previewLabels) {
+			expect(lbl.className).toContain(
+				"has-[:focus-visible]:shadow-[var(--focus-ring)]",
+			);
+		}
+
 		// Nhập prompt & option cho câu 0 rồi đổi loại sang textarea -> đổi lại single_choice vẫn giữ option cũ
 		act(() => {
 			setInputValue(

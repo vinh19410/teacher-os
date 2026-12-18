@@ -128,7 +128,7 @@ export function FeedbackFormFields({
 										<label
 											key={opt.id}
 											className={cn(
-												"flex min-h-11 cursor-pointer items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-sm transition-colors duration-150",
+												"flex min-h-11 cursor-pointer items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-sm transition-colors duration-150 has-[:focus-visible]:shadow-[var(--focus-ring)]",
 												checked
 													? "border-primary bg-muted text-foreground ring-1 ring-primary"
 													: "border-input bg-background text-foreground hover:bg-accent dark:bg-input/30",
@@ -206,7 +206,7 @@ export function FeedbackFormFields({
 										<label
 											key={opt.id}
 											className={cn(
-												"flex min-h-11 cursor-pointer items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-sm transition-colors duration-150",
+												"flex min-h-11 cursor-pointer items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-sm transition-colors duration-150 has-[:focus-visible]:shadow-[var(--focus-ring)]",
 												checked
 													? "border-primary bg-muted text-foreground ring-1 ring-primary"
 													: "border-input bg-background text-foreground hover:bg-accent dark:bg-input/30",

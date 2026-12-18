@@ -95,7 +95,7 @@ export function StudentFeedbackPopupHost({
 		getActiveStudentOrgId,
 		getActiveStudentOrgId,
 	);
-	const placementBlocking = useFeedbackPlacementBlocking();
+	const placementBlocking = useFeedbackPlacementBlocking(pathname);
 	const otherModalOpen = useOtherModalOpen();
 
 	const me = meQuery.data;
@@ -219,39 +219,49 @@ export function StudentFeedbackPopupHost({
 
 	const handleDefer = useCallback(() => {
 		if (!activeItem) return;
-		const idsToSnooze = Array.from(
-			new Set([
-				activeItem.dispatchId,
-				...visibleQueue.map((it) => it.dispatchId),
-			]),
-		);
-		if (userId) {
-			markFeedbackSessionSnoozed(
-				userId,
-				resolvedOrgId,
-				sessionKey,
-				idsToSnooze,
+		const pendingIds =
+			modalState === "thank_you"
+				? visibleQueue.map((it) => it.dispatchId)
+				: Array.from(
+						new Set([
+							activeItem.dispatchId,
+							...visibleQueue.map((it) => it.dispatchId),
+						]),
+					);
+
+		if (pendingIds.length > 0) {
+			if (userId) {
+				markFeedbackSessionSnoozed(
+					userId,
+					resolvedOrgId,
+					sessionKey,
+					pendingIds,
+				);
+			}
+			setSessionSnoozedLocally((prev) =>
+				Array.from(new Set([...prev, ...pendingIds])),
 			);
 		}
-		setSessionSnoozedLocally((prev) =>
-			Array.from(new Set([...prev, ...idsToSnooze])),
-		);
 		setModalState("form");
 		setThankYouDispatch(null);
 		setOpenSessionResolvedCount(0);
 		setSubmitError(null);
 		setVersionNotice(null);
 
-		dismissMutation.mutate(
-			{ dispatchId: activeItem.dispatchId, scope: "session" },
-			{
-				onError: () => {
-					// Session snooze already applied in sessionStorage so modal stays closed.
+		const firstPendingId = pendingIds[0];
+		if (firstPendingId) {
+			dismissMutation.mutate(
+				{ dispatchId: firstPendingId, scope: "session" },
+				{
+					onError: () => {
+						// Session snooze already applied in sessionStorage so modal stays closed.
+					},
 				},
-			},
-		);
+			);
+		}
 	}, [
 		activeItem,
+		modalState,
 		visibleQueue,
 		userId,
 		resolvedOrgId,

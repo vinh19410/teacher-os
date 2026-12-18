@@ -264,7 +264,7 @@ export function FeedbackRulesPanel({
 											disabled={isDeleting}
 											data-testid={`feedback-rule-delete-${rule.id}`}
 											onClick={() => setConfirmDeleteId(rule.id)}
-											className="min-h-10 text-destructive hover:bg-destructive-soft hover:text-destructive sm:min-h-8"
+											className="min-h-10 text-destructive hover:bg-destructive-soft hover:text-foreground sm:min-h-8"
 										>
 											<Trash2 aria-hidden="true" className="size-3.5" />
 											Xóa

@@ -202,7 +202,10 @@ export function AdminFeedbackDetailRoute() {
 	);
 
 	const blocker = useBlocker({
-		shouldBlockFn: () => !bypassBlockerRef.current && isDirty,
+		shouldBlockFn: ({ current, next }) =>
+			!bypassBlockerRef.current &&
+			isDirty &&
+			current.pathname !== next.pathname,
 		enableBeforeUnload: () => !bypassBlockerRef.current && isDirty,
 		withResolver: true,
 	});
