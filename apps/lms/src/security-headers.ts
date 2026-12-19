@@ -86,6 +86,8 @@ export function applySecurityHeaders(
 	const out = new Headers(headers);
 	const url = new URL(request.url);
 	const isStudent = isPrefixPath(url.pathname, "/student");
+	const isTeacher = isPrefixPath(url.pathname, "/teacher");
+	const allowMicrophone = isStudent || isTeacher;
 
 	out.set("Strict-Transport-Security", HSTS_HEADER_VALUE);
 	out.set("X-Frame-Options", "DENY");
@@ -94,7 +96,7 @@ export function applySecurityHeaders(
 	out.set("Cross-Origin-Resource-Policy", "cross-origin");
 	out.set(
 		"Permissions-Policy",
-		isStudent
+		allowMicrophone
 			? "camera=(), microphone=(self), geolocation=(), browsing-topics=()"
 			: "camera=(), microphone=(), geolocation=(), browsing-topics=()",
 	);

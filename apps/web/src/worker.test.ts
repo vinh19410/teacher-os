@@ -288,7 +288,7 @@ describe("apps/web worker fetch handler", () => {
 			"strict-origin-when-cross-origin",
 		);
 		expect(res.headers.get("permissions-policy")).toBe(
-			"camera=(), microphone=(), geolocation=(), browsing-topics=()",
+			"camera=(), microphone=(self), geolocation=(), browsing-topics=()",
 		);
 		expect(res.headers.get("content-security-policy")).toContain(
 			"default-src 'self'",

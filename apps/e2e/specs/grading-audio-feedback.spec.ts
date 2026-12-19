@@ -489,7 +489,21 @@ test("1. Tổ hợp (c) Cả ghi âm + text trên Writing split, Speaking, Hybri
 	const sp = await sc.newPage();
 	await signInStudent(sp);
 
-	await teacherPage.goto(`${TEACHER_BASE_URL}/grading/${writingAttempt1Id}`);
+	const gradingDocRes = await teacherPage.goto(
+		`${TEACHER_BASE_URL}/grading/${writingAttempt1Id}`,
+	);
+	const permissionsPolicy = gradingDocRes?.headers()["permissions-policy"];
+	if (permissionsPolicy) {
+		expect(permissionsPolicy).toContain("microphone=(self)");
+		expect(permissionsPolicy).not.toContain("microphone=()");
+	}
+	const micAllowedByDocumentPolicy = await teacherPage.evaluate(() => {
+		const docWithPolicy = document as Document & {
+			featurePolicy?: { allowsFeature?: (feature: string) => boolean };
+		};
+		return docWithPolicy.featurePolicy?.allowsFeature?.("microphone") !== false;
+	});
+	expect(micAllowedByDocumentPolicy).toBe(true);
 	await setWritingBands(teacherPage, "6.5");
 	const w1Feedback =
 		"Lập luận rõ ràng, mở rộng thêm ví dụ thực tế để nâng điểm Task Response.";
