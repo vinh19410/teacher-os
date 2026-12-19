@@ -1,4 +1,4 @@
-import { normalizeClassLevel } from "@teacher-os/api/contracts";
+import { type ClassType, normalizeClassLevel } from "@teacher-os/api/contracts";
 import { classTable } from "@teacher-os/db/schema/class";
 import {
 	material,
@@ -377,63 +377,196 @@ export function buildSyncBatch(
 	return { statements };
 }
 
-/** Pre-read of a template's module/lesson tree, ordered by position. */
+export interface DuplicateTemplateMetadata {
+	name: string;
+	type: ClassType;
+	level: string;
+	skills: readonly string[];
+	description: string;
+}
+
+/**
+ * Deep-copy một syllabus template thành một template độc lập mới (Gap-3):
+ * - Cấp UUID mới cho syllabus, toàn bộ module và lesson.
+ * - Đặt classId = null, sourceTemplateId = null (bắt đầu với 0 lớp đang dùng).
+ * - Giữ nguyên position, kind, objectives, materials, module/lesson createdAt;
+ *   đặt lại status = "upcoming" cho mọi bài học.
+ * - Remap syllabusLessonId trên syllabus_lesson_material, giữ materialId & position,
+ *   bỏ qua an toàn link mồ côi.
+ */
+export function buildDuplicateTemplateBatch(
+	db: Db,
+	input: {
+		metadata: DuplicateTemplateMetadata;
+		modules: (typeof syllabusModule.$inferSelect)[];
+		lessons: (typeof syllabusLesson.$inferSelect)[];
+		links?: {
+			syllabusLessonId: string;
+			materialId: string;
+			position: number;
+		}[];
+		orgId: string;
+		now?: Date;
+	},
+): {
+	syllabusId: string;
+	statements: [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]];
+} {
+	const { metadata, orgId } = input;
+	const syllabusId = crypto.randomUUID();
+	const createdAt = input.now ?? new Date();
+	const orderedLessons = flattenSyllabusLessons(input.modules, input.lessons);
+
+	const statements: [BatchItem<"sqlite">, ...BatchItem<"sqlite">[]] = [
+		db.insert(syllabus).values({
+			id: syllabusId,
+			orgId,
+			name: metadata.name,
+			level: normalizeClassLevel(metadata.type, metadata.level),
+			type: metadata.type,
+			skills: JSON.stringify(
+				metadata.type === "communication" ? [] : metadata.skills,
+			),
+			description: metadata.description,
+			totalLessons: orderedLessons.length,
+			createdAt,
+			classId: null,
+			sourceTemplateId: null,
+		}),
+		...buildTreeInsertStatements(db, {
+			syllabusId,
+			orgId,
+			modules: input.modules,
+			lessons: orderedLessons,
+			links: input.links,
+			statusForLesson: () => "upcoming",
+		}),
+	];
+	return { syllabusId, statements };
+}
+
+function templateModulesQuery(db: Db, syllabusId: string, orgId: string) {
+	return db
+		.select()
+		.from(syllabusModule)
+		.where(
+			and(
+				eq(syllabusModule.syllabusId, syllabusId),
+				eq(syllabusModule.orgId, orgId),
+			),
+		)
+		.orderBy(asc(syllabusModule.position), asc(syllabusModule.createdAt));
+}
+
+function templateLessonsQuery(db: Db, syllabusId: string, orgId: string) {
+	return db
+		.select({ lesson: syllabusLesson })
+		.from(syllabusLesson)
+		.innerJoin(
+			syllabusModule,
+			and(
+				eq(syllabusModule.id, syllabusLesson.moduleId),
+				eq(syllabusModule.orgId, syllabusLesson.orgId),
+			),
+		)
+		.where(
+			and(
+				eq(syllabusModule.syllabusId, syllabusId),
+				eq(syllabusModule.orgId, orgId),
+				eq(syllabusLesson.orgId, orgId),
+			),
+		)
+		.orderBy(asc(syllabusLesson.position), asc(syllabusLesson.createdAt));
+}
+
+function templateLinksQuery(db: Db, syllabusId: string, orgId: string) {
+	return db
+		.select({
+			syllabusLessonId: syllabusLessonMaterial.syllabusLessonId,
+			materialId: syllabusLessonMaterial.materialId,
+			position: syllabusLessonMaterial.position,
+		})
+		.from(syllabusLessonMaterial)
+		.innerJoin(
+			syllabusLesson,
+			and(
+				eq(syllabusLesson.id, syllabusLessonMaterial.syllabusLessonId),
+				eq(syllabusLesson.orgId, syllabusLessonMaterial.orgId),
+			),
+		)
+		.innerJoin(
+			syllabusModule,
+			and(
+				eq(syllabusModule.id, syllabusLesson.moduleId),
+				eq(syllabusModule.orgId, syllabusLesson.orgId),
+			),
+		)
+		.where(
+			and(
+				eq(syllabusModule.syllabusId, syllabusId),
+				eq(syllabusModule.orgId, orgId),
+				eq(syllabusLesson.orgId, orgId),
+				eq(syllabusLessonMaterial.orgId, orgId),
+			),
+		)
+		.orderBy(
+			asc(syllabusLessonMaterial.position),
+			asc(syllabusLessonMaterial.createdAt),
+		);
+}
+
+/**
+ * Pre-read of a syllabus's module/lesson/link tree, ordered by position.
+ * Dùng INNER JOIN trong một `db.batch` duy nhất để tránh trần 100 bind
+ * parameters của Cloudflare D1 khi template có >= 100 buổi học.
+ */
 export async function selectTemplateTree(
 	db: Db,
 	templateId: string,
 	orgId: string,
 ) {
-	const modules = await db
-		.select()
-		.from(syllabusModule)
-		.where(
-			and(
-				eq(syllabusModule.syllabusId, templateId),
-				eq(syllabusModule.orgId, orgId),
-			),
-		)
-		.orderBy(asc(syllabusModule.position), asc(syllabusModule.createdAt));
-	const lessons = modules.length
-		? await db
-				.select()
-				.from(syllabusLesson)
-				.where(
-					and(
-						eq(syllabusLesson.orgId, orgId),
-						inArray(
-							syllabusLesson.moduleId,
-							modules.map((m) => m.id),
-						),
-					),
-				)
-				.orderBy(asc(syllabusLesson.position), asc(syllabusLesson.createdAt))
-		: [];
-	// #655: đọc thêm links tài liệu ngân hàng của template — buildImportBatch
-	// copy kèm remap lessonId. Template không có links → mảng rỗng, hành vi
-	// import giữ nguyên như cũ.
-	const links = lessons.length
-		? await db
-				.select({
-					syllabusLessonId: syllabusLessonMaterial.syllabusLessonId,
-					materialId: syllabusLessonMaterial.materialId,
-					position: syllabusLessonMaterial.position,
-				})
-				.from(syllabusLessonMaterial)
-				.where(
-					and(
-						eq(syllabusLessonMaterial.orgId, orgId),
-						inArray(
-							syllabusLessonMaterial.syllabusLessonId,
-							lessons.map((l) => l.id),
-						),
-					),
-				)
-				.orderBy(
-					asc(syllabusLessonMaterial.position),
-					asc(syllabusLessonMaterial.createdAt),
-				)
-		: [];
+	const [modules, lessonRows, links] = await db.batch([
+		templateModulesQuery(db, templateId, orgId),
+		templateLessonsQuery(db, templateId, orgId),
+		templateLinksQuery(db, templateId, orgId),
+	]);
+	const lessons = lessonRows.map((row) => row.lesson);
 	return { modules, lessons, links };
+}
+
+/**
+ * Đọc nguyên tử template nguồn (`class_id IS NULL`) cùng toàn bộ cây
+ * module/lesson/link trong một `db.batch` duy nhất để loại bỏ cửa sổ TOCTOU
+ * nếu template vừa bị xóa đồng thời (Gap-3).
+ */
+export async function selectTemplateWithTree(
+	db: Db,
+	templateId: string,
+	orgId: string,
+) {
+	const [templateRows, modules, lessonRows, links] = await db.batch([
+		db
+			.select()
+			.from(syllabus)
+			.where(
+				and(
+					eq(syllabus.id, templateId),
+					eq(syllabus.orgId, orgId),
+					isNull(syllabus.classId),
+				),
+			),
+		templateModulesQuery(db, templateId, orgId),
+		templateLessonsQuery(db, templateId, orgId),
+		templateLinksQuery(db, templateId, orgId),
+	]);
+	const template = templateRows[0];
+	if (!template) return undefined;
+	return {
+		template,
+		modules,
+		lessons: lessonRows.map((row) => row.lesson),
+		links,
+	};
 }
 
 const MATERIAL_ID_CHUNK = 50;

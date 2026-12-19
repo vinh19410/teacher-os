@@ -8,6 +8,7 @@ import type {
 	ClassAssignmentTargetScope,
 	ClassStatus,
 	ClassType,
+	DuplicateSyllabusInput,
 	InvoicePaymentCreate,
 	StudentCreateInput,
 	SyllabusModuleContent,
@@ -264,6 +265,12 @@ export type KernelAction =
 			 * không thể chọn template này nữa. */
 			type: "delete-syllabus";
 			syllabusId: string;
+	  }
+	| {
+			/** Nhân bản một syllabus template thành template độc lập mới (Gap-3). */
+			type: "duplicate-syllabus";
+			syllabusId: string;
+			payload: DuplicateSyllabusInput;
 	  }
 	| {
 			type: "add-module";

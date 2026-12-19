@@ -331,6 +331,25 @@ export function kernelCommand(action: KernelAction): KernelRequest {
 				path: `/api/syllabus-templates/${action.syllabusId}/remove`,
 				body: {},
 			};
+		case "duplicate-syllabus":
+			return {
+				path: `/api/syllabus-templates/${encodeURIComponent(action.syllabusId)}/duplicate`,
+				body: {
+					name: action.payload.name,
+					...(action.payload.type !== undefined
+						? { type: action.payload.type }
+						: {}),
+					...(action.payload.level !== undefined
+						? { level: action.payload.level }
+						: {}),
+					...(action.payload.skills !== undefined
+						? { skills: action.payload.skills }
+						: {}),
+					...(action.payload.description !== undefined
+						? { description: action.payload.description }
+						: {}),
+				},
+			};
 		case "reorder-modules":
 			return {
 				path: `${curriculumBase(action.target)}/modules/reorder`,

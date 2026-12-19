@@ -63,13 +63,20 @@ async function setupOverwriteTestApp(opts?: { zoom?: MockZoomRecorder }) {
 	await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
 	const baseDb = libsql as unknown as Db;
 
+	const isWriteBatch = (stmts: readonly unknown[]) =>
+		stmts.some((stmt) => {
+			const sqlText =
+				(stmt as { toSQL?: () => { sql: string } })?.toSQL?.().sql ?? "";
+			return !/^\s*select\b/i.test(sqlText);
+		});
+
 	let batchInterceptor: (() => Promise<boolean | undefined>) | null = null;
 	const db = new Proxy(baseDb as unknown as object, {
 		get(target, prop, receiver) {
 			if (prop === "batch") {
 				return async (stmts: unknown[]) => {
 					const hook = batchInterceptor;
-					if (hook) {
+					if (hook && isWriteBatch(stmts)) {
 						batchInterceptor = null;
 						const keep = await hook();
 						if (keep === false) {

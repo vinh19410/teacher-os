@@ -205,6 +205,15 @@ export const IELTS_SKILLS = [
 	"Listening",
 ] as const;
 
+export const classTypeSchema = z.enum(CLASS_TYPES);
+
+export const syllabusSkillsSchema = z
+	.array(z.enum(IELTS_SKILLS))
+	.max(IELTS_SKILLS.length)
+	.refine((skills) => new Set(skills).size === skills.length, {
+		message: "Kỹ năng không được trùng lặp",
+	});
+
 /** Strict HH:MM (00:00–23:59) — shared by the contract and web parsing. */
 export const TIME_REGEX = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -491,13 +500,9 @@ export type SyllabusModuleContent = z.infer<typeof syllabusModuleContentSchema>;
 export const syllabusCreateSchema = z
 	.object({
 		name: z.string().min(1),
-		type: z.enum(CLASS_TYPES).default("ielts"),
+		type: classTypeSchema.default("ielts"),
 		level: z.string().default(""),
-		skills: z
-			.array(z.enum(IELTS_SKILLS))
-			.max(IELTS_SKILLS.length)
-			.refine((skills) => new Set(skills).size === skills.length)
-			.default([]),
+		skills: syllabusSkillsSchema.default([]),
 		description: z.string().default(""),
 		totalLessons: z.number().int().min(0).default(0),
 		modules: z.array(syllabusModuleContentSchema).optional(),
@@ -531,6 +536,110 @@ export const syllabusCreateSchema = z
 		}
 	});
 export type SyllabusCreate = z.infer<typeof syllabusCreateSchema>;
+
+export const SYLLABUS_NAME_MAX_LENGTH = 500;
+export const SYLLABUS_LEVEL_MAX_LENGTH = 120;
+export const SYLLABUS_DESCRIPTION_MAX_LENGTH = 10_000;
+export const SYLLABUS_DUPLICATE_SUFFIX = " (Bản sao)";
+
+/**
+ * Tạo tên gợi ý `${sourceName} (Bản sao)` cắt an toàn trong giới hạn 500 ký tự UTF-16,
+ * không cắt đôi cặp surrogate (emoji) và không để đuôi khoảng trắng thừa.
+ */
+export function buildDuplicateSyllabusName(sourceName: string): string {
+	const base = sourceName.trim();
+	if (base.length === 0) {
+		return `Giáo trình${SYLLABUS_DUPLICATE_SUFFIX}`;
+	}
+	const maxBaseLength =
+		SYLLABUS_NAME_MAX_LENGTH - SYLLABUS_DUPLICATE_SUFFIX.length;
+	if (base.length <= maxBaseLength) {
+		return `${base}${SYLLABUS_DUPLICATE_SUFFIX}`;
+	}
+	let acc = "";
+	for (const ch of base) {
+		if (acc.length + ch.length > maxBaseLength) {
+			break;
+		}
+		acc += ch;
+	}
+	const prefix = acc.trimEnd();
+	if (prefix.length === 0) {
+		return `Giáo trình${SYLLABUS_DUPLICATE_SUFFIX}`;
+	}
+	return `${prefix}${SYLLABUS_DUPLICATE_SUFFIX}`;
+}
+
+/**
+ * Nhân bản một syllabus template thành template độc lập mới (Gap-3).
+ * `name` bắt buộc; `type`, `level`, `skills`, `description` là tùy chọn
+ * (vắng mặt = kế thừa từ template gốc, có mặt = ghi đè trên bản sao).
+ */
+export const duplicateSyllabusSchema = z
+	.object({
+		name: z
+			.string()
+			.trim()
+			.min(1, "Vui lòng nhập tên syllabus")
+			.max(
+				SYLLABUS_NAME_MAX_LENGTH,
+				`Tên syllabus tối đa ${SYLLABUS_NAME_MAX_LENGTH} ký tự`,
+			),
+		type: classTypeSchema.optional(),
+		level: z
+			.string()
+			.trim()
+			.max(
+				SYLLABUS_LEVEL_MAX_LENGTH,
+				`Trình độ tối đa ${SYLLABUS_LEVEL_MAX_LENGTH} ký tự`,
+			)
+			.optional(),
+		skills: syllabusSkillsSchema.optional(),
+		description: z
+			.string()
+			.trim()
+			.max(
+				SYLLABUS_DESCRIPTION_MAX_LENGTH,
+				`Mô tả tối đa ${SYLLABUS_DESCRIPTION_MAX_LENGTH} ký tự`,
+			)
+			.optional(),
+	})
+	.strict()
+	.superRefine((input, ctx) => {
+		if (
+			input.type === "ielts" &&
+			input.skills !== undefined &&
+			input.skills.length === 0
+		) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["skills"],
+				message: "Syllabus IELTS cần ít nhất một kỹ năng",
+			});
+		}
+		if (
+			input.type === "communication" &&
+			input.skills !== undefined &&
+			input.skills.length > 0
+		) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["skills"],
+				message: "Syllabus Giao tiếp không chọn kỹ năng",
+			});
+		}
+	});
+export type DuplicateSyllabusInput = z.infer<typeof duplicateSyllabusSchema>;
+
+export const duplicateSyllabusResponseSchema = z
+	.object({
+		ok: z.literal(true),
+		id: z.string().min(1),
+	})
+	.strict();
+export type DuplicateSyllabusResponse = z.infer<
+	typeof duplicateSyllabusResponseSchema
+>;
 
 export const moduleUpsertSchema = z.object({
 	title: z.string().min(1),
