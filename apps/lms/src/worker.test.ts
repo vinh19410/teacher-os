@@ -281,7 +281,7 @@ describe("apps/lms worker fetch handler", () => {
 		expect(await missingAsset.text()).toBe("Not Found");
 	});
 
-	it("serves valid /teacher routes with teacher shell, no frame-src, and microphone=()", async () => {
+	it("serves valid /teacher routes with teacher shell, no frame-src, and microphone=(self)", async () => {
 		const env = createMockEnv();
 		for (const path of [
 			"/teacher",
@@ -289,6 +289,7 @@ describe("apps/lms worker fetch handler", () => {
 			"/teacher/dashboard",
 			"/teacher/changelog",
 			"/teacher/classes/c-123",
+			"/teacher/grading/att-1",
 			"/teacher/assignments/tests/t-9",
 			"/teacher/assignments/packs/p-4",
 			"/teacher/tuition/inv-1",
@@ -303,7 +304,7 @@ describe("apps/lms worker fetch handler", () => {
 			expect(res.status, path).toBe(200);
 			expect(await res.text()).toBe(TEACHER_SHELL);
 			expect(res.headers.get("permissions-policy")).toBe(
-				"camera=(), microphone=(), geolocation=(), browsing-topics=()",
+				"camera=(), microphone=(self), geolocation=(), browsing-topics=()",
 			);
 			const csp = res.headers.get("content-security-policy") ?? "";
 			expect(csp).not.toContain("frame-src");
@@ -431,6 +432,9 @@ describe("apps/lms worker fetch handler", () => {
 			);
 			expect(res.headers.get("referrer-policy")).toBe(
 				"strict-origin-when-cross-origin",
+			);
+			expect(res.headers.get("permissions-policy"), path).toBe(
+				"camera=(), microphone=(), geolocation=(), browsing-topics=()",
 			);
 			expect(res.headers.get("content-security-policy")).toContain(
 				"form-action 'self' https://accounts.google.com",
