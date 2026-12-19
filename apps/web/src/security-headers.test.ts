@@ -90,6 +90,9 @@ describe("applySecurityHeaders (issue #203)", () => {
 			"max-age=31536000; includeSubDomains",
 		);
 		expect(headers.get("x-frame-options")).toBe("DENY");
+		expect(headers.get("permissions-policy")).toBe(
+			"camera=(), microphone=(self), geolocation=(), browsing-topics=()",
+		);
 	});
 
 	it("keeps the full CSP for real hosts", () => {
@@ -106,6 +109,16 @@ describe("applySecurityHeaders (issue #203)", () => {
 		// pdfjs nạp PDF xem trước từ blob URL bằng fetch → cần connect-src blob:.
 		expect(headers.get("content-security-policy")).toContain(
 			"connect-src 'self' blob: https:",
+		);
+	});
+
+	it("allows microphone=(self) in Permissions-Policy for teacher portal", () => {
+		const headers = applySecurityHeaders(
+			new Request("https://app.teacheros.io.vn/grading/att-1"),
+			new Headers({ "Content-Type": "text/html" }),
+		);
+		expect(headers.get("permissions-policy")).toBe(
+			"camera=(), microphone=(self), geolocation=(), browsing-topics=()",
 		);
 	});
 });
