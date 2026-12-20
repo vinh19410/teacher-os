@@ -5,6 +5,7 @@ import {
 	type KernelSessionMeetingRow,
 	RECORDING_RETENTION_DAYS,
 } from "@teacher-os/api/contracts";
+import { WEEKLY_LESSON_DEFAULT_SLUG } from "@teacher-os/api/message-template-contracts";
 import { RecordingPlayerModal } from "@teacher-os/ui/components/recording-player-modal";
 import {
 	Check,
@@ -160,6 +161,7 @@ export function ClassSessionsSection({
 	const [templateSessionDateISO, setTemplateSessionDateISO] = useState<
 		string | null
 	>(null);
+	const [weeklyTemplateOpen, setWeeklyTemplateOpen] = useState(false);
 	const [recordingPlayer, setRecordingPlayer] = useState<{
 		dateISO: string;
 		title: string;
@@ -195,6 +197,7 @@ export function ClassSessionsSection({
 			prevClassIdRef.current = cls.id;
 			clearCopyFeedbackRef.current();
 			setTemplateSessionDateISO(null);
+			setWeeklyTemplateOpen(false);
 		}
 	}, [cls.id]);
 
@@ -389,6 +392,30 @@ export function ClassSessionsSection({
 	const showSliceBookBtn =
 		canWriteMaterials && supportsMaterials && sliceableSessions.length > 0;
 
+	const weeklyEligibleSessions = supportsMaterials
+		? sessions.filter((s) => {
+				const st = sessionStatus(s);
+				const shifted =
+					s.rows.length === 0 &&
+					makeupDateForShift({ holidayShifts }, cls.id, s.dateISO) !== null;
+				const allShiftedAbsent =
+					s.rows.length > 0 &&
+					s.rows.every(
+						(r) => r.status === "absent" && r.attendance === "excused_shift",
+					);
+				return (
+					st !== "holiday" &&
+					st !== "cancelled" &&
+					!shifted &&
+					!allShiftedAbsent &&
+					s.index > 0 &&
+					buildStudentClassSessionUrl(cls.id, s.dateISO) !== null
+				);
+			})
+		: [];
+	const showWeeklyTemplateBtn =
+		supportsMaterials && weeklyEligibleSessions.length > 0;
+
 	const meetingByDate = new Map(
 		sessionMeetings.filter((m) => m.classId === cls.id).map((m) => [m.date, m]),
 	);
@@ -469,12 +496,30 @@ export function ClassSessionsSection({
 	return (
 		<>
 			<Section
-				className="max-sm:[&>div:first-child]:flex-wrap"
+				className="[&>div:first-child]:flex-wrap [&>div:first-child]:gap-y-2.5"
 				title="Buổi học"
 				count={sessions.length}
 				action={
-					showAddSessionBtn || hasMissingZoom || showSliceBookBtn ? (
+					showWeeklyTemplateBtn ||
+					showAddSessionBtn ||
+					hasMissingZoom ||
+					showSliceBookBtn ? (
 						<div className="flex flex-wrap items-center gap-2">
+							{showWeeklyTemplateBtn && (
+								<Button
+									type="button"
+									variant="outline"
+									size="sm"
+									data-testid="class-weekly-template-open-btn"
+									aria-label={`Soạn tin lịch tuần cho lớp ${cls.name}`}
+									title="Soạn tin nhắn lịch học, link bài giảng và từ vựng cho cả tuần"
+									onKeyDown={stopActionKeyPropagation}
+									onClick={() => setWeeklyTemplateOpen(true)}
+								>
+									<MessageSquareText aria-hidden="true" className="size-3.5" />
+									Soạn tin lịch tuần
+								</Button>
+							)}
 							{showSliceBookBtn && (
 								<Button
 									type="button"
@@ -1051,6 +1096,39 @@ export function ClassSessionsSection({
 					expiresAt={recordingPlayer.expiresAt}
 				/>
 			)}
+			{weeklyTemplateOpen &&
+				(() => {
+					const activeStudentIds = enrollments
+						.filter((enr) => enr.classId === cls.id && enr.status === "active")
+						.map((enr) => enr.studentId);
+					const targetIds = [
+						...new Set(
+							activeStudentIds.length > 0 ? activeStudentIds : cls.studentIds,
+						),
+					];
+					const weeklyClassStudents = targetIds
+						.map((sid) => studentById(sid))
+						.filter((st): st is Student => Boolean(st))
+						.map((st) => ({
+							id: st.id,
+							name: st.name,
+							phone: st.phone,
+							zalo: st.zalo,
+						}));
+					return (
+						<TemplateComposerModal
+							open
+							onClose={() => setWeeklyTemplateOpen(false)}
+							initialCategory="daily_lesson"
+							lockedCategory="daily_lesson"
+							initialDefaultSlug={WEEKLY_LESSON_DEFAULT_SLUG}
+							initialClassId={cls.id}
+							lockedClass
+							initialStudentId={undefined}
+							classStudents={weeklyClassStudents}
+						/>
+					);
+				})()}
 			{templateSessionDateISO !== null &&
 				(() => {
 					const targetSession = sessions.find(

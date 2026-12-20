@@ -10,6 +10,7 @@ import {
 	type MessageTemplateCreateInput,
 	type MessageTemplateDto,
 	renderMessageTemplate,
+	WEEKLY_TEMPLATE_VARIABLE_KEYS,
 } from "@teacher-os/api/message-template-contracts";
 import { Sparkles } from "lucide-react";
 import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
@@ -96,6 +97,17 @@ export function TemplateEditorModal({
 		() => getVariablesForCategory(category),
 		[category],
 	);
+	const groupedDailyVariables = useMemo(() => {
+		if (category !== "daily_lesson") return null;
+		const weeklySet = new Set<string>(WEEKLY_TEMPLATE_VARIABLE_KEYS);
+		return {
+			common: variables.filter((v) => v.categories.includes("all")),
+			session: variables.filter(
+				(v) => !v.categories.includes("all") && !weeklySet.has(v.key),
+			),
+			week: variables.filter((v) => weeklySet.has(v.key)),
+		};
+	}, [category, variables]);
 	const samplePreview = useMemo(() => {
 		if (!body.trim()) return "";
 		return renderMessageTemplate(body, buildSampleTemplateValues(category))
@@ -252,23 +264,113 @@ export function TemplateEditorModal({
 					</div>
 					<fieldset
 						aria-label="Biến chèn nhanh"
-						className="m-0 flex min-w-0 flex-wrap gap-1.5 rounded-lg border border-border bg-muted/40 p-2.5"
+						className="m-0 flex min-w-0 flex-col gap-2.5 rounded-lg border border-border bg-muted/40 p-2.5"
 					>
-						{variables.map((v) => (
-							<button
-								key={v.key}
-								type="button"
-								disabled={pending}
-								data-testid={`template-var-chip-${v.key}`}
-								onClick={() => insertTokenAtCursor(v.token)}
-								className="inline-flex items-center gap-1 rounded-md border border-input bg-background px-2 py-1 text-xs transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50"
-							>
-								<span className="font-medium text-foreground">{v.label}</span>
-								<code className="font-mono text-[11px] text-muted-foreground">
-									{v.token}
-								</code>
-							</button>
-						))}
+						{groupedDailyVariables ? (
+							<>
+								<div
+									data-testid="template-var-group-common"
+									className="flex min-w-0 flex-col gap-1.5"
+								>
+									<span className="font-medium text-[11px] text-muted-foreground">
+										Thông tin chung
+									</span>
+									<div className="flex min-w-0 flex-wrap gap-1.5">
+										{groupedDailyVariables.common.map((v) => (
+											<button
+												key={v.key}
+												type="button"
+												disabled={pending}
+												data-testid={`template-var-chip-${v.key}`}
+												onClick={() => insertTokenAtCursor(v.token)}
+												className="inline-flex max-w-full flex-wrap items-center gap-x-1 gap-y-0.5 rounded-md border border-input bg-background px-2 py-1 text-left text-xs transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50"
+											>
+												<span className="font-medium text-foreground">
+													{v.label}
+												</span>
+												<code className="break-all font-mono text-[11px] text-muted-foreground">
+													{v.token}
+												</code>
+											</button>
+										))}
+									</div>
+								</div>
+								<div
+									data-testid="template-var-group-session"
+									className="flex min-w-0 flex-col gap-1.5"
+								>
+									<span className="font-medium text-[11px] text-muted-foreground">
+										Theo từng buổi học
+									</span>
+									<div className="flex min-w-0 flex-wrap gap-1.5">
+										{groupedDailyVariables.session.map((v) => (
+											<button
+												key={v.key}
+												type="button"
+												disabled={pending}
+												data-testid={`template-var-chip-${v.key}`}
+												onClick={() => insertTokenAtCursor(v.token)}
+												className="inline-flex max-w-full flex-wrap items-center gap-x-1 gap-y-0.5 rounded-md border border-input bg-background px-2 py-1 text-left text-xs transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50"
+											>
+												<span className="font-medium text-foreground">
+													{v.label}
+												</span>
+												<code className="break-all font-mono text-[11px] text-muted-foreground">
+													{v.token}
+												</code>
+											</button>
+										))}
+									</div>
+								</div>
+								<div
+									data-testid="template-var-group-week"
+									className="flex min-w-0 flex-col gap-1.5"
+								>
+									<span className="font-medium text-[11px] text-muted-foreground">
+										Theo tuần học
+									</span>
+									<div className="flex min-w-0 flex-wrap gap-1.5">
+										{groupedDailyVariables.week.map((v) => (
+											<button
+												key={v.key}
+												type="button"
+												disabled={pending}
+												data-testid={`template-var-chip-${v.key}`}
+												onClick={() => insertTokenAtCursor(v.token)}
+												className="inline-flex max-w-full flex-wrap items-center gap-x-1 gap-y-0.5 rounded-md border border-input bg-background px-2 py-1 text-left text-xs transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50"
+											>
+												<span className="font-medium text-foreground">
+													{v.label}
+												</span>
+												<code className="break-all font-mono text-[11px] text-muted-foreground">
+													{v.token}
+												</code>
+											</button>
+										))}
+									</div>
+								</div>
+							</>
+						) : (
+							<div className="flex min-w-0 flex-wrap gap-1.5">
+								{variables.map((v) => (
+									<button
+										key={v.key}
+										type="button"
+										disabled={pending}
+										data-testid={`template-var-chip-${v.key}`}
+										onClick={() => insertTokenAtCursor(v.token)}
+										className="inline-flex max-w-full flex-wrap items-center gap-x-1 gap-y-0.5 rounded-md border border-input bg-background px-2 py-1 text-left text-xs transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50"
+									>
+										<span className="font-medium text-foreground">
+											{v.label}
+										</span>
+										<code className="break-all font-mono text-[11px] text-muted-foreground">
+											{v.token}
+										</code>
+									</button>
+								))}
+							</div>
+						)}
 					</fieldset>
 				</div>
 
@@ -295,13 +397,16 @@ export function TemplateEditorModal({
 					/>
 				</Field>
 
-				<div className="rounded-lg border border-border bg-muted/40 p-3.5">
+				<div
+					data-testid="template-editor-sample-preview"
+					className="min-w-0 rounded-lg border border-border bg-muted/40 p-3.5"
+				>
 					<div className="mb-1.5 flex items-center gap-1.5 font-medium text-muted-foreground text-xs">
 						<Sparkles aria-hidden="true" className="size-3.5" />
 						<span>Xem trước với dữ liệu ví dụ</span>
 					</div>
 					{samplePreview ? (
-						<pre className="whitespace-pre-wrap break-words font-sans text-foreground text-sm leading-relaxed">
+						<pre className="whitespace-pre-wrap font-sans text-foreground text-sm leading-relaxed [overflow-wrap:anywhere]">
 							{samplePreview}
 						</pre>
 					) : (

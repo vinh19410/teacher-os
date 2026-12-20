@@ -19,6 +19,7 @@ import {
 	classRow,
 	enrollmentRow,
 	invoiceRow,
+	lessonRow,
 	renderWithKernel,
 	snapshotFixture,
 	startKernelServer,
@@ -144,7 +145,7 @@ describe("validateTemplatesSearch", () => {
 });
 
 describe("TemplatesWorkspace (/templates)", () => {
-	it("renders all 9 seeded templates, filters by category chip and debounced 300ms search", async () => {
+	it("renders all 10 seeded templates, filters by category chip and debounced 300ms search", async () => {
 		const templates = seedTemplates();
 		startKernelServer(snapshotFixture(), (req) => {
 			if (req.method === "GET" && req.path === "/api/message-templates") {
@@ -159,6 +160,7 @@ describe("TemplatesWorkspace (/templates)", () => {
 		expect(
 			screen.getByText("Tổng kết bài học & bài tập sau buổi"),
 		).toBeTruthy();
+		expect(screen.getByText("Gửi lịch học & bài giảng cả tuần")).toBeTruthy();
 
 		// Click category chip -> updates search param via navigate
 		fireEvent.click(screen.getByRole("button", { name: "Xin feedback" }));
@@ -556,5 +558,190 @@ describe("TemplatesWorkspace (/templates)", () => {
 			expect(preview.value).toContain("2.200.000đ");
 			expect(preview.value).not.toContain("4.500.000đ");
 		});
+	});
+
+	it("autofills weekly template opened from /templates after picking a class and supports manual edit reset", async () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(new Date("2026-12-20T03:00:00Z"));
+
+		const templates = seedTemplates();
+		const weeklyTpl = templates.find(
+			(t) => t.defaultSlug === "daily-lesson-weekly-prep",
+		);
+		expect(weeklyTpl).toBeDefined();
+
+		startKernelServer(
+			snapshotFixture({
+				students: [studentRow({ id: "st-vy", name: "Vy" })],
+				classes: [
+					classRow({
+						id: "cls-vy",
+						name: "[IB] Vy 1-1",
+						schedule: '{"days":[0,2],"start":"19:00","end":"20:30"}',
+						startDate: "2026-12-21",
+						sessionsTotal: 2,
+					}),
+				],
+				enrollments: [
+					enrollmentRow({
+						id: "en-vy",
+						classId: "cls-vy",
+						studentId: "st-vy",
+					}),
+				],
+				lessons: [
+					lessonRow({
+						id: "l-20",
+						classId: "cls-vy",
+						enrollmentId: "en-vy",
+						day: 1,
+						date: "2026-12-21",
+						time: "19:00",
+						dur: 90,
+					}),
+					lessonRow({
+						id: "l-21",
+						classId: "cls-vy",
+						enrollmentId: "en-vy",
+						day: 3,
+						date: "2026-12-23",
+						time: "19:00",
+						dur: 90,
+					}),
+				],
+				vocabGroups: [
+					{
+						id: "grp-w7",
+						name: "WEEK 7",
+						createdAt: "2026-12-01T00:00:00.000Z",
+						updatedAt: "2026-12-01T00:00:00.000Z",
+					},
+				],
+				vocabDecks: [
+					{
+						id: "dk-1",
+						classId: "cls-vy",
+						groupId: "grp-w7",
+						title: "Lesson 1",
+						lessonNumber: 1,
+						lang: "en",
+						wordCount: 15,
+						createdAt: "2026-12-01T00:00:00.000Z",
+						sourceLibraryDeckId: null,
+					},
+				],
+			}),
+			(req) => {
+				if (req.method === "GET" && req.path === "/api/message-templates") {
+					return { status: 200, body: listPayload(templates) };
+				}
+				return undefined;
+			},
+		);
+
+		renderWithKernel(<TemplatesWorkspace />);
+		await screen.findByText("Gửi lịch học & bài giảng cả tuần");
+		fireEvent.click(screen.getByTestId(`template-use-btn-${weeklyTpl?.id}`));
+
+		const dialog = await screen.findByRole("dialog", {
+			name: "Soạn tin từ mẫu",
+		});
+		const weekSelect = within(dialog).getByTestId(
+			"composer-week-select",
+		) as HTMLSelectElement;
+		const vocabSelect = within(dialog).getByTestId(
+			"composer-vocab-group-select",
+		) as HTMLSelectElement;
+		expect(weekSelect.disabled).toBe(true);
+		expect(vocabSelect.disabled).toBe(true);
+		expect(
+			within(dialog).getByTestId("template-composer-missing-vars"),
+		).toBeTruthy();
+
+		fireEvent.change(within(dialog).getByTestId("composer-class-select"), {
+			target: { value: "cls-vy" },
+		});
+
+		await waitFor(() => {
+			expect(weekSelect.disabled).toBe(false);
+			expect(vocabSelect.disabled).toBe(false);
+			const preview = within(dialog).getByTestId(
+				"template-composer-preview",
+			) as HTMLTextAreaElement;
+			expect(preview.value).toContain(
+				"Chào các bạn, lớp [IB] Vy 1-1 có lịch học lúc 19:00–20:30 (T2+T4) nhé ạ ⏰",
+			);
+			expect(preview.value).toContain(
+				"/student/classes/cls-vy/sessions/2026-12-21",
+			);
+			expect(preview.value).toContain(
+				"/student/classes/cls-vy/sessions/2026-12-23",
+			);
+			expect(preview.value).toContain(
+				"/student/practice/vocabulary/groups/grp-w7",
+			);
+		});
+		expect(
+			within(dialog).getByTestId("composer-vocab-auto-status").textContent,
+		).toContain("WEEK 7");
+		expect(
+			within(dialog).queryByTestId("template-composer-missing-vars"),
+		).toBeNull();
+
+		const preview = within(dialog).getByTestId(
+			"template-composer-preview",
+		) as HTMLTextAreaElement;
+		const autoText = preview.value;
+		fireEvent.change(preview, { target: { value: "Đã sửa tay" } });
+		const resetBtn = within(dialog).getByTestId(
+			"template-composer-reset-draft-btn",
+		);
+		fireEvent.click(resetBtn);
+		expect(preview.value).toBe(autoText);
+	});
+
+	it("groups daily_lesson variable chips into common, session, and week clusters inside TemplateEditorModal", async () => {
+		const templates = seedTemplates();
+		startKernelServer(snapshotFixture(), (req) => {
+			if (req.method === "GET" && req.path === "/api/message-templates") {
+				return { status: 200, body: listPayload(templates) };
+			}
+			return undefined;
+		});
+
+		renderWithKernel(<TemplatesWorkspace />);
+		await screen.findByText("Gửi lịch học & bài giảng cả tuần");
+
+		fireEvent.click(screen.getByTestId("templates-create-btn"));
+		const editor = await screen.findByRole("dialog", {
+			name: "Tạo mẫu tin nhắn",
+		});
+		fireEvent.change(within(editor).getByTestId("template-editor-category"), {
+			target: { value: "daily_lesson" },
+		});
+
+		const commonGroup = within(editor).getByTestId("template-var-group-common");
+		const sessionGroup = within(editor).getByTestId(
+			"template-var-group-session",
+		);
+		const weekGroup = within(editor).getByTestId("template-var-group-week");
+
+		expect(within(commonGroup).getAllByRole("button")).toHaveLength(4);
+		expect(within(sessionGroup).getAllByRole("button")).toHaveLength(7);
+		expect(within(weekGroup).getAllByRole("button")).toHaveLength(4);
+
+		fireEvent.click(
+			within(weekGroup).getByTestId("template-var-chip-week_schedule"),
+		);
+		expect(
+			(
+				within(editor).getByTestId(
+					"template-editor-body",
+				) as HTMLTextAreaElement
+			).value,
+		).toBe("{{week_schedule}}");
+		expect(
+			within(editor).getByTestId("template-editor-sample-preview").textContent,
+		).toContain("19:00–20:30 (T2+T4)");
 	});
 });
