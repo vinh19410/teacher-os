@@ -356,6 +356,7 @@ export async function runSyncClassSessionsCli(
 				args.d1Stage === "staging"
 					? env.STAGING_D1_DATABASE_ID
 					: (env.PROD_D1_DATABASE_ID ?? env.D1_DATABASE_ID);
+			pushSecret(secrets, explicitDbId);
 			const dbInfo = await resolveVocabD1Database({
 				stage: args.d1Stage,
 				accountId: cfAccountId,
@@ -433,6 +434,7 @@ export async function runSyncClassSessionsCli(
 			pushSecret(secrets, audit.classInfo.syllabusId);
 			if (audit.syllabus) {
 				pushSecret(secrets, audit.syllabus.id);
+				pushSecret(secrets, audit.syllabus.name);
 				pushSecret(secrets, audit.syllabus.sourceTemplateId);
 			}
 			for (const mod of audit.modules) pushSecret(secrets, mod.id);
@@ -452,8 +454,15 @@ export async function runSyncClassSessionsCli(
 				pushSecret(secrets, m.id);
 				pushSecret(secrets, m.joinUrl);
 				pushSecret(secrets, m.zoomMeetingId);
+				pushSecret(secrets, m.zoomAccountId);
+				pushSecret(secrets, m.recordingPassword);
 				pushSecret(secrets, m.recordingUrl);
 				pushSecret(secrets, m.recordingStorageKey);
+				pushSecret(secrets, m.recordingZoomMeetingUuid);
+			}
+			for (const h of audit.applicableHolidays) {
+				pushSecret(secrets, h.id);
+				pushSecret(secrets, h.name);
 			}
 			for (const sh of audit.holidaySessionShifts) pushSecret(secrets, sh.id);
 			for (const c of audit.holidaySessionCancels) pushSecret(secrets, c.id);

@@ -25,6 +25,8 @@ import {
 	createLibsqlVocabPromoteRunner,
 	formatClassSessionsAuditReport,
 	formatSyncClassSessionsPlanPreview,
+	formatSyncClassSessionsRollbackSql,
+	type SyncClassSessionsSqlRunner,
 	verifySyncedClassSessions,
 } from "./sync-class-sessions";
 
@@ -64,6 +66,59 @@ function splitRollbackSql(sqlText: string): string[] {
 				.trim(),
 		)
 		.filter((stmt) => stmt.length > 0);
+}
+
+interface StrictRunnerStats {
+	queriesExecuted: number;
+	statementsExecuted: number;
+	maxBindParamsSeen: number;
+}
+
+function createStrictD1LikeRunner(
+	client: ReturnType<typeof createClient>,
+	hooks?: {
+		beforeQueryRows?: (sql: string, params?: unknown[]) => Promise<void> | void;
+	},
+): SyncClassSessionsSqlRunner & { stats: StrictRunnerStats } {
+	const base = createLibsqlVocabPromoteRunner(client);
+	const stats: StrictRunnerStats = {
+		queriesExecuted: 0,
+		statementsExecuted: 0,
+		maxBindParamsSeen: 0,
+	};
+	const assertStrict = (sql: string, params?: unknown[]) => {
+		const argsCount = params?.length ?? 0;
+		const placeholders = sql.match(/\?/g)?.length ?? 0;
+		if (placeholders !== argsCount) {
+			throw new Error(
+				`Strict D1 runner bind mismatch: placeholders=${placeholders}, args=${argsCount}, sql=${sql}`,
+			);
+		}
+		if (argsCount > 100) {
+			throw new Error(
+				`Strict D1 runner bind cap exceeded: args=${argsCount} > 100, sql=${sql}`,
+			);
+		}
+		if (argsCount > stats.maxBindParamsSeen) {
+			stats.maxBindParamsSeen = argsCount;
+		}
+	};
+	return {
+		stats,
+		async queryRows(sql: string, params?: unknown[]) {
+			assertStrict(sql, params);
+			await hooks?.beforeQueryRows?.(sql, params);
+			stats.queriesExecuted += 1;
+			return base.queryRows(sql, params);
+		},
+		async run(statements) {
+			for (const stmt of statements) {
+				assertStrict(stmt.sql, stmt.args);
+				stats.statementsExecuted += 1;
+			}
+			return base.run(statements);
+		},
+	};
 }
 
 describe("sync-class-sessions pipeline", () => {
@@ -461,7 +516,7 @@ describe("sync-class-sessions pipeline", () => {
 		const { client, db } = await openMigratedDb(join(dir, "guards.sqlite"));
 		try {
 			await seedOrgAndUsers(db);
-			const runner = createLibsqlVocabPromoteRunner(client);
+			const runner = createStrictD1LikeRunner(client);
 
 			// 1. Missing syllabus copy
 			await db.insert(schema.classTable).values({
@@ -830,7 +885,7 @@ describe("sync-class-sessions pipeline", () => {
 				},
 			]);
 
-			const runner = createLibsqlVocabPromoteRunner(client);
+			const runner = createStrictD1LikeRunner(client);
 			const before = await auditClassSessions(runner, {
 				targetOrgId: "org-sync-1",
 				classId,
@@ -1270,7 +1325,7 @@ describe("sync-class-sessions pipeline", () => {
 				},
 			]);
 
-			const runner = createLibsqlVocabPromoteRunner(client);
+			const runner = createStrictD1LikeRunner(client);
 			const before = await auditClassSessions(runner, {
 				targetOrgId: "org-sync-1",
 				classId,
@@ -1424,7 +1479,7 @@ describe("sync-class-sessions pipeline", () => {
 				makeupDate: "2026-12-18",
 			});
 
-			const runner = createLibsqlVocabPromoteRunner(client);
+			const runner = createStrictD1LikeRunner(client);
 			// M=1 cannot fit protected 2026-12-18 (absence makeup) -- Wait: d07 is non-teaching because only enr1 is absent+excused_shift.
 			// So teaching dates = d14 (trimmable), d16 (trimmable), d18 (protected by attendance_absence_shift).
 			// With M=1, d18 is kept and d14/d16 are trimmed!
@@ -1605,7 +1660,7 @@ describe("sync-class-sessions pipeline", () => {
 				},
 			]);
 
-			const runner = createLibsqlVocabPromoteRunner(client);
+			const runner = createStrictD1LikeRunner(client);
 
 			// 1ms BEFORE 20:00 VN on 2026-12-09 -> still future
 			const auditBeforeEnd = await auditClassSessions(runner, {
@@ -1721,6 +1776,1137 @@ describe("sync-class-sessions pipeline", () => {
 			await applySyncClassSessionsPlan(runner, freshPlan);
 			const verifyRes = await verifySyncedClassSessions(runner, freshPlan);
 			expect(verifyRes.ok).toBe(true);
+		} finally {
+			client.close();
+		}
+	});
+
+	it("enforces D1 bind parity and <=100 cap on >70-row chunked trim/expand and supports idempotent rollback replay", async () => {
+		const dir = makeTempDir();
+		const { client, db } = await openMigratedDb(join(dir, "chunking.sqlite"));
+		try {
+			const { classId, copyId } = await seedBaseClass(db, {
+				sessionsTotal: 30,
+				copyLessonCount: 2,
+				copyStatuses: ["upcoming", "upcoming"],
+			});
+
+			await db.insert(schema.student).values({
+				id: "stu-sync-3",
+				orgId: "org-sync-1",
+				name: "Eve Student",
+			});
+			await db.insert(schema.enrollment).values({
+				id: "enr-active-3",
+				orgId: "org-sync-1",
+				classId,
+				studentId: "stu-sync-3",
+				status: "active",
+				createdAt: new Date(2_500),
+			});
+			await db.insert(schema.sessionPackage).values({
+				id: "pkg-active-3",
+				orgId: "org-sync-1",
+				studentId: "stu-sync-3",
+				enrollmentId: "enr-active-3",
+				total: 99,
+				price: 1_000_000,
+			});
+
+			// Build 30 MWF teaching dates starting 2026-12-07 (90 lesson rows across 3 active enrollments)
+			const mwfDates: string[] = [];
+			let cursor = new Date("2026-12-07T00:00:00Z");
+			while (mwfDates.length < 30) {
+				const dow = cursor.getUTCDay();
+				if (dow === 1 || dow === 3 || dow === 5) {
+					mwfDates.push(cursor.toISOString().slice(0, 10));
+				}
+				cursor = new Date(cursor.getTime() + 86_400_000);
+			}
+
+			const activeEnrIds = ["enr-active-1", "enr-active-2", "enr-active-3"];
+			const lessonRows: Array<typeof schema.lesson.$inferInsert> = [];
+			for (const [dIdx, date] of mwfDates.entries()) {
+				const dow = new Date(`${date}T00:00:00Z`).getUTCDay();
+				for (const [eIdx, enrId] of activeEnrIds.entries()) {
+					lessonRows.push({
+						id: `chk-${String(dIdx + 1).padStart(2, "0")}-e${eIdx + 1}`,
+						orgId: "org-sync-1",
+						classId,
+						enrollmentId: enrId,
+						day: dow === 0 ? 7 : dow,
+						time: "19:00",
+						dur: 60,
+						date,
+						status: dIdx === 0 ? "completed" : "upcoming",
+					});
+				}
+			}
+			await db.insert(schema.lesson).values(lessonRows);
+
+			const runner = createStrictD1LikeRunner(client);
+			const before = await auditClassSessions(runner, {
+				targetOrgId: "org-sync-1",
+				classId,
+				asOfMs: Date.parse("2026-12-08T10:00:00+07:00"),
+			});
+			expect(before.teachingDatesCount).toBe(30);
+
+			// Trim 30 -> 2 (deletes 28 * 3 = 84 lesson rows > ID_CHUNK_SIZE=70)
+			const trimPlan = buildSyncClassSessionsPlan(before);
+			expect(trimPlan.direction).toBe("trim");
+			expect(trimPlan.lessonsToDelete).toHaveLength(84);
+			expect(trimPlan.deleteLessonStatements.length).toBeGreaterThanOrEqual(2);
+
+			await applySyncClassSessionsPlan(runner, trimPlan);
+			const verifyTrim = await verifySyncedClassSessions(runner, trimPlan);
+			expect(verifyTrim.ok).toBe(true);
+			expect(verifyTrim.teachingDatesCount).toBe(2);
+			expect(runner.stats.maxBindParamsSeen).toBeLessThanOrEqual(100);
+
+			// Replay rollback SQL TWICE — INSERT OR IGNORE keeps it idempotent (P2-2)
+			const rollbackSql = formatSyncClassSessionsRollbackSql(trimPlan);
+			expect(rollbackSql).toContain("INSERT OR IGNORE INTO lesson");
+			const rollbackStmts = splitRollbackSql(rollbackSql);
+			for (const stmt of rollbackStmts) {
+				await client.execute(stmt);
+			}
+			for (const stmt of rollbackStmts) {
+				await client.execute(stmt);
+			}
+			const afterRollback = await auditClassSessions(runner, {
+				targetOrgId: "org-sync-1",
+				classId,
+				asOfMs: Date.parse("2026-12-08T10:00:00+07:00"),
+			});
+			expect(afterRollback.stateHash).toBe(before.stateHash);
+
+			// Re-apply trim, then expand syllabus to M=30 (inserts 28 * 3 = 84 lesson rows > 70)
+			const trimAgain = buildSyncClassSessionsPlan(afterRollback);
+			await applySyncClassSessionsPlan(runner, trimAgain);
+			const extraSyllabusRows: Array<
+				typeof schema.syllabusLesson.$inferInsert
+			> = [];
+			for (let i = 3; i <= 30; i++) {
+				extraSyllabusRows.push({
+					id: `${copyId}-les-${String(i).padStart(2, "0")}`,
+					orgId: "org-sync-1",
+					moduleId: `${copyId}-mod-2`,
+					title: `Lesson ${i}`,
+					objectives: "",
+					materials: "",
+					kind: "lesson",
+					status: "upcoming",
+					position: i,
+				});
+			}
+			await db.insert(schema.syllabusLesson).values(extraSyllabusRows);
+
+			const beforeExpand = await auditClassSessions(runner, {
+				targetOrgId: "org-sync-1",
+				classId,
+				asOfMs: Date.parse("2026-12-08T10:00:00+07:00"),
+			});
+			const expandPlan = buildSyncClassSessionsPlan(beforeExpand);
+			expect(expandPlan.direction).toBe("expand");
+			expect(expandPlan.lessonsToInsert).toHaveLength(84);
+			expect(expandPlan.insertLessonStatements.length).toBeGreaterThan(10);
+
+			await applySyncClassSessionsPlan(runner, expandPlan);
+			const verifyExpand = await verifySyncedClassSessions(runner, expandPlan);
+			expect(verifyExpand.ok).toBe(true);
+			expect(verifyExpand.teachingDatesCount).toBe(30);
+			expect(runner.stats.maxBindParamsSeen).toBeLessThanOrEqual(100);
+		} finally {
+			client.close();
+		}
+	});
+
+	it("aborts live pre-DELETE guard when concurrent attendance_absence_shift references makeup_lesson_id or source_lesson_id", async () => {
+		const dir = makeTempDir();
+		const { client, db } = await openMigratedDb(join(dir, "live-guard.sqlite"));
+		try {
+			const { classId } = await seedBaseClass(db, {
+				sessionsTotal: 4,
+				copyLessonCount: 2,
+				copyStatuses: ["upcoming", "upcoming"],
+			});
+			await db.insert(schema.lesson).values([
+				{
+					id: "lg-d07-e1",
+					orgId: "org-sync-1",
+					classId,
+					enrollmentId: "enr-active-1",
+					day: 1,
+					time: "19:00",
+					dur: 60,
+					date: "2026-12-07",
+					status: "completed",
+				},
+				{
+					id: "lg-d09-e1",
+					orgId: "org-sync-1",
+					classId,
+					enrollmentId: "enr-active-1",
+					day: 3,
+					time: "19:00",
+					dur: 60,
+					date: "2026-12-09",
+					status: "upcoming",
+				},
+				{
+					id: "lg-d11-e1",
+					orgId: "org-sync-1",
+					classId,
+					enrollmentId: "enr-active-1",
+					day: 5,
+					time: "19:00",
+					dur: 60,
+					date: "2026-12-11",
+					status: "upcoming",
+				},
+				{
+					id: "lg-d14-e1",
+					orgId: "org-sync-1",
+					classId,
+					enrollmentId: "enr-active-1",
+					day: 1,
+					time: "19:00",
+					dur: 60,
+					date: "2026-12-14",
+					status: "upcoming",
+				},
+			]);
+
+			const baseRunner = createStrictD1LikeRunner(client);
+			const auditA = await auditClassSessions(baseRunner, {
+				targetOrgId: "org-sync-1",
+				classId,
+				asOfMs: Date.parse("2026-12-08T10:00:00+07:00"),
+			});
+			const planA = buildSyncClassSessionsPlan(auditA);
+			expect(planA.lessonsToDelete.map((l) => l.id).sort()).toEqual([
+				"lg-d11-e1",
+				"lg-d14-e1",
+			]);
+
+			// Subcase A: concurrent shift inserted right before pre-DELETE check referencing makeup_lesson_id
+			let injectedMakeup = false;
+			const runnerA = createStrictD1LikeRunner(client, {
+				beforeQueryRows: async (sql) => {
+					if (
+						!injectedMakeup &&
+						sql.includes("SELECT id, source_lesson_id, makeup_lesson_id") &&
+						sql.includes("attendance_absence_shift")
+					) {
+						injectedMakeup = true;
+						await db.insert(schema.attendanceAbsenceShift).values({
+							id: "aas-live-makeup",
+							orgId: "org-sync-1",
+							classId,
+							enrollmentId: "enr-active-1",
+							sourceLessonId: "lg-d07-e1",
+							makeupLessonId: "lg-d14-e1",
+							originalDate: "2026-12-07",
+							makeupDate: "2026-12-14",
+						});
+					}
+				},
+			});
+			await expect(applySyncClassSessionsPlan(runnerA, planA)).rejects.toThrow(
+				/Safety abort before DELETE lesson: 1 attendance_absence_shift/,
+			);
+			expect(injectedMakeup).toBe(true);
+			expect(runnerA.stats.maxBindParamsSeen).toBeLessThanOrEqual(100);
+			const afterA = await client.execute(
+				"SELECT id FROM lesson WHERE id IN ('lg-d11-e1', 'lg-d14-e1') ORDER BY id",
+			);
+			expect(afterA.rows.map((r) => String(r.id))).toEqual([
+				"lg-d11-e1",
+				"lg-d14-e1",
+			]);
+
+			// Clean up shift A, then Subcase B: concurrent shift referencing source_lesson_id
+			await db
+				.delete(schema.attendanceAbsenceShift)
+				.where(eq(schema.attendanceAbsenceShift.id, "aas-live-makeup"));
+			const auditB = await auditClassSessions(baseRunner, {
+				targetOrgId: "org-sync-1",
+				classId,
+				asOfMs: Date.parse("2026-12-08T10:00:00+07:00"),
+			});
+			const planB = buildSyncClassSessionsPlan(auditB);
+			let injectedSource = false;
+			const runnerB = createStrictD1LikeRunner(client, {
+				beforeQueryRows: async (sql) => {
+					if (
+						!injectedSource &&
+						sql.includes("SELECT id, source_lesson_id, makeup_lesson_id") &&
+						sql.includes("attendance_absence_shift")
+					) {
+						injectedSource = true;
+						await db.insert(schema.attendanceAbsenceShift).values({
+							id: "aas-live-source",
+							orgId: "org-sync-1",
+							classId,
+							enrollmentId: "enr-active-1",
+							sourceLessonId: "lg-d11-e1",
+							makeupLessonId: "lg-d09-e1",
+							originalDate: "2026-12-11",
+							makeupDate: "2026-12-09",
+						});
+					}
+				},
+			});
+			await expect(applySyncClassSessionsPlan(runnerB, planB)).rejects.toThrow(
+				/Safety abort before DELETE lesson: 1 attendance_absence_shift/,
+			);
+			expect(injectedSource).toBe(true);
+			const afterB = await client.execute(
+				"SELECT id FROM lesson WHERE id IN ('lg-d11-e1', 'lg-d14-e1') ORDER BY id",
+			);
+			expect(afterB.rows.map((r) => String(r.id))).toEqual([
+				"lg-d11-e1",
+				"lg-d14-e1",
+			]);
+		} finally {
+			client.close();
+		}
+	});
+
+	it("preserves priorDates package totals with legacy (absent, NULL) rows and handles multi-student individual absence-makeup buckets", async () => {
+		// Subcase A: priorDates + legacy (absent, NULL) 3VL safety
+		const dirA = makeTempDir();
+		const { client: clientA, db: dbA } = await openMigratedDb(
+			join(dirA, "prior-dates.sqlite"),
+		);
+		try {
+			const { classId } = await seedBaseClass(dbA, {
+				sessionsTotal: 5,
+				copyLessonCount: 6,
+				copyStatuses: Array(6).fill("upcoming"),
+			});
+			await dbA.insert(schema.lesson).values([
+				// enr-active-1 has 2 prior dates (including legacy absent+NULL) + 1 holiday + 3 shared dates
+				{
+					id: "pd-d02-e1",
+					orgId: "org-sync-1",
+					classId,
+					enrollmentId: "enr-active-1",
+					day: 3,
+					time: "19:00",
+					dur: 60,
+					date: "2026-12-02",
+					status: "completed",
+					attendance: "present",
+				},
+				{
+					id: "pd-d04-e1",
+					orgId: "org-sync-1",
+					classId,
+					enrollmentId: "enr-active-1",
+					day: 5,
+					time: "19:00",
+					dur: 60,
+					date: "2026-12-04",
+					status: "absent",
+					attendance: null,
+				},
+				{
+					id: "pd-d06-e1",
+					orgId: "org-sync-1",
+					classId,
+					enrollmentId: "enr-active-1",
+					day: 7,
+					time: "19:00",
+					dur: 60,
+					date: "2026-12-06",
+					status: "holiday",
+					attendance: null,
+				},
+				{
+					id: "pd-d06-e2",
+					orgId: "org-sync-1",
+					classId,
+					enrollmentId: "enr-active-2",
+					day: 7,
+					time: "19:00",
+					dur: 60,
+					date: "2026-12-06",
+					status: "holiday",
+					attendance: null,
+				},
+				{
+					id: "pd-d07-e1",
+					orgId: "org-sync-1",
+					classId,
+					enrollmentId: "enr-active-1",
+					day: 1,
+					time: "19:00",
+					dur: 60,
+					date: "2026-12-07",
+					status: "completed",
+					attendance: "present",
+				},
+				{
+					id: "pd-d07-e2",
+					orgId: "org-sync-1",
+					classId,
+					enrollmentId: "enr-active-2",
+					day: 1,
+					time: "19:00",
+					dur: 60,
+					date: "2026-12-07",
+					status: "completed",
+					attendance: "present",
+				},
+				{
+					id: "pd-d09-e1",
+					orgId: "org-sync-1",
+					classId,
+					enrollmentId: "enr-active-1",
+					day: 3,
+					time: "19:00",
+					dur: 60,
+					date: "2026-12-09",
+					status: "absent",
+					attendance: "excused",
+				},
+				{
+					id: "pd-d09-e2",
+					orgId: "org-sync-1",
+					classId,
+					enrollmentId: "enr-active-2",
+					day: 3,
+					time: "19:00",
+					dur: 60,
+					date: "2026-12-09",
+					status: "absent",
+					attendance: null,
+				},
+				{
+					id: "pd-d11-e1",
+					orgId: "org-sync-1",
+					classId,
+					enrollmentId: "enr-active-1",
+					day: 5,
+					time: "19:00",
+					dur: 60,
+					date: "2026-12-11",
+					status: "upcoming",
+				},
+				{
+					id: "pd-d11-e2",
+					orgId: "org-sync-1",
+					classId,
+					enrollmentId: "enr-active-2",
+					day: 5,
+					time: "19:00",
+					dur: 60,
+					date: "2026-12-11",
+					status: "upcoming",
+				},
+			]);
+
+			const runner = createStrictD1LikeRunner(clientA);
+			const audit = await auditClassSessions(runner, {
+				targetOrgId: "org-sync-1",
+				classId,
+				asOfMs: AS_OF_DEC_09_END_MS,
+			});
+			const plan = buildSyncClassSessionsPlan(audit);
+			expect(plan.direction).toBe("expand");
+			expect(plan.addedTeachingDates).toEqual(["2026-12-14"]);
+
+			await applySyncClassSessionsPlan(runner, plan);
+			const verifyRes = await verifySyncedClassSessions(runner, plan);
+			expect(verifyRes.ok).toBe(true);
+			expect(verifyRes.mismatchedPackages).toBe(0);
+
+			const after = await auditClassSessions(runner, {
+				targetOrgId: "org-sync-1",
+				classId,
+				asOfMs: AS_OF_DEC_09_END_MS,
+			});
+			expect(
+				after.sessionPackages.find((p) => p.enrollmentId === "enr-active-1")
+					?.total,
+			).toBe(6);
+			expect(
+				after.sessionPackages.find((p) => p.enrollmentId === "enr-active-2")
+					?.total,
+			).toBe(4);
+		} finally {
+			clientA.close();
+		}
+
+		// Subcase B: multi-student partial excused_shift individual makeup (P2-3)
+		const dirB = makeTempDir();
+		const { client: clientB, db: dbB } = await openMigratedDb(
+			join(dirB, "individual-makeup.sqlite"),
+		);
+		try {
+			const { classId, copyId } = await seedBaseClass(dbB, {
+				sessionsTotal: 4,
+				copyLessonCount: 4,
+				copyStatuses: ["upcoming", "upcoming", "upcoming", "upcoming"],
+			});
+			await dbB.insert(schema.lesson).values([
+				{
+					id: "mk-d07-e1",
+					orgId: "org-sync-1",
+					classId,
+					enrollmentId: "enr-active-1",
+					day: 1,
+					time: "19:00",
+					dur: 60,
+					date: "2026-12-07",
+					status: "absent",
+					attendance: "excused_shift",
+				},
+				{
+					id: "mk-d07-e2",
+					orgId: "org-sync-1",
+					classId,
+					enrollmentId: "enr-active-2",
+					day: 1,
+					time: "19:00",
+					dur: 60,
+					date: "2026-12-07",
+					status: "completed",
+					attendance: "present",
+				},
+				{
+					id: "mk-d09-e1",
+					orgId: "org-sync-1",
+					classId,
+					enrollmentId: "enr-active-1",
+					day: 3,
+					time: "19:00",
+					dur: 60,
+					date: "2026-12-09",
+					status: "upcoming",
+				},
+				{
+					id: "mk-d09-e2",
+					orgId: "org-sync-1",
+					classId,
+					enrollmentId: "enr-active-2",
+					day: 3,
+					time: "19:00",
+					dur: 60,
+					date: "2026-12-09",
+					status: "upcoming",
+				},
+				{
+					id: "mk-d11-e1",
+					orgId: "org-sync-1",
+					classId,
+					enrollmentId: "enr-active-1",
+					day: 5,
+					time: "19:00",
+					dur: 60,
+					date: "2026-12-11",
+					status: "upcoming",
+				},
+				{
+					id: "mk-d11-e2",
+					orgId: "org-sync-1",
+					classId,
+					enrollmentId: "enr-active-2",
+					day: 5,
+					time: "19:00",
+					dur: 60,
+					date: "2026-12-11",
+					status: "upcoming",
+				},
+				{
+					id: "mk-d14-e1",
+					orgId: "org-sync-1",
+					classId,
+					enrollmentId: "enr-active-1",
+					day: 1,
+					time: "19:00",
+					dur: 60,
+					date: "2026-12-14",
+					status: "upcoming",
+				},
+				{
+					id: "mk-d14-e2",
+					orgId: "org-sync-1",
+					classId,
+					enrollmentId: "enr-active-2",
+					day: 1,
+					time: "19:00",
+					dur: 60,
+					date: "2026-12-14",
+					status: "upcoming",
+				},
+				// Individual makeup solely for enr-active-1
+				{
+					id: "mk-d16-e1",
+					orgId: "org-sync-1",
+					classId,
+					enrollmentId: "enr-active-1",
+					day: 3,
+					time: "19:00",
+					dur: 60,
+					date: "2026-12-16",
+					status: "upcoming",
+				},
+			]);
+			await dbB.insert(schema.attendanceAbsenceShift).values({
+				id: "aas-ind-1",
+				orgId: "org-sync-1",
+				classId,
+				enrollmentId: "enr-active-1",
+				sourceLessonId: "mk-d07-e1",
+				makeupLessonId: "mk-d16-e1",
+				originalDate: "2026-12-07",
+				makeupDate: "2026-12-16",
+			});
+
+			const runner = createStrictD1LikeRunner(clientB);
+			const auditKeep = await auditClassSessions(runner, {
+				targetOrgId: "org-sync-1",
+				classId,
+				asOfMs: Date.parse("2026-12-08T10:00:00+07:00"),
+			});
+			expect(auditKeep.teachingDatesCount).toBe(4);
+			const d16Entry = auditKeep.timeline.find((t) => t.date === "2026-12-16");
+			expect(d16Entry?.isNonTeaching).toBe(true);
+			expect(d16Entry?.ordinal).toBe(0);
+			expect(d16Entry?.protectionReasons).toContain(
+				"individual-absence-makeup",
+			);
+			const report = formatClassSessionsAuditReport(auditKeep, {
+				publicLogs: true,
+			});
+			expect(report).toContain("MKP");
+
+			// M = 4 -> keep (does NOT wrongfully trim 2026-12-14)
+			const keepPlan = buildSyncClassSessionsPlan(auditKeep);
+			expect(keepPlan.direction).toBe("keep");
+			expect(keepPlan.trimmedTeachingDates).toEqual([]);
+			await applySyncClassSessionsPlan(runner, keepPlan);
+			expect((await verifySyncedClassSessions(runner, keepPlan)).ok).toBe(true);
+			const afterKeep = await auditClassSessions(runner, {
+				targetOrgId: "org-sync-1",
+				classId,
+				asOfMs: Date.parse("2026-12-08T10:00:00+07:00"),
+			});
+			expect(
+				afterKeep.sessionPackages.find((p) => p.enrollmentId === "enr-active-1")
+					?.total,
+			).toBe(4);
+			expect(
+				afterKeep.sessionPackages.find((p) => p.enrollmentId === "enr-active-2")
+					?.total,
+			).toBe(4);
+
+			// Rollback keep so we can test M = 3 (trim) cleanly
+			for (const stmt of splitRollbackSql(
+				formatSyncClassSessionsRollbackSql(keepPlan),
+			)) {
+				await clientB.execute(stmt);
+			}
+
+			// M = 3 -> trim 2026-12-14 while keeping 2026-12-16 untouched
+			await dbB
+				.delete(schema.syllabusLesson)
+				.where(eq(schema.syllabusLesson.id, `${copyId}-les-04`));
+			const auditTrim = await auditClassSessions(runner, {
+				targetOrgId: "org-sync-1",
+				classId,
+				asOfMs: Date.parse("2026-12-08T10:00:00+07:00"),
+			});
+			const trimPlan = buildSyncClassSessionsPlan(auditTrim);
+			expect(trimPlan.direction).toBe("trim");
+			expect(trimPlan.trimmedTeachingDates).toEqual(["2026-12-14"]);
+			await applySyncClassSessionsPlan(runner, trimPlan);
+			const verifyTrim = await verifySyncedClassSessions(runner, trimPlan);
+			expect(verifyTrim.ok).toBe(true);
+			expect(verifyTrim.teachingDatesCount).toBe(3);
+			const afterTrim = await auditClassSessions(runner, {
+				targetOrgId: "org-sync-1",
+				classId,
+				asOfMs: Date.parse("2026-12-08T10:00:00+07:00"),
+			});
+			expect(afterTrim.lessons.some((l) => l.id === "mk-d16-e1")).toBe(true);
+			expect(
+				afterTrim.sessionPackages.find((p) => p.enrollmentId === "enr-active-1")
+					?.total,
+			).toBe(3);
+			expect(
+				afterTrim.sessionPackages.find((p) => p.enrollmentId === "enr-active-2")
+					?.total,
+			).toBe(3);
+
+			// Rollback trim, restore M=4 + add les-05 => M=5 (expand adds 2026-12-18 while keeping 2026-12-16)
+			for (const stmt of splitRollbackSql(
+				formatSyncClassSessionsRollbackSql(trimPlan),
+			)) {
+				await clientB.execute(stmt);
+			}
+			await dbB.insert(schema.syllabusLesson).values([
+				{
+					id: `${copyId}-les-04`,
+					orgId: "org-sync-1",
+					moduleId: `${copyId}-mod-2`,
+					title: "Lesson 4",
+					position: 3,
+				},
+				{
+					id: `${copyId}-les-05`,
+					orgId: "org-sync-1",
+					moduleId: `${copyId}-mod-2`,
+					title: "Lesson 5",
+					position: 4,
+				},
+			]);
+			const auditExpand = await auditClassSessions(runner, {
+				targetOrgId: "org-sync-1",
+				classId,
+				asOfMs: Date.parse("2026-12-08T10:00:00+07:00"),
+			});
+			const expandPlan = buildSyncClassSessionsPlan(auditExpand);
+			expect(expandPlan.direction).toBe("expand");
+			expect(expandPlan.addedTeachingDates).toEqual(["2026-12-18"]);
+			await applySyncClassSessionsPlan(runner, expandPlan);
+			const verifyExpand = await verifySyncedClassSessions(runner, expandPlan);
+			expect(verifyExpand.ok).toBe(true);
+			expect(verifyExpand.teachingDatesCount).toBe(5);
+			const afterExpand = await auditClassSessions(runner, {
+				targetOrgId: "org-sync-1",
+				classId,
+				asOfMs: Date.parse("2026-12-08T10:00:00+07:00"),
+			});
+			expect(
+				afterExpand.sessionPackages.find(
+					(p) => p.enrollmentId === "enr-active-1",
+				)?.total,
+			).toBe(5);
+			expect(
+				afterExpand.sessionPackages.find(
+					(p) => p.enrollmentId === "enr-active-2",
+				)?.total,
+			).toBe(5);
+
+			// Mixed-ambiguous makeup bucket (teaching orig + non-teaching orig on same makeup date) -> fail closed
+			await dbB.insert(schema.lesson).values([
+				{
+					id: "mk-nt-orig-e2",
+					orgId: "org-sync-1",
+					classId,
+					enrollmentId: "enr-active-2",
+					day: 6,
+					time: "19:00",
+					dur: 60,
+					date: "2026-12-05",
+					status: "absent",
+					attendance: "excused_shift",
+				},
+				{
+					id: "mk-d16-e2",
+					orgId: "org-sync-1",
+					classId,
+					enrollmentId: "enr-active-2",
+					day: 3,
+					time: "19:00",
+					dur: 60,
+					date: "2026-12-16",
+					status: "upcoming",
+				},
+			]);
+			await dbB.insert(schema.attendanceAbsenceShift).values({
+				id: "aas-mixed-2",
+				orgId: "org-sync-1",
+				classId,
+				enrollmentId: "enr-active-2",
+				sourceLessonId: "mk-nt-orig-e2",
+				makeupLessonId: "mk-d16-e2",
+				originalDate: "2026-12-05",
+				makeupDate: "2026-12-16",
+			});
+			const auditMixed = await auditClassSessions(runner, {
+				targetOrgId: "org-sync-1",
+				classId,
+				asOfMs: Date.parse("2026-12-08T10:00:00+07:00"),
+			});
+			expect(() => buildSyncClassSessionsPlan(auditMixed)).toThrow(
+				/ambiguous attendance_absence_shift makeup bucket/i,
+			);
+		} finally {
+			clientB.close();
+		}
+	});
+
+	it("sets completedAt to sessionEndMs (distinct from nowMs/asOfMs) or null when time is malformed, including expand-into-past and rollback", async () => {
+		const dir = makeTempDir();
+		const { client, db } = await openMigratedDb(
+			join(dir, "completed-at.sqlite"),
+		);
+		try {
+			const asOfMs = Date.parse("2026-12-11T15:00:00+07:00");
+			const explicitNowMs = Date.parse("2026-12-12T10:00:00+07:00");
+			const dec07EndMs = Date.parse("2026-12-07T20:00:00+07:00");
+			const dec09EndMs = Date.parse("2026-12-09T20:00:00+07:00");
+
+			const { classId } = await seedBaseClass(db, {
+				sessionsTotal: 2,
+				copyLessonCount: 2,
+				copyStatuses: ["upcoming", "upcoming"],
+			});
+			await db.insert(schema.lesson).values([
+				{
+					id: "les-past-valid",
+					orgId: "org-sync-1",
+					classId,
+					enrollmentId: "enr-active-1",
+					day: 1,
+					time: "19:00",
+					dur: 60,
+					date: "2026-12-07",
+					status: "upcoming",
+					completedAt: null,
+				},
+				{
+					id: "les-past-bad-time-1",
+					orgId: "org-sync-1",
+					classId,
+					enrollmentId: "enr-active-1",
+					day: 3,
+					time: "9:00",
+					dur: 60,
+					date: "2026-12-09",
+					status: "upcoming",
+					completedAt: null,
+				},
+				{
+					id: "les-past-bad-time-2",
+					orgId: "org-sync-1",
+					classId,
+					enrollmentId: "enr-active-2",
+					day: 3,
+					time: "",
+					dur: 60,
+					date: "2026-12-09",
+					status: "upcoming",
+					completedAt: null,
+				},
+			]);
+
+			const runner = createStrictD1LikeRunner(client);
+			const before = await auditClassSessions(runner, {
+				targetOrgId: "org-sync-1",
+				classId,
+				asOfMs,
+			});
+			const plan = buildSyncClassSessionsPlan(before, {
+				nowMs: explicitNowMs,
+			});
+			await applySyncClassSessionsPlan(runner, plan);
+			expect((await verifySyncedClassSessions(runner, plan)).ok).toBe(true);
+
+			const after = await auditClassSessions(runner, {
+				targetOrgId: "org-sync-1",
+				classId,
+				asOfMs,
+			});
+			const validRow = after.lessons.find((l) => l.id === "les-past-valid");
+			const bad1 = after.lessons.find((l) => l.id === "les-past-bad-time-1");
+			const bad2 = after.lessons.find((l) => l.id === "les-past-bad-time-2");
+			expect(validRow?.status).toBe("completed");
+			expect(validRow?.completedAt).toBe(dec07EndMs);
+			expect(validRow?.completedAt).not.toBe(asOfMs);
+			expect(validRow?.completedAt).not.toBe(explicitNowMs);
+			expect(bad1?.status).toBe("completed");
+			expect(bad1?.completedAt).toBeNull();
+			expect(bad2?.status).toBe("completed");
+			expect(bad2?.completedAt).toBeNull();
+
+			// Rollback restores upcoming + completedAt === null
+			for (const stmt of splitRollbackSql(
+				formatSyncClassSessionsRollbackSql(plan),
+			)) {
+				await client.execute(stmt);
+			}
+			const rolledBack = await auditClassSessions(runner, {
+				targetOrgId: "org-sync-1",
+				classId,
+				asOfMs,
+			});
+			expect(rolledBack.stateHash).toBe(before.stateHash);
+			expect(
+				rolledBack.lessons.find((l) => l.id === "les-past-valid")?.completedAt,
+			).toBeNull();
+
+			// Expand-into-past: remove 12-09 lessons so K_current=1 (12-07), M=2 expands 12-09 in the past
+			await client.execute(
+				"DELETE FROM lesson WHERE id IN ('les-past-bad-time-1', 'les-past-bad-time-2')",
+			);
+			const beforeExpPast = await auditClassSessions(runner, {
+				targetOrgId: "org-sync-1",
+				classId,
+				asOfMs,
+			});
+			const expPastPlan = buildSyncClassSessionsPlan(beforeExpPast, {
+				nowMs: explicitNowMs,
+			});
+			expect(expPastPlan.direction).toBe("expand");
+			expect(expPastPlan.addedTeachingDates).toEqual(["2026-12-09"]);
+			const insertedD09 = expPastPlan.lessonsToInsert.filter(
+				(l) => l.date === "2026-12-09",
+			);
+			expect(insertedD09.length).toBe(2);
+			for (const row of insertedD09) {
+				expect(row.status).toBe("completed");
+				expect(row.completedAt).toBe(dec09EndMs);
+				expect(row.completedAt).not.toBe(asOfMs);
+				expect(row.completedAt).not.toBe(explicitNowMs);
+			}
+		} finally {
+			client.close();
+		}
+	});
+
+	it("redacts Cloudflare credentials, D1 DB ID, syllabus.name, holiday name, and Zoom secrets in mocked --d1 error paths with --public-logs", async () => {
+		const fakeAccountId = "acc-secret-synthetic-9001";
+		const fakeApiToken = "cf-token-synthetic-9002";
+		const fakeDbUuid = [
+			"00000000",
+			"0000",
+			"4000",
+			"8000",
+			"000000000001",
+		].join("-");
+
+		// Subcase A: error inside resolveVocabD1Database
+		const fetch403: typeof fetch = async (input) => {
+			const url = String(input);
+			if (url.endsWith(`/d1/database/${fakeDbUuid}`)) {
+				return new Response(
+					JSON.stringify({
+						success: false,
+						errors: [
+							{
+								message: `Auth denied for ${fakeAccountId} / ${fakeApiToken} on ${fakeDbUuid}`,
+							},
+						],
+					}),
+					{ status: 403, headers: { "content-type": "application/json" } },
+				);
+			}
+			throw new Error(`Unexpected fetch URL: ${url}`);
+		};
+
+		let caughtA = "";
+		try {
+			await runSyncClassSessionsCli(
+				[
+					"--d1",
+					"--d1-stage",
+					"prod",
+					"--mode",
+					"dry-run",
+					"--class-id",
+					"cls-sync-1",
+					"--public-logs",
+				],
+				{
+					env: {
+						CLOUDFLARE_ACCOUNT_ID: fakeAccountId,
+						CLOUDFLARE_API_TOKEN: fakeApiToken,
+						PROD_D1_DATABASE_ID: fakeDbUuid,
+					},
+					fetchImpl: fetch403,
+					writeStdout: () => {},
+				},
+			);
+		} catch (err) {
+			caughtA = err instanceof Error ? err.message : String(err);
+		}
+		expect(caughtA).toContain("403");
+		expect(caughtA).not.toContain(fakeAccountId);
+		expect(caughtA).not.toContain(fakeApiToken);
+		expect(caughtA).not.toContain(fakeDbUuid);
+
+		// Subcase B: post-audit D1 write error during --mode apply
+		const dir = makeTempDir();
+		const dbPath = join(dir, "d1-redact.sqlite");
+		const dumpPrefix = join(dir, "d1-redact-backup");
+		const { client, db } = await openMigratedDb(dbPath);
+		try {
+			const { classId, copyId } = await seedBaseClass(db, {
+				sessionsTotal: 2,
+				copyLessonCount: 3,
+				copyStatuses: ["upcoming", "upcoming", "upcoming"],
+			});
+			await db
+				.update(schema.syllabus)
+				.set({ name: "Secret Syllabus Gamma" })
+				.where(eq(schema.syllabus.id, copyId));
+			await db.insert(schema.lesson).values([
+				{
+					id: "d1r-d07-e1",
+					orgId: "org-sync-1",
+					classId,
+					enrollmentId: "enr-active-1",
+					day: 1,
+					time: "19:00",
+					dur: 60,
+					date: "2026-12-07",
+					status: "upcoming",
+				},
+				{
+					id: "d1r-d11-e1",
+					orgId: "org-sync-1",
+					classId,
+					enrollmentId: "enr-active-1",
+					day: 5,
+					time: "19:00",
+					dur: 60,
+					date: "2026-12-11",
+					status: "upcoming",
+				},
+			]);
+			await db.insert(schema.organizationHoliday).values({
+				id: "hol-secret-1",
+				orgId: "org-sync-1",
+				name: "Secret Holiday Delta",
+				fromDate: "2026-12-25",
+				toDate: "2026-12-25",
+				scope: "org",
+				mode: "cancel",
+				createdByUserId: "usr-sync-teacher",
+			});
+			await db.insert(schema.zoomAccount).values({
+				id: "zoom-acct-secret-777",
+				label: "Synthetic Zoom",
+				accountId: "zm-acc-synthetic",
+				clientId: "zm-cli-synthetic",
+				clientSecretEncrypted: "zm-enc-synthetic",
+			});
+			await db.insert(schema.classSessionMeeting).values({
+				id: "mtg-secret-1",
+				orgId: "org-sync-1",
+				classId,
+				date: "2026-12-11",
+				joinUrl: "https://zoom.example.test/j/secret-d1",
+				zoomMeetingId: "888777666",
+				zoomAccountId: "zoom-acct-secret-777",
+				recordingPassword: "rec-pass-secret-666",
+				recordingZoomMeetingUuid: "rec-zm-secret-555",
+			});
+
+			const leakedSecrets = [
+				fakeAccountId,
+				fakeApiToken,
+				fakeDbUuid,
+				"Secret Syllabus Gamma",
+				"Secret Holiday Delta",
+				"zoom-acct-secret-777",
+				"rec-pass-secret-666",
+				"rec-zm-secret-555",
+				classId,
+				copyId,
+				"org-sync-1",
+				"teacher@example.test",
+			];
+
+			const proxyFetch: typeof fetch = async (input, init) => {
+				const url = String(input);
+				if (url.endsWith(`/d1/database/${fakeDbUuid}`)) {
+					return new Response(
+						JSON.stringify({
+							success: true,
+							result: {
+								uuid: fakeDbUuid,
+								name: "teacher-os-database-prod-aaaaaaaaaaaaaaaa",
+							},
+						}),
+						{ status: 200, headers: { "content-type": "application/json" } },
+					);
+				}
+				if (url.endsWith(`/d1/database/${fakeDbUuid}/query`)) {
+					const payload = JSON.parse(String(init?.body ?? "{}")) as {
+						sql: string;
+						params?: unknown[];
+					};
+					const trimmed = payload.sql.trimStart().toUpperCase();
+					if (trimmed.startsWith("SELECT")) {
+						const args = (payload.params ?? []) as Array<
+							string | number | null
+						>;
+						const res = await client.execute({ sql: payload.sql, args });
+						const rows = res.rows.map((r) => ({ ...r }));
+						return new Response(
+							JSON.stringify({
+								success: true,
+								result: [{ results: rows, success: true }],
+							}),
+							{ status: 200, headers: { "content-type": "application/json" } },
+						);
+					}
+					return new Response(
+						JSON.stringify({
+							success: false,
+							errors: [
+								{
+									message: `D1 write boom: ${leakedSecrets.join(" | ")}`,
+								},
+							],
+						}),
+						{ status: 400, headers: { "content-type": "application/json" } },
+					);
+				}
+				throw new Error(`Unexpected fetch URL: ${url}`);
+			};
+
+			let stdoutB = "";
+			let caughtB = "";
+			try {
+				await runSyncClassSessionsCli(
+					[
+						"--d1",
+						"--d1-stage",
+						"prod",
+						"--mode",
+						"apply",
+						"--allow-prod",
+						"--confirm-prod",
+						"prod",
+						"--class-id",
+						classId,
+						"--teacher-emails",
+						"teacher@example.test",
+						"--as-of-ms",
+						String(AS_OF_DEC_09_END_MS),
+						"--dump",
+						dumpPrefix,
+						"--public-logs",
+					],
+					{
+						env: {
+							CLOUDFLARE_ACCOUNT_ID: fakeAccountId,
+							CLOUDFLARE_API_TOKEN: fakeApiToken,
+							PROD_D1_DATABASE_ID: fakeDbUuid,
+						},
+						fetchImpl: proxyFetch,
+						writeStdout: (c) => {
+							stdoutB += c;
+						},
+					},
+				);
+			} catch (err) {
+				caughtB = err instanceof Error ? err.message : String(err);
+			}
+
+			expect(caughtB).toContain("D1 write boom");
+			for (const secret of leakedSecrets) {
+				expect(caughtB).not.toContain(secret);
+				expect(stdoutB).not.toContain(secret);
+			}
 		} finally {
 			client.close();
 		}

@@ -357,7 +357,7 @@ export interface PlannedPastLessonUpdate {
 	oldStatus: string;
 	oldCompletedAt: number | null;
 	newStatus: "completed";
-	newCompletedAt: number;
+	newCompletedAt: number | null;
 }
 
 export interface PlannedMeetingClear {
@@ -498,6 +498,12 @@ function compareString(a: string, b: string): number {
 
 function assertBindLimit(stmt: SqlStatement): SqlStatement {
 	const count = stmt.args?.length ?? 0;
+	const placeholders = stmt.sql.match(/\?/g)?.length ?? 0;
+	if (placeholders !== count) {
+		throw new Error(
+			`Internal error: SQL bind param mismatch (placeholders=${placeholders}, args=${count}).`,
+		);
+	}
 	if (count > MAX_D1_BIND_PARAMS) {
 		throw new Error(
 			`Internal error: SQL statement exceeds D1 bind param cap (${count} > ${MAX_D1_BIND_PARAMS}).`,
@@ -528,10 +534,10 @@ async function queryRowsInIdChunks(
 	for (let i = 0; i < uniqueIds.length; i += ID_CHUNK_SIZE) {
 		const chunk = uniqueIds.slice(i, i + ID_CHUNK_SIZE);
 		const placeholders = chunk.map(() => "?").join(", ");
-		const rows = await runner.queryRows(sqlBuilder(placeholders), [
-			...extraPrefixParams,
-			...chunk,
-		]);
+		const sql = sqlBuilder(placeholders);
+		const args = [...extraPrefixParams, ...chunk];
+		assertBindLimit({ sql, args });
+		const rows = await runner.queryRows(sql, args);
 		out.push(...rows);
 	}
 	return out;
@@ -565,6 +571,52 @@ export function isNonTeachingBucket(
 				(row.status === "absent" && row.attendance === "excused_shift"),
 		)
 	);
+}
+
+function resolveRootAbsenceShiftOrigin(
+	lessonId: string,
+	shiftByMakeupLessonId: ReadonlyMap<string, SyncAbsenceShiftRow>,
+): SyncAbsenceShiftRow | null {
+	let current = shiftByMakeupLessonId.get(lessonId) ?? null;
+	if (!current) return null;
+	const visited = new Set<string>([lessonId]);
+	while (true) {
+		if (visited.has(current.sourceLessonId)) return current;
+		visited.add(current.sourceLessonId);
+		const parent = shiftByMakeupLessonId.get(current.sourceLessonId);
+		if (!parent) return current;
+		current = parent;
+	}
+}
+
+export function classifyAbsenceMakeupBucket(
+	rows: ReadonlyArray<SyncLessonRow>,
+	activeByDate: ReadonlyMap<string, ReadonlyArray<SyncLessonRow>>,
+	shiftByMakeupLessonId: ReadonlyMap<string, SyncAbsenceShiftRow>,
+): "none" | "individual-makeup" | "mixed-ambiguous" {
+	if (rows.length === 0 || isNonTeachingBucket(rows)) return "none";
+	let teachingOrigCount = 0;
+	let nonTeachingOrigCount = 0;
+	for (const row of rows) {
+		const rootShift = resolveRootAbsenceShiftOrigin(
+			row.id,
+			shiftByMakeupLessonId,
+		);
+		if (!rootShift) return "none";
+		const origRows = activeByDate.get(rootShift.originalDate);
+		if (origRows && !isNonTeachingBucket(origRows)) {
+			teachingOrigCount += 1;
+		} else {
+			nonTeachingOrigCount += 1;
+		}
+	}
+	if (teachingOrigCount > 0 && nonTeachingOrigCount === 0) {
+		return "individual-makeup";
+	}
+	if (teachingOrigCount > 0 && nonTeachingOrigCount > 0) {
+		return "mixed-ambiguous";
+	}
+	return "none";
 }
 
 export function hasPreservedRecording(meeting: {
@@ -1451,11 +1503,13 @@ export async function auditClassSessions(
 	// Dựng timeline theo ngày từ active enrollments.
 	const absenceShiftDates = new Set<string>();
 	const absenceShiftLessonIds = new Set<string>();
+	const shiftByMakeupLessonId = new Map<string, SyncAbsenceShiftRow>();
 	for (const sh of attendanceAbsenceShifts) {
 		absenceShiftDates.add(sh.originalDate);
 		absenceShiftDates.add(sh.makeupDate);
 		absenceShiftLessonIds.add(sh.sourceLessonId);
 		absenceShiftLessonIds.add(sh.makeupLessonId);
+		shiftByMakeupLessonId.set(sh.makeupLessonId, sh);
 	}
 	const meetingByDate = new Map<string, SyncClassSessionMeetingRow>();
 	for (const m of meetings) meetingByDate.set(m.date, m);
@@ -1477,7 +1531,12 @@ export async function auditClassSessions(
 		const rows = [...(activeByDate.get(date) ?? [])].sort((a, b) =>
 			compareString(a.id, b.id),
 		);
-		const nonTeaching = isNonTeachingBucket(rows);
+		const rawNonTeaching = isNonTeachingBucket(rows);
+		const makeupBucketKind = rawNonTeaching
+			? "none"
+			: classifyAbsenceMakeupBucket(rows, activeByDate, shiftByMakeupLessonId);
+		const nonTeaching =
+			rawNonTeaching || makeupBucketKind === "individual-makeup";
 		if (!nonTeaching) teachingOrdinal += 1;
 
 		let completed = 0;
@@ -1498,7 +1557,9 @@ export async function auditClassSessions(
 			isRowPastCutoff(r, cutoffMode, cutoffAsOfMs, cutoffTodayISO),
 		);
 		const protectionReasons: string[] = [];
-		if (!nonTeaching) {
+		if (makeupBucketKind === "individual-makeup") {
+			protectionReasons.push("individual-absence-makeup");
+		} else if (!nonTeaching) {
 			if (isPast) protectionReasons.push("past");
 			if (rows.some((r) => PROTECTED_STATUSES.has(r.status))) {
 				protectionReasons.push("settled-status");
@@ -1514,6 +1575,9 @@ export async function auditClassSessions(
 				rows.some((r) => absenceShiftLessonIds.has(r.id))
 			) {
 				protectionReasons.push("attendance-absence-shift");
+			}
+			if (makeupBucketKind === "mixed-ambiguous") {
+				protectionReasons.push("ambiguous-absence-makeup");
 			}
 		}
 
@@ -1667,8 +1731,10 @@ function chunkItems<T>(items: readonly T[], size: number): T[][] {
 
 function buildLessonInsertStatements(
 	rows: ReadonlyArray<SyncLessonRow>,
+	orIgnore = false,
 ): SqlStatement[] {
 	const stmts: SqlStatement[] = [];
+	const verb = orIgnore ? "INSERT OR IGNORE" : "INSERT";
 	for (const chunk of chunkItems(rows, LESSON_INSERT_CHUNK)) {
 		const placeholders = chunk
 			.map(() => "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
@@ -1696,7 +1762,7 @@ function buildLessonInsertStatements(
 		}
 		stmts.push(
 			assertBindLimit({
-				sql: `INSERT INTO lesson (id, org_id, class_id, enrollment_id, day, time, dur, date, type, status, attendance, attendance_note, completed_at, topic, zoom, created_at) VALUES ${placeholders}`,
+				sql: `${verb} INTO lesson (id, org_id, class_id, enrollment_id, day, time, dur, date, type, status, attendance, attendance_note, completed_at, topic, zoom, created_at) VALUES ${placeholders}`,
 				args,
 			}),
 		);
@@ -1861,6 +1927,14 @@ export function buildSyncClassSessionsPlan(
 			"Refusing to sync: class.start_date is not a valid strict yyyy-mm-dd date.",
 		);
 	}
+	const ambiguousMakeupDates = audit.timeline
+		.filter((t) => t.protectionReasons.includes("ambiguous-absence-makeup"))
+		.map((t) => t.date);
+	if (ambiguousMakeupDates.length > 0) {
+		throw new Error(
+			`Refusing to sync: ambiguous attendance_absence_shift makeup bucket(s) on ${ambiguousMakeupDates.join(", ")} mix teaching and non-teaching original dates.`,
+		);
+	}
 
 	const teachingBuckets = audit.timeline.filter((t) => !t.isNonTeaching);
 	const protectedBuckets = teachingBuckets.filter(
@@ -1900,7 +1974,7 @@ export function buildSyncClassSessionsPlan(
 				oldStatus: row.status,
 				oldCompletedAt: row.completedAt,
 				newStatus: "completed",
-				newCompletedAt: endMs ?? nowMs,
+				newCompletedAt: endMs ?? null,
 			};
 			pastMarkedLessons.push(upd);
 			pastMarkedById.set(row.id, upd);
@@ -2371,7 +2445,7 @@ export function buildSyncClassSessionsPlan(
 			) {
 				row.status = "completed";
 				row.completedAt =
-					vietnamSessionEndMs(row.date as string, row.time, row.dur) ?? nowMs;
+					vietnamSessionEndMs(row.date as string, row.time, row.dur) ?? null;
 				pastMarkedDateSet.add(row.date as string);
 			}
 		}
@@ -2420,10 +2494,23 @@ export function buildSyncClassSessionsPlan(
 		postActiveByDate.set(l.date, list);
 	}
 	const sortedPostDates = [...postActiveByDate.keys()].sort(compareString);
+	const shiftByMakeupLessonId = new Map<string, SyncAbsenceShiftRow>();
+	for (const sh of audit.attendanceAbsenceShifts) {
+		shiftByMakeupLessonId.set(sh.makeupLessonId, sh);
+	}
 	let doneCount = 0;
 	for (const d of sortedPostDates) {
 		const rows = postActiveByDate.get(d) ?? [];
-		if (isNonTeachingBucket(rows)) continue;
+		if (
+			isNonTeachingBucket(rows) ||
+			classifyAbsenceMakeupBucket(
+				rows,
+				postActiveByDate,
+				shiftByMakeupLessonId,
+			) === "individual-makeup"
+		) {
+			continue;
+		}
 		const allSettled = rows.every((r) => SETTLED_STATUSES.has(r.status));
 		const isDoneBucket =
 			allSettled &&
@@ -2521,7 +2608,7 @@ export function buildSyncClassSessionsPlan(
 		assertBindLimit({
 			sql: `UPDATE lesson
 			         SET status = ?, completed_at = ?
-			       WHERE id = ? AND org_id = ? AND class_id = ? AND status = 'upcoming' AND attendance IS NULL`,
+			       WHERE id = ? AND org_id = ? AND class_id = ? AND status = 'upcoming' AND attendance IS NULL AND (attendance_note IS NULL OR trim(attendance_note) = '')`,
 			args: [
 				u.newStatus,
 				u.newCompletedAt,
@@ -2616,7 +2703,10 @@ export function buildSyncClassSessionsPlan(
 		);
 	}
 
-	const insertLessonStatements = buildLessonInsertStatements(lessonsToInsert);
+	const insertLessonStatements = buildLessonInsertStatements(
+		lessonsToInsert,
+		false,
+	);
 	const insertHolidayStatements = [
 		...buildHolidayShiftInsertStatements(holidayShiftsToInsert, false),
 		...buildHolidayCancelInsertStatements(holidayCancelsToInsert, false),
@@ -2752,7 +2842,9 @@ export function buildSyncClassSessionsPlan(
 		);
 	}
 	if (lessonsToDelete.length > 0) {
-		rollbackStatements.push(...buildLessonInsertStatements(lessonsToDelete));
+		rollbackStatements.push(
+			...buildLessonInsertStatements(lessonsToDelete, true),
+		);
 	}
 	for (const m of meetingsToDelete) {
 		rollbackStatements.push(buildMeetingRestoreInsertStatement(m));
@@ -2999,15 +3091,17 @@ export async function applySyncClassSessionsPlan(
 		statementsExecuted += plan.meetingCleanupStatements.length;
 	}
 	if (plan.deleteLessonStatements.length > 0) {
-		const deletedIds = plan.lessonsToDelete.map((l) => l.id);
-		const shiftRefs = await queryRowsInIdChunks(
-			runner,
-			deletedIds,
-			(ph) =>
-				`SELECT id FROM attendance_absence_shift
-				  WHERE org_id = ? AND class_id = ?
-				    AND (source_lesson_id IN (${ph}) OR makeup_lesson_id IN (${ph}))`,
+		const deletedIdSet = new Set(plan.lessonsToDelete.map((l) => l.id));
+		const allClassShifts = await runner.queryRows(
+			`SELECT id, source_lesson_id, makeup_lesson_id
+			   FROM attendance_absence_shift
+			  WHERE org_id = ? AND class_id = ?`,
 			[plan.audit.targetOrgId, plan.audit.classInfo.id],
+		);
+		const shiftRefs = allClassShifts.filter(
+			(row) =>
+				deletedIdSet.has(String(row.source_lesson_id ?? "")) ||
+				deletedIdSet.has(String(row.makeup_lesson_id ?? "")),
 		);
 		if (shiftRefs.length > 0) {
 			throw new Error(
@@ -3127,7 +3221,7 @@ export async function verifySyncedClassSessions(
 			   FROM lesson
 			  WHERE org_id = ? AND enrollment_id = ?
 			    AND status != 'holiday'
-			    AND NOT (status = 'absent' AND attendance = 'excused_shift')`,
+			    AND NOT (status = 'absent' AND COALESCE(attendance, '') = 'excused_shift')`,
 			[after.targetOrgId, enr.id],
 		);
 		const expectedTotal = toInt(cntRows[0]?.cnt, 0);
@@ -3266,7 +3360,12 @@ export function formatClassSessionsAuditReport(
 	];
 
 	for (const t of audit.timeline) {
-		const ord = t.ordinal === 0 ? "HOL" : `#${t.ordinal}`;
+		const ord =
+			t.ordinal === 0
+				? t.protectionReasons.includes("individual-absence-makeup")
+					? "MKP"
+					: "HOL"
+				: `#${t.ordinal}`;
 		const when = t.isPast ? "past" : "future";
 		const reasons =
 			t.protectionReasons.length > 0
