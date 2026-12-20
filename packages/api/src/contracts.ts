@@ -315,12 +315,43 @@ export const importSyllabusSchema = z
 	.strict();
 export type ImportSyllabus = z.infer<typeof importSyllabusSchema>;
 
-/** Sync a class's curriculum copy from its linked template (or a replacement template when source was deleted). */
+/** Sync a class's curriculum copy from its linked template (or a replacement template when source was deleted). Extended for optional atomic session sync while staying 100% backward-compatible with #700 when syncSessions is omitted or false. */
+const SYNC_HASH_REGEX = /^[a-f0-9]{64}$/;
+
 export const syncCurriculumSchema = z
 	.object({
 		templateId: z.string().min(1).optional(),
+		syncSessions: z.boolean().optional(),
+		markPastCompleted: z.boolean().optional(),
+		syncHash: z.string().regex(SYNC_HASH_REGEX).optional(),
 	})
-	.strict();
+	.strict()
+	.superRefine((input, ctx) => {
+		if (input.syncSessions === true) {
+			if (!input.syncHash) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["syncHash"],
+					message: "Thiếu syncHash xác nhận xem trước khi bật syncSessions.",
+				});
+			}
+		} else {
+			if (input.syncHash !== undefined) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["syncHash"],
+					message: "Không gửi syncHash khi syncSessions chưa bật.",
+				});
+			}
+			if (input.markPastCompleted !== undefined) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["markPastCompleted"],
+					message: "markPastCompleted chỉ dùng khi syncSessions = true.",
+				});
+			}
+		}
+	});
 export type SyncCurriculum = z.infer<typeof syncCurriculumSchema>;
 
 /** Remove a class curriculum: deletes the imported copy tree, nulls the pointer. */
@@ -375,6 +406,197 @@ export const CLASS_ERROR_CODES = {
 } as const;
 export type ClassErrorCode =
 	(typeof CLASS_ERROR_CODES)[keyof typeof CLASS_ERROR_CODES];
+
+export const CURRICULUM_SESSION_SYNC_ERROR_CODES = {
+	...CURRICULUM_IMPORT_ERROR_CODES,
+	CURRICULUM_NOT_FOUND: "CURRICULUM_NOT_FOUND",
+	CURRICULUM_SOURCE_TEMPLATE_MISSING: "CURRICULUM_SOURCE_TEMPLATE_MISSING",
+	CLASS_PAUSED: CLASS_ERROR_CODES.CLASS_PAUSED,
+	FORBIDDEN: "FORBIDDEN",
+	MANUAL_CLASS_NOT_SUPPORTED: "MANUAL_CLASS_NOT_SUPPORTED",
+	LEGACY_UNDATED_CLASS: "LEGACY_UNDATED_CLASS",
+	SYLLABUS_FEWER_THAN_PROTECTED_SESSIONS:
+		"SYLLABUS_FEWER_THAN_PROTECTED_SESSIONS",
+	TRIM_DATES_HAVE_ASSIGNMENTS: "TRIM_DATES_HAVE_ASSIGNMENTS",
+	TRIM_DATES_HAVE_MATERIALS: "TRIM_DATES_HAVE_MATERIALS",
+	TRIM_DATES_HAVE_ABSENCE_SHIFT: "TRIM_DATES_HAVE_ABSENCE_SHIFT",
+	SYNC_HASH_MISMATCH: "SYNC_HASH_MISMATCH",
+} as const;
+export type CurriculumSessionSyncErrorCode =
+	(typeof CURRICULUM_SESSION_SYNC_ERROR_CODES)[keyof typeof CURRICULUM_SESSION_SYNC_ERROR_CODES];
+
+/**
+ * Endpoint mới: POST /api/classes/:id/curriculum/sync-sessions
+ * - mode: "preview" hỗ trợ cả source "class-copy" (Luồng 1) và "template" (Luồng 2 dry-run).
+ * - mode: "apply" chỉ cho source "class-copy" (Luồng 2 apply đi qua POST /curriculum/sync).
+ */
+export const syncClassSessionsSchema = z
+	.object({
+		mode: z.enum(["preview", "apply"]),
+		source: z.enum(["class-copy", "template"]).default("class-copy"),
+		templateId: z.string().min(1).optional(),
+		markPastCompleted: z.boolean().default(true),
+		syncHash: z.string().regex(SYNC_HASH_REGEX).optional(),
+	})
+	.strict()
+	.superRefine((input, ctx) => {
+		if (input.mode === "apply") {
+			if (input.source !== "class-copy") {
+				ctx.addIssue({
+					code: "custom",
+					path: ["source"],
+					message:
+						"Chế độ apply tại endpoint sync-sessions chỉ hỗ trợ giáo trình hiện tại của lớp.",
+				});
+			}
+			if (!input.syncHash) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["syncHash"],
+					message: "Thiếu syncHash xác nhận xem trước.",
+				});
+			}
+		} else if (input.syncHash !== undefined) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["syncHash"],
+				message: "Không gửi syncHash trong chế độ preview.",
+			});
+		}
+		if (input.source === "class-copy" && input.templateId !== undefined) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["templateId"],
+				message: "Không truyền templateId khi đồng bộ từ bản copy của lớp.",
+			});
+		}
+	});
+export type SyncClassSessionsInput = z.infer<typeof syncClassSessionsSchema>;
+
+export const syncClassSessionsSummarySchema = z
+	.object({
+		source: z.enum(["class-copy", "template"]),
+		targetSyllabusId: z.string(),
+		targetSyllabusName: z.string(),
+		isZeroLessonClass: z.boolean(),
+		direction: z.enum(["grow", "shrink", "same"]),
+		beforeSessionsTotal: z.number().int().min(0),
+		afterSessionsTotal: z.number().int().min(1).max(52),
+		beforeTeachingCount: z.number().int().min(0),
+		afterTeachingCount: z.number().int().min(1).max(52),
+		nonTeachingCount: z.number().int().min(0),
+		protectedTeachingCount: z.number().int().min(0),
+		syllabusProgress: z
+			.object({
+				doneBefore: z.number().int().min(0),
+				doneAfter: z.number().int().min(0),
+				currentBefore: z.number().int().min(0),
+				currentAfter: z.number().int().min(0),
+				upcomingBefore: z.number().int().min(0),
+				upcomingAfter: z.number().int().min(0),
+			})
+			.strict(),
+		packageImpact: z
+			.object({
+				affectedEnrollmentCount: z.number().int().min(0),
+				beforeMin: z.number().int().min(0).nullable(),
+				beforeMax: z.number().int().min(0).nullable(),
+				afterMin: z.number().int().min(0).nullable(),
+				afterMax: z.number().int().min(0).nullable(),
+			})
+			.strict(),
+		addedSessions: z.array(
+			z
+				.object({
+					date: z.string(),
+					time: z.string(),
+					dur: z.number().int().positive(),
+					status: z.enum(["upcoming", "holiday", "cancelled"]),
+				})
+				.strict(),
+		),
+		trimmedTeachingDates: z.array(z.string()),
+		trimmedTrailingHolidayDates: z.array(z.string()),
+		pastUpcomingSessions: z.array(
+			z
+				.object({
+					date: z.string(),
+					time: z.string(),
+					dur: z.number().int().positive(),
+					unmarkedActiveCount: z.number().int().min(0),
+					willMarkCompleted: z.boolean(),
+				})
+				.strict(),
+		),
+		protectedSessions: z.array(
+			z
+				.object({
+					date: z.string(),
+					reason: z.enum([
+						"settled",
+						"past-ended",
+						"in-progress",
+						"cancelled-manual",
+						"invalid-time",
+					]),
+				})
+				.strict(),
+		),
+		preservedRecordingDates: z.array(z.string()),
+		zoomDeletedDates: z.array(z.string()),
+		zoomUpdatedCount: z.number().int().min(0),
+		surplusProjectedDates: z.array(z.string()),
+		isNoOp: z.boolean(),
+	})
+	.strict();
+export type SyncClassSessionsSummary = z.infer<
+	typeof syncClassSessionsSummarySchema
+>;
+
+export const syncClassSessionsPreviewResponseSchema = z
+	.object({
+		ok: z.literal(true),
+		mode: z.literal("preview"),
+		markPastCompleted: z.boolean(),
+		todayVN: z.string(),
+		cutoffAtISO: z.string(),
+		syncHash: z.string().regex(SYNC_HASH_REGEX),
+		preview: syncClassSessionsSummarySchema,
+	})
+	.strict();
+export type SyncClassSessionsPreviewResponse = z.infer<
+	typeof syncClassSessionsPreviewResponseSchema
+>;
+
+export const syncClassSessionsApplyResponseSchema = z
+	.object({
+		ok: z.literal(true),
+		mode: z.literal("apply"),
+		applied: z.boolean(),
+		sessionsTotal: z.number().int().min(1).max(52),
+		markedCompletedLessonCount: z.number().int().min(0),
+		addedTeachingCount: z.number().int().min(0),
+		trimmedTeachingCount: z.number().int().min(0),
+		preservedRecordingDates: z.array(z.string()),
+		updatedPackageCount: z.number().int().min(0),
+	})
+	.strict();
+export type SyncClassSessionsApplyResponse = z.infer<
+	typeof syncClassSessionsApplyResponseSchema
+>;
+
+export const syncCurriculumResponseSchema = z
+	.object({
+		ok: z.literal(true),
+		id: z.string().min(1),
+		sessionSync: syncClassSessionsApplyResponseSchema
+			.omit({ ok: true, mode: true })
+			.optional(),
+	})
+	.strict();
+export type SyncCurriculumResponse = z.infer<
+	typeof syncCurriculumResponseSchema
+>;
 
 const ISO_CALENDAR_DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 

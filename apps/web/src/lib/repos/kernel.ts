@@ -122,8 +122,30 @@ export function kernelCommand(action: KernelAction): KernelRequest {
 			};
 		case "sync-curriculum":
 			return {
-				path: `/api/classes/${action.classId}/curriculum/sync`,
-				body: action.templateId ? { templateId: action.templateId } : {},
+				path: `/api/classes/${encodeURIComponent(action.classId)}/curriculum/sync`,
+				body:
+					action.syncSessions === true
+						? {
+								...(action.templateId ? { templateId: action.templateId } : {}),
+								syncSessions: true,
+								...(action.markPastCompleted !== undefined
+									? { markPastCompleted: action.markPastCompleted }
+									: {}),
+								...(action.syncHash ? { syncHash: action.syncHash } : {}),
+							}
+						: action.templateId
+							? { templateId: action.templateId }
+							: {},
+			};
+		case "sync-class-sessions":
+			return {
+				path: `/api/classes/${encodeURIComponent(action.classId)}/curriculum/sync-sessions`,
+				body: {
+					mode: "apply",
+					source: "class-copy",
+					markPastCompleted: action.markPastCompleted,
+					syncHash: action.syncHash,
+				},
 			};
 		case "remove-curriculum":
 			// Body must stay exactly {} — same CSRF-safe convention as
@@ -884,7 +906,9 @@ function parseWriteEnvelope(json: unknown): KernelWriteEnvelope {
  * (`body.error ?? body.reason`, plus #570 duplicate-student fields).
  * Silently skips non-JSON/garbage.
  */
-async function parseErrorOptions(res: Response): Promise<HttpErrorOptions> {
+export async function parseErrorOptions(
+	res: Response,
+): Promise<HttpErrorOptions> {
 	try {
 		const json: unknown = await res.json();
 		if (typeof json === "object" && json !== null && !Array.isArray(json)) {
@@ -929,6 +953,39 @@ async function parseErrorOptions(res: Response): Promise<HttpErrorOptions> {
 				options.completedDates = record.completedDates.filter(
 					(item): item is string => typeof item === "string",
 				);
+			}
+			if (Array.isArray(record.blockingDates)) {
+				options.blockingDates = record.blockingDates.filter(
+					(item): item is string => typeof item === "string",
+				);
+			}
+			if (
+				typeof record.protectedCount === "number" &&
+				Number.isInteger(record.protectedCount) &&
+				record.protectedCount >= 0
+			) {
+				options.protectedCount = record.protectedCount;
+			}
+			if (
+				typeof record.targetLessonCount === "number" &&
+				Number.isInteger(record.targetLessonCount) &&
+				record.targetLessonCount >= 0
+			) {
+				options.targetLessonCount = record.targetLessonCount;
+			}
+			if (
+				typeof record.settledCount === "number" &&
+				Number.isInteger(record.settledCount) &&
+				record.settledCount >= 0
+			) {
+				options.settledCount = record.settledCount;
+			}
+			if (
+				typeof record.pastUnmarkedCount === "number" &&
+				Number.isInteger(record.pastUnmarkedCount) &&
+				record.pastUnmarkedCount >= 0
+			) {
+				options.pastUnmarkedCount = record.pastUnmarkedCount;
 			}
 			return options;
 		}

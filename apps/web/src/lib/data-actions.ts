@@ -249,10 +249,20 @@ export type KernelAction =
 			overwriteHash?: string;
 	  }
 	| {
-			/** Sync the class's curriculum copy from its linked source template or a replacement template (issue #700). */
+			/** Sync the class's curriculum copy from its linked source template or a replacement template (issue #700), with optional atomic session sync. */
 			type: "sync-curriculum";
 			classId: string;
 			templateId?: string;
+			syncSessions?: boolean;
+			markPastCompleted?: boolean;
+			syncHash?: string;
+	  }
+	| {
+			/** Sync actual class sessions, package totals, and syllabus progress to the class's current curriculum copy (Flow 1). */
+			type: "sync-class-sessions";
+			classId: string;
+			markPastCompleted: boolean;
+			syncHash: string;
 	  }
 	| {
 			/** Delete the class's imported curriculum copy and null the pointer. */

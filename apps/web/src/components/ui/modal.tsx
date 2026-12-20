@@ -217,8 +217,8 @@ export function Modal({
 					<div
 						className={
 							scrollableBody
-								? "flex shrink-0 justify-end gap-2 border-border border-t bg-card px-5 py-3.5 sm:px-6"
-								: "flex justify-end gap-2 px-6 pb-6"
+								? "flex shrink-0 flex-wrap justify-end gap-2 border-border border-t bg-card px-5 py-3.5 sm:px-6"
+								: "flex flex-wrap justify-end gap-2 px-6 pb-6"
 						}
 					>
 						{footer}
