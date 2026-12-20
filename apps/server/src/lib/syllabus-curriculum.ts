@@ -145,6 +145,18 @@ export function flattenSyllabusLessons<
 	return modules.flatMap((m) => byModule.get(m.id) ?? []);
 }
 
+const MODULE_INSERT_CHUNK = 12; // 7 cols × 12 = 84 binds
+const LESSON_INSERT_CHUNK = 9; // 10 cols × 9 = 90 binds
+const LINK_INSERT_CHUNK = 18; // 4 cols × 18 = 72 binds
+
+function chunkItems<T>(items: readonly T[], size: number): T[][] {
+	const chunks: T[][] = [];
+	for (let i = 0; i < items.length; i += size) {
+		chunks.push(items.slice(i, i + size));
+	}
+	return chunks;
+}
+
 function buildTreeInsertStatements(
 	db: Db,
 	input: {
@@ -167,45 +179,50 @@ function buildTreeInsertStatements(
 	const lessonIds = new Map(
 		input.lessons.map((l) => [l.id, crypto.randomUUID()]),
 	);
+	const moduleRows = input.modules.map((m) => ({
+		id: moduleIds.get(m.id) as string,
+		orgId,
+		syllabusId,
+		title: m.title,
+		description: m.description,
+		position: m.position,
+		createdAt: m.createdAt,
+	}));
+	const lessonRows = input.lessons.map((l) => ({
+		id: lessonIds.get(l.id) as string,
+		orgId,
+		moduleId: moduleIds.get(l.moduleId) as string,
+		title: l.title,
+		objectives: l.objectives,
+		materials: l.materials,
+		kind: l.kind,
+		status: input.statusForLesson(l),
+		position: l.position,
+		createdAt: l.createdAt,
+	}));
+	// Link mồ côi (bài học đã bị xoá khỏi cây) không copy.
+	const linkRows = (input.links ?? []).flatMap((link) => {
+		const lessonId = lessonIds.get(link.syllabusLessonId);
+		if (lessonId === undefined) return [];
+		return [
+			{
+				orgId,
+				syllabusLessonId: lessonId,
+				materialId: link.materialId,
+				position: link.position,
+			},
+		];
+	});
 	return [
-		...input.modules.map((m) =>
-			db.insert(syllabusModule).values({
-				id: moduleIds.get(m.id) as string,
-				orgId,
-				syllabusId,
-				title: m.title,
-				description: m.description,
-				position: m.position,
-				createdAt: m.createdAt,
-			}),
+		...chunkItems(moduleRows, MODULE_INSERT_CHUNK).map((rows) =>
+			db.insert(syllabusModule).values(rows),
 		),
-		...input.lessons.map((l) =>
-			db.insert(syllabusLesson).values({
-				id: lessonIds.get(l.id) as string,
-				orgId,
-				moduleId: moduleIds.get(l.moduleId) as string,
-				title: l.title,
-				objectives: l.objectives,
-				materials: l.materials,
-				kind: l.kind,
-				status: input.statusForLesson(l),
-				position: l.position,
-				createdAt: l.createdAt,
-			}),
+		...chunkItems(lessonRows, LESSON_INSERT_CHUNK).map((rows) =>
+			db.insert(syllabusLesson).values(rows),
 		),
-		...(input.links ?? []).flatMap((link) => {
-			const lessonId = lessonIds.get(link.syllabusLessonId);
-			// Link mồ côi (bài học đã bị xoá khỏi cây) không copy.
-			if (lessonId === undefined) return [];
-			return [
-				db.insert(syllabusLessonMaterial).values({
-					orgId,
-					syllabusLessonId: lessonId,
-					materialId: link.materialId,
-					position: link.position,
-				}),
-			];
-		}),
+		...chunkItems(linkRows, LINK_INSERT_CHUNK).map((rows) =>
+			db.insert(syllabusLessonMaterial).values(rows),
+		),
 	];
 }
 
@@ -292,6 +309,7 @@ export function buildSyncBatch(
 			position: number;
 		}[];
 		previousStatuses: readonly string[];
+		statusOverrides?: ReadonlyArray<"done" | "upcoming">;
 		orgId: string;
 	},
 ): {
@@ -302,7 +320,9 @@ export function buildSyncBatch(
 	const statusByLessonId = new Map(
 		orderedLessons.map((l, idx) => [
 			l.id,
-			input.previousStatuses[idx] ?? "upcoming",
+			input.statusOverrides !== undefined
+				? (input.statusOverrides[idx] ?? "upcoming")
+				: (input.previousStatuses[idx] ?? "upcoming"),
 		]),
 	);
 
