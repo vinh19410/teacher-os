@@ -1,8 +1,13 @@
+import type { KernelEnrollmentRow } from "@teacher-os/api/contracts";
+import { computeSessionSyncDrift } from "@teacher-os/api/curriculum-session-sync";
+import { canManageClassStatus } from "@teacher-os/auth/role";
 import { useMemo, useState } from "react";
 import { AddLessonModal } from "@/components/modals/add-lesson-modal";
 import { AddModuleModal } from "@/components/modals/add-module-modal";
 import { EditLessonModal } from "@/components/modals/edit-lesson-modal";
 import { EditModuleModal } from "@/components/modals/edit-module-modal";
+import { LONG_CTA_WRAP_CLASS } from "@/components/modals/session-sync-preview-panel";
+import { SyncClassSessionsModal } from "@/components/modals/sync-class-sessions-modal";
 import { SyncCurriculumModal } from "@/components/modals/sync-curriculum-modal";
 import { LessonBankMaterialsBadge } from "@/components/syllabus/lesson-bank-materials-badge";
 import {
@@ -21,12 +26,15 @@ import {
 	formatCurriculumLessonSlot,
 	resolveClassSessions,
 } from "@/lib/class-sessions";
+import { cn } from "@/lib/cn";
+import { useData } from "@/lib/data-store";
 import type { ClassGroup, ClassSessionItem } from "@/lib/mock-data";
 import {
 	useClassCurriculum,
 	useClassCurriculumSyncState,
 } from "@/lib/repos/use-syllabus";
 import type { DirectKernelAction } from "@/lib/use-direct-kernel-action";
+import { todayISOVietnam } from "@/lib/week-grid";
 
 export interface ClassSessionsManageModalProps {
 	open: boolean;
@@ -34,20 +42,16 @@ export interface ClassSessionsManageModalProps {
 	cls: ClassGroup;
 	lessons?: ClassSessionLesson[];
 	classSessions?: ClassSessionItem[];
+	enrollments?: KernelEnrollmentRow[];
+	isPaused?: boolean;
+	canSyncSessions?: boolean;
 	run: DirectKernelAction["run"];
 	isPending: DirectKernelAction["isPending"];
 	busy: boolean;
 }
 
 /**
- * Issue #221 — "Quản lý buổi" modal: the old curriculum card's tree lives
- * here, scoped to the class's own copy. Reordering lessons here is what
- * drives the topic shown on each schedule-table row (buổi N ↔ bài N).
- * Deliberately no course-level progress rollup — that lives in the page
- * header and schedule table.
- *
- * Issue #394: giáo trình của lớp đọc qua `useClassCurriculum` (nguồn sự thật
- * `syllabus.class_id`) — không còn placeholder/con-trỏ-lệch branch.
+ * Issue #221 — "Quản lý buổi" modal scoped to the class's own copy.
  */
 export function ClassSessionsManageModal({
 	open,
@@ -55,14 +59,23 @@ export function ClassSessionsManageModal({
 	cls,
 	lessons,
 	classSessions,
+	enrollments,
+	isPaused,
+	canSyncSessions,
 	run,
 	busy,
 }: ClassSessionsManageModalProps) {
+	const { data } = useData();
 	const curriculum = useClassCurriculum(cls.id);
 	const syncState = useClassCurriculumSyncState(cls.id);
 	const hasRealSessions =
 		(lessons?.length ?? 0) > 0 || (classSessions?.length ?? 0) > 0;
+	const effectiveIsPaused = isPaused ?? cls.status === "paused";
+	const effectiveCanSyncSessions =
+		canSyncSessions ?? canManageClassStatus(data.viewer?.role ?? "teacher");
+
 	const [syncOpen, setSyncOpen] = useState(false);
+	const [syncSessionsOpen, setSyncSessionsOpen] = useState(false);
 	const [addModuleOpen, setAddModuleOpen] = useState(false);
 	const [editModuleId, setEditModuleId] = useState<string | null>(null);
 	const [addLessonModuleId, setAddLessonModuleId] = useState<string | null>(
@@ -93,6 +106,49 @@ export function ClassSessionsManageModal({
 		return map;
 	}, [sessions]);
 
+	const activeLessons = useMemo(() => {
+		const rows = lessons ?? [];
+		const effectiveEnrollments = enrollments ?? data.enrollments;
+		const removedStudentIds = new Set<string>();
+		const activeStudentIds = new Set<string>();
+		for (const enr of effectiveEnrollments) {
+			if (enr.classId !== cls.id) continue;
+			if (enr.status === "removed") removedStudentIds.add(enr.studentId);
+			if (enr.status === "active") activeStudentIds.add(enr.studentId);
+		}
+		if (removedStudentIds.size === 0) return rows;
+		return rows.filter(
+			(l) => activeStudentIds.has(l.sid) || !removedStudentIds.has(l.sid),
+		);
+	}, [cls.id, data.enrollments, enrollments, lessons]);
+
+	const drift = useMemo(() => {
+		const curriculumLessons = curriculum
+			? curriculum.modules.flatMap((m) =>
+					m.lessons.map((l) => ({ status: l.status })),
+				)
+			: [];
+		return computeSessionSyncDrift({
+			schedulingMode: cls.schedulingMode ?? "auto",
+			schedule: cls.schedule,
+			startDate: cls.startDate,
+			sessionsTotal: cls.sessionsTotal,
+			lessons: activeLessons.map((l) => ({
+				id: l.id,
+				date: l.date ?? null,
+				time: l.time,
+				dur: l.dur,
+				status: l.status,
+				attendance: l.attendance,
+				attendanceNote: l.attendanceNote,
+			})),
+			classSessionsCount: classSessions?.length ?? 0,
+			curriculumLessons,
+			nowMs: Date.now(),
+			todayVN: todayISOVietnam(),
+		});
+	}, [activeLessons, classSessions?.length, cls, curriculum]);
+
 	const mutations = useSyllabusMutations({
 		target: curriculum ? { kind: "class", classId: cls.id } : null,
 		syllabus: curriculum,
@@ -103,6 +159,10 @@ export function ClassSessionsManageModal({
 	const sy = curriculum;
 	if (!sy) return null;
 
+	const hasTemplateSyncBanner =
+		syncState.kind === "out-of-sync" ||
+		syncState.kind === "missing-source-template";
+
 	const moduleOffsets: number[] = [];
 	let runningCount = 0;
 	for (const mod of sy.modules) {
@@ -110,12 +170,33 @@ export function ClassSessionsManageModal({
 		runningCount += mod.lessons.length;
 	}
 
+	const sessionDriftParts: string[] = [];
+	if (drift.countMismatch) {
+		sessionDriftParts.push(
+			drift.hasRealSessions
+				? `${drift.currentTeachingCount} buổi thực tế / ${sy.totalLessons} bài giáo trình`
+				: `${cls.sessionsTotal} buổi dự kiến / ${sy.totalLessons} bài giáo trình`,
+		);
+	}
+	if (drift.pastUpcomingCount > 0) {
+		sessionDriftParts.push(
+			`${drift.pastUpcomingCount} buổi đã qua ngày chưa đánh dấu Đã học`,
+		);
+	}
+	if (drift.lessonStatusMismatch) {
+		sessionDriftParts.push("tiến độ bài giáo trình chưa khớp");
+	}
+
 	return (
 		<>
-			<Modal open={open} onClose={onClose} title="Quản lý buổi của lớp">
+			<Modal
+				open={open}
+				onClose={onClose}
+				title="Quản lý buổi của lớp"
+				scrollableBody
+			>
 				<div className="flex flex-col gap-4">
-					{(syncState.kind === "out-of-sync" ||
-						syncState.kind === "missing-source-template") && (
+					{hasTemplateSyncBanner && (
 						<div
 							data-testid="manage-modal-sync-banner"
 							className="flex flex-col items-start gap-2.5 rounded-md border border-border bg-muted/50 px-3.5 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-3"
@@ -125,7 +206,7 @@ export function ClassSessionsManageModal({
 									aria-hidden="true"
 									className="mt-1 size-2 shrink-0 rounded-full bg-[var(--warn)] sm:mt-0"
 								/>
-								<span>
+								<span className="min-w-0 break-words">
 									{syncState.kind === "out-of-sync" ? (
 										<>
 											Template gốc &quot;{syncState.sourceTemplate.name}&quot;
@@ -140,7 +221,7 @@ export function ClassSessionsManageModal({
 								<Button
 									variant="outline"
 									size="sm"
-									className="sm:shrink-0"
+									className={LONG_CTA_WRAP_CLASS}
 									disabled={busy}
 									onClick={() => setSyncOpen(true)}
 								>
@@ -150,7 +231,7 @@ export function ClassSessionsManageModal({
 								<Button
 									variant="outline"
 									size="sm"
-									className="sm:shrink-0"
+									className={LONG_CTA_WRAP_CLASS}
 									disabled={busy}
 									onClick={() => setSyncOpen(true)}
 								>
@@ -159,6 +240,45 @@ export function ClassSessionsManageModal({
 							)}
 						</div>
 					)}
+					{drift.supported && drift.hasSessionDrift ? (
+						<div
+							data-testid="manage-modal-session-sync-banner"
+							className={cn(
+								"flex flex-col items-start gap-2.5 rounded-md border px-3.5 py-2.5 text-foreground sm:flex-row sm:items-center sm:justify-between sm:gap-3",
+								hasTemplateSyncBanner
+									? "border-border bg-muted/50"
+									: "border-warn/40 bg-warn-soft",
+							)}
+						>
+							<div className="flex min-w-0 flex-1 items-start gap-2 text-xs sm:items-center">
+								<span
+									aria-hidden="true"
+									className={cn(
+										"mt-1 size-2 shrink-0 rounded-full sm:mt-0",
+										hasTemplateSyncBanner
+											? "bg-muted-foreground"
+											: "bg-[var(--warn)]",
+									)}
+								/>
+								<span className="min-w-0 break-words tabular-nums">
+									{hasTemplateSyncBanner
+										? `Buổi học thực tế đang lệch giáo trình hiện tại (${sessionDriftParts.join(" · ")}). Chỉ muốn khớp lịch?`
+										: `Lịch buổi học chưa khớp giáo trình (${sessionDriftParts.join(" · ")}).`}
+								</span>
+							</div>
+							<Button
+								variant="outline"
+								size="sm"
+								className={LONG_CTA_WRAP_CLASS}
+								disabled={
+									busy || effectiveIsPaused || !effectiveCanSyncSessions
+								}
+								onClick={() => setSyncSessionsOpen(true)}
+							>
+								Đồng bộ buổi học theo giáo trình
+							</Button>
+						</div>
+					) : null}
 					<p className="text-muted-foreground text-xs">
 						Thứ tự buổi quyết định chủ đề hiển thị trên lịch lớp.
 					</p>
@@ -319,6 +439,19 @@ export function ClassSessionsManageModal({
 				onClose={() => setSyncOpen(false)}
 				classId={cls.id}
 				hasRealSessions={hasRealSessions}
+				hasSessionDrift={drift.supported && drift.hasSessionDrift}
+				isPaused={effectiveIsPaused}
+				canSyncSessions={effectiveCanSyncSessions}
+				isManual={drift.unsupportedReason === "manual"}
+				isLegacySchedule={
+					drift.unsupportedReason === "legacy-undated" ||
+					drift.unsupportedReason === "invalid-schedule"
+				}
+			/>
+			<SyncClassSessionsModal
+				open={open && syncSessionsOpen}
+				onClose={() => setSyncSessionsOpen(false)}
+				classId={cls.id}
 			/>
 			{open ? mutations.confirmModal : null}
 		</>

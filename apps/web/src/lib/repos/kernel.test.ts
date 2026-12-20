@@ -8,6 +8,7 @@ import {
 	type KernelSnapshot,
 	reorderLessonsSchema,
 	reorderModulesSchema,
+	syncClassSessionsSchema,
 	syncCurriculumSchema,
 } from "@teacher-os/api/contracts";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -669,6 +670,51 @@ describe("kernelCommand", () => {
 		expect(syncCurriculumSchema.safeParse(syncedReplacement.body).success).toBe(
 			true,
 		);
+		const hash64 = "a".repeat(64);
+		const syncedWithSessions = kernelCommand({
+			type: "sync-curriculum",
+			classId: "cl/1",
+			templateId: "tpl2",
+			syncSessions: true,
+			markPastCompleted: false,
+			syncHash: hash64,
+		});
+		expect(syncedWithSessions.path).toBe("/api/classes/cl%2F1/curriculum/sync");
+		expect(syncedWithSessions.body).toEqual({
+			templateId: "tpl2",
+			syncSessions: true,
+			markPastCompleted: false,
+			syncHash: hash64,
+		});
+		expect(
+			syncCurriculumSchema.safeParse(syncedWithSessions.body).success,
+		).toBe(true);
+		const syncedFalse = kernelCommand({
+			type: "sync-curriculum",
+			classId: "c1",
+			syncSessions: false,
+			markPastCompleted: true,
+			syncHash: hash64,
+		});
+		expect(syncedFalse.body).toEqual({});
+		const appliedClassSessions = kernelCommand({
+			type: "sync-class-sessions",
+			classId: "cl/special",
+			markPastCompleted: true,
+			syncHash: hash64,
+		});
+		expect(appliedClassSessions.path).toBe(
+			"/api/classes/cl%2Fspecial/curriculum/sync-sessions",
+		);
+		expect(appliedClassSessions.body).toEqual({
+			mode: "apply",
+			source: "class-copy",
+			markPastCompleted: true,
+			syncHash: hash64,
+		});
+		expect(
+			syncClassSessionsSchema.safeParse(appliedClassSessions.body).success,
+		).toBe(true);
 		const removed = kernelCommand({ type: "remove-curriculum", classId: "c1" });
 		expect(removed.path).toBe("/api/classes/c1/curriculum/remove");
 		expect(removed.body).toEqual({});
@@ -691,6 +737,11 @@ describe("kernelCommand", () => {
 					manualSessionCount: 2,
 					overwriteHash: "hash-xyz",
 					completedDates: ["2026-11-05"],
+					blockingDates: ["2027-01-12"],
+					protectedCount: 3,
+					targetLessonCount: 2,
+					settledCount: 2,
+					pastUnmarkedCount: 1,
 				}),
 				{
 					status: 409,
@@ -715,6 +766,11 @@ describe("kernelCommand", () => {
 				expect(httpErr.manualSessionCount).toBe(2);
 				expect(httpErr.overwriteHash).toBe("hash-xyz");
 				expect(httpErr.completedDates).toEqual(["2026-11-05"]);
+				expect(httpErr.blockingDates).toEqual(["2027-01-12"]);
+				expect(httpErr.protectedCount).toBe(3);
+				expect(httpErr.targetLessonCount).toBe(2);
+				expect(httpErr.settledCount).toBe(2);
+				expect(httpErr.pastUnmarkedCount).toBe(1);
 				return true;
 			});
 		} finally {

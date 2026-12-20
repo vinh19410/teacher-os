@@ -40,6 +40,7 @@ import type {
 	AttendanceStatus,
 	KernelAbsenceShiftRow,
 } from "@teacher-os/api/contracts";
+import { isNonTeachingBucket } from "@teacher-os/api/curriculum-session-sync";
 import {
 	parseStartDateStrict,
 	parseStoredSchedule,
@@ -411,17 +412,6 @@ export function lessonWeekdayFromISO(dateISO: string): number {
  * buổi — `index` của nó là 0 và các nhóm sau vẫn đánh số liên tục, nên giáo trình
  * không bị trượt và buổi bù cuối khóa nhận đúng bài giáo trình cuối.
  */
-function isNonTeachingBucket(rows: ClassSessionLesson[]): boolean {
-	return (
-		rows.length > 0 &&
-		rows.every(
-			(row) =>
-				row.status === "holiday" ||
-				(row.status === "absent" && row.attendance === "excused_shift"),
-		)
-	);
-}
-
 function buildClassSessionsV2(lessons: ClassSessionLesson[]): ClassSession[] {
 	const byDate = new Map<string, ClassSessionLesson[]>();
 	for (const row of lessons) {

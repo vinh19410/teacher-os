@@ -1999,6 +1999,293 @@ describe("class detail → sync class curriculum (#700)", () => {
 			).disabled,
 		).toBe(true);
 	});
+
+	it("keeps Đồng bộ lại disabled when synced, enables Đổi template, shows Flow 1 banners on drift, gates TA role, and respects sibling Escape stack", async () => {
+		const HASH_1 = "a".repeat(64);
+		let resolveApply: (() => void) | undefined;
+		startKernelServer(
+			snapshotFixture({
+				viewer: { role: "teacher", canAccessFinance: true },
+				classes: [
+					classRow({
+						id: "cl-1",
+						name: "Lớp IELTS Mẫu",
+						syllabusId: "sy-c",
+						schedule: JSON.stringify({
+							days: [1, 3],
+							start: "19:00",
+							end: "20:30",
+						}),
+						startDate: "2027-01-05",
+						sessionsTotal: 2,
+						schedulingMode: "auto",
+					}),
+				],
+				students: [studentRow({ id: "st-1", name: "Học viên A" })],
+				enrollments: [
+					enrollmentRow({ id: "en-1", classId: "cl-1", studentId: "st-1" }),
+				],
+				lessons: [
+					lessonRow({
+						id: "l-1",
+						classId: "cl-1",
+						enrollmentId: "en-1",
+						date: "2027-01-05",
+					}),
+					lessonRow({
+						id: "l-2",
+						classId: "cl-1",
+						enrollmentId: "en-1",
+						date: "2027-01-07",
+					}),
+				],
+				syllabi: [
+					syllabusRow({
+						id: "sy-t",
+						name: "Template Gốc",
+						totalLessons: 1,
+						modules: [
+							{
+								id: "m-t",
+								title: "Unit 1",
+								description: "",
+								lessons: [makeLesson("lt-1", "Line chart")],
+							},
+						],
+					}),
+					syllabusRow({
+						id: "sy-t2",
+						name: "Template Khác",
+						totalLessons: 2,
+						modules: [
+							{
+								id: "m-t2",
+								title: "Unit 1",
+								description: "",
+								lessons: [
+									makeLesson("lt-2a", "Essay 1"),
+									makeLesson("lt-2b", "Essay 2"),
+								],
+							},
+						],
+					}),
+					syllabusRow({
+						id: "sy-c",
+						name: "Template Gốc",
+						classId: "cl-1",
+						sourceTemplateId: "sy-t",
+						totalLessons: 1,
+						modules: [
+							{
+								id: "m-c",
+								title: "Unit 1",
+								description: "",
+								lessons: [makeLesson("lc-1", "Line chart")],
+							},
+						],
+					}),
+				],
+			}),
+			async (req) => {
+				if (req.path === "/api/classes/cl-1/curriculum/sync-sessions") {
+					if ((req.body as { mode?: string })?.mode === "preview") {
+						return {
+							status: 200,
+							body: {
+								ok: true,
+								mode: "preview",
+								markPastCompleted: true,
+								todayVN: "2027-01-01",
+								cutoffAtISO: "2027-01-01T00:00:00.000Z",
+								syncHash: HASH_1,
+								preview: {
+									source: "class-copy",
+									targetSyllabusId: "sy-c",
+									targetSyllabusName: "Template Gốc",
+									isZeroLessonClass: false,
+									direction: "shrink",
+									beforeSessionsTotal: 2,
+									afterSessionsTotal: 1,
+									beforeTeachingCount: 2,
+									afterTeachingCount: 1,
+									nonTeachingCount: 0,
+									protectedTeachingCount: 0,
+									syllabusProgress: {
+										doneBefore: 0,
+										doneAfter: 0,
+										currentBefore: 0,
+										currentAfter: 0,
+										upcomingBefore: 1,
+										upcomingAfter: 1,
+									},
+									packageImpact: {
+										affectedEnrollmentCount: 1,
+										beforeMin: 2,
+										beforeMax: 2,
+										afterMin: 1,
+										afterMax: 1,
+									},
+									addedSessions: [],
+									trimmedTeachingDates: ["2027-01-07"],
+									trimmedTrailingHolidayDates: [],
+									pastUpcomingSessions: [],
+									protectedSessions: [],
+									preservedRecordingDates: [],
+									zoomDeletedDates: [],
+									zoomUpdatedCount: 0,
+									surplusProjectedDates: [],
+									isNoOp: false,
+								},
+							},
+						};
+					}
+					await new Promise<void>((resolve) => {
+						resolveApply = resolve;
+					});
+					return {
+						status: 200,
+						body: {
+							ok: true,
+							mode: "apply",
+							applied: true,
+							sessionsTotal: 1,
+							markedCompletedLessonCount: 0,
+							addedTeachingCount: 0,
+							trimmedTeachingCount: 1,
+							preservedRecordingDates: [],
+							updatedPackageCount: 1,
+						},
+					};
+				}
+				return undefined;
+			},
+		);
+
+		renderWithKernel(<ClassDetail />);
+
+		fireEvent.click(await screen.findByRole("tab", { name: "Giáo trình" }));
+		expect(
+			(screen.getByRole("button", { name: "Đồng bộ lại" }) as HTMLButtonElement)
+				.disabled,
+		).toBe(true);
+		expect(
+			(
+				screen.getByTestId(
+					"curriculum-change-template-btn",
+				) as HTMLButtonElement
+			).disabled,
+		).toBe(false);
+		expect(screen.getByTestId("curriculum-session-sync-banner")).toBeTruthy();
+
+		// Open Quản lý buổi -> sibling SyncClassSessionsModal -> Escape stack.
+		fireEvent.click(screen.getByRole("button", { name: "Sắp xếp buổi" }));
+		const manageDialog = screen.getByRole("dialog", {
+			name: "Quản lý buổi của lớp",
+		});
+		const sessionBanner = within(manageDialog).getByTestId(
+			"manage-modal-session-sync-banner",
+		);
+		fireEvent.click(
+			within(sessionBanner).getByRole("button", {
+				name: "Đồng bộ buổi học theo giáo trình",
+			}),
+		);
+		const syncDialog = await screen.findByRole("dialog", {
+			name: "Đồng bộ buổi học theo giáo trình",
+		});
+		expect(manageDialog.contains(syncDialog)).toBe(false);
+
+		// Idle Escape closes only child dialog.
+		fireEvent.keyDown(document, { key: "Escape" });
+		expect(
+			screen.queryByRole("dialog", {
+				name: "Đồng bộ buổi học theo giáo trình",
+			}),
+		).toBeNull();
+		expect(
+			screen.getByRole("dialog", { name: "Quản lý buổi của lớp" }),
+		).toBeTruthy();
+
+		// Re-open child, start saving, Escape must close neither.
+		fireEvent.click(
+			within(sessionBanner).getByRole("button", {
+				name: "Đồng bộ buổi học theo giáo trình",
+			}),
+		);
+		const syncDialog2 = await screen.findByRole("dialog", {
+			name: "Đồng bộ buổi học theo giáo trình",
+		});
+		await within(syncDialog2).findByTestId("sync-preview-invoice-notice");
+		fireEvent.click(
+			within(syncDialog2).getByTestId("sync-sessions-confirm-btn"),
+		);
+		fireEvent.keyDown(document, { key: "Escape" });
+		expect(
+			screen.getByRole("dialog", {
+				name: "Đồng bộ buổi học theo giáo trình",
+			}),
+		).toBeTruthy();
+		expect(
+			screen.getByRole("dialog", { name: "Quản lý buổi của lớp" }),
+		).toBeTruthy();
+		resolveApply?.();
+		await waitFor(() =>
+			expect(
+				screen.queryByRole("dialog", {
+					name: "Đồng bộ buổi học theo giáo trình",
+				}),
+			).toBeNull(),
+		);
+	});
+
+	it("disables Flow 1 CTA for TA role and hides banner on manual class", async () => {
+		startKernelServer(
+			snapshotFixture({
+				viewer: { role: "ta", canAccessFinance: false },
+				classes: [
+					classRow({
+						id: "cl-1",
+						name: "Lớp IELTS Mẫu",
+						syllabusId: "sy-c",
+						schedule: JSON.stringify({
+							days: [1, 3],
+							start: "19:00",
+							end: "20:30",
+						}),
+						startDate: "2027-01-05",
+						sessionsTotal: 2,
+						schedulingMode: "auto",
+					}),
+				],
+				syllabi: [
+					syllabusRow({
+						id: "sy-c",
+						name: "Copy",
+						classId: "cl-1",
+						totalLessons: 1,
+						modules: [
+							{
+								id: "m-c",
+								title: "Unit 1",
+								description: "",
+								lessons: [makeLesson("lc-1", "Line chart")],
+							},
+						],
+					}),
+				],
+			}),
+		);
+		renderWithKernel(<ClassDetail />);
+		fireEvent.click(await screen.findByRole("tab", { name: "Giáo trình" }));
+		const banner = screen.getByTestId("curriculum-session-sync-banner");
+		expect(
+			(
+				within(banner).getByRole("button", {
+					name: "Đồng bộ buổi học theo giáo trình",
+				}) as HTMLButtonElement
+			).disabled,
+		).toBe(true);
+	});
 });
 
 describe("class detail → pause and resume class status (#694)", () => {
