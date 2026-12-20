@@ -42,6 +42,10 @@ export interface BuildTemplateContextInput {
 	sessionObjectives?: string | null;
 	sessionAssignments?: readonly TemplateContextAssignmentItem[];
 	sessionJoinUrl?: string | null;
+	weekSchedule?: string | null;
+	weekLessons?: string | null;
+	weekVocabulary?: string | null;
+	weekRange?: string | null;
 	origin?: string;
 	defaultClassWideGreeting?: string;
 }
@@ -152,6 +156,10 @@ export function buildTemplateContextVariables(
 		homework: formatSessionAssignments(input.sessionAssignments),
 		session_link: sessionLink,
 		zoom_link: input.sessionJoinUrl?.trim() ?? "",
+		week_schedule: input.weekSchedule?.trim() ?? "",
+		week_lessons: input.weekLessons?.trim() ?? "",
+		week_vocabulary: input.weekVocabulary?.trim() ?? "",
+		week_range: input.weekRange?.trim() ?? "",
 	};
 }
 

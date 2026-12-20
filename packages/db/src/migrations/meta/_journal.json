@@ -981,6 +981,13 @@
       "when": 1797849600000,
       "tag": "0139_student_feedback_form",
       "breakpoints": true
+    },
+    {
+      "idx": 140,
+      "version": "6",
+      "when": 1797936000000,
+      "tag": "0140_message_template_seed_version",
+      "breakpoints": true
     }
   ]
 }

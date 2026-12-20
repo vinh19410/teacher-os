@@ -1,5 +1,7 @@
 import {
+	CURRENT_MESSAGE_TEMPLATE_SEED_VERSION,
 	DEFAULT_MESSAGE_TEMPLATES,
+	type DefaultMessageTemplateSeed,
 	isMessageTemplateCategory,
 	MESSAGE_TEMPLATE_CATEGORIES,
 	type MessageTemplateCategory,
@@ -13,7 +15,7 @@ import {
 	messageTemplate,
 	messageTemplateSeed,
 } from "@teacher-os/db/schema/message-template";
-import { asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, lt, sql } from "drizzle-orm";
 import type { Db } from "../app";
 import { isSqliteUniqueError } from "./course-catalog";
 
@@ -51,38 +53,8 @@ export function toMessageTemplateDto(
 	};
 }
 
-/**
- * Khởi tạo idempotent 9 mẫu tin nhắn mặc định cho tổ chức (3 mẫu/nhóm).
- * Ghi cờ vào `message_template_seed` trong cùng batch nguyên tử để nếu giáo
- * viên chủ động xóa hết mẫu thì các lần đọc kế tiếp không tự mọc lại, và luôn
- * seed đủ cả 3 nhóm dù người mở đầu tiên là `ta` hoặc `class_teacher`.
- */
-export async function ensureDefaultMessageTemplates(
-	db: Db,
-	orgId: string,
-): Promise<void> {
-	const [alreadySeeded] = await db
-		.select({ orgId: messageTemplateSeed.orgId })
-		.from(messageTemplateSeed)
-		.where(eq(messageTemplateSeed.orgId, orgId))
-		.limit(1);
-	if (alreadySeeded) return;
-
-	const [existingTemplate] = await db
-		.select({ id: messageTemplate.id })
-		.from(messageTemplate)
-		.where(eq(messageTemplate.orgId, orgId))
-		.limit(1);
-	if (existingTemplate) {
-		await db
-			.insert(messageTemplateSeed)
-			.values({ orgId })
-			.onConflictDoNothing();
-		return;
-	}
-
-	const now = new Date();
-	const rows = DEFAULT_MESSAGE_TEMPLATES.map((seed) => ({
+function toSeedRow(orgId: string, seed: DefaultMessageTemplateSeed, now: Date) {
+	return {
 		id: crypto.randomUUID(),
 		orgId,
 		category: seed.category,
@@ -94,13 +66,117 @@ export async function ensureDefaultMessageTemplates(
 		createdBy: null,
 		createdAt: now,
 		updatedAt: now,
-	}));
+	};
+}
+
+/**
+ * Khởi tạo / nâng cấp idempotent bộ mẫu tin nhắn mặc định theo `seed_version`
+ * (10 mẫu: 3 Gửi học phí, 3 Xin feedback, 4 Gửi bài học daily).
+ * - Đã ở `seedVersion >= CURRENT_MESSAGE_TEMPLATE_SEED_VERSION`: no-op.
+ * - Org cũ (`seedVersion < CURRENT`): chỉ chèn mẫu có `seedVersion > row.seedVersion`
+ *   và nâng `seed_version` nguyên tử trong `db.batch`, giữ nguyên `seededAt`,
+ *   không hồi sinh mẫu v1 đã xóa và không ghi đè mẫu v1 đã sửa.
+ * - Org legacy thiếu dòng `message_template_seed` nhưng đã có mẫu: ghi cờ
+ *   `seed_version = CURRENT` và chỉ chèn mẫu `seedVersion > 1`.
+ * - Org mới hoàn toàn: ghi cờ + toàn bộ 10 mẫu trong cùng batch nguyên tử, luôn
+ *   seed đủ cả 3 nhóm dù người mở đầu tiên là `ta` hoặc `class_teacher`.
+ */
+export async function ensureDefaultMessageTemplates(
+	db: Db,
+	orgId: string,
+): Promise<void> {
+	const [seedRow] = await db
+		.select({
+			orgId: messageTemplateSeed.orgId,
+			seedVersion: messageTemplateSeed.seedVersion,
+		})
+		.from(messageTemplateSeed)
+		.where(eq(messageTemplateSeed.orgId, orgId))
+		.limit(1);
+
+	// Trạng thái 1: đã ở phiên bản mới nhất
+	if (seedRow && seedRow.seedVersion >= CURRENT_MESSAGE_TEMPLATE_SEED_VERSION) {
+		return;
+	}
+
+	const now = new Date();
+
+	// Trạng thái 2: org hiện có ở seedVersion cũ (ví dụ 1 -> 2)
+	if (seedRow) {
+		const pendingSeeds = DEFAULT_MESSAGE_TEMPLATES.filter(
+			(seed) => seed.seedVersion > seedRow.seedVersion,
+		);
+		const bumpStmt = db
+			.update(messageTemplateSeed)
+			.set({ seedVersion: CURRENT_MESSAGE_TEMPLATE_SEED_VERSION })
+			.where(
+				and(
+					eq(messageTemplateSeed.orgId, orgId),
+					lt(
+						messageTemplateSeed.seedVersion,
+						CURRENT_MESSAGE_TEMPLATE_SEED_VERSION,
+					),
+				),
+			);
+
+		try {
+			if (pendingSeeds.length > 0) {
+				await db.batch([
+					bumpStmt,
+					db
+						.insert(messageTemplate)
+						.values(pendingSeeds.map((seed) => toSeedRow(orgId, seed, now)))
+						.onConflictDoNothing({
+							target: [messageTemplate.orgId, messageTemplate.defaultSlug],
+						}),
+				]);
+			} else {
+				await bumpStmt;
+			}
+		} catch (err: unknown) {
+			if (!isSqliteUniqueError(err)) {
+				throw err;
+			}
+		}
+		return;
+	}
+
+	// Chưa có dòng trong message_template_seed -> phân biệt legacy vs org mới
+	const [existingTemplate] = await db
+		.select({ id: messageTemplate.id })
+		.from(messageTemplate)
+		.where(eq(messageTemplate.orgId, orgId))
+		.limit(1);
+
+	const targetSeeds = existingTemplate
+		? // Trạng thái 3 (legacy thiếu cờ seed): không hồi sinh mẫu v1, chỉ thêm mẫu > v1
+			DEFAULT_MESSAGE_TEMPLATES.filter((seed) => seed.seedVersion > 1)
+		: // Trạng thái 4 (org mới hoàn toàn): chèn toàn bộ 10 mẫu (v1 + v2)
+			DEFAULT_MESSAGE_TEMPLATES;
 
 	try {
-		await db.batch([
-			db.insert(messageTemplateSeed).values({ orgId }),
-			db.insert(messageTemplate).values(rows).onConflictDoNothing(),
-		]);
+		if (targetSeeds.length > 0) {
+			await db.batch([
+				db.insert(messageTemplateSeed).values({
+					orgId,
+					seedVersion: CURRENT_MESSAGE_TEMPLATE_SEED_VERSION,
+				}),
+				db
+					.insert(messageTemplate)
+					.values(targetSeeds.map((seed) => toSeedRow(orgId, seed, now)))
+					.onConflictDoNothing({
+						target: [messageTemplate.orgId, messageTemplate.defaultSlug],
+					}),
+			]);
+		} else {
+			await db
+				.insert(messageTemplateSeed)
+				.values({
+					orgId,
+					seedVersion: CURRENT_MESSAGE_TEMPLATE_SEED_VERSION,
+				})
+				.onConflictDoNothing();
+		}
 	} catch (err: unknown) {
 		if (!isSqliteUniqueError(err)) {
 			throw err;
@@ -196,21 +272,7 @@ export async function resetDefaultMessageTemplates(
 		if (opts.mode === "missing_only") {
 			const inserted = await db
 				.insert(messageTemplate)
-				.values(
-					targetSeeds.map((seed) => ({
-						id: crypto.randomUUID(),
-						orgId,
-						category: seed.category,
-						defaultSlug: seed.slug,
-						title: seed.title,
-						description: seed.description,
-						body: seed.body,
-						sortOrder: seed.sortOrder,
-						createdBy: null,
-						createdAt: now,
-						updatedAt: now,
-					})),
-				)
+				.values(targetSeeds.map((seed) => toSeedRow(orgId, seed, now)))
 				.onConflictDoNothing({
 					target: [messageTemplate.orgId, messageTemplate.defaultSlug],
 				})
@@ -220,19 +282,7 @@ export async function resetDefaultMessageTemplates(
 			const upserts = targetSeeds.map((seed) =>
 				db
 					.insert(messageTemplate)
-					.values({
-						id: crypto.randomUUID(),
-						orgId,
-						category: seed.category,
-						defaultSlug: seed.slug,
-						title: seed.title,
-						description: seed.description,
-						body: seed.body,
-						sortOrder: seed.sortOrder,
-						createdBy: null,
-						createdAt: now,
-						updatedAt: now,
-					})
+					.values(toSeedRow(orgId, seed, now))
 					.onConflictDoUpdate({
 						target: [messageTemplate.orgId, messageTemplate.defaultSlug],
 						set: {

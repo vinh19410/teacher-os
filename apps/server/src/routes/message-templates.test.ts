@@ -1,11 +1,15 @@
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { type Client, createClient } from "@libsql/client";
 import {
+	CURRENT_MESSAGE_TEMPLATE_SEED_VERSION,
+	DEFAULT_MESSAGE_TEMPLATES,
 	MESSAGE_TEMPLATE_ERROR_CODES,
 	MESSAGE_TEMPLATE_TITLE_MAX,
 	type MessageTemplateDto,
 	type MessageTemplateListResponse,
 	type MessageTemplateResetResponse,
+	WEEKLY_LESSON_DEFAULT_SLUG,
 } from "@teacher-os/api/message-template-contracts";
 import * as schema from "@teacher-os/db/schema/index";
 import { eq } from "drizzle-orm";
@@ -136,7 +140,7 @@ describe("message template bank routes (/api/message-templates)", () => {
 		});
 	});
 
-	test("lazy seeds 9 default templates idempotently under concurrent reads and does not respawn after deleting all", async () => {
+	test("lazy seeds 10 default templates with seed_version=2 idempotently under concurrent reads and does not respawn after deleting all", async () => {
 		const [resA, resB] = await Promise.all([
 			app.request("/api/message-templates", {
 				headers: { "x-test-user": "teacher" },
@@ -150,14 +154,26 @@ describe("message template bank routes (/api/message-templates)", () => {
 		expect(resA.headers.get("cache-control")).toBe("no-store");
 
 		const body = (await resA.json()) as MessageTemplateListResponse;
-		expect(body.items).toHaveLength(9);
+		expect(body.items).toHaveLength(10);
 		expect(body.counts).toEqual({
-			all: 9,
+			all: 10,
 			tuition: 3,
 			feedback: 3,
-			daily_lesson: 3,
+			daily_lesson: 4,
 		});
 		expect(body.items.every((item) => item.isDefault)).toBe(true);
+		const weekly = body.items.find(
+			(item) => item.defaultSlug === WEEKLY_LESSON_DEFAULT_SLUG,
+		);
+		expect(weekly?.sortOrder).toBe(3);
+		expect(weekly?.category).toBe("daily_lesson");
+		expect(weekly?.title).toBe("Gửi lịch học & bài giảng cả tuần");
+
+		const [seedRow] = await db
+			.select()
+			.from(schema.messageTemplateSeed)
+			.where(eq(schema.messageTemplateSeed.orgId, "org-1"));
+		expect(seedRow?.seedVersion).toBe(CURRENT_MESSAGE_TEMPLATE_SEED_VERSION);
 
 		for (const item of body.items) {
 			const delRes = await app.request(`/api/message-templates/${item.id}`, {
@@ -188,15 +204,15 @@ describe("message template bank routes (/api/message-templates)", () => {
 		);
 		expect(catRes.status).toBe(200);
 		const catBody = (await catRes.json()) as MessageTemplateListResponse;
-		expect(catBody.items).toHaveLength(3);
+		expect(catBody.items).toHaveLength(4);
 		expect(catBody.items.every((i) => i.category === "daily_lesson")).toBe(
 			true,
 		);
 		expect(catBody.counts).toEqual({
-			all: 9,
+			all: 10,
 			tuition: 3,
 			feedback: 3,
-			daily_lesson: 3,
+			daily_lesson: 4,
 		});
 
 		const searchRes = await app.request("/api/message-templates?q=hoc%20phi", {
@@ -407,28 +423,28 @@ describe("message template bank routes (/api/message-templates)", () => {
 			).status,
 		).toBe(403);
 
-		// If ta is the very first caller on a fresh org, lazy seed STILL seeds all 9 rows,
+		// If ta is the very first caller on a fresh org, lazy seed STILL seeds all 10 rows,
 		// while hiding tuition from ta's response and reporting counts.tuition = 0.
 		const taFirstRes = await app.request("/api/message-templates", {
 			headers: { "x-test-user": "ta" },
 		});
 		expect(taFirstRes.status).toBe(200);
 		const taBody = (await taFirstRes.json()) as MessageTemplateListResponse;
-		expect(taBody.items).toHaveLength(6);
+		expect(taBody.items).toHaveLength(7);
 		expect(taBody.items.some((i) => i.category === "tuition")).toBe(false);
 		expect(taBody.counts).toEqual({
-			all: 6,
+			all: 7,
 			tuition: 0,
 			feedback: 3,
-			daily_lesson: 3,
+			daily_lesson: 4,
 		});
 
-		// Owner still sees all 9 seeded templates
+		// Owner still sees all 10 seeded templates
 		const ownerRes = await app.request("/api/message-templates", {
 			headers: { "x-test-user": "owner" },
 		});
 		const ownerBody = (await ownerRes.json()) as MessageTemplateListResponse;
-		expect(ownerBody.items).toHaveLength(9);
+		expect(ownerBody.items).toHaveLength(10);
 		const tuitionTpl = ownerBody.items.find((i) => i.category === "tuition");
 		const feedbackTpl = ownerBody.items.find((i) => i.category === "feedback");
 		if (!tuitionTpl || !feedbackTpl) {
@@ -441,7 +457,7 @@ describe("message template bank routes (/api/message-templates)", () => {
 		});
 		expect(ctListRes.status).toBe(200);
 		const ctList = (await ctListRes.json()) as MessageTemplateListResponse;
-		expect(ctList.items).toHaveLength(6);
+		expect(ctList.items).toHaveLength(7);
 		expect(ctList.counts.tuition).toBe(0);
 
 		const ctTuitionQuery = await app.request(
@@ -627,19 +643,405 @@ describe("message template bank routes (/api/message-templates)", () => {
 		expect(resetRes.status).toBe(200);
 		const resetBody = (await resetRes.json()) as MessageTemplateResetResponse;
 		expect(resetBody.counts.tuition).toBe(0);
-		expect(resetBody.items).toHaveLength(6);
+		expect(resetBody.items).toHaveLength(7);
 
 		const ownerRes = await app.request("/api/message-templates", {
 			headers: { "x-test-user": "owner" },
 		});
 		expect(ownerRes.status).toBe(200);
 		const ownerBody = (await ownerRes.json()) as MessageTemplateListResponse;
-		expect(ownerBody.items).toHaveLength(9);
+		expect(ownerBody.items).toHaveLength(10);
 		expect(ownerBody.counts).toEqual({
-			all: 9,
+			all: 10,
 			tuition: 3,
+			feedback: 3,
+			daily_lesson: 4,
+		});
+	});
+
+	async function seedV1Org(opts: {
+		orgId: string;
+		includeSeedRow?: boolean;
+		seededAt?: Date;
+		excludeSlugs?: readonly string[];
+		editedTitleBySlug?: Record<string, string>;
+	}) {
+		const now = new Date("2026-12-01T00:00:00.000Z");
+		const exclude = new Set(opts.excludeSlugs ?? []);
+		if (opts.includeSeedRow !== false) {
+			await db.insert(schema.messageTemplateSeed).values({
+				orgId: opts.orgId,
+				seedVersion: 1,
+				seededAt: opts.seededAt ?? now,
+			});
+		}
+		const v1Seeds = DEFAULT_MESSAGE_TEMPLATES.filter(
+			(seed) => seed.seedVersion === 1 && !exclude.has(seed.slug),
+		);
+		if (v1Seeds.length > 0) {
+			await db.insert(schema.messageTemplate).values(
+				v1Seeds.map((seed) => ({
+					id: `v1-${seed.slug}`,
+					orgId: opts.orgId,
+					category: seed.category,
+					defaultSlug: seed.slug,
+					title: opts.editedTitleBySlug?.[seed.slug] ?? seed.title,
+					description: seed.description,
+					body: seed.body,
+					sortOrder: seed.sortOrder,
+					createdBy: null,
+					createdAt: now,
+					updatedAt: now,
+				})),
+			);
+		}
+	}
+
+	test("upgrades v1 org by adding only v2 template, preserving edits/deletions and original seededAt", async () => {
+		const originalSeededAt = new Date("2026-11-15T08:30:00.000Z");
+		await seedV1Org({
+			orgId: "org-1",
+			seededAt: originalSeededAt,
+			excludeSlugs: ["tuition-reminder-overdue", "daily-lesson-prep"],
+			editedTitleBySlug: {
+				"daily-lesson-recap": "Tổng kết đã chỉnh sửa riêng",
+			},
+		});
+
+		const res = await app.request("/api/message-templates", {
+			headers: { "x-test-user": "teacher" },
+		});
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as MessageTemplateListResponse;
+		expect(body.items).toHaveLength(8);
+		expect(body.counts).toEqual({
+			all: 8,
+			tuition: 2,
 			feedback: 3,
 			daily_lesson: 3,
 		});
+		expect(
+			body.items.some((i) => i.defaultSlug === "tuition-reminder-overdue"),
+		).toBe(false);
+		expect(body.items.some((i) => i.defaultSlug === "daily-lesson-prep")).toBe(
+			false,
+		);
+		expect(
+			body.items.find((i) => i.defaultSlug === "daily-lesson-recap")?.title,
+		).toBe("Tổng kết đã chỉnh sửa riêng");
+		expect(
+			body.items.some((i) => i.defaultSlug === WEEKLY_LESSON_DEFAULT_SLUG),
+		).toBe(true);
+
+		const [seedRow] = await db
+			.select()
+			.from(schema.messageTemplateSeed)
+			.where(eq(schema.messageTemplateSeed.orgId, "org-1"));
+		expect(seedRow?.seedVersion).toBe(CURRENT_MESSAGE_TEMPLATE_SEED_VERSION);
+		expect(seedRow?.seededAt.getTime()).toBe(originalSeededAt.getTime());
+	});
+
+	test("upgrades v1 org with all 9 v1 templates deleted to only 1 v2 template, and deleting v2 does not respawn", async () => {
+		await seedV1Org({
+			orgId: "org-1",
+			excludeSlugs: DEFAULT_MESSAGE_TEMPLATES.filter(
+				(s) => s.seedVersion === 1,
+			).map((s) => s.slug),
+		});
+
+		const res = await app.request("/api/message-templates", {
+			headers: { "x-test-user": "teacher" },
+		});
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as MessageTemplateListResponse;
+		expect(body.items).toHaveLength(1);
+		expect(body.items[0]?.defaultSlug).toBe(WEEKLY_LESSON_DEFAULT_SLUG);
+		expect(body.counts).toEqual({
+			all: 1,
+			tuition: 0,
+			feedback: 0,
+			daily_lesson: 1,
+		});
+
+		const [seedRow] = await db
+			.select()
+			.from(schema.messageTemplateSeed)
+			.where(eq(schema.messageTemplateSeed.orgId, "org-1"));
+		expect(seedRow?.seedVersion).toBe(2);
+
+		const delRes = await app.request(
+			`/api/message-templates/${body.items[0]?.id}`,
+			{
+				method: "DELETE",
+				headers: jsonHeaders("teacher"),
+			},
+		);
+		expect(delRes.status).toBe(200);
+
+		const afterRes = await app.request("/api/message-templates", {
+			headers: { "x-test-user": "teacher" },
+		});
+		expect(afterRes.status).toBe(200);
+		const afterBody = (await afterRes.json()) as MessageTemplateListResponse;
+		expect(afterBody.items).toEqual([]);
+		expect(afterBody.counts).toEqual({
+			all: 0,
+			tuition: 0,
+			feedback: 0,
+			daily_lesson: 0,
+		});
+	});
+
+	test("handles concurrent v1 -> v2 upgrade idempotently with exactly 1 v2 row", async () => {
+		await seedV1Org({ orgId: "org-1" });
+
+		const [resA, resB] = await Promise.all([
+			app.request("/api/message-templates", {
+				headers: { "x-test-user": "teacher" },
+			}),
+			app.request("/api/message-templates", {
+				headers: { "x-test-user": "owner" },
+			}),
+		]);
+		expect(resA.status).toBe(200);
+		expect(resB.status).toBe(200);
+
+		const bodyA = (await resA.json()) as MessageTemplateListResponse;
+		const bodyB = (await resB.json()) as MessageTemplateListResponse;
+		expect(bodyA.items).toHaveLength(10);
+		expect(bodyB.items).toHaveLength(10);
+
+		const rows = await db
+			.select()
+			.from(schema.messageTemplate)
+			.where(eq(schema.messageTemplate.orgId, "org-1"));
+		expect(
+			rows.filter((r) => r.defaultSlug === WEEKLY_LESSON_DEFAULT_SLUG),
+		).toHaveLength(1);
+		const [seedRow] = await db
+			.select()
+			.from(schema.messageTemplateSeed)
+			.where(eq(schema.messageTemplateSeed.orgId, "org-1"));
+		expect(seedRow?.seedVersion).toBe(2);
+	});
+
+	test("ta calling first on v1 org upgrades full org while hiding tuition; owner then sees all 10", async () => {
+		await seedV1Org({ orgId: "org-1" });
+
+		const taRes = await app.request("/api/message-templates", {
+			headers: { "x-test-user": "ta" },
+		});
+		expect(taRes.status).toBe(200);
+		const taBody = (await taRes.json()) as MessageTemplateListResponse;
+		expect(taBody.items).toHaveLength(7);
+		expect(taBody.counts).toEqual({
+			all: 7,
+			tuition: 0,
+			feedback: 3,
+			daily_lesson: 4,
+		});
+		expect(
+			taBody.items.some((i) => i.defaultSlug === WEEKLY_LESSON_DEFAULT_SLUG),
+		).toBe(true);
+
+		const ownerRes = await app.request("/api/message-templates", {
+			headers: { "x-test-user": "owner" },
+		});
+		expect(ownerRes.status).toBe(200);
+		const ownerBody = (await ownerRes.json()) as MessageTemplateListResponse;
+		expect(ownerBody.items).toHaveLength(10);
+		expect(ownerBody.counts).toEqual({
+			all: 10,
+			tuition: 3,
+			feedback: 3,
+			daily_lesson: 4,
+		});
+	});
+
+	test("legacy org missing message_template_seed row creates seed_version=2 and inserts only v2 without resurrecting v1", async () => {
+		await seedV1Org({
+			orgId: "org-1",
+			includeSeedRow: false,
+			excludeSlugs: [
+				"tuition-invoice-new",
+				"tuition-reminder-gentle",
+				"tuition-reminder-overdue",
+				"feedback-first-week",
+				"feedback-midterm",
+				"feedback-end-course",
+				"daily-lesson-prep",
+				"daily-lesson-checkin",
+			],
+		});
+
+		const res = await app.request("/api/message-templates", {
+			headers: { "x-test-user": "teacher" },
+		});
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as MessageTemplateListResponse;
+		expect(body.items).toHaveLength(2);
+		expect(body.items.map((i) => i.defaultSlug).sort()).toEqual([
+			"daily-lesson-recap",
+			WEEKLY_LESSON_DEFAULT_SLUG,
+		]);
+
+		const [seedRow] = await db
+			.select()
+			.from(schema.messageTemplateSeed)
+			.where(eq(schema.messageTemplateSeed.orgId, "org-1"));
+		expect(seedRow?.seedVersion).toBe(2);
+	});
+
+	test("reset-defaults restores deleted/edited v2 template and respects class_teacher finance boundary", async () => {
+		const initialRes = await app.request("/api/message-templates", {
+			headers: { "x-test-user": "owner" },
+		});
+		const initial = (await initialRes.json()) as MessageTemplateListResponse;
+		const weekly = initial.items.find(
+			(i) => i.defaultSlug === WEEKLY_LESSON_DEFAULT_SLUG,
+		);
+		const tuition = initial.items.find((i) => i.category === "tuition");
+		if (!weekly || !tuition) {
+			throw new Error("Expected weekly and tuition templates");
+		}
+
+		// Delete both weekly (v2) and one tuition (v1)
+		await app.request(`/api/message-templates/${weekly.id}`, {
+			method: "DELETE",
+			headers: jsonHeaders("owner"),
+		});
+		await app.request(`/api/message-templates/${tuition.id}`, {
+			method: "DELETE",
+			headers: jsonHeaders("owner"),
+		});
+
+		// class_teacher missing_only restores ONLY weekly (v2), not tuition
+		const ctMissingRes = await app.request(
+			"/api/message-templates/reset-defaults",
+			{
+				method: "POST",
+				headers: jsonHeaders("ct"),
+				body: JSON.stringify({ mode: "missing_only" }),
+			},
+		);
+		expect(ctMissingRes.status).toBe(200);
+		const ctMissing =
+			(await ctMissingRes.json()) as MessageTemplateResetResponse;
+		expect(ctMissing.restoredCount).toBe(1);
+		expect(ctMissing.counts.tuition).toBe(0);
+		expect(
+			ctMissing.items.some((i) => i.defaultSlug === WEEKLY_LESSON_DEFAULT_SLUG),
+		).toBe(true);
+
+		const restoredWeekly = ctMissing.items.find(
+			(i) => i.defaultSlug === WEEKLY_LESSON_DEFAULT_SLUG,
+		);
+		if (!restoredWeekly) throw new Error("Expected restored weekly template");
+
+		// Edit weekly template then restore_all via class_teacher -> resets weekly, leaves tuition missing
+		await app.request(`/api/message-templates/${restoredWeekly.id}`, {
+			method: "PATCH",
+			headers: jsonHeaders("ct"),
+			body: JSON.stringify({ title: "Lịch tuần đã chỉnh sửa" }),
+		});
+		const ctRestoreRes = await app.request(
+			"/api/message-templates/reset-defaults",
+			{
+				method: "POST",
+				headers: jsonHeaders("ct"),
+				body: JSON.stringify({ mode: "restore_all" }),
+			},
+		);
+		expect(ctRestoreRes.status).toBe(200);
+		const ctRestore =
+			(await ctRestoreRes.json()) as MessageTemplateResetResponse;
+		expect(
+			ctRestore.items.find((i) => i.defaultSlug === WEEKLY_LESSON_DEFAULT_SLUG)
+				?.title,
+		).toBe(weekly.title);
+
+		const dbTuitionRows = await db
+			.select()
+			.from(schema.messageTemplate)
+			.where(eq(schema.messageTemplate.orgId, "org-1"));
+		expect(dbTuitionRows.filter((r) => r.category === "tuition")).toHaveLength(
+			2,
+		);
+	});
+
+	test("migration 0140 journal timestamp advances past 0139, snapshot chains prevId, and existing seed rows default to seed_version=1", async () => {
+		const journal = JSON.parse(
+			readFileSync(`${MIGRATIONS_DIR}/meta/_journal.json`, "utf8"),
+		) as { entries: Array<{ idx: number; tag: string; when: number }> };
+		const entry139 = journal.entries.find((e) => e.idx === 139);
+		const entry140 = journal.entries.find((e) => e.idx === 140);
+		expect(entry139?.tag).toBe("0139_student_feedback_form");
+		expect(entry140?.tag).toBe("0140_message_template_seed_version");
+		expect(entry140?.when).toBe(1797936000000);
+		expect(entry140?.when).toBeGreaterThan(entry139?.when ?? 0);
+
+		const snap139 = JSON.parse(
+			readFileSync(`${MIGRATIONS_DIR}/meta/0139_snapshot.json`, "utf8"),
+		) as { id: string };
+		const snap140 = JSON.parse(
+			readFileSync(`${MIGRATIONS_DIR}/meta/0140_snapshot.json`, "utf8"),
+		) as {
+			id: string;
+			prevId: string;
+			tables: {
+				message_template_seed: {
+					columns: Record<string, { default?: number; notNull?: boolean }>;
+				};
+			};
+		};
+		expect(snap140.prevId).toBe(snap139.id);
+		expect(snap140.id).not.toBe(snap139.id);
+		expect(snap140.tables.message_template_seed.columns.seed_version).toEqual({
+			name: "seed_version",
+			type: "integer",
+			primaryKey: false,
+			notNull: true,
+			autoincrement: false,
+			default: 1,
+		});
+
+		// Verify additive SQL defaults pre-existing rows to seed_version = 1
+		const migClient = createClient({ url: ":memory:" });
+		try {
+			const files = readdirSync(MIGRATIONS_DIR)
+				.filter((name) => /^\d{4}_.+\.sql$/.test(name))
+				.sort();
+			for (const fileName of files) {
+				if (fileName.startsWith("0140_")) break;
+				const sqlText = readFileSync(`${MIGRATIONS_DIR}/${fileName}`, "utf8");
+				for (const stmt of sqlText
+					.split("--> statement-breakpoint")
+					.map((p) => p.trim())
+					.filter(Boolean)) {
+					await migClient.execute(stmt);
+				}
+			}
+			await migClient.execute({
+				sql: "INSERT INTO organization (id, name) VALUES (?, ?)",
+				args: ["org-legacy", "Legacy Org"],
+			});
+			await migClient.execute({
+				sql: "INSERT INTO message_template_seed (org_id) VALUES (?)",
+				args: ["org-legacy"],
+			});
+
+			const sql0140 = readFileSync(
+				`${MIGRATIONS_DIR}/0140_message_template_seed_version.sql`,
+				"utf8",
+			);
+			await migClient.execute(sql0140.trim());
+			const res = await migClient.execute({
+				sql: "SELECT seed_version FROM message_template_seed WHERE org_id = ?",
+				args: ["org-legacy"],
+			});
+			expect(Number(res.rows[0]?.seed_version)).toBe(1);
+		} finally {
+			migClient.close();
+		}
 	});
 });

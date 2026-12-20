@@ -11,13 +11,15 @@ import { organization } from "./organization";
 
 /**
  * Cờ đánh dấu tổ chức đã được khởi tạo bộ mẫu tin nhắn mặc định
- * (9 mẫu: 3 Gửi học phí, 3 Xin feedback, 3 Gửi bài học daily) — đảm bảo
- * lazy-seed idempotent và không tự mọc lại nếu giáo viên chủ động xóa hết.
+ * (10 mẫu: 3 Gửi học phí, 3 Xin feedback, 4 Gửi bài học daily) theo phiên bản
+ * `seed_version` — đảm bảo lazy-seed/nâng cấp idempotent, không hồi sinh mẫu
+ * đã xóa và không ghi đè mẫu đã sửa.
  */
 export const messageTemplateSeed = sqliteTable("message_template_seed", {
 	orgId: text("org_id")
 		.primaryKey()
 		.references(() => organization.id, { onDelete: "cascade" }),
+	seedVersion: integer("seed_version").notNull().default(1),
 	seededAt: integer("seeded_at", { mode: "timestamp_ms" })
 		.default(sql`(cast(unixepoch('subsecond') * 1000 as integer))`)
 		.notNull(),
