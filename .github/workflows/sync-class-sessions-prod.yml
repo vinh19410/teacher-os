@@ -1,0 +1,148 @@
+# Workflow audit & đồng bộ buổi học cho một lớp `auto` đang học dở khi bản copy
+# giáo trình (`syllabus.class_id = <classId>`) đã đổi trên Cloudflare D1 staging
+# hoặc production.
+#
+# Ràng buộc an toàn (test gate: scripts/ci-workflow.test.mjs):
+# - Chỉ chạy bằng manual workflow_dispatch; không trigger tự động.
+# - Mặc định ở chế độ dry-run (read-only).
+# - Với stage=prod & mode=apply bắt buộc gõ xác nhận chính xác "prod" vào
+#   confirm_prod và chạy dưới GitHub Environment "production".
+# - Serialize với deploy qua cùng concurrency group deploy-staging / deploy-production.
+# - Quyền contents: read ở cấp top-level; không upload artifact nhạy cảm.
+# - Repo PUBLIC: luôn truyền --public-logs để không in tên lớp, UUID, URL hay email ra log.
+name: Sync Class Sessions Prod
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: "Môi trường đích: prod hoặc staging"
+        type: choice
+        options:
+          - prod
+          - staging
+        default: prod
+        required: true
+      mode:
+        description: "Chế độ: dry-run (chỉ đọc & xem trước kế hoạch) hoặc apply (đồng bộ & verify)"
+        type: choice
+        options:
+          - dry-run
+          - apply
+        default: dry-run
+        required: true
+      class_id:
+        description: "ID chính xác của lớp (ưu tiên hơn class_name nếu được truyền)"
+        type: string
+        required: false
+        default: ""
+      class_name:
+        description: "Tên lớp cần audit/đồng bộ (bỏ trống nếu truyền class_id)"
+        type: string
+        required: false
+        default: ""
+      mark_past_completed:
+        description: "Tự động đánh dấu các buổi dạy quá khứ còn upcoming thành completed"
+        type: boolean
+        required: false
+        default: true
+      sync_syllabus_status:
+        description: "Đồng bộ syllabus_lesson.status theo tiến độ thực tế (1..doneCount='done', còn lại 'upcoming')"
+        type: boolean
+        required: false
+        default: true
+      target_org_id:
+        description: "Org đích (để trống sẽ tự phân giải theo TEACHER_EMAILS -> fallback LEAD_ORG_ID)"
+        type: string
+        required: false
+        default: ""
+      confirm_prod:
+        description: "Gõ đúng chữ 'prod' để xác nhận khi chạy stage=prod & mode=apply"
+        type: string
+        required: false
+        default: ""
+
+concurrency:
+  group: deploy-${{ inputs.stage == 'staging' && 'staging' || 'production' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  sync-class-sessions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ${{ inputs.stage == 'staging' && 'staging' || 'production' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-workspace
+
+      - name: Validate inputs and safety gate
+        env:
+          STAGE: ${{ inputs.stage }}
+          RUN_MODE: ${{ inputs.mode }}
+          CLASS_NAME: ${{ inputs.class_name }}
+          CLASS_ID: ${{ inputs.class_id }}
+          CONFIRM_PROD: ${{ inputs.confirm_prod }}
+        run: |
+          if [ -z "$CLASS_NAME" ] && [ -z "$CLASS_ID" ]; then
+            echo "::error::Cần truyền class_name hoặc class_id."
+            exit 1
+          fi
+          if [ "$RUN_MODE" = "apply" ] && [ "$STAGE" = "prod" ]; then
+            if [ "$CONFIRM_PROD" != "prod" ]; then
+              echo "::error::Mode 'apply' lên prod bắt buộc phải gõ đúng chữ 'prod' trong confirm_prod."
+              exit 1
+            fi
+            echo "Đã xác nhận chính xác 'prod'. Tiếp tục thực thi apply."
+          fi
+
+      - name: Run class sessions sync
+        working-directory: packages/db
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          LEAD_ORG_ID: ${{ vars.LEAD_ORG_ID }}
+          TEACHER_EMAILS: ${{ vars.TEACHER_EMAILS }}
+          STAGE: ${{ inputs.stage }}
+          RUN_MODE: ${{ inputs.mode }}
+          CLASS_NAME: ${{ inputs.class_name }}
+          CLASS_ID: ${{ inputs.class_id }}
+          MARK_PAST_COMPLETED: ${{ inputs.mark_past_completed }}
+          SYNC_SYLLABUS_STATUS: ${{ inputs.sync_syllabus_status }}
+          TARGET_ORG_ID: ${{ inputs.target_org_id }}
+          CONFIRM_PROD: ${{ inputs.confirm_prod }}
+        run: |
+          set -euo pipefail
+
+          args=(
+            --d1
+            --d1-stage "$STAGE"
+            --mode "$RUN_MODE"
+            --public-logs
+          )
+          if [ -n "$CLASS_ID" ]; then
+            args+=(--class-id "$CLASS_ID")
+          elif [ -n "$CLASS_NAME" ]; then
+            args+=(--class "$CLASS_NAME")
+          fi
+          if [ "$MARK_PAST_COMPLETED" = "false" ]; then
+            args+=(--no-mark-past-completed)
+          else
+            args+=(--mark-past-completed)
+          fi
+          if [ "$SYNC_SYLLABUS_STATUS" = "false" ]; then
+            args+=(--no-sync-syllabus-status)
+          else
+            args+=(--sync-syllabus-status)
+          fi
+          if [ -n "$TARGET_ORG_ID" ]; then
+            args+=(--target-org-id "$TARGET_ORG_ID")
+          fi
+          if [ "$STAGE" = "prod" ] && [ "$RUN_MODE" = "apply" ]; then
+            args+=(--allow-prod --confirm-prod "$CONFIRM_PROD" --dump /tmp/sync-class-sessions-prod-backup)
+          elif [ "$RUN_MODE" = "apply" ]; then
+            args+=(--dump /tmp/sync-class-sessions-staging-backup)
+          fi
+          pnpm exec tsx scripts/sync-class-sessions-prod.ts "${args[@]}"
