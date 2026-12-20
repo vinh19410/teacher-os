@@ -22,6 +22,11 @@ export interface HttpErrorOptions {
 	manualSessionCount?: number;
 	overwriteHash?: string;
 	completedDates?: string[];
+	blockingDates?: string[];
+	protectedCount?: number;
+	targetLessonCount?: number;
+	settledCount?: number;
+	pastUnmarkedCount?: number;
 	retryAfterSeconds?: number;
 }
 
@@ -37,6 +42,11 @@ export class HttpError extends Error {
 	readonly manualSessionCount?: number;
 	readonly overwriteHash?: string;
 	readonly completedDates?: string[];
+	readonly blockingDates?: string[];
+	readonly protectedCount?: number;
+	readonly targetLessonCount?: number;
+	readonly settledCount?: number;
+	readonly pastUnmarkedCount?: number;
 	readonly retryAfterSeconds?: number;
 
 	constructor(status: number, message: string, options?: HttpErrorOptions) {
@@ -53,6 +63,11 @@ export class HttpError extends Error {
 		this.manualSessionCount = options?.manualSessionCount;
 		this.overwriteHash = options?.overwriteHash;
 		this.completedDates = options?.completedDates;
+		this.blockingDates = options?.blockingDates;
+		this.protectedCount = options?.protectedCount;
+		this.targetLessonCount = options?.targetLessonCount;
+		this.settledCount = options?.settledCount;
+		this.pastUnmarkedCount = options?.pastUnmarkedCount;
 		this.retryAfterSeconds = options?.retryAfterSeconds;
 	}
 }

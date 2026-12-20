@@ -797,6 +797,12 @@ function ClassDetailRoute() {
 						key={`curriculum-${cls.id}`}
 						cls={cls}
 						hasRealSessions={hasRealSessions}
+						lessons={classLessonsForClass}
+						classSessions={classSessionsForClass}
+						enrollments={data.enrollments}
+						absenceShifts={data.absenceShifts}
+						isPaused={isPaused}
+						canSyncSessions={canToggleStatus}
 						run={run}
 						isPending={isPending}
 						busy={busy}
@@ -845,6 +851,10 @@ function ClassDetailRoute() {
 				cls={cls}
 				lessons={classLessonsForClass}
 				classSessions={classSessionsForClass}
+				enrollments={data.enrollments}
+				absenceShifts={data.absenceShifts}
+				isPaused={isPaused}
+				canSyncSessions={canToggleStatus}
 				run={run}
 				isPending={isPending}
 				busy={busy}

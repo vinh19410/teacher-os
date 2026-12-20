@@ -18,6 +18,7 @@ import {
 	removeCurriculumSchema,
 	syllabusCreateSchema,
 	syllabusReplaceContentSchema,
+	syncClassSessionsSchema,
 	syncCurriculumSchema,
 } from "@teacher-os/api/contracts";
 import {
@@ -55,6 +56,7 @@ import type { z } from "zod";
 
 import type { Db, KernelCtx } from "../app";
 import { isSqliteForeignKeyError } from "../lib/course-catalog";
+import { handleCurriculumSessionSync } from "../lib/curriculum-session-sync-service";
 import {
 	buildDuplicateTemplateBatch,
 	buildImportBatch,
@@ -1580,11 +1582,36 @@ export function syllabusRoutes(deps: ZoomRouteDeps) {
 		return c.json({ ok: true });
 	};
 
+	const syncClassSessionsHandler = async (c: SyllabusContext) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		const body = await readBody(c, syncClassSessionsSchema);
+		if (!body.ok) return body.response;
+		return handleCurriculumSessionSync(c, deps, {
+			mode: body.data.mode,
+			source: body.data.source,
+			templateId: body.data.templateId,
+			markPastCompleted: body.data.markPastCompleted,
+			syncHash: body.data.syncHash,
+			backfillStuckEnrollments,
+		});
+	};
+
 	const syncCurriculumHandler = async (c: SyllabusContext) => {
 		const ctx = c.get("kernelCtx");
 		if (!ctx) return unauthorized(c);
 		const body = await readBody(c, syncCurriculumSchema);
 		if (!body.ok) return body.response;
+		if (body.data.syncSessions === true) {
+			return handleCurriculumSessionSync(c, deps, {
+				mode: "apply",
+				source: "template",
+				templateId: body.data.templateId,
+				markPastCompleted: body.data.markPastCompleted ?? true,
+				syncHash: body.data.syncHash,
+				backfillStuckEnrollments,
+			});
+		}
 		const db = deps.getDb();
 		const classId = c.req.param("id");
 		if (classId === undefined) {
@@ -1969,6 +1996,9 @@ export function syllabusRoutes(deps: ZoomRouteDeps) {
 		importCurriculumHandler(c),
 	);
 	routes.post("/classes/:id/curriculum/sync", (c) => syncCurriculumHandler(c));
+	routes.post("/classes/:id/curriculum/sync-sessions", (c) =>
+		syncClassSessionsHandler(c),
+	);
 	routes.post("/classes/:id/curriculum/remove", (c) =>
 		removeCurriculumHandler(c),
 	);
