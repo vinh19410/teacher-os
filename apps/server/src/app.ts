@@ -366,6 +366,10 @@ function isMcpTokenPath(pathname: string): boolean {
 	);
 }
 
+function isMcpEndpointPath(pathname: string): boolean {
+	return pathname === "/mcp" || pathname === "/mcp/";
+}
+
 function formatTimingMs(ms: number): string {
 	return Number.isFinite(ms) ? Math.max(0, ms).toFixed(1) : "0.0";
 }
@@ -859,7 +863,7 @@ export function buildApp(deps: AppDeps) {
 	// không credentials) nên path này phải ĐI QUA không đụng middleware dưới.
 	app.use("/*", async (c, next) => {
 		if (
-			c.req.path === "/mcp" ||
+			isMcpEndpointPath(c.req.path) ||
 			c.req.path === "/public/leads" ||
 			c.req.path.startsWith("/public/leads/") ||
 			c.req.path === "/public/placement-test" ||
@@ -1031,7 +1035,11 @@ export function buildApp(deps: AppDeps) {
 	app.get("/readyz", readinessRoute(deps));
 	// Remote Streamable HTTP MCP endpoint: mounted outside /api/* and global
 	// cookie CORS so Bearer PAT auth + explicit Origin checks govern access.
-	app.route("/mcp", mcpRoutes(deps));
+	// Mount both "/mcp" (canonical) and "/mcp/" (Antigravity docs trailing-slash form)
+	// onto one router instance without redirects or relaxing global Hono strict mode.
+	const mcpRouter = mcpRoutes(deps);
+	app.route("/mcp", mcpRouter);
+	app.route("/mcp/", mcpRouter);
 	app.route("/api/student", studentRoutes(cachedSessionDeps));
 	// Bạn cùng lớp (#378): sub-app cùng mount point, route riêng
 	// /classes/:classId/classmates — guard tạo từ chung createStudentGuard.

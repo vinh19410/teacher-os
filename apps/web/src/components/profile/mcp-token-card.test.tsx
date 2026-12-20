@@ -236,7 +236,7 @@ describe("McpTokenCard", () => {
 		fireEvent.click(screen.getByTestId("mcp-token-create-btn"));
 		await waitFor(() =>
 			expect(toast.error).toHaveBeenCalledWith(
-				"Tài khoản của bạn không có quyền tạo mã kết nối Claude Desktop.",
+				"Tài khoản của bạn không có quyền tạo mã kết nối MCP.",
 			),
 		);
 		expect(
@@ -260,7 +260,7 @@ describe("McpTokenCard", () => {
 		fireEvent.click(screen.getByTestId("mcp-token-confirm-revoke-tok-1"));
 		await waitFor(() =>
 			expect(toast.error).toHaveBeenCalledWith(
-				"Tài khoản của bạn không có quyền quản lý mã kết nối Claude Desktop.",
+				"Tài khoản của bạn không có quyền quản lý mã kết nối MCP.",
 			),
 		);
 		expect(
@@ -304,5 +304,235 @@ describe("McpTokenCard", () => {
 		expect(secretEl.className).toContain("overflow-x-auto");
 		expect(configPre.className).toContain("max-w-full");
 		expect(configPre.className).toContain("overflow-x-auto");
+	});
+
+	it("switches to Antigravity tab, masks previews by default, copies real values, syncs reveal, and remembers tab", async () => {
+		const writeText = vi.fn(async (_text: string) => {});
+		Object.assign(navigator, { clipboard: { writeText } });
+
+		const rawToken1 = "tos_mcp_abc123FIRST_RAW_TOKEN";
+		const rawToken2 = "tos_mcp_abc123SECOND_RAW_TOKEN";
+		repo.createMcpTokenRequest
+			.mockResolvedValueOnce({
+				token: { ...SAMPLE_TOKEN, id: "tok-2", name: "Antigravity Laptop" },
+				rawToken: rawToken1,
+			})
+			.mockResolvedValueOnce({
+				token: { ...SAMPLE_TOKEN, id: "tok-3", name: "Antigravity Office" },
+				rawToken: rawToken2,
+			});
+
+		const { container } = renderCard();
+		expect(await screen.findByText("MacBook Cô Mỹ")).toBeTruthy();
+
+		// Card uses @container for narrow split-column reflow
+		expect(container.firstElementChild?.className).toContain("@container");
+
+		// Create first token -> default tab is Claude Desktop
+		fireEvent.change(screen.getByTestId("mcp-token-name-input"), {
+			target: { value: "Antigravity Laptop" },
+		});
+		fireEvent.click(screen.getByTestId("mcp-token-create-btn"));
+		expect(await screen.findByTestId("mcp-token-reveal-panel")).toBeTruthy();
+		expect(
+			screen
+				.getByTestId("mcp-client-tab-claude-desktop")
+				.getAttribute("aria-selected"),
+		).toBe("true");
+		expect(screen.getByTestId("mcp-client-panel-claude-desktop")).toBeTruthy();
+
+		// Switch to Antigravity tab via keyboard ArrowRight
+		const claudeTab = screen.getByTestId("mcp-client-tab-claude-desktop");
+		const agyTab = screen.getByTestId("mcp-client-tab-antigravity");
+		claudeTab.focus();
+		fireEvent.keyDown(claudeTab, { key: "ArrowRight" });
+		expect(agyTab.getAttribute("aria-selected")).toBe("true");
+		expect(document.activeElement).toBe(agyTab);
+		expect(screen.getByTestId("mcp-client-panel-antigravity")).toBeTruthy();
+		expect(screen.getByTestId("mcp-antigravity-native-badge")).toBeTruthy();
+
+		// No redundant copy Bearer header button
+		expect(screen.queryByTestId("mcp-token-copy-bearer-header")).toBeNull();
+
+		// Server URL is visible unmasked; JSON & CLI are masked by default
+		const urlPreview = screen.getByTestId("mcp-antigravity-url-preview");
+		const jsonPreview = screen.getByTestId("mcp-antigravity-config-preview");
+		const cliPreview = screen.getByTestId("mcp-antigravity-cli-preview");
+		expect(urlPreview.textContent).toBe(
+			"https://api.staging.teacheros.io.vn/mcp",
+		);
+		expect(jsonPreview.textContent).not.toContain(rawToken1);
+		expect(cliPreview.textContent).not.toContain(rawToken1);
+		expect(urlPreview.className).toContain("max-w-full");
+		expect(urlPreview.className).toContain("overflow-x-auto");
+		expect(jsonPreview.className).toContain("max-w-full");
+		expect(jsonPreview.className).toContain("overflow-x-auto");
+		expect(cliPreview.className).toContain("max-w-full");
+		expect(cliPreview.className).toContain("overflow-x-auto");
+
+		// Copy URL, JSON, and CLI copy real values even while masked
+		fireEvent.click(screen.getByTestId("mcp-antigravity-copy-url"));
+		await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+		expect(writeText.mock.calls[0]?.[0]).toBe(
+			"https://api.staging.teacheros.io.vn/mcp",
+		);
+		expect(toast.success).toHaveBeenLastCalledWith(
+			"Đã sao chép Server URL MCP",
+		);
+
+		fireEvent.click(screen.getByTestId("mcp-antigravity-copy-json"));
+		await waitFor(() => expect(writeText).toHaveBeenCalledTimes(2));
+		const parsedJson = JSON.parse(writeText.mock.calls[1]?.[0] ?? "{}") as {
+			mcpServers: {
+				"teacher-os": { serverUrl: string; headers: { Authorization: string } };
+			};
+		};
+		expect(parsedJson.mcpServers["teacher-os"]).toEqual({
+			serverUrl: "https://api.staging.teacheros.io.vn/mcp",
+			headers: { Authorization: `Bearer ${rawToken1}` },
+		});
+		expect(toast.success).toHaveBeenLastCalledWith(
+			"Đã sao chép cấu hình Antigravity JSON",
+		);
+
+		fireEvent.click(screen.getByTestId("mcp-antigravity-copy-cli"));
+		await waitFor(() => expect(writeText).toHaveBeenCalledTimes(3));
+		expect(writeText.mock.calls[2]?.[0]).toBe(
+			`agy mcp add --type http -H "Authorization: Bearer ${rawToken1}" teacher-os https://api.staging.teacheros.io.vn/mcp`,
+		);
+		expect(toast.success).toHaveBeenLastCalledWith(
+			"Đã sao chép lệnh Antigravity CLI",
+		);
+
+		// Toggle reveal syncs across both tabs
+		const toggleBtn = screen.getByTestId("mcp-token-toggle-reveal");
+		expect(toggleBtn.getAttribute("aria-pressed")).toBe("false");
+		fireEvent.click(toggleBtn);
+		expect(toggleBtn.getAttribute("aria-pressed")).toBe("true");
+		expect(screen.getByTestId("mcp-token-secret-value").textContent).toBe(
+			rawToken1,
+		);
+		expect(jsonPreview.textContent).toContain(rawToken1);
+		expect(cliPreview.textContent).toContain(rawToken1);
+
+		// Switch back to Claude Desktop keeps revealed state
+		fireEvent.click(screen.getByTestId("mcp-client-tab-claude-desktop"));
+		expect(
+			screen.getByTestId("mcp-token-config-preview").textContent,
+		).toContain(rawToken1);
+
+		// Switch back to Antigravity, dismiss, then create another token -> remembers tab, resets revealed=false
+		fireEvent.click(screen.getByTestId("mcp-client-tab-antigravity"));
+		fireEvent.click(screen.getByTestId("mcp-token-dismiss-secret"));
+		expect(screen.queryByTestId("mcp-token-reveal-panel")).toBeNull();
+
+		fireEvent.change(screen.getByTestId("mcp-token-name-input"), {
+			target: { value: "Antigravity Office" },
+		});
+		fireEvent.click(screen.getByTestId("mcp-token-create-btn"));
+		expect(
+			await screen.findByTestId("mcp-client-panel-antigravity"),
+		).toBeTruthy();
+		expect(
+			screen
+				.getByTestId("mcp-token-toggle-reveal")
+				.getAttribute("aria-pressed"),
+		).toBe("false");
+		expect(
+			screen.getByTestId("mcp-token-secret-value").textContent,
+		).not.toContain(rawToken2);
+		expect(
+			screen.getByTestId("mcp-antigravity-config-preview").textContent,
+		).not.toContain(rawToken2);
+		expect(
+			screen.getByTestId("mcp-antigravity-cli-preview").textContent,
+		).not.toContain(rawToken2);
+
+		// Single aria-live region only
+		expect(container.querySelectorAll('[aria-live="polite"]')).toHaveLength(1);
+	});
+
+	it("manages collapsible setup guide visibility across default, 10/10, reveal, loading, error, and 403 states", async () => {
+		const writeText = vi.fn(async (_text: string) => {});
+		Object.assign(navigator, { clipboard: { writeText } });
+
+		renderCard();
+		const toggle = await screen.findByTestId("mcp-guide-toggle");
+		expect(toggle.getAttribute("aria-expanded")).toBe("false");
+		expect(toggle.getAttribute("aria-controls")).toBe("mcp-setup-guide-panel");
+		expect(screen.queryByTestId("mcp-guide-panel")).toBeNull();
+
+		// Open guide and copy Server URL
+		fireEvent.click(toggle);
+		expect(toggle.getAttribute("aria-expanded")).toBe("true");
+		const panel = screen.getByTestId("mcp-guide-panel");
+		expect(screen.getByTestId("mcp-guide-url-preview").textContent).toBe(
+			"https://api.staging.teacheros.io.vn/mcp",
+		);
+		expect(panel.textContent).toContain(".agents/mcp_config.json");
+		expect(panel.textContent).toContain("Knowledge Work");
+		expect(panel.textContent).toContain("Software Engineering");
+
+		fireEvent.click(screen.getByTestId("mcp-guide-copy-url"));
+		await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+		expect(writeText.mock.calls[0]?.[0]).toBe(
+			"https://api.staging.teacheros.io.vn/mcp",
+		);
+
+		// Guide hides while reveal panel is open
+		repo.createMcpTokenRequest.mockResolvedValueOnce({
+			token: { ...SAMPLE_TOKEN, id: "tok-new", name: "Laptop" },
+			rawToken: "tos_mcp_guide_hide_secret",
+		});
+		fireEvent.change(screen.getByTestId("mcp-token-name-input"), {
+			target: { value: "Laptop" },
+		});
+		fireEvent.click(screen.getByTestId("mcp-token-create-btn"));
+		expect(await screen.findByTestId("mcp-token-reveal-panel")).toBeTruthy();
+		expect(screen.queryByTestId("mcp-guide-toggle")).toBeNull();
+		expect(screen.queryByTestId("mcp-guide-panel")).toBeNull();
+
+		// Still accessible at 10/10 limit
+		cleanup();
+		repo.fetchMcpTokens.mockResolvedValueOnce({
+			tokens: Array.from({ length: 10 }, (_, idx) => ({
+				...SAMPLE_TOKEN,
+				id: `tok-${idx}`,
+				name: `Device ${idx}`,
+			})),
+			maxActiveTokens: 10,
+			mcpPath: "/mcp",
+		});
+		renderCard();
+		expect(await screen.findByText("10/10 mã")).toBeTruthy();
+		expect(screen.getByTestId("mcp-guide-toggle")).toBeTruthy();
+
+		// Hidden while loading
+		cleanup();
+		repo.fetchMcpTokens.mockReturnValueOnce(new Promise(() => {}));
+		renderCard();
+		expect(screen.queryByTestId("mcp-guide-toggle")).toBeNull();
+
+		// Hidden on non-403 error
+		cleanup();
+		repo.fetchMcpTokens.mockRejectedValueOnce(
+			new McpTokenRequestError("HTTP_500", 500),
+		);
+		renderCard();
+		expect(
+			await screen.findByText("Không tải được danh sách mã kết nối."),
+		).toBeTruthy();
+		expect(screen.queryByTestId("mcp-guide-toggle")).toBeNull();
+
+		// Hidden on 403 forbidden
+		cleanup();
+		repo.fetchMcpTokens.mockRejectedValueOnce(
+			new McpTokenRequestError("FORBIDDEN", 403),
+		);
+		renderCard();
+		expect(
+			await screen.findByTestId("mcp-token-forbidden-notice"),
+		).toBeTruthy();
+		expect(screen.queryByTestId("mcp-guide-toggle")).toBeNull();
 	});
 });

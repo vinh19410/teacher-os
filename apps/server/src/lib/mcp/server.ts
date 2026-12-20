@@ -385,14 +385,33 @@ function missingMediaForReady(
 	return null;
 }
 
+export const TEACHER_MCP_INSTRUCTIONS = [
+	"Teacher OS MCP for IELTS teachers (org-scoped, stateless).",
+	"",
+	"Workflows:",
+	'1. Assignments & Full Tests: Call `get_assignment_catalog` (or read `teacheros://catalog/assignments`) before `create_assignment_prompt` / `create_assignment_test`. Default new prompts to `status="draft"`; Listening without audio and Diagram/Map without image+pins stay `draft`. Put Speaking chunks in `wordBank`, not `note`. Attempted prompts/tests allow metadata updates only.',
+	"2. Vocab Bank (org bank only, `/teacher/vocab`): Call `get_vocab_catalog` (or read `teacheros://catalog/vocab`) before `import_vocab_decks`. Vietnamese `translation` is required. Batch 100-200 words (or CSV) within the 512 KiB body limit; check `duplicateTitles` warnings.",
+	'3. Class Session Assignments: Run `list_classes` -> `list_class_sessions` -> `list_class_assignments` -> `list_assignment_prompts(status="ready")` -> `assign_prompt_to_class_session` with valid `session_date` and Vietnam-time (`Asia/Ho_Chi_Minh`) `due`/`due_time`.',
+	"",
+	"Safety:",
+	"- No delete/remove tools; class assignments cannot be undone via MCP.",
+	"- `assign_prompt_to_class_session` targets ALL active students (1-100) and sends immediate in-app + email notifications; confirm class, session, prompt, and due date/time if ambiguous.",
+	"- Zero student PII, tuition, or media uploads; share returned web URLs (`editUrl`, `vocabBankUrl`, `classUrl`) for audio/images or web-only edits.",
+].join("\n");
+
 export function buildTeacherMcpServer(
 	principal: McpPrincipal,
 	deps: TeacherMcpDeps,
 ): McpServer {
-	const server = new McpServer({
-		name: "teacher-os-mcp",
-		version: "1.0.0",
-	});
+	const server = new McpServer(
+		{
+			name: "teacher-os-mcp",
+			version: "1.0.0",
+		},
+		{
+			instructions: TEACHER_MCP_INSTRUCTIONS,
+		},
+	);
 	const urls = buildTeacherUrls(deps.appOrigin);
 
 	server.registerResource(
@@ -420,7 +439,7 @@ export function buildTeacherMcpServer(
 		{
 			title: "Soạn đề bài tập IELTS",
 			description:
-				"Hướng dẫn Claude soạn một đề bài tập chuẩn Teacher OS (6 kỹ năng) bằng MCP tools.",
+				"Hướng dẫn trợ lý AI soạn một đề bài tập chuẩn Teacher OS (6 kỹ năng) bằng MCP tools.",
 			argsSchema: z.object({
 				skill: z
 					.enum(ASSIGNMENT_SKILLS)
@@ -458,7 +477,7 @@ export function buildTeacherMcpServer(
 		{
 			title: "Soạn bộ đề Full Test IELTS",
 			description:
-				"Hướng dẫn Claude soạn các part còn thiếu và ghép thành một Full Test hoàn chỉnh.",
+				"Hướng dẫn trợ lý AI soạn các part còn thiếu và ghép thành một Full Test hoàn chỉnh.",
 			argsSchema: z.object({
 				skill: z
 					.enum(PRACTICE_SKILLS)
