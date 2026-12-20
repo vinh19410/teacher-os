@@ -64,6 +64,7 @@ export type ClassSessionLesson = Pick<
 	Lesson,
 	"id" | "sid" | "day" | "time" | "dur" | "topic" | "status" | "date" | "zoom"
 > & {
+	enrollmentId?: string;
 	attendance?: AttendanceStatus | null;
 	attendanceNote?: string | null;
 };

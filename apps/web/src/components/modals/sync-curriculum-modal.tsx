@@ -1,4 +1,7 @@
-import type { SyncClassSessionsPreviewResponse } from "@teacher-os/api/contracts";
+import {
+	CURRICULUM_SESSION_SYNC_ERROR_CODES,
+	type SyncClassSessionsPreviewResponse,
+} from "@teacher-os/api/contracts";
 import {
 	parseStartDateStrict,
 	parseStoredSchedule,
@@ -19,7 +22,10 @@ import { Modal } from "@/components/ui/modal";
 import { useData } from "@/lib/data-store";
 import { isHttpError } from "@/lib/kernel-load-state";
 import type { ClassGroup } from "@/lib/mock-data";
-import { fetchSessionSyncPreview } from "@/lib/repos/curriculum-session-sync";
+import {
+	fetchSessionSyncPreview,
+	filterActiveClassLessons,
+} from "@/lib/repos/curriculum-session-sync";
 import { useClasses } from "@/lib/repos/use-classes";
 import {
 	useClassCurriculumSyncState,
@@ -28,9 +34,9 @@ import {
 import { useKernelFormSubmit } from "@/lib/use-kernel-form-submit";
 import { KernelSubmitNotice } from "./kernel-submit-notice";
 import {
-	formatSessionSyncErrorMessage,
 	isSyncHashConflictError,
 	LONG_CTA_WRAP_CLASS,
+	mapSessionSyncHttpError,
 	SessionSyncPreviewPanel,
 } from "./session-sync-preview-panel";
 
@@ -119,7 +125,7 @@ export function SyncCurriculumModal({
 }) {
 	const formId = useId();
 	const syncSessionsHelpId = useId();
-	const { data } = useData();
+	const { data, refresh } = useData();
 	const syncState = useClassCurriculumSyncState(classId);
 	const templates = useTemplates();
 	const { classById } = useClasses();
@@ -207,7 +213,11 @@ export function SyncCurriculumModal({
 	const effectiveIsPaused = isPaused ?? cls?.status === "paused";
 	const effectiveCanSyncSessions =
 		canSyncSessions ?? canManageClassStatus(data.viewer?.role ?? "teacher");
-	const classLessons = data.lessons.filter((l) => l.classId === classId);
+	const classLessons = filterActiveClassLessons({
+		classId,
+		lessons: data.lessons.filter((l) => l.classId === classId),
+		enrollments: data.enrollments,
+	});
 	const classSessionsCount = (data.classSessions ?? []).filter(
 		(cs) => cs.classId === classId,
 	).length;
@@ -268,6 +278,22 @@ export function SyncCurriculumModal({
 				if (controller.signal.aborted || seq !== previewReqSeqRef.current) {
 					return;
 				}
+				if (
+					isHttpError(err) &&
+					err.code ===
+						CURRICULUM_SESSION_SYNC_ERROR_CODES.CURRICULUM_SOURCE_TEMPLATE_MISSING
+				) {
+					setPreviewData(null);
+					setPreviewError(undefined);
+					setHashStale(false);
+					setStatusText("");
+					setStep("configure");
+					setSourceMode("replace");
+					setSelectedId(pickDefaultReplacementId());
+					setError(mapSessionSyncHttpError(err));
+					void refresh();
+					return;
+				}
 				setPreviewError(err);
 				setStatusText("");
 			} finally {
@@ -276,7 +302,7 @@ export function SyncCurriculumModal({
 				}
 			}
 		},
-		[classId, setError],
+		[classId, pickDefaultReplacementId, refresh, setError],
 	);
 
 	if (syncState.kind === "no-curriculum") {
@@ -294,9 +320,7 @@ export function SyncCurriculumModal({
 	const effectiveSyncSessions = syncSessionsAllowed && syncSessions;
 	const previewTargetTemplateId = isReplaceMode
 		? templateId || undefined
-		: syncState.kind === "synced" || syncState.kind === "out-of-sync"
-			? syncState.sourceTemplate.id
-			: undefined;
+		: undefined;
 
 	const disabledReason = !effectiveCanSyncSessions
 		? "Chỉ giáo viên phụ trách hoặc quản trị viên mới có quyền đồng bộ buổi học."
@@ -355,20 +379,31 @@ export function SyncCurriculumModal({
 			return;
 		}
 		if (result?.kind === "definite-failure" && isHttpError(result.error)) {
+			if (
+				result.error.code ===
+				CURRICULUM_SESSION_SYNC_ERROR_CODES.CURRICULUM_SOURCE_TEMPLATE_MISSING
+			) {
+				setSourceMode("replace");
+				setSelectedId(pickDefaultReplacementId());
+				void refresh();
+			}
 			const mapped = syncCurriculumErrorMessage(result.error.code);
 			if (mapped) setError(mapped);
 		}
 	}
 
+	const trimmedCount = previewData?.preview.trimmedTeachingDates.length ?? 0;
+	const confirmWithSessionsDisabled =
+		saving ||
+		submitBlocked ||
+		previewLoading ||
+		!previewData ||
+		Boolean(previewError) ||
+		hashStale ||
+		previewData.preview.isNoOp;
+
 	async function handleConfirmWithSessions() {
-		if (
-			saving ||
-			submitBlocked ||
-			previewLoading ||
-			!previewData ||
-			previewError ||
-			hashStale
-		) {
+		if (confirmWithSessionsDisabled || !previewData) {
 			return;
 		}
 		const successToast = "Đã đồng bộ giáo trình và buổi học.";
@@ -398,14 +433,34 @@ export function SyncCurriculumModal({
 		if (result?.kind === "definite-failure") {
 			if (isSyncHashConflictError(result.error)) {
 				setHashStale(true);
-				setError(formatSessionSyncErrorMessage(result.error));
+				setError(
+					(isHttpError(result.error)
+						? mapSessionSyncHttpError(result.error)
+						: undefined) ??
+						"Dữ liệu buổi học hoặc giáo trình của lớp vừa thay đổi ở nơi khác. Vui lòng tải lại xem trước để kiểm tra lại trước khi xác nhận.",
+				);
 				return;
 			}
 			if (isHttpError(result.error)) {
+				if (
+					result.error.code ===
+					CURRICULUM_SESSION_SYNC_ERROR_CODES.CURRICULUM_SOURCE_TEMPLATE_MISSING
+				) {
+					resetPreviewState();
+					setStep("configure");
+					setSourceMode("replace");
+					setSelectedId(pickDefaultReplacementId());
+					setError(
+						mapSessionSyncHttpError(result.error) ??
+							syncCurriculumErrorMessage(result.error.code),
+					);
+					void refresh();
+					return;
+				}
 				const mapped =
-					formatSessionSyncErrorMessage(result.error) ??
+					mapSessionSyncHttpError(result.error) ??
 					syncCurriculumErrorMessage(result.error.code);
-				if (mapped) setError(mapped);
+				if (mapped !== undefined) setError(mapped);
 			}
 		}
 	}
@@ -429,15 +484,6 @@ export function SyncCurriculumModal({
 				: isReplaceMode
 					? "Đổi giáo trình từ template khác"
 					: "Đồng bộ lại giáo trình?";
-
-	const trimmedCount = previewData?.preview.trimmedTeachingDates.length ?? 0;
-	const confirmWithSessionsDisabled =
-		saving ||
-		submitBlocked ||
-		previewLoading ||
-		!previewData ||
-		Boolean(previewError) ||
-		hashStale;
 
 	return (
 		<Modal
@@ -629,7 +675,7 @@ export function SyncCurriculumModal({
 									</button>
 								</div>
 							) : null}
-							{selectedTemplate ? (
+							{!effectiveSyncSessions && selectedTemplate ? (
 								<SyncBullets
 									cls={cls}
 									targetTotalLessons={selectedTemplate.totalLessons}
@@ -667,11 +713,13 @@ export function SyncCurriculumModal({
 									</button>
 								</div>
 							) : null}
-							<SyncBullets
-								cls={cls}
-								targetTotalLessons={targetTotalLessons}
-								hasRealSessions={hasRealSessions}
-							/>
+							{!effectiveSyncSessions ? (
+								<SyncBullets
+									cls={cls}
+									targetTotalLessons={targetTotalLessons}
+									hasRealSessions={hasRealSessions}
+								/>
+							) : null}
 						</>
 					)}
 

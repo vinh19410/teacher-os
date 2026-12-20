@@ -1,7 +1,10 @@
-import type { KernelEnrollmentRow } from "@teacher-os/api/contracts";
+import type {
+	KernelAbsenceShiftRow,
+	KernelEnrollmentRow,
+} from "@teacher-os/api/contracts";
 import { computeSessionSyncDrift } from "@teacher-os/api/curriculum-session-sync";
 import { canManageClassStatus } from "@teacher-os/auth/role";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { AddLessonModal } from "@/components/modals/add-lesson-modal";
 import { AddModuleModal } from "@/components/modals/add-module-modal";
 import { EditLessonModal } from "@/components/modals/edit-lesson-modal";
@@ -30,6 +33,10 @@ import { cn } from "@/lib/cn";
 import { useData } from "@/lib/data-store";
 import type { ClassGroup, ClassSessionItem } from "@/lib/mock-data";
 import {
+	filterActiveClassAbsenceShifts,
+	filterActiveClassLessons,
+} from "@/lib/repos/curriculum-session-sync";
+import {
 	useClassCurriculum,
 	useClassCurriculumSyncState,
 } from "@/lib/repos/use-syllabus";
@@ -43,6 +50,7 @@ export interface ClassSessionsManageModalProps {
 	lessons?: ClassSessionLesson[];
 	classSessions?: ClassSessionItem[];
 	enrollments?: KernelEnrollmentRow[];
+	absenceShifts?: KernelAbsenceShiftRow[];
 	isPaused?: boolean;
 	canSyncSessions?: boolean;
 	run: DirectKernelAction["run"];
@@ -60,11 +68,13 @@ export function ClassSessionsManageModal({
 	lessons,
 	classSessions,
 	enrollments,
+	absenceShifts,
 	isPaused,
 	canSyncSessions,
 	run,
 	busy,
 }: ClassSessionsManageModalProps) {
+	const syncReasonId = useId();
 	const { data } = useData();
 	const curriculum = useClassCurriculum(cls.id);
 	const syncState = useClassCurriculumSyncState(cls.id);
@@ -106,21 +116,27 @@ export function ClassSessionsManageModal({
 		return map;
 	}, [sessions]);
 
-	const activeLessons = useMemo(() => {
-		const rows = lessons ?? [];
-		const effectiveEnrollments = enrollments ?? data.enrollments;
-		const removedStudentIds = new Set<string>();
-		const activeStudentIds = new Set<string>();
-		for (const enr of effectiveEnrollments) {
-			if (enr.classId !== cls.id) continue;
-			if (enr.status === "removed") removedStudentIds.add(enr.studentId);
-			if (enr.status === "active") activeStudentIds.add(enr.studentId);
-		}
-		if (removedStudentIds.size === 0) return rows;
-		return rows.filter(
-			(l) => activeStudentIds.has(l.sid) || !removedStudentIds.has(l.sid),
-		);
-	}, [cls.id, data.enrollments, enrollments, lessons]);
+	const effectiveEnrollments = enrollments ?? data.enrollments;
+
+	const activeLessons = useMemo(
+		() =>
+			filterActiveClassLessons({
+				classId: cls.id,
+				lessons: lessons ?? [],
+				enrollments: effectiveEnrollments,
+			}),
+		[cls.id, effectiveEnrollments, lessons],
+	);
+
+	const activeAbsenceShifts = useMemo(
+		() =>
+			filterActiveClassAbsenceShifts({
+				classId: cls.id,
+				absenceShifts: absenceShifts ?? data.absenceShifts,
+				enrollments: effectiveEnrollments,
+			}),
+		[absenceShifts, cls.id, data.absenceShifts, effectiveEnrollments],
+	);
 
 	const drift = useMemo(() => {
 		const curriculumLessons = curriculum
@@ -144,10 +160,23 @@ export function ClassSessionsManageModal({
 			})),
 			classSessionsCount: classSessions?.length ?? 0,
 			curriculumLessons,
+			absenceShifts: activeAbsenceShifts,
 			nowMs: Date.now(),
 			todayVN: todayISOVietnam(),
 		});
-	}, [activeLessons, classSessions?.length, cls, curriculum]);
+	}, [
+		activeAbsenceShifts,
+		activeLessons,
+		classSessions?.length,
+		cls,
+		curriculum,
+	]);
+
+	const ctaDisabledReason = effectiveIsPaused
+		? "Lớp đang tạm dừng — mở lại lớp để đồng bộ buổi học."
+		: !effectiveCanSyncSessions
+			? "Chỉ giáo viên phụ trách hoặc quản trị viên mới có quyền đồng bộ buổi học."
+			: null;
 
 	const mutations = useSyllabusMutations({
 		target: curriculum ? { kind: "class", classId: cls.id } : null,
@@ -260,16 +289,27 @@ export function ClassSessionsManageModal({
 											: "bg-[var(--warn)]",
 									)}
 								/>
-								<span className="min-w-0 break-words tabular-nums">
-									{hasTemplateSyncBanner
-										? `Buổi học thực tế đang lệch giáo trình hiện tại (${sessionDriftParts.join(" · ")}). Chỉ muốn khớp lịch?`
-										: `Lịch buổi học chưa khớp giáo trình (${sessionDriftParts.join(" · ")}).`}
-								</span>
+								<div className="min-w-0 flex-1">
+									<p className="break-words tabular-nums">
+										{hasTemplateSyncBanner
+											? `Buổi học thực tế đang lệch giáo trình hiện tại (${sessionDriftParts.join(" · ")}). Chỉ muốn khớp lịch?`
+											: `Lịch buổi học chưa khớp giáo trình (${sessionDriftParts.join(" · ")}).`}
+									</p>
+									{ctaDisabledReason ? (
+										<p
+											id={syncReasonId}
+											className="mt-0.5 text-muted-foreground text-xs"
+										>
+											{ctaDisabledReason}
+										</p>
+									) : null}
+								</div>
 							</div>
 							<Button
 								variant="outline"
 								size="sm"
 								className={LONG_CTA_WRAP_CLASS}
+								aria-describedby={ctaDisabledReason ? syncReasonId : undefined}
 								disabled={
 									busy || effectiveIsPaused || !effectiveCanSyncSessions
 								}

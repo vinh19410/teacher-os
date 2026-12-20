@@ -420,6 +420,14 @@ async function loadSyncState(input: {
 				makeupDate: attendanceAbsenceShift.makeupDate,
 			})
 			.from(attendanceAbsenceShift)
+			.innerJoin(
+				enrollment,
+				and(
+					eq(enrollment.id, attendanceAbsenceShift.enrollmentId),
+					eq(enrollment.orgId, orgId),
+					eq(enrollment.status, "active"),
+				),
+			)
 			.where(
 				and(
 					eq(attendanceAbsenceShift.orgId, orgId),
@@ -793,6 +801,9 @@ function buildAtomicBatch(input: {
 			m.recordingStorageKey !== null &&
 			(m.recordingExpiresAt === null || m.recordingExpiresAt.getTime() > nowMs),
 	).length;
+	const pendingRecordingCount = loaded.meetingRows.filter(
+		(m) => m.recordingStatus === "pending",
+	).length;
 
 	const templateExistsGuard =
 		source === "template"
@@ -813,7 +824,7 @@ function buildAtomicBatch(input: {
 	const stmt0b = db
 		.update(classTable)
 		.set({
-			schedulingMode: sql`CASE WHEN ((SELECT count(*) FROM ${organizationHoliday} WHERE ${organizationHoliday.orgId} = ${orgId} AND ${organizationHoliday.scope} = 'org') + (SELECT count(*) FROM ${organizationHoliday} INNER JOIN ${organizationHolidayClass} ON ${organizationHolidayClass.holidayId} = ${organizationHoliday.id} WHERE ${organizationHoliday.orgId} = ${orgId} AND ${organizationHolidayClass.classId} = ${classId})) = ${loaded.holidays.length} AND (SELECT count(*) FROM ${holidaySessionShift} WHERE ${holidaySessionShift.orgId} = ${orgId} AND ${holidaySessionShift.classId} = ${classId}) = ${loaded.holidayShifts.length} AND (SELECT count(*) FROM ${holidaySessionCancel} WHERE ${holidaySessionCancel.orgId} = ${orgId} AND ${holidaySessionCancel.classId} = ${classId}) = ${loaded.holidayCancels.length} AND (SELECT count(*) FROM ${attendanceAbsenceShift} WHERE ${attendanceAbsenceShift.orgId} = ${orgId} AND ${attendanceAbsenceShift.classId} = ${classId}) = ${loaded.absenceShiftRows.length} AND (SELECT count(*) FROM ${classSessionMeeting} WHERE ${classSessionMeeting.orgId} = ${orgId} AND ${classSessionMeeting.classId} = ${classId}) = ${loaded.meetingRows.length} AND (SELECT count(*) FROM ${classSessionMeeting} WHERE ${classSessionMeeting.orgId} = ${orgId} AND ${classSessionMeeting.classId} = ${classId} AND (trim(${classSessionMeeting.recordingUrl}) != '' OR ${classSessionMeeting.recordingStorageKey} IS NOT NULL OR ${classSessionMeeting.recordingStatus} = 'expired')) = ${preservedRecordingCount} AND (SELECT count(*) FROM ${classSessionMeeting} WHERE ${classSessionMeeting.orgId} = ${orgId} AND ${classSessionMeeting.classId} = ${classId} AND ${liveR2RecordingSql(nowMs)}) = ${liveR2Count} AND (SELECT count(*) FROM ${lessonMaterial} WHERE ${lessonMaterial.orgId} = ${orgId} AND ${lessonMaterial.classId} = ${classId}) = ${loaded.totalMaterialCount} AND (SELECT count(*) FROM ${classAssignment} WHERE ${classAssignment.orgId} = ${orgId} AND ${classAssignment.classId} = ${classId} AND ${classAssignment.sessionDate} IS NOT NULL) = ${loaded.totalAssignmentCount} THEN 'auto' ELSE NULL END`,
+			schedulingMode: sql`CASE WHEN ((SELECT count(*) FROM ${organizationHoliday} WHERE ${organizationHoliday.orgId} = ${orgId} AND ${organizationHoliday.scope} = 'org') + (SELECT count(*) FROM ${organizationHoliday} INNER JOIN ${organizationHolidayClass} ON ${organizationHolidayClass.holidayId} = ${organizationHoliday.id} WHERE ${organizationHoliday.orgId} = ${orgId} AND ${organizationHolidayClass.classId} = ${classId})) = ${loaded.holidays.length} AND (SELECT count(*) FROM ${holidaySessionShift} WHERE ${holidaySessionShift.orgId} = ${orgId} AND ${holidaySessionShift.classId} = ${classId}) = ${loaded.holidayShifts.length} AND (SELECT count(*) FROM ${holidaySessionCancel} WHERE ${holidaySessionCancel.orgId} = ${orgId} AND ${holidaySessionCancel.classId} = ${classId}) = ${loaded.holidayCancels.length} AND (SELECT count(*) FROM ${attendanceAbsenceShift} INNER JOIN ${enrollment} e_as ON e_as.id = ${attendanceAbsenceShift.enrollmentId} AND e_as.org_id = ${orgId} AND e_as.status = 'active' WHERE ${attendanceAbsenceShift.orgId} = ${orgId} AND ${attendanceAbsenceShift.classId} = ${classId}) = ${loaded.absenceShiftRows.length} AND (SELECT count(*) FROM ${classSessionMeeting} WHERE ${classSessionMeeting.orgId} = ${orgId} AND ${classSessionMeeting.classId} = ${classId}) = ${loaded.meetingRows.length} AND (SELECT count(*) FROM ${classSessionMeeting} WHERE ${classSessionMeeting.orgId} = ${orgId} AND ${classSessionMeeting.classId} = ${classId} AND (trim(${classSessionMeeting.recordingUrl}) != '' OR ${classSessionMeeting.recordingStorageKey} IS NOT NULL OR ${classSessionMeeting.recordingStatus} = 'expired')) = ${preservedRecordingCount} AND (SELECT count(*) FROM ${classSessionMeeting} WHERE ${classSessionMeeting.orgId} = ${orgId} AND ${classSessionMeeting.classId} = ${classId} AND ${liveR2RecordingSql(nowMs)}) = ${liveR2Count} AND (SELECT count(*) FROM ${classSessionMeeting} WHERE ${classSessionMeeting.orgId} = ${orgId} AND ${classSessionMeeting.classId} = ${classId} AND ${classSessionMeeting.recordingStatus} = 'pending') = ${pendingRecordingCount} AND (SELECT count(*) FROM ${lessonMaterial} WHERE ${lessonMaterial.orgId} = ${orgId} AND ${lessonMaterial.classId} = ${classId}) = ${loaded.totalMaterialCount} AND (SELECT count(*) FROM ${classAssignment} WHERE ${classAssignment.orgId} = ${orgId} AND ${classAssignment.classId} = ${classId} AND ${classAssignment.sessionDate} IS NOT NULL) = ${loaded.totalAssignmentCount} THEN 'auto' ELSE NULL END`,
 		})
 		.where(and(eq(classTable.id, classId), eq(classTable.orgId, orgId)));
 
@@ -883,7 +894,7 @@ function buildAtomicBatch(input: {
 		);
 	}
 
-	// Stmt 0c-4: safety guards on removed dates (chunk 15 keeps binds <= 76).
+	// Stmt 0c-4: safety guards on removed dates (chunk 15 keeps binds <= 87).
 	for (const dateChunk of chunk(plan.allRemovedDates, CAS_REMOVE_DATE_CHUNK)) {
 		const dateList = sql.join(
 			dateChunk.map((d) => sql`${d}`),
@@ -893,7 +904,7 @@ function buildAtomicBatch(input: {
 			db
 				.update(classTable)
 				.set({
-					schedulingMode: sql`CASE WHEN NOT EXISTS (SELECT 1 FROM ${lesson} INNER JOIN ${enrollment} e_r ON e_r.id = ${lesson.enrollmentId} AND e_r.org_id = ${orgId} AND e_r.status = 'active' WHERE ${lesson.orgId} = ${orgId} AND ${lesson.classId} = ${classId} AND ${lesson.date} IN (${dateList}) AND (${lesson.status} IN ('completed', 'absent') OR ${lesson.attendance} IS NOT NULL OR (${lesson.attendanceNote} IS NOT NULL AND trim(${lesson.attendanceNote}) != ''))) AND NOT EXISTS (SELECT 1 FROM ${attendanceAbsenceShift} WHERE ${attendanceAbsenceShift.orgId} = ${orgId} AND ${attendanceAbsenceShift.classId} = ${classId} AND (${attendanceAbsenceShift.originalDate} IN (${dateList}) OR ${attendanceAbsenceShift.makeupDate} IN (${dateList}))) AND NOT EXISTS (SELECT 1 FROM ${lessonMaterial} WHERE ${lessonMaterial.orgId} = ${orgId} AND ${lessonMaterial.classId} = ${classId} AND ${lessonMaterial.date} IN (${dateList})) AND NOT EXISTS (SELECT 1 FROM ${classAssignment} WHERE ${classAssignment.orgId} = ${orgId} AND ${classAssignment.classId} = ${classId} AND ${classAssignment.sessionDate} IN (${dateList})) THEN 'auto' ELSE NULL END`,
+					schedulingMode: sql`CASE WHEN NOT EXISTS (SELECT 1 FROM ${lesson} INNER JOIN ${enrollment} e_r ON e_r.id = ${lesson.enrollmentId} AND e_r.org_id = ${orgId} AND e_r.status = 'active' WHERE ${lesson.orgId} = ${orgId} AND ${lesson.classId} = ${classId} AND ${lesson.date} IN (${dateList}) AND (${lesson.status} IN ('completed', 'absent') OR ${lesson.attendance} IS NOT NULL OR (${lesson.attendanceNote} IS NOT NULL AND trim(${lesson.attendanceNote}) != ''))) AND NOT EXISTS (SELECT 1 FROM ${attendanceAbsenceShift} INNER JOIN ${enrollment} e_as ON e_as.id = ${attendanceAbsenceShift.enrollmentId} AND e_as.org_id = ${orgId} AND e_as.status = 'active' WHERE ${attendanceAbsenceShift.orgId} = ${orgId} AND ${attendanceAbsenceShift.classId} = ${classId} AND (${attendanceAbsenceShift.originalDate} IN (${dateList}) OR ${attendanceAbsenceShift.makeupDate} IN (${dateList}))) AND NOT EXISTS (SELECT 1 FROM ${lessonMaterial} WHERE ${lessonMaterial.orgId} = ${orgId} AND ${lessonMaterial.classId} = ${classId} AND ${lessonMaterial.date} IN (${dateList})) AND NOT EXISTS (SELECT 1 FROM ${classAssignment} WHERE ${classAssignment.orgId} = ${orgId} AND ${classAssignment.classId} = ${classId} AND ${classAssignment.sessionDate} IN (${dateList})) THEN 'auto' ELSE NULL END`,
 				})
 				.where(and(eq(classTable.id, classId), eq(classTable.orgId, orgId))),
 		);
@@ -930,7 +941,9 @@ function buildAtomicBatch(input: {
 			previousStatuses,
 			statusOverrides: plan.isZeroLessonClass
 				? undefined
-				: plan.syllabusLessonStatuses.map((s) => s.nextStatus),
+				: plan.syllabusLessonStatuses.map((s) =>
+						s.nextStatus === "done" ? "done" : "upcoming",
+					),
 			orgId,
 		});
 		statements.push(...syncBatch.statements);
@@ -1201,7 +1214,7 @@ function buildAtomicBatch(input: {
 		db
 			.update(sessionPackage)
 			.set({
-				total: sql`(SELECT count(*) FROM ${lesson} WHERE ${lesson.orgId} = ${orgId} AND ${lesson.enrollmentId} = ${sessionPackage.enrollmentId} AND ${lesson.status} != 'holiday' AND NOT (${lesson.status} = 'absent' AND ${lesson.attendance} = 'excused_shift'))`,
+				total: sql`(SELECT count(*) FROM ${lesson} WHERE ${lesson.orgId} = ${orgId} AND ${lesson.enrollmentId} = ${sessionPackage.enrollmentId} AND ${lesson.status} != 'holiday' AND NOT (${lesson.status} = 'absent' AND COALESCE(${lesson.attendance}, '') = 'excused_shift'))`,
 			})
 			.where(
 				and(

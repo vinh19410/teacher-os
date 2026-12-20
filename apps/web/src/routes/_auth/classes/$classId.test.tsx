@@ -2286,6 +2286,301 @@ describe("class detail → sync class curriculum (#700)", () => {
 			).disabled,
 		).toBe(true);
 	});
+
+	it("P1-1: suppresses false session sync drift banner for group class with scattered absenceShifts", async () => {
+		startKernelServer(
+			snapshotFixture({
+				classes: [
+					classRow({
+						id: "cl-1",
+						name: "Lớp Nhóm Bù",
+						syllabusId: "sy-c",
+						schedule: JSON.stringify({
+							days: [1, 3],
+							start: "19:00",
+							end: "20:30",
+						}),
+						startDate: "2099-01-05",
+						sessionsTotal: 3,
+						schedulingMode: "auto",
+					}),
+				],
+				students: [
+					studentRow({ id: "st-a", name: "Học viên A" }),
+					studentRow({ id: "st-b", name: "Học viên B" }),
+				],
+				enrollments: [
+					enrollmentRow({ id: "en-a", classId: "cl-1", studentId: "st-a" }),
+					enrollmentRow({ id: "en-b", classId: "cl-1", studentId: "st-b" }),
+				],
+				lessons: [
+					lessonRow({
+						id: "l-a1",
+						classId: "cl-1",
+						enrollmentId: "en-a",
+						date: "2099-01-05",
+						status: "absent",
+						attendance: "excused_shift",
+					}),
+					lessonRow({
+						id: "l-b1",
+						classId: "cl-1",
+						enrollmentId: "en-b",
+						date: "2099-01-05",
+						status: "completed",
+						attendance: "present",
+					}),
+					lessonRow({
+						id: "l-a2",
+						classId: "cl-1",
+						enrollmentId: "en-a",
+						date: "2099-01-07",
+						status: "absent",
+						attendance: "excused_shift",
+					}),
+					lessonRow({
+						id: "l-b2",
+						classId: "cl-1",
+						enrollmentId: "en-b",
+						date: "2099-01-07",
+						status: "absent",
+						attendance: "excused_shift",
+					}),
+					lessonRow({
+						id: "l-a3",
+						classId: "cl-1",
+						enrollmentId: "en-a",
+						date: "2099-01-12",
+						status: "upcoming",
+					}),
+					lessonRow({
+						id: "l-b3",
+						classId: "cl-1",
+						enrollmentId: "en-b",
+						date: "2099-01-12",
+						status: "upcoming",
+					}),
+					lessonRow({
+						id: "l-a-mk1",
+						classId: "cl-1",
+						enrollmentId: "en-a",
+						date: "2099-01-14",
+						status: "upcoming",
+					}),
+					lessonRow({
+						id: "l-b-mk2",
+						classId: "cl-1",
+						enrollmentId: "en-b",
+						date: "2099-01-14",
+						status: "upcoming",
+					}),
+					lessonRow({
+						id: "l-a-mk2",
+						classId: "cl-1",
+						enrollmentId: "en-a",
+						date: "2099-01-19",
+						status: "upcoming",
+					}),
+				],
+				absenceShifts: [
+					{
+						id: "as-1",
+						classId: "cl-1",
+						enrollmentId: "en-a",
+						sourceLessonId: "l-a1",
+						makeupLessonId: "l-a-mk1",
+						originalDate: "2099-01-05",
+						makeupDate: "2099-01-14",
+					},
+					{
+						id: "as-2",
+						classId: "cl-1",
+						enrollmentId: "en-b",
+						sourceLessonId: "l-b2",
+						makeupLessonId: "l-b-mk2",
+						originalDate: "2099-01-07",
+						makeupDate: "2099-01-14",
+					},
+					{
+						id: "as-3",
+						classId: "cl-1",
+						enrollmentId: "en-a",
+						sourceLessonId: "l-a2",
+						makeupLessonId: "l-a-mk2",
+						originalDate: "2099-01-07",
+						makeupDate: "2099-01-19",
+					},
+				],
+				syllabi: [
+					syllabusRow({
+						id: "sy-c",
+						name: "Copy 3",
+						classId: "cl-1",
+						totalLessons: 3,
+						modules: [
+							{
+								id: "m-c",
+								title: "Unit 1",
+								description: "",
+								lessons: [
+									{ ...makeLesson("lc-1", "B1"), status: "done" },
+									makeLesson("lc-2", "B2"),
+									makeLesson("lc-3", "B3"),
+								],
+							},
+						],
+					}),
+				],
+			}),
+		);
+		renderWithKernel(<ClassDetail />);
+		fireEvent.click(await screen.findByRole("tab", { name: "Giáo trình" }));
+		expect(screen.queryByTestId("curriculum-session-sync-banner")).toBeNull();
+
+		fireEvent.click(screen.getByRole("button", { name: "Sắp xếp buổi" }));
+		const manageDialog = screen.getByRole("dialog", {
+			name: "Quản lý buổi của lớp",
+		});
+		expect(
+			within(manageDialog).queryByTestId("manage-modal-session-sync-banner"),
+		).toBeNull();
+	});
+
+	it("P2-1: excludes removed enrollment historical lessons for re-enrolled student when computing drift", async () => {
+		startKernelServer(
+			snapshotFixture({
+				classes: [
+					classRow({
+						id: "cl-1",
+						name: "Lớp Tái Ghi Danh",
+						syllabusId: "sy-c",
+						schedule: JSON.stringify({
+							days: [1, 3],
+							start: "19:00",
+							end: "20:30",
+						}),
+						startDate: "2099-01-05",
+						sessionsTotal: 2,
+						schedulingMode: "auto",
+					}),
+				],
+				students: [studentRow({ id: "st-re", name: "Học viên Tái Ghi" })],
+				enrollments: [
+					enrollmentRow({
+						id: "en-rem",
+						classId: "cl-1",
+						studentId: "st-re",
+						status: "removed",
+					}),
+					enrollmentRow({
+						id: "en-act",
+						classId: "cl-1",
+						studentId: "st-re",
+						status: "active",
+					}),
+				],
+				lessons: [
+					lessonRow({
+						id: "l-rem-1",
+						classId: "cl-1",
+						enrollmentId: "en-rem",
+						date: "2099-01-02",
+						status: "completed",
+					}),
+					lessonRow({
+						id: "l-act-1",
+						classId: "cl-1",
+						enrollmentId: "en-act",
+						date: "2099-01-05",
+						status: "upcoming",
+					}),
+					lessonRow({
+						id: "l-act-2",
+						classId: "cl-1",
+						enrollmentId: "en-act",
+						date: "2099-01-07",
+						status: "upcoming",
+					}),
+				],
+				syllabi: [
+					syllabusRow({
+						id: "sy-c",
+						name: "Copy 2",
+						classId: "cl-1",
+						totalLessons: 2,
+						modules: [
+							{
+								id: "m-c",
+								title: "Unit 1",
+								description: "",
+								lessons: [makeLesson("lc-1", "B1"), makeLesson("lc-2", "B2")],
+							},
+						],
+					}),
+				],
+			}),
+		);
+		renderWithKernel(<ClassDetail />);
+		fireEvent.click(await screen.findByRole("tab", { name: "Giáo trình" }));
+		expect(screen.queryByTestId("curriculum-session-sync-banner")).toBeNull();
+	});
+
+	it("P2-5: exposes ctaDisabledReason and aria-describedby on disabled ClassSessionsManageModal banner CTA", async () => {
+		startKernelServer(
+			snapshotFixture({
+				viewer: { role: "ta", canAccessFinance: false },
+				classes: [
+					classRow({
+						id: "cl-1",
+						name: "Lớp TA Kiểm Tra",
+						syllabusId: "sy-c",
+						schedule: JSON.stringify({
+							days: [1, 3],
+							start: "19:00",
+							end: "20:30",
+						}),
+						startDate: "2099-01-05",
+						sessionsTotal: 2,
+						schedulingMode: "auto",
+					}),
+				],
+				syllabi: [
+					syllabusRow({
+						id: "sy-c",
+						name: "Copy",
+						classId: "cl-1",
+						totalLessons: 1,
+						modules: [
+							{
+								id: "m-c",
+								title: "Unit 1",
+								description: "",
+								lessons: [makeLesson("lc-1", "Line chart")],
+							},
+						],
+					}),
+				],
+			}),
+		);
+		renderWithKernel(<ClassDetail />);
+		fireEvent.click(
+			await screen.findByRole("button", { name: "Sắp xếp buổi" }),
+		);
+		const manageDialog = screen.getByRole("dialog", {
+			name: "Quản lý buổi của lớp",
+		});
+		const banner = within(manageDialog).getByTestId(
+			"manage-modal-session-sync-banner",
+		);
+		const cta = within(banner).getByRole("button", {
+			name: "Đồng bộ buổi học theo giáo trình",
+		}) as HTMLButtonElement;
+		expect(cta.disabled).toBe(true);
+		const describedBy = cta.getAttribute("aria-describedby");
+		expect(describedBy).toBeTruthy();
+		const reasonEl = describedBy ? document.getElementById(describedBy) : null;
+		expect(reasonEl?.textContent).toContain("Chỉ giáo viên phụ trách");
+	});
 });
 
 describe("class detail → pause and resume class status (#694)", () => {

@@ -800,6 +800,7 @@ function ClassDetailRoute() {
 						lessons={classLessonsForClass}
 						classSessions={classSessionsForClass}
 						enrollments={data.enrollments}
+						absenceShifts={data.absenceShifts}
 						isPaused={isPaused}
 						canSyncSessions={canToggleStatus}
 						run={run}
@@ -851,6 +852,7 @@ function ClassDetailRoute() {
 				lessons={classLessonsForClass}
 				classSessions={classSessionsForClass}
 				enrollments={data.enrollments}
+				absenceShifts={data.absenceShifts}
 				isPaused={isPaused}
 				canSyncSessions={canToggleStatus}
 				run={run}

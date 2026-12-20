@@ -10,9 +10,9 @@ import { useClassCurriculum } from "@/lib/repos/use-syllabus";
 import { useKernelFormSubmit } from "@/lib/use-kernel-form-submit";
 import { KernelSubmitNotice } from "./kernel-submit-notice";
 import {
-	formatSessionSyncErrorMessage,
 	isSyncHashConflictError,
 	LONG_CTA_WRAP_CLASS,
+	mapSessionSyncHttpError,
 	SessionSyncPreviewPanel,
 } from "./session-sync-preview-panel";
 
@@ -149,11 +149,19 @@ export function SyncClassSessionsModal({
 		if (result?.kind === "definite-failure") {
 			if (isSyncHashConflictError(result.error)) {
 				setHashStale(true);
-				setError(formatSessionSyncErrorMessage(result.error));
+				setError(
+					(isHttpError(result.error)
+						? mapSessionSyncHttpError(result.error)
+						: undefined) ??
+						"Dữ liệu buổi học hoặc giáo trình của lớp vừa thay đổi ở nơi khác. Vui lòng tải lại xem trước để kiểm tra lại trước khi xác nhận.",
+				);
 				return;
 			}
 			if (isHttpError(result.error)) {
-				setError(formatSessionSyncErrorMessage(result.error));
+				const mapped = mapSessionSyncHttpError(result.error);
+				if (mapped !== undefined) {
+					setError(mapped);
+				}
 			}
 		}
 	}

@@ -194,7 +194,7 @@ export interface CurriculumSessionSyncPlan {
 	}>;
 	syllabusLessonStatuses: Array<{
 		id: string;
-		nextStatus: "done" | "upcoming";
+		nextStatus: SyllabusLessonStatus;
 		changed: boolean;
 	}>;
 	packageImpact: {
@@ -443,6 +443,72 @@ function checkAbsenceShiftDates(
 	return [...hit].sort(compareISO);
 }
 
+/**
+ * Maximum bipartite matching (Kuhn's algorithm) prioritizing earliest makeupDates:
+ * each nonTeaching originalDate can be claimed by at most 1 all-makeup bucket, and
+ * each all-makeup bucket claims at most 1 nonTeaching originalDate. Any remaining
+ * all-makeup bucket is a group personal makeup session that does not consume a
+ * syllabus teaching slot.
+ */
+function classifyGroupPersonalMakeupDates(
+	sortedDates: ReadonlyArray<string>,
+	rowsByDate: ReadonlyMap<string, ReadonlyArray<{ id?: string }>>,
+	nonTeachingDates: ReadonlySet<string>,
+	absenceByMakeupId: ReadonlyMap<string, string>,
+): Set<string> {
+	const groupPersonalMakeupDates = new Set<string>();
+	if (absenceByMakeupId.size === 0) return groupPersonalMakeupDates;
+
+	const allAbsenceMakeupDates: string[] = [];
+	const adjByMakeup = new Map<string, string[]>();
+
+	for (const date of sortedDates) {
+		if (nonTeachingDates.has(date)) continue;
+		const rows = rowsByDate.get(date) ?? [];
+		if (rows.length === 0) continue;
+		const allMakeup = rows.every(
+			(row) => row.id !== undefined && absenceByMakeupId.has(row.id),
+		);
+		if (!allMakeup) continue;
+
+		allAbsenceMakeupDates.push(date);
+		const origSet = new Set<string>();
+		for (const row of rows) {
+			const orig = row.id ? absenceByMakeupId.get(row.id) : undefined;
+			if (orig !== undefined && nonTeachingDates.has(orig)) {
+				origSet.add(orig);
+			}
+		}
+		adjByMakeup.set(date, [...origSet].sort(compareISO));
+	}
+
+	const matchByOrig = new Map<string, string>();
+	function tryMatch(makeupDate: string, visitedOrig: Set<string>): boolean {
+		for (const orig of adjByMakeup.get(makeupDate) ?? []) {
+			if (visitedOrig.has(orig)) continue;
+			visitedOrig.add(orig);
+			const prev = matchByOrig.get(orig);
+			if (prev === undefined || tryMatch(prev, visitedOrig)) {
+				matchByOrig.set(orig, makeupDate);
+				return true;
+			}
+		}
+		return false;
+	}
+
+	for (const makeupDate of allAbsenceMakeupDates) {
+		tryMatch(makeupDate, new Set<string>());
+	}
+
+	const claimedMakeupDates = new Set<string>(matchByOrig.values());
+	for (const makeupDate of allAbsenceMakeupDates) {
+		if (!claimedMakeupDates.has(makeupDate)) {
+			groupPersonalMakeupDates.add(makeupDate);
+		}
+	}
+	return groupPersonalMakeupDates;
+}
+
 export function planCurriculumSessionSync(
 	input: PlanCurriculumSessionSyncInput,
 ): PlanCurriculumSessionSyncResult {
@@ -518,9 +584,7 @@ export function planCurriculumSessionSync(
 
 		const syllabusLessonStatuses = input.targetLessons.map((lesson) => ({
 			id: lesson.id,
-			nextStatus: (lesson.currentStatus === "done" ? "done" : "upcoming") as
-				| "done"
-				| "upcoming",
+			nextStatus: lesson.currentStatus,
 			changed: false,
 		}));
 
@@ -580,9 +644,9 @@ export function planCurriculumSessionSync(
 	}
 
 	const sortedDates = [...rowsByDate.keys()].sort(compareISO);
-	const absenceByMakeupId = new Map<string, SyncAbsenceShiftInput>();
+	const absenceOrigByMakeupId = new Map<string, string>();
 	for (const shift of input.absenceShifts) {
-		absenceByMakeupId.set(shift.makeupLessonId, shift);
+		absenceOrigByMakeupId.set(shift.makeupLessonId, shift.originalDate);
 	}
 	const holidayCancelByDate = new Map<string, SyncHolidayCancelInput>();
 	for (const cancel of input.holidayCancels) {
@@ -597,7 +661,12 @@ export function planCurriculumSessionSync(
 		}
 	}
 
-	const groupPersonalMakeupDates = new Set<string>();
+	const groupPersonalMakeupDates = classifyGroupPersonalMakeupDates(
+		sortedDates,
+		rowsByDate,
+		nonTeachingDates,
+		absenceOrigByMakeupId,
+	);
 	const teachingBuckets: TeachingBucket[] = [];
 	const pastUpcomingSessions: CurriculumSessionSyncPlan["pastUpcomingSessions"] =
 		[];
@@ -607,20 +676,6 @@ export function planCurriculumSessionSync(
 	for (const date of sortedDates) {
 		const rows = rowsByDate.get(date) ?? [];
 		if (nonTeachingDates.has(date)) continue;
-
-		// ADR-6: personal makeup in a group class (source date still has other students teaching).
-		const allAbsenceMakeup =
-			rows.length > 0 && rows.every((row) => absenceByMakeupId.has(row.id));
-		if (
-			allAbsenceMakeup &&
-			rows.every((row) => {
-				const shift = absenceByMakeupId.get(row.id);
-				return shift !== undefined && !nonTeachingDates.has(shift.originalDate);
-			})
-		) {
-			groupPersonalMakeupDates.add(date);
-			continue;
-		}
 
 		let minStartMs = Number.POSITIVE_INFINITY;
 		let maxEndMs = Number.NEGATIVE_INFINITY;
@@ -654,6 +709,36 @@ export function planCurriculumSessionSync(
 					isBlankNote(row.attendanceNote),
 			)
 			.map((row) => row.id);
+
+		// ADR-6: personal makeup in a group class does not consume a teaching slot,
+		// but past-ended unmarked makeup rows still participate in pastCompletions.
+		if (groupPersonalMakeupDates.has(date)) {
+			const eligiblePastCompletion =
+				timeValid &&
+				maxEndMs <= input.nowMs &&
+				unmarkedUpcomingIds.length > 0 &&
+				(hasSettledStatus ||
+					hasAttendanceOrNote ||
+					(!hasManualCancel && !holidayCancelByDate.has(date)));
+			if (eligiblePastCompletion) {
+				pastUpcomingSessions.push({
+					date,
+					time: head.time,
+					dur: head.dur,
+					unmarkedActiveCount: unmarkedUpcomingIds.length,
+					willMarkCompleted: input.markPastCompleted,
+					completedAtMs: maxEndMs,
+				});
+				if (input.markPastCompleted) {
+					pastCompletions.push({
+						date,
+						completedAtMs: maxEndMs,
+						lessonIds: unmarkedUpcomingIds,
+					});
+				}
+			}
+			continue;
+		}
 
 		let tier: SyncBucketProtectedReason | "trimmable-future";
 		if (hasSettledStatus || hasAttendanceOrNote) {
@@ -1388,24 +1473,22 @@ export function computeSessionSyncDrift(
 		absenceByMakeupId.set(shift.makeupLessonId, shift.originalDate);
 	}
 
+	const sortedDates = [...rowsByDate.keys()].sort(compareISO);
+	const groupPersonalMakeupDates = classifyGroupPersonalMakeupDates(
+		sortedDates,
+		rowsByDate,
+		nonTeachingDates,
+		absenceByMakeupId,
+	);
+
 	const teachingDates: string[] = [];
 	let pastUpcomingCount = 0;
 	const bucketSettled: boolean[] = [];
 
-	for (const date of [...rowsByDate.keys()].sort(compareISO)) {
+	for (const date of sortedDates) {
 		if (nonTeachingDates.has(date)) continue;
 		const rows = rowsByDate.get(date) ?? [];
-		const allGroupPersonalMakeup =
-			rows.length > 0 &&
-			absenceByMakeupId.size > 0 &&
-			rows.every((row) => {
-				if (!row.id) return false;
-				const orig = absenceByMakeupId.get(row.id);
-				return orig !== undefined && !nonTeachingDates.has(orig);
-			});
-		if (allGroupPersonalMakeup) continue;
 
-		teachingDates.push(date);
 		let maxEndMs = Number.NEGATIVE_INFINITY;
 		let timeValid = true;
 		for (const row of rows) {
@@ -1425,6 +1508,9 @@ export function computeSessionSyncDrift(
 		if (timeValid && maxEndMs <= input.nowMs && hasUnmarkedUpcoming) {
 			pastUpcomingCount += 1;
 		}
+		if (groupPersonalMakeupDates.has(date)) continue;
+
+		teachingDates.push(date);
 		bucketSettled.push(
 			rows.some(
 				(row) =>

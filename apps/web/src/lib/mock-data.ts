@@ -67,6 +67,8 @@ export interface Lesson {
 	 * tab scopes rows by it (studentIds filtering breaks for multi-class
 	 * students, issue #83). */
 	classId: string;
+	/** Owning enrollment — maps 1:1 from KernelLessonRow.enrollmentId; optional for synthetic test fixtures. */
+	enrollmentId?: string;
 	sid: string;
 	day: number;
 	time: string;

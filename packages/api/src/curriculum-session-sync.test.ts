@@ -1028,4 +1028,555 @@ describe("planCurriculumSessionSync — grow, holidays, zero-lesson, drift & has
 		expect(withDrift.pastUpcomingCount).toBe(2);
 		expect(withDrift.lessonStatusMismatch).toBe(true);
 	});
+
+	test("P0-2: handles scattered multi-student absence shifts via bipartite matching without inflating teaching count", () => {
+		const activeEnrollments = [
+			{
+				id: "enr-a",
+				studentId: "stu-a",
+				currentPackageTotal: 3,
+				hasLessons: true,
+			},
+			{
+				id: "enr-b",
+				studentId: "stu-b",
+				currentPackageTotal: 3,
+				hasLessons: true,
+			},
+		];
+		const activeLessons = [
+			{
+				id: "l-a1",
+				enrollmentId: "enr-a",
+				date: "2027-01-05",
+				day: 2,
+				time: "19:00",
+				dur: 90,
+				status: "absent",
+				attendance: "excused_shift",
+				attendanceNote: null,
+				topic: "",
+			},
+			{
+				id: "l-b1",
+				enrollmentId: "enr-b",
+				date: "2027-01-05",
+				day: 2,
+				time: "19:00",
+				dur: 90,
+				status: "completed",
+				attendance: "present",
+				attendanceNote: null,
+				topic: "",
+			},
+			{
+				id: "l-a2",
+				enrollmentId: "enr-a",
+				date: "2027-01-07",
+				day: 4,
+				time: "19:00",
+				dur: 90,
+				status: "absent",
+				attendance: "excused_shift",
+				attendanceNote: null,
+				topic: "",
+			},
+			{
+				id: "l-b2",
+				enrollmentId: "enr-b",
+				date: "2027-01-07",
+				day: 4,
+				time: "19:00",
+				dur: 90,
+				status: "absent",
+				attendance: "excused_shift",
+				attendanceNote: null,
+				topic: "",
+			},
+			{
+				id: "l-a3",
+				enrollmentId: "enr-a",
+				date: "2027-01-12",
+				day: 2,
+				time: "19:00",
+				dur: 90,
+				status: "upcoming",
+				attendance: null,
+				attendanceNote: null,
+				topic: "",
+			},
+			{
+				id: "l-b3",
+				enrollmentId: "enr-b",
+				date: "2027-01-12",
+				day: 2,
+				time: "19:00",
+				dur: 90,
+				status: "upcoming",
+				attendance: null,
+				attendanceNote: null,
+				topic: "",
+			},
+			{
+				id: "l-a-mk1",
+				enrollmentId: "enr-a",
+				date: "2027-01-14",
+				day: 4,
+				time: "19:00",
+				dur: 90,
+				status: "upcoming",
+				attendance: null,
+				attendanceNote: null,
+				topic: "",
+			},
+			{
+				id: "l-b-mk2",
+				enrollmentId: "enr-b",
+				date: "2027-01-14",
+				day: 4,
+				time: "19:00",
+				dur: 90,
+				status: "upcoming",
+				attendance: null,
+				attendanceNote: null,
+				topic: "",
+			},
+			{
+				id: "l-a-mk2",
+				enrollmentId: "enr-a",
+				date: "2027-01-19",
+				day: 2,
+				time: "19:00",
+				dur: 90,
+				status: "upcoming",
+				attendance: null,
+				attendanceNote: null,
+				topic: "",
+			},
+		];
+		const absenceShifts = [
+			{
+				id: "as-1",
+				enrollmentId: "enr-a",
+				sourceLessonId: "l-a1",
+				makeupLessonId: "l-a-mk1",
+				originalDate: "2027-01-05",
+				makeupDate: "2027-01-14",
+			},
+			{
+				id: "as-2",
+				enrollmentId: "enr-b",
+				sourceLessonId: "l-b2",
+				makeupLessonId: "l-b-mk2",
+				originalDate: "2027-01-07",
+				makeupDate: "2027-01-14",
+			},
+			{
+				id: "as-3",
+				enrollmentId: "enr-a",
+				sourceLessonId: "l-a2",
+				makeupLessonId: "l-a-mk2",
+				originalDate: "2027-01-07",
+				makeupDate: "2027-01-19",
+			},
+		];
+
+		const growRes = planCurriculumSessionSync(
+			baseInput({
+				currentSessionsTotal: 3,
+				targetLessons: targetLessons(5),
+				activeEnrollments,
+				activeLessons,
+				absenceShifts,
+			}),
+		);
+		expect(growRes.ok).toBe(true);
+		if (!growRes.ok) return;
+		expect(growRes.plan.currentTeachingCount).toBe(3);
+		expect(growRes.plan.direction).toBe("grow");
+		expect(growRes.plan.addedSlots).toHaveLength(2);
+		expect(growRes.plan.packageImpact.items).toEqual([
+			{ enrollmentId: "enr-a", beforeTotal: 3, afterTotal: 5 },
+			{ enrollmentId: "enr-b", beforeTotal: 3, afterTotal: 5 },
+		]);
+
+		const sameRes = planCurriculumSessionSync(
+			baseInput({
+				currentSessionsTotal: 3,
+				targetLessons: targetLessons(3).map((l, i) => ({
+					...l,
+					currentStatus: i === 0 ? "done" : "upcoming",
+				})),
+				activeEnrollments,
+				activeLessons,
+				absenceShifts,
+			}),
+		);
+		expect(sameRes.ok).toBe(true);
+		if (!sameRes.ok) return;
+		expect(sameRes.plan.currentTeachingCount).toBe(3);
+		expect(sameRes.plan.direction).toBe("same");
+		expect(sameRes.plan.trimmedTeachingDates).toEqual([]);
+		expect(sameRes.plan.isNoOp).toBe(true);
+
+		const drift = computeSessionSyncDrift({
+			schedulingMode: "auto",
+			schedule: SCHEDULE_TUE_THU,
+			startDate: "2027-01-05",
+			sessionsTotal: 3,
+			lessons: activeLessons,
+			classSessionsCount: 0,
+			curriculumLessons: [
+				{ status: "done" },
+				{ status: "upcoming" },
+				{ status: "upcoming" },
+			],
+			absenceShifts,
+			nowMs: vietnamDateTimeMs("2027-01-08", "10:00"),
+			todayVN: "2027-01-08",
+		});
+		expect(drift.currentTeachingCount).toBe(3);
+		expect(drift.countMismatch).toBe(false);
+		expect(drift.hasSessionDrift).toBe(false);
+
+		// Crossed 2-non-teaching-date matching: D1 & D2 both non-teaching; D4 has [orig=D1, orig=D2], D5 has [orig=D1], D3 regular.
+		const crossedRes = planCurriculumSessionSync(
+			baseInput({
+				currentSessionsTotal: 3,
+				targetLessons: targetLessons(3),
+				activeEnrollments,
+				activeLessons: [
+					{
+						id: "c-a1",
+						enrollmentId: "enr-a",
+						date: "2027-01-05",
+						day: 2,
+						time: "19:00",
+						dur: 90,
+						status: "absent",
+						attendance: "excused_shift",
+						attendanceNote: null,
+						topic: "",
+					},
+					{
+						id: "c-b1",
+						enrollmentId: "enr-b",
+						date: "2027-01-05",
+						day: 2,
+						time: "19:00",
+						dur: 90,
+						status: "absent",
+						attendance: "excused_shift",
+						attendanceNote: null,
+						topic: "",
+					},
+					{
+						id: "c-a2",
+						enrollmentId: "enr-a",
+						date: "2027-01-07",
+						day: 4,
+						time: "19:00",
+						dur: 90,
+						status: "absent",
+						attendance: "excused_shift",
+						attendanceNote: null,
+						topic: "",
+					},
+					{
+						id: "c-b2",
+						enrollmentId: "enr-b",
+						date: "2027-01-07",
+						day: 4,
+						time: "19:00",
+						dur: 90,
+						status: "absent",
+						attendance: "excused_shift",
+						attendanceNote: null,
+						topic: "",
+					},
+					{
+						id: "c-a3",
+						enrollmentId: "enr-a",
+						date: "2027-01-12",
+						day: 2,
+						time: "19:00",
+						dur: 90,
+						status: "upcoming",
+						attendance: null,
+						attendanceNote: null,
+						topic: "",
+					},
+					{
+						id: "c-b3",
+						enrollmentId: "enr-b",
+						date: "2027-01-12",
+						day: 2,
+						time: "19:00",
+						dur: 90,
+						status: "upcoming",
+						attendance: null,
+						attendanceNote: null,
+						topic: "",
+					},
+					{
+						id: "c-a-mk1",
+						enrollmentId: "enr-a",
+						date: "2027-01-14",
+						day: 4,
+						time: "19:00",
+						dur: 90,
+						status: "upcoming",
+						attendance: null,
+						attendanceNote: null,
+						topic: "",
+					},
+					{
+						id: "c-b-mk2",
+						enrollmentId: "enr-b",
+						date: "2027-01-14",
+						day: 4,
+						time: "19:00",
+						dur: 90,
+						status: "upcoming",
+						attendance: null,
+						attendanceNote: null,
+						topic: "",
+					},
+					{
+						id: "c-b-mk1",
+						enrollmentId: "enr-b",
+						date: "2027-01-19",
+						day: 2,
+						time: "19:00",
+						dur: 90,
+						status: "upcoming",
+						attendance: null,
+						attendanceNote: null,
+						topic: "",
+					},
+				],
+				absenceShifts: [
+					{
+						id: "cas-1",
+						enrollmentId: "enr-a",
+						sourceLessonId: "c-a1",
+						makeupLessonId: "c-a-mk1",
+						originalDate: "2027-01-05",
+						makeupDate: "2027-01-14",
+					},
+					{
+						id: "cas-2",
+						enrollmentId: "enr-b",
+						sourceLessonId: "c-b2",
+						makeupLessonId: "c-b-mk2",
+						originalDate: "2027-01-07",
+						makeupDate: "2027-01-14",
+					},
+					{
+						id: "cas-3",
+						enrollmentId: "enr-b",
+						sourceLessonId: "c-b1",
+						makeupLessonId: "c-b-mk1",
+						originalDate: "2027-01-05",
+						makeupDate: "2027-01-19",
+					},
+				],
+			}),
+		);
+		expect(crossedRes.ok).toBe(true);
+		if (!crossedRes.ok) return;
+		expect(crossedRes.plan.currentTeachingCount).toBe(3);
+		expect(crossedRes.plan.direction).toBe("same");
+	});
+
+	test("P2-4: zero-lesson class preserves current syllabus lesson status", () => {
+		const res = planCurriculumSessionSync(
+			baseInput({
+				currentSessionsTotal: 2,
+				activeLessons: [],
+				activeEnrollments: [],
+				targetLessons: [
+					{ id: "tl-1", title: "Bài 1", currentStatus: "done" },
+					{ id: "tl-2", title: "Bài 2", currentStatus: "current" },
+					{ id: "tl-3", title: "Bài 3", currentStatus: "upcoming" },
+				],
+			}),
+		);
+		expect(res.ok).toBe(true);
+		if (!res.ok) return;
+		expect(res.plan.isZeroLessonClass).toBe(true);
+		expect(res.plan.syllabusLessonStatuses.map((s) => s.nextStatus)).toEqual([
+			"done",
+			"current",
+			"upcoming",
+		]);
+		expect(res.plan.syllabusLessonStatuses.every((s) => !s.changed)).toBe(true);
+	});
+
+	test("P2-7: past-ended group personal makeup participates in pastCompletions and drift without consuming teaching slot", () => {
+		const activeEnrollments = [
+			{
+				id: "enr-a",
+				studentId: "stu-a",
+				currentPackageTotal: 2,
+				hasLessons: true,
+			},
+			{
+				id: "enr-b",
+				studentId: "stu-b",
+				currentPackageTotal: 2,
+				hasLessons: true,
+			},
+		];
+		const activeLessons = [
+			{
+				id: "p-a1",
+				enrollmentId: "enr-a",
+				date: "2027-01-05",
+				day: 2,
+				time: "19:00",
+				dur: 90,
+				status: "absent",
+				attendance: "excused_shift",
+				attendanceNote: null,
+				topic: "",
+			},
+			{
+				id: "p-b1",
+				enrollmentId: "enr-b",
+				date: "2027-01-05",
+				day: 2,
+				time: "19:00",
+				dur: 90,
+				status: "completed",
+				attendance: "present",
+				attendanceNote: null,
+				topic: "",
+			},
+			{
+				id: "p-a-mk",
+				enrollmentId: "enr-a",
+				date: "2027-01-07",
+				day: 4,
+				time: "19:00",
+				dur: 90,
+				status: "upcoming",
+				attendance: null,
+				attendanceNote: null,
+				topic: "",
+			},
+			{
+				id: "p-a2",
+				enrollmentId: "enr-a",
+				date: "2027-01-12",
+				day: 2,
+				time: "19:00",
+				dur: 90,
+				status: "upcoming",
+				attendance: null,
+				attendanceNote: null,
+				topic: "",
+			},
+			{
+				id: "p-b2",
+				enrollmentId: "enr-b",
+				date: "2027-01-12",
+				day: 2,
+				time: "19:00",
+				dur: 90,
+				status: "upcoming",
+				attendance: null,
+				attendanceNote: null,
+				topic: "",
+			},
+		];
+		const absenceShifts = [
+			{
+				id: "pas-1",
+				enrollmentId: "enr-a",
+				sourceLessonId: "p-a1",
+				makeupLessonId: "p-a-mk",
+				originalDate: "2027-01-05",
+				makeupDate: "2027-01-07",
+			},
+		];
+
+		const resOn = planCurriculumSessionSync(
+			baseInput({
+				currentSessionsTotal: 2,
+				targetLessons: targetLessons(2).map((l, i) => ({
+					...l,
+					currentStatus: i === 0 ? "done" : "upcoming",
+				})),
+				activeEnrollments,
+				activeLessons,
+				absenceShifts,
+				markPastCompleted: true,
+			}),
+		);
+		expect(resOn.ok).toBe(true);
+		if (!resOn.ok) return;
+		expect(resOn.plan.currentTeachingCount).toBe(2);
+		expect(resOn.plan.pastUpcomingSessions).toEqual([
+			{
+				date: "2027-01-07",
+				time: "19:00",
+				dur: 90,
+				unmarkedActiveCount: 1,
+				willMarkCompleted: true,
+				completedAtMs: vietnamSessionEndMs("2027-01-07", "19:00", 90),
+			},
+		]);
+		expect(resOn.plan.pastCompletions).toEqual([
+			{
+				date: "2027-01-07",
+				completedAtMs: vietnamSessionEndMs("2027-01-07", "19:00", 90),
+				lessonIds: ["p-a-mk"],
+			},
+		]);
+		expect(resOn.plan.isNoOp).toBe(false);
+
+		const resOff = planCurriculumSessionSync(
+			baseInput({
+				currentSessionsTotal: 2,
+				targetLessons: targetLessons(2).map((l, i) => ({
+					...l,
+					currentStatus: i === 0 ? "done" : "upcoming",
+				})),
+				activeEnrollments,
+				activeLessons,
+				absenceShifts,
+				markPastCompleted: false,
+			}),
+		);
+		expect(resOff.ok).toBe(true);
+		if (!resOff.ok) return;
+		expect(resOff.plan.pastUpcomingSessions).toEqual([
+			{
+				date: "2027-01-07",
+				time: "19:00",
+				dur: 90,
+				unmarkedActiveCount: 1,
+				willMarkCompleted: false,
+				completedAtMs: vietnamSessionEndMs("2027-01-07", "19:00", 90),
+			},
+		]);
+		expect(resOff.plan.pastCompletions).toEqual([]);
+
+		const drift = computeSessionSyncDrift({
+			schedulingMode: "auto",
+			schedule: SCHEDULE_TUE_THU,
+			startDate: "2027-01-05",
+			sessionsTotal: 2,
+			lessons: activeLessons,
+			classSessionsCount: 0,
+			curriculumLessons: [{ status: "done" }, { status: "upcoming" }],
+			absenceShifts,
+			nowMs: vietnamDateTimeMs("2027-01-08", "10:00"),
+			todayVN: "2027-01-08",
+		});
+		expect(drift.currentTeachingCount).toBe(2);
+		expect(drift.pastUpcomingCount).toBe(1);
+		expect(drift.hasSessionDrift).toBe(true);
+	});
 });

@@ -37,13 +37,14 @@ function summarizeInlineDates(dates: readonly string[]): string {
 }
 
 export function formatSessionSyncErrorMessage(error: unknown): string {
-	if (!isHttpError(error)) {
-		return "Không tải được xem trước thay đổi buổi học. Vui lòng thử lại.";
+	if (isHttpError(error)) {
+		const mapped = mapSessionSyncHttpError(error);
+		if (mapped !== undefined) return mapped;
 	}
-	return formatSessionSyncHttpError(error);
+	return "Không tải được xem trước thay đổi buổi học. Vui lòng thử lại.";
 }
 
-function formatSessionSyncHttpError(error: HttpError): string {
+export function mapSessionSyncHttpError(error: HttpError): string | undefined {
 	const dates = error.blockingDates ?? [];
 	const inlineDates =
 		dates.length > 0 ? ` (${summarizeInlineDates(dates)})` : "";
@@ -91,7 +92,7 @@ function formatSessionSyncHttpError(error: HttpError): string {
 		case CURRICULUM_SESSION_SYNC_ERROR_CODES.CURRICULUM_SOURCE_TEMPLATE_MISSING:
 			return "Template gốc đã bị xóa. Vui lòng chọn template khác để đồng bộ.";
 		default:
-			return "Không tải được xem trước thay đổi buổi học. Vui lòng thử lại.";
+			return undefined;
 	}
 }
 
@@ -219,6 +220,12 @@ export function SessionSyncPreviewPanel({
 		preview?.pastUpcomingSessions
 			.filter((s) => s.willMarkCompleted)
 			.map((s) => s.date) ?? [];
+	const markDoneDateSet = new Set(markDoneDates);
+	const pastKeptUpcomingDates =
+		preview?.pastUpcomingSessions
+			.filter((s) => !s.willMarkCompleted)
+			.map((s) => s.date) ?? [];
+	const pastKeptUpcomingDateSet = new Set(pastKeptUpcomingDates);
 	const addedDates = preview?.addedSessions.map((s) => s.date) ?? [];
 	const addedStatusByDate = new Map(
 		(preview?.addedSessions ?? []).map((s) => [s.date, s.status]),
@@ -227,9 +234,24 @@ export function SessionSyncPreviewPanel({
 		? preview.afterSessionsTotal - preview.beforeSessionsTotal
 		: 0;
 	const keptCompletedCount = preview
-		? preview.protectedSessions.filter((s) => s.reason !== "past-ended").length
+		? preview.protectedSessions.filter(
+				(s) =>
+					s.reason !== "past-ended" &&
+					!markDoneDateSet.has(s.date) &&
+					!pastKeptUpcomingDateSet.has(s.date),
+			).length
 		: 0;
 	const markDoneSessionCount = markDoneDates.length;
+	const pastKeptUpcomingCount = preview
+		? new Set([
+				...pastKeptUpcomingDates,
+				...preview.protectedSessions
+					.filter(
+						(s) => s.reason === "past-ended" && !markDoneDateSet.has(s.date),
+					)
+					.map((s) => s.date),
+			]).size
+		: 0;
 	const addedTeachingCount = preview
 		? preview.addedSessions.filter((s) => s.status !== "holiday").length
 		: 0;
@@ -489,6 +511,18 @@ export function SessionSyncPreviewPanel({
 										Quá khứ sẽ đánh dấu Đã học: {markDoneSessionCount} buổi
 									</span>
 								</li>
+								{pastKeptUpcomingCount > 0 ? (
+									<li className="flex items-center gap-1.5">
+										<span
+											aria-hidden="true"
+											className="size-2 shrink-0 rounded-full bg-[var(--warn)]"
+										/>
+										<span>
+											Quá khứ giữ Sắp tới (được bảo vệ): {pastKeptUpcomingCount}{" "}
+											buổi
+										</span>
+									</li>
+								) : null}
 								<li className="flex items-center gap-1.5">
 									<span
 										aria-hidden="true"
@@ -567,7 +601,7 @@ export function SessionSyncPreviewPanel({
 						testId="sync-preview-zoom-warning"
 						title={`${preview.zoomDeletedDates.length} buổi bị cắt đã có phòng Zoom`}
 						dates={preview.zoomDeletedDates}
-						description="Phòng Zoom chưa có recording trên các ngày bị cắt sẽ được hủy tự động (best-effort) sau khi áp dụng."
+						description="Phòng Zoom tương lai trên các ngày bị cắt sẽ được hủy tự động (best-effort) sau khi áp dụng; video recording đã lưu (nếu có) vẫn được bảo toàn."
 						tone="warn"
 					/>
 

@@ -1,5 +1,6 @@
 import {
 	classTypeUsesBand,
+	type KernelAbsenceShiftRow,
 	type KernelEnrollmentRow,
 } from "@teacher-os/api/contracts";
 import { computeSessionSyncDrift } from "@teacher-os/api/curriculum-session-sync";
@@ -20,6 +21,10 @@ import {
 	type ClassSessionItem,
 } from "@/lib/mock-data";
 import {
+	filterActiveClassAbsenceShifts,
+	filterActiveClassLessons,
+} from "@/lib/repos/curriculum-session-sync";
+import {
 	useClassCurriculum,
 	useClassCurriculumSyncState,
 	useTemplates,
@@ -33,6 +38,7 @@ export interface CurriculumManagementSectionProps {
 	lessons?: ClassSessionLesson[];
 	classSessions?: ClassSessionItem[];
 	enrollments?: KernelEnrollmentRow[];
+	absenceShifts?: KernelAbsenceShiftRow[];
 	isPaused?: boolean;
 	canSyncSessions?: boolean;
 	run: DirectKernelAction["run"];
@@ -77,6 +83,7 @@ export function CurriculumManagementSection({
 	lessons = [],
 	classSessions = [],
 	enrollments,
+	absenceShifts,
 	isPaused,
 	canSyncSessions,
 	run,
@@ -99,21 +106,27 @@ export function CurriculumManagementSection({
 	const effectiveIsPaused = isPaused ?? cls.status === "paused";
 	const effectiveCanSyncSessions =
 		canSyncSessions ?? canManageClassStatus(data.viewer?.role ?? "teacher");
+	const effectiveEnrollments = enrollments ?? data.enrollments;
 
-	const activeLessons = useMemo(() => {
-		const effectiveEnrollments = enrollments ?? data.enrollments;
-		const removedStudentIds = new Set<string>();
-		const activeStudentIds = new Set<string>();
-		for (const enr of effectiveEnrollments) {
-			if (enr.classId !== cls.id) continue;
-			if (enr.status === "removed") removedStudentIds.add(enr.studentId);
-			if (enr.status === "active") activeStudentIds.add(enr.studentId);
-		}
-		if (removedStudentIds.size === 0) return lessons;
-		return lessons.filter(
-			(l) => activeStudentIds.has(l.sid) || !removedStudentIds.has(l.sid),
-		);
-	}, [cls.id, data.enrollments, enrollments, lessons]);
+	const activeLessons = useMemo(
+		() =>
+			filterActiveClassLessons({
+				classId: cls.id,
+				lessons,
+				enrollments: effectiveEnrollments,
+			}),
+		[cls.id, effectiveEnrollments, lessons],
+	);
+
+	const activeAbsenceShifts = useMemo(
+		() =>
+			filterActiveClassAbsenceShifts({
+				classId: cls.id,
+				absenceShifts: absenceShifts ?? data.absenceShifts,
+				enrollments: effectiveEnrollments,
+			}),
+		[absenceShifts, cls.id, data.absenceShifts, effectiveEnrollments],
+	);
 
 	const drift = useMemo(() => {
 		const curriculumLessons = sy
@@ -135,10 +148,11 @@ export function CurriculumManagementSection({
 			})),
 			classSessionsCount: classSessions.length,
 			curriculumLessons,
+			absenceShifts: activeAbsenceShifts,
 			nowMs: Date.now(),
 			todayVN: todayISOVietnam(),
 		});
-	}, [activeLessons, classSessions.length, cls, sy]);
+	}, [activeAbsenceShifts, activeLessons, classSessions.length, cls, sy]);
 
 	const ctaDisabledReason = effectiveIsPaused
 		? "Lớp đang tạm dừng — mở lại lớp để đồng bộ buổi học."

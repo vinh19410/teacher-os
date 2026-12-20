@@ -1840,4 +1840,443 @@ describe("curriculum session sync — AC-1..AC-14, guardrails, races & D1 stress
 			.where(eq(schema.sessionPackage.enrollmentId, "enr-1"));
 		expect(pkg?.total).toBe(52);
 	});
+
+	test("P0-1: counts legacy (absent, NULL) rows toward session_package.total matching preview", async () => {
+		const t = await setupSyncTestApp();
+		const teacher = await t.seedStaff("gv1", "teacher", "org-demo-1");
+		await t.seedClassWithCopy({
+			orgId: "org-demo-1",
+			classId: "cl-3vl",
+			sessionsTotal: 2,
+			lessonCount: 4,
+		});
+		await t.seedStudentEnrollment({
+			orgId: "org-demo-1",
+			classId: "cl-3vl",
+			studentId: "stu-3vl",
+			enrollmentId: "enr-3vl",
+			packageTotal: 2,
+			dates: [
+				{
+					id: "l-3vl-1",
+					date: "2027-01-05",
+					status: "absent",
+					attendance: null,
+				},
+				{ id: "l-3vl-2", date: "2027-01-12", status: "upcoming" },
+			],
+		});
+
+		const preRes = await t.call(
+			teacher.token,
+			"/api/classes/cl-3vl/curriculum/sync-sessions",
+			{ body: { mode: "preview", source: "class-copy" } },
+		);
+		expect(preRes.status).toBe(200);
+		const pre = (await preRes.json()) as SyncClassSessionsPreviewResponse;
+		expect(pre.preview.packageImpact.afterMin).toBe(4);
+
+		const applyRes = await t.call(
+			teacher.token,
+			"/api/classes/cl-3vl/curriculum/sync-sessions",
+			{
+				body: {
+					mode: "apply",
+					source: "class-copy",
+					syncHash: pre.syncHash,
+				},
+			},
+		);
+		expect(applyRes.status).toBe(200);
+
+		const [clsAfter] = await t.libsql
+			.select()
+			.from(schema.classTable)
+			.where(eq(schema.classTable.id, "cl-3vl"));
+		expect(clsAfter?.sessionsTotal).toBe(4);
+		const [pkgAfter] = await t.libsql
+			.select()
+			.from(schema.sessionPackage)
+			.where(eq(schema.sessionPackage.enrollmentId, "enr-3vl"));
+		expect(pkgAfter?.total).toBe(4);
+	});
+
+	test("P0-2: scattered multi-student absence shifts stay no-op on same count and preserve session_package.total on grow", async () => {
+		const t = await setupSyncTestApp();
+		const teacher = await t.seedStaff("gv1", "teacher", "org-demo-1");
+		await t.seedClassWithCopy({
+			orgId: "org-demo-1",
+			classId: "cl-multi-abs",
+			sessionsTotal: 3,
+			lessonCount: 3,
+		});
+		await t.libsql
+			.update(schema.syllabusLesson)
+			.set({ status: "done" })
+			.where(eq(schema.syllabusLesson.id, "cl-multi-abs-copy-l-1"));
+		await t.seedStudentEnrollment({
+			orgId: "org-demo-1",
+			classId: "cl-multi-abs",
+			studentId: "stu-a",
+			enrollmentId: "enr-a",
+			packageTotal: 3,
+			dates: [
+				{
+					id: "ma-a1",
+					date: "2027-01-05",
+					status: "absent",
+					attendance: "excused_shift",
+				},
+				{
+					id: "ma-a2",
+					date: "2027-01-07",
+					status: "absent",
+					attendance: "excused_shift",
+				},
+				{ id: "ma-a3", date: "2027-01-12", status: "upcoming" },
+				{ id: "ma-a-mk1", date: "2027-01-14", status: "upcoming" },
+				{ id: "ma-a-mk2", date: "2027-01-19", status: "upcoming" },
+			],
+		});
+		await t.seedStudentEnrollment({
+			orgId: "org-demo-1",
+			classId: "cl-multi-abs",
+			studentId: "stu-b",
+			enrollmentId: "enr-b",
+			packageTotal: 3,
+			dates: [
+				{
+					id: "ma-b1",
+					date: "2027-01-05",
+					status: "completed",
+					attendance: "present",
+				},
+				{
+					id: "ma-b2",
+					date: "2027-01-07",
+					status: "absent",
+					attendance: "excused_shift",
+				},
+				{ id: "ma-b3", date: "2027-01-12", status: "upcoming" },
+				{ id: "ma-b-mk2", date: "2027-01-14", status: "upcoming" },
+			],
+		});
+		await t.libsql.insert(schema.attendanceAbsenceShift).values([
+			{
+				id: "mas-1",
+				orgId: "org-demo-1",
+				classId: "cl-multi-abs",
+				enrollmentId: "enr-a",
+				sourceLessonId: "ma-a1",
+				makeupLessonId: "ma-a-mk1",
+				originalDate: "2027-01-05",
+				makeupDate: "2027-01-14",
+			},
+			{
+				id: "mas-2",
+				orgId: "org-demo-1",
+				classId: "cl-multi-abs",
+				enrollmentId: "enr-b",
+				sourceLessonId: "ma-b2",
+				makeupLessonId: "ma-b-mk2",
+				originalDate: "2027-01-07",
+				makeupDate: "2027-01-14",
+			},
+			{
+				id: "mas-3",
+				orgId: "org-demo-1",
+				classId: "cl-multi-abs",
+				enrollmentId: "enr-a",
+				sourceLessonId: "ma-a2",
+				makeupLessonId: "ma-a-mk2",
+				originalDate: "2027-01-07",
+				makeupDate: "2027-01-19",
+			},
+		]);
+
+		const samePreRes = await t.call(
+			teacher.token,
+			"/api/classes/cl-multi-abs/curriculum/sync-sessions",
+			{ body: { mode: "preview", source: "class-copy" } },
+		);
+		expect(samePreRes.status).toBe(200);
+		const samePre =
+			(await samePreRes.json()) as SyncClassSessionsPreviewResponse;
+		expect(samePre.preview.direction).toBe("same");
+		expect(samePre.preview.beforeTeachingCount).toBe(3);
+		expect(samePre.preview.isNoOp).toBe(true);
+
+		await t.seedTemplate("org-demo-1", "tpl-multi-5", "Mẫu 5 bài", 5);
+		const growPreRes = await t.call(
+			teacher.token,
+			"/api/classes/cl-multi-abs/curriculum/sync-sessions",
+			{
+				body: {
+					mode: "preview",
+					source: "template",
+					templateId: "tpl-multi-5",
+				},
+			},
+		);
+		expect(growPreRes.status).toBe(200);
+		const growPre =
+			(await growPreRes.json()) as SyncClassSessionsPreviewResponse;
+		expect(growPre.preview.beforeTeachingCount).toBe(3);
+		expect(growPre.preview.afterTeachingCount).toBe(5);
+		expect(growPre.preview.addedSessions).toHaveLength(2);
+
+		const growApplyRes = await t.call(
+			teacher.token,
+			"/api/classes/cl-multi-abs/curriculum/sync",
+			{
+				body: {
+					templateId: "tpl-multi-5",
+					syncSessions: true,
+					markPastCompleted: true,
+					syncHash: growPre.syncHash,
+				},
+			},
+		);
+		expect(growApplyRes.status).toBe(200);
+		const [clsAfter] = await t.libsql
+			.select()
+			.from(schema.classTable)
+			.where(eq(schema.classTable.id, "cl-multi-abs"));
+		expect(clsAfter?.sessionsTotal).toBe(5);
+		for (const enrId of ["enr-a", "enr-b"]) {
+			const [pkg] = await t.libsql
+				.select()
+				.from(schema.sessionPackage)
+				.where(eq(schema.sessionPackage.enrollmentId, enrId));
+			expect(pkg?.total).toBe(5);
+		}
+	});
+
+	test("P1-2: removed enrollment absence shift does not block trimming active enrollment sessions", async () => {
+		const t = await setupSyncTestApp();
+		const teacher = await t.seedStaff("gv1", "teacher", "org-demo-1");
+		await t.seedClassWithCopy({
+			orgId: "org-demo-1",
+			classId: "cl-rem-abs",
+			sessionsTotal: 3,
+			lessonCount: 2,
+		});
+		await t.seedStudentEnrollment({
+			orgId: "org-demo-1",
+			classId: "cl-rem-abs",
+			studentId: "stu-rem",
+			enrollmentId: "enr-rem",
+			status: "removed",
+			packageTotal: 2,
+			dates: [
+				{
+					id: "ra-r1",
+					date: "2027-01-14",
+					status: "absent",
+					attendance: "excused_shift",
+				},
+				{ id: "ra-r2", date: "2027-01-21", status: "upcoming" },
+			],
+		});
+		await t.libsql.insert(schema.attendanceAbsenceShift).values({
+			id: "ra-as-rem",
+			orgId: "org-demo-1",
+			classId: "cl-rem-abs",
+			enrollmentId: "enr-rem",
+			sourceLessonId: "ra-r1",
+			makeupLessonId: "ra-r2",
+			originalDate: "2027-01-14",
+			makeupDate: "2027-01-21",
+		});
+		await t.seedStudentEnrollment({
+			orgId: "org-demo-1",
+			classId: "cl-rem-abs",
+			studentId: "stu-act",
+			enrollmentId: "enr-act",
+			status: "active",
+			packageTotal: 3,
+			dates: [
+				{
+					id: "ra-a1",
+					date: "2027-01-05",
+					status: "completed",
+					attendance: "present",
+				},
+				{ id: "ra-a2", date: "2027-01-12", status: "upcoming" },
+				{ id: "ra-a3", date: "2027-01-14", status: "upcoming" },
+			],
+		});
+
+		const preRes = await t.call(
+			teacher.token,
+			"/api/classes/cl-rem-abs/curriculum/sync-sessions",
+			{ body: { mode: "preview", source: "class-copy" } },
+		);
+		expect(preRes.status).toBe(200);
+		const pre = (await preRes.json()) as SyncClassSessionsPreviewResponse;
+		expect(pre.preview.trimmedTeachingDates).toEqual(["2027-01-14"]);
+
+		const applyRes = await t.call(
+			teacher.token,
+			"/api/classes/cl-rem-abs/curriculum/sync-sessions",
+			{
+				body: {
+					mode: "apply",
+					source: "class-copy",
+					syncHash: pre.syncHash,
+				},
+			},
+		);
+		expect(applyRes.status).toBe(200);
+
+		const actLessons = await t.libsql
+			.select()
+			.from(schema.lesson)
+			.where(eq(schema.lesson.enrollmentId, "enr-act"));
+		expect(actLessons.map((l) => l.date).sort()).toEqual([
+			"2027-01-05",
+			"2027-01-12",
+		]);
+		const [actPkg] = await t.libsql
+			.select()
+			.from(schema.sessionPackage)
+			.where(eq(schema.sessionPackage.enrollmentId, "enr-act"));
+		expect(actPkg?.total).toBe(2);
+
+		const remLessons = await t.libsql
+			.select()
+			.from(schema.lesson)
+			.where(eq(schema.lesson.enrollmentId, "enr-rem"));
+		expect(remLessons).toHaveLength(2);
+		const remShifts = await t.libsql
+			.select()
+			.from(schema.attendanceAbsenceShift)
+			.where(eq(schema.attendanceAbsenceShift.id, "ra-as-rem"));
+		expect(remShifts).toHaveLength(1);
+	});
+
+	test("P2-4: zero-lesson class preview reports currentAfter matching preserved DB status", async () => {
+		const t = await setupSyncTestApp();
+		const teacher = await t.seedStaff("gv1", "teacher", "org-demo-1");
+		await t.seedClassWithCopy({
+			orgId: "org-demo-1",
+			classId: "cl-zero-cur",
+			sessionsTotal: 2,
+			lessonCount: 3,
+		});
+		await t.libsql
+			.update(schema.syllabusLesson)
+			.set({ status: "done" })
+			.where(eq(schema.syllabusLesson.id, "cl-zero-cur-copy-l-1"));
+		await t.libsql
+			.update(schema.syllabusLesson)
+			.set({ status: "current" })
+			.where(eq(schema.syllabusLesson.id, "cl-zero-cur-copy-l-2"));
+
+		const preRes = await t.call(
+			teacher.token,
+			"/api/classes/cl-zero-cur/curriculum/sync-sessions",
+			{ body: { mode: "preview", source: "class-copy" } },
+		);
+		expect(preRes.status).toBe(200);
+		const pre = (await preRes.json()) as SyncClassSessionsPreviewResponse;
+		expect(pre.preview.syllabusProgress.currentBefore).toBe(1);
+		expect(pre.preview.syllabusProgress.currentAfter).toBe(1);
+
+		const applyRes = await t.call(
+			teacher.token,
+			"/api/classes/cl-zero-cur/curriculum/sync-sessions",
+			{
+				body: {
+					mode: "apply",
+					source: "class-copy",
+					syncHash: pre.syncHash,
+				},
+			},
+		);
+		expect(applyRes.status).toBe(200);
+		const [curLesson] = await t.libsql
+			.select()
+			.from(schema.syllabusLesson)
+			.where(eq(schema.syllabusLesson.id, "cl-zero-cur-copy-l-2"));
+		expect(curLesson?.status).toBe("current");
+	});
+
+	test("P2-6: race changing recording_status from none to pending rolls back with 409 without deleting Zoom meeting", async () => {
+		const deleteMeeting = vi.fn(async () => undefined);
+		const zoomStub = {
+			deleteMeeting,
+			updateMeeting: vi.fn(async () => undefined),
+		} as unknown as ZoomClient;
+
+		const t = await setupSyncTestApp({ zoomClient: zoomStub });
+		const teacher = await t.seedStaff("gv1", "teacher", "org-demo-1");
+		await t.seedClassWithCopy({
+			orgId: "org-demo-1",
+			classId: "cl-race-pending",
+			sessionsTotal: 3,
+			lessonCount: 2,
+		});
+		await t.seedStudentEnrollment({
+			orgId: "org-demo-1",
+			classId: "cl-race-pending",
+			studentId: "stu-rp",
+			enrollmentId: "enr-rp",
+			dates: [
+				{ id: "rp-1", date: "2027-01-05", status: "completed" },
+				{ id: "rp-2", date: "2027-01-12", status: "upcoming" },
+				{ id: "rp-3", date: "2027-01-14", status: "upcoming" },
+			],
+		});
+		await t.libsql.insert(schema.classSessionMeeting).values({
+			id: "m-rp",
+			orgId: "org-demo-1",
+			classId: "cl-race-pending",
+			date: "2027-01-14",
+			joinUrl: "https://zoom.us/j/pend",
+			zoomMeetingId: "z-pend",
+			recordingStorageKey: null,
+			recordingUrl: "",
+			recordingStatus: "none",
+		});
+
+		const preRes = await t.call(
+			teacher.token,
+			"/api/classes/cl-race-pending/curriculum/sync-sessions",
+			{ body: { mode: "preview", source: "class-copy" } },
+		);
+		expect(preRes.status).toBe(200);
+		const pre = (await preRes.json()) as SyncClassSessionsPreviewResponse;
+		expect(pre.preview.zoomDeletedDates).toEqual(["2027-01-14"]);
+
+		t.setDbWriteInterceptor(async () => {
+			await t.libsql
+				.update(schema.classSessionMeeting)
+				.set({ recordingStatus: "pending" })
+				.where(eq(schema.classSessionMeeting.id, "m-rp"));
+			return true;
+		});
+
+		const applyRes = await t.call(
+			teacher.token,
+			"/api/classes/cl-race-pending/curriculum/sync-sessions",
+			{
+				body: {
+					mode: "apply",
+					source: "class-copy",
+					syncHash: pre.syncHash,
+				},
+			},
+		);
+		expect(applyRes.status).toBe(409);
+		expect(((await applyRes.json()) as { code: string }).code).toBe(
+			"SYNC_HASH_MISMATCH",
+		);
+		const rp3 = await t.libsql
+			.select()
+			.from(schema.lesson)
+			.where(eq(schema.lesson.id, "rp-3"));
+		expect(rp3).toHaveLength(1);
+		expect(deleteMeeting).not.toHaveBeenCalled();
+	});
 });

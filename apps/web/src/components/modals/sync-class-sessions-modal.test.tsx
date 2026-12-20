@@ -257,8 +257,8 @@ describe("SyncClassSessionsModal", () => {
 			within(dialog).getByTestId("sync-preview-preserved-recordings"),
 		).toBeTruthy();
 		expect(
-			within(dialog).getByTestId("sync-preview-zoom-warning"),
-		).toBeTruthy();
+			within(dialog).getByTestId("sync-preview-zoom-warning").textContent,
+		).toContain("video recording đã lưu (nếu có) vẫn được bảo toàn");
 		const confirmBtn = within(dialog).getByTestId(
 			"sync-sessions-confirm-btn",
 		) as HTMLButtonElement;
@@ -424,5 +424,92 @@ describe("SyncClassSessionsModal", () => {
 				) as HTMLButtonElement
 			).disabled,
 		).toBe(true);
+	});
+
+	it("P1-3: preserves GENERIC_FAILURE_MESSAGE on unmapped Apply 404, shows outcome-unknown on Apply 500, and keeps Preview fallback on Preview 500", async () => {
+		let mode: "preview-500" | "apply-404" | "apply-500" = "preview-500";
+		startKernelServer(classSnapshot(), (req) => {
+			if ((req.body as { mode?: string })?.mode === "preview") {
+				if (mode === "preview-500") {
+					return { status: 500, body: {} };
+				}
+				return { status: 200, body: previewFixture() };
+			}
+			if (mode === "apply-404") {
+				return { status: 404, body: { error: "class not found" } };
+			}
+			return { status: 500, body: { error: "internal error" } };
+		});
+
+		renderWithKernel(
+			<SyncClassSessionsModal open onClose={() => {}} classId="cl-1" />,
+		);
+		const dialog = await screen.findByRole("dialog");
+		const previewAlert = await within(dialog).findByRole("alert");
+		expect(previewAlert.textContent).toContain(
+			"Không tải được xem trước thay đổi buổi học. Vui lòng thử lại.",
+		);
+
+		mode = "apply-404";
+		fireEvent.click(within(dialog).getByTestId("sync-preview-reload-btn"));
+		await within(dialog).findByTestId("sync-preview-invoice-notice");
+		fireEvent.click(within(dialog).getByTestId("sync-sessions-confirm-btn"));
+		const apply404Alert = await within(dialog).findByRole("alert");
+		expect(apply404Alert.textContent).toContain(
+			"Không lưu được — dữ liệu chưa được ghi lên máy chủ. Vui lòng kiểm tra và thử lại.",
+		);
+		expect(apply404Alert.textContent).not.toContain("Không tải được xem trước");
+
+		mode = "apply-500";
+		fireEvent.click(within(dialog).getByTestId("sync-sessions-confirm-btn"));
+		const apply500Notice = await within(dialog).findByText(
+			/Không xác định được kết quả/,
+		);
+		expect(apply500Notice).toBeTruthy();
+	});
+
+	it("P2-2: renders disjoint bucket counts for mixed past bucket and shows past-ended protected count when markPastCompleted is false", async () => {
+		let markPast = true;
+		startKernelServer(classSnapshot(), () => ({
+			status: 200,
+			body: previewFixture(
+				{
+					protectedSessions: [{ date: "2027-01-05", reason: "settled" }],
+					pastUpcomingSessions: [
+						{
+							date: "2027-01-05",
+							time: "19:00",
+							dur: 90,
+							unmarkedActiveCount: 1,
+							willMarkCompleted: markPast,
+						},
+					],
+				},
+				{ markPastCompleted: markPast },
+			),
+		}));
+
+		renderWithKernel(
+			<SyncClassSessionsModal open onClose={() => {}} classId="cl-1" />,
+		);
+		const dialog = await screen.findByRole("dialog");
+		await within(dialog).findByText(
+			"Đã học / đã điểm danh (giữ nguyên): 0 buổi",
+		);
+		expect(
+			within(dialog).getByText("Quá khứ sẽ đánh dấu Đã học: 1 buổi"),
+		).toBeTruthy();
+
+		markPast = false;
+		fireEvent.click(within(dialog).getByTestId("sync-mark-past-done-toggle"));
+		await within(dialog).findByText(
+			"Quá khứ giữ Sắp tới (được bảo vệ): 1 buổi",
+		);
+		expect(
+			within(dialog).getByText("Quá khứ sẽ đánh dấu Đã học: 0 buổi"),
+		).toBeTruthy();
+		expect(
+			within(dialog).getByText("Đã học / đã điểm danh (giữ nguyên): 0 buổi"),
+		).toBeTruthy();
 	});
 });

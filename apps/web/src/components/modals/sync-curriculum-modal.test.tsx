@@ -675,4 +675,181 @@ describe("SyncCurriculumModal", () => {
 			expect(dialog.textContent).toMatch(sc.pattern);
 		}
 	});
+
+	it("P1-4: omits templateId on source-mode Preview and switches to replace mode after refresh on CURRICULUM_SOURCE_TEMPLATE_MISSING", async () => {
+		const snap = outOfSyncSnapshot({
+			sessionsTotal: 1,
+			templateLessonCount: 2,
+		});
+		snap.classes[0] = {
+			...snap.classes[0],
+			schedule: JSON.stringify({ days: [1, 3], start: "19:00", end: "20:30" }),
+			startDate: "2027-01-05",
+			schedulingMode: "auto",
+		};
+		const server = startKernelServer(snap, (req) => {
+			if (req.path === "/api/classes/cl-1/curriculum/sync-sessions") {
+				return {
+					status: 422,
+					body: { code: "CURRICULUM_SOURCE_TEMPLATE_MISSING" },
+				};
+			}
+			return undefined;
+		});
+
+		renderWithKernel(
+			<SyncCurriculumModal
+				open
+				onClose={() => {}}
+				classId="cl-1"
+				hasRealSessions
+				initialSourceMode="source"
+			/>,
+		);
+		const dialog = await screen.findByRole("dialog", {
+			name: "Đồng bộ lại giáo trình?",
+		});
+		expect(
+			dialog.textContent?.includes(
+				"lịch điểm danh và gói buổi của học viên vẫn giữ nguyên",
+			),
+		).toBe(true);
+
+		// P2-3: toggling Checkbox 1 ON hides #700 SyncBullets.
+		fireEvent.click(within(dialog).getByTestId("sync-sessions-toggle"));
+		expect(
+			dialog.textContent?.includes(
+				"lịch điểm danh và gói buổi của học viên vẫn giữ nguyên",
+			),
+		).toBe(false);
+
+		const loadsBefore = server.snapshotLoads;
+		fireEvent.click(
+			within(dialog).getByRole("button", { name: "Xem trước thay đổi" }),
+		);
+
+		const alert = await within(dialog).findByRole("alert");
+		expect(alert.textContent).toBe(
+			"Template gốc đã bị xóa. Vui lòng chọn template khác để đồng bộ.",
+		);
+		await waitFor(() =>
+			expect(server.snapshotLoads).toBeGreaterThan(loadsBefore),
+		);
+		expect(within(dialog).getByRole("combobox")).toBeTruthy();
+		expect(server.writes[0]).toEqual({
+			method: "POST",
+			path: "/api/classes/cl-1/curriculum/sync-sessions",
+			body: {
+				mode: "preview",
+				source: "template",
+				markPastCompleted: true,
+			},
+		});
+		expect(server.writes[0]?.body).not.toHaveProperty("templateId");
+	});
+
+	it("P1-3 & P2-3: disables Step 2 confirm on isNoOp and preserves GENERIC_FAILURE_MESSAGE on unmapped Apply 404", async () => {
+		const HASH_A = "c".repeat(64);
+		let previewNoOp = true;
+		startKernelServer(
+			outOfSyncSnapshot({ sessionsTotal: 2, templateLessonCount: 2 }),
+			(req) => {
+				if (req.path === "/api/classes/cl-1/curriculum/sync-sessions") {
+					return {
+						status: 200,
+						body: {
+							ok: true,
+							mode: "preview",
+							markPastCompleted: true,
+							todayVN: "2027-01-10",
+							cutoffAtISO: "2027-01-10T03:00:00.000Z",
+							syncHash: HASH_A,
+							preview: {
+								source: "template",
+								targetSyllabusId: "sy-tpl",
+								targetSyllabusName: "Template Gốc",
+								isZeroLessonClass: false,
+								direction: "same",
+								beforeSessionsTotal: 2,
+								afterSessionsTotal: 2,
+								beforeTeachingCount: 2,
+								afterTeachingCount: 2,
+								nonTeachingCount: 0,
+								protectedTeachingCount: 0,
+								syllabusProgress: {
+									doneBefore: 0,
+									doneAfter: 0,
+									currentBefore: 0,
+									currentAfter: 0,
+									upcomingBefore: 2,
+									upcomingAfter: 2,
+								},
+								packageImpact: {
+									affectedEnrollmentCount: 0,
+									beforeMin: null,
+									beforeMax: null,
+									afterMin: null,
+									afterMax: null,
+								},
+								addedSessions: [],
+								trimmedTeachingDates: [],
+								trimmedTrailingHolidayDates: [],
+								pastUpcomingSessions: [],
+								protectedSessions: [],
+								preservedRecordingDates: [],
+								zoomDeletedDates: [],
+								zoomUpdatedCount: 0,
+								surplusProjectedDates: [],
+								isNoOp: previewNoOp,
+							},
+						},
+					};
+				}
+				return { status: 404, body: { error: "class not found" } };
+			},
+		);
+
+		renderWithKernel(
+			<SyncCurriculumModal open onClose={() => {}} classId="cl-1" />,
+		);
+		const dialog = await screen.findByRole("dialog");
+		fireEvent.click(within(dialog).getByTestId("sync-sessions-toggle"));
+		fireEvent.click(
+			within(dialog).getByRole("button", { name: "Xem trước thay đổi" }),
+		);
+
+		const previewDialog = await screen.findByRole("dialog", {
+			name: "Xem trước đồng bộ giáo trình & buổi học",
+		});
+		await within(previewDialog).findByTestId("sync-preview-invoice-notice");
+		expect(
+			(
+				within(previewDialog).getByTestId(
+					"sync-sessions-confirm-btn",
+				) as HTMLButtonElement
+			).disabled,
+		).toBe(true);
+
+		previewNoOp = false;
+		fireEvent.click(
+			within(previewDialog).getByTestId("sync-mark-past-done-toggle"),
+		);
+		await waitFor(() =>
+			expect(
+				(
+					within(previewDialog).getByTestId(
+						"sync-sessions-confirm-btn",
+					) as HTMLButtonElement
+				).disabled,
+			).toBe(false),
+		);
+		fireEvent.click(
+			within(previewDialog).getByTestId("sync-sessions-confirm-btn"),
+		);
+		const alert = await within(previewDialog).findByRole("alert");
+		expect(alert.textContent).toContain(
+			"Không lưu được — dữ liệu chưa được ghi lên máy chủ. Vui lòng kiểm tra và thử lại.",
+		);
+		expect(alert.textContent).not.toContain("Không tải được xem trước");
+	});
 });
