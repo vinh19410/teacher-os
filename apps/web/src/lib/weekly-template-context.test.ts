@@ -375,14 +375,14 @@ describe("pickDefaultWeeklyBucket", () => {
 });
 
 describe("formatWeeklyBucketOptionLabel", () => {
-	it("formats single, contiguous, and non-contiguous lesson spans", () => {
+	it("formats single, contiguous, non-contiguous, cross-year, and fallback labels", () => {
 		const single = buildClassWeeklyBuckets({
 			cls: makeClass(),
 			lessons: [makeLesson({ id: "l1", date: "2026-12-21", day: 1 })],
 			syllabus: null,
 		}).buckets[0];
 		expect(formatWeeklyBucketOptionLabel(single)).toBe(
-			"Tuần 21–27/12 · Lesson 1 (1 buổi)",
+			"21–27/12 · Lesson 1 (1b)",
 		);
 
 		const contiguous = buildClassWeeklyBuckets({
@@ -394,7 +394,7 @@ describe("formatWeeklyBucketOptionLabel", () => {
 			syllabus: null,
 		}).buckets[0];
 		expect(formatWeeklyBucketOptionLabel(contiguous)).toBe(
-			"Tuần 21–27/12 · Lesson 1–2 (2 buổi)",
+			"21–27/12 · Lesson 1–2 (2b)",
 		);
 
 		const nonContiguous = {
@@ -411,8 +411,37 @@ describe("formatWeeklyBucketOptionLabel", () => {
 			],
 		};
 		expect(formatWeeklyBucketOptionLabel(nonContiguous)).toBe(
-			"Tuần 21–27/12 · Lesson 20, 22 (2 buổi)",
+			"21–27/12 · Lesson 20, 22 (2b)",
 		);
+
+		const crossYear = {
+			...contiguous,
+			weekRangeLabel: "28/12–03/01",
+			sessions: [
+				{
+					...contiguous.sessions[0],
+					session: { ...contiguous.sessions[0].session, index: 20 },
+				},
+				{
+					...contiguous.sessions[1],
+					session: { ...contiguous.sessions[1].session, index: 21 },
+				},
+			],
+		};
+		expect(formatWeeklyBucketOptionLabel(crossYear)).toBe(
+			"28/12–03/01 · Lesson 20–21 (2b)",
+		);
+
+		const zeroIndex = {
+			...single,
+			sessions: [
+				{
+					...single.sessions[0],
+					session: { ...single.sessions[0].session, index: 0 },
+				},
+			],
+		};
+		expect(formatWeeklyBucketOptionLabel(zeroIndex)).toBe("21–27/12 (1b)");
 	});
 });
 

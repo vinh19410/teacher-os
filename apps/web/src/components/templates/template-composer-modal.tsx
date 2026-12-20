@@ -159,6 +159,7 @@ export function TemplateComposerModal({
 
 	const mountedRef = useRef(true);
 	const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const selectedTemplateBtnRef = useRef<HTMLButtonElement | null>(null);
 
 	useEffect(() => {
 		mountedRef.current = true;
@@ -240,6 +241,23 @@ export function TemplateComposerModal({
 		preferInitialSlug,
 		initialDefaultSlug,
 	]);
+
+	const selectedTemplateIdValue = selectedTemplate?.id ?? null;
+	useEffect(() => {
+		if (!open || !selectedTemplateIdValue) return;
+		const scrollSelectedIntoView = () => {
+			const el = selectedTemplateBtnRef.current;
+			if (el && typeof el.scrollIntoView === "function") {
+				el.scrollIntoView({ block: "nearest" });
+			}
+		};
+		scrollSelectedIntoView();
+		if (typeof window === "undefined") return;
+		window.addEventListener("resize", scrollSelectedIntoView);
+		return () => {
+			window.removeEventListener("resize", scrollSelectedIntoView);
+		};
+	}, [open, selectedTemplateIdValue]);
 
 	const students = data.students ?? [];
 	const classes = data.classes ?? [];
@@ -841,18 +859,19 @@ export function TemplateComposerModal({
 								Chưa có mẫu nào trong nhóm này.
 							</p>
 						) : (
-							<ul className="flex max-h-64 flex-col gap-1.5 overflow-y-auto pr-0.5 lg:max-h-[420px]">
+							<ul className="flex max-h-72 flex-col gap-1.5 overflow-y-auto p-0.5 lg:max-h-[420px]">
 								{categoryTemplates.map((tpl) => {
 									const isSelected = selectedTemplate?.id === tpl.id;
 									return (
 										<li key={tpl.id}>
 											<button
+												ref={isSelected ? selectedTemplateBtnRef : undefined}
 												type="button"
 												data-testid={`composer-template-item-${tpl.id}`}
 												aria-pressed={isSelected}
 												onClick={() => handleSelectTemplate(tpl.id)}
 												className={cn(
-													"flex w-full items-start justify-between gap-2 rounded-lg border p-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+													"flex w-full scroll-my-1 items-start justify-between gap-2 rounded-lg border p-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
 													isSelected
 														? "border-primary bg-muted text-foreground ring-1 ring-primary"
 														: "border-border bg-background hover:bg-muted/50",
@@ -1034,9 +1053,7 @@ export function TemplateComposerModal({
 												<option value="">— Chọn lớp học trước —</option>
 											) : (
 												<>
-													<option value="auto">
-														Tự động khớp theo tuần (khuyến nghị)
-													</option>
+													<option value="auto">Tự động theo tuần</option>
 													<option value="none">Không kèm từ vựng</option>
 													{classVocabOptions.length > 0 && (
 														<optgroup label="Từ vựng của lớp (học viên mở được ngay)">
@@ -1226,8 +1243,11 @@ export function TemplateComposerModal({
 							id="template-composer-preview"
 							data-testid="template-composer-preview"
 							value={draftText}
-							rows={9}
-							className="min-h-48 font-sans text-base leading-relaxed md:text-sm"
+							rows={isWeeklyTemplate ? 14 : 9}
+							className={cn(
+								"font-sans text-base leading-relaxed md:text-sm",
+								isWeeklyTemplate ? "h-auto min-h-80" : "min-h-48",
+							)}
 							onChange={(e) => {
 								setDraftText(e.target.value);
 								setIsManualEdit(true);

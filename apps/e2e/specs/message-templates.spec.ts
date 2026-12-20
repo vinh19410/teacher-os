@@ -145,9 +145,8 @@ async function capturePot(page: Page, filename: string): Promise<void> {
 }
 
 async function waitForToastsToClear(page: Page): Promise<void> {
-	await page
-		.locator("[data-sonner-toast]")
-		.waitFor({ state: "detached", timeout: 6_000 })
+	await expect(page.locator("[data-sonner-toast]"))
+		.toHaveCount(0, { timeout: 8_000 })
 		.catch(() => {});
 }
 
@@ -337,20 +336,25 @@ test.describe("message template bank & contextual composers", () => {
 			// 5) Responsive overflow & Light/Dark POT captures on /templates (10 cards)
 			await waitForToastsToClear(page);
 			await assertNoOverflow(page, 1440, 900);
+			await page.evaluate(() => window.scrollTo(0, 0));
 			await capturePot(page, `${potPrefix}-templates-grid-10-1440-light.png`);
 
 			await assertNoOverflow(page, 768, 1024);
+			await page.evaluate(() => window.scrollTo(0, 0));
 			await capturePot(page, `${potPrefix}-templates-grid-10-768-light.png`);
 
 			await assertNoOverflow(page, 375, 812);
+			await page.evaluate(() => window.scrollTo(0, 0));
 			await capturePot(page, `${potPrefix}-templates-grid-10-375-light.png`);
 
 			await page.setViewportSize({ width: 1440, height: 900 });
 			await setTheme(page, "dark");
 			await assertNoOverflow(page, 1440, 900);
+			await page.evaluate(() => window.scrollTo(0, 0));
 			await capturePot(page, `${potPrefix}-templates-grid-10-1440-dark.png`);
 
 			await assertNoOverflow(page, 375, 812);
+			await page.evaluate(() => window.scrollTo(0, 0));
 			await capturePot(page, `${potPrefix}-templates-grid-10-375-dark.png`);
 
 			await page.setViewportSize({ width: 1440, height: 900 });
@@ -390,7 +394,17 @@ test.describe("message template bank & contextual composers", () => {
 			await expect(editorSamplePreview).toContainText("21–27/12");
 
 			await assertNoOverflow(page, 1440, 900);
+			await waitForToastsToClear(page);
 			await capturePot(page, `${potPrefix}-editor-daily-vars-1440-light.png`);
+			await editorSamplePreview.scrollIntoViewIfNeeded();
+			await expect(editorSamplePreview).toBeVisible();
+			await capturePot(
+				page,
+				`${potPrefix}-editor-sample-preview-1440-light.png`,
+			);
+			await page
+				.getByTestId("template-editor-category")
+				.scrollIntoViewIfNeeded();
 			await assertNoOverflow(page, 375, 812);
 			await capturePot(page, `${potPrefix}-editor-daily-vars-375-light.png`);
 			await assertNoOverflow(page, 320, 812);
@@ -618,6 +632,19 @@ test.describe("message template bank & contextual composers", () => {
 			await assertNoOverflow(page, 768, 1024);
 			await capturePot(page, `${potPrefix}-composer-full-768-light.png`);
 			await assertNoOverflow(page, 375, 812);
+			await expect
+				.poll(() =>
+					selectedTemplateBtn.evaluate((el) => {
+						const list = el.closest("ul");
+						if (!list) return false;
+						const rect = el.getBoundingClientRect();
+						const listRect = list.getBoundingClientRect();
+						return (
+							rect.top >= listRect.top - 1 && rect.bottom <= listRect.bottom + 1
+						);
+					}),
+				)
+				.toBe(true);
 			await capturePot(page, `${potPrefix}-composer-full-375-light.png`);
 
 			// Re-open composer in dark mode for dark POT captures
@@ -634,6 +661,19 @@ test.describe("message template bank & contextual composers", () => {
 			await assertNoOverflow(page, 1440, 900);
 			await capturePot(page, `${potPrefix}-composer-full-1440-dark.png`);
 			await assertNoOverflow(page, 375, 812);
+			await expect
+				.poll(() =>
+					selectedTemplateBtn.evaluate((el) => {
+						const list = el.closest("ul");
+						if (!list) return false;
+						const rect = el.getBoundingClientRect();
+						const listRect = list.getBoundingClientRect();
+						return (
+							rect.top >= listRect.top - 1 && rect.bottom <= listRect.bottom + 1
+						);
+					}),
+				)
+				.toBe(true);
 			await capturePot(page, `${potPrefix}-composer-full-375-dark.png`);
 
 			await page.keyboard.press("Escape");

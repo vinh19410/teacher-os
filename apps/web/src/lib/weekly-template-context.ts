@@ -265,7 +265,7 @@ export function pickDefaultWeeklyBucket(
 
 /**
  * Format nhãn option trong dropdown tuần học:
- * `Tuần 21–27/12 · Lesson 20–21 (2 buổi)`.
+ * `21–27/12 · Lesson 20–21 (2b)`.
  */
 export function formatWeeklyBucketOptionLabel(
 	bucket: ClassWeeklyBucket,
@@ -280,7 +280,7 @@ export function formatWeeklyBucketOptionLabel(
 	].sort((a, b) => a - b);
 
 	if (indices.length === 0) {
-		return `Tuần ${bucket.weekRangeLabel} (${count} buổi)`;
+		return `${bucket.weekRangeLabel} (${count}b)`;
 	}
 
 	let lessonSpan: string;
@@ -298,7 +298,7 @@ export function formatWeeklyBucketOptionLabel(
 			? `${indices[0]}–${indices[indices.length - 1]}`
 			: indices.join(", ");
 	}
-	return `Tuần ${bucket.weekRangeLabel} · Lesson ${lessonSpan} (${count} buổi)`;
+	return `${bucket.weekRangeLabel} · Lesson ${lessonSpan} (${count}b)`;
 }
 
 /**

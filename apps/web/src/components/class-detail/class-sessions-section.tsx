@@ -75,6 +75,7 @@ import {
 } from "@/lib/repos/zoom-meeting";
 import { buildStudentClassSessionUrl } from "@/lib/student-portal-url";
 import { formatDayMonth, todayISOVietnam } from "@/lib/week-grid";
+import { isActiveWeeklySession } from "@/lib/weekly-template-context";
 
 const COPY_FEEDBACK_DURATION_MS = 2000;
 
@@ -393,25 +394,12 @@ export function ClassSessionsSection({
 		canWriteMaterials && supportsMaterials && sliceableSessions.length > 0;
 
 	const weeklyEligibleSessions = supportsMaterials
-		? sessions.filter((s) => {
-				const st = sessionStatus(s);
-				const shifted =
-					s.rows.length === 0 &&
-					makeupDateForShift({ holidayShifts }, cls.id, s.dateISO) !== null;
-				const allShiftedAbsent =
-					s.rows.length > 0 &&
-					s.rows.every(
-						(r) => r.status === "absent" && r.attendance === "excused_shift",
-					);
-				return (
-					st !== "holiday" &&
-					st !== "cancelled" &&
-					!shifted &&
-					!allShiftedAbsent &&
+		? sessions.filter(
+				(s) =>
+					isActiveWeeklySession(s, cls.id, holidayShifts) &&
 					s.index > 0 &&
-					buildStudentClassSessionUrl(cls.id, s.dateISO) !== null
-				);
-			})
+					buildStudentClassSessionUrl(cls.id, s.dateISO) !== null,
+			)
 		: [];
 	const showWeeklyTemplateBtn =
 		supportsMaterials && weeklyEligibleSessions.length > 0;
