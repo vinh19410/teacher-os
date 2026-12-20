@@ -206,7 +206,7 @@ export function registerVocabMcpSurface(
 		{
 			title: "Tạo & import bộ từ vựng IELTS",
 			description:
-				"Hướng dẫn Claude soạn và import bộ từ vựng (Word & Chunk, IPA, từ loại, nghĩa tiếng Việt, ví dụ) vào Ngân hàng từ vựng Teacher OS.",
+				"Hướng dẫn trợ lý AI soạn và import bộ từ vựng (Word & Chunk, IPA, từ loại, nghĩa tiếng Việt, ví dụ) vào Ngân hàng từ vựng Teacher OS.",
 			argsSchema: z.object({
 				topic: z.string().trim().min(1).describe("Chủ đề bộ từ vựng"),
 				groupName: z

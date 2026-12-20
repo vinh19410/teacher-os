@@ -110,7 +110,7 @@ export function registerClassAssignmentMcpSurface(
 		{
 			title: "Gán bài tập cho buổi học của lớp",
 			description:
-				"Hướng dẫn Claude tìm đúng lớp học, buổi học hợp lệ, đề sẵn sàng (ready) và giao bài tập cho buổi học đó một cách an toàn.",
+				"Hướng dẫn trợ lý AI tìm đúng lớp học, buổi học hợp lệ, đề sẵn sàng (ready) và giao bài tập cho buổi học đó một cách an toàn.",
 			argsSchema: z.object({
 				class_name: z
 					.string()

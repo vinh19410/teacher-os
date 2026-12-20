@@ -85,12 +85,25 @@ export async function revokeMcpTokenRequest(
 	return mcpTokenRevokeResponseSchema.parse(await res.json());
 }
 
+export function buildMcpEndpointUrl(
+	apiBaseUrl: string,
+	mcpPath = "/mcp",
+): string {
+	const normalizedBase = apiBaseUrl.trim().replace(/\/+$/, "");
+	const trimmedPath = mcpPath.trim();
+	const normalizedPath = trimmedPath
+		? trimmedPath.startsWith("/")
+			? trimmedPath
+			: `/${trimmedPath}`
+		: "/mcp";
+	return `${normalizedBase}${normalizedPath}`;
+}
+
 export function buildClaudeDesktopConfigJson(
 	apiBaseUrl: string,
 	token: string,
 ): string {
-	const normalizedBase = apiBaseUrl.trim().replace(/\/+$/, "");
-	const mcpUrl = `${normalizedBase}/mcp`;
+	const mcpUrl = buildMcpEndpointUrl(apiBaseUrl);
 	return JSON.stringify(
 		{
 			mcpServers: {
@@ -109,4 +122,46 @@ export function buildClaudeDesktopConfigJson(
 		null,
 		2,
 	);
+}
+
+export function buildAntigravityConfigJson(
+	apiBaseUrl: string,
+	token: string,
+	mcpPath?: string,
+): string {
+	const mcpUrl = buildMcpEndpointUrl(apiBaseUrl, mcpPath);
+	return JSON.stringify(
+		{
+			mcpServers: {
+				"teacher-os": {
+					serverUrl: mcpUrl,
+					headers: {
+						Authorization: `Bearer ${token}`,
+					},
+				},
+			},
+		},
+		null,
+		2,
+	);
+}
+
+function escapeDoubleQuotedShellArg(value: string): string {
+	return value.replace(/[\r\n]+/g, "").replace(/[\\"$`]/g, "\\$&");
+}
+
+export function buildAntigravityCliCommand(
+	apiBaseUrl: string,
+	token: string,
+	mcpPath?: string,
+): string {
+	const mcpUrl = buildMcpEndpointUrl(apiBaseUrl, mcpPath).replace(
+		/[\r\n]+/g,
+		"",
+	);
+	const safeToken = escapeDoubleQuotedShellArg(token.trim());
+	const safeUrl = /^[A-Za-z0-9_.:/-]+$/.test(mcpUrl)
+		? mcpUrl
+		: `"${escapeDoubleQuotedShellArg(mcpUrl)}"`;
+	return `agy mcp add --type http -H "Authorization: Bearer ${safeToken}" teacher-os ${safeUrl}`;
 }
