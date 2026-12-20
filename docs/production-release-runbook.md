@@ -1049,13 +1049,30 @@ gọi cùng endpoint phải 403 `ACCOUNT_NOT_ADMIN`.
 - **Trước khi merge vào `main`:** `0096` ghi hàng loạt trên mọi org — export D1 (`wrangler d1 export … --remote`) hoặc ghi bookmark Time Travel trước khi merge, và rehearse trên staging. Bucket `recordings` (binding `RECORDINGS`, xem bảng binding ở "Admin console go-live") được tạo cùng deploy; khi `dry_run` kiểm plan không replace/delete bucket này. Bổ sung scope Trash cloud recording cho app Zoom trước khi deploy (README "Zoom (Server-to-Server OAuth)"); thiếu scope thì bản gốc vẫn nằm trên Zoom và cron thử lại Trash mỗi giờ (#1004).
 - **Rollback:** không lùi riêng Worker về bản trước `0095`. `0095`, `0097`, `0098` thêm cột vào bảng đã có, mà `/readyz` (`apps/server/src/routes/readiness.ts`) so khớp **chính xác** tổng số cột của các bảng trong bundle, nên Worker cũ trên D1 đã migrate sẽ trả `503`. Không `DROP` tay cột/index và không xoá tay target đã gán bù (`d1_migrations` đã ghi nhận); ưu tiên forward-fix, chỉ dùng export/Time Travel khi cần khôi phục dữ liệu `0096`. Không xoá bucket `recordings`: recording đã bị Trash trên Zoom thì bản R2 là bản duy nhất app còn phát được.
 
-## Token MCP cho Claude Desktop (migration 0099) — issue #1029
+## Token MCP cho Claude Desktop & Google Antigravity (migration 0099; mở rộng Antigravity: 0 DB migration) — issue #1029
 
-- **Hình dạng migration:** `0099` chỉ tạo bảng `mcp_token` và hai index `mcp_token_hash_uq`, `mcp_token_user_org_idx` (additive, không sửa dữ liệu cũ). Nguồn sự thật là `packages/db/src/migrations/0099_daffy_gressill.sql`.
-- **Trước khi merge vào `main`:** export D1 (`wrangler d1 export … --remote`) hoặc ghi bookmark Time Travel.
-- **Vận hành token:** đăng xuất hoặc đặt lại mật khẩu không thu hồi token MCP, và giáo viên được chọn token không hết hạn. Khi nghi lộ token, thu hồi tại `/teacher/profile`; gỡ email khỏi `TEACHER_EMAILS` rồi deploy lại (biến này là Worker binding) cũng chặn token của email đó. Hướng dẫn kết nối: `docs/claude-desktop-mcp.md`.
-- **Sau deploy:** kiểm `/readyz` trả `200`, tạo thử một lịch Zoom và xem log có `ZOOM_INVALID_CONFIG` hay không (`ZOOM_HOST_USER`).
-- **Rollback:** chỉ thêm bảng mới; ưu tiên forward-fix, không `DROP` tay bảng đã ghi trong `d1_migrations`.
+- **Hình dạng migration:** `0099` chỉ tạo bảng `mcp_token` và hai index `mcp_token_hash_uq`, `mcp_token_user_org_idx` (additive, không sửa dữ liệu cũ). Nguồn sự thật là `packages/db/src/migrations/0099_daffy_gressill.sql`. Đợt mở rộng hỗ trợ **Google Antigravity** (endpoint `/mcp/`, `TEACHER_MCP_INSTRUCTIONS`, prompts client-agnostic, UI tab chọn client tại `/teacher/profile`) có **0 DB migration** — tái sử dụng nguyên bảng `mcp_token` từ `0099` và không làm thay đổi `/readyz`.
+- **Trước khi merge vào `main`:** với đợt `0099` lần đầu, export D1 (`wrangler d1 export … --remote`) hoặc ghi bookmark Time Travel; với đợt mở rộng Google Antigravity (0 DB migration), không cần chạy migration mới.
+- **Vận hành token:** đăng xuất hoặc đặt lại mật khẩu không thu hồi token MCP, và giáo viên được chọn token không hết hạn. Khi nghi lộ token (bao gồm `.agents/mcp_config.json` hoặc shell history), thu hồi tại `/teacher/profile`; gỡ email khỏi `TEACHER_EMAILS` rồi deploy lại (biến này là Worker binding) cũng chặn token của email đó. Hướng dẫn kết nối: `docs/claude-desktop-mcp.md` và `docs/antigravity-mcp.md`.
+- **Sau deploy:** kiểm `/readyz` trả `200`, tạo thử một lịch Zoom và xem log có `ZOOM_INVALID_CONFIG` hay không (`ZOOM_HOST_USER`). Với MCP (`/mcp` và `/mcp/`), chạy smoke check sau (không lưu token vào log/chat/repo):
+  ```bash
+  # POST /mcp và POST /mcp/ initialize -> 200, Cache-Control chứa no-store, result.instructions có mặt
+  curl -sS -i -X POST "<API_URL>/mcp" \
+    -H "Authorization: Bearer <PAT>" \
+    -H "Content-Type: application/json" \
+    -H "Accept: application/json, text/event-stream" \
+    -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"smoke","version":"1.0.0"}}}'
+  curl -sS -i -X POST "<API_URL>/mcp/" \
+    -H "Authorization: Bearer <PAT>" \
+    -H "Content-Type: application/json" \
+    -H "Accept: application/json, text/event-stream" \
+    -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"smoke","version":"1.0.0"}}}'
+  # GET /mcp/ -> 405 Method Not Allowed, Allow: POST, Cache-Control: no-store
+  curl -sS -i "<API_URL>/mcp/" -H "Authorization: Bearer <PAT>" -H "Accept: text/event-stream"
+  # Path lạ -> 404 Not Found
+  curl -sS -o /dev/null -w "%{http_code}\n" -X POST "<API_URL>/mcpfoo" -H "Authorization: Bearer <PAT>"
+  ```
+- **Rollback:** `0099` chỉ thêm bảng mới; ưu tiên forward-fix, không `DROP` tay bảng đã ghi trong `d1_migrations`. Riêng đợt mở rộng **Google Antigravity** có **0 DB migration** và không đổi `/readyz` nên có thể rollback Worker độc lập an toàn.
 
 ## Gỡ mềm học viên khỏi lớp (migration 0101) — issue #1055/#1063
 

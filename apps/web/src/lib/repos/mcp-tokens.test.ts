@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
 import {
+	buildAntigravityCliCommand,
+	buildAntigravityConfigJson,
 	buildClaudeDesktopConfigJson,
+	buildMcpEndpointUrl,
 	createMcpTokenRequest,
 	fetchMcpTokens,
 	McpTokenRequestError,
@@ -109,5 +112,89 @@ describe("mcp-tokens repo", () => {
 				"Authorization:Bearer tos_mcp_abc123",
 			],
 		});
+	});
+
+	test("buildMcpEndpointUrl trims whitespace/trailing slashes and normalizes mcpPath (T-FE-H01)", () => {
+		expect(buildMcpEndpointUrl("https://api.example.com")).toBe(
+			"https://api.example.com/mcp",
+		);
+		expect(buildMcpEndpointUrl("  https://api.example.com///  ")).toBe(
+			"https://api.example.com/mcp",
+		);
+		expect(buildMcpEndpointUrl("http://localhost:8000/")).toBe(
+			"http://localhost:8000/mcp",
+		);
+		expect(buildMcpEndpointUrl("https://api.example.com/", "mcp")).toBe(
+			"https://api.example.com/mcp",
+		);
+		expect(buildMcpEndpointUrl("https://api.example.com/", "/custom/mcp")).toBe(
+			"https://api.example.com/custom/mcp",
+		);
+		expect(buildMcpEndpointUrl("https://api.example.com/", "")).toBe(
+			"https://api.example.com/mcp",
+		);
+	});
+
+	test("buildAntigravityConfigJson emits native Streamable HTTP serverUrl config (T-FE-H03)", () => {
+		const json = buildAntigravityConfigJson(
+			"  https://api.example.com///  ",
+			"tos_mcp_demo_123",
+		);
+		const parsed = JSON.parse(json) as {
+			mcpServers: {
+				"teacher-os": Record<string, unknown>;
+			};
+		};
+		const server = parsed.mcpServers["teacher-os"];
+		expect(server).toEqual({
+			serverUrl: "https://api.example.com/mcp",
+			headers: {
+				Authorization: "Bearer tos_mcp_demo_123",
+			},
+		});
+		expect(server).not.toHaveProperty("command");
+		expect(server).not.toHaveProperty("args");
+		expect(server).not.toHaveProperty("httpUrl");
+		expect(server).not.toHaveProperty("sseUrl");
+		expect(server).not.toHaveProperty("url");
+	});
+
+	test("buildAntigravityCliCommand strips CRLF and escapes shell metacharacters (T-FE-H04)", () => {
+		expect(
+			buildAntigravityCliCommand(
+				"https://api.example.com/",
+				"tos_mcp_demo_123",
+			),
+		).toBe(
+			'agy mcp add --type http -H "Authorization: Bearer tos_mcp_demo_123" teacher-os https://api.example.com/mcp',
+		);
+
+		expect(
+			buildAntigravityCliCommand(
+				"https://api.example.com",
+				"  tos_mcp_demo_123  ",
+			),
+		).toBe(
+			'agy mcp add --type http -H "Authorization: Bearer tos_mcp_demo_123" teacher-os https://api.example.com/mcp',
+		);
+
+		expect(
+			buildAntigravityCliCommand(
+				"https://api.example.com",
+				'tos_mcp_"a$b`c\\d\r\ne',
+			),
+		).toBe(
+			'agy mcp add --type http -H "Authorization: Bearer tos_mcp_\\"a\\$b\\`c\\\\de" teacher-os https://api.example.com/mcp',
+		);
+
+		expect(
+			buildAntigravityCliCommand(
+				"https://api.example.com/with space?a=1",
+				"tos_mcp_demo_123",
+				"/mcp",
+			),
+		).toBe(
+			'agy mcp add --type http -H "Authorization: Bearer tos_mcp_demo_123" teacher-os "https://api.example.com/with space?a=1/mcp"',
+		);
 	});
 });

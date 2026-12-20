@@ -43,7 +43,7 @@ function normalizeOrigins(corsOrigin: string | string[]): string[] {
 }
 
 /**
- * Remote Streamable HTTP MCP endpoint (`/mcp`), mounted outside `/api/*` so
+ * Remote Streamable HTTP MCP endpoint (`/mcp` and `/mcp/`), mounted outside `/api/*` so
  * cookie-based `bootstrapMiddleware` never runs. Enforces strict Origin checks
  * when an `Origin` header is sent (DNS-rebinding defense) and authenticates
  * every request via SHA-256-hashed teacher Personal Access Tokens.
