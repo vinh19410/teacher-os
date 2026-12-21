@@ -227,6 +227,7 @@ import { messageTemplateRoutes } from "./message-templates";
 import { notificationLogRoutes } from "./notification-logs";
 import { paymentTransactionRoutes } from "./payment-transactions";
 import { placementTestRoutes } from "./placement-test";
+import { questionTypeStatsRoutes } from "./question-type-stats";
 import { commentBankRoutes, notifRoutes, reportRoutes } from "./reporting";
 import { loadInvoices, loadSnapshot } from "./snapshot";
 import { studyPackRoutes } from "./study-pack";
@@ -6604,6 +6605,8 @@ export function kernelRoutes(deps: {
 	kernel.route("/placement-test", placementTestRoutes(deps));
 	// TOS-6 (#439): bộ đếm 3 thẻ "Việc cần làm hôm nay" — GET /api/dashboard/reminders.
 	kernel.route("/dashboard", dashboardReminderRoutes(deps));
+	// Thống kê dạng bài học viên làm đúng/sai — GET /api/analytics/question-types.
+	kernel.route("/analytics", questionTypeStatsRoutes(deps));
 	// TOS-7 (#440): danh sách ca điểm danh theo ngày — GET /api/attendance/daily.
 	kernel.route("/attendance", dailyAttendanceRoutes(deps));
 	kernel.route("/holidays", holidayRoutes(deps));

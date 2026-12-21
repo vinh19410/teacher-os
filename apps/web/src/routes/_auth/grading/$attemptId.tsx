@@ -74,7 +74,10 @@ export type GradingReturnSource =
 	| "grading"
 	| "class"
 	| "student"
-	| "study-pack";
+	| "study-pack"
+	| "student-stats"
+	| "class-stats"
+	| "analytics";
 
 function isAutoSubmission(
 	submission: TeacherAttemptReview,
@@ -82,17 +85,29 @@ function isAutoSubmission(
 	return "kind" in submission && submission.kind === "auto";
 }
 
-export function validateGradingAttemptSearch(input: { from?: string }): {
+export function validateGradingAttemptSearch(input: {
+	from?: string;
+	classId?: string;
+}): {
 	from?: GradingReturnSource;
+	classId?: string;
 } {
+	const rawClassId =
+		typeof input.classId === "string" ? input.classId.trim() : "";
+	const classId =
+		rawClassId.length > 0 && rawClassId.length <= 128 ? rawClassId : undefined;
 	return {
 		from:
 			input.from === "grading" ||
 			input.from === "class" ||
 			input.from === "student" ||
-			input.from === "study-pack"
+			input.from === "study-pack" ||
+			input.from === "student-stats" ||
+			input.from === "class-stats" ||
+			input.from === "analytics"
 				? input.from
 				: undefined,
+		...(classId ? { classId } : {}),
 	};
 }
 
@@ -104,7 +119,48 @@ export const Route = createFileRoute("/_auth/grading/$attemptId")({
 function renderBackLink(
 	submission: TeacherAttemptReview,
 	from?: GradingReturnSource,
+	returnClassId?: string,
 ) {
+	if (from === "student-stats") {
+		return (
+			<Link
+				to="/students/$studentId"
+				params={{ studentId: submission.student.id }}
+				search={{ tab: "stats" }}
+				className={backButtonVariants({ className: "mb-4" })}
+			>
+				<BackButtonIcon />
+				Về thống kê học viên
+			</Link>
+		);
+	}
+	if (from === "class-stats") {
+		const targetClassId = returnClassId || submission.classId;
+		if (targetClassId) {
+			return (
+				<Link
+					to="/classes/$classId"
+					params={{ classId: targetClassId }}
+					search={{ tab: "stats" }}
+					className={backButtonVariants({ className: "mb-4" })}
+				>
+					<BackButtonIcon />
+					Về thống kê lớp
+				</Link>
+			);
+		}
+	}
+	if (from === "analytics") {
+		return (
+			<Link
+				to="/analytics"
+				className={backButtonVariants({ className: "mb-4" })}
+			>
+				<BackButtonIcon />
+				Về thống kê
+			</Link>
+		);
+	}
 	if (from === "student") {
 		return (
 			<Link
@@ -289,7 +345,7 @@ function safeRevokeAudioUrl(url: string | null | undefined): void {
 
 function GradingRoute() {
 	const { attemptId } = Route.useParams();
-	const { from } = Route.useSearch();
+	const { from, classId } = Route.useSearch();
 	const { data, error, isPending, refetch } = useQuery({
 		...submissionQueryOptions(attemptId),
 		// TOS-33 D3/D5: khi draft đang `ai_processing` (sau khi bấm "Thử chấm
@@ -690,7 +746,7 @@ function GradingRoute() {
 		});
 		return (
 			<div className="flex min-w-0 flex-col">
-				{renderBackLink(data, from)}
+				{renderBackLink(data, from, classId)}
 				<PageHead
 					kicker={
 						<>
@@ -904,7 +960,7 @@ function GradingRoute() {
 
 	return (
 		<div className="flex flex-col">
-			{renderBackLink(data, from)}
+			{renderBackLink(data, from, classId)}
 			<PageHead
 				kicker={
 					<>

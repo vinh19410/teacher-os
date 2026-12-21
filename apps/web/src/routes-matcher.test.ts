@@ -40,6 +40,7 @@ describe("routes-matcher", () => {
 			"/courses",
 			"/syllabus",
 			"/vocab",
+			"/analytics",
 			"/templates",
 		];
 

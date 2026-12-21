@@ -1,9 +1,11 @@
 import { describe, expect, test } from "vitest";
 import {
+	ANALYTICS_READ_ROLES,
 	CLASS_STATUS_MANAGE_ROLES,
 	canAccessFinance,
 	canManageClassStatus,
 	canPublishGrade,
+	canReadAnalytics,
 	canReadMaterials,
 	canReadMessageTemplates,
 	canReviewGrade,
@@ -661,6 +663,24 @@ describe("canReadMessageTemplates & canWriteMessageTemplates", () => {
 			"TA",
 		]) {
 			expect(canWriteMessageTemplates(role), String(role)).toBe(false);
+		}
+	});
+});
+
+describe("canReadAnalytics (TOS-17)", () => {
+	test("allows all teaching roles in org and fails closed for all others", () => {
+		expect(ANALYTICS_READ_ROLES).toEqual([
+			"teacher",
+			"owner",
+			"admin",
+			"class_teacher",
+			"ta",
+		]);
+		for (const role of ANALYTICS_READ_ROLES) {
+			expect(canReadAnalytics(role), role).toBe(true);
+		}
+		for (const role of ["student", "TEACHER", "unknown", "", null, undefined]) {
+			expect(canReadAnalytics(role), String(role)).toBe(false);
 		}
 	});
 });

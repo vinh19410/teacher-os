@@ -1,5 +1,10 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { createFileRoute, Link, notFound } from "@tanstack/react-router";
+import {
+	createFileRoute,
+	Link,
+	notFound,
+	useNavigate,
+} from "@tanstack/react-router";
 import { resolveClassExpectedEndDate } from "@teacher-os/api/class-opening-email";
 import {
 	evaluateClassScheduleEditability,
@@ -16,6 +21,14 @@ import {
 } from "@teacher-os/ui/components/back-button";
 import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { QuestionTypeStatsPanel } from "@/components/analytics/question-type-stats-panel";
+import {
+	parseStatsFilterSearch,
+	type QuestionTypeStatsFilterState,
+	type QuestionTypeStatsSearchParams,
+	resolveStatsFilterState,
+	serializeStatsFilterSearch,
+} from "@/components/analytics/question-type-stats-search";
 import { fmtDue } from "@/components/assignments/assignment-status";
 import { ClassRosterTab } from "@/components/class-detail/class-roster-tab";
 import { ClassSessionsManageModal } from "@/components/class-detail/class-sessions-manage-modal";
@@ -79,6 +92,7 @@ import { todayISOVietnam } from "@/lib/week-grid";
 const CLASS_DETAIL_TABS = [
 	"sessions-practice",
 	"roster",
+	"stats",
 	"curriculum",
 	"materials",
 	"vocab",
@@ -104,16 +118,25 @@ function isClassDetailTab(
 	);
 }
 
-export function validateClassDetailSearch(search: Record<string, unknown>): {
+export type ClassDetailSearch = {
 	tab?: ClassDetailTab | LegacyClassDetailTab;
 	assignmentId?: string;
-} {
+} & QuestionTypeStatsSearchParams;
+
+export function validateClassDetailSearch(
+	search: Record<string, unknown>,
+): ClassDetailSearch {
 	const tab = search.tab;
 	const rawAssignmentId =
 		typeof search.assignmentId === "string" ? search.assignmentId.trim() : "";
+	const validTab =
+		typeof tab === "string" && isClassDetailTab(tab) ? tab : undefined;
 	return {
-		...(typeof tab === "string" && isClassDetailTab(tab) ? { tab } : {}),
+		...(validTab ? { tab: validTab } : {}),
 		...(rawAssignmentId.length > 0 ? { assignmentId: rawAssignmentId } : {}),
+		...(validTab === "stats"
+			? parseStatsFilterSearch(search, { includeStudentId: true })
+			: {}),
 	};
 }
 
@@ -136,6 +159,7 @@ export const Route = createFileRoute("/_auth/classes/$classId")({
 
 function ClassDetailRoute() {
 	const { classId } = Route.useParams();
+	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const { dispatch, refresh } = useData();
 
@@ -221,6 +245,16 @@ function ClassDetailRoute() {
 	// accordion bài đã giao mở sẵn toàn bộ item.
 	const assignmentsFocus = search.tab === "assignments";
 	const [tab, setTab] = useState<string>(activeTab);
+	const [statsFilters, setStatsFilters] =
+		useState<QuestionTypeStatsFilterState>(() =>
+			resolveStatsFilterState(search, { mode: "assignment" }),
+		);
+	useEffect(() => {
+		if (search.tab === "stats") {
+			setTab("stats");
+			setStatsFilters(resolveStatsFilterState(search, { mode: "assignment" }));
+		}
+	}, [search]);
 	const [manageOpen, setManageOpen] = useState(false);
 	const [addSessionOpen, setAddSessionOpen] = useState(false);
 	const [importSyllabusOpen, setImportSyllabusOpen] = useState(false);
@@ -266,6 +300,48 @@ function ClassDetailRoute() {
 			setPracticeMode("sessions");
 			resetLastAssigned();
 		}
+		if (nextTab === "stats") {
+			void navigate({
+				to: "/classes/$classId",
+				params: { classId },
+				search: {
+					tab: "stats",
+					...serializeStatsFilterSearch(statsFilters, {
+						defaultMode: "assignment",
+						includeStudentId: true,
+					}),
+				},
+				replace: true,
+				resetScroll: false,
+			});
+			return;
+		}
+		void navigate({
+			to: "/classes/$classId",
+			params: { classId },
+			search:
+				nextTab === "sessions-practice"
+					? {}
+					: { tab: nextTab as ClassDetailTab },
+			replace: true,
+			resetScroll: false,
+		});
+	};
+	const handleStatsFiltersChange = (next: QuestionTypeStatsFilterState) => {
+		setStatsFilters(next);
+		void navigate({
+			to: "/classes/$classId",
+			params: { classId },
+			search: {
+				tab: "stats",
+				...serializeStatsFilterSearch(next, {
+					defaultMode: "assignment",
+					includeStudentId: true,
+				}),
+			},
+			replace: true,
+			resetScroll: false,
+		});
 	};
 	const sy = useClassCurriculum(classId);
 	const cls = classById(classId);
@@ -517,6 +593,17 @@ function ClassDetailRoute() {
 		],
 	);
 
+	const activeClassStudents = useMemo(
+		() =>
+			cls.studentIds
+				.map((id) => studentById(id))
+				.filter((student): student is NonNullable<typeof student> =>
+					Boolean(student),
+				)
+				.map((student) => ({ id: student.id, name: student.name })),
+		[cls.studentIds, studentById],
+	);
+
 	return (
 		<div>
 			<Link to="/classes" className={backButtonVariants({ className: "mb-4" })}>
@@ -629,6 +716,11 @@ function ClassDetailRoute() {
 				tabs={[
 					{ id: "sessions-practice", label: "Buổi học & luyện tập" },
 					{ id: "roster", label: "Học viên" },
+					{
+						id: "stats",
+						label: "Thống kê dạng bài",
+						testId: "class-tab-stats",
+					},
 					{ id: "curriculum", label: "Giáo trình" },
 					{ id: "materials", label: "Tài liệu chung" },
 					{ id: "vocab", label: "Từ vựng" },
@@ -637,6 +729,16 @@ function ClassDetailRoute() {
 				active={tab}
 				onChange={handleTabChange}
 			/>
+
+			{tab === "stats" && (
+				<QuestionTypeStatsPanel
+					scope={{ kind: "class", classId: cls.id }}
+					filters={statsFilters}
+					onFiltersChange={handleStatsFiltersChange}
+					returnSource="class-stats"
+					students={activeClassStudents}
+				/>
+			)}
 
 			{tab === "vocab" && <VocabDeckList classId={classId} />}
 			{tab === "sessions-practice" && (
