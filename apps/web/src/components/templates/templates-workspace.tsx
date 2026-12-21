@@ -444,7 +444,7 @@ export function TemplatesWorkspace() {
 											</p>
 										)}
 									</div>
-									<pre className="line-clamp-5 whitespace-pre-wrap break-words rounded-lg border border-border bg-muted/40 p-3 font-sans text-foreground/90 text-xs leading-relaxed">
+									<pre className="line-clamp-5 whitespace-pre-wrap rounded-lg border border-border bg-muted/40 p-3 font-sans text-foreground/90 text-xs leading-relaxed [overflow-wrap:anywhere]">
 										{tpl.body}
 									</pre>
 									{usedVars.length > 0 && (

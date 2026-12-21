@@ -6,7 +6,9 @@ import {
 	MESSAGE_TEMPLATE_VARIABLE_MAP,
 	type MessageTemplateCategory,
 	type MessageTemplateDto,
+	type RenderMessageTemplateOptions,
 	renderMessageTemplate,
+	WEEKLY_LESSON_DEFAULT_SLUG,
 } from "@teacher-os/api/message-template-contracts";
 import {
 	AlertTriangle,
@@ -36,7 +38,21 @@ import {
 } from "@/lib/template-context";
 import { effectiveInvoiceStatus } from "@/lib/tuition-from-kernel";
 import { useTemplatePermissions } from "@/lib/use-template-permissions";
-import { formatDayMonth, todayISOVietnam } from "@/lib/week-grid";
+import {
+	formatDayMonth,
+	startOfWeekMonday,
+	todayISOVietnam,
+} from "@/lib/week-grid";
+import {
+	buildClassWeeklyBuckets,
+	buildWeeklyVocabPickerOptions,
+	formatWeeklyBucketOptionLabel,
+	formatWeeklyLessons,
+	formatWeeklySchedule,
+	isWeeklyMessageTemplate,
+	pickDefaultWeeklyBucket,
+	resolveWeeklyVocabulary,
+} from "@/lib/weekly-template-context";
 
 const COPY_FEEDBACK_DURATION_MS = 2000;
 
@@ -55,12 +71,21 @@ export interface TemplateComposerModalProps {
 	open: boolean;
 	onClose: () => void;
 	initialTemplateId?: string;
+	initialDefaultSlug?: string;
 	initialCategory?: MessageTemplateCategory;
 	lockedCategory?: MessageTemplateCategory;
+	lockedClass?: boolean;
 	lockedInvoice?: boolean;
 	initialStudentId?: string;
 	initialClassId?: string;
 	initialInvoiceId?: string;
+	classStudents?: Array<{
+		id: string;
+		name: string;
+		phone: string;
+		zalo: string;
+	}>;
+	initialWeekAnchorDateISO?: string;
 	prefetchedPayment?: PaymentInstructions & { payToken?: string };
 	prefetchedPayLink?: string;
 	sessionContext?: TemplateSessionContext;
@@ -70,12 +95,16 @@ export function TemplateComposerModal({
 	open,
 	onClose,
 	initialTemplateId,
+	initialDefaultSlug,
 	initialCategory = "feedback",
 	lockedCategory,
+	lockedClass = false,
 	lockedInvoice = false,
 	initialStudentId,
 	initialClassId,
 	initialInvoiceId,
+	classStudents,
+	initialWeekAnchorDateISO,
 	prefetchedPayment,
 	prefetchedPayLink,
 	sessionContext,
@@ -106,6 +135,9 @@ export function TemplateComposerModal({
 	const [selectedTemplateId, setSelectedTemplateId] = useState<string>(
 		initialTemplateId ?? "",
 	);
+	const [preferInitialSlug, setPreferInitialSlug] = useState<boolean>(
+		Boolean(initialDefaultSlug && !initialTemplateId),
+	);
 	const [selectedStudentId, setSelectedStudentId] = useState<string>(
 		initialStudentId ?? "",
 	);
@@ -118,6 +150,8 @@ export function TemplateComposerModal({
 	const [selectedSessionDateISO, setSelectedSessionDateISO] = useState<string>(
 		sessionContext?.dateISO ?? "",
 	);
+	const [selectedWeekStartISO, setSelectedWeekStartISO] = useState<string>("");
+	const [selectedVocabValue, setSelectedVocabValue] = useState<string>("auto");
 	const [draftText, setDraftText] = useState("");
 	const [isManualEdit, setIsManualEdit] = useState(false);
 	const [copied, setCopied] = useState(false);
@@ -125,6 +159,7 @@ export function TemplateComposerModal({
 
 	const mountedRef = useRef(true);
 	const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const selectedTemplateBtnRef = useRef<HTMLButtonElement | null>(null);
 
 	useEffect(() => {
 		mountedRef.current = true;
@@ -145,10 +180,13 @@ export function TemplateComposerModal({
 		if (!justOpened) return;
 		setActiveCategory(resolvedInitialCategory);
 		setSelectedTemplateId(initialTemplateId ?? "");
+		setPreferInitialSlug(Boolean(initialDefaultSlug && !initialTemplateId));
 		setSelectedStudentId(initialStudentId ?? "");
 		setSelectedClassId(sessionContext?.classId ?? initialClassId ?? "");
 		setSelectedInvoiceId(initialInvoiceId ?? "");
 		setSelectedSessionDateISO(sessionContext?.dateISO ?? "");
+		setSelectedWeekStartISO("");
+		setSelectedVocabValue("auto");
 		setIsManualEdit(false);
 		setCopied(false);
 		setCopyLiveMessage("");
@@ -156,6 +194,7 @@ export function TemplateComposerModal({
 		open,
 		resolvedInitialCategory,
 		initialTemplateId,
+		initialDefaultSlug,
 		initialStudentId,
 		initialClassId,
 		initialInvoiceId,
@@ -182,17 +221,57 @@ export function TemplateComposerModal({
 	const selectedTemplate: MessageTemplateDto | null = useMemo(() => {
 		if (categoryTemplates.length === 0) return null;
 		const exact = categoryTemplates.find((t) => t.id === selectedTemplateId);
-		return exact ?? categoryTemplates[0] ?? null;
-	}, [categoryTemplates, selectedTemplateId]);
+		if (exact) return exact;
+		if (preferInitialSlug && initialDefaultSlug) {
+			const bySlug = categoryTemplates.find(
+				(t) => t.defaultSlug === initialDefaultSlug,
+			);
+			if (bySlug) return bySlug;
+			if (initialDefaultSlug === WEEKLY_LESSON_DEFAULT_SLUG) {
+				const firstWeekly = categoryTemplates.find((t) =>
+					isWeeklyMessageTemplate(t),
+				);
+				if (firstWeekly) return firstWeekly;
+			}
+		}
+		return categoryTemplates[0] ?? null;
+	}, [
+		categoryTemplates,
+		selectedTemplateId,
+		preferInitialSlug,
+		initialDefaultSlug,
+	]);
+
+	const selectedTemplateIdValue = selectedTemplate?.id ?? null;
+	useEffect(() => {
+		if (!open || !selectedTemplateIdValue) return;
+		const scrollSelectedIntoView = () => {
+			const el = selectedTemplateBtnRef.current;
+			if (el && typeof el.scrollIntoView === "function") {
+				el.scrollIntoView({ block: "nearest" });
+			}
+		};
+		scrollSelectedIntoView();
+		if (typeof window === "undefined") return;
+		window.addEventListener("resize", scrollSelectedIntoView);
+		return () => {
+			window.removeEventListener("resize", scrollSelectedIntoView);
+		};
+	}, [open, selectedTemplateIdValue]);
 
 	const students = data.students ?? [];
 	const classes = data.classes ?? [];
+	const enrollments = data.enrollments ?? [];
 	const invoices = canAccessFinance ? (data.invoices ?? []) : [];
 	const syllabi = data.syllabi ?? [];
 	const lessons = data.lessons ?? [];
 	const classSessions = data.classSessions ?? [];
 	const classAssignments = data.classAssignments ?? [];
 	const sessionMeetings = data.sessionMeetings ?? [];
+	const holidayShifts = data.holidayShifts ?? [];
+	const vocabGroups = data.vocabGroups ?? [];
+	const vocabDecks = data.vocabDecks ?? [];
+	const vocabSuggestions = data.vocabSuggestions ?? [];
 
 	const selectedStudent = useMemo(
 		() => students.find((s) => s.id === selectedStudentId) ?? null,
@@ -367,6 +446,163 @@ export function TemplateComposerModal({
 		sessionMeetings,
 	]);
 
+	const isWeeklyTemplate =
+		activeCategory === "daily_lesson" &&
+		isWeeklyMessageTemplate(selectedTemplate);
+
+	const todayVN = todayISOVietnam();
+	const portalOrigin =
+		typeof window !== "undefined" ? window.location.origin : undefined;
+
+	// Luôn tính weeklyBuckets khi selectedClass && activeCategory === "daily_lesson"
+	// (không chặn khi có sessionContext để Điểm vào 2 chuyển sang mẫu tuần được ngay).
+	const weeklyBucketsResult = useMemo(() => {
+		if (!selectedClass || activeCategory !== "daily_lesson") {
+			return { buckets: [], isProjected: false, supportsSessionLinks: false };
+		}
+		const sy =
+			syllabi.find((item) => item.id === selectedClass.syllabusId) ?? null;
+		const classLessons = lessons.filter((l) => l.classId === selectedClass.id);
+		const classItems = classSessions.filter(
+			(cs) => cs.classId === selectedClass.id,
+		);
+		return buildClassWeeklyBuckets({
+			cls: selectedClass,
+			lessons: classLessons,
+			syllabus: sy,
+			classSessions: classItems,
+			holidayShifts,
+		});
+	}, [
+		selectedClass,
+		activeCategory,
+		syllabi,
+		lessons,
+		classSessions,
+		holidayShifts,
+	]);
+
+	const weeklyBuckets = weeklyBucketsResult.supportsSessionLinks
+		? weeklyBucketsResult.buckets
+		: [];
+
+	const activeWeeklyBucket = useMemo(() => {
+		if (weeklyBuckets.length === 0) return null;
+		if (selectedWeekStartISO) {
+			const matched = weeklyBuckets.find(
+				(b) => b.weekStartISO === selectedWeekStartISO,
+			);
+			if (matched) return matched;
+		}
+		return pickDefaultWeeklyBucket(
+			weeklyBuckets,
+			todayVN,
+			sessionContext?.dateISO ?? initialWeekAnchorDateISO ?? null,
+		);
+	}, [
+		weeklyBuckets,
+		selectedWeekStartISO,
+		todayVN,
+		sessionContext?.dateISO,
+		initialWeekAnchorDateISO,
+	]);
+
+	const weeklyVocabOptions = useMemo(() => {
+		if (!selectedClass || activeCategory !== "daily_lesson") return [];
+		return buildWeeklyVocabPickerOptions({
+			cls: selectedClass,
+			vocabGroups,
+			vocabDecks,
+			vocabSuggestions,
+			enrollments,
+			selectedStudentId: resolvedStudent?.id ?? null,
+			origin: portalOrigin,
+		});
+	}, [
+		selectedClass,
+		activeCategory,
+		vocabGroups,
+		vocabDecks,
+		vocabSuggestions,
+		enrollments,
+		resolvedStudent?.id,
+		portalOrigin,
+	]);
+
+	const effectiveVocabValue = useMemo(() => {
+		if (selectedVocabValue === "auto" || selectedVocabValue === "none") {
+			return selectedVocabValue;
+		}
+		return weeklyVocabOptions.some((opt) => opt.value === selectedVocabValue)
+			? selectedVocabValue
+			: "auto";
+	}, [selectedVocabValue, weeklyVocabOptions]);
+
+	const resolvedWeeklyVocab = useMemo(() => {
+		if (!selectedClass || !isWeeklyTemplate) {
+			return {
+				matchedBy: "none" as const,
+				targets: [],
+				text: "",
+				accessWarning: null,
+			};
+		}
+		return resolveWeeklyVocabulary({
+			cls: selectedClass,
+			bucket: activeWeeklyBucket,
+			vocabGroups,
+			vocabDecks,
+			vocabSuggestions,
+			enrollments,
+			selectedStudentId: resolvedStudent?.id ?? null,
+			selectedVocabValue: effectiveVocabValue,
+			origin: portalOrigin,
+		});
+	}, [
+		selectedClass,
+		isWeeklyTemplate,
+		activeWeeklyBucket,
+		vocabGroups,
+		vocabDecks,
+		vocabSuggestions,
+		enrollments,
+		resolvedStudent?.id,
+		effectiveVocabValue,
+		portalOrigin,
+	]);
+
+	const classVocabOptions = useMemo(
+		() => weeklyVocabOptions.filter((opt) => opt.scope === "class"),
+		[weeklyVocabOptions],
+	);
+	const suggestedVocabOptions = useMemo(
+		() => weeklyVocabOptions.filter((opt) => opt.scope === "suggested_pending"),
+		[weeklyVocabOptions],
+	);
+	const otherOrgVocabOptions = useMemo(
+		() => weeklyVocabOptions.filter((opt) => opt.scope === "other_org"),
+		[weeklyVocabOptions],
+	);
+
+	const activeWeekScheduleText = useMemo(() => {
+		if (!isWeeklyTemplate || !selectedClass) return "";
+		return formatWeeklySchedule(activeWeeklyBucket, selectedClass.schedule);
+	}, [isWeeklyTemplate, selectedClass, activeWeeklyBucket]);
+
+	const activeWeekLessonsText = useMemo(() => {
+		if (!isWeeklyTemplate || !selectedClass) return "";
+		return formatWeeklyLessons(selectedClass.id, activeWeeklyBucket, {
+			origin: portalOrigin,
+			supportsSessionLinks: weeklyBucketsResult.supportsSessionLinks,
+		});
+	}, [
+		isWeeklyTemplate,
+		selectedClass,
+		activeWeeklyBucket,
+		portalOrigin,
+		weeklyBucketsResult.supportsSessionLinks,
+	]);
+
 	const contextValues = useMemo(
 		() =>
 			buildTemplateContextVariables({
@@ -381,8 +617,14 @@ export function TemplateComposerModal({
 				sessionObjectives: derivedSessionDetails?.objectives ?? null,
 				sessionAssignments: derivedSessionDetails?.assignments,
 				sessionJoinUrl: derivedSessionDetails?.joinUrl ?? null,
-				origin:
-					typeof window !== "undefined" ? window.location.origin : undefined,
+				weekSchedule: isWeeklyTemplate ? activeWeekScheduleText : null,
+				weekLessons: isWeeklyTemplate ? activeWeekLessonsText : null,
+				weekVocabulary: isWeeklyTemplate ? resolvedWeeklyVocab.text : null,
+				weekRange:
+					isWeeklyTemplate && activeWeeklyBucket
+						? activeWeeklyBucket.weekRangeLabel
+						: null,
+				origin: portalOrigin,
 				defaultClassWideGreeting:
 					activeCategory === "daily_lesson" && !resolvedStudent
 						? "các bạn"
@@ -395,6 +637,12 @@ export function TemplateComposerModal({
 			effectivePayment,
 			effectivePayLink,
 			derivedSessionDetails,
+			isWeeklyTemplate,
+			activeWeekScheduleText,
+			activeWeekLessonsText,
+			resolvedWeeklyVocab.text,
+			activeWeeklyBucket,
+			portalOrigin,
 			activeCategory,
 		],
 	);
@@ -403,8 +651,26 @@ export function TemplateComposerModal({
 		if (!selectedTemplate) {
 			return { text: "", missingKeys: [] as string[] };
 		}
-		return renderMessageTemplate(selectedTemplate.body, contextValues);
-	}, [selectedTemplate, contextValues]);
+		let options: RenderMessageTemplateOptions | undefined;
+		if (isWeeklyTemplate && selectedClass) {
+			if (effectiveVocabValue === "none") {
+				options = { omitKeys: ["week_vocabulary"] };
+			} else if (
+				effectiveVocabValue === "auto" &&
+				resolvedWeeklyVocab.matchedBy === "none"
+			) {
+				options = { omitStandaloneKeys: ["week_vocabulary"] };
+			}
+		}
+		return renderMessageTemplate(selectedTemplate.body, contextValues, options);
+	}, [
+		selectedTemplate,
+		isWeeklyTemplate,
+		selectedClass,
+		effectiveVocabValue,
+		resolvedWeeklyVocab.matchedBy,
+		contextValues,
+	]);
 
 	// Keep editable preview synced unless teacher manually edited the draft
 	useEffect(() => {
@@ -420,10 +686,37 @@ export function TemplateComposerModal({
 		if (!entry) return;
 		setActiveCategory(entry);
 		setSelectedTemplateId("");
+		setPreferInitialSlug(false);
 		setIsManualEdit(false);
 	};
 
 	const handleSelectTemplate = (id: string) => {
+		const nextTemplate = categoryTemplates.find((t) => t.id === id) ?? null;
+		const nextIsWeekly =
+			activeCategory === "daily_lesson" &&
+			isWeeklyMessageTemplate(nextTemplate);
+		if (
+			isWeeklyTemplate &&
+			!nextIsWeekly &&
+			!sessionContext &&
+			activeWeeklyBucket
+		) {
+			const firstDate = activeWeeklyBucket.sessions[0]?.session.dateISO ?? "";
+			if (firstDate) {
+				setSelectedSessionDateISO(firstDate);
+			}
+		} else if (
+			!isWeeklyTemplate &&
+			nextIsWeekly &&
+			!sessionContext &&
+			activeDerivedSession?.dateISO
+		) {
+			const anchorWeek = startOfWeekMonday(activeDerivedSession.dateISO);
+			if (weeklyBuckets.some((b) => b.weekStartISO === anchorWeek)) {
+				setSelectedWeekStartISO(anchorWeek);
+			}
+		}
+		setPreferInitialSlug(false);
 		setSelectedTemplateId(id);
 		setIsManualEdit(false);
 	};
@@ -459,7 +752,65 @@ export function TemplateComposerModal({
 	const categoryOptions = allowedCategories.map(
 		(cat) => MESSAGE_TEMPLATE_CATEGORY_LABELS[cat],
 	);
-	const studentOptions = sessionContext ? sessionContext.students : students;
+	const studentOptions = useMemo(() => {
+		if (sessionContext) return sessionContext.students;
+		if (classStudents) return classStudents;
+		if (lockedClass && selectedClass) {
+			const activeIds = enrollments
+				.filter(
+					(enr) => enr.classId === selectedClass.id && enr.status === "active",
+				)
+				.map((enr) => enr.studentId);
+			const targetIds = new Set(
+				activeIds.length > 0 ? activeIds : selectedClass.studentIds,
+			);
+			return students.filter((st) => targetIds.has(st.id));
+		}
+		return students;
+	}, [
+		sessionContext,
+		classStudents,
+		lockedClass,
+		selectedClass,
+		enrollments,
+		students,
+	]);
+
+	const showVocabAutoStatus =
+		isWeeklyTemplate &&
+		selectedClass !== null &&
+		effectiveVocabValue === "auto" &&
+		resolvedWeeklyVocab.matchedBy !== "none" &&
+		resolvedWeeklyVocab.targets.length > 0;
+	const showVocabEmptyHint =
+		isWeeklyTemplate &&
+		selectedClass !== null &&
+		effectiveVocabValue === "auto" &&
+		resolvedWeeklyVocab.matchedBy === "none";
+	const showVocabExternalWarning =
+		isWeeklyTemplate &&
+		selectedClass !== null &&
+		resolvedWeeklyVocab.accessWarning !== null;
+	const showWeekEmptyNotice =
+		isWeeklyTemplate && selectedClass !== null && weeklyBuckets.length === 0;
+	const isCurrentWeekSelected =
+		activeWeeklyBucket !== null &&
+		activeWeeklyBucket.weekStartISO === startOfWeekMonday(todayVN);
+
+	const weekSelectDescribedBy = activeWeeklyBucket
+		? "composer-week-schedule-hint"
+		: showWeekEmptyNotice
+			? "composer-week-empty-notice"
+			: undefined;
+	const vocabSelectDescribedByParts = [
+		showVocabAutoStatus ? "composer-vocab-auto-status" : undefined,
+		showVocabEmptyHint ? "composer-vocab-empty-hint" : undefined,
+		showVocabExternalWarning ? "composer-vocab-external-warning" : undefined,
+	].filter(Boolean);
+	const vocabSelectDescribedBy =
+		vocabSelectDescribedByParts.length > 0
+			? vocabSelectDescribedByParts.join(" ")
+			: undefined;
 
 	return (
 		<Modal
@@ -508,18 +859,19 @@ export function TemplateComposerModal({
 								Chưa có mẫu nào trong nhóm này.
 							</p>
 						) : (
-							<ul className="flex max-h-64 flex-col gap-1.5 overflow-y-auto pr-0.5 lg:max-h-[420px]">
+							<ul className="flex max-h-72 flex-col gap-1.5 overflow-y-auto p-0.5 lg:max-h-[420px]">
 								{categoryTemplates.map((tpl) => {
 									const isSelected = selectedTemplate?.id === tpl.id;
 									return (
 										<li key={tpl.id}>
 											<button
+												ref={isSelected ? selectedTemplateBtnRef : undefined}
 												type="button"
 												data-testid={`composer-template-item-${tpl.id}`}
 												aria-pressed={isSelected}
 												onClick={() => handleSelectTemplate(tpl.id)}
 												className={cn(
-													"flex w-full items-start justify-between gap-2 rounded-lg border p-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+													"flex w-full scroll-my-1 items-start justify-between gap-2 rounded-lg border p-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
 													isSelected
 														? "border-primary bg-muted text-foreground ring-1 ring-primary"
 														: "border-border bg-background hover:bg-muted/50",
@@ -584,10 +936,12 @@ export function TemplateComposerModal({
 								id="composer-class-select"
 								data-testid="composer-class-select"
 								value={selectedClassId}
-								disabled={Boolean(sessionContext)}
+								disabled={Boolean(sessionContext) || Boolean(lockedClass)}
 								onChange={(e) => {
 									setSelectedClassId(e.target.value);
 									setSelectedSessionDateISO("");
+									setSelectedWeekStartISO("");
+									setSelectedVocabValue("auto");
 									setIsManualEdit(false);
 								}}
 							>
@@ -632,7 +986,175 @@ export function TemplateComposerModal({
 							</div>
 						)}
 
-						{!sessionContext &&
+						{isWeeklyTemplate && (
+							<div className="grid grid-cols-1 gap-3 sm:col-span-2 sm:grid-cols-2">
+								<div className="flex min-w-0 flex-col gap-1">
+									<Field label="Tuần học" htmlFor="composer-week-select">
+										<Select
+											id="composer-week-select"
+											data-testid="composer-week-select"
+											disabled={!selectedClass || weeklyBuckets.length === 0}
+											aria-describedby={weekSelectDescribedBy}
+											value={activeWeeklyBucket?.weekStartISO ?? ""}
+											onChange={(e) => {
+												setSelectedWeekStartISO(e.target.value);
+												setSelectedVocabValue("auto");
+												setIsManualEdit(false);
+											}}
+										>
+											{!selectedClass ? (
+												<option value="">— Chọn lớp học trước —</option>
+											) : weeklyBuckets.length === 0 ? (
+												<option value="">
+													Lớp chưa có buổi học hợp lệ theo ngày
+												</option>
+											) : (
+												weeklyBuckets.map((bucket) => (
+													<option
+														key={bucket.weekStartISO}
+														value={bucket.weekStartISO}
+													>
+														{formatWeeklyBucketOptionLabel(bucket)}
+													</option>
+												))
+											)}
+										</Select>
+									</Field>
+									{activeWeeklyBucket && (
+										<span
+											id="composer-week-schedule-hint"
+											data-testid="composer-week-schedule-hint"
+											className="text-muted-foreground text-xs tabular-nums"
+										>
+											{isCurrentWeekSelected
+												? `Tuần hiện tại · Lịch tuần: ${activeWeekScheduleText}`
+												: `Lịch tuần: ${activeWeekScheduleText}`}
+										</span>
+									)}
+								</div>
+
+								<div className="flex min-w-0 flex-col gap-1">
+									<Field
+										label="Nhóm từ vựng"
+										htmlFor="composer-vocab-group-select"
+									>
+										<Select
+											id="composer-vocab-group-select"
+											data-testid="composer-vocab-group-select"
+											disabled={!selectedClass}
+											aria-describedby={vocabSelectDescribedBy}
+											value={selectedClass ? effectiveVocabValue : ""}
+											onChange={(e) => {
+												setSelectedVocabValue(e.target.value);
+												setIsManualEdit(false);
+											}}
+										>
+											{!selectedClass ? (
+												<option value="">— Chọn lớp học trước —</option>
+											) : (
+												<>
+													<option value="auto">Tự động theo tuần</option>
+													<option value="none">Không kèm từ vựng</option>
+													{classVocabOptions.length > 0 && (
+														<optgroup label="Từ vựng của lớp (học viên mở được ngay)">
+															{classVocabOptions.map((opt) => (
+																<option key={opt.value} value={opt.value}>
+																	{opt.label}
+																</option>
+															))}
+														</optgroup>
+													)}
+													{suggestedVocabOptions.length > 0 && (
+														<optgroup label="Đang gợi ý cho học viên (chờ xác nhận)">
+															{suggestedVocabOptions.map((opt) => (
+																<option key={opt.value} value={opt.value}>
+																	{opt.label}
+																</option>
+															))}
+														</optgroup>
+													)}
+													{otherOrgVocabOptions.length > 0 && (
+														<optgroup label="Nhóm từ vựng khác trong trung tâm (chưa giao cho lớp)">
+															{otherOrgVocabOptions.map((opt) => (
+																<option key={opt.value} value={opt.value}>
+																	{opt.label}
+																</option>
+															))}
+														</optgroup>
+													)}
+												</>
+											)}
+										</Select>
+									</Field>
+									{showVocabAutoStatus && (
+										<p
+											id="composer-vocab-auto-status"
+											data-testid="composer-vocab-auto-status"
+											className="flex items-center gap-1.5 text-muted-foreground text-xs"
+										>
+											<span
+												aria-hidden="true"
+												className="size-1.5 shrink-0 rounded-full bg-success"
+											/>
+											<span>
+												Tự động chọn:{" "}
+												<span className="font-medium text-foreground">
+													{resolvedWeeklyVocab.targets
+														.map((t) => t.name)
+														.join(", ")}
+												</span>
+											</span>
+										</p>
+									)}
+									{showVocabEmptyHint && (
+										<p
+											id="composer-vocab-empty-hint"
+											data-testid="composer-vocab-empty-hint"
+											className="text-muted-foreground text-xs"
+										>
+											{classVocabOptions.length === 0
+												? "Lớp chưa có nhóm từ vựng nào — dòng từ vựng đã được tự lược bỏ."
+												: "Không tự khớp được từ vựng cho tuần này — dòng từ vựng đã được tự lược bỏ."}
+										</p>
+									)}
+								</div>
+
+								{showWeekEmptyNotice && (
+									<div
+										id="composer-week-empty-notice"
+										role="note"
+										data-testid="composer-week-empty-notice"
+										className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-muted-foreground text-xs sm:col-span-2"
+									>
+										Lớp chưa có buổi học hợp lệ theo ngày (lịch dự kiến, dữ liệu
+										cũ, hoặc các buổi đều đã hủy/nghỉ lễ).
+									</div>
+								)}
+
+								{showVocabExternalWarning && selectedClass && (
+									<div
+										id="composer-vocab-external-warning"
+										role="note"
+										data-testid="composer-vocab-external-warning"
+										className="flex items-start gap-2 rounded-lg border border-warn/60 bg-warn-soft px-3 py-2 text-foreground text-xs sm:col-span-2"
+									>
+										<AlertTriangle
+											aria-hidden="true"
+											className="mt-0.5 size-4 shrink-0 text-warn"
+										/>
+										<span>
+											{resolvedWeeklyVocab.accessWarning ===
+											"pending_suggestion"
+												? "Bộ từ này mới ở trạng thái gợi ý (chờ học viên chấp nhận). Học viên mở link trước khi chấp nhận có thể gặp trang không tìm thấy."
+												: `Nhóm/bộ từ này chưa được giao cho lớp ${selectedClass.name}. Học viên chưa có quyền truy cập có thể gặp trang trống hoặc không tìm thấy.`}
+										</span>
+									</div>
+								)}
+							</div>
+						)}
+
+						{!isWeeklyTemplate &&
+							!sessionContext &&
 							activeCategory === "daily_lesson" &&
 							resolvedClassSessionList.length > 0 && (
 								<div className="sm:col-span-2">
@@ -658,7 +1180,7 @@ export function TemplateComposerModal({
 							)}
 					</div>
 
-					{sessionContext && (
+					{!isWeeklyTemplate && sessionContext && (
 						<div className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-muted-foreground text-xs">
 							Buổi học:{" "}
 							<span className="font-medium text-foreground">
@@ -705,11 +1227,12 @@ export function TemplateComposerModal({
 							{isManualEdit && (
 								<button
 									type="button"
+									data-testid="template-composer-reset-draft-btn"
 									onClick={() => {
 										setIsManualEdit(false);
 										setDraftText(rendered.text);
 									}}
-									className="inline-flex items-center gap-1 text-muted-foreground text-xs underline-offset-4 hover:text-foreground hover:underline"
+									className="inline-flex items-center gap-1 rounded-sm text-muted-foreground text-xs underline-offset-4 hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
 								>
 									<RotateCcw aria-hidden="true" className="size-3" />
 									Đặt lại theo mẫu
@@ -720,8 +1243,11 @@ export function TemplateComposerModal({
 							id="template-composer-preview"
 							data-testid="template-composer-preview"
 							value={draftText}
-							rows={9}
-							className="min-h-48 font-sans text-sm leading-relaxed"
+							rows={isWeeklyTemplate ? 14 : 9}
+							className={cn(
+								"font-sans text-base leading-relaxed md:text-sm",
+								isWeeklyTemplate ? "h-auto min-h-80" : "min-h-48",
+							)}
 							onChange={(e) => {
 								setDraftText(e.target.value);
 								setIsManualEdit(true);

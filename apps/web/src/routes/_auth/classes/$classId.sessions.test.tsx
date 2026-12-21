@@ -2126,4 +2126,421 @@ describe("Class sessions template composer trigger", () => {
 			within(studentSelect).getByRole("option", { name: "Học viên 2" }),
 		).toBeTruthy();
 	});
+
+	it("opens weekly composer from header button with lazy fetch, class-wide greeting, autofill, none omission, external warning, single aria-live, and reset on class change", async () => {
+		const writeText = vi.fn(async () => {});
+		Object.defineProperty(navigator, "clipboard", {
+			configurable: true,
+			value: { writeText },
+		});
+		const snap = snapshotFixture({
+			classes: [
+				classRow({
+					id: "cl-1",
+					name: "[IB] Vy 1-1",
+					schedule: '{"days":[0,2],"start":"19:00","end":"20:30"}',
+					startDate: "2026-10-12",
+					sessionsTotal: 2,
+				}),
+				classRow({
+					id: "cl-2",
+					name: "Class Two",
+					schedule: '{"days":[0],"start":"19:00","end":"20:30"}',
+					startDate: "2026-10-12",
+					sessionsTotal: 1,
+				}),
+			],
+			students: [studentRow({ id: "st-1", name: "Vy" })],
+			enrollments: [
+				enrollmentRow({ id: "en-1", classId: "cl-1", studentId: "st-1" }),
+				enrollmentRow({ id: "en-2", classId: "cl-2", studentId: "st-1" }),
+			],
+			lessons: [
+				lessonRow({
+					id: "l-mon",
+					classId: "cl-1",
+					enrollmentId: "en-1",
+					day: 1,
+					date: "2026-10-12",
+					time: "19:00",
+					dur: 90,
+				}),
+				lessonRow({
+					id: "l-wed",
+					classId: "cl-1",
+					enrollmentId: "en-1",
+					day: 3,
+					date: "2026-10-14",
+					time: "19:00",
+					dur: 90,
+				}),
+				lessonRow({
+					id: "l-c2",
+					classId: "cl-2",
+					enrollmentId: "en-2",
+					day: 1,
+					date: "2026-10-12",
+					time: "19:00",
+					dur: 90,
+				}),
+			],
+			vocabGroups: [
+				{
+					id: "grp-w7",
+					name: "WEEK 7",
+					createdAt: "2026-10-01T00:00:00.000Z",
+					updatedAt: "2026-10-01T00:00:00.000Z",
+				},
+				{
+					id: "grp-other",
+					name: "OTHER CLASS",
+					createdAt: "2026-10-01T00:00:00.000Z",
+					updatedAt: "2026-10-01T00:00:00.000Z",
+				},
+				{
+					id: "grp-pending",
+					name: "PENDING PACK",
+					createdAt: "2026-10-01T00:00:00.000Z",
+					updatedAt: "2026-10-01T00:00:00.000Z",
+				},
+			],
+			vocabDecks: [
+				{
+					id: "dk-1",
+					classId: "cl-1",
+					groupId: "grp-w7",
+					title: "Lesson 1",
+					lessonNumber: 1,
+					lang: "en",
+					wordCount: 20,
+					createdAt: "2026-10-01T00:00:00.000Z",
+					sourceLibraryDeckId: null,
+				},
+				{
+					id: "dk-other",
+					classId: "cl-99",
+					groupId: "grp-other",
+					title: "Lesson 1",
+					lessonNumber: 1,
+					lang: "en",
+					wordCount: 10,
+					createdAt: "2026-10-01T00:00:00.000Z",
+					sourceLibraryDeckId: null,
+				},
+				{
+					id: "dk-pending",
+					classId: "cl-99",
+					groupId: "grp-pending",
+					title: "Lesson 2",
+					lessonNumber: 2,
+					lang: "en",
+					wordCount: 12,
+					createdAt: "2026-10-01T00:00:00.000Z",
+					sourceLibraryDeckId: null,
+				},
+			],
+			vocabSuggestions: [
+				{
+					id: "sug-1",
+					deckId: "dk-pending",
+					studentId: "st-1",
+					note: null,
+					createdAt: "2026-10-01T00:00:00.000Z",
+				},
+			],
+		});
+
+		const server = startKernelServer(snap, (req) => {
+			if (req.path.startsWith("/api/message-templates")) {
+				return {
+					status: 200,
+					body: {
+						items: [
+							{
+								id: "tpl-recap",
+								orgId: "org-1",
+								category: "daily_lesson",
+								title: "Tổng kết buổi học",
+								description: "",
+								body: "Chào {{student_name}}, học {{session_topic}}.",
+								sortOrder: 0,
+								isDefault: true,
+								defaultSlug: "daily-lesson-recap",
+								createdAt: "",
+								updatedAt: "",
+							},
+							{
+								id: "tpl-weekly",
+								orgId: "org-1",
+								category: "daily_lesson",
+								title: "Gửi lịch học & bài giảng cả tuần",
+								description: "",
+								body: [
+									"Chào {{student_name}}, lớp {{class_name}} có lịch học lúc {{week_schedule}} nhé ạ ⏰",
+									"",
+									"🔗 Xem trước bài giảng & tài liệu tại:",
+									"{{week_lessons}}",
+									"{{week_vocabulary}}",
+									"",
+									"NHỚ CHUẨN BỊ BÀI TRƯỚC KHI ĐẾN LỚP EM NHÉ!",
+								].join("\n"),
+								sortOrder: 3,
+								isDefault: true,
+								defaultSlug: "daily-lesson-weekly-prep",
+								createdAt: "",
+								updatedAt: "",
+							},
+						],
+						counts: { all: 2, tuition: 0, feedback: 0, daily_lesson: 2 },
+					},
+				};
+			}
+			return { status: 200, body: {} };
+		});
+
+		function RerenderableClassDetail() {
+			const [, bump] = useReducer((n: number) => n + 1, 0);
+			return (
+				<>
+					<button
+						type="button"
+						data-testid="rerender-class-detail"
+						onClick={bump}
+						hidden
+					/>
+					<ClassDetail />
+				</>
+			);
+		}
+
+		renderWithKernel(<RerenderableClassDetail />);
+		fireEvent.click(
+			await screen.findByRole("tab", { name: "Buổi học & luyện tập" }),
+		);
+
+		// Zero template fetches before clicking
+		expect(
+			server.writes.some((w) => w.path.includes("/api/message-templates")),
+		).toBe(false);
+
+		fireEvent.click(screen.getByTestId("class-weekly-template-open-btn"));
+		const dialog = await screen.findByRole("dialog", {
+			name: "Soạn tin từ mẫu",
+		});
+
+		const preview = (await within(dialog).findByTestId(
+			"template-composer-preview",
+		)) as HTMLTextAreaElement;
+		await waitFor(() => {
+			expect(preview.value).toContain(
+				"Chào các bạn, lớp [IB] Vy 1-1 có lịch học lúc 19:00–20:30 (T2+T4) nhé ạ ⏰",
+			);
+			expect(preview.value).toContain(
+				"Lesson 1: http://localhost:3000/student/classes/cl-1/sessions/2026-10-12",
+			);
+			expect(preview.value).toContain(
+				"Lesson 2: http://localhost:3000/student/classes/cl-1/sessions/2026-10-14",
+			);
+			expect(preview.value).toContain(
+				"Vocabulary (WEEK 7): http://localhost:3000/student/practice/vocabulary/groups/grp-w7",
+			);
+		});
+
+		expect(
+			(
+				within(dialog).getByTestId(
+					"composer-student-select",
+				) as HTMLSelectElement
+			).value,
+		).toBe("");
+		expect(
+			(within(dialog).getByTestId("composer-class-select") as HTMLSelectElement)
+				.disabled,
+		).toBe(true);
+		expect(
+			within(dialog).getByTestId("composer-vocab-auto-status").textContent,
+		).toContain("WEEK 7");
+		expect(
+			within(dialog).queryByTestId("template-composer-missing-vars"),
+		).toBeNull();
+
+		// Select "none" -> omits standalone line cleanly without triple newlines or missing warning
+		const vocabSelect = within(dialog).getByTestId(
+			"composer-vocab-group-select",
+		);
+		fireEvent.change(vocabSelect, { target: { value: "none" } });
+		await waitFor(() => {
+			expect(preview.value).not.toContain("Vocabulary (WEEK 7)");
+			expect(preview.value).not.toContain("{{week_vocabulary}}");
+			expect(preview.value).not.toContain("\n\n\n");
+		});
+		expect(
+			within(dialog).queryByTestId("template-composer-missing-vars"),
+		).toBeNull();
+
+		// Select pending / other_org group -> warning shown, single aria-live="polite" in modal
+		fireEvent.change(vocabSelect, { target: { value: "group:grp-pending" } });
+		expect(
+			await within(dialog).findByTestId("composer-vocab-external-warning"),
+		).toBeTruthy();
+		expect(dialog.querySelectorAll('[aria-live="polite"]')).toHaveLength(1);
+
+		fireEvent.change(vocabSelect, { target: { value: "group:grp-other" } });
+		expect(
+			within(dialog).getByTestId("composer-vocab-external-warning").textContent,
+		).toContain("chưa được giao cho lớp");
+
+		// Copy matches preview
+		fireEvent.click(within(dialog).getByTestId("template-composer-copy-btn"));
+		await waitFor(() => {
+			expect(writeText).toHaveBeenCalledWith(preview.value);
+		});
+
+		// Switching classId closes weekly modal
+		routerState.params = { classId: "cl-2" };
+		fireEvent.click(screen.getByTestId("rerender-class-detail"));
+		await screen.findByText("Class Two");
+		await waitFor(() => {
+			expect(screen.queryByTestId("template-composer-preview")).toBeNull();
+		});
+	});
+
+	it("hides weekly header button for projected, legacy undated, and all-cancelled classes", async () => {
+		// Projected class (0 lessons)
+		startKernelServer(
+			snapshotFixture({
+				classes: [
+					classRow({
+						id: "cl-1",
+						name: "Projected Class",
+						schedule: '{"days":[0,2],"start":"19:00","end":"20:30"}',
+						startDate: TODAY,
+						sessionsTotal: 2,
+					}),
+				],
+			}),
+		);
+		await openSessionsTab();
+		expect(screen.queryByTestId("class-weekly-template-open-btn")).toBeNull();
+		cleanup();
+
+		// Legacy undated class
+		startKernelServer(
+			snapshotFixture({
+				classes: [
+					classRow({
+						id: "cl-1",
+						name: "Legacy Class",
+						schedule: "T2 19:00",
+						startDate: "01/08",
+						sessionsTotal: 1,
+					}),
+				],
+				students: [studentRow({ id: "st-1" })],
+				enrollments: [enrollmentRow({ id: "en-1", studentId: "st-1" })],
+				lessons: [lessonRow({ id: "leg-1", date: null })],
+			}),
+		);
+		await openSessionsTab();
+		expect(screen.queryByTestId("class-weekly-template-open-btn")).toBeNull();
+		cleanup();
+
+		// All cancelled class
+		startKernelServer(
+			snapshotFixture({
+				classes: [
+					classRow({
+						id: "cl-1",
+						name: "Cancelled Class",
+						schedule: '{"days":[0],"start":"19:00","end":"20:30"}',
+						startDate: TODAY,
+						sessionsTotal: 1,
+					}),
+				],
+				students: [studentRow({ id: "st-1" })],
+				enrollments: [enrollmentRow({ id: "en-1", studentId: "st-1" })],
+				lessons: [lessonRow({ id: "can-1", date: TODAY, status: "cancelled" })],
+			}),
+		);
+		await openSessionsTab();
+		expect(screen.queryByTestId("class-weekly-template-open-btn")).toBeNull();
+	});
+
+	it("anchors weekly select to the single session week when switching from session template composer to weekly template", async () => {
+		const snap = mondayClass(["st-1", "st-2"]);
+		startKernelServer(snap, (req) => {
+			if (req.path.startsWith("/api/message-templates")) {
+				return {
+					status: 200,
+					body: {
+						items: [
+							{
+								id: "tpl-recap",
+								orgId: "org-1",
+								category: "daily_lesson",
+								title: "Tổng kết buổi học",
+								description: "",
+								body: "Chào {{student_name}}, học {{session_topic}}.",
+								sortOrder: 0,
+								isDefault: true,
+								defaultSlug: "daily-lesson-recap",
+								createdAt: "",
+								updatedAt: "",
+							},
+							{
+								id: "tpl-weekly",
+								orgId: "org-1",
+								category: "daily_lesson",
+								title: "Gửi lịch học & bài giảng cả tuần",
+								description: "",
+								body: "Tuần {{week_range}} · {{week_schedule}}\n{{week_lessons}}",
+								sortOrder: 3,
+								isDefault: true,
+								defaultSlug: "daily-lesson-weekly-prep",
+								createdAt: "",
+								updatedAt: "",
+							},
+						],
+						counts: { all: 2, tuition: 0, feedback: 0, daily_lesson: 2 },
+					},
+				};
+			}
+			return { status: 200, body: {} };
+		});
+
+		renderWithKernel(<ClassDetail />);
+		fireEvent.click(
+			await screen.findByRole("tab", { name: "Buổi học & luyện tập" }),
+		);
+
+		// Open single session from NEXT_WEEK (2026-10-19)
+		fireEvent.click(screen.getByTestId(`session-template-open-${NEXT_WEEK}`));
+		const dialog = await screen.findByRole("dialog", {
+			name: "Soạn tin từ mẫu",
+		});
+		await screen.findByTestId("composer-template-item-tpl-weekly");
+		expect(dialog.textContent).toContain("Buổi học:");
+
+		// Switch to weekly template -> hides single session banner and anchors to NEXT_WEEK
+		fireEvent.click(
+			within(dialog).getByTestId("composer-template-item-tpl-weekly"),
+		);
+		const weekSelect = (await within(dialog).findByTestId(
+			"composer-week-select",
+		)) as HTMLSelectElement;
+		expect(weekSelect.value).toBe(NEXT_WEEK);
+		expect(dialog.textContent).not.toContain("Buổi học:");
+		const preview = within(dialog).getByTestId(
+			"template-composer-preview",
+		) as HTMLTextAreaElement;
+		expect(preview.value).toContain("19–25/10");
+		expect(preview.value).toContain(`/sessions/${NEXT_WEEK}`);
+
+		// Switch back to single session template -> restores single session banner
+		fireEvent.click(
+			within(dialog).getByTestId("composer-template-item-tpl-recap"),
+		);
+		expect(dialog.textContent).toContain("Buổi học:");
+		expect(within(dialog).queryByTestId("composer-week-select")).toBeNull();
+	});
 });
