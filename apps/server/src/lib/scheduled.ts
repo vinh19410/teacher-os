@@ -1,3 +1,4 @@
+import { isVietnamSaturday } from "@teacher-os/api/weekly-student-report-contracts";
 import type { Mailer } from "@teacher-os/auth/mail/mailer";
 import type { Db } from "../app";
 import {
@@ -10,6 +11,7 @@ import { resolveMailer } from "./notifications/emit";
 import { runStuckNotificationRecoveryCron } from "./notifications/recover-stuck-queued";
 import { runSessionLinkReminderCron } from "./notifications/session-link-reminder";
 import type { RecordingStore } from "./recording-store";
+import { runWeeklyStudentReportCron } from "./weekly-student-report/cron";
 import { runRecordingSyncCron } from "./zoom/session-zoom-service";
 import type { ZoomConfig } from "./zoom/zoom-client";
 
@@ -25,12 +27,14 @@ export interface ScheduledDispatchDeps {
 	getRecordingStore?: () => RecordingStore | undefined;
 	getMailer: () => Mailer | undefined;
 	studentOrigin?: string;
+	appOrigin?: string;
 	now?: () => Date;
 	retryDelaysMs?: number[];
 	sendIntervalMs?: number;
 	runZoomSync?: typeof runRecordingSyncCron;
 	runDailyReminder?: typeof runDailyDeadlineReminderCron;
 	runSessionLinkReminder?: typeof runSessionLinkReminderCron;
+	runWeeklyStudentReport?: typeof runWeeklyStudentReportCron;
 	runStuckNotificationRecovery?: typeof runStuckNotificationRecoveryCron;
 }
 
@@ -85,6 +89,28 @@ async function executeSessionLinkReminder(
 		studentOrigin: deps.studentOrigin,
 		now,
 		retryDelaysMs: deps.retryDelaysMs,
+		sendIntervalMs: deps.sendIntervalMs,
+	});
+}
+
+async function executeWeeklyStudentReport(
+	controller: ScheduledControllerLike,
+	deps: ScheduledDispatchDeps,
+): Promise<void> {
+	const runWeeklyStudentReport =
+		deps.runWeeklyStudentReport ?? runWeeklyStudentReportCron;
+	const now =
+		deps.now ?? (() => new Date(controller.scheduledTime ?? Date.now()));
+	await runWeeklyStudentReport({
+		db: deps.db,
+		getMailer: () =>
+			resolveMailer({
+				get mailer() {
+					return deps.getMailer();
+				},
+			}),
+		appOrigin: deps.appOrigin,
+		now,
 		sendIntervalMs: deps.sendIntervalMs,
 	});
 }
@@ -156,6 +182,19 @@ export async function dispatchScheduledCron(
 		} catch (error) {
 			firstError ??= error;
 			console.error("[cron] session link reminder failed:", error);
+		}
+
+		if (isVietnamSaturday(now())) {
+			try {
+				await executeWeeklyStudentReport(controller, deps);
+			} catch (error) {
+				firstError ??= error;
+				const message = error instanceof Error ? error.message : String(error);
+				console.error(
+					"[cron] weekly student report failed:",
+					sanitizeDeliveryError(message).rawError,
+				);
+			}
 		}
 
 		try {

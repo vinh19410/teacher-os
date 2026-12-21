@@ -47,4 +47,5 @@ export * from "./syllabus";
 export * from "./teacher-notification";
 export * from "./vocab";
 export * from "./vocab-library";
+export * from "./weekly-student-report";
 export * from "./zoom-account";

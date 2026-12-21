@@ -235,6 +235,7 @@ import { backfillStuckEnrollments, syllabusRoutes } from "./syllabus";
 import { teacherNotificationRoutes } from "./teacher-notifications";
 import { vocabLibraryRoutes } from "./vocab-library";
 import { vocabTeacherRoutes } from "./vocab-teacher";
+import { weeklyReportRoutes } from "./weekly-reports";
 import { runZoomSyncTask, zoomDepsFrom } from "./zoom-meeting";
 
 // Re-export để giữ import path cũ của test (kernel.test.ts) sau khi helper
@@ -267,6 +268,8 @@ export function kernelRoutes(deps: {
 	notificationSendIntervalMs?: number;
 	/** #570: cooldown (ms) giữa các lượt gửi lại email lời mời (mặc định 60_000; E2E truyền 0). */
 	inviteResendCooldownMs?: number;
+	/** Cooldown (ms) giữa các lượt gửi báo cáo tuần thủ công (mặc định 60_000; test/E2E truyền 0). */
+	weeklyReportManualCooldownMs?: number;
 	/** TOS-33 (#481): grader + vòng retry cho "Thử chấm lại AI" — cùng DI
 	 * nguồn buildApp với submit route. */
 	getAiGrader?(): AiGrader | undefined;
@@ -6607,6 +6610,8 @@ export function kernelRoutes(deps: {
 	kernel.route("/dashboard", dashboardReminderRoutes(deps));
 	// Thống kê dạng bài học viên làm đúng/sai — GET /api/analytics/question-types.
 	kernel.route("/analytics", questionTypeStatsRoutes(deps));
+	// Báo cáo học tập hằng tuần gửi email giáo viên — /api/weekly-reports/*.
+	kernel.route("/weekly-reports", weeklyReportRoutes(deps));
 	// TOS-7 (#440): danh sách ca điểm danh theo ngày — GET /api/attendance/daily.
 	kernel.route("/attendance", dailyAttendanceRoutes(deps));
 	kernel.route("/holidays", holidayRoutes(deps));

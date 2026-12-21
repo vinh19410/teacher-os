@@ -10,12 +10,14 @@ import {
 	aggregateQuestionTypeStats,
 	DELETED_TEST_TITLE,
 	type EvaluatedQuestionTypeAttempt,
+	type EvaluatedQuestionTypeEntry,
 	inferSkillFromQuestionTypes,
 	MAX_ATTEMPTS_SCAN,
 	type QuestionTypeStatsPeriod,
 	type QuestionTypeStatsQuery,
 	type QuestionTypeStatsResponse,
 	type QuestionTypeStatsScope,
+	type QuestionTypeStatsSkill,
 	questionTypeStatsResponseSchema,
 } from "@teacher-os/api/question-type-stats-contracts";
 import { addDaysISO, vietnamTodayISO } from "@teacher-os/api/vietnam-date";
@@ -46,7 +48,7 @@ import {
 import type { Db } from "../app";
 import { parseQuizQuestions } from "../routes/student";
 
-const D1_IN_ARRAY_CHUNK = 50;
+export const D1_IN_ARRAY_CHUNK = 50;
 
 const PERIOD_DAYS: Record<Exclude<QuestionTypeStatsPeriod, "all">, number> = {
 	"7d": 7,
@@ -54,7 +56,7 @@ const PERIOD_DAYS: Record<Exclude<QuestionTypeStatsPeriod, "all">, number> = {
 	"90d": 90,
 };
 
-function chunkArray<T>(items: readonly T[], size: number): T[][] {
+export function chunkArray<T>(items: readonly T[], size: number): T[][] {
 	const chunks: T[][] = [];
 	for (let i = 0; i < items.length; i += size) {
 		chunks.push(items.slice(i, i + size));
@@ -72,7 +74,7 @@ function periodStartUtc(
 	return new Date(`${startIso}T00:00:00+07:00`);
 }
 
-function safeParseQuestionsSnapshot(
+export function safeParseQuestionsSnapshot(
 	raw: string,
 	attemptId: string,
 ): { ok: true; questions: AssignmentQuestion[] } | { ok: false } {
@@ -107,7 +109,7 @@ function safeParseQuestionsSnapshot(
 	return { ok: true, questions };
 }
 
-function safeParseAnswersStrict(
+export function safeParseAnswersStrict(
 	raw: string,
 	attemptId: string,
 ): { ok: true; answers: Record<string, string> } | { ok: false } {
@@ -198,7 +200,91 @@ function buildEmptyResponse(input: {
 	});
 }
 
-async function loadFallbackPromptTypesByTestId(
+export type EvaluateAutoGradableAttemptResult =
+	| {
+			ok: true;
+			skill: QuestionTypeStatsSkill;
+			questionEntries: EvaluatedQuestionTypeEntry[];
+	  }
+	| {
+			ok: false;
+			reason:
+				| "shadowing"
+				| "non_auto_skill"
+				| "unresolved_deleted_test"
+				| "skill_filtered";
+	  };
+
+/**
+ * Pure helper dùng chung giữa `/api/analytics/question-types` và báo cáo học
+ * tập tuần: loại shadowing, suy luận kỹ năng cho practice đề đã xóa, chấm lại
+ * qua `gradeQuiz`, và trả mảng câu hỏi tự chấm không gồm shadowing.
+ */
+export function evaluateAutoGradableAttempt(input: {
+	mode: "assignment" | "practice";
+	questions: AssignmentQuestion[];
+	answers: Record<string, string>;
+	promptType: string;
+	promptSkill?: string | null;
+	testSkill?: string | null;
+	skillFilter?: QuestionTypeStatsQuery["skill"];
+}): EvaluateAutoGradableAttemptResult {
+	const {
+		mode,
+		questions,
+		answers,
+		promptType,
+		promptSkill,
+		testSkill,
+		skillFilter = "all",
+	} = input;
+
+	if (isShadowingQuiz(questions, promptType || undefined)) {
+		return { ok: false, reason: "shadowing" };
+	}
+
+	const effectiveTypes = inferQuestionTypes(questions, promptType);
+	let skill: QuestionTypeStatsSkill;
+	if (mode === "assignment") {
+		if (!promptSkill || !isAutoGradableSkill(promptSkill)) {
+			return { ok: false, reason: "non_auto_skill" };
+		}
+		skill = promptSkill;
+	} else if (testSkill !== null && testSkill !== undefined) {
+		if (!isAutoGradableSkill(testSkill)) {
+			return { ok: false, reason: "non_auto_skill" };
+		}
+		skill = testSkill;
+	} else {
+		const inferred = inferSkillFromQuestionTypes(effectiveTypes);
+		if (!inferred) {
+			return { ok: false, reason: "unresolved_deleted_test" };
+		}
+		if (skillFilter !== "all" && inferred !== skillFilter) {
+			return { ok: false, reason: "skill_filtered" };
+		}
+		skill = inferred;
+	}
+
+	const grade = gradeQuiz(questions, answers, {
+		promptType: promptType || undefined,
+	});
+
+	const questionEntries = questions
+		.map((_q, index) => ({
+			effectiveType: effectiveTypes[index] ?? promptType,
+			verdict: grade.verdicts[index] ?? "skipped",
+		}))
+		.filter((q) => q.effectiveType.trim().toLowerCase() !== "shadowing");
+
+	if (questionEntries.length === 0) {
+		return { ok: false, reason: "shadowing" };
+	}
+
+	return { ok: true, skill, questionEntries };
+}
+
+export async function loadFallbackPromptTypesByTestId(
 	db: Db,
 	orgId: string,
 	testIds: readonly string[],
@@ -643,45 +729,20 @@ export async function loadQuestionTypeStats(
 					? (fallbackTypeByTestId.get(row.testId) ?? "")
 					: "";
 
-		if (isShadowingQuiz(questions, promptType || undefined)) {
-			excluded.shadowing += 1;
-			continue;
-		}
-
-		const effectiveTypes = inferQuestionTypes(questions, promptType);
-
-		let skill: EvaluatedQuestionTypeAttempt["skill"];
-		if (row.mode === "assignment") {
-			if (!isAutoGradableSkill(row.promptSkill)) continue;
-			skill = row.promptSkill;
-		} else if (row.testSkill !== null) {
-			if (!isAutoGradableSkill(row.testSkill)) continue;
-			skill = row.testSkill;
-		} else {
-			const inferred = inferSkillFromQuestionTypes(effectiveTypes);
-			if (!inferred) {
-				excluded.unresolvedDeletedTest += 1;
-				continue;
-			}
-			if (query.skill !== "all" && inferred !== query.skill) {
-				continue;
-			}
-			skill = inferred;
-		}
-
-		const grade = gradeQuiz(questions, answers, {
-			promptType: promptType || undefined,
+		const evalResult = evaluateAutoGradableAttempt({
+			mode: row.mode,
+			questions,
+			answers,
+			promptType,
+			promptSkill: row.mode === "assignment" ? row.promptSkill : null,
+			testSkill: row.mode === "practice" ? row.testSkill : null,
+			skillFilter: query.skill,
 		});
-
-		const questionEntries = questions
-			.map((_q, index) => ({
-				effectiveType: effectiveTypes[index] ?? promptType,
-				verdict: grade.verdicts[index] ?? "skipped",
-			}))
-			.filter((q) => q.effectiveType.trim().toLowerCase() !== "shadowing");
-
-		if (questionEntries.length === 0) {
-			excluded.shadowing += 1;
+		if (!evalResult.ok) {
+			if (evalResult.reason === "shadowing") excluded.shadowing += 1;
+			if (evalResult.reason === "unresolved_deleted_test") {
+				excluded.unresolvedDeletedTest += 1;
+			}
 			continue;
 		}
 
@@ -699,9 +760,9 @@ export async function loadQuestionTypeStats(
 			classId: row.mode === "assignment" ? row.classId : null,
 			className: row.mode === "assignment" ? row.className : null,
 			submittedAt: row.submittedAt.toISOString(),
-			skill,
+			skill: evalResult.skill,
 			canOpenReview: !(row.mode === "practice" && row.testId === null),
-			questions: questionEntries,
+			questions: evalResult.questionEntries,
 		});
 	}
 

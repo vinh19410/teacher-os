@@ -13,6 +13,7 @@ import {
 	dispatchScheduledCron,
 	isDailyDeadlineReminderWindow,
 } from "./scheduled";
+import type { runWeeklyStudentReportCron } from "./weekly-student-report/cron";
 import type { runRecordingSyncCron } from "./zoom/session-zoom-service";
 
 const fakeDb = {} as Db;
@@ -44,6 +45,18 @@ const emptyStuckRecoveryResult = {
 	retriedSent: 0,
 	retriedFailed: 0,
 	retriedStillQueued: 0,
+};
+const emptyWeeklyReportResult = {
+	checkedAtISO: "2026-12-19T11:00:00.000Z",
+	isSaturday: true,
+	stuckRecovered: 0,
+	orgsMatched: 0,
+	runsCreated: 0,
+	runsSent: 0,
+	runsPartialFailed: 0,
+	runsFailed: 0,
+	runsSkipped: 0,
+	budgetExhausted: false,
 };
 
 describe("dispatchScheduledCron", () => {
@@ -535,5 +548,140 @@ describe("dispatchScheduledCron", () => {
 		}
 
 		expect(order).toEqual(["session-link", "stuck-recovery", "zoom"]);
+	});
+
+	test("runs weekly student report before stuck-recovery and zoom on Saturday VN with appOrigin, and skips non-Saturday", async () => {
+		const order: string[] = [];
+		const runZoomSync = vi.fn<typeof runRecordingSyncCron>(async () => {
+			order.push("zoom");
+			return emptySyncResult;
+		});
+		const runSessionLinkReminder = vi.fn<typeof runSessionLinkReminderCron>(
+			async () => {
+				order.push("session-link");
+				return emptySessionLinkResult;
+			},
+		);
+		const runWeeklyStudentReport = vi.fn<typeof runWeeklyStudentReportCron>(
+			async () => {
+				order.push("weekly-report");
+				return emptyWeeklyReportResult;
+			},
+		);
+		const runStuckNotificationRecovery = vi.fn<
+			typeof runStuckNotificationRecoveryCron
+		>(async () => {
+			order.push("stuck-recovery");
+			return emptyStuckRecoveryResult;
+		});
+
+		// Saturday 2026-12-19 18:00 VN = 11:00 UTC
+		await dispatchScheduledCron(
+			{
+				cron: ZOOM_RECORDING_SYNC_CRON,
+				scheduledTime: Date.parse("2026-12-19T11:00:00.000Z"),
+			},
+			{
+				db: fakeDb,
+				zoom: fakeZoom,
+				getMailer: () => undefined,
+				appOrigin: "https://lms.example.com/teacher",
+				runZoomSync,
+				runSessionLinkReminder,
+				runWeeklyStudentReport,
+				runStuckNotificationRecovery,
+			},
+		);
+
+		expect(order).toEqual([
+			"session-link",
+			"weekly-report",
+			"stuck-recovery",
+			"zoom",
+		]);
+		expect(runWeeklyStudentReport).toHaveBeenCalledTimes(1);
+		expect(runWeeklyStudentReport.mock.calls[0]?.[0]?.appOrigin).toBe(
+			"https://lms.example.com/teacher",
+		);
+
+		// Non-Saturday skips weekly report
+		runWeeklyStudentReport.mockClear();
+		await dispatchScheduledCron(
+			{
+				cron: ZOOM_RECORDING_SYNC_CRON,
+				scheduledTime: Date.parse("2026-12-18T11:00:00.000Z"),
+			},
+			{
+				db: fakeDb,
+				zoom: fakeZoom,
+				getMailer: () => undefined,
+				runZoomSync,
+				runSessionLinkReminder,
+				runWeeklyStudentReport,
+				runStuckNotificationRecovery,
+			},
+		);
+		expect(runWeeklyStudentReport).not.toHaveBeenCalled();
+	});
+
+	test("isolates weekly report failure, redacts secrets, and continues stuck-recovery and zoom", async () => {
+		const order: string[] = [];
+		const runZoomSync = vi.fn<typeof runRecordingSyncCron>(async () => {
+			order.push("zoom");
+			return emptySyncResult;
+		});
+		const runSessionLinkReminder = vi.fn<typeof runSessionLinkReminderCron>(
+			async () => {
+				order.push("session-link");
+				return emptySessionLinkResult;
+			},
+		);
+		const runWeeklyStudentReport = vi.fn<typeof runWeeklyStudentReportCron>(
+			async () => {
+				order.push("weekly-report");
+				throw new Error("weekly report failed Bearer re_live_secret_abc");
+			},
+		);
+		const runStuckNotificationRecovery = vi.fn<
+			typeof runStuckNotificationRecoveryCron
+		>(async () => {
+			order.push("stuck-recovery");
+			return emptyStuckRecoveryResult;
+		});
+		const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+		try {
+			await expect(
+				dispatchScheduledCron(
+					{
+						cron: ZOOM_RECORDING_SYNC_CRON,
+						scheduledTime: Date.parse("2026-12-19T11:00:00.000Z"),
+					},
+					{
+						db: fakeDb,
+						zoom: fakeZoom,
+						getMailer: () => undefined,
+						runZoomSync,
+						runSessionLinkReminder,
+						runWeeklyStudentReport,
+						runStuckNotificationRecovery,
+					},
+				),
+			).rejects.toThrow("weekly report failed");
+			expect(errSpy).toHaveBeenCalledTimes(1);
+			expect(String(errSpy.mock.calls[0]?.[1])).not.toContain(
+				"re_live_secret_abc",
+			);
+			expect(String(errSpy.mock.calls[0]?.[1])).toContain("Bearer [REDACTED]");
+		} finally {
+			errSpy.mockRestore();
+		}
+
+		expect(order).toEqual([
+			"session-link",
+			"weekly-report",
+			"stuck-recovery",
+			"zoom",
+		]);
 	});
 });
