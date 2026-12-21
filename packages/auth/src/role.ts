@@ -404,3 +404,28 @@ export function canWriteMessageTemplates(
 		typeof role === "string" && MESSAGE_TEMPLATE_WRITE_ROLE_MAP[role] === true
 	);
 }
+
+/**
+ * Quyền đọc thống kê học vụ (dạng bài đúng/sai, biểu đồ phân tích lỗi sớm):
+ * mở cho toàn bộ thành viên giảng dạy trong org (`teacher`, `owner`, `admin`,
+ * `class_teacher`, `ta`). Allowlist độc lập, fail-closed theo chuẩn TOS-17.
+ */
+export const ANALYTICS_READ_ROLES = [
+	"teacher",
+	"owner",
+	"admin",
+	"class_teacher",
+	"ta",
+] as const;
+
+const ANALYTICS_READ_ROLE_MAP: Record<string, true> = {
+	teacher: true,
+	owner: true,
+	admin: true,
+	class_teacher: true,
+	ta: true,
+};
+
+export function canReadAnalytics(role: string | null | undefined): boolean {
+	return typeof role === "string" && ANALYTICS_READ_ROLE_MAP[role] === true;
+}
