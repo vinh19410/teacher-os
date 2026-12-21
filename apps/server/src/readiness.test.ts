@@ -83,12 +83,19 @@ describe("/readyz", () => {
 		const { sql: text, params } = new SQLiteSyncDialect().sqlToQuery(
 			PROBE_QUERY,
 		);
-		expect(params.length).toBeLessThanOrEqual(100);
+		expect(params.length).toBe(1);
 		// The whole name list rides in one JSON parameter, so the contract
 		// still covers every table and index (incl. 0006's unique index).
 		expect(text).toContain("json_each(?)");
 		const names = JSON.parse(String(params[0])) as string[];
 		expect(names).toContain("lesson");
+		expect(names).toContain("weekly_student_report_config");
+		expect(names).toContain("weekly_student_report_run");
+		expect(names).toContain("weekly_student_report_config_schedule_idx");
+		expect(names).toContain("weekly_student_report_run_org_idem_uq");
+		expect(names).toContain("weekly_student_report_run_org_created_idx");
+		expect(names).toContain("weekly_student_report_run_org_week_idx");
+		expect(names).toContain("weekly_student_report_run_status_updated_idx");
 		expect(names).toContain("comment_bank_org_operation_uidx");
 		expect(names).toContain("lesson_date_status_idx");
 		expect(names).toContain("notification_record_status_queued_idx");
@@ -284,6 +291,22 @@ describe("/readyz", () => {
 		const missingCol = await createReadinessApp();
 		await missingCol.db.run(sql`ALTER TABLE lesson DROP COLUMN completed_at`);
 		expect((await callReadyz(missingCol.app)).status).toBe(503);
+	});
+
+	test("weekly_student_report_run table or unique index absent is not ready", async () => {
+		const missingTable = await createReadinessApp();
+		await missingTable.db.run(sql`DROP TABLE weekly_student_report_run`);
+		const resTable = await callReadyz(missingTable.app);
+		expect(resTable.status).toBe(503);
+		expect(await resTable.text()).toBe('{"ok":false}');
+
+		const missingIndex = await createReadinessApp();
+		await missingIndex.db.run(
+			sql`DROP INDEX weekly_student_report_run_org_idem_uq`,
+		);
+		const resIdx = await callReadyz(missingIndex.app);
+		expect(resIdx.status).toBe(503);
+		expect(await resIdx.text()).toBe('{"ok":false}');
 	});
 
 	test("database error (getDb throws) returns the same generic 503", async () => {

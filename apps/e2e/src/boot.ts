@@ -325,6 +325,8 @@ const app = buildApp({
 	notificationRetryDelaysMs: [0, 0],
 	// #570: tắt chờ 60s khi gửi lại lời mời học viên trong E2E.
 	inviteResendCooldownMs: 0,
+	// Báo cáo học tập hằng tuần: tắt chờ 60s giữa các lượt "Gửi báo cáo ngay" trong E2E.
+	weeklyReportManualCooldownMs: 0,
 	// Plan TOS-33 (#481): không chờ 1s/2s giữa 3 lượt retry chấm bài trong E2E.
 	aiRetryDelaysMs: [0, 0],
 	// Lead intake (#506): org đích cố định + origin profile e2e (port 8105);

@@ -116,7 +116,7 @@ export function renderEmailPrimaryCta(url: string, label: string): string {
 	);
 }
 
-const DARK_MODE_RULES = [
+export const DARK_MODE_RULES = [
 	".bg-body { background-color: #0a0a0a !important; }",
 	".bg-card { background-color: #171717 !important; border-color: #262626 !important; }",
 	".bg-surface { background-color: #202020 !important; border-color: #333333 !important; }",
