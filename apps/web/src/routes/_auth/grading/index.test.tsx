@@ -32,7 +32,15 @@ const mockSearch = vi.hoisted(() => ({
 			| "grammar"
 			| "vocabulary";
 		status?: "awaiting" | "graded" | "auto";
-		from?: "grading" | "class" | "student" | "study-pack";
+		from?:
+			| "grading"
+			| "class"
+			| "student"
+			| "study-pack"
+			| "student-stats"
+			| "class-stats"
+			| "analytics";
+		classId?: string;
 	},
 }));
 const mockParams = vi.hoisted(() => ({
@@ -92,7 +100,10 @@ vi.mock("@tanstack/react-router", () => ({
 	},
 }));
 
-import { Route as GradingRouteDef } from "./$attemptId";
+import {
+	Route as GradingRouteDef,
+	validateGradingAttemptSearch,
+} from "./$attemptId";
 import { Route as GradingQueueRouteDef, validateGradingSearch } from "./index";
 
 const GradingRoute =
@@ -1065,6 +1076,67 @@ describe("GradingRoute (/grading/$attemptId) — auto-graded review & back links
 				.getByRole("link", { name: "Về Self Study Plan" })
 				.getAttribute("href"),
 		).toBe("/classes/class-1?tab=study-pack&assignmentId=ca-1");
+
+		mockSearch.current = { from: "student-stats" };
+		rerender(
+			<QueryClientProvider client={client}>
+				<GradingRoute />
+			</QueryClientProvider>,
+		);
+		expect(
+			screen
+				.getByRole("link", { name: "Về thống kê học viên" })
+				.getAttribute("href"),
+		).toBe("/students/st-9?tab=stats");
+
+		mockSearch.current = { from: "analytics" };
+		rerender(
+			<QueryClientProvider client={client}>
+				<GradingRoute />
+			</QueryClientProvider>,
+		);
+		expect(
+			screen.getByRole("link", { name: "Về thống kê" }).getAttribute("href"),
+		).toBe("/analytics");
+
+		// Practice attempt with classId === null still returns to class stats via search.classId
+		expect(
+			validateGradingAttemptSearch({
+				from: "class-stats",
+				classId: "  cl-from-url  ",
+			}),
+		).toEqual({
+			from: "class-stats",
+			classId: "cl-from-url",
+		});
+		expect(
+			validateGradingAttemptSearch({
+				from: "student-stats",
+				classId: "   ",
+			}),
+		).toEqual({
+			from: "student-stats",
+		});
+		expect(validateGradingAttemptSearch({ from: "analytics" })).toEqual({
+			from: "analytics",
+		});
+		client.setQueryData(gradingQueryKey("att-mc-1"), {
+			...AUTO_SUBMISSION,
+			classId: null,
+			className: null,
+			practice: true,
+		});
+		mockSearch.current = { from: "class-stats", classId: "cl-from-url" };
+		rerender(
+			<QueryClientProvider client={client}>
+				<GradingRoute />
+			</QueryClientProvider>,
+		);
+		expect(
+			screen
+				.getByRole("link", { name: "Về thống kê lớp" })
+				.getAttribute("href"),
+		).toBe("/classes/cl-from-url?tab=stats");
 	});
 
 	it("shows auto-submission-band sibling for Reading IELTS while preserving auto-submission-score, and omits for Grammar/Communication", () => {

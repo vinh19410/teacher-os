@@ -116,6 +116,12 @@ export const TEACHER_NAV: NavGroup[] = [
 				href: "/grading",
 			},
 			{ key: "vocab", label: "Từ vựng", icon: BookA, href: "/vocab" },
+			{
+				key: "analytics",
+				label: "Thống kê",
+				icon: BarChart3,
+				href: "/analytics",
+			},
 		],
 	},
 	{
@@ -229,6 +235,7 @@ const ACTIVE_KEY_BY_PREFIX: Record<string, string> = {
 	"/assignments": "assignments",
 	"/grading": "grading",
 	"/vocab": "vocab",
+	"/analytics": "analytics",
 	"/tuition": "tuition",
 	"/debts": "debts",
 	"/reports": "reports",

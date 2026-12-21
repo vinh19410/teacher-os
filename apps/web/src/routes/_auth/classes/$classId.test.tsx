@@ -163,19 +163,145 @@ function RerenderableClassDetail() {
 }
 
 describe("class detail tabs", () => {
-	it("offers Buổi học & luyện tập, roster, curriculum, shared materials, vocab and notes", async () => {
+	it("offers Buổi học & luyện tập, roster, stats, curriculum, shared materials, vocab and notes", async () => {
 		startKernelServer(twoClasses());
 		renderWithKernel(<ClassDetail />);
 		const tabs = await screen.findAllByRole("tab");
 		expect(tabs.map((t) => t.textContent)).toEqual([
 			"Buổi học & luyện tập",
 			"Học viên",
+			"Thống kê dạng bài",
 			"Giáo trình",
 			"Tài liệu chung",
 			"Từ vựng",
 			"Ghi chú",
 		]);
 		expect(screen.getByText("Từ 01/08")).toBeTruthy();
+	});
+
+	it("does not fetch question-type stats before opening stats tab, defaults mode=assignment, and lists only active students", async () => {
+		expect(
+			validateClassDetailSearch({
+				tab: "stats",
+				mode: "all",
+				studentId: "st-1",
+				period: "90d",
+			}),
+		).toEqual({
+			tab: "stats",
+			mode: "all",
+			studentId: "st-1",
+			period: "90d",
+		});
+		const server = startKernelServer(
+			snapshotFixture({
+				classes: [classRow({ id: "cl-1", name: "IELTS Writing" })],
+				students: [
+					studentRow({ id: "st-1", name: "Active One" }),
+					studentRow({ id: "st-2", name: "Invited Two" }),
+				],
+				enrollments: [
+					enrollmentRow({
+						id: "en-1",
+						classId: "cl-1",
+						studentId: "st-1",
+						status: "active",
+					}),
+					enrollmentRow({
+						id: "en-2",
+						classId: "cl-1",
+						studentId: "st-2",
+						status: "invited",
+					}),
+				],
+			}),
+			(req) => {
+				if (req.path.startsWith("/api/analytics/question-types")) {
+					return {
+						status: 200,
+						body: {
+							scope: {
+								kind: "class",
+								studentId: null,
+								studentName: null,
+								classId: "cl-1",
+								className: "IELTS Writing",
+								classPracticeRule: null,
+								periodFrom: null,
+							},
+							filters: {
+								classId: "cl-1",
+								skill: "all",
+								mode: "assignment",
+								period: "30d",
+								sortBy: "incorrect_desc",
+							},
+							scannedAttempts: 0,
+							truncated: false,
+							scanLimit: 500,
+							excludedAttempts: {
+								shadowing: 0,
+								corrupt: 0,
+								unresolvedDeletedTest: 0,
+							},
+							summary: {
+								totalAttempts: 0,
+								assignmentAttempts: 0,
+								practiceAttempts: 0,
+								totalStudents: 0,
+								totalQuestions: 0,
+								correctCount: 0,
+								wrongCount: 0,
+								skippedCount: 0,
+								incorrectCount: 0,
+								overallAccuracyRate: 0,
+								overallErrorRate: 0,
+								overallSkipRate: 0,
+								urgentTypeCount: 0,
+								watchTypeCount: 0,
+								atRiskStudentCount: 0,
+								topWeakness: null,
+								skillBreakdown: [],
+							},
+							items: [],
+							insights: {
+								status: "insufficient_data",
+								headline: "Chưa có dữ liệu.",
+								recommendations: [],
+							},
+							atRiskStudents: [],
+						},
+					};
+				}
+				return undefined;
+			},
+		);
+
+		renderWithKernel(<ClassDetail />);
+		await screen.findByRole("heading", { name: "IELTS Writing" });
+		expect(
+			server.writes.some((w) =>
+				w.path.startsWith("/api/analytics/question-types"),
+			),
+		).toBe(false);
+
+		fireEvent.click(screen.getByTestId("class-tab-stats"));
+		expect(await screen.findByTestId("stats-dashboard")).toBeTruthy();
+		await waitFor(() => {
+			expect(
+				server.writes.some((w) =>
+					w.path.startsWith(
+						"/api/analytics/question-types?classId=cl-1&mode=assignment",
+					),
+				),
+			).toBe(true);
+		});
+
+		const studentSelect = screen.getByTestId("stats-filter-student");
+		const options = within(studentSelect)
+			.getAllByRole("option")
+			.map((opt) => opt.textContent);
+		expect(options).toEqual(["Tất cả học viên trong lớp", "Active One"]);
 	});
 
 	it("formats ISO startDate as dd/mm/yyyy in the student stat card subtitle and omits empty startDate (#520)", async () => {

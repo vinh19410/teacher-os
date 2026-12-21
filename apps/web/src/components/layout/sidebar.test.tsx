@@ -166,6 +166,7 @@ describe("TEACHER_NAV v2", () => {
 		expect(ITEM_BY_HREF["/assignments"]?.label).toBe("Bài tập");
 		expect(ITEM_BY_HREF["/grading"]?.label).toBe("Chấm bài");
 		expect(ITEM_BY_HREF["/vocab"]?.label).toBe("Từ vựng");
+		expect(ITEM_BY_HREF["/analytics"]?.label).toBe("Thống kê");
 		expect(ITEM_BY_HREF["/materials"]?.label).toBe("Tài liệu");
 		expect(ITEM_BY_HREF["/templates"]?.label).toBe("Mẫu tin nhắn");
 		expect(ITEM_BY_HREF["/profile"]?.label).toBe("Hồ sơ");
@@ -182,6 +183,17 @@ describe("TEACHER_NAV v2", () => {
 		expect(groupByKey.classes).toBe("Giảng dạy");
 		expect(groupByKey.assignments).toBe("IELTS");
 		expect(groupByKey.grading).toBe("IELTS");
+		expect(groupByKey.analytics).toBe("IELTS");
+		const ielts = TEACHER_NAV.find((group) => group.group === "IELTS");
+		expect(ielts?.items.at(-1)).toMatchObject({
+			key: "analytics",
+			label: "Thống kê",
+			href: "/analytics",
+		});
+		const viewerIelts = teacherNavForViewer(false).find(
+			(group) => group.group === "IELTS",
+		);
+		expect(viewerIelts?.items.map((item) => item.key)).toContain("analytics");
 	});
 
 	it("places 'Khóa học' immediately after 'Bài test đầu vào' in Giảng dạy", () => {
@@ -229,6 +241,7 @@ describe("teacherActiveKey", () => {
 		expect(teacherActiveKey("/placement-test")).toBe("placement-test");
 		expect(teacherActiveKey("/courses")).toBe("courses");
 		expect(teacherActiveKey("/templates")).toBe("templates");
+		expect(teacherActiveKey("/analytics")).toBe("analytics");
 		expect(teacherActiveKey("/login")).toBe("");
 	});
 
@@ -242,6 +255,7 @@ describe("teacherActiveKey", () => {
 		expect(teacherActiveKey("/changelog")).toBe("changelog");
 		expect(teacherActiveKey("/teacher/changelog")).toBe("changelog");
 		expect(teacherActiveKey("/teacher/templates")).toBe("templates");
+		expect(teacherActiveKey("/teacher/analytics")).toBe("analytics");
 		expect(teacherActiveKey("/teacher/login")).toBe("");
 		expect(teacherActiveKey("/teacher/login")).toBe("");
 		expect(teacherActiveKey("/teachers")).toBe("");
