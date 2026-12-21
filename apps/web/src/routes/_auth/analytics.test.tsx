@@ -228,4 +228,146 @@ describe("/analytics route", () => {
 			.map((opt) => opt.textContent);
 		expect(studentOptions).toEqual(["Tất cả học viên", "Bình Active B"]);
 	});
+
+	it("validates weekly-report search params and drops invalid/stale fields", () => {
+		expect(
+			validateAnalyticsSearch({
+				tab: "weekly-report",
+				filter: "attention",
+				classId: "cl-1",
+				q: "Minh An",
+				historyPage: "3",
+				period: "7d",
+				skill: "reading",
+			}),
+		).toEqual({
+			tab: "weekly-report",
+			filter: "attention",
+			classId: "cl-1",
+			q: "Minh An",
+			historyPage: 3,
+		});
+
+		expect(
+			validateAnalyticsSearch({
+				tab: "weekly-report",
+				filter: "invalid",
+				historyPage: 1,
+			}),
+		).toEqual({ tab: "weekly-report" });
+
+		// Unknown tab falls back cleanly to default question-types schema
+		expect(
+			validateAnalyticsSearch({
+				tab: "unknown",
+				filter: "attention",
+				historyPage: 4,
+			}),
+		).toEqual({});
+	});
+
+	it("switches cleanly between question-types and weekly-report tabs", async () => {
+		routerState.search = { tab: "weekly-report" };
+		startKernelServer(snapshotFixture(), (req) => {
+			if (req.path.startsWith("/api/analytics/question-types")) {
+				return { status: 200, body: emptyStatsResponse() };
+			}
+			if (req.path === "/api/weekly-reports/config") {
+				return {
+					status: 200,
+					body: {
+						enabled: true,
+						recipientEmail: "teacher@example.com",
+						fallbackEmail: "owner@example.com",
+						effectiveRecipientEmail: "teacher@example.com",
+						sendHourVn: 18,
+						sendMinuteVn: 0,
+						deliveryMode: "digest",
+						canManage: true,
+						mailerConfigured: true,
+						lastManualSendAt: null,
+						nextScheduledAtIso: "2026-12-26T11:00:00.000Z",
+					},
+				};
+			}
+			if (req.path.startsWith("/api/weekly-reports/preview")) {
+				return {
+					status: 200,
+					body: {
+						window: {
+							weekStartISO: "2026-12-21",
+							weekEndISO: "2026-12-26",
+							effectiveEndDateISO: "2026-12-21",
+							periodStartAt: "2026-12-20T17:00:00.000Z",
+							periodEndAt: "2026-12-21T10:00:00.000Z",
+							isPartialWeek: true,
+						},
+						effectiveRecipientEmail: "teacher@example.com",
+						deliveryMode: "digest",
+						summary: {
+							totalStudents: 0,
+							attentionCount: 0,
+							urgentCount: 0,
+							watchCount: 0,
+							stableCount: 0,
+							inactiveCount: 0,
+							totalSessionsAttendedDenominator: 0,
+							totalSessionsPresentOrLate: 0,
+							totalSessionsLate: 0,
+							totalSessionsAbsent: 0,
+							totalSessionsUnexcused: 0,
+							overallAttendanceRate: null,
+							totalAssignmentsDue: 0,
+							totalAssignmentsSubmitted: 0,
+							totalAssignmentsOverdue: 0,
+							overallCompletionRate: null,
+							totalAttemptsSubmitted: 0,
+							totalPendingGrading: 0,
+							totalVocabReviews: 0,
+						},
+						students: [],
+						estimatedBatches: [],
+						truncated: false,
+						excludedCorruptAttempts: 0,
+					},
+				};
+			}
+			if (req.path.startsWith("/api/weekly-reports/runs")) {
+				return {
+					status: 200,
+					body: { rows: [], total: 0, page: 1, pageSize: 20 },
+				};
+			}
+			return undefined;
+		});
+
+		renderWithKernel(<AnalyticsPage />);
+
+		expect(
+			await screen.findByRole("heading", { name: "Báo cáo học tập hằng tuần" }),
+		).toBeTruthy();
+		expect(
+			await screen.findByTestId("weekly-report-send-now-btn"),
+		).toBeTruthy();
+
+		fireEvent.click(screen.getByTestId("analytics-tab-question-types"));
+		await waitFor(() => {
+			expect(routerState.navigate).toHaveBeenCalledWith({
+				to: "/analytics",
+				search: {},
+				replace: true,
+				resetScroll: false,
+			});
+		});
+
+		fireEvent.click(screen.getByTestId("analytics-tab-weekly-report"));
+		await waitFor(() => {
+			expect(routerState.navigate).toHaveBeenCalledWith({
+				to: "/analytics",
+				search: { tab: "weekly-report" },
+				replace: true,
+				resetScroll: false,
+			});
+		});
+	});
 });
