@@ -18,12 +18,67 @@ import {
 	buildBackfillVocabAudioAuditReport,
 	createLibsqlVocabPromoteRunner,
 	findCustomVocabWordsForAudioBackfill,
+	type VocabPromoteSqlRunner,
 } from "./backfill-vocab-audio";
 
 const MIGRATIONS_DIR = fileURLToPath(
 	new URL("../migrations", import.meta.url).href,
 );
 const MP3_SAMPLE = new Uint8Array([0xff, 0xfb, 0x90, 0x64, 0, 0, 0, 0]);
+const D1_MAX_LIKE_PATTERN_BYTES = 50;
+
+function assertD1LikePatternLimit(
+	sqlText: string,
+	params: readonly unknown[] = [],
+): void {
+	for (const match of sqlText.matchAll(/\blike\s+'((?:''|[^'])*)'/gi)) {
+		const rawLiteral = (match[1] ?? "").replace(/''/g, "'");
+		if (Buffer.byteLength(rawLiteral, "utf8") > D1_MAX_LIKE_PATTERN_BYTES) {
+			throw new Error("D1_ERROR: LIKE or GLOB pattern too complex");
+		}
+	}
+
+	for (const match of sqlText.matchAll(/\blike\s+\?(\d*)/gi)) {
+		const indexToken = match[1];
+		let value: unknown;
+		if (indexToken) {
+			value = params[Number(indexToken) - 1];
+		} else {
+			const before = sqlText
+				.slice(0, match.index ?? 0)
+				.replace(/'(?:''|[^'])*'/g, "");
+			const argIndex = (before.match(/\?/g) ?? []).length;
+			value = params[argIndex];
+		}
+		if (
+			typeof value === "string" &&
+			Buffer.byteLength(value, "utf8") > D1_MAX_LIKE_PATTERN_BYTES
+		) {
+			throw new Error("D1_ERROR: LIKE or GLOB pattern too complex");
+		}
+	}
+}
+
+function wrapRunnerWithD1LikeGuard(
+	runner: VocabPromoteSqlRunner,
+	recordedQueries: Array<{ sql: string; params: readonly unknown[] }>,
+): VocabPromoteSqlRunner {
+	return {
+		async queryRows(sqlText, params = []) {
+			recordedQueries.push({ sql: sqlText, params });
+			assertD1LikePatternLimit(sqlText, params);
+			return runner.queryRows(sqlText, params);
+		},
+		async run(statements) {
+			for (const stmt of statements) {
+				const params = stmt.args ?? [];
+				recordedQueries.push({ sql: stmt.sql, params });
+				assertD1LikePatternLimit(stmt.sql, params);
+			}
+			return runner.run(statements);
+		},
+	};
+}
 
 describe("backfill-vocab-audio", () => {
 	it("selects English custom decks only, handles --force idempotent resume, and masks IDs in audit report", async () => {
@@ -495,5 +550,185 @@ describe("backfill-vocab-audio", () => {
 		expect(validProd.groupNames).toEqual(["IELTS Speaking", "Writing"]);
 		expect(validProd.limit).toBe(20);
 		expect(validProd.publicLogs).toBe(true);
+	});
+
+	it("reuses VieNeu keys for 36-char UUID orgId and literal %/_ orgId without exceeding D1 50-byte LIKE limit", async () => {
+		const uuidOrgId = "21a34206-9908-499c-9d55-74189143e5e5";
+		const otherUuidOrgId = "88888888-7777-4666-8555-444444444444";
+		const wildcardOrgId = "org-%_21a34206-9908-499c-9d55-74189143e5e5";
+
+		expect(() =>
+			assertD1LikePatternLimit(
+				"SELECT 1 FROM vocab_word WHERE audio_key LIKE ? ESCAPE '\\'",
+				[`vocab/${uuidOrgId}/%/vieneu-michael-%`],
+			),
+		).toThrow(/LIKE or GLOB pattern too complex/);
+
+		const client = createClient({ url: "file::memory:" });
+		const db = drizzle(client, { schema });
+		const backupDir = mkdtempSync(join(tmpdir(), "vocab-audio-d1-like-"));
+		const recordedQueries: Array<{ sql: string; params: readonly unknown[] }> =
+			[];
+
+		try {
+			await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+
+			const uuidExistingKey = `vocab/${uuidOrgId}/w-uuid-existing/vieneu-michael-550e8400-e29b-41d4-a716-446655440101.mp3`;
+			const uuidManualKey = `vocab/${uuidOrgId}/w-uuid-manual/manual-1234`;
+			const uuidAriaKey = `vocab/${uuidOrgId}/w-uuid-aria/vieneu-aria-550e8400-e29b-41d4-a716-446655440102.mp3`;
+			const wildExistingKey = `vocab/${wildcardOrgId}/w-wild-existing/vieneu-michael-550e8400-e29b-41d4-a716-446655440103.mp3`;
+
+			await db.insert(schema.organization).values([
+				{ id: uuidOrgId, name: "UUID Org" },
+				{ id: otherUuidOrgId, name: "Other UUID Org" },
+				{ id: wildcardOrgId, name: "Wildcard Org" },
+			]);
+			await db.insert(schema.vocabDeck).values([
+				{ id: "d-uuid", orgId: uuidOrgId, title: "UUID Deck", lang: "en" },
+				{
+					id: "d-other-uuid",
+					orgId: otherUuidOrgId,
+					title: "Other UUID Deck",
+					lang: "en",
+				},
+				{
+					id: "d-wild",
+					orgId: wildcardOrgId,
+					title: "Wildcard Deck",
+					lang: "en",
+				},
+			]);
+			await db.insert(schema.vocabWord).values([
+				{
+					id: "w-uuid-existing",
+					deckId: "d-uuid",
+					word: "resilient",
+					translation: "kiên cường",
+					audioKey: uuidExistingKey,
+					sortOrder: 0,
+				},
+				{
+					id: "w-uuid-target",
+					deckId: "d-uuid",
+					word: "Resilient (adj.)",
+					translation: "kiên cường",
+					sortOrder: 1,
+				},
+				{
+					id: "w-uuid-manual",
+					deckId: "d-uuid",
+					word: "manualword",
+					translation: "thủ công",
+					audioKey: uuidManualKey,
+					sortOrder: 2,
+				},
+				{
+					id: "w-uuid-manual-target",
+					deckId: "d-uuid",
+					word: "manualword",
+					translation: "thủ công",
+					sortOrder: 3,
+				},
+				{
+					id: "w-uuid-aria",
+					deckId: "d-uuid",
+					word: "othervoice",
+					translation: "giọng khác",
+					audioKey: uuidAriaKey,
+					sortOrder: 4,
+				},
+				{
+					id: "w-uuid-aria-target",
+					deckId: "d-uuid",
+					word: "othervoice",
+					translation: "giọng khác",
+					sortOrder: 5,
+				},
+				{
+					id: "w-other-target",
+					deckId: "d-other-uuid",
+					word: "resilient",
+					translation: "kiên cường",
+					sortOrder: 0,
+				},
+				{
+					id: "w-wild-existing",
+					deckId: "d-wild",
+					word: "lucid",
+					translation: "rõ ràng",
+					audioKey: wildExistingKey,
+					sortOrder: 0,
+				},
+				{
+					id: "w-wild-target",
+					deckId: "d-wild",
+					word: "lucid",
+					translation: "rõ ràng",
+					sortOrder: 1,
+				},
+			]);
+
+			const guardedRunner = wrapRunnerWithD1LikeGuard(
+				createLibsqlVocabPromoteRunner(client),
+				recordedQueries,
+			);
+			const targets = await findCustomVocabWordsForAudioBackfill(guardedRunner);
+			const res = await applyVocabAudioBackfill({
+				stage: "staging",
+				voiceSlug: "michael",
+				runner: guardedRunner,
+				targets,
+				backupDir,
+				timestamp: "20261222-d1-like",
+				concurrency: 1,
+				delayMs: 0,
+				headAudio: async () => true,
+				generateAudio: async (input) => ({
+					bytes: MP3_SAMPLE,
+					contentType: "audio/mpeg",
+					spokenText: input.word,
+					telemetry: { tokensCharged: 60, tokensRemaining: 300_000 },
+				}),
+				uploadAudio: async () => undefined,
+			});
+
+			expect(res.failed).toHaveLength(0);
+			expect(res.reused).toBe(2);
+			expect(res.generated).toBe(3);
+
+			const uuidTargetRow = await guardedRunner.queryRows(
+				"SELECT audio_key FROM vocab_word WHERE id = ?",
+				["w-uuid-target"],
+			);
+			const wildTargetRow = await guardedRunner.queryRows(
+				"SELECT audio_key FROM vocab_word WHERE id = ?",
+				["w-wild-target"],
+			);
+			const otherTargetRow = await guardedRunner.queryRows(
+				"SELECT audio_key FROM vocab_word WHERE id = ?",
+				["w-other-target"],
+			);
+
+			expect(uuidTargetRow[0]?.audio_key).toBe(uuidExistingKey);
+			expect(wildTargetRow[0]?.audio_key).toBe(wildExistingKey);
+			expect(String(otherTargetRow[0]?.audio_key)).toMatch(
+				new RegExp(`^vocab/${otherUuidOrgId}/`),
+			);
+			expect(otherTargetRow[0]?.audio_key).not.toBe(uuidExistingKey);
+
+			expect(
+				recordedQueries.some(
+					(q) =>
+						/instr\(w\.audio_key,\s*\?\)\s*=\s*1/i.test(q.sql) &&
+						/instr\(lower\(w\.audio_key\),\s*\?\)\s*>\s*0/i.test(q.sql),
+				),
+			).toBe(true);
+			expect(
+				recordedQueries.every((q) => !/w\.audio_key\s+like\b/i.test(q.sql)),
+			).toBe(true);
+		} finally {
+			rmSync(backupDir, { recursive: true, force: true });
+			client.close();
+		}
 	});
 });

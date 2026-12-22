@@ -12,7 +12,17 @@ import {
 	VOCAB_IMAGE_MAX_BYTES,
 } from "@teacher-os/api/lib/vocab-media";
 import { vocabDeck, vocabWord } from "@teacher-os/db/schema/index";
-import { and, asc, desc, eq, inArray, ne, notInArray, sql } from "drizzle-orm";
+import {
+	and,
+	asc,
+	desc,
+	eq,
+	inArray,
+	isNotNull,
+	ne,
+	notInArray,
+	sql,
+} from "drizzle-orm";
 import type { Db } from "../../app";
 import type { MediaStore } from "../media-store";
 
@@ -360,10 +370,6 @@ export async function deleteUnreferencedVocabMediaKeys(
 	}
 }
 
-function escapeSqlLike(value: string): string {
-	return value.replace(/[\\%_]/g, "\\$&");
-}
-
 /**
  * Tìm `audioKey` VieNeu cùng `orgId` và cùng `voiceSlug` cho văn bản đã sanitize
  * để tái sử dụng không tốn token. Chỉ chọn key khớp `isVieneuAudioKey(k, voiceSlug)`
@@ -384,10 +390,16 @@ export async function findReusableOrgVieneuAudioKey(
 	if (!spokenLower) return null;
 
 	const normalizedSlug = normalizeVieneuVoiceSlug(params.voiceSlug);
-	const keyPattern = `vocab/${escapeSqlLike(params.orgId)}/%/vieneu-${escapeSqlLike(normalizedSlug)}-%`;
+	const orgPrefix = `vocab/${params.orgId}/`;
+	const voiceMarker = `/vieneu-${normalizedSlug}-`;
+	// Dùng instr(...) thay vì LIKE: Cloudflare D1 siết trần
+	// SQLITE_MAX_LIKE_PATTERN_LENGTH = 50 bytes (orgId UUID 36 ký tự làm pattern
+	// dài >= 61 bytes gây lỗi 500 LIKE pattern too complex), đồng thời khớp literal %/_.
 	const conditions = [
 		eq(vocabDeck.orgId, params.orgId),
-		sql`${vocabWord.audioKey} LIKE ${keyPattern} ESCAPE '\\'`,
+		isNotNull(vocabWord.audioKey),
+		sql`instr(${vocabWord.audioKey}, ${orgPrefix}) = 1`,
+		sql`instr(lower(${vocabWord.audioKey}), ${voiceMarker}) > 0`,
 	];
 	const excludedIds = [
 		...new Set(

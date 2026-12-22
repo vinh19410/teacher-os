@@ -140,10 +140,6 @@ function maskPublicId(raw: string): string {
 	return `${trimmed.slice(0, 4)}…${trimmed.slice(-4)}`;
 }
 
-function escapeSqlLike(value: string): string {
-	return value.replace(/[\\%_]/g, "\\$&");
-}
-
 function sqlNullableString(value: string | null): string {
 	return value === null ? "NULL" : sqlQuoteString(value);
 }
@@ -383,7 +379,11 @@ async function loadExistingOrgVieneuAudioKeys(
 	];
 	const map = new Map<string, string>();
 	for (const orgId of uniqueOrgIds) {
-		const pattern = `vocab/${escapeSqlLike(orgId)}/%/vieneu-${escapeSqlLike(normalizedSlug)}-%`;
+		const orgPrefix = `vocab/${orgId}/`;
+		const voiceMarker = `/vieneu-${normalizedSlug}-`;
+		// Dùng instr(...) thay vì LIKE: Cloudflare D1 siết trần
+		// SQLITE_MAX_LIKE_PATTERN_LENGTH = 50 bytes (orgId UUID 36 ký tự làm pattern
+		// dài >= 61 bytes gây lỗi LIKE pattern too complex), đồng thời khớp literal %/_.
 		const rows = await runner.queryRows(
 			`SELECT d.org_id AS org_id,
 			        w.word AS word,
@@ -391,9 +391,11 @@ async function loadExistingOrgVieneuAudioKeys(
 			   FROM vocab_word w
 			   INNER JOIN vocab_deck d ON d.id = w.deck_id
 			  WHERE d.org_id = ?
-			    AND w.audio_key LIKE ? ESCAPE '\\'
+			    AND w.audio_key IS NOT NULL
+			    AND instr(w.audio_key, ?) = 1
+			    AND instr(lower(w.audio_key), ?) > 0
 			  ORDER BY w.updated_at DESC, w.id ASC`,
-			[orgId, pattern],
+			[orgId, orgPrefix, voiceMarker],
 		);
 		for (const row of rows) {
 			const audioKey = normalizeNullableString(row.audio_key);
