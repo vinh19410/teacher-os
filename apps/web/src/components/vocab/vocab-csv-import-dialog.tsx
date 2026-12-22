@@ -1,4 +1,5 @@
 import { formatVocabParaphrasePairsText } from "@teacher-os/api/contracts";
+import { isEnglishDeckLang } from "@teacher-os/api/lib/vieneu-vocab-audio";
 import {
 	formatVocabLessonDeckTitle,
 	parseVocabCsv,
@@ -7,7 +8,7 @@ import {
 	type VocabCsvParseResult,
 } from "@teacher-os/api/lib/vocab-csv";
 import { Download, FileSpreadsheet, Upload } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Modal } from "@/components/ui/modal";
@@ -79,23 +80,23 @@ export function VocabCsvImportDialog(props: VocabCsvImportDialogProps) {
 	);
 	const [submitError, setSubmitError] = useState<string | null>(null);
 	const [submitting, setSubmitting] = useState(false);
-	const wasOpenRef = useRef(false);
+	const [prevOpen, setPrevOpen] = useState(open);
 
-	useEffect(() => {
-		const wasOpen = wasOpenRef.current;
-		wasOpenRef.current = open;
-		if (!open || wasOpen) return;
-		setSelectedFileName(null);
-		setSelectedGroupId(
-			defaultGroupId.length > 0 &&
-				data.vocabGroups.some((g) => g.id === defaultGroupId)
-				? defaultGroupId
-				: "",
-		);
-		setParseResult(null);
-		setSubmitError(null);
-		setSubmitting(false);
-	}, [open, defaultGroupId, data.vocabGroups]);
+	if (open !== prevOpen) {
+		setPrevOpen(open);
+		if (open) {
+			setSelectedFileName(null);
+			setSelectedGroupId(
+				defaultGroupId.length > 0 &&
+					data.vocabGroups.some((g) => g.id === defaultGroupId)
+					? defaultGroupId
+					: "",
+			);
+			setParseResult(null);
+			setSubmitError(null);
+			setSubmitting(false);
+		}
+	}
 
 	const handleDownloadSample = () => {
 		const blob = new Blob([VOCAB_SAMPLE_CSV_CONTENT], {
@@ -167,11 +168,28 @@ export function VocabCsvImportDialog(props: VocabCsvImportDialogProps) {
 
 			if (result.kind === "refreshed") {
 				await onImported?.();
-				toast.success(
-					props.mode === "create-decks"
-						? `Đã import ${parseResult.decks.length} bộ từ (${parseResult.totalWords} từ/cụm).`
-						: `Đã thêm ${parseResult.totalWords} từ/cụm vào "${props.deckTitle}".`,
-				);
+				const autoAudioLimit = 20;
+				const remainingAutoAudioHint =
+					parseResult.totalWords > autoAudioLimit
+						? `; phần còn lại có thể bấm "Tạo audio (N từ thiếu)"`
+						: "";
+				if (props.mode === "create-decks") {
+					const hasEnglishDeck = parseResult.decks.some((d) =>
+						isEnglishDeckLang(d.lang),
+					);
+					toast.success(
+						hasEnglishDeck
+							? `Đã import ${parseResult.decks.length} bộ từ (${parseResult.totalWords} từ/cụm). Audio giọng Michael đang tự sinh nền cho tối đa ${autoAudioLimit} từ tiếng Anh đầu tiên${remainingAutoAudioHint}.`
+							: `Đã import ${parseResult.decks.length} bộ từ (${parseResult.totalWords} từ/cụm).`,
+					);
+				} else {
+					const targetDeck = data.vocabDecks.find((d) => d.id === props.deckId);
+					toast.success(
+						isEnglishDeckLang(targetDeck?.lang)
+							? `Đã thêm ${parseResult.totalWords} từ/cụm vào "${props.deckTitle}". Audio giọng Michael đang tự sinh nền cho tối đa ${autoAudioLimit} từ tiếng Anh đầu tiên${remainingAutoAudioHint}.`
+							: `Đã thêm ${parseResult.totalWords} từ/cụm vào "${props.deckTitle}".`,
+					);
+				}
 				onClose();
 				return;
 			}

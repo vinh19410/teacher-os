@@ -28,6 +28,7 @@ import { createFakePlacementAiGrader } from "server/lib/placement-ai/fake-grader
 import { createFakeQuizExplanationGenerator } from "server/lib/quiz-explanation/fake-generator";
 import { createFakeSpeakingAnalyzer } from "server/lib/speaking-analysis/fake-analyzer";
 import { isAllowedStudyPackAudioUrl } from "server/lib/study-pack-audio";
+import { createFakeVocabAudioGenerator } from "server/lib/vocab/fake-audio-generator";
 import {
 	createFakeReadingIllustrationGenerator,
 	createFakeVocabImageGenerator,
@@ -219,6 +220,7 @@ const fakeSpeakingAnalyzer = createFakeSpeakingAnalyzer({
 	calls: fakeSpeakingAnalyzerCalls,
 });
 const quizExplanationGenerator = createFakeQuizExplanationGenerator();
+const fakeVocabAudioGenerator = createFakeVocabAudioGenerator();
 const fakeVocabImageGenerator = createFakeVocabImageGenerator();
 const fakeReadingIllustrationGenerator =
 	createFakeReadingIllustrationGenerator();
@@ -254,6 +256,9 @@ const app = buildApp({
 	speakingAnalysisRetryCooldownMs: 0,
 	// Fake generator tạo ảnh minh họa từ vựng offline cho E2E (#1171).
 	getVocabImageGenerator: () => fakeVocabImageGenerator,
+	// Fake generator tạo audio phát âm từ vựng VieNeu offline cho E2E.
+	// KHÔNG bật runInBackground toàn cục để giữ đồng bộ mail log của emitNotifications.
+	getVocabAudioGenerator: () => fakeVocabAudioGenerator,
 	// Fake generator tạo ảnh minh họa bài Reading Self Study 16:9 offline cho E2E.
 	getReadingIllustrationGenerator: () => fakeReadingIllustrationGenerator,
 	getZoomClient: () => fakeZoom.client,
