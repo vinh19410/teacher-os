@@ -168,6 +168,7 @@ export function StudentSharedMaterialPage() {
 				key={`${safeClassId}:${safeMaterialId}`}
 				cls={detailQuery.data.class}
 				material={material}
+				expectedOrgId={me.student.orgId}
 			/>
 		</StudentShell>
 	);

@@ -485,4 +485,177 @@ describe("StudentSharedMaterialView", () => {
 		});
 		expect(signals[3]?.aborted).toBe(true);
 	});
+
+	it("keeps blob preview alive when activeOrgId hydrates null -> expectedOrgId in ready state", async () => {
+		const fetchMock = vi.fn(
+			async () =>
+				new Response(new Blob(["%PDF-1.4"], { type: "application/pdf" }), {
+					status: 200,
+					headers: { "content-type": "application/pdf" },
+				}),
+		);
+		vi.stubGlobal("fetch", fetchMock);
+
+		render(
+			<StudentSharedMaterialView
+				cls={DEFAULT_CLASS}
+				material={makeMaterial({ id: "mat-hydrate-ok" })}
+				expectedOrgId="org-1"
+			/>,
+		);
+
+		const viewer = await screen.findByTestId("blob-document-view");
+		expect(viewer.getAttribute("data-url")).toBe("blob:shared-material-1");
+
+		act(() => {
+			setActiveStudentOrgId("org-1");
+		});
+
+		expect(revokeObjectURL).not.toHaveBeenCalled();
+		const viewerAfter = screen.getByTestId("blob-document-view");
+		expect(viewerAfter.getAttribute("data-url")).toBe("blob:shared-material-1");
+	});
+
+	it("revokes blob preview immediately when activeOrgId hydrates null -> otherOrgId (or missing expectedOrgId) in ready state", async () => {
+		const fetchMock = vi.fn(
+			async () =>
+				new Response(new Blob(["%PDF-1.4"], { type: "application/pdf" }), {
+					status: 200,
+					headers: { "content-type": "application/pdf" },
+				}),
+		);
+		vi.stubGlobal("fetch", fetchMock);
+
+		const first = render(
+			<StudentSharedMaterialView
+				cls={DEFAULT_CLASS}
+				material={makeMaterial({ id: "mat-hydrate-other" })}
+				expectedOrgId="org-1"
+			/>,
+		);
+
+		await screen.findByTestId("blob-document-view");
+		act(() => {
+			setActiveStudentOrgId("org-other");
+		});
+		await waitFor(() => {
+			expect(revokeObjectURL).toHaveBeenCalledWith("blob:shared-material-1");
+			expect(screen.queryByTestId("blob-document-view")).toBeNull();
+		});
+		first.unmount();
+
+		clearActiveStudentOrgId();
+		revokeObjectURL.mockClear();
+		render(
+			<StudentSharedMaterialView
+				cls={DEFAULT_CLASS}
+				material={makeMaterial({ id: "mat-hydrate-no-expected" })}
+			/>,
+		);
+		await screen.findByTestId("blob-document-view");
+		act(() => {
+			setActiveStudentOrgId("org-1");
+		});
+		await waitFor(() => {
+			expect(revokeObjectURL).toHaveBeenCalledWith("blob:shared-material-2");
+			expect(screen.queryByTestId("blob-document-view")).toBeNull();
+		});
+	});
+
+	it("revokes blob preview immediately when activeOrgId changes expectedOrgId -> null in ready state", async () => {
+		setActiveStudentOrgId("org-1");
+		const fetchMock = vi.fn(
+			async () =>
+				new Response(new Blob(["%PDF-1.4"], { type: "application/pdf" }), {
+					status: 200,
+					headers: { "content-type": "application/pdf" },
+				}),
+		);
+		vi.stubGlobal("fetch", fetchMock);
+
+		render(
+			<StudentSharedMaterialView
+				cls={DEFAULT_CLASS}
+				material={makeMaterial({ id: "mat-org-to-null" })}
+				expectedOrgId="org-1"
+			/>,
+		);
+
+		await screen.findByTestId("blob-document-view");
+		act(() => {
+			clearActiveStudentOrgId();
+		});
+		await waitFor(() => {
+			expect(revokeObjectURL).toHaveBeenCalledWith("blob:shared-material-1");
+			expect(screen.queryByTestId("blob-document-view")).toBeNull();
+		});
+	});
+
+	it("does not remount audio/video players on null -> expectedOrgId hydration, but remounts on org switch or clear", () => {
+		const { unmount } = render(
+			<StudentSharedMaterialView
+				cls={DEFAULT_CLASS}
+				material={makeMaterial({
+					id: "mat-audio-hydrate",
+					title: "Luyện nghe",
+					kind: "media",
+					mimeType: "audio/mpeg",
+					originalName: "listen.mp3",
+					sizeBytes: 2_000_000,
+				})}
+				expectedOrgId="org-1"
+			/>,
+		);
+
+		const audioInitial = screen.getByTestId(
+			"student-shared-material-audio-player",
+		);
+		act(() => {
+			setActiveStudentOrgId("org-1");
+		});
+		expect(screen.getByTestId("student-shared-material-audio-player")).toBe(
+			audioInitial,
+		);
+
+		act(() => {
+			setActiveStudentOrgId("org-2");
+		});
+		expect(screen.getByTestId("student-shared-material-audio-player")).not.toBe(
+			audioInitial,
+		);
+		unmount();
+
+		clearActiveStudentOrgId();
+		render(
+			<StudentSharedMaterialView
+				cls={DEFAULT_CLASS}
+				material={makeMaterial({
+					id: "mat-video-hydrate",
+					title: "Bài giảng video",
+					kind: "media",
+					mimeType: "video/mp4",
+					originalName: "video.mp4",
+					sizeBytes: 12_000_000,
+				})}
+				expectedOrgId="org-1"
+			/>,
+		);
+
+		const videoInitial = screen.getByTestId(
+			"student-shared-material-video-player",
+		);
+		act(() => {
+			setActiveStudentOrgId("org-1");
+		});
+		expect(screen.getByTestId("student-shared-material-video-player")).toBe(
+			videoInitial,
+		);
+
+		act(() => {
+			clearActiveStudentOrgId();
+		});
+		expect(screen.getByTestId("student-shared-material-video-player")).not.toBe(
+			videoInitial,
+		);
+	});
 });

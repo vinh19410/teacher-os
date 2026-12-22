@@ -21,6 +21,16 @@ const PDF_SAMPLE = readFileSync(
 const MP3_SAMPLE = readFileSync(
 	new URL("../fixtures/speaking-sample.mp3", import.meta.url),
 );
+const DOCX_MIME =
+	"application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+// Minimal ZIP local file header matching matchesMaterialMagic (PK\x03\x04, method 0, nameLen 1).
+const DOCX_SAMPLE = (() => {
+	const out = Buffer.alloc(31);
+	out.set([0x50, 0x4b, 0x03, 0x04, 20, 0, 0, 0, 0, 0]);
+	out[26] = 1;
+	out[30] = 0x61;
+	return out;
+})();
 const PASSWORD = "password-8chars";
 
 async function readDownloadBytes(download: Download): Promise<Buffer> {
@@ -32,12 +42,14 @@ async function assertResponsiveLightAndDark(
 	page: Page,
 	label: string,
 ): Promise<void> {
-	for (const vp of [
+	const viewports = [
 		{ width: 1440, height: 900 },
 		{ width: 768, height: 1024 },
 		{ width: 375, height: 812 },
 		{ width: 320, height: 812 },
-	]) {
+	];
+
+	for (const vp of viewports) {
 		await page.setViewportSize(vp);
 		await page.waitForTimeout(150);
 		const overflow = await page.evaluate(
@@ -49,14 +61,25 @@ async function assertResponsiveLightAndDark(
 		).toBeLessThanOrEqual(1);
 	}
 
-	await page.setViewportSize({ width: 1440, height: 900 });
 	await page.evaluate(() => document.documentElement.classList.add("dark"));
-	await page.waitForTimeout(150);
-	const darkOverflow = await page.evaluate(
-		() => document.documentElement.scrollWidth - window.innerWidth,
-	);
-	expect(darkOverflow, `${label} 1440x900 dark`).toBeLessThanOrEqual(1);
-	await page.evaluate(() => document.documentElement.classList.remove("dark"));
+	try {
+		for (const vp of viewports) {
+			await page.setViewportSize(vp);
+			await page.waitForTimeout(150);
+			const darkOverflow = await page.evaluate(
+				() => document.documentElement.scrollWidth - window.innerWidth,
+			);
+			expect(
+				darkOverflow,
+				`${label} ${vp.width}x${vp.height} dark must not overflow horizontally`,
+			).toBeLessThanOrEqual(1);
+		}
+	} finally {
+		await page.evaluate(() =>
+			document.documentElement.classList.remove("dark"),
+		);
+		await page.setViewportSize({ width: 1440, height: 900 });
+	}
 }
 
 test("class shared material deep-link: copy URL, auth/onboarding returnUrl, PDF/link/audio viewer, detached not-found, wrong-role guard", async ({
@@ -71,6 +94,7 @@ test("class shared material deep-link: copy URL, auth/onboarding returnUrl, PDF/
 	const className = `Lớp Deep-link Tài liệu ${runToken}`;
 	const pdfName = `De-cuong-IELTS-${runToken}.pdf`;
 	const mp3Name = `Audio-phat-am-${runToken}.mp3`;
+	const docxName = `Mau-Writing-${runToken}.docx`;
 	const linkTitle = `Từ điển Mẫu (${runToken})`;
 	const linkUrl = "https://dictionary.example.invalid/guide";
 
@@ -128,6 +152,22 @@ test("class shared material deep-link: copy URL, auth/onboarding returnUrl, PDF/
 		);
 		expect(mp3Res.status()).toBe(201);
 		const { item: mp3Item } = (await mp3Res.json()) as {
+			item: { id: string };
+		};
+
+		const docxRes = await teacherPage.request.put(
+			`${API_ORIGIN}/api/classes/${classId}/materials/files`,
+			{
+				data: DOCX_SAMPLE,
+				headers: {
+					Origin: WEB_ORIGIN,
+					"Content-Type": DOCX_MIME,
+					"X-File-Name": encodeURIComponent(docxName),
+				},
+			},
+		);
+		expect(docxRes.status()).toBe(201);
+		const { item: docxItem } = (await docxRes.json()) as {
 			item: { id: string };
 		};
 
@@ -308,6 +348,36 @@ test("class shared material deep-link: copy URL, auth/onboarding returnUrl, PDF/
 				}),
 			)
 			.toBe(true);
+
+		// Office DOCX deep-link: renders office card without preview /file request
+		const docxFileRequests: string[] = [];
+		const onDocxRequest = (req: { url: () => string }) => {
+			if (req.url().includes(`/materials/${docxItem.id}/file`)) {
+				docxFileRequests.push(req.url());
+			}
+		};
+		studentPage.on("request", onDocxRequest);
+		await studentPage.goto(
+			`${LMS_ORIGIN}/student/classes/${classId}/materials/${docxItem.id}`,
+		);
+		await expect(
+			studentPage.getByTestId("student-shared-material-office-card"),
+		).toBeVisible({ timeout: 15_000 });
+		await expect(
+			studentPage.getByTestId("student-shared-material-filename"),
+		).toHaveText(docxName);
+		const docxDownloadLinks = studentPage.getByTestId(
+			"student-shared-material-download-link",
+		);
+		await expect(docxDownloadLinks).toHaveCount(1);
+		await expect(docxDownloadLinks).toContainText("Tải xuống tài liệu");
+		expect(docxFileRequests).toEqual([]);
+		studentPage.off("request", onDocxRequest);
+
+		const docxDownloadPromise = studentPage.waitForEvent("download");
+		await docxDownloadLinks.click();
+		const docxBytes = await readDownloadBytes(await docxDownloadPromise);
+		expect(docxBytes.equals(DOCX_SAMPLE)).toBe(true);
 
 		// 6) Non-onboarded student preserves deep-link returnUrl across /onboarding
 		await onboardingPage.goto(copiedPdfUrl);

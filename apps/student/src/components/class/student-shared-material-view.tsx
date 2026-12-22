@@ -76,23 +76,40 @@ export interface ClassMaterialBlobPreviewState {
 	retry: () => void;
 }
 
+function isSameOrgHydrationTransition(
+	prevOrg: string | null,
+	activeOrgId: string | null,
+	expectedOrgId?: string,
+): boolean {
+	return (
+		prevOrg === null &&
+		activeOrgId !== null &&
+		Boolean(expectedOrgId) &&
+		activeOrgId === expectedOrgId
+	);
+}
+
 /**
  * Tự động tải blob xem trước PDF/ảnh cho trang tập trung (không áp ngưỡng
  * click-gate 10 MiB của thumbnail danh sách). Bảo toàn self-heal 403
  * `STUDENT_ORG_MISMATCH` (`org-stale -> null`) và hydration (`null -> org-real`)
- * trong pha `loading`; hủy & `URL.revokeObjectURL` ngay khi unmount, đổi
- * `classId`/`materialId`, đổi `activeOrgId` lúc `ready`, hoặc cross-tab logout.
+ * trong pha `loading`, cũng như đúng transition hydration cùng tổ chức
+ * (`null -> expectedOrgId`) trong pha `ready`; hủy & `URL.revokeObjectURL`
+ * ngay khi unmount, đổi `classId`/`materialId`, mọi thay đổi `activeOrgId`
+ * khác, hoặc cross-tab logout.
  */
 export function useClassMaterialBlobPreview({
 	classId,
 	materialId,
 	enabled,
 	activeOrgId,
+	expectedOrgId,
 }: {
 	classId: string;
 	materialId: string;
 	enabled: boolean;
 	activeOrgId: string | null;
+	expectedOrgId?: string;
 }): ClassMaterialBlobPreviewState {
 	const [status, setStatus] = useState<BlobPreviewStatus>(
 		enabled ? "loading" : "idle",
@@ -218,9 +235,18 @@ export function useClassMaterialBlobPreview({
 		if (prevOrg === activeOrgId) return;
 		prevOrgRef.current = activeOrgId;
 
-		// Khi đã sẵn sàng hiển thị: mọi thay đổi org (kể cả org -> null) phải
-		// abort + revoke blob ngay lập tức.
+		const isSameOrgHydration = isSameOrgHydrationTransition(
+			prevOrg,
+			activeOrgId,
+			expectedOrgId,
+		);
+
+		// Khi đã sẵn sàng hiển thị: chỉ bỏ qua đúng transition hydration cùng
+		// tổ chức (`null -> expectedOrgId`); mọi thay đổi org khác (`org-a -> null`,
+		// `org-a -> org-b`, `null -> otherOrgId`, hoặc thiếu `expectedOrgId`) phải
+		// fail-closed abort + revoke blob ngay lập tức.
 		if (statusRef.current === "ready") {
+			if (isSameOrgHydration) return;
 			resetToIdle();
 			return;
 		}
@@ -236,7 +262,7 @@ export function useClassMaterialBlobPreview({
 		) {
 			resetToIdle();
 		}
-	}, [activeOrgId, resetToIdle]);
+	}, [activeOrgId, expectedOrgId, resetToIdle]);
 
 	const retry = useCallback(() => {
 		if (!enabled) return;
@@ -321,10 +347,10 @@ export function StudentSharedMaterialNotFound({
 					params={{ classId }}
 					search={{ tab: "materials" }}
 					data-testid="student-shared-material-view-all-link"
-					className={buttonVariants({
-						variant: "default",
-						className: "min-h-11 sm:min-h-10",
-					})}
+					className={cn(
+						buttonVariants({ variant: "default" }),
+						"min-h-11 focus-visible:shadow-[var(--focus-ring)] focus-visible:ring-0 sm:min-h-10",
+					)}
 				>
 					Xem tất cả tài liệu chung
 				</Link>
@@ -368,7 +394,7 @@ export function StudentSharedMaterialError({
 					data-testid="student-shared-material-retry-button"
 					disabled={isFetching}
 					aria-busy={isFetching || undefined}
-					className="min-h-11 sm:min-h-10"
+					className="min-h-11 focus-visible:shadow-[var(--focus-ring)] focus-visible:ring-0 sm:min-h-10"
 					onClick={onRetry}
 				>
 					Thử lại
@@ -391,9 +417,11 @@ export function StudentSharedMaterialError({
 export function StudentSharedMaterialView({
 	cls,
 	material,
+	expectedOrgId,
 }: {
 	cls: Pick<StudentClassDetail["class"], "id" | "name" | "status">;
 	material: StudentClassMaterialView;
+	expectedOrgId?: string;
 }) {
 	const activeOrgId = useSyncExternalStore(
 		subscribeActiveStudentOrg,
@@ -401,6 +429,23 @@ export function StudentSharedMaterialView({
 		getActiveStudentOrgId,
 	);
 	const [sessionEpoch, setSessionEpoch] = useState(0);
+	const [orgInvalidationEpoch, setOrgInvalidationEpoch] = useState(0);
+	const prevMediaOrgRef = useRef<string | null>(activeOrgId);
+
+	useEffect(() => {
+		const prevOrg = prevMediaOrgRef.current;
+		if (prevOrg === activeOrgId) return;
+		prevMediaOrgRef.current = activeOrgId;
+
+		const isSameOrgHydration = isSameOrgHydrationTransition(
+			prevOrg,
+			activeOrgId,
+			expectedOrgId,
+		);
+		if (isSameOrgHydration) return;
+
+		setOrgInvalidationEpoch((n) => n + 1);
+	}, [activeOrgId, expectedOrgId]);
 
 	useEffect(() => {
 		if (
@@ -439,6 +484,7 @@ export function StudentSharedMaterialView({
 		materialId: material.id,
 		enabled: isDocumentPreview,
 		activeOrgId,
+		expectedOrgId,
 	});
 
 	const fileUrl = classMaterialFileUrl(cls.id, material.id, false);
@@ -447,7 +493,7 @@ export function StudentSharedMaterialView({
 	const sizeLabel =
 		material.kind !== "link" ? formatFileSize(material.sizeBytes) : "";
 	const metaDetail = isLink ? safeHost : sizeLabel;
-	const mediaKey = `${cls.id}:${material.id}:${activeOrgId ?? ""}:${sessionEpoch}`;
+	const mediaKey = `${cls.id}:${material.id}:${orgInvalidationEpoch}:${sessionEpoch}`;
 	const trimmedDescription = material.description.trim();
 
 	const previewLoadingFallback = (
@@ -575,11 +621,10 @@ export function StudentSharedMaterialView({
 									target="_blank"
 									rel="noopener noreferrer"
 									data-testid="student-shared-material-open-tab-link"
-									className={buttonVariants({
-										variant: "outline",
-										size: "sm",
-										className: "min-h-11 max-sm:flex-1 sm:min-h-9",
-									})}
+									className={cn(
+										buttonVariants({ variant: "outline", size: "sm" }),
+										"min-h-11 focus-visible:shadow-[var(--focus-ring)] focus-visible:ring-0 max-sm:flex-1 sm:min-h-9",
+									)}
 								>
 									<ExternalLink aria-hidden="true" className="size-3.5" />
 									Mở tab mới
@@ -589,11 +634,10 @@ export function StudentSharedMaterialView({
 							<a
 								href={downloadUrl}
 								data-testid="student-shared-material-download-link"
-								className={buttonVariants({
-									variant: "outline",
-									size: "sm",
-									className: "min-h-11 max-sm:flex-1 sm:min-h-9",
-								})}
+								className={cn(
+									buttonVariants({ variant: "outline", size: "sm" }),
+									"min-h-11 focus-visible:shadow-[var(--focus-ring)] focus-visible:ring-0 max-sm:flex-1 sm:min-h-9",
+								)}
 							>
 								<Download aria-hidden="true" className="size-3.5" />
 								Tải xuống
@@ -640,7 +684,7 @@ export function StudentSharedMaterialView({
 									type="button"
 									variant="default"
 									data-testid="student-shared-material-preview-retry"
-									className="min-h-11 sm:min-h-9"
+									className="min-h-11 focus-visible:shadow-[var(--focus-ring)] focus-visible:ring-0 sm:min-h-9"
 									onClick={blobPreview.retry}
 								>
 									Thử lại
@@ -648,10 +692,10 @@ export function StudentSharedMaterialView({
 								<a
 									href={downloadUrl}
 									data-testid="student-shared-material-preview-error-download-link"
-									className={buttonVariants({
-										variant: "outline",
-										className: "min-h-11 sm:min-h-9",
-									})}
+									className={cn(
+										buttonVariants({ variant: "outline" }),
+										"min-h-11 focus-visible:shadow-[var(--focus-ring)] focus-visible:ring-0 sm:min-h-9",
+									)}
 								>
 									<Download aria-hidden="true" className="size-4" />
 									Tải xuống
@@ -667,7 +711,7 @@ export function StudentSharedMaterialView({
 								type="button"
 								variant="outline"
 								data-testid="student-shared-material-preview-retry"
-								className="min-h-11 sm:min-h-9"
+								className="min-h-11 focus-visible:shadow-[var(--focus-ring)] focus-visible:ring-0 sm:min-h-9"
 								onClick={blobPreview.retry}
 							>
 								Thử lại
@@ -768,10 +812,10 @@ export function StudentSharedMaterialView({
 						<a
 							href={downloadUrl}
 							data-testid="student-shared-material-download-link"
-							className={buttonVariants({
-								variant: "default",
-								className: "min-h-11 w-full px-5 sm:min-h-10 sm:w-auto",
-							})}
+							className={cn(
+								buttonVariants({ variant: "default" }),
+								"min-h-11 w-full px-5 focus-visible:shadow-[var(--focus-ring)] focus-visible:ring-0 sm:min-h-10 sm:w-auto",
+							)}
 						>
 							<Download aria-hidden="true" />
 							Tải xuống tài liệu
@@ -816,10 +860,10 @@ export function StudentSharedMaterialView({
 								target="_blank"
 								rel="noopener noreferrer"
 								data-testid="student-shared-material-external-link"
-								className={buttonVariants({
-									variant: "default",
-									className: "min-h-11 w-full px-5 sm:min-h-10 sm:w-auto",
-								})}
+								className={cn(
+									buttonVariants({ variant: "default" }),
+									"min-h-11 w-full px-5 focus-visible:shadow-[var(--focus-ring)] focus-visible:ring-0 sm:min-h-10 sm:w-auto",
+								)}
 							>
 								<ExternalLink aria-hidden="true" />
 								Mở liên kết
@@ -846,16 +890,18 @@ export function StudentSharedMaterialView({
 							Đường dẫn này không thể mở trực tiếp vì lý do bảo mật. Vui lòng
 							báo giáo viên kiểm tra lại tài liệu.
 						</p>
-						<div className="mt-5">
+						<div className="mt-5 max-w-full">
 							<Link
 								to="/classes/$classId"
 								params={{ classId: cls.id }}
 								search={{ tab: "materials" }}
 								data-testid="student-shared-material-unsafe-back-link"
-								className={backButtonVariants()}
+								className={backButtonVariants({
+									className: "min-w-0 max-w-full",
+								})}
 							>
 								<BackButtonIcon />
-								Về tài liệu chung của lớp
+								<span className="truncate">Về tài liệu chung của lớp</span>
 							</Link>
 						</div>
 					</div>
