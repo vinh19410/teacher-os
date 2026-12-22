@@ -171,3 +171,116 @@ describe("grading feedback audio contracts (backward-compatible .strict())", () 
 		).toBe(true);
 	});
 });
+
+describe("manual zoom reset contracts (.strict())", () => {
+	test("zoomManualResetRequestSchema validates topic, durMinutes, boundaries, and rejects unknown fields", () => {
+		expect(contracts.ZOOM_MANUAL_TOPIC_MAX).toBe(120);
+		expect(contracts.ZOOM_MANUAL_DURATION_MIN).toBe(15);
+		expect(contracts.ZOOM_MANUAL_DURATION_MAX).toBe(240);
+		expect(contracts.ZOOM_MANUAL_DEFAULT_DURATION).toBe(90);
+
+		expect(contracts.zoomManualResetRequestSchema.parse({})).toEqual({});
+		expect(
+			contracts.zoomManualResetRequestSchema.parse({
+				topic: "  Phòng học bổ trợ  ",
+				durMinutes: 60,
+			}),
+		).toEqual({ topic: "Phòng học bổ trợ", durMinutes: 60 });
+		expect(
+			contracts.zoomManualResetRequestSchema.safeParse({
+				topic: "a".repeat(120),
+				durMinutes: 15,
+			}).success,
+		).toBe(true);
+		expect(
+			contracts.zoomManualResetRequestSchema.safeParse({
+				durMinutes: 240,
+			}).success,
+		).toBe(true);
+
+		for (const bad of [
+			{ topic: "" },
+			{ topic: "   " },
+			{ topic: "a".repeat(121) },
+			{ topic: "abc\n" },
+			{ topic: "a\nb" },
+			{ topic: "a\rb" },
+			{ topic: "a\0b" },
+			{ durMinutes: 14 },
+			{ durMinutes: 241 },
+			{ durMinutes: 90.5 },
+			{ extra: true },
+		]) {
+			expect(
+				contracts.zoomManualResetRequestSchema.safeParse(bad).success,
+				JSON.stringify(bad),
+			).toBe(false);
+		}
+	});
+
+	test("sessionZoomResetRequestSchema only accepts an empty strict object", () => {
+		expect(contracts.sessionZoomResetRequestSchema.safeParse({}).success).toBe(
+			true,
+		);
+		expect(
+			contracts.sessionZoomResetRequestSchema.safeParse({ extra: 1 }).success,
+		).toBe(false);
+	});
+
+	test("zoomManualResetResponseSchema accepts valid payloads and blocks internal/unknown fields", () => {
+		expect(
+			contracts.zoomManualResetResponseSchema.safeParse({
+				joinUrl: "https://zoom.us/j/123456",
+				zoomMeetingId: "123456",
+				topic: "Phòng học Zoom thủ công — 22/12 20:00",
+				endedMeetingsCount: 2,
+				warning: "Cảnh báo",
+				warnings: ["Cảnh báo"],
+				scopeMissing: true,
+			}).success,
+		).toBe(true);
+
+		expect(
+			contracts.zoomManualResetResponseSchema.safeParse({
+				joinUrl: "https://zoom.us/j/123456",
+				zoomMeetingId: null,
+				endedMeetingsCount: 0,
+				warning: null,
+			}).success,
+		).toBe(true);
+
+		for (const bad of [
+			{
+				joinUrl: "https://zoom.us/j/123456",
+				zoomMeetingId: "123456",
+				endedMeetingsCount: -1,
+				warning: null,
+			},
+			{
+				joinUrl: "https://zoom.us/j/123456",
+				zoomMeetingId: "123456",
+				endedMeetingsCount: 0,
+				warning: null,
+				zoomAccountId: "acc-internal",
+			},
+			{
+				joinUrl: "https://zoom.us/j/123456",
+				zoomMeetingId: "123456",
+				endedMeetingsCount: 0,
+				warning: null,
+				clientSecret: "secret",
+			},
+			{
+				joinUrl: "https://zoom.us/j/123456",
+				zoomMeetingId: "123456",
+				endedCount: 0,
+				warning: null,
+			},
+		]) {
+			expect(
+				contracts.zoomManualResetResponseSchema.safeParse(bad).success,
+				JSON.stringify(bad),
+			).toBe(false);
+		}
+	});
+});

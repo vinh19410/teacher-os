@@ -1,9 +1,12 @@
 import {
 	RECORDING_ERROR_CODES,
 	sessionRecordingUpdateSchema,
+	sessionZoomResetRequestSchema,
 	ZOOM_ERROR_CODES,
+	zoomManualResetRequestSchema,
 } from "@teacher-os/api/contracts";
 import { parseStartDateStrict } from "@teacher-os/api/skeleton";
+import { canManageZoomMeetings } from "@teacher-os/auth/role";
 import { classTable } from "@teacher-os/db/schema/class";
 import { classSessionMeeting } from "@teacher-os/db/schema/class-session-meeting";
 import { and, eq } from "drizzle-orm";
@@ -13,6 +16,8 @@ import { recordingVideoResponse } from "../lib/recording-video-response";
 import {
 	bulkCreateMeetingsForClass,
 	ensureSessionMeeting,
+	forceCreateManualZoomMeeting,
+	forceResetSessionZoomMeeting,
 	syncRecordingForOccurrence,
 	updateSessionRecordingManual,
 	type ZoomServiceDeps,
@@ -68,6 +73,11 @@ export function zoomMeetingRoutes(deps: AppDeps) {
 			? [deps.corsOrigin]
 			: [];
 
+	async function setNoStore(c: Context, next: Next) {
+		c.header("Cache-Control", "no-store");
+		return next();
+	}
+
 	async function requireWriteCsrf(c: Context, next: Next) {
 		const origin = c.req.header("Origin") ?? "";
 		if (!allowedOrigins.includes(origin)) {
@@ -79,6 +89,121 @@ export function zoomMeetingRoutes(deps: AppDeps) {
 		}
 		return next();
 	}
+
+	router.post("/zoom/manual-reset", setNoStore, requireWriteCsrf, async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return c.json({ error: "unauthorized" }, 401);
+		if (!canManageZoomMeetings(ctx.role)) {
+			return c.json({ error: "forbidden", code: "FORBIDDEN" }, 403);
+		}
+
+		const raw = await c.req.json().catch(() => null);
+		if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+			return c.json({ error: "invalid body" }, 400);
+		}
+		const parsed = zoomManualResetRequestSchema.safeParse(raw);
+		if (!parsed.success) {
+			return c.json(
+				{
+					error:
+						parsed.error.issues[0]?.message ?? "Dữ liệu yêu cầu không hợp lệ.",
+				},
+				400,
+			);
+		}
+
+		try {
+			const res = await forceCreateManualZoomMeeting(zoomDepsFrom(deps), {
+				orgId: ctx.orgId,
+				actorUserId: ctx.userId,
+				topic: parsed.data.topic,
+				durMinutes: parsed.data.durMinutes,
+			});
+			return c.json(res);
+		} catch (err) {
+			if (err instanceof ZoomIntegrationError) {
+				return c.json(
+					{ error: err.message, code: err.code },
+					err.status as 400 | 404 | 409 | 429 | 502 | 503 | 504,
+				);
+			}
+			return c.json(
+				{
+					error: "Không tạo được phòng Zoom thủ công.",
+					code: ZOOM_ERROR_CODES.API_ERROR,
+				},
+				502,
+			);
+		}
+	});
+
+	router.post(
+		"/classes/:classId/sessions/:date/zoom/reset",
+		setNoStore,
+		requireWriteCsrf,
+		async (c) => {
+			const ctx = c.get("kernelCtx");
+			if (!ctx) return c.json({ error: "unauthorized" }, 401);
+			if (!canManageZoomMeetings(ctx.role)) {
+				return c.json({ error: "forbidden", code: "FORBIDDEN" }, 403);
+			}
+			const classId = c.req.param("classId") ?? "";
+			const dateISO = parseStartDateStrict(c.req.param("date") ?? "");
+			if (!dateISO) {
+				return c.json({ error: "invalid date", reason: "invalid-date" }, 400);
+			}
+
+			const raw = await c.req.json().catch(() => null);
+			if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+				return c.json({ error: "invalid body" }, 400);
+			}
+			const parsed = sessionZoomResetRequestSchema.safeParse(raw);
+			if (!parsed.success) {
+				return c.json(
+					{
+						error:
+							parsed.error.issues[0]?.message ??
+							"Dữ liệu yêu cầu không hợp lệ.",
+					},
+					400,
+				);
+			}
+
+			const db = deps.getDb();
+			const [cls] = await db
+				.select({ id: classTable.id })
+				.from(classTable)
+				.where(and(eq(classTable.id, classId), eq(classTable.orgId, ctx.orgId)))
+				.limit(1);
+			if (!cls) {
+				return c.json({ error: "class not found" }, 404);
+			}
+
+			try {
+				const res = await forceResetSessionZoomMeeting(zoomDepsFrom(deps), {
+					orgId: ctx.orgId,
+					classId,
+					dateISO,
+					actorUserId: ctx.userId,
+				});
+				return c.json(res);
+			} catch (err) {
+				if (err instanceof ZoomIntegrationError) {
+					return c.json(
+						{ error: err.message, code: err.code },
+						err.status as 400 | 404 | 409 | 429 | 502 | 503 | 504,
+					);
+				}
+				return c.json(
+					{
+						error: "Không tạo lại được Zoom cho buổi học.",
+						code: ZOOM_ERROR_CODES.API_ERROR,
+					},
+					502,
+				);
+			}
+		},
+	);
 
 	router.post(
 		"/classes/:classId/sessions/:date/zoom",

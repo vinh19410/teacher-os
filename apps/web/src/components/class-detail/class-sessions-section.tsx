@@ -113,6 +113,7 @@ export function ClassSessionsSection({
 	onImportSyllabus,
 	onDeleteOccurrence,
 	sessionMeetings = [],
+	canResetZoom = false,
 	classAssignments = [],
 	onOpenAssignForSession,
 	onRefresh,
@@ -146,6 +147,7 @@ export function ClassSessionsSection({
 	onImportSyllabus?: () => void;
 	onDeleteOccurrence?: (dateISO: string) => Promise<OccurrenceActionResult>;
 	sessionMeetings?: KernelSessionMeetingRow[];
+	canResetZoom?: boolean;
 	classAssignments?: readonly ClassAssignment[];
 	onOpenAssignForSession?: (dateISO: string) => void;
 	onRefresh?: () => Promise<boolean>;
@@ -1028,6 +1030,7 @@ export function ClassSessionsSection({
 				meeting={
 					actionsSession ? meetingByDate.get(actionsSession.dateISO) : undefined
 				}
+				canResetZoom={canResetZoom}
 				onRefreshed={onRefresh}
 				studentById={studentById}
 				isPaused={isPaused}

@@ -6,6 +6,9 @@ import {
 	type SessionRecordingSyncResponse,
 	type SessionZoomCreateResponse,
 	ZOOM_ERROR_CODES,
+	ZOOM_MANUAL_DEFAULT_DURATION,
+	ZOOM_MANUAL_TOPIC_MAX,
+	type ZoomManualResetResponse,
 } from "@teacher-os/api/contracts";
 import {
 	parseStartDateStrict,
@@ -14,6 +17,7 @@ import {
 } from "@teacher-os/api/skeleton";
 import {
 	addDaysISO,
+	formatVietnamTimeHHMM,
 	vietnamDateTimeMs,
 	vietnamSessionEndMs,
 	vietnamTodayISO,
@@ -52,6 +56,7 @@ import {
 import {
 	assertZoomConfiguredForCreate,
 	createMeetingWithPool,
+	forceEndLiveMeetingsAcrossPool,
 	hasAnyZoomSource,
 	resolveZoomClientForMeeting,
 } from "./zoom-pool";
@@ -173,6 +178,64 @@ export function liveR2RecordingSql(nowMs: number) {
 /** Điều kiện SQL khớp dòng `class_session_meeting` không có R2 hoặc đã hết hạn lưu trữ. */
 export function nonLiveR2RecordingSql(nowMs: number) {
 	return sql`(${classSessionMeeting.recordingStorageKey} IS NULL OR (${classSessionMeeting.recordingExpiresAt} IS NOT NULL AND ${classSessionMeeting.recordingExpiresAt} <= ${nowMs}))`;
+}
+
+/**
+ * Sinh patch SQL nguyên tử cho các cột recording khi thay thế zoomMeetingId:
+ * - Nếu bản ghi ĐÃ có video R2 còn hạn (kể cả vừa được cron commit sát thời điểm update):
+ *   bảo toàn 100% toàn bộ trạng thái recording R2/Trash/Reup/UUID/Partial/Error.
+ * - Nếu CHƯA có video R2 còn hạn (null hoặc đã hết hạn):
+ *   đóng TD-25 — reset toàn bộ bộ đếm/lease/backoff reup, UUID, partial, error
+ *   và Trash fields (trừ trường hợp status = 'trashed'); giữ nguyên
+ *   recordingStorageKey (nếu đã hết hạn) để cron/sync dọn object trên R2.
+ *
+ * Tuyệt đối KHÔNG đưa các cột recordingStorageKey, recordingSizeBytes,
+ * recordingMimeType, recordingUploadedAt, recordingExpiresAt, recordingUrl,
+ * recordingPassword vào patch.
+ */
+function buildMeetingReplacementRecordingPatch(nowMs: number) {
+	const hasLiveR2 = liveR2RecordingSql(nowMs);
+	return {
+		recordingStatus: sql`CASE
+			WHEN ${hasLiveR2} THEN ${classSessionMeeting.recordingStatus}
+			WHEN ${classSessionMeeting.recordingUrl} != '' THEN 'ready'
+			ELSE 'pending'
+		END`,
+		recordingZoomTrashStatus: sql`CASE
+			WHEN ${classSessionMeeting.recordingZoomTrashStatus} = 'trashed' THEN 'trashed'
+			ELSE 'none'
+		END`,
+		recordingZoomTrashAttempts: sql`CASE
+			WHEN ${classSessionMeeting.recordingZoomTrashStatus} = 'trashed'
+				THEN ${classSessionMeeting.recordingZoomTrashAttempts}
+			ELSE 0
+		END`,
+		recordingZoomTrashNextRetryAt: null,
+		recordingReupAttempts: sql`CASE
+			WHEN ${hasLiveR2} THEN ${classSessionMeeting.recordingReupAttempts}
+			ELSE 0
+		END`,
+		recordingNextRetryAt: sql`CASE
+			WHEN ${hasLiveR2} THEN ${classSessionMeeting.recordingNextRetryAt}
+			ELSE NULL
+		END`,
+		recordingReupLeaseUntil: sql`CASE
+			WHEN ${hasLiveR2} THEN ${classSessionMeeting.recordingReupLeaseUntil}
+			ELSE NULL
+		END`,
+		recordingZoomMeetingUuid: sql`CASE
+			WHEN ${hasLiveR2} THEN ${classSessionMeeting.recordingZoomMeetingUuid}
+			ELSE NULL
+		END`,
+		recordingPartial: sql`CASE
+			WHEN ${hasLiveR2} THEN ${classSessionMeeting.recordingPartial}
+			ELSE 0
+		END`,
+		recordingError: sql`CASE
+			WHEN ${hasLiveR2} THEN ${classSessionMeeting.recordingError}
+			ELSE NULL
+		END`,
+	};
 }
 
 function normalizeTrashStatus(
@@ -835,11 +898,9 @@ export async function ensureSessionMeeting(
 		endMs: windowMs.endMs,
 	});
 	const { joinUrl, meetingId, zoomAccountId, warning, client } = created;
+	const nowMs = (deps.now ? deps.now() : new Date()).getTime();
 
-	const saveClaimedMeeting = async (
-		winnerId: string,
-		winnerHasRecording: boolean,
-	) =>
+	const saveClaimedMeeting = async (winnerId: string) =>
 		deps.db
 			.update(classSessionMeeting)
 			.set({
@@ -848,10 +909,7 @@ export async function ensureSessionMeeting(
 				zoomAccountId,
 				scheduledStartMs: windowMs.startMs,
 				scheduledEndMs: windowMs.endMs,
-				recordingStatus: winnerHasRecording ? "ready" : "pending",
-				recordingZoomTrashStatus: sql`CASE WHEN ${classSessionMeeting.recordingZoomTrashStatus} = 'trashed' THEN 'trashed' ELSE 'none' END`,
-				recordingZoomTrashAttempts: sql`CASE WHEN ${classSessionMeeting.recordingZoomTrashStatus} = 'trashed' THEN ${classSessionMeeting.recordingZoomTrashAttempts} ELSE 0 END`,
-				recordingZoomTrashNextRetryAt: null,
+				...buildMeetingReplacementRecordingPatch(nowMs),
 			})
 			.where(
 				and(
@@ -908,27 +966,8 @@ export async function ensureSessionMeeting(
 			};
 		};
 
-	const now = deps.now ? deps.now() : new Date();
-	const hasActiveRecording = (row: {
-		recordingUrl: string;
-		recordingStorageKey: string | null;
-		recordingExpiresAt: Date | null;
-	}) =>
-		Boolean(
-			row.recordingUrl ||
-				(row.recordingStorageKey &&
-					!isStorageExpired(
-						row.recordingStorageKey,
-						row.recordingExpiresAt,
-						now,
-					)),
-		);
-
 	if (existing) {
-		const claimed = await saveClaimedMeeting(
-			existing.id,
-			hasActiveRecording(existing),
-		);
+		const claimed = await saveClaimedMeeting(existing.id);
 		if (claimed.length === 0) {
 			return cleanupAndReturnWinner();
 		}
@@ -964,10 +1003,7 @@ export async function ensureSessionMeeting(
 				throw err;
 			}
 			if (!winner.joinUrl) {
-				const claimed = await saveClaimedMeeting(
-					winner.id,
-					hasActiveRecording(winner),
-				);
+				const claimed = await saveClaimedMeeting(winner.id);
 				if (claimed.length === 0) {
 					return cleanupAndReturnWinner();
 				}
@@ -986,6 +1022,255 @@ export async function ensureSessionMeeting(
 	);
 
 	return { joinUrl, zoomMeetingId: meetingId, warning };
+}
+
+/**
+ * Tạo phòng Zoom thủ công khẩn cấp:
+ * - Pre-gate `assertZoomConfiguredForCreate` trước khi force-end.
+ * - Pha 1 force-end toàn bộ phòng live across pool.
+ * - Pha 2 tạo phòng mới ngay giờ hiện tại VN (`Asia/Ho_Chi_Minh`), mặc định 90 phút.
+ * - Không ghi DB lên `class_session_meeting`, `class_session`, hay `lesson`.
+ * - Không gọi `DELETE /meetings/{id}`.
+ */
+export async function forceCreateManualZoomMeeting(
+	deps: ZoomServiceDeps,
+	input: {
+		orgId: string;
+		actorUserId?: string;
+		topic?: string;
+		durMinutes?: number;
+	},
+): Promise<ZoomManualResetResponse> {
+	await assertZoomConfiguredForCreate(deps);
+
+	const endRes = await forceEndLiveMeetingsAcrossPool(deps, {
+		orgId: input.orgId,
+		monotonicNow: deps.monotonicNow,
+	});
+
+	const now = deps.now ? deps.now() : new Date();
+	const dateISO = vietnamTodayISO(now);
+	const time = formatVietnamTimeHHMM(now);
+	const [, mm = "01", dd = "01"] = dateISO.split("-");
+	const durMinutes = input.durMinutes ?? ZOOM_MANUAL_DEFAULT_DURATION;
+	const defaultTopic = `Phòng học Zoom thủ công — ${dd}/${mm} ${time}`;
+	const trimmedTopic = input.topic?.trim();
+	const topic = trimmedTopic
+		? trimmedTopic.slice(0, ZOOM_MANUAL_TOPIC_MAX)
+		: defaultTopic;
+	const startMs = now.getTime();
+	const endMs = startMs + durMinutes * 60_000;
+
+	const created = await createMeetingWithPool(deps, {
+		meetingInput: {
+			topic,
+			agenda: `Phòng học Zoom tạo thủ công lúc ${time} ngày ${dd}/${mm}`,
+			dateISO,
+			time,
+			durMinutes,
+		},
+		startMs,
+		endMs,
+	});
+
+	const warnings = [
+		...endRes.warnings,
+		...(created.warning ? [created.warning] : []),
+	];
+	const warning = warnings.length > 0 ? warnings.join(" ") : null;
+
+	console.info("[zoom] manual reset completed", {
+		orgId: input.orgId,
+		userId: input.actorUserId ?? null,
+		entryPoint: "manual-reset",
+		endedMeetingsCount: endRes.endedMeetingsCount,
+		scopeMissing: endRes.scopeMissing,
+		failedAccountCount: endRes.failedAccountCount,
+	});
+
+	return {
+		joinUrl: created.joinUrl,
+		zoomMeetingId: created.meetingId,
+		topic,
+		endedMeetingsCount: endRes.endedMeetingsCount,
+		warning,
+		...(warnings.length > 0 ? { warnings } : {}),
+		...(endRes.scopeMissing ? { scopeMissing: true } : {}),
+	};
+}
+
+/**
+ * Force-end toàn bộ phòng live và tạo lại Zoom mới cho một buổi học cụ thể:
+ * - Chặn 404 khi buổi không tồn tại và 409 khi `cancelled`/`holiday` trước khi chạm Zoom API.
+ * - Pre-gate `assertZoomConfiguredForCreate`.
+ * - Không gọi `DELETE /meetings/{id}` (tránh mất cloud recording).
+ * - Cập nhật nguyên tử `class_session_meeting` (bảo toàn 100% R2 còn hạn + đóng TD-25)
+ *   và mirror `joinUrl` mới vào `class_session.zoom` / `lesson.zoom`.
+ */
+export async function forceResetSessionZoomMeeting(
+	deps: ZoomServiceDeps,
+	input: {
+		orgId: string;
+		classId: string;
+		dateISO: string;
+		actorUserId?: string;
+	},
+): Promise<ZoomManualResetResponse> {
+	const timing = await resolveOccurrenceTiming(
+		deps.db,
+		input.orgId,
+		input.classId,
+		input.dateISO,
+	);
+	if (!timing) {
+		throw new ZoomIntegrationError(
+			ZOOM_ERROR_CODES.API_ERROR,
+			"Không tìm thấy buổi học để tạo lại Zoom.",
+			404,
+		);
+	}
+	if (timing.isCancelledOrHoliday) {
+		throw new ZoomIntegrationError(
+			ZOOM_ERROR_CODES.API_ERROR,
+			"Không thể tạo lại Zoom cho buổi đã hủy hoặc nghỉ lễ.",
+			409,
+		);
+	}
+
+	await assertZoomConfiguredForCreate(deps);
+
+	const [existing] = await deps.db
+		.select()
+		.from(classSessionMeeting)
+		.where(
+			and(
+				eq(classSessionMeeting.orgId, input.orgId),
+				eq(classSessionMeeting.classId, input.classId),
+				eq(classSessionMeeting.date, input.dateISO),
+			),
+		)
+		.limit(1);
+
+	const endRes = await forceEndLiveMeetingsAcrossPool(deps, {
+		orgId: input.orgId,
+		targetMeeting: existing?.zoomMeetingId
+			? {
+					zoomMeetingId: existing.zoomMeetingId,
+					zoomAccountId: existing.zoomAccountId,
+				}
+			: null,
+		monotonicNow: deps.monotonicNow,
+	});
+
+	const windowMs = computeScheduledWindowMs(
+		input.dateISO,
+		timing.time,
+		timing.dur,
+	);
+	const topic = buildMeetingTopic(timing.className, timing.topic);
+	const created = await createMeetingWithPool(deps, {
+		meetingInput: {
+			topic,
+			agenda: buildMeetingAgenda(timing.className, input.dateISO, timing.time),
+			dateISO: input.dateISO,
+			time: timing.time,
+			durMinutes: timing.dur,
+		},
+		startMs: windowMs.startMs,
+		endMs: windowMs.endMs,
+		excludeMeetingRowId: existing?.id,
+	});
+
+	const nowMs = (deps.now ? deps.now() : new Date()).getTime();
+	const updateRowAtomic = async (rowId: string) => {
+		await deps.db
+			.update(classSessionMeeting)
+			.set({
+				joinUrl: created.joinUrl,
+				zoomMeetingId: created.meetingId,
+				zoomAccountId: created.zoomAccountId,
+				scheduledStartMs: windowMs.startMs,
+				scheduledEndMs: windowMs.endMs,
+				...buildMeetingReplacementRecordingPatch(nowMs),
+			})
+			.where(
+				and(
+					eq(classSessionMeeting.id, rowId),
+					eq(classSessionMeeting.orgId, input.orgId),
+				),
+			);
+	};
+
+	if (existing) {
+		await updateRowAtomic(existing.id);
+	} else {
+		try {
+			await deps.db.insert(classSessionMeeting).values({
+				id: crypto.randomUUID(),
+				orgId: input.orgId,
+				classId: input.classId,
+				date: input.dateISO,
+				joinUrl: created.joinUrl,
+				zoomMeetingId: created.meetingId,
+				zoomAccountId: created.zoomAccountId,
+				scheduledStartMs: windowMs.startMs,
+				scheduledEndMs: windowMs.endMs,
+				recordingUrl: "",
+				recordingStatus: "pending",
+			});
+		} catch (err) {
+			const [raced] = await deps.db
+				.select({ id: classSessionMeeting.id })
+				.from(classSessionMeeting)
+				.where(
+					and(
+						eq(classSessionMeeting.orgId, input.orgId),
+						eq(classSessionMeeting.classId, input.classId),
+						eq(classSessionMeeting.date, input.dateISO),
+					),
+				)
+				.limit(1);
+			if (!raced) {
+				throw err;
+			}
+			await updateRowAtomic(raced.id);
+		}
+	}
+
+	await mirrorJoinUrlToSessionRows(
+		deps.db,
+		input.orgId,
+		input.classId,
+		input.dateISO,
+		created.joinUrl,
+	);
+
+	const warnings = [
+		...endRes.warnings,
+		...(created.warning ? [created.warning] : []),
+	];
+	const warning = warnings.length > 0 ? warnings.join(" ") : null;
+
+	console.info("[zoom] session reset completed", {
+		orgId: input.orgId,
+		userId: input.actorUserId ?? null,
+		entryPoint: "session-reset",
+		classId: input.classId,
+		dateISO: input.dateISO,
+		endedMeetingsCount: endRes.endedMeetingsCount,
+		scopeMissing: endRes.scopeMissing,
+		failedAccountCount: endRes.failedAccountCount,
+	});
+
+	return {
+		joinUrl: created.joinUrl,
+		zoomMeetingId: created.meetingId,
+		topic,
+		endedMeetingsCount: endRes.endedMeetingsCount,
+		warning,
+		...(warnings.length > 0 ? { warnings } : {}),
+		...(endRes.scopeMissing ? { scopeMissing: true } : {}),
+	};
 }
 
 function isDailyQuotaError(err: unknown): boolean {

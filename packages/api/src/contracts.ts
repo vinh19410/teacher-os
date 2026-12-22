@@ -8609,6 +8609,63 @@ export type SessionZoomCreateResponse = z.infer<
 	typeof sessionZoomCreateResponseSchema
 >;
 
+export const ZOOM_MANUAL_TOPIC_MAX = 120;
+export const ZOOM_MANUAL_DURATION_MIN = 15;
+export const ZOOM_MANUAL_DURATION_MAX = 240;
+export const ZOOM_MANUAL_DEFAULT_DURATION = 90;
+
+export const zoomManualResetRequestSchema = z
+	.object({
+		topic: z
+			.string()
+			.refine((val) => !/[\r\n\0]/.test(val), {
+				message: "Tiêu đề phòng Zoom không được chứa ký tự xuống dòng",
+			})
+			.trim()
+			.min(1, "Tiêu đề phòng Zoom không được để trống")
+			.max(
+				ZOOM_MANUAL_TOPIC_MAX,
+				`Tiêu đề phòng Zoom tối đa ${ZOOM_MANUAL_TOPIC_MAX} ký tự`,
+			)
+			.optional(),
+		durMinutes: z
+			.number()
+			.int("Thời lượng phải là số nguyên phút")
+			.min(
+				ZOOM_MANUAL_DURATION_MIN,
+				`Thời lượng tối thiểu ${ZOOM_MANUAL_DURATION_MIN} phút`,
+			)
+			.max(
+				ZOOM_MANUAL_DURATION_MAX,
+				`Thời lượng tối đa ${ZOOM_MANUAL_DURATION_MAX} phút`,
+			)
+			.optional(),
+	})
+	.strict();
+export type ZoomManualResetRequest = z.infer<
+	typeof zoomManualResetRequestSchema
+>;
+
+export const sessionZoomResetRequestSchema = z.object({}).strict();
+export type SessionZoomResetRequest = z.infer<
+	typeof sessionZoomResetRequestSchema
+>;
+
+export const zoomManualResetResponseSchema = z
+	.object({
+		joinUrl: z.string(),
+		zoomMeetingId: z.string().nullable(),
+		topic: z.string().nullable().optional(),
+		endedMeetingsCount: z.number().int().nonnegative(),
+		warning: z.string().nullable(),
+		warnings: z.array(z.string()).optional(),
+		scopeMissing: z.boolean().optional(),
+	})
+	.strict();
+export type ZoomManualResetResponse = z.infer<
+	typeof zoomManualResetResponseSchema
+>;
+
 export const classZoomBulkCreateResponseSchema = z.object({
 	created: z.number().int().nonnegative(),
 	skipped: z.number().int().nonnegative(),

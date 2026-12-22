@@ -477,3 +477,30 @@ export function canManageWeeklyReports(
 export function canReadWeeklyReports(role: string | null | undefined): boolean {
 	return typeof role === "string" && WEEKLY_REPORT_READ_ROLE_MAP[role] === true;
 }
+
+/**
+ * Vai trò được force-end toàn bộ meeting Zoom đang chạy và tạo lại phòng mới
+ * (tác động phá hủy live session toàn pool Zoom Pro của tổ chức).
+ * Allowlist độc lập, fail-closed: chỉ `teacher`, `owner`, `admin`,
+ * `class_teacher`; `ta`, `student`, `null`, `undefined`, `""` và mọi giá trị
+ * lạ đều bị chặn (`false`).
+ */
+export const ZOOM_MANAGE_ROLES = [
+	"teacher",
+	"owner",
+	"admin",
+	"class_teacher",
+] as const;
+
+const ZOOM_MANAGE_ROLE_MAP: Record<string, true> = {
+	teacher: true,
+	owner: true,
+	admin: true,
+	class_teacher: true,
+};
+
+export function canManageZoomMeetings(
+	role: string | null | undefined,
+): boolean {
+	return typeof role === "string" && ZOOM_MANAGE_ROLE_MAP[role] === true;
+}

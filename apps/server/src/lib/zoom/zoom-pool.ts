@@ -1,6 +1,19 @@
 import { ZOOM_ERROR_CODES } from "@teacher-os/api/contracts";
+import { addDaysISO, vietnamTodayISO } from "@teacher-os/api/vietnam-date";
 import { classSessionMeeting, zoomAccount } from "@teacher-os/db/schema/index";
-import { and, eq, gt, isNotNull, lt } from "drizzle-orm";
+import {
+	and,
+	eq,
+	gt,
+	gte,
+	isNotNull,
+	isNull,
+	lt,
+	lte,
+	ne,
+	or,
+	sql,
+} from "drizzle-orm";
 import type { Db } from "../../app";
 import { decryptZoomSecret } from "./credentials-crypto";
 import {
@@ -29,6 +42,43 @@ export const ZOOM_OVERLAP_BUFFER_MS = 15 * 60_000;
 export const ZOOM_BURST_COOLDOWN_MS = 5 * 60_000;
 export const ZOOM_AUTH_COOLDOWN_MS = 30 * 60_000;
 export const ZOOM_TRANSIENT_COOLDOWN_MS = 2 * 60_000;
+
+export const FORCE_END_FALLBACK_WINDOW_MS = 4 * 60 * 60 * 1000;
+export const FORCE_END_WALL_CLOCK_BUDGET_MS = 20_000;
+export const FORCE_END_CONCURRENCY = 4;
+export const MAX_DB_FALLBACK_END_PER_ACCOUNT = 15;
+export const MAX_END_CALLS_TOTAL = 25;
+
+export const ZOOM_MISSING_LIVE_SCOPES_WARNING =
+	"Không quét được đầy đủ phòng Zoom đang diễn ra do ứng dụng Zoom chưa bật quyền meeting:read:list_meetings:admin và meeting:update:status:admin. Hệ thống đã thử kết thúc các phòng dự kiến trong khung ±4 giờ và vẫn tạo phòng mới.";
+
+const FORCE_END_PARTIAL_FAILURE_WARNING =
+	"Không thể kiểm tra hoặc đóng phòng đang chạy trên một số tài khoản Zoom. Hệ thống đã tiếp tục tạo phòng mới.";
+const FORCE_END_BUDGET_WARNING =
+	"Đã vượt thời gian chờ đóng phòng cũ trên một số tài khoản Zoom; hệ thống đã tiếp tục tạo phòng mới.";
+const FORCE_END_CAP_WARNING =
+	"Đã đạt giới hạn số lượng phòng Zoom đóng tự động trong một lần thao tác; hệ thống đã tiếp tục tạo phòng mới.";
+
+export interface ForceEndTargetMeeting {
+	zoomMeetingId: string;
+	zoomAccountId: string | null;
+}
+
+export interface ForceEndLiveMeetingsInput {
+	orgId: string;
+	targetMeeting?: ForceEndTargetMeeting | null;
+	monotonicNow?: () => number;
+}
+
+export interface ForceEndLiveMeetingsResult {
+	endedMeetingsCount: number;
+	scopeMissing: boolean;
+	warnings: string[];
+	/** Số tài khoản/nguồn đã xử lý thành công hoặc qua fallback. */
+	accountsScanned: number;
+	/** Số tài khoản gặp lỗi tạm thời/decrypt/timeout ở Pha 1 (không làm fail toàn cục). */
+	failedAccountCount: number;
+}
 
 export function nextUtcMidnightMs(nowMs: number): number {
 	const d = new Date(nowMs);
@@ -185,6 +235,7 @@ export async function createMeetingWithPool(
 		meetingInput: ZoomMeetingInput;
 		startMs: number | null;
 		endMs: number | null;
+		excludeMeetingRowId?: string;
 	},
 ): Promise<CreateMeetingWithPoolResult> {
 	if (deps.getZoomClient) {
@@ -232,21 +283,23 @@ export async function createMeetingWithPool(
 	if (input.startMs !== null && input.endMs !== null) {
 		const windowStart = input.startMs - ZOOM_OVERLAP_BUFFER_MS;
 		const windowEnd = input.endMs + ZOOM_OVERLAP_BUFFER_MS;
+		const conditions = [
+			isNotNull(classSessionMeeting.zoomMeetingId),
+			isNotNull(classSessionMeeting.zoomAccountId),
+			isNotNull(classSessionMeeting.scheduledStartMs),
+			isNotNull(classSessionMeeting.scheduledEndMs),
+			lt(classSessionMeeting.scheduledStartMs, windowEnd),
+			gt(classSessionMeeting.scheduledEndMs, windowStart),
+		];
+		if (input.excludeMeetingRowId) {
+			conditions.push(ne(classSessionMeeting.id, input.excludeMeetingRowId));
+		}
 		const overlappingRows = await deps.db
 			.select({
 				zoomAccountId: classSessionMeeting.zoomAccountId,
 			})
 			.from(classSessionMeeting)
-			.where(
-				and(
-					isNotNull(classSessionMeeting.zoomMeetingId),
-					isNotNull(classSessionMeeting.zoomAccountId),
-					isNotNull(classSessionMeeting.scheduledStartMs),
-					isNotNull(classSessionMeeting.scheduledEndMs),
-					lt(classSessionMeeting.scheduledStartMs, windowEnd),
-					gt(classSessionMeeting.scheduledEndMs, windowStart),
-				),
-			);
+			.where(and(...conditions));
 		for (const row of overlappingRows) {
 			if (!row.zoomAccountId) continue;
 			overlapCountByAccount.set(
@@ -433,4 +486,343 @@ export async function resolveZoomClientForMeeting(
 		return createZoomClient(deps.zoom, deps.fetchFn);
 	}
 	return null;
+}
+
+interface ForceEndSource {
+	key: string;
+	dbAccountId: string | null;
+	targetOnly?: boolean;
+	targetMeetingId?: string;
+	resolveClient: () => Promise<ZoomClient | null>;
+}
+
+async function queryDbFallbackMeetingIds(
+	deps: ZoomPoolDeps,
+	orgId: string,
+	dbAccountId: string | null,
+): Promise<string[]> {
+	const nowMs = (deps.now ? deps.now() : new Date()).getTime();
+	const windowStart = nowMs - FORCE_END_FALLBACK_WINDOW_MS;
+	const windowEnd = nowMs + FORCE_END_FALLBACK_WINDOW_MS;
+	const todayVN = vietnamTodayISO(new Date(nowMs));
+	const yesterdayVN = addDaysISO(todayVN, -1);
+	const tomorrowVN = addDaysISO(todayVN, 1);
+
+	const accountFilter =
+		dbAccountId !== null
+			? eq(classSessionMeeting.zoomAccountId, dbAccountId)
+			: isNull(classSessionMeeting.zoomAccountId);
+
+	const fallbackRows = await deps.db
+		.select({
+			zoomMeetingId: classSessionMeeting.zoomMeetingId,
+		})
+		.from(classSessionMeeting)
+		.where(
+			and(
+				eq(classSessionMeeting.orgId, orgId),
+				isNotNull(classSessionMeeting.zoomMeetingId),
+				accountFilter,
+				or(
+					and(
+						isNotNull(classSessionMeeting.scheduledStartMs),
+						isNotNull(classSessionMeeting.scheduledEndMs),
+						lt(classSessionMeeting.scheduledStartMs, windowEnd),
+						gt(classSessionMeeting.scheduledEndMs, windowStart),
+					),
+					and(
+						isNull(classSessionMeeting.scheduledStartMs),
+						gte(classSessionMeeting.date, yesterdayVN),
+						lte(classSessionMeeting.date, tomorrowVN),
+					),
+				),
+			),
+		)
+		.orderBy(
+			sql`ABS(COALESCE(${classSessionMeeting.scheduledStartMs}, ${nowMs}) - ${nowMs})`,
+		)
+		.limit(MAX_DB_FALLBACK_END_PER_ACCOUNT);
+
+	return fallbackRows
+		.map((r) => (r.zoomMeetingId ?? "").trim())
+		.filter((id) => id.length > 0);
+}
+
+/**
+ * Pha 1 (Strict Barrier): quét và force-end toàn bộ meeting đang live trên tất cả
+ * nguồn Zoom `enabled = true` (hoặc env fallback / `getZoomClient` hook), cộng thêm
+ * `targetMeeting` nếu buổi học thuộc tài khoản đang tạm tắt hoặc legacy.
+ * - Không đánh cooldown tạo phòng khi lỗi ở Pha 1.
+ * - Khi `listLiveMeetings` ném `isScopeMissing === true`, fallback DB cô lập `orgId` +
+ *   tài khoản nguồn trong khung `±4h` (và nhánh legacy `scheduledStartMs IS NULL`).
+ * - Hoàn tất toàn bộ Pha 1 trước khi hàm trả về cho Pha 2 (`createMeetingWithPool`).
+ */
+export async function forceEndLiveMeetingsAcrossPool(
+	deps: ZoomPoolDeps,
+	input: ForceEndLiveMeetingsInput,
+): Promise<ForceEndLiveMeetingsResult> {
+	const monotonicNow = input.monotonicNow ?? Date.now;
+	const startedAt = monotonicNow();
+	const sources: ForceEndSource[] = [];
+	const targetMeetingId = input.targetMeeting?.zoomMeetingId?.trim() || "";
+	const targetAccountId = input.targetMeeting?.zoomAccountId ?? null;
+
+	if (deps.getZoomClient) {
+		const hookClient = deps.getZoomClient;
+		sources.push({
+			key: "__hook__",
+			dbAccountId: null,
+			...(targetMeetingId ? { targetMeetingId } : {}),
+			resolveClient: async () => hookClient(),
+		});
+	} else {
+		const allAccounts = await deps.db.select().from(zoomAccount);
+		if (allAccounts.length > 0) {
+			const enabledAccounts = allAccounts.filter((acc) => acc.enabled);
+			const masterSecret = deps.zoomCredentialsSecret?.trim() ?? "";
+			if (enabledAccounts.length > 0 && !masterSecret) {
+				throw new ZoomIntegrationError(
+					ZOOM_ERROR_CODES.INVALID_CONFIG,
+					"Thiếu khóa giải mã thông tin tài khoản Zoom trên máy chủ.",
+					503,
+				);
+			}
+			let targetMatchedPrimary = false;
+			for (const acc of enabledAccounts) {
+				const matchesTarget =
+					Boolean(targetMeetingId) && targetAccountId === acc.id;
+				if (matchesTarget) targetMatchedPrimary = true;
+				sources.push({
+					key: acc.id,
+					dbAccountId: acc.id,
+					...(matchesTarget ? { targetMeetingId } : {}),
+					resolveClient: async () => {
+						const clientSecret = await decryptZoomSecret(
+							acc.clientSecretEncrypted,
+							masterSecret,
+						);
+						return createZoomClient(
+							{
+								accountId: acc.accountId,
+								clientId: acc.clientId,
+								clientSecret,
+								hostUser: acc.hostUser,
+							},
+							deps.fetchFn,
+						);
+					},
+				});
+			}
+			if (targetMeetingId && !targetMatchedPrimary) {
+				sources.push({
+					key: targetAccountId ? `target:${targetAccountId}` : "target:__env__",
+					dbAccountId: targetAccountId,
+					targetOnly: true,
+					targetMeetingId,
+					resolveClient: () =>
+						resolveZoomClientForMeeting(deps, targetAccountId),
+				});
+			}
+		} else if (isZoomConfigured(deps.zoom)) {
+			sources.push({
+				key: "__env__",
+				dbAccountId: null,
+				...(targetMeetingId ? { targetMeetingId } : {}),
+				resolveClient: async () =>
+					createZoomClient(deps.zoom ?? {}, deps.fetchFn),
+			});
+		} else if (targetMeetingId) {
+			sources.push({
+				key: targetAccountId ? `target:${targetAccountId}` : "target:__env__",
+				dbAccountId: targetAccountId,
+				targetOnly: true,
+				targetMeetingId,
+				resolveClient: () => resolveZoomClientForMeeting(deps, targetAccountId),
+			});
+		}
+	}
+
+	const attemptedKeys = new Set<string>();
+	let endedMeetingsCount = 0;
+	let endCallsUsed = 0;
+	let accountsScanned = 0;
+	let failedAccountCount = 0;
+	let scopeMissing = false;
+	let sawPartialFailure = false;
+	let sawBudgetExceeded = false;
+	let sawEndLimitExceeded = false;
+
+	const isBudgetExceeded = () => {
+		if (monotonicNow() - startedAt >= FORCE_END_WALL_CLOCK_BUDGET_MS) {
+			sawBudgetExceeded = true;
+			return true;
+		}
+		return false;
+	};
+
+	const processSource = async (source: ForceEndSource): Promise<void> => {
+		if (isBudgetExceeded()) return;
+
+		let client: ZoomClient | null;
+		try {
+			client = await source.resolveClient();
+		} catch (err) {
+			failedAccountCount += 1;
+			sawPartialFailure = true;
+			console.warn("[zoom] force-end client resolve failed", {
+				zoomAccountId: source.dbAccountId,
+				errorCode:
+					err instanceof ZoomIntegrationError ? err.code : "CLIENT_ERROR",
+			});
+			return;
+		}
+		if (!client) {
+			return;
+		}
+
+		let candidates: string[] = [];
+		let usedDbFallback = false;
+
+		if (source.targetOnly) {
+			if (source.targetMeetingId) {
+				candidates = [source.targetMeetingId];
+			}
+		} else if (client.listLiveMeetings) {
+			try {
+				const live = await client.listLiveMeetings();
+				const ordered = new Set<string>();
+				if (source.targetMeetingId) {
+					ordered.add(source.targetMeetingId);
+				}
+				for (const item of live) {
+					const id = item.meetingId.trim();
+					if (id) ordered.add(id);
+				}
+				candidates = [...ordered];
+			} catch (err) {
+				if (
+					err instanceof ZoomIntegrationError &&
+					err.isScopeMissing === true
+				) {
+					scopeMissing = true;
+					usedDbFallback = true;
+					const ordered = new Set<string>();
+					if (source.targetMeetingId) {
+						ordered.add(source.targetMeetingId);
+					}
+					const dbIds = await queryDbFallbackMeetingIds(
+						deps,
+						input.orgId,
+						source.dbAccountId,
+					);
+					for (const id of dbIds) {
+						ordered.add(id);
+						if (ordered.size >= MAX_DB_FALLBACK_END_PER_ACCOUNT) break;
+					}
+					candidates = [...ordered].slice(0, MAX_DB_FALLBACK_END_PER_ACCOUNT);
+				} else {
+					failedAccountCount += 1;
+					sawPartialFailure = true;
+					console.warn("[zoom] force-end listLiveMeetings failed", {
+						zoomAccountId: source.dbAccountId,
+						errorCode:
+							err instanceof ZoomIntegrationError
+								? err.code
+								: "LIST_LIVE_ERROR",
+						upstreamStatus:
+							err instanceof ZoomIntegrationError
+								? err.upstreamStatus
+								: undefined,
+						zoomCode:
+							err instanceof ZoomIntegrationError ? err.zoomCode : undefined,
+					});
+					return;
+				}
+			}
+		} else if (source.targetMeetingId) {
+			candidates = [source.targetMeetingId];
+		}
+
+		accountsScanned += 1;
+
+		if (!client.endMeeting) {
+			return;
+		}
+
+		for (const meetingId of candidates) {
+			if (isBudgetExceeded()) break;
+			const dedupeKey = `${source.key}:${meetingId}`;
+			if (attemptedKeys.has(dedupeKey)) continue;
+			if (endCallsUsed >= MAX_END_CALLS_TOTAL) {
+				sawEndLimitExceeded = true;
+				break;
+			}
+			attemptedKeys.add(dedupeKey);
+			endCallsUsed += 1;
+			try {
+				const res = await client.endMeeting(meetingId);
+				if (res.ended) {
+					endedMeetingsCount += 1;
+				}
+			} catch (err) {
+				if (
+					err instanceof ZoomIntegrationError &&
+					err.isScopeMissing === true
+				) {
+					scopeMissing = true;
+					break;
+				}
+				sawPartialFailure = true;
+				console.warn("[zoom] force-end endMeeting failed", {
+					zoomAccountId: source.dbAccountId,
+					usedDbFallback,
+					errorCode:
+						err instanceof ZoomIntegrationError ? err.code : "END_ERROR",
+					upstreamStatus:
+						err instanceof ZoomIntegrationError
+							? err.upstreamStatus
+							: undefined,
+					zoomCode:
+						err instanceof ZoomIntegrationError ? err.zoomCode : undefined,
+				});
+			}
+		}
+	};
+
+	let nextIndex = 0;
+	const workerCount = Math.min(FORCE_END_CONCURRENCY, sources.length);
+	const workers = Array.from({ length: workerCount }, async () => {
+		while (true) {
+			const idx = nextIndex;
+			nextIndex += 1;
+			if (idx >= sources.length) break;
+			const source = sources[idx];
+			if (source) {
+				await processSource(source);
+			}
+		}
+	});
+	await Promise.all(workers);
+
+	const warnings: string[] = [];
+	if (scopeMissing) {
+		warnings.push(ZOOM_MISSING_LIVE_SCOPES_WARNING);
+	}
+	if (sawPartialFailure) {
+		warnings.push(FORCE_END_PARTIAL_FAILURE_WARNING);
+	}
+	if (sawBudgetExceeded) {
+		warnings.push(FORCE_END_BUDGET_WARNING);
+	}
+	if (sawEndLimitExceeded) {
+		warnings.push(FORCE_END_CAP_WARNING);
+	}
+
+	return {
+		endedMeetingsCount,
+		scopeMissing,
+		warnings,
+		accountsScanned,
+		failedAccountCount,
+	};
 }

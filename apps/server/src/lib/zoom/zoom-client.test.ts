@@ -4,6 +4,7 @@ import {
 	encodeZoomMeetingIdentifier,
 	type FetchFn,
 	isZoomConfigured,
+	ZOOM_LIST_LIVE_MAX_PAGES,
 	ZoomIntegrationError,
 	type ZoomMeetingInput,
 } from "./zoom-client";
@@ -1092,5 +1093,382 @@ describe("createZoomClient", () => {
 		).verifyAccount();
 		expect(oauthFailRes.ok).toBe(false);
 		expect(oauthFailRes.oauthOk).toBe(false);
+	});
+});
+
+describe("listLiveMeetings", () => {
+	beforeEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	it("gọi đúng URL type=live&page_size=300, phân trang next_page_token và dedupe meetingId", async () => {
+		const fn = mockFetch(
+			token(),
+			json({
+				next_page_token: "page-2",
+				meetings: [
+					{
+						id: 111,
+						uuid: "u-111",
+						topic: "  IELTS A  ",
+						start_time: "2026-12-22T12:00:00Z",
+					},
+					{ id: " 222 ", uuid: "u-222" },
+					{ id: "" },
+				],
+			}),
+			json({
+				next_page_token: "",
+				meetings: [
+					{ id: 111, uuid: "u-dup" },
+					{ id: 333, topic: "IELTS B" },
+				],
+			}),
+		);
+
+		const res = await createZoomClient(
+			{ ...cfg(), hostUser: "teacher@example.com" },
+			fn,
+		).listLiveMeetings();
+
+		expect(res).toEqual([
+			{
+				meetingId: "111",
+				uuid: "u-111",
+				topic: "IELTS A",
+				startTime: "2026-12-22T12:00:00Z",
+			},
+			{ meetingId: "222", uuid: "u-222" },
+			{ meetingId: "333", topic: "IELTS B" },
+		]);
+		expect(String(fn.mock.calls[1]?.[0])).toBe(
+			"https://api.zoom.us/v2/users/teacher%40example.com/meetings?type=live&page_size=300",
+		);
+		expect(String(fn.mock.calls[2]?.[0])).toBe(
+			"https://api.zoom.us/v2/users/teacher%40example.com/meetings?type=live&page_size=300&next_page_token=page-2",
+		);
+	});
+
+	it("dừng ở ZOOM_LIST_LIVE_MAX_PAGES = 3 và chống lặp next_page_token", async () => {
+		expect(ZOOM_LIST_LIVE_MAX_PAGES).toBe(3);
+		const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+		const maxFn = mockFetch(
+			token(),
+			json({ next_page_token: "t1", meetings: [{ id: 1 }] }),
+			json({ next_page_token: "t2", meetings: [{ id: 2 }] }),
+			json({ next_page_token: "t3", meetings: [{ id: 3 }] }),
+		);
+		const maxRes = await createZoomClient(cfg(), maxFn).listLiveMeetings();
+		expect(maxRes.map((m) => m.meetingId)).toEqual(["1", "2", "3"]);
+		expect(maxFn).toHaveBeenCalledTimes(4);
+		expect(warnSpy).toHaveBeenCalledWith(
+			"[zoom] listLiveMeetings truncated at max pages",
+			{ maxPages: 3 },
+		);
+
+		const loopFn = mockFetch(
+			token(),
+			json({ next_page_token: "same", meetings: [{ id: 10 }] }),
+			json({ next_page_token: "same", meetings: [{ id: 11 }] }),
+		);
+		const loopRes = await createZoomClient(cfg(), loopFn).listLiveMeetings();
+		expect(loopRes.map((m) => m.meetingId)).toEqual(["10", "11"]);
+		expect(loopFn).toHaveBeenCalledTimes(3);
+	});
+
+	it("map 404/1001 → INVALID_CONFIG, hostUser sai → 503 INVALID_CONFIG và timeout → 504", async () => {
+		const notFoundFn = mockFetch(
+			token(),
+			json({ code: 1001, message: "User does not exist" }, 404),
+		);
+		await expect(
+			createZoomClient(
+				{ ...cfg(), hostUser: "ghost@example.com" },
+				notFoundFn,
+			).listLiveMeetings(),
+		).rejects.toMatchObject({
+			code: "ZOOM_INVALID_CONFIG",
+			status: 502,
+			upstreamStatus: 404,
+			zoomCode: 1001,
+		});
+
+		await expect(
+			createZoomClient(
+				{ ...cfg(), hostUser: "Ten Hien Thi" },
+				mockFetch(),
+			).listLiveMeetings(),
+		).rejects.toMatchObject({
+			code: "ZOOM_INVALID_CONFIG",
+			status: 503,
+		});
+
+		const slowFn = vi.fn<FetchFn>((_input, init) => {
+			if (String(_input).includes("/oauth/token")) {
+				return Promise.resolve(token());
+			}
+			return new Promise<Response>((_resolve, reject) => {
+				init?.signal?.addEventListener("abort", () => {
+					reject(new DOMException("Aborted", "AbortError"));
+				});
+			});
+		});
+		await expect(
+			createZoomClient(cfg(), slowFn, { apiTimeoutMs: 25 }).listLiveMeetings(),
+		).rejects.toMatchObject({
+			code: "ZOOM_API_ERROR",
+			status: 504,
+		});
+	});
+
+	it("gắn isScopeMissing: true (không isAuthError) cho 400/4711 (sau refresh cache 1 lần), 403/104 và 403 scope message", async () => {
+		// 1. 400/4711 khi token từ cache: refresh 1 lần trong cooldown 60s rồi vẫn 4711
+		const acc = cfg();
+		const fn4711 = mockFetch(
+			token("tok-old"),
+			created(),
+			json(
+				{
+					code: 4711,
+					message: "Invalid access token, does not contain scopes",
+				},
+				400,
+			),
+			token("tok-new"),
+			json(
+				{
+					code: 4711,
+					message: "Invalid access token, does not contain scopes",
+				},
+				400,
+			),
+		);
+		const client4711 = createZoomClient(acc, fn4711);
+		await client4711.createMeeting(input);
+		try {
+			await client4711.listLiveMeetings();
+			expect.unreachable();
+		} catch (err) {
+			expect(err).toBeInstanceOf(ZoomIntegrationError);
+			const ze = err as ZoomIntegrationError;
+			expect(ze.upstreamStatus).toBe(400);
+			expect(ze.zoomCode).toBe(4711);
+			expect(ze.isScopeMissing).toBe(true);
+			expect(ze.isAuthError).toBeFalsy();
+		}
+		// token + create + listLive(4711) + refresh token + retry listLive(4711)
+		expect(fn4711).toHaveBeenCalledTimes(5);
+
+		// 2. 403/104
+		try {
+			await createZoomClient(
+				cfg(),
+				mockFetch(
+					token(),
+					json({ code: 104, message: "Invalid access token" }, 403),
+				),
+			).listLiveMeetings();
+			expect.unreachable();
+		} catch (err) {
+			const ze = err as ZoomIntegrationError;
+			expect(ze.isScopeMissing).toBe(true);
+			expect(ze.isAuthError).toBeFalsy();
+		}
+
+		// 3. 403 scope message không kèm code 4711
+		try {
+			await createZoomClient(
+				cfg(),
+				mockFetch(
+					token(),
+					json(
+						{
+							message:
+								"Access token does not contain scopes: meeting:read:list_meetings:admin",
+						},
+						403,
+					),
+				),
+			).listLiveMeetings();
+			expect.unreachable();
+		} catch (err) {
+			const ze = err as ZoomIntegrationError;
+			expect(ze.isScopeMissing).toBe(true);
+			expect(ze.isAuthError).toBeFalsy();
+		}
+	});
+});
+
+describe("endMeeting", () => {
+	beforeEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	it("gọi PUT /meetings/{id}/status body {action:'end'}, double-encode UUID chứa '/', trả ended: true cho 204/200", async () => {
+		const fn = mockFetch(
+			token(),
+			new Response(null, { status: 204 }),
+			json({}, 200),
+		);
+		const client = createZoomClient(cfg(), fn);
+
+		expect(await client.endMeeting("123456")).toEqual({ ended: true });
+		expect(String(fn.mock.calls[1]?.[0])).toBe(
+			"https://api.zoom.us/v2/meetings/123456/status",
+		);
+		expect((fn.mock.calls[1]?.[1] as RequestInit | undefined)?.method).toBe(
+			"PUT",
+		);
+		expect(bodyOf(fn, 1)).toEqual({ action: "end" });
+
+		const uuid = "/abc/def==";
+		expect(await client.endMeeting(uuid)).toEqual({ ended: true });
+		expect(String(fn.mock.calls[2]?.[0])).toBe(
+			`https://api.zoom.us/v2/meetings/${encodeZoomMeetingIdentifier(uuid)}/status`,
+		);
+		expect(String(fn.mock.calls[2]?.[0])).toContain("%252F");
+	});
+
+	it("trả ended: false không gọi fetch khi meetingId rỗng hoặc toàn khoảng trắng", async () => {
+		const fn = mockFetch();
+		const client = createZoomClient(cfg(), fn);
+		expect(await client.endMeeting("")).toEqual({ ended: false });
+		expect(await client.endMeeting("   ")).toEqual({ ended: false });
+		expect(fn).not.toHaveBeenCalled();
+	});
+
+	it("xử lý idempotent ended: false cho 404, 3001, 400 + 3000|3018 hoặc message not live", async () => {
+		const cases: Response[] = [
+			json({ message: "Not found" }, 404),
+			json({ code: 3001, message: "Meeting does not exist" }, 404),
+			json({ code: 3000, message: "Meeting cannot be ended" }, 400),
+			json({ code: 3001, message: "Meeting does not exist" }, 400),
+			json({ code: 3018, message: "Meeting is not live" }, 400),
+			json({ message: "Meeting is not live right now" }, 400),
+		];
+		const fn = mockFetch(token(), ...cases);
+		const client = createZoomClient(cfg(), fn);
+		for (let i = 0; i < cases.length; i += 1) {
+			expect(await client.endMeeting(`m-${i}`)).toEqual({ ended: false });
+		}
+	});
+
+	it("KHÔNG nuốt 400/4711, 403, 401, 429, 5xx và timeout 504", async () => {
+		// 400/4711 -> isScopeMissing: true, NOT isAuthError
+		await expect(
+			createZoomClient(
+				cfg(),
+				mockFetch(
+					token(),
+					json({ code: 4711, message: "does not contain scopes" }, 400),
+				),
+			).endMeeting("m-1"),
+		).rejects.toMatchObject({
+			upstreamStatus: 400,
+			zoomCode: 4711,
+			isScopeMissing: true,
+		});
+
+		try {
+			await createZoomClient(
+				cfg(),
+				mockFetch(
+					token(),
+					json({ code: 4711, message: "does not contain scopes" }, 400),
+				),
+			).endMeeting("m-1b");
+			expect.unreachable();
+		} catch (err) {
+			expect((err as ZoomIntegrationError).isAuthError).toBeFalsy();
+		}
+
+		// 403 scope missing
+		await expect(
+			createZoomClient(
+				cfg(),
+				mockFetch(token(), json({ code: 104, message: "Missing scope" }, 403)),
+			).endMeeting("m-2"),
+		).rejects.toMatchObject({
+			upstreamStatus: 403,
+			isScopeMissing: true,
+		});
+
+		// 403 generic
+		await expect(
+			createZoomClient(
+				cfg(),
+				mockFetch(token(), json({ message: "Forbidden" }, 403)),
+			).endMeeting("m-2b"),
+		).rejects.toMatchObject({
+			code: "ZOOM_API_ERROR",
+			upstreamStatus: 403,
+		});
+
+		// 401 after retry -> isAuthError: true
+		await expect(
+			createZoomClient(
+				cfg(),
+				mockFetch(
+					token("t1"),
+					json({ message: "Invalid token" }, 401),
+					token("t2"),
+					json({ message: "Invalid token" }, 401),
+				),
+			).endMeeting("m-3"),
+		).rejects.toMatchObject({
+			code: "ZOOM_API_ERROR",
+			upstreamStatus: 401,
+			isAuthError: true,
+		});
+
+		// 429
+		await expect(
+			createZoomClient(
+				cfg(),
+				mockFetch(token(), json({ message: "Too many requests" }, 429)),
+			).endMeeting("m-4"),
+		).rejects.toMatchObject({
+			code: "ZOOM_RATE_LIMITED",
+			status: 429,
+		});
+
+		// 500 & 503
+		await expect(
+			createZoomClient(
+				cfg(),
+				mockFetch(token(), json({ message: "Server error" }, 500)),
+			).endMeeting("m-5"),
+		).rejects.toMatchObject({
+			code: "ZOOM_API_ERROR",
+			upstreamStatus: 500,
+		});
+		await expect(
+			createZoomClient(
+				cfg(),
+				mockFetch(token(), json({ message: "Unavailable" }, 503)),
+			).endMeeting("m-5b"),
+		).rejects.toMatchObject({
+			code: "ZOOM_API_ERROR",
+			upstreamStatus: 503,
+		});
+
+		// Timeout -> 504
+		const slowFn = vi.fn<FetchFn>((_input, init) => {
+			if (String(_input).includes("/oauth/token")) {
+				return Promise.resolve(token());
+			}
+			return new Promise<Response>((_resolve, reject) => {
+				init?.signal?.addEventListener("abort", () => {
+					reject(new DOMException("Aborted", "AbortError"));
+				});
+			});
+		});
+		await expect(
+			createZoomClient(cfg(), slowFn, { apiTimeoutMs: 25 }).endMeeting("m-6"),
+		).rejects.toMatchObject({
+			code: "ZOOM_API_ERROR",
+			status: 504,
+		});
 	});
 });
