@@ -200,6 +200,48 @@ describe("questionChoiceRows — suy luận pills theo type + bank", () => {
 		]);
 	});
 
+	it("headings với optionBank rỗng → fallback i..viii (8 mục)", () => {
+		const result = rows({ opts: null }, "headings", []);
+		expect(result.map((row) => row.value)).toEqual([
+			"i",
+			"ii",
+			"iii",
+			"iv",
+			"v",
+			"vi",
+			"vii",
+			"viii",
+		]);
+	});
+
+	it("features và sentend với optionBank rỗng → fallback A..H (8 mục)", () => {
+		expect(
+			rows({ opts: null }, "features", []).map((row) => row.value),
+		).toEqual(["A", "B", "C", "D", "E", "F", "G", "H"]);
+		expect(rows({ opts: null }, "sentend", []).map((row) => row.value)).toEqual(
+			["A", "B", "C", "D", "E", "F", "G", "H"],
+		);
+	});
+
+	it("headings với bank 12 mục → vẫn giữ i..xii (12 mục cho library bank)", () => {
+		const bank = Array.from({ length: 12 }, (_, idx) => `Heading ${idx + 1}`);
+		const result = rows({ opts: null }, "headings", bank);
+		expect(result.map((row) => row.value)).toEqual([
+			"i",
+			"ii",
+			"iii",
+			"iv",
+			"v",
+			"vi",
+			"vii",
+			"viii",
+			"ix",
+			"x",
+			"xi",
+			"xii",
+		]);
+	});
+
 	it("type text (shortans/notes) → không pills (cloze input)", () => {
 		expect(rows({ opts: null }, "shortans", [])).toEqual([]);
 	});

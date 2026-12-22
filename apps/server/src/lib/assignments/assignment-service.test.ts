@@ -999,3 +999,291 @@ describe("assignment-service speaking wordBank round-trip", () => {
 		});
 	});
 });
+
+describe("updateAssignmentPrompt — optionBank guards", () => {
+	async function setupDb() {
+		const client = createClient({ url: "file::memory:" });
+		const rawDb = drizzle(client, { schema });
+		await migrate(rawDb, { migrationsFolder: MIGRATIONS_DIR });
+		const db = rawDb as unknown as Db;
+		await db
+			.insert(schema.organization)
+			.values({ id: "org-ob", name: "Org OptionBank" });
+		return db;
+	}
+
+	test("rejects clearing optionBank, shrinking bank out-of-range, adding too many questions, and sentend duplicate answers on ready prompts", async () => {
+		const db = await setupDb();
+		await db.insert(schema.assignmentPrompt).values([
+			{
+				id: "pr-head-ready",
+				orgId: "org-ob",
+				task: "p2",
+				genre: "",
+				skill: "reading",
+				part: "p2",
+				type: "headings",
+				title: "Headings Ready",
+				prompt: "",
+				passage: "<p>Passage</p>",
+				questions: JSON.stringify([
+					{ stem: "Para A", opts: null, answer: "i", alts: "" },
+					{ stem: "Para B", opts: null, answer: "iii", alts: "" },
+				]),
+				optionBank: JSON.stringify(["H1", "H2", "H3"]),
+				status: "ready",
+			},
+			{
+				id: "pr-sentend-ready",
+				orgId: "org-ob",
+				task: "p2",
+				genre: "",
+				skill: "reading",
+				part: "p2",
+				type: "sentend",
+				title: "Sentend Ready",
+				prompt: "",
+				passage: "<p>Passage</p>",
+				questions: JSON.stringify([
+					{ stem: "End 1", opts: null, answer: "A", alts: "" },
+					{ stem: "End 2", opts: null, answer: "B", alts: "" },
+				]),
+				optionBank: JSON.stringify(["Opt A", "Opt B", "Opt C"]),
+				status: "ready",
+			},
+		]);
+
+		// Clearing optionBank on ready headings prompt
+		const cleared = await updateAssignmentPrompt(
+			db,
+			"org-ob",
+			"pr-head-ready",
+			{ optionBank: [] },
+		);
+		expect(cleared).toMatchObject({ ok: false, status: 400 });
+		if (!cleared.ok) {
+			expect(cleared.error).toContain("bank must have 2–8 items");
+		}
+
+		// Shrinking optionBank so answer "iii" becomes out-of-range
+		const shrunk = await updateAssignmentPrompt(db, "org-ob", "pr-head-ready", {
+			optionBank: ["H1", "H2"],
+		});
+		expect(shrunk).toEqual({
+			ok: false,
+			status: 400,
+			error: "answer must be a label inside the option bank",
+			question: 1,
+		});
+
+		// Adding more questions than optionBank can cover
+		const tooManyQuestions = await updateAssignmentPrompt(
+			db,
+			"org-ob",
+			"pr-head-ready",
+			{
+				questions: [
+					{ stem: "Para A", opts: null, answer: "i", alts: "" },
+					{ stem: "Para B", opts: null, answer: "ii", alts: "" },
+					{ stem: "Para C", opts: null, answer: "iii", alts: "" },
+					{ stem: "Para D", opts: null, answer: "iv", alts: "" },
+				],
+			},
+		);
+		expect(tooManyQuestions).toMatchObject({ ok: false, status: 400 });
+		if (!tooManyQuestions.ok) {
+			expect(tooManyQuestions.error).toContain("cover every bankable question");
+		}
+
+		// Introducing duplicate answers on ready sentend prompt
+		const dupSentend = await updateAssignmentPrompt(
+			db,
+			"org-ob",
+			"pr-sentend-ready",
+			{
+				questions: [
+					{ stem: "End 1", opts: null, answer: "A", alts: "" },
+					{ stem: "End 2", opts: null, answer: "A", alts: "" },
+				],
+			},
+		);
+		expect(dupSentend).toEqual({
+			ok: false,
+			status: 400,
+			error: "duplicate answer — each option is used once",
+			question: 1,
+		});
+	});
+
+	test("rejects non-empty optionBank on non-bankable types (draft, ready, writing map, stale draft -> ready)", async () => {
+		const db = await setupDb();
+		await db.insert(schema.assignmentPrompt).values([
+			{
+				id: "pr-tfng-draft",
+				orgId: "org-ob",
+				task: "p1",
+				genre: "",
+				skill: "reading",
+				part: "p1",
+				type: "tfng",
+				title: "TFNG Draft",
+				prompt: "",
+				passage: "<p>Passage</p>",
+				questions: JSON.stringify([
+					{ stem: "S1", opts: null, answer: "TRUE", alts: "" },
+				]),
+				optionBank: JSON.stringify(["Leftover A", "Leftover B"]),
+				status: "draft",
+			},
+			{
+				id: "pr-tfng-ready",
+				orgId: "org-ob",
+				task: "p1",
+				genre: "",
+				skill: "reading",
+				part: "p1",
+				type: "tfng",
+				title: "TFNG Ready",
+				prompt: "",
+				passage: "<p>Passage</p>",
+				questions: JSON.stringify([
+					{ stem: "S1", opts: null, answer: "TRUE", alts: "" },
+				]),
+				optionBank: "[]",
+				status: "ready",
+			},
+			{
+				id: "pr-writing-map",
+				orgId: "org-ob",
+				task: "task1",
+				genre: "map",
+				skill: "writing",
+				part: "task1",
+				type: "map",
+				title: "Writing Map",
+				prompt: "<p>Describe the map.</p>",
+				passage: "",
+				questions: "[]",
+				optionBank: "[]",
+				status: "ready",
+			},
+		]);
+
+		for (const id of ["pr-tfng-draft", "pr-tfng-ready", "pr-writing-map"]) {
+			const res = await updateAssignmentPrompt(db, "org-ob", id, {
+				optionBank: ["Invalid"],
+			});
+			expect(res).toEqual({
+				ok: false,
+				status: 400,
+				error: "optionBank only applies to bankable matching types",
+			});
+		}
+
+		// draft -> ready with stale non-empty optionBank in DB on non-bankable type
+		const promoteStale = await updateAssignmentPrompt(
+			db,
+			"org-ob",
+			"pr-tfng-draft",
+			{ status: "ready" },
+		);
+		expect(promoteStale).toEqual({
+			ok: false,
+			status: 400,
+			error: "optionBank only applies to bankable matching types",
+		});
+	});
+
+	test("allows metadata-only updates and ready -> draft demotion on legacy broken ready prompts, and skips library clones", async () => {
+		const db = await setupDb();
+		await db.insert(schema.assignmentPrompt).values([
+			{
+				id: "pr-legacy-broken",
+				orgId: "org-ob",
+				task: "p2",
+				genre: "",
+				skill: "reading",
+				part: "p2",
+				type: "headings",
+				title: "Legacy Broken Headings",
+				prompt: "",
+				passage: "<p>Passage</p>",
+				questions: JSON.stringify([
+					{ stem: "Para A", opts: null, answer: "i", alts: "" },
+				]),
+				optionBank: "[]",
+				note: "",
+				status: "ready",
+			},
+			{
+				id: "pr-lib-headings",
+				orgId: "org-ob",
+				task: "p2",
+				genre: "",
+				skill: "reading",
+				part: "p2",
+				type: "headings",
+				title: "Library Clone Headings",
+				prompt: "",
+				passage: "<p>Passage</p>",
+				questions: JSON.stringify([
+					{ stem: "Para A", opts: null, answer: "i", alts: "" },
+				]),
+				optionBank: "[]",
+				libraryRef: "lib-reading-headings-1",
+				status: "ready",
+			},
+		]);
+
+		// Metadata-only PATCH on legacy broken ready prompt passes
+		expect(
+			await updateAssignmentPrompt(db, "org-ob", "pr-legacy-broken", {
+				title: "Legacy Broken Renamed",
+				note: "Đang rà soát",
+			}),
+		).toMatchObject({ ok: true });
+
+		// Idempotent status: "ready" PATCH on legacy broken ready prompt passes
+		expect(
+			await updateAssignmentPrompt(db, "org-ob", "pr-legacy-broken", {
+				status: "ready",
+			}),
+		).toMatchObject({ ok: true });
+
+		// ready -> draft fast-path works on legacy broken ready prompt
+		expect(
+			await updateAssignmentPrompt(db, "org-ob", "pr-legacy-broken", {
+				status: "draft",
+			}),
+		).toEqual({
+			ok: true,
+			data: {
+				id: "pr-legacy-broken",
+				patch: {
+					kind: "prompt-status",
+					id: "pr-legacy-broken",
+					status: "draft",
+				},
+			},
+		});
+
+		// Re-promote to ready so we also test non-fast-path demotion with title
+		await db
+			.update(schema.assignmentPrompt)
+			.set({ status: "ready" })
+			.where(eq(schema.assignmentPrompt.id, "pr-legacy-broken"));
+		expect(
+			await updateAssignmentPrompt(db, "org-ob", "pr-legacy-broken", {
+				status: "draft",
+				title: "Legacy Demoted With Title",
+			}),
+		).toMatchObject({ ok: true });
+
+		// Library clone with top-level optionBank: [] skips validation
+		expect(
+			await updateAssignmentPrompt(db, "org-ob", "pr-lib-headings", {
+				optionBank: [],
+			}),
+		).toMatchObject({ ok: true });
+	});
+});

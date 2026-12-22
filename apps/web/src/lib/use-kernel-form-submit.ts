@@ -51,6 +51,8 @@ function lockFailureMessage(error: unknown): string {
 			return "Lớp đã đạt giới hạn tối đa 200 bài tập. Hãy chọn ít đề hơn hoặc kiểm tra lại danh sách bài đã giao.";
 		case CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_NOT_READY:
 			return "Có đề vừa chuyển sang bản nháp nên không thể giao. Dữ liệu đã được tải lại.";
+		case CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_OPTION_BANK_INVALID:
+			return "Đề dạng nối đang thiếu hoặc không đủ ngân hàng lựa chọn — hãy mở chỉnh sửa đề trước khi giao.";
 		case CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_NOT_FOUND:
 			return "Có đề đã chọn không còn tồn tại trong ngân hàng. Dữ liệu đã được tải lại.";
 		case CLASS_ASSIGNMENT_ERROR_CODES.INVALID_SESSION:
@@ -125,6 +127,8 @@ export function useKernelFormSubmit(): KernelFormSubmitState {
 						httpErr?.code ===
 							CLASS_ASSIGNMENT_ERROR_CODES.ASSIGNMENT_LIMIT_REACHED ||
 						httpErr?.code === CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_NOT_READY ||
+						httpErr?.code ===
+							CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_OPTION_BANK_INVALID ||
 						httpErr?.code === CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_NOT_FOUND ||
 						httpErr?.code === CLASS_ASSIGNMENT_ERROR_CODES.INVALID_SESSION
 					) {

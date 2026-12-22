@@ -1,6 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { type Client, createClient } from "@libsql/client";
 import {
+	CLASS_ASSIGNMENT_ERROR_CODES,
 	CLASS_ERROR_CODES,
 	type KernelSnapshot,
 } from "@teacher-os/api/contracts";
@@ -1148,5 +1149,254 @@ describe("class_assignment target_scope, activation backfill & supplemental targ
 		);
 		expect(addRes.status).toBe(200);
 		expect(await addRes.json()).toEqual({ id: selCaId, added: 1 });
+	});
+
+	test("POST /api/classes/:id/assignments forwards code and guards optionBank (library clone exempt, classify bounds)", async () => {
+		const { db, req } = await createTestHarness();
+		await db.insert(schema.assignmentPrompt).values([
+			{
+				id: "pr-draft-code",
+				orgId: "org-1",
+				task: "p1",
+				genre: "",
+				skill: "reading",
+				part: "p1",
+				type: "tfng",
+				title: "Draft Prompt",
+				prompt: "",
+				passage: "<p>Passage</p>",
+				questions: "[]",
+				optionBank: "[]",
+				status: "draft",
+			},
+			{
+				id: "pr-headings-empty",
+				orgId: "org-1",
+				task: "p2",
+				genre: "",
+				skill: "reading",
+				part: "p2",
+				type: "headings",
+				title: "Headings Empty Bank",
+				prompt: "",
+				passage: "<p>Passage</p>",
+				questions: JSON.stringify([
+					{ stem: "Para A", opts: null, answer: "i", alts: "" },
+				]),
+				optionBank: "[]",
+				status: "ready",
+			},
+			{
+				id: "pr-features-short",
+				orgId: "org-1",
+				task: "p2",
+				genre: "",
+				skill: "reading",
+				part: "p2",
+				type: "features",
+				title: "Features Short Bank",
+				prompt: "",
+				passage: "<p>Passage</p>",
+				questions: JSON.stringify([
+					{ stem: "S1", opts: null, answer: "A", alts: "" },
+					{ stem: "S2", opts: null, answer: "B", alts: "" },
+					{ stem: "S3", opts: null, answer: "C", alts: "" },
+				]),
+				optionBank: JSON.stringify(["A", "B"]),
+				status: "ready",
+			},
+			{
+				id: "pr-sentend-over8",
+				orgId: "org-1",
+				task: "p2",
+				genre: "",
+				skill: "reading",
+				part: "p2",
+				type: "sentend",
+				title: "Sentend Over 8",
+				prompt: "",
+				passage: "<p>Passage</p>",
+				questions: JSON.stringify([
+					{ stem: "S1", opts: null, answer: "A", alts: "" },
+				]),
+				optionBank: JSON.stringify([
+					"1",
+					"2",
+					"3",
+					"4",
+					"5",
+					"6",
+					"7",
+					"8",
+					"9",
+				]),
+				status: "ready",
+			},
+			{
+				id: "pr-lib-headings",
+				orgId: "org-1",
+				task: "p2",
+				genre: "",
+				skill: "reading",
+				part: "p2",
+				type: "headings",
+				title: "Library Headings Clone",
+				prompt: "",
+				passage: "<p>Passage</p>",
+				questions: JSON.stringify([
+					{ stem: "Para A", opts: null, answer: "i", alts: "" },
+				]),
+				optionBank: "[]",
+				libraryRef: "lib-item-headings",
+				status: "ready",
+			},
+			{
+				id: "pr-classify-1",
+				orgId: "org-1",
+				task: "g1",
+				genre: "",
+				skill: "grammar",
+				part: "g1",
+				type: "classify",
+				title: "Classify 1 col",
+				prompt: "",
+				questions: JSON.stringify([
+					{ stem: "say", opts: null, answer: "A", alts: "", type: "classify" },
+				]),
+				optionBank: JSON.stringify(["/eɪ/\tplace"]),
+				status: "ready",
+			},
+			{
+				id: "pr-classify-9",
+				orgId: "org-1",
+				task: "g1",
+				genre: "",
+				skill: "grammar",
+				part: "g1",
+				type: "classify",
+				title: "Classify 9 cols",
+				prompt: "",
+				questions: JSON.stringify([
+					{ stem: "say", opts: null, answer: "A", alts: "", type: "classify" },
+				]),
+				optionBank: JSON.stringify([
+					"C1",
+					"C2",
+					"C3",
+					"C4",
+					"C5",
+					"C6",
+					"C7",
+					"C8",
+					"C9",
+				]),
+				status: "ready",
+			},
+			{
+				id: "pr-classify-2-reuse",
+				orgId: "org-1",
+				task: "g1",
+				genre: "",
+				skill: "grammar",
+				part: "g1",
+				type: "classify",
+				title: "Classify 2 cols reuse",
+				prompt: "",
+				questions: JSON.stringify([
+					{ stem: "w1", opts: null, answer: "A", alts: "", type: "classify" },
+					{ stem: "w2", opts: null, answer: "B", alts: "", type: "classify" },
+					{ stem: "w3", opts: null, answer: "A", alts: "", type: "classify" },
+					{ stem: "w4", opts: null, answer: "B", alts: "", type: "classify" },
+				]),
+				optionBank: JSON.stringify(["/eɪ/\tplace", "/ɒ/\thot"]),
+				status: "ready",
+			},
+			{
+				id: "pr-classify-8",
+				orgId: "org-1",
+				task: "g1",
+				genre: "",
+				skill: "grammar",
+				part: "g1",
+				type: "classify",
+				title: "Classify 8 cols",
+				prompt: "",
+				questions: JSON.stringify([
+					{ stem: "w1", opts: null, answer: "A", alts: "", type: "classify" },
+				]),
+				optionBank: JSON.stringify([
+					"C1",
+					"C2",
+					"C3",
+					"C4",
+					"C5",
+					"C6",
+					"C7",
+					"C8",
+				]),
+				status: "ready",
+			},
+		]);
+
+		// Forward code on non-optionBank error too (PROMPT_NOT_READY)
+		const draftRes = await req("POST", "/api/classes/cl-1/assignments", {
+			user: "teacher-1",
+			body: {
+				promptId: "pr-draft-code",
+				due: "2026-10-15",
+				studentIds: ["st-1"],
+			},
+		});
+		expect(draftRes.status).toBe(400);
+		expect(await draftRes.json()).toEqual({
+			error: "prompt not ready",
+			code: CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_NOT_READY,
+		});
+
+		for (const promptId of [
+			"pr-headings-empty",
+			"pr-features-short",
+			"pr-sentend-over8",
+			"pr-classify-1",
+			"pr-classify-9",
+		]) {
+			const res = await req("POST", "/api/classes/cl-1/assignments", {
+				user: "teacher-1",
+				body: {
+					promptId,
+					due: "2026-10-15",
+					studentIds: ["st-1"],
+				},
+			});
+			expect(res.status, promptId).toBe(400);
+			expect(await res.json(), promptId).toEqual({
+				error: "prompt option bank incomplete",
+				code: CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_OPTION_BANK_INVALID,
+			});
+		}
+
+		// Library clone with top-level optionBank: [] is allowed
+		const libRes = await req("POST", "/api/classes/cl-1/assignments", {
+			user: "teacher-1",
+			body: {
+				promptId: "pr-lib-headings",
+				due: "2026-10-15",
+				studentIds: ["st-1"],
+			},
+		});
+		expect(libRes.status).toBe(201);
+
+		// Valid classify bounds (2 cols w/ 4 reused questions, and 8 cols) are allowed
+		for (const promptId of ["pr-classify-2-reuse", "pr-classify-8"]) {
+			const res = await req("POST", "/api/classes/cl-1/assignments", {
+				user: "teacher-1",
+				body: {
+					promptId,
+					due: "2026-10-15",
+					studentIds: ["st-1"],
+				},
+			});
+			expect(res.status, promptId).toBe(201);
+		}
 	});
 });
