@@ -1,4 +1,12 @@
 import { scoreShadowingAttempt } from "@teacher-os/api/lib/shadowing";
+import {
+	claimAudioPlayback,
+	stopAllAppAudio,
+} from "@teacher-os/ui/lib/audio-playback-coordinator";
+import {
+	selectBestSpeechVoice,
+	warmSpeechVoices,
+} from "@teacher-os/ui/lib/speech-voice";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 export type ShadowingRecordingPhase =
@@ -65,12 +73,7 @@ function hasSpeechSynthesisSupport(): boolean {
 function pickEnglishVoice(): SpeechSynthesisVoice | null {
 	if (!hasSpeechSynthesisSupport()) return null;
 	const voices = window.speechSynthesis.getVoices?.() ?? [];
-	return (
-		voices.find((v) => v.lang === "en-GB") ??
-		voices.find((v) => v.lang === "en-US") ??
-		voices.find((v) => /^en/i.test(v.lang)) ??
-		null
-	);
+	return selectBestSpeechVoice(voices, "en-GB");
 }
 
 function wordIndexAtCharOffset(
@@ -161,6 +164,7 @@ export function useShadowingSpeech({
 	const speakWatchdogRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const utteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
 	const voiceRef = useRef<SpeechSynthesisVoice | null>(null);
+	const releaseSpeakClaimRef = useRef<(() => void) | null>(null);
 
 	const recSeqRef = useRef(0);
 	const recPhaseRef = useRef<ShadowingRecordingPhase>("idle");
@@ -169,6 +173,7 @@ export function useShadowingSpeech({
 	const sessionRef = useRef<RecordingSession | null>(null);
 	const audioUrlsRef = useRef<Record<number, string>>({});
 	const playbackAudioRef = useRef<HTMLAudioElement | null>(null);
+	const releasePlaybackClaimRef = useRef<(() => void) | null>(null);
 
 	const updateRecPhase = useCallback((phase: ShadowingRecordingPhase) => {
 		recPhaseRef.current = phase;
@@ -182,6 +187,7 @@ export function useShadowingSpeech({
 
 	useEffect(() => {
 		if (!hasTTS) return;
+		warmSpeechVoices();
 		voiceRef.current = pickEnglishVoice();
 		const onVoicesChanged = () => {
 			voiceRef.current = pickEnglishVoice();
@@ -207,6 +213,9 @@ export function useShadowingSpeech({
 	}, []);
 
 	const stopSpeaking = useCallback(() => {
+		const releaseSpeak = releaseSpeakClaimRef.current;
+		releaseSpeakClaimRef.current = null;
+		releaseSpeak?.();
 		speakTokenRef.current += 1;
 		clearSpeakTimers();
 		utteranceRef.current = null;
@@ -220,10 +229,17 @@ export function useShadowingSpeech({
 	}, [clearSpeakTimers]);
 
 	const stopPlaybackAudio = useCallback(() => {
+		const releasePlayback = releasePlaybackClaimRef.current;
+		releasePlaybackClaimRef.current = null;
+		releasePlayback?.();
 		const el = playbackAudioRef.current;
 		if (el) {
+			el.onended = null;
+			el.onerror = null;
 			el.pause();
-			el.currentTime = 0;
+			if (el.currentTime !== 0) {
+				el.currentTime = 0;
+			}
 		}
 	}, []);
 
@@ -441,11 +457,22 @@ export function useShadowingSpeech({
 			}
 			onBeforeAudioStartRef.current?.();
 			stopPlaybackAudio();
-			window.speechSynthesis.cancel();
 			clearSpeakTimers();
+			releaseSpeakClaimRef.current?.();
+			releaseSpeakClaimRef.current = null;
 
 			const myToken = speakTokenRef.current + 1;
 			speakTokenRef.current = myToken;
+			const releaseSpeak = claimAudioPlayback({
+				stop: () => {
+					if (speakTokenRef.current === myToken) {
+						stopSpeaking();
+					}
+				},
+			});
+			releaseSpeakClaimRef.current = releaseSpeak;
+			window.speechSynthesis.cancel();
+
 			const offsets = computeWordOffsets(text);
 			const safeRate = Math.max(0.5, Math.min(2, rate * 0.95));
 			const maxLoops = Math.max(1, Math.min(3, loops));
@@ -458,8 +485,10 @@ export function useShadowingSpeech({
 				if (speakTokenRef.current !== myToken || !mountedRef.current) return;
 				const utterance = new window.SpeechSynthesisUtterance(text);
 				utteranceRef.current = utterance;
-				utterance.lang = voiceRef.current?.lang || "en-GB";
-				if (voiceRef.current) utterance.voice = voiceRef.current;
+				const latestVoice = voiceRef.current ?? pickEnglishVoice();
+				voiceRef.current = latestVoice;
+				utterance.lang = latestVoice?.lang || "en-GB";
+				if (latestVoice) utterance.voice = latestVoice;
 				utterance.rate = safeRate;
 
 				let settled = false;
@@ -477,6 +506,10 @@ export function useShadowingSpeech({
 						speakLoopTimerRef.current = setTimeout(runLoop, LOOP_GAP_MS);
 					} else {
 						utteranceRef.current = null;
+						if (releaseSpeakClaimRef.current === releaseSpeak) {
+							releaseSpeakClaimRef.current = null;
+						}
+						releaseSpeak();
 						setSpeaking(false);
 					}
 				};
@@ -521,6 +554,7 @@ export function useShadowingSpeech({
 			}
 			stopSpeaking();
 			stopPlaybackAudio();
+			stopAllAppAudio();
 			onBeforeAudioStartRef.current?.();
 			setMicNotice(null);
 			setNeedsSelfAssess(false);
@@ -740,9 +774,28 @@ export function useShadowingSpeech({
 				playbackAudioRef.current = new Audio();
 			}
 			const audio = playbackAudioRef.current;
+			releasePlaybackClaimRef.current?.();
+			releasePlaybackClaimRef.current = null;
+			const releasePlayback = claimAudioPlayback({
+				element: audio,
+				stop: () => {
+					stopPlaybackAudio();
+				},
+			});
+			releasePlaybackClaimRef.current = releasePlayback;
+			const clearPlaybackClaim = () => {
+				if (releasePlaybackClaimRef.current === releasePlayback) {
+					releasePlaybackClaimRef.current = null;
+				}
+				releasePlayback();
+			};
 			audio.pause();
+			audio.preload = "auto";
 			audio.src = url;
+			audio.onended = clearPlaybackClaim;
+			audio.onerror = clearPlaybackClaim;
 			audio.play?.().catch(() => {
+				clearPlaybackClaim();
 				if (mountedRef.current) {
 					setMicNotice({
 						message: "Không phát được bản ghi âm trên thiết bị này.",
@@ -750,7 +803,7 @@ export function useShadowingSpeech({
 				}
 			});
 		},
-		[stopSpeaking],
+		[stopPlaybackAudio, stopSpeaking],
 	);
 
 	const resetSentenceTransient = useCallback(() => {

@@ -39,6 +39,7 @@ import type { SpeakingAnalysisRateLimiter } from "./lib/speaking-analysis/rate-l
 export type { ZoomPoolMode } from "@teacher-os/api/contracts";
 
 import type { ReadingIllustrationGenerator } from "./lib/study-pack/reading-image-generator";
+import type { VocabAudioGenerator } from "./lib/vocab/audio-generator";
 import type { VocabImageGenerator } from "./lib/vocab/image-generator";
 import type { ZoomClient, ZoomConfig } from "./lib/zoom/zoom-client";
 import { redactResetToken } from "./log-redaction";
@@ -260,6 +261,8 @@ export interface AppDeps {
 	getQuizExplanationGenerator?(): QuizExplanationGenerator | undefined;
 	/** Generator tạo ảnh minh họa từ vựng qua GLM Image API (#1171). */
 	getVocabImageGenerator?(): VocabImageGenerator | undefined;
+	/** Generator tạo giọng đọc từ vựng qua VieNeu Cloud TTS (Phương án 1, giọng mặc định `michael`). */
+	getVocabAudioGenerator?(): VocabAudioGenerator | undefined;
 	/** Generator tạo ảnh minh họa 16:9 cho bài Reading Self Study qua GLM Image API. */
 	getReadingIllustrationGenerator?(): ReadingIllustrationGenerator | undefined;
 	/** Cooldown thử lại khi job tạo giải thích failed (test inject ngắn hơn). */

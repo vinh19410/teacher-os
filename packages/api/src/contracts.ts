@@ -5561,6 +5561,13 @@ export const VOCAB_ERROR_CODES = {
 	IMAGE_GEN_FAILED: "VOCAB_IMAGE_GEN_FAILED",
 	IMAGE_GEN_TIMEOUT: "VOCAB_IMAGE_GEN_TIMEOUT",
 	IMAGE_ALREADY_EXISTS: "VOCAB_IMAGE_ALREADY_EXISTS",
+	AUDIO_GEN_DISABLED: "VOCAB_AUDIO_GEN_DISABLED",
+	AUDIO_GEN_RATE_LIMITED: "VOCAB_AUDIO_GEN_RATE_LIMITED",
+	AUDIO_GEN_QUOTA_EXCEEDED: "VOCAB_AUDIO_GEN_QUOTA_EXCEEDED",
+	AUDIO_GEN_INVALID_INPUT: "VOCAB_AUDIO_GEN_INVALID_INPUT",
+	AUDIO_GEN_FAILED: "VOCAB_AUDIO_GEN_FAILED",
+	AUDIO_GEN_TIMEOUT: "VOCAB_AUDIO_GEN_TIMEOUT",
+	AUDIO_ALREADY_EXISTS: "VOCAB_AUDIO_ALREADY_EXISTS",
 	LIBRARY_COURSE_NOT_FOUND: "LIBRARY_COURSE_NOT_FOUND",
 	LIBRARY_DECK_NOT_FOUND: "LIBRARY_DECK_NOT_FOUND",
 	LIBRARY_CLONE_TOO_LARGE: "LIBRARY_CLONE_TOO_LARGE",
@@ -5840,6 +5847,21 @@ export type VocabWordImageGenerateInput = z.infer<
 export interface VocabWordImageGenerateResponse {
 	id: string;
 	imageKey: string;
+}
+
+export const vocabWordAudioGenerateSchema = z
+	.object({
+		force: z.boolean().optional().default(false),
+	})
+	.strict();
+export type VocabWordAudioGenerateInput = z.infer<
+	typeof vocabWordAudioGenerateSchema
+>;
+
+export interface VocabWordAudioGenerateResponse {
+	id: string;
+	audioKey: string;
+	reused?: boolean;
 }
 
 export const vocabTeacherWordSchema = z

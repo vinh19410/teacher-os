@@ -64,6 +64,7 @@ export function PromptListeningChoice({
 					<VocabPronunciationButtons
 						src={audioUrl}
 						testIdPrefix="vocab-audio-player"
+						disabled={disabled}
 					/>
 				) : (
 					<div className="flex items-center gap-3">

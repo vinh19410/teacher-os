@@ -208,6 +208,239 @@ describe("VocabWordRow (#1149 synonyms, audio preview/delete, image preview/uplo
 		expect(playSpy).not.toHaveBeenCalled();
 	});
 
+	it("aborts and stops row 1 audio preview when row 2 preview is clicked and uses cache: no-store", async () => {
+		const playSpy = vi
+			.spyOn(HTMLMediaElement.prototype, "play")
+			.mockResolvedValue(undefined);
+		const pauseSpy = vi
+			.spyOn(HTMLMediaElement.prototype, "pause")
+			.mockImplementation(() => {});
+		const fetchMock = vi.mocked(globalThis.fetch);
+
+		let row1Signal: AbortSignal | undefined;
+		let resolveRow1: ((res: Response) => void) | undefined;
+		const cacheModes: Array<RequestCache | undefined> = [];
+		fetchMock.mockImplementation((input, init) => {
+			const url = typeof input === "string" ? input : input.toString();
+			if (url.includes("/audio")) {
+				cacheModes.push(init?.cache);
+			}
+			if (url.includes("/w-1/audio")) {
+				return new Promise<Response>((resolve) => {
+					row1Signal = init?.signal ?? undefined;
+					resolveRow1 = resolve;
+				});
+			}
+			return Promise.resolve(
+				new Response(new Uint8Array([0xff, 0xfb, 0x90, 0x64]), {
+					status: 200,
+					headers: { "Content-Type": "audio/mpeg" },
+				}),
+			);
+		});
+
+		render(
+			<>
+				<VocabWordRow
+					row={makeWord({
+						id: "w-1",
+						word: "first",
+						audioKey: "vocab/org/w-1/a.mp3",
+					})}
+					saving={false}
+					onSave={async () => undefined}
+					onRemove={async () => undefined}
+					onUploadAudio={async () => "ok"}
+				/>
+				<VocabWordRow
+					row={makeWord({
+						id: "w-2",
+						word: "second",
+						audioKey: "vocab/org/w-2/b.mp3",
+					})}
+					saving={false}
+					onSave={async () => undefined}
+					onRemove={async () => undefined}
+					onUploadAudio={async () => "ok"}
+				/>
+			</>,
+		);
+
+		fireEvent.click(screen.getByTestId("vocab-preview-audio-w-1"));
+		expect(row1Signal?.aborted).toBe(false);
+		expect(
+			screen.getByTestId("vocab-preview-audio-w-1").getAttribute("aria-busy"),
+		).toBe("true");
+		// Không disable theo loadingAudio để lần bấm thứ 2 vẫn huỷ được request.
+		expect(
+			(screen.getByTestId("vocab-preview-audio-w-1") as HTMLButtonElement)
+				.disabled,
+		).toBe(false);
+
+		// Bấm nghe thử dòng 2 khi dòng 1 đang tải -> dòng 1 bị abort, chỉ dòng 2 phát
+		fireEvent.click(screen.getByTestId("vocab-preview-audio-w-2"));
+		expect(row1Signal?.aborted).toBe(true);
+
+		const row2Preview = screen.getByTestId("vocab-preview-audio-w-2");
+		await waitFor(() => {
+			expect(playSpy).toHaveBeenCalledTimes(1);
+			expect(row2Preview.getAttribute("aria-pressed")).toBe("true");
+		});
+		expect(row2Preview.className).toContain("aria-pressed:bg-primary");
+		expect(row2Preview.className).toContain(
+			"aria-pressed:text-primary-foreground",
+		);
+		expect(row2Preview.className).toContain("dark:aria-pressed:bg-primary");
+		expect(row2Preview.className).toContain(
+			"dark:aria-pressed:text-primary-foreground",
+		);
+		expect(cacheModes).toEqual(["no-store", "no-store"]);
+
+		resolveRow1?.(new Response(new Uint8Array([1, 2, 3]), { status: 200 }));
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(playSpy).toHaveBeenCalledTimes(1);
+		expect(pauseSpy).not.toThrow();
+	});
+
+	it("renders AI audio generate/regenerate button states, disables on draft or non-English deck, locks rowBusy, and stops preview before regenerate", async () => {
+		const onGenerateAudio = vi.fn(async () => "ok" as const);
+		const onGenerateImage = vi.fn(async () => "ok" as const);
+		const pauseSpy = vi
+			.spyOn(HTMLMediaElement.prototype, "pause")
+			.mockImplementation(() => {});
+
+		const { rerender } = render(
+			<VocabWordRow
+				row={makeWord()}
+				saving={false}
+				onSave={async () => undefined}
+				onRemove={async () => undefined}
+				onUploadAudio={async () => "ok"}
+				onDeleteAudio={async () => "ok"}
+				onGenerateImage={onGenerateImage}
+				onGenerateAudio={onGenerateAudio}
+			/>,
+		);
+
+		const audioBtn = screen.getByTestId(
+			"vocab-generate-audio-w-1",
+		) as HTMLButtonElement;
+		expect(audioBtn.textContent).toContain("Tạo audio AI");
+		expect(audioBtn.disabled).toBe(false);
+		fireEvent.click(audioBtn);
+		expect(onGenerateAudio).toHaveBeenCalledWith("w-1", { force: false });
+
+		// Existing audio shows "Tạo lại audio" and stops active preview before calling force: true
+		rerender(
+			<VocabWordRow
+				row={makeWord({
+					audioKey: "vocab/org/w-1/vieneu-michael-abc12345.mp3",
+				})}
+				saving={false}
+				onSave={async () => undefined}
+				onRemove={async () => undefined}
+				onUploadAudio={async () => "ok"}
+				onDeleteAudio={async () => "ok"}
+				onGenerateImage={onGenerateImage}
+				onGenerateAudio={onGenerateAudio}
+			/>,
+		);
+		expect(audioBtn.textContent).toContain("Tạo lại audio");
+		fireEvent.click(screen.getByTestId("vocab-preview-audio-w-1"));
+		await waitFor(() => {
+			expect(
+				screen
+					.getByTestId("vocab-preview-audio-w-1")
+					.getAttribute("aria-pressed"),
+			).toBe("true");
+		});
+		const pausesBeforeRegen = pauseSpy.mock.calls.length;
+		fireEvent.click(audioBtn);
+		expect(pauseSpy.mock.calls.length).toBeGreaterThan(pausesBeforeRegen);
+		expect(onGenerateAudio).toHaveBeenLastCalledWith("w-1", { force: true });
+
+		// Generating audio locks rowBusy (disables preview, delete, image generate, save, remove, paraphrase add)
+		rerender(
+			<VocabWordRow
+				row={makeWord({
+					audioKey: "vocab/org/w-1/vieneu-michael-abc12345.mp3",
+				})}
+				saving={false}
+				generatingAudio
+				onSave={async () => undefined}
+				onRemove={async () => undefined}
+				onUploadAudio={async () => "ok"}
+				onDeleteAudio={async () => "ok"}
+				onGenerateImage={onGenerateImage}
+				onGenerateAudio={onGenerateAudio}
+			/>,
+		);
+		expect(audioBtn.textContent).toContain("Đang tạo...");
+		expect(audioBtn.disabled).toBe(true);
+		expect(audioBtn.getAttribute("aria-busy")).toBe("true");
+		expect(
+			(screen.getByTestId("vocab-preview-audio-w-1") as HTMLButtonElement)
+				.disabled,
+		).toBe(true);
+		expect(
+			(screen.getByTestId("vocab-delete-audio-w-1") as HTMLButtonElement)
+				.disabled,
+		).toBe(true);
+		expect(
+			(screen.getByTestId("vocab-generate-image-w-1") as HTMLButtonElement)
+				.disabled,
+		).toBe(true);
+		expect(
+			(screen.getByTestId("vocab-save-word-w-1") as HTMLButtonElement).disabled,
+		).toBe(true);
+		expect(
+			(screen.getByTestId("vocab-remove-word-w-1") as HTMLButtonElement)
+				.disabled,
+		).toBe(true);
+		expect(
+			(screen.getByTestId("vocab-add-paraphrase-w-1") as HTMLButtonElement)
+				.disabled,
+		).toBe(true);
+
+		// Non-English deck disables audio generate button with tooltip
+		rerender(
+			<VocabWordRow
+				row={makeWord()}
+				saving={false}
+				isEnglishDeck={false}
+				onSave={async () => undefined}
+				onRemove={async () => undefined}
+				onUploadAudio={async () => "ok"}
+				onGenerateAudio={onGenerateAudio}
+			/>,
+		);
+		const jaBtn = screen.getByTestId(
+			"vocab-generate-audio-w-1",
+		) as HTMLButtonElement;
+		expect(jaBtn.disabled).toBe(true);
+		expect(jaBtn.title).toBe(
+			"Giọng đọc Michael hiện chỉ hỗ trợ bộ từ tiếng Anh",
+		);
+
+		// Draft word disables audio generate button with draft tooltip
+		rerender(
+			<VocabWordRow
+				row={makeWord({ id: "draft-1" })}
+				saving={false}
+				onSave={async () => undefined}
+				onRemove={async () => undefined}
+				onUploadAudio={async () => "ok"}
+				onGenerateAudio={onGenerateAudio}
+			/>,
+		);
+		const draftBtn = screen.getByTestId(
+			"vocab-generate-audio-draft-1",
+		) as HTMLButtonElement;
+		expect(draftBtn.disabled).toBe(true);
+		expect(draftBtn.title).toBe("Lưu từ trước khi tạo audio AI");
+	});
+
 	it("renders AI image generate/regenerate button states and disables on draft or busy (#1171)", () => {
 		const onGenerateImage = vi.fn(async () => "ok" as const);
 		const { rerender } = render(
