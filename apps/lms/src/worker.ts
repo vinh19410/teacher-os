@@ -5,6 +5,7 @@ import {
 	isStaticAssetPath,
 	isValidLmsRootRoute,
 	isValidTeacherSubRoute,
+	resolveStaticPublicHtmlPath,
 } from "./routes-matcher.ts";
 import {
 	applySecurityHeaders,
@@ -289,6 +290,42 @@ export async function handleLmsRequest(
 			}
 		}
 		return out;
+	}
+
+	// 3b. Standalone static public HTML pages served directly from ASSETS
+	const staticHtmlAssetPath = resolveStaticPublicHtmlPath(pathname);
+	if (staticHtmlAssetPath) {
+		if (request.method !== "GET" && request.method !== "HEAD") {
+			return plainTextNotFound(request, env);
+		}
+		if (!env.ASSETS) {
+			return plainTextNotFound(request, env);
+		}
+		// Strip conditional headers (If-None-Match, If-Modified-Since) so ASSETS
+		// never returns an empty 304 for static HTML pages.
+		const assetRequest = new Request(
+			new URL(staticHtmlAssetPath, request.url),
+			{
+				method: request.method === "HEAD" ? "HEAD" : "GET",
+			},
+		);
+		const res = await env.ASSETS.fetch(assetRequest);
+		const headers = applySecurityHeaders(
+			request,
+			res.headers,
+			env.VITE_SERVER_URL,
+		);
+		if (res.ok && !headers.has("Content-Type")) {
+			headers.set("Content-Type", "text/html; charset=utf-8");
+		}
+		if (request.method === "HEAD") {
+			void res.body?.cancel();
+		}
+		return new Response(request.method === "HEAD" ? null : res.body, {
+			status: res.status,
+			statusText: res.statusText,
+			headers,
+		});
 	}
 
 	// 4. Prefix SPA dispatch
