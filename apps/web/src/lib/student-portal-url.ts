@@ -67,16 +67,16 @@ function normalizeSafePathSegment(raw: string): string | null {
 
 const HAS_CONTROL_OR_BIDI_RE = /[\p{Cc}\p{Cf}]/u;
 const VOCAB_GROUP_ID_MAX_LEN = 200;
+const CLASS_MATERIAL_ENTITY_ID_MAX_LEN = 200;
 
-/** Chuẩn hoá và kiểm tra ID thực thể vocab (groupId / classId) an toàn fail-closed cho router & URL. */
-export function normalizeSafeVocabGroupId(raw: unknown): string | null {
+function normalizeSafeEntityId(raw: unknown, maxLen: number): string | null {
 	if (typeof raw !== "string" || HAS_CONTROL_OR_BIDI_RE.test(raw)) {
 		return null;
 	}
 	const trimmed = raw.trim();
 	if (
 		!trimmed ||
-		trimmed.length > VOCAB_GROUP_ID_MAX_LEN ||
+		trimmed.length > maxLen ||
 		/\s/.test(trimmed) ||
 		trimmed.startsWith(".") ||
 		trimmed.includes("..") ||
@@ -88,6 +88,21 @@ export function normalizeSafeVocabGroupId(raw: unknown): string | null {
 		return null;
 	}
 	return trimmed;
+}
+
+/** Chuẩn hoá và kiểm tra ID thực thể vocab (groupId / classId) an toàn fail-closed cho router & URL. */
+export function normalizeSafeVocabGroupId(raw: unknown): string | null {
+	return normalizeSafeEntityId(raw, VOCAB_GROUP_ID_MAX_LEN);
+}
+
+/**
+ * Chuẩn hoá và kiểm tra `classId` / `materialId` cho deep-link tài liệu chung
+ * của lớp (fail-closed, đồng bộ với `parseSafeClassMaterialEntityId` phía học viên).
+ */
+export function normalizeSafeClassMaterialEntityId(
+	raw: unknown,
+): string | null {
+	return normalizeSafeEntityId(raw, CLASS_MATERIAL_ENTITY_ID_MAX_LEN);
 }
 
 /**
@@ -147,4 +162,26 @@ export function buildStudentClassSessionUrl(
 	}
 	const origin = resolveStudentPortalOrigin(rawOrigin);
 	return `${origin}/student/classes/${encodeURIComponent(safeClassId)}/sessions/${validDate}`;
+}
+
+/**
+ * Tạo deep-link mở chi tiết một tài liệu chung của lớp phía học viên
+ * (`/student/classes/<classId>/materials/<materialId>`). Áp dụng cùng quy tắc
+ * fail-closed với `parseSafeClassMaterialEntityId` phía cổng học viên (`AC-18`).
+ */
+export function buildStudentClassMaterialUrl(
+	classId: string,
+	materialId: string,
+	rawOrigin?: string,
+): string | null {
+	const safeClassId = normalizeSafeClassMaterialEntityId(classId);
+	if (!safeClassId) {
+		return null;
+	}
+	const safeMaterialId = normalizeSafeClassMaterialEntityId(materialId);
+	if (!safeMaterialId) {
+		return null;
+	}
+	const origin = resolveStudentPortalOrigin(rawOrigin);
+	return `${origin}/student/classes/${encodeURIComponent(safeClassId)}/materials/${encodeURIComponent(safeMaterialId)}`;
 }

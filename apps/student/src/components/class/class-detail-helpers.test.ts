@@ -15,6 +15,7 @@ import {
 	isStudyPackUpcoming,
 	normalizeVietnameseSearch,
 	parseClassDetailSearch,
+	parseSafeClassMaterialEntityId,
 	resolveAssignmentExpectedDateISO,
 } from "./class-detail-helpers";
 
@@ -468,5 +469,47 @@ describe("resolveAssignmentExpectedDateISO, isStudyPackUpcoming, isClassAssignme
 		expect(isClassAssignmentDueNow(packPast, "2026-11-20")).toBe(true);
 		expect(isClassAssignmentDueNow(packToday, "2026-11-20")).toBe(true);
 		expect(isClassAssignmentDueNow(packFuture, "2026-11-20")).toBe(false);
+	});
+});
+
+describe("parseSafeClassMaterialEntityId", () => {
+	it("accepts and trims valid entity IDs matching apps/web rules", () => {
+		expect(
+			parseSafeClassMaterialEntityId("3e882caf-21eb-4fa0-9761-4ae08e507471"),
+		).toBe("3e882caf-21eb-4fa0-9761-4ae08e507471");
+		expect(parseSafeClassMaterialEntityId("  mat-1+a&b  ")).toBe("mat-1+a&b");
+		expect(parseSafeClassMaterialEntityId("x".repeat(200))).toBe(
+			"x".repeat(200),
+		);
+	});
+
+	it("rejects non-strings, empty, whitespace, >200 chars, control/Bidi chars, dot-segments, and URL delimiters", () => {
+		for (const invalid of [
+			null,
+			undefined,
+			123,
+			{},
+			"",
+			"   ",
+			"id 1",
+			"id\t1",
+			".",
+			"..",
+			".env",
+			"foo..bar",
+			"a/b",
+			"a\\b",
+			"a?x=1",
+			"a#top",
+			"abc\n",
+			"abc\u0000",
+			"abc\u202Edef",
+			"x".repeat(201),
+		]) {
+			expect(
+				parseSafeClassMaterialEntityId(invalid),
+				`expected ${JSON.stringify(invalid)} to return null`,
+			).toBeNull();
+		}
 	});
 });

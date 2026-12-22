@@ -49,6 +49,7 @@ vi.mock("@tanstack/react-router", () => ({
 					data: { user: { email: "teacher@test.local" } },
 				},
 			}),
+			useSearch: () => ({}),
 		}),
 	Link: ({ to, children }: { to: string; children?: ReactNode }) => (
 		<a href={to}>{children}</a>

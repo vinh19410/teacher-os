@@ -526,6 +526,33 @@ describe("resolvePostAuthRedirectWithNotice", () => {
 			target: "/student/schedule?x=1",
 			deniedArea: null,
 		});
+		expect(
+			resolvePostAuthRedirectWithNotice(
+				"student",
+				"/student/classes/c-1/materials/m-1",
+			),
+		).toEqual({
+			target: "/student/classes/c-1/materials/m-1",
+			deniedArea: null,
+		});
+		expect(
+			resolvePostAuthRedirectWithNotice(
+				"teacher",
+				"/student/classes/c-1/materials/m-1",
+			),
+		).toEqual({
+			target: "/teacher",
+			deniedArea: "student",
+		});
+		expect(
+			resolvePostAuthRedirectWithNotice(
+				"admin",
+				"/student/classes/c-1/materials/m-1",
+			),
+		).toEqual({
+			target: "/admin",
+			deniedArea: "student",
+		});
 	});
 
 	test("keeps deniedArea: null on traversal and backslash payloads, including triple-encoded %2e%2e", () => {

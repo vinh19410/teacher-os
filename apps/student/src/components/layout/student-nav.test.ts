@@ -181,6 +181,12 @@ describe("resolveStudentActiveKey with /student basepath", () => {
 		expect(resolveStudentActiveKey("/classes")).toBe("classes");
 		expect(resolveStudentActiveKey("/student/classes")).toBe("classes");
 		expect(resolveStudentActiveKey("/student/classes/cls-1")).toBe("classes");
+		expect(
+			resolveStudentActiveKey("/student/classes/cls-1/materials/mat-1"),
+		).toBe("classes");
+		expect(resolveStudentActiveKey("/classes/cls-1/materials/mat-1")).toBe(
+			"classes",
+		);
 		expect(resolveStudentActiveKey("/student/schedule")).toBe("schedule");
 		expect(resolveStudentActiveKey("/student/assignments")).toBe("assignments");
 		expect(resolveStudentActiveKey("/student/practice/vocabulary")).toBe(

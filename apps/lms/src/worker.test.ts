@@ -382,7 +382,12 @@ describe("apps/lms worker fetch handler", () => {
 	it("serves /student routes with student shell, microphone=(self), and worker-src 'self'", async () => {
 		const env = createMockEnv();
 
-		for (const path of ["/student", "/student/", "/student/classes/c-1"]) {
+		for (const path of [
+			"/student",
+			"/student/",
+			"/student/classes/c-1",
+			"/student/classes/c-1/materials/m-1",
+		]) {
 			const res = await handleLmsRequest(
 				new Request(`https://lms.msmy.io.vn${path}`, {
 					headers: { Accept: "text/html", "If-None-Match": '"s1"' },
@@ -396,8 +401,29 @@ describe("apps/lms worker fetch handler", () => {
 			);
 			const csp = res.headers.get("content-security-policy") ?? "";
 			expect(csp).toContain("worker-src 'self'");
+			expect(csp).toContain("blob:");
 			expect(csp).not.toContain("frame-src");
 		}
+
+		const traversalRes = await handleLmsRequest(
+			new Request(
+				"https://lms.msmy.io.vn/student/classes/c-1/materials/..%2F.env",
+				{ headers: { Accept: "text/html" } },
+			),
+			env,
+		);
+		expect(traversalRes.status).toBe(404);
+		expect(traversalRes.headers.get("content-type")).toContain("text/plain");
+		expect(traversalRes.headers.get("cache-control")).toBe("no-store");
+
+		const legacyMaterialRes = await handleLmsRequest(
+			new Request("https://student.msmy.io.vn/classes/c-1/materials/m-1"),
+			env,
+		);
+		expect(legacyMaterialRes.status).toBe(301);
+		expect(legacyMaterialRes.headers.get("location")).toBe(
+			"https://lms.msmy.io.vn/student/classes/c-1/materials/m-1",
+		);
 
 		const nonHtml = await handleLmsRequest(
 			new Request("https://lms.msmy.io.vn/student/classes/c-1"),
