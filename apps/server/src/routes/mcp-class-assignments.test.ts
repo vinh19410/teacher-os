@@ -1280,6 +1280,40 @@ describe("Remote MCP class-session assignment tools (/mcp)", () => {
 				`${APP_ORIGIN}/assignments/new?promptId=pr-draft-1`,
 			);
 
+			// Ready bankable prompt with empty optionBank rejected with editPrompt URL
+			await h.db.insert(schema.assignmentPrompt).values({
+				id: "pr-headings-broken-mcp",
+				orgId: "org-1",
+				task: "p2",
+				genre: "",
+				skill: "reading",
+				part: "p2",
+				type: "headings",
+				title: "Broken Headings MCP",
+				prompt: "",
+				passage: "<p>Passage text</p>",
+				questions: JSON.stringify([
+					{ stem: "Para A", opts: null, answer: "i", alts: "" },
+				]),
+				optionBank: "[]",
+				status: "ready",
+			});
+			const bankErr = errorText(
+				(await client.callTool({
+					name: "assign_prompt_to_class_session",
+					arguments: {
+						class_id: "cls-dated",
+						session_date: "2026-11-23",
+						prompt_id: "pr-headings-broken-mcp",
+						due: "2026-11-26",
+					},
+				})) as never,
+			);
+			expect(bankErr).toContain("option bank");
+			expect(bankErr).toContain(
+				`${APP_ORIGIN}/assignments/new?promptId=pr-headings-broken-mcp`,
+			);
+
 			// Paused class rejected with classUrl
 			const pausedErr = errorText(
 				(await client.callTool({

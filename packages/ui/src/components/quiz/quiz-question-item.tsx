@@ -1,4 +1,5 @@
 import {
+	ASSIGNMENT_ANSWER_CHOICES,
 	answerKindByType,
 	extendedAnswerChoices,
 	type QuizVerdict,
@@ -54,18 +55,24 @@ export function questionChoiceRows(
 			? "letter"
 			: answerKindByType[type];
 	if (!kind) return [];
-	const alphabet = extendedAnswerChoices(kind);
 	if (question.opts && question.opts.length > 0) {
+		const alphabet = extendedAnswerChoices(kind);
 		return question.opts.map((text, index) => {
 			const label = alphabet[index] ?? String(index + 1);
 			return { label, text, value: label };
 		});
 	}
-	const bankLimited =
-		(kind === "letter" || kind === "roman") && optionBank.length > 0
-			? alphabet.slice(0, Math.min(optionBank.length, alphabet.length))
-			: alphabet;
-	return bankLimited.map((label) => ({ label: "", text: label, value: label }));
+	if ((kind === "letter" || kind === "roman") && optionBank.length > 0) {
+		const extended = extendedAnswerChoices(kind);
+		return extended
+			.slice(0, Math.min(optionBank.length, extended.length))
+			.map((label) => ({ label: "", text: label, value: label }));
+	}
+	return ASSIGNMENT_ANSWER_CHOICES[kind].map((label) => ({
+		label: "",
+		text: label,
+		value: label,
+	}));
 }
 
 /** Anchor DOM của câu `q` (0-based) — navigator scroll-to + focus target. */

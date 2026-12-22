@@ -73,6 +73,7 @@ import {
 	parseQuestions,
 	parseWordBank,
 } from "../../routes/snapshot";
+import { parseStrictOptionBank } from "./option-bank";
 
 const promptQuestionsSchema = z.array(assignmentQuestionSchema);
 
@@ -463,6 +464,107 @@ export async function createAssignmentPrompt(
 	return { ok: true, data: created };
 }
 
+function validatePromptOptionBank(params: {
+	skill: string;
+	effectiveType: string;
+	effectiveStatus: string;
+	rowStatus: string;
+	effectiveQuestions: readonly z.infer<typeof assignmentQuestionSchema>[];
+	effectiveOptionBank: readonly string[] | null;
+	optionBankProvided: boolean;
+	questionsProvided: boolean;
+	typeProvided: boolean;
+}): AssignmentServiceFailure | null {
+	const bankKind = optionBankKindFor(
+		params.skill,
+		params.effectiveType,
+		params.effectiveQuestions.map((question) => question.type),
+	);
+	if (!bankKind) {
+		if (
+			(params.effectiveOptionBank === null ||
+				params.effectiveOptionBank.length > 0) &&
+			(params.optionBankProvided ||
+				params.typeProvided ||
+				params.questionsProvided ||
+				(params.effectiveStatus === "ready" && params.rowStatus !== "ready"))
+		) {
+			return {
+				ok: false,
+				status: 400,
+				error: "optionBank only applies to bankable matching types",
+			};
+		}
+		return null;
+	}
+	if (
+		params.effectiveStatus === "ready" &&
+		(params.rowStatus !== "ready" ||
+			params.optionBankProvided ||
+			params.questionsProvided ||
+			params.typeProvided)
+	) {
+		const bankQuestions = params.effectiveQuestions
+			.map((question, index) => ({ question, index }))
+			.filter(
+				({ question }) =>
+					answerKindByType[question.type ?? params.effectiveType] === bankKind,
+			);
+		const reuseAllowed =
+			bankQuestions.length > 0 &&
+			bankQuestions.every(({ question }) =>
+				allowsOptionBankReuse(question.type ?? params.effectiveType),
+			);
+		if (
+			params.effectiveOptionBank === null ||
+			params.effectiveOptionBank.length < CLASSIFY_COLUMN_MIN ||
+			params.effectiveOptionBank.length > ASSIGNMENT_OPTION_BANK_MAX ||
+			(!reuseAllowed &&
+				params.effectiveOptionBank.length < bankQuestions.length)
+		) {
+			return {
+				ok: false,
+				status: 400,
+				error: reuseAllowed
+					? `bank must have ${CLASSIFY_COLUMN_MIN}–${ASSIGNMENT_OPTION_BANK_MAX} items`
+					: `bank must have ${CLASSIFY_COLUMN_MIN}–${ASSIGNMENT_OPTION_BANK_MAX} items and cover every bankable question`,
+			};
+		}
+		if (!reuseAllowed && bankQuestions.length > ASSIGNMENT_OPTION_BANK_MAX) {
+			return {
+				ok: false,
+				status: 400,
+				error: `bankable types allow at most ${ASSIGNMENT_OPTION_BANK_MAX} questions`,
+			};
+		}
+		const labels = ASSIGNMENT_ANSWER_CHOICES[bankKind];
+		const used = new Set<string>();
+		for (const { question, index } of bankQuestions) {
+			const labelIndex = labels.indexOf(question.answer as never);
+			if (labelIndex < 0 || labelIndex >= params.effectiveOptionBank.length) {
+				return {
+					ok: false,
+					status: 400,
+					error: "answer must be a label inside the option bank",
+					question: index,
+				};
+			}
+			if ((question.type ?? params.effectiveType) === "sentend") {
+				if (used.has(question.answer)) {
+					return {
+						ok: false,
+						status: 400,
+						error: "duplicate answer — each option is used once",
+						question: index,
+					};
+				}
+				used.add(question.answer);
+			}
+		}
+	}
+	return null;
+}
+
 export async function updateAssignmentPrompt(
 	db: Db,
 	orgId: string,
@@ -608,7 +710,9 @@ export async function updateAssignmentPrompt(
 	})();
 	const effectiveQuestions = data.questions ?? storedQuestions;
 	const effectiveOptionBank =
-		data.optionBank ?? parseOptionBank(row.optionBank, promptId);
+		data.optionBank !== undefined
+			? data.optionBank
+			: parseStrictOptionBank(row.optionBank);
 
 	if (
 		!isLibraryClone &&
@@ -639,6 +743,9 @@ export async function updateAssignmentPrompt(
 		effectiveType === CLASSIFY_TYPE &&
 		(data.optionBank !== undefined || data.type !== undefined)
 	) {
+		if (effectiveOptionBank === null) {
+			return { ok: false, status: 400, error: "invalid optionBank" };
+		}
 		if (effectiveOptionBank.length > CLASSIFY_COLUMN_MAX) {
 			return {
 				ok: false,
@@ -877,10 +984,11 @@ export async function updateAssignmentPrompt(
 			normalizeQuestions(data.questions);
 	}
 	if (!contentChanged && data.optionBank !== undefined) {
+		const storedOptionBank = parseStrictOptionBank(row.optionBank);
 		contentChanged =
-			JSON.stringify(
-				parseOptionBank(row.optionBank, promptId).map((item) => item.trim()),
-			) !== JSON.stringify(data.optionBank.map((item) => item.trim()));
+			storedOptionBank === null ||
+			JSON.stringify(storedOptionBank.map((item) => item.trim())) !==
+				JSON.stringify(data.optionBank.map((item) => item.trim()));
 	}
 	if (!contentChanged && data.wordBank !== undefined) {
 		contentChanged =
@@ -962,6 +1070,7 @@ export async function updateAssignmentPrompt(
 			return { ok: false, status: 400, error: "passage required" };
 		}
 		if (
+			effectiveOptionBank === null ||
 			effectiveOptionBank.length < CLASSIFY_COLUMN_MIN ||
 			effectiveOptionBank.length > CLASSIFY_COLUMN_MAX
 		) {
@@ -1160,74 +1269,6 @@ export async function updateAssignmentPrompt(
 				};
 			}
 
-			if (!isLibraryClone && effectiveType !== CLASSIFY_TYPE) {
-				const bankKind = optionBankKindFor(
-					row.skill,
-					effectiveType,
-					effectiveQuestions.map((question) => question.type),
-				);
-				if (bankKind) {
-					const bankQuestions = effectiveQuestions
-						.map((question, index) => ({ question, index }))
-						.filter(
-							({ question }) =>
-								answerKindByType[question.type ?? effectiveType] === bankKind,
-						);
-					const reuseAllowed =
-						bankQuestions.length > 0 &&
-						bankQuestions.every(({ question }) =>
-							allowsOptionBankReuse(question.type ?? effectiveType),
-						);
-					if (
-						effectiveOptionBank.length < CLASSIFY_COLUMN_MIN ||
-						effectiveOptionBank.length > ASSIGNMENT_OPTION_BANK_MAX ||
-						(!reuseAllowed && effectiveOptionBank.length < bankQuestions.length)
-					) {
-						return {
-							ok: false,
-							status: 400,
-							error: reuseAllowed
-								? `bank must have ${CLASSIFY_COLUMN_MIN}–${ASSIGNMENT_OPTION_BANK_MAX} items`
-								: `bank must have ${CLASSIFY_COLUMN_MIN}–${ASSIGNMENT_OPTION_BANK_MAX} items and cover every bankable question`,
-						};
-					}
-					if (
-						!reuseAllowed &&
-						bankQuestions.length > ASSIGNMENT_OPTION_BANK_MAX
-					) {
-						return {
-							ok: false,
-							status: 400,
-							error: `bankable types allow at most ${ASSIGNMENT_OPTION_BANK_MAX} questions`,
-						};
-					}
-					const labels = ASSIGNMENT_ANSWER_CHOICES[bankKind];
-					const used = new Set<string>();
-					for (const { question, index } of bankQuestions) {
-						const labelIndex = labels.indexOf(question.answer as never);
-						if (labelIndex < 0 || labelIndex >= effectiveOptionBank.length) {
-							return {
-								ok: false,
-								status: 400,
-								error: "answer must be a label inside the option bank",
-								question: index,
-							};
-						}
-						if ((question.type ?? effectiveType) === "sentend") {
-							if (used.has(question.answer)) {
-								return {
-									ok: false,
-									status: 400,
-									error: "duplicate answer — each option is used once",
-									question: index,
-								};
-							}
-							used.add(question.answer);
-						}
-					}
-				}
-			}
-
 			const effectiveWriting =
 				data.writing !== undefined
 					? data.writing
@@ -1249,6 +1290,21 @@ export async function updateAssignmentPrompt(
 				};
 			}
 		}
+	}
+
+	if (!isLibraryClone && effectiveType !== CLASSIFY_TYPE) {
+		const bankError = validatePromptOptionBank({
+			skill: row.skill,
+			effectiveType,
+			effectiveStatus,
+			rowStatus: row.status,
+			effectiveQuestions,
+			effectiveOptionBank,
+			optionBankProvided: data.optionBank !== undefined,
+			questionsProvided: data.questions !== undefined,
+			typeProvided: data.type !== undefined,
+		});
+		if (bankError) return bankError;
 	}
 
 	const updates: Partial<typeof assignmentPrompt.$inferInsert> = {};

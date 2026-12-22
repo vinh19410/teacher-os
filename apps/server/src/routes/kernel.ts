@@ -2355,6 +2355,7 @@ export function kernelRoutes(deps: {
 			return c.json(
 				{
 					error: result.error,
+					...(result.code ? { code: result.code } : {}),
 					...(result.reason ? { reason: result.reason } : {}),
 				},
 				result.status,
