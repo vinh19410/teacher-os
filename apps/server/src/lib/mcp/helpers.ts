@@ -2,6 +2,8 @@ import type { CallToolResult } from "@modelcontextprotocol/server";
 import type { Mailer } from "@teacher-os/auth/mail/mailer";
 import type * as z from "zod/v4";
 import type { Db } from "../../app";
+import type { MediaStore } from "../media-store";
+import type { VocabAudioGenerator } from "../vocab/audio-generator";
 
 export const CHARACTER_LIMIT = 25_000;
 
@@ -11,6 +13,8 @@ export interface TeacherMcpDeps {
 	now?: () => Date;
 	mailer?: Mailer;
 	studentOrigin?: string;
+	getMediaStore?(): MediaStore | undefined;
+	getVocabAudioGenerator?(): VocabAudioGenerator | undefined;
 	runInBackground?: (promise: Promise<unknown>) => void;
 	notificationRetryDelaysMs?: number[];
 	notificationSendIntervalMs?: number;

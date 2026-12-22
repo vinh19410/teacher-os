@@ -26,6 +26,10 @@ import {
 	type ReadingIllustrationGenerator,
 } from "./lib/study-pack/reading-image-generator";
 import {
+	createVieneuVocabAudioGenerator,
+	type VocabAudioGenerator,
+} from "./lib/vocab/audio-generator";
+import {
 	createVocabImageGenerator,
 	type VocabImageGenerator,
 } from "./lib/vocab/image-generator";
@@ -76,6 +80,8 @@ let speakingTranscriptAnalyzer: SpeakingTranscriptAnalyzer | null | undefined;
 let quizExplanationGenerator: QuizExplanationGenerator | null | undefined;
 // Generator tạo ảnh minh họa từ vựng memoized (Workers AI mặc định / GLM fallback; null = tắt/chưa cấu hình).
 let vocabImageGenerator: VocabImageGenerator | null | undefined;
+// Generator tạo giọng đọc từ vựng VieNeu Cloud TTS memoized (null = tắt/chưa cấu hình).
+let vocabAudioGenerator: VocabAudioGenerator | null | undefined;
 // Generator tạo ảnh minh họa bài đọc Self Study memoized (Workers AI mặc định / GLM fallback; null = tắt/chưa cấu hình).
 let readingIllustrationGenerator:
 	| ReadingIllustrationGenerator
@@ -225,6 +231,10 @@ const app = buildApp({
 	getVocabImageGenerator: () => {
 		vocabImageGenerator ??= createVocabImageGenerator(env) ?? null;
 		return vocabImageGenerator ?? undefined;
+	},
+	getVocabAudioGenerator: () => {
+		vocabAudioGenerator ??= createVieneuVocabAudioGenerator(env) ?? null;
+		return vocabAudioGenerator ?? undefined;
 	},
 	getReadingIllustrationGenerator: () => {
 		readingIllustrationGenerator ??=
