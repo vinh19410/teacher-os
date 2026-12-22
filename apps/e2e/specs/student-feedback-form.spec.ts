@@ -301,12 +301,14 @@ test.describe("Student Feedback Form & Popup Trigger E2E", () => {
 				name: "Nguyễn Minh Anh",
 				email: s1Email,
 				onboarded: true,
+				placementPromptDismissed: true,
 			});
 			const s2 = await seedStudent({
 				teacherEmail,
 				name: "Trần Gia Huy",
 				email: s2Email,
 				onboarded: true,
+				placementPromptDismissed: true,
 			});
 
 			await seedUserViaE2e(request, {
