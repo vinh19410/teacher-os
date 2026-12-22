@@ -1286,4 +1286,280 @@ describe("updateAssignmentPrompt — optionBank guards", () => {
 			}),
 		).toMatchObject({ ok: true });
 	});
+
+	test("blocks changing type/questions away from bankable without clearing optionBank, and blocks strict-invalid draft banks on draft -> ready", async () => {
+		const db = await setupDb();
+		await db.insert(schema.assignmentPrompt).values([
+			{
+				id: "pr-head-to-summary",
+				orgId: "org-ob",
+				task: "p2",
+				genre: "",
+				skill: "reading",
+				part: "p2",
+				type: "headings",
+				title: "Headings To Summary",
+				prompt: "",
+				passage: "<p>Passage</p>",
+				questions: JSON.stringify([
+					{ stem: "Blank ____", opts: null, answer: "word", alts: "" },
+				]),
+				optionBank: JSON.stringify(["H1", "H2"]),
+				status: "ready",
+			},
+			{
+				id: "pr-classify-to-tfng",
+				orgId: "org-ob",
+				task: "p1",
+				genre: "",
+				skill: "reading",
+				part: "p1",
+				type: "classify",
+				title: "Classify To TFNG",
+				prompt: "",
+				passage: "<p>Passage</p>",
+				questions: JSON.stringify([
+					{ stem: "S1", opts: null, answer: "A", alts: "", type: "classify" },
+				]),
+				optionBank: JSON.stringify(["Col A", "Col B"]),
+				status: "ready",
+			},
+			{
+				id: "pr-mixed-drop-bank",
+				orgId: "org-ob",
+				task: "p2",
+				genre: "",
+				skill: "reading",
+				part: "p2",
+				type: "summary",
+				title: "Mixed Summary With Headings",
+				prompt: "",
+				passage: "<p>Passage</p>",
+				questions: JSON.stringify([
+					{
+						stem: "Para A",
+						opts: null,
+						answer: "i",
+						alts: "",
+						type: "headings",
+					},
+					{ stem: "Blank ____", opts: null, answer: "word", alts: "" },
+				]),
+				optionBank: JSON.stringify(["H1", "H2"]),
+				status: "ready",
+			},
+			{
+				id: "pr-draft-blank-item",
+				orgId: "org-ob",
+				task: "p2",
+				genre: "",
+				skill: "reading",
+				part: "p2",
+				type: "headings",
+				title: "Draft Blank Item",
+				prompt: "",
+				passage: "<p>Passage</p>",
+				questions: JSON.stringify([
+					{ stem: "Para A", opts: null, answer: "i", alts: "" },
+				]),
+				optionBank: JSON.stringify(["H1", "   ", "H2"]),
+				status: "draft",
+			},
+			{
+				id: "pr-draft-non-string",
+				orgId: "org-ob",
+				task: "p2",
+				genre: "",
+				skill: "reading",
+				part: "p2",
+				type: "headings",
+				title: "Draft Non String",
+				prompt: "",
+				passage: "<p>Passage</p>",
+				questions: JSON.stringify([
+					{ stem: "Para A", opts: null, answer: "i", alts: "" },
+				]),
+				optionBank: JSON.stringify(["H1", 123, "H2"]),
+				status: "draft",
+			},
+			{
+				id: "pr-draft-bad-json",
+				orgId: "org-ob",
+				task: "p2",
+				genre: "",
+				skill: "reading",
+				part: "p2",
+				type: "headings",
+				title: "Draft Bad JSON",
+				prompt: "",
+				passage: "<p>Passage</p>",
+				questions: JSON.stringify([
+					{ stem: "Para A", opts: null, answer: "i", alts: "" },
+				]),
+				optionBank: "not-json",
+				status: "draft",
+			},
+			{
+				id: "pr-draft-9-items",
+				orgId: "org-ob",
+				task: "p2",
+				genre: "",
+				skill: "reading",
+				part: "p2",
+				type: "headings",
+				title: "Draft 9 Items",
+				prompt: "",
+				passage: "<p>Passage</p>",
+				questions: JSON.stringify([
+					{ stem: "Para A", opts: null, answer: "i", alts: "" },
+				]),
+				optionBank: JSON.stringify([
+					"H1",
+					"H2",
+					"H3",
+					"H4",
+					"H5",
+					"H6",
+					"H7",
+					"H8",
+					"H9",
+				]),
+				status: "draft",
+			},
+			{
+				id: "pr-legacy-ready-corrupt",
+				orgId: "org-ob",
+				task: "p2",
+				genre: "",
+				skill: "reading",
+				part: "p2",
+				type: "headings",
+				title: "Legacy Ready Corrupt",
+				prompt: "",
+				passage: "<p>Passage</p>",
+				questions: JSON.stringify([
+					{ stem: "Para A", opts: null, answer: "i", alts: "" },
+				]),
+				optionBank: JSON.stringify(["H1", "   ", "H2"]),
+				status: "ready",
+			},
+		]);
+
+		// Changing ready headings -> summary without clearing optionBank rejected; with [] passes
+		expect(
+			await updateAssignmentPrompt(db, "org-ob", "pr-head-to-summary", {
+				type: "summary",
+			}),
+		).toEqual({
+			ok: false,
+			status: 400,
+			error: "optionBank only applies to bankable matching types",
+		});
+		expect(
+			await updateAssignmentPrompt(db, "org-ob", "pr-head-to-summary", {
+				type: "summary",
+				optionBank: [],
+			}),
+		).toMatchObject({ ok: true });
+
+		// Changing ready classify -> tfng without clearing optionBank rejected; with [] passes
+		expect(
+			await updateAssignmentPrompt(db, "org-ob", "pr-classify-to-tfng", {
+				type: "tfng",
+				questions: [{ stem: "S1", opts: null, answer: "TRUE", alts: "" }],
+			}),
+		).toEqual({
+			ok: false,
+			status: 400,
+			error: "optionBank only applies to bankable matching types",
+		});
+		expect(
+			await updateAssignmentPrompt(db, "org-ob", "pr-classify-to-tfng", {
+				type: "tfng",
+				questions: [{ stem: "S1", opts: null, answer: "TRUE", alts: "" }],
+				optionBank: [],
+			}),
+		).toMatchObject({ ok: true });
+
+		// Removing bankable per-question item from mixed summary without clearing optionBank rejected; with [] passes
+		expect(
+			await updateAssignmentPrompt(db, "org-ob", "pr-mixed-drop-bank", {
+				questions: [
+					{ stem: "Blank ____", opts: null, answer: "word", alts: "" },
+				],
+			}),
+		).toEqual({
+			ok: false,
+			status: 400,
+			error: "optionBank only applies to bankable matching types",
+		});
+		expect(
+			await updateAssignmentPrompt(db, "org-ob", "pr-mixed-drop-bank", {
+				questions: [
+					{ stem: "Blank ____", opts: null, answer: "word", alts: "" },
+				],
+				optionBank: [],
+			}),
+		).toMatchObject({ ok: true });
+
+		// Draft -> ready blocked for blank item, non-string item, bad JSON, and 9 items
+		for (const id of [
+			"pr-draft-blank-item",
+			"pr-draft-non-string",
+			"pr-draft-bad-json",
+			"pr-draft-9-items",
+		]) {
+			const res = await updateAssignmentPrompt(db, "org-ob", id, {
+				status: "ready",
+			});
+			expect(res.ok, id).toBe(false);
+			if (!res.ok) {
+				expect(res.status, id).toBe(400);
+			}
+		}
+
+		// Repairing 9-item draft with valid 8 items persists the repaired bank
+		const repaired = await updateAssignmentPrompt(
+			db,
+			"org-ob",
+			"pr-draft-9-items",
+			{
+				optionBank: ["H1", "H2", "H3", "H4", "H5", "H6", "H7", "H8"],
+				status: "ready",
+			},
+		);
+		expect(repaired.ok).toBe(true);
+		const [repairedRow] = await db
+			.select({
+				status: schema.assignmentPrompt.status,
+				optionBank: schema.assignmentPrompt.optionBank,
+			})
+			.from(schema.assignmentPrompt)
+			.where(eq(schema.assignmentPrompt.id, "pr-draft-9-items"));
+		expect(repairedRow).toEqual({
+			status: "ready",
+			optionBank: JSON.stringify([
+				"H1",
+				"H2",
+				"H3",
+				"H4",
+				"H5",
+				"H6",
+				"H7",
+				"H8",
+			]),
+		});
+
+		// Legacy ready prompt with corrupt bank still allows metadata-only edit & ready -> draft
+		expect(
+			await updateAssignmentPrompt(db, "org-ob", "pr-legacy-ready-corrupt", {
+				title: "Renamed Corrupt Ready",
+			}),
+		).toMatchObject({ ok: true });
+		expect(
+			await updateAssignmentPrompt(db, "org-ob", "pr-legacy-ready-corrupt", {
+				status: "draft",
+			}),
+		).toMatchObject({ ok: true });
+	});
 });

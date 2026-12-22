@@ -1033,4 +1033,176 @@ describe("POST /api/classes/:id/assignments/bulk", () => {
 		expect(okRes.status).toBe(201);
 		expect(((await okRes.json()) as { count: number }).count).toBe(2);
 	});
+
+	test("bulk assign atomically rejects legacy ready prompts with out-of-range answers, sentend duplicates, invalid classify, corrupt/blank/non-string banks", async () => {
+		const { db, req } = await createTestHarness();
+		await db.insert(schema.assignmentPrompt).values([
+			{
+				id: "pr-bulk-head-oob",
+				orgId: "org-1",
+				task: "p2",
+				genre: "",
+				skill: "reading",
+				part: "p2",
+				type: "headings",
+				title: "Headings OOB",
+				prompt: "",
+				passage: "<p>Passage</p>",
+				questions: JSON.stringify([
+					{ stem: "Para A", opts: null, answer: "viii", alts: "" },
+				]),
+				optionBank: JSON.stringify(["H1", "H2"]),
+				status: "ready",
+			},
+			{
+				id: "pr-bulk-sentend-dup",
+				orgId: "org-1",
+				task: "p2",
+				genre: "",
+				skill: "reading",
+				part: "p2",
+				type: "sentend",
+				title: "Sentend Dup",
+				prompt: "",
+				passage: "<p>Passage</p>",
+				questions: JSON.stringify([
+					{ stem: "S1", opts: null, answer: "A", alts: "" },
+					{ stem: "S2", opts: null, answer: "A", alts: "" },
+				]),
+				optionBank: JSON.stringify(["Opt A", "Opt B", "Opt C"]),
+				status: "ready",
+			},
+			{
+				id: "pr-bulk-classify-leading-tab",
+				orgId: "org-1",
+				task: "g1",
+				genre: "",
+				skill: "grammar",
+				part: "g1",
+				type: "classify",
+				title: "Classify Leading Tab",
+				prompt: "",
+				questions: JSON.stringify([
+					{ stem: "w1", opts: null, answer: "A", alts: "", type: "classify" },
+				]),
+				optionBank: JSON.stringify(["\texample", "Col B"]),
+				status: "ready",
+			},
+			{
+				id: "pr-bulk-classify-oob",
+				orgId: "org-1",
+				task: "g1",
+				genre: "",
+				skill: "grammar",
+				part: "g1",
+				type: "classify",
+				title: "Classify OOB",
+				prompt: "",
+				questions: JSON.stringify([
+					{ stem: "w1", opts: null, answer: "C", alts: "", type: "classify" },
+				]),
+				optionBank: JSON.stringify(["Col A", "Col B"]),
+				status: "ready",
+			},
+			{
+				id: "pr-bulk-classify-bad-alts",
+				orgId: "org-1",
+				task: "g1",
+				genre: "",
+				skill: "grammar",
+				part: "g1",
+				type: "classify",
+				title: "Classify Bad Alts",
+				prompt: "",
+				questions: JSON.stringify([
+					{ stem: "w1", opts: null, answer: "A", alts: "C", type: "classify" },
+				]),
+				optionBank: JSON.stringify(["Col A", "Col B"]),
+				status: "ready",
+			},
+			{
+				id: "pr-bulk-bank-blank-item",
+				orgId: "org-1",
+				task: "p2",
+				genre: "",
+				skill: "reading",
+				part: "p2",
+				type: "headings",
+				title: "Bank Blank Item",
+				prompt: "",
+				passage: "<p>Passage</p>",
+				questions: JSON.stringify([
+					{ stem: "Para A", opts: null, answer: "i", alts: "" },
+				]),
+				optionBank: JSON.stringify(["H1", "   ", "H2"]),
+				status: "ready",
+			},
+			{
+				id: "pr-bulk-bank-non-string",
+				orgId: "org-1",
+				task: "p2",
+				genre: "",
+				skill: "reading",
+				part: "p2",
+				type: "headings",
+				title: "Bank Non String",
+				prompt: "",
+				passage: "<p>Passage</p>",
+				questions: JSON.stringify([
+					{ stem: "Para A", opts: null, answer: "i", alts: "" },
+				]),
+				optionBank: JSON.stringify(["H1", 123, "H2"]),
+				status: "ready",
+			},
+			{
+				id: "pr-bulk-bank-malformed-json",
+				orgId: "org-1",
+				task: "p2",
+				genre: "",
+				skill: "reading",
+				part: "p2",
+				type: "headings",
+				title: "Bank Malformed JSON",
+				prompt: "",
+				passage: "<p>Passage</p>",
+				questions: JSON.stringify([
+					{ stem: "Para A", opts: null, answer: "i", alts: "" },
+				]),
+				optionBank: "not-json",
+				status: "ready",
+			},
+		]);
+
+		for (const badId of [
+			"pr-bulk-head-oob",
+			"pr-bulk-sentend-dup",
+			"pr-bulk-classify-leading-tab",
+			"pr-bulk-classify-oob",
+			"pr-bulk-classify-bad-alts",
+			"pr-bulk-bank-blank-item",
+			"pr-bulk-bank-non-string",
+			"pr-bulk-bank-malformed-json",
+		]) {
+			const res = await req("POST", "/api/classes/cl-1/assignments/bulk", {
+				user: "teacher-1",
+				body: {
+					promptIds: ["pr-1", badId],
+					due: "2026-10-20",
+					studentIds: ["st-1"],
+				},
+			});
+			expect(res.status, badId).toBe(400);
+			expect(await res.json(), badId).toEqual({
+				error: "prompt option bank incomplete",
+				code: CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_OPTION_BANK_INVALID,
+			});
+		}
+
+		expect(
+			await db
+				.select()
+				.from(schema.classAssignment)
+				.where(eq(schema.classAssignment.classId, "cl-1")),
+		).toHaveLength(0);
+	});
 });

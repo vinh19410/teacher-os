@@ -73,6 +73,7 @@ import {
 	parseQuestions,
 	parseWordBank,
 } from "../../routes/snapshot";
+import { parseStrictOptionBank } from "./option-bank";
 
 const promptQuestionsSchema = z.array(assignmentQuestionSchema);
 
@@ -469,7 +470,7 @@ function validatePromptOptionBank(params: {
 	effectiveStatus: string;
 	rowStatus: string;
 	effectiveQuestions: readonly z.infer<typeof assignmentQuestionSchema>[];
-	effectiveOptionBank: readonly string[];
+	effectiveOptionBank: readonly string[] | null;
 	optionBankProvided: boolean;
 	questionsProvided: boolean;
 	typeProvided: boolean;
@@ -481,8 +482,11 @@ function validatePromptOptionBank(params: {
 	);
 	if (!bankKind) {
 		if (
-			params.effectiveOptionBank.length > 0 &&
+			(params.effectiveOptionBank === null ||
+				params.effectiveOptionBank.length > 0) &&
 			(params.optionBankProvided ||
+				params.typeProvided ||
+				params.questionsProvided ||
 				(params.effectiveStatus === "ready" && params.rowStatus !== "ready"))
 		) {
 			return {
@@ -512,6 +516,7 @@ function validatePromptOptionBank(params: {
 				allowsOptionBankReuse(question.type ?? params.effectiveType),
 			);
 		if (
+			params.effectiveOptionBank === null ||
 			params.effectiveOptionBank.length < CLASSIFY_COLUMN_MIN ||
 			params.effectiveOptionBank.length > ASSIGNMENT_OPTION_BANK_MAX ||
 			(!reuseAllowed &&
@@ -705,7 +710,9 @@ export async function updateAssignmentPrompt(
 	})();
 	const effectiveQuestions = data.questions ?? storedQuestions;
 	const effectiveOptionBank =
-		data.optionBank ?? parseOptionBank(row.optionBank, promptId);
+		data.optionBank !== undefined
+			? data.optionBank
+			: parseStrictOptionBank(row.optionBank);
 
 	if (
 		!isLibraryClone &&
@@ -736,6 +743,9 @@ export async function updateAssignmentPrompt(
 		effectiveType === CLASSIFY_TYPE &&
 		(data.optionBank !== undefined || data.type !== undefined)
 	) {
+		if (effectiveOptionBank === null) {
+			return { ok: false, status: 400, error: "invalid optionBank" };
+		}
 		if (effectiveOptionBank.length > CLASSIFY_COLUMN_MAX) {
 			return {
 				ok: false,
@@ -974,10 +984,11 @@ export async function updateAssignmentPrompt(
 			normalizeQuestions(data.questions);
 	}
 	if (!contentChanged && data.optionBank !== undefined) {
+		const storedOptionBank = parseStrictOptionBank(row.optionBank);
 		contentChanged =
-			JSON.stringify(
-				parseOptionBank(row.optionBank, promptId).map((item) => item.trim()),
-			) !== JSON.stringify(data.optionBank.map((item) => item.trim()));
+			storedOptionBank === null ||
+			JSON.stringify(storedOptionBank.map((item) => item.trim())) !==
+				JSON.stringify(data.optionBank.map((item) => item.trim()));
 	}
 	if (!contentChanged && data.wordBank !== undefined) {
 		contentChanged =
@@ -1059,6 +1070,7 @@ export async function updateAssignmentPrompt(
 			return { ok: false, status: 400, error: "passage required" };
 		}
 		if (
+			effectiveOptionBank === null ||
 			effectiveOptionBank.length < CLASSIFY_COLUMN_MIN ||
 			effectiveOptionBank.length > CLASSIFY_COLUMN_MAX
 		) {

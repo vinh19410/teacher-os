@@ -62,18 +62,11 @@ export function questionChoiceRows(
 			return { label, text, value: label };
 		});
 	}
-	if (kind === "letter" || kind === "roman") {
-		if (optionBank.length > 0) {
-			const extended = extendedAnswerChoices(kind);
-			return extended
-				.slice(0, Math.min(optionBank.length, extended.length))
-				.map((label) => ({ label: "", text: label, value: label }));
-		}
-		return ASSIGNMENT_ANSWER_CHOICES[kind].map((label) => ({
-			label: "",
-			text: label,
-			value: label,
-		}));
+	if ((kind === "letter" || kind === "roman") && optionBank.length > 0) {
+		const extended = extendedAnswerChoices(kind);
+		return extended
+			.slice(0, Math.min(optionBank.length, extended.length))
+			.map((label) => ({ label: "", text: label, value: label }));
 	}
 	return ASSIGNMENT_ANSWER_CHOICES[kind].map((label) => ({
 		label: "",

@@ -244,7 +244,7 @@ describe("useKernelFormSubmit — 409 lock messages (#630)", () => {
 		await run();
 
 		const expectedMessage =
-			"Đề dạng nối đang thiếu hoặc không đủ ngân hàng lựa chọn — hãy mở chỉnh sửa đề trước khi giao.";
+			"Đề đang thiếu hoặc không đủ ngân hàng lựa chọn — hãy mở chỉnh sửa đề trước khi giao.";
 		expect(screen.getByTestId("error").textContent).toBe(expectedMessage);
 		expect(latest.current?.error).toBe(expectedMessage);
 		expect(latest.current?.failureError?.code).toBe(

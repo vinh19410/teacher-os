@@ -1,4 +1,5 @@
 import {
+	ASSIGNMENT_ANSWER_CHOICES,
 	ASSIGNMENT_OPTION_BANK_MAX,
 	allowsOptionBankReuse,
 	answerKindByType,
@@ -15,6 +16,9 @@ import {
 	CLASSIFY_COLUMN_MAX,
 	CLASSIFY_COLUMN_MIN,
 	CLASSIFY_TYPE,
+	hasLeadingEmptyClassifyTitle,
+	parseClassifyColumn,
+	validateClassifyAlts,
 } from "@teacher-os/api/lib/classify";
 import { parseStartDateStrict } from "@teacher-os/api/skeleton";
 import {
@@ -53,7 +57,7 @@ import {
 } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import type { Db } from "../../app";
-import { parseOptionBank, parseQuestions } from "../../routes/snapshot";
+import { parseQuestions } from "../../routes/snapshot";
 import type { MediaStore } from "../media-store";
 import {
 	emitNotifications,
@@ -65,6 +69,7 @@ import {
 	assignmentsBulkPublishedEvents,
 } from "../notifications/templates";
 import { findClassCurriculum } from "../syllabus-curriculum";
+import { parseStrictOptionBank } from "./option-bank";
 
 export const CLASS_ASSIGNMENT_LIMIT_PER_CLASS = 200;
 export const CLASS_ASSIGNMENT_MAX_STUDENTS = 100;
@@ -1380,25 +1385,6 @@ async function validateAssignmentTargetContext(
 	};
 }
 
-/**
- * Parse raw optionBank JSON without `parseOptionBank`'s `.slice(0, 8)` cap so
- * corrupt >8-item or whitespace-only banks are rejected on assign.
- */
-function parseOptionBankForAssign(raw: string, promptId: string): string[] {
-	try {
-		const parsed: unknown = JSON.parse(raw);
-		if (!Array.isArray(parsed)) {
-			return parseOptionBank(raw, promptId);
-		}
-		return parsed.filter(
-			(item): item is string =>
-				typeof item === "string" && item.trim().length > 0,
-		);
-	} catch {
-		return parseOptionBank(raw, promptId);
-	}
-}
-
 function hasValidPromptOptionBank(prompt: {
 	id: string;
 	skill: string;
@@ -1415,12 +1401,42 @@ function hasValidPromptOptionBank(prompt: {
 		questions.map((question) => question.type),
 	);
 	if (!bankKind) return true;
-	const optionBank = parseOptionBankForAssign(prompt.optionBank, prompt.id);
+	const optionBank = parseStrictOptionBank(prompt.optionBank);
+	if (optionBank === null) return false;
 	if (prompt.type === CLASSIFY_TYPE) {
-		return (
-			optionBank.length >= CLASSIFY_COLUMN_MIN &&
-			optionBank.length <= CLASSIFY_COLUMN_MAX
+		if (
+			optionBank.length < CLASSIFY_COLUMN_MIN ||
+			optionBank.length > CLASSIFY_COLUMN_MAX
+		) {
+			return false;
+		}
+		for (const col of optionBank) {
+			if (
+				hasLeadingEmptyClassifyTitle(col) ||
+				parseClassifyColumn(col).title.length === 0
+			) {
+				return false;
+			}
+		}
+		const validLabels = ASSIGNMENT_ANSWER_CHOICES.letter.slice(
+			0,
+			optionBank.length,
 		);
+		for (const question of questions) {
+			if (!validLabels.includes(question.answer as never)) {
+				return false;
+			}
+			if (
+				validateClassifyAlts(
+					question.answer,
+					question.alts ?? "",
+					optionBank.length,
+				) !== null
+			) {
+				return false;
+			}
+		}
+		return true;
 	}
 	const bankQuestions = questions.filter(
 		(question) => answerKindByType[question.type ?? prompt.type] === bankKind,
@@ -1430,11 +1446,30 @@ function hasValidPromptOptionBank(prompt: {
 		bankQuestions.every((question) =>
 			allowsOptionBankReuse(question.type ?? prompt.type),
 		);
-	return (
-		optionBank.length >= CLASSIFY_COLUMN_MIN &&
-		optionBank.length <= ASSIGNMENT_OPTION_BANK_MAX &&
-		(reuseAllowed || optionBank.length >= bankQuestions.length)
-	);
+	if (
+		optionBank.length < CLASSIFY_COLUMN_MIN ||
+		optionBank.length > ASSIGNMENT_OPTION_BANK_MAX ||
+		(!reuseAllowed &&
+			(bankQuestions.length > ASSIGNMENT_OPTION_BANK_MAX ||
+				optionBank.length < bankQuestions.length))
+	) {
+		return false;
+	}
+	const labels = ASSIGNMENT_ANSWER_CHOICES[bankKind];
+	const usedSentend = new Set<string>();
+	for (const question of bankQuestions) {
+		const labelIndex = labels.indexOf(question.answer as never);
+		if (labelIndex < 0 || labelIndex >= optionBank.length) {
+			return false;
+		}
+		if ((question.type ?? prompt.type) === "sentend") {
+			if (usedSentend.has(question.answer)) {
+				return false;
+			}
+			usedSentend.add(question.answer);
+		}
+	}
+	return true;
 }
 
 export async function createClassAssignment(
