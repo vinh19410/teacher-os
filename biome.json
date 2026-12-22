@@ -36,6 +36,7 @@
 			"!**/scripts/design-compare/.state",
 			"!**/apps/landing/public",
 			"!**/apps/profile/public/index.html",
+			"!**/apps/lms/public/games",
 			"!**/packages/api/src/srs/vectors",
 			"!assets/videos",
 			"!plans/reports/**/*.html",
