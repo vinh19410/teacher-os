@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 
 import type { QuestionTypeStatsResponse } from "@teacher-os/api/question-type-stats-contracts";
+import { createEmptyWeeklyReportSummary } from "@teacher-os/api/weekly-student-report-contracts";
 import {
 	cleanup,
 	fireEvent,
@@ -304,27 +305,7 @@ describe("/analytics route", () => {
 						},
 						effectiveRecipientEmail: "teacher@example.com",
 						deliveryMode: "digest",
-						summary: {
-							totalStudents: 0,
-							attentionCount: 0,
-							urgentCount: 0,
-							watchCount: 0,
-							stableCount: 0,
-							inactiveCount: 0,
-							totalSessionsAttendedDenominator: 0,
-							totalSessionsPresentOrLate: 0,
-							totalSessionsLate: 0,
-							totalSessionsAbsent: 0,
-							totalSessionsUnexcused: 0,
-							overallAttendanceRate: null,
-							totalAssignmentsDue: 0,
-							totalAssignmentsSubmitted: 0,
-							totalAssignmentsOverdue: 0,
-							overallCompletionRate: null,
-							totalAttemptsSubmitted: 0,
-							totalPendingGrading: 0,
-							totalVocabReviews: 0,
-						},
+						summary: createEmptyWeeklyReportSummary(),
 						students: [],
 						estimatedBatches: [],
 						truncated: false,

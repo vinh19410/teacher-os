@@ -1,13 +1,18 @@
 import { describe, expect, test } from "vitest";
 import {
+	clampEmailPct,
+	computeEmailSegmentWidths,
 	computeNextSaturdayScheduledAtIso,
+	createEmptyWeeklyReportSummary,
 	evaluateStudentWeeklyAttention,
 	isVietnamSaturday,
 	isWithinSaturdayCronWindow,
 	resolveVietnamWallClock,
 	resolveWeeklyReportWindow,
 	sortWeeklyReportStudents,
+	WEEKLY_REPORT_EMAIL_TOP_WEAKEST_TYPES_MAX,
 	WEEKLY_REPORT_ERROR_CODES,
+	WEEKLY_REPORT_ORG_TOP_WEAKEST_TYPES_MAX,
 	type WeeklyReportStudentItem,
 	type WeeklyReportStudentMetricsInput,
 	weeklyReportConfigUpdateSchema,
@@ -629,5 +634,91 @@ describe("evaluateStudentWeeklyAttention & sortWeeklyReportStudents (R-05)", () 
 			"i1", // inactive, An
 			"i2", // inactive, Zoe
 		]);
+	});
+});
+
+describe("weekly report chart contract helpers", () => {
+	test("exports org (6) and email (5) top weakest types limits", () => {
+		expect(WEEKLY_REPORT_ORG_TOP_WEAKEST_TYPES_MAX).toBe(6);
+		expect(WEEKLY_REPORT_EMAIL_TOP_WEAKEST_TYPES_MAX).toBe(5);
+	});
+
+	test("createEmptyWeeklyReportSummary returns all 27 fields with isolated array", () => {
+		const a = createEmptyWeeklyReportSummary();
+		const b = createEmptyWeeklyReportSummary();
+		expect(Object.keys(a)).toHaveLength(27);
+		expect(a).toEqual({
+			totalStudents: 0,
+			attentionCount: 0,
+			urgentCount: 0,
+			watchCount: 0,
+			stableCount: 0,
+			inactiveCount: 0,
+			totalSessionsAttendedDenominator: 0,
+			totalSessionsPresentOrLate: 0,
+			totalSessionsLate: 0,
+			totalSessionsAbsent: 0,
+			totalSessionsUnexcused: 0,
+			overallAttendanceRate: null,
+			totalAssignmentsDue: 0,
+			totalAssignmentsSubmitted: 0,
+			totalAssignmentsOverdue: 0,
+			overallCompletionRate: null,
+			totalAttemptsSubmitted: 0,
+			totalPendingGrading: 0,
+			totalVocabReviews: 0,
+			totalQuizQuestions: 0,
+			totalQuizCorrect: 0,
+			totalQuizWrong: 0,
+			totalQuizSkipped: 0,
+			overallQuizAccuracyRate: null,
+			totalVocabGoodReviews: 0,
+			overallVocabRetentionRate: null,
+			topWeakestTypes: [],
+		});
+		expect(a.topWeakestTypes).not.toBe(b.topWeakestTypes);
+	});
+
+	test("clampEmailPct handles non-finite, negative, decimal, and overflow values", () => {
+		expect(clampEmailPct(Number.NaN)).toBe(0);
+		expect(clampEmailPct(Number.POSITIVE_INFINITY)).toBe(0);
+		expect(clampEmailPct(Number.NEGATIVE_INFINITY)).toBe(0);
+		expect(clampEmailPct(-5)).toBe(0);
+		expect(Object.is(clampEmailPct(-0), 0)).toBe(true);
+		expect(clampEmailPct(0)).toBe(0);
+		expect(clampEmailPct(46.7)).toBe(47);
+		expect(clampEmailPct(99.4)).toBe(99);
+		expect(clampEmailPct(100)).toBe(100);
+		expect(clampEmailPct(150)).toBe(100);
+	});
+
+	test("computeEmailSegmentWidths preserves zero, 1% floor, and sum=100 invariants", () => {
+		expect(computeEmailSegmentWidths([])).toEqual([]);
+		expect(computeEmailSegmentWidths([0, 0, 0, 0])).toEqual([0, 0, 0, 0]);
+		expect(
+			computeEmailSegmentWidths([Number.NaN, -3, Number.POSITIVE_INFINITY, 0]),
+		).toEqual([0, 0, 0, 0]);
+		expect(computeEmailSegmentWidths([0, 0, 7, 0])).toEqual([0, 0, 100, 0]);
+
+		// Tiny positive gets at least 1%; argmax absorbs negative rounding delta
+		const tiny = computeEmailSegmentWidths([1, 1000, 1]);
+		expect(tiny).toEqual([1, 98, 1]);
+		expect(tiny.reduce((a, b) => a + b, 0)).toBe(100);
+
+		// Positive rounding delta absorbed into argmax (1/3 each -> 33,33,33 -> +1 at first argmax)
+		const thirds = computeEmailSegmentWidths([1, 1, 1]);
+		expect(thirds).toEqual([34, 33, 33]);
+		expect(thirds.reduce((a, b) => a + b, 0)).toBe(100);
+
+		// Negative delta spillover beyond argmax reduces next largest > 1 entries
+		const manySmall = computeEmailSegmentWidths([2, 2, 2, 10]);
+		expect(manySmall.every((w) => w >= 1)).toBe(true);
+		expect(manySmall.reduce((a, b) => a + b, 0)).toBe(100);
+
+		// Real mixed distribution with NaN/negative sanitized to 0
+		const mixed = computeEmailSegmentWidths([2, Number.NaN, 18, -1, 3]);
+		expect(mixed[1]).toBe(0);
+		expect(mixed[3]).toBe(0);
+		expect(mixed.reduce((a, b) => a + b, 0)).toBe(100);
 	});
 });

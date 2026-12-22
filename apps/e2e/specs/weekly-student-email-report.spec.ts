@@ -45,7 +45,7 @@ type BuiltQuizPayload = {
 };
 
 function buildAutoQuizPayload(spec: {
-	type: "tfng";
+	type: "tfng" | "headings" | "form" | "gap";
 	correct: number;
 	wrong: number;
 	skipped: number;
@@ -59,8 +59,18 @@ function buildAutoQuizPayload(spec: {
 		const isCorrect = i < spec.correct;
 		const isWrong = i >= spec.correct && i < spec.correct + spec.wrong;
 
-		const correctAnswer = "TRUE";
-		const wrongAnswer = "FALSE";
+		let correctAnswer = "TRUE";
+		let wrongAnswer = "FALSE";
+		if (spec.type === "headings") {
+			correctAnswer = "i";
+			wrongAnswer = "ii";
+		} else if (spec.type === "form") {
+			correctAnswer = `code${i + 1}`;
+			wrongAnswer = `wrong${i + 1}`;
+		} else if (spec.type === "gap") {
+			correctAnswer = `verb${i + 1}`;
+			wrongAnswer = `bad${i + 1}`;
+		}
 
 		questions.push({
 			stem: `${spec.prefix} Q${i + 1}`,
@@ -163,13 +173,105 @@ async function setTheme(page: Page, mode: "light" | "dark"): Promise<void> {
 	}
 }
 
-async function capturePot(page: Page, filename: string): Promise<void> {
+async function capturePot(
+	page: Page,
+	filename: string,
+	opts?: { fullPage?: boolean },
+): Promise<void> {
 	if (!CAPTURE_POT_DIR) return;
 	mkdirSync(CAPTURE_POT_DIR, { recursive: true });
 	await page.screenshot({
 		path: resolve(CAPTURE_POT_DIR, filename),
+		fullPage: opts?.fullPage ?? false,
 		animations: "disabled",
 	});
+}
+
+const CHART_CARD_TEST_IDS = [
+	"weekly-report-chart-status",
+	"weekly-report-chart-metrics",
+	"weekly-report-chart-weak-types",
+	"weekly-report-chart-student-progress",
+] as const;
+
+const CHART_IMG_TEST_IDS = [
+	"weekly-report-chart-status-img",
+	"weekly-report-chart-metrics-img",
+	"weekly-report-chart-weak-types-img",
+	"weekly-report-chart-student-progress-img",
+] as const;
+
+async function assertChartSvgRendered(
+	page: Page,
+	testId: string,
+	viewportWidth?: number,
+): Promise<void> {
+	const container = page.getByTestId(testId);
+	await expect(container).toBeVisible({ timeout: 15_000 });
+	await expect
+		.poll(
+			async () => {
+				const svg = container.locator("svg").first();
+				if ((await svg.count()) === 0) return "missing-svg";
+				const box = await svg.boundingBox();
+				if (!box) return "no-box";
+				if (box.width <= 0 || box.height <= 0) {
+					return `empty-box:${box.width}x${box.height}`;
+				}
+				if (
+					viewportWidth !== undefined &&
+					box.x + box.width > viewportWidth + 1
+				) {
+					return `overflow-svg:${Math.round(box.x + box.width)}>${viewportWidth}`;
+				}
+				return "ok";
+			},
+			{
+				timeout: 10_000,
+				message: `expected rendered SVG inside ${testId}`,
+			},
+		)
+		.toBe("ok");
+}
+
+async function assertChartsRendered(
+	page: Page,
+	viewportWidth?: number,
+): Promise<void> {
+	const section = page.getByTestId("weekly-report-charts-section");
+	await expect(section).toBeVisible({ timeout: 15_000 });
+	for (const cardId of CHART_CARD_TEST_IDS) {
+		await expect(page.getByTestId(cardId)).toBeVisible({ timeout: 15_000 });
+	}
+	for (const imgId of CHART_IMG_TEST_IDS) {
+		await assertChartSvgRendered(page, imgId, viewportWidth);
+	}
+	const chartsText = (await section.textContent()) ?? "";
+	expect(chartsText).not.toContain("NaN");
+}
+
+function isPlaywrightSandboxedIframeSwError(message: string): boolean {
+	// Playwright's global `serviceWorkers: "block"` initScript reads navigator.serviceWorker
+	// inside the intentionally sandboxed email preview iframe (`sandbox=""` with no
+	// allow-same-origin), raising Chromium's SecurityError unrelated to app code.
+	return message.includes(
+		"Failed to read the 'serviceWorker' property from 'Navigator': Service worker is disabled because the context is sandboxed",
+	);
+}
+
+async function assertStudentMiniBar(
+	page: Page,
+	studentId: string,
+	metric: "attendance" | "assignments" | "quiz",
+	expectedValueNow: string,
+): Promise<void> {
+	const bar = page.getByTestId(
+		`weekly-report-student-bar-${metric}-${studentId}`,
+	);
+	await expect(bar).toBeVisible();
+	const progressbar = bar.locator('[role="progressbar"]');
+	await expect(progressbar).toHaveCount(1);
+	await expect(progressbar).toHaveAttribute("aria-valuenow", expectedValueNow);
 }
 
 async function waitForToastsToClear(page: Page): Promise<void> {
@@ -236,24 +338,44 @@ test.describe("weekly student email report", () => {
 		const classActiveName = `IELTS 6.5 Tối ${runToken}`;
 
 		const studentAttentionId = crypto.randomUUID();
+		const studentWatchId = crypto.randomUUID();
 		const studentStableId = crypto.randomUUID();
+		const studentInactiveId = crypto.randomUUID();
 		const studentRemovedId = crypto.randomUUID();
 		const studentDemoId = `demo-student:${runToken}`;
 
 		const enrAttentionId = crypto.randomUUID();
+		const enrWatchId = crypto.randomUUID();
 		const enrStableId = crypto.randomUUID();
+		const enrInactiveId = crypto.randomUUID();
 		const enrRemovedId = crypto.randomUUID();
 		const enrDemoId = crypto.randomUUID();
 
 		const promptReadingTfngId = crypto.randomUUID();
+		const promptReadingHeadingsId = crypto.randomUUID();
+		const promptListeningFormId = crypto.randomUUID();
+		const promptGrammarGapId = crypto.randomUUID();
 		const caOverdueId = crypto.randomUUID();
-		const caQuizId = crypto.randomUUID();
+		const caQuizTfngId = crypto.randomUUID();
+		const caQuizHeadingsId = crypto.randomUUID();
+		const caQuizFormId = crypto.randomUUID();
+		const caQuizGapId = crypto.randomUUID();
 
 		const context = await browser.newContext({
 			baseURL: WEB_ORIGIN,
 			viewport: { width: 1440, height: 900 },
 		});
 		const page = await context.newPage();
+		const pageErrors: string[] = [];
+		const consoleErrors: string[] = [];
+		page.on("pageerror", (err) => {
+			if (!isPlaywrightSandboxedIframeSwError(err.message)) {
+				pageErrors.push(err.message);
+			}
+		});
+		page.on("console", (msg) => {
+			if (msg.type() === "error") consoleErrors.push(msg.text());
+		});
 
 		try {
 			await signUpViaApi(page, {
@@ -273,9 +395,30 @@ test.describe("weekly student email report", () => {
 				const attentionQuiz = buildAutoQuizPayload({
 					type: "tfng",
 					correct: 2,
-					wrong: 4,
-					skipped: 0,
+					wrong: 3,
+					skipped: 1,
 					prefix: "Attention TFNG",
+				});
+				const watchHeadingsQuiz = buildAutoQuizPayload({
+					type: "headings",
+					correct: 5,
+					wrong: 1,
+					skipped: 0,
+					prefix: "Watch Headings",
+				});
+				const watchFormQuiz = buildAutoQuizPayload({
+					type: "form",
+					correct: 4,
+					wrong: 1,
+					skipped: 1,
+					prefix: "Watch Form",
+				});
+				const watchGapQuiz = buildAutoQuizPayload({
+					type: "gap",
+					correct: 2,
+					wrong: 0,
+					skipped: 1,
+					prefix: "Watch Gap",
 				});
 				const stableQuiz = buildAutoQuizPayload({
 					type: "tfng",
@@ -306,7 +449,7 @@ test.describe("weekly student email report", () => {
 							now,
 						],
 					},
-					// 4 students (2 active, 1 removed, 1 demo-student:*)
+					// 6 students (4 active across urgent/watch/stable/inactive, 1 removed, 1 demo-student:*)
 					{
 						sql: `INSERT INTO student (id, org_id, name, phone, email, zalo, parent_name, parent_phone, onboarding_completed_at, created_at)
 							VALUES (?,?,?,?,?,?,?,?,?,?)`,
@@ -327,12 +470,44 @@ test.describe("weekly student email report", () => {
 						sql: `INSERT INTO student (id, org_id, name, phone, email, zalo, parent_name, parent_phone, onboarding_completed_at, created_at)
 							VALUES (?,?,?,?,?,?,?,?,?,?)`,
 						args: [
+							studentWatchId,
+							orgId,
+							"Học viên Lan Phương",
+							"0900000205",
+							`lanphuong.${runToken}@test.local`,
+							"0900000205",
+							"",
+							"",
+							now,
+							now,
+						],
+					},
+					{
+						sql: `INSERT INTO student (id, org_id, name, phone, email, zalo, parent_name, parent_phone, onboarding_completed_at, created_at)
+							VALUES (?,?,?,?,?,?,?,?,?,?)`,
+						args: [
 							studentStableId,
 							orgId,
 							"Học viên Bảo Châu",
 							"0900000202",
 							`baochau.${runToken}@test.local`,
 							"0900000202",
+							"",
+							"",
+							now,
+							now,
+						],
+					},
+					{
+						sql: `INSERT INTO student (id, org_id, name, phone, email, zalo, parent_name, parent_phone, onboarding_completed_at, created_at)
+							VALUES (?,?,?,?,?,?,?,?,?,?)`,
+						args: [
+							studentInactiveId,
+							orgId,
+							"Học viên Thảo Nhi",
+							"0900000206",
+							`thaonhi.${runToken}@test.local`,
+							"0900000206",
 							"",
 							"",
 							now,
@@ -371,7 +546,7 @@ test.describe("weekly student email report", () => {
 							now,
 						],
 					},
-					// 4 enrollments
+					// 6 enrollments
 					{
 						sql: `INSERT INTO enrollment (id, org_id, class_id, student_id, status, removed_at, created_at)
 							VALUES (?,?,?,?, 'active', NULL, ?)`,
@@ -386,7 +561,17 @@ test.describe("weekly student email report", () => {
 					{
 						sql: `INSERT INTO enrollment (id, org_id, class_id, student_id, status, removed_at, created_at)
 							VALUES (?,?,?,?, 'active', NULL, ?)`,
+						args: [enrWatchId, orgId, classActiveId, studentWatchId, now],
+					},
+					{
+						sql: `INSERT INTO enrollment (id, org_id, class_id, student_id, status, removed_at, created_at)
+							VALUES (?,?,?,?, 'active', NULL, ?)`,
 						args: [enrStableId, orgId, classActiveId, studentStableId, now],
+					},
+					{
+						sql: `INSERT INTO enrollment (id, org_id, class_id, student_id, status, removed_at, created_at)
+							VALUES (?,?,?,?, 'active', NULL, ?)`,
+						args: [enrInactiveId, orgId, classActiveId, studentInactiveId, now],
 					},
 					{
 						sql: `INSERT INTO enrollment (id, org_id, class_id, student_id, status, removed_at, created_at)
@@ -405,7 +590,7 @@ test.describe("weekly student email report", () => {
 							VALUES (?,?,?,?, 'active', NULL, ?)`,
 						args: [enrDemoId, orgId, classActiveId, studentDemoId, now],
 					},
-					// 4 lessons on weekStartISO (Mon)
+					// 7 lessons on weekStartISO (Mon) — 0 lessons for inactive student
 					{
 						sql: `INSERT INTO lesson (id, org_id, class_id, enrollment_id, day, time, dur, date, status, attendance, attendance_note, created_at)
 							VALUES (?,?,?,?, 1, '09:00', 90, ?, 'completed', 'unexcused', 'Nghỉ không báo trước', ?)`,
@@ -414,6 +599,42 @@ test.describe("weekly student email report", () => {
 							orgId,
 							classActiveId,
 							enrAttentionId,
+							weekStartISO,
+							now,
+						],
+					},
+					{
+						sql: `INSERT INTO lesson (id, org_id, class_id, enrollment_id, day, time, dur, date, status, attendance, created_at)
+							VALUES (?,?,?,?, 1, '09:00', 90, ?, 'completed', 'present', ?)`,
+						args: [
+							crypto.randomUUID(),
+							orgId,
+							classActiveId,
+							enrWatchId,
+							weekStartISO,
+							now,
+						],
+					},
+					{
+						sql: `INSERT INTO lesson (id, org_id, class_id, enrollment_id, day, time, dur, date, status, attendance, created_at)
+							VALUES (?,?,?,?, 1, '10:30', 90, ?, 'completed', 'late', ?)`,
+						args: [
+							crypto.randomUUID(),
+							orgId,
+							classActiveId,
+							enrWatchId,
+							weekStartISO,
+							now,
+						],
+					},
+					{
+						sql: `INSERT INTO lesson (id, org_id, class_id, enrollment_id, day, time, dur, date, status, attendance, created_at)
+							VALUES (?,?,?,?, 1, '14:00', 90, ?, 'completed', 'excused', ?)`,
+						args: [
+							crypto.randomUUID(),
+							orgId,
+							classActiveId,
+							enrWatchId,
 							weekStartISO,
 							now,
 						],
@@ -454,12 +675,28 @@ test.describe("weekly student email report", () => {
 							now,
 						],
 					},
-					// 1 reading TFNG prompt + 2 class assignments due in window
+					// 4 assignment prompts across 3 skills
 					{
 						sql: `INSERT INTO assignment_prompt (id, org_id, task, genre, skill, part, type, title, band, prompt, status, created_at)
 							VALUES (?,?, 'task1', 'tfng', 'reading', 'p1', 'tfng', 'Reading P1: Weekly TFNG', '6.5', 'Read passage and answer TFNG.', 'ready', ?)`,
 						args: [promptReadingTfngId, orgId, now],
 					},
+					{
+						sql: `INSERT INTO assignment_prompt (id, org_id, task, genre, skill, part, type, title, band, prompt, status, created_at)
+							VALUES (?,?, 'task1', 'headings', 'reading', 'p2', 'headings', 'Reading P2: Matching Headings', '6.5', 'Match headings to paragraphs.', 'ready', ?)`,
+						args: [promptReadingHeadingsId, orgId, now],
+					},
+					{
+						sql: `INSERT INTO assignment_prompt (id, org_id, task, genre, skill, part, type, title, band, prompt, status, created_at)
+							VALUES (?,?, 'task1', 'form', 'listening', 's1', 'form', 'Listening S1: Form Completion', '6.0', 'Complete the form.', 'ready', ?)`,
+						args: [promptListeningFormId, orgId, now],
+					},
+					{
+						sql: `INSERT INTO assignment_prompt (id, org_id, task, genre, skill, part, type, title, band, prompt, status, created_at)
+							VALUES (?,?, 'task1', 'gap', 'grammar', 'g1', 'gap', 'Grammar: Verb Tenses Gap-fill', '6.0', 'Fill the verb tense gaps.', 'ready', ?)`,
+						args: [promptGrammarGapId, orgId, now],
+					},
+					// 5 class assignments due in window
 					{
 						sql: `INSERT INTO class_assignment (id, org_id, class_id, prompt_id, title, due, due_at, class_study_pack_id, created_at)
 							VALUES (?,?,?,?,?,?,?, NULL, ?)`,
@@ -478,7 +715,7 @@ test.describe("weekly student email report", () => {
 						sql: `INSERT INTO class_assignment (id, org_id, class_id, prompt_id, title, due, due_at, class_study_pack_id, created_at)
 							VALUES (?,?,?,?,?,?,?, NULL, ?)`,
 						args: [
-							caQuizId,
+							caQuizTfngId,
 							orgId,
 							classActiveId,
 							promptReadingTfngId,
@@ -488,7 +725,49 @@ test.describe("weekly student email report", () => {
 							now,
 						],
 					},
-					// Targets: attention student has 1 overdue + 1 quiz submitted; stable has 1 quiz submitted; removed/demo excluded
+					{
+						sql: `INSERT INTO class_assignment (id, org_id, class_id, prompt_id, title, due, due_at, class_study_pack_id, created_at)
+							VALUES (?,?,?,?,?,?,?, NULL, ?)`,
+						args: [
+							caQuizHeadingsId,
+							orgId,
+							classActiveId,
+							promptReadingHeadingsId,
+							"HW Reading Headings",
+							weekStartISO,
+							inWindowMs,
+							now,
+						],
+					},
+					{
+						sql: `INSERT INTO class_assignment (id, org_id, class_id, prompt_id, title, due, due_at, class_study_pack_id, created_at)
+							VALUES (?,?,?,?,?,?,?, NULL, ?)`,
+						args: [
+							caQuizFormId,
+							orgId,
+							classActiveId,
+							promptListeningFormId,
+							"HW Listening Form",
+							weekStartISO,
+							inWindowMs,
+							now,
+						],
+					},
+					{
+						sql: `INSERT INTO class_assignment (id, org_id, class_id, prompt_id, title, due, due_at, class_study_pack_id, created_at)
+							VALUES (?,?,?,?,?,?,?, NULL, ?)`,
+						args: [
+							caQuizGapId,
+							orgId,
+							classActiveId,
+							promptGrammarGapId,
+							"HW Grammar Gap",
+							weekStartISO,
+							inWindowMs,
+							now,
+						],
+					},
+					// Targets: attention=1/2 (1 overdue), watch=3/4 (1 overdue), stable=1/1, inactive=0, removed/demo excluded
 					{
 						sql: `INSERT INTO class_assignment_target (id, org_id, assignment_id, student_id, submitted_at)
 							VALUES (?,?,?,?, NULL)`,
@@ -500,8 +779,24 @@ test.describe("weekly student email report", () => {
 						args: [
 							crypto.randomUUID(),
 							orgId,
-							caQuizId,
+							caQuizTfngId,
 							studentAttentionId,
+							new Date(earlyInWindowMs).toISOString(),
+						],
+					},
+					{
+						sql: `INSERT INTO class_assignment_target (id, org_id, assignment_id, student_id, submitted_at)
+							VALUES (?,?,?,?, NULL)`,
+						args: [crypto.randomUUID(), orgId, caOverdueId, studentWatchId],
+					},
+					{
+						sql: `INSERT INTO class_assignment_target (id, org_id, assignment_id, student_id, submitted_at)
+							VALUES (?,?,?,?,?)`,
+						args: [
+							crypto.randomUUID(),
+							orgId,
+							caQuizHeadingsId,
+							studentWatchId,
 							new Date(earlyInWindowMs).toISOString(),
 						],
 					},
@@ -511,7 +806,29 @@ test.describe("weekly student email report", () => {
 						args: [
 							crypto.randomUUID(),
 							orgId,
-							caQuizId,
+							caQuizFormId,
+							studentWatchId,
+							new Date(earlyInWindowMs).toISOString(),
+						],
+					},
+					{
+						sql: `INSERT INTO class_assignment_target (id, org_id, assignment_id, student_id, submitted_at)
+							VALUES (?,?,?,?,?)`,
+						args: [
+							crypto.randomUUID(),
+							orgId,
+							caQuizGapId,
+							studentWatchId,
+							new Date(earlyInWindowMs).toISOString(),
+						],
+					},
+					{
+						sql: `INSERT INTO class_assignment_target (id, org_id, assignment_id, student_id, submitted_at)
+							VALUES (?,?,?,?,?)`,
+						args: [
+							crypto.randomUUID(),
+							orgId,
+							caQuizTfngId,
 							studentStableId,
 							new Date(earlyInWindowMs).toISOString(),
 						],
@@ -526,14 +843,14 @@ test.describe("weekly student email report", () => {
 							VALUES (?,?,?,?, NULL)`,
 						args: [crypto.randomUUID(), orgId, caOverdueId, studentDemoId],
 					},
-					// Quiz attempts on caQuizId
+					// Quiz attempts
 					{
 						sql: `INSERT INTO quiz_attempt (id, org_id, assignment_id, student_id, test_id, mode, status, questions_snapshot, answers, essay, correct_count, total_questions, started_at, submitted_at)
 							VALUES (?,?,?,?, NULL, 'assignment', 'submitted', ?, ?, '', ?, ?, ?, ?)`,
 						args: [
 							crypto.randomUUID(),
 							orgId,
-							caQuizId,
+							caQuizTfngId,
 							studentAttentionId,
 							attentionQuiz.questionsSnapshot,
 							attentionQuiz.answers,
@@ -549,7 +866,55 @@ test.describe("weekly student email report", () => {
 						args: [
 							crypto.randomUUID(),
 							orgId,
-							caQuizId,
+							caQuizHeadingsId,
+							studentWatchId,
+							watchHeadingsQuiz.questionsSnapshot,
+							watchHeadingsQuiz.answers,
+							watchHeadingsQuiz.correctCount,
+							watchHeadingsQuiz.totalQuestions,
+							earlyInWindowMs - 60_000,
+							earlyInWindowMs,
+						],
+					},
+					{
+						sql: `INSERT INTO quiz_attempt (id, org_id, assignment_id, student_id, test_id, mode, status, questions_snapshot, answers, essay, correct_count, total_questions, started_at, submitted_at)
+							VALUES (?,?,?,?, NULL, 'assignment', 'submitted', ?, ?, '', ?, ?, ?, ?)`,
+						args: [
+							crypto.randomUUID(),
+							orgId,
+							caQuizFormId,
+							studentWatchId,
+							watchFormQuiz.questionsSnapshot,
+							watchFormQuiz.answers,
+							watchFormQuiz.correctCount,
+							watchFormQuiz.totalQuestions,
+							earlyInWindowMs - 60_000,
+							earlyInWindowMs,
+						],
+					},
+					{
+						sql: `INSERT INTO quiz_attempt (id, org_id, assignment_id, student_id, test_id, mode, status, questions_snapshot, answers, essay, correct_count, total_questions, started_at, submitted_at)
+							VALUES (?,?,?,?, NULL, 'assignment', 'submitted', ?, ?, '', ?, ?, ?, ?)`,
+						args: [
+							crypto.randomUUID(),
+							orgId,
+							caQuizGapId,
+							studentWatchId,
+							watchGapQuiz.questionsSnapshot,
+							watchGapQuiz.answers,
+							watchGapQuiz.correctCount,
+							watchGapQuiz.totalQuestions,
+							earlyInWindowMs - 60_000,
+							earlyInWindowMs,
+						],
+					},
+					{
+						sql: `INSERT INTO quiz_attempt (id, org_id, assignment_id, student_id, test_id, mode, status, questions_snapshot, answers, essay, correct_count, total_questions, started_at, submitted_at)
+							VALUES (?,?,?,?, NULL, 'assignment', 'submitted', ?, ?, '', ?, ?, ?, ?)`,
+						args: [
+							crypto.randomUUID(),
+							orgId,
+							caQuizTfngId,
 							studentStableId,
 							stableQuiz.questionsSnapshot,
 							stableQuiz.answers,
@@ -565,7 +930,7 @@ test.describe("weekly student email report", () => {
 						args: [
 							crypto.randomUUID(),
 							orgId,
-							caQuizId,
+							caQuizTfngId,
 							studentRemovedId,
 							excludedQuiz.questionsSnapshot,
 							excludedQuiz.answers,
@@ -581,7 +946,7 @@ test.describe("weekly student email report", () => {
 						args: [
 							crypto.randomUUID(),
 							orgId,
-							caQuizId,
+							caQuizTfngId,
 							studentDemoId,
 							excludedQuiz.questionsSnapshot,
 							excludedQuiz.answers,
@@ -591,20 +956,64 @@ test.describe("weekly student email report", () => {
 							earlyInWindowMs,
 						],
 					},
-					// 4 vocab reviews for stable student (3 good + 1 again -> 75% retention)
+					// 8 vocab reviews: stable (3 good + 1 again -> 75%), watch (4 good -> 100%)
 					...(
 						[
-							{ grade: "good", word: "resilient", translation: "kiên cường" },
-							{ grade: "good", word: "pragmatic", translation: "thực dụng" },
-							{ grade: "good", word: "coherent", translation: "mạch lạc" },
-							{ grade: "again", word: "mitigate", translation: "giảm nhẹ" },
+							{
+								studentId: studentStableId,
+								grade: "good",
+								word: "resilient",
+								translation: "kiên cường",
+							},
+							{
+								studentId: studentStableId,
+								grade: "good",
+								word: "pragmatic",
+								translation: "thực dụng",
+							},
+							{
+								studentId: studentStableId,
+								grade: "good",
+								word: "coherent",
+								translation: "mạch lạc",
+							},
+							{
+								studentId: studentStableId,
+								grade: "again",
+								word: "mitigate",
+								translation: "giảm nhẹ",
+							},
+							{
+								studentId: studentWatchId,
+								grade: "good",
+								word: "nuanced",
+								translation: "tinh tế",
+							},
+							{
+								studentId: studentWatchId,
+								grade: "good",
+								word: "substantiate",
+								translation: "chứng minh",
+							},
+							{
+								studentId: studentWatchId,
+								grade: "good",
+								word: "bolster",
+								translation: "củng cố",
+							},
+							{
+								studentId: studentWatchId,
+								grade: "good",
+								word: "concise",
+								translation: "súc tích",
+							},
 						] as const
 					).map((v) => ({
 						sql: `INSERT INTO vocab_review_log (id, student_id, card_id, deck_id, session_kind, grade, duration_ms, reviewed_at, word, translation)
 							VALUES (?,?,?,?, 'review', ?, 2500, ?, ?, ?)`,
 						args: [
 							crypto.randomUUID(),
-							studentStableId,
+							v.studentId,
 							crypto.randomUUID(),
 							`deck-${runToken}`,
 							v.grade,
@@ -659,38 +1068,121 @@ test.describe("weekly student email report", () => {
 			).toBeVisible({ timeout: 15_000 });
 
 			// =====================================================================
-			// 2 & 3. Preview KPIs, removed/demo exclusion, filter chips, email modal
+			// 2 & 3. Preview KPIs, 4 charts, mini bars, removed/demo exclusion,
+			//        filter chips, email preview modal
 			// =====================================================================
 			await expect(
 				page.getByTestId("weekly-report-kpi-total-students"),
-			).toContainText("2");
+			).toContainText("4");
 			await expect(
 				page.getByTestId("weekly-report-kpi-total-students"),
-			).toContainText("2 có hoạt động tuần này");
+			).toContainText("3 có hoạt động tuần này");
 			await expect(
 				page.getByTestId("weekly-report-kpi-attention"),
-			).toContainText("1");
-			await expect(
-				page.getByTestId("weekly-report-kpi-attention"),
-			).toContainText("1 quá hạn · 1 vắng");
-			await expect(
-				page.getByTestId("weekly-report-kpi-submissions"),
 			).toContainText("2");
 			await expect(
+				page.getByTestId("weekly-report-kpi-attention"),
+			).toContainText("2 quá hạn · 2 vắng");
+			await expect(
 				page.getByTestId("weekly-report-kpi-submissions"),
-			).toContainText("1 bài quá hạn chưa nộp");
+			).toContainText("5");
+			await expect(
+				page.getByTestId("weekly-report-kpi-submissions"),
+			).toContainText("2 bài quá hạn chưa nộp");
 			await expect(
 				page.getByTestId("weekly-report-kpi-attendance"),
-			).toContainText("1 / 2");
+			).toContainText("3 / 5");
 			await expect(
 				page.getByTestId("weekly-report-kpi-attendance"),
-			).toContainText("0 đi muộn · 1 vắng");
+			).toContainText("1 đi muộn · 2 vắng");
+
+			// 4 Recharts overview cards + legend + weak-types deep-link + BD4 metric switch
+			await assertChartsRendered(page, 1440);
+			const statusLegend = page.getByTestId(
+				"weekly-report-chart-status-legend",
+			);
+			await expect(statusLegend).toContainText("Cần chú ý ngay");
+			await expect(statusLegend).toContainText("Cần theo dõi");
+			await expect(statusLegend).toContainText("Ổn định");
+			await expect(statusLegend).toContainText("Chưa có hoạt động");
+			await expect(statusLegend).toContainText("1 HV (25%)");
+
+			const weakTypesLink = page.getByTestId(
+				"weekly-report-chart-weak-types-link",
+			);
+			await expect(weakTypesLink).toBeVisible();
+			const weakTypesHref = (await weakTypesLink.getAttribute("href")) ?? "";
+			expect(weakTypesHref).toContain("/analytics");
+			expect(weakTypesHref).toContain("period=7d");
+
+			const completionMetricBtn = page.getByTestId(
+				"weekly-report-chart-student-progress-metric-completion",
+			);
+			const attendanceMetricBtn = page.getByTestId(
+				"weekly-report-chart-student-progress-metric-attendance",
+			);
+			const quizMetricBtn = page.getByTestId(
+				"weekly-report-chart-student-progress-metric-quiz",
+			);
+			await expect(completionMetricBtn).toHaveAttribute("aria-pressed", "true");
+
+			await attendanceMetricBtn.click();
+			await expect(attendanceMetricBtn).toHaveAttribute("aria-pressed", "true");
+			await expect(completionMetricBtn).toHaveAttribute(
+				"aria-pressed",
+				"false",
+			);
+			await assertChartSvgRendered(
+				page,
+				"weekly-report-chart-student-progress-img",
+				1440,
+			);
+			expect(
+				(await page
+					.getByTestId("weekly-report-chart-student-progress")
+					.textContent()) ?? "",
+			).not.toContain("NaN");
+			expect(pageErrors).toEqual([]);
+			expect(consoleErrors).toEqual([]);
+
+			await quizMetricBtn.click();
+			await expect(quizMetricBtn).toHaveAttribute("aria-pressed", "true");
+			await expect(attendanceMetricBtn).toHaveAttribute(
+				"aria-pressed",
+				"false",
+			);
+			await assertChartSvgRendered(
+				page,
+				"weekly-report-chart-student-progress-img",
+				1440,
+			);
+			expect(
+				(await page
+					.getByTestId("weekly-report-chart-student-progress")
+					.textContent()) ?? "",
+			).not.toContain("NaN");
+			expect(pageErrors).toEqual([]);
+			expect(consoleErrors).toEqual([]);
+
+			await completionMetricBtn.click();
+			await expect(completionMetricBtn).toHaveAttribute("aria-pressed", "true");
+			await assertChartSvgRendered(
+				page,
+				"weekly-report-chart-student-progress-img",
+				1440,
+			);
 
 			const attentionCard = page.getByTestId(
 				`weekly-report-student-card-${studentAttentionId}`,
 			);
+			const watchCard = page.getByTestId(
+				`weekly-report-student-card-${studentWatchId}`,
+			);
 			const stableCard = page.getByTestId(
 				`weekly-report-student-card-${studentStableId}`,
+			);
+			const inactiveCard = page.getByTestId(
+				`weekly-report-student-card-${studentInactiveId}`,
 			);
 			await expect(attentionCard).toContainText("Học viên Minh An");
 			await expect(attentionCard).toContainText("Cần chú ý");
@@ -698,12 +1190,42 @@ test.describe("weekly student email report", () => {
 			await expect(attentionCard).toContainText("1 quá hạn");
 			await expect(attentionCard).toContainText("True / False / Not Given");
 			await expect(attentionCard).toContainText("4/6 chưa đúng (66,7%)");
+			await assertStudentMiniBar(page, studentAttentionId, "attendance", "0");
+			await assertStudentMiniBar(page, studentAttentionId, "assignments", "50");
+			await assertStudentMiniBar(page, studentAttentionId, "quiz", "33");
+
+			await expect(watchCard).toContainText("Học viên Lan Phương");
+			await expect(watchCard).toContainText("Cần chú ý");
+			await expect(watchCard).toContainText("1 quá hạn");
+			await assertStudentMiniBar(page, studentWatchId, "attendance", "67");
+			await assertStudentMiniBar(page, studentWatchId, "assignments", "75");
+			await assertStudentMiniBar(page, studentWatchId, "quiz", "73");
 
 			await expect(stableCard).toContainText("Học viên Bảo Châu");
 			await expect(stableCard).toContainText("Ổn định");
 			await expect(stableCard).toContainText("1/1 buổi có mặt (100%)");
 			await expect(stableCard).toContainText("4 lượt ôn · 75% nhớ");
 			await expect(stableCard).toContainText("Không có câu sai (100% đúng)");
+			await assertStudentMiniBar(page, studentStableId, "attendance", "100");
+			await assertStudentMiniBar(page, studentStableId, "assignments", "100");
+			await assertStudentMiniBar(page, studentStableId, "quiz", "100");
+
+			await expect(inactiveCard).toContainText("Học viên Thảo Nhi");
+			await expect(inactiveCard).toContainText("Chưa có hoạt động");
+			await expect(
+				page.getByTestId(
+					`weekly-report-student-bar-attendance-${studentInactiveId}`,
+				),
+			).toHaveCount(0);
+			await expect(
+				page.getByTestId(
+					`weekly-report-student-bar-assignments-${studentInactiveId}`,
+				),
+			).toHaveCount(0);
+			await expect(
+				page.getByTestId(`weekly-report-student-bar-quiz-${studentInactiveId}`),
+			).toHaveCount(0);
+			await expect(inactiveCard.locator('[role="progressbar"]')).toHaveCount(0);
 
 			const studentList = page.getByTestId("weekly-report-student-list");
 			await expect(studentList).not.toContainText("Học viên Gia Huy");
@@ -715,19 +1237,23 @@ test.describe("weekly student email report", () => {
 				page.getByTestId(`weekly-report-student-card-${studentDemoId}`),
 			).toHaveCount(0);
 
-			// Filter chip: Cần chú ý -> 1 card, clear -> 2 cards
+			// Filter chip: Cần chú ý -> 2 cards, clear -> 4 cards
 			await page
 				.getByRole("group", { name: "Trạng thái học viên" })
 				.getByRole("button", { name: "Cần chú ý", exact: true })
 				.click();
 			await expect(page).toHaveURL(/filter=attention/);
 			await expect(attentionCard).toBeVisible();
+			await expect(watchCard).toBeVisible();
 			await expect(stableCard).toHaveCount(0);
+			await expect(inactiveCard).toHaveCount(0);
 
 			await page.getByTestId("weekly-report-filter-clear").click();
 			await expect(page).not.toHaveURL(/filter=attention/);
 			await expect(attentionCard).toBeVisible();
+			await expect(watchCard).toBeVisible();
 			await expect(stableCard).toBeVisible();
+			await expect(inactiveCard).toBeVisible();
 
 			// Email preview modal (<iframe sandbox="">)
 			await waitForToastsToClear(page);
@@ -750,17 +1276,27 @@ test.describe("weekly student email report", () => {
 
 			const srcdoc = (await iframe.getAttribute("srcdoc")) ?? "";
 			expect(srcdoc).toContain("Học viên Minh An");
+			expect(srcdoc).toContain("Học viên Lan Phương");
 			expect(srcdoc).toContain("Học viên Bảo Châu");
+			expect(srcdoc).toContain("Học viên Thảo Nhi");
 			expect(srcdoc).toContain(`/teacher/students/${studentAttentionId}`);
 			expect(srcdoc).toContain("/teacher/analytics?tab=weekly-report");
+			expect(srcdoc).toContain(".chart-card");
+			expect(srcdoc).toContain(".chart-track");
+			expect(srcdoc).toContain("PHÂN BỐ TRẠNG THÁI");
+			expect(srcdoc).toContain("TỶ LỆ THỰC HIỆN TUẦN");
+			expect(srcdoc).toContain("TOP DẠNG BÀI HAY SAI");
+			expect(srcdoc).toContain(".chart-bar-urgent");
+			expect(srcdoc.match(/\/analytics\?period=7d/g) ?? []).toHaveLength(1);
+			expect(srcdoc.toLowerCase()).not.toContain("<svg");
+			expect(srcdoc.toLowerCase()).not.toContain("<script");
+			expect(srcdoc.toLowerCase()).not.toContain("<img");
+			expect(srcdoc.toLowerCase()).not.toContain("url(");
+			expect(srcdoc).not.toContain("NaN");
 			expect(srcdoc).not.toContain("Học viên Gia Huy");
 			expect(srcdoc).not.toContain("Học viên Demo Ẩn");
 
 			await assertNoOverflow(page, 1440, 900);
-			await capturePot(
-				page,
-				"weekly-report-modal-email-preview-1440-light.png",
-			);
 
 			// Viewport mobile toggle MUST be clicked while format === "html"
 			const mobileViewportBtn = page.getByTestId(
@@ -778,8 +1314,15 @@ test.describe("weekly student email report", () => {
 			await expect(textPreview).toBeVisible();
 			const previewTextContent = (await textPreview.textContent()) ?? "";
 			expect(previewTextContent).toContain("Học viên Minh An");
+			expect(previewTextContent).toContain("Học viên Lan Phương");
 			expect(previewTextContent).toContain("Học viên Bảo Châu");
+			expect(previewTextContent).toContain("Học viên Thảo Nhi");
 			expect(previewTextContent).toContain("Cần chú ý");
+			expect(previewTextContent).toContain("PHÂN BỐ TRẠNG THÁI HỌC VIÊN");
+			expect(previewTextContent).toContain("TỶ LỆ THỰC HIỆN TUẦN");
+			expect(previewTextContent).toContain("TOP DẠNG BÀI HAY SAI TUẦN");
+			expect(previewTextContent).toMatch(/\[[#-]{10}\]/);
+			expect(previewTextContent).not.toContain("NaN");
 			expect(previewTextContent).not.toContain("Học viên Gia Huy");
 			expect(previewTextContent).not.toContain("Học viên Demo Ẩn");
 
@@ -848,10 +1391,9 @@ test.describe("weekly student email report", () => {
 			).toContainText("1 email tổng hợp (1 phần)");
 			await expect(
 				page.getByTestId("weekly-report-send-modal-count"),
-			).toContainText("2 học viên đang học (1 cần chú ý)");
+			).toContainText("4 học viên đang học (2 cần chú ý)");
 
 			await assertNoOverflow(page, 1440, 900);
-			await capturePot(page, "weekly-report-modal-send-now-1440-light.png");
 
 			const sendNowPromise = page.waitForResponse(
 				(res) =>
@@ -876,7 +1418,7 @@ test.describe("weekly student email report", () => {
 			await expect(firstHistoryRow).toContainText("Đã gửi");
 			await expect(firstHistoryRow).toContainText("Thủ công");
 			await expect(firstHistoryRow).toContainText(destEmail);
-			await expect(firstHistoryRow).toContainText("2");
+			await expect(firstHistoryRow).toContainText("4");
 
 			const firstMail = await waitForLoggedEmail(
 				(entry) => entry.to.trim().toLowerCase() === destEmail && !entry.failed,
@@ -884,8 +1426,14 @@ test.describe("weekly student email report", () => {
 			expect(firstMail.idempotencyKey).toBe(`wsr:${sendNowJson.runId}:e0:p1`);
 			const firstMailText = firstMail.text ?? "";
 			expect(firstMailText).toContain("Học viên Minh An");
+			expect(firstMailText).toContain("Học viên Lan Phương");
 			expect(firstMailText).toContain("Học viên Bảo Châu");
+			expect(firstMailText).toContain("Học viên Thảo Nhi");
 			expect(firstMailText).toContain("Cần chú ý");
+			expect(firstMailText).toContain("PHÂN BỐ TRẠNG THÁI HỌC VIÊN");
+			expect(firstMailText).toContain("TỶ LỆ THỰC HIỆN TUẦN");
+			expect(firstMailText).toContain("TOP DẠNG BÀI HAY SAI TUẦN");
+			expect(firstMailText).toMatch(/\[[#-]{10}\]/);
 			expect(firstMailText).toContain(
 				`/teacher/students/${studentAttentionId}`,
 			);
@@ -1013,40 +1561,125 @@ test.describe("weekly student email report", () => {
 			expect(fixedMailText).not.toContain("Học viên Demo Ẩn");
 
 			// =====================================================================
-			// 8. Responsive 3 viewports x Light & Dark + optional POT screenshots
+			// 8. Responsive 3 viewports (+320px reflow) x Light & Dark + 10 POT PNGs
 			// =====================================================================
 			await waitForToastsToClear(page);
-			for (const mode of ["light", "dark"] as const) {
-				await setTheme(page, mode);
+			try {
+				for (const mode of ["light", "dark"] as const) {
+					await setTheme(page, mode);
+					await page.emulateMedia({ colorScheme: mode });
 
-				await assertNoOverflow(page, 1440, 900);
-				await expect(
-					page.getByTestId("weekly-report-history-table"),
-				).toBeVisible();
-				await page.evaluate(() => window.scrollTo(0, 0));
-				await capturePot(page, `weekly-report-1440-${mode}.png`);
+					await assertNoOverflow(page, 1440, 900);
+					await expect(
+						page.getByTestId("weekly-report-history-table"),
+					).toBeVisible();
+					await assertChartsRendered(page, 1440);
+					await page.evaluate(() => window.scrollTo(0, 0));
+					await capturePot(page, `weekly-report-1440-${mode}.png`, {
+						fullPage: true,
+					});
 
-				await assertNoOverflow(page, 768, 1024);
-				const tabletToggle = page.getByTestId("weekly-report-filter-toggle");
-				await expect(tabletToggle).toBeVisible();
-				await expect(tabletToggle).toHaveAttribute("aria-expanded", "false");
-				await page.evaluate(() => window.scrollTo(0, 0));
-				await capturePot(page, `weekly-report-768-${mode}.png`);
+					await assertNoOverflow(page, 768, 1024);
+					const tabletToggle = page.getByTestId("weekly-report-filter-toggle");
+					await expect(tabletToggle).toBeVisible();
+					await expect(tabletToggle).toHaveAttribute("aria-expanded", "false");
+					await assertChartsRendered(page, 768);
+					await page.evaluate(() => window.scrollTo(0, 0));
+					await capturePot(page, `weekly-report-768-${mode}.png`, {
+						fullPage: true,
+					});
 
-				await assertNoOverflow(page, 375, 812);
-				const mobileToggle = page.getByTestId("weekly-report-filter-toggle");
-				await expect(mobileToggle).toBeVisible();
-				await expect(mobileToggle).toHaveAttribute("aria-expanded", "false");
-				await expect(
-					page.getByTestId("weekly-report-history-mobile-list"),
-				).toBeVisible();
-				await expect(
-					page.getByTestId("weekly-report-history-table"),
-				).toBeHidden();
-				await page.evaluate(() => window.scrollTo(0, 0));
-				await capturePot(page, `weekly-report-375-${mode}.png`);
+					await assertNoOverflow(page, 375, 812);
+					const mobileToggle = page.getByTestId("weekly-report-filter-toggle");
+					await expect(mobileToggle).toBeVisible();
+					await expect(mobileToggle).toHaveAttribute("aria-expanded", "false");
+					await expect(
+						page.getByTestId("weekly-report-history-mobile-list"),
+					).toBeVisible();
+					await expect(
+						page.getByTestId("weekly-report-history-table"),
+					).toBeHidden();
+					await assertChartsRendered(page, 375);
+					await page.evaluate(() => window.scrollTo(0, 0));
+					await capturePot(page, `weekly-report-375-${mode}.png`, {
+						fullPage: true,
+					});
+
+					await assertNoOverflow(page, 320, 812);
+
+					// Email preview modal (<iframe sandbox="">) — Desktop 600px & Mobile 375px
+					await page.setViewportSize({ width: 1440, height: 900 });
+					await waitForToastsToClear(page);
+					await page
+						.getByTestId("weekly-report-open-email-preview-btn")
+						.click();
+					const modalIframe = page.getByTestId(
+						"weekly-report-email-preview-iframe",
+					);
+					await expect(modalIframe).toBeVisible();
+					await expect
+						.poll(async () => (await modalIframe.getAttribute("srcdoc")) ?? "")
+						.toContain(".chart-card");
+					await page.evaluate(
+						() =>
+							new Promise<void>((r) =>
+								requestAnimationFrame(() => requestAnimationFrame(() => r())),
+							),
+					);
+					await expect(
+						page.getByTestId("weekly-report-email-viewport-desktop"),
+					).toHaveAttribute("aria-pressed", "true");
+					await assertNoOverflow(page, 1440, 900);
+					// Scroll iframe past header/KPIs so all 3 email chart blocks are visible in POT.
+					await modalIframe.hover();
+					await page.mouse.wheel(0, 210);
+					await page.evaluate(
+						() =>
+							new Promise<void>((r) =>
+								requestAnimationFrame(() => requestAnimationFrame(() => r())),
+							),
+					);
+					await capturePot(
+						page,
+						`weekly-report-email-modal-desktop-${mode}.png`,
+					);
+
+					const modalMobileBtn = page.getByTestId(
+						"weekly-report-email-viewport-mobile",
+					);
+					await modalMobileBtn.click();
+					await expect(modalMobileBtn).toHaveAttribute("aria-pressed", "true");
+					await expect(modalIframe).toHaveClass(/max-w-\[375px\]/);
+					await expect
+						.poll(async () => (await modalIframe.boundingBox())?.width ?? 999)
+						.toBeLessThanOrEqual(380);
+					await modalIframe.hover();
+					await page.mouse.wheel(0, 60);
+					await page.evaluate(
+						() =>
+							new Promise<void>((r) =>
+								requestAnimationFrame(() => requestAnimationFrame(() => r())),
+							),
+					);
+					await assertNoOverflow(page, 1440, 900);
+					await capturePot(
+						page,
+						`weekly-report-email-modal-mobile-${mode}.png`,
+					);
+
+					await page
+						.locator('[role="dialog"]')
+						.getByRole("button", { name: "Đóng", exact: true })
+						.filter({ hasText: "Đóng" })
+						.click();
+					await expect(
+						page.getByTestId("weekly-report-email-preview-modal"),
+					).toHaveCount(0);
+				}
+			} finally {
+				await page.emulateMedia({ colorScheme: "light" });
+				await setTheme(page, "light");
 			}
-			await setTheme(page, "light");
 
 			// =====================================================================
 			// 7. RBAC Read-Only (ta)
@@ -1056,6 +1689,16 @@ test.describe("weekly student email report", () => {
 				viewport: { width: 1440, height: 900 },
 			});
 			const taPage = await taContext.newPage();
+			const taPageErrors: string[] = [];
+			const taConsoleErrors: string[] = [];
+			taPage.on("pageerror", (err) => {
+				if (!isPlaywrightSandboxedIframeSwError(err.message)) {
+					taPageErrors.push(err.message);
+				}
+			});
+			taPage.on("console", (msg) => {
+				if (msg.type() === "error") taConsoleErrors.push(msg.text());
+			});
 			try {
 				await seedOrgMember(taPage, {
 					teacherEmail,
@@ -1102,17 +1745,26 @@ test.describe("weekly student email report", () => {
 					taPage.getByTestId("weekly-report-history-section"),
 				).toHaveCount(0);
 
-				// Academic preview remains visible
+				// Academic preview & charts remain visible
 				await expect(
 					taPage.getByTestId("weekly-report-kpi-total-students"),
-				).toContainText("2");
+				).toContainText("4");
+				await expect(
+					taPage.getByTestId("weekly-report-charts-section"),
+				).toBeVisible();
 				await expect(
 					taPage.getByTestId(
 						`weekly-report-student-card-${studentAttentionId}`,
 					),
 				).toBeVisible();
 				await expect(
+					taPage.getByTestId(`weekly-report-student-card-${studentWatchId}`),
+				).toBeVisible();
+				await expect(
 					taPage.getByTestId(`weekly-report-student-card-${studentStableId}`),
+				).toBeVisible();
+				await expect(
+					taPage.getByTestId(`weekly-report-student-card-${studentInactiveId}`),
 				).toBeVisible();
 
 				// Email preview modal omits recipient email and send button for TA
@@ -1134,6 +1786,7 @@ test.describe("weekly student email report", () => {
 				await expect(taIframe).toBeVisible();
 				await expect(taIframe).toHaveAttribute("sandbox", "");
 				const taSrcdoc = (await taIframe.getAttribute("srcdoc")) ?? "";
+				expect(taSrcdoc).toContain(".chart-card");
 				expect(taSrcdoc).not.toContain(fixedEmail);
 				expect(taSrcdoc).not.toContain(teacherEmail);
 				await expect(
@@ -1141,9 +1794,15 @@ test.describe("weekly student email report", () => {
 						.locator('[role="dialog"]')
 						.getByRole("button", { name: "Gửi báo cáo ngay" }),
 				).toHaveCount(0);
+
+				expect(taPageErrors).toEqual([]);
+				expect(taConsoleErrors).toEqual([]);
 			} finally {
 				await taContext.close();
 			}
+
+			expect(pageErrors).toEqual([]);
+			expect(consoleErrors).toEqual([]);
 		} finally {
 			await context.close();
 		}

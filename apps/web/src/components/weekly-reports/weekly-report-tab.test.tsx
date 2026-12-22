@@ -2,6 +2,7 @@
 
 import { QueryClientProvider } from "@tanstack/react-query";
 import {
+	createEmptyWeeklyReportSummary,
 	WEEKLY_REPORT_ERROR_CODES,
 	type WeeklyReportConfigResponse,
 	type WeeklyReportPreviewResponse,
@@ -17,7 +18,12 @@ import {
 	waitFor,
 	within,
 } from "@testing-library/react";
-import { useState } from "react";
+import {
+	cloneElement,
+	isValidElement,
+	type ReactElement,
+	useState,
+} from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createKernelQueryClient } from "@/lib/query-client";
 import { resetRouterState } from "@/test/router-mock";
@@ -27,6 +33,34 @@ import { WeeklyReportSendAction, WeeklyReportTab } from "./weekly-report-tab";
 vi.mock("@tanstack/react-router", async () =>
 	(await import("@/test/router-mock")).routerMock(),
 );
+vi.mock("recharts", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("recharts")>();
+	return {
+		...actual,
+		ResponsiveContainer: ({
+			height,
+			children,
+		}: {
+			height?: number;
+			children: ReactElement;
+		}) => (
+			<div style={{ width: 800, height: height ?? 300 }}>
+				{isValidElement(children)
+					? cloneElement(
+							children as ReactElement<{ width?: number; height?: number }>,
+							{ width: 800, height: height ?? 300 },
+						)
+					: children}
+			</div>
+		),
+	};
+});
+
+class StubResizeObserver {
+	observe() {}
+	unobserve() {}
+	disconnect() {}
+}
 
 const toastMocks = vi.hoisted(() => ({
 	success: vi.fn(),
@@ -263,6 +297,55 @@ function makePreview(
 			},
 		}),
 	];
+	const totalQuizQuestions = students.reduce(
+		(acc, s) => acc + s.objectiveQuiz.totalQuestions,
+		0,
+	);
+	const totalQuizCorrect = students.reduce(
+		(acc, s) => acc + s.objectiveQuiz.correctCount,
+		0,
+	);
+	const totalQuizWrong = students.reduce(
+		(acc, s) => acc + s.objectiveQuiz.wrongCount,
+		0,
+	);
+	const totalQuizSkipped = students.reduce(
+		(acc, s) => acc + s.objectiveQuiz.skippedCount,
+		0,
+	);
+	const totalVocabReviews = students.reduce(
+		(acc, s) => acc + s.vocab.totalReviews,
+		0,
+	);
+	const totalVocabGoodReviews = students.reduce(
+		(acc, s) => acc + s.vocab.goodReviews,
+		0,
+	);
+	const orgWeakMap = new Map<
+		string,
+		WeeklyReportPreviewResponse["summary"]["topWeakestTypes"][number]
+	>();
+	for (const s of students) {
+		for (const wt of s.objectiveQuiz.topWeakestTypes) {
+			const existing = orgWeakMap.get(wt.key);
+			if (!existing) {
+				orgWeakMap.set(wt.key, { ...wt });
+			} else {
+				const totalQuestions = existing.totalQuestions + wt.totalQuestions;
+				const wrongCount = existing.wrongCount + wt.wrongCount;
+				const skippedCount = existing.skippedCount + wt.skippedCount;
+				const incorrectCount = wrongCount + skippedCount;
+				existing.totalQuestions = totalQuestions;
+				existing.wrongCount = wrongCount;
+				existing.skippedCount = skippedCount;
+				existing.incorrectCount = incorrectCount;
+				existing.errorRate =
+					totalQuestions > 0
+						? Math.round((incorrectCount / totalQuestions) * 1000) / 10
+						: 0;
+			}
+		}
+	}
 	return {
 		window: {
 			weekStartISO: "2026-12-21",
@@ -275,6 +358,7 @@ function makePreview(
 		effectiveRecipientEmail: "teacher@example.com",
 		deliveryMode: "digest",
 		summary: {
+			...createEmptyWeeklyReportSummary(),
 			totalStudents: students.length,
 			attentionCount: students.filter((s) => s.group === "attention").length,
 			urgentCount: students.filter((s) => s.attentionSeverity === "urgent")
@@ -294,7 +378,21 @@ function makePreview(
 			overallCompletionRate: 75,
 			totalAttemptsSubmitted: 3,
 			totalPendingGrading: 2,
-			totalVocabReviews: 12,
+			totalVocabReviews,
+			totalQuizQuestions,
+			totalQuizCorrect,
+			totalQuizWrong,
+			totalQuizSkipped,
+			overallQuizAccuracyRate:
+				totalQuizQuestions > 0
+					? Math.round((totalQuizCorrect / totalQuizQuestions) * 1000) / 10
+					: null,
+			totalVocabGoodReviews,
+			overallVocabRetentionRate:
+				totalVocabReviews > 0
+					? Math.round((totalVocabGoodReviews / totalVocabReviews) * 100)
+					: null,
+			topWeakestTypes: Array.from(orgWeakMap.values()).slice(0, 6),
 		},
 		students,
 		estimatedBatches: [
@@ -384,6 +482,7 @@ beforeEach(() => {
 	resetRouterState();
 	toastMocks.success.mockClear();
 	toastMocks.error.mockClear();
+	vi.stubGlobal("ResizeObserver", StubResizeObserver);
 });
 
 afterEach(() => {
@@ -459,6 +558,45 @@ describe("WeeklyReportTab", () => {
 		expect(
 			await screen.findByTestId("weekly-report-history-section"),
 		).toBeTruthy();
+
+		// Lazy Recharts overview section mounts with all 4 charts & single aria-live
+		expect(
+			await screen.findByTestId(
+				"weekly-report-charts-section",
+				{},
+				{ timeout: 10_000 },
+			),
+		).toBeTruthy();
+		expect(screen.getByTestId("weekly-report-chart-status")).toBeTruthy();
+		expect(screen.getByTestId("weekly-report-chart-metrics")).toBeTruthy();
+		expect(screen.getByTestId("weekly-report-chart-weak-types")).toBeTruthy();
+		expect(
+			screen.getByTestId("weekly-report-chart-student-progress"),
+		).toBeTruthy();
+		expect(document.querySelectorAll('[aria-live="polite"]').length).toBe(1);
+
+		// Student mini progress bars show for active cards and hide for inactive
+		expect(
+			screen.getByTestId("weekly-report-student-bar-attendance-st-attn"),
+		).toBeTruthy();
+		expect(
+			screen.getByTestId("weekly-report-student-bar-assignments-st-attn"),
+		).toBeTruthy();
+		expect(
+			screen.getByTestId("weekly-report-student-bar-quiz-st-attn"),
+		).toBeTruthy();
+		expect(
+			screen.getByTestId("weekly-report-student-bar-attendance-st-stable"),
+		).toBeTruthy();
+		expect(
+			screen.queryByTestId("weekly-report-student-bar-attendance-st-inactive"),
+		).toBeNull();
+		expect(
+			screen.queryByTestId("weekly-report-student-bar-assignments-st-inactive"),
+		).toBeNull();
+		expect(
+			screen.queryByTestId("weekly-report-student-bar-quiz-st-inactive"),
+		).toBeNull();
 
 		// Static delivery mode info (R-02) - no <select> inside
 		const modeInfo = screen.getByTestId("weekly-report-delivery-mode-info");
@@ -885,7 +1023,9 @@ describe("WeeklyReportTab", () => {
 		renderHarness();
 		await screen.findByTestId("weekly-report-student-list");
 		expect(screen.getAllByRole("article")).toHaveLength(15);
-		expect(screen.getByTestId("weekly-report-history-empty")).toBeTruthy();
+		expect(
+			await screen.findByTestId("weekly-report-history-empty"),
+		).toBeTruthy();
 
 		fireEvent.click(screen.getByTestId("weekly-report-load-more-btn"));
 		expect(screen.getAllByRole("article")).toHaveLength(18);
@@ -928,6 +1068,7 @@ describe("WeeklyReportTab", () => {
 		expect(
 			await screen.findByTestId("weekly-report-empty-no-students"),
 		).toBeTruthy();
+		expect(screen.queryByTestId("weekly-report-charts-section")).toBeNull();
 		expect(
 			(
 				screen.getByTestId(
@@ -941,6 +1082,13 @@ describe("WeeklyReportTab", () => {
 		const r2 = renderHarness();
 		expect(
 			await screen.findByTestId("weekly-report-empty-no-activity"),
+		).toBeTruthy();
+		expect(
+			await screen.findByTestId(
+				"weekly-report-charts-section",
+				{},
+				{ timeout: 10_000 },
+			),
 		).toBeTruthy();
 		r2.unmount();
 

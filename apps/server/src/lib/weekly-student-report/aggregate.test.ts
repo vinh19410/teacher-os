@@ -1,6 +1,9 @@
 import { fileURLToPath } from "node:url";
 import { createClient, type InStatement } from "@libsql/client";
-import { resolveWeeklyReportWindow } from "@teacher-os/api/weekly-student-report-contracts";
+import {
+	createEmptyWeeklyReportSummary,
+	resolveWeeklyReportWindow,
+} from "@teacher-os/api/weekly-student-report-contracts";
 import * as schema from "@teacher-os/db/schema/index";
 import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
@@ -695,5 +698,257 @@ describe("aggregateWeeklyStudentReport", () => {
 		expect(s2?.attempts.gradedInPeriodCount).toBe(1);
 		expect(s2?.attempts.recentGrades[0]?.badge).toBe("80/100");
 		expect(res.students[0]?.studentId).toBe("stu-1");
+
+		// Extended org summary fields for charts (8 new additive fields)
+		expect(res.summary.totalQuizQuestions).toBe(7);
+		expect(res.summary.totalQuizCorrect).toBe(3);
+		expect(res.summary.totalQuizWrong).toBe(2);
+		expect(res.summary.totalQuizSkipped).toBe(2);
+		expect(res.summary.overallQuizAccuracyRate).toBe(42.9);
+		expect(res.summary.totalVocabGoodReviews).toBe(1);
+		expect(res.summary.overallVocabRetentionRate).toBe(50);
+		expect(res.summary.topWeakestTypes).toHaveLength(1);
+		expect(res.summary.topWeakestTypes[0]).toMatchObject({
+			key: "reading:tfng",
+			totalQuestions: 7,
+			incorrectCount: 4,
+			wrongCount: 2,
+			skippedCount: 2,
+			errorRate: 57.1,
+			priority: "urgent",
+		});
+	});
+
+	test("includes 100%-correct student buckets in orgWeakTypeMap denominator (40% not 80%)", async () => {
+		await db.insert(schema.classTable).values({
+			id: "cls-denom",
+			orgId: "org-1",
+			name: "IELTS Denom",
+			status: "active",
+			type: "ielts",
+		});
+		await db.insert(schema.student).values([
+			{ id: "stu-a", orgId: "org-1", name: "Học viên A" },
+			{ id: "stu-b", orgId: "org-1", name: "Học viên B" },
+		]);
+		await db.insert(schema.enrollment).values([
+			{
+				id: "enr-a",
+				orgId: "org-1",
+				classId: "cls-denom",
+				studentId: "stu-a",
+				status: "active",
+			},
+			{
+				id: "enr-b",
+				orgId: "org-1",
+				classId: "cls-denom",
+				studentId: "stu-b",
+				status: "active",
+			},
+		]);
+		await db.insert(schema.assignmentTest).values({
+			id: "test-denom",
+			orgId: "org-1",
+			skill: "reading",
+			title: "TFNG Test",
+		});
+
+		const tenTfng = Array.from({ length: 10 }, () =>
+			qItem({ answer: "TRUE", type: "tfng" }),
+		);
+		const allCorrect = Object.fromEntries(
+			Array.from({ length: 10 }, (_, i) => [String(i), "TRUE"]),
+		);
+		const twoCorrect = Object.fromEntries(
+			Array.from({ length: 10 }, (_, i) => [
+				String(i),
+				i < 2 ? "TRUE" : "FALSE",
+			]),
+		);
+		await db.insert(schema.quizAttempt).values([
+			{
+				id: "qp-a",
+				orgId: "org-1",
+				testId: "test-denom",
+				studentId: "stu-a",
+				mode: "practice",
+				status: "submitted",
+				questionsSnapshot: JSON.stringify(tenTfng),
+				answers: JSON.stringify(allCorrect),
+				submittedAt: new Date("2026-12-16T09:00:00.000Z"),
+			},
+			{
+				id: "qp-b",
+				orgId: "org-1",
+				testId: "test-denom",
+				studentId: "stu-b",
+				mode: "practice",
+				status: "submitted",
+				questionsSnapshot: JSON.stringify(tenTfng),
+				answers: JSON.stringify(twoCorrect),
+				submittedAt: new Date("2026-12-17T09:00:00.000Z"),
+			},
+		]);
+
+		const res = await aggregateWeeklyStudentReport(db, "org-1", WINDOW);
+		expect(res.summary.totalQuizQuestions).toBe(20);
+		expect(res.summary.totalQuizCorrect).toBe(12);
+		expect(res.summary.totalQuizWrong).toBe(8);
+		expect(res.summary.totalQuizSkipped).toBe(0);
+		expect(res.summary.overallQuizAccuracyRate).toBe(60);
+		expect(res.summary.topWeakestTypes).toHaveLength(1);
+		expect(res.summary.topWeakestTypes[0]).toMatchObject({
+			key: "reading:tfng",
+			totalQuestions: 20,
+			incorrectCount: 8,
+			wrongCount: 8,
+			skippedCount: 0,
+			errorRate: 40,
+		});
+	});
+
+	test("caps summary.topWeakestTypes at 6 in deterministic incorrect_desc order", async () => {
+		await db.insert(schema.classTable).values({
+			id: "cls-top6",
+			orgId: "org-1",
+			name: "IELTS Top6",
+			status: "active",
+			type: "ielts",
+		});
+		await db
+			.insert(schema.student)
+			.values({ id: "stu-top6", orgId: "org-1", name: "An" });
+		await db.insert(schema.enrollment).values({
+			id: "enr-top6",
+			orgId: "org-1",
+			classId: "cls-top6",
+			studentId: "stu-top6",
+			status: "active",
+		});
+		await db.insert(schema.assignmentTest).values({
+			id: "test-top6",
+			orgId: "org-1",
+			skill: "reading",
+			title: "8 Types Test",
+		});
+
+		const types = [
+			{ type: "tfng", wrong: 8 },
+			{ type: "ynng", wrong: 7 },
+			{ type: "headings", wrong: 6 },
+			{ type: "info", wrong: 5 },
+			{ type: "features", wrong: 4 },
+			{ type: "sentend", wrong: 3 },
+			{ type: "summary", wrong: 2 },
+			{ type: "shortans", wrong: 1 },
+		];
+		const questions: ReturnType<typeof qItem>[] = [];
+		const answers: Record<string, string> = {};
+		let idx = 0;
+		for (const spec of types) {
+			for (let j = 0; j < spec.wrong; j += 1) {
+				questions.push(qItem({ answer: "TRUE", type: spec.type }));
+				answers[String(idx)] = "FALSE";
+				idx += 1;
+			}
+		}
+		await db.insert(schema.quizAttempt).values({
+			id: "qp-top6",
+			orgId: "org-1",
+			testId: "test-top6",
+			studentId: "stu-top6",
+			mode: "practice",
+			status: "submitted",
+			questionsSnapshot: JSON.stringify(questions),
+			answers: JSON.stringify(answers),
+			submittedAt: new Date("2026-12-17T09:00:00.000Z"),
+		});
+
+		const res = await aggregateWeeklyStudentReport(db, "org-1", WINDOW);
+		expect(res.summary.topWeakestTypes).toHaveLength(6);
+		expect(res.summary.topWeakestTypes.map((wt) => wt.questionType)).toEqual([
+			"tfng",
+			"ynng",
+			"headings",
+			"info",
+			"features",
+			"sentend",
+		]);
+		expect(res.summary.topWeakestTypes.map((wt) => wt.incorrectCount)).toEqual([
+			8, 7, 6, 5, 4, 3,
+		]);
+	});
+
+	test("handles empty cohort, 0 quiz/vocab, 100% quiz accuracy, and 0% vocab retention", async () => {
+		// 0 students
+		const empty = await aggregateWeeklyStudentReport(db, "org-1", WINDOW);
+		expect(empty.summary).toEqual(createEmptyWeeklyReportSummary());
+
+		// Seed 1 active student
+		await db.insert(schema.classTable).values({
+			id: "cls-edge",
+			orgId: "org-1",
+			name: "IELTS Edge",
+			status: "active",
+			type: "ielts",
+		});
+		await db
+			.insert(schema.student)
+			.values({ id: "stu-edge", orgId: "org-1", name: "Edge" });
+		await db.insert(schema.enrollment).values({
+			id: "enr-edge",
+			orgId: "org-1",
+			classId: "cls-edge",
+			studentId: "stu-edge",
+			status: "active",
+		});
+
+		// 0 quiz & 0 vocab
+		const zeroRes = await aggregateWeeklyStudentReport(db, "org-1", WINDOW);
+		expect(zeroRes.summary.overallQuizAccuracyRate).toBeNull();
+		expect(zeroRes.summary.overallVocabRetentionRate).toBeNull();
+		expect(zeroRes.summary.topWeakestTypes).toEqual([]);
+
+		// 100% correct quiz + 0% vocab retention
+		await db.insert(schema.assignmentTest).values({
+			id: "test-perfect",
+			orgId: "org-1",
+			skill: "reading",
+			title: "Perfect",
+		});
+		await db.insert(schema.quizAttempt).values({
+			id: "qp-perfect",
+			orgId: "org-1",
+			testId: "test-perfect",
+			studentId: "stu-edge",
+			mode: "practice",
+			status: "submitted",
+			questionsSnapshot: JSON.stringify([
+				qItem({ answer: "TRUE", type: "tfng" }),
+				qItem({ answer: "FALSE", type: "tfng" }),
+			]),
+			answers: JSON.stringify({ "0": "TRUE", "1": "FALSE" }),
+			submittedAt: new Date("2026-12-17T09:00:00.000Z"),
+		});
+		await db.insert(schema.vocabReviewLog).values({
+			id: "vrl-again",
+			studentId: "stu-edge",
+			cardId: "card-edge",
+			deckId: "deck-edge",
+			sessionKind: "review",
+			grade: "again",
+			durationMs: 5000,
+			reviewedAt: new Date("2026-12-16T10:00:00.000Z"),
+			word: "resilient",
+		});
+
+		const edgeRes = await aggregateWeeklyStudentReport(db, "org-1", WINDOW);
+		expect(edgeRes.summary.totalQuizQuestions).toBe(2);
+		expect(edgeRes.summary.overallQuizAccuracyRate).toBe(100);
+		expect(edgeRes.summary.topWeakestTypes).toEqual([]);
+		expect(edgeRes.summary.totalVocabReviews).toBe(1);
+		expect(edgeRes.summary.totalVocabGoodReviews).toBe(0);
+		expect(edgeRes.summary.overallVocabRetentionRate).toBe(0);
 	});
 });

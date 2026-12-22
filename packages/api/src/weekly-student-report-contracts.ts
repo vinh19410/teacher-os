@@ -22,6 +22,8 @@ export const WEEKLY_REPORT_RUNS_PAGE_SIZE = 20;
 export const WEEKLY_REPORT_CRON_TOLERANCE_MINUTES = 30;
 export const WEEKLY_REPORT_SYNC_BATCH_THRESHOLD = 3;
 export const WEEKLY_REPORT_TOP_WEAKEST_TYPES_MAX = 3;
+export const WEEKLY_REPORT_ORG_TOP_WEAKEST_TYPES_MAX = 6;
+export const WEEKLY_REPORT_EMAIL_TOP_WEAKEST_TYPES_MAX = 5;
 export const WEEKLY_REPORT_DEFAULT_SEND_HOUR_VN = 18;
 export const WEEKLY_REPORT_DEFAULT_SEND_MINUTE_VN = 0;
 export const WEEKLY_REPORT_SLOT_MINUTES = [0, 10, 20, 30, 40, 50] as const;
@@ -362,6 +364,105 @@ export interface WeeklyReportSummary {
 	totalAttemptsSubmitted: number;
 	totalPendingGrading: number;
 	totalVocabReviews: number;
+	totalQuizQuestions: number;
+	totalQuizCorrect: number;
+	totalQuizWrong: number;
+	totalQuizSkipped: number;
+	/** 0..100 (1 chữ số thập phân từ computeAccuracyErrorRates); null khi totalQuizQuestions === 0. */
+	overallQuizAccuracyRate: number | null;
+	totalVocabGoodReviews: number;
+	/** Số nguyên làm tròn 0..100; null khi totalVocabReviews === 0. */
+	overallVocabRetentionRate: number | null;
+	/**
+	 * Top dạng bài hay sai toàn tổ chức, tối đa WEEKLY_REPORT_ORG_TOP_WEAKEST_TYPES_MAX (6).
+	 * Sắp xếp deterministic qua compareQuestionTypeStatItems(..., "incorrect_desc").
+	 */
+	topWeakestTypes: WeeklyReportWeakQuestionType[];
+}
+
+export function createEmptyWeeklyReportSummary(): WeeklyReportSummary {
+	return {
+		totalStudents: 0,
+		attentionCount: 0,
+		urgentCount: 0,
+		watchCount: 0,
+		stableCount: 0,
+		inactiveCount: 0,
+		totalSessionsAttendedDenominator: 0,
+		totalSessionsPresentOrLate: 0,
+		totalSessionsLate: 0,
+		totalSessionsAbsent: 0,
+		totalSessionsUnexcused: 0,
+		overallAttendanceRate: null,
+		totalAssignmentsDue: 0,
+		totalAssignmentsSubmitted: 0,
+		totalAssignmentsOverdue: 0,
+		overallCompletionRate: null,
+		totalAttemptsSubmitted: 0,
+		totalPendingGrading: 0,
+		totalVocabReviews: 0,
+		totalQuizQuestions: 0,
+		totalQuizCorrect: 0,
+		totalQuizWrong: 0,
+		totalQuizSkipped: 0,
+		overallQuizAccuracyRate: null,
+		totalVocabGoodReviews: 0,
+		overallVocabRetentionRate: null,
+		topWeakestTypes: [],
+	};
+}
+
+export function clampEmailPct(value: number): number {
+	if (!Number.isFinite(value) || value <= 0) return 0;
+	if (value >= 100) return 100;
+	return Math.round(value);
+}
+
+/**
+ * Chia độ rộng phần trăm nguyên cho thanh stacked trong email HTML.
+ * Bất biến: count <= 0 / NaN -> 0; count > 0 -> >= 1; tổng === 100 khi có phần tử > 0.
+ */
+export function computeEmailSegmentWidths(counts: readonly number[]): number[] {
+	const safe = counts.map((c) => (Number.isFinite(c) && c > 0 ? c : 0));
+	const total = safe.reduce((acc, c) => acc + c, 0);
+	if (total <= 0) return safe.map(() => 0);
+
+	const widths = safe.map((c) =>
+		c > 0 ? Math.max(1, Math.round((c / total) * 100)) : 0,
+	);
+	let maxIdx = 0;
+	let maxVal = safe[0] ?? 0;
+	for (let i = 1; i < safe.length; i += 1) {
+		const val = safe[i] ?? 0;
+		if (val > maxVal) {
+			maxVal = val;
+			maxIdx = i;
+		}
+	}
+
+	let delta = 100 - widths.reduce((acc, w) => acc + w, 0);
+	if (delta > 0) {
+		widths[maxIdx] = (widths[maxIdx] ?? 0) + delta;
+	} else if (delta < 0) {
+		const maxWidth = widths[maxIdx] ?? 0;
+		const reduceMax = Math.min(Math.max(0, maxWidth - 1), -delta);
+		widths[maxIdx] = maxWidth - reduceMax;
+		delta += reduceMax;
+
+		if (delta < 0) {
+			const order = widths
+				.map((w, idx) => ({ w, idx }))
+				.sort((a, b) => (b.w !== a.w ? b.w - a.w : a.idx - b.idx));
+			for (const entry of order) {
+				if (delta === 0) break;
+				const current = widths[entry.idx] ?? 0;
+				if (current <= 1) continue;
+				widths[entry.idx] = current - 1;
+				delta += 1;
+			}
+		}
+	}
+	return widths;
 }
 
 export interface WeeklyReportBatchMeta {
