@@ -256,6 +256,7 @@ function readBoxCoord(
 
 function createRightAlignedTrackLabel(
 	rows: ReadonlyArray<{ rate: number | null }>,
+	marginRight: number,
 ) {
 	return function RightAlignedTrackLabel(props: LabelRenderProps) {
 		const viewX = readBoxCoord(props.viewBox, "x") ?? Number(props.x ?? 0);
@@ -273,9 +274,11 @@ function createRightAlignedTrackLabel(
 		) {
 			return null;
 		}
+		// Recharts v3 passes full SVG dimensions as parentViewBox; subtract right margin
+		// so labels sit flush at the end of the 0–100% plot track instead of overflowing the SVG.
 		const textX =
-			parentX !== undefined && parentW !== undefined && parentW > 0
-				? parentX + parentW + 8
+			parentX !== undefined && parentW !== undefined && parentW > marginRight
+				? parentX + parentW - marginRight + 8
 				: viewX + viewW + 8;
 		const row = typeof props.index === "number" ? rows[props.index] : undefined;
 		const isEmpty = row?.rate === null;
@@ -294,34 +297,36 @@ function createRightAlignedTrackLabel(
 	};
 }
 
-function WeakEndLabelContent(props: LabelRenderProps) {
-	const viewX = readBoxCoord(props.viewBox, "x") ?? Number(props.x ?? 0);
-	const viewY = readBoxCoord(props.viewBox, "y") ?? Number(props.y ?? 0);
-	const viewW =
-		readBoxCoord(props.viewBox, "width") ?? Number(props.width ?? 0);
-	const viewH =
-		readBoxCoord(props.viewBox, "height") ?? Number(props.height ?? 0);
-	const parentX = readBoxCoord(props.parentViewBox, "x");
-	const parentW = readBoxCoord(props.parentViewBox, "width");
-	if (!Number.isFinite(viewY) || !Number.isFinite(viewH)) {
-		return null;
-	}
-	const textX =
-		parentX !== undefined && parentW !== undefined && parentW > 0
-			? parentX + parentW + 8
-			: viewX + viewW + 8;
-	return (
-		<text
-			x={textX}
-			y={viewY + viewH / 2}
-			dy={4}
-			fill="var(--foreground)"
-			fontSize={11}
-			style={{ fontVariantNumeric: "tabular-nums" }}
-		>
-			{String(props.value ?? "")}
-		</text>
-	);
+function createWeakEndLabelContent(marginRight: number) {
+	return function WeakEndLabelContent(props: LabelRenderProps) {
+		const viewX = readBoxCoord(props.viewBox, "x") ?? Number(props.x ?? 0);
+		const viewY = readBoxCoord(props.viewBox, "y") ?? Number(props.y ?? 0);
+		const viewW =
+			readBoxCoord(props.viewBox, "width") ?? Number(props.width ?? 0);
+		const viewH =
+			readBoxCoord(props.viewBox, "height") ?? Number(props.height ?? 0);
+		const parentX = readBoxCoord(props.parentViewBox, "x");
+		const parentW = readBoxCoord(props.parentViewBox, "width");
+		if (!Number.isFinite(viewY) || !Number.isFinite(viewH)) {
+			return null;
+		}
+		const textX =
+			parentX !== undefined && parentW !== undefined && parentW > marginRight
+				? parentX + parentW - marginRight + 8
+				: viewX + viewW + 8;
+		return (
+			<text
+				x={textX}
+				y={viewY + viewH / 2}
+				dy={4}
+				fill="var(--foreground)"
+				fontSize={11}
+				style={{ fontVariantNumeric: "tabular-nums" }}
+			>
+				{String(props.value ?? "")}
+			</text>
+		);
+	};
 }
 
 type WeakSegmentKey = "wrong" | "skipped" | "correct";
@@ -737,12 +742,17 @@ export function WeeklyReportChartsSection({
 	}, [visibleStudents]);
 
 	const renderMetricsEndLabel = useMemo(
-		() => createRightAlignedTrackLabel(metricsData),
-		[metricsData],
+		() => createRightAlignedTrackLabel(metricsData, layout.metricsMarginRight),
+		[metricsData, layout.metricsMarginRight],
+	);
+	const renderWeakEndLabel = useMemo(
+		() => createWeakEndLabelContent(layout.weakMarginRight),
+		[layout.weakMarginRight],
 	);
 	const renderStudentEndLabel = useMemo(
-		() => createRightAlignedTrackLabel(visibleStudents),
-		[visibleStudents],
+		() =>
+			createRightAlignedTrackLabel(visibleStudents, layout.studentMarginRight),
+		[visibleStudents, layout.studentMarginRight],
 	);
 
 	if (statusData.total <= 0) {
@@ -805,7 +815,7 @@ export function WeeklyReportChartsSection({
 			<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
 				<Card
 					data-testid="weekly-report-chart-status"
-					className="flex h-full min-w-0 flex-col gap-3 p-4 sm:p-5"
+					className="relative flex h-full min-w-0 flex-col gap-3 p-4 sm:p-5"
 				>
 					<div className="space-y-0.5">
 						<h4 className="font-semibold text-foreground text-sm tracking-tight">
@@ -886,30 +896,32 @@ export function WeeklyReportChartsSection({
 						</ul>
 					</div>
 
-					<table className="sr-only">
-						<caption>Phân bố nhóm học viên trong tuần</caption>
-						<thead>
-							<tr>
-								<th scope="col">Nhóm</th>
-								<th scope="col">Số học viên</th>
-								<th scope="col">Tỷ lệ</th>
-							</tr>
-						</thead>
-						<tbody>
-							{statusData.segments.map((segment) => (
-								<tr key={segment.key}>
-									<td>{segment.label}</td>
-									<td>{fmtViInt(segment.count)}</td>
-									<td>{segment.pct}%</td>
+					<div className="sr-only top-0 left-0">
+						<table className="sr-only">
+							<caption>Phân bố nhóm học viên trong tuần</caption>
+							<thead>
+								<tr>
+									<th scope="col">Nhóm</th>
+									<th scope="col">Số học viên</th>
+									<th scope="col">Tỷ lệ</th>
 								</tr>
-							))}
-						</tbody>
-					</table>
+							</thead>
+							<tbody>
+								{statusData.segments.map((segment) => (
+									<tr key={segment.key}>
+										<td>{segment.label}</td>
+										<td>{fmtViInt(segment.count)}</td>
+										<td>{segment.pct}%</td>
+									</tr>
+								))}
+							</tbody>
+						</table>
+					</div>
 				</Card>
 
 				<Card
 					data-testid="weekly-report-chart-metrics"
-					className="flex h-full min-w-0 flex-col gap-3 p-4 sm:p-5"
+					className="relative flex h-full min-w-0 flex-col gap-3 p-4 sm:p-5"
 				>
 					<h4 className="font-semibold text-foreground text-sm tracking-tight">
 						Tỷ lệ thực hiện tuần
@@ -1009,25 +1021,27 @@ export function WeeklyReportChartsSection({
 						</span>
 					</div>
 
-					<table className="sr-only">
-						<caption>Tỷ lệ thực hiện tuần</caption>
-						<thead>
-							<tr>
-								<th scope="col">Chỉ số</th>
-								<th scope="col">Tỷ lệ</th>
-								<th scope="col">Chi tiết</th>
-							</tr>
-						</thead>
-						<tbody>
-							{metricsData.map((row) => (
-								<tr key={row.key}>
-									<td>{row.label}</td>
-									<td>{row.displayValue}</td>
-									<td>{row.detail}</td>
+					<div className="sr-only top-0 left-0">
+						<table className="sr-only">
+							<caption>Tỷ lệ thực hiện tuần</caption>
+							<thead>
+								<tr>
+									<th scope="col">Chỉ số</th>
+									<th scope="col">Tỷ lệ</th>
+									<th scope="col">Chi tiết</th>
 								</tr>
-							))}
-						</tbody>
-					</table>
+							</thead>
+							<tbody>
+								{metricsData.map((row) => (
+									<tr key={row.key}>
+										<td>{row.label}</td>
+										<td>{row.displayValue}</td>
+										<td>{row.detail}</td>
+									</tr>
+								))}
+							</tbody>
+						</table>
+					</div>
 				</Card>
 			</div>
 
@@ -1035,7 +1049,7 @@ export function WeeklyReportChartsSection({
 			<div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
 				<Card
 					data-testid="weekly-report-chart-weak-types"
-					className="flex h-full min-w-0 flex-col gap-3 p-4 sm:p-5"
+					className="relative flex h-full min-w-0 flex-col gap-3 p-4 sm:p-5"
 				>
 					<div className="flex flex-wrap items-center justify-between gap-2">
 						<h4 className="font-semibold text-foreground text-sm tracking-tight">
@@ -1163,7 +1177,7 @@ export function WeeklyReportChartsSection({
 											<LabelList
 												dataKey="endLabel"
 												position="right"
-												content={WeakEndLabelContent}
+												content={renderWeakEndLabel}
 											/>
 										</Bar>
 									</BarChart>
@@ -1203,46 +1217,48 @@ export function WeeklyReportChartsSection({
 						</>
 					)}
 
-					<table className="sr-only">
-						<caption>Top dạng bài hay sai trong tuần</caption>
-						<thead>
-							<tr>
-								<th scope="col">Dạng bài</th>
-								<th scope="col">Kỹ năng</th>
-								<th scope="col">Sai</th>
-								<th scope="col">Bỏ trống</th>
-								<th scope="col">Đúng</th>
-								<th scope="col">Tỉ lệ sai</th>
-							</tr>
-						</thead>
-						<tbody>
-							{weakTypesData.length === 0 ? (
+					<div className="sr-only top-0 left-0">
+						<table className="sr-only">
+							<caption>Top dạng bài hay sai trong tuần</caption>
+							<thead>
 								<tr>
-									<td colSpan={6}>
-										{totalQuizQuestions === 0
-											? "Chưa có dữ liệu bài tự chấm tuần này"
-											: `100% câu tự chấm đúng trong tuần này (${fmtViInt(totalQuizQuestions)} câu)`}
-									</td>
+									<th scope="col">Dạng bài</th>
+									<th scope="col">Kỹ năng</th>
+									<th scope="col">Sai</th>
+									<th scope="col">Bỏ trống</th>
+									<th scope="col">Đúng</th>
+									<th scope="col">Tỉ lệ sai</th>
 								</tr>
-							) : (
-								weakTypesData.map((row) => (
-									<tr key={row.key}>
-										<td>{row.label}</td>
-										<td>{row.skillLabel}</td>
-										<td>{fmtViInt(row.wrongCount)}</td>
-										<td>{fmtViInt(row.skippedCount)}</td>
-										<td>{fmtViInt(row.correctCount)}</td>
-										<td>{fmtViPct(row.errorRate)}%</td>
+							</thead>
+							<tbody>
+								{weakTypesData.length === 0 ? (
+									<tr>
+										<td colSpan={6}>
+											{totalQuizQuestions === 0
+												? "Chưa có dữ liệu bài tự chấm tuần này"
+												: `100% câu tự chấm đúng trong tuần này (${fmtViInt(totalQuizQuestions)} câu)`}
+										</td>
 									</tr>
-								))
-							)}
-						</tbody>
-					</table>
+								) : (
+									weakTypesData.map((row) => (
+										<tr key={row.key}>
+											<td>{row.label}</td>
+											<td>{row.skillLabel}</td>
+											<td>{fmtViInt(row.wrongCount)}</td>
+											<td>{fmtViInt(row.skippedCount)}</td>
+											<td>{fmtViInt(row.correctCount)}</td>
+											<td>{fmtViPct(row.errorRate)}%</td>
+										</tr>
+									))
+								)}
+							</tbody>
+						</table>
+					</div>
 				</Card>
 
 				<Card
 					data-testid="weekly-report-chart-student-progress"
-					className="flex h-full min-w-0 flex-col gap-3 p-4 sm:p-5"
+					className="relative flex h-full min-w-0 flex-col gap-3 p-4 sm:p-5"
 				>
 					<div className="flex flex-wrap items-center justify-between gap-2">
 						<h4 className="font-semibold text-foreground text-sm tracking-tight">
@@ -1406,30 +1422,32 @@ export function WeeklyReportChartsSection({
 						</>
 					)}
 
-					<table className="sr-only">
-						<caption>
-							So sánh {progressResult.metricNamePlain.toLowerCase()} theo học
-							viên
-						</caption>
-						<thead>
-							<tr>
-								<th scope="col">Học viên</th>
-								<th scope="col">Nhóm trạng thái</th>
-								<th scope="col">{progressResult.metricNamePlain}</th>
-								<th scope="col">Chi tiết</th>
-							</tr>
-						</thead>
-						<tbody>
-							{visibleStudents.map((row) => (
-								<tr key={row.studentId}>
-									<td>{row.studentName}</td>
-									<td>{row.groupLabel}</td>
-									<td>{row.displayValue}</td>
-									<td>{row.detail}</td>
+					<div className="sr-only top-0 left-0">
+						<table className="sr-only">
+							<caption>
+								So sánh {progressResult.metricNamePlain.toLowerCase()} theo học
+								viên
+							</caption>
+							<thead>
+								<tr>
+									<th scope="col">Học viên</th>
+									<th scope="col">Nhóm trạng thái</th>
+									<th scope="col">{progressResult.metricNamePlain}</th>
+									<th scope="col">Chi tiết</th>
 								</tr>
-							))}
-						</tbody>
-					</table>
+							</thead>
+							<tbody>
+								{visibleStudents.map((row) => (
+									<tr key={row.studentId}>
+										<td>{row.studentName}</td>
+										<td>{row.groupLabel}</td>
+										<td>{row.displayValue}</td>
+										<td>{row.detail}</td>
+									</tr>
+								))}
+							</tbody>
+						</table>
+					</div>
 				</Card>
 			</div>
 		</section>
