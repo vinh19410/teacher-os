@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import { ZOOM_ERROR_CODES } from "@teacher-os/api/contracts";
 import {
 	cleanup,
 	fireEvent,
@@ -9,6 +10,7 @@ import {
 	within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { HttpError } from "@/lib/kernel-load-state";
 
 const toast = vi.hoisted(() => ({
 	success: vi.fn(),
@@ -17,8 +19,14 @@ const toast = vi.hoisted(() => ({
 }));
 vi.mock("sonner", () => ({ toast }));
 
+const reauthMock = vi.fn();
+vi.mock("@/lib/reauth", () => ({
+	reauth: () => reauthMock(),
+}));
+
 const zoomRepo = vi.hoisted(() => ({
 	createSessionZoom: vi.fn(),
+	forceResetSessionZoom: vi.fn(),
 	syncSessionRecording: vi.fn(),
 	updateSessionRecording: vi.fn(),
 	sessionRecordingVideoUrl: vi.fn(
@@ -34,7 +42,9 @@ beforeEach(() => {
 	toast.success.mockReset();
 	toast.error.mockReset();
 	toast.info.mockReset();
+	reauthMock.mockReset();
 	zoomRepo.createSessionZoom.mockReset();
+	zoomRepo.forceResetSessionZoom.mockReset();
 	zoomRepo.syncSessionRecording.mockReset();
 	zoomRepo.updateSessionRecording.mockReset();
 	zoomRepo.sessionRecordingVideoUrl.mockClear();
@@ -436,5 +446,424 @@ describe("SessionZoomPanel", () => {
 		expect(
 			screen.queryByRole("link", { name: /Mở bản gốc trên Zoom/i }),
 		).toBeNull();
+	});
+
+	it("hides reset button when canResetZoom is missing/false or session is inactive/undated", () => {
+		const { rerender } = render(
+			<SessionZoomPanel
+				classId="cls-1"
+				dateISO="2026-11-20"
+				zoom="https://zoom.us/j/123456789"
+				status="upcoming"
+				onRefreshed={vi.fn().mockResolvedValue(true)}
+			/>,
+		);
+		expect(screen.queryByTestId("session-zoom-reset-btn")).toBeNull();
+
+		rerender(
+			<SessionZoomPanel
+				classId="cls-1"
+				dateISO="2026-11-20"
+				zoom="https://zoom.us/j/123456789"
+				status="upcoming"
+				canResetZoom={false}
+				onRefreshed={vi.fn().mockResolvedValue(true)}
+			/>,
+		);
+		expect(screen.queryByTestId("session-zoom-reset-btn")).toBeNull();
+
+		rerender(
+			<SessionZoomPanel
+				classId="cls-1"
+				dateISO="2026-11-20"
+				zoom="https://zoom.us/j/123456789"
+				status="cancelled"
+				canResetZoom={true}
+				onRefreshed={vi.fn().mockResolvedValue(true)}
+			/>,
+		);
+		expect(screen.queryByTestId("session-zoom-reset-btn")).toBeNull();
+
+		rerender(
+			<SessionZoomPanel
+				classId="cls-1"
+				dateISO="2026-11-20"
+				zoom="https://zoom.us/j/123456789"
+				status="holiday"
+				canResetZoom={true}
+				onRefreshed={vi.fn().mockResolvedValue(true)}
+			/>,
+		);
+		expect(screen.queryByTestId("session-zoom-reset-btn")).toBeNull();
+
+		rerender(
+			<SessionZoomPanel
+				classId="cls-1"
+				dateISO={null}
+				zoom="https://zoom.us/j/123456789"
+				status="upcoming"
+				canResetZoom={true}
+				onRefreshed={vi.fn().mockResolvedValue(true)}
+			/>,
+		);
+		expect(screen.queryByTestId("session-zoom-reset-btn")).toBeNull();
+	});
+
+	it("shows appropriate reset labels for sessions with and without joinUrl", () => {
+		const { rerender } = render(
+			<SessionZoomPanel
+				classId="cls-1"
+				dateISO="2026-11-20"
+				zoom=""
+				status="upcoming"
+				canResetZoom={true}
+				onRefreshed={vi.fn().mockResolvedValue(true)}
+			/>,
+		);
+
+		expect(screen.getByTestId("session-zoom-reset-btn").textContent).toContain(
+			"Đóng phòng cũ & tạo mới",
+		);
+		// Existing regex still matches only the original create button.
+		expect(screen.getByRole("button", { name: /Tạo link Zoom/i })).toBeTruthy();
+
+		rerender(
+			<SessionZoomPanel
+				classId="cls-1"
+				dateISO="2026-11-20"
+				zoom="https://zoom.us/j/123456789"
+				status="upcoming"
+				canResetZoom={true}
+				onRefreshed={vi.fn().mockResolvedValue(true)}
+			/>,
+		);
+		expect(screen.getByTestId("session-zoom-reset-btn").textContent).toContain(
+			"Tạo lại Zoom",
+		);
+	});
+
+	it("opens inline section confirmation without dialog roles, focuses Cancel, and intercepts Escape", async () => {
+		const parentKeyDown = vi.fn();
+		document.addEventListener("keydown", parentKeyDown);
+		try {
+			render(
+				<SessionZoomPanel
+					classId="cls-1"
+					dateISO="2026-11-20"
+					zoom="https://zoom.us/j/123456789"
+					status="upcoming"
+					canResetZoom={true}
+					onRefreshed={vi.fn().mockResolvedValue(true)}
+				/>,
+			);
+
+			const trigger = screen.getByTestId("session-zoom-reset-btn");
+			fireEvent.click(trigger);
+
+			const confirmBar = screen.getByTestId("session-zoom-reset-confirm");
+			expect(confirmBar.tagName).toBe("SECTION");
+			expect(screen.queryByRole("dialog")).toBeNull();
+			expect(screen.queryByRole("alertdialog")).toBeNull();
+
+			const cancelBtn = screen.getByTestId("session-zoom-reset-cancel-btn");
+			await waitFor(() => expect(document.activeElement).toBe(cancelBtn));
+
+			fireEvent.keyDown(document, { key: "Escape" });
+			expect(screen.queryByTestId("session-zoom-reset-confirm")).toBeNull();
+			expect(parentKeyDown).not.toHaveBeenCalled();
+			expect(document.activeElement).toBe(trigger);
+		} finally {
+			document.removeEventListener("keydown", parentKeyDown);
+		}
+	});
+
+	it("updates joinUrl immediately, copies link, toasts endedMeetingsCount, and refreshes", async () => {
+		const writeText = vi.fn().mockResolvedValue(undefined);
+		Object.defineProperty(navigator, "clipboard", {
+			value: { writeText },
+			configurable: true,
+		});
+		const onRefreshed = vi.fn().mockResolvedValue(true);
+		zoomRepo.forceResetSessionZoom
+			.mockResolvedValueOnce({
+				joinUrl: "https://zoom.us/j/999111222",
+				zoomMeetingId: "999111222",
+				endedMeetingsCount: 2,
+				warning: null,
+			})
+			.mockResolvedValueOnce({
+				joinUrl: "https://zoom.us/j/999111333",
+				zoomMeetingId: "999111333",
+				endedMeetingsCount: 0,
+				warning: null,
+			});
+
+		render(
+			<SessionZoomPanel
+				classId="cls-1"
+				dateISO="2026-11-20"
+				zoom="https://zoom.us/j/123456789"
+				status="upcoming"
+				canResetZoom={true}
+				onRefreshed={onRefreshed}
+			/>,
+		);
+
+		fireEvent.click(screen.getByTestId("session-zoom-reset-btn"));
+		fireEvent.click(screen.getByTestId("session-zoom-reset-confirm-btn"));
+
+		await waitFor(() =>
+			expect(zoomRepo.forceResetSessionZoom).toHaveBeenCalledWith(
+				"cls-1",
+				"2026-11-20",
+			),
+		);
+		await waitFor(() =>
+			expect(
+				screen.getByRole("link", { name: /Mở Zoom/i }).getAttribute("href"),
+			).toBe("https://zoom.us/j/999111222"),
+		);
+		expect(writeText).toHaveBeenCalledWith("https://zoom.us/j/999111222");
+		expect(toast.success).toHaveBeenCalledWith(
+			"Đã đóng 2 phòng đang chạy, tạo lại Zoom và sao chép link mới.",
+		);
+		expect(onRefreshed).toHaveBeenCalledTimes(1);
+
+		fireEvent.click(screen.getByTestId("session-zoom-reset-btn"));
+		fireEvent.click(screen.getByTestId("session-zoom-reset-confirm-btn"));
+		await waitFor(() =>
+			expect(toast.success).toHaveBeenCalledWith(
+				"Đã tạo lại phòng Zoom và sao chép link mới.",
+			),
+		);
+	});
+
+	it("shows inline clipboard fallback without toast.error when clipboard is blocked or unsupported", async () => {
+		const writeText = vi
+			.fn()
+			.mockRejectedValueOnce(new Error("blocked"))
+			.mockResolvedValueOnce(undefined);
+		Object.defineProperty(navigator, "clipboard", {
+			value: { writeText },
+			configurable: true,
+		});
+		const onRefreshed = vi.fn().mockResolvedValue(true);
+		zoomRepo.forceResetSessionZoom.mockResolvedValue({
+			joinUrl: "https://zoom.us/j/444555666",
+			zoomMeetingId: "444555666",
+			endedMeetingsCount: 1,
+			warning: null,
+		});
+
+		const { rerender } = render(
+			<SessionZoomPanel
+				classId="cls-1"
+				dateISO="2026-11-20"
+				zoom="https://zoom.us/j/123456789"
+				status="upcoming"
+				canResetZoom={true}
+				onRefreshed={onRefreshed}
+			/>,
+		);
+
+		fireEvent.click(screen.getByTestId("session-zoom-reset-btn"));
+		fireEvent.click(screen.getByTestId("session-zoom-reset-confirm-btn"));
+
+		const fallback = await screen.findByTestId(
+			"session-zoom-clipboard-fallback",
+		);
+		expect(fallback.getAttribute("role")).toBe("status");
+		expect(toast.error).not.toHaveBeenCalled();
+		expect(toast.success).toHaveBeenCalledWith(
+			"Đã đóng 1 phòng đang chạy và tạo lại link Zoom mới.",
+		);
+
+		const copyBtn = screen.getByTestId("session-zoom-fallback-copy-btn");
+		await waitFor(() => expect(document.activeElement).toBe(copyBtn));
+
+		fireEvent.click(copyBtn);
+		await waitFor(() =>
+			expect(
+				screen.queryByTestId("session-zoom-clipboard-fallback"),
+			).toBeNull(),
+		);
+		expect(toast.success).toHaveBeenCalledWith("Đã sao chép link Zoom.");
+
+		// Unsupported clipboard branch
+		Object.defineProperty(navigator, "clipboard", {
+			value: undefined,
+			configurable: true,
+		});
+		rerender(
+			<SessionZoomPanel
+				classId="cls-1"
+				dateISO="2026-11-21"
+				zoom="https://zoom.us/j/123456789"
+				status="upcoming"
+				canResetZoom={true}
+				onRefreshed={onRefreshed}
+			/>,
+		);
+		fireEvent.click(screen.getByTestId("session-zoom-reset-btn"));
+		fireEvent.click(screen.getByTestId("session-zoom-reset-confirm-btn"));
+		const unsupportedFallback = await screen.findByTestId(
+			"session-zoom-clipboard-fallback",
+		);
+		expect(unsupportedFallback.textContent).toContain(
+			"Trình duyệt không hỗ trợ sao chép tự động",
+		);
+		expect(toast.error).not.toHaveBeenCalled();
+	});
+
+	it("shows server warning banner without calling toast.warning", async () => {
+		Object.defineProperty(navigator, "clipboard", {
+			value: { writeText: vi.fn().mockResolvedValue(undefined) },
+			configurable: true,
+		});
+		zoomRepo.forceResetSessionZoom.mockResolvedValue({
+			joinUrl: "https://zoom.us/j/777888999",
+			zoomMeetingId: "777888999",
+			endedMeetingsCount: 0,
+			warning: "Thiếu scope 4711 khi dọn phòng cũ.",
+		});
+
+		render(
+			<SessionZoomPanel
+				classId="cls-1"
+				dateISO="2026-11-20"
+				zoom="https://zoom.us/j/123456789"
+				status="upcoming"
+				canResetZoom={true}
+				onRefreshed={vi.fn().mockResolvedValue(true)}
+			/>,
+		);
+
+		fireEvent.click(screen.getByTestId("session-zoom-reset-btn"));
+		fireEvent.click(screen.getByTestId("session-zoom-reset-confirm-btn"));
+
+		const banner = await screen.findByTestId("session-zoom-warning-banner");
+		expect(banner.getAttribute("role")).toBe("status");
+		expect(banner.textContent).toContain("Lưu ý từ Zoom:");
+		expect(banner.textContent).toContain("Thiếu scope 4711");
+		expect(toast.success).toHaveBeenCalled();
+	});
+
+	it("keeps inline confirm open on API errors and calls reauth on 401", async () => {
+		const onRefreshed = vi.fn().mockResolvedValue(true);
+		render(
+			<SessionZoomPanel
+				classId="cls-1"
+				dateISO="2026-11-20"
+				zoom="https://zoom.us/j/123456789"
+				status="upcoming"
+				canResetZoom={true}
+				onRefreshed={onRefreshed}
+			/>,
+		);
+
+		fireEvent.click(screen.getByTestId("session-zoom-reset-btn"));
+
+		zoomRepo.forceResetSessionZoom.mockRejectedValueOnce(
+			new HttpError(503, "not configured", {
+				code: ZOOM_ERROR_CODES.NOT_CONFIGURED,
+			}),
+		);
+		fireEvent.click(screen.getByTestId("session-zoom-reset-confirm-btn"));
+		let errEl = await screen.findByTestId("session-zoom-reset-error");
+		expect(errEl.getAttribute("role")).toBe("alert");
+		expect(errEl.textContent).toContain("Chưa cấu hình Zoom");
+		expect(screen.getByTestId("session-zoom-reset-confirm")).toBeTruthy();
+		expect(toast.error).toHaveBeenCalled();
+		expect(onRefreshed).not.toHaveBeenCalled();
+
+		zoomRepo.forceResetSessionZoom.mockRejectedValueOnce(
+			new HttpError(404, "not found"),
+		);
+		fireEvent.click(screen.getByTestId("session-zoom-reset-confirm-btn"));
+		errEl = await screen.findByTestId("session-zoom-reset-error");
+		expect(errEl.textContent).toContain("Không tìm thấy buổi học này");
+
+		zoomRepo.forceResetSessionZoom.mockRejectedValueOnce(
+			new HttpError(401, "unauthorized"),
+		);
+		fireEvent.click(screen.getByTestId("session-zoom-reset-confirm-btn"));
+		await waitFor(() => expect(reauthMock).toHaveBeenCalledTimes(1));
+		expect(screen.getByTestId("session-zoom-reset-confirm")).toBeTruthy();
+	});
+
+	it("resets state and ignores stale responses when classId/dateISO changes", async () => {
+		let resolveOld: ((value: unknown) => void) | undefined;
+		zoomRepo.forceResetSessionZoom.mockImplementationOnce(
+			() =>
+				new Promise((resolve) => {
+					resolveOld = resolve;
+				}),
+		);
+		const onRefreshed = vi.fn().mockResolvedValue(true);
+
+		const { rerender } = render(
+			<SessionZoomPanel
+				classId="cls-1"
+				dateISO="2026-11-20"
+				zoom="https://zoom.us/j/111"
+				status="upcoming"
+				canResetZoom={true}
+				onRefreshed={onRefreshed}
+			/>,
+		);
+
+		fireEvent.click(screen.getByTestId("session-zoom-reset-btn"));
+		fireEvent.click(screen.getByTestId("session-zoom-reset-confirm-btn"));
+
+		rerender(
+			<SessionZoomPanel
+				classId="cls-2"
+				dateISO="2026-11-21"
+				zoom="https://zoom.us/j/222"
+				status="upcoming"
+				canResetZoom={true}
+				onRefreshed={onRefreshed}
+			/>,
+		);
+		expect(screen.queryByTestId("session-zoom-reset-confirm")).toBeNull();
+
+		resolveOld?.({
+			joinUrl: "https://zoom.us/j/stale",
+			zoomMeetingId: "stale",
+			endedMeetingsCount: 1,
+			warning: "stale warning",
+		});
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		expect(
+			screen.getByRole("link", { name: /Mở Zoom/i }).getAttribute("href"),
+		).toBe("https://zoom.us/j/222");
+		expect(screen.queryByTestId("session-zoom-warning-banner")).toBeNull();
+		expect(onRefreshed).not.toHaveBeenCalled();
+	});
+
+	it("omits Mở Zoom anchor when effective joinUrl is not https://", () => {
+		const { rerender } = render(
+			<SessionZoomPanel
+				classId="cls-1"
+				dateISO="2026-11-20"
+				zoom="javascript:alert(1)"
+				status="upcoming"
+				canResetZoom={true}
+				onRefreshed={vi.fn().mockResolvedValue(true)}
+			/>,
+		);
+		expect(screen.queryByRole("link", { name: /Mở Zoom/i })).toBeNull();
+
+		rerender(
+			<SessionZoomPanel
+				classId="cls-1"
+				dateISO="2026-11-20"
+				zoom="http://zoom.us/j/1"
+				status="upcoming"
+				canResetZoom={true}
+				onRefreshed={vi.fn().mockResolvedValue(true)}
+			/>,
+		);
+		expect(screen.queryByRole("link", { name: /Mở Zoom/i })).toBeNull();
 	});
 });

@@ -1896,6 +1896,71 @@ test("backfill-vocab-images.yml triggers only on manual workflow_dispatch, enfor
 	);
 });
 
+test("backfill-vocab-audio.yml triggers only on manual workflow_dispatch, enforces prod confirmation gate, and shares deploy concurrency", () => {
+	const raw = readFileSync(
+		join(repoRoot, ".github/workflows/backfill-vocab-audio.yml"),
+		"utf8",
+	);
+	const code = stripComments(raw);
+
+	assert.doesNotMatch(
+		code,
+		/\bpush:/,
+		"backfill-vocab-audio.yml must never trigger automatically on push",
+	);
+	assert.doesNotMatch(
+		code,
+		/\bpull_request:/,
+		"backfill-vocab-audio.yml must never trigger on pull_request",
+	);
+	assert.match(
+		code,
+		/\bworkflow_dispatch:/,
+		"backfill-vocab-audio.yml must trigger only on workflow_dispatch",
+	);
+	assertReadOnlyWorkflowPermissions(code, "backfill-vocab-audio.yml");
+	assert.match(
+		code,
+		/group:\s*deploy-\$\{\{\s*inputs\.stage\s*==\s*'staging'\s*&&\s*'staging'\s*\|\|\s*'production'\s*\}\}/,
+		"backfill-vocab-audio.yml must share deploy-staging/deploy-production concurrency group",
+	);
+	assert.match(
+		code,
+		/cancel-in-progress:\s*false/,
+		"backfill-vocab-audio.yml must never cancel in-progress runs",
+	);
+	assert.match(
+		code,
+		/environment:\s*\$\{\{\s*inputs\.stage\s*==\s*'staging'\s*&&\s*'staging'\s*\|\|\s*'production'\s*\}\}/,
+		"backfill-vocab-audio.yml must route staging to staging env and prod to production env",
+	);
+	assert.match(
+		code,
+		/--public-logs/,
+		"backfill-vocab-audio.yml must always pass --public-logs on this public repo",
+	);
+	assert.match(
+		code,
+		/--allow-prod\s+--confirm-prod\s+"\$CONFIRM_PROD"/,
+		"backfill-vocab-audio.yml must require explicit --allow-prod and --confirm-prod for prod apply mode",
+	);
+	assert.doesNotMatch(
+		code,
+		/actions\/upload-artifact/,
+		"backfill-vocab-audio.yml must never upload artifacts containing backup data",
+	);
+	const secretRefs = [...new Set(code.match(/secrets\.[A-Z_]+/g) ?? [])];
+	assert.deepEqual(
+		secretRefs.sort(),
+		[
+			"secrets.CLOUDFLARE_ACCOUNT_ID",
+			"secrets.CLOUDFLARE_API_TOKEN",
+			"secrets.VIENEU_API_KEY",
+		],
+		"backfill-vocab-audio.yml may only reference Cloudflare + VIENEU_API_KEY environment secrets",
+	);
+});
+
 test("provision-admin.yml triggers only on manual workflow_dispatch, enforces prod & secret-only password gates, and shares deploy concurrency", () => {
 	const raw = readFileSync(
 		join(repoRoot, ".github/workflows/provision-admin.yml"),

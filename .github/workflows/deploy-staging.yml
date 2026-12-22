@@ -121,6 +121,11 @@ jobs:
           GLM_READING_IMAGE_SIZE: ${{ vars.GLM_READING_IMAGE_SIZE }}
           GLM_IMAGE_QUALITY: ${{ vars.GLM_IMAGE_QUALITY }}
           GLM_IMAGE_WATERMARK_ENABLED: ${{ vars.GLM_IMAGE_WATERMARK_ENABLED }}
+          # VieNeu Cloud TTS (Phương án 1, giọng mặc định michael; rỗng = tắt).
+          VIENEU_API_KEY: ${{ secrets.VIENEU_API_KEY }}
+          VIENEU_API_BASE_URL: ${{ vars.VIENEU_API_BASE_URL }}
+          VIENEU_TTS_MODEL: ${{ vars.VIENEU_TTS_MODEL }}
+          VIENEU_TTS_VOICE: ${{ vars.VIENEU_TTS_VOICE }}
           # Tên secret Actions là GH_WEBHOOK_SECRET (Actions cấm tiền tố
           # GITHUB_); tên env/binding Worker vẫn là GITHUB_WEBHOOK_SECRET.
           GITHUB_WEBHOOK_SECRET: ${{ secrets.GH_WEBHOOK_SECRET }}

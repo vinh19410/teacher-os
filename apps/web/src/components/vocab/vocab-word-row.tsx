@@ -24,6 +24,7 @@ import {
 } from "@teacher-os/api/lib/vocab-media";
 import { LIBRARY_AUDIO_MIME } from "@teacher-os/api/library-contracts";
 import { MediaDropzone } from "@teacher-os/ui/components/quiz/media-dropzone";
+import { claimAudioPlayback } from "@teacher-os/ui/lib/audio-playback-coordinator";
 import {
 	ImagePlusIcon,
 	Loader2Icon,
@@ -37,6 +38,7 @@ import {
 import {
 	type DragEvent,
 	type KeyboardEvent,
+	useCallback,
 	useEffect,
 	useRef,
 	useState,
@@ -249,7 +251,9 @@ export function VocabWordRow({
 	row,
 	saving,
 	generatingImage = false,
+	generatingAudio = false,
 	bulkGenerating = false,
+	isEnglishDeck = true,
 	onSave,
 	onRemove,
 	onUploadAudio,
@@ -257,11 +261,14 @@ export function VocabWordRow({
 	onUploadImage,
 	onDeleteImage,
 	onGenerateImage,
+	onGenerateAudio,
 }: {
 	row: VocabTeacherWord;
 	saving: boolean;
 	generatingImage?: boolean;
+	generatingAudio?: boolean;
 	bulkGenerating?: boolean;
+	isEnglishDeck?: boolean;
 	onSave: (row: VocabTeacherWord) => Promise<void>;
 	onRemove: (wordId: string) => Promise<void>;
 	onUploadAudio: (wordId: string, file: File) => Promise<"ok" | "error">;
@@ -269,6 +276,10 @@ export function VocabWordRow({
 	onUploadImage?: (wordId: string, file: File) => Promise<"ok" | "error">;
 	onDeleteImage?: (wordId: string) => Promise<"ok" | "error">;
 	onGenerateImage?: (
+		wordId: string,
+		opts: { force: boolean },
+	) => Promise<"ok" | "error">;
+	onGenerateAudio?: (
 		wordId: string,
 		opts: { force: boolean },
 	) => Promise<"ok" | "error">;
@@ -313,6 +324,7 @@ export function VocabWordRow({
 	const audioElementRef = useRef<HTMLAudioElement | null>(null);
 	const audioObjectUrlRef = useRef<string | null>(null);
 	const audioAbortRef = useRef<AbortController | null>(null);
+	const releaseAudioClaimRef = useRef<(() => void) | null>(null);
 
 	if (
 		row.entryType !== prevRow.entryType ||
@@ -342,9 +354,19 @@ export function VocabWordRow({
 	const isDraft = row.id.startsWith("draft-");
 	const hasAudio = Boolean(row.audioKey || row.audioUrl);
 	const hasImage = Boolean(row.imageKey || row.imageUrl);
-	const rowBusy = saving || generatingImage || bulkGenerating;
+	const rowBusy =
+		saving || generatingImage || generatingAudio || bulkGenerating;
 	const imageDisabled = isDraft || rowBusy || !onUploadImage;
 	const generateDisabled = isDraft || rowBusy || !onGenerateImage;
+	const generateAudioDisabled =
+		isDraft || rowBusy || !onGenerateAudio || !isEnglishDeck;
+	const generateAudioTitle = isDraft
+		? "Lưu từ trước khi tạo audio AI"
+		: !isEnglishDeck
+			? "Giọng đọc Michael hiện chỉ hỗ trợ bộ từ tiếng Anh"
+			: hasAudio
+				? "Tạo lại phát âm giọng Michael (thay thế audio hiện tại)"
+				: "Tạo phát âm giọng Michael (VieNeu Cloud TTS)";
 
 	// Tải thumbnail xem trước ảnh khi row có imageKey hoặc imageUrl (cache: "no-store" để thấy ngay ảnh vừa tạo lại).
 	// biome-ignore lint/correctness/useExhaustiveDependencies: reload preview image when server imageKey/imageUrl changes
@@ -385,10 +407,15 @@ export function VocabWordRow({
 	}, [hasImage, isDraft, row.id, row.imageKey, row.imageUrl]);
 
 	// Dọn audio playback + blob URL khi unmount hoặc khi audioKey/audioUrl đổi.
-	const stopAudioPreview = () => {
+	const stopAudioPreview = useCallback(() => {
+		const release = releaseAudioClaimRef.current;
+		releaseAudioClaimRef.current = null;
+		release?.();
 		audioAbortRef.current?.abort();
 		audioAbortRef.current = null;
 		if (audioElementRef.current) {
+			audioElementRef.current.onended = null;
+			audioElementRef.current.onerror = null;
 			audioElementRef.current.pause();
 			audioElementRef.current = null;
 		}
@@ -400,28 +427,35 @@ export function VocabWordRow({
 			setLoadingAudio(false);
 			setPlayingAudio(false);
 		}
-	};
+	}, []);
 
 	useEffect(() => {
 		mountedRef.current = true;
 		return () => {
 			mountedRef.current = false;
-			audioAbortRef.current?.abort();
+			stopAudioPreview();
 		};
-	}, []);
+	}, [stopAudioPreview]);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: reset cached blob audio when server audio changes or unmounts
 	useEffect(() => {
 		return () => {
 			stopAudioPreview();
 		};
-	}, [row.audioKey, row.audioUrl, row.id]);
+	}, [row.audioKey, row.audioUrl, row.id, stopAudioPreview]);
 
 	const handleTogglePreviewAudio = async () => {
 		if (playingAudio || loadingAudio) {
 			stopAudioPreview();
 			return;
 		}
+		// Đăng ký độc quyền trước khi fetch để bấm dòng khác lập tức huỷ request dòng này.
+		const release = claimAudioPlayback({
+			stop: () => {
+				stopAudioPreview();
+			},
+		});
+		releaseAudioClaimRef.current = release;
 		const controller = new AbortController();
 		audioAbortRef.current = controller;
 		setLoadingAudio(true);
@@ -430,36 +464,58 @@ export function VocabWordRow({
 				`${getApiBaseUrl()}/api/kernel/vocab/words/${encodeURIComponent(row.id)}/audio`,
 				{
 					credentials: "include",
+					cache: "no-store",
 					headers: { Accept: "audio/*" },
 					signal: controller.signal,
 				},
 			);
 			if (!res.ok) {
+				if (releaseAudioClaimRef.current === release) {
+					releaseAudioClaimRef.current = null;
+				}
+				release();
 				if (!controller.signal.aborted && mountedRef.current) {
 					toast.error("Không phát được file âm thanh.");
 				}
 				return;
 			}
 			const blob = await res.blob();
-			if (controller.signal.aborted || !mountedRef.current) {
+			if (
+				controller.signal.aborted ||
+				!mountedRef.current ||
+				releaseAudioClaimRef.current !== release
+			) {
 				return;
 			}
 			const objectUrl = URL.createObjectURL(blob);
-			if (controller.signal.aborted || !mountedRef.current) {
+			if (
+				controller.signal.aborted ||
+				!mountedRef.current ||
+				releaseAudioClaimRef.current !== release
+			) {
 				URL.revokeObjectURL(objectUrl);
 				return;
 			}
 			audioObjectUrlRef.current = objectUrl;
 			const audio = new Audio(objectUrl);
+			audio.preload = "auto";
 			audioElementRef.current = audio;
-			audio.addEventListener("ended", () => {
-				stopAudioPreview();
-			});
+			const onAudioDone = () => {
+				if (audioElementRef.current === audio) {
+					stopAudioPreview();
+				}
+			};
+			audio.addEventListener("ended", onAudioDone);
+			audio.addEventListener("error", onAudioDone);
 			setLoadingAudio(false);
 			setPlayingAudio(true);
 			await audio.play();
 		} catch {
-			if (controller.signal.aborted || !mountedRef.current) {
+			if (
+				controller.signal.aborted ||
+				!mountedRef.current ||
+				releaseAudioClaimRef.current !== release
+			) {
 				return;
 			}
 			stopAudioPreview();
@@ -850,54 +906,104 @@ export function VocabWordRow({
 
 			<div className="grid grid-cols-1 gap-3 border-border border-t pt-3 sm:grid-cols-2">
 				<div className="flex flex-col gap-1.5">
-					<div className="flex flex-wrap items-center justify-between gap-2">
-						<span className="font-medium text-muted-foreground text-xs">
-							Âm thanh
-						</span>
-						{hasAudio ? (
-							<div className="flex items-center gap-1.5">
+					<div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
+						<div className="flex items-center gap-1.5">
+							<span className="font-medium text-muted-foreground text-xs">
+								Âm thanh
+							</span>
+							{hasAudio ? (
 								<span className="font-medium text-primary text-xs">
 									Đã có audio
 								</span>
+							) : null}
+						</div>
+						<div className="flex flex-wrap items-center gap-1.5">
+							{onGenerateAudio ? (
 								<Button
 									type="button"
 									size="sm"
 									variant="outline"
-									data-testid={`vocab-preview-audio-${row.id}`}
-									disabled={rowBusy}
-									onClick={() => void handleTogglePreviewAudio()}
+									data-testid={`vocab-generate-audio-${row.id}`}
+									disabled={generateAudioDisabled}
+									aria-busy={generatingAudio || undefined}
+									title={generateAudioTitle}
+									onClick={() => {
+										if (playingAudio || loadingAudio) {
+											stopAudioPreview();
+										}
+										void onGenerateAudio(row.id, { force: hasAudio });
+									}}
 								>
-									{playingAudio ? (
+									{generatingAudio ? (
 										<>
-											<SquareIcon className="size-3" aria-hidden="true" />
-											Dừng
+											<Loader2Icon
+												className="size-3 animate-spin"
+												aria-hidden="true"
+											/>
+											Đang tạo...
 										</>
 									) : (
 										<>
-											<Volume2Icon className="size-3" aria-hidden="true" />
-											Nghe thử
+											<SparklesIcon className="size-3" aria-hidden="true" />
+											{hasAudio ? "Tạo lại audio" : "Tạo audio AI"}
 										</>
 									)}
 								</Button>
-								{onDeleteAudio ? (
+							) : null}
+							{hasAudio ? (
+								<>
 									<Button
 										type="button"
-										size="icon-sm"
-										variant="ghost"
-										aria-label="Xoá audio"
-										data-testid={`vocab-delete-audio-${row.id}`}
+										size="sm"
+										variant="outline"
+										data-testid={`vocab-preview-audio-${row.id}`}
 										disabled={rowBusy}
-										onClick={() => void onDeleteAudio(row.id)}
+										aria-pressed={playingAudio}
+										aria-busy={loadingAudio || undefined}
+										onClick={() => void handleTogglePreviewAudio()}
+										className="aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground aria-pressed:hover:bg-primary/90 dark:aria-pressed:border-primary dark:aria-pressed:bg-primary dark:aria-pressed:text-primary-foreground dark:aria-pressed:hover:bg-primary/90"
 									>
-										<Trash2Icon className="size-3.5" aria-hidden="true" />
+										{loadingAudio ? (
+											<>
+												<Loader2Icon
+													className="size-3 animate-spin"
+													aria-hidden="true"
+												/>
+												Đang tải...
+											</>
+										) : playingAudio ? (
+											<>
+												<SquareIcon className="size-3" aria-hidden="true" />
+												Dừng
+											</>
+										) : (
+											<>
+												<Volume2Icon className="size-3" aria-hidden="true" />
+												Nghe thử
+											</>
+										)}
 									</Button>
-								) : null}
-							</div>
-						) : null}
+									{onDeleteAudio ? (
+										<Button
+											type="button"
+											size="icon-sm"
+											variant="ghost"
+											aria-label="Xoá audio"
+											data-testid={`vocab-delete-audio-${row.id}`}
+											disabled={rowBusy}
+											onClick={() => void onDeleteAudio(row.id)}
+										>
+											<Trash2Icon className="size-3.5" aria-hidden="true" />
+										</Button>
+									) : null}
+								</>
+							) : null}
+						</div>
 					</div>
 					<MediaDropzone
 						accept={VOCAB_AUDIO_ACCEPT}
 						maxBytes={QUIZ_MEDIA_MAX_BYTES}
+						variant="compact"
 						disabled={isDraft || rowBusy}
 						hint={
 							isDraft

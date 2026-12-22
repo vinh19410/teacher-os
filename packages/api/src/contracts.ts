@@ -5561,6 +5561,13 @@ export const VOCAB_ERROR_CODES = {
 	IMAGE_GEN_FAILED: "VOCAB_IMAGE_GEN_FAILED",
 	IMAGE_GEN_TIMEOUT: "VOCAB_IMAGE_GEN_TIMEOUT",
 	IMAGE_ALREADY_EXISTS: "VOCAB_IMAGE_ALREADY_EXISTS",
+	AUDIO_GEN_DISABLED: "VOCAB_AUDIO_GEN_DISABLED",
+	AUDIO_GEN_RATE_LIMITED: "VOCAB_AUDIO_GEN_RATE_LIMITED",
+	AUDIO_GEN_QUOTA_EXCEEDED: "VOCAB_AUDIO_GEN_QUOTA_EXCEEDED",
+	AUDIO_GEN_INVALID_INPUT: "VOCAB_AUDIO_GEN_INVALID_INPUT",
+	AUDIO_GEN_FAILED: "VOCAB_AUDIO_GEN_FAILED",
+	AUDIO_GEN_TIMEOUT: "VOCAB_AUDIO_GEN_TIMEOUT",
+	AUDIO_ALREADY_EXISTS: "VOCAB_AUDIO_ALREADY_EXISTS",
 	LIBRARY_COURSE_NOT_FOUND: "LIBRARY_COURSE_NOT_FOUND",
 	LIBRARY_DECK_NOT_FOUND: "LIBRARY_DECK_NOT_FOUND",
 	LIBRARY_CLONE_TOO_LARGE: "LIBRARY_CLONE_TOO_LARGE",
@@ -5840,6 +5847,21 @@ export type VocabWordImageGenerateInput = z.infer<
 export interface VocabWordImageGenerateResponse {
 	id: string;
 	imageKey: string;
+}
+
+export const vocabWordAudioGenerateSchema = z
+	.object({
+		force: z.boolean().optional().default(false),
+	})
+	.strict();
+export type VocabWordAudioGenerateInput = z.infer<
+	typeof vocabWordAudioGenerateSchema
+>;
+
+export interface VocabWordAudioGenerateResponse {
+	id: string;
+	audioKey: string;
+	reused?: boolean;
 }
 
 export const vocabTeacherWordSchema = z
@@ -8585,6 +8607,63 @@ export const sessionZoomCreateResponseSchema = z.object({
 });
 export type SessionZoomCreateResponse = z.infer<
 	typeof sessionZoomCreateResponseSchema
+>;
+
+export const ZOOM_MANUAL_TOPIC_MAX = 120;
+export const ZOOM_MANUAL_DURATION_MIN = 15;
+export const ZOOM_MANUAL_DURATION_MAX = 240;
+export const ZOOM_MANUAL_DEFAULT_DURATION = 90;
+
+export const zoomManualResetRequestSchema = z
+	.object({
+		topic: z
+			.string()
+			.refine((val) => !/[\r\n\0]/.test(val), {
+				message: "Tiêu đề phòng Zoom không được chứa ký tự xuống dòng",
+			})
+			.trim()
+			.min(1, "Tiêu đề phòng Zoom không được để trống")
+			.max(
+				ZOOM_MANUAL_TOPIC_MAX,
+				`Tiêu đề phòng Zoom tối đa ${ZOOM_MANUAL_TOPIC_MAX} ký tự`,
+			)
+			.optional(),
+		durMinutes: z
+			.number()
+			.int("Thời lượng phải là số nguyên phút")
+			.min(
+				ZOOM_MANUAL_DURATION_MIN,
+				`Thời lượng tối thiểu ${ZOOM_MANUAL_DURATION_MIN} phút`,
+			)
+			.max(
+				ZOOM_MANUAL_DURATION_MAX,
+				`Thời lượng tối đa ${ZOOM_MANUAL_DURATION_MAX} phút`,
+			)
+			.optional(),
+	})
+	.strict();
+export type ZoomManualResetRequest = z.infer<
+	typeof zoomManualResetRequestSchema
+>;
+
+export const sessionZoomResetRequestSchema = z.object({}).strict();
+export type SessionZoomResetRequest = z.infer<
+	typeof sessionZoomResetRequestSchema
+>;
+
+export const zoomManualResetResponseSchema = z
+	.object({
+		joinUrl: z.string(),
+		zoomMeetingId: z.string().nullable(),
+		topic: z.string().nullable().optional(),
+		endedMeetingsCount: z.number().int().nonnegative(),
+		warning: z.string().nullable(),
+		warnings: z.array(z.string()).optional(),
+		scopeMissing: z.boolean().optional(),
+	})
+	.strict();
+export type ZoomManualResetResponse = z.infer<
+	typeof zoomManualResetResponseSchema
 >;
 
 export const classZoomBulkCreateResponseSchema = z.object({

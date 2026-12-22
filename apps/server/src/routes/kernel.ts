@@ -190,6 +190,7 @@ import {
 	MAX_IMPORT_NODES,
 	selectTemplateTree,
 } from "../lib/syllabus-curriculum";
+import type { VocabAudioGenerator } from "../lib/vocab/audio-generator";
 import type { VocabImageGenerator } from "../lib/vocab/image-generator";
 import {
 	autoProvisionMeetingsForNewClass,
@@ -284,6 +285,7 @@ export function kernelRoutes(deps: {
 	speakingAnalysisRetryCooldownMs?: number;
 	getQuizExplanationGenerator?(): QuizExplanationGenerator | undefined;
 	getVocabImageGenerator?(): VocabImageGenerator | undefined;
+	getVocabAudioGenerator?(): VocabAudioGenerator | undefined;
 	quizExplanationRetryCooldownMs?: number;
 	leadOrigins?: string[];
 	aiRetryDelaysMs?: number[];

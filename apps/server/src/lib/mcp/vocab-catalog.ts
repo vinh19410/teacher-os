@@ -124,7 +124,7 @@ export function buildVocabCatalog(): McpVocabCatalog {
 			groupPolicy:
 				"group_name finds an existing org group case-insensitively (Vietnamese NFC) or creates a new group; pass group_id: null in update_vocab_deck to ungroup a deck.",
 			mediaNotice:
-				"Word pronunciation audio and illustration images cannot be uploaded via MCP; teachers can upload audio and images per word on /teacher/vocab after import.",
+				"Khi máy chủ cấu hình VieNeu TTS, audio phát âm tiếng Anh giọng Michael được tự sinh nền cho tối đa 20 từ duy nhất mỗi lượt import/tạo mới. Phần còn lại, file âm thanh thủ công và ảnh minh họa có thể quản lý tại /teacher/vocab.",
 			safetyNotice:
 				"MCP does not expose delete tools and cannot read or modify class-assigned decks, students, suggestions, or SRS progress.",
 		},

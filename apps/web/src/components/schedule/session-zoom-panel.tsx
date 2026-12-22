@@ -1,26 +1,85 @@
 import {
 	type KernelSessionMeetingRow,
 	RECORDING_RETENTION_DAYS,
+	ZOOM_ERROR_CODES,
 } from "@teacher-os/api/contracts";
 import {
 	formatRecordingExpiryVN,
 	RecordingPlayerModal,
 } from "@teacher-os/ui/components/recording-player-modal";
-import { Copy, ExternalLink, Film, RefreshCw, Video } from "lucide-react";
-import { useEffect, useState } from "react";
+import {
+	AlertTriangle,
+	ClipboardCopy,
+	Copy,
+	ExternalLink,
+	Film,
+	Loader2,
+	RefreshCw,
+	RotateCcw,
+	Video,
+} from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/field";
 import { formatSessionDate, isSafeHttpsUrl } from "@/lib/class-sessions";
+import { copyTextToClipboard } from "@/lib/clipboard";
 import { cn } from "@/lib/cn";
 import { isHttpError } from "@/lib/kernel-load-state";
+import { reauth } from "@/lib/reauth";
 import {
 	createSessionZoom,
+	forceResetSessionZoom,
 	sessionRecordingVideoUrl,
 	syncSessionRecording,
 	updateSessionRecording,
 } from "@/lib/repos/zoom-meeting";
+
+function mapSessionResetError(err: unknown): string {
+	if (isHttpError(err)) {
+		const serverMsg =
+			err.reason?.trim() ||
+			(err.message && !err.message.startsWith("Yêu cầu thất bại")
+				? err.message.trim()
+				: "");
+		if (err.status === 401) {
+			reauth();
+			return "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.";
+		}
+		if (err.status === 403) {
+			return "Bạn không có quyền thực hiện thao tác tạo lại phòng Zoom.";
+		}
+		if (err.status === 404) {
+			return "Không tìm thấy buổi học này. Tải lại trang rồi thử lại.";
+		}
+		if (err.status === 409) {
+			return (
+				serverMsg || "Không thể tạo lại Zoom cho buổi học đã hủy hoặc nghỉ lễ."
+			);
+		}
+		if (err.code === ZOOM_ERROR_CODES.NOT_CONFIGURED) {
+			return "Chưa cấu hình Zoom cho hệ thống. Liên hệ quản trị để thêm hoặc bật tài khoản Zoom.";
+		}
+		if (err.code === ZOOM_ERROR_CODES.INVALID_CONFIG) {
+			return "Cấu hình tài khoản Zoom chưa hợp lệ. Liên hệ quản trị để kiểm tra lại tài khoản Zoom host.";
+		}
+		if (err.code === ZOOM_ERROR_CODES.RATE_LIMITED) {
+			return (
+				serverMsg ||
+				"Zoom đang giới hạn tần suất gọi API. Vui lòng thử lại sau ít phút."
+			);
+		}
+		if (err.code === ZOOM_ERROR_CODES.API_ERROR) {
+			return (
+				serverMsg ||
+				"Không thể kết nối tới Zoom để tạo phòng mới. Vui lòng thử lại."
+			);
+		}
+		return serverMsg || "Không tạo lại được Zoom cho buổi học.";
+	}
+	return "Không kết nối được máy chủ. Kiểm tra mạng và thử lại.";
+}
 
 export function SessionZoomPanel({
 	classId,
@@ -28,6 +87,7 @@ export function SessionZoomPanel({
 	zoom,
 	status,
 	meeting,
+	canResetZoom = false,
 	onRefreshed,
 }: {
 	classId: string;
@@ -35,22 +95,97 @@ export function SessionZoomPanel({
 	zoom: string;
 	status: string;
 	meeting?: KernelSessionMeetingRow;
+	canResetZoom?: boolean;
 	onRefreshed: () => Promise<boolean>;
 }) {
+	const confirmPanelId = useId();
 	const [creatingZoom, setCreatingZoom] = useState(false);
 	const [syncingRec, setSyncingRec] = useState(false);
 	const [editingRec, setEditingRec] = useState(false);
 	const [recInput, setRecInput] = useState(meeting?.recordingUrl ?? "");
 	const [savingRec, setSavingRec] = useState(false);
 	const [playerOpen, setPlayerOpen] = useState(false);
+	const [confirmingReset, setConfirmingReset] = useState(false);
+	const [resettingZoom, setResettingZoom] = useState(false);
+	const [resetError, setResetError] = useState<string | null>(null);
+	const [clipboardFallback, setClipboardFallback] = useState<{
+		url: string;
+		mode: "blocked" | "unsupported";
+	} | null>(null);
+	const [resetWarning, setResetWarning] = useState<string | null>(null);
+	const [overrideJoinUrl, setOverrideJoinUrl] = useState<string | null>(null);
+
+	const resetTriggerRef = useRef<HTMLButtonElement>(null);
+	const resetCancelBtnRef = useRef<HTMLButtonElement>(null);
+	const fallbackCopyBtnRef = useRef<HTMLButtonElement>(null);
+	const fallbackUrlInputRef = useRef<HTMLInputElement>(null);
+	const rafRef = useRef<number | null>(null);
+	const resetSeqRef = useRef(0);
+	const mountedRef = useRef(true);
+	const activeSessionKey = `${classId}:${dateISO ?? ""}`;
+	const activeSessionKeyRef = useRef(activeSessionKey);
+	activeSessionKeyRef.current = activeSessionKey;
+
+	useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+			resetSeqRef.current += 1;
+			if (rafRef.current !== null) {
+				cancelAnimationFrame(rafRef.current);
+				rafRef.current = null;
+			}
+		};
+	}, []);
 
 	useEffect(() => {
 		void classId;
 		void dateISO;
+		resetSeqRef.current += 1;
+		if (rafRef.current !== null) {
+			cancelAnimationFrame(rafRef.current);
+			rafRef.current = null;
+		}
 		setPlayerOpen(false);
+		setConfirmingReset(false);
+		setResettingZoom(false);
+		setResetError(null);
+		setClipboardFallback(null);
+		setResetWarning(null);
+		setOverrideJoinUrl(null);
 	}, [classId, dateISO]);
 
-	const joinUrl = zoom || meeting?.joinUrl || "";
+	useEffect(() => {
+		if (!confirmingReset) return;
+		const focusRaf = requestAnimationFrame(() => {
+			resetCancelBtnRef.current?.focus();
+		});
+		return () => cancelAnimationFrame(focusRaf);
+	}, [confirmingReset]);
+
+	useEffect(() => {
+		if (!confirmingReset) return;
+		const onKeyDown = (event: KeyboardEvent) => {
+			if (event.key !== "Escape" || playerOpen) return;
+			event.preventDefault();
+			event.stopPropagation();
+			event.stopImmediatePropagation();
+			if (!resettingZoom) {
+				setConfirmingReset(false);
+				setResetError(null);
+				resetTriggerRef.current?.focus();
+			}
+		};
+		document.addEventListener("keydown", onKeyDown, true);
+		return () => {
+			document.removeEventListener("keydown", onKeyDown, true);
+		};
+	}, [confirmingReset, playerOpen, resettingZoom]);
+
+	const effectiveJoinUrl = overrideJoinUrl ?? (zoom || meeting?.joinUrl || "");
+	const safeEffectiveJoinUrl = isSafeHttpsUrl(effectiveJoinUrl)
+		? effectiveJoinUrl.trim()
+		: "";
 	const recordingUrl = meeting?.recordingUrl || "";
 	const recordingStatus = meeting?.recordingStatus ?? "none";
 	const hasR2Video =
@@ -74,13 +209,14 @@ export function SessionZoomPanel({
 		? formatRecordingExpiryVN(meeting?.recordingExpiresAt)
 		: null;
 	const isInactive = status === "cancelled" || status === "holiday";
+	const showResetButton = canResetZoom && !isInactive && Boolean(dateISO);
 
-	if (!dateISO && !joinUrl && !recordingUrl) {
+	if (!dateISO && !effectiveJoinUrl && !recordingUrl) {
 		return null;
 	}
 
 	async function handleCreateZoom() {
-		if (!dateISO || creatingZoom) return;
+		if (!dateISO || creatingZoom || resettingZoom) return;
 		setCreatingZoom(true);
 		try {
 			const res = await createSessionZoom(classId, dateISO);
@@ -106,13 +242,121 @@ export function SessionZoomPanel({
 		}
 	}
 
-	async function handleCopyZoom() {
-		if (!joinUrl) return;
+	function handleOpenResetConfirm() {
+		if (!showResetButton || creatingZoom || resettingZoom) return;
+		setResetError(null);
+		setConfirmingReset(true);
+	}
+
+	function handleCancelResetConfirm() {
+		if (resettingZoom) return;
+		setConfirmingReset(false);
+		setResetError(null);
+		resetTriggerRef.current?.focus();
+	}
+
+	async function handleConfirmResetZoom() {
+		if (!dateISO || !showResetButton || resettingZoom) return;
+		const sessionKey = activeSessionKey;
+		resetSeqRef.current += 1;
+		const seq = resetSeqRef.current;
+		setResettingZoom(true);
+		setResetError(null);
+
 		try {
-			await navigator.clipboard.writeText(joinUrl);
+			const res = await forceResetSessionZoom(classId, dateISO);
+			if (
+				!mountedRef.current ||
+				activeSessionKeyRef.current !== sessionKey ||
+				resetSeqRef.current !== seq
+			) {
+				return;
+			}
+			setOverrideJoinUrl(res.joinUrl);
+			setConfirmingReset(false);
+			setResettingZoom(false);
+			const warningText =
+				res.warning?.trim() ||
+				(res.warnings?.filter(Boolean).join(" ").trim() ?? "");
+			setResetWarning(warningText || null);
+
+			const copyRes = await copyTextToClipboard(res.joinUrl);
+			if (
+				!mountedRef.current ||
+				activeSessionKeyRef.current !== sessionKey ||
+				resetSeqRef.current !== seq
+			) {
+				return;
+			}
+
+			if (copyRes === "copied") {
+				setClipboardFallback(null);
+				toast.success(
+					res.endedMeetingsCount > 0
+						? `Đã đóng ${res.endedMeetingsCount} phòng đang chạy, tạo lại Zoom và sao chép link mới.`
+						: "Đã tạo lại phòng Zoom và sao chép link mới.",
+				);
+			} else {
+				toast.success(
+					res.endedMeetingsCount > 0
+						? `Đã đóng ${res.endedMeetingsCount} phòng đang chạy và tạo lại link Zoom mới.`
+						: "Đã tạo lại link Zoom mới cho buổi học.",
+				);
+				setClipboardFallback({ url: res.joinUrl, mode: copyRes });
+				if (rafRef.current !== null) {
+					cancelAnimationFrame(rafRef.current);
+				}
+				rafRef.current = requestAnimationFrame(() => {
+					rafRef.current = null;
+					if (
+						!mountedRef.current ||
+						activeSessionKeyRef.current !== sessionKey ||
+						resetSeqRef.current !== seq
+					) {
+						return;
+					}
+					if (copyRes === "unsupported") {
+						fallbackUrlInputRef.current?.select();
+					}
+					fallbackCopyBtnRef.current?.focus();
+				});
+			}
+
+			await onRefreshed();
+		} catch (err) {
+			if (
+				!mountedRef.current ||
+				activeSessionKeyRef.current !== sessionKey ||
+				resetSeqRef.current !== seq
+			) {
+				return;
+			}
+			const msg = mapSessionResetError(err);
+			setResetError(msg);
+			setResettingZoom(false);
+			toast.error(msg);
+		}
+	}
+
+	async function handleCopyZoom() {
+		if (!effectiveJoinUrl) return;
+		const copyRes = await copyTextToClipboard(effectiveJoinUrl);
+		if (copyRes === "copied") {
+			setClipboardFallback(null);
 			toast.success("Đã sao chép link Zoom.");
-		} catch {
+		} else {
 			toast.error("Không sao chép được link.");
+		}
+	}
+
+	async function handleFallbackCopy() {
+		if (!clipboardFallback) return;
+		const copyRes = await copyTextToClipboard(clipboardFallback.url);
+		if (copyRes === "copied") {
+			setClipboardFallback(null);
+			toast.success("Đã sao chép link Zoom.");
+		} else if (copyRes === "unsupported") {
+			fallbackUrlInputRef.current?.select();
 		}
 	}
 
@@ -198,32 +442,52 @@ export function SessionZoomPanel({
 					<span className="text-muted-foreground text-xs">
 						Buổi học đã hủy hoặc nghỉ lễ.
 					</span>
-				) : joinUrl ? (
+				) : effectiveJoinUrl ? (
 					<div className="flex flex-wrap items-center gap-2">
-						<a
-							href={joinUrl}
-							target="_blank"
-							rel="noopener noreferrer"
-							className={cn(
-								buttonVariants({ variant: "primary", size: "sm" }),
-								"inline-flex items-center gap-1.5",
-							)}
-						>
-							<Video aria-hidden="true" className="size-3.5" />
-							Mở Zoom
-							<ExternalLink aria-hidden="true" className="size-3" />
-						</a>
+						{safeEffectiveJoinUrl && (
+							<a
+								href={safeEffectiveJoinUrl}
+								target="_blank"
+								rel="noopener noreferrer"
+								className={cn(
+									buttonVariants({ variant: "primary", size: "sm" }),
+									"inline-flex items-center gap-1.5",
+								)}
+							>
+								<Video aria-hidden="true" className="size-3.5" />
+								Mở Zoom
+								<ExternalLink aria-hidden="true" className="size-3" />
+							</a>
+						)}
 						<Button
 							type="button"
 							variant="secondary"
 							size="sm"
+							disabled={resettingZoom}
 							onClick={() => void handleCopyZoom()}
 						>
 							<Copy aria-hidden="true" className="size-3.5" />
 							Sao chép
 						</Button>
+						{showResetButton && (
+							<Button
+								ref={resetTriggerRef}
+								type="button"
+								variant="outline"
+								size="sm"
+								data-testid="session-zoom-reset-btn"
+								aria-expanded={confirmingReset}
+								aria-controls={confirmingReset ? confirmPanelId : undefined}
+								title="Kết thúc mọi phòng Zoom đang chạy và tạo lại link mới cho buổi học này"
+								disabled={creatingZoom || resettingZoom}
+								onClick={handleOpenResetConfirm}
+							>
+								<RotateCcw aria-hidden="true" className="size-3.5" />
+								Tạo lại Zoom
+							</Button>
+						)}
 						<span className="w-full break-all text-muted-foreground text-xs">
-							{joinUrl}
+							{effectiveJoinUrl}
 						</span>
 					</div>
 				) : dateISO ? (
@@ -231,19 +495,160 @@ export function SessionZoomPanel({
 						<span className="text-muted-foreground text-xs">
 							Chưa có link phòng học cho buổi này.
 						</span>
-						<Button
-							type="button"
-							variant="secondary"
-							size="sm"
-							disabled={creatingZoom}
-							onClick={() => void handleCreateZoom()}
-						>
-							<Video aria-hidden="true" className="size-3.5" />
-							{creatingZoom ? "Đang tạo Zoom…" : "Tạo link Zoom"}
-						</Button>
+						<div className="flex flex-wrap items-center gap-2">
+							<Button
+								type="button"
+								variant="secondary"
+								size="sm"
+								disabled={creatingZoom || resettingZoom}
+								onClick={() => void handleCreateZoom()}
+							>
+								<Video aria-hidden="true" className="size-3.5" />
+								{creatingZoom ? "Đang tạo Zoom…" : "Tạo link Zoom"}
+							</Button>
+							{showResetButton && (
+								<Button
+									ref={resetTriggerRef}
+									type="button"
+									variant="outline"
+									size="sm"
+									data-testid="session-zoom-reset-btn"
+									aria-expanded={confirmingReset}
+									aria-controls={confirmingReset ? confirmPanelId : undefined}
+									title="Kết thúc mọi phòng Zoom đang chạy và tạo lại link mới cho buổi học này"
+									disabled={creatingZoom || resettingZoom}
+									onClick={handleOpenResetConfirm}
+								>
+									<RotateCcw aria-hidden="true" className="size-3.5" />
+									Đóng phòng cũ &amp; tạo mới
+								</Button>
+							)}
+						</div>
 					</div>
 				) : (
 					<span className="text-muted-foreground text-xs">Chưa có link.</span>
+				)}
+
+				{confirmingReset && showResetButton && (
+					<section
+						id={confirmPanelId}
+						aria-label="Xác nhận tạo lại phòng Zoom"
+						data-testid="session-zoom-reset-confirm"
+						className="space-y-2 rounded-md border border-destructive/40 bg-muted/50 p-3"
+					>
+						<p className="font-medium text-foreground text-xs">
+							Kết thúc mọi phòng Zoom đang chạy và tạo lại link mới?
+						</p>
+						<p className="text-muted-foreground text-xs">
+							{effectiveJoinUrl
+								? "Hệ thống sẽ đóng toàn bộ phòng Zoom đang hoạt động, tạo phòng mới cho buổi học này và sao chép link mới. Link cũ của buổi sẽ bị thay thế."
+								: "Hệ thống sẽ đóng toàn bộ phòng Zoom đang hoạt động, tạo phòng mới cho buổi học này và sao chép link mới."}
+						</p>
+						{resetError && (
+							<p
+								role="alert"
+								data-testid="session-zoom-reset-error"
+								className="text-destructive text-xs"
+							>
+								{resetError}
+							</p>
+						)}
+						<div className="flex flex-wrap items-center gap-2">
+							<Button
+								type="button"
+								variant="danger"
+								size="sm"
+								data-testid="session-zoom-reset-confirm-btn"
+								disabled={resettingZoom}
+								aria-busy={resettingZoom || undefined}
+								onClick={() => void handleConfirmResetZoom()}
+							>
+								{resettingZoom ? (
+									<>
+										<Loader2
+											aria-hidden="true"
+											className="size-3.5 animate-spin motion-reduce:animate-none"
+										/>
+										Đang đóng phòng cũ &amp; tạo mới…
+									</>
+								) : (
+									"Xác nhận tạo lại & sao chép"
+								)}
+							</Button>
+							<Button
+								ref={resetCancelBtnRef}
+								type="button"
+								variant="secondary"
+								size="sm"
+								data-testid="session-zoom-reset-cancel-btn"
+								disabled={resettingZoom}
+								onClick={handleCancelResetConfirm}
+							>
+								Hủy
+							</Button>
+						</div>
+					</section>
+				)}
+
+				{clipboardFallback && !isInactive && (
+					<div
+						role="status"
+						data-testid="session-zoom-clipboard-fallback"
+						className="space-y-2 rounded-md border border-warn/50 bg-warn-soft px-2.5 py-2 text-foreground text-xs"
+					>
+						<div className="flex items-start gap-2">
+							<ClipboardCopy
+								aria-hidden="true"
+								className="mt-0.5 size-3.5 shrink-0 text-warn"
+							/>
+							<p>
+								{clipboardFallback.mode === "unsupported"
+									? "Trình duyệt không hỗ trợ sao chép tự động — link đã được bôi đen, nhấn ⌘C / Ctrl+C để sao chép."
+									: "Trình duyệt chặn tự động sao chép. Bấm để chép link mới ngay."}
+							</p>
+						</div>
+						{clipboardFallback.mode === "unsupported" && (
+							<input
+								ref={fallbackUrlInputRef}
+								type="text"
+								readOnly
+								value={clipboardFallback.url}
+								aria-label="Link phòng Zoom mới"
+								onFocus={(e) => e.currentTarget.select()}
+								className="flex h-8 w-full min-w-0 select-all overflow-x-auto rounded-md border border-input bg-background px-2.5 py-1 font-mono text-base text-foreground outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 md:text-xs"
+							/>
+						)}
+						<div>
+							<Button
+								ref={fallbackCopyBtnRef}
+								type="button"
+								variant="primary"
+								size="sm"
+								data-testid="session-zoom-fallback-copy-btn"
+								onClick={() => void handleFallbackCopy()}
+							>
+								<Copy aria-hidden="true" className="size-3.5" />
+								Sao chép link mới
+							</Button>
+						</div>
+					</div>
+				)}
+
+				{resetWarning && !isInactive && (
+					<div
+						role="status"
+						data-testid="session-zoom-warning-banner"
+						className="flex items-start gap-2 rounded-md border border-warn/50 bg-warn-soft px-2.5 py-2 text-foreground text-xs"
+					>
+						<AlertTriangle
+							aria-hidden="true"
+							className="mt-0.5 size-3.5 shrink-0 text-warn"
+						/>
+						<p>
+							<strong className="font-medium">Lưu ý từ Zoom:</strong>{" "}
+							{resetWarning}
+						</p>
+					</div>
 				)}
 			</div>
 
@@ -285,7 +690,10 @@ export function SessionZoomPanel({
 									type="button"
 									variant="secondary"
 									size="sm"
-									onClick={() => setPlayerOpen(true)}
+									onClick={() => {
+										setConfirmingReset(false);
+										setPlayerOpen(true);
+									}}
 								>
 									<Film aria-hidden="true" className="size-3.5" />
 									Xem recording
@@ -325,7 +733,7 @@ export function SessionZoomPanel({
 								type="button"
 								variant="secondary"
 								size="sm"
-								disabled={syncingRec}
+								disabled={syncingRec || resettingZoom}
 								onClick={() => void handleSyncRecording()}
 							>
 								<RefreshCw

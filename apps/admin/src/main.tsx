@@ -1,9 +1,12 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createRouter, RouterProvider } from "@tanstack/react-router";
+import { installGlobalAudioExclusivity } from "@teacher-os/ui/lib/audio-playback-coordinator";
 import ReactDOM from "react-dom/client";
 import NotFoundPage from "./components/not-found";
 import { adminQueryClient } from "./lib/query-client";
 import { routeTree } from "./routeTree.gen";
+
+installGlobalAudioExclusivity();
 
 function PendingScreen() {
 	return (

@@ -11,6 +11,7 @@ import {
 	vocabTeacherSuggestionsResponseSchema,
 	vocabTeacherWordsResponseSchema,
 } from "@teacher-os/api/contracts";
+import { isVieneuAudioKey } from "@teacher-os/api/lib/vieneu-vocab-audio";
 import * as schema from "@teacher-os/db/schema/index";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
@@ -19,6 +20,11 @@ import { beforeAll, describe, expect, test, vi } from "vitest";
 import { buildApp, type Db, enforceDeclaredSize, type ServerApp } from "../app";
 import type { MediaStore, StoredMedia } from "../lib/media-store";
 import { mp3Bytes, wavBytes } from "../lib/test-media-fixtures";
+import type { VocabAudioGenerator } from "../lib/vocab/audio-generator";
+import {
+	buildDeterministicTestMp3,
+	createFakeVocabAudioGenerator,
+} from "../lib/vocab/fake-audio-generator";
 import { createFakeVocabImageGenerator } from "../lib/vocab/fake-image-generator";
 import type { VocabImageGenerator } from "../lib/vocab/image-generator";
 import { deleteVocabDecks } from "../lib/vocab/vocab-service";
@@ -75,6 +81,11 @@ function createMemoryMediaStore(): MemoryMediaStore {
 		async delete(key) {
 			objects.delete(key);
 		},
+		async head(key) {
+			const found = objects.get(key);
+			if (!found) return null;
+			return { contentType: found.contentType, size: found.bytes.byteLength };
+		},
 	};
 }
 
@@ -83,6 +94,8 @@ describe("teacher vocab kernel sub-routes (/api/kernel/vocab/* & snapshot)", () 
 	let libsql: Db;
 	let mediaStore: MemoryMediaStore;
 	let activeImageGenerator: VocabImageGenerator | undefined;
+	let activeAudioGenerator: VocabAudioGenerator | undefined;
+	let backgroundTasks: Promise<unknown>[] = [];
 
 	const teacherUser: SessionUser = {
 		userId: "teacher-1",
@@ -146,6 +159,10 @@ describe("teacher vocab kernel sub-routes (/api/kernel/vocab/* & snapshot)", () 
 			getDb: () => libsql,
 			getMediaStore: () => mediaStore,
 			getVocabImageGenerator: () => activeImageGenerator,
+			getVocabAudioGenerator: () => activeAudioGenerator,
+			runInBackground: (promise) => {
+				backgroundTasks.push(promise);
+			},
 			corsOrigin: [TEACHER_ORIGIN],
 			authHandler: async () => new Response("not used", { status: 404 }),
 			getSessionUser: async (headers) => {
@@ -5381,5 +5398,473 @@ describe("teacher vocab kernel sub-routes (/api/kernel/vocab/* & snapshot)", () 
 			id: deckId,
 			patch: { kind: "vocab-decks-deleted", deckIds: [deckId] },
 		});
+	});
+
+	test("POST /api/kernel/vocab/words/:wordId/audio/generate enforces guards, org reuse, force overwrite, R1 409 payload, R5 Cache-Control, and error mapping", async () => {
+		const deckRes = await app.request("/api/kernel/vocab/decks", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({
+				classId: null,
+				title: "VieNeu Audio Deck",
+				lang: "en",
+			}),
+		});
+		expect(deckRes.status).toBe(201);
+		const { id: deckId } = (await deckRes.json()) as { id: string };
+
+		const viDeckRes = await app.request("/api/kernel/vocab/decks", {
+			method: "POST",
+			headers: teacherHeaders,
+			body: JSON.stringify({
+				classId: null,
+				title: "Vietnamese Deck",
+				lang: "vi",
+			}),
+		});
+		expect(viDeckRes.status).toBe(201);
+		const { id: viDeckId } = (await viDeckRes.json()) as { id: string };
+
+		const createWord = async (
+			targetDeckId: string,
+			word: string,
+			opts?: { allowAutoAudio?: boolean },
+		) => {
+			const prevGen = activeAudioGenerator;
+			if (!opts?.allowAutoAudio) {
+				activeAudioGenerator = undefined;
+			}
+			try {
+				const res = await app.request("/api/kernel/vocab/words/upsert", {
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({
+						deckId: targetDeckId,
+						word,
+						translation: "nghĩa",
+						sortOrder: 0,
+					}),
+				});
+				expect(res.status).toBe(201);
+				return ((await res.json()) as { id: string }).id;
+			} finally {
+				activeAudioGenerator = prevGen;
+			}
+		};
+
+		try {
+			activeAudioGenerator = undefined;
+			const wordId = await createWord(deckId, "articulate (adj.)");
+			const wordDupId = await createWord(deckId, "Articulate");
+			const viWordId = await createWord(viDeckId, "xin chào");
+			const symWordId = await createWord(deckId, "??? ---");
+
+			// 1) Disabled -> 503 VOCAB_AUDIO_GEN_DISABLED
+			const disabledRes = await app.request(
+				`/api/kernel/vocab/words/${wordId}/audio/generate`,
+				{
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({}),
+				},
+			);
+			expect(disabledRes.status).toBe(503);
+			expect(await disabledRes.json()).toMatchObject({
+				code: VOCAB_ERROR_CODES.AUDIO_GEN_DISABLED,
+			});
+
+			// 2) Cross-org IDOR -> 404
+			const fakeGen = createFakeVocabAudioGenerator();
+			activeAudioGenerator = fakeGen;
+			const idorRes = await app.request(
+				"/api/kernel/vocab/words/w-org2-1/audio/generate",
+				{
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({}),
+				},
+			);
+			expect(idorRes.status).toBe(404);
+			expect(fakeGen.calls).toHaveLength(0);
+
+			// 3) Non-English deck (R3) -> 422 AUDIO_GEN_INVALID_INPUT
+			const viRes = await app.request(
+				`/api/kernel/vocab/words/${viWordId}/audio/generate`,
+				{
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({}),
+				},
+			);
+			expect(viRes.status).toBe(422);
+			expect(await viRes.json()).toMatchObject({
+				code: VOCAB_ERROR_CODES.AUDIO_GEN_INVALID_INPUT,
+			});
+
+			// 4) Unpronounceable text -> 422 AUDIO_GEN_INVALID_INPUT
+			const symRes = await app.request(
+				`/api/kernel/vocab/words/${symWordId}/audio/generate`,
+				{
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({}),
+				},
+			);
+			expect(symRes.status).toBe(422);
+			expect(await symRes.json()).toMatchObject({
+				code: VOCAB_ERROR_CODES.AUDIO_GEN_INVALID_INPUT,
+			});
+			expect(fakeGen.calls).toHaveLength(0);
+
+			// 5) Happy path -> generates vieneu-michael-*.mp3 and GET serves private, no-store (R5)
+			const genRes = await app.request(
+				`/api/kernel/vocab/words/${wordId}/audio/generate`,
+				{
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({}),
+				},
+			);
+			expect(genRes.status).toBe(200);
+			const genBody = (await genRes.json()) as {
+				id: string;
+				audioKey: string;
+				reused?: boolean;
+			};
+			expect(genBody.id).toBe(wordId);
+			expect(isVieneuAudioKey(genBody.audioKey, "michael")).toBe(true);
+			expect(genBody.reused).toBeUndefined();
+			expect(fakeGen.calls).toHaveLength(1);
+
+			const getAudioRes = await app.request(
+				`/api/kernel/vocab/words/${wordId}/audio`,
+				{ headers: { "x-test-user": "teacher" } },
+			);
+			expect(getAudioRes.status).toBe(200);
+			expect(getAudioRes.headers.get("Content-Type")).toBe("audio/mpeg");
+			expect(getAudioRes.headers.get("Cache-Control")).toBe(
+				"private, no-store",
+			);
+
+			// 6) Existing audio with force=false -> 409 carrying audioKey/audioUrl (R1)
+			const conflictRes = await app.request(
+				`/api/kernel/vocab/words/${wordId}/audio/generate`,
+				{
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({ force: false }),
+				},
+			);
+			expect(conflictRes.status).toBe(409);
+			expect(await conflictRes.json()).toMatchObject({
+				code: VOCAB_ERROR_CODES.AUDIO_ALREADY_EXISTS,
+				audioKey: genBody.audioKey,
+				audioUrl: null,
+			});
+
+			// 7) Same-org reuse with force=false avoids generator call
+			const reuseRes = await app.request(
+				`/api/kernel/vocab/words/${wordDupId}/audio/generate`,
+				{
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({}),
+				},
+			);
+			expect(reuseRes.status).toBe(200);
+			const reuseBody = (await reuseRes.json()) as {
+				id: string;
+				audioKey: string;
+				reused?: boolean;
+			};
+			expect(reuseBody.audioKey).toBe(genBody.audioKey);
+			expect(reuseBody.reused).toBe(true);
+			expect(fakeGen.calls).toHaveLength(1);
+
+			// 8) force=true bypasses reuse, generates new key, keeps shared oldKey until last ref gone
+			const forceRes = await app.request(
+				`/api/kernel/vocab/words/${wordId}/audio/generate`,
+				{
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({ force: true }),
+				},
+			);
+			expect(forceRes.status).toBe(200);
+			const forceBody = (await forceRes.json()) as {
+				audioKey: string;
+				reused?: boolean;
+			};
+			expect(forceBody.audioKey).not.toBe(genBody.audioKey);
+			expect(forceBody.reused).toBeUndefined();
+			expect(mediaStore.objects.has(genBody.audioKey)).toBe(true);
+
+			// Overwriting last remaining ref deletes oldKey from R2
+			const forceDupRes = await app.request(
+				`/api/kernel/vocab/words/${wordDupId}/audio/generate`,
+				{
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({ force: true }),
+				},
+			);
+			expect(forceDupRes.status).toBe(200);
+			expect(mediaStore.objects.has(genBody.audioKey)).toBe(false);
+
+			// 9) Error mappings (rate limit + Retry-After, quota, timeout, failed, bad magic)
+			const errCases: Array<[string, number, string, string?]> = [
+				[
+					"__vieneu_rate_limit__",
+					429,
+					VOCAB_ERROR_CODES.AUDIO_GEN_RATE_LIMITED,
+					"5",
+				],
+				["__vieneu_quota__", 429, VOCAB_ERROR_CODES.AUDIO_GEN_QUOTA_EXCEEDED],
+				["__vieneu_timeout__", 504, VOCAB_ERROR_CODES.AUDIO_GEN_TIMEOUT],
+				["__vieneu_fail__", 502, VOCAB_ERROR_CODES.AUDIO_GEN_FAILED],
+			];
+			for (const [
+				marker,
+				expectedStatus,
+				expectedCode,
+				retryAfter,
+			] of errCases) {
+				const errWordId = await createWord(deckId, marker);
+				const res = await app.request(
+					`/api/kernel/vocab/words/${errWordId}/audio/generate`,
+					{
+						method: "POST",
+						headers: teacherHeaders,
+						body: JSON.stringify({}),
+					},
+				);
+				expect(res.status).toBe(expectedStatus);
+				expect(await res.json()).toMatchObject({ code: expectedCode });
+				if (retryAfter) {
+					expect(res.headers.get("Retry-After")).toBe(retryAfter);
+				}
+			}
+
+			// Bad magic bytes from generator -> 502
+			const badMagicWordId = await createWord(deckId, "badmagic");
+			activeAudioGenerator = {
+				voiceSlug: "michael",
+				async generate() {
+					return {
+						bytes: new TextEncoder().encode("<html>bad</html>"),
+						contentType: "audio/mpeg",
+						spokenText: "badmagic",
+						voiceSlug: "michael",
+						telemetry: {},
+					};
+				},
+			};
+			const badMagicRes = await app.request(
+				`/api/kernel/vocab/words/${badMagicWordId}/audio/generate`,
+				{
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({}),
+				},
+			);
+			expect(badMagicRes.status).toBe(502);
+			expect(await badMagicRes.json()).toMatchObject({
+				code: VOCAB_ERROR_CODES.AUDIO_GEN_FAILED,
+			});
+
+			// 10) CAS fail branch returns 409 with current audioKey/audioUrl (R1)
+			const raceWordId = await createWord(deckId, "raceword");
+			const racedUrl =
+				"https://mochien3.1-api.mochidemy.com/v3.1/words/audio/raced.mp3";
+			activeAudioGenerator = {
+				voiceSlug: "michael",
+				async generate() {
+					await libsql
+						.update(schema.vocabWord)
+						.set({ audioUrl: racedUrl })
+						.where(eq(schema.vocabWord.id, raceWordId));
+					return {
+						bytes: buildDeterministicTestMp3("raceword"),
+						contentType: "audio/mpeg",
+						spokenText: "raceword",
+						voiceSlug: "michael",
+						telemetry: {},
+					};
+				},
+			};
+			const raceRes = await app.request(
+				`/api/kernel/vocab/words/${raceWordId}/audio/generate`,
+				{
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({}),
+				},
+			);
+			expect(raceRes.status).toBe(409);
+			expect(await raceRes.json()).toMatchObject({
+				code: VOCAB_ERROR_CODES.AUDIO_ALREADY_EXISTS,
+				audioKey: null,
+				audioUrl: racedUrl,
+			});
+
+			// 11) PUT /words/:wordId/audio manual upload beats racing auto-audio `vieneu-*`
+			const manualRaceId = await createWord(deckId, "manualwins");
+			const competingVieneuKey =
+				"vocab/org-t1/manualwins/vieneu-michael-550e8400-e29b-41d4-a716-446655440099.mp3";
+			mediaStore.objects.set(competingVieneuKey, {
+				bytes: buildDeterministicTestMp3("auto"),
+				contentType: "audio/mpeg",
+			});
+			const origUpdate = libsql.update.bind(libsql);
+			let injectedRace = false;
+			const spyUpdate = vi
+				.spyOn(libsql, "update")
+				.mockImplementation((table: Parameters<typeof origUpdate>[0]) => {
+					const builder = origUpdate(table);
+					if (!injectedRace && table === schema.vocabWord) {
+						injectedRace = true;
+						const origSet = builder.set.bind(builder);
+						builder.set = ((vals: unknown) => {
+							const setRes = origSet(vals as never);
+							const origWhere = setRes.where.bind(setRes);
+							setRes.where = ((cond: unknown) => {
+								// Simulate auto-audio writing vieneu-* key between pre-read and CAS
+								const whereRes = origWhere(cond as never);
+								const origReturning = whereRes.returning.bind(whereRes);
+								whereRes.returning = (async (sel?: unknown) => {
+									await origUpdate(schema.vocabWord)
+										.set({ audioKey: competingVieneuKey })
+										.where(eq(schema.vocabWord.id, manualRaceId));
+									return origReturning(sel as never);
+								}) as unknown as typeof whereRes.returning;
+								return whereRes;
+							}) as typeof setRes.where;
+							return setRes;
+						}) as typeof builder.set;
+					}
+					return builder;
+				});
+			try {
+				const manualBytes = mp3Bytes(24, 3);
+				const manualRes = await app.request(
+					`/api/kernel/vocab/words/${manualRaceId}/audio`,
+					{
+						method: "PUT",
+						headers: {
+							"x-test-user": "teacher",
+							Origin: TEACHER_ORIGIN,
+							"Content-Type": "audio/mpeg",
+							"Content-Length": String(manualBytes.byteLength),
+							"X-File-Name": encodeURIComponent("manual.mp3"),
+						},
+						body: manualBytes,
+					},
+				);
+				expect(manualRes.status).toBe(200);
+				const manualJson = (await manualRes.json()) as { audioKey: string };
+				expect(isVieneuAudioKey(manualJson.audioKey)).toBe(false);
+				expect(mediaStore.objects.has(competingVieneuKey)).toBe(false);
+			} finally {
+				spyUpdate.mockRestore();
+			}
+
+			// 12) Auto-audio hooks fire on words/upsert, import-csv, and words/import
+			activeAudioGenerator = createFakeVocabAudioGenerator();
+			backgroundTasks = [];
+
+			const autoWordId = await createWord(deckId, "coherent", {
+				allowAutoAudio: true,
+			});
+			await Promise.all(backgroundTasks);
+			backgroundTasks = [];
+			const [autoWord] = await libsql
+				.select({ audioKey: schema.vocabWord.audioKey })
+				.from(schema.vocabWord)
+				.where(eq(schema.vocabWord.id, autoWordId));
+			expect(isVieneuAudioKey(autoWord?.audioKey, "michael")).toBe(true);
+
+			// Editing word with vieneu-* replaces audio in background
+			const oldAutoKey = autoWord?.audioKey ?? "";
+			const editRes = await app.request("/api/kernel/vocab/words/upsert", {
+				method: "POST",
+				headers: teacherHeaders,
+				body: JSON.stringify({
+					id: autoWordId,
+					deckId,
+					word: "cohesive",
+					translation: "gắn kết",
+					sortOrder: 0,
+				}),
+			});
+			expect(editRes.status).toBe(200);
+			await Promise.all(backgroundTasks);
+			backgroundTasks = [];
+			const [editedWord] = await libsql
+				.select({ audioKey: schema.vocabWord.audioKey })
+				.from(schema.vocabWord)
+				.where(eq(schema.vocabWord.id, autoWordId));
+			expect(editedWord?.audioKey).not.toBe(oldAutoKey);
+			expect(isVieneuAudioKey(editedWord?.audioKey, "michael")).toBe(true);
+
+			// CSV import + append trigger background auto-audio
+			const csvRes = await app.request("/api/kernel/vocab/decks/import-csv", {
+				method: "POST",
+				headers: teacherHeaders,
+				body: JSON.stringify({
+					classId: null,
+					decks: [
+						{
+							title: "CSV Auto Deck",
+							lang: "en",
+							words: [{ word: "pragmatic", translation: "thực tế" }],
+						},
+					],
+				}),
+			});
+			expect(csvRes.status).toBe(201);
+			const csvDeckId = ((await csvRes.json()) as { id: string }).id;
+			await Promise.all(backgroundTasks);
+			backgroundTasks = [];
+			const csvWords = await libsql
+				.select({ audioKey: schema.vocabWord.audioKey })
+				.from(schema.vocabWord)
+				.where(eq(schema.vocabWord.deckId, csvDeckId));
+			expect(isVieneuAudioKey(csvWords[0]?.audioKey, "michael")).toBe(true);
+
+			const appendRes = await app.request(
+				`/api/kernel/vocab/decks/${csvDeckId}/words/import`,
+				{
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({
+						words: [{ word: "lucid", translation: "rõ ràng" }],
+					}),
+				},
+			);
+			expect(appendRes.status).toBe(201);
+			await Promise.all(backgroundTasks);
+			backgroundTasks = [];
+			const afterAppend = await libsql
+				.select({
+					word: schema.vocabWord.word,
+					audioKey: schema.vocabWord.audioKey,
+				})
+				.from(schema.vocabWord)
+				.where(eq(schema.vocabWord.deckId, csvDeckId));
+			const lucidRow = afterAppend.find((w) => w.word === "lucid");
+			expect(isVieneuAudioKey(lucidRow?.audioKey, "michael")).toBe(true);
+
+			// Cleanup test decks
+			for (const dId of [deckId, viDeckId, csvDeckId]) {
+				await app.request("/api/kernel/vocab/decks/delete", {
+					method: "POST",
+					headers: teacherHeaders,
+					body: JSON.stringify({ deckId: dId }),
+				});
+			}
+		} finally {
+			activeAudioGenerator = undefined;
+			backgroundTasks = [];
+		}
 	});
 });

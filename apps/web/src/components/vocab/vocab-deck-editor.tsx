@@ -8,10 +8,15 @@ import {
 	sanitizeMediaFileName,
 } from "@teacher-os/api/lib/quiz-media";
 import {
+	isEnglishDeckLang,
+	isVieneuAudioKey,
+} from "@teacher-os/api/lib/vieneu-vocab-audio";
+import {
 	resolveVocabImageMimeType,
 	VOCAB_IMAGE_MAX_BYTES,
 } from "@teacher-os/api/lib/vocab-media";
-import { SparklesIcon } from "lucide-react";
+import { stopAllAppAudio } from "@teacher-os/ui/lib/audio-playback-coordinator";
+import { SparklesIcon, Volume2Icon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -20,6 +25,8 @@ import { useData } from "@/lib/data-store";
 import { getApiBaseUrl } from "@/lib/repos/api-base-url";
 import { VocabCsvImportDialog } from "./vocab-csv-import-dialog";
 import { VocabWordRow } from "./vocab-word-row";
+
+export const AUTO_AUDIO_POLL_DELAYS_MS = [2_500, 6_000, 12_000] as const;
 
 export function prepareVocabAudioUpload(
 	file: File,
@@ -106,6 +113,34 @@ function generateImageErrorMessage(status: number, code?: string): string {
 	return "Không tạo được ảnh minh họa AI.";
 }
 
+export function generateAudioErrorMessage(
+	status: number,
+	code?: string,
+): string {
+	if (code === VOCAB_ERROR_CODES.AUDIO_GEN_DISABLED || status === 503) {
+		return "Tính năng tạo audio AI chưa được cấu hình trên máy chủ.";
+	}
+	if (code === VOCAB_ERROR_CODES.AUDIO_GEN_QUOTA_EXCEEDED) {
+		return "Tài khoản VieNeu đã hết hạn mức token tạo audio AI. Vui lòng nạp thêm hoặc tải file tay.";
+	}
+	if (code === VOCAB_ERROR_CODES.AUDIO_GEN_RATE_LIMITED || status === 429) {
+		return "Dịch vụ tạo audio AI đang bận, vui lòng thử lại sau ít giây.";
+	}
+	if (code === VOCAB_ERROR_CODES.AUDIO_GEN_INVALID_INPUT || status === 422) {
+		return "Từ vựng này không có nội dung đọc hợp lệ để tạo audio AI.";
+	}
+	if (code === VOCAB_ERROR_CODES.AUDIO_GEN_TIMEOUT || status === 504) {
+		return "Quá thời gian chờ tạo audio AI, vui lòng thử lại.";
+	}
+	if (code === VOCAB_ERROR_CODES.WORD_NOT_FOUND || status === 404) {
+		return "Không tìm thấy từ vựng. Vui lòng tải lại danh sách.";
+	}
+	if (code === VOCAB_ERROR_CODES.AUDIO_GEN_FAILED || status === 502) {
+		return "Không tạo được audio phát âm AI. Bạn có thể thử lại hoặc tải file tay.";
+	}
+	return "Không tạo được audio phát âm AI.";
+}
+
 interface BulkImageProgress {
 	active: boolean;
 	current: number;
@@ -115,40 +150,72 @@ interface BulkImageProgress {
 	currentWord: string;
 }
 
+interface BulkAudioProgress {
+	active: boolean;
+	current: number;
+	total: number;
+	succeeded: number;
+	skipped: number;
+	failed: number;
+	currentWord: string;
+}
+
 /**
- * Editor soạn từ vựng của một deck (#359, #1149, #1171). Words load per-deck qua
- * GET /api/kernel/vocab/decks/:deckId/words (KHÔNG qua snapshot —
- * tránh phình payload org-wide). Upload audio/image đi thẳng PUT/DELETE
- * /api/kernel/vocab/words/:wordId/(audio|image).
+ * Editor soạn từ vựng của một deck (#359, #1149, #1171, VieNeu Michael audio).
+ * Words load per-deck qua GET /api/kernel/vocab/decks/:deckId/words (KHÔNG qua
+ * snapshot — tránh phình payload org-wide). Upload audio/image đi thẳng
+ * PUT/DELETE /api/kernel/vocab/words/:wordId/(audio|image).
  */
 export function VocabDeckEditorDialog({
 	deckId,
 	deckTitle,
+	deckLang,
+	autoAudioPollDelaysMs = AUTO_AUDIO_POLL_DELAYS_MS,
 	onClose,
 }: {
 	deckId: string;
 	deckTitle?: string;
+	deckLang?: string | null;
+	autoAudioPollDelaysMs?: readonly number[];
 	onClose: () => void;
 }) {
 	const { data, dispatch } = useData();
-	const resolvedDeckTitle =
-		deckTitle ??
-		data.vocabDecks.find((deck) => deck.id === deckId)?.title ??
-		"Bộ từ vựng";
+	const currentDeck = data.vocabDecks.find((deck) => deck.id === deckId);
+	const resolvedDeckTitle = deckTitle ?? currentDeck?.title ?? "Bộ từ vựng";
+	const isEnglishDeck = isEnglishDeckLang(deckLang ?? currentDeck?.lang);
+
 	const [words, setWords] = useState<VocabTeacherWord[]>([]);
 	const [loading, setLoading] = useState(true);
 	const [loadError, setLoadError] = useState(false);
 	const [savingId, setSavingId] = useState<string | null>(null);
 	const [uploadingWordId, setUploadingWordId] = useState<string | null>(null);
 	const [generatingWordId, setGeneratingWordId] = useState<string | null>(null);
+	const [generatingAudioWordId, setGeneratingAudioWordId] = useState<
+		string | null
+	>(null);
 	const [bulkProgress, setBulkProgress] = useState<BulkImageProgress | null>(
 		null,
 	);
+	const [bulkAudioProgress, setBulkAudioProgress] =
+		useState<BulkAudioProgress | null>(null);
 	const [csvImportOpen, setCsvImportOpen] = useState(false);
 	const draftCounterRef = useRef(0);
 	const mountedRef = useRef(true);
 	const bulkCancelRef = useRef(false);
 	const bulkAbortRef = useRef<AbortController | null>(null);
+	const bulkAudioCancelRef = useRef(false);
+	const bulkAudioAbortRef = useRef<AbortController | null>(null);
+	const audioPollAbortRef = useRef<AbortController | null>(null);
+	const audioPollTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>([]);
+
+	const cancelAudioBackgroundPoll = useCallback(() => {
+		for (const timer of audioPollTimersRef.current) {
+			clearTimeout(timer);
+		}
+		audioPollTimersRef.current = [];
+		audioPollAbortRef.current?.abort();
+		audioPollAbortRef.current = null;
+	}, []);
 
 	useEffect(() => {
 		mountedRef.current = true;
@@ -156,10 +223,15 @@ export function VocabDeckEditorDialog({
 			mountedRef.current = false;
 			bulkCancelRef.current = true;
 			bulkAbortRef.current?.abort();
+			bulkAudioCancelRef.current = true;
+			bulkAudioAbortRef.current?.abort();
+			cancelAudioBackgroundPoll();
 		};
-	}, []);
+	}, [cancelAudioBackgroundPoll]);
 
-	const loadWords = useCallback(async () => {
+	const loadWords = useCallback(async (): Promise<
+		VocabTeacherWord[] | null
+	> => {
 		setLoading(true);
 		setLoadError(false);
 		try {
@@ -172,8 +244,10 @@ export function VocabDeckEditorDialog({
 			if (!res.ok) throw new Error(`Failed: ${res.status}`);
 			const body = (await res.json()) as { words: VocabTeacherWord[] };
 			setWords(body.words);
+			return body.words;
 		} catch {
 			setLoadError(true);
+			return null;
 		} finally {
 			setLoading(false);
 		}
@@ -182,6 +256,121 @@ export function VocabDeckEditorDialog({
 	useEffect(() => {
 		void loadWords();
 	}, [loadWords]);
+
+	const scheduleAudioBackgroundPoll = useCallback(
+		(opts?: { watchChangedKeys?: ReadonlyMap<string, string> }) => {
+			if (!isEnglishDeck || autoAudioPollDelaysMs.length === 0) return;
+			cancelAudioBackgroundPoll();
+			const controller = new AbortController();
+			audioPollAbortRef.current = controller;
+			const watchChangedKeys = opts?.watchChangedKeys;
+
+			for (const delayMs of autoAudioPollDelaysMs) {
+				const timer = setTimeout(() => {
+					if (
+						controller.signal.aborted ||
+						!mountedRef.current ||
+						audioPollAbortRef.current !== controller
+					) {
+						return;
+					}
+					void (async () => {
+						try {
+							const res = await fetch(
+								`${getApiBaseUrl()}/api/kernel/vocab/decks/${deckId}/words`,
+								{
+									credentials: "include",
+									cache: "no-store",
+									signal: controller.signal,
+								},
+							);
+							if (!res.ok) return;
+							const body = (await res.json()) as {
+								words?: VocabTeacherWord[];
+							};
+							if (
+								!Array.isArray(body.words) ||
+								controller.signal.aborted ||
+								!mountedRef.current ||
+								audioPollAbortRef.current !== controller
+							) {
+								return;
+							}
+							const serverAudioById = new Map<
+								string,
+								{ audioKey: string | null; audioUrl: string | null }
+							>();
+							let allHaveAudio = true;
+							for (const sw of body.words) {
+								const nextAudioKey = sw.audioKey ?? null;
+								const nextAudioUrl = sw.audioUrl ?? null;
+								serverAudioById.set(sw.id, {
+									audioKey: nextAudioKey,
+									audioUrl: nextAudioUrl,
+								});
+								if (!nextAudioKey && !nextAudioUrl) {
+									allHaveAudio = false;
+								}
+							}
+							let allWatchedUpdated = true;
+							if (watchChangedKeys) {
+								for (const [id, oldKey] of watchChangedKeys) {
+									const latest = serverAudioById.get(id);
+									if (!latest || latest.audioKey === oldKey) {
+										allWatchedUpdated = false;
+										break;
+									}
+								}
+							}
+							// Chỉ merge audioKey/audioUrl; bảo toàn tuyệt đối draft-* và input đang gõ dở.
+							setWords((prev) => {
+								let changed = false;
+								const next = prev.map((w) => {
+									if (w.id.startsWith("draft-")) return w;
+									const serverAudio = serverAudioById.get(w.id);
+									if (!serverAudio) return w;
+									if (!serverAudio.audioKey && !serverAudio.audioUrl) {
+										return w;
+									}
+									if (
+										(w.audioKey ?? null) === serverAudio.audioKey &&
+										(w.audioUrl ?? null) === serverAudio.audioUrl
+									) {
+										return w;
+									}
+									changed = true;
+									return {
+										...w,
+										audioKey: serverAudio.audioKey,
+										audioUrl: serverAudio.audioUrl,
+									};
+								});
+								return changed ? next : prev;
+							});
+							if (allHaveAudio && allWatchedUpdated) {
+								cancelAudioBackgroundPoll();
+							}
+						} catch {
+							// Polling nền im lặng: tuyệt đối không bắn toast lỗi.
+						}
+					})();
+				}, delayMs);
+				audioPollTimersRef.current.push(timer);
+			}
+		},
+		[autoAudioPollDelaysMs, cancelAudioBackgroundPoll, deckId, isEnglishDeck],
+	);
+
+	const anyBulkActive = Boolean(
+		bulkProgress?.active || bulkAudioProgress?.active,
+	);
+	const anyBusy = Boolean(
+		savingId ||
+			uploadingWordId ||
+			generatingWordId ||
+			generatingAudioWordId ||
+			anyBulkActive,
+	);
 
 	const handleAddRow = () => {
 		draftCounterRef.current += 1;
@@ -209,15 +398,16 @@ export function VocabDeckEditorDialog({
 	};
 
 	const handleSaveRow = async (row: VocabTeacherWord) => {
-		if (savingId || generatingWordId || bulkProgress?.active) return;
+		if (anyBusy) return;
 		const word = row.word.trim();
 		if (word.length === 0) {
 			toast.error("Từ vựng không được để trống.");
 			return;
 		}
+		const previousWord = words.find((w) => w.id === row.id);
+		const isDraft = row.id.startsWith("draft-");
 		setSavingId(row.id);
 		try {
-			const isDraft = row.id.startsWith("draft-");
 			const cleanIpa = row.ipa?.trim() ?? "";
 			const cleanPos = row.pos?.trim() ?? "";
 			const cleanExample = row.example?.trim() ?? "";
@@ -240,13 +430,33 @@ export function VocabDeckEditorDialog({
 			const result = await dispatch(action);
 			if (result.kind !== "refreshed") return; // lỗi đã báo bởi command bus
 			await loadWords();
+			if (isEnglishDeck) {
+				if (isDraft) {
+					scheduleAudioBackgroundPoll();
+				} else if (
+					previousWord &&
+					previousWord.word.trim() !== word &&
+					isVieneuAudioKey(previousWord.audioKey) &&
+					previousWord.audioKey
+				) {
+					scheduleAudioBackgroundPoll({
+						watchChangedKeys: new Map([[row.id, previousWord.audioKey]]),
+					});
+				} else if (
+					previousWord &&
+					!previousWord.audioKey &&
+					!previousWord.audioUrl
+				) {
+					scheduleAudioBackgroundPoll();
+				}
+			}
 		} finally {
 			setSavingId(null);
 		}
 	};
 
 	const handleRemoveRow = async (wordId: string) => {
-		if (savingId || generatingWordId || bulkProgress?.active) return;
+		if (anyBusy) return;
 		if (wordId.startsWith("draft-")) {
 			setWords((prev) => prev.filter((w) => w.id !== wordId));
 			return;
@@ -265,19 +475,13 @@ export function VocabDeckEditorDialog({
 		wordId: string,
 		file: File,
 	): Promise<"ok" | "error"> => {
-		if (
-			savingId ||
-			uploadingWordId ||
-			generatingWordId ||
-			bulkProgress?.active
-		) {
-			return "error";
-		}
+		if (anyBusy) return "error";
 		const prepared = prepareVocabAudioUpload(file);
 		if (!prepared.ok) {
 			toast.error(prepared.message);
 			return "error";
 		}
+		cancelAudioBackgroundPoll();
 		setUploadingWordId(wordId);
 		try {
 			const res = await fetch(
@@ -315,14 +519,8 @@ export function VocabDeckEditorDialog({
 	};
 
 	const handleDeleteAudio = async (wordId: string): Promise<"ok" | "error"> => {
-		if (
-			savingId ||
-			uploadingWordId ||
-			generatingWordId ||
-			bulkProgress?.active
-		) {
-			return "error";
-		}
+		if (anyBusy) return "error";
+		cancelAudioBackgroundPoll();
 		setUploadingWordId(wordId);
 		try {
 			const res = await fetch(
@@ -351,14 +549,7 @@ export function VocabDeckEditorDialog({
 		wordId: string,
 		file: File,
 	): Promise<"ok" | "error"> => {
-		if (
-			savingId ||
-			uploadingWordId ||
-			generatingWordId ||
-			bulkProgress?.active
-		) {
-			return "error";
-		}
+		if (anyBusy) return "error";
 		const prepared = prepareVocabImageUpload(file);
 		if (!prepared.ok) {
 			toast.error(prepared.message);
@@ -402,14 +593,7 @@ export function VocabDeckEditorDialog({
 	};
 
 	const handleDeleteImage = async (wordId: string): Promise<"ok" | "error"> => {
-		if (
-			savingId ||
-			uploadingWordId ||
-			generatingWordId ||
-			bulkProgress?.active
-		) {
-			return "error";
-		}
+		if (anyBusy) return "error";
 		setUploadingWordId(wordId);
 		try {
 			const res = await fetch(
@@ -486,14 +670,7 @@ export function VocabDeckEditorDialog({
 		wordId: string,
 		opts: { force: boolean },
 	): Promise<"ok" | "error"> => {
-		if (
-			savingId ||
-			uploadingWordId ||
-			generatingWordId ||
-			bulkProgress?.active
-		) {
-			return "error";
-		}
+		if (anyBusy) return "error";
 		setGeneratingWordId(wordId);
 		try {
 			const result = await requestGenerateWordImage(wordId, {
@@ -512,8 +689,141 @@ export function VocabDeckEditorDialog({
 		}
 	};
 
+	const requestGenerateWordAudio = async (
+		wordId: string,
+		opts: { force: boolean; signal?: AbortSignal },
+	): Promise<
+		| { ok: true; audioKey: string }
+		| {
+				ok: false;
+				status: number;
+				code?: string;
+				aborted?: boolean;
+				existingAudioKey?: string | null;
+				existingAudioUrl?: string | null;
+		  }
+	> => {
+		try {
+			const res = await fetch(
+				`${getApiBaseUrl()}/api/kernel/vocab/words/${encodeURIComponent(wordId)}/audio/generate`,
+				{
+					method: "POST",
+					credentials: "include",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify({ force: opts.force }),
+					signal: opts.signal,
+				},
+			);
+			const payload = (await res.json().catch(() => ({}))) as {
+				audioKey?: string | null;
+				audioUrl?: string | null;
+				code?: string;
+			};
+			if (opts.signal?.aborted) {
+				return { ok: false, status: 0, aborted: true };
+			}
+			if (!res.ok || !payload.audioKey) {
+				const existingAudioKey =
+					typeof payload.audioKey === "string" &&
+					payload.audioKey.trim().length > 0
+						? payload.audioKey
+						: null;
+				const existingAudioUrl =
+					typeof payload.audioUrl === "string" &&
+					payload.audioUrl.trim().length > 0
+						? payload.audioUrl
+						: null;
+				if (
+					res.status === 409 &&
+					payload.code === VOCAB_ERROR_CODES.AUDIO_ALREADY_EXISTS &&
+					(existingAudioKey || existingAudioUrl) &&
+					mountedRef.current
+				) {
+					// R1: vá state tại chỗ để giảm đúng bộ đếm N từ thiếu, giữ nguyên draft-*.
+					setWords((prev) =>
+						prev.map((w) =>
+							w.id === wordId
+								? {
+										...w,
+										audioKey: existingAudioKey,
+										audioUrl: existingAudioUrl,
+									}
+								: w,
+						),
+					);
+				}
+				return {
+					ok: false,
+					status: res.status,
+					code: payload.code,
+					existingAudioKey,
+					existingAudioUrl,
+				};
+			}
+			const nextAudioKey = payload.audioKey;
+			if (mountedRef.current) {
+				setWords((prev) =>
+					prev.map((w) =>
+						w.id === wordId
+							? { ...w, audioKey: nextAudioKey, audioUrl: null }
+							: w,
+					),
+				);
+			}
+			return { ok: true, audioKey: nextAudioKey };
+		} catch (error) {
+			if (
+				opts.signal?.aborted ||
+				(error instanceof DOMException && error.name === "AbortError")
+			) {
+				return { ok: false, status: 0, aborted: true };
+			}
+			return { ok: false, status: 0 };
+		}
+	};
+
+	const handleGenerateAudio = async (
+		wordId: string,
+		opts: { force: boolean },
+	): Promise<"ok" | "error"> => {
+		if (anyBusy || !isEnglishDeck) return "error";
+		cancelAudioBackgroundPoll();
+		setGeneratingAudioWordId(wordId);
+		try {
+			const result = await requestGenerateWordAudio(wordId, {
+				force: opts.force,
+			});
+			if (!result.ok) {
+				if (
+					result.status === 409 &&
+					result.code === VOCAB_ERROR_CODES.AUDIO_ALREADY_EXISTS
+				) {
+					if (result.existingAudioKey || result.existingAudioUrl) {
+						toast.info("Từ này đã có sẵn audio — đã cập nhật.");
+					} else {
+						toast.info(
+							'Từ này đã có sẵn audio. Bấm "Tạo lại audio" nếu muốn ghi đè.',
+						);
+					}
+					return "error";
+				}
+				toast.error(generateAudioErrorMessage(result.status, result.code));
+				return "error";
+			}
+			toast.success("Đã tạo audio phát âm giọng Michael.");
+			return "ok";
+		} finally {
+			if (mountedRef.current) {
+				setGeneratingAudioWordId(null);
+			}
+		}
+	};
+
 	const savedWordsMissingImage = words.filter(
 		(w) => !w.id.startsWith("draft-") && !w.imageKey && !w.imageUrl,
+	);
+	const savedWordsMissingAudio = words.filter(
+		(w) => !w.id.startsWith("draft-") && !w.audioKey && !w.audioUrl,
 	);
 
 	const handleStopBulkGenerate = () => {
@@ -521,15 +831,13 @@ export function VocabDeckEditorDialog({
 		bulkAbortRef.current?.abort();
 	};
 
+	const handleStopBulkAudioGenerate = () => {
+		bulkAudioCancelRef.current = true;
+		bulkAudioAbortRef.current?.abort();
+	};
+
 	const handleGenerateMissingImages = async () => {
-		if (
-			savingId ||
-			uploadingWordId ||
-			generatingWordId ||
-			bulkProgress?.active
-		) {
-			return;
-		}
+		if (anyBusy) return;
 		const targets = savedWordsMissingImage;
 		if (targets.length === 0) return;
 
@@ -625,10 +933,128 @@ export function VocabDeckEditorDialog({
 		}
 	};
 
+	const handleGenerateMissingAudio = async () => {
+		if (anyBusy || !isEnglishDeck) return;
+		const targets = savedWordsMissingAudio;
+		if (targets.length === 0) return;
+
+		cancelAudioBackgroundPoll();
+		bulkAudioCancelRef.current = false;
+		const controller = new AbortController();
+		bulkAudioAbortRef.current = controller;
+
+		let succeeded = 0;
+		let skipped = 0;
+		let failed = 0;
+		let consecutiveRateLimits = 0;
+		let abortedEarlyMessage: string | null = null;
+
+		try {
+			for (let idx = 0; idx < targets.length; idx += 1) {
+				if (bulkAudioCancelRef.current || !mountedRef.current) break;
+				const target = targets[idx];
+				if (!target) continue;
+
+				setGeneratingAudioWordId(target.id);
+				setBulkAudioProgress({
+					active: true,
+					current: idx + 1,
+					total: targets.length,
+					succeeded,
+					skipped,
+					failed,
+					currentWord: target.word,
+				});
+
+				const res = await requestGenerateWordAudio(target.id, {
+					force: false,
+					signal: controller.signal,
+				});
+
+				if (res.ok) {
+					succeeded += 1;
+					consecutiveRateLimits = 0;
+				} else if (res.aborted || bulkAudioCancelRef.current) {
+					break;
+				} else if (
+					res.status === 409 &&
+					res.code === VOCAB_ERROR_CODES.AUDIO_ALREADY_EXISTS
+				) {
+					skipped += 1;
+					consecutiveRateLimits = 0;
+				} else if (
+					res.status === 503 ||
+					res.code === VOCAB_ERROR_CODES.AUDIO_GEN_DISABLED
+				) {
+					abortedEarlyMessage = generateAudioErrorMessage(res.status, res.code);
+					break;
+				} else if (res.code === VOCAB_ERROR_CODES.AUDIO_GEN_QUOTA_EXCEEDED) {
+					failed += 1;
+					abortedEarlyMessage = generateAudioErrorMessage(res.status, res.code);
+					break;
+				} else if (
+					res.status === 429 ||
+					res.code === VOCAB_ERROR_CODES.AUDIO_GEN_RATE_LIMITED
+				) {
+					failed += 1;
+					consecutiveRateLimits += 1;
+					if (consecutiveRateLimits >= 2) {
+						abortedEarlyMessage = generateAudioErrorMessage(
+							res.status,
+							res.code,
+						);
+						break;
+					}
+				} else {
+					failed += 1;
+					consecutiveRateLimits = 0;
+				}
+			}
+		} finally {
+			bulkAudioAbortRef.current = null;
+			if (mountedRef.current) {
+				setGeneratingAudioWordId(null);
+				setBulkAudioProgress(null);
+			}
+		}
+
+		if (!mountedRef.current) return;
+		const total = targets.length;
+		const processed = succeeded + skipped + failed;
+		if (abortedEarlyMessage) {
+			const suffix =
+				processed > 0
+					? ` (đã xong ${succeeded} thành công, ${skipped} bỏ qua, ${failed} thất bại).`
+					: "";
+			toast.error(`${abortedEarlyMessage}${suffix}`);
+		} else if (bulkAudioCancelRef.current) {
+			toast.info(
+				`Đã dừng tạo audio (${succeeded} thành công, ${skipped} bỏ qua, ${failed} thất bại / ${total} từ).`,
+			);
+		} else if (succeeded === total && skipped === 0 && failed === 0) {
+			toast.success(`Đã tạo xong ${succeeded}/${total} audio giọng Michael.`);
+		} else if (skipped === total && succeeded === 0 && failed === 0) {
+			toast.info(`Tất cả ${skipped} từ đã có sẵn audio — không cần tạo thêm.`);
+		} else if (failed > 0) {
+			toast.warning(
+				`Hoàn tất tạo audio: ${succeeded} thành công, ${skipped} bỏ qua, ${failed} thất bại (trên ${total} từ).`,
+			);
+		} else {
+			toast.success(
+				`Hoàn tất tạo audio: ${succeeded} thành công, ${skipped} bỏ qua, ${failed} thất bại (trên ${total} từ).`,
+			);
+		}
+	};
+
 	const handleCloseDialog = () => {
 		if (bulkProgress?.active) {
 			handleStopBulkGenerate();
 		}
+		if (bulkAudioProgress?.active) {
+			handleStopBulkAudioGenerate();
+		}
+		cancelAudioBackgroundPoll();
+		stopAllAppAudio();
 		onClose();
 	};
 
@@ -649,19 +1075,32 @@ export function VocabDeckEditorDialog({
 			>
 				<div className="flex flex-wrap items-center justify-between gap-3">
 					<p className="text-muted-foreground text-sm">
-						Thêm, sửa hoặc xoá từng từ/cụm từ, từ đồng nghĩa, file âm thanh
-						(MP3/M4A/WAV) và ảnh minh họa (PNG/JPG/WEBP ≤ 5 MB).
+						Thêm, sửa hoặc xoá từng từ/cụm từ, từ đồng nghĩa, âm thanh (upload
+						hoặc tạo AI giọng Michael) và ảnh minh họa (PNG/JPG/WEBP ≤ 5 MB).
 					</p>
 					<div className="flex flex-wrap items-center gap-2">
+						{isEnglishDeck &&
+						savedWordsMissingAudio.length > 0 &&
+						!bulkAudioProgress?.active ? (
+							<Button
+								type="button"
+								size="sm"
+								variant="outline"
+								data-testid="vocab-editor-generate-all-audio-btn"
+								disabled={anyBusy}
+								onClick={() => void handleGenerateMissingAudio()}
+							>
+								<Volume2Icon className="size-3.5" aria-hidden="true" />
+								Tạo audio ({savedWordsMissingAudio.length} từ thiếu)
+							</Button>
+						) : null}
 						{savedWordsMissingImage.length > 0 && !bulkProgress?.active ? (
 							<Button
 								type="button"
 								size="sm"
 								variant="outline"
 								data-testid="vocab-editor-generate-all-images-btn"
-								disabled={Boolean(
-									savingId || uploadingWordId || generatingWordId,
-								)}
+								disabled={anyBusy}
 								onClick={() => void handleGenerateMissingImages()}
 							>
 								<SparklesIcon className="size-3.5" aria-hidden="true" />
@@ -673,13 +1112,69 @@ export function VocabDeckEditorDialog({
 							size="sm"
 							variant="secondary"
 							data-testid="vocab-editor-import-csv-btn"
-							disabled={Boolean(bulkProgress?.active)}
+							disabled={anyBulkActive}
 							onClick={() => setCsvImportOpen(true)}
 						>
 							Import CSV
 						</Button>
 					</div>
 				</div>
+
+				{bulkAudioProgress?.active ? (
+					<div
+						role="status"
+						aria-live="polite"
+						data-testid="vocab-bulk-audio-progress"
+						className="mt-3 space-y-2 rounded-md border border-border bg-muted/50 p-3"
+					>
+						<div className="flex flex-wrap items-center justify-between gap-2">
+							<p className="text-foreground text-xs tabular-nums">
+								Đang tạo audio giọng Michael ({bulkAudioProgress.current}/
+								{bulkAudioProgress.total}):{" "}
+								<span className="font-medium">
+									{bulkAudioProgress.currentWord}
+								</span>
+							</p>
+							<Button
+								type="button"
+								size="sm"
+								variant="outline"
+								data-testid="vocab-bulk-audio-stop-btn"
+								onClick={handleStopBulkAudioGenerate}
+							>
+								Dừng
+							</Button>
+						</div>
+						{bulkAudioProgress.succeeded +
+							bulkAudioProgress.skipped +
+							bulkAudioProgress.failed >
+						0 ? (
+							<p className="text-muted-foreground text-xs tabular-nums">
+								Thành công {bulkAudioProgress.succeeded} · Bỏ qua{" "}
+								{bulkAudioProgress.skipped} · Lỗi {bulkAudioProgress.failed}
+							</p>
+						) : null}
+						<div
+							role="progressbar"
+							aria-valuenow={bulkAudioProgress.current}
+							aria-valuemin={0}
+							aria-valuemax={bulkAudioProgress.total}
+							aria-label="Tiến độ tạo audio hàng loạt"
+							className="h-2 w-full overflow-hidden rounded-full bg-muted"
+						>
+							<div
+								className="h-full bg-primary transition-all"
+								style={{
+									width: `${Math.round(
+										(bulkAudioProgress.current /
+											Math.max(1, bulkAudioProgress.total)) *
+											100,
+									)}%`,
+								}}
+							/>
+						</div>
+					</div>
+				) : null}
 
 				{bulkProgress?.active ? (
 					<div
@@ -742,9 +1237,13 @@ export function VocabDeckEditorDialog({
 								row={row}
 								saving={savingId === row.id || uploadingWordId === row.id}
 								generatingImage={generatingWordId === row.id}
+								generatingAudio={generatingAudioWordId === row.id}
+								isEnglishDeck={isEnglishDeck}
 								bulkGenerating={
-									Boolean(bulkProgress?.active) ||
-									(generatingWordId !== null && generatingWordId !== row.id)
+									anyBulkActive ||
+									(generatingWordId !== null && generatingWordId !== row.id) ||
+									(generatingAudioWordId !== null &&
+										generatingAudioWordId !== row.id)
 								}
 								onSave={handleSaveRow}
 								onRemove={handleRemoveRow}
@@ -753,6 +1252,7 @@ export function VocabDeckEditorDialog({
 								onUploadImage={handleUploadImage}
 								onDeleteImage={handleDeleteImage}
 								onGenerateImage={handleGenerateImage}
+								onGenerateAudio={handleGenerateAudio}
 							/>
 						))}
 						<Button
@@ -772,7 +1272,15 @@ export function VocabDeckEditorDialog({
 				mode="append-words"
 				deckId={deckId}
 				deckTitle={resolvedDeckTitle}
-				onImported={loadWords}
+				onImported={async () => {
+					const loaded = await loadWords();
+					if (
+						isEnglishDeck &&
+						loaded?.some((w) => !w.audioKey && !w.audioUrl)
+					) {
+						scheduleAudioBackgroundPoll();
+					}
+				}}
 				onClose={() => setCsvImportOpen(false)}
 			/>
 		</>

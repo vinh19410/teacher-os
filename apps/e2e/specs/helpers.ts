@@ -226,6 +226,11 @@ export async function seedStudent(opts: {
 	phone?: string;
 	/** Đặt onboarding_completed_at để portal bỏ wizard onboarding (TOS-21). */
 	onboarded?: boolean;
+	/**
+	 * Đặt `placement_prompt_dismissed_at` để tránh modal Placement chặn luồng
+	 * test khi `e2e-lead-org` đã phát hành đề trong cùng phiên E2E.
+	 */
+	placementPromptDismissed?: boolean;
 }): Promise<{ id: string; name: string; email: string }> {
 	const client = createClient({
 		url: `file:${LOCAL_DB_PATH}`,
@@ -251,8 +256,8 @@ export async function seedStudent(opts: {
 
 		await withBusyRetry(() =>
 			client.execute({
-				sql: `INSERT INTO student (id, org_id, name, phone, email, zalo, parent_name, parent_phone, onboarding_completed_at, created_at)
-					VALUES (?,?,?,?,?,?,?,?,?,?)`,
+				sql: `INSERT INTO student (id, org_id, name, phone, email, zalo, parent_name, parent_phone, onboarding_completed_at, placement_prompt_dismissed_at, created_at)
+					VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
 				args: [
 					id,
 					orgId,
@@ -263,6 +268,7 @@ export async function seedStudent(opts: {
 					"",
 					"",
 					...(opts.onboarded ? [now] : [null]),
+					opts.placementPromptDismissed === true ? now : null,
 					now,
 				],
 			}),

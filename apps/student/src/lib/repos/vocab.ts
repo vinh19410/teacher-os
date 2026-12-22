@@ -156,22 +156,76 @@ export async function postVocabLearnCommit(
 	return vocabCardMutationResponseSchema.parse(data);
 }
 
+const AUDIO_RETRY_DELAY_MS = 150;
+
+function isAbortError(err: unknown, signal?: AbortSignal): boolean {
+	if (signal?.aborted) return true;
+	return err instanceof DOMException && err.name === "AbortError";
+}
+
+function waitForRetry(ms: number, signal?: AbortSignal): Promise<void> {
+	return new Promise((resolve, reject) => {
+		if (signal?.aborted) {
+			reject(new DOMException("Aborted", "AbortError"));
+			return;
+		}
+		const onAbort = () => {
+			clearTimeout(timer);
+			reject(new DOMException("Aborted", "AbortError"));
+		};
+		const timer = setTimeout(() => {
+			signal?.removeEventListener("abort", onAbort);
+			resolve();
+		}, ms);
+		signal?.addEventListener("abort", onAbort, { once: true });
+	});
+}
+
+async function fetchWithTransientRetry(
+	url: string,
+	init: RequestInit,
+	retryTransient: boolean,
+): Promise<Response> {
+	const signal = init.signal ?? undefined;
+	try {
+		const res = await fetch(url, init);
+		if (retryTransient && res.status >= 500 && res.status < 600) {
+			await res.body?.cancel().catch(() => undefined);
+			await waitForRetry(AUDIO_RETRY_DELAY_MS, signal);
+			return await fetch(url, init);
+		}
+		return res;
+	} catch (err) {
+		if (!retryTransient || isAbortError(err, signal)) {
+			throw err;
+		}
+		await waitForRetry(AUDIO_RETRY_DELAY_MS, signal);
+		return await fetch(url, init);
+	}
+}
+
 async function fetchVocabMediaObjectUrl(opts: {
 	path: string;
 	accept: string;
 	resolveMimeType: (rawContentType: string) => string | null;
 	unexpectedTypeMessage: string;
 	signal?: AbortSignal;
+	retryTransient?: boolean;
 }): Promise<string> {
 	const url = `${getApiBaseUrl()}${opts.path}`;
 	const headers = getStudentHeaders({ Accept: opts.accept });
 	const sentOrgId = headers["x-student-org-id"];
-	let res = await fetch(url, {
-		method: "GET",
-		headers,
-		credentials: "include",
-		signal: opts.signal,
-	});
+	const retryTransient = opts.retryTransient === true;
+	let res = await fetchWithTransientRetry(
+		url,
+		{
+			method: "GET",
+			headers,
+			credentials: "include",
+			signal: opts.signal,
+		},
+		retryTransient,
+	);
 	if (!res.ok) {
 		const code = await extractErrorCode(res);
 		if (
@@ -186,12 +240,16 @@ async function fetchVocabMediaObjectUrl(opts: {
 					exact: true,
 				});
 			}
-			res = await fetch(url, {
-				method: "GET",
-				headers: getStudentHeaders({ Accept: opts.accept }, null),
-				credentials: "include",
-				signal: opts.signal,
-			});
+			res = await fetchWithTransientRetry(
+				url,
+				{
+					method: "GET",
+					headers: getStudentHeaders({ Accept: opts.accept }, null),
+					credentials: "include",
+					signal: opts.signal,
+				},
+				retryTransient,
+			);
 			if (!res.ok) {
 				await parseErrorAndThrow(res);
 			}
@@ -223,13 +281,17 @@ export async function fetchVocabAudioObjectUrl(
 		path: `/api/student/vocab/audio/${encodeURIComponent(wordId)}`,
 		accept: "audio/*",
 		resolveMimeType: (raw) => {
-			const type = normalizeMediaType(raw);
+			let type = normalizeMediaType(raw);
+			if (type === "audio/mp3" || type === "audio/x-mp3") {
+				type = "audio/mpeg";
+			}
 			return type.startsWith("audio/") && type.length > "audio/".length
 				? type
 				: null;
 		},
 		unexpectedTypeMessage: "Unexpected vocab audio content type",
 		signal,
+		retryTransient: true,
 	});
 }
 

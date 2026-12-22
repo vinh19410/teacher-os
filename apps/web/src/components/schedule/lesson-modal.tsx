@@ -1,3 +1,4 @@
+import { canManageZoomMeetings } from "@teacher-os/auth/role";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { KernelSubmitNotice } from "@/components/modals/kernel-submit-notice";
@@ -26,7 +27,7 @@ export function LessonModal({
 	dateIso: string | null;
 	onClose: () => void;
 }) {
-	const { lessonById, studentById, refresh, sessionMeetingByClassDate } =
+	const { data, lessonById, studentById, refresh, sessionMeetingByClassDate } =
 		useData();
 	const { run, isPending, busy } = useDirectKernelAction();
 	const {
@@ -153,6 +154,7 @@ export function LessonModal({
 								? sessionMeetingByClassDate?.(lesson.classId, lesson.date)
 								: undefined
 						}
+						canResetZoom={canManageZoomMeetings(data?.viewer?.role)}
 						onRefreshed={() => refresh?.() ?? Promise.resolve(true)}
 					/>
 					<div className="flex justify-end gap-2 border-border border-t border-solid pt-4">

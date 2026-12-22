@@ -24,7 +24,7 @@ vi.mock("@/lib/reauth", () => ({
 	reauth: () => reauthMock(),
 }));
 
-const store: { notifs: Notif[] } = { notifs: [] };
+const store: { notifs: Notif[]; viewer?: { role: string } } = { notifs: [] };
 
 vi.mock("@/lib/data-store", () => ({
 	// Đủ 4 collection kernel — CommandSearch kiểm tra snapshot đã tải qua
@@ -36,6 +36,7 @@ vi.mock("@/lib/data-store", () => ({
 			classes: [],
 			assignments: [],
 			invoices: [],
+			...(store.viewer ? { viewer: store.viewer } : {}),
 		},
 	}),
 }));
@@ -43,6 +44,7 @@ vi.mock("@/lib/data-store", () => ({
 afterEach(() => {
 	cleanup();
 	store.notifs = [];
+	store.viewer = undefined;
 	navigateMock.mockReset();
 	reauthMock.mockReset();
 	vi.unstubAllGlobals();
@@ -428,5 +430,69 @@ describe("TopbarActions layout v2 (phase 8 — trigger ⌘K)", () => {
 		expect(iconTrigger.getAttribute("aria-label")).toBe("Tìm kiếm");
 		expect(iconTrigger.getAttribute("aria-haspopup")).toBe("dialog");
 		expect(iconTrigger.className).toContain("md:hidden");
+	});
+});
+
+describe("TopbarActions quick Zoom button (RBAC fail-closed)", () => {
+	it("hides the quick Zoom button when viewer is missing or has ta/student role", () => {
+		store.viewer = undefined;
+		const { rerender } = render(
+			<QueryClientProvider client={createTestClient()}>
+				<TopbarActions />
+			</QueryClientProvider>,
+		);
+		expect(screen.queryByTestId("topbar-quick-zoom-btn")).toBeNull();
+
+		store.viewer = { role: "ta" };
+		rerender(
+			<QueryClientProvider client={createTestClient()}>
+				<TopbarActions />
+			</QueryClientProvider>,
+		);
+		expect(screen.queryByTestId("topbar-quick-zoom-btn")).toBeNull();
+
+		store.viewer = { role: "student" };
+		rerender(
+			<QueryClientProvider client={createTestClient()}>
+				<TopbarActions />
+			</QueryClientProvider>,
+		);
+		expect(screen.queryByTestId("topbar-quick-zoom-btn")).toBeNull();
+	});
+
+	it.each(["teacher", "owner", "admin", "class_teacher"])(
+		"shows the quick Zoom button for allowed role %s",
+		(role) => {
+			store.viewer = { role };
+			renderActions();
+			const btn = screen.getByTestId("topbar-quick-zoom-btn");
+			expect(btn.getAttribute("aria-label")).toBe("Tạo Zoom nhanh");
+			expect(btn.getAttribute("aria-haspopup")).toBe("dialog");
+			const label = btn.querySelector("span");
+			expect(label?.textContent).toBe("Zoom nhanh");
+			expect(label?.className).toContain("hidden");
+			expect(label?.className).toContain("sm:inline");
+		},
+	);
+
+	it("closes NotifPanel and opens QuickManualZoomModal when clicked", () => {
+		store.viewer = { role: "teacher" };
+		renderActions();
+
+		fireEvent.click(screen.getByTestId("teacher-notif-bell"));
+		expect(
+			screen.getByRole("dialog", { name: "Danh sách thông báo" }),
+		).toBeTruthy();
+
+		const quickBtn = screen.getByTestId("topbar-quick-zoom-btn");
+		fireEvent.click(quickBtn);
+
+		expect(
+			screen.queryByRole("dialog", { name: "Danh sách thông báo" }),
+		).toBeNull();
+		expect(quickBtn.getAttribute("aria-expanded")).toBe("true");
+		expect(
+			screen.getByRole("dialog", { name: "Tạo phòng Zoom nhanh" }),
+		).toBeTruthy();
 	});
 });

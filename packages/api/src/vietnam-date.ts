@@ -114,19 +114,19 @@ export function vietnamWallClockOffsetMs(timeHHMM: string): number {
 }
 
 /**
- * Định dạng một thời điểm bất kỳ sang `HH:MM` theo múi giờ `Asia/Ho_Chi_Minh`.
+ * Định dạng một thời điểm bất kỳ sang `HH:mm` theo múi giờ `Asia/Ho_Chi_Minh`
+ * dùng `hourCycle: "h23"` (đảm bảo nửa đêm luôn trả `"00:xx"`, không bao giờ `"24:xx"`).
  */
 export function formatVietnamTimeHHMM(
-	dateOrIso: Date | string | number,
+	dateOrIso: Date | string | number = new Date(),
 ): string {
-	const d =
-		dateOrIso instanceof Date ? dateOrIso : new Date(dateOrIso as string);
+	const d = dateOrIso instanceof Date ? dateOrIso : new Date(dateOrIso);
 	if (Number.isNaN(d.getTime())) return "";
 	const parts = new Intl.DateTimeFormat("en-GB", {
 		timeZone: "Asia/Ho_Chi_Minh",
 		hour: "2-digit",
 		minute: "2-digit",
-		hour12: false,
+		hourCycle: "h23",
 	}).formatToParts(d);
 	const hh = parts.find((p) => p.type === "hour")?.value ?? "00";
 	const mm = parts.find((p) => p.type === "minute")?.value ?? "00";
