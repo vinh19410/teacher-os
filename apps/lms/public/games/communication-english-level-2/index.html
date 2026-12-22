@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Communication English Level 2 – 24 Lesson Games</title>
+<style>
+:root{--bg:#f4f7fb;--card:#fff;--ink:#17233a;--mut:#64708a;--pri:#2457d6;--pri2:#e8efff;--ok:#16a34a;--okbg:#dcfce7;--bad:#dc2626;--badbg:#fee2e2;--amb:#f59e0b;--line:#d9e1ee}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:var(--bg);color:var(--ink);font-size:17px}
+header{background:var(--pri);color:#fff;padding:14px 18px;display:flex;align-items:center;gap:12px;flex-wrap:wrap;position:sticky;top:0;z-index:5}
+header h1{font-size:19px;margin:0;flex:1;min-width:180px}header button{background:#ffffff26;color:#fff;border:0;border-radius:8px;padding:8px 12px;font-size:15px;cursor:pointer}
+main{max-width:980px;margin:0 auto;padding:18px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
+.lc{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;cursor:pointer;text-align:left;font:inherit;color:inherit}
+.lc:hover{border-color:var(--pri);box-shadow:0 2px 10px #2457d622}.lc b{display:block;font-size:13px;color:var(--pri);margin-bottom:4px}.lc span{font-size:16px;font-weight:600}.lc small{display:block;color:var(--mut);margin-top:6px}
+.rev{background:#fff7e6;border-color:#f6d28b}.rev b{color:#b45309}
+.games{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px;margin-top:14px}
+.gc{background:var(--card);border:2px solid var(--line);border-radius:16px;padding:16px;cursor:pointer;text-align:left;font:inherit;color:inherit}
+.gc:hover{border-color:var(--pri)}.gc .ic{font-size:30px}.gc strong{display:block;margin-top:6px}.gc small{color:var(--mut)}
+.gc.big{background:linear-gradient(135deg,#2457d6,#6d4de0);color:#fff;border:0}.gc.big small{color:#e8e8ff}
+.btn{background:var(--pri);color:#fff;border:0;border-radius:10px;padding:11px 18px;font-size:17px;cursor:pointer;font-family:inherit}
+.btn.sec{background:var(--pri2);color:var(--pri)}.btn:disabled{opacity:.45}
+.bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}.bar .sp{flex:1}
+.pill{background:var(--pri2);color:var(--pri);border-radius:99px;padding:5px 12px;font-weight:600;font-size:15px}
+h2{margin:6px 0 4px;font-size:22px}.sub{color:var(--mut);margin:0 0 14px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px}
+.opt{display:block;width:100%;text-align:left;background:#fff;border:2px solid var(--line);border-radius:12px;padding:13px 14px;margin:8px 0;font:inherit;cursor:pointer;color:inherit}
+.opt:hover:not(:disabled){border-color:var(--pri)}.opt.ok{background:var(--okbg);border-color:var(--ok)}.opt.bad{background:var(--badbg);border-color:var(--bad)}
+.q{font-size:22px;font-weight:600;margin:6px 0 12px;line-height:1.4}.q .blank{display:inline-block;min-width:90px;border-bottom:3px solid var(--pri);color:var(--pri);text-align:center}
+.fb{margin-top:10px;padding:10px 12px;border-radius:10px;background:#f1f5fb;font-size:16px}
+.prog{height:8px;background:var(--line);border-radius:9px;overflow:hidden;margin:6px 0 14px}.prog i{display:block;height:100%;background:var(--pri);transition:width .25s}
+.mt{display:grid;grid-template-columns:1fr 1fr;gap:10px}.mt button{padding:13px 10px;border:2px solid var(--line);border-radius:12px;background:#fff;font:inherit;cursor:pointer;color:inherit;min-height:54px}
+.mt button.sel{border-color:var(--pri);background:var(--pri2)}.mt button.done{background:var(--okbg);border-color:var(--ok);opacity:.55;pointer-events:none}.mt button.wrong{animation:sh .3s;border-color:var(--bad);background:var(--badbg)}
+@keyframes sh{25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
+.mem{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.mc{aspect-ratio:1/.8;perspective:600px;border:0;background:none;padding:0;cursor:pointer}.mc .in{position:relative;width:100%;height:100%;transition:transform .35s;transform-style:preserve-3d}
+.mc.f .in{transform:rotateY(180deg)}.mc .a,.mc .b{position:absolute;inset:0;backface-visibility:hidden;border-radius:12px;display:flex;align-items:center;justify-content:center;text-align:center;padding:6px;font-size:15px;font-weight:600}
+.mc .a{background:var(--pri);color:#fff;font-size:26px}.mc .b{background:#fff;border:2px solid var(--line);transform:rotateY(180deg)}.mc.m .b{background:var(--okbg);border-color:var(--ok)}
+.fc{min-height:230px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;cursor:pointer;gap:6px;user-select:none}
+.fc .w{font-size:30px;font-weight:700}.fc .ipa{color:var(--mut)}.fc .vn{font-size:24px;color:var(--pri);font-weight:600}.fc .ex{color:var(--mut);font-style:italic}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}.chip{background:#fff;border:2px solid var(--line);border-radius:10px;padding:9px 13px;font:inherit;font-size:18px;cursor:pointer;color:inherit}
+.chip:hover:not(:disabled){border-color:var(--pri)}.chip:disabled{opacity:.3}
+.ans{min-height:64px;border:2px dashed var(--line);border-radius:12px;padding:8px;display:flex;flex-wrap:wrap;gap:8px;align-items:flex-start}
+.ans.ok{border-color:var(--ok);background:var(--okbg)}.ans.bad{border-color:var(--bad);background:var(--badbg)}
+.res{text-align:center;padding:10px}.res .big{font-size:52px}.res .st{font-size:44px;letter-spacing:6px;color:var(--amb)}.res .sc{font-size:28px;font-weight:700;margin:4px 0}
+.spk{background:none;border:0;font-size:22px;cursor:pointer;padding:2px 6px}
+.teams{position:fixed;right:10px;bottom:10px;background:#fff;border:2px solid var(--pri);border-radius:14px;padding:8px 10px;box-shadow:0 6px 20px #0003;z-index:9;max-width:92vw}
+.teams .tr{display:flex;align-items:center;gap:6px;margin:4px 0}.teams .tr b{flex:1;min-width:64px}.teams .tr span{font-size:22px;font-weight:700;min-width:36px;text-align:center}
+.teams button{border:0;border-radius:7px;background:var(--pri2);color:var(--pri);font-size:18px;width:34px;height:32px;cursor:pointer}
+.tm{display:flex;gap:6px;align-items:center;margin-bottom:4px;font-size:14px;color:var(--mut)}
+.tm button{width:auto;padding:0 8px;height:26px;font-size:13px}
+@media(max-width:560px){.mem{grid-template-columns:repeat(3,1fr)}.q{font-size:20px}.mt{gap:8px}}
+</style></head><body>
+<header><h1 id="ttl">🎮 Communication English Level 2 · 24 Lesson Games</h1><button id="tbtn">👥 Team mode</button><button id="home" style="display:none">⌂ All lessons</button></header>
+<main id="app"></main>
+<div id="teams" class="teams" style="display:none"></div>
+<script src="/games/communication-english-level-2/app.js"></script></body></html>

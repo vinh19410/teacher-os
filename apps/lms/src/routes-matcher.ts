@@ -209,3 +209,27 @@ export function isValidLmsRootRoute(pathname: string): boolean {
 
 	return matchesDynamicPrefix(normalized, VALID_LMS_DYNAMIC_PREFIXES);
 }
+
+/**
+ * Standalone static HTML pages under `apps/lms/public` served directly from
+ * `ASSETS` (bypassing SPA shells). Maps normalized route paths to their
+ * canonical directory asset path ending with `/`.
+ */
+export const STATIC_PUBLIC_HTML_PAGES: Record<string, string> = {
+	"/games/communication-english-level-2":
+		"/games/communication-english-level-2/",
+	"/games/communication-english-level-2/index.html":
+		"/games/communication-english-level-2/",
+};
+
+/**
+ * Resolves a request pathname to the canonical `ASSETS` path for a
+ * registered standalone static HTML page, or `null` if none matches.
+ */
+export function resolveStaticPublicHtmlPath(pathname: string): string | null {
+	if (isDotFilePath(pathname)) {
+		return null;
+	}
+	const normalized = normalizeRoutePath(pathname);
+	return STATIC_PUBLIC_HTML_PAGES[normalized] ?? null;
+}

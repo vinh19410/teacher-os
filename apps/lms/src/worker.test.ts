@@ -1,3 +1,7 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import vm from "node:vm";
 import { describe, expect, it, vi } from "vitest";
 import {
 	VALID_DYNAMIC_PREFIXES,
@@ -14,6 +18,8 @@ const LMS_SHELL = "<!doctype html><title>LMS Gateway</title>";
 const TEACHER_SHELL = "<!doctype html><title>Teacher Portal</title>";
 const STUDENT_SHELL = "<!doctype html><title>Student Portal</title>";
 const ADMIN_SHELL = "<!doctype html><title>Admin Console</title>";
+const GAME_HTML = "<!DOCTYPE html><title>Communication English Level 2</title>";
+const CURRENT_DIR = path.dirname(fileURLToPath(import.meta.url));
 
 function createMockEnv(
 	assetsHandler?: (req: Request) => Promise<Response>,
@@ -63,6 +69,21 @@ function createMockEnv(
 					return new Response(ADMIN_SHELL, {
 						status: 200,
 						headers: { "Content-Type": "text/html; charset=utf-8" },
+					});
+				}
+				if (pathname === "/games/communication-english-level-2/") {
+					return new Response(req.method === "HEAD" ? null : GAME_HTML, {
+						status: 200,
+						headers: {
+							"Content-Type": "text/html; charset=utf-8",
+							ETag: '"game-1"',
+						},
+					});
+				}
+				if (pathname === "/games/communication-english-level-2/app.js") {
+					return new Response("const D=[];", {
+						status: 200,
+						headers: { "Content-Type": "text/javascript; charset=utf-8" },
 					});
 				}
 				if (pathname === "/sw.js") {
@@ -726,6 +747,133 @@ describe("apps/lms worker fetch handler", () => {
 		} finally {
 			vi.unstubAllGlobals();
 		}
+	});
+
+	it("serves standalone static game HTML and external JS with strict CSP and blocks traversal", async () => {
+		const env = createMockEnv();
+		const paths = [
+			"/games/communication-english-level-2",
+			"/games/communication-english-level-2/",
+			"/games/communication-english-level-2/index.html",
+		];
+
+		for (const p of paths) {
+			for (const accept of ["text/html", "*/*"]) {
+				const res = await handleLmsRequest(
+					new Request(`https://lms.msmy.io.vn${p}`, {
+						headers: { Accept: accept, "If-None-Match": '"game-1"' },
+					}),
+					env,
+				);
+				expect(res.status, `${p} (${accept})`).toBe(200);
+				expect(res.headers.get("content-type"), p).toContain("text/html");
+				expect(res.headers.get("x-frame-options"), p).toBe("DENY");
+				expect(res.headers.get("content-security-policy"), p).toContain(
+					"script-src 'self'",
+				);
+				expect(await res.text(), p).toBe(GAME_HTML);
+			}
+
+			const headRes = await handleLmsRequest(
+				new Request(`https://lms.msmy.io.vn${p}`, {
+					method: "HEAD",
+					headers: { "If-None-Match": '"game-1"' },
+				}),
+				env,
+			);
+			expect(headRes.status, `HEAD ${p}`).toBe(200);
+			expect(headRes.headers.get("content-type"), `HEAD ${p}`).toContain(
+				"text/html",
+			);
+			expect(headRes.body, `HEAD ${p}`).toBeNull();
+		}
+
+		const postRes = await handleLmsRequest(
+			new Request(
+				"https://lms.msmy.io.vn/games/communication-english-level-2",
+				{ method: "POST", headers: { Accept: "text/html" } },
+			),
+			env,
+		);
+		expect(postRes.status).toBe(404);
+		expect(postRes.headers.get("content-type")).toContain("text/plain");
+
+		const jsRes = await handleLmsRequest(
+			new Request(
+				"https://lms.msmy.io.vn/games/communication-english-level-2/app.js",
+			),
+			env,
+		);
+		expect(jsRes.status).toBe(200);
+		expect(jsRes.headers.get("x-content-type-options")).toBe("nosniff");
+		expect(jsRes.headers.get("cache-control") ?? "").not.toContain("immutable");
+
+		const unknownHtml = await handleLmsRequest(
+			new Request("https://lms.msmy.io.vn/games/does-not-exist", {
+				headers: { Accept: "text/html" },
+			}),
+			env,
+		);
+		expect(unknownHtml.status).toBe(404);
+		expect(await unknownHtml.text()).toBe(LMS_SHELL);
+
+		const unknownPlain = await handleLmsRequest(
+			new Request("https://lms.msmy.io.vn/games/does-not-exist"),
+			env,
+		);
+		expect(unknownPlain.status).toBe(404);
+		expect(unknownPlain.headers.get("content-type")).toContain("text/plain");
+
+		const assetsFetch = env.ASSETS?.fetch as
+			| ReturnType<typeof vi.fn>
+			| undefined;
+		expect(assetsFetch).toBeDefined();
+		const fetchCallsBeforeTraversal = assetsFetch?.mock.calls.length ?? 0;
+		const traversal = await handleLmsRequest(
+			new Request(
+				"https://lms.msmy.io.vn/games/communication-english-level-2/..%2F.env",
+				{ headers: { Accept: "text/html" } },
+			),
+			env,
+		);
+		expect(traversal.status).toBe(404);
+		expect(traversal.headers.get("content-type")).toContain("text/plain");
+		expect(assetsFetch).toHaveBeenCalledTimes(fetchCallsBeforeTraversal);
+	});
+
+	it("keeps Communication English Level 2 static files CSP-safe and syntactically valid with all 22 lessons", () => {
+		const gameDir = path.resolve(
+			CURRENT_DIR,
+			"../public/games/communication-english-level-2",
+		);
+		const html = readFileSync(path.join(gameDir, "index.html"), "utf8");
+		const appJs = readFileSync(path.join(gameDir, "app.js"), "utf8");
+
+		expect(html).toContain(
+			'<script src="/games/communication-english-level-2/app.js"></script>',
+		);
+		const scriptMatches = [
+			...html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi),
+		];
+		expect(scriptMatches).toHaveLength(1);
+		expect(scriptMatches[0]?.[1].trim()).toBe("");
+		expect(html).not.toMatch(/\son[a-z]+\s*=/i);
+
+		expect(() => new vm.Script(appJs, { filename: "app.js" })).not.toThrow();
+
+		const match = appJs.match(/^const D=(\[[\s\S]*?\]);/m);
+		expect(match).not.toBeNull();
+		const lessons = JSON.parse(match?.[1] ?? "[]") as Array<{
+			n: number;
+			t: string;
+			i: unknown[];
+		}>;
+		expect(lessons.map((l) => l.n)).toEqual([
+			1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
+			23,
+		]);
+		expect(appJs).toContain("TOPIC12");
+		expect(appJs).toContain("TOPIC24");
 	});
 
 	it("keeps VALID_TEACHER_EXACT_ROUTES and dynamic prefixes in sync with apps/web/src/routes-matcher.ts", () => {
