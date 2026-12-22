@@ -36,6 +36,11 @@ import {
 import { createFakeZoom } from "server/lib/zoom/fake-zoom-client";
 import { runRecordingSyncCron } from "server/lib/zoom/session-zoom-service";
 import { getSessionUser } from "server/session";
+import { ZOOM_ERROR_CODES } from "../../../packages/api/src/contracts";
+import {
+	ZoomIntegrationError,
+	type ZoomLiveMeetingSummary,
+} from "../../server/src/lib/zoom/zoom-client";
 import { createFakeSepay } from "./fake-sepay";
 import { createFsMediaStore } from "./fs-media-store";
 import { createFsRecordingStore } from "./fs-recording-store";
@@ -699,6 +704,99 @@ app.post("/__e2e/zoom-recording", async (c) => {
 		);
 	}
 	return c.json({ ok: true, ...(ready !== undefined ? { ready } : {}) });
+});
+
+function parseZoomLiveFakeError(raw: unknown): Error | null | "invalid" {
+	if (raw === null || raw === "") {
+		return null;
+	}
+	if (raw === "scope_missing") {
+		return new ZoomIntegrationError(
+			ZOOM_ERROR_CODES.API_ERROR,
+			"Missing scope",
+			502,
+			{ upstreamStatus: 400, zoomCode: 4711, isScopeMissing: true },
+		);
+	}
+	if (typeof raw === "string") {
+		return new ZoomIntegrationError(ZOOM_ERROR_CODES.API_ERROR, raw, 502);
+	}
+	return "invalid";
+}
+
+app.get("/__e2e/zoom-live", (c) => {
+	if (!isLoopbackRequest(c)) {
+		return c.json({ error: "forbidden" }, 403);
+	}
+	return c.json({
+		ok: true,
+		liveMeetings: fakeZoom.getLiveMeetings(),
+		calls: fakeZoom.calls.map((call) => ({ ...call })),
+	});
+});
+
+app.post("/__e2e/zoom-live", async (c) => {
+	if (!isLoopbackRequest(c)) {
+		return c.json({ error: "forbidden" }, 403);
+	}
+	const raw: unknown = await c.req.json().catch(() => null);
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+		return c.json({ error: "invalid-body" }, 400);
+	}
+	const rec = raw as Record<string, unknown>;
+	if ("meetings" in rec && rec.meetings !== undefined) {
+		if (!Array.isArray(rec.meetings)) {
+			return c.json({ error: "invalid-meetings" }, 400);
+		}
+		const normalized: ZoomLiveMeetingSummary[] = [];
+		for (const entry of rec.meetings) {
+			if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+				return c.json({ error: "invalid-meetings" }, 400);
+			}
+			const item = entry as Record<string, unknown>;
+			if (
+				typeof item.meetingId !== "string" ||
+				item.meetingId.trim().length === 0
+			) {
+				return c.json({ error: "invalid-meetings" }, 400);
+			}
+			normalized.push({
+				meetingId: item.meetingId.trim(),
+				...(typeof item.uuid === "string" && item.uuid.trim()
+					? { uuid: item.uuid.trim() }
+					: {}),
+				...(typeof item.topic === "string" && item.topic.trim()
+					? { topic: item.topic.trim() }
+					: {}),
+				...(typeof item.startTime === "string" && item.startTime.trim()
+					? { startTime: item.startTime.trim() }
+					: {}),
+			});
+		}
+		fakeZoom.setLiveMeetings(normalized);
+	}
+	if ("listLiveError" in rec && rec.listLiveError !== undefined) {
+		const parsed = parseZoomLiveFakeError(rec.listLiveError);
+		if (parsed === "invalid") {
+			return c.json({ error: "invalid-list-live-error" }, 400);
+		}
+		fakeZoom.setListLiveError(parsed);
+	}
+	if ("endMeetingError" in rec && rec.endMeetingError !== undefined) {
+		const parsed = parseZoomLiveFakeError(rec.endMeetingError);
+		if (parsed === "invalid") {
+			return c.json({ error: "invalid-end-meeting-error" }, 400);
+		}
+		fakeZoom.setEndMeetingError(parsed);
+	}
+	if (rec.resetCalls === true) {
+		fakeZoom.calls.length = 0;
+	}
+	return c.json({
+		ok: true,
+		liveMeetings: fakeZoom.getLiveMeetings(),
+		callsCount: fakeZoom.calls.length,
+	});
 });
 
 app.post("/__e2e/run-recording-cron", async (c) => {

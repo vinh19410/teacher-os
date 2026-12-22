@@ -1,8 +1,10 @@
 import { mkdirSync } from "node:fs";
-import { resolve } from "node:path";
+import { dirname, isAbsolute, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { expect, type Page, test } from "@playwright/test";
 import {
 	addDaysISO,
+	expectNoHorizontalOverflow,
 	seedStudent,
 	signUpViaApi,
 	verifyStudentEmailFromMailLog,
@@ -17,12 +19,32 @@ import {
 } from "./origins";
 
 const CAPTURE_POT = process.env.E2E_CAPTURE_POT === "1";
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+const RAW_POT_DIR = process.env.CAPTURE_POT_DIR?.trim() ?? "";
+const CAPTURE_POT_DIR = RAW_POT_DIR
+	? isAbsolute(RAW_POT_DIR)
+		? RAW_POT_DIR
+		: resolve(REPO_ROOT, RAW_POT_DIR)
+	: "";
 const VIEWPORTS = [
 	{ name: "desktop", width: 1440, height: 900 },
 	{ name: "tablet", width: 768, height: 1024 },
 	{ name: "mobile", width: 375, height: 812 },
 ] as const;
 const REPORT_DIR = resolve(process.cwd(), "../../plans/reports");
+
+interface E2eZoomLiveMeeting {
+	meetingId: string;
+	uuid?: string;
+	topic?: string;
+	startTime?: string;
+}
+
+interface E2eZoomCall {
+	method: string;
+	meetingId?: string;
+	downloadUrl?: string;
+}
 
 async function resetE2eRecordingState(page: Page): Promise<void> {
 	await page.request
@@ -39,6 +61,86 @@ async function resetE2eRecordingState(page: Page): Promise<void> {
 			},
 		})
 		.catch(() => {});
+	await page.request
+		.post(`${API_ORIGIN}/__e2e/zoom-live`, {
+			data: {
+				meetings: [],
+				listLiveError: null,
+				endMeetingError: null,
+				resetCalls: true,
+			},
+		})
+		.catch(() => {});
+}
+
+async function setE2eZoomLive(
+	page: Page,
+	payload: {
+		meetings?: E2eZoomLiveMeeting[];
+		listLiveError?: string | null;
+		endMeetingError?: string | null;
+		resetCalls?: boolean;
+	},
+): Promise<void> {
+	const res = await page.request.post(`${API_ORIGIN}/__e2e/zoom-live`, {
+		data: payload,
+	});
+	expect(res.status()).toBe(200);
+}
+
+async function getE2eZoomLive(page: Page): Promise<{
+	ok: true;
+	liveMeetings: E2eZoomLiveMeeting[];
+	calls: E2eZoomCall[];
+}> {
+	const res = await page.request.get(`${API_ORIGIN}/__e2e/zoom-live`);
+	expect(res.status()).toBe(200);
+	return (await res.json()) as {
+		ok: true;
+		liveMeetings: E2eZoomLiveMeeting[];
+		calls: E2eZoomCall[];
+	};
+}
+
+async function verifyViewportsAndCapturePot(
+	page: Page,
+	prefix: string,
+): Promise<void> {
+	if (CAPTURE_POT_DIR) {
+		mkdirSync(CAPTURE_POT_DIR, { recursive: true });
+	}
+	for (const vp of VIEWPORTS) {
+		await page.setViewportSize({ width: vp.width, height: vp.height });
+		await assertNoHorizontalOverflow(page);
+		await expectNoHorizontalOverflow(page, `${prefix}-${vp.name}`);
+		if (CAPTURE_POT_DIR) {
+			await page.screenshot({
+				path: resolve(CAPTURE_POT_DIR, `${prefix}-${vp.name}.png`),
+				animations: "disabled",
+			});
+		}
+	}
+	await page.setViewportSize({ width: 1440, height: 900 });
+	try {
+		await page.evaluate(() => {
+			document.documentElement.classList.add("dark");
+		});
+		await assertNoHorizontalOverflow(page);
+		await expectNoHorizontalOverflow(page, `${prefix}-desktop-dark`);
+		if (CAPTURE_POT_DIR) {
+			await page.screenshot({
+				path: resolve(CAPTURE_POT_DIR, `${prefix}-desktop-dark.png`),
+				animations: "disabled",
+			});
+		}
+	} finally {
+		await page
+			.evaluate(() => {
+				document.documentElement.classList.remove("dark");
+			})
+			.catch(() => {});
+		await page.setViewportSize({ width: 1440, height: 900 }).catch(() => {});
+	}
 }
 
 async function signUpStudentOnPortal(
@@ -83,6 +185,10 @@ test.describe("Zoom meeting & R2 recording per session", () => {
 	test.setTimeout(120_000);
 
 	test.beforeEach(async ({ page }) => {
+		await resetE2eRecordingState(page);
+	});
+
+	test.afterEach(async ({ page }) => {
 		await resetE2eRecordingState(page);
 	});
 
@@ -873,6 +979,486 @@ test.describe("Zoom meeting & R2 recording per session", () => {
 				{ headers: { Range: "bytes=0-31" } },
 			);
 			expect(decoyStillLiveRes.status()).toBe(206);
+		} finally {
+			await resetE2eRecordingState(page);
+		}
+	});
+});
+
+test.describe("Manual Zoom reset & session Zoom recreate", () => {
+	test.setTimeout(120_000);
+
+	test.beforeEach(async ({ page }) => {
+		await resetE2eRecordingState(page);
+	});
+
+	test.afterEach(async ({ page }) => {
+		await resetE2eRecordingState(page);
+	});
+
+	test("Topbar Zoom nhanh đóng 2 phòng đang chạy, tạo link mới, sao chép và fallback khi clipboard bị chặn", async ({
+		page,
+	}) => {
+		const token = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await signUpViaApi(page, {
+			name: "Cô Lan Quick Zoom",
+			email: `gv.zoom.quick.${token}@test.local`,
+		});
+		await page
+			.context()
+			.grantPermissions(["clipboard-read", "clipboard-write"], {
+				origin: LMS_ORIGIN,
+			});
+
+		try {
+			await setE2eZoomLive(page, {
+				meetings: [
+					{ meetingId: "810000001", topic: "IELTS Speaking 1-1" },
+					{ meetingId: "810000002", topic: "IELTS Writing 6.5" },
+				],
+				listLiveError: null,
+				endMeetingError: null,
+				resetCalls: true,
+			});
+
+			await page.getByTestId("topbar-quick-zoom-btn").click();
+			const dialog = page.getByRole("dialog");
+			await expect(dialog).toBeVisible();
+			await expect(
+				dialog.getByRole("heading", { name: "Tạo phòng Zoom nhanh" }),
+			).toBeVisible();
+			await expect(
+				dialog.getByText(/kết thúc ngay toàn bộ phòng Zoom đang diễn ra/i),
+			).toBeVisible();
+
+			await verifyViewportsAndCapturePot(page, "manual-zoom-topbar-idle");
+
+			await page
+				.getByTestId("quick-zoom-topic-input")
+				.fill("IELTS Speaking Khẩn Cấp");
+			await page.getByTestId("quick-zoom-submit-btn").click();
+
+			const summary = page.getByTestId("quick-zoom-result-summary");
+			await expect(summary).toBeVisible();
+			await expect(summary).toContainText(
+				"Đã đóng 2 phòng đang chạy · Đã sao chép link",
+			);
+			await expect(summary).toContainText("IELTS Speaking Khẩn Cấp");
+
+			const joinUrlInput = page.getByTestId("quick-zoom-join-url");
+			const joinUrl = await joinUrlInput.inputValue();
+			expect(joinUrl).toMatch(/^https:\/\/zoom\.us\/j\/\d+$/);
+
+			const openLink = page.getByTestId("quick-zoom-open-link");
+			await expect(openLink).toHaveAttribute("href", joinUrl);
+			await expect(openLink).toHaveAttribute("target", "_blank");
+			await expect(openLink).toHaveAttribute("rel", "noopener noreferrer");
+
+			const clipboardText = await page.evaluate(() =>
+				navigator.clipboard.readText(),
+			);
+			expect(clipboardText).toBe(joinUrl);
+
+			const liveAfter = await getE2eZoomLive(page);
+			expect(liveAfter.liveMeetings).toEqual([]);
+			const deleteCalls = liveAfter.calls.filter((c) => c.method === "delete");
+			expect(deleteCalls).toHaveLength(0);
+			const endIds = liveAfter.calls
+				.filter((c) => c.method === "end")
+				.map((c) => c.meetingId)
+				.sort();
+			expect(endIds).toEqual(["810000001", "810000002"]);
+			const createIndices = liveAfter.calls
+				.map((c, idx) => (c.method === "create" ? idx : -1))
+				.filter((idx) => idx >= 0);
+			expect(createIndices).toHaveLength(1);
+			const lastEndIdx = liveAfter.calls.reduce(
+				(max, c, idx) => (c.method === "end" ? idx : max),
+				-1,
+			);
+			expect(lastEndIdx).toBeGreaterThanOrEqual(0);
+			expect(createIndices[0]).toBeGreaterThan(lastEndIdx);
+
+			await verifyViewportsAndCapturePot(page, "manual-zoom-topbar-success");
+
+			await page.getByTestId("quick-zoom-copy-btn").click();
+			await expect(page.getByTestId("quick-zoom-copy-btn")).toContainText(
+				"Đã sao chép",
+			);
+
+			// Clipboard-blocked fallback (giả lập Safari/iOS chặn writeText sau async fetch)
+			await page.getByTestId("quick-zoom-create-another-btn").click();
+			await expect(page.getByTestId("quick-zoom-topic-input")).toBeVisible();
+			await expect(page.getByTestId("quick-zoom-topic-input")).toHaveValue("");
+
+			await setE2eZoomLive(page, {
+				meetings: [{ meetingId: "810000003", topic: "Phòng cũ còn chạy" }],
+				listLiveError: null,
+				endMeetingError: null,
+				resetCalls: true,
+			});
+
+			await page.evaluate(() => {
+				const win = window as unknown as {
+					__e2eClipboardAttempts?: number;
+					__e2eCopiedText?: string;
+				};
+				win.__e2eClipboardAttempts = 0;
+				win.__e2eCopiedText = "";
+				Object.defineProperty(navigator, "clipboard", {
+					configurable: true,
+					value: {
+						writeText: async (text: string) => {
+							win.__e2eClipboardAttempts =
+								(win.__e2eClipboardAttempts ?? 0) + 1;
+							if (win.__e2eClipboardAttempts === 1) {
+								throw new DOMException(
+									"Write permission denied",
+									"NotAllowedError",
+								);
+							}
+							win.__e2eCopiedText = text;
+						},
+						readText: async () => win.__e2eCopiedText ?? "",
+					},
+				});
+			});
+
+			await page.getByTestId("quick-zoom-submit-btn").click();
+
+			await expect(page.getByTestId("quick-zoom-error-banner")).toHaveCount(0);
+			await expect(page.locator("[data-sonner-toast]")).toHaveCount(0);
+			await expect(page.getByTestId("quick-zoom-result-summary")).toContainText(
+				"Đã đóng 1 phòng đang chạy · Đã tạo phòng mới",
+			);
+			await expect(page.getByTestId("quick-zoom-result-summary")).toContainText(
+				"Phòng học Zoom thủ công —",
+			);
+
+			const fallbackBanner = page.getByTestId("quick-zoom-clipboard-fallback");
+			await expect(fallbackBanner).toBeVisible();
+			await expect(fallbackBanner).toContainText(
+				"Trình duyệt chặn tự động sao chép",
+			);
+
+			const fallbackCopyBtn = page.getByTestId("quick-zoom-copy-btn");
+			await expect(fallbackCopyBtn).toContainText("Sao chép link");
+			await expect(fallbackCopyBtn).toBeFocused();
+
+			await verifyViewportsAndCapturePot(
+				page,
+				"manual-zoom-topbar-clipboard-fallback",
+			);
+
+			const fallbackJoinUrl = await page
+				.getByTestId("quick-zoom-join-url")
+				.inputValue();
+			expect(fallbackJoinUrl).toMatch(/^https:\/\/zoom\.us\/j\/\d+$/);
+
+			await fallbackCopyBtn.click();
+			await expect(
+				page.getByTestId("quick-zoom-clipboard-fallback"),
+			).toHaveCount(0);
+			await expect(fallbackCopyBtn).toContainText("Đã sao chép");
+			await expect(page.getByTestId("quick-zoom-result-summary")).toContainText(
+				"Đã sao chép link",
+			);
+			const copiedByFallback = await page.evaluate(
+				() =>
+					(window as unknown as { __e2eCopiedText?: string }).__e2eCopiedText ??
+					"",
+			);
+			expect(copiedByFallback).toBe(fallbackJoinUrl);
+		} finally {
+			await resetE2eRecordingState(page);
+		}
+	});
+
+	test("SessionZoomPanel tạo lại Zoom theo buổi với inline confirm, không lồng dialog và đồng bộ Student Portal", async ({
+		page,
+		browser,
+	}) => {
+		const token = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+		const todayISO = vietnamTodayISO();
+		const sessionDate = addDaysISO(todayISO, 1);
+		const yesterdayISO = addDaysISO(todayISO, -1);
+
+		await page.setViewportSize({ width: 1440, height: 900 });
+		const teacherEmail = await signUpViaApi(page, {
+			name: "Cô Lan Reset Session",
+			email: `gv.zoom.reset.${token}@test.local`,
+		});
+		await page
+			.context()
+			.grantPermissions(["clipboard-read", "clipboard-write"], {
+				origin: LMS_ORIGIN,
+			});
+
+		const studentEmail = `hv.zoom.reset.${token}@test.local`;
+		const stu = await seedStudent({
+			teacherEmail,
+			name: "Học Viên Hoàng Nam",
+			email: studentEmail,
+			onboarded: true,
+		});
+
+		const clsRes = await page.request.post(`${API_ORIGIN}/api/classes`, {
+			headers: { origin: WEB_ORIGIN, "content-type": "application/json" },
+			data: {
+				name: `IELTS Speaking Reset (${token})`,
+				skills: ["Speaking"],
+				mode: "Online",
+				schedulingMode: "manual",
+				schedule: { days: [0], start: "19:00", end: "20:30" },
+				startDate: yesterdayISO,
+			},
+		});
+		expect(clsRes.status()).toBe(201);
+		const { id: classId } = (await clsRes.json()) as { id: string };
+
+		const enrRes = await page.request.post(
+			`${API_ORIGIN}/api/classes/${classId}/enroll`,
+			{
+				headers: { origin: WEB_ORIGIN, "content-type": "application/json" },
+				data: { studentId: stu.id, activateNow: true },
+			},
+		);
+		expect(enrRes.status()).toBe(201);
+
+		const sessionRes = await page.request.post(
+			`${API_ORIGIN}/api/classes/${classId}/sessions`,
+			{
+				headers: { origin: WEB_ORIGIN, "content-type": "application/json" },
+				data: {
+					date: sessionDate,
+					time: "19:00",
+					dur: 90,
+					topic: "Speaking Reset E2E",
+					zoom: "",
+				},
+			},
+		);
+		expect(sessionRes.status()).toBe(201);
+
+		try {
+			await page.goto(`/teacher/classes/${classId}`);
+			await page.getByRole("button", { name: "Điều chỉnh" }).first().click();
+			const dialog = page.getByRole("dialog");
+			await expect(dialog).toBeVisible();
+			const zoomUrlText = dialog.getByText(/^https:\/\/zoom\.us\/j\/\d+$/);
+			await expect(zoomUrlText).toBeVisible();
+			const oldJoinUrl = ((await zoomUrlText.textContent()) ?? "").trim();
+			expect(oldJoinUrl).toMatch(/^https:\/\/zoom\.us\/j\/\d+$/);
+			const oldMeetingId = oldJoinUrl.split("/").pop() ?? "";
+			expect(oldMeetingId.length).toBeGreaterThan(0);
+
+			await setE2eZoomLive(page, {
+				meetings: [
+					{ meetingId: "820000001", topic: "Phòng lớp trước bị treo" },
+				],
+				listLiveError: null,
+				endMeetingError: null,
+				resetCalls: true,
+			});
+
+			const resetBtn = dialog.getByTestId("session-zoom-reset-btn");
+			await expect(resetBtn).toBeVisible();
+			await expect(resetBtn).toContainText("Tạo lại Zoom");
+			await resetBtn.click();
+
+			const confirmBar = dialog.getByTestId("session-zoom-reset-confirm");
+			await expect(confirmBar).toBeVisible();
+			await expect(page.getByRole("dialog")).toHaveCount(1);
+			await expect(
+				dialog.getByTestId("session-zoom-reset-cancel-btn"),
+			).toBeFocused();
+
+			await verifyViewportsAndCapturePot(page, "manual-zoom-session-confirm");
+
+			// Escape chỉ đóng inline bar, không đóng modal cha và trả focus về nút trigger
+			await page.keyboard.press("Escape");
+			await expect(confirmBar).toHaveCount(0);
+			await expect(dialog).toBeVisible();
+			await expect(resetBtn).toBeFocused();
+
+			// Mở lại và xác nhận tạo lại Zoom
+			await resetBtn.click();
+			await expect(confirmBar).toBeVisible();
+			await dialog.getByTestId("session-zoom-reset-confirm-btn").click();
+			await expect(confirmBar).toHaveCount(0);
+
+			const resetToast = page
+				.locator("[data-sonner-toast]")
+				.filter({
+					hasText:
+						"Đã đóng 1 phòng đang chạy, tạo lại Zoom và sao chép link mới.",
+				})
+				.last();
+			await expect(resetToast).toBeVisible();
+
+			await expect
+				.poll(async () => ((await zoomUrlText.textContent()) ?? "").trim(), {
+					timeout: 15_000,
+				})
+				.not.toBe(oldJoinUrl);
+			const newJoinUrl = ((await zoomUrlText.textContent()) ?? "").trim();
+			expect(newJoinUrl).toMatch(/^https:\/\/zoom\.us\/j\/\d+$/);
+			expect(newJoinUrl).not.toBe(oldJoinUrl);
+
+			const openZoomLink = dialog.getByRole("link", { name: /Mở Zoom/i });
+			await expect(openZoomLink).toHaveAttribute("href", newJoinUrl);
+			await expect(openZoomLink).toHaveAttribute("target", "_blank");
+			await expect(openZoomLink).toHaveAttribute("rel", "noopener noreferrer");
+
+			const copiedText = await page.evaluate(() =>
+				navigator.clipboard.readText(),
+			);
+			expect(copiedText).toBe(newJoinUrl);
+
+			await verifyViewportsAndCapturePot(
+				page,
+				"manual-zoom-session-after-reset",
+			);
+
+			const liveAfter = await getE2eZoomLive(page);
+			expect(liveAfter.liveMeetings).toEqual([]);
+			expect(liveAfter.calls.filter((c) => c.method === "delete")).toHaveLength(
+				0,
+			);
+			const endIds = liveAfter.calls
+				.filter((c) => c.method === "end")
+				.map((c) => c.meetingId);
+			expect(endIds).toContain("820000001");
+			expect(endIds).toContain(oldMeetingId);
+			const createIndices = liveAfter.calls
+				.map((c, idx) => (c.method === "create" ? idx : -1))
+				.filter((idx) => idx >= 0);
+			expect(createIndices).toHaveLength(1);
+			const lastEndIdx = liveAfter.calls.reduce(
+				(max, c, idx) => (c.method === "end" ? idx : max),
+				-1,
+			);
+			expect(lastEndIdx).toBeGreaterThanOrEqual(0);
+			expect(createIndices[0]).toBeGreaterThan(lastEndIdx);
+
+			// Đồng bộ Student Portal: học viên nhận đúng newJoinUrl trong khung giờ học
+			const studentCtx = await browser.newContext();
+			await studentCtx.route("https://zoom.us/**", (route) =>
+				route.fulfill({
+					status: 200,
+					contentType: "text/html",
+					body: "<html><body>Zoom Meeting Stub</body></html>",
+				}),
+			);
+			const studentPage = await studentCtx.newPage();
+			try {
+				await signUpStudentOnPortal(studentPage, {
+					name: "Học Viên Hoàng Nam",
+					email: studentEmail,
+				});
+
+				const detailRes = await studentPage.request.get(
+					`${API_ORIGIN}/api/student/classes/${classId}`,
+					{ headers: { origin: STUDENT_ORIGIN } },
+				);
+				expect(detailRes.status()).toBe(200);
+				const detailRaw = await detailRes.text();
+				expect(detailRaw).not.toContain(oldJoinUrl);
+				expect(detailRaw).not.toContain(newJoinUrl);
+
+				await studentPage.goto(`${STUDENT_BASE_URL}/classes/${classId}`);
+				const joinBtn = studentPage
+					.getByRole("button", { name: /Vào lớp \(Zoom\)/i })
+					.first();
+				await expect(joinBtn).toBeVisible();
+
+				await setE2eClock(page, `${sessionDate}T18:45:00+07:00`);
+
+				const joinApiRes = await studentPage.request.get(
+					`${API_ORIGIN}/api/student/classes/${classId}/sessions/${sessionDate}/zoom-join`,
+					{ headers: { origin: STUDENT_ORIGIN } },
+				);
+				expect(joinApiRes.status()).toBe(200);
+				const joinApiJson = (await joinApiRes.json()) as { joinUrl: string };
+				expect(joinApiJson.joinUrl).toBe(newJoinUrl);
+
+				await joinBtn.scrollIntoViewIfNeeded();
+				const [popup] = await Promise.all([
+					studentPage.waitForEvent("popup"),
+					joinBtn.click(),
+				]);
+				await expect(popup).toHaveURL(newJoinUrl);
+				await popup.close();
+			} finally {
+				await studentCtx.close();
+			}
+		} finally {
+			await resetE2eRecordingState(page);
+		}
+	});
+
+	test("thiếu Zoom OAuth scope (4711) vẫn tạo phòng mới thành công và hiển thị đủ 2 scope cần bật", async ({
+		page,
+	}) => {
+		const token = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+		await page.setViewportSize({ width: 1440, height: 900 });
+		await signUpViaApi(page, {
+			name: "Cô Lan Scope Warning",
+			email: `gv.zoom.scope.${token}@test.local`,
+		});
+		await page
+			.context()
+			.grantPermissions(["clipboard-read", "clipboard-write"], {
+				origin: LMS_ORIGIN,
+			});
+
+		try {
+			await setE2eZoomLive(page, {
+				meetings: [],
+				listLiveError: "scope_missing",
+				endMeetingError: null,
+				resetCalls: true,
+			});
+
+			await page.getByTestId("topbar-quick-zoom-btn").click();
+			await page.getByTestId("quick-zoom-submit-btn").click();
+
+			const summary = page.getByTestId("quick-zoom-result-summary");
+			await expect(summary).toBeVisible();
+			await expect(summary).toContainText(
+				"Đã tạo phòng mới · Đã sao chép link",
+			);
+
+			const joinUrl = await page
+				.getByTestId("quick-zoom-join-url")
+				.inputValue();
+			expect(joinUrl).toMatch(/^https:\/\/zoom\.us\/j\/\d+$/);
+
+			const openLink = page.getByTestId("quick-zoom-open-link");
+			await expect(openLink).toHaveAttribute("target", "_blank");
+			await expect(openLink).toHaveAttribute("rel", "noopener noreferrer");
+
+			const warningBanner = page.getByTestId("quick-zoom-warning-banner");
+			await expect(warningBanner).toBeVisible();
+			await expect(warningBanner).toContainText(
+				"meeting:read:list_meetings:admin",
+			);
+			await expect(warningBanner).toContainText("meeting:update:status:admin");
+
+			const liveAfter = await getE2eZoomLive(page);
+			expect(liveAfter.calls.some((c) => c.method === "listLive")).toBe(true);
+			expect(liveAfter.calls.filter((c) => c.method === "create")).toHaveLength(
+				1,
+			);
+			expect(liveAfter.calls.filter((c) => c.method === "delete")).toHaveLength(
+				0,
+			);
+
+			await verifyViewportsAndCapturePot(
+				page,
+				"manual-zoom-topbar-scope-warning",
+			);
 		} finally {
 			await resetE2eRecordingState(page);
 		}
