@@ -7,6 +7,7 @@ import {
 	MATERIAL_URL_MAX,
 } from "@teacher-os/api/material-contracts";
 import {
+	Check,
 	Library,
 	Link2,
 	Loader2,
@@ -17,6 +18,7 @@ import {
 } from "lucide-react";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { toast } from "sonner";
+import { useClassMaterialCopyLink } from "@/components/class-detail/use-class-material-copy-link";
 import { UPLOAD_HELP } from "@/components/materials/material-dialogs";
 import {
 	MaterialItem,
@@ -52,6 +54,7 @@ import {
 	uploadClassMaterial,
 	useCanWriteMaterials,
 } from "@/lib/repos/materials";
+import { buildStudentClassMaterialUrl } from "@/lib/student-portal-url";
 
 function ClassMaterialLinkDialog({
 	classId,
@@ -195,6 +198,7 @@ function ClassMaterialLinkDialog({
 export function ClassSharedMaterialsTab({ classId }: { classId: string }) {
 	const queryClient = useQueryClient();
 	const canWrite = useCanWriteMaterials();
+	const copyLink = useClassMaterialCopyLink(classId);
 	const [pickerOpen, setPickerOpen] = useState(false);
 	const [linkModalOpen, setLinkModalOpen] = useState(false);
 	const [error, setError] = useState<string | null>(null);
@@ -252,6 +256,24 @@ export function ClassSharedMaterialsTab({ classId }: { classId: string }) {
 	const items = itemsQuery.data ?? [];
 	const attachedIds = new Set(items.map((m) => m.id));
 
+	useEffect(() => {
+		if (
+			itemsQuery.isSuccess &&
+			copyLink.copiedTarget?.classId === classId &&
+			!(itemsQuery.data ?? []).some(
+				(m) => m.id === copyLink.copiedTarget?.materialId,
+			)
+		) {
+			copyLink.clearCopyFeedback();
+		}
+	}, [
+		itemsQuery.isSuccess,
+		itemsQuery.data,
+		classId,
+		copyLink.copiedTarget,
+		copyLink.clearCopyFeedback,
+	]);
+
 	const handleMutationError = async (
 		err: unknown,
 		setTargetError: (msg: string | null) => void,
@@ -283,7 +305,10 @@ export function ClassSharedMaterialsTab({ classId }: { classId: string }) {
 		mutationFn: (materialId: string) =>
 			detachClassMaterial(classId, materialId),
 		onMutate: () => setError(null),
-		onSuccess: () => onWriteSuccess("Đã gỡ tài liệu khỏi lớp."),
+		onSuccess: (_data, materialId) => {
+			copyLink.clearIfMatches(classId, materialId);
+			return onWriteSuccess("Đã gỡ tài liệu khỏi lớp.");
+		},
 		onError: (err) => handleMutationError(err, setError),
 	});
 
@@ -449,6 +474,13 @@ export function ClassSharedMaterialsTab({ classId }: { classId: string }) {
 							const isThisPinPending =
 								togglePin.isPending &&
 								togglePin.variables?.materialId === item.id;
+							const isThisDetachPending =
+								detach.isPending && detach.variables === item.id;
+							const canCopyLink =
+								buildStudentClassMaterialUrl(classId, item.id) !== null;
+							const isCopied =
+								copyLink.copiedTarget?.classId === classId &&
+								copyLink.copiedTarget?.materialId === item.id;
 							return (
 								<MaterialItem
 									key={item.id}
@@ -473,6 +505,49 @@ export function ClassSharedMaterialsTab({ classId }: { classId: string }) {
 									actions={
 										<>
 											<MaterialOpenActions item={item} />
+											{canCopyLink && (
+												<Button
+													type="button"
+													variant="ghost"
+													size="sm"
+													data-testid="class-material-copy-link-button"
+													data-material-id={item.id}
+													disabled={isThisDetachPending}
+													className={cn(
+														"focus-visible:shadow-[var(--focus-ring)] focus-visible:ring-0 max-sm:min-h-11 max-sm:min-w-11 max-sm:px-2.5",
+														item.pinned &&
+															"hover:bg-foreground/10 dark:hover:bg-accent/70",
+													)}
+													title={
+														isCopied
+															? "Đã sao chép link"
+															: "Sao chép link gửi học viên"
+													}
+													aria-label={
+														isCopied
+															? `Đã sao chép link ${item.title}`
+															: `Sao chép link ${item.title}`
+													}
+													onClick={() =>
+														void copyLink.copyMaterialLink({
+															id: item.id,
+															title: item.title,
+														})
+													}
+												>
+													{isCopied ? (
+														<Check
+															aria-hidden="true"
+															className="text-success"
+														/>
+													) : (
+														<Link2 aria-hidden="true" />
+													)}
+													<span className="max-sm:sr-only">
+														{isCopied ? "Đã sao chép" : "Sao chép link"}
+													</span>
+												</Button>
+											)}
 											{canWrite && (
 												<>
 													<Button
@@ -593,6 +668,13 @@ export function ClassSharedMaterialsTab({ classId }: { classId: string }) {
 					onClose={() => setLinkModalOpen(false)}
 				/>
 			)}
+			<span
+				data-testid="class-material-copy-live-status"
+				className="sr-only"
+				aria-live="polite"
+			>
+				{copyLink.copyLiveStatus}
+			</span>
 		</Section>
 	);
 }

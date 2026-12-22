@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+	buildStudentClassMaterialUrl,
 	buildStudentClassSessionUrl,
 	buildStudentVocabDeckUrl,
 	buildStudentVocabGroupUrl,
@@ -242,6 +243,85 @@ describe("student-portal-url", () => {
 			expect(
 				buildStudentVocabGroupUrl(invalidGroupId, "https://lms.msmy.io.vn"),
 				`expected groupId ${JSON.stringify(invalidGroupId)} to return null`,
+			).toBeNull();
+		}
+	});
+
+	it("builds /student/classes/<classId>/materials/<materialId> URL for valid IDs and rejects unsafe IDs fail-closed", () => {
+		const validClassId = "3e882caf-21eb-4fa0-9761-4ae08e507471";
+		const validMaterialId = "9f114b70-8a2c-4d5e-b6f7-0123456789ab";
+
+		expect(
+			buildStudentClassMaterialUrl(
+				validClassId,
+				validMaterialId,
+				"https://lms.msmy.io.vn",
+			),
+		).toBe(
+			`https://lms.msmy.io.vn/student/classes/${validClassId}/materials/${validMaterialId}`,
+		);
+		expect(
+			buildStudentClassMaterialUrl(
+				` ${validClassId} `,
+				` ${validMaterialId} `,
+				"https://lms.staging.teacheros.io.vn/",
+			),
+		).toBe(
+			`https://lms.staging.teacheros.io.vn/student/classes/${validClassId}/materials/${validMaterialId}`,
+		);
+		expect(
+			buildStudentClassMaterialUrl(
+				"cls-1+a&b",
+				"mat-2+c&d",
+				"http://localhost:8001",
+			),
+		).toBe(
+			"http://localhost:8001/student/classes/cls-1%2Ba%26b/materials/mat-2%2Bc%26d",
+		);
+		expect(
+			buildStudentClassMaterialUrl(
+				validClassId,
+				validMaterialId,
+				"javascript:alert(1)",
+			),
+		).toBe(
+			`https://lms.msmy.io.vn/student/classes/${validClassId}/materials/${validMaterialId}`,
+		);
+
+		const invalidIds = [
+			"",
+			"   ",
+			"id 1",
+			"id\t1",
+			".",
+			"..",
+			".env",
+			"foo..bar",
+			"a/b",
+			"a\\b",
+			"a?x=1",
+			"a#top",
+			"abc\n",
+			"abc\u0000",
+			"abc\u202Edef",
+			"x".repeat(201),
+		];
+		for (const invalidId of invalidIds) {
+			expect(
+				buildStudentClassMaterialUrl(
+					invalidId,
+					validMaterialId,
+					"https://lms.msmy.io.vn",
+				),
+				`expected classId ${JSON.stringify(invalidId)} to return null`,
+			).toBeNull();
+			expect(
+				buildStudentClassMaterialUrl(
+					validClassId,
+					invalidId,
+					"https://lms.msmy.io.vn",
+				),
+				`expected materialId ${JSON.stringify(invalidId)} to return null`,
 			).toBeNull();
 		}
 	});

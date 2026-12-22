@@ -7,16 +7,32 @@ import { OnboardingWizard } from "@/components/onboarding/onboarding-wizard";
 import { StudentErrorView } from "@/components/overview/student-error-view";
 import { isHttpError } from "@/lib/query-client";
 import { useStudentMe } from "@/lib/repos/student";
+import { resolveStudentInternalNavigation } from "@/lib/validate-return-url";
 
 export const Route = createFileRoute("/_auth/onboarding")({
+	validateSearch: (
+		search: Record<string, unknown>,
+	): { returnUrl?: string } => ({
+		returnUrl:
+			typeof search.returnUrl === "string" ? search.returnUrl : undefined,
+	}),
 	component: StudentOnboardingPage,
 });
 
 export function StudentOnboardingPage() {
 	const navigate = useNavigate();
+	const { returnUrl } = Route.useSearch();
 	const { session } = Route.useRouteContext();
 	const sessionEmail = session?.data?.user?.email;
 	const meQuery = useStudentMe();
+	const target = resolveStudentInternalNavigation(returnUrl, {
+		disallowOnboarding: true,
+	});
+	const navigationTarget = {
+		to: target.to as "/",
+		...(target.search ? { search: target.search as never } : {}),
+		...(target.hash ? { hash: target.hash } : {}),
+	};
 
 	if (meQuery.isLoading) return <Loader />;
 	if (meQuery.error) {
@@ -35,7 +51,7 @@ export function StudentOnboardingPage() {
 		);
 	}
 	if (meQuery.data?.student.onboardingCompletedAt != null) {
-		return <Navigate to="/" />;
+		return <Navigate {...navigationTarget} replace />;
 	}
 	return (
 		<div className="flex min-h-screen flex-col items-center justify-center bg-background p-4 sm:p-6">
@@ -43,7 +59,9 @@ export function StudentOnboardingPage() {
 				<WrongRoleNotice storageKey={WRONG_ROLE_NOTICE_STORAGE_KEY} />
 				<OnboardingWizard
 					key={meQuery.data?.student.id ?? "onboarding-wizard"}
-					onCompleted={() => void navigate({ to: "/" })}
+					onCompleted={() =>
+						void navigate({ ...navigationTarget, replace: true })
+					}
 					initialEntryScore={meQuery.data?.student.entryScore}
 					orgId={meQuery.data?.student.orgId}
 				/>
