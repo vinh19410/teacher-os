@@ -14,7 +14,10 @@ import {
 	CLASS_ERROR_CODES,
 	RECORDING_ERROR_CODES,
 } from "@teacher-os/api/contracts";
-import { canManageClassStatus } from "@teacher-os/auth/role";
+import {
+	canManageClassStatus,
+	canManageZoomMeetings,
+} from "@teacher-os/auth/role";
 import {
 	BackButtonIcon,
 	backButtonVariants,
@@ -347,6 +350,7 @@ function ClassDetailRoute() {
 	const cls = classById(classId);
 	const isPaused = cls?.status === "paused";
 	const canToggleStatus = canManageClassStatus(data.viewer?.role ?? "teacher");
+	const canResetZoom = canManageZoomMeetings(data?.viewer?.role);
 	const classLessonsForClass = useMemo(
 		() => data.lessons.filter((l) => l.classId === classId),
 		[data.lessons, classId],
@@ -806,6 +810,7 @@ function ClassDetailRoute() {
 								absenceShifts={data.absenceShifts}
 								enrollments={data.enrollments}
 								sessionMeetings={data.sessionMeetings}
+								canResetZoom={canResetZoom}
 								classAssignments={classAssignments}
 								onOpenAssignForSession={(dateISO) => {
 									setAssignSessionDate(dateISO);

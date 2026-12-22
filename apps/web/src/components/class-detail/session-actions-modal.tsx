@@ -55,6 +55,7 @@ export interface SessionActionsModalProps {
 	classId?: string;
 	session: ClassSession | null;
 	meeting?: KernelSessionMeetingRow;
+	canResetZoom?: boolean;
 	onRefreshed?: () => Promise<boolean>;
 	studentById: (id: string) => { name: string } | undefined;
 	isPaused?: boolean;
@@ -78,6 +79,7 @@ export function SessionActionsModal({
 	classId,
 	session,
 	meeting,
+	canResetZoom = false,
 	onRefreshed,
 	studentById,
 	isPaused = false,
@@ -348,6 +350,7 @@ export function SessionActionsModal({
 											: "upcoming"
 							}
 							meeting={meeting}
+							canResetZoom={canResetZoom}
 							onRefreshed={() => onRefreshed?.() ?? Promise.resolve(true)}
 						/>
 					)}
