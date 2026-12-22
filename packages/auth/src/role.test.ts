@@ -5,6 +5,7 @@ import {
 	canAccessFinance,
 	canManageClassStatus,
 	canManageWeeklyReports,
+	canManageZoomMeetings,
 	canPublishGrade,
 	canReadAnalytics,
 	canReadMaterials,
@@ -30,6 +31,7 @@ import {
 	roleHomePath,
 	WEEKLY_REPORT_MANAGE_ROLES,
 	WEEKLY_REPORT_READ_ROLES,
+	ZOOM_MANAGE_ROLES,
 } from "./role";
 
 const STUDENT = ["http://localhost:8003", "https://portal.example.com"];
@@ -738,6 +740,37 @@ describe("canReadWeeklyReports / canManageWeeklyReports (R-10)", () => {
 			"__proto__",
 		]) {
 			expect(canManageWeeklyReports(role), String(role)).toBe(false);
+		}
+	});
+});
+
+describe("canManageZoomMeetings", () => {
+	test("exposes exact independent allowlist", () => {
+		expect(ZOOM_MANAGE_ROLES).toEqual([
+			"teacher",
+			"owner",
+			"admin",
+			"class_teacher",
+		]);
+	});
+
+	test("allows teacher, owner, admin, class_teacher and fails closed for all others", () => {
+		for (const role of ZOOM_MANAGE_ROLES) {
+			expect(canManageZoomMeetings(role), role).toBe(true);
+		}
+		for (const role of [
+			"ta",
+			"student",
+			"TEACHER",
+			"OWNER",
+			"unknown",
+			"",
+			null,
+			undefined,
+			"toString",
+			"__proto__",
+		]) {
+			expect(canManageZoomMeetings(role), String(role)).toBe(false);
 		}
 	});
 });

@@ -3,6 +3,7 @@ import { classAssignmentCreateSchema } from "./contracts";
 import {
 	evaluateAssignmentDeadline,
 	formatViDateDisplay,
+	formatVietnamTimeHHMM,
 	formatViWeekdayDate,
 	parseTimeHHMM,
 	parseViDateInput,
@@ -258,5 +259,37 @@ describe("classAssignmentCreateSchema (#572)", () => {
 				extra: 1,
 			}).success,
 		).toBe(false);
+	});
+});
+
+describe("formatVietnamTimeHHMM", () => {
+	test("formats midnight boundaries as 00:xx (never 24:xx) and end of day as 23:xx in UTC+7", () => {
+		expect(formatVietnamTimeHHMM(new Date("2026-12-21T17:00:00Z"))).toBe(
+			"00:00",
+		);
+		expect(formatVietnamTimeHHMM(new Date("2026-12-21T17:05:00Z"))).toBe(
+			"00:05",
+		);
+		expect(formatVietnamTimeHHMM(new Date("2026-12-22T16:59:00Z"))).toBe(
+			"23:59",
+		);
+	});
+
+	test("converts UTC instants to Asia/Ho_Chi_Minh across day rollover", () => {
+		expect(formatVietnamTimeHHMM(new Date("2026-12-22T18:30:00Z"))).toBe(
+			"01:30",
+		);
+		expect(formatVietnamTimeHHMM(new Date("2026-12-22T02:07:00Z"))).toBe(
+			"09:07",
+		);
+	});
+
+	test("supports ISO string, epoch ms, default now, and returns empty string for invalid input", () => {
+		expect(formatVietnamTimeHHMM("2026-12-21T17:00:00Z")).toBe("00:00");
+		expect(formatVietnamTimeHHMM(Date.parse("2026-12-22T02:07:00Z"))).toBe(
+			"09:07",
+		);
+		expect(formatVietnamTimeHHMM()).toMatch(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
+		expect(formatVietnamTimeHHMM("not-a-date")).toBe("");
 	});
 });

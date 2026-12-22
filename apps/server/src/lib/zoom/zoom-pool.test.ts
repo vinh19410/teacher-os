@@ -19,7 +19,19 @@ import {
 	syncZoomOnSessionEdit,
 	type ZoomServiceDeps,
 } from "./session-zoom-service";
-import { clearZoomTokenCache, type FetchFn } from "./zoom-client";
+import {
+	clearZoomTokenCache,
+	type FetchFn,
+	ZoomIntegrationError,
+} from "./zoom-client";
+import {
+	createMeetingWithPool,
+	FORCE_END_WALL_CLOCK_BUDGET_MS,
+	forceEndLiveMeetingsAcrossPool,
+	MAX_DB_FALLBACK_END_PER_ACCOUNT,
+	MAX_END_CALLS_TOTAL,
+	ZOOM_MISSING_LIVE_SCOPES_WARNING,
+} from "./zoom-pool";
 
 const MIGRATIONS_DIR = fileURLToPath(
 	new URL("../../../../../packages/db/src/migrations", import.meta.url).href,
@@ -798,5 +810,582 @@ describe("Zoom multi-account pool & rotation", () => {
 			status: 429,
 		});
 		expect(calls.length).toBe(0);
+	});
+});
+
+describe("forceEndLiveMeetingsAcrossPool & excludeMeetingRowId", () => {
+	let db: Db;
+	let seq = 0;
+
+	beforeEach(async () => {
+		clearZoomTokenCache();
+		seq = 0;
+		const client = createClient({ url: "file::memory:" });
+		await client.execute("PRAGMA foreign_keys = ON;");
+		const raw = drizzle(client, { schema });
+		await migrate(raw, { migrationsFolder: MIGRATIONS_DIR });
+		db = raw as unknown as Db;
+
+		await db.insert(schema.organization).values([
+			{ id: "org-1", name: "Org 1" },
+			{ id: "org-2", name: "Org 2" },
+		]);
+	});
+
+	async function seedAcc(opts: {
+		id: string;
+		accountId: string;
+		enabled?: boolean;
+		cooldownUntil?: Date | null;
+		encryptedOverride?: string;
+	}) {
+		await db.insert(schema.zoomAccount).values({
+			id: opts.id,
+			label: `Label ${opts.id}`,
+			accountId: opts.accountId,
+			clientId: `cid-${opts.id}`,
+			clientSecretEncrypted:
+				opts.encryptedOverride ??
+				(await encryptZoomSecret(`sec-${opts.id}`, MASTER_SECRET)),
+			clientSecretHint: "••••1234",
+			hostUser: "me",
+			enabled: opts.enabled ?? true,
+			cooldownUntil: opts.cooldownUntil ?? null,
+			createdAt: new Date("2026-12-01T00:00:00Z"),
+		});
+	}
+
+	async function seedCls(orgId: string, classId: string) {
+		await db.insert(schema.classTable).values({
+			id: classId,
+			orgId,
+			name: `Class ${classId}`,
+			mode: "Online",
+			schedulingMode: "manual",
+		});
+	}
+
+	function makeForceEndFetch(opts: {
+		liveByAccount?: Record<string, string[]>;
+		onListLive?: (accountId: string) => Response | Promise<Response>;
+		onEndMeeting?: (
+			accountId: string,
+			meetingId: string,
+		) => Response | Promise<Response>;
+		onCreate?: (accountId: string) => Response | Promise<Response>;
+	}) {
+		const events: string[] = [];
+		const endedCalls: Array<{ accountId: string; meetingId: string }> = [];
+		const tokenToAccount = new Map<string, string>();
+
+		const fetchFn: FetchFn = async (input, init) => {
+			const url = typeof input === "string" ? input : input.toString();
+			const method = (init?.method ?? "GET").toUpperCase();
+
+			if (url.startsWith("https://zoom.us/oauth/token")) {
+				const accountId = extractAccountIdFromOAuth(url);
+				const tok = `tok-${accountId}-${++seq}`;
+				tokenToAccount.set(tok, accountId);
+				return json({ access_token: tok, expires_in: 3600 });
+			}
+
+			const auth =
+				(init?.headers as Record<string, string> | undefined)?.Authorization ??
+				"";
+			const accountId =
+				tokenToAccount.get(auth.replace(/^Bearer\s+/i, "")) ?? "unknown";
+
+			if (method === "GET" && url.includes("/meetings?type=live")) {
+				events.push(`list:${accountId}`);
+				if (opts.onListLive) return opts.onListLive(accountId);
+				const ids = opts.liveByAccount?.[accountId] ?? [];
+				return json({
+					meetings: ids.map((id) => ({ id: Number(id) || id })),
+				});
+			}
+
+			if (method === "PUT" && url.endsWith("/status")) {
+				const m = /\/meetings\/([^/]+)\/status$/.exec(url);
+				const meetingId = m ? decodeURIComponent(m[1] ?? "") : "";
+				endedCalls.push({ accountId, meetingId });
+				events.push(`end:start:${accountId}:${meetingId}`);
+				const res = opts.onEndMeeting
+					? await opts.onEndMeeting(accountId, meetingId)
+					: new Response(null, { status: 204 });
+				events.push(`end:done:${accountId}:${meetingId}`);
+				return res;
+			}
+
+			if (method === "POST" && url.endsWith("/meetings")) {
+				events.push(`create:${accountId}`);
+				if (opts.onCreate) return opts.onCreate(accountId);
+				return json(
+					{ id: 900100 + ++seq, join_url: `https://zoom.us/j/${900100 + seq}` },
+					201,
+				);
+			}
+
+			return new Response(null, { status: 204 });
+		};
+
+		return { fetchFn, events, endedCalls };
+	}
+
+	it("quét tất cả enabled = true (kể cả đang cooldown), bỏ qua enabled = false nhưng vẫn đóng targetMeeting trên acc tắt / legacy env", async () => {
+		const futureCooldown = new Date("2026-12-23T00:00:00Z");
+		await seedAcc({ id: "z-en-1", accountId: "acc-en-1", enabled: true });
+		await seedAcc({
+			id: "z-en-cd",
+			accountId: "acc-en-cd",
+			enabled: true,
+			cooldownUntil: futureCooldown,
+		});
+		await seedAcc({ id: "z-off", accountId: "acc-off", enabled: false });
+
+		const { fetchFn, endedCalls, events } = makeForceEndFetch({
+			liveByAccount: {
+				"acc-en-1": ["101"],
+				"acc-en-cd": ["102"],
+				"acc-off": ["103"], // không được listLive vì disabled
+			},
+		});
+
+		const res1 = await forceEndLiveMeetingsAcrossPool(
+			{
+				db,
+				fetchFn,
+				zoomCredentialsSecret: MASTER_SECRET,
+			},
+			{
+				orgId: "org-1",
+				targetMeeting: { zoomMeetingId: "target-off", zoomAccountId: "z-off" },
+			},
+		);
+
+		expect(res1.endedMeetingsCount).toBe(3);
+		expect(res1.scopeMissing).toBe(false);
+		expect(res1.warnings).toEqual([]);
+		expect(events).not.toContain("list:acc-off");
+		expect(endedCalls).toEqual(
+			expect.arrayContaining([
+				{ accountId: "acc-en-1", meetingId: "101" },
+				{ accountId: "acc-en-cd", meetingId: "102" },
+				{ accountId: "acc-off", meetingId: "target-off" },
+			]),
+		);
+		expect(
+			endedCalls.some(
+				(c) => c.accountId === "acc-off" && c.meetingId === "103",
+			),
+		).toBe(false);
+
+		// Legacy targetMeeting (zoomAccountId = null) dùng env fallback
+		endedCalls.length = 0;
+		const resLegacy = await forceEndLiveMeetingsAcrossPool(
+			{
+				db,
+				fetchFn,
+				zoomCredentialsSecret: MASTER_SECRET,
+				zoom: {
+					accountId: "acc-env",
+					clientId: "cid-env",
+					clientSecret: "sec-env",
+					hostUser: "me",
+				},
+			},
+			{
+				orgId: "org-1",
+				targetMeeting: { zoomMeetingId: "legacy-999", zoomAccountId: null },
+			},
+		);
+		expect(resLegacy.endedMeetingsCount).toBe(3);
+		expect(endedCalls).toEqual(
+			expect.arrayContaining([
+				{ accountId: "acc-env", meetingId: "legacy-999" },
+			]),
+		);
+
+		// Target account đã bị xóa -> bỏ qua yên lặng
+		const resDeleted = await forceEndLiveMeetingsAcrossPool(
+			{ db, fetchFn, zoomCredentialsSecret: MASTER_SECRET },
+			{
+				orgId: "org-1",
+				targetMeeting: {
+					zoomMeetingId: "gone-meeting",
+					zoomAccountId: "z-nonexistent",
+				},
+			},
+		);
+		expect(resDeleted.failedAccountCount).toBe(0);
+	});
+
+	it("dùng env fallback khi bảng zoom_account rỗng và dùng getZoomClient hook khi có", async () => {
+		const { fetchFn, endedCalls } = makeForceEndFetch({
+			liveByAccount: { "acc-env-only": ["501"] },
+		});
+		const envRes = await forceEndLiveMeetingsAcrossPool(
+			{
+				db,
+				fetchFn,
+				zoom: {
+					accountId: "acc-env-only",
+					clientId: "cid-e",
+					clientSecret: "sec-e",
+				},
+			},
+			{ orgId: "org-1" },
+		);
+		expect(envRes.endedMeetingsCount).toBe(1);
+		expect(endedCalls).toEqual([
+			{ accountId: "acc-env-only", meetingId: "501" },
+		]);
+
+		const hookCalls: string[] = [];
+		const hookRes = await forceEndLiveMeetingsAcrossPool(
+			{
+				db,
+				getZoomClient: () => ({
+					createMeeting: async () => ({
+						meetingId: "c1",
+						joinUrl: "https://zoom.us/j/c1",
+					}),
+					updateMeeting: async () => {},
+					deleteMeeting: async () => {},
+					getRecording: async () => ({ status: "missing" }),
+					listLiveMeetings: async () => [{ meetingId: "h-1" }],
+					endMeeting: async (id) => {
+						hookCalls.push(id);
+						return { ended: true };
+					},
+				}),
+			},
+			{ orgId: "org-1" },
+		);
+		expect(hookRes.endedMeetingsCount).toBe(1);
+		expect(hookCalls).toEqual(["h-1"]);
+	});
+
+	it("DB fallback khi isScopeMissing: cô lập orgId + acc, cửa sổ ±4h + legacy, ưu tiên targetMeeting, cap 15, dừng sớm endMeeting 4711, không cooldown, chỉ 1 warning", async () => {
+		const now = new Date("2026-12-22T12:00:00Z"); // 19:00 VN
+		const nowMs = now.getTime();
+		await seedAcc({ id: "z-s1", accountId: "acc-s1" });
+		await seedAcc({ id: "z-s2", accountId: "acc-s2" });
+		await seedCls("org-1", "cls-o1");
+		await seedCls("org-2", "cls-o2");
+
+		// 18 rows trong cửa sổ ±4h cho org-1 / z-s1 để kiểm tra cap 15 + ưu tiên targetMeeting
+		for (let i = 0; i < 18; i += 1) {
+			await db.insert(schema.classSessionMeeting).values({
+				id: `m-win-${i}`,
+				orgId: "org-1",
+				classId: "cls-o1",
+				date: `2026-01-${String(i + 1).padStart(2, "0")}`,
+				joinUrl: `https://zoom.us/j/win-${i}`,
+				zoomMeetingId: `win-${i}`,
+				zoomAccountId: "z-s1",
+				scheduledStartMs: nowMs + i * 60_000,
+				scheduledEndMs: nowMs + (i + 30) * 60_000,
+			});
+		}
+		// 1 row ngoài cửa sổ ±4h
+		await db.insert(schema.classSessionMeeting).values({
+			id: "m-far",
+			orgId: "org-1",
+			classId: "cls-o1",
+			date: "2026-12-20",
+			joinUrl: "https://zoom.us/j/far",
+			zoomMeetingId: "far-out",
+			zoomAccountId: "z-s1",
+			scheduledStartMs: nowMs - 10 * 3600_000,
+			scheduledEndMs: nowMs - 8 * 3600_000,
+		});
+		// 1 row thuộc org-2 -> TUYỆT ĐỐI KHÔNG được end
+		await db.insert(schema.classSessionMeeting).values({
+			id: "m-other-org",
+			orgId: "org-2",
+			classId: "cls-o2",
+			date: "2026-12-22",
+			joinUrl: "https://zoom.us/j/other-org",
+			zoomMeetingId: "other-org-live",
+			zoomAccountId: "z-s1",
+			scheduledStartMs: nowMs,
+			scheduledEndMs: nowMs + 3600_000,
+		});
+		// 1 legacy row (scheduledStartMs NULL) thuộc z-s2 hôm nay VN -> trong phạm vi
+		await db.insert(schema.classSessionMeeting).values({
+			id: "m-legacy-in",
+			orgId: "org-1",
+			classId: "cls-o1",
+			date: "2026-12-22",
+			joinUrl: "https://zoom.us/j/leg-in",
+			zoomMeetingId: "legacy-in",
+			zoomAccountId: "z-s2",
+			scheduledStartMs: null,
+			scheduledEndMs: null,
+		});
+		// 1 legacy row ngoài [yesterdayVN, tomorrowVN]
+		await db.insert(schema.classSessionMeeting).values({
+			id: "m-legacy-out",
+			orgId: "org-1",
+			classId: "cls-o1",
+			date: "2026-12-19",
+			joinUrl: "https://zoom.us/j/leg-out",
+			zoomMeetingId: "legacy-out",
+			zoomAccountId: "z-s2",
+			scheduledStartMs: null,
+			scheduledEndMs: null,
+		});
+		// 2 rows cho z-s2 để kiểm tra endMeeting 4711 dừng sớm
+		await db.insert(schema.classSessionMeeting).values({
+			id: "m-s2-extra",
+			orgId: "org-1",
+			classId: "cls-o1",
+			date: "2026-12-23",
+			joinUrl: "https://zoom.us/j/s2-extra",
+			zoomMeetingId: "s2-extra",
+			zoomAccountId: "z-s2",
+			scheduledStartMs: null,
+			scheduledEndMs: null,
+		});
+
+		const { fetchFn, endedCalls } = makeForceEndFetch({
+			onListLive: () =>
+				json({ code: 4711, message: "does not contain scopes" }, 400),
+			onEndMeeting: (accountId) => {
+				if (accountId === "acc-s2") {
+					return json({ code: 4711, message: "does not contain scopes" }, 400);
+				}
+				return new Response(null, { status: 204 });
+			},
+		});
+
+		const res = await forceEndLiveMeetingsAcrossPool(
+			{
+				db,
+				fetchFn,
+				zoomCredentialsSecret: MASTER_SECRET,
+				now: () => now,
+			},
+			{
+				orgId: "org-1",
+				targetMeeting: {
+					zoomMeetingId: "target-first",
+					zoomAccountId: "z-s1",
+				},
+			},
+		);
+
+		const s1Ends = endedCalls
+			.filter((c) => c.accountId === "acc-s1")
+			.map((c) => c.meetingId);
+		const s2Ends = endedCalls
+			.filter((c) => c.accountId === "acc-s2")
+			.map((c) => c.meetingId);
+
+		expect(s1Ends[0]).toBe("target-first");
+		expect(s1Ends).toHaveLength(MAX_DB_FALLBACK_END_PER_ACCOUNT);
+		expect(s1Ends).not.toContain("far-out");
+		expect(s1Ends).not.toContain("other-org-live");
+		// z-s2 dừng sớm trên 1 meeting duy nhất (tối đa 2 HTTP calls nếu token cache được refresh 1 lần khi gặp 4711)
+		expect([...new Set(s2Ends)]).toEqual(["legacy-in"]);
+		expect(s2Ends.length).toBeLessThanOrEqual(2);
+		expect(s2Ends).not.toContain("s2-extra");
+		expect(s2Ends).not.toContain("legacy-out");
+
+		expect(res.scopeMissing).toBe(true);
+		expect(res.endedMeetingsCount).toBe(MAX_DB_FALLBACK_END_PER_ACCOUNT);
+		expect(res.warnings).toEqual([ZOOM_MISSING_LIVE_SCOPES_WARNING]);
+		expect(ZOOM_MISSING_LIVE_SCOPES_WARNING).toContain(
+			"meeting:read:list_meetings:admin",
+		);
+		expect(ZOOM_MISSING_LIVE_SCOPES_WARNING).toContain(
+			"meeting:update:status:admin",
+		);
+
+		const accountsAfter = await db.select().from(schema.zoomAccount);
+		for (const acc of accountsAfter) {
+			expect(acc.cooldownUntil).toBeNull();
+		}
+	});
+
+	it("giữ strict barrier: toàn bộ endMeeting hoàn tất trước createMeeting đầu tiên", async () => {
+		await seedAcc({ id: "z-b1", accountId: "acc-b1" });
+		await seedAcc({ id: "z-b2", accountId: "acc-b2" });
+		const { fetchFn, events } = makeForceEndFetch({
+			liveByAccount: {
+				"acc-b1": ["b1-1", "b1-2"],
+				"acc-b2": ["b2-1"],
+			},
+			onEndMeeting: async () => {
+				await new Promise((r) => setTimeout(r, 15));
+				return new Response(null, { status: 204 });
+			},
+		});
+
+		await forceEndLiveMeetingsAcrossPool(
+			{ db, fetchFn, zoomCredentialsSecret: MASTER_SECRET },
+			{ orgId: "org-1" },
+		);
+		await createMeetingWithPool(
+			{ db, fetchFn, zoomCredentialsSecret: MASTER_SECRET },
+			{
+				meetingInput: {
+					topic: "New",
+					agenda: "New",
+					dateISO: "2026-12-22",
+					time: "20:00",
+					durMinutes: 90,
+				},
+				startMs: null,
+				endMs: null,
+			},
+		);
+
+		const createIdx = events.findIndex((e) => e.startsWith("create:"));
+		const endDoneIndices = events
+			.map((e, i) => (e.startsWith("end:done:") ? i : -1))
+			.filter((i) => i >= 0);
+		expect(createIdx).toBeGreaterThan(-1);
+		expect(endDoneIndices).toHaveLength(3);
+		for (const idx of endDoneIndices) {
+			expect(idx).toBeLessThan(createIdx);
+		}
+	});
+
+	it("partial failure (decrypt fail / 500) không làm fail toàn cục và không lộ secret/accountId", async () => {
+		await seedAcc({
+			id: "z-bad-dec",
+			accountId: "acc-bad-dec-secret",
+			encryptedOverride: "v1:corrupted:ciphertext",
+		});
+		await seedAcc({ id: "z-500", accountId: "acc-500" });
+		await seedAcc({ id: "z-ok", accountId: "acc-ok" });
+
+		const { fetchFn } = makeForceEndFetch({
+			liveByAccount: { "acc-ok": ["ok-1"] },
+			onListLive: (accountId) => {
+				if (accountId === "acc-500") {
+					return json({ message: "Boom" }, 500);
+				}
+				return json({ meetings: [{ id: 777 }] });
+			},
+		});
+
+		const res = await forceEndLiveMeetingsAcrossPool(
+			{ db, fetchFn, zoomCredentialsSecret: MASTER_SECRET },
+			{ orgId: "org-1" },
+		);
+
+		expect(res.endedMeetingsCount).toBe(1);
+		expect(res.failedAccountCount).toBe(2);
+		expect(res.warnings).toHaveLength(1);
+		expect(res.warnings[0]).not.toContain("acc-bad-dec-secret");
+		expect(res.warnings[0]).not.toContain("z-bad-dec");
+		expect(res.warnings[0]).not.toContain("v1:corrupted");
+	});
+
+	it("dừng sớm khi chạm wall-clock budget 20s hoặc MAX_END_CALLS_TOTAL = 25", async () => {
+		await seedAcc({ id: "z-cap", accountId: "acc-cap" });
+		const manyIds = Array.from({ length: 30 }, (_, i) => String(1000 + i));
+		const { fetchFn, endedCalls } = makeForceEndFetch({
+			liveByAccount: { "acc-cap": manyIds },
+		});
+
+		const capRes = await forceEndLiveMeetingsAcrossPool(
+			{ db, fetchFn, zoomCredentialsSecret: MASTER_SECRET },
+			{ orgId: "org-1" },
+		);
+		expect(endedCalls).toHaveLength(MAX_END_CALLS_TOTAL);
+		expect(capRes.endedMeetingsCount).toBe(MAX_END_CALLS_TOTAL);
+		expect(capRes.warnings.some((w) => w.includes("giới hạn"))).toBe(true);
+
+		let mono = 0;
+		endedCalls.length = 0;
+		const budgetRes = await forceEndLiveMeetingsAcrossPool(
+			{ db, fetchFn, zoomCredentialsSecret: MASTER_SECRET },
+			{
+				orgId: "org-1",
+				monotonicNow: () => {
+					const val = mono;
+					mono += FORCE_END_WALL_CLOCK_BUDGET_MS;
+					return val;
+				},
+			},
+		);
+		expect(endedCalls).toHaveLength(0);
+		expect(budgetRes.warnings.some((w) => w.includes("thời gian chờ"))).toBe(
+			true,
+		);
+	});
+
+	it("createMeetingWithPool với excludeMeetingRowId không tự đếm chính mình là trùng giờ ±15 phút", async () => {
+		await seedAcc({ id: "z-ex", accountId: "acc-ex" });
+		await seedCls("org-1", "cls-ex");
+		const startMs = Date.parse("2026-12-22T12:00:00Z");
+		const endMs = startMs + 90 * 60_000;
+
+		await db.insert(schema.classSessionMeeting).values({
+			id: "row-self",
+			orgId: "org-1",
+			classId: "cls-ex",
+			date: "2026-12-22",
+			joinUrl: "https://zoom.us/j/self",
+			zoomMeetingId: "self-id",
+			zoomAccountId: "z-ex",
+			scheduledStartMs: startMs,
+			scheduledEndMs: endMs,
+		});
+
+		const { fetchFn } = makeForceEndFetch({});
+
+		const withSelf = await createMeetingWithPool(
+			{ db, fetchFn, zoomCredentialsSecret: MASTER_SECRET },
+			{
+				meetingInput: {
+					topic: "Reset",
+					agenda: "Reset",
+					dateISO: "2026-12-22",
+					time: "19:00",
+					durMinutes: 90,
+				},
+				startMs,
+				endMs,
+			},
+		);
+		expect(withSelf.warning).toContain("trùng khung giờ");
+
+		const excludingSelf = await createMeetingWithPool(
+			{ db, fetchFn, zoomCredentialsSecret: MASTER_SECRET },
+			{
+				meetingInput: {
+					topic: "Reset",
+					agenda: "Reset",
+					dateISO: "2026-12-22",
+					time: "19:00",
+					durMinutes: 90,
+				},
+				startMs,
+				endMs,
+				excludeMeetingRowId: "row-self",
+			},
+		);
+		expect(excludingSelf.warning).toBeNull();
+	});
+
+	it("bảo đảm ZoomIntegrationError có isScopeMissing chỉ dùng cờ cấu trúc", async () => {
+		await seedAcc({ id: "z-flag", accountId: "acc-flag" });
+		const { fetchFn } = makeForceEndFetch({
+			onListLive: () => json({ message: "4711 mentioned in generic 500" }, 500),
+		});
+		const res = await forceEndLiveMeetingsAcrossPool(
+			{ db, fetchFn, zoomCredentialsSecret: MASTER_SECRET },
+			{ orgId: "org-1" },
+		);
+		expect(res.scopeMissing).toBe(false);
+		expect(res.failedAccountCount).toBe(1);
+		expect(
+			new ZoomIntegrationError(ZOOM_ERROR_CODES.API_ERROR, "x", 502)
+				.isScopeMissing,
+		).toBeUndefined();
 	});
 });
