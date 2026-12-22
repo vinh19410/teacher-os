@@ -155,6 +155,11 @@ const studentOrigin = appendPathPrefix(
 		parseCORSOrigins(env.CORS_ORIGIN)[0],
 	"/student",
 );
+// Base URL giáo viên trên domain LMS hợp nhất cho link trong email (lead + báo cáo tuần).
+const appOrigin = appendPathPrefix(
+	parseCORSOrigins(env.CORS_ORIGIN)[0],
+	"/teacher",
+);
 
 const assumeEmailVerified = env.AUTH_ASSUME_EMAIL_VERIFIED === "true";
 
@@ -257,7 +262,7 @@ const app = buildApp({
 	leadOrgId: env.LEAD_ORG_ID,
 	leadOrigins: parseCORSOrigins(env.LEAD_ORIGINS),
 	leadIpSecret: env.BETTER_AUTH_SECRET,
-	appOrigin: appendPathPrefix(parseCORSOrigins(env.CORS_ORIGIN)[0], "/teacher"),
+	appOrigin,
 	zoom: zoomConfig,
 	zoomCredentialsSecret,
 	runInBackground: (promise) => waitUntil(promise),
@@ -289,6 +294,7 @@ export default {
 				getRecordingStore,
 				getMailer,
 				studentOrigin,
+				appOrigin,
 			}).catch((err) => {
 				console.error("[cron] scheduled dispatch failed", controller.cron, err);
 			}),

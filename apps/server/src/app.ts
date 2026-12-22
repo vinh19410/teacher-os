@@ -203,6 +203,11 @@ export interface AppDeps {
 	 */
 	inviteResendCooldownMs?: number;
 	/**
+	 * Cooldown chống spam (ms) giữa các lượt bấm "Gửi ngay" báo cáo tuần.
+	 * Production mặc định 60_000 (60s); test/E2E truyền 0.
+	 */
+	weeklyReportManualCooldownMs?: number;
+	/**
 	 * TOS-33 (#481) D3: khoảng chờ (ms) giữa các lượt gọi grader trong vòng
 	 * "Thử chấm lại AI" / reserve đầu. Production bỏ trống ([1s, 2s]);
 	 * test/E2E truyền [0, 0].

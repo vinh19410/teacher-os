@@ -36,7 +36,7 @@ vi.mock("@tanstack/react-router", async () =>
 	(await import("@/test/router-mock")).routerMock(),
 );
 
-import { Route } from "./$studentId";
+import { Route, validateStudentDetailSearch } from "./$studentId";
 
 const StudentDetail = (Route as unknown as { component: () => React.ReactNode })
 	.component;
@@ -1534,6 +1534,124 @@ describe("student detail", () => {
 			expect(
 				within(dialog).getByTestId("composer-template-item-tpl-fb-1"),
 			).toBeTruthy();
+		});
+	});
+
+	describe("Question-type accuracy stats tab", () => {
+		it("does not fetch /api/analytics/question-types on profile/assign tabs, lazy-fetches on stats tab, and cleans URL when leaving", async () => {
+			vi.unstubAllGlobals();
+			const server = startKernelServer(
+				snapshotFixture({
+					students: [studentRow({ id: "st-1", name: "Học viên Stats" })],
+				}),
+				(req) => {
+					if (req.path.startsWith("/api/analytics/question-types")) {
+						return {
+							status: 200,
+							body: {
+								scope: {
+									kind: "student",
+									studentId: "st-1",
+									studentName: "Học viên Stats",
+									classId: null,
+									className: null,
+									classPracticeRule: null,
+									periodFrom: null,
+								},
+								filters: {
+									studentId: "st-1",
+									skill: "all",
+									mode: "all",
+									period: "30d",
+									sortBy: "incorrect_desc",
+								},
+								scannedAttempts: 0,
+								truncated: false,
+								scanLimit: 500,
+								excludedAttempts: {
+									shadowing: 0,
+									corrupt: 0,
+									unresolvedDeletedTest: 0,
+								},
+								summary: {
+									totalAttempts: 0,
+									assignmentAttempts: 0,
+									practiceAttempts: 0,
+									totalStudents: 0,
+									totalQuestions: 0,
+									correctCount: 0,
+									wrongCount: 0,
+									skippedCount: 0,
+									incorrectCount: 0,
+									overallAccuracyRate: 0,
+									overallErrorRate: 0,
+									overallSkipRate: 0,
+									urgentTypeCount: 0,
+									watchTypeCount: 0,
+									atRiskStudentCount: 0,
+									topWeakness: null,
+									skillBreakdown: [],
+								},
+								items: [],
+								insights: {
+									status: "insufficient_data",
+									headline: "Chưa có dữ liệu.",
+									recommendations: [],
+								},
+								atRiskStudents: [],
+							},
+						};
+					}
+					return notFoundPlacementHandler(req);
+				},
+			);
+
+			expect(
+				validateStudentDetailSearch({
+					tab: "stats",
+					period: "90d",
+					skill: "reading",
+					metric: "percent",
+				}),
+			).toEqual({
+				tab: "stats",
+				period: "90d",
+				skill: "reading",
+				metric: "percent",
+			});
+			expect(
+				validateStudentDetailSearch({ tab: "profile", period: "90d" }),
+			).toEqual({ tab: "profile" });
+
+			routerState.params = { studentId: "st-1" };
+			routerState.search = { tab: "profile" };
+			renderWithKernel(<StudentDetail />);
+			await screen.findByRole("heading", { name: "Học viên Stats" });
+			expect(
+				server.writes.some((w) =>
+					w.path.startsWith("/api/analytics/question-types"),
+				),
+			).toBe(false);
+
+			fireEvent.click(screen.getByTestId("student-tab-stats"));
+			expect(await screen.findByTestId("stats-dashboard")).toBeTruthy();
+			await waitFor(() => {
+				expect(
+					server.writes.some((w) =>
+						w.path.startsWith("/api/analytics/question-types?studentId=st-1"),
+					),
+				).toBe(true);
+			});
+
+			routerState.navigate.mockClear();
+			fireEvent.click(screen.getByRole("tab", { name: "Hồ sơ" }));
+			expect(routerState.navigate).toHaveBeenCalledWith({
+				to: "/students/$studentId",
+				params: { studentId: "st-1" },
+				search: {},
+				replace: true,
+				resetScroll: false,
+			});
 		});
 	});
 });

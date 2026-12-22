@@ -404,3 +404,76 @@ export function canWriteMessageTemplates(
 		typeof role === "string" && MESSAGE_TEMPLATE_WRITE_ROLE_MAP[role] === true
 	);
 }
+
+/**
+ * Quyền đọc thống kê học vụ (dạng bài đúng/sai, biểu đồ phân tích lỗi sớm):
+ * mở cho toàn bộ thành viên giảng dạy trong org (`teacher`, `owner`, `admin`,
+ * `class_teacher`, `ta`). Allowlist độc lập, fail-closed theo chuẩn TOS-17.
+ */
+export const ANALYTICS_READ_ROLES = [
+	"teacher",
+	"owner",
+	"admin",
+	"class_teacher",
+	"ta",
+] as const;
+
+const ANALYTICS_READ_ROLE_MAP: Record<string, true> = {
+	teacher: true,
+	owner: true,
+	admin: true,
+	class_teacher: true,
+	ta: true,
+};
+
+export function canReadAnalytics(role: string | null | undefined): boolean {
+	return typeof role === "string" && ANALYTICS_READ_ROLE_MAP[role] === true;
+}
+
+/**
+ * Quyền đọc và quản lý báo cáo học tập hằng tuần gửi email giáo viên (R-10).
+ * Hai allowlist độc lập, fail-closed theo chuẩn TOS-17:
+ * - `canManageWeeklyReports`: chỉ `owner`, `teacher`, `admin` được sửa email
+ *   đích, bật/tắt cron, gửi ngay, xem lịch sử gửi và retry.
+ * - `canReadWeeklyReports`: các vai trên + `class_teacher`, `ta` (chỉ xem cấu
+ *   hình không kèm email đích và xem trước báo cáo học thuật).
+ */
+export const WEEKLY_REPORT_MANAGE_ROLES = [
+	"owner",
+	"teacher",
+	"admin",
+] as const;
+
+export const WEEKLY_REPORT_READ_ROLES = [
+	"owner",
+	"teacher",
+	"admin",
+	"class_teacher",
+	"ta",
+] as const;
+
+const WEEKLY_REPORT_MANAGE_ROLE_MAP: Record<string, true> = {
+	owner: true,
+	teacher: true,
+	admin: true,
+};
+
+const WEEKLY_REPORT_READ_ROLE_MAP: Record<string, true> = {
+	owner: true,
+	teacher: true,
+	admin: true,
+	class_teacher: true,
+	ta: true,
+};
+
+export function canManageWeeklyReports(
+	role: string | null | undefined,
+): boolean {
+	return (
+		typeof role === "string" && WEEKLY_REPORT_MANAGE_ROLE_MAP[role] === true
+	);
+}
+
+export function canReadWeeklyReports(role: string | null | undefined): boolean {
+	return typeof role === "string" && WEEKLY_REPORT_READ_ROLE_MAP[role] === true;
+}

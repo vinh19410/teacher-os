@@ -988,6 +988,13 @@
       "when": 1797936000000,
       "tag": "0140_message_template_seed_version",
       "breakpoints": true
+    },
+    {
+      "idx": 141,
+      "version": "6",
+      "when": 1798022400000,
+      "tag": "0141_weekly_student_email_report",
+      "breakpoints": true
     }
   ]
 }

@@ -1,4 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
+import {
+	VALID_DYNAMIC_PREFIXES,
+	VALID_EXACT_ROUTES,
+} from "../../web/src/routes-matcher.ts";
+import {
+	VALID_LMS_DYNAMIC_PREFIXES,
+	VALID_TEACHER_DYNAMIC_PREFIXES,
+	VALID_TEACHER_EXACT_ROUTES,
+} from "./routes-matcher.ts";
 import worker, { handleLmsRequest, type WorkerEnv } from "./worker.ts";
 
 const LMS_SHELL = "<!doctype html><title>LMS Gateway</title>";
@@ -287,6 +296,7 @@ describe("apps/lms worker fetch handler", () => {
 			"/teacher",
 			"/teacher/",
 			"/teacher/dashboard",
+			"/teacher/analytics",
 			"/teacher/changelog",
 			"/teacher/classes/c-123",
 			"/teacher/grading/att-1",
@@ -716,5 +726,20 @@ describe("apps/lms worker fetch handler", () => {
 		} finally {
 			vi.unstubAllGlobals();
 		}
+	});
+
+	it("keeps VALID_TEACHER_EXACT_ROUTES and dynamic prefixes in sync with apps/web/src/routes-matcher.ts", () => {
+		const webExact = Object.keys(VALID_EXACT_ROUTES).sort();
+		const lmsTeacherExact = Object.keys(VALID_TEACHER_EXACT_ROUTES).sort();
+		expect(lmsTeacherExact).toEqual(webExact);
+
+		const webDynamic = [...VALID_DYNAMIC_PREFIXES].sort();
+		const lmsDynamic = [
+			...new Set([
+				...VALID_TEACHER_DYNAMIC_PREFIXES,
+				...VALID_LMS_DYNAMIC_PREFIXES,
+			]),
+		].sort();
+		expect(lmsDynamic).toEqual(webDynamic);
 	});
 });
