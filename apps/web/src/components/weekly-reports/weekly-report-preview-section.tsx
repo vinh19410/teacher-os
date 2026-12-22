@@ -8,7 +8,7 @@ import {
 	Mail,
 	RefreshCw,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { fmtViInt } from "@/components/analytics/question-type-stats-search";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, StatCard } from "@/components/ui/card";
@@ -28,6 +28,43 @@ import {
 	type WeeklyReportFilterState,
 } from "./weekly-report-search";
 import { WeeklyReportStudentCard } from "./weekly-report-student-card";
+
+const LazyWeeklyReportChartsSection = lazy(() =>
+	import("./weekly-report-charts-section").then((m) => ({
+		default: m.WeeklyReportChartsSection,
+	})),
+);
+
+export function WeeklyReportChartsSkeleton() {
+	return (
+		<div
+			data-testid="weekly-report-charts-skeleton"
+			aria-hidden="true"
+			className="min-w-0 space-y-4"
+		>
+			<div className="space-y-1.5">
+				<div className="h-5 w-48 animate-pulse rounded-md bg-muted motion-reduce:animate-none" />
+				<div className="h-3.5 w-3/4 max-w-lg animate-pulse rounded-md bg-muted motion-reduce:animate-none" />
+			</div>
+			<div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+				{["bd1", "bd2"].map((id) => (
+					<Card key={id} className="h-[240px] space-y-3 p-4 sm:p-5">
+						<div className="h-4 w-40 animate-pulse rounded-md bg-muted motion-reduce:animate-none" />
+						<div className="h-[168px] w-full animate-pulse rounded-lg bg-muted motion-reduce:animate-none" />
+					</Card>
+				))}
+			</div>
+			<div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+				{["bd3", "bd4"].map((id) => (
+					<Card key={id} className="h-[310px] space-y-3 p-4 sm:p-5">
+						<div className="h-4 w-48 animate-pulse rounded-md bg-muted motion-reduce:animate-none" />
+						<div className="h-[236px] w-full animate-pulse rounded-lg bg-muted motion-reduce:animate-none" />
+					</Card>
+				))}
+			</div>
+		</div>
+	);
+}
 
 export interface WeeklyReportPreviewSectionProps {
 	preview?: WeeklyReportPreviewResponse;
@@ -377,6 +414,14 @@ export function WeeklyReportPreviewSection({
 									</p>
 								</div>
 							)}
+
+							<Suspense fallback={<WeeklyReportChartsSkeleton />}>
+								<LazyWeeklyReportChartsSection
+									summary={preview.summary}
+									students={preview.students}
+									window={preview.window}
+								/>
+							</Suspense>
 
 							<Card
 								data-testid="weekly-report-filter-bar"

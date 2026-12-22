@@ -8,7 +8,50 @@ import {
 import { Avatar } from "@/components/ui/avatar";
 import { buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/cn";
+import {
+	buildStudentCardMiniBars,
+	type StudentCardBarMetric,
+} from "./weekly-report-charts-data";
 import { getStudentInitials } from "./weekly-report-search";
+
+function StudentMiniProgressBar({
+	testId,
+	label,
+	metric,
+}: {
+	testId: string;
+	label: string;
+	metric: StudentCardBarMetric;
+}) {
+	return (
+		<div data-testid={testId} className="space-y-1">
+			<div className="flex items-center justify-between gap-2">
+				<span className="font-medium text-muted-foreground">{label}</span>
+				<span className="font-mono font-semibold text-foreground tabular-nums">
+					{metric.displayValue}
+				</span>
+			</div>
+			<div
+				role="progressbar"
+				aria-valuenow={metric.ariaValueNow}
+				aria-valuemin={0}
+				aria-valuemax={100}
+				aria-label={metric.ariaLabel}
+				className="h-1.5 w-full overflow-hidden rounded-full bg-border/80 dark:bg-foreground/15"
+			>
+				<div
+					aria-hidden="true"
+					className={cn(
+						"h-full rounded-full transition-[width] duration-150 motion-reduce:transition-none",
+						metric.barClass,
+						metric.isZeroActual && "min-w-[3px]",
+					)}
+					style={{ width: `${metric.widthPct}%` }}
+				/>
+			</div>
+		</div>
+	);
+}
 
 export interface WeeklyReportStudentCardProps {
 	student: WeeklyReportStudentItem;
@@ -62,6 +105,7 @@ export function WeeklyReportStudentCard({
 	}
 
 	const latestGrade = attempts.recentGrades[0] ?? null;
+	const miniBars = buildStudentCardMiniBars(student);
 
 	return (
 		<article
@@ -110,7 +154,15 @@ export function WeeklyReportStudentCard({
 
 			<div className="mt-3 grid @md:grid-cols-3 grid-cols-1 gap-3 text-xs">
 				<div className="space-y-1 rounded-lg bg-muted/40 p-3">
-					<p className="font-medium text-muted-foreground">Chuyên cần tuần</p>
+					{miniBars.attendance ? (
+						<StudentMiniProgressBar
+							testId={`weekly-report-student-bar-attendance-${student.studentId}`}
+							label="Chuyên cần tuần"
+							metric={miniBars.attendance}
+						/>
+					) : (
+						<p className="font-medium text-muted-foreground">Chuyên cần tuần</p>
+					)}
 					{attendance.attendedDenominator === 0 &&
 					attendance.unmarkedCount === 0 &&
 					attendance.upcomingRemainingCount === 0 ? (
@@ -135,9 +187,17 @@ export function WeeklyReportStudentCard({
 				</div>
 
 				<div className="space-y-1 rounded-lg bg-muted/40 p-3">
-					<p className="font-medium text-muted-foreground">
-						Bài tập &amp; Self Study Plan
-					</p>
+					{miniBars.assignments ? (
+						<StudentMiniProgressBar
+							testId={`weekly-report-student-bar-assignments-${student.studentId}`}
+							label="Hoàn thành BT"
+							metric={miniBars.assignments}
+						/>
+					) : (
+						<p className="font-medium text-muted-foreground">
+							Bài tập &amp; Self Study Plan
+						</p>
+					)}
 					{assignments.dueCount === 0 &&
 					attempts.totalSubmitted === 0 &&
 					attempts.pendingGradingCount === 0 &&
@@ -187,9 +247,23 @@ export function WeeklyReportStudentCard({
 				</div>
 
 				<div className="space-y-1 rounded-lg bg-muted/40 p-3">
-					<p className="font-medium text-muted-foreground">
-						Top dạng bài hay sai
-					</p>
+					{miniBars.quiz ? (
+						<>
+							<StudentMiniProgressBar
+								testId={`weekly-report-student-bar-quiz-${student.studentId}`}
+								label="Độ chính xác Quiz"
+								metric={miniBars.quiz}
+							/>
+							<p className="text-muted-foreground tabular-nums">
+								Đúng {fmtViInt(objectiveQuiz.correctCount)}/
+								{fmtViInt(objectiveQuiz.totalQuestions)} câu
+							</p>
+						</>
+					) : (
+						<p className="font-medium text-muted-foreground">
+							Top dạng bài hay sai
+						</p>
+					)}
 					{objectiveQuiz.totalQuestions === 0 ? (
 						<p className="text-foreground">Chưa có bài tự chấm tuần này</p>
 					) : objectiveQuiz.topWeakestTypes.length === 0 ? (
