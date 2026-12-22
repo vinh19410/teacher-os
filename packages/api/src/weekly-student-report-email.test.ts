@@ -1,15 +1,33 @@
 import { describe, expect, test } from "vitest";
 import {
+	classifyQuestionTypePriority,
+	compareQuestionTypeStatItems,
+	computeAccuracyErrorRates,
+} from "./question-type-stats-contracts";
+import {
+	clampEmailPct as contractClampEmailPct,
+	computeEmailSegmentWidths as contractComputeEmailSegmentWidths,
+	createEmptyWeeklyReportSummary,
 	evaluateStudentWeeklyAttention,
 	GMAIL_CLIP_HARD_CEILING_BYTES,
 	GMAIL_CLIP_TARGET_HTML_BYTES,
 	sortWeeklyReportStudents,
+	WEEKLY_REPORT_ORG_TOP_WEAKEST_TYPES_MAX,
 	type WeeklyReportStudentItem,
 	type WeeklyReportSummary,
+	type WeeklyReportWeakQuestionType,
 	type WeeklyReportWindowDto,
 } from "./weekly-student-report-contracts";
 import {
 	buildWeeklyStudentReportEmails,
+	clampEmailPct,
+	computeEmailSegmentWidths,
+	renderAsciiBar,
+	renderOrgWeakTypesChartHtml,
+	renderStatusDistributionBarHtml,
+	renderStudentMiniBarsHtml,
+	renderSummaryChartsHtml,
+	renderWeeklyMetricsBarsHtml,
 	renderWeeklyStudentReportFixedBatch,
 	utf8ByteLength,
 } from "./weekly-student-report-email";
@@ -246,6 +264,61 @@ function summarize(
 	).length;
 	const stableCount = students.filter((s) => s.group === "stable").length;
 	const inactiveCount = students.filter((s) => s.group === "inactive").length;
+	const totalQuizQuestions = students.reduce(
+		(acc, s) => acc + s.objectiveQuiz.totalQuestions,
+		0,
+	);
+	const totalQuizCorrect = students.reduce(
+		(acc, s) => acc + s.objectiveQuiz.correctCount,
+		0,
+	);
+	const totalQuizWrong = students.reduce(
+		(acc, s) => acc + s.objectiveQuiz.wrongCount,
+		0,
+	);
+	const totalQuizSkipped = students.reduce(
+		(acc, s) => acc + s.objectiveQuiz.skippedCount,
+		0,
+	);
+	const totalVocabReviews = students.reduce(
+		(acc, s) => acc + s.vocab.totalReviews,
+		0,
+	);
+	const totalVocabGoodReviews = students.reduce(
+		(acc, s) => acc + s.vocab.goodReviews,
+		0,
+	);
+	const weakMap = new Map<string, WeeklyReportWeakQuestionType>();
+	for (const s of students) {
+		for (const wt of s.objectiveQuiz.topWeakestTypes) {
+			const prev = weakMap.get(wt.key);
+			if (!prev) {
+				weakMap.set(wt.key, { ...wt });
+			} else {
+				prev.totalQuestions += wt.totalQuestions;
+				prev.wrongCount += wt.wrongCount;
+				prev.skippedCount += wt.skippedCount;
+				prev.incorrectCount = prev.wrongCount + prev.skippedCount;
+			}
+		}
+	}
+	const topWeakestTypes = [...weakMap.values()]
+		.map((wt) => {
+			const correct = Math.max(0, wt.totalQuestions - wt.incorrectCount);
+			const rates = computeAccuracyErrorRates(correct, wt.totalQuestions);
+			return {
+				...wt,
+				errorRate: rates.errorRate,
+				priority: classifyQuestionTypePriority(
+					wt.totalQuestions,
+					rates.errorRate,
+					wt.incorrectCount,
+				),
+			};
+		})
+		.sort((a, b) => compareQuestionTypeStatItems(a, b, "incorrect_desc"))
+		.slice(0, WEEKLY_REPORT_ORG_TOP_WEAKEST_TYPES_MAX);
+
 	return {
 		totalStudents: students.length,
 		attentionCount,
@@ -299,16 +372,28 @@ function summarize(
 			(acc, s) => acc + s.attempts.pendingGradingCount,
 			0,
 		),
-		totalVocabReviews: students.reduce(
-			(acc, s) => acc + s.vocab.totalReviews,
-			0,
-		),
+		totalVocabReviews,
+		totalQuizQuestions,
+		totalQuizCorrect,
+		totalQuizWrong,
+		totalQuizSkipped,
+		overallQuizAccuracyRate:
+			totalQuizQuestions > 0
+				? computeAccuracyErrorRates(totalQuizCorrect, totalQuizQuestions)
+						.accuracyRate
+				: null,
+		totalVocabGoodReviews,
+		overallVocabRetentionRate:
+			totalVocabReviews > 0
+				? Math.round((totalVocabGoodReviews / totalVocabReviews) * 100)
+				: null,
+		topWeakestTypes,
 	};
 }
 
 describe("buildWeeklyStudentReportEmails", () => {
-	test("keeps HTML bytes within Gmail clip ceiling for 1, 15, 60, and 120 students with long Vietnamese text", () => {
-		for (const count of [1, 15, 60, 120]) {
+	test("keeps HTML bytes within Gmail clip ceiling for 1, 15, 40, 60, and 120 students with long Vietnamese text", () => {
+		for (const count of [1, 15, 40, 60, 120]) {
 			const students = sortWeeklyReportStudents(
 				Array.from({ length: count }, (_, idx) => makeLongStudent(idx)),
 			);
@@ -336,6 +421,16 @@ describe("buildWeeklyStudentReportEmails", () => {
 					GMAIL_CLIP_TARGET_HTML_BYTES + 2_000,
 				);
 				expect(part.html).toContain('<table role="presentation"');
+				if (part.partIndex === 1) {
+					expect(part.html).toContain('class="chart-card"');
+				} else {
+					expect(part.html).not.toContain('class="chart-card"');
+				}
+				if (count <= 40) {
+					expect(part.html).toContain('class="cm"');
+				} else {
+					expect(part.html).not.toContain('class="cm"');
+				}
 				if (parts.length === 1) {
 					expect(part.subject).not.toContain("[Phần");
 				} else {
@@ -454,5 +549,329 @@ describe("buildWeeklyStudentReportEmails", () => {
 		expect(fixed.subject).toContain("[Phần 2/3]");
 		expect(fixed.studentIds).toEqual(["stu-016"]);
 		expect(fixed.html).toContain("updated@example.com");
+	});
+});
+
+describe("email-safe HTML table charts and plain-text parity", () => {
+	test("re-exports clampEmailPct and computeEmailSegmentWidths from contracts", () => {
+		expect(clampEmailPct).toBe(contractClampEmailPct);
+		expect(computeEmailSegmentWidths).toBe(contractComputeEmailSegmentWidths);
+	});
+
+	test("renderAsciiBar handles null, non-finite, out-of-range, and min width", () => {
+		expect(renderAsciiBar(null)).toBe("—");
+		expect(renderAsciiBar(Number.NaN)).toBe("—");
+		expect(renderAsciiBar(Number.POSITIVE_INFINITY)).toBe("—");
+		expect(renderAsciiBar(-5, 10)).toBe("[----------]");
+		expect(renderAsciiBar(0, 10)).toBe("[----------]");
+		expect(renderAsciiBar(50, 10)).toBe("[#####-----]");
+		expect(renderAsciiBar(100, 10)).toBe("[##########]");
+		expect(renderAsciiBar(120, 10)).toBe("[##########]");
+		expect(renderAsciiBar(50, 2)).toBe("[##--]");
+		expect(renderAsciiBar(50, Number.NaN)).toBe("[#####-----]");
+	});
+
+	test("renders status distribution, metrics, weak types, and handles legacy Partial<WeeklyReportSummary>", () => {
+		expect(renderStatusDistributionBarHtml({})).toBe("");
+		expect(renderStatusDistributionBarHtml({ totalStudents: 5 })).toBe("");
+		const statusHtml = renderStatusDistributionBarHtml({
+			totalStudents: 10,
+			urgentCount: 2,
+			watchCount: 0,
+			stableCount: 8,
+			inactiveCount: 0,
+		});
+		expect(statusHtml).toContain("PHÂN BỐ TRẠNG THÁI HỌC VIÊN (10 HV)");
+		expect(statusHtml).toContain('width="20%"');
+		expect(statusHtml).toContain('width="80%"');
+		expect(statusHtml).not.toContain('width="0%"');
+
+		// Legacy empty / 19-field partial summary: no crash, no NaN, hides vocab row
+		const legacyMetrics = renderWeeklyMetricsBarsHtml({});
+		expect(legacyMetrics).toContain("Chưa có dữ liệu");
+		expect(legacyMetrics).not.toContain("NaN");
+		expect(legacyMetrics).not.toContain("Nhớ từ vựng");
+
+		// Real 0% shows minimum 1% red bar; vocab hidden when 0 reviews
+		const zeroRateHtml = renderWeeklyMetricsBarsHtml({
+			totalSessionsAttendedDenominator: 4,
+			totalSessionsPresentOrLate: 0,
+			overallAttendanceRate: 0,
+			totalAssignmentsDue: 0,
+			overallCompletionRate: null,
+			totalQuizQuestions: 5,
+			totalQuizCorrect: 0,
+			overallQuizAccuracyRate: 0,
+			totalVocabReviews: 0,
+		});
+		expect(zeroRateHtml).toContain('width="1%"');
+		expect(zeroRateHtml).toContain("chart-bar-urgent");
+		expect(zeroRateHtml).toContain("Chưa có dữ liệu");
+		expect(zeroRateHtml).not.toContain("Nhớ từ vựng");
+
+		// Weak types: 0 quiz & 100% correct & max 5 & 3-segment colors & insufficient_data
+		expect(
+			renderOrgWeakTypesChartHtml(
+				{ totalQuizQuestions: 0 },
+				"https://lms.example.com/teacher",
+			),
+		).toContain("Chưa có bài tự chấm trong tuần này.");
+		expect(
+			renderOrgWeakTypesChartHtml(
+				{ totalQuizQuestions: 12, topWeakestTypes: [] },
+				"https://lms.example.com/teacher",
+			),
+		).toContain("100% câu tự chấm đúng trong tuần này (12 câu).");
+
+		const sixWeakTypes: WeeklyReportWeakQuestionType[] = Array.from(
+			{ length: 6 },
+			(_, idx) => ({
+				key: `reading:t${idx + 1}`,
+				skill: "reading",
+				skillLabel: "Reading",
+				questionType: `t${idx + 1}`,
+				label:
+					idx === 0
+						? `<script>x</script>\u202E Dạng ${idx + 1}`
+						: `Dạng bài số ${idx + 1}`,
+				totalQuestions: idx === 4 ? 4 : 10,
+				incorrectCount: 6 - idx > 0 ? 6 - idx : 1,
+				wrongCount: idx === 0 ? 3 : 2,
+				skippedCount: idx === 0 ? 2 : 1,
+				errorRate: 50 - idx * 5,
+				priority: idx === 4 ? "insufficient_data" : "urgent",
+			}),
+		);
+		const weakHtml = renderOrgWeakTypesChartHtml(
+			{ totalQuizQuestions: 54, topWeakestTypes: sixWeakTypes },
+			"https://lms.example.com/teacher",
+		);
+		expect(weakHtml).not.toContain("Dạng bài số 6");
+		expect(weakHtml).toContain("Dạng bài số 5");
+		expect(weakHtml).toContain("chart-bar-urgent");
+		expect(weakHtml).toContain("chart-bar-watch");
+		expect(weakHtml).toContain("chart-bar-stable");
+		expect(weakHtml).toContain("*&lt;5 câu");
+		expect(weakHtml).not.toContain("<script>");
+		expect(weakHtml).not.toContain("\u202e");
+		expect(weakHtml).toContain("&lt;script&gt;x&lt;/script&gt;");
+		expect(weakHtml).not.toContain('width="0%"');
+
+		// Fallback link when totalStudents === 0
+		const emptyDoc = renderWeeklyStudentReportFixedBatch(
+			{
+				orgName: "Trung tâm Mẫu",
+				appOrigin: "https://lms.example.com/teacher",
+				window: SAMPLE_WINDOW,
+				summary: createEmptyWeeklyReportSummary(),
+				students: [],
+			},
+			{ partIndex: 1, partTotal: 1, students: [], startRank: 1 },
+		);
+		expect(emptyDoc.html).not.toContain('class="chart-card"');
+		expect(emptyDoc.html).toContain("Xem thống kê dạng bài 7 ngày");
+		expect(emptyDoc.text).toContain("Thống kê dạng bài 7d:");
+	});
+
+	test("renderStudentMiniBarsHtml respects compact, inactive, null, 0%, and 100% rules", () => {
+		const active = makeLongStudent(0);
+		const inactive = makeLongStudent(100);
+		expect(renderStudentMiniBarsHtml(active, true)).toBe("");
+		expect(renderStudentMiniBarsHtml(inactive, false)).toBe("");
+
+		const allNull = makeLongStudent(15);
+		allNull.attendance.attendanceRate = null;
+		allNull.assignments.dueCount = 0;
+		allNull.objectiveQuiz.totalQuestions = 0;
+		allNull.objectiveQuiz.accuracyRate = null;
+		expect(renderStudentMiniBarsHtml(allNull, false)).toBe("");
+
+		const partial = makeLongStudent(15);
+		partial.attendance.attendanceRate = 100;
+		partial.assignments.dueCount = 0;
+		partial.objectiveQuiz.totalQuestions = 10;
+		partial.objectiveQuiz.accuracyRate = 0;
+		const html = renderStudentMiniBarsHtml(partial, false);
+		expect(html).toContain("CC ");
+		expect(html).toContain("100%");
+		expect(html).toContain("BT —");
+		expect(html).toContain("Quiz ");
+		expect(html).toContain('width="1%"');
+		expect(html).not.toContain('width="0%"');
+	});
+
+	test("enforces zero forbidden HTML/CSS, 10 dark-mode rules, single 7d link, 6KB budget, and plain-text parity", () => {
+		const students = sortWeeklyReportStudents(
+			Array.from({ length: 15 }, (_, idx) => makeLongStudent(idx)),
+		);
+		const summary = summarize(students);
+		const appOrigin = "https://lms.example.com/teacher";
+		const parts = buildWeeklyStudentReportEmails({
+			orgName: "Trung tâm Mẫu",
+			recipientEmail: "teacher@example.com",
+			appOrigin,
+			window: SAMPLE_WINDOW,
+			summary,
+			students,
+		});
+		const html = parts[0]?.html ?? "";
+		const text = parts[0]?.text ?? "";
+
+		// Email-safe security invariants
+		expect(html).not.toMatch(/<svg\b/i);
+		expect(html).not.toMatch(/<script\b/i);
+		expect(html).not.toMatch(/<img\b/i);
+		expect(html).not.toMatch(/url\(/i);
+		expect(html).not.toMatch(/display\s*:\s*(flex|grid)/i);
+		expect(html).not.toMatch(/calc\(/i);
+		expect(html).not.toMatch(/var\(--/i);
+		expect(html).not.toContain('width="0%"');
+		expect(html).not.toContain("NaN");
+
+		// All 10 dark mode chart classes in BOTH @media and [data-ogsc]
+		const chartClasses = [
+			".chart-card",
+			".chart-track",
+			".chart-divider",
+			".chart-bar-urgent",
+			".chart-bar-watch",
+			".chart-bar-stable",
+			".chart-bar-inactive",
+			".chart-text-danger",
+			".chart-text-warn",
+			".chart-text-success",
+		];
+		const styleBlock = html.split("<style>")[1]?.split("</style>")[0] ?? "";
+		const [mediaBlock = "", ogscBlock = ""] =
+			styleBlock.split("\n}\n[data-ogsc] ");
+		for (const cls of chartClasses) {
+			expect(mediaBlock, `media ${cls}`).toContain(cls);
+			expect(`[data-ogsc] ${ogscBlock}`, `ogsc ${cls}`).toContain(
+				`[data-ogsc] ${cls}`,
+			);
+		}
+
+		// Link appears EXACTLY ONCE in Part 1 HTML and text
+		expect(html.match(/\/analytics\?period=7d/g)).toHaveLength(1);
+		expect(html.match(/Xem thống kê dạng bài 7 ngày/g)).toHaveLength(1);
+		expect(text.match(/\/analytics\?period=7d/g)).toHaveLength(1);
+
+		// Part 1 chart block byte budget <= 6_144 even for worst-case 5 realistic 3-seg weak types
+		const worstSummary: WeeklyReportSummary = {
+			...summary,
+			totalStudents: 120,
+			urgentCount: 12,
+			watchCount: 18,
+			stableCount: 72,
+			inactiveCount: 18,
+			totalSessionsAttendedDenominator: 520,
+			totalSessionsPresentOrLate: 460,
+			overallAttendanceRate: 88,
+			totalAssignmentsDue: 240,
+			totalAssignmentsSubmitted: 180,
+			overallCompletionRate: 75,
+			totalQuizQuestions: 400,
+			totalQuizCorrect: 234,
+			overallQuizAccuracyRate: 58.5,
+			totalVocabReviews: 1500,
+			totalVocabGoodReviews: 1260,
+			overallVocabRetentionRate: 84,
+			topWeakestTypes: [
+				{
+					key: "reading:tfng",
+					skill: "reading",
+					skillLabel: "Reading",
+					questionType: "tfng",
+					label: "True/False/Not Given",
+					totalQuestions: 20,
+					incorrectCount: 12,
+					wrongCount: 9,
+					skippedCount: 3,
+					errorRate: 60,
+					priority: "urgent",
+				},
+				{
+					key: "reading:headings",
+					skill: "reading",
+					skillLabel: "Reading",
+					questionType: "headings",
+					label: "Matching Headings",
+					totalQuestions: 16,
+					incorrectCount: 8,
+					wrongCount: 6,
+					skippedCount: 2,
+					errorRate: 50,
+					priority: "urgent",
+				},
+				{
+					key: "reading:sent",
+					skill: "reading",
+					skillLabel: "Reading",
+					questionType: "sent",
+					label: "Sentence Completion",
+					totalQuestions: 20,
+					incorrectCount: 9,
+					wrongCount: 6,
+					skippedCount: 3,
+					errorRate: 45,
+					priority: "urgent",
+				},
+				{
+					key: "listening:form",
+					skill: "listening",
+					skillLabel: "Listening",
+					questionType: "form",
+					label: "Form Completion",
+					totalQuestions: 20,
+					incorrectCount: 7,
+					wrongCount: 5,
+					skippedCount: 2,
+					errorRate: 35,
+					priority: "urgent",
+				},
+				{
+					key: "reading:summary",
+					skill: "reading",
+					skillLabel: "Reading",
+					questionType: "summary",
+					label: "Summary Completion",
+					totalQuestions: 4,
+					incorrectCount: 2,
+					wrongCount: 1,
+					skippedCount: 1,
+					errorRate: 50,
+					priority: "insufficient_data",
+				},
+			],
+		};
+		const worstBlockBytes = utf8ByteLength(
+			renderSummaryChartsHtml(worstSummary, appOrigin),
+		);
+		expect(worstBlockBytes).toBeLessThanOrEqual(6_144);
+
+		// Plain-text parity
+		expect(text).toContain("PHÂN BỐ TRẠNG THÁI HỌC VIÊN");
+		expect(text).toContain("TỶ LỆ THỰC HIỆN TUẦN");
+		expect(text).toContain("TOP DẠNG BÀI HAY SAI TUẦN");
+		expect(text).toContain("[");
+
+		const noVocabNoQuiz = buildWeeklyStudentReportEmails({
+			orgName: "Trung tâm Mẫu",
+			appOrigin,
+			window: SAMPLE_WINDOW,
+			summary: {
+				...summary,
+				totalQuizQuestions: 0,
+				overallQuizAccuracyRate: null,
+				totalVocabReviews: 0,
+				overallVocabRetentionRate: null,
+				topWeakestTypes: [],
+			},
+			students: students.slice(0, 1),
+		});
+		const noVQText = noVocabNoQuiz[0]?.text ?? "";
+		expect(noVQText).toContain("Chưa có dữ liệu");
+		expect(noVQText).not.toContain("Nhớ từ vựng");
+		expect(noVQText).toContain("Chưa có bài tự chấm trong tuần này.");
 	});
 });

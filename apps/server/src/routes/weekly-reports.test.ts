@@ -756,4 +756,150 @@ describe("/api/weekly-reports", () => {
 			WEEKLY_REPORT_ERROR_CODES.SEND_IN_PROGRESS,
 		);
 	});
+
+	test("GET /preview returns all 8 chart summary fields and email HTML charts without <svg>", async () => {
+		await seedStudents("org-1", 1);
+		await db.insert(schema.assignmentTest).values({
+			id: "test-prev-1",
+			orgId: "org-1",
+			skill: "reading",
+			title: "Preview Quiz",
+		});
+		await db.insert(schema.quizAttempt).values({
+			id: "qp-prev-1",
+			orgId: "org-1",
+			testId: "test-prev-1",
+			studentId: "stu-org-1-1",
+			mode: "practice",
+			status: "submitted",
+			questionsSnapshot: JSON.stringify([
+				{
+					stem: "Q1",
+					opts: null,
+					answer: "TRUE",
+					alts: "",
+					type: "tfng",
+					pin: null,
+				},
+				{
+					stem: "Q2",
+					opts: null,
+					answer: "FALSE",
+					alts: "",
+					type: "tfng",
+					pin: null,
+				},
+			]),
+			answers: JSON.stringify({ "0": "TRUE" }),
+			submittedAt: new Date("2026-12-17T09:00:00.000Z"),
+		});
+		await db.insert(schema.vocabReviewLog).values([
+			{
+				id: "vrl-p1",
+				studentId: "stu-org-1-1",
+				cardId: "c-p1",
+				deckId: "d-p1",
+				sessionKind: "review",
+				grade: "good",
+				durationMs: 4000,
+				reviewedAt: new Date("2026-12-16T10:00:00.000Z"),
+				word: "lucid",
+			},
+			{
+				id: "vrl-p2",
+				studentId: "stu-org-1-1",
+				cardId: "c-p2",
+				deckId: "d-p1",
+				sessionKind: "review",
+				grade: "again",
+				durationMs: 4000,
+				reviewedAt: new Date("2026-12-16T10:05:00.000Z"),
+				word: "terse",
+			},
+		]);
+
+		const app = makeApp();
+		const res = await app.request("/api/weekly-reports/preview?includeHtml=1", {
+			headers: hdr("owner-1"),
+		});
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as WeeklyReportPreviewResponse;
+		expect(body.summary).toMatchObject({
+			totalQuizQuestions: 2,
+			totalQuizCorrect: 1,
+			totalQuizWrong: 0,
+			totalQuizSkipped: 1,
+			overallQuizAccuracyRate: 50,
+			totalVocabGoodReviews: 1,
+			overallVocabRetentionRate: 50,
+		});
+		expect(body.summary.topWeakestTypes).toHaveLength(1);
+		expect(body.summary.topWeakestTypes[0]).toMatchObject({
+			key: "reading:tfng",
+			totalQuestions: 2,
+			incorrectCount: 1,
+			skippedCount: 1,
+			errorRate: 50,
+		});
+		expect(body.emailParts?.[0]?.html).toContain('class="chart-card"');
+		expect(body.emailParts?.[0]?.html).not.toMatch(/<svg\b/i);
+	});
+
+	test("GET /runs reads legacy 19-field PR #1326 summary_json without error or fabricating new fields", async () => {
+		const legacySummary = {
+			totalStudents: 12,
+			attentionCount: 2,
+			urgentCount: 1,
+			watchCount: 1,
+			stableCount: 8,
+			inactiveCount: 2,
+			totalSessionsAttendedDenominator: 20,
+			totalSessionsPresentOrLate: 17,
+			totalSessionsLate: 1,
+			totalSessionsAbsent: 3,
+			totalSessionsUnexcused: 1,
+			overallAttendanceRate: 85,
+			totalAssignmentsDue: 10,
+			totalAssignmentsSubmitted: 8,
+			totalAssignmentsOverdue: 2,
+			overallCompletionRate: 80,
+			totalAttemptsSubmitted: 9,
+			totalPendingGrading: 1,
+			totalVocabReviews: 40,
+		};
+		await db.insert(schema.weeklyStudentReportRun).values({
+			id: "run-legacy",
+			orgId: "org-1",
+			triggerSource: "cron",
+			idempotencyKey: "auto:2026-12-07",
+			weekStartIso: "2026-12-07",
+			weekEndIso: "2026-12-12",
+			periodStartAt: new Date("2026-12-06T17:00:00.000Z"),
+			periodEndAt: new Date("2026-12-12T11:00:00.000Z"),
+			status: "sent",
+			studentCount: 12,
+			attentionCount: 2,
+			batchCount: 1,
+			batchesSent: 1,
+			summaryJson: JSON.stringify(legacySummary),
+		});
+
+		const app = makeApp();
+		const res = await app.request("/api/weekly-reports/runs?page=1", {
+			headers: hdr("owner-1"),
+		});
+		expect(res.status).toBe(200);
+		const body = (await res.json()) as WeeklyReportRunsResponse;
+		const row = body.rows.find((r) => r.id === "run-legacy");
+		expect(row).toBeDefined();
+		expect(row?.summary).toEqual(legacySummary);
+		expect(row?.summary.totalQuizQuestions).toBeUndefined();
+		expect(row?.summary.totalQuizCorrect).toBeUndefined();
+		expect(row?.summary.totalQuizWrong).toBeUndefined();
+		expect(row?.summary.totalQuizSkipped).toBeUndefined();
+		expect(row?.summary.overallQuizAccuracyRate).toBeUndefined();
+		expect(row?.summary.totalVocabGoodReviews).toBeUndefined();
+		expect(row?.summary.overallVocabRetentionRate).toBeUndefined();
+		expect(row?.summary.topWeakestTypes).toBeUndefined();
+	});
 });

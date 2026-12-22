@@ -10,6 +10,7 @@ import {
 import {
 	canonicalizeQuestionStatType,
 	classifyQuestionTypePriority,
+	compareQuestionTypeStatItems,
 	computeAccuracyErrorRates,
 	QUESTION_TYPE_SKILL_LABELS,
 	type QuestionTypeStatsSkill,
@@ -20,9 +21,11 @@ import {
 	vietnamSessionEndMs,
 } from "@teacher-os/api/vietnam-date";
 import {
+	createEmptyWeeklyReportSummary,
 	evaluateStudentWeeklyAttention,
 	MAX_WEEKLY_ATTEMPTS_SCAN,
 	sortWeeklyReportStudents,
+	WEEKLY_REPORT_ORG_TOP_WEAKEST_TYPES_MAX,
 	WEEKLY_REPORT_TOP_WEAKEST_TYPES_MAX,
 	type WeeklyReportStudentClass,
 	type WeeklyReportStudentItem,
@@ -288,30 +291,6 @@ async function runBatchedQueries(
 	return results;
 }
 
-function createEmptySummary(): WeeklyReportSummary {
-	return {
-		totalStudents: 0,
-		attentionCount: 0,
-		urgentCount: 0,
-		watchCount: 0,
-		stableCount: 0,
-		inactiveCount: 0,
-		totalSessionsAttendedDenominator: 0,
-		totalSessionsPresentOrLate: 0,
-		totalSessionsLate: 0,
-		totalSessionsAbsent: 0,
-		totalSessionsUnexcused: 0,
-		overallAttendanceRate: null,
-		totalAssignmentsDue: 0,
-		totalAssignmentsSubmitted: 0,
-		totalAssignmentsOverdue: 0,
-		overallCompletionRate: null,
-		totalAttemptsSubmitted: 0,
-		totalPendingGrading: 0,
-		totalVocabReviews: 0,
-	};
-}
-
 function recordObjectiveEntries(
 	acc: StudentAccumulator,
 	skill: QuestionTypeStatsSkill,
@@ -441,7 +420,7 @@ export async function aggregateWeeklyStudentReport(
 	if (cohortRows.length === 0) {
 		return {
 			window,
-			summary: createEmptySummary(),
+			summary: createEmptyWeeklyReportSummary(),
 			students: [],
 			truncated: false,
 			excludedCorruptAttempts: 0,
@@ -1192,7 +1171,8 @@ export async function aggregateWeeklyStudentReport(
 
 	// Assemble student items & org summary
 	const studentItems: WeeklyReportStudentItem[] = [];
-	const summary = createEmptySummary();
+	const summary = createEmptyWeeklyReportSummary();
+	const orgWeakTypeMap = new Map<string, WeakTypeCounter>();
 
 	for (const acc of accumulators.values()) {
 		const classes = [...acc.classesById.values()].sort((a, b) =>
@@ -1269,6 +1249,26 @@ export async function aggregateWeeklyStudentReport(
 					priority,
 				});
 			}
+
+			// Gộp TẤT CẢ bucket (kể cả bucket đúng 100%) để giữ đúng mẫu số toàn tổ chức.
+			let orgBucket = orgWeakTypeMap.get(bucket.key);
+			if (!orgBucket) {
+				orgBucket = {
+					key: bucket.key,
+					skill: bucket.skill,
+					questionType: bucket.questionType,
+					label: bucket.label,
+					totalQuestions: 0,
+					correctCount: 0,
+					wrongCount: 0,
+					skippedCount: 0,
+				};
+				orgWeakTypeMap.set(bucket.key, orgBucket);
+			}
+			orgBucket.totalQuestions += bucket.totalQuestions;
+			orgBucket.correctCount += bucket.correctCount;
+			orgBucket.wrongCount += bucket.wrongCount;
+			orgBucket.skippedCount += bucket.skippedCount;
 		}
 		weakTypes.sort((a, b) => {
 			if (b.incorrectCount !== a.incorrectCount) {
@@ -1391,6 +1391,11 @@ export async function aggregateWeeklyStudentReport(
 		summary.totalAttemptsSubmitted += attempts.totalSubmitted;
 		summary.totalPendingGrading += attempts.pendingGradingCount;
 		summary.totalVocabReviews += vocab.totalReviews;
+		summary.totalQuizQuestions += totalQuestions;
+		summary.totalQuizCorrect += acc.objective.correctCount;
+		summary.totalQuizWrong += acc.objective.wrongCount;
+		summary.totalQuizSkipped += acc.objective.skippedCount;
+		summary.totalVocabGoodReviews += vocab.goodReviews;
 	}
 
 	summary.overallAttendanceRate =
@@ -1408,6 +1413,54 @@ export async function aggregateWeeklyStudentReport(
 						100,
 				)
 			: null;
+	summary.overallQuizAccuracyRate =
+		summary.totalQuizQuestions > 0
+			? computeAccuracyErrorRates(
+					summary.totalQuizCorrect,
+					summary.totalQuizQuestions,
+				).accuracyRate
+			: null;
+	summary.overallVocabRetentionRate =
+		summary.totalVocabReviews > 0
+			? Math.round(
+					(summary.totalVocabGoodReviews / summary.totalVocabReviews) * 100,
+				)
+			: null;
+
+	const orgWeakTypes: WeeklyReportWeakQuestionType[] = [];
+	for (const bucket of orgWeakTypeMap.values()) {
+		const bucketIncorrect = bucket.wrongCount + bucket.skippedCount;
+		if (bucketIncorrect <= 0) continue;
+		const bucketRates = computeAccuracyErrorRates(
+			bucket.correctCount,
+			bucket.totalQuestions,
+		);
+		const priority = classifyQuestionTypePriority(
+			bucket.totalQuestions,
+			bucketRates.errorRate,
+			bucketIncorrect,
+		);
+		orgWeakTypes.push({
+			key: bucket.key,
+			skill: bucket.skill,
+			skillLabel: QUESTION_TYPE_SKILL_LABELS[bucket.skill],
+			questionType: bucket.questionType,
+			label: bucket.label,
+			totalQuestions: bucket.totalQuestions,
+			incorrectCount: bucketIncorrect,
+			wrongCount: bucket.wrongCount,
+			skippedCount: bucket.skippedCount,
+			errorRate: bucketRates.errorRate,
+			priority,
+		});
+	}
+	orgWeakTypes.sort((a, b) =>
+		compareQuestionTypeStatItems(a, b, "incorrect_desc"),
+	);
+	summary.topWeakestTypes = orgWeakTypes.slice(
+		0,
+		WEEKLY_REPORT_ORG_TOP_WEAKEST_TYPES_MAX,
+	);
 
 	return {
 		window,
