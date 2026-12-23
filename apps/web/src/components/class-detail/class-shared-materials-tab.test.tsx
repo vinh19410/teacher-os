@@ -1333,4 +1333,323 @@ describe("ClassSharedMaterialsTab", () => {
 			await screen.findByTestId("class-shared-materials-empty"),
 		).toBeTruthy();
 	});
+
+	it("renders copy-link button for both teacher and ta across all 4 kinds and copies canonical URL with 2s reset", async () => {
+		const writeText = vi.fn().mockResolvedValue(undefined);
+		Object.defineProperty(navigator, "clipboard", {
+			configurable: true,
+			value: { writeText },
+		});
+
+		const items = [
+			classMaterial({
+				id: "m-pdf",
+				title: "Đề cương PDF",
+				kind: "file",
+				mimeType: "application/pdf",
+				position: 0,
+			}),
+			classMaterial({
+				id: "m-docx",
+				title: "Mẫu bài DOCX",
+				kind: "file",
+				mimeType:
+					"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+				originalName: "template.docx",
+				position: 1,
+			}),
+			classMaterial({
+				id: "m-mp3",
+				title: "Audio MP3",
+				kind: "media",
+				mimeType: "audio/mpeg",
+				originalName: "audio.mp3",
+				position: 2,
+			}),
+			classMaterial({
+				id: "m-link",
+				title: "Từ điển Mẫu",
+				kind: "link",
+				url: "https://dictionary.example.invalid/guide",
+				mimeType: null,
+				sizeBytes: null,
+				originalName: null,
+				position: 3,
+			}),
+		];
+
+		// TA role (canWrite: false) sees copy button on all 4 kinds and no write/pin/detach actions
+		renderTab({ items, role: "ta", classId: "cl-ta" });
+		const taList = await screen.findByRole("list", {
+			name: "Tài liệu chung của lớp",
+		});
+		const taCopyButtons = within(taList).getAllByTestId(
+			"class-material-copy-link-button",
+		);
+		expect(taCopyButtons).toHaveLength(4);
+		expect(
+			within(taList).queryByTestId("class-material-pin-button"),
+		).toBeNull();
+		expect(within(taList).queryByRole("button", { name: /^Gỡ / })).toBeNull();
+
+		const linkBtn = taCopyButtons.find(
+			(el) => el.getAttribute("data-material-id") === "m-link",
+		);
+		expect(linkBtn).toBeTruthy();
+		if (!linkBtn) throw new Error("Missing copy button for m-link");
+		vi.useFakeTimers();
+		try {
+			await act(async () => {
+				fireEvent.click(linkBtn);
+			});
+			expect(writeText).toHaveBeenCalledWith(
+				`${window.location.origin}/student/classes/cl-ta/materials/m-link`,
+			);
+			expect(linkBtn.textContent).toContain("Đã sao chép");
+			expect(linkBtn.getAttribute("aria-label")).toBe(
+				"Đã sao chép link Từ điển Mẫu",
+			);
+			expect(toastMock.success).toHaveBeenCalledWith(
+				'Đã sao chép link "Từ điển Mẫu".',
+			);
+			const liveRegion = screen.getByTestId("class-material-copy-live-status");
+			expect(liveRegion.getAttribute("aria-live")).toBe("polite");
+			expect(liveRegion.getAttribute("role")).toBeNull();
+			expect(liveRegion.textContent).toBe(
+				"Đã sao chép link tài liệu Từ điển Mẫu.",
+			);
+
+			act(() => {
+				vi.advanceTimersByTime(2000);
+			});
+			expect(linkBtn.textContent).toContain("Sao chép link");
+			expect(linkBtn.getAttribute("aria-label")).toBe(
+				"Sao chép link Từ điển Mẫu",
+			);
+			expect(liveRegion.textContent).toBe("");
+		} finally {
+			vi.useRealTimers();
+		}
+
+		// Teacher also sees copy button alongside pin and detach
+		cleanup();
+		renderTab({ items, role: "teacher", classId: "cl-teacher" });
+		const teacherList = await screen.findByRole("list", {
+			name: "Tài liệu chung của lớp",
+		});
+		expect(
+			within(teacherList).getAllByTestId("class-material-copy-link-button"),
+		).toHaveLength(4);
+		expect(
+			within(teacherList).getAllByTestId("class-material-pin-button"),
+		).toHaveLength(4);
+	});
+
+	it("hides copy button fail-closed for unsafe IDs and keeps live status clear of role=status", async () => {
+		renderTab({
+			classId: "cl-1",
+			items: [
+				classMaterial({ id: "safe-id", title: "Tài liệu hợp lệ", position: 0 }),
+				classMaterial({
+					id: "../unsafe",
+					title: "Tài liệu ID bẩn",
+					position: 1,
+				}),
+			],
+		});
+		const list = await screen.findByRole("list", {
+			name: "Tài liệu chung của lớp",
+		});
+		const copyBtns = within(list).getAllByTestId(
+			"class-material-copy-link-button",
+		);
+		expect(copyBtns).toHaveLength(1);
+		expect(copyBtns[0]?.getAttribute("data-material-id")).toBe("safe-id");
+		expect(screen.queryByRole("status")).toBeNull();
+	});
+
+	it("disables only the detaching row copy button, clears copied state on detach/refetch disappearance, and preserves across pin reorder", async () => {
+		const writeText = vi.fn().mockResolvedValue(undefined);
+		Object.defineProperty(navigator, "clipboard", {
+			configurable: true,
+			value: { writeText },
+		});
+
+		let resolveDetach!: (res: Response) => void;
+		let currentItems: ClassMaterialView[] = [
+			classMaterial({
+				id: "m-1",
+				title: "Tài liệu 1",
+				pinned: false,
+				position: 0,
+			}),
+			classMaterial({
+				id: "m-2",
+				title: "Tài liệu 2",
+				pinned: false,
+				position: 1,
+			}),
+		];
+
+		const { rerender, client } = renderTab({
+			role: "teacher",
+			classId: "cl-1",
+			handler: (method, url) => {
+				if (
+					method === "GET" &&
+					url.pathname === "/api/classes/cl-1/materials"
+				) {
+					return { status: 200, body: { items: [...currentItems] } };
+				}
+				if (
+					method === "GET" &&
+					url.pathname === "/api/classes/cl-2/materials"
+				) {
+					return { status: 200, body: { items: [...currentItems] } };
+				}
+				if (
+					method === "PATCH" &&
+					url.pathname === "/api/classes/cl-1/materials/m-2"
+				) {
+					currentItems = [
+						{ ...currentItems[1], pinned: true, position: 0 },
+						{ ...currentItems[0], pinned: false, position: 1 },
+					];
+					return { status: 200, body: { item: currentItems[0] } };
+				}
+				if (
+					method === "DELETE" &&
+					url.pathname === "/api/classes/cl-1/materials/m-2"
+				) {
+					currentItems = [currentItems[1]];
+					return new Promise<Response>((resolve) => {
+						resolveDetach = resolve;
+					});
+				}
+				return null;
+			},
+		});
+
+		const list = await screen.findByRole("list", {
+			name: "Tài liệu chung của lớp",
+		});
+		const getCopyBtn = (id: string) =>
+			within(list)
+				.getAllByTestId("class-material-copy-link-button")
+				.find((el) => el.getAttribute("data-material-id") === id) as
+				| HTMLButtonElement
+				| undefined;
+
+		const btn2Before = getCopyBtn("m-2");
+		if (!btn2Before) throw new Error("Missing copy button m-2");
+		await act(async () => {
+			fireEvent.click(btn2Before);
+		});
+		expect(btn2Before.textContent).toContain("Đã sao chép");
+
+		// Pin m-2 to reorder list; copied state stays on m-2, not position 0/1
+		fireEvent.click(
+			within(list).getByRole("button", { name: "Ghim Tài liệu 2" }),
+		);
+		await waitFor(() => {
+			expect(getCopyBtn("m-2")?.textContent).toContain("Đã sao chép");
+			expect(getCopyBtn("m-1")?.textContent).toContain("Sao chép link");
+		});
+
+		// Start detaching m-2 -> only m-2 copy button is disabled
+		fireEvent.click(
+			within(list).getByRole("button", { name: "Gỡ Tài liệu 2" }),
+		);
+		await waitFor(() => {
+			expect(getCopyBtn("m-2")?.disabled).toBe(true);
+			expect(getCopyBtn("m-1")?.disabled).toBe(false);
+		});
+
+		await act(async () => {
+			resolveDetach(
+				new Response(JSON.stringify({ ok: true }), {
+					status: 200,
+					headers: { "content-type": "application/json" },
+				}),
+			);
+		});
+		await waitFor(() => {
+			expect(
+				screen.getByTestId("class-material-copy-live-status").textContent,
+			).toBe("");
+			expect(getCopyBtn("m-2")).toBeUndefined();
+		});
+
+		// Copy m-1 then simulate disappearance on refetch (removed in another tab)
+		const btn1 = getCopyBtn("m-1");
+		if (!btn1) throw new Error("Missing copy button m-1");
+		await act(async () => {
+			fireEvent.click(btn1);
+		});
+		expect(btn1.textContent).toContain("Đã sao chép");
+		currentItems = [
+			classMaterial({ id: "m-3", title: "Tài liệu 3", position: 0 }),
+		];
+		await act(async () => {
+			await client.invalidateQueries({
+				queryKey: ["materials", "class", "cl-1"],
+			});
+		});
+		await waitFor(() => {
+			expect(
+				screen.getByTestId("class-material-copy-live-status").textContent,
+			).toBe("");
+		});
+
+		// Copy m-3 then switch classId -> clears feedback
+		const btn3 = getCopyBtn("m-3");
+		if (!btn3) throw new Error("Missing copy button m-3");
+		await act(async () => {
+			fireEvent.click(btn3);
+		});
+		expect(btn3.textContent).toContain("Đã sao chép");
+		rerender(
+			<QueryClientProvider client={client}>
+				<ClassSharedMaterialsTab classId="cl-2" />
+			</QueryClientProvider>,
+		);
+		await waitFor(() => {
+			expect(
+				screen.getByTestId("class-material-copy-live-status").textContent,
+			).toBe("");
+		});
+	});
+
+	it("shows error toast and clears copied state when clipboard write fails", async () => {
+		const writeText = vi
+			.fn()
+			.mockResolvedValueOnce(undefined)
+			.mockRejectedValueOnce(new Error("blocked"));
+		Object.defineProperty(navigator, "clipboard", {
+			configurable: true,
+			value: { writeText },
+		});
+
+		renderTab({
+			items: [classMaterial({ id: "m-1", title: "Tài liệu A" })],
+		});
+		const copyBtn = await screen.findByTestId(
+			"class-material-copy-link-button",
+		);
+		await act(async () => {
+			fireEvent.click(copyBtn);
+		});
+		expect(copyBtn.textContent).toContain("Đã sao chép");
+
+		await act(async () => {
+			fireEvent.click(copyBtn);
+		});
+		expect(toastMock.error).toHaveBeenCalledWith(
+			"Trình duyệt không cho phép sao chép tự động.",
+		);
+		expect(copyBtn.textContent).toContain("Sao chép link");
+		expect(
+			screen.getByTestId("class-material-copy-live-status").textContent,
+		).toBe("");
+	});
 });

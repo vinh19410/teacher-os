@@ -1,12 +1,25 @@
 import {
+	ASSIGNMENT_ANSWER_CHOICES,
+	ASSIGNMENT_OPTION_BANK_MAX,
+	allowsOptionBankReuse,
+	answerKindByType,
 	CLASS_ASSIGNMENT_BULK_MAX_PROMPTS,
 	CLASS_ASSIGNMENT_ERROR_CODES,
 	CLASS_ERROR_CODES,
 	type ClassAssignmentDeadlineUpdateResponse,
 	type ClassAssignmentRecallResponse,
 	type ClassAssignmentTargetScope,
+	optionBankKindFor,
 	TIME_REGEX,
 } from "@teacher-os/api/contracts";
+import {
+	CLASSIFY_COLUMN_MAX,
+	CLASSIFY_COLUMN_MIN,
+	CLASSIFY_TYPE,
+	hasLeadingEmptyClassifyTitle,
+	parseClassifyColumn,
+	validateClassifyAlts,
+} from "@teacher-os/api/lib/classify";
 import { parseStartDateStrict } from "@teacher-os/api/skeleton";
 import {
 	vietnamDateTimeMs,
@@ -44,6 +57,7 @@ import {
 } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import type { Db } from "../../app";
+import { parseQuestions } from "../../routes/snapshot";
 import type { MediaStore } from "../media-store";
 import {
 	emitNotifications,
@@ -55,6 +69,7 @@ import {
 	assignmentsBulkPublishedEvents,
 } from "../notifications/templates";
 import { findClassCurriculum } from "../syllabus-curriculum";
+import { parseStrictOptionBank } from "./option-bank";
 
 export const CLASS_ASSIGNMENT_LIMIT_PER_CLASS = 200;
 export const CLASS_ASSIGNMENT_MAX_STUDENTS = 100;
@@ -70,6 +85,8 @@ export const CLASS_ASSIGNMENT_SERVICE_CODES = {
 	CLASS_PAUSED: CLASS_ERROR_CODES.CLASS_PAUSED,
 	PROMPT_NOT_FOUND: CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_NOT_FOUND,
 	PROMPT_NOT_READY: CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_NOT_READY,
+	PROMPT_OPTION_BANK_INVALID:
+		CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_OPTION_BANK_INVALID,
 	DUPLICATE_PROMPTS: CLASS_ASSIGNMENT_ERROR_CODES.DUPLICATE_PROMPTS,
 	INVALID_SESSION: CLASS_ASSIGNMENT_ERROR_CODES.INVALID_SESSION,
 	INVALID_DATE: CLASS_ASSIGNMENT_ERROR_CODES.INVALID_DATE,
@@ -1368,6 +1385,93 @@ async function validateAssignmentTargetContext(
 	};
 }
 
+function hasValidPromptOptionBank(prompt: {
+	id: string;
+	skill: string;
+	type: string;
+	questions: string;
+	optionBank: string;
+	libraryRef: string | null;
+}): boolean {
+	if ((prompt.libraryRef ?? "").trim().length > 0) return true;
+	const questions = parseQuestions(prompt.questions, prompt.id);
+	const bankKind = optionBankKindFor(
+		prompt.skill,
+		prompt.type,
+		questions.map((question) => question.type),
+	);
+	if (!bankKind) return true;
+	const optionBank = parseStrictOptionBank(prompt.optionBank);
+	if (optionBank === null) return false;
+	if (prompt.type === CLASSIFY_TYPE) {
+		if (
+			optionBank.length < CLASSIFY_COLUMN_MIN ||
+			optionBank.length > CLASSIFY_COLUMN_MAX
+		) {
+			return false;
+		}
+		for (const col of optionBank) {
+			if (
+				hasLeadingEmptyClassifyTitle(col) ||
+				parseClassifyColumn(col).title.length === 0
+			) {
+				return false;
+			}
+		}
+		const validLabels = ASSIGNMENT_ANSWER_CHOICES.letter.slice(
+			0,
+			optionBank.length,
+		);
+		for (const question of questions) {
+			if (!validLabels.includes(question.answer as never)) {
+				return false;
+			}
+			if (
+				validateClassifyAlts(
+					question.answer,
+					question.alts ?? "",
+					optionBank.length,
+				) !== null
+			) {
+				return false;
+			}
+		}
+		return true;
+	}
+	const bankQuestions = questions.filter(
+		(question) => answerKindByType[question.type ?? prompt.type] === bankKind,
+	);
+	const reuseAllowed =
+		bankQuestions.length > 0 &&
+		bankQuestions.every((question) =>
+			allowsOptionBankReuse(question.type ?? prompt.type),
+		);
+	if (
+		optionBank.length < CLASSIFY_COLUMN_MIN ||
+		optionBank.length > ASSIGNMENT_OPTION_BANK_MAX ||
+		(!reuseAllowed &&
+			(bankQuestions.length > ASSIGNMENT_OPTION_BANK_MAX ||
+				optionBank.length < bankQuestions.length))
+	) {
+		return false;
+	}
+	const labels = ASSIGNMENT_ANSWER_CHOICES[bankKind];
+	const usedSentend = new Set<string>();
+	for (const question of bankQuestions) {
+		const labelIndex = labels.indexOf(question.answer as never);
+		if (labelIndex < 0 || labelIndex >= optionBank.length) {
+			return false;
+		}
+		if ((question.type ?? prompt.type) === "sentend") {
+			if (usedSentend.has(question.answer)) {
+				return false;
+			}
+			usedSentend.add(question.answer);
+		}
+	}
+	return true;
+}
+
 export async function createClassAssignment(
 	db: Db,
 	orgId: string,
@@ -1413,6 +1517,11 @@ export async function createClassAssignment(
 			id: assignmentPrompt.id,
 			title: assignmentPrompt.title,
 			status: assignmentPrompt.status,
+			skill: assignmentPrompt.skill,
+			type: assignmentPrompt.type,
+			questions: assignmentPrompt.questions,
+			optionBank: assignmentPrompt.optionBank,
+			libraryRef: assignmentPrompt.libraryRef,
 		})
 		.from(assignmentPrompt)
 		.where(
@@ -1436,6 +1545,14 @@ export async function createClassAssignment(
 			status: 400,
 			error: "prompt not ready",
 			code: CLASS_ASSIGNMENT_SERVICE_CODES.PROMPT_NOT_READY,
+		};
+	}
+	if (!hasValidPromptOptionBank(prompt)) {
+		return {
+			ok: false,
+			status: 400,
+			error: "prompt option bank incomplete",
+			code: CLASS_ASSIGNMENT_SERVICE_CODES.PROMPT_OPTION_BANK_INVALID,
 		};
 	}
 
@@ -2258,6 +2375,11 @@ export async function createClassAssignmentsBulk(
 			id: assignmentPrompt.id,
 			title: assignmentPrompt.title,
 			status: assignmentPrompt.status,
+			skill: assignmentPrompt.skill,
+			type: assignmentPrompt.type,
+			questions: assignmentPrompt.questions,
+			optionBank: assignmentPrompt.optionBank,
+			libraryRef: assignmentPrompt.libraryRef,
 		})
 		.from(assignmentPrompt)
 		.where(
@@ -2286,6 +2408,14 @@ export async function createClassAssignmentsBulk(
 				status: 400,
 				error: "prompt not ready",
 				code: CLASS_ASSIGNMENT_SERVICE_CODES.PROMPT_NOT_READY,
+			};
+		}
+		if (!hasValidPromptOptionBank(row)) {
+			return {
+				ok: false,
+				status: 400,
+				error: "prompt option bank incomplete",
+				code: CLASS_ASSIGNMENT_SERVICE_CODES.PROMPT_OPTION_BANK_INVALID,
 			};
 		}
 		orderedPrompts.push(row);

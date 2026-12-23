@@ -168,7 +168,7 @@ export function MaterialItem({
 				</p>
 			</div>
 			{actions && (
-				<div className="flex shrink-0 flex-wrap items-center gap-1 max-sm:w-full max-sm:justify-end">
+				<div className="flex max-w-full shrink-0 flex-wrap items-center gap-1 max-sm:w-full max-sm:justify-end">
 					{actions}
 				</div>
 			)}

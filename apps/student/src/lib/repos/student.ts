@@ -472,10 +472,11 @@ export function useStudentSchedule(options?: UseStudentScheduleOptions) {
 	});
 }
 
-export function useStudentClassDetail(classId: string) {
+export function useStudentClassDetail(classId: string, enabled = true) {
 	return useQuery({
 		queryKey: ["student", "class", classId],
 		queryFn: () => fetchStudentClassDetail(classId),
+		enabled,
 		staleTime: 60_000,
 	});
 }

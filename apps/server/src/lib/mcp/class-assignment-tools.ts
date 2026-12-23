@@ -84,6 +84,8 @@ function formatClassAssignmentServiceError(
 			return `Assignment prompt '${context.promptId ?? ""}' was not found in your organization. Call list_assignment_prompts to find valid prompt IDs.`;
 		case CLASS_ASSIGNMENT_SERVICE_CODES.PROMPT_NOT_READY:
 			return `Assignment prompt '${context.promptId ?? ""}' is still a draft and cannot be assigned. Mark it ready first or review it at ${urls.editPrompt(context.promptId ?? "")}`;
+		case CLASS_ASSIGNMENT_SERVICE_CODES.PROMPT_OPTION_BANK_INVALID:
+			return `Assignment prompt '${context.promptId ?? ""}' is missing or has an incomplete option bank and cannot be assigned. Fix its option bank first at ${urls.editPrompt(context.promptId ?? "")}`;
 		case CLASS_ASSIGNMENT_SERVICE_CODES.INVALID_SESSION:
 			return `Session date '${context.sessionDate ?? ""}' is not assignable (must be an existing non-holiday, non-cancelled session date). Call list_class_sessions to inspect valid session dates.`;
 		case CLASS_ASSIGNMENT_SERVICE_CODES.NO_ACTIVE_STUDENTS:

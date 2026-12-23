@@ -31,6 +31,7 @@ import { Route as AuthVocabSplatRouteImport } from './routes/_auth/vocab/$'
 import { Route as AuthLearnQuizzesAssignmentIdRouteImport } from './routes/_auth/learn/quizzes/$assignmentId'
 import { Route as AuthPracticeVocabularyIndexRouteImport } from './routes/_auth/practice/vocabulary/index'
 import { Route as AuthPracticeVocabularyDeckIdRouteImport } from './routes/_auth/practice/vocabulary/$deckId'
+import { Route as AuthClassesClassIdMaterialsMaterialIdRouteImport } from './routes/_auth/classes/$classId_.materials.$materialId'
 import { Route as AuthClassesClassIdSessionsDateRouteImport } from './routes/_auth/classes/$classId_.sessions.$date'
 import { Route as AuthLearnQuizzesAttemptAttemptIdRouteImport } from './routes/_auth/learn/quizzes/attempt/$attemptId'
 import { Route as AuthLearnQuizzesPracticeTestIdRouteImport } from './routes/_auth/learn/quizzes/practice/$testId'
@@ -152,6 +153,12 @@ const AuthPracticeVocabularyDeckIdRoute =
     path: '/practice/vocabulary/$deckId',
     getParentRoute: () => AuthRouteRoute,
   } as any)
+const AuthClassesClassIdMaterialsMaterialIdRoute =
+  AuthClassesClassIdMaterialsMaterialIdRouteImport.update({
+    id: '/classes/$classId_/materials/$materialId',
+    path: '/classes/$classId/materials/$materialId',
+    getParentRoute: () => AuthRouteRoute,
+  } as any)
 const AuthClassesClassIdSessionsDateRoute =
   AuthClassesClassIdSessionsDateRouteImport.update({
     id: '/classes/$classId_/sessions/$date',
@@ -223,6 +230,7 @@ export interface FileRoutesByFullPath {
   '/learn/quizzes/$assignmentId': typeof AuthLearnQuizzesAssignmentIdRoute
   '/practice/vocabulary/$deckId': typeof AuthPracticeVocabularyDeckIdRouteWithChildren
   '/practice/vocabulary/': typeof AuthPracticeVocabularyIndexRoute
+  '/classes/$classId/materials/$materialId': typeof AuthClassesClassIdMaterialsMaterialIdRoute
   '/classes/$classId/sessions/$date': typeof AuthClassesClassIdSessionsDateRoute
   '/learn/quizzes/attempt/$attemptId': typeof AuthLearnQuizzesAttemptAttemptIdRouteWithChildren
   '/learn/quizzes/practice/$testId': typeof AuthLearnQuizzesPracticeTestIdRoute
@@ -254,6 +262,7 @@ export interface FileRoutesByTo {
   '/learn/quizzes/$assignmentId': typeof AuthLearnQuizzesAssignmentIdRoute
   '/practice/vocabulary/$deckId': typeof AuthPracticeVocabularyDeckIdRouteWithChildren
   '/practice/vocabulary': typeof AuthPracticeVocabularyIndexRoute
+  '/classes/$classId/materials/$materialId': typeof AuthClassesClassIdMaterialsMaterialIdRoute
   '/classes/$classId/sessions/$date': typeof AuthClassesClassIdSessionsDateRoute
   '/learn/quizzes/attempt/$attemptId': typeof AuthLearnQuizzesAttemptAttemptIdRouteWithChildren
   '/learn/quizzes/practice/$testId': typeof AuthLearnQuizzesPracticeTestIdRoute
@@ -287,6 +296,7 @@ export interface FileRoutesById {
   '/_auth/learn/quizzes/$assignmentId': typeof AuthLearnQuizzesAssignmentIdRoute
   '/_auth/practice/vocabulary/$deckId': typeof AuthPracticeVocabularyDeckIdRouteWithChildren
   '/_auth/practice/vocabulary/': typeof AuthPracticeVocabularyIndexRoute
+  '/_auth/classes/$classId_/materials/$materialId': typeof AuthClassesClassIdMaterialsMaterialIdRoute
   '/_auth/classes/$classId_/sessions/$date': typeof AuthClassesClassIdSessionsDateRoute
   '/_auth/learn/quizzes/attempt/$attemptId': typeof AuthLearnQuizzesAttemptAttemptIdRouteWithChildren
   '/_auth/learn/quizzes/practice/$testId': typeof AuthLearnQuizzesPracticeTestIdRoute
@@ -320,6 +330,7 @@ export interface FileRouteTypes {
     | '/learn/quizzes/$assignmentId'
     | '/practice/vocabulary/$deckId'
     | '/practice/vocabulary/'
+    | '/classes/$classId/materials/$materialId'
     | '/classes/$classId/sessions/$date'
     | '/learn/quizzes/attempt/$attemptId'
     | '/learn/quizzes/practice/$testId'
@@ -351,6 +362,7 @@ export interface FileRouteTypes {
     | '/learn/quizzes/$assignmentId'
     | '/practice/vocabulary/$deckId'
     | '/practice/vocabulary'
+    | '/classes/$classId/materials/$materialId'
     | '/classes/$classId/sessions/$date'
     | '/learn/quizzes/attempt/$attemptId'
     | '/learn/quizzes/practice/$testId'
@@ -383,6 +395,7 @@ export interface FileRouteTypes {
     | '/_auth/learn/quizzes/$assignmentId'
     | '/_auth/practice/vocabulary/$deckId'
     | '/_auth/practice/vocabulary/'
+    | '/_auth/classes/$classId_/materials/$materialId'
     | '/_auth/classes/$classId_/sessions/$date'
     | '/_auth/learn/quizzes/attempt/$attemptId'
     | '/_auth/learn/quizzes/practice/$testId'
@@ -557,6 +570,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthPracticeVocabularyDeckIdRouteImport
       parentRoute: typeof AuthRouteRoute
     }
+    '/_auth/classes/$classId_/materials/$materialId': {
+      id: '/_auth/classes/$classId_/materials/$materialId'
+      path: '/classes/$classId/materials/$materialId'
+      fullPath: '/classes/$classId/materials/$materialId'
+      preLoaderRoute: typeof AuthClassesClassIdMaterialsMaterialIdRouteImport
+      parentRoute: typeof AuthRouteRoute
+    }
     '/_auth/classes/$classId_/sessions/$date': {
       id: '/_auth/classes/$classId_/sessions/$date'
       path: '/classes/$classId/sessions/$date'
@@ -664,6 +684,7 @@ interface AuthRouteRouteChildren {
   AuthLearnQuizzesAssignmentIdRoute: typeof AuthLearnQuizzesAssignmentIdRoute
   AuthPracticeVocabularyDeckIdRoute: typeof AuthPracticeVocabularyDeckIdRouteWithChildren
   AuthPracticeVocabularyIndexRoute: typeof AuthPracticeVocabularyIndexRoute
+  AuthClassesClassIdMaterialsMaterialIdRoute: typeof AuthClassesClassIdMaterialsMaterialIdRoute
   AuthClassesClassIdSessionsDateRoute: typeof AuthClassesClassIdSessionsDateRoute
   AuthLearnQuizzesAttemptAttemptIdRoute: typeof AuthLearnQuizzesAttemptAttemptIdRouteWithChildren
   AuthLearnQuizzesPracticeTestIdRoute: typeof AuthLearnQuizzesPracticeTestIdRoute
@@ -691,6 +712,8 @@ const AuthRouteRouteChildren: AuthRouteRouteChildren = {
   AuthPracticeVocabularyDeckIdRoute:
     AuthPracticeVocabularyDeckIdRouteWithChildren,
   AuthPracticeVocabularyIndexRoute: AuthPracticeVocabularyIndexRoute,
+  AuthClassesClassIdMaterialsMaterialIdRoute:
+    AuthClassesClassIdMaterialsMaterialIdRoute,
   AuthClassesClassIdSessionsDateRoute: AuthClassesClassIdSessionsDateRoute,
   AuthLearnQuizzesAttemptAttemptIdRoute:
     AuthLearnQuizzesAttemptAttemptIdRouteWithChildren,

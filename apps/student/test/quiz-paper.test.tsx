@@ -200,6 +200,86 @@ describe("questionChoiceRows — suy luận pills theo type + bank", () => {
 		]);
 	});
 
+	it("headings với optionBank rỗng → fallback i..viii (8 mục)", () => {
+		const result = rows({ opts: null }, "headings", []);
+		expect(result.map((row) => row.value)).toEqual([
+			"i",
+			"ii",
+			"iii",
+			"iv",
+			"v",
+			"vi",
+			"vii",
+			"viii",
+		]);
+	});
+
+	it("features và sentend với optionBank rỗng → fallback A..H (8 mục)", () => {
+		expect(
+			rows({ opts: null }, "features", []).map((row) => row.value),
+		).toEqual(["A", "B", "C", "D", "E", "F", "G", "H"]);
+		expect(rows({ opts: null }, "sentend", []).map((row) => row.value)).toEqual(
+			["A", "B", "C", "D", "E", "F", "G", "H"],
+		);
+	});
+
+	it("headings với bank 12 mục → vẫn giữ i..xii (12 mục cho library bank)", () => {
+		const bank = Array.from({ length: 12 }, (_, idx) => `Heading ${idx + 1}`);
+		const result = rows({ opts: null }, "headings", bank);
+		expect(result.map((row) => row.value)).toEqual([
+			"i",
+			"ii",
+			"iii",
+			"iv",
+			"v",
+			"vi",
+			"vii",
+			"viii",
+			"ix",
+			"x",
+			"xi",
+			"xii",
+		]);
+	});
+
+	it("headings với bank 20 mục → trả i..xx (20 mục)", () => {
+		const bank = Array.from({ length: 20 }, (_, idx) => `Heading ${idx + 1}`);
+		const result = rows({ opts: null }, "headings", bank);
+		expect(result.map((row) => row.value)).toEqual([
+			"i",
+			"ii",
+			"iii",
+			"iv",
+			"v",
+			"vi",
+			"vii",
+			"viii",
+			"ix",
+			"x",
+			"xi",
+			"xii",
+			"xiii",
+			"xiv",
+			"xv",
+			"xvi",
+			"xvii",
+			"xviii",
+			"xix",
+			"xx",
+		]);
+	});
+
+	it("mcq_many và mcq với opts > 8 → giữ nhãn mở rộng", () => {
+		const tenOpts = Array.from({ length: 10 }, (_, idx) => `Opt ${idx + 1}`);
+		expect(
+			rows({ opts: tenOpts }, "mcq_many", []).map((row) => row.value),
+		).toEqual(["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"]);
+		const nineOpts = Array.from({ length: 9 }, (_, idx) => `Opt ${idx + 1}`);
+		expect(rows({ opts: nineOpts }, "mcq", []).map((row) => row.value)).toEqual(
+			["A", "B", "C", "D", "5", "6", "7", "8", "9"],
+		);
+	});
+
 	it("type text (shortans/notes) → không pills (cloze input)", () => {
 		expect(rows({ opts: null }, "shortans", [])).toEqual([]);
 	});
