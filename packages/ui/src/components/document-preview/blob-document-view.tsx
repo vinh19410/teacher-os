@@ -442,6 +442,7 @@ function PdfPageCanvas({
 			cancelled = true;
 			clearTimeout(timer);
 			renderTask?.cancel();
+			setFailedScale(null);
 		};
 	}, [doc, pageNumber, scale, onSize]);
 

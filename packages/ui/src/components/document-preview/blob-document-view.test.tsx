@@ -258,6 +258,9 @@ describe("BlobDocumentView with a PDF", () => {
 		fireEvent.click(screen.getByRole("button", { name: "Thu nhỏ" }));
 		expect(screen.queryByRole("alert")).toBeNull();
 		await waitFor(() => expect(mountedPages()).toEqual([1]));
+		fireEvent.click(screen.getByRole("button", { name: "Phóng to" }));
+		expect(screen.queryByRole("alert")).toBeNull();
+		expect(mountedPages()).toEqual([1]);
 	});
 
 	it("reports a broken page in place and keeps the other pages readable", async () => {
