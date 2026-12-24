@@ -11,6 +11,11 @@ Quy ước khi cập nhật:
 
 ---
 
+## 2026-12-24
+
+### Changed
+- **Trình xem PDF cuộn liên tục thay cho nút Trước/Sau (`packages/ui`, `apps/web`, `apps/e2e`):** cuộn dọc qua toàn bộ tài liệu trong một khung, số trang cập nhật theo vị trí cuộn và đổi zoom giữ nguyên trang đang đọc. Áp dụng cho tài liệu lớp học, kho tài liệu, nhập đề AI và cắt sách; chỉ các trang gần vùng nhìn được vẽ nên tài liệu hàng trăm trang vẫn nhẹ. (#1339)
+
 ## 2026-12-12
 
 ### Fixed

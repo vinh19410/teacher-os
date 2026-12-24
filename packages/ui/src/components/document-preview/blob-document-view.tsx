@@ -2,7 +2,25 @@ import { Button } from "@teacher-os/ui/components/button";
 import { cn } from "@teacher-os/ui/lib/utils";
 import * as pdfjsLib from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import { useEffect, useRef, useState } from "react";
+import {
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
+import {
+	layoutPdfPages,
+	PDF_PAGE_GAP,
+	type PdfPageBox,
+	type PdfPageSize,
+	type PdfPageWindow,
+	type PdfScrollAnchor,
+	pdfPageWindow,
+	pdfScrollAnchor,
+	scrollTopForAnchor,
+} from "./pdf-page-layout";
 
 // Worker pdfjs qua Vite `?url` — bundle giữ file worker riêng, không inline.
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
@@ -19,9 +37,9 @@ export const PDF_MIME = "application/pdf";
 
 /**
  * Hiển thị một file đã tải về dạng blob URL: PDF render qua pdfjs-dist lên
- * canvas (lật trang + zoom 50–200% bước 10), còn lại coi là ảnh và dùng
+ * canvas (cuộn dọc liên tục + zoom 50–200% bước 10), còn lại coi là ảnh và dùng
  * <img> với cùng bộ điều khiển zoom. Caller sở hữu blob URL (tạo + revoke).
- * `label` là tên truy cập của canvas PDF / alt của ảnh.
+ * `label` là tên truy cập của khung cuộn PDF / alt của ảnh.
  */
 export function BlobDocumentView({
 	blobUrl,
@@ -36,7 +54,8 @@ export function BlobDocumentView({
 	viewportClassName?: string;
 }) {
 	return mimeType === PDF_MIME ? (
-		<PdfCanvas
+		<PdfScrollView
+			key={blobUrl}
 			blobUrl={blobUrl}
 			label={label}
 			viewportClassName={viewportClassName}
@@ -149,64 +168,26 @@ function renderPdfPageToCanvas(
 	return task;
 }
 
-/** Thanh điều khiển zoom dùng chung cho PDF và ảnh. */
+/** Chỉ báo trang và điều khiển zoom dùng chung cho PDF và ảnh. */
 function ViewerToolbar({
 	page,
 	totalPages,
-	onPrev,
-	onNext,
 	zoom,
 	onZoom,
-	disablePageNav,
 }: {
-	page?: number;
-	totalPages?: number;
-	onPrev?: () => void;
-	onNext?: () => void;
+	page: number;
+	totalPages: number;
 	zoom: number;
 	onZoom: (next: number) => void;
-	disablePageNav?: boolean;
 }) {
 	return (
 		<div className="flex flex-wrap items-center gap-2">
-			{!disablePageNav && (
-				<>
-					<Button
-						type="button"
-						variant="outline"
-						size="sm"
-						onClick={onPrev}
-						disabled={(page ?? 1) <= 1}
-						aria-label="Trang trước"
-					>
-						‹ Trước
-					</Button>
-					<span
-						data-testid="pdf-page-indicator"
-						className="text-muted-foreground text-sm tabular-nums"
-					>
-						Trang {page} / {totalPages}
-					</span>
-					<Button
-						type="button"
-						variant="outline"
-						size="sm"
-						onClick={onNext}
-						disabled={(page ?? 1) >= (totalPages ?? 1)}
-						aria-label="Trang sau"
-					>
-						Sau ›
-					</Button>
-				</>
-			)}
-			{disablePageNav && (
-				<span
-					data-testid="pdf-page-indicator"
-					className="text-muted-foreground text-sm tabular-nums"
-				>
-					Trang 1 / 1
-				</span>
-			)}
+			<span
+				data-testid="pdf-page-indicator"
+				className="text-muted-foreground text-sm tabular-nums"
+			>
+				Trang {page} / {totalPages}
+			</span>
 			<div className="ml-auto flex items-center gap-1">
 				<Button
 					type="button"
@@ -241,8 +222,59 @@ function ViewerToolbar({
 	);
 }
 
-/** PDF: render trang hiện tại lên canvas, re-render khi đổi trang/zoom. */
-function PdfCanvas({
+const A4_SIZE: PdfPageSize = { width: 595, height: 842 };
+// Kéo nhanh thanh cuộn lướt qua hàng chục trang; chờ một nhịp để các trang chỉ
+// lướt qua không kịp chiếm worker của pdfjs.
+const PAGE_RENDER_DELAY_MS = 80;
+
+/**
+ * Kích thước mọi trang ở tỉ lệ 1. Khởi đầu coi mọi trang bằng trang 1, rồi sửa
+ * từng trang khi nó được mở, để số trang của file không quyết định lượng việc.
+ */
+function usePdfPageSizes(doc: pdfjsLib.PDFDocumentProxy | null) {
+	const [sizes, setSizes] = useState<PdfPageSize[] | null>(null);
+
+	useEffect(() => {
+		if (!doc) return;
+		let cancelled = false;
+		doc
+			.getPage(1)
+			.then((pdfPage) => pdfPageSize(pdfPage))
+			// Trang 1 hỏng vẫn xem được các trang còn lại.
+			.catch(() => A4_SIZE)
+			.then((size) => {
+				if (!cancelled)
+					setSizes(Array.from({ length: doc.numPages }, () => size));
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [doc]);
+
+	const reportSize = useCallback((pageNumber: number, size: PdfPageSize) => {
+		setSizes((prev) => {
+			const known = prev?.[pageNumber - 1];
+			if (
+				!prev ||
+				!known ||
+				(known.width === size.width && known.height === size.height)
+			) {
+				return prev;
+			}
+			return prev.with(pageNumber - 1, size);
+		});
+	}, []);
+
+	return { sizes, reportSize };
+}
+
+function pdfPageSize(pdfPage: pdfjsLib.PDFPageProxy): PdfPageSize {
+	const { width, height } = pdfPage.getViewport({ scale: 1 });
+	return { width, height };
+}
+
+/** PDF: cuộn dọc qua mọi trang, chỉ các trang gần vùng nhìn có canvas. */
+function PdfScrollView({
 	blobUrl,
 	label,
 	viewportClassName,
@@ -251,53 +283,57 @@ function PdfCanvas({
 	label: string;
 	viewportClassName?: string;
 }) {
-	const canvasRef = useRef<HTMLCanvasElement>(null);
-	const [page, setPage] = useState(1);
-	const [totalPages, setTotalPages] = useState(1);
+	const frameRef = useRef<HTMLElement>(null);
+	const anchorRef = useRef<PdfScrollAnchor | null>(null);
 	const [zoom, setZoom] = useState(100);
-	const { doc, failed: docFailed } = usePdfDocument(blobUrl);
-	const [renderFailed, setRenderFailed] = useState(false);
+	const [pageWindow, setPageWindow] = useState<PdfPageWindow>({
+		first: 0,
+		last: 0,
+		current: 0,
+	});
+	const { doc, failed } = usePdfDocument(blobUrl);
+	const { sizes, reportSize } = usePdfPageSizes(doc);
+	const scale = zoom / 100;
+	const layout = useMemo(
+		() => (sizes ? layoutPdfPages(sizes, scale) : null),
+		[sizes, scale],
+	);
 
-	useEffect(() => {
-		void blobUrl;
-		setRenderFailed(false);
-		setPage(1);
-		setTotalPages(1);
-	}, [blobUrl]);
+	const syncWithScroll = useCallback(() => {
+		const frame = frameRef.current;
+		if (!frame || !layout) return;
+		const { scrollTop, clientHeight } = frame;
+		anchorRef.current = pdfScrollAnchor(layout, scrollTop, clientHeight);
+		const next = pdfPageWindow(layout, scrollTop, clientHeight);
+		setPageWindow((prev) =>
+			prev.first === next.first &&
+			prev.last === next.last &&
+			prev.current === next.current
+				? prev
+				: next,
+		);
+	}, [layout]);
 
-	useEffect(() => {
-		const canvas = canvasRef.current;
-		if (!doc || !canvas) return;
-		let cancelled = false;
-		let renderTask: { cancel: () => void } | null = null;
-		doc
-			.getPage(page)
-			.then((pdfPage) => {
-				if (cancelled) return;
-				renderTask = renderPdfPageToCanvas(
-					pdfPage,
-					canvas,
-					zoom / 100,
-					1,
-					() => {
-						if (!cancelled) setRenderFailed(true);
-					},
-				);
-			})
-			.catch(() => {
-				if (!cancelled) setRenderFailed(true);
-			});
-		return () => {
-			cancelled = true;
-			renderTask?.cancel();
-		};
-	}, [doc, page, zoom]);
+	// Layout đổi (zoom, kích thước trang thật) làm mọi trang dịch chỗ: đưa điểm
+	// đang đọc về lại giữa khung trước khi trình duyệt vẽ.
+	useLayoutEffect(() => {
+		const frame = frameRef.current;
+		if (!frame || !layout) return;
+		const top = scrollTopForAnchor(
+			layout,
+			anchorRef.current,
+			frame.clientHeight,
+		);
+		// Gán scrollTop cắt quán tính cuộn trên iOS, nên chỉ gán khi thật sự lệch.
+		if (Math.abs(frame.scrollTop - top) >= 1) frame.scrollTop = top;
+		syncWithScroll();
+		if (typeof ResizeObserver === "undefined") return;
+		const observer = new ResizeObserver(syncWithScroll);
+		observer.observe(frame);
+		return () => observer.disconnect();
+	}, [layout, syncWithScroll]);
 
-	useEffect(() => {
-		if (doc) setTotalPages(doc.numPages);
-	}, [doc]);
-
-	if (docFailed || renderFailed) {
+	if (failed) {
 		return (
 			<p role="alert" className="text-muted-foreground text-sm">
 				Không đọc được nội dung PDF này. Hãy tải xuống để mở bằng ứng dụng khác.
@@ -308,21 +344,144 @@ function PdfCanvas({
 	return (
 		<div className="flex min-w-0 flex-col gap-2">
 			<ViewerToolbar
-				page={page}
-				totalPages={totalPages}
-				onPrev={() => setPage((p) => Math.max(1, p - 1))}
-				onNext={() => setPage((p) => Math.min(totalPages, p + 1))}
+				page={pageWindow.current + 1}
+				totalPages={doc?.numPages ?? 1}
 				zoom={zoom}
 				onZoom={setZoom}
 			/>
-			<div
+			<section
+				ref={frameRef}
+				aria-label={label}
+				// biome-ignore lint/a11y/noNoninteractiveTabindex: khung cuộn cần focus để cuộn bằng bàn phím
+				tabIndex={0}
+				onScroll={syncWithScroll}
 				className={cn(
-					"overflow-auto rounded-lg border border-input bg-muted/40 p-3",
+					// Luôn có trần chiều cao: khung cao theo nội dung sẽ coi mọi trang là đang hiện.
+					"@container max-h-[calc(100dvh-17rem)] min-h-64 overflow-auto rounded-lg border border-input bg-muted/40 outline-none focus-visible:shadow-[var(--focus-ring)]",
 					viewportClassName,
 				)}
 			>
-				<canvas ref={canvasRef} className="mx-auto block" aria-label={label} />
-			</div>
+				{doc && layout ? (
+					<div
+						className="relative min-w-full"
+						style={{ width: layout.width, height: layout.height }}
+					>
+						{layout.pages
+							.slice(pageWindow.first, pageWindow.last + 1)
+							.map((box, i) => {
+								const pageNumber = pageWindow.first + i + 1;
+								return (
+									<PdfPageCanvas
+										key={pageNumber}
+										doc={doc}
+										pageNumber={pageNumber}
+										scale={scale}
+										box={box}
+										label={label}
+										onSize={reportSize}
+									/>
+								);
+							})}
+					</div>
+				) : (
+					<p role="status" className="p-3 text-muted-foreground text-sm">
+						Đang mở PDF…
+					</p>
+				)}
+			</section>
+		</div>
+	);
+}
+
+/** Một trang trong khung cuộn; hủy render và trả bộ nhớ khi rời vùng nhìn. */
+function PdfPageCanvas({
+	doc,
+	pageNumber,
+	scale,
+	box,
+	label,
+	onSize,
+}: {
+	doc: pdfjsLib.PDFDocumentProxy;
+	pageNumber: number;
+	scale: number;
+	box: PdfPageBox;
+	label: string;
+	onSize: (pageNumber: number, size: PdfPageSize) => void;
+}) {
+	const canvasRef = useRef<HTMLCanvasElement>(null);
+	const openedRef = useRef<{
+		pdfPage: pdfjsLib.PDFPageProxy;
+		canvas: HTMLCanvasElement;
+	} | null>(null);
+	// Lỗi gắn với tỉ lệ đang xem để đổi zoom là thử lại.
+	const [failedScale, setFailedScale] = useState<number | null>(null);
+	const failed = failedScale === scale;
+
+	useEffect(() => {
+		const canvas = canvasRef.current;
+		if (!canvas) return;
+		let cancelled = false;
+		let renderTask: { cancel: () => void } | null = null;
+		const fail = () => {
+			if (!cancelled) setFailedScale(scale);
+		};
+		const timer = setTimeout(() => {
+			doc
+				.getPage(pageNumber)
+				.then((pdfPage) => {
+					if (cancelled) return;
+					openedRef.current = { pdfPage, canvas };
+					onSize(pageNumber, pdfPageSize(pdfPage));
+					renderTask = renderPdfPageToCanvas(pdfPage, canvas, scale, 1, fail);
+					if (!renderTask) fail();
+				})
+				.catch(fail);
+		}, PAGE_RENDER_DELAY_MS);
+		return () => {
+			cancelled = true;
+			clearTimeout(timer);
+			renderTask?.cancel();
+			setFailedScale(null);
+		};
+	}, [doc, pageNumber, scale, onSize]);
+
+	// Khai báo sau effect render để chạy sau khi render đã bị hủy.
+	useEffect(
+		() => () => {
+			const opened = openedRef.current;
+			if (!opened) return;
+			opened.pdfPage.cleanup();
+			// Safari giới hạn tổng bộ nhớ canvas và chỉ trả lại khi GC; thu canvas
+			// về 0 để đọc qua nhiều trang không chạm trần.
+			opened.canvas.width = 0;
+			opened.canvas.height = 0;
+		},
+		[],
+	);
+
+	return (
+		<div
+			className="absolute overflow-hidden bg-muted ring-1 ring-border"
+			style={{
+				...box,
+				// Căn giữa theo khung nhìn, không theo trang rộng nhất, để một trang
+				// khổ ngang không đẩy các trang dọc lệch sang phải trên màn hẹp.
+				left: `max(${PDF_PAGE_GAP}px, calc((100cqw - ${box.width}px) / 2))`,
+			}}
+		>
+			{failed ? (
+				<p role="alert" className="p-3 text-muted-foreground text-sm">
+					Không hiển thị được trang {pageNumber}.
+				</p>
+			) : (
+				<canvas
+					ref={canvasRef}
+					role="img"
+					className="block"
+					aria-label={`${label} – trang ${pageNumber}`}
+				/>
+			)}
 		</div>
 	);
 }
@@ -463,7 +622,7 @@ function ImageView({
 
 	return (
 		<div className="flex min-w-0 flex-col gap-2">
-			<ViewerToolbar zoom={zoom} onZoom={setZoom} disablePageNav />
+			<ViewerToolbar page={1} totalPages={1} zoom={zoom} onZoom={setZoom} />
 			<div
 				className={cn(
 					"overflow-auto rounded-lg border border-input bg-muted/40 p-3",
