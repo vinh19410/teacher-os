@@ -7,7 +7,7 @@ import { fetchExamImportFileUrl } from "@/lib/repos/exam-imports";
 
 /**
  * Viewer tài liệu gốc (phase-03, cột trái workspace): PDF render qua
- * pdfjs-dist lên canvas (lật trang + zoom 50–200% bước 10); ảnh
+ * pdfjs-dist lên canvas (cuộn dọc + zoom 50–200% bước 10); ảnh
  * PNG/JPEG dùng <img> với cùng bộ điều khiển zoom. Nguồn file là
  * GET /api/exam-imports/:id/file qua blob URL (credentials include).
  */

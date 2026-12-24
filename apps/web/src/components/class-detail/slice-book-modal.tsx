@@ -848,7 +848,7 @@ export function SliceBookModal({
 								</div>
 							</div>
 							{previewOpen && (
-								<div className="max-h-72 overflow-y-auto rounded-md border bg-background p-2">
+								<div className="rounded-md border bg-background p-2">
 									<Suspense
 										fallback={
 											<p
@@ -863,6 +863,7 @@ export function SliceBookModal({
 											blobUrl={loadedBook.blobUrl}
 											mimeType="application/pdf"
 											label={`Xem trước ${loadedBook.title}`}
+											viewportClassName="max-h-60 min-h-0"
 										/>
 									</Suspense>
 								</div>

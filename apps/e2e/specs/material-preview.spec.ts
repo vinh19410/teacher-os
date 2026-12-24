@@ -156,6 +156,23 @@ test("xem trước PDF và ảnh inline trong ngân hàng; file Office chỉ hi�
 		await page.screenshot({
 			path: testInfo.outputPath(`material-preview-pdf-${w}.png`),
 		});
+		// Cuộn bằng bàn phím trong khung tới trang cuối rồi về đầu.
+		const pdfFrame = pdfDialog.getByRole("region", {
+			name: `Nội dung ${PDF_NAME}`,
+		});
+		await pdfFrame.focus();
+		await page.keyboard.press("End");
+		await expect(pdfDialog.getByTestId("pdf-page-indicator")).toHaveText(
+			"Trang 2 / 2",
+		);
+		await expect(pdfFrame.getByRole("img", { name: /trang 2$/ })).toBeVisible();
+		await page.screenshot({
+			path: testInfo.outputPath(`material-preview-pdf-end-${w}.png`),
+		});
+		await page.keyboard.press("Home");
+		await expect(pdfDialog.getByTestId("pdf-page-indicator")).toHaveText(
+			"Trang 1 / 2",
+		);
 		await page.keyboard.press("Escape");
 		await expect(pdfDialog).toBeHidden();
 	}
