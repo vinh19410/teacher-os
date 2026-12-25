@@ -24,6 +24,8 @@ import {
 	type KernelAssignmentTestRow,
 	mcqOptionsIssue,
 	optionBankKindFor,
+	otherPartImageIssue,
+	otherTypeOptionsIssue,
 } from "@teacher-os/api/contracts";
 import {
 	CLASSIFY_COLUMN_MAX,
@@ -786,6 +788,23 @@ export async function updateAssignmentPrompt(
 		}
 	}
 
+	// Đổi riêng `type` cũng đổi cách hiểu các câu đã lưu, nên phải kiểm lại.
+	if (data.questions !== undefined || data.type !== undefined) {
+		for (const [index, question] of effectiveQuestions.entries()) {
+			const issue =
+				otherTypeOptionsIssue(question.type ?? effectiveType, question.opts) ??
+				otherPartImageIssue({
+					skill: row.skill,
+					part: row.part,
+					type: effectiveType,
+					questionType: question.type,
+				});
+			if (issue) {
+				return { ok: false, status: 400, error: issue, question: index };
+			}
+		}
+	}
+
 	if (data.questions !== undefined) {
 		const effectivePromptType = data.type ?? row.type;
 		for (const [index, question] of data.questions.entries()) {
@@ -1258,6 +1277,15 @@ export async function updateAssignmentPrompt(
 						ok: false,
 						status: 400,
 						error: "gap question requires exactly one blank (____)",
+						question: index,
+					};
+				}
+				const optionsIssue = otherTypeOptionsIssue(qType, question.opts);
+				if (optionsIssue) {
+					return {
+						ok: false,
+						status: 400,
+						error: optionsIssue,
 						question: index,
 					};
 				}

@@ -85,6 +85,31 @@ describe("SubmissionView (#319)", () => {
 		expect(markup).toContain("four");
 	});
 
+	test("Writing phần Khác: nhãn và mô tả ảnh ghi Khác, không có số từ tối thiểu", () => {
+		const { container } = render(
+			<SubmissionView
+				submission={buildSubmission({
+					skill: "writing",
+					part: "writing_other",
+					essay: "one two three",
+					prompt: {
+						prompt: "<p>Write an email.</p>",
+						imageUrl: "https://example.com/poster.png",
+						cueTopic: "",
+						cuePoints: "",
+						note: "",
+					},
+				})}
+			/>,
+		);
+		if (!screen.queryByTestId("submission-prompt-body")) {
+			fireEvent.click(screen.getAllByRole("button", { expanded: false })[0]);
+		}
+		expect(screen.getByAltText("Hình minh hoạ đề Khác")).toBeTruthy();
+		expect(container.textContent).not.toContain("tối thiểu");
+		expect(container.textContent).not.toContain("writing_other");
+	});
+
 	test("Essay chứa HTML không được render thẻ (escape qua JSX text node)", () => {
 		const markup = renderToStaticMarkup(
 			<SubmissionView

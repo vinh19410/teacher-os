@@ -118,6 +118,16 @@ describe("assignment-bank-helpers", () => {
 			expect(resolved.part).toBe("task1");
 		});
 
+		test("resolveAssignmentFilters suy ra đúng kỹ năng từ phần Khác", () => {
+			for (const skill of ["writing", "reading", "vocabulary"]) {
+				const part = `${skill}_other`;
+				expect(resolveAssignmentFilters({ part })).toMatchObject({
+					skill,
+					part,
+				});
+			}
+		});
+
 		test("filtersToSearch omits defaults", () => {
 			expect(
 				filtersToSearch({
@@ -363,6 +373,21 @@ describe("assignment-bank-helpers", () => {
 				const parsed = assignmentPromptCreateSchema.safeParse(built.payload);
 				expect(parsed.success).toBe(true);
 			}
+		});
+
+		test("nhân bản giữ nguyên dạng bài và dạng đề Khác", () => {
+			const built = buildDuplicatePromptPayload(
+				makePrompt({
+					skill: "writing",
+					part: "writing_other",
+					type: "other",
+					prompt: "<p>Write an email</p>",
+				}),
+			);
+			expect(built).toMatchObject({
+				ok: true,
+				payload: { part: "writing_other", type: "other" },
+			});
 		});
 
 		test("clamps 200-char title, normalizes legacy grammar part/band, strips invalid audioUrl and non-auto questions", () => {

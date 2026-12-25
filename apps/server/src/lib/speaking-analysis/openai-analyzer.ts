@@ -1,4 +1,5 @@
 import {
+	isOtherPart,
 	SPEAKING_ANALYSIS_ERROR_CODES,
 	SPEAKING_GRAMMAR_CATEGORIES,
 	SPEAKING_GRAMMAR_ISSUES_AI_MAX,
@@ -160,14 +161,14 @@ function buildSpeakingAnalysisMessages(
 	if (input.title.trim()) {
 		promptLines.push(`Tiêu đề bài tập: ${input.title.trim()}`);
 	}
-	if (input.part.trim()) {
+	if (input.part.trim() && !isOtherPart(input.part.trim())) {
 		promptLines.push(`Phần mặc định: ${input.part.trim()}`);
 	}
 	if (input.promptParts.length > 0) {
 		promptLines.push("Chi tiết đề bài Speaking:");
 		input.promptParts.forEach((p, idx) => {
 			const headerParts = [
-				`Phần ${idx + 1}${p.part ? ` (${p.part})` : ""}`,
+				`Phần ${idx + 1}${p.part && !isOtherPart(p.part) ? ` (${p.part})` : ""}`,
 				p.title ? p.title : "",
 			].filter(Boolean);
 			promptLines.push(`- ${headerParts.join(" — ")}`);

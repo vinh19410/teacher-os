@@ -1,4 +1,7 @@
-import type { AssignmentWritingSection } from "@teacher-os/api/contracts";
+import {
+	type AssignmentWritingSection,
+	writingPartLabel,
+} from "@teacher-os/api/contracts";
 import { isClassifyType } from "@teacher-os/api/lib/classify";
 import {
 	extractInlineWordBank,
@@ -279,8 +282,7 @@ export function StudentPreviewPaper(props: {
 			{isAuto && props.writing != null && (
 				<div className="mt-4 flex flex-col gap-1.5 border-border border-t pt-4">
 					<p className="font-semibold text-foreground text-sm">
-						Phần 2 · Writing (
-						{props.writing.part === "task1" ? "Task 1" : "Task 2"})
+						Phần 2 · Writing ({writingPartLabel(props.writing.part)})
 					</p>
 					{isEmptyRichText(props.writing.prompt) ? (
 						<div className="text-muted-foreground text-sm leading-[1.55]">

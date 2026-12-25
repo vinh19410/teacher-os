@@ -20,6 +20,7 @@ import {
 } from "@/lib/repos/assignment-audio";
 import { uploadAssignmentImage } from "@/lib/repos/assignment-images";
 import {
+	defaultTypeIdOf,
 	isAutoSkill,
 	isImageBased,
 	partOf,
@@ -202,7 +203,7 @@ export function PromptComposer({
 								onFieldChange({
 									skill: next.id,
 									part: next.parts[0].id,
-									type: next.id === "writing" ? "" : next.parts[0].types[0].id,
+									type: defaultTypeIdOf(next.id, next.parts[0].id),
 								});
 							}}
 						/>
@@ -212,6 +213,7 @@ export function PromptComposer({
 							{skill.partLabel}
 						</span>
 						<ChipFilter
+							ariaLabel={skill.partLabel}
 							options={skill.parts.map((entry) => entry.label)}
 							value={part.label}
 							onChange={(label) => {
@@ -224,7 +226,7 @@ export function PromptComposer({
 								if (next.id === value.part) return;
 								onFieldChange({
 									part: next.id,
-									type: value.skill === "writing" ? "" : next.types[0].id,
+									type: defaultTypeIdOf(value.skill, next.id),
 								});
 							}}
 						/>
@@ -238,6 +240,7 @@ export function PromptComposer({
 			>
 				<span className="text-muted-foreground text-xs">{skill.typeLabel}</span>
 				<ChipFilter
+					ariaLabel={skill.typeLabel}
 					options={part.types.map((entry) => entry.label)}
 					value={selectedType?.label ?? ""}
 					onChange={(label) => {
@@ -689,7 +692,8 @@ export function PromptComposer({
 									onFieldChange({
 										writing: {
 											part: next.id,
-											type: next.types[0].id,
+											type:
+												defaultTypeIdOf("writing", next.id) || next.types[0].id,
 											prompt: activeWriting.prompt,
 										},
 									});

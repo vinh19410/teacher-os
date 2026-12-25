@@ -6,6 +6,7 @@ import {
 	render,
 	screen,
 	waitFor,
+	within,
 } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -80,6 +81,54 @@ describe("PromptComposer lockPart (phase-03 Task 3.2)", () => {
 		// Dạng câu hỏi vẫn đổi được (ChipFilter type giữ nguyên).
 		expect(html).toContain("True / False / NG");
 	});
+});
+
+describe("PromptComposer — lựa chọn Khác", () => {
+	function renderComposer(skill: string, part: string, type: string) {
+		const onFieldChange = vi.fn();
+		render(
+			<PromptComposer
+				value={{
+					skill,
+					part,
+					type,
+					band: "7.0",
+					...emptyComposer(skill, type),
+				}}
+				showErrors={false}
+				status="ready"
+				onFieldChange={onFieldChange}
+			/>,
+		);
+		return onFieldChange;
+	}
+	const clickOther = (row: string) =>
+		fireEvent.click(
+			within(screen.getByRole("group", { name: row })).getByRole("button", {
+				name: "Khác",
+			}),
+		);
+
+	it.each([
+		["writing", "task1", "chart", "Dạng bài", "Dạng đề"],
+		["reading", "p1", "tfng", "Phần thi", "Dạng câu hỏi"],
+		["listening", "s1", "form", "Phần thi", "Dạng câu hỏi"],
+		["speaking", "part1", "work", "Phần thi", "Dạng đề"],
+		["grammar", "g1", "mcq", "Phần thi", "Dạng câu hỏi"],
+		["vocabulary", "v1", "mcq", "Phần thi", "Dạng câu hỏi"],
+	])(
+		"%s: chọn được Khác ở cả hai hàng",
+		(skill, part, type, partRow, typeRow) => {
+			const onFieldChange = renderComposer(skill, part, type);
+			clickOther(partRow);
+			expect(onFieldChange).toHaveBeenLastCalledWith({
+				part: `${skill}_other`,
+				type: "other",
+			});
+			clickOther(typeRow);
+			expect(onFieldChange).toHaveBeenLastCalledWith({ type: "other" });
+		},
+	);
 });
 
 describe("PromptComposer showExplanation (#571)", () => {
