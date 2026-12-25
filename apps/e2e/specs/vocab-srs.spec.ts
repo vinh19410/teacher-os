@@ -1,7 +1,11 @@
 import { readFileSync } from "node:fs";
 import { type Client, createClient } from "@libsql/client";
 import { expect, type Page, test } from "@playwright/test";
-import { signUpViaApi, verifyStudentEmailFromMailLog } from "./helpers";
+import {
+	dismissPlacementPromptWhenBlocking,
+	signUpViaApi,
+	verifyStudentEmailFromMailLog,
+} from "./helpers";
 import { LMS_ORIGIN, STUDENT_BASE_URL, TEACHER_BASE_URL } from "./origins";
 
 /**
@@ -49,6 +53,10 @@ async function signInStudent(page: Page): Promise<void> {
 
 test.describe
 	.serial("student vocab SRS game", () => {
+		test.beforeEach(async ({ page }) => {
+			await dismissPlacementPromptWhenBlocking(page);
+		});
+
 		let orgId = "";
 		let classId = "";
 		let studentId = "";

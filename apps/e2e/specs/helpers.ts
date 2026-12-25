@@ -690,3 +690,28 @@ export async function seedOrgMember(
 		client.close();
 	}
 }
+
+/**
+ * Spec khác chạy chung DB có thể đã publish bài test đầu vào (#748), khi đó
+ * modal nhắc làm bài che dashboard học viên: đóng nó ngay khi nó chặn thao tác.
+ *
+ * Modal chỉ hiện sau khi query trạng thái placement trả về, nên có thể hiện
+ * đúng lúc trang đang chuyển route rồi tự biến mất. Kiểm tra lại trước mỗi lần
+ * bấm để handler không chờ một nút không còn tồn tại.
+ */
+export async function dismissPlacementPromptWhenBlocking(
+	page: Page,
+): Promise<void> {
+	await page.addLocatorHandler(
+		page.getByTestId("placement-prompt-modal"),
+		async (modal) => {
+			await expect(async () => {
+				if (await modal.isVisible()) {
+					await modal
+						.getByRole("button", { name: "Để sau" })
+						.click({ timeout: 1_000 });
+				}
+			}).toPass({ timeout: 15_000 });
+		},
+	);
+}
