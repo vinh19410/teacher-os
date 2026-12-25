@@ -74,9 +74,7 @@ jobs:
           key: turbo-test-web-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
           restore-keys: |
             turbo-test-web-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
-      # 75% số vCPU: 3 worker trên runner 4 vCPU (repo public), 2 trên runner
-      # 2 vCPU. vitest.config.ts vẫn giữ trần 2 cho CI=1 trên VM chia sẻ.
-      - run: pnpm exec turbo run test --filter=web -- --maxWorkers=75%
+      - run: pnpm exec turbo run test --filter=web
       - name: Prune stale Turbo cache entries
         if: inputs.turbo-cache && github.event_name == 'push'
         run: if [ -d .turbo/cache ]; then find .turbo/cache -type f -mtime +7 -delete; fi
@@ -103,9 +101,7 @@ jobs:
           key: turbo-test-server-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
           restore-keys: |
             turbo-test-server-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
-      # 75% số vCPU: 3 worker trên runner 4 vCPU (repo public), 2 trên runner
-      # 2 vCPU. vitest.config.ts vẫn giữ trần 2 cho CI=1 trên VM chia sẻ.
-      - run: pnpm exec turbo run test --filter=server -- --maxWorkers=75%
+      - run: pnpm exec turbo run test --filter=server
         env:
           VITEST_SKIP_SLOW: "1"
       - name: Prune stale Turbo cache entries
