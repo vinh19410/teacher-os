@@ -24,6 +24,7 @@ import {
 } from "@teacher-os/api/lib/vocab-media";
 import { LIBRARY_AUDIO_MIME } from "@teacher-os/api/library-contracts";
 import { MediaDropzone } from "@teacher-os/ui/components/quiz/media-dropzone";
+import { claimAudioPlayback } from "@teacher-os/ui/lib/audio-playback-coordinator";
 import {
 	ImagePlusIcon,
 	Loader2Icon,
@@ -37,6 +38,7 @@ import {
 import {
 	type DragEvent,
 	type KeyboardEvent,
+	useCallback,
 	useEffect,
 	useRef,
 	useState,
@@ -313,6 +315,7 @@ export function VocabWordRow({
 	const audioElementRef = useRef<HTMLAudioElement | null>(null);
 	const audioObjectUrlRef = useRef<string | null>(null);
 	const audioAbortRef = useRef<AbortController | null>(null);
+	const releaseAudioClaimRef = useRef<(() => void) | null>(null);
 
 	if (
 		row.entryType !== prevRow.entryType ||
@@ -385,10 +388,15 @@ export function VocabWordRow({
 	}, [hasImage, isDraft, row.id, row.imageKey, row.imageUrl]);
 
 	// Dọn audio playback + blob URL khi unmount hoặc khi audioKey/audioUrl đổi.
-	const stopAudioPreview = () => {
+	const stopAudioPreview = useCallback(() => {
+		const release = releaseAudioClaimRef.current;
+		releaseAudioClaimRef.current = null;
+		release?.();
 		audioAbortRef.current?.abort();
 		audioAbortRef.current = null;
 		if (audioElementRef.current) {
+			audioElementRef.current.onended = null;
+			audioElementRef.current.onerror = null;
 			audioElementRef.current.pause();
 			audioElementRef.current = null;
 		}
@@ -400,28 +408,35 @@ export function VocabWordRow({
 			setLoadingAudio(false);
 			setPlayingAudio(false);
 		}
-	};
+	}, []);
 
 	useEffect(() => {
 		mountedRef.current = true;
 		return () => {
 			mountedRef.current = false;
-			audioAbortRef.current?.abort();
+			stopAudioPreview();
 		};
-	}, []);
+	}, [stopAudioPreview]);
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: reset cached blob audio when server audio changes or unmounts
 	useEffect(() => {
 		return () => {
 			stopAudioPreview();
 		};
-	}, [row.audioKey, row.audioUrl, row.id]);
+	}, [row.audioKey, row.audioUrl, row.id, stopAudioPreview]);
 
 	const handleTogglePreviewAudio = async () => {
 		if (playingAudio || loadingAudio) {
 			stopAudioPreview();
 			return;
 		}
+		// Đăng ký độc quyền trước khi fetch để bấm dòng khác lập tức huỷ request dòng này.
+		const release = claimAudioPlayback({
+			stop: () => {
+				stopAudioPreview();
+			},
+		});
+		releaseAudioClaimRef.current = release;
 		const controller = new AbortController();
 		audioAbortRef.current = controller;
 		setLoadingAudio(true);
@@ -435,31 +450,52 @@ export function VocabWordRow({
 				},
 			);
 			if (!res.ok) {
+				if (releaseAudioClaimRef.current === release) {
+					releaseAudioClaimRef.current = null;
+				}
+				release();
 				if (!controller.signal.aborted && mountedRef.current) {
 					toast.error("Không phát được file âm thanh.");
 				}
 				return;
 			}
 			const blob = await res.blob();
-			if (controller.signal.aborted || !mountedRef.current) {
+			if (
+				controller.signal.aborted ||
+				!mountedRef.current ||
+				releaseAudioClaimRef.current !== release
+			) {
 				return;
 			}
 			const objectUrl = URL.createObjectURL(blob);
-			if (controller.signal.aborted || !mountedRef.current) {
+			if (
+				controller.signal.aborted ||
+				!mountedRef.current ||
+				releaseAudioClaimRef.current !== release
+			) {
 				URL.revokeObjectURL(objectUrl);
 				return;
 			}
 			audioObjectUrlRef.current = objectUrl;
 			const audio = new Audio(objectUrl);
+			audio.preload = "auto";
 			audioElementRef.current = audio;
-			audio.addEventListener("ended", () => {
-				stopAudioPreview();
-			});
+			const onAudioDone = () => {
+				if (audioElementRef.current === audio) {
+					stopAudioPreview();
+				}
+			};
+			audio.addEventListener("ended", onAudioDone);
+			audio.addEventListener("error", onAudioDone);
 			setLoadingAudio(false);
 			setPlayingAudio(true);
 			await audio.play();
 		} catch {
-			if (controller.signal.aborted || !mountedRef.current) {
+			if (
+				controller.signal.aborted ||
+				!mountedRef.current ||
+				releaseAudioClaimRef.current !== release
+			) {
 				return;
 			}
 			stopAudioPreview();

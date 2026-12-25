@@ -8,7 +8,9 @@ import {
 import { vocabWord } from "@teacher-os/db/schema/index";
 import { inArray } from "drizzle-orm";
 import type { Db } from "../../app";
-import type { MediaStore } from "../media-store";
+import { parseByteRange } from "../byte-range";
+import { mediaObjectResponse } from "../media-response";
+import type { MediaStore, StoredMedia } from "../media-store";
 
 const ALLOWED_LIBRARY_MEDIA_ORIGIN_HOSTS: Record<string, true> = {
 	"mochien3.1-api.mochidemy.com": true,
@@ -20,12 +22,173 @@ const ALLOWED_LIBRARY_MEDIA_REDIRECT_HOSTS: Record<string, true> = {
 };
 
 const LIBRARY_MEDIA_TIMEOUT_MS = 10_000;
+const LIBRARY_MEDIA_RETRY_DELAY_MS = 80;
 const MAX_MEDIA_REDIRECT_HOPS = 3;
 const ALLOWED_LIBRARY_IMAGE_MIMES = [
 	"image/png",
 	"image/jpeg",
 	"image/webp",
 ] as const;
+
+const AUDIO_MIME_ALIASES: Readonly<Record<string, string>> = {
+	"audio/mp3": "audio/mpeg",
+	"audio/x-mp3": "audio/mpeg",
+	"audio/x-mpeg": "audio/mpeg",
+	"audio/mpeg3": "audio/mpeg",
+	"audio/x-mpeg-3": "audio/mpeg",
+	"audio/x-wav": "audio/wav",
+	"audio/wave": "audio/wav",
+	"audio/vnd.wave": "audio/wav",
+	"audio/x-m4a": "audio/mp4",
+	"audio/m4a": "audio/mp4",
+	"audio/mp4a-latm": "audio/mp4",
+	"audio/x-aac": "audio/aac",
+	"audio/aacp": "audio/aac",
+	"audio/vnd.dlna.adts": "audio/aac",
+	"audio/adts": "audio/aac",
+	"audio/x-hx-aac-adts": "audio/aac",
+	"audio/x-flac": "audio/flac",
+	"audio/opus": "audio/ogg",
+	"audio/x-opus+ogg": "audio/ogg",
+	"audio/x-vorbis+ogg": "audio/ogg",
+	"audio/x-speex+ogg": "audio/ogg",
+	"application/ogg": "audio/ogg",
+};
+
+const AUDIO_EXT_BY_MIME: Readonly<Record<string, string>> = {
+	"audio/mpeg": "mp3",
+	"audio/wav": "wav",
+	"audio/mp4": "m4a",
+	"audio/ogg": "ogg",
+	"audio/webm": "webm",
+	"audio/aac": "aac",
+	"audio/flac": "flac",
+};
+
+const BANNED_AUDIO_FTYP_IMAGE_BRANDS: Readonly<Record<string, true>> = {
+	heic: true,
+	heix: true,
+	hevc: true,
+	hevx: true,
+	mif1: true,
+	msf1: true,
+	avif: true,
+	avis: true,
+	"jp2 ": true,
+};
+
+export function normalizeLibraryAudioMime(raw: string): string {
+	const normalized = normalizeMediaType(raw);
+	return AUDIO_MIME_ALIASES[normalized] ?? normalized;
+}
+
+export function resolveAudioFileExtension(
+	contentType: string | null | undefined,
+): string {
+	if (!contentType) return "mp3";
+	const normalized = normalizeLibraryAudioMime(contentType);
+	return AUDIO_EXT_BY_MIME[normalized] ?? "mp3";
+}
+
+/**
+ * Kiểm tra chữ ký nhị phân (magic bytes) cho audio thư viện/từ vựng:
+ * MP3 (ID3 hoặc MPEG frame sync), WAV (RIFF....WAVE), OGG (OggS),
+ * M4A/MP4 (ftyp ở offset 4), WebM/MKV (EBML), FLAC (fLaC), AAC (ADTS).
+ * Từ chối payload HTML/JSON/text lỗi từ CDN dù Content-Type giả mạo audio/*.
+ */
+export function detectAllowedLibraryAudioMime(head: Uint8Array): string | null {
+	if (head.length < 2) return null;
+
+	// MP3 ID3v2 ("ID3")
+	if (
+		head.length >= 3 &&
+		head[0] === 0x49 &&
+		head[1] === 0x44 &&
+		head[2] === 0x33
+	) {
+		return "audio/mpeg";
+	}
+
+	// WAV ("RIFF....WAVE")
+	if (
+		head.length >= 12 &&
+		head[0] === 0x52 &&
+		head[1] === 0x49 &&
+		head[2] === 0x46 &&
+		head[3] === 0x46 &&
+		head[8] === 0x57 &&
+		head[9] === 0x41 &&
+		head[10] === 0x56 &&
+		head[11] === 0x45
+	) {
+		return "audio/wav";
+	}
+
+	// OGG ("OggS")
+	if (
+		head.length >= 4 &&
+		head[0] === 0x4f &&
+		head[1] === 0x67 &&
+		head[2] === 0x67 &&
+		head[3] === 0x53
+	) {
+		return "audio/ogg";
+	}
+
+	// M4A / MP4 ("....ftyp")
+	if (
+		head.length >= 8 &&
+		head[4] === 0x66 &&
+		head[5] === 0x74 &&
+		head[6] === 0x79 &&
+		head[7] === 0x70
+	) {
+		if (head.length >= 12) {
+			const brand = String.fromCharCode(
+				head[8] ?? 0,
+				head[9] ?? 0,
+				head[10] ?? 0,
+				head[11] ?? 0,
+			);
+			if (Object.hasOwn(BANNED_AUDIO_FTYP_IMAGE_BRANDS, brand)) {
+				return null;
+			}
+		}
+		return "audio/mp4";
+	}
+
+	// WebM / Matroska (EBML header 0x1A 0x45 0xDF 0xA3)
+	if (
+		head.length >= 4 &&
+		head[0] === 0x1a &&
+		head[1] === 0x45 &&
+		head[2] === 0xdf &&
+		head[3] === 0xa3
+	) {
+		return "audio/webm";
+	}
+
+	// FLAC ("fLaC")
+	if (
+		head.length >= 4 &&
+		head[0] === 0x66 &&
+		head[1] === 0x4c &&
+		head[2] === 0x61 &&
+		head[3] === 0x43
+	) {
+		return "audio/flac";
+	}
+
+	// MPEG / ADTS frame sync: 0xFF và 3 bit cao của byte kế bằng 111
+	if (head[0] === 0xff && ((head[1] ?? 0) & 0xe0) === 0xe0) {
+		if (((head[1] ?? 0) & 0xf6) === 0xf0) {
+			return "audio/aac";
+		}
+		return "audio/mpeg";
+	}
+
+	return null;
+}
 
 /** Check GIF87a / GIF89a 6-byte file header signature. */
 function isGifMagic(head: Uint8Array): boolean {
@@ -56,12 +219,99 @@ function detectAllowedLibraryImageMime(head: Uint8Array): string | null {
 	return null;
 }
 
+function sleepMs(ms: number): Promise<void> {
+	return new Promise((resolve) => {
+		setTimeout(resolve, ms);
+	});
+}
+
+function buildRangeNotSatisfiableResponse(
+	totalLength: number,
+	csp: string,
+	includeCoop = false,
+): Response {
+	const headers: Record<string, string> = {
+		"Content-Range": `bytes */${totalLength}`,
+		"Accept-Ranges": "bytes",
+		"X-Content-Type-Options": "nosniff",
+		"Content-Security-Policy": csp,
+	};
+	if (includeCoop) {
+		headers["Cross-Origin-Opener-Policy"] = "same-origin";
+	}
+	return new Response(null, { status: 416, headers });
+}
+
+async function fetchAllowlistedHop(opts: {
+	startUrl: string;
+	doFetch: typeof fetch;
+	deadlineMs: number;
+}): Promise<
+	| { kind: "ok"; response: Response }
+	| { kind: "retryable_status"; response: Response }
+	| { kind: "terminal" }
+> {
+	let currentUrl = opts.startUrl;
+	for (let hop = 0; hop <= MAX_MEDIA_REDIRECT_HOPS; hop++) {
+		const remainingMs = opts.deadlineMs - Date.now();
+		if (remainingMs <= 0) {
+			return { kind: "terminal" };
+		}
+		const res = await opts.doFetch(currentUrl, {
+			method: "GET",
+			redirect: "manual",
+			signal: AbortSignal.timeout(remainingMs),
+		});
+		if (res.status >= 300 && res.status < 400) {
+			await res.body?.cancel().catch(() => undefined);
+			const location = res.headers.get("location");
+			if (!location || hop === MAX_MEDIA_REDIRECT_HOPS) {
+				return { kind: "terminal" };
+			}
+			const nextUrl = new URL(location, currentUrl);
+			if (
+				nextUrl.protocol !== "https:" ||
+				!ALLOWED_LIBRARY_MEDIA_REDIRECT_HOSTS[nextUrl.hostname]
+			) {
+				return { kind: "terminal" };
+			}
+			currentUrl = nextUrl.toString();
+			continue;
+		}
+		if (res.status >= 500 && res.status < 600) {
+			return { kind: "retryable_status", response: res };
+		}
+		if (!res.ok) {
+			await res.body?.cancel().catch(() => undefined);
+			return { kind: "terminal" };
+		}
+		if (res.url) {
+			try {
+				const finalUrl = new URL(res.url);
+				if (
+					finalUrl.protocol !== "https:" ||
+					!ALLOWED_LIBRARY_MEDIA_REDIRECT_HOSTS[finalUrl.hostname]
+				) {
+					await res.body?.cancel().catch(() => undefined);
+					return { kind: "terminal" };
+				}
+			} catch {
+				await res.body?.cancel().catch(() => undefined);
+				return { kind: "terminal" };
+			}
+		}
+		return { kind: "ok", response: res };
+	}
+	return { kind: "terminal" };
+}
+
 export async function proxyAllowedLibraryMedia(opts: {
 	url: string;
 	kind: "audio" | "image";
 	notFoundCode: string;
 	maxBytes?: number;
 	fetchImpl?: typeof fetch;
+	rangeHeader?: string | null;
 }): Promise<Response> {
 	const notFound = () =>
 		Response.json(
@@ -90,62 +340,50 @@ export async function proxyAllowedLibraryMedia(opts: {
 		opts.maxBytes ??
 		(opts.kind === "audio" ? LIBRARY_AUDIO_MAX_BYTES : VOCAB_IMAGE_MAX_BYTES);
 	const doFetch = opts.fetchImpl ?? fetch;
+	const deadlineMs = Date.now() + LIBRARY_MEDIA_TIMEOUT_MS;
 
 	try {
-		let currentUrl = parsedOrigin.toString();
+		const startUrl = parsedOrigin.toString();
 		let response: Response | null = null;
 
-		for (let hop = 0; hop <= MAX_MEDIA_REDIRECT_HOPS; hop++) {
-			const res = await doFetch(currentUrl, {
-				method: "GET",
-				redirect: "manual",
-				signal: AbortSignal.timeout(LIBRARY_MEDIA_TIMEOUT_MS),
-			});
-			if (res.status >= 300 && res.status < 400) {
-				await res.body?.cancel().catch(() => undefined);
-				const location = res.headers.get("location");
-				if (!location || hop === MAX_MEDIA_REDIRECT_HOPS) {
-					return notFound();
-				}
-				const nextUrl = new URL(location, currentUrl);
-				if (
-					nextUrl.protocol !== "https:" ||
-					!ALLOWED_LIBRARY_MEDIA_REDIRECT_HOSTS[nextUrl.hostname]
-				) {
-					return notFound();
-				}
-				currentUrl = nextUrl.toString();
-				continue;
-			}
-			response = res;
-			break;
-		}
-
-		if (!response?.ok) {
-			await response?.body?.cancel().catch(() => undefined);
-			return notFound();
-		}
-		if (response.url) {
+		for (let attempt = 0; attempt < 2; attempt++) {
 			try {
-				const finalUrl = new URL(response.url);
-				if (
-					finalUrl.protocol !== "https:" ||
-					!ALLOWED_LIBRARY_MEDIA_REDIRECT_HOSTS[finalUrl.hostname]
-				) {
-					await response.body?.cancel().catch(() => undefined);
+				const hopResult = await fetchAllowlistedHop({
+					startUrl,
+					doFetch,
+					deadlineMs,
+				});
+				if (hopResult.kind === "ok") {
+					response = hopResult.response;
+					break;
+				}
+				if (hopResult.kind === "retryable_status") {
+					await hopResult.response.body?.cancel().catch(() => undefined);
+					if (attempt === 0 && deadlineMs - Date.now() > 500) {
+						await sleepMs(LIBRARY_MEDIA_RETRY_DELAY_MS);
+						continue;
+					}
 					return notFound();
 				}
+				return notFound();
 			} catch {
-				await response.body?.cancel().catch(() => undefined);
+				if (attempt === 0 && deadlineMs - Date.now() > 500) {
+					await sleepMs(LIBRARY_MEDIA_RETRY_DELAY_MS);
+					continue;
+				}
 				return notFound();
 			}
+		}
+
+		if (!response) {
+			return notFound();
 		}
 
 		const rawContentType = response.headers.get("content-type") ?? "";
 		const normalizedContentType = normalizeMediaType(rawContentType);
 		const mimeType =
 			opts.kind === "audio"
-				? normalizedContentType
+				? normalizeLibraryAudioMime(rawContentType)
 				: (normalizeVocabImageMimeType(rawContentType) ??
 					(normalizedContentType === "image/gif" ? "image/gif" : ""));
 
@@ -174,10 +412,18 @@ export async function proxyAllowedLibraryMedia(opts: {
 
 		let resolvedContentType =
 			opts.kind === "audio" ? mimeType || "audio/mpeg" : mimeType;
-		if (opts.kind === "image") {
-			const detectedImageMime = detectAllowedLibraryImageMime(
-				new Uint8Array(buffer.slice(0, Math.min(64, buffer.byteLength))),
-			);
+		const headBytes = new Uint8Array(
+			buffer.slice(0, Math.min(64, buffer.byteLength)),
+		);
+
+		if (opts.kind === "audio") {
+			const detectedAudioMime = detectAllowedLibraryAudioMime(headBytes);
+			if (!detectedAudioMime) {
+				return notFound();
+			}
+			resolvedContentType = detectedAudioMime;
+		} else {
+			const detectedImageMime = detectAllowedLibraryImageMime(headBytes);
 			if (!detectedImageMime) {
 				return notFound();
 			}
@@ -186,19 +432,238 @@ export async function proxyAllowedLibraryMedia(opts: {
 			resolvedContentType = detectedImageMime;
 		}
 
+		const baseHeaders: Record<string, string> = {
+			"Content-Type": resolvedContentType,
+			"Cache-Control": "private, max-age=86400",
+			"X-Content-Type-Options": "nosniff",
+			"Content-Security-Policy": "sandbox",
+		};
+
+		if (opts.kind === "audio") {
+			baseHeaders["Accept-Ranges"] = "bytes";
+			const rawRange = opts.rangeHeader?.trim();
+			if (rawRange) {
+				const parsed = parseByteRange(rawRange, buffer.byteLength);
+				if (!parsed) {
+					return buildRangeNotSatisfiableResponse(buffer.byteLength, "sandbox");
+				}
+				const slice = buffer.slice(parsed.start, parsed.end + 1);
+				return new Response(slice, {
+					status: 206,
+					headers: {
+						...baseHeaders,
+						"Content-Length": String(slice.byteLength),
+						"Content-Range": `bytes ${parsed.start}-${parsed.end}/${buffer.byteLength}`,
+					},
+				});
+			}
+		}
+
 		return new Response(buffer, {
 			status: 200,
 			headers: {
-				"Content-Type": resolvedContentType,
+				...baseHeaders,
 				"Content-Length": String(buffer.byteLength),
-				"Cache-Control": "private, max-age=86400",
-				"X-Content-Type-Options": "nosniff",
-				"Content-Security-Policy": "sandbox",
 			},
 		});
 	} catch {
 		return notFound();
 	}
+}
+
+async function readStreamBytes(
+	body: ReadableStream<Uint8Array>,
+): Promise<Uint8Array> {
+	const reader = body.getReader();
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	while (true) {
+		const { done, value } = await reader.read();
+		if (done) break;
+		if (value) {
+			chunks.push(value);
+			total += value.byteLength;
+		}
+	}
+	const combined = new Uint8Array(total);
+	let offset = 0;
+	for (const chunk of chunks) {
+		combined.set(chunk, offset);
+		offset += chunk.byteLength;
+	}
+	return combined;
+}
+
+function buildAudioRangeResponseFromObject(
+	object: StoredMedia,
+	word: string,
+	parsed: { start: number; end: number },
+): Promise<Response> | Response {
+	const normalizedMime =
+		normalizeLibraryAudioMime(object.contentType) || object.contentType;
+	const mediaName = `${word}.${resolveAudioFileExtension(normalizedMime)}`;
+	const effectiveEnd = Math.min(parsed.end, object.size - 1);
+	const effectiveLength = effectiveEnd - parsed.start + 1;
+
+	if (object.range) {
+		if (
+			object.range.offset === parsed.start &&
+			object.range.length === effectiveLength
+		) {
+			return mediaObjectResponse(
+				object,
+				{ mediaType: normalizedMime, mediaName },
+				{
+					status: 206,
+					acceptRanges: true,
+					contentRange: `bytes ${parsed.start}-${effectiveEnd}/${object.size}`,
+					contentLength: effectiveLength,
+				},
+			);
+		}
+		return object.body
+			.cancel()
+			.catch(() => undefined)
+			.then(() =>
+				buildRangeNotSatisfiableResponse(
+					object.size,
+					"default-src 'none'; sandbox",
+					true,
+				),
+			);
+	}
+
+	// Fallback cho MediaStore tối giản không cài range slicing ở tầng storage
+	if (object.size <= LIBRARY_AUDIO_MAX_BYTES) {
+		return readStreamBytes(object.body).then((bytes) => {
+			const slice = bytes.subarray(parsed.start, effectiveEnd + 1);
+			const sliceObject: StoredMedia = {
+				body: new ReadableStream({
+					start(controller) {
+						controller.enqueue(slice);
+						controller.close();
+					},
+				}),
+				contentType: normalizedMime,
+				size: object.size,
+				range: { offset: parsed.start, length: slice.byteLength },
+			};
+			return mediaObjectResponse(
+				sliceObject,
+				{ mediaType: normalizedMime, mediaName },
+				{
+					status: 206,
+					acceptRanges: true,
+					contentRange: `bytes ${parsed.start}-${effectiveEnd}/${object.size}`,
+					contentLength: slice.byteLength,
+				},
+			);
+		});
+	}
+
+	return mediaObjectResponse(
+		object,
+		{ mediaType: normalizedMime, mediaName },
+		{ status: 200, acceptRanges: true },
+	);
+}
+
+/**
+ * Phục vụ audio từ vựng lưu trong R2/MediaStore với đầy đủ `Accept-Ranges: bytes`,
+ * HTTP 206 Partial Content / 416 Range Not Satisfiable và đuôi file theo MIME.
+ */
+export async function serveStoredVocabAudio(opts: {
+	store: MediaStore;
+	key: string;
+	word: string;
+	notFoundCode: string;
+	rangeHeader?: string | null;
+}): Promise<Response> {
+	const audioNotFound = () =>
+		Response.json(
+			{ error: "audio not found", code: opts.notFoundCode },
+			{ status: 404 },
+		);
+
+	const rawRange = opts.rangeHeader?.trim();
+	if (rawRange) {
+		if (opts.store.head) {
+			const head = await opts.store.head(opts.key);
+			if (!head) {
+				return audioNotFound();
+			}
+			const parsed = parseByteRange(rawRange, head.size);
+			if (!parsed) {
+				return buildRangeNotSatisfiableResponse(
+					head.size,
+					"default-src 'none'; sandbox",
+					true,
+				);
+			}
+			const requestedLength = parsed.end - parsed.start + 1;
+			const object = await opts.store.get(opts.key, {
+				offset: parsed.start,
+				length: requestedLength,
+			});
+			if (!object) {
+				return audioNotFound();
+			}
+			if (parsed.start >= object.size) {
+				await object.body.cancel().catch(() => undefined);
+				return buildRangeNotSatisfiableResponse(
+					object.size,
+					"default-src 'none'; sandbox",
+					true,
+				);
+			}
+			return buildAudioRangeResponseFromObject(object, opts.word, parsed);
+		}
+
+		const full = await opts.store.get(opts.key);
+		if (!full) {
+			return audioNotFound();
+		}
+		const parsed = parseByteRange(rawRange, full.size);
+		if (!parsed) {
+			await full.body.cancel().catch(() => undefined);
+			return buildRangeNotSatisfiableResponse(
+				full.size,
+				"default-src 'none'; sandbox",
+				true,
+			);
+		}
+		await full.body.cancel().catch(() => undefined);
+		const requestedLength = parsed.end - parsed.start + 1;
+		const ranged = await opts.store.get(opts.key, {
+			offset: parsed.start,
+			length: requestedLength,
+		});
+		if (!ranged) {
+			return audioNotFound();
+		}
+		if (parsed.start >= ranged.size) {
+			await ranged.body.cancel().catch(() => undefined);
+			return buildRangeNotSatisfiableResponse(
+				ranged.size,
+				"default-src 'none'; sandbox",
+				true,
+			);
+		}
+		return buildAudioRangeResponseFromObject(ranged, opts.word, parsed);
+	}
+
+	const object = await opts.store.get(opts.key);
+	if (!object) {
+		return audioNotFound();
+	}
+	const mediaType =
+		normalizeLibraryAudioMime(object.contentType) || object.contentType;
+	const mediaName = `${opts.word}.${resolveAudioFileExtension(mediaType)}`;
+	return mediaObjectResponse(
+		object,
+		{ mediaType, mediaName },
+		{ status: 200, acceptRanges: true },
+	);
 }
 
 const MAX_MEDIA_REF_CHUNK = 50;

@@ -1,3 +1,8 @@
+import {
+	selectBestSpeechVoice,
+	warmSpeechVoices,
+} from "@teacher-os/ui/lib/speech-voice";
+
 const LANG_TAG_MAP: Readonly<Record<string, string>> = {
 	en: "en-US",
 	vi: "vi-VN",
@@ -8,6 +13,10 @@ const LANG_TAG_MAP: Readonly<Record<string, string>> = {
 	de: "de-DE",
 	es: "es-ES",
 };
+
+// Giữ tham chiếu utterance đang phát ở module scope tránh bị GC thu hồi sớm
+// trên Chrome Desktop khiến callback `onend` bị mất.
+let activeUtterance: SpeechSynthesisUtterance | null = null;
 
 export function isSpeechSynthesisSupported(): boolean {
 	return (
@@ -28,6 +37,7 @@ export function resolveSpeechLang(deckLang?: string | null): string {
 }
 
 export function cancelVocabSpeech(): void {
+	activeUtterance = null;
 	if (!isSpeechSynthesisSupported()) return;
 	try {
 		window.speechSynthesis.cancel();
@@ -52,6 +62,7 @@ export function speakVocabWord(opts: {
 	const synth = window.speechSynthesis;
 	const UtteranceCtor = window.SpeechSynthesisUtterance;
 	const targetLang = resolveSpeechLang(opts.lang);
+	warmSpeechVoices();
 
 	try {
 		synth.cancel();
@@ -60,34 +71,37 @@ export function speakVocabWord(opts: {
 		utterance.rate = opts.rate ?? 1;
 
 		if (typeof synth.getVoices === "function") {
-			const voices = synth.getVoices();
-			const baseLang = targetLang.split("-")[0]?.toLowerCase() ?? "en";
-			const exact = voices.find(
-				(v) => v.lang.toLowerCase() === targetLang.toLowerCase(),
-			);
-			const partial = voices.find((v) =>
-				v.lang.toLowerCase().startsWith(`${baseLang}-`),
-			);
-			const matched = exact ?? partial;
+			const matched = selectBestSpeechVoice(synth.getVoices(), targetLang);
 			if (matched) {
 				utterance.voice = matched;
 			}
 		}
 
+		activeUtterance = utterance;
 		let cancelled = false;
 		utterance.onend = () => {
+			if (activeUtterance === utterance) {
+				activeUtterance = null;
+			}
 			if (!cancelled) opts.onEnd?.();
 		};
 		utterance.onerror = () => {
+			if (activeUtterance === utterance) {
+				activeUtterance = null;
+			}
 			if (!cancelled) opts.onError?.();
 		};
 		synth.speak(utterance);
 
 		return () => {
 			cancelled = true;
+			if (activeUtterance === utterance) {
+				activeUtterance = null;
+			}
 			cancelVocabSpeech();
 		};
 	} catch {
+		activeUtterance = null;
 		opts.onError?.();
 		return () => undefined;
 	}

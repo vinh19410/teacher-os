@@ -1,10 +1,13 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createRouter, RouterProvider } from "@tanstack/react-router";
+import { installGlobalAudioExclusivity } from "@teacher-os/ui/lib/audio-playback-coordinator";
 import ReactDOM from "react-dom/client";
 import Loader from "./components/loader";
 import NotFoundPage from "./components/not-found";
 import { studentQueryClient } from "./lib/query-client";
 import { routeTree } from "./routeTree.gen";
+
+installGlobalAudioExclusivity();
 
 const router = createRouter({
 	routeTree,

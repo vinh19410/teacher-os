@@ -19,8 +19,10 @@ import {
 	createDictionaryApiUpstream,
 	type DictionaryUpstreamClient,
 } from "../lib/dictionary/upstream";
-import { mediaObjectResponse } from "../lib/media-response";
-import { proxyAllowedLibraryMedia } from "../lib/vocab/vocab-media";
+import {
+	proxyAllowedLibraryMedia,
+	serveStoredVocabAudio,
+} from "../lib/vocab/vocab-media";
 import { createStudentGuard, type StudentEnv } from "./student";
 
 export interface StudentDictionaryRouteDeps
@@ -105,6 +107,7 @@ export function studentDictionaryRoutes(deps: StudentDictionaryRouteDeps) {
 	router.get("/dictionary/audio/:wordId", async (c) => {
 		const { orgId } = c.get("studentCtx");
 		const wordId = c.req.param("wordId");
+		const rangeHeader = c.req.header("Range");
 		const db = deps.getDb();
 
 		if (!wordId.startsWith("libword-")) {
@@ -125,19 +128,12 @@ export function studentDictionaryRoutes(deps: StudentDictionaryRouteDeps) {
 					if (!store) {
 						return c.json({ error: "media storage unavailable" }, 503);
 					}
-					const object = await store.get(row.audioKey);
-					if (!object) {
-						return c.json(
-							{
-								error: "audio not found",
-								code: DICTIONARY_ERROR_CODES.AUDIO_NOT_FOUND,
-							},
-							404,
-						);
-					}
-					return mediaObjectResponse(object, {
-						mediaType: object.contentType,
-						mediaName: `${row.word}.mp3`,
+					return serveStoredVocabAudio({
+						store,
+						key: row.audioKey,
+						word: row.word,
+						notFoundCode: DICTIONARY_ERROR_CODES.AUDIO_NOT_FOUND,
+						rangeHeader,
 					});
 				}
 				if (row.audioUrl !== null && row.audioUrl.trim().length > 0) {
@@ -145,6 +141,7 @@ export function studentDictionaryRoutes(deps: StudentDictionaryRouteDeps) {
 						url: row.audioUrl,
 						kind: "audio",
 						notFoundCode: DICTIONARY_ERROR_CODES.AUDIO_NOT_FOUND,
+						rangeHeader,
 					});
 				}
 			}
@@ -161,6 +158,7 @@ export function studentDictionaryRoutes(deps: StudentDictionaryRouteDeps) {
 				url: libRow.audioUrl,
 				kind: "audio",
 				notFoundCode: DICTIONARY_ERROR_CODES.AUDIO_NOT_FOUND,
+				rangeHeader,
 			});
 		}
 

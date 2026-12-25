@@ -1,12 +1,10 @@
 import { Button } from "@teacher-os/ui/components/button";
+import { claimAudioPlayback } from "@teacher-os/ui/lib/audio-playback-coordinator";
+import { warmSpeechVoices } from "@teacher-os/ui/lib/speech-voice";
 import { SnailIcon, Volume2Icon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchVocabAudioObjectUrl } from "@/lib/repos/vocab";
-import {
-	cancelVocabSpeech,
-	isSpeechSynthesisSupported,
-	speakVocabWord,
-} from "@/lib/vocab-speech";
+import { isSpeechSynthesisSupported, speakVocabWord } from "@/lib/vocab-speech";
 
 const PLAYBACK_RATES = { normal: 1, slow: 0.6 } as const;
 
@@ -30,7 +28,15 @@ export function VocabPronunciationButtons({
 	const audioRef = useRef<HTMLAudioElement | null>(null);
 	const playTokenRef = useRef(0);
 	const rateRef = useRef<number>(PLAYBACK_RATES.normal);
+	const mountedRef = useRef(true);
+	const releaseClaimRef = useRef<(() => void) | null>(null);
 	const [playing, setPlaying] = useState<PlaySpeed | null>(null);
+
+	const releasePlaybackClaim = useCallback(() => {
+		const release = releaseClaimRef.current;
+		releaseClaimRef.current = null;
+		release?.();
+	}, []);
 
 	// Đổi src: dừng phát, bump token để catch của promise play() cũ không clobber state.
 	const prevSrcRef = useRef(src);
@@ -38,36 +44,76 @@ export function VocabPronunciationButtons({
 		if (prevSrcRef.current === src) return;
 		prevSrcRef.current = src;
 		playTokenRef.current += 1;
+		releasePlaybackClaim();
 		audioRef.current?.pause();
 		setPlaying(null);
-	}, [src]);
+	}, [releasePlaybackClaim, src]);
+
+	// Khi card/nút chuyển sang disabled (vd đã chọn đáp án): dừng phát ngay lập tức.
+	useEffect(() => {
+		if (!disabled) return;
+		playTokenRef.current += 1;
+		releasePlaybackClaim();
+		audioRef.current?.pause();
+		setPlaying(null);
+	}, [disabled, releasePlaybackClaim]);
 
 	// Đăng ký đúng 1 lần; listener `playing` đọc rateRef.current (không capture rate của lần click).
 	useEffect(() => {
+		mountedRef.current = true;
 		const audio = audioRef.current;
 		if (!audio) return;
-		const onEnded = () => setPlaying(null);
+		const onEnded = () => {
+			releasePlaybackClaim();
+			if (mountedRef.current) setPlaying(null);
+		};
+		const onError = () => {
+			releasePlaybackClaim();
+			if (mountedRef.current) setPlaying(null);
+		};
 		const onPlaying = () => {
-			audio.playbackRate = rateRef.current;
+			if (audio.playbackRate !== rateRef.current) {
+				audio.playbackRate = rateRef.current;
+			}
 		};
 		audio.addEventListener("ended", onEnded);
+		audio.addEventListener("error", onError);
 		audio.addEventListener("playing", onPlaying);
 		return () => {
+			mountedRef.current = false;
 			audio.removeEventListener("ended", onEnded);
+			audio.removeEventListener("error", onError);
 			audio.removeEventListener("playing", onPlaying);
+			releasePlaybackClaim();
 			// Unmount giữa lúc đang phát: dừng playback của media element bị detach.
 			audio.pause();
 		};
-	}, []);
+	}, [releasePlaybackClaim]);
 
 	const play = (speed: PlaySpeed) => {
 		const audio = audioRef.current;
-		if (!audio) return;
+		if (!audio || disabled) return;
 		playTokenRef.current += 1;
 		const token = playTokenRef.current;
 		rateRef.current = PLAYBACK_RATES[speed];
+		releasePlaybackClaim();
+		const release = claimAudioPlayback({
+			element: audio,
+			stop: () => {
+				if (playTokenRef.current !== token) return;
+				playTokenRef.current += 1;
+				audio.pause();
+				if (mountedRef.current) {
+					setPlaying(null);
+				}
+			},
+		});
+		releaseClaimRef.current = release;
 		audio.pause();
-		audio.currentTime = 0;
+		if (audio.currentTime !== 0) {
+			audio.currentTime = 0;
+		}
+		audio.defaultPlaybackRate = PLAYBACK_RATES[speed];
 		audio.playbackRate = PLAYBACK_RATES[speed];
 		audio.preservesPitch = true;
 		if ("webkitPreservesPitch" in audio) {
@@ -80,7 +126,13 @@ export function VocabPronunciationButtons({
 			// Promise play() của lần bấm trước có thể reject AbortError sau khi
 			// lần bấm mới đã setPlaying — chỉ reset nếu token vẫn là lần hiện hành.
 			if (playTokenRef.current === token) {
-				setPlaying(null);
+				if (releaseClaimRef.current === release) {
+					releaseClaimRef.current = null;
+				}
+				release();
+				if (mountedRef.current) {
+					setPlaying(null);
+				}
 			}
 		});
 	};
@@ -119,7 +171,7 @@ export function VocabPronunciationButtons({
 				Nghe chậm
 			</Button>
 			{/* biome-ignore lint/a11y/useMediaCaption: phát âm từ vựng đơn lẻ, không có lời thoại để caption. */}
-			<audio ref={audioRef} src={src} preload="metadata" className="hidden" />
+			<audio ref={audioRef} src={src} preload="auto" className="hidden" />
 		</div>
 	);
 }
@@ -162,28 +214,45 @@ export function VocabWordAudioControl({
 	const compactAudioRef = useRef<HTMLAudioElement | null>(null);
 	const compactUrlRef = useRef<string | null>(null);
 	const compactAbortRef = useRef<AbortController | null>(null);
+	const releaseClaimRef = useRef<(() => void) | null>(null);
 
 	useEffect(() => {
 		mountedRef.current = true;
+		if (speechSupported) {
+			warmSpeechVoices();
+		}
 		return () => {
 			mountedRef.current = false;
 		};
-	}, []);
+	}, [speechSupported]);
 
 	const stopAll = useCallback(() => {
+		const release = releaseClaimRef.current;
+		releaseClaimRef.current = null;
+		release?.();
 		compactAbortRef.current?.abort();
 		compactAbortRef.current = null;
-		cancelSpeechRef.current?.();
+		const cancelSpeech = cancelSpeechRef.current;
 		cancelSpeechRef.current = null;
-		cancelVocabSpeech();
-		compactAudioRef.current?.pause();
-		compactAudioRef.current = null;
+		cancelSpeech?.();
+		if (compactAudioRef.current) {
+			compactAudioRef.current.onended = null;
+			compactAudioRef.current.onerror = null;
+			compactAudioRef.current.pause();
+			compactAudioRef.current = null;
+		}
 		if (mountedRef.current) {
 			setLoadingCompact(false);
 			setSpeechPlaying(null);
 			setCompactPlaying(false);
 		}
 	}, []);
+
+	useEffect(() => {
+		if (disabled) {
+			stopAll();
+		}
+	}, [disabled, stopAll]);
 
 	// Prefetch audio cho chế độ `full` khi `hasAudio` bật.
 	useEffect(() => {
@@ -232,17 +301,29 @@ export function VocabWordAudioControl({
 
 	const playSpeech = (speed: PlaySpeed) => {
 		stopAll();
+		const release = claimAudioPlayback({
+			stop: () => {
+				stopAll();
+			},
+		});
+		releaseClaimRef.current = release;
 		setSpeechPlaying(speed);
+		const finishSpeech = () => {
+			cancelSpeechRef.current = null;
+			if (releaseClaimRef.current === release) {
+				releaseClaimRef.current = null;
+			}
+			release();
+			if (mountedRef.current) {
+				setSpeechPlaying((prev) => (prev === speed ? null : prev));
+			}
+		};
 		cancelSpeechRef.current = speakVocabWord({
 			text: word,
 			lang,
 			rate: PLAYBACK_RATES[speed],
-			onEnd: () => {
-				setSpeechPlaying((prev) => (prev === speed ? null : prev));
-			},
-			onError: () => {
-				setSpeechPlaying((prev) => (prev === speed ? null : prev));
-			},
+			onEnd: finishSpeech,
+			onError: finishSpeech,
 		});
 	};
 
@@ -253,6 +334,15 @@ export function VocabWordAudioControl({
 			return;
 		}
 
+		// Giữ quyền phát NGAY TRƯỚC khi fetch mạng để click từ khác trong lúc chờ
+		// lập tức huỷ fetch & reset state của từ trước.
+		const release = claimAudioPlayback({
+			stop: () => {
+				stopAll();
+			},
+		});
+		releaseClaimRef.current = release;
+
 		if (hasAudio) {
 			const controller = new AbortController();
 			compactAbortRef.current = controller;
@@ -262,25 +352,47 @@ export function VocabWordAudioControl({
 				if (!url) {
 					setLoadingCompact(true);
 					url = await fetchVocabAudioObjectUrl(wordId, controller.signal);
-					if (controller.signal.aborted || !mountedRef.current) {
+					if (
+						controller.signal.aborted ||
+						!mountedRef.current ||
+						releaseClaimRef.current !== release
+					) {
 						URL.revokeObjectURL(url);
 						return;
 					}
 					compactUrlRef.current = url;
 				}
-				if (controller.signal.aborted || !mountedRef.current) {
+				if (
+					controller.signal.aborted ||
+					!mountedRef.current ||
+					releaseClaimRef.current !== release
+				) {
 					return;
 				}
 				const audio = new Audio(url);
+				audio.preload = "auto";
 				compactAudioRef.current = audio;
-				audio.addEventListener("ended", () => {
+				const finishCompactAudio = () => {
+					if (compactAudioRef.current === audio) {
+						compactAudioRef.current = null;
+					}
+					if (releaseClaimRef.current === release) {
+						releaseClaimRef.current = null;
+					}
+					release();
 					if (mountedRef.current) setCompactPlaying(false);
-				});
+				};
+				audio.addEventListener("ended", finishCompactAudio);
+				audio.addEventListener("error", finishCompactAudio);
 				setCompactPlaying(true);
 				await audio.play();
 				return;
 			} catch {
-				if (controller.signal.aborted || !mountedRef.current) {
+				if (
+					controller.signal.aborted ||
+					!mountedRef.current ||
+					releaseClaimRef.current !== release
+				) {
 					return;
 				}
 				setCompactPlaying(false);
@@ -297,20 +409,34 @@ export function VocabWordAudioControl({
 			if (!fellBackToSpeech) return;
 		}
 
-		if (speechSupported && mountedRef.current) {
+		if (
+			speechSupported &&
+			mountedRef.current &&
+			releaseClaimRef.current === release
+		) {
 			setCompactPlaying(true);
+			const finishCompactSpeech = () => {
+				cancelSpeechRef.current = null;
+				if (releaseClaimRef.current === release) {
+					releaseClaimRef.current = null;
+				}
+				release();
+				if (mountedRef.current) setCompactPlaying(false);
+			};
 			cancelSpeechRef.current = speakVocabWord({
 				text: word,
 				lang,
 				rate: PLAYBACK_RATES.normal,
-				onEnd: () => {
-					if (mountedRef.current) setCompactPlaying(false);
-				},
-				onError: () => {
-					if (mountedRef.current) setCompactPlaying(false);
-				},
+				onEnd: finishCompactSpeech,
+				onError: finishCompactSpeech,
 			});
+			return;
 		}
+
+		if (releaseClaimRef.current === release) {
+			releaseClaimRef.current = null;
+		}
+		release();
 	};
 
 	if (variant === "compact") {

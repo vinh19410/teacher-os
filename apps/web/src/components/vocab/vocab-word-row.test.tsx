@@ -208,6 +208,78 @@ describe("VocabWordRow (#1149 synonyms, audio preview/delete, image preview/uplo
 		expect(playSpy).not.toHaveBeenCalled();
 	});
 
+	it("aborts and stops row 1 audio preview when row 2 preview is clicked", async () => {
+		const playSpy = vi
+			.spyOn(HTMLMediaElement.prototype, "play")
+			.mockResolvedValue(undefined);
+		const pauseSpy = vi
+			.spyOn(HTMLMediaElement.prototype, "pause")
+			.mockImplementation(() => {});
+		const fetchMock = vi.mocked(globalThis.fetch);
+
+		let row1Signal: AbortSignal | undefined;
+		let resolveRow1: ((res: Response) => void) | undefined;
+		fetchMock.mockImplementation((input, init) => {
+			const url = typeof input === "string" ? input : input.toString();
+			if (url.includes("/w-1/audio")) {
+				return new Promise<Response>((resolve) => {
+					row1Signal = init?.signal ?? undefined;
+					resolveRow1 = resolve;
+				});
+			}
+			return Promise.resolve(
+				new Response(new Uint8Array([0xff, 0xfb, 0x90, 0x64]), {
+					status: 200,
+					headers: { "Content-Type": "audio/mpeg" },
+				}),
+			);
+		});
+
+		render(
+			<>
+				<VocabWordRow
+					row={makeWord({
+						id: "w-1",
+						word: "first",
+						audioKey: "vocab/org/w-1/a.mp3",
+					})}
+					saving={false}
+					onSave={async () => undefined}
+					onRemove={async () => undefined}
+					onUploadAudio={async () => "ok"}
+				/>
+				<VocabWordRow
+					row={makeWord({
+						id: "w-2",
+						word: "second",
+						audioKey: "vocab/org/w-2/b.mp3",
+					})}
+					saving={false}
+					onSave={async () => undefined}
+					onRemove={async () => undefined}
+					onUploadAudio={async () => "ok"}
+				/>
+			</>,
+		);
+
+		fireEvent.click(screen.getByTestId("vocab-preview-audio-w-1"));
+		expect(row1Signal?.aborted).toBe(false);
+
+		// Bấm nghe thử dòng 2 khi dòng 1 đang tải -> dòng 1 bị abort, chỉ dòng 2 phát
+		fireEvent.click(screen.getByTestId("vocab-preview-audio-w-2"));
+		expect(row1Signal?.aborted).toBe(true);
+
+		await waitFor(() => {
+			expect(playSpy).toHaveBeenCalledTimes(1);
+		});
+
+		resolveRow1?.(new Response(new Uint8Array([1, 2, 3]), { status: 200 }));
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(playSpy).toHaveBeenCalledTimes(1);
+		expect(pauseSpy).not.toThrow();
+	});
+
 	it("renders AI image generate/regenerate button states and disables on draft or busy (#1171)", () => {
 		const onGenerateImage = vi.fn(async () => "ok" as const);
 		const { rerender } = render(

@@ -16,6 +16,7 @@ import {
 	StudyAnnotationProvider,
 	StudyAnnotationToolbar,
 } from "@teacher-os/ui/components/quiz/study-annotation-context";
+import { claimAudioPlayback } from "@teacher-os/ui/lib/audio-playback-coordinator";
 import {
 	cleanup,
 	fireEvent,
@@ -206,20 +207,31 @@ describe("Quick Dictionary Policy, Portal Popover & Listening Annotation (STORY-
 		);
 	});
 
-	it("renders QuickDictionaryPopover via Portal without unmounting, resetting, or pausing active Listening <audio> by default, and honors the pause toggle", async () => {
+	it("renders QuickDictionaryPopover via Portal without unmounting or resetting Listening <audio>, pauses active Listening <audio> by default, and honors the pause toggle", async () => {
 		const speakSpy = vi.fn();
 		const cancelSpy = vi.fn();
 		const originalSpeech = window.speechSynthesis;
 		const originalUtterance = globalThis.SpeechSynthesisUtterance;
 		Object.defineProperty(window, "speechSynthesis", {
 			configurable: true,
-			value: { speak: speakSpy, cancel: cancelSpy },
+			value: {
+				speak: speakSpy,
+				cancel: cancelSpy,
+				getVoices: () => [
+					{ name: "Albert", lang: "en-US", default: true },
+					{ name: "Samantha", lang: "en-US" },
+				],
+				addEventListener: vi.fn(),
+			},
 		});
 		Object.defineProperty(globalThis, "SpeechSynthesisUtterance", {
 			configurable: true,
 			value: class FakeUtterance {
 				text: string;
 				lang = "";
+				voice: unknown = null;
+				onend: (() => void) | null = null;
+				onerror: (() => void) | null = null;
 				constructor(text: string) {
 					this.text = text;
 				}
@@ -281,19 +293,23 @@ describe("Quick Dictionary Policy, Portal Popover & Listening Annotation (STORY-
 			expect(screen.getByTestId("quiz-audio-player")).toBe(audioEl);
 			expect(audioEl.currentTime).toBe(42);
 
-			// Pause toggle is OFF by default -> clicking pronounce uses Web Speech and does NOT pause <audio>
+			// Pause toggle is ON by default -> clicking pronounce pauses Listening <audio> and picks Samantha over Albert
 			const pauseToggle = screen.getByTestId(
 				"dictionary-pause-audio-toggle",
 			) as HTMLInputElement;
-			expect(pauseToggle.checked).toBe(false);
+			expect(pauseToggle.checked).toBe(true);
 
 			fireEvent.click(screen.getByTestId("dictionary-pronounce-btn"));
-			expect(pauseSpy).not.toHaveBeenCalled();
+			expect(pauseSpy).toHaveBeenCalledTimes(1);
 			expect(speakSpy).toHaveBeenCalledTimes(1);
+			expect(
+				(speakSpy.mock.calls[0]?.[0] as { voice?: { name?: string } })?.voice
+					?.name,
+			).toBe("Samantha");
 
-			// Turning toggle ON pauses <audio> when pronouncing
+			// Turning toggle OFF skips pausing Listening <audio> when pronouncing
 			fireEvent.click(pauseToggle);
-			expect(pauseToggle.checked).toBe(true);
+			expect(pauseToggle.checked).toBe(false);
 			fireEvent.click(screen.getByTestId("dictionary-pronounce-btn"));
 			expect(pauseSpy).toHaveBeenCalledTimes(1);
 			expect(speakSpy).toHaveBeenCalledTimes(2);
@@ -352,5 +368,103 @@ describe("Quick Dictionary Policy, Portal Popover & Listening Annotation (STORY-
 		expect(
 			container.querySelector('[data-surface-id="q-0-stem"]'),
 		).toBeTruthy();
+	});
+
+	it("keeps exclusive coordinator claim on TTS fallback when audio error fires before play() rejects", async () => {
+		const speakSpy = vi.fn();
+		const cancelSpy = vi.fn();
+		const originalSpeech = window.speechSynthesis;
+		const originalUtterance = globalThis.SpeechSynthesisUtterance;
+		Object.defineProperty(window, "speechSynthesis", {
+			configurable: true,
+			value: {
+				speak: speakSpy,
+				cancel: cancelSpy,
+				getVoices: () => [{ name: "Samantha", lang: "en-US", default: true }],
+			},
+		});
+		Object.defineProperty(globalThis, "SpeechSynthesisUtterance", {
+			configurable: true,
+			value: class FakeUtterance {
+				text: string;
+				lang = "";
+				voice: unknown = null;
+				onend: (() => void) | null = null;
+				onerror: (() => void) | null = null;
+				constructor(text: string) {
+					this.text = text;
+				}
+			},
+		});
+
+		const listeners = new Map<string, Array<() => void>>();
+		const mockAudio = {
+			crossOrigin: "",
+			preload: "",
+			paused: true,
+			pause: vi.fn(),
+			addEventListener: vi.fn((event: string, cb: () => void) => {
+				const list = listeners.get(event) ?? [];
+				list.push(cb);
+				listeners.set(event, list);
+			}),
+			play: vi.fn(() => {
+				for (const cb of listeners.get("error") ?? []) {
+					cb();
+				}
+				return Promise.reject(
+					new DOMException("decode error", "NotSupportedError"),
+				);
+			}),
+		} as unknown as HTMLAudioElement;
+
+		try {
+			const lookupMock = vi.fn(
+				async (word: string): Promise<DictionaryLookupResponse> => ({
+					word,
+					found: true,
+					source: "vocab_library",
+					phonetic: "/rɪˈzɪl.jənt/",
+					translation: "bền bỉ",
+					meanings: [],
+					examples: [],
+					audioUrl: "/api/student/dictionary/audio/word-org-1",
+				}),
+			);
+
+			render(
+				<QuickDictionaryPopover
+					request={{ word: "resilient", seq: 1 }}
+					onClose={vi.fn()}
+					lookupWord={lookupMock}
+					createAudio={() => mockAudio}
+				/>,
+			);
+
+			await waitFor(() => {
+				expect(screen.getByTestId("dictionary-pronounce-btn")).toBeTruthy();
+			});
+
+			fireEvent.click(screen.getByTestId("dictionary-pronounce-btn"));
+			await waitFor(() => {
+				expect(speakSpy).toHaveBeenCalledTimes(1);
+			});
+
+			const cancelCallsBeforeClaim = cancelSpy.mock.calls.length;
+			const releaseOther = claimAudioPlayback({ stop: vi.fn() });
+			expect(cancelSpy.mock.calls.length).toBeGreaterThan(
+				cancelCallsBeforeClaim,
+			);
+			releaseOther();
+		} finally {
+			Object.defineProperty(window, "speechSynthesis", {
+				configurable: true,
+				value: originalSpeech,
+			});
+			Object.defineProperty(globalThis, "SpeechSynthesisUtterance", {
+				configurable: true,
+				value: originalUtterance,
+			});
+		}
 	});
 });
