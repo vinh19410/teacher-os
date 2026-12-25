@@ -9,11 +9,16 @@ import { cn } from "@teacher-os/ui/lib/utils";
  * List compact per câu (Selfomy parity): `n → icon verdict → đáp án học viên
  * ("—" nếu bỏ) → Đáp án: X`, đáp án học viên tô/gạch theo verdict, key xanh
  * khi có chấm (issue #351).
+ *
+ * `stemLayout` chọn cách đặt câu hỏi của item có `stem`: `inline` cho từ ngắn
+ * của đề classify, `stacked` cho câu hỏi dài (câu hỏi trên, đáp án dưới).
  */
 export function AttemptCompactList({
 	items,
+	stemLayout = "inline",
 }: {
 	items: readonly QuizAttemptItem[];
+	stemLayout?: "inline" | "stacked";
 }) {
 	return (
 		<ul
@@ -22,7 +27,45 @@ export function AttemptCompactList({
 			className="overflow-hidden rounded-md rounded-xl border bg-card shadow-sm"
 		>
 			{items.map((item, index) =>
-				item.stem ? (
+				item.stem && stemLayout === "stacked" ? (
+					<li
+						key={index}
+						className="flex items-baseline gap-3 border-border border-b px-4 py-2.5 text-sm last:border-b-0"
+					>
+						<span className="w-6 shrink-0 text-right font-mono text-muted-foreground tabular-nums">
+							{index + 1}
+						</span>
+						<div className="min-w-0 flex-1">
+							<p
+								data-testid="attempt-item-question"
+								className="break-words text-foreground leading-normal"
+							>
+								{item.stem}
+							</p>
+							<div className="mt-1 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+								<span
+									data-verdict={item.verdict}
+									className={cn(
+										"inline-flex min-w-0 max-w-full items-baseline gap-1.5 font-medium",
+										VERDICT_TEXT_CLASSES[item.verdict],
+										item.verdict === "wrong" && "line-through",
+									)}
+								>
+									<VerdictIcon
+										verdict={item.verdict}
+										className="size-3 self-center"
+									/>
+									<span className="min-w-0 break-words">
+										{item.answer ?? "—"}
+									</span>
+								</span>
+								<span className="min-w-0 max-w-full break-words font-medium text-[13px] text-verdict-correct">
+									Đáp án: {item.key}
+								</span>
+							</div>
+						</div>
+					</li>
+				) : item.stem ? (
 					<li
 						key={index}
 						className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-border border-b px-4 py-2.5 text-sm last:border-b-0"

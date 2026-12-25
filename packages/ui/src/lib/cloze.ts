@@ -314,26 +314,8 @@ export function buildTableStem(
 	return `[table] r${row} c${col}: ${rowTitle.trim()} / ${colTitle.trim()}`;
 }
 
-export interface TableStemRef {
-	row: number;
-	col: number;
-	rowTitle: string;
-	colTitle: string;
-}
-
-const TABLE_STEM_PATTERN = /^\[table\]\s*r(\d+)\s*c(\d+):\s*([^/]*)\/(.*)$/s;
-
-/** Parse the prefix back for the preview's labeled rows (FR5). */
-export function parseTableStem(stem: string): TableStemRef | null {
-	const match = TABLE_STEM_PATTERN.exec(stem.trim());
-	if (!match) return null;
-	return {
-		row: Number(match[1]),
-		col: Number(match[2]),
-		rowTitle: (match[3] ?? "").trim(),
-		colTitle: (match[4] ?? "").trim(),
-	};
-}
+/** Shared with the server so table stems read the same everywhere. */
+export { parseTableStem } from "@teacher-os/api/lib/quiz-stem";
 
 export interface TableCellBlank {
 	row: number;
