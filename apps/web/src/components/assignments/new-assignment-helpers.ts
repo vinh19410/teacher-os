@@ -1,4 +1,5 @@
 import {
+	DEFAULT_ASSIGNMENT_BAND,
 	isAssignmentImageUrl,
 	isExternalAssignmentImageUrl,
 } from "@teacher-os/api/contracts";
@@ -16,12 +17,32 @@ import {
 } from "@/components/assignments/composer-transitions";
 import type { ComposerValue } from "@/components/assignments/prompt-composer";
 import type { PreviewDraft } from "@/lib/assignment-preview-draft";
+import type { AssignmentPrompt } from "@/lib/mock-data";
+import {
+	normalizeDraftItems,
+	normalizeLegacyRichText,
+} from "@/lib/rich-text-legacy";
 
 export type MissingRequirement = {
 	id: string;
 	label: string;
 	fieldId?: string;
 };
+
+export function hasComposerListeningAudio(
+	value: Pick<ComposerValue, "audioFileId" | "hasSavedAudio">,
+): boolean {
+	if (
+		typeof value.audioFileId === "string" &&
+		value.audioFileId.trim().length > 0
+	) {
+		return true;
+	}
+	if (value.audioFileId === null) {
+		return false;
+	}
+	return Boolean(value.hasSavedAudio);
+}
 
 function countAnswers(value: ComposerValue) {
 	return value.items.filter((item) => item.answer.trim()).length;
@@ -147,11 +168,11 @@ export function missingRequirementsFor(
 	if (
 		value.skill === "listening" &&
 		status === "ready" &&
-		!value.audioName.trim()
+		!hasComposerListeningAudio(value)
 	) {
 		missing.push({
 			id: "audioName",
-			label: "Đính file nghe (MP3 hoặc WAV).",
+			label: "Đính file nghe (MP3, WAV, M4A…).",
 			fieldId: "assignment-field-audio",
 		});
 	}
@@ -260,7 +281,7 @@ export function actionCopyFor(value: ComposerValue, status: "draft" | "ready") {
 	if (
 		value.skill === "listening" &&
 		status === "ready" &&
-		!value.audioName.trim()
+		!hasComposerListeningAudio(value)
 	)
 		return {
 			title: "Thiếu file nghe",
@@ -373,6 +394,15 @@ export function previewDraftFrom(
 		cueTopic: value.cueTopic,
 		cuePoints: value.cuePoints,
 		audioName: value.audioName,
+		...(value.audioFileId !== undefined
+			? { audioFileId: value.audioFileId }
+			: {}),
+		...(value.hasSavedAudio !== undefined
+			? { hasSavedAudio: value.hasSavedAudio }
+			: {}),
+		...(value.savedPromptId !== undefined
+			? { savedPromptId: value.savedPromptId }
+			: {}),
 		imageUrl: value.imageUrl,
 		optionBank: value.optionBank,
 		wordBank: value.wordBank,
@@ -381,4 +411,45 @@ export function previewDraftFrom(
 		status,
 		writing: value.writing ?? null,
 	};
+}
+
+export function promptToComposerValue(prompt: AssignmentPrompt): ComposerValue {
+	const restore = (text: string | undefined) =>
+		normalizeLegacyRichText(text ?? "");
+	return {
+		skill: prompt.skill ?? "writing",
+		part: prompt.part ?? prompt.task ?? "task2",
+		type: prompt.type ?? prompt.genre ?? "",
+		title: prompt.title ?? "",
+		band: prompt.band || DEFAULT_ASSIGNMENT_BAND,
+		source: prompt.source ?? "",
+		prompt: restore(prompt.prompt),
+		passage: restore(prompt.passage),
+		intro: restore(prompt.intro),
+		transcript: restore(prompt.transcript),
+		note: restore(prompt.note),
+		cueTopic: prompt.cueTopic ?? "",
+		cuePoints: prompt.cuePoints ?? "",
+		audioName: prompt.audioName ?? "",
+		audioFileId: undefined,
+		hasSavedAudio: Boolean(prompt.hasAudio || prompt.audioUrl?.trim()),
+		savedPromptId: prompt.id,
+		imageUrl: prompt.imageUrl ?? "",
+		optionBank: prompt.optionBank ?? [],
+		wordBank: prompt.wordBank ?? [],
+		items: normalizeDraftItems(prompt.questions ?? []),
+		writing: prompt.writing
+			? {
+					...prompt.writing,
+					prompt: restore(prompt.writing.prompt),
+				}
+			: null,
+	};
+}
+
+export function missingRequirementsForPrompt(
+	prompt: AssignmentPrompt,
+	status: "draft" | "ready",
+): MissingRequirement[] {
+	return missingRequirementsFor(promptToComposerValue(prompt), status);
 }

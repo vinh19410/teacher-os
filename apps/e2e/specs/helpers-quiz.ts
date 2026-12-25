@@ -63,6 +63,12 @@ export interface QuizSeedPrompt {
 	optionBank?: string[];
 	/** Nhóm câu hỏi có cấu trúc (hướng dẫn và ngân hàng lựa chọn riêng từng nhóm) — mặc định []. */
 	groups?: QuizSeedGroup[];
+	/** Nguồn bài tập (vd `"Track 1.1 · Whole class · 2 min"`). */
+	source?: string;
+	/** Tên file audio hiển thị cho bài Listening. */
+	audioName?: string;
+	/** Object key R2 sau khi upload MP3 qua `PUT /api/assignments/audio`. */
+	audioKey?: string | null;
 	/** Ngày buổi học gắn bài tập (YYYY-MM-DD) — mặc định null. */
 	sessionDate?: string;
 	questions: QuizSeedQuestion[];
@@ -127,6 +133,7 @@ export async function seedQuizFixture(opts: {
 	studyPack?: QuizSeedStudyPack;
 	/** Optional class metadata overrides; omitted fields keep SQLite schema defaults. */
 	classMeta?: {
+		type?: "ielts" | "communication";
 		level?: string;
 		mode?: string;
 		schedule?: string;
@@ -156,6 +163,7 @@ export async function seedQuizFixture(opts: {
 			now,
 		];
 		const optionalMeta: readonly [string, string | undefined][] = [
+			["type", opts.classMeta?.type],
 			["level", opts.classMeta?.level],
 			["mode", opts.classMeta?.mode],
 			["schedule", opts.classMeta?.schedule],
@@ -253,8 +261,8 @@ export async function seedQuizFixture(opts: {
 				sql: `INSERT INTO assignment_prompt (
 						id, org_id, task, genre, skill, part, type, title, band, source,
 						prompt, intro, passage, transcript, cue_topic, cue_points,
-						audio_name, image_url, questions, option_bank, groups, note, status, created_at
-					) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'ready', ?)`,
+						audio_name, audio_key, image_url, questions, option_bank, groups, note, status, created_at
+					) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'ready', ?)`,
 				args: [
 					promptId,
 					orgId,
@@ -266,7 +274,7 @@ export async function seedQuizFixture(opts: {
 					prompt.type,
 					prompt.title,
 					"7.0",
-					"",
+					prompt.source ?? "",
 					// Đề bài (writing prompt-only #304) — mặc định "" như cũ.
 					prompt.prompt ?? "",
 					prompt.intro ?? "",
@@ -274,7 +282,8 @@ export async function seedQuizFixture(opts: {
 					prompt.transcript ?? "",
 					prompt.cueTopic ?? "",
 					prompt.cuePoints ?? "",
-					"",
+					prompt.audioName ?? "",
+					prompt.audioKey ?? null,
 					"",
 					JSON.stringify(prompt.questions),
 					JSON.stringify(prompt.optionBank ?? []),
@@ -356,8 +365,8 @@ export async function seedQuizFixture(opts: {
 					sql: `INSERT INTO assignment_prompt (
 							id, org_id, task, genre, skill, part, type, title, band, source,
 							prompt, intro, passage, transcript, cue_topic, cue_points,
-							audio_name, image_url, questions, option_bank, groups, note, status, created_at
-						) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'ready', ?)`,
+							audio_name, audio_key, image_url, questions, option_bank, groups, note, status, created_at
+						) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'ready', ?)`,
 					args: [
 						promptId,
 						orgId,
@@ -368,14 +377,15 @@ export async function seedQuizFixture(opts: {
 						entry.prompt.type,
 						entry.prompt.title,
 						"7.0",
-						"",
+						entry.prompt.source ?? "",
 						entry.prompt.prompt ?? "",
 						entry.prompt.intro ?? "",
 						entry.prompt.passage,
 						entry.prompt.transcript ?? "",
 						entry.prompt.cueTopic ?? "",
 						entry.prompt.cuePoints ?? "",
-						"",
+						entry.prompt.audioName ?? "",
+						entry.prompt.audioKey ?? null,
 						"",
 						JSON.stringify(entry.prompt.questions),
 						JSON.stringify(entry.prompt.optionBank ?? []),

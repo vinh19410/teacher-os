@@ -163,19 +163,145 @@ function RerenderableClassDetail() {
 }
 
 describe("class detail tabs", () => {
-	it("offers Buổi học & luyện tập, roster, curriculum, shared materials, vocab and notes", async () => {
+	it("offers Buổi học & luyện tập, roster, stats, curriculum, shared materials, vocab and notes", async () => {
 		startKernelServer(twoClasses());
 		renderWithKernel(<ClassDetail />);
 		const tabs = await screen.findAllByRole("tab");
 		expect(tabs.map((t) => t.textContent)).toEqual([
 			"Buổi học & luyện tập",
 			"Học viên",
+			"Thống kê dạng bài",
 			"Giáo trình",
 			"Tài liệu chung",
 			"Từ vựng",
 			"Ghi chú",
 		]);
 		expect(screen.getByText("Từ 01/08")).toBeTruthy();
+	});
+
+	it("does not fetch question-type stats before opening stats tab, defaults mode=assignment, and lists only active students", async () => {
+		expect(
+			validateClassDetailSearch({
+				tab: "stats",
+				mode: "all",
+				studentId: "st-1",
+				period: "90d",
+			}),
+		).toEqual({
+			tab: "stats",
+			mode: "all",
+			studentId: "st-1",
+			period: "90d",
+		});
+		const server = startKernelServer(
+			snapshotFixture({
+				classes: [classRow({ id: "cl-1", name: "IELTS Writing" })],
+				students: [
+					studentRow({ id: "st-1", name: "Active One" }),
+					studentRow({ id: "st-2", name: "Invited Two" }),
+				],
+				enrollments: [
+					enrollmentRow({
+						id: "en-1",
+						classId: "cl-1",
+						studentId: "st-1",
+						status: "active",
+					}),
+					enrollmentRow({
+						id: "en-2",
+						classId: "cl-1",
+						studentId: "st-2",
+						status: "invited",
+					}),
+				],
+			}),
+			(req) => {
+				if (req.path.startsWith("/api/analytics/question-types")) {
+					return {
+						status: 200,
+						body: {
+							scope: {
+								kind: "class",
+								studentId: null,
+								studentName: null,
+								classId: "cl-1",
+								className: "IELTS Writing",
+								classPracticeRule: null,
+								periodFrom: null,
+							},
+							filters: {
+								classId: "cl-1",
+								skill: "all",
+								mode: "assignment",
+								period: "30d",
+								sortBy: "incorrect_desc",
+							},
+							scannedAttempts: 0,
+							truncated: false,
+							scanLimit: 500,
+							excludedAttempts: {
+								shadowing: 0,
+								corrupt: 0,
+								unresolvedDeletedTest: 0,
+							},
+							summary: {
+								totalAttempts: 0,
+								assignmentAttempts: 0,
+								practiceAttempts: 0,
+								totalStudents: 0,
+								totalQuestions: 0,
+								correctCount: 0,
+								wrongCount: 0,
+								skippedCount: 0,
+								incorrectCount: 0,
+								overallAccuracyRate: 0,
+								overallErrorRate: 0,
+								overallSkipRate: 0,
+								urgentTypeCount: 0,
+								watchTypeCount: 0,
+								atRiskStudentCount: 0,
+								topWeakness: null,
+								skillBreakdown: [],
+							},
+							items: [],
+							insights: {
+								status: "insufficient_data",
+								headline: "Chưa có dữ liệu.",
+								recommendations: [],
+							},
+							atRiskStudents: [],
+						},
+					};
+				}
+				return undefined;
+			},
+		);
+
+		renderWithKernel(<ClassDetail />);
+		await screen.findByRole("heading", { name: "IELTS Writing" });
+		expect(
+			server.writes.some((w) =>
+				w.path.startsWith("/api/analytics/question-types"),
+			),
+		).toBe(false);
+
+		fireEvent.click(screen.getByTestId("class-tab-stats"));
+		expect(await screen.findByTestId("stats-dashboard")).toBeTruthy();
+		await waitFor(() => {
+			expect(
+				server.writes.some((w) =>
+					w.path.startsWith(
+						"/api/analytics/question-types?classId=cl-1&mode=assignment",
+					),
+				),
+			).toBe(true);
+		});
+
+		const studentSelect = screen.getByTestId("stats-filter-student");
+		const options = within(studentSelect)
+			.getAllByRole("option")
+			.map((opt) => opt.textContent);
+		expect(options).toEqual(["Tất cả học viên trong lớp", "Active One"]);
 	});
 
 	it("formats ISO startDate as dd/mm/yyyy in the student stat card subtitle and omits empty startDate (#520)", async () => {
@@ -214,6 +340,11 @@ describe("class detail tabs", () => {
 			name: "Buổi học & luyện tập",
 		});
 		expect(tab.getAttribute("aria-selected")).toBe("true");
+		expect(
+			screen
+				.getByRole("button", { name: "Tất cả bài giao" })
+				.getAttribute("aria-pressed"),
+		).toBe("true");
 	});
 
 	it("accepts ?tab=materials and opens the Tài liệu chung tab", async () => {
@@ -339,9 +470,7 @@ describe("class detail tabs", () => {
 		expect(
 			screen.queryByRole("dialog", { name: "Ngày 1 — 07/12/2026" }),
 		).toBeNull();
-		fireEvent.click(
-			screen.getByRole("button", { name: "Buổi học & bài giao" }),
-		);
+		fireEvent.click(screen.getByRole("button", { name: "Theo buổi" }));
 		fireEvent.click(screen.getByRole("button", { name: "Self Study Plan" }));
 		expect(
 			await screen.findByRole("button", {
@@ -353,6 +482,18 @@ describe("class detail tabs", () => {
 		).toBeNull();
 	});
 });
+
+/** Các buổi theo thứ tự ngày; trên màn hình buổi đã qua xếp mới nhất trước. */
+function sessionRowsByDate(): HTMLElement[] {
+	const key = (row: HTMLElement) =>
+		within(row)
+			.getByRole("button")
+			.getAttribute("data-testid")
+			?.replace("session-select-", "") ?? "";
+	return screen
+		.getAllByTestId("session-row")
+		.sort((a, b) => key(a).localeCompare(key(b)));
+}
 
 describe("class detail → Buổi học tab", () => {
 	const SCHEDULE = '{"days":[1,4],"start":"19:00","end":"20:30"}';
@@ -416,9 +557,12 @@ describe("class detail → Buổi học tab", () => {
 		renderWithKernel(<ClassDetail />);
 		await openSessionsTab();
 
-		const rows = screen.getAllByTestId("session-row");
+		const rows = sessionRowsByDate();
 		expect(rows).toHaveLength(2);
-		expect(rows[0].textContent).toContain("Module A");
+		fireEvent.click(within(rows[0]).getByRole("button"));
+		const detail = screen.getByTestId("session-detail");
+		expect(detail.textContent).toContain("Buổi 1/2");
+		expect(detail.textContent).toContain("Module A");
 		expect(rows[0].textContent).toContain("Line chart");
 		expect(rows[1].textContent).toContain("Bar chart");
 	});
@@ -434,12 +578,15 @@ describe("class detail → Buổi học tab", () => {
 			}),
 		).toHaveLength(0);
 
-		const rows = screen.getAllByTestId("session-row");
+		const rows = sessionRowsByDate();
 		expect(rows).toHaveLength(2);
-		expect(rows[0].textContent).toContain("Module A");
+		fireEvent.click(within(rows[0]).getByRole("button"));
+		const detail = screen.getByTestId("session-detail");
+		expect(detail.textContent).toContain("Buổi 1/2");
+		expect(detail.textContent).toContain("Module A");
 		expect(rows[0].textContent).toContain("Line chart");
 		expect(rows[1].textContent).toContain("Bar chart");
-		for (const row of rows) {
+		for (const row of [...rows, detail]) {
 			expect(row.textContent).not.toContain("Tài liệu:");
 			expect(row.textContent).not.toContain("Mục tiêu:");
 			expect(row.textContent).not.toContain("Cam 15");
@@ -738,7 +885,7 @@ describe("class detail → Buổi học tab", () => {
 		expect(
 			screen.queryByRole("button", { name: "Nhập buổi từ giáo trình" }),
 		).toBeNull();
-		const rows = screen.getAllByTestId("session-row");
+		const rows = sessionRowsByDate();
 		expect(rows).toHaveLength(2);
 		expect(rows[0].textContent).toContain("Line chart");
 		expect(rows[1].textContent).toContain("Bar chart");
@@ -785,14 +932,18 @@ describe("class detail → Buổi học tab", () => {
 		renderWithKernel(<ClassDetail />);
 		await openSessionsTab();
 
-		expect(await screen.findByText("Task 1 Line Chart")).toBeTruthy();
+		expect((await screen.findByTestId("session-detail")).textContent).toContain(
+			"Task 1 Line Chart",
+		);
 		expect(
 			screen.getByRole("button", { name: "+ Thêm buổi thủ công" }),
 		).toBeTruthy();
 		expect(
 			screen.queryByRole("button", { name: "Nhập buổi từ giáo trình" }),
 		).toBeNull();
-		const adjustBtn = await screen.findByRole("button", { name: "Điều chỉnh" });
+		const adjustBtn = await screen.findByRole("button", {
+			name: "Dời, sửa hoặc hủy buổi",
+		});
 		fireEvent.click(adjustBtn);
 
 		const dialog = await screen.findByRole("dialog", {
@@ -904,9 +1055,10 @@ describe("class detail → Buổi học tab", () => {
 		expect(screen.queryByText("Chưa có buổi học nào")).toBeNull();
 		const rows = await screen.findAllByTestId("session-row");
 		expect(rows).toHaveLength(3);
-		expect(await screen.findByText("Buổi A1")).toBeTruthy();
-		expect(screen.getByText("Thi giữa kỳ A")).toBeTruthy();
-		expect(screen.getByText("Buổi B1")).toBeTruthy();
+		const titles = sessionRowsByDate().map((row) => row.textContent);
+		expect(titles[0]).toContain("Buổi A1");
+		expect(titles[1]).toContain("Thi giữa kỳ A");
+		expect(titles[2]).toContain("Buổi B1");
 	});
 
 	it("hides both Sắp xếp buổi and + Thêm buổi học when auto class has real lessons after removing curriculum (#670)", async () => {
@@ -1237,13 +1389,13 @@ describe("class detail → ClassSessionsManageModal session datetime (#697)", ()
 		});
 
 		renderWithKernel(<ClassDetail />);
-		const sessionRows = await screen.findAllByTestId("session-row");
+		await screen.findAllByTestId("session-row");
+		const sessionRows = sessionRowsByDate();
 		expect(sessionRows).toHaveLength(3);
-		expect(sessionRows[0].textContent).toContain("Thứ Ba, 25/08 · 19:00–20:30");
-		expect(sessionRows[1].textContent).toContain(
-			"Thứ Sáu, 28/08 · 19:00–20:30",
-		);
-		expect(sessionRows[2].textContent).toContain("Thứ Ba, 01/09 · 19:00–20:30");
+		expect(sessionRows[0].textContent).toContain("Thứ Ba, 25/08");
+		expect(sessionRows[0].textContent).toContain("Buổi 1/3 · 19:00");
+		expect(sessionRows[1].textContent).toContain("Thứ Sáu, 28/08");
+		expect(sessionRows[2].textContent).toContain("Thứ Ba, 01/09");
 
 		fireEvent.click(screen.getByRole("button", { name: "Sắp xếp buổi" }));
 		const dialog = screen.getByRole("dialog", { name: "Quản lý buổi của lớp" });
@@ -1999,6 +2151,588 @@ describe("class detail → sync class curriculum (#700)", () => {
 			).disabled,
 		).toBe(true);
 	});
+
+	it("keeps Đồng bộ lại disabled when synced, enables Đổi template, shows Flow 1 banners on drift, gates TA role, and respects sibling Escape stack", async () => {
+		const HASH_1 = "a".repeat(64);
+		let resolveApply: (() => void) | undefined;
+		startKernelServer(
+			snapshotFixture({
+				viewer: { role: "teacher", canAccessFinance: true },
+				classes: [
+					classRow({
+						id: "cl-1",
+						name: "Lớp IELTS Mẫu",
+						syllabusId: "sy-c",
+						schedule: JSON.stringify({
+							days: [1, 3],
+							start: "19:00",
+							end: "20:30",
+						}),
+						startDate: "2027-01-05",
+						sessionsTotal: 2,
+						schedulingMode: "auto",
+					}),
+				],
+				students: [studentRow({ id: "st-1", name: "Học viên A" })],
+				enrollments: [
+					enrollmentRow({ id: "en-1", classId: "cl-1", studentId: "st-1" }),
+				],
+				lessons: [
+					lessonRow({
+						id: "l-1",
+						classId: "cl-1",
+						enrollmentId: "en-1",
+						date: "2027-01-05",
+					}),
+					lessonRow({
+						id: "l-2",
+						classId: "cl-1",
+						enrollmentId: "en-1",
+						date: "2027-01-07",
+					}),
+				],
+				syllabi: [
+					syllabusRow({
+						id: "sy-t",
+						name: "Template Gốc",
+						totalLessons: 1,
+						modules: [
+							{
+								id: "m-t",
+								title: "Unit 1",
+								description: "",
+								lessons: [makeLesson("lt-1", "Line chart")],
+							},
+						],
+					}),
+					syllabusRow({
+						id: "sy-t2",
+						name: "Template Khác",
+						totalLessons: 2,
+						modules: [
+							{
+								id: "m-t2",
+								title: "Unit 1",
+								description: "",
+								lessons: [
+									makeLesson("lt-2a", "Essay 1"),
+									makeLesson("lt-2b", "Essay 2"),
+								],
+							},
+						],
+					}),
+					syllabusRow({
+						id: "sy-c",
+						name: "Template Gốc",
+						classId: "cl-1",
+						sourceTemplateId: "sy-t",
+						totalLessons: 1,
+						modules: [
+							{
+								id: "m-c",
+								title: "Unit 1",
+								description: "",
+								lessons: [makeLesson("lc-1", "Line chart")],
+							},
+						],
+					}),
+				],
+			}),
+			async (req) => {
+				if (req.path === "/api/classes/cl-1/curriculum/sync-sessions") {
+					if ((req.body as { mode?: string })?.mode === "preview") {
+						return {
+							status: 200,
+							body: {
+								ok: true,
+								mode: "preview",
+								markPastCompleted: true,
+								todayVN: "2027-01-01",
+								cutoffAtISO: "2027-01-01T00:00:00.000Z",
+								syncHash: HASH_1,
+								preview: {
+									source: "class-copy",
+									targetSyllabusId: "sy-c",
+									targetSyllabusName: "Template Gốc",
+									isZeroLessonClass: false,
+									direction: "shrink",
+									beforeSessionsTotal: 2,
+									afterSessionsTotal: 1,
+									beforeTeachingCount: 2,
+									afterTeachingCount: 1,
+									nonTeachingCount: 0,
+									protectedTeachingCount: 0,
+									syllabusProgress: {
+										doneBefore: 0,
+										doneAfter: 0,
+										currentBefore: 0,
+										currentAfter: 0,
+										upcomingBefore: 1,
+										upcomingAfter: 1,
+									},
+									packageImpact: {
+										affectedEnrollmentCount: 1,
+										beforeMin: 2,
+										beforeMax: 2,
+										afterMin: 1,
+										afterMax: 1,
+									},
+									addedSessions: [],
+									trimmedTeachingDates: ["2027-01-07"],
+									trimmedTrailingHolidayDates: [],
+									pastUpcomingSessions: [],
+									protectedSessions: [],
+									preservedRecordingDates: [],
+									zoomDeletedDates: [],
+									zoomUpdatedCount: 0,
+									surplusProjectedDates: [],
+									isNoOp: false,
+								},
+							},
+						};
+					}
+					await new Promise<void>((resolve) => {
+						resolveApply = resolve;
+					});
+					return {
+						status: 200,
+						body: {
+							ok: true,
+							mode: "apply",
+							applied: true,
+							sessionsTotal: 1,
+							markedCompletedLessonCount: 0,
+							addedTeachingCount: 0,
+							trimmedTeachingCount: 1,
+							preservedRecordingDates: [],
+							updatedPackageCount: 1,
+						},
+					};
+				}
+				return undefined;
+			},
+		);
+
+		renderWithKernel(<ClassDetail />);
+
+		fireEvent.click(await screen.findByRole("tab", { name: "Giáo trình" }));
+		expect(
+			(screen.getByRole("button", { name: "Đồng bộ lại" }) as HTMLButtonElement)
+				.disabled,
+		).toBe(true);
+		expect(
+			(
+				screen.getByTestId(
+					"curriculum-change-template-btn",
+				) as HTMLButtonElement
+			).disabled,
+		).toBe(false);
+		expect(screen.getByTestId("curriculum-session-sync-banner")).toBeTruthy();
+
+		// Open Quản lý buổi -> sibling SyncClassSessionsModal -> Escape stack.
+		fireEvent.click(screen.getByRole("button", { name: "Sắp xếp buổi" }));
+		const manageDialog = screen.getByRole("dialog", {
+			name: "Quản lý buổi của lớp",
+		});
+		const sessionBanner = within(manageDialog).getByTestId(
+			"manage-modal-session-sync-banner",
+		);
+		fireEvent.click(
+			within(sessionBanner).getByRole("button", {
+				name: "Đồng bộ buổi học theo giáo trình",
+			}),
+		);
+		const syncDialog = await screen.findByRole("dialog", {
+			name: "Đồng bộ buổi học theo giáo trình",
+		});
+		expect(manageDialog.contains(syncDialog)).toBe(false);
+
+		// Idle Escape closes only child dialog.
+		fireEvent.keyDown(document, { key: "Escape" });
+		expect(
+			screen.queryByRole("dialog", {
+				name: "Đồng bộ buổi học theo giáo trình",
+			}),
+		).toBeNull();
+		expect(
+			screen.getByRole("dialog", { name: "Quản lý buổi của lớp" }),
+		).toBeTruthy();
+
+		// Re-open child, start saving, Escape must close neither.
+		fireEvent.click(
+			within(sessionBanner).getByRole("button", {
+				name: "Đồng bộ buổi học theo giáo trình",
+			}),
+		);
+		const syncDialog2 = await screen.findByRole("dialog", {
+			name: "Đồng bộ buổi học theo giáo trình",
+		});
+		await within(syncDialog2).findByTestId("sync-preview-invoice-notice");
+		fireEvent.click(
+			within(syncDialog2).getByTestId("sync-sessions-confirm-btn"),
+		);
+		fireEvent.keyDown(document, { key: "Escape" });
+		expect(
+			screen.getByRole("dialog", {
+				name: "Đồng bộ buổi học theo giáo trình",
+			}),
+		).toBeTruthy();
+		expect(
+			screen.getByRole("dialog", { name: "Quản lý buổi của lớp" }),
+		).toBeTruthy();
+		resolveApply?.();
+		await waitFor(() =>
+			expect(
+				screen.queryByRole("dialog", {
+					name: "Đồng bộ buổi học theo giáo trình",
+				}),
+			).toBeNull(),
+		);
+	});
+
+	it("disables Flow 1 CTA for TA role and hides banner on manual class", async () => {
+		startKernelServer(
+			snapshotFixture({
+				viewer: { role: "ta", canAccessFinance: false },
+				classes: [
+					classRow({
+						id: "cl-1",
+						name: "Lớp IELTS Mẫu",
+						syllabusId: "sy-c",
+						schedule: JSON.stringify({
+							days: [1, 3],
+							start: "19:00",
+							end: "20:30",
+						}),
+						startDate: "2027-01-05",
+						sessionsTotal: 2,
+						schedulingMode: "auto",
+					}),
+				],
+				syllabi: [
+					syllabusRow({
+						id: "sy-c",
+						name: "Copy",
+						classId: "cl-1",
+						totalLessons: 1,
+						modules: [
+							{
+								id: "m-c",
+								title: "Unit 1",
+								description: "",
+								lessons: [makeLesson("lc-1", "Line chart")],
+							},
+						],
+					}),
+				],
+			}),
+		);
+		renderWithKernel(<ClassDetail />);
+		fireEvent.click(await screen.findByRole("tab", { name: "Giáo trình" }));
+		const banner = screen.getByTestId("curriculum-session-sync-banner");
+		expect(
+			(
+				within(banner).getByRole("button", {
+					name: "Đồng bộ buổi học theo giáo trình",
+				}) as HTMLButtonElement
+			).disabled,
+		).toBe(true);
+	});
+
+	it("P1-1: suppresses false session sync drift banner for group class with scattered absenceShifts", async () => {
+		startKernelServer(
+			snapshotFixture({
+				classes: [
+					classRow({
+						id: "cl-1",
+						name: "Lớp Nhóm Bù",
+						syllabusId: "sy-c",
+						schedule: JSON.stringify({
+							days: [1, 3],
+							start: "19:00",
+							end: "20:30",
+						}),
+						startDate: "2099-01-05",
+						sessionsTotal: 3,
+						schedulingMode: "auto",
+					}),
+				],
+				students: [
+					studentRow({ id: "st-a", name: "Học viên A" }),
+					studentRow({ id: "st-b", name: "Học viên B" }),
+				],
+				enrollments: [
+					enrollmentRow({ id: "en-a", classId: "cl-1", studentId: "st-a" }),
+					enrollmentRow({ id: "en-b", classId: "cl-1", studentId: "st-b" }),
+				],
+				lessons: [
+					lessonRow({
+						id: "l-a1",
+						classId: "cl-1",
+						enrollmentId: "en-a",
+						date: "2099-01-05",
+						status: "absent",
+						attendance: "excused_shift",
+					}),
+					lessonRow({
+						id: "l-b1",
+						classId: "cl-1",
+						enrollmentId: "en-b",
+						date: "2099-01-05",
+						status: "completed",
+						attendance: "present",
+					}),
+					lessonRow({
+						id: "l-a2",
+						classId: "cl-1",
+						enrollmentId: "en-a",
+						date: "2099-01-07",
+						status: "absent",
+						attendance: "excused_shift",
+					}),
+					lessonRow({
+						id: "l-b2",
+						classId: "cl-1",
+						enrollmentId: "en-b",
+						date: "2099-01-07",
+						status: "absent",
+						attendance: "excused_shift",
+					}),
+					lessonRow({
+						id: "l-a3",
+						classId: "cl-1",
+						enrollmentId: "en-a",
+						date: "2099-01-12",
+						status: "upcoming",
+					}),
+					lessonRow({
+						id: "l-b3",
+						classId: "cl-1",
+						enrollmentId: "en-b",
+						date: "2099-01-12",
+						status: "upcoming",
+					}),
+					lessonRow({
+						id: "l-a-mk1",
+						classId: "cl-1",
+						enrollmentId: "en-a",
+						date: "2099-01-14",
+						status: "upcoming",
+					}),
+					lessonRow({
+						id: "l-b-mk2",
+						classId: "cl-1",
+						enrollmentId: "en-b",
+						date: "2099-01-14",
+						status: "upcoming",
+					}),
+					lessonRow({
+						id: "l-a-mk2",
+						classId: "cl-1",
+						enrollmentId: "en-a",
+						date: "2099-01-19",
+						status: "upcoming",
+					}),
+				],
+				absenceShifts: [
+					{
+						id: "as-1",
+						classId: "cl-1",
+						enrollmentId: "en-a",
+						sourceLessonId: "l-a1",
+						makeupLessonId: "l-a-mk1",
+						originalDate: "2099-01-05",
+						makeupDate: "2099-01-14",
+					},
+					{
+						id: "as-2",
+						classId: "cl-1",
+						enrollmentId: "en-b",
+						sourceLessonId: "l-b2",
+						makeupLessonId: "l-b-mk2",
+						originalDate: "2099-01-07",
+						makeupDate: "2099-01-14",
+					},
+					{
+						id: "as-3",
+						classId: "cl-1",
+						enrollmentId: "en-a",
+						sourceLessonId: "l-a2",
+						makeupLessonId: "l-a-mk2",
+						originalDate: "2099-01-07",
+						makeupDate: "2099-01-19",
+					},
+				],
+				syllabi: [
+					syllabusRow({
+						id: "sy-c",
+						name: "Copy 3",
+						classId: "cl-1",
+						totalLessons: 3,
+						modules: [
+							{
+								id: "m-c",
+								title: "Unit 1",
+								description: "",
+								lessons: [
+									{ ...makeLesson("lc-1", "B1"), status: "done" },
+									makeLesson("lc-2", "B2"),
+									makeLesson("lc-3", "B3"),
+								],
+							},
+						],
+					}),
+				],
+			}),
+		);
+		renderWithKernel(<ClassDetail />);
+		fireEvent.click(await screen.findByRole("tab", { name: "Giáo trình" }));
+		expect(screen.queryByTestId("curriculum-session-sync-banner")).toBeNull();
+
+		fireEvent.click(screen.getByRole("button", { name: "Sắp xếp buổi" }));
+		const manageDialog = screen.getByRole("dialog", {
+			name: "Quản lý buổi của lớp",
+		});
+		expect(
+			within(manageDialog).queryByTestId("manage-modal-session-sync-banner"),
+		).toBeNull();
+	});
+
+	it("P2-1: excludes removed enrollment historical lessons for re-enrolled student when computing drift", async () => {
+		startKernelServer(
+			snapshotFixture({
+				classes: [
+					classRow({
+						id: "cl-1",
+						name: "Lớp Tái Ghi Danh",
+						syllabusId: "sy-c",
+						schedule: JSON.stringify({
+							days: [1, 3],
+							start: "19:00",
+							end: "20:30",
+						}),
+						startDate: "2099-01-05",
+						sessionsTotal: 2,
+						schedulingMode: "auto",
+					}),
+				],
+				students: [studentRow({ id: "st-re", name: "Học viên Tái Ghi" })],
+				enrollments: [
+					enrollmentRow({
+						id: "en-rem",
+						classId: "cl-1",
+						studentId: "st-re",
+						status: "removed",
+					}),
+					enrollmentRow({
+						id: "en-act",
+						classId: "cl-1",
+						studentId: "st-re",
+						status: "active",
+					}),
+				],
+				lessons: [
+					lessonRow({
+						id: "l-rem-1",
+						classId: "cl-1",
+						enrollmentId: "en-rem",
+						date: "2099-01-02",
+						status: "completed",
+					}),
+					lessonRow({
+						id: "l-act-1",
+						classId: "cl-1",
+						enrollmentId: "en-act",
+						date: "2099-01-05",
+						status: "upcoming",
+					}),
+					lessonRow({
+						id: "l-act-2",
+						classId: "cl-1",
+						enrollmentId: "en-act",
+						date: "2099-01-07",
+						status: "upcoming",
+					}),
+				],
+				syllabi: [
+					syllabusRow({
+						id: "sy-c",
+						name: "Copy 2",
+						classId: "cl-1",
+						totalLessons: 2,
+						modules: [
+							{
+								id: "m-c",
+								title: "Unit 1",
+								description: "",
+								lessons: [makeLesson("lc-1", "B1"), makeLesson("lc-2", "B2")],
+							},
+						],
+					}),
+				],
+			}),
+		);
+		renderWithKernel(<ClassDetail />);
+		fireEvent.click(await screen.findByRole("tab", { name: "Giáo trình" }));
+		expect(screen.queryByTestId("curriculum-session-sync-banner")).toBeNull();
+	});
+
+	it("P2-5: exposes ctaDisabledReason and aria-describedby on disabled ClassSessionsManageModal banner CTA", async () => {
+		startKernelServer(
+			snapshotFixture({
+				viewer: { role: "ta", canAccessFinance: false },
+				classes: [
+					classRow({
+						id: "cl-1",
+						name: "Lớp TA Kiểm Tra",
+						syllabusId: "sy-c",
+						schedule: JSON.stringify({
+							days: [1, 3],
+							start: "19:00",
+							end: "20:30",
+						}),
+						startDate: "2099-01-05",
+						sessionsTotal: 2,
+						schedulingMode: "auto",
+					}),
+				],
+				syllabi: [
+					syllabusRow({
+						id: "sy-c",
+						name: "Copy",
+						classId: "cl-1",
+						totalLessons: 1,
+						modules: [
+							{
+								id: "m-c",
+								title: "Unit 1",
+								description: "",
+								lessons: [makeLesson("lc-1", "Line chart")],
+							},
+						],
+					}),
+				],
+			}),
+		);
+		renderWithKernel(<ClassDetail />);
+		fireEvent.click(
+			await screen.findByRole("button", { name: "Sắp xếp buổi" }),
+		);
+		const manageDialog = screen.getByRole("dialog", {
+			name: "Quản lý buổi của lớp",
+		});
+		const banner = within(manageDialog).getByTestId(
+			"manage-modal-session-sync-banner",
+		);
+		const cta = within(banner).getByRole("button", {
+			name: "Đồng bộ buổi học theo giáo trình",
+		}) as HTMLButtonElement;
+		expect(cta.disabled).toBe(true);
+		const describedBy = cta.getAttribute("aria-describedby");
+		expect(describedBy).toBeTruthy();
+		const reasonEl = describedBy ? document.getElementById(describedBy) : null;
+		expect(reasonEl?.textContent).toContain("Chỉ giáo viên phụ trách");
+	});
 });
 
 describe("class detail → pause and resume class status (#694)", () => {
@@ -2276,6 +3010,7 @@ describe("class detail → assign homework modal (#717)", () => {
 			}),
 		).toBeNull();
 
+		fireEvent.click(screen.getByRole("button", { name: "Tất cả bài giao" }));
 		const assignButtons = screen.getAllByRole("button", {
 			name: "Giao bài tập",
 		});
@@ -2304,6 +3039,7 @@ describe("class detail → assign homework modal (#717)", () => {
 		renderWithKernel(<ClassDetail />);
 
 		await screen.findByRole("heading", { name: "IELTS Paused" });
+		fireEvent.click(screen.getByRole("button", { name: "Tất cả bài giao" }));
 		fireEvent.click(screen.getByRole("button", { name: "Giao bài tập" }));
 		const dialog = await screen.findByRole("dialog", { name: /Giao bài tập/ });
 
@@ -2319,7 +3055,7 @@ describe("class detail → assign homework modal (#717)", () => {
 		).toBeTruthy();
 	});
 
-	it("resets auto-expand nonce on study-pack toggle, tab switch, and SPA classId switch (#717)", async () => {
+	it("always shows a just-assigned prompt and resets the filter on SPA classId switch", async () => {
 		const makeReadyPrompt = (id: string, title: string, prompt: string) => ({
 			id,
 			skill: "writing",
@@ -2452,7 +3188,14 @@ describe("class detail → assign homework modal (#717)", () => {
 		renderWithKernel(<RerenderableClassDetail />);
 		await screen.findByRole("heading", { name: "IELTS Writing" });
 
-		// Giao bài ở cl-1 -> item mới nhất (index 0) tự mở
+		fireEvent.click(screen.getByRole("button", { name: "Tất cả bài giao" }));
+		expect(routerState.navigate).toHaveBeenLastCalledWith(
+			expect.objectContaining({ search: { tab: "assignments" } }),
+		);
+		fireEvent.click(screen.getByTestId("assign-filter-to-grade"));
+		expect(screen.getByText("CL1 Pending Grade")).toBeTruthy();
+
+		// Bài mới chưa ai nộp không khớp "Cần chấm" nhưng vẫn phải hiện ngay.
 		fireEvent.click(screen.getByRole("button", { name: "+ Giao bài tập" }));
 		const dialog = await screen.findByRole("dialog", { name: /Giao bài tập/ });
 		fireEvent.click(
@@ -2462,187 +3205,23 @@ describe("class detail → assign homework modal (#717)", () => {
 			within(dialog).getByRole("button", { name: "Giao bài tập" }),
 		);
 		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-		await waitFor(() =>
-			expect(
-				screen
-					.getByRole("button", { name: /Ready Writing Prompt/ })
-					.getAttribute("aria-expanded"),
-			).toBe("true"),
-		);
+		expect(
+			await screen.findByRole("article", { name: "Ready Writing Prompt" }),
+		).toBeTruthy();
+		expect(
+			screen.getByTestId("assign-filter-all").getAttribute("aria-pressed"),
+		).toBe("true");
 
-		// 1. Chuyển SPA sang cl-2: ca-cl2-top (chưa nộp) KHÔNG được tự mở do rò nonce từ cl-1
+		// Bộ lọc của lớp này không được theo sang lớp khác.
+		fireEvent.click(screen.getByTestId("assign-filter-to-grade"));
 		routerState.params = { classId: "cl-2" };
 		fireEvent.click(screen.getByTestId("rerender"));
 		await screen.findByRole("heading", { name: "IELTS Speaking" });
 		expect(
-			screen
-				.getByRole("button", { name: /CL2 Top Unsubmitted/ })
-				.getAttribute("aria-expanded"),
-		).toBe("false");
-		expect(
-			screen
-				.getByRole("button", { name: /CL2 Older Pending/ })
-				.getAttribute("aria-expanded"),
+			screen.getByTestId("assign-filter-all").getAttribute("aria-pressed"),
 		).toBe("true");
-
-		// 2. Quay lại cl-1 & kiểm tra toggle Bộ đề tự học reset nonce
-		routerState.params = { classId: "cl-1" };
-		fireEvent.click(screen.getByTestId("rerender"));
-		await screen.findByRole("heading", { name: "IELTS Writing" });
 		expect(
-			screen
-				.getByRole("button", { name: /Ready Writing Prompt/ })
-				.getAttribute("aria-expanded"),
-		).toBe("false");
-
-		// Giao thêm bài ở cl-1 -> mở, rồi toggle Bộ đề tự học -> quay về Buổi học & bài giao phải về defaultOpenIds
-		fireEvent.click(screen.getByRole("button", { name: "+ Giao bài tập" }));
-		const dialog2 = await screen.findByRole("dialog", { name: /Giao bài tập/ });
-		fireEvent.click(
-			within(dialog2).getByRole("button", { name: /Second Ready Prompt/ }),
-		);
-		fireEvent.click(
-			within(dialog2).getByRole("button", { name: "Giao bài tập" }),
-		);
-		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-		await waitFor(() =>
-			expect(
-				screen
-					.getByRole("button", { name: /Second Ready Prompt/ })
-					.getAttribute("aria-expanded"),
-			).toBe("true"),
-		);
-		fireEvent.click(screen.getByRole("button", { name: "Self Study Plan" }));
-		fireEvent.click(
-			screen.getByRole("button", { name: "Buổi học & bài giao" }),
-		);
-		expect(
-			screen
-				.getByRole("button", { name: /Second Ready Prompt/ })
-				.getAttribute("aria-expanded"),
-		).toBe("false");
-
-		// 3. Giao bài thứ 3 -> mở, rồi chuyển tab lớp -> quay lại tab Buổi học & luyện tập phải về defaultOpenIds
-		fireEvent.click(screen.getByRole("button", { name: "+ Giao bài tập" }));
-		const dialog3 = await screen.findByRole("dialog", { name: /Giao bài tập/ });
-		fireEvent.click(
-			within(dialog3).getByRole("button", { name: /Third Ready Prompt/ }),
-		);
-		fireEvent.click(
-			within(dialog3).getByRole("button", { name: "Giao bài tập" }),
-		);
-		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-		await waitFor(() =>
-			expect(
-				screen
-					.getByRole("button", { name: /Third Ready Prompt/ })
-					.getAttribute("aria-expanded"),
-			).toBe("true"),
-		);
-		fireEvent.click(screen.getByRole("tab", { name: "Học viên" }));
-		fireEvent.click(screen.getByRole("tab", { name: "Buổi học & luyện tập" }));
-		expect(
-			screen
-				.getByRole("button", { name: /Third Ready Prompt/ })
-				.getAttribute("aria-expanded"),
-		).toBe("false");
-	}, 15_000);
-});
-
-describe("class detail → confirm opening confirmation", () => {
-	it("shows Chốt khai giảng for teacher, submits opening confirmation, and updates to badge + Thông báo khai giảng", async () => {
-		const snapshot = snapshotFixture({
-			classes: [
-				classRow({
-					id: "cl-1",
-					name: "IELTS Writing",
-					startDate: "2099-05-10",
-					schedule: '{"days":[0,2],"start":"19:00","end":"20:30"}',
-				}),
-			],
-			students: [
-				studentRow({
-					id: "st-1",
-					name: "Nguyễn Minh Anh",
-					email: "minhanh@example.com",
-				}),
-			],
-			enrollments: [
-				enrollmentRow({
-					id: "en-1",
-					classId: "cl-1",
-					studentId: "st-1",
-					status: "active",
-				}),
-			],
-		});
-		const server = startKernelServer(snapshot, (req, srv) => {
-			if (
-				req.method === "POST" &&
-				req.path === "/api/classes/cl-1/confirm-opening"
-			) {
-				const target = srv.snapshot.classes.find((c) => c.id === "cl-1");
-				if (target) {
-					target.openingConfirmedAt = "2026-11-24T06:00:00.000Z";
-					target.openingAnnouncementVersion = 1;
-					target.openingNote = "Chào mừng cả lớp";
-					target.openingNotifiedStudentIds = ["st-1"];
-				}
-				return {
-					status: 200,
-					body: {
-						ok: true,
-						openingConfirmedAt: "2026-11-24T06:00:00.000Z",
-						openingAnnouncementVersion: 1,
-						startDate: "2099-05-10",
-						openingNote: "Chào mừng cả lớp",
-						queuedEmailCount: 1,
-						inAppOnlyCount: 0,
-						skippedNoEmail: [],
-						skippedAlreadySentCount: 0,
-						notifiedStudentIds: ["st-1"],
-					},
-				};
-			}
-			return undefined;
-		});
-		renderWithKernel(<ClassDetail />);
-
-		const openBtn = await screen.findByRole("button", {
-			name: "Chốt khai giảng",
-		});
-		expect(screen.queryByTestId("opening-confirmed-badge")).toBeNull();
-
-		fireEvent.click(openBtn);
-		const dialog = await screen.findByRole("dialog", {
-			name: "Chốt khai giảng — IELTS Writing",
-		});
-		fireEvent.change(
-			within(dialog).getByLabelText("Lời nhắn cho học viên (tùy chọn)"),
-			{
-				target: { value: "Chào mừng cả lớp" },
-			},
-		);
-		fireEvent.click(
-			within(dialog).getByRole("button", { name: "Chốt & gửi 1 email" }),
-		);
-
-		await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-		expect(server.writes).toContainEqual({
-			method: "POST",
-			path: "/api/classes/cl-1/confirm-opening",
-			body: {
-				mode: "initial",
-				startDate: "2099-05-10",
-				note: "Chào mừng cả lớp",
-				expectedVersion: 0,
-			},
-		});
-		expect(screen.getByTestId("opening-confirmed-badge").textContent).toBe(
-			"Đã chốt khai giảng",
-		);
-		expect(
-			screen.getByRole("button", { name: "Thông báo khai giảng" }),
+			screen.getByRole("article", { name: "CL2 Top Unsubmitted" }),
 		).toBeTruthy();
 	});
 

@@ -859,4 +859,222 @@ describe("Speaking Word Bank transitions & validation", () => {
 			),
 		).toContain("1–200");
 	});
+
+	test("giữ listening audio fields khi đổi part/type cùng listening và reset khi đổi skill", () => {
+		const listening = composer({
+			skill: "listening",
+			part: "s1",
+			type: "form",
+			audioFileId: "123e4567-e89b-12d3-a456-426614174000.mp3",
+			audioName: "section1.mp3",
+			hasSavedAudio: true,
+			savedPromptId: "prompt-listening-1",
+		});
+
+		const switchedPart = applyComposerFieldChange(listening, {
+			part: "s2",
+			type: "map",
+		});
+		expect(switchedPart.audioFileId).toBe(
+			"123e4567-e89b-12d3-a456-426614174000.mp3",
+		);
+		expect(switchedPart.audioName).toBe("section1.mp3");
+		expect(switchedPart.hasSavedAudio).toBe(true);
+		expect(switchedPart.savedPromptId).toBe("prompt-listening-1");
+
+		const switchedSkill = applyComposerFieldChange(listening, {
+			skill: "reading",
+			type: "tfng",
+		});
+		expect(switchedSkill.audioFileId).toBeUndefined();
+		expect(switchedSkill.audioName).toBe("");
+		expect(switchedSkill.hasSavedAudio).toBeUndefined();
+		expect(switchedSkill.savedPromptId).toBeUndefined();
+	});
+});
+
+describe("classify — composer transitions & validation", () => {
+	test("allows 1..40 questions with 2..8 columns, zero-word decoy columns, and blocks leading-empty title even in draft", () => {
+		const tenWords = Array.from({ length: 10 }, (_, idx) => ({
+			...emptyItem("classify"),
+			stem: `word-${idx + 1}`,
+			answer: idx % 2 === 0 ? "A" : "C",
+		}));
+		const validClassify = composer({
+			skill: "listening",
+			part: "s1",
+			type: "classify",
+			optionBank: ["/eɪ/\tplace", "/ɒ/\thot", "/ɪ/\tquick", "/ʌ/\tup"],
+			items: tenWords,
+		});
+		expect(optionBankIssue(validClassify, "draft")).toBeNull();
+		expect(optionBankIssue(validClassify, "ready")).toBeNull();
+
+		const fortyWords = Array.from({ length: 40 }, (_, idx) => ({
+			...emptyItem("classify"),
+			stem: `term-${idx + 1}`,
+			answer: "A",
+		}));
+		expect(
+			optionBankIssue(
+				composer({
+					skill: "grammar",
+					part: "g1",
+					type: "classify",
+					optionBank: ["Countable", "Uncountable"],
+					items: fortyWords,
+				}),
+				"ready",
+			),
+		).toBeNull();
+
+		const leadingEmpty = composer({
+			skill: "vocabulary",
+			part: "v1",
+			type: "classify",
+			optionBank: ["\tplace", "/ɒ/\thot"],
+			items: [{ ...emptyItem("classify"), stem: "say", answer: "B" }],
+		});
+		expect(optionBankIssue(leadingEmpty, "draft")).toContain("Nhập tên");
+		expect(optionBankIssue(leadingEmpty, "ready")).toContain("Nhập tên");
+
+		const oneCol = composer({
+			skill: "reading",
+			part: "p1",
+			type: "classify",
+			optionBank: ["Only one"],
+			items: [{ ...emptyItem("classify"), stem: "say", answer: "A" }],
+		});
+		expect(optionBankIssue(oneCol, "draft")).toBeNull();
+		expect(optionBankIssue(oneCol, "ready")).toContain("tối thiểu 2 cột");
+
+		const nineCols = composer({
+			skill: "reading",
+			part: "p1",
+			type: "classify",
+			optionBank: Array.from({ length: 9 }, (_, i) => `Col ${i + 1}`),
+		});
+		expect(optionBankIssue(nineCols, "draft")).toContain("tối đa 8 cột");
+
+		const dupTitlesNfc = composer({
+			skill: "grammar",
+			part: "g1",
+			type: "classify",
+			optionBank: ["Quá   khứ", "quá khứ"],
+			items: [{ ...emptyItem("classify"), stem: "went", answer: "A" }],
+		});
+		expect(optionBankIssue(dupTitlesNfc, "ready")).toContain("trùng nhau");
+
+		const outOfRangeAnswer = composer({
+			skill: "vocabulary",
+			part: "v1",
+			type: "classify",
+			optionBank: ["/eɪ/", "/ɒ/"],
+			items: [{ ...emptyItem("classify"), stem: "say", answer: "C" }],
+		});
+		expect(optionBankIssue(outOfRangeAnswer, "ready")).toContain(
+			"ngoài Ngân hàng",
+		);
+
+		const badAlts = composer({
+			skill: "vocabulary",
+			part: "v1",
+			type: "classify",
+			optionBank: ["/iː/", "/aɪ/"],
+			items: [
+				{ ...emptyItem("classify"), stem: "either", answer: "A", alts: "A" },
+			],
+		});
+		expect(optionBankIssue(badAlts, "ready")).toContain("không hợp lệ");
+
+		const validAlts = composer({
+			skill: "vocabulary",
+			part: "v1",
+			type: "classify",
+			optionBank: ["/iː/", "/aɪ/"],
+			items: [
+				{ ...emptyItem("classify"), stem: "either", answer: "A", alts: "B" },
+			],
+		});
+		expect(optionBankIssue(validAlts, "ready")).toBeNull();
+	});
+
+	test("isolates classify from mixed-type prompts and keeps bank across classify->classify part switches only (never classify<->match)", () => {
+		const mixedClassify = composer({
+			skill: "reading",
+			part: "p1",
+			type: "classify",
+			optionBank: ["Col A", "Col B"],
+			items: [{ ...emptyItem("mcq"), type: "mcq", stem: "Q1", answer: "A" }],
+		});
+		expect(optionBankIssue(mixedClassify, "draft")).toContain("không thể trộn");
+
+		const classifyInVocab = composer({
+			skill: "vocabulary",
+			part: "v1",
+			type: "classify",
+			optionBank: ["/eɪ/\tplace", "/ɒ/\thot"],
+			items: [{ ...emptyItem("classify"), stem: "say", answer: "A" }],
+		});
+		const toMatch = applyComposerFieldChange(classifyInVocab, {
+			type: "match",
+		});
+		expect(toMatch.optionBank).toEqual([]);
+
+		const matchInVocab = composer({
+			skill: "vocabulary",
+			part: "v1",
+			type: "match",
+			optionBank: ["word 1", "word 2"],
+			items: [{ ...emptyItem("match"), stem: "def 1", answer: "A" }],
+		});
+		const toClassify = applyComposerFieldChange(matchInVocab, {
+			type: "classify",
+		});
+		expect(toClassify.optionBank).toEqual([]);
+
+		const classifyListening = composer({
+			skill: "listening",
+			part: "s1",
+			type: "classify",
+			optionBank: ["/eɪ/\tplace", "/ɒ/\thot"],
+			audioFileId: "track-1.mp3",
+			audioName: "Track 1.1.mp3",
+			transcript: "<p>Track 1.1 transcript</p>",
+			items: [{ ...emptyItem("classify"), stem: "say", answer: "A" }],
+		});
+		const switchedListeningPart = applyComposerFieldChange(classifyListening, {
+			part: "s2",
+			type: "classify",
+		});
+		expect(switchedListeningPart.optionBank).toEqual([
+			"/eɪ/\tplace",
+			"/ɒ/\thot",
+		]);
+		expect(switchedListeningPart.audioFileId).toBe("track-1.mp3");
+		expect(switchedListeningPart.transcript).toBe(
+			"<p>Track 1.1 transcript</p>",
+		);
+	});
+
+	test("recognizes classify columns/examples/words/alts/explanation in hasPrimaryAuthoringContent & structuralChangeLosesContent", () => {
+		const onlyExample = composer({
+			skill: "listening",
+			part: "s1",
+			type: "classify",
+			optionBank: ["\tplace"],
+		});
+		expect(hasPrimaryAuthoringContent(onlyExample)).toBe(true);
+		expect(structuralChangeLosesContent(onlyExample, { type: "form" })).toBe(
+			true,
+		);
+
+		const onlyAlts = composer({
+			skill: "vocabulary",
+			part: "v1",
+			type: "classify",
+			items: [{ ...emptyItem("classify"), stem: "", answer: "", alts: "B" }],
+		});
+		expect(hasPrimaryAuthoringContent(onlyAlts)).toBe(true);
+	});
 });

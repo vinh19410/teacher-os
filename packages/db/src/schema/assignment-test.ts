@@ -85,5 +85,6 @@ export const assignmentTestPart = sqliteTable(
 			table.testId,
 			table.part,
 		),
+		index("assignment_test_part_prompt_idx").on(table.promptId),
 	],
 );

@@ -6,9 +6,9 @@ import {
 } from "@teacher-os/api/contracts";
 import { addDaysISO, vietnamTodayISO } from "@teacher-os/api/vietnam-date";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { describe, expect, test } from "vitest";
 import { buildApp, type Db } from "./app";
 import type { ZoomClient, ZoomMeetingInput } from "./lib/zoom/zoom-client";
@@ -60,8 +60,15 @@ function createMockZoom(): MockZoomRecorder {
 async function setupOverwriteTestApp(opts?: { zoom?: MockZoomRecorder }) {
 	const client = createClient({ url: "file::memory:" });
 	const libsql = drizzle(client, { schema });
-	await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 	const baseDb = libsql as unknown as Db;
+
+	const isWriteBatch = (stmts: readonly unknown[]) =>
+		stmts.some((stmt) => {
+			const sqlText =
+				(stmt as { toSQL?: () => { sql: string } })?.toSQL?.().sql ?? "";
+			return !/^\s*select\b/i.test(sqlText);
+		});
 
 	let batchInterceptor: (() => Promise<boolean | undefined>) | null = null;
 	const db = new Proxy(baseDb as unknown as object, {
@@ -69,7 +76,7 @@ async function setupOverwriteTestApp(opts?: { zoom?: MockZoomRecorder }) {
 			if (prop === "batch") {
 				return async (stmts: unknown[]) => {
 					const hook = batchInterceptor;
-					if (hook) {
+					if (hook && isWriteBatch(stmts)) {
 						batchInterceptor = null;
 						const keep = await hook();
 						if (keep === false) {

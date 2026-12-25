@@ -44,6 +44,12 @@ import {
 import type { BatchItem } from "drizzle-orm/batch";
 import type { Db } from "../../app";
 import type { MediaStore } from "../media-store";
+import {
+	buildVocabWordUpdateAutoAudioTask,
+	dispatchVocabAutoAudio,
+	type VocabAutoAudioDeps,
+	type VocabAutoAudioTask,
+} from "./auto-audio";
 import { deleteUnreferencedVocabMediaKeys } from "./vocab-media";
 
 /**
@@ -877,7 +883,11 @@ export async function importVocabDecks(
 		groupId?: string | null;
 		decks: VocabDeckCsvImportItem[];
 	},
-	opts?: { detectDuplicateTitles?: boolean; now?: Date },
+	opts?: {
+		detectDuplicateTitles?: boolean;
+		now?: Date;
+		autoAudio?: VocabAutoAudioDeps;
+	},
 ): Promise<VocabServiceResult<VocabImportResult>> {
 	if (
 		input.decks.length === 0 ||
@@ -960,6 +970,7 @@ export async function importVocabDecks(
 	const deckIds: string[] = [];
 	const createdDecks: VocabImportedDeckSummary[] = [];
 	const batchOps: BatchItem<"sqlite">[] = [];
+	const autoAudioTasks: VocabAutoAudioTask[] = [];
 	let importedWords = 0;
 
 	for (const [deckIdx, deckItem] of input.decks.entries()) {
@@ -1011,6 +1022,14 @@ export async function importVocabDecks(
 		for (const chunk of chunkItems(wordValues, MAX_WORD_INSERT_CHUNK)) {
 			batchOps.push(db.insert(vocabWord).values(chunk));
 		}
+		for (const w of wordValues) {
+			autoAudioTasks.push({
+				mode: "fill-missing",
+				wordId: w.id,
+				word: w.word,
+				lang: deckItem.lang,
+			});
+		}
 		importedWords += wordValues.length;
 	}
 
@@ -1018,6 +1037,7 @@ export async function importVocabDecks(
 	if (firstBatchOp) {
 		await db.batch([firstBatchOp, ...restBatchOps]);
 	}
+	dispatchVocabAutoAudio(db, orgId, autoAudioTasks, opts?.autoAudio);
 
 	return {
 		ok: true,
@@ -1037,7 +1057,7 @@ export async function appendVocabWords(
 	orgId: string,
 	deckId: string,
 	words: readonly VocabWordImportItem[],
-	opts?: { bankOnly?: boolean; now?: Date },
+	opts?: { bankOnly?: boolean; now?: Date; autoAudio?: VocabAutoAudioDeps },
 ): Promise<VocabServiceResult<VocabAppendResult>> {
 	if (
 		words.length === 0 ||
@@ -1098,6 +1118,17 @@ export async function appendVocabWords(
 	if (firstBatchOp) {
 		await db.batch([firstBatchOp, ...restBatchOps]);
 	}
+	dispatchVocabAutoAudio(
+		db,
+		orgId,
+		wordValues.map((w) => ({
+			mode: "fill-missing" as const,
+			wordId: w.id,
+			word: w.word,
+			lang: deck.lang,
+		})),
+		opts?.autoAudio,
+	);
 
 	return {
 		ok: true,
@@ -1309,6 +1340,11 @@ export async function moveVocabDecksToGroup(
 		data: {
 			updated: updatedRows.length,
 			groupId: input.groupId,
+			patch: {
+				kind: "vocab-decks-group-moved",
+				deckIds: updatedRows.map((r) => r.id),
+				groupId: input.groupId,
+			},
 		},
 	};
 }
@@ -1433,6 +1469,10 @@ export async function deleteVocabDecks(
 		ok: true,
 		data: {
 			deleted: deletedDecks.length,
+			patch: {
+				kind: "vocab-decks-deleted",
+				deckIds: deletedDecks.map((d) => d.id),
+			},
 		},
 	};
 }
@@ -1445,6 +1485,7 @@ export async function upsertVocabWordReplace(
 	orgId: string,
 	input: VocabWordUpsertInput,
 	now: Date = new Date(),
+	autoAudio?: VocabAutoAudioDeps,
 ): Promise<VocabServiceResult<{ id: string; created: boolean }>> {
 	const deckCheck = await requireOrgDeck(db, orgId, input.deckId);
 	if (!deckCheck.ok) return deckCheck;
@@ -1452,7 +1493,12 @@ export async function upsertVocabWordReplace(
 
 	if (input.id) {
 		const [existing] = await db
-			.select({ id: vocabWord.id })
+			.select({
+				id: vocabWord.id,
+				word: vocabWord.word,
+				audioKey: vocabWord.audioKey,
+				audioUrl: vocabWord.audioUrl,
+			})
 			.from(vocabWord)
 			.where(and(eq(vocabWord.id, input.id), eq(vocabWord.deckId, deck.id)))
 			.limit(1);
@@ -1473,6 +1519,14 @@ export async function upsertVocabWordReplace(
 					updatedAt: now,
 				})
 				.where(eq(vocabWord.id, existing.id));
+			const task = buildVocabWordUpdateAutoAudioTask(
+				existing,
+				input.word,
+				deck.lang,
+			);
+			if (task) {
+				dispatchVocabAutoAudio(db, orgId, [task], autoAudio);
+			}
 			return { ok: true, data: { id: existing.id, created: false } };
 		}
 	}
@@ -1493,6 +1547,12 @@ export async function upsertVocabWordReplace(
 		createdAt: now,
 		updatedAt: now,
 	});
+	dispatchVocabAutoAudio(
+		db,
+		orgId,
+		[{ mode: "fill-missing", wordId, word: input.word, lang: deck.lang }],
+		autoAudio,
+	);
 	return { ok: true, data: { id: wordId, created: true } };
 }
 
@@ -1518,6 +1578,7 @@ export async function upsertBankVocabWord(
 		sortOrder?: number;
 	},
 	now: Date = new Date(),
+	autoAudio?: VocabAutoAudioDeps,
 ): Promise<VocabServiceResult<VocabBankWordUpsertResult>> {
 	const deckCheck = await requireOrgDeck(db, orgId, input.deckId, {
 		bankOnly: true,
@@ -1639,6 +1700,16 @@ export async function upsertBankVocabWord(
 				.where(and(eq(vocabDeck.id, deck.id), eq(vocabDeck.orgId, orgId))),
 		]);
 
+		const nextWord = updates.word ?? existing.word;
+		const task = buildVocabWordUpdateAutoAudioTask(
+			existing,
+			nextWord,
+			deck.lang,
+		);
+		if (task) {
+			dispatchVocabAutoAudio(db, orgId, [task], autoAudio);
+		}
+
 		const nextSynonymsRaw =
 			updates.synonyms !== undefined ? updates.synonyms : existing.synonyms;
 		const nextParaphrasePairsRaw =
@@ -1732,6 +1803,12 @@ export async function upsertBankVocabWord(
 			.set({ updatedAt: now })
 			.where(and(eq(vocabDeck.id, deck.id), eq(vocabDeck.orgId, orgId))),
 	]);
+	dispatchVocabAutoAudio(
+		db,
+		orgId,
+		[{ mode: "fill-missing", wordId, word, lang: deck.lang }],
+		autoAudio,
+	);
 
 	return {
 		ok: true,

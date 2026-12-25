@@ -66,7 +66,7 @@ function ProfileRoute() {
 		<div>
 			<PageHead
 				title="Hồ sơ"
-				lead="Tên hiển thị, ảnh đại diện, liên kết Google, tài khoản ngân hàng nhận học phí và kết nối Claude Desktop (MCP)."
+				lead="Tên hiển thị, ảnh đại diện, liên kết Google, tài khoản ngân hàng nhận học phí và kết nối MCP (Claude Desktop & Antigravity)."
 			/>
 			<div className="grid gap-5 max-lg:flex max-lg:flex-col lg:grid-cols-[1.4fr_1fr]">
 				<div className="flex min-w-0 flex-col gap-5">

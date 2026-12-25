@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { KernelSnapshot } from "@teacher-os/api/contracts";
 import { env } from "@teacher-os/env/web";
 import {
 	createContext,
@@ -27,7 +28,10 @@ import { reauth } from "./reauth";
 import { attendanceBaseQueryKey } from "./repos/daily-attendance";
 import { remindersBaseQueryKey } from "./repos/dashboard-reminders";
 import {
+	applyKernelWritePatch,
 	createKernelCommandBus,
+	isSideQueryExemptAction,
+	isSnapshotShape,
 	type KernelCommandBus,
 	type KernelCommandResult,
 	type KernelCommandRunOptions,
@@ -117,33 +121,50 @@ export function DataProvider({
 	// the command bus share that one exit so concurrent read+write 401s
 	// redirect exactly once.
 	const getBus = useCallback(() => {
+		const invalidateSideQueries = () =>
+			Promise.all([
+				queryClient.invalidateQueries({
+					queryKey: attendanceBaseQueryKey,
+				}),
+				queryClient.invalidateQueries({
+					queryKey: remindersBaseQueryKey,
+				}),
+				queryClient.invalidateQueries({
+					queryKey: sessionMaterialsAllQueryKey,
+				}),
+				queryClient.invalidateQueries({
+					queryKey: classStudyPacksAllQueryKey,
+				}),
+			]);
+
 		busRef.current ??= createKernelCommandBus({
 			postCommand: (kernelAction) => postKernelCommand(baseUrl, kernelAction),
+			applyPatch: async (action, patch) => {
+				const current =
+					queryClient.getQueryData<KernelSnapshot>(kernelQueryKey);
+				if (!current || !isSnapshotShape(current)) return false;
+				const next = applyKernelWritePatch(current, patch);
+				if (!next) return false;
+				queryClient.setQueryData<KernelSnapshot>(kernelQueryKey, next);
+				if (!isSideQueryExemptAction(action)) {
+					await invalidateSideQueries();
+				}
+				return true;
+			},
 			// Post-write refresh runs through the shared ['kernel'] query:
 			// resolve = refreshed, throw = committed. throwOnError makes
 			// refetchQueries reject instead of swallowing the failure, and
 			// type "all" keeps it truthful even with no active observer.
-			refetch: async () => {
+			refetch: async (action) => {
 				await queryClient.refetchQueries(
 					{ queryKey: kernelQueryKey, exact: true, type: "all" },
 					{ throwOnError: true },
 				);
-				// Invalidate cached daily & overdue attendance and dashboard reminders
-				// so cross-route navigations never surface stale counts (#960).
-				await Promise.all([
-					queryClient.invalidateQueries({
-						queryKey: attendanceBaseQueryKey,
-					}),
-					queryClient.invalidateQueries({
-						queryKey: remindersBaseQueryKey,
-					}),
-					queryClient.invalidateQueries({
-						queryKey: sessionMaterialsAllQueryKey,
-					}),
-					queryClient.invalidateQueries({
-						queryKey: classStudyPacksAllQueryKey,
-					}),
-				]);
+				// Invalidate cached daily & overdue attendance, reminders, materials,
+				// and study packs when the write can affect class/lesson/student state (#960).
+				if (!isSideQueryExemptAction(action)) {
+					await invalidateSideQueries();
+				}
 			},
 			// A dead session mid-write/mid-refresh bounces to login (phase-4);
 			// the discriminated result still tells the caller what landed.

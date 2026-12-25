@@ -9,6 +9,7 @@ import {
 	type CreatedResponse,
 	EXERCISE_AUDIO_ERROR_CODES,
 	EXERCISE_IMAGE_ERROR_CODES,
+	EXERCISE_STATUS_ERROR_CODES,
 	type ExerciseAudioErrorCode,
 	type ExerciseImageErrorCode,
 	isReadingExerciseIllustrationEligible,
@@ -18,6 +19,7 @@ import {
 	libraryExerciseCreateSchema,
 	libraryExerciseImageGenerateSchema,
 	libraryExerciseImagePatchSchema,
+	libraryExerciseStatusPatchSchema,
 	libraryExerciseUpdateSchema,
 	studyPackCreateSchema,
 	studyPackUpdateSchema,
@@ -2268,7 +2270,7 @@ export function adminLibraryRoutes(deps: AdminLibraryDeps) {
 					: {}),
 			};
 
-			const promptAttemptGuardSql = sql`((${assignmentPrompt.type} = ${body.data.type} AND ${assignmentPrompt.groups} = ${serializedGroups}) OR NOT EXISTS (
+			const promptAttemptGuardSql = sql`((${assignmentPrompt.type} = ${body.data.type} AND ${assignmentPrompt.groups} = ${serializedGroups} AND ${assignmentPrompt.optionBank} = ${serializedOptionBank}) OR NOT EXISTS (
 				SELECT 1 FROM ${classAssignment} ca
 				INNER JOIN ${quizAttempt} qa ON qa.assignment_id = ca.id
 				WHERE ca.prompt_id = ${assignmentPrompt.id}
@@ -2389,6 +2391,217 @@ export function adminLibraryRoutes(deps: AdminLibraryDeps) {
 			{
 				exercise: toLibraryExerciseView(updated),
 				propagatedCount,
+			} satisfies AdminLibraryExerciseUpdateResponse,
+			200,
+		);
+	});
+
+	router.patch("/exercises/:id/status", async (c) => {
+		const id = c.req.param("id");
+		const body = await readBody(c, libraryExerciseStatusPatchSchema);
+		if (!body.ok) return body.response;
+
+		const existing = await loadExerciseRow(id);
+		if (!existing) {
+			return c.json(
+				{
+					error: "exercise not found",
+					code: EXERCISE_STATUS_ERROR_CODES.EXERCISE_NOT_FOUND,
+				},
+				404,
+			);
+		}
+		if (existing.status === body.data.status) {
+			return c.json(
+				{
+					exercise: toLibraryExerciseView(existing),
+					propagatedCount: 0,
+				} satisfies AdminLibraryExerciseUpdateResponse,
+				200,
+			);
+		}
+
+		const nextUpdatedAt = new Date(
+			Math.max(Date.now(), existing.updatedAt.getTime() + 1),
+		);
+
+		if (body.data.status === "draft") {
+			const [refItem] = await withDb()
+				.select({ id: studyPackItem.id })
+				.from(studyPackItem)
+				.where(
+					and(
+						eq(studyPackItem.sourceKind, "library_exercise"),
+						eq(studyPackItem.sourceId, id),
+					),
+				)
+				.limit(1);
+			if (refItem) {
+				return c.json(
+					{
+						error: "exercise is referenced by a study pack",
+						code: EXERCISE_STATUS_ERROR_CODES.EXERCISE_REFERENCED_BY_PACK,
+					},
+					409,
+				);
+			}
+
+			const [updated] = await withDb()
+				.update(libraryExercise)
+				.set({ status: "draft", updatedAt: nextUpdatedAt })
+				.where(
+					and(
+						eq(libraryExercise.id, id),
+						eq(libraryExercise.status, existing.status),
+						eq(libraryExercise.updatedAt, existing.updatedAt),
+						sql`NOT EXISTS (
+							SELECT 1 FROM ${studyPackItem}
+							WHERE ${studyPackItem.sourceKind} = 'library_exercise'
+								AND ${studyPackItem.sourceId} = ${id}
+						)`,
+					),
+				)
+				.returning();
+
+			if (!updated) {
+				const reread = await loadExerciseRow(id);
+				if (!reread) {
+					return c.json(
+						{
+							error: "exercise not found",
+							code: EXERCISE_STATUS_ERROR_CODES.EXERCISE_NOT_FOUND,
+						},
+						404,
+					);
+				}
+				const [rereadRef] = await withDb()
+					.select({ id: studyPackItem.id })
+					.from(studyPackItem)
+					.where(
+						and(
+							eq(studyPackItem.sourceKind, "library_exercise"),
+							eq(studyPackItem.sourceId, id),
+						),
+					)
+					.limit(1);
+				if (rereadRef) {
+					return c.json(
+						{
+							error: "exercise is referenced by a study pack",
+							code: EXERCISE_STATUS_ERROR_CODES.EXERCISE_REFERENCED_BY_PACK,
+						},
+						409,
+					);
+				}
+				return c.json(
+					{
+						error: EXERCISE_STATUS_ERROR_CODES.EXERCISE_CHANGED,
+						code: EXERCISE_STATUS_ERROR_CODES.EXERCISE_CHANGED,
+					},
+					409,
+				);
+			}
+
+			return c.json(
+				{
+					exercise: toLibraryExerciseView(updated),
+					propagatedCount: 0,
+				} satisfies AdminLibraryExerciseUpdateResponse,
+				200,
+			);
+		}
+
+		const parsedGroups = parseGroups(existing.groups, {
+			testId: "study_pack_exercise",
+			part: id,
+		});
+		if (parsedGroups.corrupt) {
+			return libraryError(c, 409, "GROUPS_CORRUPT");
+		}
+		if (
+			existing.skill === "listening" &&
+			!existing.audioKey?.trim() &&
+			!existing.audioUrl.trim()
+		) {
+			return exerciseAudioError(
+				c,
+				400,
+				EXERCISE_STATUS_ERROR_CODES.EXERCISE_AUDIO_REQUIRED,
+			);
+		}
+
+		const validated = libraryExerciseUpdateSchema.safeParse({
+			skill: existing.skill,
+			part: existing.part,
+			type: existing.type,
+			title: existing.title,
+			band: existing.band,
+			level: existing.level,
+			intro: existing.intro,
+			passage: existing.passage,
+			audioUrl: existing.audioUrl,
+			imageUrl: existing.imageUrl,
+			transcript: existing.transcript,
+			questions: parseQuestions(existing.questions),
+			optionBank: parseStringArray(existing.optionBank),
+			groups: parsedGroups.groups,
+			sourceUrl: existing.sourceUrl,
+			sourceChecksum: existing.sourceChecksum,
+			contentVersion: existing.contentVersion,
+			note: existing.note,
+			status: "ready",
+		});
+		if (!validated.success) {
+			const issues = validated.error.issues.map((issue) => ({
+				path: issue.path.join("."),
+				message: issue.message,
+			}));
+			return c.json(
+				{
+					error: issues[0]?.message ?? "exercise is not ready",
+					code: EXERCISE_STATUS_ERROR_CODES.EXERCISE_NOT_READY,
+					issues,
+				},
+				400,
+			);
+		}
+
+		const [updated] = await withDb()
+			.update(libraryExercise)
+			.set({ status: "ready", updatedAt: nextUpdatedAt })
+			.where(
+				and(
+					eq(libraryExercise.id, id),
+					eq(libraryExercise.status, existing.status),
+					eq(libraryExercise.updatedAt, existing.updatedAt),
+				),
+			)
+			.returning();
+
+		if (!updated) {
+			const reread = await loadExerciseRow(id);
+			if (!reread) {
+				return c.json(
+					{
+						error: "exercise not found",
+						code: EXERCISE_STATUS_ERROR_CODES.EXERCISE_NOT_FOUND,
+					},
+					404,
+				);
+			}
+			return c.json(
+				{
+					error: EXERCISE_STATUS_ERROR_CODES.EXERCISE_CHANGED,
+					code: EXERCISE_STATUS_ERROR_CODES.EXERCISE_CHANGED,
+				},
+				409,
+			);
+		}
+
+		return c.json(
+			{
+				exercise: toLibraryExerciseView(updated),
+				propagatedCount: 0,
 			} satisfies AdminLibraryExerciseUpdateResponse,
 			200,
 		);

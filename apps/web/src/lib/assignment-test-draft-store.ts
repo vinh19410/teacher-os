@@ -77,6 +77,16 @@ function composerValueShape(value: unknown): value is ComposerValue {
 	if (!stringFields.every((field) => typeof v[field] === "string"))
 		return false;
 	if (
+		v.audioFileId !== undefined &&
+		v.audioFileId !== null &&
+		typeof v.audioFileId !== "string"
+	)
+		return false;
+	if (v.hasSavedAudio !== undefined && typeof v.hasSavedAudio !== "boolean")
+		return false;
+	if (v.savedPromptId !== undefined && typeof v.savedPromptId !== "string")
+		return false;
+	if (
 		v.optionBank !== undefined &&
 		(!Array.isArray(v.optionBank) ||
 			v.optionBank.some((row) => typeof row !== "string"))
@@ -259,6 +269,7 @@ function composerDraftHasContent(value: ComposerValue): boolean {
 		value.cueTopic.trim() ||
 		value.cuePoints.trim() ||
 		value.audioName.trim() ||
+		value.audioFileId ||
 		value.imageUrl.trim() ||
 		!isEmptyRichText(value.note)
 	)

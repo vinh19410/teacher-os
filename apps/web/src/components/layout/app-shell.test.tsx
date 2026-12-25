@@ -404,6 +404,15 @@ describe("Web AppShell v2", () => {
 		expect(breadcrumb.textContent).toContain("Nhật ký cập nhật");
 	});
 
+	it("renders breadcrumb for analytics route", async () => {
+		renderWebShell("/_auth/analytics", "/analytics");
+		const breadcrumb = await screen.findByRole("navigation", {
+			name: "Breadcrumb",
+		});
+		expect(breadcrumb.textContent).toContain("Cô Mỹ Dạy Tiếng Anh");
+		expect(breadcrumb.textContent).toContain("Thống kê");
+	});
+
 	it("hides VersionBadge from desktop layout and tab order with lg:hidden when sidebar is collapsed, and closes mobile drawer on click", async () => {
 		window.localStorage.setItem("teacher-os.sidebar.collapsed", "true");
 		renderWebShell("/_auth/changelog", "/changelog");

@@ -508,4 +508,45 @@ describe("PromptStudentPaper — mixed-type option bank", () => {
 		expect(html).not.toContain("+ Writing");
 		expect(html).not.toContain("Có hướng dẫn thêm");
 	});
+
+	it("PromptStudentPaper renders compact ClassifyPreviewBoard without raw tabs or OptionBankList", () => {
+		const html = renderToStaticMarkup(
+			<PromptStudentPaper
+				prompt={prompt({
+					id: "prompt-classify-aside",
+					skill: "vocabulary",
+					part: "v1",
+					type: "classify",
+					task: "v1",
+					genre: "classify",
+					passage: "",
+					intro: "<p>Classify each word.</p>",
+					optionBank: ["/eɪ/\tplace", "/ɒ/\thot"],
+					questions: [
+						{
+							stem: "say",
+							opts: null,
+							answer: "A",
+							alts: "",
+							type: "classify",
+						},
+						{
+							stem: "rock",
+							opts: null,
+							answer: "B",
+							alts: "",
+							type: "classify",
+						},
+					],
+				})}
+			/>,
+		);
+
+		expect(html).toContain('data-testid="classify-board"');
+		expect(html).toContain("place");
+		expect(html).toContain("say");
+		expect(html).toContain("rock");
+		expect(html).not.toContain("\t");
+		expect(html).not.toContain("Ngân hàng lựa chọn");
+	});
 });

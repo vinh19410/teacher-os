@@ -34,9 +34,9 @@ import {
 	syllabusLesson,
 	syllabusModule,
 } from "@teacher-os/db/schema/syllabus";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import { buildApp, type Db } from "./app";
 import { backfillStudyPackTargetsForStudent } from "./lib/study-pack-assign";
@@ -71,7 +71,7 @@ async function createTestApp(overrides?: {
 }) {
 	const client = createClient({ url: "file::memory:" });
 	const libsql = drizzle(client, { schema });
-	await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 	const db = libsql as unknown as Db;
 
 	async function getSessionUser(headers: Headers) {
@@ -5803,6 +5803,7 @@ describe("assignment prompt bank (issue #202)", () => {
 			cueTopic: "",
 			cuePoints: "",
 			audioName: "section2.mp3",
+			audioUrl: "https://www.listenaminute.com/s/section2.mp3",
 			optionBank: ["Reception", "Cafe", "Gym"],
 			questions: [
 				{ stem: "Q11", opts: null, answer: "A", alts: "" },

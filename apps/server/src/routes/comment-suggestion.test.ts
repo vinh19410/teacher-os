@@ -11,9 +11,9 @@ import {
 	type PlacementContent,
 } from "@teacher-os/api/placement-test-contracts";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeEach, describe, expect, test } from "vitest";
 import { buildApp, type Db, type ServerApp } from "../app";
 import {
@@ -511,7 +511,7 @@ beforeEach(async () => {
 	suggesterOptions = {};
 	const client = createClient({ url: ":memory:" });
 	db = drizzle(client, { schema }) as unknown as Db;
-	await migrate(db as never, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(db as never, { migrationsFolder: MIGRATIONS_DIR });
 	await seedOrgAndUsers();
 	await seedPlacementData();
 	await seedGradingAttempts();
@@ -670,6 +670,132 @@ describe("AI overall comment suggestion routes (#1180)", () => {
 		expect(afterIelts).toEqual(beforeIelts);
 		const drafts = await db.select().from(schema.aiGradingDraft);
 		expect(drafts).toHaveLength(0);
+	});
+
+	test("Speaking grading suggest-comment nạp transcript & ưu tiên ghi chú teacher trước ai, 0 PII và zero DB mutation kể cả khi row đang transcribed", async () => {
+		const now = new Date(fakeNowMs);
+		const transcript =
+			"At a cafe, I would like order an iced latte with my friend Nguyen Bao Ngoc.";
+		await db.insert(schema.speakingTranscriptAnalysis).values({
+			attemptId: "att-comm-1",
+			orgId: "org-1",
+			mediaKey: "speaking/att-comm-1.webm",
+			status: "ready",
+			transcript,
+			wordCount: 15,
+			grammarIssuesJson: JSON.stringify([
+				{
+					id: "g-ai-1",
+					category: "grammar",
+					quote: "would like order",
+					start: 13,
+					end: 29,
+					correction: "would like to order",
+					explanation: "Thiếu to trước động từ nguyên thể.",
+					source: "ai",
+				},
+				{
+					id: "g-t-1",
+					category: "lexical",
+					quote: "iced latte",
+					start: 33,
+					end: 43,
+					correction: "an iced latte with less sugar",
+					explanation: "Ghi chú giáo viên ưu tiên.",
+					source: "teacher",
+				},
+			]),
+			ideaSuggestionsJson: JSON.stringify([
+				{
+					id: "i-ai-1",
+					category: "expand",
+					title: "Ý AI thông thường",
+					currentGap: "",
+					suggestion: "Nêu thêm kích cỡ đồ uống.",
+					samplePhrase: "",
+					targetQuote: null,
+					start: null,
+					end: null,
+					source: "ai",
+				},
+				{
+					id: "i-t-1",
+					category: "follow_up",
+					title: "Ý giáo viên ưu tiên",
+					currentGap: "Chưa hỏi lại nhân viên",
+					suggestion: "Hỏi thêm thời gian chờ hoặc thanh toán.",
+					samplePhrase: "How much does it cost altogether?",
+					targetQuote: null,
+					start: null,
+					end: null,
+					source: "teacher",
+				},
+			]),
+			startedAt: now,
+			completedAt: now,
+			updatedAt: now,
+		});
+
+		const [beforeRow] = await db
+			.select()
+			.from(schema.speakingTranscriptAnalysis)
+			.where(eq(schema.speakingTranscriptAnalysis.attemptId, "att-comm-1"));
+
+		const readyRes = await postJson("/api/grading/att-comm-1/suggest-comment", {
+			tone: "detailed",
+			language: "vi",
+			scores: { fluency: 80, lexical: 80, grammar: 75, pronunciation: 85 },
+		});
+		expect(readyRes.status).toBe(200);
+		expect(capturedContexts).toHaveLength(1);
+		const ctx = capturedContexts[0];
+		expect(ctx?.kind).toBe("grading");
+		if (ctx?.kind === "grading") {
+			expect(ctx.speakingTranscriptExcerpt).toContain("iced latte");
+			expect(ctx.speakingGrammarIssues?.map((g) => g.explanation)).toEqual([
+				"Ghi chú giáo viên ưu tiên.",
+				"Thiếu to trước động từ nguyên thể.",
+			]);
+			expect(ctx.speakingIdeaSuggestions?.map((i) => i.title)).toEqual([
+				"Ý giáo viên ưu tiên",
+				"Ý AI thông thường",
+			]);
+		}
+		const serialized = JSON.stringify(ctx);
+		expect(serialized).not.toContain(SENSITIVE_PII.studentName);
+		expect(serialized).not.toContain(SENSITIVE_PII.studentEmail);
+		expect(serialized).not.toContain(SENSITIVE_PII.studentPhone);
+
+		const [afterReadyRow] = await db
+			.select()
+			.from(schema.speakingTranscriptAnalysis)
+			.where(eq(schema.speakingTranscriptAnalysis.attemptId, "att-comm-1"));
+		expect(afterReadyRow).toEqual(beforeRow);
+
+		// Ngay cả khi row đang ở trạng thái transcribed kèm aiResponseId, suggest-comment tuyệt đối không poll hay UPDATE DB
+		await db
+			.update(schema.speakingTranscriptAnalysis)
+			.set({
+				status: "transcribed",
+				aiResponseId: "resp-in-flight",
+			})
+			.where(eq(schema.speakingTranscriptAnalysis.attemptId, "att-comm-1"));
+
+		const [beforePendingRow] = await db
+			.select()
+			.from(schema.speakingTranscriptAnalysis)
+			.where(eq(schema.speakingTranscriptAnalysis.attemptId, "att-comm-1"));
+
+		const pendingRes = await postJson(
+			"/api/grading/att-comm-1/suggest-comment",
+			{ tone: "concise", language: "vi" },
+		);
+		expect(pendingRes.status).toBe(200);
+		const [afterPendingRow] = await db
+			.select()
+			.from(schema.speakingTranscriptAnalysis)
+			.where(eq(schema.speakingTranscriptAnalysis.attemptId, "att-comm-1"));
+		expect(afterPendingRow).toEqual(beforePendingRow);
 	});
 
 	test("truncates overlong AI output to PLACEMENT_TEACHER_FEEDBACK_MAX (2000) and QUIZ_FEEDBACK_MAX (5000)", async () => {

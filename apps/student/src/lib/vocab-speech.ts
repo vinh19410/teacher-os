@@ -1,3 +1,4 @@
+import { sanitizeVocabSpeechText } from "@teacher-os/api/lib/vieneu-vocab-audio";
 import {
 	selectBestSpeechVoice,
 	warmSpeechVoices,
@@ -53,8 +54,8 @@ export function speakVocabWord(opts: {
 	onEnd?: () => void;
 	onError?: () => void;
 }): () => void {
-	const trimmed = opts.text.trim();
-	if (!trimmed || !isSpeechSynthesisSupported()) {
+	const spoken = sanitizeVocabSpeechText(opts.text);
+	if (!spoken || !isSpeechSynthesisSupported()) {
 		opts.onError?.();
 		return () => undefined;
 	}
@@ -66,7 +67,7 @@ export function speakVocabWord(opts: {
 
 	try {
 		synth.cancel();
-		const utterance = new UtteranceCtor(trimmed);
+		const utterance = new UtteranceCtor(spoken);
 		utterance.lang = targetLang;
 		utterance.rate = opts.rate ?? 1;
 

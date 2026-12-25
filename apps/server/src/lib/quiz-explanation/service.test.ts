@@ -2,8 +2,8 @@ import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import type { AssignmentQuestion } from "@teacher-os/api/contracts";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { Db } from "../../app";
 import { createFakeQuizExplanationGenerator } from "./fake-generator";
@@ -27,7 +27,7 @@ const MIGRATIONS_DIR = fileURLToPath(
 async function makeTestDb(): Promise<Db> {
 	const client = createClient({ url: ":memory:" });
 	const db = drizzle(client, { schema }) as unknown as Db;
-	await migrate(db as never, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(db as never, { migrationsFolder: MIGRATIONS_DIR });
 	return db;
 }
 

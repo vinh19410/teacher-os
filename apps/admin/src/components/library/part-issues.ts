@@ -13,6 +13,13 @@ import type {
 const MESSAGE_LABELS: ReadonlyArray<[RegExp, string]> = [
 	[/passage required/i, "Cần có đoạn văn (passage)."],
 	[/at least one question/i, "Cần ít nhất một câu hỏi có nội dung câu hỏi."],
+	[/question stem required/i, "Cần ít nhất một câu hỏi có nội dung."],
+	[/stem required when ready/i, "Câu hỏi chưa có nội dung."],
+	[/answer required when ready/i, "Thiếu đáp án cho câu hỏi."],
+	[
+		/gap question requires exactly one blank/i,
+		"Câu điền từ cần đúng một ô trống (____).",
+	],
 	[/audio required/i, "Chưa có file audio cho part này."],
 	[/https image required/i, "Ảnh diagram/map bắt buộc là URL https hợp lệ."],
 	[/pin required/i, "Câu này chưa đặt ghim trên ảnh."],
@@ -86,6 +93,27 @@ const MESSAGE_LABELS: ReadonlyArray<[RegExp, string]> = [
 		"Cần ít nhất 1 part có nội dung để xuất bản bộ đề.",
 	],
 	[/duplicate part/i, "Part bị trùng lặp trong bộ đề."],
+	[/classify supports at most/i, "Dạng phân loại cột hỗ trợ tối đa 8 cột."],
+	[
+		/column title is required before example/i,
+		"Tên cột không được để trống khi đã nhập ví dụ mẫu.",
+	],
+	[/column title required/i, "Tên cột không được để trống."],
+	[/column title must be at most/i, "Tên cột tối đa 120 ký tự."],
+	[/column example must be at most/i, "Ví dụ mẫu của cột tối đa 79 ký tự."],
+	[/duplicate classify column title/i, "Tên cột bị trùng nhau."],
+	[
+		/classify (parts|prompts|exercises) cannot mix/i,
+		"Dạng phân loại cột không thể trộn với dạng câu hỏi khác trong cùng một nhóm/phần.",
+	],
+	[
+		/classify questions require/i,
+		"Câu phân loại cột chỉ dùng trong nhóm/phần dạng Phân loại cột.",
+	],
+	[
+		/classify answer must be/i,
+		"Đáp án phân loại cột phải nằm trong danh sách cột A–H hiện có.",
+	],
 ];
 
 /** Dịch message thô của schema sang tiếng Việt; null khi không khớp rule nào. */

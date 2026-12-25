@@ -99,6 +99,37 @@ describe("domPointToOffset", () => {
 		expect(domPointToOffset(c, 10, outside, 0)).toBeNull();
 		c.remove();
 	});
+
+	it("bỏ qua mọi node nằm trong [data-transcript-chrome='true'] (header file Speaking)", () => {
+		const root = document.createElement("div");
+		root.innerHTML =
+			"<section>" +
+			'<header data-transcript-chrome="true"><span>File 1 — part1.mp3</span><button type="button">Nghe</button></header>' +
+			'<p data-file-body="0"><span data-start="0">Hello world</span></p>' +
+			"</section>" +
+			"<section>" +
+			'<header data-transcript-chrome="true"><span>File 2 — part2.mp3</span></header>' +
+			'<p data-file-body="1"><span data-start="0">Good morning</span></p>' +
+			"</section>";
+		document.body.appendChild(root);
+		const chromeText = root.querySelector(
+			'[data-transcript-chrome="true"] span',
+		)?.firstChild as Node;
+		const chromeButton = root.querySelector(
+			'[data-transcript-chrome="true"] button',
+		) as Node;
+		expect(domPointToOffset(root, 23, chromeText, 2)).toBeNull();
+		expect(domPointToOffset(root, 23, chromeButton, 0)).toBeNull();
+
+		const body1 = root.querySelector('[data-file-body="0"]') as HTMLElement;
+		const text1 = body1.querySelector("span")?.firstChild as Node;
+		expect(domPointToOffset(body1, 11, text1, 6)).toBe(6);
+
+		const body2 = root.querySelector('[data-file-body="1"]') as HTMLElement;
+		const text2 = body2.querySelector("span")?.firstChild as Node;
+		expect(domPointToOffset(body2, 12, text2, 5)).toBe(5);
+		root.remove();
+	});
 });
 
 describe("trimTextSpan / overlappingErrorNumber / validate", () => {

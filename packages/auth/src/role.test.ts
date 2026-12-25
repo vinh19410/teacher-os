@@ -1,11 +1,16 @@
 import { describe, expect, test } from "vitest";
 import {
+	ANALYTICS_READ_ROLES,
 	CLASS_STATUS_MANAGE_ROLES,
 	canAccessFinance,
 	canManageClassStatus,
+	canManageWeeklyReports,
+	canManageZoomMeetings,
 	canPublishGrade,
+	canReadAnalytics,
 	canReadMaterials,
 	canReadMessageTemplates,
+	canReadWeeklyReports,
 	canReviewGrade,
 	canWriteMaterials,
 	canWriteMessageTemplates,
@@ -24,6 +29,9 @@ import {
 	resolveRequestApp,
 	resolveUserRole,
 	roleHomePath,
+	WEEKLY_REPORT_MANAGE_ROLES,
+	WEEKLY_REPORT_READ_ROLES,
+	ZOOM_MANAGE_ROLES,
 } from "./role";
 
 const STUDENT = ["http://localhost:8003", "https://portal.example.com"];
@@ -518,6 +526,33 @@ describe("resolvePostAuthRedirectWithNotice", () => {
 			target: "/student/schedule?x=1",
 			deniedArea: null,
 		});
+		expect(
+			resolvePostAuthRedirectWithNotice(
+				"student",
+				"/student/classes/c-1/materials/m-1",
+			),
+		).toEqual({
+			target: "/student/classes/c-1/materials/m-1",
+			deniedArea: null,
+		});
+		expect(
+			resolvePostAuthRedirectWithNotice(
+				"teacher",
+				"/student/classes/c-1/materials/m-1",
+			),
+		).toEqual({
+			target: "/teacher",
+			deniedArea: "student",
+		});
+		expect(
+			resolvePostAuthRedirectWithNotice(
+				"admin",
+				"/student/classes/c-1/materials/m-1",
+			),
+		).toEqual({
+			target: "/admin",
+			deniedArea: "student",
+		});
 	});
 
 	test("keeps deniedArea: null on traversal and backslash payloads, including triple-encoded %2e%2e", () => {
@@ -661,6 +696,108 @@ describe("canReadMessageTemplates & canWriteMessageTemplates", () => {
 			"TA",
 		]) {
 			expect(canWriteMessageTemplates(role), String(role)).toBe(false);
+		}
+	});
+});
+
+describe("canReadAnalytics (TOS-17)", () => {
+	test("allows all teaching roles in org and fails closed for all others", () => {
+		expect(ANALYTICS_READ_ROLES).toEqual([
+			"teacher",
+			"owner",
+			"admin",
+			"class_teacher",
+			"ta",
+		]);
+		for (const role of ANALYTICS_READ_ROLES) {
+			expect(canReadAnalytics(role), role).toBe(true);
+		}
+		for (const role of ["student", "TEACHER", "unknown", "", null, undefined]) {
+			expect(canReadAnalytics(role), String(role)).toBe(false);
+		}
+	});
+});
+
+describe("canReadWeeklyReports / canManageWeeklyReports (R-10)", () => {
+	test("exposes exact independent allowlists", () => {
+		expect(WEEKLY_REPORT_READ_ROLES).toEqual([
+			"owner",
+			"teacher",
+			"admin",
+			"class_teacher",
+			"ta",
+		]);
+		expect(WEEKLY_REPORT_MANAGE_ROLES).toEqual(["owner", "teacher", "admin"]);
+	});
+
+	test("canReadWeeklyReports allows teaching roles and fails closed for invalid inputs", () => {
+		for (const role of WEEKLY_REPORT_READ_ROLES) {
+			expect(canReadWeeklyReports(role), role).toBe(true);
+		}
+		for (const role of [
+			"student",
+			"TEACHER",
+			"OWNER",
+			"unknown",
+			"",
+			null,
+			undefined,
+			"toString",
+			"__proto__",
+		]) {
+			expect(canReadWeeklyReports(role), String(role)).toBe(false);
+		}
+	});
+
+	test("canManageWeeklyReports allows only owner/teacher/admin and fails closed for others", () => {
+		for (const role of WEEKLY_REPORT_MANAGE_ROLES) {
+			expect(canManageWeeklyReports(role), role).toBe(true);
+		}
+		for (const role of [
+			"class_teacher",
+			"ta",
+			"student",
+			"TEACHER",
+			"OWNER",
+			"unknown",
+			"",
+			null,
+			undefined,
+			"toString",
+			"__proto__",
+		]) {
+			expect(canManageWeeklyReports(role), String(role)).toBe(false);
+		}
+	});
+});
+
+describe("canManageZoomMeetings", () => {
+	test("exposes exact independent allowlist", () => {
+		expect(ZOOM_MANAGE_ROLES).toEqual([
+			"teacher",
+			"owner",
+			"admin",
+			"class_teacher",
+		]);
+	});
+
+	test("allows teacher, owner, admin, class_teacher and fails closed for all others", () => {
+		for (const role of ZOOM_MANAGE_ROLES) {
+			expect(canManageZoomMeetings(role), role).toBe(true);
+		}
+		for (const role of [
+			"ta",
+			"student",
+			"TEACHER",
+			"OWNER",
+			"unknown",
+			"",
+			null,
+			undefined,
+			"toString",
+			"__proto__",
+		]) {
+			expect(canManageZoomMeetings(role), String(role)).toBe(false);
 		}
 	});
 });

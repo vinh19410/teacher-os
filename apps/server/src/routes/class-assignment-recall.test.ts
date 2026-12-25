@@ -5,10 +5,10 @@ import {
 	type KernelSnapshot,
 } from "@teacher-os/api/contracts";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { and, eq } from "drizzle-orm";
 import { drizzle as drizzleD1 } from "drizzle-orm/d1";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { describe, expect, test, vi } from "vitest";
 import { buildApp, type Db, type ServerApp } from "../app";
 import type { MediaStore } from "../lib/media-store";
@@ -79,7 +79,7 @@ async function createTestHarness(opts?: {
 	const client = createClient({ url: "file::memory:" });
 	await client.execute("PRAGMA foreign_keys = ON");
 	const libsql = drizzle(client, { schema });
-	await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 	const db = libsql as unknown as Db;
 
 	const media = createFakeMediaStore();
@@ -393,6 +393,10 @@ describe("DELETE /api/classes/:id/assignments/:assignmentId & snapshot inProgres
 			},
 		]);
 		media.objects.set("quiz-media/org-1/att-draft-1/audio.webm", "audio");
+		media.objects.set(
+			"grading-feedback-audio/org-1/att-draft-1/draft.m4a",
+			"fb-audio",
+		);
 		await db.insert(schema.quizAttempt).values([
 			{
 				id: "att-draft-1",
@@ -430,6 +434,19 @@ describe("DELETE /api/classes/:id/assignments/:assignmentId & snapshot inProgres
 			status: "manual_pending",
 			aiFeedback: "",
 		});
+		await db.insert(schema.gradingFeedbackAudioDraft).values({
+			attemptId: "att-draft-1",
+			orgId: "org-1",
+			action: "replace",
+			audioKey: "grading-feedback-audio/org-1/att-draft-1/draft.m4a",
+			audioType: "audio/mp4",
+			audioSize: 8,
+			durationSec: 2,
+			uploadedAt: new Date("2026-10-10T02:00:00.000Z"),
+			version: 1,
+			updatedAt: new Date("2026-10-10T02:00:00.000Z"),
+			updatedBy: "t-1",
+		});
 
 		// Snapshot must show exact inProgressCount = 1 (not multiplied by targets, excludes demo-student)
 		const snapBefore = (await (
@@ -445,9 +462,13 @@ describe("DELETE /api/classes/:id/assignments/:assignmentId & snapshot inProgres
 		// Background R2 cleanup dispatched & completes
 		expect(bgPromises).toHaveLength(1);
 		await Promise.all(bgPromises);
-		expect(media.deletedKeys).toEqual([
+		expect(media.deletedKeys.sort()).toEqual([
+			"grading-feedback-audio/org-1/att-draft-1/draft.m4a",
 			"quiz-media/org-1/att-draft-1/audio.webm",
 		]);
+		expect(
+			await db.select().from(schema.gradingFeedbackAudioDraft),
+		).toHaveLength(0);
 
 		// All child rows cleaned
 		expect(await db.select().from(schema.quizAttempt)).toHaveLength(0);
@@ -1069,5 +1090,75 @@ describe("DELETE /api/classes/:id/assignments/:assignmentId & snapshot inProgres
 			},
 		);
 		expect(res409.status).toBe(409);
+	});
+
+	test("recalling class assignment cleans up all multi-file R2 objects from quiz_attempt_media", async () => {
+		const bgPromises: Promise<unknown>[] = [];
+		const { db, media, recall } = await createTestHarness({
+			runInBackground: (p) => {
+				bgPromises.push(p);
+			},
+		});
+
+		await db.insert(schema.classAssignment).values({
+			id: "ca-spk-multi-recall",
+			orgId: "org-1",
+			classId: "cl-1",
+			promptId: "pr-speaking",
+			title: "Speaking Multi Recall",
+			due: "2026-10-20",
+			note: "",
+		});
+		await db.insert(schema.classAssignmentTarget).values({
+			id: "cat-multi-recall",
+			orgId: "org-1",
+			assignmentId: "ca-spk-multi-recall",
+			studentId: "st-1",
+			submittedAt: null,
+		});
+
+		const keys = [
+			"quiz-media/org-1/att-multi-recall/1.mp3",
+			"quiz-media/org-1/att-multi-recall/2.mp3",
+			"quiz-media/org-1/att-multi-recall/3.mp3",
+		];
+		for (const k of keys) {
+			media.objects.set(k, "audio");
+		}
+		const now = new Date("2026-10-10T02:00:00.000Z");
+		await db.insert(schema.quizAttempt).values({
+			id: "att-multi-recall",
+			orgId: "org-1",
+			assignmentId: "ca-spk-multi-recall",
+			studentId: "st-1",
+			mode: "assignment",
+			status: "in_progress",
+			questionsSnapshot: "[]",
+			mediaKey: keys[0] ?? null,
+		});
+		await db.insert(schema.quizAttemptMedia).values(
+			keys.map((k, idx) => ({
+				id: `rec-m-${idx + 1}`,
+				attemptId: "att-multi-recall",
+				orgId: "org-1",
+				position: idx + 1,
+				mediaKey: k,
+				mediaName: `${idx + 1}.mp3`,
+				mediaType: "audio/mpeg",
+				mediaSize: 5,
+				uploadedAt: now,
+			})),
+		);
+
+		const res = await recall("cl-1", "ca-spk-multi-recall");
+		expect(res.status).toBe(200);
+		expect(await res.json()).toEqual({
+			id: "ca-spk-multi-recall",
+			deletedDraftCount: 1,
+		});
+
+		await Promise.all(bgPromises);
+		expect(media.deletedKeys.sort()).toEqual([...keys].sort());
+		expect(await db.select().from(schema.quizAttemptMedia)).toHaveLength(0);
 	});
 });

@@ -10,17 +10,17 @@ import {
 	quizAttemptActionSchema,
 	type StartPracticeResponse,
 	type StudentQuizDetail,
-	type StudentQuizGroup,
 	startPracticeResponseSchema,
 	studentQuizDetailSchema,
-	studentQuizGroupSchema,
 } from "@teacher-os/api/contracts";
+import { CLASSIFY_TYPE, isClassifyQuiz } from "@teacher-os/api/lib/classify";
 import { resolveAnswerSetGroups } from "@teacher-os/api/lib/grade-quiz";
 import {
 	estimateObjectiveIeltsBand,
 	formatBand,
 	formatObjectiveScoreWithBand,
 	ieltsOverallBand,
+	isAutoGradableSkill,
 } from "@teacher-os/api/lib/ielts-band";
 import { inferQuestionTypes } from "@teacher-os/api/lib/infer-question-types";
 import {
@@ -41,8 +41,21 @@ import { and, asc, count, desc, eq, inArray, type SQL, sql } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { type Context, Hono } from "hono";
 import type { Db } from "../app";
+import {
+	type AttemptMediaRow,
+	loadAttemptMediaList,
+	shouldSerializeMediaItems,
+	toQuizAttemptMediaFromRow,
+	toQuizAttemptMediaItem,
+} from "../lib/attempt-media";
 import { syncLibraryTestsToOrg } from "../lib/library-test-sync";
 import { toQuizAttemptMedia } from "../lib/media-response";
+import {
+	applyOptionBankSnapshot,
+	buildFlattenedPracticeGroups,
+	buildPracticeOptionBankSnapshot,
+	parseStudentQuizGroups,
+} from "../lib/quiz-review";
 import { serveStudyPackAudio } from "../lib/study-pack-audio";
 import { parseWordBank } from "./snapshot";
 import {
@@ -339,11 +352,13 @@ function practiceScoreLabel(
 	if (row.correctCount === null) return null;
 	const questions = parseQuizQuestions(row.questionsSnapshot, rowId);
 	const isShadowing = isShadowingQuiz(questions);
+	const isClassify = isClassifyQuiz(questions);
 	const estimatedBand = estimateObjectiveIeltsBand({
 		skill,
 		correctCount: row.correctCount,
 		totalCount: questions.length,
 		isShadowing,
+		isClassify,
 	});
 	return formatObjectiveScoreWithBand(
 		row.correctCount,
@@ -352,33 +367,42 @@ function practiceScoreLabel(
 	);
 }
 
-function parseStudentQuizGroups(raw: string | undefined): StudentQuizGroup[] {
-	if (!raw) return [];
-	try {
-		const parsed: unknown = JSON.parse(raw);
-		const checked = studentQuizGroupSchema.array().safeParse(parsed);
-		return checked.success ? checked.data : [];
-	} catch {
-		return [];
-	}
-}
-
-/** Query take/review dùng chung shape với đề luồng assignment. Chrome
- * (passage/prompt/cue/audio/optionBank) lấy từ prompt của part ĐẦU — đề
- * luyện tập nhiều part dùng chung một khung giấy như flow assignment
- * (StudentQuizDetail chỉ có một passage), câu hỏi vẫn gộp ĐỦ mọi part. */
 function toPracticeQuizDetail(
 	loaded: PracticeTestWithParts,
 	questions: AssignmentQuestion[],
 	attempt: typeof quizAttempt.$inferSelect | null,
+	speakingMedia?: {
+		rows: AttemptMediaRow[];
+		includeMediaItems: boolean;
+	},
 ): StudentQuizDetail {
 	const header = loaded.parts[0]?.prompt;
 	const effectiveDefaults = {
 		type: header?.type ?? "",
 		band: header?.band ?? "7.0",
 	};
+	const hasClassify = questions.some((q) => q.type === CLASSIFY_TYPE);
+	const liveOptionBank = parseQuizOptionBank(header?.optionBank ?? "[]");
+	const liveGroups =
+		loaded.parts.length === 1
+			? parseStudentQuizGroups(header?.groups)
+			: hasClassify
+				? buildFlattenedPracticeGroups(
+						loaded.parts,
+						parseQuizOptionBank,
+						parseQuizQuestions,
+						loaded.test.id,
+					)
+				: [];
+	const resolvedBanks = attempt
+		? applyOptionBankSnapshot(
+				liveOptionBank,
+				liveGroups,
+				attempt.optionBankSnapshot,
+			)
+		: { optionBank: liveOptionBank, groups: liveGroups };
 	const groups =
-		loaded.parts.length === 1 ? parseStudentQuizGroups(header?.groups) : [];
+		loaded.parts.length === 1 || hasClassify ? resolvedBanks.groups : [];
 	const timeLimitSeconds = normalizeTimeLimitSeconds(
 		loaded.test.timeLimitSeconds,
 	);
@@ -411,7 +435,7 @@ function toPracticeQuizDetail(
 		audioName: header?.audioName ?? "",
 		...(header?.audioUrl || header?.audioKey ? { hasAudio: true } : {}),
 		imageUrl: header?.imageUrl ?? "",
-		optionBank: parseQuizOptionBank(header?.optionBank ?? "[]"),
+		optionBank: resolvedBanks.optionBank,
 		...(speakingWordBank.length > 0 ? { wordBank: speakingWordBank } : {}),
 		// Speaking (#305) không có đáp án — note là hướng dẫn cho học viên;
 		// lọc ẩn dòng Answer key / Teacher's note khỏi học viên.
@@ -435,7 +459,13 @@ function toPracticeQuizDetail(
 					status: attempt.status as "in_progress" | "submitted",
 					answers: parseQuizAnswers(attempt.answers),
 					essay: attempt.essay,
-					media: toQuizAttemptMedia(attempt),
+					media:
+						isSpeaking && speakingMedia?.rows[0]
+							? toQuizAttemptMediaFromRow(speakingMedia.rows[0])
+							: toQuizAttemptMedia(attempt),
+					...(isSpeaking && speakingMedia?.includeMediaItems
+						? { mediaItems: speakingMedia.rows.map(toQuizAttemptMediaItem) }
+						: {}),
 					startedAt: attempt.startedAt.toISOString(),
 				}
 			: null,
@@ -789,7 +819,19 @@ export function studentPracticeRoutes(deps: PracticeRouteDeps) {
 		const questions = attempt
 			? parseQuizQuestions(attempt.questionsSnapshot, attempt.id)
 			: buildMergedQuestions(loaded.parts, testId);
-		const detail = toPracticeQuizDetail(loaded, questions, attempt ?? null);
+		const speakingMediaRows =
+			attempt && loaded.test.skill === "speaking"
+				? await loadAttemptMediaList(db, orgId, attempt)
+				: [];
+		const includeMediaItems = shouldSerializeMediaItems(
+			loaded.test.skill,
+			c.req.query("mediaV"),
+			speakingMediaRows.length,
+		);
+		const detail = toPracticeQuizDetail(loaded, questions, attempt ?? null, {
+			rows: speakingMediaRows,
+			includeMediaItems,
+		});
 		const verified = assertValidDetail(detail);
 		if (!verified) {
 			// Snapshot/đề hỏng không bao giờ xuống wire dưới shape sai — cùng
@@ -876,6 +918,13 @@ export function studentPracticeRoutes(deps: PracticeRouteDeps) {
 		}
 
 		const attemptId = crypto.randomUUID();
+		const optionBankSnapshot = buildPracticeOptionBankSnapshot(
+			loaded.parts,
+			parseQuizOptionBank,
+			parseQuizQuestions,
+			testId,
+		);
+		const mergedQuestions = buildMergedQuestions(loaded.parts, testId);
 		try {
 			await db.insert(quizAttempt).values({
 				id: attemptId,
@@ -884,9 +933,11 @@ export function studentPracticeRoutes(deps: PracticeRouteDeps) {
 				studentId: s.id,
 				testId,
 				mode: "practice",
-				questionsSnapshot: JSON.stringify(
-					buildMergedQuestions(loaded.parts, testId),
-				),
+				questionsSnapshot: JSON.stringify(mergedQuestions),
+				totalQuestions: isAutoGradableSkill(loaded.test.skill)
+					? mergedQuestions.length
+					: 0,
+				optionBankSnapshot,
 				answers: "{}",
 				startedAt: getNow(),
 			});

@@ -1,9 +1,9 @@
 import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { createAuth } from "./index";
 import type { Mailer } from "./mail/mailer";
@@ -25,7 +25,7 @@ interface SetupOptions {
 async function setupTestAuth(mailer: Mailer, options: SetupOptions = {}) {
 	const client = createClient({ url: "file::memory:" });
 	const libsql = drizzle(client, { schema });
-	await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 
 	const auth = createAuth({
 		db: libsql,

@@ -429,6 +429,10 @@ export function buildDuplicatePromptPayload(
 		isAllowedStudyPackAudioUrl(audioUrlRaw)
 			? audioUrlRaw
 			: undefined;
+	const copyAudioFromPromptId =
+		skill === "listening" && prompt.hasAudio && !audioUrl && prompt.id
+			? prompt.id
+			: undefined;
 
 	const auto = isAutoSkill(skill);
 
@@ -533,6 +537,7 @@ export function buildDuplicatePromptPayload(
 		cuePoints: (prompt.cuePoints ?? "").slice(0, 2000),
 		audioName: (prompt.audioName ?? "").trim().slice(0, 200),
 		...(audioUrl ? { audioUrl } : {}),
+		...(copyAudioFromPromptId ? { copyAudioFromPromptId } : {}),
 		imageUrl,
 		questions,
 		optionBank,

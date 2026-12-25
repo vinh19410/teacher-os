@@ -1,7 +1,9 @@
+import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import {
 	expectReadySaveBlocked,
 	fillRichEditor,
+	openAssignedWork,
 	orgIdForTeacherEmail,
 	selectWritingTask2,
 	signUpViaApi,
@@ -9,6 +11,10 @@ import {
 } from "./helpers";
 import { seedQuizFixture } from "./helpers-quiz";
 import { LMS_ORIGIN, STUDENT_BASE_URL } from "./origins";
+
+const SAMPLE_MP3 = readFileSync(
+	new URL("../fixtures/speaking-sample.mp3", import.meta.url),
+);
 
 /**
  * Issue #202 — bank-first assignment prompt creation: compose → save to the
@@ -228,8 +234,11 @@ test("create a listening draft without audio; ready is blocked", async ({
 	await page.locator('input[type="file"]').setInputFiles({
 		name: "qc-218-listening.mp3",
 		mimeType: "audio/mpeg",
-		buffer: Buffer.from("fake audio bytes"),
+		buffer: SAMPLE_MP3,
 	});
+	await expect(page.getByTestId("composer-listening-audio-player")).toBeVisible(
+		{ timeout: 20_000 },
+	);
 
 	// Audio alone is not enough: the blank question still blocks ready —
 	// the answer-key gate outranks the core-content copy.
@@ -715,9 +724,7 @@ test("author answer explanation, preserve through preview and test-builder updat
 		prompts: [],
 	});
 	await page.goto(`/teacher/classes/${fixture.classId}`);
-	await page
-		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
-		.click();
+	await openAssignedWork(page);
 	await page.getByRole("button", { name: "Giao bài tập", exact: true }).click();
 	const assignDialog = page.getByRole("dialog", {
 		name: /Giao bài tập · Lớp Reading 571/,
@@ -738,7 +745,7 @@ test("author answer explanation, preserve through preview and test-builder updat
 		studentPage.on("response", (res) => {
 			if (
 				res.request().method() === "GET" &&
-				/\/api\/student\/assignments\/[^/]+\/quiz$/.test(res.url())
+				/\/api\/student\/assignments\/[^/]+\/quiz(?:\?|$)/.test(res.url())
 			) {
 				quizPayloadPromises.push(res.text().catch(() => ""));
 			}

@@ -5,6 +5,7 @@ import {
 	StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client";
 import type { KernelSnapshot } from "@teacher-os/api/contracts";
+import { isVieneuAudioKey } from "@teacher-os/api/lib/vieneu-vocab-audio";
 import { VOCAB_SAMPLE_CSV_CONTENT } from "@teacher-os/api/lib/vocab-csv";
 import { mcpTokenCreateResponseSchema } from "@teacher-os/api/mcp-token-contracts";
 import * as schema from "@teacher-os/db/schema/index";
@@ -13,6 +14,8 @@ import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeAll, describe, expect, test } from "vitest";
 import { buildApp, type Db, type ServerApp } from "../app";
+import type { MediaStore } from "../lib/media-store";
+import { createFakeVocabAudioGenerator } from "../lib/vocab/fake-audio-generator";
 import type { SessionUser } from "../session";
 
 const ORIGIN = "http://localhost:8001";
@@ -1457,6 +1460,231 @@ describe("Remote MCP vocabulary bank tools (/mcp)", () => {
 			expect(patchSelfPair.isError).toBe(true);
 		} finally {
 			await close();
+		}
+	});
+
+	test("triggers background auto-audio on MCP vocab writes, skips non-English decks, replaces VieNeu audio on word edit, and preserves manual audio/URL", async () => {
+		const objects = new Map<
+			string,
+			{ bytes: Uint8Array; contentType: string }
+		>();
+		const store: MediaStore = {
+			async put(key, body, meta) {
+				const reader = body.getReader();
+				const chunks: Uint8Array[] = [];
+				let total = 0;
+				while (true) {
+					const { done, value } = await reader.read();
+					if (done) break;
+					if (value) {
+						chunks.push(value);
+						total += value.byteLength;
+					}
+				}
+				const out = new Uint8Array(total);
+				let offset = 0;
+				for (const chunk of chunks) {
+					out.set(chunk, offset);
+					offset += chunk.byteLength;
+				}
+				objects.set(key, { bytes: out, contentType: meta.contentType });
+			},
+			async head(key) {
+				const found = objects.get(key);
+				if (!found) return null;
+				return { contentType: found.contentType, size: found.bytes.byteLength };
+			},
+			async get() {
+				return null;
+			},
+			async delete(key) {
+				objects.delete(key);
+			},
+		};
+		const fakeAudio = createFakeVocabAudioGenerator();
+		const bg: Promise<unknown>[] = [];
+		const mcpAudioApp = buildApp({
+			getDb: () => db,
+			corsOrigin: ORIGIN,
+			teacherEmails: ["my@test.local", "nam@test.local"],
+			appOrigin: APP_ORIGIN,
+			getMediaStore: () => store,
+			getVocabAudioGenerator: () => fakeAudio,
+			runInBackground: (p) => {
+				bg.push(p);
+			},
+			getSessionUser: async (headers) => {
+				const key = headers.get("x-test-user");
+				return key ? (USERS[key] ?? null) : null;
+			},
+			authHandler: () => new Response("auth stub", { status: 404 }),
+			now: () => new Date(nowMs),
+		});
+
+		const client = new Client({
+			name: "vitest-mcp-vocab-audio-client",
+			version: "1.0.0",
+		});
+		const transport = new StreamableHTTPClientTransport(
+			new URL("http://localhost:8000/mcp"),
+			{
+				fetch: async (input, init) => {
+					const req =
+						input instanceof Request ? input : new Request(input, init);
+					return mcpAudioApp.fetch(req);
+				},
+				requestInit: {
+					headers: { Authorization: `Bearer ${teacher1Token}` },
+				},
+			},
+		);
+		await client.connect(transport);
+
+		try {
+			// 1. import_vocab_decks: EN gets auto-audio, VI skipped
+			const importRes = parseStructured<{
+				decks: Array<{ id: string; lang: string }>;
+				mediaNotice: string;
+			}>(
+				(await client.callTool({
+					name: "import_vocab_decks",
+					arguments: {
+						decks: [
+							{
+								title: "MCP Auto EN",
+								lang: "en",
+								words: [{ word: "eloquent", translation: "hùng biện" }],
+							},
+							{
+								title: "MCP Auto VI",
+								lang: "vi",
+								words: [{ word: "xin chào", translation: "chào" }],
+							},
+						],
+					},
+				})) as never,
+			);
+			expect(importRes.mediaNotice).toContain("/teacher/vocab");
+			await Promise.all(bg);
+			bg.length = 0;
+
+			const enDeckId = importRes.decks.find((d) => d.lang === "en")?.id ?? "";
+			const viDeckId = importRes.decks.find((d) => d.lang === "vi")?.id ?? "";
+			const [enWord] = await db
+				.select({
+					id: schema.vocabWord.id,
+					audioKey: schema.vocabWord.audioKey,
+				})
+				.from(schema.vocabWord)
+				.where(eq(schema.vocabWord.deckId, enDeckId));
+			const [viWord] = await db
+				.select({ audioKey: schema.vocabWord.audioKey })
+				.from(schema.vocabWord)
+				.where(eq(schema.vocabWord.deckId, viDeckId));
+			expect(isVieneuAudioKey(enWord?.audioKey, "michael")).toBe(true);
+			expect(viWord?.audioKey).toBeNull();
+
+			// 2. append_vocab_words triggers auto-audio
+			await client.callTool({
+				name: "append_vocab_words",
+				arguments: {
+					deck_id: enDeckId,
+					words: [{ word: "candid", translation: "thẳng thắn" }],
+				},
+			});
+			await Promise.all(bg);
+			bg.length = 0;
+			const enWordsAfterAppend = await db
+				.select({
+					word: schema.vocabWord.word,
+					audioKey: schema.vocabWord.audioKey,
+				})
+				.from(schema.vocabWord)
+				.where(eq(schema.vocabWord.deckId, enDeckId));
+			expect(
+				isVieneuAudioKey(
+					enWordsAfterAppend.find((w) => w.word === "candid")?.audioKey,
+					"michael",
+				),
+			).toBe(true);
+
+			// 3. upsert_vocab_word replaces VieNeu audio when word text changes
+			const oldKey = enWord?.audioKey ?? "";
+			await client.callTool({
+				name: "upsert_vocab_word",
+				arguments: {
+					deck_id: enDeckId,
+					word_id: enWord?.id ?? "",
+					word: "persuasive",
+				},
+			});
+			await Promise.all(bg);
+			bg.length = 0;
+			const [afterEdit] = await db
+				.select({ audioKey: schema.vocabWord.audioKey })
+				.from(schema.vocabWord)
+				.where(eq(schema.vocabWord.id, enWord?.id ?? ""));
+			expect(afterEdit?.audioKey).not.toBe(oldKey);
+			expect(isVieneuAudioKey(afterEdit?.audioKey, "michael")).toBe(true);
+
+			// 4. upsert_vocab_word preserves manual upload key and library audioUrl on word edit
+			const manualKey = "vocab/org-1/manual-w/manual-upload-1234";
+			const libUrl =
+				"https://mochien3.1-api.mochidemy.com/v3.1/words/audio/lib.mp3";
+			await db.insert(schema.vocabWord).values([
+				{
+					id: "manual-w",
+					deckId: enDeckId,
+					word: "oldmanual",
+					translation: "thủ công",
+					audioKey: manualKey,
+					sortOrder: 10,
+				},
+				{
+					id: "lib-w",
+					deckId: enDeckId,
+					word: "oldlib",
+					translation: "thư viện",
+					audioUrl: libUrl,
+					sortOrder: 11,
+				},
+			]);
+			const callsBeforePreserve = fakeAudio.calls.length;
+			await client.callTool({
+				name: "upsert_vocab_word",
+				arguments: {
+					deck_id: enDeckId,
+					word_id: "manual-w",
+					word: "newmanual",
+				},
+			});
+			await client.callTool({
+				name: "upsert_vocab_word",
+				arguments: {
+					deck_id: enDeckId,
+					word_id: "lib-w",
+					word: "newlib",
+				},
+			});
+			await Promise.all(bg);
+			bg.length = 0;
+			expect(fakeAudio.calls.length).toBe(callsBeforePreserve);
+			const [manualAfter] = await db
+				.select({ audioKey: schema.vocabWord.audioKey })
+				.from(schema.vocabWord)
+				.where(eq(schema.vocabWord.id, "manual-w"));
+			const [libAfter] = await db
+				.select({
+					audioKey: schema.vocabWord.audioKey,
+					audioUrl: schema.vocabWord.audioUrl,
+				})
+				.from(schema.vocabWord)
+				.where(eq(schema.vocabWord.id, "lib-w"));
+			expect(manualAfter?.audioKey).toBe(manualKey);
+			expect(libAfter?.audioKey).toBeNull();
+			expect(libAfter?.audioUrl).toBe(libUrl);
+		} finally {
+			await client.close();
 		}
 	});
 });

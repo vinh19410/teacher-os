@@ -520,6 +520,9 @@ export function PlacementSpeakingStep({
 			teardownPromptPlayback();
 			const token = ++promptTokenRef.current;
 			let finished = false;
+			let fallbackStarted = false;
+			// Bị nguồn âm thanh khác ngắt cũng tính là đọc xong đề, để bài thi
+			// không kẹt lại ở pha đọc đề.
 			const finishOnce = () => {
 				if (finished || token !== promptTokenRef.current) return;
 				finished = true;
@@ -535,6 +538,10 @@ export function PlacementSpeakingStep({
 
 			const playTtsFallback = () => {
 				if (finished || token !== promptTokenRef.current) return;
+				// Audio lỗi báo qua cả `onerror` lẫn `play()` reject: đọc lại lần hai sẽ
+				// hủy lượt đọc đầu và kết thúc đề sớm.
+				if (fallbackStarted) return;
+				fallbackStarted = true;
 				const synth =
 					typeof window !== "undefined" ? window.speechSynthesis : null;
 				const Utter =
@@ -587,11 +594,7 @@ export function PlacementSpeakingStep({
 				activePromptAudioRef.current = audio;
 				releasePromptClaimRef.current = claimAudioPlayback({
 					element: audio,
-					stop: () => {
-						if (token === promptTokenRef.current) {
-							teardownPromptPlayback();
-						}
-					},
+					stop: finishOnce,
 				});
 				let durationApplied = false;
 				const applyDurationTimeout = () => {
@@ -625,11 +628,7 @@ export function PlacementSpeakingStep({
 			}
 
 			releasePromptClaimRef.current = claimAudioPlayback({
-				stop: () => {
-					if (token === promptTokenRef.current) {
-						teardownPromptPlayback();
-					}
-				},
+				stop: finishOnce,
 			});
 			playTtsFallback();
 		},

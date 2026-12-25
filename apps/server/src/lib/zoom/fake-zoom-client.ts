@@ -1,8 +1,20 @@
 import { ZOOM_ERROR_CODES } from "@teacher-os/api/contracts";
-import { type FullZoomClient, ZoomIntegrationError } from "./zoom-client";
+import {
+	type FullZoomClient,
+	ZoomIntegrationError,
+	type ZoomLiveMeetingSummary,
+} from "./zoom-client";
 
 export interface FakeZoomCall {
-	method: "create" | "update" | "delete" | "recording" | "download" | "trash";
+	method:
+		| "create"
+		| "update"
+		| "delete"
+		| "recording"
+		| "download"
+		| "trash"
+		| "listLive"
+		| "end";
 	meetingId?: string;
 	downloadUrl?: string;
 }
@@ -15,6 +27,10 @@ export interface FakeZoomController {
 	setVideoBytes(bytes: Uint8Array): void;
 	setHasMultipleSegments(value: boolean): void;
 	setInstanceUuid(uuid: string | null): void;
+	setLiveMeetings(meetings: ZoomLiveMeetingSummary[]): void;
+	getLiveMeetings(): ZoomLiveMeetingSummary[];
+	setListLiveError(error: Error | null): void;
+	setEndMeetingError(error: Error | null): void;
 	calls: FakeZoomCall[];
 }
 
@@ -42,6 +58,9 @@ export function createFakeZoom(): FakeZoomController {
 	let videoBytes: Uint8Array = DEFAULT_FAKE_MP4_BYTES;
 	let hasMultipleSegments = false;
 	let instanceUuid: string | null = null;
+	let liveMeetings: ZoomLiveMeetingSummary[] = [];
+	let listLiveError: Error | null = null;
+	let endMeetingError: Error | null = null;
 	const calls: FakeZoomCall[] = [];
 
 	const client: FullZoomClient = {
@@ -110,6 +129,31 @@ export function createFakeZoom(): FakeZoomController {
 				);
 			}
 		},
+		async listLiveMeetings() {
+			calls.push({ method: "listLive" });
+			if (listLiveError) {
+				throw listLiveError;
+			}
+			return liveMeetings.map((m) => ({ ...m }));
+		},
+		async endMeeting(meetingId) {
+			const trimmed = meetingId.trim();
+			calls.push({ method: "end", meetingId: trimmed });
+			if (!trimmed) {
+				return { ended: false };
+			}
+			if (endMeetingError) {
+				throw endMeetingError;
+			}
+			const idx = liveMeetings.findIndex(
+				(m) => m.meetingId === trimmed || m.uuid === trimmed,
+			);
+			if (idx >= 0) {
+				liveMeetings.splice(idx, 1);
+				return { ended: true };
+			}
+			return { ended: false };
+		},
 		async verifyAccount() {
 			return {
 				ok: true,
@@ -142,6 +186,18 @@ export function createFakeZoom(): FakeZoomController {
 		},
 		setInstanceUuid(uuid) {
 			instanceUuid = uuid;
+		},
+		setLiveMeetings(meetings) {
+			liveMeetings = meetings.map((m) => ({ ...m }));
+		},
+		getLiveMeetings() {
+			return liveMeetings.map((m) => ({ ...m }));
+		},
+		setListLiveError(error) {
+			listLiveError = error;
+		},
+		setEndMeetingError(error) {
+			endMeetingError = error;
 		},
 	};
 }

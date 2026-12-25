@@ -476,3 +476,71 @@ describe("StudentPreviewPaper — omits metadata tag row below questions", () =>
 		expect(html).not.toContain("Có hướng dẫn thêm");
 	});
 });
+
+describe("StudentPreviewPaper — Inline Word Bank chips for Vocabulary & Writing", () => {
+	it("renders Vocabulary Gap-fill Word Bank chips instead of squished Chunks line", () => {
+		const html = renderToStaticMarkup(
+			<StudentPreviewPaper
+				{...base({
+					skill: "vocabulary",
+					part: "v1",
+					type: "gap",
+					title: "Lesson 1 · Housing Vocabulary",
+					passage: "",
+					intro: [
+						"1.1 Complete each sentence with a suitable chunk from the Word Bank. Change the verb form if necessary.",
+						"Chunks: live in a large house / an apartment · share the rent and other expenses · be really close to my office · available facilities and services · be an ideal place to focus on my work · expand the dining area · a common space for family members to gather · be aesthetically pleasing · get in touch with the natural world · get a chance to do something",
+					].join("\n"),
+					items: [
+						{
+							...emptyItem("gap"),
+							stem: "1. My flatmate and I ____ every month — we pay half each.",
+						},
+					],
+				})}
+			/>,
+		);
+
+		expect(html).toContain('data-testid="word-bank-card"');
+		expect(html).toContain("10 cụm");
+		expect(html).toContain("live in a large house / an apartment");
+		expect(html).toContain("get a chance to do something");
+		expect(html).toContain(
+			"1.1 Complete each sentence with a suitable chunk from the Word Bank.",
+		);
+		expect(html).not.toContain("Chunks: live in a large house");
+	});
+});
+
+describe("StudentPreviewPaper — classify board", () => {
+	it("renders ClassifyPreviewBoard with deterministic shuffle, no raw tab, and no answer leak", () => {
+		const html = renderToStaticMarkup(
+			<StudentPreviewPaper
+				{...base({
+					promptId: "prompt-classify-1",
+					skill: "listening",
+					part: "s1",
+					type: "classify",
+					title: "4.2 Vowel sounds /eɪ/ /ɒ/ /ɪ/ /ʌ/",
+					passage: undefined,
+					intro: "<p>Listen to Track 1.1.</p>",
+					optionBank: ["/eɪ/\tplace", "/ɒ/\thot", "/ɪ/\tquick", "/ʌ/\tup"],
+					items: [
+						{ ...emptyItem("classify"), stem: "built", answer: "C" },
+						{ ...emptyItem("classify"), stem: "hundreds", answer: "D" },
+						{ ...emptyItem("classify"), stem: "long", answer: "B" },
+						{ ...emptyItem("classify"), stem: "say", answer: "A" },
+					],
+				})}
+			/>,
+		);
+		expect(html).toContain('data-testid="classify-board"');
+		expect(html).toContain('data-testid="classify-word-bank"');
+		expect(html).toContain('data-testid="classify-col-header-A"');
+		expect(html).toContain("/eɪ/");
+		expect(html).toContain("place");
+		expect(html).toContain("built");
+		expect(html).not.toContain("\t");
+		expect(html).not.toContain("Ngân hàng lựa chọn");
+	});
+});

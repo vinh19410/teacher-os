@@ -188,7 +188,7 @@ describe("PracticeIntroScreen", () => {
 		expect(screen.queryByTestId("practice-intro-description")).toBeNull();
 	});
 
-	it("hiển thị đúng metadata Listening (có file nghe), Writing (số từ tối thiểu) và Speaking (file 50 MB)", () => {
+	it("hiển thị đúng metadata Listening (có file nghe), Writing (số từ tối thiểu) và Speaking (≤ 50 MB audio / ≤ 200 MB video)", () => {
 		const { rerender, container } = render(
 			<PracticeIntroScreen
 				detail={makeDetail({
@@ -258,7 +258,7 @@ describe("PracticeIntroScreen", () => {
 		expect(screen.getByText("Speaking")).toBeTruthy();
 		expect(
 			screen.getByText(
-				"Bài nói · Part 2 · nộp 1 file audio/video (tối đa 50 MB)",
+				"Bài nói · Part 2 · nộp tối đa 10 file âm thanh (≤ 50 MB/file) hoặc video (≤ 200 MB/file)",
 			),
 		).toBeTruthy();
 		expect(container.textContent).not.toContain("0 câu hỏi");

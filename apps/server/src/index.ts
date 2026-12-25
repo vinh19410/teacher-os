@@ -19,10 +19,16 @@ import {
 	createSepayContext,
 	type SepayContext,
 } from "./lib/sepay/sepay-client";
+import type { SpeakingTranscriptAnalyzer } from "./lib/speaking-analysis/analyzer";
+import { createSpeakingTranscriptAnalyzer } from "./lib/speaking-analysis/openai-analyzer";
 import {
 	createReadingIllustrationGenerator,
 	type ReadingIllustrationGenerator,
 } from "./lib/study-pack/reading-image-generator";
+import {
+	createVieneuVocabAudioGenerator,
+	type VocabAudioGenerator,
+} from "./lib/vocab/audio-generator";
 import {
 	createVocabImageGenerator,
 	type VocabImageGenerator,
@@ -68,10 +74,14 @@ let examImportStore: MediaStore | undefined;
 let placementAiGrader: PlacementAiGrader | null | undefined;
 // #1180: gợi ý nhận xét tổng quan OpenAI memoized (null = không có key).
 let commentSuggester: CommentSuggester | null | undefined;
+// Speaking Transcript & Insights OpenAI memoized (null = không có key).
+let speakingTranscriptAnalyzer: SpeakingTranscriptAnalyzer | null | undefined;
 // Generator giải thích đáp án OpenAI memoized (null = không có key).
 let quizExplanationGenerator: QuizExplanationGenerator | null | undefined;
 // Generator tạo ảnh minh họa từ vựng memoized (Workers AI mặc định / GLM fallback; null = tắt/chưa cấu hình).
 let vocabImageGenerator: VocabImageGenerator | null | undefined;
+// Generator tạo giọng đọc từ vựng VieNeu Cloud TTS memoized (null = tắt/chưa cấu hình).
+let vocabAudioGenerator: VocabAudioGenerator | null | undefined;
 // Generator tạo ảnh minh họa bài đọc Self Study memoized (Workers AI mặc định / GLM fallback; null = tắt/chưa cấu hình).
 let readingIllustrationGenerator:
 	| ReadingIllustrationGenerator
@@ -151,6 +161,11 @@ const studentOrigin = appendPathPrefix(
 		parseCORSOrigins(env.CORS_ORIGIN)[0],
 	"/student",
 );
+// Base URL giáo viên trên domain LMS hợp nhất cho link trong email (lead + báo cáo tuần).
+const appOrigin = appendPathPrefix(
+	parseCORSOrigins(env.CORS_ORIGIN)[0],
+	"/teacher",
+);
 
 const assumeEmailVerified = env.AUTH_ASSUME_EMAIL_VERIFIED === "true";
 
@@ -204,6 +219,11 @@ const app = buildApp({
 		commentSuggester ??= createCommentSuggester(env) ?? null;
 		return commentSuggester ?? undefined;
 	},
+	getSpeakingTranscriptAnalyzer: () => {
+		speakingTranscriptAnalyzer ??=
+			createSpeakingTranscriptAnalyzer(env) ?? null;
+		return speakingTranscriptAnalyzer ?? undefined;
+	},
 	getQuizExplanationGenerator: () => {
 		quizExplanationGenerator ??= createQuizExplanationGenerator(env) ?? null;
 		return quizExplanationGenerator ?? undefined;
@@ -211,6 +231,10 @@ const app = buildApp({
 	getVocabImageGenerator: () => {
 		vocabImageGenerator ??= createVocabImageGenerator(env) ?? null;
 		return vocabImageGenerator ?? undefined;
+	},
+	getVocabAudioGenerator: () => {
+		vocabAudioGenerator ??= createVieneuVocabAudioGenerator(env) ?? null;
+		return vocabAudioGenerator ?? undefined;
 	},
 	getReadingIllustrationGenerator: () => {
 		readingIllustrationGenerator ??=
@@ -248,10 +272,18 @@ const app = buildApp({
 	leadOrgId: env.LEAD_ORG_ID,
 	leadOrigins: parseCORSOrigins(env.LEAD_ORIGINS),
 	leadIpSecret: env.BETTER_AUTH_SECRET,
-	appOrigin: appendPathPrefix(parseCORSOrigins(env.CORS_ORIGIN)[0], "/teacher"),
+	appOrigin,
 	zoom: zoomConfig,
 	zoomCredentialsSecret,
 	runInBackground: (promise) => waitUntil(promise),
+	apiCtxCookie: {
+		secret: env.BETTER_AUTH_SECRET,
+		...(env.COOKIE_DOMAIN ? { cookieDomain: env.COOKIE_DOMAIN } : {}),
+		...(env.BETTER_AUTH_COOKIE_PREFIX
+			? { cookiePrefix: env.BETTER_AUTH_COOKIE_PREFIX }
+			: {}),
+		secure: env.BETTER_AUTH_URL.startsWith("https://"),
+	},
 });
 
 export default {
@@ -272,6 +304,7 @@ export default {
 				getRecordingStore,
 				getMailer,
 				studentOrigin,
+				appOrigin,
 			}).catch((err) => {
 				console.error("[cron] scheduled dispatch failed", controller.cron, err);
 			}),

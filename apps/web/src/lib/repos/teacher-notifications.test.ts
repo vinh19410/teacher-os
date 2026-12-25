@@ -4,6 +4,9 @@ import {
 	markAllTeacherNotificationsRead,
 	markTeacherNotificationRead,
 	parseTeacherNotificationTarget,
+	TEACHER_NOTIF_POLL_MS,
+	TEACHER_NOTIF_STALE_MS,
+	teacherNotificationsQueryKey,
 } from "./teacher-notifications";
 
 describe("parseTeacherNotificationTarget", () => {
@@ -132,5 +135,12 @@ describe("teacher-notifications repo HTTP helpers", () => {
 				body: "{}",
 			}),
 		);
+	});
+
+	test("uses standalone queryKey decoupled from kernel and expected stale/poll intervals", () => {
+		expect(teacherNotificationsQueryKey).toEqual(["teacher-notifications"]);
+		expect(teacherNotificationsQueryKey[0]).not.toBe("kernel");
+		expect(TEACHER_NOTIF_STALE_MS).toBe(30_000);
+		expect(TEACHER_NOTIF_POLL_MS).toBe(60_000);
 	});
 });

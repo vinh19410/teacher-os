@@ -8,6 +8,7 @@ import {
 	gradeScaleOf,
 } from "@teacher-os/api/lib/ielts-band";
 import { useEffect, useState } from "react";
+import { FeedbackAudioPlayer } from "@/components/quiz/feedback-audio-player";
 import { formatVietnamSubmittedAt } from "@/lib/attempt-format";
 import { cn } from "@/lib/cn";
 
@@ -31,12 +32,16 @@ export function AttemptGradeCard({
 	grade,
 	skill,
 	part,
+	attemptId,
+	onAudioPlayStart,
 	scrollable = false,
 	className,
 }: {
 	grade: QuizAttemptGrade;
 	skill: GradableSkill;
 	part: string;
+	attemptId?: string;
+	onAudioPlayStart?: () => void;
 	/** #336: nhánh Writing chia khung — heading ngoài card + vùng cuộn. */
 	scrollable?: boolean;
 	className?: string;
@@ -108,16 +113,42 @@ export function AttemptGradeCard({
 			)}
 		</dl>
 	);
+	const audio = attemptId ? (grade.feedbackAudio ?? null) : null;
+	const hasAudio = audio !== null;
+	const hasText = grade.feedback.trim() !== "";
 	const feedbackBlock =
-		grade.feedback.trim() !== "" ? (
+		hasAudio || hasText ? (
 			<>
 				<h3 className="mt-4 font-medium text-foreground text-sm">Nhận xét</h3>
-				<p
-					className="mt-1 whitespace-pre-wrap break-words text-[15px] italic leading-[1.7]"
-					data-testid="grade-feedback"
-				>
-					{grade.feedback}
-				</p>
+				<div className="mt-2 flex flex-col gap-3">
+					{hasAudio && attemptId && (
+						<FeedbackAudioPlayer
+							key={audio.uploadedAt}
+							attemptId={attemptId}
+							audio={audio}
+							compact={scrollable}
+							onPlayStart={onAudioPlayStart}
+						/>
+					)}
+					{hasText && (
+						<div className="flex flex-col gap-1">
+							{hasAudio && (
+								<span
+									data-testid="student-text-feedback-label"
+									className="font-medium text-muted-foreground text-xs"
+								>
+									Nhận xét văn bản
+								</span>
+							)}
+							<p
+								className="whitespace-pre-wrap break-words text-[15px] italic leading-[1.7]"
+								data-testid="grade-feedback"
+							>
+								{grade.feedback}
+							</p>
+						</div>
+					)}
+				</div>
 			</>
 		) : null;
 
@@ -141,7 +172,7 @@ export function AttemptGradeCard({
 					Chấm lúc {formatVietnamSubmittedAt(grade.gradedAt)}
 				</p>
 				<div
-					className="mt-2 app:min-h-0 app:flex-1 app:overflow-y-auto app:overscroll-contain rounded-lg rounded-xl border bg-card p-5 shadow-sm focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
+					className="mt-2 app:min-h-0 min-w-0 app:flex-1 scroll-pb-4 app:overflow-y-auto app:overscroll-contain rounded-xl border bg-card p-5 pb-6 shadow-sm focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none"
 					data-testid="attempt-grade-body"
 					tabIndex={isWide ? 0 : undefined}
 				>

@@ -49,6 +49,7 @@ export interface McpAssignmentCatalog {
 	rules: {
 		defaultStatus: "draft";
 		gapBlankMarker: "____ (exact 1 per gap stem)";
+		classifyOptionBankFormat: string;
 		richTextFields: readonly string[];
 		plainTextFields: readonly string[];
 		imageUrlPattern: "https://... (max 500 chars)";
@@ -121,6 +122,8 @@ export function buildAssignmentCatalog(
 		rules: {
 			defaultStatus: "draft",
 			gapBlankMarker: "____ (exact 1 per gap stem)",
+			classifyOptionBankFormat:
+				"For type='classify', optionBank defines 2–8 columns as 'Title' or 'Title\\tExample' (max 120 chars title, optional max 79 chars example separated by a tab); multiple questions (1–40) may share the same column label A–H.",
 			richTextFields: ["prompt", "passage", "intro", "transcript", "note"],
 			plainTextFields: [
 				"cueTopic",

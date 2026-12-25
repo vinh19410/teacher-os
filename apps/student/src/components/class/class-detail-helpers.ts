@@ -43,6 +43,8 @@ export interface ClassDetailSearchState {
 export const STRICT_ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const STRICT_TIME_HHMM_RE = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const CONTROL_OR_BIDI_RE = /[\p{Cc}\p{Cf}]/gu;
+const HAS_CONTROL_OR_BIDI_RE = /[\p{Cc}\p{Cf}]/u;
+const CLASS_MATERIAL_ENTITY_ID_MAX_LEN = 200;
 const MATERIAL_QUERY_MAX_LEN = 200;
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
@@ -353,4 +355,29 @@ export function isClassAssignmentDueNow(
 	todayISO: string,
 ): boolean {
 	return !isStudyPackUpcoming(assignment, todayISO);
+}
+
+/**
+ * Kiểm tra và chuẩn hóa `classId` / `materialId` cho route tài liệu chung
+ * (fail-closed, đồng bộ 1:1 với `normalizeSafeClassMaterialEntityId` ở `apps/web`).
+ */
+export function parseSafeClassMaterialEntityId(raw: unknown): string | null {
+	if (typeof raw !== "string" || HAS_CONTROL_OR_BIDI_RE.test(raw)) {
+		return null;
+	}
+	const trimmed = raw.trim();
+	if (
+		!trimmed ||
+		trimmed.length > CLASS_MATERIAL_ENTITY_ID_MAX_LEN ||
+		/\s/.test(trimmed) ||
+		trimmed.startsWith(".") ||
+		trimmed.includes("..") ||
+		trimmed.includes("/") ||
+		trimmed.includes("\\") ||
+		trimmed.includes("?") ||
+		trimmed.includes("#")
+	) {
+		return null;
+	}
+	return trimmed;
 }

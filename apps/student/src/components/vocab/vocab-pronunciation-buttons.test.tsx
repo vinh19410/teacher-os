@@ -43,19 +43,31 @@ describe("VocabPronunciationButtons", () => {
 		return { ...utils, audio };
 	}
 
-	it("renders normal + slow buttons with no controls attribute anywhere and preload='auto'", () => {
+	it("renders normal + slow buttons with no controls attribute, preload='auto', data-audio-source='file', and solid active classes", () => {
 		const { container, audio } = renderButtons();
-		expect(screen.getByTestId("vocab-test-normal").textContent).toContain(
-			"Nghe",
+		const group = screen.getByTestId("vocab-test");
+		const normalBtn = screen.getByTestId("vocab-test-normal");
+		const slowBtn = screen.getByTestId("vocab-test-slow");
+		expect(group.getAttribute("data-audio-source")).toBe("file");
+		expect(normalBtn.textContent).toContain("Nghe");
+		expect(slowBtn.textContent).toContain("Nghe chậm");
+		expect(normalBtn.className).toContain("aria-pressed:bg-primary");
+		expect(normalBtn.className).toContain(
+			"aria-pressed:text-primary-foreground",
 		);
-		expect(screen.getByTestId("vocab-test-slow").textContent).toContain(
-			"Nghe chậm",
+		expect(normalBtn.className).toContain("dark:aria-pressed:bg-primary");
+		expect(normalBtn.className).toContain(
+			"dark:aria-pressed:text-primary-foreground",
+		);
+		expect(slowBtn.className).toContain("aria-pressed:bg-primary");
+		expect(slowBtn.className).toContain("aria-pressed:text-primary-foreground");
+		expect(slowBtn.className).toContain("dark:aria-pressed:bg-primary");
+		expect(slowBtn.className).toContain(
+			"dark:aria-pressed:text-primary-foreground",
 		);
 		expect(container.querySelector("[controls]")).toBeNull();
 		expect(audio.preload).toBe("auto");
-		expect(
-			screen.getByTestId("vocab-test-normal").getAttribute("aria-pressed"),
-		).toBe("false");
+		expect(normalBtn.getAttribute("aria-pressed")).toBe("false");
 	});
 
 	it("click Nghe plays at rate 1 and marks the normal button active", () => {
@@ -296,7 +308,7 @@ describe("VocabWordAudioControl (#1149 Web Speech API fallback & compact mode)",
 		expect(container.firstChild).toBeNull();
 	});
 
-	it("falls back to Web Speech API at 1x and 0.6x when hasAudio is false and cancels on unmount", () => {
+	it("falls back to Web Speech API at 1x and 0.6x when hasAudio is false without fallback hint", () => {
 		const speak = vi.fn();
 		const cancel = vi.fn();
 		Object.defineProperty(window, "speechSynthesis", {
@@ -326,6 +338,11 @@ describe("VocabWordAudioControl (#1149 Web Speech API fallback & compact mode)",
 			/>,
 		);
 
+		expect(
+			screen.getByTestId("vocab-ctrl").getAttribute("data-audio-source"),
+		).toBe("tts");
+		expect(screen.queryByTestId("vocab-ctrl-fallback-hint")).toBeNull();
+
 		fireEvent.click(screen.getByTestId("vocab-ctrl-slow"));
 		expect(speak).toHaveBeenCalledTimes(1);
 		const slowUtterance = speak.mock.calls[0]?.[0] as FakeUtterance | undefined;
@@ -335,13 +352,124 @@ describe("VocabWordAudioControl (#1149 Web Speech API fallback & compact mode)",
 		expect(cancel).toHaveBeenCalled();
 	});
 
-	it("prefers real audio when hasAudio is true and does not prefetch in compact autoFetch=false mode", async () => {
+	it("renders min-h-11 loading placeholder without testIdPrefix until real audio resolves, and shows fallback hint on fetch error", async () => {
+		const speak = vi.fn();
+		const cancel = vi.fn();
+		Object.defineProperty(window, "speechSynthesis", {
+			configurable: true,
+			value: { speak, cancel, getVoices: () => [] },
+		});
+		class FakeUtterance {
+			text: string;
+			lang = "";
+			rate = 1;
+			constructor(text: string) {
+				this.text = text;
+			}
+		}
+		Object.defineProperty(window, "SpeechSynthesisUtterance", {
+			configurable: true,
+			value: FakeUtterance,
+		});
+
+		let resolveFirst: ((url: string) => void) | undefined;
+		let rejectSecond: ((err: unknown) => void) | undefined;
+		const fetchMock = vi.mocked(vocabRepo.fetchVocabAudioObjectUrl);
+		fetchMock.mockImplementationOnce(
+			() =>
+				new Promise<string>((resolve) => {
+					resolveFirst = resolve;
+				}),
+		);
+
+		const { rerender } = render(
+			<VocabWordAudioControl
+				wordId="w-load-1"
+				word="resilient"
+				lang="en"
+				hasAudio={true}
+				testIdPrefix="vocab-ctrl"
+			/>,
+		);
+
+		const loadingEl = screen.getByTestId("vocab-ctrl-loading");
+		expect(loadingEl.getAttribute("role")).toBe("status");
+		expect(loadingEl.className).toContain("min-h-11");
+		expect(screen.queryByTestId("vocab-ctrl")).toBeNull();
+
+		resolveFirst?.("blob:http://localhost/audio-ready");
+		await waitFor(() => {
+			expect(screen.getByTestId("vocab-ctrl")).toBeTruthy();
+		});
+		expect(
+			screen.getByTestId("vocab-ctrl").getAttribute("data-audio-source"),
+		).toBe("file");
+		expect(screen.queryByTestId("vocab-ctrl-loading")).toBeNull();
+		expect(screen.queryByTestId("vocab-ctrl-fallback-hint")).toBeNull();
+
+		fetchMock.mockImplementationOnce(
+			() =>
+				new Promise<string>((_resolve, reject) => {
+					rejectSecond = reject;
+				}),
+		);
+		rerender(
+			<VocabWordAudioControl
+				wordId="w-load-2"
+				word="habitat"
+				lang="en"
+				hasAudio={true}
+				testIdPrefix="vocab-ctrl"
+			/>,
+		);
+		expect(screen.getByTestId("vocab-ctrl-loading")).toBeTruthy();
+		rejectSecond?.(new Error("network down"));
+
+		await waitFor(() => {
+			expect(screen.getByTestId("vocab-ctrl-fallback-hint")).toBeTruthy();
+		});
+		expect(
+			screen.getByTestId("vocab-ctrl").getAttribute("data-audio-source"),
+		).toBe("tts");
+		expect(screen.getByTestId("vocab-ctrl-fallback-hint").textContent).toBe(
+			"Đang phát bằng giọng đọc dự phòng của trình duyệt",
+		);
+	});
+
+	it("prefers real audio when hasAudio is true, uses size-9 sm:size-8 in compact mode, and updates aria-label/source on load, play, and fallback", async () => {
 		vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
-		vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => {});
+		const pauseSpy = vi
+			.spyOn(HTMLMediaElement.prototype, "pause")
+			.mockImplementation(() => {});
+		const speak = vi.fn();
+		Object.defineProperty(window, "speechSynthesis", {
+			configurable: true,
+			value: { speak, cancel: vi.fn(), getVoices: () => [] },
+		});
+		class FakeUtterance {
+			text: string;
+			lang = "";
+			rate = 1;
+			constructor(text: string) {
+				this.text = text;
+			}
+		}
+		Object.defineProperty(window, "SpeechSynthesisUtterance", {
+			configurable: true,
+			value: FakeUtterance,
+		});
+
+		let resolveCompact: ((url: string) => void) | undefined;
 		const fetchMock = vi.mocked(vocabRepo.fetchVocabAudioObjectUrl);
 		fetchMock.mockClear();
+		fetchMock.mockImplementationOnce(
+			() =>
+				new Promise<string>((resolve) => {
+					resolveCompact = resolve;
+				}),
+		);
 
-		const { unmount } = render(
+		const { unmount, rerender } = render(
 			<VocabWordAudioControl
 				wordId="w-compact"
 				word="resilient"
@@ -354,13 +482,62 @@ describe("VocabWordAudioControl (#1149 Web Speech API fallback & compact mode)",
 		);
 		expect(fetchMock).not.toHaveBeenCalled();
 
-		fireEvent.click(screen.getByTestId("vocab-compact-compact"));
+		const compactBtn = screen.getByTestId(
+			"vocab-compact-compact",
+		) as HTMLButtonElement;
+		expect(compactBtn.className).toContain("size-9");
+		expect(compactBtn.className).toContain("sm:size-8");
+		expect(compactBtn.getAttribute("data-audio-source")).toBe("file");
+		expect(compactBtn.getAttribute("aria-label")).toBe(
+			"Nghe phát âm resilient",
+		);
+
+		fireEvent.click(compactBtn);
+		expect(compactBtn.getAttribute("aria-busy")).toBe("true");
+		expect(compactBtn.getAttribute("aria-label")).toBe(
+			"Đang tải phát âm resilient",
+		);
+		expect(compactBtn.disabled).toBe(true);
+
+		resolveCompact?.("blob:http://localhost/audio-compact-ok");
 		await waitFor(() => {
 			expect(fetchMock).toHaveBeenCalledWith(
 				"w-compact",
 				expect.any(AbortSignal),
 			);
+			expect(compactBtn.getAttribute("aria-pressed")).toBe("true");
 		});
+		expect(compactBtn.getAttribute("aria-label")).toBe(
+			"Dừng phát âm resilient",
+		);
+
+		// Toggle stop on second click
+		fireEvent.click(compactBtn);
+		expect(pauseSpy).toHaveBeenCalled();
+		expect(compactBtn.getAttribute("aria-pressed")).toBe("false");
+
+		// Fetch failure on compact switches data-audio-source to "tts"
+		fetchMock.mockRejectedValueOnce(new Error("502"));
+		rerender(
+			<VocabWordAudioControl
+				wordId="w-compact-fail"
+				word="habitat"
+				lang="en"
+				hasAudio={true}
+				variant="compact"
+				autoFetch={false}
+				testIdPrefix="vocab-compact"
+			/>,
+		);
+		fireEvent.click(screen.getByTestId("vocab-compact-compact"));
+		await waitFor(() => {
+			expect(speak).toHaveBeenCalledTimes(1);
+		});
+		expect(
+			screen
+				.getByTestId("vocab-compact-compact")
+				.getAttribute("data-audio-source"),
+		).toBe("tts");
 		unmount();
 	});
 

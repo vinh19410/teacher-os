@@ -66,6 +66,7 @@ export function mapLessons(snapshot: KernelSnapshot): Lesson[] {
 		lessons.push({
 			id: row.id,
 			classId: row.classId,
+			enrollmentId: row.enrollmentId,
 			sid,
 			day: row.day,
 			time: row.time,

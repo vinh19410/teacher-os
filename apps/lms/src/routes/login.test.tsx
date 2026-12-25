@@ -578,4 +578,59 @@ describe("Unified /login route", () => {
 			"teacher",
 		);
 	});
+
+	it("preserves class material deep-link returnUrl for student and denies teacher with wrong-role notice", async () => {
+		const deepLink = "/student/classes/c-1/materials/m-1";
+		authMock.signInEmail.mockResolvedValue({
+			data: { user: { id: "u-stu-deep", role: "student" } },
+			error: null,
+		});
+		authMock.getSession.mockResolvedValue({
+			data: { user: { id: "u-stu-deep", role: "student" } },
+			error: null,
+		});
+		routerState.search = { returnUrl: deepLink };
+
+		const { unmount } = render(<LoginPage />);
+		fireEvent.change(requireElement("#signin-email"), {
+			target: { value: "student@example.com" },
+		});
+		fireEvent.change(requireElement("#signin-password"), {
+			target: { value: "Password123!" },
+		});
+		fireEvent.submit(requireElement("#panel-signin"));
+
+		await waitFor(() => {
+			expect(navMock.redirectAssign).toHaveBeenCalledWith(deepLink);
+		});
+		unmount();
+
+		navMock.redirectAssign.mockReset();
+		sessionStorage.clear();
+		authMock.signInEmail.mockResolvedValue({
+			data: { user: { id: "u-tch-deep", role: "teacher" } },
+			error: null,
+		});
+		authMock.getSession.mockResolvedValue({
+			data: { user: { id: "u-tch-deep", role: "teacher" } },
+			error: null,
+		});
+		routerState.search = { returnUrl: deepLink };
+
+		render(<LoginPage />);
+		fireEvent.change(requireElement("#signin-email"), {
+			target: { value: "teacher@example.com" },
+		});
+		fireEvent.change(requireElement("#signin-password"), {
+			target: { value: "Password123!" },
+		});
+		fireEvent.submit(requireElement("#panel-signin"));
+
+		await waitFor(() => {
+			expect(navMock.redirectAssign).toHaveBeenCalledWith("/teacher");
+		});
+		expect(sessionStorage.getItem(WRONG_ROLE_NOTICE_STORAGE_KEY)).toBe(
+			"student",
+		);
+	});
 });

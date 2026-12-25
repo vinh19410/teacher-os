@@ -73,6 +73,7 @@ export const KIND: Record<string, AnswerKind> = {
 	match: "letter",
 	gap: "text",
 	transform: "text",
+	classify: "letter",
 };
 
 /**
@@ -98,6 +99,8 @@ export const TYPE_HINTS: Record<string, string> = {
 		"Nối mỗi phát biểu với đúng tên trong Ngân hàng lựa chọn bên dưới.",
 	matching: "Nối mỗi mục với đúng lựa chọn trong Ngân hàng lựa chọn bên dưới.",
 	fill_blank: "Điền vào chỗ trống. KHÔNG QUÁ BA TỪ VÀ/HOẶC SỐ · lấy từ bài đọc",
+	classify:
+		"Nghe (nếu có audio) và kéo thả hoặc chọn từng từ đặt vào đúng cột phân loại.",
 };
 
 /**
@@ -204,6 +207,7 @@ export const SKILLS: SkillPreset[] = [
 					{ id: "note", label: "Note completion" },
 					{ id: "shortans", label: "Short-answer questions" },
 					{ id: "diagram", label: "Diagram label completion" },
+					{ id: "classify", label: "Phân loại cột" },
 				],
 			},
 			{
@@ -218,6 +222,7 @@ export const SKILLS: SkillPreset[] = [
 					{ id: "summary", label: "Summary completion" },
 					{ id: "sentend", label: "Matching sentence endings" },
 					{ id: "tablecomp", label: "Table completion" },
+					{ id: "classify", label: "Phân loại cột" },
 				],
 			},
 			{
@@ -231,6 +236,7 @@ export const SKILLS: SkillPreset[] = [
 					{ id: "mcq", label: "Trắc nghiệm" },
 					{ id: "features", label: "Matching features" },
 					{ id: "flowchart", label: "Flow-chart completion" },
+					{ id: "classify", label: "Phân loại cột" },
 				],
 			},
 		],
@@ -252,6 +258,7 @@ export const SKILLS: SkillPreset[] = [
 				types: [
 					{ id: "form", label: "Form completion" },
 					{ id: "mcq1", label: "Trắc nghiệm" },
+					{ id: "classify", label: "Phân loại cột" },
 				],
 			},
 			{
@@ -263,6 +270,7 @@ export const SKILLS: SkillPreset[] = [
 				types: [
 					{ id: "map", label: "Map labelling" },
 					{ id: "match2", label: "Matching" },
+					{ id: "classify", label: "Phân loại cột" },
 				],
 			},
 			{
@@ -274,6 +282,7 @@ export const SKILLS: SkillPreset[] = [
 				types: [
 					{ id: "mcq3", label: "Trắc nghiệm" },
 					{ id: "flow", label: "Flow-chart" },
+					{ id: "classify", label: "Phân loại cột" },
 				],
 			},
 			{
@@ -285,6 +294,7 @@ export const SKILLS: SkillPreset[] = [
 				types: [
 					{ id: "notes", label: "Note completion" },
 					{ id: "sent4", label: "Sentence completion" },
+					{ id: "classify", label: "Phân loại cột" },
 				],
 			},
 		],
@@ -348,6 +358,7 @@ export const SKILLS: SkillPreset[] = [
 					{ id: "mcq", label: "Trắc nghiệm" },
 					{ id: "gap", label: "Gap-fill" },
 					{ id: "transform", label: "Sentence transformation" },
+					{ id: "classify", label: "Phân loại cột" },
 				],
 			},
 		],
@@ -370,6 +381,7 @@ export const SKILLS: SkillPreset[] = [
 					{ id: "mcq", label: "Trắc nghiệm" },
 					{ id: "match", label: "Matching" },
 					{ id: "gap", label: "Gap-fill" },
+					{ id: "classify", label: "Phân loại cột" },
 				],
 			},
 		],

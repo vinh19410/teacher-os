@@ -8,6 +8,7 @@ import type {
 	ClassAssignmentTargetScope,
 	ClassStatus,
 	ClassType,
+	DuplicateSyllabusInput,
 	InvoicePaymentCreate,
 	StudentCreateInput,
 	SyllabusModuleContent,
@@ -136,6 +137,15 @@ export type KernelAction =
 			assignmentId: string;
 	  }
 	| {
+			/** Điều chỉnh hạn nộp (ngày/giờ VN) cho lượt giao bài tập thường. */
+			type: "update-class-assignment-deadline";
+			classId: string;
+			assignmentId: string;
+			due: string;
+			dueTime?: string;
+			notifyStudents?: boolean;
+	  }
+	| {
 			/** Weekly parent report (#173): "sent" requires content server-side;
 			 * drafts persist as-is with an empty `sent` stamp. */
 			type: "create-report";
@@ -239,10 +249,20 @@ export type KernelAction =
 			overwriteHash?: string;
 	  }
 	| {
-			/** Sync the class's curriculum copy from its linked source template or a replacement template (issue #700). */
+			/** Sync the class's curriculum copy from its linked source template or a replacement template (issue #700), with optional atomic session sync. */
 			type: "sync-curriculum";
 			classId: string;
 			templateId?: string;
+			syncSessions?: boolean;
+			markPastCompleted?: boolean;
+			syncHash?: string;
+	  }
+	| {
+			/** Sync actual class sessions, package totals, and syllabus progress to the class's current curriculum copy (Flow 1). */
+			type: "sync-class-sessions";
+			classId: string;
+			markPastCompleted: boolean;
+			syncHash: string;
 	  }
 	| {
 			/** Delete the class's imported curriculum copy and null the pointer. */
@@ -255,6 +275,12 @@ export type KernelAction =
 			 * không thể chọn template này nữa. */
 			type: "delete-syllabus";
 			syllabusId: string;
+	  }
+	| {
+			/** Nhân bản một syllabus template thành template độc lập mới (Gap-3). */
+			type: "duplicate-syllabus";
+			syllabusId: string;
+			payload: DuplicateSyllabusInput;
 	  }
 	| {
 			type: "add-module";

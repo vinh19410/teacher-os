@@ -4,7 +4,10 @@ import {
 	classTypeUsesBand,
 } from "@teacher-os/api/contracts";
 import { parseSchedule } from "@teacher-os/api/format-schedule";
-import { parseSpeakingGuidance } from "@teacher-os/api/lib/speaking-word-bank";
+import {
+	extractInlineWordBank,
+	parseSpeakingGuidance,
+} from "@teacher-os/api/lib/speaking-word-bank";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
 import { parseStartDateStrict } from "@teacher-os/api/skeleton";
 import {
@@ -18,7 +21,10 @@ import { ClozeStemText } from "@teacher-os/ui/components/assignments/cloze-stem"
 import { OptionBankList } from "@teacher-os/ui/components/assignments/option-bank-list";
 import { PinOverlay } from "@teacher-os/ui/components/assignments/pin-overlay";
 import { RichTextBody } from "@teacher-os/ui/components/assignments/rich-text-body";
-import { SpeakingWordBankCard } from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
+import {
+	SpeakingWordBankCard,
+	WordBankCard,
+} from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
 import { ReadingIllustrationFigure } from "@teacher-os/ui/components/quiz/reading-illustration-figure";
 import {
 	resolveAssignmentImageSrc,
@@ -58,13 +64,14 @@ import { Modal } from "@/components/ui/modal";
 import { Tag } from "@/components/ui/tag";
 import {
 	type DuePresetId,
-	defaultDueChoice,
+	defaultDueForSession,
 	dueChoiceForPreset,
 	nextSessionDue,
 } from "@/lib/assignment-due-presets";
 import { cn } from "@/lib/cn";
 import { useData } from "@/lib/data-store";
 import type { AssignmentPrompt, ClassGroup, Student } from "@/lib/mock-data";
+import { assignmentPromptAudioUrl } from "@/lib/repos/assignment-audio";
 import { useKernelFormSubmit } from "@/lib/use-kernel-form-submit";
 
 const MAX_STUDENTS_PER_ASSIGN = 100;
@@ -169,20 +176,23 @@ export function AssignClassPromptModal({
 	const [searchQuery, setSearchQuery] = useState("");
 	const [skillFilter, setSkillFilter] = useState<"all" | SkillId>("all");
 	const [previewExpanded, setPreviewExpanded] = useState(false);
-	const [duePreset, setDuePreset] = useState<DuePresetId | null>("today");
-	const [due, setDue] = useState<string>(() => defaultDueChoice(todayVN).date);
-	const [dueTime, setDueTime] = useState<string>(
-		() => defaultDueChoice(todayVN).time,
+	const safeDefaultSessionDate =
+		defaultSessionDate && sessions.some((s) => s.dateISO === defaultSessionDate)
+			? defaultSessionDate
+			: "";
+	const [initialDue] = useState(() =>
+		defaultDueForSession(safeDefaultSessionDate, todayVN),
 	);
+	const [duePreset, setDuePreset] = useState<DuePresetId | null>(
+		initialDue.preset,
+	);
+	const [due, setDue] = useState<string>(initialDue.date);
+	const [dueTime, setDueTime] = useState<string>(initialDue.time);
 	const [dueDateInvalid, setDueDateInvalid] = useState(false);
 	const [dueTimeInvalid, setDueTimeInvalid] = useState(false);
 	const [dueTouched, setDueTouched] = useState(false);
 	const [dueTimeTouched, setDueTimeTouched] = useState(false);
 	const [formResetKey, setFormResetKey] = useState(0);
-	const safeDefaultSessionDate =
-		defaultSessionDate && sessions.some((s) => s.dateISO === defaultSessionDate)
-			? defaultSessionDate
-			: "";
 	const [selectedSessionDate, setSelectedSessionDate] = useState<string>(
 		() => safeDefaultSessionDate,
 	);
@@ -215,9 +225,13 @@ export function AssignClassPromptModal({
 			setSearchQuery("");
 			setSkillFilter("all");
 			setPreviewExpanded(false);
-			setDuePreset("today");
-			setDue(defaultDueChoice(freshTodayVN).date);
-			setDueTime(defaultDueChoice(freshTodayVN).time);
+			const freshDue = defaultDueForSession(
+				safeDefaultSessionDate,
+				freshTodayVN,
+			);
+			setDuePreset(freshDue.preset);
+			setDue(freshDue.date);
+			setDueTime(freshDue.time);
 			setDueDateInvalid(false);
 			setDueTimeInvalid(false);
 			setDueTouched(false);
@@ -571,6 +585,25 @@ export function AssignClassPromptModal({
 		setDuePreset(null);
 		setValidationNowMs(Date.now());
 		setDue(nextIso);
+	}
+
+	function handleSessionChange(nextSessionDate: string) {
+		if (!submit.submitBlocked && submit.error) submit.reset();
+		setSelectedSessionDate(nextSessionDate);
+		// Hạn giáo viên đã tự chọn (hoặc đang nhập dở) thì giữ nguyên.
+		if (dueTouched || dueTimeTouched || dueDateInvalid || dueTimeInvalid) {
+			return;
+		}
+		const freshNowMs = Date.now();
+		const nextDue = defaultDueForSession(
+			nextSessionDate,
+			vietnamTodayISO(new Date(freshNowMs)),
+		);
+		setValidationNowMs(freshNowMs);
+		setDuePreset(nextDue.preset);
+		setDue(nextDue.date);
+		setDueTime(nextDue.time);
+		setFormResetKey((k) => k + 1);
 	}
 
 	function applyDuePreset(preset: DuePresetId) {
@@ -1198,10 +1231,7 @@ export function AssignClassPromptModal({
 							<select
 								id="assignment-session-select"
 								value={effectiveSessionDate}
-								onChange={(e) => {
-									if (!submit.submitBlocked && submit.error) submit.reset();
-									setSelectedSessionDate(e.target.value);
-								}}
+								onChange={(e) => handleSessionChange(e.target.value)}
 								className={cn(inputCls, "bg-background")}
 							>
 								<option value="">
@@ -1430,6 +1460,24 @@ function SelectedPromptPreviewContent({
 	const type = selectedTypeOf(skillId, partId, typeId);
 	const isAuto = isAutoSkill(skillId);
 	const isSpeakingPart2 = skillId === "speaking" && partId === "part2";
+	const introWordBank = isAuto
+		? extractInlineWordBank(prompt.intro ?? "")
+		: null;
+	const visibleIntro = introWordBank
+		? introWordBank.visibleText
+		: (prompt.intro ?? "");
+	const passageWordBank =
+		skillId === "grammar" || skillId === "vocabulary"
+			? extractInlineWordBank(prompt.passage ?? "")
+			: null;
+	const visiblePassage = passageWordBank
+		? passageWordBank.visibleText
+		: (prompt.passage ?? "");
+	const writingPromptWordBank =
+		skillId === "writing" ? extractInlineWordBank(prompt.prompt) : null;
+	const visibleWritingPrompt = writingPromptWordBank
+		? writingPromptWordBank.visibleText
+		: prompt.prompt;
 	const speakingGuidance =
 		skillId === "speaking"
 			? parseSpeakingGuidance({
@@ -1467,23 +1515,44 @@ function SelectedPromptPreviewContent({
 			(skillId === "listening" && typeId === "map"));
 	const showPinOverlay =
 		hasValidImage && hasPins && isImageBased(skillId, typeId);
+	const hasRealAudio = Boolean(prompt.hasAudio || prompt.audioUrl?.trim());
 
 	return (
 		<>
-			{skillId === "listening" && (
-				<p className="rounded-md bg-muted p-2.5 text-xs">
-					🔊{" "}
-					{prompt.audioName?.trim() ||
-						(prompt.audioUrl?.trim()
-							? "Đã đính file nghe"
-							: "Chưa đính file nghe")}
-				</p>
-			)}
+			{skillId === "listening" &&
+				(hasRealAudio && prompt.id ? (
+					<div className="flex flex-col gap-2 rounded-md bg-muted p-2.5 text-xs">
+						<span>🔊 {prompt.audioName?.trim() || "Đã đính file nghe"}</span>
+						{/* biome-ignore lint/a11y/useMediaCaption: Listening audio preview has no caption track */}
+						<audio
+							controls
+							preload="metadata"
+							src={assignmentPromptAudioUrl(prompt.id)}
+							aria-label="Bài nghe"
+							className="w-full"
+						/>
+					</div>
+				) : prompt.audioName?.trim() ? (
+					<p
+						role="alert"
+						className="rounded-md border border-warn/40 bg-warn-soft p-2.5 text-foreground text-xs"
+					>
+						🔊 {prompt.audioName.trim()} — File nghe chưa có trên hệ thống.
+					</p>
+				) : (
+					<p className="rounded-md bg-muted p-2.5 text-xs">
+						🔊 Chưa đính file nghe
+					</p>
+				))}
 
 			{(skillId === "reading" ||
 				skillId === "grammar" ||
 				skillId === "vocabulary") &&
-				(readingIllustrationUrl || !isEmptyRichText(prompt.passage ?? "")) && (
+				(readingIllustrationUrl ||
+					!isEmptyRichText(
+						skillId === "reading" ? (prompt.passage ?? "") : visiblePassage,
+					) ||
+					(passageWordBank?.chunks.length ?? 0) > 0) && (
 					<>
 						{readingIllustrationUrl && (
 							<ReadingIllustrationFigure
@@ -1492,10 +1561,23 @@ function SelectedPromptPreviewContent({
 								className="mt-2"
 							/>
 						)}
-						{!isEmptyRichText(prompt.passage ?? "") && (
+						{!isEmptyRichText(
+							skillId === "reading" ? (prompt.passage ?? "") : visiblePassage,
+						) && (
 							<RichTextBody
-								text={prompt.passage ?? ""}
+								text={
+									skillId === "reading"
+										? (prompt.passage ?? "")
+										: visiblePassage
+								}
 								className="mt-2 text-foreground text-sm leading-[1.55]"
+							/>
+						)}
+						{passageWordBank && passageWordBank.chunks.length > 0 && (
+							<WordBankCard
+								chunks={passageWordBank.chunks}
+								subtitle={passageWordBank.subtitle || undefined}
+								className="mt-2"
 							/>
 						)}
 					</>
@@ -1532,10 +1614,16 @@ function SelectedPromptPreviewContent({
 						{questions.length} câu hỏi
 						{type ? ` · ${type.label}` : ""}
 					</p>
-					{!isEmptyRichText(prompt.intro ?? "") && (
+					{!isEmptyRichText(visibleIntro) && (
 						<RichTextBody
-							text={prompt.intro ?? ""}
+							text={visibleIntro}
 							className="text-muted-foreground text-xs"
+						/>
+					)}
+					{introWordBank && introWordBank.chunks.length > 0 && (
+						<WordBankCard
+							chunks={introWordBank.chunks}
+							subtitle={introWordBank.subtitle || undefined}
 						/>
 					)}
 					{bankable && (
@@ -1614,12 +1702,27 @@ function SelectedPromptPreviewContent({
 				</div>
 			)}
 
-			{!isAuto && !isSpeakingPart2 && !isEmptyRichText(prompt.prompt) && (
-				<RichTextBody
-					text={prompt.prompt}
-					legacyWhitespace="pre-wrap"
-					className="mt-2 text-foreground text-sm leading-[1.55]"
-				/>
+			{!isAuto && !isSpeakingPart2 && (
+				<>
+					{!isEmptyRichText(
+						skillId === "writing" ? visibleWritingPrompt : prompt.prompt,
+					) && (
+						<RichTextBody
+							text={
+								skillId === "writing" ? visibleWritingPrompt : prompt.prompt
+							}
+							legacyWhitespace="pre-wrap"
+							className="mt-2 text-foreground text-sm leading-[1.55]"
+						/>
+					)}
+					{writingPromptWordBank && writingPromptWordBank.chunks.length > 0 && (
+						<WordBankCard
+							chunks={writingPromptWordBank.chunks}
+							subtitle={writingPromptWordBank.subtitle || undefined}
+							className="mt-2"
+						/>
+					)}
+				</>
 			)}
 
 			{prompt.writing != null && (

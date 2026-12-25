@@ -1,9 +1,9 @@
 import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { describe, expect, test, vi } from "vitest";
 import { createAuth } from "./index";
 import type { Mailer } from "./mail/mailer";
@@ -17,7 +17,7 @@ const TEST_ORIGIN = "http://localhost:3000";
 async function setupTestAuth(mailer: Mailer) {
 	const client = createClient({ url: "file::memory:" });
 	const libsql = drizzle(client, { schema });
-	await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 
 	return createAuth({
 		db: libsql,
@@ -145,7 +145,7 @@ describe("auth email verification wiring", () => {
 	test("student Email+Password sign-up creates no student row while unverified, and auto-provisions into teacher's active org on verify-email (#716)", async () => {
 		const client = createClient({ url: "file::memory:" });
 		const libsql = drizzle(client, { schema });
-		await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 
 		const apiOrigin = "http://api.test";
 		const teacherOrigin = "http://teacher.test";
@@ -258,7 +258,7 @@ describe("auth email verification wiring", () => {
 	test("all Email OTP endpoints are disabled (return 404 across student, teacher, and no-origin requests)", async () => {
 		const client = createClient({ url: "file::memory:" });
 		const libsql = drizzle(client, { schema });
-		await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 
 		const apiOrigin = "http://api.test";
 		const teacherOrigin = "http://teacher.test";

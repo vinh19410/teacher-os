@@ -7,9 +7,9 @@ import {
 	user as authUser,
 } from "@teacher-os/db/schema/auth";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { describe, expect, test } from "vitest";
 import { buildApp, type Db } from "./app";
 import { flattenSyllabusLessons } from "./lib/syllabus-curriculum";
@@ -33,7 +33,7 @@ async function setupTestApp() {
 	const client = createClient({ url: "file::memory:" });
 	await client.execute("PRAGMA foreign_keys = ON");
 	const libsql = drizzle(client, { schema });
-	await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 	const db = libsql as unknown as Db;
 
 	async function getSessionUser(headers: Headers) {
@@ -1149,12 +1149,19 @@ describe("POST /api/classes/:id/curriculum/sync (#700)", () => {
 			},
 		);
 
+		const isWriteBatch = (stmts: readonly unknown[]) =>
+			stmts.some((stmt) => {
+				const sqlText =
+					(stmt as { toSQL?: () => { sql: string } })?.toSQL?.().sql ?? "";
+				return !/^\s*select\b/i.test(sqlText);
+			});
+
 		const origBatch = t.db.batch.bind(t.db);
 		let raced = false;
 		(t.db as unknown as { batch: Db["batch"] }).batch = ((
 			stmts: Parameters<Db["batch"]>[0],
 		) => {
-			if (!raced) {
+			if (!raced && isWriteBatch(stmts)) {
 				raced = true;
 				return t.db
 					.insert(schema.classSession)

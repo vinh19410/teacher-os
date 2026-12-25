@@ -150,9 +150,15 @@ vi.mock("@/lib/repos/quiz", () => ({
 	patchQuizEssay: (...args: unknown[]) => patchEssayMock(...args),
 	submitQuizAttempt: (...args: unknown[]) => submitMock(...args),
 	deleteQuizMedia: (...args: unknown[]) => deleteQuizMediaMock(...args),
+	deleteQuizMediaItem: (...args: unknown[]) => deleteQuizMediaMock(...args),
 	uploadQuizMedia: vi.fn(),
+	uploadQuizMediaItem: vi.fn(),
 	setQuizDetailMedia: vi.fn(),
-	quizDetailQueryOptions: vi.fn(),
+	appendQuizDetailMediaItem: vi.fn(),
+	removeQuizDetailMediaItem: vi.fn(),
+	quizDetailQueryOptions: (s: unknown) => ({
+		queryKey: ["quiz-detail", s],
+	}),
 }));
 
 import { AttemptReviewError } from "@/components/quiz/attempt-review-error";
@@ -545,7 +551,7 @@ describe("QuizTakeView — hybrid MCQ + Writing dual-store runtime (#574)", () =
 		);
 		expect(
 			screen.getByText(
-				"Bài nói · Part 2 · nộp 1 file audio/video (tối đa 50 MB)",
+				"Bài nói · Part 2 · nộp tối đa 10 file âm thanh (≤ 50 MB/file) hoặc video (≤ 200 MB/file)",
 				{ exact: true },
 			),
 		).toBeTruthy();
@@ -1370,6 +1376,15 @@ describe("QuizTakeView — submitDisabledReason & QuizResumeDialog explanation",
 				...base,
 				isSpeaking: true,
 				hasMedia: false,
+				mediaUploading: true,
+				mediaExtracting: true,
+			}),
+		).toBe("Đang tách âm thanh từ video — vui lòng chờ hoàn tất.");
+		expect(
+			resolveSubmitDisabledReason({
+				...base,
+				isSpeaking: true,
+				hasMedia: false,
 				mediaUploading: false,
 			}),
 		).toBe("Bạn cần tải file bài nói lên trước khi nộp bài.");
@@ -1994,6 +2009,35 @@ describe("QuizTakeView — submit confirmation dialog (#981)", () => {
 			description:
 				"File bài nói đã tải lên sẽ được gửi đi. Sau khi nộp, bạn không thể thay đổi bài nói. Bạn có muốn nộp bài không?",
 			tone: "default",
+		});
+
+		expect(
+			resolveSubmitDialogCopy({
+				...base,
+				totalQuestions: 0,
+				isSpeaking: true,
+				mediaCount: 3,
+			}),
+		).toEqual({
+			title: "Xác nhận nộp bài",
+			description:
+				"3 file bài nói đã tải lên sẽ được gửi đi. Sau khi nộp, bạn không thể thay đổi bài nói. Bạn có muốn nộp bài không?",
+			tone: "default",
+		});
+
+		expect(
+			resolveSubmitDialogCopy({
+				...base,
+				totalQuestions: 0,
+				isSpeaking: true,
+				mediaCount: 2,
+				failedUploadCount: 1,
+			}),
+		).toEqual({
+			title: "Một số file chưa được tải lên",
+			description:
+				"Hiện có 2 file bài nói đã tải lên thành công và 1 file bị lỗi sẽ không được gửi đi. Sau khi nộp, bạn không thể thay đổi bài nói. Bạn có muốn nộp bài ngay không?",
+			tone: "danger",
 		});
 
 		expect(
@@ -2702,5 +2746,62 @@ describe("QuizTakeView — submit confirmation dialog (#981)", () => {
 				"/student/learn/quizzes/attempt/att-ret-2",
 			);
 		});
+	});
+
+	it("renders classify board with widened 960px main container and deterministic shuffleSeed", () => {
+		mockDetail = {
+			...mockDetail,
+			assignmentId: "a-cls-1",
+			skill: "listening",
+			part: "s1",
+			type: "classify",
+			band: "6.5",
+			intro: "<p>Sort words by vowel sound</p>",
+			prompt: "",
+			passage: "",
+			cueTopic: "",
+			cuePoints: "",
+			audioName: "",
+			hasAudio: false,
+			imageUrl: "",
+			optionBank: ["/eɪ/\tplace", "/ɒ/\thot"],
+			questions: [
+				{ stem: "say", opts: null, type: "classify", pin: null },
+				{ stem: "top", opts: null, type: "classify", pin: null },
+			],
+			attempt: {
+				id: "att-cls-1",
+				status: "in_progress",
+				startedAt: "2026-12-01T00:00:00.000Z",
+				answers: {},
+				media: null,
+			},
+		};
+		const qc = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		const { container } = render(
+			<QueryClientProvider client={qc}>
+				<QuizTakeView
+					source={{ kind: "assignment", id: "a-cls-1" }}
+					serverAnswers={{}}
+				/>
+			</QueryClientProvider>,
+		);
+
+		const main = container.querySelector("main");
+		expect(main?.className).toContain("max-w-[960px]");
+		expect(screen.getByTestId("classify-board")).toBeTruthy();
+		expect(screen.getByTestId("classify-col-header-A").textContent).toBe(
+			"/eɪ/",
+		);
+		expect(screen.getByTestId("classify-col-example-A").textContent).toContain(
+			"place",
+		);
+		expect(screen.getByTestId("classify-col-example-A").textContent).toContain(
+			"Ví dụ",
+		);
+		expect(screen.getByTestId("classify-col-header-B").textContent).toBe("/ɒ/");
+		expect(container.textContent).not.toContain("\t");
 	});
 });

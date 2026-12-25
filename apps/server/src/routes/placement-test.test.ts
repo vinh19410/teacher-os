@@ -7,9 +7,9 @@ import type {
 	PlacementTeacherStateResponse,
 } from "@teacher-os/api/placement-test-contracts";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeEach, describe, expect, test } from "vitest";
 import {
 	buildApp,
@@ -199,7 +199,7 @@ describe("placement-test teacher routes (#515 phase 2)", () => {
 	beforeEach(async () => {
 		const client = createClient({ url: "file::memory:" });
 		const raw = drizzle(client, { schema });
-		await migrate(raw, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(raw, { migrationsFolder: MIGRATIONS_DIR });
 		db = raw as unknown as Db;
 		memoryStore = createMemoryMediaStore();
 		bgTasks = [];

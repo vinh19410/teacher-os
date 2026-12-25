@@ -1,4 +1,5 @@
 import { EXCUSED_SHIFT_QUOTA } from "@teacher-os/api/contracts";
+import { canManageZoomMeetings } from "@teacher-os/auth/role";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { AttendanceStatusPicker } from "@/components/attendance/attendance-status-picker";
@@ -190,6 +191,7 @@ export function ClassSessionModal({
 									)
 								: undefined
 						}
+						canResetZoom={canManageZoomMeetings(data?.viewer?.role)}
 						onRefreshed={() => refresh?.() ?? Promise.resolve(true)}
 					/>
 				</div>

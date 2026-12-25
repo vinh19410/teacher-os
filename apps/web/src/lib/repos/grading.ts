@@ -10,15 +10,23 @@ import {
 	type EssayAnnotationPatch,
 	essayAnnotationSchema,
 	type GradingCommentSuggestInput,
+	type GradingFeedbackAudioDraftView,
 	type GradingQueueV2Response,
+	gradingFeedbackAudioDeleteResponseSchema,
+	gradingFeedbackAudioUploadResponseSchema,
 	gradingQueueV2ResponseSchema,
 	QUIZ_MEDIA_TYPES,
 	type QuizAttemptGrade,
 	type QuizGradeInput,
 	quizAttemptGradeSchema,
+	type SpeakingAnalysisPatchInput,
+	type SpeakingAnalysisTriggerInput,
+	type SpeakingTranscriptAnalysisView,
+	speakingTranscriptAnalysisViewSchema,
 	type TeacherAttemptReview,
 	teacherAttemptReviewSchema,
 } from "@teacher-os/api/contracts";
+import { isLibraryAudioMime } from "@teacher-os/api/lib/feedback-audio";
 import { normalizeMediaType } from "@teacher-os/api/lib/quiz-media";
 import { HttpError } from "@/lib/kernel-load-state";
 import { getApiBaseUrl } from "./api-base-url";
@@ -107,7 +115,7 @@ export async function fetchSubmission(
 	signal?: AbortSignal,
 ): Promise<TeacherAttemptReview> {
 	const res = await gradingFetch(
-		`/${encodeURIComponent(attemptId)}?v=2&includeRefs=1`,
+		`/${encodeURIComponent(attemptId)}?v=2&includeRefs=1&mediaV=2`,
 		{ signal },
 		"load submission",
 		baseUrl,
@@ -199,26 +207,43 @@ export async function suggestGradingComment(
 	return commentSuggestionResponseSchema.parse(await res.json());
 }
 
+function isAbortSignalLike(value: unknown): value is AbortSignal {
+	return typeof value === "object" && value !== null && "aborted" in value;
+}
+
 /**
- * Tải file bài nói của học viên thành blob URL cho player (#319). Same
- * nguồn với route học viên: Content-Type phải nằm trong allowlist và dựng
+ * Tải file bài nói của học viên thành blob URL cho player (#319, multi-upload).
+ * Same nguồn với route học viên: Content-Type phải nằm trong allowlist và dựng
  * Blob với đúng type đã kiểm — blob URL thuộc origin web nên không được
  * phép mang nội dung kiểu khác (HTML, SVG…).
  */
 export async function fetchSubmissionMediaObjectUrl(
 	attemptId: string,
-	signal?: AbortSignal,
-	baseUrl: string = getApiBaseUrl(),
+	signalOrOpts?:
+		| AbortSignal
+		| { mediaId?: string; signal?: AbortSignal; baseUrl?: string },
+	baseUrlArg?: string,
 ): Promise<string> {
-	const res = await fetch(
-		`${baseUrl}/api/grading/${encodeURIComponent(attemptId)}/media`,
-		{
-			method: "GET",
-			credentials: "include",
-			headers: { Accept: "*/*" },
-			signal,
-		},
-	);
+	const { mediaId, signal, baseUrl } = isAbortSignalLike(signalOrOpts)
+		? {
+				mediaId: undefined,
+				signal: signalOrOpts,
+				baseUrl: baseUrlArg ?? getApiBaseUrl(),
+			}
+		: {
+				mediaId: signalOrOpts?.mediaId,
+				signal: signalOrOpts?.signal,
+				baseUrl: signalOrOpts?.baseUrl ?? baseUrlArg ?? getApiBaseUrl(),
+			};
+	const path = mediaId
+		? `${baseUrl}/api/grading/${encodeURIComponent(attemptId)}/media/${encodeURIComponent(mediaId)}`
+		: `${baseUrl}/api/grading/${encodeURIComponent(attemptId)}/media`;
+	const res = await fetch(path, {
+		method: "GET",
+		credentials: "include",
+		headers: { Accept: "*/*" },
+		signal,
+	});
 	if (!res.ok) {
 		throw new HttpError(res.status, `Request failed with status ${res.status}`);
 	}
@@ -296,6 +321,44 @@ export async function deleteAnnotation(
 	);
 }
 
+/** POST /api/grading/:attemptId/speaking-analysis — tạo hoặc phân tích lại transcript & gợi ý Speaking. */
+export async function triggerSpeakingAnalysis(
+	attemptId: string,
+	input: SpeakingAnalysisTriggerInput = { mode: "reanalyze" },
+	baseUrl: string = getApiBaseUrl(),
+): Promise<SpeakingTranscriptAnalysisView> {
+	const res = await gradingFetch(
+		`/${encodeURIComponent(attemptId)}/speaking-analysis`,
+		{
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(input),
+		},
+		"trigger speaking analysis",
+		baseUrl,
+	);
+	return speakingTranscriptAnalysisViewSchema.parse(await res.json());
+}
+
+/** PATCH /api/grading/:attemptId/speaking-analysis — lưu chỉnh sửa lỗi ngữ pháp & gợi ý mở rộng ý. */
+export async function patchSpeakingAnalysis(
+	attemptId: string,
+	input: SpeakingAnalysisPatchInput,
+	baseUrl: string = getApiBaseUrl(),
+): Promise<SpeakingTranscriptAnalysisView> {
+	const res = await gradingFetch(
+		`/${encodeURIComponent(attemptId)}/speaking-analysis`,
+		{
+			method: "PATCH",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(input),
+		},
+		"patch speaking analysis",
+		baseUrl,
+	);
+	return speakingTranscriptAnalysisViewSchema.parse(await res.json());
+}
+
 export async function createDemoGradingSample(
 	baseUrl: string = getApiBaseUrl(),
 ): Promise<{ attemptId: string }> {
@@ -323,4 +386,75 @@ export async function deleteDemoGradingSample(
 		"delete demo grading sample",
 		baseUrl,
 	);
+}
+
+/** PUT /api/grading/:attemptId/feedback-audio — tải bản ghi âm nhận xét lên staging. */
+export async function uploadGradingFeedbackAudio(
+	attemptId: string,
+	input: { blob: Blob; contentType: string; durationSec: number },
+	opts?: { signal?: AbortSignal; baseUrl?: string },
+): Promise<GradingFeedbackAudioDraftView> {
+	const baseUrl = opts?.baseUrl ?? getApiBaseUrl();
+	const res = await gradingFetch(
+		`/${encodeURIComponent(attemptId)}/feedback-audio`,
+		{
+			method: "PUT",
+			headers: {
+				"Content-Type": input.contentType,
+				"X-Audio-Duration": String(Math.max(0, Math.round(input.durationSec))),
+			},
+			body: input.blob,
+			signal: opts?.signal,
+		},
+		"upload grading feedback audio",
+		baseUrl,
+	);
+	return gradingFeedbackAudioUploadResponseSchema.parse(await res.json()).draft;
+}
+
+/** DELETE /api/grading/:attemptId/feedback-audio — xoá nháp hoặc đánh dấu gỡ sau công bố. */
+export async function deleteGradingFeedbackAudio(
+	attemptId: string,
+	opts?: { scope?: "effective" | "draft"; baseUrl?: string },
+): Promise<GradingFeedbackAudioDraftView | null> {
+	const baseUrl = opts?.baseUrl ?? getApiBaseUrl();
+	const scope = opts?.scope ?? "effective";
+	const res = await gradingFetch(
+		`/${encodeURIComponent(attemptId)}/feedback-audio?scope=${encodeURIComponent(scope)}`,
+		{ method: "DELETE" },
+		"delete grading feedback audio",
+		baseUrl,
+	);
+	return gradingFeedbackAudioDeleteResponseSchema.parse(await res.json()).draft;
+}
+
+/** Tải file audio nhận xét của giáo viên thành blob URL (hỗ trợ draft/published/effective). */
+export async function fetchGradingFeedbackAudioObjectUrl(
+	attemptId: string,
+	opts?: {
+		source?: "effective" | "draft" | "published";
+		signal?: AbortSignal;
+		baseUrl?: string;
+	},
+): Promise<string> {
+	const baseUrl = opts?.baseUrl ?? getApiBaseUrl();
+	const source = opts?.source ?? "effective";
+	const res = await fetch(
+		`${baseUrl}/api/grading/${encodeURIComponent(attemptId)}/feedback-audio?source=${encodeURIComponent(source)}`,
+		{
+			method: "GET",
+			credentials: "include",
+			headers: { Accept: "*/*" },
+			signal: opts?.signal,
+		},
+	);
+	if (!res.ok) {
+		throw new HttpError(res.status, `Request failed with status ${res.status}`);
+	}
+	const type = normalizeMediaType(res.headers.get("Content-Type") ?? "");
+	if (!isLibraryAudioMime(type)) {
+		throw new HttpError(res.status, "Unexpected audio content type");
+	}
+	const blob = new Blob([await res.blob()], { type });
+	return URL.createObjectURL(blob);
 }

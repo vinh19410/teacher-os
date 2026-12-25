@@ -6,11 +6,13 @@ export interface SpeakingWordBankCardProps {
 	chunks: readonly string[];
 	title?: string;
 	subtitle?: string;
+	countUnit?: string;
+	testId?: string;
 	className?: string;
 }
 
 /**
- * Displays suggested Speaking chunks in distinct amber highlight chips so
+ * Displays suggested chunks or words in distinct amber highlight chips so
  * students can scan phrases immediately without confusing them with prose
  * instructions or teacher grading notes.
  */
@@ -18,16 +20,22 @@ export function SpeakingWordBankCard({
 	chunks,
 	title = "Chunks gợi ý",
 	subtitle,
+	countUnit = "cụm",
+	testId = "speaking-word-bank",
 	className,
 }: SpeakingWordBankCardProps) {
 	const headingId = useId();
 
 	if (chunks.length === 0) return null;
 
+	const showSubtitle =
+		Boolean(subtitle?.trim()) &&
+		subtitle?.trim().toLowerCase() !== title.trim().toLowerCase();
+
 	return (
 		<section
 			aria-labelledby={headingId}
-			data-testid="speaking-word-bank"
+			data-testid={testId}
 			className={cn(
 				"rounded-lg border border-reading-highlight-border bg-warn-soft p-3.5 sm:p-4",
 				className,
@@ -41,7 +49,7 @@ export function SpeakingWordBankCard({
 					>
 						{title}
 					</p>
-					{subtitle ? (
+					{showSubtitle ? (
 						<span className="text-muted-foreground text-xs dark:text-foreground/80">
 							{subtitle}
 						</span>
@@ -51,7 +59,7 @@ export function SpeakingWordBankCard({
 					aria-hidden="true"
 					className="text-muted-foreground text-xs tabular-nums dark:text-foreground/80"
 				>
-					{chunks.length} cụm
+					{chunks.length} {countUnit}
 				</span>
 			</div>
 			<ul className="mt-2.5 flex flex-wrap gap-2">
@@ -81,5 +89,35 @@ export function SpeakingWordBankCard({
 				))}
 			</ul>
 		</section>
+	);
+}
+
+/**
+ * Displays extracted inline Word Bank items (Vocabulary, Grammar, Reading,
+ * Listening, Writing) as distinct highlight chips with automatic word/phrase
+ * count unit.
+ */
+export function WordBankCard({
+	chunks,
+	title = "Ngân hàng từ",
+	subtitle = "Word Bank",
+	countUnit,
+	testId = "word-bank-card",
+	className,
+}: SpeakingWordBankCardProps) {
+	const resolvedUnit =
+		countUnit ??
+		(chunks.length > 0 && chunks.every((item) => !/\s/.test(item.trim()))
+			? "từ"
+			: "cụm");
+	return (
+		<SpeakingWordBankCard
+			chunks={chunks}
+			title={title}
+			subtitle={subtitle}
+			countUnit={resolvedUnit}
+			testId={testId}
+			className={className}
+		/>
 	);
 }

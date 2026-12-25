@@ -3,18 +3,21 @@ import { createClient } from "@libsql/client";
 import {
 	RECORDING_ERROR_CODES,
 	ZOOM_ERROR_CODES,
+	zoomManualResetResponseSchema,
 } from "@teacher-os/api/contracts";
 import { addDaysISO, vietnamTodayISO } from "@teacher-os/api/vietnam-date";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeEach, describe, expect, test } from "vitest";
 import { buildApp, type Db, type RecordingStore, type ServerApp } from "../app";
 import { INLINE_MEDIA_CSP } from "../lib/material-file-response";
+import { encryptZoomSecret } from "../lib/zoom/credentials-crypto";
 import { createFakeZoom } from "../lib/zoom/fake-zoom-client";
 import {
 	ensureSessionMeeting,
+	forceResetSessionZoomMeeting,
 	runRecordingExpiryCron,
 	runRecordingSyncCron,
 	syncRecordingForOccurrence,
@@ -23,6 +26,7 @@ import {
 	updateSessionRecordingManual,
 } from "../lib/zoom/session-zoom-service";
 import { type ZoomClient, ZoomIntegrationError } from "../lib/zoom/zoom-client";
+import { zoomMeetingRoutes } from "./zoom-meeting";
 
 const CORS_ORIGIN = "http://localhost:8001";
 const STUDENT_ORIGIN = "http://localhost:8003";
@@ -49,7 +53,7 @@ let db: Db;
 beforeEach(async () => {
 	const client = createClient({ url: "file::memory:" });
 	const raw = drizzle(client, { schema });
-	await migrate(raw, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(raw, { migrationsFolder: MIGRATIONS_DIR });
 	db = raw as unknown as Db;
 
 	await db
@@ -4883,5 +4887,955 @@ describe("Cô lập cron recording theo classId", () => {
 		expect(
 			(await meetingRow(classId, "2026-11-16"))?.recordingStorageKey,
 		).toBeTruthy();
+	});
+});
+
+describe("manual zoom reset & session zoom reset API (Đợt 2A)", () => {
+	const POOL_SECRET = "route-test-pool-secret-0123456789abcdef012345";
+
+	function createRoleApp(
+		zoomClient?: ZoomClient,
+		opts?: {
+			recordingStore?: RecordingStore;
+			now?: () => Date;
+			zoom?: {
+				accountId?: string;
+				clientId?: string;
+				clientSecret?: string;
+				hostUser?: string;
+			};
+			zoomFetch?: typeof fetch;
+			zoomCredentialsSecret?: string;
+		},
+	) {
+		return buildApp({
+			getDb: () => db,
+			corsOrigin: [CORS_ORIGIN, STUDENT_ORIGIN],
+			getSessionUser: async (headers) => {
+				const k = headers.get("x-test-user");
+				if (k === "teacher-1") {
+					return {
+						userId: "t-1",
+						userName: "Cô Lan",
+						email: "teacher@workspace.edu.vn",
+						emailVerified: true,
+						role: "teacher",
+					};
+				}
+				if (k === "owner-1") {
+					return {
+						userId: "u-owner",
+						userName: "Owner",
+						email: "owner@workspace.edu.vn",
+						emailVerified: true,
+						role: "teacher",
+					};
+				}
+				if (k === "org-admin-1") {
+					return {
+						userId: "u-org-admin",
+						userName: "Org Admin",
+						email: "org-admin@workspace.edu.vn",
+						emailVerified: true,
+						role: "teacher",
+					};
+				}
+				if (k === "class-teacher-1") {
+					return {
+						userId: "u-ct",
+						userName: "GV Lớp",
+						email: "ct@workspace.edu.vn",
+						emailVerified: true,
+						role: "teacher",
+					};
+				}
+				if (k === "ta-1") {
+					return {
+						userId: "u-ta",
+						userName: "Trợ giảng",
+						email: "ta@workspace.edu.vn",
+						emailVerified: true,
+						role: "teacher",
+					};
+				}
+				if (k === "weird-role-1") {
+					return {
+						userId: "u-weird",
+						userName: "Weird",
+						email: "weird@workspace.edu.vn",
+						emailVerified: true,
+						role: "teacher",
+					};
+				}
+				if (k === "teacher-2") {
+					return {
+						userId: "t-2",
+						userName: "Thầy Nam",
+						email: "teacher2@workspace.edu.vn",
+						emailVerified: true,
+						role: "teacher",
+					};
+				}
+				if (k === "student-1") {
+					return {
+						userId: "u-s1",
+						userName: "Minh Anh",
+						email: "minhanh@example.com",
+						emailVerified: true,
+						role: "student",
+					};
+				}
+				return null;
+			},
+			authHandler: async () => new Response(null, { status: 404 }),
+			...(zoomClient ? { getZoomClient: () => zoomClient } : {}),
+			...(opts?.zoom ? { zoom: opts.zoom } : {}),
+			...(opts?.zoomFetch ? { zoomFetch: opts.zoomFetch } : {}),
+			...(opts?.zoomCredentialsSecret
+				? { zoomCredentialsSecret: opts.zoomCredentialsSecret }
+				: {}),
+			...(opts?.recordingStore
+				? { getRecordingStore: () => opts.recordingStore }
+				: {}),
+			...(opts?.now ? { now: opts.now } : {}),
+		});
+	}
+
+	async function seedOrgMembers() {
+		await db.insert(schema.user).values([
+			{
+				id: "u-owner",
+				name: "Owner",
+				email: "owner@workspace.edu.vn",
+				emailVerified: true,
+				role: "teacher",
+			},
+			{
+				id: "u-org-admin",
+				name: "Org Admin",
+				email: "org-admin@workspace.edu.vn",
+				emailVerified: true,
+				role: "teacher",
+			},
+			{
+				id: "u-ct",
+				name: "GV Lớp",
+				email: "ct@workspace.edu.vn",
+				emailVerified: true,
+				role: "teacher",
+			},
+			{
+				id: "u-ta",
+				name: "Trợ giảng",
+				email: "ta@workspace.edu.vn",
+				emailVerified: true,
+				role: "teacher",
+			},
+			{
+				id: "u-weird",
+				name: "Weird",
+				email: "weird@workspace.edu.vn",
+				emailVerified: true,
+				role: "teacher",
+			},
+		]);
+		await db.insert(schema.membership).values([
+			{ id: "mem-owner", orgId: "org-1", userId: "u-owner", role: "owner" },
+			{
+				id: "mem-org-admin",
+				orgId: "org-1",
+				userId: "u-org-admin",
+				role: "admin",
+			},
+			{ id: "mem-ct", orgId: "org-1", userId: "u-ct", role: "class_teacher" },
+			{ id: "mem-ta", orgId: "org-1", userId: "u-ta", role: "ta" },
+			{ id: "mem-weird", orgId: "org-1", userId: "u-weird", role: "guest" },
+		]);
+	}
+
+	async function getMeeting(classId: string, date: string) {
+		const [row] = await db
+			.select()
+			.from(schema.classSessionMeeting)
+			.where(
+				and(
+					eq(schema.classSessionMeeting.orgId, "org-1"),
+					eq(schema.classSessionMeeting.classId, classId),
+					eq(schema.classSessionMeeting.date, date),
+				),
+			)
+			.limit(1);
+		return row;
+	}
+
+	test("CSRF, Content-Type, 401, RBAC fail-closed (kể cả role undefined) và Cache-Control: no-store", async () => {
+		await seedOrgMembers();
+		const fake = createFakeZoom();
+		const app = createRoleApp(fake.client);
+		const classId = await createManualOnlineClass(app, "RBAC Class");
+		const date = futureDate(2);
+		await addManualSession(app, classId, date, "");
+
+		const paths = [
+			"/api/zoom/manual-reset",
+			`/api/classes/${classId}/sessions/${date}/zoom/reset`,
+		];
+
+		for (const path of paths) {
+			// Bad Origin -> 403 + no-store
+			const badOrigin = await app.request(path, {
+				method: "POST",
+				headers: {
+					"x-test-user": "teacher-1",
+					origin: "https://evil.example",
+					"content-type": "application/json",
+				},
+				body: "{}",
+			});
+			expect(badOrigin.status).toBe(403);
+			expect(badOrigin.headers.get("cache-control")).toBe("no-store");
+
+			// Wrong Content-Type -> 415 + no-store
+			const badType = await app.request(path, {
+				method: "POST",
+				headers: {
+					"x-test-user": "teacher-1",
+					origin: CORS_ORIGIN,
+					"content-type": "text/plain",
+				},
+				body: "{}",
+			});
+			expect(badType.status).toBe(415);
+			expect(badType.headers.get("cache-control")).toBe("no-store");
+
+			// Unauthenticated -> 401 + no-store
+			const unauth = await app.request(path, {
+				method: "POST",
+				headers: {
+					origin: CORS_ORIGIN,
+					"content-type": "application/json",
+				},
+				body: "{}",
+			});
+			expect(unauth.status).toBe(401);
+			expect(unauth.headers.get("cache-control")).toBe("no-store");
+
+			// Denied roles -> 403 FORBIDDEN (0 Zoom calls)
+			for (const denied of ["ta-1", "weird-role-1"]) {
+				const res = await app.request(path, {
+					method: "POST",
+					headers: {
+						"x-test-user": denied,
+						origin: CORS_ORIGIN,
+						"content-type": "application/json",
+					},
+					body: "{}",
+				});
+				expect(res.status, `${path} ${denied}`).toBe(403);
+				expect(res.headers.get("cache-control")).toBe("no-store");
+				expect(await res.json()).toMatchObject({ code: "FORBIDDEN" });
+			}
+
+			// Student -> 403
+			const stuRes = await app.request(path, {
+				method: "POST",
+				headers: STUDENT_HEADERS,
+				body: "{}",
+			});
+			expect(stuRes.status).toBe(403);
+
+			// Allowed roles -> 200 + no-store
+			for (const allowed of [
+				"teacher-1",
+				"owner-1",
+				"org-admin-1",
+				"class-teacher-1",
+			]) {
+				const res = await app.request(path, {
+					method: "POST",
+					headers: {
+						"x-test-user": allowed,
+						origin: CORS_ORIGIN,
+						"content-type": "application/json",
+					},
+					body: "{}",
+				});
+				expect(res.status, `${path} ${allowed}`).toBe(200);
+				expect(res.headers.get("cache-control")).toBe("no-store");
+			}
+		}
+
+		// Router mount trực tiếp với kernelCtx.role === undefined -> fail-closed 403 FORBIDDEN
+		const { Hono } = await import("hono");
+		const directApp = new Hono<{
+			Variables: {
+				kernelCtx: { orgId: string; userId: string; role?: string };
+			};
+		}>();
+		directApp.use("/api/*", async (c, next) => {
+			c.set("kernelCtx", { orgId: "org-1", userId: "t-1" });
+			await next();
+		});
+		directApp.route(
+			"/api",
+			zoomMeetingRoutes({
+				getDb: () => db,
+				corsOrigin: [CORS_ORIGIN],
+				getSessionUser: async () => null,
+				authHandler: async () => new Response(null, { status: 404 }),
+				getZoomClient: () => fake.client,
+			}),
+		);
+		for (const path of paths) {
+			const res = await directApp.request(path, {
+				method: "POST",
+				headers: { origin: CORS_ORIGIN, "content-type": "application/json" },
+				body: "{}",
+			});
+			expect(res.status).toBe(403);
+			expect(await res.json()).toMatchObject({ code: "FORBIDDEN" });
+		}
+	});
+
+	test("validation 400 cho body JSON lỗi, topic/durMinutes ngoài biên, extra field và :date sai", async () => {
+		const fake = createFakeZoom();
+		const app = createRoleApp(fake.client);
+		const classId = await createManualOnlineClass(app, "Val Class");
+
+		for (const badBody of [
+			"not-json",
+			"[]",
+			"null",
+			JSON.stringify({ topic: "" }),
+			JSON.stringify({ topic: "x".repeat(121) }),
+			JSON.stringify({ topic: "Line1\nLine2" }),
+			JSON.stringify({ durMinutes: 14 }),
+			JSON.stringify({ durMinutes: 241 }),
+			JSON.stringify({ extra: true }),
+		]) {
+			const res = await app.request("/api/zoom/manual-reset", {
+				method: "POST",
+				headers: TEACHER_HEADERS,
+				body: badBody,
+			});
+			expect(res.status, badBody).toBe(400);
+			expect(res.headers.get("cache-control")).toBe("no-store");
+		}
+
+		const badDate = await app.request(
+			`/api/classes/${classId}/sessions/2026-02-31/zoom/reset`,
+			{ method: "POST", headers: TEACHER_HEADERS, body: "{}" },
+		);
+		expect(badDate.status).toBe(400);
+
+		const extraField = await app.request(
+			`/api/classes/${classId}/sessions/${futureDate(2)}/zoom/reset`,
+			{
+				method: "POST",
+				headers: TEACHER_HEADERS,
+				body: JSON.stringify({ extra: 1 }),
+			},
+		);
+		expect(extraField.status).toBe(400);
+	});
+
+	test("503 ZOOM_NOT_CONFIGURED khi chưa cấu hình hoặc toàn bộ pool tạm tắt, 404 org khác/buổi không tồn tại, 409 cancelled/holiday", async () => {
+		const unconfiguredApp = createRoleApp(undefined);
+		const classId = await createManualOnlineClass(unconfiguredApp, "Cfg Class");
+		const date = futureDate(2);
+		await addManualSession(unconfiguredApp, classId, date, "");
+
+		const mUnconf = await unconfiguredApp.request("/api/zoom/manual-reset", {
+			method: "POST",
+			headers: TEACHER_HEADERS,
+			body: "{}",
+		});
+		expect(mUnconf.status).toBe(503);
+		expect(mUnconf.headers.get("cache-control")).toBe("no-store");
+		expect(await mUnconf.json()).toMatchObject({
+			code: ZOOM_ERROR_CODES.NOT_CONFIGURED,
+		});
+
+		const sUnconf = await unconfiguredApp.request(
+			`/api/classes/${classId}/sessions/${date}/zoom/reset`,
+			{ method: "POST", headers: TEACHER_HEADERS, body: "{}" },
+		);
+		expect(sUnconf.status).toBe(503);
+		expect(await sUnconf.json()).toMatchObject({
+			code: ZOOM_ERROR_CODES.NOT_CONFIGURED,
+		});
+
+		// Pool có 1 acc enabled = false -> fail-closed 503 dù env có ZOOM_*
+		await db.insert(schema.zoomAccount).values({
+			id: "z-disabled-only",
+			label: "Off",
+			accountId: "acc-off",
+			clientId: "cid-off",
+			clientSecretEncrypted: await encryptZoomSecret("sec-off", POOL_SECRET),
+			clientSecretHint: "••••1234",
+			hostUser: "me",
+			enabled: false,
+		});
+		const poolOffApp = createRoleApp(undefined, {
+			zoomCredentialsSecret: POOL_SECRET,
+			zoom: {
+				accountId: "env-a",
+				clientId: "env-c",
+				clientSecret: "env-s",
+			},
+		});
+		const poolOffRes = await poolOffApp.request("/api/zoom/manual-reset", {
+			method: "POST",
+			headers: TEACHER_HEADERS,
+			body: "{}",
+		});
+		expect(poolOffRes.status).toBe(503);
+		expect(await poolOffRes.json()).toMatchObject({
+			code: ZOOM_ERROR_CODES.NOT_CONFIGURED,
+		});
+
+		// 404 org khác / buổi không tồn tại và 409 cancelled/holiday
+		const fake = createFakeZoom();
+		const app = createRoleApp(fake.client);
+		await db.insert(schema.organization).values({ id: "org-2", name: "Org 2" });
+		await db.insert(schema.classTable).values({
+			id: "cls-org-2",
+			orgId: "org-2",
+			name: "Other Org",
+			mode: "Online",
+			schedulingMode: "manual",
+		});
+
+		const otherOrg = await app.request(
+			`/api/classes/cls-org-2/sessions/${date}/zoom/reset`,
+			{ method: "POST", headers: TEACHER_HEADERS, body: "{}" },
+		);
+		expect(otherOrg.status).toBe(404);
+
+		const missingOcc = await app.request(
+			`/api/classes/${classId}/sessions/${futureDate(9)}/zoom/reset`,
+			{ method: "POST", headers: TEACHER_HEADERS, body: "{}" },
+		);
+		expect(missingOcc.status).toBe(404);
+
+		const cancelDate = futureDate(4);
+		const holidayDate = futureDate(5);
+		await addManualSession(unconfiguredApp, classId, cancelDate, "");
+		await addManualSession(unconfiguredApp, classId, holidayDate, "");
+		await db.insert(schema.enrollment).values({
+			id: "enr-val-409",
+			orgId: "org-1",
+			classId,
+			studentId: "s-1",
+		});
+		await db.insert(schema.lesson).values({
+			id: "les-cancelled",
+			orgId: "org-1",
+			classId,
+			enrollmentId: "enr-val-409",
+			day: 1,
+			date: cancelDate,
+			time: "19:00",
+			dur: 90,
+			status: "cancelled",
+		});
+		const cancelledRes = await app.request(
+			`/api/classes/${classId}/sessions/${cancelDate}/zoom/reset`,
+			{ method: "POST", headers: TEACHER_HEADERS, body: "{}" },
+		);
+		expect(cancelledRes.status).toBe(409);
+
+		await db.insert(schema.lesson).values({
+			id: "les-holiday",
+			orgId: "org-1",
+			classId,
+			enrollmentId: "enr-val-409",
+			day: 1,
+			date: holidayDate,
+			time: "19:00",
+			dur: 90,
+			status: "holiday",
+		});
+		const holidayRes = await app.request(
+			`/api/classes/${classId}/sessions/${holidayDate}/zoom/reset`,
+			{ method: "POST", headers: TEACHER_HEADERS, body: "{}" },
+		);
+		expect(holidayRes.status).toBe(409);
+		expect(fake.calls).toHaveLength(0);
+	});
+
+	test("POST /api/zoom/manual-reset: 0 vs >=1 live meeting, topic mặc định 00:05 giờ VN, durMinutes 90, 0 DB write, không deleteMeeting", async () => {
+		const fake = createFakeZoom();
+		const capturedBodies: Array<Record<string, unknown>> = [];
+		const midnightUtc = new Date("2026-12-21T17:05:00Z"); // 22/12 00:05 VN
+		let createSeq = 5000;
+		let liveIds = ["live-1", "live-2"];
+		const callOrder: string[] = [];
+
+		const zoomFetch: typeof fetch = async (input, init) => {
+			const url = String(input);
+			const method = (init?.method ?? "GET").toUpperCase();
+			if (url.includes("/oauth/token")) {
+				return new Response(
+					JSON.stringify({ access_token: "tok", expires_in: 3600 }),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			if (method === "GET" && url.includes("type=live")) {
+				callOrder.push("listLive");
+				return new Response(
+					JSON.stringify({
+						meetings: liveIds.map((id) => ({ id })),
+					}),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			if (method === "PUT" && url.endsWith("/status")) {
+				callOrder.push("end");
+				return new Response(null, { status: 204 });
+			}
+			if (method === "DELETE") {
+				callOrder.push("delete");
+				return new Response(null, { status: 204 });
+			}
+			if (method === "POST" && url.endsWith("/meetings")) {
+				callOrder.push("create");
+				capturedBodies.push(JSON.parse(String(init?.body)));
+				createSeq += 1;
+				return new Response(
+					JSON.stringify({
+						id: createSeq,
+						join_url: `https://zoom.us/j/${createSeq}`,
+					}),
+					{ status: 201, headers: { "Content-Type": "application/json" } },
+				);
+			}
+			return new Response(null, { status: 204 });
+		};
+
+		const app = createRoleApp(undefined, {
+			now: () => midnightUtc,
+			zoom: {
+				accountId: "manual-acc-secret",
+				clientId: "cid",
+				clientSecret: "super-secret",
+				hostUser: "me",
+			},
+			zoomFetch,
+		});
+
+		// 1. >= 1 live meetings
+		const res1 = await app.request("/api/zoom/manual-reset", {
+			method: "POST",
+			headers: TEACHER_HEADERS,
+			body: "{}",
+		});
+		expect(res1.status).toBe(200);
+		const body1 = zoomManualResetResponseSchema.parse(await res1.json());
+		expect(body1.endedMeetingsCount).toBe(2);
+		expect(body1.topic).toBe("Phòng học Zoom thủ công — 22/12 00:05");
+		expect(body1.warning).toBeNull();
+		expect(JSON.stringify(body1)).not.toContain("manual-acc-secret");
+		expect(JSON.stringify(body1)).not.toContain("super-secret");
+		expect(capturedBodies[0]?.duration).toBe(90);
+		expect(capturedBodies[0]?.topic).toBe(
+			"Phòng học Zoom thủ công — 22/12 00:05",
+		);
+		expect(callOrder).toEqual(["listLive", "end", "end", "create"]);
+		expect(callOrder).not.toContain("delete");
+
+		// 0 DB write lên class_session_meeting
+		expect(await db.select().from(schema.classSessionMeeting)).toHaveLength(0);
+
+		// 2. 0 live meetings + custom topic & durMinutes
+		liveIds = [];
+		const res2 = await app.request("/api/zoom/manual-reset", {
+			method: "POST",
+			headers: TEACHER_HEADERS,
+			body: JSON.stringify({ topic: "  Ôn tập nhanh  ", durMinutes: 45 }),
+		});
+		expect(res2.status).toBe(200);
+		const body2 = zoomManualResetResponseSchema.parse(await res2.json());
+		expect(body2.endedMeetingsCount).toBe(0);
+		expect(body2.topic).toBe("Ôn tập nhanh");
+		expect(capturedBodies[1]?.duration).toBe(45);
+		expect(fake.calls).toHaveLength(0);
+	});
+
+	test("session reset: mirror class_session & lesson, end existing trên acc tắt, 4711 fallback warning, bảo toàn R2 (gồm race), đóng TD-25 (cả ensureSessionMeeting) và student zoom-join", async () => {
+		const fixedNow = new Date("2026-12-22T18:45:00+07:00"); // trong cửa sổ [19:00 - 30p, 20:30)
+		const classId = "cls-reset-full";
+		const date = "2026-12-22";
+
+		await db.insert(schema.classTable).values({
+			id: classId,
+			orgId: "org-1",
+			name: "IELTS Speaking 7",
+			mode: "Online",
+			schedulingMode: "manual",
+			status: "active",
+		});
+		await db.insert(schema.enrollment).values({
+			id: "enr-reset-1",
+			orgId: "org-1",
+			classId,
+			studentId: "s-1",
+		});
+		await db.insert(schema.classSession).values({
+			id: "cs-reset-1",
+			orgId: "org-1",
+			classId,
+			date,
+			time: "19:00",
+			dur: 90,
+			topic: "Mock Test",
+			zoom: "",
+		});
+		await db.insert(schema.lesson).values({
+			id: "les-reset-1",
+			orgId: "org-1",
+			classId,
+			enrollmentId: "enr-reset-1",
+			day: 1,
+			date,
+			time: "19:00",
+			dur: 90,
+			topic: "Mock Test",
+			status: "upcoming",
+			zoom: "",
+		});
+
+		const store = createMemoryRecordingStore();
+		const fake = createFakeZoom();
+		fake.setLiveMeetings([{ meetingId: "live-old-1" }]);
+		const app = createRoleApp(fake.client, {
+			now: () => fixedNow,
+			recordingStore: store,
+		});
+
+		// 1. Reset khi buổi chưa có class_session_meeting -> insert mới + mirror + student zoom-join
+		const res1 = await app.request(
+			`/api/classes/${classId}/sessions/${date}/zoom/reset`,
+			{ method: "POST", headers: TEACHER_HEADERS, body: "{}" },
+		);
+		expect(res1.status).toBe(200);
+		const body1 = zoomManualResetResponseSchema.parse(await res1.json());
+		expect(body1.endedMeetingsCount).toBe(1);
+		expect(body1.topic).toBe("IELTS Speaking 7 — Mock Test");
+		expect(fake.calls.some((c) => c.method === "delete")).toBe(false);
+
+		const [csAfter1] = await db
+			.select()
+			.from(schema.classSession)
+			.where(eq(schema.classSession.id, "cs-reset-1"));
+		const [lesAfter1] = await db
+			.select()
+			.from(schema.lesson)
+			.where(eq(schema.lesson.id, "les-reset-1"));
+		expect(csAfter1?.zoom).toBe(body1.joinUrl);
+		expect(lesAfter1?.zoom).toBe(body1.joinUrl);
+
+		// Học viên gọi zoom-join nhận đúng joinUrl mới
+		const stuJoin1 = await app.request(
+			`/api/student/classes/${classId}/sessions/${date}/zoom-join`,
+			{ headers: STUDENT_HEADERS },
+		);
+		expect(stuJoin1.status).toBe(200);
+		expect(await stuJoin1.json()).toMatchObject({ joinUrl: body1.joinUrl });
+
+		// 2. Reset khi buổi đã có R2 recording còn hạn -> bảo toàn 100% + không xóa object
+		const liveKey = "recordings/org-1/live.mp4";
+		const uploadedAt = new Date("2026-12-20T00:00:00Z");
+		const expiresAt = new Date("2027-03-20T00:00:00Z");
+		store.objects.set(liveKey, {
+			bytes: new Uint8Array([1, 2, 3]),
+			contentType: "video/mp4",
+		});
+		await db
+			.update(schema.classSessionMeeting)
+			.set({
+				recordingStorageKey: liveKey,
+				recordingSizeBytes: 3,
+				recordingMimeType: "video/mp4",
+				recordingUploadedAt: uploadedAt,
+				recordingExpiresAt: expiresAt,
+				recordingUrl: "https://zoom.us/rec/share/keep-me",
+				recordingPassword: "pw-keep",
+				recordingStatus: "ready",
+				recordingZoomTrashStatus: "trashed",
+				recordingZoomTrashAttempts: 1,
+				recordingReupAttempts: 1,
+				recordingPartial: true,
+				recordingZoomMeetingUuid: "uuid-keep",
+				recordingError: "keep-err",
+			})
+			.where(eq(schema.classSessionMeeting.classId, classId));
+
+		const res2 = await app.request(
+			`/api/classes/${classId}/sessions/${date}/zoom/reset`,
+			{ method: "POST", headers: TEACHER_HEADERS, body: "{}" },
+		);
+		expect(res2.status).toBe(200);
+		const body2 = zoomManualResetResponseSchema.parse(await res2.json());
+		expect(body2.joinUrl).not.toBe(body1.joinUrl);
+
+		const rowLive = await getMeeting(classId, date);
+		expect(rowLive?.joinUrl).toBe(body2.joinUrl);
+		expect(rowLive?.recordingStorageKey).toBe(liveKey);
+		expect(rowLive?.recordingSizeBytes).toBe(3);
+		expect(rowLive?.recordingMimeType).toBe("video/mp4");
+		expect(rowLive?.recordingUploadedAt?.getTime()).toBe(uploadedAt.getTime());
+		expect(rowLive?.recordingExpiresAt?.getTime()).toBe(expiresAt.getTime());
+		expect(rowLive?.recordingUrl).toBe("https://zoom.us/rec/share/keep-me");
+		expect(rowLive?.recordingPassword).toBe("pw-keep");
+		expect(rowLive?.recordingStatus).toBe("ready");
+		expect(rowLive?.recordingZoomTrashStatus).toBe("trashed");
+		expect(rowLive?.recordingZoomTrashAttempts).toBe(1);
+		expect(rowLive?.recordingReupAttempts).toBe(1);
+		expect(rowLive?.recordingPartial).toBe(true);
+		expect(rowLive?.recordingZoomMeetingUuid).toBe("uuid-keep");
+		expect(rowLive?.recordingError).toBe("keep-err");
+		expect(store.deletedKeys).toHaveLength(0);
+
+		// Student zoom-join sau lần reset thứ 2 cũng trả joinUrl mới
+		const stuJoin2 = await app.request(
+			`/api/student/classes/${classId}/sessions/${date}/zoom-join`,
+			{ headers: STUDENT_HEADERS },
+		);
+		expect(stuJoin2.status).toBe(200);
+		expect(await stuJoin2.json()).toMatchObject({ joinUrl: body2.joinUrl });
+
+		// 3. Race condition: cron commit R2 còn hạn giữa lúc đọc existing và lúc UPDATE
+		await db
+			.update(schema.classSessionMeeting)
+			.set({
+				recordingStorageKey: null,
+				recordingExpiresAt: null,
+				recordingStatus: "pending",
+				recordingReupAttempts: 3,
+				recordingError: "old-err",
+			})
+			.where(eq(schema.classSessionMeeting.classId, classId));
+		const racedKey = "recordings/org-1/raced.mp4";
+		const racedExpires = new Date("2027-03-22T00:00:00Z");
+		const raceRes = await forceResetSessionZoomMeeting(
+			{
+				db,
+				now: () => fixedNow,
+				getZoomClient: () => ({
+					createMeeting: async () => {
+						// Mô phỏng cron commit R2 còn hạn ngay trước khi updateRowAtomic chạy
+						await db
+							.update(schema.classSessionMeeting)
+							.set({
+								recordingStorageKey: racedKey,
+								recordingExpiresAt: racedExpires,
+								recordingStatus: "ready",
+								recordingReupAttempts: 2,
+								recordingError: null,
+							})
+							.where(eq(schema.classSessionMeeting.classId, classId));
+						return {
+							meetingId: "raced-new",
+							joinUrl: "https://zoom.us/j/raced-new",
+						};
+					},
+					updateMeeting: async () => {},
+					deleteMeeting: async () => {},
+					getRecording: async () => ({ status: "missing" }),
+					listLiveMeetings: async () => [],
+					endMeeting: async () => ({ ended: false }),
+				}),
+			},
+			{ orgId: "org-1", classId, dateISO: date },
+		);
+		expect(raceRes.joinUrl).toBe("https://zoom.us/j/raced-new");
+		const afterRace = await getMeeting(classId, date);
+		expect(afterRace?.recordingStorageKey).toBe(racedKey);
+		expect(afterRace?.recordingStatus).toBe("ready");
+		expect(afterRace?.recordingReupAttempts).toBe(2);
+
+		// 4. Đóng TD-25 (R2 đã hết hạn): reset sạch reup/lease/backoff/uuid/partial/error, giữ recordingStorageKey để cron dọn
+		const expiredKey = "recordings/org-1/expired.mp4";
+		const expiredAt = new Date("2026-12-21T00:00:00Z");
+		await db
+			.update(schema.classSessionMeeting)
+			.set({
+				recordingStorageKey: expiredKey,
+				recordingExpiresAt: expiredAt,
+				recordingUrl: "",
+				recordingStatus: "expired",
+				recordingReupAttempts: 3,
+				recordingNextRetryAt: new Date("2026-12-23T00:00:00Z"),
+				recordingReupLeaseUntil: new Date("2026-12-22T12:00:00Z"),
+				recordingZoomMeetingUuid: "old-uuid",
+				recordingPartial: true,
+				recordingError: "old-reup-error",
+				recordingZoomTrashStatus: "failed",
+				recordingZoomTrashAttempts: 4,
+			})
+			.where(eq(schema.classSessionMeeting.classId, classId));
+
+		await app.request(`/api/classes/${classId}/sessions/${date}/zoom/reset`, {
+			method: "POST",
+			headers: TEACHER_HEADERS,
+			body: "{}",
+		});
+		const afterTd25Reset = await getMeeting(classId, date);
+		expect(afterTd25Reset?.recordingStorageKey).toBe(expiredKey);
+		expect(afterTd25Reset?.recordingStatus).toBe("pending");
+		expect(afterTd25Reset?.recordingReupAttempts).toBe(0);
+		expect(afterTd25Reset?.recordingNextRetryAt).toBeNull();
+		expect(afterTd25Reset?.recordingReupLeaseUntil).toBeNull();
+		expect(afterTd25Reset?.recordingZoomMeetingUuid).toBeNull();
+		expect(afterTd25Reset?.recordingPartial).toBe(false);
+		expect(afterTd25Reset?.recordingError).toBeNull();
+		expect(afterTd25Reset?.recordingZoomTrashStatus).toBe("none");
+		expect(afterTd25Reset?.recordingZoomTrashAttempts).toBe(0);
+
+		// 5. Đóng TD-25 cho ensureSessionMeeting (re-claim row joinUrl = "" có recordingUrl tay)
+		const claimDate = "2026-12-25";
+		await db.insert(schema.classSession).values({
+			id: "cs-td25-claim",
+			orgId: "org-1",
+			classId,
+			date: claimDate,
+			time: "19:00",
+			dur: 90,
+			topic: "Reclaim",
+			zoom: "",
+		});
+		await db.insert(schema.classSessionMeeting).values({
+			id: "m-td25-claim",
+			orgId: "org-1",
+			classId,
+			date: claimDate,
+			joinUrl: "",
+			zoomMeetingId: null,
+			recordingUrl: "https://zoom.us/rec/share/manual-keep",
+			recordingStatus: "failed",
+			recordingReupAttempts: 3,
+			recordingNextRetryAt: new Date("2026-12-25T15:00:00Z"),
+			recordingReupLeaseUntil: new Date("2026-12-25T14:00:00Z"),
+			recordingZoomMeetingUuid: "stale-uuid",
+			recordingPartial: true,
+			recordingError: "stale-error",
+			recordingZoomTrashStatus: "failed",
+			recordingZoomTrashAttempts: 5,
+		});
+
+		await ensureSessionMeeting(
+			{ db, getZoomClient: () => fake.client, now: () => fixedNow },
+			{ orgId: "org-1", classId, dateISO: claimDate },
+		);
+		const afterClaim = await getMeeting(classId, claimDate);
+		expect(afterClaim?.recordingUrl).toBe(
+			"https://zoom.us/rec/share/manual-keep",
+		);
+		expect(afterClaim?.recordingStatus).toBe("ready");
+		expect(afterClaim?.recordingReupAttempts).toBe(0);
+		expect(afterClaim?.recordingNextRetryAt).toBeNull();
+		expect(afterClaim?.recordingReupLeaseUntil).toBeNull();
+		expect(afterClaim?.recordingZoomMeetingUuid).toBeNull();
+		expect(afterClaim?.recordingPartial).toBe(false);
+		expect(afterClaim?.recordingError).toBeNull();
+		expect(afterClaim?.recordingZoomTrashStatus).toBe("none");
+		expect(afterClaim?.recordingZoomTrashAttempts).toBe(0);
+
+		// 6. 4711 scopeMissing fallback + end existing trên acc đang tạm tắt
+		await db.insert(schema.zoomAccount).values([
+			{
+				id: "z-route-on",
+				label: "On",
+				accountId: "acc-route-on",
+				clientId: "cid-on",
+				clientSecretEncrypted: await encryptZoomSecret("sec-on", POOL_SECRET),
+				clientSecretHint: "••••1111",
+				hostUser: "me",
+				enabled: true,
+			},
+			{
+				id: "z-route-off",
+				label: "Off",
+				accountId: "acc-route-off",
+				clientId: "cid-off",
+				clientSecretEncrypted: await encryptZoomSecret("sec-off", POOL_SECRET),
+				clientSecretHint: "••••2222",
+				hostUser: "me",
+				enabled: false,
+			},
+		]);
+		await db
+			.update(schema.classSessionMeeting)
+			.set({
+				zoomAccountId: "z-route-off",
+				zoomMeetingId: "disabled-acc-meeting",
+			})
+			.where(eq(schema.classSessionMeeting.classId, classId));
+
+		const endedOnOffAcc: string[] = [];
+		const tokenMap = new Map<string, string>();
+		let seqTok = 0;
+		const poolApp = createRoleApp(undefined, {
+			now: () => fixedNow,
+			zoomCredentialsSecret: POOL_SECRET,
+			zoomFetch: async (input, init) => {
+				const url = String(input);
+				const method = (init?.method ?? "GET").toUpperCase();
+				if (url.includes("/oauth/token")) {
+					const accId = new URL(url).searchParams.get("account_id") ?? "";
+					const tok = `tok-${accId}-${++seqTok}`;
+					tokenMap.set(tok, accId);
+					return new Response(
+						JSON.stringify({ access_token: tok, expires_in: 3600 }),
+						{ status: 200, headers: { "Content-Type": "application/json" } },
+					);
+				}
+				const bearer = (
+					(init?.headers as Record<string, string> | undefined)
+						?.Authorization ?? ""
+				).replace(/^Bearer\s+/i, "");
+				const accId = tokenMap.get(bearer) ?? "";
+				if (method === "GET" && url.includes("type=live")) {
+					return new Response(
+						JSON.stringify({ code: 4711, message: "does not contain scopes" }),
+						{ status: 400, headers: { "Content-Type": "application/json" } },
+					);
+				}
+				if (method === "PUT" && url.endsWith("/status")) {
+					if (accId === "acc-route-off") {
+						endedOnOffAcc.push(url);
+					}
+					return new Response(null, { status: 204 });
+				}
+				if (method === "POST" && url.endsWith("/meetings")) {
+					return new Response(
+						JSON.stringify({
+							id: 888999,
+							join_url: "https://zoom.us/j/888999",
+						}),
+						{ status: 201, headers: { "Content-Type": "application/json" } },
+					);
+				}
+				return new Response(null, { status: 204 });
+			},
+		});
+
+		const scopeRes = await poolApp.request(
+			`/api/classes/${classId}/sessions/${date}/zoom/reset`,
+			{ method: "POST", headers: TEACHER_HEADERS, body: "{}" },
+		);
+		expect(scopeRes.status).toBe(200);
+		const scopeBody = zoomManualResetResponseSchema.parse(
+			await scopeRes.json(),
+		);
+		expect(scopeBody.scopeMissing).toBe(true);
+		expect(scopeBody.warning).toContain("meeting:read:list_meetings:admin");
+		expect(scopeBody.warning).toContain("meeting:update:status:admin");
+		expect(scopeBody.warnings).toHaveLength(1);
+		expect(endedOnOffAcc).toHaveLength(1);
+		expect(endedOnOffAcc[0]).toContain("disabled-acc-meeting");
+		expect(JSON.stringify(scopeBody)).not.toContain("z-route-on");
+		expect(JSON.stringify(scopeBody)).not.toContain("acc-route-on");
 	});
 });

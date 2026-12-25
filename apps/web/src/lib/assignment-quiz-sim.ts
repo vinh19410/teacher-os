@@ -45,6 +45,7 @@ export function draftSimKey(draft: PreviewDraft): string {
 		draft.task,
 		draft.genre,
 		draft.items ?? null,
+		draft.optionBank ?? null,
 		draft.writing ?? null,
 	]);
 }
@@ -107,6 +108,9 @@ export function buildQuizSim(
 		cueTopic: draft.cueTopic ?? "",
 		cuePoints: draft.cuePoints ?? "",
 		audioName: draft.audioName ?? "",
+		hasAudio: Boolean(
+			draft.audioFileId || (draft.hasSavedAudio && draft.audioFileId !== null),
+		),
 		imageUrl: draft.imageUrl ?? "",
 		optionBank: draft.optionBank ?? [],
 	};

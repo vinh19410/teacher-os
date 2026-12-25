@@ -285,4 +285,46 @@ describe("TestPreviewPaper (phase-04 Task 4.2)", () => {
 		expect(html).toContain("Describe a quiet place you visit.");
 		expect(html).toContain("how often you go there");
 	});
+
+	it("renders ClassifyPreviewBoard for classify parts without raw tab or OptionBankList", () => {
+		const html = renderToStaticMarkup(
+			<TestPreviewPaper
+				draft={{
+					schemaVersion: 1,
+					savedAt: 0,
+					test: {
+						title: "Communication Listening Test",
+						skill: "listening",
+						timeLimitSeconds: 600,
+						collection: "",
+						testGroup: "",
+					},
+					parts: [
+						{
+							part: "s1",
+							label: "Section 1",
+							qStartOverride: null,
+							promptId: "prompt-classify-s1",
+							type: "classify",
+							title: "4.2 Vowel sounds",
+							intro: "Listen and sort.",
+							passage: "",
+							prompt: "",
+							audioName: "Track 1.1.mp3",
+							optionBank: ["/eɪ/\tplace", "/ɒ/\thot"],
+							items: [
+								{ stem: "say", opts: null, answer: "A", alts: "" },
+								{ stem: "long", opts: null, answer: "B", alts: "" },
+							],
+						},
+					],
+				}}
+			/>,
+		);
+		expect(html).toContain('data-testid="classify-board"');
+		expect(html).toContain("place");
+		expect(html).toContain("say");
+		expect(html).not.toContain("\t");
+		expect(html).not.toContain("Ngân hàng lựa chọn");
+	});
 });

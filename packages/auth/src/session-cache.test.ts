@@ -132,14 +132,14 @@ describe("createSessionCache", () => {
 		expect(await cache.getCachedSession()).toEqual(SAMPLE_SESSION);
 		expect(fetchSession).toHaveBeenCalledTimes(1);
 
-		// Past active TTL (15s), still within MAX_FALLBACK_AGE_MS (90s)
+		// Past active TTL (60s), still within MAX_FALLBACK_AGE_MS (180s)
 		clock += SESSION_CACHE_TTL_MS + 5_000;
 		expect(await cache.getCachedSession({ allowStale: true })).toEqual(
 			SAMPLE_SESSION,
 		);
 		expect(fetchSession).toHaveBeenCalledTimes(1);
 
-		// Past MAX_FALLBACK_AGE_MS (90s): allowStale must hit the network
+		// Past MAX_FALLBACK_AGE_MS (180s): allowStale must hit the network
 		clock += MAX_FALLBACK_AGE_MS;
 		expect(await cache.getCachedSession({ allowStale: true })).toEqual(
 			UPDATED_SESSION,
@@ -319,7 +319,8 @@ describe("createSessionCache", () => {
 
 		// First MAX_CONSECUTIVE_FALLBACKS (3) transient errors use warm fallback
 		for (let i = 0; i < MAX_CONSECUTIVE_FALLBACKS; i++) {
-			clock += SESSION_CACHE_TTL_MS + 100;
+			clock +=
+				(i === 0 ? SESSION_CACHE_TTL_MS : SESSION_FALLBACK_CACHE_TTL_MS) + 100;
 			expect(await cache.getCachedSession()).toEqual(SAMPLE_SESSION);
 		}
 		expect(onFallback).toHaveBeenCalledTimes(MAX_CONSECUTIVE_FALLBACKS);
@@ -682,7 +683,7 @@ describe("createSessionCache", () => {
 		await vi.waitFor(() => expect(onRevalidateEnd).toHaveBeenCalledTimes(3));
 		expect(onRevalidated).toHaveBeenCalledTimes(2);
 
-		// 4. Past MAX_FALLBACK_AGE_MS (90s), staleWhileRevalidate blocks on fresh fetch
+		// 4. Past MAX_FALLBACK_AGE_MS (180s), staleWhileRevalidate blocks on fresh fetch
 		await cache.getCachedSession();
 		clock += MAX_FALLBACK_AGE_MS + 500;
 		const freshAfterExpiry = await cache.getCachedSession({

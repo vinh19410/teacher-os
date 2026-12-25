@@ -9,6 +9,7 @@ import {
 	within,
 } from "@testing-library/react";
 import { useState } from "react";
+import { toast } from "sonner";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type {
 	AssignmentPrompt,
@@ -210,6 +211,9 @@ afterEach(() => {
 	cleanup();
 	routeBridge.dispatch.mockReset();
 	routeBridge.refresh.mockReset();
+	vi.mocked(toast.success).mockReset();
+	vi.mocked(toast.info).mockReset();
+	vi.mocked(toast.error).mockReset();
 	routeBridge.setSearch = null;
 	routeBridge.search = {};
 	Object.defineProperty(window, "matchMedia", {
@@ -673,5 +677,412 @@ describe("AssignmentsRoute — narrow (< 1360px) drawer lifecycle", () => {
 			expect(document.activeElement).toBe(prompt3RowBtn);
 		});
 		expect(screen.getByText("Used Prompt 3", { selector: "p" })).toBeTruthy();
+	});
+
+	it("edits deadline from Lịch sử giao tab (even with submissions), preserves drawer/tab/selection and focus, and hides for TA", async () => {
+		stubNarrowViewport();
+		function EditDeadlineDrawerHost({
+			viewerRole = "teacher",
+		}: {
+			viewerRole?: KernelViewer["role"];
+		}) {
+			const [search, setSearch] = useState<Record<string, string | undefined>>(
+				{},
+			);
+			const [classAssignments, setClassAssignments] = useState<
+				ClassAssignment[]
+			>([
+				{
+					id: "ca-hist-sub-1",
+					classId: "cl-1",
+					promptId: "ap-ready",
+					title: "Opinion Essay Ready",
+					due: "2030-12-08",
+					dueAt: "2030-12-08T16:59:00.000Z",
+					sessionDate: "2026-12-07",
+					note: "",
+					createdAt: "2026-12-07T08:00:00.000Z",
+					targets: [
+						{ studentId: "st-1", submittedAt: "2026-12-08T10:00:00.000Z" },
+					],
+				},
+			]);
+			routeBridge.search = search;
+			routeBridge.setSearch = setSearch;
+			routeBridge.data = {
+				assignmentPrompts: [readyPrompt],
+				classAssignments,
+				classes: classesFixture,
+				viewer: {
+					role: viewerRole,
+					canAccessFinance: viewerRole !== "ta",
+				},
+			};
+			routeBridge.dispatch.mockImplementation(
+				async (action: {
+					type: string;
+					assignmentId?: string;
+					due?: string;
+					dueTime?: string;
+				}) => {
+					if (action.type === "update-class-assignment-deadline") {
+						const newDue = action.due ?? "2030-12-20";
+						const newDueAt = `${newDue}T14:00:00.000Z`;
+						setClassAssignments((prev) =>
+							prev.map((ca) =>
+								ca.id === action.assignmentId
+									? { ...ca, due: newDue, dueAt: newDueAt }
+									: ca,
+							),
+						);
+						return {
+							kind: "refreshed",
+							id: action.assignmentId,
+							due: newDue,
+							dueAt: newDueAt,
+							changed: true,
+							notifiedStudentCount: 0,
+						};
+					}
+					return { kind: "refreshed" };
+				},
+			);
+			return <AssignmentsRoute />;
+		}
+
+		const { rerender } = render(
+			<EditDeadlineDrawerHost viewerRole="teacher" />,
+		);
+		fireEvent.click(
+			screen.getByRole("button", { name: "Opinion Essay Ready" }),
+		);
+		const drawer = screen.getByRole("dialog", { name: "Xem trước đề" });
+		fireEvent.click(within(drawer).getByRole("tab", { name: /Lịch sử giao/ }));
+
+		// Even with 1/1 submitted (recall hidden), Đổi hạn button is visible
+		expect(
+			within(drawer).queryByTestId("history-recall-btn-ca-hist-sub-1"),
+		).toBeNull();
+		const editBtn = within(drawer).getByTestId(
+			"history-edit-deadline-btn-ca-hist-sub-1",
+		);
+		editBtn.focus();
+		fireEvent.click(editBtn);
+
+		await screen.findByRole("dialog", {
+			name: "Đổi hạn nộp bài tập",
+		});
+		// Escape closes only edit modal, keeping drawer open
+		fireEvent.keyDown(document, { key: "Escape" });
+		await waitFor(() => {
+			expect(
+				screen.queryByRole("dialog", { name: "Đổi hạn nộp bài tập" }),
+			).toBeNull();
+		});
+		expect(screen.getByRole("dialog", { name: "Xem trước đề" })).toBeTruthy();
+
+		// Re-open, update deadline, save -> drawer + history tab stay open and focus returns
+		const reopenEditBtn = within(drawer).getByTestId(
+			"history-edit-deadline-btn-ca-hist-sub-1",
+		);
+		reopenEditBtn.focus();
+		fireEvent.click(reopenEditBtn);
+		await screen.findByRole("dialog", { name: "Đổi hạn nộp bài tập" });
+		fireEvent.change(screen.getByTestId("edit-deadline-date-input"), {
+			target: { value: "25/12/2030" },
+		});
+		fireEvent.change(screen.getByTestId("edit-deadline-time-input"), {
+			target: { value: "21:00" },
+		});
+		fireEvent.click(screen.getByTestId("edit-deadline-submit-btn"));
+
+		await waitFor(() => {
+			expect(
+				screen.queryByRole("dialog", { name: "Đổi hạn nộp bài tập" }),
+			).toBeNull();
+		});
+		expect(screen.getByRole("dialog", { name: "Xem trước đề" })).toBeTruthy();
+		expect(
+			within(drawer)
+				.getByRole("tab", { name: /Lịch sử giao/ })
+				.getAttribute("aria-selected"),
+		).toBe("true");
+		expect(drawer.textContent).toContain("25/12/2030");
+		const editDeadlineBtnAfterSave = within(drawer).getByTestId(
+			"history-edit-deadline-btn-ca-hist-sub-1",
+		);
+		await waitFor(() => {
+			expect(document.activeElement).toBe(editDeadlineBtnAfterSave);
+		});
+		// Wait past the 60ms narrow-drawer initial-focus timer to confirm focus stays on Đổi hạn
+		await new Promise<void>((resolve) => {
+			setTimeout(resolve, 90);
+		});
+		expect(document.activeElement).toBe(editDeadlineBtnAfterSave);
+		expect(document.activeElement).not.toBe(
+			within(drawer).getByRole("button", { name: "Đóng xem trước" }),
+		);
+
+		// TA role must hide Đổi hạn while drawer stays open on Lịch sử giao tab
+		rerender(<EditDeadlineDrawerHost viewerRole="ta" />);
+		const taDrawer = screen.getByRole("dialog", { name: "Xem trước đề" });
+		expect(
+			within(taDrawer)
+				.getByRole("tab", { name: /Lịch sử giao/ })
+				.getAttribute("aria-selected"),
+		).toBe("true");
+		expect(within(taDrawer).getByText("IELTS 6.5 · K12")).toBeTruthy();
+		expect(taDrawer.textContent).toContain("25/12/2030");
+		expect(
+			within(taDrawer).queryByTestId("history-edit-deadline-btn-ca-hist-sub-1"),
+		).toBeNull();
+	});
+
+	it("focuses close button after 60ms when opening narrow drawer with external focus", async () => {
+		stubNarrowViewport();
+		render(<TestHost initialSearch={{}} />);
+
+		const rowBtn = screen.getByRole("button", { name: "Opinion Essay Ready" });
+		rowBtn.focus();
+		fireEvent.click(rowBtn);
+
+		const drawer = screen.getByRole("dialog", { name: "Xem trước đề" });
+		const closeBtn = within(drawer).getByRole("button", {
+			name: "Đóng xem trước",
+		});
+		await waitFor(() => {
+			expect(document.activeElement).toBe(closeBtn);
+		});
+	});
+
+	it("does not steal focus to close button when a stacked dialog is opened within 60ms of opening narrow drawer", async () => {
+		stubNarrowViewport();
+		render(<TestHost initialSearch={{}} />);
+
+		fireEvent.click(
+			screen.getByRole("button", { name: "Opinion Essay Ready" }),
+		);
+		const drawer = screen.getByRole("dialog", { name: "Xem trước đề" });
+		fireEvent.click(
+			within(drawer).getByRole("button", { name: "Giao cho lớp" }),
+		);
+		const assignDialog = screen.getByRole("dialog", {
+			name: "Giao đề cho lớp",
+		});
+
+		await waitFor(() => {
+			expect(assignDialog.contains(document.activeElement)).toBe(true);
+		});
+		// Wait past the 60ms drawer initial-focus timer to verify focus stays inside the stacked modal
+		await new Promise<void>((resolve) => {
+			setTimeout(resolve, 90);
+		});
+		expect(assignDialog.contains(document.activeElement)).toBe(true);
+		expect(document.activeElement).not.toBe(
+			within(drawer).getByRole("button", { name: "Đóng xem trước" }),
+		);
+	});
+});
+
+describe("AssignmentsRoute — quick publish & unpublish actions", () => {
+	function renderQuickStatusHost({
+		prompts,
+		assignments = [],
+	}: {
+		prompts: AssignmentPrompt[];
+		assignments?: ClassAssignment[];
+	}) {
+		function QuickStatusHost() {
+			const [search, setSearch] = useState<Record<string, string | undefined>>(
+				{},
+			);
+			const [list, setList] = useState(prompts);
+			routeBridge.search = search;
+			routeBridge.setSearch = setSearch;
+			routeBridge.data = {
+				assignmentPrompts: list,
+				classAssignments: assignments,
+				classes: classesFixture,
+				viewer: { role: "teacher", canAccessFinance: true },
+			};
+			routeBridge.dispatch.mockImplementation(
+				async (action: {
+					type: string;
+					promptId?: string;
+					payload?: { status?: "draft" | "ready" };
+				}) => {
+					if (
+						action.type === "update-assignment-prompt" &&
+						action.promptId &&
+						action.payload?.status
+					) {
+						const nextStatus = action.payload.status;
+						setList((prev) =>
+							prev.map((item) =>
+								item.id === action.promptId
+									? { ...item, status: nextStatus }
+									: item,
+							),
+						);
+						return { kind: "refreshed", id: action.promptId };
+					}
+					return { kind: "refreshed" };
+				},
+			);
+			return <AssignmentsRoute />;
+		}
+
+		render(<QuickStatusHost />);
+	}
+
+	it("publishes a complete draft quickly from row action", async () => {
+		stubWideViewport();
+		const completeDraft: AssignmentPrompt = {
+			...readyPrompt,
+			id: "ap-complete-draft",
+			title: "Complete Draft Essay",
+			status: "draft",
+		};
+		renderQuickStatusHost({ prompts: [completeDraft] });
+
+		const publishBtn = screen.getByRole("button", {
+			name: "Chuyển sang Sẵn sàng",
+			description: "Complete Draft Essay",
+		});
+		fireEvent.click(publishBtn);
+
+		await waitFor(() => {
+			expect(routeBridge.dispatch).toHaveBeenCalledWith({
+				type: "update-assignment-prompt",
+				promptId: "ap-complete-draft",
+				payload: { status: "ready" },
+			});
+		});
+		expect(toast.success).toHaveBeenCalledWith("Đã chuyển đề sang Sẵn sàng.");
+		expect(
+			screen.queryByRole("button", {
+				name: "Chuyển sang Sẵn sàng",
+				description: "Complete Draft Essay",
+			}),
+		).toBeNull();
+	});
+
+	it("blocks publishing an incomplete draft and shows actionable error toast", async () => {
+		stubWideViewport();
+		const incompleteReadingDraft: AssignmentPrompt = {
+			...readyPrompt,
+			id: "ap-incomplete-reading",
+			skill: "reading",
+			part: "p1",
+			type: "tfng",
+			task: "task2",
+			genre: "tfng",
+			title: "Incomplete Reading Draft",
+			prompt: "",
+			passage: "<p>Passage body</p>",
+			questions: [{ stem: "Q1?", opts: null, answer: "", alts: "" }],
+			status: "draft",
+		};
+		const incompleteNoTypeDraft: AssignmentPrompt = {
+			...readyPrompt,
+			id: "ap-no-type-draft",
+			type: "",
+			genre: "",
+			title: "Draft Missing Type",
+			status: "draft",
+		};
+		renderQuickStatusHost({
+			prompts: [incompleteReadingDraft, incompleteNoTypeDraft],
+		});
+
+		const readingBtn = screen.getByRole("button", {
+			name: "Chuyển sang Sẵn sàng",
+			description: "Incomplete Reading Draft",
+		});
+		fireEvent.click(readingBtn);
+		expect(routeBridge.dispatch).not.toHaveBeenCalled();
+		expect(toast.error).toHaveBeenCalledWith(
+			expect.stringContaining("Chưa thể chuyển sang Sẵn sàng:"),
+			expect.objectContaining({
+				action: expect.objectContaining({ label: "Mở chỉnh sửa" }),
+			}),
+		);
+
+		vi.mocked(toast.error).mockReset();
+		const noTypeBtn = screen.getByRole("button", {
+			name: "Chuyển sang Sẵn sàng",
+			description: "Draft Missing Type",
+		});
+		fireEvent.click(noTypeBtn);
+		expect(routeBridge.dispatch).not.toHaveBeenCalled();
+		expect(toast.error).toHaveBeenCalledWith(
+			expect.stringContaining("Chọn dạng đề"),
+			expect.objectContaining({
+				action: expect.objectContaining({ label: "Mở chỉnh sửa" }),
+			}),
+		);
+	});
+
+	it("reverts ready prompt to draft from row and preview panel (with assigned-class notice)", async () => {
+		stubWideViewport();
+		const unassignedReady: AssignmentPrompt = {
+			...readyPrompt,
+			id: "ap-unassigned",
+			title: "Unassigned Ready",
+		};
+		const assignedReady: AssignmentPrompt = {
+			...readyPrompt,
+			id: "ap-assigned",
+			title: "Assigned Ready",
+		};
+		renderQuickStatusHost({
+			prompts: [unassignedReady, assignedReady],
+			assignments: [
+				{
+					id: "ca-1",
+					classId: "cl-1",
+					promptId: "ap-assigned",
+					title: "Assigned Ready",
+					due: "2026-12-20",
+					note: "",
+					createdAt: "2026-11-30T09:00:00.000Z",
+					targets: [{ studentId: "st-1", submittedAt: null }],
+				},
+			],
+		});
+
+		// Revert unassigned prompt from row quick action
+		const rowRevertBtn = screen.getByRole("button", {
+			name: "Hạ về bản nháp",
+			description: "Unassigned Ready",
+		});
+		fireEvent.click(rowRevertBtn);
+		await waitFor(() => {
+			expect(routeBridge.dispatch).toHaveBeenCalledWith({
+				type: "update-assignment-prompt",
+				promptId: "ap-unassigned",
+				payload: { status: "draft" },
+			});
+		});
+		expect(toast.success).toHaveBeenCalledWith("Đã hạ đề về bản nháp.");
+
+		// Select assigned prompt and revert from preview panel footer
+		fireEvent.click(screen.getByRole("button", { name: "Assigned Ready" }));
+		const previewAside = screen.getByRole("complementary", {
+			name: "Xem trước đề",
+		});
+		fireEvent.click(
+			within(previewAside).getByRole("button", { name: "Hạ về bản nháp" }),
+		);
+		await waitFor(() => {
+			expect(routeBridge.dispatch).toHaveBeenCalledWith({
+				type: "update-assignment-prompt",
+				promptId: "ap-assigned",
+				payload: { status: "draft" },
+			});
+		});
+		expect(toast.success).toHaveBeenCalledWith(
+			"Đã hạ đề về bản nháp. Các lớp đã giao trước đó vẫn giữ bài bình thường.",
+		);
 	});
 });

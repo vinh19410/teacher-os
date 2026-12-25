@@ -99,6 +99,9 @@ async function submitPracticeReading(page: Page): Promise<void> {
 	await expect(page).toHaveURL(/\/learn\/quizzes\/attempt\//);
 }
 
+// Giữ 2 test trong cùng một shard và chạy tuần tự dưới --fully-parallel vì test 2 phụ thuộc lượt nộp của test 1.
+test.describe.configure({ mode: "serial" });
+
 test.beforeAll(async ({ browser }) => {
 	fixture = await seedQuizFixture({
 		orgName: `History E2E ${runToken}`,

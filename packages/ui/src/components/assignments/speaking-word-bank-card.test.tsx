@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { SpeakingWordBankCard } from "./speaking-word-bank-card";
+import { SpeakingWordBankCard, WordBankCard } from "./speaking-word-bank-card";
 
 describe("SpeakingWordBankCard", () => {
 	it("returns empty markup when chunks array is empty", () => {
@@ -40,5 +40,36 @@ describe("SpeakingWordBankCard", () => {
 		expect(html).toContain(">+ noun</span>");
 		expect(html).toContain(">sb</span>");
 		expect(html).toContain(">…</span>");
+	});
+});
+
+describe("WordBankCard", () => {
+	it("uses word-bank-card defaults, picks từ vs cụm automatically, and dedupes matching title/subtitle", () => {
+		const singleWordsHtml = renderToStaticMarkup(
+			<WordBankCard chunks={["flatmate", "laundry", "suburb"]} />,
+		);
+		expect(singleWordsHtml).toContain('data-testid="word-bank-card"');
+		expect(singleWordsHtml).toContain("Ngân hàng từ");
+		expect(singleWordsHtml).toContain("Word Bank");
+		expect(singleWordsHtml).toContain("3 từ");
+
+		const phrasesHtml = renderToStaticMarkup(
+			<WordBankCard
+				chunks={[
+					"live in a large house / an apartment",
+					"share the rent and other expenses",
+				]}
+			/>,
+		);
+		expect(phrasesHtml).toContain("2 cụm");
+
+		const dedupedHtml = renderToStaticMarkup(
+			<WordBankCard
+				chunks={["urban", "rural"]}
+				title="Word Bank"
+				subtitle="word bank"
+			/>,
+		);
+		expect(dedupedHtml.match(/Word Bank/gi)).toHaveLength(1);
 	});
 });

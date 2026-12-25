@@ -91,7 +91,7 @@ export function getStudentHeaders(
 	return headers;
 }
 
-async function throwStudentHttpError(
+export async function throwStudentHttpError(
 	res: Response,
 	sentOrgId: string | undefined,
 	fallbackMessage = `Request failed with status ${res.status}`,
@@ -472,10 +472,11 @@ export function useStudentSchedule(options?: UseStudentScheduleOptions) {
 	});
 }
 
-export function useStudentClassDetail(classId: string) {
+export function useStudentClassDetail(classId: string, enabled = true) {
 	return useQuery({
 		queryKey: ["student", "class", classId],
 		queryFn: () => fetchStudentClassDetail(classId),
+		enabled,
 		staleTime: 60_000,
 	});
 }

@@ -6,9 +6,9 @@ import {
 } from "@teacher-os/api/contracts";
 import { vietnamTodayISO } from "@teacher-os/api/vietnam-date";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { buildApp, type Db } from "../app";
 import { computeReminders, type ReminderScope } from "./dashboard-reminders";
@@ -50,7 +50,7 @@ let db: Db;
 beforeAll(async () => {
 	const client = createClient({ url: "file::memory:" });
 	const raw = drizzle(client, { schema });
-	await migrate(raw, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(raw, { migrationsFolder: MIGRATIONS_DIR });
 	db = raw as unknown as Db;
 });
 
@@ -654,7 +654,7 @@ describe("computeReminders — overdue attendance", () => {
 	beforeEach(async () => {
 		const client = createClient({ url: "file::memory:" });
 		const raw = drizzle(client, { schema });
-		await migrate(raw, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(raw, { migrationsFolder: MIGRATIONS_DIR });
 		isoDb = raw as unknown as Db;
 
 		await isoDb.insert(schema.organization).values([

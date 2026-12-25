@@ -540,4 +540,22 @@ describe("NotificationsRoute (#454 phase 5)", () => {
 		const table = await screen.findByTestId("notifications-table");
 		expect(table.textContent).toContain("Thông báo khai giảng");
 	});
+
+	it("hiển thị nhãn Đổi hạn nộp cho sự kiện assignment_deadline_updated", async () => {
+		renderRoute(
+			seedResponse({
+				rows: [
+					row({
+						id: "nt-deadline-updated",
+						eventType: "assignment_deadline_updated",
+						eventGroup: "assignment",
+						title: "Cập nhật hạn nộp bài tập",
+					}),
+				],
+				total: 1,
+			}),
+		);
+		const table = await screen.findByTestId("notifications-table");
+		expect(table.textContent).toContain("Đổi hạn nộp");
+	});
 });

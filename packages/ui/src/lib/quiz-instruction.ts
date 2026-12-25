@@ -183,6 +183,7 @@ const NON_INLINE_PART_TYPES = new Set([
 	"tfng",
 	"ynng",
 	"headings",
+	"classify",
 ]);
 
 const DEDICATED_NAMED_MATCHING_TYPES: readonly string[] = [
@@ -210,6 +211,7 @@ const REQUIRED_BANK_TYPES_BY_SKILL: Readonly<
 		"match_names",
 		"matching",
 		"sentend",
+		"classify",
 	]),
 	listening: new Set([
 		"match2",
@@ -218,8 +220,10 @@ const REQUIRED_BANK_TYPES_BY_SKILL: Readonly<
 		"match_names",
 		"features",
 		"map",
+		"classify",
 	]),
-	vocabulary: new Set(["match"]),
+	grammar: new Set(["classify"]),
+	vocabulary: new Set(["match", "classify"]),
 };
 
 const OPTIONAL_BANK_TYPES_BY_SKILL: Readonly<

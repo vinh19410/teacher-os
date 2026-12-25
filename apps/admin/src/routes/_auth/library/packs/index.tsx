@@ -25,7 +25,15 @@ import {
 	Select,
 	Textarea,
 } from "@teacher-os/ui/components/web-kit/field";
-import { Image, Pencil, Plus, Trash2 } from "lucide-react";
+import {
+	EyeOff,
+	Globe,
+	Image,
+	Loader2,
+	Pencil,
+	Plus,
+	Trash2,
+} from "lucide-react";
 import {
 	type FormEvent,
 	useCallback,
@@ -34,7 +42,9 @@ import {
 	useState,
 } from "react";
 import { toast } from "sonner";
+import { libraryErrorMessage } from "@/components/library/library-error";
 import { LibraryExerciseEditorDialog } from "@/components/library/library-exercise-editor-dialog";
+import { messageLabel } from "@/components/library/part-issues";
 import {
 	type ImageStatusFilter,
 	SelfStudyIllustrationsPanel,
@@ -43,12 +53,15 @@ import { isHttpError } from "@/lib/query-client";
 import {
 	ADMIN_LIBRARY_EXERCISES_QUERY_KEY,
 	ADMIN_LIBRARY_PACKS_QUERY_KEY,
+	adminLibraryExerciseDetailQueryKey,
 	adminLibraryExercisesQueryOptions,
 	adminLibraryPacksQueryOptions,
 	createAdminLibraryExercise,
 	createAdminLibraryPack,
 	deleteAdminLibraryExercise,
 	deleteAdminLibraryPack,
+	libraryIssuesOf,
+	patchAdminLibraryExerciseStatus,
 } from "@/lib/repos/library";
 
 export interface AdminPacksSearch {
@@ -112,6 +125,13 @@ export function AdminLibraryPacksRoute() {
 	const searchParams = useSearch({ from: "/_auth/library/packs/" });
 	const [editingExercise, setEditingExercise] =
 		useState<LibraryExerciseView | null>(null);
+	const [togglingExerciseId, setTogglingExerciseId] = useState<string | null>(
+		null,
+	);
+	const [statusFailure, setStatusFailure] = useState<{
+		exercise: LibraryExerciseView;
+		reasons: string[];
+	} | null>(null);
 	const selectedPackId = searchParams.pack ?? "";
 	const imageFilter: ImageStatusFilter = searchParams.image ?? "all";
 	const searchQuery = searchParams.q ?? "";
@@ -240,6 +260,9 @@ export function AdminLibraryPacksRoute() {
 		mutationFn: deleteAdminLibraryExercise,
 		onSuccess: (_res, exerciseId) => {
 			toast.success("Đã xoá bài tập thư viện.");
+			setStatusFailure((current) =>
+				current?.exercise.id === exerciseId ? null : current,
+			);
 			queryClient.setQueryData<{ exercises: LibraryExerciseView[] }>(
 				ADMIN_LIBRARY_EXERCISES_QUERY_KEY,
 				(prev) =>
@@ -260,6 +283,63 @@ export function AdminLibraryPacksRoute() {
 				return;
 			}
 			toast.error("Không thể xoá bài tập thư viện.");
+		},
+	});
+
+	const toggleExerciseStatusMutation = useMutation({
+		mutationFn: ({
+			exercise,
+			status,
+		}: {
+			exercise: LibraryExerciseView;
+			status: "draft" | "ready";
+		}) => patchAdminLibraryExerciseStatus(exercise.id, status),
+		onMutate: ({ exercise }) => {
+			setTogglingExerciseId(exercise.id);
+			setStatusFailure(null);
+		},
+		onSuccess: (res, { status }) => {
+			queryClient.setQueryData<{ exercises: LibraryExerciseView[] }>(
+				ADMIN_LIBRARY_EXERCISES_QUERY_KEY,
+				(prev) =>
+					prev
+						? {
+								exercises: prev.exercises.map((item) =>
+									item.id === res.exercise.id ? res.exercise : item,
+								),
+							}
+						: prev,
+			);
+			queryClient.setQueryData<{ exercise: LibraryExerciseView }>(
+				adminLibraryExerciseDetailQueryKey(res.exercise.id),
+				{ exercise: res.exercise },
+			);
+			void queryClient.invalidateQueries({
+				queryKey: ADMIN_LIBRARY_EXERCISES_QUERY_KEY,
+				refetchType: "none",
+			});
+			setEditingExercise((current) =>
+				current?.id === res.exercise.id ? res.exercise : current,
+			);
+			toast.success(
+				status === "ready"
+					? "Đã chuyển bài tập sang Sẵn sàng."
+					: "Đã hạ bài tập về bản nháp.",
+			);
+		},
+		onError: (err, { exercise }) => {
+			const issues = libraryIssuesOf(err);
+			if (issues && issues.length > 0) {
+				const reasons = issues.map((issue) => {
+					const translated = messageLabel(issue.message) ?? issue.message;
+					return issue.path ? `${issue.path}: ${translated}` : translated;
+				});
+				setStatusFailure({ exercise, reasons });
+			}
+			toast.error(libraryErrorMessage(err));
+		},
+		onSettled: () => {
+			setTogglingExerciseId(null);
 		},
 	});
 
@@ -560,6 +640,43 @@ export function AdminLibraryPacksRoute() {
 						Bài tập thư viện lẻ ({exercises.length})
 					</h2>
 
+					{statusFailure && (
+						<div
+							role="alert"
+							className="space-y-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3 text-sm"
+						>
+							<p className="font-medium text-destructive">
+								Chưa thể chuyển “{statusFailure.exercise.title}” sang Sẵn sàng:
+							</p>
+							<ul className="list-disc space-y-0.5 pl-5 text-destructive text-xs">
+								{statusFailure.reasons.map((reason) => (
+									<li key={reason}>{reason}</li>
+								))}
+							</ul>
+							<div className="flex flex-wrap gap-2 pt-1">
+								<Button
+									type="button"
+									size="sm"
+									variant="outline"
+									onClick={() => {
+										setEditingExercise(statusFailure.exercise);
+										setStatusFailure(null);
+									}}
+								>
+									Mở chỉnh sửa
+								</Button>
+								<Button
+									type="button"
+									size="sm"
+									variant="ghost"
+									onClick={() => setStatusFailure(null)}
+								>
+									Đóng
+								</Button>
+							</div>
+						</div>
+					)}
+
 					{exercisesQuery.isPending ? (
 						<p className="text-muted-foreground text-sm">Đang tải…</p>
 					) : exercisesQuery.isError ? (
@@ -583,41 +700,87 @@ export function AdminLibraryPacksRoute() {
 						</p>
 					) : (
 						<ul className="max-h-60 space-y-2 overflow-y-auto">
-							{exercises.map((ex) => (
-								<li
-									key={ex.id}
-									className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3 text-sm"
-								>
-									<div className="min-w-0 flex-1">
-										<p className="font-medium text-foreground">{ex.title}</p>
-										<p className="break-all font-mono text-muted-foreground text-xs">
-											{ex.skill} · {ex.part}/{ex.type} · {ex.status} · ID:{" "}
-											{ex.id}
-										</p>
-									</div>
-									<div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
-										<Button
-											type="button"
-											variant="outline"
-											size="sm"
-											onClick={() => setEditingExercise(ex)}
-										>
-											<Pencil className="size-3.5" />
-											Chỉnh sửa
-										</Button>
-										<Button
-											type="button"
-											variant="danger"
-											size="sm"
-											disabled={deleteExerciseMutation.isPending}
-											onClick={() => deleteExerciseMutation.mutate(ex.id)}
-										>
-											<Trash2 className="size-3.5" />
-											Xoá
-										</Button>
-									</div>
-								</li>
-							))}
+							{exercises.map((ex) => {
+								const isToggling = togglingExerciseId === ex.id;
+								return (
+									<li
+										key={ex.id}
+										className="flex flex-wrap items-center justify-between gap-3 rounded-md border p-3 text-sm"
+									>
+										<div className="min-w-0 flex-1">
+											<div className="flex flex-wrap items-center gap-2">
+												<p className="font-medium text-foreground">
+													{ex.title}
+												</p>
+												<span
+													className={
+														ex.status === "ready"
+															? "inline-flex whitespace-nowrap rounded-full bg-emerald-100 px-2 py-0.5 font-medium text-emerald-700 text-xs dark:bg-emerald-950 dark:text-emerald-300"
+															: "inline-flex whitespace-nowrap rounded-full bg-muted px-2 py-0.5 font-medium text-muted-foreground text-xs"
+													}
+												>
+													{ex.status === "ready" ? "Sẵn sàng" : "Nháp"}
+												</span>
+											</div>
+											<p className="break-all font-mono text-muted-foreground text-xs">
+												{ex.skill} · {ex.part}/{ex.type} · {ex.status} · ID:{" "}
+												{ex.id}
+											</p>
+										</div>
+										<div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+											<Button
+												type="button"
+												variant="outline"
+												size="sm"
+												disabled={
+													isToggling || deleteExerciseMutation.isPending
+												}
+												className={
+													ex.status === "draft"
+														? "border-emerald-300 text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800 dark:border-emerald-800 dark:text-emerald-300 dark:hover:bg-emerald-950"
+														: undefined
+												}
+												onClick={() =>
+													toggleExerciseStatusMutation.mutate({
+														exercise: ex,
+														status: ex.status === "draft" ? "ready" : "draft",
+													})
+												}
+											>
+												{isToggling ? (
+													<Loader2 className="size-3.5 animate-spin" />
+												) : ex.status === "draft" ? (
+													<Globe className="size-3.5" />
+												) : (
+													<EyeOff className="size-3.5" />
+												)}
+												{ex.status === "draft" ? "Đặt Sẵn sàng" : "Hạ về nháp"}
+											</Button>
+											<Button
+												type="button"
+												variant="outline"
+												size="sm"
+												onClick={() => setEditingExercise(ex)}
+											>
+												<Pencil className="size-3.5" />
+												Chỉnh sửa
+											</Button>
+											<Button
+												type="button"
+												variant="danger"
+												size="sm"
+												disabled={
+													isToggling || deleteExerciseMutation.isPending
+												}
+												onClick={() => deleteExerciseMutation.mutate(ex.id)}
+											>
+												<Trash2 className="size-3.5" />
+												Xoá
+											</Button>
+										</div>
+									</li>
+								);
+							})}
 						</ul>
 					)}
 

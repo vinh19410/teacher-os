@@ -2,6 +2,8 @@ import type {
 	ClassZoomBulkCreateResponse,
 	SessionRecordingSyncResponse,
 	SessionZoomCreateResponse,
+	ZoomManualResetRequest,
+	ZoomManualResetResponse,
 } from "@teacher-os/api/contracts";
 import { env } from "@teacher-os/env/web";
 import { getServerUrl } from "@/lib/auth-client";
@@ -82,6 +84,25 @@ export function updateSessionRecording(
 			method: "PUT",
 			body: JSON.stringify({ recordingUrl }),
 		},
+	);
+}
+
+export function forceCreateManualZoom(
+	input: ZoomManualResetRequest = {},
+): Promise<ZoomManualResetResponse> {
+	return zoomFetch<ZoomManualResetResponse>("/api/zoom/manual-reset", {
+		method: "POST",
+		body: JSON.stringify(input),
+	});
+}
+
+export function forceResetSessionZoom(
+	classId: string,
+	dateISO: string,
+): Promise<ZoomManualResetResponse> {
+	return zoomFetch<ZoomManualResetResponse>(
+		`/api/classes/${encodeURIComponent(classId)}/sessions/${encodeURIComponent(dateISO)}/zoom/reset`,
+		{ method: "POST", body: "{}" },
 	);
 }
 

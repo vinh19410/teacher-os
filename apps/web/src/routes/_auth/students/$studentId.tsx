@@ -21,6 +21,14 @@ import {
 } from "@teacher-os/ui/components/back-button";
 import { MessageSquareText } from "lucide-react";
 import { useEffect, useState } from "react";
+import { QuestionTypeStatsPanel } from "@/components/analytics/question-type-stats-panel";
+import {
+	parseStatsFilterSearch,
+	type QuestionTypeStatsFilterState,
+	type QuestionTypeStatsSearchParams,
+	resolveStatsFilterState,
+	serializeStatsFilterSearch,
+} from "@/components/analytics/question-type-stats-search";
 import {
 	fmtDue,
 	fmtDueDisplay,
@@ -56,20 +64,35 @@ import {
 	studentTuitionSummary,
 } from "@/lib/tuition-from-kernel";
 
-export type StudentDetailTab = "profile" | "history" | "tuition" | "assign";
+export type StudentDetailTab =
+	| "profile"
+	| "history"
+	| "tuition"
+	| "assign"
+	| "stats";
 
-export function validateStudentDetailSearch(input: { tab?: string }): {
+export type StudentDetailSearch = {
 	tab?: StudentDetailTab;
-} {
-	return {
-		tab:
-			input.tab === "profile" ||
-			input.tab === "history" ||
-			input.tab === "tuition" ||
-			input.tab === "assign"
-				? input.tab
-				: undefined,
-	};
+} & QuestionTypeStatsSearchParams;
+
+export function validateStudentDetailSearch(
+	input: Record<string, unknown>,
+): StudentDetailSearch {
+	const tab =
+		input.tab === "profile" ||
+		input.tab === "history" ||
+		input.tab === "tuition" ||
+		input.tab === "assign" ||
+		input.tab === "stats"
+			? input.tab
+			: undefined;
+	if (tab === "stats") {
+		return {
+			tab,
+			...parseStatsFilterSearch(input),
+		};
+	}
+	return { tab };
 }
 
 export const Route = createFileRoute("/_auth/students/$studentId")({
@@ -233,6 +256,10 @@ function StudentDetailRoute() {
 	const { data, refresh } = useData();
 	const student = studentById(studentId);
 	const [tab, setTab] = useState<string>(() => search.tab ?? "profile");
+	const [statsFilters, setStatsFilters] =
+		useState<QuestionTypeStatsFilterState>(() =>
+			resolveStatsFilterState(search, { mode: "all" }),
+		);
 	const [reportOpen, setReportOpen] = useState(false);
 	const [templateModalOpen, setTemplateModalOpen] = useState(false);
 
@@ -240,7 +267,48 @@ function StudentDetailRoute() {
 		if (search.tab) {
 			setTab(search.tab);
 		}
-	}, [search.tab]);
+		if (search.tab === "stats") {
+			setStatsFilters(resolveStatsFilterState(search, { mode: "all" }));
+		}
+	}, [search]);
+
+	const handleTabChange = (nextTab: string) => {
+		setTab(nextTab);
+		if (nextTab === "stats") {
+			void navigate({
+				to: "/students/$studentId",
+				params: { studentId },
+				search: {
+					tab: "stats",
+					...serializeStatsFilterSearch(statsFilters, { defaultMode: "all" }),
+				},
+				replace: true,
+				resetScroll: false,
+			});
+			return;
+		}
+		void navigate({
+			to: "/students/$studentId",
+			params: { studentId },
+			search: nextTab === "profile" ? {} : { tab: nextTab as StudentDetailTab },
+			replace: true,
+			resetScroll: false,
+		});
+	};
+
+	const handleStatsFiltersChange = (next: QuestionTypeStatsFilterState) => {
+		setStatsFilters(next);
+		void navigate({
+			to: "/students/$studentId",
+			params: { studentId },
+			search: {
+				tab: "stats",
+				...serializeStatsFilterSearch(next, { defaultMode: "all" }),
+			},
+			replace: true,
+			resetScroll: false,
+		});
+	};
 
 	if (!student) {
 		throw notFound();
@@ -374,9 +442,14 @@ function StudentDetailRoute() {
 					{ id: "history", label: "Lịch sử buổi" },
 					{ id: "tuition", label: "Học phí" },
 					{ id: "assign", label: "Bài tập" },
+					{
+						id: "stats",
+						label: "Thống kê dạng bài",
+						testId: "student-tab-stats",
+					},
 				]}
 				active={tab}
-				onChange={setTab}
+				onChange={handleTabChange}
 			/>
 
 			{tab === "profile" && (
@@ -577,6 +650,15 @@ function StudentDetailRoute() {
 						}))}
 					/>
 				</Card>
+			)}
+
+			{tab === "stats" && (
+				<QuestionTypeStatsPanel
+					scope={{ kind: "student", studentId: student.id }}
+					filters={statsFilters}
+					onFiltersChange={handleStatsFiltersChange}
+					returnSource="student-stats"
+				/>
 			)}
 
 			{PARENT_REPORTS_ENABLED && (

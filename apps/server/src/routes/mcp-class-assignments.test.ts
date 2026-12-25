@@ -8,10 +8,10 @@ import { studentSessionDetailResponseSchema } from "@teacher-os/api/contracts";
 import { mcpTokenCreateResponseSchema } from "@teacher-os/api/mcp-token-contracts";
 import type { Mailer, MailInput } from "@teacher-os/auth/mail/mailer";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { and, eq } from "drizzle-orm";
 import { drizzle as drizzleD1 } from "drizzle-orm/d1";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { describe, expect, test } from "vitest";
 import { buildApp, type Db, type ServerApp } from "../app";
 import type { SessionUser } from "../session";
@@ -78,7 +78,7 @@ async function createTestHarness(initialNowIso = "2026-11-18T03:00:00.000Z") {
 	const client = createClient({ url: "file::memory:" });
 	await client.execute("PRAGMA foreign_keys = ON");
 	const rawDb = drizzle(client, { schema });
-	await migrate(rawDb, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(rawDb, { migrationsFolder: MIGRATIONS_DIR });
 	const baseDb = rawDb as unknown as Db;
 
 	let dbWriteInterceptor: (() => Promise<void>) | null = null;
@@ -1280,6 +1280,40 @@ describe("Remote MCP class-session assignment tools (/mcp)", () => {
 				`${APP_ORIGIN}/assignments/new?promptId=pr-draft-1`,
 			);
 
+			// Ready bankable prompt with empty optionBank rejected with editPrompt URL
+			await h.db.insert(schema.assignmentPrompt).values({
+				id: "pr-headings-broken-mcp",
+				orgId: "org-1",
+				task: "p2",
+				genre: "",
+				skill: "reading",
+				part: "p2",
+				type: "headings",
+				title: "Broken Headings MCP",
+				prompt: "",
+				passage: "<p>Passage text</p>",
+				questions: JSON.stringify([
+					{ stem: "Para A", opts: null, answer: "i", alts: "" },
+				]),
+				optionBank: "[]",
+				status: "ready",
+			});
+			const bankErr = errorText(
+				(await client.callTool({
+					name: "assign_prompt_to_class_session",
+					arguments: {
+						class_id: "cls-dated",
+						session_date: "2026-11-23",
+						prompt_id: "pr-headings-broken-mcp",
+						due: "2026-11-26",
+					},
+				})) as never,
+			);
+			expect(bankErr).toContain("option bank");
+			expect(bankErr).toContain(
+				`${APP_ORIGIN}/assignments/new?promptId=pr-headings-broken-mcp`,
+			);
+
 			// Paused class rejected with classUrl
 			const pausedErr = errorText(
 				(await client.callTool({
@@ -1645,7 +1679,7 @@ describe("Remote MCP class-session assignment tools (/mcp)", () => {
 		const sqlite = createClient({ url: "file::memory:" });
 		await sqlite.execute("PRAGMA foreign_keys = ON");
 		const libsql = drizzle(sqlite, { schema });
-		await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 
 		function makeD1Shim(conn: LibsqlClient): D1Database {
 			const makePrepared = (query: string, bound: unknown[] = []) => {

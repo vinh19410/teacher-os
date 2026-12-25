@@ -2,22 +2,35 @@ import { useQuery } from "@tanstack/react-query";
 import {
 	type AssignmentQuestion,
 	isImageBasedType,
+	type LibraryQuestionGroup,
 	optionBankKindFor,
 	quizTypeDisplay,
+	type StudentQuizGroup,
 	type StudyPackItemDetailView,
 	type StudyPackItemView,
 } from "@teacher-os/api/contracts";
-import { isAcceptedAnswer } from "@teacher-os/api/lib/grade-quiz";
+import {
+	formatClassifyAnswerDisplay,
+	isClassifyQuiz,
+	isClassifyType,
+} from "@teacher-os/api/lib/classify";
+import {
+	ALT_SEPARATOR,
+	isAcceptedAnswer,
+} from "@teacher-os/api/lib/grade-quiz";
 import { inferQuestionTypes } from "@teacher-os/api/lib/infer-question-types";
 import {
 	isShadowingQuiz,
 	type ShadowingSentenceProgress,
 } from "@teacher-os/api/lib/shadowing";
-import { isEmptyRichText } from "@teacher-os/api/rich-text";
+import { extractInlineWordBank } from "@teacher-os/api/lib/speaking-word-bank";
+import { htmlToPlainText, isEmptyRichText } from "@teacher-os/api/rich-text";
 import { ClozeStemText } from "@teacher-os/ui/components/assignments/cloze-stem";
 import { OptionBankList } from "@teacher-os/ui/components/assignments/option-bank-list";
 import { PinOverlay } from "@teacher-os/ui/components/assignments/pin-overlay";
 import { RichTextBody } from "@teacher-os/ui/components/assignments/rich-text-body";
+import { WordBankCard } from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
+import { ClassifyPreviewBoard } from "@teacher-os/ui/components/quiz/classify-preview-board";
 import {
 	type QuizChoiceRow,
 	questionChoiceRows,
@@ -101,6 +114,19 @@ function getChoiceRows(
 	return [];
 }
 
+function hasValidGroups(
+	groups: readonly LibraryQuestionGroup[] | undefined,
+	questionCount: number,
+): groups is readonly LibraryQuestionGroup[] {
+	if (!groups || groups.length === 0) return false;
+	let cursor = 0;
+	for (const group of groups) {
+		if (group.startIndex !== cursor || group.count < 1) return false;
+		cursor += group.count;
+	}
+	return cursor === questionCount;
+}
+
 function toQuizSimulation(
 	packId: string,
 	detail: StudyPackItemDetailView,
@@ -109,16 +135,38 @@ function toQuizSimulation(
 		return null;
 	}
 	const fallbackType = detail.type || "mcq";
+	const validGroups = hasValidGroups(detail.groups, detail.questions.length)
+		? detail.groups
+		: null;
+	const hasGroupOptionBank =
+		detail.groups?.some((group) => group.optionBank.length > 0) ?? false;
 	const normalizedItems = detail.questions.map((question, index) => {
-		if (question.stem.trim() !== "") return question;
+		const ownerGroup = validGroups?.find(
+			(group) =>
+				index >= group.startIndex && index < group.startIndex + group.count,
+		);
+		const resolvedType = question.type?.trim()
+			? question.type
+			: (ownerGroup?.type ?? question.type);
+		if (question.stem.trim() !== "") {
+			return resolvedType !== question.type
+				? { ...question, type: resolvedType }
+				: question;
+		}
 		const hasInteractiveTarget =
 			(Array.isArray(question.opts) && question.opts.length > 0) ||
 			detail.optionBank.length > 0 ||
+			hasGroupOptionBank ||
 			question.pin != null ||
 			question.answer.trim() !== "";
-		if (!hasInteractiveTarget) return question;
+		if (!hasInteractiveTarget) {
+			return resolvedType !== question.type
+				? { ...question, type: resolvedType }
+				: question;
+		}
 		return {
 			...question,
+			...(resolvedType !== question.type ? { type: resolvedType } : {}),
 			stem: `Chọn đáp án phù hợp cho câu ${index + 1}.`,
 		};
 	});
@@ -146,12 +194,27 @@ function toQuizSimulation(
 		`${packId}:${detail.id}`,
 	);
 	if (!base) return null;
+	const mappedGroups: StudentQuizGroup[] | undefined =
+		validGroups && base.fullQuestions.length === detail.questions.length
+			? validGroups.map((group) => ({
+					id: group.id,
+					type: group.type,
+					instruction: group.instruction,
+					startIndex: group.startIndex,
+					count: group.count,
+					optionBank: [...group.optionBank],
+					answersInline: group.answersInline,
+					splitContent: group.splitContent,
+					dragDrop: group.dragDrop,
+				}))
+			: undefined;
 	return {
 		...base,
 		detail: {
 			...base.detail,
 			level: detail.level ?? null,
 			hasAudio: detail.hasAudio,
+			...(mappedGroups ? { groups: mappedGroups } : {}),
 		},
 	};
 }
@@ -167,9 +230,20 @@ function QuestionKeyCard({
 	qType: string;
 	optionBank: readonly string[];
 }) {
-	const choiceRows = getChoiceRows(question, qType, optionBank);
+	const isClassifyQuestion = isClassifyType(qType);
+	const choiceRows = isClassifyQuestion
+		? []
+		: getChoiceRows(question, qType, optionBank);
 	const tableInfo = parseTableStem(question.stem);
 	const altsText = question.alts.trim();
+	const displayAnswer = isClassifyQuestion
+		? (formatClassifyAnswerDisplay(question.answer, optionBank) ??
+			question.answer)
+		: question.answer;
+	const displayAlts =
+		isClassifyQuestion && altsText
+			? (formatClassifyAnswerDisplay(altsText, optionBank) ?? altsText)
+			: altsText;
 	const hasExplanation =
 		typeof question.explanation === "string" &&
 		!isEmptyRichText(question.explanation);
@@ -244,9 +318,11 @@ function QuestionKeyCard({
 				<div className="flex flex-wrap items-center gap-2 rounded-md border border-verdict-correct bg-verdict-correct-soft px-3 py-2 text-sm text-verdict-correct">
 					<Check className="size-4 shrink-0" />
 					<span className="font-medium">Đáp án đúng:</span>
-					<span className="font-semibold">{question.answer || "—"}</span>
-					{altsText && (
-						<span className="text-xs opacity-90">(Chấp nhận: {altsText})</span>
+					<span className="font-semibold">{displayAnswer || "—"}</span>
+					{displayAlts && (
+						<span className="text-xs opacity-90">
+							(Chấp nhận: {displayAlts})
+						</span>
 					)}
 				</div>
 			)}
@@ -262,6 +338,66 @@ function QuestionKeyCard({
 					/>
 				</div>
 			)}
+		</div>
+	);
+}
+
+function ClassifyExplanationList({
+	idPrefix,
+	questions,
+	startIndex,
+	optionBank,
+}: {
+	idPrefix: string;
+	questions: readonly AssignmentQuestion[];
+	startIndex: number;
+	optionBank: readonly string[];
+}) {
+	const explanationItems = questions
+		.map((question, offset) => ({ question, number: startIndex + offset + 1 }))
+		.filter(
+			({ question }) =>
+				typeof question.explanation === "string" &&
+				!isEmptyRichText(question.explanation),
+		);
+	if (explanationItems.length === 0) return null;
+
+	return (
+		<div className="space-y-2 pt-2">
+			<p className="font-medium text-muted-foreground text-xs">
+				Giải thích đáp án
+			</p>
+			{explanationItems.map(({ question, number }) => {
+				const combined = [
+					question.answer.trim(),
+					...question.alts.split(ALT_SEPARATOR).map((part) => part.trim()),
+				]
+					.filter((part) => part.length > 0)
+					.join(ALT_SEPARATOR);
+				const colDisplay =
+					formatClassifyAnswerDisplay(combined, optionBank) ?? combined;
+				return (
+					<div
+						key={`${idPrefix}-classify-exp-${number}`}
+						className="space-y-1 rounded-md border border-border bg-muted/40 px-3 py-2.5 text-sm"
+					>
+						<p className="font-medium font-sans text-foreground">
+							{number}. {htmlToPlainText(question.stem).trim()}
+							{colDisplay ? (
+								<span className="ml-2 text-verdict-correct">
+									→ {colDisplay}
+								</span>
+							) : null}
+						</p>
+						{question.explanation && (
+							<RichTextBody
+								text={question.explanation}
+								className="text-foreground text-sm leading-relaxed"
+							/>
+						)}
+					</div>
+				);
+			})}
 		</div>
 	);
 }
@@ -395,8 +531,16 @@ export function StudyPackItemViewer({
 		() => (detail ? toQuizSimulation(packId, detail) : null),
 		[packId, detail],
 	);
-	const { answers, grade, onAnswer, essay, onEssayChange, submit, reset } =
-		useQuizSimulation(sim);
+	const {
+		answers,
+		grade,
+		onAnswer,
+		essay,
+		onEssayChange,
+		submit,
+		reset,
+		resetCount,
+	} = useQuizSimulation(sim);
 
 	if (isPending) {
 		return (
@@ -443,7 +587,16 @@ export function StudyPackItemViewer({
 	const hasAnyNote = hasItemNote || hasExerciseNote;
 	const hasTranscript = !isEmptyRichText(detail.transcript);
 	const isShadowing = isShadowingQuiz(detail.questions, detail.type);
+	const validGroups = hasValidGroups(detail.groups, detail.questions.length)
+		? detail.groups
+		: null;
+	const hasGroupedClassify = Boolean(
+		validGroups?.some((group) => isClassifyType(group.type)),
+	);
+	const isClassify =
+		!hasGroupedClassify && isClassifyQuiz(detail.questions, detail.type);
 	const canSimulate = isAutoSkill(detail.skill) && sim !== null;
+	const introWordBank = extractInlineWordBank(detail.intro);
 
 	return (
 		<div className="space-y-4">
@@ -533,16 +686,25 @@ export function StudyPackItemViewer({
 						</div>
 					)}
 
-					{!isEmptyRichText(detail.intro) && (
-						<div className="space-y-1">
+					{(!isEmptyRichText(introWordBank.visibleText) ||
+						introWordBank.chunks.length > 0) && (
+						<div className="space-y-2">
 							<p className="font-medium text-muted-foreground text-xs">
 								Hướng dẫn
 							</p>
-							<RichTextBody
-								text={detail.intro}
-								legacyWhitespace="pre-wrap"
-								className="text-foreground text-sm leading-relaxed"
-							/>
+							{!isEmptyRichText(introWordBank.visibleText) && (
+								<RichTextBody
+									text={introWordBank.visibleText}
+									legacyWhitespace="pre-wrap"
+									className="text-foreground text-sm leading-relaxed"
+								/>
+							)}
+							{introWordBank.chunks.length > 0 && (
+								<WordBankCard
+									chunks={introWordBank.chunks}
+									subtitle={introWordBank.subtitle || undefined}
+								/>
+							)}
 						</div>
 					)}
 
@@ -680,12 +842,14 @@ export function StudyPackItemViewer({
 						</div>
 					)}
 
-					{detail.optionBank.length > 0 && (
-						<OptionBankList
-							bank={detail.optionBank}
-							kind={bankKind ?? "letter"}
-						/>
-					)}
+					{!isClassify &&
+						!hasGroupedClassify &&
+						detail.optionBank.length > 0 && (
+							<OptionBankList
+								bank={detail.optionBank}
+								kind={bankKind ?? "letter"}
+							/>
+						)}
 
 					{isShadowing ? (
 						<section aria-label="Danh sách câu shadowing" className="space-y-3">
@@ -714,6 +878,152 @@ export function StudyPackItemViewer({
 									</li>
 								))}
 							</ol>
+						</section>
+					) : hasGroupedClassify && validGroups ? (
+						<div className="space-y-6">
+							{validGroups.map((group) => {
+								const groupQuestions = detail.questions.slice(
+									group.startIndex,
+									group.startIndex + group.count,
+								);
+								const firstNum = group.startIndex + 1;
+								const lastNum = group.startIndex + groupQuestions.length;
+								const rangeLabel =
+									firstNum === lastNum
+										? `Câu ${firstNum}`
+										: `Câu ${firstNum}–${lastNum}`;
+								const groupInstruction = group.instruction.trim();
+								const showGroupInstruction =
+									!isEmptyRichText(groupInstruction) &&
+									!detail.intro.includes(groupInstruction);
+
+								if (isClassifyType(group.type)) {
+									return (
+										<section
+											key={group.id}
+											aria-label={
+												validGroups.length === 1
+													? "Bảng phân loại và đáp án"
+													: `${rangeLabel} · Bảng phân loại và đáp án`
+											}
+											className="space-y-3"
+										>
+											<h3 className="font-semibold text-foreground text-sm">
+												{validGroups.length === 1
+													? `Phân loại cột & Đáp án (${groupQuestions.length} từ)`
+													: `${rangeLabel} · Phân loại cột & Đáp án (${groupQuestions.length} từ)`}
+											</h3>
+											{showGroupInstruction && (
+												<RichTextBody
+													text={groupInstruction}
+													legacyWhitespace="pre-wrap"
+													className="text-muted-foreground text-sm leading-relaxed"
+												/>
+											)}
+											<ClassifyPreviewBoard
+												optionBank={group.optionBank}
+												questions={groupQuestions.map((question, offset) => ({
+													stem: question.stem,
+													answer: question.answer,
+													alts: question.alts,
+													q: group.startIndex + offset,
+													number: group.startIndex + offset + 1,
+												}))}
+												shuffleSeed={
+													validGroups.length > 1
+														? `${itemKey}:${group.id}`
+														: itemKey
+												}
+												showAnswers={true}
+											/>
+											<ClassifyExplanationList
+												idPrefix={`${detail.id}-${group.id}`}
+												questions={groupQuestions}
+												startIndex={group.startIndex}
+												optionBank={group.optionBank}
+											/>
+										</section>
+									);
+								}
+
+								const groupQuestionTypes = inferQuestionTypes(
+									groupQuestions,
+									group.type,
+								);
+								const groupBankKind = optionBankKindFor(
+									detail.skill,
+									group.type,
+									groupQuestionTypes,
+								);
+								const groupTypeDisplay = quizTypeDisplay(group.type);
+
+								return (
+									<section
+										key={group.id}
+										aria-label={`${rangeLabel} · Danh sách câu hỏi và đáp án`}
+										className="space-y-3"
+									>
+										<h3 className="font-semibold text-foreground text-sm">
+											{rangeLabel}
+											{groupTypeDisplay?.label
+												? ` · ${groupTypeDisplay.label}`
+												: ""}{" "}
+											({groupQuestions.length})
+										</h3>
+										{showGroupInstruction && (
+											<RichTextBody
+												text={groupInstruction}
+												legacyWhitespace="pre-wrap"
+												className="text-muted-foreground text-sm leading-relaxed"
+											/>
+										)}
+										{group.optionBank.length > 0 && (
+											<OptionBankList
+												bank={group.optionBank}
+												kind={groupBankKind ?? "letter"}
+											/>
+										)}
+										<div className="space-y-3">
+											{groupQuestions.map((question, offset) => (
+												<QuestionKeyCard
+													key={`${detail.id}-${group.id}-q-${group.startIndex + offset}`}
+													index={group.startIndex + offset}
+													question={question}
+													qType={groupQuestionTypes[offset] ?? group.type}
+													optionBank={group.optionBank}
+												/>
+											))}
+										</div>
+									</section>
+								);
+							})}
+						</div>
+					) : isClassify ? (
+						<section
+							aria-label="Bảng phân loại và đáp án"
+							className="space-y-3"
+						>
+							<h3 className="font-semibold text-foreground text-sm">
+								Phân loại cột & Đáp án ({detail.questions.length} từ)
+							</h3>
+							<ClassifyPreviewBoard
+								optionBank={detail.optionBank}
+								questions={detail.questions.map((question, idx) => ({
+									stem: question.stem,
+									answer: question.answer,
+									alts: question.alts,
+									q: idx,
+									number: idx + 1,
+								}))}
+								shuffleSeed={itemKey}
+								showAnswers={true}
+							/>
+							<ClassifyExplanationList
+								idPrefix={detail.id}
+								questions={detail.questions}
+								startIndex={0}
+								optionBank={detail.optionBank}
+							/>
 						</section>
 					) : (
 						<section
@@ -796,6 +1106,7 @@ export function StudyPackItemViewer({
 						onEssayChange={onEssayChange}
 						onSubmit={submit}
 						onReset={reset}
+						resetCount={resetCount}
 						audioSrc={currentAudioUrl}
 						audioLoading={currentAudioLoading}
 						audioError={currentAudioError}

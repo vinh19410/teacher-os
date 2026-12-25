@@ -11,6 +11,7 @@ import {
 	type VocabStudentProgressDeck,
 	type VocabStudentProgressResponse,
 	type VocabTeacherSuggestionsResponse,
+	type VocabWordAudioGenerateResponse,
 	vocabDeckBulkDeleteSchema,
 	vocabDeckBulkGroupSchema,
 	vocabDeckCloneSchema,
@@ -24,6 +25,7 @@ import {
 	vocabGroupRenameSchema,
 	vocabRevokeSuggestionSchema,
 	vocabSuggestDeckSchema,
+	vocabWordAudioGenerateSchema,
 	vocabWordImageGenerateSchema,
 	vocabWordRemoveSchema,
 	vocabWordUpsertSchema,
@@ -39,6 +41,14 @@ import {
 	QUIZ_MEDIA_MAGIC_PEEK_BYTES,
 	sanitizeMediaFileName,
 } from "@teacher-os/api/lib/quiz-media";
+import {
+	buildVieneuVocabAudioKey,
+	isEnglishDeckLang,
+	isVieneuAudioKey,
+	sanitizeVocabSpeechText,
+	VIENEU_AUDIO_MAX_BYTES,
+	VieneuVocabAudioError,
+} from "@teacher-os/api/lib/vieneu-vocab-audio";
 import {
 	matchesVocabImageMagic,
 	normalizeVocabImageMimeType,
@@ -81,9 +91,11 @@ import type { Db, KernelCtx } from "../app";
 import { mediaObjectResponse } from "../lib/media-response";
 import { MediaSizeMismatchError, type MediaStore } from "../lib/media-store";
 import { type PeekedStream, peekStream } from "../lib/peek-stream";
+import type { VocabAudioGenerator } from "../lib/vocab/audio-generator";
 import type { VocabImageGenerator } from "../lib/vocab/image-generator";
 import {
 	deleteUnreferencedVocabMediaKeys,
+	findReusableOrgVieneuAudioKey,
 	proxyAllowedLibraryMedia,
 	serveStoredVocabAudio,
 } from "../lib/vocab/vocab-media";
@@ -198,9 +210,15 @@ export function vocabTeacherRoutes(deps: {
 	getDb(): Db;
 	getMediaStore?(): MediaStore | undefined;
 	getVocabImageGenerator?(): VocabImageGenerator | undefined;
+	getVocabAudioGenerator?(): VocabAudioGenerator | undefined;
 	runInBackground?: (promise: Promise<unknown>) => void;
 }) {
 	const routes = new Hono<Env>();
+	const autoAudioDeps = {
+		getMediaStore: deps.getMediaStore,
+		getVocabAudioGenerator: deps.getVocabAudioGenerator,
+		runInBackground: deps.runInBackground,
+	};
 
 	async function readBody<S extends z.ZodType>(
 		c: VocabTeacherContext,
@@ -276,6 +294,7 @@ export function vocabTeacherRoutes(deps: {
 			);
 		}
 
+		const now = new Date();
 		let updated: Array<{ id: string }>;
 		try {
 			updated = await db
@@ -283,7 +302,7 @@ export function vocabTeacherRoutes(deps: {
 				.set({
 					name: body.data.name,
 					normalizedName,
-					updatedAt: new Date(),
+					updatedAt: now,
 				})
 				.where(
 					and(eq(vocabGroup.id, found.id), eq(vocabGroup.orgId, ctx.orgId)),
@@ -312,7 +331,15 @@ export function vocabTeacherRoutes(deps: {
 			);
 		}
 
-		return c.json({ id: found.id } satisfies CreatedResponse);
+		return c.json({
+			id: found.id,
+			patch: {
+				kind: "vocab-group-renamed",
+				id: found.id,
+				name: body.data.name,
+				updatedAt: now.toISOString(),
+			},
+		} satisfies CreatedResponse);
 	});
 
 	/**
@@ -345,7 +372,10 @@ export function vocabTeacherRoutes(deps: {
 				),
 		]);
 
-		return c.json({ id: found.id } satisfies CreatedResponse);
+		return c.json({
+			id: found.id,
+			patch: { kind: "vocab-group-deleted", id: found.id },
+		} satisfies CreatedResponse);
 	});
 
 	routes.get("/decks/:deckId/words", async (c) => {
@@ -419,7 +449,18 @@ export function vocabTeacherRoutes(deps: {
 			bankOnly: false,
 		});
 		if (!res.ok) return respondServiceFailure(c, res);
-		return c.json({ id: res.data.id } satisfies CreatedResponse);
+		return c.json({
+			id: res.data.id,
+			patch: {
+				kind: "vocab-deck-meta",
+				id: res.data.id,
+				title: res.data.title,
+				groupId: res.data.groupId,
+				lessonNumber: res.data.lessonNumber,
+				topic: res.data.topic,
+				lang: res.data.lang,
+			},
+		} satisfies CreatedResponse);
 	});
 
 	routes.post(
@@ -856,6 +897,7 @@ export function vocabTeacherRoutes(deps: {
 		if (!body.ok) return body.response;
 		const res = await importVocabDecks(deps.getDb(), ctx.orgId, body.data, {
 			detectDuplicateTitles: false,
+			autoAudio: autoAudioDeps,
 		});
 		if (!res.ok) return respondServiceFailure(c, res);
 		return c.json<VocabCsvImportResponse>(
@@ -880,7 +922,7 @@ export function vocabTeacherRoutes(deps: {
 			ctx.orgId,
 			deckId,
 			body.data.words,
-			{ bankOnly: false },
+			{ bankOnly: false, autoAudio: autoAudioDeps },
 		);
 		if (!res.ok) return respondServiceFailure(c, res);
 		return c.json<VocabCsvImportResponse>(
@@ -970,7 +1012,10 @@ export function vocabTeacherRoutes(deps: {
 				imageKeys: words.map((w) => w.imageKey),
 			});
 		}
-		return c.json({ id: deck.id } satisfies CreatedResponse);
+		return c.json({
+			id: deck.id,
+			patch: { kind: "vocab-decks-deleted", deckIds: [deck.id] },
+		} satisfies CreatedResponse);
 	});
 
 	routes.post(
@@ -1211,7 +1256,10 @@ export function vocabTeacherRoutes(deps: {
 				),
 			);
 
-		return c.json({ id: existing.id } satisfies CreatedResponse);
+		return c.json({
+			id: existing.id,
+			patch: { kind: "vocab-suggestion-revoked", id: existing.id },
+		} satisfies CreatedResponse);
 	});
 
 	routes.get("/progress", async (c) => {
@@ -1982,6 +2030,8 @@ export function vocabTeacherRoutes(deps: {
 			deps.getDb(),
 			ctx.orgId,
 			body.data,
+			new Date(),
+			autoAudioDeps,
 		);
 		if (!res.ok) return respondServiceFailure(c, res);
 		return c.json(
@@ -2209,19 +2259,50 @@ export function vocabTeacherRoutes(deps: {
 			throw error;
 		}
 		if (updated.length === 0) {
-			await discardNew();
 			const [reread] = await db
-				.select({ id: vocabWord.id })
+				.select({ id: vocabWord.id, audioKey: vocabWord.audioKey })
 				.from(vocabWord)
 				.innerJoin(vocabDeck, eq(vocabWord.deckId, vocabDeck.id))
 				.where(and(eq(vocabWord.id, wordId), eq(vocabDeck.orgId, ctx.orgId)))
 				.limit(1);
 			if (!reread) {
+				await discardNew();
 				return c.json(
 					{ error: "word not found", code: VOCAB_ERROR_CODES.WORD_NOT_FOUND },
 					404,
 				);
 			}
+			// Manual upload always beats background auto-audio (`vieneu-*`): retry CAS once.
+			if (oldKey === null && isVieneuAudioKey(reread.audioKey)) {
+				const competingVieneuKey = reread.audioKey as string;
+				let retried: { id: string }[];
+				try {
+					retried = await db
+						.update(vocabWord)
+						.set({
+							audioKey: newKey,
+							audioUrl: null,
+							updatedAt: new Date(),
+						})
+						.where(
+							and(
+								eq(vocabWord.id, wordId),
+								eq(vocabWord.audioKey, competingVieneuKey),
+							),
+						)
+						.returning({ id: vocabWord.id });
+				} catch (error) {
+					await discardNew();
+					throw error;
+				}
+				if (retried.length > 0) {
+					await deleteUnreferencedVocabMediaKeys(db, store, {
+						audioKeys: [competingVieneuKey],
+					});
+					return c.json({ id: wordId, audioKey: newKey });
+				}
+			}
+			await discardNew();
 			return c.json(
 				{ error: "audio changed", code: VOCAB_ERROR_CODES.INVALID_AUDIO },
 				409,
@@ -2329,6 +2410,296 @@ export function vocabTeacherRoutes(deps: {
 		}
 
 		return c.json({ id: wordId, audioKey: null, audioUrl: null });
+	});
+
+	/**
+	 * POST /words/:wordId/audio/generate — sinh giọng đọc từ vựng qua VieNeu Cloud TTS
+	 * (Phương án 1, giọng mặc định `michael`), validate MP3 magic bytes <= 5 MB,
+	 * tái sử dụng object cùng org khi `!force`, lưu R2 `vocab/{orgId}/{wordId}/vieneu-{voice}-{uuid}.mp3`
+	 * và trả `audioKey` / `audioUrl` hiện có khi gặp `409 VOCAB_AUDIO_ALREADY_EXISTS` (R1).
+	 */
+	routes.post("/words/:wordId/audio/generate", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return c.json({ error: "unauthorized" }, 401);
+		const wordId = c.req.param("wordId");
+
+		let rawBody: unknown = {};
+		try {
+			const text = await c.req.text();
+			rawBody = text.trim().length > 0 ? JSON.parse(text) : {};
+		} catch {
+			return c.json({ error: "invalid json" }, 400);
+		}
+		const parsedBody = vocabWordAudioGenerateSchema.safeParse(rawBody);
+		if (!parsedBody.success) {
+			return c.json({ error: "invalid body" }, 400);
+		}
+
+		const store = deps.getMediaStore?.();
+		if (!store) {
+			return c.json({ error: "media storage unavailable" }, 503);
+		}
+		const generator = deps.getVocabAudioGenerator?.();
+		if (!generator) {
+			return c.json(
+				{
+					error: "audio generation unavailable",
+					code: VOCAB_ERROR_CODES.AUDIO_GEN_DISABLED,
+				},
+				503,
+			);
+		}
+
+		const db = deps.getDb();
+		const [wordRow] = await db
+			.select({
+				id: vocabWord.id,
+				word: vocabWord.word,
+				audioKey: vocabWord.audioKey,
+				audioUrl: vocabWord.audioUrl,
+				lang: vocabDeck.lang,
+			})
+			.from(vocabWord)
+			.innerJoin(vocabDeck, eq(vocabWord.deckId, vocabDeck.id))
+			.where(and(eq(vocabWord.id, wordId), eq(vocabDeck.orgId, ctx.orgId)))
+			.limit(1);
+
+		if (!wordRow) {
+			return c.json(
+				{ error: "word not found", code: VOCAB_ERROR_CODES.WORD_NOT_FOUND },
+				404,
+			);
+		}
+
+		if (!isEnglishDeckLang(wordRow.lang)) {
+			return c.json(
+				{
+					error: "audio generation currently supports English decks only",
+					code: VOCAB_ERROR_CODES.AUDIO_GEN_INVALID_INPUT,
+				},
+				422,
+			);
+		}
+
+		const hasExistingAudio =
+			(wordRow.audioKey !== null && wordRow.audioKey.trim().length > 0) ||
+			(wordRow.audioUrl !== null && wordRow.audioUrl.trim().length > 0);
+		if (!parsedBody.data.force && hasExistingAudio) {
+			return c.json(
+				{
+					error: "audio already exists",
+					code: VOCAB_ERROR_CODES.AUDIO_ALREADY_EXISTS,
+					audioKey: wordRow.audioKey ?? null,
+					audioUrl: wordRow.audioUrl ?? null,
+				},
+				409,
+			);
+		}
+
+		const spokenText = sanitizeVocabSpeechText(wordRow.word);
+		if (!spokenText) {
+			return c.json(
+				{
+					error: "word has no speakable text",
+					code: VOCAB_ERROR_CODES.AUDIO_GEN_INVALID_INPUT,
+				},
+				422,
+			);
+		}
+
+		const oldKey = wordRow.audioKey;
+		const oldUrl = wordRow.audioUrl;
+		let targetKey = "";
+		let uploadedNew = false;
+		let reused = false;
+
+		if (!parsedBody.data.force) {
+			const reusedKey = await findReusableOrgVieneuAudioKey(db, store, {
+				orgId: ctx.orgId,
+				voiceSlug: generator.voiceSlug,
+				spokenText,
+				excludeWordId: wordId,
+			});
+			if (reusedKey) {
+				targetKey = reusedKey;
+				reused = true;
+			}
+		}
+
+		if (!targetKey) {
+			let generated: Awaited<ReturnType<VocabAudioGenerator["generate"]>>;
+			try {
+				generated = await generator.generate(
+					{ word: wordRow.word, lang: wordRow.lang },
+					c.req.raw.signal,
+				);
+			} catch (error) {
+				const rawErrMsg =
+					error instanceof Error ? error.message : String(error);
+				console.error("[vocab-teacher] vocab audio generation failed", {
+					wordId,
+					code: error instanceof VieneuVocabAudioError ? error.code : "UNKNOWN",
+					status:
+						error instanceof VieneuVocabAudioError ? error.status : undefined,
+					jobId:
+						error instanceof VieneuVocabAudioError
+							? error.telemetry?.jobId
+							: undefined,
+					requestId:
+						error instanceof VieneuVocabAudioError
+							? error.telemetry?.requestId
+							: undefined,
+					message: redactUrlQuery(rawErrMsg).slice(0, 240),
+				});
+				if (error instanceof VieneuVocabAudioError) {
+					if (
+						(error.code === VOCAB_ERROR_CODES.AUDIO_GEN_RATE_LIMITED ||
+							error.code === VOCAB_ERROR_CODES.AUDIO_GEN_QUOTA_EXCEEDED) &&
+						error.retryAfterMs !== undefined
+					) {
+						c.header(
+							"Retry-After",
+							String(Math.max(0, Math.ceil(error.retryAfterMs / 1000))),
+						);
+					}
+					const status =
+						error.code === VOCAB_ERROR_CODES.AUDIO_GEN_RATE_LIMITED ||
+						error.code === VOCAB_ERROR_CODES.AUDIO_GEN_QUOTA_EXCEEDED
+							? 429
+							: error.code === VOCAB_ERROR_CODES.AUDIO_GEN_INVALID_INPUT
+								? 422
+								: error.code === VOCAB_ERROR_CODES.AUDIO_GEN_TIMEOUT
+									? 504
+									: error.code === VOCAB_ERROR_CODES.AUDIO_GEN_DISABLED
+										? 503
+										: 502;
+					return c.json({ error: error.message, code: error.code }, status);
+				}
+				return c.json(
+					{
+						error: "audio generation failed",
+						code: VOCAB_ERROR_CODES.AUDIO_GEN_FAILED,
+					},
+					502,
+				);
+			}
+
+			const { bytes } = generated;
+			if (
+				bytes.byteLength === 0 ||
+				bytes.byteLength > VIENEU_AUDIO_MAX_BYTES ||
+				!matchesLibraryAudioMagic(
+					"audio/mpeg",
+					bytes.subarray(0, Math.min(64, bytes.byteLength)),
+					bytes.byteLength,
+				)
+			) {
+				return c.json(
+					{
+						error: "generated audio is invalid",
+						code: VOCAB_ERROR_CODES.AUDIO_GEN_FAILED,
+					},
+					502,
+				);
+			}
+
+			const newKey = buildVieneuVocabAudioKey({
+				orgId: ctx.orgId,
+				wordId,
+				voiceSlug: generator.voiceSlug,
+			});
+			const stream = new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.enqueue(bytes);
+					controller.close();
+				},
+			});
+			try {
+				await store.put(newKey, stream, {
+					contentType: "audio/mpeg",
+					size: bytes.byteLength,
+				});
+			} catch (error) {
+				await store.delete(newKey).catch(() => undefined);
+				throw error;
+			}
+			targetKey = newKey;
+			uploadedNew = true;
+		}
+
+		const discardNew = async () => {
+			if (uploadedNew) {
+				await store.delete(targetKey).catch(() => undefined);
+			}
+		};
+
+		let updated: { id: string }[];
+		try {
+			updated = await db
+				.update(vocabWord)
+				.set({
+					audioKey: targetKey,
+					audioUrl: null,
+					updatedAt: new Date(),
+				})
+				.where(
+					and(
+						eq(vocabWord.id, wordId),
+						oldKey === null
+							? isNull(vocabWord.audioKey)
+							: eq(vocabWord.audioKey, oldKey),
+						oldUrl === null
+							? isNull(vocabWord.audioUrl)
+							: eq(vocabWord.audioUrl, oldUrl),
+					),
+				)
+				.returning({ id: vocabWord.id });
+		} catch (error) {
+			await discardNew();
+			throw error;
+		}
+
+		if (updated.length === 0) {
+			await discardNew();
+			const [reread] = await db
+				.select({
+					id: vocabWord.id,
+					audioKey: vocabWord.audioKey,
+					audioUrl: vocabWord.audioUrl,
+				})
+				.from(vocabWord)
+				.innerJoin(vocabDeck, eq(vocabWord.deckId, vocabDeck.id))
+				.where(and(eq(vocabWord.id, wordId), eq(vocabDeck.orgId, ctx.orgId)))
+				.limit(1);
+			if (!reread) {
+				return c.json(
+					{ error: "word not found", code: VOCAB_ERROR_CODES.WORD_NOT_FOUND },
+					404,
+				);
+			}
+			return c.json(
+				{
+					error: "audio already exists",
+					code: VOCAB_ERROR_CODES.AUDIO_ALREADY_EXISTS,
+					audioKey: reread.audioKey ?? null,
+					audioUrl: reread.audioUrl ?? null,
+				},
+				409,
+			);
+		}
+
+		if (oldKey && oldKey !== targetKey) {
+			await deleteUnreferencedVocabMediaKeys(db, store, {
+				audioKeys: [oldKey],
+			});
+		}
+
+		const response: VocabWordAudioGenerateResponse = {
+			id: wordId,
+			audioKey: targetKey,
+			...(reused ? { reused: true } : {}),
+		};
+		return c.json(response);
 	});
 
 	/**

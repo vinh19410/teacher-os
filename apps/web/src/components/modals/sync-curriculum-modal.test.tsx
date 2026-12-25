@@ -415,4 +415,441 @@ describe("SyncCurriculumModal", () => {
 			).disabled,
 		).toBe(true);
 	});
+
+	it("supports switching templates when source still exists, atomic preview/apply with AbortController, and Checkbox 2 focus preservation", async () => {
+		const HASH_A = "a".repeat(64);
+		const HASH_B = "b".repeat(64);
+		const previewSignals: AbortSignal[] = [];
+		const snap = snapshotFixture({
+			classes: [
+				classRow({
+					id: "cl-1",
+					name: "Lớp IELTS Mẫu",
+					syllabusId: "sy-copy",
+					schedule: JSON.stringify({
+						days: [1, 3],
+						start: "19:00",
+						end: "20:30",
+					}),
+					startDate: "2027-01-05",
+					sessionsTotal: 2,
+					schedulingMode: "auto",
+				}),
+			],
+			syllabi: [
+				syllabusRow({
+					id: "sy-orig",
+					name: "Template Gốc",
+					totalLessons: 2,
+					modules: [
+						{
+							id: "m-o",
+							title: "M1",
+							description: "",
+							lessons: [makeLesson("lo-1", "O1"), makeLesson("lo-2", "O2")],
+						},
+					],
+				}),
+				syllabusRow({
+					id: "sy-new",
+					name: "Template Mới",
+					totalLessons: 4,
+					modules: [
+						{
+							id: "m-n",
+							title: "M1",
+							description: "",
+							lessons: [
+								makeLesson("ln-1", "N1"),
+								makeLesson("ln-2", "N2"),
+								makeLesson("ln-3", "N3"),
+								makeLesson("ln-4", "N4"),
+							],
+						},
+					],
+				}),
+				syllabusRow({
+					id: "sy-copy",
+					name: "Template Gốc",
+					classId: "cl-1",
+					sourceTemplateId: "sy-orig",
+					totalLessons: 2,
+					modules: [
+						{
+							id: "m-c",
+							title: "M1",
+							description: "",
+							lessons: [makeLesson("lc-1", "O1"), makeLesson("lc-2", "O2")],
+						},
+					],
+				}),
+			],
+		});
+
+		const realFetch = globalThis.fetch;
+		const writes: Array<{ path: string; body: unknown }> = [];
+		let previewCount = 0;
+		vi.stubGlobal(
+			"fetch",
+			vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+				const url = new URL(String(input));
+				if (url.pathname === "/api/kernel") {
+					return new Response(JSON.stringify(snap), {
+						status: 200,
+						headers: { "content-type": "application/json" },
+					});
+				}
+				if (url.pathname === "/api/teacher-notifications") {
+					return new Response(JSON.stringify({ items: [], unread: 0 }), {
+						status: 200,
+						headers: { "content-type": "application/json" },
+					});
+				}
+				const body =
+					typeof init?.body === "string"
+						? (JSON.parse(init.body) as {
+								mode?: string;
+								markPastCompleted?: boolean;
+							})
+						: null;
+				writes.push({ path: url.pathname, body });
+				if (url.pathname.endsWith("/sync-sessions")) {
+					if (init?.signal) previewSignals.push(init.signal);
+					previewCount += 1;
+					const hash = previewCount === 1 ? HASH_A : HASH_B;
+					return new Response(
+						JSON.stringify({
+							ok: true,
+							mode: "preview",
+							markPastCompleted: body?.markPastCompleted ?? true,
+							todayVN: "2027-01-10",
+							cutoffAtISO: "2027-01-10T03:00:00.000Z",
+							syncHash: hash,
+							preview: {
+								source: "template",
+								targetSyllabusId: "sy-new",
+								targetSyllabusName: "Template Mới",
+								isZeroLessonClass: false,
+								direction: "grow",
+								beforeSessionsTotal: 2,
+								afterSessionsTotal: 4,
+								beforeTeachingCount: 2,
+								afterTeachingCount: 4,
+								nonTeachingCount: 0,
+								protectedTeachingCount: 0,
+								syllabusProgress: {
+									doneBefore: 0,
+									doneAfter: 0,
+									currentBefore: 0,
+									currentAfter: 0,
+									upcomingBefore: 2,
+									upcomingAfter: 4,
+								},
+								packageImpact: {
+									affectedEnrollmentCount: 0,
+									beforeMin: null,
+									beforeMax: null,
+									afterMin: null,
+									afterMax: null,
+								},
+								addedSessions: [],
+								trimmedTeachingDates: [],
+								trimmedTrailingHolidayDates: [],
+								pastUpcomingSessions: [],
+								protectedSessions: [],
+								preservedRecordingDates: [],
+								zoomDeletedDates: [],
+								zoomUpdatedCount: 0,
+								surplusProjectedDates: [],
+								isNoOp: false,
+							},
+						}),
+						{ status: 200, headers: { "content-type": "application/json" } },
+					);
+				}
+				return new Response(JSON.stringify({ ok: true, id: "sy-copy" }), {
+					status: 200,
+					headers: { "content-type": "application/json" },
+				});
+			}),
+		);
+
+		const toastSpy = vi.spyOn(toast, "success");
+		const onClose = vi.fn();
+		renderWithKernel(
+			<SyncCurriculumModal
+				open
+				onClose={onClose}
+				classId="cl-1"
+				initialSourceMode="replace"
+			/>,
+		);
+
+		const dialog = await screen.findByRole("dialog", {
+			name: "Đổi giáo trình từ template khác",
+		});
+		expect(
+			within(dialog)
+				.getAllByRole("option")
+				.map((o) => o.textContent),
+		).toEqual([
+			"Template Gốc (Template gốc) · 2 buổi",
+			"Template Mới · 4 buổi",
+		]);
+
+		const syncToggle = within(dialog).getByTestId(
+			"sync-sessions-toggle",
+		) as HTMLInputElement;
+		expect(syncToggle.checked).toBe(false);
+		fireEvent.click(syncToggle);
+		expect(syncToggle.checked).toBe(true);
+		expect(
+			(
+				within(dialog).getByTestId(
+					"sync-mark-past-done-toggle",
+				) as HTMLInputElement
+			).checked,
+		).toBe(true);
+
+		fireEvent.click(
+			within(dialog).getByRole("button", { name: "Xem trước thay đổi" }),
+		);
+		const previewDialog = await screen.findByRole("dialog", {
+			name: "Xem trước đồng bộ giáo trình & buổi học",
+		});
+		await within(previewDialog).findByTestId("sync-preview-invoice-notice");
+
+		const cb2 = within(previewDialog).getByTestId(
+			"sync-mark-past-done-toggle",
+		) as HTMLInputElement;
+		cb2.focus();
+		fireEvent.click(cb2);
+		expect(document.activeElement).toBe(cb2);
+		await waitFor(() => expect(previewCount).toBe(2));
+		expect(previewSignals[0]?.aborted).toBe(true);
+
+		fireEvent.click(
+			within(previewDialog).getByTestId("sync-sessions-confirm-btn"),
+		);
+		await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+		expect(toastSpy).toHaveBeenCalledWith("Đã đồng bộ giáo trình và buổi học.");
+		expect(writes.at(-1)).toEqual({
+			path: "/api/classes/cl-1/curriculum/sync",
+			body: {
+				templateId: "sy-new",
+				syncSessions: true,
+				markPastCompleted: false,
+				syncHash: HASH_B,
+			},
+		});
+		globalThis.fetch = realFetch;
+	});
+
+	it("disables syncSessions checkbox for TA, paused, manual, and legacy classes", async () => {
+		const scenarios: Array<{
+			props: Partial<Parameters<typeof SyncCurriculumModal>[0]>;
+			pattern: RegExp;
+		}> = [
+			{ props: { canSyncSessions: false }, pattern: /Chỉ giáo viên phụ trách/ },
+			{ props: { isPaused: true }, pattern: /tạm dừng/ },
+			{ props: { isManual: true }, pattern: /lịch thủ công/ },
+			{ props: { isLegacySchedule: true }, pattern: /dạng cũ/ },
+		];
+
+		for (const sc of scenarios) {
+			cleanup();
+			startKernelServer(outOfSyncSnapshot());
+			renderWithKernel(
+				<SyncCurriculumModal
+					open
+					onClose={() => {}}
+					classId="cl-1"
+					{...sc.props}
+				/>,
+			);
+			const dialog = await screen.findByRole("dialog");
+			const cb = within(dialog).getByTestId(
+				"sync-sessions-toggle",
+			) as HTMLInputElement;
+			expect(cb.disabled).toBe(true);
+			expect(dialog.textContent).toMatch(sc.pattern);
+		}
+	});
+
+	it("P1-4: omits templateId on source-mode Preview and switches to replace mode after refresh on CURRICULUM_SOURCE_TEMPLATE_MISSING", async () => {
+		const snap = outOfSyncSnapshot({
+			sessionsTotal: 1,
+			templateLessonCount: 2,
+		});
+		snap.classes[0] = {
+			...snap.classes[0],
+			schedule: JSON.stringify({ days: [1, 3], start: "19:00", end: "20:30" }),
+			startDate: "2027-01-05",
+			schedulingMode: "auto",
+		};
+		const server = startKernelServer(snap, (req) => {
+			if (req.path === "/api/classes/cl-1/curriculum/sync-sessions") {
+				return {
+					status: 422,
+					body: { code: "CURRICULUM_SOURCE_TEMPLATE_MISSING" },
+				};
+			}
+			return undefined;
+		});
+
+		renderWithKernel(
+			<SyncCurriculumModal
+				open
+				onClose={() => {}}
+				classId="cl-1"
+				hasRealSessions
+				initialSourceMode="source"
+			/>,
+		);
+		const dialog = await screen.findByRole("dialog", {
+			name: "Đồng bộ lại giáo trình?",
+		});
+		expect(
+			dialog.textContent?.includes(
+				"lịch điểm danh và gói buổi của học viên vẫn giữ nguyên",
+			),
+		).toBe(true);
+
+		// P2-3: toggling Checkbox 1 ON hides #700 SyncBullets.
+		fireEvent.click(within(dialog).getByTestId("sync-sessions-toggle"));
+		expect(
+			dialog.textContent?.includes(
+				"lịch điểm danh và gói buổi của học viên vẫn giữ nguyên",
+			),
+		).toBe(false);
+
+		const loadsBefore = server.snapshotLoads;
+		fireEvent.click(
+			within(dialog).getByRole("button", { name: "Xem trước thay đổi" }),
+		);
+
+		const alert = await within(dialog).findByRole("alert");
+		expect(alert.textContent).toBe(
+			"Template gốc đã bị xóa. Vui lòng chọn template khác để đồng bộ.",
+		);
+		await waitFor(() =>
+			expect(server.snapshotLoads).toBeGreaterThan(loadsBefore),
+		);
+		expect(within(dialog).getByRole("combobox")).toBeTruthy();
+		expect(server.writes[0]).toEqual({
+			method: "POST",
+			path: "/api/classes/cl-1/curriculum/sync-sessions",
+			body: {
+				mode: "preview",
+				source: "template",
+				markPastCompleted: true,
+			},
+		});
+		expect(server.writes[0]?.body).not.toHaveProperty("templateId");
+	});
+
+	it("P1-3 & P2-3: disables Step 2 confirm on isNoOp and preserves GENERIC_FAILURE_MESSAGE on unmapped Apply 404", async () => {
+		const HASH_A = "c".repeat(64);
+		let previewNoOp = true;
+		startKernelServer(
+			outOfSyncSnapshot({ sessionsTotal: 2, templateLessonCount: 2 }),
+			(req) => {
+				if (req.path === "/api/classes/cl-1/curriculum/sync-sessions") {
+					return {
+						status: 200,
+						body: {
+							ok: true,
+							mode: "preview",
+							markPastCompleted: true,
+							todayVN: "2027-01-10",
+							cutoffAtISO: "2027-01-10T03:00:00.000Z",
+							syncHash: HASH_A,
+							preview: {
+								source: "template",
+								targetSyllabusId: "sy-tpl",
+								targetSyllabusName: "Template Gốc",
+								isZeroLessonClass: false,
+								direction: "same",
+								beforeSessionsTotal: 2,
+								afterSessionsTotal: 2,
+								beforeTeachingCount: 2,
+								afterTeachingCount: 2,
+								nonTeachingCount: 0,
+								protectedTeachingCount: 0,
+								syllabusProgress: {
+									doneBefore: 0,
+									doneAfter: 0,
+									currentBefore: 0,
+									currentAfter: 0,
+									upcomingBefore: 2,
+									upcomingAfter: 2,
+								},
+								packageImpact: {
+									affectedEnrollmentCount: 0,
+									beforeMin: null,
+									beforeMax: null,
+									afterMin: null,
+									afterMax: null,
+								},
+								addedSessions: [],
+								trimmedTeachingDates: [],
+								trimmedTrailingHolidayDates: [],
+								pastUpcomingSessions: [],
+								protectedSessions: [],
+								preservedRecordingDates: [],
+								zoomDeletedDates: [],
+								zoomUpdatedCount: 0,
+								surplusProjectedDates: [],
+								isNoOp: previewNoOp,
+							},
+						},
+					};
+				}
+				return { status: 404, body: { error: "class not found" } };
+			},
+		);
+
+		renderWithKernel(
+			<SyncCurriculumModal open onClose={() => {}} classId="cl-1" />,
+		);
+		const dialog = await screen.findByRole("dialog");
+		fireEvent.click(within(dialog).getByTestId("sync-sessions-toggle"));
+		fireEvent.click(
+			within(dialog).getByRole("button", { name: "Xem trước thay đổi" }),
+		);
+
+		const previewDialog = await screen.findByRole("dialog", {
+			name: "Xem trước đồng bộ giáo trình & buổi học",
+		});
+		await within(previewDialog).findByTestId("sync-preview-invoice-notice");
+		expect(
+			(
+				within(previewDialog).getByTestId(
+					"sync-sessions-confirm-btn",
+				) as HTMLButtonElement
+			).disabled,
+		).toBe(true);
+
+		previewNoOp = false;
+		fireEvent.click(
+			within(previewDialog).getByTestId("sync-mark-past-done-toggle"),
+		);
+		await waitFor(() =>
+			expect(
+				(
+					within(previewDialog).getByTestId(
+						"sync-sessions-confirm-btn",
+					) as HTMLButtonElement
+				).disabled,
+			).toBe(false),
+		);
+		fireEvent.click(
+			within(previewDialog).getByTestId("sync-sessions-confirm-btn"),
+		);
+		const alert = await within(previewDialog).findByRole("alert");
+		expect(alert.textContent).toContain(
+			"Không lưu được — dữ liệu chưa được ghi lên máy chủ. Vui lòng kiểm tra và thử lại.",
+		);
+		expect(alert.textContent).not.toContain("Không tải được xem trước");
+	});
 });

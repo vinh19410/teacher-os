@@ -7,7 +7,9 @@
 import { queryOptions } from "@tanstack/react-query";
 import {
 	ACCOUNT_ERROR_CODES,
+	type KernelAssignmentPromptRow,
 	type KernelSnapshot,
+	type KernelWritePatch,
 } from "@teacher-os/api/contracts";
 import type { CurriculumTarget, KernelAction } from "@/lib/data-actions";
 import {
@@ -120,8 +122,30 @@ export function kernelCommand(action: KernelAction): KernelRequest {
 			};
 		case "sync-curriculum":
 			return {
-				path: `/api/classes/${action.classId}/curriculum/sync`,
-				body: action.templateId ? { templateId: action.templateId } : {},
+				path: `/api/classes/${encodeURIComponent(action.classId)}/curriculum/sync`,
+				body:
+					action.syncSessions === true
+						? {
+								...(action.templateId ? { templateId: action.templateId } : {}),
+								syncSessions: true,
+								...(action.markPastCompleted !== undefined
+									? { markPastCompleted: action.markPastCompleted }
+									: {}),
+								...(action.syncHash ? { syncHash: action.syncHash } : {}),
+							}
+						: action.templateId
+							? { templateId: action.templateId }
+							: {},
+			};
+		case "sync-class-sessions":
+			return {
+				path: `/api/classes/${encodeURIComponent(action.classId)}/curriculum/sync-sessions`,
+				body: {
+					mode: "apply",
+					source: "class-copy",
+					markPastCompleted: action.markPastCompleted,
+					syncHash: action.syncHash,
+				},
 			};
 		case "remove-curriculum":
 			// Body must stay exactly {} — same CSRF-safe convention as
@@ -273,6 +297,18 @@ export function kernelCommand(action: KernelAction): KernelRequest {
 				method: "DELETE",
 				body: undefined,
 			};
+		case "update-class-assignment-deadline":
+			return {
+				path: `/api/classes/${encodeURIComponent(action.classId)}/assignments/${encodeURIComponent(action.assignmentId)}`,
+				method: "PATCH",
+				body: {
+					due: action.due,
+					...(action.dueTime ? { dueTime: action.dueTime } : {}),
+					...(action.notifyStudents !== undefined
+						? { notifyStudents: action.notifyStudents }
+						: {}),
+				},
+			};
 		case "add-module":
 			return {
 				path: `${curriculumBase(action.target)}/modules`,
@@ -316,6 +352,25 @@ export function kernelCommand(action: KernelAction): KernelRequest {
 			return {
 				path: `/api/syllabus-templates/${action.syllabusId}/remove`,
 				body: {},
+			};
+		case "duplicate-syllabus":
+			return {
+				path: `/api/syllabus-templates/${encodeURIComponent(action.syllabusId)}/duplicate`,
+				body: {
+					name: action.payload.name,
+					...(action.payload.type !== undefined
+						? { type: action.payload.type }
+						: {}),
+					...(action.payload.level !== undefined
+						? { level: action.payload.level }
+						: {}),
+					...(action.payload.skills !== undefined
+						? { skills: action.payload.skills }
+						: {}),
+					...(action.payload.description !== undefined
+						? { description: action.payload.description }
+						: {}),
+				},
 			};
 		case "reorder-modules":
 			return {
@@ -530,6 +585,10 @@ export interface KernelCommandPayload {
 	duplicates?: string[];
 	inviteEmailSent?: boolean;
 	makeupDate?: string | null;
+	due?: string;
+	dueAt?: string;
+	changed?: boolean;
+	notifiedStudentCount?: number;
 }
 export type KernelCommandResult =
 	| ({ kind: "refreshed"; id?: string } & KernelCommandPayload)
@@ -578,6 +637,222 @@ export interface KernelWriteEnvelope {
 	duplicates?: string[];
 	inviteEmailSent?: boolean;
 	makeupDate?: string | null;
+	due?: string;
+	dueAt?: string;
+	changed?: boolean;
+	notifiedStudentCount?: number;
+	patch?: KernelWritePatch;
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isNonEmptyString(value: unknown): value is string {
+	return typeof value === "string" && value.length > 0;
+}
+
+function isStringOrNull(value: unknown): value is string | null {
+	return value === null || typeof value === "string";
+}
+
+function isNullableFiniteNumber(value: unknown): value is number | null {
+	return (
+		value === null || (typeof value === "number" && Number.isFinite(value))
+	);
+}
+
+function isPromptRow(value: unknown): value is KernelAssignmentPromptRow {
+	if (!isPlainRecord(value)) return false;
+	const requiredStrings = [
+		"id",
+		"task",
+		"genre",
+		"skill",
+		"part",
+		"type",
+		"title",
+		"band",
+		"source",
+		"prompt",
+		"intro",
+		"passage",
+		"transcript",
+		"cueTopic",
+		"cuePoints",
+		"audioName",
+		"imageUrl",
+		"note",
+		"status",
+		"createdAt",
+	] as const;
+	for (const key of requiredStrings) {
+		if (typeof value[key] !== "string") return false;
+	}
+	if (!isNonEmptyString(value.id)) return false;
+	if (!Array.isArray(value.questions) || !Array.isArray(value.optionBank)) {
+		return false;
+	}
+	if (
+		!value.questions.every(
+			(item) =>
+				isPlainRecord(item) &&
+				typeof item.stem === "string" &&
+				typeof item.answer === "string" &&
+				typeof item.alts === "string",
+		)
+	) {
+		return false;
+	}
+	if (
+		!value.optionBank.every((item): item is string => typeof item === "string")
+	) {
+		return false;
+	}
+	if (
+		value.wordBank !== undefined &&
+		(!Array.isArray(value.wordBank) ||
+			!value.wordBank.every((item): item is string => typeof item === "string"))
+	) {
+		return false;
+	}
+	if (value.level !== undefined && typeof value.level !== "string") {
+		return false;
+	}
+	if (value.audioUrl !== undefined && typeof value.audioUrl !== "string") {
+		return false;
+	}
+	if (value.hasAudio !== undefined && typeof value.hasAudio !== "boolean") {
+		return false;
+	}
+	if (value.writing !== undefined && value.writing !== null) {
+		if (!isPlainRecord(value.writing)) return false;
+		if (
+			typeof value.writing.part !== "string" ||
+			typeof value.writing.type !== "string" ||
+			typeof value.writing.prompt !== "string"
+		) {
+			return false;
+		}
+	}
+	return true;
+}
+
+export function parseKernelWritePatch(
+	raw: unknown,
+): KernelWritePatch | undefined {
+	if (!isPlainRecord(raw) || typeof raw.kind !== "string") {
+		return undefined;
+	}
+	switch (raw.kind) {
+		case "prompt-status":
+			if (
+				!isNonEmptyString(raw.id) ||
+				(raw.status !== "draft" && raw.status !== "ready")
+			) {
+				return undefined;
+			}
+			return { kind: "prompt-status", id: raw.id, status: raw.status };
+		case "prompt":
+			if (!isPromptRow(raw.prompt)) {
+				return undefined;
+			}
+			return { kind: "prompt", prompt: raw.prompt };
+		case "prompt-deleted":
+			if (!isNonEmptyString(raw.id)) return undefined;
+			return { kind: "prompt-deleted", id: raw.id };
+		case "test-meta":
+			if (
+				!isNonEmptyString(raw.id) ||
+				typeof raw.title !== "string" ||
+				typeof raw.status !== "string" ||
+				!isStringOrNull(raw.description) ||
+				!isNullableFiniteNumber(raw.timeLimitSeconds) ||
+				!isStringOrNull(raw.collection) ||
+				!isStringOrNull(raw.testGroup)
+			) {
+				return undefined;
+			}
+			return {
+				kind: "test-meta",
+				id: raw.id,
+				title: raw.title,
+				description: raw.description,
+				timeLimitSeconds: raw.timeLimitSeconds,
+				collection: raw.collection,
+				testGroup: raw.testGroup,
+				status: raw.status,
+			};
+		case "test-deleted":
+			if (!isNonEmptyString(raw.id)) return undefined;
+			return { kind: "test-deleted", id: raw.id };
+		case "vocab-group-renamed":
+			if (
+				!isNonEmptyString(raw.id) ||
+				typeof raw.name !== "string" ||
+				typeof raw.updatedAt !== "string"
+			) {
+				return undefined;
+			}
+			return {
+				kind: "vocab-group-renamed",
+				id: raw.id,
+				name: raw.name,
+				updatedAt: raw.updatedAt,
+			};
+		case "vocab-group-deleted":
+			if (!isNonEmptyString(raw.id)) return undefined;
+			return { kind: "vocab-group-deleted", id: raw.id };
+		case "vocab-deck-meta":
+			if (
+				!isNonEmptyString(raw.id) ||
+				typeof raw.title !== "string" ||
+				typeof raw.lang !== "string" ||
+				!isStringOrNull(raw.groupId) ||
+				!isNullableFiniteNumber(raw.lessonNumber) ||
+				!isStringOrNull(raw.topic)
+			) {
+				return undefined;
+			}
+			return {
+				kind: "vocab-deck-meta",
+				id: raw.id,
+				title: raw.title,
+				groupId: raw.groupId,
+				lessonNumber: raw.lessonNumber,
+				topic: raw.topic,
+				lang: raw.lang,
+			};
+		case "vocab-decks-group-moved":
+			if (
+				!Array.isArray(raw.deckIds) ||
+				!raw.deckIds.every((item): item is string => isNonEmptyString(item)) ||
+				!isStringOrNull(raw.groupId)
+			) {
+				return undefined;
+			}
+			return {
+				kind: "vocab-decks-group-moved",
+				deckIds: raw.deckIds,
+				groupId: raw.groupId,
+			};
+		case "vocab-decks-deleted":
+			if (
+				!Array.isArray(raw.deckIds) ||
+				!raw.deckIds.every((item): item is string => isNonEmptyString(item))
+			) {
+				return undefined;
+			}
+			return {
+				kind: "vocab-decks-deleted",
+				deckIds: raw.deckIds,
+			};
+		case "vocab-suggestion-revoked":
+			if (!isNonEmptyString(raw.id)) return undefined;
+			return { kind: "vocab-suggestion-revoked", id: raw.id };
+		default:
+			return undefined;
+	}
 }
 
 function parseWriteEnvelope(json: unknown): KernelWriteEnvelope {
@@ -613,6 +888,16 @@ function parseWriteEnvelope(json: unknown): KernelWriteEnvelope {
 	if (typeof record.makeupDate === "string" || record.makeupDate === null) {
 		envelope.makeupDate = record.makeupDate;
 	}
+	if (typeof record.due === "string") envelope.due = record.due;
+	if (typeof record.dueAt === "string") envelope.dueAt = record.dueAt;
+	if (typeof record.changed === "boolean") envelope.changed = record.changed;
+	if (typeof record.notifiedStudentCount === "number") {
+		envelope.notifiedStudentCount = record.notifiedStudentCount;
+	}
+	const patch = parseKernelWritePatch(record.patch);
+	if (patch !== undefined) {
+		envelope.patch = patch;
+	}
 	return envelope;
 }
 
@@ -621,7 +906,9 @@ function parseWriteEnvelope(json: unknown): KernelWriteEnvelope {
  * (`body.error ?? body.reason`, plus #570 duplicate-student fields).
  * Silently skips non-JSON/garbage.
  */
-async function parseErrorOptions(res: Response): Promise<HttpErrorOptions> {
+export async function parseErrorOptions(
+	res: Response,
+): Promise<HttpErrorOptions> {
 	try {
 		const json: unknown = await res.json();
 		if (typeof json === "object" && json !== null && !Array.isArray(json)) {
@@ -666,6 +953,39 @@ async function parseErrorOptions(res: Response): Promise<HttpErrorOptions> {
 				options.completedDates = record.completedDates.filter(
 					(item): item is string => typeof item === "string",
 				);
+			}
+			if (Array.isArray(record.blockingDates)) {
+				options.blockingDates = record.blockingDates.filter(
+					(item): item is string => typeof item === "string",
+				);
+			}
+			if (
+				typeof record.protectedCount === "number" &&
+				Number.isInteger(record.protectedCount) &&
+				record.protectedCount >= 0
+			) {
+				options.protectedCount = record.protectedCount;
+			}
+			if (
+				typeof record.targetLessonCount === "number" &&
+				Number.isInteger(record.targetLessonCount) &&
+				record.targetLessonCount >= 0
+			) {
+				options.targetLessonCount = record.targetLessonCount;
+			}
+			if (
+				typeof record.settledCount === "number" &&
+				Number.isInteger(record.settledCount) &&
+				record.settledCount >= 0
+			) {
+				options.settledCount = record.settledCount;
+			}
+			if (
+				typeof record.pastUnmarkedCount === "number" &&
+				Number.isInteger(record.pastUnmarkedCount) &&
+				record.pastUnmarkedCount >= 0
+			) {
+				options.pastUnmarkedCount = record.pastUnmarkedCount;
 			}
 			return options;
 		}
@@ -773,7 +1093,7 @@ void allSnapshotKeysPresent;
  * required contract collection is present and is an array, and every optional
  * collection is either absent or an array.
  */
-function isSnapshotShape(value: unknown): value is KernelSnapshot {
+export function isSnapshotShape(value: unknown): value is KernelSnapshot {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) {
 		return false;
 	}
@@ -918,6 +1238,168 @@ export function kernelQueryOptions(baseUrl: string) {
 	});
 }
 
+export function applyKernelWritePatch(
+	snapshot: KernelSnapshot,
+	patch: KernelWritePatch,
+): KernelSnapshot | null {
+	switch (patch.kind) {
+		case "prompt-status": {
+			let found = false;
+			const assignmentPrompts = snapshot.assignmentPrompts.map((row) => {
+				if (row.id !== patch.id) return row;
+				found = true;
+				return { ...row, status: patch.status };
+			});
+			if (!found) return null;
+			return { ...snapshot, assignmentPrompts };
+		}
+		case "prompt": {
+			let found = false;
+			const assignmentPrompts = snapshot.assignmentPrompts.map((row) => {
+				if (row.id !== patch.prompt.id) return row;
+				found = true;
+				return patch.prompt;
+			});
+			if (!found) return null;
+			return { ...snapshot, assignmentPrompts };
+		}
+		case "prompt-deleted":
+			return {
+				...snapshot,
+				assignmentPrompts: snapshot.assignmentPrompts.filter(
+					(row) => row.id !== patch.id,
+				),
+			};
+		case "test-meta": {
+			let found = false;
+			const assignmentTests = snapshot.assignmentTests.map((row) => {
+				if (row.id !== patch.id) return row;
+				found = true;
+				return {
+					...row,
+					title: patch.title,
+					description: patch.description,
+					timeLimitSeconds: patch.timeLimitSeconds,
+					collection: patch.collection,
+					testGroup: patch.testGroup,
+					status: patch.status,
+				};
+			});
+			if (!found) return null;
+			return { ...snapshot, assignmentTests };
+		}
+		case "test-deleted":
+			return {
+				...snapshot,
+				assignmentTests: snapshot.assignmentTests.filter(
+					(row) => row.id !== patch.id,
+				),
+			};
+		case "vocab-group-renamed": {
+			if (!Array.isArray(snapshot.vocabGroups)) return null;
+			let found = false;
+			const vocabGroups = snapshot.vocabGroups.map((group) => {
+				if (group.id !== patch.id) return group;
+				found = true;
+				return { ...group, name: patch.name, updatedAt: patch.updatedAt };
+			});
+			if (!found) return null;
+			return { ...snapshot, vocabGroups };
+		}
+		case "vocab-group-deleted": {
+			const vocabGroups = (snapshot.vocabGroups ?? []).filter(
+				(group) => group.id !== patch.id,
+			);
+			const vocabDecks = snapshot.vocabDecks.map((deck) =>
+				deck.groupId === patch.id ? { ...deck, groupId: null } : deck,
+			);
+			return { ...snapshot, vocabGroups, vocabDecks };
+		}
+		case "vocab-deck-meta": {
+			let found = false;
+			const vocabDecks = snapshot.vocabDecks.map((deck) => {
+				if (deck.id !== patch.id) return deck;
+				found = true;
+				return {
+					...deck,
+					title: patch.title,
+					groupId: patch.groupId,
+					lessonNumber: patch.lessonNumber,
+					topic: patch.topic,
+					lang: patch.lang,
+				};
+			});
+			if (!found) return null;
+			return { ...snapshot, vocabDecks };
+		}
+		case "vocab-decks-group-moved": {
+			const movedSet = new Set(patch.deckIds);
+			const foundIds = new Set<string>();
+			const vocabDecks = snapshot.vocabDecks.map((deck) => {
+				if (!movedSet.has(deck.id)) return deck;
+				foundIds.add(deck.id);
+				return { ...deck, groupId: patch.groupId };
+			});
+			if (foundIds.size !== movedSet.size) return null;
+			return { ...snapshot, vocabDecks };
+		}
+		case "vocab-decks-deleted": {
+			const deletedSet = new Set(patch.deckIds);
+			const vocabDecks = snapshot.vocabDecks.filter(
+				(deck) => !deletedSet.has(deck.id),
+			);
+			const vocabSuggestions = (snapshot.vocabSuggestions ?? []).filter(
+				(suggestion) => !deletedSet.has(suggestion.deckId),
+			);
+			return { ...snapshot, vocabDecks, vocabSuggestions };
+		}
+		case "vocab-suggestion-revoked":
+			return {
+				...snapshot,
+				vocabSuggestions: (snapshot.vocabSuggestions ?? []).filter(
+					(suggestion) => suggestion.id !== patch.id,
+				),
+			};
+	}
+}
+
+export const SIDE_QUERY_EXEMPT_ACTION_TYPES = new Set<KernelAction["type"]>([
+	// Prompt bank
+	"create-assignment-prompt",
+	"update-assignment-prompt",
+	"delete-assignment-prompt",
+	// Test bank
+	"create-assignment-test",
+	"update-assignment-test",
+	"delete-assignment-test",
+	"set-assignment-test-parts",
+	// Vocab bank
+	"create-vocab-group",
+	"rename-vocab-group",
+	"delete-vocab-group",
+	"create-vocab-deck",
+	"rename-vocab-deck",
+	"move-vocab-decks-group",
+	"delete-vocab-deck",
+	"delete-vocab-decks-bulk",
+	"upsert-vocab-word",
+	"import-vocab-csv-decks",
+	"import-vocab-deck-words",
+	"remove-vocab-word",
+	"clone-vocab-library-decks",
+	"clone-vocab-teacher-decks",
+	"suggest-vocab-deck",
+	"revoke-vocab-suggestion",
+	// Comment bank
+	"add-comment-bank",
+]);
+
+export function isSideQueryExemptAction(action?: KernelAction): boolean {
+	return (
+		action !== undefined && SIDE_QUERY_EXEMPT_ACTION_TYPES.has(action.type)
+	);
+}
+
 export interface KernelCommandBusDeps {
 	postCommand(action: KernelAction): Promise<KernelWriteEnvelope>;
 	/**
@@ -926,7 +1408,15 @@ export interface KernelCommandBusDeps {
 	 * transport/HTTP failure (upstream is `refetchQueries` with
 	 * `throwOnError: true`).
 	 */
-	refetch(): Promise<void>;
+	refetch(action?: KernelAction): Promise<void>;
+	/**
+	 * Apply a server-returned patch in-place into the cached `['kernel']`
+	 * snapshot. Resolves true when applied; false falls back to `refetch`.
+	 */
+	applyPatch?(
+		action: KernelAction,
+		patch: KernelWritePatch,
+	): boolean | Promise<boolean>;
 	/**
 	 * A typed `401` reached the bus — the session died mid-flight. Retrying
 	 * cannot help; the host must re-authenticate (sign out + login redirect).
@@ -1043,6 +1533,10 @@ export function createKernelCommandBus(
 			duplicates,
 			inviteEmailSent,
 			makeupDate,
+			due,
+			dueAt,
+			changed,
+			notifiedStudentCount,
 		} = envelope;
 		const payload: { id?: string } & KernelCommandPayload = {
 			id,
@@ -1056,13 +1550,27 @@ export function createKernelCommandBus(
 			duplicates,
 			...(inviteEmailSent !== undefined ? { inviteEmailSent } : {}),
 			...(makeupDate !== undefined ? { makeupDate } : {}),
+			...(due !== undefined ? { due } : {}),
+			...(dueAt !== undefined ? { dueAt } : {}),
+			...(changed !== undefined ? { changed } : {}),
+			...(notifiedStudentCount !== undefined ? { notifiedStudentCount } : {}),
 		};
 		if (options?.skipRefresh) {
 			return { kind: "committed", ...payload };
 		}
+		if (envelope.patch !== undefined && deps.applyPatch) {
+			try {
+				const applied = await deps.applyPatch(action, envelope.patch);
+				if (applied) {
+					return { kind: "refreshed", ...payload };
+				}
+			} catch {
+				// Fallback to full snapshot refetch if in-place patch fails unexpectedly.
+			}
+		}
 		for (let attempt = 1; attempt <= REFRESH_ATTEMPTS; attempt++) {
 			try {
-				await deps.refetch();
+				await deps.refetch(action);
 				return { kind: "refreshed", ...payload };
 			} catch (error) {
 				if (isHttpError(error) && error.status === 401) {

@@ -154,9 +154,9 @@ describe("reconcilePartDraftsOnSaveSuccess", () => {
 });
 
 describe("slotTypes / emptyPartValue", () => {
-	it("dạng bài theo catalog skill (reading 15 dạng bỏ note/tablecomp/flowchart)", () => {
+	it("dạng bài theo catalog skill (reading 16 dạng bỏ note/tablecomp/flowchart)", () => {
 		expect(slotTypes("reading", "p1")).toEqual([...LIBRARY_READING_TYPES]);
-		expect(slotTypes("reading", "p1")).toHaveLength(15);
+		expect(slotTypes("reading", "p1")).toHaveLength(16);
 		for (const slot of ["p1", "p2", "p3"]) {
 			const types = slotTypes("reading", slot);
 			expect(types).not.toContain("note");
@@ -164,6 +164,7 @@ describe("slotTypes / emptyPartValue", () => {
 			expect(types).not.toContain("flowchart");
 		}
 		expect(slotTypes("listening", "s1")).toEqual([...LIBRARY_LISTENING_TYPES]);
+		expect(slotTypes("listening", "s1")).toHaveLength(21);
 	});
 
 	it("part rỗng có 1 câu với shape của dạng mặc định", () => {
@@ -415,9 +416,12 @@ describe("PartForm (render tĩnh)", () => {
 			.map((opt) => opt.getAttribute("value"))
 			.filter(Boolean);
 		expect(rowTypeValues).toEqual(
-			LIBRARY_READING_TYPES.filter((id) => id !== "mcq_many"),
+			LIBRARY_READING_TYPES.filter(
+				(id) => id !== "mcq_many" && id !== "classify",
+			),
 		);
 		expect(rowTypeValues).not.toContain("mcq_many");
+		expect(rowTypeValues).not.toContain("classify");
 		// reading không có transcript/audio
 		expect(html).not.toContain("Transcript (Lời thoại)");
 	});
@@ -1775,5 +1779,104 @@ describe("#425 — groups corrupt banner + lối lưu đè", () => {
 			root.unmount();
 		});
 		container.remove();
+	});
+
+	it("AC-31: chấp nhận part mixed-group mcq + classify (từ nhiều hơn cột) khi ready và render cap 8 cột", () => {
+		const mixedClassifyDto: LibraryPartDto = {
+			...partDto,
+			type: "mcq",
+			optionBank: [],
+			questions: [
+				{
+					stem: "MCQ 1",
+					opts: ["One", "Two"],
+					answer: "A",
+					alts: "",
+					type: "mcq",
+					pin: null,
+				},
+				{
+					stem: "say",
+					opts: null,
+					answer: "A",
+					alts: "",
+					type: "classify",
+					pin: null,
+				},
+				{
+					stem: "space",
+					opts: null,
+					answer: "A",
+					alts: "",
+					type: "classify",
+					pin: null,
+				},
+				{
+					stem: "top",
+					opts: null,
+					answer: "B",
+					alts: "",
+					type: "classify",
+					pin: null,
+				},
+			],
+			groups: [
+				{
+					id: "g1",
+					type: "mcq",
+					instruction: "Choose best option",
+					startIndex: 0,
+					count: 1,
+					optionBank: [],
+					answersInline: false,
+					splitContent: false,
+					dragDrop: false,
+				},
+				{
+					id: "g2",
+					type: "classify",
+					instruction: "Sort words",
+					startIndex: 1,
+					count: 3,
+					optionBank: ["/eɪ/\tplace", "/ɒ/\thot"],
+					answersInline: false,
+					splitContent: false,
+					dragDrop: true,
+				},
+			],
+		};
+
+		const issues = partReadyIssues(
+			"reading",
+			"p1",
+			partValueFromDto(mixedClassifyDto),
+		);
+		expect(issues).toEqual([]);
+
+		const flatHtml = renderToStaticMarkup(
+			<PartForm
+				{...formProps(
+					{
+						...partDto,
+						type: "classify",
+						optionBank: ["/eɪ/\tplace", "/ɒ/\thot"],
+						questions: [
+							{
+								stem: "say",
+								opts: null,
+								answer: "A",
+								alts: "",
+								type: null,
+								pin: null,
+							},
+						],
+						groups: [],
+					},
+					vi.fn(),
+				)}
+			/>,
+		);
+		expect(flatHtml).toContain('data-testid="classify-editor"');
+		expect(flatHtml).toContain("/8 cột");
 	});
 });

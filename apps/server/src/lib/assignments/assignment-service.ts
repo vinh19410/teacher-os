@@ -1,4 +1,6 @@
 import {
+	ASSIGNMENT_ANSWER_CHOICES,
+	ASSIGNMENT_OPTION_BANK_MAX,
 	ASSIGNMENT_PART_TYPES,
 	ASSIGNMENT_PROMPT_ERROR_CODES,
 	ASSIGNMENT_TEST_ERROR_CODES,
@@ -9,19 +11,38 @@ import {
 	type AssignmentTestCreate,
 	type AssignmentTestPartsSet,
 	type AssignmentTestUpdate,
+	allowsOptionBankReuse,
 	answerKindByType,
 	assignmentQuestionSchema,
+	buildAssignmentAudioKey,
+	type CreatedResponse,
 	effectiveAnswerChoices,
+	isImageBasedType,
+	isManagedAssignmentAudioKey,
 	type KernelAssignmentPromptRow,
 	type KernelAssignmentTestPartRow,
 	type KernelAssignmentTestRow,
 	mcqOptionsIssue,
+	optionBankKindFor,
 } from "@teacher-os/api/contracts";
+import {
+	CLASSIFY_COLUMN_MAX,
+	CLASSIFY_COLUMN_MIN,
+	CLASSIFY_EXAMPLE_MAX,
+	CLASSIFY_TITLE_MAX,
+	CLASSIFY_TYPE,
+	hasLeadingEmptyClassifyTitle,
+	normalizeClassifyColumnTitle,
+	parseClassifyColumn,
+	validateClassifyAlts,
+} from "@teacher-os/api/lib/classify";
 import { isAutoGradableSkill } from "@teacher-os/api/lib/ielts-band";
+import { CLOZE_MARKER_SOURCE } from "@teacher-os/api/lib/infer-question-types";
 import {
 	isLibrarySkill,
 	librarySkillTypes,
 } from "@teacher-os/api/library-contracts";
+import { isEmptyRichText } from "@teacher-os/api/rich-text";
 import { assignmentPrompt } from "@teacher-os/db/schema/assignment-prompt";
 import {
 	assignmentTest,
@@ -46,17 +67,24 @@ import {
 import type { BatchItem } from "drizzle-orm/batch";
 import { z } from "zod";
 import type { Db } from "../../app";
+import type { MediaStore } from "../../lib/media-store";
 import {
 	parseOptionBank,
 	parseQuestions,
 	parseWordBank,
 } from "../../routes/snapshot";
+import { parseStrictOptionBank } from "./option-bank";
 
 const promptQuestionsSchema = z.array(assignmentQuestionSchema);
 
+export interface AssignmentPromptMediaDeps {
+	getLibraryAudioStore?: () => MediaStore | undefined;
+	runInBackground?: (promise: Promise<unknown>) => void;
+}
+
 export type AssignmentServiceFailure = {
 	ok: false;
-	status: 400 | 404 | 409 | 500;
+	status: 400 | 404 | 409 | 500 | 503;
 	error: string;
 	code?: string;
 	question?: number;
@@ -118,6 +146,47 @@ export interface AssignmentTestSummary {
 	slotsFilled: string[];
 }
 
+async function mediaObjectExists(
+	store: MediaStore,
+	key: string,
+): Promise<boolean> {
+	if (store.head) {
+		const head = await store.head(key);
+		return head !== null;
+	}
+	const obj = await store.get(key);
+	if (!obj) return false;
+	await obj.body.cancel().catch(() => undefined);
+	return true;
+}
+
+function scheduleUnreferencedAudioCleanup(
+	db: Db,
+	oldAudioKey: string | null | undefined,
+	deps?: AssignmentPromptMediaDeps,
+): void {
+	const trimmed = oldAudioKey?.trim() ?? "";
+	if (!isManagedAssignmentAudioKey(trimmed)) return;
+	const store = deps?.getLibraryAudioStore?.();
+	if (!store) return;
+
+	const task = async () => {
+		const refs = await db
+			.select({ id: assignmentPrompt.id })
+			.from(assignmentPrompt)
+			.where(sql`TRIM(COALESCE(${assignmentPrompt.audioKey}, '')) = ${trimmed}`)
+			.limit(1);
+		if (refs.length === 0) {
+			await store.delete(trimmed);
+		}
+	};
+
+	const job = task().catch(() => undefined);
+	if (deps?.runInBackground) {
+		deps.runInBackground(job);
+	}
+}
+
 function mapPromptRow(row: {
 	id: string;
 	task: string;
@@ -137,6 +206,7 @@ function mapPromptRow(row: {
 	cuePoints: string;
 	audioName: string;
 	audioUrl: string;
+	audioKey?: string | null;
 	imageUrl: string;
 	questions: string;
 	optionBank: string;
@@ -167,6 +237,7 @@ function mapPromptRow(row: {
 		cuePoints: row.cuePoints,
 		audioName: row.audioName,
 		audioUrl: typeof row.audioUrl === "string" ? row.audioUrl : "",
+		hasAudio: Boolean(row.audioKey?.trim() || row.audioUrl.trim()),
 		imageUrl: typeof row.imageUrl === "string" ? row.imageUrl : "",
 		questions: parseQuestions(row.questions, row.id),
 		optionBank: parseOptionBank(row.optionBank, row.id),
@@ -269,7 +340,89 @@ export async function createAssignmentPrompt(
 	db: Db,
 	orgId: string,
 	data: AssignmentPromptCreate,
+	deps?: AssignmentPromptMediaDeps,
 ): Promise<AssignmentServiceResult<{ id: string }>> {
+	let audioKey: string | null = null;
+	let audioUrl = data.audioUrl ?? "";
+	let audioName = data.audioName;
+
+	if (data.audioFileId) {
+		if (data.skill !== "listening") {
+			return {
+				ok: false,
+				status: 400,
+				error: "audioFileId only applies to listening prompts",
+				code: ASSIGNMENT_PROMPT_ERROR_CODES.INVALID_AUDIO_FILE,
+			};
+		}
+		const store = deps?.getLibraryAudioStore?.();
+		if (!store) {
+			return {
+				ok: false,
+				status: 503,
+				error: "audio storage unavailable",
+				code: ASSIGNMENT_PROMPT_ERROR_CODES.AUDIO_STORAGE_UNAVAILABLE,
+			};
+		}
+		const key = buildAssignmentAudioKey(orgId, data.audioFileId);
+		if (!(await mediaObjectExists(store, key))) {
+			return {
+				ok: false,
+				status: 400,
+				error: "audio file not found",
+				code: ASSIGNMENT_PROMPT_ERROR_CODES.INVALID_AUDIO_FILE,
+			};
+		}
+		audioKey = key;
+		audioUrl = "";
+		audioName = data.audioName.trim() || data.audioFileId;
+	} else if (data.copyAudioFromPromptId) {
+		if (data.skill !== "listening") {
+			return {
+				ok: false,
+				status: 400,
+				error: "copyAudioFromPromptId only applies to listening prompts",
+				code: ASSIGNMENT_PROMPT_ERROR_CODES.INVALID_AUDIO_FILE,
+			};
+		}
+		const [source] = await db
+			.select({
+				audioKey: assignmentPrompt.audioKey,
+				audioUrl: assignmentPrompt.audioUrl,
+				audioName: assignmentPrompt.audioName,
+			})
+			.from(assignmentPrompt)
+			.where(
+				and(
+					eq(assignmentPrompt.id, data.copyAudioFromPromptId),
+					eq(assignmentPrompt.orgId, orgId),
+					eq(assignmentPrompt.skill, "listening"),
+				),
+			)
+			.limit(1);
+		if (!source) {
+			return {
+				ok: false,
+				status: 400,
+				error: "source audio prompt not found",
+				code: ASSIGNMENT_PROMPT_ERROR_CODES.INVALID_AUDIO_FILE,
+			};
+		}
+		const srcKey = source.audioKey?.trim() || null;
+		const srcUrl = source.audioUrl?.trim() || "";
+		if (!srcKey && !srcUrl && data.status === "ready") {
+			return {
+				ok: false,
+				status: 400,
+				error: "audio required when ready",
+				code: ASSIGNMENT_PROMPT_ERROR_CODES.INVALID_AUDIO_FILE,
+			};
+		}
+		audioKey = srcKey;
+		audioUrl = srcUrl;
+		audioName = source.audioName.trim() || data.audioName.trim();
+	}
+
 	const [created] = await db
 		.insert(assignmentPrompt)
 		.values({
@@ -290,8 +443,9 @@ export async function createAssignmentPrompt(
 			transcript: data.transcript,
 			cueTopic: data.cueTopic,
 			cuePoints: data.cuePoints,
-			audioName: data.audioName,
-			audioUrl: data.audioUrl ?? "",
+			audioName,
+			audioUrl,
+			audioKey,
 			imageUrl: data.imageUrl,
 			questions: JSON.stringify(data.questions),
 			optionBank: JSON.stringify(data.optionBank),
@@ -310,18 +464,190 @@ export async function createAssignmentPrompt(
 	return { ok: true, data: created };
 }
 
+function validatePromptOptionBank(params: {
+	skill: string;
+	effectiveType: string;
+	effectiveStatus: string;
+	rowStatus: string;
+	effectiveQuestions: readonly z.infer<typeof assignmentQuestionSchema>[];
+	effectiveOptionBank: readonly string[] | null;
+	optionBankProvided: boolean;
+	questionsProvided: boolean;
+	typeProvided: boolean;
+}): AssignmentServiceFailure | null {
+	const bankKind = optionBankKindFor(
+		params.skill,
+		params.effectiveType,
+		params.effectiveQuestions.map((question) => question.type),
+	);
+	if (!bankKind) {
+		if (
+			(params.effectiveOptionBank === null ||
+				params.effectiveOptionBank.length > 0) &&
+			(params.optionBankProvided ||
+				params.typeProvided ||
+				params.questionsProvided ||
+				(params.effectiveStatus === "ready" && params.rowStatus !== "ready"))
+		) {
+			return {
+				ok: false,
+				status: 400,
+				error: "optionBank only applies to bankable matching types",
+			};
+		}
+		return null;
+	}
+	if (
+		params.effectiveStatus === "ready" &&
+		(params.rowStatus !== "ready" ||
+			params.optionBankProvided ||
+			params.questionsProvided ||
+			params.typeProvided)
+	) {
+		const bankQuestions = params.effectiveQuestions
+			.map((question, index) => ({ question, index }))
+			.filter(
+				({ question }) =>
+					answerKindByType[question.type ?? params.effectiveType] === bankKind,
+			);
+		const reuseAllowed =
+			bankQuestions.length > 0 &&
+			bankQuestions.every(({ question }) =>
+				allowsOptionBankReuse(question.type ?? params.effectiveType),
+			);
+		if (
+			params.effectiveOptionBank === null ||
+			params.effectiveOptionBank.length < CLASSIFY_COLUMN_MIN ||
+			params.effectiveOptionBank.length > ASSIGNMENT_OPTION_BANK_MAX ||
+			(!reuseAllowed &&
+				params.effectiveOptionBank.length < bankQuestions.length)
+		) {
+			return {
+				ok: false,
+				status: 400,
+				error: reuseAllowed
+					? `bank must have ${CLASSIFY_COLUMN_MIN}–${ASSIGNMENT_OPTION_BANK_MAX} items`
+					: `bank must have ${CLASSIFY_COLUMN_MIN}–${ASSIGNMENT_OPTION_BANK_MAX} items and cover every bankable question`,
+			};
+		}
+		if (!reuseAllowed && bankQuestions.length > ASSIGNMENT_OPTION_BANK_MAX) {
+			return {
+				ok: false,
+				status: 400,
+				error: `bankable types allow at most ${ASSIGNMENT_OPTION_BANK_MAX} questions`,
+			};
+		}
+		const labels = ASSIGNMENT_ANSWER_CHOICES[bankKind];
+		const used = new Set<string>();
+		for (const { question, index } of bankQuestions) {
+			const labelIndex = labels.indexOf(question.answer as never);
+			if (labelIndex < 0 || labelIndex >= params.effectiveOptionBank.length) {
+				return {
+					ok: false,
+					status: 400,
+					error: "answer must be a label inside the option bank",
+					question: index,
+				};
+			}
+			if ((question.type ?? params.effectiveType) === "sentend") {
+				if (used.has(question.answer)) {
+					return {
+						ok: false,
+						status: 400,
+						error: "duplicate answer — each option is used once",
+						question: index,
+					};
+				}
+				used.add(question.answer);
+			}
+		}
+	}
+	return null;
+}
+
 export async function updateAssignmentPrompt(
 	db: Db,
 	orgId: string,
 	promptId: string,
 	data: AssignmentPromptUpdate,
-): Promise<AssignmentServiceResult<{ id: string }>> {
+	deps?: AssignmentPromptMediaDeps,
+): Promise<AssignmentServiceResult<CreatedResponse>> {
+	const definedKeys = (
+		Object.keys(data) as Array<keyof AssignmentPromptUpdate>
+	).filter((key) => data[key] !== undefined);
+	const isStatusOnly = definedKeys.length === 1 && definedKeys[0] === "status";
+	const isDemoPrompt = promptId.startsWith("demo-prompt:");
+
+	if (isStatusOnly && data.status === "draft") {
+		const [fastRow] = await db
+			.select({
+				skill: assignmentPrompt.skill,
+				part: assignmentPrompt.part,
+				type: assignmentPrompt.type,
+				status: assignmentPrompt.status,
+				libraryRef: assignmentPrompt.libraryRef,
+			})
+			.from(assignmentPrompt)
+			.where(
+				and(
+					eq(assignmentPrompt.id, promptId),
+					eq(assignmentPrompt.orgId, orgId),
+				),
+			)
+			.limit(1);
+		if (!fastRow) {
+			return { ok: false, status: 404, error: "prompt not found" };
+		}
+		const slotTypes =
+			ASSIGNMENT_PART_TYPES[fastRow.skill as AssignmentSkill]?.types[
+				fastRow.part
+			] ?? [];
+		const isLibraryClone = (fastRow.libraryRef ?? "").trim().length > 0;
+		const partTypes =
+			isLibraryClone && isLibrarySkill(fastRow.skill)
+				? [...new Set([...slotTypes, ...librarySkillTypes(fastRow.skill)])]
+				: slotTypes;
+		if (fastRow.skill === "writing") {
+			if (fastRow.type && !partTypes.includes(fastRow.type)) {
+				return { ok: false, status: 400, error: "invalid type" };
+			}
+		} else if (!fastRow.type || !partTypes.includes(fastRow.type)) {
+			return { ok: false, status: 400, error: "invalid type" };
+		}
+		if (fastRow.status !== "draft") {
+			const updated = await db
+				.update(assignmentPrompt)
+				.set({ status: "draft" })
+				.where(
+					and(
+						eq(assignmentPrompt.id, promptId),
+						eq(assignmentPrompt.orgId, orgId),
+					),
+				)
+				.returning({ id: assignmentPrompt.id });
+			if (!updated[0]) {
+				return { ok: false, status: 404, error: "prompt not found" };
+			}
+		}
+		return {
+			ok: true,
+			data:
+				!isLibraryClone && !isDemoPrompt
+					? {
+							id: promptId,
+							patch: { kind: "prompt-status", id: promptId, status: "draft" },
+						}
+					: { id: promptId },
+		};
+	}
+
 	const [row] = await db
 		.select({
 			skill: assignmentPrompt.skill,
 			part: assignmentPrompt.part,
 			type: assignmentPrompt.type,
 			genre: assignmentPrompt.genre,
+			title: assignmentPrompt.title,
 			status: assignmentPrompt.status,
 			prompt: assignmentPrompt.prompt,
 			intro: assignmentPrompt.intro,
@@ -331,6 +657,7 @@ export async function updateAssignmentPrompt(
 			cuePoints: assignmentPrompt.cuePoints,
 			audioName: assignmentPrompt.audioName,
 			audioUrl: assignmentPrompt.audioUrl,
+			audioKey: assignmentPrompt.audioKey,
 			imageUrl: assignmentPrompt.imageUrl,
 			note: assignmentPrompt.note,
 			questions: assignmentPrompt.questions,
@@ -357,6 +684,7 @@ export async function updateAssignmentPrompt(
 			: slotTypes;
 	const effectiveStatus = data.status ?? row.status;
 	const effectiveType = data.type !== undefined ? data.type : row.type;
+	const isLibraryClone = (row.libraryRef ?? "").trim().length > 0;
 	if (effectiveStatus === "ready") {
 		if (!effectiveType || !partTypes.includes(effectiveType)) {
 			return { ok: false, status: 400, error: "invalid type" };
@@ -367,6 +695,91 @@ export async function updateAssignmentPrompt(
 		}
 	} else if (!effectiveType || !partTypes.includes(effectiveType)) {
 		return { ok: false, status: 400, error: "invalid type" };
+	}
+
+	const storedQuestions = (() => {
+		try {
+			const parsedJson: unknown = row.questions
+				? JSON.parse(row.questions)
+				: [];
+			const parsed = promptQuestionsSchema.safeParse(parsedJson);
+			return parsed.success ? parsed.data : [];
+		} catch {
+			return [];
+		}
+	})();
+	const effectiveQuestions = data.questions ?? storedQuestions;
+	const effectiveOptionBank =
+		data.optionBank !== undefined
+			? data.optionBank
+			: parseStrictOptionBank(row.optionBank);
+
+	if (
+		!isLibraryClone &&
+		(data.questions !== undefined || data.type !== undefined)
+	) {
+		for (const [index, question] of effectiveQuestions.entries()) {
+			if (effectiveType === CLASSIFY_TYPE) {
+				if (question.type && question.type !== CLASSIFY_TYPE) {
+					return {
+						ok: false,
+						status: 400,
+						error: "classify prompts cannot mix with other question types",
+						question: index,
+					};
+				}
+			} else if (question.type === CLASSIFY_TYPE) {
+				return {
+					ok: false,
+					status: 400,
+					error: "classify questions require prompt type classify",
+					question: index,
+				};
+			}
+		}
+	}
+
+	if (
+		effectiveType === CLASSIFY_TYPE &&
+		(data.optionBank !== undefined || data.type !== undefined)
+	) {
+		if (effectiveOptionBank === null) {
+			return { ok: false, status: 400, error: "invalid optionBank" };
+		}
+		if (effectiveOptionBank.length > CLASSIFY_COLUMN_MAX) {
+			return {
+				ok: false,
+				status: 400,
+				error: `classify supports at most ${CLASSIFY_COLUMN_MAX} columns`,
+			};
+		}
+		for (const rawCol of effectiveOptionBank) {
+			if (hasLeadingEmptyClassifyTitle(rawCol)) {
+				return {
+					ok: false,
+					status: 400,
+					error: "column title is required before example",
+				};
+			}
+			const col = parseClassifyColumn(rawCol);
+			if (!col.title) {
+				return { ok: false, status: 400, error: "column title required" };
+			}
+			if (col.title.length > CLASSIFY_TITLE_MAX) {
+				return {
+					ok: false,
+					status: 400,
+					error: `column title must be at most ${CLASSIFY_TITLE_MAX} characters`,
+				};
+			}
+			if (col.example.length > CLASSIFY_EXAMPLE_MAX) {
+				return {
+					ok: false,
+					status: 400,
+					error: `column example must be at most ${CLASSIFY_EXAMPLE_MAX} characters`,
+				};
+			}
+		}
 	}
 
 	if (data.questions !== undefined) {
@@ -424,6 +837,14 @@ export async function updateAssignmentPrompt(
 			error: "audioUrl only applies to listening prompts",
 		};
 	}
+	if (data.audioFileId != null && row.skill !== "listening") {
+		return {
+			ok: false,
+			status: 400,
+			error: "audioFileId only applies to listening prompts",
+			code: ASSIGNMENT_PROMPT_ERROR_CODES.INVALID_AUDIO_FILE,
+		};
+	}
 	if ((data.wordBank?.length ?? 0) > 0 && row.skill !== "speaking") {
 		return {
 			ok: false,
@@ -473,6 +894,21 @@ export async function updateAssignmentPrompt(
 		}
 	}
 
+	const currentAudioKey = row.audioKey?.trim() || null;
+	const currentAudioUrl = row.audioUrl?.trim() || "";
+	const hadRealAudio = Boolean(currentAudioKey || currentAudioUrl);
+	const incomingAudioKey =
+		typeof data.audioFileId === "string" && data.audioFileId.length > 0
+			? buildAssignmentAudioKey(orgId, data.audioFileId)
+			: null;
+	const isMissingAudioRepair =
+		row.skill === "listening" && !hadRealAudio && incomingAudioKey !== null;
+	const replacingAudioKeyWithUrl =
+		incomingAudioKey === null &&
+		data.audioUrl !== undefined &&
+		data.audioUrl.trim().length > 0 &&
+		currentAudioKey !== null;
+
 	let contentChanged = writingChanged;
 	for (const [stored, incoming] of [
 		[row.type, data.type],
@@ -482,8 +918,6 @@ export async function updateAssignmentPrompt(
 		[row.transcript, data.transcript],
 		[row.cueTopic, data.cueTopic],
 		[row.cuePoints, data.cuePoints],
-		[row.audioName, data.audioName],
-		[row.audioUrl, data.audioUrl],
 		[row.imageUrl, data.imageUrl],
 		[row.note, data.note],
 	] as const) {
@@ -493,6 +927,30 @@ export async function updateAssignmentPrompt(
 		) {
 			contentChanged = true;
 			break;
+		}
+	}
+	const audioUrlChanged =
+		data.audioUrl !== undefined && data.audioUrl.trim() !== currentAudioUrl;
+	const audioNameChanged =
+		data.audioName !== undefined &&
+		data.audioName.trim() !== row.audioName.trim();
+	const removingAudio = data.audioFileId === null && hadRealAudio;
+	const replacingAudio =
+		incomingAudioKey !== null && incomingAudioKey !== currentAudioKey;
+
+	if (!contentChanged) {
+		if (isMissingAudioRepair) {
+			if (audioUrlChanged && (data.audioUrl ?? "").trim().length > 0) {
+				contentChanged = true;
+			}
+		} else if (
+			removingAudio ||
+			replacingAudio ||
+			replacingAudioKeyWithUrl ||
+			audioUrlChanged ||
+			audioNameChanged
+		) {
+			contentChanged = true;
 		}
 	}
 	if (!contentChanged && data.questions !== undefined) {
@@ -526,10 +984,11 @@ export async function updateAssignmentPrompt(
 			normalizeQuestions(data.questions);
 	}
 	if (!contentChanged && data.optionBank !== undefined) {
+		const storedOptionBank = parseStrictOptionBank(row.optionBank);
 		contentChanged =
-			JSON.stringify(
-				parseOptionBank(row.optionBank, promptId).map((item) => item.trim()),
-			) !== JSON.stringify(data.optionBank.map((item) => item.trim()));
+			storedOptionBank === null ||
+			JSON.stringify(storedOptionBank.map((item) => item.trim())) !==
+				JSON.stringify(data.optionBank.map((item) => item.trim()));
 	}
 	if (!contentChanged && data.wordBank !== undefined) {
 		contentChanged =
@@ -548,12 +1007,326 @@ export async function updateAssignmentPrompt(
 		}
 	}
 
+	let nextAudioKey = currentAudioKey;
+	let nextAudioUrl = row.audioUrl;
+	let nextAudioName =
+		data.audioName !== undefined ? data.audioName : row.audioName;
+
+	if (incomingAudioKey !== null) {
+		const store = deps?.getLibraryAudioStore?.();
+		if (!store) {
+			return {
+				ok: false,
+				status: 503,
+				error: "audio storage unavailable",
+				code: ASSIGNMENT_PROMPT_ERROR_CODES.AUDIO_STORAGE_UNAVAILABLE,
+			};
+		}
+		if (!(await mediaObjectExists(store, incomingAudioKey))) {
+			return {
+				ok: false,
+				status: 400,
+				error: "audio file not found",
+				code: ASSIGNMENT_PROMPT_ERROR_CODES.INVALID_AUDIO_FILE,
+			};
+		}
+		nextAudioKey = incomingAudioKey;
+		nextAudioUrl = "";
+		nextAudioName =
+			(data.audioName !== undefined
+				? data.audioName.trim()
+				: row.audioName.trim()) ||
+			data.audioFileId ||
+			"";
+	} else if (data.audioFileId === null) {
+		nextAudioKey = null;
+		nextAudioUrl = data.audioUrl !== undefined ? data.audioUrl : "";
+		nextAudioName = data.audioName !== undefined ? data.audioName : "";
+	} else if (data.audioUrl !== undefined) {
+		if (replacingAudioKeyWithUrl) {
+			nextAudioKey = null;
+		}
+		nextAudioUrl = data.audioUrl;
+	}
+
+	if (
+		row.skill === "listening" &&
+		effectiveStatus === "ready" &&
+		!(nextAudioKey || nextAudioUrl.trim())
+	) {
+		return {
+			ok: false,
+			status: 400,
+			error: "audio required when ready",
+			code: ASSIGNMENT_PROMPT_ERROR_CODES.INVALID_AUDIO_FILE,
+		};
+	}
+
+	if (effectiveStatus === "ready" && effectiveType === CLASSIFY_TYPE) {
+		if (
+			row.skill === "reading" &&
+			isEmptyRichText(data.passage ?? row.passage)
+		) {
+			return { ok: false, status: 400, error: "passage required" };
+		}
+		if (
+			effectiveOptionBank === null ||
+			effectiveOptionBank.length < CLASSIFY_COLUMN_MIN ||
+			effectiveOptionBank.length > CLASSIFY_COLUMN_MAX
+		) {
+			return {
+				ok: false,
+				status: 400,
+				error: `classify requires ${CLASSIFY_COLUMN_MIN}–${CLASSIFY_COLUMN_MAX} columns when ready`,
+			};
+		}
+		const seenTitles = new Set<string>();
+		for (const rawCol of effectiveOptionBank) {
+			if (hasLeadingEmptyClassifyTitle(rawCol)) {
+				return {
+					ok: false,
+					status: 400,
+					error: "column title is required before example",
+				};
+			}
+			const col = parseClassifyColumn(rawCol);
+			if (!col.title) {
+				return { ok: false, status: 400, error: "column title required" };
+			}
+			if (col.title.length > CLASSIFY_TITLE_MAX) {
+				return {
+					ok: false,
+					status: 400,
+					error: `column title must be at most ${CLASSIFY_TITLE_MAX} characters`,
+				};
+			}
+			if (col.example.length > CLASSIFY_EXAMPLE_MAX) {
+				return {
+					ok: false,
+					status: 400,
+					error: `column example must be at most ${CLASSIFY_EXAMPLE_MAX} characters`,
+				};
+			}
+			const norm = normalizeClassifyColumnTitle(col.title);
+			if (seenTitles.has(norm)) {
+				return {
+					ok: false,
+					status: 400,
+					error: "duplicate classify column title",
+				};
+			}
+			seenTitles.add(norm);
+		}
+		if (effectiveQuestions.length < 1 || effectiveQuestions.length > 40) {
+			return {
+				ok: false,
+				status: 400,
+				error: "classify requires 1–40 questions when ready",
+			};
+		}
+		const validLabels = ASSIGNMENT_ANSWER_CHOICES.letter.slice(
+			0,
+			effectiveOptionBank.length,
+		);
+		for (const [index, question] of effectiveQuestions.entries()) {
+			if (!question.stem.trim() || isEmptyRichText(question.stem)) {
+				return {
+					ok: false,
+					status: 400,
+					error: "stem required when ready",
+					question: index,
+				};
+			}
+			if (!validLabels.includes(question.answer as never)) {
+				return {
+					ok: false,
+					status: 400,
+					error: "answer must be a label inside the option bank",
+					question: index,
+				};
+			}
+			const altsError = validateClassifyAlts(
+				question.answer,
+				question.alts,
+				effectiveOptionBank.length,
+			);
+			if (altsError) {
+				return {
+					ok: false,
+					status: 400,
+					error: altsError,
+					question: index,
+				};
+			}
+		}
+	}
+
+	if (data.status === "ready" && row.status !== "ready") {
+		if (!(data.title ?? row.title).trim()) {
+			return { ok: false, status: 400, error: "title required when ready" };
+		}
+		if (row.skill === "writing") {
+			if (isEmptyRichText(data.prompt ?? row.prompt)) {
+				return { ok: false, status: 400, error: "prompt required when ready" };
+			}
+		} else if (row.skill === "speaking") {
+			if (row.part === "part2") {
+				if (!(data.cueTopic ?? row.cueTopic).trim()) {
+					return { ok: false, status: 400, error: "cue topic required" };
+				}
+			} else if (isEmptyRichText(data.prompt ?? row.prompt)) {
+				return { ok: false, status: 400, error: "prompt required when ready" };
+			}
+		} else if (row.skill === "reading") {
+			if (isEmptyRichText(data.passage ?? row.passage)) {
+				return { ok: false, status: 400, error: "passage required when ready" };
+			}
+		}
+
+		if (isAutoGradableSkill(row.skill)) {
+			if (effectiveQuestions.length < 1) {
+				return {
+					ok: false,
+					status: 400,
+					error: "at least one question required when ready",
+				};
+			}
+			const effectiveImageUrl = (data.imageUrl ?? row.imageUrl).trim();
+			let needsImage = isImageBasedType(row.skill, effectiveType);
+			for (const [index, question] of effectiveQuestions.entries()) {
+				const qType = question.type ?? effectiveType;
+				if (
+					!question.stem.trim() ||
+					(qType === CLASSIFY_TYPE && isEmptyRichText(question.stem))
+				) {
+					return {
+						ok: false,
+						status: 400,
+						error: "stem required when ready",
+						question: index,
+					};
+				}
+				if (!question.answer.trim()) {
+					return {
+						ok: false,
+						status: 400,
+						error: "answer required when ready",
+						question: index,
+					};
+				}
+				if (
+					qType === "gap" &&
+					question.stem.split(new RegExp(CLOZE_MARKER_SOURCE)).length - 1 !== 1
+				) {
+					return {
+						ok: false,
+						status: 400,
+						error: "gap question requires exactly one blank (____)",
+						question: index,
+					};
+				}
+				const kind = answerKindByType[qType] ?? null;
+				if (kind) {
+					if (mcqOptionsIssue(kind, question.opts)) {
+						return {
+							ok: false,
+							status: 400,
+							error: "invalid mcq options",
+							question: index,
+						};
+					}
+					if (
+						!isLibraryClone &&
+						!effectiveAnswerChoices(kind, question.opts).includes(
+							question.answer,
+						)
+					) {
+						return {
+							ok: false,
+							status: 400,
+							error: "invalid answer choice",
+							question: index,
+						};
+					}
+				}
+				if (isImageBasedType(row.skill, qType)) {
+					needsImage = true;
+					if (question.pin == null) {
+						return {
+							ok: false,
+							status: 400,
+							error: "pin required when ready",
+							question: index,
+						};
+					}
+				}
+			}
+			if (needsImage && !effectiveImageUrl) {
+				return {
+					ok: false,
+					status: 400,
+					error: "imageUrl required when ready",
+				};
+			}
+
+			const effectiveWriting =
+				data.writing !== undefined
+					? data.writing
+					: row.writingPart
+						? {
+								part: row.writingPart,
+								type: row.writingType ?? "",
+								prompt: row.writingPrompt ?? "",
+							}
+						: null;
+			if (
+				effectiveWriting != null &&
+				isEmptyRichText(effectiveWriting.prompt)
+			) {
+				return {
+					ok: false,
+					status: 400,
+					error: "writing prompt required when ready",
+				};
+			}
+		}
+	}
+
+	if (!isLibraryClone && effectiveType !== CLASSIFY_TYPE) {
+		const bankError = validatePromptOptionBank({
+			skill: row.skill,
+			effectiveType,
+			effectiveStatus,
+			rowStatus: row.status,
+			effectiveQuestions,
+			effectiveOptionBank,
+			optionBankProvided: data.optionBank !== undefined,
+			questionsProvided: data.questions !== undefined,
+			typeProvided: data.type !== undefined,
+		});
+		if (bankError) return bankError;
+	}
+
 	const updates: Partial<typeof assignmentPrompt.$inferInsert> = {};
 	if (data.title !== undefined) updates.title = data.title;
 	if (data.band !== undefined) updates.band = data.band;
 	if (data.level !== undefined) updates.level = data.level;
 	if (data.source !== undefined) updates.source = data.source;
 	if (data.status !== undefined) updates.status = data.status;
+
+	if (incomingAudioKey !== null) {
+		updates.audioKey = nextAudioKey;
+		updates.audioUrl = "";
+		updates.audioName = nextAudioName;
+	} else if (data.audioFileId === null && (contentChanged || !hadRealAudio)) {
+		updates.audioKey = null;
+		updates.audioUrl = nextAudioUrl;
+		updates.audioName = nextAudioName;
+	} else if (replacingAudioKeyWithUrl) {
+		updates.audioKey = null;
+		updates.audioUrl = nextAudioUrl;
+		if (data.audioName !== undefined) updates.audioName = nextAudioName;
+	}
 
 	if (contentChanged) {
 		if (data.type !== undefined) {
@@ -566,8 +1339,10 @@ export async function updateAssignmentPrompt(
 		if (data.transcript !== undefined) updates.transcript = data.transcript;
 		if (data.cueTopic !== undefined) updates.cueTopic = data.cueTopic;
 		if (data.cuePoints !== undefined) updates.cuePoints = data.cuePoints;
-		if (data.audioName !== undefined) updates.audioName = data.audioName;
-		if (data.audioUrl !== undefined) updates.audioUrl = data.audioUrl;
+		if (incomingAudioKey === null && data.audioFileId !== null) {
+			if (data.audioName !== undefined) updates.audioName = data.audioName;
+			if (data.audioUrl !== undefined) updates.audioUrl = data.audioUrl;
+		}
 		if (data.imageUrl !== undefined) updates.imageUrl = data.imageUrl;
 		if (data.note !== undefined) updates.note = data.note;
 		if (data.questions !== undefined)
@@ -589,8 +1364,91 @@ export async function updateAssignmentPrompt(
 		}
 	}
 
+	if (isStatusOnly && data.status === "ready") {
+		if (row.status !== "ready") {
+			const updated = await db
+				.update(assignmentPrompt)
+				.set({ status: "ready" })
+				.where(
+					and(
+						eq(assignmentPrompt.id, promptId),
+						eq(assignmentPrompt.orgId, orgId),
+					),
+				)
+				.returning({ id: assignmentPrompt.id });
+			if (!updated[0]) {
+				return { ok: false, status: 404, error: "prompt not found" };
+			}
+		}
+		return {
+			ok: true,
+			data:
+				!isLibraryClone && !isDemoPrompt
+					? {
+							id: promptId,
+							patch: { kind: "prompt-status", id: promptId, status: "ready" },
+						}
+					: { id: promptId },
+		};
+	}
+
 	if (Object.keys(updates).length === 0) {
 		return { ok: true, data: { id: promptId } };
+	}
+	if (!isLibraryClone && !isDemoPrompt) {
+		const updated = await db
+			.update(assignmentPrompt)
+			.set(updates)
+			.where(
+				and(
+					eq(assignmentPrompt.id, promptId),
+					eq(assignmentPrompt.orgId, orgId),
+				),
+			)
+			.returning({
+				id: assignmentPrompt.id,
+				task: assignmentPrompt.task,
+				genre: assignmentPrompt.genre,
+				skill: assignmentPrompt.skill,
+				part: assignmentPrompt.part,
+				type: assignmentPrompt.type,
+				title: assignmentPrompt.title,
+				band: assignmentPrompt.band,
+				level: assignmentPrompt.level,
+				source: assignmentPrompt.source,
+				prompt: assignmentPrompt.prompt,
+				intro: assignmentPrompt.intro,
+				passage: assignmentPrompt.passage,
+				transcript: assignmentPrompt.transcript,
+				cueTopic: assignmentPrompt.cueTopic,
+				cuePoints: assignmentPrompt.cuePoints,
+				audioName: assignmentPrompt.audioName,
+				audioUrl: assignmentPrompt.audioUrl,
+				audioKey: assignmentPrompt.audioKey,
+				imageUrl: assignmentPrompt.imageUrl,
+				questions: assignmentPrompt.questions,
+				optionBank: assignmentPrompt.optionBank,
+				wordBank: assignmentPrompt.wordBank,
+				note: assignmentPrompt.note,
+				status: assignmentPrompt.status,
+				writingPart: assignmentPrompt.writingPart,
+				writingType: assignmentPrompt.writingType,
+				writingPrompt: assignmentPrompt.writingPrompt,
+				createdAt: assignmentPrompt.createdAt,
+			});
+		if (!updated[0]) {
+			return { ok: false, status: 404, error: "prompt not found" };
+		}
+		if (currentAudioKey && nextAudioKey !== currentAudioKey) {
+			scheduleUnreferencedAudioCleanup(db, currentAudioKey, deps);
+		}
+		return {
+			ok: true,
+			data: {
+				id: promptId,
+				patch: { kind: "prompt", prompt: mapPromptRow(updated[0]) },
+			},
+		};
 	}
 	const updated = await db
 		.update(assignmentPrompt)
@@ -601,6 +1459,9 @@ export async function updateAssignmentPrompt(
 		.returning({ id: assignmentPrompt.id });
 	if (!updated[0]) {
 		return { ok: false, status: 404, error: "prompt not found" };
+	}
+	if (currentAudioKey && nextAudioKey !== currentAudioKey) {
+		scheduleUnreferencedAudioCleanup(db, currentAudioKey, deps);
 	}
 	return { ok: true, data: { id: promptId } };
 }
@@ -616,7 +1477,8 @@ export async function deleteAssignmentPrompt(
 	db: Db,
 	orgId: string,
 	promptId: string,
-): Promise<AssignmentServiceResult<{ id: string }>> {
+	deps?: AssignmentPromptMediaDeps,
+): Promise<AssignmentServiceResult<CreatedResponse>> {
 	const deleted = await db
 		.delete(assignmentPrompt)
 		.where(
@@ -631,10 +1493,22 @@ export async function deleteAssignmentPrompt(
 				sql`NOT EXISTS (SELECT 1 FROM ${studyPackItem} WHERE ${studyPackItem.sourceKind} = 'org_prompt' AND ${studyPackItem.sourceId} = ${assignmentPrompt.id})`,
 			),
 		)
-		.returning({ id: assignmentPrompt.id });
+		.returning({
+			id: assignmentPrompt.id,
+			audioKey: assignmentPrompt.audioKey,
+		});
 
 	if (deleted[0]) {
-		return { ok: true, data: { id: deleted[0].id } };
+		if (deleted[0].audioKey) {
+			scheduleUnreferencedAudioCleanup(db, deleted[0].audioKey, deps);
+		}
+		return {
+			ok: true,
+			data: {
+				id: deleted[0].id,
+				patch: { kind: "prompt-deleted", id: deleted[0].id },
+			},
+		};
 	}
 
 	const [existing] = await db
@@ -719,7 +1593,7 @@ export async function listAssignmentPrompts(
 }> {
 	const conditions: SQL[] = [
 		eq(assignmentPrompt.orgId, orgId),
-		isNull(assignmentPrompt.libraryRef),
+		sql`likely(${assignmentPrompt.libraryRef} IS NULL)`,
 		notLike(assignmentPrompt.id, "demo-prompt:%"),
 	];
 	if (opts.skill) conditions.push(eq(assignmentPrompt.skill, opts.skill));
@@ -761,6 +1635,7 @@ export async function listAssignmentPrompts(
 				writingPart: assignmentPrompt.writingPart,
 				audioName: assignmentPrompt.audioName,
 				audioUrl: assignmentPrompt.audioUrl,
+				audioKey: assignmentPrompt.audioKey,
 				imageUrl: assignmentPrompt.imageUrl,
 				createdAt: assignmentPrompt.createdAt,
 			})
@@ -784,7 +1659,7 @@ export async function listAssignmentPrompts(
 		status: row.status,
 		questionCount: parseQuestions(row.questions, row.id).length,
 		hasWritingSection: Boolean(row.writingPart),
-		hasAudio: Boolean(row.audioName.trim() || row.audioUrl.trim()),
+		hasAudio: Boolean(row.audioKey?.trim() || row.audioUrl.trim()),
 		hasImage: Boolean(row.imageUrl.trim()),
 		createdAt: row.createdAt.toISOString(),
 	}));
@@ -949,7 +1824,7 @@ export async function updateAssignmentTest(
 	orgId: string,
 	testId: string,
 	data: AssignmentTestUpdate,
-): Promise<AssignmentServiceResult<{ id: string }>> {
+): Promise<AssignmentServiceResult<CreatedResponse>> {
 	const [row] = await db
 		.select({ skill: assignmentTest.skill })
 		.from(assignmentTest)
@@ -977,11 +1852,38 @@ export async function updateAssignmentTest(
 		.update(assignmentTest)
 		.set(updates)
 		.where(and(eq(assignmentTest.id, testId), eq(assignmentTest.orgId, orgId)))
-		.returning({ id: assignmentTest.id });
+		.returning({
+			id: assignmentTest.id,
+			title: assignmentTest.title,
+			description: assignmentTest.description,
+			timeLimitSeconds: assignmentTest.timeLimitSeconds,
+			collection: assignmentTest.collection,
+			testGroup: assignmentTest.testGroup,
+			status: assignmentTest.status,
+		});
 	if (!updated[0]) {
 		return { ok: false, status: 404, error: "test not found" };
 	}
-	return { ok: true, data: { id: testId } };
+	if (testId.startsWith("demo-test:")) {
+		return { ok: true, data: { id: testId } };
+	}
+	const rowMeta = updated[0];
+	return {
+		ok: true,
+		data: {
+			id: testId,
+			patch: {
+				kind: "test-meta",
+				id: rowMeta.id,
+				title: rowMeta.title,
+				description: rowMeta.description ?? null,
+				timeLimitSeconds: rowMeta.timeLimitSeconds ?? null,
+				collection: rowMeta.collection ?? null,
+				testGroup: rowMeta.testGroup ?? null,
+				status: rowMeta.status,
+			},
+		},
+	};
 }
 
 export async function setAssignmentTestParts(

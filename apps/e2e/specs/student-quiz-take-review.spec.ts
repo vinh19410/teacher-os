@@ -583,6 +583,10 @@ test.describe("Student quiz take & review", () => {
 			list.locator("li").nth(0).locator("[data-verdict]"),
 		).toHaveText("B");
 		await expect(list.locator("li").nth(0)).toContainText("Đáp án: B");
+		// Học viên thấy câu hỏi ngay cạnh đáp án mình đã chọn.
+		await expect(
+			list.locator("li").nth(0).getByTestId("attempt-item-question"),
+		).toHaveText("Theo đoạn văn, An làm gì vào mỗi buổi sáng?");
 		await expect(
 			list.locator("li").nth(1).locator("[data-verdict='wrong']"),
 		).toHaveText("A");
@@ -1148,10 +1152,17 @@ test.describe("Student quiz take & review", () => {
 		await resume.getByRole("button", { name: "Tiếp tục" }).click();
 		await expect(textarea).toHaveValue(draft);
 
-		// SPA-return (RT red-team G): Thoát về overview rồi vào lại đề trong
-		// cửa sổ staleTime 60s — query bị invalidate sau dispose nên loader
-		// đọc essay MỚI từ server, vẫn hiện resume dialog và giữ nguyên bài.
-		await page.getByRole("link", { name: "Thoát" }).click();
+		// SPA-return (RT red-team G): thoát về danh sách bài tập của lớp rồi vào
+		// lại đề trong cửa sổ staleTime 60s — query bị invalidate sau dispose nên
+		// loader đọc essay MỚI từ server, vẫn hiện resume dialog và giữ nguyên bài.
+		// Đang làm dở nên nút thoát đi qua hộp xác nhận.
+		await page.getByRole("button", { name: "Danh sách bài tập" }).click();
+		await page
+			.getByRole("alertdialog", { name: "Rời khỏi bài làm?" })
+			.getByRole("button", { name: "Thoát" })
+			.click();
+		// Bài lẻ (ngoài Self Study Plan) không nằm trong tab của lớp.
+		await page.getByRole("link", { name: "Xem tất cả bài tập" }).click();
 		await page.getByRole("link", { name: `Làm bài: ${titleWriting}` }).click();
 		const resumeAgain = page.getByRole("alertdialog", {
 			name: "Tiếp tục bài làm",
@@ -1246,10 +1257,10 @@ test.describe("Student quiz take & review", () => {
 		).toBeChecked();
 	});
 
-	// #305 — Speaking: đề đúng theo part (không hiện khung hướng dẫn làm bài), kéo-thả file bài nói,
-	// từ chối file sai định dạng, file còn sau reload, thay file, nộp và
-	// nghe lại trên summary.
-	test("speaking paper: drag-and-drop upload, survives reload, replace, submit and play back on summary", async ({
+	// #305 + multi-upload: đề đúng theo part (không hiện khung hướng dẫn làm bài), kéo-thả file bài nói,
+	// từ chối file sai định dạng, file còn sau reload, thêm file thứ 2, nộp và
+	// nghe lại cả 2 file trên summary.
+	test("speaking paper: drag-and-drop upload, survives reload, add more, submit and play back on summary", async ({
 		page,
 	}) => {
 		page.on("dialog", (dialog) => void dialog.accept());
@@ -1273,7 +1284,7 @@ test.describe("Student quiz take & review", () => {
 			"Chưa tải file bài nói",
 		);
 
-		// Kéo-thả file thật → tải lên → player + Xoá, nút Nộp mở.
+		// Kéo-thả file thật → tải lên → player + Xoá + dropzone compact Thêm file, nút Nộp mở.
 		await dropMediaFile(
 			page,
 			"speaking-sample.mp3",
@@ -1283,12 +1294,19 @@ test.describe("Student quiz take & review", () => {
 		await expect(page.getByTestId("speaking-media-name")).toHaveText(
 			"speaking-sample.mp3",
 		);
+		await expect(page.getByTestId("speaking-file-counter")).toContainText(
+			"1/10 file",
+		);
+		await expect(page.getByTestId("navigator-progress")).toContainText(
+			"Đã tải file bài nói (1/10)",
+		);
+		await expect(page.getByTestId("media-dropzone-input")).toHaveCount(1);
 		await expect(page.getByRole("button", { name: "Xoá" })).toBeVisible();
 		await expect(page.getByLabel("Bản ghi bài nói")).toBeAttached();
 		await expect(submitButton).toBeEnabled();
 
-		// "Thay file" bằng PDF → bị từ chối ở client, file cũ còn nguyên.
-		await page.getByTestId("speaking-replace-input").setInputFiles({
+		// Chọn thêm PDF qua dropzone → bị từ chối ở client, file 1 còn nguyên.
+		await page.getByTestId("media-dropzone-input").setInputFiles({
 			name: "bai-lam.pdf",
 			mimeType: "application/pdf",
 			buffer: Buffer.from("%PDF-1.4 not audio"),
@@ -1306,32 +1324,54 @@ test.describe("Student quiz take & review", () => {
 		await page.getByRole("button", { name: "Nghe lại bài nói" }).click();
 		await expect(page.locator('audio[src^="blob:"]')).toBeAttached();
 
-		// Thay file hợp lệ: tên mới thay tên cũ.
-		await page.getByTestId("speaking-replace-input").setInputFiles({
+		// Thêm file thứ 2 qua dropzone compact: giữ nguyên thứ tự #1 speaking-sample.mp3, #2 answer-v2.mp3.
+		await page.getByTestId("media-dropzone-input").setInputFiles({
 			name: "answer-v2.mp3",
 			mimeType: "audio/mpeg",
 			buffer: SPEAKING_SAMPLE,
 		});
-		await expect(page.getByTestId("speaking-media-name")).toHaveText(
-			"answer-v2.mp3",
+		const takeItems = page.getByTestId("speaking-media-item");
+		await expect(takeItems).toHaveCount(2);
+		await expect(takeItems.nth(0)).toHaveAttribute("data-index", "1");
+		await expect(
+			takeItems.nth(0).getByTestId("speaking-media-name"),
+		).toHaveText("speaking-sample.mp3");
+		await expect(takeItems.nth(1)).toHaveAttribute("data-index", "2");
+		await expect(
+			takeItems.nth(1).getByTestId("speaking-media-name"),
+		).toHaveText("answer-v2.mp3");
+		await expect(page.getByTestId("speaking-file-counter")).toContainText(
+			"2/10 file",
+		);
+		await expect(page.getByTestId("navigator-progress")).toContainText(
+			"Đã tải file bài nói (2/10)",
 		);
 
-		// Nộp → xác nhận dialog → summary hiện bài nói, nghe lại được, không có score card.
+		// Nộp → xác nhận dialog → summary hiện cả 2 file, nghe lại được từng dòng, không có score card.
 		await confirmCompleteSubmit(page);
 		await expect(
 			page.getByRole("heading", { name: "Bài nói của bạn" }),
 		).toBeVisible();
-		await expect(page.getByTestId("speaking-media-name")).toHaveText(
+		await expect(
+			page.getByTestId("attempt-speaking-summary-meta"),
+		).toContainText("2 file · Tổng");
+		const summaryItems = page.getByTestId("attempt-speaking-media-item");
+		await expect(summaryItems).toHaveCount(2);
+		await expect(page.getByTestId("speaking-media-name")).toHaveText([
+			"speaking-sample.mp3",
 			"answer-v2.mp3",
-		);
+		]);
 		await expect(
 			page.getByText("Giáo viên sẽ chấm bài nói của bạn."),
 		).toBeVisible();
 		await expect(
 			page.getByRole("link", { name: "Xem chi tiết bài làm" }),
 		).toHaveCount(0);
-		await page.getByRole("button", { name: "Nghe lại bài nói" }).click();
-		await expect(page.locator('audio[src^="blob:"]')).toBeAttached();
+		for (let i = 0; i < 2; i += 1) {
+			const row = summaryItems.nth(i);
+			await row.getByRole("button", { name: /Nghe lại bài nói/ }).click();
+			await expect(row.locator('audio[src^="blob:"]')).toBeAttached();
+		}
 	});
 
 	test("speaking paper: removing the file disables submit again", async ({
@@ -1377,7 +1417,8 @@ test.describe("Student quiz take & review", () => {
 			release = resolve;
 		});
 		await page.route("**/api/student/attempts/*/media", async (route) => {
-			if (route.request().method() !== "PUT") return route.continue();
+			const method = route.request().method();
+			if (method !== "POST" && method !== "PUT") return route.continue();
 			await held;
 			await route.continue().catch(() => undefined);
 		});
@@ -1392,8 +1433,8 @@ test.describe("Student quiz take & review", () => {
 		const submitButton = page.getByRole("button", { name: "Nộp bài" });
 		await expect(submitButton).toBeDisabled();
 
-		// "Thoát" trong lúc đang tải → hỏi xác nhận; Ở lại thì vẫn ở take screen.
-		await page.getByRole("link", { name: "Thoát" }).click();
+		// Thoát trong lúc đang tải → hỏi xác nhận; Ở lại thì vẫn ở take screen.
+		await page.getByRole("link", { name: "Danh sách bài tập" }).click();
 		const leave = page.getByRole("alertdialog", {
 			name: "Đang tải file bài nói",
 		});
@@ -1471,7 +1512,7 @@ test.describe("Student quiz take & review", () => {
 		const heldQuiz = new Promise<void>((resolve) => {
 			releaseQuiz = resolve;
 		});
-		await page.route("**/api/student/assignments/*/quiz", async (route) => {
+		await page.route("**/api/student/assignments/*/quiz*", async (route) => {
 			if (route.request().method() !== "GET") return route.continue();
 			await heldQuiz;
 			await route.continue().catch(() => undefined);
@@ -1535,7 +1576,7 @@ test.describe("Student quiz take & review", () => {
 				.catch(() => undefined);
 			releaseQuiz();
 			await page
-				.unroute("**/api/student/assignments/*/quiz")
+				.unroute("**/api/student/assignments/*/quiz*")
 				.catch(() => undefined);
 		}
 
@@ -1555,7 +1596,7 @@ test.describe("Student quiz take & review", () => {
 		const heldLate = new Promise<void>((resolve) => {
 			releaseLate = resolve;
 		});
-		await page.route("**/api/student/assignments/*/quiz", async (route) => {
+		await page.route("**/api/student/assignments/*/quiz*", async (route) => {
 			if (route.request().method() !== "GET") return route.continue();
 			await heldLate;
 			await route.continue().catch(() => undefined);
@@ -1575,12 +1616,12 @@ test.describe("Student quiz take & review", () => {
 			).toBeVisible();
 
 			const lateSettled = page
-				.waitForResponse("**/api/student/assignments/*/quiz", {
+				.waitForResponse("**/api/student/assignments/*/quiz*", {
 					timeout: 5_000,
 				})
 				.catch(() => null);
 			releaseLate();
-			await page.unroute("**/api/student/assignments/*/quiz");
+			await page.unroute("**/api/student/assignments/*/quiz*");
 			await lateSettled;
 			await expect(page).toHaveURL(new RegExp(`^${STUDENT_BASE_URL}/?$`));
 			await expect(
@@ -1588,7 +1629,7 @@ test.describe("Student quiz take & review", () => {
 			).toBeVisible();
 		} finally {
 			releaseLate();
-			await page.unroute("**/api/student/assignments/*/quiz").catch(() => {});
+			await page.unroute("**/api/student/assignments/*/quiz*").catch(() => {});
 		}
 	});
 });

@@ -19,9 +19,9 @@
  *   `MAX_FALLBACK_AGE_MS` without hitting `/api/auth/get-session`.
  */
 
-export const SESSION_CACHE_TTL_MS = 15_000;
+export const SESSION_CACHE_TTL_MS = 60_000;
 export const SESSION_FALLBACK_CACHE_TTL_MS = 5_000;
-export const MAX_FALLBACK_AGE_MS = 90_000;
+export const MAX_FALLBACK_AGE_MS = 180_000;
 export const MAX_CONSECUTIVE_FALLBACKS = 3;
 export const SESSION_REQUEST_TIMEOUT_MS = 5_000;
 export const DEFAULT_COLD_RETRY_DELAYS_MS = [250, 600] as const;

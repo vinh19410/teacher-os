@@ -12,9 +12,9 @@ import {
 import { addDaysISO, vietnamTodayISO } from "@teacher-os/api/vietnam-date";
 import type { Mailer, MailInput } from "@teacher-os/auth/mail/mailer";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { describe, expect, test } from "vitest";
 import { buildApp, type Db } from "./app";
 import {
@@ -40,7 +40,7 @@ function nextDowISO(fromISO: string, utcDay: number): string {
 async function setupStatusTestApp() {
 	const client = createClient({ url: "file::memory:" });
 	const libsql = drizzle(client, { schema });
-	await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 	const baseDb = libsql as unknown as Db;
 
 	// Optional hook to deterministically inject TOCTOU races right before a DB op.

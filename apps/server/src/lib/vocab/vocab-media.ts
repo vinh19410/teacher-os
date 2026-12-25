@@ -1,12 +1,28 @@
 import { LIBRARY_AUDIO_MAX_BYTES } from "@teacher-os/api/contracts";
+import { matchesLibraryAudioMagic } from "@teacher-os/api/lib/media-magic";
 import { normalizeMediaType } from "@teacher-os/api/lib/quiz-media";
+import {
+	isVieneuAudioKey,
+	normalizeVieneuVoiceSlug,
+	sanitizeVocabSpeechText,
+} from "@teacher-os/api/lib/vieneu-vocab-audio";
 import {
 	matchesVocabImageMagic,
 	normalizeVocabImageMimeType,
 	VOCAB_IMAGE_MAX_BYTES,
 } from "@teacher-os/api/lib/vocab-media";
-import { vocabWord } from "@teacher-os/db/schema/index";
-import { inArray } from "drizzle-orm";
+import { vocabDeck, vocabWord } from "@teacher-os/db/schema/index";
+import {
+	and,
+	asc,
+	desc,
+	eq,
+	inArray,
+	isNotNull,
+	ne,
+	notInArray,
+	sql,
+} from "drizzle-orm";
 import type { Db } from "../../app";
 import { parseByteRange } from "../byte-range";
 import { mediaObjectResponse } from "../media-response";
@@ -65,17 +81,14 @@ const AUDIO_EXT_BY_MIME: Readonly<Record<string, string>> = {
 	"audio/flac": "flac",
 };
 
-const BANNED_AUDIO_FTYP_IMAGE_BRANDS: Readonly<Record<string, true>> = {
-	heic: true,
-	heix: true,
-	hevc: true,
-	hevx: true,
-	mif1: true,
-	msf1: true,
-	avif: true,
-	avis: true,
-	"jp2 ": true,
-};
+const LIBRARY_AUDIO_MAGIC_CANDIDATES = [
+	"audio/mpeg",
+	"audio/wav",
+	"audio/ogg",
+	"audio/mp4",
+	"audio/webm",
+	"audio/aac",
+] as const;
 
 export function normalizeLibraryAudioMime(raw: string): string {
 	const normalized = normalizeMediaType(raw);
@@ -91,86 +104,21 @@ export function resolveAudioFileExtension(
 }
 
 /**
- * Kiểm tra chữ ký nhị phân (magic bytes) cho audio thư viện/từ vựng:
- * MP3 (ID3 hoặc MPEG frame sync), WAV (RIFF....WAVE), OGG (OggS),
- * M4A/MP4 (ftyp ở offset 4), WebM/MKV (EBML), FLAC (fLaC), AAC (ADTS).
- * Từ chối payload HTML/JSON/text lỗi từ CDN dù Content-Type giả mạo audio/*.
+ * Kiểm tra chữ ký nhị phân (magic bytes) chặt bằng `matchesLibraryAudioMagic`
+ * (chặn giả mạo 2-byte `0xFF 0xE*`, HTML/JSON/PNG/HEIC) + signature FLAC `fLaC`.
  */
-export function detectAllowedLibraryAudioMime(head: Uint8Array): string | null {
-	if (head.length < 2) return null;
-
-	// MP3 ID3v2 ("ID3")
-	if (
-		head.length >= 3 &&
-		head[0] === 0x49 &&
-		head[1] === 0x44 &&
-		head[2] === 0x33
-	) {
-		return "audio/mpeg";
-	}
-
-	// WAV ("RIFF....WAVE")
-	if (
-		head.length >= 12 &&
-		head[0] === 0x52 &&
-		head[1] === 0x49 &&
-		head[2] === 0x46 &&
-		head[3] === 0x46 &&
-		head[8] === 0x57 &&
-		head[9] === 0x41 &&
-		head[10] === 0x56 &&
-		head[11] === 0x45
-	) {
-		return "audio/wav";
-	}
-
-	// OGG ("OggS")
-	if (
-		head.length >= 4 &&
-		head[0] === 0x4f &&
-		head[1] === 0x67 &&
-		head[2] === 0x67 &&
-		head[3] === 0x53
-	) {
-		return "audio/ogg";
-	}
-
-	// M4A / MP4 ("....ftyp")
-	if (
-		head.length >= 8 &&
-		head[4] === 0x66 &&
-		head[5] === 0x74 &&
-		head[6] === 0x79 &&
-		head[7] === 0x70
-	) {
-		if (head.length >= 12) {
-			const brand = String.fromCharCode(
-				head[8] ?? 0,
-				head[9] ?? 0,
-				head[10] ?? 0,
-				head[11] ?? 0,
-			);
-			if (Object.hasOwn(BANNED_AUDIO_FTYP_IMAGE_BRANDS, brand)) {
-				return null;
-			}
+export function detectAllowedLibraryAudioMime(
+	head: Uint8Array,
+	totalSize?: number,
+): string | null {
+	if (head.length < 4) return null;
+	for (const candidate of LIBRARY_AUDIO_MAGIC_CANDIDATES) {
+		if (matchesLibraryAudioMagic(candidate, head, totalSize)) {
+			return candidate;
 		}
-		return "audio/mp4";
 	}
-
-	// WebM / Matroska (EBML header 0x1A 0x45 0xDF 0xA3)
-	if (
-		head.length >= 4 &&
-		head[0] === 0x1a &&
-		head[1] === 0x45 &&
-		head[2] === 0xdf &&
-		head[3] === 0xa3
-	) {
-		return "audio/webm";
-	}
-
 	// FLAC ("fLaC")
 	if (
-		head.length >= 4 &&
 		head[0] === 0x66 &&
 		head[1] === 0x4c &&
 		head[2] === 0x61 &&
@@ -178,15 +126,6 @@ export function detectAllowedLibraryAudioMime(head: Uint8Array): string | null {
 	) {
 		return "audio/flac";
 	}
-
-	// MPEG / ADTS frame sync: 0xFF và 3 bit cao của byte kế bằng 111
-	if (head[0] === 0xff && ((head[1] ?? 0) & 0xe0) === 0xe0) {
-		if (((head[1] ?? 0) & 0xf6) === 0xf0) {
-			return "audio/aac";
-		}
-		return "audio/mpeg";
-	}
-
 	return null;
 }
 
@@ -415,9 +354,11 @@ export async function proxyAllowedLibraryMedia(opts: {
 		const headBytes = new Uint8Array(
 			buffer.slice(0, Math.min(64, buffer.byteLength)),
 		);
-
 		if (opts.kind === "audio") {
-			const detectedAudioMime = detectAllowedLibraryAudioMime(headBytes);
+			const detectedAudioMime = detectAllowedLibraryAudioMime(
+				headBytes,
+				buffer.byteLength,
+			);
 			if (!detectedAudioMime) {
 				return notFound();
 			}
@@ -742,4 +683,81 @@ export async function deleteUnreferencedVocabMediaKeys(
 	} catch {
 		// Best-effort post-commit R2 cleanup; never reject committed deck/word mutations.
 	}
+}
+
+/**
+ * Tìm `audioKey` VieNeu cùng `orgId` và cùng `voiceSlug` cho văn bản đã sanitize
+ * để tái sử dụng không tốn token. Chỉ chọn key khớp `isVieneuAudioKey(k, voiceSlug)`
+ * và xác minh tồn tại trên R2 qua `store.head` (nếu có) để tránh TOCTOU sau GC.
+ */
+export async function findReusableOrgVieneuAudioKey(
+	db: Db,
+	store: MediaStore,
+	params: {
+		orgId: string;
+		voiceSlug: string;
+		spokenText: string;
+		excludeWordId?: string;
+		excludeWordIds?: readonly string[];
+	},
+): Promise<string | null> {
+	const spokenLower = params.spokenText.trim().toLocaleLowerCase("en");
+	if (!spokenLower) return null;
+
+	const normalizedSlug = normalizeVieneuVoiceSlug(params.voiceSlug);
+	const orgPrefix = `vocab/${params.orgId}/`;
+	const voiceMarker = `/vieneu-${normalizedSlug}-`;
+	// Dùng instr(...) thay vì LIKE: Cloudflare D1 siết trần
+	// SQLITE_MAX_LIKE_PATTERN_LENGTH = 50 bytes (orgId UUID 36 ký tự làm pattern
+	// dài >= 61 bytes gây lỗi 500 LIKE pattern too complex), đồng thời khớp literal %/_.
+	const conditions = [
+		eq(vocabDeck.orgId, params.orgId),
+		isNotNull(vocabWord.audioKey),
+		sql`instr(${vocabWord.audioKey}, ${orgPrefix}) = 1`,
+		sql`instr(lower(${vocabWord.audioKey}), ${voiceMarker}) > 0`,
+	];
+	const excludedIds = [
+		...new Set(
+			[
+				...(params.excludeWordId ? [params.excludeWordId] : []),
+				...(params.excludeWordIds ?? []),
+			].filter((id) => id.trim().length > 0),
+		),
+	];
+	if (excludedIds.length === 1 && excludedIds[0]) {
+		conditions.push(ne(vocabWord.id, excludedIds[0]));
+	} else if (excludedIds.length > 1) {
+		conditions.push(notInArray(vocabWord.id, excludedIds));
+	}
+
+	const candidates = await db
+		.select({
+			word: vocabWord.word,
+			audioKey: vocabWord.audioKey,
+		})
+		.from(vocabWord)
+		.innerJoin(vocabDeck, eq(vocabWord.deckId, vocabDeck.id))
+		.where(and(...conditions))
+		.orderBy(desc(vocabWord.updatedAt), asc(vocabWord.id));
+
+	const checkedKeys = new Set<string>();
+	for (const row of candidates) {
+		const candidateKey = row.audioKey?.trim() ?? "";
+		if (!candidateKey || checkedKeys.has(candidateKey)) continue;
+		if (!isVieneuAudioKey(candidateKey, normalizedSlug)) continue;
+		if (
+			sanitizeVocabSpeechText(row.word).toLocaleLowerCase("en") !== spokenLower
+		) {
+			continue;
+		}
+		checkedKeys.add(candidateKey);
+		if (store.head) {
+			const meta = await store.head(candidateKey).catch(() => null);
+			if (!meta || meta.size <= 0) {
+				continue;
+			}
+		}
+		return candidateKey;
+	}
+	return null;
 }

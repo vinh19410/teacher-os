@@ -51,6 +51,10 @@ import {
 	startKernelServer,
 	studentRow,
 } from "@/test/kernel-harness";
+import {
+	generateAudioErrorMessage,
+	VocabDeckEditorDialog,
+} from "./vocab-deck-editor";
 import { VocabDeckList } from "./vocab-deck-list";
 
 describe("Teacher Vocab Hub, Suggestions & Progress (#363)", () => {
@@ -2899,5 +2903,576 @@ describe("Teacher Vocab Hub, Suggestions & Progress (#363)", () => {
 			expect(screen.queryByTestId("vocab-bulk-delete-modal")).toBeNull();
 		});
 		expect(server.snapshot.vocabDecks).toHaveLength(0);
+	});
+
+	it("generates single, regenerated, and bulk VieNeu audio with progress, stop, 409 reconciliation, cross-lock, non-English guard, and silent background polling", async () => {
+		const toastSuccessSpy = vi.spyOn(toast, "success");
+		const toastInfoSpy = vi.spyOn(toast, "info");
+		const toastWarningSpy = vi.spyOn(toast, "warning");
+		const toastErrorSpy = vi.spyOn(toast, "error");
+
+		// Verify all 7 R2 error messages + 404 + fallback
+		expect(
+			generateAudioErrorMessage(503, VOCAB_ERROR_CODES.AUDIO_GEN_DISABLED),
+		).toBe("Tính năng tạo audio AI chưa được cấu hình trên máy chủ.");
+		expect(
+			generateAudioErrorMessage(
+				429,
+				VOCAB_ERROR_CODES.AUDIO_GEN_QUOTA_EXCEEDED,
+			),
+		).toBe(
+			"Tài khoản VieNeu đã hết hạn mức token tạo audio AI. Vui lòng nạp thêm hoặc tải file tay.",
+		);
+		expect(
+			generateAudioErrorMessage(429, VOCAB_ERROR_CODES.AUDIO_GEN_RATE_LIMITED),
+		).toBe("Dịch vụ tạo audio AI đang bận, vui lòng thử lại sau ít giây.");
+		expect(
+			generateAudioErrorMessage(422, VOCAB_ERROR_CODES.AUDIO_GEN_INVALID_INPUT),
+		).toBe("Từ vựng này không có nội dung đọc hợp lệ để tạo audio AI.");
+		expect(
+			generateAudioErrorMessage(504, VOCAB_ERROR_CODES.AUDIO_GEN_TIMEOUT),
+		).toBe("Quá thời gian chờ tạo audio AI, vui lòng thử lại.");
+		expect(
+			generateAudioErrorMessage(404, VOCAB_ERROR_CODES.WORD_NOT_FOUND),
+		).toBe("Không tìm thấy từ vựng. Vui lòng tải lại danh sách.");
+		expect(
+			generateAudioErrorMessage(502, VOCAB_ERROR_CODES.AUDIO_GEN_FAILED),
+		).toBe(
+			"Không tạo được audio phát âm AI. Bạn có thể thử lại hoặc tải file tay.",
+		);
+		expect(generateAudioErrorMessage(500)).toBe(
+			"Không tạo được audio phát âm AI.",
+		);
+
+		let deckWords: VocabTeacherWord[] = [
+			{
+				id: "w-1",
+				deckId: "deck-audio-1",
+				word: "resilient",
+				entryType: "word",
+				ipa: null,
+				pos: "adj.",
+				translation: "kiên cường",
+				example: null,
+				audioKey: null,
+				audioUrl: null,
+				imageKey: null,
+				imageUrl: null,
+				synonyms: [],
+				sortOrder: 0,
+			},
+			{
+				id: "w-2",
+				deckId: "deck-audio-1",
+				word: "sustain",
+				entryType: "word",
+				ipa: null,
+				pos: "v.",
+				translation: "duy trì",
+				example: null,
+				audioKey: null,
+				audioUrl: null,
+				imageKey: null,
+				imageUrl: null,
+				synonyms: [],
+				sortOrder: 1,
+			},
+			{
+				id: "w-3",
+				deckId: "deck-audio-1",
+				word: "habitat",
+				entryType: "word",
+				ipa: null,
+				pos: "n.",
+				translation: "môi trường sống",
+				example: null,
+				audioKey: null,
+				audioUrl: null,
+				imageKey: null,
+				imageUrl: null,
+				synonyms: [],
+				sortOrder: 2,
+			},
+			{
+				id: "w-4",
+				deckId: "deck-audio-1",
+				word: "preserve",
+				entryType: "word",
+				ipa: null,
+				pos: "v.",
+				translation: "bảo tồn",
+				example: null,
+				audioKey: "vocab/org-1/w-4/vieneu-michael-old.mp3",
+				audioUrl: null,
+				imageKey: null,
+				imageUrl: null,
+				synonyms: [],
+				sortOrder: 3,
+			},
+		];
+
+		let scenario:
+			| "normal"
+			| "single-409-with-key"
+			| "hold-w2"
+			| "bulk-409-mixed"
+			| "bulk-503"
+			| "bulk-quota"
+			| "bulk-rate-limit-twice"
+			| "bulk-rate-limit-reset-by-409"
+			| "bulk-soft-errors" = "normal";
+		let audioCalls: Array<{ wordId: string; force: boolean }> = [];
+		let pendingHoldResolve:
+			| ((val: { status: number; body: Record<string, unknown> }) => void)
+			| undefined;
+		let rateLimitSeq = 0;
+
+		startKernelServer(
+			snapshotFixture({
+				vocabDecks: [
+					{
+						id: "deck-audio-1",
+						classId: null,
+						title: "English Audio Deck",
+						lang: "en",
+						wordCount: 4,
+						createdAt: "2026-12-22T00:00:00.000Z",
+						sourceLibraryDeckId: null,
+					},
+					{
+						id: "deck-ja-1",
+						classId: null,
+						title: "Japanese Deck",
+						lang: "ja",
+						wordCount: 1,
+						createdAt: "2026-12-22T00:00:00.000Z",
+						sourceLibraryDeckId: null,
+					},
+				],
+			}),
+			async (req) => {
+				if (
+					req.method === "GET" &&
+					req.path === "/api/kernel/vocab/decks/deck-audio-1/words"
+				) {
+					return { status: 200, body: { words: deckWords } };
+				}
+				if (
+					req.method === "GET" &&
+					req.path === "/api/kernel/vocab/decks/deck-ja-1/words"
+				) {
+					return {
+						status: 200,
+						body: {
+							words: [
+								{
+									id: "w-ja-1",
+									deckId: "deck-ja-1",
+									word: "こんにちは",
+									entryType: "word",
+									ipa: null,
+									pos: null,
+									translation: "xin chào",
+									example: null,
+									audioKey: null,
+									audioUrl: null,
+									imageKey: null,
+									imageUrl: null,
+									synonyms: [],
+									sortOrder: 0,
+								},
+							],
+						},
+					};
+				}
+				const genMatch =
+					/^\/api\/kernel\/vocab\/words\/([^/]+)\/audio\/generate$/.exec(
+						req.path,
+					);
+				if (req.method === "POST" && genMatch?.[1]) {
+					const wordId = genMatch[1];
+					const body = (req.body ?? {}) as { force?: boolean };
+					audioCalls.push({ wordId, force: Boolean(body.force) });
+					if (scenario === "single-409-with-key") {
+						return {
+							status: 409,
+							body: {
+								error: "audio already exists",
+								code: VOCAB_ERROR_CODES.AUDIO_ALREADY_EXISTS,
+								audioKey: `vocab/org-1/${wordId}/vieneu-michael-existing.mp3`,
+								audioUrl: null,
+							},
+						};
+					}
+					if (scenario === "hold-w2" && wordId === "w-2") {
+						return await new Promise((resolve) => {
+							pendingHoldResolve = resolve;
+						});
+					}
+					if (scenario === "bulk-409-mixed" && wordId === "w-1") {
+						return {
+							status: 409,
+							body: {
+								error: "audio already exists",
+								code: VOCAB_ERROR_CODES.AUDIO_ALREADY_EXISTS,
+								audioKey: "vocab/org-1/w-1/vieneu-michael-existing.mp3",
+								audioUrl: null,
+							},
+						};
+					}
+					if (scenario === "bulk-503") {
+						return {
+							status: 503,
+							body: {
+								error: "disabled",
+								code: VOCAB_ERROR_CODES.AUDIO_GEN_DISABLED,
+							},
+						};
+					}
+					if (scenario === "bulk-quota") {
+						return {
+							status: 429,
+							body: {
+								error: "quota exceeded",
+								code: VOCAB_ERROR_CODES.AUDIO_GEN_QUOTA_EXCEEDED,
+							},
+						};
+					}
+					if (scenario === "bulk-rate-limit-twice") {
+						return {
+							status: 429,
+							body: {
+								error: "rate limited",
+								code: VOCAB_ERROR_CODES.AUDIO_GEN_RATE_LIMITED,
+							},
+						};
+					}
+					if (scenario === "bulk-rate-limit-reset-by-409") {
+						rateLimitSeq += 1;
+						if (rateLimitSeq === 2) {
+							return {
+								status: 409,
+								body: {
+									error: "exists",
+									code: VOCAB_ERROR_CODES.AUDIO_ALREADY_EXISTS,
+									audioKey: `vocab/org-1/${wordId}/vieneu-michael-r.mp3`,
+									audioUrl: null,
+								},
+							};
+						}
+						return {
+							status: 429,
+							body: {
+								error: "rate limited",
+								code: VOCAB_ERROR_CODES.AUDIO_GEN_RATE_LIMITED,
+							},
+						};
+					}
+					if (scenario === "bulk-soft-errors") {
+						if (wordId === "w-1") {
+							return {
+								status: 422,
+								body: {
+									error: "invalid",
+									code: VOCAB_ERROR_CODES.AUDIO_GEN_INVALID_INPUT,
+								},
+							};
+						}
+						if (wordId === "w-2") {
+							return {
+								status: 504,
+								body: {
+									error: "timeout",
+									code: VOCAB_ERROR_CODES.AUDIO_GEN_TIMEOUT,
+								},
+							};
+						}
+						return {
+							status: 502,
+							body: {
+								error: "failed",
+								code: VOCAB_ERROR_CODES.AUDIO_GEN_FAILED,
+							},
+						};
+					}
+					const audioKey = `vocab/org-1/${wordId}/vieneu-michael-gen-${audioCalls.length}.mp3`;
+					deckWords = deckWords.map((w) =>
+						w.id === wordId ? { ...w, audioKey, audioUrl: null } : w,
+					);
+					return { status: 200, body: { id: wordId, audioKey } };
+				}
+				const delMatch = /^\/api\/kernel\/vocab\/words\/([^/]+)\/audio$/.exec(
+					req.path,
+				);
+				if (req.method === "DELETE" && delMatch?.[1]) {
+					const wordId = delMatch[1];
+					deckWords = deckWords.map((w) =>
+						w.id === wordId ? { ...w, audioKey: null, audioUrl: null } : w,
+					);
+					return { status: 200, body: { id: wordId } };
+				}
+				if (
+					req.method === "POST" &&
+					req.path === "/api/kernel/vocab/words/upsert"
+				) {
+					const body = req.body as {
+						id?: string;
+						deckId: string;
+						word: string;
+						translation: string;
+					};
+					const newId = body.id ?? "w-new-saved";
+					if (!body.id) {
+						deckWords = [
+							...deckWords,
+							{
+								id: newId,
+								deckId: body.deckId,
+								word: body.word,
+								entryType: "word",
+								ipa: null,
+								pos: null,
+								translation: body.translation,
+								example: null,
+								audioKey: null,
+								audioUrl: null,
+								imageKey: null,
+								imageUrl: null,
+								synonyms: [],
+								sortOrder: deckWords.length,
+							},
+						];
+					}
+					return { status: 200, body: { id: newId } };
+				}
+				return undefined;
+			},
+		);
+
+		const enView = renderWithKernel(
+			<VocabDeckEditorDialog
+				deckId="deck-audio-1"
+				deckLang="en"
+				autoAudioPollDelaysMs={[20, 60, 1_000]}
+				onClose={() => undefined}
+			/>,
+		);
+		await waitFor(() => {
+			expect(screen.getByTestId("vocab-word-row-w-1")).toBeDefined();
+		});
+
+		// Add unsaved draft row with typed text to ensure in-place audio updates never erase drafts
+		fireEvent.click(screen.getByTestId("vocab-add-word-btn"));
+		const draftWordInput = screen
+			.getByTestId("vocab-word-row-draft-1")
+			.querySelector("#vocab-word-draft-1") as HTMLInputElement;
+		fireEvent.change(draftWordInput, { target: { value: "keep-me-draft" } });
+
+		expect(
+			screen.getByTestId("vocab-editor-generate-all-audio-btn").textContent,
+		).toContain("Tạo audio (3 từ thiếu)");
+
+		// 1) Single 409 AUDIO_ALREADY_EXISTS with audioKey -> updates in-place + toast.info
+		scenario = "single-409-with-key";
+		fireEvent.click(screen.getByTestId("vocab-generate-audio-w-1"));
+		await waitFor(() => {
+			expect(
+				screen.getByTestId("vocab-generate-audio-w-1").textContent,
+			).toContain("Tạo lại audio");
+		});
+		expect(toastInfoSpy).toHaveBeenCalledWith(
+			"Từ này đã có sẵn audio — đã cập nhật.",
+		);
+		expect(toastErrorSpy).not.toHaveBeenCalled();
+		expect(
+			screen.getByTestId("vocab-editor-generate-all-audio-btn").textContent,
+		).toContain("Tạo audio (2 từ thiếu)");
+		expect(draftWordInput.value).toBe("keep-me-draft");
+
+		// 2) Bulk hold + Stop + cross-locking with bulk image & Import CSV
+		scenario = "hold-w2";
+		fireEvent.click(screen.getByTestId("vocab-editor-generate-all-audio-btn"));
+		await waitFor(() => {
+			expect(
+				screen.getByTestId("vocab-bulk-audio-progress").textContent,
+			).toContain("Đang tạo audio giọng Michael (1/2): sustain");
+		});
+		const progressBar = screen.getByRole("progressbar", {
+			name: "Tiến độ tạo audio hàng loạt",
+		});
+		expect(progressBar.getAttribute("aria-valuenow")).toBe("1");
+		expect(progressBar.getAttribute("aria-valuemax")).toBe("2");
+		expect(
+			(
+				screen.getByTestId(
+					"vocab-editor-generate-all-images-btn",
+				) as HTMLButtonElement
+			).disabled,
+		).toBe(true);
+		expect(
+			(screen.getByTestId("vocab-editor-import-csv-btn") as HTMLButtonElement)
+				.disabled,
+		).toBe(true);
+		fireEvent.click(screen.getByTestId("vocab-bulk-audio-stop-btn"));
+		pendingHoldResolve?.({
+			status: 200,
+			body: { id: "w-2", audioKey: "vocab/org-1/w-2/late.mp3" },
+		});
+		await waitFor(() => {
+			expect(screen.queryByTestId("vocab-bulk-audio-progress")).toBeNull();
+		});
+		expect(draftWordInput.value).toBe("keep-me-draft");
+
+		// 3) Bulk 503 halts immediately on 1st call
+		scenario = "bulk-503";
+		audioCalls = [];
+		fireEvent.click(screen.getByTestId("vocab-editor-generate-all-audio-btn"));
+		await waitFor(() => {
+			expect(toastErrorSpy).toHaveBeenCalledWith(
+				"Tính năng tạo audio AI chưa được cấu hình trên máy chủ.",
+			);
+		});
+		expect(audioCalls).toHaveLength(1);
+
+		// 4) Bulk 429 QUOTA_EXCEEDED halts immediately on 1st call
+		scenario = "bulk-quota";
+		audioCalls = [];
+		fireEvent.click(screen.getByTestId("vocab-editor-generate-all-audio-btn"));
+		await waitFor(() => {
+			expect(toastErrorSpy).toHaveBeenCalledWith(
+				"Tài khoản VieNeu đã hết hạn mức token tạo audio AI. Vui lòng nạp thêm hoặc tải file tay. (đã xong 0 thành công, 0 bỏ qua, 1 thất bại).",
+			);
+		});
+		expect(audioCalls).toHaveLength(1);
+
+		// 5) Bulk 429 RATE_LIMITED halts after 2 consecutive hits
+		scenario = "bulk-rate-limit-twice";
+		audioCalls = [];
+		fireEvent.click(screen.getByTestId("vocab-editor-generate-all-audio-btn"));
+		await waitFor(() => {
+			expect(toastErrorSpy).toHaveBeenCalledWith(
+				"Dịch vụ tạo audio AI đang bận, vui lòng thử lại sau ít giây. (đã xong 0 thành công, 0 bỏ qua, 2 thất bại).",
+			);
+		});
+		expect(audioCalls).toHaveLength(2);
+
+		// 6) Bulk soft errors (422, 504, 502) continue across all 3 missing words
+		fireEvent.click(screen.getByTestId("vocab-delete-audio-w-1"));
+		await waitFor(() => {
+			expect(
+				screen.getByTestId("vocab-editor-generate-all-audio-btn").textContent,
+			).toContain("Tạo audio (3 từ thiếu)");
+		});
+		// Re-add unsaved draft to verify survival
+		fireEvent.click(screen.getByTestId("vocab-add-word-btn"));
+		scenario = "bulk-soft-errors";
+		audioCalls = [];
+		fireEvent.click(screen.getByTestId("vocab-editor-generate-all-audio-btn"));
+		await waitFor(() => {
+			expect(toastWarningSpy).toHaveBeenCalledWith(
+				"Hoàn tất tạo audio: 0 thành công, 0 bỏ qua, 3 thất bại (trên 3 từ).",
+			);
+		});
+		expect(audioCalls).toHaveLength(3);
+
+		// 7) 409 resets consecutive 429 streak so 429 -> 409 -> 429 finishes all 3 words
+		scenario = "bulk-rate-limit-reset-by-409";
+		rateLimitSeq = 0;
+		audioCalls = [];
+		fireEvent.click(screen.getByTestId("vocab-editor-generate-all-audio-btn"));
+		await waitFor(() => {
+			expect(toastWarningSpy).toHaveBeenCalledWith(
+				"Hoàn tất tạo audio: 0 thành công, 1 bỏ qua, 2 thất bại (trên 3 từ).",
+			);
+		});
+		expect(audioCalls).toHaveLength(3);
+
+		// 8) Normal bulk finishes remaining missing words cleanly
+		scenario = "normal";
+		fireEvent.click(screen.getByTestId("vocab-editor-generate-all-audio-btn"));
+		await waitFor(() => {
+			expect(
+				screen.queryByTestId("vocab-editor-generate-all-audio-btn"),
+			).toBeNull();
+		});
+		expect(toastSuccessSpy).toHaveBeenCalledWith(
+			"Đã tạo xong 2/2 audio giọng Michael.",
+		);
+
+		// 9) Silent background polling merges audioKey in-place after saving a new word without wiping unsaved edits
+		fireEvent.click(screen.getByTestId("vocab-add-word-btn"));
+		const newDraftRow = document.querySelector(
+			'[data-testid^="vocab-word-row-draft-"]',
+		);
+		expect(newDraftRow).not.toBeNull();
+		const newDraftId =
+			newDraftRow
+				?.getAttribute("data-testid")
+				?.replace("vocab-word-row-", "") ?? "";
+		const newDraftWordInput = newDraftRow?.querySelector(
+			"input[maxlength='200']",
+		);
+		const newDraftTranslationInput = newDraftRow?.querySelector(
+			"input[maxlength='500']",
+		);
+		expect(newDraftWordInput).not.toBeNull();
+		expect(newDraftTranslationInput).not.toBeNull();
+		if (newDraftWordInput) {
+			fireEvent.change(newDraftWordInput, { target: { value: "freshword" } });
+		}
+		if (newDraftTranslationInput) {
+			fireEvent.change(newDraftTranslationInput, {
+				target: { value: "từ mới" },
+			});
+		}
+		const w1Input = screen
+			.getByTestId("vocab-word-row-w-1")
+			.querySelector("#vocab-word-w-1") as HTMLInputElement;
+		toastErrorSpy.mockClear();
+		fireEvent.click(screen.getByTestId(`vocab-save-word-${newDraftId}`));
+		await waitFor(() => {
+			expect(screen.getByTestId("vocab-word-row-w-new-saved")).toBeDefined();
+		});
+		// Edit w-1 text while poll runs & simulate server auto-audio completing for w-new-saved
+		fireEvent.change(w1Input, { target: { value: "resilient-unsaved-edit" } });
+		deckWords = deckWords.map((w) =>
+			w.id === "w-new-saved"
+				? { ...w, audioKey: "vocab/org-1/w-new-saved/vieneu-michael-auto.mp3" }
+				: w,
+		);
+		await waitFor(
+			() => {
+				expect(
+					screen.getByTestId("vocab-generate-audio-w-new-saved").textContent,
+				).toContain("Tạo lại audio");
+			},
+			{ timeout: 2_000 },
+		);
+		expect(w1Input.value).toBe("resilient-unsaved-edit");
+		expect(toastErrorSpy).not.toHaveBeenCalled();
+
+		enView.unmount();
+
+		// 10) Non-English deck hides bulk audio button and disables row button with tooltip
+		renderWithKernel(
+			<VocabDeckEditorDialog
+				deckId="deck-ja-1"
+				deckLang="ja"
+				onClose={() => undefined}
+			/>,
+		);
+		await waitFor(() => {
+			expect(screen.getByTestId("vocab-word-row-w-ja-1")).toBeDefined();
+		});
+		expect(
+			screen.queryByTestId("vocab-editor-generate-all-audio-btn"),
+		).toBeNull();
+		const jaGenBtn = screen.getByTestId(
+			"vocab-generate-audio-w-ja-1",
+		) as HTMLButtonElement;
+		expect(jaGenBtn.disabled).toBe(true);
+		expect(jaGenBtn.title).toBe(
+			"Giọng đọc Michael hiện chỉ hỗ trợ bộ từ tiếng Anh",
+		);
 	});
 });

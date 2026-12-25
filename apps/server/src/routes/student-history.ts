@@ -10,6 +10,7 @@ import {
 	type HistoryWeekRow,
 	sanitizeStudentDisplayTitle,
 } from "@teacher-os/api/contracts";
+import { isClassifyQuiz } from "@teacher-os/api/lib/classify";
 import {
 	estimateObjectiveIeltsBand,
 	formatObjectiveScoreWithBand,
@@ -175,11 +176,13 @@ function entryGradeOf(row: AttemptSourceRow): EntryGrade {
 	}
 	const questions = parseQuizQuestions(row.questionsSnapshot, row.id);
 	const isShadowing = isShadowingQuiz(questions, row.promptType || undefined);
+	const isClassify = isClassifyQuiz(questions, row.promptType || undefined);
 	const estimatedBand = estimateObjectiveIeltsBand({
 		skill: row.skill,
 		correctCount: row.correctCount,
 		totalCount: questions.length,
 		isShadowing,
+		isClassify,
 		classType: row.classType,
 	});
 	return {

@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import type { LibraryTestListPageResponse } from "@teacher-os/api/library-contracts";
+import type {
+	LibraryTestListItem,
+	LibraryTestListPageResponse,
+} from "@teacher-os/api/library-contracts";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,6 +15,15 @@ import type { LibrarySearchParams } from "@/components/library/library-filters";
 
 const navigateMock = vi.fn();
 let currentSearch: LibrarySearchParams = {};
+
+const toastMock = vi.hoisted(() => ({
+	success: vi.fn(),
+	error: vi.fn(),
+}));
+
+vi.mock("sonner", () => ({
+	toast: toastMock,
+}));
 
 vi.mock("@tanstack/react-router", () => ({
 	createFileRoute: () => (options: unknown) => options,
@@ -87,6 +99,8 @@ describe("LibraryTestsRoute (phân trang phía server)", () => {
 		currentSearch = {};
 		navigateMock.mockReset();
 		fetchMock.mockReset();
+		toastMock.success.mockReset();
+		toastMock.error.mockReset();
 		vi.stubGlobal("fetch", fetchMock);
 		container = document.createElement("div");
 		document.body.appendChild(container);
@@ -394,5 +408,155 @@ describe("LibraryTestsRoute (phân trang phía server)", () => {
 		expect(
 			container.querySelector('nav[aria-label="Phân trang bộ đề"]'),
 		).toBeNull();
+	});
+
+	it("xuất bản nhanh và hạ về nháp bộ đề trực tiếp từ TestTable, đồng thời hiển thị lý do khi 400 NOT_READY", async () => {
+		let draftItem: LibraryTestListItem = {
+			...makeTestItem("t-draft", "Reading Draft Test"),
+			status: "draft",
+		};
+		let readyItem: LibraryTestListItem = {
+			...makeTestItem("t-ready", "Reading Ready Test"),
+			status: "ready",
+		};
+		const badDraftItem: LibraryTestListItem = {
+			...makeTestItem("t-bad", "Incomplete Draft Test"),
+			status: "draft",
+		};
+
+		fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+			const method = (init?.method ?? "GET").toUpperCase();
+			if (
+				url.endsWith("/api/admin/library/tests/t-draft") &&
+				method === "PATCH"
+			) {
+				const parsed = JSON.parse(String(init?.body)) as {
+					status: "draft" | "ready";
+				};
+				draftItem = { ...draftItem, status: parsed.status };
+				const {
+					partCount: _p,
+					questionCount: _q,
+					hasAllAudio: _a,
+					...detail
+				} = draftItem;
+				return Promise.resolve(jsonResponse(200, { ...detail, parts: [] }));
+			}
+			if (
+				url.endsWith("/api/admin/library/tests/t-ready") &&
+				method === "PATCH"
+			) {
+				const parsed = JSON.parse(String(init?.body)) as {
+					status: "draft" | "ready";
+				};
+				readyItem = { ...readyItem, status: parsed.status };
+				const {
+					partCount: _p,
+					questionCount: _q,
+					hasAllAudio: _a,
+					...detail
+				} = readyItem;
+				return Promise.resolve(jsonResponse(200, { ...detail, parts: [] }));
+			}
+			if (
+				url.endsWith("/api/admin/library/tests/t-bad") &&
+				method === "PATCH"
+			) {
+				return Promise.resolve(
+					jsonResponse(400, {
+						error: "NOT_READY",
+						code: "NOT_READY",
+						issues: [
+							{
+								path: "parts.p1.questions.0.answer",
+								message: "answer required when ready",
+							},
+						],
+					}),
+				);
+			}
+			const list = [draftItem, readyItem, badDraftItem];
+			return Promise.resolve(
+				jsonResponse(200, {
+					tests: list,
+					total: list.length,
+					page: 1,
+					pageSize: 20,
+					totalPages: 1,
+					counts: {
+						skill: { reading: list.length, listening: 0 },
+						status: {
+							draft: list.filter((t) => t.status === "draft").length,
+							ready: list.filter((t) => t.status === "ready").length,
+						},
+					},
+				} satisfies LibraryTestListPageResponse),
+			);
+		});
+
+		mountRoute();
+		await waitUntil(() => {
+			expect(container.textContent).toContain("Reading Draft Test");
+		});
+
+		// 1. Publish t-draft -> calls PATCH ready & refreshes
+		const draftRow = Array.from(container.querySelectorAll("tbody tr")).find(
+			(tr) => tr.textContent?.includes("Reading Draft Test"),
+		);
+		const publishBtn = Array.from(
+			draftRow?.querySelectorAll("button") ?? [],
+		).find((btn) => btn.textContent === "Xuất bản");
+		act(() => {
+			publishBtn?.click();
+		});
+
+		await waitUntil(() => {
+			expect(toastMock.success).toHaveBeenCalledWith("Đã xuất bản bộ đề.");
+			const updatedRow = Array.from(
+				container.querySelectorAll("tbody tr"),
+			).find((tr) => tr.textContent?.includes("Reading Draft Test"));
+			expect(updatedRow?.textContent).toContain("Đã xuất bản");
+		});
+
+		// 2. Unpublish t-ready -> calls PATCH draft & refreshes
+		const readyRow = Array.from(container.querySelectorAll("tbody tr")).find(
+			(tr) => tr.textContent?.includes("Reading Ready Test"),
+		);
+		const unpublishBtn = Array.from(
+			readyRow?.querySelectorAll("button") ?? [],
+		).find((btn) => btn.textContent === "Hạ về nháp");
+		act(() => {
+			unpublishBtn?.click();
+		});
+
+		await waitUntil(() => {
+			expect(toastMock.success).toHaveBeenCalledWith(
+				"Đã hạ bộ đề về bản nháp.",
+			);
+			const updatedRow = Array.from(
+				container.querySelectorAll("tbody tr"),
+			).find((tr) => tr.textContent?.includes("Reading Ready Test"));
+			expect(updatedRow?.textContent).toContain("Nháp");
+		});
+
+		// 3. Publish incomplete t-bad -> 400 NOT_READY renders formatted alert & link
+		const badRow = Array.from(container.querySelectorAll("tbody tr")).find(
+			(tr) => tr.textContent?.includes("Incomplete Draft Test"),
+		);
+		const badPublishBtn = Array.from(
+			badRow?.querySelectorAll("button") ?? [],
+		).find((btn) => btn.textContent === "Xuất bản");
+		act(() => {
+			badPublishBtn?.click();
+		});
+
+		await waitUntil(() => {
+			const alertEl = container.querySelector('[role="alert"]');
+			expect(alertEl?.textContent).toContain("Incomplete Draft Test");
+			expect(alertEl?.textContent).toContain("Passage 1 · Câu hỏi 1 · Đáp án");
+			expect(alertEl?.textContent).toContain("Thiếu đáp án cho câu hỏi.");
+			const editLink = alertEl?.querySelector("a");
+			expect(editLink?.textContent).toBe("Mở trang sửa");
+		});
 	});
 });

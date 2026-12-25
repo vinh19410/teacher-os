@@ -405,6 +405,35 @@ describe("AttemptCompactList — n → đáp án học viên → Đáp án đún
 		}
 	});
 });
+
+describe("AttemptSummaryBody — câu hỏi trong Bảng đáp án", () => {
+	const items: QuizAttemptSummary["items"] = [
+		{ verdict: "wrong", key: "vi", answer: "i", stem: "Paragraph B ____" },
+		{ verdict: "skipped", key: "ii", answer: null, stem: "Paragraph C ____" },
+	];
+
+	it("đề thường: câu hỏi nằm trên đáp án, câu bỏ qua hiện '—'", () => {
+		const html = renderToStaticMarkup(
+			<AttemptSummaryBody summary={{ ...summary, items }} attemptId="att-1" />,
+		);
+		expect(html.match(/data-testid="attempt-item-question"/g)).toHaveLength(2);
+		expect(html).toContain("Paragraph B ____");
+		expect(html).toMatch(/data-verdict="skipped"[\s\S]*?>—</);
+		expect(html).not.toContain("Chưa xếp");
+	});
+
+	it("đề phân loại từ giữ bố cục một hàng và chữ 'Chưa xếp'", () => {
+		const html = renderToStaticMarkup(
+			<AttemptSummaryBody
+				summary={{ ...summary, type: "classify", items }}
+				attemptId="att-1"
+			/>,
+		);
+		expect(html).not.toContain('data-testid="attempt-item-question"');
+		expect(html).toContain("Chưa xếp");
+	});
+});
+
 describe("AttemptSummaryBody — CTA nhãn 'Xem chi tiết bài làm' (#579)", () => {
 	it("CTA chính trên AttemptScoreCard mang nhãn 'Xem chi tiết bài làm'", () => {
 		const html = renderToStaticMarkup(
@@ -549,6 +578,54 @@ describe("AttemptSummaryBody — Speaking hiện bài nói thay score card (#305
 			<AttemptSummaryBody summary={summary} attemptId="att-1" />,
 		);
 		expect(html).toContain("Xem chi tiết bài làm");
+	});
+
+	it("nhiều file Speaking (2..10): hiện meta tổng dung lượng, nhãn File 1..N, nút Nghe/Tải về và không rò 25 MB / transcript (BR-001)", () => {
+		const multiSpeaking: QuizAttemptSummary = {
+			...speaking,
+			media: {
+				name: "part1.mp3",
+				type: "audio/mpeg",
+				size: 30 * 1024 * 1024,
+				uploadedAt: "2026-09-30T10:20:00.000Z",
+			},
+			mediaItems: [
+				{
+					id: "qam-1",
+					position: 0,
+					name: "part1.mp3",
+					type: "audio/mpeg",
+					size: 30 * 1024 * 1024,
+					uploadedAt: "2026-09-30T10:20:00.000Z",
+				},
+				{
+					id: "qam-2",
+					position: 1,
+					name: "part2.mp4",
+					type: "video/mp4",
+					size: 12 * 1024 * 1024,
+					uploadedAt: "2026-09-30T10:21:00.000Z",
+				},
+			],
+		};
+		const html = renderToStaticMarkup(
+			<AttemptSummaryBody summary={multiSpeaking} attemptId="att-multi-1" />,
+		);
+		expect(html).toContain('data-testid="attempt-speaking-summary-meta"');
+		expect(html).toContain("2 file · Tổng 42 MB");
+		expect(html).toContain('data-testid="attempt-speaking-media-list"');
+		expect(html).toContain("File 1");
+		expect(html).toContain("File 2");
+		expect(html).toContain("part1.mp3");
+		expect(html).toContain("part2.mp4");
+		expect(html).toContain("Nghe lại bài nói");
+		expect(html).toContain("Xem lại bài nói");
+		expect(html).toContain('data-testid="attempt-speaking-download-btn"');
+		expect(html).toContain("Tải về");
+		// BR-001: student view never mentions 25 MB / STT transcript limits.
+		expect(html).not.toContain("25 MB");
+		expect(html.toLowerCase()).not.toContain("transcript");
+		expect(html).not.toContain("Xem chi tiết bài làm");
 	});
 });
 
@@ -1185,5 +1262,39 @@ describe("AttemptSummaryBody — IELTS objective Band", () => {
 		expect(hybridEmptyEssayHtml).not.toContain(
 			'data-testid="attempt-estimated-band"',
 		);
+
+		const classifyHtml = renderToStaticMarkup(
+			<AttemptSummaryBody
+				summary={{
+					...baseSummary,
+					skill: "listening",
+					type: "classify",
+					correctCount: 7,
+					wrongCount: 2,
+					skippedCount: 1,
+					totalCount: 10,
+					items: [
+						{
+							stem: "say",
+							answer: "/eɪ/",
+							key: "/eɪ/",
+							verdict: "correct",
+						},
+						{
+							stem: "up",
+							answer: null,
+							key: "/ʌ/",
+							verdict: "skipped",
+						},
+					],
+				}}
+				attemptId="att-band-classify"
+			/>,
+		);
+		expect(classifyHtml).not.toContain('data-testid="attempt-estimated-band"');
+		expect(classifyHtml).toContain("say");
+		expect(classifyHtml).toContain("/eɪ/");
+		expect(classifyHtml).toContain("Chưa xếp");
+		expect(classifyHtml).not.toContain("\t");
 	});
 });

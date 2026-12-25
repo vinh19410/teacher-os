@@ -40,6 +40,7 @@ import type {
 	AttendanceStatus,
 	KernelAbsenceShiftRow,
 } from "@teacher-os/api/contracts";
+import { isNonTeachingBucket } from "@teacher-os/api/curriculum-session-sync";
 import {
 	parseStartDateStrict,
 	parseStoredSchedule,
@@ -63,6 +64,7 @@ export type ClassSessionLesson = Pick<
 	Lesson,
 	"id" | "sid" | "day" | "time" | "dur" | "topic" | "status" | "date" | "zoom"
 > & {
+	enrollmentId?: string;
 	attendance?: AttendanceStatus | null;
 	attendanceNote?: string | null;
 };
@@ -411,17 +413,6 @@ export function lessonWeekdayFromISO(dateISO: string): number {
  * buổi — `index` của nó là 0 và các nhóm sau vẫn đánh số liên tục, nên giáo trình
  * không bị trượt và buổi bù cuối khóa nhận đúng bài giáo trình cuối.
  */
-function isNonTeachingBucket(rows: ClassSessionLesson[]): boolean {
-	return (
-		rows.length > 0 &&
-		rows.every(
-			(row) =>
-				row.status === "holiday" ||
-				(row.status === "absent" && row.attendance === "excused_shift"),
-		)
-	);
-}
-
 function buildClassSessionsV2(lessons: ClassSessionLesson[]): ClassSession[] {
 	const byDate = new Map<string, ClassSessionLesson[]>();
 	for (const row of lessons) {
@@ -623,6 +614,19 @@ export function sessionLessonInfo(
 		materials: mapped?.materials ?? null,
 		objectives: mapped?.objectives ?? null,
 	};
+}
+
+const NUMBERED_TITLE = /^(buổi|bài|lesson|session|unit)\s*\d+$/i;
+
+/** Tên hiển thị của buổi trong danh sách chọn. Bài giáo trình chỉ đặt tên kiểu
+ * "Buổi 21" đọc như số thứ tự buổi của lớp, nên nhường chỗ cho tên module. */
+export function sessionListTitle(
+	info: Pick<SessionLessonInfo, "title" | "moduleTitle">,
+): string {
+	if (!info.title) return "Chưa có chủ đề";
+	return NUMBERED_TITLE.test(info.title.trim()) && info.moduleTitle
+		? info.moduleTitle
+		: info.title;
 }
 
 /**
@@ -969,6 +973,19 @@ export function sessionAttendanceTally(
 		holiday,
 		unmarked: states.length - marked - absent - cancelled - holiday,
 	};
+}
+
+/** Buổi đã qua ngày mà chưa học viên nào được điểm danh. */
+export function isSessionMissingAttendance(
+	session: ClassSession,
+	todayISO: string,
+): boolean {
+	if (session.dateISO >= todayISO || sessionStatus(session) !== "upcoming") {
+		return false;
+	}
+	if (sessionStudents(session).length === 0) return false;
+	const { marked, absent } = sessionAttendanceTally(session, todayISO);
+	return marked + absent === 0;
 }
 
 /**

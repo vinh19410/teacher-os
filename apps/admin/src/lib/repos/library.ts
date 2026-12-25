@@ -595,6 +595,19 @@ export async function updateAdminLibraryExercise(
 	);
 }
 
+export async function patchAdminLibraryExerciseStatus(
+	exerciseId: string,
+	status: "draft" | "ready",
+): Promise<AdminLibraryExerciseUpdateResponse> {
+	return libraryRequest<AdminLibraryExerciseUpdateResponse>(
+		`/api/admin/library/exercises/${enc(exerciseId)}/status`,
+		{
+			method: "PATCH",
+			json: { status },
+		},
+	);
+}
+
 export function adminLibraryExerciseAudioUrl(
 	exerciseId: string,
 	cacheBust?: number | string,

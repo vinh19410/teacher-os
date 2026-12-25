@@ -17,14 +17,18 @@ import type { Mailer } from "@teacher-os/auth/mail/mailer";
 import * as schema from "@teacher-os/db/schema/index";
 import { seedStudyPacks } from "@teacher-os/db/seed/study-packs";
 import { seedVocabLibrary } from "@teacher-os/db/seed/vocab-library";
+import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
-import { buildApp, type Db } from "server/app";
+import { buildApp, type Db, type MediaStore } from "server/app";
 import { createFakeAiGrader } from "server/lib/ai-grading/fake-grader";
+import { createFakeCommentSuggester } from "server/lib/comment-suggestion/fake-comment-suggester";
 import { createFakeExamExtractor } from "server/lib/exam-import/fake-extractor";
 import { createFakePlacementAiGrader } from "server/lib/placement-ai/fake-grader";
 import { createFakeQuizExplanationGenerator } from "server/lib/quiz-explanation/fake-generator";
+import { createFakeSpeakingAnalyzer } from "server/lib/speaking-analysis/fake-analyzer";
 import { isAllowedStudyPackAudioUrl } from "server/lib/study-pack-audio";
+import { createFakeVocabAudioGenerator } from "server/lib/vocab/fake-audio-generator";
 import {
 	createFakeReadingIllustrationGenerator,
 	createFakeVocabImageGenerator,
@@ -32,6 +36,11 @@ import {
 import { createFakeZoom } from "server/lib/zoom/fake-zoom-client";
 import { runRecordingSyncCron } from "server/lib/zoom/session-zoom-service";
 import { getSessionUser } from "server/session";
+import { ZOOM_ERROR_CODES } from "../../../packages/api/src/contracts";
+import {
+	ZoomIntegrationError,
+	type ZoomLiveMeetingSummary,
+} from "../../server/src/lib/zoom/zoom-client";
 import { createFakeSepay } from "./fake-sepay";
 import { createFsMediaStore } from "./fs-media-store";
 import { createFsRecordingStore } from "./fs-recording-store";
@@ -170,7 +179,15 @@ const LEAD_ORIGIN = `http://localhost:${Number(process.env.E2E_PROFILE_PORT ?? 8
 // File bài nói Speaking (#305) ghi xuống thư mục tạm mỗi lần boot — adapter
 // lưu trữ thật cho runtime Node, giống libsql thay D1.
 const MEDIA_DIR = mkdtempSync(join(tmpdir(), "teacher-os-e2e-media-"));
-const mediaStore = createFsMediaStore(MEDIA_DIR);
+const rawMediaStore = createFsMediaStore(MEDIA_DIR);
+const mediaStoreGetCounts = new Map<string, number>();
+const mediaStore: MediaStore = {
+	...rawMediaStore,
+	async get(key, range) {
+		mediaStoreGetCounts.set(key, (mediaStoreGetCounts.get(key) ?? 0) + 1);
+		return rawMediaStore.get(key, range);
+	},
+};
 
 // Kho audio thư viện đề (#413 phase 3) — thư mục tạm RIÊNG để xoá sạch
 // không đụng media bài nói; cùng adapter FS.
@@ -202,7 +219,13 @@ const examImportStore = createFsMediaStore(EXAM_IMPORT_DIR);
 const fakeSepay = createFakeSepay();
 
 const placementAiGrader = createFakePlacementAiGrader();
+const fakeCommentSuggester = createFakeCommentSuggester();
+const fakeSpeakingAnalyzerCalls = { transcribe: 0, start: 0, poll: 0 };
+const fakeSpeakingAnalyzer = createFakeSpeakingAnalyzer({
+	calls: fakeSpeakingAnalyzerCalls,
+});
 const quizExplanationGenerator = createFakeQuizExplanationGenerator();
+const fakeVocabAudioGenerator = createFakeVocabAudioGenerator();
 const fakeVocabImageGenerator = createFakeVocabImageGenerator();
 const fakeReadingIllustrationGenerator =
 	createFakeReadingIllustrationGenerator();
@@ -232,8 +255,15 @@ const app = buildApp({
 	getPlacementAiGrader: () => placementAiGrader,
 	// Generator giải thích đáp án fake offline cho E2E.
 	getQuizExplanationGenerator: () => quizExplanationGenerator,
+	// #1180 + Speaking transcript: gợi ý nhận xét AI & phân tích bài nói offline cho E2E.
+	getCommentSuggester: () => fakeCommentSuggester,
+	getSpeakingTranscriptAnalyzer: () => fakeSpeakingAnalyzer,
+	speakingAnalysisRetryCooldownMs: 0,
 	// Fake generator tạo ảnh minh họa từ vựng offline cho E2E (#1171).
 	getVocabImageGenerator: () => fakeVocabImageGenerator,
+	// Fake generator tạo audio phát âm từ vựng VieNeu offline cho E2E.
+	// KHÔNG bật runInBackground toàn cục để giữ đồng bộ mail log của emitNotifications.
+	getVocabAudioGenerator: () => fakeVocabAudioGenerator,
 	// Fake generator tạo ảnh minh họa bài Reading Self Study 16:9 offline cho E2E.
 	getReadingIllustrationGenerator: () => fakeReadingIllustrationGenerator,
 	getZoomClient: () => fakeZoom.client,
@@ -305,6 +335,8 @@ const app = buildApp({
 	notificationRetryDelaysMs: [0, 0],
 	// #570: tắt chờ 60s khi gửi lại lời mời học viên trong E2E.
 	inviteResendCooldownMs: 0,
+	// Báo cáo học tập hằng tuần: tắt chờ 60s giữa các lượt "Gửi báo cáo ngay" trong E2E.
+	weeklyReportManualCooldownMs: 0,
 	// Plan TOS-33 (#481): không chờ 1s/2s giữa 3 lượt retry chấm bài trong E2E.
 	aiRetryDelaysMs: [0, 0],
 	// Lead intake (#506): org đích cố định + origin profile e2e (port 8105);
@@ -674,6 +706,99 @@ app.post("/__e2e/zoom-recording", async (c) => {
 	return c.json({ ok: true, ...(ready !== undefined ? { ready } : {}) });
 });
 
+function parseZoomLiveFakeError(raw: unknown): Error | null | "invalid" {
+	if (raw === null || raw === "") {
+		return null;
+	}
+	if (raw === "scope_missing") {
+		return new ZoomIntegrationError(
+			ZOOM_ERROR_CODES.API_ERROR,
+			"Missing scope",
+			502,
+			{ upstreamStatus: 400, zoomCode: 4711, isScopeMissing: true },
+		);
+	}
+	if (typeof raw === "string") {
+		return new ZoomIntegrationError(ZOOM_ERROR_CODES.API_ERROR, raw, 502);
+	}
+	return "invalid";
+}
+
+app.get("/__e2e/zoom-live", (c) => {
+	if (!isLoopbackRequest(c)) {
+		return c.json({ error: "forbidden" }, 403);
+	}
+	return c.json({
+		ok: true,
+		liveMeetings: fakeZoom.getLiveMeetings(),
+		calls: fakeZoom.calls.map((call) => ({ ...call })),
+	});
+});
+
+app.post("/__e2e/zoom-live", async (c) => {
+	if (!isLoopbackRequest(c)) {
+		return c.json({ error: "forbidden" }, 403);
+	}
+	const raw: unknown = await c.req.json().catch(() => null);
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+		return c.json({ error: "invalid-body" }, 400);
+	}
+	const rec = raw as Record<string, unknown>;
+	if ("meetings" in rec && rec.meetings !== undefined) {
+		if (!Array.isArray(rec.meetings)) {
+			return c.json({ error: "invalid-meetings" }, 400);
+		}
+		const normalized: ZoomLiveMeetingSummary[] = [];
+		for (const entry of rec.meetings) {
+			if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+				return c.json({ error: "invalid-meetings" }, 400);
+			}
+			const item = entry as Record<string, unknown>;
+			if (
+				typeof item.meetingId !== "string" ||
+				item.meetingId.trim().length === 0
+			) {
+				return c.json({ error: "invalid-meetings" }, 400);
+			}
+			normalized.push({
+				meetingId: item.meetingId.trim(),
+				...(typeof item.uuid === "string" && item.uuid.trim()
+					? { uuid: item.uuid.trim() }
+					: {}),
+				...(typeof item.topic === "string" && item.topic.trim()
+					? { topic: item.topic.trim() }
+					: {}),
+				...(typeof item.startTime === "string" && item.startTime.trim()
+					? { startTime: item.startTime.trim() }
+					: {}),
+			});
+		}
+		fakeZoom.setLiveMeetings(normalized);
+	}
+	if ("listLiveError" in rec && rec.listLiveError !== undefined) {
+		const parsed = parseZoomLiveFakeError(rec.listLiveError);
+		if (parsed === "invalid") {
+			return c.json({ error: "invalid-list-live-error" }, 400);
+		}
+		fakeZoom.setListLiveError(parsed);
+	}
+	if ("endMeetingError" in rec && rec.endMeetingError !== undefined) {
+		const parsed = parseZoomLiveFakeError(rec.endMeetingError);
+		if (parsed === "invalid") {
+			return c.json({ error: "invalid-end-meeting-error" }, 400);
+		}
+		fakeZoom.setEndMeetingError(parsed);
+	}
+	if (rec.resetCalls === true) {
+		fakeZoom.calls.length = 0;
+	}
+	return c.json({
+		ok: true,
+		liveMeetings: fakeZoom.getLiveMeetings(),
+		callsCount: fakeZoom.calls.length,
+	});
+});
+
 app.post("/__e2e/run-recording-cron", async (c) => {
 	if (!isLoopbackRequest(c)) {
 		return c.json({ error: "forbidden" }, 403);
@@ -764,6 +889,406 @@ app.post("/__e2e/clock", async (c) => {
 		}
 	}
 	return c.json({ error: "invalid-now-iso" }, 400);
+});
+
+// Speaking Transcript & Grammar/Idea E2E helper (loopback-only): đặt/reset cấu
+// hình fakeSpeakingAnalyzer để test partial failure, retry hoặc transcript tuỳ chỉnh.
+app.get("/__e2e/speaking-analysis", (c) => {
+	if (!isLoopbackRequest(c)) {
+		return c.json({ error: "forbidden" }, 403);
+	}
+	const attemptId = (c.req.query("attemptId") ?? "").trim();
+	if (attemptId) {
+		let mediaGetsForAttempt = 0;
+		for (const [key, count] of mediaStoreGetCounts) {
+			const segments = key.split("/");
+			if (
+				segments.length >= 4 &&
+				segments[0] === "quiz-media" &&
+				segments[2] === attemptId
+			) {
+				mediaGetsForAttempt += count;
+			}
+		}
+		return c.json({
+			calls: { ...fakeSpeakingAnalyzerCalls },
+			mediaGetsForAttempt,
+		});
+	}
+	return c.json({ calls: { ...fakeSpeakingAnalyzerCalls } });
+});
+
+app.post("/__e2e/speaking-analysis", async (c) => {
+	if (!isLoopbackRequest(c)) {
+		return c.json({ error: "forbidden" }, 403);
+	}
+	const raw: unknown = await c.req.json().catch(() => null);
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+		return c.json({ error: "invalid-body" }, 400);
+	}
+	const rec = raw as Record<string, unknown>;
+	if (rec.resetCalls === true) {
+		fakeSpeakingAnalyzerCalls.transcribe = 0;
+		fakeSpeakingAnalyzerCalls.start = 0;
+		fakeSpeakingAnalyzerCalls.poll = 0;
+	}
+	if (rec.reset === true) {
+		fakeSpeakingAnalyzer.resetRuntimeConfig();
+		return c.json({ ok: true, reset: true });
+	}
+	type ConfigPatch = Parameters<
+		typeof fakeSpeakingAnalyzer.setRuntimeConfig
+	>[0];
+	const patch: ConfigPatch = {};
+	if ("failStart" in rec) {
+		patch.failStart = rec.failStart === true;
+	}
+	if ("failPoll" in rec) {
+		patch.failPoll = rec.failPoll === true;
+	}
+	if ("pendingPolls" in rec && typeof rec.pendingPolls === "number") {
+		patch.pendingPolls = Math.max(0, Math.trunc(rec.pendingPolls));
+	}
+	if ("transcript" in rec && typeof rec.transcript === "string") {
+		patch.transcript = rec.transcript;
+	}
+	if ("transcribeError" in rec) {
+		patch.transcribeError =
+			typeof rec.transcribeError === "string" && rec.transcribeError.length > 0
+				? (rec.transcribeError as ConfigPatch["transcribeError"])
+				: undefined;
+	}
+	fakeSpeakingAnalyzer.setRuntimeConfig(patch);
+	return c.json({ ok: true });
+});
+
+app.post("/__e2e/speaking-legacy-video", async (c) => {
+	if (!isLoopbackRequest(c)) {
+		return c.json({ error: "forbidden" }, 403);
+	}
+	const raw: unknown = await c.req.json().catch(() => null);
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+		return c.json({ error: "invalid-body" }, 400);
+	}
+	const rec = raw as Record<string, unknown>;
+	const orgId = typeof rec.orgId === "string" ? rec.orgId.trim() : "";
+	const title = typeof rec.title === "string" ? rec.title.trim() : "";
+	const studentEmail =
+		typeof rec.studentEmail === "string"
+			? rec.studentEmail.trim().toLowerCase()
+			: "";
+	const base64Bytes =
+		typeof rec.base64Bytes === "string" ? rec.base64Bytes : "";
+	const mediaName =
+		typeof rec.mediaName === "string" && rec.mediaName.trim()
+			? rec.mediaName.trim()
+			: "legacy-speaking.mp4";
+	const mediaType =
+		typeof rec.mediaType === "string" && rec.mediaType.trim()
+			? rec.mediaType.trim()
+			: "video/mp4";
+	if (!orgId || !title || !studentEmail || !base64Bytes) {
+		return c.json({ error: "missing-required-fields" }, 400);
+	}
+
+	const [assignment] = await libsql
+		.select({ id: schema.classAssignment.id })
+		.from(schema.classAssignment)
+		.where(
+			and(
+				eq(schema.classAssignment.orgId, orgId),
+				eq(schema.classAssignment.title, title),
+			),
+		)
+		.limit(1);
+	const [student] = await libsql
+		.select({ id: schema.student.id })
+		.from(schema.student)
+		.where(
+			and(
+				eq(schema.student.orgId, orgId),
+				eq(schema.student.email, studentEmail),
+			),
+		)
+		.limit(1);
+	if (!assignment || !student) {
+		return c.json({ error: "fixture-not-found" }, 404);
+	}
+
+	const bytes = new Uint8Array(Buffer.from(base64Bytes, "base64"));
+	const attemptId = crypto.randomUUID();
+	const oldKey = `quiz-media/${orgId}/${attemptId}/legacy-video.mp4`;
+	const now = new Date();
+	await mediaStore.put(
+		oldKey,
+		new ReadableStream<Uint8Array>({
+			start(controller) {
+				controller.enqueue(bytes);
+				controller.close();
+			},
+		}),
+		{ contentType: mediaType, size: bytes.byteLength },
+	);
+
+	const fakeMediaSize =
+		typeof rec.fakeMediaSize === "number" && Number.isFinite(rec.fakeMediaSize)
+			? Math.trunc(rec.fakeMediaSize)
+			: 26 * 1024 * 1024;
+	const errorCode =
+		typeof rec.errorCode === "string" && rec.errorCode.length > 0
+			? rec.errorCode
+			: "SPEAKING_ANALYSIS_MEDIA_TOO_LARGE";
+
+	await libsql.insert(schema.quizAttempt).values({
+		id: attemptId,
+		orgId,
+		assignmentId: assignment.id,
+		studentId: student.id,
+		mode: "assignment",
+		status: "submitted",
+		questionsSnapshot: "[]",
+		answers: "{}",
+		essay: "",
+		mediaKey: oldKey,
+		mediaName,
+		mediaType,
+		mediaSize: fakeMediaSize,
+		mediaUploadedAt: now,
+		startedAt: now,
+		submittedAt: now,
+		gradedAt: null,
+	});
+	await libsql
+		.update(schema.classAssignmentTarget)
+		.set({ submittedAt: now.toISOString() })
+		.where(
+			and(
+				eq(schema.classAssignmentTarget.orgId, orgId),
+				eq(schema.classAssignmentTarget.assignmentId, assignment.id),
+				eq(schema.classAssignmentTarget.studentId, student.id),
+			),
+		);
+	await libsql.insert(schema.speakingTranscriptAnalysis).values({
+		attemptId,
+		orgId,
+		mediaKey: oldKey,
+		status: "failed",
+		errorCode,
+		startedAt: now,
+		updatedAt: now,
+	});
+
+	return c.json({ ok: true, attemptId, oldKey });
+});
+
+app.post("/__e2e/speaking-multi-attempt", async (c) => {
+	if (!isLoopbackRequest(c)) {
+		return c.json({ error: "forbidden" }, 403);
+	}
+	const raw: unknown = await c.req.json().catch(() => null);
+	if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+		return c.json({ error: "invalid-body" }, 400);
+	}
+	const rec = raw as Record<string, unknown>;
+	const orgId = typeof rec.orgId === "string" ? rec.orgId.trim() : "";
+	const title = typeof rec.title === "string" ? rec.title.trim() : "";
+	const studentEmail =
+		typeof rec.studentEmail === "string"
+			? rec.studentEmail.trim().toLowerCase()
+			: "";
+	const filesRaw = Array.isArray(rec.files) ? rec.files : [];
+	if (
+		!orgId ||
+		!title ||
+		!studentEmail ||
+		filesRaw.length < 1 ||
+		filesRaw.length > 10
+	) {
+		return c.json({ error: "missing-required-fields" }, 400);
+	}
+
+	const [assignment] = await libsql
+		.select({ id: schema.classAssignment.id })
+		.from(schema.classAssignment)
+		.where(
+			and(
+				eq(schema.classAssignment.orgId, orgId),
+				eq(schema.classAssignment.title, title),
+			),
+		)
+		.limit(1);
+	const [student] = await libsql
+		.select({ id: schema.student.id })
+		.from(schema.student)
+		.where(
+			and(
+				eq(schema.student.orgId, orgId),
+				eq(schema.student.email, studentEmail),
+			),
+		)
+		.limit(1);
+	if (!assignment || !student) {
+		return c.json({ error: "fixture-not-found" }, 404);
+	}
+
+	const attemptId = crypto.randomUUID();
+	const now = new Date();
+	const usedPositions = new Set<number>();
+	const builtRows: Array<{
+		id: string;
+		attemptId: string;
+		orgId: string;
+		position: number;
+		mediaKey: string;
+		mediaName: string;
+		mediaType: string;
+		mediaSize: number;
+		uploadedAt: Date;
+	}> = [];
+
+	for (let i = 0; i < filesRaw.length; i += 1) {
+		const entry = filesRaw[i];
+		if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+			return c.json({ error: "invalid-file-entry" }, 400);
+		}
+		const item = entry as Record<string, unknown>;
+		const mediaName =
+			typeof item.name === "string" && item.name.trim() ? item.name.trim() : "";
+		if (!mediaName) {
+			return c.json({ error: "missing-file-name" }, 400);
+		}
+		const mediaType =
+			typeof item.type === "string" && item.type.trim()
+				? item.type.trim()
+				: "audio/mpeg";
+		const position =
+			typeof item.position === "number" &&
+			Number.isInteger(item.position) &&
+			item.position >= 1
+				? item.position
+				: i + 1;
+		if (usedPositions.has(position)) {
+			return c.json({ error: "duplicate-position" }, 400);
+		}
+		usedPositions.add(position);
+
+		const skipStorePut = item.skipStorePut === true;
+		const base64Bytes =
+			typeof item.base64Bytes === "string" ? item.base64Bytes : "";
+		let realByteLength = 0;
+		const id = crypto.randomUUID();
+		const mediaKey = `quiz-media/${orgId}/${attemptId}/${id}`;
+
+		if (!skipStorePut) {
+			if (!base64Bytes) {
+				return c.json({ error: "missing-file-bytes" }, 400);
+			}
+			const bytes = new Uint8Array(Buffer.from(base64Bytes, "base64"));
+			realByteLength = bytes.byteLength;
+			await mediaStore.put(
+				mediaKey,
+				new ReadableStream<Uint8Array>({
+					start(controller) {
+						controller.enqueue(bytes);
+						controller.close();
+					},
+				}),
+				{ contentType: mediaType, size: bytes.byteLength },
+			);
+		}
+
+		const mediaSize =
+			typeof item.fakeMediaSize === "number" &&
+			Number.isFinite(item.fakeMediaSize) &&
+			item.fakeMediaSize >= 0
+				? Math.trunc(item.fakeMediaSize)
+				: realByteLength;
+
+		builtRows.push({
+			id,
+			attemptId,
+			orgId,
+			position,
+			mediaKey,
+			mediaName,
+			mediaType,
+			mediaSize,
+			uploadedAt: new Date(now.getTime() + i * 1000),
+		});
+	}
+
+	const sorted = [...builtRows].sort((a, b) => {
+		if (a.position !== b.position) return a.position - b.position;
+		const tDiff = a.uploadedAt.getTime() - b.uploadedAt.getTime();
+		if (tDiff !== 0) return tDiff;
+		return a.id.localeCompare(b.id);
+	});
+	const mirror = sorted[0];
+	if (!mirror) {
+		return c.json({ error: "empty-media" }, 400);
+	}
+
+	await libsql.insert(schema.quizAttempt).values({
+		id: attemptId,
+		orgId,
+		assignmentId: assignment.id,
+		studentId: student.id,
+		mode: "assignment",
+		status: "submitted",
+		questionsSnapshot: "[]",
+		answers: "{}",
+		essay: "",
+		mediaKey: mirror.mediaKey,
+		mediaName: mirror.mediaName,
+		mediaType: mirror.mediaType,
+		mediaSize: mirror.mediaSize,
+		mediaUploadedAt: mirror.uploadedAt,
+		startedAt: now,
+		submittedAt: now,
+		gradedAt: null,
+	});
+	await libsql.insert(schema.quizAttemptMedia).values(sorted);
+	await libsql
+		.update(schema.classAssignmentTarget)
+		.set({ submittedAt: now.toISOString() })
+		.where(
+			and(
+				eq(schema.classAssignmentTarget.orgId, orgId),
+				eq(schema.classAssignmentTarget.assignmentId, assignment.id),
+				eq(schema.classAssignmentTarget.studentId, student.id),
+			),
+		);
+
+	return c.json({
+		ok: true,
+		attemptId,
+		items: sorted.map((r) => ({
+			id: r.id,
+			position: r.position,
+			mediaKey: r.mediaKey,
+			name: r.mediaName,
+			size: r.mediaSize,
+		})),
+	});
+});
+
+app.get("/__e2e/speaking-media-exists", async (c) => {
+	if (!isLoopbackRequest(c)) {
+		return c.json({ error: "forbidden" }, 403);
+	}
+	const key = c.req.query("key") ?? "";
+	if (!key) {
+		return c.json({ exists: false });
+	}
+	if (mediaStore.head) {
+		const meta = await mediaStore.head(key);
+		return c.json({ exists: Boolean(meta) });
+	}
+	const obj = await mediaStore.get(key);
+	if (obj) {
+		await obj.body.cancel().catch(() => {});
+	}
+	return c.json({ exists: Boolean(obj) });
 });
 
 const server = serve(

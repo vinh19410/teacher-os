@@ -2,6 +2,9 @@
 
 Tài liệu hướng dẫn giáo viên kết nối **Claude Desktop** với hệ thống Teacher OS qua giao thức **Remote Streamable HTTP MCP** (`/mcp`) để dùng ngôn ngữ tự nhiên tạo/chỉnh sửa đề 6 kỹ năng trong Ngân hàng đề, ghép Full Test IELTS, import/biên tập bộ từ vựng vào **Ngân hàng từ vựng** (`/teacher/vocab`), và xem lớp/buổi học để **gán đề sẵn sàng (`ready`) vào buổi học cụ thể của lớp**.
 
+> [!TIP]
+> Nếu dùng **Google Antigravity** (App, IDE, Extensions, CLI), bạn có thể kết nối trực tiếp qua Remote Streamable HTTP **không cần cài Node.js hay `mcp-remote`** — xem hướng dẫn chi tiết tại [Google Antigravity MCP](./antigravity-mcp.md).
+
 ---
 
 ## 1. Yêu cầu trên máy giáo viên
@@ -13,11 +16,11 @@ Tài liệu hướng dẫn giáo viên kết nối **Claude Desktop** với hệ
 ## 2. Tạo mã kết nối & cấu hình Claude Desktop
 
 1. Đăng nhập Teacher OS → mở **Hồ sơ** (`/teacher/profile`).
-2. Tại thẻ **Kết nối Claude Desktop (MCP)**:
+2. Tại thẻ **Kết nối Claude Desktop & Antigravity**:
    - Nhập tên gợi nhớ thiết bị (ví dụ: `MacBook Cô Mỹ`).
    - Chọn thời hạn mã (`30 ngày`, `90 ngày`, `1 năm`, hoặc `Không hết hạn`) rồi bấm **Tạo mã kết nối**.
    - Mỗi tài khoản giữ tối đa **10 mã đang hoạt động**.
-3. Trong khung **Mã mới tạo (chỉ hiển thị một lần duy nhất)**, bấm **Sao chép cấu hình JSON**.
+3. Trong khung **Mã mới tạo (chỉ hiển thị một lần duy nhất)**, giữ tab **Claude Desktop** (mặc định) và bấm **Sao chép cấu hình JSON**.
 4. Mở ứng dụng **Claude Desktop**:
    - Vào **Settings → Developer → Edit Config** để mở file `claude_desktop_config.json`:
      - **macOS:** `~/Library/Application Support/Claude/claude_desktop_config.json`

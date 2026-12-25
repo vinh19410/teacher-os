@@ -56,7 +56,7 @@ export function teacherNotificationRoutes(deps: TeacherNotificationRouteDeps) {
 		const db = deps.getDb();
 		const where = teacherNotificationVisibilityWhere(orgId, role);
 
-		const [rows, unreadRows] = await Promise.all([
+		const [rows, unreadRows] = await db.batch([
 			db
 				.select()
 				.from(teacherNotification)

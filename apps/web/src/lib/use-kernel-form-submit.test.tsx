@@ -2,6 +2,7 @@
 import {
 	ASSIGNMENT_PROMPT_ERROR_CODES,
 	ASSIGNMENT_TEST_ERROR_CODES,
+	CLASS_ASSIGNMENT_ERROR_CODES,
 	CLASS_ERROR_CODES,
 	RECORDING_ERROR_CODES,
 } from "@teacher-os/api/contracts";
@@ -226,6 +227,29 @@ describe("useKernelFormSubmit — 409 lock messages (#630)", () => {
 			RECORDING_ERROR_CODES.LOCKED,
 		);
 		expect(latest.current?.error).toContain("video recording");
+		expect(dataFixture.refresh).toHaveBeenCalledTimes(1);
+	});
+
+	it("maps PROMPT_OPTION_BANK_INVALID (400) to Vietnamese copy and refreshes kernel snapshot", async () => {
+		dataFixture.refresh.mockResolvedValue(true);
+		dataFixture.dispatch.mockResolvedValue({
+			kind: "definite-failure",
+			status: 400,
+			error: new HttpError(400, "prompt option bank incomplete", {
+				code: CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_OPTION_BANK_INVALID,
+			}),
+		});
+		const { run } = renderHarness();
+
+		await run();
+
+		const expectedMessage =
+			"Đề đang thiếu hoặc không đủ ngân hàng lựa chọn — hãy mở chỉnh sửa đề trước khi giao.";
+		expect(screen.getByTestId("error").textContent).toBe(expectedMessage);
+		expect(latest.current?.error).toBe(expectedMessage);
+		expect(latest.current?.failureError?.code).toBe(
+			CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_OPTION_BANK_INVALID,
+		);
 		expect(dataFixture.refresh).toHaveBeenCalledTimes(1);
 	});
 });

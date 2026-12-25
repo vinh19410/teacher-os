@@ -289,4 +289,166 @@ describe("kernelCommand assign-class-prompt & add-class-assignment-targets", () 
 			duplicates: undefined,
 		});
 	});
+
+	test("maps update-class-assignment-deadline to encoded PATCH and preserves deadline fields", async () => {
+		const fullReq = kernelCommand({
+			type: "update-class-assignment-deadline",
+			classId: "cl-1/a",
+			assignmentId: "ca-1/b",
+			due: "2026-12-20",
+			dueTime: "21:30",
+			notifyStudents: false,
+		});
+		expect(fullReq.path).toBe("/api/classes/cl-1%2Fa/assignments/ca-1%2Fb");
+		expect(fullReq.method).toBe("PATCH");
+		expect(fullReq.body).toEqual({
+			due: "2026-12-20",
+			dueTime: "21:30",
+			notifyStudents: false,
+		});
+
+		const minimalReq = kernelCommand({
+			type: "update-class-assignment-deadline",
+			classId: "cl-1",
+			assignmentId: "ca-1",
+			due: "2026-12-20",
+		});
+		expect(minimalReq.body).toEqual({ due: "2026-12-20" });
+		expect(minimalReq.body).not.toHaveProperty("dueTime");
+		expect(minimalReq.body).not.toHaveProperty("notifyStudents");
+
+		vi.stubGlobal(
+			"fetch",
+			vi.fn().mockResolvedValue(
+				new Response(
+					JSON.stringify({
+						id: "ca-1",
+						classId: "cl-1",
+						due: "2026-12-20",
+						dueAt: "2026-12-20T14:30:00.000Z",
+						previousDue: "2026-12-10",
+						previousDueAt: null,
+						changed: true,
+						notifiedStudentCount: 3,
+					}),
+					{
+						status: 200,
+						headers: { "content-type": "application/json" },
+					},
+				),
+			),
+		);
+
+		const bus = createKernelCommandBus({
+			postCommand: (action) =>
+				postKernelCommand("http://localhost:8000", action),
+			refetch: async () => {},
+			onAuthLost: () => {},
+		});
+
+		const result = await bus.run({
+			type: "update-class-assignment-deadline",
+			classId: "cl-1",
+			assignmentId: "ca-1",
+			due: "2026-12-20",
+			dueTime: "21:30",
+			notifyStudents: true,
+		});
+
+		expect(result).toMatchObject({
+			kind: "refreshed",
+			id: "ca-1",
+			due: "2026-12-20",
+			dueAt: "2026-12-20T14:30:00.000Z",
+			changed: true,
+			notifiedStudentCount: 3,
+		});
+	});
+});
+
+describe("kernelCommand duplicate-syllabus (Gap-3)", () => {
+	afterEach(() => {
+		vi.unstubAllGlobals();
+	});
+
+	test("encodes syllabusId, defaults method POST, and emits strict body without undefined keys", () => {
+		const minimal = kernelCommand({
+			type: "duplicate-syllabus",
+			syllabusId: "sy-1/special",
+			payload: { name: "IELTS 7.0 (Bản sao)" },
+		});
+		expect(minimal.path).toBe(
+			"/api/syllabus-templates/sy-1%2Fspecial/duplicate",
+		);
+		expect(minimal.method ?? "POST").toBe("POST");
+		expect(minimal.body).toEqual({ name: "IELTS 7.0 (Bản sao)" });
+		expect(minimal.body).not.toHaveProperty("type");
+		expect(minimal.body).not.toHaveProperty("level");
+		expect(minimal.body).not.toHaveProperty("skills");
+		expect(minimal.body).not.toHaveProperty("description");
+
+		const full = kernelCommand({
+			type: "duplicate-syllabus",
+			syllabusId: "sy-1",
+			payload: {
+				name: "Bản sao đủ trường",
+				type: "ielts",
+				level: "Band 6.5",
+				skills: ["Writing", "Speaking"],
+				description: "Mô tả mới",
+			},
+		});
+		expect(full.path).toBe("/api/syllabus-templates/sy-1/duplicate");
+		expect(full.body).toEqual({
+			name: "Bản sao đủ trường",
+			type: "ielts",
+			level: "Band 6.5",
+			skills: ["Writing", "Speaking"],
+			description: "Mô tả mới",
+		});
+	});
+
+	test("createKernelCommandBus resolves refreshed with new id or committed when refetch fails twice", async () => {
+		vi.stubGlobal(
+			"fetch",
+			vi.fn().mockImplementation(
+				async () =>
+					new Response(JSON.stringify({ ok: true, id: "sy-dup" }), {
+						status: 201,
+						headers: { "content-type": "application/json" },
+					}),
+			),
+		);
+
+		const okBus = createKernelCommandBus({
+			postCommand: (action) =>
+				postKernelCommand("http://localhost:8000", action),
+			refetch: async () => {},
+			onAuthLost: () => {},
+		});
+		const refreshed = await okBus.run({
+			type: "duplicate-syllabus",
+			syllabusId: "sy-1",
+			payload: { name: "Copy OK" },
+		});
+		expect(refreshed).toMatchObject({ kind: "refreshed", id: "sy-dup" });
+
+		let refetchCalls = 0;
+		const committedBus = createKernelCommandBus({
+			postCommand: (action) =>
+				postKernelCommand("http://localhost:8000", action),
+			refetch: async () => {
+				refetchCalls += 1;
+				throw new Error("snapshot 503");
+			},
+			onAuthLost: () => {},
+		});
+		const committed = await committedBus.run({
+			type: "duplicate-syllabus",
+			syllabusId: "sy-1",
+			payload: { name: "Copy Committed" },
+		});
+		expect(refetchCalls).toBe(2);
+		expect(committed).toMatchObject({ kind: "committed", id: "sy-dup" });
+	});
 });

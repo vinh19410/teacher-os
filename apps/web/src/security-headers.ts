@@ -4,7 +4,7 @@ export const SECURITY_HEADERS: Record<string, string> = {
 	"X-Frame-Options": "DENY",
 	"Referrer-Policy": "strict-origin-when-cross-origin",
 	"Permissions-Policy":
-		"camera=(), microphone=(), geolocation=(), browsing-topics=()",
+		"camera=(), microphone=(self), geolocation=(), browsing-topics=()",
 	"Content-Security-Policy":
 		"default-src 'self'; script-src 'self' https://static.cloudflareinsights.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; media-src 'self' blob:; font-src 'self' data:; connect-src 'self' blob: https:; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self' https://accounts.google.com;",
 };

@@ -172,11 +172,29 @@ export interface QuickDictionaryPopoverProps {
 	createAudio?: (src: string) => HTMLAudioElement;
 }
 
+function normalizeComparableDictionaryText(text: string): string {
+	return text.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+function shouldShowStandaloneTranslation(
+	data: DictionaryLookupResponse,
+): boolean {
+	const trimmed = data.translation?.trim();
+	if (!trimmed) return false;
+	const normalizedTranslation = normalizeComparableDictionaryText(trimmed);
+	return !data.meanings.some((meaning) =>
+		meaning.definitions.some(
+			(def) =>
+				normalizeComparableDictionaryText(def.definition) ===
+				normalizedTranslation,
+		),
+	);
+}
+
 /**
  * Quick Dictionary Popover (LMS-FB-24) render qua `createPortal`:
- * - Tuyệt đối không unmount hay reset `currentTime` của `<audio>` bài nghe đang phát.
- * - Mặc định tạm dừng bài nghe khi bấm phát âm từ (`pauseQuizAudioOnPronounce = true`)
- *   để tránh hai nguồn âm thanh phát chồng nhau; có toggle cho phép học viên tắt nếu muốn.
+ * - Tuyệt đối không unmount, reset hay ngắt `<audio>` bài nghe đang phát.
+ * - Mặc định KHÔNG tự pause `<audio>`; có toggle *"Tạm dừng bài nghe khi nghe từ"* (mặc định tắt).
  * - Chỉ phát audio first-party từ `audioUrl` và fallback Web Speech API (`window.speechSynthesis`).
  */
 export function QuickDictionaryPopover({
@@ -193,7 +211,7 @@ export function QuickDictionaryPopover({
 	const releaseClaimRef = useRef<(() => void) | null>(null);
 	const pronounceTokenRef = useRef(0);
 	const [pauseQuizAudioOnPronounce, setPauseQuizAudioOnPronounce] =
-		useState(true);
+		useState(false);
 	const [state, setState] = useState<
 		| { status: "idle" }
 		| { status: "loading"; word: string }
@@ -463,7 +481,9 @@ export function QuickDictionaryPopover({
 						<p className="mt-0.5 text-[11px] text-muted-foreground">
 							{state.data.source === "vocab_library"
 								? "Nguồn: Thư viện từ vựng"
-								: "Nguồn: Từ điển Anh–Anh"}
+								: state.data.source === "wiktionary_vi"
+									? "Nguồn: Từ điển Anh–Việt (Wiktionary, CC BY-SA 4.0)"
+									: "Nguồn: Từ điển Anh–Anh"}
 						</p>
 					)}
 				</div>
@@ -530,8 +550,11 @@ export function QuickDictionaryPopover({
 
 				{state.status === "loaded" && state.data.found && (
 					<>
-						{state.data.translation && (
-							<div className="rounded-md border border-primary/25 bg-primary/5 px-2.5 py-1.5">
+						{shouldShowStandaloneTranslation(state.data) && (
+							<div
+								data-testid="dictionary-translation-summary"
+								className="rounded-md border border-primary/25 bg-primary/5 px-2.5 py-1.5"
+							>
 								<p className="font-medium text-foreground text-sm">
 									{state.data.translation}
 								</p>
@@ -564,8 +587,12 @@ export function QuickDictionaryPopover({
 						))}
 
 						{state.data.examples.length > 0 &&
-							state.data.meanings.length === 0 && (
-								<div className="space-y-1 border-border border-t pt-2 text-xs">
+							(state.data.meanings.length === 0 ||
+								state.data.examples.some((ex) => Boolean(ex.vi))) && (
+								<div
+									data-testid="dictionary-examples"
+									className="space-y-1 border-border border-t pt-2 text-xs"
+								>
 									{state.data.examples.map((ex) => (
 										<p key={ex.en} className="text-muted-foreground italic">
 											“{ex.en}”

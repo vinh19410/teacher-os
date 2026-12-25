@@ -155,16 +155,13 @@ describe("audio-playback-coordinator", () => {
 		});
 		expect(detachedStop).toHaveBeenCalledTimes(1);
 
-		// Khi listeningQuiz thực sự bắt đầu phát và bắn native "play" lên document (capture phase)
-		Object.defineProperty(activeOther.el, "paused", {
-			configurable: true,
-			get: () => false,
-		});
+		// Đăng ký entry mới gắn trực tiếp với listeningQuiz (giống VocabPronunciationButtons)
 		const stopNewDetached = vi.fn();
 		claimAudioPlayback({ stop: stopNewDetached });
+		const quizOwnerStop = vi.fn();
 		const releaseOwner = claimAudioPlayback({
 			element: listeningQuiz.el,
-			stop: quizStop,
+			stop: quizOwnerStop,
 		});
 		expect(stopNewDetached).toHaveBeenCalledTimes(1);
 		Object.defineProperty(activeOther.el, "paused", {
@@ -175,7 +172,7 @@ describe("audio-playback-coordinator", () => {
 		listeningQuiz.el.dispatchEvent(new Event("play", { bubbles: false }));
 
 		// Không được tự dừng chính listeningQuiz
-		expect(quizStop).not.toHaveBeenCalled();
+		expect(quizOwnerStop).not.toHaveBeenCalled();
 		expect(listeningQuiz.pauseSpy).not.toHaveBeenCalled();
 		// Các <audio> khác đang chạy bị pause và speechSynthesis bị cancel
 		expect(activeOther.pauseSpy).toHaveBeenCalled();

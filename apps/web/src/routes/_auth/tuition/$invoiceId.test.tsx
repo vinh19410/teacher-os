@@ -324,14 +324,19 @@ describe("usePaidAmountWatch (#345)", () => {
 		rerender({ paid: 0 });
 		await waitFor(() => expect(invalidate).not.toHaveBeenCalled());
 
-		// Money moved — both shared caches pulled forward.
+		// Money moved — shared caches (transactions, exact kernel, reminders) pulled forward.
 		rerender({ paid: 200000 });
-		await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(3));
 		const keys = invalidate.mock.calls.map(
 			(call) => (call[0] as { queryKey: unknown[] }).queryKey,
 		);
 		expect(keys).toContainEqual(["invoice-transactions", "inv-abcdef12"]);
 		expect(keys).toContainEqual(["kernel"]);
+		expect(keys).toContainEqual(["kernel", "dashboard", "reminders"]);
+		expect(invalidate).toHaveBeenCalledWith({
+			queryKey: ["kernel"],
+			exact: true,
+		});
 	});
 
 	it("heals a stale kernel snapshot on the first observation", async () => {
@@ -352,12 +357,17 @@ describe("usePaidAmountWatch (#345)", () => {
 				),
 			},
 		);
-		await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(invalidate).toHaveBeenCalledTimes(3));
 		const keys = invalidate.mock.calls.map(
 			(call) => (call[0] as { queryKey: unknown[] }).queryKey,
 		);
 		expect(keys).toContainEqual(["invoice-transactions", "inv-abcdef12"]);
 		expect(keys).toContainEqual(["kernel"]);
+		expect(keys).toContainEqual(["kernel", "dashboard", "reminders"]);
+		expect(invalidate).toHaveBeenCalledWith({
+			queryKey: ["kernel"],
+			exact: true,
+		});
 
 		// Snapshot khớp payment → lần đầu KHÔNG invalidate thừa.
 		const client2 = new QueryClient({

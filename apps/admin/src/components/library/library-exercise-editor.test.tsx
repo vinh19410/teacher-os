@@ -585,4 +585,106 @@ describe("LibraryExerciseEditor", () => {
 		expect(payload.sourceChecksum).toBe("sha256:clean-neuro");
 		expect(payload.contentVersion).toBe(2);
 	});
+
+	it("renders ClassifyBoardEditor with 8-col cap, formats group summary {N} cột · {M} từ, preserves leading-tab empty title error, and clears optionBank on type switch", async () => {
+		const classifyEx: LibraryExerciseView = {
+			...readingExercise,
+			id: "ex-cls-1",
+			skill: "vocabulary",
+			part: "v1",
+			type: "classify",
+			title: "Vowel Sort",
+			passage: "",
+			imageUrl: "",
+			optionBank: ["/eɪ/\tplace", "\thot"],
+			questions: [
+				{
+					stem: "say",
+					opts: null,
+					answer: "A",
+					alts: "",
+					type: null,
+					pin: null,
+				},
+				{
+					stem: "top",
+					opts: null,
+					answer: "B",
+					alts: "",
+					type: null,
+					pin: null,
+				},
+			],
+		};
+
+		const groupedClassifyEx: LibraryExerciseView = {
+			...classifyEx,
+			id: "ex-cls-grp",
+			skill: "reading",
+			part: "p1",
+			passage: "<p>Reading text.</p>",
+			optionBank: [],
+			groups: [
+				{
+					id: "g1",
+					type: "classify",
+					instruction: "Sort words",
+					startIndex: 0,
+					count: 2,
+					optionBank: ["/eɪ/\tplace", "/ɒ/\thot"],
+					answersInline: false,
+					splitContent: false,
+					dragDrop: true,
+				},
+			],
+		};
+
+		const host1 = mount(
+			<LibraryExerciseEditor
+				mode="edit"
+				exerciseId={groupedClassifyEx.id}
+				initialExercise={groupedClassifyEx}
+			/>,
+		);
+		expect(
+			host1.querySelector('[data-testid="exercise-groups-summary"]')
+				?.textContent,
+		).toContain("(2 cột · 2 từ)");
+		act(() => {
+			root?.unmount();
+		});
+		container?.remove();
+
+		const host2 = mount(
+			<LibraryExerciseEditor
+				mode="edit"
+				exerciseId={classifyEx.id}
+				initialExercise={classifyEx}
+			/>,
+		);
+		expect(
+			host2.querySelector('[data-testid="classify-editor-summary"]')
+				?.textContent,
+		).toContain("2/8 cột");
+
+		// Submit with "\thot" -> must NOT trim "\t" away, so submit is blocked and updateAdminLibraryExercise is not called.
+		const form = host2.querySelector("form") as HTMLFormElement;
+		await act(async () => {
+			form.dispatchEvent(
+				new Event("submit", { bubbles: true, cancelable: true }),
+			);
+			await Promise.resolve();
+		});
+		expect(mocks.updateAdminLibraryExercise).not.toHaveBeenCalled();
+
+		// Switching type away from classify clears optionBank & classify answers.
+		const typeSelect = [
+			...host2.querySelectorAll<HTMLSelectElement>("select"),
+		].find((el) => [...el.options].some((o) => o.value === "match"));
+		expect(typeSelect).toBeTruthy();
+		if (typeSelect) {
+			setInputValue(typeSelect, "match");
+		}
+		expect(host2.querySelector('[data-testid="classify-editor"]')).toBeNull();
+	});
 });

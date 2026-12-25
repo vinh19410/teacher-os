@@ -36,3 +36,44 @@ export function toStudentReturnUrl(href: string): string {
 	}
 	return validateReturnUrl(`${DEFAULT_RETURN_URL}${href}`);
 }
+
+export interface StudentInternalNavigation {
+	to: string;
+	search?: Record<string, string>;
+	hash?: string;
+}
+
+/**
+ * Chuyển `returnUrl` thành đích điều hướng nội bộ an toàn cho TanStack Router
+ * (đã strip tiền tố `/student` vì `basepath: "/student"`). Luôn đi qua
+ * `validateReturnUrl` trước để chặn open-redirect, traversal và cross-role;
+ * khi `disallowOnboarding: true`, chặn tự điều hướng lặp về `/onboarding`.
+ */
+export function resolveStudentInternalNavigation(
+	raw: string | undefined | null,
+	options?: { disallowOnboarding?: boolean },
+): StudentInternalNavigation {
+	const safe = validateReturnUrl(raw);
+	const stripped = safe.replace(/^\/student(?=\/|\?|#|$)/, "");
+	if (stripped.startsWith("//") || stripped.startsWith("/\\")) {
+		return { to: "/" };
+	}
+	const parsed = new URL(stripped || "/", "https://student.invalid");
+	if (parsed.origin !== "https://student.invalid") {
+		return { to: "/" };
+	}
+	const pathname = parsed.pathname || "/";
+	const normalizedLower = pathname.toLowerCase();
+	if (
+		options?.disallowOnboarding &&
+		(normalizedLower === "/onboarding" ||
+			normalizedLower.startsWith("/onboarding/"))
+	) {
+		return { to: "/" };
+	}
+	const searchEntries = Array.from(parsed.searchParams.entries());
+	const search =
+		searchEntries.length > 0 ? Object.fromEntries(searchEntries) : undefined;
+	const hash = parsed.hash ? parsed.hash.slice(1) : undefined;
+	return { to: pathname, search, hash };
+}

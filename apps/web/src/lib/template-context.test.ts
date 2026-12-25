@@ -212,6 +212,32 @@ describe("buildTemplateContextVariables", () => {
 			"https://lms.msmy.io.vn/student/classes/cls-1/sessions/2026-12-05",
 		);
 		expect(vars.zoom_link).toBe("https://zoom.us/j/999");
+		expect(vars.week_schedule).toBe("");
+		expect(vars.week_lessons).toBe("");
+		expect(vars.week_vocabulary).toBe("");
+		expect(vars.week_range).toBe("");
+	});
+
+	it("maps and trims the 4 optional weekly template variables", () => {
+		const vars = buildTemplateContextVariables({
+			cls: sampleClass,
+			weekSchedule: "  19:00–20:30 (T2+T4)  ",
+			weekLessons:
+				"  Lesson 20: https://lms.msmy.io.vn/student/classes/cls-1/sessions/2026-12-21  ",
+			weekVocabulary:
+				"  Vocabulary (WEEK 7): https://lms.msmy.io.vn/student/practice/vocabulary/groups/grp-7  ",
+			weekRange: "  21–27/12  ",
+			todayISO: "2026-12-20",
+		});
+
+		expect(vars.week_schedule).toBe("19:00–20:30 (T2+T4)");
+		expect(vars.week_lessons).toBe(
+			"Lesson 20: https://lms.msmy.io.vn/student/classes/cls-1/sessions/2026-12-21",
+		);
+		expect(vars.week_vocabulary).toBe(
+			"Vocabulary (WEEK 7): https://lms.msmy.io.vn/student/practice/vocabulary/groups/grp-7",
+		);
+		expect(vars.week_range).toBe("21–27/12");
 	});
 });
 

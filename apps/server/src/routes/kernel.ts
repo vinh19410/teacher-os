@@ -3,6 +3,7 @@ import type {
 	BillingTimelineEvent,
 	BillingTimelineResponse,
 	ClassAssignmentBulkCreatedResponse,
+	ClassAssignmentDeadlineUpdateResponse,
 	ClassConfirmOpeningResponse,
 	ClassStatusResponse,
 	CreatedResponse,
@@ -19,6 +20,7 @@ import {
 	classAssignmentAddTargetsSchema,
 	classAssignmentBulkCreateSchema,
 	classAssignmentCreateSchema,
+	classAssignmentDeadlineUpdateSchema,
 	classConfirmOpeningSchema,
 	classCreateSchema,
 	classNotesSchema,
@@ -71,6 +73,7 @@ import {
 import { classSession } from "@teacher-os/db/schema/class-session";
 import { classSessionMeeting } from "@teacher-os/db/schema/class-session-meeting";
 import { enrollment } from "@teacher-os/db/schema/enrollment";
+import { gradingFeedbackAudioDraft } from "@teacher-os/db/schema/grading-feedback-audio-draft";
 import { invoice } from "@teacher-os/db/schema/invoice";
 import { attendanceAbsenceShift, lesson } from "@teacher-os/db/schema/lesson";
 import { lessonMaterial } from "@teacher-os/db/schema/material";
@@ -83,6 +86,7 @@ import {
 } from "@teacher-os/db/schema/organization-holiday";
 import { paymentTransaction } from "@teacher-os/db/schema/payment-transaction";
 import { quizAttempt } from "@teacher-os/db/schema/quiz-attempt";
+import { quizAttemptMedia } from "@teacher-os/db/schema/quiz-attempt-media";
 import { sessionPackage } from "@teacher-os/db/schema/session-package";
 import { student } from "@teacher-os/db/schema/student";
 import { studentInvitation } from "@teacher-os/db/schema/student-invitation";
@@ -113,6 +117,7 @@ import {
 	createClassAssignment,
 	createClassAssignmentsBulk,
 	recallClassAssignment,
+	updateClassAssignmentDeadline,
 } from "../lib/assignments/class-assignment-service";
 import { applyAttendanceChanges } from "../lib/attendance-service";
 import { formatSenderName } from "../lib/brand";
@@ -124,6 +129,7 @@ import {
 } from "../lib/comment-suggestion/rate-limit";
 import { suggestPlacementCommentResponse } from "../lib/comment-suggestion/service";
 import type { CommentSuggester } from "../lib/comment-suggestion/suggester";
+import { runFeedbackAutoTriggerHook } from "../lib/feedback/trigger-engine";
 import type { MediaStore } from "../lib/media-store";
 import {
 	buildDeliveryIdempotencyKey,
@@ -171,6 +177,11 @@ import {
 import type { QuizExplanationGenerator } from "../lib/quiz-explanation/generator";
 import type { RecordingStore } from "../lib/recording-store";
 import { requireFinanceRole } from "../lib/require-finance-role";
+import type { SpeakingTranscriptAnalyzer } from "../lib/speaking-analysis/analyzer";
+import {
+	createSpeakingAnalysisRateLimiter,
+	type SpeakingAnalysisRateLimiter,
+} from "../lib/speaking-analysis/rate-limit";
 import {
 	buildImportBatch,
 	findClassCurriculum,
@@ -179,6 +190,7 @@ import {
 	MAX_IMPORT_NODES,
 	selectTemplateTree,
 } from "../lib/syllabus-curriculum";
+import type { VocabAudioGenerator } from "../lib/vocab/audio-generator";
 import type { VocabImageGenerator } from "../lib/vocab/image-generator";
 import {
 	autoProvisionMeetingsForNewClass,
@@ -216,6 +228,7 @@ import { messageTemplateRoutes } from "./message-templates";
 import { notificationLogRoutes } from "./notification-logs";
 import { paymentTransactionRoutes } from "./payment-transactions";
 import { placementTestRoutes } from "./placement-test";
+import { questionTypeStatsRoutes } from "./question-type-stats";
 import { commentBankRoutes, notifRoutes, reportRoutes } from "./reporting";
 import { loadInvoices, loadSnapshot } from "./snapshot";
 import { studyPackRoutes } from "./study-pack";
@@ -223,6 +236,7 @@ import { backfillStuckEnrollments, syllabusRoutes } from "./syllabus";
 import { teacherNotificationRoutes } from "./teacher-notifications";
 import { vocabLibraryRoutes } from "./vocab-library";
 import { vocabTeacherRoutes } from "./vocab-teacher";
+import { weeklyReportRoutes } from "./weekly-reports";
 import { runZoomSyncTask, zoomDepsFrom } from "./zoom-meeting";
 
 // Re-export để giữ import path cũ của test (kernel.test.ts) sau khi helper
@@ -255,6 +269,8 @@ export function kernelRoutes(deps: {
 	notificationSendIntervalMs?: number;
 	/** #570: cooldown (ms) giữa các lượt gửi lại email lời mời (mặc định 60_000; E2E truyền 0). */
 	inviteResendCooldownMs?: number;
+	/** Cooldown (ms) giữa các lượt gửi báo cáo tuần thủ công (mặc định 60_000; test/E2E truyền 0). */
+	weeklyReportManualCooldownMs?: number;
 	/** TOS-33 (#481): grader + vòng retry cho "Thử chấm lại AI" — cùng DI
 	 * nguồn buildApp với submit route. */
 	getAiGrader?(): AiGrader | undefined;
@@ -263,8 +279,13 @@ export function kernelRoutes(deps: {
 	/** #1180: gợi ý nhận xét tổng quan AI on-demand + rate limiter dùng chung. */
 	getCommentSuggester?(): CommentSuggester | undefined;
 	commentSuggestionRateLimiter?: CommentSuggestionRateLimiter;
+	/** Speaking Transcript & Grammar/Idea Analysis. */
+	getSpeakingTranscriptAnalyzer?(): SpeakingTranscriptAnalyzer | undefined;
+	speakingAnalysisRateLimiter?: SpeakingAnalysisRateLimiter;
+	speakingAnalysisRetryCooldownMs?: number;
 	getQuizExplanationGenerator?(): QuizExplanationGenerator | undefined;
 	getVocabImageGenerator?(): VocabImageGenerator | undefined;
+	getVocabAudioGenerator?(): VocabAudioGenerator | undefined;
 	quizExplanationRetryCooldownMs?: number;
 	leadOrigins?: string[];
 	aiRetryDelaysMs?: number[];
@@ -281,6 +302,11 @@ export function kernelRoutes(deps: {
 	const commentSuggestionRateLimiter =
 		deps.commentSuggestionRateLimiter ??
 		createCommentSuggestionRateLimiter({
+			now: deps.now ? () => deps.now?.().getTime() ?? Date.now() : undefined,
+		});
+	const speakingAnalysisRateLimiter =
+		deps.speakingAnalysisRateLimiter ??
+		createSpeakingAnalysisRateLimiter({
 			now: deps.now ? () => deps.now?.().getTime() ?? Date.now() : undefined,
 		});
 	const allowedOrigins = Array.isArray(deps.corsOrigins)
@@ -601,6 +627,7 @@ export function kernelRoutes(deps: {
 				classSchedule: classTable.schedule,
 				classSchedulingMode: classTable.schedulingMode,
 				studentId: enrollment.studentId,
+				enrollmentId: lesson.enrollmentId,
 				enrollmentClassId: enrollment.classId,
 				enrollmentStatus: enrollment.status,
 				day: lesson.day,
@@ -2074,6 +2101,18 @@ export function kernelRoutes(deps: {
 					eq(classAssignment.classId, row.classId),
 				),
 			);
+		const removedAttemptIdsSubquery = db
+			.select({ id: quizAttempt.id })
+			.from(quizAttempt)
+			.where(
+				and(
+					eq(quizAttempt.orgId, ctx.orgId),
+					eq(quizAttempt.studentId, row.studentId),
+					eq(quizAttempt.mode, "assignment"),
+					eq(quizAttempt.status, "in_progress"),
+					inArray(quizAttempt.assignmentId, classAssignmentIdsSubquery),
+				),
+			);
 		const removedGuardSql = sql`EXISTS (SELECT 1 FROM ${enrollment} WHERE ${enrollment.id} = ${enrollmentId} AND ${enrollment.orgId} = ${ctx.orgId} AND ${enrollment.status} = 'removed')`;
 
 		let batchResults: unknown[];
@@ -2138,6 +2177,29 @@ export function kernelRoutes(deps: {
 						),
 					),
 				db
+					.delete(gradingFeedbackAudioDraft)
+					.where(
+						and(
+							eq(gradingFeedbackAudioDraft.orgId, ctx.orgId),
+							inArray(
+								gradingFeedbackAudioDraft.attemptId,
+								removedAttemptIdsSubquery,
+							),
+							removedGuardSql,
+						),
+					)
+					.returning({ audioKey: gradingFeedbackAudioDraft.audioKey }),
+				db
+					.delete(quizAttemptMedia)
+					.where(
+						and(
+							eq(quizAttemptMedia.orgId, ctx.orgId),
+							inArray(quizAttemptMedia.attemptId, removedAttemptIdsSubquery),
+							removedGuardSql,
+						),
+					)
+					.returning({ mediaKey: quizAttemptMedia.mediaKey }),
+				db
 					.delete(quizAttempt)
 					.where(
 						and(
@@ -2149,7 +2211,10 @@ export function kernelRoutes(deps: {
 							removedGuardSql,
 						),
 					)
-					.returning({ mediaKey: quizAttempt.mediaKey }),
+					.returning({
+						mediaKey: quizAttempt.mediaKey,
+						feedbackAudioKey: quizAttempt.feedbackAudioKey,
+					}),
 				db
 					.delete(classAssignmentTarget)
 					.where(
@@ -2200,18 +2265,45 @@ export function kernelRoutes(deps: {
 			throw err;
 		}
 
-		const updatedEnr = batchResults[0] as Array<{ id: string }> | undefined;
+		const [
+			updatedEnrRaw,
+			,
+			,
+			,
+			deletedAudioDraftsRaw,
+			deletedAttemptMediaRaw,
+			deletedAttemptsRaw,
+		] = batchResults;
+		const updatedEnr = updatedEnrRaw as Array<{ id: string }> | undefined;
 		if (!updatedEnr || updatedEnr.length === 0) {
 			return c.json({ error: "enrollment not found" }, 404);
 		}
 
+		const deletedAudioDrafts =
+			(deletedAudioDraftsRaw as
+				| Array<{ audioKey: string | null }>
+				| undefined) ?? [];
+		const deletedAttemptMedia =
+			(deletedAttemptMediaRaw as Array<{ mediaKey: string }> | undefined) ?? [];
 		const deletedAttempts =
-			(batchResults[4] as Array<{ mediaKey: string | null }> | undefined) ?? [];
+			(deletedAttemptsRaw as
+				| Array<{
+						mediaKey: string | null;
+						feedbackAudioKey: string | null;
+				  }>
+				| undefined) ?? [];
 		const store = deps.getMediaStore?.();
 		if (store) {
-			for (const attemptRow of deletedAttempts) {
-				if (!attemptRow.mediaKey) continue;
-				const key = attemptRow.mediaKey;
+			const keysToClean = Array.from(
+				new Set(
+					[
+						...deletedAudioDrafts.map((r) => r.audioKey),
+						...deletedAttemptMedia.map((r) => r.mediaKey),
+						...deletedAttempts.flatMap((r) => [r.mediaKey, r.feedbackAudioKey]),
+					].filter((k): k is string => typeof k === "string" && k.length > 0),
+				),
+			);
+			for (const key of keysToClean) {
 				const work = store.delete(key).catch((error: unknown) => {
 					console.error("[kernel] cleanup removed enrollment media failed", {
 						key,
@@ -2263,6 +2355,7 @@ export function kernelRoutes(deps: {
 			return c.json(
 				{
 					error: result.error,
+					...(result.code ? { code: result.code } : {}),
 					...(result.reason ? { reason: result.reason } : {}),
 				},
 				result.status,
@@ -2500,6 +2593,44 @@ export function kernelRoutes(deps: {
 			return c.json({ error: result.error, code: result.code }, result.status);
 		}
 		return c.json(result.data, 200);
+	});
+
+	kernel.patch("/classes/:id/assignments/:assignmentId", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		if (ctx.role !== undefined && !canPublishGrade(ctx.role)) {
+			return c.json({ error: "forbidden", code: "FORBIDDEN" }, 403);
+		}
+		const body = await readBody(c, classAssignmentDeadlineUpdateSchema);
+		if (!body.ok) return body.response;
+		const classId = c.req.param("id");
+		const assignmentId = c.req.param("assignmentId");
+
+		const result = await updateClassAssignmentDeadline(
+			deps.getDb(),
+			ctx.orgId,
+			classId,
+			assignmentId,
+			body.data,
+			{
+				getNotificationDeps: () => notificationDepsFrom(deps),
+				now: deps.now,
+			},
+		);
+		if (!result.ok) {
+			return c.json(
+				{
+					error: result.error,
+					code: result.code,
+					...(result.reason ? { reason: result.reason } : {}),
+				},
+				result.status,
+			);
+		}
+		return c.json(
+			result.data satisfies ClassAssignmentDeadlineUpdateResponse,
+			200,
+		);
 	});
 
 	kernel.get("/classes", async (c) => {
@@ -3824,7 +3955,7 @@ export function kernelRoutes(deps: {
 						: []),
 				),
 			)
-			.returning({ id: lesson.id });
+			.returning({ id: lesson.id, enrollmentId: lesson.enrollmentId });
 	}
 
 	/**
@@ -3890,7 +4021,8 @@ export function kernelRoutes(deps: {
 			}
 		}
 		// Undated legacy rows carry no date to compare — the web UI gates them.
-		const today = vietnamTodayISO();
+		const now = deps.now ? deps.now() : new Date();
+		const today = vietnamTodayISO(now);
 		if (checkingIn && row.date !== null && row.date > today) {
 			return futureSession(c);
 		}
@@ -3900,7 +4032,11 @@ export function kernelRoutes(deps: {
 		// pre-read and race past the transition matrix.
 		const updated = await db
 			.update(lesson)
-			.set({ status: nextStatus })
+			.set(
+				checkingIn
+					? { status: nextStatus, completedAt: now }
+					: { status: nextStatus },
+			)
 			.where(
 				and(
 					eq(lesson.id, lessonId),
@@ -3987,6 +4123,14 @@ export function kernelRoutes(deps: {
 						dateISO: cancelledDate,
 					});
 				}
+			});
+		}
+		if (checkingIn) {
+			await runFeedbackAutoTriggerHook(deps, {
+				orgId: ctx.orgId,
+				classId: row.classId,
+				completedEnrollmentIds: [row.enrollmentId],
+				now,
 			});
 		}
 		return c.json({ ok: true });
@@ -5310,12 +5454,15 @@ export function kernelRoutes(deps: {
 				: [];
 		const requireActiveClass = nextStatus === "completed";
 		const blockAbsenceMakeup = nextStatus === "cancelled";
+		const now = deps.now ? deps.now() : new Date();
 		const rows = await occurrenceUpdate(
 			db,
 			classId,
 			dateISO,
 			orgId,
-			{ status: nextStatus },
+			nextStatus === "completed"
+				? { status: nextStatus, completedAt: now }
+				: { status: nextStatus },
 			true,
 			requireActiveClass,
 			blockAbsenceMakeup,
@@ -5387,6 +5534,14 @@ export function kernelRoutes(deps: {
 				}),
 			);
 		}
+		if (nextStatus === "completed" && rows.length > 0) {
+			await runFeedbackAutoTriggerHook(deps, {
+				orgId,
+				classId,
+				completedEnrollmentIds: rows.map((r) => r.enrollmentId),
+				now,
+			});
+		}
 		// Skipped = bucket rows this action did NOT touch — i.e. the ones
 		// already settled. Advisory number, not transactional truth (RT5).
 		return c.json({
@@ -5456,6 +5611,7 @@ export function kernelRoutes(deps: {
 			return c.json({ error: "class not found", reason: "not-found" }, 404);
 		}
 
+		const now = deps.now ? deps.now() : new Date();
 		const result = await applyAttendanceChanges({
 			db,
 			orgId: ctx.orgId,
@@ -5469,11 +5625,18 @@ export function kernelRoutes(deps: {
 			entries: body.data.entries,
 			mode: "session",
 			preserveExcusedShift: c.req.query("v") !== "2",
-			now: deps.now ? deps.now() : new Date(),
+			now,
 		});
 		if (!result.ok) {
 			return c.json(result.body, result.status);
 		}
+		await runFeedbackAutoTriggerHook(deps, {
+			orgId: ctx.orgId,
+			classId,
+			completedEnrollmentIds: result.completedEnrollmentIds,
+			revertedEnrollmentIds: result.revertedEnrollmentIds,
+			now,
+		});
 		return c.json({
 			updated: result.updated,
 			recorded: true,
@@ -5525,6 +5688,7 @@ export function kernelRoutes(deps: {
 			);
 		}
 
+		const now = deps.now ? deps.now() : new Date();
 		const result = await applyAttendanceChanges({
 			db,
 			orgId: ctx.orgId,
@@ -5543,11 +5707,18 @@ export function kernelRoutes(deps: {
 				},
 			],
 			mode: "single",
-			now: deps.now ? deps.now() : new Date(),
+			now,
 		});
 		if (!result.ok) {
 			return c.json(result.body, result.status);
 		}
+		await runFeedbackAutoTriggerHook(deps, {
+			orgId: ctx.orgId,
+			classId: row.classId,
+			completedEnrollmentIds: result.completedEnrollmentIds,
+			revertedEnrollmentIds: result.revertedEnrollmentIds,
+			now,
+		});
 		return c.json({
 			updated: result.updated,
 			recorded: true,
@@ -6421,7 +6592,10 @@ export function kernelRoutes(deps: {
 	kernel.route("/payment-transactions", paymentTransactionRoutes(deps));
 	kernel.route(
 		"/grading",
-		gradingRoutes(deps, { commentSuggestionRateLimiter }),
+		gradingRoutes(deps, {
+			commentSuggestionRateLimiter,
+			speakingAnalysisRateLimiter,
+		}),
 	);
 	// #454 phase 5: log thông báo cho teacher — GET /api/notification-logs.
 	kernel.route("/notification-logs", notificationLogRoutes(deps));
@@ -6437,6 +6611,10 @@ export function kernelRoutes(deps: {
 	kernel.route("/placement-test", placementTestRoutes(deps));
 	// TOS-6 (#439): bộ đếm 3 thẻ "Việc cần làm hôm nay" — GET /api/dashboard/reminders.
 	kernel.route("/dashboard", dashboardReminderRoutes(deps));
+	// Thống kê dạng bài học viên làm đúng/sai — GET /api/analytics/question-types.
+	kernel.route("/analytics", questionTypeStatsRoutes(deps));
+	// Báo cáo học tập hằng tuần gửi email giáo viên — /api/weekly-reports/*.
+	kernel.route("/weekly-reports", weeklyReportRoutes(deps));
 	// TOS-7 (#440): danh sách ca điểm danh theo ngày — GET /api/attendance/daily.
 	kernel.route("/attendance", dailyAttendanceRoutes(deps));
 	kernel.route("/holidays", holidayRoutes(deps));

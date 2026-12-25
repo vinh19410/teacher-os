@@ -13,9 +13,9 @@ import { createClient } from "@libsql/client";
 import * as schema from "@teacher-os/db/schema/index";
 import { membership } from "@teacher-os/db/schema/membership";
 import { organization } from "@teacher-os/db/schema/organization";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
 import { describe, expect, test } from "vitest";
 import { type AppDeps, buildApp, type Db } from "./app";
@@ -37,7 +37,7 @@ async function createReadinessApp(
 ): Promise<TestApp> {
 	const client = createClient({ url: "file::memory:" });
 	const libsql = drizzle(client, { schema });
-	await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 	const db = libsql as unknown as Db;
 
 	let sessionCalls = 0;
@@ -83,12 +83,19 @@ describe("/readyz", () => {
 		const { sql: text, params } = new SQLiteSyncDialect().sqlToQuery(
 			PROBE_QUERY,
 		);
-		expect(params.length).toBeLessThanOrEqual(100);
+		expect(params.length).toBe(1);
 		// The whole name list rides in one JSON parameter, so the contract
 		// still covers every table and index (incl. 0006's unique index).
 		expect(text).toContain("json_each(?)");
 		const names = JSON.parse(String(params[0])) as string[];
 		expect(names).toContain("lesson");
+		expect(names).toContain("weekly_student_report_config");
+		expect(names).toContain("weekly_student_report_run");
+		expect(names).toContain("weekly_student_report_config_schedule_idx");
+		expect(names).toContain("weekly_student_report_run_org_idem_uq");
+		expect(names).toContain("weekly_student_report_run_org_created_idx");
+		expect(names).toContain("weekly_student_report_run_org_week_idx");
+		expect(names).toContain("weekly_student_report_run_status_updated_idx");
 		expect(names).toContain("comment_bank_org_operation_uidx");
 		expect(names).toContain("lesson_date_status_idx");
 		expect(names).toContain("notification_record_status_queued_idx");
@@ -97,6 +104,26 @@ describe("/readyz", () => {
 		expect(names).toContain("class_assignment_due_idx");
 		expect(names).toContain("teacher_notification");
 		expect(names).toContain("teacher_notification_org_read_created_idx");
+		expect(names).toContain("grading_feedback_audio_draft");
+		expect(names).toContain("grading_feedback_audio_draft_org_idx");
+		expect(names).toContain("assignment_test_part_prompt_idx");
+		expect(names).toContain("class_assignment_org_prompt_idx");
+		expect(names).toContain("study_pack_item_source_idx");
+		expect(names).toContain("assignment_prompt_org_manual_created_idx");
+		expect(names).toContain("student_email_normalized_idx");
+		expect(names).toContain("feedback_form");
+		expect(names).toContain("feedback_question");
+		expect(names).toContain("feedback_trigger_rule");
+		expect(names).toContain("feedback_manual_batch");
+		expect(names).toContain("feedback_dispatch");
+		expect(names).toContain("feedback_response");
+		expect(names).toContain("feedback_response_answer");
+		expect(names).toContain("feedback_trigger_rule_active_scope_idx");
+		expect(names).toContain("feedback_dispatch_auto_dedupe_uq");
+		expect(names).toContain("feedback_dispatch_pending_manual_uq");
+		expect(names).toContain("feedback_dispatch_student_pending_idx");
+		expect(names).toContain("feedback_response_answer_form_q_rating_idx");
+		expect(names).toContain("feedback_response_answer_form_q_opt_idx");
 	});
 
 	test("GET / stays a plain liveness probe", async () => {
@@ -172,6 +199,54 @@ describe("/readyz", () => {
 		expect(await res.text()).toBe('{"ok":false}');
 	});
 
+	test("grading_feedback_audio_draft table, index, or quiz_attempt.feedback_audio_key absent is not ready", async () => {
+		const missingIdx = await createReadinessApp();
+		await missingIdx.db.run(
+			sql`DROP INDEX grading_feedback_audio_draft_org_idx`,
+		);
+		const resIdx = await callReadyz(missingIdx.app);
+		expect(resIdx.status).toBe(503);
+		expect(await resIdx.text()).toBe('{"ok":false}');
+
+		const missingTable = await createReadinessApp();
+		await missingTable.db.run(sql`DROP TABLE grading_feedback_audio_draft`);
+		const resTable = await callReadyz(missingTable.app);
+		expect(resTable.status).toBe(503);
+		expect(await resTable.text()).toBe('{"ok":false}');
+
+		const missingCol = await createReadinessApp();
+		await missingCol.db.run(
+			sql`ALTER TABLE quiz_attempt DROP COLUMN feedback_audio_key`,
+		);
+		const resCol = await callReadyz(missingCol.app);
+		expect(resCol.status).toBe(503);
+		expect(await resCol.text()).toBe('{"ok":false}');
+	});
+
+	test("phase 2 performance indexes or quiz_attempt.total_questions absent is not ready", async () => {
+		for (const indexName of [
+			"assignment_test_part_prompt_idx",
+			"class_assignment_org_prompt_idx",
+			"study_pack_item_source_idx",
+			"assignment_prompt_org_manual_created_idx",
+			"student_email_normalized_idx",
+		]) {
+			const missingIdx = await createReadinessApp();
+			await missingIdx.db.run(sql.raw(`DROP INDEX ${indexName}`));
+			const resIdx = await callReadyz(missingIdx.app);
+			expect(resIdx.status, indexName).toBe(503);
+			expect(await resIdx.text()).toBe('{"ok":false}');
+		}
+
+		const missingTotalCol = await createReadinessApp();
+		await missingTotalCol.db.run(
+			sql`ALTER TABLE quiz_attempt DROP COLUMN total_questions`,
+		);
+		const resTotalCol = await callReadyz(missingTotalCol.app);
+		expect(resTotalCol.status).toBe(503);
+		expect(await resTotalCol.text()).toBe('{"ok":false}');
+	});
+
 	test("notification_record.queued_at column absent reduces PROBE_QUERY column count and is not ready", async () => {
 		const t = await createReadinessApp();
 		const before = (await t.db.get(PROBE_QUERY)) as { columns?: number };
@@ -194,6 +269,44 @@ describe("/readyz", () => {
 		const res = await callReadyz(t.app);
 		expect(res.status).toBe(503);
 		expect(await res.text()).toBe('{"ok":false}');
+	});
+
+	test("student feedback tables, partial index, or lesson.completed_at absent is not ready", async () => {
+		const missingTable = await createReadinessApp();
+		await missingTable.db.run(sql`DROP TABLE feedback_response_answer`);
+		await missingTable.db.run(sql`DROP TABLE feedback_response`);
+		await missingTable.db.run(sql`DROP TABLE feedback_dispatch`);
+		await missingTable.db.run(sql`DROP TABLE feedback_manual_batch`);
+		await missingTable.db.run(sql`DROP TABLE feedback_trigger_rule`);
+		await missingTable.db.run(sql`DROP TABLE feedback_question`);
+		await missingTable.db.run(sql`DROP TABLE feedback_form`);
+		expect((await callReadyz(missingTable.app)).status).toBe(503);
+
+		const missingIndex = await createReadinessApp();
+		await missingIndex.db.run(
+			sql`DROP INDEX feedback_dispatch_pending_manual_uq`,
+		);
+		expect((await callReadyz(missingIndex.app)).status).toBe(503);
+
+		const missingCol = await createReadinessApp();
+		await missingCol.db.run(sql`ALTER TABLE lesson DROP COLUMN completed_at`);
+		expect((await callReadyz(missingCol.app)).status).toBe(503);
+	});
+
+	test("weekly_student_report_run table or unique index absent is not ready", async () => {
+		const missingTable = await createReadinessApp();
+		await missingTable.db.run(sql`DROP TABLE weekly_student_report_run`);
+		const resTable = await callReadyz(missingTable.app);
+		expect(resTable.status).toBe(503);
+		expect(await resTable.text()).toBe('{"ok":false}');
+
+		const missingIndex = await createReadinessApp();
+		await missingIndex.db.run(
+			sql`DROP INDEX weekly_student_report_run_org_idem_uq`,
+		);
+		const resIdx = await callReadyz(missingIndex.app);
+		expect(resIdx.status).toBe(503);
+		expect(await resIdx.text()).toBe('{"ok":false}');
 	});
 
 	test("database error (getDb throws) returns the same generic 503", async () => {

@@ -206,7 +206,7 @@ export function registerVocabMcpSurface(
 		{
 			title: "Tạo & import bộ từ vựng IELTS",
 			description:
-				"Hướng dẫn Claude soạn và import bộ từ vựng (Word & Chunk, IPA, từ loại, nghĩa tiếng Việt, ví dụ) vào Ngân hàng từ vựng Teacher OS.",
+				"Hướng dẫn trợ lý AI soạn và import bộ từ vựng (Word & Chunk, IPA, từ loại, nghĩa tiếng Việt, ví dụ) vào Ngân hàng từ vựng Teacher OS.",
 			argsSchema: z.object({
 				topic: z.string().trim().min(1).describe("Chủ đề bộ từ vựng"),
 				groupName: z
@@ -662,7 +662,15 @@ export function registerVocabMcpSurface(
 					groupId: resolvedGroup?.id ?? null,
 					decks: validatedImport.data.decks,
 				},
-				{ detectDuplicateTitles: true, now: ts },
+				{
+					detectDuplicateTitles: true,
+					now: ts,
+					autoAudio: {
+						getMediaStore: deps.getMediaStore,
+						getVocabAudioGenerator: deps.getVocabAudioGenerator,
+						runInBackground: deps.runInBackground,
+					},
+				},
 			);
 			if (!imported.ok) {
 				return toolError(
@@ -678,7 +686,7 @@ export function registerVocabMcpSurface(
 				duplicateTitles: imported.data.duplicateTitles,
 				vocabBankUrl: urls.vocabBank,
 				mediaNotice:
-					"Các từ vừa import chưa có file âm thanh phát âm. Giáo viên có thể mở /teacher/vocab trên web để tải audio cho từng từ nếu muốn bật minigame nghe.",
+					"Khi máy chủ cấu hình VieNeu TTS, audio phát âm giọng Michael đang được tự sinh nền cho tối đa 20 từ tiếng Anh đầu tiên. Giáo viên có thể mở /teacher/vocab để nghe thử, tạo hàng loạt các từ còn lại hoặc tải file âm thanh/ảnh thủ công.",
 			});
 		},
 	);
@@ -754,7 +762,15 @@ export function registerVocabMcpSurface(
 				principal.orgId,
 				deck_id,
 				validatedWords.data.words,
-				{ bankOnly: true, now: now() },
+				{
+					bankOnly: true,
+					now: now(),
+					autoAudio: {
+						getMediaStore: deps.getMediaStore,
+						getVocabAudioGenerator: deps.getVocabAudioGenerator,
+						runInBackground: deps.runInBackground,
+					},
+				},
 			);
 			if (!res.ok) {
 				return toolError(formatVocabServiceError(res, { deckId: deck_id }));
@@ -1029,6 +1045,11 @@ export function registerVocabMcpSurface(
 					sortOrder,
 				},
 				now(),
+				{
+					getMediaStore: deps.getMediaStore,
+					getVocabAudioGenerator: deps.getVocabAudioGenerator,
+					runInBackground: deps.runInBackground,
+				},
 			);
 			if (!res.ok) {
 				return toolError(

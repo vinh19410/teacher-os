@@ -160,4 +160,54 @@ describe("vocab-speech helper (#1149)", () => {
 		const secondUtt = speak.mock.calls[1]?.[0] as FakeUtterance;
 		expect(secondUtt.voice).toBeNull();
 	});
+
+	it("sanitizes special-character vocab text via sanitizeVocabSpeechText and rejects unspeakable input", () => {
+		const speak = vi.fn();
+		const cancel = vi.fn();
+		Object.defineProperty(window, "speechSynthesis", {
+			configurable: true,
+			value: {
+				speak,
+				cancel,
+				getVoices: () => [],
+				addEventListener: vi.fn(),
+			},
+		});
+
+		class FakeUtterance {
+			text: string;
+			lang = "";
+			rate = 1;
+			voice: unknown = null;
+			onend: (() => void) | null = null;
+			onerror: (() => void) | null = null;
+			constructor(text: string) {
+				this.text = text;
+			}
+		}
+		Object.defineProperty(window, "SpeechSynthesisUtterance", {
+			configurable: true,
+			value: FakeUtterance,
+		});
+
+		speakVocabWord({ text: "be from + (city / country)", lang: "en" });
+		expect((speak.mock.calls[0]?.[0] as FakeUtterance | undefined)?.text).toBe(
+			"be from",
+		);
+
+		speakVocabWord({ text: "make friends with sb", lang: "en" });
+		expect((speak.mock.calls[1]?.[0] as FakeUtterance | undefined)?.text).toBe(
+			"make friends with somebody",
+		);
+
+		speakVocabWord({ text: "affect / effect", lang: "en" });
+		expect((speak.mock.calls[2]?.[0] as FakeUtterance | undefined)?.text).toBe(
+			"affect, effect",
+		);
+
+		const onError = vi.fn();
+		speakVocabWord({ text: "??? --- ...", lang: "en", onError });
+		expect(onError).toHaveBeenCalledTimes(1);
+		expect(speak).toHaveBeenCalledTimes(3);
+	});
 });

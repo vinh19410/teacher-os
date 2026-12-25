@@ -170,6 +170,16 @@ describe("practice-type-catalog canonicalization, expansion, labeling, and sorti
 			"Multiple choice (One answer)",
 		);
 		expect(practiceTypeLabel("listening", "map")).toBe("Map labelling");
+		expect(practiceTypeLabel("reading", "classify")).toBe(
+			"Classify into columns",
+		);
+		expect(practiceTypeLabel("listening", "classify")).toBe(
+			"Classify into columns",
+		);
+		expect(canonicalizePracticeType("reading", "classify")).toBe("classify");
+		expect(expandPracticeTypeFilter("listening", "classify")).toEqual([
+			"classify",
+		]);
 		expect(practiceTypeLabel("writing", "map")).toBe("Bản đồ");
 		expect(practiceTypeLabel("writing", "chart")).toBe("Biểu đồ");
 		expect(practiceTypeLabel("writing", "discuss")).toBe("Discuss both views");

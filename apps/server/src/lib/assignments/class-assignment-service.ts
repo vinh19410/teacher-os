@@ -1,11 +1,25 @@
 import {
+	ASSIGNMENT_ANSWER_CHOICES,
+	ASSIGNMENT_OPTION_BANK_MAX,
+	allowsOptionBankReuse,
+	answerKindByType,
 	CLASS_ASSIGNMENT_BULK_MAX_PROMPTS,
 	CLASS_ASSIGNMENT_ERROR_CODES,
 	CLASS_ERROR_CODES,
+	type ClassAssignmentDeadlineUpdateResponse,
 	type ClassAssignmentRecallResponse,
 	type ClassAssignmentTargetScope,
+	optionBankKindFor,
 	TIME_REGEX,
 } from "@teacher-os/api/contracts";
+import {
+	CLASSIFY_COLUMN_MAX,
+	CLASSIFY_COLUMN_MIN,
+	CLASSIFY_TYPE,
+	hasLeadingEmptyClassifyTitle,
+	parseClassifyColumn,
+	validateClassifyAlts,
+} from "@teacher-os/api/lib/classify";
 import { parseStartDateStrict } from "@teacher-os/api/skeleton";
 import {
 	vietnamDateTimeMs,
@@ -20,11 +34,13 @@ import {
 } from "@teacher-os/db/schema/class-assignment";
 import { classSession } from "@teacher-os/db/schema/class-session";
 import { enrollment } from "@teacher-os/db/schema/enrollment";
+import { gradingFeedbackAudioDraft } from "@teacher-os/db/schema/grading-feedback-audio-draft";
 import { lesson } from "@teacher-os/db/schema/lesson";
 import { notificationRecord } from "@teacher-os/db/schema/notification-record";
 import { holidaySessionShift } from "@teacher-os/db/schema/organization-holiday";
 import { quizAttempt } from "@teacher-os/db/schema/quiz-attempt";
 import { quizAttemptAnnotation } from "@teacher-os/db/schema/quiz-attempt-annotation";
+import { quizAttemptMedia } from "@teacher-os/db/schema/quiz-attempt-media";
 import { syllabusLesson, syllabusModule } from "@teacher-os/db/schema/syllabus";
 import {
 	and,
@@ -41,16 +57,19 @@ import {
 } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import type { Db } from "../../app";
+import { parseQuestions } from "../../routes/snapshot";
 import type { MediaStore } from "../media-store";
 import {
 	emitNotifications,
 	type NotificationDeps,
 } from "../notifications/emit";
 import {
+	assignmentDeadlineUpdatedEvents,
 	assignmentPublishedEvents,
 	assignmentsBulkPublishedEvents,
 } from "../notifications/templates";
 import { findClassCurriculum } from "../syllabus-curriculum";
+import { parseStrictOptionBank } from "./option-bank";
 
 export const CLASS_ASSIGNMENT_LIMIT_PER_CLASS = 200;
 export const CLASS_ASSIGNMENT_MAX_STUDENTS = 100;
@@ -66,10 +85,12 @@ export const CLASS_ASSIGNMENT_SERVICE_CODES = {
 	CLASS_PAUSED: CLASS_ERROR_CODES.CLASS_PAUSED,
 	PROMPT_NOT_FOUND: CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_NOT_FOUND,
 	PROMPT_NOT_READY: CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_NOT_READY,
+	PROMPT_OPTION_BANK_INVALID:
+		CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_OPTION_BANK_INVALID,
 	DUPLICATE_PROMPTS: CLASS_ASSIGNMENT_ERROR_CODES.DUPLICATE_PROMPTS,
 	INVALID_SESSION: CLASS_ASSIGNMENT_ERROR_CODES.INVALID_SESSION,
-	INVALID_DATE: "INVALID_DATE",
-	PAST_TIME: "PAST_TIME",
+	INVALID_DATE: CLASS_ASSIGNMENT_ERROR_CODES.INVALID_DATE,
+	PAST_TIME: CLASS_ASSIGNMENT_ERROR_CODES.PAST_TIME,
 	DUPLICATE_STUDENTS: "DUPLICATE_STUDENTS",
 	STUDENT_NOT_ENROLLED: "STUDENT_NOT_ENROLLED",
 	NO_ACTIVE_STUDENTS: "NO_ACTIVE_STUDENTS",
@@ -1124,6 +1145,70 @@ function buildTargetInsertStatements(
 	return statements;
 }
 
+export interface ValidatedAssignmentDeadline {
+	todayVN: string;
+	effectiveDueTime: string;
+	dueAtMs: number;
+	dueAtDate: Date;
+}
+
+export function validateAssignmentDeadline(
+	input: { due: string; dueTime?: string },
+	now: Date = new Date(),
+): ClassAssignmentServiceResult<ValidatedAssignmentDeadline> {
+	const todayVN = vietnamTodayISO(now);
+	if (!parseStartDateStrict(input.due) || input.due < todayVN) {
+		return {
+			ok: false,
+			status: 400,
+			error: "invalid due date",
+			code: CLASS_ASSIGNMENT_SERVICE_CODES.INVALID_DATE,
+			reason: "invalid-date",
+		};
+	}
+	if (input.dueTime !== undefined && !TIME_REGEX.test(input.dueTime)) {
+		return {
+			ok: false,
+			status: 400,
+			error: "invalid due time",
+			code: CLASS_ASSIGNMENT_SERVICE_CODES.INVALID_DATE,
+			reason: "invalid-date",
+		};
+	}
+	const effectiveDueTime = input.dueTime ?? "23:59";
+	const dueAtMs = vietnamDateTimeMs(input.due, effectiveDueTime);
+	if (Number.isNaN(dueAtMs)) {
+		return {
+			ok: false,
+			status: 400,
+			error: "invalid due date",
+			code: CLASS_ASSIGNMENT_SERVICE_CODES.INVALID_DATE,
+			reason: "invalid-date",
+		};
+	}
+	if (
+		!(input.due === todayVN && effectiveDueTime === "23:59") &&
+		dueAtMs <= now.getTime()
+	) {
+		return {
+			ok: false,
+			status: 400,
+			error: "invalid due time",
+			code: CLASS_ASSIGNMENT_SERVICE_CODES.PAST_TIME,
+			reason: "past-time",
+		};
+	}
+	return {
+		ok: true,
+		data: {
+			todayVN,
+			effectiveDueTime,
+			dueAtMs,
+			dueAtDate: new Date(dueAtMs),
+		},
+	};
+}
+
 async function validateAssignmentTargetContext(
 	db: Db,
 	orgId: string,
@@ -1205,50 +1290,12 @@ async function validateAssignmentTargetContext(
 		};
 	}
 
-	const todayVN = vietnamTodayISO(now);
-	if (!parseStartDateStrict(input.due) || input.due < todayVN) {
-		return {
-			ok: false,
-			status: 400,
-			error: "invalid due date",
-			code: CLASS_ASSIGNMENT_SERVICE_CODES.INVALID_DATE,
-			reason: "invalid-date",
-		};
-	}
-	if (input.dueTime !== undefined && !TIME_REGEX.test(input.dueTime)) {
-		return {
-			ok: false,
-			status: 400,
-			error: "invalid due time",
-			code: CLASS_ASSIGNMENT_SERVICE_CODES.INVALID_DATE,
-			reason: "invalid-date",
-		};
-	}
-	const effectiveDueTime = input.dueTime ?? "23:59";
-	const dueAtMs = vietnamDateTimeMs(input.due, effectiveDueTime);
-	if (Number.isNaN(dueAtMs)) {
-		return {
-			ok: false,
-			status: 400,
-			error: "invalid due date",
-			code: CLASS_ASSIGNMENT_SERVICE_CODES.INVALID_DATE,
-			reason: "invalid-date",
-		};
-	}
-	if (
-		input.dueTime !== undefined &&
-		!(input.due === todayVN && input.dueTime === "23:59") &&
-		dueAtMs <= now.getTime()
-	) {
-		return {
-			ok: false,
-			status: 400,
-			error: "invalid due time",
-			code: CLASS_ASSIGNMENT_SERVICE_CODES.PAST_TIME,
-			reason: "past-time",
-		};
-	}
-	const dueAtDate = new Date(dueAtMs);
+	const deadlineResult = validateAssignmentDeadline(
+		{ due: input.due, dueTime: input.dueTime },
+		now,
+	);
+	if (!deadlineResult.ok) return deadlineResult;
+	const { dueAtDate } = deadlineResult.data;
 	const normalizedNote = input.note.trim().slice(0, 2000);
 
 	const explicitIds = input.studentIds ?? [];
@@ -1338,6 +1385,93 @@ async function validateAssignmentTargetContext(
 	};
 }
 
+function hasValidPromptOptionBank(prompt: {
+	id: string;
+	skill: string;
+	type: string;
+	questions: string;
+	optionBank: string;
+	libraryRef: string | null;
+}): boolean {
+	if ((prompt.libraryRef ?? "").trim().length > 0) return true;
+	const questions = parseQuestions(prompt.questions, prompt.id);
+	const bankKind = optionBankKindFor(
+		prompt.skill,
+		prompt.type,
+		questions.map((question) => question.type),
+	);
+	if (!bankKind) return true;
+	const optionBank = parseStrictOptionBank(prompt.optionBank);
+	if (optionBank === null) return false;
+	if (prompt.type === CLASSIFY_TYPE) {
+		if (
+			optionBank.length < CLASSIFY_COLUMN_MIN ||
+			optionBank.length > CLASSIFY_COLUMN_MAX
+		) {
+			return false;
+		}
+		for (const col of optionBank) {
+			if (
+				hasLeadingEmptyClassifyTitle(col) ||
+				parseClassifyColumn(col).title.length === 0
+			) {
+				return false;
+			}
+		}
+		const validLabels = ASSIGNMENT_ANSWER_CHOICES.letter.slice(
+			0,
+			optionBank.length,
+		);
+		for (const question of questions) {
+			if (!validLabels.includes(question.answer as never)) {
+				return false;
+			}
+			if (
+				validateClassifyAlts(
+					question.answer,
+					question.alts ?? "",
+					optionBank.length,
+				) !== null
+			) {
+				return false;
+			}
+		}
+		return true;
+	}
+	const bankQuestions = questions.filter(
+		(question) => answerKindByType[question.type ?? prompt.type] === bankKind,
+	);
+	const reuseAllowed =
+		bankQuestions.length > 0 &&
+		bankQuestions.every((question) =>
+			allowsOptionBankReuse(question.type ?? prompt.type),
+		);
+	if (
+		optionBank.length < CLASSIFY_COLUMN_MIN ||
+		optionBank.length > ASSIGNMENT_OPTION_BANK_MAX ||
+		(!reuseAllowed &&
+			(bankQuestions.length > ASSIGNMENT_OPTION_BANK_MAX ||
+				optionBank.length < bankQuestions.length))
+	) {
+		return false;
+	}
+	const labels = ASSIGNMENT_ANSWER_CHOICES[bankKind];
+	const usedSentend = new Set<string>();
+	for (const question of bankQuestions) {
+		const labelIndex = labels.indexOf(question.answer as never);
+		if (labelIndex < 0 || labelIndex >= optionBank.length) {
+			return false;
+		}
+		if ((question.type ?? prompt.type) === "sentend") {
+			if (usedSentend.has(question.answer)) {
+				return false;
+			}
+			usedSentend.add(question.answer);
+		}
+	}
+	return true;
+}
+
 export async function createClassAssignment(
 	db: Db,
 	orgId: string,
@@ -1383,6 +1517,11 @@ export async function createClassAssignment(
 			id: assignmentPrompt.id,
 			title: assignmentPrompt.title,
 			status: assignmentPrompt.status,
+			skill: assignmentPrompt.skill,
+			type: assignmentPrompt.type,
+			questions: assignmentPrompt.questions,
+			optionBank: assignmentPrompt.optionBank,
+			libraryRef: assignmentPrompt.libraryRef,
 		})
 		.from(assignmentPrompt)
 		.where(
@@ -1406,6 +1545,14 @@ export async function createClassAssignment(
 			status: 400,
 			error: "prompt not ready",
 			code: CLASS_ASSIGNMENT_SERVICE_CODES.PROMPT_NOT_READY,
+		};
+	}
+	if (!hasValidPromptOptionBank(prompt)) {
+		return {
+			ok: false,
+			status: 400,
+			error: "prompt option bank incomplete",
+			code: CLASS_ASSIGNMENT_SERVICE_CODES.PROMPT_OPTION_BANK_INVALID,
 		};
 	}
 
@@ -1764,6 +1911,26 @@ export async function recallClassAssignment(
 				),
 			),
 		db
+			.delete(gradingFeedbackAudioDraft)
+			.where(
+				and(
+					eq(gradingFeedbackAudioDraft.orgId, orgId),
+					inArray(gradingFeedbackAudioDraft.attemptId, attemptIdsSubquery),
+					canRecallGuard,
+				),
+			)
+			.returning({ audioKey: gradingFeedbackAudioDraft.audioKey }),
+		db
+			.delete(quizAttemptMedia)
+			.where(
+				and(
+					eq(quizAttemptMedia.orgId, orgId),
+					inArray(quizAttemptMedia.attemptId, attemptIdsSubquery),
+					canRecallGuard,
+				),
+			)
+			.returning({ mediaKey: quizAttemptMedia.mediaKey }),
+		db
 			.delete(quizAttempt)
 			.where(
 				and(
@@ -1777,6 +1944,7 @@ export async function recallClassAssignment(
 				id: quizAttempt.id,
 				studentId: quizAttempt.studentId,
 				mediaKey: quizAttempt.mediaKey,
+				feedbackAudioKey: quizAttempt.feedbackAudioKey,
 			}),
 		db
 			.delete(classAssignmentTarget)
@@ -1792,7 +1960,10 @@ export async function recallClassAssignment(
 			.where(
 				and(
 					eq(notificationRecord.orgId, orgId),
-					eq(notificationRecord.eventType, "assignment_published"),
+					inArray(notificationRecord.eventType, [
+						"assignment_published",
+						"assignment_deadline_updated",
+					]),
 					eq(notificationRecord.refType, "class_assignment"),
 					eq(notificationRecord.refId, assignmentId),
 					or(
@@ -1808,7 +1979,10 @@ export async function recallClassAssignment(
 			.where(
 				and(
 					eq(notificationRecord.orgId, orgId),
-					eq(notificationRecord.eventType, "assignment_published"),
+					inArray(notificationRecord.eventType, [
+						"assignment_published",
+						"assignment_deadline_updated",
+					]),
 					eq(notificationRecord.refType, "class_assignment"),
 					eq(notificationRecord.refId, assignmentId),
 					inArray(notificationRecord.status, ["sent", "read"]),
@@ -1831,8 +2005,19 @@ export async function recallClassAssignment(
 			.returning({ id: classAssignment.id }),
 	]);
 
+	const [
+		,
+		,
+		deletedAudioDraftsRaw,
+		deletedAttemptMediaRaw,
+		deletedAttemptsRaw,
+		,
+		,
+		,
+		deletedAssignmentsRaw,
+	] = batchResults;
 	const deletedAssignments =
-		(batchResults[6] as Array<{ id: string }> | undefined) ?? [];
+		(deletedAssignmentsRaw as Array<{ id: string }> | undefined) ?? [];
 	if (deletedAssignments.length === 0) {
 		const [existing] = await db
 			.select({ id: classAssignment.id })
@@ -1862,16 +2047,37 @@ export async function recallClassAssignment(
 		};
 	}
 
+	const deletedAudioDrafts =
+		(deletedAudioDraftsRaw as Array<{ audioKey: string | null }> | undefined) ??
+		[];
+	const deletedAttemptMedia =
+		(deletedAttemptMediaRaw as Array<{ mediaKey: string }> | undefined) ?? [];
 	const deletedAttempts =
-		(batchResults[2] as
-			| Array<{ id: string; studentId: string; mediaKey: string | null }>
+		(deletedAttemptsRaw as
+			| Array<{
+					id: string;
+					studentId: string;
+					mediaKey: string | null;
+					feedbackAudioKey: string | null;
+			  }>
 			| undefined) ?? [];
 	const deletedDraftCount = deletedAttempts.filter(
 		(row) => !row.studentId.startsWith("demo-student:"),
 	).length;
-	const mediaKeys = deletedAttempts
-		.map((row) => row.mediaKey)
-		.filter((key): key is string => typeof key === "string" && key.length > 0);
+	const mediaKeys = Array.from(
+		new Set(
+			[
+				...deletedAudioDrafts.map((row) => row.audioKey),
+				...deletedAttemptMedia.map((row) => row.mediaKey),
+				...deletedAttempts.flatMap((row) => [
+					row.mediaKey,
+					row.feedbackAudioKey,
+				]),
+			].filter(
+				(key): key is string => typeof key === "string" && key.length > 0,
+			),
+		),
+	);
 	const store = deps?.getMediaStore?.();
 	if (store && mediaKeys.length > 0) {
 		const cleanupWork = Promise.allSettled(
@@ -1896,6 +2102,206 @@ export async function recallClassAssignment(
 		data: {
 			id: assignmentId,
 			deletedDraftCount,
+		},
+	};
+}
+
+export interface UpdateClassAssignmentDeadlineInput {
+	due: string;
+	dueTime?: string;
+	notifyStudents?: boolean;
+}
+
+export interface UpdateClassAssignmentDeadlineDeps {
+	getNotificationDeps?: () => NotificationDeps;
+	now?: () => Date;
+}
+
+/**
+ * Điều chỉnh hạn nộp (`due` & `dueAt`) cho lượt giao bài tập thường (`class_study_pack_id IS NULL`).
+ * Chỉ cập nhật đúng 2 cột `due` & `due_at` trên `class_assignment`, bảo toàn 100%
+ * target, attempt (kể cả `in_progress` / đã chấm), annotation, draft và file R2.
+ */
+export async function updateClassAssignmentDeadline(
+	db: Db,
+	orgId: string,
+	classId: string,
+	assignmentId: string,
+	input: UpdateClassAssignmentDeadlineInput,
+	deps?: UpdateClassAssignmentDeadlineDeps,
+): Promise<
+	ClassAssignmentServiceResult<ClassAssignmentDeadlineUpdateResponse>
+> {
+	const now = deps?.now ? deps.now() : new Date();
+	const validated = validateAssignmentDeadline(
+		{ due: input.due, dueTime: input.dueTime },
+		now,
+	);
+	if (!validated.ok) return validated;
+
+	const { dueAtMs, dueAtDate } = validated.data;
+
+	// 1. Pre-read có lọc orgId + classId + classStudyPackId IS NULL.
+	//    KHÔNG lọc classTable.status = 'active' để cho phép gia hạn ở cả lớp active & paused (BR-04).
+	const [existing] = await db
+		.select({
+			id: classAssignment.id,
+			classId: classAssignment.classId,
+			title: classAssignment.title,
+			due: classAssignment.due,
+			dueAt: classAssignment.dueAt,
+		})
+		.from(classAssignment)
+		.where(
+			and(
+				eq(classAssignment.id, assignmentId),
+				eq(classAssignment.classId, classId),
+				eq(classAssignment.orgId, orgId),
+				isNull(classAssignment.classStudyPackId),
+			),
+		)
+		.limit(1);
+
+	if (!existing) {
+		return {
+			ok: false,
+			status: 404,
+			error: "assignment not found",
+			code: CLASS_ASSIGNMENT_SERVICE_CODES.ASSIGNMENT_NOT_FOUND,
+		};
+	}
+
+	const previousDue = existing.due;
+	const previousDueAt = existing.dueAt ? existing.dueAt.toISOString() : null;
+
+	// 2. Idempotent No-op (chỉ tính no-op khi bản ghi đã có dueAt khác null).
+	if (
+		existing.due === input.due &&
+		existing.dueAt !== null &&
+		existing.dueAt.getTime() === dueAtMs
+	) {
+		return {
+			ok: true,
+			data: {
+				id: existing.id,
+				classId: existing.classId,
+				due: existing.due,
+				dueAt: existing.dueAt.toISOString(),
+				previousDue,
+				previousDueAt,
+				changed: false,
+				notifiedStudentCount: 0,
+			},
+		};
+	}
+
+	// 3. Atomic single-statement UPDATE (chỉ chạm 2 cột due & due_at, giữ nguyên 100% targets/attempts/media).
+	const [updated] = await db
+		.update(classAssignment)
+		.set({
+			due: input.due,
+			dueAt: dueAtDate,
+		})
+		.where(
+			and(
+				eq(classAssignment.id, assignmentId),
+				eq(classAssignment.classId, classId),
+				eq(classAssignment.orgId, orgId),
+				isNull(classAssignment.classStudyPackId),
+			),
+		)
+		.returning({
+			id: classAssignment.id,
+			classId: classAssignment.classId,
+			title: classAssignment.title,
+			due: classAssignment.due,
+			dueAt: classAssignment.dueAt,
+		});
+
+	// Phòng thủ race condition nếu bài vừa bị recallClassAssignment xóa giữa Pre-read và UPDATE.
+	if (!updated) {
+		return {
+			ok: false,
+			status: 404,
+			error: "assignment not found",
+			code: CLASS_ASSIGNMENT_SERVICE_CODES.ASSIGNMENT_NOT_FOUND,
+		};
+	}
+
+	const newDueAtIso = (updated.dueAt ?? dueAtDate).toISOString();
+
+	// 4. Phát thông báo cho học viên active chưa nộp (fail-open tuyệt đối).
+	let notifiedStudentCount = 0;
+	if (input.notifyStudents !== false && deps?.getNotificationDeps) {
+		try {
+			const unsubmittedRows = await db
+				.select({ studentId: classAssignmentTarget.studentId })
+				.from(classAssignmentTarget)
+				.innerJoin(
+					enrollment,
+					and(
+						eq(enrollment.orgId, orgId),
+						eq(enrollment.classId, classId),
+						eq(enrollment.studentId, classAssignmentTarget.studentId),
+						eq(enrollment.status, "active"),
+					),
+				)
+				.where(
+					and(
+						eq(classAssignmentTarget.orgId, orgId),
+						eq(classAssignmentTarget.assignmentId, assignmentId),
+						isNull(classAssignmentTarget.submittedAt),
+						notLike(classAssignmentTarget.studentId, "demo-student:%"),
+						sql`NOT EXISTS (
+							SELECT 1 FROM ${quizAttempt}
+							WHERE ${quizAttempt.orgId} = ${orgId}
+								AND ${quizAttempt.assignmentId} = ${assignmentId}
+								AND ${quizAttempt.studentId} = ${classAssignmentTarget.studentId}
+								AND ${quizAttempt.mode} = 'assignment'
+								AND ${quizAttempt.status} = 'submitted'
+						)`,
+					),
+				);
+
+			const recipientIds = [
+				...new Set(unsubmittedRows.map((r) => r.studentId)),
+			];
+			if (recipientIds.length > 0) {
+				const enqueued = await emitNotifications(
+					deps.getNotificationDeps(),
+					orgId,
+					assignmentDeadlineUpdatedEvents({
+						classAssignmentId: updated.id,
+						title: updated.title,
+						previousDue,
+						previousDueAt,
+						due: updated.due,
+						dueAt: newDueAtIso,
+						editedAtMs: now.getTime(),
+						studentIds: recipientIds,
+					}),
+				);
+				notifiedStudentCount = enqueued.createdIds.length;
+			}
+		} catch (error) {
+			console.error(
+				"[class-assignment] deadline update notification failed (update preserved):",
+				error,
+			);
+		}
+	}
+
+	return {
+		ok: true,
+		data: {
+			id: updated.id,
+			classId: updated.classId,
+			due: updated.due,
+			dueAt: newDueAtIso,
+			previousDue,
+			previousDueAt,
+			changed: true,
+			notifiedStudentCount,
 		},
 	};
 }
@@ -1969,6 +2375,11 @@ export async function createClassAssignmentsBulk(
 			id: assignmentPrompt.id,
 			title: assignmentPrompt.title,
 			status: assignmentPrompt.status,
+			skill: assignmentPrompt.skill,
+			type: assignmentPrompt.type,
+			questions: assignmentPrompt.questions,
+			optionBank: assignmentPrompt.optionBank,
+			libraryRef: assignmentPrompt.libraryRef,
 		})
 		.from(assignmentPrompt)
 		.where(
@@ -1997,6 +2408,14 @@ export async function createClassAssignmentsBulk(
 				status: 400,
 				error: "prompt not ready",
 				code: CLASS_ASSIGNMENT_SERVICE_CODES.PROMPT_NOT_READY,
+			};
+		}
+		if (!hasValidPromptOptionBank(row)) {
+			return {
+				ok: false,
+				status: 400,
+				error: "prompt option bank incomplete",
+				code: CLASS_ASSIGNMENT_SERVICE_CODES.PROMPT_OPTION_BANK_INVALID,
 			};
 		}
 		orderedPrompts.push(row);

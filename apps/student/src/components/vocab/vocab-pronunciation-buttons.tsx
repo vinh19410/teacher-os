@@ -1,7 +1,7 @@
 import { Button } from "@teacher-os/ui/components/button";
 import { claimAudioPlayback } from "@teacher-os/ui/lib/audio-playback-coordinator";
 import { warmSpeechVoices } from "@teacher-os/ui/lib/speech-voice";
-import { SnailIcon, Volume2Icon } from "lucide-react";
+import { Loader2Icon, SnailIcon, SquareIcon, Volume2Icon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fetchVocabAudioObjectUrl } from "@/lib/repos/vocab";
 import { isSpeechSynthesisSupported, speakVocabWord } from "@/lib/vocab-speech";
@@ -9,6 +9,9 @@ import { isSpeechSynthesisSupported, speakVocabWord } from "@/lib/vocab-speech";
 const PLAYBACK_RATES = { normal: 1, slow: 0.6 } as const;
 
 type PlaySpeed = keyof typeof PLAYBACK_RATES;
+
+const ACTIVE_PLAY_BUTTON_CLASS =
+	"aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-primary-foreground aria-pressed:hover:bg-primary/90 dark:aria-pressed:border-primary dark:aria-pressed:bg-primary dark:aria-pressed:text-primary-foreground dark:aria-pressed:hover:bg-primary/90";
 
 /**
  * 2 nút phát âm từ vựng: Nghe (tốc độ thường) / Nghe chậm (0.6x, giữ cao độ).
@@ -140,6 +143,7 @@ export function VocabPronunciationButtons({
 	return (
 		<div
 			data-testid={testIdPrefix}
+			data-audio-source="file"
 			role="group"
 			aria-label="Phát âm"
 			className="flex items-center justify-center gap-2"
@@ -152,7 +156,7 @@ export function VocabPronunciationButtons({
 				aria-pressed={playing === "normal"}
 				aria-label="Nghe phát âm tốc độ bình thường"
 				onClick={() => play("normal")}
-				className="min-h-11 border-border text-foreground aria-pressed:border-primary aria-pressed:text-primary"
+				className={`min-h-11 border-border text-foreground ${ACTIVE_PLAY_BUTTON_CLASS}`}
 			>
 				<Volume2Icon aria-hidden />
 				Nghe
@@ -165,7 +169,7 @@ export function VocabPronunciationButtons({
 				aria-pressed={playing === "slow"}
 				aria-label="Nghe phát âm tốc độ chậm"
 				onClick={() => play("slow")}
-				className="min-h-11 border-border text-foreground aria-pressed:border-primary aria-pressed:text-primary"
+				className={`min-h-11 border-border text-foreground ${ACTIVE_PLAY_BUTTON_CLASS}`}
 			>
 				<SnailIcon aria-hidden />
 				Nghe chậm
@@ -204,6 +208,7 @@ export function VocabWordAudioControl({
 }) {
 	const [audioUrl, setAudioUrl] = useState<string | null>(null);
 	const [fetchFailed, setFetchFailed] = useState(false);
+	const [compactFetchFailed, setCompactFetchFailed] = useState(false);
 	const [speechPlaying, setSpeechPlaying] = useState<PlaySpeed | null>(null);
 	const [compactPlaying, setCompactPlaying] = useState(false);
 	const [loadingCompact, setLoadingCompact] = useState(false);
@@ -258,6 +263,7 @@ export function VocabWordAudioControl({
 	useEffect(() => {
 		stopAll();
 		setFetchFailed(false);
+		setCompactFetchFailed(false);
 		setAudioUrl(null);
 		if (!hasAudio || !autoFetch || variant === "compact") {
 			return;
@@ -384,6 +390,7 @@ export function VocabWordAudioControl({
 				};
 				audio.addEventListener("ended", finishCompactAudio);
 				audio.addEventListener("error", finishCompactAudio);
+				setCompactFetchFailed(false);
 				setCompactPlaying(true);
 				await audio.play();
 				return;
@@ -396,6 +403,7 @@ export function VocabWordAudioControl({
 					return;
 				}
 				setCompactPlaying(false);
+				setCompactFetchFailed(true);
 				fellBackToSpeech = true;
 				// Fallback xuống SpeechSynthesis nếu file audio lỗi
 			} finally {
@@ -441,19 +449,34 @@ export function VocabWordAudioControl({
 
 	if (variant === "compact") {
 		if (!hasAudio && !speechSupported) return null;
+		const compactAudioSource: "file" | "tts" =
+			hasAudio && !compactFetchFailed ? "file" : "tts";
+		const compactAriaLabel = loadingCompact
+			? `Đang tải phát âm ${word}`
+			: compactPlaying
+				? `Dừng phát âm ${word}`
+				: `Nghe phát âm ${word}`;
 		return (
 			<Button
 				type="button"
 				size="icon-sm"
 				variant="outline"
 				data-testid={`${testIdPrefix}-compact`}
+				data-audio-source={compactAudioSource}
 				disabled={disabled || loadingCompact}
 				aria-pressed={compactPlaying}
-				aria-label={`Nghe phát âm ${word}`}
+				aria-busy={loadingCompact || undefined}
+				aria-label={compactAriaLabel}
 				onClick={() => void handleCompactClick()}
-				className="shrink-0 border-border text-foreground aria-pressed:border-primary aria-pressed:text-primary"
+				className={`size-9 shrink-0 border-border text-foreground sm:size-8 ${ACTIVE_PLAY_BUTTON_CLASS}`}
 			>
-				<Volume2Icon aria-hidden="true" className="size-4" />
+				{loadingCompact ? (
+					<Loader2Icon aria-hidden="true" className="size-4 animate-spin" />
+				) : compactPlaying ? (
+					<SquareIcon aria-hidden="true" className="size-3.5 fill-current" />
+				) : (
+					<Volume2Icon aria-hidden="true" className="size-4" />
+				)}
 			</Button>
 		);
 	}
@@ -468,9 +491,19 @@ export function VocabWordAudioControl({
 		);
 	}
 
-	// Khi đang tải audio thật và chưa lỗi, chỉ hiện TTS nếu không có audio hoặc fetch lỗi.
-	if (hasAudio && !fetchFailed) {
-		return null;
+	// Khối giữ chỗ min-h-11 tránh nhảy layout khi đang tải audio thật;
+	// chưa gắn data-testid={testIdPrefix} để giữ kỳ vọng test hiện có.
+	if (hasAudio && autoFetch && !fetchFailed) {
+		return (
+			<div
+				data-testid={`${testIdPrefix}-loading`}
+				role="status"
+				className="flex min-h-11 items-center justify-center gap-2 text-muted-foreground text-xs"
+			>
+				<Loader2Icon aria-hidden="true" className="size-4 animate-spin" />
+				<span>Đang tải âm thanh…</span>
+			</div>
+		);
 	}
 
 	if (!speechSupported) {
@@ -478,38 +511,49 @@ export function VocabWordAudioControl({
 	}
 
 	return (
-		<div
-			data-testid={testIdPrefix}
-			role="group"
-			aria-label="Phát âm"
-			className="flex items-center justify-center gap-2"
-		>
-			<Button
-				type="button"
-				variant="outline"
-				data-testid={`${testIdPrefix}-normal`}
-				disabled={disabled}
-				aria-pressed={speechPlaying === "normal"}
-				aria-label="Nghe phát âm tốc độ bình thường"
-				onClick={() => playSpeech("normal")}
-				className="min-h-11 border-border text-foreground aria-pressed:border-primary aria-pressed:text-primary"
+		<div className="flex flex-col items-center gap-1.5">
+			<div
+				data-testid={testIdPrefix}
+				data-audio-source="tts"
+				role="group"
+				aria-label="Phát âm"
+				className="flex items-center justify-center gap-2"
 			>
-				<Volume2Icon aria-hidden />
-				Nghe
-			</Button>
-			<Button
-				type="button"
-				variant="outline"
-				data-testid={`${testIdPrefix}-slow`}
-				disabled={disabled}
-				aria-pressed={speechPlaying === "slow"}
-				aria-label="Nghe phát âm tốc độ chậm"
-				onClick={() => playSpeech("slow")}
-				className="min-h-11 border-border text-foreground aria-pressed:border-primary aria-pressed:text-primary"
-			>
-				<SnailIcon aria-hidden />
-				Nghe chậm
-			</Button>
+				<Button
+					type="button"
+					variant="outline"
+					data-testid={`${testIdPrefix}-normal`}
+					disabled={disabled}
+					aria-pressed={speechPlaying === "normal"}
+					aria-label="Nghe phát âm tốc độ bình thường"
+					onClick={() => playSpeech("normal")}
+					className={`min-h-11 border-border text-foreground ${ACTIVE_PLAY_BUTTON_CLASS}`}
+				>
+					<Volume2Icon aria-hidden />
+					Nghe
+				</Button>
+				<Button
+					type="button"
+					variant="outline"
+					data-testid={`${testIdPrefix}-slow`}
+					disabled={disabled}
+					aria-pressed={speechPlaying === "slow"}
+					aria-label="Nghe phát âm tốc độ chậm"
+					onClick={() => playSpeech("slow")}
+					className={`min-h-11 border-border text-foreground ${ACTIVE_PLAY_BUTTON_CLASS}`}
+				>
+					<SnailIcon aria-hidden />
+					Nghe chậm
+				</Button>
+			</div>
+			{hasAudio && fetchFailed ? (
+				<p
+					data-testid={`${testIdPrefix}-fallback-hint`}
+					className="text-center text-muted-foreground text-xs"
+				>
+					Đang phát bằng giọng đọc dự phòng của trình duyệt
+				</p>
+			) : null}
 		</div>
 	);
 }

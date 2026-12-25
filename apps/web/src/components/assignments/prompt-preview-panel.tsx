@@ -1,7 +1,18 @@
 import { Link } from "@tanstack/react-router";
 import { isEmptyRichText } from "@teacher-os/api/rich-text";
 import { vietnamTodayISO } from "@teacher-os/api/vietnam-date";
-import { Copy, Pencil, Send, Trash2, Undo2, X } from "lucide-react";
+import {
+	CalendarClock,
+	Copy,
+	EyeOff,
+	Globe,
+	Loader2,
+	Pencil,
+	Send,
+	Trash2,
+	Undo2,
+	X,
+} from "lucide-react";
 import {
 	type RefObject,
 	useEffect,
@@ -53,12 +64,19 @@ export interface PromptPreviewPanelProps {
 	onCloseDrawer: () => void;
 	canManage: boolean;
 	duplicating: boolean;
+	togglingStatus?: boolean;
 	onAssign: (prompt: AssignmentPrompt) => void;
 	onEdit: (prompt: AssignmentPrompt) => void;
 	onPreviewFull: (prompt: AssignmentPrompt) => void;
 	onDuplicate: (prompt: AssignmentPrompt) => void;
 	onDeleteDraft: (prompt: AssignmentPrompt) => void;
+	onToggleStatus?: (
+		prompt: AssignmentPrompt,
+		nextStatus: "ready" | "draft",
+	) => void;
+	onEditDeadline?: (assignment: ClassAssignment, className: string) => void;
 	onRecallAssignment?: (assignment: ClassAssignment, className: string) => void;
+	editDeadlineBtnRefs?: RefObject<Map<string, HTMLButtonElement | null>>;
 	historyTabRef?: RefObject<HTMLButtonElement | null>;
 }
 
@@ -73,12 +91,16 @@ export function PromptPreviewPanel({
 	onCloseDrawer,
 	canManage,
 	duplicating,
+	togglingStatus = false,
 	onAssign,
 	onEdit,
 	onPreviewFull,
 	onDuplicate,
 	onDeleteDraft,
+	onToggleStatus,
+	onEditDeadline,
 	onRecallAssignment,
+	editDeadlineBtnRefs,
 	historyTabRef: externalHistoryTabRef,
 }: PromptPreviewPanelProps) {
 	const tabPromptId = useId();
@@ -101,7 +123,22 @@ export function PromptPreviewPanel({
 
 	useEffect(() => {
 		if (isDrawerVisible && !wasDrawerOpenRef.current) {
-			const timer = setTimeout(() => closeBtnRef.current?.focus(), 60);
+			const timer = setTimeout(() => {
+				if (
+					document.querySelector('[role="dialog"]:not([data-preview-drawer])')
+				) {
+					return;
+				}
+				const active = document.activeElement;
+				if (
+					active &&
+					active !== document.body &&
+					drawerRef.current?.contains(active)
+				) {
+					return;
+				}
+				closeBtnRef.current?.focus();
+			}, 60);
 			wasDrawerOpenRef.current = true;
 			return () => clearTimeout(timer);
 		}
@@ -383,8 +420,9 @@ export function PromptPreviewPanel({
 								</div>
 								{(item.assignment.sessionDate ||
 									(canManage &&
-										item.submittedCount === 0 &&
-										onRecallAssignment)) && (
+										(Boolean(onEditDeadline) ||
+											(item.submittedCount === 0 &&
+												Boolean(onRecallAssignment))))) && (
 									<div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
 										<span className="text-muted-foreground text-xs">
 											{item.assignment.sessionDate
@@ -392,27 +430,71 @@ export function PromptPreviewPanel({
 												: ""}
 										</span>
 										{canManage &&
-											item.submittedCount === 0 &&
-											onRecallAssignment && (
-												<Button
-													type="button"
-													variant="ghost"
-													size="sm"
-													data-testid={`history-recall-btn-${item.assignment.id}`}
-													aria-label={`Thu hồi ${item.className} · Hạn ${item.dueDisplay}${
-														item.assignment.sessionDate
-															? ` · Buổi ${formatSessionDate(item.assignment.sessionDate)}`
-															: ""
-													}`}
-													title="Thu hồi bài tập"
-													onClick={() =>
-														onRecallAssignment(item.assignment, item.className)
-													}
-													className="h-7 gap-1 px-2 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
-												>
-													<Undo2 aria-hidden="true" className="size-3.5" />
-													<span>Thu hồi</span>
-												</Button>
+											(onEditDeadline ||
+												(item.submittedCount === 0 && onRecallAssignment)) && (
+												<div className="ml-auto flex flex-wrap items-center justify-end gap-1">
+													{onEditDeadline && (
+														<Button
+															ref={(el) => {
+																if (!editDeadlineBtnRefs) return;
+																if (el) {
+																	editDeadlineBtnRefs.current.set(
+																		item.assignment.id,
+																		el,
+																	);
+																} else {
+																	editDeadlineBtnRefs.current.delete(
+																		item.assignment.id,
+																	);
+																}
+															}}
+															type="button"
+															variant="ghost"
+															size="sm"
+															data-testid={`history-edit-deadline-btn-${item.assignment.id}`}
+															aria-label={`Đổi hạn nộp ${item.className} · Hạn ${item.dueDisplay}${
+																item.assignment.sessionDate
+																	? ` · Buổi ${formatSessionDate(item.assignment.sessionDate)}`
+																	: ""
+															}`}
+															title="Đổi hạn nộp"
+															onClick={() =>
+																onEditDeadline(item.assignment, item.className)
+															}
+															className="h-8 gap-1 px-2 text-muted-foreground hover:bg-accent hover:text-foreground sm:h-7"
+														>
+															<CalendarClock
+																aria-hidden="true"
+																className="size-3.5 shrink-0"
+															/>
+															<span>Đổi hạn</span>
+														</Button>
+													)}
+													{item.submittedCount === 0 && onRecallAssignment && (
+														<Button
+															type="button"
+															variant="ghost"
+															size="sm"
+															data-testid={`history-recall-btn-${item.assignment.id}`}
+															aria-label={`Thu hồi ${item.className} · Hạn ${item.dueDisplay}${
+																item.assignment.sessionDate
+																	? ` · Buổi ${formatSessionDate(item.assignment.sessionDate)}`
+																	: ""
+															}`}
+															title="Thu hồi bài tập"
+															onClick={() =>
+																onRecallAssignment(
+																	item.assignment,
+																	item.className,
+																)
+															}
+															className="h-7 gap-1 px-2 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+														>
+															<Undo2 aria-hidden="true" className="size-3.5" />
+															<span>Thu hồi</span>
+														</Button>
+													)}
+												</div>
 											)}
 									</div>
 								)}
@@ -426,14 +508,44 @@ export function PromptPreviewPanel({
 			<div className="grid gap-2 border-border border-t px-5 py-4">
 				{isDraft ? (
 					<>
-						<Button
-							type="button"
-							className="w-full"
-							onClick={() => onEdit(prompt)}
-						>
-							<Pencil aria-hidden="true" className="size-4" />
-							Hoàn thiện bản nháp
-						</Button>
+						{canManage && onToggleStatus ? (
+							<>
+								<Button
+									type="button"
+									className="w-full"
+									disabled={togglingStatus}
+									onClick={() => onToggleStatus(prompt, "ready")}
+								>
+									{togglingStatus ? (
+										<Loader2
+											aria-hidden="true"
+											className="size-4 animate-spin"
+										/>
+									) : (
+										<Globe aria-hidden="true" className="size-4" />
+									)}
+									{togglingStatus ? "Đang cập nhật…" : "Chuyển sang Sẵn sàng"}
+								</Button>
+								<Button
+									type="button"
+									variant="outline"
+									className="w-full"
+									onClick={() => onEdit(prompt)}
+								>
+									<Pencil aria-hidden="true" className="size-4" />
+									Hoàn thiện bản nháp
+								</Button>
+							</>
+						) : (
+							<Button
+								type="button"
+								className="w-full"
+								onClick={() => onEdit(prompt)}
+							>
+								<Pencil aria-hidden="true" className="size-4" />
+								Hoàn thiện bản nháp
+							</Button>
+						)}
 						<p className="text-muted-foreground text-xs">
 							Đề cần ở trạng thái “Sẵn sàng” mới giao được cho lớp.
 						</p>
@@ -510,6 +622,22 @@ export function PromptPreviewPanel({
 								Nhân bản
 							</Button>
 						</div>
+						{canManage && onToggleStatus && (
+							<Button
+								type="button"
+								variant="ghost"
+								className="w-full text-muted-foreground hover:text-foreground"
+								disabled={togglingStatus}
+								onClick={() => onToggleStatus(prompt, "draft")}
+							>
+								{togglingStatus ? (
+									<Loader2 aria-hidden="true" className="size-4 animate-spin" />
+								) : (
+									<EyeOff aria-hidden="true" className="size-4" />
+								)}
+								{togglingStatus ? "Đang cập nhật…" : "Hạ về bản nháp"}
+							</Button>
+						)}
 					</>
 				)}
 			</div>

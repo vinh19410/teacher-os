@@ -807,6 +807,7 @@ describe("student quiz take & review (/api/student/* quiz attempt domain)", () =
 			verdict: "skipped",
 			key: "Paris",
 			answer: null,
+			stem: "Câu 1 — điền từ",
 		});
 		// RT D: đề Reading không bao giờ lộ essay — null trên cả summary lẫn detail.
 		expect(summaryBody.essay).toBeNull();
@@ -926,6 +927,8 @@ describe("student quiz take & review (/api/student/* quiz attempt domain)", () =
 		const summaryBody = (await summary.json()) as QuizAttemptSummary;
 		expect(summaryBody.items[0]?.key).toBe("Paris");
 		expect(summaryBody.items[0]?.verdict).toBe("correct");
+		// Câu hỏi trong bảng đáp án là câu học viên đã làm, không phải bản sửa sau.
+		expect(summaryBody.items[0]?.stem).toBe("Câu 1 — điền từ");
 	});
 
 	// Per-question type: đề trộn dạng → payload mang type từng câu; đề cũ

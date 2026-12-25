@@ -212,6 +212,37 @@ describe("PreviewQuizSimulation — composed state", () => {
 		).toBe("");
 	});
 
+	it("bảng đáp án hiện câu hỏi như màn kết quả của học viên", () => {
+		openSimHarness(simOf(noteDraft(), "fixture-note"));
+		fireEvent.click(screen.getByRole("button", { name: /Nộp bài/ }));
+		expect(
+			screen
+				.getAllByTestId("attempt-item-question")
+				.map((node) => node.textContent),
+		).toEqual(["The tower is made of ____.", "It stands in the city of ____."]);
+	});
+
+	it("đề trộn phân loại từ với dạng khác: mọi câu hiện câu hỏi trên đáp án", () => {
+		const mixed: PreviewDraft = {
+			...mcqDraft(),
+			optionBank: ["/eɪ/", "/ɒ/"],
+			items: [
+				...(mcqDraft().items ?? []),
+				{ stem: "say", opts: null, answer: "A", alts: "", type: "classify" },
+			],
+		};
+		openSimHarness(simOf(mixed, "fixture-mixed-classify"));
+		fireEvent.click(screen.getByRole("button", { name: /Nộp bài/ }));
+		expect(
+			screen
+				.getAllByTestId("attempt-item-question")
+				.map((node) => node.textContent),
+		).toEqual(["Where is the Eiffel Tower?", "say"]);
+		expect(
+			screen.getByTestId("attempt-compact-list").textContent,
+		).not.toContain("Chưa xếp");
+	});
+
 	it("đổi tab không mất bài làm (state lift ở route level)", () => {
 		openSimHarness(simOf(noteDraft(), "fixture-note"));
 		fireEvent.change(screen.getByLabelText("Điền đáp án câu 1"), {
@@ -463,5 +494,73 @@ describe("PreviewQuizSimulation — Choose THREE unordered grading & answerSet c
 		fireEvent.click(screen.getByRole("radio", { name: "C Paris" }));
 		fireEvent.click(screen.getByRole("button", { name: /Nộp bài/ }));
 		expect(screen.queryByTestId("attempt-estimated-band")).toBeNull();
+	});
+});
+
+describe("PreviewQuizSimulation — classify simulation & reset", () => {
+	function classifyDraft(): PreviewDraft {
+		return {
+			...noteDraft(),
+			skill: "listening",
+			part: "s1",
+			type: "classify",
+			title: "4.2 Vowel sounds /eɪ/ /ɒ/",
+			passage: "",
+			intro: "<p>Listen and sort.</p>",
+			note: "",
+			optionBank: ["/eɪ/\tplace", "/iː/\tsee", "/aɪ/\tmy"],
+			items: [
+				{
+					stem: "say",
+					opts: null,
+					answer: "A",
+					alts: "",
+					type: "classify",
+				},
+				{
+					stem: "either",
+					opts: null,
+					answer: "B",
+					alts: "C",
+					type: "classify",
+				},
+			],
+		};
+	}
+
+	it("grades classify, shows clean column titles + stem in AttemptCompactList, hides IELTS Band, and rotates shuffleSeed on Làm lại", () => {
+		openSimHarness(simOf(classifyDraft(), "classify-sim-1"));
+
+		expect(screen.getByTestId("classify-board")).toBeTruthy();
+		const beforeOrder = Array.from(
+			screen
+				.getByTestId("classify-word-bank")
+				.querySelectorAll("[data-question]"),
+		).map((el) => el.getAttribute("data-question"));
+		expect(beforeOrder).toHaveLength(2);
+
+		// Place say (q=0) into A (/eɪ/) and either (q=1) into C (/aɪ/, alt)
+		fireEvent.click(screen.getByTestId("classify-word-chip-0"));
+		fireEvent.click(screen.getByTestId("classify-col-place-btn-A"));
+		fireEvent.click(screen.getByTestId("classify-word-chip-1"));
+		fireEvent.click(screen.getByTestId("classify-col-place-btn-C"));
+
+		fireEvent.click(screen.getByRole("button", { name: /Nộp bài/ }));
+
+		expect(screen.getByTestId("attempt-correct-count").textContent).toBe("2");
+		expect(screen.queryByTestId("attempt-estimated-band")).toBeNull();
+
+		const listText =
+			screen.getByTestId("attempt-compact-list").textContent ?? "";
+		expect(listText).toContain("say");
+		expect(listText).toContain("/eɪ/");
+		expect(listText).toContain("either");
+		expect(listText).toContain("/iː/ / /aɪ/");
+		expect(listText).not.toContain("\t");
+		expect(listText).not.toMatch(/\bĐáp án:\s*[A-C]\b/);
+
+		fireEvent.click(screen.getByRole("button", { name: "Làm lại" }));
+		expect(screen.getByTestId("classify-word-bank")).toBeTruthy();
+		expect(screen.queryByTestId("attempt-correct-count")).toBeNull();
 	});
 });

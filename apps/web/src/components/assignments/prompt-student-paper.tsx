@@ -1,19 +1,28 @@
 import { optionBankKindFor } from "@teacher-os/api/contracts";
-import { parseSpeakingGuidance } from "@teacher-os/api/lib/speaking-word-bank";
+import { isClassifyType } from "@teacher-os/api/lib/classify";
+import {
+	extractInlineWordBank,
+	parseSpeakingGuidance,
+} from "@teacher-os/api/lib/speaking-word-bank";
 import { htmlToPlainText, isEmptyRichText } from "@teacher-os/api/rich-text";
 import { ClozeStemText } from "@teacher-os/ui/components/assignments/cloze-stem";
 import { OptionBankList } from "@teacher-os/ui/components/assignments/option-bank-list";
 import { PinOverlay } from "@teacher-os/ui/components/assignments/pin-overlay";
 import { RichTextBody } from "@teacher-os/ui/components/assignments/rich-text-body";
-import { SpeakingWordBankCard } from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
+import {
+	SpeakingWordBankCard,
+	WordBankCard,
+} from "@teacher-os/ui/components/assignments/speaking-word-bank-card";
+import { ClassifyPreviewBoard } from "@teacher-os/ui/components/quiz/classify-preview-board";
 import { ReadingIllustrationFigure } from "@teacher-os/ui/components/quiz/reading-illustration-figure";
 import {
 	resolveAssignmentImageSrc,
 	shouldShowReadingIllustration,
 } from "@teacher-os/ui/lib/study-pack-images";
-import { Headphones } from "lucide-react";
+import { AlertTriangle, Headphones } from "lucide-react";
 import { isValidPin } from "@/lib/image-pin";
 import type { AssignmentPrompt } from "@/lib/mock-data";
+import { assignmentPromptAudioUrl } from "@/lib/repos/assignment-audio";
 import {
 	isAutoSkill,
 	isImageBased,
@@ -41,6 +50,24 @@ export function PromptStudentPaper({
 	const part = partOf(skillId, partId);
 	const isAuto = isAutoSkill(skillId);
 	const isSpeakingPart2 = skillId === "speaking" && partId === "part2";
+	const introWordBank = isAuto
+		? extractInlineWordBank(prompt.intro ?? "")
+		: null;
+	const visibleIntro = introWordBank
+		? introWordBank.visibleText
+		: (prompt.intro ?? "");
+	const passageWordBank =
+		skillId === "grammar" || skillId === "vocabulary"
+			? extractInlineWordBank(prompt.passage ?? "")
+			: null;
+	const visiblePassage = passageWordBank
+		? passageWordBank.visibleText
+		: (prompt.passage ?? "");
+	const writingPromptWordBank =
+		skillId === "writing" ? extractInlineWordBank(prompt.prompt) : null;
+	const visibleWritingPrompt = writingPromptWordBank
+		? writingPromptWordBank.visibleText
+		: prompt.prompt;
 	const speakingGuidance =
 		skillId === "speaking"
 			? parseSpeakingGuidance({
@@ -51,6 +78,7 @@ export function PromptStudentPaper({
 				})
 			: null;
 	const questions = prompt.questions ?? [];
+	const isClassify = isClassifyType(typeId);
 	const bankKind = optionBankKindFor(
 		skillId,
 		typeId,
@@ -70,6 +98,13 @@ export function PromptStudentPaper({
 		? trimmedImageUrl
 		: "";
 	const pinnedItems = questions.filter((item) => isValidPin(item.pin));
+	const hasRealAudio = Boolean(prompt.hasAudio || prompt.audioUrl?.trim());
+	const audioSrc = hasRealAudio
+		? prompt.id
+			? assignmentPromptAudioUrl(prompt.id)
+			: prompt.audioUrl?.trim() || ""
+		: "";
+	const audioNameLabel = prompt.audioName?.trim() || "";
 
 	const specSummary = [
 		part.spec,
@@ -82,17 +117,51 @@ export function PromptStudentPaper({
 	return (
 		<div className="flex flex-col gap-3">
 			<div className="flex flex-col gap-3 rounded-md border border-border bg-card p-4 text-sm leading-relaxed">
-				{skillId === "listening" && (
-					<div className="flex items-center gap-3 rounded-md bg-muted p-3">
-						<Headphones
-							aria-hidden="true"
-							className="size-5 shrink-0 text-muted-foreground"
-						/>
-						<span className="min-w-0 truncate font-medium text-foreground text-sm">
-							{prompt.audioName?.trim() || "Chưa đính file nghe"}
-						</span>
-					</div>
-				)}
+				{skillId === "listening" &&
+					(audioSrc ? (
+						<div className="flex flex-col gap-2 rounded-md bg-muted p-3">
+							<div className="flex items-center gap-3">
+								<Headphones
+									aria-hidden="true"
+									className="size-5 shrink-0 text-muted-foreground"
+								/>
+								<span className="min-w-0 truncate font-medium text-foreground text-sm">
+									{audioNameLabel || "File nghe Listening"}
+								</span>
+							</div>
+							{/* biome-ignore lint/a11y/useMediaCaption: Listening comprehension audio does not expose transcripts/captions. */}
+							<audio
+								className="w-full"
+								controls
+								preload="metadata"
+								src={audioSrc}
+							/>
+						</div>
+					) : audioNameLabel ? (
+						<div
+							className="flex items-start gap-2.5 rounded-md border border-warn/40 bg-warn-soft p-3 text-sm text-warn"
+							role="alert"
+						>
+							<AlertTriangle
+								aria-hidden="true"
+								className="mt-0.5 size-4 shrink-0"
+							/>
+							<span className="min-w-0 leading-relaxed">
+								{audioNameLabel} — Đề nghe này chưa có file âm thanh trên hệ
+								thống.
+							</span>
+						</div>
+					) : (
+						<div className="flex items-center gap-3 rounded-md bg-muted p-3">
+							<Headphones
+								aria-hidden="true"
+								className="size-5 shrink-0 text-muted-foreground"
+							/>
+							<span className="min-w-0 truncate font-medium text-foreground text-sm">
+								Chưa đính file nghe
+							</span>
+						</div>
+					))}
 
 				{skillId === "reading" && (
 					<div>
@@ -120,11 +189,22 @@ export function PromptStudentPaper({
 				)}
 
 				{(skillId === "grammar" || skillId === "vocabulary") &&
-					!isEmptyRichText(prompt.passage ?? "") && (
-						<RichTextBody
-							text={prompt.passage ?? ""}
-							className="text-foreground text-sm leading-[1.65]"
-						/>
+					(!isEmptyRichText(visiblePassage) ||
+						(passageWordBank?.chunks.length ?? 0) > 0) && (
+						<>
+							{!isEmptyRichText(visiblePassage) && (
+								<RichTextBody
+									text={visiblePassage}
+									className="text-foreground text-sm leading-[1.65]"
+								/>
+							)}
+							{passageWordBank && passageWordBank.chunks.length > 0 && (
+								<WordBankCard
+									chunks={passageWordBank.chunks}
+									subtitle={passageWordBank.subtitle || undefined}
+								/>
+							)}
+						</>
 					)}
 
 				{diagramImageUrl &&
@@ -150,33 +230,60 @@ export function PromptStudentPaper({
 
 				{isAuto && (
 					<div className="flex flex-col gap-2">
-						{!isEmptyRichText(prompt.intro ?? "") && (
+						{!isEmptyRichText(visibleIntro) && (
 							<RichTextBody
-								text={prompt.intro ?? ""}
+								text={visibleIntro}
 								className="text-muted-foreground text-xs"
 							/>
 						)}
-						{bankKind && <OptionBankList bank={bank} kind={bankKind} />}
-						{questions.map((item, index) => (
-							<div key={index} className="text-sm">
-								<strong>{qStartOf(skillId, partId) + index}.</strong>{" "}
-								{item.stem.trim() ? (
-									<ClozeStemText
-										stem={item.stem}
-										answer={item.answer}
-										typeId={item.type ?? typeId}
-										number={qStartOf(skillId, partId) + index}
-									/>
-								) : (
-									"Câu hỏi sẽ hiện ở đây."
-								)}
-								{item.opts?.map((option, optionIndex) => (
-									<div key={optionIndex} className="ml-5 text-muted-foreground">
-										{String.fromCharCode(65 + optionIndex)} {option}
+						{introWordBank && introWordBank.chunks.length > 0 && (
+							<WordBankCard
+								chunks={introWordBank.chunks}
+								subtitle={introWordBank.subtitle || undefined}
+							/>
+						)}
+						{isClassify ? (
+							<ClassifyPreviewBoard
+								optionBank={bank}
+								questions={questions
+									.filter((item) => item.stem.trim().length > 0)
+									.map((item, idx) => ({
+										stem: item.stem,
+										q: idx,
+										number: qStartOf(skillId, partId) + idx,
+									}))}
+								shuffleSeed={prompt.id || prompt.title.trim() || "preview"}
+								compact
+								showAnswers={false}
+							/>
+						) : (
+							<>
+								{bankKind && <OptionBankList bank={bank} kind={bankKind} />}
+								{questions.map((item, index) => (
+									<div key={index} className="text-sm">
+										<strong>{qStartOf(skillId, partId) + index}.</strong>{" "}
+										{item.stem.trim() ? (
+											<ClozeStemText
+												stem={item.stem}
+												answer={item.answer}
+												typeId={item.type ?? typeId}
+												number={qStartOf(skillId, partId) + index}
+											/>
+										) : (
+											"Câu hỏi sẽ hiện ở đây."
+										)}
+										{item.opts?.map((option, optionIndex) => (
+											<div
+												key={optionIndex}
+												className="ml-5 text-muted-foreground"
+											>
+												{String.fromCharCode(65 + optionIndex)} {option}
+											</div>
+										))}
 									</div>
 								))}
-							</div>
-						))}
+							</>
+						)}
 					</div>
 				)}
 
@@ -257,11 +364,27 @@ export function PromptStudentPaper({
 							</p>
 						) : (
 							<>
-								<RichTextBody
-									text={prompt.prompt}
-									legacyWhitespace="pre-wrap"
-									className="text-foreground text-sm leading-[1.65]"
-								/>
+								{!isEmptyRichText(
+									skillId === "writing" ? visibleWritingPrompt : prompt.prompt,
+								) && (
+									<RichTextBody
+										text={
+											skillId === "writing"
+												? visibleWritingPrompt
+												: prompt.prompt
+										}
+										legacyWhitespace="pre-wrap"
+										className="text-foreground text-sm leading-[1.65]"
+									/>
+								)}
+								{writingPromptWordBank &&
+									writingPromptWordBank.chunks.length > 0 && (
+										<WordBankCard
+											chunks={writingPromptWordBank.chunks}
+											subtitle={writingPromptWordBank.subtitle || undefined}
+											className="mt-2.5"
+										/>
+									)}
 								{skillId === "writing" && (
 									<p className="mt-2 text-muted-foreground text-xs tabular-nums">
 										{wordCount(htmlToPlainText(prompt.prompt))} từ

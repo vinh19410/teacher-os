@@ -4650,3 +4650,414 @@ describe("QuizPaper — evidence highlights & navigation", () => {
 		}
 	});
 });
+
+describe("QuizPaper — Inline Word Bank extraction across skills", () => {
+	const VOCAB_CHUNKS_INTRO = [
+		"1.1 Complete each sentence with a suitable chunk from the Word Bank. Change the verb form if necessary.",
+		"Chunks: live in a large house / an apartment · share the rent and other expenses · be really close to my office · available facilities and services · be an ideal place to focus on my work · expand the dining area · a common space for family members to gather · be aesthetically pleasing · get in touch with the natural world · get a chance to do something",
+	].join("\n");
+
+	it("renders Vocabulary Gap-fill Word Bank as distinct chips without squished Chunks line", () => {
+		const questions = [
+			{
+				stem: "My flatmate and I ____ every month — we pay half each.",
+				opts: null,
+				pin: null,
+				type: "gap",
+			},
+		];
+		const detail = baseDetail({
+			skill: "vocabulary",
+			type: "gap",
+			passage: "",
+			intro: VOCAB_CHUNKS_INTRO,
+		});
+		const parts = buildQuizParts(questions, "gap", detail.intro);
+
+		const html = renderToStaticMarkup(
+			<QuizPaper
+				detail={detail}
+				parts={parts}
+				answers={{}}
+				onAnswer={vi.fn()}
+				currentQuestion={null}
+			/>,
+		);
+
+		expect(html).toContain('data-testid="word-bank-card"');
+		expect(html).toContain("Ngân hàng từ");
+		expect(html).toContain("10 cụm");
+		expect(html).toContain("live in a large house / an apartment");
+		expect(html).toContain("get a chance to do something");
+		expect(html).toContain(
+			"1.1 Complete each sentence with a suitable chunk from the Word Bank.",
+		);
+		expect(html).not.toContain("Chunks: live in a large house");
+	});
+
+	it("extracts per-part Word Bank in multi-part Questions 1–5 instructions", () => {
+		const intro = [
+			"Questions 1–2",
+			"Complete each sentence.",
+			"Chunks: share the rent · expand the dining area",
+			"Questions 3–4",
+			"Choose the correct option.",
+		].join("\n");
+		const questions = [
+			{ stem: "Item 1 ____.", opts: null, pin: null, type: "gap" },
+			{ stem: "Item 2 ____.", opts: null, pin: null, type: "gap" },
+			{ stem: "Item 3?", opts: ["A", "B"], pin: null, type: "mcq" },
+			{ stem: "Item 4?", opts: ["A", "B"], pin: null, type: "mcq" },
+		];
+		const detail = baseDetail({
+			skill: "vocabulary",
+			type: "gap",
+			passage: "",
+			intro,
+		});
+		const parts = buildQuizParts(questions, "gap", intro);
+
+		const html = renderToStaticMarkup(
+			<QuizPaper
+				detail={detail}
+				parts={parts}
+				answers={{}}
+				onAnswer={vi.fn()}
+				currentQuestion={null}
+			/>,
+		);
+
+		expect(html).toContain('data-testid="word-bank-card"');
+		expect(html).toContain("2 cụm");
+		expect(html).toContain("share the rent");
+		expect(html).toContain("expand the dining area");
+		expect(html).not.toContain("Chunks: share the rent");
+	});
+
+	it("keeps WordBankCard visible when inline cloze consumes intro", () => {
+		const intro = [
+			"Chunks: share the rent · expand the dining area",
+			"1. My flatmate and I [1] every month.",
+		].join("\n");
+		const questions = [
+			{ stem: "Question 1", opts: null, pin: null, type: "gap" },
+		];
+		const detail = baseDetail({
+			skill: "vocabulary",
+			type: "gap",
+			passage: "",
+			intro,
+		});
+		const parts = buildQuizParts(questions, "gap", intro);
+
+		const html = renderToStaticMarkup(
+			<QuizPaper
+				detail={detail}
+				parts={parts}
+				answers={{}}
+				onAnswer={vi.fn()}
+				currentQuestion={null}
+			/>,
+		);
+
+		expect(html).toContain('data-testid="word-bank-card"');
+		expect(html).toContain("share the rent");
+		expect(html).not.toContain("Chunks: share the rent");
+		expect(html).toContain("My flatmate and I");
+	});
+
+	it("extracts Word Bank from Vocabulary passage while leaving Reading passage untouched", () => {
+		const vocabHtml = renderToStaticMarkup(
+			<QuizPaper
+				detail={baseDetail({
+					skill: "vocabulary",
+					type: "gap",
+					passage: "<p>Chunks: rural life · urban sprawl</p>",
+				})}
+				parts={buildQuizParts(
+					[{ stem: "Life in ____.", opts: null, pin: null, type: "gap" }],
+					"gap",
+				)}
+				answers={{}}
+				onAnswer={vi.fn()}
+				currentQuestion={null}
+			/>,
+		);
+		expect(vocabHtml).toContain('data-testid="word-bank-card"');
+		expect(vocabHtml).toContain("urban sprawl");
+		expect(vocabHtml).not.toContain("Chunks: rural life");
+
+		const readingHtml = renderToStaticMarkup(
+			<QuizPaper
+				detail={baseDetail({
+					skill: "reading",
+					type: "tfng",
+					passage: "<p>Chunks: ice shelves · glacial melt</p>",
+				})}
+				parts={buildQuizParts(
+					[{ stem: "Ice melts.", opts: null, pin: null, type: "tfng" }],
+					"tfng",
+				)}
+				answers={{}}
+				onAnswer={vi.fn()}
+				currentQuestion={null}
+			/>,
+		);
+		expect(readingHtml).not.toContain('data-testid="word-bank-card"');
+		expect(readingHtml).toContain("Chunks: ice shelves · glacial melt");
+	});
+
+	it("extracts Useful expressions Word Bank from Writing prompt", () => {
+		const writingHtml = renderToStaticMarkup(
+			<QuizPaper
+				detail={baseDetail({
+					skill: "writing",
+					type: "discuss",
+					passage: "",
+					prompt:
+						"<p>Discuss urban housing.</p><p>Useful expressions: high cost of living · shared accommodation · public transport</p>",
+				})}
+				parts={[]}
+				answers={{}}
+				onAnswer={vi.fn()}
+				currentQuestion={null}
+			/>,
+		);
+
+		expect(writingHtml).toContain('data-testid="word-bank-card"');
+		expect(writingHtml).toContain("3 cụm");
+		expect(writingHtml).toContain("shared accommodation");
+		expect(writingHtml).toContain("Discuss urban housing.");
+		expect(writingHtml).not.toContain("Useful expressions:");
+	});
+
+	it("hiện thông báo lỗi rõ ràng khi đề Listening có audioName nhưng thiếu file thật", () => {
+		const html = renderToStaticMarkup(
+			<QuizPaper
+				detail={baseDetail({
+					skill: "listening",
+					type: "form",
+					passage: "",
+					hasAudio: false,
+					audioName: "legacy-missing.mp3",
+				})}
+				parts={buildQuizParts(
+					[
+						{
+							stem: "Speaker phone: ____",
+							opts: null,
+							pin: null,
+							type: "form",
+						},
+					],
+					"form",
+				)}
+				answers={{}}
+				onAnswer={vi.fn()}
+				currentQuestion={null}
+				audioSrc={null}
+				audioLoading={false}
+			/>,
+		);
+
+		expect(html).toContain('role="alert"');
+		expect(html).toContain("legacy-missing.mp3");
+		expect(html).toContain("File nghe chưa có trên hệ thống");
+		expect(html).not.toContain('data-testid="quiz-audio-player"');
+	});
+});
+
+describe("QuizPaper — classify", () => {
+	const vowelColumns = ["/eɪ/\tplace", "/ɒ/\thot", "/ɪ/\tquick", "/ʌ/\tup"];
+	const vowelQuestions = [
+		{ stem: "built", opts: null, pin: null, type: "classify" },
+		{ stem: "hundreds", opts: null, pin: null, type: "classify" },
+		{ stem: "long", opts: null, pin: null, type: "classify" },
+		{ stem: "say", opts: null, pin: null, type: "classify" },
+	];
+
+	it("renders QuizClassifyBoard for classify prompt, hides OptionBankList, keeps audio/intro, and stays outside AnnotatableTextSurface", () => {
+		const parts = buildQuizParts(vowelQuestions, "classify");
+		const { container, getByTestId, queryByText } = render(
+			<StudyAnnotationProvider mode="edit">
+				<QuizPaper
+					detail={baseDetail({
+						skill: "listening",
+						type: "classify",
+						passage: "",
+						intro: "<p>Listen to Track 1.1 and sort each word.</p>",
+						optionBank: vowelColumns,
+					})}
+					parts={parts}
+					answers={{}}
+					onAnswer={vi.fn()}
+					currentQuestion={null}
+					shuffleSeed="attempt-1"
+					audioSrc="/api/audio/1"
+				/>
+			</StudyAnnotationProvider>,
+		);
+
+		const board = getByTestId("classify-board");
+		expect(board).toBeTruthy();
+		// Outside AnnotatableTextSurface
+		expect(board.closest("[data-surface-id]")).toBeNull();
+		// Intro still uses AnnotatableTextSurface
+		expect(container.querySelector("[data-surface-id]")).toBeTruthy();
+		// Hides redundant OptionBankList
+		expect(queryByText("Ngân hàng lựa chọn")).toBeNull();
+		// Audio player preserved
+		expect(getByTestId("quiz-audio-player")).toBeTruthy();
+		// Question anchors #quiz-q-1..#quiz-q-4 exist
+		expect(container.querySelector("#quiz-q-1")).toBeTruthy();
+		expect(container.querySelector("#quiz-q-4")).toBeTruthy();
+	});
+
+	it("supports multi-group quiz (matching + classify + tfng) keeping OptionBankList only for matching and scoping Reset to classify part", () => {
+		const groupParts = buildQuizPartsFromGroups(
+			[
+				{ stem: "Statement 1", opts: null, pin: null, type: "matching" },
+				{ stem: "say", opts: null, pin: null, type: "classify" },
+				{ stem: "hotdog", opts: null, pin: null, type: "classify" },
+				{ stem: "True or false?", opts: null, pin: null, type: "tfng" },
+			],
+			[
+				{
+					id: "g-match",
+					type: "matching",
+					startIndex: 0,
+					count: 1,
+					instruction: "<p>Match item</p>",
+					optionBank: ["Alpha option", "Beta option"],
+					dragDrop: false,
+				},
+				{
+					id: "g-classify",
+					type: "classify",
+					startIndex: 1,
+					count: 2,
+					instruction: "<p>Sort words</p>",
+					optionBank: ["/eɪ/\tplace", "/ɒ/\thot"],
+					dragDrop: true,
+				},
+				{
+					id: "g-tfng",
+					type: "tfng",
+					startIndex: 3,
+					count: 1,
+					instruction: "<p>TFNG</p>",
+					optionBank: [],
+					dragDrop: false,
+				},
+			],
+			"matching",
+		);
+
+		function MultiGroupHarness() {
+			const [answers, setAnswers] = useState<Record<number, string>>({
+				0: "A",
+				1: "A",
+				2: "B",
+				3: "TRUE",
+			});
+			return (
+				<div>
+					<QuizPaper
+						detail={baseDetail({
+							skill: "reading",
+							type: "matching",
+							passage: "<p>Passage text.</p>",
+						})}
+						parts={groupParts}
+						answers={answers}
+						onAnswer={(q, val) => setAnswers((prev) => ({ ...prev, [q]: val }))}
+						currentQuestion={null}
+						shuffleSeed="multi-seed"
+					/>
+					<pre data-testid="multi-answers">{JSON.stringify(answers)}</pre>
+				</div>
+			);
+		}
+
+		const { container, getAllByText, getByTestId } = render(
+			<MultiGroupHarness />,
+		);
+
+		// OptionBankList shown once (for matching group), not for classify group
+		expect(getAllByText("Ngân hàng lựa chọn")).toHaveLength(1);
+		expect(container.textContent).toContain("Alpha option");
+		expect(getByTestId("classify-board")).toBeTruthy();
+
+		// Clicking reset on classify part clears only q=1 and q=2, leaving q=0 and q=3 intact
+		fireEvent.click(getByTestId("classify-reset-btn"));
+		expect(
+			JSON.parse(getByTestId("multi-answers").textContent ?? "{}"),
+		).toEqual({
+			"0": "A",
+			"1": "",
+			"2": "",
+			"3": "TRUE",
+		});
+	});
+
+	it("renders classify review mode with teacher perspective and forwards evidence click callback", () => {
+		const onFocusEvidence = vi.fn();
+		const parts = buildQuizParts(
+			[
+				{ stem: "say", opts: null, pin: null, type: "classify" },
+				{ stem: "under", opts: null, pin: null, type: "classify" },
+			],
+			"classify",
+		);
+		const review: Record<number, QuizReviewInfo> = {
+			0: {
+				verdict: "correct",
+				key: "A",
+				alts: "",
+				answer: "A",
+				note: "",
+			},
+			1: {
+				verdict: "wrong",
+				key: "B",
+				alts: "",
+				answer: "A",
+				note: "",
+				explanation: "<p>Check transcript: short vowel /ʌ/.</p>",
+				explanationRefs: [{ source: "transcript", quote: "under" }],
+			},
+		};
+
+		const { getByTestId, getByRole } = render(
+			<QuizPaper
+				detail={baseDetail({
+					skill: "listening",
+					type: "classify",
+					passage: "",
+					optionBank: ["/eɪ/\tplace", "/ʌ/\tup"],
+				})}
+				parts={parts}
+				answers={{ 0: "A", 1: "A" }}
+				onAnswer={vi.fn()}
+				currentQuestion={null}
+				mode="review"
+				perspective="teacher"
+				review={review}
+				shuffleSeed="review-seed"
+				transcript="<p>Track 1.1: say, under.</p>"
+				onFocusEvidence={onFocusEvidence}
+			/>,
+		);
+
+		expect(getByRole("tab", { name: "Bài làm của học viên" })).toBeTruthy();
+		expect(getByTestId("classify-review-explanations")).toBeTruthy();
+		fireEvent.click(getByTestId("quiz-review-evidence-ref"));
+		expect(onFocusEvidence).toHaveBeenCalledWith(
+			expect.objectContaining({
+				source: "transcript",
+				questionIndex: 1,
+				quote: "under",
+			}),
+		);
+	});
+});

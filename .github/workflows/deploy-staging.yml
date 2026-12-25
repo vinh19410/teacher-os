@@ -121,6 +121,11 @@ jobs:
           GLM_READING_IMAGE_SIZE: ${{ vars.GLM_READING_IMAGE_SIZE }}
           GLM_IMAGE_QUALITY: ${{ vars.GLM_IMAGE_QUALITY }}
           GLM_IMAGE_WATERMARK_ENABLED: ${{ vars.GLM_IMAGE_WATERMARK_ENABLED }}
+          # VieNeu Cloud TTS (Phương án 1, giọng mặc định michael; rỗng = tắt).
+          VIENEU_API_KEY: ${{ secrets.VIENEU_API_KEY }}
+          VIENEU_API_BASE_URL: ${{ vars.VIENEU_API_BASE_URL }}
+          VIENEU_TTS_MODEL: ${{ vars.VIENEU_TTS_MODEL }}
+          VIENEU_TTS_VOICE: ${{ vars.VIENEU_TTS_VOICE }}
           # Tên secret Actions là GH_WEBHOOK_SECRET (Actions cấm tiền tố
           # GITHUB_); tên env/binding Worker vẫn là GITHUB_WEBHOOK_SECRET.
           GITHUB_WEBHOOK_SECRET: ${{ secrets.GH_WEBHOOK_SECRET }}
@@ -179,6 +184,13 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: pnpm --filter @teacher-os/db exec tsx scripts/seed-study-packs.ts --d1 --d1-stage staging --if-needed --verify
+      - name: Seed built-in Wiktionary EN-VI dictionary (staging only)
+        if: ${{ !inputs.dry_run }}
+        timeout-minutes: 20
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: pnpm --filter @teacher-os/db exec tsx scripts/seed-wiktionary-vi.ts --d1 --d1-stage staging --mode apply --if-needed --verify --public-logs
       - name: Smoke check auth (sign-up → get-session)
         if: ${{ !inputs.dry_run }}
         # Issue #125: /readyz cannot see auth breakage (cookie config, CORS,

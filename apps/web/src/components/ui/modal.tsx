@@ -1,5 +1,11 @@
 import { X } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useRef } from "react";
+import {
+	type ReactNode,
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+} from "react";
 import { cn } from "@/lib/cn";
 
 export interface ModalProps {
@@ -18,6 +24,8 @@ const FOCUSABLE =
 // Theo dõi thứ tự mở dialog để Escape/Tab chỉ tác động lên modal trên cùng
 // khi nhiều Modal cùng mở song song (hoặc modal xác nhận mở từ modal quản lý).
 const openModalStack: symbol[] = [];
+const useIsomorphicLayoutEffect =
+	typeof window !== "undefined" ? useLayoutEffect : useEffect;
 /**
  * Modal dialog component.
  *
@@ -43,7 +51,7 @@ export function Modal({
 	// Keep the latest close handler without re-running the focus effect on
 	// every parent re-render (callers pass inline closures).
 	const onCloseRef = useRef(onClose);
-	useEffect(() => {
+	useIsomorphicLayoutEffect(() => {
 		onCloseRef.current = onClose;
 	});
 
@@ -81,7 +89,7 @@ export function Modal({
 		}
 	}, []);
 
-	useEffect(() => {
+	useIsomorphicLayoutEffect(() => {
 		if (!open) return;
 		const modalId = Symbol("modal");
 		openModalStack.push(modalId);
@@ -96,11 +104,12 @@ export function Modal({
 		};
 		document.addEventListener("keydown", onKey);
 		// Move focus into the modal
-		requestAnimationFrame(() => {
+		const rafId = requestAnimationFrame(() => {
 			const first = modalRef.current?.querySelector<HTMLElement>(FOCUSABLE);
 			first?.focus();
 		});
 		return () => {
+			cancelAnimationFrame(rafId);
 			hadPointerDownRef.current = false;
 			pointerDownAllowedCloseRef.current = false;
 			const idx = openModalStack.lastIndexOf(modalId);
@@ -208,8 +217,8 @@ export function Modal({
 					<div
 						className={
 							scrollableBody
-								? "flex shrink-0 justify-end gap-2 border-border border-t bg-card px-5 py-3.5 sm:px-6"
-								: "flex justify-end gap-2 px-6 pb-6"
+								? "flex shrink-0 flex-wrap justify-end gap-2 border-border border-t bg-card px-5 py-3.5 sm:px-6"
+								: "flex flex-wrap justify-end gap-2 px-6 pb-6"
 						}
 					>
 						{footer}

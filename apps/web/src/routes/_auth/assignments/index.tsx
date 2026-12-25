@@ -4,7 +4,18 @@ import {
 	useSearch,
 } from "@tanstack/react-router";
 import { canPublishGrade } from "@teacher-os/auth/role";
-import { Copy, Filter, Inbox, Pencil, Search, Send, X } from "lucide-react";
+import {
+	Copy,
+	EyeOff,
+	Filter,
+	Globe,
+	Inbox,
+	Loader2,
+	Pencil,
+	Search,
+	Send,
+	X,
+} from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AssignPromptToClassesModal } from "@/components/assignments/assign-prompt-to-classes-modal";
@@ -37,6 +48,8 @@ import {
 } from "@/components/assignments/assignment-status";
 import { CreateAssignmentMenu } from "@/components/assignments/create-assignment-menu";
 import { DeleteDraftPromptModal } from "@/components/assignments/delete-draft-prompt-modal";
+import { EditAssignmentDeadlineModal } from "@/components/assignments/edit-assignment-deadline-modal";
+import { missingRequirementsForPrompt } from "@/components/assignments/new-assignment-helpers";
 import {
 	type PreviewTabKey,
 	PromptPreviewPanel,
@@ -133,8 +146,18 @@ function AssignmentsRoute() {
 		className: string;
 		fallbackPromptId: string | null;
 	} | null>(null);
+	const [deadlineTarget, setDeadlineTarget] = useState<{
+		assignment: ClassAssignment;
+		className: string;
+		classSchedule?: string;
+		activeStudentIds?: readonly string[];
+	} | null>(null);
+	const editDeadlineBtnRefs = useRef<Map<string, HTMLButtonElement | null>>(
+		new Map(),
+	);
 	const historyTabRef = useRef<HTMLButtonElement>(null);
 	const [duplicatingId, setDuplicatingId] = useState<string | null>(null);
+	const [togglingStatusId, setTogglingStatusId] = useState<string | null>(null);
 
 	const canManage =
 		data.viewer?.role === undefined || canPublishGrade(data.viewer.role);
@@ -414,6 +437,67 @@ function AssignmentsRoute() {
 			}
 		} finally {
 			setDuplicatingId(null);
+		}
+	}
+
+	async function handleTogglePromptStatus(
+		prompt: AssignmentPrompt,
+		nextStatus: "ready" | "draft",
+	) {
+		if (togglingStatusId || !canManage) return;
+		if (nextStatus === "ready") {
+			const missing = missingRequirementsForPrompt(prompt, "ready");
+			if (missing.length > 0) {
+				const preview = missing
+					.slice(0, 2)
+					.map((m) => m.label)
+					.join(" ");
+				const extra =
+					missing.length > 2 ? ` (+${missing.length - 2} mục khác)` : "";
+				toast.error(`Chưa thể chuyển sang Sẵn sàng: ${preview}${extra}`, {
+					action: {
+						label: "Mở chỉnh sửa",
+						onClick: () =>
+							navigate({
+								to: "/assignments/new",
+								search: { promptId: prompt.id },
+							}),
+					},
+				});
+				return;
+			}
+		}
+		setTogglingStatusId(prompt.id);
+		try {
+			const res = await dispatch({
+				type: "update-assignment-prompt",
+				promptId: prompt.id,
+				payload: { status: nextStatus },
+			});
+			if (res.kind === "refreshed") {
+				if (nextStatus === "ready") {
+					toast.success("Đã chuyển đề sang Sẵn sàng.");
+				} else {
+					const usedCount = usedClassesByPromptId.get(prompt.id)?.size ?? 0;
+					toast.success(
+						usedCount > 0
+							? "Đã hạ đề về bản nháp. Các lớp đã giao trước đó vẫn giữ bài bình thường."
+							: "Đã hạ đề về bản nháp.",
+					);
+				}
+			} else if (res.kind === "committed") {
+				toast.info(
+					"Đã cập nhật trạng thái nhưng chưa tải lại được danh sách — hãy tải lại trang.",
+				);
+			} else {
+				toast.error(
+					nextStatus === "ready"
+						? "Không thể chuyển đề sang Sẵn sàng. Hãy mở chỉnh sửa để kiểm tra nội dung bắt buộc."
+						: "Không thể hạ đề về bản nháp. Vui lòng thử lại.",
+				);
+			}
+		} finally {
+			setTogglingStatusId(null);
 		}
 	}
 
@@ -857,7 +941,7 @@ function AssignmentsRoute() {
 									<>
 										<div
 											aria-hidden="true"
-											className="@[640px]:grid hidden min-h-10 @[640px]:grid-cols-[minmax(0,1fr)_128px_48px_136px_80px] items-center gap-3 border-border border-b bg-muted px-4 font-medium text-muted-foreground text-xs"
+											className="@[640px]:grid hidden min-h-10 @[640px]:grid-cols-[minmax(0,1fr)_128px_48px_136px_116px] items-center gap-3 border-border border-b bg-muted px-4 font-medium text-muted-foreground text-xs"
 										>
 											<span>Đề</span>
 											<span>Kỹ năng · Phần</span>
@@ -909,7 +993,7 @@ function AssignmentsRoute() {
 														key={prompt.id}
 														onClick={() => handleSelectPrompt(prompt.id, true)}
 														className={cn(
-															"group grid @[640px]:min-h-[68px] cursor-pointer @[640px]:grid-cols-[minmax(0,1fr)_128px_48px_136px_80px] grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-border border-t px-4 py-3 transition-colors first:border-t-0 hover:bg-muted/70",
+															"group grid @[640px]:min-h-[68px] cursor-pointer @[640px]:grid-cols-[minmax(0,1fr)_128px_48px_136px_116px] grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 border-border border-t px-4 py-3 transition-colors first:border-t-0 hover:bg-muted/70",
 															isSelected &&
 																"bg-muted shadow-[inset_3px_0_0_var(--primary)]",
 														)}
@@ -986,6 +1070,70 @@ function AssignmentsRoute() {
 																	)}
 																>
 																	<Send aria-hidden="true" className="size-4" />
+																</button>
+															)}
+															{!isDraft && canManage && (
+																<button
+																	type="button"
+																	aria-label="Hạ về bản nháp"
+																	aria-describedby={titleId}
+																	title="Hạ về bản nháp"
+																	disabled={togglingStatusId === prompt.id}
+																	onClick={(ev) => {
+																		ev.stopPropagation();
+																		void handleTogglePromptStatus(
+																			prompt,
+																			"draft",
+																		);
+																	}}
+																	className={cn(
+																		"inline-grid size-9 place-items-center rounded-md text-muted-foreground @[640px]:opacity-0 outline-none transition-all hover:bg-foreground/10 hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50 @[640px]:group-focus-within:opacity-100 @[640px]:group-hover:opacity-100",
+																		isSelected && "@[640px]:opacity-100",
+																	)}
+																>
+																	{togglingStatusId === prompt.id ? (
+																		<Loader2
+																			aria-hidden="true"
+																			className="size-4 animate-spin"
+																		/>
+																	) : (
+																		<EyeOff
+																			aria-hidden="true"
+																			className="size-4"
+																		/>
+																	)}
+																</button>
+															)}
+															{isDraft && canManage && (
+																<button
+																	type="button"
+																	aria-label="Chuyển sang Sẵn sàng"
+																	aria-describedby={titleId}
+																	title="Chuyển sang Sẵn sàng"
+																	disabled={togglingStatusId === prompt.id}
+																	onClick={(ev) => {
+																		ev.stopPropagation();
+																		void handleTogglePromptStatus(
+																			prompt,
+																			"ready",
+																		);
+																	}}
+																	className={cn(
+																		"inline-grid size-9 place-items-center rounded-md text-emerald-700 @[640px]:opacity-0 outline-none transition-all hover:bg-emerald-500/10 hover:text-emerald-800 focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50 @[640px]:group-focus-within:opacity-100 @[640px]:group-hover:opacity-100 dark:text-emerald-400 dark:hover:text-emerald-300",
+																		isSelected && "@[640px]:opacity-100",
+																	)}
+																>
+																	{togglingStatusId === prompt.id ? (
+																		<Loader2
+																			aria-hidden="true"
+																			className="size-4 animate-spin"
+																		/>
+																	) : (
+																		<Globe
+																			aria-hidden="true"
+																			className="size-4"
+																		/>
+																	)}
 																</button>
 															)}
 															{isDraft && (
@@ -1065,7 +1213,11 @@ function AssignmentsRoute() {
 							onCloseDrawer={handleCloseDrawer}
 							canManage={canManage}
 							duplicating={duplicatingId !== null}
+							togglingStatus={togglingStatusId === activePrompt?.id}
 							onAssign={(p) => setAssignModalPrompt(p)}
+							onToggleStatus={(p, nextStatus) =>
+								void handleTogglePromptStatus(p, nextStatus)
+							}
 							onEdit={(p) =>
 								navigate({
 									to: "/assignments/new",
@@ -1080,6 +1232,15 @@ function AssignmentsRoute() {
 							}
 							onDuplicate={(p) => void handleDuplicate(p)}
 							onDeleteDraft={(p) => setDeleteModalPrompt(p)}
+							onEditDeadline={(assignment, className) => {
+								const cls = classes.find((c) => c.id === assignment.classId);
+								setDeadlineTarget({
+									assignment,
+									className,
+									classSchedule: cls?.schedule,
+									activeStudentIds: cls?.studentIds,
+								});
+							}}
 							onRecallAssignment={(assignment, className) => {
 								const idx = filteredPrompts.findIndex(
 									(p) => p.id === assignment.promptId,
@@ -1094,6 +1255,7 @@ function AssignmentsRoute() {
 									null;
 								setRecallTarget({ assignment, className, fallbackPromptId });
 							}}
+							editDeadlineBtnRefs={editDeadlineBtnRefs}
 							historyTabRef={historyTabRef}
 						/>
 					</div>
@@ -1198,6 +1360,29 @@ function AssignmentsRoute() {
 						}
 						requestAnimationFrame(() => {
 							historyTabRef.current?.focus();
+						});
+					}}
+				/>
+			)}
+
+			{deadlineTarget && (
+				<EditAssignmentDeadlineModal
+					open
+					assignment={deadlineTarget.assignment}
+					className={deadlineTarget.className}
+					classSchedule={deadlineTarget.classSchedule}
+					activeStudentIds={deadlineTarget.activeStudentIds}
+					onClose={() => {
+						const targetAssignmentId = deadlineTarget.assignment.id;
+						setDeadlineTarget(null);
+						requestAnimationFrame(() => {
+							const triggerBtn =
+								editDeadlineBtnRefs.current.get(targetAssignmentId);
+							if (triggerBtn?.isConnected) {
+								triggerBtn.focus();
+							} else {
+								(historyTabRef.current ?? searchInputRef.current)?.focus();
+							}
 						});
 					}}
 				/>

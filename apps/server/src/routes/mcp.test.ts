@@ -12,6 +12,7 @@ import { drizzle } from "drizzle-orm/libsql";
 import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeAll, describe, expect, test } from "vitest";
 import { buildApp, type Db, type ServerApp } from "../app";
+import { TEACHER_MCP_INSTRUCTIONS } from "../lib/mcp/server";
 import type { SessionUser } from "../session";
 import { buildMcpNoStoreResponse } from "./mcp";
 
@@ -164,15 +165,19 @@ describe("Remote Streamable HTTP MCP endpoint (/mcp)", () => {
 		).rawToken;
 	});
 
-	async function connectMcp(token: string) {
+	async function connectMcpAt(
+		path: "/mcp" | "/mcp/",
+		token: string,
+		targetApp: ServerApp = app,
+	) {
 		const client = new Client({ name: "vitest-mcp-client", version: "1.0.0" });
 		const transport = new StreamableHTTPClientTransport(
-			new URL("http://localhost:8000/mcp"),
+			new URL(`http://localhost:8000${path}`),
 			{
 				fetch: async (input, init) => {
 					const req =
 						input instanceof Request ? input : new Request(input, init);
-					return app.fetch(req);
+					return targetApp.fetch(req);
 				},
 				requestInit: {
 					headers: { Authorization: `Bearer ${token}` },
@@ -186,6 +191,10 @@ describe("Remote Streamable HTTP MCP endpoint (/mcp)", () => {
 				await client.close();
 			},
 		};
+	}
+
+	async function connectMcp(token: string) {
+		return connectMcpAt("/mcp", token);
 	}
 
 	async function snapshot(userKey: "teacher-1" | "teacher-2") {
@@ -1335,6 +1344,460 @@ describe("Remote Streamable HTTP MCP endpoint (/mcp)", () => {
 			expect(lockedText).toContain("wordBank");
 		} finally {
 			await close();
+		}
+	});
+
+	test("supports /mcp/ trailing slash with instructions, client-agnostic prompts, parity, security guards, and lazy mailer (T-BE-01..T-BE-10)", async () => {
+		// T-BE-01 & T-BE-09: initialize instructions match on both /mcp and /mcp/
+		expect(TEACHER_MCP_INSTRUCTIONS.length).toBeGreaterThan(0);
+		expect(TEACHER_MCP_INSTRUCTIONS.length).toBeLessThanOrEqual(1500);
+		expect(TEACHER_MCP_INSTRUCTIONS).not.toMatch(/claude/i);
+		expect(TEACHER_MCP_INSTRUCTIONS).toContain(
+			"teacheros://catalog/assignments",
+		);
+		expect(TEACHER_MCP_INSTRUCTIONS).toContain("teacheros://catalog/vocab");
+		expect(TEACHER_MCP_INSTRUCTIONS).toContain("Assignments & Full Tests");
+		expect(TEACHER_MCP_INSTRUCTIONS).toContain("Vocab Bank");
+		expect(TEACHER_MCP_INSTRUCTIONS).toContain("Class Session Assignments");
+
+		const canonical = await connectMcpAt("/mcp", teacher1Token);
+		const trailing = await connectMcpAt("/mcp/", teacher1Token);
+		try {
+			// T-BE-09: parity on /mcp
+			expect(canonical.client.getInstructions()).toBe(TEACHER_MCP_INSTRUCTIONS);
+			// T-BE-01: /mcp/ initialize returns TEACHER_MCP_INSTRUCTIONS
+			expect(trailing.client.getInstructions()).toBe(TEACHER_MCP_INSTRUCTIONS);
+
+			// T-BE-02: /mcp/ lists exact same 23 tools & 2 resources and supports read + write
+			const canonicalTools = (await canonical.client.listTools()).tools
+				.map((t) => t.name)
+				.sort();
+			const trailingTools = (await trailing.client.listTools()).tools
+				.map((t) => t.name)
+				.sort();
+			expect(trailingTools).toEqual(canonicalTools);
+			expect(trailingTools).toHaveLength(23);
+			expect(
+				trailingTools.some((n) => n.includes("delete") || n.includes("remove")),
+			).toBe(false);
+
+			const trailingResources = (await trailing.client.listResources())
+				.resources;
+			expect(trailingResources.map((r) => r.uri).sort()).toEqual([
+				"teacheros://catalog/assignments",
+				"teacheros://catalog/vocab",
+			]);
+
+			const readCat = parseStructured<{ skills: Array<{ skill: string }> }>(
+				(await trailing.client.callTool({
+					name: "get_assignment_catalog",
+					arguments: { skill: "listening" },
+				})) as never,
+			);
+			expect(readCat.skills).toHaveLength(1);
+			expect(readCat.skills[0]?.skill).toBe("listening");
+
+			const writeGroup = parseStructured<{
+				id: string;
+				name: string;
+				created: boolean;
+			}>(
+				(await trailing.client.callTool({
+					name: "create_vocab_group",
+					arguments: { name: "AGY MCP Test Group" },
+				})) as never,
+			);
+			expect(writeGroup.name).toBe("AGY MCP Test Group");
+			expect(writeGroup.created).toBe(true);
+
+			// T-BE-03: 4 client-agnostic prompts on both /mcp and /mcp/
+			const canonicalPrompts = await canonical.client.listPrompts();
+			const trailingPrompts = await trailing.client.listPrompts();
+			const expectedPromptNames = [
+				"assign_homework_to_session",
+				"create_ielts_full_test",
+				"create_ielts_prompt",
+				"import_vocab_decks",
+			];
+			for (const list of [canonicalPrompts.prompts, trailingPrompts.prompts]) {
+				expect(list.map((p) => p.name).sort()).toEqual(expectedPromptNames);
+				for (const prompt of list) {
+					expect(prompt.description ?? "").toMatch(/^Hướng dẫn trợ lý AI\b/);
+					expect(prompt.description ?? "").not.toMatch(/claude/i);
+				}
+			}
+
+			for (const [name, args] of [
+				[
+					"create_ielts_prompt",
+					{ skill: "reading", topic: "Urban parks", band: "6.5" },
+				],
+				[
+					"create_ielts_full_test",
+					{ skill: "reading", title: "AGY Full Test", topic: "Solar power" },
+				],
+				[
+					"import_vocab_decks",
+					{ topic: "Education", groupName: "AGY MCP Test Group" },
+				],
+				[
+					"assign_homework_to_session",
+					{ class_name: "IELTS 6.5", topic_or_prompt: "Solar" },
+				],
+			] as const) {
+				const resolved = await trailing.client.getPrompt({
+					name,
+					arguments: { ...args },
+				});
+				expect(resolved.messages.length).toBeGreaterThan(0);
+			}
+		} finally {
+			await canonical.close();
+			await trailing.close();
+		}
+
+		// T-BE-04: Auth 401/403 matrix on /mcp/
+		const { hashMcpToken } = await import("../lib/mcp/token-service");
+		const expiredRaw = "tos_mcp_agy_expired_0001";
+		const revokedRaw = "tos_mcp_agy_revoked_0001";
+		const stuRaw = "tos_mcp_agy_student_0001";
+		const admRaw = "tos_mcp_agy_admin_0001";
+		const taRaw = "tos_mcp_agy_ta_0001";
+		const outsiderRaw = "tos_mcp_agy_outsider_0001";
+		const unverifiedRaw = "tos_mcp_agy_unverified_0001";
+
+		await db.insert(schema.user).values([
+			{
+				id: "u-agy-ta",
+				name: "AGY TA",
+				email: "agy-ta@test.local",
+				emailVerified: true,
+				role: "teacher",
+			},
+			{
+				id: "u-agy-outsider",
+				name: "AGY Outsider",
+				email: "agy-outsider@test.local",
+				emailVerified: true,
+				role: "teacher",
+			},
+			{
+				id: "u-agy-unv",
+				name: "AGY Unverified",
+				email: "agy-unv@test.local",
+				emailVerified: false,
+				role: "teacher",
+			},
+		]);
+		await db.insert(schema.membership).values([
+			{ id: "m-agy-ta", orgId: "org-1", userId: "u-agy-ta", role: "ta" },
+			{
+				id: "m-agy-outsider",
+				orgId: "org-1",
+				userId: "u-agy-outsider",
+				role: "teacher",
+			},
+			{
+				id: "m-agy-unv",
+				orgId: "org-1",
+				userId: "u-agy-unv",
+				role: "teacher",
+			},
+		]);
+		await db.insert(schema.mcpToken).values([
+			{
+				id: "tok-agy-expired",
+				orgId: "org-1",
+				userId: "u-t1",
+				name: "AGY Expired",
+				tokenPrefix: expiredRaw.slice(0, 14),
+				tokenHash: await hashMcpToken(expiredRaw),
+				expiresAt: new Date(nowMs - 1000),
+				createdAt: new Date(nowMs),
+			},
+			{
+				id: "tok-agy-revoked",
+				orgId: "org-1",
+				userId: "u-t1",
+				name: "AGY Revoked",
+				tokenPrefix: revokedRaw.slice(0, 14),
+				tokenHash: await hashMcpToken(revokedRaw),
+				revokedAt: new Date(nowMs - 1000),
+				createdAt: new Date(nowMs),
+			},
+			{
+				id: "tok-agy-stu",
+				orgId: "org-1",
+				userId: "u-stu",
+				name: "AGY Student",
+				tokenPrefix: stuRaw.slice(0, 14),
+				tokenHash: await hashMcpToken(stuRaw),
+				createdAt: new Date(nowMs),
+			},
+			{
+				id: "tok-agy-adm",
+				orgId: "org-1",
+				userId: "u-adm",
+				name: "AGY Admin",
+				tokenPrefix: admRaw.slice(0, 14),
+				tokenHash: await hashMcpToken(admRaw),
+				createdAt: new Date(nowMs),
+			},
+			{
+				id: "tok-agy-ta",
+				orgId: "org-1",
+				userId: "u-agy-ta",
+				name: "AGY TA",
+				tokenPrefix: taRaw.slice(0, 14),
+				tokenHash: await hashMcpToken(taRaw),
+				createdAt: new Date(nowMs),
+			},
+			{
+				id: "tok-agy-outsider",
+				orgId: "org-1",
+				userId: "u-agy-outsider",
+				name: "AGY Outsider",
+				tokenPrefix: outsiderRaw.slice(0, 14),
+				tokenHash: await hashMcpToken(outsiderRaw),
+				createdAt: new Date(nowMs),
+			},
+			{
+				id: "tok-agy-unv",
+				orgId: "org-1",
+				userId: "u-agy-unv",
+				name: "AGY Unverified",
+				tokenPrefix: unverifiedRaw.slice(0, 14),
+				tokenHash: await hashMcpToken(unverifiedRaw),
+				createdAt: new Date(nowMs),
+			},
+		]);
+
+		const strictAuthApp = buildApp({
+			getDb: () => db,
+			corsOrigin: ORIGIN,
+			teacherEmails: [
+				"my@test.local",
+				"agy-ta@test.local",
+				"agy-unv@test.local",
+			],
+			appOrigin: APP_ORIGIN,
+			getSessionUser: async () => null,
+			authHandler: () => new Response("auth stub", { status: 404 }),
+			now: () => new Date(nowMs),
+		});
+
+		const initBody = JSON.stringify({
+			jsonrpc: "2.0",
+			id: 1,
+			method: "initialize",
+			params: {
+				protocolVersion: "2025-03-26",
+				capabilities: {},
+				clientInfo: { name: "agy-vitest", version: "1.0.0" },
+			},
+		});
+		const jsonAcceptHeaders = {
+			"content-type": "application/json",
+			accept: "application/json, text/event-stream",
+		};
+
+		const noAuth = await strictAuthApp.request("/mcp/", {
+			method: "POST",
+			headers: jsonAcceptHeaders,
+			body: initBody,
+		});
+		expect(noAuth.status).toBe(401);
+		expect(noAuth.headers.get("www-authenticate")).toContain("Bearer");
+		expect(noAuth.headers.get("cache-control")).toBe("no-store");
+
+		const badToken = await strictAuthApp.request("/mcp/", {
+			method: "POST",
+			headers: {
+				...jsonAcceptHeaders,
+				authorization: "Bearer tos_mcp_bad_token_value",
+			},
+			body: initBody,
+		});
+		expect(badToken.status).toBe(401);
+		expect(badToken.headers.get("www-authenticate")).toContain("Bearer");
+		expect(badToken.headers.get("cache-control")).toBe("no-store");
+
+		for (const raw of [expiredRaw, revokedRaw]) {
+			const res = await strictAuthApp.request("/mcp/", {
+				method: "POST",
+				headers: { ...jsonAcceptHeaders, authorization: `Bearer ${raw}` },
+				body: initBody,
+			});
+			expect(res.status).toBe(401);
+			expect(res.headers.get("www-authenticate")).toContain("Bearer");
+			expect(res.headers.get("cache-control")).toBe("no-store");
+		}
+
+		for (const [raw, expectedError] of [
+			[stuRaw, "forbidden_role"],
+			[admRaw, "forbidden_role"],
+			[taRaw, "forbidden_membership"],
+			[outsiderRaw, "forbidden_teacher"],
+			[unverifiedRaw, "forbidden_teacher"],
+		] as const) {
+			const res = await strictAuthApp.request("/mcp/", {
+				method: "POST",
+				headers: { ...jsonAcceptHeaders, authorization: `Bearer ${raw}` },
+				body: initBody,
+			});
+			expect(res.status).toBe(403);
+			expect(await res.json()).toEqual({ error: expectedError });
+			expect(res.headers.get("cache-control")).toBe("no-store");
+		}
+
+		// T-BE-05: Origin check & bypass global cookie CORS on /mcp/
+		const postEvilOrigin = await app.request("/mcp/", {
+			method: "POST",
+			headers: {
+				...jsonAcceptHeaders,
+				origin: "https://evil.example",
+				authorization: `Bearer ${teacher1Token}`,
+			},
+			body: initBody,
+		});
+		expect(postEvilOrigin.status).toBe(403);
+		expect(postEvilOrigin.headers.get("cache-control")).toBe("no-store");
+		expect(
+			postEvilOrigin.headers.get("access-control-allow-credentials"),
+		).toBeNull();
+
+		const optEvilOrigin = await app.request("/mcp/", {
+			method: "OPTIONS",
+			headers: { origin: "https://evil.example" },
+		});
+		expect(optEvilOrigin.status).toBe(403);
+		expect(optEvilOrigin.headers.get("cache-control")).toBe("no-store");
+		expect(
+			optEvilOrigin.headers.get("access-control-allow-credentials"),
+		).toBeNull();
+
+		const optNoBearer = await app.request("/mcp/", {
+			method: "OPTIONS",
+			headers: { origin: ORIGIN },
+		});
+		expect(optNoBearer.status).toBe(401);
+		expect(optNoBearer.headers.get("cache-control")).toBe("no-store");
+		expect(
+			optNoBearer.headers.get("access-control-allow-credentials"),
+		).toBeNull();
+
+		const optValidBearer = await app.request("/mcp/", {
+			method: "OPTIONS",
+			headers: {
+				origin: ORIGIN,
+				authorization: `Bearer ${teacher1Token}`,
+			},
+		});
+		expect(optValidBearer.status).toBe(405);
+		expect(optValidBearer.headers.get("cache-control") ?? "").toContain(
+			"no-store",
+		);
+		expect(
+			optValidBearer.headers.get("access-control-allow-credentials"),
+		).toBeNull();
+
+		const postAllowedOrigin = await app.request("/mcp/", {
+			method: "POST",
+			headers: {
+				...jsonAcceptHeaders,
+				origin: ORIGIN,
+				authorization: `Bearer ${teacher1Token}`,
+			},
+			body: initBody,
+		});
+		expect(postAllowedOrigin.status).toBe(200);
+		expect(postAllowedOrigin.headers.get("cache-control") ?? "").toContain(
+			"no-store",
+		);
+		expect(
+			postAllowedOrigin.headers.get("access-control-allow-credentials"),
+		).toBeNull();
+
+		// T-BE-06: 413 body limit on /mcp/
+		const tooLarge = await app.request("/mcp/", {
+			method: "POST",
+			headers: {
+				authorization: `Bearer ${teacher1Token}`,
+				"content-type": "application/json",
+				"content-length": String(600 * 1024),
+			},
+			body: "{}",
+		});
+		expect(tooLarge.status).toBe(413);
+		expect(await tooLarge.json()).toEqual({ error: "request body too large" });
+		expect(tooLarge.headers.get("cache-control")).toBe("no-store");
+
+		// T-BE-07: 202 notification & 405 GET/DELETE on /mcp/
+		const notifyRes = await app.request("/mcp/", {
+			method: "POST",
+			headers: {
+				...jsonAcceptHeaders,
+				authorization: `Bearer ${teacher1Token}`,
+			},
+			body: JSON.stringify({
+				jsonrpc: "2.0",
+				method: "notifications/initialized",
+			}),
+		});
+		expect(notifyRes.status).toBe(202);
+		expect(notifyRes.headers.get("cache-control") ?? "").toContain("no-store");
+
+		for (const method of ["GET", "DELETE"] as const) {
+			const res = await app.request("/mcp/", {
+				method,
+				headers: {
+					authorization: `Bearer ${teacher1Token}`,
+					...(method === "GET" ? { accept: "text/event-stream" } : {}),
+				},
+			});
+			expect(res.status).toBe(405);
+			expect(res.headers.get("allow") ?? "").toContain("POST");
+			expect(res.headers.get("cache-control") ?? "").toContain("no-store");
+		}
+
+		// T-BE-08: Negative paths do not match MCP router
+		for (const badPath of ["/mcpfoo", "/mcp/foo", "/mcp//", "/mcp-tokens"]) {
+			const res = await app.request(badPath, {
+				method: "POST",
+				headers: {
+					...jsonAcceptHeaders,
+					authorization: `Bearer ${teacher1Token}`,
+				},
+				body: initBody,
+			});
+			expect(res.status).toBe(404);
+		}
+
+		// T-BE-10: Lazy mailer getter is never evaluated for read calls on /mcp/
+		let mailerReads = 0;
+		const lazyMailerApp = buildApp({
+			getDb: () => db,
+			corsOrigin: ORIGIN,
+			teacherEmails,
+			appOrigin: APP_ORIGIN,
+			getSessionUser: async () => null,
+			authHandler: () => new Response("auth stub", { status: 404 }),
+			now: () => new Date(nowMs),
+			get mailer(): never {
+				mailerReads += 1;
+				throw new Error("lazy mailer triggered");
+			},
+		});
+		const lazyConn = await connectMcpAt("/mcp/", teacher1Token, lazyMailerApp);
+		try {
+			await lazyConn.client.listTools();
+			await lazyConn.client.callTool({
+				name: "list_classes",
+				arguments: {},
+			});
+			expect(mailerReads).toBe(0);
+		} finally {
+			await lazyConn.close();
 		}
 	});
 });

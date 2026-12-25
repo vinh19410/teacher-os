@@ -889,3 +889,299 @@ describe("GradeForm — AI Comment Suggester (#1180)", () => {
 		expect(screen.queryByTestId("ai-comment-suggest-btn")).toBeNull();
 	});
 });
+
+describe("GradeForm — Nhận xét ghi âm song song văn bản", () => {
+	const AUDIO_META = {
+		type: "audio/webm",
+		size: 16_384,
+		durationSec: 42,
+		uploadedAt: "2026-12-16T10:00:00.000Z",
+	};
+
+	function installMockMic() {
+		const track = {
+			stop: vi.fn(),
+			addEventListener: vi.fn(),
+			removeEventListener: vi.fn(),
+		};
+		class MockRecorder {
+			static isTypeSupported = () => true;
+			state: "inactive" | "recording" = "inactive";
+			mimeType = "audio/webm";
+			ondataavailable: ((e: BlobEvent) => void) | null = null;
+			onstop: (() => void) | null = null;
+			start() {
+				this.state = "recording";
+			}
+			stop() {
+				this.state = "inactive";
+				this.ondataavailable?.({
+					data: new Blob([new Uint8Array([0x1a, 0x45, 0xdf, 0xa3, 1, 2])], {
+						type: "audio/webm",
+					}),
+				} as BlobEvent);
+				this.onstop?.();
+			}
+		}
+		Object.defineProperty(navigator, "mediaDevices", {
+			configurable: true,
+			value: {
+				getUserMedia: vi.fn(async () => ({
+					getTracks: () => [track],
+				})),
+			},
+		});
+		Object.defineProperty(window, "MediaRecorder", {
+			configurable: true,
+			value: MockRecorder,
+		});
+		vi.spyOn(URL, "createObjectURL").mockReturnValue(
+			"blob:https://teacher.local/form-rec-1",
+		);
+		vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+		return { track };
+	}
+
+	test("hiển thị đủ 4 tổ hợp (a/b/c/d) và chỉ báo audio-feedback-both-hint khi có cả 2", () => {
+		const audioBase = {
+			audio: null,
+			onUpload: vi.fn(async () => {}),
+			onDelete: vi.fn(async () => {}),
+			onFetchAudioUrl: vi.fn(async () => "blob:x"),
+		};
+
+		// (d) Không có cả 2
+		const { rerender } = render(
+			<GradeForm
+				skill="writing"
+				part="task2"
+				initial={null}
+				saving={false}
+				error={null}
+				savedAt={null}
+				onSave={vi.fn()}
+				audioFeedback={audioBase}
+			/>,
+		);
+		expect(screen.getByLabelText("Nhận xét cho học viên")).toBeTruthy();
+		expect(screen.getByTestId("audio-feedback-recorder")).toBeTruthy();
+		expect(screen.queryByTestId("audio-feedback-both-hint")).toBeNull();
+
+		// (b) Chỉ ghi âm -> bật Lưu nháp & cập nhật draft-status-banner
+		rerender(
+			<GradeForm
+				skill="writing"
+				part="task2"
+				initial={null}
+				saving={false}
+				error={null}
+				savedAt={null}
+				onSave={vi.fn()}
+				onSaveDraft={vi.fn()}
+				audioFeedback={{ ...audioBase, audio: AUDIO_META, syncState: "draft" }}
+			/>,
+		);
+		expect(screen.queryByTestId("audio-feedback-both-hint")).toBeNull();
+		expect(
+			(screen.getByTestId("save-draft") as HTMLButtonElement).disabled,
+		).toBe(false);
+		expect(screen.getByTestId("draft-status-banner").textContent).toBe(
+			"Bản nháp đã lưu (gồm nhận xét ghi âm) — tạm chưa gửi điểm cho học viên.",
+		);
+
+		// (c) Cả ghi âm và text -> hiện chỉ báo cả 2
+		fireEvent.change(screen.getByLabelText("Nhận xét cho học viên"), {
+			target: { value: "Bố cục rõ ràng." },
+		});
+		expect(
+			screen.getByTestId("audio-feedback-both-hint").textContent,
+		).toContain("Học viên sẽ xem được cả nhận xét văn bản và bản ghi âm.");
+
+		// (a) Chỉ text (audio đã gỡ) -> ẩn audio-feedback-both-hint
+		rerender(
+			<GradeForm
+				skill="writing"
+				part="task2"
+				initial={null}
+				saving={false}
+				error={null}
+				savedAt={null}
+				onSave={vi.fn()}
+				onSaveDraft={vi.fn()}
+				audioFeedback={{ ...audioBase, audio: null }}
+			/>,
+		);
+		expect(screen.queryByTestId("audio-feedback-both-hint")).toBeNull();
+	});
+
+	test("guardrail khoá Lưu nháp + Gửi điểm và chặn submit khi đang ghi âm hoặc uploading", async () => {
+		vi.useFakeTimers();
+		installMockMic();
+		const deferredUpload = Promise.withResolvers<void>();
+		const onUpload = vi.fn(() => deferredUpload.promise);
+		const onSave = vi.fn();
+
+		render(
+			<GradeForm
+				skill="speaking"
+				part="part2"
+				initial={null}
+				saving={false}
+				error={null}
+				savedAt={null}
+				onSave={onSave}
+				onSaveDraft={vi.fn()}
+				audioFeedback={{
+					audio: null,
+					onUpload,
+					onDelete: vi.fn(async () => {}),
+					onFetchAudioUrl: vi.fn(async () => "blob:x"),
+				}}
+			/>,
+		);
+
+		choose({
+			fluency: "6.5",
+			lexical: "6.5",
+			grammar: "6.5",
+			pronunciation: "6.5",
+		});
+		await act(async () => {
+			fireEvent.click(screen.getByTestId("audio-feedback-record-btn"));
+			await Promise.resolve();
+		});
+
+		const saveDraftBtn = screen.getByTestId("save-draft") as HTMLButtonElement;
+		const publishBtn = screen.getByTestId("publish-grade") as HTMLButtonElement;
+		expect(saveDraftBtn.disabled).toBe(true);
+		expect(publishBtn.disabled).toBe(true);
+		expect(screen.getByTestId("audio-feedback-action-guard")).toBeTruthy();
+
+		// Submit form qua Enter khi đang ghi phải bị chặn và focus Dừng & lưu
+		fireEvent.submit(screen.getByTestId("grade-form"));
+		expect(onSave).not.toHaveBeenCalled();
+		expect(document.activeElement).toBe(
+			screen.getByTestId("audio-feedback-stop-btn"),
+		);
+
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(1_500);
+			fireEvent.click(screen.getByTestId("audio-feedback-stop-btn"));
+			await Promise.resolve();
+			await Promise.resolve();
+		});
+		expect(saveDraftBtn.disabled).toBe(true);
+		expect(publishBtn.disabled).toBe(true);
+		expect(
+			screen.getByTestId("audio-feedback-action-guard").textContent,
+		).toContain("Đang tải bản ghi âm lên máy chủ");
+
+		await act(async () => {
+			deferredUpload.resolve();
+			await Promise.resolve();
+		});
+		expect(publishBtn.disabled).toBe(false);
+		vi.useRealTimers();
+	});
+
+	test("AiCommentSuggester và appendFeedbackRef chỉ cập nhật text, không làm mất audio nháp", async () => {
+		const appendRef = {
+			current: null as
+				| ((snippet: string) => { inserted: boolean; truncated: boolean })
+				| null,
+		};
+		const onSuggestComment = vi.fn(async () => ({
+			comment: "Gợi ý AI cho bài nói.",
+			tone: "concise" as const,
+			language: "vi" as const,
+			model: "fake-v1",
+			truncated: false,
+		}));
+
+		render(
+			<GradeForm
+				skill="speaking"
+				part="part2"
+				initial={null}
+				saving={false}
+				error={null}
+				savedAt={null}
+				onSave={vi.fn()}
+				appendFeedbackRef={appendRef}
+				onSuggestComment={onSuggestComment}
+				audioFeedback={{
+					audio: AUDIO_META,
+					syncState: "draft",
+					onUpload: vi.fn(async () => {}),
+					onDelete: vi.fn(async () => {}),
+					onFetchAudioUrl: vi.fn(async () => "blob:x"),
+				}}
+			/>,
+		);
+
+		act(() => {
+			appendRef.current?.("Chú ý âm cuối /s/.");
+		});
+		expect(
+			(screen.getByLabelText("Nhận xét cho học viên") as HTMLTextAreaElement)
+				.value,
+		).toBe("Chú ý âm cuối /s/.");
+		expect(screen.getByTestId("audio-feedback-both-hint")).toBeTruthy();
+
+		fireEvent.click(screen.getByTestId("ai-comment-suggest-btn"));
+		await act(async () => {
+			await Promise.resolve();
+		});
+		fireEvent.click(screen.getByTestId("ai-comment-append-btn"));
+		expect(
+			(screen.getByLabelText("Nhận xét cho học viên") as HTMLTextAreaElement)
+				.value,
+		).toContain("Gợi ý AI cho bài nói.");
+		expect(
+			screen.getByTestId("audio-feedback-recorder").getAttribute("data-state"),
+		).toBe("ready");
+	});
+
+	test("TA (canPublish=false) ghi nháp khi chưa publish nhưng bị read-only sau khi publish", () => {
+		const audioBase = {
+			audio: AUDIO_META,
+			onUpload: vi.fn(async () => {}),
+			onDelete: vi.fn(async () => {}),
+			onFetchAudioUrl: vi.fn(async () => "blob:x"),
+		};
+		const { rerender } = render(
+			<GradeForm
+				skill="writing"
+				part="task2"
+				initial={null}
+				saving={false}
+				error={null}
+				savedAt={null}
+				onSave={vi.fn()}
+				canPublish={false}
+				isPublished={false}
+				audioFeedback={{ ...audioBase, syncState: "draft" }}
+			/>,
+		);
+		expect(screen.getByTestId("audio-feedback-re-record-btn")).toBeTruthy();
+		expect(screen.getByTestId("audio-feedback-delete-btn")).toBeTruthy();
+
+		rerender(
+			<GradeForm
+				skill="writing"
+				part="task2"
+				initial={null}
+				saving={false}
+				error={null}
+				savedAt={null}
+				onSave={vi.fn()}
+				canPublish={false}
+				isPublished={true}
+				audioFeedback={{ ...audioBase, syncState: "published" }}
+			/>,
+		);
+		expect(screen.queryByTestId("audio-feedback-re-record-btn")).toBeNull();
+		expect(screen.queryByTestId("audio-feedback-delete-btn")).toBeNull();
+		expect(screen.getByText("Bài đã chốt điểm — chế độ chỉ xem.")).toBeTruthy();
+	});
+});

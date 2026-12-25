@@ -33,7 +33,7 @@ import {
 } from "./assignment-presets";
 
 describe("assignment presets catalog (#218 v5)", () => {
-	test("catalog shape: 6 skills, 14 parts, 43 types total with breakdown per skill", () => {
+	test("catalog shape: 6 skills, 14 parts, 52 types total with breakdown per skill", () => {
 		expect(SKILLS).toHaveLength(6);
 		expect(SKILLS.map((s) => s.id)).toEqual(ASSIGNMENT_SKILLS);
 
@@ -80,11 +80,11 @@ describe("assignment presets catalog (#218 v5)", () => {
 		);
 
 		expect(writingTypes).toBe(8); // task1 (4) + task2 (4)
-		expect(readingTypes).toBe(14); // p1 (5) + p2 (5) + p3 (4) — #269
-		expect(listeningTypes).toBe(8); // s1 (2) + s2 (2) + s3 (2) + s4 (2)
+		expect(readingTypes).toBe(17); // p1 (6) + p2 (6) + p3 (5) — classify
+		expect(listeningTypes).toBe(12); // s1 (3) + s2 (3) + s3 (3) + s4 (3)
 		expect(speakingTypes).toBe(7); // part1 (2) + part2 (3) + part3 (2)
-		expect(grammarTypes).toBe(3); // g1 (3)
-		expect(vocabularyTypes).toBe(3); // v1 (3)
+		expect(grammarTypes).toBe(4); // g1 (4)
+		expect(vocabularyTypes).toBe(4); // v1 (4)
 
 		const totalTypes =
 			writingTypes +
@@ -93,7 +93,7 @@ describe("assignment presets catalog (#218 v5)", () => {
 			speakingTypes +
 			grammarTypes +
 			vocabularyTypes;
-		expect(totalTypes).toBe(43);
+		expect(totalTypes).toBe(52);
 	});
 
 	test("catalog ids match ASSIGNMENT_PART_TYPES whitelist from @teacher-os/api/contracts", () => {
@@ -136,6 +136,7 @@ describe("assignment presets catalog (#218 v5)", () => {
 		expect(kindOf("match")).toBe("letter");
 		expect(kindOf("gap")).toBe("text");
 		expect(kindOf("transform")).toBe("text");
+		expect(kindOf("classify")).toBe("letter");
 		expect(kindOf("unknown")).toBe("text");
 	});
 
@@ -143,7 +144,7 @@ describe("assignment presets catalog (#218 v5)", () => {
 		const allTypeIds = Object.values(ASSIGNMENT_PART_TYPES).flatMap((config) =>
 			Object.values(config.types).flat(),
 		);
-		expect(allTypeIds.length).toBe(43);
+		expect(allTypeIds.length).toBe(52);
 		for (const typeId of allTypeIds) {
 			// Both sides fall back to text for types without an explicit entry.
 			const serverKind = answerKindByType[typeId] ?? "text";
@@ -175,6 +176,9 @@ describe("assignment presets catalog (#218 v5)", () => {
 		expect(TYPE_HINTS.sentend).not.toContain("Liệt kê");
 		expect(TYPE_HINTS.features).not.toContain("tại đây");
 		expect(TYPE_HINTS.sentend).not.toContain("tại đây");
+		expect(TYPE_HINTS.classify).toBe(
+			"Nghe (nếu có audio) và kéo thả hoặc chọn từng từ đặt vào đúng cột phân loại.",
+		);
 		// Existing types keep their current (empty) placeholder behavior.
 		expect(TYPE_HINTS.tfng).toBeUndefined();
 		expect(TYPE_HINTS.sent).toBeUndefined();
@@ -276,12 +280,18 @@ describe("assignment presets catalog (#218 v5)", () => {
 				),
 			);
 			expect([...BANKABLE_PAIRS].sort()).toEqual([...fromContracts].sort());
-			expect(BANKABLE_PAIRS.size).toBe(7);
+			expect(BANKABLE_PAIRS.size).toBe(11);
 			// Spot-check the red-team #1 trap: writing task1 shares the `map`
 			// type id but must never be bankable.
 			expect(BANKABLE_PAIRS.has("writing:map")).toBe(false);
 			expect(BANKABLE_PAIRS.has("listening:map")).toBe(true);
 			expect(BANKABLE_PAIRS.has("vocabulary:match")).toBe(true);
+			expect(BANKABLE_PAIRS.has("reading:classify")).toBe(true);
+			expect(BANKABLE_PAIRS.has("listening:classify")).toBe(true);
+			expect(BANKABLE_PAIRS.has("grammar:classify")).toBe(true);
+			expect(BANKABLE_PAIRS.has("vocabulary:classify")).toBe(true);
+			expect(BANKABLE_PAIRS.has("writing:classify")).toBe(false);
+			expect(BANKABLE_PAIRS.has("speaking:classify")).toBe(false);
 		});
 
 		describe("image pin helpers (phase-04 FR2)", () => {
@@ -318,6 +328,11 @@ describe("assignment presets catalog (#218 v5)", () => {
 			expect(isBankableType("listening", "match2")).toBe(true);
 			expect(isBankableType("listening", "map")).toBe(true);
 			expect(isBankableType("vocabulary", "match")).toBe(true);
+			expect(isBankableType("grammar", "classify")).toBe(true);
+			expect(isBankableType("reading", "classify")).toBe(true);
+			expect(isBankableType("listening", "classify")).toBe(true);
+			expect(isBankableType("vocabulary", "classify")).toBe(true);
+			expect(isBankableType("writing", "classify")).toBe(false);
 			expect(isBankableType("grammar", "mcq")).toBe(false);
 			expect(isBankableType("writing", "map")).toBe(false);
 			expect(isBankableType("writing", "discuss")).toBe(false);

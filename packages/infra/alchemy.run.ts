@@ -260,6 +260,7 @@ export const server = Cloudflare.Worker("server", {
 		date: WORKER_COMPATIBILITY_DATE,
 		flags: ["nodejs_compat"],
 	},
+	placement: { mode: "smart" },
 	// Single 10-minute cron trigger running daily deadline reminder emails during
 	// 23:00–23:09 UTC (06:00 VN), 2-hour-before Online session link emails, and Zoom
 	// recording sync/reup/expiry on every tick.
@@ -363,6 +364,20 @@ export const server = Cloudflare.Worker("server", {
 		GLM_IMAGE_WATERMARK_ENABLED: Config.String(
 			"GLM_IMAGE_WATERMARK_ENABLED",
 		).pipe(Config.withDefault("")),
+		// VieNeu Cloud TTS (Phương án 1, giọng mặc định `michael`). Key rỗng ⇒ tắt
+		// (503 VOCAB_AUDIO_GEN_DISABLED, auto-audio bỏ qua êm).
+		VIENEU_API_KEY: Config.String("VIENEU_API_KEY").pipe(
+			Config.withDefault(""),
+		),
+		VIENEU_API_BASE_URL: Config.String("VIENEU_API_BASE_URL").pipe(
+			Config.withDefault("https://api.vieneu.io/api/v1"),
+		),
+		VIENEU_TTS_MODEL: Config.String("VIENEU_TTS_MODEL").pipe(
+			Config.withDefault("vieneu-v4"),
+		),
+		VIENEU_TTS_VOICE: Config.String("VIENEU_TTS_VOICE").pipe(
+			Config.withDefault("michael"),
+		),
 		// SePay cá nhân thường (my.sepay.vn, #320): blank SEPAY_WEBHOOK_SECRET ⇒
 		// getSepay() trả undefined ⇒ webhook và bank-link trả 503 SEPAY_DISABLED.
 		// Same pattern as RESEND_API_KEY — redacted conflicts with withDefault.

@@ -207,7 +207,7 @@ describe("Quick Dictionary Policy, Portal Popover & Listening Annotation (STORY-
 		);
 	});
 
-	it("renders QuickDictionaryPopover via Portal without unmounting or resetting Listening <audio>, pauses active Listening <audio> by default, and honors the pause toggle", async () => {
+	it("renders QuickDictionaryPopover via Portal without unmounting, resetting, or pausing active Listening <audio> by default, and honors the pause toggle", async () => {
 		const speakSpy = vi.fn();
 		const cancelSpy = vi.fn();
 		const originalSpeech = window.speechSynthesis;
@@ -229,9 +229,6 @@ describe("Quick Dictionary Policy, Portal Popover & Listening Annotation (STORY-
 			value: class FakeUtterance {
 				text: string;
 				lang = "";
-				voice: unknown = null;
-				onend: (() => void) | null = null;
-				onerror: (() => void) | null = null;
 				constructor(text: string) {
 					this.text = text;
 				}
@@ -293,23 +290,23 @@ describe("Quick Dictionary Policy, Portal Popover & Listening Annotation (STORY-
 			expect(screen.getByTestId("quiz-audio-player")).toBe(audioEl);
 			expect(audioEl.currentTime).toBe(42);
 
-			// Pause toggle is ON by default -> clicking pronounce pauses Listening <audio> and picks Samantha over Albert
+			// Pause toggle is OFF by default -> clicking pronounce uses Web Speech and does NOT pause <audio>
 			const pauseToggle = screen.getByTestId(
 				"dictionary-pause-audio-toggle",
 			) as HTMLInputElement;
-			expect(pauseToggle.checked).toBe(true);
+			expect(pauseToggle.checked).toBe(false);
 
 			fireEvent.click(screen.getByTestId("dictionary-pronounce-btn"));
-			expect(pauseSpy).toHaveBeenCalledTimes(1);
+			expect(pauseSpy).not.toHaveBeenCalled();
 			expect(speakSpy).toHaveBeenCalledTimes(1);
 			expect(
 				(speakSpy.mock.calls[0]?.[0] as { voice?: { name?: string } })?.voice
 					?.name,
 			).toBe("Samantha");
 
-			// Turning toggle OFF skips pausing Listening <audio> when pronouncing
+			// Turning toggle ON pauses <audio> when pronouncing
 			fireEvent.click(pauseToggle);
-			expect(pauseToggle.checked).toBe(false);
+			expect(pauseToggle.checked).toBe(true);
 			fireEvent.click(screen.getByTestId("dictionary-pronounce-btn"));
 			expect(pauseSpy).toHaveBeenCalledTimes(1);
 			expect(speakSpy).toHaveBeenCalledTimes(2);
@@ -368,6 +365,258 @@ describe("Quick Dictionary Policy, Portal Popover & Listening Annotation (STORY-
 		expect(
 			container.querySelector('[data-surface-id="q-0-stem"]'),
 		).toBeTruthy();
+	});
+
+	it("renders Wiktionary EN-VI CC BY-SA 4.0 attribution, POS meanings, bilingual examples, and Web Speech fallback without pausing active quiz audio", async () => {
+		const speakSpy = vi.fn();
+		const cancelSpy = vi.fn();
+		const originalSpeech = window.speechSynthesis;
+		const originalUtterance = globalThis.SpeechSynthesisUtterance;
+		Object.defineProperty(window, "speechSynthesis", {
+			configurable: true,
+			value: { speak: speakSpy, cancel: cancelSpy },
+		});
+		Object.defineProperty(globalThis, "SpeechSynthesisUtterance", {
+			configurable: true,
+			value: class FakeUtterance {
+				text: string;
+				lang = "";
+				constructor(text: string) {
+					this.text = text;
+				}
+			},
+		});
+
+		try {
+			const lookupMock = vi.fn(
+				async (word: string): Promise<DictionaryLookupResponse> => ({
+					word,
+					found: true,
+					source: "wiktionary_vi",
+					phonetic: "/əˈbæn.dən/",
+					translation: "từ bỏ; bỏ rơi, ruồng bỏ.",
+					meanings: [
+						{
+							partOfSpeech: "verb",
+							definitions: [
+								{ definition: "từ bỏ; bỏ rơi, ruồng bỏ." },
+								{ definition: "đắm mình vào." },
+							],
+						},
+					],
+					examples: [
+						{
+							en: "to abandon a hope",
+							vi: "từ bỏ hy vọng",
+						},
+					],
+					audioUrl: null,
+				}),
+			);
+
+			render(<ListeningDictionaryHarness lookupWord={lookupMock} />);
+
+			const audioEl = screen.getByTestId(
+				"quiz-audio-player",
+			) as HTMLAudioElement;
+			Object.defineProperty(audioEl, "paused", {
+				configurable: true,
+				get: () => false,
+			});
+			const pauseSpy = vi.spyOn(audioEl, "pause").mockImplementation(() => {});
+
+			fireEvent.change(screen.getByTestId("quick-dictionary-input"), {
+				target: { value: "abandon" },
+			});
+			fireEvent.click(screen.getByTestId("quick-dictionary-submit"));
+
+			await waitFor(() => {
+				expect(screen.getByTestId("quick-dictionary-popover")).toBeTruthy();
+				expect(screen.getByTestId("dictionary-word-heading").textContent).toBe(
+					"abandon",
+				);
+			});
+
+			const popover = screen.getByTestId("quick-dictionary-popover");
+			expect(popover.textContent).toContain(
+				"Nguồn: Từ điển Anh–Việt (Wiktionary, CC BY-SA 4.0)",
+			);
+			expect(screen.queryByTestId("dictionary-translation-summary")).toBeNull();
+			expect(popover.textContent).toContain("từ bỏ; bỏ rơi, ruồng bỏ.");
+			expect(
+				popover.textContent?.match(/từ bỏ; bỏ rơi, ruồng bỏ\./g),
+			).toHaveLength(1);
+			expect(popover.textContent).toContain("verb");
+
+			const examplesBlock = screen.getByTestId("dictionary-examples");
+			expect(examplesBlock.textContent).toContain("to abandon a hope");
+			expect(examplesBlock.textContent).toContain("từ bỏ hy vọng");
+
+			fireEvent.click(screen.getByTestId("dictionary-pronounce-btn"));
+			expect(pauseSpy).not.toHaveBeenCalled();
+			expect(speakSpy).toHaveBeenCalledTimes(1);
+		} finally {
+			Object.defineProperty(window, "speechSynthesis", {
+				configurable: true,
+				value: originalSpeech,
+			});
+			Object.defineProperty(globalThis, "SpeechSynthesisUtterance", {
+				configurable: true,
+				value: originalUtterance,
+			});
+		}
+	});
+
+	it("hides redundant translation summary when duplicated in meanings, and keeps it only when meanings are empty or distinct", async () => {
+		const entries: Record<string, DictionaryLookupResponse> = {
+			house: {
+				word: "house",
+				found: true,
+				source: "wiktionary_vi",
+				phonetic: "/haʊs/",
+				translation: "  Đón tiếp (ai) ở nhà;  CHO Ở  ",
+				meanings: [
+					{
+						partOfSpeech: "verb",
+						definitions: [
+							{ definition: "Đón tiếp (ai) ở nhà; cho ở" },
+							{ definition: "Cung cấp nhà ở cho." },
+						],
+					},
+				],
+				examples: [],
+				audioUrl: null,
+			},
+			resilient: {
+				word: "resilient",
+				found: true,
+				source: "vocab_library",
+				phonetic: "/rɪˈzɪl.jənt/",
+				translation: "bền bỉ",
+				meanings: [
+					{
+						partOfSpeech: "adj",
+						definitions: [
+							{
+								definition: "bền bỉ",
+								example: "A resilient bike frame.",
+							},
+						],
+					},
+				],
+				examples: [
+					{
+						en: "A resilient bike frame.",
+						vi: "Khung xe chịu lực rất tốt.",
+					},
+				],
+				audioUrl: "/api/student/dictionary/audio/word-1",
+			},
+			corruptwithvi: {
+				word: "corruptwithvi",
+				found: true,
+				source: "wiktionary_vi",
+				phonetic: null,
+				translation: "Nghĩa tiếng Việt hợp lệ.",
+				meanings: [],
+				examples: [],
+				audioUrl: null,
+			},
+			dwelling: {
+				word: "dwelling",
+				found: true,
+				source: "vocab_library",
+				phonetic: "/ˈdwel.ɪŋ/",
+				translation: "ngôi nhà",
+				meanings: [
+					{
+						partOfSpeech: "noun",
+						definitions: [{ definition: "A building for human habitation." }],
+					},
+				],
+				examples: [],
+				audioUrl: null,
+			},
+		};
+
+		const lookupMock = vi.fn(
+			async (word: string): Promise<DictionaryLookupResponse> => {
+				const hit = entries[word];
+				if (!hit) {
+					throw new Error(`Unexpected word: ${word}`);
+				}
+				return hit;
+			},
+		);
+
+		const onClose = vi.fn();
+		const { rerender } = render(
+			<QuickDictionaryPopover
+				request={{ word: "house", anchorRect: null, seq: 1 }}
+				onClose={onClose}
+				lookupWord={lookupMock}
+			/>,
+		);
+
+		await waitFor(() => {
+			expect(screen.getByTestId("dictionary-word-heading").textContent).toBe(
+				"house",
+			);
+		});
+		const popover = screen.getByTestId("quick-dictionary-popover");
+		expect(screen.queryByTestId("dictionary-translation-summary")).toBeNull();
+		expect(
+			popover.textContent?.match(/Đón tiếp \(ai\) ở nhà; cho ở/gi),
+		).toHaveLength(1);
+
+		rerender(
+			<QuickDictionaryPopover
+				request={{ word: "resilient", anchorRect: null, seq: 2 }}
+				onClose={onClose}
+				lookupWord={lookupMock}
+			/>,
+		);
+		await waitFor(() => {
+			expect(screen.getByTestId("dictionary-word-heading").textContent).toBe(
+				"resilient",
+			);
+		});
+		expect(screen.queryByTestId("dictionary-translation-summary")).toBeNull();
+		expect(popover.textContent).toContain("adj");
+		expect(popover.textContent?.match(/bền bỉ/g)).toHaveLength(1);
+
+		rerender(
+			<QuickDictionaryPopover
+				request={{ word: "corruptwithvi", anchorRect: null, seq: 3 }}
+				onClose={onClose}
+				lookupWord={lookupMock}
+			/>,
+		);
+		await waitFor(() => {
+			expect(screen.getByTestId("dictionary-word-heading").textContent).toBe(
+				"corruptwithvi",
+			);
+		});
+		expect(
+			screen.getByTestId("dictionary-translation-summary").textContent,
+		).toBe("Nghĩa tiếng Việt hợp lệ.");
+
+		rerender(
+			<QuickDictionaryPopover
+				request={{ word: "dwelling", anchorRect: null, seq: 4 }}
+				onClose={onClose}
+				lookupWord={lookupMock}
+			/>,
+		);
+		await waitFor(() => {
+			expect(screen.getByTestId("dictionary-word-heading").textContent).toBe(
+				"dwelling",
+			);
+		});
+		expect(
+			screen.getByTestId("dictionary-translation-summary").textContent,
+		).toBe("ngôi nhà");
+		expect(popover.textContent).toContain("A building for human habitation.");
 	});
 
 	it("keeps exclusive coordinator claim on TTS fallback when audio error fires before play() rejects", async () => {

@@ -6,6 +6,7 @@ import {
 	ASSIGNMENT_IMAGE_UPLOAD_MAX_BYTES,
 	EXERCISE_AUDIO_ERROR_CODES,
 	EXERCISE_IMAGE_ERROR_CODES,
+	EXERCISE_STATUS_ERROR_CODES,
 } from "@teacher-os/api/contracts";
 import {
 	LIBRARY_AUDIO_MAX_BYTES,
@@ -22,9 +23,9 @@ import {
 	libraryTest,
 	libraryTestPart,
 } from "@teacher-os/db/schema/library-test";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import { buildApp, type Db, type ServerApp } from "../app";
 import { MediaSizeMismatchError, type MediaStore } from "../lib/media-store";
@@ -132,7 +133,7 @@ describe("admin library CRUD (/api/admin/library)", () => {
 	beforeAll(async () => {
 		const client = createClient({ url: "file::memory:" });
 		const libsql = drizzle(client, { schema });
-		await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 		db = libsql as unknown as Db;
 
 		app = buildApp({
@@ -1186,7 +1187,7 @@ describe("groups corrupt guard (#425)", () => {
 	beforeAll(async () => {
 		const client = createClient({ url: "file::memory:" });
 		const libsql = drizzle(client, { schema });
-		await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 		db = libsql as unknown as Db;
 
 		app = buildApp({
@@ -1442,7 +1443,7 @@ describe("admin library exercises & study packs (#533)", () => {
 		const client = createClient({ url: "file::memory:" });
 		await client.execute("PRAGMA foreign_keys = ON");
 		const libsql = drizzle(client, { schema });
-		await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 		db = libsql as unknown as Db;
 
 		app = buildApp({
@@ -1960,7 +1961,7 @@ describe("15 IELTS Reading types & validation (#762)", () => {
 	beforeAll(async () => {
 		const client = createClient({ url: "file::memory:" });
 		const libsql = drizzle(client, { schema });
-		await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 		db = libsql as unknown as Db;
 
 		app = buildApp({
@@ -2061,6 +2062,13 @@ describe("15 IELTS Reading types & validation (#762)", () => {
 					questions: [{ stem: `Stem for ${type}`, answer: "A", alts: "" }],
 					...overrides,
 				};
+			case "classify":
+				return {
+					...base,
+					optionBank: ["/eɪ/\tplace", "/ɒ/\thot"],
+					questions: [{ stem: "say", answer: "A", alts: "" }],
+					...overrides,
+				};
 			case "diagram":
 				return {
 					...base,
@@ -2102,7 +2110,7 @@ describe("15 IELTS Reading types & validation (#762)", () => {
 		});
 	}
 
-	test("tất cả 15 LIBRARY_READING_TYPES được chấp nhận ở draft và ready", async () => {
+	test("tất cả 16 LIBRARY_READING_TYPES được chấp nhận ở draft và ready", async () => {
 		expect(LIBRARY_READING_TYPES).toEqual([
 			"tfng",
 			"summary",
@@ -2119,8 +2127,9 @@ describe("15 IELTS Reading types & validation (#762)", () => {
 			"shortans",
 			"diagram",
 			"matching",
+			"classify",
 		]);
-		expect(LIBRARY_READING_TYPES).toHaveLength(15);
+		expect(LIBRARY_READING_TYPES).toHaveLength(16);
 
 		await createReadingTest("lt-r15-draft", "draft");
 		await createReadingTest("lt-r15-ready", "ready");
@@ -2541,7 +2550,7 @@ describe("GET /api/admin/library/tests D1 limits & resilience", () => {
 		});
 
 		const libsql = drizzle(guardedClient, { schema });
-		await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 		db = libsql as unknown as Db;
 
 		// Seed 125 đề (> 100 giới hạn bound-param của Cloudflare D1):
@@ -3195,7 +3204,7 @@ describe("GET /api/admin/library/tests server-side pagination", () => {
 	beforeAll(async () => {
 		const client = createClient({ url: "file::memory:" });
 		const libsql = drizzle(client, { schema });
-		await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 		db = libsql as unknown as Db;
 
 		// Seed 25 tests across three timestamp bands:
@@ -3748,7 +3757,7 @@ describe("admin library exercise illustration management (/api/admin/library/exe
 	beforeAll(async () => {
 		const client = createClient({ url: "file::memory:" });
 		const libsql = drizzle(client, { schema });
-		await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 		db = libsql as unknown as Db;
 
 		await db.insert(schema.organization).values([
@@ -4573,7 +4582,7 @@ describe("admin library exercise edit, audio R2 & safe propagation (#1264)", () 
 		const client = createClient({ url: "file::memory:" });
 		await client.execute("PRAGMA foreign_keys = ON");
 		const libsql = drizzle(client, { schema });
-		await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 		db = libsql as unknown as Db;
 
 		await db.insert(schema.organization).values([
@@ -5889,5 +5898,428 @@ describe("admin library exercise edit, audio R2 & safe propagation (#1264)", () 
 			.from(schema.assignmentPrompt)
 			.where(eq(schema.assignmentPrompt.id, "ap-grp-attempted"));
 		expect(attemptedPrompt?.groups).toBe("[]");
+	});
+
+	test("POST/PUT /exercises classify preserves tab examples and propagates optionBank only to unattempted prompts", async () => {
+		const postRes = await makeRequest(
+			app,
+			"POST",
+			"/api/admin/library/exercises",
+		)({
+			user: "admin",
+			body: {
+				skill: "vocabulary",
+				part: "v1",
+				type: "classify",
+				title: "Classify V1",
+				optionBank: ["/eɪ/\tplace", "/ɒ/\thot"],
+				questions: [
+					{ stem: "say", opts: null, answer: "A", alts: "" },
+					{ stem: "rock", opts: null, answer: "B", alts: "" },
+				],
+				note: "",
+				status: "ready",
+			},
+		});
+		expect(postRes.status).toBe(201);
+		const created = (await postRes.json()) as {
+			exercise: { id: string; optionBank: string[] };
+		};
+		expect(created.exercise.optionBank).toEqual(["/eɪ/\tplace", "/ɒ/\thot"]);
+		const exId = created.exercise.id;
+
+		await db
+			.insert(schema.organization)
+			.values({ id: "org-cls-prop", name: "Cls Prop Org" });
+		await db.insert(schema.classTable).values({
+			id: "cls-cls-prop",
+			orgId: "org-cls-prop",
+			name: "Class Cls",
+			level: "5.5",
+			type: "communication",
+			skills: '["vocabulary"]',
+			mode: "Online",
+			schedule: '{"days":[1],"start":"18:00","end":"19:00"}',
+			sessionsTotal: 10,
+			sessionsDone: 0,
+			status: "active",
+			startDate: "2026-11-01",
+			notes: "",
+		});
+		await db.insert(schema.student).values({
+			id: "stu-cls-prop",
+			orgId: "org-cls-prop",
+			name: "Student Cls",
+			email: "stu-cls@test.local",
+			phone: "0900000002",
+		});
+		await db.insert(schema.assignmentPrompt).values([
+			{
+				id: "ap-cls-unattempted",
+				orgId: "org-cls-prop",
+				task: "task2",
+				genre: "",
+				skill: "vocabulary",
+				part: "v1",
+				type: "classify",
+				title: "Classify V1",
+				band: "7.0",
+				source: "",
+				prompt: "",
+				intro: "",
+				passage: "",
+				transcript: "",
+				cueTopic: "",
+				cuePoints: "",
+				audioName: "",
+				audioUrl: "",
+				imageUrl: "",
+				questions: JSON.stringify([
+					{ stem: "say", opts: null, answer: "A", alts: "" },
+					{ stem: "rock", opts: null, answer: "B", alts: "" },
+				]),
+				optionBank: JSON.stringify(["/eɪ/\tplace", "/ɒ/\thot"]),
+				groups: "[]",
+				note: "",
+				status: "ready",
+				libraryRef: `library_exercise:${exId}`,
+			},
+			{
+				id: "ap-cls-attempted",
+				orgId: "org-cls-prop",
+				task: "task2",
+				genre: "",
+				skill: "vocabulary",
+				part: "v1",
+				type: "classify",
+				title: "Classify V1",
+				band: "7.0",
+				source: "",
+				prompt: "",
+				intro: "",
+				passage: "",
+				transcript: "",
+				cueTopic: "",
+				cuePoints: "",
+				audioName: "",
+				audioUrl: "",
+				imageUrl: "",
+				questions: JSON.stringify([
+					{ stem: "say", opts: null, answer: "A", alts: "" },
+					{ stem: "rock", opts: null, answer: "B", alts: "" },
+				]),
+				optionBank: JSON.stringify(["/eɪ/\tplace", "/ɒ/\thot"]),
+				groups: "[]",
+				note: "",
+				status: "ready",
+				libraryRef: `library_exercise:${exId}@superseded:ap-cls-attempted`,
+			},
+		]);
+		await db.insert(schema.classAssignment).values({
+			id: "ca-cls-attempted",
+			orgId: "org-cls-prop",
+			classId: "cls-cls-prop",
+			promptId: "ap-cls-attempted",
+			title: "Classify V1",
+			due: "2026-11-15",
+		});
+		await db.insert(schema.quizAttempt).values({
+			id: "qa-cls-attempted",
+			orgId: "org-cls-prop",
+			assignmentId: "ca-cls-attempted",
+			studentId: "stu-cls-prop",
+			mode: "assignment",
+			status: "submitted",
+			questionsSnapshot: JSON.stringify([
+				{ stem: "say", opts: null, answer: "A", alts: "" },
+			]),
+			answers: '{"0":"A"}',
+		});
+
+		const putRes = await makeRequest(
+			app,
+			"PUT",
+			`/api/admin/library/exercises/${exId}`,
+		)({
+			user: "admin",
+			body: {
+				skill: "vocabulary",
+				part: "v1",
+				type: "classify",
+				title: "Classify V1",
+				optionBank: ["/eɪ/\tmake", "/ɒ/\tdog"],
+				questions: [
+					{ stem: "say", opts: null, answer: "A", alts: "" },
+					{ stem: "rock", opts: null, answer: "B", alts: "" },
+				],
+				note: "",
+				status: "ready",
+			},
+		});
+		expect(putRes.status).toBe(200);
+		const putBody = (await putRes.json()) as {
+			exercise: { optionBank: string[] };
+			propagatedCount: number;
+		};
+		expect(putBody.exercise.optionBank).toEqual(["/eɪ/\tmake", "/ɒ/\tdog"]);
+		expect(putBody.propagatedCount).toBe(1);
+
+		const [unattemptedPrompt] = await db
+			.select({ optionBank: schema.assignmentPrompt.optionBank })
+			.from(schema.assignmentPrompt)
+			.where(eq(schema.assignmentPrompt.id, "ap-cls-unattempted"));
+		expect(JSON.parse(unattemptedPrompt?.optionBank ?? "[]")).toEqual([
+			"/eɪ/\tmake",
+			"/ɒ/\tdog",
+		]);
+
+		const [attemptedPrompt] = await db
+			.select({ optionBank: schema.assignmentPrompt.optionBank })
+			.from(schema.assignmentPrompt)
+			.where(eq(schema.assignmentPrompt.id, "ap-cls-attempted"));
+		expect(JSON.parse(attemptedPrompt?.optionBank ?? "[]")).toEqual([
+			"/eɪ/\tplace",
+			"/ɒ/\thot",
+		]);
+	});
+});
+
+describe("PATCH /api/admin/library/exercises/:id/status", () => {
+	let db: Db;
+	let app: ServerApp;
+
+	beforeAll(async () => {
+		const client = createClient({ url: "file::memory:" });
+		await client.execute("PRAGMA foreign_keys = ON");
+		const libsql = drizzle(client, { schema });
+		await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
+		db = libsql as unknown as Db;
+
+		const sessionFor = async (headers: Headers) => {
+			const key = headers.get("x-test-user");
+			return key ? (SESSIONS[key] ?? null) : null;
+		};
+
+		app = buildApp({
+			getDb: () => db,
+			authHandler: () => new Response(null, { status: 404 }),
+			corsOrigin: [TEACHER_ORIGIN],
+			getSessionUser: sessionFor,
+			adminEmails: ADMIN_EMAILS,
+			adminOrigins: [ADMIN_ORIGIN],
+		});
+	});
+
+	test("enforces admin auth, CSRF origin, and 404 for unknown exercise", async () => {
+		const unauth = await makeRequest(
+			app,
+			"PATCH",
+			"/api/admin/library/exercises/missing/status",
+		)({ body: { status: "ready" } });
+		expect(unauth.status).toBe(401);
+
+		const nonAdmin = await makeRequest(
+			app,
+			"PATCH",
+			"/api/admin/library/exercises/missing/status",
+		)({ user: "teacher", body: { status: "ready" } });
+		expect(nonAdmin.status).toBe(403);
+
+		const badOrigin = await makeRequest(
+			app,
+			"PATCH",
+			"/api/admin/library/exercises/missing/status",
+		)({ user: "admin", origin: TEACHER_ORIGIN, body: { status: "ready" } });
+		expect(badOrigin.status).toBe(403);
+
+		const notFound = await makeRequest(
+			app,
+			"PATCH",
+			"/api/admin/library/exercises/missing/status",
+		)({ user: "admin", body: { status: "ready" } });
+		expect(notFound.status).toBe(404);
+		expect(await notFound.json()).toMatchObject({
+			code: EXERCISE_STATUS_ERROR_CODES.EXERCISE_NOT_FOUND,
+		});
+	});
+
+	test("publishes valid draft, blocks incomplete draft & missing audio, and guards ready -> draft by pack references", async () => {
+		const validDraftRes = await makeRequest(
+			app,
+			"POST",
+			"/api/admin/library/exercises",
+		)({
+			user: "admin",
+			body: {
+				skill: "grammar",
+				part: "g1",
+				type: "mcq",
+				title: "Valid Grammar Draft",
+				questions: [
+					{
+						stem: "She ____ here.",
+						opts: ["live", "lives", "lived", "living"],
+						answer: "B",
+						alts: "",
+					},
+				],
+				status: "draft",
+			},
+		});
+		expect(validDraftRes.status).toBe(201);
+		const validDraftId = (
+			(await validDraftRes.json()) as { exercise: { id: string } }
+		).exercise.id;
+
+		// Valid draft -> ready succeeds and persists
+		const publishRes = await makeRequest(
+			app,
+			"PATCH",
+			`/api/admin/library/exercises/${validDraftId}/status`,
+		)({ user: "admin", body: { status: "ready" } });
+		expect(publishRes.status).toBe(200);
+		expect(await publishRes.json()).toMatchObject({
+			exercise: { id: validDraftId, status: "ready" },
+			propagatedCount: 0,
+		});
+
+		// Idempotent same-status PATCH returns 200
+		const idempotentRes = await makeRequest(
+			app,
+			"PATCH",
+			`/api/admin/library/exercises/${validDraftId}/status`,
+		)({ user: "admin", body: { status: "ready" } });
+		expect(idempotentRes.status).toBe(200);
+		expect(await idempotentRes.json()).toMatchObject({
+			exercise: { id: validDraftId, status: "ready" },
+		});
+
+		// Unreferenced ready -> draft succeeds
+		const revertRes = await makeRequest(
+			app,
+			"PATCH",
+			`/api/admin/library/exercises/${validDraftId}/status`,
+		)({ user: "admin", body: { status: "draft" } });
+		expect(revertRes.status).toBe(200);
+		expect(await revertRes.json()).toMatchObject({
+			exercise: { id: validDraftId, status: "draft" },
+		});
+
+		// Publish again and link to a study pack -> ready -> draft returns 409 EXERCISE_REFERENCED_BY_PACK
+		expect(
+			(
+				await makeRequest(
+					app,
+					"PATCH",
+					`/api/admin/library/exercises/${validDraftId}/status`,
+				)({ user: "admin", body: { status: "ready" } })
+			).status,
+		).toBe(200);
+
+		const packRes = await makeRequest(
+			app,
+			"POST",
+			"/api/admin/library/packs",
+		)({
+			user: "admin",
+			body: {
+				title: "Pack Using Exercise",
+				status: "ready",
+				items: [
+					{
+						dayIndex: 1,
+						sourceKind: "library_exercise",
+						sourceId: validDraftId,
+						note: "",
+					},
+				],
+			},
+		});
+		expect(packRes.status).toBe(201);
+
+		const blockedRevert = await makeRequest(
+			app,
+			"PATCH",
+			`/api/admin/library/exercises/${validDraftId}/status`,
+		)({ user: "admin", body: { status: "draft" } });
+		expect(blockedRevert.status).toBe(409);
+		expect(await blockedRevert.json()).toMatchObject({
+			code: EXERCISE_STATUS_ERROR_CODES.EXERCISE_REFERENCED_BY_PACK,
+		});
+
+		// Incomplete draft (blank answer) -> 400 EXERCISE_NOT_READY with issues
+		const incompleteDraftRes = await makeRequest(
+			app,
+			"POST",
+			"/api/admin/library/exercises",
+		)({
+			user: "admin",
+			body: {
+				skill: "reading",
+				part: "p1",
+				type: "tfng",
+				title: "Incomplete Reading Draft",
+				passage: "<p>Some reading text</p>",
+				questions: [{ stem: "Q1?", opts: null, answer: "", alts: "" }],
+				status: "draft",
+			},
+		});
+		expect(incompleteDraftRes.status).toBe(201);
+		const incompleteId = (
+			(await incompleteDraftRes.json()) as { exercise: { id: string } }
+		).exercise.id;
+
+		const publishIncomplete = await makeRequest(
+			app,
+			"PATCH",
+			`/api/admin/library/exercises/${incompleteId}/status`,
+		)({ user: "admin", body: { status: "ready" } });
+		expect(publishIncomplete.status).toBe(400);
+		const incompleteJson = (await publishIncomplete.json()) as {
+			code?: string;
+			issues?: Array<{ path: string; message: string }>;
+		};
+		expect(incompleteJson.code).toBe(
+			EXERCISE_STATUS_ERROR_CODES.EXERCISE_NOT_READY,
+		);
+		expect(incompleteJson.issues?.length).toBeGreaterThan(0);
+
+		// Listening draft without audio -> 400 EXERCISE_AUDIO_REQUIRED
+		const listeningDraftRes = await makeRequest(
+			app,
+			"POST",
+			"/api/admin/library/exercises",
+		)({
+			user: "admin",
+			body: {
+				skill: "listening",
+				part: "s1",
+				type: "mcq",
+				title: "Listening Without Audio",
+				questions: [
+					{
+						stem: "Q1?",
+						opts: ["A1", "B1", "C1"],
+						answer: "A",
+						alts: "",
+					},
+				],
+				status: "draft",
+			},
+		});
+		expect(listeningDraftRes.status).toBe(201);
+		const listeningId = (
+			(await listeningDraftRes.json()) as { exercise: { id: string } }
+		).exercise.id;
+
+		const publishNoAudio = await makeRequest(
+			app,
+			"PATCH",
+			`/api/admin/library/exercises/${listeningId}/status`,
+		)({ user: "admin", body: { status: "ready" } });
+		expect(publishNoAudio.status).toBe(400);
+		expect(await publishNoAudio.json()).toMatchObject({
+			code: EXERCISE_STATUS_ERROR_CODES.EXERCISE_AUDIO_REQUIRED,
+		});
 	});
 });

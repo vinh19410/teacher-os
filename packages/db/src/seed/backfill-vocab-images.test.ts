@@ -6,10 +6,10 @@ import { createClient } from "@libsql/client";
 import { VOCAB_ERROR_CODES } from "@teacher-os/api/contracts";
 import { GlmVocabImageError } from "@teacher-os/api/lib/glm-vocab-image";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { describe, expect, it } from "vitest";
 import { parseVocabImageBackfillArgs } from "../../scripts/backfill-vocab-images";
 import * as schema from "../schema/index";
+import { migrateTestDb } from "../testing/migrate-test-db";
 import {
 	applyVocabImageBackfill,
 	buildBackfillVocabAuditReport,
@@ -28,7 +28,7 @@ describe("backfill-vocab-images (#1171)", () => {
 	it("selects only custom deck words missing images by default, supports filters/limit/includeCloned, and masks IDs in public audit", async () => {
 		const client = createClient({ url: "file::memory:" });
 		const db = drizzle(client, { schema });
-		await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
 
 		await db.insert(schema.organization).values([
 			{ id: "org-alpha-123456", name: "Alpha" },
@@ -153,7 +153,7 @@ describe("backfill-vocab-images (#1171)", () => {
 	it("applies backfill with R2 upload, same-org dedup reuse, cross-org isolation, error isolation, and rollback SQL", async () => {
 		const client = createClient({ url: "file::memory:" });
 		const db = drizzle(client, { schema });
-		await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
 
 		await db.insert(schema.organization).values([
 			{ id: "org-1", name: "Org 1" },
@@ -352,7 +352,7 @@ describe("backfill-vocab-images (#1171)", () => {
 	it("retries IMAGE_GEN_RATE_LIMITED with backoff and succeeds on retry", async () => {
 		const client = createClient({ url: "file::memory:" });
 		const db = drizzle(client, { schema });
-		await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
 
 		await db.insert(schema.organization).values({ id: "org-rl", name: "RL" });
 		await db.insert(schema.vocabDeck).values({

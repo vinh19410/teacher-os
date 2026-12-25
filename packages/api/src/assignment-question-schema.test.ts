@@ -2,12 +2,14 @@ import { describe, expect, test } from "vitest";
 import {
 	ASSIGNMENT_ANSWER_CHOICES,
 	ASSIGNMENT_OPTION_BANK_MAX,
+	allowsOptionBankReuse,
 	answerKindByType,
 	assignmentPromptCreateSchema,
 	assignmentPromptUpdateSchema,
 	assignmentQuestionSchema,
 	EXERCISE_AUDIO_ERROR_CODES,
 	EXERCISE_IMAGE_ERROR_CODES,
+	EXERCISE_STATUS_ERROR_CODES,
 	extendedAnswerChoices,
 	isAssignmentImageUrl,
 	isExternalAssignmentImageUrl,
@@ -20,6 +22,7 @@ import {
 	libraryExerciseCreateSchema,
 	libraryExerciseImageGenerateSchema,
 	libraryExerciseImagePatchSchema,
+	libraryExerciseStatusPatchSchema,
 	libraryExerciseUpdateSchema,
 	QUIZ_TYPE_DISPLAY,
 } from "./contracts";
@@ -437,12 +440,21 @@ describe("imageUrl policy & libraryExercise create/update schemas", () => {
 			"mcq",
 			"gap",
 			"transform",
+			"classify",
 		]);
 		expect(libraryExerciseAllowedTypes("vocabulary")).toEqual([
 			"mcq",
 			"match",
 			"gap",
+			"classify",
 		]);
+		expect(answerKindByType.classify).toBe("letter");
+		expect(QUIZ_TYPE_DISPLAY.classify).toEqual({
+			label: "Classify into columns",
+			instruction: "Drag and drop each word into the correct column.",
+		});
+		expect(allowsOptionBankReuse("classify")).toBe(true);
+		expect(allowsOptionBankReuse("match")).toBe(false);
 
 		const listeningWithoutUrl = {
 			skill: "listening" as const,
@@ -737,5 +749,223 @@ describe("imageUrl policy & libraryExercise create/update schemas", () => {
 			status: "ready" as const,
 		});
 		expect(badSourceUrl.success).toBe(false);
+	});
+});
+
+describe("classify type contracts — bank reuse, column bounds, \\t guard, alts & AC-8 isolation", () => {
+	const baseClassifyPrompt = {
+		skill: "listening" as const,
+		part: "s1",
+		type: "classify",
+		title: "4.2 Vowel sounds /eɪ/ /ɒ/ /ɪ/ /ʌ/",
+		band: "6.0" as const,
+		source: "Track 1.1",
+		prompt: "",
+		passage: "",
+		intro: "<p>Drag and drop each word into the correct column.</p>",
+		transcript: "",
+		cueTopic: "",
+		cuePoints: "",
+		audioName: "Track 1.1.mp3",
+		audioUrl: "https://listenaminute.com/a/track-1.1.mp3",
+		imageUrl: "",
+		optionBank: ["/eɪ/\tplace", "/ɒ/\thot", "/ɪ/\tquick", "/ʌ/\tup"],
+		questions: [
+			{ stem: "built", opts: null, answer: "C", alts: "", pin: null },
+			{ stem: "hundreds", opts: null, answer: "D", alts: "", pin: null },
+			{ stem: "long", opts: null, answer: "B", alts: "", pin: null },
+			{ stem: "say", opts: null, answer: "A", alts: "", pin: null },
+			{ stem: "under", opts: null, answer: "D", alts: "", pin: null },
+			{ stem: "space", opts: null, answer: "A", alts: "", pin: null },
+			{ stem: "rock", opts: null, answer: "B", alts: "", pin: null },
+			{ stem: "bridge", opts: null, answer: "C", alts: "", pin: null },
+			{ stem: "lunch", opts: null, answer: "D", alts: "", pin: null },
+			{ stem: "strange", opts: null, answer: "A", alts: "", pin: null },
+		],
+		note: "",
+		status: "ready" as const,
+	};
+
+	test("accepts 4 columns with 10 words, up to 40 words, 0-answer distractor column, and valid alts across all 4 auto-gradable skills", () => {
+		expect(
+			assignmentPromptCreateSchema.safeParse(baseClassifyPrompt).success,
+		).toBe(true);
+
+		const fortyQuestions = Array.from({ length: 40 }, (_, i) => ({
+			stem: `word-${i + 1}`,
+			opts: null,
+			answer: i % 2 === 0 ? "A" : "B",
+			alts: i === 0 ? "C" : "",
+			pin: null,
+		}));
+		const grammar40 = assignmentPromptCreateSchema.safeParse({
+			...baseClassifyPrompt,
+			skill: "grammar",
+			part: "g1",
+			audioName: "",
+			audioUrl: undefined,
+			// Column D has 0 answers (distractor column)
+			optionBank: ["Col A", "Col B", "Col C", "Distractor D"],
+			questions: fortyQuestions,
+		});
+		expect(grammar40.success).toBe(true);
+
+		const vocabValid = assignmentPromptCreateSchema.safeParse({
+			...baseClassifyPrompt,
+			skill: "vocabulary",
+			part: "v1",
+			audioName: "",
+			audioUrl: undefined,
+		});
+		expect(vocabValid.success).toBe(true);
+
+		const readingValid = assignmentPromptCreateSchema.safeParse({
+			...baseClassifyPrompt,
+			skill: "reading",
+			part: "p1",
+			passage: "<p>Reading passage</p>",
+			audioName: "",
+			audioUrl: undefined,
+		});
+		expect(readingValid.success).toBe(true);
+	});
+
+	test("rejects <2 columns, >8 columns, leading empty title before tab, duplicate NFC titles, and invalid answer/alts", () => {
+		expect(
+			assignmentPromptCreateSchema.safeParse({
+				...baseClassifyPrompt,
+				optionBank: ["/eɪ/\tplace"],
+				questions: [{ stem: "say", opts: null, answer: "A", alts: "" }],
+			}).success,
+		).toBe(false);
+
+		expect(
+			assignmentPromptCreateSchema.safeParse({
+				...baseClassifyPrompt,
+				optionBank: Array.from({ length: 9 }, (_, i) => `Col ${i + 1}`),
+			}).success,
+		).toBe(false);
+
+		// Leading tab must be rejected BEFORE Zod .trim() strips leading whitespace/tab
+		expect(
+			assignmentPromptCreateSchema.safeParse({
+				...baseClassifyPrompt,
+				optionBank: ["\tplace", "/ɒ/\thot"],
+				status: "draft",
+			}).success,
+		).toBe(false);
+
+		// Duplicate NFC column title rejected when ready
+		expect(
+			assignmentPromptCreateSchema.safeParse({
+				...baseClassifyPrompt,
+				optionBank: ["Tie\u0302\u0301ng Vie\u0323\u0302t", "tiếng   việt"],
+				questions: [{ stem: "nhà", opts: null, answer: "A", alts: "" }],
+			}).success,
+		).toBe(false);
+
+		// Out-of-range answer
+		expect(
+			assignmentPromptCreateSchema.safeParse({
+				...baseClassifyPrompt,
+				questions: [{ stem: "say", opts: null, answer: "E", alts: "" }],
+			}).success,
+		).toBe(false);
+
+		// Invalid alts (out-of-range, duplicates primary, duplicate inside alts, wrong separator)
+		for (const badAlt of ["E", "A", "B / B", "B/C"]) {
+			expect(
+				assignmentPromptCreateSchema.safeParse({
+					...baseClassifyPrompt,
+					questions: [{ stem: "say", opts: null, answer: "A", alts: badAlt }],
+				}).success,
+			).toBe(false);
+		}
+	});
+
+	test("enforces AC-8 mixed-type isolation on assignmentPromptCreateSchema and libraryExerciseCreateSchema", () => {
+		expect(
+			assignmentPromptCreateSchema.safeParse({
+				...baseClassifyPrompt,
+				questions: [
+					{ stem: "say", opts: null, answer: "A", alts: "", type: "mcq1" },
+				],
+			}).success,
+		).toBe(false);
+
+		expect(
+			assignmentPromptCreateSchema.safeParse({
+				...baseClassifyPrompt,
+				type: "mcq1",
+				optionBank: [],
+				questions: [
+					{
+						stem: "say",
+						opts: ["A", "B", "C"],
+						answer: "A",
+						alts: "",
+						type: "classify",
+					},
+				],
+			}).success,
+		).toBe(false);
+
+		// Library exercise allows 10 questions on 4 columns, caps columns at 8, and validates alts
+		expect(
+			libraryExerciseCreateSchema.safeParse({
+				skill: "grammar",
+				part: "g1",
+				type: "classify",
+				title: "Past vs Present",
+				optionBank: ["Present", "Past"],
+				questions: Array.from({ length: 10 }, (_, i) => ({
+					stem: `Verb ${i + 1}`,
+					opts: null,
+					answer: i % 2 === 0 ? "A" : "B",
+					alts: i === 0 ? "B" : "",
+				})),
+				status: "ready",
+			}).success,
+		).toBe(true);
+
+		expect(
+			libraryExerciseCreateSchema.safeParse({
+				skill: "reading",
+				part: "p1",
+				type: "classify",
+				title: "Too many columns",
+				passage: "<p>Passage</p>",
+				optionBank: Array.from({ length: 9 }, (_, i) => `Col ${i + 1}`),
+				questions: [{ stem: "Item", opts: null, answer: "A", alts: "" }],
+				status: "draft",
+			}).success,
+		).toBe(false);
+	});
+});
+
+describe("libraryExerciseStatusPatchSchema", () => {
+	test("accepts draft and ready status values and rejects invalid values or extra fields", () => {
+		expect(
+			libraryExerciseStatusPatchSchema.safeParse({ status: "ready" }).success,
+		).toBe(true);
+		expect(
+			libraryExerciseStatusPatchSchema.safeParse({ status: "draft" }).success,
+		).toBe(true);
+		expect(
+			libraryExerciseStatusPatchSchema.safeParse({ status: "published" })
+				.success,
+		).toBe(false);
+		expect(
+			libraryExerciseStatusPatchSchema.safeParse({
+				status: "ready",
+				extra: true,
+			}).success,
+		).toBe(false);
+		expect(EXERCISE_STATUS_ERROR_CODES.EXERCISE_NOT_READY).toBe(
+			"EXERCISE_NOT_READY",
+		);
+		expect(EXERCISE_STATUS_ERROR_CODES.EXERCISE_REFERENCED_BY_PACK).toBe(
+			"EXERCISE_REFERENCED_BY_PACK",
+		);
 	});
 });

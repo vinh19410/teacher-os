@@ -932,6 +932,69 @@
       "when": 1797244800000,
       "tag": "0132_class_material_pinned_at",
       "breakpoints": true
+    },
+    {
+      "idx": 133,
+      "version": "6",
+      "when": 1797331200000,
+      "tag": "0133_dictionary_vi_entries",
+      "breakpoints": true
+    },
+    {
+      "idx": 134,
+      "version": "6",
+      "when": 1797417600000,
+      "tag": "0134_speaking_transcript_analysis",
+      "breakpoints": true
+    },
+    {
+      "idx": 135,
+      "version": "6",
+      "when": 1797504000000,
+      "tag": "0135_quiz_attempt_option_bank_snapshot",
+      "breakpoints": true
+    },
+    {
+      "idx": 136,
+      "version": "6",
+      "when": 1797590400000,
+      "tag": "0136_grading_feedback_audio",
+      "breakpoints": true
+    },
+    {
+      "idx": 137,
+      "version": "6",
+      "when": 1797676800000,
+      "tag": "0137_api_perf_total_questions_and_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 138,
+      "version": "6",
+      "when": 1797763200000,
+      "tag": "0138_quiz_attempt_media",
+      "breakpoints": true
+    },
+    {
+      "idx": 139,
+      "version": "6",
+      "when": 1797849600000,
+      "tag": "0139_student_feedback_form",
+      "breakpoints": true
+    },
+    {
+      "idx": 140,
+      "version": "6",
+      "when": 1797936000000,
+      "tag": "0140_message_template_seed_version",
+      "breakpoints": true
+    },
+    {
+      "idx": 141,
+      "version": "6",
+      "when": 1798022400000,
+      "tag": "0141_weekly_student_email_report",
+      "breakpoints": true
     }
   ]
 }

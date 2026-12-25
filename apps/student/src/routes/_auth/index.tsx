@@ -11,11 +11,16 @@ import {
 	type StudentMe,
 	type StudentOverview,
 } from "@teacher-os/api/contracts";
-import type { StudentPlacementStatusResponse } from "@teacher-os/api/placement-test-contracts";
 import { vietnamTodayISO } from "@teacher-os/api/vietnam-date";
 import { buttonVariants } from "@teacher-os/ui/components/button";
 import { ArrowRight } from "lucide-react";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+	useSyncExternalStore,
+} from "react";
 import { toast } from "sonner";
 import { StudentShell } from "@/components/layout/student-shell";
 import Loader from "@/components/loader";
@@ -39,6 +44,10 @@ import {
 	type VocabLibrarySummary,
 } from "@/components/vocab/vocab-courses-cta";
 import { cn } from "@/lib/cn";
+import {
+	resetFeedbackPlacementBlocking,
+	setFeedbackPlacementBlocking,
+} from "@/lib/feedback-modal-gate";
 import { useOnboardingChecklist } from "@/lib/onboarding-checklist-store";
 import { isHttpError } from "@/lib/query-client";
 import {
@@ -84,6 +93,34 @@ export function StudentOverviewPage() {
 		!isOverviewWrongRole;
 	const placementStatusQuery = useStudentPlacementStatus(canFetchPlacement);
 	const isLoading = meQuery.isLoading || overviewQuery.isLoading;
+	const [promptDismissedLocally, setPromptDismissedLocally] = useState(false);
+	const [navigatingToPlacement, setNavigatingToPlacement] = useState(false);
+
+	const placementStatus = placementStatusQuery.isError
+		? undefined
+		: placementStatusQuery.data;
+	const showPlacementHighlight = Boolean(
+		placementStatus?.status === "not_started" && placementStatus.testAvailable,
+	);
+	const showPlacementModal =
+		showPlacementHighlight &&
+		placementStatus?.promptDismissedAt === null &&
+		!promptDismissedLocally;
+	const placementBlocking =
+		isLoading ||
+		(canFetchPlacement && placementStatusQuery.isPending) ||
+		showPlacementModal ||
+		navigatingToPlacement;
+
+	useLayoutEffect(() => {
+		setFeedbackPlacementBlocking(placementBlocking);
+	}, [placementBlocking]);
+
+	useLayoutEffect(() => {
+		return () => {
+			resetFeedbackPlacementBlocking();
+		};
+	}, []);
 	const activeOrgId = useSyncExternalStore(
 		subscribeActiveStudentOrg,
 		getActiveStudentOrgId,
@@ -185,9 +222,13 @@ export function StudentOverviewPage() {
 					overview={overview}
 					isOrgAligned={isOrgAligned}
 					scheduleQuery={scheduleQuery}
-					placementStatus={
-						placementStatusQuery.isError ? undefined : placementStatusQuery.data
-					}
+					showPlacementHighlight={showPlacementHighlight}
+					showPlacementModal={showPlacementModal}
+					onDismissPlacementLocally={() => setPromptDismissedLocally(true)}
+					onStartPlacementTest={() => {
+						setNavigatingToPlacement(true);
+						setPromptDismissedLocally(true);
+					}}
 				/>
 			)}
 		</StudentShell>
@@ -200,20 +241,25 @@ function StudentOverviewContent({
 	overview,
 	isOrgAligned,
 	scheduleQuery,
-	placementStatus,
+	showPlacementHighlight,
+	showPlacementModal,
+	onDismissPlacementLocally,
+	onStartPlacementTest,
 }: {
 	me: StudentMe;
 	userId?: string;
 	overview: StudentOverview;
 	isOrgAligned: boolean;
 	scheduleQuery: ReturnType<typeof useStudentSchedule>;
-	placementStatus: StudentPlacementStatusResponse | undefined;
+	showPlacementHighlight: boolean;
+	showPlacementModal: boolean;
+	onDismissPlacementLocally: () => void;
+	onStartPlacementTest: () => void;
 }) {
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
 	const acceptEnrollmentMutation = useAcceptClassEnrollment();
 	const dismissPromptMutation = useDismissPlacementPrompt();
-	const [promptDismissedLocally, setPromptDismissedLocally] = useState(false);
 	const checklistUserId = userId?.trim() || me.student.id;
 	const onboardingChecklist = useOnboardingChecklist(checklistUserId);
 
@@ -282,16 +328,8 @@ function StudentOverviewContent({
 			? selectStudentTuitionSummary(invoicesQuery.data)
 			: null;
 
-	const showPlacementHighlight = Boolean(
-		placementStatus?.status === "not_started" && placementStatus.testAvailable,
-	);
-	const showPlacementModal =
-		showPlacementHighlight &&
-		placementStatus?.promptDismissedAt === null &&
-		!promptDismissedLocally;
-
 	const handleDismissPlacementPrompt = () => {
-		setPromptDismissedLocally(true);
+		onDismissPlacementLocally();
 		dismissPromptMutation.mutate(undefined, {
 			onError: () => {
 				// Modal đóng cục bộ để không chặn thao tác; server đồng bộ lại ở lần tải sau.
@@ -300,7 +338,7 @@ function StudentOverviewContent({
 	};
 
 	const handleStartPlacementTest = () => {
-		setPromptDismissedLocally(true);
+		onStartPlacementTest();
 		void navigate({ to: "/placement-test" });
 	};
 

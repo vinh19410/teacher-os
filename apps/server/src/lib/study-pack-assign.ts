@@ -1000,9 +1000,14 @@ export async function loadStudyPackAssignmentSubmissions(
 			correctCount: quizAttempt.correctCount,
 			totalQuestions: sql<number | null>`CASE
 				WHEN ${quizAttempt.id} IS NULL THEN NULL
+				WHEN ${quizAttempt.totalQuestions} IS NOT NULL THEN ${quizAttempt.totalQuestions}
 				WHEN ${quizAttempt.questionsSnapshot} IN ('', '[]') THEN 0
-				WHEN json_valid(${quizAttempt.questionsSnapshot}) = 1 AND json_type(${quizAttempt.questionsSnapshot}) = 'array' THEN
-					(SELECT COUNT(*) FROM json_each(${quizAttempt.questionsSnapshot}) AS je WHERE je.type = 'object')
+				WHEN json_valid(${quizAttempt.questionsSnapshot}) = 1 THEN
+					CASE
+						WHEN json_type(${quizAttempt.questionsSnapshot}) = 'array' THEN
+							(SELECT COUNT(*) FROM json_each(${quizAttempt.questionsSnapshot}) AS je WHERE je.type = 'object')
+						ELSE 0
+					END
 				ELSE 0
 			END`.as("total_questions"),
 		})

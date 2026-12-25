@@ -52,7 +52,9 @@ giấy trên nền trắng (shadcn neutral), hành động chính = mực đậm
 - **Radius:** `--radius: 0.625rem`; sm/md/lg/xl derive từ đó (xl = card); `rounded-full` cho
   pill/chip/avatar (`--radius-pill` chỉ còn cho vài chip/tag legacy).
 - **Focus ring:** `--focus-ring` = `0 0 0 2px var(--background), 0 0 0 4px var(--ring)`; input
-  v2 dùng `focus-visible:ring-[3px] ring-ring/50`.
+  v2 dùng `focus-visible:ring-[3px] ring-ring/50`. **Ngoại lệ:** ô nhập của command palette
+  (`CommandInput`) không vẽ ring: ô này luôn giữ focus khi palette mở, popup `overflow-hidden` cắt
+  mất viền, và con trỏ nhập đã báo focus.
 - **Motion:** 150ms state change, ease `cubic-bezier(0.28,0,0.22,1)`; chỉ animate
   color/border/transform; không entrance choreography.
 
@@ -165,14 +167,14 @@ có chủ đích (dữ liệu thật > hình dáng design), không phải sót q
   thì hiển thị **"+ Thêm buổi học"** mở modal thêm buổi thủ công (#649); khi lớp `auto` đã có dòng `lesson`
   thật nhưng không gắn giáo trình thì ẩn cả hai nút để tránh dẫn vào thao tác `409`, đồng thời gỡ bỏ nhánh
   empty state cũ của #521 trong `ClassSessionsManageModal` (#670).
-- **Nhãn nút giữ tiếng Việt**: "Điều chỉnh" (Edit session), "Chấm bài" (Grade), "Điểm danh →" /
-  "Sửa điểm danh →" (Take/Edit attendance →). Link attendance chỉ hiện trên card **đã qua ngày hoặc
-  đã học** — design hiển thị trên mọi card, nhưng buổi tương lai mở modal chỉ được view rỗng nên
-  không đặt affordance thừa; buổi tương lai thao tác qua "Điều chỉnh".
+- **Nhãn nút nói đúng việc sẽ làm, giữ tiếng Việt**: "Dời, sửa hoặc hủy buổi" (Edit session), "Chấm bài"
+  (Grade), "Điểm danh" / "Sửa điểm danh" / "Xem điểm danh" (Take/Edit/View attendance). Nút điểm danh chỉ có
+  ở buổi **đã qua ngày hoặc đã học** — design hiển thị trên mọi card, nhưng buổi tương lai mở modal chỉ được
+  view rỗng nên không đặt affordance thừa.
 - **Bỏ cột "Attendance" bảng Học viên; "Current band" hiển thị "Band mục tiêu"**: chuyên cần không có
   data tin được (chốt red-team); `Student` chỉ có `targetBand` — dùng nhãn "Band mục tiêu" thay vì bịa
   band hiện tại. Bảng giữ 5 cột: Học viên / Đăng ký / Band mục tiêu / Học phí / Thao tác.
-- **Không có thanh kỹ năng Flashcard/Quiz theo học viên** trong accordion bài đã giao: server chưa
+- **Không có thanh kỹ năng Flashcard/Quiz theo học viên** trong danh sách bài đã giao: server chưa
   trả dữ liệu per-skill; mở ra chỉ hiển thị trạng thái nộp + chấm.
 - **Không dựng filler roster** (học viên tên giả trong design) — app chỉ hiển thị học viên thật.
 - **Giữ tab Từ vựng + Ghi chú** thêm ngoài 3 tab design: tính năng thật, không có chỗ khác trong
@@ -180,11 +182,27 @@ có chủ đích (dữ liệu thật > hình dáng design), không phải sót q
 - **Không tách `SyllabusTree` dùng chung** (design nhúng cây ở tab Syllabus): theo #221, cây giáo trình
   nằm trong modal Quản lý buổi, sửa nội dung không nằm ở trang lớp; tab Giáo trình chỉ còn card
   gán/gỡ template.
-- **Card buổi học render đủ N buổi**, không cắt 6 như design: số buổi thật là dữ liệu chấm điểm
-  danh, cắt làm sai đếm.
+- **Danh sách buổi không cắt mất buổi nào**: chia nhóm "Hôm nay", "Cần điểm danh", "Sắp tới", "Đã qua"
+  (buổi mới qua ở trên). "Hôm nay" và "Cần điểm danh" luôn hiện đủ; "Sắp tới" mở sẵn 3 buổi, "Đã qua" mở sẵn
+  6 buổi, phần còn lại mở bằng nút ghi rõ số buổi. Số trong tiêu đề nhóm luôn là tổng thật.
 - **Nhãn tab đầu tiên Việt hóa thành "Buổi học & luyện tập" và ngày mở lớp định dạng `Từ dd/mm/yyyy` (#520)**: đồng nhất tiếng Việt cho dải 5 tab của trang chi tiết lớp (giữ nguyên `id: "sessions-practice"` trên URL) và format `cls.startDate` qua `fmtDue` trên thẻ stat học viên.
-- **Bỏ section chi tiết mở rộng `Tài liệu:` / `Mục tiêu:` và nút chevron toggle trên danh sách buổi học giáo viên (`ClassSessionsSection`, #1158)**: mỗi card `li[data-testid="session-row"]` giữ nguyên badge số buổi, ngày/giờ (căn thẳng lề trái thay cho spacer `w-5`), badge `moduleTitle`, tiêu đề buổi, hàng thao tác (`Điểm danh` / `Sửa điểm danh`, nút `[paperclip] Tài liệu` mở `SessionMaterialsModal`, `Sao chép link`, `Vào lớp (Zoom)`, `Xem recording`), trạng thái và `Điều chỉnh`, đồng thời loại bỏ hoàn toàn phần mở rộng text `Tài liệu:` / `Mục tiêu:` lấy từ giáo trình ở đáy card; `sessionLessonInfo` trong `apps/web/src/lib/class-sessions.ts`, trình soạn giáo trình và cổng học viên không đổi.
-- **Bố cục 2 tầng theo `@container` cho danh sách bài đã giao (`ClassAssignmentsTab`, #1196)**: trong lưới `xl:grid-cols-2` cột 50% trên desktop (`~436px`–`503px`) lẫn màn hình nhỏ (`320px`–`768px`), `<Section>` đặt `@container p-4 sm:p-5`, nút accordion dùng `flex-col` 2 tầng (tầng 1: icon + tiêu đề `break-words` không `truncate` + metadata `Hạn ...`, `X/Y đã nộp`, `Giao X/Y HV` + chevron; tầng 2: `StatusTag` + tag buổi/`+ Writing` + thanh tiến độ `w-full @sm:w-24` hiển thị ở mọi kích thước), hàng `.sub-row` chuyển sang `@xl:flex-row` với tên học viên `break-words`, và thanh bổ sung học viên dùng `basis-[12rem]`.
+- **Tab "Buổi học & luyện tập" theo kiểu danh sách + chi tiết (`ClassSessionsSection`)**: hàng
+  `li[data-testid="session-row"]` chỉ để chọn buổi, không chứa nút thao tác; mọi thao tác và bài giao của buổi
+  nằm trong `article[data-testid="session-detail"]`, chia mục theo việc ("Điểm danh", "Dạy buổi này", "Gửi cho
+  học viên", "Bài giao của buổi"). Lý do: khi mỗi hàng tự mang 4–7 nút giống nhau, giáo viên dễ bấm nhầm buổi.
+  Dưới `lg` danh sách và chi tiết thay chỗ nhau, có nút "Danh sách buổi" để quay lại và focus đi theo. Công cụ
+  cho cả lớp để dưới danh sách, tách khỏi thao tác của một buổi. Trang giáo viên không hiển thị text
+  `Tài liệu:` / `Mục tiêu:` lấy từ giáo trình (#1158).
+- **Hai cách xem cùng dữ liệu**: "Theo buổi" (mặc định), "Tất cả bài giao" (`?tab=assignments`) và "Self Study
+  Plan" (`?tab=study-pack`). Dải "Việc cần làm" phía trên chỉ hiện khi còn buổi chưa điểm danh, bài chờ chấm
+  hoặc bài hết hạn còn thiếu người nộp; mỗi nút dẫn thẳng tới đúng chỗ xử lý.
+- **Danh sách bài đã giao (`ClassAssignmentsTab`)**: nhóm theo buổi, bài "Chưa gắn với buổi nào" đứng đầu; lọc
+  bằng "Tất cả" / "Cần chấm" / "Còn thiếu bài nộp" / "Đang mở". Bài có từ 4 học viên trở lên chỉ mở sẵn người
+  đang chờ chấm, còn lại sau nút "Xem tất cả N học viên". Đổi hạn nộp và thu hồi nằm trong menu của từng bài để
+  không lẫn với "Chấm bài". Tiêu đề và tên học viên `break-words`, không `truncate` (#1196).
+- **Hạn nộp mặc định theo buổi (`AssignClassPromptModal`)**: bài gắn buổi có hạn 23:59 ngày hôm sau của buổi
+  đó và đổi theo khi chọn buổi khác, cho tới khi giáo viên tự chọn hạn. Không gắn buổi, hoặc ngày đó đã qua,
+  thì hạn là 23:59 hôm nay.
 
 ## Lệch có chủ đích so với design v2 — danh sách lớp teacher (`/classes`, #1117)
 

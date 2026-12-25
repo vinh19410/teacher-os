@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import {
 	fillRichEditor,
 	isoInDaysFromTodayVN,
+	openAssignedWork,
 	selectWritingTask2,
 	signUpViaApi,
 } from "./helpers";
@@ -100,9 +101,7 @@ test("manual student creation + instant activation unlocks invoice & assignment,
 	// 7. Quay lại lớp → tab Buổi học & luyện tập → Giao bài tập cho học viên vừa kích hoạt
 	await page.goto("/teacher/classes");
 	await page.getByText(CLASS_NAME).click();
-	await page
-		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
-		.click();
+	await openAssignedWork(page);
 	await page.getByRole("button", { name: "Giao bài tập", exact: true }).click();
 	const assignDialog = page.getByRole("dialog", {
 		name: new RegExp(`Giao bài tập · ${CLASS_NAME}`),

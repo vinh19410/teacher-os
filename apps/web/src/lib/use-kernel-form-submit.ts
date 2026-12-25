@@ -29,6 +29,10 @@ function lockFailureMessage(error: unknown): string {
 			return "Chỉ có thể xóa bản nháp. Đề đã sẵn sàng không xóa được — dữ liệu đã được tải lại.";
 		case ASSIGNMENT_PROMPT_ERROR_CODES.DELETE_REFERENCED:
 			return "Bản nháp đang được dùng trong lớp học, bộ đề thi hoặc Self Study Plan nên không thể xóa. Dữ liệu đã được tải lại.";
+		case ASSIGNMENT_PROMPT_ERROR_CODES.INVALID_AUDIO_FILE:
+			return "File nghe không hợp lệ hoặc chưa được tải lên thành công. Vui lòng chọn và tải lại file nghe.";
+		case ASSIGNMENT_PROMPT_ERROR_CODES.AUDIO_STORAGE_UNAVAILABLE:
+			return "Kho lưu trữ file nghe tạm thời chưa sẵn sàng. Vui lòng thử lại sau.";
 		case ASSIGNMENT_TEST_ERROR_CODES.PARTS_LOCKED:
 			return "Bộ đề đã có học viên làm bài nên không thể thay đổi hoặc gỡ part. Bạn vẫn có thể đổi tên, thời gian và trạng thái bộ đề. Muốn thay đổi đề, hãy tạo bộ đề mới.";
 		case CLASS_ERROR_CODES.SCHEDULE_LOCKED:
@@ -47,10 +51,16 @@ function lockFailureMessage(error: unknown): string {
 			return "Lớp đã đạt giới hạn tối đa 200 bài tập. Hãy chọn ít đề hơn hoặc kiểm tra lại danh sách bài đã giao.";
 		case CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_NOT_READY:
 			return "Có đề vừa chuyển sang bản nháp nên không thể giao. Dữ liệu đã được tải lại.";
+		case CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_OPTION_BANK_INVALID:
+			return "Đề đang thiếu hoặc không đủ ngân hàng lựa chọn — hãy mở chỉnh sửa đề trước khi giao.";
 		case CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_NOT_FOUND:
 			return "Có đề đã chọn không còn tồn tại trong ngân hàng. Dữ liệu đã được tải lại.";
 		case CLASS_ASSIGNMENT_ERROR_CODES.INVALID_SESSION:
 			return "Buổi học đã chọn không còn khả dụng để gắn bài tập. Dữ liệu đã được tải lại.";
+		case CLASS_ASSIGNMENT_ERROR_CODES.INVALID_DATE:
+			return "Chọn hạn nộp từ hôm nay trở đi.";
+		case CLASS_ASSIGNMENT_ERROR_CODES.PAST_TIME:
+			return "Giờ hạn nộp hôm nay phải sau thời điểm hiện tại.";
 		default:
 			return GENERIC_FAILURE_MESSAGE;
 	}
@@ -117,6 +127,8 @@ export function useKernelFormSubmit(): KernelFormSubmitState {
 						httpErr?.code ===
 							CLASS_ASSIGNMENT_ERROR_CODES.ASSIGNMENT_LIMIT_REACHED ||
 						httpErr?.code === CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_NOT_READY ||
+						httpErr?.code ===
+							CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_OPTION_BANK_INVALID ||
 						httpErr?.code === CLASS_ASSIGNMENT_ERROR_CODES.PROMPT_NOT_FOUND ||
 						httpErr?.code === CLASS_ASSIGNMENT_ERROR_CODES.INVALID_SESSION
 					) {

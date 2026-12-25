@@ -1,7 +1,7 @@
 import { z } from "zod";
 
 /**
- * Shared contracts, catalog biến, 9 mẫu tin nhắn mặc định và pure single-pass
+ * Shared contracts, catalog biến, 10 mẫu tin nhắn mặc định và pure single-pass
  * renderer cho Ngân hàng mẫu tin nhắn theo tổ chức (`orgId`).
  */
 
@@ -42,6 +42,17 @@ export const MESSAGE_TEMPLATE_ERROR_CODES = {
 } as const;
 export type MessageTemplateErrorCode =
 	(typeof MESSAGE_TEMPLATE_ERROR_CODES)[keyof typeof MESSAGE_TEMPLATE_ERROR_CODES];
+
+export const CURRENT_MESSAGE_TEMPLATE_SEED_VERSION = 2;
+
+export const WEEKLY_LESSON_DEFAULT_SLUG = "daily-lesson-weekly-prep";
+
+export const WEEKLY_TEMPLATE_VARIABLE_KEYS = [
+	"week_schedule",
+	"week_lessons",
+	"week_vocabulary",
+	"week_range",
+] as const;
 
 export type MessageTemplateVariableScope = MessageTemplateCategory | "all";
 
@@ -218,6 +229,36 @@ export const MESSAGE_TEMPLATE_VARIABLES: readonly MessageTemplateVariableDef[] =
 			categories: ["daily_lesson"],
 			sampleValue: "https://zoom.us/j/1234567890",
 		},
+		{
+			key: "week_schedule",
+			token: "{{week_schedule}}",
+			label: "Lịch học trong tuần",
+			categories: ["daily_lesson"],
+			sampleValue: "19:00–20:30 (T2+T4)",
+		},
+		{
+			key: "week_lessons",
+			token: "{{week_lessons}}",
+			label: "Danh sách bài học trong tuần",
+			categories: ["daily_lesson"],
+			sampleValue:
+				"Lesson 20: https://lms.msmy.io.vn/student/classes/cls-1/sessions/2026-12-21\nLesson 21: https://lms.msmy.io.vn/student/classes/cls-1/sessions/2026-12-23",
+		},
+		{
+			key: "week_vocabulary",
+			token: "{{week_vocabulary}}",
+			label: "Từ vựng trong tuần",
+			categories: ["daily_lesson"],
+			sampleValue:
+				"Vocabulary (WEEK 7): https://lms.msmy.io.vn/student/practice/vocabulary/groups/grp-week-7",
+		},
+		{
+			key: "week_range",
+			token: "{{week_range}}",
+			label: "Khoảng ngày trong tuần",
+			categories: ["daily_lesson"],
+			sampleValue: "21–27/12",
+		},
 	] as const;
 
 export const MESSAGE_TEMPLATE_VARIABLE_MAP: Readonly<
@@ -248,6 +289,7 @@ export interface DefaultMessageTemplateSeed {
 	readonly description: string;
 	readonly body: string;
 	readonly sortOrder: number;
+	readonly seedVersion: number;
 }
 
 export const DEFAULT_MESSAGE_TEMPLATES: readonly DefaultMessageTemplateSeed[] =
@@ -259,6 +301,7 @@ export const DEFAULT_MESSAGE_TEMPLATES: readonly DefaultMessageTemplateSeed[] =
 			description:
 				"Gửi ngay khi xuất hóa đơn học phí mới kèm link QR và thông tin chuyển khoản.",
 			sortOrder: 0,
+			seedVersion: 1,
 			body: [
 				"Chào {{student_name}} (và gia đình), {{teacher_name}} gửi thông báo học phí lớp {{class_name}} như sau ạ:",
 				"• Mã hóa đơn: {{invoice_code}}",
@@ -279,6 +322,7 @@ export const DEFAULT_MESSAGE_TEMPLATES: readonly DefaultMessageTemplateSeed[] =
 			description:
 				"Tin nhắn nhẹ nhàng nhắc học viên/phụ huynh trước hoặc đúng ngày hạn đóng.",
 			sortOrder: 1,
+			seedVersion: 1,
 			body: [
 				"Chào {{student_name}}, {{teacher_name}} nhắc nhẹ học phí lớp {{class_name}} ({{invoice_code}}) còn {{remaining_amount}} có hạn đóng vào ngày {{due_date}} nhé ạ.",
 				"",
@@ -296,6 +340,7 @@ export const DEFAULT_MESSAGE_TEMPLATES: readonly DefaultMessageTemplateSeed[] =
 			description:
 				"Dùng khi hóa đơn đã qua hạn đóng, nhắc lịch sự để chốt thanh toán sớm.",
 			sortOrder: 2,
+			seedVersion: 1,
 			body: [
 				"Chào {{student_name}}, {{teacher_name}} kiểm tra thấy khoản học phí lớp {{class_name}} ({{invoice_code}}) số tiền {{remaining_amount}} đã qua hạn {{due_date}}.",
 				"",
@@ -312,6 +357,7 @@ export const DEFAULT_MESSAGE_TEMPLATES: readonly DefaultMessageTemplateSeed[] =
 			description:
 				"Hỏi thăm mức độ theo kịp, tốc độ giảng và trải nghiệm lớp ở tuần học đầu tiên.",
 			sortOrder: 0,
+			seedVersion: 1,
 			body: [
 				"Chào {{student_name}}, mình đã đi qua {{sessions_progress}} cùng lớp {{class_name}} rồi nè 🌱",
 				"",
@@ -330,6 +376,7 @@ export const DEFAULT_MESSAGE_TEMPLATES: readonly DefaultMessageTemplateSeed[] =
 			description:
 				"Chốt đánh giá giữa lộ trình để điều chỉnh phương pháp kèm cặp kịp thời.",
 			sortOrder: 1,
+			seedVersion: 1,
 			body: [
 				"Chào {{student_name}}, lớp {{class_name}} của mình đã hoàn thành {{sessions_progress}} — đi được nửa chặng đường hướng tới {{target_band}} rồi đó ạ!",
 				"",
@@ -348,6 +395,7 @@ export const DEFAULT_MESSAGE_TEMPLATES: readonly DefaultMessageTemplateSeed[] =
 			description:
 				"Mời học viên chia sẻ trải nghiệm tổng kết khóa học và kết quả đạt được.",
 			sortOrder: 2,
+			seedVersion: 1,
 			body: [
 				"Chúc mừng {{student_name}} đã hoàn thành chặng {{sessions_progress}} cùng lớp {{class_name}} (mục tiêu {{target_band}}) 🎉",
 				"",
@@ -362,6 +410,7 @@ export const DEFAULT_MESSAGE_TEMPLATES: readonly DefaultMessageTemplateSeed[] =
 			description:
 				"Gửi ngay sau buổi học gồm chủ đề đã học, mục tiêu, bài tập về nhà và link buổi học.",
 			sortOrder: 0,
+			seedVersion: 1,
 			body: [
 				"Chào {{student_name}}, {{teacher_name}} gửi tổng kết buổi học lớp {{class_name}} ngày {{session_date}} ({{session_time}}) ạ:",
 				"",
@@ -381,6 +430,7 @@ export const DEFAULT_MESSAGE_TEMPLATES: readonly DefaultMessageTemplateSeed[] =
 			description:
 				"Nhắc học viên trước giờ vào lớp kèm link buổi học và phòng Zoom.",
 			sortOrder: 1,
+			seedVersion: 1,
 			body: [
 				"Chào {{student_name}}, hôm nay ({{session_date}}) lớp {{class_name}} có lịch học lúc {{session_time}} nhé ạ ⏰",
 				"",
@@ -398,6 +448,7 @@ export const DEFAULT_MESSAGE_TEMPLATES: readonly DefaultMessageTemplateSeed[] =
 			description:
 				"Check-in nhẹ hằng ngày giữa các buổi để giữ nhịp làm bài tập và ôn từ vựng.",
 			sortOrder: 2,
+			seedVersion: 1,
 			body: [
 				"Chào {{student_name}} ({{today}}), hôm nay bạn đã dành 15 phút ôn bài lớp {{class_name}} chưa nè? 💪",
 				"",
@@ -408,9 +459,29 @@ export const DEFAULT_MESSAGE_TEMPLATES: readonly DefaultMessageTemplateSeed[] =
 				"Làm đều mỗi ngày một chút sẽ nhẹ hơn dồn sát giờ học rất nhiều. Cần {{teacher_name}} hỗ trợ gì cứ nhắn nhé!",
 			].join("\n"),
 		},
+		{
+			slug: WEEKLY_LESSON_DEFAULT_SLUG,
+			category: "daily_lesson",
+			title: "Gửi lịch học & bài giảng cả tuần",
+			description:
+				"Gửi học viên đầu tuần gồm khung giờ học trong tuần, link bài giảng từng buổi và nhóm từ vựng của tuần.",
+			sortOrder: 3,
+			seedVersion: 2,
+			body: [
+				"Chào {{student_name}}, lớp {{class_name}} có lịch học lúc {{week_schedule}} nhé ạ ⏰",
+				"",
+				"🔗 Xem trước bài giảng & tài liệu tại:",
+				"{{week_lessons}}",
+				"{{week_vocabulary}}",
+				"",
+				"NHỚ CHUẨN BỊ BÀI TRƯỚC KHI ĐẾN LỚP EM NHÉ, ĐỂ CÓ THỂ SỬA ĐƯỢC NHIỀU BÀI LUYỆN TẬP HƠN EM NHÉ!!!",
+			].join("\n"),
+		},
 	] as const;
 
 const PLACEHOLDER_REGEX = /\{\{\s*([a-z0-9_]+)\s*\}\}/g;
+const STANDALONE_PLACEHOLDER_LINE_RE =
+	/^[ \t]*\{\{\s*([a-z0-9_]+)\s*\}\}[ \t]*$/;
 
 /** Trích danh sách tên biến duy nhất theo thứ tự xuất hiện trong `body`. */
 export function extractTemplateVariables(body: string): string[] {
@@ -426,6 +497,22 @@ export function extractTemplateVariables(body: string): string[] {
 	return ordered;
 }
 
+export interface RenderMessageTemplateOptions {
+	/**
+	 * Khóa biến chủ động ẩn ở cả dòng đứng độc lập (xóa dòng kèm tối đa 1 dòng
+	 * trống liền kề dư thừa) lẫn vị trí inline (thay bằng `""`), không bao giờ
+	 * đưa vào `missingKeys`.
+	 */
+	omitKeys?: ReadonlySet<string> | readonly string[];
+	/**
+	 * Khóa biến CHỈ ẩn khi đứng độc lập trên một dòng riêng
+	 * (`/^[ \t]*\{\{\s*([a-z0-9_]+)\s*\}\}[ \t]*$/`, kèm tối đa 1 dòng trống
+	 * liền kề dư thừa) mà không báo `missingKeys`. Nếu nằm inline và không có
+	 * giá trị thì vẫn giữ nguyên token và đưa vào `missingKeys`.
+	 */
+	omitStandaloneKeys?: ReadonlySet<string> | readonly string[];
+}
+
 export interface RenderedMessageTemplate {
 	text: string;
 	missingKeys: string[];
@@ -433,28 +520,70 @@ export interface RenderedMessageTemplate {
 
 /**
  * Render mẫu tin nhắn theo 1 lượt quét duy nhất (`single-pass`):
+ * - Tiền xử lý dòng chỉ chạy trên `body` gốc trước khi thay `values`.
  * - Không bao giờ quét lại giá trị đã thay (tránh nested template injection).
  * - Biến thiếu hoặc rỗng được giữ nguyên `{{key}}` và liệt kê duy nhất trong `missingKeys`.
  */
 export function renderMessageTemplate(
 	body: string,
 	values: Readonly<Record<string, string | null | undefined>>,
+	options?: RenderMessageTemplateOptions,
 ): RenderedMessageTemplate {
+	const omitSet = new Set<string>(options?.omitKeys ?? []);
+	const standaloneOmitSet = new Set<string>(omitSet);
+	for (const key of options?.omitStandaloneKeys ?? []) {
+		standaloneOmitSet.add(key);
+	}
+
+	let preprocessed = body;
+	if (standaloneOmitSet.size > 0) {
+		const lines = body.split(/\r?\n/);
+		const out: string[] = [];
+		let justDropped = false;
+		for (const line of lines) {
+			const match = STANDALONE_PLACEHOLDER_LINE_RE.exec(line);
+			if (match?.[1] && standaloneOmitSet.has(match[1])) {
+				justDropped = true;
+				continue;
+			}
+			if (
+				justDropped &&
+				line.trim() === "" &&
+				(out.length === 0 || out[out.length - 1]?.trim() === "")
+			) {
+				justDropped = false;
+				continue;
+			}
+			out.push(line);
+			justDropped = false;
+		}
+		if (justDropped && out.length > 0 && out[out.length - 1]?.trim() === "") {
+			out.pop();
+		}
+		preprocessed = out.join("\n");
+	}
+
 	const missingSet = new Set<string>();
 	const missingKeys: string[] = [];
 
-	const text = body.replace(PLACEHOLDER_REGEX, (fullMatch, key: string) => {
-		const raw = values[key];
-		const trimmed = typeof raw === "string" ? raw.trim() : "";
-		if (!trimmed) {
-			if (!missingSet.has(key)) {
-				missingSet.add(key);
-				missingKeys.push(key);
+	const text = preprocessed.replace(
+		PLACEHOLDER_REGEX,
+		(fullMatch, key: string) => {
+			if (omitSet.has(key)) {
+				return "";
 			}
-			return fullMatch;
-		}
-		return trimmed;
-	});
+			const raw = values[key];
+			const trimmed = typeof raw === "string" ? raw.trim() : "";
+			if (!trimmed) {
+				if (!missingSet.has(key)) {
+					missingSet.add(key);
+					missingKeys.push(key);
+				}
+				return fullMatch;
+			}
+			return trimmed;
+		},
+	);
 
 	return { text, missingKeys };
 }

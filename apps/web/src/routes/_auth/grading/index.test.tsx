@@ -32,7 +32,15 @@ const mockSearch = vi.hoisted(() => ({
 			| "grammar"
 			| "vocabulary";
 		status?: "awaiting" | "graded" | "auto";
-		from?: "grading" | "class" | "student" | "study-pack";
+		from?:
+			| "grading"
+			| "class"
+			| "student"
+			| "study-pack"
+			| "student-stats"
+			| "class-stats"
+			| "analytics";
+		classId?: string;
 	},
 }));
 const mockParams = vi.hoisted(() => ({
@@ -92,7 +100,10 @@ vi.mock("@tanstack/react-router", () => ({
 	},
 }));
 
-import { Route as GradingRouteDef } from "./$attemptId";
+import {
+	Route as GradingRouteDef,
+	validateGradingAttemptSearch,
+} from "./$attemptId";
 import { Route as GradingQueueRouteDef, validateGradingSearch } from "./index";
 
 const GradingRoute =
@@ -619,6 +630,7 @@ describe("GradingRoute (/grading/$attemptId) — practice submission support (#3
 				scores: { task: 7, coherence: 7, lexical: 7, grammar: 7 },
 				feedback: "Chốt",
 				version: 2,
+				feedbackAudioAction: "keep",
 			});
 		});
 	});
@@ -1064,6 +1076,67 @@ describe("GradingRoute (/grading/$attemptId) — auto-graded review & back links
 				.getByRole("link", { name: "Về Self Study Plan" })
 				.getAttribute("href"),
 		).toBe("/classes/class-1?tab=study-pack&assignmentId=ca-1");
+
+		mockSearch.current = { from: "student-stats" };
+		rerender(
+			<QueryClientProvider client={client}>
+				<GradingRoute />
+			</QueryClientProvider>,
+		);
+		expect(
+			screen
+				.getByRole("link", { name: "Về thống kê học viên" })
+				.getAttribute("href"),
+		).toBe("/students/st-9?tab=stats");
+
+		mockSearch.current = { from: "analytics" };
+		rerender(
+			<QueryClientProvider client={client}>
+				<GradingRoute />
+			</QueryClientProvider>,
+		);
+		expect(
+			screen.getByRole("link", { name: "Về thống kê" }).getAttribute("href"),
+		).toBe("/analytics");
+
+		// Practice attempt with classId === null still returns to class stats via search.classId
+		expect(
+			validateGradingAttemptSearch({
+				from: "class-stats",
+				classId: "  cl-from-url  ",
+			}),
+		).toEqual({
+			from: "class-stats",
+			classId: "cl-from-url",
+		});
+		expect(
+			validateGradingAttemptSearch({
+				from: "student-stats",
+				classId: "   ",
+			}),
+		).toEqual({
+			from: "student-stats",
+		});
+		expect(validateGradingAttemptSearch({ from: "analytics" })).toEqual({
+			from: "analytics",
+		});
+		client.setQueryData(gradingQueryKey("att-mc-1"), {
+			...AUTO_SUBMISSION,
+			classId: null,
+			className: null,
+			practice: true,
+		});
+		mockSearch.current = { from: "class-stats", classId: "cl-from-url" };
+		rerender(
+			<QueryClientProvider client={client}>
+				<GradingRoute />
+			</QueryClientProvider>,
+		);
+		expect(
+			screen
+				.getByRole("link", { name: "Về thống kê lớp" })
+				.getAttribute("href"),
+		).toBe("/classes/cl-from-url?tab=stats");
 	});
 
 	it("shows auto-submission-band sibling for Reading IELTS while preserving auto-submission-score, and omits for Grammar/Communication", () => {
@@ -1429,5 +1502,194 @@ describe("Grading queue & detail — phân tách phương thức Giao tiếp tha
 			/Đã lưu lúc \d{2}:\d{2}/,
 		);
 		expect(screen.queryByTestId("grading-draft-recovery-banner")).toBeNull();
+	});
+
+	it("Speaking transcript polling & PATCH speaking-analysis KHÔNG remount GradeForm và bấm 'Chèn vào nhận xét' nối vào #grade-feedback kèm autosave", async () => {
+		vi.useFakeTimers();
+		mockParams.attemptId = "att-spk-poll";
+		const draftResolve = Promise.withResolvers<AiGradingDraftView>();
+		const saveDraftSpy = vi
+			.spyOn(gradingRepo, "saveDraft")
+			.mockImplementation(() => draftResolve.promise);
+
+		const transcriptText =
+			"In my free time, I really enjoy go to the coffee shop with my friends yesterday.";
+		const patchSpy = vi
+			.spyOn(gradingRepo, "patchSpeakingAnalysis")
+			.mockResolvedValue({
+				status: "ready",
+				transcript: transcriptText,
+				wordCount: 16,
+				grammarIssues: [],
+				ideaSuggestions: [],
+				errorCode: null,
+				transcribeModel: "gpt-4o-transcribe",
+				analysisModel: "gpt-6-luna",
+				startedAt: "2026-12-14T10:00:00.000Z",
+				completedAt: "2026-12-14T10:00:10.000Z",
+				updatedAt: "2026-12-14T10:00:11.000Z",
+			});
+
+		const baseSpeakingSubmission: TeacherSubmission = {
+			attemptId: "att-spk-poll",
+			classAssignmentId: "ca-spk",
+			classId: "class-1",
+			className: "IELTS 6.5",
+			title: "Speaking Part 2 — Hobby",
+			due: "2026-12-30",
+			student: { id: "s-1", name: "Bảo Ngọc" },
+			skill: "speaking",
+			part: "part2",
+			prompt: {
+				prompt: "<p>Talk about your hobby.</p>",
+				imageUrl: "",
+				cueTopic: "A hobby",
+				cuePoints: "What\nWhy",
+				note: "",
+			},
+			startedAt: "2026-12-14T09:00:00.000Z",
+			submittedAt: "2026-12-14T10:00:00.000Z",
+			essay: null,
+			media: {
+				name: "bai-noi.mp3",
+				type: "audio/mpeg",
+				size: 2048,
+				uploadedAt: "2026-12-14T09:59:00.000Z",
+			},
+			grade: null,
+			aiDraft: null,
+			speakingAnalysis: {
+				status: "processing",
+				transcript: "",
+				wordCount: 0,
+				grammarIssues: [],
+				ideaSuggestions: [],
+				errorCode: null,
+				startedAt: "2026-12-14T10:00:00.000Z",
+				completedAt: null,
+				updatedAt: "2026-12-14T10:00:00.000Z",
+			},
+		};
+
+		const client = new QueryClient({
+			defaultOptions: {
+				queries: { retry: false, staleTime: Number.POSITIVE_INFINITY },
+			},
+		});
+		client.setQueryData(
+			gradingQueryKey("att-spk-poll"),
+			baseSpeakingSubmission,
+		);
+
+		render(
+			<QueryClientProvider client={client}>
+				<GradingRoute />
+			</QueryClientProvider>,
+		);
+
+		expect(
+			screen
+				.getByTestId("speaking-transcript-loading")
+				.getAttribute("data-phase"),
+		).toBe("transcribing");
+
+		const feedbackBefore = document.getElementById(
+			"grade-feedback",
+		) as HTMLTextAreaElement;
+		feedbackBefore.focus();
+		fireEvent.change(feedbackBefore, { target: { value: "Ý tốt." } });
+
+		// Giả lập poll trả về transcribed -> ready (tiến fake timers 0ms để React Query notifyManager flush)
+		await act(async () => {
+			client.setQueryData(gradingQueryKey("att-spk-poll"), {
+				...baseSpeakingSubmission,
+				speakingAnalysis: {
+					...baseSpeakingSubmission.speakingAnalysis!,
+					status: "transcribed",
+					transcript: transcriptText,
+					wordCount: 16,
+				},
+			});
+			await vi.advanceTimersByTimeAsync(0);
+		});
+		expect(document.getElementById("grade-feedback")).toBe(feedbackBefore);
+		expect(feedbackBefore.value).toBe("Ý tốt.");
+
+		await act(async () => {
+			client.setQueryData(gradingQueryKey("att-spk-poll"), {
+				...baseSpeakingSubmission,
+				speakingAnalysis: {
+					status: "ready",
+					transcript: transcriptText,
+					wordCount: 16,
+					grammarIssues: [
+						{
+							id: "g-ai-1",
+							category: "grammar",
+							quote: "enjoy go",
+							start: transcriptText.indexOf("enjoy go"),
+							end: transcriptText.indexOf("enjoy go") + "enjoy go".length,
+							correction: "enjoy going",
+							explanation: "Dùng V-ing sau enjoy.",
+							source: "ai",
+						},
+					],
+					ideaSuggestions: [],
+					errorCode: null,
+					transcribeModel: "gpt-4o-transcribe",
+					analysisModel: "gpt-6-luna",
+					startedAt: "2026-12-14T10:00:00.000Z",
+					completedAt: "2026-12-14T10:00:10.000Z",
+					updatedAt: "2026-12-14T10:00:10.000Z",
+				},
+			});
+			await vi.advanceTimersByTimeAsync(0);
+		});
+
+		expect(document.getElementById("grade-feedback")).toBe(feedbackBefore);
+		expect(feedbackBefore.value).toBe("Ý tốt.");
+
+		// Bấm Chèn vào nhận xét -> nối chuỗi vào #grade-feedback & triggerAutoSave
+		fireEvent.click(screen.getByTestId("speaking-grammar-insert-btn"));
+		expect(feedbackBefore.value).toBe(
+			'Ý tốt.\n\n- Ngữ pháp: "enjoy go" → "enjoy going" (Dùng V-ing sau enjoy.)',
+		);
+
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(1_500);
+		});
+		expect(saveDraftSpy).toHaveBeenCalledWith("att-spk-poll", {
+			scores: {},
+			feedback:
+				'Ý tốt.\n\n- Ngữ pháp: "enjoy go" → "enjoy going" (Dùng V-ing sau enjoy.)',
+			version: 0,
+		});
+
+		await act(async () => {
+			draftResolve.resolve({
+				status: "teacher_reviewing",
+				aiScores: null,
+				aiFeedback: "",
+				reviewedScores: {},
+				reviewedFeedback: feedbackBefore.value,
+				gradingMode: "manual",
+				version: 2,
+				errorCode: null,
+				publishedAt: null,
+			});
+			await vi.advanceTimersByTimeAsync(0);
+		});
+
+		// Xoá thẻ lỗi gọi PATCH speaking-analysis cũng giữ nguyên GradeForm & giá trị
+		fireEvent.click(screen.getByTestId("speaking-grammar-delete-btn"));
+		fireEvent.click(screen.getByTestId("speaking-grammar-delete-confirm-btn"));
+		await act(async () => {
+			await vi.advanceTimersByTimeAsync(0);
+		});
+		expect(patchSpy).toHaveBeenCalledWith("att-spk-poll", {
+			grammarIssues: [],
+		});
+		expect(document.getElementById("grade-feedback")).toBe(feedbackBefore);
+		expect(feedbackBefore.value).toContain("enjoy going");
 	});
 });

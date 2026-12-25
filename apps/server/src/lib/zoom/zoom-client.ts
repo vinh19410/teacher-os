@@ -12,6 +12,8 @@ export interface ZoomIntegrationErrorDetails {
 	zoomCode?: number;
 	isDailyRateLimit?: boolean;
 	isAuthError?: boolean;
+	/** true khi Zoom trả 400/403 do thiếu OAuth scope (code 4711, 104 hoặc thông điệp scope). */
+	isScopeMissing?: boolean;
 }
 
 export class ZoomIntegrationError extends Error {
@@ -21,6 +23,7 @@ export class ZoomIntegrationError extends Error {
 	readonly zoomCode?: number;
 	readonly isDailyRateLimit?: boolean;
 	readonly isAuthError?: boolean;
+	readonly isScopeMissing?: boolean;
 
 	constructor(
 		code: (typeof ZOOM_ERROR_CODES)[keyof typeof ZOOM_ERROR_CODES],
@@ -36,6 +39,7 @@ export class ZoomIntegrationError extends Error {
 		this.zoomCode = details?.zoomCode;
 		this.isDailyRateLimit = details?.isDailyRateLimit;
 		this.isAuthError = details?.isAuthError;
+		this.isScopeMissing = details?.isScopeMissing;
 	}
 }
 
@@ -90,6 +94,17 @@ export type ZoomRecordingResult =
 	| { status: "pending" }
 	| { status: "missing" };
 
+export interface ZoomLiveMeetingSummary {
+	meetingId: string;
+	uuid?: string;
+	topic?: string;
+	startTime?: string;
+}
+
+export interface ZoomEndMeetingResult {
+	ended: boolean;
+}
+
 export interface ZoomClient {
 	createMeeting(input: ZoomMeetingInput): Promise<ZoomMeetingResult>;
 	updateMeeting(meetingId: string, input: ZoomMeetingInput): Promise<void>;
@@ -101,6 +116,8 @@ export interface ZoomClient {
 	): Promise<ZoomRecordingDownloadResult>;
 	trashRecording?(meetingIdOrUuid: string): Promise<void>;
 	verifyAccount?(): Promise<ZoomAccountVerifyResult>;
+	listLiveMeetings?(): Promise<ZoomLiveMeetingSummary[]>;
+	endMeeting?(meetingId: string): Promise<ZoomEndMeetingResult>;
 }
 
 export type FullZoomClient = Required<ZoomClient>;
@@ -127,6 +144,39 @@ const MAX_DOWNLOAD_REDIRECTS = 5;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 export const ZOOM_API_TIMEOUT_MS = 15_000;
 export const ZOOM_DOWNLOAD_HOP_TIMEOUT_MS = 15_000;
+export const ZOOM_LIST_LIVE_MAX_PAGES = 3;
+
+function isZoomScopeMissingResponse(
+	status: number,
+	parsedErr: { code?: number; message: string },
+): boolean {
+	if (status !== 400 && status !== 403) return false;
+	return (
+		parsedErr.code === 4711 ||
+		parsedErr.code === 104 ||
+		/does not contain scopes|missing.*scope|insufficient.*scope|not authorized.*scope/i.test(
+			parsedErr.message,
+		)
+	);
+}
+
+function isZoomMeetingNotLiveResponse(
+	status: number,
+	parsedErr: { code?: number; message: string },
+): boolean {
+	if (status === 404) return true;
+	if (status !== 400 || isZoomScopeMissingResponse(status, parsedErr)) {
+		return false;
+	}
+	return (
+		parsedErr.code === 3000 ||
+		parsedErr.code === 3001 ||
+		parsedErr.code === 3018 ||
+		/meeting (?:is not live|has already ended|has not started|not found)|does not exist/i.test(
+			parsedErr.message,
+		)
+	);
+}
 
 /**
  * Zoom API yêu cầu double-URL-encode các meeting UUID có chứa `/`
@@ -431,7 +481,13 @@ export function createZoomClient(
 		path: string,
 		init: RequestInit,
 		allow404 = false,
-		opts?: { mapUserNotFoundToInvalidConfig?: boolean },
+		opts?: {
+			mapUserNotFoundToInvalidConfig?: boolean;
+			isIdempotentError?: (
+				status: number,
+				parsedErr: { code?: number; message: string },
+			) => boolean;
+		},
 	): Promise<Response> {
 		return withApiTimeout(async (signal) => {
 			let { res, fromCache } = await send(path, init, signal);
@@ -458,10 +514,15 @@ export function createZoomClient(
 				text = await res.text();
 				parsedErr = parseZoomError(res, text);
 			}
+			if (opts?.isIdempotentError?.(res.status, parsedErr)) {
+				return res;
+			}
+			const scopeMissing = isZoomScopeMissingResponse(res.status, parsedErr);
 			const errDetails: ZoomIntegrationErrorDetails = {
 				upstreamStatus: res.status,
 				...(parsedErr.code !== undefined ? { zoomCode: parsedErr.code } : {}),
 				...(res.status === 401 ? { isAuthError: true } : {}),
+				...(scopeMissing ? { isScopeMissing: true } : {}),
 			};
 			if (res.status === 429) {
 				if (/daily/i.test(text)) {
@@ -846,6 +907,97 @@ export function createZoomClient(
 					);
 				}
 			}
+		},
+		async listLiveMeetings() {
+			if (!isValidZoomHostUser(normalizedHostUser)) {
+				throw new ZoomIntegrationError(
+					ZOOM_ERROR_CODES.INVALID_CONFIG,
+					'Cấu hình ZOOM_HOST_USER không hợp lệ. Liên hệ quản trị để đặt "me", email tài khoản Zoom hoặc Zoom User ID (không dùng tên hiển thị).',
+					503,
+				);
+			}
+			const byId = new Map<string, ZoomLiveMeetingSummary>();
+			const seenTokens = new Set<string>();
+			let nextPageToken = "";
+
+			for (let page = 0; page < ZOOM_LIST_LIVE_MAX_PAGES; page += 1) {
+				const tokenQuery = nextPageToken
+					? `&next_page_token=${encodeURIComponent(nextPageToken)}`
+					: "";
+				const res = await zoomFetch(
+					`/users/${hostUser}/meetings?type=live&page_size=300${tokenQuery}`,
+					{ method: "GET" },
+					false,
+					{ mapUserNotFoundToInvalidConfig: true },
+				);
+				const body = (await res.json()) as {
+					next_page_token?: unknown;
+					meetings?: Array<{
+						id?: unknown;
+						uuid?: unknown;
+						topic?: unknown;
+						start_time?: unknown;
+					}>;
+				};
+				for (const item of body.meetings ?? []) {
+					let meetingId = "";
+					if (typeof item.id === "number" && Number.isFinite(item.id)) {
+						meetingId = String(item.id).trim();
+					} else if (typeof item.id === "string") {
+						meetingId = item.id.trim();
+					}
+					if (!meetingId || byId.has(meetingId)) continue;
+					const uuid =
+						typeof item.uuid === "string" && item.uuid.trim()
+							? item.uuid.trim()
+							: undefined;
+					const topic =
+						typeof item.topic === "string" && item.topic.trim()
+							? item.topic.trim()
+							: undefined;
+					const startTime =
+						typeof item.start_time === "string" && item.start_time.trim()
+							? item.start_time.trim()
+							: undefined;
+					byId.set(meetingId, {
+						meetingId,
+						...(uuid ? { uuid } : {}),
+						...(topic ? { topic } : {}),
+						...(startTime ? { startTime } : {}),
+					});
+				}
+				const rawNext =
+					typeof body.next_page_token === "string"
+						? body.next_page_token.trim()
+						: "";
+				if (!rawNext || seenTokens.has(rawNext)) break;
+				if (page === ZOOM_LIST_LIVE_MAX_PAGES - 1) {
+					console.warn("[zoom] listLiveMeetings truncated at max pages", {
+						maxPages: ZOOM_LIST_LIVE_MAX_PAGES,
+					});
+					break;
+				}
+				seenTokens.add(rawNext);
+				nextPageToken = rawNext;
+			}
+
+			return [...byId.values()];
+		},
+		async endMeeting(meetingId) {
+			const trimmedId = meetingId.trim();
+			if (!trimmedId) {
+				return { ended: false };
+			}
+			const res = await zoomFetch(
+				`/meetings/${encodeZoomMeetingIdentifier(trimmedId)}/status`,
+				{
+					method: "PUT",
+					body: JSON.stringify({ action: "end" }),
+				},
+				false,
+				{ isIdempotentError: isZoomMeetingNotLiveResponse },
+			);
+			return { ended: res.ok };
 		},
 		async verifyAccount() {
 			if (!isValidZoomHostUser(normalizedHostUser)) {

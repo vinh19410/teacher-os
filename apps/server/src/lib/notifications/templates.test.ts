@@ -2,6 +2,7 @@ import { ONLINE_SESSION_LINK_NOTICE } from "@teacher-os/api/class-opening-email"
 import { describe, expect, test } from "vitest";
 import { buildEmailPaymentInfo } from "../payment-instructions";
 import {
+	assignmentDeadlineUpdatedEvents,
 	assignmentPublishedEvents,
 	assignmentsBulkPublishedEvents,
 	classEnrolledEvent,
@@ -978,6 +979,60 @@ describe("dailyDeadlineReminderEvent & digest renderers", () => {
 		expect(fiveWithSession[0]?.htmlBody).toContain("/learn/quizzes/ca-5");
 		expect(fiveWithSession[0]?.textBody).toContain(
 			"/classes/cls%201/sessions/2026-12-18",
+		);
+	});
+
+	test("assignmentDeadlineUpdatedEvents — format hạn cũ/mới (kể cả legacy previousDueAt: null) & idempotencyKey theo editedAtMs", () => {
+		const t1 = Date.parse("2026-12-16T08:00:00.000Z");
+		const t2 = Date.parse("2026-12-16T08:05:00.000Z");
+
+		const withDueAt = assignmentDeadlineUpdatedEvents({
+			classAssignmentId: "ca-1",
+			title: "Writing Task 2",
+			previousDue: "2026-12-10",
+			previousDueAt: "2026-12-10T16:59:00.000Z",
+			due: "2026-12-20",
+			dueAt: "2026-12-20T14:30:00.000Z",
+			editedAtMs: t1,
+			studentIds: ["s-1", "s-2"],
+		});
+
+		expect(withDueAt).toHaveLength(2);
+		for (const [idx, ev] of withDueAt.entries()) {
+			const sid = idx === 0 ? "s-1" : "s-2";
+			expect(ev.eventType).toBe("assignment_deadline_updated");
+			expect(eventGroupOf(ev.eventType)).toBe("assignment");
+			expect(ev.idempotencyKey).toBe(
+				`assignment_deadline_updated:ca-1:${t1}:${sid}`,
+			);
+			expect(ev.title).toBe("Cập nhật hạn nộp bài tập");
+			expect(ev.body).toBe(
+				"Hạn nộp bài tập “Writing Task 2” đã được giáo viên điều chỉnh từ 23:59 10/12/2026 sang 21:30 20/12/2026.",
+			);
+			expect(ev.linkPath).toBe("/learn/quizzes/ca-1");
+			expect(ev.refType).toBe("class_assignment");
+			expect(ev.refId).toBe("ca-1");
+			expect(ev.channels).toBeUndefined();
+		}
+
+		// Legacy previousDueAt: null fallback dd/mm/yyyy & editedAtMs mới tạo idempotencyKey riêng
+		const legacy = assignmentDeadlineUpdatedEvents({
+			classAssignmentId: "ca-1",
+			title: "Writing Task 2",
+			previousDue: "2026-12-16",
+			previousDueAt: null,
+			due: "2026-12-16",
+			dueAt: "2026-12-16T16:59:00.000Z",
+			editedAtMs: t2,
+			studentIds: ["s-1"],
+		});
+		expect(legacy).toHaveLength(1);
+		expect(legacy[0]?.idempotencyKey).toBe(
+			`assignment_deadline_updated:ca-1:${t2}:s-1`,
+		);
+		expect(legacy[0]?.idempotencyKey).not.toBe(withDueAt[0]?.idempotencyKey);
+		expect(legacy[0]?.body).toBe(
+			"Hạn nộp bài tập “Writing Task 2” đã được giáo viên điều chỉnh từ 16/12/2026 sang 23:59 16/12/2026.",
 		);
 	});
 });

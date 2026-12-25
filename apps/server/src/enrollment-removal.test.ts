@@ -7,9 +7,9 @@ import {
 } from "@teacher-os/api/contracts";
 import { addDaysISO, vietnamTodayISO } from "@teacher-os/api/vietnam-date";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { describe, expect, test } from "vitest";
 import { buildApp, type Db, enforceDeclaredSize, type MediaStore } from "./app";
 import { backfillStuckEnrollments } from "./routes/syllabus";
@@ -58,7 +58,7 @@ function nextDowISO(fromISO: string, utcDay: number): string {
 async function setupHarness() {
 	const client = createClient({ url: "file::memory:" });
 	const libsql = drizzle(client, { schema });
-	await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 	const db = libsql as unknown as Db;
 
 	const sessions = new Map<string, SessionUser>();
@@ -425,6 +425,20 @@ describe("DELETE /api/enrollments/:id soft removal & isolation", () => {
 					.body as ReadableStream<Uint8Array>,
 				{ contentType: "audio/webm", size: 3 },
 			);
+			const draftFeedbackKey = "grading-feedback-audio/org-1/qa-draft/fb.m4a";
+			const subFeedbackKey = "grading-feedback-audio/org-1/qa-sub/fb.m4a";
+			await h.media.store.put(
+				draftFeedbackKey,
+				new Response(new Uint8Array([7, 8, 9]))
+					.body as ReadableStream<Uint8Array>,
+				{ contentType: "audio/mp4", size: 3 },
+			);
+			await h.media.store.put(
+				subFeedbackKey,
+				new Response(new Uint8Array([10, 11, 12]))
+					.body as ReadableStream<Uint8Array>,
+				{ contentType: "audio/mp4", size: 3 },
+			);
 			await h.libsql.insert(schema.quizAttempt).values([
 				{
 					id: "qa-draft",
@@ -435,6 +449,9 @@ describe("DELETE /api/enrollments/:id soft removal & isolation", () => {
 					status: "in_progress",
 					questionsSnapshot: "[]",
 					mediaKey: draftKey,
+					feedbackAudioKey: draftFeedbackKey,
+					feedbackAudioType: "audio/mp4",
+					feedbackAudioSize: 3,
 				},
 				{
 					id: "qa-sub",
@@ -445,6 +462,9 @@ describe("DELETE /api/enrollments/:id soft removal & isolation", () => {
 					status: "submitted",
 					questionsSnapshot: "[]",
 					mediaKey: subKey,
+					feedbackAudioKey: subFeedbackKey,
+					feedbackAudioType: "audio/mp4",
+					feedbackAudioSize: 3,
 					submittedAt: new Date("2026-11-28T07:00:00.000Z"),
 				},
 				{
@@ -458,6 +478,19 @@ describe("DELETE /api/enrollments/:id soft removal & isolation", () => {
 					submittedAt: new Date("2026-11-28T07:30:00.000Z"),
 				},
 			]);
+			await h.libsql.insert(schema.gradingFeedbackAudioDraft).values({
+				attemptId: "qa-sub",
+				orgId: "org-1",
+				action: "replace",
+				audioKey: subFeedbackKey,
+				audioType: "audio/mp4",
+				audioSize: 3,
+				durationSec: 2,
+				uploadedAt: new Date("2026-11-28T07:10:00.000Z"),
+				version: 1,
+				updatedAt: new Date("2026-11-28T07:10:00.000Z"),
+				updatedBy: h.teacher.userId,
+			});
 
 			const delRes = await h.call(
 				h.teacher.key,
@@ -499,7 +532,9 @@ describe("DELETE /api/enrollments/:id soft removal & isolation", () => {
 				"qa-sub",
 			]);
 			expect(h.media.objects.has(draftKey)).toBe(false);
+			expect(h.media.objects.has(draftFeedbackKey)).toBe(false);
 			expect(h.media.objects.has(subKey)).toBe(true);
+			expect(h.media.objects.has(subFeedbackKey)).toBe(true);
 
 			const keptTargets = await h.libsql
 				.select()
@@ -1487,6 +1522,109 @@ describe("DELETE /api/enrollments/:id soft removal & isolation", () => {
 				.from(schema.sessionPackage)
 				.where(eq(schema.sessionPackage.enrollmentId, eHol2));
 			expect(pkgHol2?.total).toBe(1);
+		} finally {
+			h.client.close();
+		}
+	});
+
+	test("removing active enrollment cleans up all multi-file R2 objects in quiz_attempt_media for draft Speaking attempts", async () => {
+		const h = await setupHarness();
+		try {
+			const classId = await h.createAutoClass({
+				sessionsTotal: 2,
+				name: "Multi-Media Cleanup Class",
+			});
+			const { studentId, enrollmentId } = await h.createStudentAndEnroll(
+				"HV Multi",
+				"multi@student.local",
+				classId,
+			);
+			await h.libsql.insert(schema.assignmentPrompt).values({
+				id: "prm-multi-enr",
+				orgId: "org-1",
+				task: "part2",
+				genre: "",
+				skill: "speaking",
+				part: "part2",
+				type: "cue",
+				title: "Speaking Multi Cleanup",
+				prompt: "Describe.",
+				questions: "[]",
+				optionBank: "[]",
+				note: "",
+				status: "ready",
+			});
+			await h.libsql.insert(schema.classAssignment).values({
+				id: "ca-multi-enr",
+				orgId: "org-1",
+				classId,
+				promptId: "prm-multi-enr",
+				title: "HW Multi",
+				due: "2099-01-10",
+			});
+			await h.libsql.insert(schema.classAssignmentTarget).values({
+				id: "cat-multi-enr",
+				orgId: "org-1",
+				assignmentId: "ca-multi-enr",
+				studentId,
+				submittedAt: null,
+			});
+
+			const keys = [
+				"quiz-media/org-1/qa-multi-enr/1.mp3",
+				"quiz-media/org-1/qa-multi-enr/2.mp3",
+				"quiz-media/org-1/qa-multi-enr/3.mp3",
+			];
+			for (const k of keys) {
+				await h.media.store.put(
+					k,
+					new Response(new Uint8Array([1, 2, 3]))
+						.body as ReadableStream<Uint8Array>,
+					{ contentType: "audio/mpeg", size: 3 },
+				);
+			}
+			const now = new Date();
+			await h.libsql.insert(schema.quizAttempt).values({
+				id: "qa-multi-enr",
+				orgId: "org-1",
+				assignmentId: "ca-multi-enr",
+				studentId,
+				mode: "assignment",
+				status: "in_progress",
+				questionsSnapshot: "[]",
+				mediaKey: keys[0] ?? null,
+			});
+			await h.libsql.insert(schema.quizAttemptMedia).values(
+				keys.map((k, idx) => ({
+					id: `enr-m-${idx + 1}`,
+					attemptId: "qa-multi-enr",
+					orgId: "org-1",
+					position: idx + 1,
+					mediaKey: k,
+					mediaName: `${idx + 1}.mp3`,
+					mediaType: "audio/mpeg",
+					mediaSize: 3,
+					uploadedAt: now,
+				})),
+			);
+
+			const delRes = await h.call(
+				h.teacher.key,
+				`/api/enrollments/${enrollmentId}`,
+				{ method: "DELETE" },
+			);
+			expect(delRes.status).toBe(200);
+			await h.flushBackground();
+
+			expect(
+				await h.libsql
+					.select()
+					.from(schema.quizAttemptMedia)
+					.where(eq(schema.quizAttemptMedia.attemptId, "qa-multi-enr")),
+			).toHaveLength(0);
+			for (const k of keys) {
+				expect(h.media.objects.has(k), k).toBe(false);
+			}
 		} finally {
 			h.client.close();
 		}

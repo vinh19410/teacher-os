@@ -7,6 +7,8 @@ import {
 	type McpPrincipal,
 	verifyMcpBearerToken,
 } from "../lib/mcp/token-service";
+import type { MediaStore } from "../lib/media-store";
+import type { VocabAudioGenerator } from "../lib/vocab/audio-generator";
 
 const MAX_MCP_BODY_BYTES = 512 * 1024;
 const NO_STORE = { "cache-control": "no-store" };
@@ -43,7 +45,7 @@ function normalizeOrigins(corsOrigin: string | string[]): string[] {
 }
 
 /**
- * Remote Streamable HTTP MCP endpoint (`/mcp`), mounted outside `/api/*` so
+ * Remote Streamable HTTP MCP endpoint (`/mcp` and `/mcp/`), mounted outside `/api/*` so
  * cookie-based `bootstrapMiddleware` never runs. Enforces strict Origin checks
  * when an `Origin` header is sent (DNS-rebinding defense) and authenticates
  * every request via SHA-256-hashed teacher Personal Access Tokens.
@@ -56,6 +58,8 @@ export function mcpRoutes(deps: {
 	appOrigin?: string;
 	mailer?: Mailer;
 	studentOrigin?: string;
+	getMediaStore?(): MediaStore | undefined;
+	getVocabAudioGenerator?(): VocabAudioGenerator | undefined;
 	notificationRetryDelaysMs?: number[];
 	notificationSendIntervalMs?: number;
 	runInBackground?: (promise: Promise<unknown>) => void;
@@ -75,6 +79,8 @@ export function mcpRoutes(deps: {
 				appOrigin: deps.appOrigin,
 				now: deps.now,
 				studentOrigin: deps.studentOrigin,
+				getMediaStore: deps.getMediaStore,
+				getVocabAudioGenerator: deps.getVocabAudioGenerator,
 				runInBackground: deps.runInBackground,
 				notificationRetryDelaysMs: deps.notificationRetryDelaysMs,
 				notificationSendIntervalMs: deps.notificationSendIntervalMs,
