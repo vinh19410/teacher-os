@@ -31,6 +31,7 @@ Quy ước khi cập nhật:
 
 ### Changed
 - **Bố trí lại phần buổi học và bài giao trong chi tiết lớp (`apps/web`, `apps/e2e`):** chọn một buổi ở danh sách bên trái, mọi thao tác và bài giao của đúng buổi đó hiện ở khung bên phải nên không còn dễ bấm nhầm buổi. Dải "Việc cần làm" dẫn thẳng tới buổi chưa điểm danh và bài chờ chấm; "Tất cả bài giao" nhóm theo buổi và lọc được theo "Cần chấm", "Còn thiếu bài nộp", "Đang mở". Nút "Điều chỉnh" đổi tên thành "Dời, sửa hoặc hủy buổi"; đổi hạn và thu hồi bài chuyển vào menu của từng bài.
+- **Hạn nộp mặc định theo ngày của buổi học (`apps/web`, `apps/e2e`):** giao bài cho một buổi thì hạn nộp mặc định là 23:59 ngày hôm sau của buổi đó thay vì 23:59 hôm nay, và đổi theo khi chọn buổi khác. Hạn giáo viên đã tự chọn được giữ nguyên; bài không gắn buổi hoặc giao bù cho buổi đã qua vẫn mặc định 23:59 hôm nay.
 
 ### Fixed
 - **Bổ sung được ngân hàng lựa chọn bị thiếu ở đề matching (`apps/server`, `apps/web`, `packages/api`, `packages/db`):** giáo viên nhập được danh sách heading/lựa chọn còn trống kể cả khi học viên đã mở bài; bài đang làm dở thấy danh sách sau khi tải lại, đáp án và điểm giữ nguyên, các nội dung khác vẫn khoá. Đề nhập bằng AI có phần matching chưa đủ lựa chọn được lưu ở bản nháp thay vì sẵn sàng giao. (#1348)

@@ -24,6 +24,19 @@ export function defaultDueChoice(todayVN: string): DueChoice {
 	return dueChoiceForPreset("today", todayVN);
 }
 
+/**
+ * Hạn mặc định khi bài gắn với một buổi: cuối ngày hôm sau của buổi đó. Không
+ * gắn buổi, hoặc ngày đó đã qua (giao bù cho buổi cũ) → cuối ngày hôm nay.
+ */
+export function defaultDueForSession(
+	sessionDateISO: string,
+	todayVN: string,
+): DueChoice & { preset: DuePresetId | null } {
+	const date = sessionDateISO ? addDaysISO(sessionDateISO, 1) : todayVN;
+	if (date <= todayVN) return { ...defaultDueChoice(todayVN), preset: "today" };
+	return { date, time: "23:59", preset: null };
+}
+
 export function dueChoiceForPreset(
 	preset: Exclude<DuePresetId, "session">,
 	todayVN: string,
