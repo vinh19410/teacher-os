@@ -200,6 +200,9 @@ có chủ đích (dữ liệu thật > hình dáng design), không phải sót q
   bằng "Tất cả" / "Cần chấm" / "Còn thiếu bài nộp" / "Đang mở". Bài có từ 4 học viên trở lên chỉ mở sẵn người
   đang chờ chấm, còn lại sau nút "Xem tất cả N học viên". Đổi hạn nộp và thu hồi nằm trong menu của từng bài để
   không lẫn với "Chấm bài". Tiêu đề và tên học viên `break-words`, không `truncate` (#1196).
+- **Hạn nộp mặc định theo buổi (`AssignClassPromptModal`)**: bài gắn buổi có hạn 23:59 ngày hôm sau của buổi
+  đó và đổi theo khi chọn buổi khác, cho tới khi giáo viên tự chọn hạn. Không gắn buổi, hoặc ngày đó đã qua,
+  thì hạn là 23:59 hôm nay.
 
 ## Lệch có chủ đích so với design v2 — danh sách lớp teacher (`/classes`, #1117)
 

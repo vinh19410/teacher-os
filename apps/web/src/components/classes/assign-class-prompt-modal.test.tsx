@@ -961,6 +961,57 @@ describe("AssignClassPromptModal", () => {
 		);
 	});
 
+	it("hạn nộp mặc định là hôm sau của buổi được gắn, đổi theo buổi cho tới khi giáo viên tự chọn hạn", () => {
+		vi.useFakeTimers({ toFake: ["Date"] });
+		try {
+			vi.setSystemTime(new Date("2026-11-18T14:00:00+07:00"));
+			const props = {
+				onClose: vi.fn(),
+				classGroup: testClass,
+				sessions: [
+					{ dateISO: "2026-11-10", label: "Buổi 1" },
+					{ dateISO: "2026-11-19", label: "Buổi 2" },
+					{ dateISO: "2026-11-30", label: "Buổi 3" },
+				],
+			};
+			const { rerender } = render(
+				<AssignClassPromptModal {...props} open={false} />,
+			);
+			rerender(
+				<AssignClassPromptModal
+					{...props}
+					open
+					defaultSessionDate="2026-11-19"
+				/>,
+			);
+			const value = (id: string) =>
+				(document.getElementById(id) as HTMLInputElement).value;
+			const select = screen.getByLabelText("Gắn với buổi học (không bắt buộc)");
+			const todayChip = screen.getByRole("button", { name: "Hôm nay" });
+
+			expect(value("assignment-due-input")).toBe("20/11/2026");
+			expect(value("assignment-due-time-input")).toBe("23:59");
+			expect(todayChip.getAttribute("aria-pressed")).toBe("false");
+
+			fireEvent.change(select, { target: { value: "2026-11-30" } });
+			expect(value("assignment-due-input")).toBe("01/12/2026");
+
+			// Buổi đã qua hoặc không gắn buổi: không đặt hạn trong quá khứ.
+			for (const session of ["2026-11-10", ""]) {
+				fireEvent.change(select, { target: { value: session } });
+				expect(value("assignment-due-input")).toBe("18/11/2026");
+				expect(todayChip.getAttribute("aria-pressed")).toBe("true");
+			}
+
+			fireEvent.click(screen.getByRole("button", { name: "Một tuần" }));
+			fireEvent.change(select, { target: { value: "2026-11-30" } });
+			expect(value("assignment-due-input")).toBe("25/11/2026");
+			expect(value("assignment-due-time-input")).toBe("21:00");
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
 	it("cảnh báo học viên đang chờ xác nhận và gửi đúng targetScope ('class' vs 'selected')", async () => {
 		const onClose = vi.fn();
 		mockSubmit.run.mockResolvedValue({ kind: "refreshed" });

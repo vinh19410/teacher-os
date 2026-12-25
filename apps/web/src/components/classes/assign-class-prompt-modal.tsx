@@ -64,7 +64,7 @@ import { Modal } from "@/components/ui/modal";
 import { Tag } from "@/components/ui/tag";
 import {
 	type DuePresetId,
-	defaultDueChoice,
+	defaultDueForSession,
 	dueChoiceForPreset,
 	nextSessionDue,
 } from "@/lib/assignment-due-presets";
@@ -176,20 +176,23 @@ export function AssignClassPromptModal({
 	const [searchQuery, setSearchQuery] = useState("");
 	const [skillFilter, setSkillFilter] = useState<"all" | SkillId>("all");
 	const [previewExpanded, setPreviewExpanded] = useState(false);
-	const [duePreset, setDuePreset] = useState<DuePresetId | null>("today");
-	const [due, setDue] = useState<string>(() => defaultDueChoice(todayVN).date);
-	const [dueTime, setDueTime] = useState<string>(
-		() => defaultDueChoice(todayVN).time,
+	const safeDefaultSessionDate =
+		defaultSessionDate && sessions.some((s) => s.dateISO === defaultSessionDate)
+			? defaultSessionDate
+			: "";
+	const [initialDue] = useState(() =>
+		defaultDueForSession(safeDefaultSessionDate, todayVN),
 	);
+	const [duePreset, setDuePreset] = useState<DuePresetId | null>(
+		initialDue.preset,
+	);
+	const [due, setDue] = useState<string>(initialDue.date);
+	const [dueTime, setDueTime] = useState<string>(initialDue.time);
 	const [dueDateInvalid, setDueDateInvalid] = useState(false);
 	const [dueTimeInvalid, setDueTimeInvalid] = useState(false);
 	const [dueTouched, setDueTouched] = useState(false);
 	const [dueTimeTouched, setDueTimeTouched] = useState(false);
 	const [formResetKey, setFormResetKey] = useState(0);
-	const safeDefaultSessionDate =
-		defaultSessionDate && sessions.some((s) => s.dateISO === defaultSessionDate)
-			? defaultSessionDate
-			: "";
 	const [selectedSessionDate, setSelectedSessionDate] = useState<string>(
 		() => safeDefaultSessionDate,
 	);
@@ -222,9 +225,13 @@ export function AssignClassPromptModal({
 			setSearchQuery("");
 			setSkillFilter("all");
 			setPreviewExpanded(false);
-			setDuePreset("today");
-			setDue(defaultDueChoice(freshTodayVN).date);
-			setDueTime(defaultDueChoice(freshTodayVN).time);
+			const freshDue = defaultDueForSession(
+				safeDefaultSessionDate,
+				freshTodayVN,
+			);
+			setDuePreset(freshDue.preset);
+			setDue(freshDue.date);
+			setDueTime(freshDue.time);
 			setDueDateInvalid(false);
 			setDueTimeInvalid(false);
 			setDueTouched(false);
@@ -578,6 +585,25 @@ export function AssignClassPromptModal({
 		setDuePreset(null);
 		setValidationNowMs(Date.now());
 		setDue(nextIso);
+	}
+
+	function handleSessionChange(nextSessionDate: string) {
+		if (!submit.submitBlocked && submit.error) submit.reset();
+		setSelectedSessionDate(nextSessionDate);
+		// Hạn giáo viên đã tự chọn (hoặc đang nhập dở) thì giữ nguyên.
+		if (dueTouched || dueTimeTouched || dueDateInvalid || dueTimeInvalid) {
+			return;
+		}
+		const freshNowMs = Date.now();
+		const nextDue = defaultDueForSession(
+			nextSessionDate,
+			vietnamTodayISO(new Date(freshNowMs)),
+		);
+		setValidationNowMs(freshNowMs);
+		setDuePreset(nextDue.preset);
+		setDue(nextDue.date);
+		setDueTime(nextDue.time);
+		setFormResetKey((k) => k + 1);
 	}
 
 	function applyDuePreset(preset: DuePresetId) {
@@ -1205,10 +1231,7 @@ export function AssignClassPromptModal({
 							<select
 								id="assignment-session-select"
 								value={effectiveSessionDate}
-								onChange={(e) => {
-									if (!submit.submitBlocked && submit.error) submit.reset();
-									setSelectedSessionDate(e.target.value);
-								}}
+								onChange={(e) => handleSessionChange(e.target.value)}
 								className={cn(inputCls, "bg-background")}
 							>
 								<option value="">
