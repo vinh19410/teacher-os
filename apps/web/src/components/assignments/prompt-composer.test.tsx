@@ -129,6 +129,30 @@ describe("PromptComposer — lựa chọn Khác", () => {
 			expect(onFieldChange).toHaveBeenLastCalledWith({ type: "other" });
 		},
 	);
+
+	it("khối Writing đi kèm: chọn được Khác ở cả hai hàng và giữ nguyên đề bài", () => {
+		const onFieldChange = vi.fn();
+		const prompt = "<p>Write about your city.</p>";
+		render(
+			<PromptComposer
+				value={{
+					...readingComposer(),
+					writing: { part: "task2", type: "discuss", prompt },
+				}}
+				showErrors={false}
+				status="ready"
+				onFieldChange={onFieldChange}
+			/>,
+		);
+		clickOther("Dạng bài Writing");
+		expect(onFieldChange).toHaveBeenLastCalledWith({
+			writing: { part: "writing_other", type: "other", prompt },
+		});
+		clickOther("Dạng đề Writing");
+		expect(onFieldChange).toHaveBeenLastCalledWith({
+			writing: { part: "task2", type: "other", prompt },
+		});
+	});
 });
 
 describe("PromptComposer showExplanation (#571)", () => {
