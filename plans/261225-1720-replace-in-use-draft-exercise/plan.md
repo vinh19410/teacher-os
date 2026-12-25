@@ -1,7 +1,7 @@
 ---
 title: "feat(assignments): thay thế bài tập đang được dùng khi xóa bản nháp"
 description: "Hộp thoại xóa bản nháp cho chọn một bài khác thế chỗ ở lớp học, bộ đề thi và Self Study Plan rồi xóa bản cũ."
-status: in-progress
+status: completed
 priority: P2
 issue: 1358
 effort: 5h
