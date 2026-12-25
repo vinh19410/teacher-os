@@ -370,6 +370,54 @@ describe("QuizTakeView — hybrid MCQ + Writing dual-store runtime (#574)", () =
 		},
 	);
 
+	it("takes answers from the new attempt when another tab already started the replacement", async () => {
+		const qc = new QueryClient({
+			defaultOptions: { queries: { retry: false } },
+		});
+		const view = () => (
+			<QueryClientProvider client={qc}>
+				<QuizTakeView
+					source={{ kind: "assignment", id: "ca-hyb-1" }}
+					serverAnswers={{ "0": "B" }}
+					serverEssay=""
+				/>
+			</QueryClientProvider>
+		);
+		const checked = () =>
+			Array.from(
+				screen
+					.getByRole("radiogroup", { name: "Câu 1" })
+					.querySelectorAll<HTMLInputElement>('input[type="radio"]'),
+				(radio) => radio.checked,
+			);
+		mockDetail = {
+			...mockDetail,
+			attempt: {
+				id: "att-old",
+				status: "in_progress",
+				answers: { "0": "B" },
+				essay: "",
+				media: null,
+			},
+		};
+		const { rerender } = render(view());
+		fireEvent.click(await screen.findByRole("button", { name: /tiếp tục/i }));
+		await waitFor(() => expect(checked()).toEqual([false, true, false, false]));
+
+		mockDetail = {
+			...mockDetail,
+			attempt: {
+				id: "att-new",
+				status: "in_progress",
+				answers: { "0": "C" },
+				essay: "",
+				media: null,
+			},
+		};
+		rerender(view());
+		await waitFor(() => expect(checked()).toEqual([false, false, true, false]));
+	});
+
 	it("renders due date in header for assignment with due date and dueAt (#587)", () => {
 		mockDetail = {
 			...mockDetail,

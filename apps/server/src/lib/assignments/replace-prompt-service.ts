@@ -372,6 +372,7 @@ export async function replaceAssignmentPrompt(
 				and(sql`${quizAttempt.assignmentId} IN ${openAssignmentIds}`, guard),
 			)
 			.returning({
+				id: quizAttempt.id,
 				studentId: quizAttempt.studentId,
 				mediaKey: quizAttempt.mediaKey,
 				feedbackAudioKey: quizAttempt.feedbackAudioKey,
@@ -441,6 +442,7 @@ export async function replaceAssignmentPrompt(
 			{ key: string | null }[],
 			{ key: string }[],
 			{
+				id: string;
 				studentId: string;
 				mediaKey: string | null;
 				feedbackAudioKey: string | null;
@@ -462,6 +464,18 @@ export async function replaceAssignmentPrompt(
 				)
 			: recheck;
 	}
+
+	// Bản làm dở bị xóa hẳn: giữ dấu vết để khôi phục đúng dòng từ bản sao lưu.
+	console.info("[assignments] draft prompt replaced", {
+		orgId,
+		promptId,
+		replacementId: replacement.id,
+		promptDeleted: Boolean(deletedPrompt),
+		classAssignmentIds: assignments.map((row) => row.id),
+		testPartIds: parts.map((row) => row.id),
+		studyPackItemIds: items.map((row) => row.id),
+		deletedAttemptIds: attempts.map((row) => row.id),
+	});
 
 	const store = deps?.getMediaStore?.();
 	const mediaKeys = [
