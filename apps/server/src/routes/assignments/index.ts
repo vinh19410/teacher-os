@@ -1,10 +1,15 @@
-import type { CreatedResponse } from "@teacher-os/api/contracts";
+import type {
+	AssignmentPromptReplaceResponse,
+	AssignmentPromptUsage,
+	CreatedResponse,
+} from "@teacher-os/api/contracts";
 import {
 	ASSIGNMENT_IMAGE_UPLOAD_MAX_BYTES,
 	ASSIGNMENT_IMAGE_UPLOAD_MIME,
 	ASSIGNMENT_PROMPT_ERROR_CODES,
 	assignmentGradeSchema,
 	assignmentPromptCreateSchema,
+	assignmentPromptReplaceSchema,
 	assignmentPromptUpdateSchema,
 	buildAssignmentAudioKey,
 	isValidAssignmentAudioFileId,
@@ -38,6 +43,10 @@ import {
 	deleteAssignmentPrompt,
 	updateAssignmentPrompt,
 } from "../../lib/assignments/assignment-service";
+import {
+	loadPromptUsage,
+	replaceAssignmentPrompt,
+} from "../../lib/assignments/replace-prompt-service";
 import { MediaSizeMismatchError, type MediaStore } from "../../lib/media-store";
 import {
 	emitNotifications,
@@ -87,6 +96,8 @@ export function assignmentRoutes(deps: {
 	/** #702: injectable fetch cho audio proxy của listening study-pack prompts. */
 	fetchExternalAudio?: typeof fetch;
 	getLibraryAudioStore?(): MediaStore | undefined;
+	/** Bucket file bài làm của học viên — dọn khi bản làm dở bị xóa. */
+	getMediaStore?(): MediaStore | undefined;
 }) {
 	const routes = new Hono<Env>();
 	routes.use("*", async (c, next) => {
@@ -266,6 +277,52 @@ export function assignmentRoutes(deps: {
 			);
 		}
 		return c.json(result.data satisfies CreatedResponse);
+	});
+
+	routes.get("/prompts/:id/usage", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		if (ctx.role !== undefined && !canPublishGrade(ctx.role)) {
+			return c.json({ error: "forbidden", code: "FORBIDDEN" }, 403);
+		}
+		const usage = await loadPromptUsage(
+			deps.getDb(),
+			ctx.orgId,
+			c.req.param("id"),
+		);
+		if (!usage) return c.json({ error: "prompt not found" }, 404);
+		return c.json(usage satisfies AssignmentPromptUsage);
+	});
+
+	routes.post("/prompts/:id/replace", async (c) => {
+		const ctx = c.get("kernelCtx");
+		if (!ctx) return unauthorized(c);
+		if (ctx.role !== undefined && !canPublishGrade(ctx.role)) {
+			return c.json({ error: "forbidden", code: "FORBIDDEN" }, 403);
+		}
+		const body = await readBody(c, assignmentPromptReplaceSchema);
+		if (!body.ok) return body.response;
+		const result = await replaceAssignmentPrompt(
+			deps.getDb(),
+			ctx.orgId,
+			c.req.param("id"),
+			body.data,
+			{
+				getLibraryAudioStore: deps.getLibraryAudioStore,
+				getMediaStore: deps.getMediaStore,
+				runInBackground: deps.runInBackground,
+			},
+		);
+		if (!result.ok) {
+			return c.json(
+				{
+					error: result.error,
+					...(result.code ? { code: result.code } : {}),
+				},
+				result.status,
+			);
+		}
+		return c.json(result.data satisfies AssignmentPromptReplaceResponse);
 	});
 
 	routes.put("/audio", async (c) => {

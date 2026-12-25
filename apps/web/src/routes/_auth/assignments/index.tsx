@@ -1276,35 +1276,38 @@ function AssignmentsRoute() {
 				}}
 			/>
 
-			<DeleteDraftPromptModal
-				open={deleteModalPrompt !== null}
-				prompt={deleteModalPrompt}
-				onClose={() => setDeleteModalPrompt(null)}
-				onDeleted={(deletedId) => {
-					const currentIndex = filteredPrompts.findIndex(
-						(p) => p.id === deletedId,
-					);
-					const remaining = filteredPrompts.filter((p) => p.id !== deletedId);
-					const nextTarget =
-						(currentIndex >= 0 ? remaining[currentIndex] : undefined) ??
-						(currentIndex > 0 ? remaining[currentIndex - 1] : undefined) ??
-						remaining[0] ??
-						null;
-					drawerTriggerIdRef.current = null;
-					setDeleteModalPrompt(null);
-					if (drawerOpen) setDrawerOpen(false);
-					if (selectedId === deletedId) {
-						setSelectedId(isWide && nextTarget ? nextTarget.id : null);
-					}
-					requestAnimationFrame(() => {
-						if (nextTarget) {
-							rowTitleRefs.current.get(nextTarget.id)?.focus();
-						} else {
-							searchInputRef.current?.focus();
+			{deleteModalPrompt && (
+				<DeleteDraftPromptModal
+					key={deleteModalPrompt.id}
+					prompt={deleteModalPrompt}
+					prompts={data.assignmentPrompts}
+					onClose={() => setDeleteModalPrompt(null)}
+					onDeleted={(deletedId) => {
+						const currentIndex = filteredPrompts.findIndex(
+							(p) => p.id === deletedId,
+						);
+						const remaining = filteredPrompts.filter((p) => p.id !== deletedId);
+						const nextTarget =
+							(currentIndex >= 0 ? remaining[currentIndex] : undefined) ??
+							(currentIndex > 0 ? remaining[currentIndex - 1] : undefined) ??
+							remaining[0] ??
+							null;
+						drawerTriggerIdRef.current = null;
+						setDeleteModalPrompt(null);
+						if (drawerOpen) setDrawerOpen(false);
+						if (selectedId === deletedId) {
+							setSelectedId(isWide && nextTarget ? nextTarget.id : null);
 						}
-					});
-				}}
-			/>
+						requestAnimationFrame(() => {
+							if (nextTarget) {
+								rowTitleRefs.current.get(nextTarget.id)?.focus();
+							} else {
+								searchInputRef.current?.focus();
+							}
+						});
+					}}
+				/>
+			)}
 
 			{recallTarget && (
 				<RecallClassAssignmentModal

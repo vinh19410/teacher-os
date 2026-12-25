@@ -39,6 +39,7 @@ function makeStore(
 		stored: Record<string, string>;
 		onAuthError: () => void;
 		onAlreadySubmitted: () => void;
+		onAttemptMissing: () => void;
 		valueMax: number;
 	}> = {},
 ) {
@@ -54,6 +55,7 @@ function makeStore(
 		storage,
 		onAuthError: overrides.onAuthError,
 		onAlreadySubmitted: overrides.onAlreadySubmitted,
+		onAttemptMissing: overrides.onAttemptMissing,
 		valueMax: overrides.valueMax,
 	});
 	return { store, attemptId, storage, send };
@@ -200,6 +202,28 @@ describe("QuizAttemptStore — 401/409 handling (RT#11)", () => {
 		await vi.advanceTimersByTimeAsync(QUIZ_AUTOSAVE_DEBOUNCE_MS);
 		expect(h.send).toHaveBeenCalledTimes(1);
 		expect(h.store.getSnapshot().saveState).toBe("error");
+	});
+
+	it("PATCH 404 → onAttemptMissing, còn 400 hoặc đang rời trang thì không", async () => {
+		const onAttemptMissing = vi.fn();
+		const missing = makeStore({
+			send: () => Promise.reject(statusError(404)),
+			onAttemptMissing,
+		});
+		missing.store.setAnswer(0, "x");
+		await vi.advanceTimersByTimeAsync(QUIZ_AUTOSAVE_DEBOUNCE_MS);
+		expect(onAttemptMissing).toHaveBeenCalledTimes(1);
+		missing.store.dispose();
+		await vi.advanceTimersByTimeAsync(QUIZ_AUTOSAVE_DEBOUNCE_MS);
+		expect(onAttemptMissing).toHaveBeenCalledTimes(1);
+
+		const invalid = makeStore({
+			send: () => Promise.reject(statusError(400)),
+			onAttemptMissing,
+		});
+		invalid.store.setAnswer(0, "x");
+		await vi.advanceTimersByTimeAsync(QUIZ_AUTOSAVE_DEBOUNCE_MS);
+		expect(onAttemptMissing).toHaveBeenCalledTimes(1);
 	});
 
 	it("PATCH 401 → halt queue + onAuthError, mirror GIỮ để khôi phục sau reauth", async () => {

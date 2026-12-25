@@ -446,12 +446,14 @@ export function QuizTakeView({
 	const gateLifecycleRef = useRef<{
 		sourceKey: string;
 		startedFromNull: boolean | null;
+		loadedAttemptId: string | null;
 		hydratedAttemptId: string | null;
 		hydratedAnswers: Record<string, string>;
 		hydratedEssay: string;
 	}>({
 		sourceKey,
 		startedFromNull: null,
+		loadedAttemptId: null,
 		hydratedAttemptId: null,
 		hydratedAnswers: {},
 		hydratedEssay: "",
@@ -460,6 +462,7 @@ export function QuizTakeView({
 		gateLifecycleRef.current = {
 			sourceKey,
 			startedFromNull: null,
+			loadedAttemptId: null,
 			hydratedAttemptId: null,
 			hydratedAnswers: {},
 			hydratedEssay: "",
@@ -475,6 +478,15 @@ export function QuizTakeView({
 		detail !== null
 	) {
 		gateLifecycleRef.current.startedFromNull = false;
+		gateLifecycleRef.current.loadedAttemptId = attemptId;
+	} else if (
+		gateLifecycleRef.current.startedFromNull === false &&
+		attemptId !== null &&
+		gateLifecycleRef.current.loadedAttemptId !== attemptId
+	) {
+		// Bài bị thay và tab khác đã bắt đầu bản làm mới: `serverAnswers` của
+		// route vẫn là đáp án bản cũ, nên lấy đáp án từ chính bản làm mới.
+		gateLifecycleRef.current.startedFromNull = true;
 	}
 	if (
 		gateLifecycleRef.current.startedFromNull === true &&
@@ -537,6 +549,20 @@ export function QuizTakeView({
 	const storeRef = useRef<QuizAttemptStore | null>(null);
 	const essayStoreRef = useRef<QuizAttemptStore | null>(null);
 
+	/** Giáo viên thu hồi hoặc thay bài khi học viên đang làm: tải lại để hiện
+	 * trạng thái mới thay vì để học viên gõ tiếp vào bản làm đã bị xóa. */
+	const reloadMissingAttempt = () => {
+		if (source.kind !== "assignment") return;
+		void queryClient.invalidateQueries({
+			queryKey: quizDetailQueryKey(source),
+		});
+		toast.error("Giáo viên vừa thay đổi bài tập này", {
+			id: "quiz-attempt-missing",
+			description:
+				"Bản làm này không còn nhận câu trả lời. Hãy xem lại bài được giao rồi làm lại.",
+		});
+	};
+
 	const store = useQuizAttemptStore({
 		attemptId: storeActive ? attemptId : null,
 		serverAnswers: effectiveServerAnswers,
@@ -562,6 +588,7 @@ export function QuizTakeView({
 				"Tổ chức học tập vừa thay đổi — bài làm đã lưu tạm trên trình duyệt, vui lòng tải lại trang.",
 			);
 		},
+		onAttemptMissing: reloadMissingAttempt,
 	});
 	const snapshot = useQuizAttemptSnapshot(store);
 	storeRef.current = store;
@@ -594,6 +621,7 @@ export function QuizTakeView({
 				"Tổ chức học tập vừa thay đổi — bài làm đã lưu tạm trên trình duyệt, vui lòng tải lại trang.",
 			);
 		},
+		onAttemptMissing: reloadMissingAttempt,
 	});
 	const essaySnapshot = useQuizAttemptSnapshot(essayStore);
 	essayStoreRef.current = essayStore;
@@ -722,6 +750,14 @@ export function QuizTakeView({
 				);
 				return;
 			}
+			if (
+				source.kind === "assignment" &&
+				isHttpError(error) &&
+				error.status === 404
+			) {
+				reloadMissingAttempt();
+				return;
+			}
 			toast.error("Không nộp được bài", {
 				description:
 					isHttpError(error) && error.status === 401
@@ -848,9 +884,17 @@ export function QuizTakeView({
 		};
 	}, [store, essayStore]);
 
+	// 404 khi tải lại nghĩa là bài đã bị gỡ khỏi học viên: không giữ bản làm cũ
+	// trong cache trên màn hình. Lỗi khác (mất mạng, 5xx) vẫn cho làm tiếp.
+	const assignmentRemoved =
+		source.kind === "assignment" &&
+		quizQuery.isError &&
+		isHttpError(quizQuery.error) &&
+		quizQuery.error.status === 404;
+
 	// beforeunload guard khi còn thay đổi chưa flush (RT#14).
 	useEffect(() => {
-		if (store === null && essayStore === null) return;
+		if (assignmentRemoved || (store === null && essayStore === null)) return;
 		const handler = (event: BeforeUnloadEvent) => {
 			if (store?.isDirty() || essayStore?.isDirty()) {
 				event.preventDefault();
@@ -859,7 +903,7 @@ export function QuizTakeView({
 		};
 		window.addEventListener("beforeunload", handler);
 		return () => window.removeEventListener("beforeunload", handler);
-	}, [store, essayStore]);
+	}, [store, essayStore, assignmentRemoved]);
 
 	// Attempt đã submitted (refetch phát hiện tab khác nộp) → summary.
 	useEffect(() => {
@@ -890,7 +934,7 @@ export function QuizTakeView({
 		return pendingFallback;
 	}
 
-	if (attempt === null && quizQuery.isError) {
+	if (assignmentRemoved || (attempt === null && quizQuery.isError)) {
 		return <QuizTakeError error={quizQuery.error} />;
 	}
 
