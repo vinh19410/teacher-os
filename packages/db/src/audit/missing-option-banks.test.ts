@@ -390,6 +390,23 @@ describe("audit và nạp bank trên SQLite", () => {
 		}
 	});
 
+	it("lỗi giữa chừng thì báo rõ mục nào đã ghi", async () => {
+		await db.insert(schema.assignmentPrompt).values(prompt("p-second"));
+		const banks = [await entryFor("p-missing"), await entryFor("p-second")];
+		const failing: OptionBankSqlRunner = {
+			queryRows: runner.queryRows,
+			async run(statements) {
+				await runner.run(statements.slice(0, 1));
+				throw new Error("D1 timeout");
+			},
+		};
+		await expect(cli("apply", banks, failing)).rejects.toThrow(
+			/target state: 1 of 2 write.*D1 timeout/,
+		);
+		expect(await bankOf("p-second")).toBe("[]");
+		expect(await cli("apply", banks)).toContain("wrote 1 prompt(s)");
+	});
+
 	it("không ghi đè bank giáo viên vừa tự nhập, kể cả giữa lúc apply", async () => {
 		const banks = [await entryFor("p-missing")];
 		const teacherBank = JSON.stringify(["X", "Y", "Z"]);

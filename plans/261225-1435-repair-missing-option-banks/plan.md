@@ -64,9 +64,11 @@ Một reviewer độc lập chỉ đọc source, 9 phát hiện (3 High, 6 Mediu
 
 ## Code Review
 Một reviewer độc lập soát diff trước khi ship, 6 phát hiện (3 Important, 3 Minor), đã sửa cả 6:
-1. `rollback` có thể xoá bank trùng nội dung do giáo viên tự nhập: mỗi mục nhắm đúng một đề qua `ref`, và `apply` báo `unchanged` để bỏ mục đó khỏi JSON rollback.
+1. `rollback` có thể xoá bank trùng nội dung do giáo viên tự nhập: mỗi mục nhắm đúng một đề qua `ref`, và chỉ rollback các mục mà log `apply` đầu tiên ghi `action=write`.
 2. Một mục có thể ghi vào bản sao có đáp án khác: dừng khi hai đề dùng chung bank mà đáp án lưu khác nhau.
 3. Đăng lại bản import kéo đề đã đủ bank về nháp: xét bank đang lưu trước khi đặt trạng thái.
 4. Câu hỏi lưu sai schema bỏ qua kiểm tra đáp án: giữ 409.
 5. `repairable=yes` cho đề không thể có bank hợp lệ: kiểm bằng cùng bộ luật với bước ghi.
 6. Bank không đọc được không được đếm là thiếu: thêm lý do `unreadable_bank`.
+
+Lượt chấm rủi ro merge (reviewer khác, mức high vì công cụ ghi vào D1 production) nêu thêm 5 điểm, đã xử lý cả 5: đăng lại bản import giữ dạng đề và bank giáo viên đã chỉnh; phần chỉ có đáp án dạng nhãn mà không nhận diện được dạng thì vào nháp; lỗi D1 giữa chừng báo rõ mục đã ghi; bank classify trùng tên cột bị từ chối; kiểm tra đáp án khác nhau chỉ áp dụng khi nạp; thông báo nháp hướng dẫn chuyển trạng thái trong trang bộ đề.

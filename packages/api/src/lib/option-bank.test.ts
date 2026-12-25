@@ -25,6 +25,7 @@ describe("isCompleteOptionBank", () => {
 		["đáp án vượt bank", "headings", ["iv"], ["A", "B", "C"]],
 		["ít lựa chọn hơn số câu", "features", ["A", "B", "A"], ["X", "Y"]],
 		["quá 8 mục", "headings", ["i"], Array(9).fill("H")],
+		["cột classify trùng tên", "classify", ["A"], ["Plant", "plant"]],
 		["sentend trùng đáp án", "sentend", ["A", "A"], ["X", "Y"]],
 	])("từ chối: %s", (_name, type, answers, bank) => {
 		expect(complete(type, answers, bank)).toBe(false);

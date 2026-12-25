@@ -12,8 +12,8 @@
  *     scripts/repair-missing-option-banks.ts --d1 --d1-stage prod \
  *     --mode dry-run|apply|rollback [--allow-prod --confirm-prod prod]
  *
- * Trước khi rollback, bỏ khỏi JSON các mục mà lượt apply báo `unchanged`: bank
- * của chúng do giáo viên tự nhập, không phải do công cụ này ghi.
+ * Chỉ rollback các mục mà log của lượt apply đầu tiên ghi `action=write`. Mục
+ * `unchanged` ở lượt đó là bank giáo viên tự nhập, phải bỏ khỏi JSON.
  */
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";

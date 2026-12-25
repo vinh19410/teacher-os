@@ -17,6 +17,7 @@ import { createHash } from "node:crypto";
 import {
 	ASSIGNMENT_OPTION_BANK_MAX,
 	extendedAnswerChoices,
+	optionBankItemSchema,
 } from "@teacher-os/api/contracts";
 import { CLASSIFY_TYPE } from "@teacher-os/api/lib/classify";
 import {
@@ -478,7 +479,7 @@ const bankEntriesSchema = z
 			.object({
 				title: z.string().trim().min(1),
 				ref: z.string().regex(/^[0-9a-f]{16}$/),
-				optionBank: z.array(z.string().trim().min(1).max(200)).min(2),
+				optionBank: z.array(optionBankItemSchema).min(2),
 			})
 			.strict(),
 	)
@@ -597,13 +598,17 @@ export async function buildOptionBankPlan(
 			report(problem);
 			continue;
 		}
-		// Nhãn là vị trí trong bank: cùng một danh sách mà đáp án lưu khác nhau
+		// Khi nạp: nhãn là vị trí trong bank, nên cùng một danh sách mà đáp án lưu khác nhau
 		// nghĩa là ít nhất một đề được soạn theo thứ tự heading khác.
 		const answers = JSON.stringify(
 			parseStoredQuestions(questionsRaw).map((question) => question.answer),
 		);
 		const sameBankAnswers = answersByBank.get(filledBank);
-		if (sameBankAnswers !== undefined && sameBankAnswers !== answers) {
+		if (
+			mode === "fill" &&
+			sameBankAnswers !== undefined &&
+			sameBankAnswers !== answers
+		) {
 			report(
 				"shares its option bank with another entry but the stored answers differ; check the row order",
 			);
@@ -632,8 +637,9 @@ export async function buildOptionBankPlan(
 }
 
 /**
- * Mục `unchanged` khi nạp nghĩa là đề đã có sẵn đúng bank đó (giáo viên tự
- * nhập), nên phải bỏ khỏi JSON trước khi rollback.
+ * Mục `unchanged` khi nạp nghĩa là đề đã có sẵn đúng bank đó: do một lượt apply
+ * trước ghi, hoặc do giáo viên tự nhập. Chỉ log của lượt apply trước phân biệt
+ * được, nên báo cáo nhắc đối chiếu trước khi rollback.
  */
 export function formatOptionBankPlan(
 	entries: readonly OptionBankEntry[],
@@ -642,7 +648,13 @@ export function formatOptionBankPlan(
 	return items
 		.map((item) => {
 			const entry = entries[item.entryNumber - 1];
-			return `- entry ${item.entryNumber} ref=${entry?.ref} rows=${entry?.optionBank.length} action=${item.action}${item.action === "unchanged" ? " (not written by this run, leave it out of any rollback)" : ""}`;
+			const note =
+				item.action === "write"
+					? ""
+					: item.nextBank === "[]"
+						? " (already empty)"
+						: " (already has this bank; roll it back only if an earlier apply log shows action=write)";
+			return `- entry ${item.entryNumber} ref=${entry?.ref} rows=${entry?.optionBank.length} action=${item.action}${note}`;
 		})
 		.join("\n");
 }
@@ -653,7 +665,13 @@ export async function applyOptionBankPlan(
 	items: readonly OptionBankPlanItem[],
 ): Promise<number> {
 	const writes = items.filter((item) => item.action === "write");
-	await runner.run(writes.map((item) => item.statement));
+	let runError: unknown;
+	try {
+		await runner.run(writes.map((item) => item.statement));
+	} catch (err) {
+		// D1 REST gửi từng câu lệnh, nên lỗi giữa chừng có thể đã ghi một phần.
+		runError = err;
+	}
 	const stored = new Map(
 		(
 			await queryInChunks(
@@ -664,6 +682,18 @@ export async function applyOptionBankPlan(
 			)
 		).map((row) => [text(row.id), text(row.option_bank)]),
 	);
+	if (runError !== undefined) {
+		const done = writes
+			.filter(
+				(item) =>
+					JSON.stringify(parseStrictOptionBank(stored.get(item.id) ?? "")) ===
+					item.nextBank,
+			)
+			.map((item) => item.entryNumber);
+		throw new Error(
+			`Run stopped early; entries now in the target state: ${done.join(", ") || "none"} of ${writes.length} write(s). ${runError instanceof Error ? runError.message : String(runError)}`,
+		);
+	}
 	const mismatches = items.filter(
 		(item) =>
 			JSON.stringify(parseStrictOptionBank(stored.get(item.id) ?? "")) !==

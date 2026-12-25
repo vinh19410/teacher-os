@@ -22,7 +22,7 @@ Production không còn đề đang giao nào thiếu bank.
 
 ## Rủi ro và rollback
 - Chưa có danh sách gốc thì bước 4 dừng lại; giáo viên vẫn tự nhập được trong app nhờ phase 1.
-- Rollback dữ liệu: chạy workflow chế độ `rollback` với cùng JSON. Rollback code: revert PR.
+- Rollback dữ liệu: chạy workflow chế độ `rollback` với cùng JSON, chỉ giữ các mục mà log `apply` đầu tiên ghi `action=write`. Rollback code: revert PR.
 
 ## Verification
 - Kết quả audit prod sau apply, run deploy và smoke check.

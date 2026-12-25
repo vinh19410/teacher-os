@@ -23,7 +23,7 @@ Có danh sách đầy đủ các đề thiếu bank và nạp được bank gố
 2. Audit chỉ `SELECT`. In dạng, trạng thái, `origin`, `repairable`, số lượt giao, số lượt đang làm, số lượt đã nộp và `ref`; ẩn org thành `org#N`. Tiêu đề chỉ in khi có `--show-titles`. `ref` là mã băm của row id, nhắm đúng một đề mà không lộ id.
 3. Nhận bank qua JSON `[{"title","ref","optionBank"}]`. Mỗi mục phải khớp cả tiêu đề lẫn `ref`; bank phải qua luật chung ở phase 1. Có mục không khớp hoặc không hợp lệ thì dừng trước khi ghi.
 4. Apply chỉ cho `assignment_prompt` có `library_ref IS NULL`, `groups` rỗng và bank rỗng. UPDATE so khớp `id`, `option_bank`, `questions` cũ. Đề thư viện chỉ báo cáo.
-5. Kiểm tra lại sau khi ghi; chạy lại là no-op. `rollback` nhận cùng JSON và chỉ trả về `[]` khi bank vẫn đúng bằng bank đã nạp; bỏ khỏi JSON các mục mà `apply` báo `unchanged`.
+5. Kiểm tra lại sau khi ghi; chạy lại là no-op. `rollback` nhận cùng JSON và chỉ trả về `[]` khi bank vẫn đúng bằng bank đã nạp; chỉ rollback các mục mà log `apply` đầu tiên ghi `action=write`.
 6. Workflow thủ công: `audit` (mặc định), `dry-run`, `apply`, `rollback`; prod + ghi cần gõ `prod`; chung concurrency với deploy; không upload artifact; chỉ dùng hai secret Cloudflare; input truyền qua `env`.
 
 ## Verification

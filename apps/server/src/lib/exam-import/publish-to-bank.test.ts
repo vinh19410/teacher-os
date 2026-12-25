@@ -392,6 +392,90 @@ describe("publishExamImportToBank & mergeReviewedDraft (TOS-26 #472)", () => {
 		expect(p2?.type).toBe("summary");
 	});
 
+	const bareQuestion = (stem: string, answer: string) => ({
+		stem,
+		opts: null,
+		answer,
+		type: "matching_headings",
+		confidence: 0.95,
+		needsReview: false,
+	});
+
+	test.each([
+		["số La Mã", ["ii", "i"], "headings"],
+		["chữ cái", ["C", "A"], "summary"],
+	])(
+		"dạng không nhận diện được, đáp án chỉ là nhãn %s → draft",
+		async (_name, answers, type) => {
+			const draft = sampleDraft({
+				parts: [
+					readingPart([tfngQuestion]),
+					readingPart(
+						answers.map((answer, i) => bareQuestion(`Paragraph ${i}`, answer)),
+					),
+				],
+			});
+			const job = await seedCompletedJob(draft, `job-labels-${type}`);
+			const res = await publishExamImportToBank(db, {
+				job,
+				orgId: "org-1",
+				draft,
+				reviewConfirmed: true,
+			});
+			expect(res).toMatchObject({ ok: true, status: "draft" });
+			const [p2] = await db
+				.select()
+				.from(assignmentPrompt)
+				.where(eq(assignmentPrompt.part, "p2"));
+			expect(p2).toMatchObject({ type, status: "draft" });
+		},
+	);
+
+	test("đăng lại giữ dạng đề và bank giáo viên đã chỉnh trong app", async () => {
+		const draft = sampleDraft({
+			parts: [
+				readingPart([tfngQuestion]),
+				readingPart([
+					bareQuestion("The town ends in", "B"),
+					bareQuestion("The river ends in", "A"),
+				]),
+			],
+		});
+		const job = await seedCompletedJob(draft, "job-keep-type");
+		await publishExamImportToBank(db, {
+			job,
+			orgId: "org-1",
+			draft,
+			reviewConfirmed: true,
+		});
+		const bank = JSON.stringify(["the sea", "the hills"]);
+		await db
+			.update(assignmentPrompt)
+			.set({ type: "sentend", optionBank: bank, status: "ready" })
+			.where(eq(assignmentPrompt.part, "p2"));
+		const [publishedJob] = await db
+			.select()
+			.from(examImportJob)
+			.where(eq(examImportJob.id, job.id));
+		if (!publishedJob) throw new Error("expected published job");
+		const again = await publishExamImportToBank(db, {
+			job: publishedJob,
+			orgId: "org-1",
+			draft: { ...draft, title: "Đã sửa tiêu đề" },
+			reviewConfirmed: true,
+		});
+		expect(again).toMatchObject({ ok: true, status: "ready" });
+		const [p2] = await db
+			.select()
+			.from(assignmentPrompt)
+			.where(eq(assignmentPrompt.part, "p2"));
+		expect(p2).toMatchObject({
+			type: "sentend",
+			optionBank: bank,
+			status: "ready",
+		});
+	});
+
 	test("phần matching thiếu ngân hàng lựa chọn → phần đó và bộ đề ở draft, phần khác vẫn ready", async () => {
 		const draft = sampleDraft({
 			parts: [

@@ -303,7 +303,7 @@ export function ExamImportScreen({
 					result.status === "draft"
 						? draft.skill === "listening"
 							? "Đã lưu bộ đề nháp — cần bổ sung file nghe trước khi giao bài."
-							: "Đã lưu bộ đề nháp — cần bổ sung ngân hàng lựa chọn cho phần matching trước khi giao bài."
+							: "Đã lưu bộ đề nháp — bổ sung ngân hàng lựa chọn cho phần matching rồi chuyển đề sang sẵn sàng trước khi giao bài."
 						: "Đã xuất bản vào Ngân hàng đề.",
 				);
 				void navigate({

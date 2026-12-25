@@ -6,7 +6,7 @@
 # - Ghi lên prod (apply/rollback) bắt buộc gõ đúng "prod" vào confirm_prod.
 # - Serialize với deploy qua cùng concurrency group; không upload artifact.
 # - Repo PUBLIC: log và input ai cũng xem được. Tiêu đề đề bài chỉ in khi bật
-#   show_titles; danh sách trong banks_json sẽ hiện trong log.
+#   show_titles; tiêu đề và danh sách trong banks_json luôn hiện trong log.
 name: Repair Missing Option Banks
 
 on:

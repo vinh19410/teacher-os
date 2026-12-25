@@ -9,8 +9,11 @@ import {
 import {
 	CLASSIFY_COLUMN_MAX,
 	CLASSIFY_COLUMN_MIN,
+	CLASSIFY_EXAMPLE_MAX,
+	CLASSIFY_TITLE_MAX,
 	CLASSIFY_TYPE,
 	hasLeadingEmptyClassifyTitle,
+	normalizeClassifyColumnTitle,
 	parseClassifyColumn,
 	validateClassifyAlts,
 } from "./classify";
@@ -74,14 +77,20 @@ export function isCompleteOptionBank(input: {
 		) {
 			return false;
 		}
-		for (const col of optionBank) {
+		const titles = new Set<string>();
+		for (const raw of optionBank) {
+			const { title, example } = parseClassifyColumn(raw);
 			if (
-				hasLeadingEmptyClassifyTitle(col) ||
-				parseClassifyColumn(col).title.length === 0
+				hasLeadingEmptyClassifyTitle(raw) ||
+				title.length === 0 ||
+				title.length > CLASSIFY_TITLE_MAX ||
+				example.length > CLASSIFY_EXAMPLE_MAX
 			) {
 				return false;
 			}
+			titles.add(normalizeClassifyColumnTitle(title));
 		}
+		if (titles.size !== optionBank.length) return false;
 		const validLabels = ASSIGNMENT_ANSWER_CHOICES.letter.slice(
 			0,
 			optionBank.length,
