@@ -39,6 +39,10 @@ import {
 import { isAutoGradableSkill } from "@teacher-os/api/lib/ielts-band";
 import { CLOZE_MARKER_SOURCE } from "@teacher-os/api/lib/infer-question-types";
 import {
+	isCompleteOptionBank,
+	parseStrictOptionBank,
+} from "@teacher-os/api/lib/option-bank";
+import {
 	isLibrarySkill,
 	librarySkillTypes,
 } from "@teacher-os/api/library-contracts";
@@ -73,7 +77,6 @@ import {
 	parseQuestions,
 	parseWordBank,
 } from "../../routes/snapshot";
-import { parseStrictOptionBank } from "./option-bank";
 
 const promptQuestionsSchema = z.array(assignmentQuestionSchema);
 
@@ -662,6 +665,7 @@ export async function updateAssignmentPrompt(
 			note: assignmentPrompt.note,
 			questions: assignmentPrompt.questions,
 			optionBank: assignmentPrompt.optionBank,
+			groups: assignmentPrompt.groups,
 			wordBank: assignmentPrompt.wordBank,
 			writingPart: assignmentPrompt.writingPart,
 			writingType: assignmentPrompt.writingType,
@@ -983,26 +987,58 @@ export async function updateAssignmentPrompt(
 			normalizeQuestions(storedQuestions) !==
 			normalizeQuestions(data.questions);
 	}
-	if (!contentChanged && data.optionBank !== undefined) {
-		const storedOptionBank = parseStrictOptionBank(row.optionBank);
-		contentChanged =
-			storedOptionBank === null ||
-			JSON.stringify(storedOptionBank.map((item) => item.trim())) !==
-				JSON.stringify(data.optionBank.map((item) => item.trim()));
-	}
 	if (!contentChanged && data.wordBank !== undefined) {
 		contentChanged =
 			JSON.stringify(
 				parseWordBank(row.wordBank, promptId).map((item) => item.trim()),
 			) !== JSON.stringify(data.wordBank.map((item) => item.trim()));
 	}
-	if (contentChanged) {
-		if (await hasPromptContentAttempt(db, orgId, promptId)) {
+	// Đề cũ có thể thiếu ngân hàng lựa chọn. Bổ sung bank còn trống không đổi
+	// câu hỏi hay đáp án, và lượt làm có snapshot NULL đọc bank live, nên được
+	// phép dù đã có lượt làm. Bank đã có nội dung thì vẫn khoá.
+	let fillsMissingOptionBank = false;
+	if (!contentChanged && data.optionBank !== undefined) {
+		const storedOptionBank = parseStrictOptionBank(row.optionBank);
+		contentChanged =
+			storedOptionBank === null ||
+			JSON.stringify(storedOptionBank.map((item) => item.trim())) !==
+				JSON.stringify(data.optionBank.map((item) => item.trim()));
+		fillsMissingOptionBank =
+			contentChanged &&
+			storedOptionBank?.length === 0 &&
+			// Câu hỏi không đọc được thì không kiểm được bank có phủ đáp án.
+			storedQuestions.length > 0 &&
+			!isLibraryClone &&
+			["", "[]"].includes(row.groups.trim()) &&
+			optionBankKindFor(
+				row.skill,
+				row.type,
+				storedQuestions.map((question) => question.type),
+			) !== undefined;
+	}
+	const hasLockingAttempt =
+		contentChanged && (await hasPromptContentAttempt(db, orgId, promptId));
+	if (hasLockingAttempt) {
+		if (!fillsMissingOptionBank) {
 			return {
 				ok: false,
 				status: 409,
 				error: "prompt content locked",
 				code: ASSIGNMENT_PROMPT_ERROR_CODES.CONTENT_LOCKED,
+			};
+		}
+		if (
+			!isCompleteOptionBank({
+				skill: row.skill,
+				type: row.type,
+				questions: storedQuestions,
+				optionBank: data.optionBank ?? [],
+			})
+		) {
+			return {
+				ok: false,
+				status: 400,
+				error: "option bank must cover every stored answer",
 			};
 		}
 	}
@@ -1395,16 +1431,28 @@ export async function updateAssignmentPrompt(
 	if (Object.keys(updates).length === 0) {
 		return { ok: true, data: { id: promptId } };
 	}
+	const fillsLockedBank = hasLockingAttempt && fillsMissingOptionBank;
+	// So khớp bank cũ để hai lượt bổ sung đồng thời không ghi đè nhau.
+	const updateWhere = and(
+		eq(assignmentPrompt.id, promptId),
+		eq(assignmentPrompt.orgId, orgId),
+		...(fillsLockedBank
+			? [eq(assignmentPrompt.optionBank, row.optionBank)]
+			: []),
+	);
+	const updateMissed: AssignmentServiceFailure = fillsLockedBank
+		? {
+				ok: false,
+				status: 409,
+				error: "prompt content locked",
+				code: ASSIGNMENT_PROMPT_ERROR_CODES.CONTENT_LOCKED,
+			}
+		: { ok: false, status: 404, error: "prompt not found" };
 	if (!isLibraryClone && !isDemoPrompt) {
 		const updated = await db
 			.update(assignmentPrompt)
 			.set(updates)
-			.where(
-				and(
-					eq(assignmentPrompt.id, promptId),
-					eq(assignmentPrompt.orgId, orgId),
-				),
-			)
+			.where(updateWhere)
 			.returning({
 				id: assignmentPrompt.id,
 				task: assignmentPrompt.task,
@@ -1437,7 +1485,7 @@ export async function updateAssignmentPrompt(
 				createdAt: assignmentPrompt.createdAt,
 			});
 		if (!updated[0]) {
-			return { ok: false, status: 404, error: "prompt not found" };
+			return updateMissed;
 		}
 		if (currentAudioKey && nextAudioKey !== currentAudioKey) {
 			scheduleUnreferencedAudioCleanup(db, currentAudioKey, deps);
@@ -1453,12 +1501,10 @@ export async function updateAssignmentPrompt(
 	const updated = await db
 		.update(assignmentPrompt)
 		.set(updates)
-		.where(
-			and(eq(assignmentPrompt.id, promptId), eq(assignmentPrompt.orgId, orgId)),
-		)
+		.where(updateWhere)
 		.returning({ id: assignmentPrompt.id });
 	if (!updated[0]) {
-		return { ok: false, status: 404, error: "prompt not found" };
+		return updateMissed;
 	}
 	if (currentAudioKey && nextAudioKey !== currentAudioKey) {
 		scheduleUnreferencedAudioCleanup(db, currentAudioKey, deps);

@@ -765,4 +765,169 @@ describe("PATCH /api/assignments/prompts/:id — prompt content lock theo quiz_a
 			code: "PROMPT_CONTENT_LOCKED",
 		});
 	});
+
+	describe("bổ sung optionBank còn trống khi đã có lượt làm", () => {
+		const HEADINGS = ["Funding", "Meaning of the word", "Opening hours"];
+
+		/** Đề headings đã giao, có lượt làm, rồi mất bank như dữ liệu cũ. */
+		async function createBanklessHeadingsWithAttempt(
+			overrides: Partial<typeof schema.assignmentPrompt.$inferInsert> = {},
+		) {
+			const createRes = await teacherCall("/api/assignments/prompts", "POST", {
+				skill: "reading",
+				part: "p2",
+				type: "headings",
+				title: "Public Libraries (Matching Headings)",
+				band: "6.0",
+				source: "",
+				prompt: "",
+				passage: "<p>Paragraph A ... Paragraph B ...</p>",
+				intro: "<p>Choose the most suitable heading.</p>",
+				transcript: "",
+				cueTopic: "",
+				cuePoints: "",
+				audioName: "",
+				imageUrl: "",
+				questions: [
+					{ stem: "Paragraph A", opts: null, answer: "ii", alts: "" },
+					{ stem: "Paragraph B", opts: null, answer: "i", alts: "" },
+				],
+				optionBank: HEADINGS,
+				note: "",
+				status: "ready",
+			});
+			expect(createRes.status).toBe(201);
+			const { id: promptId } = (await createRes.json()) as { id: string };
+			const assignRes = await teacherCall(
+				"/api/classes/cls-1/assignments",
+				"POST",
+				{ promptId, due: "2099-12-15", note: "", studentIds: ["st-1"] },
+			);
+			expect(assignRes.status).toBe(201);
+			const { id: assignmentId } = (await assignRes.json()) as { id: string };
+			await db
+				.update(schema.assignmentPrompt)
+				.set({ optionBank: "[]", ...overrides })
+				.where(eq(schema.assignmentPrompt.id, promptId));
+			const startRes = await studentCall(
+				`/api/student/assignments/${assignmentId}/quiz/start`,
+				"POST",
+				{},
+			);
+			expect(startRes.status).toBe(201);
+			const { attemptId } = (await startRes.json()) as { attemptId: string };
+			await drainBackground();
+			return { promptId, assignmentId, attemptId };
+		}
+
+		const patch = (promptId: string, body: unknown) =>
+			teacherCall(`/api/assignments/prompts/${promptId}`, "PATCH", body);
+
+		async function loadAttempt(attemptId: string) {
+			const [attempt] = await db
+				.select()
+				.from(schema.quizAttempt)
+				.where(eq(schema.quizAttempt.id, attemptId));
+			return attempt;
+		}
+
+		test("bank hợp lệ → 200, học viên đang làm dở thấy danh sách, lượt làm giữ nguyên", async () => {
+			const { promptId, assignmentId, attemptId } =
+				await createBanklessHeadingsWithAttempt();
+			const before = await loadAttempt(attemptId);
+			expect(before?.optionBankSnapshot).toBeNull();
+
+			const res = await patch(promptId, {
+				title: "Public Libraries",
+				status: "ready",
+				optionBank: HEADINGS,
+			});
+			expect(res.status).toBe(200);
+
+			const row = await loadPromptRow(promptId);
+			expect(JSON.parse(row.optionBank)).toEqual(HEADINGS);
+			expect(row.title).toBe("Public Libraries");
+			expect(await loadAttempt(attemptId)).toEqual(before);
+
+			const quiz = await studentCall(
+				`/api/student/assignments/${assignmentId}/quiz`,
+			);
+			expect(quiz.status).toBe(200);
+			await expect(quiz.json()).resolves.toMatchObject({
+				optionBank: HEADINGS,
+			});
+		});
+
+		test("bank đã có nội dung thì vẫn khoá", async () => {
+			const { promptId } = await createBanklessHeadingsWithAttempt();
+			expect((await patch(promptId, { optionBank: HEADINGS })).status).toBe(
+				200,
+			);
+			const res = await patch(promptId, {
+				optionBank: ["Funding", "Khác", "Opening hours"],
+			});
+			expect(res.status).toBe(409);
+			await expect(res.json()).resolves.toMatchObject({
+				code: "PROMPT_CONTENT_LOCKED",
+			});
+			expect(JSON.parse((await loadPromptRow(promptId)).optionBank)).toEqual(
+				HEADINGS,
+			);
+		});
+
+		test("bank không phủ hết đáp án → 400, kể cả khi hạ đề về nháp", async () => {
+			const { promptId } = await createBanklessHeadingsWithAttempt({
+				questions: JSON.stringify([
+					{ stem: "Paragraph A", opts: null, answer: "iv", alts: "" },
+					{ stem: "Paragraph B", opts: null, answer: "i", alts: "" },
+				]),
+			});
+			for (const status of ["ready", "draft"]) {
+				const res = await patch(promptId, { status, optionBank: HEADINGS });
+				expect(res.status).toBe(400);
+			}
+			const row = await loadPromptRow(promptId);
+			expect(row.optionBank).toBe("[]");
+			expect(row.status).toBe("ready");
+		});
+
+		test.each([
+			["intro", { intro: "<p>Hướng dẫn khác.</p>" }],
+			[
+				"questions",
+				{
+					questions: [
+						{ stem: "Paragraph A", opts: null, answer: "iii", alts: "" },
+						{ stem: "Paragraph B", opts: null, answer: "i", alts: "" },
+					],
+				},
+			],
+		])("đổi kèm %s → 409, không ghi gì", async (_field, extra) => {
+			const { promptId } = await createBanklessHeadingsWithAttempt();
+			const before = await loadPromptRow(promptId);
+			const res = await patch(promptId, { optionBank: HEADINGS, ...extra });
+			expect(res.status).toBe(409);
+			expect(await loadPromptRow(promptId)).toEqual(before);
+		});
+
+		test("câu hỏi lưu sai schema → 409 vì không kiểm được đáp án", async () => {
+			const { promptId } = await createBanklessHeadingsWithAttempt({
+				questions: JSON.stringify([
+					{ stem: "Paragraph A", opts: null, answer: "v", alts: "", extra: [] },
+					{ stem: "x".repeat(20_000), opts: null, answer: "i", alts: "" },
+				]),
+			});
+			const res = await patch(promptId, { optionBank: HEADINGS });
+			expect(res.status).toBe(409);
+			expect((await loadPromptRow(promptId)).optionBank).toBe("[]");
+		});
+
+		test("bản sao thư viện → 409 vì nội dung thuộc về nguồn thư viện", async () => {
+			const { promptId } = await createBanklessHeadingsWithAttempt({
+				libraryRef: "library_exercise:missing-bank",
+			});
+			const res = await patch(promptId, { optionBank: HEADINGS });
+			expect(res.status).toBe(409);
+		});
+	});
 });

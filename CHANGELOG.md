@@ -19,6 +19,7 @@ Quy ước khi cập nhật:
 - **Hạn nộp mặc định theo ngày của buổi học (`apps/web`, `apps/e2e`):** giao bài cho một buổi thì hạn nộp mặc định là 23:59 ngày hôm sau của buổi đó thay vì 23:59 hôm nay, và đổi theo khi chọn buổi khác. Hạn giáo viên đã tự chọn được giữ nguyên; bài không gắn buổi hoặc giao bù cho buổi đã qua vẫn mặc định 23:59 hôm nay.
 
 ### Fixed
+- **Bổ sung được ngân hàng lựa chọn bị thiếu ở đề matching (`apps/server`, `apps/web`, `packages/api`, `packages/db`):** giáo viên nhập được danh sách heading/lựa chọn còn trống kể cả khi học viên đã mở bài; bài đang làm dở thấy danh sách sau khi tải lại, đáp án và điểm giữ nguyên, các nội dung khác vẫn khoá. Đề nhập bằng AI có phần matching chưa đủ lựa chọn được lưu ở bản nháp thay vì sẵn sàng giao. (#1348)
 - **Bỏ viền focus bị cắt quanh ô nhập của hộp tìm kiếm ⌘K (`packages/ui`, `apps/e2e`):** ô nhập không còn vẽ khung xám dính vào mép hộp thoại; con trỏ nhập vẫn báo vị trí focus. (#1341)
 
 ## 2026-12-24
