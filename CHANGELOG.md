@@ -15,6 +15,7 @@ Quy ước khi cập nhật:
 
 ### Added
 - **Lựa chọn "Khác" khi tạo bài tập (`apps/web`, `apps/server`, `apps/student`, `packages/api`, `packages/ui`):** cả 6 kỹ năng có thêm "Khác" ở hàng Dạng bài/Phần thi và hàng Dạng đề/Dạng câu hỏi, dùng khi không có loại phù hợp. Phần "Khác" chọn được mọi dạng câu hỏi của kỹ năng đó; câu dạng "Khác" nhận đáp án chữ và chấm tự động, câu trắc nghiệm vẫn dùng dạng Trắc nghiệm. (#1355)
+- **Thay thế bài tập đang được dùng khi xóa bản nháp (`apps/web`, `apps/server`, `apps/student`, `packages/api`):** hộp thoại xóa cho biết bản nháp đang nằm ở lớp, bộ đề thi hay Self Study Plan nào và cho chọn một bài Sẵn sàng khác thế chỗ rồi mới xóa. Hạn nộp và danh sách học viên giữ nguyên; nơi đã có bài nộp giữ bài cũ, bản làm dở chỉ bị xóa sau khi giáo viên xác nhận. Học viên đang làm bài bị thay hoặc thu hồi được báo ngay thay vì gõ tiếp vào bản làm không còn lưu. (#1358)
 
 ### Changed
 - **Bảng đáp án sau khi nộp bài hiện cả câu hỏi (`apps/student`, `apps/web`, `apps/server`, `packages/ui`, `packages/api`):** mỗi dòng có nội dung câu hỏi nằm trên đáp án của học viên và đáp án đúng, nên không cần mở chi tiết để nhớ mình đã trả lời câu nào. Bản làm thử của giáo viên hiển thị giống học viên. (#1347)
