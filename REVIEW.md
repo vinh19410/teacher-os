@@ -27,7 +27,7 @@ Chạy cho mọi PR đụng UI. Ghi kèm screenshot cho thay đổi hình ảnh.
 
 ## Tương tác & a11y
 
-- [ ] `focus-visible:shadow-[var(--focus-ring)]` trên mọi control; Tab đi qua được, Enter/Space hoạt động.
+- [ ] `focus-visible:shadow-[var(--focus-ring)]` trên mọi control (trừ ngoại lệ ghi ở mục Focus ring trong `DESIGN.md`); Tab đi qua được, Enter/Space hoạt động.
 - [ ] `aria-pressed`/`aria-expanded` đúng trạng thái; nhóm có `role="group"` + label.
 - [ ] Motion ≤ 300ms, chỉ transform/opacity/color; không chặn input.
 - [ ] Số đếm/kết quả có `aria-live="polite"` (một vùng duy nhất, không trùng lặp).

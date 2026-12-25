@@ -11,6 +11,19 @@ Quy ước khi cập nhật:
 
 ---
 
+## 2026-12-25
+
+### Changed
+- **Bố trí lại phần buổi học và bài giao trong chi tiết lớp (`apps/web`, `apps/e2e`):** chọn một buổi ở danh sách bên trái, mọi thao tác và bài giao của đúng buổi đó hiện ở khung bên phải nên không còn dễ bấm nhầm buổi. Dải "Việc cần làm" dẫn thẳng tới buổi chưa điểm danh và bài chờ chấm; "Tất cả bài giao" nhóm theo buổi và lọc được theo "Cần chấm", "Còn thiếu bài nộp", "Đang mở". Nút "Điều chỉnh" đổi tên thành "Dời, sửa hoặc hủy buổi"; đổi hạn và thu hồi bài chuyển vào menu của từng bài.
+
+### Fixed
+- **Bỏ viền focus bị cắt quanh ô nhập của hộp tìm kiếm ⌘K (`packages/ui`, `apps/e2e`):** ô nhập không còn vẽ khung xám dính vào mép hộp thoại; con trỏ nhập vẫn báo vị trí focus. (#1341)
+
+## 2026-12-24
+
+### Changed
+- **Trình xem PDF cuộn liên tục thay cho nút Trước/Sau (`packages/ui`, `apps/web`, `apps/e2e`):** cuộn dọc qua toàn bộ tài liệu trong một khung, số trang cập nhật theo vị trí cuộn và đổi zoom giữ nguyên trang đang đọc. Áp dụng cho tài liệu lớp học, kho tài liệu, nhập đề AI và cắt sách; chỉ các trang gần vùng nhìn được vẽ nên tài liệu hàng trăm trang vẫn nhẹ. (#1339)
+
 ## 2026-12-12
 
 ### Fixed

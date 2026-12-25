@@ -295,6 +295,27 @@ export async function openClassScheduleTab(page: Page, className: string) {
 		.click();
 }
 
+/** Trong chi tiết lớp: mở danh sách toàn bộ bài đã giao, nơi có nút giao bài
+ * chung cho cả lớp và bộ lọc. */
+export async function openAssignedWork(page: Page) {
+	await page
+		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
+		.click();
+	await page.getByRole("button", { name: /^Tất cả bài giao/ }).click();
+}
+
+/** Chọn một buổi trong danh sách (mặc định buổi đầu) và trả về khung chi tiết,
+ * nơi có mọi thao tác của buổi đó. */
+export async function openSession(
+	page: Page,
+	row: Locator = page.getByTestId("session-row").first(),
+): Promise<Locator> {
+	await row.getByRole("button").click();
+	const detail = page.getByTestId("session-detail");
+	await expect(detail).toBeVisible();
+	return detail;
+}
+
 /** Navigate to a class's "Học viên" tab (#391) — "+ Thêm học viên vào lớp",
  * "Sửa" học phí và chuỗi `Học phí: …` sống ở tab này. */
 export async function openClassRosterTab(page: Page, className: string) {

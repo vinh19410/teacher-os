@@ -6,9 +6,9 @@ import {
 	VieneuVocabAudioError,
 } from "@teacher-os/api/lib/vieneu-vocab-audio";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { describe, expect, test } from "vitest";
 import type { Db } from "../../app";
 import type { MediaStore, StoredMedia } from "../media-store";
@@ -81,7 +81,7 @@ function createMemoryStore(): MediaStore & {
 async function setupTestDb() {
 	const client = createClient({ url: "file::memory:" });
 	const db = drizzle(client, { schema }) as unknown as Db;
-	await migrate(db as never, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(db as never, { migrationsFolder: MIGRATIONS_DIR });
 	await db.insert(schema.organization).values({ id: "org-1", name: "Org 1" });
 	await db.insert(schema.vocabDeck).values([
 		{ id: "d-en", orgId: "org-1", title: "EN Deck", lang: "en" },

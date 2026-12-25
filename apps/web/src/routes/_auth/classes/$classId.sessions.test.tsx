@@ -125,7 +125,7 @@ async function openSessionsTab() {
 	);
 }
 
-function sessionRow(dateLabel: string): HTMLElement {
+function pickerRow(dateLabel: string): HTMLElement {
 	const rows = screen
 		.getAllByTestId("session-row")
 		.filter((row) => row.textContent?.includes(dateLabel));
@@ -137,12 +137,30 @@ function sessionRow(dateLabel: string): HTMLElement {
 	return rows[0];
 }
 
+/** Nút sao chép link của một buổi; `null` khi buổi đó không cho gửi link. */
+function copyLinkOf(dateISO: string): HTMLElement | null {
+	const [, month, day] = dateISO.split("-");
+	return within(openSession(`${day}/${month}`)).queryByTestId(
+		`session-copy-link-${dateISO}`,
+	);
+}
+
+/** Chọn buổi trong danh sách rồi trả về khung chi tiết của đúng buổi đó. */
+function openSession(dateLabel: string): HTMLElement {
+	fireEvent.click(within(pickerRow(dateLabel)).getByRole("button"));
+	const detail = screen.getByTestId("session-detail");
+	expect(
+		within(detail).getByRole("heading", { level: 2 }).textContent,
+	).toContain(dateLabel);
+	return detail;
+}
+
 describe("1:1 class — in-place check-in", () => {
 	it("checks today's session in with one POST of that session's lesson", async () => {
 		server = startKernelServer(mondayClass(["st-1"]));
 		await openSessionsTab();
 		fireEvent.click(
-			within(sessionRow("12/10")).getByRole("button", { name: "Điểm danh" }),
+			within(openSession("12/10")).getByRole("button", { name: "Điểm danh" }),
 		);
 		await waitFor(() =>
 			expect(toast.success).toHaveBeenCalledWith("Đã điểm danh."),
@@ -156,11 +174,66 @@ describe("1:1 class — in-place check-in", () => {
 		]);
 	});
 
+	it("keeps every write action on the one selected session", async () => {
+		server = startKernelServer(mondayClass(["st-1"]));
+		await openSessionsTab();
+		const adjust = () =>
+			screen.getAllByRole("button", { name: "Dời, sửa hoặc hủy buổi" });
+		// Mở trang là buổi hôm nay được chọn sẵn; danh sách không có nút ghi nào.
+		expect(
+			within(pickerRow("12/10"))
+				.getByRole("button")
+				.getAttribute("aria-current"),
+		).toBe("true");
+		expect(adjust()).toHaveLength(1);
+
+		openSession("19/10");
+		expect(adjust()).toHaveLength(1);
+		expect(
+			within(pickerRow("12/10"))
+				.getByRole("button")
+				.getAttribute("aria-current"),
+		).toBeNull();
+		fireEvent.click(adjust()[0]);
+		expect(screen.getByRole("dialog").textContent).toContain("19/10");
+		expect(server.writes).toEqual([]);
+	});
+
+	it("stays on the checked-in session instead of jumping to the next unmarked one", async () => {
+		// Thứ Ba 20/10: buổi 12/10 và 19/10 đều đã qua mà chưa điểm danh.
+		vi.setSystemTime(new Date("2026-10-20T03:00:00Z"));
+		server = startKernelServer(mondayClass(["st-1"]), (_req, srv) => {
+			srv.snapshot.lessons = srv.snapshot.lessons.map((lesson) =>
+				lesson.date === NEXT_WEEK
+					? { ...lesson, status: "completed", attendance: "present" }
+					: lesson,
+			);
+			return undefined;
+		});
+		await openSessionsTab();
+		// Không chọn buổi nào: trang tự mở buổi chưa điểm danh gần nhất.
+		const detail = () => screen.getByTestId("session-detail");
+		const heading = () =>
+			within(detail()).getByRole("heading", { level: 2 }).textContent;
+		expect(heading()).toContain("19/10");
+		fireEvent.click(
+			within(detail()).getByRole("button", { name: "Điểm danh" }),
+		);
+		await waitFor(() =>
+			expect(pickerRow("19/10").textContent).toContain("1/1 có mặt"),
+		);
+		expect(heading()).toContain("19/10");
+		expect(
+			within(detail()).queryByRole("button", { name: "Điểm danh" }),
+		).toBeNull();
+		expect(server.writes).toHaveLength(1);
+	});
+
 	it("offers no check-in for a session that has not happened yet", async () => {
 		server = startKernelServer(mondayClass(["st-1"]));
 		await openSessionsTab();
 		expect(
-			within(sessionRow("19/10")).queryByRole("button", { name: "Điểm danh" }),
+			within(openSession("19/10")).queryByRole("button", { name: "Điểm danh" }),
 		).toBeNull();
 	});
 
@@ -169,16 +242,16 @@ describe("1:1 class — in-place check-in", () => {
 		server = startKernelServer(mondayClass(["st-1"]), held.handler);
 		await openSessionsTab();
 		fireEvent.click(
-			within(sessionRow("12/10")).getByRole("button", { name: "Điểm danh" }),
+			within(openSession("12/10")).getByRole("button", { name: "Điểm danh" }),
 		);
-		const saving = await within(sessionRow("12/10")).findByRole("button", {
+		const saving = await within(openSession("12/10")).findByRole("button", {
 			name: "Đang lưu…",
 		});
 		expect((saving as HTMLButtonElement).disabled).toBe(true);
 		expect(
 			(
-				within(sessionRow("19/10")).getByRole("button", {
-					name: "Điều chỉnh",
+				within(openSession("19/10")).getByRole("button", {
+					name: "Dời, sửa hoặc hủy buổi",
 				}) as HTMLButtonElement
 			).disabled,
 		).toBe(true);
@@ -215,7 +288,7 @@ describe("one action at a time across the class page", () => {
 			await screen.findByRole("tab", { name: "Buổi học & luyện tập" }),
 		);
 
-		const checkIn = within(sessionRow("12/10")).getByRole("button", {
+		const checkIn = within(openSession("12/10")).getByRole("button", {
 			name: "Điểm danh",
 		}) as HTMLButtonElement;
 		expect(checkIn.disabled).toBe(true);
@@ -236,7 +309,7 @@ describe("group class — attendance roster", () => {
 		// phải khớp appSteps của t-attendance trong
 		// scripts/design-compare/screens.json (buổi TODAY = index 1 fixture).
 		fireEvent.click(
-			within(sessionRow("12/10")).getByTestId("session-attendance-open-1"),
+			within(openSession("12/10")).getByTestId("session-attendance-open-1"),
 		);
 		expect(screen.getByRole("dialog")).toBeTruthy();
 	});
@@ -245,8 +318,8 @@ describe("group class — attendance roster", () => {
 		server = startKernelServer(mondayClass(["st-1", "st-2"]));
 		await openSessionsTab();
 		fireEvent.click(
-			within(sessionRow("12/10")).getByRole("button", {
-				name: "Điểm danh →",
+			within(openSession("12/10")).getByRole("button", {
+				name: "Điểm danh",
 			}),
 		);
 		const roster = screen.getByRole("dialog");
@@ -266,7 +339,9 @@ describe("group class — attendance roster", () => {
 describe("Điều chỉnh buổi (whole-class occurrence)", () => {
 	async function openAdjust(dateLabel: string) {
 		fireEvent.click(
-			within(sessionRow(dateLabel)).getByRole("button", { name: "Điều chỉnh" }),
+			within(openSession(dateLabel)).getByRole("button", {
+				name: "Dời, sửa hoặc hủy buổi",
+			}),
 		);
 		return screen.getByRole("dialog");
 	}
@@ -552,7 +627,7 @@ describe("session materials", () => {
 
 	async function openMaterials(dateLabel: string) {
 		fireEvent.click(
-			within(sessionRow(dateLabel)).getByRole("button", {
+			within(openSession(dateLabel)).getByRole("button", {
 				name: /^Tài liệu buổi/,
 			}),
 		);
@@ -667,13 +742,13 @@ describe("session materials", () => {
 		await openSessionsTab();
 		// Buổi holiday vô hình với học sinh — không mở được modal tài liệu.
 		expect(
-			within(sessionRow("12/10")).queryByRole("button", {
+			within(openSession("12/10")).queryByRole("button", {
 				name: /^Tài liệu buổi/,
 			}),
 		).toBeNull();
 		// Row thường giữ nguyên nút.
 		expect(
-			within(sessionRow("19/10")).getByRole("button", {
+			within(openSession("19/10")).getByRole("button", {
 				name: /^Tài liệu buổi/,
 			}),
 		).toBeTruthy();
@@ -726,7 +801,7 @@ describe("session materials", () => {
 			}),
 		).toHaveLength(0);
 
-		const row = sessionRow("19/10");
+		const row = openSession("19/10");
 		expect(row.textContent).toContain("Module 6 — Internet & Changing World");
 		expect(row.textContent).toContain("Buổi 19");
 		expect(row.textContent).not.toContain("Tài liệu:");
@@ -740,7 +815,7 @@ describe("session materials", () => {
 			within(row).getByTestId(`session-copy-link-${NEXT_WEEK}`),
 		).toBeTruthy();
 		expect(
-			within(row).getByRole("button", { name: "Điều chỉnh" }),
+			within(row).getByRole("button", { name: "Dời, sửa hoặc hủy buổi" }),
 		).toBeTruthy();
 
 		const dialog = await openMaterials("19/10");
@@ -809,11 +884,11 @@ describe("manual 0-lesson bucket với holiday shift — badge Đã dời (#665)
 	it("hiển thị badge Đã dời cho bucket 0 lesson có shift trùng ngày, vắng «Sắp tới»", async () => {
 		server = startKernelServer(manualShiftedClass());
 		await openSessionsTab();
-		const row = sessionRow("12/10");
+		const row = openSession("12/10");
 		expect(within(row).getByText("Nghỉ lễ — Đã dời lịch")).toBeTruthy();
 		expect(within(row).queryByText("Sắp tới")).toBeNull();
 		// Bucket không shift giữ nguyên hành vi «Sắp tới».
-		expect(within(sessionRow("19/10")).getByText("Sắp tới")).toBeTruthy();
+		expect(within(openSession("19/10")).getByText("Sắp tới")).toBeTruthy();
 	});
 
 	it("giữ badge cũ qua status holiday khi bucket có lesson row holiday", async () => {
@@ -837,7 +912,7 @@ describe("manual 0-lesson bucket với holiday shift — badge Đã dời (#665)
 		await openSessionsTab();
 		// Đúng 1 badge — không double-badge với nhánh flagged mới.
 		expect(
-			within(sessionRow("12/10")).getAllByText("Nghỉ lễ — Đã dời lịch"),
+			within(openSession("12/10")).getAllByText("Nghỉ lễ — Đã dời lịch"),
 		).toHaveLength(1);
 	});
 
@@ -858,7 +933,7 @@ describe("manual 0-lesson bucket với holiday shift — badge Đã dời (#665)
 			}),
 		);
 		await openSessionsTab();
-		const row = sessionRow("12/10");
+		const row = openSession("12/10");
 		expect(within(row).getByText("Dự kiến")).toBeTruthy();
 		expect(within(row).queryByText("Nghỉ lễ — Đã dời lịch")).toBeNull();
 	});
@@ -872,24 +947,24 @@ describe("manual 0-lesson bucket với holiday shift — badge Đã dời (#665)
 			}),
 		);
 		await openSessionsTab();
-		const row = sessionRow("12/10");
-		expect(within(row).getByText("Sắp tới")).toBeTruthy();
+		const row = openSession("12/10");
+		expect(within(row).getByText("Hôm nay")).toBeTruthy();
 		expect(within(row).queryByText("Nghỉ lễ — Đã dời lịch")).toBeNull();
 	});
 
-	it("thiếu holidayShifts (deploy skew server cũ) giữ «Sắp tới»", async () => {
+	it("thiếu holidayShifts (deploy skew server cũ) giữ trạng thái buổi bình thường", async () => {
 		server = startKernelServer(
 			manualShiftedClass({ holidayShifts: undefined }),
 		);
 		await openSessionsTab();
-		const row = sessionRow("12/10");
-		expect(within(row).getByText("Sắp tới")).toBeTruthy();
+		const row = openSession("12/10");
+		expect(within(row).getByText("Hôm nay")).toBeTruthy();
 		expect(within(row).queryByText("Nghỉ lễ — Đã dời lịch")).toBeNull();
 	});
 });
 
 describe("paused class sessions & read-only attendance (#694)", () => {
-	it("shows Xem điểm danh → for paused group session with recorded history, renders Chưa điểm danh (never Đã học), and omits inline Điểm danh", async () => {
+	it("shows Xem điểm danh for paused group session with recorded history, renders Chưa điểm danh (never Đã học), and omits inline Điểm danh", async () => {
 		const base = mondayClass(["st-1", "st-2"]);
 		base.classes[0].status = "paused";
 		base.lessons[0].status = "completed";
@@ -897,12 +972,12 @@ describe("paused class sessions & read-only attendance (#694)", () => {
 		server = startKernelServer(base);
 		await openSessionsTab();
 
-		const rowToday = sessionRow("12/10");
+		const rowToday = openSession("12/10");
 		expect(
-			within(rowToday).queryByRole("button", { name: "Điểm danh →" }),
+			within(rowToday).queryByRole("button", { name: "Điểm danh" }),
 		).toBeNull();
 		const viewBtn = within(rowToday).getByRole("button", {
-			name: "Xem điểm danh →",
+			name: "Xem điểm danh",
 		});
 		fireEvent.click(viewBtn);
 
@@ -929,7 +1004,7 @@ describe("paused class sessions & read-only attendance (#694)", () => {
 		server = startKernelServer(single);
 		await openSessionsTab();
 
-		const rowToday = sessionRow("12/10");
+		const rowToday = openSession("12/10");
 		expect(
 			within(rowToday).queryByRole("button", { name: "Điểm danh" }),
 		).toBeNull();
@@ -940,7 +1015,7 @@ describe("paused class sessions & read-only attendance (#694)", () => {
 		server = startKernelServer(groupUnrecorded);
 		await openSessionsTab();
 
-		const groupToday = sessionRow("12/10");
+		const groupToday = openSession("12/10");
 		expect(
 			within(groupToday).queryByRole("button", { name: /Điểm danh/ }),
 		).toBeNull();
@@ -953,7 +1028,9 @@ describe("paused class sessions & read-only attendance (#694)", () => {
 		await openSessionsTab();
 
 		fireEvent.click(
-			within(sessionRow("12/10")).getByRole("button", { name: "Điều chỉnh" }),
+			within(openSession("12/10")).getByRole("button", {
+				name: "Dời, sửa hoặc hủy buổi",
+			}),
 		);
 		const dialog = screen.getByRole("dialog");
 		const completeBtn = within(dialog).getByRole("button", {
@@ -982,7 +1059,9 @@ describe("paused class sessions & read-only attendance (#694)", () => {
 		await openSessionsTab();
 
 		fireEvent.click(
-			within(sessionRow("12/10")).getByRole("button", { name: "Điều chỉnh" }),
+			within(openSession("12/10")).getByRole("button", {
+				name: "Dời, sửa hoặc hủy buổi",
+			}),
 		);
 		const dialog = screen.getByRole("dialog");
 		fireEvent.click(
@@ -1038,7 +1117,9 @@ describe("paused class sessions & read-only attendance (#694)", () => {
 		const initialLoads = server.snapshotLoads;
 
 		fireEvent.click(
-			within(sessionRow("19/10")).getByRole("button", { name: "Điều chỉnh" }),
+			within(openSession("19/10")).getByRole("button", {
+				name: "Dời, sửa hoặc hủy buổi",
+			}),
 		);
 		const dialog = screen.getByRole("dialog");
 		fireEvent.click(
@@ -1116,13 +1197,13 @@ describe("paused class sessions & read-only attendance (#694)", () => {
 		server = startKernelServer(snap);
 		await openSessionsTab();
 
-		const normalRow = sessionRow("12/10");
+		const normalRow = openSession("12/10");
 		expect(within(normalRow).queryByText("Chỉ lưu đoạn chính")).toBeNull();
 		expect(
 			within(normalRow).queryByRole("link", { name: /Bản gốc Zoom/i }),
 		).toBeNull();
 
-		const partialRow = sessionRow("19/10");
+		const partialRow = openSession("19/10");
 		expect(within(partialRow).getByText("Chỉ lưu đoạn chính")).toBeTruthy();
 		const zoomLink = within(partialRow).getByRole("link", {
 			name: /Bản gốc Zoom/i,
@@ -1260,9 +1341,9 @@ describe("paused class sessions & read-only attendance (#694)", () => {
 		fireEvent.click(within(dialog).getByRole("button", { name: "Hủy" }));
 
 		// Buổi gốc hiển thị badge "Đã dời sang 19/10", buổi bù cá nhân (không có classSessions riêng) hiển thị "Buổi bù từ 12/10".
-		const originRow = sessionRow("Thứ Hai, 12/10");
+		const originRow = openSession("Thứ Hai, 12/10");
 		expect(within(originRow).getByText("Đã dời sang 19/10")).toBeTruthy();
-		const makeupRow = sessionRow("Thứ Hai, 19/10");
+		const makeupRow = openSession("Thứ Hai, 19/10");
 		expect(within(makeupRow).getByText("Buổi bù từ 12/10")).toBeTruthy();
 	});
 
@@ -1270,7 +1351,7 @@ describe("paused class sessions & read-only attendance (#694)", () => {
 		server = startKernelServer(mondayClass(["st-1"]));
 		await openSessionsTab();
 
-		const row = sessionRow("12/10");
+		const row = openSession("12/10");
 		expect(within(row).getByRole("button", { name: "Điểm danh" })).toBeTruthy();
 		fireEvent.click(within(row).getByRole("button", { name: "Vắng / Khác" }));
 
@@ -1353,7 +1434,7 @@ describe("paused class sessions & read-only attendance (#694)", () => {
 		await openSessionsTab();
 
 		// Hai buổi toàn excused_shift đều mang index 0 ("—") nhưng mở modal phải đúng ngày được bấm (Thứ Hai, 12/10, không mở nhầm 05/10).
-		const secondShiftedRow = sessionRow("Thứ Hai, 12/10");
+		const secondShiftedRow = openSession("Thứ Hai, 12/10");
 		fireEvent.click(
 			within(secondShiftedRow).getByRole("button", { name: "Sửa điểm danh" }),
 		);
@@ -1411,29 +1492,29 @@ describe("copy student session preview link", () => {
 
 		await openSessionsTab();
 
-		const todayBtn = screen.getByTestId(`session-copy-link-${TODAY}`);
-		const nextBtn = screen.getByTestId(`session-copy-link-${NEXT_WEEK}`);
-		expect(todayBtn.textContent).toContain("Sao chép link");
-		expect(todayBtn.getAttribute("aria-label")).toBe(
+		const linkBtn = (dateISO: string) => copyLinkOf(dateISO) as HTMLElement;
+		expect(linkBtn(TODAY).textContent).toContain("Sao chép link");
+		expect(linkBtn(TODAY).getAttribute("aria-label")).toBe(
 			"Sao chép link buổi Thứ Hai, 12/10",
 		);
-		expect(nextBtn.getAttribute("aria-label")).toBe(
+		expect(linkBtn(NEXT_WEEK).getAttribute("aria-label")).toBe(
 			"Sao chép link buổi Thứ Hai, 19/10",
 		);
 		expect(screen.getAllByTestId("session-copy-live-status")).toHaveLength(1);
 
 		vi.useFakeTimers({ now: MONDAY });
 		try {
+			const clickBtn1 = linkBtn(NEXT_WEEK);
 			await act(async () => {
-				fireEvent.click(nextBtn);
+				fireEvent.click(clickBtn1);
 				await Promise.resolve();
 			});
 
 			expect(copiedUrls).toEqual([
 				`${window.location.origin}/student/classes/cl-1/sessions/${NEXT_WEEK}`,
 			]);
-			expect(nextBtn.textContent).toContain("Đã sao chép");
-			expect(nextBtn.getAttribute("aria-label")).toBe(
+			expect(linkBtn(NEXT_WEEK).textContent).toContain("Đã sao chép");
+			expect(linkBtn(NEXT_WEEK).getAttribute("aria-label")).toBe(
 				"Đã sao chép link buổi Thứ Hai, 19/10",
 			);
 			expect(screen.getByTestId("session-copy-live-status").textContent).toBe(
@@ -1444,8 +1525,9 @@ describe("copy student session preview link", () => {
 			);
 
 			// Clicking another session immediately resets the previous button
+			const clickBtn2 = linkBtn(TODAY);
 			await act(async () => {
-				fireEvent.click(todayBtn);
+				fireEvent.click(clickBtn2);
 				await Promise.resolve();
 			});
 
@@ -1453,12 +1535,12 @@ describe("copy student session preview link", () => {
 				`${window.location.origin}/student/classes/cl-1/sessions/${NEXT_WEEK}`,
 				`${window.location.origin}/student/classes/cl-1/sessions/${TODAY}`,
 			]);
-			expect(nextBtn.textContent).toContain("Sao chép link");
-			expect(nextBtn.getAttribute("aria-label")).toBe(
+			expect(linkBtn(NEXT_WEEK).textContent).toContain("Sao chép link");
+			expect(linkBtn(NEXT_WEEK).getAttribute("aria-label")).toBe(
 				"Sao chép link buổi Thứ Hai, 19/10",
 			);
-			expect(todayBtn.textContent).toContain("Đã sao chép");
-			expect(todayBtn.getAttribute("aria-label")).toBe(
+			expect(linkBtn(TODAY).textContent).toContain("Đã sao chép");
+			expect(linkBtn(TODAY).getAttribute("aria-label")).toBe(
 				"Đã sao chép link buổi Thứ Hai, 12/10",
 			);
 			expect(screen.getByTestId("session-copy-live-status").textContent).toBe(
@@ -1469,8 +1551,8 @@ describe("copy student session preview link", () => {
 				vi.advanceTimersByTime(2000);
 			});
 
-			expect(todayBtn.textContent).toContain("Sao chép link");
-			expect(todayBtn.getAttribute("aria-label")).toBe(
+			expect(linkBtn(TODAY).textContent).toContain("Sao chép link");
+			expect(linkBtn(TODAY).getAttribute("aria-label")).toBe(
 				"Sao chép link buổi Thứ Hai, 12/10",
 			);
 			expect(screen.getByTestId("session-copy-live-status").textContent).toBe(
@@ -1490,8 +1572,8 @@ describe("copy student session preview link", () => {
 		fireEvent.click(
 			await screen.findByRole("tab", { name: "Buổi học & luyện tập" }),
 		);
-		expect(screen.getByTestId(`session-copy-link-${TODAY}`)).toBeTruthy();
-		expect(screen.getByTestId(`session-copy-link-${NEXT_WEEK}`)).toBeTruthy();
+		expect(copyLinkOf(TODAY)).toBeTruthy();
+		expect(copyLinkOf(NEXT_WEEK)).toBeTruthy();
 		pausedRender.unmount();
 
 		const mixedSnap = snapshotFixture({
@@ -1607,11 +1689,11 @@ describe("copy student session preview link", () => {
 		server = startKernelServer(mixedSnap);
 		await openSessionsTab();
 
-		expect(screen.queryByTestId("session-copy-link-2026-10-05")).toBeNull();
-		expect(screen.queryByTestId(`session-copy-link-${TODAY}`)).toBeNull();
-		expect(screen.queryByTestId(`session-copy-link-${NEXT_WEEK}`)).toBeNull();
-		expect(screen.queryByTestId("session-copy-link-2026-10-26")).toBeNull();
-		expect(screen.getByTestId("session-copy-link-2026-11-02")).toBeTruthy();
+		expect(copyLinkOf("2026-10-05")).toBeNull();
+		expect(copyLinkOf(TODAY)).toBeNull();
+		expect(copyLinkOf(NEXT_WEEK)).toBeNull();
+		expect(copyLinkOf("2026-10-26")).toBeNull();
+		expect(copyLinkOf("2026-11-02")).toBeTruthy();
 	});
 
 	it("hides copy link for projected auto-schedule sessions and legacy undated sessions", async () => {
@@ -1704,23 +1786,24 @@ describe("copy student session preview link", () => {
 			await screen.findByRole("tab", { name: "Buổi học & luyện tập" }),
 		);
 
-		const todayBtn = screen.getByTestId(`session-copy-link-${TODAY}`);
-		const nextBtn = screen.getByTestId(`session-copy-link-${NEXT_WEEK}`);
+		const linkBtn = (dateISO: string) => copyLinkOf(dateISO) as HTMLElement;
 
+		const clickBtn1 = linkBtn(TODAY);
 		await act(async () => {
-			fireEvent.click(todayBtn);
+			fireEvent.click(clickBtn1);
 			await Promise.resolve();
 		});
-		expect(todayBtn.textContent).toContain("Đã sao chép");
+		expect(linkBtn(TODAY).textContent).toContain("Đã sao chép");
 
 		// Reject on next click clears copied state and shows error toast
 		shouldReject = true;
+		const clickBtn2 = linkBtn(NEXT_WEEK);
 		await act(async () => {
-			fireEvent.click(nextBtn);
+			fireEvent.click(clickBtn2);
 			await Promise.resolve();
 		});
-		expect(todayBtn.textContent).toContain("Sao chép link");
-		expect(nextBtn.textContent).toContain("Sao chép link");
+		expect(linkBtn(TODAY).textContent).toContain("Sao chép link");
+		expect(linkBtn(NEXT_WEEK).textContent).toContain("Sao chép link");
 		expect(toast.error).toHaveBeenCalledWith(
 			"Trình duyệt không cho phép sao chép tự động.",
 		);
@@ -1731,11 +1814,12 @@ describe("copy student session preview link", () => {
 			configurable: true,
 			value: undefined,
 		});
+		const clickBtn3 = linkBtn(NEXT_WEEK);
 		await act(async () => {
-			fireEvent.click(nextBtn);
+			fireEvent.click(clickBtn3);
 			await Promise.resolve();
 		});
-		expect(nextBtn.textContent).toContain("Sao chép link");
+		expect(linkBtn(NEXT_WEEK).textContent).toContain("Sao chép link");
 		expect(toast.error).toHaveBeenCalledWith(
 			"Trình duyệt không cho phép sao chép tự động.",
 		);
@@ -1747,11 +1831,12 @@ describe("copy student session preview link", () => {
 		});
 		vi.useFakeTimers({ now: MONDAY });
 		try {
+			const clickBtn4 = linkBtn(NEXT_WEEK);
 			await act(async () => {
-				fireEvent.click(nextBtn);
+				fireEvent.click(clickBtn4);
 				await Promise.resolve();
 			});
-			expect(nextBtn.textContent).toContain("Đã sao chép");
+			expect(linkBtn(NEXT_WEEK).textContent).toContain("Đã sao chép");
 			mount.unmount();
 			act(() => {
 				vi.advanceTimersByTime(2000);
@@ -2037,10 +2122,12 @@ describe("Class sessions template composer trigger", () => {
 		expect(
 			server.writes.some((w) => w.path.includes("/api/message-templates")),
 		).toBe(false);
+		openSession("19/10");
 		expect(
 			screen.queryByTestId(`session-template-open-${NEXT_WEEK}`),
 		).toBeNull();
 
+		openSession("12/10");
 		fireEvent.click(screen.getByTestId(`session-template-open-${TODAY}`));
 
 		const preview = (await screen.findByTestId(
@@ -2514,6 +2601,7 @@ describe("Class sessions template composer trigger", () => {
 		);
 
 		// Open single session from NEXT_WEEK (2026-10-19)
+		openSession("19/10");
 		fireEvent.click(screen.getByTestId(`session-template-open-${NEXT_WEEK}`));
 		const dialog = await screen.findByRole("dialog", {
 			name: "Soạn tin từ mẫu",

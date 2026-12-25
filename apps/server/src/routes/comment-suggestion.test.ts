@@ -11,9 +11,9 @@ import {
 	type PlacementContent,
 } from "@teacher-os/api/placement-test-contracts";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeEach, describe, expect, test } from "vitest";
 import { buildApp, type Db, type ServerApp } from "../app";
 import {
@@ -511,7 +511,7 @@ beforeEach(async () => {
 	suggesterOptions = {};
 	const client = createClient({ url: ":memory:" });
 	db = drizzle(client, { schema }) as unknown as Db;
-	await migrate(db as never, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(db as never, { migrationsFolder: MIGRATIONS_DIR });
 	await seedOrgAndUsers();
 	await seedPlacementData();
 	await seedGradingAttempts();

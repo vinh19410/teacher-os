@@ -6,9 +6,9 @@ import {
 	ZOOM_ACCOUNT_ERROR_CODES,
 } from "@teacher-os/api/contracts";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeEach, describe, expect, it } from "vitest";
 import { buildApp, type Db, type ServerApp } from "../app";
 import type { SessionUser } from "../session";
@@ -77,7 +77,7 @@ describe("Admin Zoom accounts API (/api/admin/zoom/accounts)", () => {
 		const client = createClient({ url: "file::memory:" });
 		await client.execute("PRAGMA foreign_keys = ON;");
 		const raw = drizzle(client, { schema });
-		await migrate(raw, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(raw, { migrationsFolder: MIGRATIONS_DIR });
 		db = raw as unknown as Db;
 
 		zoomFetchImpl = async (input) => {

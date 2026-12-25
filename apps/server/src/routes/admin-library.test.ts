@@ -23,9 +23,9 @@ import {
 	libraryTest,
 	libraryTestPart,
 } from "@teacher-os/db/schema/library-test";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import { buildApp, type Db, type ServerApp } from "../app";
 import { MediaSizeMismatchError, type MediaStore } from "../lib/media-store";
@@ -133,7 +133,7 @@ describe("admin library CRUD (/api/admin/library)", () => {
 	beforeAll(async () => {
 		const client = createClient({ url: "file::memory:" });
 		const libsql = drizzle(client, { schema });
-		await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 		db = libsql as unknown as Db;
 
 		app = buildApp({
@@ -1187,7 +1187,7 @@ describe("groups corrupt guard (#425)", () => {
 	beforeAll(async () => {
 		const client = createClient({ url: "file::memory:" });
 		const libsql = drizzle(client, { schema });
-		await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 		db = libsql as unknown as Db;
 
 		app = buildApp({
@@ -1443,7 +1443,7 @@ describe("admin library exercises & study packs (#533)", () => {
 		const client = createClient({ url: "file::memory:" });
 		await client.execute("PRAGMA foreign_keys = ON");
 		const libsql = drizzle(client, { schema });
-		await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 		db = libsql as unknown as Db;
 
 		app = buildApp({
@@ -1961,7 +1961,7 @@ describe("15 IELTS Reading types & validation (#762)", () => {
 	beforeAll(async () => {
 		const client = createClient({ url: "file::memory:" });
 		const libsql = drizzle(client, { schema });
-		await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 		db = libsql as unknown as Db;
 
 		app = buildApp({
@@ -2550,7 +2550,7 @@ describe("GET /api/admin/library/tests D1 limits & resilience", () => {
 		});
 
 		const libsql = drizzle(guardedClient, { schema });
-		await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 		db = libsql as unknown as Db;
 
 		// Seed 125 đề (> 100 giới hạn bound-param của Cloudflare D1):
@@ -3204,7 +3204,7 @@ describe("GET /api/admin/library/tests server-side pagination", () => {
 	beforeAll(async () => {
 		const client = createClient({ url: "file::memory:" });
 		const libsql = drizzle(client, { schema });
-		await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 		db = libsql as unknown as Db;
 
 		// Seed 25 tests across three timestamp bands:
@@ -3757,7 +3757,7 @@ describe("admin library exercise illustration management (/api/admin/library/exe
 	beforeAll(async () => {
 		const client = createClient({ url: "file::memory:" });
 		const libsql = drizzle(client, { schema });
-		await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 		db = libsql as unknown as Db;
 
 		await db.insert(schema.organization).values([
@@ -4582,7 +4582,7 @@ describe("admin library exercise edit, audio R2 & safe propagation (#1264)", () 
 		const client = createClient({ url: "file::memory:" });
 		await client.execute("PRAGMA foreign_keys = ON");
 		const libsql = drizzle(client, { schema });
-		await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 		db = libsql as unknown as Db;
 
 		await db.insert(schema.organization).values([
@@ -6092,7 +6092,7 @@ describe("PATCH /api/admin/library/exercises/:id/status", () => {
 		const client = createClient({ url: "file::memory:" });
 		await client.execute("PRAGMA foreign_keys = ON");
 		const libsql = drizzle(client, { schema });
-		await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 		db = libsql as unknown as Db;
 
 		const sessionFor = async (headers: Headers) => {

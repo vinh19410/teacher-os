@@ -101,7 +101,9 @@ jobs:
           key: turbo-test-server-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
           restore-keys: |
             turbo-test-server-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
-      - run: pnpm exec turbo run test --filter=server
+      # 75% số vCPU: 3 worker trên runner 4 vCPU (repo public), 2 trên runner
+      # 2 vCPU. vitest.config.ts vẫn giữ trần 2 cho CI=1 trên VM chia sẻ.
+      - run: pnpm exec turbo run test --filter=server -- --maxWorkers=75%
         env:
           VITEST_SKIP_SLOW: "1"
       - name: Prune stale Turbo cache entries

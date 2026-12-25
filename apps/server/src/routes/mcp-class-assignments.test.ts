@@ -8,10 +8,10 @@ import { studentSessionDetailResponseSchema } from "@teacher-os/api/contracts";
 import { mcpTokenCreateResponseSchema } from "@teacher-os/api/mcp-token-contracts";
 import type { Mailer, MailInput } from "@teacher-os/auth/mail/mailer";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { and, eq } from "drizzle-orm";
 import { drizzle as drizzleD1 } from "drizzle-orm/d1";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { describe, expect, test } from "vitest";
 import { buildApp, type Db, type ServerApp } from "../app";
 import type { SessionUser } from "../session";
@@ -78,7 +78,7 @@ async function createTestHarness(initialNowIso = "2026-11-18T03:00:00.000Z") {
 	const client = createClient({ url: "file::memory:" });
 	await client.execute("PRAGMA foreign_keys = ON");
 	const rawDb = drizzle(client, { schema });
-	await migrate(rawDb, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(rawDb, { migrationsFolder: MIGRATIONS_DIR });
 	const baseDb = rawDb as unknown as Db;
 
 	let dbWriteInterceptor: (() => Promise<void>) | null = null;
@@ -1679,7 +1679,7 @@ describe("Remote MCP class-session assignment tools (/mcp)", () => {
 		const sqlite = createClient({ url: "file::memory:" });
 		await sqlite.execute("PRAGMA foreign_keys = ON");
 		const libsql = drizzle(sqlite, { schema });
-		await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 
 		function makeD1Shim(conn: LibsqlClient): D1Database {
 			const makePrepared = (query: string, bound: unknown[] = []) => {

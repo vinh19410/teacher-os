@@ -10,7 +10,7 @@
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, type Page, test } from "@playwright/test";
-import { signUpViaApi, vietnamTodayISO } from "./helpers";
+import { openSession, signUpViaApi, vietnamTodayISO } from "./helpers";
 import { seedDatedClass } from "./helpers-dated-class";
 import { API_ORIGIN, WEB_ORIGIN } from "./origins";
 
@@ -140,8 +140,8 @@ test("Issue #655: screenshots 3 viewports cho pick tài liệu khi tạo buổi 
 	await page
 		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
 		.click();
-	const row = page.getByTestId("session-row").first();
-	await row.getByRole("button", { name: /^Tài liệu buổi/ }).click();
+	const detail = await openSession(page);
+	await detail.getByRole("button", { name: /^Tài liệu buổi/ }).click();
 	const materials = page.getByRole("dialog", { name: /^Tài liệu buổi/ });
 	await expect(
 		materials.getByTestId("material-item").filter({ hasText: TITLE }),

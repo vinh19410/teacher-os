@@ -12,9 +12,9 @@ import {
 	user as authUser,
 } from "@teacher-os/db/schema/auth";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { describe, expect, test, vi } from "vitest";
 import { buildApp, type Db } from "./app";
 import type { ZoomClient } from "./lib/zoom/zoom-client";
@@ -76,7 +76,7 @@ async function setupSyncTestApp(opts?: {
 	});
 
 	const libsql = drizzle(client as typeof rawClient, { schema });
-	await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 	const baseDb = libsql as unknown as Db;
 
 	let dbWriteInterceptor:

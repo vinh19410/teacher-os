@@ -12,9 +12,9 @@ import {
 	sessionPackage,
 	student,
 } from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { Db } from "../../app";
 import {
@@ -319,7 +319,7 @@ describe("feedback trigger-engine DB Layer 1 & Layer 2", () => {
 		const client = createClient({ url: "file::memory:" });
 		await client.execute("PRAGMA foreign_keys = ON;");
 		const raw = drizzle(client, { schema });
-		await migrate(raw, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(raw, { migrationsFolder: MIGRATIONS_DIR });
 		db = raw as unknown as Db;
 
 		await db.insert(organization).values({ id: "org-1", name: "Org 1" });

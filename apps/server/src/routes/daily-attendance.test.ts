@@ -7,10 +7,10 @@ import {
 } from "@teacher-os/api/contracts";
 import { vietnamTodayISO } from "@teacher-os/api/vietnam-date";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { eq } from "drizzle-orm";
 import { drizzle as drizzleD1 } from "drizzle-orm/d1";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeEach, describe, expect, test } from "vitest";
 import { buildApp, type Db } from "../app";
 import {
@@ -84,7 +84,7 @@ beforeEach(async () => {
 	const client = createClient({ url: "file::memory:" });
 	rawClient = client;
 	const raw = drizzle(client, { schema });
-	await migrate(raw, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(raw, { migrationsFolder: MIGRATIONS_DIR });
 	db = raw as unknown as Db;
 
 	await db.insert(schema.organization).values([
@@ -1855,7 +1855,7 @@ describe("daily & overdue attendance on drizzle-orm/d1 batch adapter", () => {
 		const client = createClient({ url: "file::memory:" });
 		await client.execute("PRAGMA foreign_keys = ON");
 		const libsql = drizzle(client, { schema });
-		await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 
 		const d1Db = drizzleD1(makeD1Shim(client), { schema }) as unknown as Db;
 

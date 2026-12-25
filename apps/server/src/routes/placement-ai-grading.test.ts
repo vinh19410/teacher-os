@@ -9,9 +9,9 @@ import {
 } from "@teacher-os/api/placement-test-contracts";
 import type { Mailer, MailInput } from "@teacher-os/auth/mail/mailer";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { describe, expect, test } from "vitest";
 import {
 	buildApp,
@@ -229,7 +229,7 @@ async function createHarness(
 ): Promise<Harness> {
 	const client = createClient({ url: "file::memory:" });
 	const raw = drizzle(client, { schema });
-	await migrate(raw, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(raw, { migrationsFolder: MIGRATIONS_DIR });
 	const db = raw as unknown as Db;
 	const store = createMemoryMediaStore();
 

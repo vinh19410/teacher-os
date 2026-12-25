@@ -5,6 +5,7 @@ import { expect, type Page, test } from "@playwright/test";
 import {
 	addDaysISO,
 	expectNoHorizontalOverflow,
+	openSession,
 	seedStudent,
 	signUpViaApi,
 	verifyStudentEmailFromMailLog,
@@ -255,7 +256,9 @@ test.describe("Zoom meeting & R2 recording per session", () => {
 		try {
 			// 1. Giáo viên mở lớp -> Điều chỉnh buổi -> thấy link Zoom
 			await page.goto(`/teacher/classes/${classId}`);
-			await page.getByRole("button", { name: "Điều chỉnh" }).first().click();
+			await page
+				.getByRole("button", { name: "Dời, sửa hoặc hủy buổi" })
+				.click();
 			const dialog = page.getByRole("dialog");
 			await expect(dialog.getByText("Phòng học Zoom")).toBeVisible();
 			await expect(dialog.getByText(/^https:\/\/zoom\.us\/j\//)).toBeVisible();
@@ -316,7 +319,9 @@ test.describe("Zoom meeting & R2 recording per session", () => {
 
 			// Giáo viên mở lại Điều chỉnh -> thấy nút Xem recording (R2 modal), hạn 90 ngày, KHÔNG hiện mật khẩu Zoom
 			await page.reload();
-			await page.getByRole("button", { name: "Điều chỉnh" }).first().click();
+			await page
+				.getByRole("button", { name: "Dời, sửa hoặc hủy buổi" })
+				.click();
 			const panel = page.getByRole("dialog");
 			await expect(panel.getByText("Phòng học Zoom")).toBeVisible();
 			await expect(panel.getByText(/^https:\/\/zoom\.us\/j\//)).toBeVisible();
@@ -695,19 +700,21 @@ test.describe("Zoom meeting & R2 recording per session", () => {
 			);
 			expect(teacherRangeRes.status()).toBe(206);
 
-			// Giáo viên mở trang chi tiết lớp -> thấy badge Chỉ lưu đoạn chính, Bản gốc Zoom & mật khẩu trên hàng buổi học.
+			// Giáo viên mở trang chi tiết lớp -> thấy badge Chỉ lưu đoạn chính, Bản gốc Zoom & mật khẩu ở chi tiết buổi.
 			await page.goto(`/teacher/classes/${classId}`);
-			const sessionRow = page.getByTestId("session-row").first();
+			const sessionDetail = await openSession(page);
 			await expect(
-				sessionRow.getByText("Chỉ lưu đoạn chính", { exact: true }),
+				sessionDetail.getByText("Chỉ lưu đoạn chính", { exact: true }),
 			).toBeVisible();
 			await expect(
-				sessionRow.getByRole("link", { name: /Bản gốc Zoom/i }),
+				sessionDetail.getByRole("link", { name: /Bản gốc Zoom/i }),
 			).toHaveAttribute("href", /^https:\/\/zoom\.us\/rec\/share\/fake-/);
-			await expect(sessionRow.getByText("rec123")).toBeVisible();
+			await expect(sessionDetail.getByText("rec123")).toBeVisible();
 
 			// Mở modal Điều chỉnh -> SessionZoomPanel hiện cảnh báo nhiều đoạn, nút Mở bản gốc trên Zoom & mật khẩu.
-			await sessionRow.getByRole("button", { name: "Điều chỉnh" }).click();
+			await sessionDetail
+				.getByRole("button", { name: "Dời, sửa hoặc hủy buổi" })
+				.click();
 			const dialog = page.getByRole("dialog");
 			await expect(
 				dialog.getByText("Chỉ lưu đoạn chính", { exact: true }),
@@ -1243,7 +1250,9 @@ test.describe("Manual Zoom reset & session Zoom recreate", () => {
 
 		try {
 			await page.goto(`/teacher/classes/${classId}`);
-			await page.getByRole("button", { name: "Điều chỉnh" }).first().click();
+			await page
+				.getByRole("button", { name: "Dời, sửa hoặc hủy buổi" })
+				.click();
 			const dialog = page.getByRole("dialog");
 			await expect(dialog).toBeVisible();
 			const zoomUrlText = dialog.getByText(/^https:\/\/zoom\.us\/j\/\d+$/);

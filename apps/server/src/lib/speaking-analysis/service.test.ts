@@ -7,9 +7,9 @@ import {
 	SPEAKING_TRANSCRIPT_MAX,
 } from "@teacher-os/api/contracts";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { Db, MediaStore } from "../../app";
 import {
@@ -138,7 +138,7 @@ beforeEach(async () => {
 	fakeNowMs = Date.parse("2026-12-14T10:00:00.000Z");
 	const client = createClient({ url: ":memory:" });
 	db = drizzle(client, { schema }) as unknown as Db;
-	await migrate(db as never, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(db as never, { migrationsFolder: MIGRATIONS_DIR });
 });
 
 function wrapDbInsertReturning(
@@ -965,7 +965,7 @@ describe("speaking-analysis service", () => {
 			// Reset DB tables per iteration cleanly
 			const client = createClient({ url: ":memory:" });
 			db = drizzle(client, { schema }) as unknown as Db;
-			await migrate(db as never, { migrationsFolder: MIGRATIONS_DIR });
+			await migrateTestDb(db as never, { migrationsFolder: MIGRATIONS_DIR });
 
 			const oldKey = `quiz-media/org-1/att-1/old-${item.label}`;
 			await seedSpeakingAttempt({
@@ -1263,7 +1263,7 @@ describe("speaking-analysis service", () => {
 		// Case B: CAS thua do worker khác đã đổi mediaKey trước
 		const client2 = createClient({ url: ":memory:" });
 		db = drizzle(client2, { schema }) as unknown as Db;
-		await migrate(db as never, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(db as never, { migrationsFolder: MIGRATIONS_DIR });
 		await seedSpeakingAttempt({
 			mediaKey: oldKey,
 			mediaName: "race.mp4",
@@ -1345,7 +1345,7 @@ describe("speaking-analysis service", () => {
 		}) => {
 			const client = createClient({ url: ":memory:" });
 			db = drizzle(client, { schema }) as unknown as Db;
-			await migrate(db as never, { migrationsFolder: MIGRATIONS_DIR });
+			await migrateTestDb(db as never, { migrationsFolder: MIGRATIONS_DIR });
 			const key = "quiz-media/org-1/att-1/test.mp4";
 			await seedSpeakingAttempt({
 				mediaKey: key,

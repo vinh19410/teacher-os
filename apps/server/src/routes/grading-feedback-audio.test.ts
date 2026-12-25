@@ -10,9 +10,9 @@ import {
 } from "@teacher-os/api/contracts";
 import { GRADING_FEEDBACK_AUDIO_MAX_BYTES } from "@teacher-os/api/lib/feedback-audio";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { describe, expect, test } from "vitest";
 import {
 	buildApp,
@@ -130,7 +130,7 @@ async function setupHarness(opts?: {
 	const client = createClient({ url: "file::memory:" });
 	await client.execute("PRAGMA foreign_keys = ON;");
 	const libsql = drizzle(client, { schema });
-	await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 	const db = libsql as unknown as Db;
 	const media = makeMemoryMediaStore();
 	const bgTasks: Promise<unknown>[] = [];

@@ -9,10 +9,10 @@ import {
 	VieneuVocabAudioError,
 } from "@teacher-os/api/lib/vieneu-vocab-audio";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { describe, expect, it } from "vitest";
 import { parseVocabAudioBackfillArgs } from "../../scripts/backfill-vocab-audio";
 import * as schema from "../schema/index";
+import { migrateTestDb } from "../testing/migrate-test-db";
 import {
 	applyVocabAudioBackfill,
 	buildBackfillVocabAudioAuditReport,
@@ -84,7 +84,7 @@ describe("backfill-vocab-audio", () => {
 	it("selects English custom decks only, handles --force idempotent resume, and masks IDs in audit report", async () => {
 		const client = createClient({ url: "file::memory:" });
 		const db = drizzle(client, { schema });
-		await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
 
 		await db.insert(schema.organization).values([
 			{ id: "org-alpha-123456", name: "Alpha" },
@@ -226,7 +226,7 @@ describe("backfill-vocab-audio", () => {
 	it("reuses only verified VieNeu keys within same org, isolates orgs, checks head once per key, preserves old R2 objects, and writes preimage/rollback SQL", async () => {
 		const client = createClient({ url: "file::memory:" });
 		const db = drizzle(client, { schema });
-		await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
 
 		await db.insert(schema.organization).values([
 			{ id: "org-1", name: "Org 1" },
@@ -370,7 +370,7 @@ describe("backfill-vocab-audio", () => {
 	it("retries 429, soft-stops on quota exceeded and 3 consecutive rate limits while still writing rollback SQL", async () => {
 		const client = createClient({ url: "file::memory:" });
 		const db = drizzle(client, { schema });
-		await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
 
 		await db.insert(schema.organization).values({ id: "org-s", name: "S" });
 		await db.insert(schema.vocabDeck).values({
@@ -571,7 +571,7 @@ describe("backfill-vocab-audio", () => {
 			[];
 
 		try {
-			await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+			await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
 
 			const uuidExistingKey = `vocab/${uuidOrgId}/w-uuid-existing/vieneu-michael-550e8400-e29b-41d4-a716-446655440101.mp3`;
 			const uuidManualKey = `vocab/${uuidOrgId}/w-uuid-manual/manual-1234`;
