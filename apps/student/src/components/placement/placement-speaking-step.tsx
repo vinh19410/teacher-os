@@ -10,6 +10,14 @@ import {
 	CardHeader,
 	CardTitle,
 } from "@teacher-os/ui/components/card";
+import {
+	claimAudioPlayback,
+	stopAllAppAudio,
+} from "@teacher-os/ui/lib/audio-playback-coordinator";
+import {
+	selectBestSpeechVoice,
+	warmSpeechVoices,
+} from "@teacher-os/ui/lib/speech-voice";
 import { Mic, Pause, RotateCcw, Volume2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -95,9 +103,15 @@ export function PlacementSpeakingStep({
 	const sessionTokenRef = useRef(0);
 	const promptTokenRef = useRef(0);
 	const activePromptAudioRef = useRef<HTMLAudioElement | null>(null);
+	const activeUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
+	const releasePromptClaimRef = useRef<(() => void) | null>(null);
 	const readingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const phaseIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 	const preferredMimeRef = useRef("");
+
+	useEffect(() => {
+		warmSpeechVoices();
+	}, []);
 
 	const hasMediaApi =
 		typeof navigator !== "undefined" &&
@@ -118,6 +132,10 @@ export function PlacementSpeakingStep({
 	const teardownPromptPlayback = useCallback(() => {
 		promptTokenRef.current += 1;
 		setIsPromptReplaying(false);
+		const release = releasePromptClaimRef.current;
+		releasePromptClaimRef.current = null;
+		release?.();
+		activeUtteranceRef.current = null;
 		if (readingTimeoutRef.current) {
 			clearTimeout(readingTimeoutRef.current);
 			readingTimeoutRef.current = null;
@@ -356,6 +374,7 @@ export function PlacementSpeakingStep({
 			};
 
 			activeRecorderRef.current = handle;
+			stopAllAppAudio();
 
 			try {
 				recorder.start(250);
@@ -501,6 +520,9 @@ export function PlacementSpeakingStep({
 			teardownPromptPlayback();
 			const token = ++promptTokenRef.current;
 			let finished = false;
+			let fallbackStarted = false;
+			// Bị nguồn âm thanh khác ngắt cũng tính là đọc xong đề, để bài thi
+			// không kẹt lại ở pha đọc đề.
 			const finishOnce = () => {
 				if (finished || token !== promptTokenRef.current) return;
 				finished = true;
@@ -516,6 +538,10 @@ export function PlacementSpeakingStep({
 
 			const playTtsFallback = () => {
 				if (finished || token !== promptTokenRef.current) return;
+				// Audio lỗi báo qua cả `onerror` lẫn `play()` reject: đọc lại lần hai sẽ
+				// hủy lượt đọc đầu và kết thúc đề sớm.
+				if (fallbackStarted) return;
+				fallbackStarted = true;
 				const synth =
 					typeof window !== "undefined" ? window.speechSynthesis : null;
 				const Utter =
@@ -532,10 +558,28 @@ export function PlacementSpeakingStep({
 					const utter = new Utter(task.prompt);
 					utter.lang = "en-US";
 					utter.rate = 0.95;
-					utter.onend = () => finishOnce();
-					utter.onerror = () => finishOnce();
+					if (typeof synth.getVoices === "function") {
+						const bestVoice = selectBestSpeechVoice(synth.getVoices(), "en-US");
+						if (bestVoice) {
+							utter.voice = bestVoice;
+						}
+					}
+					activeUtteranceRef.current = utter;
+					utter.onend = () => {
+						if (activeUtteranceRef.current === utter) {
+							activeUtteranceRef.current = null;
+						}
+						finishOnce();
+					};
+					utter.onerror = () => {
+						if (activeUtteranceRef.current === utter) {
+							activeUtteranceRef.current = null;
+						}
+						finishOnce();
+					};
 					synth.speak(utter);
 				} catch {
+					activeUtteranceRef.current = null;
 					finishOnce();
 				}
 			};
@@ -546,7 +590,12 @@ export function PlacementSpeakingStep({
 			if (taskAudioUrl) {
 				const audio = new Audio(taskAudioUrl);
 				audio.crossOrigin = "use-credentials";
+				audio.preload = "auto";
 				activePromptAudioRef.current = audio;
+				releasePromptClaimRef.current = claimAudioPlayback({
+					element: audio,
+					stop: finishOnce,
+				});
 				let durationApplied = false;
 				const applyDurationTimeout = () => {
 					if (finished || token !== promptTokenRef.current) return;
@@ -564,14 +613,23 @@ export function PlacementSpeakingStep({
 				audio.ondurationchange = applyDurationTimeout;
 				audio.onplaying = applyDurationTimeout;
 				audio.onended = () => finishOnce();
-				audio.onerror = () => playTtsFallback();
+				audio.onerror = () => {
+					activePromptAudioRef.current = null;
+					playTtsFallback();
+				};
 				const playPromise = audio.play?.();
 				if (playPromise && typeof playPromise.catch === "function") {
-					playPromise.catch(() => playTtsFallback());
+					playPromise.catch(() => {
+						activePromptAudioRef.current = null;
+						playTtsFallback();
+					});
 				}
 				return;
 			}
 
+			releasePromptClaimRef.current = claimAudioPlayback({
+				stop: finishOnce,
+			});
 			playTtsFallback();
 		},
 		[teardownPromptPlayback, activeOrgId],

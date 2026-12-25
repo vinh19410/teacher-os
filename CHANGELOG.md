@@ -21,6 +21,7 @@ Quy ước khi cập nhật:
 ### Fixed
 - **Bổ sung được ngân hàng lựa chọn bị thiếu ở đề matching (`apps/server`, `apps/web`, `packages/api`, `packages/db`):** giáo viên nhập được danh sách heading/lựa chọn còn trống kể cả khi học viên đã mở bài; bài đang làm dở thấy danh sách sau khi tải lại, đáp án và điểm giữ nguyên, các nội dung khác vẫn khoá. Đề nhập bằng AI có phần matching chưa đủ lựa chọn được lưu ở bản nháp thay vì sẵn sàng giao. (#1348)
 - **Bỏ viền focus bị cắt quanh ô nhập của hộp tìm kiếm ⌘K (`packages/ui`, `apps/e2e`):** ô nhập không còn vẽ khung xám dính vào mép hộp thoại; con trỏ nhập vẫn báo vị trí focus. (#1341)
+- **Phát âm rõ hơn khi tra từ nhanh và làm bài Speaking đầu vào (`apps/server`, `apps/student`, `packages/ui`):** hai màn này dùng chung cách chọn giọng đọc với phần từ vựng, loại các giọng kém chất lượng của máy, và không để hai nguồn âm thanh phát chồng nhau; bài nghe vẫn không tự dừng khi tra từ nếu học viên chưa bật tùy chọn. Đề Speaking không còn bị cắt sớm khi file audio lỗi. Audio từ vựng hỗ trợ tải từng phần và tự thử lại một lần khi nguồn thư viện lỗi tạm thời. (#1343)
 
 ## 2026-12-24
 

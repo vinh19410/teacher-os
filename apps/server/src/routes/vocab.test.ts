@@ -817,6 +817,7 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 			);
 			expect(proxyRes.status).toBe(200);
 			expect(proxyRes.headers.get("Content-Type")).toBe("audio/mpeg");
+			expect(proxyRes.headers.get("Accept-Ranges")).toBe("bytes");
 			expect(proxyRes.headers.get("Cache-Control")).toBe(
 				"private, max-age=86400",
 			);
@@ -825,6 +826,43 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 			expect(Array.from(buf)).toEqual([0xff, 0xfb, 0x90, 0x64]);
 			expect(fetchSpy).toHaveBeenCalledTimes(2);
 
+			// Range 206 on remote audio proxy
+			fetchSpy.mockImplementationOnce(
+				async () =>
+					new Response(mp3Bytes, {
+						status: 200,
+						headers: { "content-type": "audio/mpeg" },
+					}),
+			);
+			const proxyRangeRes = await appWithoutStore.request(
+				"/api/student/vocab/audio/w-remote",
+				{
+					headers: {
+						"x-test-user": "studentA",
+						Range: "bytes=1-2",
+					},
+				},
+			);
+			expect(proxyRangeRes.status).toBe(206);
+			expect(proxyRangeRes.headers.get("Accept-Ranges")).toBe("bytes");
+			expect(proxyRangeRes.headers.get("Content-Range")).toBe("bytes 1-2/4");
+			expect(
+				Array.from(new Uint8Array(await proxyRangeRes.arrayBuffer())),
+			).toEqual([0xfb, 0x90]);
+
+			// R2 audio supports Accept-Ranges: bytes & Range 206
+			const r2FullRes = await app.request("/api/student/vocab/audio/w-1", {
+				headers: { "x-test-user": "studentA" },
+			});
+			expect(r2FullRes.status).toBe(200);
+			expect(r2FullRes.headers.get("Accept-Ranges")).toBe("bytes");
+
+			const r2RangeRes = await app.request("/api/student/vocab/audio/w-1", {
+				headers: { "x-test-user": "studentA", Range: "bytes=0-1" },
+			});
+			expect(r2RangeRes.status).toBe(206);
+			expect(r2RangeRes.headers.get("Content-Range")).toBe("bytes 0-1/4");
+
 			// Missing store on a word with audioKey still returns 503
 			const keyWithoutStoreRes = await appWithoutStore.request(
 				"/api/student/vocab/audio/w-1",
@@ -832,10 +870,14 @@ describe("student vocab API (/api/student/vocab/*)", () => {
 			);
 			expect(keyWithoutStoreRes.status).toBe(503);
 
-			// Upstream 500 -> 404 AUDIO_NOT_FOUND
-			fetchSpy.mockImplementationOnce(
-				async () => new Response("Internal Server Error", { status: 500 }),
-			);
+			// Upstream 500 (including bounded single retry) -> 404 AUDIO_NOT_FOUND
+			fetchSpy
+				.mockImplementationOnce(
+					async () => new Response("Internal Server Error", { status: 500 }),
+				)
+				.mockImplementationOnce(
+					async () => new Response("Internal Server Error", { status: 500 }),
+				);
 			const failRes = await appWithoutStore.request(
 				"/api/student/vocab/audio/w-remote",
 				{ headers: { "x-test-user": "studentA" } },

@@ -8,6 +8,11 @@ import {
 	TooltipProvider,
 	TooltipTrigger,
 } from "@teacher-os/ui/components/tooltip";
+import { claimAudioPlayback } from "@teacher-os/ui/lib/audio-playback-coordinator";
+import {
+	selectBestSpeechVoice,
+	warmSpeechVoices,
+} from "@teacher-os/ui/lib/speech-voice";
 import { cn } from "@teacher-os/ui/lib/utils";
 import {
 	BookOpen,
@@ -118,7 +123,11 @@ function computeDictionaryPopoverPosition(anchorRect?: DOMRect | null): {
 	};
 }
 
-function speakWithWebSpeech(word: string): boolean {
+function speakWithWebSpeech(
+	word: string,
+	onCreated?: (utterance: SpeechSynthesisUtterance) => void,
+	onSettled?: () => void,
+): boolean {
 	if (
 		typeof window === "undefined" ||
 		typeof window.speechSynthesis === "undefined" ||
@@ -127,29 +136,29 @@ function speakWithWebSpeech(word: string): boolean {
 		return false;
 	}
 	try {
-		window.speechSynthesis.cancel();
+		const synth = window.speechSynthesis;
+		synth.cancel();
 		const utterance = new SpeechSynthesisUtterance(word);
 		utterance.lang = "en-US";
-		window.speechSynthesis.speak(utterance);
+		if (typeof synth.getVoices === "function") {
+			const bestVoice = selectBestSpeechVoice(synth.getVoices(), "en-US");
+			if (bestVoice) {
+				utterance.voice = bestVoice;
+			}
+		}
+		let settled = false;
+		const settle = () => {
+			if (settled) return;
+			settled = true;
+			onSettled?.();
+		};
+		utterance.onend = settle;
+		utterance.onerror = settle;
+		onCreated?.(utterance);
+		synth.speak(utterance);
 		return true;
 	} catch {
 		return false;
-	}
-}
-
-function pauseActiveQuizAudio(): void {
-	if (typeof document === "undefined") return;
-	const players = document.querySelectorAll<HTMLAudioElement>(
-		'audio[data-testid="quiz-audio-player"]',
-	);
-	for (const player of players) {
-		if (!player.paused) {
-			try {
-				player.pause();
-			} catch {
-				// Ignore pause error in non-media environments
-			}
-		}
 	}
 }
 
@@ -198,6 +207,9 @@ export function QuickDictionaryPopover({
 	const popoverRef = useRef<HTMLDivElement>(null);
 	const toggleId = useId();
 	const activeAudioRef = useRef<HTMLAudioElement | null>(null);
+	const activeUtteranceRef = useRef<SpeechSynthesisUtterance | null>(null);
+	const releaseClaimRef = useRef<(() => void) | null>(null);
+	const pronounceTokenRef = useRef(0);
 	const [pauseQuizAudioOnPronounce, setPauseQuizAudioOnPronounce] =
 		useState(false);
 	const [state, setState] = useState<
@@ -278,18 +290,43 @@ export function QuickDictionaryPopover({
 		};
 	}, [request, onClose]);
 
-	useEffect(() => {
-		return () => {
-			if (activeAudioRef.current) {
-				try {
-					activeAudioRef.current.pause();
-				} catch {
-					// Ignore cleanup errors
-				}
-				activeAudioRef.current = null;
+	const stopActivePronounce = useCallback(() => {
+		pronounceTokenRef.current += 1;
+		const release = releaseClaimRef.current;
+		releaseClaimRef.current = null;
+		release?.();
+		if (activeAudioRef.current) {
+			try {
+				activeAudioRef.current.pause();
+			} catch {
+				// Ignore cleanup errors
 			}
-		};
+			activeAudioRef.current = null;
+		}
+		if (activeUtteranceRef.current) {
+			activeUtteranceRef.current = null;
+			if (typeof window !== "undefined") {
+				try {
+					window.speechSynthesis?.cancel?.();
+				} catch {
+					// Ignore speechSynthesis cancel errors
+				}
+			}
+		}
 	}, []);
+
+	useEffect(() => {
+		warmSpeechVoices();
+		return () => {
+			stopActivePronounce();
+		};
+	}, [stopActivePronounce]);
+
+	useEffect(() => {
+		if (!request) {
+			stopActivePronounce();
+		}
+	}, [request, stopActivePronounce]);
 
 	if (!request || typeof document === "undefined") {
 		return null;
@@ -298,40 +335,115 @@ export function QuickDictionaryPopover({
 	const pos = computeDictionaryPopoverPosition(request.anchorRect);
 
 	const handlePronounce = () => {
-		if (pauseQuizAudioOnPronounce) {
-			pauseActiveQuizAudio();
-		}
+		stopActivePronounce();
+		const token = pronounceTokenRef.current;
+		const skipPauseQuizAudio = !pauseQuizAudioOnPronounce;
 
 		const data = state.status === "loaded" ? state.data : null;
 		const wordToSpeak = data?.word ?? request.word;
 		const rawAudioPath = data?.audioUrl ?? null;
+
+		const ensureClaim = (): (() => void) => {
+			if (releaseClaimRef.current) {
+				return releaseClaimRef.current;
+			}
+			const nextRelease = claimAudioPlayback({
+				skipPauseQuizAudio,
+				stop: () => {
+					if (pronounceTokenRef.current === token) {
+						stopActivePronounce();
+					}
+				},
+			});
+			releaseClaimRef.current = nextRelease;
+			return nextRelease;
+		};
+
+		const startSpeech = () => {
+			const claimRelease = ensureClaim();
+			const started = speakWithWebSpeech(
+				wordToSpeak,
+				(utterance) => {
+					activeUtteranceRef.current = utterance;
+				},
+				() => {
+					if (pronounceTokenRef.current === token) {
+						activeUtteranceRef.current = null;
+						if (releaseClaimRef.current === claimRelease) {
+							releaseClaimRef.current = null;
+						}
+						claimRelease();
+					}
+				},
+			);
+			if (!started) {
+				if (releaseClaimRef.current === claimRelease) {
+					releaseClaimRef.current = null;
+				}
+				claimRelease();
+			}
+		};
 
 		if (rawAudioPath?.startsWith("/api/student/")) {
 			const finalSrc = resolveAudioUrl
 				? resolveAudioUrl(rawAudioPath)
 				: rawAudioPath;
 			try {
-				if (activeAudioRef.current) {
-					activeAudioRef.current.pause();
-				}
 				const audioEl = createAudio
 					? createAudio(finalSrc)
 					: new Audio(finalSrc);
 				audioEl.crossOrigin = "use-credentials";
+				audioEl.preload = "auto";
+				const release = claimAudioPlayback({
+					element: audioEl,
+					skipPauseQuizAudio,
+					stop: () => {
+						if (pronounceTokenRef.current === token) {
+							stopActivePronounce();
+						}
+					},
+				});
+				releaseClaimRef.current = release;
 				activeAudioRef.current = audioEl;
+				let fellBackToSpeech = false;
+
+				const clearAudioIfCurrent = () => {
+					if (pronounceTokenRef.current !== token) return;
+					if (activeAudioRef.current === audioEl) {
+						activeAudioRef.current = null;
+					}
+					if (fellBackToSpeech) return;
+					if (releaseClaimRef.current === release) {
+						releaseClaimRef.current = null;
+					}
+					release();
+				};
+				audioEl.addEventListener?.("ended", clearAudioIfCurrent);
+				audioEl.addEventListener?.("error", clearAudioIfCurrent);
+
 				const playResult = audioEl.play();
 				if (playResult && typeof playResult.catch === "function") {
 					void playResult.catch(() => {
-						speakWithWebSpeech(wordToSpeak);
+						if (pronounceTokenRef.current !== token) return;
+						fellBackToSpeech = true;
+						if (activeAudioRef.current === audioEl) {
+							activeAudioRef.current = null;
+						}
+						startSpeech();
 					});
 				}
 				return;
 			} catch {
-				// Fall through to Web Speech API
+				if (releaseClaimRef.current) {
+					const release = releaseClaimRef.current;
+					releaseClaimRef.current = null;
+					release();
+				}
+				activeAudioRef.current = null;
 			}
 		}
 
-		speakWithWebSpeech(wordToSpeak);
+		startSpeech();
 	};
 
 	const portalRoot = document.body;
