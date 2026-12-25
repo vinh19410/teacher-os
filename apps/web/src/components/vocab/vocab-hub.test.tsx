@@ -3253,7 +3253,7 @@ describe("Teacher Vocab Hub, Suggestions & Progress (#363)", () => {
 			<VocabDeckEditorDialog
 				deckId="deck-audio-1"
 				deckLang="en"
-				autoAudioPollDelaysMs={[20, 60]}
+				autoAudioPollDelaysMs={[20, 60, 1_000]}
 				onClose={() => undefined}
 			/>,
 		);
