@@ -435,6 +435,11 @@ export function kernelCommand(action: KernelAction): KernelRequest {
 				method: "DELETE",
 				body: undefined,
 			};
+		case "replace-assignment-prompt":
+			return {
+				path: `/api/assignments/prompts/${encodeURIComponent(action.promptId)}/replace`,
+				body: { ...action.payload },
+			};
 		case "create-vocab-group":
 			return {
 				path: "/api/kernel/vocab/groups",

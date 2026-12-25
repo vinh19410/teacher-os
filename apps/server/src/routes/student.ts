@@ -3049,7 +3049,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 				orgId,
 				assignmentId,
 				studentId: s.id,
-				mode: sql<string>`CASE WHEN EXISTS (SELECT 1 FROM ${enrollment} WHERE ${enrollment.orgId} = ${orgId} AND ${enrollment.classId} = ${target.classId} AND ${enrollment.studentId} = ${s.id} AND ${enrollment.status} = 'active') AND EXISTS (SELECT 1 FROM ${classAssignmentTarget} WHERE ${classAssignmentTarget.orgId} = ${orgId} AND ${classAssignmentTarget.assignmentId} = ${assignmentId} AND ${classAssignmentTarget.studentId} = ${s.id}) THEN 'assignment' ELSE NULL END`,
+				mode: sql<string>`CASE WHEN EXISTS (SELECT 1 FROM ${enrollment} WHERE ${enrollment.orgId} = ${orgId} AND ${enrollment.classId} = ${target.classId} AND ${enrollment.studentId} = ${s.id} AND ${enrollment.status} = 'active') AND EXISTS (SELECT 1 FROM ${classAssignmentTarget} WHERE ${classAssignmentTarget.orgId} = ${orgId} AND ${classAssignmentTarget.assignmentId} = ${assignmentId} AND ${classAssignmentTarget.studentId} = ${s.id}) AND EXISTS (SELECT 1 FROM ${classAssignment} WHERE ${classAssignment.id} = ${assignmentId} AND ${classAssignment.promptId} = ${target.promptId}) THEN 'assignment' ELSE NULL END`,
 				questionsSnapshot: JSON.stringify(parsedQuestions),
 				totalQuestions: isAutoGradableSkill(prompt.skill)
 					? parsedQuestions.length
@@ -3073,6 +3073,19 @@ export function studentRoutes(deps: StudentRouteDeps) {
 				isRollbackableConstraintError(err) ||
 				(err instanceof Error && isRollbackableConstraintError(err.cause))
 			) {
+				// Giáo viên vừa đổi đề của lượt giao: 409 để client tải lại đề mới.
+				const [current] = await db
+					.select({ promptId: classAssignment.promptId })
+					.from(classAssignment)
+					.where(
+						and(
+							eq(classAssignment.id, assignmentId),
+							eq(classAssignment.orgId, orgId),
+						),
+					);
+				if (current && current.promptId !== target.promptId) {
+					return c.json({ error: "assignment prompt changed" }, 409);
+				}
 				return c.json({ error: "assignment not found" }, 404);
 			}
 			throw err;

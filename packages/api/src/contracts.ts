@@ -2244,6 +2244,14 @@ export const ASSIGNMENT_PROMPT_ERROR_CODES = {
 	DELETE_NOT_DRAFT: "PROMPT_DELETE_NOT_DRAFT",
 	/** Đề đang được tham chiếu ở lớp học, bộ đề thi hoặc bộ đề tự học. */
 	DELETE_REFERENCED: "PROMPT_DELETE_REFERENCED",
+	/** Bài thay thế không dùng được ở mọi nơi đang gắn bản nháp. */
+	REPLACEMENT_INVALID: "PROMPT_REPLACEMENT_INVALID",
+	/** Mọi nơi đang dùng bản nháp đều đã có bài làm nên phải giữ đề cũ. */
+	REPLACEMENT_LOCKED: "PROMPT_REPLACEMENT_LOCKED",
+	/** Bài thay thế đã có sẵn trong cùng ngày của một Self Study Plan. */
+	REPLACEMENT_CONFLICT: "PROMPT_REPLACEMENT_CONFLICT",
+	/** Số bản làm dở sẽ bị xóa nhiều hơn số giáo viên đã được cảnh báo. */
+	REPLACEMENT_IN_PROGRESS: "PROMPT_REPLACEMENT_IN_PROGRESS",
 	/** File nghe upload không hợp lệ hoặc không còn tồn tại trong kho lưu trữ. */
 	INVALID_AUDIO_FILE: "INVALID_AUDIO_FILE",
 	/** Kho lưu trữ file nghe tạm thời chưa sẵn sàng. */
@@ -2251,6 +2259,58 @@ export const ASSIGNMENT_PROMPT_ERROR_CODES = {
 } as const;
 export type AssignmentPromptErrorCode =
 	(typeof ASSIGNMENT_PROMPT_ERROR_CODES)[keyof typeof ASSIGNMENT_PROMPT_ERROR_CODES];
+
+/** POST /assignments/prompts/:id/replace — thay bản nháp đang dùng rồi xóa nó. */
+export const assignmentPromptReplaceSchema = z
+	.object({
+		replacementId: z.string().trim().min(1).max(200),
+		/** Số bản làm dở giáo viên đã được cảnh báo là sẽ bị xóa. */
+		confirmedInProgressCount: z.number().int().min(0),
+	})
+	.strict();
+export type AssignmentPromptReplace = z.infer<
+	typeof assignmentPromptReplaceSchema
+>;
+
+/** GET /assignments/prompts/:id/usage — những nơi đang gắn một đề. */
+export interface AssignmentPromptUsage {
+	classAssignments: {
+		id: string;
+		classId: string;
+		className: string;
+		sessionDate: string | null;
+		due: string;
+		/** Tên Self Study Plan khi lượt giao sinh ra từ bộ đó. */
+		studyPackTitle: string | null;
+		/** Đã có học viên nộp bài — giữ đề cũ. */
+		locked: boolean;
+		inProgressCount: number;
+	}[];
+	tests: {
+		id: string;
+		title: string;
+		part: string;
+		/** Đã có lượt làm bộ đề — giữ đề cũ. */
+		locked: boolean;
+	}[];
+	studyPacks: {
+		id: string;
+		/** null khi bộ thuộc trung tâm khác. */
+		title: string | null;
+		dayIndex: number;
+	}[];
+}
+
+export interface AssignmentPromptReplaceResponse {
+	id: string;
+	/** Số nơi đã chuyển sang bài thay thế. */
+	updated: number;
+	/** Số nơi vẫn giữ bản nháp cũ. */
+	skipped: number;
+	/** 1 khi bản nháp đã bị xóa, 0 khi còn nơi giữ nó. */
+	deleted: number;
+	deletedDraftCount: number;
+}
 
 /**
  * Mã 409 khóa parts của PUT /assignments/tests/:id/parts (#633). Server trả

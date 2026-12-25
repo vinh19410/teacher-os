@@ -81,6 +81,8 @@ interface QuizAttemptStoreOptions {
 	onAlreadySubmitted?: () => void;
 	/** 403 `STUDENT_ORG_MISMATCH` trên PATCH (#675): halt giữ nguyên mirror + báo reload, không tự gửi tiếp sang org mặc định. */
 	onOrgMismatch?: () => void;
+	/** 404 trên PATCH: attempt không còn trên server (bài bị thu hồi hoặc thay). */
+	onAttemptMissing?: () => void;
 	/** Cap ký tự setAnswer clamp trước khi queue PATCH — mặc định
 	 * `QUIZ_ANSWER_VALUE_MAX` (500); đề Writing dùng `QUIZ_ESSAY_MAX`
 	 * (#304). Bất biến theo attempt vì 1 attempt gắn 1 skill. */
@@ -143,6 +145,7 @@ export function createQuizAttemptStore(
 		onAuthError,
 		onAlreadySubmitted,
 		onOrgMismatch,
+		onAttemptMissing,
 		valueMax = QUIZ_ANSWER_VALUE_MAX,
 		debounceMs = QUIZ_AUTOSAVE_DEBOUNCE_MS,
 		storage = defaultStorage(),
@@ -443,6 +446,8 @@ export function createQuizAttemptStore(
 						if (removed && answers.get(q) !== value) {
 							writeMirror({ onlyIfOwned: disposing });
 						}
+						// Đang rời trang thì không báo: học viên đã thôi làm bài này.
+						if (status === 404 && !disposing) onAttemptMissing?.();
 						return;
 					}
 					// Transient (mạng/5xx): re-queue chỉ khi value vẫn là mới
@@ -720,6 +725,7 @@ export interface UseQuizAttemptStoreOptions {
 	onAuthError?: () => void;
 	onAlreadySubmitted?: () => void;
 	onOrgMismatch?: () => void;
+	onAttemptMissing?: () => void;
 	/** Forward xuống store (#304) — đọc một lúc tạo store, bất biến theo
 	 * attemptId (deps chỉ `[attemptId]`). */
 	valueMax?: number;
@@ -765,6 +771,10 @@ export function useQuizAttemptStore(
 				(optionsRef.current.attemptId === attemptId
 					? optionsRef.current.onOrgMismatch
 					: current.onOrgMismatch)?.(),
+			onAttemptMissing: () =>
+				(optionsRef.current.attemptId === attemptId
+					? optionsRef.current.onAttemptMissing
+					: current.onAttemptMissing)?.(),
 			valueMax: current.valueMax,
 			mirrorKey: current.mirrorKey,
 		});

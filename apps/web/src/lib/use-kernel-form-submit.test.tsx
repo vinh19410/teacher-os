@@ -83,6 +83,28 @@ describe("useKernelFormSubmit — 409 lock messages (#630)", () => {
 		expect(latest.current?.failureError?.code).toBe("PROMPT_CONTENT_LOCKED");
 	});
 
+	it.each([
+		["REPLACEMENT_INVALID", /không còn dùng được/, 1],
+		["REPLACEMENT_LOCKED", /đã có bài làm của học viên/, 1],
+		["REPLACEMENT_CONFLICT", /cùng ngày của một Self Study Plan/, 0],
+		["REPLACEMENT_IN_PROGRESS", /xem lại số bản làm dở/, 0],
+	] as const)(
+		"explains %s when replacing a draft fails",
+		async (key, message, refreshes) => {
+			dataFixture.dispatch.mockResolvedValue({
+				kind: "definite-failure",
+				status: 409,
+				error: new HttpError(409, "conflict", {
+					code: ASSIGNMENT_PROMPT_ERROR_CODES[key],
+				}),
+			});
+			const { run } = renderHarness();
+			await run();
+			expect(screen.getByTestId("error").textContent).toMatch(message);
+			expect(dataFixture.refresh).toHaveBeenCalledTimes(refreshes);
+		},
+	);
+
 	it("shows the dedicated writing-lock message for WRITING_SECTION_LOCKED", async () => {
 		dataFixture.dispatch.mockResolvedValue({
 			kind: "definite-failure",

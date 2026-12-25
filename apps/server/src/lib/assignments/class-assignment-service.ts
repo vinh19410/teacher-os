@@ -1376,7 +1376,7 @@ async function validateAssignmentTargetContext(
 	};
 }
 
-function hasValidPromptOptionBank(prompt: {
+export function hasValidPromptOptionBank(prompt: {
 	id: string;
 	skill: string;
 	type: string;

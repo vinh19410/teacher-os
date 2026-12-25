@@ -315,6 +315,61 @@ describe("QuizTakeView — hybrid MCQ + Writing dual-store runtime (#574)", () =
 		expect(localStorage.getItem("quiz-attempt:att-hyb-1")).toBeNull();
 	});
 
+	it.each(["autosave", "submit"])(
+		"reloads the assignment when the attempt was removed during %s, then shows the removed screen on 404",
+		async (stage) => {
+			isHttpErrorMock.mockReturnValue(true);
+			const missing = Object.assign(new Error("gone"), { status: 404 });
+			if (stage === "autosave") patchAnswerMock.mockRejectedValueOnce(missing);
+			else submitMock.mockRejectedValueOnce(missing);
+			const qc = new QueryClient({
+				defaultOptions: { queries: { retry: false } },
+			});
+			const invalidateSpy = vi.spyOn(qc, "invalidateQueries");
+			const view = (
+				<QueryClientProvider client={qc}>
+					<QuizTakeView
+						source={{ kind: "assignment", id: "ca-hyb-1" }}
+						serverAnswers={{}}
+						serverEssay=""
+					/>
+				</QueryClientProvider>
+			);
+			const { rerender } = render(view);
+			const radios = screen
+				.getByRole("radiogroup", { name: "Câu 1" })
+				.querySelectorAll('input[type="radio"]');
+			fireEvent.click(radios[1] as HTMLElement);
+			if (stage === "submit") {
+				fireEvent.click(screen.getByRole("button", { name: /Nộp bài/i }));
+				const dialog = await screen.findByRole("alertdialog");
+				fireEvent.click(
+					within(dialog).getByRole("button", { name: "Nộp bài" }),
+				);
+			}
+			await waitFor(() =>
+				expect(toastErrorMock).toHaveBeenCalledWith(
+					"Giáo viên vừa thay đổi bài tập này",
+					expect.anything(),
+				),
+			);
+			expect(invalidateSpy).toHaveBeenCalledWith({
+				queryKey: ["quiz-detail", { kind: "assignment", id: "ca-hyb-1" }],
+			});
+
+			// Bài bị gỡ hẳn: lần tải lại trả 404 dù cache còn bản làm cũ.
+			mockQuizIsError = true;
+			mockQuizError = { status: 500 };
+			rerender(<div />);
+			rerender(view);
+			expect(screen.queryByText("Không tìm thấy bài tập")).toBeNull();
+			mockQuizError = missing;
+			rerender(<div />);
+			rerender(view);
+			expect(screen.getByText("Không tìm thấy bài tập")).toBeTruthy();
+		},
+	);
+
 	it("renders due date in header for assignment with due date and dueAt (#587)", () => {
 		mockDetail = {
 			...mockDetail,

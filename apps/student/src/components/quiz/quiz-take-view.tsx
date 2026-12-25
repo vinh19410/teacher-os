@@ -534,6 +534,20 @@ export function QuizTakeView({
 	const storeRef = useRef<QuizAttemptStore | null>(null);
 	const essayStoreRef = useRef<QuizAttemptStore | null>(null);
 
+	/** Giáo viên thu hồi hoặc thay bài khi học viên đang làm: tải lại để hiện
+	 * trạng thái mới thay vì để học viên gõ tiếp vào bản làm đã bị xóa. */
+	const reloadMissingAttempt = () => {
+		if (source.kind !== "assignment") return;
+		void queryClient.invalidateQueries({
+			queryKey: quizDetailQueryKey(source),
+		});
+		toast.error("Giáo viên vừa thay đổi bài tập này", {
+			id: "quiz-attempt-missing",
+			description:
+				"Bản làm này không còn nhận câu trả lời. Hãy xem lại bài được giao rồi làm lại.",
+		});
+	};
+
 	const store = useQuizAttemptStore({
 		attemptId: storeActive ? attemptId : null,
 		serverAnswers: effectiveServerAnswers,
@@ -559,6 +573,7 @@ export function QuizTakeView({
 				"Tổ chức học tập vừa thay đổi — bài làm đã lưu tạm trên trình duyệt, vui lòng tải lại trang.",
 			);
 		},
+		onAttemptMissing: reloadMissingAttempt,
 	});
 	const snapshot = useQuizAttemptSnapshot(store);
 	storeRef.current = store;
@@ -591,6 +606,7 @@ export function QuizTakeView({
 				"Tổ chức học tập vừa thay đổi — bài làm đã lưu tạm trên trình duyệt, vui lòng tải lại trang.",
 			);
 		},
+		onAttemptMissing: reloadMissingAttempt,
 	});
 	const essaySnapshot = useQuizAttemptSnapshot(essayStore);
 	essayStoreRef.current = essayStore;
@@ -717,6 +733,14 @@ export function QuizTakeView({
 						? "Bạn cần tải file bài nói lên trước khi nộp"
 						: "File bài nói vừa thay đổi — hãy thử nộp lại",
 				);
+				return;
+			}
+			if (
+				source.kind === "assignment" &&
+				isHttpError(error) &&
+				error.status === 404
+			) {
+				reloadMissingAttempt();
 				return;
 			}
 			toast.error("Không nộp được bài", {
@@ -887,7 +911,15 @@ export function QuizTakeView({
 		return pendingFallback;
 	}
 
-	if (attempt === null && quizQuery.isError) {
+	// 404 khi tải lại nghĩa là bài đã bị gỡ khỏi học viên: không giữ bản làm cũ
+	// trong cache trên màn hình. Lỗi khác (mất mạng, 5xx) vẫn cho làm tiếp.
+	if (
+		quizQuery.isError &&
+		(attempt === null ||
+			(source.kind === "assignment" &&
+				isHttpError(quizQuery.error) &&
+				quizQuery.error.status === 404))
+	) {
 		return <QuizTakeError error={quizQuery.error} />;
 	}
 

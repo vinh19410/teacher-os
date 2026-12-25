@@ -212,6 +212,20 @@ describe("mapAssignmentPrompts (#202)", () => {
 		});
 	});
 
+	test("replace-assignment-prompt maps to POST /api/assignments/prompts/:id/replace", () => {
+		const payload = { replacementId: "ap-2", confirmedInProgressCount: 1 };
+		expect(
+			kernelCommand({
+				type: "replace-assignment-prompt",
+				promptId: "ap-1",
+				payload,
+			}),
+		).toEqual({
+			path: "/api/assignments/prompts/ap-1/replace",
+			body: payload,
+		});
+	});
+
 	test("mapAssignmentPrompts tính hasAudio từ row.hasAudio hoặc row.audioUrl", () => {
 		const mapped = mapAssignmentPrompts({
 			assignmentPrompts: [
