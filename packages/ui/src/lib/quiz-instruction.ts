@@ -1,6 +1,9 @@
 import { extendedAnswerChoices } from "@teacher-os/api/contracts";
+import { isPositionalSectionBank } from "@teacher-os/api/lib/option-bank";
 import type { QuizPart } from "@teacher-os/api/lib/quiz-parts";
 import { collapseWhitespace } from "@teacher-os/api/rich-text";
+
+export { isPositionalSectionBank };
 
 export const COMPLETION_TYPE_REGEX: Record<string, RegExp> = {
 	summary: /\bsummary\b/i,
@@ -412,24 +415,6 @@ export function isEffectivelyEmptyInstruction(
 ): boolean {
 	if (!input) return true;
 	return toSafePlainText(input).length === 0;
-}
-
-/**
- * True when a letter option bank only enumerates sequential passage sections
- * (`A, B, C...`, `Paragraph A, Paragraph B...`, or `Section A, Section B...`)
- * rather than named options (e.g. places, sub-families, researchers).
- */
-export function isPositionalSectionBank(bank: readonly string[]): boolean {
-	if (bank.length === 0 || bank.length > 20) return false;
-	const alphabet = extendedAnswerChoices("letter");
-	return bank.every((entry, index) => {
-		const normalized = entry
-			.trim()
-			.replace(/^(?:paragraph|section)\s+/i, "")
-			.trim()
-			.toUpperCase();
-		return normalized === (alphabet[index] ?? "").toUpperCase();
-	});
 }
 
 /**

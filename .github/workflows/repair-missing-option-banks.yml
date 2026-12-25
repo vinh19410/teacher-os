@@ -1,0 +1,87 @@
+# Quét và bổ sung ngân hàng lựa chọn (`option_bank`) bị thiếu ở các đề dạng
+# matching trên Cloudflare D1 staging hoặc production.
+#
+# Ràng buộc an toàn (test gate: scripts/ci-workflow.test.mjs):
+# - Chỉ chạy bằng manual workflow_dispatch; mặc định `audit` (read-only).
+# - Ghi lên prod (apply/rollback) bắt buộc gõ đúng "prod" vào confirm_prod.
+# - Serialize với deploy qua cùng concurrency group; không upload artifact.
+# - Repo PUBLIC: log và input ai cũng xem được. Tiêu đề đề bài chỉ in khi bật
+#   show_titles; tiêu đề và danh sách trong banks_json luôn hiện trong log.
+name: Repair Missing Option Banks
+
+on:
+  workflow_dispatch:
+    inputs:
+      stage:
+        description: "Môi trường đích"
+        type: choice
+        options:
+          - staging
+          - prod
+        default: staging
+        required: true
+      mode:
+        description: "audit (chỉ đọc), dry-run (xem trước), apply (ghi) hoặc rollback (hoàn tác)"
+        type: choice
+        options:
+          - audit
+          - dry-run
+          - apply
+          - rollback
+        default: audit
+        required: true
+      show_titles:
+        description: "In tiêu đề đề bài ra log công khai khi audit"
+        type: boolean
+        default: false
+        required: false
+      banks_json:
+        description: 'JSON [{"title","ref","optionBank":[...]}] cho dry-run/apply/rollback'
+        type: string
+        required: false
+        default: ""
+      confirm_prod:
+        description: "Gõ đúng chữ 'prod' khi apply/rollback trên prod"
+        type: string
+        required: false
+        default: ""
+
+concurrency:
+  group: deploy-${{ inputs.stage == 'staging' && 'staging' || 'production' }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  repair:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: ${{ inputs.stage == 'staging' && 'staging' || 'production' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-workspace
+      - name: Audit or repair option banks
+        working-directory: packages/db
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          STAGE: ${{ inputs.stage }}
+          RUN_MODE: ${{ inputs.mode }}
+          SHOW_TITLES: ${{ inputs.show_titles }}
+          OPTION_BANKS_JSON: ${{ inputs.banks_json }}
+          CONFIRM_PROD: ${{ inputs.confirm_prod }}
+        run: |
+          set -euo pipefail
+          args=(--d1 --d1-stage "$STAGE" --mode "$RUN_MODE")
+          if [ "$SHOW_TITLES" = "true" ]; then
+            args+=(--show-titles)
+          fi
+          if [ "$STAGE" = "prod" ] && { [ "$RUN_MODE" = "apply" ] || [ "$RUN_MODE" = "rollback" ]; }; then
+            if [ "$CONFIRM_PROD" != "prod" ]; then
+              echo "::error::Ghi lên prod bắt buộc gõ đúng chữ 'prod' trong confirm_prod."
+              exit 1
+            fi
+            args+=(--allow-prod --confirm-prod "$CONFIRM_PROD")
+          fi
+          pnpm exec tsx scripts/repair-missing-option-banks.ts "${args[@]}"

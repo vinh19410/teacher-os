@@ -2187,3 +2187,55 @@ test("sync-class-sessions-prod.yml triggers only on manual workflow_dispatch, en
 		"sync-class-sessions-prod.yml may only reference the two Cloudflare environment secrets",
 	);
 });
+
+test("repair-missing-option-banks.yml is manual, defaults to a read-only audit, and gates prod writes", () => {
+	const name = "repair-missing-option-banks.yml";
+	const code = stripComments(
+		readFileSync(join(repoRoot, ".github/workflows", name), "utf8"),
+	);
+
+	assert.doesNotMatch(
+		code,
+		/\b(?:push|pull_request|schedule):/,
+		`${name} must never trigger automatically`,
+	);
+	assert.match(code, /\bworkflow_dispatch:/);
+	assertReadOnlyWorkflowPermissions(code, name);
+	assert.match(
+		code,
+		/\n {6}mode:\n(?: {8,}[^\n]*\n)*? {8}default: audit\n/,
+		`${name} mode must default to audit`,
+	);
+	assert.match(
+		code,
+		/\n {6}show_titles:\n(?: {8,}[^\n]*\n)*? {8}default: false\n/,
+		`${name} must hide prompt titles unless requested`,
+	);
+	assert.match(
+		code,
+		/group:\s*deploy-\$\{\{\s*inputs\.stage\s*==\s*'staging'\s*&&\s*'staging'\s*\|\|\s*'production'\s*\}\}/,
+		`${name} must share the deploy concurrency group`,
+	);
+	assert.match(code, /cancel-in-progress:\s*false/);
+	assert.match(
+		code,
+		/environment:\s*\$\{\{\s*inputs\.stage\s*==\s*'staging'\s*&&\s*'staging'\s*\|\|\s*'production'\s*\}\}/,
+		`${name} must use the matching GitHub Environment`,
+	);
+	assert.match(
+		code,
+		/if \[ "\$CONFIRM_PROD" != "prod" \]; then[\s\S]*?exit 1[\s\S]*?--allow-prod --confirm-prod "\$CONFIRM_PROD"/,
+		`${name} must stop unconfirmed prod writes before passing --allow-prod`,
+	);
+	assert.doesNotMatch(
+		code.slice(code.indexOf("run: |")),
+		/\$\{\{/,
+		`${name} must pass inputs through env, never inline in the script`,
+	);
+	assert.doesNotMatch(code, /actions\/upload-artifact/);
+	assert.deepEqual(
+		[...new Set(code.match(/secrets\.[A-Z_]+/g) ?? [])].sort(),
+		["secrets.CLOUDFLARE_ACCOUNT_ID", "secrets.CLOUDFLARE_API_TOKEN"],
+		`${name} may only reference the two Cloudflare environment secrets`,
+	);
+});
