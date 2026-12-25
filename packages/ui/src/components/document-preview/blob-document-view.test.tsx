@@ -277,7 +277,7 @@ describe("BlobDocumentView with a PDF", () => {
 		renderPdf();
 		const alert = await screen.findByRole("alert");
 		expect(alert.textContent).toBe("Không hiển thị được trang 1.");
-		expect(rendered).toContain(2);
+		await waitFor(() => expect(rendered).toContain(2));
 	});
 
 	it("does not open pages that are only scrolled past", async () => {
