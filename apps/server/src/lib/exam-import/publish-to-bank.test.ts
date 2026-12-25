@@ -359,4 +359,92 @@ describe("publishExamImportToBank & mergeReviewedDraft (TOS-26 #472)", () => {
 			status: "draft",
 		});
 	});
+
+	const readingPart = (
+		questions: ExtractedExamDraft["parts"][number]["questions"],
+	): ExtractedExamDraft["parts"][number] => ({
+		passage: "Passage",
+		questions,
+	});
+	const tfngQuestion = {
+		stem: "Early navigators relied on star charts.",
+		opts: ["TRUE", "FALSE", "NOT GIVEN"],
+		answer: "TRUE",
+		type: "tfng",
+		confidence: 0.95,
+		needsReview: false,
+	};
+
+	test("Passage 2 không khớp dạng nào của slot → không gán dạng cần ngân hàng lựa chọn", async () => {
+		const draft = sampleDraft({
+			parts: [readingPart([tfngQuestion]), readingPart([tfngQuestion])],
+		});
+		const job = await seedCompletedJob(draft, "job-p2-tfng");
+		const res = await publishExamImportToBank(db, {
+			job,
+			orgId: "org-1",
+			draft,
+			reviewConfirmed: true,
+		});
+		expect(res).toMatchObject({ ok: true, status: "ready" });
+		const prompts = await db.select().from(assignmentPrompt);
+		const p2 = prompts.find((prompt) => prompt.part === "p2");
+		expect(p2?.type).toBe("summary");
+	});
+
+	test("phần matching thiếu ngân hàng lựa chọn → phần đó và bộ đề ở draft, phần khác vẫn ready", async () => {
+		const draft = sampleDraft({
+			parts: [
+				readingPart([tfngQuestion]),
+				readingPart([
+					{
+						stem: "Paragraph A",
+						opts: null,
+						answer: "ii",
+						type: "headings",
+						confidence: 0.95,
+						needsReview: false,
+					},
+				]),
+			],
+		});
+		const job = await seedCompletedJob(draft, "job-p2-headings");
+		const res = await publishExamImportToBank(db, {
+			job,
+			orgId: "org-1",
+			draft,
+			reviewConfirmed: true,
+		});
+		expect(res).toMatchObject({ ok: true, status: "draft" });
+		const [testRow] = await db.select().from(assignmentTest);
+		expect(testRow?.status).toBe("draft");
+		const prompts = await db.select().from(assignmentPrompt);
+		expect(
+			Object.fromEntries(prompts.map((p) => [p.part, [p.type, p.status]])),
+		).toEqual({ p1: ["tfng", "ready"], p2: ["headings", "draft"] });
+
+		// Giáo viên bổ sung bank rồi đăng lại bản import đã sửa.
+		await db
+			.update(assignmentPrompt)
+			.set({ optionBank: JSON.stringify(["Funding", "Origins"]) })
+			.where(eq(assignmentPrompt.part, "p2"));
+		const [publishedJob] = await db
+			.select()
+			.from(examImportJob)
+			.where(eq(examImportJob.id, job.id));
+		if (!publishedJob) throw new Error("expected published job");
+		const again = await publishExamImportToBank(db, {
+			job: publishedJob,
+			orgId: "org-1",
+			draft: { ...draft, title: "Đã sửa tiêu đề" },
+			reviewConfirmed: true,
+		});
+		expect(again).toMatchObject({ ok: true, status: "ready" });
+		const [p2] = await db
+			.select()
+			.from(assignmentPrompt)
+			.where(eq(assignmentPrompt.part, "p2"));
+		expect(p2?.status).toBe("ready");
+		expect(p2?.optionBank).toBe(JSON.stringify(["Funding", "Origins"]));
+	});
 });

@@ -8,15 +8,21 @@ import {
 	EXAM_IMPORT_LIMITS,
 	type ExtractedExamDraft,
 	extractedExamDraftSchema,
+	isOptionBankable,
+	optionBankKindFor,
 	type ReviewedQuestion,
 } from "@teacher-os/api/contracts";
+import {
+	isCompleteOptionBank,
+	parseStrictOptionBank,
+} from "@teacher-os/api/lib/option-bank";
 import { assignmentPrompt } from "@teacher-os/db/schema/assignment-prompt";
 import {
 	assignmentTest,
 	assignmentTestPart,
 } from "@teacher-os/db/schema/assignment-test";
 import { examImportJob } from "@teacher-os/db/schema/exam-import-job";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import type { Db } from "../../app";
 
@@ -282,7 +288,13 @@ export async function publishExamImportToBank(
 				q.type ? (QUESTION_TYPE_ALIASES[q.type] ?? q.type) : undefined,
 			)
 			.find((t): t is string => Boolean(t && allowedTypes.includes(t)));
-		const promptType = firstValidType ?? allowedTypes[0] ?? "tfng";
+		// Dạng mặc định phải làm được mà không cần ngân hàng lựa chọn, vì bản
+		// import không trích xuất ngân hàng này.
+		const promptType =
+			firstValidType ??
+			allowedTypes.find((type) => !isOptionBankable(skill, type)) ??
+			allowedTypes[0] ??
+			"tfng";
 
 		const mappedQuestions: AssignmentQuestion[] = [];
 		for (const [questionIndex, q] of part.questions.entries()) {
@@ -376,8 +388,50 @@ export async function publishExamImportToBank(
 	const testId =
 		existingTest?.id ??
 		(isFirstPublish ? `test-import-${job.id}` : crypto.randomUUID());
+	const promptIdFor = (slotPart: string) =>
+		`prompt-import-${job.id}-${slotPart}`;
+	// Đăng lại giữ nguyên bank giáo viên đã nhập, nên phải xét bank đang lưu để
+	// không kéo đề đã hoàn chỉnh về bản nháp.
+	const storedBanks = new Map(
+		existingTest
+			? (
+					await db
+						.select({
+							id: assignmentPrompt.id,
+							optionBank: assignmentPrompt.optionBank,
+						})
+						.from(assignmentPrompt)
+						.where(
+							and(
+								eq(assignmentPrompt.orgId, orgId),
+								inArray(
+									assignmentPrompt.id,
+									mappedParts.map((part) => promptIdFor(part.slotPart)),
+								),
+							),
+						)
+				).map((row) => [row.id, row.optionBank])
+			: [],
+	);
+	const missesOptionBank = (part: (typeof mappedParts)[number]) =>
+		optionBankKindFor(
+			skill,
+			part.promptType,
+			part.questions.map((question) => question.type),
+		) !== undefined &&
+		!isCompleteOptionBank({
+			skill,
+			type: part.promptType,
+			questions: part.questions,
+			optionBank:
+				parseStrictOptionBank(
+					storedBanks.get(promptIdFor(part.slotPart)) ?? "[]",
+				) ?? [],
+		});
 	const targetStatus: "ready" | "draft" =
-		skill === "listening" ? "draft" : "ready";
+		skill === "listening" || mappedParts.some(missesOptionBank)
+			? "draft"
+			: "ready";
 	const sourceLabel = `AI import: ${job.fileName}`.slice(0, 200);
 	const timeLimitSeconds =
 		mergedDraft.timeLimitMinutes != null
@@ -398,7 +452,7 @@ export async function publishExamImportToBank(
 	for (const mappedPart of mappedParts) {
 		const promptId =
 			existingTest || isFirstPublish
-				? `prompt-import-${job.id}-${mappedPart.slotPart}`
+				? promptIdFor(mappedPart.slotPart)
 				: crypto.randomUUID();
 		promptIds.push(promptId);
 
@@ -434,7 +488,10 @@ export async function publishExamImportToBank(
 			),
 			optionBank: "[]",
 			note: "",
-			status: targetStatus,
+			status:
+				skill === "listening" || missesOptionBank(mappedPart)
+					? "draft"
+					: "ready",
 		};
 
 		statements.push(

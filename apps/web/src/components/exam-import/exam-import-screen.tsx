@@ -301,7 +301,9 @@ export function ExamImportScreen({
 				await onRefreshKernel?.();
 				setStatusMessage(
 					result.status === "draft"
-						? "Đã lưu bộ đề nháp — cần bổ sung file nghe trước khi giao bài."
+						? draft.skill === "listening"
+							? "Đã lưu bộ đề nháp — cần bổ sung file nghe trước khi giao bài."
+							: "Đã lưu bộ đề nháp — cần bổ sung ngân hàng lựa chọn cho phần matching trước khi giao bài."
 						: "Đã xuất bản vào Ngân hàng đề.",
 				);
 				void navigate({
