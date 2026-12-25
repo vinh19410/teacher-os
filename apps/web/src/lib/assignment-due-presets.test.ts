@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import {
 	defaultDueChoice,
+	defaultDueForSession,
 	dueChoiceForPreset,
 	nextSessionDue,
 } from "./assignment-due-presets";
@@ -25,6 +26,24 @@ describe("assignment due presets (#983)", () => {
 			date: "2026-12-05",
 			time: "21:00",
 		});
+	});
+
+	test("default due for a session is the end of the following day", () => {
+		expect(defaultDueForSession("2026-12-31", "2026-12-25")).toEqual({
+			date: "2027-01-01",
+			time: "23:59",
+			preset: null,
+		});
+		expect(defaultDueForSession("2026-12-25", "2026-12-25").date).toBe(
+			"2026-12-26",
+		);
+	});
+
+	test("default due falls back to today without a session or for a past one", () => {
+		const today = { date: "2026-12-25", time: "23:59", preset: "today" };
+		for (const session of ["", "2026-12-24", "2026-12-10"]) {
+			expect(defaultDueForSession(session, "2026-12-25")).toEqual(today);
+		}
 	});
 
 	test("cuối buổi is the next session end still in the future", () => {
