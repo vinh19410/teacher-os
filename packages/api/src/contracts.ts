@@ -5103,7 +5103,9 @@ export const quizAttemptItemSchema = z
 		verdict: z.enum(QUIZ_VERDICTS),
 		key: z.string(),
 		answer: z.string().nullable(),
-		/** Plain-text từ/cụm từ của câu `classify` — CHỈ phát cho câu classify để giữ `.strict()` ở attempt thường. */
+		/** Câu hỏi dạng plain text lấy từ snapshot. Summary của học viên gửi cho mọi
+		 * dạng câu; payload chấm của giáo viên chỉ gửi cho câu `classify`. Vắng mặt
+		 * khi stem rỗng hoặc server cũ. */
 		stem: z.string().optional(),
 	})
 	.strict();

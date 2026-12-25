@@ -19,6 +19,7 @@ import {
 	resolveSummaryAnswerKeys,
 } from "@teacher-os/api/lib/grade-quiz";
 import { inferQuestionTypes } from "@teacher-os/api/lib/infer-question-types";
+import { quizStemText } from "@teacher-os/api/lib/quiz-stem";
 import { htmlToPlainText } from "@teacher-os/api/rich-text";
 import type { ResolvedExplanationQuestion } from "./quiz-explanation/service";
 
@@ -255,6 +256,8 @@ export function buildQuizReviewItems(input: {
 	effectiveTypes: readonly string[];
 	fallbackType: string;
 	resolveOptionBankForQuestion?: (qIndex: number) => readonly string[];
+	/** Kèm câu hỏi cho câu không phải `classify` (câu classify luôn có). */
+	includeStems?: boolean;
 }): QuizAttemptItem[] {
 	return input.questions.map((question, index) => {
 		const effectiveType = input.effectiveTypes[index] ?? input.fallbackType;
@@ -282,10 +285,12 @@ export function buildQuizReviewItems(input: {
 			};
 		}
 
+		const stem = input.includeStems ? quizStemText(question.stem) : "";
 		return {
 			verdict: input.verdicts[index] ?? "skipped",
 			key: input.summaryKeys[index] ?? question.answer,
 			answer: rawAnswer,
+			...(stem ? { stem } : {}),
 		};
 	});
 }

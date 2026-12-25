@@ -405,6 +405,35 @@ describe("AttemptCompactList — n → đáp án học viên → Đáp án đún
 		}
 	});
 });
+
+describe("AttemptSummaryBody — câu hỏi trong Bảng đáp án", () => {
+	const items: QuizAttemptSummary["items"] = [
+		{ verdict: "wrong", key: "vi", answer: "i", stem: "Paragraph B ____" },
+		{ verdict: "skipped", key: "ii", answer: null, stem: "Paragraph C ____" },
+	];
+
+	it("đề thường: câu hỏi nằm trên đáp án, câu bỏ qua hiện '—'", () => {
+		const html = renderToStaticMarkup(
+			<AttemptSummaryBody summary={{ ...summary, items }} attemptId="att-1" />,
+		);
+		expect(html.match(/data-testid="attempt-item-question"/g)).toHaveLength(2);
+		expect(html).toContain("Paragraph B ____");
+		expect(html).toMatch(/data-verdict="skipped"[\s\S]*?>—</);
+		expect(html).not.toContain("Chưa xếp");
+	});
+
+	it("đề phân loại từ giữ bố cục một hàng và chữ 'Chưa xếp'", () => {
+		const html = renderToStaticMarkup(
+			<AttemptSummaryBody
+				summary={{ ...summary, type: "classify", items }}
+				attemptId="att-1"
+			/>,
+		);
+		expect(html).not.toContain('data-testid="attempt-item-question"');
+		expect(html).toContain("Chưa xếp");
+	});
+});
+
 describe("AttemptSummaryBody — CTA nhãn 'Xem chi tiết bài làm' (#579)", () => {
 	it("CTA chính trên AttemptScoreCard mang nhãn 'Xem chi tiết bài làm'", () => {
 		const html = renderToStaticMarkup(

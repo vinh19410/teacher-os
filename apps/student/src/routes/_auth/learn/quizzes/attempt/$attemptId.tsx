@@ -495,7 +495,10 @@ export function AttemptSummaryBody({
 			<h2 className="mt-6 mb-2 font-extrabold text-foreground tracking-[-0.02em]">
 				Bảng đáp án
 			</h2>
-			<AttemptCompactList items={summary.items} />
+			<AttemptCompactList
+				items={summary.items}
+				stemLayout={summary.type === "classify" ? "inline" : "stacked"}
+			/>
 		</>
 	) : null;
 

@@ -64,6 +64,57 @@ describe("AttemptCompactList", () => {
 		expect(container.textContent).toContain("<script>alert(1)</script>");
 	});
 
+	it("stacked: full question text above the student's answer and the key", () => {
+		const longStem =
+			"According to Victor and Olivia, academics thought that Polynesian migration from the east was impossible due to";
+		const { getAllByRole } = render(
+			<AttemptCompactList
+				stemLayout="stacked"
+				items={[
+					{ verdict: "wrong", key: "vi", answer: "i", stem: longStem },
+					{
+						verdict: "skipped",
+						key: "TRUE",
+						answer: null,
+						stem: "Paragraph C ____",
+					},
+				]}
+			/>,
+		);
+		const rows = getAllByRole("listitem");
+		expect(rows).toHaveLength(2);
+
+		const stem = rows[0]?.querySelector(
+			'[data-testid="attempt-item-question"]',
+		);
+		expect(stem?.textContent).toBe(longStem);
+		expect(stem?.className).toContain("break-words");
+		expect(stem?.className).not.toContain("truncate");
+		const wrong = rows[0]?.querySelector('[data-verdict="wrong"]');
+		expect(wrong?.textContent).toBe("i");
+		expect(rows[0]?.textContent).toContain("Đáp án: vi");
+		if (!stem || !wrong) throw new Error("missing stem or answer");
+		expect(
+			stem.compareDocumentPosition(wrong) & Node.DOCUMENT_POSITION_FOLLOWING,
+		).toBeTruthy();
+
+		expect(rows[1]?.textContent).toContain("Paragraph C ____");
+		expect(
+			rows[1]?.querySelector('[data-verdict="skipped"]')?.textContent,
+		).toBe("—");
+	});
+
+	it("stacked: an item without question text falls back to the one-line row", () => {
+		const { getByRole, queryByTestId } = render(
+			<AttemptCompactList
+				stemLayout="stacked"
+				items={[{ verdict: "correct", key: "TRUE", answer: "TRUE" }]}
+			/>,
+		);
+		expect(queryByTestId("attempt-item-question")).toBeNull();
+		expect(getByRole("listitem").textContent).toContain("Đáp án: TRUE");
+	});
+
 	it("preserves legacy DOM 100% when item.stem is omitted", () => {
 		const { getAllByRole } = render(
 			<AttemptCompactList
