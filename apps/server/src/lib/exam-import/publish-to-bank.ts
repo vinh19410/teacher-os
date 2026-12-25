@@ -28,6 +28,7 @@ import { examImportJob } from "@teacher-os/db/schema/exam-import-job";
 import { and, eq, inArray } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import type { Db } from "../../app";
+import { parseQuestions } from "../../routes/snapshot";
 
 /**
  * Tính cờ `needsReview` cho một câu hỏi theo ngưỡng độ tin cậy và tính đầy đủ
@@ -180,28 +181,13 @@ function isListLabel(kind: "roman" | "letter", answer: string): boolean {
 	return extendedAnswerChoices(kind).includes(normalized);
 }
 
-type DraftPart = ExtractedExamDraft["parts"][number];
-
 function recognisedType(
-	question: DraftPart["questions"][number],
+	question: ExtractedExamDraft["parts"][number]["questions"][number],
 	allowedTypes: readonly string[],
 ): string | undefined {
 	const raw = question.type?.trim();
 	const type = raw ? (QUESTION_TYPE_ALIASES[raw] ?? raw) : undefined;
 	return type && allowedTypes.includes(type) ? type : undefined;
-}
-
-function firstRecognisedType(
-	part: DraftPart | undefined,
-	allowedTypes: readonly string[],
-): string | undefined {
-	return part?.questions
-		.map((question) => recognisedType(question, allowedTypes))
-		.find((type) => type !== undefined);
-}
-
-function trimmedAnswers(part: DraftPart | undefined): string[] {
-	return part?.questions.map((q) => (q.answer ?? "").trim()) ?? [];
 }
 
 /**
@@ -306,6 +292,7 @@ export async function publishExamImportToBank(
 							type: assignmentPrompt.type,
 							optionBank: assignmentPrompt.optionBank,
 							status: assignmentPrompt.status,
+							questions: assignmentPrompt.questions,
 						})
 						.from(assignmentPrompt)
 						.where(
@@ -353,25 +340,25 @@ export async function publishExamImportToBank(
 			};
 		}
 		const allowedTypes = ASSIGNMENT_PART_TYPES[skill]?.types[slot.part] ?? [];
-		const importedType = firstRecognisedType(part, allowedTypes);
-		const previousPart = existingDraft?.parts[partIndex];
-		const answers = trimmedAnswers(part);
+		const importedType = part.questions
+			.map((question) => recognisedType(question, allowedTypes))
+			.find((type) => type !== undefined);
+		const answers = part.questions.map((q) => (q.answer ?? "").trim());
 		const stored = storedPrompts.get(promptIdFor(slot.part));
-		// Bản import không đổi dạng mà đề đang lưu dạng khác nghĩa là giáo viên đã
-		// đổi trong app. Đề cũ bị gán nhầm dạng cần bank thì không giữ.
+		// Bản import không rõ dạng thì giữ dạng giáo viên đã chọn trong app, trừ
+		// đề cũ bị gán nhầm dạng cần bank.
 		const keepsStoredType =
+			importedType === undefined &&
 			stored !== undefined &&
 			allowedTypes.includes(stored.type) &&
-			(importedType !== undefined
-				? importedType === firstRecognisedType(previousPart, allowedTypes)
-				: !isOptionBankable(skill, stored.type) ||
-					parseStrictOptionBank(stored.optionBank)?.length !== 0 ||
-					fitsAnswerLabels(stored.type, answers));
+			(!isOptionBankable(skill, stored.type) ||
+				parseStrictOptionBank(stored.optionBank)?.length !== 0 ||
+				fitsAnswerLabels(stored.type, answers));
 		// Dạng mặc định phải làm được mà không cần ngân hàng lựa chọn, vì bản
 		// import không trích xuất ngân hàng này.
 		const promptType =
-			(keepsStoredType ? stored.type : undefined) ??
 			importedType ??
+			(keepsStoredType ? stored.type : undefined) ??
 			(answers.length > 0 &&
 			answers.every((answer) => isListLabel("roman", answer))
 				? allowedTypes.find((type) => type === "headings")
@@ -385,7 +372,10 @@ export async function publishExamImportToBank(
 			keepsStoredType &&
 			stored.status === "ready" &&
 			answerKindByType[stored.type] === undefined &&
-			JSON.stringify(answers) === JSON.stringify(trimmedAnswers(previousPart));
+			JSON.stringify(answers) ===
+				JSON.stringify(
+					parseQuestions(stored.questions, stored.id).map((q) => q.answer),
+				);
 		// Nhãn trỏ tới một danh sách mà bản import không trích xuất được.
 		const unlistedLabels =
 			!approvedAsFreeText &&
@@ -448,11 +438,7 @@ export async function publishExamImportToBank(
 				opts: rawOpts,
 				answer: finalAnswer,
 				alts,
-				// Câu mang dạng cũ của bản import thì theo dạng giáo viên đã đổi.
-				type:
-					normalizedType === importedType && promptType !== importedType
-						? null
-						: normalizedType,
+				type: normalizedType,
 				...(q.explanation !== undefined &&
 				q.explanation !== null &&
 				q.explanation.trim().length > 0

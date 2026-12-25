@@ -456,43 +456,31 @@ describe("publishExamImportToBank & mergeReviewedDraft (TOS-26 #472)", () => {
 		},
 	);
 
-	test.each([
-		["không nhận diện được", "matching_headings"],
-		["nhận diện được", "info"],
-	])(
-		"đăng lại giữ dạng đề và bank giáo viên đã chỉnh, dạng import %s",
-		async (_name, type) => {
-			const draft = sampleDraft({
-				parts: [
-					readingPart([tfngQuestion]),
-					readingPart([bareQuestion("B", type), bareQuestion("A", type)]),
-				],
-			});
-			await publish(draft, "job-keep-type");
-			const optionBank = JSON.stringify(["the sea", "the hills"]);
-			await db
-				.update(assignmentPrompt)
-				.set({ type: "sentend", optionBank, status: "ready" })
-				.where(eq(assignmentPrompt.part, "p2"));
+	test("bản import không rõ dạng: đăng lại giữ dạng đề và bank giáo viên đã chỉnh", async () => {
+		const draft = sampleDraft({
+			parts: [
+				readingPart([tfngQuestion]),
+				readingPart([bareQuestion("B"), bareQuestion("A")]),
+			],
+		});
+		await publish(draft, "job-keep-type");
+		const optionBank = JSON.stringify(["the sea", "the hills"]);
+		await db
+			.update(assignmentPrompt)
+			.set({ type: "sentend", optionBank, status: "ready" })
+			.where(eq(assignmentPrompt.part, "p2"));
 
-			const again = await publish(
-				{ ...draft, title: "Đã sửa tiêu đề" },
-				"job-keep-type",
-			);
-			expect(again).toMatchObject({ ok: true, status: "ready" });
-			const p2 = await promptOf("p2");
-			expect(p2).toMatchObject({
-				type: "sentend",
-				optionBank,
-				status: "ready",
-			});
-			expect(
-				JSON.parse(p2?.questions ?? "[]").map(
-					(question: { type: string | null }) => question.type,
-				),
-			).toEqual([null, null]);
-		},
-	);
+		const again = await publish(
+			{ ...draft, title: "Đã sửa tiêu đề" },
+			"job-keep-type",
+		);
+		expect(again).toMatchObject({ ok: true, status: "ready" });
+		expect(await promptOf("p2")).toMatchObject({
+			type: "sentend",
+			optionBank,
+			status: "ready",
+		});
+	});
 
 	test("đổi dạng ngay trong bản import thì dùng dạng mới", async () => {
 		const withType = (type: string) =>
@@ -523,6 +511,27 @@ describe("publishExamImportToBank & mergeReviewedDraft (TOS-26 #472)", () => {
 		expect(await publish(withAnswer("Bản 3", "C"), "job-sent")).toMatchObject({
 			status: "draft",
 		});
+	});
+
+	test("sửa đáp án thành nhãn rồi lưu nháp trước khi đăng lại vẫn vào draft", async () => {
+		const withAnswers = (title: string, answers: string[]) =>
+			sampleDraft({
+				title,
+				parts: [
+					readingPart([tfngQuestion]),
+					readingPart(answers.map((answer) => bareQuestion(answer))),
+				],
+			});
+		expect(
+			await publish(withAnswers("Bản 1", ["water", "stone"]), "job-saved"),
+		).toMatchObject({ status: "ready" });
+		await db
+			.update(examImportJob)
+			.set({ draftJson: JSON.stringify(withAnswers("Bản 1", ["ii", "i"])) })
+			.where(eq(examImportJob.id, "job-saved"));
+		expect(
+			await publish(withAnswers("Bản 2", ["ii", "i"]), "job-saved"),
+		).toMatchObject({ status: "draft" });
 	});
 
 	test("phần matching thiếu ngân hàng lựa chọn → phần đó và bộ đề ở draft, phần khác vẫn ready", async () => {
