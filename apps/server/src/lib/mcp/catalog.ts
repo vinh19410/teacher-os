@@ -4,12 +4,15 @@ import {
 	ASSIGNMENT_IMAGE_BASED_TYPES,
 	ASSIGNMENT_OPTION_BANK_MAX,
 	ASSIGNMENT_OPTION_BANK_TYPES,
+	ASSIGNMENT_OTHER_LABEL,
+	ASSIGNMENT_OTHER_TYPE,
 	ASSIGNMENT_PART_TYPES,
 	ASSIGNMENT_SKILLS,
 	ASSIGNMENT_TEST_PRESETS,
 	ASSIGNMENT_WORD_BANK_MAX,
 	type AssignmentSkill,
 	answerKindByType,
+	isOtherPart,
 	PRACTICE_SKILLS,
 	QUIZ_TYPE_DISPLAY,
 } from "@teacher-os/api/contracts";
@@ -66,11 +69,23 @@ function buildSkillCatalog(skill: AssignmentSkill): McpSkillCatalog {
 	const optionBankTypes = new Set(ASSIGNMENT_OPTION_BANK_TYPES[skill] ?? []);
 	const imageBasedTypes = new Set(ASSIGNMENT_IMAGE_BASED_TYPES[skill] ?? []);
 
+	const supportsQuestions =
+		skill === "reading" ||
+		skill === "listening" ||
+		skill === "grammar" ||
+		skill === "vocabulary";
+
+	const otherTypeInstruction = supportsQuestions
+		? "Free-text answers only: do not send opts. Use an MCQ or matching type for choice questions, and put task instructions in intro."
+		: "Use when no listed type fits: put the full task in prompt and do not send questions.";
+
 	const parts: McpCatalogPartInfo[] = config.parts.map((part) => {
 		const typeIds = config.types[part] ?? [];
 		return {
 			part,
-			label: labelByPart.get(part) ?? part,
+			label:
+				labelByPart.get(part) ??
+				(isOtherPart(part) ? ASSIGNMENT_OTHER_LABEL : part),
 			types: typeIds.map((typeId) => {
 				const kind = answerKindByType[typeId] ?? null;
 				const display = QUIZ_TYPE_DISPLAY[typeId] ?? {
@@ -80,7 +95,12 @@ function buildSkillCatalog(skill: AssignmentSkill): McpSkillCatalog {
 				return {
 					id: typeId,
 					label: display.label,
-					instruction: display.instruction,
+					instruction:
+						typeId === ASSIGNMENT_OTHER_TYPE
+							? otherTypeInstruction
+							: isOtherPart(part) && imageBasedTypes.has(typeId)
+								? `${display.instruction} In this part, use it only as the prompt type, not as the type of a single question.`
+								: display.instruction,
 					answerKind: kind,
 					answerChoices: kind ? ASSIGNMENT_ANSWER_CHOICES[kind] : null,
 					requiresOptionBank: optionBankTypes.has(typeId),
@@ -90,12 +110,6 @@ function buildSkillCatalog(skill: AssignmentSkill): McpSkillCatalog {
 			}),
 		};
 	});
-
-	const supportsQuestions =
-		skill === "reading" ||
-		skill === "listening" ||
-		skill === "grammar" ||
-		skill === "vocabulary";
 
 	return {
 		skill,

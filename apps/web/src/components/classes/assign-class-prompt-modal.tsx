@@ -2,6 +2,7 @@ import { Link } from "@tanstack/react-router";
 import {
 	CLASS_ASSIGNMENT_BULK_MAX_PROMPTS,
 	classTypeUsesBand,
+	writingPartLabel,
 } from "@teacher-os/api/contracts";
 import { parseSchedule } from "@teacher-os/api/format-schedule";
 import {
@@ -1728,8 +1729,7 @@ function SelectedPromptPreviewContent({
 			{prompt.writing != null && (
 				<div className="mt-3 border-border border-t pt-2.5 text-sm">
 					<p className="font-medium text-foreground text-xs">
-						Phần 2 · Writing (
-						{prompt.writing.part === "task1" ? "Task 1" : "Task 2"})
+						Phần 2 · Writing ({writingPartLabel(prompt.writing.part)})
 					</p>
 					{!isEmptyRichText(prompt.writing.prompt) && (
 						<RichTextBody

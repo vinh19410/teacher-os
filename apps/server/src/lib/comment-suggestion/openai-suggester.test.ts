@@ -191,6 +191,40 @@ describe("openai comment suggester (#1180)", () => {
 		expect(capturedUserContent).toContain("AI không nghe audio trực tiếp");
 	});
 
+	test("phần Khác không gửi id nội bộ; phần chuẩn giữ nguyên", async () => {
+		const contents: string[] = [];
+		const suggester = createOpenAiCommentSuggester({
+			apiKey: "sk-test",
+			fetch: vi.fn(async (_input, init) => {
+				const body = JSON.parse(String(init?.body ?? "{}")) as {
+					input: Array<{ content: string }>;
+				};
+				contents.push(body.input[1]?.content ?? "");
+				return Response.json({
+					status: "completed",
+					output: [
+						{
+							content: [
+								{
+									type: "output_text",
+									text: JSON.stringify({ comment: "Tốt." }),
+								},
+							],
+						},
+					],
+				});
+			}) as typeof fetch,
+		});
+		await suggester.suggest(sampleGradingContext());
+		await suggester.suggest({
+			...sampleGradingContext(),
+			part: "speaking_other",
+		});
+		expect(contents[0]).toContain("Phần: part2");
+		expect(contents[1]).toContain("Kỹ năng: Speaking");
+		expect(contents[1]).not.toContain("speaking_other");
+	});
+
 	test("speaking grading context có transcript nạp Speaking transcript + grammar + idea và bỏ câu fallback không nghe audio", async () => {
 		let capturedUserContent = "";
 		const fakeFetch: typeof fetch = vi.fn(async (_input, init) => {

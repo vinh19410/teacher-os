@@ -581,37 +581,43 @@ describe("QuizTakeView — hybrid MCQ + Writing dual-store runtime (#574)", () =
 		expect(container.textContent).not.toContain("Band");
 	});
 
-	it("hides band on start gate for speaking assignment", () => {
-		mockDetail = {
-			...mockDetail,
-			skill: "speaking",
-			part: "part2",
-			type: "cue",
-			band: "7.5",
-			questions: [],
-			writing: undefined,
-			attempt: null,
-		};
-		const qc = new QueryClient({
-			defaultOptions: { queries: { retry: false } },
-		});
-		const { container } = render(
-			<QueryClientProvider client={qc}>
-				<QuizTakeView
-					source={{ kind: "assignment", id: "ca-s-1" }}
-					serverAnswers={{}}
-					serverEssay=""
-				/>
-			</QueryClientProvider>,
-		);
-		expect(
-			screen.getByText(
-				"Bài nói · Part 2 · nộp tối đa 10 file âm thanh (≤ 50 MB/file) hoặc video (≤ 200 MB/file)",
-				{ exact: true },
-			),
-		).toBeTruthy();
-		expect(container.textContent).not.toContain("Band");
-	});
+	it.each([
+		["part2", "cue", "Part 2"],
+		["speaking_other", "other", "Khác"],
+	])(
+		"start gate for speaking %s hides band and shows the part label",
+		(part, type, label) => {
+			mockDetail = {
+				...mockDetail,
+				skill: "speaking",
+				part,
+				type,
+				band: "7.5",
+				questions: [],
+				writing: undefined,
+				attempt: null,
+			};
+			const qc = new QueryClient({
+				defaultOptions: { queries: { retry: false } },
+			});
+			const { container } = render(
+				<QueryClientProvider client={qc}>
+					<QuizTakeView
+						source={{ kind: "assignment", id: "ca-s-1" }}
+						serverAnswers={{}}
+						serverEssay=""
+					/>
+				</QueryClientProvider>,
+			);
+			expect(
+				screen.getByText(
+					`Bài nói · ${label} · nộp tối đa 10 file âm thanh (≤ 50 MB/file) hoặc video (≤ 200 MB/file)`,
+					{ exact: true },
+				),
+			).toBeTruthy();
+			expect(container.textContent).not.toContain("Band");
+		},
+	);
 
 	it("keeps quiz summary redirect and error home links under /student subpath", () => {
 		expect(attemptSummaryHref("att-1")).toBe(

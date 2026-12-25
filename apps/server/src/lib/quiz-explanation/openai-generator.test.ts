@@ -97,6 +97,38 @@ describe("createQuizExplanationGenerator gate", () => {
 });
 
 describe("OpenAI quiz explanation generator", () => {
+	test("phần và dạng Khác không gửi id nội bộ; phần và dạng chuẩn giữ nguyên", async () => {
+		const { calls, fetchImpl } = recordingFetch(() =>
+			Response.json({ id: "resp_abc", status: "queued" }),
+		);
+		const generator = createOpenAiQuizExplanationGenerator({
+			apiKey: "sk-secret",
+			fetch: fetchImpl,
+		});
+		await generator.start(samplePart());
+		await generator.start(
+			samplePart({
+				part: "reading_other",
+				type: "other",
+				questions: samplePart().questions.map((question) => ({
+					...question,
+					type: "other",
+				})),
+			}),
+		);
+		const [standard, other] = calls.map((call) => {
+			const body = JSON.parse(String(call.init.body)) as {
+				input: Array<{ content: string }>;
+			};
+			return body.input.map((message) => message.content).join("\n");
+		});
+		expect(standard).toContain("Phần: p1 · Dạng chính: mcq");
+		expect(standard).toContain("dạng: mcq");
+		expect(other).not.toContain("reading_other");
+		expect(other).not.toContain("Dạng chính:");
+		expect(other).not.toContain("dạng: other");
+	});
+
 	test("start gửi Responses API background mode với strict json_schema và model mặc định gpt-6-luna", async () => {
 		const { calls, fetchImpl } = recordingFetch(() =>
 			Response.json({ id: "resp_abc", status: "queued" }),

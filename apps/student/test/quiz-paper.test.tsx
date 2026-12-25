@@ -991,6 +991,33 @@ describe("QuizPaper — hybrid auto skill + Writing section (#574)", () => {
 		expect(html).not.toContain('aria-readonly="true"');
 	});
 
+	it("phần Writing dạng Khác hiện nhãn Khác, không áp số từ tối thiểu", () => {
+		const html = renderToStaticMarkup(
+			<QuizPaper
+				detail={paperFields({
+					skill: "grammar",
+					type: "mcq",
+					intro: "",
+					passage: "",
+				})}
+				parts={buildQuizParts(questions, "mcq")}
+				answers={{}}
+				onAnswer={() => undefined}
+				currentQuestion={null}
+				writingSection={{
+					part: "writing_other",
+					type: "other",
+					prompt: "<p>Write a short email.</p>",
+				}}
+				essay=""
+				onEssayChange={() => undefined}
+			/>,
+		);
+		expect(html).toContain("Phần 2 · Writing (Khác)");
+		expect(html).not.toContain("Tối thiểu");
+		expect(html).not.toContain("writing_other");
+	});
+
 	it("locks QuizEssayInput with readOnly in review mode while keeping question 1 verdict", () => {
 		const review: Record<number, QuizReviewInfo> = {
 			0: {

@@ -1194,6 +1194,98 @@ describe("updateAssignmentPrompt — optionBank guards", () => {
 		});
 	});
 
+	test("đề phần và dạng Khác: tạo, sửa và chuyển sẵn sàng giao được, nhưng câu dạng Khác không nhận lựa chọn", async () => {
+		const db = await setupDb();
+		const question = { stem: "Fix it.", opts: null, answer: "goes", alts: "" };
+		await db.insert(schema.assignmentPrompt).values({
+			id: "pr-other",
+			orgId: "org-ob",
+			task: "task2",
+			genre: "other",
+			skill: "reading",
+			part: "reading_other",
+			type: "other",
+			title: "Dạng khác",
+			prompt: "",
+			passage: "<p>Passage</p>",
+			questions: JSON.stringify([question]),
+			optionBank: "[]",
+			status: "draft",
+		});
+
+		expect(
+			await updateAssignmentPrompt(db, "org-ob", "pr-other", {
+				questions: [{ ...question, opts: ["goes", "went"] }],
+			}),
+		).toMatchObject({ ok: false, status: 400, question: 0 });
+		expect(
+			await updateAssignmentPrompt(db, "org-ob", "pr-other", {
+				title: "Dạng khác đã sửa",
+				questions: [question, { ...question, type: "ynng", answer: "YES" }],
+				status: "ready",
+			}),
+		).toMatchObject({ ok: true });
+	});
+
+	test("đổi riêng dạng sang Khác bị từ chối khi câu đã lưu còn lựa chọn; phần Khác không nhận câu lẻ dạng ảnh", async () => {
+		const db = await setupDb();
+		const base = {
+			orgId: "org-ob",
+			task: "task2",
+			genre: "",
+			skill: "reading",
+			title: "Đề nháp",
+			prompt: "",
+			passage: "<p>Passage</p>",
+			optionBank: "[]",
+			status: "draft",
+		};
+		const text = { stem: "Label 1", opts: null, answer: "x", alts: "" };
+		await db.insert(schema.assignmentPrompt).values([
+			{
+				...base,
+				id: "pr-mcq-draft",
+				part: "p3",
+				type: "mcq",
+				questions: JSON.stringify([
+					{ ...text, opts: ["a", "b", "c", "d"], answer: "A" },
+				]),
+			},
+			{
+				...base,
+				id: "pr-other-draft",
+				part: "reading_other",
+				type: "other",
+				questions: JSON.stringify([text]),
+			},
+		]);
+
+		expect(
+			await updateAssignmentPrompt(db, "org-ob", "pr-mcq-draft", {
+				type: "other",
+			}),
+		).toMatchObject({
+			ok: false,
+			status: 400,
+			error: "type 'other' is free-text and cannot have options",
+		});
+		expect(
+			await updateAssignmentPrompt(db, "org-ob", "pr-mcq-draft", {
+				type: "other",
+				questions: [text],
+			}),
+		).toMatchObject({ ok: true });
+		expect(
+			await updateAssignmentPrompt(db, "org-ob", "pr-other-draft", {
+				questions: [{ ...text, type: "diagram" }],
+			}),
+		).toMatchObject({
+			ok: false,
+			status: 400,
+			error: "image-based questions require an image-based prompt type",
+		});
+	});
+
 	test("allows metadata-only updates and ready -> draft demotion on legacy broken ready prompts, and skips library clones", async () => {
 		const db = await setupDb();
 		await db.insert(schema.assignmentPrompt).values([
