@@ -41,6 +41,7 @@ import { and, asc, count, desc, eq, inArray, type SQL, sql } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { type Context, Hono } from "hono";
 import type { Db } from "../app";
+import { isConstraintError } from "../lib/assignments/class-assignment-service";
 import {
 	type AttemptMediaRow,
 	loadAttemptMediaList,
@@ -925,6 +926,15 @@ export function studentPracticeRoutes(deps: PracticeRouteDeps) {
 			testId,
 		);
 		const mergedQuestions = buildMergedQuestions(loaded.parts, testId);
+		// Giáo viên có thể đổi part giữa lúc đọc và lúc ghi: chỉ tạo lượt làm khi
+		// bộ đề vẫn đúng các part vừa chụp, nếu không câu hỏi sẽ lệch bài đọc.
+		const partsUnchanged = sql`(SELECT count(*) FROM ${assignmentTestPart} WHERE ${assignmentTestPart.testId} = ${testId}) = ${loaded.parts.length} AND (SELECT count(*) FROM ${assignmentTestPart} WHERE ${assignmentTestPart.testId} = ${testId} AND (${sql.join(
+			loaded.parts.map(
+				(row) =>
+					sql`(${assignmentTestPart.part} = ${row.part} AND ${assignmentTestPart.promptId} = ${row.prompt.id})`,
+			),
+			sql` OR `,
+		)})) = ${loaded.parts.length}`;
 		try {
 			await db.insert(quizAttempt).values({
 				id: attemptId,
@@ -932,7 +942,7 @@ export function studentPracticeRoutes(deps: PracticeRouteDeps) {
 				assignmentId: null,
 				studentId: s.id,
 				testId,
-				mode: "practice",
+				mode: sql<string>`CASE WHEN ${partsUnchanged} THEN 'practice' ELSE NULL END`,
 				questionsSnapshot: JSON.stringify(mergedQuestions),
 				totalQuestions: isAutoGradableSkill(loaded.test.skill)
 					? mergedQuestions.length
@@ -959,6 +969,9 @@ export function studentPracticeRoutes(deps: PracticeRouteDeps) {
 				const resumed: StartPracticeResponse =
 					startPracticeResponseSchema.parse({ attemptId: raced.id });
 				return c.json(resumed, 200);
+			}
+			if (isConstraintError(err)) {
+				return c.json({ error: "test parts changed" }, 409);
 			}
 			throw err;
 		}

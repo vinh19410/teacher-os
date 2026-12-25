@@ -1,5 +1,6 @@
 import type {
 	AssignmentPromptCreate,
+	AssignmentPromptReplace,
 	AssignmentPromptUpdate,
 	AssignmentTestCreate,
 	AssignmentTestPartsSet,
@@ -387,6 +388,12 @@ export type KernelAction =
 			payload: AssignmentPromptUpdate;
 	  }
 	| { type: "delete-assignment-prompt"; promptId: string }
+	| {
+			/** Thay bản nháp đang được dùng bằng bài khác rồi xóa bản nháp. */
+			type: "replace-assignment-prompt";
+			promptId: string;
+			payload: AssignmentPromptReplace;
+	  }
 	| {
 			/** Tạo nhóm bộ từ vựng ở cấp org. */
 			type: "create-vocab-group";

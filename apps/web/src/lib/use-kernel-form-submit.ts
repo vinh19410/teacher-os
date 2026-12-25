@@ -29,6 +29,14 @@ function lockFailureMessage(error: unknown): string {
 			return "Chỉ có thể xóa bản nháp. Đề đã sẵn sàng không xóa được — dữ liệu đã được tải lại.";
 		case ASSIGNMENT_PROMPT_ERROR_CODES.DELETE_REFERENCED:
 			return "Bản nháp đang được dùng trong lớp học, bộ đề thi hoặc Self Study Plan nên không thể xóa. Dữ liệu đã được tải lại.";
+		case ASSIGNMENT_PROMPT_ERROR_CODES.REPLACEMENT_INVALID:
+			return "Bài thay thế không còn dùng được ở những nơi này. Hãy chọn bài khác.";
+		case ASSIGNMENT_PROMPT_ERROR_CODES.REPLACEMENT_LOCKED:
+			return "Mọi nơi đang dùng bản nháp đều đã có bài làm của học viên nên không thay được. Dữ liệu đã được tải lại.";
+		case ASSIGNMENT_PROMPT_ERROR_CODES.REPLACEMENT_CONFLICT:
+			return "Bài thay thế đã có sẵn trong cùng ngày của một Self Study Plan. Hãy chọn bài khác.";
+		case ASSIGNMENT_PROMPT_ERROR_CODES.REPLACEMENT_IN_PROGRESS:
+			return "Vừa có thêm học viên bắt đầu làm bài. Hãy xem lại số bản làm dở rồi xác nhận lần nữa.";
 		case ASSIGNMENT_PROMPT_ERROR_CODES.INVALID_AUDIO_FILE:
 			return "File nghe không hợp lệ hoặc chưa được tải lên thành công. Vui lòng chọn và tải lại file nghe.";
 		case ASSIGNMENT_PROMPT_ERROR_CODES.AUDIO_STORAGE_UNAVAILABLE:
@@ -122,6 +130,10 @@ export function useKernelFormSubmit(): KernelFormSubmitState {
 						httpErr?.code === RECORDING_ERROR_CODES.LOCKED ||
 						httpErr?.code === ASSIGNMENT_PROMPT_ERROR_CODES.DELETE_NOT_DRAFT ||
 						httpErr?.code === ASSIGNMENT_PROMPT_ERROR_CODES.DELETE_REFERENCED ||
+						httpErr?.code ===
+							ASSIGNMENT_PROMPT_ERROR_CODES.REPLACEMENT_INVALID ||
+						httpErr?.code ===
+							ASSIGNMENT_PROMPT_ERROR_CODES.REPLACEMENT_LOCKED ||
 						httpErr?.code === CLASS_ASSIGNMENT_ERROR_CODES.HAS_SUBMISSIONS ||
 						httpErr?.code === CLASS_ASSIGNMENT_ERROR_CODES.NOT_FOUND ||
 						httpErr?.code ===

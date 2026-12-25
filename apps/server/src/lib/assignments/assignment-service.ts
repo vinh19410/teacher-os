@@ -165,7 +165,7 @@ async function mediaObjectExists(
 	return true;
 }
 
-function scheduleUnreferencedAudioCleanup(
+export function scheduleUnreferencedAudioCleanup(
 	db: Db,
 	oldAudioKey: string | null | undefined,
 	deps?: AssignmentPromptMediaDeps,
@@ -1540,6 +1540,23 @@ export async function updateAssignmentPrompt(
 	return { ok: true, data: { id: promptId } };
 }
 
+/** Điều kiện xóa một bản nháp của trung tâm: không còn nơi nào tham chiếu. */
+export function unreferencedDraftPromptFilter(
+	orgId: string,
+	promptId: string,
+): SQL | undefined {
+	return and(
+		eq(assignmentPrompt.id, promptId),
+		eq(assignmentPrompt.orgId, orgId),
+		isNull(assignmentPrompt.libraryRef),
+		notLike(assignmentPrompt.id, "demo-prompt:%"),
+		eq(assignmentPrompt.status, "draft"),
+		sql`NOT EXISTS (SELECT 1 FROM ${classAssignment} WHERE ${classAssignment.promptId} = ${assignmentPrompt.id})`,
+		sql`NOT EXISTS (SELECT 1 FROM ${assignmentTestPart} WHERE ${assignmentTestPart.promptId} = ${assignmentPrompt.id})`,
+		sql`NOT EXISTS (SELECT 1 FROM ${studyPackItem} WHERE ${studyPackItem.sourceKind} = 'org_prompt' AND ${studyPackItem.sourceId} = ${assignmentPrompt.id})`,
+	);
+}
+
 /**
  * Atomic draft-only deletion for assignment prompts: guards org scope,
  * non-library/non-demo rows, `status === "draft"`, and zero references in
@@ -1555,18 +1572,7 @@ export async function deleteAssignmentPrompt(
 ): Promise<AssignmentServiceResult<CreatedResponse>> {
 	const deleted = await db
 		.delete(assignmentPrompt)
-		.where(
-			and(
-				eq(assignmentPrompt.id, promptId),
-				eq(assignmentPrompt.orgId, orgId),
-				isNull(assignmentPrompt.libraryRef),
-				notLike(assignmentPrompt.id, "demo-prompt:%"),
-				eq(assignmentPrompt.status, "draft"),
-				sql`NOT EXISTS (SELECT 1 FROM ${classAssignment} WHERE ${classAssignment.promptId} = ${assignmentPrompt.id})`,
-				sql`NOT EXISTS (SELECT 1 FROM ${assignmentTestPart} WHERE ${assignmentTestPart.promptId} = ${assignmentPrompt.id})`,
-				sql`NOT EXISTS (SELECT 1 FROM ${studyPackItem} WHERE ${studyPackItem.sourceKind} = 'org_prompt' AND ${studyPackItem.sourceId} = ${assignmentPrompt.id})`,
-			),
-		)
+		.where(unreferencedDraftPromptFilter(orgId, promptId))
 		.returning({
 			id: assignmentPrompt.id,
 			audioKey: assignmentPrompt.audioKey,
