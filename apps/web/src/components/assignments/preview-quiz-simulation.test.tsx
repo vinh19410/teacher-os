@@ -212,6 +212,37 @@ describe("PreviewQuizSimulation — composed state", () => {
 		).toBe("");
 	});
 
+	it("bảng đáp án hiện câu hỏi như màn kết quả của học viên", () => {
+		openSimHarness(simOf(noteDraft(), "fixture-note"));
+		fireEvent.click(screen.getByRole("button", { name: /Nộp bài/ }));
+		expect(
+			screen
+				.getAllByTestId("attempt-item-question")
+				.map((node) => node.textContent),
+		).toEqual(["The tower is made of ____.", "It stands in the city of ____."]);
+	});
+
+	it("đề trộn phân loại từ với dạng khác: mọi câu hiện câu hỏi trên đáp án", () => {
+		const mixed: PreviewDraft = {
+			...mcqDraft(),
+			optionBank: ["/eɪ/", "/ɒ/"],
+			items: [
+				...(mcqDraft().items ?? []),
+				{ stem: "say", opts: null, answer: "A", alts: "", type: "classify" },
+			],
+		};
+		openSimHarness(simOf(mixed, "fixture-mixed-classify"));
+		fireEvent.click(screen.getByRole("button", { name: /Nộp bài/ }));
+		expect(
+			screen
+				.getAllByTestId("attempt-item-question")
+				.map((node) => node.textContent),
+		).toEqual(["Where is the Eiffel Tower?", "say"]);
+		expect(
+			screen.getByTestId("attempt-compact-list").textContent,
+		).not.toContain("Chưa xếp");
+	});
+
 	it("đổi tab không mất bài làm (state lift ở route level)", () => {
 		openSimHarness(simOf(noteDraft(), "fixture-note"));
 		fireEvent.change(screen.getByLabelText("Điền đáp án câu 1"), {

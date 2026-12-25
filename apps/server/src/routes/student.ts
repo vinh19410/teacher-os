@@ -4562,6 +4562,7 @@ export function studentRoutes(deps: StudentRouteDeps) {
 				effectiveTypes,
 				fallbackType: detailPromptType,
 				resolveOptionBankForQuestion,
+				includeStems: true,
 			}),
 			// Bài Writing lộ kèm số từ ở summary (#304); đề khác luôn null.
 			essay: essayView ? essayView.text : null,

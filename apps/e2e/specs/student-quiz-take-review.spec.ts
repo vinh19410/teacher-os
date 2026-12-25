@@ -583,6 +583,10 @@ test.describe("Student quiz take & review", () => {
 			list.locator("li").nth(0).locator("[data-verdict]"),
 		).toHaveText("B");
 		await expect(list.locator("li").nth(0)).toContainText("Đáp án: B");
+		// Học viên thấy câu hỏi ngay cạnh đáp án mình đã chọn.
+		await expect(
+			list.locator("li").nth(0).getByTestId("attempt-item-question"),
+		).toHaveText("Theo đoạn văn, An làm gì vào mỗi buổi sáng?");
 		await expect(
 			list.locator("li").nth(1).locator("[data-verdict='wrong']"),
 		).toHaveText("A");

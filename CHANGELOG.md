@@ -30,6 +30,7 @@ Quy ước khi cập nhật:
 - **Lựa chọn "Khác" khi tạo bài tập (`apps/web`, `apps/server`, `apps/student`, `packages/api`, `packages/ui`):** cả 6 kỹ năng có thêm "Khác" ở hàng Dạng bài/Phần thi và hàng Dạng đề/Dạng câu hỏi, dùng khi không có loại phù hợp. Phần "Khác" chọn được mọi dạng câu hỏi của kỹ năng đó; câu dạng "Khác" nhận đáp án chữ và chấm tự động, câu trắc nghiệm vẫn dùng dạng Trắc nghiệm. (#1355)
 
 ### Changed
+- **Bảng đáp án sau khi nộp bài hiện cả câu hỏi (`apps/student`, `apps/web`, `apps/server`, `packages/ui`, `packages/api`):** mỗi dòng có nội dung câu hỏi nằm trên đáp án của học viên và đáp án đúng, nên không cần mở chi tiết để nhớ mình đã trả lời câu nào. Bản làm thử của giáo viên hiển thị giống học viên. (#1347)
 - **Bố trí lại phần buổi học và bài giao trong chi tiết lớp (`apps/web`, `apps/e2e`):** chọn một buổi ở danh sách bên trái, mọi thao tác và bài giao của đúng buổi đó hiện ở khung bên phải nên không còn dễ bấm nhầm buổi. Dải "Việc cần làm" dẫn thẳng tới buổi chưa điểm danh và bài chờ chấm; "Tất cả bài giao" nhóm theo buổi và lọc được theo "Cần chấm", "Còn thiếu bài nộp", "Đang mở". Nút "Điều chỉnh" đổi tên thành "Dời, sửa hoặc hủy buổi"; đổi hạn và thu hồi bài chuyển vào menu của từng bài.
 - **Hạn nộp mặc định theo ngày của buổi học (`apps/web`, `apps/e2e`):** giao bài cho một buổi thì hạn nộp mặc định là 23:59 ngày hôm sau của buổi đó thay vì 23:59 hôm nay, và đổi theo khi chọn buổi khác. Hạn giáo viên đã tự chọn được giữ nguyên; bài không gắn buổi hoặc giao bù cho buổi đã qua vẫn mặc định 23:59 hôm nay.
 

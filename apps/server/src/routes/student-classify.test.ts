@@ -486,8 +486,8 @@ describe("classify end-to-end backend: CRUD, lock, student flow, snapshot immuta
 		expect(metadataEdit.ok).toBe(true);
 	});
 
-	test("student quiz lifecycle (4.2 Vowel sounds), non-classify .strict() parity, and assignment snapshot immutability", async () => {
-		// 1. Non-classify attempt baseline (.strict() guarantees no stem / optionBank / groups)
+	test("student quiz lifecycle (4.2 Vowel sounds), non-classify summary with question text, and assignment snapshot immutability", async () => {
+		// 1. Non-classify attempt baseline: items carry stem, no optionBank / groups
 		const mcqStart = await app.request(
 			"/api/student/assignments/ca-mcq-1/quiz/start",
 			{ method: "POST", headers: writeHeaders(), body: "{}" },
@@ -527,10 +527,18 @@ describe("classify end-to-end backend: CRUD, lock, student flow, snapshot immuta
 			true,
 		);
 		expect("type" in mcqSummaryRaw).toBe(false);
-		expect(
-			"stem" in
-				((mcqSummaryRaw.items as Array<Record<string, unknown>>)[0] ?? {}),
-		).toBe(false);
+		const mcqItem = (mcqSummaryRaw.items as Array<Record<string, unknown>>)[0];
+		expect(mcqItem?.stem).toBe("Where is the station?");
+
+		// Cột bên của màn chấm nằm cạnh toàn bộ đề nên không lặp lại câu hỏi.
+		const mcqGrading = teacherAutoSubmissionSchema.parse(
+			await (
+				await app.request(`/api/grading/${mcqAttemptId}?v=2`, {
+					headers: TEACHER_HEADERS,
+				})
+			).json(),
+		) as TeacherAutoSubmission;
+		expect("stem" in (mcqGrading.items[0] ?? {})).toBe(false);
 
 		const mcqDetailRes = await app.request(
 			`/api/student/attempts/${mcqAttemptId}/detail`,
@@ -977,6 +985,7 @@ describe("classify end-to-end backend: CRUD, lock, student flow, snapshot immuta
 			verdict: "correct",
 			key: "A",
 			answer: "A",
+			stem: "Q1",
 		});
 		expect(multiSummary.items[1]).toEqual({
 			verdict: "correct",
