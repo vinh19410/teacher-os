@@ -52,7 +52,9 @@ giấy trên nền trắng (shadcn neutral), hành động chính = mực đậm
 - **Radius:** `--radius: 0.625rem`; sm/md/lg/xl derive từ đó (xl = card); `rounded-full` cho
   pill/chip/avatar (`--radius-pill` chỉ còn cho vài chip/tag legacy).
 - **Focus ring:** `--focus-ring` = `0 0 0 2px var(--background), 0 0 0 4px var(--ring)`; input
-  v2 dùng `focus-visible:ring-[3px] ring-ring/50`.
+  v2 dùng `focus-visible:ring-[3px] ring-ring/50`. **Ngoại lệ:** ô nhập của command palette
+  (`CommandInput`) không vẽ ring: ô này luôn giữ focus khi palette mở, popup `overflow-hidden` cắt
+  mất viền, và con trỏ nhập đã báo focus.
 - **Motion:** 150ms state change, ease `cubic-bezier(0.28,0,0.22,1)`; chỉ animate
   color/border/transform; không entrance choreography.
 
