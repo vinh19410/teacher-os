@@ -4,9 +4,9 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Client, createClient } from "@libsql/client";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { describe, expect, test, vi } from "vitest";
 import {
 	parseProvisionAdminArgs,
@@ -39,7 +39,7 @@ const LMS_ORIGIN = "https://lms.msmy.io.vn";
 async function setupMigratedDb() {
 	const raw = createClient({ url: "file::memory:" });
 	const db = drizzle(raw, { schema });
-	await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
 	const runner = createLibsqlAdminProvisionRunner(raw);
 	return { raw, db, runner };
 }
@@ -669,7 +669,7 @@ describe("runProvisionAdminCli security, backup & redaction", () => {
 			// Migrate local file DB
 			const raw = createClient({ url: `file:${dbPath}` });
 			const db = drizzle(raw, { schema });
-			await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+			await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
 			await seedUser(raw, {
 				id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
 				name: "Existing",

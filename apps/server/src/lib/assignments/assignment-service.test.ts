@@ -1,9 +1,9 @@
 import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeAll, describe, expect, test } from "vitest";
 import type { Db } from "../../app";
 import { loadSnapshot } from "../../routes/snapshot";
@@ -25,7 +25,7 @@ describe("assignment-service SQLite listing & pagination", () => {
 	beforeAll(async () => {
 		const client = createClient({ url: "file::memory:" });
 		const rawDb = drizzle(client, { schema });
-		await migrate(rawDb, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(rawDb, { migrationsFolder: MIGRATIONS_DIR });
 		db = rawDb as unknown as Db;
 
 		await db.insert(schema.organization).values([
@@ -472,7 +472,7 @@ describe("assignment-service speaking wordBank round-trip", () => {
 	beforeAll(async () => {
 		const client = createClient({ url: "file::memory:" });
 		const rawDb = drizzle(client, { schema });
-		await migrate(rawDb, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(rawDb, { migrationsFolder: MIGRATIONS_DIR });
 		db = rawDb as unknown as Db;
 		await db
 			.insert(schema.organization)
@@ -579,7 +579,7 @@ describe("assignment-service speaking wordBank round-trip", () => {
 	test("updateAssignmentPrompt validates readiness on draft -> ready and permits ready -> draft", async () => {
 		const client = createClient({ url: "file::memory:" });
 		const rawDb = drizzle(client, { schema });
-		await migrate(rawDb, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(rawDb, { migrationsFolder: MIGRATIONS_DIR });
 		const db = rawDb as unknown as Db;
 
 		await db.insert(schema.organization).values({
@@ -734,7 +734,7 @@ describe("assignment-service speaking wordBank round-trip", () => {
 		const executedSql: string[] = [];
 		const baseExecute = client.execute.bind(client);
 		const rawDb = drizzle(client, { schema });
-		await migrate(rawDb, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(rawDb, { migrationsFolder: MIGRATIONS_DIR });
 
 		await rawDb.insert(schema.organization).values({
 			id: "org-fp",
@@ -1004,7 +1004,7 @@ describe("updateAssignmentPrompt — optionBank guards", () => {
 	async function setupDb() {
 		const client = createClient({ url: "file::memory:" });
 		const rawDb = drizzle(client, { schema });
-		await migrate(rawDb, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(rawDb, { migrationsFolder: MIGRATIONS_DIR });
 		const db = rawDb as unknown as Db;
 		await db
 			.insert(schema.organization)

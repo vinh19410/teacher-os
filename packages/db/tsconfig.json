@@ -11,6 +11,7 @@
 		"src/schema/**/*.ts",
 		"src/seed/**/*.ts",
 		"src/audit/**/*.ts",
+		"src/testing/**/*.ts",
 		"scripts/**/*.ts"
 	]
 }

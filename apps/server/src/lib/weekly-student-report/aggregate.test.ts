@@ -5,8 +5,8 @@ import {
 	resolveWeeklyReportWindow,
 } from "@teacher-os/api/weekly-student-report-contracts";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeEach, describe, expect, test } from "vitest";
 import type { Db } from "../../app";
 import { aggregateWeeklyStudentReport } from "./aggregate";
@@ -48,7 +48,7 @@ let db: Db;
 beforeEach(async () => {
 	rawClient = createClient({ url: "file::memory:" });
 	const rawDb = drizzle(rawClient, { schema });
-	await migrate(rawDb, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(rawDb, { migrationsFolder: MIGRATIONS_DIR });
 	db = rawDb as unknown as Db;
 
 	await db.insert(schema.organization).values({

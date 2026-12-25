@@ -8,9 +8,9 @@ import {
 	type TeacherSubmission,
 } from "@teacher-os/api/contracts";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeEach, describe, expect, test } from "vitest";
 import {
 	buildApp,
@@ -402,7 +402,7 @@ beforeEach(async () => {
 	memoryStore = createMemoryMediaStore();
 	const client = createClient({ url: ":memory:" });
 	db = drizzle(client, { schema }) as unknown as Db;
-	await migrate(db as never, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(db as never, { migrationsFolder: MIGRATIONS_DIR });
 	await seedBaseData();
 });
 

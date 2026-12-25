@@ -5,9 +5,9 @@ import {
 	type TeacherSubmission,
 } from "@teacher-os/api/contracts";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeAll, describe, expect, test } from "vitest";
 import { buildApp, type Db, type ServerApp } from "../app";
 import type { MediaStore } from "../lib/media-store";
@@ -40,7 +40,7 @@ describe("student practice (#378 phase 10)", () => {
 	beforeAll(async () => {
 		const client = createClient({ url: "file::memory:" });
 		const db = drizzle(client, { schema });
-		await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
 		libsql = db as unknown as Db;
 
 		await libsql.insert(schema.organization).values([
@@ -1159,7 +1159,7 @@ describe("practice timer, clock header, concurrency & cross-reload duration", ()
 	beforeAll(async () => {
 		const client = createClient({ url: "file::memory:" });
 		const db = drizzle(client, { schema });
-		await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
 		libsql = db as unknown as Db;
 
 		await libsql
@@ -1440,7 +1440,7 @@ describe("GET /api/student/practice — facets & part/type/band filters (#884)",
 	beforeAll(async () => {
 		const client = createClient({ url: "file::memory:" });
 		const db = drizzle(client, { schema });
-		await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
 		libsql = db as unknown as Db;
 
 		await libsql.insert(schema.organization).values([
@@ -2233,7 +2233,7 @@ describe("student practice multi-part & overlong answerSet isolation", () => {
 	beforeAll(async () => {
 		const client = createClient({ url: "file::memory:" });
 		const db = drizzle(client, { schema });
-		await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
 		libsql = db as unknown as Db;
 
 		await libsql
@@ -2745,7 +2745,7 @@ describe("student practice — historical review access on demoted draft tests (
 	test("allows /quiz and /audio for a student with a submitted attempt on a draft test, while blocking POST /attempts and non-submitters with 404", async () => {
 		const client = createClient({ url: "file::memory:" });
 		const db = drizzle(client, { schema });
-		await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
 		const libsql = db as unknown as Db;
 
 		await libsql.insert(schema.organization).values({
@@ -2974,7 +2974,7 @@ describe("student practice speaking wordBank & answer-key filter", () => {
 	test("GET /practice/:testId/quiz returns wordBank when non-empty (omits when empty) and strips Answer key lines", async () => {
 		const client = createClient({ url: "file::memory:" });
 		const db = drizzle(client, { schema });
-		await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
 		const libsql = db as unknown as Db;
 
 		await libsql

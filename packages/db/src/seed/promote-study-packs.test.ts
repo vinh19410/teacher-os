@@ -4,13 +4,13 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	parsePromoteArgs,
 	runPromoteStudyPacksProdCli,
 } from "../../scripts/promote-study-packs-prod";
 import * as schema from "../schema/index";
+import { migrateTestDb } from "../testing/migrate-test-db";
 import {
 	applyPromoteStudyPackPlan,
 	auditStagingStudyPacks,
@@ -35,7 +35,7 @@ async function openMigratedDb(dir: string, name: string) {
 	const dbPath = join(dir, name);
 	const client = createClient({ url: `file:${dbPath}` });
 	const db = drizzle(client, { schema });
-	await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
 	return { dbPath, client };
 }
 

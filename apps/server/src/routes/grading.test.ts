@@ -14,10 +14,10 @@ import {
 	TRIAL_CREDITS,
 } from "@teacher-os/api/contracts";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { eq } from "drizzle-orm";
 import { drizzle as drizzleD1 } from "drizzle-orm/d1";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { buildApp, type Db, type MediaStore } from "../app";
 import { createFakeAiGrader } from "../lib/ai-grading/fake-grader";
@@ -106,7 +106,7 @@ describe("teacher grading (/api/grading/:attemptId)", () => {
 	beforeAll(async () => {
 		const client = createClient({ url: "file::memory:" });
 		const db = drizzle(client, { schema });
-		await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
 		libsql = db as unknown as Db;
 
 		await libsql.insert(schema.organization).values([
@@ -614,7 +614,7 @@ describe("essay annotations (/api/grading/:attemptId/annotations)", () => {
 	beforeAll(async () => {
 		const client = createClient({ url: "file::memory:" });
 		const db = drizzle(client, { schema });
-		await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
 		libsql = db as unknown as Db;
 
 		await libsql.insert(schema.organization).values([
@@ -1159,7 +1159,7 @@ describe("GET /api/grading (queue #383)", () => {
 	beforeAll(async () => {
 		const client = createClient({ url: "file::memory:" });
 		const db = drizzle(client, { schema });
-		await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
 		libsql = db as unknown as Db;
 
 		await libsql.insert(schema.organization).values([
@@ -1661,7 +1661,7 @@ describe("grade_returned notification (/api/grading/:attemptId/grade #454)", () 
 	beforeAll(async () => {
 		client = createClient({ url: "file::memory:" });
 		const db = drizzle(client, { schema });
-		await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
 		libsql = db as unknown as Db;
 
 		await libsql.insert(schema.organization).values({
@@ -1806,7 +1806,7 @@ describe("AI grading draft (TOS-30 #478)", () => {
 	beforeAll(async () => {
 		const client = createClient({ url: "file::memory:" });
 		const db = drizzle(client, { schema });
-		await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
 		libsql = db as unknown as Db;
 
 		await libsql.insert(schema.organization).values({
@@ -2206,7 +2206,7 @@ describe("TOS-33 (#481) — vai TA, publish version, ai-retry", () => {
 	beforeAll(async () => {
 		const client = createClient({ url: "file::memory:" });
 		const db = drizzle(client, { schema });
-		await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
 		libsql = db as unknown as Db;
 
 		await libsql.insert(schema.organization).values({
@@ -2745,7 +2745,7 @@ describe("Snapshot objective score (#977)", () => {
 	beforeAll(async () => {
 		const client = createClient({ url: "file::memory:" });
 		const db = drizzle(client, { schema });
-		await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
 		libsql = db as unknown as Db;
 
 		await libsql.insert(schema.organization).values([
@@ -3290,7 +3290,7 @@ describe("teacher auto-graded submission review & v2 queue (/api/grading #978)",
 	beforeAll(async () => {
 		const client = createClient({ url: "file::memory:" });
 		const db = drizzle(client, { schema });
-		await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
 		libsql = db as unknown as Db;
 
 		await libsql.insert(schema.organization).values([
@@ -4298,7 +4298,7 @@ describe("Manual grading draft (partial scores, student isolation, post-publish 
 	beforeAll(async () => {
 		const client = createClient({ url: "file::memory:" });
 		const db = drizzle(client, { schema });
-		await migrate(db, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(db, { migrationsFolder: MIGRATIONS_DIR });
 		libsql = db as unknown as Db;
 
 		await libsql.insert(schema.organization).values({
@@ -5301,7 +5301,7 @@ describe("loadGradingQueue on drizzle-orm/d1 batch adapter", () => {
 		const client = createClient({ url: "file::memory:" });
 		await client.execute("PRAGMA foreign_keys = ON");
 		const libsql = drizzle(client, { schema });
-		await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 
 		const d1Db = drizzleD1(makeD1Shim(client), { schema }) as unknown as Db;
 

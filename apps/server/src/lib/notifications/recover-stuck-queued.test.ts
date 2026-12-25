@@ -3,9 +3,9 @@ import { createClient, type InArgs, type InStatement } from "@libsql/client";
 import { NOTIFICATION_ERROR_CODES } from "@teacher-os/api/contracts";
 import type { Mailer } from "@teacher-os/auth/mail/mailer";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { and, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { describe, expect, test, vi } from "vitest";
 import type { Db } from "../../app";
 import {
@@ -78,7 +78,7 @@ async function createTestContext() {
 	});
 
 	const libsql = drizzle(proxiedClient, { schema });
-	await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 	const db = libsql as unknown as Db;
 
 	return {
