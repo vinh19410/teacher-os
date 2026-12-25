@@ -404,6 +404,21 @@ describe("audit và nạp bank trên SQLite", () => {
 			/target state: 1 of 2 write.*D1 timeout/,
 		);
 		expect(await bankOf("p-second")).toBe("[]");
+
+		let isDown = false;
+		const offline: OptionBankSqlRunner = {
+			async queryRows(sql, params) {
+				if (isDown) throw new Error("D1 unreachable");
+				return runner.queryRows(sql, params);
+			},
+			async run() {
+				isDown = true;
+				throw new Error("D1 timeout");
+			},
+		};
+		await expect(cli("apply", banks, offline)).rejects.toThrow(
+			/dry-run before retrying.*D1 timeout.*D1 unreachable/,
+		);
 		expect(await cli("apply", banks)).toContain("wrote 1 prompt(s)");
 	});
 

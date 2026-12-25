@@ -672,15 +672,23 @@ export async function applyOptionBankPlan(
 		// D1 REST gửi từng câu lệnh, nên lỗi giữa chừng có thể đã ghi một phần.
 		runError = err;
 	}
+	const describe = (err: unknown) =>
+		err instanceof Error ? err.message : String(err);
+	let rows: Array<Record<string, unknown>>;
+	try {
+		rows = await queryInChunks(
+			runner,
+			items.map((item) => item.id),
+			(marks) =>
+				`SELECT id, option_bank FROM assignment_prompt WHERE id IN (${marks})`,
+		);
+	} catch (err) {
+		throw new Error(
+			`Could not read the prompts back, so some of the ${writes.length} write(s) may be in place. Run dry-run before retrying. ${runError === undefined ? "" : `Write error: ${describe(runError)}. `}Read error: ${describe(err)}`,
+		);
+	}
 	const stored = new Map(
-		(
-			await queryInChunks(
-				runner,
-				items.map((item) => item.id),
-				(marks) =>
-					`SELECT id, option_bank FROM assignment_prompt WHERE id IN (${marks})`,
-			)
-		).map((row) => [text(row.id), text(row.option_bank)]),
+		rows.map((row) => [text(row.id), text(row.option_bank)]),
 	);
 	if (runError !== undefined) {
 		const done = writes
@@ -691,7 +699,7 @@ export async function applyOptionBankPlan(
 			)
 			.map((item) => item.entryNumber);
 		throw new Error(
-			`Run stopped early; entries now in the target state: ${done.join(", ") || "none"} of ${writes.length} write(s). ${runError instanceof Error ? runError.message : String(runError)}`,
+			`Run stopped early; entries now in the target state: ${done.join(", ") || "none"} of ${writes.length} write(s). ${describe(runError)}`,
 		);
 	}
 	const mismatches = items.filter(

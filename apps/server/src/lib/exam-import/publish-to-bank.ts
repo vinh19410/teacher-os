@@ -9,6 +9,7 @@ import {
 	EXAM_IMPORT_ERROR_CODES,
 	EXAM_IMPORT_LIMITS,
 	type ExtractedExamDraft,
+	extendedAnswerChoices,
 	extractedExamDraftSchema,
 	isOptionBankable,
 	optionBankKindFor,
@@ -172,8 +173,35 @@ function fitsAnswerLabels(type: string, answers: readonly string[]): boolean {
 	return answers.every((answer) => labels.includes(answer));
 }
 
-function isRomanLabelled(answers: readonly string[]): boolean {
-	return fitsAnswerLabels("headings", answers);
+/** True khi đáp án trông như nhãn La Mã hoặc chữ cái của một danh sách. */
+function isListLabel(kind: "roman" | "letter", answer: string): boolean {
+	const normalized =
+		kind === "roman" ? answer.toLowerCase() : answer.toUpperCase();
+	return extendedAnswerChoices(kind).includes(normalized);
+}
+
+type DraftPart = ExtractedExamDraft["parts"][number];
+
+function recognisedType(
+	question: DraftPart["questions"][number],
+	allowedTypes: readonly string[],
+): string | undefined {
+	const raw = question.type?.trim();
+	const type = raw ? (QUESTION_TYPE_ALIASES[raw] ?? raw) : undefined;
+	return type && allowedTypes.includes(type) ? type : undefined;
+}
+
+function firstRecognisedType(
+	part: DraftPart | undefined,
+	allowedTypes: readonly string[],
+): string | undefined {
+	return part?.questions
+		.map((question) => recognisedType(question, allowedTypes))
+		.find((type) => type !== undefined);
+}
+
+function trimmedAnswers(part: DraftPart | undefined): string[] {
+	return part?.questions.map((q) => (q.answer ?? "").trim()) ?? [];
 }
 
 /**
@@ -277,6 +305,7 @@ export async function publishExamImportToBank(
 							id: assignmentPrompt.id,
 							type: assignmentPrompt.type,
 							optionBank: assignmentPrompt.optionBank,
+							status: assignmentPrompt.status,
 						})
 						.from(assignmentPrompt)
 						.where(
@@ -324,34 +353,51 @@ export async function publishExamImportToBank(
 			};
 		}
 		const allowedTypes = ASSIGNMENT_PART_TYPES[skill]?.types[slot.part] ?? [];
-		const firstValidType = part.questions
-			.map((q) =>
-				q.type ? (QUESTION_TYPE_ALIASES[q.type] ?? q.type) : undefined,
-			)
-			.find((t): t is string => Boolean(t && allowedTypes.includes(t)));
-		const answers = part.questions.map((q) => (q.answer ?? "").trim());
+		const importedType = firstRecognisedType(part, allowedTypes);
+		const previousPart = existingDraft?.parts[partIndex];
+		const answers = trimmedAnswers(part);
 		const stored = storedPrompts.get(promptIdFor(slot.part));
+		// Bản import không đổi dạng mà đề đang lưu dạng khác nghĩa là giáo viên đã
+		// đổi trong app. Đề cũ bị gán nhầm dạng cần bank thì không giữ.
 		const keepsStoredType =
 			stored !== undefined &&
 			allowedTypes.includes(stored.type) &&
-			(!isOptionBankable(skill, stored.type) ||
-				parseStrictOptionBank(stored.optionBank)?.length !== 0 ||
-				fitsAnswerLabels(stored.type, answers));
-		// Nhãn trỏ tới một danh sách mà bản import không trích xuất được.
-		const hasBareLabels =
-			part.questions.every((q) => !q.opts?.length) &&
-			(isRomanLabelled(answers) || fitsAnswerLabels("matching", answers));
+			(importedType !== undefined
+				? importedType === firstRecognisedType(previousPart, allowedTypes)
+				: !isOptionBankable(skill, stored.type) ||
+					parseStrictOptionBank(stored.optionBank)?.length !== 0 ||
+					fitsAnswerLabels(stored.type, answers));
 		// Dạng mặc định phải làm được mà không cần ngân hàng lựa chọn, vì bản
 		// import không trích xuất ngân hàng này.
 		const promptType =
-			firstValidType ??
 			(keepsStoredType ? stored.type : undefined) ??
-			(hasBareLabels && isRomanLabelled(answers)
+			importedType ??
+			(answers.length > 0 &&
+			answers.every((answer) => isListLabel("roman", answer))
 				? allowedTypes.find((type) => type === "headings")
 				: undefined) ??
 			allowedTypes.find((type) => !isOptionBankable(skill, type)) ??
 			allowedTypes[0] ??
 			"tfng";
+
+		// Giáo viên đã duyệt đề dạng trả lời tự do với đúng các đáp án này.
+		const approvedAsFreeText =
+			keepsStoredType &&
+			stored.status === "ready" &&
+			answerKindByType[stored.type] === undefined &&
+			JSON.stringify(answers) === JSON.stringify(trimmedAnswers(previousPart));
+		// Nhãn trỏ tới một danh sách mà bản import không trích xuất được.
+		const unlistedLabels =
+			!approvedAsFreeText &&
+			part.questions.some((question, index) => {
+				const answer = answers[index] ?? "";
+				return (
+					!question.opts?.length &&
+					recognisedType(question, allowedTypes) === undefined &&
+					(isListLabel("roman", answer) || isListLabel("letter", answer)) &&
+					!fitsAnswerLabels(promptType, [answer])
+				);
+			});
 
 		const mappedQuestions: AssignmentQuestion[] = [];
 		for (const [questionIndex, q] of part.questions.entries()) {
@@ -402,7 +448,11 @@ export async function publishExamImportToBank(
 				opts: rawOpts,
 				answer: finalAnswer,
 				alts,
-				type: normalizedType,
+				// Câu mang dạng cũ của bản import thì theo dạng giáo viên đã đổi.
+				type:
+					normalizedType === importedType && promptType !== importedType
+						? null
+						: normalizedType,
 				...(q.explanation !== undefined &&
 				q.explanation !== null &&
 				q.explanation.trim().length > 0
@@ -432,10 +482,7 @@ export async function publishExamImportToBank(
 			slotPart: slot.part,
 			slotLabel: slot.label,
 			promptType,
-			unlistedLabels:
-				firstValidType === undefined &&
-				hasBareLabels &&
-				!fitsAnswerLabels(promptType, answers),
+			unlistedLabels,
 			passage: (part.passage ?? "").trim(),
 			questions: mappedQuestions,
 		});
