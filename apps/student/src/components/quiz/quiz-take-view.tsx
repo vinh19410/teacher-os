@@ -1,7 +1,9 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate } from "@tanstack/react-router";
 import {
+	ASSIGNMENT_OTHER_LABEL,
 	ASSIGNMENT_TEST_PRESETS,
+	isOtherPart,
 	QUIZ_ESSAY_MAX,
 	WRITING_MIN_WORDS,
 } from "@teacher-os/api/contracts";
@@ -528,7 +530,8 @@ export function QuizTakeView({
 	const speakingPartLabel = isSpeaking
 		? (ASSIGNMENT_TEST_PRESETS.speaking?.slots.find(
 				(slot) => slot.part === detail?.part,
-			)?.label ?? null)
+			)?.label ??
+			(isOtherPart(detail?.part ?? "") ? ASSIGNMENT_OTHER_LABEL : null))
 		: null;
 
 	const storeRef = useRef<QuizAttemptStore | null>(null);

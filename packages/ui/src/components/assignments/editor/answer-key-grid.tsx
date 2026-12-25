@@ -1,6 +1,7 @@
 import {
 	effectiveAnswerChoices,
 	extendedAnswerChoices,
+	isOtherPart,
 	quizTypeDisplay,
 } from "@teacher-os/api/contracts";
 import { inferQuestionTypes } from "@teacher-os/api/lib/infer-question-types";
@@ -266,7 +267,15 @@ export function AnswerKeyGrid({
 							label: quizTypeDisplay(id).label,
 						}))
 				: partOf(skill, partId).types.filter(
-						(entry) => typeId === "classify" || entry.id !== "classify",
+						(entry) =>
+							(typeId === "classify" || entry.id !== "classify") &&
+							// Phần "Khác" gộp mọi dạng, nhưng ô ảnh và ghim chỉ hiện khi cả
+							// đề là dạng ảnh.
+							!(
+								isOtherPart(partId) &&
+								isImageBased(skill, entry.id) &&
+								!isImageBased(skill, typeId)
+							),
 					);
 	const rowTypeOf = (item: QuestionItem) => item.type ?? typeId;
 	const effectiveKind = (item: QuestionItem): AnswerKind => {

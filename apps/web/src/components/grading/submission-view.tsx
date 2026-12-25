@@ -1,5 +1,7 @@
 import {
 	ASSIGNMENT_IMAGE_SRC_PATTERN,
+	ASSIGNMENT_OTHER_LABEL,
+	isOtherPart,
 	type QuizAttemptMediaItem,
 	SPEAKING_STT_MAX_BYTES,
 	type SpeakingAnalysisSkippedFile,
@@ -67,6 +69,7 @@ function formatPromptPartLabel(part: string, index: number): string {
 		case "part3":
 			return "Part 3";
 		default:
+			if (isOtherPart(part)) return ASSIGNMENT_OTHER_LABEL;
 			return part.trim() !== "" ? part : `Phần ${index + 1}`;
 	}
 }
@@ -430,9 +433,7 @@ export function SubmissionView({
 										partImageUrl !== "" &&
 										ASSIGNMENT_IMAGE_SRC_PATTERN.test(partImageUrl);
 									const partLabel = formatPromptPartLabel(partItem.part, idx);
-									const imageAlt = hasMultipleParts
-										? `Hình minh hoạ đề ${partLabel}`
-										: "Hình minh hoạ đề Task 1";
+									const imageAlt = `Hình minh hoạ đề ${partLabel}`;
 									const promptWordBank = extractInlineWordBank(partItem.prompt);
 									const hasVisiblePrompt =
 										promptWordBank.visibleText.trim() !== "" &&

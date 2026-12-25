@@ -1,5 +1,6 @@
 import {
 	ASSIGNMENT_ANSWER_CHOICES,
+	ASSIGNMENT_OTHER_TYPE,
 	type AssignmentQuestion,
 	answerKindByType,
 	extendedAnswerChoices,
@@ -9,6 +10,7 @@ import {
 	quizTypeDisplay,
 	type StudentQuizDetail,
 	WRITING_MIN_WORDS,
+	writingPartLabel,
 } from "@teacher-os/api/contracts";
 import {
 	isClassifyType,
@@ -1604,7 +1606,11 @@ export function QuizPaper({
 										) : null
 									) : (
 										<>
-											<p className="font-medium text-[13px]">{display.label}</p>
+											{part.typeId !== ASSIGNMENT_OTHER_TYPE && (
+												<p className="font-medium text-[13px]">
+													{display.label}
+												</p>
+											)}
 											{displayInstruction && (
 												<p className="text-muted-foreground text-sm">
 													{studyCtx ? (
@@ -1731,8 +1737,7 @@ export function QuizPaper({
 				>
 					<header className="flex flex-col gap-0.5">
 						<h2 id="hybrid-writing-heading" className="font-semibold">
-							Phần 2 · Writing (
-							{writingSection.part === "task1" ? "Task 1" : "Task 2"})
+							Phần 2 · Writing ({writingPartLabel(writingSection.part)})
 						</h2>
 						{WRITING_MIN_WORDS[writingSection.part] !== undefined && (
 							<p className="font-mono text-muted-foreground text-xs">

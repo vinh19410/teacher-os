@@ -3,11 +3,16 @@ import {
 	ASSIGNMENT_IMAGE_BASED_TYPES,
 	ASSIGNMENT_OPTION_BANK_MAX,
 	ASSIGNMENT_OPTION_BANK_TYPES,
+	ASSIGNMENT_OTHER_LABEL,
+	ASSIGNMENT_OTHER_TYPE,
+	ASSIGNMENT_PART_TYPES,
 	type AssignmentQuestion,
 	type AssignmentSkill,
 	isImageBasedType,
 	isOptionBankable,
+	isOtherPart,
 	LIBRARY_ANSWER_CHOICES,
+	otherPartOf,
 } from "@teacher-os/api/contracts";
 
 export type SkillId = AssignmentSkill;
@@ -152,7 +157,7 @@ export function extendedBankLabel(kind: AnswerKind, index: number): string {
 	return LIBRARY_ANSWER_CHOICES[kind][index] ?? "";
 }
 
-export const SKILLS: SkillPreset[] = [
+const STANDARD_SKILLS: SkillPreset[] = [
 	{
 		id: "writing",
 		name: "Writing",
@@ -388,6 +393,54 @@ export const SKILLS: SkillPreset[] = [
 	},
 ];
 
+const OTHER_PART_HELP: Record<SkillId, string> = {
+	writing:
+		"Dùng khi đề không thuộc Bài 1 hoặc Bài 2. Học viên thấy đúng đề này.",
+	reading:
+		"Dùng khi bài đọc không theo Passage 1–3. Đáp án khóa để chấm tự động.",
+	listening:
+		"Dùng khi bài nghe không theo Section 1–4. Đáp án khóa để chấm tự động.",
+	speaking:
+		"Dùng khi đề nói không theo Part 1–3. Học viên trả lời nói, không viết essay.",
+	grammar:
+		"Bài tập ngữ pháp không theo dạng có sẵn. Đáp án khóa để chấm tự động.",
+	vocabulary:
+		"Bài tập từ vựng không theo dạng có sẵn. Đáp án khóa để chấm tự động.",
+};
+
+/** Thêm chip "Khác" ở cuối hàng dạng của mọi phần và cuối hàng phần. */
+function withOtherOption(skill: SkillPreset): SkillPreset {
+	const other = { id: ASSIGNMENT_OTHER_TYPE, label: ASSIGNMENT_OTHER_LABEL };
+	const labels = new Map(
+		skill.parts.flatMap((part) =>
+			part.types.map((type) => [type.id, type.label] as const),
+		),
+	);
+	const otherPart = otherPartOf(skill.id);
+	const autoGraded = isAutoSkill(skill.id);
+	return {
+		...skill,
+		parts: [
+			...skill.parts.map((part) => ({
+				...part,
+				types: [...part.types, other],
+			})),
+			{
+				id: otherPart,
+				label: ASSIGNMENT_OTHER_LABEL,
+				spec: autoGraded ? `${skill.name} · Tự chấm` : skill.name,
+				help: OTHER_PART_HELP[skill.id],
+				...(autoGraded ? { qStart: 1 } : {}),
+				types: (ASSIGNMENT_PART_TYPES[skill.id].types[otherPart] ?? []).map(
+					(id) => ({ id, label: labels.get(id) ?? ASSIGNMENT_OTHER_LABEL }),
+				),
+			},
+		],
+	};
+}
+
+export const SKILLS: SkillPreset[] = STANDARD_SKILLS.map(withOtherOption);
+
 const fallbackSkill = SKILLS[0];
 
 export function skillOf(id: string): SkillPreset {
@@ -413,6 +466,15 @@ export function selectedTypeOf(
 	if (!typeId) return null;
 	const part = partOf(skillId, partId);
 	return part.types.find((type) => type.id === typeId) ?? null;
+}
+/**
+ * Dạng chọn sẵn khi giáo viên đổi sang một phần. Writing để trống vì giáo viên
+ * phải tự chọn dạng đề; phần "Khác" thì đã là một lựa chọn rõ ràng.
+ */
+export function defaultTypeIdOf(skillId: string, partId: string): string {
+	if (isOtherPart(partId)) return ASSIGNMENT_OTHER_TYPE;
+	if (skillId === "writing") return "";
+	return partOf(skillId, partId).types[0].id;
 }
 export function kindOf(typeId: string): AnswerKind {
 	return KIND[typeId] ?? "text";

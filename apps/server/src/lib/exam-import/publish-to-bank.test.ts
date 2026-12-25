@@ -482,6 +482,29 @@ describe("publishExamImportToBank & mergeReviewedDraft (TOS-26 #472)", () => {
 		});
 	});
 
+	test("dạng Khác giáo viên chọn trong app được giữ khi đăng lại, nhưng bản import không tự gán dạng Khác", async () => {
+		const draft = sampleDraft({
+			parts: [readingPart([bareQuestion("water", "other")])],
+		});
+		await publish(draft, "job-other");
+		expect(await promptOf("p1")).toMatchObject({ type: "tfng" });
+		await db
+			.update(assignmentPrompt)
+			.set({ type: "other", status: "ready" })
+			.where(eq(assignmentPrompt.part, "p1"));
+		await publish({ ...draft, title: "Đã sửa tiêu đề" }, "job-other");
+		expect(await promptOf("p1")).toMatchObject({ type: "other" });
+
+		await publish(
+			sampleDraft({
+				title: "Thêm lựa chọn",
+				parts: [readingPart([{ ...mcqQuestion, type: "other" }])],
+			}),
+			"job-other",
+		);
+		expect(await promptOf("p1")).toMatchObject({ type: "tfng" });
+	});
+
 	test("đổi dạng ngay trong bản import thì dùng dạng mới", async () => {
 		const withType = (type: string) =>
 			sampleDraft({

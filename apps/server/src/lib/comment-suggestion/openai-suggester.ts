@@ -2,6 +2,7 @@ import {
 	COMMENT_SUGGESTION_ERROR_CODES,
 	type CommentSuggestionLanguage,
 	type CommentSuggestionTone,
+	isOtherPart,
 } from "@teacher-os/api/contracts";
 import {
 	criterionLabelForScale,
@@ -157,7 +158,7 @@ function buildGradingUserPrompt(ctx: GradingCommentSuggestionContext): string {
 			: "IELTS (thang Band 0–9)";
 	const lines: string[] = [
 		"BỐI CẢNH BÀI TẬP CHẤM ĐIỂM (KHÔNG chứa danh tính học viên):",
-		`- Kỹ năng: ${ctx.skill === "writing" ? "Writing" : "Speaking"}${ctx.part ? ` · Phần: ${ctx.part}` : ""}`,
+		`- Kỹ năng: ${ctx.skill === "writing" ? "Writing" : "Speaking"}${ctx.part && !isOtherPart(ctx.part) ? ` · Phần: ${ctx.part}` : ""}`,
 		`- Phương thức/thang chấm: ${scaleLabel}`,
 	];
 	if (ctx.promptTitle) {

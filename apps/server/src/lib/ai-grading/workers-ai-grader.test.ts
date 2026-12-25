@@ -135,6 +135,31 @@ describe("createWorkersAiGrader (TOS-30)", () => {
 		expect(prompts[1]).not.toContain("gợi ý luyện tập cụ thể");
 	});
 
+	test("phần Khác không gửi id nội bộ trong prompt; phần chuẩn giữ nguyên", async () => {
+		const prompts: string[] = [];
+		const grader = createWorkersAiGrader({
+			async run(_model, input) {
+				const msgs = input.messages as Array<{ content: string }>;
+				prompts.push(msgs[0]?.content ?? "");
+				return {
+					response:
+						'{"scores": {"task": 6.5, "coherence": 7.0, "lexical": 6.0, "grammar": 6.5}, "feedback": "x"}',
+				};
+			},
+		});
+		for (const part of ["task1", "writing_other"]) {
+			await grader.grade({
+				skill: "writing",
+				part,
+				prompt: "Write an email.",
+				essay: ESSAY,
+			});
+		}
+		expect(prompts[0]).toContain("PART: task1");
+		expect(prompts[1]).not.toContain("PART:");
+		expect(prompts[1]).not.toContain("writing_other");
+	});
+
 	test("communication_100: dùng Rubric FOU&FT thang 100 và làm tròn số nguyên 0..100", async () => {
 		const prompts: string[] = [];
 		const grader = createWorkersAiGrader({

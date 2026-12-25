@@ -1148,6 +1148,23 @@ describe("AnswerKeyGrid — bảo vệ bàn phím và trần explanation (#571)"
 		expect(htmlOver).not.toContain("undefined");
 	});
 
+	it("phần Khác: ô chọn dạng từng câu bỏ dạng ảnh, trừ khi cả đề là dạng ảnh; phần chuẩn không đổi", () => {
+		const row = [{ stem: "Q1", opts: null, answer: "x", alts: "" }];
+		const other = { skill: "listening", partId: "listening_other", items: row };
+		const mixed = renderGrid({ ...other, typeId: "other" });
+		expect(mixed).toContain('value="form"');
+		expect(mixed).not.toContain('value="map"');
+		expect(renderGrid({ ...other, typeId: "map" })).toContain('value="map"');
+		expect(
+			renderGrid({
+				skill: "listening",
+				partId: "s2",
+				typeId: "match2",
+				items: row,
+			}),
+		).toContain('value="map"');
+	});
+
 	it("AC-8: excludes classify from per-question type dropdown on non-classify prompts in both org and library modes", () => {
 		const orgHtml = renderGrid({
 			typeId: "mcq",

@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import {
 	ASSIGNMENT_BANDS,
-	ASSIGNMENT_PART_TYPES,
+	ASSIGNMENT_STANDARD_PART_TYPES,
 	type AssignmentQuestion,
 	isReadingExerciseIllustrationEligible,
 	LIBRARY_EXERCISE_SKILLS,
@@ -127,7 +127,7 @@ function draftFromExercise(ex: LibraryExerciseView): ExerciseEditorDraft {
 }
 
 function defaultDraft(skill: LibraryExerciseSkill): ExerciseEditorDraft {
-	const parts = ASSIGNMENT_PART_TYPES[skill].parts;
+	const parts = ASSIGNMENT_STANDARD_PART_TYPES[skill].parts;
 	const firstPart = parts[0] ?? "p1";
 	const allowed = libraryExerciseAllowedTypes(skill);
 	const firstType = allowed[0] ?? "mcq";
@@ -330,7 +330,7 @@ export function LibraryExerciseEditor({
 			),
 		[allowedTypes],
 	);
-	const partOptions = ASSIGNMENT_PART_TYPES[draft.skill].parts;
+	const partOptions = ASSIGNMENT_STANDARD_PART_TYPES[draft.skill].parts;
 	const levelOptions = useMemo(() => {
 		const trimmed = draft.level.trim();
 		if (
@@ -361,7 +361,7 @@ export function LibraryExerciseEditor({
 
 	function handleSkillChange(nextSkill: LibraryExerciseSkill) {
 		if (nextSkill === draft.skill) return;
-		const parts = ASSIGNMENT_PART_TYPES[nextSkill].parts;
+		const parts = ASSIGNMENT_STANDARD_PART_TYPES[nextSkill].parts;
 		const nextTypes = libraryExerciseAllowedTypes(nextSkill);
 		const nextType = nextTypes[0] ?? "mcq";
 		const cleanedQuestions = draft.questions.map((q) => ({
