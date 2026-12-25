@@ -5,6 +5,7 @@ import { type Client, createClient } from "@libsql/client";
 import { expect, type Page, test } from "@playwright/test";
 import {
 	addDaysISO,
+	openSession,
 	orgIdForTeacherEmail,
 	signUpViaApi,
 	verifyStudentEmailFromMailLog,
@@ -254,11 +255,18 @@ test.describe("teacher copies student preview link for class session", () => {
 			const completedCopyBtn = teacherPage.getByTestId(
 				`session-copy-link-${completedDate}`,
 			);
-			await expect(upcomingCopyBtn).toBeVisible({ timeout: 15_000 });
+			const sessionRow = (dateISO: string) =>
+				teacherPage.getByTestId("session-row").filter({
+					has: teacherPage.getByTestId(`session-select-${dateISO}`),
+				});
+			await openSession(teacherPage, sessionRow(completedDate));
 			await expect(completedCopyBtn).toBeVisible();
+			await openSession(teacherPage, sessionRow(cancelledDate));
 			await expect(
 				teacherPage.getByTestId(`session-copy-link-${cancelledDate}`),
 			).toHaveCount(0);
+			await openSession(teacherPage, sessionRow(upcomingDate));
+			await expect(upcomingCopyBtn).toBeVisible();
 			await expect(upcomingCopyBtn).toContainText("Sao chép link");
 
 			// Click copy link and verify clipboard + feedback state

@@ -5,6 +5,7 @@ import { expect, test } from "@playwright/test";
 import {
 	fillRichEditor,
 	isoInDaysFromTodayVN,
+	openAssignedWork,
 	seedStudent,
 	seedUserViaE2e,
 	selectWritingTask2,
@@ -112,10 +113,8 @@ test("class detail → assign prompt → verify list, bank tag, and reassign", a
 	).toBeVisible();
 	await expect(page.getByText(/^Từ \d{2}\/\d{2}\/\d{4}$/)).toBeVisible();
 
-	// #391, #520: tab gộp "Buổi học & luyện tập" chứa accordion bài đã giao.
-	await page
-		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
-		.click();
+	// #391, #520: tab gộp "Buổi học & luyện tập" chứa danh sách bài đã giao.
+	await openAssignedWork(page);
 	await expect(page.getByText("Chưa giao bài nào cho lớp này.")).toBeVisible();
 
 	// 7. Click "Giao bài tập" -> opens Modal over class page (list behind stays mounted)
@@ -159,7 +158,7 @@ test("class detail → assign prompt → verify list, bank tag, and reassign", a
 	await expect(assignDialog.getByText("Xem trước phía học viên")).toBeVisible();
 	await expect(assignDialog.getByText("Giao cho 1 học viên")).toBeVisible();
 
-	// 8. Submit assignment -> Modal closes immediately, toast shows, new item expanded at top
+	// 8. Submit assignment -> Modal closes immediately, toast shows, new item listed
 	await assignDialog
 		.getByRole("button", { name: "Giao bài tập", exact: true })
 		.click();
@@ -169,20 +168,14 @@ test("class detail → assign prompt → verify list, bank tag, and reassign", a
 	).toBeVisible();
 	await expect(page.getByText("Bài đã giao lớp này")).toBeVisible();
 	await expect(
-		page.locator(".assign-item button[aria-expanded]").first(),
-	).toHaveAttribute("aria-expanded", "true");
-	await expect(
 		page.locator("#assigned-list").getByText(PROMPT_TITLE),
 	).toBeVisible();
 	await expect(page.getByText("Đang mở").first()).toBeVisible();
-	await expect(page.getByText("Chưa có bài nộp").first()).toBeVisible();
 	await expect(page.getByText("Chưa nộp").first()).toBeVisible();
 
 	// 11. Full reload keeps the assignment (tab resets to roster, switch to Bài tập)
 	await page.reload();
-	await page
-		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
-		.click();
+	await openAssignedWork(page);
 	await expect(page.getByText(PROMPT_TITLE)).toBeVisible();
 	await expect(page.getByText("Đang mở").first()).toBeVisible();
 
@@ -196,9 +189,7 @@ test("class detail → assign prompt → verify list, bank tag, and reassign", a
 	await expect(page).toHaveURL(/\/classes$/);
 	await page.getByText(CLASS_NAME).click();
 	await expect(page).toHaveURL(/\/classes\/[a-zA-Z0-9_-]+$/);
-	await page
-		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
-		.click();
+	await openAssignedWork(page);
 	await expect(
 		page.getByRole("button", { name: "Giao bài tập", exact: true }),
 	).toHaveCount(0);
@@ -305,9 +296,7 @@ test("#572 (en-US locale): dd/mm/yyyy typing without segment jump, calendar popo
 		// Navigate to class assign modal
 		await page.goto("/teacher/classes");
 		await page.getByText(CLASS_NAME).click();
-		await page
-			.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
-			.click();
+		await openAssignedWork(page);
 		await page
 			.getByRole("button", { name: "Giao bài tập", exact: true })
 			.click();
@@ -464,9 +453,6 @@ test("#572 (en-US locale): dd/mm/yyyy typing without segment jump, calendar popo
 		await expect(assignDialog).toBeHidden();
 		await expect(page.getByText(/Hạn 17:30 15\/11\/2027/)).toBeVisible();
 		await expect(page.getByText("Đang mở").first()).toBeVisible();
-		await expect(
-			page.locator("#assigned-list button[aria-expanded]").first(),
-		).toHaveAttribute("aria-expanded", "true");
 		await page.setViewportSize({ width: 1440, height: 900 });
 		await page.evaluate(() => {
 			window.localStorage.removeItem("theme");
@@ -518,11 +504,9 @@ test("#572 (en-US locale): dd/mm/yyyy typing without segment jump, calendar popo
 		expect(await shiftRes.json()).toMatchObject({ ok: true, rowsAffected: 1 });
 
 		await page.reload();
-		await page
-			.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
-			.click();
-		await expect(page.getByText("Quá hạn").first()).toBeVisible();
-		await expect(page.getByText("Chưa nộp · quá hạn").first()).toBeVisible();
+		await openAssignedWork(page);
+		await expect(page.getByText(/^Đã hết hạn/).first()).toBeVisible();
+		await expect(page.locator("#assigned-list")).toContainText("Chưa nộp");
 		await expect(page.getByText("15/11/2027")).toHaveCount(0);
 	} finally {
 		await context.close();
@@ -618,9 +602,7 @@ test("late activation auto-backfills class assignment (0/1 → 0/2 + Student Por
 	// 4. Open class -> Assign prompt -> verify invited student notice -> initially 0/1 đã nộp
 	await page.goto("/teacher/classes");
 	await page.getByText(CLASS_NAME).click();
-	await page
-		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
-		.click();
+	await openAssignedWork(page);
 	await page.getByRole("button", { name: "Giao bài tập", exact: true }).click();
 	const assignDialog = page.getByRole("dialog", {
 		name: new RegExp(`Giao bài tập · ${CLASS_NAME}`),
@@ -657,9 +639,7 @@ test("late activation auto-backfills class assignment (0/1 → 0/2 + Student Por
 	await confirmModal.getByRole("button", { name: "Kích hoạt" }).click();
 	await expect(confirmModal).toBeHidden();
 
-	await page
-		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
-		.click();
+	await openAssignedWork(page);
 	await expect(page.locator("#assigned-list")).toContainText("0/2 đã nộp");
 	await expect(page.locator("#assigned-list")).toContainText(STUDENT_1);
 	await expect(page.locator("#assigned-list")).toContainText(STUDENT_2);
@@ -727,9 +707,7 @@ test("late activation auto-backfills class assignment (0/1 → 0/2 + Student Por
 	await confirmModal.getByRole("button", { name: "Kích hoạt" }).click();
 	await expect(confirmModal).toBeHidden();
 
-	await page
-		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
-		.click();
+	await openAssignedWork(page);
 	const assignedList = page.locator("#assigned-list");
 	await expect(assignedList).toContainText("0/2 đã nộp");
 	await expect(assignedList).toContainText("Giao 2/3 HV");
@@ -812,9 +790,7 @@ test("#982: checkbox học viên bấm trực tiếp không bị span chặn, ho
 	// 4. Mở hộp thoại Giao bài tập
 	await page.goto("/teacher/classes");
 	await page.getByText(CLASS_NAME).click();
-	await page
-		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
-		.click();
+	await openAssignedWork(page);
 	await page.getByRole("button", { name: "Giao bài tập", exact: true }).click();
 	const assignDialog = page.getByRole("dialog", {
 		name: new RegExp(`Giao bài tập · ${CLASS_NAME}`),
@@ -1016,7 +992,7 @@ test("#982: checkbox học viên bấm trực tiếp không bị span chặn, ho
 	).toBeVisible();
 });
 
-test("assigned homework section displays full titles, metadata, tags, and progress bar without overlap or truncation across narrow and small viewports", async ({
+test("assigned homework section displays full titles, metadata, and actions without overlap or truncation across narrow and small viewports", async ({
 	page,
 }) => {
 	const CLASS_NAME = "E2E Lớp Bố Cục Bài Tập";
@@ -1114,6 +1090,7 @@ test("assigned homework section displays full titles, metadata, tags, and progre
 		.click();
 	await expect(addSessionDialog).toBeHidden();
 
+	await openAssignedWork(page);
 	await page.getByRole("button", { name: "Giao bài tập", exact: true }).click();
 	const assignDialog = page.getByRole("dialog", {
 		name: new RegExp(`Giao bài tập · ${CLASS_NAME}`),
@@ -1220,12 +1197,9 @@ test("assigned homework section displays full titles, metadata, tags, and progre
 					}
 					const title = item.querySelector('[data-testid^="assign-title-"]');
 					const meta = item.querySelector('[data-testid^="assign-meta-"]');
-					const tags = item.querySelector('[data-testid^="assign-tags-"]');
-					const progress = item.querySelector(
-						'[data-testid^="assign-progress-"]',
-					);
-					const chevron = item.querySelector("svg.lucide-chevron-down");
-					if (!title || !meta || !tags || !progress || !chevron) {
+					const menu = item.querySelector('[data-testid^="assign-menu-"]');
+					const body = item.querySelector('[id^="assign-body-"]');
+					if (!title || !meta || !menu || !body) {
 						itemErrors.push("missing expected layout element");
 						continue;
 					}
@@ -1238,19 +1212,12 @@ test("assigned homework section displays full titles, metadata, tags, and progre
 							`title overflow ${title.scrollWidth} > ${title.clientWidth}`,
 						);
 					}
-					const progressRect = progress.getBoundingClientRect();
-					if (progressRect.height < 4 || progressRect.width <= 20) {
-						itemErrors.push(
-							`progress bar hidden or too small (${progressRect.width}x${progressRect.height})`,
-						);
-					}
 
 					const rects = [
 						{ name: "title", rect: title.getBoundingClientRect() },
 						{ name: "meta", rect: meta.getBoundingClientRect() },
-						{ name: "tags", rect: tags.getBoundingClientRect() },
-						{ name: "progress", rect: progressRect },
-						{ name: "chevron", rect: chevron.getBoundingClientRect() },
+						{ name: "menu", rect: menu.getBoundingClientRect() },
+						{ name: "body", rect: body.getBoundingClientRect() },
 					];
 					for (let i = 0; i < rects.length; i++) {
 						for (let j = i + 1; j < rects.length; j++) {
@@ -1385,9 +1352,7 @@ test("#1217: recall unsubmitted duplicate assignment from class detail and bank 
 
 	// 3. Giao PROMPT_DUP 2 lần (lượt trùng 0/2) + PROMPT_SUBMITTED 1 lần
 	await page.goto(classUrl);
-	await page
-		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
-		.click();
+	await openAssignedWork(page);
 
 	async function assignPrompt(promptTitle: string, isFirst: boolean) {
 		await page
@@ -1486,24 +1451,24 @@ test("#1217: recall unsubmitted duplicate assignment from class detail and bank 
 		);
 		expect(submitRes.status()).toBe(200);
 
-		// 5. Reload lớp → kiểm tra nút "Thu hồi" chỉ hiện trên 2 lượt 0/2, ẩn ở 1/2
+		// 5. Reload lớp → menu thao tác chỉ có "Thu hồi" ở 2 lượt 0/2, không có ở 1/2
 		await page.reload();
-		await page
-			.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
-			.click();
+		await openAssignedWork(page);
 		const assignedList = page.locator("#assigned-list");
 		await expect(assignedList.locator("article.assign-item")).toHaveCount(3);
-		await expect(
-			assignedList.getByTestId(`recall-assignment-btn-${dup1Id}`),
-		).toBeVisible();
-		await expect(
-			assignedList.getByTestId(`recall-assignment-btn-${dup2Id}`),
-		).toBeVisible();
-		await expect(
-			assignedList.getByTestId(
-				`recall-assignment-btn-${submittedAssignmentId}`,
-			),
-		).toHaveCount(0);
+		for (const [id, recallable] of [
+			[dup1Id, true],
+			[dup2Id, true],
+			[submittedAssignmentId, false],
+		] as const) {
+			await assignedList.getByTestId(`assign-menu-${id}`).click();
+			await expect(page.getByTestId(`edit-deadline-btn-${id}`)).toBeVisible();
+			await expect(page.getByTestId(`recall-assignment-btn-${id}`)).toHaveCount(
+				recallable ? 1 : 0,
+			);
+			await page.keyboard.press("Escape");
+			await expect(page.getByTestId(`edit-deadline-btn-${id}`)).toBeHidden();
+		}
 
 		// Kiểm tra reflow 4 viewport × 2 theme Light/Dark + chụp 6 ảnh POT danh sách
 		const capturePot = process.env.CAPTURE_POT_1217 === "1";
@@ -1556,27 +1521,17 @@ test("#1217: recall unsubmitted duplicate assignment from class detail and bank 
 						}
 						const title = item.querySelector('[data-testid^="assign-title-"]');
 						const meta = item.querySelector('[data-testid^="assign-meta-"]');
-						const tags = item.querySelector('[data-testid^="assign-tags-"]');
-						const progress = item.querySelector(
-							'[data-testid^="assign-progress-"]',
-						);
-						const chevron = item.querySelector("svg.lucide-chevron-down");
-						const recallBtn = item.querySelector(
-							'[data-testid^="recall-assignment-btn-"]',
-						);
-						if (!title || !meta || !tags || !progress || !chevron) {
+						const menu = item.querySelector('[data-testid^="assign-menu-"]');
+						const body = item.querySelector('[id^="assign-body-"]');
+						if (!title || !meta || !menu || !body) {
 							itemErrors.push("missing expected layout element");
 							continue;
 						}
 						const rects = [
 							{ name: "title", rect: title.getBoundingClientRect() },
 							{ name: "meta", rect: meta.getBoundingClientRect() },
-							{ name: "tags", rect: tags.getBoundingClientRect() },
-							{ name: "progress", rect: progress.getBoundingClientRect() },
-							{ name: "chevron", rect: chevron.getBoundingClientRect() },
-							...(recallBtn
-								? [{ name: "recall", rect: recallBtn.getBoundingClientRect() }]
-								: []),
+							{ name: "menu", rect: menu.getBoundingClientRect() },
+							{ name: "body", rect: body.getBoundingClientRect() },
 						];
 						for (let i = 0; i < rects.length; i++) {
 							for (let j = i + 1; j < rects.length; j++) {
@@ -1609,7 +1564,8 @@ test("#1217: recall unsubmitted duplicate assignment from class detail and bank 
 			document.documentElement.classList.remove("dark");
 		});
 		await page.setViewportSize({ width: 1440, height: 900 });
-		await assignedList.getByTestId(`recall-assignment-btn-${dup2Id}`).click();
+		await assignedList.getByTestId(`assign-menu-${dup2Id}`).click();
+		await page.getByTestId(`recall-assignment-btn-${dup2Id}`).click();
 		const recallDialog = page.getByRole("dialog", {
 			name: "Thu hồi bài tập đã giao?",
 		});
@@ -1651,11 +1607,11 @@ test("#1217: recall unsubmitted duplicate assignment from class detail and bank 
 		await expect(recallDialog).toBeHidden();
 
 		await expect(assignedList.locator("article.assign-item")).toHaveCount(2);
+		await expect(assignedList.getByTestId(`assign-menu-${dup2Id}`)).toHaveCount(
+			0,
+		);
 		await expect(
-			assignedList.getByTestId(`recall-assignment-btn-${dup2Id}`),
-		).toHaveCount(0);
-		await expect(
-			assignedList.getByTestId(`recall-assignment-btn-${dup1Id}`),
+			assignedList.getByTestId(`assign-menu-${dup1Id}`),
 		).toBeVisible();
 		await expect(assignedList).toContainText("1/2 đã nộp");
 
@@ -1851,9 +1807,7 @@ test("#1219: teacher selects multiple prompts across filters, previews, assigns 
 	// 4. Mở modal Giao bài tập trên lớp -> chọn 3 đề xuyên suốt bộ lọc
 	await page.goto("/teacher/classes");
 	await page.getByText(CLASS_NAME).click();
-	await page
-		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
-		.click();
+	await openAssignedWork(page);
 	await page.getByRole("button", { name: "Giao bài tập", exact: true }).click();
 	const assignDialog = page.getByRole("dialog", {
 		name: new RegExp(`Giao bài tập · ${CLASS_NAME}`),
@@ -2004,14 +1958,9 @@ test("#1219: teacher selects multiple prompts across filters, previews, assigns 
 	await expect(assignedItems.nth(0)).toContainText(PROMPT_WRITING);
 	await expect(assignedItems.nth(1)).toContainText(PROMPT_READING_1);
 	await expect(assignedItems.nth(2)).toContainText(PROMPT_READING_2);
-	await expect(
-		assignedItems.nth(0).locator("button[aria-expanded]"),
-	).toHaveAttribute("aria-expanded", "true");
 
 	await page.reload();
-	await page
-		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
-		.click();
+	await openAssignedWork(page);
 	await expect(assignedItems).toHaveCount(3);
 	await expect(assignedItems.nth(0)).toContainText(PROMPT_WRITING);
 	await expect(assignedItems.nth(1)).toContainText(PROMPT_READING_1);

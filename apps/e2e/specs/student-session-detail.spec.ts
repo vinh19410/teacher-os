@@ -14,6 +14,7 @@ import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 import {
 	acceptEnrollment,
 	addDaysISO,
+	openSession,
 	orgIdForTeacherEmail,
 	seedStudent,
 	signUpViaApi,
@@ -282,8 +283,8 @@ test("#998: giáo viên cắt PDF sách gốc & giao bài theo buổi → học 
 	await expect(sliceDialog).toBeHidden({ timeout: 20_000 });
 
 	// 4. Giáo viên mở modal Tài liệu buổi 1, kiểm tra Bài giảng đã cắt, upload tài liệu mở rộng & giao bài tương tác gắn buổi
-	const firstSessionRow = page.getByTestId("session-row").first();
-	await firstSessionRow.getByRole("button", { name: /^Tài liệu buổi/ }).click();
+	const firstSession = await openSession(page);
+	await firstSession.getByRole("button", { name: /^Tài liệu buổi/ }).click();
 	const matDialog = page.getByRole("dialog", { name: /^Tài liệu buổi/ });
 	await expect(matDialog).toBeVisible();
 	await expect(matDialog).toContainText(
@@ -343,7 +344,7 @@ test("#998: giáo viên cắt PDF sách gốc & giao bài theo buổi → học 
 	await expect(assignDialog).toBeHidden({ timeout: 15_000 });
 
 	// Mở lại modal Tài liệu buổi 1 để xác minh section bài tập đã giao hiển thị trên cả 2 tab, badge tab 2 giữ đúng 2, và không tràn ngang 320px
-	await firstSessionRow.getByRole("button", { name: /^Tài liệu buổi/ }).click();
+	await firstSession.getByRole("button", { name: /^Tài liệu buổi/ }).click();
 	const reopenedDialog = page.getByRole("dialog", { name: /^Tài liệu buổi/ });
 	await expect(reopenedDialog).toBeVisible();
 	await expect(

@@ -1,7 +1,7 @@
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
-import { signUpViaApi } from "./helpers";
+import { openSession, signUpViaApi } from "./helpers";
 import { seedDatedClass } from "./helpers-dated-class";
 
 const REPORT_DIR = fileURLToPath(
@@ -77,7 +77,9 @@ test("Issue #649: Chụp screenshots 3 viewports light & dark cho tính năng th
 
 	// 3. Chụp danh sách buổi học populated (3 viewports light)
 	await expect(
-		page.getByText("IELTS Writing Task 1: Line Chart"),
+		page
+			.getByTestId("session-row")
+			.filter({ hasText: "IELTS Writing Task 1: Line Chart" }),
 	).toBeVisible();
 
 	for (const vp of VIEWPORTS) {
@@ -90,7 +92,8 @@ test("Issue #649: Chụp screenshots 3 viewports light & dark cho tính năng th
 	}
 
 	// 4. Mở modal Điều chỉnh buổi (có nút Xóa buổi học) và chụp ở 3 viewports
-	await page.getByRole("button", { name: "Điều chỉnh" }).click();
+	const detail = await openSession(page);
+	await detail.getByRole("button", { name: "Dời, sửa hoặc hủy buổi" }).click();
 	const adjustModal = page.getByRole("dialog", {
 		name: /Điều chỉnh buổi/,
 	});

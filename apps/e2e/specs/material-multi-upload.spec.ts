@@ -14,7 +14,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, type Page, test } from "@playwright/test";
-import { signUpViaApi, vietnamTodayISO } from "./helpers";
+import { openSession, signUpViaApi, vietnamTodayISO } from "./helpers";
 import { seedDatedClass } from "./helpers-dated-class";
 
 const PDF_SAMPLE = readFileSync(
@@ -296,9 +296,7 @@ test("tải nhiều file cùng lúc tại Ngân hàng tài liệu, Tài liệu c
 	await page
 		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
 		.click();
-	await page
-		.locator("[data-testid='session-row']")
-		.first()
+	await (await openSession(page))
 		.getByRole("button", { name: /^Tài liệu buổi/ })
 		.click();
 	const sessionDialog = page.getByRole("dialog", { name: /^Tài liệu buổi/ });

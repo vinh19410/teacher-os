@@ -35,6 +35,7 @@ import {
 } from "@playwright/test";
 import {
 	acceptEnrollment,
+	openSession,
 	orgIdForTeacherEmail,
 	seedStudent,
 	signUpViaApi,
@@ -313,7 +314,7 @@ test("#647: upload thật + CORS preflight + «Phát» media + học viên đa-o
 	await page
 		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
 		.click();
-	const sessionRow = page.locator("[data-testid='session-row']").first();
+	const sessionDetail = await openSession(page);
 	// ---- E3b (#676): route tài liệu buổi học chặn giả mạo đuôi + magic-byte ----
 	const sessionFilesUrl = `${API_ORIGIN}/api/classes/${classAId}/sessions/${sessionDate}/materials/files`;
 	const sessionExtSpoof = await page.request.fetch(sessionFilesUrl, {
@@ -343,7 +344,7 @@ test("#647: upload thật + CORS preflight + «Phát» media + học viên đa-o
 		code: "UNSUPPORTED_FILE_TYPE",
 	});
 
-	await sessionRow.getByRole("button", { name: /^Tài liệu buổi/ }).click();
+	await sessionDetail.getByRole("button", { name: /^Tài liệu buổi/ }).click();
 	const sessionDialog = page.getByRole("dialog", { name: /^Tài liệu buổi/ });
 	await expect(
 		sessionDialog.getByTestId("session-materials-empty"),

@@ -7,7 +7,7 @@
  * lesson mang `date` — điều kiện server nhận gắn tài liệu.
  */
 import { expect, type Page, test } from "@playwright/test";
-import { signUpViaApi, vietnamTodayISO } from "./helpers";
+import { openSession, signUpViaApi, vietnamTodayISO } from "./helpers";
 import { seedDatedClass } from "./helpers-dated-class";
 
 async function openFirstSessionMaterials(page: Page, classId: string) {
@@ -15,8 +15,8 @@ async function openFirstSessionMaterials(page: Page, classId: string) {
 	await page
 		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
 		.click();
-	const row = page.locator("[data-testid='session-row']").first();
-	await row.getByRole("button", { name: /^Tài liệu buổi/ }).click();
+	const detail = await openSession(page);
+	await detail.getByRole("button", { name: /^Tài liệu buổi/ }).click();
 	const dialog = page.getByRole("dialog", { name: /^Tài liệu buổi/ });
 	await expect(dialog).toBeVisible();
 	return dialog;

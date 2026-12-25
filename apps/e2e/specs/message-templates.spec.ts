@@ -760,6 +760,7 @@ test.describe("message template bank & contextual composers", () => {
 			await expect(page.getByRole("dialog")).toHaveCount(0);
 
 			// 9) Weekly Entry Point 2: session-template-open-<dateISO> (zero regression + switch to weekly)
+			await page.getByTestId(`session-select-${nextWeekWed}`).click();
 			const sessionTrigger = page.getByTestId(
 				`session-template-open-${nextWeekWed}`,
 			);

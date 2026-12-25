@@ -272,9 +272,15 @@ test("B: gán sau — lớp trống nhập từ template; nhập lần hai bằn
 	).toHaveCount(0);
 	const sessionRows = page.getByTestId("session-row");
 	await expect(sessionRows).toHaveCount(3);
-	await expect(page.getByText("Buổi A1")).toBeVisible();
-	await expect(page.getByText("Thi giữa kỳ A")).toBeVisible();
-	await expect(page.getByText("Buổi B1")).toBeVisible();
+	await expect(
+		page.getByTestId("session-row").filter({ hasText: "Buổi A1" }),
+	).toBeVisible();
+	await expect(
+		page.getByTestId("session-row").filter({ hasText: "Thi giữa kỳ A" }),
+	).toBeVisible();
+	await expect(
+		page.getByTestId("session-row").filter({ hasText: "Buổi B1" }),
+	).toBeVisible();
 
 	for (const vp of [
 		{ name: "desktop-1440x900", width: 1440, height: 900 },
@@ -525,8 +531,16 @@ test("F: nhập giáo trình vào lớp có buổi thủ công trùng ngày — 
 	});
 
 	await page.goto(`/teacher/classes/${classId}`);
-	await expect(page.getByText("Buổi thủ công trùng ngày")).toBeVisible();
-	await expect(page.getByText("Buổi thủ công ngày khác")).toBeVisible();
+	await expect(
+		page
+			.getByTestId("session-row")
+			.filter({ hasText: "Buổi thủ công trùng ngày" }),
+	).toBeVisible();
+	await expect(
+		page
+			.getByTestId("session-row")
+			.filter({ hasText: "Buổi thủ công ngày khác" }),
+	).toBeVisible();
 
 	// Chuyển sang tab "Giáo trình" và mở modal "Nhập từ template"
 	await page.getByRole("tab", { name: "Giáo trình", exact: true }).click();
@@ -605,9 +619,15 @@ test("F: nhập giáo trình vào lớp có buổi thủ công trùng ngày — 
 		page.getByRole("button", { name: "Sắp xếp buổi", exact: true }),
 	).toBeVisible();
 	await expect(page.getByTestId("session-row")).toHaveCount(3);
-	await expect(page.getByText("Buổi A1")).toBeVisible();
-	await expect(page.getByText("Thi giữa kỳ A")).toBeVisible();
-	await expect(page.getByText("Buổi B1")).toBeVisible();
+	await expect(
+		page.getByTestId("session-row").filter({ hasText: "Buổi A1" }),
+	).toBeVisible();
+	await expect(
+		page.getByTestId("session-row").filter({ hasText: "Thi giữa kỳ A" }),
+	).toBeVisible();
+	await expect(
+		page.getByTestId("session-row").filter({ hasText: "Buổi B1" }),
+	).toBeVisible();
 	await expect(page.getByText("Buổi thủ công trùng ngày")).toHaveCount(0);
 	await expect(page.getByText("Buổi thủ công ngày khác")).toHaveCount(0);
 

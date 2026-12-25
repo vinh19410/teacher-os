@@ -10,7 +10,7 @@
  * tài liệu. Spec này kiểm phần delta trên app giáo viên.
  */
 import { expect, type Page, test } from "@playwright/test";
-import { signUpViaApi, vietnamTodayISO } from "./helpers";
+import { openSession, signUpViaApi, vietnamTodayISO } from "./helpers";
 import { seedDatedClass } from "./helpers-dated-class";
 import { API_ORIGIN, WEB_ORIGIN } from "./origins";
 
@@ -73,7 +73,8 @@ test("lớp manual: tạo buổi học kèm tài liệu từ ngân hàng", async
 	// Buổi vừa tạo hiện đúng tài liệu đã pick (gắn trực tiếp).
 	const row = page.getByTestId("session-row").filter({ hasText: TOPIC });
 	await expect(row).toBeVisible();
-	await row.getByRole("button", { name: /^Tài liệu buổi/ }).click();
+	const detail = await openSession(page, row);
+	await detail.getByRole("button", { name: /^Tài liệu buổi/ }).click();
 	const materials = page.getByRole("dialog", { name: /^Tài liệu buổi/ });
 	await expect(
 		materials.getByTestId("material-item").filter({ hasText: TITLE }),
@@ -139,8 +140,8 @@ test("syllabus: thêm buổi học trong template có tài liệu, lớp tạo t
 	await page
 		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
 		.click();
-	const row = page.getByTestId("session-row").first();
-	await row.getByRole("button", { name: /^Tài liệu buổi/ }).click();
+	const detail = await openSession(page);
+	await detail.getByRole("button", { name: /^Tài liệu buổi/ }).click();
 	const materials = page.getByRole("dialog", { name: /^Tài liệu buổi/ });
 	const item = materials
 		.getByTestId("material-item")

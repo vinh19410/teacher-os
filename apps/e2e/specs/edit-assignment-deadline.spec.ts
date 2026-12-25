@@ -168,20 +168,16 @@ test.describe("Edit Assignment Deadline (INIT-EAD)", () => {
 		const assignedList = page.locator("#assigned-list");
 		await expect(assignedList).toBeVisible({ timeout: 20_000 });
 		const card = assignedList.locator("article.assign-item").first();
-		await expect(card).toContainText("Quá hạn");
+		await expect(card).toContainText("Đã hết hạn");
 		await expect(card).toContainText("1/3 đã nộp");
-		await expect(
-			card.getByTestId(`recall-assignment-btn-${assignmentId}`),
-		).toHaveCount(0);
-
-		const toggleBtn = card.locator("button[aria-expanded]");
-		if ((await toggleBtn.getAttribute("aria-expanded")) !== "true") {
-			await toggleBtn.click();
-		}
 		await expect(card).toContainText("Đã nộp · trễ hạn");
 
-		const editBtn = card.getByTestId(`edit-deadline-btn-${assignmentId}`);
+		await card.getByTestId(`assign-menu-${assignmentId}`).click();
+		const editBtn = page.getByTestId(`edit-deadline-btn-${assignmentId}`);
 		await expect(editBtn).toBeVisible();
+		await expect(
+			page.getByTestId(`recall-assignment-btn-${assignmentId}`),
+		).toHaveCount(0);
 		await editBtn.click();
 
 		const modal = page.getByRole("dialog", { name: "Đổi hạn nộp bài tập" });
@@ -217,7 +213,7 @@ test.describe("Edit Assignment Deadline (INIT-EAD)", () => {
 
 		// Verify Teacher Web đồng bộ ngay: badge đổi sang Đang mở, HV A hết trễ hạn, hạn mới 21:00
 		await expect(card).toContainText("Đang mở");
-		await expect(card).not.toContainText("Quá hạn");
+		await expect(card).not.toContainText("Đã hết hạn");
 		await expect(card).toContainText(`21:00 ${newDueDisplay}`);
 		await expect(card).not.toContainText("Đã nộp · trễ hạn");
 		await expect(card).toContainText("Đã nộp");

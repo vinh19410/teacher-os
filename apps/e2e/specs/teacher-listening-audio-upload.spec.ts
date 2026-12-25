@@ -2,7 +2,12 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import { expect, type Page, test } from "@playwright/test";
-import { orgIdForTeacherEmail, seedUserViaE2e, signUpViaApi } from "./helpers";
+import {
+	openAssignedWork,
+	orgIdForTeacherEmail,
+	seedUserViaE2e,
+	signUpViaApi,
+} from "./helpers";
 import { seedQuizFixture } from "./helpers-quiz";
 import {
 	API_ORIGIN,
@@ -122,9 +127,7 @@ test("1. Giáo viên tạo đề Listening tải MP3 → giao lớp → học vi
 
 	// Giao bài tập cho lớp qua UI
 	await page.goto(`${TEACHER_BASE_URL}/classes/${fixture.classId}`);
-	await page
-		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
-		.click();
+	await openAssignedWork(page);
 	await page.getByRole("button", { name: "Giao bài tập", exact: true }).click();
 	const assignDialog = page.getByRole("dialog");
 	await expect(assignDialog).toBeVisible();
