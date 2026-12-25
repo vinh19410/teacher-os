@@ -22,7 +22,7 @@ import {
 	BackButtonIcon,
 	backButtonVariants,
 } from "@teacher-os/ui/components/back-button";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { QuestionTypeStatsPanel } from "@/components/analytics/question-type-stats-panel";
 import {
@@ -37,16 +37,14 @@ import { ClassRosterTab } from "@/components/class-detail/class-roster-tab";
 import { ClassSessionsManageModal } from "@/components/class-detail/class-sessions-manage-modal";
 import { ClassSessionsSection } from "@/components/class-detail/class-sessions-section";
 import { ClassSharedMaterialsTab } from "@/components/class-detail/class-shared-materials-tab";
+import { ClassTodoStrip } from "@/components/class-detail/class-todo-strip";
 import { CurriculumManagementSection } from "@/components/class-detail/curriculum-management-section";
 import type {
 	OccurrenceActionResult,
 	OccurrenceEditPayload,
 } from "@/components/class-detail/session-actions-modal";
 import { AssignClassPromptModal } from "@/components/classes/assign-class-prompt-modal";
-import {
-	ClassAssignmentsTab,
-	type LastAssignedTarget,
-} from "@/components/classes/class-assignments-tab";
+import { ClassAssignmentsTab } from "@/components/classes/class-assignments-tab";
 import { ClassStudyPackSection } from "@/components/classes/class-study-pack-section";
 import { AddClassSessionModal } from "@/components/modals/add-class-session-modal";
 import { ClassStatusModal } from "@/components/modals/class-status-modal";
@@ -68,12 +66,18 @@ import { SectionLabel } from "@/components/ui/section-label";
 import { Tabs } from "@/components/ui/tabs";
 import { VocabDeckList } from "@/components/vocab/vocab-deck-list";
 import {
+	type AssignmentFilter,
+	matchesAssignmentFilter,
+	targetsAwaitingGrade,
+} from "@/lib/class-assignment-work";
+import {
 	classSessionProgress,
 	classSubmissionStat,
 	isSubmissionTargetSubmitted,
 } from "@/lib/class-card-stats";
 import {
 	formatSessionDate,
+	isSessionMissingAttendance,
 	resolveClassSessions,
 	sessionLessonInfo,
 	sessionStatus,
@@ -110,6 +114,7 @@ export type ClassDetailTab = (typeof CLASS_DETAIL_TABS)[number];
  * `validateSearch` để URL không bị normalize.
  */
 const LEGACY_TAB_VALUES = ["sessions", "assignments", "study-pack"] as const;
+type PracticeMode = "sessions" | "assignments" | "study-pack";
 export type LegacyClassDetailTab = (typeof LEGACY_TAB_VALUES)[number];
 
 function isClassDetailTab(
@@ -226,7 +231,16 @@ function ClassDetailRoute() {
 		runOccurrenceWrite(
 			{ type: "session-edit", classId, date: dateISO, payload },
 			payload.moveDate !== undefined ? "Đã dời buổi." : "Đã cập nhật buổi.",
-		);
+		).then((result) => {
+			// Buổi đổi ngày thì khung chi tiết đi theo ngày mới.
+			if (result.ok && payload.moveDate !== undefined) {
+				const dateISO = payload.moveDate;
+				setPickedSession((prev) =>
+					prev ? { ...prev, dateISO } : { classId, dateISO, detailOpen: true },
+				);
+			}
+			return result;
+		});
 	const handleDeleteOccurrence = (dateISO: string) =>
 		runOccurrenceWrite(
 			{ type: "delete-session-occurrence", classId, date: dateISO },
@@ -244,9 +258,6 @@ function ClassDetailRoute() {
 		search.tab === "study-pack"
 			? "sessions-practice"
 			: (search.tab ?? "sessions-practice");
-	// #319: vào bằng ?tab=assignments (nút "← Về lớp" của trang chấm) —
-	// accordion bài đã giao mở sẵn toàn bộ item.
-	const assignmentsFocus = search.tab === "assignments";
 	const [tab, setTab] = useState<string>(activeTab);
 	const [statsFilters, setStatsFilters] =
 		useState<QuestionTypeStatsFilterState>(() =>
@@ -261,47 +272,75 @@ function ClassDetailRoute() {
 	const [manageOpen, setManageOpen] = useState(false);
 	const [addSessionOpen, setAddSessionOpen] = useState(false);
 	const [importSyllabusOpen, setImportSyllabusOpen] = useState(false);
-	const [practiceMode, setPracticeMode] = useState<"sessions" | "study-pack">(
-		() => (search.tab === "study-pack" ? "study-pack" : "sessions"),
+	// "← Về lớp" của trang chấm phát `?tab=assignments` (#319) nên mở lại đúng
+	// danh sách tất cả bài giao.
+	const [practiceMode, setPracticeMode] = useState<PracticeMode>(() =>
+		search.tab === "study-pack" || search.tab === "assignments"
+			? search.tab
+			: "sessions",
 	);
+	const [assignmentFilter, setAssignmentFilter] =
+		useState<AssignmentFilter>("all");
+	const [pickedSession, setPickedSession] = useState<{
+		classId: string;
+		dateISO: string;
+		detailOpen: boolean;
+	} | null>(null);
 	const [consumedStudyPackAssignmentKey, setConsumedStudyPackAssignmentKey] =
 		useState<string | null>(null);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: re-focus study-pack sub-tab when navigating to a new target assignmentId
 	useEffect(() => {
-		if (search.tab === "study-pack") {
+		if (search.tab === "study-pack" || search.tab === "assignments") {
 			setTab("sessions-practice");
-			setPracticeMode("study-pack");
+			setPracticeMode(search.tab);
 		}
 	}, [search.tab, search.assignmentId]);
 	const [assignModalOpen, setAssignModalOpen] = useState(false);
 	const [assignSessionDate, setAssignSessionDate] = useState<string | null>(
 		null,
 	);
-	const [lastAssigned, setLastAssigned] = useState<{
-		classId: string;
-		nonce: number;
-		target?: LastAssignedTarget;
-	}>({ classId, nonce: 0 });
 	const [addStudentOpen, setAddStudentOpen] = useState(false);
 	const [feeModalOpen, setFeeModalOpen] = useState(false);
 	const [editModalOpen, setEditModalOpen] = useState(false);
 	const [statusModalOpen, setStatusModalOpen] = useState(false);
 	const [confirmOpeningOpen, setConfirmOpeningOpen] = useState(false);
 	const [notes, setNotes] = useState<string | null>(null);
-	const resetLastAssigned = () => setLastAssigned({ classId, nonce: 0 });
+	const prevClassIdRef = useRef(classId);
 	useEffect(() => {
-		if (lastAssigned.classId !== classId) {
-			setAssignModalOpen(false);
-			setAssignSessionDate(null);
-			setConfirmOpeningOpen(false);
-			setLastAssigned({ classId, nonce: 0 });
-		}
-	}, [classId, lastAssigned.classId]);
+		if (prevClassIdRef.current === classId) return;
+		prevClassIdRef.current = classId;
+		setAssignModalOpen(false);
+		setAssignSessionDate(null);
+		setConfirmOpeningOpen(false);
+		setAssignmentFilter("all");
+		setPickedSession(null);
+	}, [classId]);
+	const handlePracticeModeChange = (next: PracticeMode) => {
+		setPracticeMode(next);
+		void navigate({
+			to: "/classes/$classId",
+			params: { classId },
+			search: next === "sessions" ? {} : { tab: next },
+			replace: true,
+			resetScroll: false,
+		});
+	};
+	const openAssignModal = (dateISO: string | null) => {
+		setAssignSessionDate(dateISO);
+		setAssignModalOpen(true);
+	};
+	const openSession = (dateISO: string) => {
+		setPickedSession({ classId, dateISO, detailOpen: true });
+		if (practiceMode !== "sessions") handlePracticeModeChange("sessions");
+	};
+	const openAssignments = (filter: AssignmentFilter) => {
+		setAssignmentFilter(filter);
+		if (practiceMode !== "assignments") handlePracticeModeChange("assignments");
+	};
 	const handleTabChange = (nextTab: string) => {
 		setTab(nextTab);
 		if (nextTab !== "sessions-practice") {
 			setPracticeMode("sessions");
-			resetLastAssigned();
 		}
 		if (nextTab === "stats") {
 			void navigate({
@@ -466,13 +505,18 @@ function ClassDetailRoute() {
 	const classAssignments = useMemo(() => {
 		return (data.classAssignments ?? []).filter((ca) => ca.classId === classId);
 	}, [data.classAssignments, classId]);
+	const resolvedSessions = useMemo(
+		() =>
+			resolveClassSessions({
+				cls,
+				lessons: classLessonsForClass,
+				syllabus: sy,
+				classSessions: classSessionsForClass,
+			}),
+		[cls, classLessonsForClass, sy, classSessionsForClass],
+	);
 	const validAssignSessions = useMemo(() => {
-		const resolved = resolveClassSessions({
-			cls,
-			lessons: classLessonsForClass,
-			syllabus: sy,
-			classSessions: classSessionsForClass,
-		});
+		const resolved = resolvedSessions;
 		const projected =
 			!resolved.isManual &&
 			classLessonsForClass.length === 0 &&
@@ -504,13 +548,7 @@ function ClassDetailRoute() {
 						: `Buổi ${s.index} · ${dateText}`,
 				};
 			});
-	}, [
-		cls,
-		classLessonsForClass,
-		sy,
-		classSessionsForClass,
-		data.holidayShifts,
-	]);
+	}, [resolvedSessions, cls, classLessonsForClass, sy, data.holidayShifts]);
 	// "Hôm nay" tính trong memo (#322): data đổi/reload là tính lại; tab mở
 	// qua nửa đêm không tự chuyển "Quá hạn" cho tới khi có refetch — chấp nhận.
 	const rosterDebt = useMemo(
@@ -538,6 +576,21 @@ function ClassDetailRoute() {
 		totalSlots: totalTargetsCount,
 		assignmentCount: classAssignments.length,
 	});
+	const nowMs = Date.now();
+	const todayISO = todayISOVietnam();
+	const unmarkedSessionDates = isPaused
+		? []
+		: (resolvedSessions.sessions ?? [])
+				.filter((s) => isSessionMissingAttendance(s, todayISO))
+				.map((s) => s.dateISO);
+	const awaitingGradeCount = classAssignments.reduce(
+		(sum, ca) => sum + targetsAwaitingGrade(ca, data.assignmentPrompts).length,
+		0,
+	);
+	const missingSubmissionCount = classAssignments.filter((ca) =>
+		matchesAssignmentFilter(ca, "missing", { todayISO, nowMs }),
+	).length;
+	const activePick = pickedSession?.classId === classId ? pickedSession : null;
 	const openingRoster = useMemo<OpeningRosterEntry[]>(() => {
 		const seen = new Set<string>();
 		const entries: OpeningRosterEntry[] = [];
@@ -749,38 +802,47 @@ function ClassDetailRoute() {
 				<div className="space-y-4">
 					<fieldset
 						aria-label="Chế độ luyện tập"
-						className="inline-flex rounded-md bg-muted p-1"
+						className="inline-flex max-w-full flex-wrap rounded-md bg-muted p-1"
 					>
-						<button
-							type="button"
-							aria-pressed={practiceMode === "sessions"}
-							onClick={() => setPracticeMode("sessions")}
-							className={cn(
-								"rounded-sm px-3 py-1.5 font-medium text-sm transition-colors focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none",
-								practiceMode === "sessions"
-									? "bg-background text-foreground shadow-sm"
-									: "text-muted-foreground hover:text-foreground",
-							)}
-						>
-							{"Buổi học & bài giao"}
-						</button>
-						<button
-							type="button"
-							aria-pressed={practiceMode === "study-pack"}
-							onClick={() => {
-								setPracticeMode("study-pack");
-								resetLastAssigned();
-							}}
-							className={cn(
-								"rounded-sm px-3 py-1.5 font-medium text-sm transition-colors focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none",
-								practiceMode === "study-pack"
-									? "bg-background text-foreground shadow-sm"
-									: "text-muted-foreground hover:text-foreground",
-							)}
-						>
-							Self Study Plan
-						</button>
+						{(
+							[
+								["sessions", "Theo buổi"],
+								["assignments", "Tất cả bài giao"],
+								["study-pack", "Self Study Plan"],
+							] as const
+						).map(([mode, label]) => (
+							<button
+								key={mode}
+								type="button"
+								aria-pressed={practiceMode === mode}
+								onClick={() => handlePracticeModeChange(mode)}
+								className={cn(
+									"rounded-sm px-3 py-1.5 font-medium text-sm transition-colors focus-visible:shadow-[var(--focus-ring)] focus-visible:outline-none",
+									practiceMode === mode
+										? "bg-background text-foreground shadow-sm"
+										: "text-muted-foreground hover:text-foreground",
+								)}
+							>
+								{label}
+								{mode === "assignments" && classAssignments.length > 0 && (
+									<span aria-hidden="true" className="ml-1 tabular-nums">
+										({classAssignments.length})
+									</span>
+								)}
+							</button>
+						))}
 					</fieldset>
+
+					{practiceMode !== "study-pack" && (
+						<ClassTodoStrip
+							unmarkedSessionDates={unmarkedSessionDates}
+							awaitingGradeCount={awaitingGradeCount}
+							missingSubmissionCount={missingSubmissionCount}
+							onOpenSession={openSession}
+							onOpenToGrade={() => openAssignments("to-grade")}
+							onOpenMissing={() => openAssignments("missing")}
+						/>
+					)}
 
 					{practiceMode === "study-pack" ? (
 						<ClassStudyPackSection
@@ -798,65 +860,71 @@ function ClassDetailRoute() {
 								setConsumedStudyPackAssignmentKey(`${cls.id}:${id}`)
 							}
 						/>
+					) : practiceMode === "assignments" ? (
+						<ClassAssignmentsTab
+							key={`assign-${classId}`}
+							classGroup={cls}
+							onOpenAssignModal={() => openAssignModal(null)}
+							filter={assignmentFilter}
+							onFilterChange={setAssignmentFilter}
+							onOpenSession={
+								resolvedSessions.sessions ? openSession : undefined
+							}
+							run={run}
+							isPending={isPending}
+							busy={busy}
+						/>
 					) : (
-						<div className="grid grid-cols-1 gap-6 xl:grid-cols-2 xl:items-start [&>*]:min-w-0">
-							<ClassSessionsSection
-								cls={cls}
-								lessons={classLessonsForClass}
-								legacyLessons={classLessons}
-								syllabus={sy}
-								classSessions={classSessionsForClass}
-								holidayShifts={data.holidayShifts}
-								absenceShifts={data.absenceShifts}
-								enrollments={data.enrollments}
-								sessionMeetings={data.sessionMeetings}
-								canResetZoom={canResetZoom}
-								classAssignments={classAssignments}
-								onOpenAssignForSession={(dateISO) => {
-									setAssignSessionDate(dateISO);
-									setAssignModalOpen(true);
-								}}
-								onRefresh={refresh}
-								studentById={studentById}
-								run={run}
-								onComplete={handleCompleteOccurrence}
-								onCancelOccurrence={handleCancelOccurrence}
-								onSaveEdit={handleSaveOccurrenceEdit}
-								onDeleteOccurrence={handleDeleteOccurrence}
-								onAddSession={
-									canAddManualSession
-										? () => setAddSessionOpen(true)
-										: undefined
-								}
-								onImportSyllabus={
-									canImportSyllabus
-										? () => setImportSyllabusOpen(true)
-										: undefined
-								}
-								isPending={isPending}
-								busy={busy}
-							/>
-							<ClassAssignmentsTab
-								key={`assign-${classId}`}
-								classGroup={cls}
-								onOpenAssignModal={() => {
-									setAssignSessionDate(null);
-									setAssignModalOpen(true);
-								}}
-								assignmentsFocus={assignmentsFocus}
-								lastAssignedNonce={
-									lastAssigned.classId === cls.id ? lastAssigned.nonce : 0
-								}
-								lastAssignedTarget={
-									lastAssigned.classId === cls.id
-										? lastAssigned.target
-										: undefined
-								}
-								run={run}
-								isPending={isPending}
-								busy={busy}
-							/>
-						</div>
+						<ClassSessionsSection
+							cls={cls}
+							lessons={classLessonsForClass}
+							legacyLessons={classLessons}
+							syllabus={sy}
+							classSessions={classSessionsForClass}
+							holidayShifts={data.holidayShifts}
+							absenceShifts={data.absenceShifts}
+							enrollments={data.enrollments}
+							sessionMeetings={data.sessionMeetings}
+							canResetZoom={canResetZoom}
+							classAssignments={classAssignments}
+							onOpenAssignForSession={openAssignModal}
+							renderSessionAssignments={(dateISO) => (
+								<ClassAssignmentsTab
+									key={`assign-${classId}-${dateISO}`}
+									classGroup={cls}
+									sessionDateISO={dateISO}
+									onOpenAssignModal={() => openAssignModal(dateISO)}
+									run={run}
+									isPending={isPending}
+									busy={busy}
+								/>
+							)}
+							selectedDateISO={activePick?.dateISO ?? null}
+							onSelectSession={openSession}
+							detailOpen={activePick?.detailOpen ?? false}
+							onCloseDetail={() =>
+								setPickedSession((prev) =>
+									prev ? { ...prev, detailOpen: false } : prev,
+								)
+							}
+							onRefresh={refresh}
+							studentById={studentById}
+							run={run}
+							onComplete={handleCompleteOccurrence}
+							onCancelOccurrence={handleCancelOccurrence}
+							onSaveEdit={handleSaveOccurrenceEdit}
+							onDeleteOccurrence={handleDeleteOccurrence}
+							onAddSession={
+								canAddManualSession ? () => setAddSessionOpen(true) : undefined
+							}
+							onImportSyllabus={
+								canImportSyllabus
+									? () => setImportSyllabusOpen(true)
+									: undefined
+							}
+							isPending={isPending}
+							busy={busy}
+						/>
 					)}
 				</div>
 			)}
@@ -1042,16 +1110,8 @@ function ClassDetailRoute() {
 				classGroup={cls}
 				sessions={validAssignSessions}
 				defaultSessionDate={assignSessionDate}
-				onAssigned={(info) =>
-					setLastAssigned((prev) => ({
-						classId: cls.id,
-						nonce: (prev.classId === cls.id ? prev.nonce : 0) + 1,
-						target: {
-							assignedId: info.assignedId,
-							baselineIds: info.baselineIds,
-						},
-					}))
-				}
+				// Bài vừa giao phải thấy ngay, dù bộ lọc đang chọn không khớp nó.
+				onAssigned={() => setAssignmentFilter("all")}
 				onRequestAddStudent={
 					isPaused
 						? undefined

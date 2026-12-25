@@ -85,6 +85,9 @@
 			},
 			"appSteps": [
 				{
+					"clickFirst": "[data-testid='session-row']:has-text('Buổi 3/') button"
+				},
+				{
 					"clickFirst": "[data-testid='session-attendance-open-3']"
 				},
 				{

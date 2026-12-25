@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
 import {
 	fillRichEditor,
+	openAssignedWork,
 	orgIdForTeacherEmail,
 	signUpViaApi,
 	verifyStudentEmailFromMailLog,
@@ -165,9 +166,7 @@ test("hybrid Grammar + Writing assignment: author, preview, assign, student take
 
 	// 3. Teacher assigns the hybrid prompt to the class
 	await teacherPage.goto(`${TEACHER_BASE_URL}/classes/${fixture.classId}`);
-	await teacherPage
-		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
-		.click();
+	await openAssignedWork(teacherPage);
 	await teacherPage
 		.getByRole("button", { name: "Giao bài tập", exact: true })
 		.click();

@@ -328,8 +328,14 @@ test("1. Giáo viên sync lại giáo trình sau khi template cập nhật, gi�
 		.click();
 	const sessionRows = page.getByTestId("session-row");
 	await expect(sessionRows).toHaveCount(4);
-	await expect(page.getByText("Buổi A1 (Cập nhật v2)")).toBeVisible();
-	await expect(page.getByText("Buổi B2 (Mới)")).toBeVisible();
+	await expect(
+		page
+			.getByTestId("session-row")
+			.filter({ hasText: "Buổi A1 (Cập nhật v2)" }),
+	).toBeVisible();
+	await expect(
+		page.getByTestId("session-row").filter({ hasText: "Buổi B2 (Mới)" }),
+	).toBeVisible();
 
 	// Quản lý buổi không còn banner và giữ tiến độ "Đã dạy" ở bài 1, "Sắp tới" ở bài 4.
 	await page.getByRole("button", { name: "Sắp xếp buổi", exact: true }).click();
@@ -417,7 +423,11 @@ test("2. Lớp đã có học viên và lịch buổi thực tế giữ nguyên 
 		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
 		.click();
 	await expect(page.getByTestId("session-row")).toHaveCount(3);
-	await expect(page.getByText("Buổi A1 (Real Class v2)")).toBeVisible();
+	await expect(
+		page
+			.getByTestId("session-row")
+			.filter({ hasText: "Buổi A1 (Real Class v2)" }),
+	).toBeVisible();
 });
 
 test("3. Template gốc bị xóa cho phép chọn template thay thế và đồng bộ thành công (#700)", async ({

@@ -451,7 +451,7 @@ test("AC-18: Luồng 1 mở rộng lịch có 2 buổi quá khứ, né kỳ ngh�
 	await expect(
 		sessionRows
 			.filter({ hasText: formatDayMonth(d4) })
-			.filter({ hasText: "Nghỉ lễ — Đã dời lịch" }),
+			.filter({ hasText: "Nghỉ lễ" }),
 	).toHaveCount(1);
 	await expect(
 		sessionRows
@@ -463,9 +463,15 @@ test("AC-18: Luồng 1 mở rộng lịch có 2 buổi quá khứ, né kỳ ngh�
 			.filter({ hasText: formatDayMonth(d6) })
 			.filter({ hasText: "Bài 5 Mới" }),
 	).toHaveCount(1);
-	await expect(page.getByText("Bài 1 Mới")).toBeVisible();
-	await expect(page.getByText("Bài 4 Mới")).toBeVisible();
-	await expect(page.getByText("Bài 5 Mới")).toBeVisible();
+	await expect(
+		page.getByTestId("session-row").filter({ hasText: "Bài 1 Mới" }),
+	).toBeVisible();
+	await expect(
+		page.getByTestId("session-row").filter({ hasText: "Bài 4 Mới" }),
+	).toBeVisible();
+	await expect(
+		page.getByTestId("session-row").filter({ hasText: "Bài 5 Mới" }),
+	).toBeVisible();
 
 	await page.getByRole("tab", { name: "Học viên", exact: true }).click();
 	const rosterRow = page.locator("tbody tr", { hasText: "Học viên Luồng 1" });
@@ -660,9 +666,15 @@ test("AC-19: Luồng 2 đổi sang template ngắn hơn khi template gốc còn 
 		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
 		.click();
 	await expect(page.getByTestId("session-row")).toHaveCount(3);
-	await expect(page.getByText("Ngắn 1")).toBeVisible();
-	await expect(page.getByText("Ngắn 2")).toBeVisible();
-	await expect(page.getByText("Ngắn 3")).toBeVisible();
+	await expect(
+		page.getByTestId("session-row").filter({ hasText: "Ngắn 1" }),
+	).toBeVisible();
+	await expect(
+		page.getByTestId("session-row").filter({ hasText: "Ngắn 2" }),
+	).toBeVisible();
+	await expect(
+		page.getByTestId("session-row").filter({ hasText: "Ngắn 3" }),
+	).toBeVisible();
 
 	const snapAfter = await fetchKernelSnapshot(page);
 	const clsAfter = snapAfter.classes.find((c) => c.id === classId);

@@ -616,6 +616,19 @@ export function sessionLessonInfo(
 	};
 }
 
+const NUMBERED_TITLE = /^(buổi|bài|lesson|session|unit)\s*\d+$/i;
+
+/** Tên hiển thị của buổi trong danh sách chọn. Bài giáo trình chỉ đặt tên kiểu
+ * "Buổi 21" đọc như số thứ tự buổi của lớp, nên nhường chỗ cho tên module. */
+export function sessionListTitle(
+	info: Pick<SessionLessonInfo, "title" | "moduleTitle">,
+): string {
+	if (!info.title) return "Chưa có chủ đề";
+	return NUMBERED_TITLE.test(info.title.trim()) && info.moduleTitle
+		? info.moduleTitle
+		: info.title;
+}
+
 /**
  * In-place attendance support (issue #91).
  *
@@ -960,6 +973,19 @@ export function sessionAttendanceTally(
 		holiday,
 		unmarked: states.length - marked - absent - cancelled - holiday,
 	};
+}
+
+/** Buổi đã qua ngày mà chưa học viên nào được điểm danh. */
+export function isSessionMissingAttendance(
+	session: ClassSession,
+	todayISO: string,
+): boolean {
+	if (session.dateISO >= todayISO || sessionStatus(session) !== "upcoming") {
+		return false;
+	}
+	if (sessionStudents(session).length === 0) return false;
+	const { marked, absent } = sessionAttendanceTally(session, todayISO);
+	return marked + absent === 0;
 }
 
 /**

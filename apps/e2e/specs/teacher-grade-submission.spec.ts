@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { createClient } from "@libsql/client";
 import { type BrowserContext, expect, type Page, test } from "@playwright/test";
 import {
+	openAssignedWork,
 	orgIdForTeacherEmail,
 	signUpViaApi,
 	verifyStudentEmailFromMailLog,
@@ -938,30 +939,12 @@ test.describe("Teacher grades Writing/Speaking submissions", () => {
 
 		// 2) Giáo viên mở chi tiết lớp (không gắn ?tab=assignments) → kiểm chứng panel bài tập lớp.
 		await teacherPage.goto(`${TEACHER_BASE_URL}/classes/${fixture.classId}`);
+		await openAssignedWork(teacherPage);
 		await expect(teacherPage.locator("#assigned-list")).toBeVisible();
 		const quizItem = teacherPage.locator("article.assign-item", {
 			hasText: quizTitle,
 		});
 		await expect(quizItem).toBeVisible();
-		const quizToggle = quizItem.locator("button[aria-expanded]").first();
-		const wasExpanded =
-			(await quizToggle.getAttribute("aria-expanded")) === "true";
-		if (process.env.CAPTURE_POT_ISSUE === "977") {
-			await quizToggle.focus();
-			await expect(quizToggle).toBeFocused();
-			await teacherPage.keyboard.press("Enter");
-			await expect(quizToggle).toHaveAttribute(
-				"aria-expanded",
-				wasExpanded ? "false" : "true",
-			);
-			if (wasExpanded) {
-				await teacherPage.keyboard.press("Enter");
-				await expect(quizToggle).toHaveAttribute("aria-expanded", "true");
-			}
-		} else if (!wasExpanded) {
-			await quizToggle.click();
-			await expect(quizToggle).toHaveAttribute("aria-expanded", "true");
-		}
 		await expect(quizItem).toContainText("Tự chấm · 3/3");
 		await expect(quizItem).not.toContainText("Chấm bài");
 		await expect(

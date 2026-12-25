@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 import {
 	expectReadySaveBlocked,
 	fillRichEditor,
+	openAssignedWork,
 	orgIdForTeacherEmail,
 	selectWritingTask2,
 	signUpViaApi,
@@ -723,9 +724,7 @@ test("author answer explanation, preserve through preview and test-builder updat
 		prompts: [],
 	});
 	await page.goto(`/teacher/classes/${fixture.classId}`);
-	await page
-		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
-		.click();
+	await openAssignedWork(page);
 	await page.getByRole("button", { name: "Giao bài tập", exact: true }).click();
 	const assignDialog = page.getByRole("dialog", {
 		name: /Giao bài tập · Lớp Reading 571/,

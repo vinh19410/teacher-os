@@ -6,6 +6,7 @@ import {
 	addDaysISO,
 	gotoWeek,
 	openClassScheduleTab,
+	openSession,
 	seedStudent,
 	signUpViaApi,
 	vietnamTodayISO,
@@ -76,11 +77,13 @@ test("login → tạo lớp có lịch → thấy buổi → buổi tương lai 
 	await expect(confirmModal1).toBeHidden();
 	await expect(page.getByText("Đang học")).toBeVisible();
 
-	// 4. See the generated sessions: "Buổi học & luyện tập" tab → 12 "Sắp tới".
+	// 4. See the generated sessions: "Buổi học & luyện tập" tab → 12 upcoming sessions.
 	await page
 		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
 		.click();
-	await expect(page.getByText("Sắp tới", { exact: true })).toHaveCount(12);
+	await expect(
+		page.getByRole("heading", { name: "Sắp tới (12)", exact: true }),
+	).toBeVisible();
 	// Issue #91: the class starts tomorrow → the VN date gate keeps every
 	// occurrence future → badges only, never an in-place check-in button.
 	await expect(page.getByRole("button", { name: "Điểm danh" })).toHaveCount(0);
@@ -130,7 +133,9 @@ test("login → tạo lớp có lịch → thấy buổi → buổi tương lai 
 	// Badge counts live on the class "Buổi học & luyện tập" tab, never on /schedule.
 	await openClassScheduleTab(page, CLASS_NAME);
 	await expect(page.getByText("đã điểm danh")).toHaveCount(0);
-	await expect(page.getByText("Sắp tới", { exact: true })).toHaveCount(12);
+	await expect(
+		page.getByRole("heading", { name: "Sắp tới (12)", exact: true }),
+	).toBeVisible();
 });
 
 /**
@@ -225,7 +230,9 @@ test("điểm danh tại chỗ trên tab Buổi học & luyện tập (lớp sta
 	await expect(page.getByText("Đã điểm danh.")).toBeVisible();
 	// Badge flip is the deterministic completion barrier (toast is transient).
 	await expect(page.getByText("1/1 đã điểm danh")).toHaveCount(1);
-	await expect(page.getByText("Sắp tới", { exact: true })).toHaveCount(11);
+	await expect(
+		page.getByRole("heading", { name: "Sắp tới (11)", exact: true }),
+	).toBeVisible();
 
 	// Persisted server-side: survives a reload; next head is a week out →
 	// future → no CTA left on the tab.
@@ -475,11 +482,10 @@ test("danh sách buổi học giáo viên ẩn section Tài liệu / Mục tiêu
 
 	const firstRow = rows.first();
 	await expect(firstRow).toContainText("Module 6 — Internet & Changing World");
-	await expect(firstRow).toContainText("Buổi 19");
-	await expect(rows.nth(1)).toContainText("Buổi 20");
 
-	for (const idx of [0, 1]) {
-		const row = rows.nth(idx);
+	for (const [idx, topic] of ["Buổi 19", "Buổi 20"].entries()) {
+		const row = await openSession(page, rows.nth(idx));
+		await expect(row).toContainText(topic);
 		for (const forbidden of [
 			"Tài liệu:",
 			"Mục tiêu:",
@@ -492,9 +498,12 @@ test("danh sách buổi học giáo viên ẩn section Tài liệu / Mục tiêu
 		}
 	}
 
-	const materialsBtn = firstRow.getByRole("button", { name: /^Tài liệu buổi/ });
-	const copyLinkBtn = firstRow.getByRole("button", { name: /^Sao chép link/ });
-	const adjustBtn = firstRow.getByRole("button", { name: "Điều chỉnh" });
+	const detail = await openSession(page, firstRow);
+	const materialsBtn = detail.getByRole("button", { name: /^Tài liệu buổi/ });
+	const copyLinkBtn = detail.getByRole("button", { name: /^Sao chép link/ });
+	const adjustBtn = detail.getByRole("button", {
+		name: "Dời, sửa hoặc hủy buổi",
+	});
 	await expect(materialsBtn).toBeVisible();
 	await expect(copyLinkBtn).toBeVisible();
 	await expect(adjustBtn).toBeVisible();
@@ -507,7 +516,7 @@ test("danh sách buổi học giáo viên ẩn section Tài liệu / Mục tiêu
 
 	await copyLinkBtn.click();
 	await expect(
-		firstRow.getByRole("button", { name: /^Đã sao chép/ }),
+		detail.getByRole("button", { name: /^Đã sao chép/ }),
 	).toBeVisible();
 	const copiedUrl = await page.evaluate(() => navigator.clipboard.readText());
 	expect(copiedUrl).toContain(`/student/classes/${classId}/sessions/`);

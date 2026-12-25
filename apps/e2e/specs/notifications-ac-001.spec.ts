@@ -2,6 +2,7 @@ import { createClient } from "@libsql/client";
 import { expect, type Page, test } from "@playwright/test";
 import {
 	isoInDaysFromTodayVN,
+	openAssignedWork,
 	orgIdForTeacherEmail,
 	readVerificationEmails,
 	seedStudent,
@@ -166,9 +167,7 @@ async function assignPromptToClass(page: Page) {
 	await page.getByText("Lớp học", { exact: true }).first().click();
 	await expect(page).toHaveURL(/\/classes$/);
 	await page.getByText(CLASS_NAME).click();
-	await page
-		.getByRole("tab", { name: "Buổi học & luyện tập", exact: true })
-		.click();
+	await openAssignedWork(page);
 	await page.getByRole("button", { name: "Giao bài tập", exact: true }).click();
 	const assignDialog = page.getByRole("dialog", {
 		name: new RegExp(`Giao bài tập · ${CLASS_NAME}`),

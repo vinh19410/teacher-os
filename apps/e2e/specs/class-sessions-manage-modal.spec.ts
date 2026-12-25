@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, type Page, test } from "@playwright/test";
-import { signUpViaApi } from "./helpers";
+import { openSession, signUpViaApi } from "./helpers";
 
 const REPORT_DIR = fileURLToPath(
 	new URL("../../../plans/reports", import.meta.url),
@@ -134,15 +134,13 @@ test("manage modal reorders lessons and the schedule table follows (#221)", asyn
 		scheduleRows.filter({ hasText: "Buổi A1" }).first(),
 	).toBeVisible();
 	const slotTimeRegex = /(Thứ [^·]+|Chủ Nhật, [^·]+) · \d{2}:\d{2}–\d{2}:\d{2}/;
-	const row1Match = (await scheduleRows.nth(0).innerText()).match(
-		slotTimeRegex,
-	);
-	const row2Match = (await scheduleRows.nth(1).innerText()).match(
-		slotTimeRegex,
-	);
-	const row3Match = (await scheduleRows.nth(2).innerText()).match(
-		slotTimeRegex,
-	);
+	const slotTextOf = async (index: number) =>
+		(
+			await (await openSession(page, scheduleRows.nth(index))).innerText()
+		).match(slotTimeRegex);
+	const row1Match = await slotTextOf(0);
+	const row2Match = await slotTextOf(1);
+	const row3Match = await slotTextOf(2);
 	expect(row1Match).not.toBeNull();
 	expect(row2Match).not.toBeNull();
 	expect(row3Match).not.toBeNull();

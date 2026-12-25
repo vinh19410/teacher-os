@@ -272,8 +272,8 @@ describe("ClassAssignmentsTab (#208, #717)", () => {
 		expect(html).toContain("Writing Task 1 — Process");
 		expect(html).toContain("Writing Task 2 — Discuss");
 
-		expect(html).toContain("Đã nộp hết");
-		expect(html).toContain("Quá hạn");
+		expect(html).toContain("2/2 đã nộp");
+		expect(html).toContain("Đã hết hạn");
 		expect(html).toContain("Đang mở");
 		expect(html).toContain("2/6 đã nộp");
 
@@ -402,7 +402,6 @@ describe("ClassAssignmentsTab (#208, #717)", () => {
 			<ClassAssignmentsTab
 				classGroup={testClass}
 				onOpenAssignModal={vi.fn()}
-				assignmentsFocus
 			/>,
 		);
 
@@ -433,158 +432,6 @@ describe("ClassAssignmentsTab (#208, #717)", () => {
 				.getAllByRole("link", { name: "Xem / sửa điểm" })
 				.some((a) => a.getAttribute("href") === "/grading/att-4?from=class"),
 		).toBe(true);
-	});
-
-	it("assignmentsFocus opens every accordion item", () => {
-		const html = renderToStaticMarkup(
-			<ClassAssignmentsTab
-				classGroup={testClass}
-				onOpenAssignModal={vi.fn()}
-				assignmentsFocus
-			/>,
-		);
-
-		const items = html.match(/class="assign-item/g)?.length ?? 0;
-		const expanded = html.match(/aria-expanded="true"/g)?.length ?? 0;
-		expect(items).toBeGreaterThan(0);
-		expect(expanded).toBe(items);
-	});
-
-	it("tự động mở sẵn bài mới nhất đầu danh sách khi lastAssignedNonce tăng (#717)", () => {
-		const caPendingOlder: ClassAssignment = {
-			id: "ca-pending-older",
-			classId: "cl-1",
-			promptId: "p-writing",
-			title: "Bài cũ đang chờ chấm",
-			due: "2030-01-05",
-			note: "",
-			createdAt: "2026-09-20T10:00:00.000Z",
-			targets: [
-				{
-					studentId: "st-1",
-					submittedAt: "2026-09-20T10:00:00.000Z",
-					attemptId: "att-old",
-					gradedAt: null,
-					band: null,
-				},
-			],
-		};
-		const caNewest: ClassAssignment = {
-			id: "ca-newest",
-			classId: "cl-1",
-			promptId: "p-ready",
-			title: "Bài mới vừa giao",
-			due: "2030-01-12",
-			note: "",
-			createdAt: "2026-09-25T10:00:00.000Z",
-			targets: [{ studentId: "st-1", submittedAt: null }],
-		};
-		currentDataFixture = {
-			classAssignments: [caPendingOlder],
-			assignmentPrompts: testPrompts,
-			students: testStudents,
-		};
-
-		const { rerender } = render(
-			<ClassAssignmentsTab
-				classGroup={testClass}
-				onOpenAssignModal={vi.fn()}
-				lastAssignedNonce={0}
-			/>,
-		);
-
-		currentDataFixture = {
-			classAssignments: [caNewest, caPendingOlder],
-			assignmentPrompts: testPrompts,
-			students: testStudents,
-		};
-		rerender(
-			<ClassAssignmentsTab
-				classGroup={testClass}
-				onOpenAssignModal={vi.fn()}
-				lastAssignedNonce={1}
-			/>,
-		);
-
-		const newestBtn = screen.getByRole("button", {
-			name: /^Bài mới vừa giao/,
-		});
-		expect(newestBtn.getAttribute("aria-expanded")).toBe("true");
-	});
-
-	it("chờ snapshot mới commit nếu lastAssignedNonce tăng trước khi bài mới xuất hiện (#717)", () => {
-		const caPendingOlder: ClassAssignment = {
-			id: "ca-pending-older",
-			classId: "cl-1",
-			promptId: "p-writing",
-			title: "Bài cũ đang chờ chấm",
-			due: "2030-01-05",
-			note: "",
-			createdAt: "2026-09-20T10:00:00.000Z",
-			targets: [
-				{
-					studentId: "st-1",
-					submittedAt: "2026-09-20T10:00:00.000Z",
-					attemptId: "att-old",
-					gradedAt: null,
-					band: null,
-				},
-			],
-		};
-		const caNewest: ClassAssignment = {
-			id: "ca-newest-async",
-			classId: "cl-1",
-			promptId: "p-ready",
-			title: "Bài mới đến sau một nhịp",
-			due: "2030-01-12",
-			note: "",
-			createdAt: "2026-09-25T10:00:00.000Z",
-			targets: [{ studentId: "st-1", submittedAt: null }],
-		};
-		currentDataFixture = {
-			classAssignments: [caPendingOlder],
-			assignmentPrompts: testPrompts,
-			students: testStudents,
-		};
-
-		const baselineIds = new Set(["ca-pending-older"]);
-		const { rerender } = render(
-			<ClassAssignmentsTab
-				classGroup={testClass}
-				onOpenAssignModal={vi.fn()}
-				lastAssignedNonce={0}
-			/>,
-		);
-
-		// Nhịp 1: nonce đã tăng kèm baselineIds trước khi DataProvider commit snapshot mới
-		rerender(
-			<ClassAssignmentsTab
-				classGroup={testClass}
-				onOpenAssignModal={vi.fn()}
-				lastAssignedNonce={1}
-				lastAssignedTarget={{ baselineIds }}
-			/>,
-		);
-
-		// Nhịp 2: snapshot mới về tới -> phải nhận ra ca-newest-async và tự mở sẵn
-		currentDataFixture = {
-			classAssignments: [caNewest, caPendingOlder],
-			assignmentPrompts: testPrompts,
-			students: testStudents,
-		};
-		rerender(
-			<ClassAssignmentsTab
-				classGroup={testClass}
-				onOpenAssignModal={vi.fn()}
-				lastAssignedNonce={1}
-				lastAssignedTarget={{ baselineIds }}
-			/>,
-		);
-
-		const newestBtn = screen.getByRole("button", {
-			name: /^Bài mới đến sau một nhịp/,
-		});
-		expect(newestBtn.getAttribute("aria-expanded")).toBe("true");
 	});
 
 	it("formats HH:mm dd/mm/yyyy in assigned list when dueAt is present (#572)", () => {
@@ -666,7 +513,6 @@ describe("ClassAssignmentsTab (#208, #717)", () => {
 			<ClassAssignmentsTab
 				classGroup={testClass}
 				onOpenAssignModal={vi.fn()}
-				assignmentsFocus
 			/>,
 		);
 		expect(listHtml).toContain("+ Writing");
@@ -1069,7 +915,6 @@ describe("ClassAssignmentsTab (#208, #717)", () => {
 			<ClassAssignmentsTab
 				classGroup={testClass}
 				onOpenAssignModal={vi.fn()}
-				assignmentsFocus
 			/>,
 		);
 
@@ -1122,7 +967,7 @@ describe("ClassAssignmentsTab (#208, #717)", () => {
 		).not.toBeNull();
 	});
 
-	it("defaultOpenIds skips newer auto-graded quiz and opens older pending gradable assignment (#977)", () => {
+	it('"Cần chấm" lists only submissions a teacher must grade, not auto-graded quizzes', () => {
 		const grammarPrompt: AssignmentPrompt = {
 			id: "p-grammar-only",
 			skill: "grammar",
@@ -1190,17 +1035,17 @@ describe("ClassAssignmentsTab (#208, #717)", () => {
 			<ClassAssignmentsTab
 				classGroup={testClass}
 				onOpenAssignModal={vi.fn()}
+				filter="to-grade"
 			/>,
 		);
 
-		const mcqBtn = screen.getByRole("button", {
-			name: /^Bài MCQ tự chấm mới hơn/,
-		});
-		const writingBtn = screen.getByRole("button", {
-			name: /^Bài Writing chờ chấm cũ hơn/,
-		});
-		expect(mcqBtn.getAttribute("aria-expanded")).toBe("false");
-		expect(writingBtn.getAttribute("aria-expanded")).toBe("true");
+		expect(
+			screen.getByRole("article", { name: "Bài Writing chờ chấm cũ hơn" }),
+		).toBeTruthy();
+		expect(screen.queryByText("Bài MCQ tự chấm mới hơn")).toBeNull();
+		expect(screen.getByTestId("assign-filter-to-grade").textContent).toContain(
+			"(1)",
+		);
 	});
 
 	it("hides Band label in graded status tag for communication classes while keeping Xem / sửa điểm link", () => {
@@ -1238,7 +1083,6 @@ describe("ClassAssignmentsTab (#208, #717)", () => {
 			<ClassAssignmentsTab
 				classGroup={commClass}
 				onOpenAssignModal={vi.fn()}
-				assignmentsFocus
 			/>,
 		);
 
@@ -1287,7 +1131,6 @@ describe("ClassAssignmentsTab (#208, #717)", () => {
 			<ClassAssignmentsTab
 				classGroup={commClass}
 				onOpenAssignModal={vi.fn()}
-				assignmentsFocus
 			/>,
 		);
 
@@ -1298,7 +1141,7 @@ describe("ClassAssignmentsTab (#208, #717)", () => {
 		).toBe("/grading/att-comm-100?from=class");
 	});
 
-	it("dùng @container và bố cục 2 tầng để hiển thị đầy đủ tiêu đề, metadata, tag và thanh tiến độ ở cột 50% và màn hình nhỏ", () => {
+	it("hiển thị đầy đủ tiêu đề, metadata và tên học viên dài, không cắt chữ", () => {
 		const hybridPrompt: AssignmentPrompt = {
 			id: "p-hybrid-layout",
 			skill: "reading",
@@ -1359,7 +1202,6 @@ describe("ClassAssignmentsTab (#208, #717)", () => {
 			<ClassAssignmentsTab
 				classGroup={testClass}
 				onOpenAssignModal={vi.fn()}
-				assignmentsFocus
 				run={vi.fn()}
 				isPending={() => false}
 				busy={false}
@@ -1374,14 +1216,6 @@ describe("ClassAssignmentsTab (#208, #717)", () => {
 			"max-sm:[&>div:first-child]:flex-wrap",
 		);
 
-		const toggleBtn = container.querySelector(
-			"article.assign-item button[aria-expanded]",
-		) as HTMLButtonElement | null;
-		expect(toggleBtn).not.toBeNull();
-		expect(toggleBtn?.className).toContain("flex-col");
-		expect(toggleBtn?.className).not.toContain("sm:flex-nowrap");
-		expect(toggleBtn?.innerHTML).not.toContain("sm:basis-0");
-
 		const titleEl = screen.getByTestId("assign-title-ca-layout-1");
 		expect(titleEl.textContent).toBe(hybridPrompt.title);
 		expect(titleEl.className).toContain("break-words");
@@ -1392,22 +1226,10 @@ describe("ClassAssignmentsTab (#208, #717)", () => {
 		expect(metaEl.textContent).toContain("1/1 đã nộp");
 		expect(metaEl.textContent).toContain("Giao 1/2 HV");
 
-		const tagsEl = screen.getByTestId("assign-tags-ca-layout-1");
-		expect(tagsEl.textContent).toContain("Đã nộp hết");
-		expect(tagsEl.textContent).toContain("Buổi Chủ Nhật, 06/12");
-		expect(tagsEl.textContent).toContain("+ Writing");
-
-		const progressEl = screen.getByTestId("assign-progress-ca-layout-1");
-		const progressClasses = progressEl.className.split(/\s+/);
-		expect(progressClasses).not.toContain("hidden");
-		expect(progressClasses).toContain("overflow-hidden");
-		expect(progressClasses).toContain("w-full");
-		expect(progressClasses).toContain("@sm:w-24");
-
-		const subRow = container.querySelector(".sub-row");
-		expect(subRow).not.toBeNull();
-		expect(subRow?.className).toContain("@xl:flex-row");
-		expect(subRow?.className).not.toContain("sm:flex-row");
+		expect(screen.getByTestId("assign-group-2026-12-06").textContent).toContain(
+			"Buổi Chủ Nhật, 06/12",
+		);
+		expect(screen.getByText("+ Writing")).toBeTruthy();
 
 		const studentNameEl = screen.getByText("Nguyễn Trần Minh Anh Phương Thảo");
 		expect(studentNameEl.className).toContain("break-words");
@@ -1469,21 +1291,18 @@ describe("ClassAssignmentsTab (#208, #717)", () => {
 			/>,
 		);
 
-		expect(
-			screen.getByTestId("recall-assignment-btn-ca-recall-0"),
-		).toBeTruthy();
+		fireEvent.click(screen.getByTestId("assign-menu-ca-recall-1"));
+		await screen.findByTestId("edit-deadline-btn-ca-recall-1");
 		expect(
 			screen.queryByTestId("recall-assignment-btn-ca-recall-1"),
 		).toBeNull();
+		fireEvent.click(screen.getByTestId("assign-menu-ca-recall-1"));
 
-		// Accordion toggle still matches title regex cleanly without conflict with Thu hồi / Đổi hạn button
-		const toggleBtn = screen.getByRole("button", {
-			name: /^Duplicate Practice 0 Submitted/,
-		});
-		expect(toggleBtn.getAttribute("aria-expanded")).toBeTruthy();
-
-		fireEvent.click(screen.getByTestId("recall-assignment-btn-ca-recall-0"));
-		const dialog = screen.getByRole("dialog", {
+		fireEvent.click(screen.getByTestId("assign-menu-ca-recall-0"));
+		fireEvent.click(
+			await screen.findByTestId("recall-assignment-btn-ca-recall-0"),
+		);
+		const dialog = await screen.findByRole("dialog", {
 			name: "Thu hồi bài tập đã giao?",
 		});
 		expect(dialog.textContent).toContain("1 học viên đang làm dở");
@@ -1507,13 +1326,10 @@ describe("ClassAssignmentsTab (#208, #717)", () => {
 				onOpenAssignModal={vi.fn()}
 			/>,
 		);
-		expect(
-			screen.queryByTestId("recall-assignment-btn-ca-recall-0"),
-		).toBeNull();
-		expect(screen.queryByTestId("edit-deadline-btn-ca-recall-0")).toBeNull();
+		expect(screen.queryByTestId("assign-menu-ca-recall-0")).toBeNull();
 	});
 
-	it("shows Đổi hạn even when doneCount > 0 and on paused class, hides for TA, keeps button outside aria-expanded, preserves userOpenIds, and restores focus", async () => {
+	it("shows Đổi hạn even when doneCount > 0 and on paused class, hides for TA, and returns focus to the row menu", async () => {
 		const caUnsubmitted: ClassAssignment = {
 			id: "ca-dl-0",
 			classId: testClass.id,
@@ -1566,28 +1382,16 @@ describe("ClassAssignmentsTab (#208, #717)", () => {
 			/>,
 		);
 
-		const editUnsubmitted = screen.getByTestId("edit-deadline-btn-ca-dl-0");
-		const editSubmitted = screen.getByTestId("edit-deadline-btn-ca-dl-1");
-		expect(editUnsubmitted).toBeTruthy();
-		expect(editSubmitted).toBeTruthy();
+		expect(screen.getByTestId("assign-menu-ca-dl-0")).toBeTruthy();
+		fireEvent.click(screen.getByTestId("assign-menu-ca-dl-1"));
+		const editSubmitted = await screen.findByTestId(
+			"edit-deadline-btn-ca-dl-1",
+		);
 		expect(screen.queryByTestId("recall-assignment-btn-ca-dl-1")).toBeNull();
-
-		// A11y: Edit deadline button must sit outside <button aria-expanded>, and toggle keeps rounded-l-lg when closed
-		const toggleSubmitted = screen.getByRole("button", {
-			name: /^Deadline Target With Submission/,
-		});
-		expect(toggleSubmitted.contains(editSubmitted)).toBe(false);
-		fireEvent.click(toggleSubmitted);
-		expect(toggleSubmitted.getAttribute("aria-expanded")).toBe("false");
-		expect(toggleSubmitted.className).toContain("rounded-l-lg");
-
-		// Open accordion via userOpenIds and ensure it stays open after editing deadline
-		fireEvent.click(toggleSubmitted);
-		expect(toggleSubmitted.getAttribute("aria-expanded")).toBe("true");
-
-		editSubmitted.focus();
 		fireEvent.click(editSubmitted);
-		const dialog = screen.getByRole("dialog", { name: "Đổi hạn nộp bài tập" });
+		const dialog = await screen.findByRole("dialog", {
+			name: "Đổi hạn nộp bài tập",
+		});
 		expect(dialog.textContent).toContain("1/2 đã nộp");
 
 		fireEvent.change(screen.getByTestId("edit-deadline-date-input"), {
@@ -1614,11 +1418,9 @@ describe("ClassAssignmentsTab (#208, #717)", () => {
 				screen.queryByRole("dialog", { name: "Đổi hạn nộp bài tập" }),
 			).toBeNull();
 		});
-		// Accordion open state preserved and focus returned to edit-deadline trigger
-		expect(toggleSubmitted.getAttribute("aria-expanded")).toBe("true");
 		await waitFor(() => {
 			expect(document.activeElement).toBe(
-				screen.getByTestId("edit-deadline-btn-ca-dl-1"),
+				screen.getByTestId("assign-menu-ca-dl-1"),
 			);
 		});
 
@@ -1633,7 +1435,102 @@ describe("ClassAssignmentsTab (#208, #717)", () => {
 				onOpenAssignModal={vi.fn()}
 			/>,
 		);
-		expect(screen.queryByTestId("edit-deadline-btn-ca-dl-0")).toBeNull();
-		expect(screen.queryByTestId("edit-deadline-btn-ca-dl-1")).toBeNull();
+		expect(screen.queryByTestId("assign-menu-ca-dl-0")).toBeNull();
+		expect(screen.queryByTestId("assign-menu-ca-dl-1")).toBeNull();
+	});
+
+	it("groups by session with unlinked assignments first, and scopes to one session", () => {
+		const base = testAssignments[0];
+		const onOpenSession = vi.fn();
+		currentDataFixture = {
+			classAssignments: [
+				{ ...base, id: "ca-old", title: "Old", sessionDate: "2026-12-07" },
+				{ ...base, id: "ca-new", title: "New", sessionDate: "2026-12-14" },
+				{ ...base, id: "ca-free", title: "Free", sessionDate: null },
+			],
+			assignmentPrompts: testPrompts,
+			students: testStudents,
+		};
+		const { container, rerender } = render(
+			<ClassAssignmentsTab
+				classGroup={testClass}
+				onOpenAssignModal={vi.fn()}
+				onOpenSession={onOpenSession}
+			/>,
+		);
+		expect(
+			[...container.querySelectorAll("#assigned-list h3")].map(
+				(h) => h.textContent,
+			),
+		).toEqual([
+			"Chưa gắn với buổi nào",
+			"Buổi Thứ Hai, 14/12",
+			"Buổi Thứ Hai, 07/12",
+		]);
+		fireEvent.click(
+			screen.getByRole("button", { name: "Mở buổi Thứ Hai, 07/12" }),
+		);
+		expect(onOpenSession).toHaveBeenCalledWith("2026-12-07");
+
+		rerender(
+			<ClassAssignmentsTab
+				classGroup={testClass}
+				onOpenAssignModal={vi.fn()}
+				sessionDateISO="2026-12-14"
+			/>,
+		);
+		expect(
+			screen
+				.getAllByRole("article")
+				.map((el) => el.querySelector("h4")?.textContent),
+		).toEqual(["New"]);
+	});
+
+	it("shows only students awaiting a grade in larger classes until expanded", () => {
+		const students = Array.from({ length: 5 }, (_, i) => ({
+			...testStudents[0],
+			id: `st-l-${i}`,
+			name: `Học viên ${i}`,
+		}));
+		currentDataFixture = {
+			classAssignments: [
+				{
+					id: "ca-large",
+					classId: "cl-1",
+					promptId: "p-writing",
+					title: "Large",
+					due: "2030-01-05",
+					note: "",
+					createdAt: "2026-09-20T10:00:00.000Z",
+					targets: students.map((st, i) =>
+						i === 3
+							? {
+									studentId: st.id,
+									submittedAt: "2026-09-20T10:00:00.000Z",
+									attemptId: "att-l",
+									gradedAt: null,
+									band: null,
+								}
+							: { studentId: st.id, submittedAt: null },
+					),
+				},
+			],
+			assignmentPrompts: testPrompts,
+			students,
+		};
+		const { container } = render(
+			<ClassAssignmentsTab
+				classGroup={{ ...testClass, studentIds: students.map((s) => s.id) }}
+				onOpenAssignModal={vi.fn()}
+			/>,
+		);
+		expect(container.querySelectorAll(".sub-row")).toHaveLength(1);
+		expect(
+			screen.getByRole("link", { name: "Chấm bài của Học viên 3" }),
+		).toBeTruthy();
+		fireEvent.click(
+			screen.getByRole("button", { name: "Xem tất cả 5 học viên" }),
+		);
+		expect(container.querySelectorAll(".sub-row")).toHaveLength(5);
 	});
 });
