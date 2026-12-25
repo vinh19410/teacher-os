@@ -2,9 +2,9 @@ import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import { ZOOM_ERROR_CODES } from "@teacher-os/api/contracts";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { Db } from "../../app";
 import type { RecordingStore } from "../recording-store";
@@ -92,7 +92,7 @@ describe("Zoom multi-account pool & rotation", () => {
 		const client = createClient({ url: "file::memory:" });
 		await client.execute("PRAGMA foreign_keys = ON;");
 		const raw = drizzle(client, { schema });
-		await migrate(raw, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(raw, { migrationsFolder: MIGRATIONS_DIR });
 		db = raw as unknown as Db;
 
 		await db.insert(schema.organization).values({
@@ -823,7 +823,7 @@ describe("forceEndLiveMeetingsAcrossPool & excludeMeetingRowId", () => {
 		const client = createClient({ url: "file::memory:" });
 		await client.execute("PRAGMA foreign_keys = ON;");
 		const raw = drizzle(client, { schema });
-		await migrate(raw, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(raw, { migrationsFolder: MIGRATIONS_DIR });
 		db = raw as unknown as Db;
 
 		await db.insert(schema.organization).values([

@@ -6,10 +6,10 @@ import {
 	type KernelSnapshot,
 } from "@teacher-os/api/contracts";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { and, eq } from "drizzle-orm";
 import { drizzle as drizzleD1 } from "drizzle-orm/d1";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { describe, expect, test } from "vitest";
 import { buildApp, type Db, type ServerApp } from "../app";
 import type { SessionUser } from "../session";
@@ -63,7 +63,7 @@ async function createTestHarness(initialNowIso = "2026-10-10T03:00:00.000Z") {
 	const client = createClient({ url: "file::memory:" });
 	await client.execute("PRAGMA foreign_keys = ON");
 	const libsql = drizzle(client, { schema });
-	await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 	const db = libsql as unknown as Db;
 
 	let now = new Date(initialNowIso);
@@ -961,7 +961,7 @@ describe("class_assignment target_scope, activation backfill & supplemental targ
 		const client = createClient({ url: "file::memory:" });
 		await client.execute("PRAGMA foreign_keys = ON");
 		const libsql = drizzle(client, { schema });
-		await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 
 		// Minimal faithful Cloudflare D1Database shim backed by SQLite client
 		function makeD1Shim(sqlite: Client): D1Database {

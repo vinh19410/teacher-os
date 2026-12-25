@@ -13,9 +13,9 @@ import type {
 	CourseItemDto,
 } from "@teacher-os/api/course-contracts";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeEach, describe, expect, test } from "vitest";
 import { buildApp, type Db, type ServerApp } from "../app";
 import {
@@ -57,7 +57,7 @@ describe("courses master data routes (/api/courses)", () => {
 				: origExecute(stmt);
 		};
 		const raw = drizzle(client, { schema });
-		await migrate(raw, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(raw, { migrationsFolder: MIGRATIONS_DIR });
 		db = raw as unknown as Db;
 
 		await db.insert(schema.organization).values([

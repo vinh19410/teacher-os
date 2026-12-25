@@ -22,9 +22,9 @@ import {
 	organization,
 	student,
 } from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeEach, describe, expect, test } from "vitest";
 import { buildApp, type Db, type ServerApp } from "../app";
 import { reconcileStudentAutoFeedbackDispatches } from "../lib/feedback/trigger-engine";
@@ -127,7 +127,7 @@ describe("Admin feedback API (/api/admin/feedback/*)", () => {
 		const client = createClient({ url: "file::memory:" });
 		await client.execute("PRAGMA foreign_keys = ON;");
 		const raw = drizzle(client, { schema });
-		await migrate(raw, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(raw, { migrationsFolder: MIGRATIONS_DIR });
 		db = raw as unknown as Db;
 
 		app = buildApp({

@@ -7,9 +7,9 @@ import {
 import { createAuth } from "@teacher-os/auth";
 import { createLogMailer } from "@teacher-os/auth/mail/mailer";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { buildApp, type Db } from "./app";
 import {
@@ -54,7 +54,7 @@ interface HarnessOptions {
 async function setupHarness(opts: HarnessOptions = {}) {
 	const client = createClient({ url: "file::memory:" });
 	const rawDb = drizzle(client, { schema });
-	await migrate(rawDb, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(rawDb, { migrationsFolder: MIGRATIONS_DIR });
 	const db = rawDb as unknown as Db;
 
 	const apiCtxConfig = opts.apiCtxCookie ?? PROD_COOKIE_CFG;
@@ -1384,7 +1384,7 @@ describe("CORS maxAge, Server-Timing, and api_ctx middleware", () => {
 
 		const libsql = drizzle(rawClient, { schema });
 		openClients.push({ close: () => rawClient.close() });
-		await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 
 		const teacherOrigin = "https://teacher.msmy.io.vn";
 		const studentOrigin = "https://student.msmy.io.vn";

@@ -1,9 +1,9 @@
 import { fileURLToPath } from "node:url";
 import { createClient } from "@libsql/client";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { Db } from "./app";
 import { provisionStudentForUser } from "./student-provisioning";
@@ -18,7 +18,7 @@ describe("provisionStudentForUser", () => {
 	beforeEach(async () => {
 		const client = createClient({ url: "file::memory:" });
 		const libsql = drizzle(client, { schema });
-		await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 		db = libsql as unknown as Db;
 	});
 

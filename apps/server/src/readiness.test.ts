@@ -13,9 +13,9 @@ import { createClient } from "@libsql/client";
 import * as schema from "@teacher-os/db/schema/index";
 import { membership } from "@teacher-os/db/schema/membership";
 import { organization } from "@teacher-os/db/schema/organization";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
 import { describe, expect, test } from "vitest";
 import { type AppDeps, buildApp, type Db } from "./app";
@@ -37,7 +37,7 @@ async function createReadinessApp(
 ): Promise<TestApp> {
 	const client = createClient({ url: "file::memory:" });
 	const libsql = drizzle(client, { schema });
-	await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 	const db = libsql as unknown as Db;
 
 	let sessionCalls = 0;

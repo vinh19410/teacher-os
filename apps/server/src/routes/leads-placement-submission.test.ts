@@ -7,9 +7,9 @@ import {
 	type PlacementSubmissionDetail,
 } from "@teacher-os/api/placement-test-contracts";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeEach, describe, expect, test } from "vitest";
 import {
 	buildApp,
@@ -218,7 +218,7 @@ describe("leads placement-submission routes (#721)", () => {
 	beforeEach(async () => {
 		const client = createClient({ url: "file::memory:" });
 		const raw = drizzle(client, { schema });
-		await migrate(raw, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(raw, { migrationsFolder: MIGRATIONS_DIR });
 		db = raw as unknown as Db;
 		store = createMemoryMediaStore();
 
@@ -768,7 +768,7 @@ describe("TEACHER_EMAILS org drift cho public placement & leads (#742)", () => {
 	test("fallback đọc đề/audio từ LEAD_ORG_ID khi org giáo viên chưa phát hành, ghi submission + speaking-media vào org giáo viên, ưu tiên đề riêng sau khi phát hành", async () => {
 		const client = createClient({ url: "file::memory:" });
 		const raw = drizzle(client, { schema });
-		await migrate(raw, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(raw, { migrationsFolder: MIGRATIONS_DIR });
 		const db = raw as unknown as Db;
 		const store = createMemoryMediaStore();
 		const audioStore = createMemoryMediaStore();
@@ -1011,7 +1011,7 @@ describe("TEACHER_EMAILS org drift cho public placement & leads (#742)", () => {
 	test("giữ upload speaking-media và link kết quả hoạt động cho submission cũ ở LEAD_ORG_ID sau khi TEACHER_EMAILS kích hoạt org mới (#742)", async () => {
 		const client = createClient({ url: "file::memory:" });
 		const raw = drizzle(client, { schema });
-		await migrate(raw, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(raw, { migrationsFolder: MIGRATIONS_DIR });
 		const db = raw as unknown as Db;
 		const store = createMemoryMediaStore();
 

@@ -8,9 +8,9 @@ import { membership } from "@teacher-os/db/schema/membership";
 import { notificationRecord } from "@teacher-os/db/schema/notification-record";
 import { organization } from "@teacher-os/db/schema/organization";
 import { student } from "@teacher-os/db/schema/student";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { and, DrizzleQueryError, eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import type { Db } from "../../app";
 import {
@@ -60,7 +60,7 @@ describe("notifications service (#454 phase 2)", () => {
 	let db: Db;
 
 	beforeAll(async () => {
-		await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 		db = libsql as unknown as Db;
 	});
 
@@ -793,7 +793,7 @@ describe("notifications service (#454 phase 2)", () => {
 			},
 		});
 		const trackedLibsql = drizzle(wrappedClient, { schema });
-		await migrate(trackedLibsql, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(trackedLibsql, { migrationsFolder: MIGRATIONS_DIR });
 		const trackedDb = trackedLibsql as unknown as Db;
 
 		await trackedLibsql
@@ -1543,7 +1543,7 @@ describe("Resend Idempotency-Key theo resend_epoch (#904)", () => {
 	let db: Db;
 
 	beforeAll(async () => {
-		await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 		db = libsql as unknown as Db;
 	});
 
@@ -2480,7 +2480,7 @@ describe("pacing sendIntervalMs và clamp limit requeue (#1110)", () => {
 			},
 		});
 		const trackedLibsql = drizzle(wrappedClient, { schema });
-		await migrate(trackedLibsql, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(trackedLibsql, { migrationsFolder: MIGRATIONS_DIR });
 		const trackedDb = trackedLibsql as unknown as Db;
 
 		await trackedLibsql
@@ -2661,7 +2661,7 @@ describe("sanitizeDeliveryError", () => {
 	test("deliverNotifications che params của DrizzleQueryError trước khi lưu lastError vào DB khi db.update lỗi", async () => {
 		const client = createClient({ url: "file::memory:" });
 		const localLibsql = drizzle(client, { schema });
-		await migrate(localLibsql, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(localLibsql, { migrationsFolder: MIGRATIONS_DIR });
 		const realDb = localLibsql as unknown as Db;
 
 		await localLibsql

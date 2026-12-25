@@ -12,8 +12,8 @@ import {
 } from "@teacher-os/api/contracts";
 import { ZOOM_JOIN_ERROR_CODES } from "@teacher-os/api/zoom-window";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { beforeEach, describe, expect, test } from "vitest";
 import { buildApp, type Db } from "../app";
 import type { SessionUser } from "../session";
@@ -74,7 +74,7 @@ function createApp() {
 beforeEach(async () => {
 	const client = createClient({ url: "file::memory:" });
 	const raw = drizzle(client, { schema });
-	await migrate(raw, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(raw, { migrationsFolder: MIGRATIONS_DIR });
 	db = raw as unknown as Db;
 
 	// Mặc định trước buổi học 2026-11-25 19:00 GMT+7 khá xa

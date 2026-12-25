@@ -9,9 +9,9 @@ import {
 } from "@teacher-os/api/contracts";
 import type { Mailer } from "@teacher-os/auth/mail/mailer";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { DrizzleQueryError, eq } from "drizzle-orm";
 import { drizzle, type LibSQLDatabase } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { type Context, Hono } from "hono";
 import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { buildApp, type Db, type KernelCtx } from "../app";
@@ -34,7 +34,7 @@ let db: Db;
 beforeAll(async () => {
 	const client = createClient({ url: "file::memory:" });
 	const raw = drizzle(client, { schema });
-	await migrate(raw, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(raw, { migrationsFolder: MIGRATIONS_DIR });
 	db = raw as unknown as Db;
 
 	await raw
@@ -240,7 +240,7 @@ describe("GET /api/notification-logs — phân trang 20 dòng/trang", () => {
 	beforeAll(async () => {
 		const client = createClient({ url: "file::memory:" });
 		const raw = drizzle(client, { schema });
-		await migrate(raw, { migrationsFolder: MIGRATIONS_DIR });
+		await migrateTestDb(raw, { migrationsFolder: MIGRATIONS_DIR });
 		seedDb = raw as unknown as Db;
 		await raw
 			.insert(schema.organization)
@@ -327,8 +327,9 @@ describe("POST /api/notification-logs resend (#464)", () => {
 
 	beforeEach(async () => {
 		const client = createClient({ url: "file::memory:" });
-		rawDb = drizzle(client, { schema });
-		await migrate(rawDb, { migrationsFolder: MIGRATIONS_DIR });
+		const raw = drizzle(client, { schema });
+		await migrateTestDb(raw, { migrationsFolder: MIGRATIONS_DIR });
+		rawDb = raw;
 		resendDb = rawDb as unknown as Db;
 
 		await rawDb

@@ -1,10 +1,10 @@
 import { fileURLToPath } from "node:url";
 import { type Client, createClient } from "@libsql/client";
 import * as schema from "@teacher-os/db/schema/index";
+import { migrateTestDb } from "@teacher-os/db/testing/migrate-test-db";
 import { hashPassword } from "better-auth/crypto";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/libsql";
-import { migrate } from "drizzle-orm/libsql/migrator";
 import { describe, expect, type Mock, test, vi } from "vitest";
 import { type Auth, createAuth } from "./index";
 import type { Mailer } from "./mail/mailer";
@@ -33,7 +33,7 @@ async function setup(options?: {
 }): Promise<UnifiedCtx> {
 	const raw = createClient({ url: "file::memory:" });
 	const libsql = drizzle(raw, { schema });
-	await migrate(libsql, { migrationsFolder: MIGRATIONS_DIR });
+	await migrateTestDb(libsql, { migrationsFolder: MIGRATIONS_DIR });
 	const send = vi.fn().mockResolvedValue(undefined);
 	const adminEmails = options?.adminEmails ?? [
 		"admin@example.com",
