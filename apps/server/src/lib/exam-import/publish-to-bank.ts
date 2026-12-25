@@ -1,6 +1,7 @@
 import {
 	ASSIGNMENT_ANSWER_CHOICES,
 	ASSIGNMENT_PART_TYPES,
+	ASSIGNMENT_STANDARD_PART_TYPES,
 	ASSIGNMENT_TEST_PRESETS,
 	type AssignmentQuestion,
 	type AssignmentSkill,
@@ -13,6 +14,7 @@ import {
 	extractedExamDraftSchema,
 	isOptionBankable,
 	optionBankKindFor,
+	otherTypeOptionsIssue,
 	type ReviewedQuestion,
 } from "@teacher-os/api/contracts";
 import {
@@ -339,7 +341,9 @@ export async function publishExamImportToBank(
 				partIndex,
 			};
 		}
-		const allowedTypes = ASSIGNMENT_PART_TYPES[skill]?.types[slot.part] ?? [];
+		const allowedTypes =
+			ASSIGNMENT_STANDARD_PART_TYPES[skill]?.types[slot.part] ?? [];
+		const teacherTypes = ASSIGNMENT_PART_TYPES[skill]?.types[slot.part] ?? [];
 		const importedType = part.questions
 			.map((question) => recognisedType(question, allowedTypes))
 			.find((type) => type !== undefined);
@@ -350,7 +354,10 @@ export async function publishExamImportToBank(
 		const keepsStoredType =
 			importedType === undefined &&
 			stored !== undefined &&
-			allowedTypes.includes(stored.type) &&
+			teacherTypes.includes(stored.type) &&
+			!part.questions.some((question) =>
+				otherTypeOptionsIssue(stored.type, question.opts),
+			) &&
 			(!isOptionBankable(skill, stored.type) ||
 				parseStrictOptionBank(stored.optionBank)?.length !== 0 ||
 				fitsAnswerLabels(stored.type, answers));

@@ -13,6 +13,7 @@ import {
 	answerChoices,
 	BANKABLE_PAIRS,
 	bankLabel,
+	defaultTypeIdOf,
 	emptyComposer,
 	emptyItem,
 	extendedBankLabel,
@@ -33,7 +34,7 @@ import {
 } from "./assignment-presets";
 
 describe("assignment presets catalog (#218 v5)", () => {
-	test("catalog shape: 6 skills, 14 parts, 52 types total with breakdown per skill", () => {
+	test("catalog shape: 6 skills, 20 parts, 118 types total with breakdown per skill", () => {
 		expect(SKILLS).toHaveLength(6);
 		expect(SKILLS.map((s) => s.id)).toEqual(ASSIGNMENT_SKILLS);
 
@@ -44,15 +45,15 @@ describe("assignment presets catalog (#218 v5)", () => {
 		const grammar = skillOf("grammar");
 		const vocabulary = skillOf("vocabulary");
 
-		expect(writing.parts).toHaveLength(2);
-		expect(reading.parts).toHaveLength(3);
-		expect(listening.parts).toHaveLength(4);
-		expect(speaking.parts).toHaveLength(3);
-		expect(grammar.parts).toHaveLength(1);
-		expect(vocabulary.parts).toHaveLength(1);
+		expect(writing.parts).toHaveLength(3);
+		expect(reading.parts).toHaveLength(4);
+		expect(listening.parts).toHaveLength(5);
+		expect(speaking.parts).toHaveLength(4);
+		expect(grammar.parts).toHaveLength(2);
+		expect(vocabulary.parts).toHaveLength(2);
 
 		const totalParts = SKILLS.reduce((sum, s) => sum + s.parts.length, 0);
-		expect(totalParts).toBe(14);
+		expect(totalParts).toBe(20);
 
 		const writingTypes = writing.parts.reduce(
 			(sum, p) => sum + p.types.length,
@@ -79,12 +80,12 @@ describe("assignment presets catalog (#218 v5)", () => {
 			0,
 		);
 
-		expect(writingTypes).toBe(8); // task1 (4) + task2 (4)
-		expect(readingTypes).toBe(17); // p1 (6) + p2 (6) + p3 (5) — classify
-		expect(listeningTypes).toBe(12); // s1 (3) + s2 (3) + s3 (3) + s4 (3)
-		expect(speakingTypes).toBe(7); // part1 (2) + part2 (3) + part3 (2)
-		expect(grammarTypes).toBe(4); // g1 (4)
-		expect(vocabularyTypes).toBe(4); // v1 (4)
+		expect(writingTypes).toBe(19); // task1 (5) + task2 (5) + Khác (9)
+		expect(readingTypes).toBe(36); // p1 (7) + p2 (7) + p3 (6) + Khác (16)
+		expect(listeningTypes).toBe(25); // s1–s4 (4 mỗi phần) + Khác (9)
+		expect(speakingTypes).toBe(18); // part1 (3) + part2 (4) + part3 (3) + Khác (8)
+		expect(grammarTypes).toBe(10); // g1 (5) + Khác (5)
+		expect(vocabularyTypes).toBe(10); // v1 (5) + Khác (5)
 
 		const totalTypes =
 			writingTypes +
@@ -93,7 +94,7 @@ describe("assignment presets catalog (#218 v5)", () => {
 			speakingTypes +
 			grammarTypes +
 			vocabularyTypes;
-		expect(totalTypes).toBe(52);
+		expect(totalTypes).toBe(118);
 	});
 
 	test("catalog ids match ASSIGNMENT_PART_TYPES whitelist from @teacher-os/api/contracts", () => {
@@ -107,6 +108,27 @@ describe("assignment presets catalog (#218 v5)", () => {
 				expect(expectedTypes).toBeDefined();
 				expect(part.types.map((t) => t.id)).toEqual([...expectedTypes]);
 			}
+		}
+	});
+
+	test("mọi phần có chip Khác ở cuối và nhãn chip trong một hàng không trùng nhau", () => {
+		for (const skill of SKILLS) {
+			expect(skill.parts.at(-1)?.label).toBe("Khác");
+			const partLabels = skill.parts.map((part) => part.label);
+			expect(new Set(partLabels).size, skill.id).toBe(partLabels.length);
+			for (const part of skill.parts) {
+				expect(part.types.at(-1)).toEqual({ id: "other", label: "Khác" });
+				const labels = part.types.map((type) => type.label);
+				expect(new Set(labels).size, part.id).toBe(labels.length);
+			}
+		}
+	});
+
+	test("defaultTypeIdOf: Writing phải tự chọn dạng, phần Khác mặc định dạng Khác", () => {
+		expect(defaultTypeIdOf("writing", "task1")).toBe("");
+		expect(defaultTypeIdOf("reading", "p1")).toBe("tfng");
+		for (const skill of SKILLS) {
+			expect(defaultTypeIdOf(skill.id, `${skill.id}_other`)).toBe("other");
 		}
 	});
 
@@ -144,7 +166,7 @@ describe("assignment presets catalog (#218 v5)", () => {
 		const allTypeIds = Object.values(ASSIGNMENT_PART_TYPES).flatMap((config) =>
 			Object.values(config.types).flat(),
 		);
-		expect(allTypeIds.length).toBe(52);
+		expect(allTypeIds.length).toBe(118);
 		for (const typeId of allTypeIds) {
 			// Both sides fall back to text for types without an explicit entry.
 			const serverKind = answerKindByType[typeId] ?? "text";

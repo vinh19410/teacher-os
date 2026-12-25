@@ -1,4 +1,8 @@
-import { QUIZ_EXPLANATION_REF_SOURCES } from "@teacher-os/api/contracts";
+import {
+	ASSIGNMENT_OTHER_TYPE,
+	isOtherPart,
+	QUIZ_EXPLANATION_REF_SOURCES,
+} from "@teacher-os/api/contracts";
 import {
 	CLASSIFY_TYPE,
 	parseClassifyColumns,
@@ -90,7 +94,7 @@ function formatQuestionBlock(
 	q: QuizExplanationPartInput["questions"][number],
 ): string {
 	const lines = [
-		`- index=${q.index} (Câu ${q.number}${q.type ? `, dạng: ${q.type}` : ""}):`,
+		`- index=${q.index} (Câu ${q.number}${q.type && q.type !== ASSIGNMENT_OTHER_TYPE ? `, dạng: ${q.type}` : ""}):`,
 		`  Đề câu hỏi: ${extractCanonicalPlainText(q.stem) || "(không có nội dung riêng)"}`,
 	];
 	if (q.opts && q.opts.length > 0) {
@@ -135,7 +139,7 @@ function buildMessages(
 	);
 	const sections: string[] = [];
 	sections.push(
-		`Kỹ năng: ${input.skill}${input.part ? ` · Phần: ${input.part}` : ""}${input.type ? ` · Dạng chính: ${input.type}` : ""}`,
+		`Kỹ năng: ${input.skill}${input.part && !isOtherPart(input.part) ? ` · Phần: ${input.part}` : ""}${input.type && input.type !== ASSIGNMENT_OTHER_TYPE ? ` · Dạng chính: ${input.type}` : ""}`,
 	);
 	if (input.title.trim()) {
 		sections.push(`Tiêu đề: ${input.title.trim()}`);

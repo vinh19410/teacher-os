@@ -1,4 +1,4 @@
-import { AI_GRADING_ERROR_CODES } from "@teacher-os/api/contracts";
+import { AI_GRADING_ERROR_CODES, isOtherPart } from "@teacher-os/api/contracts";
 import { formatCommunicationRubricForPrompt } from "@teacher-os/api/lib/communication-rubric";
 import {
 	criteriaForSkill,
@@ -76,7 +76,7 @@ function gradingPrompt(input: AiGradingInput): string {
 		"Bạn là giám khảo IELTS giàu kinh nghiệm. Chấm bài nộp của thí sinh theo đúng tiêu chí IELTS chính thức, thang 0–9, chỉ dùng bội số của 0.5.",
 		"",
 		`KỸ NĂNG: ${input.skill.toUpperCase()}`,
-		input.part ? `PART: ${input.part}` : "",
+		input.part && !isOtherPart(input.part) ? `PART: ${input.part}` : "",
 		`ĐỀ BÀI:\n${input.prompt}`,
 		"",
 		submission,
