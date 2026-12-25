@@ -970,10 +970,17 @@ export const PRACTICE_SKILLS = [
 ] as const;
 export type PracticeSkill = (typeof PRACTICE_SKILLS)[number];
 
-export const ASSIGNMENT_PART_TYPES: Record<
+type AssignmentPartTypes = Record<
 	AssignmentSkill,
 	{ parts: readonly string[]; types: Record<string, readonly string[]> }
-> = {
+>;
+
+/**
+ * Danh mục phần/dạng chuẩn, không có lựa chọn "Khác" — dùng cho thư viện
+ * admin và bước nhận dạng của import đề. Đề do giáo viên soạn dùng
+ * `ASSIGNMENT_PART_TYPES`.
+ */
+export const ASSIGNMENT_STANDARD_PART_TYPES: AssignmentPartTypes = {
 	writing: {
 		parts: ["task1", "task2"],
 		types: {
@@ -1019,6 +1026,93 @@ export const ASSIGNMENT_PART_TYPES: Record<
 		},
 	},
 };
+
+/** Dạng đề/câu hỏi "Khác": đáp án chữ tự do, trùng nhóm "Dạng khác" của thống kê. */
+export const ASSIGNMENT_OTHER_TYPE = "other";
+export const ASSIGNMENT_OTHER_LABEL = "Khác";
+
+/**
+ * Phần thi/dạng bài "Khác" của một kỹ năng. Id gắn theo kỹ năng vì bộ lọc
+ * ngân hàng đề suy ra kỹ năng từ id phần.
+ */
+export function otherPartOf(skill: AssignmentSkill): string {
+	return `${skill}_other`;
+}
+
+export function isOtherPart(part: string): boolean {
+	return ASSIGNMENT_SKILLS.some((skill) => otherPartOf(skill) === part);
+}
+
+function withOtherOption(
+	skill: AssignmentSkill,
+): AssignmentPartTypes[AssignmentSkill] {
+	const { parts, types } = ASSIGNMENT_STANDARD_PART_TYPES[skill];
+	// `mcq3` trùng nhãn và cách chấm với `mcq1`, nên phần gộp chỉ giữ một.
+	const allTypes = [...new Set(parts.flatMap((part) => types[part] ?? []))];
+	const otherPartTypes = allTypes.filter((type) => type !== "mcq3");
+	return {
+		parts: [...parts, otherPartOf(skill)],
+		types: {
+			...Object.fromEntries(
+				parts.map((part) => [
+					part,
+					[...(types[part] ?? []), ASSIGNMENT_OTHER_TYPE],
+				]),
+			),
+			[otherPartOf(skill)]: [...otherPartTypes, ASSIGNMENT_OTHER_TYPE],
+		},
+	};
+}
+
+/**
+ * Danh mục cho đề giáo viên soạn: danh mục chuẩn, thêm dạng "Khác" ở mọi phần
+ * và phần "Khác" nhận mọi dạng của kỹ năng.
+ */
+export const ASSIGNMENT_PART_TYPES: AssignmentPartTypes = {
+	writing: withOtherOption("writing"),
+	reading: withOtherOption("reading"),
+	listening: withOtherOption("listening"),
+	speaking: withOtherOption("speaking"),
+	grammar: withOtherOption("grammar"),
+	vocabulary: withOtherOption("vocabulary"),
+};
+
+/**
+ * Dạng "Khác" chấm theo chữ tự do và màn làm bài không vẽ lựa chọn A–D, nên
+ * câu kèm `opts` sẽ mất lựa chọn. Câu trắc nghiệm phải dùng dạng trắc nghiệm.
+ */
+export function otherTypeOptionsIssue(
+	type: string,
+	opts?: readonly string[] | null,
+): string | null {
+	return type === ASSIGNMENT_OTHER_TYPE && opts?.length
+		? "type 'other' is free-text and cannot have options"
+		: null;
+}
+
+/**
+ * Phần "Khác" gộp mọi dạng, nhưng ảnh và ghim chỉ soạn được khi cả đề là dạng
+ * ảnh; một câu lẻ dạng ảnh sẽ đến tay học viên mà không có ảnh.
+ */
+export function otherPartImageIssue(prompt: {
+	skill: string;
+	part: string;
+	type: string;
+	questionType?: string | null;
+}): string | null {
+	return isOtherPart(prompt.part) &&
+		prompt.questionType &&
+		isImageBasedType(prompt.skill, prompt.questionType) &&
+		!isImageBasedType(prompt.skill, prompt.type)
+		? "image-based questions require an image-based prompt type"
+		: null;
+}
+
+/** Nhãn phần Writing trong đề gộp: "Task 1", "Task 2" hoặc "Khác". */
+export function writingPartLabel(part: string): string {
+	if (isOtherPart(part)) return ASSIGNMENT_OTHER_LABEL;
+	return part === "task1" ? "Task 1" : "Task 2";
+}
 
 /**
  * Full-test builder: slot layout per skill — mỗi slot là MỘT prompt ngân hàng
@@ -1410,6 +1504,10 @@ export const QUIZ_TYPE_DISPLAY: Record<
 	classify: {
 		label: "Classify into columns",
 		instruction: "Drag and drop each word into the correct column.",
+	},
+	[ASSIGNMENT_OTHER_TYPE]: {
+		label: ASSIGNMENT_OTHER_LABEL,
+		instruction: "Answer the questions below.",
 	},
 };
 
@@ -1850,6 +1948,30 @@ export const assignmentPromptCreateSchema = assignmentPromptBaseSchema
 					code: "custom",
 					path: ["questions", index, "type"],
 					message: "invalid type",
+				});
+			}
+			const optionsIssue = otherTypeOptionsIssue(
+				question.type ?? value.type,
+				question.opts,
+			);
+			if (optionsIssue) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["questions", index, "opts"],
+					message: optionsIssue,
+				});
+			}
+			const imageIssue = otherPartImageIssue({
+				skill: value.skill,
+				part: value.part,
+				type: value.type,
+				questionType: question.type,
+			});
+			if (imageIssue) {
+				ctx.addIssue({
+					code: "custom",
+					path: ["questions", index, "type"],
+					message: imageIssue,
 				});
 			}
 			if (value.type === CLASSIFY_TYPE) {
@@ -7558,7 +7680,7 @@ type LibraryExerciseCandidate = z.infer<
 export function libraryExerciseAllowedTypes(
 	skill: LibraryExerciseSkill,
 ): readonly string[] {
-	const config = ASSIGNMENT_PART_TYPES[skill];
+	const config = ASSIGNMENT_STANDARD_PART_TYPES[skill];
 	return [
 		...new Set([
 			...Object.values(config.types).flat(),
@@ -7641,7 +7763,7 @@ function validateLibraryExercise(
 	options: { requireAudioUrlForListeningReady?: boolean } = {},
 ) {
 	const { requireAudioUrlForListeningReady = true } = options;
-	const config = ASSIGNMENT_PART_TYPES[value.skill];
+	const config = ASSIGNMENT_STANDARD_PART_TYPES[value.skill];
 	if (!config.parts.includes(value.part)) {
 		ctx.addIssue({ code: "custom", path: ["part"], message: "invalid part" });
 		return;

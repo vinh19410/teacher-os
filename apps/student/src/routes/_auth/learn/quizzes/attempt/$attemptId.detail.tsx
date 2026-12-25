@@ -4,7 +4,11 @@ import {
 	redirect,
 	useRouterState,
 } from "@tanstack/react-router";
-import type { QuizAttemptDetail, QuizVerdict } from "@teacher-os/api/contracts";
+import {
+	type QuizAttemptDetail,
+	type QuizVerdict,
+	writingPartLabel,
+} from "@teacher-os/api/contracts";
 import { hasClassifyQuestion } from "@teacher-os/api/lib/classify";
 import { buildQuizPartsFromGroups } from "@teacher-os/api/lib/quiz-parts";
 import {
@@ -526,9 +530,7 @@ export function AttemptDetailScreen({
 		>
 			<h2 id="detail-hybrid-writing-heading" className="font-semibold">
 				Phần 2 · Writing
-				{hybridWriting
-					? ` (${hybridWriting.part === "task1" ? "Task 1" : "Task 2"})`
-					: ""}
+				{hybridWriting ? ` (${writingPartLabel(hybridWriting.part)})` : ""}
 			</h2>
 			{hybridWriting && !isEmptyRichText(hybridWriting.prompt) && (
 				<RichTextBody

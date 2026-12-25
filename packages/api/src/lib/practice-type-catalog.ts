@@ -1,5 +1,7 @@
 import {
 	ASSIGNMENT_BANDS,
+	ASSIGNMENT_OTHER_LABEL,
+	ASSIGNMENT_OTHER_TYPE,
 	ASSIGNMENT_TEST_PRESETS,
 	type PracticeSkill,
 	quizTypeDisplay,
@@ -43,6 +45,7 @@ const PROMPT_SKILL_TYPE_LABELS: Readonly<
 		["opinion", "Opinion"],
 		["advantage", "Advantages"],
 		["problem", "Problem / Solution"],
+		[ASSIGNMENT_OTHER_TYPE, ASSIGNMENT_OTHER_LABEL],
 	]),
 	speaking: new Map([
 		["hometown", "Hometown"],
@@ -52,6 +55,7 @@ const PROMPT_SKILL_TYPE_LABELS: Readonly<
 		["object", "Object"],
 		["cities", "Cities"],
 		["education", "Education"],
+		[ASSIGNMENT_OTHER_TYPE, ASSIGNMENT_OTHER_LABEL],
 	]),
 };
 

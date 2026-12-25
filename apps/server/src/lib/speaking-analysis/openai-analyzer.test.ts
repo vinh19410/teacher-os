@@ -244,6 +244,27 @@ describe("openai speaking transcript analyzer", () => {
 		}>;
 		expect(ieltsMessages[0]?.content).toContain("Thang chấm IELTS Speaking");
 		expect(ieltsMessages[1]?.content).toContain("A public park");
+		expect(ieltsMessages[1]?.content).toContain("Phần mặc định: part2");
+
+		// Phần "Khác" không gửi id nội bộ.
+		await analyzer.startAnalysis({
+			gradingScale: "ielts",
+			title: "Introduce your school",
+			part: "speaking_other",
+			promptParts: [
+				{
+					part: "speaking_other",
+					prompt: "Introduce your school.",
+					cueTopic: "",
+					cuePoints: "",
+					wordBank: [],
+				},
+			],
+			transcript: "My school is big.",
+		});
+		const otherMessages = JSON.stringify(capturedBody.input);
+		expect(otherMessages).toContain("Introduce your school.");
+		expect(otherMessages).not.toContain("speaking_other");
 	});
 
 	test("poll xử lý đủ queued/in_progress -> pending, 429/5xx -> transient pending, 400/failed/invalid JSON -> error, completed -> result đã locate", async () => {

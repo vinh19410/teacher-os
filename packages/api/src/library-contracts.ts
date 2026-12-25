@@ -3,7 +3,7 @@ import {
 	ASSIGNMENT_ANSWER_CHOICES,
 	ASSIGNMENT_BANDS,
 	ASSIGNMENT_OPTION_BANK_TYPES,
-	ASSIGNMENT_PART_TYPES,
+	ASSIGNMENT_STANDARD_PART_TYPES,
 	ASSIGNMENT_TEST_PRESETS,
 	answerKindByType,
 	assignmentQuestionSchema,
@@ -302,7 +302,7 @@ export function libraryOptionBankKindFor(
 /** Dạng bài IELTS Listening cho thư viện đề Admin (đầy đủ 21 dạng, bao gồm các dạng section gốc + mcq_many + các dạng bổ sung từ bộ đề IELTS Listening). */
 export const LIBRARY_LISTENING_TYPES = [
 	...new Set([
-		...Object.values(ASSIGNMENT_PART_TYPES.listening.types).flat(),
+		...Object.values(ASSIGNMENT_STANDARD_PART_TYPES.listening.types).flat(),
 		"mcq",
 		"mcq_many",
 		"tablecomp",
@@ -619,7 +619,7 @@ function partIssues(
 	const add = (path: string, message: string) =>
 		issues.push({ path: prefix ? `${prefix}.${path}` : path, message });
 
-	const config = ASSIGNMENT_PART_TYPES[skill];
+	const config = ASSIGNMENT_STANDARD_PART_TYPES[skill];
 	if (!config.parts.includes(part.part)) {
 		add("part", "invalid part for skill");
 		return issues;

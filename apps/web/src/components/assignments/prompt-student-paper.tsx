@@ -1,4 +1,4 @@
-import { optionBankKindFor } from "@teacher-os/api/contracts";
+import { optionBankKindFor, writingPartLabel } from "@teacher-os/api/contracts";
 import { isClassifyType } from "@teacher-os/api/lib/classify";
 import {
 	extractInlineWordBank,
@@ -290,8 +290,7 @@ export function PromptStudentPaper({
 				{isAuto && prompt.writing != null && (
 					<div className="flex flex-col gap-1.5 border-border border-t pt-3">
 						<p className="font-semibold text-foreground text-xs">
-							Phần 2 · Writing (
-							{prompt.writing.part === "task1" ? "Task 1" : "Task 2"})
+							Phần 2 · Writing ({writingPartLabel(prompt.writing.part)})
 						</p>
 						{!isEmptyRichText(prompt.writing.prompt) ? (
 							<RichTextBody
