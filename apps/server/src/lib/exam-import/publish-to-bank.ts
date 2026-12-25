@@ -1,24 +1,34 @@
 import {
+	ASSIGNMENT_ANSWER_CHOICES,
 	ASSIGNMENT_PART_TYPES,
 	ASSIGNMENT_TEST_PRESETS,
 	type AssignmentQuestion,
 	type AssignmentSkill,
+	answerKindByType,
 	assignmentQuestionSchema,
 	EXAM_IMPORT_ERROR_CODES,
 	EXAM_IMPORT_LIMITS,
 	type ExtractedExamDraft,
+	extendedAnswerChoices,
 	extractedExamDraftSchema,
+	isOptionBankable,
+	optionBankKindFor,
 	type ReviewedQuestion,
 } from "@teacher-os/api/contracts";
+import {
+	isCompleteOptionBank,
+	parseStrictOptionBank,
+} from "@teacher-os/api/lib/option-bank";
 import { assignmentPrompt } from "@teacher-os/db/schema/assignment-prompt";
 import {
 	assignmentTest,
 	assignmentTestPart,
 } from "@teacher-os/db/schema/assignment-test";
 import { examImportJob } from "@teacher-os/db/schema/exam-import-job";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import type { Db } from "../../app";
+import { parseQuestions } from "../../routes/snapshot";
 
 /**
  * Tính cờ `needsReview` cho một câu hỏi theo ngưỡng độ tin cậy và tính đầy đủ
@@ -156,6 +166,30 @@ export type PublishToBankResult =
 			maxParts?: number;
 	  };
 
+/** True khi mọi đáp án đều là nhãn hợp lệ của dạng `type`. */
+function fitsAnswerLabels(type: string, answers: readonly string[]): boolean {
+	const kind = answerKindByType[type];
+	if (!kind || answers.length === 0) return false;
+	const labels: readonly string[] = ASSIGNMENT_ANSWER_CHOICES[kind];
+	return answers.every((answer) => labels.includes(answer));
+}
+
+/** True khi đáp án trông như nhãn La Mã hoặc chữ cái của một danh sách. */
+function isListLabel(kind: "roman" | "letter", answer: string): boolean {
+	const normalized =
+		kind === "roman" ? answer.toLowerCase() : answer.toUpperCase();
+	return extendedAnswerChoices(kind).includes(normalized);
+}
+
+function recognisedType(
+	question: ExtractedExamDraft["parts"][number]["questions"][number],
+	allowedTypes: readonly string[],
+): string | undefined {
+	const raw = question.type?.trim();
+	const type = raw ? (QUESTION_TYPE_ALIASES[raw] ?? raw) : undefined;
+	return type && allowedTypes.includes(type) ? type : undefined;
+}
+
 /**
  * Xuất bản bản nháp `ExtractedExamDraft` của một job nhập đề vào Ngân hàng đề
  * (`assignment_prompt[]` + `assignment_test` + `assignment_test_part[]`) trong
@@ -246,11 +280,40 @@ export async function publishExamImportToBank(
 		}
 	}
 
+	const promptIdFor = (slotPart: string) =>
+		`prompt-import-${job.id}-${slotPart}`;
+	// Đăng lại không được làm mất dạng đề và bank giáo viên đã chỉnh trong app.
+	const storedPrompts = new Map(
+		existingTest
+			? (
+					await db
+						.select({
+							id: assignmentPrompt.id,
+							type: assignmentPrompt.type,
+							optionBank: assignmentPrompt.optionBank,
+							status: assignmentPrompt.status,
+							questions: assignmentPrompt.questions,
+						})
+						.from(assignmentPrompt)
+						.where(
+							and(
+								eq(assignmentPrompt.orgId, orgId),
+								inArray(
+									assignmentPrompt.id,
+									preset.slots.map((slot) => promptIdFor(slot.part)),
+								),
+							),
+						)
+				).map((row) => [row.id, row])
+			: [],
+	);
+
 	// 4. Chuẩn hóa & validate từng câu hỏi qua `assignmentQuestionSchema` (D4).
 	const mappedParts: Array<{
 		slotPart: string;
 		slotLabel: string;
 		promptType: string;
+		unlistedLabels: boolean;
 		passage: string;
 		questions: AssignmentQuestion[];
 	}> = [];
@@ -277,12 +340,54 @@ export async function publishExamImportToBank(
 			};
 		}
 		const allowedTypes = ASSIGNMENT_PART_TYPES[skill]?.types[slot.part] ?? [];
-		const firstValidType = part.questions
-			.map((q) =>
-				q.type ? (QUESTION_TYPE_ALIASES[q.type] ?? q.type) : undefined,
-			)
-			.find((t): t is string => Boolean(t && allowedTypes.includes(t)));
-		const promptType = firstValidType ?? allowedTypes[0] ?? "tfng";
+		const importedType = part.questions
+			.map((question) => recognisedType(question, allowedTypes))
+			.find((type) => type !== undefined);
+		const answers = part.questions.map((q) => (q.answer ?? "").trim());
+		const stored = storedPrompts.get(promptIdFor(slot.part));
+		// Bản import không rõ dạng thì giữ dạng giáo viên đã chọn trong app, trừ
+		// đề cũ bị gán nhầm dạng cần bank.
+		const keepsStoredType =
+			importedType === undefined &&
+			stored !== undefined &&
+			allowedTypes.includes(stored.type) &&
+			(!isOptionBankable(skill, stored.type) ||
+				parseStrictOptionBank(stored.optionBank)?.length !== 0 ||
+				fitsAnswerLabels(stored.type, answers));
+		// Dạng mặc định phải làm được mà không cần ngân hàng lựa chọn, vì bản
+		// import không trích xuất ngân hàng này.
+		const promptType =
+			importedType ??
+			(keepsStoredType ? stored.type : undefined) ??
+			(answers.length > 0 &&
+			answers.every((answer) => isListLabel("roman", answer))
+				? allowedTypes.find((type) => type === "headings")
+				: undefined) ??
+			allowedTypes.find((type) => !isOptionBankable(skill, type)) ??
+			allowedTypes[0] ??
+			"tfng";
+
+		// Giáo viên đã duyệt đề dạng trả lời tự do với đúng các đáp án này.
+		const approvedAsFreeText =
+			keepsStoredType &&
+			stored.status === "ready" &&
+			answerKindByType[stored.type] === undefined &&
+			JSON.stringify(answers) ===
+				JSON.stringify(
+					parseQuestions(stored.questions, stored.id).map((q) => q.answer),
+				);
+		// Nhãn trỏ tới một danh sách mà bản import không trích xuất được.
+		const unlistedLabels =
+			!approvedAsFreeText &&
+			part.questions.some((question, index) => {
+				const answer = answers[index] ?? "";
+				return (
+					!question.opts?.length &&
+					recognisedType(question, allowedTypes) === undefined &&
+					(isListLabel("roman", answer) || isListLabel("letter", answer)) &&
+					!fitsAnswerLabels(promptType, [answer])
+				);
+			});
 
 		const mappedQuestions: AssignmentQuestion[] = [];
 		for (const [questionIndex, q] of part.questions.entries()) {
@@ -363,6 +468,7 @@ export async function publishExamImportToBank(
 			slotPart: slot.part,
 			slotLabel: slot.label,
 			promptType,
+			unlistedLabels,
 			passage: (part.passage ?? "").trim(),
 			questions: mappedQuestions,
 		});
@@ -376,8 +482,26 @@ export async function publishExamImportToBank(
 	const testId =
 		existingTest?.id ??
 		(isFirstPublish ? `test-import-${job.id}` : crypto.randomUUID());
+	const missesOptionBank = (part: (typeof mappedParts)[number]) =>
+		part.unlistedLabels ||
+		(optionBankKindFor(
+			skill,
+			part.promptType,
+			part.questions.map((question) => question.type),
+		) !== undefined &&
+			!isCompleteOptionBank({
+				skill,
+				type: part.promptType,
+				questions: part.questions,
+				optionBank:
+					parseStrictOptionBank(
+						storedPrompts.get(promptIdFor(part.slotPart))?.optionBank ?? "[]",
+					) ?? [],
+			}));
 	const targetStatus: "ready" | "draft" =
-		skill === "listening" ? "draft" : "ready";
+		skill === "listening" || mappedParts.some(missesOptionBank)
+			? "draft"
+			: "ready";
 	const sourceLabel = `AI import: ${job.fileName}`.slice(0, 200);
 	const timeLimitSeconds =
 		mergedDraft.timeLimitMinutes != null
@@ -398,7 +522,7 @@ export async function publishExamImportToBank(
 	for (const mappedPart of mappedParts) {
 		const promptId =
 			existingTest || isFirstPublish
-				? `prompt-import-${job.id}-${mappedPart.slotPart}`
+				? promptIdFor(mappedPart.slotPart)
 				: crypto.randomUUID();
 		promptIds.push(promptId);
 
@@ -434,7 +558,10 @@ export async function publishExamImportToBank(
 			),
 			optionBank: "[]",
 			note: "",
-			status: targetStatus,
+			status:
+				skill === "listening" || missesOptionBank(mappedPart)
+					? "draft"
+					: "ready",
 		};
 
 		statements.push(

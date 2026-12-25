@@ -47,7 +47,7 @@ function formatPromptServiceError(
 	question?: number,
 ): string {
 	if (code === "PROMPT_CONTENT_LOCKED") {
-		return "Error (PROMPT_CONTENT_LOCKED): This prompt already has student quiz attempts, so content fields (type, prompt, passage, questions, optionBank, wordBank, writing) are locked. You can still update metadata (title, band, level, source, status) or create a new prompt.";
+		return "Error (PROMPT_CONTENT_LOCKED): This prompt already has student quiz attempts, so content fields (type, prompt, passage, questions, optionBank, wordBank, writing) are locked. Only an empty optionBank on a matching prompt can still be filled in, sent on its own without other content changes. You can still update metadata (title, band, level, source, status) or create a new prompt.";
 	}
 	if (code === "WRITING_SECTION_LOCKED") {
 		return "Error (WRITING_SECTION_LOCKED): The hybrid writing section cannot be modified or removed because this prompt is already assigned to a class, test, or study pack.";
