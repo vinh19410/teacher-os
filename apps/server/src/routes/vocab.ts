@@ -33,7 +33,10 @@ import type { Context, Hono, MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { Db } from "../app";
 import { mediaObjectResponse } from "../lib/media-response";
-import { proxyAllowedLibraryMedia } from "../lib/vocab/vocab-media";
+import {
+	proxyAllowedLibraryMedia,
+	serveStoredVocabAudio,
+} from "../lib/vocab/vocab-media";
 import {
 	ensureDeckCards,
 	loadPool,
@@ -1125,6 +1128,7 @@ export function registerVocabRoutes(
 	router.get("/vocab/audio/:wordId", async (c) => {
 		const { student: s, orgId } = c.get("studentCtx");
 		const wordId = c.req.param("wordId");
+		const rangeHeader = c.req.header("Range");
 		const db = deps.getDb();
 
 		if (!wordId.startsWith("libword-")) {
@@ -1150,19 +1154,12 @@ export function registerVocabRoutes(
 					if (!store) {
 						return c.json({ error: "media storage unavailable" }, 503);
 					}
-					const object = await store.get(row.audioKey);
-					if (!object) {
-						return c.json(
-							{
-								error: "audio not found",
-								code: VOCAB_ERROR_CODES.AUDIO_NOT_FOUND,
-							},
-							404,
-						);
-					}
-					return mediaObjectResponse(object, {
-						mediaType: object.contentType,
-						mediaName: `${row.word}.mp3`,
+					return serveStoredVocabAudio({
+						store,
+						key: row.audioKey,
+						word: row.word,
+						notFoundCode: VOCAB_ERROR_CODES.AUDIO_NOT_FOUND,
+						rangeHeader,
 					});
 				}
 
@@ -1171,6 +1168,7 @@ export function registerVocabRoutes(
 						url: row.audioUrl,
 						kind: "audio",
 						notFoundCode: VOCAB_ERROR_CODES.AUDIO_NOT_FOUND,
+						rangeHeader,
 					});
 				}
 
@@ -1204,6 +1202,7 @@ export function registerVocabRoutes(
 				url: libRow.audioUrl,
 				kind: "audio",
 				notFoundCode: VOCAB_ERROR_CODES.AUDIO_NOT_FOUND,
+				rangeHeader,
 			});
 		}
 

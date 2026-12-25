@@ -782,6 +782,7 @@ export function buildApp(deps: AppDeps) {
 		"/api/exam-imports/:id/file",
 		"/api/admin/library/tests/:testId/parts/:slot/audio",
 		"/api/admin/library/exercises/:id/audio",
+		"/api/student/dictionary/audio/:wordId",
 		"/api/student/vocab/audio/:wordId",
 		"/api/student/vocab/image/:wordId",
 		"/api/kernel/vocab/words/:wordId/audio",

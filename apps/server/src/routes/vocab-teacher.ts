@@ -97,6 +97,7 @@ import {
 	deleteUnreferencedVocabMediaKeys,
 	findReusableOrgVieneuAudioKey,
 	proxyAllowedLibraryMedia,
+	serveStoredVocabAudio,
 } from "../lib/vocab/vocab-media";
 import {
 	appendVocabWords,
@@ -2346,16 +2347,12 @@ export function vocabTeacherRoutes(deps: {
 			if (!store) {
 				return c.json({ error: "media storage unavailable" }, 503);
 			}
-			const object = await store.get(row.audioKey);
-			if (!object) {
-				return c.json(
-					{ error: "audio not found", code: VOCAB_ERROR_CODES.AUDIO_NOT_FOUND },
-					404,
-				);
-			}
-			return mediaObjectResponse(object, {
-				mediaType: object.contentType,
-				mediaName: `${row.word}.mp3`,
+			return serveStoredVocabAudio({
+				store,
+				key: row.audioKey,
+				word: row.word,
+				notFoundCode: VOCAB_ERROR_CODES.AUDIO_NOT_FOUND,
+				rangeHeader: c.req.header("Range"),
 			});
 		}
 
@@ -2364,6 +2361,7 @@ export function vocabTeacherRoutes(deps: {
 				url: row.audioUrl,
 				kind: "audio",
 				notFoundCode: VOCAB_ERROR_CODES.AUDIO_NOT_FOUND,
+				rangeHeader: c.req.header("Range"),
 			});
 		}
 
