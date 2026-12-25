@@ -199,6 +199,36 @@ describe("1:1 class — in-place check-in", () => {
 		expect(server.writes).toEqual([]);
 	});
 
+	it("stays on the checked-in session instead of jumping to the next unmarked one", async () => {
+		// Thứ Ba 20/10: buổi 12/10 và 19/10 đều đã qua mà chưa điểm danh.
+		vi.setSystemTime(new Date("2026-10-20T03:00:00Z"));
+		server = startKernelServer(mondayClass(["st-1"]), (_req, srv) => {
+			srv.snapshot.lessons = srv.snapshot.lessons.map((lesson) =>
+				lesson.date === NEXT_WEEK
+					? { ...lesson, status: "completed", attendance: "present" }
+					: lesson,
+			);
+			return undefined;
+		});
+		await openSessionsTab();
+		// Không chọn buổi nào: trang tự mở buổi chưa điểm danh gần nhất.
+		const detail = () => screen.getByTestId("session-detail");
+		const heading = () =>
+			within(detail()).getByRole("heading", { level: 2 }).textContent;
+		expect(heading()).toContain("19/10");
+		fireEvent.click(
+			within(detail()).getByRole("button", { name: "Điểm danh" }),
+		);
+		await waitFor(() =>
+			expect(pickerRow("19/10").textContent).toContain("1/1 có mặt"),
+		);
+		expect(heading()).toContain("19/10");
+		expect(
+			within(detail()).queryByRole("button", { name: "Điểm danh" }),
+		).toBeNull();
+		expect(server.writes).toHaveLength(1);
+	});
+
 	it("offers no check-in for a session that has not happened yet", async () => {
 		server = startKernelServer(mondayClass(["st-1"]));
 		await openSessionsTab();
