@@ -238,6 +238,36 @@ describe("classes list header and filters", () => {
 	});
 });
 
+describe("classes list — create deep link", () => {
+	it("opens the create form from the URL and drops only the action on close", async () => {
+		routerState.search = { filter: "active", action: "create" };
+		renderWithKernel(<ClassesRoute />);
+		const dialog = await screen.findByRole("dialog");
+		fireEvent.click(within(dialog).getByRole("button", { name: "Đóng" }));
+		expect(routerState.navigate).toHaveBeenCalledWith({
+			to: "/classes",
+			search: { filter: "active" },
+			replace: true,
+		});
+	});
+
+	it("leaves the URL alone when the form was opened with the button", async () => {
+		renderWithKernel(<ClassesRoute />);
+		fireEvent.click(await screen.findByRole("button", { name: "+ Tạo lớp" }));
+		const dialog = await screen.findByRole("dialog");
+		fireEvent.click(within(dialog).getByRole("button", { name: "Đóng" }));
+		expect(screen.queryByRole("dialog")).toBeNull();
+		expect(routerState.navigate).not.toHaveBeenCalled();
+	});
+
+	it("accepts only the known action", () => {
+		expect(validateClassesSearch({ action: "create" })).toEqual({
+			action: "create",
+		});
+		expect(validateClassesSearch({ action: "delete" })).toEqual({});
+	});
+});
+
 function chipLabels(): string[] {
 	return within(screen.getByRole("group"))
 		.getAllByRole("button")

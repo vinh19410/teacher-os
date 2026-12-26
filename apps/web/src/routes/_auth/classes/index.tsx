@@ -34,10 +34,17 @@ function isClassListFilter(value: unknown): value is ClassListFilter {
 	return typeof value === "string" && value in FILTER_PARAM_TO_LABEL;
 }
 
-export function validateClassesSearch(input: { filter?: string } = {}): {
+/** `action=create` mở thẳng form tạo lớp, để menu và ⌘K dẫn tới được. */
+export function validateClassesSearch(
+	input: { filter?: string; action?: string } = {},
+): {
 	filter?: ClassListFilter;
+	action?: "create";
 } {
-	return isClassListFilter(input.filter) ? { filter: input.filter } : {};
+	return {
+		...(isClassListFilter(input.filter) ? { filter: input.filter } : {}),
+		...(input.action === "create" ? { action: "create" as const } : {}),
+	};
 }
 
 export const Route = createFileRoute("/_auth/classes/")({
@@ -77,6 +84,18 @@ function ClassesRoute() {
 			search: nextParam ? { filter: nextParam } : {},
 			replace: true,
 		});
+	}
+
+	function closeCreateModal() {
+		setModalOpen(false);
+		// Bỏ `action` khỏi URL để tải lại hoặc quay lại không mở form lần nữa.
+		if (searchParams.action) {
+			navigate({
+				to: "/classes",
+				search: searchParams.filter ? { filter: searchParams.filter } : {},
+				replace: true,
+			});
+		}
 	}
 
 	const activeCount = classes.filter((c) => c.status === "active").length;
@@ -181,7 +200,10 @@ function ClassesRoute() {
 					})}
 				</div>
 			)}
-			<AddClassModal open={modalOpen} onClose={() => setModalOpen(false)} />
+			<AddClassModal
+				open={modalOpen || searchParams.action === "create"}
+				onClose={closeCreateModal}
+			/>
 		</div>
 	);
 }

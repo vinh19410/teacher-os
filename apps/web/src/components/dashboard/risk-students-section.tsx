@@ -8,7 +8,7 @@ import type {
 	DashboardRiskRow,
 } from "@/lib/dashboard-from-kernel";
 
-const RISK_LABEL: Record<DashboardRiskReason, string> = {
+export const RISK_LABEL: Record<DashboardRiskReason, string> = {
 	"missed-check-in": "Chưa điểm danh",
 	"overdue-assignment": "Bài tập trễ hạn",
 };

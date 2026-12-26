@@ -302,4 +302,17 @@ describe("CommandSearch — kết quả và điều hướng", () => {
 			).toBe(true);
 		});
 	});
+
+	it("giao diện gọn: 'Lập lớp mới' trong Quản lý đi tới link sâu với search tách khỏi path", () => {
+		render(<CommandSearch data={DATA} uiMode="simple" />);
+		openPalette();
+		expect(screen.getByText("Hôm nay")).toBeTruthy();
+		expect(screen.queryByText("Tổng quan")).toBeNull();
+		typeQuery("lap lop");
+		fireEvent.click(screen.getByText("Lập lớp mới"));
+		expect(navigateMock).toHaveBeenCalledWith({
+			to: "/classes",
+			search: { action: "create" },
+		});
+	});
 });

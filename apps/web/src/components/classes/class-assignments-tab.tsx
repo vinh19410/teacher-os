@@ -63,6 +63,9 @@ const SHOW_ALL_TARGETS_MAX = 3;
 export interface ClassAssignmentsTabProps {
 	classGroup: ClassGroup;
 	onOpenAssignModal: () => void;
+	/** `false` khi trang đã đặt nút giao bài ở tiêu đề: bỏ nút trùng ở đầu danh
+	 * sách, và nút ở trạng thái trống lùi thành nút phụ. */
+	showAssignAction?: boolean;
 	/** Chỉ hiện bài gắn với buổi này, không kèm tiêu đề và bộ lọc — dùng trong
 	 * khung chi tiết buổi. Bỏ trống = toàn bộ bài của lớp, nhóm theo buổi. */
 	sessionDateISO?: string;
@@ -145,6 +148,7 @@ function TargetGradeActions({
 export function ClassAssignmentsTab({
 	classGroup,
 	onOpenAssignModal,
+	showAssignAction = true,
 	sessionDateISO,
 	filter = "all",
 	onFilterChange,
@@ -562,7 +566,7 @@ export function ClassAssignmentsTab({
 			}
 			count={classAssignments.length}
 			action={
-				classAssignments.length > 0 ? (
+				showAssignAction && classAssignments.length > 0 ? (
 					<Button
 						ref={headerAssignBtnRef}
 						id="list-assign-btn"
@@ -583,6 +587,7 @@ export function ClassAssignmentsTab({
 					<div className="mt-4 flex justify-center">
 						<Button
 							ref={emptyAssignBtnRef}
+							variant={showAssignAction ? undefined : "outline"}
 							size="sm"
 							onClick={onOpenAssignModal}
 						>
@@ -729,7 +734,10 @@ export function ClassAssignmentsTab({
 		(
 			nextMenu ??
 			emptyAssignBtnRef.current ??
-			headerAssignBtnRef.current
+			headerAssignBtnRef.current ??
+			assignedListRef.current?.parentElement?.querySelector<HTMLElement>(
+				"[data-testid^='assign-filter-'][aria-pressed='true']",
+			)
 		)?.focus();
 	}
 }

@@ -11,6 +11,7 @@ import {
 	overdueAttendanceBaseQueryKey,
 } from "@/lib/repos/daily-attendance";
 import { remindersBaseQueryKey } from "@/lib/repos/dashboard-reminders";
+import { gradingQueueQueryKey } from "@/lib/repos/grading";
 import { sessionMaterialsQueryKey } from "@/lib/repos/materials";
 import { classStudyPacksQueryKey } from "@/lib/repos/study-pack";
 import { useTeacherUiMode } from "@/lib/use-teacher-ui-mode";
@@ -416,6 +417,7 @@ describe("DataProvider writes", () => {
 		let remindersLoads = 0;
 		let materialsLoads = 0;
 		let studyPackLoads = 0;
+		let gradingQueueLoads = 0;
 		let returnMissingRowPatch = false;
 		let returnEmptyDeploySkew = false;
 
@@ -527,6 +529,13 @@ describe("DataProvider writes", () => {
 					return studyPackLoads;
 				},
 			});
+			useQuery({
+				queryKey: gradingQueueQueryKey,
+				queryFn: async () => {
+					gradingQueueLoads += 1;
+					return gradingQueueLoads;
+				},
+			});
 			return (
 				<div>
 					<span data-testid="prompt-status">
@@ -615,6 +624,7 @@ describe("DataProvider writes", () => {
 			expect(remindersLoads).toBe(1);
 			expect(materialsLoads).toBe(1);
 			expect(studyPackLoads).toBe(1);
+			expect(gradingQueueLoads).toBe(1);
 		});
 		expect(server.snapshotLoads).toBe(1);
 
@@ -636,6 +646,7 @@ describe("DataProvider writes", () => {
 		expect(remindersLoads).toBe(1);
 		expect(materialsLoads).toBe(1);
 		expect(studyPackLoads).toBe(1);
+		expect(gradingQueueLoads).toBe(1);
 
 		// 3. Patch targeting missing row falls back to GET /api/kernel (still exempt from side-query invalidation)
 		returnMissingRowPatch = true;
@@ -666,6 +677,7 @@ describe("DataProvider writes", () => {
 			expect(remindersLoads).toBe(2);
 			expect(materialsLoads).toBe(2);
 			expect(studyPackLoads).toBe(2);
+			expect(gradingQueueLoads).toBe(2);
 		});
 
 		// 6. Manual refresh() invalidates all side queries
@@ -677,6 +689,7 @@ describe("DataProvider writes", () => {
 			expect(remindersLoads).toBe(3);
 			expect(materialsLoads).toBe(3);
 			expect(studyPackLoads).toBe(3);
+			expect(gradingQueueLoads).toBe(3);
 		});
 	});
 });

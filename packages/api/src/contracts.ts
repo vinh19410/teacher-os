@@ -5076,6 +5076,10 @@ export const dashboardRemindersResponseSchema = z
 			})
 			.strict()
 			.optional(),
+		/** Lớp đang có Self Study Plan còn bài chưa hết hạn. Snapshot không chứa các
+		 * bài này nên client không tự suy ra được. Chỉ gửi khi client yêu cầu
+		 * `?studyPacks=1`, vì bundle cũ đọc `?v=2` bằng schema `.strict()`. */
+		studyPackClassIds: z.array(z.string()).optional(),
 	})
 	.strict();
 export type DashboardReminders = z.infer<

@@ -569,7 +569,7 @@ describe("dashboard", () => {
 			).textContent,
 		).toBe("3 học viên");
 		// CTA thẻ điểm danh dẫn đúng hợp đồng URL và client gửi opt-in ?v=2.
-		expect(lastRemindersPath).toBe("/api/dashboard/reminders?v=2");
+		expect(lastRemindersPath).toBe("/api/dashboard/reminders?v=2&studyPacks=1");
 		const link = screen
 			.getByRole("link", {
 				name: "1. Điểm danh — Ca dạy chưa điểm danh",

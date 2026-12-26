@@ -268,4 +268,30 @@ describe("UserFooter", () => {
 		fireEvent.click(link);
 		expect(onClick).toHaveBeenCalledTimes(1);
 	});
+
+	it("lets a function menu close itself and returns focus to the trigger", () => {
+		render(
+			<UserFooter
+				collapsed
+				user={{
+					...baseUser,
+					label: "Tài khoản",
+					menu: ({ close }) => (
+						<button type="button" onClick={close}>
+							đóng-menu
+						</button>
+					),
+				}}
+			/>,
+		);
+		const trigger = screen.getByRole("button", { name: "Tài khoản" });
+		fireEvent.click(trigger);
+		const item = screen.getByRole("button", { name: "đóng-menu" });
+		// Rail 64px: popover chiếm hết bề ngang để không bị sidebar cắt.
+		expect(item.parentElement?.classList.contains("lg:left-0")).toBe(true);
+		fireEvent.click(item);
+		expect(screen.queryByRole("button", { name: "đóng-menu" })).toBeNull();
+		expect(trigger.getAttribute("aria-expanded")).toBe("false");
+		expect(document.activeElement).toBe(trigger);
+	});
 });

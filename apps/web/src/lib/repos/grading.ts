@@ -109,6 +109,14 @@ export function gradingQueueQueryOptions(baseUrl = getApiBaseUrl()) {
 	});
 }
 
+/**
+ * Hàng chờ chấm cho giao diện gọn, nơi số bài chờ đứng cạnh dữ liệu khác: mở lại
+ * trang thì nạp lại nếu đã quá 30 giây. Mặc định của app là không bao giờ cũ.
+ */
+export function liveGradingQueueQueryOptions(baseUrl = getApiBaseUrl()) {
+	return { ...gradingQueueQueryOptions(baseUrl), staleTime: 30_000 };
+}
+
 export async function fetchSubmission(
 	attemptId: string,
 	baseUrl: string = getApiBaseUrl(),

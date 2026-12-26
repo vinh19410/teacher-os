@@ -200,6 +200,42 @@ describe("buildSearchIndex", () => {
 	});
 });
 
+describe("buildSearchIndex — giao diện gọn", () => {
+	const navLabels = (viewer?: MockData["viewer"]) =>
+		buildSearchIndex(dataFixture({ viewer }), "simple")
+			.groups.find((group) => group.kind === "nav")
+			?.items.map((item) => item.label) ?? [];
+
+	it("tìm được mọi trang của giao diện đầy đủ, kể cả mục trong Quản lý và menu tài khoản", () => {
+		const nav = buildSearchIndex(dataFixture(), "simple").groups[0];
+		const hrefs = nav.items.map((item) => item.href);
+		for (const item of TEACHER_NAV.flatMap((group) => group.items)) {
+			if (item.enabled === false) continue;
+			expect(hrefs).toContain(item.href);
+		}
+		expect(hrefs).toContain("/classes?action=create");
+		expect(new Set(nav.items.map((item) => item.id)).size).toBe(hrefs.length);
+	});
+
+	it("ẩn mục tài chính khi không có quyền và ẩn cả Quản lý với class_teacher", () => {
+		const assistant = navLabels({ role: "ta", canAccessFinance: false });
+		expect(assistant).not.toContain("Doanh thu");
+		expect(assistant).toContain("Giáo trình");
+
+		expect(
+			navLabels({ role: "class_teacher", canAccessFinance: false }),
+		).toEqual([
+			"Hôm nay",
+			"Lịch dạy",
+			"Lớp học",
+			"Học viên",
+			"Bài tập & chấm bài",
+			"Hồ sơ",
+			"Nhật ký cập nhật",
+		]);
+	});
+});
+
 describe("queryIndex — so khớp bỏ dấu tiếng Việt", () => {
 	const index = buildSearchIndex(
 		dataFixture({

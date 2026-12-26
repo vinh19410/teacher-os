@@ -867,6 +867,7 @@ export function QuestionTypeStatsPanel({
 									</div>
 									<Link
 										to="/assignments"
+										search={{ view: "bank" }}
 										className={buttonVariants({
 											variant: "outline",
 											size: "sm",
@@ -903,6 +904,7 @@ export function QuestionTypeStatsPanel({
 									</div>
 									<Link
 										to="/assignments"
+										search={{ view: "bank" }}
 										className={buttonVariants({
 											variant: "outline",
 											size: "sm",
