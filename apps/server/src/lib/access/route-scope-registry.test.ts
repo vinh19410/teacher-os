@@ -1,7 +1,10 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { Hono } from "hono";
+import { inspectRoutes } from "hono/dev";
 import { beforeAll, describe, expect, test } from "vitest";
 import { buildApp } from "../../app";
+import { ID_FIELD_PATTERN } from "./require-route-scope";
 import { ROUTE_SCOPES } from "./route-scope-registry";
 import {
 	RouteIdScanner,
@@ -14,6 +17,155 @@ const APP_FILE = resolve(SERVER_SRC, "app.ts");
 const PACKAGE_ROOTS = new Map([["@teacher-os/api", API_SRC]]);
 const SCAN_TIMEOUT_MS = 120_000;
 
+/**
+ * Trường kiểu chuỗi đã được đọc lại từng trường: chữ tự do, nhãn, ngày giờ, cờ
+ * hoặc tham số phân trang, không trỏ tới dữ liệu nào. Chỉ thêm tên vào đây sau khi
+ * chắc chắn handler không dùng giá trị để tra dữ liệu; nếu có tra, khai báo trường
+ * trong `fields` của route.
+ */
+const REVIEWED_NON_ID_FIELDS: ReadonlySet<string> = new Set([
+	"activeOnly",
+	"alts",
+	"answer",
+	"answerSet",
+	"audioName",
+	"audioUrl",
+	"autoAnalyze",
+	"category",
+	"coherence",
+	"collection",
+	"content",
+	"correction",
+	"cuePoints",
+	"cueTopic",
+	"currentGap",
+	"date",
+	"description",
+	"download",
+	"due",
+	"dueTime",
+	"example",
+	"existingFeedback",
+	"explanation",
+	"feedback",
+	"fluency",
+	"grammar",
+	"imageUrl",
+	"includeAuto",
+	"includeRefs",
+	"index",
+	"intro",
+	"ipa",
+	"kind",
+	"label",
+	"lang",
+	"length",
+	"level",
+	"lexical",
+	"limit",
+	"mediaV",
+	"mode",
+	"moveDate",
+	"note",
+	"notes",
+	"objectives",
+	"offset",
+	"optionBank",
+	"opts",
+	"pageEnd",
+	"pageStart",
+	"part",
+	"passage",
+	"period",
+	"pos",
+	"pronunciation",
+	"q",
+	"quote",
+	"recordingUrl",
+	"releaseTime",
+	"samplePhrase",
+	"scores",
+	"sessionDate",
+	"skill",
+	"sortBy",
+	"sourceTitle",
+	"startDate",
+	"stem",
+	"studyPacks",
+	"syncHash",
+	"synonyms",
+	"targetQuote",
+	"teacherFeedback",
+	"testGroup",
+	"time",
+	"title",
+	"topic",
+	"transcript",
+	"translation",
+	"type",
+	"url",
+	"v",
+	"wordBank",
+	"zoom",
+]);
+
+/**
+ * Tên trùng với tên một loại dữ liệu nên dễ bị dùng lại để chứa ID: chỉ được xác
+ * nhận ở đúng các route này.
+ */
+const REVIEWED_NON_ID_FIELDS_BY_ROUTE: Readonly<
+	Record<string, readonly string[]>
+> = {
+	// Tài liệu của bài học giáo trình, dạng chữ tự do.
+	materials: [
+		"POST /api/classes/:id/curriculum/modules/:mid/lessons",
+		"POST /api/classes/:id/curriculum/modules/:mid/lessons/:lid",
+	],
+	// Nội dung đề và câu hỏi ví dụ.
+	prompt: [
+		"POST /api/assignments/prompts",
+		"PATCH /api/assignments/prompts/:id",
+	],
+	question: ["POST /api/assignments/prompts"],
+	// Tên khóa gợi ý, đưa vào lời nhắc cho AI.
+	recommendedCourse: [
+		"POST /api/students/:id/placement-submission/suggest-comment",
+	],
+	// Lời gợi ý của phần phân tích bài nói.
+	suggestion: ["PATCH /api/grading/:attemptId/speaking-analysis"],
+	// `task1`, `task2` của bài kiểm tra đầu vào.
+	task: [
+		"POST /api/students/:id/placement-submission/suggest-comment",
+		"PATCH /api/students/:id/placement-submission/draft",
+		"PATCH /api/students/:id/placement-submission",
+	],
+	// Từ vựng và cặp diễn đạt lại.
+	word: [
+		"POST /api/kernel/vocab/decks/import-csv",
+		"POST /api/kernel/vocab/decks/:deckId/words/import",
+		"POST /api/kernel/vocab/words/upsert",
+	],
+	target: [
+		"POST /api/kernel/vocab/decks/import-csv",
+		"POST /api/kernel/vocab/decks/:deckId/words/import",
+		"POST /api/kernel/vocab/words/upsert",
+	],
+	// Xuất xứ của đề, vế gốc của cặp diễn đạt lại, loại audio nhận xét.
+	source: [
+		"POST /api/assignments/prompts",
+		"PATCH /api/assignments/prompts/:id",
+		"GET /api/grading/:attemptId/feedback-audio",
+		"POST /api/kernel/vocab/decks/import-csv",
+		"POST /api/kernel/vocab/decks/:deckId/words/import",
+		"POST /api/kernel/vocab/words/upsert",
+	],
+	// Một trong vài giá trị cố định.
+	scope: [
+		"DELETE /api/grading/:attemptId/feedback-audio",
+		"GET /api/kernel/vocab/progress/overview",
+	],
+};
+
 /** Ba nhánh không bao giờ có `kernelCtx`: chúng tự gắn guard riêng. */
 const OTHER_PORTALS = ["/api/auth/", "/api/student/", "/api/admin/"];
 
@@ -22,6 +174,14 @@ function isTeacherSide(path: string): boolean {
 		path.startsWith("/api/") &&
 		!OTHER_PORTALS.some((prefix) => `${path}/`.startsWith(prefix))
 	);
+}
+
+function routeKeys(app: Pick<Hono, "routes">): string[] {
+	// Middleware cũng đăng ký với method `ALL`; `.all()` thật thì phải khai báo.
+	const keys = inspectRoutes(app as Hono)
+		.filter((route) => !route.isMiddleware && isTeacherSide(route.path))
+		.map((route) => `${route.method} ${route.path}`);
+	return [...new Set(keys)].sort();
 }
 
 function realTeacherRoutes(): string[] {
@@ -33,10 +193,7 @@ function realTeacherRoutes(): string[] {
 		getSessionUser: async () => null,
 		authHandler: () => new Response(null),
 	});
-	const keys = app.routes
-		.filter((route) => route.method !== "ALL" && isTeacherSide(route.path))
-		.map((route) => `${route.method} ${route.path}`);
-	return [...new Set(keys)].sort();
+	return routeKeys(app);
 }
 
 function scanTeacherRoutes(
@@ -51,13 +208,25 @@ function scanTeacherRoutes(
 	);
 }
 
-/** Trường ID mà một route nhận nhưng chưa khai báo cách phân giải. */
+function isReviewedNonId(key: string, field: string): boolean {
+	return (
+		REVIEWED_NON_ID_FIELDS.has(field) ||
+		(Object.hasOwn(REVIEWED_NON_ID_FIELDS_BY_ROUTE, field) &&
+			(REVIEWED_NON_ID_FIELDS_BY_ROUTE[field] ?? []).includes(key))
+	);
+}
+
+/** Trường một route nhận mà chưa khai báo, cũng chưa xác nhận không phải ID. */
 function undeclaredFields(routes: readonly ScannedRoute[]): string[] {
 	return routes.flatMap(({ key, fields }) => {
 		const rule = ROUTE_SCOPES[key];
 		if (rule?.scope === "owner-only") return [];
 		return [...fields]
-			.filter((field) => !Object.hasOwn(rule?.fields ?? {}, field))
+			.filter(
+				(field) =>
+					!Object.hasOwn(rule?.fields ?? {}, field) &&
+					!isReviewedNonId(key, field),
+			)
 			.map((field) => `${key} → ${field}`);
 	});
 }
@@ -79,6 +248,14 @@ describe("mọi route phía giáo viên phải khai báo phạm vi", () => {
 		expect(Object.keys(ROUTE_SCOPES).sort()).toEqual(real);
 	});
 
+	test("route khai báo bằng .all() không bị bỏ sót", () => {
+		const app = new Hono();
+		app.use("/api/*", async (_c, next) => next());
+		app.all("/api/everything", async (c) => c.json({}));
+		app.get("/api/one", (c) => c.json({}));
+		expect(routeKeys(app)).toEqual(["ALL /api/everything", "GET /api/one"]);
+	});
+
 	test("mọi tham số path của route mở cho giáo viên đứng lớp đều có quy tắc", () => {
 		const missing = Object.entries(ROUTE_SCOPES).flatMap(([key, rule]) => {
 			if (rule.scope === "owner-only") return [];
@@ -91,7 +268,7 @@ describe("mọi route phía giáo viên phải khai báo phạm vi", () => {
 	});
 });
 
-describe("mọi trường ID trong body và query phải khai báo cách phân giải", () => {
+describe("mọi trường chuỗi trong body và query phải được khai báo hoặc xác nhận", () => {
 	let scanned: ScannedRoute[] = [];
 	beforeAll(() => {
 		scanned = scanTeacherRoutes();
@@ -103,9 +280,54 @@ describe("mọi trường ID trong body và query phải khai báo cách phân g
 		);
 	});
 
-	test("không có trường ID nào chưa khai báo", () => {
+	test("không có trường nào bị bỏ sót", () => {
 		expect(undeclaredFields(scanned)).toEqual([]);
 	});
+
+	test("danh sách đã xác nhận không chứa tên ID và không có mục thừa", () => {
+		const reviewed = [
+			...REVIEWED_NON_ID_FIELDS,
+			...Object.keys(REVIEWED_NON_ID_FIELDS_BY_ROUTE),
+		];
+		expect(reviewed.filter((name) => ID_FIELD_PATTERN.test(name))).toEqual([]);
+		const used = new Set(
+			scanned
+				.filter(({ key }) => ROUTE_SCOPES[key]?.scope !== "owner-only")
+				.flatMap(({ fields }) => [...fields]),
+		);
+		expect(reviewed.filter((name) => !used.has(name))).toEqual([]);
+	});
+
+	test(
+		"trường chuỗi mang tên bất kỳ thêm vào schema đều bị phát hiện",
+		() => {
+			const overrides = overrideFile(
+				resolve(API_SRC, "contracts.ts"),
+				"export const syncClassSessionsSchema = z\n\t.object({",
+				`const sharedRefSchema = z.string().trim();
+export const syncClassSessionsSchema = z
+	.object({
+		class_id: z.string(),
+		targets: z.array(z.string().min(1)).max(50),
+		refs: z.array(sharedRefSchema).optional(),
+		owner: z.union([z.string(), z.null()]).nullish(),
+		people: z.array(z.object({ key: z.string() })),
+		size: z.number(),
+		variant: z.enum(["a", "b"]),
+		enabled: z.boolean(),
+		prompt: z.string(),`,
+			);
+			// `prompt` đã xác nhận cho route soạn đề, không cho route này. Số, cờ và
+			// danh sách giá trị cố định không thể mang ID.
+			expect(undeclaredFields(scanTeacherRoutes(overrides))).toEqual(
+				["class_id", "targets", "refs", "owner", "key", "prompt"].map(
+					(field) =>
+						`POST /api/classes/:id/curriculum/sync-sessions → ${field}`,
+				),
+			);
+		},
+		SCAN_TIMEOUT_MS,
+	);
 
 	test(
 		"thêm trường ID vào schema dùng chung thì test canh phải phát hiện",
@@ -123,32 +345,34 @@ describe("mọi trường ID trong body và query phải khai báo cách phân g
 	);
 
 	test(
-		"đọc thêm một query ID thì test canh phải phát hiện",
+		"đọc thêm một query thì test canh phải phát hiện",
 		() => {
 			const overrides = overrideFile(
 				resolve(SERVER_SRC, "routes/study-pack.ts"),
 				'routes.get("/study-packs", async (c) => {',
-				'routes.get("/study-packs", async (c) => {\n\t\tvoid c.req.query("ownerId");',
+				'routes.get("/study-packs", async (c) => {\n\t\tvoid c.req.query("owner");',
 			);
 			expect(undeclaredFields(scanTeacherRoutes(overrides))).toEqual([
-				"GET /api/study-packs → ownerId",
+				"GET /api/study-packs → owner",
 			]);
 		},
 		SCAN_TIMEOUT_MS,
 	);
 
-	test(
-		"thêm route mới mà quên khai báo thì bộ quét liệt kê được route đó",
-		() => {
+	test.each(["get", "all"])(
+		"thêm route .%s() mới mà quên khai báo thì bộ quét liệt kê được route đó",
+		(method) => {
 			const overrides = overrideFile(
 				resolve(SERVER_SRC, "routes/study-pack.ts"),
 				'routes.get("/study-packs", async (c) => {',
-				'routes.get("/study-packs/export", async (c) => c.json({}));\n\troutes.get("/study-packs", async (c) => {',
+				`routes.${method}("/study-packs/export", async (c) => c.json({}));\n\troutes.get("/study-packs", async (c) => {`,
 			);
 			const undeclared = scanTeacherRoutes(overrides)
 				.map((route) => route.key)
 				.filter((key) => !Object.hasOwn(ROUTE_SCOPES, key));
-			expect(undeclared).toEqual(["GET /api/study-packs/export"]);
+			expect(undeclared).toEqual([
+				`${method.toUpperCase()} /api/study-packs/export`,
+			]);
 		},
 		SCAN_TIMEOUT_MS,
 	);

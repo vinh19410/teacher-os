@@ -3,6 +3,8 @@ import type {
 	KernelSnapshot,
 	TeacherNotificationInboxResponse,
 	TeacherNotificationReadAllResponse,
+	VocabProgressOverviewResponse,
+	VocabStudentProgressResponse,
 } from "@teacher-os/api/contracts";
 import type { MaterialView } from "@teacher-os/api/material-contracts";
 import * as schema from "@teacher-os/db/schema/index";
@@ -25,6 +27,8 @@ import {
 	SECRET_AMOUNTS,
 	SESSION_DATE,
 	STUDENT_ORIGIN,
+	seedLeftClassContent,
+	seedSharedStudent,
 	setupScopeHarness,
 } from "./class-teacher-scope.test-support";
 import { createMcpToken } from "./lib/mcp/token-service";
@@ -35,6 +39,8 @@ import {
 } from "./lib/notifications/teacher-submission-notify";
 import { createFakeZoom } from "./lib/zoom/fake-zoom-client";
 
+/** Quét gần trăm route, vài route cần dựng lại dữ liệu mẫu. */
+const SWEEP_TIMEOUT_MS = 60_000;
 const DENIED = { error: "forbidden", code: "CLASS_SCOPE_FORBIDDEN" };
 
 function ids(rows: readonly { id: string }[] | undefined): string[] {
@@ -80,6 +86,29 @@ describe("snapshot của giáo viên đứng lớp", () => {
 			"prm-own-a",
 		]);
 		expect(ids(snap.assignmentTests)).toEqual(["tst-a", "tst-b", "tst-own-a"]);
+	});
+
+	test("học viên học cả hai lớp không kéo theo dữ liệu của lớp kia", async () => {
+		const own = await setupScopeHarness();
+		await seedSharedStudent(own);
+		const text = await (await own.call("ct", "/api/kernel")).text();
+		expect(text).not.toContain("-shared-b");
+		const snap = JSON.parse(text) as KernelSnapshot;
+		expect(ids(snap.vocabSuggestions)).toEqual(["sug-a"]);
+		// Vai trò `teacher` vẫn thấy cả hai gợi ý của học viên.
+		const all = await own.getJson<KernelSnapshot>("teacher", "/api/kernel");
+		expect(ids(all.vocabSuggestions)).toContain("sug-shared-b");
+	});
+
+	test("sự kiện của trung tâm còn tiêu đề, không kèm ghi chú", async () => {
+		const events = async (key: string) =>
+			(await h.getJson<KernelSnapshot>(key, "/api/kernel")).events;
+		expect(await events("ct")).toMatchObject([
+			{ id: "evt-1", title: "Họp giáo viên", note: "" },
+		]);
+		expect(await events("teacher")).toMatchObject([
+			{ id: "evt-1", note: "Lương tháng này 3.456.789đ" },
+		]);
 	});
 
 	test("không phân công lớp nào thì không thấy lớp hay học viên nào", async () => {
@@ -236,6 +265,106 @@ describe("các route danh sách khác", () => {
 	});
 });
 
+describe("tiến độ từ vựng của học viên học hai lớp", () => {
+	const DAY_MS = 86_400_000;
+	let h: ScopeHarness;
+	let latestInB: number;
+
+	beforeAll(async () => {
+		h = await setupScopeHarness();
+		await seedSharedStudent(h);
+		await h.db.insert(schema.vocabLibraryCourse).values({
+			id: "libcourse-1",
+			name: "Thư viện",
+		});
+		await h.db.insert(schema.vocabLibraryDeck).values({
+			id: "libdeck-1",
+			courseId: "libcourse-1",
+			title: "Bộ thư viện",
+		});
+		// Mỗi ngày một lượt ở bộ lớp B; bộ lớp A và thư viện chỉ có lượt cũ hơn.
+		const now = Date.now();
+		latestInB = now;
+		await h.db.insert(schema.vocabReviewLog).values(
+			[
+				...Array.from({ length: 40 }, (_, day) => ["deck-b", day] as const),
+				["deck-a", 2] as const,
+				["libdeck-1", 2] as const,
+			].map(([deckId, daysAgo], index) => ({
+				id: `log-${index}`,
+				studentId: "stu-a",
+				cardId: `card-${index}`,
+				deckId,
+				sessionKind: "review" as const,
+				grade: "good" as const,
+				durationMs: 1000,
+				reviewedAt: new Date(now - daysAgo * DAY_MS),
+				word: "apple",
+			})),
+		);
+	});
+
+	const total = (days: readonly { sessions: number }[]) =>
+		days.reduce((sum, day) => sum + day.sessions, 0);
+
+	test("GET /progress chỉ đếm lượt ôn của bộ từ đọc được", async () => {
+		const progress = (key: string) =>
+			h.getJson<VocabStudentProgressResponse>(
+				key,
+				"/api/kernel/vocab/progress?studentId=stu-a",
+			);
+		const mine = await progress("ct");
+		expect(mine.decks.map((deck) => deck.deckId)).toEqual(["deck-a"]);
+		expect(total(mine.activity7Days)).toBe(2);
+		expect(total((await progress("teacher")).activity7Days)).toBe(9);
+	});
+
+	test("GET /progress/overview chỉ đếm lượt ôn của bộ từ đọc được", async () => {
+		const overview = async (key: string) => {
+			const { students } = await h.getJson<VocabProgressOverviewResponse>(
+				key,
+				"/api/kernel/vocab/progress/overview?studentId=stu-a",
+			);
+			const [row] = students;
+			if (!row) throw new Error("thiếu học viên");
+			return row;
+		};
+		const mine = await overview("ct");
+		expect(mine.decks.map((deck) => deck.deckId)).toEqual(["deck-a"]);
+		expect(total(mine.activity30Days)).toBe(2);
+		expect(mine.streak).toBe(0);
+		expect(Date.parse(mine.lastActivityAt ?? "")).toBe(latestInB - 2 * DAY_MS);
+
+		const all = await overview("teacher");
+		expect(total(all.activity30Days)).toBe(32);
+		expect(all.streak).toBe(40);
+		expect(Date.parse(all.lastActivityAt ?? "")).toBe(latestInB);
+	});
+
+	test("chuỗi ngày học kéo dài quá 30 ngày cũng chỉ tính bộ từ đọc được", async () => {
+		// Bộ lớp A ôn đủ 30 ngày gần nhất; ngày thứ 31 trở đi chỉ có ở lớp B.
+		const now = Date.now();
+		await h.db.insert(schema.vocabReviewLog).values(
+			Array.from({ length: 30 }, (_, day) => ({
+				id: `log-a-${day}`,
+				studentId: "stu-a",
+				cardId: `card-a-${day}`,
+				deckId: "deck-a",
+				sessionKind: "review" as const,
+				grade: "good" as const,
+				durationMs: 1000,
+				reviewedAt: new Date(now - day * DAY_MS),
+				word: "apple",
+			})),
+		);
+		const { students } = await h.getJson<VocabProgressOverviewResponse>(
+			"ct",
+			"/api/kernel/vocab/progress/overview?studentId=stu-a",
+		);
+		expect(students[0]?.streak).toBe(30);
+	});
+});
+
 describe("không lộ số tiền hay dữ liệu lớp khác", () => {
 	const MONEY_FIELD =
 		/tuition|price|amount|invoice|wallet|discount|balance|credit|revenue|payment/i;
@@ -244,7 +373,7 @@ describe("không lộ số tiền hay dữ liệu lớp khác", () => {
 	const MONEY_TEXT =
 		/\d[\d.,\s]*(?:đ|₫|vnđ|vnd)(?!\p{L})|1[.,]?234[.,]?567|2[.,]?345[.,]?678|3[.,]?456[.,]?789|456[.,]?789/iu;
 	const OTHER_CLASS =
-		/\b(?:cls|stu|enr|pkg|inv|ses|les|syl|mod|sll|ca|cat|att|asg|rep|sug|ntf|rec|deck|word)-[bx]\b|\batt-practice|-own-[bx]\b|-x\b|Lớp [BX]\b|Học viên [BX]\b/;
+		/\b(?:cls|stu|enr|pkg|inv|ses|les|syl|mod|sll|ca|cat|att|asg|rep|sug|ntf|rec|deck|word)-[bx]\b|\batt-practice|-own-[bx]\b|-shared-b\b|-x\b|Lớp [BX]\b|Học viên [BX]\b/;
 
 	function isEmptyValue(value: unknown): boolean {
 		return (
@@ -374,6 +503,7 @@ describe("không lộ số tiền hay dữ liệu lớp khác", () => {
 
 	test("thao tác ghi thành công trong lớp được phân công", async () => {
 		const h = await setupScopeHarness();
+		await seedSharedStudent(h);
 		const failed: string[] = [];
 		const leaks: string[] = [];
 		for (const [method, path, body] of WRITES) {
@@ -399,36 +529,45 @@ describe("không lộ số tiền hay dữ liệu lớp khác", () => {
 		expect(leaksIn(path, res, text)).toEqual([]);
 	});
 
-	test("mọi route mà giáo viên đứng lớp gọi được", async () => {
-		const leaks: string[] = [];
-		const denied: string[] = [];
-		const unread: string[] = [];
-		let h = await setupScopeHarness();
-		// Đọc trước; mỗi thao tác xóa dùng dữ liệu mới để ID vẫn còn.
-		const isGet = (key: string) => key.startsWith("GET ");
-		const destructive = (key: string) =>
-			key.startsWith("DELETE ") || /\/(?:delete|remove)/.test(key);
-		const ordered = [
-			...openRoutes.filter(([key]) => isGet(key)),
-			...openRoutes.filter(([key]) => !isGet(key) && !destructive(key)),
-			...openRoutes.filter(([key]) => destructive(key)),
-		];
-		for (const [key, rule] of ordered) {
-			if (destructive(key)) h = await setupScopeHarness();
-			const request = buildRequest(key, rule);
-			const path = QUERIES[key] ?? request.path;
-			const res = await h.call("ct", path, request);
-			const text = await res.text();
-			leaks.push(...leaksIn(key, res, text));
-			if (res.status === 403 || res.status === 500) denied.push(key);
-			if (isGet(key) && !res.ok && !READS_WITHOUT_DATA.test(key)) {
-				unread.push(`${res.status} ${key}`);
+	test(
+		"mọi route mà giáo viên đứng lớp gọi được",
+		async () => {
+			const leaks: string[] = [];
+			const denied: string[] = [];
+			const unread: string[] = [];
+			const fresh = async () => {
+				const next = await setupScopeHarness();
+				await seedSharedStudent(next);
+				return next;
+			};
+			let h = await fresh();
+			// Đọc trước; mỗi thao tác xóa dùng dữ liệu mới để ID vẫn còn.
+			const isGet = (key: string) => key.startsWith("GET ");
+			const destructive = (key: string) =>
+				key.startsWith("DELETE ") || /\/(?:delete|remove)/.test(key);
+			const ordered = [
+				...openRoutes.filter(([key]) => isGet(key)),
+				...openRoutes.filter(([key]) => !isGet(key) && !destructive(key)),
+				...openRoutes.filter(([key]) => destructive(key)),
+			];
+			for (const [key, rule] of ordered) {
+				if (destructive(key)) h = await fresh();
+				const request = buildRequest(key, rule);
+				const path = QUERIES[key] ?? request.path;
+				const res = await h.call("ct", path, request);
+				const text = await res.text();
+				leaks.push(...leaksIn(key, res, text));
+				if (res.status === 403 || res.status === 500) denied.push(key);
+				if (isGet(key) && !res.ok && !READS_WITHOUT_DATA.test(key)) {
+					unread.push(`${res.status} ${key}`);
+				}
 			}
-		}
-		expect(leaks).toEqual([]);
-		expect(denied).toEqual([]);
-		expect(unread).toEqual([]);
-	});
+			expect(leaks).toEqual([]);
+			expect(denied).toEqual([]);
+			expect(unread).toEqual([]);
+		},
+		SWEEP_TIMEOUT_MS,
+	);
 
 	test("bộ quét nhận ra số tiền và lớp khác ở vai trò không bị giới hạn", async () => {
 		const h = await setupScopeHarness();
@@ -647,6 +786,112 @@ describe("nội dung riêng và kho chung", () => {
 		});
 		expect(await ownership("teacher")).toMatchObject({
 			isMine: false,
+			canEdit: true,
+		});
+	});
+
+	test("rời lớp thì vẫn xem bài mình soạn nhưng không sửa được", async () => {
+		await seedLeftClassContent(h);
+		const readable = async (key: string) => {
+			const snap = await h.getJson<KernelSnapshot>(key, "/api/kernel");
+			const { items } = await h.getJson<{ items: MaterialView[] }>(
+				key,
+				"/api/materials",
+			);
+			return [
+				...snap.assignmentPrompts,
+				...(snap.assignmentTests ?? []),
+				...items,
+			].filter((row) => row.id.includes("-left-"));
+		};
+		const flags = async (key: string) =>
+			Object.fromEntries(
+				(await readable(key)).map((row) => [row.id, row.ownership?.canEdit]),
+			);
+		const edit = (id: string, title: string) => {
+			const base = {
+				prm: "/api/assignments/prompts",
+				tst: "/api/assignments/tests",
+				mat: "/api/materials",
+			}[id.slice(0, 3)];
+			return h.call("ct", `${base}/${id}`, {
+				method: "PATCH",
+				body: { title },
+			});
+		};
+
+		const away = await flags("ct");
+		expect(Object.keys(away)).toHaveLength(9);
+		expect(new Set(Object.values(away))).toEqual(new Set([false]));
+		for (const id of Object.keys(away)) {
+			expect((await edit(id, "Sửa sau khi rời lớp")).status, id).toBe(403);
+		}
+		expect(new Set(Object.values(await flags("teacher")))).toEqual(
+			new Set([true]),
+		);
+
+		// Được phân công lại lớp B thì sửa được như trước.
+		await h.db.insert(schema.classTeacherAssignment).values({
+			id: "cta-back",
+			orgId: "org-1",
+			classId: "cls-b",
+			userId: "u-ct",
+		});
+		const back = await flags("ct");
+		expect(new Set(Object.values(back))).toEqual(new Set([true]));
+		for (const id of Object.keys(back)) {
+			const res = await edit(id, "Tên mới");
+			expect(res.status, `${id} ${await res.clone().text()}`).toBe(200);
+		}
+	});
+
+	test("đề kho chung được giao ở lớp khác không khóa bộ đề của mình", async () => {
+		await h.db.insert(schema.assignmentTestPart).values({
+			id: "tsp-own-a",
+			testId: "tst-own-a",
+			promptId: "prm-b",
+			part: "task2",
+			position: 0,
+		});
+		const res = await h.call("ct", "/api/assignments/tests/tst-own-a", {
+			method: "PATCH",
+			body: { title: "Tên mới" },
+		});
+		expect(res.status, await res.clone().text()).toBe(200);
+	});
+
+	test("tài liệu kèm người soạn mà không thêm lượt gọi DB", async () => {
+		await h.db.insert(schema.classMaterial).values({
+			orgId: "org-1",
+			classId: "cls-a",
+			materialId: "mat-own-a",
+		});
+		const select = vi.spyOn(h.db, "select");
+		const list = await h.getJson<{ items: MaterialView[] }>(
+			"teacher",
+			"/api/materials",
+		);
+		// Một lượt đọc tư cách thành viên, một lượt đọc tài liệu.
+		expect(select).toHaveBeenCalledTimes(2);
+		select.mockClear();
+		const detail = await h.getJson<{ material: MaterialView }>(
+			"teacher",
+			"/api/materials/mat-own-a",
+		);
+		expect(select).toHaveBeenCalledTimes(2);
+		const inClass = await h.getJson<{ items: MaterialView[] }>(
+			"ct",
+			"/api/classes/cls-a/materials",
+		);
+
+		const owner = { ownerName: "Tên ct", classId: null, shared: false };
+		const byId = new Map(list.items.map((row) => [row.id, row]));
+		expect(byId.get("mat-own-a")?.ownership).toMatchObject(owner);
+		expect(byId.get("mat-a")).not.toHaveProperty("ownership");
+		expect(detail.material.ownership).toMatchObject(owner);
+		expect(inClass.items[0]?.ownership).toMatchObject({
+			...owner,
+			isMine: true,
 			canEdit: true,
 		});
 	});

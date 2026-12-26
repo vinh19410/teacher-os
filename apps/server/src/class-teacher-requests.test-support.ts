@@ -21,7 +21,11 @@ export const IDS: Record<
 	},
 	lesson: {
 		ok: "les-a",
-		bad: { "lớp khác": "les-b", "trung tâm khác": "les-x" },
+		bad: {
+			"lớp khác": "les-b",
+			"học viên của mình ở lớp khác": "les-shared-b",
+			"trung tâm khác": "les-x",
+		},
 	},
 	"class-assignment": {
 		ok: "ca-a",
@@ -31,6 +35,7 @@ export const IDS: Record<
 		ok: "att-a",
 		bad: {
 			"lớp khác": "att-b",
+			"học viên của mình ở lớp khác": "att-shared-b",
 			"trung tâm khác": "att-x",
 			"bài tự luyện không gắn lớp": "att-practice-a",
 		},
@@ -48,6 +53,9 @@ export const IDS: Record<
 		bad: {
 			"đề kho chung": "prm-a",
 			"đề riêng của người khác": "prm-own-b",
+			"đề mình soạn cho lớp đã rời": "prm-left-class",
+			"đề mình soạn đang giao ở lớp đã rời": "prm-left-used",
+			"đề mình soạn nằm trong bộ đề của lớp đã rời": "prm-left-in-test",
 			"trung tâm khác": "prm-own-x",
 		},
 	},
@@ -56,6 +64,8 @@ export const IDS: Record<
 		bad: {
 			"bộ đề kho chung": "tst-a",
 			"bộ đề riêng của người khác": "tst-own-b",
+			"bộ đề mình soạn cho lớp đã rời": "tst-left-class",
+			"bộ đề có đề riêng đang giao ở lớp đã rời": "tst-left-used",
 			"trung tâm khác": "tst-own-x",
 		},
 	},
@@ -75,6 +85,10 @@ export const IDS: Record<
 		bad: {
 			"tài liệu kho gốc": "mat-a",
 			"tài liệu riêng của người khác": "mat-own-b",
+			"tài liệu mình soạn cho lớp đã rời": "mat-left-class",
+			"tài liệu mình soạn đang gắn ở lớp đã rời": "mat-left-in-class",
+			"tài liệu mình soạn ở buổi học lớp đã rời": "mat-left-in-session",
+			"tài liệu mình soạn ở giáo trình lớp đã rời": "mat-left-in-syllabus",
 			"trung tâm khác": "mat-own-x",
 		},
 	},
@@ -104,7 +118,11 @@ export const IDS: Record<
 	},
 	suggestion: {
 		ok: "sug-a",
-		bad: { "học viên lớp khác": "sug-b", "trung tâm khác": "sug-x" },
+		bad: {
+			"học viên lớp khác": "sug-b",
+			"học viên của mình, bộ từ lớp khác": "sug-shared-b",
+			"trung tâm khác": "sug-x",
+		},
 	},
 };
 

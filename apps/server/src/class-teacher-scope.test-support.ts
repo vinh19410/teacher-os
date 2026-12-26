@@ -346,6 +346,17 @@ export async function setupScopeHarness(overrides: Partial<AppDeps> = {}) {
 		}
 	}
 
+	await db.insert(schema.orgEvent).values({
+		id: "evt-1",
+		orgId: "org-1",
+		title: "Họp giáo viên",
+		date: SESSION_DATE,
+		startTime: "09:00",
+		endTime: "10:00",
+		note: "Lương tháng này 3.456.789đ",
+		createdByUserId: "u-teacher",
+	});
+
 	await db.insert(schema.classTeacherAssignment).values([
 		{ id: "cta-a", orgId: "org-1", classId: "cls-a", userId: "u-ct" },
 		{ id: "cta-a2", orgId: "org-1", classId: "cls-a", userId: "u-ct-a2" },
@@ -383,3 +394,183 @@ export async function setupScopeHarness(overrides: Partial<AppDeps> = {}) {
 }
 
 export type ScopeHarness = Awaited<ReturnType<typeof setupScopeHarness>>;
+
+/**
+ * Cho `stu-a` học thêm lớp B, kèm dữ liệu của học viên đó ở lớp B. Mọi id tận
+ * cùng bằng `-shared-b`: giáo viên lớp A dạy học viên này nhưng không được thấy.
+ */
+export async function seedSharedStudent({ db }: Pick<ScopeHarness, "db">) {
+	const orgId = "org-1";
+	const studentId = "stu-a";
+	const classId = "cls-b";
+	await db.insert(schema.enrollment).values({
+		id: "enr-shared-b",
+		orgId,
+		classId,
+		studentId,
+		status: "active",
+	});
+	await db.insert(schema.sessionPackage).values({
+		id: "pkg-shared-b",
+		orgId,
+		enrollmentId: "enr-shared-b",
+		studentId,
+		total: 12,
+		price: SECRET_AMOUNTS.packagePrice,
+	});
+	await db.insert(schema.lesson).values({
+		id: "les-shared-b",
+		orgId,
+		classId,
+		enrollmentId: "enr-shared-b",
+		day: 1,
+		date: SESSION_DATE,
+		time: "19:00",
+		dur: 90,
+	});
+	await db.insert(schema.classAssignmentTarget).values({
+		id: "cat-shared-b",
+		orgId,
+		assignmentId: "ca-b",
+		studentId,
+	});
+	await db.insert(schema.quizAttempt).values({
+		id: "att-shared-b",
+		orgId,
+		assignmentId: "ca-b",
+		studentId,
+		mode: "assignment",
+		status: "submitted",
+		submittedAt: new Date("2026-12-20T03:00:00Z"),
+		questionsSnapshot: "[]",
+		essay: "<p>Essay</p>",
+	});
+	await db.insert(schema.teacherNotification).values({
+		id: "ntf-shared-b",
+		orgId,
+		eventType: "assignment_submitted",
+		idempotencyKey: "assignment_submitted:att-shared-b",
+		title: "Học viên A đã nộp bài",
+		body: "Chờ chấm",
+		refType: "quiz_attempt",
+		refId: "att-shared-b",
+		studentId,
+	});
+	await db.insert(schema.vocabSuggestion).values({
+		id: "sug-shared-b",
+		orgId,
+		teacherId: "u-ct-b",
+		studentId,
+		deckId: "deck-b",
+	});
+}
+
+/**
+ * Nội dung mà `ct` tự soạn nhưng lớp B đang dùng, như khi `ct` từng dạy lớp B rồi
+ * được rút phân công: `*-left-class` được soạn cho lớp B, `*-left-used` không gắn
+ * lớp nhưng đang giao hoặc gắn ở lớp B.
+ */
+export async function seedLeftClassContent({ db }: Pick<ScopeHarness, "db">) {
+	const orgId = "org-1";
+	const prompt = (id: string) => ({
+		id,
+		orgId,
+		title: id,
+		task: "task2",
+		genre: "opinion",
+		skill: "writing",
+		part: "task2",
+		type: "opinion",
+		prompt: "Discuss.",
+		status: "ready",
+	});
+	await db
+		.insert(schema.assignmentPrompt)
+		.values(
+			["prm-left-class", "prm-left-used", "prm-left-in-test"].map(prompt),
+		);
+	await db.insert(schema.assignmentTest).values(
+		["tst-left-class", "tst-left-used"].map((id) => ({
+			id,
+			orgId,
+			title: id,
+			skill: "writing",
+		})),
+	);
+	await db.insert(schema.assignmentTestPart).values([
+		{
+			id: "tsp-left-class",
+			testId: "tst-left-class",
+			promptId: "prm-left-in-test",
+			part: "task2",
+			position: 0,
+		},
+		{
+			id: "tsp-left-used",
+			testId: "tst-left-used",
+			promptId: "prm-left-used",
+			part: "task2",
+			position: 0,
+		},
+	]);
+	await db.insert(schema.classAssignment).values({
+		id: "ca-left-b",
+		orgId,
+		classId: "cls-b",
+		promptId: "prm-left-used",
+		title: "Bài lớp B",
+		due: "2026-12-30",
+	});
+	const materials = [
+		"mat-left-class",
+		"mat-left-in-class",
+		"mat-left-in-session",
+		"mat-left-in-syllabus",
+	];
+	await db.insert(schema.material).values(
+		materials.map((id) => ({
+			id,
+			orgId,
+			title: id,
+			kind: "link",
+			url: "https://example.com/doc",
+			createdBy: "u-ct",
+		})),
+	);
+	await db.insert(schema.classMaterial).values({
+		orgId,
+		classId: "cls-b",
+		materialId: "mat-left-in-class",
+	});
+	await db.insert(schema.lessonMaterial).values({
+		orgId,
+		classId: "cls-b",
+		date: SESSION_DATE,
+		materialId: "mat-left-in-session",
+	});
+	await db.insert(schema.syllabusLessonMaterial).values({
+		orgId,
+		syllabusLessonId: "sll-b",
+		materialId: "mat-left-in-syllabus",
+	});
+	const owned = [
+		["prompt", "prm-left-class", "cls-b"],
+		["prompt", "prm-left-used", null],
+		["prompt", "prm-left-in-test", null],
+		["test", "tst-left-class", "cls-b"],
+		["test", "tst-left-used", null],
+		["material", "mat-left-class", "cls-b"],
+		["material", "mat-left-in-class", null],
+		["material", "mat-left-in-session", null],
+		["material", "mat-left-in-syllabus", null],
+	] as const;
+	await db.insert(schema.promptOwner).values(
+		owned.map(([kind, itemId, classId]) => ({
+			kind,
+			itemId,
+			orgId,
+			ownerUserId: "u-ct",
+			classId,
+		})),
+	);
+}

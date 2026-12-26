@@ -1,4 +1,8 @@
-import { classTeacherAssignment } from "@teacher-os/db/schema/index";
+import {
+	classTeacherAssignment,
+	membership,
+} from "@teacher-os/db/schema/index";
+import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import {
 	afterEach,
@@ -19,10 +23,13 @@ import {
 } from "./class-teacher-requests.test-support";
 import {
 	type ScopeHarness,
+	seedLeftClassContent,
+	seedSharedStudent,
 	setupScopeHarness,
 } from "./class-teacher-scope.test-support";
 import { requireRouteScope } from "./lib/access/require-route-scope";
 import { ROUTE_SCOPES } from "./lib/access/route-scope-registry";
+import { resolveApiCtxCookieNames } from "./lib/api-ctx-cookie";
 
 const DENIED = { error: "forbidden", code: "CLASS_SCOPE_FORBIDDEN" };
 
@@ -56,6 +63,8 @@ describe("ma trận phạm vi trên ứng dụng thật", () => {
 	let h: ScopeHarness;
 	beforeAll(async () => {
 		h = await setupScopeHarness();
+		await seedSharedStudent(h);
+		await seedLeftClassContent(h);
 	});
 
 	test.each(outOfScopeCases)("403: $title", async ({ request }) => {
@@ -246,15 +255,79 @@ describe("middleware phạm vi", () => {
 		batch.mockRestore();
 	});
 
-	test("đọc phân công từ DB, không tin vai trò trong phiên", async () => {
-		// `u-teacher` có phiên ghi class_teacher nhưng DB ghi vai trò khác.
+	test("trường ID đặt tên khác `*Id` vẫn được phân giải khi đã khai báo", async () => {
+		const key = "POST /api/classes/:id/notes";
+		const rule = ROUTE_SCOPES[key];
+		if (!rule) throw new Error(`thiếu ${key}`);
+		const original = Object.getOwnPropertyDescriptor(ROUTE_SCOPES, key);
+		Object.defineProperty(ROUTE_SCOPES, key, {
+			...original,
+			value: { ...rule, fields: { refs: "class" } },
+		});
+		try {
+			const status = async (refs: string[]) =>
+				(
+					await send(stubApp(), {
+						method: "POST",
+						path: "/api/classes/cls-a/notes",
+						body: { refs },
+					})
+				).status;
+			expect(await status(["cls-a"])).toBe(200);
+			expect(await status(["cls-a", "cls-b"])).toBe(403);
+		} finally {
+			if (original) Object.defineProperty(ROUTE_SCOPES, key, original);
+		}
+	});
+
+	test("người đã rời trung tâm hoặc đổi vai trò không còn quyền nào", async () => {
+		// `u-teacher` có phiên ghi class_teacher nhưng DB ghi vai trò khác, `u-la`
+		// không còn dòng thành viên nào.
 		await h.db.insert(classTeacherAssignment).values({
 			id: "cta-stale",
 			orgId: "org-1",
 			classId: "cls-a",
 			userId: "u-teacher",
 		});
-		const res = await stubApp("u-teacher").request("/api/classes");
-		expect(await res.json()).toMatchObject({ classIds: [] });
+		for (const userId of ["u-teacher", "u-la"]) {
+			for (const path of [
+				"/api/kernel",
+				"/api/materials",
+				"/api/kernel/vocab-library/courses",
+				"/api/classes/cls-a/materials",
+			]) {
+				const res = await stubApp(userId).request(path);
+				expect(res.status, `${userId} ${path}`).toBe(403);
+				expect(await res.json()).toEqual(DENIED);
+			}
+		}
+	});
+
+	test("rời trung tâm thì bản lưu tạm của phiên hết tác dụng ngay", async () => {
+		const secret = "secret-chi-dung-trong-test";
+		const own = await setupScopeHarness({
+			apiCtxCookie: { secret, secure: false },
+		});
+		const names = resolveApiCtxCookieNames({ secure: false });
+		const read = (apiCtx: string) =>
+			own.app.request("/api/kernel", {
+				headers: {
+					"x-test-user": "ct",
+					cookie: `${names.sessionCookieName}=phien; ${apiCtx}`,
+				},
+			});
+		const first = await read("");
+		expect(first.status).toBe(200);
+		const [apiCtx = ""] = (first.headers.get("set-cookie") ?? "").split(";");
+		expect(apiCtx).toContain(names.apiCtxCookieName);
+		expect((await read(apiCtx)).status).toBe(200);
+
+		await own.db.delete(membership).where(eq(membership.userId, "u-ct"));
+		const stale = await read(apiCtx);
+		expect(stale.status).toBe(403);
+		// Trình duyệt nhận lệnh xóa bản lưu tạm để lần sau đọc lại từ DB.
+		expect(stale.headers.get("set-cookie")).toContain(
+			`${names.apiCtxCookieName}=;`,
+		);
 	});
 });
