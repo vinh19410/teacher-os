@@ -86,6 +86,7 @@ import {
 	canReadDeckSql,
 	canReadMaterialSql,
 	canReadPromptSql,
+	canReadSuggestionSql,
 	canReadTestSql,
 	classScopeOf,
 	inScopeClass,
@@ -613,7 +614,7 @@ export async function loadSnapshot(
 				and(
 					eq(vocabSuggestion.orgId, orgId),
 					eq(vocabSuggestion.status, "pending"),
-					ofStudents(vocabSuggestion.studentId),
+					scoped((s) => canReadSuggestionSql(s, vocabSuggestion)),
 				),
 			)
 			.orderBy(asc(vocabSuggestion.createdAt), asc(vocabSuggestion.id)),

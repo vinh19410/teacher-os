@@ -90,9 +90,11 @@ import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import type { Db, KernelCtx } from "../app";
 import {
+	type ClassScope,
 	canReadDeckSql,
+	canReadReviewLogSql,
+	canReadSuggestionSql,
 	classScopeOf,
-	inScopeStudent,
 } from "../lib/access/class-scope";
 import { mediaObjectResponse } from "../lib/media-response";
 import { MediaSizeMismatchError, type MediaStore } from "../lib/media-store";
@@ -149,9 +151,10 @@ const MAX_STREAK_EXTENSION_DAYS = 3650;
  * của single-table query (`from(student)` không JOIN), khiến `${student.id}` bị bind
  * thành `r.student_id = "id"` (so khớp `vocab_review_log.id`) và trả NULL im lặng.
  */
-const STUDENT_LAST_REVIEWED_AT_EXPR = sql<
-	number | null
->`(SELECT max(r.reviewed_at) FROM vocab_review_log r WHERE r.student_id = "student"."id")`;
+const studentLastReviewedAt = (scope: ClassScope | null) =>
+	sql<
+		number | null
+	>`(SELECT max(r.reviewed_at) FROM vocab_review_log r WHERE r.student_id = "student"."id" ${scope ? sql`AND ${canReadReviewLogSql(scope, sql`r.deck_id`)}` : sql``})`;
 
 function respondServiceFailure(
 	c: VocabTeacherContext,
@@ -1079,7 +1082,7 @@ export function vocabTeacherRoutes(deps: {
 					eq(vocabSuggestion.deckId, deckId),
 					eq(vocabSuggestion.orgId, ctx.orgId),
 					classScope
-						? inScopeStudent(classScope, vocabSuggestion.studentId)
+						? canReadSuggestionSql(classScope, vocabSuggestion)
 						: undefined,
 				),
 			)
@@ -1319,6 +1322,9 @@ export function vocabTeacherRoutes(deps: {
 					and(
 						eq(vocabReviewLog.studentId, st.id),
 						gte(vocabReviewLog.reviewedAt, new Date(startOfWindowVN)),
+						classScope
+							? canReadReviewLogSql(classScope, vocabReviewLog.deckId)
+							: undefined,
 					),
 				),
 			accessibleDecks.length > 0
@@ -1505,7 +1511,7 @@ export function vocabTeacherRoutes(deps: {
 					name: student.name,
 					phone: student.phone,
 					email: student.email,
-					lastReviewedAt: STUDENT_LAST_REVIEWED_AT_EXPR,
+					lastReviewedAt: studentLastReviewedAt(classScope),
 				})
 				.from(student)
 				.innerJoin(
@@ -1539,7 +1545,7 @@ export function vocabTeacherRoutes(deps: {
 					name: student.name,
 					phone: student.phone,
 					email: student.email,
-					lastReviewedAt: STUDENT_LAST_REVIEWED_AT_EXPR,
+					lastReviewedAt: studentLastReviewedAt(classScope),
 				})
 				.from(student)
 				.where(
@@ -1563,7 +1569,7 @@ export function vocabTeacherRoutes(deps: {
 					name: student.name,
 					phone: student.phone,
 					email: student.email,
-					lastReviewedAt: STUDENT_LAST_REVIEWED_AT_EXPR,
+					lastReviewedAt: studentLastReviewedAt(classScope),
 				})
 				.from(student)
 				.where(
@@ -1887,6 +1893,9 @@ export function vocabTeacherRoutes(deps: {
 						and(
 							inArray(vocabReviewLog.studentId, studentChunk),
 							gte(vocabReviewLog.reviewedAt, new Date(startOf30DaysVN)),
+							classScope
+								? canReadReviewLogSql(classScope, vocabReviewLog.deckId)
+								: undefined,
 						),
 					)
 					.groupBy(vocabReviewLog.studentId, dayExpr),
@@ -1961,6 +1970,7 @@ export function vocabTeacherRoutes(deps: {
 								WHERE r.student_id = w.student_id
 									AND r.reviewed_at >= w.day_start - ${vnDaySql}
 									AND r.reviewed_at < w.day_start
+									${classScope ? sql`AND ${canReadReviewLogSql(classScope, sql`r.deck_id`)}` : sql``}
 							)
 					)
 					SELECT student_id, max(extra_days) AS extra_days

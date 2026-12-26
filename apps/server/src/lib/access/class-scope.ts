@@ -34,6 +34,7 @@ import {
 	vocabSuggestion,
 	vocabWord,
 } from "@teacher-os/db/schema/vocab";
+import { vocabLibraryDeck } from "@teacher-os/db/schema/vocab-library";
 import { and, eq, type SQL, type SQLWrapper, sql } from "drizzle-orm";
 import type { BatchItem } from "drizzle-orm/batch";
 import type { Db, KernelCtx } from "../../app";
@@ -224,6 +225,38 @@ export function canReadMaterialSql(
 /** Bộ từ không gắn lớp là kho chung; bộ gắn lớp chỉ thuộc giáo viên lớp đó. */
 export function canReadDeckSql(scope: ClassScope, classId: SQLWrapper): SQL {
 	return sql`(${classId} IS NULL OR ${inScopeClass(scope, classId)})`;
+}
+
+/** Gợi ý từ vựng: cả học viên lẫn bộ từ được gợi ý đều phải thuộc phạm vi. */
+export function canReadSuggestionSql(
+	scope: ClassScope,
+	columns: { studentId: SQLWrapper; deckId: SQLWrapper },
+): SQL {
+	return sql`(
+		${inScopeStudent(scope, columns.studentId)}
+		AND ${columns.deckId} IN ${readableDeckIds(scope)}
+	)`;
+}
+
+function readableDeckIds(scope: ClassScope): SQL {
+	return sql`(
+		SELECT rd.id FROM ${vocabDeck} rd
+		WHERE rd.org_id = ${scope.orgId} AND ${canReadDeckSql(scope, sql`rd.class_id`)}
+	)`;
+}
+
+/**
+ * Lượt ôn từ của bộ từ đọc được hoặc của thư viện. Lượt ôn của bộ đã xóa không
+ * còn biết thuộc lớp nào nên không tính.
+ */
+export function canReadReviewLogSql(
+	scope: ClassScope,
+	deckId: SQLWrapper,
+): SQL {
+	return sql`(
+		${deckId} IN ${readableDeckIds(scope)}
+		OR ${deckId} IN (SELECT ld.id FROM ${vocabLibraryDeck} ld)
+	)`;
 }
 
 /**
@@ -506,7 +539,7 @@ const SCOPED_ID_RESOLVERS: Record<ScopedIdKind, ScopedIdResolver> = {
 					and(
 						inIds(vocabSuggestion.id, ids),
 						eq(vocabSuggestion.orgId, scope.orgId),
-						inScopeStudent(scope, vocabSuggestion.studentId),
+						canReadSuggestionSql(scope, vocabSuggestion),
 					),
 				),
 	},
