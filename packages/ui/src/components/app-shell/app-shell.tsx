@@ -130,6 +130,7 @@ export function AppShell({
 	}, [mobileOpen]);
 
 	const closeDrawer = () => setMobileOpen(false);
+	const userMenu = user?.menu;
 	const resolvedFooterSlot =
 		typeof footerSlot === "function" ? footerSlot({ closeDrawer }) : footerSlot;
 
@@ -166,8 +167,19 @@ export function AppShell({
 					team={team}
 					user={
 						user
-							? user.menu
-								? user
+							? userMenu
+								? typeof userMenu === "function"
+									? {
+											...user,
+											menu: ({ close }) =>
+												userMenu({
+													close: () => {
+														close();
+														closeDrawer();
+													},
+												}),
+										}
+									: user
 								: {
 										...user,
 										onClick: () => {
