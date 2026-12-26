@@ -1,9 +1,12 @@
+import { useQueryClient } from "@tanstack/react-query";
 import {
+	type AdminCenterCreateInput,
 	type AdminCenterMember,
 	type AdminCenterRow,
 	type AdminMemberSuspendInput,
 	type AdminStaffInvitation,
 	adminCenterCreateSchema,
+	adminCenterResponseSchema,
 	adminMemberSuspendSchema,
 	CENTER_ERROR_CODES,
 	CENTER_ERROR_MESSAGES,
@@ -21,6 +24,7 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
 	centerErrorMessage,
+	DialogAlert,
 	memberRoleLabel,
 	STAFF_ROLE_LABELS,
 	useCenterMutation,
@@ -28,6 +32,7 @@ import {
 import { ConfirmActionDialog } from "@/components/feedback/feedback-ui-utils";
 import { HttpError } from "@/lib/query-client";
 import {
+	centersQueryOptions,
 	createCenter,
 	inviteStaff,
 	revokeStaffInvitation,
@@ -60,6 +65,87 @@ function currentIntakeNote(current: AdminCenterRow | undefined): string {
 		: "Hiện chưa trung tâm nào là nơi nhận mặc định.";
 }
 
+/** Hai tên người đọc coi là một: khác hoa thường hay khoảng trắng cũng vậy. */
+function centerNameKey(name: string): string {
+	return name
+		.normalize("NFC")
+		.trim()
+		.replace(/\s+/g, " ")
+		.toLocaleLowerCase("vi");
+}
+
+/** Chưa gửi yêu cầu tạo vì đã có trung tâm trùng tên. */
+class SameNameError extends Error {
+	readonly existingName: string;
+	constructor(existingName: string) {
+		super("A center with this name exists");
+		this.name = "SameNameError";
+		this.existingName = existingName;
+	}
+}
+
+/** Chưa gửi yêu cầu tạo vì không đọc được danh sách để so tên. */
+class CenterListUnavailableError extends Error {}
+
+function createErrorMessage(error: unknown): string | null {
+	if (!error || error instanceof SameNameError) return null;
+	if (error instanceof CenterListUnavailableError) {
+		return "Chưa tải được danh sách để kiểm tra trùng tên nên chưa tạo. Vui lòng thử lại.";
+	}
+	if (error instanceof HttpError) {
+		return centerErrorMessage(error, "Không tạo được trung tâm.");
+	}
+	return "Mất kết nối giữa chừng nên chưa rõ trung tâm đã được tạo hay chưa. Hãy đóng hộp thoại và xem lại danh sách trước khi tạo lần nữa.";
+}
+
+/**
+ * Tạo trung tâm. Trung tâm không xóa được, nên luôn đọc lại danh sách để hỏi khi
+ * trùng tên: lượt trước có thể đã tạo xong dù câu trả lời không về tới đây.
+ */
+function useCreateCenter() {
+	const queryClient = useQueryClient();
+	return useCenterMutation(
+		async ({
+			allowSameName,
+			...input
+		}: AdminCenterCreateInput & { allowSameName: boolean }) => {
+			const listOptions = centersQueryOptions();
+			if (!allowSameName) {
+				const { centers } = await queryClient
+					.fetchQuery({ ...listOptions, staleTime: 0 })
+					.catch((cause: unknown) => {
+						throw new CenterListUnavailableError("Center list unavailable", {
+							cause,
+						});
+					});
+				const key = centerNameKey(input.displayName);
+				const existing = centers.find(
+					(c) => centerNameKey(c.displayName) === key,
+				);
+				if (existing) throw new SameNameError(existing.displayName);
+			}
+			const { center } = adminCenterResponseSchema.parse(
+				await createCenter(input),
+			);
+			// Trang của trung tâm mới đọc từ danh sách này, kể cả khi lần tải lại
+			// ngay sau đây bị lỗi.
+			queryClient.setQueryData(
+				listOptions.queryKey,
+				(list) =>
+					list && {
+						centers: [
+							...list.centers.map((c) =>
+								center.isDefaultIntake ? { ...c, isDefaultIntake: false } : c,
+							),
+							center,
+						],
+					},
+			);
+			return center;
+		},
+	);
+}
+
 export function CreateCenterDialog({
 	currentIntake,
 	onClose,
@@ -72,7 +158,12 @@ export function CreateCenterDialog({
 	const [isDefaultIntake, setIsDefaultIntake] = useState(false);
 	const [nameError, setNameError] = useState<string>();
 	const nameRef = useInitialFocus<HTMLInputElement>();
-	const mutation = useCenterMutation(createCenter);
+	const mutation = useCreateCenter();
+	const sameName =
+		mutation.error instanceof SameNameError &&
+		centerNameKey(mutation.error.existingName) === centerNameKey(displayName)
+			? mutation.error.existingName
+			: null;
 
 	const submit = () => {
 		const parsed = adminCenterCreateSchema.safeParse({
@@ -84,12 +175,15 @@ export function CreateCenterDialog({
 			nameRef.current?.focus();
 			return;
 		}
-		mutation.mutate(parsed.data, {
-			onSuccess: ({ center }) => {
-				toast.success(`Đã tạo ${center.displayName}.`);
-				onCreated(center);
+		mutation.mutate(
+			{ ...parsed.data, allowSameName: sameName !== null },
+			{
+				onSuccess: (center) => {
+					toast.success(`Đã tạo ${center.displayName}.`);
+					onCreated(center);
+				},
 			},
-		});
+		);
 	};
 
 	return (
@@ -97,17 +191,14 @@ export function CreateCenterDialog({
 			open
 			title="Tạo trung tâm"
 			description="Trung tâm mới bắt đầu trống. Bước tiếp theo là mời chủ trung tâm."
-			confirmLabel="Tạo trung tâm"
+			confirmLabel={sameName ? "Vẫn tạo trung tâm trùng tên" : "Tạo trung tâm"}
 			busy={mutation.isPending}
 			warning={
 				isDefaultIntake
 					? `${INTAKE_EFFECT} ${currentIntakeNote(currentIntake)} ${INTAKE_LEAD_NOTE}`
 					: null
 			}
-			error={
-				mutation.error &&
-				centerErrorMessage(mutation.error, "Không tạo được trung tâm.")
-			}
+			error={createErrorMessage(mutation.error)}
 			onCancel={onClose}
 			onConfirm={submit}
 		>
@@ -146,6 +237,13 @@ export function CreateCenterDialog({
 					/>
 					<span>Đặt làm nơi nhận mặc định</span>
 				</label>
+				{sameName && (
+					<DialogAlert>
+						Đã có trung tâm tên «{sameName}». Nếu bạn vừa tạo mà mất kết nối thì
+						có thể lần đó đã xong. Hãy xem lại danh sách trước, vì trung tâm tạo
+						ra rồi thì không xóa được.
+					</DialogAlert>
+				)}
 			</form>
 		</ConfirmActionDialog>
 	);
@@ -227,10 +325,26 @@ export function DefaultIntakeDialog({
 	center: AdminCenterRow;
 	currentIntake: AdminCenterRow | undefined;
 }) {
-	const enable = !center.isDefaultIntake;
+	// Chốt ý định lúc mở: dữ liệu tải lại không được đảo ngược thao tác đang làm.
+	const [enable] = useState(!center.isDefaultIntake);
 	const mutation = useCenterMutation(() =>
 		updateCenter(center.orgId, { isDefaultIntake: enable }),
 	);
+	const finished = useRef(false);
+	const finish = () => {
+		if (finished.current) return;
+		finished.current = true;
+		toast.success(
+			enable
+				? `${center.displayName} là nơi nhận mặc định.`
+				: "Đã bỏ nơi nhận mặc định.",
+		);
+		onClose();
+	};
+	// Câu trả lời có thể bị mất sau khi máy chủ đã ghi xong.
+	useEffect(() => {
+		if (center.isDefaultIntake === enable) finish();
+	});
 	return (
 		<ConfirmActionDialog
 			open
@@ -250,18 +364,7 @@ export function DefaultIntakeDialog({
 				centerErrorMessage(mutation.error, "Không đổi được nơi nhận mặc định.")
 			}
 			onCancel={onClose}
-			onConfirm={() =>
-				mutation.mutate(undefined, {
-					onSuccess: () => {
-						toast.success(
-							enable
-								? `${center.displayName} là nơi nhận mặc định.`
-								: "Đã bỏ nơi nhận mặc định.",
-						);
-						onClose();
-					},
-				})
-			}
+			onConfirm={() => mutation.mutate(undefined, { onSuccess: finish })}
 		/>
 	);
 }

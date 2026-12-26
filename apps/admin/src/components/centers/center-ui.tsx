@@ -138,6 +138,18 @@ export function CenterCounts({ center }: { center: AdminCenterRow }) {
 	);
 }
 
+/** Phần cần được đọc lên ngay khi hiện ra trong hộp thoại đang mở. */
+export function DialogAlert({ children }: { children: ReactNode }) {
+	return (
+		<div
+			role="alert"
+			className="rounded-lg border border-warn/50 bg-warn-soft px-3 py-2 text-foreground text-xs leading-relaxed"
+		>
+			{children}
+		</div>
+	);
+}
+
 /**
  * Một khối dữ liệu đang tải, tải lỗi, hoặc đã có. Đọc lại bị lỗi thì giữ dữ liệu
  * đang hiện nhưng nói rõ là nó có thể đã cũ.

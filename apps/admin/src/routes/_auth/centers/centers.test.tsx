@@ -286,6 +286,119 @@ describe("center list", () => {
 		]);
 	});
 
+	it("does not create a second center after the first answer was lost", async () => {
+		const created = centerRow({
+			orgId: "org-9",
+			displayName: "Trung tâm  mới",
+		});
+		writeReplies = [
+			lostAfter(() => {
+				centers = [...centers, created];
+			}),
+			{
+				status: 201,
+				body: { center: centerRow({ orgId: "org-10", displayName: "x" }) },
+			},
+		];
+		renderPage(<AdminCentersRoute />);
+		await seen("Trung tâm Một");
+		await click("Tạo trung tâm");
+		await type("input", "Trung tâm Mới");
+		await click("Tạo trung tâm", dialog());
+		await vi.waitFor(() =>
+			expect(dialog()?.textContent).toContain(
+				"chưa rõ trung tâm đã được tạo hay chưa",
+			),
+		);
+		await seen("Trung tâm  mới");
+
+		await click("Tạo trung tâm", dialog());
+		await vi.waitFor(() =>
+			expect(dialog()?.querySelector('[role="alert"]')?.textContent).toContain(
+				"Đã có trung tâm tên «Trung tâm  mới»",
+			),
+		);
+		expect(writes).toHaveLength(1);
+
+		await click("Vẫn tạo trung tâm trùng tên", dialog());
+		await vi.waitFor(() => expect(routerState.navigate).toHaveBeenCalled());
+		expect(writes).toHaveLength(2);
+	});
+
+	it("asks again when the name changes to another existing one", async () => {
+		centers = [centerRow(), centerRow({ orgId: "org-2", displayName: "Hai" })];
+		renderPage(<AdminCentersRoute />);
+		await seen("Trung tâm Một");
+		await click("Tạo trung tâm");
+		for (const name of ["Trung tâm Một", "Hai"]) {
+			await type("input", name);
+			await click("Tạo trung tâm", dialog());
+			await vi.waitFor(() =>
+				expect(dialog()?.textContent).toContain(
+					`Đã có trung tâm tên «${name}»`,
+				),
+			);
+		}
+		expect(writes).toEqual([]);
+	});
+
+	it("does not create a center while the list cannot be checked", async () => {
+		renderPage(<AdminCentersRoute />);
+		await seen("Trung tâm Một");
+		await click("Tạo trung tâm");
+		await type("input", "Trung tâm Mới");
+		readsFail = true;
+		await click("Tạo trung tâm", dialog());
+		await vi.waitFor(() =>
+			expect(dialog()?.textContent).toContain("nên chưa tạo"),
+		);
+		expect(writes).toEqual([]);
+	});
+
+	it("opens the new center even when the list cannot be read again", async () => {
+		centers = [
+			centerRow({ displayName: "Trung tâm Cũ", isDefaultIntake: true }),
+		];
+		writeReplies = [
+			() => {
+				readsFail = true;
+				return {
+					status: 201,
+					body: {
+						center: centerRow({
+							orgId: "org-9",
+							displayName: "Trung tâm Mới",
+							isDefaultIntake: true,
+						}),
+					},
+				};
+			},
+		];
+		const client = newClient();
+		renderPage(<AdminCentersRoute />, client);
+		await seen("Trung tâm Cũ");
+		await click("Tạo trung tâm");
+		await type("input", "Trung tâm Mới");
+		await click("Tạo trung tâm", dialog());
+		await vi.waitFor(() => expect(routerState.navigate).toHaveBeenCalled());
+		await seen("học viên lạ vào Trung tâm Mới");
+
+		routerState.orgId = "org-9";
+		renderPage(<AdminCenterDetailRoute />, client);
+		await seen("có thể đã cũ");
+		expect(container.querySelector("h1")?.textContent).toBe("Trung tâm Mới");
+		expect(container.textContent).not.toContain(
+			CENTER_ERROR_MESSAGES.CENTER_NOT_FOUND,
+		);
+
+		routerState.orgId = "org-unknown";
+		renderPage(<AdminCenterDetailRoute />, client);
+		await seen("Chưa xem được trung tâm này");
+		expect(container.textContent).not.toContain(
+			CENTER_ERROR_MESSAGES.CENTER_NOT_FOUND,
+		);
+	});
+
 	it("offers a retry when the list cannot be loaded", async () => {
 		vi.mocked(globalThis.fetch).mockRejectedValueOnce(new TypeError("offline"));
 		renderPage(<AdminCentersRoute />);
@@ -334,6 +447,58 @@ describe("center detail", () => {
 			{ method: "PATCH", path: "/org-1", body: { displayName: "Tên Khác" } },
 			{ method: "PATCH", path: "/org-1", body: { isDefaultIntake: true } },
 		]);
+	});
+
+	it.each([
+		["Đặt làm nơi nhận mặc định", "Đặt làm nơi nhận", false],
+		["Bỏ nơi nhận mặc định", "Bỏ vai trò", true],
+	])(
+		"sends «%s» again as it was when the answer is lost",
+		async (open, confirm, before) => {
+			centers = [centerRow({ isDefaultIntake: before })];
+			const stored = { status: 200, body: { center: centerRow() } };
+			writeReplies = [
+				lostAfter(() => {
+					centers = [centerRow({ isDefaultIntake: !before })];
+					readsFail = true;
+				}),
+				() => {
+					readsFail = false;
+					return stored;
+				},
+			];
+			await openDetail();
+			await click(open);
+			await click(confirm, dialog());
+			await vi.waitFor(() =>
+				expect(dialog()?.textContent).toContain(
+					"Không đổi được nơi nhận mặc định.",
+				),
+			);
+			await click(confirm, dialog());
+			await vi.waitFor(() => expect(dialog()).toBeNull());
+			expect(writes.map((w) => w.body)).toEqual([
+				{ isDefaultIntake: !before },
+				{ isDefaultIntake: !before },
+			]);
+			expect(toast.success).toHaveBeenCalledTimes(1);
+		},
+	);
+
+	it("reports success once the reloaded data already holds the intended intake", async () => {
+		writeReplies = [
+			lostAfter(() => {
+				centers = [centerRow({ isDefaultIntake: true })];
+			}),
+		];
+		await openDetail();
+		await click("Đặt làm nơi nhận mặc định");
+		await click("Đặt làm nơi nhận", dialog());
+		await vi.waitFor(() => expect(dialog()).toBeNull());
+		expect(toast.success).toHaveBeenCalledExactlyOnceWith(
+			"Trung tâm Một là nơi nhận mặc định.",
+		);
+		expect(writes).toHaveLength(1);
 	});
 
 	it("says the data may be old when it cannot be read again after a write", async () => {
