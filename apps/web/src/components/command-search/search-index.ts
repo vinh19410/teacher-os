@@ -1,5 +1,7 @@
+import type { TeacherUiMode } from "@teacher-os/api/contracts";
 import type { LucideIcon } from "lucide-react";
 import { teacherNavForViewer } from "@/components/layout/sidebar";
+import { simpleTeacherSearchNav } from "@/components/layout/teacher-nav-simple";
 import {
 	INVOICE_STATUS_LABEL,
 	invoiceCode,
@@ -42,7 +44,7 @@ export interface SearchItem {
 	/** Route literal — chỉ mục nav dùng; thực thể điều hướng qua nhánh router
 	 * tương ứng kind trong palette (params đúng kiểu cho TanStack). */
 	href: string;
-	/** Icon riêng cho mục nav (từ TEACHER_NAV); thực thể dùng bản đồ kind. */
+	/** Icon riêng cho mục nav (từ nguồn nav của sidebar); thực thể dùng bản đồ kind. */
 	icon?: LucideIcon;
 	/** Chuỗi so khớp đã normalizeVi — dựng 1 lần lúc build index. */
 	needles: string[];
@@ -168,8 +170,15 @@ function invoiceItems(data: MockData): SearchItem[] {
 	});
 }
 
-function navItems(canAccessFinance: boolean): SearchItem[] {
-	return teacherNavForViewer(canAccessFinance).flatMap((group) =>
+function navItems(
+	viewer: MockData["viewer"],
+	uiMode: TeacherUiMode,
+): SearchItem[] {
+	const nav =
+		uiMode === "simple"
+			? simpleTeacherSearchNav(viewer)
+			: teacherNavForViewer(viewer?.canAccessFinance ?? true);
+	return nav.flatMap((group) =>
 		group.items
 			.filter((item) => item.enabled !== false)
 			.map((item) => ({
@@ -189,7 +198,10 @@ function navItems(canAccessFinance: boolean): SearchItem[] {
  * "Đang tải…") — gọi lại mỗi khi snapshot đổi; org rỗng vẫn loaded với đúng
  * một nhóm Điều hướng.
  */
-export function buildSearchIndex(data: MockData | null): SearchIndex {
+export function buildSearchIndex(
+	data: MockData | null,
+	uiMode: TeacherUiMode = "classic",
+): SearchIndex {
 	if (!data) {
 		return { loaded: false, groups: [] };
 	}
@@ -198,7 +210,7 @@ export function buildSearchIndex(data: MockData | null): SearchIndex {
 		...studentItems(data),
 		...assignmentItems(data),
 		...invoiceItems(data),
-		...navItems(data.viewer?.canAccessFinance ?? true),
+		...navItems(data.viewer, uiMode),
 	];
 	const groups = (Object.keys(KIND_ORDER) as SearchResultKind[])
 		.sort((a, b) => KIND_ORDER[a] - KIND_ORDER[b])

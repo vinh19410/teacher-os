@@ -18,12 +18,19 @@ import { cn } from "@/lib/cn";
 import { DataProvider, useData } from "@/lib/data-store";
 import { initialsFromName } from "@/lib/initials";
 import { readCollapsedPref, writeCollapsedPref } from "@/lib/sidebar-prefs";
+import { useTeacherUiMode } from "@/lib/use-teacher-ui-mode";
+import { AccountMenu } from "./account-menu";
 import {
 	extractUserPlan,
 	TeacherShellLink,
 	teacherActiveKey,
 	teacherNavForViewer,
 } from "./sidebar";
+import {
+	simpleTeacherActiveKey,
+	simpleTeacherCrumbs,
+	simpleTeacherNav,
+} from "./teacher-nav-simple";
 import { TopbarActions } from "./topbar";
 import { UiModeChangedNotice } from "./ui-mode-changed-notice";
 import { VersionBadge } from "./version-badge";
@@ -100,12 +107,31 @@ export function AppShell() {
 	const initials = initialsFromName(displayName);
 	const plan = extractUserPlan(user);
 
+	const signOut = () => {
+		let redirected = false;
+		const goToLogin = () => {
+			if (redirected) return;
+			redirected = true;
+			authClient.clearSessionCache?.();
+			queryClient.clear();
+			window.location.assign("/login");
+		};
+		void Promise.resolve(
+			authClient.signOut({
+				fetchOptions: {
+					onSuccess: goToLogin,
+					onError: goToLogin,
+				},
+			}),
+		)
+			.catch(() => undefined)
+			.finally(goToLogin);
+	};
+
 	const shellUser: ShellUser = {
 		name: displayName,
 		email: user.email,
 		initials,
-		href: "/profile",
-		label: "Hồ sơ cá nhân",
 		title: `${displayName} (${user.email})`,
 		emailTestId: "sidebar-user-email",
 		avatar: (
@@ -125,36 +151,6 @@ export function AppShell() {
 				{plan}
 			</span>
 		) : undefined,
-		trailing: (
-			<button
-				type="button"
-				aria-label="Đăng xuất"
-				title="Đăng xuất"
-				onClick={() => {
-					let redirected = false;
-					const goToLogin = () => {
-						if (redirected) return;
-						redirected = true;
-						authClient.clearSessionCache?.();
-						queryClient.clear();
-						window.location.assign("/login");
-					};
-					void Promise.resolve(
-						authClient.signOut({
-							fetchOptions: {
-								onSuccess: goToLogin,
-								onError: goToLogin,
-							},
-						}),
-					)
-						.catch(() => undefined)
-						.finally(goToLogin);
-				}}
-				className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-4"
-			>
-				<LogOut aria-hidden="true" />
-			</button>
-		),
 	};
 
 	return (
@@ -165,9 +161,9 @@ export function AppShell() {
 			loadingFallback={<WorkspaceLoadingSkeleton collapsed={collapsed} />}
 		>
 			<AppShellFrame
-				activeKey={teacherActiveKey(pathname)}
-				crumbs={[ORG_NAME, ...(ROUTE_CRUMBS[lastRouteId ?? ""] ?? [])]}
+				routeCrumbs={ROUTE_CRUMBS[lastRouteId ?? ""] ?? []}
 				user={shellUser}
+				onSignOut={signOut}
 				collapsed={collapsed}
 				onToggleCollapse={() => setCollapsed((v) => !v)}
 				pathname={pathname}
@@ -224,30 +220,72 @@ function WorkspaceLoadingSkeleton({ collapsed }: { collapsed: boolean }) {
 	);
 }
 
+/**
+ * Mọi phần của khung phụ thuộc chế độ giao diện được tính ở đây, vì chế độ chỉ
+ * đọc được bên trong DataProvider.
+ */
 function AppShellFrame({
-	activeKey,
-	crumbs,
+	routeCrumbs,
 	user,
+	onSignOut,
 	collapsed,
 	onToggleCollapse,
 	pathname,
 }: {
-	activeKey: string;
-	crumbs: string[];
+	routeCrumbs: string[];
 	user: ShellUser;
+	onSignOut: () => void;
 	collapsed: boolean;
 	onToggleCollapse: () => void;
 	pathname: string;
 }) {
 	const { data } = useData();
+	const simple = useTeacherUiMode() === "simple";
 	const canAccessFinance = data.viewer?.canAccessFinance ?? true;
+	const footerUser: ShellUser = simple
+		? {
+				...user,
+				label: "Tài khoản",
+				menu: ({ close }) => (
+					<AccountMenu
+						collapsed={collapsed}
+						onNavigate={close}
+						onSignOut={onSignOut}
+					/>
+				),
+			}
+		: {
+				...user,
+				href: "/profile",
+				label: "Hồ sơ cá nhân",
+				trailing: (
+					<button
+						type="button"
+						aria-label="Đăng xuất"
+						title="Đăng xuất"
+						onClick={onSignOut}
+						className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-4"
+					>
+						<LogOut aria-hidden="true" />
+					</button>
+				),
+			};
 	return (
 		<Shell
-			nav={teacherNavForViewer(canAccessFinance)}
-			activeKey={activeKey}
-			crumbs={crumbs}
+			nav={
+				simple
+					? simpleTeacherNav(data.viewer)
+					: teacherNavForViewer(canAccessFinance)
+			}
+			activeKey={
+				simple ? simpleTeacherActiveKey(pathname) : teacherActiveKey(pathname)
+			}
+			crumbs={[
+				ORG_NAME,
+				...(simple ? simpleTeacherCrumbs(pathname, routeCrumbs) : routeCrumbs),
+			]}
 			team={{ name: ORG_NAME, sub: "Bảng điều khiển giáo viên" }}
-			user={user}
+			user={footerUser}
 			actions={<TopbarActions />}
 			linkComponent={TeacherShellLink}
 			navLabel="Điều hướng chính"
