@@ -70,12 +70,16 @@ export function isAutoGradedItem(
 	return !isGradableSkill(item.skill);
 }
 
+/** Bài mẫu dùng thử nằm trong hàng chờ nhưng không phải việc phải làm. */
+const DEMO_ATTEMPT_PREFIX = "demo-attempt:";
+
 export function countAwaitingGrade(
 	items: readonly GradingQueueItemV2[],
 	classId?: string,
 ): number {
 	return items.filter(
 		(item) =>
+			!item.attemptId.startsWith(DEMO_ATTEMPT_PREFIX) &&
 			!isAutoGradedItem(item) &&
 			item.grade === null &&
 			(!classId || item.classId === classId),

@@ -1,6 +1,8 @@
+import type { GradingQueueItemV2 } from "@teacher-os/api/contracts";
 import { describe, expect, it } from "vitest";
 import {
 	buildHubClassOptions,
+	countAwaitingGrade,
 	resolveAssignmentsHubView,
 	validateAssignmentsHubSearch,
 } from "./homework-hub-search";
@@ -34,6 +36,28 @@ describe("resolveAssignmentsHubView", () => {
 		expect(resolveAssignmentsHubView({ sort: "az" })).toBe("bank");
 		expect(resolveAssignmentsHubView({ work: "open" })).toBe("assigned");
 		expect(resolveAssignmentsHubView({ classId: "cl-a" })).toBeNull();
+	});
+});
+
+describe("countAwaitingGrade", () => {
+	it("counts ungraded essays only, without the sample submission", () => {
+		const item = (attemptId: string, over = {}) =>
+			({
+				attemptId,
+				skill: "writing",
+				grade: null,
+				classId: "a",
+				...over,
+			}) as GradingQueueItemV2;
+		const items = [
+			item("1"),
+			item("2", { classId: "b" }),
+			item("3", { skill: "reading" }),
+			item("4", { grade: { band: 6 } }),
+			item("demo-attempt:t:writing"),
+		];
+		expect(countAwaitingGrade(items)).toBe(2);
+		expect(countAwaitingGrade(items, "a")).toBe(1);
 	});
 });
 
