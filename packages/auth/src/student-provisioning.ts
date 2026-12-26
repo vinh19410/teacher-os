@@ -123,6 +123,18 @@ async function resolveTargetOrganization(
 	return fallbackOrg ?? null;
 }
 
+/** Nơi một học viên tự đăng ký, không ai mời, được xếp vào; `null` khi chưa có. */
+export async function resolveSelfRegistrationOrgId(
+	rawDb: object,
+	teacherEmails?: string[],
+): Promise<string | null> {
+	const org = await resolveTargetOrganization(
+		rawDb as ProvisioningSqliteDb,
+		teacherEmails,
+	);
+	return org?.id ?? null;
+}
+
 /**
  * Provision a student record for a verified student user, auto-accepting any
  * pending invitations for that email. The inviting organization wins, then the

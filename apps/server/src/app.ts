@@ -1166,6 +1166,7 @@ export function buildApp(deps: AppDeps) {
 			getDb: deps.getDb,
 			getSessionUser: deps.getSessionUser,
 			adminEmails: deps.adminEmails ?? [],
+			teacherEmails: deps.teacherEmails ?? [],
 			allowedOrigins: [deps.corsOrigin].flat(),
 			clearCachedContext: clearApiCtx,
 			now: deps.now,

@@ -33,6 +33,8 @@ export interface StaffInvitationRouteDeps {
 	 */
 	getSessionUser(headers: Headers): Promise<SessionUser | null>;
 	adminEmails: readonly string[];
+	/** Quyết định nơi học viên tự đăng ký được xếp vào khi chưa có nơi nhận mặc định. */
+	teacherEmails: readonly string[];
 	/** Các origin của LMS được phép gọi. */
 	allowedOrigins: readonly string[];
 	/** Xóa bản lưu tạm của phiên vì vai trò và trung tâm vừa đổi. */
@@ -185,6 +187,7 @@ export function staffInvitationRoutes(deps: StaffInvitationRouteDeps) {
 			token,
 			viewer: await readViewer(c),
 			adminEmails: deps.adminEmails,
+			teacherEmails: deps.teacherEmails,
 			now: getNow(),
 		});
 		if (!result.ok) return fail(c, result.code);

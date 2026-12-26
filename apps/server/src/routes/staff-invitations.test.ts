@@ -123,38 +123,105 @@ describe("accepting a staff invitation", () => {
 		await expectNothingRaised("guest", id, "student");
 	});
 
-	test("clears the self-created blank student profile", async () => {
-		await h.addUser("guest", { role: "student" });
-		await h.db.insert(schema.student).values([
-			{ id: "blank", orgId: "center-b", name: "Guest", email: EMAIL },
-			{ id: "other", orgId: "center-b", name: "O", email: "o@example.com" },
-		]);
-		const { token } = await h.invite(EMAIL, "center-a");
-
-		expect((await h.accept("guest", token)).status).toBe(200);
-
-		const left = await h.db
-			.select({ id: schema.student.id })
-			.from(schema.student);
-		expect(left).toEqual([{ id: "other" }]);
-	});
-
-	test.each([
-		["a phone number", { phone: "0900000000" }],
-		["a note from onboarding", { onboardingCompletedAt: new Date(1) }],
-	])("keeps a student profile that has %s", async (_label, extra) => {
-		await h.addUser("guest", { role: "student" });
-		await h.db.insert(schema.student).values({
-			id: "filled",
-			orgId: "center-b",
+	describe("the invited person's student profiles", () => {
+		const profile = {
+			id: "blank",
+			orgId: "intake",
 			name: "Guest",
 			email: EMAIL,
-			...extra,
-		});
-		const { token } = await h.invite(EMAIL, "center-a");
+		};
+		const profileIds = async () =>
+			(await h.db.select({ id: schema.student.id }).from(schema.student)).map(
+				(row) => row.id,
+			);
 
-		expect((await h.accept("guest", token)).status).toBe(200);
-		expect(await h.db.select().from(schema.student)).toHaveLength(1);
+		beforeEach(async () => {
+			await h.addCenter("intake", { isDefaultIntake: true });
+			await h.addUser("guest", { role: "student" });
+		});
+
+		test("clears the blank one that self-registration created", async () => {
+			await h.db
+				.insert(schema.student)
+				.values([profile, { ...profile, id: "other", email: "o@example.com" }]);
+			const { token } = await h.invite(EMAIL, "center-a");
+			expect((await h.accept("guest", token)).status).toBe(200);
+			expect(await profileIds()).toEqual(["other"]);
+		});
+
+		test("clears the blank one in a center that invited them to study", async () => {
+			await h.addUser("inviter");
+			await h.db.insert(schema.studentInvitation).values({
+				id: "study",
+				orgId: "center-b",
+				inviterUserId: "inviter",
+				email: EMAIL,
+				status: "accepted",
+			});
+			await h.db
+				.insert(schema.student)
+				.values({ ...profile, orgId: "center-b" });
+			const { token } = await h.invite(EMAIL, "center-a");
+			expect((await h.accept("guest", token)).status).toBe(200);
+			expect(await profileIds()).toEqual([]);
+		});
+
+		test("keeps a blank one that another center entered, and still works", async () => {
+			await h.db
+				.insert(schema.student)
+				.values({ ...profile, orgId: "center-b" });
+			const { token } = await h.invite(EMAIL, "center-a");
+			expect((await h.accept("guest", token)).status).toBe(200);
+			expect(await profileIds()).toEqual(["blank"]);
+
+			// Hồ sơ còn lại không cản việc vào app giáo viên và không mở cổng học viên.
+			expect((await h.request("guest", "/api/kernel")).status).toBe(200);
+			expect((await h.request("guest", "/api/student/me")).status).toBe(403);
+			// Nó cũng không bị coi là đang học hay là dữ liệu riêng của người này.
+			const next = await h.invite(EMAIL, "intake");
+			expect(await (await h.lookup("guest", next.token)).json()).toMatchObject({
+				reason: { code: CODES.OTHER_CENTER },
+			});
+			await h.db.delete(schema.membership);
+			expect(await (await h.lookup("guest", next.token)).json()).toMatchObject({
+				state: "ready",
+			});
+		});
+
+		test("keeps one entered by hand before the account existed", async () => {
+			await h.db
+				.insert(schema.student)
+				.values({ ...profile, createdAt: new Date(1) });
+			const { token } = await h.invite(EMAIL, "center-a");
+			expect((await h.accept("guest", token)).status).toBe(200);
+			expect(await profileIds()).toEqual(["blank"]);
+		});
+
+		test.each([
+			["a phone number", { phone: "0900000000" }],
+			["a note from onboarding", { onboardingCompletedAt: new Date(1) }],
+		])("keeps one that has %s", async (_label, extra) => {
+			await h.db.insert(schema.student).values({ ...profile, ...extra });
+			const { token } = await h.invite(EMAIL, "center-a");
+			expect((await h.accept("guest", token)).status).toBe(200);
+			expect(await profileIds()).toEqual(["blank"]);
+		});
+
+		test.each(["/api/student/me", "/api/student/orgs"])(
+			"%s with a context cached before acceptance does not recreate one",
+			async (path) => {
+				const first = await h.request("guest", path);
+				expect(first.status).toBe(200);
+				const cached = h.apiCtxFrom(first) ?? "";
+				expect(cached.length).toBeGreaterThan(50);
+				expect(await profileIds()).toHaveLength(1);
+
+				const { token } = await h.invite(EMAIL, "center-a");
+				expect((await h.accept("guest", token)).status).toBe(200);
+				await h.request("guest", path, { cookie: cached });
+				expect(await profileIds()).toEqual([]);
+			},
+		);
 	});
 
 	test("replaces an empty own organization, seeded defaults included", async () => {

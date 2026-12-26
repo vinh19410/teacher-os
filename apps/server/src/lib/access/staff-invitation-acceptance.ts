@@ -3,6 +3,7 @@ import {
 	type StaffInvitationErrorCode,
 	type StaffInvitationRole,
 } from "@teacher-os/api/center-contracts";
+import { resolveSelfRegistrationOrgId } from "@teacher-os/auth/student-provisioning";
 import {
 	account,
 	session,
@@ -14,6 +15,7 @@ import { mcpToken } from "@teacher-os/db/schema/mcp-token";
 import { membership } from "@teacher-os/db/schema/membership";
 import { staffInvitation } from "@teacher-os/db/schema/staff-invitation";
 import { student } from "@teacher-os/db/schema/student";
+import { studentInvitation } from "@teacher-os/db/schema/student-invitation";
 import { and, eq, isNull, ne, type SQL, sql } from "drizzle-orm";
 import type { Db } from "../../app";
 import { orgHasDataSql, studentHasDataSql } from "./org-footprint";
@@ -219,6 +221,7 @@ export async function acceptStaffInvitation(
 		token: string;
 		viewer: InvitationViewer | null;
 		adminEmails: readonly string[];
+		teacherEmails?: readonly string[];
 		now: Date;
 	},
 ): Promise<AcceptInvitationResult> {
@@ -232,6 +235,9 @@ export async function acceptStaffInvitation(
 	const { userId, sessionId } = viewer;
 	const tokenHash = await hashStaffInvitationToken(input.token);
 	const acceptanceId = crypto.randomUUID();
+	const selfRegistrationOrgId = await resolveSelfRegistrationOrgId(db, [
+		...(input.teacherEmails ?? []),
+	]);
 	const claimed = sql`EXISTS (
 		SELECT 1 FROM staff_invitation ci
 		WHERE ci.id = ${review.id} AND ci.acceptance_id = ${acceptanceId}
@@ -286,23 +292,36 @@ export async function acceptStaffInvitation(
 			SELECT ${crypto.randomUUID()}, ${review.orgId}, ${userId}, ${review.role}, ${now.getTime()}
 			WHERE ${claimed}
 		`),
-		db
-			.delete(student)
-			.where(
-				and(
-					sql`lower(trim(${student.email})) = ${review.email}`,
-					sql`${student.id} NOT LIKE 'demo-student:%'`,
-					eq(student.phone, ""),
-					eq(student.zalo, ""),
-					eq(student.parentName, ""),
-					eq(student.parentPhone, ""),
-					isNull(student.entryScore),
-					isNull(student.onboardingCompletedAt),
-					isNull(student.lastInviteEmailAt),
-					sql`NOT ${studentHasDataSql(student.id)}`,
-					claimed,
-				),
+		// Chỉ gỡ hồ sơ học viên trống do chính việc tự đăng ký sinh ra: nằm ở nơi
+		// nhận thường lệ hoặc ở trung tâm đã mời làm học viên, và có sau khi tài
+		// khoản được tạo. Hồ sơ do một trung tâm tự nhập thì không phải của mình.
+		db.delete(student).where(
+			and(
+				sql`(
+						${student.orgId} = ${selfRegistrationOrgId ?? ""}
+						OR EXISTS (
+							SELECT 1 FROM ${studentInvitation} si
+							WHERE si.org_id = ${student.orgId}
+								AND si.status = 'accepted'
+								AND lower(trim(si.email)) = ${review.email}
+						)
+					)`,
+				sql`${student.createdAt} >= (
+						SELECT u.created_at FROM ${user} u WHERE u.id = ${userId}
+					)`,
+				sql`lower(trim(${student.email})) = ${review.email}`,
+				sql`${student.id} NOT LIKE 'demo-student:%'`,
+				eq(student.phone, ""),
+				eq(student.zalo, ""),
+				eq(student.parentName, ""),
+				eq(student.parentPhone, ""),
+				isNull(student.entryScore),
+				isNull(student.onboardingCompletedAt),
+				isNull(student.lastInviteEmailAt),
+				sql`NOT ${studentHasDataSql(student.id)}`,
+				claimed,
 			),
+		),
 		db
 			.update(mcpToken)
 			.set({ revokedAt: now })
