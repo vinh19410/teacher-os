@@ -3,11 +3,12 @@ import {
 	type AdminTeacherUiRow,
 	adminTeacherUiUpdateSchema,
 } from "@teacher-os/api/contracts";
-import { teacherUiMode, user } from "@teacher-os/db/schema/index";
+import { membership, teacherUiMode, user } from "@teacher-os/db/schema/index";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import type { Db } from "../app";
 import { type AdminEnv, createRequireAdmin } from "../lib/require-admin";
+import { resolveTeacherUiMode } from "../lib/teacher-ui-mode";
 import type { SessionUser } from "../session";
 
 export interface AdminTeacherUiDeps {
@@ -28,20 +29,50 @@ const rowSelection = {
 	updatedAt: teacherUiMode.updatedAt,
 };
 
-function toRow(row: {
-	userId: string;
-	name: string;
-	email: string;
-	mode: string | null;
-	updatedAt: Date | null;
-}): AdminTeacherUiRow {
+function toRow(
+	row: {
+		userId: string;
+		name: string;
+		email: string;
+		mode: string | null;
+		updatedAt: Date | null;
+	},
+	memberRole: string | undefined,
+): AdminTeacherUiRow {
 	return {
 		userId: row.userId,
 		name: row.name,
 		email: row.email,
-		mode: row.mode === "simple" ? "simple" : "classic",
+		mode: resolveTeacherUiMode(memberRole ?? "teacher", row.mode),
+		locked: memberRole === "class_teacher",
 		updatedAt: row.updatedAt?.toISOString() ?? null,
 	};
+}
+
+/**
+ * Vai trò trong trung tâm mà mỗi giáo viên đang vào: tư cách thành viên sớm
+ * nhất, cùng thứ tự với `bootstrapMiddleware`.
+ */
+async function loadMemberRoles(
+	db: Db,
+	userId?: string,
+): Promise<Map<string, string>> {
+	const rows = await db
+		.select({ userId: membership.userId, role: membership.role })
+		.from(membership)
+		.innerJoin(user, eq(user.id, membership.userId))
+		.where(
+			and(
+				eq(user.role, "teacher"),
+				userId === undefined ? undefined : eq(user.id, userId),
+			),
+		)
+		.orderBy(asc(membership.createdAt), asc(membership.id));
+	const roles = new Map<string, string>();
+	for (const row of rows) {
+		if (!roles.has(row.userId)) roles.set(row.userId, row.role);
+	}
+	return roles;
 }
 
 /**
@@ -67,15 +98,18 @@ export function adminTeacherUiRoutes(deps: AdminTeacherUiDeps) {
 	});
 
 	router.get("/", async (c) => {
-		const rows = await deps
-			.getDb()
-			.select(rowSelection)
-			.from(user)
-			.leftJoin(teacherUiMode, eq(teacherUiMode.userId, user.id))
-			.where(eq(user.role, "teacher"))
-			.orderBy(asc(sql`lower(${user.name})`), asc(user.id));
+		const db = deps.getDb();
+		const [rows, roles] = await Promise.all([
+			db
+				.select(rowSelection)
+				.from(user)
+				.leftJoin(teacherUiMode, eq(teacherUiMode.userId, user.id))
+				.where(eq(user.role, "teacher"))
+				.orderBy(asc(sql`lower(${user.name})`), asc(user.id)),
+			loadMemberRoles(db),
+		]);
 		return c.json({
-			teachers: rows.map(toRow),
+			teachers: rows.map((row) => toRow(row, roles.get(row.userId))),
 		} satisfies AdminTeacherUiListResponse);
 	});
 
@@ -96,6 +130,13 @@ export function adminTeacherUiRoutes(deps: AdminTeacherUiDeps) {
 		if (!teacher) {
 			return c.json({ error: "Không tìm thấy giáo viên." }, 404);
 		}
+		const memberRole = (await loadMemberRoles(db, userId)).get(userId);
+		if (memberRole === "class_teacher") {
+			return c.json(
+				{ error: "Giáo viên đứng lớp luôn dùng giao diện gọn." },
+				409,
+			);
+		}
 		const change = {
 			mode: parsed.data.mode,
 			updatedBy: session?.userId ?? null,
@@ -111,7 +152,7 @@ export function adminTeacherUiRoutes(deps: AdminTeacherUiDeps) {
 			.leftJoin(teacherUiMode, eq(teacherUiMode.userId, user.id))
 			.where(eq(user.id, userId));
 		if (!row) return c.json({ error: "Không tìm thấy giáo viên." }, 404);
-		return c.json({ teacher: toRow(row) });
+		return c.json({ teacher: toRow(row, memberRole) });
 	});
 
 	router.post("/disable-all", async (c) => {

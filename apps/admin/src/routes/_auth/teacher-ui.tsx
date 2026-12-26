@@ -61,7 +61,6 @@ export function AdminTeacherUiRoute() {
 	});
 
 	const teachers = query.data?.teachers ?? [];
-	const simpleCount = teachers.filter((t) => t.mode === "simple").length;
 	const busy = updateMutation.isPending || disableAllMutation.isPending;
 
 	return (
@@ -78,7 +77,9 @@ export function AdminTeacherUiRoute() {
 				</div>
 				<Button
 					variant="outline"
-					disabled={busy || simpleCount === 0}
+					// Không khóa theo danh sách: đây là nút dùng khi có sự cố, kể cả
+					// lúc danh sách tải lỗi hoặc đã cũ.
+					disabled={busy}
 					onClick={() => disableAllMutation.mutate()}
 					data-testid="teacher-ui-disable-all"
 				>
@@ -128,6 +129,11 @@ export function AdminTeacherUiRoute() {
 										{teacher.email}
 									</p>
 								</div>
+								{teacher.locked && (
+									<p className="text-muted-foreground text-xs">
+										Giáo viên đứng lớp luôn dùng giao diện gọn
+									</p>
+								)}
 								<fieldset className="flex shrink-0 gap-1">
 									<legend className="sr-only">
 										Giao diện của {teacher.name}
@@ -138,7 +144,7 @@ export function AdminTeacherUiRoute() {
 											size="sm"
 											variant={teacher.mode === mode ? "default" : "outline"}
 											aria-pressed={teacher.mode === mode}
-											disabled={busy}
+											disabled={busy || teacher.locked}
 											onClick={() => {
 												if (teacher.mode !== mode) {
 													updateMutation.mutate({ teacher, mode });

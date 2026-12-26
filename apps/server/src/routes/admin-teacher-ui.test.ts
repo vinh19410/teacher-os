@@ -103,16 +103,16 @@ describe("Teacher UI mode toggle (/api/admin/teacher-ui)", () => {
 		return ((await res.json()) as KernelSnapshot).viewer;
 	}
 
-	it("lists every teacher as classic until a mode is stored", async () => {
+	it("lists the interface each teacher actually sees", async () => {
 		const res = await call("admin", "/api/admin/teacher-ui");
 		expect(res.status).toBe(200);
 		const { teachers } = adminTeacherUiListResponseSchema.parse(
 			await res.json(),
 		);
-		expect(teachers.map((t) => [t.userId, t.mode, t.updatedAt])).toEqual([
-			["class-teacher", "classic", null],
-			["teacher-a", "classic", null],
-			["teacher-b", "classic", null],
+		expect(teachers.map((t) => [t.userId, t.mode, t.locked])).toEqual([
+			["class-teacher", "simple", true],
+			["teacher-a", "classic", false],
+			["teacher-b", "classic", false],
 		]);
 	});
 
@@ -126,6 +126,8 @@ describe("Teacher UI mode toggle (/api/admin/teacher-ui)", () => {
 			uiMode: "simple",
 		});
 		expect((await viewerOf("teacher-b"))?.uiMode).toBe("classic");
+		const [stored] = await db.select().from(schema.teacherUiMode);
+		expect(stored).toMatchObject({ userId: "teacher-a", updatedBy: "admin" });
 
 		expect((await setMode("teacher-a", "classic")).status).toBe(200);
 		expect((await viewerOf("teacher-a"))?.uiMode).toBe("classic");
@@ -133,7 +135,7 @@ describe("Teacher UI mode toggle (/api/admin/teacher-ui)", () => {
 
 	it("keeps class teachers on the simple UI whatever the toggle says", async () => {
 		expect((await viewerOf("class-teacher"))?.uiMode).toBe("simple");
-		await setMode("class-teacher", "classic");
+		expect((await setMode("class-teacher", "classic")).status).toBe(409);
 		expect((await viewerOf("class-teacher"))?.uiMode).toBe("simple");
 	});
 
@@ -183,6 +185,22 @@ describe("Teacher UI mode toggle (/api/admin/teacher-ui)", () => {
 			{ Origin: "https://evil.example" },
 		);
 		expect(foreign.status).toBe(403);
+		const foreignDisable = await call(
+			"admin",
+			"/api/admin/teacher-ui/disable-all",
+			"POST",
+			{},
+			{ Origin: "https://evil.example" },
+		);
+		expect(foreignDisable.status).toBe(403);
+		const formPost = await call(
+			"admin",
+			"/api/admin/teacher-ui/disable-all",
+			"POST",
+			{},
+			{ "Content-Type": "text/plain" },
+		);
+		expect(formPost.status).toBe(415);
 		expect((await setMode("teacher-a", "compact")).status).toBe(400);
 		expect((await setMode("student", "simple")).status).toBe(404);
 		expect((await setMode("missing", "simple")).status).toBe(404);

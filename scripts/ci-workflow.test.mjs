@@ -2239,3 +2239,30 @@ test("repair-missing-option-banks.yml is manual, defaults to a read-only audit, 
 		`${name} may only reference the two Cloudflare environment secrets`,
 	);
 });
+
+test("staging-test-accounts.yml is manual, staging-only, and takes its password from a secret", () => {
+	const code = stripComments(
+		readFileSync(
+			join(repoRoot, ".github/workflows/staging-test-accounts.yml"),
+			"utf8",
+		),
+	);
+	assertReadOnlyWorkflowPermissions(code, "staging-test-accounts.yml");
+	assert.match(code, /^on:\n {2}workflow_dispatch:/m);
+	assert.doesNotMatch(code, /^ {2}(push|pull_request|schedule):/m);
+	assert.match(code, /^ {4}environment: staging$/m);
+	assert.match(code, /group: deploy-staging\n {2}cancel-in-progress: false/);
+	assert.doesNotMatch(
+		code,
+		/prod/i,
+		"staging-test-accounts.yml must have no path to production",
+	);
+	assert.deepEqual(
+		[...new Set([...code.matchAll(/secrets\.(\w+)/g)].map((m) => m[1]))].sort(),
+		[
+			"CLOUDFLARE_ACCOUNT_ID",
+			"CLOUDFLARE_API_TOKEN",
+			"STAGING_TEST_ACCOUNT_PASSWORD",
+		],
+	);
+});

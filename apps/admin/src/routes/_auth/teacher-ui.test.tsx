@@ -32,6 +32,7 @@ beforeEach(() => {
 			name: "Giáo viên Một",
 			email: "mot@test.local",
 			mode: "classic",
+			locked: false,
 			updatedAt: null,
 		},
 		{
@@ -39,6 +40,7 @@ beforeEach(() => {
 			name: "Giáo viên Hai",
 			email: "hai@test.local",
 			mode: "simple",
+			locked: false,
 			updatedAt: "2026-12-26T00:00:00.000Z",
 		},
 	];
@@ -85,7 +87,7 @@ const buttonNamed = (scope: ParentNode, text: string) =>
 		(el) => el.textContent === text,
 	) as HTMLButtonElement;
 
-it("switches one teacher, then turns the simple interface off for everyone", async () => {
+function renderRoute() {
 	act(() => {
 		root.render(
 			<QueryClientProvider
@@ -97,6 +99,10 @@ it("switches one teacher, then turns the simple interface off for everyone", asy
 			</QueryClientProvider>,
 		);
 	});
+}
+
+it("switches one teacher, then turns the simple interface off for everyone", async () => {
+	renderRoute();
 	await vi.waitFor(() => expect(pressed()).toEqual(["Đầy đủ", "Gọn"]));
 
 	const firstRow = container.querySelector(
@@ -116,7 +122,12 @@ it("switches one teacher, then turns the simple interface off for everyone", asy
 		["PUT", "admin/teacher-ui/t-1", { mode: "simple" }],
 		["POST", "admin/teacher-ui/disable-all", {}],
 	]);
-	expect(buttonNamed(container, "Tắt giao diện gọn cho tất cả").disabled).toBe(
-		true,
-	);
+});
+
+it("locks the choice for class teachers", async () => {
+	teachers = teachers.map((t) => ({ ...t, mode: "simple", locked: true }));
+	renderRoute();
+	await vi.waitFor(() => expect(pressed()).toEqual(["Gọn", "Gọn"]));
+	expect(buttonNamed(container, "Đầy đủ").disabled).toBe(true);
+	expect(container.textContent).toContain("luôn dùng giao diện gọn");
 });

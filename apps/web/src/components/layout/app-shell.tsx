@@ -158,7 +158,10 @@ export function AppShell() {
 	};
 
 	return (
+		// `key`: đổi tài khoản trong cùng một lần tải trang phải dựng lại store,
+		// nếu không người sau giữ chế độ giao diện đã chốt của người trước.
 		<DataProvider
+			key={user.id}
 			loadingFallback={<WorkspaceLoadingSkeleton collapsed={collapsed} />}
 		>
 			<AppShellFrame

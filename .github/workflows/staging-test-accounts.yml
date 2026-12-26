@@ -1,0 +1,44 @@
+# Tạo hoặc khóa tài khoản thử cố định trên D1 staging để diễn tập luồng nhiều
+# vai trò (quản trị, giáo viên, chủ trung tâm, học viên).
+#
+# Ràng buộc an toàn (test gate: scripts/ci-workflow.test.mjs):
+# - Chỉ workflow_dispatch, chỉ GitHub Environment "staging"; không có input
+#   chọn môi trường, và script từ chối D1 có tên giống production.
+# - Mật khẩu CHỈ lấy từ Environment secret STAGING_TEST_ACCOUNT_PASSWORD.
+# - Serialize với deploy staging qua cùng concurrency group.
+name: Staging Test Accounts
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "apply: tạo tài khoản và đặt lại mật khẩu; disable: xóa phiên và mật khẩu"
+        type: choice
+        options:
+          - apply
+          - disable
+        default: apply
+        required: true
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  accounts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: staging
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup-workspace
+      - name: Provision or disable staging test accounts
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          STAGING_TEST_ACCOUNT_PASSWORD: ${{ secrets.STAGING_TEST_ACCOUNT_PASSWORD }}
+          MODE: ${{ inputs.mode }}
+        run: pnpm --filter @teacher-os/auth exec tsx scripts/staging-test-accounts.ts --mode "$MODE"

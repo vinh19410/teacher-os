@@ -3413,15 +3413,15 @@ export interface KernelCommentBankRow {
 	text: string;
 }
 
+/** Chế độ giao diện giáo viên: `classic` là menu đầy đủ, `simple` là menu gọn. */
+export const TEACHER_UI_MODES = ["classic", "simple"] as const;
+export type TeacherUiMode = (typeof TEACHER_UI_MODES)[number];
+
 /**
  * TOS-17 (#451): ngữ cảnh phân quyền tài chính của thành viên hiện tại trong
  * tổ chức (`membership.role`). Gửi kèm snapshot để web ẩn mục điều hướng
  * Doanh thu / Công nợ và điều hướng về `/dashboard` khi truy cập trực tiếp.
  */
-/** Chế độ giao diện giáo viên: `classic` là menu đầy đủ, `simple` là menu gọn. */
-export const TEACHER_UI_MODES = ["classic", "simple"] as const;
-export type TeacherUiMode = (typeof TEACHER_UI_MODES)[number];
-
 export interface KernelViewer {
 	role: string;
 	canAccessFinance: boolean;
@@ -9112,7 +9112,10 @@ export const adminTeacherUiRowSchema = z
 		userId: z.string(),
 		name: z.string(),
 		email: z.string(),
+		/** Chế độ giáo viên thật sự thấy, không phải giá trị đang lưu. */
 		mode: z.enum(TEACHER_UI_MODES),
+		/** Giáo viên đứng lớp luôn dùng giao diện gọn, công tắc không áp dụng. */
+		locked: z.boolean(),
 		updatedAt: z.string().nullable(),
 	})
 	.strict();

@@ -372,7 +372,8 @@ redeploying also removes every unrelated feature shipped after that commit.
 per account in the database, so going back needs no deploy: switch the teacher
 to "Đầy đủ", or use "Tắt giao diện gọn cho tất cả", then have them reload. An
 open page keeps its interface until it is reloaded. The switch never changes
-permissions or data.
+permissions or data. Class teachers (`membership.role = class_teacher`) always
+use the simple interface; the switch does not apply to them.
 
 If a migration must be undone, that is a **restore**, not a rollback: stop,
 rehearse the restore path on staging first (Phase 2 drill), and only the
