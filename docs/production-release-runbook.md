@@ -402,6 +402,9 @@ know centers, invitations or suspensions. Before going back to one of them:
 1. In `/platform`, suspend every `owner` and `class_teacher` who joined through
    an invitation. The last owner of a center needs the extra confirmation.
 2. Wait more than 300 seconds, the lifetime of the cached session context.
+   Suspension is not instant: until that context expires, a browser that was
+   already open can still read **and write** in the center, an owner included.
+   MCP tokens stop at once and new ones cannot be created.
 3. Deploy the older build.
 
 While suspended, a person sees an empty organization on the older build and a
