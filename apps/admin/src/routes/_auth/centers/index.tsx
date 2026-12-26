@@ -77,7 +77,8 @@ export function AdminCentersRoute() {
 										"Chưa chọn nơi nhận mặc định: đăng ký từ website và học viên lạ vẫn đi theo cách cũ."
 									)}{" "}
 									<span className="text-muted-foreground">
-										Biến LEAD_ORG_ID để trống thì website không nhận đăng ký.
+										Website chỉ nhận đăng ký khi bộ phận kỹ thuật đã bật phần
+										này.
 									</span>
 								</p>
 							</div>

@@ -210,6 +210,8 @@ const lostAfter = (write: () => void) => (): Reply => {
 	throw new TypeError("offline");
 };
 
+const TECHNICAL_WORDS = /LEAD_ORG_ID|TEACHER_EMAILS|MCP|[Tt]oken/;
+
 describe("center list", () => {
 	it("shows counts and the current default intake", async () => {
 		centers = [
@@ -223,7 +225,8 @@ describe("center list", () => {
 		];
 		renderPage(<AdminCentersRoute />);
 		await seen("học viên lạ vào Trung tâm Hai");
-		await seen("LEAD_ORG_ID để trống thì website không nhận đăng ký");
+		await seen("Website chỉ nhận đăng ký khi bộ phận kỹ thuật đã bật phần này");
+		expect(container.textContent).not.toMatch(TECHNICAL_WORDS);
 		const [first, second] = container.querySelectorAll(
 			'[data-testid="center-card"]',
 		);
@@ -268,7 +271,8 @@ describe("center list", () => {
 		expect(dialog()?.textContent).toContain(
 			"Nơi nhận hiện tại là «Trung tâm Cũ»",
 		);
-		expect(dialog()?.textContent).toContain("LEAD_ORG_ID");
+		expect(dialog()?.textContent).toContain("có công tắc riêng");
+		expect(dialog()?.textContent).not.toMatch(TECHNICAL_WORDS);
 		await click("Tạo trung tâm", dialog());
 
 		await vi.waitFor(() =>
@@ -440,7 +444,8 @@ describe("center detail", () => {
 		expect(dialog()?.textContent).toContain(
 			"Nơi nhận hiện tại là «Trung tâm Hai»",
 		);
-		expect(dialog()?.textContent).toContain("LEAD_ORG_ID");
+		expect(dialog()?.textContent).toContain("có công tắc riêng");
+		expect(dialog()?.textContent).not.toMatch(TECHNICAL_WORDS);
 		await click("Đặt làm nơi nhận", dialog());
 		await vi.waitFor(() => expect(dialog()).toBeNull());
 		expect(writes).toEqual([
@@ -469,6 +474,7 @@ describe("center detail", () => {
 			];
 			await openDetail();
 			await click(open);
+			expect(dialog()?.textContent).not.toMatch(TECHNICAL_WORDS);
 			await click(confirm, dialog());
 			await vi.waitFor(() =>
 				expect(dialog()?.textContent).toContain(
@@ -540,6 +546,8 @@ describe("center detail", () => {
 		];
 		await openDetail();
 		await click("Ngưng Người Một");
+		expect(dialog()?.textContent).toContain("Mã kết nối ứng dụng AI");
+		expect(dialog()?.textContent).not.toMatch(TECHNICAL_WORDS);
 		expect(dialog()?.textContent).toContain(
 			"vẫn xem, sửa và xóa được dữ liệu trong tối đa 5 phút",
 		);
@@ -553,6 +561,9 @@ describe("center detail", () => {
 			expect(dialog()?.textContent).toContain(
 				CENTER_ERROR_MESSAGES.CENTER_LAST_OWNER,
 			),
+		);
+		expect(dialog()?.querySelector('[role="alert"]')?.textContent).toContain(
+			CENTER_ERROR_MESSAGES.CENTER_LAST_OWNER,
 		);
 		await click("Vẫn ngưng chủ cuối cùng", dialog());
 		await vi.waitFor(() => expect(dialog()).toBeNull());

@@ -375,7 +375,7 @@ test.describe("Trung tâm và lời mời nhân sự", () => {
 			name: "Đặt làm nơi nhận mặc định",
 		});
 		await intakeButton.click();
-		await expect(admin.getByRole("dialog")).toContainText("LEAD_ORG_ID");
+		await expect(admin.getByRole("dialog")).toContainText("có công tắc riêng");
 		await checkViewports(admin, "default-intake");
 		await admin.keyboard.press("Escape");
 		await expect(admin.getByRole("dialog")).toBeHidden();

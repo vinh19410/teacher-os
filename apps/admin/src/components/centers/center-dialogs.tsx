@@ -57,7 +57,7 @@ function useInitialFocus<T extends HTMLElement>() {
 const INTAKE_EFFECT =
 	"Đăng ký từ website và học viên lạ sẽ vào trung tâm giữ vai trò này.";
 const INTAKE_LEAD_NOTE =
-	"Nếu biến LEAD_ORG_ID đang để trống thì website vẫn không nhận đăng ký, dù đã chọn nơi nhận mặc định.";
+	"Việc nhận đăng ký từ website có công tắc riêng do bộ phận kỹ thuật cài đặt. Khi công tắc này tắt, website không nhận đăng ký, dù đã chọn nơi nhận mặc định.";
 
 function currentIntakeNote(current: AdminCenterRow | undefined): string {
 	return current
@@ -354,7 +354,7 @@ export function DefaultIntakeDialog({
 			description={
 				enable
 					? `${INTAKE_EFFECT} ${currentIntakeNote(currentIntake)}`
-					: "Sau đó không trung tâm nào là nơi nhận mặc định. Đăng ký mới lại đi theo cách cũ, tức theo thứ tự email trong TEACHER_EMAILS."
+					: "Sau đó không trung tâm nào là nơi nhận mặc định. Đăng ký mới lại đi theo cách cũ, tức theo thứ tự trong danh sách email giáo viên do bộ phận kỹ thuật cài đặt."
 			}
 			warning={enable ? INTAKE_LEAD_NOTE : null}
 			confirmLabel={enable ? "Đặt làm nơi nhận" : "Bỏ vai trò"}
@@ -501,19 +501,12 @@ export function SuspendMemberDialog({
 		<ConfirmActionDialog
 			open
 			title={`Ngưng ${member.name}?`}
-			description={`${memberRoleLabel(member.role)} · ${member.email}. Người này bị đăng xuất và không vào được ${center.displayName}. Token MCP và lời mời đang chờ của họ bị thu hồi. Lớp học và dữ liệu giữ nguyên, bạn khôi phục được bất cứ lúc nào.`}
+			description={`${memberRoleLabel(member.role)} · ${member.email}. Người này bị đăng xuất và không vào được ${center.displayName}. Mã kết nối ứng dụng AI và lời mời đang chờ của họ bị thu hồi. Lớp học và dữ liệu giữ nguyên, bạn khôi phục được bất cứ lúc nào.`}
 			warning={
-				[
-					// Giáo viên đứng lớp bị chặn ngay; các vai trò khác còn bản lưu tạm.
-					member.role === "class_teacher"
-						? null
-						: "Trình duyệt đang đăng nhập sẵn của người này vẫn xem, sửa và xóa được dữ liệu trong tối đa 5 phút sau khi ngưng.",
-					needsConfirm
-						? `${CENTER_ERROR_MESSAGES.CENTER_LAST_OWNER} Trung tâm sẽ không còn chủ cho tới khi bạn khôi phục hoặc mời chủ mới.`
-						: null,
-				]
-					.filter(Boolean)
-					.join(" ") || null
+				// Giáo viên đứng lớp bị chặn ngay; các vai trò khác còn bản lưu tạm.
+				member.role === "class_teacher"
+					? null
+					: "Trình duyệt đang đăng nhập sẵn của người này vẫn xem, sửa và xóa được dữ liệu trong tối đa 5 phút sau khi ngưng."
 			}
 			confirmLabel={needsConfirm ? "Vẫn ngưng chủ cuối cùng" : "Ngưng"}
 			confirmVariant="destructive"
@@ -526,6 +519,12 @@ export function SuspendMemberDialog({
 			onCancel={onClose}
 			onConfirm={submit}
 		>
+			{needsConfirm && (
+				<DialogAlert>
+					{CENTER_ERROR_MESSAGES.CENTER_LAST_OWNER} Trung tâm sẽ không còn chủ
+					cho tới khi bạn khôi phục hoặc mời chủ mới.
+				</DialogAlert>
+			)}
 			<Field label="Lý do" required error={reasonError}>
 				<Textarea
 					ref={reasonRef}
