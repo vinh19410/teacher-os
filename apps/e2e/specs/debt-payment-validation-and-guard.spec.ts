@@ -284,10 +284,14 @@ test("AC-003 Scenario 2: thành viên role ta và class_teacher bị chặn 403 
 	).toBeVisible();
 	await expect(nav.getByRole("link", { name: "Công nợ" })).toHaveCount(0);
 	await expect(nav.getByRole("link", { name: "Doanh thu" })).toHaveCount(0);
-	await expect(page.getByText("Tổng học viên")).toBeVisible();
-	await expect(page.getByTestId("reminder-card-attendance")).toBeVisible();
+	// Giáo viên đứng lớp luôn dùng giao diện gọn: trang đầu là Hôm nay.
+	await expect(page.getByTestId("today-page")).toBeVisible();
+	await expect(nav.getByRole("button", { name: "Quản lý" })).toHaveCount(0);
+	await expect(page.getByText("Việc cần làm")).toBeVisible();
 	await expect(page.getByText("Còn phải thu")).toHaveCount(0);
-	await expect(page.getByTestId("reminder-card-tuition")).toHaveCount(0);
+	await expect(page.getByTestId("today-page")).not.toContainText(
+		/công nợ|học phí/i,
+	);
 
 	const ctCreateRes = await page.request.post(`${API_ORIGIN}/api/invoices`, {
 		data: {
