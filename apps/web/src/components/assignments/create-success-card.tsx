@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { BANK_SEARCH } from "@/components/homework-hub/homework-hub-search";
 import { Button } from "@/components/ui/button";
 import {
 	isAutoSkill,
@@ -106,6 +107,7 @@ export function CreateSuccessCard({
 				</Button>
 				<Link
 					to="/assignments"
+					search={BANK_SEARCH}
 					className="inline-flex items-center rounded-full px-2 font-medium text-muted-foreground text-sm transition-colors hover:text-primary"
 				>
 					Xem danh sách bài tập

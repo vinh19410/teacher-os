@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
 	buildHubClassOptions,
-	isBankChildPath,
 	resolveAssignmentsHubView,
 	validateAssignmentsHubSearch,
 } from "./homework-hub-search";
@@ -35,16 +34,6 @@ describe("resolveAssignmentsHubView", () => {
 		expect(resolveAssignmentsHubView({ sort: "az" })).toBe("bank");
 		expect(resolveAssignmentsHubView({ work: "open" })).toBe("assigned");
 		expect(resolveAssignmentsHubView({ classId: "cl-a" })).toBeNull();
-	});
-});
-
-describe("isBankChildPath", () => {
-	it("matches only pages below the bank", () => {
-		expect(isBankChildPath("/assignments/new")).toBe(true);
-		expect(isBankChildPath("/teacher/assignments/tests/1")).toBe(true);
-		expect(isBankChildPath("/assignments/")).toBe(false);
-		expect(isBankChildPath("/assignments")).toBe(false);
-		expect(isBankChildPath(undefined)).toBe(false);
 	});
 });
 

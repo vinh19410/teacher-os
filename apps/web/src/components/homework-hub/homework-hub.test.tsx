@@ -247,6 +247,7 @@ beforeEach(() => {
 
 afterEach(() => {
 	cleanup();
+	vi.useRealTimers();
 	vi.unstubAllGlobals();
 });
 
@@ -287,11 +288,31 @@ describe("homework hub default view", () => {
 		});
 	});
 
-	it("returns to the exercise bank when coming back from one of its pages", async () => {
+	it("applies the default view even when the menu is used from a page of the bank", async () => {
 		queueItems = [makeItem("w1")];
 		const router = await open("/assignments/new");
 		await router.navigate({ to: "/assignments" } as never);
-		await expectView("Kho đề");
+		await expectView("Cần chấm");
+	});
+
+	it("notices submissions that arrived since the queue was last read", async () => {
+		const router = await open("/grading");
+		await screen.findByTestId("grading-empty-state");
+		await router.navigate({
+			to: "/classes/$classId",
+			params: { classId: "cl-a" },
+		} as never);
+		await screen.findByText("Trang khác");
+		queueItems = [makeItem("w1")];
+		vi.useFakeTimers({ toFake: ["Date"] });
+		vi.setSystemTime(Date.now() + 60_000);
+		await router.navigate({
+			to: "/assignments",
+			search: { view: "assigned" },
+		} as never);
+		await waitFor(() =>
+			expect(viewTab("Cần chấm").textContent).toBe("Cần chấm1"),
+		);
 	});
 
 	it("does not trap the Back button on the redirecting URL", async () => {
@@ -489,7 +510,7 @@ describe("homework hub /assignments", () => {
 	});
 
 	it("hides giving and changing assignments from roles that cannot publish", async () => {
-		store.role = "assistant";
+		store.role = "ta";
 		await open("/assignments?view=assigned");
 		await expectView("Đã giao");
 		expect(screen.queryByRole("link", { name: "Giao bài tập" })).toBeNull();

@@ -60,11 +60,9 @@ export function resolveAssignmentsHubView(
 	return search.work ? "assigned" : null;
 }
 
-/** Trang con của kho đề (soạn, xem trước, ghép đề…) có nút quay lại trỏ về
- * `/assignments` không kèm tham số. */
-export function isBankChildPath(pathname: string | undefined): boolean {
-	return /\/assignments\/[^/]+/.test(pathname ?? "");
-}
+/** Link về kho đề. `/assignments` trần để khu tự chọn khung nhìn nên trang con
+ * của kho đề phải nói rõ; giao diện đầy đủ bỏ qua tham số này. */
+export const BANK_SEARCH = { view: "bank" } as const;
 
 export function isAutoGradedItem(
 	item: Pick<GradingQueueItemV2, "skill">,

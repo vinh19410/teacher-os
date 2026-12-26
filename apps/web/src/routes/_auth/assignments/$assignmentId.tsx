@@ -4,6 +4,7 @@ import {
 	backButtonVariants,
 } from "@teacher-os/ui/components/back-button";
 import { useState } from "react";
+import { BANK_SEARCH } from "@/components/homework-hub/homework-hub-search";
 import { GradeModal } from "@/components/modals/grade-modal";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -22,6 +23,7 @@ export const Route = createFileRoute("/_auth/assignments/$assignmentId")({
 			</p>
 			<Link
 				to="/assignments"
+				search={BANK_SEARCH}
 				className={backButtonVariants({ className: "mt-4" })}
 			>
 				<BackButtonIcon />
@@ -65,6 +67,7 @@ function AssignmentDetailRoute() {
 		<div>
 			<Link
 				to="/assignments"
+				search={BANK_SEARCH}
 				className={backButtonVariants({ className: "mb-4" })}
 			>
 				<BackButtonIcon />

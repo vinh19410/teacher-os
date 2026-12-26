@@ -17,6 +17,7 @@ import {
 import { Eye, Pencil, Plus, Trash2 } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
+import { BANK_SEARCH } from "@/components/homework-hub/homework-hub-search";
 import { StudyPackEditorModal } from "@/components/study-packs/study-pack-editor-modal";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -198,6 +199,7 @@ function StudyPacksRoute() {
 		<div>
 			<Link
 				to="/assignments"
+				search={BANK_SEARCH}
 				className={backButtonVariants({ className: "mb-4" })}
 			>
 				<BackButtonIcon />
