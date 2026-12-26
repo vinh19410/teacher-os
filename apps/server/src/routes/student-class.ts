@@ -26,6 +26,7 @@ import {
 	vietnamTodayISO,
 } from "@teacher-os/api/vietnam-date";
 import { isValidZoomJoinUrl } from "@teacher-os/api/zoom-window";
+import { CLASS_SCOPED_ROLE } from "@teacher-os/auth/role";
 import {
 	assignmentPrompt,
 	classAssignment,
@@ -33,6 +34,7 @@ import {
 	classSessionMeeting,
 	classStudyPack,
 	classTable,
+	classTeacherAssignment,
 	enrollment,
 	lesson,
 	membership,
@@ -84,27 +86,67 @@ interface StudentClassRow {
 }
 
 /**
- * Giáo viên phụ trách lớp. Giả định mỗi org có đúng một giáo viên (bootstrap
- * tạo một membership 'teacher' khi giáo viên đăng nhập lần đầu), nên lấy
- * membership giáo viên sớm nhất. Khi có giáo viên theo từng lớp thì chuyển
- * sang cột trên `class` và đổi helper này.
+ * Giáo viên hiển thị của từng lớp trong trung tâm.
+ *
+ * Lớp có phân công thì hiện người được phân công; nhiều người thì ghép tên theo
+ * thứ tự phân công, để client cũ chỉ biết một `teacher` vẫn hiện đủ. Lớp chưa có
+ * phân công giữ cách cũ: membership `teacher` sớm nhất của trung tâm.
  *
  * Quyền riêng tư: không bao giờ select/trả `user.email` (email đăng nhập cá
  * nhân của giáo viên) qua API học viên; giữ `email: ""` để tương thích ngược
  * với các tab client đang mở dùng schema `z.string()` trong lúc rolling deploy.
  */
-export async function loadOrgTeacher(
+export async function loadClassTeachers(
 	db: Db,
 	orgId: string,
-): Promise<StudentTeacher | null> {
-	const [row] = await db
-		.select({ name: user.name, image: user.image })
-		.from(membership)
-		.innerJoin(user, eq(membership.userId, user.id))
-		.where(and(eq(membership.orgId, orgId), eq(membership.role, "teacher")))
-		.orderBy(asc(membership.createdAt), asc(membership.id))
-		.limit(1);
-	return row ? { name: row.name, email: "", image: row.image } : null;
+): Promise<(classId: string) => StudentTeacher | null> {
+	const [assignedRows, orgTeacherRows] = await db.batch([
+		db
+			.select({
+				classId: classTeacherAssignment.classId,
+				name: user.name,
+				image: user.image,
+			})
+			.from(classTeacherAssignment)
+			.innerJoin(
+				membership,
+				and(
+					eq(membership.orgId, classTeacherAssignment.orgId),
+					eq(membership.userId, classTeacherAssignment.userId),
+					eq(membership.role, CLASS_SCOPED_ROLE),
+				),
+			)
+			.innerJoin(user, eq(user.id, classTeacherAssignment.userId))
+			.where(eq(classTeacherAssignment.orgId, orgId))
+			.orderBy(
+				asc(classTeacherAssignment.createdAt),
+				asc(classTeacherAssignment.id),
+			),
+		db
+			.select({ name: user.name, image: user.image })
+			.from(membership)
+			.innerJoin(user, eq(membership.userId, user.id))
+			.where(and(eq(membership.orgId, orgId), eq(membership.role, "teacher")))
+			.orderBy(asc(membership.createdAt), asc(membership.id))
+			.limit(1),
+	]);
+	const [orgTeacher] = orgTeacherRows;
+	const fallback = orgTeacher ? { ...orgTeacher, email: "" } : null;
+	const byClass = new Map<string, { name: string; image: string | null }[]>();
+	for (const { classId, name, image } of assignedRows) {
+		const list = byClass.get(classId) ?? [];
+		list.push({ name, image });
+		byClass.set(classId, list);
+	}
+	return (classId) => {
+		const [first, ...others] = byClass.get(classId) ?? [];
+		if (!first) return fallback;
+		return {
+			name: [first, ...others].map((teacher) => teacher.name).join(", "),
+			email: "",
+			image: others.length === 0 ? first.image : null,
+		};
+	};
 }
 
 export { isValidZoomJoinUrl };
