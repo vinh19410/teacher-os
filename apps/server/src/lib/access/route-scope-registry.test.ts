@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { inspectRoutes } from "hono/dev";
 import { beforeAll, describe, expect, test } from "vitest";
 import { buildApp } from "../../app";
-import { ID_FIELD_PATTERN } from "./require-route-scope";
+import { ID_FIELD_PATTERN } from "./collect-route-ids";
 import { ROUTE_SCOPES } from "./route-scope-registry";
 import {
 	RouteIdScanner,

@@ -11,7 +11,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import ts from "typescript";
-import { ID_FIELD_PATTERN } from "./require-route-scope";
+import { ID_FIELD_PATTERN } from "./collect-route-ids";
 
 const ROUTE_METHODS = new Set(["get", "post", "put", "patch", "delete", "all"]);
 

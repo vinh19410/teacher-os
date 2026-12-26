@@ -9,6 +9,10 @@ import {
 } from "@testing-library/react";
 import type { ComponentType } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+	type PreviewDraft,
+	savePreviewDraft,
+} from "@/lib/assignment-preview-draft";
 import { resetAppQueryClientForTest } from "@/lib/query-client";
 import { NOW, startClassTeacherServer } from "@/test/class-teacher-fixture";
 import {
@@ -45,32 +49,38 @@ vi.mock("sonner", () => ({
  * Bảng phạm vi route của máy chủ là nguồn sự thật duy nhất: route nào máy chủ
  * trả 403 cho giáo viên đứng lớp thì giao diện không được gọi.
  */
+interface ScopeRule {
+	scope: string;
+	binaryBody?: boolean;
+}
 const { ROUTE_SCOPES } = Object.values(
-	import.meta.glob<{
-		ROUTE_SCOPES: Record<
-			string,
-			{
-				scope: string;
-				fields?: Record<string, string>;
-				required?: readonly string[];
-			}
-		>;
-	}>("../../../server/src/lib/access/route-scope-registry.ts", { eager: true }),
-)[0] as {
-	ROUTE_SCOPES: Record<
-		string,
-		{
-			scope: string;
-			fields?: Record<string, string>;
-			required?: readonly string[];
-		}
-	>;
-};
+	import.meta.glob<{ ROUTE_SCOPES: Record<string, ScopeRule> }>(
+		"../../../server/src/lib/access/route-scope-registry.ts",
+		{ eager: true },
+	),
+)[0] as { ROUTE_SCOPES: Record<string, ScopeRule> };
+// Chính hàm máy chủ dùng để chặn, nên test này không lệch khỏi luật thật.
+interface IdCollector {
+	pathParams(pattern: string, path: string): Map<string, string>;
+	collectIds(
+		rule: ScopeRule,
+		params: Map<string, string>,
+		query: Record<string, string[]>,
+		body: unknown,
+	): { ok: true } | { ok: false; reason: string };
+}
+const { collectIds, pathParams } = Object.values(
+	import.meta.glob<IdCollector>(
+		"../../../server/src/lib/access/collect-route-ids.ts",
+		{ eager: true },
+	),
+)[0] as IdCollector;
 
 const RULES = Object.entries(ROUTE_SCOPES).map(([key, rule]) => {
 	const [method = "", pattern = ""] = key.split(" ");
 	return {
 		method,
+		pattern,
 		rule,
 		// Đoạn cố định thắng đoạn tham số, như bộ định tuyến của máy chủ.
 		specificity: pattern.split("/").filter((part) => !part.startsWith(":"))
@@ -81,7 +91,7 @@ const RULES = Object.entries(ROUTE_SCOPES).map(([key, rule]) => {
 
 /** Lý do máy chủ sẽ từ chối request, hoặc `null` khi được phép. */
 function refusalOf(req: KernelRequest): string | null {
-	const path = req.path.split("?")[0] ?? "";
+	const [path = "", search = ""] = req.path.split("?");
 	const label = `${req.method} ${req.path}`;
 	const match = RULES.filter(
 		(entry) => entry.method === req.method && entry.regex.test(path),
@@ -91,16 +101,17 @@ function refusalOf(req: KernelRequest): string | null {
 	if (path === "/api/courses" && !req.path.includes("activeOnly=true")) {
 		return `${label}: thiếu activeOnly=true`;
 	}
-	const body = (req.body ?? {}) as Record<string, unknown>;
-	for (const [field, kind] of Object.entries(match.rule.fields ?? {})) {
-		if (kind === "never" && body[field] != null) {
-			return `${label}: không được gửi ${field}`;
-		}
+	const query: Record<string, string[]> = {};
+	for (const [name, value] of new URLSearchParams(search)) {
+		query[name] = [...(query[name] ?? []), value];
 	}
-	for (const field of match.rule.required ?? []) {
-		if (!body[field]) return `${label}: thiếu ${field}`;
-	}
-	return null;
+	const collected = collectIds(
+		match.rule,
+		pathParams(match.pattern, path),
+		query,
+		match.rule.binaryBody ? undefined : req.body,
+	);
+	return collected.ok ? null : `${label}: ${collected.reason}`;
 }
 
 const routes = import.meta.glob<{ Route: PageRoute }>([
@@ -122,6 +133,10 @@ interface PageCase {
 	file: string;
 	params?: Record<string, string>;
 	search?: Record<string, unknown>;
+	/** Bản nháp mà trang soạn đề để lại cho trang xem trước. */
+	draft?: PreviewDraft;
+	/** Chữ chỉ có khi trang nạp được dữ liệu, không phải màn hình báo lỗi. */
+	shows?: string;
 }
 
 const PAGES: PageCase[] = [
@@ -149,11 +164,44 @@ const PAGES: PageCase[] = [
 	{ file: "assignments/index.tsx", search: { view: "bank", tab: "tests" } },
 	{ file: "assignments/new.tsx" },
 	{ file: "assignments/new.tsx", search: { promptId: "pr-mine" } },
+	{
+		file: "assignments/preview.tsx",
+		search: { id: "pr-bank" },
+		shows: "Đề của trung tâm",
+	},
+	{
+		file: "assignments/preview.tsx",
+		search: { id: "pr-mine" },
+		shows: "Đề tôi soạn",
+	},
+	{
+		file: "assignments/preview.tsx",
+		draft: {
+			task: "task2",
+			genre: "opinion",
+			title: "Đề đang soạn",
+			band: "6.0",
+			source: "",
+			prompt: "Discuss.",
+			note: "",
+			status: "draft",
+			promptId: "pr-mine",
+			classId: "cl-1",
+		},
+		shows: "Đề đang soạn",
+	},
 	{ file: "assignments/tests/new.tsx" },
 	{ file: "assignments/tests/$id.tsx", params: { id: "ts-mine" } },
 	{ file: "assignments/tests/$id.tsx", params: { id: "ts-bank" } },
 	{ file: "assignments/packs/index.tsx" },
 	{ file: "assignments/packs/$packId.tsx", params: { packId: "sp-1" } },
+	{ file: "grading/index.tsx", shows: "Bài viết tuần này" },
+	{
+		file: "grading/$attemptId.tsx",
+		params: { attemptId: "at-1" },
+		search: { from: "class", classId: "cl-1" },
+		shows: "City life has many advantages.",
+	},
 	{ file: "materials/index.tsx" },
 	{ file: "vocab/index.tsx" },
 	{ file: "vocab/index.tsx", search: { tab: "progress" } },
@@ -177,6 +225,7 @@ async function open(page: PageCase) {
 	cleanup();
 	resetAppQueryClientForTest();
 	sessionStorage.clear();
+	if (page.draft) savePreviewDraft(page.draft);
 	resetRouterState();
 	routerState.params = page.params ?? {};
 	const { component: Page, validateSearch } = await pageRoute(page.file);
@@ -194,6 +243,7 @@ async function open(page: PageCase) {
 	await waitFor(() => expect(container.childElementCount).toBeGreaterThan(0));
 	await settle(server.writes);
 	expect(screen.queryByTestId("route-error")).toBeNull();
+	if (page.shows) expect(container.textContent).toContain(page.shows);
 	return server;
 }
 
@@ -249,6 +299,29 @@ describe("class teacher pages stay inside the server's route scope", () => {
 			}),
 		).toContain("templateId");
 		expect(request("GET", "/api/unknown")).toContain("bảng phạm vi");
+		// Trường ID lạ bị chặn dù nằm sâu, còn trường ID nằm sâu mà không hợp lệ
+		// thì không thay được trường bắt buộc.
+		expect(
+			request("POST", "/api/classes/cl-1/notes", {
+				notes: "x",
+				extra: [{ inner: { ownerId: "u-1" } }],
+			}),
+		).toContain("ownerId");
+		expect(
+			request("GET", "/api/grading?includeAuto=1&studentId=st-1"),
+		).toContain("studentId");
+		const clone = "/api/kernel/vocab-library/clone";
+		const cloneBody = { deckIds: ["ld-1"], classId: "cl-1" };
+		expect(request("POST", clone, cloneBody)).toBeNull();
+		expect(
+			request("POST", clone, { ...cloneBody, groupByCourse: false }),
+		).toBeNull();
+		for (const body of [
+			{ ...cloneBody, groupByCourse: true },
+			{ ...cloneBody, options: { groupByCourse: true } },
+		]) {
+			expect(request("POST", clone, body)).toContain("groupByCourse");
+		}
 	});
 
 	it.each(PAGES)(

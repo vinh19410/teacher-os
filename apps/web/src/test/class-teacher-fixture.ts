@@ -5,7 +5,9 @@
  */
 import type {
 	ContentOwnership,
+	GradingQueueItemV2,
 	KernelSnapshot,
+	TeacherSubmission,
 } from "@teacher-os/api/contracts";
 import {
 	classRow,
@@ -264,6 +266,46 @@ const BANK_WORD = {
 	example: "",
 };
 
+const WAITING_ITEM: GradingQueueItemV2 = {
+	attemptId: "at-1",
+	mode: "assignment",
+	classId: "cl-1",
+	className: "IELTS Writing",
+	title: "Bài viết tuần này",
+	due: "2099-02-10",
+	student: { id: "st-1", name: "Học viên Một" },
+	skill: "writing",
+	part: "task2",
+	submittedAt: "2026-10-11T00:00:00.000Z",
+	grade: null,
+};
+
+const SUBMISSION: TeacherSubmission = {
+	attemptId: "at-1",
+	classAssignmentId: "ca-1",
+	classId: "cl-1",
+	className: "IELTS Writing",
+	title: "Bài viết tuần này",
+	due: "2099-02-10",
+	student: { id: "st-1", name: "Học viên Một" },
+	skill: "writing",
+	part: "task2",
+	prompt: {
+		prompt: "Discuss.",
+		imageUrl: "",
+		cueTopic: "",
+		cuePoints: "",
+		note: "",
+	},
+	startedAt: "2026-10-10T23:00:00.000Z",
+	submittedAt: "2026-10-11T00:00:00.000Z",
+	essay: "<p>City life has many advantages.</p>",
+	media: null,
+	grade: null,
+	annotations: [],
+	aiDraft: null,
+};
+
 /** Trả lời các API đọc; ghi thì rơi về mặc định `200 {}`. */
 function readReply(req: KernelRequest): KernelReply | undefined {
 	if (req.method !== "GET") return undefined;
@@ -279,25 +321,9 @@ function readReply(req: KernelRequest): KernelReply | undefined {
 		});
 	}
 	if (path === "/api/grading") {
-		return ok({
-			items: [
-				{
-					attemptId: "at-1",
-					mode: "assignment",
-					classId: "cl-1",
-					className: "IELTS Writing",
-					assignmentId: "ca-1",
-					title: "Bài viết tuần này",
-					due: "2099-02-10",
-					student: { id: "st-1", name: "Học viên Một" },
-					skill: "writing",
-					part: "task2",
-					submittedAt: "2026-10-11T00:00:00.000Z",
-					grade: null,
-				},
-			],
-		});
+		return ok({ items: [WAITING_ITEM] });
 	}
+	if (path === "/api/grading/at-1") return ok(SUBMISSION);
 	if (path === "/api/materials/folders") return ok({ folders: [] });
 	if (path === "/api/materials") {
 		return ok({
