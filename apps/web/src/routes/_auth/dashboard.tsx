@@ -1,4 +1,3 @@
-import { useQuery } from "@tanstack/react-query";
 import {
 	createFileRoute,
 	redirect,
@@ -13,6 +12,8 @@ import { ReminderCards } from "@/components/dashboard/reminder-cards";
 import { RiskStudentsSection } from "@/components/dashboard/risk-students-section";
 import { StudentRiskDrawer } from "@/components/dashboard/student-risk-drawer";
 import { TodayScheduleSection } from "@/components/dashboard/today-schedule-section";
+import { useDashboardReminders } from "@/components/dashboard/use-dashboard-reminders";
+import { TodayPage } from "@/components/today/today-page";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { cn } from "@/lib/cn";
@@ -35,9 +36,8 @@ import { getAppQueryClient } from "@/lib/query-client";
 import { getApiBaseUrl } from "@/lib/repos/api-base-url";
 import { dashboardRemindersQueryOptions } from "@/lib/repos/dashboard-reminders";
 import { classesByStudent } from "@/lib/repos/enrollments";
-import { kernelQueryOptions } from "@/lib/repos/kernel";
 import { tuitionTotals } from "@/lib/tuition-from-kernel";
-import { todayISOVietnam } from "@/lib/week-grid";
+import { useTeacherUiMode } from "@/lib/use-teacher-ui-mode";
 
 export const Route = createFileRoute("/_auth/dashboard")({
 	loader: ({ preload }) => {
@@ -50,62 +50,18 @@ export const Route = createFileRoute("/_auth/dashboard")({
 });
 
 function DashboardRoute() {
+	return useTeacherUiMode() === "simple" ? <TodayPage /> : <ClassicDashboard />;
+}
+
+function ClassicDashboard() {
 	const { session } = useRouteContext({ from: "/_auth" });
 	const { data, classById } = useData();
-	const [now, setNow] = useState(() => new Date());
+	const { now, todayIso, reminders } = useDashboardReminders();
 	const [selectedStudentId, setSelectedStudentId] = useState<string | null>(
 		null,
 	);
 	const drawerTriggerRef = useRef<HTMLButtonElement | null>(null);
 	const riskHeadingRef = useRef<HTMLHeadingElement | null>(null);
-
-	useEffect(() => {
-		const tick = () => setNow(new Date());
-		const intervalId = window.setInterval(tick, 60_000);
-		const onVisibilityChange = () => {
-			if (!document.hidden) tick();
-		};
-		document.addEventListener("visibilitychange", onVisibilityChange);
-		return () => {
-			window.clearInterval(intervalId);
-			document.removeEventListener("visibilitychange", onVisibilityChange);
-		};
-	}, []);
-
-	// Bộ đếm thẻ nhắc việc đếm ở server với key ổn định `remindersBaseQueryKey`
-	// để route loader có thể prefetch song song (#960). Refetch lại khi snapshot
-	// `['kernel']` được làm mới (chỉ sau khi đã có snapshot đầu > 0 để tránh
-	// double-fetch ở lần mount đầu).
-	const baseUrl = getApiBaseUrl();
-	const { dataUpdatedAt: kernelUpdatedAt } = useQuery({
-		...kernelQueryOptions(baseUrl),
-		staleTime: Number.POSITIVE_INFINITY,
-		notifyOnChangeProps: ["dataUpdatedAt"],
-	});
-	const reminders = useQuery(dashboardRemindersQueryOptions(baseUrl));
-
-	// Qua nửa đêm giờ Việt Nam khi giữ tab mở → tự refetch bộ đếm ngày mới.
-	const todayIso = todayISOVietnam(now);
-	const prevTodayIsoRef = useRef(todayIso);
-	const prevKernelUpdatedAtRef = useRef(kernelUpdatedAt);
-	const refetchRemindersRef = useRef(reminders.refetch);
-	refetchRemindersRef.current = reminders.refetch;
-	useEffect(() => {
-		if (prevTodayIsoRef.current !== todayIso) {
-			prevTodayIsoRef.current = todayIso;
-			if (kernelUpdatedAt > 0) {
-				void refetchRemindersRef.current();
-			}
-		}
-	}, [todayIso, kernelUpdatedAt]);
-	useEffect(() => {
-		const prev = prevKernelUpdatedAtRef.current;
-		if (kernelUpdatedAt === prev) return;
-		prevKernelUpdatedAtRef.current = kernelUpdatedAt;
-		if (prev > 0) {
-			void refetchRemindersRef.current();
-		}
-	}, [kernelUpdatedAt]);
 
 	const risk = atRiskRows(
 		data.students,
