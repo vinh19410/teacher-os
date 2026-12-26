@@ -12,7 +12,10 @@ import { and, eq } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import type { z } from "zod";
 import type { Db, KernelCtx } from "../../app";
-import { newContentOwner } from "../../lib/access/content-ownership";
+import {
+	deletedContentOwnerCleanup,
+	newContentOwner,
+} from "../../lib/access/content-ownership";
 import { failureBody } from "../../lib/access/private-prompts";
 import {
 	createAssignmentTest,
@@ -125,6 +128,7 @@ export function testsRoutes(deps: { getDb(): Db }) {
 						eq(assignmentTest.orgId, ctx.orgId),
 					),
 				),
+			deletedContentOwnerCleanup(db, ctx.orgId, "test", testId),
 		]);
 		return c.json(
 			(!testId.startsWith("demo-test:")

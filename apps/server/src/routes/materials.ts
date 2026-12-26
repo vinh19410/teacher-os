@@ -63,6 +63,7 @@ import {
 	type ContentOwnerRow,
 	contentOwnerColumns,
 	contentOwnerInserts,
+	deletedContentOwnerCleanup,
 	newContentOwner,
 	toContentOwnership,
 } from "../lib/access/content-ownership";
@@ -1384,9 +1385,12 @@ export function materialRoutes(deps: MaterialRouteDeps) {
 		if (objectKey !== null && !store)
 			return materialError(c, 503, "MATERIALS_DISABLED");
 		try {
-			await db
-				.delete(material)
-				.where(and(eq(material.id, id), eq(material.orgId, ctx.orgId)));
+			await db.batch([
+				db
+					.delete(material)
+					.where(and(eq(material.id, id), eq(material.orgId, ctx.orgId))),
+				deletedContentOwnerCleanup(db, ctx.orgId, "material", id),
+			]);
 		} catch (error) {
 			// FK NO ACTION chặn khi buổi học, bài học giáo trình hoặc lớp học
 			// vừa gắn tài liệu giữa lúc kiểm và xoá.

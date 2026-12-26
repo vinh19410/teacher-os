@@ -83,6 +83,7 @@ import {
 import { isBankTestSql } from "../access/class-scope";
 import {
 	contentOwnerInserts,
+	deletedContentOwnerCleanup,
 	type NewContentOwner,
 } from "../access/content-ownership";
 import {
@@ -1589,13 +1590,16 @@ export async function deleteAssignmentPrompt(
 	promptId: string,
 	deps?: AssignmentPromptMediaDeps,
 ): Promise<AssignmentServiceResult<CreatedResponse>> {
-	const deleted = await db
-		.delete(assignmentPrompt)
-		.where(unreferencedDraftPromptFilter(orgId, promptId))
-		.returning({
-			id: assignmentPrompt.id,
-			audioKey: assignmentPrompt.audioKey,
-		});
+	const [deleted] = await db.batch([
+		db
+			.delete(assignmentPrompt)
+			.where(unreferencedDraftPromptFilter(orgId, promptId))
+			.returning({
+				id: assignmentPrompt.id,
+				audioKey: assignmentPrompt.audioKey,
+			}),
+		deletedContentOwnerCleanup(db, orgId, "prompt", promptId),
+	]);
 
 	if (deleted[0]) {
 		if (deleted[0].audioKey) {

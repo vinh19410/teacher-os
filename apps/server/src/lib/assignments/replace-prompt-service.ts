@@ -36,6 +36,7 @@ import {
 import type { BatchItem } from "drizzle-orm/batch";
 import type { Db } from "../../app";
 import { isBankTestSql } from "../access/class-scope";
+import { deletedContentOwnerCleanup } from "../access/content-ownership";
 import {
 	findPrivatePrompts,
 	hasPrivatePromptSql,
@@ -462,6 +463,7 @@ export async function replaceAssignmentPrompt(
 				id: assignmentPrompt.id,
 				audioKey: assignmentPrompt.audioKey,
 			}),
+		deletedContentOwnerCleanup(db, orgId, "prompt", promptId),
 	];
 
 	let results: unknown[];

@@ -1,5 +1,8 @@
 import type { ContentOwnership } from "@teacher-os/api/contracts";
+import { assignmentPrompt } from "@teacher-os/db/schema/assignment-prompt";
+import { assignmentTest } from "@teacher-os/db/schema/assignment-test";
 import { user } from "@teacher-os/db/schema/auth";
+import { material } from "@teacher-os/db/schema/material";
 import {
 	type PromptOwnerKind,
 	promptOwner,
@@ -123,4 +126,35 @@ export function contentOwnerInserts(
 			classId: owner.classId,
 		}),
 	];
+}
+
+const OWNED_TABLES = {
+	prompt: assignmentPrompt,
+	test: assignmentTest,
+	material,
+} as const;
+
+/**
+ * Câu xóa dòng sở hữu, đặt ngay sau câu xóa nội dung trong cùng `db.batch`.
+ * `prompt_owner` không có FK tới nội dung nên phải xóa ở đây. Câu xóa nội dung
+ * có thể không khớp dòng nào vì điều kiện của nó; khi nội dung còn thì dòng sở
+ * hữu phải còn, nếu không nội dung riêng sẽ thành nội dung chung.
+ */
+export function deletedContentOwnerCleanup(
+	db: Db,
+	orgId: string,
+	kind: PromptOwnerKind,
+	itemId: string,
+) {
+	const table = OWNED_TABLES[kind];
+	return db
+		.delete(promptOwner)
+		.where(
+			and(
+				eq(promptOwner.kind, kind),
+				eq(promptOwner.itemId, itemId),
+				eq(promptOwner.orgId, orgId),
+				sql`NOT EXISTS (SELECT 1 FROM ${table} WHERE ${table.id} = ${itemId})`,
+			),
+		);
 }

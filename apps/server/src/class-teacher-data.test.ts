@@ -978,6 +978,99 @@ describe("nội dung riêng và kho chung", () => {
 		]);
 	});
 
+	describe("xóa hẳn nội dung", () => {
+		const ownerIds = async () =>
+			(await h.db.select().from(schema.promptOwner)).map((row) => row.itemId);
+		const makeDraft = (id: string) =>
+			h.db
+				.update(schema.assignmentPrompt)
+				.set({ status: "draft" })
+				.where(eq(schema.assignmentPrompt.id, id));
+		const drop = (key: string, path: string) =>
+			h.call(key, path, { method: "DELETE" });
+
+		test("dòng sở hữu mất cùng đề, bộ đề và tài liệu", async () => {
+			await h.db.insert(schema.assignmentPrompt).values({
+				id: "prm-own-draft",
+				orgId: "org-1",
+				title: "Bản nháp",
+				task: "task2",
+				genre: "opinion",
+				skill: "writing",
+				part: "task2",
+				type: "opinion",
+				prompt: "Discuss.",
+				status: "draft",
+			});
+			await h.db.insert(schema.promptOwner).values({
+				kind: "prompt",
+				itemId: "prm-own-draft",
+				orgId: "org-1",
+				ownerUserId: "u-ct",
+			});
+			for (const [path, id] of [
+				["/api/assignments/prompts", "prm-own-draft"],
+				["/api/assignments/tests", "tst-own-a"],
+				["/api/materials", "mat-own-a"],
+			]) {
+				expect(await ownerIds(), id).toContain(id);
+				const res = await drop("ct", `${path}/${id}`);
+				expect(res.status, await res.clone().text()).toBe(200);
+				expect(await ownerIds(), id).not.toContain(id);
+			}
+			expect(await ownerIds()).toEqual(
+				expect.arrayContaining(["prm-own-b", "tst-own-b", "mat-own-b"]),
+			);
+		});
+
+		test("đề còn đang dùng thì giữ cả đề lẫn dòng sở hữu", async () => {
+			await seedLeftClassContent(h);
+			await makeDraft("prm-left-used");
+			const res = await drop("owner", "/api/assignments/prompts/prm-left-used");
+			expect(res.status).toBe(409);
+			expect(await ownerIds()).toContain("prm-left-used");
+		});
+
+		test("thay đề rồi xóa bản nháp cũng xóa dòng sở hữu", async () => {
+			await seedLeftClassContent(h);
+			await makeDraft("prm-left-used");
+			const res = await h.call(
+				"owner",
+				"/api/assignments/prompts/prm-left-used/replace",
+				{ body: { replacementId: "prm-a", confirmedInProgressCount: 0 } },
+			);
+			expect(res.status, await res.clone().text()).toBe(200);
+			expect(await res.json()).toMatchObject({ deleted: 1 });
+			expect(await ownerIds()).not.toContain("prm-left-used");
+		});
+
+		test("xóa nội dung kho chung không thêm lượt gọi DB", async () => {
+			await seedLeftClassContent(h);
+			await makeDraft("prm-left-class");
+			await h.db.delete(schema.promptOwner);
+			const batch = vi.spyOn(h.db, "batch");
+			const select = vi.spyOn(h.db, "select");
+			const remove = vi.spyOn(h.db, "delete");
+			// Số lượt đọc là của tư cách thành viên và các bước kiểm có sẵn.
+			for (const [path, selects] of [
+				["/api/assignments/prompts/prm-left-class", 1],
+				["/api/assignments/tests/tst-left-class", 2],
+				["/api/materials/mat-left-class", 5],
+			] as const) {
+				batch.mockClear();
+				select.mockClear();
+				remove.mockClear();
+				const res = await drop("teacher", path);
+				expect(res.status, await res.clone().text()).toBe(200);
+				expect(batch, path).toHaveBeenCalledTimes(1);
+				expect(remove, path).toHaveBeenCalledTimes(
+					batch.mock.calls[0]?.[0].length ?? 0,
+				);
+				expect(select, path).toHaveBeenCalledTimes(selects);
+			}
+		});
+	});
+
 	describe("POST /api/content-bank/share", () => {
 		const share = (key: string, kind: string, itemId: string) =>
 			h.call(key, "/api/content-bank/share", { body: { kind, itemId } });
