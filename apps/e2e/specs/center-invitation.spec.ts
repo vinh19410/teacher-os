@@ -449,7 +449,12 @@ test.describe("Trung tâm và lời mời nhân sự", () => {
 			.getByRole("button", { name: "Thu hồi" })
 			.click();
 		await expect(row).toContainText("Đã thu hồi");
+		// Token của link hết hạn đã bị xóa khỏi tab, nên phải mở lại link.
 		await page.reload();
+		await expect(
+			page.getByRole("heading", { name: "Mở lại link trong email lời mời" }),
+		).toBeVisible();
+		await page.goto(secondLink);
 		await expect(page.getByText("Lời mời này đã bị thu hồi.")).toBeVisible();
 		await checkViewports(page, "invitation-revoked");
 	});

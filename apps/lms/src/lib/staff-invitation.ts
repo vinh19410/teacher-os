@@ -32,6 +32,8 @@ export function captureStaffInvitationToken(): boolean {
 	if (!token) return false;
 	memoryToken = token;
 	try {
+		// Xóa trước: nếu không ghi được thì token cũ cũng không còn được dùng lại.
+		window.sessionStorage.removeItem(STORAGE_KEY);
 		window.sessionStorage.setItem(STORAGE_KEY, token);
 	} catch {
 		// Vẫn còn bản trong bộ nhớ cho tới khi rời trang.
@@ -47,7 +49,9 @@ export function readStaffInvitationToken(): string | null {
 	}
 }
 
-export function clearStaffInvitationToken(): void {
+/** Có `sent` thì chỉ xóa đúng token đó, không đụng tới link vừa được dán sau. */
+export function clearStaffInvitationToken(sent?: string): void {
+	if (sent !== undefined && readStaffInvitationToken() !== sent) return;
 	memoryToken = null;
 	try {
 		window.sessionStorage.removeItem(STORAGE_KEY);

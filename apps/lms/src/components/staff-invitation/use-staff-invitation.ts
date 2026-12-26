@@ -1,6 +1,7 @@
 import {
 	STAFF_INVITATION_ERROR_CODES,
 	type StaffInvitationAcceptResponse,
+	type StaffInvitationErrorCode,
 	type StaffInvitationLookupResponse,
 } from "@teacher-os/api/center-contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -26,6 +27,14 @@ export type StaffInvitationStage =
 const DEFAULT_RATE_LIMIT_SECONDS = 60;
 /** Quay lại tab liên tục không được làm cạn hạn mức gọi API. */
 const AUTO_RECHECK_GAP_MS = 5_000;
+
+/** Link không bao giờ dùng lại được, nên không giữ token của nó nữa. */
+const DEAD_LINK_CODES: ReadonlySet<StaffInvitationErrorCode | null> = new Set([
+	STAFF_INVITATION_ERROR_CODES.INVALID,
+	STAFF_INVITATION_ERROR_CODES.EXPIRED,
+	STAFF_INVITATION_ERROR_CODES.USED,
+	STAFF_INVITATION_ERROR_CODES.REVOKED,
+]);
 
 function toRequestError(error: unknown): StaffInvitationRequestError {
 	return error instanceof StaffInvitationRequestError
@@ -68,6 +77,7 @@ export function useStaffInvitation(refreshSession: () => Promise<unknown>) {
 				};
 			} catch (caught) {
 				const error = toRequestError(caught);
+				if (DEAD_LINK_CODES.has(error.code)) clearStaffInvitationToken(token);
 				noteRateLimit(error);
 				next = { kind: "failed", error };
 			}
@@ -132,7 +142,7 @@ export function useStaffInvitation(refreshSession: () => Promise<unknown>) {
 		setAcceptError(null);
 		try {
 			const result = await acceptStaffInvitation(token);
-			clearStaffInvitationToken();
+			clearStaffInvitationToken(token);
 			// Bỏ qua mọi lượt tra còn đang bay.
 			lastCheck.current = { id: lastCheck.current.id + 1, at: Date.now() };
 			setStage({ kind: "accepted", result });
@@ -140,7 +150,8 @@ export function useStaffInvitation(refreshSession: () => Promise<unknown>) {
 		} catch (caught) {
 			const error = toRequestError(caught);
 			noteRateLimit(error);
-			setAcceptError(error.message);
+			// Link khác vừa được dán vào thì lỗi này không phải của nó.
+			if (readStaffInvitationToken() === token) setAcceptError(error.message);
 			// Phiên hoặc lời mời có thể vừa đổi; mất mạng thì lời mời có thể đã được
 			// nhận xong. Cả hai trường hợp chỉ máy chủ mới biết.
 			if (error.code !== STAFF_INVITATION_ERROR_CODES.RATE_LIMITED) {

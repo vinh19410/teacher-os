@@ -66,6 +66,25 @@ describe("staff invitation token", () => {
 		expect(readStaffInvitationToken()).toBeNull();
 	});
 
+	it("uses the new token when the browser can no longer store it", () => {
+		window.history.replaceState(
+			null,
+			"",
+			`${STAFF_INVITATION_PATH}#token=old-token`,
+		);
+		captureStaffInvitationToken();
+		vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+			throw new Error("quota");
+		});
+		window.history.replaceState(
+			null,
+			"",
+			`${STAFF_INVITATION_PATH}#token=${TOKEN}`,
+		);
+		expect(captureStaffInvitationToken()).toBe(true);
+		expect(readStaffInvitationToken()).toBe(TOKEN);
+	});
+
 	it("still works when the browser refuses session storage", () => {
 		for (const method of ["getItem", "setItem", "removeItem"] as const) {
 			vi.spyOn(Storage.prototype, method).mockImplementation(() => {

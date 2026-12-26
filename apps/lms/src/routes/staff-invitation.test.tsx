@@ -445,4 +445,69 @@ describe("/staff-invitation", () => {
 		},
 	);
 
+	it.each([
+		[404, CODES.INVALID],
+		[410, CODES.EXPIRED],
+		[410, CODES.USED],
+		[410, CODES.REVOKED],
+	] as const)(
+		"forgets a token that is refused for good: %i %s",
+		async (status, code) => {
+			replies.lookup = [refused(status, code)];
+			openLink();
+			await screen.findByText(STAFF_INVITATION_ERROR_MESSAGES[code]);
+			expect(readStaffInvitationToken()).toBeNull();
+		},
+	);
+
+	it("shows why accept is refused for good and forgets the token", async () => {
+		signIn();
+		replies.lookup = [found("ready"), refused(410, CODES.REVOKED)];
+		replies.accept = [refused(410, CODES.REVOKED)];
+		openLink();
+		fireEvent.click(
+			await screen.findByRole("button", { name: "Nhận lời mời" }),
+		);
+		expect(
+			await screen.findByText(STAFF_INVITATION_ERROR_MESSAGES[CODES.REVOKED]),
+		).toBeTruthy();
+		await waitFor(() => expect(readStaffInvitationToken()).toBeNull());
+	});
+
+	it("keeps the token when the refusal can pass", async () => {
+		replies.lookup = [refused(409, CODES.CENTER_INACTIVE)];
+		openLink();
+		await screen.findByRole("button", { name: "Thử lại" });
+		expect(readStaffInvitationToken()).toBe(TOKEN);
+	});
+
+	it.each([
+		["accepted", accepted],
+		["refused for good", refused(410, CODES.REVOKED)],
+	] as const)(
+		"keeps a link pasted while the previous one is being %s",
+		async (_name, outcome) => {
+			signIn();
+			const answer = later();
+			replies.lookup = [found("ready")];
+			replies.accept = [answer.reply];
+			openLink();
+			fireEvent.click(
+				await screen.findByRole("button", { name: "Nhận lời mời" }),
+			);
+			window.location.hash = "#token=second-token";
+			await waitFor(() => expect(requestsTo("lookup")).toHaveLength(2));
+			answer.send(outcome);
+			await waitFor(() =>
+				expect(
+					screen.queryByRole("button", { name: "Đang nhận lời mời…" }),
+				).toBeNull(),
+			);
+			expect(readStaffInvitationToken()).toBe("second-token");
+			expect(
+				screen.queryByText(STAFF_INVITATION_ERROR_MESSAGES[CODES.REVOKED]),
+			).toBeNull();
+		},
+	);
+
 });
