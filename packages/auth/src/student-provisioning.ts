@@ -1,11 +1,12 @@
 import {
+	center,
 	membership,
 	organization,
 	student,
 	studentInvitation,
 	user,
 } from "@teacher-os/db/schema/index";
-import { and, asc, eq, inArray, notLike, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, notLike, sql } from "drizzle-orm";
 import type { BaseSQLiteDatabase } from "drizzle-orm/sqlite-core";
 
 export interface ProvisionStudentOptions {
@@ -40,10 +41,37 @@ async function acceptPendingInvitations(
 		);
 }
 
+/** Các trung tâm đang mời email này, lời mời mới nhất trước. */
+async function findInvitingOrganizationIds(
+	db: ProvisioningSqliteDb,
+	email: string,
+): Promise<string[]> {
+	const rows = await db
+		.select({ orgId: studentInvitation.orgId })
+		.from(studentInvitation)
+		.where(
+			and(
+				sql`lower(trim(${studentInvitation.email})) = ${email}`,
+				eq(studentInvitation.status, "pending"),
+			),
+		)
+		.orderBy(desc(studentInvitation.createdAt), desc(studentInvitation.id));
+	return rows.map((row) => row.orgId);
+}
+
 async function resolveTargetOrganization(
 	db: ProvisioningSqliteDb,
 	teacherEmails?: string[],
 ): Promise<{ id: string } | null> {
+	const [defaultIntake] = await db
+		.select({ id: center.orgId })
+		.from(center)
+		.where(and(eq(center.isDefaultIntake, true), eq(center.status, "active")))
+		.limit(1);
+	if (defaultIntake) {
+		return defaultIntake;
+	}
+
 	const normalizedTeacherEmails = (teacherEmails ?? [])
 		.map((e) => e.trim().toLowerCase())
 		.filter(Boolean);
@@ -96,8 +124,9 @@ async function resolveTargetOrganization(
 }
 
 /**
- * Provision a student record for a verified student user into the single active
- * organization, auto-accepting any pending invitations for that email.
+ * Provision a student record for a verified student user, auto-accepting any
+ * pending invitations for that email. The inviting organization wins, then the
+ * default intake center, then the organization of the configured teachers.
  * Fail-open: swallows errors & race collisions, logs, and never throws.
  */
 export async function provisionStudentForUser(
@@ -131,10 +160,19 @@ export async function provisionStudentForUser(
 			return;
 		}
 
-		const targetOrg = await resolveTargetOrganization(
+		// Người được mời không được rơi vào nơi nhận mặc định của trung tâm khác.
+		// Nhiều nơi cùng mời thì nơi nhận thường lệ thắng nếu nó cũng mời.
+		const invitingOrgIds = await findInvitingOrganizationIds(db, email);
+		const usualOrg = await resolveTargetOrganization(
 			db,
 			options?.teacherEmails,
 		);
+		const [newestInvitingOrgId] = invitingOrgIds;
+		const targetOrg =
+			newestInvitingOrgId === undefined ||
+			(usualOrg && invitingOrgIds.includes(usualOrg.id))
+				? usualOrg
+				: { id: newestInvitingOrgId };
 		if (!targetOrg) {
 			return;
 		}

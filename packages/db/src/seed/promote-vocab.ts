@@ -170,7 +170,11 @@ export interface VocabPromotePreimage {
 
 export interface ResolvedTargetOrg {
 	orgId: string;
-	resolvedVia: "explicit" | "teacher_emails" | "lead_org_fallback";
+	resolvedVia:
+		| "explicit"
+		| "default_intake"
+		| "teacher_emails"
+		| "lead_org_fallback";
 	sameAsLeadOrg: boolean;
 }
 
@@ -1183,11 +1187,12 @@ export function buildChunkedUpsertStatements<T>(options: {
  * Phân giải `organization.id` đích trên production theo đúng quy tắc của
  * `resolveLeadTargetOrg` (`apps/server/src/lib/resolve-lead-org.ts`):
  * 1. Nếu truyền tường minh `explicitTargetOrgId` -> dùng trực tiếp.
- * 2. Nếu có `teacherEmails` (`TEACHER_EMAILS`) và tồn tại thành viên thuộc
+ * 2. Trung tâm đang hoạt động được chọn làm nơi nhận mặc định, nếu có.
+ * 3. Nếu có `teacherEmails` (`TEACHER_EMAILS`) và tồn tại thành viên thuộc
  *    `FINANCE_ROLES` (`teacher`, `owner`, `admin`, bỏ qua `user.role` là
  *    `student`/`admin`) -> chọn org hoạt động của giáo viên theo thứ tự
  *    `teacherEmails`, rồi `membership.created_at ASC, membership.id ASC`.
- * 3. Fallback về `leadOrgId` (`LEAD_ORG_ID`) nếu chưa có membership khớp.
+ * 4. Fallback về `leadOrgId` (`LEAD_ORG_ID`) nếu chưa có membership khớp.
  */
 export async function resolveTargetTeacherOrgId(
 	prodRunner: VocabPromoteSqlRunner,
@@ -1204,6 +1209,19 @@ export async function resolveTargetTeacherOrgId(
 			orgId: explicit,
 			resolvedVia: "explicit",
 			sameAsLeadOrg: leadOrgId.length > 0 && explicit === leadOrgId,
+		};
+	}
+
+	const [defaultIntake] = await prodRunner.queryRows(
+		"SELECT org_id FROM center WHERE is_default_intake = 1 AND status = 'active' LIMIT 1",
+		[],
+	);
+	if (defaultIntake?.org_id) {
+		const orgId = String(defaultIntake.org_id);
+		return {
+			orgId,
+			resolvedVia: "default_intake",
+			sameAsLeadOrg: leadOrgId.length > 0 && orgId === leadOrgId,
 		};
 	}
 

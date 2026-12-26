@@ -46,6 +46,11 @@ const SCHEMA_SQL = [
 		role TEXT NOT NULL,
 		created_at INTEGER NOT NULL
 	)`,
+	`CREATE TABLE center (
+		org_id TEXT PRIMARY KEY NOT NULL REFERENCES organization(id),
+		status TEXT NOT NULL DEFAULT 'active',
+		is_default_intake INTEGER NOT NULL DEFAULT 0
+	)`,
 	`CREATE TABLE class (
 		id TEXT PRIMARY KEY NOT NULL,
 		org_id TEXT NOT NULL REFERENCES organization(id),
