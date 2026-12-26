@@ -185,7 +185,11 @@ export function canReadPromptSql(scope: ClassScope, promptId: SQLWrapper): SQL {
 	)`;
 }
 
-/** Đề đang giao cho lớp ngoài phạm vi, hoặc nằm trong bộ đề của lớp đó. */
+/**
+ * Đề đang giao cho lớp ngoài phạm vi, hoặc nằm trong bộ đề của lớp đó. Bộ đề không
+ * gắn lớp nào phải loại ra trước: với người chưa có lớp, `classIds` rỗng nên
+ * `NULL NOT IN` cho kết quả đúng.
+ */
 function promptUsedOutsideSql(scope: ClassScope, promptId: SQL): SQL {
 	return sql`(
 		EXISTS (
@@ -199,6 +203,7 @@ function promptUsedOutsideSql(scope: ClassScope, promptId: SQL): SQL {
 			JOIN ${promptOwner} oto ON oto.kind = 'test' AND oto.item_id = otp.test_id
 			WHERE otp.prompt_id = ${promptId}
 				AND oto.org_id = ${scope.orgId}
+				AND oto.class_id IS NOT NULL
 				AND oto.class_id NOT IN ${scope.classIds}
 		)
 	)`;
@@ -219,7 +224,10 @@ function testUsedOutsideSql(scope: ClassScope, testId: SQL): SQL {
 	)`;
 }
 
-/** Tài liệu đang gắn vào lớp, buổi học hoặc giáo trình của lớp ngoài phạm vi. */
+/**
+ * Tài liệu đang gắn vào lớp, buổi học hoặc giáo trình của lớp ngoài phạm vi. Giáo
+ * trình mẫu không gắn lớp nào nên không tính là của lớp khác.
+ */
 function materialUsedOutsideSql(scope: ClassScope, materialId: SQL): SQL {
 	return sql`(
 		EXISTS (
@@ -241,6 +249,7 @@ function materialUsedOutsideSql(scope: ClassScope, materialId: SQL): SQL {
 			JOIN ${syllabus} osy ON osy.id = omo.syllabus_id
 			WHERE osm.material_id = ${materialId}
 				AND osy.org_id = ${scope.orgId}
+				AND osy.class_id IS NOT NULL
 				AND osy.class_id NOT IN ${scope.classIds}
 		)
 	)`;

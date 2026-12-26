@@ -845,6 +845,71 @@ describe("nội dung riêng và kho chung", () => {
 		}
 	});
 
+	test("người chưa có lớp vẫn sửa được nội dung riêng không gắn lớp nào", async () => {
+		const orgId = "org-1";
+		await h.db
+			.update(schema.promptOwner)
+			.set({ ownerUserId: "u-ct-none" })
+			.where(eq(schema.promptOwner.ownerUserId, "u-ct"));
+		await h.db.insert(schema.assignmentTestPart).values({
+			id: "tsp-own-a",
+			testId: "tst-own-a",
+			promptId: "prm-own-a",
+			part: "task2",
+			position: 0,
+		});
+		// Giáo trình mẫu của trung tâm, không gắn lớp.
+		await h.db
+			.insert(schema.syllabus)
+			.values({ id: "syl-org", orgId, name: "Giáo trình mẫu" });
+		await h.db.insert(schema.syllabusModule).values({
+			id: "mod-org",
+			orgId,
+			syllabusId: "syl-org",
+			title: "Học phần 1",
+			position: 0,
+		});
+		await h.db.insert(schema.syllabusLesson).values({
+			id: "sll-org",
+			orgId,
+			moduleId: "mod-org",
+			title: "Bài 1",
+			position: 0,
+		});
+		await h.db.insert(schema.syllabusLessonMaterial).values({
+			orgId,
+			syllabusLessonId: "sll-org",
+			materialId: "mat-own-a",
+		});
+
+		const snap = await h.getJson<KernelSnapshot>("ct-none", "/api/kernel");
+		const { items } = await h.getJson<{ items: MaterialView[] }>(
+			"ct-none",
+			"/api/materials",
+		);
+		const own = [
+			...snap.assignmentPrompts,
+			...(snap.assignmentTests ?? []),
+			...items,
+		].filter((row) => row.id.endsWith("-own-a"));
+		expect(own.map((row) => [row.id, row.ownership?.canEdit])).toEqual([
+			["prm-own-a", true],
+			["tst-own-a", true],
+			["mat-own-a", true],
+		]);
+		for (const path of [
+			"/api/assignments/prompts/prm-own-a",
+			"/api/assignments/tests/tst-own-a",
+			"/api/materials/mat-own-a",
+		]) {
+			const res = await h.call("ct-none", path, {
+				method: "PATCH",
+				body: { title: "Tên mới" },
+			});
+			expect(res.status, `${path} ${await res.clone().text()}`).toBe(200);
+		}
+	});
+
 	test("đề kho chung được giao ở lớp khác không khóa bộ đề của mình", async () => {
 		await h.db.insert(schema.assignmentTestPart).values({
 			id: "tsp-own-a",
