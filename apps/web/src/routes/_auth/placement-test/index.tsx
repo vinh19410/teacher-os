@@ -72,6 +72,7 @@ import { Modal } from "@/components/ui/modal";
 import { PageHead } from "@/components/ui/page-head";
 import { Tabs } from "@/components/ui/tabs";
 import { isHttpError } from "@/lib/kernel-load-state";
+import { PORTAL } from "@/lib/portal";
 import { reauth } from "@/lib/reauth";
 import {
 	isPlacementHttpError,
@@ -720,11 +721,17 @@ function PlacementTestRoute() {
 				>
 					<AlertTriangle className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
 					<div>
-						<strong>Lưu ý cấu hình tổ chức:</strong> Tổ chức hiện tại không
-						trùng với <code className="font-mono text-xs">LEAD_ORG_ID</code> của
-						trang giới thiệu công khai. Đề phát hành ở tổ chức này sẽ chưa hiển
-						thị trên{" "}
-						<code className="font-mono text-xs">/kiem-tra-dau-vao/</code>.
+						{PORTAL === "center" ? (
+							"Trang kiểm tra đầu vào công khai đang dùng đề của trung tâm khác. Đề bạn phát hành ở đây chưa hiện trên trang đó."
+						) : (
+							<>
+								<strong>Lưu ý cấu hình tổ chức:</strong> Tổ chức hiện tại không
+								trùng với <code className="font-mono text-xs">LEAD_ORG_ID</code>{" "}
+								của trang giới thiệu công khai. Đề phát hành ở tổ chức này sẽ
+								chưa hiển thị trên{" "}
+								<code className="font-mono text-xs">/kiem-tra-dau-vao/</code>.
+							</>
+						)}
 					</div>
 				</div>
 			)}

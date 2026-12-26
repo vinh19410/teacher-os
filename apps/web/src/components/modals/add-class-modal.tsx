@@ -31,6 +31,7 @@ import {
 } from "@/lib/date-input";
 import { parseVndAmount } from "@/lib/format-currency";
 import { addMinutes } from "@/lib/format-schedule";
+import { PORTAL } from "@/lib/portal";
 import { kernelQueryKey } from "@/lib/repos/kernel";
 import { useClasses } from "@/lib/repos/use-classes";
 import { useTemplates } from "@/lib/repos/use-syllabus";
@@ -423,8 +424,9 @@ export function AddClassModal({
 						</Field>
 					) : (
 						<p className="self-center rounded-md bg-muted p-3 text-muted-foreground text-xs">
-							Lớp sẽ bắt đầu với 0 buổi — thêm buổi học thủ công ở tab "Buổi học
-							&amp; luyện tập" sau khi tạo lớp.
+							{PORTAL === "center"
+								? "Lớp bắt đầu với 0 buổi. Bạn thêm buổi học ở trang lớp sau khi tạo."
+								: 'Lớp sẽ bắt đầu với 0 buổi — thêm buổi học thủ công ở tab "Buổi học & luyện tập" sau khi tạo lớp.'}
 						</p>
 					)}
 					<Field label="Học phí / học viên (VND)" error={visibleErrors.fee}>

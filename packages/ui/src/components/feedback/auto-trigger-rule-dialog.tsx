@@ -15,6 +15,7 @@ import {
 	useCreateAdminFeedbackRulesBatchMutation,
 	useUpdateAdminFeedbackRuleMutation,
 } from "@teacher-os/ui/components/feedback/feedback-api";
+import { useFeedbackClient } from "@teacher-os/ui/components/feedback/feedback-client";
 import {
 	CLASS_TYPE_LABELS,
 	feedbackErrorMessage,
@@ -52,6 +53,7 @@ export function AutoTriggerRuleDialog({
 	const panelRef = useRef<HTMLDivElement>(null);
 	const isEditMode = editingRule !== null;
 	const multiOrg = orgs.length > 1;
+	const isCenter = useFeedbackClient().scope === "center";
 	const orgLockedByForm = form.orgId !== null;
 
 	const [triggerType, setTriggerType] =
@@ -697,8 +699,9 @@ export function AutoTriggerRuleDialog({
 											</p>
 										)}
 										<p className="text-muted-foreground text-xs">
-											Hệ thống đối chiếu theo số buổi học thực tế đã diễn ra của
-											lớp (forward-only từ thời điểm bật quy tắc).
+											{isCenter
+												? "Tính theo số buổi lớp đã học thật. Chỉ áp dụng cho buổi học xong sau khi bật quy tắc."
+												: "Hệ thống đối chiếu theo số buổi học thực tế đã diễn ra của lớp (forward-only từ thời điểm bật quy tắc)."}
 										</p>
 									</div>
 								)}
@@ -730,10 +733,16 @@ export function AutoTriggerRuleDialog({
 									</span>
 									<span className="block text-muted-foreground text-xs leading-relaxed">
 										Kích hoạt khi lớp hoàn thành buổi cuối cùng của lộ trình.
-										Lưu ý: lớp xếp lịch tự động (<strong>auto</strong>) tính
-										theo tổng số buổi của lớp/gói học; lớp thủ công (
-										<strong>manual</strong>) chỉ tự động bắn khi học viên có gói
-										buổi cố định (không bắn nếu không có tổng buổi).
+										{isCenter ? (
+											"Lớp tự thêm buổi bằng tay thì chỉ gửi cho học viên có gói với số buổi cố định."
+										) : (
+											<>
+												Lưu ý: lớp xếp lịch tự động (<strong>auto</strong>) tính
+												theo tổng số buổi của lớp/gói học; lớp thủ công (
+												<strong>manual</strong>) chỉ tự động bắn khi học viên có
+												gói buổi cố định (không bắn nếu không có tổng buổi).
+											</>
+										)}
 									</span>
 								</span>
 							</label>
