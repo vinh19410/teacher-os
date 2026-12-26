@@ -25,6 +25,7 @@ import {
 	teacherNavForViewer,
 } from "./sidebar";
 import { TopbarActions } from "./topbar";
+import { UiModeChangedNotice } from "./ui-mode-changed-notice";
 import { VersionBadge } from "./version-badge";
 
 /**
@@ -258,6 +259,7 @@ function AppShellFrame({
 			dismissOnKeyChange={pathname}
 		>
 			<WrongRoleNotice storageKey={WRONG_ROLE_NOTICE_STORAGE_KEY} />
+			<UiModeChangedNotice />
 			<Outlet />
 		</Shell>
 	);

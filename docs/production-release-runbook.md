@@ -359,6 +359,21 @@ printf "APP_DOMAIN (bare domain, not echoed): " && read -rs APP_DOMAIN && echo
 env "APP_DOMAIN=$APP_DOMAIN" pnpm alchemy deploy --stage prod
 ```
 
+`/readyz` accepts a database that a newer build already extended (extra tables
+or extra columns), and still answers 503 when any table this build needs is
+missing or short of a column. Builds released before that change compare an
+exact column total, so they answer 503 after any later `ADD COLUMN`: do not
+redeploy past the tag `rollback-floor-readyz`.
+
+Prefer `git revert` of the one bad release over redeploying an old commit:
+redeploying also removes every unrelated feature shipped after that commit.
+
+**Teacher interface (`/admin/teacher-ui`).** The simple interface is switched
+per account in the database, so going back needs no deploy: switch the teacher
+to "Đầy đủ", or use "Tắt giao diện gọn cho tất cả", then have them reload. An
+open page keeps its interface until it is reloaded. The switch never changes
+permissions or data.
+
 If a migration must be undone, that is a **restore**, not a rollback: stop,
 rehearse the restore path on staging first (Phase 2 drill), and only the
 restore authority below may execute it against production.

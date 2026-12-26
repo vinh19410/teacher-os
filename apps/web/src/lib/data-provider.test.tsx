@@ -13,6 +13,7 @@ import {
 import { remindersBaseQueryKey } from "@/lib/repos/dashboard-reminders";
 import { sessionMaterialsQueryKey } from "@/lib/repos/materials";
 import { classStudyPacksQueryKey } from "@/lib/repos/study-pack";
+import { useTeacherUiMode } from "@/lib/use-teacher-ui-mode";
 import {
 	classRow,
 	renderWithKernel,
@@ -677,5 +678,64 @@ describe("DataProvider writes", () => {
 			expect(materialsLoads).toBe(3);
 			expect(studyPackLoads).toBe(3);
 		});
+	});
+});
+
+describe("DataProvider teacher UI mode", () => {
+	const withMode = (uiMode?: "classic" | "simple") =>
+		snapshotFixture({
+			viewer: {
+				role: "teacher",
+				canAccessFinance: true,
+				...(uiMode ? { uiMode } : {}),
+			},
+		});
+
+	function ModeProbe() {
+		const { refresh, uiModeChanged } = useData();
+		const mode = useTeacherUiMode();
+		return (
+			<div>
+				<p data-testid="mode">{mode}</p>
+				<p data-testid="changed">{String(uiModeChanged)}</p>
+				{/* `key` remounts the field if the mode ever flips mid-session. */}
+				<textarea key={mode} aria-label="notes" />
+				<button type="button" onClick={() => void refresh()}>
+					refresh
+				</button>
+			</div>
+		);
+	}
+
+	it("falls back to classic when an older server omits the field", async () => {
+		startKernelServer(snapshotFixture());
+		renderWithKernel(<ModeProbe />);
+		expect((await screen.findByTestId("mode")).textContent).toBe("classic");
+		expect(screen.getByTestId("changed").textContent).toBe("false");
+	});
+
+	it("keeps the mode of this page load, so text being typed survives a toggle", async () => {
+		const server = startKernelServer(withMode("classic"));
+		const first = renderWithKernel(<ModeProbe />);
+		const notes = (await screen.findByLabelText(
+			"notes",
+		)) as HTMLTextAreaElement;
+		fireEvent.change(notes, { target: { value: "đang gõ dở" } });
+
+		server.snapshot = withMode("simple");
+		fireEvent.click(screen.getByRole("button", { name: "refresh" }));
+		await waitFor(() =>
+			expect(screen.getByTestId("changed").textContent).toBe("true"),
+		);
+		expect(screen.getByTestId("mode").textContent).toBe("classic");
+		expect((screen.getByLabelText("notes") as HTMLTextAreaElement).value).toBe(
+			"đang gõ dở",
+		);
+
+		// The next page load picks the new mode up.
+		first.unmount();
+		renderWithKernel(<ModeProbe />);
+		expect((await screen.findByTestId("mode")).textContent).toBe("simple");
+		expect(screen.getByTestId("changed").textContent).toBe("false");
 	});
 });

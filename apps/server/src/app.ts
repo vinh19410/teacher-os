@@ -45,6 +45,7 @@ import type { ZoomClient, ZoomConfig } from "./lib/zoom/zoom-client";
 import { redactResetToken } from "./log-redaction";
 import { adminFeedbackRoutes } from "./routes/admin-feedback";
 import { adminLibraryRoutes } from "./routes/admin-library";
+import { adminTeacherUiRoutes } from "./routes/admin-teacher-ui";
 import { adminZoomRoutes } from "./routes/admin-zoom";
 import { creditRoutes } from "./routes/credits";
 import { examImportRoutes } from "./routes/exam-imports";
@@ -1104,6 +1105,16 @@ export function buildApp(deps: AppDeps) {
 	app.route(
 		"/api/admin/feedback",
 		adminFeedbackRoutes({
+			getDb: deps.getDb,
+			getSessionUser: wrappedGetSessionUser,
+			adminEmails: deps.adminEmails ?? [],
+			adminOrigins: deps.adminOrigins ?? [],
+			now: deps.now,
+		}),
+	);
+	app.route(
+		"/api/admin/teacher-ui",
+		adminTeacherUiRoutes({
 			getDb: deps.getDb,
 			getSessionUser: wrappedGetSessionUser,
 			adminEmails: deps.adminEmails ?? [],
