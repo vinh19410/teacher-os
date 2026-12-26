@@ -1,6 +1,12 @@
 import { Link } from "@tanstack/react-router";
 import { LogOut } from "lucide-react";
-import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import {
+	type FocusEvent,
+	type KeyboardEvent,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import { cn } from "@/lib/cn";
 import { TEACHER_ACCOUNT_ITEMS } from "./teacher-nav-simple";
 
@@ -11,13 +17,17 @@ import { TEACHER_ACCOUNT_ITEMS } from "./teacher-nav-simple";
 export function AccountMenu({
 	collapsed,
 	onNavigate,
+	onTabOut,
 	onSignOut,
 }: {
 	collapsed: boolean;
 	onNavigate: () => void;
+	/** Phím Tab vừa đưa focus ra khỏi menu. */
+	onTabOut: () => void;
 	onSignOut: () => void;
 }) {
 	const menuRef = useRef<HTMLDivElement>(null);
+	const tabPressedRef = useRef(false);
 	const [signingOut, setSigningOut] = useState(false);
 
 	const menuItems = () =>
@@ -31,6 +41,7 @@ export function AccountMenu({
 	}, []);
 
 	function onKeyDown(event: KeyboardEvent) {
+		tabPressedRef.current = event.key === "Tab";
 		const items = menuItems();
 		const index = items.indexOf(document.activeElement as HTMLElement);
 		const nextIndex: Record<string, number> = {
@@ -43,6 +54,14 @@ export function AccountMenu({
 		if (next === undefined) return;
 		event.preventDefault();
 		items[next]?.focus();
+	}
+
+	// Chỉ xét Tab: bấm chuột vào trigger cũng làm menu mất focus, đóng ở đây thì
+	// cú click ngay sau đó lại mở menu ra.
+	function onBlur(event: FocusEvent) {
+		const leaving = !menuRef.current?.contains(event.relatedTarget);
+		if (tabPressedRef.current && leaving) onTabOut();
+		tabPressedRef.current = false;
 	}
 
 	const itemCls = cn(
@@ -58,6 +77,7 @@ export function AccountMenu({
 			tabIndex={-1}
 			aria-label="Menu tài khoản"
 			onKeyDown={onKeyDown}
+			onBlur={onBlur}
 			className="grid gap-1 rounded-md border bg-popover p-1 text-popover-foreground shadow-md"
 		>
 			{TEACHER_ACCOUNT_ITEMS.map(({ key, label, icon: Icon, href }) => (

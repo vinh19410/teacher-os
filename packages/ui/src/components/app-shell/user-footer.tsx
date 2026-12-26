@@ -16,8 +16,11 @@ export type ShellUser = {
 	/**
 	 * Nội dung menu popover mở khi bấm footer (student: Đăng xuất). Dạng hàm nhận
 	 * `close` cho menu có link điều hướng — chuyển trang không tự đóng popover.
+	 * `dismiss` cũng đóng nhưng để yên focus, cho lúc focus đã chủ động rời menu.
 	 */
-	menu?: ReactNode | ((ctx: { close: () => void }) => ReactNode);
+	menu?:
+		| ReactNode
+		| ((ctx: { close: () => void; dismiss: () => void }) => ReactNode);
 	/** Node hiển thị cạnh tên (web: badge plan). */
 	badge?: ReactNode;
 	/** Node cuối hàng footer (web: nút đăng xuất). */
@@ -86,8 +89,9 @@ export function UserFooter({
 		};
 	}, [open]);
 
+	const dismissMenu = () => setOpen(false);
 	const closeMenu = () => {
-		setOpen(false);
+		dismissMenu();
 		triggerRef.current?.focus();
 	};
 
@@ -149,7 +153,7 @@ export function UserFooter({
 					)}
 				>
 					{typeof user.menu === "function"
-						? user.menu({ close: closeMenu })
+						? user.menu({ close: closeMenu, dismiss: dismissMenu })
 						: user.menu}
 				</div>
 			)}

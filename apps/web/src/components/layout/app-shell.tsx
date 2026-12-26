@@ -246,10 +246,11 @@ function AppShellFrame({
 		? {
 				...user,
 				label: "Tài khoản",
-				menu: ({ close }) => (
+				menu: ({ close, dismiss }) => (
 					<AccountMenu
 						collapsed={collapsed}
 						onNavigate={close}
+						onTabOut={dismiss}
 						onSignOut={onSignOut}
 					/>
 				),

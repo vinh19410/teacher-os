@@ -171,8 +171,9 @@ export function AppShell({
 								? typeof userMenu === "function"
 									? {
 											...user,
-											menu: ({ close }) =>
+											menu: ({ close, dismiss }) =>
 												userMenu({
+													dismiss,
 													close: () => {
 														close();
 														closeDrawer();

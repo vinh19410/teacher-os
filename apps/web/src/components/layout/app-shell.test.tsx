@@ -670,6 +670,28 @@ describe("Web AppShell — giao diện gọn", () => {
 		expect(document.activeElement).toBe(trigger);
 	});
 
+	it("closes the account menu when Tab leaves it, without pulling focus back", async () => {
+		renderWebShell("/_auth/dashboard", "/dashboard", TEACHER);
+		const trigger = await screen.findByRole("button", { name: "Tài khoản" });
+		const outside = screen.getByRole("link", { name: "Lịch dạy" });
+		fireEvent.click(trigger);
+		const [first, second] = screen.getAllByRole("menuitem");
+
+		fireEvent.keyDown(first as HTMLElement, { key: "Tab" });
+		act(() => second?.focus());
+		expect(screen.getByRole("menu")).toBeTruthy();
+
+		// Focus rời menu vì bấm chuột thì để cú click của trigger tự đóng.
+		act(() => trigger.focus());
+		expect(screen.getByRole("menu")).toBeTruthy();
+
+		act(() => second?.focus());
+		fireEvent.keyDown(second as HTMLElement, { key: "Tab" });
+		act(() => outside.focus());
+		expect(screen.queryByRole("menu")).toBeNull();
+		expect(document.activeElement).toBe(outside);
+	});
+
 	it("closes both the account menu and the mobile drawer after choosing a link", async () => {
 		renderWebShell("/_auth/dashboard", "/dashboard", TEACHER);
 		const menuButton = await screen.findByRole("button", {
