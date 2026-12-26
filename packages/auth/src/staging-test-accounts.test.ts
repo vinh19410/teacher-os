@@ -26,6 +26,35 @@ it("creates, re-keys and disables only the fixed rehearsal accounts", async () =
 	await client.execute(
 		"INSERT INTO account (id, account_id, provider_id, user_id, password, created_at, updated_at) VALUES ('acc', 'real', 'credential', 'real', 'keep', 1, 1)",
 	);
+	await client.execute(
+		"INSERT INTO organization (id, name) VALUES ('org', 'Org')",
+	);
+	const signIn = async (userId: string) => {
+		await client.execute({
+			sql: "INSERT INTO session (id, token, user_id, expires_at, created_at, updated_at) VALUES (?, ?, ?, 9999999999999, 1, 1)",
+			args: [`s-${userId}`, `t-${userId}`, userId],
+		});
+		await client.execute({
+			sql: "INSERT INTO mcp_token (id, org_id, user_id, name, token_prefix, token_hash) VALUES (?, 'org', ?, 'token', 'p', ?)",
+			args: [`mcp-${userId}`, userId, `h-${userId}`],
+		});
+	};
+	/** Users that can still get in through a session or an MCP token. */
+	const stillInside = async () => {
+		const { rows } = await client.execute(
+			"SELECT user_id FROM session UNION SELECT user_id FROM mcp_token WHERE revoked_at IS NULL",
+		);
+		return rows.map((row) => row.user_id);
+	};
+	await signIn("real");
+	// Someone registered a rehearsal email before the first run.
+	await client.execute(
+		"INSERT INTO user (id, name, email, email_verified, role, created_at, updated_at) VALUES ('squatter', 'Squatter', 'rehearsal-owner-a@smoke.teacheros.internal', 0, 'student', 1, 1)",
+	);
+	await client.execute(
+		"INSERT INTO account (id, account_id, provider_id, user_id, created_at, updated_at) VALUES ('sq', 'sq', 'google', 'squatter', 1, 1)",
+	);
+	await signIn("squatter");
 	const runner = createLibsqlAdminProvisionRunner(client);
 	const total = STAGING_TEST_ACCOUNTS.length;
 
@@ -35,7 +64,14 @@ it("creates, re-keys and disables only the fixed rehearsal accounts", async () =
 
 	expect(
 		await runStagingTestAccounts(runner, "apply", { password: PASSWORD }),
-	).toEqual({ created: total, updated: 0, disabled: 0 });
+	).toEqual({ created: total - 1, updated: 1, disabled: 0 });
+	expect(await stillInside()).toEqual(["real"]);
+	const taken = await client.execute(
+		"SELECT a.provider_id, u.email_verified FROM account a JOIN user u ON u.id = a.user_id WHERE u.id = 'squatter'",
+	);
+	expect(taken.rows.map((r) => [r.provider_id, r.email_verified])).toEqual([
+		["credential", 1],
+	]);
 	const admin = await client.execute(
 		"SELECT u.role, a.password FROM user u JOIN account a ON a.user_id = u.id WHERE u.email = 'rehearsal-admin@smoke.teacheros.internal'",
 	);
@@ -59,6 +95,8 @@ it("creates, re-keys and disables only the fixed rehearsal accounts", async () =
 	);
 	expect(owner.rows[0]?.role).toBe("teacher");
 
+	await client.execute("DELETE FROM mcp_token WHERE user_id = 'squatter'");
+	await signIn("squatter");
 	expect(await runStagingTestAccounts(runner, "disable")).toEqual({
 		created: 0,
 		updated: 0,
@@ -68,6 +106,14 @@ it("creates, re-keys and disables only the fixed rehearsal accounts", async () =
 	expect(left.rows.map((r) => [r.user_id, r.password])).toEqual([
 		["real", "keep"],
 	]);
+	expect(await stillInside()).toEqual(["real"]);
+
+	await client.execute(
+		"UPDATE user SET role = 'student' WHERE email = 'rehearsal-admin@smoke.teacheros.internal'",
+	);
+	await expect(
+		runStagingTestAccounts(runner, "apply", { password: PASSWORD }),
+	).rejects.toThrow(/without the admin role/);
 	client.close();
 });
 

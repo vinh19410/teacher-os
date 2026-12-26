@@ -56,7 +56,10 @@ describe("Teacher UI mode toggle (/api/admin/teacher-ui)", () => {
 				role: s.role ?? "student",
 			})),
 		);
-		await db.insert(schema.organization).values({ id: "org", name: "Org" });
+		await db.insert(schema.organization).values([
+			{ id: "org", name: "Org" },
+			{ id: "org-later", name: "Org later" },
+		]);
 		await db.insert(schema.membership).values([
 			{ id: "m-a", orgId: "org", userId: "teacher-a", role: "teacher" },
 			{ id: "m-b", orgId: "org", userId: "teacher-b", role: "teacher" },
@@ -65,6 +68,15 @@ describe("Teacher UI mode toggle (/api/admin/teacher-ui)", () => {
 				orgId: "org",
 				userId: "class-teacher",
 				role: "class_teacher",
+				createdAt: new Date(1_000),
+			},
+			// Trung tâm vào sau không quyết định vai trò.
+			{
+				id: "m-c-later",
+				orgId: "org-later",
+				userId: "class-teacher",
+				role: "teacher",
+				createdAt: new Date(2_000),
 			},
 		]);
 		app = buildApp({
@@ -139,6 +151,7 @@ describe("Teacher UI mode toggle (/api/admin/teacher-ui)", () => {
 	it("keeps class teachers on the simple UI whatever the toggle says", async () => {
 		expect((await viewerOf("class-teacher"))?.uiMode).toBe("simple");
 		expect((await setMode("class-teacher", "classic")).status).toBe(409);
+		expect(await db.select().from(schema.teacherUiMode)).toEqual([]);
 		expect((await viewerOf("class-teacher"))?.uiMode).toBe("simple");
 	});
 

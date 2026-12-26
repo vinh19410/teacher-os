@@ -14,7 +14,7 @@ Quy ước khi cập nhật:
 ## 2026-12-26
 
 ### Added
-- **Chọn giao diện cho từng giáo viên (`apps/admin`, `apps/server`, `apps/web`, `packages/db`, `packages/api`):** quản trị viên bật hoặc tắt giao diện gọn cho từng tài khoản, hoặc tắt cho tất cả, không cần phát hành lại. Thay đổi áp dụng ở lần tải trang kế tiếp; trang đang mở giữ nguyên giao diện cùng nội dung đang gõ, và nhắc tải lại sau lần đồng bộ dữ liệu kế tiếp. (#1362)
+- **Chọn giao diện cho từng giáo viên (`apps/admin`, `apps/server`, `apps/web`, `packages/db`, `packages/api`):** quản trị viên bật hoặc tắt giao diện gọn cho từng tài khoản, hoặc tắt cho tất cả, không cần phát hành lại. Thay đổi áp dụng ở lần tải trang kế tiếp; trang đang mở giữ nguyên giao diện cùng nội dung đang gõ, và nhắc tải lại sau lần đồng bộ dữ liệu kế tiếp. Bản này mới có công tắc; giao diện gọn sẽ có ở bản sau. (#1362)
 
 ### CI/Infra
 - **Kiểm tra sẵn sàng chấp nhận cơ sở dữ liệu mới hơn bản đang chạy (`apps/server`):** `/readyz` so số cột theo từng bảng thay vì so tổng, nên deploy lại một bản cũ không còn báo lỗi chỉ vì bản mới đã thêm cột; thiếu bảng, index hoặc cột vẫn báo 503. (#1362)

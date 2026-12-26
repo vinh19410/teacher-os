@@ -56,15 +56,29 @@ test.describe("Công tắc giao diện giáo viên (/admin/teacher-ui)", () => {
 			"true",
 		);
 		expect(await uiMode()).toBe("simple");
+		await expect(row.getByRole("button", { name: "Đầy đủ" })).toBeEnabled();
 
 		for (const viewport of VIEWPORTS) {
 			await page.setViewportSize(viewport);
 			await expectNoHorizontalOverflow(page, `teacher-ui ${viewport.name}`);
 			if (CAPTURE_POT) {
 				mkdirSync(REPORT_DIR, { recursive: true });
-				await page.screenshot({
-					path: resolve(REPORT_DIR, `1362-teacher-ui-${viewport.name}.png`),
-				});
+				for (const dark of [false, true]) {
+					await page.evaluate(
+						(on) => document.documentElement.classList.toggle("dark", on),
+						dark,
+					);
+					await page.screenshot({
+						animations: "disabled",
+						path: resolve(
+							REPORT_DIR,
+							`1362-teacher-ui-${viewport.name}${dark ? "-dark" : ""}.png`,
+						),
+					});
+				}
+				await page.evaluate(() =>
+					document.documentElement.classList.remove("dark"),
+				);
 			}
 		}
 

@@ -74,21 +74,42 @@ export async function runStagingTestAccounts(
 	for (const account of STAGING_TEST_ACCOUNTS) {
 		const email = `${account.slug}@${TEST_ACCOUNT_DOMAIN}`;
 		const [existing] = await runner.queryRows(
-			"SELECT id FROM user WHERE email = ?",
+			"SELECT id, role FROM user WHERE email = ?",
 			[email],
 		);
+		if (
+			mode === "apply" &&
+			existing &&
+			account.role === "admin" &&
+			existing.role !== "admin"
+		) {
+			throw new Error(`${account.slug} exists without the admin role.`);
+		}
 		const userId = existing ? String(existing.id) : randomUUID();
-		const statements: AdminProvisionSqlStatement[] = [];
+		// Danh sách email này công khai, nên người khác có thể đã đăng ký trước.
+		// Cả hai chế độ đều thu hồi mọi đường vào cũ. Xóa cách đăng nhập trước
+		// phiên: các câu lệnh D1 chạy rời nhau, làm ngược lại thì một lần đăng
+		// nhập chen giữa sẽ để sót phiên mới.
+		const statements: AdminProvisionSqlStatement[] = existing
+			? [
+					{ sql: "DELETE FROM account WHERE user_id = ?", args: [userId] },
+					{ sql: "DELETE FROM session WHERE user_id = ?", args: [userId] },
+					{
+						sql: "UPDATE mcp_token SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
+						args: [nowMs, userId],
+					},
+				]
+			: [];
 
 		if (mode === "disable") {
 			if (!existing) continue;
-			statements.push(
-				{ sql: "DELETE FROM session WHERE user_id = ?", args: [userId] },
-				{ sql: "DELETE FROM account WHERE user_id = ?", args: [userId] },
-			);
 			result.disabled += 1;
 		} else {
 			if (existing) {
+				statements.push({
+					sql: "UPDATE user SET email_verified = 1, updated_at = ? WHERE id = ?",
+					args: [nowMs, userId],
+				});
 				result.updated += 1;
 			} else {
 				statements.push({
@@ -97,23 +118,17 @@ export async function runStagingTestAccounts(
 				});
 				result.created += 1;
 			}
-			statements.push(
-				{
-					sql: "DELETE FROM account WHERE user_id = ? AND provider_id = 'credential'",
-					args: [userId],
-				},
-				{
-					sql: "INSERT INTO account (id, account_id, provider_id, user_id, password, created_at, updated_at) VALUES (?, ?, 'credential', ?, ?, ?, ?)",
-					args: [
-						randomUUID(),
-						userId,
-						userId,
-						await hash(password),
-						nowMs,
-						nowMs,
-					],
-				},
-			);
+			statements.push({
+				sql: "INSERT INTO account (id, account_id, provider_id, user_id, password, created_at, updated_at) VALUES (?, ?, 'credential', ?, ?, ?, ?)",
+				args: [
+					randomUUID(),
+					userId,
+					userId,
+					await hash(password),
+					nowMs,
+					nowMs,
+				],
+			});
 		}
 		await runner.run(statements);
 	}

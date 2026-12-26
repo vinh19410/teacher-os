@@ -971,6 +971,12 @@ ngoài kernel tree.
 3. Chạy workflow thủ công **Provision Admin Account** (`.github/workflows/provision-admin.yml`) theo thứ tự `audit` → `dry-run` → `apply` (với production bắt buộc `confirm_prod=prod`; bước `apply` băm scrypt bằng `better-auth/crypto`, gắn `role='admin'`, `email_verified=1`, thu hồi toàn bộ phiên cũ và verify lại bản ghi).
 4. Xóa ngay secret tạm thời (`gh secret delete ADMIN_BOOTSTRAP_PASSWORD --env <staging|production>`) và kiểm tra đăng nhập bằng Email/Mật khẩu tại `https://lms.<domain>/login`.
 
+**Tài khoản thử nhiều vai trò (chỉ staging):** workflow `.github/workflows/staging-test-accounts.yml` tạo hoặc khóa danh sách email cố định trong `packages/auth/scripts/staging-test-accounts.ts`.
+
+1. Thêm email quản trị và giáo viên thử vào cuối `ADMIN_EMAILS` / `TEACHER_EMAILS` của Environment `staging`, đặt secret `STAGING_TEST_ACCOUNT_PASSWORD` (ít nhất 24 ký tự ngẫu nhiên), rồi deploy lại staging để Worker nhận danh sách mới.
+2. Chạy `gh workflow run staging-test-accounts.yml --ref develop -f mode=apply`. File phải có trên `main` thì GitHub mới cho chạy; Environment `staging` chỉ nhận ref `develop` và `staging`.
+3. Khi xong: chạy `-f mode=disable`, xóa secret, gỡ email thử khỏi hai biến rồi deploy lại staging.
+
 ### Single-org allowlist giáo viên (`TEACHER_EMAILS`, #513)
 
 1. **Hard Gate kiểm tra trước khi deploy production (#513, #524):** chạy truy vấn đọc `SELECT id, email, email_verified, created_at FROM user WHERE role = 'teacher';` trên D1 production để đối chiếu chính xác địa chỉ email và trạng thái xác thực của chủ app. **Bắt buộc tài khoản đưa vào `TEACHER_EMAILS` phải đã tồn tại (`role = 'teacher'`) VÀ có `email_verified = 1`** trước khi deploy (vì `bootstrapMiddleware` đòi `session.emailVerified === true` và trả 403 `ACCOUNT_TEACHER_EMAIL_UNVERIFIED` nếu chưa xác thực nhằm chống đăng ký chiếm chỗ). Nếu tài khoản chủ app trên D1 đang có `email_verified = 0`, chủ app phải xác thực qua email (hoặc nếu cập nhật `UPDATE user SET email_verified = 1` thủ công trên D1 thì bắt buộc chạy kèm `DELETE FROM session WHERE user_id = '<id>';` để thu hồi mọi session cũ trước khi mở gate).

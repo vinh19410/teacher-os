@@ -12,12 +12,12 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "apply: tạo tài khoản và đặt lại mật khẩu; disable: xóa phiên và mật khẩu"
+        description: "apply: tạo tài khoản, đặt lại mật khẩu, đăng xuất phiên cũ; disable: thu hồi mật khẩu, phiên và token MCP (hiệu lực đầy đủ sau tối đa 5 phút)"
         type: choice
         options:
-          - apply
           - disable
-        default: apply
+          - apply
+        default: disable
         required: true
 
 concurrency:

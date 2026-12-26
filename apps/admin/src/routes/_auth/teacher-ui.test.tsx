@@ -131,3 +131,16 @@ it("locks the choice for class teachers", async () => {
 	expect(buttonNamed(container, "Đầy đủ").disabled).toBe(true);
 	expect(container.textContent).toContain("luôn dùng giao diện gọn");
 });
+
+it("can still turn everyone off when the list fails to load", async () => {
+	vi.mocked(globalThis.fetch).mockRejectedValueOnce(new Error("offline"));
+	renderRoute();
+	await act(async () =>
+		buttonNamed(container, "Tắt giao diện gọn cho tất cả").click(),
+	);
+	await vi.waitFor(() =>
+		expect(writes.map((w) => w.url.split("/api/")[1])).toEqual([
+			"admin/teacher-ui/disable-all",
+		]),
+	);
+});

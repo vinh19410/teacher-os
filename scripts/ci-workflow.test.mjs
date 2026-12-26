@@ -2248,8 +2248,16 @@ test("staging-test-accounts.yml is manual, staging-only, and takes its password 
 		),
 	);
 	assertReadOnlyWorkflowPermissions(code, "staging-test-accounts.yml");
-	assert.match(code, /^on:\n {2}workflow_dispatch:/m);
-	assert.doesNotMatch(code, /^ {2}(push|pull_request|schedule):/m);
+	const triggers = code.match(/^on:\n((?: .*\n|\n)+)/m)?.[1] ?? "";
+	assert.deepEqual(triggers.match(/^ {2}\w+(?=:)/gm), ["  workflow_dispatch"]);
+	assert.deepEqual(triggers.match(/^ {6}\w+(?=:)/gm), ["      mode"]);
+	assert.match(
+		readFileSync(
+			join(repoRoot, "packages/auth/scripts/staging-test-accounts.ts"),
+			"utf8",
+		),
+		/resolveAuthD1Database\(\{\s*stage: "staging",/,
+	);
 	assert.match(code, /^ {4}environment: staging$/m);
 	assert.match(code, /group: deploy-staging\n {2}cancel-in-progress: false/);
 	assert.doesNotMatch(
