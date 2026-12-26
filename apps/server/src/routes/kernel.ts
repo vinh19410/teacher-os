@@ -653,6 +653,7 @@ export function kernelRoutes(deps: {
 		return c.json(
 			await loadSnapshot(deps.getDb(), ctx.orgId, {
 				role: ctx.role,
+				userId: ctx.userId,
 				...(deps.now ? { now: deps.now() } : {}),
 			}),
 		);

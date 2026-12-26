@@ -350,10 +350,10 @@ describe("migration 0139: student_feedback_form & lesson.completed_at", () => {
 
 			const probe = (await libsql.get(PROBE_QUERY)) as {
 				present?: number;
-				columns?: number;
+				lacking?: number;
 			};
 			expect(Number(probe.present)).toBeGreaterThan(0);
-			expect(Number(probe.columns)).toBeGreaterThan(0);
+			expect(probe.lacking).toBe(0);
 		} finally {
 			client.close();
 		}

@@ -198,10 +198,11 @@ describe("migration 0136: grading feedback audio columns & draft staging table",
 			const libsql = drizzle(client, { schema });
 			const probe = (await libsql.get(PROBE_QUERY)) as {
 				present?: number;
-				columns?: number;
+				lacking?: number;
 			};
 			expect(Number(probe.present)).toBeGreaterThan(0);
-			expect(Number(probe.columns)).toBeGreaterThan(0);
+			// DB này mới áp dụng tới 0136 nên probe phải báo còn bảng thiếu cột.
+			expect(probe.lacking).toBeGreaterThan(0);
 		} finally {
 			client.close();
 		}
@@ -297,10 +298,10 @@ describe("migration 0136: grading feedback audio columns & draft staging table",
 
 			const probe = (await libsql.get(PROBE_QUERY)) as {
 				present?: number;
-				columns?: number;
+				lacking?: number;
 			};
 			expect(Number(probe.present)).toBeGreaterThan(0);
-			expect(Number(probe.columns)).toBeGreaterThan(0);
+			expect(probe.lacking).toBe(0);
 		} finally {
 			client.close();
 		}
