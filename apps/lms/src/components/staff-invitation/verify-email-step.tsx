@@ -14,14 +14,18 @@ const RESEND_COOLDOWN_SECONDS = 60;
 export function VerifyEmailStep({
 	email,
 	waitSeconds,
+	checking,
 	onRecheck,
 }: {
 	email: string;
 	waitSeconds: number;
-	onRecheck: () => Promise<StaffInvitationStage | null>;
+	checking: boolean;
+	/** Nhận nút vừa bấm để trả tiêu điểm về đúng chỗ. */
+	onRecheck: (
+		pressed: HTMLButtonElement,
+	) => Promise<StaffInvitationStage | null>;
 }) {
 	const [sending, setSending] = useState(false);
-	const [checking, setChecking] = useState(false);
 	const [cooldown, setCooldown] = useState(0);
 	const [notice, setNotice] = useState<{
 		tone: "ok" | "error";
@@ -34,11 +38,9 @@ export function VerifyEmailStep({
 		return () => clearTimeout(timer);
 	}, [cooldown]);
 
-	const recheck = async () => {
-		setChecking(true);
+	const recheck = async (pressed: HTMLButtonElement) => {
 		setNotice(null);
-		const next = await onRecheck();
-		setChecking(false);
+		const next = await onRecheck(pressed);
 		if (
 			next?.kind === "found" &&
 			next.invitation.state === "email_unverified"
@@ -50,7 +52,7 @@ export function VerifyEmailStep({
 		}
 	};
 
-	const send = async () => {
+	const send = async (pressed: HTMLButtonElement) => {
 		setSending(true);
 		setNotice(null);
 		try {
@@ -68,7 +70,7 @@ export function VerifyEmailStep({
 					text: `Đã gửi email xác minh tới ${email}.`,
 				});
 			} else if (error.code === "EMAIL_ALREADY_VERIFIED") {
-				await onRecheck();
+				await onRecheck(pressed);
 			} else {
 				setNotice({
 					tone: "error",
@@ -107,7 +109,7 @@ export function VerifyEmailStep({
 				<Button
 					className="w-full"
 					disabled={checking || waitSeconds > 0}
-					onClick={() => void recheck()}
+					onClick={(event) => void recheck(event.currentTarget)}
 				>
 					{checking
 						? "Đang kiểm tra…"
@@ -119,7 +121,7 @@ export function VerifyEmailStep({
 					variant="outline"
 					className="w-full"
 					disabled={sending || cooldown > 0}
-					onClick={() => void send()}
+					onClick={(event) => void send(event.currentTarget)}
 				>
 					{sending
 						? "Đang gửi…"

@@ -101,15 +101,52 @@ function HomeButton() {
 	);
 }
 
+interface RecheckButtonProps {
+	checking: boolean;
+	waitSeconds: number;
+	/** Nhận nút vừa bấm để trả tiêu điểm về đúng chỗ. */
+	onRecheck: (pressed: HTMLButtonElement) => Promise<unknown>;
+}
+
+function RecheckButton({
+	checking,
+	waitSeconds,
+	onRecheck,
+	variant,
+	children,
+}: RecheckButtonProps & {
+	variant?: "outline";
+	children: string;
+}) {
+	return (
+		<Button
+			variant={variant}
+			className="w-full"
+			disabled={checking || waitSeconds > 0}
+			onClick={(event) => void onRecheck(event.currentTarget)}
+		>
+			{checking
+				? "Đang kiểm tra…"
+				: waitSeconds > 0
+					? `Thử lại sau ${waitSeconds} giây`
+					: children}
+		</Button>
+	);
+}
+
+/** Máy chủ thấy phiên đăng nhập nhưng trang này chưa đọc được tài khoản. */
+function ReloadAccountButton(props: RecheckButtonProps) {
+	return (
+		<RecheckButton variant="outline" {...props}>
+			Tải lại tài khoản đang đăng nhập
+		</RecheckButton>
+	);
+}
+
 function FailedStep({
 	error,
-	waitSeconds,
-	onRetry,
-}: {
-	error: StaffInvitationRequestError;
-	waitSeconds: number;
-	onRetry: () => void;
-}) {
+	...recheckProps
+}: RecheckButtonProps & { error: StaffInvitationRequestError }) {
 	// Link hỏng, hết hạn, đã dùng hay bị thu hồi thì thử lại cũng vậy.
 	const canRetry =
 		error.code === null ||
@@ -127,15 +164,7 @@ function FailedStep({
 				</NoticeInfo>
 			)}
 			<div className="grid gap-2">
-				{canRetry && (
-					<Button
-						className="w-full"
-						disabled={waitSeconds > 0}
-						onClick={onRetry}
-					>
-						{waitSeconds > 0 ? `Thử lại sau ${waitSeconds} giây` : "Thử lại"}
-					</Button>
-				)}
+				{canRetry && <RecheckButton {...recheckProps}>Thử lại</RecheckButton>}
 				<HomeButton />
 			</div>
 		</>
@@ -179,24 +208,40 @@ export function StaffInvitationView() {
 			// Máy chủ vẫn tự xét phiên ở mọi lượt gọi; đây chỉ là phần hiển thị.
 		}
 	}, [refetch]);
-	const { stage, acceptError, accepting, waitSeconds, recheck, accept } =
-		useStaffInvitation(refreshSession);
+	const {
+		stage,
+		acceptError,
+		accepting,
+		checking,
+		waitSeconds,
+		recheck,
+		accept,
+	} = useStaffInvitation(refreshSession);
 
-	// Nút vừa bấm biến mất khi đổi bước, nên đưa tiêu điểm về tiêu đề mới.
 	const headingRef = useRef<HTMLHeadingElement>(null);
 	const heading = headingOf(stage);
-	const step =
-		stage.kind === "found" ? `found:${stage.invitation.state}` : stage.kind;
-	/** Bước đang hiện lúc bấm nút; `null` khi không chờ chuyển tiêu điểm. */
-	const pressedAt = useRef<string | null>(null);
+	/** Nút đang chờ kết quả; `null` khi trang tự kiểm tra lại. */
+	const pressedRef = useRef<HTMLButtonElement | null>(null);
+	const busy = checking || accepting;
+	// Nút vừa bấm bị khóa trong lúc chờ và biến mất khi đổi bước. Cả hai đều làm
+	// mất tiêu điểm, nên trả nó về nút đó hoặc đưa lên tiêu đề của bước mới.
 	useEffect(() => {
-		if (pressedAt.current === null || pressedAt.current === step) return;
-		pressedAt.current = null;
-		headingRef.current?.focus();
-	}, [step]);
-	const withFocus = (action: () => Promise<unknown>) => () => {
-		pressedAt.current = step;
-		void action();
+		const pressed = pressedRef.current;
+		if (!pressed || (busy && pressed.isConnected)) return;
+		pressedRef.current = null;
+		const focused = document.activeElement;
+		if (focused !== document.body && focused !== pressed) return;
+		const target =
+			pressed.isConnected && !pressed.disabled ? pressed : headingRef.current;
+		target?.focus();
+	});
+	const recheckProps = {
+		checking,
+		waitSeconds,
+		onRecheck: (pressed: HTMLButtonElement) => {
+			pressedRef.current = pressed;
+			return recheck();
+		},
 	};
 
 	const invitation = stage.kind === "found" ? stage.invitation : null;
@@ -223,11 +268,7 @@ export function StaffInvitationView() {
 			)}
 
 			{stage.kind === "failed" && (
-				<FailedStep
-					error={stage.error}
-					waitSeconds={waitSeconds}
-					onRetry={withFocus(recheck)}
-				/>
+				<FailedStep error={stage.error} {...recheckProps} />
 			)}
 
 			{stage.kind === "accepted" && (
@@ -256,11 +297,11 @@ export function StaffInvitationView() {
 				<>
 					<InvitationDetails invitation={invitation} account={user} />
 
-					{invitation.reason && (
-						<p role="status" className="text-sm">
-							{invitation.reason.message}
-						</p>
-					)}
+					{/* Luôn có mặt để trình đọc màn hình báo được lần tự kiểm tra lại. */}
+					<p role="status" className="text-sm">
+						{invitation.reason?.message ??
+							"Mọi thứ đã sẵn sàng để bạn nhận lời mời."}
+					</p>
 					{acceptError && acceptError !== invitation.reason?.message && (
 						<p role="alert" className="text-destructive text-sm">
 							{acceptError}
@@ -294,24 +335,20 @@ export function StaffInvitationView() {
 						/>
 					)}
 
-					{invitation.state === "email_unverified" && user && (
-						<VerifyEmailStep
-							email={user.email}
-							waitSeconds={waitSeconds}
-							onRecheck={recheck}
-						/>
-					)}
+					{invitation.state === "email_unverified" &&
+						(user ? (
+							<VerifyEmailStep email={user.email} {...recheckProps} />
+						) : (
+							(checking || !isPending) && (
+								<ReloadAccountButton {...recheckProps} />
+							)
+						))}
 
 					{invitation.state === "blocked" && (
 						<div className="grid gap-2">
-							<Button
-								variant="outline"
-								className="w-full"
-								disabled={waitSeconds > 0}
-								onClick={withFocus(recheck)}
-							>
+							<RecheckButton variant="outline" {...recheckProps}>
 								Kiểm tra lại
-							</Button>
+							</RecheckButton>
 							<HomeButton />
 						</div>
 					)}
@@ -326,8 +363,11 @@ export function StaffInvitationView() {
 							{user ? (
 								<Button
 									className="w-full"
-									disabled={accepting || waitSeconds > 0}
-									onClick={withFocus(accept)}
+									disabled={busy || waitSeconds > 0}
+									onClick={(event) => {
+										pressedRef.current = event.currentTarget;
+										void accept();
+									}}
 								>
 									{accepting
 										? "Đang nhận lời mời…"
@@ -336,14 +376,8 @@ export function StaffInvitationView() {
 											: "Nhận lời mời"}
 								</Button>
 							) : (
-								!isPending && (
-									<Button
-										variant="outline"
-										className="w-full"
-										onClick={() => void recheck()}
-									>
-										Tải lại tài khoản đang đăng nhập
-									</Button>
+								(checking || !isPending) && (
+									<ReloadAccountButton {...recheckProps} />
 								)
 							)}
 						</>

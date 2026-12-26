@@ -445,6 +445,104 @@ describe("/staff-invitation", () => {
 		},
 	);
 
+	it("moves focus to the heading once the email turns out to be verified", async () => {
+		signIn();
+		replies.lookup = [
+			found("email_unverified", CODES.EMAIL_UNVERIFIED),
+			found("ready"),
+		];
+		openLink();
+		const verified = await screen.findByRole("button", {
+			name: "Tôi đã xác minh",
+		});
+		verified.focus();
+		fireEvent.click(verified);
+		await screen.findByRole("button", { name: "Nhận lời mời" });
+		await waitFor(() =>
+			expect(document.activeElement).toBe(
+				screen.getByRole("heading", { level: 1 }),
+			),
+		);
+	});
+
+	it("announces an automatic recheck without moving focus, even after a press", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		signIn();
+		replies.lookup = [
+			found("email_unverified", CODES.EMAIL_UNVERIFIED),
+			found("email_unverified", CODES.EMAIL_UNVERIFIED),
+			found("ready"),
+		];
+		openLink();
+		const verified = await screen.findByRole("button", {
+			name: "Tôi đã xác minh",
+		});
+		const status = screen.getByRole("status");
+		expect(status.textContent).toBe(
+			STAFF_INVITATION_ERROR_MESSAGES[CODES.EMAIL_UNVERIFIED],
+		);
+		fireEvent.click(verified);
+		await screen.findByText(/Email vẫn chưa được xác minh/);
+		await waitFor(() => expect(button("Tôi đã xác minh").disabled).toBe(false));
+
+		vi.advanceTimersByTime(6_000);
+		window.dispatchEvent(new Event("focus"));
+		await screen.findByRole("button", { name: "Nhận lời mời" });
+		await act(async () => {});
+		expect(status.isConnected).toBe(true);
+		expect(status.textContent).toMatch(/nhận lời mời/);
+		expect(document.activeElement).not.toBe(
+			screen.getByRole("heading", { level: 1 }),
+		);
+	});
+
+	it.each([
+		["Thử lại", "offline"],
+		["Kiểm tra lại", found("blocked", CODES.OTHER_CENTER)],
+	] as const)("locks «%s» while it is checking", async (name, first) => {
+		signIn();
+		const answer = later();
+		replies.lookup = [first, answer.reply, found("ready")];
+		openLink();
+		const press = await screen.findByRole("button", { name });
+		fireEvent.click(press);
+		fireEvent.click(press);
+		expect(
+			(
+				(await screen.findByRole("button", {
+					name: "Đang kiểm tra…",
+				})) as HTMLButtonElement
+			).disabled,
+		).toBe(true);
+		await waitFor(() => expect(requestsTo("lookup")).toHaveLength(2));
+		answer.send(found("ready"));
+		await screen.findByRole("button", { name: "Nhận lời mời" });
+		expect(requestsTo("lookup")).toHaveLength(2);
+		expect(authMock.refetch).toHaveBeenCalledTimes(1);
+	});
+
+	it("shares one lookup when returning to the tab by pressing the button", async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		signIn();
+		const answer = later();
+		replies.lookup = [
+			found("email_unverified", CODES.EMAIL_UNVERIFIED),
+			answer.reply,
+			found("ready"),
+		];
+		openLink();
+		await screen.findByRole("button", { name: "Tôi đã xác minh" });
+		// Chờ trang gắn xong phần lắng nghe lúc quay lại tab.
+		await act(async () => {});
+		vi.advanceTimersByTime(6_000);
+		window.dispatchEvent(new Event("focus"));
+		fireEvent.click(button("Tôi đã xác minh"));
+		await screen.findByRole("button", { name: "Đang kiểm tra…" });
+		answer.send(found("ready"));
+		await screen.findByRole("button", { name: "Nhận lời mời" });
+		expect(requestsTo("lookup")).toHaveLength(2);
+	});
+
 	it.each([
 		[404, CODES.INVALID],
 		[410, CODES.EXPIRED],
@@ -510,4 +608,16 @@ describe("/staff-invitation", () => {
 		},
 	);
 
+	it("lets an unverified person reload the account when the session is unreadable", async () => {
+		replies.lookup = [found("email_unverified", CODES.EMAIL_UNVERIFIED)];
+		openLink();
+		const reload = await screen.findByRole("button", {
+			name: "Tải lại tài khoản đang đăng nhập",
+		});
+		authMock.refetch.mockImplementationOnce(async () => signIn());
+		fireEvent.click(reload);
+		expect(
+			await screen.findByRole("button", { name: "Tôi đã xác minh" }),
+		).toBeTruthy();
+	});
 });

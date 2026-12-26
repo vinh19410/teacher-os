@@ -47,8 +47,14 @@ export function useStaffInvitation(refreshSession: () => Promise<unknown>) {
 	const [stage, setStage] = useState<StaffInvitationStage>({ kind: "loading" });
 	const [acceptError, setAcceptError] = useState<string | null>(null);
 	const [accepting, setAccepting] = useState(false);
+	const [checking, setChecking] = useState(false);
 	const [waitSeconds, setWaitSeconds] = useState(0);
-	const lastCheck = useRef({ id: 0, at: 0 });
+	const lastCheck = useRef<{
+		id: number;
+		at: number;
+		token: string | null;
+		pending: Promise<StaffInvitationStage | null> | null;
+	}>({ id: 0, at: 0, token: null, pending: null });
 
 	useEffect(() => {
 		if (waitSeconds <= 0) return;
@@ -61,15 +67,24 @@ export function useStaffInvitation(refreshSession: () => Promise<unknown>) {
 		setWaitSeconds(error.retryAfterSeconds ?? DEFAULT_RATE_LIMIT_SECONDS);
 	}, []);
 
-	/** Trả về trạng thái vừa tra được; `null` khi đã có lượt tra mới hơn. */
-	const check = useCallback(async (): Promise<StaffInvitationStage | null> => {
-		const id = lastCheck.current.id + 1;
-		lastCheck.current = { id, at: Date.now() };
+	/**
+	 * Trả về trạng thái vừa tra được; `null` khi đã có lượt tra mới hơn. Cùng một
+	 * link thì dùng chung lượt đang chờ thay vì gọi thêm.
+	 */
+	const check = useCallback((): Promise<StaffInvitationStage | null> => {
 		const token = readStaffInvitationToken();
-		let next: StaffInvitationStage;
+		if (lastCheck.current.pending && lastCheck.current.token === token) {
+			return lastCheck.current.pending;
+		}
+		const id = lastCheck.current.id + 1;
+		lastCheck.current = { id, at: Date.now(), token, pending: null };
 		if (!token) {
-			next = { kind: "missing" };
-		} else {
+			const missing: StaffInvitationStage = { kind: "missing" };
+			setStage(missing);
+			return Promise.resolve(missing);
+		}
+		const lookup = async () => {
+			let next: StaffInvitationStage;
 			try {
 				next = {
 					kind: "found",
@@ -81,10 +96,14 @@ export function useStaffInvitation(refreshSession: () => Promise<unknown>) {
 				noteRateLimit(error);
 				next = { kind: "failed", error };
 			}
-		}
-		if (id !== lastCheck.current.id) return null;
-		setStage(next);
-		return next;
+			if (id !== lastCheck.current.id) return null;
+			lastCheck.current.pending = null;
+			setStage(next);
+			return next;
+		};
+		const pending = lookup();
+		lastCheck.current.pending = pending;
+		return pending;
 	}, [noteRateLimit]);
 
 	useEffect(() => {
@@ -127,9 +146,14 @@ export function useStaffInvitation(refreshSession: () => Promise<unknown>) {
 	}, [waitingForAccount, refreshSession, check]);
 
 	const recheck = useCallback(async () => {
+		setChecking(true);
 		setAcceptError(null);
-		await refreshSession();
-		return check();
+		try {
+			await refreshSession();
+			return await check();
+		} finally {
+			setChecking(false);
+		}
 	}, [refreshSession, check]);
 
 	const accept = useCallback(async () => {
@@ -144,7 +168,12 @@ export function useStaffInvitation(refreshSession: () => Promise<unknown>) {
 			const result = await acceptStaffInvitation(token);
 			clearStaffInvitationToken(token);
 			// Bỏ qua mọi lượt tra còn đang bay.
-			lastCheck.current = { id: lastCheck.current.id + 1, at: Date.now() };
+			lastCheck.current = {
+				id: lastCheck.current.id + 1,
+				at: Date.now(),
+				token: null,
+				pending: null,
+			};
 			setStage({ kind: "accepted", result });
 			await refreshSession();
 		} catch (caught) {
@@ -163,5 +192,13 @@ export function useStaffInvitation(refreshSession: () => Promise<unknown>) {
 		}
 	}, [refreshSession, check, noteRateLimit]);
 
-	return { stage, acceptError, accepting, waitSeconds, recheck, accept };
+	return {
+		stage,
+		acceptError,
+		accepting,
+		checking,
+		waitSeconds,
+		recheck,
+		accept,
+	};
 }
